@@ -29,6 +29,7 @@ import { Route as AppCadastrosMoedasRouteImport } from './routes/_app.cadastros.
 import { Route as AppCadastrosIndicesRouteImport } from './routes/_app.cadastros.indices'
 import { Route as AppCadastrosFuncoesRouteImport } from './routes/_app.cadastros.funcoes'
 import { Route as AppCadastrosPessoasIndexRouteImport } from './routes/_app.cadastros.pessoas.index'
+import { Route as AppCadastrosPessoasNovoRouteImport } from './routes/_app.cadastros.pessoas.novo'
 
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
@@ -133,6 +134,11 @@ const AppCadastrosPessoasIndexRoute =
     path: '/cadastros/pessoas/',
     getParentRoute: () => AppRoute,
   } as any)
+const AppCadastrosPessoasNovoRoute = AppCadastrosPessoasNovoRouteImport.update({
+  id: '/cadastros/pessoas/novo',
+  path: '/cadastros/pessoas/novo',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -153,6 +159,7 @@ export interface FileRoutesByFullPath {
   '/cadastros/situacoes-pagamento': typeof AppCadastrosSituacoesPagamentoRoute
   '/cadastros/tipos-obra': typeof AppCadastrosTiposObraRoute
   '/cadastros/tipos-solicitacao': typeof AppCadastrosTiposSolicitacaoRoute
+  '/cadastros/pessoas/novo': typeof AppCadastrosPessoasNovoRoute
   '/cadastros/pessoas/': typeof AppCadastrosPessoasIndexRoute
 }
 export interface FileRoutesByTo {
@@ -174,6 +181,7 @@ export interface FileRoutesByTo {
   '/cadastros/situacoes-pagamento': typeof AppCadastrosSituacoesPagamentoRoute
   '/cadastros/tipos-obra': typeof AppCadastrosTiposObraRoute
   '/cadastros/tipos-solicitacao': typeof AppCadastrosTiposSolicitacaoRoute
+  '/cadastros/pessoas/novo': typeof AppCadastrosPessoasNovoRoute
   '/cadastros/pessoas': typeof AppCadastrosPessoasIndexRoute
 }
 export interface FileRoutesById {
@@ -197,6 +205,7 @@ export interface FileRoutesById {
   '/_app/cadastros/situacoes-pagamento': typeof AppCadastrosSituacoesPagamentoRoute
   '/_app/cadastros/tipos-obra': typeof AppCadastrosTiposObraRoute
   '/_app/cadastros/tipos-solicitacao': typeof AppCadastrosTiposSolicitacaoRoute
+  '/_app/cadastros/pessoas/novo': typeof AppCadastrosPessoasNovoRoute
   '/_app/cadastros/pessoas/': typeof AppCadastrosPessoasIndexRoute
 }
 export interface FileRouteTypes {
@@ -220,6 +229,7 @@ export interface FileRouteTypes {
     | '/cadastros/situacoes-pagamento'
     | '/cadastros/tipos-obra'
     | '/cadastros/tipos-solicitacao'
+    | '/cadastros/pessoas/novo'
     | '/cadastros/pessoas/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -241,6 +251,7 @@ export interface FileRouteTypes {
     | '/cadastros/situacoes-pagamento'
     | '/cadastros/tipos-obra'
     | '/cadastros/tipos-solicitacao'
+    | '/cadastros/pessoas/novo'
     | '/cadastros/pessoas'
   id:
     | '__root__'
@@ -263,6 +274,7 @@ export interface FileRouteTypes {
     | '/_app/cadastros/situacoes-pagamento'
     | '/_app/cadastros/tipos-obra'
     | '/_app/cadastros/tipos-solicitacao'
+    | '/_app/cadastros/pessoas/novo'
     | '/_app/cadastros/pessoas/'
   fileRoutesById: FileRoutesById
 }
@@ -414,6 +426,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppCadastrosPessoasIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/cadastros/pessoas/novo': {
+      id: '/_app/cadastros/pessoas/novo'
+      path: '/cadastros/pessoas/novo'
+      fullPath: '/cadastros/pessoas/novo'
+      preLoaderRoute: typeof AppCadastrosPessoasNovoRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
@@ -434,6 +453,7 @@ interface AppRouteChildren {
   AppCadastrosSituacoesPagamentoRoute: typeof AppCadastrosSituacoesPagamentoRoute
   AppCadastrosTiposObraRoute: typeof AppCadastrosTiposObraRoute
   AppCadastrosTiposSolicitacaoRoute: typeof AppCadastrosTiposSolicitacaoRoute
+  AppCadastrosPessoasNovoRoute: typeof AppCadastrosPessoasNovoRoute
   AppCadastrosPessoasIndexRoute: typeof AppCadastrosPessoasIndexRoute
 }
 
@@ -454,6 +474,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppCadastrosSituacoesPagamentoRoute: AppCadastrosSituacoesPagamentoRoute,
   AppCadastrosTiposObraRoute: AppCadastrosTiposObraRoute,
   AppCadastrosTiposSolicitacaoRoute: AppCadastrosTiposSolicitacaoRoute,
+  AppCadastrosPessoasNovoRoute: AppCadastrosPessoasNovoRoute,
   AppCadastrosPessoasIndexRoute: AppCadastrosPessoasIndexRoute,
 }
 
