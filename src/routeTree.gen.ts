@@ -19,6 +19,7 @@ import { Route as AppExportacoesRouteImport } from './routes/_app.exportacoes'
 import { Route as AppContratosRouteImport } from './routes/_app.contratos'
 import { Route as AppConexosRouteImport } from './routes/_app.conexos'
 import { Route as AppAdministracaoRouteImport } from './routes/_app.administracao'
+import { Route as AppCadastrosPessoasRouteImport } from './routes/_app.cadastros.pessoas'
 
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
@@ -69,6 +70,11 @@ const AppAdministracaoRoute = AppAdministracaoRouteImport.update({
   path: '/administracao',
   getParentRoute: () => AppRoute,
 } as any)
+const AppCadastrosPessoasRoute = AppCadastrosPessoasRouteImport.update({
+  id: '/cadastros/pessoas',
+  path: '/cadastros/pessoas',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -80,6 +86,7 @@ export interface FileRoutesByFullPath {
   '/exportacoes': typeof AppExportacoesRoute
   '/importacoes': typeof AppImportacoesRoute
   '/produtos': typeof AppProdutosRoute
+  '/cadastros/pessoas': typeof AppCadastrosPessoasRoute
 }
 export interface FileRoutesByTo {
   '/access-denied': typeof AccessDeniedRoute
@@ -91,6 +98,7 @@ export interface FileRoutesByTo {
   '/importacoes': typeof AppImportacoesRoute
   '/produtos': typeof AppProdutosRoute
   '/': typeof AppIndexRoute
+  '/cadastros/pessoas': typeof AppCadastrosPessoasRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -104,6 +112,7 @@ export interface FileRoutesById {
   '/_app/importacoes': typeof AppImportacoesRoute
   '/_app/produtos': typeof AppProdutosRoute
   '/_app/': typeof AppIndexRoute
+  '/_app/cadastros/pessoas': typeof AppCadastrosPessoasRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -117,6 +126,7 @@ export interface FileRouteTypes {
     | '/exportacoes'
     | '/importacoes'
     | '/produtos'
+    | '/cadastros/pessoas'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/access-denied'
@@ -128,6 +138,7 @@ export interface FileRouteTypes {
     | '/importacoes'
     | '/produtos'
     | '/'
+    | '/cadastros/pessoas'
   id:
     | '__root__'
     | '/_app'
@@ -140,6 +151,7 @@ export interface FileRouteTypes {
     | '/_app/importacoes'
     | '/_app/produtos'
     | '/_app/'
+    | '/_app/cadastros/pessoas'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -220,6 +232,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdministracaoRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/cadastros/pessoas': {
+      id: '/_app/cadastros/pessoas'
+      path: '/cadastros/pessoas'
+      fullPath: '/cadastros/pessoas'
+      preLoaderRoute: typeof AppCadastrosPessoasRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
@@ -231,6 +250,7 @@ interface AppRouteChildren {
   AppImportacoesRoute: typeof AppImportacoesRoute
   AppProdutosRoute: typeof AppProdutosRoute
   AppIndexRoute: typeof AppIndexRoute
+  AppCadastrosPessoasRoute: typeof AppCadastrosPessoasRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -241,6 +261,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppImportacoesRoute: AppImportacoesRoute,
   AppProdutosRoute: AppProdutosRoute,
   AppIndexRoute: AppIndexRoute,
+  AppCadastrosPessoasRoute: AppCadastrosPessoasRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
