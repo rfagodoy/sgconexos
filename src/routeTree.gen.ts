@@ -13,6 +13,12 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as AccessDeniedRouteImport } from './routes/access-denied'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as AppIndexRouteImport } from './routes/_app.index'
+import { Route as AppProdutosRouteImport } from './routes/_app.produtos'
+import { Route as AppImportacoesRouteImport } from './routes/_app.importacoes'
+import { Route as AppExportacoesRouteImport } from './routes/_app.exportacoes'
+import { Route as AppContratosRouteImport } from './routes/_app.contratos'
+import { Route as AppConexosRouteImport } from './routes/_app.conexos'
+import { Route as AppAdministracaoRouteImport } from './routes/_app.administracao'
 
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
@@ -33,15 +39,57 @@ const AppIndexRoute = AppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppProdutosRoute = AppProdutosRouteImport.update({
+  id: '/produtos',
+  path: '/produtos',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppImportacoesRoute = AppImportacoesRouteImport.update({
+  id: '/importacoes',
+  path: '/importacoes',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppExportacoesRoute = AppExportacoesRouteImport.update({
+  id: '/exportacoes',
+  path: '/exportacoes',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppContratosRoute = AppContratosRouteImport.update({
+  id: '/contratos',
+  path: '/contratos',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppConexosRoute = AppConexosRouteImport.update({
+  id: '/conexos',
+  path: '/conexos',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAdministracaoRoute = AppAdministracaoRouteImport.update({
+  id: '/administracao',
+  path: '/administracao',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/access-denied': typeof AccessDeniedRoute
   '/login': typeof LoginRoute
+  '/administracao': typeof AppAdministracaoRoute
+  '/conexos': typeof AppConexosRoute
+  '/contratos': typeof AppContratosRoute
+  '/exportacoes': typeof AppExportacoesRoute
+  '/importacoes': typeof AppImportacoesRoute
+  '/produtos': typeof AppProdutosRoute
 }
 export interface FileRoutesByTo {
   '/access-denied': typeof AccessDeniedRoute
   '/login': typeof LoginRoute
+  '/administracao': typeof AppAdministracaoRoute
+  '/conexos': typeof AppConexosRoute
+  '/contratos': typeof AppContratosRoute
+  '/exportacoes': typeof AppExportacoesRoute
+  '/importacoes': typeof AppImportacoesRoute
+  '/produtos': typeof AppProdutosRoute
   '/': typeof AppIndexRoute
 }
 export interface FileRoutesById {
@@ -49,14 +97,49 @@ export interface FileRoutesById {
   '/_app': typeof AppRouteWithChildren
   '/access-denied': typeof AccessDeniedRoute
   '/login': typeof LoginRoute
+  '/_app/administracao': typeof AppAdministracaoRoute
+  '/_app/conexos': typeof AppConexosRoute
+  '/_app/contratos': typeof AppContratosRoute
+  '/_app/exportacoes': typeof AppExportacoesRoute
+  '/_app/importacoes': typeof AppImportacoesRoute
+  '/_app/produtos': typeof AppProdutosRoute
   '/_app/': typeof AppIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/access-denied' | '/login'
+  fullPaths:
+    | '/'
+    | '/access-denied'
+    | '/login'
+    | '/administracao'
+    | '/conexos'
+    | '/contratos'
+    | '/exportacoes'
+    | '/importacoes'
+    | '/produtos'
   fileRoutesByTo: FileRoutesByTo
-  to: '/access-denied' | '/login' | '/'
-  id: '__root__' | '/_app' | '/access-denied' | '/login' | '/_app/'
+  to:
+    | '/access-denied'
+    | '/login'
+    | '/administracao'
+    | '/conexos'
+    | '/contratos'
+    | '/exportacoes'
+    | '/importacoes'
+    | '/produtos'
+    | '/'
+  id:
+    | '__root__'
+    | '/_app'
+    | '/access-denied'
+    | '/login'
+    | '/_app/administracao'
+    | '/_app/conexos'
+    | '/_app/contratos'
+    | '/_app/exportacoes'
+    | '/_app/importacoes'
+    | '/_app/produtos'
+    | '/_app/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -95,14 +178,68 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/produtos': {
+      id: '/_app/produtos'
+      path: '/produtos'
+      fullPath: '/produtos'
+      preLoaderRoute: typeof AppProdutosRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/importacoes': {
+      id: '/_app/importacoes'
+      path: '/importacoes'
+      fullPath: '/importacoes'
+      preLoaderRoute: typeof AppImportacoesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/exportacoes': {
+      id: '/_app/exportacoes'
+      path: '/exportacoes'
+      fullPath: '/exportacoes'
+      preLoaderRoute: typeof AppExportacoesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/contratos': {
+      id: '/_app/contratos'
+      path: '/contratos'
+      fullPath: '/contratos'
+      preLoaderRoute: typeof AppContratosRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/conexos': {
+      id: '/_app/conexos'
+      path: '/conexos'
+      fullPath: '/conexos'
+      preLoaderRoute: typeof AppConexosRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/administracao': {
+      id: '/_app/administracao'
+      path: '/administracao'
+      fullPath: '/administracao'
+      preLoaderRoute: typeof AppAdministracaoRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
 interface AppRouteChildren {
+  AppAdministracaoRoute: typeof AppAdministracaoRoute
+  AppConexosRoute: typeof AppConexosRoute
+  AppContratosRoute: typeof AppContratosRoute
+  AppExportacoesRoute: typeof AppExportacoesRoute
+  AppImportacoesRoute: typeof AppImportacoesRoute
+  AppProdutosRoute: typeof AppProdutosRoute
   AppIndexRoute: typeof AppIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppAdministracaoRoute: AppAdministracaoRoute,
+  AppConexosRoute: AppConexosRoute,
+  AppContratosRoute: AppContratosRoute,
+  AppExportacoesRoute: AppExportacoesRoute,
+  AppImportacoesRoute: AppImportacoesRoute,
+  AppProdutosRoute: AppProdutosRoute,
   AppIndexRoute: AppIndexRoute,
 }
 
