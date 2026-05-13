@@ -253,5 +253,3 @@ function ContactList({
   );
 }
 
-// satisfy unused import warning when SSR optimizes
-export const _Navigate = Navigate;
