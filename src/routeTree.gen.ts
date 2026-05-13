@@ -9,61 +9,460 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as IndexRouteImport } from './routes/index'
+import { Route as LoginRouteImport } from './routes/login'
+import { Route as AccessDeniedRouteImport } from './routes/access-denied'
+import { Route as AppRouteImport } from './routes/_app'
+import { Route as AppIndexRouteImport } from './routes/_app.index'
+import { Route as AppProdutosRouteImport } from './routes/_app.produtos'
+import { Route as AppImportacoesRouteImport } from './routes/_app.importacoes'
+import { Route as AppExportacoesRouteImport } from './routes/_app.exportacoes'
+import { Route as AppContratosRouteImport } from './routes/_app.contratos'
+import { Route as AppConexosRouteImport } from './routes/_app.conexos'
+import { Route as AppAdministracaoRouteImport } from './routes/_app.administracao'
+import { Route as AppCadastrosTiposSolicitacaoRouteImport } from './routes/_app.cadastros.tipos-solicitacao'
+import { Route as AppCadastrosTiposObraRouteImport } from './routes/_app.cadastros.tipos-obra'
+import { Route as AppCadastrosSituacoesPagamentoRouteImport } from './routes/_app.cadastros.situacoes-pagamento'
+import { Route as AppCadastrosPessoasRouteImport } from './routes/_app.cadastros.pessoas'
+import { Route as AppCadastrosPaisesRouteImport } from './routes/_app.cadastros.paises'
+import { Route as AppCadastrosOrigemDespesaRouteImport } from './routes/_app.cadastros.origem-despesa'
+import { Route as AppCadastrosOrcamentoRouteImport } from './routes/_app.cadastros.orcamento'
+import { Route as AppCadastrosMoedasRouteImport } from './routes/_app.cadastros.moedas'
+import { Route as AppCadastrosIndicesRouteImport } from './routes/_app.cadastros.indices'
+import { Route as AppCadastrosFuncoesRouteImport } from './routes/_app.cadastros.funcoes'
 
-const IndexRoute = IndexRouteImport.update({
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AccessDeniedRoute = AccessDeniedRouteImport.update({
+  id: '/access-denied',
+  path: '/access-denied',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppRoute = AppRouteImport.update({
+  id: '/_app',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppIndexRoute = AppIndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => rootRouteImport,
+  getParentRoute: () => AppRoute,
+} as any)
+const AppProdutosRoute = AppProdutosRouteImport.update({
+  id: '/produtos',
+  path: '/produtos',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppImportacoesRoute = AppImportacoesRouteImport.update({
+  id: '/importacoes',
+  path: '/importacoes',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppExportacoesRoute = AppExportacoesRouteImport.update({
+  id: '/exportacoes',
+  path: '/exportacoes',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppContratosRoute = AppContratosRouteImport.update({
+  id: '/contratos',
+  path: '/contratos',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppConexosRoute = AppConexosRouteImport.update({
+  id: '/conexos',
+  path: '/conexos',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAdministracaoRoute = AppAdministracaoRouteImport.update({
+  id: '/administracao',
+  path: '/administracao',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppCadastrosTiposSolicitacaoRoute =
+  AppCadastrosTiposSolicitacaoRouteImport.update({
+    id: '/cadastros/tipos-solicitacao',
+    path: '/cadastros/tipos-solicitacao',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppCadastrosTiposObraRoute = AppCadastrosTiposObraRouteImport.update({
+  id: '/cadastros/tipos-obra',
+  path: '/cadastros/tipos-obra',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppCadastrosSituacoesPagamentoRoute =
+  AppCadastrosSituacoesPagamentoRouteImport.update({
+    id: '/cadastros/situacoes-pagamento',
+    path: '/cadastros/situacoes-pagamento',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppCadastrosPessoasRoute = AppCadastrosPessoasRouteImport.update({
+  id: '/cadastros/pessoas',
+  path: '/cadastros/pessoas',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppCadastrosPaisesRoute = AppCadastrosPaisesRouteImport.update({
+  id: '/cadastros/paises',
+  path: '/cadastros/paises',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppCadastrosOrigemDespesaRoute =
+  AppCadastrosOrigemDespesaRouteImport.update({
+    id: '/cadastros/origem-despesa',
+    path: '/cadastros/origem-despesa',
+    getParentRoute: () => AppRoute,
+  } as any)
+const AppCadastrosOrcamentoRoute = AppCadastrosOrcamentoRouteImport.update({
+  id: '/cadastros/orcamento',
+  path: '/cadastros/orcamento',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppCadastrosMoedasRoute = AppCadastrosMoedasRouteImport.update({
+  id: '/cadastros/moedas',
+  path: '/cadastros/moedas',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppCadastrosIndicesRoute = AppCadastrosIndicesRouteImport.update({
+  id: '/cadastros/indices',
+  path: '/cadastros/indices',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppCadastrosFuncoesRoute = AppCadastrosFuncoesRouteImport.update({
+  id: '/cadastros/funcoes',
+  path: '/cadastros/funcoes',
+  getParentRoute: () => AppRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
-  '/': typeof IndexRoute
+  '/': typeof AppIndexRoute
+  '/access-denied': typeof AccessDeniedRoute
+  '/login': typeof LoginRoute
+  '/administracao': typeof AppAdministracaoRoute
+  '/conexos': typeof AppConexosRoute
+  '/contratos': typeof AppContratosRoute
+  '/exportacoes': typeof AppExportacoesRoute
+  '/importacoes': typeof AppImportacoesRoute
+  '/produtos': typeof AppProdutosRoute
+  '/cadastros/funcoes': typeof AppCadastrosFuncoesRoute
+  '/cadastros/indices': typeof AppCadastrosIndicesRoute
+  '/cadastros/moedas': typeof AppCadastrosMoedasRoute
+  '/cadastros/orcamento': typeof AppCadastrosOrcamentoRoute
+  '/cadastros/origem-despesa': typeof AppCadastrosOrigemDespesaRoute
+  '/cadastros/paises': typeof AppCadastrosPaisesRoute
+  '/cadastros/pessoas': typeof AppCadastrosPessoasRoute
+  '/cadastros/situacoes-pagamento': typeof AppCadastrosSituacoesPagamentoRoute
+  '/cadastros/tipos-obra': typeof AppCadastrosTiposObraRoute
+  '/cadastros/tipos-solicitacao': typeof AppCadastrosTiposSolicitacaoRoute
 }
 export interface FileRoutesByTo {
-  '/': typeof IndexRoute
+  '/access-denied': typeof AccessDeniedRoute
+  '/login': typeof LoginRoute
+  '/administracao': typeof AppAdministracaoRoute
+  '/conexos': typeof AppConexosRoute
+  '/contratos': typeof AppContratosRoute
+  '/exportacoes': typeof AppExportacoesRoute
+  '/importacoes': typeof AppImportacoesRoute
+  '/produtos': typeof AppProdutosRoute
+  '/': typeof AppIndexRoute
+  '/cadastros/funcoes': typeof AppCadastrosFuncoesRoute
+  '/cadastros/indices': typeof AppCadastrosIndicesRoute
+  '/cadastros/moedas': typeof AppCadastrosMoedasRoute
+  '/cadastros/orcamento': typeof AppCadastrosOrcamentoRoute
+  '/cadastros/origem-despesa': typeof AppCadastrosOrigemDespesaRoute
+  '/cadastros/paises': typeof AppCadastrosPaisesRoute
+  '/cadastros/pessoas': typeof AppCadastrosPessoasRoute
+  '/cadastros/situacoes-pagamento': typeof AppCadastrosSituacoesPagamentoRoute
+  '/cadastros/tipos-obra': typeof AppCadastrosTiposObraRoute
+  '/cadastros/tipos-solicitacao': typeof AppCadastrosTiposSolicitacaoRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
-  '/': typeof IndexRoute
+  '/_app': typeof AppRouteWithChildren
+  '/access-denied': typeof AccessDeniedRoute
+  '/login': typeof LoginRoute
+  '/_app/administracao': typeof AppAdministracaoRoute
+  '/_app/conexos': typeof AppConexosRoute
+  '/_app/contratos': typeof AppContratosRoute
+  '/_app/exportacoes': typeof AppExportacoesRoute
+  '/_app/importacoes': typeof AppImportacoesRoute
+  '/_app/produtos': typeof AppProdutosRoute
+  '/_app/': typeof AppIndexRoute
+  '/_app/cadastros/funcoes': typeof AppCadastrosFuncoesRoute
+  '/_app/cadastros/indices': typeof AppCadastrosIndicesRoute
+  '/_app/cadastros/moedas': typeof AppCadastrosMoedasRoute
+  '/_app/cadastros/orcamento': typeof AppCadastrosOrcamentoRoute
+  '/_app/cadastros/origem-despesa': typeof AppCadastrosOrigemDespesaRoute
+  '/_app/cadastros/paises': typeof AppCadastrosPaisesRoute
+  '/_app/cadastros/pessoas': typeof AppCadastrosPessoasRoute
+  '/_app/cadastros/situacoes-pagamento': typeof AppCadastrosSituacoesPagamentoRoute
+  '/_app/cadastros/tipos-obra': typeof AppCadastrosTiposObraRoute
+  '/_app/cadastros/tipos-solicitacao': typeof AppCadastrosTiposSolicitacaoRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/'
+  fullPaths:
+    | '/'
+    | '/access-denied'
+    | '/login'
+    | '/administracao'
+    | '/conexos'
+    | '/contratos'
+    | '/exportacoes'
+    | '/importacoes'
+    | '/produtos'
+    | '/cadastros/funcoes'
+    | '/cadastros/indices'
+    | '/cadastros/moedas'
+    | '/cadastros/orcamento'
+    | '/cadastros/origem-despesa'
+    | '/cadastros/paises'
+    | '/cadastros/pessoas'
+    | '/cadastros/situacoes-pagamento'
+    | '/cadastros/tipos-obra'
+    | '/cadastros/tipos-solicitacao'
   fileRoutesByTo: FileRoutesByTo
-  to: '/'
-  id: '__root__' | '/'
+  to:
+    | '/access-denied'
+    | '/login'
+    | '/administracao'
+    | '/conexos'
+    | '/contratos'
+    | '/exportacoes'
+    | '/importacoes'
+    | '/produtos'
+    | '/'
+    | '/cadastros/funcoes'
+    | '/cadastros/indices'
+    | '/cadastros/moedas'
+    | '/cadastros/orcamento'
+    | '/cadastros/origem-despesa'
+    | '/cadastros/paises'
+    | '/cadastros/pessoas'
+    | '/cadastros/situacoes-pagamento'
+    | '/cadastros/tipos-obra'
+    | '/cadastros/tipos-solicitacao'
+  id:
+    | '__root__'
+    | '/_app'
+    | '/access-denied'
+    | '/login'
+    | '/_app/administracao'
+    | '/_app/conexos'
+    | '/_app/contratos'
+    | '/_app/exportacoes'
+    | '/_app/importacoes'
+    | '/_app/produtos'
+    | '/_app/'
+    | '/_app/cadastros/funcoes'
+    | '/_app/cadastros/indices'
+    | '/_app/cadastros/moedas'
+    | '/_app/cadastros/orcamento'
+    | '/_app/cadastros/origem-despesa'
+    | '/_app/cadastros/paises'
+    | '/_app/cadastros/pessoas'
+    | '/_app/cadastros/situacoes-pagamento'
+    | '/_app/cadastros/tipos-obra'
+    | '/_app/cadastros/tipos-solicitacao'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
-  IndexRoute: typeof IndexRoute
+  AppRoute: typeof AppRouteWithChildren
+  AccessDeniedRoute: typeof AccessDeniedRoute
+  LoginRoute: typeof LoginRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/': {
-      id: '/'
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/access-denied': {
+      id: '/access-denied'
+      path: '/access-denied'
+      fullPath: '/access-denied'
+      preLoaderRoute: typeof AccessDeniedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_app': {
+      id: '/_app'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_app/': {
+      id: '/_app/'
       path: '/'
       fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
+      preLoaderRoute: typeof AppIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/produtos': {
+      id: '/_app/produtos'
+      path: '/produtos'
+      fullPath: '/produtos'
+      preLoaderRoute: typeof AppProdutosRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/importacoes': {
+      id: '/_app/importacoes'
+      path: '/importacoes'
+      fullPath: '/importacoes'
+      preLoaderRoute: typeof AppImportacoesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/exportacoes': {
+      id: '/_app/exportacoes'
+      path: '/exportacoes'
+      fullPath: '/exportacoes'
+      preLoaderRoute: typeof AppExportacoesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/contratos': {
+      id: '/_app/contratos'
+      path: '/contratos'
+      fullPath: '/contratos'
+      preLoaderRoute: typeof AppContratosRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/conexos': {
+      id: '/_app/conexos'
+      path: '/conexos'
+      fullPath: '/conexos'
+      preLoaderRoute: typeof AppConexosRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/administracao': {
+      id: '/_app/administracao'
+      path: '/administracao'
+      fullPath: '/administracao'
+      preLoaderRoute: typeof AppAdministracaoRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/cadastros/tipos-solicitacao': {
+      id: '/_app/cadastros/tipos-solicitacao'
+      path: '/cadastros/tipos-solicitacao'
+      fullPath: '/cadastros/tipos-solicitacao'
+      preLoaderRoute: typeof AppCadastrosTiposSolicitacaoRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/cadastros/tipos-obra': {
+      id: '/_app/cadastros/tipos-obra'
+      path: '/cadastros/tipos-obra'
+      fullPath: '/cadastros/tipos-obra'
+      preLoaderRoute: typeof AppCadastrosTiposObraRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/cadastros/situacoes-pagamento': {
+      id: '/_app/cadastros/situacoes-pagamento'
+      path: '/cadastros/situacoes-pagamento'
+      fullPath: '/cadastros/situacoes-pagamento'
+      preLoaderRoute: typeof AppCadastrosSituacoesPagamentoRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/cadastros/pessoas': {
+      id: '/_app/cadastros/pessoas'
+      path: '/cadastros/pessoas'
+      fullPath: '/cadastros/pessoas'
+      preLoaderRoute: typeof AppCadastrosPessoasRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/cadastros/paises': {
+      id: '/_app/cadastros/paises'
+      path: '/cadastros/paises'
+      fullPath: '/cadastros/paises'
+      preLoaderRoute: typeof AppCadastrosPaisesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/cadastros/origem-despesa': {
+      id: '/_app/cadastros/origem-despesa'
+      path: '/cadastros/origem-despesa'
+      fullPath: '/cadastros/origem-despesa'
+      preLoaderRoute: typeof AppCadastrosOrigemDespesaRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/cadastros/orcamento': {
+      id: '/_app/cadastros/orcamento'
+      path: '/cadastros/orcamento'
+      fullPath: '/cadastros/orcamento'
+      preLoaderRoute: typeof AppCadastrosOrcamentoRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/cadastros/moedas': {
+      id: '/_app/cadastros/moedas'
+      path: '/cadastros/moedas'
+      fullPath: '/cadastros/moedas'
+      preLoaderRoute: typeof AppCadastrosMoedasRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/cadastros/indices': {
+      id: '/_app/cadastros/indices'
+      path: '/cadastros/indices'
+      fullPath: '/cadastros/indices'
+      preLoaderRoute: typeof AppCadastrosIndicesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/cadastros/funcoes': {
+      id: '/_app/cadastros/funcoes'
+      path: '/cadastros/funcoes'
+      fullPath: '/cadastros/funcoes'
+      preLoaderRoute: typeof AppCadastrosFuncoesRouteImport
+      parentRoute: typeof AppRoute
     }
   }
 }
 
+interface AppRouteChildren {
+  AppAdministracaoRoute: typeof AppAdministracaoRoute
+  AppConexosRoute: typeof AppConexosRoute
+  AppContratosRoute: typeof AppContratosRoute
+  AppExportacoesRoute: typeof AppExportacoesRoute
+  AppImportacoesRoute: typeof AppImportacoesRoute
+  AppProdutosRoute: typeof AppProdutosRoute
+  AppIndexRoute: typeof AppIndexRoute
+  AppCadastrosFuncoesRoute: typeof AppCadastrosFuncoesRoute
+  AppCadastrosIndicesRoute: typeof AppCadastrosIndicesRoute
+  AppCadastrosMoedasRoute: typeof AppCadastrosMoedasRoute
+  AppCadastrosOrcamentoRoute: typeof AppCadastrosOrcamentoRoute
+  AppCadastrosOrigemDespesaRoute: typeof AppCadastrosOrigemDespesaRoute
+  AppCadastrosPaisesRoute: typeof AppCadastrosPaisesRoute
+  AppCadastrosPessoasRoute: typeof AppCadastrosPessoasRoute
+  AppCadastrosSituacoesPagamentoRoute: typeof AppCadastrosSituacoesPagamentoRoute
+  AppCadastrosTiposObraRoute: typeof AppCadastrosTiposObraRoute
+  AppCadastrosTiposSolicitacaoRoute: typeof AppCadastrosTiposSolicitacaoRoute
+}
+
+const AppRouteChildren: AppRouteChildren = {
+  AppAdministracaoRoute: AppAdministracaoRoute,
+  AppConexosRoute: AppConexosRoute,
+  AppContratosRoute: AppContratosRoute,
+  AppExportacoesRoute: AppExportacoesRoute,
+  AppImportacoesRoute: AppImportacoesRoute,
+  AppProdutosRoute: AppProdutosRoute,
+  AppIndexRoute: AppIndexRoute,
+  AppCadastrosFuncoesRoute: AppCadastrosFuncoesRoute,
+  AppCadastrosIndicesRoute: AppCadastrosIndicesRoute,
+  AppCadastrosMoedasRoute: AppCadastrosMoedasRoute,
+  AppCadastrosOrcamentoRoute: AppCadastrosOrcamentoRoute,
+  AppCadastrosOrigemDespesaRoute: AppCadastrosOrigemDespesaRoute,
+  AppCadastrosPaisesRoute: AppCadastrosPaisesRoute,
+  AppCadastrosPessoasRoute: AppCadastrosPessoasRoute,
+  AppCadastrosSituacoesPagamentoRoute: AppCadastrosSituacoesPagamentoRoute,
+  AppCadastrosTiposObraRoute: AppCadastrosTiposObraRoute,
+  AppCadastrosTiposSolicitacaoRoute: AppCadastrosTiposSolicitacaoRoute,
+}
+
+const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
-  IndexRoute: IndexRoute,
+  AppRoute: AppRouteWithChildren,
+  AccessDeniedRoute: AccessDeniedRoute,
+  LoginRoute: LoginRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}
