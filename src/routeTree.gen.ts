@@ -22,13 +22,13 @@ import { Route as AppAdministracaoRouteImport } from './routes/_app.administraca
 import { Route as AppCadastrosTiposSolicitacaoRouteImport } from './routes/_app.cadastros.tipos-solicitacao'
 import { Route as AppCadastrosTiposObraRouteImport } from './routes/_app.cadastros.tipos-obra'
 import { Route as AppCadastrosSituacoesPagamentoRouteImport } from './routes/_app.cadastros.situacoes-pagamento'
-import { Route as AppCadastrosPessoasRouteImport } from './routes/_app.cadastros.pessoas'
 import { Route as AppCadastrosPaisesRouteImport } from './routes/_app.cadastros.paises'
 import { Route as AppCadastrosOrigemDespesaRouteImport } from './routes/_app.cadastros.origem-despesa'
 import { Route as AppCadastrosOrcamentoRouteImport } from './routes/_app.cadastros.orcamento'
 import { Route as AppCadastrosMoedasRouteImport } from './routes/_app.cadastros.moedas'
 import { Route as AppCadastrosIndicesRouteImport } from './routes/_app.cadastros.indices'
 import { Route as AppCadastrosFuncoesRouteImport } from './routes/_app.cadastros.funcoes'
+import { Route as AppCadastrosPessoasIndexRouteImport } from './routes/_app.cadastros.pessoas.index'
 
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
@@ -96,11 +96,6 @@ const AppCadastrosSituacoesPagamentoRoute =
     path: '/cadastros/situacoes-pagamento',
     getParentRoute: () => AppRoute,
   } as any)
-const AppCadastrosPessoasRoute = AppCadastrosPessoasRouteImport.update({
-  id: '/cadastros/pessoas',
-  path: '/cadastros/pessoas',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppCadastrosPaisesRoute = AppCadastrosPaisesRouteImport.update({
   id: '/cadastros/paises',
   path: '/cadastros/paises',
@@ -132,6 +127,12 @@ const AppCadastrosFuncoesRoute = AppCadastrosFuncoesRouteImport.update({
   path: '/cadastros/funcoes',
   getParentRoute: () => AppRoute,
 } as any)
+const AppCadastrosPessoasIndexRoute =
+  AppCadastrosPessoasIndexRouteImport.update({
+    id: '/cadastros/pessoas/',
+    path: '/cadastros/pessoas/',
+    getParentRoute: () => AppRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -149,10 +150,10 @@ export interface FileRoutesByFullPath {
   '/cadastros/orcamento': typeof AppCadastrosOrcamentoRoute
   '/cadastros/origem-despesa': typeof AppCadastrosOrigemDespesaRoute
   '/cadastros/paises': typeof AppCadastrosPaisesRoute
-  '/cadastros/pessoas': typeof AppCadastrosPessoasRoute
   '/cadastros/situacoes-pagamento': typeof AppCadastrosSituacoesPagamentoRoute
   '/cadastros/tipos-obra': typeof AppCadastrosTiposObraRoute
   '/cadastros/tipos-solicitacao': typeof AppCadastrosTiposSolicitacaoRoute
+  '/cadastros/pessoas/': typeof AppCadastrosPessoasIndexRoute
 }
 export interface FileRoutesByTo {
   '/access-denied': typeof AccessDeniedRoute
@@ -170,10 +171,10 @@ export interface FileRoutesByTo {
   '/cadastros/orcamento': typeof AppCadastrosOrcamentoRoute
   '/cadastros/origem-despesa': typeof AppCadastrosOrigemDespesaRoute
   '/cadastros/paises': typeof AppCadastrosPaisesRoute
-  '/cadastros/pessoas': typeof AppCadastrosPessoasRoute
   '/cadastros/situacoes-pagamento': typeof AppCadastrosSituacoesPagamentoRoute
   '/cadastros/tipos-obra': typeof AppCadastrosTiposObraRoute
   '/cadastros/tipos-solicitacao': typeof AppCadastrosTiposSolicitacaoRoute
+  '/cadastros/pessoas': typeof AppCadastrosPessoasIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -193,10 +194,10 @@ export interface FileRoutesById {
   '/_app/cadastros/orcamento': typeof AppCadastrosOrcamentoRoute
   '/_app/cadastros/origem-despesa': typeof AppCadastrosOrigemDespesaRoute
   '/_app/cadastros/paises': typeof AppCadastrosPaisesRoute
-  '/_app/cadastros/pessoas': typeof AppCadastrosPessoasRoute
   '/_app/cadastros/situacoes-pagamento': typeof AppCadastrosSituacoesPagamentoRoute
   '/_app/cadastros/tipos-obra': typeof AppCadastrosTiposObraRoute
   '/_app/cadastros/tipos-solicitacao': typeof AppCadastrosTiposSolicitacaoRoute
+  '/_app/cadastros/pessoas/': typeof AppCadastrosPessoasIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -216,10 +217,10 @@ export interface FileRouteTypes {
     | '/cadastros/orcamento'
     | '/cadastros/origem-despesa'
     | '/cadastros/paises'
-    | '/cadastros/pessoas'
     | '/cadastros/situacoes-pagamento'
     | '/cadastros/tipos-obra'
     | '/cadastros/tipos-solicitacao'
+    | '/cadastros/pessoas/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/access-denied'
@@ -237,10 +238,10 @@ export interface FileRouteTypes {
     | '/cadastros/orcamento'
     | '/cadastros/origem-despesa'
     | '/cadastros/paises'
-    | '/cadastros/pessoas'
     | '/cadastros/situacoes-pagamento'
     | '/cadastros/tipos-obra'
     | '/cadastros/tipos-solicitacao'
+    | '/cadastros/pessoas'
   id:
     | '__root__'
     | '/_app'
@@ -259,10 +260,10 @@ export interface FileRouteTypes {
     | '/_app/cadastros/orcamento'
     | '/_app/cadastros/origem-despesa'
     | '/_app/cadastros/paises'
-    | '/_app/cadastros/pessoas'
     | '/_app/cadastros/situacoes-pagamento'
     | '/_app/cadastros/tipos-obra'
     | '/_app/cadastros/tipos-solicitacao'
+    | '/_app/cadastros/pessoas/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -364,13 +365,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppCadastrosSituacoesPagamentoRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/cadastros/pessoas': {
-      id: '/_app/cadastros/pessoas'
-      path: '/cadastros/pessoas'
-      fullPath: '/cadastros/pessoas'
-      preLoaderRoute: typeof AppCadastrosPessoasRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/_app/cadastros/paises': {
       id: '/_app/cadastros/paises'
       path: '/cadastros/paises'
@@ -413,6 +407,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppCadastrosFuncoesRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/cadastros/pessoas/': {
+      id: '/_app/cadastros/pessoas/'
+      path: '/cadastros/pessoas'
+      fullPath: '/cadastros/pessoas/'
+      preLoaderRoute: typeof AppCadastrosPessoasIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
@@ -430,10 +431,10 @@ interface AppRouteChildren {
   AppCadastrosOrcamentoRoute: typeof AppCadastrosOrcamentoRoute
   AppCadastrosOrigemDespesaRoute: typeof AppCadastrosOrigemDespesaRoute
   AppCadastrosPaisesRoute: typeof AppCadastrosPaisesRoute
-  AppCadastrosPessoasRoute: typeof AppCadastrosPessoasRoute
   AppCadastrosSituacoesPagamentoRoute: typeof AppCadastrosSituacoesPagamentoRoute
   AppCadastrosTiposObraRoute: typeof AppCadastrosTiposObraRoute
   AppCadastrosTiposSolicitacaoRoute: typeof AppCadastrosTiposSolicitacaoRoute
+  AppCadastrosPessoasIndexRoute: typeof AppCadastrosPessoasIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -450,10 +451,10 @@ const AppRouteChildren: AppRouteChildren = {
   AppCadastrosOrcamentoRoute: AppCadastrosOrcamentoRoute,
   AppCadastrosOrigemDespesaRoute: AppCadastrosOrigemDespesaRoute,
   AppCadastrosPaisesRoute: AppCadastrosPaisesRoute,
-  AppCadastrosPessoasRoute: AppCadastrosPessoasRoute,
   AppCadastrosSituacoesPagamentoRoute: AppCadastrosSituacoesPagamentoRoute,
   AppCadastrosTiposObraRoute: AppCadastrosTiposObraRoute,
   AppCadastrosTiposSolicitacaoRoute: AppCadastrosTiposSolicitacaoRoute,
+  AppCadastrosPessoasIndexRoute: AppCadastrosPessoasIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
@@ -466,3 +467,13 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { startInstance } from './start.ts'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
+  }
+}
