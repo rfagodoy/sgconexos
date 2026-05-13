@@ -1,0 +1,350 @@
+import { useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { toast } from "sonner";
+import { Plus, Trash2, Save, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
+import { pessoaSchema } from "@/lib/pessoas/schema";
+import {
+  maskCNPJ,
+  maskCPF,
+  maskCelular,
+  maskFixo,
+} from "@/lib/pessoas/validators";
+import {
+  TIPO_CADASTRO_LABEL,
+  type Pessoa,
+  type TipoCadastro,
+} from "@/lib/pessoas/types";
+import { createPessoa, updatePessoa } from "@/lib/pessoas/store";
+
+interface PessoaFormProps {
+  initial?: Pessoa;
+  mode: "create" | "edit";
+}
+
+const tipos: TipoCadastro[] = [
+  "PF_BRASILEIRA",
+  "PF_ESTRANGEIRA",
+  "PJ_BRASILEIRA",
+  "PJ_ESTRANGEIRA",
+];
+
+export function PessoaForm({ initial, mode }: PessoaFormProps) {
+  const navigate = useNavigate();
+  const [tipoCadastro, setTipoCadastro] = useState<TipoCadastro>(
+    initial?.tipoCadastro ?? "PJ_BRASILEIRA",
+  );
+  const [nome, setNome] = useState(initial?.nome ?? "");
+  const [cpf, setCpf] = useState(initial?.cpf ?? "");
+  const [cnpj, setCnpj] = useState(initial?.cnpj ?? "");
+  const [numeroIdentificacao, setNumeroIdentificacao] = useState(
+    initial?.numeroIdentificacao ?? "",
+  );
+  const [codigoSap, setCodigoSap] = useState(initial?.codigoSap ?? "");
+  const [email, setEmail] = useState(initial?.email ?? "");
+  const [celulares, setCelulares] = useState<string[]>(
+    initial?.telefonesCelular?.length ? initial.telefonesCelular : [""],
+  );
+  const [fixos, setFixos] = useState<string[]>(
+    initial?.telefonesFixo?.length ? initial.telefonesFixo : [""],
+  );
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitting, setSubmitting] = useState(false);
+
+  const isPFBR = tipoCadastro === "PF_BRASILEIRA";
+  const isPJBR = tipoCadastro === "PJ_BRASILEIRA";
+  const isEstrangeiro =
+    tipoCadastro === "PF_ESTRANGEIRA" || tipoCadastro === "PJ_ESTRANGEIRA";
+
+  function updateList(
+    list: string[],
+    setList: (l: string[]) => void,
+    idx: number,
+    value: string,
+  ) {
+    const next = [...list];
+    next[idx] = value;
+    setList(next);
+  }
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+
+    const payload = {
+      tipoCadastro,
+      nome,
+      codigoSap,
+      email,
+      telefonesCelular: celulares.filter(Boolean),
+      telefonesFixo: fixos.filter(Boolean),
+      status: initial?.status ?? "ATIVO",
+      ...(isPFBR ? { cpf } : {}),
+      ...(isPJBR ? { cnpj } : {}),
+      ...(isEstrangeiro ? { numeroIdentificacao } : {}),
+    };
+
+    const result = pessoaSchema.safeParse(payload);
+    if (!result.success) {
+      const fieldErrors: Record<string, string> = {};
+      for (const issue of result.error.issues) {
+        const k = issue.path[0]?.toString() ?? "_";
+        if (!fieldErrors[k]) fieldErrors[k] = issue.message;
+      }
+      setErrors(fieldErrors);
+      setSubmitting(false);
+      toast.error("Verifique os campos destacados.");
+      return;
+    }
+
+    setErrors({});
+    if (mode === "create") {
+      const created = createPessoa(result.data as Omit<Pessoa, "id" | "criadoEm" | "atualizadoEm">);
+      toast.success("Pessoa cadastrada com sucesso.");
+      navigate({ to: "/cadastros/pessoas/$id", params: { id: created.id } });
+    } else if (initial) {
+      updatePessoa(initial.id, result.data as Partial<Pessoa>);
+      toast.success("Pessoa atualizada com sucesso.");
+      navigate({ to: "/cadastros/pessoas/$id", params: { id: initial.id } });
+    }
+    setSubmitting(false);
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Tipo de cadastro</CardTitle>
+          <CardDescription>
+            A escolha define quais documentos serão exigidos.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <RadioGroup
+            value={tipoCadastro}
+            onValueChange={(v) => setTipoCadastro(v as TipoCadastro)}
+            className="grid gap-3 sm:grid-cols-2"
+          >
+            {tipos.map((t) => (
+              <label
+                key={t}
+                htmlFor={`tipo-${t}`}
+                className="flex cursor-pointer items-center gap-3 rounded-md border border-input bg-background p-3 text-sm hover:bg-accent has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-accent"
+              >
+                <RadioGroupItem value={t} id={`tipo-${t}`} />
+                <span>{TIPO_CADASTRO_LABEL[t]}</span>
+              </label>
+            ))}
+          </RadioGroup>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Identificação</CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-4 sm:grid-cols-2">
+          <Field
+            label="Nome / Razão Social"
+            required
+            error={errors.nome}
+            className="sm:col-span-2"
+          >
+            <Input
+              value={nome}
+              maxLength={100}
+              onChange={(e) => setNome(e.target.value)}
+              placeholder="Ex.: Globosat Programadora Ltda."
+            />
+          </Field>
+
+          {isPFBR && (
+            <Field label="CPF" required error={errors.cpf}>
+              <Input
+                value={cpf}
+                onChange={(e) => setCpf(maskCPF(e.target.value))}
+                placeholder="000.000.000-00"
+                inputMode="numeric"
+              />
+            </Field>
+          )}
+
+          {isPJBR && (
+            <Field label="CNPJ" required error={errors.cnpj}>
+              <Input
+                value={cnpj}
+                onChange={(e) => setCnpj(maskCNPJ(e.target.value))}
+                placeholder="00.000.000/0000-00"
+                inputMode="numeric"
+              />
+            </Field>
+          )}
+
+          {isEstrangeiro && (
+            <Field
+              label="Número de identificação"
+              required
+              error={errors.numeroIdentificacao}
+            >
+              <Input
+                value={numeroIdentificacao}
+                maxLength={15}
+                onChange={(e) => setNumeroIdentificacao(e.target.value.toUpperCase())}
+                placeholder="Ex.: GB123456789"
+              />
+            </Field>
+          )}
+
+          <Field label="Código SAP" required error={errors.codigoSap}>
+            <Input
+              value={codigoSap}
+              maxLength={10}
+              inputMode="numeric"
+              onChange={(e) => setCodigoSap(e.target.value.replace(/\D/g, ""))}
+              placeholder="Somente números"
+            />
+          </Field>
+
+          <Field label="E-mail" required error={errors.email} className="sm:col-span-2">
+            <Input
+              type="email"
+              value={email}
+              maxLength={75}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="contato@empresa.com"
+            />
+          </Field>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Contatos</CardTitle>
+          <CardDescription>
+            Telefones são opcionais. Você pode adicionar quantos forem necessários.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-6 lg:grid-cols-2">
+          <PhoneList
+            label="Telefone celular"
+            placeholder="(XX) XXXXX-XXXX"
+            values={celulares}
+            error={errors.telefonesCelular}
+            onChange={(idx, v) =>
+              updateList(celulares, setCelulares, idx, maskCelular(v))
+            }
+            onAdd={() => setCelulares([...celulares, ""])}
+            onRemove={(idx) =>
+              setCelulares(celulares.filter((_, i) => i !== idx) || [""])
+            }
+          />
+          <PhoneList
+            label="Telefone fixo"
+            placeholder="(XX) XXXX-XXXX"
+            values={fixos}
+            error={errors.telefonesFixo}
+            onChange={(idx, v) => updateList(fixos, setFixos, idx, maskFixo(v))}
+            onAdd={() => setFixos([...fixos, ""])}
+            onRemove={(idx) => setFixos(fixos.filter((_, i) => i !== idx) || [""])}
+          />
+        </CardContent>
+      </Card>
+
+      <Separator />
+
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => navigate({ to: "/cadastros/pessoas" })}
+        >
+          <X /> Cancelar
+        </Button>
+        <Button type="submit" disabled={submitting}>
+          <Save /> {mode === "create" ? "Cadastrar" : "Salvar alterações"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function Field({
+  label,
+  required,
+  error,
+  children,
+  className,
+}: {
+  label: string;
+  required?: boolean;
+  error?: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={className}>
+      <Label className="mb-1.5 block">
+        {label}
+        {required && <span className="ml-0.5 text-destructive">*</span>}
+      </Label>
+      {children}
+      {error && <p className="mt-1 text-xs font-medium text-destructive">{error}</p>}
+    </div>
+  );
+}
+
+function PhoneList({
+  label,
+  placeholder,
+  values,
+  error,
+  onChange,
+  onAdd,
+  onRemove,
+}: {
+  label: string;
+  placeholder: string;
+  values: string[];
+  error?: string;
+  onChange: (idx: number, v: string) => void;
+  onAdd: () => void;
+  onRemove: (idx: number) => void;
+}) {
+  return (
+    <div>
+      <div className="mb-2 flex items-center justify-between">
+        <Label>{label}</Label>
+        <Button type="button" size="sm" variant="ghost" onClick={onAdd}>
+          <Plus /> Adicionar
+        </Button>
+      </div>
+      <div className="space-y-2">
+        {values.map((v, idx) => (
+          <div key={idx} className="flex items-center gap-2">
+            <Input
+              value={v}
+              placeholder={placeholder}
+              onChange={(e) => onChange(idx, e.target.value)}
+              inputMode="numeric"
+            />
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              onClick={() => onRemove(idx)}
+              aria-label="Remover"
+            >
+              <Trash2 />
+            </Button>
+          </div>
+        ))}
+      </div>
+      {error && <p className="mt-1 text-xs font-medium text-destructive">{error}</p>}
+    </div>
+  );
+}
