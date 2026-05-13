@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AccessDeniedRouteImport } from './routes/access-denied'
+import { Route as AppRouteImport } from './routes/_app'
 
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
@@ -22,29 +23,37 @@ const AccessDeniedRoute = AccessDeniedRouteImport.update({
   path: '/access-denied',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppRoute = AppRouteImport.update({
+  id: '/_app',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
+  '/': typeof AppRoute
   '/access-denied': typeof AccessDeniedRoute
   '/login': typeof LoginRoute
 }
 export interface FileRoutesByTo {
+  '/': typeof AppRoute
   '/access-denied': typeof AccessDeniedRoute
   '/login': typeof LoginRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
+  '/_app': typeof AppRoute
   '/access-denied': typeof AccessDeniedRoute
   '/login': typeof LoginRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/access-denied' | '/login'
+  fullPaths: '/' | '/access-denied' | '/login'
   fileRoutesByTo: FileRoutesByTo
-  to: '/access-denied' | '/login'
-  id: '__root__' | '/access-denied' | '/login'
+  to: '/' | '/access-denied' | '/login'
+  id: '__root__' | '/_app' | '/access-denied' | '/login'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  AppRoute: typeof AppRoute
   AccessDeniedRoute: typeof AccessDeniedRoute
   LoginRoute: typeof LoginRoute
 }
@@ -65,10 +74,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AccessDeniedRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_app': {
+      id: '/_app'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
+  AppRoute: AppRoute,
   AccessDeniedRoute: AccessDeniedRoute,
   LoginRoute: LoginRoute,
 }
