@@ -1,0 +1,42 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ArrowLeft } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { PessoaForm } from "@/components/pessoas/pessoa-form";
+import { usePessoa } from "@/lib/pessoas/store";
+
+export const Route = createFileRoute("/_app/cadastros/pessoas/$id/editar")({
+  component: EditarPessoaPage,
+});
+
+function EditarPessoaPage() {
+  const { id } = Route.useParams();
+  const pessoa = usePessoa(id);
+
+  if (!pessoa) {
+    return (
+      <div className="space-y-4">
+        <p className="text-sm text-muted-foreground">Cadastro não encontrado.</p>
+        <Button asChild variant="outline">
+          <Link to="/cadastros/pessoas">Voltar à lista</Link>
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center gap-3">
+        <Button asChild size="icon" variant="ghost">
+          <Link to="/cadastros/pessoas/$id" params={{ id: pessoa.id }}>
+            <ArrowLeft />
+          </Link>
+        </Button>
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Editar cadastro</h1>
+          <p className="text-sm text-muted-foreground">{pessoa.nome}</p>
+        </div>
+      </div>
+      <PessoaForm mode="edit" initial={pessoa} />
+    </div>
+  );
+}
