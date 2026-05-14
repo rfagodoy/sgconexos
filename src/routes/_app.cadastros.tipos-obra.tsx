@@ -1,11 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PagePlaceholder } from "@/components/page-placeholder";
+import { LookupCrud } from "@/components/lookups/lookup-crud";
+import { tiposObraStore } from "@/lib/lookups/stores";
 
 export const Route = createFileRoute("/_app/cadastros/tipos-obra")({
   component: () => (
-    <PagePlaceholder
+    <LookupCrud
       title="Tipos de obra"
       description="Classificação dos tipos de obras controladas pelo sistema."
+      nomeLabel="Tipo de obra"
+      store={tiposObraStore}
     />
   ),
 });

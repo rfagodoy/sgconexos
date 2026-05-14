@@ -1,11 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PagePlaceholder } from "@/components/page-placeholder";
+import { LookupCrud } from "@/components/lookups/lookup-crud";
+import { situacoesPagamentoStore } from "@/lib/lookups/stores";
 
 export const Route = createFileRoute("/_app/cadastros/situacoes-pagamento")({
   component: () => (
-    <PagePlaceholder
+    <LookupCrud
       title="Situações de pagamento"
       description="Estados possíveis de pagamento de um registro de conexo."
+      nomeLabel="Origem / Situação"
+      store={situacoesPagamentoStore}
     />
   ),
 });

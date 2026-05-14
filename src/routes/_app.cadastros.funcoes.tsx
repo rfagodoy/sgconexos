@@ -1,11 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PagePlaceholder } from "@/components/page-placeholder";
+import { LookupCrud } from "@/components/lookups/lookup-crud";
+import { funcoesStore, funcoesExtraFields } from "@/lib/lookups/stores";
 
 export const Route = createFileRoute("/_app/cadastros/funcoes")({
   component: () => (
-    <PagePlaceholder
+    <LookupCrud
       title="Funções"
       description="Funções exercidas pelas pessoas vinculadas a uma obra."
+      nomeLabel="Função"
+      store={funcoesStore}
+      extraFields={funcoesExtraFields}
     />
   ),
 });
