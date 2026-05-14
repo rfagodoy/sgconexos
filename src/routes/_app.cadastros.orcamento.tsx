@@ -1,11 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PagePlaceholder } from "@/components/page-placeholder";
+import { LookupCrud } from "@/components/lookups/lookup-crud";
+import { orcamentoStore } from "@/lib/lookups/stores";
 
 export const Route = createFileRoute("/_app/cadastros/orcamento")({
   component: () => (
-    <PagePlaceholder
+    <LookupCrud
       title="Orçamento"
       description="Definição e acompanhamento de orçamentos por área."
+      nomeLabel="Descrição"
+      store={orcamentoStore}
     />
   ),
 });
