@@ -70,6 +70,10 @@ type Props = {
   nomeLabel: string;
   store: LookupStore;
   extraFields?: ExtraField[];
+  /** Tamanho máximo do nome (default 50). */
+  nameMaxLength?: number;
+  /** Label customizado da coluna/input de código (default "Código"). */
+  codeLabel?: string;
 };
 
 export function LookupCrud({
@@ -78,6 +82,8 @@ export function LookupCrud({
   nomeLabel,
   store,
   extraFields = [],
+  nameMaxLength = 50,
+  codeLabel = "Código",
 }: Props) {
   const items = store.use();
   const [busca, setBusca] = useState("");
@@ -94,7 +100,7 @@ export function LookupCrud({
         if (statusFiltro !== "TODOS" && i.status !== statusFiltro) return false;
         if (!q) return true;
         if (i.nome.toLowerCase().includes(q)) return true;
-        if (i.codigo.includes(q)) return true;
+        if (i.codigo.toLowerCase().includes(q)) return true;
         return false;
       });
   }, [items, busca, statusFiltro]);
@@ -155,7 +161,7 @@ export function LookupCrud({
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-24">Código</TableHead>
+                <TableHead className="w-24">{codeLabel}</TableHead>
                 <TableHead>{nomeLabel}</TableHead>
                 {extraFields.map((f) => (
                   <TableHead key={f.key}>{f.label}</TableHead>
@@ -168,7 +174,7 @@ export function LookupCrud({
               {filtrados.length === 0 && (
                 <TableRow>
                   <TableCell
-                    colSpan={3 + extraFields.length}
+                    colSpan={4 + extraFields.length}
                     className="h-24 text-center text-sm text-muted-foreground"
                   >
                     Nenhum registro encontrado.
@@ -250,12 +256,19 @@ export function LookupCrud({
         onOpenChange={setCreating}
         title={`Novo registro — ${title}`}
         nomeLabel={nomeLabel}
+        codeLabel={codeLabel}
+        nameMaxLength={nameMaxLength}
         extraFields={extraFields}
-        nextCodigo={nextCodigoPreview(items)}
+        store={store}
         onSubmit={(data) => {
+          if (store.codeMode === "manual" && data.codigo && store.isCodigoTaken(data.codigo)) {
+            toast.error("Já existe um registro com este código.");
+            return false;
+          }
           store.create(data);
           toast.success("Registro criado.");
           setCreating(false);
+          return true;
         }}
       />
 
@@ -264,14 +277,25 @@ export function LookupCrud({
         onOpenChange={(o) => !o && setEditing(null)}
         title={`Editar registro — ${title}`}
         nomeLabel={nomeLabel}
+        codeLabel={codeLabel}
+        nameMaxLength={nameMaxLength}
         extraFields={extraFields}
+        store={store}
         initial={editing ?? undefined}
-        nextCodigo={editing?.codigo ?? ""}
         onSubmit={(data) => {
-          if (!editing) return;
+          if (!editing) return false;
+          if (
+            store.codeMode === "manual" &&
+            data.codigo &&
+            store.isCodigoTaken(data.codigo, editing.id)
+          ) {
+            toast.error("Já existe um registro com este código.");
+            return false;
+          }
           store.update(editing.id, data);
           toast.success("Registro atualizado.");
           setEditing(null);
+          return true;
         }}
       />
 
@@ -307,20 +331,21 @@ export function LookupCrud({
   );
 }
 
-function nextCodigoPreview(items: LookupItem[]): string {
-  const max = items.reduce((acc, i) => Math.max(acc, parseInt(i.codigo, 10) || 0), 0);
-  return (max + 1).toString().padStart(2, "0");
-}
-
 type FormDialogProps = {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   title: string;
   nomeLabel: string;
+  codeLabel: string;
+  nameMaxLength: number;
   extraFields: ExtraField[];
-  nextCodigo: string;
+  store: LookupStore;
   initial?: LookupItem;
-  onSubmit: (data: { nome: string; extra?: Record<string, string> }) => void;
+  onSubmit: (data: {
+    nome: string;
+    codigo?: string;
+    extra?: Record<string, string>;
+  }) => boolean;
 };
 
 function LookupFormDialog({
@@ -328,30 +353,41 @@ function LookupFormDialog({
   onOpenChange,
   title,
   nomeLabel,
+  codeLabel,
+  nameMaxLength,
   extraFields,
-  nextCodigo,
+  store,
   initial,
   onSubmit,
 }: FormDialogProps) {
   const [nome, setNome] = useState("");
+  const [codigo, setCodigo] = useState("");
   const [extra, setExtra] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  // sincroniza estado quando abre
-  useMemoEffect(() => {
+  useEffect(() => {
     if (open) {
       setNome(initial?.nome ?? "");
+      setCodigo(initial?.codigo ?? (store.codeMode === "auto" ? store.nextCodigo() : ""));
       setExtra(initial?.extra ?? {});
       setErrors({});
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initial?.id]);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const errs: Record<string, string> = {};
-    const trimmed = nome.trim();
-    if (!trimmed) errs.nome = "Campo obrigatório.";
-    if (trimmed.length > 50) errs.nome = "Máximo 50 caracteres.";
+    const trimmedNome = nome.trim();
+    const trimmedCodigo = codigo.trim();
+    if (!trimmedNome) errs.nome = "Campo obrigatório.";
+    else if (trimmedNome.length > nameMaxLength)
+      errs.nome = `Máximo ${nameMaxLength} caracteres.`;
+    if (store.codeMode === "manual") {
+      if (!trimmedCodigo) errs.codigo = "Campo obrigatório.";
+      else if (trimmedCodigo.length > store.codeLength)
+        errs.codigo = `Máximo ${store.codeLength} caracteres.`;
+    }
     for (const f of extraFields) {
       if (f.required && !extra[f.key]) errs[f.key] = "Campo obrigatório.";
     }
@@ -359,8 +395,14 @@ function LookupFormDialog({
       setErrors(errs);
       return;
     }
-    onSubmit({ nome: trimmed, extra: extraFields.length ? extra : undefined });
+    onSubmit({
+      nome: trimmedNome,
+      codigo: store.codeMode === "manual" ? trimmedCodigo : undefined,
+      extra: extraFields.length ? extra : undefined,
+    });
   }
+
+  const codeReadOnly = store.codeMode === "auto";
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -368,14 +410,29 @@ function LookupFormDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            O código é gerado automaticamente e não pode ser editado.
+            {codeReadOnly
+              ? "O código é gerado automaticamente e não pode ser editado."
+              : `Informe um código único de até ${store.codeLength} caracteres.`}
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid gap-2">
-            <Label htmlFor="codigo">Código</Label>
-            <Input id="codigo" value={nextCodigo} readOnly disabled className="font-mono w-24" />
+            <Label htmlFor="codigo">
+              {codeLabel} {!codeReadOnly && <span className="text-destructive">*</span>}
+            </Label>
+            <Input
+              id="codigo"
+              value={codigo}
+              onChange={(e) =>
+                setCodigo(e.target.value.toUpperCase().slice(0, store.codeLength))
+              }
+              readOnly={codeReadOnly}
+              disabled={codeReadOnly}
+              maxLength={store.codeLength}
+              className="font-mono w-28"
+            />
+            {errors.codigo && <p className="text-xs text-destructive">{errors.codigo}</p>}
           </div>
 
           <div className="grid gap-2">
@@ -386,7 +443,7 @@ function LookupFormDialog({
               id="nome"
               value={nome}
               onChange={(e) => setNome(e.target.value)}
-              maxLength={50}
+              maxLength={nameMaxLength}
               autoFocus
             />
             {errors.nome && <p className="text-xs text-destructive">{errors.nome}</p>}
@@ -439,9 +496,4 @@ function LookupFormDialog({
       </DialogContent>
     </Dialog>
   );
-}
-
-function useMemoEffect(fn: () => void, deps: unknown[]) {
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(fn, deps);
 }
