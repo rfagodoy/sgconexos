@@ -1,11 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PagePlaceholder } from "@/components/page-placeholder";
+import { LookupCrud } from "@/components/lookups/lookup-crud";
+import { indicesReajusteStore } from "@/lib/lookups/stores";
 
 export const Route = createFileRoute("/_app/cadastros/indices")({
   component: () => (
-    <PagePlaceholder
+    <LookupCrud
       title="Índices de reajuste"
       description="Índices econômicos aplicáveis ao reajuste de contratos."
+      nomeLabel="Descrição"
+      store={indicesReajusteStore}
     />
   ),
 });
