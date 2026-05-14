@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Plus,
   Search,
@@ -441,8 +441,7 @@ function LookupFormDialog({
   );
 }
 
-// pequeno helper para evitar import extra
-import { useEffect } from "react";
 function useMemoEffect(fn: () => void, deps: unknown[]) {
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(fn, deps);
 }
