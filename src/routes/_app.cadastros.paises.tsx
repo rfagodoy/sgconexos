@@ -1,11 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PagePlaceholder } from "@/components/page-placeholder";
+import { LookupCrud } from "@/components/lookups/lookup-crud";
+import { paisesStore } from "@/lib/lookups/stores";
 
 export const Route = createFileRoute("/_app/cadastros/paises")({
   component: () => (
-    <PagePlaceholder
+    <LookupCrud
       title="Países"
       description="Tabela de países utilizada nos cadastros e contratos."
+      nomeLabel="Descrição"
+      store={paisesStore}
     />
   ),
 });
