@@ -49,6 +49,55 @@ export const funcoesStore = createLookupStore({
   ],
 });
 
+// ===== Cadastros com código manual (texto, 3 caracteres) =====
+
+export const paisesStore = createLookupStore({
+  storageKey: "conexos:paises:v1",
+  codeMode: "manual",
+  codeLength: 3,
+  seed: [
+    { codigo: "BRA", nome: "Brasil" },
+    { codigo: "USA", nome: "Estados Unidos" },
+    { codigo: "GBR", nome: "Reino Unido" },
+    { codigo: "PRT", nome: "Portugal" },
+    { codigo: "ESP", nome: "Espanha" },
+    { codigo: "FRA", nome: "França" },
+    { codigo: "ITA", nome: "Itália" },
+    { codigo: "DEU", nome: "Alemanha" },
+    { codigo: "ARG", nome: "Argentina" },
+    { codigo: "MEX", nome: "México" },
+  ],
+});
+
+export const moedasStore = createLookupStore({
+  storageKey: "conexos:moedas:v1",
+  codeMode: "manual",
+  codeLength: 3,
+  seed: [
+    { codigo: "BRL", nome: "Real" },
+    { codigo: "EUR", nome: "Euro" },
+    { codigo: "GBP", nome: "Libra" },
+    { codigo: "USD", nome: "Dólar Americano" },
+  ],
+});
+
+export const indicesReajusteStore = createLookupStore({
+  storageKey: "conexos:indices-reajuste:v1",
+  codeMode: "manual",
+  codeLength: 3,
+  seed: [
+    { codigo: "01", nome: "IPCA" },
+    { codigo: "02", nome: "IGP-M" },
+  ],
+});
+
+export const orcamentoStore = createLookupStore({
+  storageKey: "conexos:orcamento:v1",
+  codeMode: "manual",
+  codeLength: 3,
+  seed: [],
+});
+
 export const funcoesExtraFields: ExtraField[] = [
   {
     key: "considerar",
