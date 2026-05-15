@@ -1,0 +1,334 @@
+import { useMemo, useState } from "react";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import {
+  Plus,
+  Search,
+  MoreHorizontal,
+  Eye,
+  Pencil,
+  Trash2,
+  Power,
+  PowerOff,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { toast } from "sonner";
+import {
+  useContratos,
+  deleteContrato,
+  toggleStatusContrato,
+} from "@/lib/contratos/store";
+import { TIPO_CONTRATO_LABEL, type TipoContrato } from "@/lib/contratos/types";
+import { usePessoas } from "@/lib/pessoas/store";
+import { moedasStore } from "@/lib/lookups/stores";
+
+export const Route = createFileRoute("/_app/contratos/")({
+  component: ContratosListPage,
+});
+
+function fmtDate(d: string) {
+  if (!d) return "—";
+  const [y, m, day] = d.split("-");
+  return `${day}/${m}/${y}`;
+}
+
+function ContratosListPage() {
+  const contratos = useContratos();
+  const pessoas = usePessoas();
+  const moedas = moedasStore.use();
+  const navigate = useNavigate();
+  const [busca, setBusca] = useState("");
+  const [tipo, setTipo] = useState<TipoContrato | "TODOS">("TODOS");
+  const [status, setStatus] = useState<"TODOS" | "ATIVO" | "INATIVO">("TODOS");
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+
+  const filtrados = useMemo(() => {
+    const q = busca.trim().toLowerCase();
+    return contratos.filter((c) => {
+      if (tipo !== "TODOS" && c.tipoContrato !== tipo) return false;
+      if (status !== "TODOS" && c.status !== status) return false;
+      if (!q) return true;
+      const partesNomes = c.partes
+        .map((p) => pessoas.find((x) => x.id === p.pessoaId)?.nome ?? "")
+        .join(" ")
+        .toLowerCase();
+      return (
+        c.numeroContrato.toLowerCase().includes(q) ||
+        (c.numeroContratoSUse ?? "").toLowerCase().includes(q) ||
+        partesNomes.includes(q)
+      );
+    });
+  }, [contratos, pessoas, busca, tipo, status]);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Contratos</h1>
+          <p className="text-sm text-muted-foreground">
+            Gestão de contratos de venda e de serviços artísticos.
+          </p>
+        </div>
+        <Button onClick={() => navigate({ to: "/contratos/novo" })}>
+          <Plus /> Novo contrato
+        </Button>
+      </div>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">Busca e filtros</CardTitle>
+          <CardDescription>
+            Pesquise por número, sUse ou nome dos envolvidos.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 md:grid-cols-[1fr_220px_180px]">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              placeholder="Buscar..."
+              className="pl-9"
+            />
+          </div>
+          <Select value={tipo} onValueChange={(v) => setTipo(v as typeof tipo)}>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="TODOS">Todos os tipos</SelectItem>
+              <SelectItem value="VENDA">Venda</SelectItem>
+              <SelectItem value="SERVICOS_ARTISTICOS">Serviços artísticos</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={status} onValueChange={(v) => setStatus(v as typeof status)}>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="TODOS">Todos os status</SelectItem>
+              <SelectItem value="ATIVO">Ativos</SelectItem>
+              <SelectItem value="INATIVO">Inativos</SelectItem>
+            </SelectContent>
+          </Select>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-1.5"></TableHead>
+                <TableHead>Número</TableHead>
+                <TableHead>Tipo</TableHead>
+                <TableHead>Envolvidos</TableHead>
+                <TableHead>Vigência</TableHead>
+                <TableHead>Moeda</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="w-12 text-right">Ações</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filtrados.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={8} className="h-24 text-center text-sm text-muted-foreground">
+                    Nenhum contrato encontrado.
+                  </TableCell>
+                </TableRow>
+              )}
+              {filtrados.map((c) => {
+                const moeda = moedas.find((m) => m.id === c.moedaId);
+                const isServicos = c.tipoContrato === "SERVICOS_ARTISTICOS";
+                return (
+                  <TableRow key={c.id}>
+                    <TableCell
+                      className={`p-0 ${isServicos ? "bg-indigo-500" : "bg-amber-500"}`}
+                    />
+                    <TableCell className="font-medium font-mono">
+                      <Link
+                        to="/contratos/$id"
+                        params={{ id: c.id }}
+                        className="hover:underline"
+                      >
+                        {c.numeroContrato}
+                      </Link>
+                      {c.numeroContratoSUse && (
+                        <div className="text-[10px] text-muted-foreground">
+                          sUse: {c.numeroContratoSUse}
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        className={
+                          isServicos
+                            ? "bg-indigo-100 text-indigo-700 hover:bg-indigo-100"
+                            : "bg-amber-100 text-amber-800 hover:bg-amber-100"
+                        }
+                      >
+                        {TIPO_CONTRATO_LABEL[c.tipoContrato]}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-sm">
+                      {c.partes
+                        .map(
+                          (p) =>
+                            pessoas.find((x) => x.id === p.pessoaId)?.nome ??
+                            "(removida)",
+                        )
+                        .join(", ")}
+                    </TableCell>
+                    <TableCell className="text-sm tabular-nums">
+                      {fmtDate(c.inicioVigencia)} → {fmtDate(c.terminoVigencia)}
+                    </TableCell>
+                    <TableCell className="text-sm">
+                      {moeda ? `${moeda.codigo}` : "—"}
+                    </TableCell>
+                    <TableCell>
+                      {c.status === "ATIVO" ? (
+                        <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">
+                          Ativo
+                        </Badge>
+                      ) : (
+                        <Badge variant="secondary">Inativo</Badge>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button size="icon" variant="ghost" aria-label="Ações">
+                            <MoreHorizontal />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem
+                            onClick={() =>
+                              navigate({ to: "/contratos/$id", params: { id: c.id } })
+                            }
+                          >
+                            <Eye /> Visualizar
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() =>
+                              navigate({
+                                to: "/contratos/$id/editar",
+                                params: { id: c.id },
+                              })
+                            }
+                          >
+                            <Pencil /> Editar
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => {
+                              toggleStatusContrato(c.id);
+                              toast.success(
+                                c.status === "ATIVO"
+                                  ? "Contrato inativado."
+                                  : "Contrato ativado.",
+                              );
+                            }}
+                          >
+                            {c.status === "ATIVO" ? (
+                              <>
+                                <PowerOff /> Inativar
+                              </>
+                            ) : (
+                              <>
+                                <Power /> Ativar
+                              </>
+                            )}
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            className="text-destructive focus:text-destructive"
+                            onClick={() => setConfirmDelete(c.id)}
+                          >
+                            <Trash2 /> Excluir
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+
+      <p className="text-xs text-muted-foreground">
+        {filtrados.length} de {contratos.length} contrato(s)
+      </p>
+
+      <AlertDialog
+        open={!!confirmDelete}
+        onOpenChange={(open) => !open && setConfirmDelete(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir contrato?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Esta ação é permanente. Para preservar histórico, considere inativar.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (confirmDelete) {
+                  deleteContrato(confirmDelete);
+                  toast.success("Contrato excluído.");
+                }
+                setConfirmDelete(null);
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Excluir
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
