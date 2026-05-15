@@ -1,0 +1,42 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ArrowLeft } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { ContratoForm } from "@/components/contratos/contrato-form";
+import { useContrato } from "@/lib/contratos/store";
+
+export const Route = createFileRoute("/_app/contratos/$id/editar")({
+  component: EditarContratoPage,
+});
+
+function EditarContratoPage() {
+  const { id } = Route.useParams();
+  const contrato = useContrato(id);
+
+  if (!contrato) {
+    return (
+      <div className="space-y-4">
+        <p className="text-sm text-muted-foreground">Contrato não encontrado.</p>
+        <Button asChild variant="outline">
+          <Link to="/contratos">Voltar à lista</Link>
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center gap-3">
+        <Button asChild size="icon" variant="ghost">
+          <Link to="/contratos/$id" params={{ id: contrato.id }}>
+            <ArrowLeft />
+          </Link>
+        </Button>
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Editar contrato</h1>
+          <p className="text-sm text-muted-foreground">{contrato.numeroContrato}</p>
+        </div>
+      </div>
+      <ContratoForm mode="edit" initial={contrato} />
+    </div>
+  );
+}

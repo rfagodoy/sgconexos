@@ -1,0 +1,29 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { ArrowLeft } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { ContratoForm } from "@/components/contratos/contrato-form";
+
+export const Route = createFileRoute("/_app/contratos/novo")({
+  component: NovoContratoPage,
+});
+
+function NovoContratoPage() {
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center gap-3">
+        <Button asChild size="icon" variant="ghost">
+          <Link to="/contratos">
+            <ArrowLeft />
+          </Link>
+        </Button>
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Novo contrato</h1>
+          <p className="text-sm text-muted-foreground">
+            Preencha os dados do contrato. Campos obrigatórios marcados com *.
+          </p>
+        </div>
+      </div>
+      <ContratoForm mode="create" />
+    </div>
+  );
+}
