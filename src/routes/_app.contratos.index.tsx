@@ -76,10 +76,16 @@ function ContratosListPage() {
   const contratos = useContratos();
   const pessoas = usePessoas();
   const moedas = moedasStore.use();
+  const paises = paisesStore.use();
   const navigate = useNavigate();
   const [busca, setBusca] = useState("");
   const [tipo, setTipo] = useState<TipoContrato | "TODOS">("TODOS");
   const [status, setStatus] = useState<"TODOS" | "ATIVO" | "INATIVO">("TODOS");
+  const [moedaFiltro, setMoedaFiltro] = useState<string>("TODOS");
+  const [paisFiltro, setPaisFiltro] = useState<string>("TODOS");
+  const [participanteFiltro, setParticipanteFiltro] = useState<string>("TODOS");
+  const [vigenciaInicio, setVigenciaInicio] = useState<string>("");
+  const [vigenciaFim, setVigenciaFim] = useState<string>("");
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
   const filtrados = useMemo(() => {
@@ -87,6 +93,16 @@ function ContratosListPage() {
     return contratos.filter((c) => {
       if (tipo !== "TODOS" && c.tipoContrato !== tipo) return false;
       if (status !== "TODOS" && c.status !== status) return false;
+      if (moedaFiltro !== "TODOS" && c.moedaId !== moedaFiltro) return false;
+      if (paisFiltro !== "TODOS" && c.paisOrigemId !== paisFiltro) return false;
+      if (
+        participanteFiltro !== "TODOS" &&
+        !c.partes.some((p) => p.pessoaId === participanteFiltro)
+      )
+        return false;
+      // Vigência: contrato deve sobrepor o intervalo informado
+      if (vigenciaInicio && c.terminoVigencia < vigenciaInicio) return false;
+      if (vigenciaFim && c.inicioVigencia > vigenciaFim) return false;
       if (!q) return true;
       const partesNomes = c.partes
         .map((p) => pessoas.find((x) => x.id === p.pessoaId)?.nome ?? "")
@@ -98,7 +114,18 @@ function ContratosListPage() {
         partesNomes.includes(q)
       );
     });
-  }, [contratos, pessoas, busca, tipo, status]);
+  }, [
+    contratos,
+    pessoas,
+    busca,
+    tipo,
+    status,
+    moedaFiltro,
+    paisFiltro,
+    participanteFiltro,
+    vigenciaInicio,
+    vigenciaFim,
+  ]);
 
   return (
     <div className="space-y-6">
