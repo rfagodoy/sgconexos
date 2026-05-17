@@ -60,7 +60,7 @@ import {
 } from "@/lib/contratos/store";
 import { TIPO_CONTRATO_LABEL, type TipoContrato } from "@/lib/contratos/types";
 import { usePessoas } from "@/lib/pessoas/store";
-import { moedasStore } from "@/lib/lookups/stores";
+import { moedasStore, paisesStore } from "@/lib/lookups/stores";
 
 export const Route = createFileRoute("/_app/contratos/")({
   component: ContratosListPage,
