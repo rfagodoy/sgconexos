@@ -211,6 +211,8 @@ function ContratoDetailPage() {
           </CardContent>
         </Card>
       )}
+
+      {contrato.observacoes && (
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Observações</CardTitle>
