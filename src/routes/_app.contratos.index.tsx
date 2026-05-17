@@ -148,36 +148,104 @@ function ContratosListPage() {
             Pesquise por número, sUse ou nome dos envolvidos.
           </CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-3 md:grid-cols-[1fr_220px_180px]">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-              placeholder="Buscar..."
-              className="pl-9"
-            />
+        <CardContent className="space-y-3">
+          <div className="grid gap-3 md:grid-cols-[1fr_200px_160px]">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder="Buscar por número, sUse ou envolvido..."
+                className="pl-9"
+              />
+            </div>
+            <Select value={tipo} onValueChange={(v) => setTipo(v as typeof tipo)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="TODOS">Todos os tipos</SelectItem>
+                <SelectItem value="VENDA">Venda</SelectItem>
+                <SelectItem value="SERVICOS_ARTISTICOS">Serviços artísticos</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={status} onValueChange={(v) => setStatus(v as typeof status)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="TODOS">Todos os status</SelectItem>
+                <SelectItem value="ATIVO">Ativos</SelectItem>
+                <SelectItem value="INATIVO">Inativos</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
-          <Select value={tipo} onValueChange={(v) => setTipo(v as typeof tipo)}>
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="TODOS">Todos os tipos</SelectItem>
-              <SelectItem value="VENDA">Venda</SelectItem>
-              <SelectItem value="SERVICOS_ARTISTICOS">Serviços artísticos</SelectItem>
-            </SelectContent>
-          </Select>
-          <Select value={status} onValueChange={(v) => setStatus(v as typeof status)}>
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="TODOS">Todos os status</SelectItem>
-              <SelectItem value="ATIVO">Ativos</SelectItem>
-              <SelectItem value="INATIVO">Inativos</SelectItem>
-            </SelectContent>
-          </Select>
+          <div className="grid gap-3 md:grid-cols-5">
+            <Select value={moedaFiltro} onValueChange={setMoedaFiltro}>
+              <SelectTrigger><SelectValue placeholder="Moeda" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="TODOS">Todas as moedas</SelectItem>
+                {moedas.map((m) => (
+                  <SelectItem key={m.id} value={m.id}>
+                    {m.codigo} — {m.nome}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={paisFiltro} onValueChange={setPaisFiltro}>
+              <SelectTrigger><SelectValue placeholder="País" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="TODOS">Todos os países</SelectItem>
+                {paises.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.codigo} — {p.nome}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={participanteFiltro} onValueChange={setParticipanteFiltro}>
+              <SelectTrigger><SelectValue placeholder="Participante" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="TODOS">Todos os participantes</SelectItem>
+                {pessoas.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.nome}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <div>
+              <Input
+                type="date"
+                value={vigenciaInicio}
+                onChange={(e) => setVigenciaInicio(e.target.value)}
+                aria-label="Vigência a partir de"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <Input
+                type="date"
+                value={vigenciaFim}
+                onChange={(e) => setVigenciaFim(e.target.value)}
+                aria-label="Vigência até"
+              />
+              {(moedaFiltro !== "TODOS" ||
+                paisFiltro !== "TODOS" ||
+                participanteFiltro !== "TODOS" ||
+                vigenciaInicio ||
+                vigenciaFim) && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setMoedaFiltro("TODOS");
+                    setPaisFiltro("TODOS");
+                    setParticipanteFiltro("TODOS");
+                    setVigenciaInicio("");
+                    setVigenciaFim("");
+                  }}
+                >
+                  Limpar
+                </Button>
+              )}
+            </div>
+          </div>
         </CardContent>
       </Card>
 
