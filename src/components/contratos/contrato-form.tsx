@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { Save, X } from "lucide-react";
+import { Save, X, Calculator } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -27,6 +27,9 @@ import {
   type ParteContrato,
   type ParteContratoPapel,
   type TipoContrato,
+  calcValorBruto,
+  calcValorLiquido,
+  fmtMoney,
 } from "@/lib/contratos/types";
 import { contratoSchema } from "@/lib/contratos/schema";
 import { createContrato, updateContrato } from "@/lib/contratos/store";
@@ -43,8 +46,22 @@ const PAPEIS_SERVICOS: ParteContratoPapel[] = [
   "CLIENTE",
 ];
 
+type NumStr = string;
+const toNum = (s: NumStr): number => {
+  if (s === "" || s == null) return NaN;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : NaN;
+};
+const optNum = (s: NumStr): number | undefined => {
+  if (s === "" || s == null) return undefined;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : undefined;
+};
+
 export function ContratoForm({ initial, mode }: Props) {
   const navigate = useNavigate();
+  const moedas = moedasStore.use();
+
   const [tipoContrato, setTipoContrato] = useState<TipoContrato>(
     initial?.tipoContrato ?? "VENDA",
   );
@@ -58,6 +75,32 @@ export function ContratoForm({ initial, mode }: Props) {
   const [paisId, setPaisId] = useState(initial?.paisOrigemId ?? "");
   const [dataAssinatura, setDataAssinatura] = useState(initial?.dataAssinatura ?? "");
   const [observacoes, setObservacoes] = useState(initial?.observacoes ?? "");
+
+  // ----- Financeiro (Venda) -----
+  const [vendaBruta, setVendaBruta] = useState<NumStr>(
+    initial?.financeiroVenda?.vendaBruta?.toString() ?? "",
+  );
+  const [taxaConversao, setTaxaConversao] = useState<NumStr>(
+    initial?.financeiroVenda?.taxaConversao?.toString() ?? "",
+  );
+  const [deducoes, setDeducoes] = useState<NumStr>(
+    initial?.financeiroVenda?.deducoes?.toString() ?? "",
+  );
+  const [pctVenda, setPctVenda] = useState<NumStr>(
+    initial?.financeiroVenda?.percentualSobreVenda?.toString() ?? "",
+  );
+  const [pctVendaParcial, setPctVendaParcial] = useState<NumStr>(
+    initial?.financeiroVenda?.percentualSobreVendaParcial?.toString() ?? "",
+  );
+
+  // ----- Financeiro (Serviços) -----
+  const [pctReex, setPctReex] = useState<NumStr>(
+    initial?.financeiroServicos?.percentualSobreReexibicao?.toString() ?? "",
+  );
+  const [pctReexParcial, setPctReexParcial] = useState<NumStr>(
+    initial?.financeiroServicos?.percentualSobreReexibicaoParcial?.toString() ?? "",
+  );
+
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
 
@@ -66,6 +109,28 @@ export function ContratoForm({ initial, mode }: Props) {
     () => (isServicos ? PAPEIS_SERVICOS : PAPEIS_VENDA),
     [isServicos],
   );
+
+  const moedaSelecionada = moedas.find((m) => m.id === moedaId);
+  const isBRL = moedaSelecionada?.codigo === "BRL";
+
+  // Cálculos em tempo real
+  const vb = toNum(vendaBruta);
+  const tc = toNum(taxaConversao);
+  const dd = toNum(deducoes);
+  const valorBruto = calcValorBruto(
+    Number.isFinite(vb) ? vb : 0,
+    Number.isFinite(tc) ? tc : 0,
+    isBRL,
+  );
+  const valorLiquido = calcValorLiquido(
+    valorBruto,
+    Number.isFinite(dd) ? dd : 0,
+  );
+
+  // Se moeda passar a ser BRL, podemos preencher taxa 1 visualmente (opcional)
+  useEffect(() => {
+    if (isBRL && taxaConversao === "") setTaxaConversao("1");
+  }, [isBRL]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Tema visual: venda = âmbar, serviços = índigo
   const accent = isServicos
@@ -78,6 +143,27 @@ export function ContratoForm({ initial, mode }: Props) {
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSubmitting(true);
+
+    const financeiroVenda =
+      tipoContrato === "VENDA"
+        ? {
+            vendaBruta: toNum(vendaBruta),
+            taxaConversao: isBRL ? 1 : toNum(taxaConversao),
+            deducoes: toNum(deducoes),
+            valorBrutoContrato: valorBruto,
+            valorLiquidoRepasse: valorLiquido,
+            percentualSobreVenda: toNum(pctVenda),
+            percentualSobreVendaParcial: optNum(pctVendaParcial),
+          }
+        : undefined;
+
+    const financeiroServicos =
+      tipoContrato === "SERVICOS_ARTISTICOS"
+        ? {
+            percentualSobreReexibicao: toNum(pctReex),
+            percentualSobreReexibicaoParcial: optNum(pctReexParcial),
+          }
+        : undefined;
 
     const payload = {
       tipoContrato,
@@ -92,14 +178,19 @@ export function ContratoForm({ initial, mode }: Props) {
       dataAssinatura,
       observacoes: observacoes || undefined,
       status: initial?.status ?? "ATIVO",
+      financeiroVenda,
+      financeiroServicos,
     };
 
     const result = contratoSchema.safeParse(payload);
     if (!result.success) {
       const fieldErrors: Record<string, string> = {};
       for (const issue of result.error.issues) {
-        const k = issue.path[0]?.toString() ?? "_";
-        if (!fieldErrors[k]) fieldErrors[k] = issue.message;
+        const key = issue.path.join(".") || "_";
+        if (!fieldErrors[key]) fieldErrors[key] = issue.message;
+        // Também guarda só a raiz para mensagens curtas
+        const root = issue.path[0]?.toString();
+        if (root && !fieldErrors[root]) fieldErrors[root] = issue.message;
       }
       setErrors(fieldErrors);
       setSubmitting(false);
@@ -145,7 +236,6 @@ export function ContratoForm({ initial, mode }: Props) {
             onValueChange={(v) => {
               const next = v as TipoContrato;
               setTipoContrato(next);
-              // Limpa papéis incompatíveis ao trocar para Venda
               if (next === "VENDA") {
                 setPartes((arr) =>
                   arr.filter((p) => p.papel !== "INTERVENIENTE"),
@@ -272,6 +362,184 @@ export function ContratoForm({ initial, mode }: Props) {
         </CardContent>
       </Card>
 
+      {/* ===== Regras específicas por tipo ===== */}
+      {tipoContrato === "VENDA" ? (
+        <Card className="border-l-4 border-l-amber-500">
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Calculator className="h-4 w-4 text-amber-600" />
+              <CardTitle className="text-base">Valores e percentuais (Venda)</CardTitle>
+            </div>
+            <CardDescription>
+              {isBRL
+                ? "Moeda BRL: taxa de conversão fixada em 1."
+                : moedaSelecionada
+                ? `Moeda ${moedaSelecionada.codigo}: informe a taxa de conversão.`
+                : "Selecione a moeda para habilitar o cálculo."}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-4 sm:grid-cols-3">
+            <Field
+              label="Venda bruta"
+              required
+              error={errors["financeiroVenda.vendaBruta"] ?? errors.financeiroVenda}
+              hint="10 dígitos · 2 decimais"
+            >
+              <Input
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min={0}
+                max={9999999999.99}
+                value={vendaBruta}
+                onChange={(e) => setVendaBruta(e.target.value)}
+                placeholder="0,00"
+              />
+            </Field>
+            <Field
+              label="Taxa de conversão"
+              required={!isBRL}
+              error={errors["financeiroVenda.taxaConversao"]}
+              hint="10 dígitos · 4 decimais"
+            >
+              <Input
+                type="number"
+                inputMode="decimal"
+                step="0.0001"
+                min={0}
+                value={taxaConversao}
+                onChange={(e) => setTaxaConversao(e.target.value)}
+                disabled={isBRL}
+                placeholder={isBRL ? "1 (BRL)" : "0,0000"}
+              />
+            </Field>
+            <Field
+              label="Deduções"
+              required
+              error={errors["financeiroVenda.deducoes"]}
+              hint="10 dígitos · 2 decimais"
+            >
+              <Input
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min={0}
+                value={deducoes}
+                onChange={(e) => setDeducoes(e.target.value)}
+                placeholder="0,00"
+              />
+            </Field>
+
+            <Field
+              label="Valor bruto do contrato"
+              hint="Calculado: Venda bruta × Taxa"
+            >
+              <Input
+                readOnly
+                tabIndex={-1}
+                value={fmtMoney(valorBruto, moedaSelecionada?.codigo)}
+                className="bg-muted font-mono"
+              />
+            </Field>
+            <Field
+              label="Valor líquido (Repasse)"
+              hint="Calculado: Valor bruto − Deduções"
+            >
+              <Input
+                readOnly
+                tabIndex={-1}
+                value={fmtMoney(valorLiquido, moedaSelecionada?.codigo)}
+                className="bg-muted font-mono"
+              />
+            </Field>
+            <div />
+
+            <Field
+              label="% sobre venda"
+              required
+              error={errors["financeiroVenda.percentualSobreVenda"]}
+              hint="0 a 100 · 2 decimais"
+            >
+              <Input
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min={0}
+                max={100}
+                value={pctVenda}
+                onChange={(e) => setPctVenda(e.target.value)}
+                placeholder="0,00"
+              />
+            </Field>
+            <Field
+              label="% sobre venda parcial"
+              error={errors["financeiroVenda.percentualSobreVendaParcial"]}
+              hint="Opcional · 0 a 100"
+            >
+              <Input
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min={0}
+                max={100}
+                value={pctVendaParcial}
+                onChange={(e) => setPctVendaParcial(e.target.value)}
+                placeholder="0,00"
+              />
+            </Field>
+          </CardContent>
+        </Card>
+      ) : (
+        <Card className="border-l-4 border-l-indigo-500">
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Calculator className="h-4 w-4 text-indigo-600" />
+              <CardTitle className="text-base">
+                Percentuais (Serviços artísticos)
+              </CardTitle>
+            </div>
+            <CardDescription>
+              Defina os percentuais aplicáveis à reexibição.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-4 sm:grid-cols-2">
+            <Field
+              label="% sobre reexibição"
+              required
+              error={errors["financeiroServicos.percentualSobreReexibicao"]}
+              hint="0 a 100 · 2 decimais"
+            >
+              <Input
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min={0}
+                max={100}
+                value={pctReex}
+                onChange={(e) => setPctReex(e.target.value)}
+                placeholder="0,00"
+              />
+            </Field>
+            <Field
+              label="% sobre reexibição parcial"
+              error={errors["financeiroServicos.percentualSobreReexibicaoParcial"]}
+              hint="Opcional · 0 a 100"
+            >
+              <Input
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min={0}
+                max={100}
+                value={pctReexParcial}
+                onChange={(e) => setPctReexParcial(e.target.value)}
+                placeholder="0,00"
+              />
+            </Field>
+          </CardContent>
+        </Card>
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Observações</CardTitle>
@@ -305,12 +573,14 @@ function Field({
   label,
   required,
   error,
+  hint,
   children,
   className,
 }: {
   label: string;
   required?: boolean;
   error?: string;
+  hint?: string;
   children: React.ReactNode;
   className?: string;
 }) {
@@ -321,6 +591,9 @@ function Field({
         {required && <span className="ml-0.5 text-destructive">*</span>}
       </Label>
       {children}
+      {hint && !error && (
+        <p className="mt-1 text-[11px] text-muted-foreground">{hint}</p>
+      )}
       {error && <p className="mt-1 text-xs font-medium text-destructive">{error}</p>}
     </div>
   );

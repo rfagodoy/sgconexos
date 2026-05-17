@@ -9,7 +9,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { useContrato } from "@/lib/contratos/store";
-import { TIPO_CONTRATO_LABEL, PAPEL_LABEL } from "@/lib/contratos/types";
+import { TIPO_CONTRATO_LABEL, PAPEL_LABEL, fmtMoney, fmtPct } from "@/lib/contratos/types";
 import { usePessoas } from "@/lib/pessoas/store";
 import { TIPO_CADASTRO_BADGE } from "@/lib/pessoas/types";
 import { moedasStore, paisesStore, indicesReajusteStore } from "@/lib/lookups/stores";
@@ -154,6 +154,63 @@ function ContratoDetailPage() {
           })}
         </CardContent>
       </Card>
+
+      {contrato.financeiroVenda && (
+        <Card className="border-l-4 border-l-amber-500">
+          <CardHeader>
+            <CardTitle className="text-base">Valores e percentuais (Venda)</CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-3 sm:grid-cols-3 text-sm">
+            <Info
+              label="Venda bruta"
+              value={fmtMoney(contrato.financeiroVenda.vendaBruta, moeda?.codigo)}
+            />
+            <Info
+              label="Taxa de conversão"
+              value={contrato.financeiroVenda.taxaConversao.toLocaleString("pt-BR", {
+                minimumFractionDigits: 4,
+                maximumFractionDigits: 4,
+              })}
+            />
+            <Info
+              label="Deduções"
+              value={fmtMoney(contrato.financeiroVenda.deducoes, moeda?.codigo)}
+            />
+            <Info
+              label="Valor bruto do contrato"
+              value={fmtMoney(contrato.financeiroVenda.valorBrutoContrato, moeda?.codigo)}
+            />
+            <Info
+              label="Valor líquido (Repasse)"
+              value={fmtMoney(contrato.financeiroVenda.valorLiquidoRepasse, moeda?.codigo)}
+            />
+            <div />
+            <Info label="% sobre venda" value={fmtPct(contrato.financeiroVenda.percentualSobreVenda)} />
+            <Info
+              label="% sobre venda parcial"
+              value={fmtPct(contrato.financeiroVenda.percentualSobreVendaParcial)}
+            />
+          </CardContent>
+        </Card>
+      )}
+
+      {contrato.financeiroServicos && (
+        <Card className="border-l-4 border-l-indigo-500">
+          <CardHeader>
+            <CardTitle className="text-base">Percentuais (Serviços artísticos)</CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-3 sm:grid-cols-2 text-sm">
+            <Info
+              label="% sobre reexibição"
+              value={fmtPct(contrato.financeiroServicos.percentualSobreReexibicao)}
+            />
+            <Info
+              label="% sobre reexibição parcial"
+              value={fmtPct(contrato.financeiroServicos.percentualSobreReexibicaoParcial)}
+            />
+          </CardContent>
+        </Card>
+      )}
 
       {contrato.observacoes && (
         <Card>
