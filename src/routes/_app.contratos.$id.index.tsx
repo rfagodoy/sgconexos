@@ -9,7 +9,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { useContrato } from "@/lib/contratos/store";
-import { TIPO_CONTRATO_LABEL, PAPEL_LABEL } from "@/lib/contratos/types";
+import { TIPO_CONTRATO_LABEL, PAPEL_LABEL, fmtMoney, fmtPct } from "@/lib/contratos/types";
 import { usePessoas } from "@/lib/pessoas/store";
 import { TIPO_CADASTRO_BADGE } from "@/lib/pessoas/types";
 import { moedasStore, paisesStore, indicesReajusteStore } from "@/lib/lookups/stores";
