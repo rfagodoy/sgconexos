@@ -43,7 +43,7 @@ import {
 } from "@/lib/produtos/types";
 import { produtoSchema } from "@/lib/produtos/schema";
 import { createProduto, updateProduto } from "@/lib/produtos/store";
-import { gerarConexosVenda } from "@/lib/conexos/store";
+import { gerarConexosVenda, gerarConexosReexibicao } from "@/lib/conexos/store";
 import {
   AlertDialog,
   AlertDialogAction,
