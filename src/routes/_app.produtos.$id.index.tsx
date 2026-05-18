@@ -59,6 +59,7 @@ function ProdutoDetalhePage() {
   const tiposObra = tiposObraStore.use();
   const paises = paisesStore.use();
   const funcoes = funcoesStore.use();
+  const orcamentos = orcamentoStore.use();
   const pessoas = usePessoas();
   const contratos = useContratos();
 
