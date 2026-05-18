@@ -1014,3 +1014,176 @@ function LicenciamentoRow({
     </div>
   );
 }
+
+function GerarConexosReexibicaoButton({
+  disabled,
+  reason,
+  onConfirm,
+}: {
+  disabled?: boolean;
+  reason?: string;
+  onConfirm: () => void;
+}) {
+  if (disabled) {
+    return (
+      <Button type="button" size="sm" variant="outline" disabled title={reason}>
+        <Sparkles /> Gerar conexos de reexibição
+      </Button>
+    );
+  }
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button type="button" size="sm" variant="outline">
+          <Sparkles /> Gerar conexos de reexibição
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Gerar conexos de reexibição?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Para cada reexibição cadastrada será gravado um registro de conexo
+            (origem = <strong>Reexibição</strong>) para cada integrante do elenco.
+            Conexos de reexibição anteriores deste produto serão substituídos.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancelar</AlertDialogCancel>
+          <AlertDialogAction onClick={onConfirm}>Confirmar geração</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+function ReexibicaoRow({
+  index,
+  item,
+  errors,
+  errorsBase,
+  onChange,
+  onRemove,
+}: {
+  index: number;
+  item: ReexibicaoItem;
+  errors: Record<string, string>;
+  errorsBase: string;
+  onChange: (patch: Partial<ReexibicaoItem>) => void;
+  onRemove: () => void;
+}) {
+  const orcamentos = orcamentoStore.use();
+  const err = (k: string) => errors[`${errorsBase}.${k}`];
+
+  return (
+    <div className="space-y-3 rounded-md border p-3">
+      <div className="flex items-center justify-between">
+        <Badge variant="outline">#{index + 1}</Badge>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={onRemove}
+          aria-label="Remover"
+        >
+          <Trash2 className="text-destructive" />
+        </Button>
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        <div>
+          <Label className="text-xs">
+            Data da reexibição <span className="text-destructive">*</span>
+          </Label>
+          <Input
+            type="date"
+            value={item.data}
+            onChange={(e) => onChange({ data: e.target.value })}
+          />
+          {err("data") && <p className="mt-1 text-xs text-destructive">{err("data")}</p>}
+        </div>
+        <div>
+          <Label className="text-xs">
+            Data base <span className="text-destructive">*</span>
+          </Label>
+          <Input
+            type="date"
+            value={item.dataBase ?? ""}
+            onChange={(e) => onChange({ dataBase: e.target.value })}
+          />
+          {err("dataBase") && (
+            <p className="mt-1 text-xs text-destructive">{err("dataBase")}</p>
+          )}
+        </div>
+        <div>
+          <Label className="text-xs">Orçamento (opcional)</Label>
+          <Select
+            value={item.orcamentoId ?? ""}
+            onValueChange={(v) => onChange({ orcamentoId: v })}
+          >
+            <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+            <SelectContent>
+              {orcamentos.length === 0 && (
+                <div className="px-2 py-1.5 text-xs text-muted-foreground">
+                  Sem itens de orçamento cadastrados.
+                </div>
+              )}
+              {orcamentos.map((o) => (
+                <SelectItem key={o.id} value={o.id}>
+                  {o.codigo} — {o.nome}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div>
+          <Label className="text-xs">Ordem</Label>
+          <Input
+            inputMode="numeric"
+            maxLength={10}
+            value={item.ordem ?? ""}
+            onChange={(e) =>
+              onChange({ ordem: e.target.value.replace(/\D/g, "").slice(0, 10) })
+            }
+          />
+        </div>
+        <div>
+          <Label className="text-xs">
+            Capítulos reexibidos <span className="text-destructive">*</span>
+          </Label>
+          <Input
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={99999}
+            value={item.capitulosReexibidos ?? ""}
+            onChange={(e) => {
+              const v = e.target.value.slice(0, 5);
+              onChange({ capitulosReexibidos: v ? Number(v) : undefined });
+            }}
+          />
+          {err("capitulosReexibidos") && (
+            <p className="mt-1 text-xs text-destructive">
+              {err("capitulosReexibidos")}
+            </p>
+          )}
+        </div>
+        <div>
+          <Label className="text-xs">Canal / Programa (opcional)</Label>
+          <Input
+            value={item.canal ?? ""}
+            maxLength={50}
+            onChange={(e) => onChange({ canal: e.target.value })}
+          />
+        </div>
+        <div className="md:col-span-2">
+          <Label className="text-xs">Observações</Label>
+          <Textarea
+            value={item.observacoes ?? ""}
+            maxLength={500}
+            rows={2}
+            onChange={(e) => onChange({ observacoes: e.target.value })}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
