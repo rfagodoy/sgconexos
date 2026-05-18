@@ -20,7 +20,14 @@ export interface ElencoItem {
 
 export interface LicenciamentoItem {
   id: string;
+  /** Contrato de Venda vinculado. */
   contratoId?: string;
+  /** Item do cadastro de orçamento (opcional). */
+  orcamentoId?: string;
+  /** Ordem (numérico até 10 caracteres). */
+  ordem?: string;
+  /** Data base — liquidação/fechamento de câmbio. */
+  dataBase?: string;
   paisId?: string;
   janelaInicio?: string;
   janelaFim?: string;

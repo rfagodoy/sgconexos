@@ -36,9 +36,11 @@ import {
   toggleStatusProduto,
 } from "@/lib/produtos/store";
 import { fmtBRL, somaElenco } from "@/lib/produtos/types";
-import { tiposObraStore, paisesStore, funcoesStore } from "@/lib/lookups/stores";
+import { tiposObraStore, paisesStore, funcoesStore, orcamentoStore } from "@/lib/lookups/stores";
 import { usePessoas } from "@/lib/pessoas/store";
 import { useContratos } from "@/lib/contratos/store";
+import { gerarConexosVenda, getConexosByProduto } from "@/lib/conexos/store";
+import { Sparkles } from "lucide-react";
 
 export const Route = createFileRoute("/_app/produtos/$id/")({
   component: ProdutoDetalhePage,
@@ -57,6 +59,7 @@ function ProdutoDetalhePage() {
   const tiposObra = tiposObraStore.use();
   const paises = paisesStore.use();
   const funcoes = funcoesStore.use();
+  const orcamentos = orcamentoStore.use();
   const pessoas = usePessoas();
   const contratos = useContratos();
 
@@ -102,6 +105,34 @@ function ProdutoDetalhePage() {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button variant="outline" disabled={produto.elenco.length === 0}>
+                <Sparkles /> Gerar conexos de venda
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Gerar conexos de venda?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Será gravado um conexo com origem <strong>Venda</strong> para cada
+                  integrante do elenco ({produto.elenco.length}). Conexos de venda
+                  anteriores deste produto serão substituídos.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                <AlertDialogAction
+                  onClick={() => {
+                    const r = gerarConexosVenda(produto);
+                    toast.success(`${r.criados} conexo(s) gerado(s).`);
+                  }}
+                >
+                  Confirmar geração
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
           <Button
             variant="outline"
             onClick={() =>
@@ -260,22 +291,26 @@ function ProdutoDetalhePage() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="licenciamento">
+        <TabsContent value="licenciamento" className="space-y-4">
           <Card>
             <CardContent className="p-0">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Contrato</TableHead>
+                    <TableHead>Contrato (Venda)</TableHead>
+                    <TableHead>Orçamento</TableHead>
+                    <TableHead>Ordem</TableHead>
+                    <TableHead>Data base</TableHead>
                     <TableHead>País</TableHead>
                     <TableHead>Janela</TableHead>
                     <TableHead className="text-right">Valor</TableHead>
+                    <TableHead>Observações</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {produto.licenciamentos.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={4} className="h-20 text-center text-sm text-muted-foreground">
+                      <TableCell colSpan={8} className="h-20 text-center text-sm text-muted-foreground">
                         Sem licenciamentos cadastrados.
                       </TableCell>
                     </TableRow>
@@ -283,17 +318,26 @@ function ProdutoDetalhePage() {
                   {produto.licenciamentos.map((l) => {
                     const c = contratos.find((x) => x.id === l.contratoId);
                     const pais = paises.find((x) => x.id === l.paisId);
+                    const orc = orcamentos.find((x) => x.id === l.orcamentoId);
                     return (
                       <TableRow key={l.id}>
                         <TableCell className="font-mono text-xs">
                           {c?.numeroContrato ?? "—"}
                         </TableCell>
+                        <TableCell className="text-xs">
+                          {orc ? `${orc.codigo} — ${orc.nome}` : "—"}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">{l.ordem ?? "—"}</TableCell>
+                        <TableCell className="text-xs tabular-nums">{fmtDate(l.dataBase)}</TableCell>
                         <TableCell>{pais ? `${pais.codigo} — ${pais.nome}` : "—"}</TableCell>
                         <TableCell className="text-xs tabular-nums">
                           {fmtDate(l.janelaInicio)} → {fmtDate(l.janelaFim)}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
                           {fmtBRL(l.valor)}
+                        </TableCell>
+                        <TableCell className="max-w-[240px] text-xs text-muted-foreground">
+                          {l.observacoes ?? "—"}
                         </TableCell>
                       </TableRow>
                     );
@@ -302,6 +346,8 @@ function ProdutoDetalhePage() {
               </Table>
             </CardContent>
           </Card>
+
+          <ConexosDoProduto produtoId={produto.id} />
         </TabsContent>
 
         <TabsContent value="reexibicoes">
@@ -350,5 +396,64 @@ function Info({ label, value }: { label: string; value: string }) {
       <p className="text-xs uppercase tracking-wide text-muted-foreground">{label}</p>
       <p className="text-sm font-medium">{value}</p>
     </div>
+  );
+}
+
+function ConexosDoProduto({ produtoId }: { produtoId: string }) {
+  const pessoas = usePessoas();
+  const funcoes = funcoesStore.use();
+  const list = getConexosByProduto(produtoId);
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="flex items-center gap-2 text-base">
+          <Sparkles className="h-4 w-4" /> Conexos gerados ({list.length})
+        </CardTitle>
+        <CardDescription>
+          Conexos vinculados a este produto. Use o botão no topo para regerar.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="p-0">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Pessoa</TableHead>
+              <TableHead>Função</TableHead>
+              <TableHead>Papel</TableHead>
+              <TableHead>Origem</TableHead>
+              <TableHead>Gerado em</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {list.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={5} className="h-16 text-center text-sm text-muted-foreground">
+                  Nenhum conexo gerado para este produto.
+                </TableCell>
+              </TableRow>
+            )}
+            {list.map((c) => {
+              const pessoa = pessoas.find((p) => p.id === c.pessoaId);
+              const funcao = funcoes.find((f) => f.id === c.funcaoId);
+              return (
+                <TableRow key={c.id}>
+                  <TableCell>{pessoa?.nome ?? "—"}</TableCell>
+                  <TableCell>{funcao?.nome ?? "—"}</TableCell>
+                  <TableCell>{c.papel}</TableCell>
+                  <TableCell>
+                    <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">
+                      {c.origem === "VENDA" ? "Venda" : "Reexibição"}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-xs tabular-nums">
+                    {new Date(c.criadoEm).toLocaleString("pt-BR")}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
   );
 }
