@@ -646,9 +646,238 @@ function Field({
   return (
     <div className="space-y-1.5">
       <Label className="text-sm">
-        {label} {required && <span className="text-destructive">*</span>}
+      {label} {required && <span className="text-destructive">*</span>}
       </Label>
       {children}
+      {hint && !error && <p className="text-xs text-muted-foreground">{hint}</p>}
+      {error && <p className="text-xs text-destructive">{error}</p>}
+    </div>
+  );
+}
+
+function ElencoRow({
+  index,
+  item,
+  errors,
+  errorsBase,
+  onChange,
+  onRemove,
+}: {
+  index: number;
+  item: ElencoItem;
+  errors: Record<string, string>;
+  errorsBase: string;
+  onChange: (patch: Partial<ElencoItem>) => void;
+  onRemove: () => void;
+}) {
+  const funcoes = funcoesStore.use();
+  const pessoas = usePessoas();
+  const contratos = useContratos();
+
+  const contratosArt = useMemo(
+    () =>
+      contratos.filter(
+        (c) => c.tipoContrato === "SERVICOS_ARTISTICOS" && c.status === "ATIVO",
+      ),
+    [contratos],
+  );
+
+  const contratoSel = contratos.find((c) => c.id === item.contratoId);
+
+  const pessoasElegiveis = useMemo(() => {
+    if (!contratoSel) return [];
+    const ids = new Set(contratoSel.partes.map((p) => p.pessoaId));
+    return pessoas.filter(
+      (p) =>
+        ids.has(p.id) &&
+        (p.tipoCadastro === "PF_BRASILEIRA" || p.tipoCadastro === "PF_ESTRANGEIRA"),
+    );
+  }, [contratoSel, pessoas]);
+
+  function handleFiles(files: FileList | null) {
+    if (!files || !files.length) return;
+    const readers = Array.from(files).map(
+      (f) =>
+        new Promise<string>((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result));
+          r.onerror = () => reject(r.error);
+          r.readAsDataURL(f);
+        }),
+    );
+    Promise.all(readers).then((urls) => {
+      onChange({ fotos: [...(item.fotos ?? []), ...urls] });
+    });
+  }
+
+  function removeFoto(i: number) {
+    onChange({ fotos: (item.fotos ?? []).filter((_, k) => k !== i) });
+  }
+
+  const err = (k: string) => errors[`${errorsBase}.${k}`];
+
+  return (
+    <div className="space-y-3 rounded-md border p-3">
+      <div className="flex items-center justify-between">
+        <Badge variant="outline">#{index + 1}</Badge>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={onRemove}
+          aria-label="Remover"
+        >
+          <Trash2 className="text-destructive" />
+        </Button>
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        <div>
+          <Label className="text-xs">
+            Contrato (Serviços artísticos) <span className="text-destructive">*</span>
+          </Label>
+          <Select
+            value={item.contratoId}
+            onValueChange={(v) =>
+              onChange({ contratoId: v, pessoaId: "" })
+            }
+          >
+            <SelectTrigger><SelectValue placeholder="Selecione um contrato" /></SelectTrigger>
+            <SelectContent>
+              {contratosArt.length === 0 && (
+                <div className="px-2 py-1.5 text-xs text-muted-foreground">
+                  Nenhum contrato de Serviços Artísticos ativo.
+                </div>
+              )}
+              {contratosArt.map((c) => (
+                <SelectItem key={c.id} value={c.id}>
+                  {c.numeroContrato}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {err("contratoId") && (
+            <p className="mt-1 text-xs text-destructive">{err("contratoId")}</p>
+          )}
+        </div>
+        <div>
+          <Label className="text-xs">
+            Pessoa (PF do contrato) <span className="text-destructive">*</span>
+          </Label>
+          <Select
+            value={item.pessoaId}
+            onValueChange={(v) => onChange({ pessoaId: v })}
+            disabled={!contratoSel}
+          >
+            <SelectTrigger>
+              <SelectValue
+                placeholder={contratoSel ? "Selecione a pessoa" : "Escolha o contrato primeiro"}
+              />
+            </SelectTrigger>
+            <SelectContent>
+              {pessoasElegiveis.length === 0 && contratoSel && (
+                <div className="px-2 py-1.5 text-xs text-muted-foreground">
+                  Sem PF vinculada a este contrato.
+                </div>
+              )}
+              {pessoasElegiveis.map((p) => (
+                <SelectItem key={p.id} value={p.id}>{p.nome}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {err("pessoaId") && (
+            <p className="mt-1 text-xs text-destructive">{err("pessoaId")}</p>
+          )}
+        </div>
+        <div>
+          <Label className="text-xs">
+            Função <span className="text-destructive">*</span>
+          </Label>
+          <Select
+            value={item.funcaoId}
+            onValueChange={(v) => onChange({ funcaoId: v })}
+          >
+            <SelectTrigger><SelectValue placeholder="Selecione" /></SelectTrigger>
+            <SelectContent>
+              {funcoes.map((f) => (
+                <SelectItem key={f.id} value={f.id}>
+                  {f.codigo} — {f.nome}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {err("funcaoId") && (
+            <p className="mt-1 text-xs text-destructive">{err("funcaoId")}</p>
+          )}
+        </div>
+        <div>
+          <Label className="text-xs">
+            Papel <span className="text-destructive">*</span>
+          </Label>
+          <Input
+            value={item.papel}
+            maxLength={50}
+            placeholder="Ex.: Protagonista, Antagonista"
+            onChange={(e) => onChange({ papel: e.target.value })}
+          />
+          {err("papel") && (
+            <p className="mt-1 text-xs text-destructive">{err("papel")}</p>
+          )}
+        </div>
+        <div>
+          <Label className="text-xs">Personagem (opcional)</Label>
+          <Input
+            value={item.personagem ?? ""}
+            maxLength={100}
+            onChange={(e) => onChange({ personagem: e.target.value })}
+          />
+        </div>
+        <div>
+          <Label className="text-xs">Valor pago (opcional)</Label>
+          <Input
+            type="number"
+            step="0.01"
+            min={0}
+            value={item.valorPago ?? ""}
+            onChange={(e) => {
+              const v = e.target.value;
+              onChange({ valorPago: v ? Number(v) : undefined });
+            }}
+          />
+        </div>
+      </div>
+      <div>
+        <Label className="text-xs">Fotos do personagem</Label>
+        <Input
+          type="file"
+          accept="image/*"
+          multiple
+          onChange={(e) => {
+            handleFiles(e.target.files);
+            e.currentTarget.value = "";
+          }}
+        />
+        {item.fotos && item.fotos.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {item.fotos.map((src, i) => (
+              <div key={i} className="relative h-20 w-20 overflow-hidden rounded-md border">
+                <img src={src} alt={`Foto ${i + 1}`} className="h-full w-full object-cover" />
+                <button
+                  type="button"
+                  onClick={() => removeFoto(i)}
+                  className="absolute right-0 top-0 rounded-bl-md bg-destructive/90 px-1 text-[10px] text-destructive-foreground"
+                  aria-label="Remover foto"
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
       {hint && !error && <p className="text-xs text-muted-foreground">{hint}</p>}
       {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
