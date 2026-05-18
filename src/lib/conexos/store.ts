@@ -97,4 +97,63 @@ export function gerarConexosVenda(produto: Produto): {
 
   emit();
   return { criados: novos.length, audit: entry };
+  emit();
+  return { criados: novos.length, audit: entry };
+}
+
+/**
+ * Gera um registro de conexo (origem = REEXIBICAO) para cada combinação
+ * de reexibição × integrante do elenco. Substitui gerações anteriores de
+ * reexibição do mesmo produto (idempotente).
+ */
+export function gerarConexosReexibicao(
+  produto: Produto,
+  reexibicaoId?: string,
+): { criados: number; audit: ConexoAudit } {
+  const reexibicoes = reexibicaoId
+    ? produto.reexibicoes.filter((r) => r.id === reexibicaoId)
+    : produto.reexibicoes;
+
+  // Remove conexos de reexibição anteriores do escopo solicitado.
+  items = items.filter((c) => {
+    if (c.produtoId !== produto.id || c.origem !== "REEXIBICAO") return true;
+    if (!reexibicaoId) return false;
+    return c.reexibicaoId !== reexibicaoId;
+  });
+
+  const now = new Date().toISOString();
+  const novos: Conexo[] = [];
+  for (const rx of reexibicoes) {
+    for (const e of produto.elenco) {
+      novos.push({
+        id: uid("cx"),
+        produtoId: produto.id,
+        contratoId: e.contratoId,
+        elencoItemId: e.id,
+        pessoaId: e.pessoaId,
+        funcaoId: e.funcaoId,
+        papel: e.papel,
+        origem: "REEXIBICAO",
+        reexibicaoId: rx.id,
+        criadoEm: now,
+      });
+    }
+  }
+
+  items = [...novos, ...items];
+
+  const entry: ConexoAudit = {
+    id: uid("au"),
+    produtoId: produto.id,
+    origem: "REEXIBICAO",
+    quantidade: novos.length,
+    detalhes: reexibicaoId
+      ? `Gerados ${novos.length} conexos de reexibição (1 reexibição) para "${produto.titulo}"`
+      : `Gerados ${novos.length} conexos de reexibição (${reexibicoes.length} reexibições) para "${produto.titulo}"`,
+    criadoEm: now,
+  };
+  audit = [entry, ...audit];
+
+  emit();
+  return { criados: novos.length, audit: entry };
 }
