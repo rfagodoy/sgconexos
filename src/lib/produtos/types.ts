@@ -37,7 +37,16 @@ export interface LicenciamentoItem {
 
 export interface ReexibicaoItem {
   id: string;
+  /** Data da reexibição. Obrigatória. */
   data: string;
+  /** Item do cadastro de orçamento (opcional). */
+  orcamentoId?: string;
+  /** Ordem (numérico até 10 caracteres). */
+  ordem?: string;
+  /** Data base — último dia de gravação da obra. Obrigatória. */
+  dataBase?: string;
+  /** Capítulos reexibidos (1..99999). Obrigatório. */
+  capitulosReexibidos?: number;
   canal?: string;
   horario?: string;
   observacoes?: string;
