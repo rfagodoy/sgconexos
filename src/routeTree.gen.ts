@@ -17,7 +17,9 @@ import { Route as AppImportacoesRouteImport } from './routes/_app.importacoes'
 import { Route as AppExportacoesRouteImport } from './routes/_app.exportacoes'
 import { Route as AppConexosRouteImport } from './routes/_app.conexos'
 import { Route as AppAdministracaoRouteImport } from './routes/_app.administracao'
+import { Route as AppProdutosIndexRouteImport } from './routes/_app.produtos.index'
 import { Route as AppContratosIndexRouteImport } from './routes/_app.contratos.index'
+import { Route as AppProdutosNovoRouteImport } from './routes/_app.produtos.novo'
 import { Route as AppContratosNovoRouteImport } from './routes/_app.contratos.novo'
 import { Route as AppCadastrosTiposSolicitacaoRouteImport } from './routes/_app.cadastros.tipos-solicitacao'
 import { Route as AppCadastrosTiposObraRouteImport } from './routes/_app.cadastros.tipos-obra'
@@ -28,8 +30,10 @@ import { Route as AppCadastrosOrcamentoRouteImport } from './routes/_app.cadastr
 import { Route as AppCadastrosMoedasRouteImport } from './routes/_app.cadastros.moedas'
 import { Route as AppCadastrosIndicesRouteImport } from './routes/_app.cadastros.indices'
 import { Route as AppCadastrosFuncoesRouteImport } from './routes/_app.cadastros.funcoes'
+import { Route as AppProdutosIdIndexRouteImport } from './routes/_app.produtos.$id.index'
 import { Route as AppContratosIdIndexRouteImport } from './routes/_app.contratos.$id.index'
 import { Route as AppCadastrosPessoasIndexRouteImport } from './routes/_app.cadastros.pessoas.index'
+import { Route as AppProdutosIdEditarRouteImport } from './routes/_app.produtos.$id.editar'
 import { Route as AppContratosIdEditarRouteImport } from './routes/_app.contratos.$id.editar'
 import { Route as AppCadastrosPessoasNovoRouteImport } from './routes/_app.cadastros.pessoas.novo'
 import { Route as AppCadastrosPessoasIdIndexRouteImport } from './routes/_app.cadastros.pessoas.$id.index'
@@ -74,9 +78,19 @@ const AppAdministracaoRoute = AppAdministracaoRouteImport.update({
   path: '/administracao',
   getParentRoute: () => AppRoute,
 } as any)
+const AppProdutosIndexRoute = AppProdutosIndexRouteImport.update({
+  id: '/produtos/',
+  path: '/produtos/',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppContratosIndexRoute = AppContratosIndexRouteImport.update({
   id: '/contratos/',
   path: '/contratos/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppProdutosNovoRoute = AppProdutosNovoRouteImport.update({
+  id: '/produtos/novo',
+  path: '/produtos/novo',
   getParentRoute: () => AppRoute,
 } as any)
 const AppContratosNovoRoute = AppContratosNovoRouteImport.update({
@@ -132,6 +146,11 @@ const AppCadastrosFuncoesRoute = AppCadastrosFuncoesRouteImport.update({
   path: '/cadastros/funcoes',
   getParentRoute: () => AppRoute,
 } as any)
+const AppProdutosIdIndexRoute = AppProdutosIdIndexRouteImport.update({
+  id: '/produtos/$id/',
+  path: '/produtos/$id/',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppContratosIdIndexRoute = AppContratosIdIndexRouteImport.update({
   id: '/contratos/$id/',
   path: '/contratos/$id/',
@@ -143,6 +162,11 @@ const AppCadastrosPessoasIndexRoute =
     path: '/cadastros/pessoas/',
     getParentRoute: () => AppRoute,
   } as any)
+const AppProdutosIdEditarRoute = AppProdutosIdEditarRouteImport.update({
+  id: '/produtos/$id/editar',
+  path: '/produtos/$id/editar',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppContratosIdEditarRoute = AppContratosIdEditarRouteImport.update({
   id: '/contratos/$id/editar',
   path: '/contratos/$id/editar',
@@ -184,11 +208,15 @@ export interface FileRoutesByFullPath {
   '/cadastros/tipos-obra': typeof AppCadastrosTiposObraRoute
   '/cadastros/tipos-solicitacao': typeof AppCadastrosTiposSolicitacaoRoute
   '/contratos/novo': typeof AppContratosNovoRoute
+  '/produtos/novo': typeof AppProdutosNovoRoute
   '/contratos/': typeof AppContratosIndexRoute
+  '/produtos/': typeof AppProdutosIndexRoute
   '/cadastros/pessoas/novo': typeof AppCadastrosPessoasNovoRoute
   '/contratos/$id/editar': typeof AppContratosIdEditarRoute
+  '/produtos/$id/editar': typeof AppProdutosIdEditarRoute
   '/cadastros/pessoas/': typeof AppCadastrosPessoasIndexRoute
   '/contratos/$id/': typeof AppContratosIdIndexRoute
+  '/produtos/$id/': typeof AppProdutosIdIndexRoute
   '/cadastros/pessoas/$id/editar': typeof AppCadastrosPessoasIdEditarRoute
   '/cadastros/pessoas/$id/': typeof AppCadastrosPessoasIdIndexRoute
 }
@@ -210,11 +238,15 @@ export interface FileRoutesByTo {
   '/cadastros/tipos-obra': typeof AppCadastrosTiposObraRoute
   '/cadastros/tipos-solicitacao': typeof AppCadastrosTiposSolicitacaoRoute
   '/contratos/novo': typeof AppContratosNovoRoute
+  '/produtos/novo': typeof AppProdutosNovoRoute
   '/contratos': typeof AppContratosIndexRoute
+  '/produtos': typeof AppProdutosIndexRoute
   '/cadastros/pessoas/novo': typeof AppCadastrosPessoasNovoRoute
   '/contratos/$id/editar': typeof AppContratosIdEditarRoute
+  '/produtos/$id/editar': typeof AppProdutosIdEditarRoute
   '/cadastros/pessoas': typeof AppCadastrosPessoasIndexRoute
   '/contratos/$id': typeof AppContratosIdIndexRoute
+  '/produtos/$id': typeof AppProdutosIdIndexRoute
   '/cadastros/pessoas/$id/editar': typeof AppCadastrosPessoasIdEditarRoute
   '/cadastros/pessoas/$id': typeof AppCadastrosPessoasIdIndexRoute
 }
@@ -238,11 +270,15 @@ export interface FileRoutesById {
   '/_app/cadastros/tipos-obra': typeof AppCadastrosTiposObraRoute
   '/_app/cadastros/tipos-solicitacao': typeof AppCadastrosTiposSolicitacaoRoute
   '/_app/contratos/novo': typeof AppContratosNovoRoute
+  '/_app/produtos/novo': typeof AppProdutosNovoRoute
   '/_app/contratos/': typeof AppContratosIndexRoute
+  '/_app/produtos/': typeof AppProdutosIndexRoute
   '/_app/cadastros/pessoas/novo': typeof AppCadastrosPessoasNovoRoute
   '/_app/contratos/$id/editar': typeof AppContratosIdEditarRoute
+  '/_app/produtos/$id/editar': typeof AppProdutosIdEditarRoute
   '/_app/cadastros/pessoas/': typeof AppCadastrosPessoasIndexRoute
   '/_app/contratos/$id/': typeof AppContratosIdIndexRoute
+  '/_app/produtos/$id/': typeof AppProdutosIdIndexRoute
   '/_app/cadastros/pessoas/$id/editar': typeof AppCadastrosPessoasIdEditarRoute
   '/_app/cadastros/pessoas/$id/': typeof AppCadastrosPessoasIdIndexRoute
 }
@@ -266,11 +302,15 @@ export interface FileRouteTypes {
     | '/cadastros/tipos-obra'
     | '/cadastros/tipos-solicitacao'
     | '/contratos/novo'
+    | '/produtos/novo'
     | '/contratos/'
+    | '/produtos/'
     | '/cadastros/pessoas/novo'
     | '/contratos/$id/editar'
+    | '/produtos/$id/editar'
     | '/cadastros/pessoas/'
     | '/contratos/$id/'
+    | '/produtos/$id/'
     | '/cadastros/pessoas/$id/editar'
     | '/cadastros/pessoas/$id/'
   fileRoutesByTo: FileRoutesByTo
@@ -292,11 +332,15 @@ export interface FileRouteTypes {
     | '/cadastros/tipos-obra'
     | '/cadastros/tipos-solicitacao'
     | '/contratos/novo'
+    | '/produtos/novo'
     | '/contratos'
+    | '/produtos'
     | '/cadastros/pessoas/novo'
     | '/contratos/$id/editar'
+    | '/produtos/$id/editar'
     | '/cadastros/pessoas'
     | '/contratos/$id'
+    | '/produtos/$id'
     | '/cadastros/pessoas/$id/editar'
     | '/cadastros/pessoas/$id'
   id:
@@ -319,11 +363,15 @@ export interface FileRouteTypes {
     | '/_app/cadastros/tipos-obra'
     | '/_app/cadastros/tipos-solicitacao'
     | '/_app/contratos/novo'
+    | '/_app/produtos/novo'
     | '/_app/contratos/'
+    | '/_app/produtos/'
     | '/_app/cadastros/pessoas/novo'
     | '/_app/contratos/$id/editar'
+    | '/_app/produtos/$id/editar'
     | '/_app/cadastros/pessoas/'
     | '/_app/contratos/$id/'
+    | '/_app/produtos/$id/'
     | '/_app/cadastros/pessoas/$id/editar'
     | '/_app/cadastros/pessoas/$id/'
   fileRoutesById: FileRoutesById
@@ -392,11 +440,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdministracaoRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/produtos/': {
+      id: '/_app/produtos/'
+      path: '/produtos'
+      fullPath: '/produtos/'
+      preLoaderRoute: typeof AppProdutosIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/contratos/': {
       id: '/_app/contratos/'
       path: '/contratos'
       fullPath: '/contratos/'
       preLoaderRoute: typeof AppContratosIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/produtos/novo': {
+      id: '/_app/produtos/novo'
+      path: '/produtos/novo'
+      fullPath: '/produtos/novo'
+      preLoaderRoute: typeof AppProdutosNovoRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/contratos/novo': {
@@ -469,6 +531,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppCadastrosFuncoesRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/produtos/$id/': {
+      id: '/_app/produtos/$id/'
+      path: '/produtos/$id'
+      fullPath: '/produtos/$id/'
+      preLoaderRoute: typeof AppProdutosIdIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/contratos/$id/': {
       id: '/_app/contratos/$id/'
       path: '/contratos/$id'
@@ -481,6 +550,13 @@ declare module '@tanstack/react-router' {
       path: '/cadastros/pessoas'
       fullPath: '/cadastros/pessoas/'
       preLoaderRoute: typeof AppCadastrosPessoasIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/produtos/$id/editar': {
+      id: '/_app/produtos/$id/editar'
+      path: '/produtos/$id/editar'
+      fullPath: '/produtos/$id/editar'
+      preLoaderRoute: typeof AppProdutosIdEditarRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/contratos/$id/editar': {
@@ -530,11 +606,15 @@ interface AppRouteChildren {
   AppCadastrosTiposObraRoute: typeof AppCadastrosTiposObraRoute
   AppCadastrosTiposSolicitacaoRoute: typeof AppCadastrosTiposSolicitacaoRoute
   AppContratosNovoRoute: typeof AppContratosNovoRoute
+  AppProdutosNovoRoute: typeof AppProdutosNovoRoute
   AppContratosIndexRoute: typeof AppContratosIndexRoute
+  AppProdutosIndexRoute: typeof AppProdutosIndexRoute
   AppCadastrosPessoasNovoRoute: typeof AppCadastrosPessoasNovoRoute
   AppContratosIdEditarRoute: typeof AppContratosIdEditarRoute
+  AppProdutosIdEditarRoute: typeof AppProdutosIdEditarRoute
   AppCadastrosPessoasIndexRoute: typeof AppCadastrosPessoasIndexRoute
   AppContratosIdIndexRoute: typeof AppContratosIdIndexRoute
+  AppProdutosIdIndexRoute: typeof AppProdutosIdIndexRoute
   AppCadastrosPessoasIdEditarRoute: typeof AppCadastrosPessoasIdEditarRoute
   AppCadastrosPessoasIdIndexRoute: typeof AppCadastrosPessoasIdIndexRoute
 }
@@ -555,11 +635,15 @@ const AppRouteChildren: AppRouteChildren = {
   AppCadastrosTiposObraRoute: AppCadastrosTiposObraRoute,
   AppCadastrosTiposSolicitacaoRoute: AppCadastrosTiposSolicitacaoRoute,
   AppContratosNovoRoute: AppContratosNovoRoute,
+  AppProdutosNovoRoute: AppProdutosNovoRoute,
   AppContratosIndexRoute: AppContratosIndexRoute,
+  AppProdutosIndexRoute: AppProdutosIndexRoute,
   AppCadastrosPessoasNovoRoute: AppCadastrosPessoasNovoRoute,
   AppContratosIdEditarRoute: AppContratosIdEditarRoute,
+  AppProdutosIdEditarRoute: AppProdutosIdEditarRoute,
   AppCadastrosPessoasIndexRoute: AppCadastrosPessoasIndexRoute,
   AppContratosIdIndexRoute: AppContratosIdIndexRoute,
+  AppProdutosIdIndexRoute: AppProdutosIdIndexRoute,
   AppCadastrosPessoasIdEditarRoute: AppCadastrosPessoasIdEditarRoute,
   AppCadastrosPessoasIdIndexRoute: AppCadastrosPessoasIdIndexRoute,
 }
@@ -574,3 +658,13 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { startInstance } from './start.ts'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
+  }
+}
