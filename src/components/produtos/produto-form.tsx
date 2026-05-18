@@ -479,17 +479,53 @@ export function ProdutoForm({ initial, mode }: Props) {
             <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
               <div>
                 <CardTitle className="text-base">Reexibições</CardTitle>
-                <CardDescription>Histórico de reexibições programadas.</CardDescription>
+                <CardDescription>
+                  Registro das reprises da obra. Cada reexibição pode gerar conexos
+                  para todo o elenco.
+                </CardDescription>
               </div>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() =>
-                  setReexibicoes((arr) => [...arr, { id: uid("rx"), data: "" }])
-                }
-              >
-                <Plus /> Adicionar
-              </Button>
+              <div className="flex gap-2">
+                <GerarConexosReexibicaoButton
+                  disabled={
+                    mode === "create" ||
+                    elenco.length === 0 ||
+                    reexibicoes.length === 0
+                  }
+                  reason={
+                    mode === "create"
+                      ? "Salve o produto antes de gerar conexos."
+                      : elenco.length === 0
+                        ? "Adicione integrantes ao elenco primeiro."
+                        : reexibicoes.length === 0
+                          ? "Adicione ao menos uma reexibição."
+                          : undefined
+                  }
+                  onConfirm={() => {
+                    if (!initial) return;
+                    const produto = { ...initial, titulo, elenco, reexibicoes };
+                    const res = gerarConexosReexibicao(produto);
+                    toast.success(
+                      `${res.criados} conexo(s) de reexibição gerado(s).`,
+                    );
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() =>
+                    setReexibicoes((arr) => [
+                      ...arr,
+                      {
+                        id: uid("rx"),
+                        data: "",
+                        dataBase: dataFimGravacao || "",
+                      },
+                    ])
+                  }
+                >
+                  <Plus /> Adicionar
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="space-y-3">
               {reexibicoes.length === 0 && (
@@ -498,75 +534,21 @@ export function ProdutoForm({ initial, mode }: Props) {
                 </p>
               )}
               {reexibicoes.map((item, idx) => (
-                <div
+                <ReexibicaoRow
                   key={item.id}
-                  className="grid gap-3 rounded-md border p-3 md:grid-cols-[160px_1fr_120px_1fr_40px]"
-                >
-                  <div>
-                    <Label className="text-xs">Data</Label>
-                    <Input
-                      type="date"
-                      value={item.data}
-                      onChange={(e) =>
-                        setReexibicoes((arr) =>
-                          arr.map((x, i) => (i === idx ? { ...x, data: e.target.value } : x)),
-                        )
-                      }
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-xs">Canal / Programa</Label>
-                    <Input
-                      value={item.canal ?? ""}
-                      maxLength={50}
-                      onChange={(e) =>
-                        setReexibicoes((arr) =>
-                          arr.map((x, i) => (i === idx ? { ...x, canal: e.target.value } : x)),
-                        )
-                      }
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-xs">Horário</Label>
-                    <Input
-                      value={item.horario ?? ""}
-                      maxLength={10}
-                      placeholder="HH:MM"
-                      onChange={(e) =>
-                        setReexibicoes((arr) =>
-                          arr.map((x, i) => (i === idx ? { ...x, horario: e.target.value } : x)),
-                        )
-                      }
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-xs">Observações</Label>
-                    <Input
-                      value={item.observacoes ?? ""}
-                      maxLength={500}
-                      onChange={(e) =>
-                        setReexibicoes((arr) =>
-                          arr.map((x, i) =>
-                            i === idx ? { ...x, observacoes: e.target.value } : x,
-                          ),
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="flex items-end justify-end">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() =>
-                        setReexibicoes((arr) => arr.filter((_, i) => i !== idx))
-                      }
-                      aria-label="Remover"
-                    >
-                      <Trash2 className="text-destructive" />
-                    </Button>
-                  </div>
-                </div>
+                  index={idx}
+                  item={item}
+                  errors={errors}
+                  errorsBase={`reexibicoes.${idx}`}
+                  onChange={(patch) =>
+                    setReexibicoes((arr) =>
+                      arr.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
+                    )
+                  }
+                  onRemove={() =>
+                    setReexibicoes((arr) => arr.filter((_, i) => i !== idx))
+                  }
+                />
               ))}
             </CardContent>
           </Card>
