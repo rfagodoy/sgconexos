@@ -877,9 +877,3 @@ function ElencoRow({
     </div>
   );
 }
-
-      {hint && !error && <p className="text-xs text-muted-foreground">{hint}</p>}
-      {error && <p className="text-xs text-destructive">{error}</p>}
-    </div>
-  );
-}
