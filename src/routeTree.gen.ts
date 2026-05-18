@@ -13,7 +13,6 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as AccessDeniedRouteImport } from './routes/access-denied'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as AppIndexRouteImport } from './routes/_app.index'
-import { Route as AppProdutosRouteImport } from './routes/_app.produtos'
 import { Route as AppImportacoesRouteImport } from './routes/_app.importacoes'
 import { Route as AppExportacoesRouteImport } from './routes/_app.exportacoes'
 import { Route as AppConexosRouteImport } from './routes/_app.conexos'
@@ -53,11 +52,6 @@ const AppRoute = AppRouteImport.update({
 const AppIndexRoute = AppIndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppProdutosRoute = AppProdutosRouteImport.update({
-  id: '/produtos',
-  path: '/produtos',
   getParentRoute: () => AppRoute,
 } as any)
 const AppImportacoesRoute = AppImportacoesRouteImport.update({
@@ -180,7 +174,6 @@ export interface FileRoutesByFullPath {
   '/conexos': typeof AppConexosRoute
   '/exportacoes': typeof AppExportacoesRoute
   '/importacoes': typeof AppImportacoesRoute
-  '/produtos': typeof AppProdutosRoute
   '/cadastros/funcoes': typeof AppCadastrosFuncoesRoute
   '/cadastros/indices': typeof AppCadastrosIndicesRoute
   '/cadastros/moedas': typeof AppCadastrosMoedasRoute
@@ -206,7 +199,6 @@ export interface FileRoutesByTo {
   '/conexos': typeof AppConexosRoute
   '/exportacoes': typeof AppExportacoesRoute
   '/importacoes': typeof AppImportacoesRoute
-  '/produtos': typeof AppProdutosRoute
   '/': typeof AppIndexRoute
   '/cadastros/funcoes': typeof AppCadastrosFuncoesRoute
   '/cadastros/indices': typeof AppCadastrosIndicesRoute
@@ -235,7 +227,6 @@ export interface FileRoutesById {
   '/_app/conexos': typeof AppConexosRoute
   '/_app/exportacoes': typeof AppExportacoesRoute
   '/_app/importacoes': typeof AppImportacoesRoute
-  '/_app/produtos': typeof AppProdutosRoute
   '/_app/': typeof AppIndexRoute
   '/_app/cadastros/funcoes': typeof AppCadastrosFuncoesRoute
   '/_app/cadastros/indices': typeof AppCadastrosIndicesRoute
@@ -265,7 +256,6 @@ export interface FileRouteTypes {
     | '/conexos'
     | '/exportacoes'
     | '/importacoes'
-    | '/produtos'
     | '/cadastros/funcoes'
     | '/cadastros/indices'
     | '/cadastros/moedas'
@@ -291,7 +281,6 @@ export interface FileRouteTypes {
     | '/conexos'
     | '/exportacoes'
     | '/importacoes'
-    | '/produtos'
     | '/'
     | '/cadastros/funcoes'
     | '/cadastros/indices'
@@ -319,7 +308,6 @@ export interface FileRouteTypes {
     | '/_app/conexos'
     | '/_app/exportacoes'
     | '/_app/importacoes'
-    | '/_app/produtos'
     | '/_app/'
     | '/_app/cadastros/funcoes'
     | '/_app/cadastros/indices'
@@ -374,13 +362,6 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof AppIndexRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/produtos': {
-      id: '/_app/produtos'
-      path: '/produtos'
-      fullPath: '/produtos'
-      preLoaderRoute: typeof AppProdutosRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/importacoes': {
@@ -538,7 +519,6 @@ interface AppRouteChildren {
   AppConexosRoute: typeof AppConexosRoute
   AppExportacoesRoute: typeof AppExportacoesRoute
   AppImportacoesRoute: typeof AppImportacoesRoute
-  AppProdutosRoute: typeof AppProdutosRoute
   AppIndexRoute: typeof AppIndexRoute
   AppCadastrosFuncoesRoute: typeof AppCadastrosFuncoesRoute
   AppCadastrosIndicesRoute: typeof AppCadastrosIndicesRoute
@@ -564,7 +544,6 @@ const AppRouteChildren: AppRouteChildren = {
   AppConexosRoute: AppConexosRoute,
   AppExportacoesRoute: AppExportacoesRoute,
   AppImportacoesRoute: AppImportacoesRoute,
-  AppProdutosRoute: AppProdutosRoute,
   AppIndexRoute: AppIndexRoute,
   AppCadastrosFuncoesRoute: AppCadastrosFuncoesRoute,
   AppCadastrosIndicesRoute: AppCadastrosIndicesRoute,
