@@ -4,8 +4,11 @@ const dateStr = z.string().min(1, "Obrigatório");
 
 const elencoItem = z.object({
   id: z.string(),
+  contratoId: z.string().min(1, "Contrato obrigatório"),
   pessoaId: z.string().min(1, "Pessoa obrigatória"),
-  funcaoId: z.string().optional(),
+  funcaoId: z.string().min(1, "Função obrigatória"),
+  papel: z.string().min(1, "Papel obrigatório").max(50, "Máximo 50 caracteres"),
+  fotos: z.array(z.string()).optional(),
   personagem: z.string().max(100).optional(),
   valorPago: z.number().min(0).optional(),
 });

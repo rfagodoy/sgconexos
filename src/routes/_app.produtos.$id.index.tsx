@@ -197,16 +197,19 @@ function ProdutoDetalhePage() {
               <Table>
                 <TableHeader>
                   <TableRow>
+                    <TableHead>Contrato</TableHead>
                     <TableHead>Pessoa</TableHead>
                     <TableHead>Função</TableHead>
+                    <TableHead>Papel</TableHead>
                     <TableHead>Personagem</TableHead>
+                    <TableHead>Fotos</TableHead>
                     <TableHead className="text-right">Valor pago</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {produto.elenco.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={4} className="h-20 text-center text-sm text-muted-foreground">
+                      <TableCell colSpan={7} className="h-20 text-center text-sm text-muted-foreground">
                         Sem registros de elenco.
                       </TableCell>
                     </TableRow>
@@ -214,11 +217,37 @@ function ProdutoDetalhePage() {
                   {produto.elenco.map((e) => {
                     const p = pessoas.find((x) => x.id === e.pessoaId);
                     const f = funcoes.find((x) => x.id === e.funcaoId);
+                    const c = contratos.find((x) => x.id === e.contratoId);
                     return (
                       <TableRow key={e.id}>
+                        <TableCell className="font-mono text-xs">
+                          {c?.numeroContrato ?? "—"}
+                        </TableCell>
                         <TableCell>{p?.nome ?? "—"}</TableCell>
                         <TableCell>{f?.nome ?? "—"}</TableCell>
+                        <TableCell>{e.papel || "—"}</TableCell>
                         <TableCell>{e.personagem ?? "—"}</TableCell>
+                        <TableCell>
+                          {e.fotos && e.fotos.length > 0 ? (
+                            <div className="flex gap-1">
+                              {e.fotos.slice(0, 4).map((src, i) => (
+                                <img
+                                  key={i}
+                                  src={src}
+                                  alt=""
+                                  className="h-8 w-8 rounded object-cover"
+                                />
+                              ))}
+                              {e.fotos.length > 4 && (
+                                <span className="self-center text-xs text-muted-foreground">
+                                  +{e.fotos.length - 4}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
                         <TableCell className="text-right tabular-nums">
                           {fmtBRL(e.valorPago)}
                         </TableCell>

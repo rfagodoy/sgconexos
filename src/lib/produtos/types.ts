@@ -2,9 +2,19 @@ export type StatusProduto = "RASCUNHO" | "ATIVO" | "INATIVO";
 
 export interface ElencoItem {
   id: string;
+  /** Contrato de Serviços Artísticos vinculado. Obrigatório. */
+  contratoId: string;
+  /** Pessoa física (BR ou estrangeira) participante do contrato. Obrigatório. */
   pessoaId: string;
-  funcaoId?: string;
+  /** Função do cadastro de funções. Obrigatório. */
+  funcaoId: string;
+  /** Papel exercido na obra (texto livre 50). Obrigatório. */
+  papel: string;
+  /** Fotos da pessoa caracterizada (data URLs). */
+  fotos?: string[];
+  /** Personagem (legado, opcional). */
   personagem?: string;
+  /** Valor pago (legado, opcional). */
   valorPago?: number;
 }
 
