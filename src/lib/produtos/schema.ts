@@ -13,15 +13,23 @@ const elencoItem = z.object({
   valorPago: z.number().min(0).optional(),
 });
 
-const licenciamentoItem = z.object({
-  id: z.string(),
-  contratoId: z.string().optional(),
-  paisId: z.string().optional(),
-  janelaInicio: z.string().optional(),
-  janelaFim: z.string().optional(),
-  valor: z.number().min(0).optional(),
-  observacoes: z.string().max(500).optional(),
-});
+const licenciamentoItem = z
+  .object({
+    id: z.string(),
+    contratoId: z.string().optional(),
+    orcamentoId: z.string().optional(),
+    ordem: z.string().max(10).optional(),
+    dataBase: z.string().optional(),
+    paisId: z.string().optional(),
+    janelaInicio: z.string().optional(),
+    janelaFim: z.string().optional(),
+    valor: z.number().min(0).optional(),
+    observacoes: z.string().max(500).optional(),
+  })
+  .refine((l) => !l.contratoId || !!l.dataBase, {
+    path: ["dataBase"],
+    message: "Data base é obrigatória quando há contrato",
+  });
 
 const reexibicaoItem = z.object({
   id: z.string(),
