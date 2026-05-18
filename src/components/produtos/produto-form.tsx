@@ -334,7 +334,8 @@ export function ProdutoForm({ initial, mode }: Props) {
               <div>
                 <CardTitle className="text-base">Elenco</CardTitle>
                 <CardDescription>
-                  Pessoas vinculadas à obra, função e valor pago.
+                  Selecione o contrato de Serviços Artísticos e, a partir dele, a pessoa
+                  física vinculada. Um mesmo contrato pode ser usado mais de uma vez.
                 </CardDescription>
               </div>
               <Button
@@ -343,7 +344,16 @@ export function ProdutoForm({ initial, mode }: Props) {
                 onClick={() =>
                   setElenco((arr) => [
                     ...arr,
-                    { id: uid("el"), pessoaId: "", funcaoId: "", personagem: "", valorPago: undefined },
+                    {
+                      id: uid("el"),
+                      contratoId: "",
+                      pessoaId: "",
+                      funcaoId: "",
+                      papel: "",
+                      personagem: "",
+                      valorPago: undefined,
+                      fotos: [],
+                    },
                   ])
                 }
               >
@@ -357,94 +367,21 @@ export function ProdutoForm({ initial, mode }: Props) {
                 </p>
               )}
               {elenco.map((item, idx) => (
-                <div
+                <ElencoRow
                   key={item.id}
-                  className="grid gap-3 rounded-md border p-3 md:grid-cols-[1fr_1fr_1fr_140px_40px]"
-                >
-                  <div>
-                    <Label className="text-xs">Pessoa</Label>
-                    <Select
-                      value={item.pessoaId}
-                      onValueChange={(v) =>
-                        setElenco((arr) =>
-                          arr.map((x, i) => (i === idx ? { ...x, pessoaId: v } : x)),
-                        )
-                      }
-                    >
-                      <SelectTrigger><SelectValue placeholder="Selecione" /></SelectTrigger>
-                      <SelectContent>
-                        {pessoas.map((p) => (
-                          <SelectItem key={p.id} value={p.id}>{p.nome}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div>
-                    <Label className="text-xs">Função</Label>
-                    <Select
-                      value={item.funcaoId ?? ""}
-                      onValueChange={(v) =>
-                        setElenco((arr) =>
-                          arr.map((x, i) => (i === idx ? { ...x, funcaoId: v } : x)),
-                        )
-                      }
-                    >
-                      <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
-                      <SelectContent>
-                        {funcoes.map((f) => (
-                          <SelectItem key={f.id} value={f.id}>
-                            {f.codigo} — {f.nome}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div>
-                    <Label className="text-xs">Personagem</Label>
-                    <Input
-                      value={item.personagem ?? ""}
-                      maxLength={100}
-                      onChange={(e) =>
-                        setElenco((arr) =>
-                          arr.map((x, i) =>
-                            i === idx ? { ...x, personagem: e.target.value } : x,
-                          ),
-                        )
-                      }
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-xs">Valor pago</Label>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      value={item.valorPago ?? ""}
-                      onChange={(e) =>
-                        setElenco((arr) =>
-                          arr.map((x, i) =>
-                            i === idx
-                              ? { ...x, valorPago: optNum(e.target.value) }
-                              : x,
-                          ),
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="flex items-end justify-end">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() =>
-                        setElenco((arr) => arr.filter((_, i) => i !== idx))
-                      }
-                      aria-label="Remover"
-                    >
-                      <Trash2 className="text-destructive" />
-                    </Button>
-                  </div>
-                </div>
+                  index={idx}
+                  item={item}
+                  errorsBase={`elenco.${idx}`}
+                  errors={errors}
+                  onChange={(patch) =>
+                    setElenco((arr) =>
+                      arr.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
+                    )
+                  }
+                  onRemove={() =>
+                    setElenco((arr) => arr.filter((_, i) => i !== idx))
+                  }
+                />
               ))}
               {elenco.length > 0 && (
                 <p className="text-right text-sm font-medium">
