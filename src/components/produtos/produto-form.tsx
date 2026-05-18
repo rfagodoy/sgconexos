@@ -116,12 +116,14 @@ export function ProdutoForm({ initial, mode }: Props) {
   }
 
   function persist(payload: ReturnType<typeof buildPayload>, msg: string) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const input = payload as any;
     if (mode === "create") {
-      const p = createProduto(payload as Omit<Produto, "id" | "criadoEm" | "atualizadoEm">);
+      const p = createProduto(input);
       toast.success(msg);
       navigate({ to: "/produtos/$id", params: { id: p.id } });
     } else if (initial) {
-      updateProduto(initial.id, payload);
+      updateProduto(initial.id, input);
       toast.success(msg);
       navigate({ to: "/produtos/$id", params: { id: initial.id } });
     }
@@ -147,7 +149,7 @@ export function ProdutoForm({ initial, mode }: Props) {
       return;
     }
     setErrors({});
-    persist(result.data, "Produto salvo.");
+    persist(result.data as ReturnType<typeof buildPayload>, "Produto salvo.");
     setSubmitting(false);
   }
 
