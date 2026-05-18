@@ -36,9 +36,11 @@ import {
   toggleStatusProduto,
 } from "@/lib/produtos/store";
 import { fmtBRL, somaElenco } from "@/lib/produtos/types";
-import { tiposObraStore, paisesStore, funcoesStore } from "@/lib/lookups/stores";
+import { tiposObraStore, paisesStore, funcoesStore, orcamentoStore } from "@/lib/lookups/stores";
 import { usePessoas } from "@/lib/pessoas/store";
 import { useContratos } from "@/lib/contratos/store";
+import { gerarConexosVenda, getConexosByProduto } from "@/lib/conexos/store";
+import { Sparkles } from "lucide-react";
 
 export const Route = createFileRoute("/_app/produtos/$id/")({
   component: ProdutoDetalhePage,
