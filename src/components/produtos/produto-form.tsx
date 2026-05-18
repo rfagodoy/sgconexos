@@ -30,7 +30,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { tiposObraStore, paisesStore, funcoesStore } from "@/lib/lookups/stores";
+import { tiposObraStore, paisesStore, funcoesStore, orcamentoStore } from "@/lib/lookups/stores";
 import { usePessoas } from "@/lib/pessoas/store";
 import { useContratos } from "@/lib/contratos/store";
 import {
@@ -43,6 +43,20 @@ import {
 } from "@/lib/produtos/types";
 import { produtoSchema } from "@/lib/produtos/schema";
 import { createProduto, updateProduto } from "@/lib/produtos/store";
+import { gerarConexosVenda } from "@/lib/conexos/store";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { Sparkles } from "lucide-react";
+import { Textarea as TextareaUI } from "@/components/ui/textarea";
 
 interface Props {
   initial?: Produto;
