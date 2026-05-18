@@ -56,7 +56,6 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Sparkles } from "lucide-react";
-import { Textarea as TextareaUI } from "@/components/ui/textarea";
 
 interface Props {
   initial?: Produto;
