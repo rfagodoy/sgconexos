@@ -291,22 +291,26 @@ function ProdutoDetalhePage() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="licenciamento">
+        <TabsContent value="licenciamento" className="space-y-4">
           <Card>
             <CardContent className="p-0">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Contrato</TableHead>
+                    <TableHead>Contrato (Venda)</TableHead>
+                    <TableHead>Orçamento</TableHead>
+                    <TableHead>Ordem</TableHead>
+                    <TableHead>Data base</TableHead>
                     <TableHead>País</TableHead>
                     <TableHead>Janela</TableHead>
                     <TableHead className="text-right">Valor</TableHead>
+                    <TableHead>Observações</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {produto.licenciamentos.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={4} className="h-20 text-center text-sm text-muted-foreground">
+                      <TableCell colSpan={8} className="h-20 text-center text-sm text-muted-foreground">
                         Sem licenciamentos cadastrados.
                       </TableCell>
                     </TableRow>
@@ -314,17 +318,26 @@ function ProdutoDetalhePage() {
                   {produto.licenciamentos.map((l) => {
                     const c = contratos.find((x) => x.id === l.contratoId);
                     const pais = paises.find((x) => x.id === l.paisId);
+                    const orc = orcamentos.find((x) => x.id === l.orcamentoId);
                     return (
                       <TableRow key={l.id}>
                         <TableCell className="font-mono text-xs">
                           {c?.numeroContrato ?? "—"}
                         </TableCell>
+                        <TableCell className="text-xs">
+                          {orc ? `${orc.codigo} — ${orc.nome}` : "—"}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">{l.ordem ?? "—"}</TableCell>
+                        <TableCell className="text-xs tabular-nums">{fmtDate(l.dataBase)}</TableCell>
                         <TableCell>{pais ? `${pais.codigo} — ${pais.nome}` : "—"}</TableCell>
                         <TableCell className="text-xs tabular-nums">
                           {fmtDate(l.janelaInicio)} → {fmtDate(l.janelaFim)}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
                           {fmtBRL(l.valor)}
+                        </TableCell>
+                        <TableCell className="max-w-[240px] text-xs text-muted-foreground">
+                          {l.observacoes ?? "—"}
                         </TableCell>
                       </TableRow>
                     );
@@ -333,6 +346,8 @@ function ProdutoDetalhePage() {
               </Table>
             </CardContent>
           </Card>
+
+          <ConexosDoProduto produtoId={produto.id} />
         </TabsContent>
 
         <TabsContent value="reexibicoes">
