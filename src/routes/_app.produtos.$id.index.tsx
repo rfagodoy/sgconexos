@@ -105,6 +105,34 @@ function ProdutoDetalhePage() {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button variant="outline" disabled={produto.elenco.length === 0}>
+                <Sparkles /> Gerar conexos de venda
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Gerar conexos de venda?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Será gravado um conexo com origem <strong>Venda</strong> para cada
+                  integrante do elenco ({produto.elenco.length}). Conexos de venda
+                  anteriores deste produto serão substituídos.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                <AlertDialogAction
+                  onClick={() => {
+                    const r = gerarConexosVenda(produto);
+                    toast.success(`${r.criados} conexo(s) gerado(s).`);
+                  }}
+                >
+                  Confirmar geração
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
           <Button
             variant="outline"
             onClick={() =>
