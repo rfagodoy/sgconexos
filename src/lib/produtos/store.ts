@@ -15,7 +15,16 @@ const seed: Produto[] = [
     dataFimExibicao: "2025-06-20",
     totalPagoElenco: 5240000,
     elenco: [
-      { id: "el-1", pessoaId: "p-002", personagem: "Helena", valorPago: 850000 },
+      {
+        id: "el-1",
+        contratoId: "c-002",
+        pessoaId: "p-002",
+        funcaoId: "conexos:funcoes:v1-1",
+        papel: "Protagonista",
+        personagem: "Helena",
+        valorPago: 850000,
+        fotos: [],
+      },
     ],
     licenciamentos: [
       {
