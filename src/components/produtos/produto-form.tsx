@@ -412,18 +412,39 @@ export function ProdutoForm({ initial, mode }: Props) {
               <div>
                 <CardTitle className="text-base">Licenciamento</CardTitle>
                 <CardDescription>
-                  Janelas de licenciamento por contrato e país.
+                  Vincule um ou mais contratos do tipo <strong>Venda</strong> ao produto e
+                  complemente orçamento, ordem, data base e observações.
                 </CardDescription>
               </div>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() =>
-                  setLicenciamentos((arr) => [...arr, { id: uid("lc") }])
-                }
-              >
-                <Plus /> Adicionar
-              </Button>
+              <div className="flex gap-2">
+                <GerarConexosButton
+                  disabled={mode === "create" || elenco.length === 0}
+                  reason={
+                    mode === "create"
+                      ? "Salve o produto antes de gerar conexos."
+                      : elenco.length === 0
+                        ? "Adicione integrantes ao elenco primeiro."
+                        : undefined
+                  }
+                  onConfirm={() => {
+                    if (!initial) return;
+                    const produto = { ...initial, titulo, elenco, licenciamentos };
+                    const res = gerarConexosVenda(produto);
+                    toast.success(
+                      `${res.criados} conexo(s) de venda gerado(s) para o elenco.`,
+                    );
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() =>
+                    setLicenciamentos((arr) => [...arr, { id: uid("lc") }])
+                  }
+                >
+                  <Plus /> Adicionar
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="space-y-3">
               {licenciamentos.length === 0 && (
@@ -432,109 +453,21 @@ export function ProdutoForm({ initial, mode }: Props) {
                 </p>
               )}
               {licenciamentos.map((item, idx) => (
-                <div
+                <LicenciamentoRow
                   key={item.id}
-                  className="grid gap-3 rounded-md border p-3 md:grid-cols-[1fr_1fr_1fr_1fr_140px_40px]"
-                >
-                  <div>
-                    <Label className="text-xs">Contrato</Label>
-                    <Select
-                      value={item.contratoId ?? ""}
-                      onValueChange={(v) =>
-                        setLicenciamentos((arr) =>
-                          arr.map((x, i) => (i === idx ? { ...x, contratoId: v } : x)),
-                        )
-                      }
-                    >
-                      <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
-                      <SelectContent>
-                        {contratos.map((c) => (
-                          <SelectItem key={c.id} value={c.id}>
-                            {c.numeroContrato}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div>
-                    <Label className="text-xs">País</Label>
-                    <Select
-                      value={item.paisId ?? ""}
-                      onValueChange={(v) =>
-                        setLicenciamentos((arr) =>
-                          arr.map((x, i) => (i === idx ? { ...x, paisId: v } : x)),
-                        )
-                      }
-                    >
-                      <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
-                      <SelectContent>
-                        {paises.map((p) => (
-                          <SelectItem key={p.id} value={p.id}>
-                            {p.codigo} — {p.nome}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div>
-                    <Label className="text-xs">Início da janela</Label>
-                    <Input
-                      type="date"
-                      value={item.janelaInicio ?? ""}
-                      onChange={(e) =>
-                        setLicenciamentos((arr) =>
-                          arr.map((x, i) =>
-                            i === idx ? { ...x, janelaInicio: e.target.value } : x,
-                          ),
-                        )
-                      }
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-xs">Fim da janela</Label>
-                    <Input
-                      type="date"
-                      value={item.janelaFim ?? ""}
-                      min={item.janelaInicio || undefined}
-                      onChange={(e) =>
-                        setLicenciamentos((arr) =>
-                          arr.map((x, i) =>
-                            i === idx ? { ...x, janelaFim: e.target.value } : x,
-                          ),
-                        )
-                      }
-                    />
-                  </div>
-                  <div>
-                    <Label className="text-xs">Valor</Label>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      value={item.valor ?? ""}
-                      onChange={(e) =>
-                        setLicenciamentos((arr) =>
-                          arr.map((x, i) =>
-                            i === idx ? { ...x, valor: optNum(e.target.value) } : x,
-                          ),
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="flex items-end justify-end">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() =>
-                        setLicenciamentos((arr) => arr.filter((_, i) => i !== idx))
-                      }
-                      aria-label="Remover"
-                    >
-                      <Trash2 className="text-destructive" />
-                    </Button>
-                  </div>
-                </div>
+                  index={idx}
+                  item={item}
+                  errors={errors}
+                  errorsBase={`licenciamentos.${idx}`}
+                  onChange={(patch) =>
+                    setLicenciamentos((arr) =>
+                      arr.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
+                    )
+                  }
+                  onRemove={() =>
+                    setLicenciamentos((arr) => arr.filter((_, i) => i !== idx))
+                  }
+                />
               ))}
             </CardContent>
           </Card>
