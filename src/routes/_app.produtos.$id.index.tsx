@@ -1,0 +1,325 @@
+import { createFileRoute, useParams, useNavigate, Link } from "@tanstack/react-router";
+import { ArrowLeft, Pencil, Trash2, Power, PowerOff } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import {
+  useProduto,
+  deleteProduto,
+  toggleStatusProduto,
+} from "@/lib/produtos/store";
+import { fmtBRL, somaElenco } from "@/lib/produtos/types";
+import { tiposObraStore, paisesStore, funcoesStore } from "@/lib/lookups/stores";
+import { usePessoas } from "@/lib/pessoas/store";
+import { useContratos } from "@/lib/contratos/store";
+
+export const Route = createFileRoute("/_app/produtos/$id/")({
+  component: ProdutoDetalhePage,
+});
+
+function fmtDate(d?: string) {
+  if (!d) return "—";
+  const [y, m, day] = d.split("-");
+  return `${day}/${m}/${y}`;
+}
+
+function ProdutoDetalhePage() {
+  const { id } = useParams({ from: "/_app/produtos/$id/" });
+  const produto = useProduto(id);
+  const navigate = useNavigate();
+  const tiposObra = tiposObraStore.use();
+  const paises = paisesStore.use();
+  const funcoes = funcoesStore.use();
+  const pessoas = usePessoas();
+  const contratos = useContratos();
+
+  if (!produto) {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-2xl font-semibold">Produto não encontrado</h1>
+        <Button asChild>
+          <Link to="/produtos">Voltar à listagem</Link>
+        </Button>
+      </div>
+    );
+  }
+
+  const tipoObra = tiposObra.find((t) => t.id === produto.tipoObraId);
+  const totalCalc = somaElenco(produto.elenco);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <Button variant="ghost" size="sm" asChild className="-ml-2">
+            <Link to="/produtos"><ArrowLeft /> Voltar</Link>
+          </Button>
+          <h1 className="text-2xl font-semibold tracking-tight">{produto.titulo}</h1>
+          <div className="flex items-center gap-2">
+            {tipoObra && (
+              <Badge variant="outline">
+                {tipoObra.codigo} — {tipoObra.nome}
+              </Badge>
+            )}
+            {produto.status === "ATIVO" && (
+              <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">
+                Ativo
+              </Badge>
+            )}
+            {produto.status === "RASCUNHO" && (
+              <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">
+                Rascunho
+              </Badge>
+            )}
+            {produto.status === "INATIVO" && <Badge variant="secondary">Inativo</Badge>}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            onClick={() =>
+              navigate({ to: "/produtos/$id/editar", params: { id: produto.id } })
+            }
+          >
+            <Pencil /> Editar
+          </Button>
+          {produto.status !== "RASCUNHO" && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                toggleStatusProduto(produto.id);
+                toast.success(
+                  produto.status === "ATIVO" ? "Produto inativado." : "Produto ativado.",
+                );
+              }}
+            >
+              {produto.status === "ATIVO" ? <PowerOff /> : <Power />}
+              {produto.status === "ATIVO" ? "Inativar" : "Ativar"}
+            </Button>
+          )}
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button variant="destructive"><Trash2 /> Excluir</Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Excluir produto?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Esta ação é permanente.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                <AlertDialogAction
+                  onClick={() => {
+                    deleteProduto(produto.id);
+                    toast.success("Produto excluído.");
+                    navigate({ to: "/produtos" });
+                  }}
+                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                >
+                  Excluir
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
+      </div>
+
+      <Tabs defaultValue="produto" className="space-y-4">
+        <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4">
+          <TabsTrigger value="produto">Produto</TabsTrigger>
+          <TabsTrigger value="elenco">Elenco ({produto.elenco.length})</TabsTrigger>
+          <TabsTrigger value="licenciamento">
+            Licenciamento ({produto.licenciamentos.length})
+          </TabsTrigger>
+          <TabsTrigger value="reexibicoes">
+            Reexibições ({produto.reexibicoes.length})
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="produto">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Dados da obra</CardTitle>
+              <CardDescription>Informações principais e janelas.</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-4 sm:grid-cols-2">
+              <Info label="Tipo de obra" value={tipoObra?.nome ?? "—"} />
+              <Info label="Número de capítulos" value={produto.numeroCapitulos.toString()} />
+              <Info
+                label="Gravação"
+                value={`${fmtDate(produto.dataInicioGravacao)} → ${fmtDate(produto.dataFimGravacao)}`}
+              />
+              <Info
+                label="Exibição"
+                value={`${fmtDate(produto.dataInicioExibicao)} → ${fmtDate(produto.dataFimExibicao)}`}
+              />
+              <Info
+                label="Total pago ao elenco"
+                value={fmtBRL(produto.totalPagoElenco)}
+              />
+              <Info label="Soma do elenco" value={fmtBRL(totalCalc)} />
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="elenco">
+          <Card>
+            <CardContent className="p-0">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Pessoa</TableHead>
+                    <TableHead>Função</TableHead>
+                    <TableHead>Personagem</TableHead>
+                    <TableHead className="text-right">Valor pago</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {produto.elenco.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={4} className="h-20 text-center text-sm text-muted-foreground">
+                        Sem registros de elenco.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {produto.elenco.map((e) => {
+                    const p = pessoas.find((x) => x.id === e.pessoaId);
+                    const f = funcoes.find((x) => x.id === e.funcaoId);
+                    return (
+                      <TableRow key={e.id}>
+                        <TableCell>{p?.nome ?? "—"}</TableCell>
+                        <TableCell>{f?.nome ?? "—"}</TableCell>
+                        <TableCell>{e.personagem ?? "—"}</TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {fmtBRL(e.valorPago)}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="licenciamento">
+          <Card>
+            <CardContent className="p-0">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Contrato</TableHead>
+                    <TableHead>País</TableHead>
+                    <TableHead>Janela</TableHead>
+                    <TableHead className="text-right">Valor</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {produto.licenciamentos.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={4} className="h-20 text-center text-sm text-muted-foreground">
+                        Sem licenciamentos cadastrados.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {produto.licenciamentos.map((l) => {
+                    const c = contratos.find((x) => x.id === l.contratoId);
+                    const pais = paises.find((x) => x.id === l.paisId);
+                    return (
+                      <TableRow key={l.id}>
+                        <TableCell className="font-mono text-xs">
+                          {c?.numeroContrato ?? "—"}
+                        </TableCell>
+                        <TableCell>{pais ? `${pais.codigo} — ${pais.nome}` : "—"}</TableCell>
+                        <TableCell className="text-xs tabular-nums">
+                          {fmtDate(l.janelaInicio)} → {fmtDate(l.janelaFim)}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {fmtBRL(l.valor)}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="reexibicoes">
+          <Card>
+            <CardContent className="p-0">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Data</TableHead>
+                    <TableHead>Canal / Programa</TableHead>
+                    <TableHead>Horário</TableHead>
+                    <TableHead>Observações</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {produto.reexibicoes.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={4} className="h-20 text-center text-sm text-muted-foreground">
+                        Sem reexibições registradas.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {produto.reexibicoes.map((r) => (
+                    <TableRow key={r.id}>
+                      <TableCell className="tabular-nums">{fmtDate(r.data)}</TableCell>
+                      <TableCell>{r.canal ?? "—"}</TableCell>
+                      <TableCell className="tabular-nums">{r.horario ?? "—"}</TableCell>
+                      <TableCell className="text-sm text-muted-foreground">
+                        {r.observacoes ?? "—"}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+function Info({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <p className="text-xs uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className="text-sm font-medium">{value}</p>
+    </div>
+  );
+}

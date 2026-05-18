@@ -1,0 +1,25 @@
+import { createFileRoute, useParams, Link } from "@tanstack/react-router";
+import { ProdutoForm } from "@/components/produtos/produto-form";
+import { useProduto } from "@/lib/produtos/store";
+import { Button } from "@/components/ui/button";
+
+export const Route = createFileRoute("/_app/produtos/$id/editar")({
+  component: EditarProdutoPage,
+});
+
+function EditarProdutoPage() {
+  const { id } = useParams({ from: "/_app/produtos/$id/editar" });
+  const produto = useProduto(id);
+
+  if (!produto) {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-2xl font-semibold">Produto não encontrado</h1>
+        <Button asChild>
+          <Link to="/produtos">Voltar à listagem</Link>
+        </Button>
+      </div>
+    );
+  }
+  return <ProdutoForm mode="edit" initial={produto} />;
+}
