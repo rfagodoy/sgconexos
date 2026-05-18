@@ -18,6 +18,8 @@ export interface Conexo {
   origem: OrigemConexo;
   /** Referência opcional ao licenciamento de venda usado como gatilho. */
   licenciamentoId?: string;
+  /** Referência opcional à reexibição usada como gatilho. */
+  reexibicaoId?: string;
   criadoEm: string;
 }
 
