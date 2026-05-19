@@ -51,6 +51,17 @@ export function getConexosByProduto(produtoId: string): Conexo[] {
   return items.filter((c) => c.produtoId === produtoId);
 }
 
+export function updateConexo(id: string, patch: Partial<Conexo>): Conexo | undefined {
+  let updated: Conexo | undefined;
+  items = items.map((c) => {
+    if (c.id !== id) return c;
+    updated = { ...c, ...patch, id: c.id };
+    return updated;
+  });
+  emit();
+  return updated;
+}
+
 const uid = (p: string) =>
   `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 

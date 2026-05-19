@@ -1,0 +1,216 @@
+import type { Conexo, OrigemConexo } from "./types";
+import type { Produto, ReexibicaoItem, LicenciamentoItem } from "@/lib/produtos/types";
+import type { Contrato } from "@/lib/contratos/types";
+import type { Pessoa } from "@/lib/pessoas/types";
+import type { LookupItem } from "@/lib/lookups/types";
+
+export interface DeriveDeps {
+  produtos: Produto[];
+  contratos: Contrato[];
+  pessoas: Pessoa[];
+  funcoes: LookupItem[];
+  moedas: LookupItem[];
+  paises: LookupItem[];
+  orcamentos: LookupItem[];
+  indices: LookupItem[];
+  origemDespesa: LookupItem[];
+  tiposSolicitacao: LookupItem[];
+  situacoes: LookupItem[];
+}
+
+/** Linha achatada usada pela tabela administrativa. */
+export interface ConexoRow {
+  id: string;
+  origem: OrigemConexo;
+  origemLabel: string;
+  descritivoOrcamento: string;
+  produto: string;
+  capitulosReexibidos: number | null;
+  dataFimGravacao: string | null;
+  numeroCapitulos: number | null;
+  origemDespesa: string;
+  numeroContratoSUse: string;
+  numeroContrato: string;
+  dataAssinatura: string | null;
+  participante: string;
+  formaParticipacao: string;
+  totalPagoAplicacao: number | null;
+  totalPagoAplicacaoElenco: number | null;
+  baseCalculo: number | null;
+  mediaCriacaoDirecao: number | null;
+  percSobreReexibicaoLabel: string;
+  ordem: string;
+  paisOrigem: string;
+  cliente: string;
+  dataReexibicao: string | null;
+  valorBrutoContrato: number | null;
+  moeda: string;
+  deducoes: number | null;
+  valorLiquidoRepasse: number | null;
+  taxaConversao: number | null;
+  percCalculado: number | null;
+  percSobreVenda: number | null;
+  percSobreReexibicao: number | null;
+  mediaUltimas12: number | null;
+  percSobreReexibicaoParcial: number | null;
+  valorRetribuicaoMensal: number | null;
+  indiceReajuste: string;
+  totalPagarReexibicao: number | null;
+  totalPagarVenda: number | null;
+  valorPagarReexibicaoDirCriacao: number | null;
+  valorPagarReexibicaoElenco: number | null;
+  valorPagarVendaDirCriacao: number | null;
+  valorPagarVendaElenco: number | null;
+  valorPago: number | null;
+  valorAtualizadoReexibicao: number | null;
+  valorAtualizadoReexibicaoMesCorrente: number | null;
+  valorAtualizadoVenda: number | null;
+  valorVariacaoReexibicao: number | null;
+  valorVariacaoVenda: number | null;
+  variacao: number | null;
+  dcBruto: number | null;
+  dcAbertoAte: string | null;
+  dcPagos: number | null;
+  dataBaseAtualizacao: string | null;
+  dataSolicitacao: string | null;
+  numeroAP: string;
+  tipoSolicitacao: string;
+  situacao: string;
+  empresaContratada: string;
+  cnpjCpf: string;
+  observacoes: string;
+  /** Referência ao conexo original (para edição). */
+  _raw: Conexo;
+}
+
+const nameOf = (list: LookupItem[], id?: string) =>
+  (id && list.find((l) => l.id === id)?.nome) || "";
+
+export function buildRows(conexos: Conexo[], deps: DeriveDeps): ConexoRow[] {
+  return conexos.map((c) => buildRow(c, deps));
+}
+
+export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
+  const produto = deps.produtos.find((p) => p.id === c.produtoId);
+  const contrato = deps.contratos.find((x) => x.id === c.contratoId);
+  const pessoa = deps.pessoas.find((p) => p.id === c.pessoaId);
+  const funcao = deps.funcoes.find((f) => f.id === c.funcaoId);
+
+  const reexibicao: ReexibicaoItem | undefined =
+    c.reexibicaoId && produto
+      ? produto.reexibicoes.find((r) => r.id === c.reexibicaoId)
+      : undefined;
+
+  const licenciamento: LicenciamentoItem | undefined =
+    c.licenciamentoId && produto
+      ? produto.licenciamentos.find((l) => l.id === c.licenciamentoId)
+      : undefined;
+
+  // Resolução do orçamento: prioriza o do conexo, depois reexibição/licenciamento.
+  const orcamentoId =
+    c.orcamentoId ?? reexibicao?.orcamentoId ?? licenciamento?.orcamentoId;
+
+  // Cliente: primeira parte com papel CLIENTE no contrato.
+  const clienteParte = contrato?.partes.find((p) => p.papel === "CLIENTE");
+  const cliente = clienteParte
+    ? deps.pessoas.find((p) => p.id === clienteParte.pessoaId)?.nome ?? ""
+    : "";
+
+  // País de origem: contrato.paisOrigemId ou licenciamento.paisId.
+  const paisId = contrato?.paisOrigemId ?? licenciamento?.paisId;
+
+  const fv = contrato?.financeiroVenda;
+  const fs = contrato?.financeiroServicos;
+
+  const valorLiquido =
+    fv ? fv.valorLiquidoRepasse : null;
+
+  // Perc calculado: usa o informado, senão deriva por origem.
+  const percCalculado =
+    c.percCalculado ??
+    (c.origem === "VENDA" ? fv?.percentualSobreVenda : fs?.percentualSobreReexibicao) ??
+    null;
+
+  return {
+    id: c.id,
+    origem: c.origem,
+    origemLabel:
+      c.origem === "VENDA" ? "Venda" : c.origem === "REEXIBICAO" ? "Reexibição" : "Importação",
+    descritivoOrcamento: nameOf(deps.orcamentos, orcamentoId),
+    produto: produto?.titulo ?? "",
+    capitulosReexibidos: reexibicao?.capitulosReexibidos ?? null,
+    dataFimGravacao: produto?.dataFimGravacao ?? null,
+    numeroCapitulos: produto?.numeroCapitulos ?? null,
+    origemDespesa:
+      nameOf(deps.origemDespesa, c.origemDespesaId) ||
+      (c.origem === "VENDA" ? "Venda" : c.origem === "REEXIBICAO" ? "Reexibição" : ""),
+    numeroContratoSUse: contrato?.numeroContratoSUse ?? "",
+    numeroContrato: contrato?.numeroContrato ?? "",
+    dataAssinatura: contrato?.dataAssinatura ?? null,
+    participante: pessoa?.nome ?? "",
+    formaParticipacao:
+      c.formaParticipacao ||
+      [funcao?.nome, c.papel].filter(Boolean).join(" / "),
+    totalPagoAplicacao: c.totalPagoAplicacao ?? null,
+    totalPagoAplicacaoElenco:
+      c.totalPagoAplicacaoElenco ?? produto?.totalPagoElenco ?? null,
+    baseCalculo: c.baseCalculo ?? null,
+    mediaCriacaoDirecao: c.mediaCriacaoDirecao ?? null,
+    percSobreReexibicaoLabel:
+      fs?.percentualSobreReexibicao != null
+        ? `${fs.percentualSobreReexibicao.toLocaleString("pt-BR", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}%`
+        : "",
+    ordem: reexibicao?.ordem ?? licenciamento?.ordem ?? "",
+    paisOrigem: nameOf(deps.paises, paisId),
+    cliente,
+    dataReexibicao: reexibicao?.data ?? null,
+    valorBrutoContrato: fv?.valorBrutoContrato ?? null,
+    moeda: nameOf(deps.moedas, contrato?.moedaId),
+    deducoes: fv?.deducoes ?? null,
+    valorLiquidoRepasse: valorLiquido,
+    taxaConversao: fv?.taxaConversao ?? null,
+    percCalculado,
+    percSobreVenda: c.percSobreVenda ?? fv?.percentualSobreVenda ?? null,
+    percSobreReexibicao:
+      c.percSobreReexibicao ?? fs?.percentualSobreReexibicao ?? null,
+    mediaUltimas12: c.mediaUltimas12 ?? null,
+    percSobreReexibicaoParcial:
+      c.percSobreReexibicaoParcial ?? fs?.percentualSobreReexibicaoParcial ?? null,
+    valorRetribuicaoMensal: c.valorRetribuicaoMensal ?? null,
+    indiceReajuste: nameOf(
+      deps.indices,
+      c.indiceReajusteId ?? contrato?.indiceReajusteId,
+    ),
+    totalPagarReexibicao: c.totalPagarReexibicao ?? null,
+    totalPagarVenda: c.totalPagarVenda ?? null,
+    valorPagarReexibicaoDirCriacao: c.valorPagarReexibicaoDirCriacao ?? null,
+    valorPagarReexibicaoElenco: c.valorPagarReexibicaoElenco ?? null,
+    valorPagarVendaDirCriacao: c.valorPagarVendaDirCriacao ?? null,
+    valorPagarVendaElenco: c.valorPagarVendaElenco ?? null,
+    valorPago: c.valorPago ?? null,
+    valorAtualizadoReexibicao: c.valorAtualizadoReexibicao ?? null,
+    valorAtualizadoReexibicaoMesCorrente: c.valorAtualizadoReexibicaoMesCorrente ?? null,
+    valorAtualizadoVenda: c.valorAtualizadoVenda ?? null,
+    valorVariacaoReexibicao: c.valorVariacaoReexibicao ?? null,
+    valorVariacaoVenda: c.valorVariacaoVenda ?? null,
+    variacao: c.variacao ?? null,
+    dcBruto: c.dcBruto ?? null,
+    dcAbertoAte: c.dcAbertoAte ?? null,
+    dcPagos: c.dcPagos ?? null,
+    dataBaseAtualizacao: c.dataBaseAtualizacao ?? null,
+    dataSolicitacao: c.dataSolicitacao ?? null,
+    numeroAP: c.numeroAP ?? "",
+    tipoSolicitacao: nameOf(deps.tiposSolicitacao, c.tipoSolicitacaoId),
+    situacao: nameOf(deps.situacoes, c.situacaoPagamentoId),
+    empresaContratada:
+      (c.empresaContratadaId &&
+        deps.pessoas.find((p) => p.id === c.empresaContratadaId)?.nome) ||
+      "",
+    cnpjCpf: c.cnpjCpf ?? "",
+    observacoes: c.observacoes ?? "",
+    _raw: c,
+  };
+}

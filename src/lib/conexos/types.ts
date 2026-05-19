@@ -1,8 +1,9 @@
-export type OrigemConexo = "VENDA" | "REEXIBICAO";
+export type OrigemConexo = "VENDA" | "REEXIBICAO" | "IMPORTACAO";
 
 export const ORIGEM_CONEXO_LABEL: Record<OrigemConexo, string> = {
   VENDA: "Venda",
   REEXIBICAO: "Reexibição",
+  IMPORTACAO: "Importação",
 };
 
 export interface Conexo {
@@ -21,6 +22,52 @@ export interface Conexo {
   /** Referência opcional à reexibição usada como gatilho. */
   reexibicaoId?: string;
   criadoEm: string;
+
+  // ===== Operacional =====
+  orcamentoId?: string;
+  origemDespesaId?: string;
+  tipoSolicitacaoId?: string;
+  situacaoPagamentoId?: string;
+  indiceReajusteId?: string;
+  empresaContratadaId?: string;
+  cnpjCpf?: string;
+  numeroAP?: string;
+  dataSolicitacao?: string;
+  dataBaseAtualizacao?: string;
+  observacoes?: string;
+  formaParticipacao?: string;
+
+  // ===== Financeiro (informado/complementado) =====
+  baseCalculo?: number;
+  mediaCriacaoDirecao?: number;
+  percSobreVenda?: number;
+  percSobreReexibicao?: number;
+  percSobreReexibicaoParcial?: number;
+  percCalculado?: number;
+  mediaUltimas12?: number;
+  valorRetribuicaoMensal?: number;
+
+  totalPagoAplicacao?: number;
+  totalPagoAplicacaoElenco?: number;
+
+  totalPagarReexibicao?: number;
+  totalPagarVenda?: number;
+  valorPagarReexibicaoDirCriacao?: number;
+  valorPagarReexibicaoElenco?: number;
+  valorPagarVendaDirCriacao?: number;
+  valorPagarVendaElenco?: number;
+  valorPago?: number;
+
+  valorAtualizadoReexibicao?: number;
+  valorAtualizadoReexibicaoMesCorrente?: number;
+  valorAtualizadoVenda?: number;
+  valorVariacaoReexibicao?: number;
+  valorVariacaoVenda?: number;
+  variacao?: number;
+
+  dcBruto?: number;
+  dcAbertoAte?: string;
+  dcPagos?: number;
 }
 
 export interface ConexoAudit {
