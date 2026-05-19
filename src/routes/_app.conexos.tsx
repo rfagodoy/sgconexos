@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { Sparkles, ScrollText } from "lucide-react";
+import { createFileRoute } from "@tanstack/react-router";
+import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, BarChart3 } from "lucide-react";
 import {
   Card,
   CardContent,
@@ -16,30 +16,48 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuCheckboxItem,
+} from "@/components/ui/dropdown-menu";
 import { useConexos, useConexosAudit } from "@/lib/conexos/store";
-import { ORIGEM_CONEXO_LABEL, type OrigemConexo } from "@/lib/conexos/types";
+import { ORIGEM_CONEXO_LABEL } from "@/lib/conexos/types";
 import { useProdutos } from "@/lib/produtos/store";
 import { usePessoas } from "@/lib/pessoas/store";
 import { useContratos } from "@/lib/contratos/store";
-import { funcoesStore } from "@/lib/lookups/stores";
+import {
+  funcoesStore,
+  moedasStore,
+  paisesStore,
+  orcamentoStore,
+  indicesReajusteStore,
+  origemDespesaStore,
+  tiposSolicitacaoStore,
+  situacoesPagamentoStore,
+} from "@/lib/lookups/stores";
+import { buildRows, type ConexoRow } from "@/lib/conexos/derive";
+import { DataTable, type ColumnDef } from "@/components/conexos/data-table";
+import { ConexoDetailSheet } from "@/components/conexos/conexo-detail-sheet";
+import { toCSV, downloadCSV } from "@/lib/conexos/export-csv";
+import type { Conexo } from "@/lib/conexos/types";
 
 export const Route = createFileRoute("/_app/conexos")({
   component: ConexosPage,
 });
 
 function fmtDateTime(iso: string) {
-  const d = new Date(iso);
-  return d.toLocaleString("pt-BR");
+  return new Date(iso).toLocaleString("pt-BR");
 }
+
+const STORAGE_COLS = "conexos:cols:v1";
+const PAGE_SIZES = [25, 50, 100, 200];
 
 function ConexosPage() {
   const conexos = useConexos();
@@ -48,185 +66,312 @@ function ConexosPage() {
   const pessoas = usePessoas();
   const contratos = useContratos();
   const funcoes = funcoesStore.use();
-  const [busca, setBusca] = useState("");
-  const [origem, setOrigem] = useState<"TODAS" | OrigemConexo>("TODAS");
-  const [produtoId, setProdutoId] = useState<string>("TODOS");
+  const moedas = moedasStore.use();
+  const paises = paisesStore.use();
+  const orcamentos = orcamentoStore.use();
+  const indices = indicesReajusteStore.use();
+  const origens = origemDespesaStore.use();
+  const tiposSol = tiposSolicitacaoStore.use();
+  const situacoes = situacoesPagamentoStore.use();
 
-  const filtrados = useMemo(() => {
-    const q = busca.trim().toLowerCase();
-    return conexos.filter((c) => {
-      if (origem !== "TODAS" && c.origem !== origem) return false;
-      if (produtoId !== "TODOS" && c.produtoId !== produtoId) return false;
-      if (!q) return true;
-      const pessoa = pessoas.find((p) => p.id === c.pessoaId)?.nome ?? "";
-      const produto = produtos.find((p) => p.id === c.produtoId)?.titulo ?? "";
-      return (
-        pessoa.toLowerCase().includes(q) ||
-        produto.toLowerCase().includes(q) ||
-        c.papel.toLowerCase().includes(q)
-      );
+  const [busca, setBusca] = useState("");
+  const [pageSize, setPageSize] = useState(50);
+  const [editing, setEditing] = useState<Conexo | null>(null);
+
+  const rows = useMemo<ConexoRow[]>(
+    () =>
+      buildRows(conexos, {
+        produtos,
+        contratos,
+        pessoas,
+        funcoes,
+        moedas,
+        paises,
+        orcamentos,
+        indices,
+        origemDespesa: origens,
+        tiposSolicitacao: tiposSol,
+        situacoes,
+      }),
+    [
+      conexos,
+      produtos,
+      contratos,
+      pessoas,
+      funcoes,
+      moedas,
+      paises,
+      orcamentos,
+      indices,
+      origens,
+      tiposSol,
+      situacoes,
+    ],
+  );
+
+  const allColumns = useMemo<ColumnDef<ConexoRow>[]>(
+    () => [
+      { id: "id", header: "ID", type: "text", accessor: (r) => r.id, width: 110, sticky: true },
+      {
+        id: "origemLabel",
+        header: "Origem unificada",
+        type: "enum",
+        accessor: (r) => r.origemLabel,
+        enumOptions: ["Venda", "Reexibição", "Importação"],
+        width: 130,
+        sticky: true,
+      },
+      { id: "descritivoOrcamento", header: "Descritivo orçamento", type: "text", accessor: (r) => r.descritivoOrcamento, width: 180 },
+      { id: "produto", header: "Produto", type: "text", accessor: (r) => r.produto, width: 200, sticky: true },
+      { id: "capitulosReexibidos", header: "Capítulos reexibidos", type: "number", accessor: (r) => r.capitulosReexibidos, totalizer: true, width: 140 },
+      { id: "dataFimGravacao", header: "Data final da gravação", type: "date", accessor: (r) => r.dataFimGravacao, width: 140 },
+      { id: "numeroCapitulos", header: "Número de capítulos", type: "number", accessor: (r) => r.numeroCapitulos, width: 130 },
+      { id: "origemDespesa", header: "Origem da despesa", type: "enum", accessor: (r) => r.origemDespesa, enumOptions: ["Venda", "Reexibição", ...origens.map((o) => o.nome)].filter((v, i, a) => v && a.indexOf(v) === i), width: 140 },
+      { id: "numeroContratoSUse", header: "Nº contrato (sUse)", type: "text", accessor: (r) => r.numeroContratoSUse, width: 140 },
+      { id: "numeroContrato", header: "Número do contrato", type: "text", accessor: (r) => r.numeroContrato, width: 160 },
+      { id: "dataAssinatura", header: "Data de assinatura", type: "date", accessor: (r) => r.dataAssinatura, width: 140 },
+      { id: "participante", header: "Participante", type: "text", accessor: (r) => r.participante, width: 200, sticky: true },
+      { id: "formaParticipacao", header: "Forma de participação", type: "text", accessor: (r) => r.formaParticipacao, width: 200 },
+      { id: "totalPagoAplicacao", header: "Total pago aplicação", type: "money", accessor: (r) => r.totalPagoAplicacao, totalizer: true, width: 150 },
+      { id: "totalPagoAplicacaoElenco", header: "Total pago aplicação (Elenco)", type: "money", accessor: (r) => r.totalPagoAplicacaoElenco, totalizer: true, width: 180 },
+      { id: "baseCalculo", header: "Base de cálculo", type: "money", accessor: (r) => r.baseCalculo, totalizer: true, width: 140 },
+      { id: "mediaCriacaoDirecao", header: "Média Criação/Direção", type: "money", accessor: (r) => r.mediaCriacaoDirecao, totalizer: true, width: 150 },
+      { id: "percSobreReexibicaoLabel", header: "% sobre Reexibição (label)", type: "text", accessor: (r) => r.percSobreReexibicaoLabel, width: 160 },
+      { id: "ordem", header: "Ordem", type: "text", accessor: (r) => r.ordem, width: 100 },
+      { id: "paisOrigem", header: "País de origem", type: "enum", accessor: (r) => r.paisOrigem, enumOptions: paises.map((p) => p.nome), width: 140 },
+      { id: "cliente", header: "Cliente", type: "text", accessor: (r) => r.cliente, width: 180 },
+      { id: "dataReexibicao", header: "Data da reexibição", type: "date", accessor: (r) => r.dataReexibicao, width: 140 },
+      { id: "valorBrutoContrato", header: "Valor bruto do contrato", type: "money", accessor: (r) => r.valorBrutoContrato, totalizer: true, width: 160 },
+      { id: "moeda", header: "Moeda", type: "enum", accessor: (r) => r.moeda, enumOptions: moedas.map((m) => m.nome), width: 110 },
+      { id: "deducoes", header: "Deduções", type: "money", accessor: (r) => r.deducoes, totalizer: true, width: 130 },
+      { id: "valorLiquidoRepasse", header: "Valor líquido (Repasse)", type: "money", accessor: (r) => r.valorLiquidoRepasse, totalizer: true, width: 160 },
+      { id: "taxaConversao", header: "Taxa de conversão", type: "number", accessor: (r) => r.taxaConversao, width: 130 },
+      { id: "percCalculado", header: "% Calculado", type: "percent", accessor: (r) => r.percCalculado, width: 120 },
+      { id: "percSobreVenda", header: "% sobre venda", type: "percent", accessor: (r) => r.percSobreVenda, width: 120 },
+      { id: "percSobreReexibicao", header: "% sobre reexibição", type: "percent", accessor: (r) => r.percSobreReexibicao, width: 130 },
+      { id: "mediaUltimas12", header: "Média 12 retribuições", type: "money", accessor: (r) => r.mediaUltimas12, totalizer: true, width: 160 },
+      { id: "percSobreReexibicaoParcial", header: "% sobre reexibição (parcial)", type: "percent", accessor: (r) => r.percSobreReexibicaoParcial, width: 160 },
+      { id: "valorRetribuicaoMensal", header: "Valor retribuição mensal", type: "money", accessor: (r) => r.valorRetribuicaoMensal, totalizer: true, width: 160 },
+      { id: "indiceReajuste", header: "Índice de reajuste", type: "enum", accessor: (r) => r.indiceReajuste, enumOptions: indices.map((i) => i.nome), width: 140 },
+      { id: "totalPagarReexibicao", header: "Total a pagar – Reexibição", type: "money", accessor: (r) => r.totalPagarReexibicao, totalizer: true, width: 160 },
+      { id: "totalPagarVenda", header: "Total a pagar – Venda", type: "money", accessor: (r) => r.totalPagarVenda, totalizer: true, width: 160 },
+      { id: "valorPagarReexibicaoDirCriacao", header: "Reexibição – Dir/Criação", type: "money", accessor: (r) => r.valorPagarReexibicaoDirCriacao, totalizer: true, width: 170 },
+      { id: "valorPagarReexibicaoElenco", header: "Reexibição – Elenco", type: "money", accessor: (r) => r.valorPagarReexibicaoElenco, totalizer: true, width: 170 },
+      { id: "valorPagarVendaDirCriacao", header: "Venda – Dir/Criação", type: "money", accessor: (r) => r.valorPagarVendaDirCriacao, totalizer: true, width: 170 },
+      { id: "valorPagarVendaElenco", header: "Venda – Elenco", type: "money", accessor: (r) => r.valorPagarVendaElenco, totalizer: true, width: 170 },
+      { id: "valorPago", header: "Valor pago", type: "money", accessor: (r) => r.valorPago, totalizer: true, width: 140 },
+      { id: "valorAtualizadoReexibicao", header: "Atualizado – Reexibição", type: "money", accessor: (r) => r.valorAtualizadoReexibicao, totalizer: true, width: 170 },
+      { id: "valorAtualizadoReexibicaoMesCorrente", header: "Atualizado – Reex. (mês corrente)", type: "money", accessor: (r) => r.valorAtualizadoReexibicaoMesCorrente, totalizer: true, width: 200 },
+      { id: "valorAtualizadoVenda", header: "Atualizado – Venda", type: "money", accessor: (r) => r.valorAtualizadoVenda, totalizer: true, width: 170 },
+      { id: "valorVariacaoReexibicao", header: "Variação – Reexibição", type: "money", accessor: (r) => r.valorVariacaoReexibicao, totalizer: true, width: 160 },
+      { id: "valorVariacaoVenda", header: "Variação – Venda", type: "money", accessor: (r) => r.valorVariacaoVenda, totalizer: true, width: 160 },
+      { id: "variacao", header: "Variação", type: "number", accessor: (r) => r.variacao, width: 110 },
+      { id: "dcBruto", header: "DC Bruto", type: "money", accessor: (r) => r.dcBruto, totalizer: true, width: 130 },
+      { id: "dcAbertoAte", header: "DC em aberto até", type: "date", accessor: (r) => r.dcAbertoAte, width: 140 },
+      { id: "dcPagos", header: "DC Pagos", type: "money", accessor: (r) => r.dcPagos, totalizer: true, width: 130 },
+      { id: "dataBaseAtualizacao", header: "Data base (atualização)", type: "date", accessor: (r) => r.dataBaseAtualizacao, width: 150 },
+      { id: "dataSolicitacao", header: "Data de solicitação", type: "date", accessor: (r) => r.dataSolicitacao, width: 140 },
+      { id: "numeroAP", header: "Número AP", type: "text", accessor: (r) => r.numeroAP, width: 130 },
+      { id: "tipoSolicitacao", header: "Tipo de solicitação", type: "enum", accessor: (r) => r.tipoSolicitacao, enumOptions: tiposSol.map((t) => t.nome), width: 140 },
+      { id: "situacao", header: "Situação", type: "enum", accessor: (r) => r.situacao, enumOptions: situacoes.map((s) => s.nome), width: 200 },
+      { id: "empresaContratada", header: "Empresa contratada", type: "text", accessor: (r) => r.empresaContratada, width: 200 },
+      { id: "cnpjCpf", header: "CNPJ / CPF", type: "text", accessor: (r) => r.cnpjCpf, width: 150 },
+      { id: "observacoes", header: "Observações", type: "text", accessor: (r) => r.observacoes, width: 240 },
+    ],
+    [moedas, paises, indices, origens, tiposSol, situacoes],
+  );
+
+  const [visibleCols, setVisibleCols] = useState<Record<string, boolean>>(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const raw = window.localStorage.getItem(STORAGE_COLS);
+      if (raw) return JSON.parse(raw) as Record<string, boolean>;
+    } catch {/* ignore */}
+    return {};
+  });
+
+  const isVisible = (id: string) => visibleCols[id] !== false;
+
+  const toggleCol = (id: string, v: boolean) => {
+    setVisibleCols((p) => {
+      const next = { ...p, [id]: v };
+      try { window.localStorage.setItem(STORAGE_COLS, JSON.stringify(next)); } catch {/* ignore */}
+      return next;
     });
-  }, [conexos, busca, origem, produtoId, pessoas, produtos]);
+  };
+
+  const columns = allColumns.filter((c) => isVisible(c.id));
+
+  const exportar = () => {
+    const csv = toCSV(rows as unknown as Array<Record<string, unknown>>, columns.map((c) => ({ id: c.id, header: c.header })));
+    downloadCSV(`conexos-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+  };
+
+  // Resumo
+  const resumo = useMemo(() => {
+    const por = (origem: string) => rows.filter((r) => r.origemLabel === origem).length;
+    const sum = (k: keyof ConexoRow) =>
+      rows.reduce((acc, r) => acc + (typeof r[k] === "number" ? (r[k] as number) : 0), 0);
+    return {
+      total: rows.length,
+      venda: por("Venda"),
+      reexibicao: por("Reexibição"),
+      importacao: por("Importação"),
+      totalPagarReex: sum("totalPagarReexibicao"),
+      totalPagarVenda: sum("totalPagarVenda"),
+      valorPago: sum("valorPago"),
+      dcAberto: sum("dcBruto") - sum("dcPagos"),
+    };
+  }, [rows]);
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Conexos</h1>
         <p className="text-sm text-muted-foreground">
-          Registros de direitos conexos gerados a partir do elenco, contratos e reexibições.
+          Tela central de consulta e manutenção de direitos conexos gerados por venda, reexibição ou importação.
         </p>
       </div>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Filtros</CardTitle>
-          <CardDescription>Refine por origem, produto ou participante.</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-3 md:grid-cols-[1fr_180px_240px]">
-          <Input
-            placeholder="Buscar por pessoa, produto ou papel..."
-            value={busca}
-            onChange={(e) => setBusca(e.target.value)}
+      <Tabs defaultValue="consulta" className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="consulta"><TableIcon className="mr-2 h-4 w-4" /> Consulta</TabsTrigger>
+          <TabsTrigger value="resumo"><BarChart3 className="mr-2 h-4 w-4" /> Resumo</TabsTrigger>
+          <TabsTrigger value="auditoria"><ScrollText className="mr-2 h-4 w-4" /> Auditoria</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="consulta" className="space-y-3">
+          <Card>
+            <CardContent className="flex flex-wrap items-center gap-2 pt-4">
+              <Input
+                placeholder="Busca global..."
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                className="h-9 w-72"
+              />
+              <select
+                className="h-9 rounded-md border bg-background px-2 text-sm"
+                value={pageSize}
+                onChange={(e) => setPageSize(Number(e.target.value))}
+              >
+                {PAGE_SIZES.map((n) => (
+                  <option key={n} value={n}>{n} / página</option>
+                ))}
+              </select>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm" className="h-9">
+                    <Columns3 className="mr-1 h-4 w-4" /> Colunas
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="max-h-96 w-72 overflow-y-auto">
+                  <DropdownMenuLabel>Colunas visíveis</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {allColumns.map((c) => (
+                    <DropdownMenuCheckboxItem
+                      key={c.id}
+                      checked={isVisible(c.id)}
+                      onCheckedChange={(v) => toggleCol(c.id, !!v)}
+                      onSelect={(e) => e.preventDefault()}
+                    >
+                      {c.header}
+                    </DropdownMenuCheckboxItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <Button variant="outline" size="sm" className="h-9" onClick={exportar}>
+                <Download className="mr-1 h-4 w-4" /> Exportar CSV
+              </Button>
+              <div className="ml-auto text-xs text-muted-foreground">
+                <Sparkles className="mr-1 inline h-3 w-3" />
+                Clique na linha para abrir manutenção
+              </div>
+            </CardContent>
+          </Card>
+
+          <DataTable<ConexoRow>
+            rows={rows}
+            columns={columns}
+            search={busca}
+            pageSize={pageSize}
+            getRowId={(r) => r.id}
+            onRowClick={(r) => setEditing(r._raw)}
           />
-          <Select value={origem} onValueChange={(v) => setOrigem(v as typeof origem)}>
-            <SelectTrigger><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="TODAS">Todas as origens</SelectItem>
-              <SelectItem value="VENDA">Venda</SelectItem>
-              <SelectItem value="REEXIBICAO">Reexibição</SelectItem>
-            </SelectContent>
-          </Select>
-          <Select value={produtoId} onValueChange={setProdutoId}>
-            <SelectTrigger><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="TODOS">Todos os produtos</SelectItem>
-              {produtos.map((p) => (
-                <SelectItem key={p.id} value={p.id}>{p.titulo}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </CardContent>
-      </Card>
+        </TabsContent>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Sparkles className="h-4 w-4" /> Registros de conexos
-          </CardTitle>
-          <CardDescription>
-            {filtrados.length} de {conexos.length} registro(s)
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Produto</TableHead>
-                <TableHead>Pessoa</TableHead>
-                <TableHead>Função</TableHead>
-                <TableHead>Papel</TableHead>
-                <TableHead>Contrato</TableHead>
-                <TableHead>Origem</TableHead>
-                <TableHead>Gerado em</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filtrados.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={7} className="h-24 text-center text-sm text-muted-foreground">
-                    Nenhum conexo gerado. Use o botão “Gerar conexos de venda” no
-                    cadastro do produto.
-                  </TableCell>
-                </TableRow>
-              )}
-              {filtrados.map((c) => {
-                const prod = produtos.find((p) => p.id === c.produtoId);
-                const pessoa = pessoas.find((p) => p.id === c.pessoaId);
-                const contrato = contratos.find((x) => x.id === c.contratoId);
-                const funcao = funcoes.find((f) => f.id === c.funcaoId);
-                return (
-                  <TableRow key={c.id}>
-                    <TableCell>
-                      {prod ? (
-                        <Link
-                          to="/produtos/$id"
-                          params={{ id: prod.id }}
-                          className="font-medium hover:underline"
-                        >
-                          {prod.titulo}
-                        </Link>
-                      ) : "—"}
-                    </TableCell>
-                    <TableCell>{pessoa?.nome ?? "—"}</TableCell>
-                    <TableCell>{funcao?.nome ?? "—"}</TableCell>
-                    <TableCell>{c.papel}</TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {contrato?.numeroContrato ?? "—"}
-                    </TableCell>
-                    <TableCell>
-                      {c.origem === "VENDA" ? (
-                        <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">
-                          {ORIGEM_CONEXO_LABEL[c.origem]}
-                        </Badge>
-                      ) : (
-                        <Badge className="bg-indigo-100 text-indigo-800 hover:bg-indigo-100">
-                          {ORIGEM_CONEXO_LABEL[c.origem]}
-                        </Badge>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-xs tabular-nums">
-                      {fmtDateTime(c.criadoEm)}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+        <TabsContent value="resumo" className="space-y-3">
+          <div className="grid gap-3 md:grid-cols-4">
+            <ResumoCard title="Total de conexos" value={resumo.total.toLocaleString("pt-BR")} />
+            <ResumoCard title="Venda" value={resumo.venda.toLocaleString("pt-BR")} />
+            <ResumoCard title="Reexibição" value={resumo.reexibicao.toLocaleString("pt-BR")} />
+            <ResumoCard title="Importação" value={resumo.importacao.toLocaleString("pt-BR")} />
+            <ResumoCard title="Total a pagar – Reexibição" value={fmtMoneyBR(resumo.totalPagarReex)} />
+            <ResumoCard title="Total a pagar – Venda" value={fmtMoneyBR(resumo.totalPagarVenda)} />
+            <ResumoCard title="Valor pago" value={fmtMoneyBR(resumo.valorPago)} />
+            <ResumoCard title="DC em aberto" value={fmtMoneyBR(resumo.dcAberto)} />
+          </div>
+        </TabsContent>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <ScrollText className="h-4 w-4" /> Auditoria de gerações
-          </CardTitle>
-          <CardDescription>Histórico das execuções da ação “Gerar conexos”.</CardDescription>
-        </CardHeader>
-        <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Quando</TableHead>
-                <TableHead>Produto</TableHead>
-                <TableHead>Origem</TableHead>
-                <TableHead className="text-right">Qtd.</TableHead>
-                <TableHead>Detalhes</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {audit.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={5} className="h-16 text-center text-sm text-muted-foreground">
-                    Sem registros de auditoria.
-                  </TableCell>
-                </TableRow>
-              )}
-              {audit.map((a) => {
-                const prod = produtos.find((p) => p.id === a.produtoId);
-                return (
-                  <TableRow key={a.id}>
-                    <TableCell className="text-xs tabular-nums">{fmtDateTime(a.criadoEm)}</TableCell>
-                    <TableCell>{prod?.titulo ?? a.produtoId}</TableCell>
-                    <TableCell>{ORIGEM_CONEXO_LABEL[a.origem]}</TableCell>
-                    <TableCell className="text-right tabular-nums">{a.quantidade}</TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{a.detalhes}</TableCell>
+        <TabsContent value="auditoria">
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">Auditoria de gerações</CardTitle>
+              <CardDescription>Histórico das execuções da ação “Gerar conexos”.</CardDescription>
+            </CardHeader>
+            <CardContent className="p-0">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Quando</TableHead>
+                    <TableHead>Produto</TableHead>
+                    <TableHead>Origem</TableHead>
+                    <TableHead className="text-right">Qtd.</TableHead>
+                    <TableHead>Detalhes</TableHead>
                   </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+                </TableHeader>
+                <TableBody>
+                  {audit.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={5} className="h-16 text-center text-sm text-muted-foreground">
+                        Sem registros de auditoria.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {audit.map((a) => {
+                    const prod = produtos.find((p) => p.id === a.produtoId);
+                    return (
+                      <TableRow key={a.id}>
+                        <TableCell className="text-xs tabular-nums">{fmtDateTime(a.criadoEm)}</TableCell>
+                        <TableCell>{prod?.titulo ?? a.produtoId}</TableCell>
+                        <TableCell>{ORIGEM_CONEXO_LABEL[a.origem]}</TableCell>
+                        <TableCell className="text-right tabular-nums">{a.quantidade}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">{a.detalhes}</TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      <ConexoDetailSheet conexo={editing} onClose={() => setEditing(null)} />
     </div>
   );
+}
+
+function ResumoCard({ title, value }: { title: string; value: string }) {
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardDescription>{title}</CardDescription>
+        <CardTitle className="text-xl tabular-nums">{value}</CardTitle>
+      </CardHeader>
+    </Card>
+  );
+}
+
+function fmtMoneyBR(n: number) {
+  return n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
