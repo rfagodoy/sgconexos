@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Info } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { updateConexo } from "@/lib/conexos/store";
 import type { Conexo } from "@/lib/conexos/types";
 import {
@@ -13,8 +15,15 @@ import {
   origemDespesaStore,
   indicesReajusteStore,
   orcamentoStore,
+  funcoesStore,
+  moedasStore,
+  paisesStore,
 } from "@/lib/lookups/stores";
 import { usePessoas } from "@/lib/pessoas/store";
+import { useProdutos } from "@/lib/produtos/store";
+import { useContratos } from "@/lib/contratos/store";
+import { buildRow } from "@/lib/conexos/derive";
+import { CONEXO_FIELD_SOURCES } from "@/lib/conexos/field-sources";
 
 interface Props {
   conexo: Conexo | null;
