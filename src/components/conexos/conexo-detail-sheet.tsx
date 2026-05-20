@@ -72,17 +72,63 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
     onClose();
   };
 
+  const viewItems: Array<{ id: string; label: string; value: string }> = [
+    { id: "id", label: "ID", value: row.id },
+    { id: "origemLabel", label: "Origem", value: row.origemLabel },
+    { id: "origemUnificada", label: "Origem unificada", value: row.origemUnificada },
+    { id: "produto", label: "Produto", value: row.produto || "—" },
+    { id: "participante", label: "Participante", value: row.participante || "—" },
+    { id: "formaParticipacao", label: "Forma de participação", value: row.formaParticipacao || "—" },
+    { id: "cliente", label: "Cliente", value: row.cliente || "—" },
+    { id: "numeroContrato", label: "Nº contrato", value: row.numeroContrato || "—" },
+    { id: "numeroContratoSUse", label: "Nº contrato (sUse)", value: row.numeroContratoSUse || "—" },
+    { id: "dataAssinatura", label: "Data de assinatura", value: fmtBR(row.dataAssinatura) },
+    { id: "moeda", label: "Moeda", value: row.moeda || "—" },
+    { id: "paisOrigem", label: "País de origem", value: row.paisOrigem || "—" },
+    { id: "descritivoOrcamento", label: "Descritivo orçamento", value: row.descritivoOrcamento || "—" },
+    { id: "dataReexibicao", label: "Data da reexibição", value: fmtBR(row.dataReexibicao) },
+    { id: "capitulosReexibidos", label: "Capítulos reexibidos", value: row.capitulosReexibidos != null ? String(row.capitulosReexibidos) : "—" },
+    { id: "dataFimGravacao", label: "Data final da gravação", value: fmtBR(row.dataFimGravacao) },
+    { id: "numeroCapitulos", label: "Número de capítulos", value: row.numeroCapitulos != null ? String(row.numeroCapitulos) : "—" },
+  ];
+
   return (
+    <TooltipProvider delayDuration={150}>
     <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+      <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
         <SheetHeader>
-          <SheetTitle>Manutenção do Conexo</SheetTitle>
+          <SheetTitle>Conexo · {row.origemUnificada}</SheetTitle>
           <SheetDescription>
-            Complemente os dados financeiros e operacionais do registro.
+            Visualização detalhada dos dados preenchidos automaticamente e manutenção dos campos operacionais/financeiros.
           </SheetDescription>
         </SheetHeader>
 
         <div className="mt-4 space-y-5">
+          <section className="space-y-2 rounded-md border bg-muted/30 p-3">
+            <h3 className="flex items-center gap-1 text-xs font-semibold uppercase text-muted-foreground">
+              View detalhada (preenchimento automático)
+              <Info className="h-3 w-3" />
+            </h3>
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+              {viewItems.map((it) => (
+                <div key={it.id} className="flex items-baseline gap-1">
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <dt className="cursor-help text-muted-foreground underline decoration-dotted underline-offset-2">
+                        {it.label}:
+                      </dt>
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-xs text-xs">
+                      Fonte: {CONEXO_FIELD_SOURCES[it.id] ?? "—"}
+                    </TooltipContent>
+                  </Tooltip>
+                  <dd className="font-medium">{it.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+
+
           <section className="space-y-3">
             <h3 className="text-xs font-semibold uppercase text-muted-foreground">
               Operacional
