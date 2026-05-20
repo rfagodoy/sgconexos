@@ -20,6 +20,8 @@ export interface ColumnDef<T> {
   enumOptions?: string[];
   /** Render customizado de célula. */
   render?: (row: T) => React.ReactNode;
+  /** Texto de ajuda exibido como tooltip no header. */
+  tooltip?: string;
 }
 
 export type SortDir = "asc" | "desc" | null;
@@ -412,7 +414,7 @@ export function DataTable<T>({
                             return { id: "", dir: null };
                           });
                         }}
-                        title={col.header}
+                        title={col.tooltip ? `${col.header}\n\nFonte: ${col.tooltip}` : col.header}
                       >
                         {col.header}
                         {isSorted === "asc" && <ArrowUp className="ml-1 inline h-3 w-3" />}
