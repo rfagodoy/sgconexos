@@ -72,6 +72,12 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
     onClose();
   };
 
+  const fmtBR = (s: string | null | undefined) => {
+    if (!s) return "—";
+    const d = new Date(s);
+    return Number.isNaN(d.getTime()) ? String(s) : d.toLocaleDateString("pt-BR");
+  };
+
   const viewItems: Array<{ id: string; label: string; value: string }> = [
     { id: "id", label: "ID", value: row.id },
     { id: "origemLabel", label: "Origem", value: row.origemLabel },
