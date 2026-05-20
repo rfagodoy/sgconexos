@@ -38,7 +38,12 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
   const origens = origemDespesaStore.use();
   const indices = indicesReajusteStore.use();
   const orcamentos = orcamentoStore.use();
+  const funcoes = funcoesStore.use();
+  const moedas = moedasStore.use();
+  const paises = paisesStore.use();
   const pessoas = usePessoas();
+  const produtos = useProdutos();
+  const contratos = useContratos();
 
   const [form, setForm] = useState<Partial<Conexo>>({});
 
@@ -46,7 +51,16 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
     setForm(conexo ?? {});
   }, [conexo]);
 
-  if (!conexo) return null;
+  const row = useMemo(() => {
+    if (!conexo) return null;
+    return buildRow(conexo, {
+      produtos, contratos, pessoas, funcoes, moedas, paises,
+      orcamentos, indices,
+      origemDespesa: origens, tiposSolicitacao: tiposSol, situacoes,
+    });
+  }, [conexo, produtos, contratos, pessoas, funcoes, moedas, paises, orcamentos, indices, origens, tiposSol, situacoes]);
+
+  if (!conexo || !row) return null;
 
   const set = <K extends keyof Conexo>(k: K, v: Conexo[K] | undefined) =>
     setForm((p) => ({ ...p, [k]: v }));
