@@ -132,11 +132,31 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
     (c.origem === "VENDA" ? fv?.percentualSobreVenda : fs?.percentualSobreReexibicao) ??
     null;
 
+  const origemLabel =
+    c.origem === "VENDA" ? "Venda" : c.origem === "REEXIBICAO" ? "Reexibição" : "Importação";
+
+  const produtoTitulo = produto?.titulo ?? "—";
+  const fmtBR = (s?: string | null) => {
+    if (!s) return "—";
+    const d = new Date(s);
+    return Number.isNaN(d.getTime()) ? s : d.toLocaleDateString("pt-BR");
+  };
+  const numContrato = contrato?.numeroContrato?.trim() || "s/n";
+
+  let origemUnificada = "";
+  if (c.origem === "REEXIBICAO") {
+    origemUnificada = `Reexibição de ${produtoTitulo} em ${fmtBR(reexibicao?.data)}`;
+  } else if (c.origem === "VENDA") {
+    origemUnificada = `Venda de ${produtoTitulo} para ${cliente || "—"}, Ctr. ${numContrato}`;
+  } else {
+    origemUnificada = `Importação de ${produtoTitulo}`;
+  }
+
   return {
     id: c.id,
     origem: c.origem,
-    origemLabel:
-      c.origem === "VENDA" ? "Venda" : c.origem === "REEXIBICAO" ? "Reexibição" : "Importação",
+    origemLabel,
+    origemUnificada,
     descritivoOrcamento: nameOf(deps.orcamentos, orcamentoId),
     produto: produto?.titulo ?? "",
     capitulosReexibidos: reexibicao?.capitulosReexibidos ?? null,
