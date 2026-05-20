@@ -278,6 +278,7 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
         </div>
       </SheetContent>
     </Sheet>
+    </TooltipProvider>
   );
 
   function NumField({
