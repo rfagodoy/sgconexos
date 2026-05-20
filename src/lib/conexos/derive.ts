@@ -23,6 +23,7 @@ export interface ConexoRow {
   id: string;
   origem: OrigemConexo;
   origemLabel: string;
+  origemUnificada: string;
   descritivoOrcamento: string;
   produto: string;
   capitulosReexibidos: number | null;
