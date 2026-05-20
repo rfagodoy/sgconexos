@@ -20,6 +20,8 @@ export interface ColumnDef<T> {
   enumOptions?: string[];
   /** Render customizado de célula. */
   render?: (row: T) => React.ReactNode;
+  /** Texto de ajuda exibido como tooltip no header. */
+  tooltip?: string;
 }
 
 export type SortDir = "asc" | "desc" | null;
