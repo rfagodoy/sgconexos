@@ -267,5 +267,6 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
     cnpjCpf: c.cnpjCpf ?? "",
     observacoes: c.observacoes ?? "",
     _raw: c,
+    _calc: calc,
   };
 }
