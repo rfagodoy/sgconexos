@@ -84,7 +84,10 @@ export interface ConexoRow {
   observacoes: string;
   /** Referência ao conexo original (para edição). */
   _raw: Conexo;
+  /** Resultados dos cálculos automáticos (com memória de cálculo). */
+  _calc: ConexoCalculados;
 }
+
 
 const nameOf = (list: LookupItem[], id?: string) =>
   (id && list.find((l) => l.id === id)?.nome) || "";
