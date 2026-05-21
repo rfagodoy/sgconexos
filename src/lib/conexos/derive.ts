@@ -3,6 +3,8 @@ import type { Produto, ReexibicaoItem, LicenciamentoItem } from "@/lib/produtos/
 import type { Contrato } from "@/lib/contratos/types";
 import type { Pessoa } from "@/lib/pessoas/types";
 import type { LookupItem } from "@/lib/lookups/types";
+import { calcularConexo, classificarFuncao, type ConexoCalculados } from "./calc";
+
 
 export interface DeriveDeps {
   produtos: Produto[];
