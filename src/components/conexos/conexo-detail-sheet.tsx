@@ -270,8 +270,23 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
               Financeiro
             </h3>
             <div className="grid grid-cols-2 gap-3">
-              <NumField label="Base de cálculo" value={form.baseCalculo} on={(v) => set("baseCalculo", v)} />
+              <Field label="Base de cálculo (Reexibição)" className="col-span-2">
+                <Select
+                  value={form.baseCalculoTipo ?? NONE}
+                  onValueChange={(v) => set("baseCalculoTipo", v === NONE ? undefined : (v as BaseCalculoTipo))}
+                >
+                  <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE}>—</SelectItem>
+                    {(Object.keys(BASE_CALCULO_LABEL) as BaseCalculoTipo[]).map((k) => (
+                      <SelectItem key={k} value={k}>{BASE_CALCULO_LABEL[k]}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <NumField label="Base de cálculo (valor)" value={form.baseCalculo} on={(v) => set("baseCalculo", v)} />
               <NumField label="Média Criação/Direção" value={form.mediaCriacaoDirecao} on={(v) => set("mediaCriacaoDirecao", v)} />
+
               <NumField label="% sobre Venda" value={form.percSobreVenda} on={(v) => set("percSobreVenda", v)} />
               <NumField label="% sobre Reexibição" value={form.percSobreReexibicao} on={(v) => set("percSobreReexibicao", v)} />
               <NumField label="% sobre Reexibição (parcial)" value={form.percSobreReexibicaoParcial} on={(v) => set("percSobreReexibicaoParcial", v)} />
