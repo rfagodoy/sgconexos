@@ -39,6 +39,8 @@ export interface Conexo {
   dataBaseAtualizacao?: string;
   observacoes?: string;
   formaParticipacao?: string;
+  /** Tipo de base de cálculo para Reexibição (Elenco). */
+  baseCalculoTipo?: BaseCalculoTipo;
 
   // ===== Financeiro (informado/complementado) =====
   baseCalculo?: number;
