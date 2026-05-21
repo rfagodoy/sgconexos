@@ -157,6 +157,30 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
     origemUnificada = `Importação de ${produtoTitulo}`;
   }
 
+  // ===== Cálculos automáticos =====
+  const categoria = classificarFuncao(funcao?.nome);
+  const calc = calcularConexo({
+    categoria,
+    baseCalculoTipo: c.baseCalculoTipo,
+    totalPagoAplicacao: c.totalPagoAplicacao ?? null,
+    totalPagoAplicacaoElenco:
+      c.totalPagoAplicacaoElenco ?? produto?.totalPagoElenco ?? null,
+    percSobreVenda: c.percSobreVenda ?? fv?.percentualSobreVenda ?? null,
+    percSobreReexibicao:
+      c.percSobreReexibicao ?? fs?.percentualSobreReexibicao ?? null,
+    percSobreReexibicaoParcial:
+      c.percSobreReexibicaoParcial ?? fs?.percentualSobreReexibicaoParcial ?? null,
+    valorLiquidoRepasse: valorLiquido,
+    mediaUltimas12: c.mediaUltimas12 ?? null,
+    valorRetribuicaoMensal: c.valorRetribuicaoMensal ?? null,
+    mediaCriacaoDirecao: c.mediaCriacaoDirecao ?? null,
+    numeroCapitulos: produto?.numeroCapitulos ?? null,
+    capitulosReexibidos: reexibicao?.capitulosReexibidos ?? null,
+    percCalculadoManual: c.percCalculado ?? null,
+  });
+
+
+
   return {
     id: c.id,
     origem: c.origem,
