@@ -235,12 +235,16 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
       deps.indices,
       c.indiceReajusteId ?? contrato?.indiceReajusteId,
     ),
-    totalPagarReexibicao: c.totalPagarReexibicao ?? null,
-    totalPagarVenda: c.totalPagarVenda ?? null,
-    valorPagarReexibicaoDirCriacao: c.valorPagarReexibicaoDirCriacao ?? null,
-    valorPagarReexibicaoElenco: c.valorPagarReexibicaoElenco ?? null,
-    valorPagarVendaDirCriacao: c.valorPagarVendaDirCriacao ?? null,
-    valorPagarVendaElenco: c.valorPagarVendaElenco ?? null,
+    totalPagarReexibicao: c.totalPagarReexibicao ?? calc.totalReexibicao.value,
+    totalPagarVenda: c.totalPagarVenda ?? calc.totalVenda.value,
+    valorPagarReexibicaoDirCriacao:
+      c.valorPagarReexibicaoDirCriacao ?? calc.reexibicaoDirCriacao.value,
+    valorPagarReexibicaoElenco:
+      c.valorPagarReexibicaoElenco ?? calc.reexibicaoElenco.value,
+    valorPagarVendaDirCriacao:
+      c.valorPagarVendaDirCriacao ?? calc.vendaDirCriacao.value,
+    valorPagarVendaElenco: c.valorPagarVendaElenco ?? calc.vendaElenco.value,
+
     valorPago: c.valorPago ?? null,
     valorAtualizadoReexibicao: c.valorAtualizadoReexibicao ?? null,
     valorAtualizadoReexibicaoMesCorrente: c.valorAtualizadoReexibicaoMesCorrente ?? null,
