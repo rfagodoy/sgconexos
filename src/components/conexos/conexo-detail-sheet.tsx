@@ -363,3 +363,38 @@ function Field({
     </div>
   );
 }
+
+function CalcRow({
+  label,
+  r,
+  fmt,
+  highlight,
+}: {
+  label: string;
+  r: CalcResult;
+  fmt: "money" | "ratio";
+  highlight?: boolean;
+}) {
+  const value =
+    r.value == null
+      ? "—"
+      : fmt === "money"
+        ? r.value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })
+        : r.value.toLocaleString("pt-BR", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  return (
+    <div className={`flex items-center justify-between gap-2 rounded px-2 py-1 ${highlight ? "bg-primary/10 font-semibold" : "bg-background/60"}`}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="cursor-help text-muted-foreground underline decoration-dotted underline-offset-2">
+            {label}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent className="max-w-xs text-xs">
+          <strong>Memória de cálculo:</strong> {r.memoria}
+        </TooltipContent>
+      </Tooltip>
+      <span className="tabular-nums">{value}</span>
+    </div>
+  );
+}
+
