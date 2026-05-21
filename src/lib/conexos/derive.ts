@@ -222,10 +222,11 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
     deducoes: fv?.deducoes ?? null,
     valorLiquidoRepasse: valorLiquido,
     taxaConversao: fv?.taxaConversao ?? null,
-    percCalculado,
+    percCalculado: c.percCalculado ?? calc.percCalculado.value,
     percSobreVenda: c.percSobreVenda ?? fv?.percentualSobreVenda ?? null,
     percSobreReexibicao:
       c.percSobreReexibicao ?? fs?.percentualSobreReexibicao ?? null,
+
     mediaUltimas12: c.mediaUltimas12 ?? null,
     percSobreReexibicaoParcial:
       c.percSobreReexibicaoParcial ?? fs?.percentualSobreReexibicaoParcial ?? null,
