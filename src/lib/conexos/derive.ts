@@ -131,11 +131,8 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
   const valorLiquido =
     fv ? fv.valorLiquidoRepasse : null;
 
-  // Perc calculado: usa o informado, senão deriva por origem.
-  const percCalculado =
-    c.percCalculado ??
-    (c.origem === "VENDA" ? fv?.percentualSobreVenda : fs?.percentualSobreReexibicao) ??
-    null;
+  // (% calculado é resolvido pelo motor de cálculo abaixo)
+
 
   const origemLabel =
     c.origem === "VENDA" ? "Venda" : c.origem === "REEXIBICAO" ? "Reexibição" : "Importação";
