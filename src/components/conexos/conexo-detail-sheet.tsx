@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Info } from "lucide-react";
+import { Info, Calculator } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -9,6 +9,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { updateConexo } from "@/lib/conexos/store";
 import type { Conexo } from "@/lib/conexos/types";
+import { BASE_CALCULO_LABEL, type BaseCalculoTipo, type CalcResult } from "@/lib/conexos/calc";
+
 import {
   situacoesPagamentoStore,
   tiposSolicitacaoStore,
@@ -134,6 +136,27 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
             </dl>
           </section>
 
+          <section className="space-y-2 rounded-md border border-primary/40 bg-primary/5 p-3">
+            <h3 className="flex items-center gap-1 text-xs font-semibold uppercase text-primary">
+              <Calculator className="h-3 w-3" /> Cálculos automáticos
+            </h3>
+            <p className="text-[11px] text-muted-foreground">
+              Valores derivados em tempo real das fontes de dados. Edite os campos
+              abaixo (% sobre venda, retribuições, etc.) e os resultados são recalculados.
+            </p>
+            <dl className="grid grid-cols-1 gap-2 text-xs">
+              <CalcRow label="% Calculado" r={row._calc.percCalculado} fmt="ratio" />
+              <CalcRow label="Valor a pagar – Venda (Elenco)" r={row._calc.vendaElenco} fmt="money" />
+              <CalcRow label="Valor a pagar – Venda (Dir/Criação)" r={row._calc.vendaDirCriacao} fmt="money" />
+              <CalcRow label="Total a pagar – Venda" r={row._calc.totalVenda} fmt="money" highlight />
+              <CalcRow label="Valor a pagar – Reexibição (Elenco)" r={row._calc.reexibicaoElenco} fmt="money" />
+              <CalcRow label="Valor a pagar – Reexibição (Dir/Criação)" r={row._calc.reexibicaoDirCriacao} fmt="money" />
+              <CalcRow label="Total a pagar – Reexibição" r={row._calc.totalReexibicao} fmt="money" highlight />
+            </dl>
+          </section>
+
+
+
 
           <section className="space-y-3">
             <h3 className="text-xs font-semibold uppercase text-muted-foreground">
@@ -247,8 +270,23 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
               Financeiro
             </h3>
             <div className="grid grid-cols-2 gap-3">
-              <NumField label="Base de cálculo" value={form.baseCalculo} on={(v) => set("baseCalculo", v)} />
+              <Field label="Base de cálculo (Reexibição)" className="col-span-2">
+                <Select
+                  value={form.baseCalculoTipo ?? NONE}
+                  onValueChange={(v) => set("baseCalculoTipo", v === NONE ? undefined : (v as BaseCalculoTipo))}
+                >
+                  <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE}>—</SelectItem>
+                    {(Object.keys(BASE_CALCULO_LABEL) as BaseCalculoTipo[]).map((k) => (
+                      <SelectItem key={k} value={k}>{BASE_CALCULO_LABEL[k]}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <NumField label="Base de cálculo (valor)" value={form.baseCalculo} on={(v) => set("baseCalculo", v)} />
               <NumField label="Média Criação/Direção" value={form.mediaCriacaoDirecao} on={(v) => set("mediaCriacaoDirecao", v)} />
+
               <NumField label="% sobre Venda" value={form.percSobreVenda} on={(v) => set("percSobreVenda", v)} />
               <NumField label="% sobre Reexibição" value={form.percSobreReexibicao} on={(v) => set("percSobreReexibicao", v)} />
               <NumField label="% sobre Reexibição (parcial)" value={form.percSobreReexibicaoParcial} on={(v) => set("percSobreReexibicaoParcial", v)} />
@@ -325,3 +363,38 @@ function Field({
     </div>
   );
 }
+
+function CalcRow({
+  label,
+  r,
+  fmt,
+  highlight,
+}: {
+  label: string;
+  r: CalcResult;
+  fmt: "money" | "ratio";
+  highlight?: boolean;
+}) {
+  const value =
+    r.value == null
+      ? "—"
+      : fmt === "money"
+        ? r.value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })
+        : r.value.toLocaleString("pt-BR", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  return (
+    <div className={`flex items-center justify-between gap-2 rounded px-2 py-1 ${highlight ? "bg-primary/10 font-semibold" : "bg-background/60"}`}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="cursor-help text-muted-foreground underline decoration-dotted underline-offset-2">
+            {label}
+          </span>
+        </TooltipTrigger>
+        <TooltipContent className="max-w-xs text-xs">
+          <strong>Memória de cálculo:</strong> {r.memoria}
+        </TooltipContent>
+      </Tooltip>
+      <span className="tabular-nums">{value}</span>
+    </div>
+  );
+}
+

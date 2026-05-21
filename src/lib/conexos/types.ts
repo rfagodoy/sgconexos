@@ -1,4 +1,7 @@
+import type { BaseCalculoTipo } from "./calc";
+
 export type OrigemConexo = "VENDA" | "REEXIBICAO" | "IMPORTACAO";
+
 
 export const ORIGEM_CONEXO_LABEL: Record<OrigemConexo, string> = {
   VENDA: "Venda",
@@ -36,6 +39,8 @@ export interface Conexo {
   dataBaseAtualizacao?: string;
   observacoes?: string;
   formaParticipacao?: string;
+  /** Tipo de base de cálculo para Reexibição (Elenco). */
+  baseCalculoTipo?: BaseCalculoTipo;
 
   // ===== Financeiro (informado/complementado) =====
   baseCalculo?: number;

@@ -3,6 +3,8 @@ import type { Produto, ReexibicaoItem, LicenciamentoItem } from "@/lib/produtos/
 import type { Contrato } from "@/lib/contratos/types";
 import type { Pessoa } from "@/lib/pessoas/types";
 import type { LookupItem } from "@/lib/lookups/types";
+import { calcularConexo, classificarFuncao, type ConexoCalculados } from "./calc";
+
 
 export interface DeriveDeps {
   produtos: Produto[];
@@ -82,7 +84,10 @@ export interface ConexoRow {
   observacoes: string;
   /** Referência ao conexo original (para edição). */
   _raw: Conexo;
+  /** Resultados dos cálculos automáticos (com memória de cálculo). */
+  _calc: ConexoCalculados;
 }
+
 
 const nameOf = (list: LookupItem[], id?: string) =>
   (id && list.find((l) => l.id === id)?.nome) || "";
@@ -126,11 +131,8 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
   const valorLiquido =
     fv ? fv.valorLiquidoRepasse : null;
 
-  // Perc calculado: usa o informado, senão deriva por origem.
-  const percCalculado =
-    c.percCalculado ??
-    (c.origem === "VENDA" ? fv?.percentualSobreVenda : fs?.percentualSobreReexibicao) ??
-    null;
+  // (% calculado é resolvido pelo motor de cálculo abaixo)
+
 
   const origemLabel =
     c.origem === "VENDA" ? "Venda" : c.origem === "REEXIBICAO" ? "Reexibição" : "Importação";
@@ -151,6 +153,30 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
   } else {
     origemUnificada = `Importação de ${produtoTitulo}`;
   }
+
+  // ===== Cálculos automáticos =====
+  const categoria = classificarFuncao(funcao?.nome);
+  const calc = calcularConexo({
+    categoria,
+    baseCalculoTipo: c.baseCalculoTipo,
+    totalPagoAplicacao: c.totalPagoAplicacao ?? null,
+    totalPagoAplicacaoElenco:
+      c.totalPagoAplicacaoElenco ?? produto?.totalPagoElenco ?? null,
+    percSobreVenda: c.percSobreVenda ?? fv?.percentualSobreVenda ?? null,
+    percSobreReexibicao:
+      c.percSobreReexibicao ?? fs?.percentualSobreReexibicao ?? null,
+    percSobreReexibicaoParcial:
+      c.percSobreReexibicaoParcial ?? fs?.percentualSobreReexibicaoParcial ?? null,
+    valorLiquidoRepasse: valorLiquido,
+    mediaUltimas12: c.mediaUltimas12 ?? null,
+    valorRetribuicaoMensal: c.valorRetribuicaoMensal ?? null,
+    mediaCriacaoDirecao: c.mediaCriacaoDirecao ?? null,
+    numeroCapitulos: produto?.numeroCapitulos ?? null,
+    capitulosReexibidos: reexibicao?.capitulosReexibidos ?? null,
+    percCalculadoManual: c.percCalculado ?? null,
+  });
+
+
 
   return {
     id: c.id,
@@ -193,10 +219,11 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
     deducoes: fv?.deducoes ?? null,
     valorLiquidoRepasse: valorLiquido,
     taxaConversao: fv?.taxaConversao ?? null,
-    percCalculado,
+    percCalculado: c.percCalculado ?? calc.percCalculado.value,
     percSobreVenda: c.percSobreVenda ?? fv?.percentualSobreVenda ?? null,
     percSobreReexibicao:
       c.percSobreReexibicao ?? fs?.percentualSobreReexibicao ?? null,
+
     mediaUltimas12: c.mediaUltimas12 ?? null,
     percSobreReexibicaoParcial:
       c.percSobreReexibicaoParcial ?? fs?.percentualSobreReexibicaoParcial ?? null,
@@ -205,12 +232,16 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
       deps.indices,
       c.indiceReajusteId ?? contrato?.indiceReajusteId,
     ),
-    totalPagarReexibicao: c.totalPagarReexibicao ?? null,
-    totalPagarVenda: c.totalPagarVenda ?? null,
-    valorPagarReexibicaoDirCriacao: c.valorPagarReexibicaoDirCriacao ?? null,
-    valorPagarReexibicaoElenco: c.valorPagarReexibicaoElenco ?? null,
-    valorPagarVendaDirCriacao: c.valorPagarVendaDirCriacao ?? null,
-    valorPagarVendaElenco: c.valorPagarVendaElenco ?? null,
+    totalPagarReexibicao: c.totalPagarReexibicao ?? calc.totalReexibicao.value,
+    totalPagarVenda: c.totalPagarVenda ?? calc.totalVenda.value,
+    valorPagarReexibicaoDirCriacao:
+      c.valorPagarReexibicaoDirCriacao ?? calc.reexibicaoDirCriacao.value,
+    valorPagarReexibicaoElenco:
+      c.valorPagarReexibicaoElenco ?? calc.reexibicaoElenco.value,
+    valorPagarVendaDirCriacao:
+      c.valorPagarVendaDirCriacao ?? calc.vendaDirCriacao.value,
+    valorPagarVendaElenco: c.valorPagarVendaElenco ?? calc.vendaElenco.value,
+
     valorPago: c.valorPago ?? null,
     valorAtualizadoReexibicao: c.valorAtualizadoReexibicao ?? null,
     valorAtualizadoReexibicaoMesCorrente: c.valorAtualizadoReexibicaoMesCorrente ?? null,
@@ -233,5 +264,6 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
     cnpjCpf: c.cnpjCpf ?? "",
     observacoes: c.observacoes ?? "",
     _raw: c,
+    _calc: calc,
   };
 }
