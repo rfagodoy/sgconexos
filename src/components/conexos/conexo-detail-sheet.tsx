@@ -136,6 +136,27 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
             </dl>
           </section>
 
+          <section className="space-y-2 rounded-md border border-primary/40 bg-primary/5 p-3">
+            <h3 className="flex items-center gap-1 text-xs font-semibold uppercase text-primary">
+              <Calculator className="h-3 w-3" /> Cálculos automáticos
+            </h3>
+            <p className="text-[11px] text-muted-foreground">
+              Valores derivados em tempo real das fontes de dados. Edite os campos
+              abaixo (% sobre venda, retribuições, etc.) e os resultados são recalculados.
+            </p>
+            <dl className="grid grid-cols-1 gap-2 text-xs">
+              <CalcRow label="% Calculado" r={row._calc.percCalculado} fmt="ratio" />
+              <CalcRow label="Valor a pagar – Venda (Elenco)" r={row._calc.vendaElenco} fmt="money" />
+              <CalcRow label="Valor a pagar – Venda (Dir/Criação)" r={row._calc.vendaDirCriacao} fmt="money" />
+              <CalcRow label="Total a pagar – Venda" r={row._calc.totalVenda} fmt="money" highlight />
+              <CalcRow label="Valor a pagar – Reexibição (Elenco)" r={row._calc.reexibicaoElenco} fmt="money" />
+              <CalcRow label="Valor a pagar – Reexibição (Dir/Criação)" r={row._calc.reexibicaoDirCriacao} fmt="money" />
+              <CalcRow label="Total a pagar – Reexibição" r={row._calc.totalReexibicao} fmt="money" highlight />
+            </dl>
+          </section>
+
+
+
 
           <section className="space-y-3">
             <h3 className="text-xs font-semibold uppercase text-muted-foreground">
