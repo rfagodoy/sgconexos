@@ -270,7 +270,15 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
       "",
     cnpjCpf: c.cnpjCpf ?? "",
     observacoes: c.observacoes ?? "",
+    bloqueado:
+      c.bloqueado === true ||
+      (nameOf(deps.situacoes, c.situacaoPagamentoId) || "")
+        .toLowerCase()
+        .includes("pago"),
+    complementoDeId: c.complementoDeId,
+    motivoComplemento: c.motivoComplemento,
     _raw: c,
     _calc: calc,
   };
 }
+
