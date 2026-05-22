@@ -40,7 +40,13 @@ export interface DataTableProps<T> {
   pageSize: number;
   onRowClick?: (row: T) => void;
   getRowId: (row: T) => string;
+  /** Filtros controlados (opcional). Quando informado, o estado é externo. */
+  filters?: Record<string, FilterValue | undefined>;
+  onFiltersChange?: (f: Record<string, FilterValue | undefined>) => void;
+  /** Notifica linhas filtradas + ordenadas (útil para exportação). */
+  onFilteredRowsChange?: (rows: T[]) => void;
 }
+
 
 const fmtMoney = (n: unknown) =>
   typeof n === "number" && Number.isFinite(n)
