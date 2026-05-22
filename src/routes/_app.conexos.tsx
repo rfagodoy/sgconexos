@@ -89,6 +89,25 @@ function ConexosPage() {
   const [busca, setBusca] = useState("");
   const [pageSize, setPageSize] = useState(50);
   const [editing, setEditing] = useState<Conexo | null>(null);
+  const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
+  const [filteredRows, setFilteredRows] = useState<ConexoRow[]>([]);
+  const [views, setViews] = useState<SavedView[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = window.localStorage.getItem(STORAGE_VIEWS);
+      return raw ? (JSON.parse(raw) as SavedView[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const persistViews = (next: SavedView[]) => {
+    setViews(next);
+    try { window.localStorage.setItem(STORAGE_VIEWS, JSON.stringify(next)); } catch {/* ignore */}
+  };
+
+  // Filtro especial: DC em aberto até (mês/ano sobre Data de solicitação).
+  const [dcMesAno, setDcMesAno] = useState<string>(""); // formato "YYYY-MM"
+
 
   const rows = useMemo<ConexoRow[]>(
     () =>
