@@ -326,10 +326,24 @@ export function DataTable<T>({
   pageSize,
   onRowClick,
   getRowId,
+  filters: filtersProp,
+  onFiltersChange,
+  onFilteredRowsChange,
 }: DataTableProps<T>) {
   const [sort, setSort] = useState<{ id: string; dir: SortDir }>({ id: "", dir: null });
-  const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
+  const [filtersState, setFiltersState] = useState<Record<string, FilterValue | undefined>>({});
+  const filters = filtersProp ?? filtersState;
+  const setFilters = (
+    updater:
+      | Record<string, FilterValue | undefined>
+      | ((p: Record<string, FilterValue | undefined>) => Record<string, FilterValue | undefined>),
+  ) => {
+    const next = typeof updater === "function" ? updater(filters) : updater;
+    if (onFiltersChange) onFiltersChange(next);
+    else setFiltersState(next);
+  };
   const [page, setPage] = useState(0);
+
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
