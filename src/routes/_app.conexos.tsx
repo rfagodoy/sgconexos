@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, BarChart3 } from "lucide-react";
+import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, BarChart3, Bookmark, Save, Trash2 } from "lucide-react";
+
 import {
   Card,
   CardContent,
