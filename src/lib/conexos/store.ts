@@ -51,6 +51,24 @@ export function getConexosByProduto(produtoId: string): Conexo[] {
   return items.filter((c) => c.produtoId === produtoId);
 }
 
+export function getConexo(id: string): Conexo | undefined {
+  return items.find((c) => c.id === id);
+}
+
+/**
+ * Verifica se o conexo está bloqueado para recálculo automático.
+ * Considera tanto a flag explícita `bloqueado` quanto a situação atual.
+ */
+export function isConexoBloqueado(
+  c: Conexo,
+  situacoesPagasIds: string[],
+): boolean {
+  if (c.bloqueado) return true;
+  if (c.situacaoPagamentoId && situacoesPagasIds.includes(c.situacaoPagamentoId))
+    return true;
+  return false;
+}
+
 export function updateConexo(id: string, patch: Partial<Conexo>): Conexo | undefined {
   let updated: Conexo | undefined;
   items = items.map((c) => {
@@ -61,6 +79,47 @@ export function updateConexo(id: string, patch: Partial<Conexo>): Conexo | undef
   emit();
   return updated;
 }
+
+/**
+ * Gera um conexo complementar (origem herdada do original) contendo APENAS
+ * a diferença financeira em relação ao registro pago original.
+ * O registro original NÃO é modificado.
+ */
+export function gerarComplemento(
+  original: Conexo,
+  diffs: Partial<Conexo>,
+  motivo: string,
+): Conexo {
+  const now = new Date().toISOString();
+  const novo: Conexo = {
+    ...original,
+    ...diffs,
+    id: uid("cx"),
+    bloqueado: false,
+    complementoDeId: original.id,
+    motivoComplemento: motivo,
+    situacaoPagamentoId: undefined,
+    valorPago: undefined,
+    numeroAP: undefined,
+    dataSolicitacao: undefined,
+    criadoEm: now,
+  };
+  items = [novo, ...items];
+
+  const entry: ConexoAudit = {
+    id: uid("au"),
+    produtoId: original.produtoId,
+    origem: original.origem,
+    quantidade: 1,
+    detalhes: `Complemento gerado para conexo ${original.id}: ${motivo}`,
+    criadoEm: now,
+  };
+  audit = [entry, ...audit];
+
+  emit();
+  return novo;
+}
+
 
 const uid = (p: string) =>
   `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
