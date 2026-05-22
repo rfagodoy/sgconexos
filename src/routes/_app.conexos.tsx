@@ -358,6 +358,71 @@ function ConexosPage() {
               <Button variant="outline" size="sm" className="h-9" onClick={exportar}>
                 <Download className="mr-1 h-4 w-4" /> Exportar CSV
               </Button>
+              <div className="flex items-center gap-1 rounded-md border bg-background px-2">
+                <label className="text-xs text-muted-foreground" htmlFor="dc-mes">
+                  DC em aberto até (mês/ano):
+                </label>
+                <input
+                  id="dc-mes"
+                  type="month"
+                  className="h-7 bg-transparent text-xs outline-none"
+                  value={dcMesAno}
+                  onChange={(e) => setDcMesAno(e.target.value)}
+                />
+                {dcMesAno && (
+                  <button
+                    type="button"
+                    className="text-xs text-muted-foreground hover:text-foreground"
+                    onClick={() => setDcMesAno("")}
+                    title="Limpar"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm" className="h-9">
+                    <Bookmark className="mr-1 h-4 w-4" /> Visões
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-72">
+                  <DropdownMenuLabel>Visões salvas</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {views.length === 0 && (
+                    <div className="px-2 py-1.5 text-xs text-muted-foreground">
+                      Nenhuma visão salva.
+                    </div>
+                  )}
+                  {views.map((v) => (
+                    <div key={v.id} className="flex items-center gap-1 px-1">
+                      <button
+                        type="button"
+                        onClick={() => carregarVisao(v)}
+                        className="flex-1 truncate rounded px-2 py-1 text-left text-xs hover:bg-muted"
+                      >
+                        {v.nome}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removerVisao(v.id)}
+                        className="rounded p-1 text-muted-foreground hover:text-destructive"
+                        title="Remover"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                  <DropdownMenuSeparator />
+                  <button
+                    type="button"
+                    onClick={salvarVisao}
+                    className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-muted"
+                  >
+                    <Save className="h-3 w-3" /> Salvar visão atual…
+                  </button>
+                </DropdownMenuContent>
+              </DropdownMenu>
               <div className="ml-auto text-xs text-muted-foreground">
                 <Sparkles className="mr-1 inline h-3 w-3" />
                 Clique na linha para abrir manutenção
@@ -372,8 +437,12 @@ function ConexosPage() {
             pageSize={pageSize}
             getRowId={(r) => r.id}
             onRowClick={(r) => setEditing(r._raw)}
+            filters={effectiveFilters}
+            onFiltersChange={setFilters}
+            onFilteredRowsChange={setFilteredRows}
           />
         </TabsContent>
+
 
         <TabsContent value="resumo" className="space-y-3">
           <div className="grid gap-3 md:grid-cols-4">
