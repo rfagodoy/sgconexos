@@ -45,10 +45,11 @@ import {
 } from "@/lib/lookups/stores";
 import { buildRows, type ConexoRow } from "@/lib/conexos/derive";
 import { CONEXO_FIELD_SOURCES } from "@/lib/conexos/field-sources";
-import { DataTable, type ColumnDef } from "@/components/conexos/data-table";
+import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
 import { ConexoDetailSheet } from "@/components/conexos/conexo-detail-sheet";
 import { toCSV, downloadCSV } from "@/lib/conexos/export-csv";
 import type { Conexo } from "@/lib/conexos/types";
+
 
 export const Route = createFileRoute("/_app/conexos")({
   component: ConexosPage,
