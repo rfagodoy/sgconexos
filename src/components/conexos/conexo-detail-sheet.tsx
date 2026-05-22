@@ -406,10 +406,31 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
             />
           </section>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+            {bloqueado && (
+              <span className="mr-auto text-xs text-amber-700 dark:text-amber-300">
+                <Lock className="mr-1 inline h-3 w-3" />
+                Edição em registro pago será confirmada com aviso. Para alterar
+                valores, prefira gerar um complemento.
+              </span>
+            )}
             <Button variant="outline" onClick={onClose}>Cancelar</Button>
-            <Button onClick={save}>Salvar</Button>
+            <Button
+              onClick={() => {
+                if (
+                  bloqueado &&
+                  !window.confirm(
+                    "Este conexo está marcado como PAGO. Salvar pode contaminar o histórico financeiro. Recomenda-se gerar um complemento. Deseja salvar mesmo assim?",
+                  )
+                )
+                  return;
+                save();
+              }}
+            >
+              Salvar
+            </Button>
           </div>
+
         </div>
       </SheetContent>
     </Sheet>
