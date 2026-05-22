@@ -60,7 +60,16 @@ function fmtDateTime(iso: string) {
 }
 
 const STORAGE_COLS = "conexos:cols:v1";
+const STORAGE_VIEWS = "conexos:views:v1";
 const PAGE_SIZES = [25, 50, 100, 200];
+
+interface SavedView {
+  id: string;
+  nome: string;
+  filters: Record<string, FilterValue | undefined>;
+  visibleCols: Record<string, boolean>;
+}
+
 
 function ConexosPage() {
   const conexos = useConexos();
