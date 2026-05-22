@@ -381,6 +381,11 @@ export function DataTable<T>({
     });
   }, [filtered, sort, columns]);
 
+  useEffect(() => {
+    onFilteredRowsChange?.(sorted);
+  }, [sorted, onFilteredRowsChange]);
+
+
   const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
   const safePage = Math.min(page, totalPages - 1);
   const paged = sorted.slice(safePage * pageSize, safePage * pageSize + pageSize);
