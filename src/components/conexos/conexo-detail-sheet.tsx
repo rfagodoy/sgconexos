@@ -66,6 +66,26 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
 
   if (!conexo || !row) return null;
 
+  const bloqueado = row.bloqueado;
+
+  // Detecta impacto financeiro: compara totais persistidos com os recém-calculados.
+  const totaisRecalc = {
+    totalPagarReexibicao: row._calc.totalReexibicao.value,
+    totalPagarVenda: row._calc.totalVenda.value,
+  };
+  const totaisAtuais = {
+    totalPagarReexibicao: conexo.totalPagarReexibicao ?? null,
+    totalPagarVenda: conexo.totalPagarVenda ?? null,
+  };
+  const diffReex =
+    (totaisRecalc.totalPagarReexibicao ?? 0) -
+    (totaisAtuais.totalPagarReexibicao ?? 0);
+  const diffVenda =
+    (totaisRecalc.totalPagarVenda ?? 0) -
+    (totaisAtuais.totalPagarVenda ?? 0);
+  const temImpacto =
+    bloqueado && (Math.abs(diffReex) > 0.005 || Math.abs(diffVenda) > 0.005);
+
   const set = <K extends keyof Conexo>(k: K, v: Conexo[K] | undefined) =>
     setForm((p) => ({ ...p, [k]: v }));
 
@@ -75,6 +95,25 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
     updateConexo(conexo.id, form);
     onClose();
   };
+
+  const handleGerarComplemento = () => {
+    const motivo =
+      window.prompt(
+        "Descreva o motivo da geração do complemento (ex.: ajuste de % sobre venda, recálculo de base):",
+        "Recálculo após alteração contratual/financeira.",
+      ) ?? "Recálculo após alteração contratual/financeira.";
+    gerarComplemento(
+      conexo,
+      {
+        totalPagarReexibicao: diffReex,
+        totalPagarVenda: diffVenda,
+        observacoes: `Complemento de ${conexo.id}. ${motivo}`,
+      },
+      motivo,
+    );
+    onClose();
+  };
+
 
   const fmtBR = (s: string | null | undefined) => {
     if (!s) return "—";
