@@ -26,6 +26,15 @@ export interface Conexo {
   reexibicaoId?: string;
   criadoEm: string;
 
+  // ===== Bloqueio / complementação =====
+  /** Trava o registro contra recálculo automático (definida quando situação = Pago). */
+  bloqueado?: boolean;
+  /** Se preenchido, este conexo é um COMPLEMENTO do conexo informado. */
+  complementoDeId?: string;
+  /** Texto explicando o motivo da geração do complemento. */
+  motivoComplemento?: string;
+
+
   // ===== Operacional =====
   orcamentoId?: string;
   origemDespesaId?: string;

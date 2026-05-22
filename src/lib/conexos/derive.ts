@@ -82,11 +82,18 @@ export interface ConexoRow {
   empresaContratada: string;
   cnpjCpf: string;
   observacoes: string;
+  /** True quando o registro está bloqueado para recálculo (situação Pago ou flag). */
+  bloqueado: boolean;
+  /** ID do conexo original quando este registro é um complemento. */
+  complementoDeId?: string;
+  /** Texto explicando por que o complemento foi gerado. */
+  motivoComplemento?: string;
   /** Referência ao conexo original (para edição). */
   _raw: Conexo;
   /** Resultados dos cálculos automáticos (com memória de cálculo). */
   _calc: ConexoCalculados;
 }
+
 
 
 const nameOf = (list: LookupItem[], id?: string) =>
@@ -263,7 +270,15 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
       "",
     cnpjCpf: c.cnpjCpf ?? "",
     observacoes: c.observacoes ?? "",
+    bloqueado:
+      c.bloqueado === true ||
+      (nameOf(deps.situacoes, c.situacaoPagamentoId) || "")
+        .toLowerCase()
+        .includes("pago"),
+    complementoDeId: c.complementoDeId,
+    motivoComplemento: c.motivoComplemento,
     _raw: c,
     _calc: calc,
   };
 }
+

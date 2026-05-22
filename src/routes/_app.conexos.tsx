@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, BarChart3 } from "lucide-react";
+import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, BarChart3, Bookmark, Save, Trash2 } from "lucide-react";
+
 import {
   Card,
   CardContent,
@@ -44,10 +45,11 @@ import {
 } from "@/lib/lookups/stores";
 import { buildRows, type ConexoRow } from "@/lib/conexos/derive";
 import { CONEXO_FIELD_SOURCES } from "@/lib/conexos/field-sources";
-import { DataTable, type ColumnDef } from "@/components/conexos/data-table";
+import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
 import { ConexoDetailSheet } from "@/components/conexos/conexo-detail-sheet";
 import { toCSV, downloadCSV } from "@/lib/conexos/export-csv";
 import type { Conexo } from "@/lib/conexos/types";
+
 
 export const Route = createFileRoute("/_app/conexos")({
   component: ConexosPage,
@@ -58,7 +60,16 @@ function fmtDateTime(iso: string) {
 }
 
 const STORAGE_COLS = "conexos:cols:v1";
+const STORAGE_VIEWS = "conexos:views:v1";
 const PAGE_SIZES = [25, 50, 100, 200];
+
+interface SavedView {
+  id: string;
+  nome: string;
+  filters: Record<string, FilterValue | undefined>;
+  visibleCols: Record<string, boolean>;
+}
+
 
 function ConexosPage() {
   const conexos = useConexos();
@@ -78,6 +89,25 @@ function ConexosPage() {
   const [busca, setBusca] = useState("");
   const [pageSize, setPageSize] = useState(50);
   const [editing, setEditing] = useState<Conexo | null>(null);
+  const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
+  const [filteredRows, setFilteredRows] = useState<ConexoRow[]>([]);
+  const [views, setViews] = useState<SavedView[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = window.localStorage.getItem(STORAGE_VIEWS);
+      return raw ? (JSON.parse(raw) as SavedView[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const persistViews = (next: SavedView[]) => {
+    setViews(next);
+    try { window.localStorage.setItem(STORAGE_VIEWS, JSON.stringify(next)); } catch {/* ignore */}
+  };
+
+  // Filtro especial: DC em aberto até (mês/ano sobre Data de solicitação).
+  const [dcMesAno, setDcMesAno] = useState<string>(""); // formato "YYYY-MM"
+
 
   const rows = useMemo<ConexoRow[]>(
     () =>
@@ -214,10 +244,44 @@ function ConexosPage() {
 
   const columns = allColumns.filter((c) => isVisible(c.id));
 
+  // Compõe filtros do usuário + filtro especial DC mês/ano.
+  const effectiveFilters = useMemo<Record<string, FilterValue | undefined>>(() => {
+    if (!dcMesAno) return filters;
+    const [y, m] = dcMesAno.split("-").map(Number);
+    if (!y || !m) return filters;
+    const first = `${y}-${String(m).padStart(2, "0")}-01`;
+    const lastDay = new Date(y, m, 0).getDate();
+    const last = `${y}-${String(m).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+    return {
+      ...filters,
+      dataSolicitacao: { kind: "date", op: "between", a: first, b: last },
+    };
+  }, [filters, dcMesAno]);
+
   const exportar = () => {
-    const csv = toCSV(rows as unknown as Array<Record<string, unknown>>, columns.map((c) => ({ id: c.id, header: c.header })));
+    const data = filteredRows.length ? filteredRows : rows;
+    const csv = toCSV(
+      data as unknown as Array<Record<string, unknown>>,
+      columns.map((c) => ({ id: c.id, header: c.header })),
+    );
     downloadCSV(`conexos-${new Date().toISOString().slice(0, 10)}.csv`, csv);
   };
+
+  const salvarVisao = () => {
+    const nome = window.prompt("Nome da visão:");
+    if (!nome) return;
+    persistViews([
+      ...views,
+      { id: `v-${Date.now().toString(36)}`, nome, filters, visibleCols },
+    ]);
+  };
+  const carregarVisao = (v: SavedView) => {
+    setFilters(v.filters);
+    setVisibleCols(v.visibleCols);
+  };
+  const removerVisao = (id: string) =>
+    persistViews(views.filter((v) => v.id !== id));
+
 
   // Resumo
   const resumo = useMemo(() => {
@@ -294,6 +358,71 @@ function ConexosPage() {
               <Button variant="outline" size="sm" className="h-9" onClick={exportar}>
                 <Download className="mr-1 h-4 w-4" /> Exportar CSV
               </Button>
+              <div className="flex items-center gap-1 rounded-md border bg-background px-2">
+                <label className="text-xs text-muted-foreground" htmlFor="dc-mes">
+                  DC em aberto até (mês/ano):
+                </label>
+                <input
+                  id="dc-mes"
+                  type="month"
+                  className="h-7 bg-transparent text-xs outline-none"
+                  value={dcMesAno}
+                  onChange={(e) => setDcMesAno(e.target.value)}
+                />
+                {dcMesAno && (
+                  <button
+                    type="button"
+                    className="text-xs text-muted-foreground hover:text-foreground"
+                    onClick={() => setDcMesAno("")}
+                    title="Limpar"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm" className="h-9">
+                    <Bookmark className="mr-1 h-4 w-4" /> Visões
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-72">
+                  <DropdownMenuLabel>Visões salvas</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {views.length === 0 && (
+                    <div className="px-2 py-1.5 text-xs text-muted-foreground">
+                      Nenhuma visão salva.
+                    </div>
+                  )}
+                  {views.map((v) => (
+                    <div key={v.id} className="flex items-center gap-1 px-1">
+                      <button
+                        type="button"
+                        onClick={() => carregarVisao(v)}
+                        className="flex-1 truncate rounded px-2 py-1 text-left text-xs hover:bg-muted"
+                      >
+                        {v.nome}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removerVisao(v.id)}
+                        className="rounded p-1 text-muted-foreground hover:text-destructive"
+                        title="Remover"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                  <DropdownMenuSeparator />
+                  <button
+                    type="button"
+                    onClick={salvarVisao}
+                    className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-muted"
+                  >
+                    <Save className="h-3 w-3" /> Salvar visão atual…
+                  </button>
+                </DropdownMenuContent>
+              </DropdownMenu>
               <div className="ml-auto text-xs text-muted-foreground">
                 <Sparkles className="mr-1 inline h-3 w-3" />
                 Clique na linha para abrir manutenção
@@ -308,8 +437,12 @@ function ConexosPage() {
             pageSize={pageSize}
             getRowId={(r) => r.id}
             onRowClick={(r) => setEditing(r._raw)}
+            filters={effectiveFilters}
+            onFiltersChange={setFilters}
+            onFilteredRowsChange={setFilteredRows}
           />
         </TabsContent>
+
 
         <TabsContent value="resumo" className="space-y-3">
           <div className="grid gap-3 md:grid-cols-4">

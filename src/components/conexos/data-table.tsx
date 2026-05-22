@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Filter, ArrowUp, ArrowDown, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
+
 
 export type ColumnType = "text" | "number" | "money" | "percent" | "date" | "enum";
 
@@ -39,7 +40,13 @@ export interface DataTableProps<T> {
   pageSize: number;
   onRowClick?: (row: T) => void;
   getRowId: (row: T) => string;
+  /** Filtros controlados (opcional). Quando informado, o estado é externo. */
+  filters?: Record<string, FilterValue | undefined>;
+  onFiltersChange?: (f: Record<string, FilterValue | undefined>) => void;
+  /** Notifica linhas filtradas + ordenadas (útil para exportação). */
+  onFilteredRowsChange?: (rows: T[]) => void;
 }
+
 
 const fmtMoney = (n: unknown) =>
   typeof n === "number" && Number.isFinite(n)
@@ -319,10 +326,24 @@ export function DataTable<T>({
   pageSize,
   onRowClick,
   getRowId,
+  filters: filtersProp,
+  onFiltersChange,
+  onFilteredRowsChange,
 }: DataTableProps<T>) {
   const [sort, setSort] = useState<{ id: string; dir: SortDir }>({ id: "", dir: null });
-  const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
+  const [filtersState, setFiltersState] = useState<Record<string, FilterValue | undefined>>({});
+  const filters = filtersProp ?? filtersState;
+  const setFilters = (
+    updater:
+      | Record<string, FilterValue | undefined>
+      | ((p: Record<string, FilterValue | undefined>) => Record<string, FilterValue | undefined>),
+  ) => {
+    const next = typeof updater === "function" ? updater(filters) : updater;
+    if (onFiltersChange) onFiltersChange(next);
+    else setFiltersState(next);
+  };
   const [page, setPage] = useState(0);
+
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -359,6 +380,11 @@ export function DataTable<T>({
       return String(va).localeCompare(String(vb), "pt-BR") * factor;
     });
   }, [filtered, sort, columns]);
+
+  useEffect(() => {
+    onFilteredRowsChange?.(sorted);
+  }, [sorted, onFilteredRowsChange]);
+
 
   const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
   const safePage = Math.min(page, totalPages - 1);

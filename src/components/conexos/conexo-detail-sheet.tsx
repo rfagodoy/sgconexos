@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Info, Calculator } from "lucide-react";
+import { Info, Calculator, Lock, GitBranch, AlertTriangle } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -7,9 +7,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { updateConexo } from "@/lib/conexos/store";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { updateConexo, gerarComplemento } from "@/lib/conexos/store";
 import type { Conexo } from "@/lib/conexos/types";
 import { BASE_CALCULO_LABEL, type BaseCalculoTipo, type CalcResult } from "@/lib/conexos/calc";
+
 
 import {
   situacoesPagamentoStore,
@@ -64,6 +66,26 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
 
   if (!conexo || !row) return null;
 
+  const bloqueado = row.bloqueado;
+
+  // Detecta impacto financeiro: compara totais persistidos com os recém-calculados.
+  const totaisRecalc = {
+    totalPagarReexibicao: row._calc.totalReexibicao.value,
+    totalPagarVenda: row._calc.totalVenda.value,
+  };
+  const totaisAtuais = {
+    totalPagarReexibicao: conexo.totalPagarReexibicao ?? null,
+    totalPagarVenda: conexo.totalPagarVenda ?? null,
+  };
+  const diffReex =
+    (totaisRecalc.totalPagarReexibicao ?? 0) -
+    (totaisAtuais.totalPagarReexibicao ?? 0);
+  const diffVenda =
+    (totaisRecalc.totalPagarVenda ?? 0) -
+    (totaisAtuais.totalPagarVenda ?? 0);
+  const temImpacto =
+    bloqueado && (Math.abs(diffReex) > 0.005 || Math.abs(diffVenda) > 0.005);
+
   const set = <K extends keyof Conexo>(k: K, v: Conexo[K] | undefined) =>
     setForm((p) => ({ ...p, [k]: v }));
 
@@ -73,6 +95,25 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
     updateConexo(conexo.id, form);
     onClose();
   };
+
+  const handleGerarComplemento = () => {
+    const motivo =
+      window.prompt(
+        "Descreva o motivo da geração do complemento (ex.: ajuste de % sobre venda, recálculo de base):",
+        "Recálculo após alteração contratual/financeira.",
+      ) ?? "Recálculo após alteração contratual/financeira.";
+    gerarComplemento(
+      conexo,
+      {
+        totalPagarReexibicao: diffReex,
+        totalPagarVenda: diffVenda,
+        observacoes: `Complemento de ${conexo.id}. ${motivo}`,
+      },
+      motivo,
+    );
+    onClose();
+  };
+
 
   const fmtBR = (s: string | null | undefined) => {
     if (!s) return "—";
@@ -112,6 +153,56 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
         </SheetHeader>
 
         <div className="mt-4 space-y-5">
+          {bloqueado && (
+            <Alert className="border-amber-500/60 bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+              <Lock className="h-4 w-4" />
+              <AlertTitle className="text-sm">Registro bloqueado para recálculo</AlertTitle>
+              <AlertDescription className="text-xs">
+                Este conexo está como <strong>Pago</strong> (ou marcado como bloqueado).
+                Alterações em contrato, produto, elenco ou bases financeiras{" "}
+                <strong>não</strong> modificam este registro. Diferenças devem ser
+                lançadas como <strong>complemento</strong>.
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {conexo.complementoDeId && (
+            <Alert className="border-sky-500/60 bg-sky-50 text-sky-900 dark:bg-sky-950/40 dark:text-sky-200">
+              <GitBranch className="h-4 w-4" />
+              <AlertTitle className="text-sm">Conexo complementar</AlertTitle>
+              <AlertDescription className="text-xs">
+                Complemento do conexo <code>{conexo.complementoDeId}</code>.
+                {conexo.motivoComplemento && (
+                  <> Motivo: <em>{conexo.motivoComplemento}</em></>
+                )}
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {temImpacto && (
+            <Alert className="border-destructive/60 bg-destructive/10">
+              <AlertTriangle className="h-4 w-4 text-destructive" />
+              <AlertTitle className="text-sm text-destructive">Impacto financeiro detectado</AlertTitle>
+              <AlertDescription className="text-xs">
+                As fontes de dados foram alteradas após o pagamento. Diferenças:
+                <ul className="mt-1 list-disc pl-4 tabular-nums">
+                  {Math.abs(diffReex) > 0.005 && (
+                    <li>Reexibição: {diffReex.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</li>
+                  )}
+                  {Math.abs(diffVenda) > 0.005 && (
+                    <li>Venda: {diffVenda.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</li>
+                  )}
+                </ul>
+                <div className="mt-2">
+                  <Button size="sm" variant="destructive" onClick={handleGerarComplemento}>
+                    Gerar conexo complementar
+                  </Button>
+                </div>
+              </AlertDescription>
+            </Alert>
+          )}
+
+
           <section className="space-y-2 rounded-md border bg-muted/30 p-3">
             <h3 className="flex items-center gap-1 text-xs font-semibold uppercase text-muted-foreground">
               View detalhada (preenchimento automático)
@@ -315,10 +406,31 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
             />
           </section>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+            {bloqueado && (
+              <span className="mr-auto text-xs text-amber-700 dark:text-amber-300">
+                <Lock className="mr-1 inline h-3 w-3" />
+                Edição em registro pago será confirmada com aviso. Para alterar
+                valores, prefira gerar um complemento.
+              </span>
+            )}
             <Button variant="outline" onClick={onClose}>Cancelar</Button>
-            <Button onClick={save}>Salvar</Button>
+            <Button
+              onClick={() => {
+                if (
+                  bloqueado &&
+                  !window.confirm(
+                    "Este conexo está marcado como PAGO. Salvar pode contaminar o histórico financeiro. Recomenda-se gerar um complemento. Deseja salvar mesmo assim?",
+                  )
+                )
+                  return;
+                save();
+              }}
+            >
+              Salvar
+            </Button>
           </div>
+
         </div>
       </SheetContent>
     </Sheet>
