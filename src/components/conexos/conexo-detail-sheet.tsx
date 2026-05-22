@@ -153,6 +153,56 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
         </SheetHeader>
 
         <div className="mt-4 space-y-5">
+          {bloqueado && (
+            <Alert className="border-amber-500/60 bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+              <Lock className="h-4 w-4" />
+              <AlertTitle className="text-sm">Registro bloqueado para recálculo</AlertTitle>
+              <AlertDescription className="text-xs">
+                Este conexo está como <strong>Pago</strong> (ou marcado como bloqueado).
+                Alterações em contrato, produto, elenco ou bases financeiras{" "}
+                <strong>não</strong> modificam este registro. Diferenças devem ser
+                lançadas como <strong>complemento</strong>.
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {conexo.complementoDeId && (
+            <Alert className="border-sky-500/60 bg-sky-50 text-sky-900 dark:bg-sky-950/40 dark:text-sky-200">
+              <GitBranch className="h-4 w-4" />
+              <AlertTitle className="text-sm">Conexo complementar</AlertTitle>
+              <AlertDescription className="text-xs">
+                Complemento do conexo <code>{conexo.complementoDeId}</code>.
+                {conexo.motivoComplemento && (
+                  <> Motivo: <em>{conexo.motivoComplemento}</em></>
+                )}
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {temImpacto && (
+            <Alert className="border-destructive/60 bg-destructive/10">
+              <AlertTriangle className="h-4 w-4 text-destructive" />
+              <AlertTitle className="text-sm text-destructive">Impacto financeiro detectado</AlertTitle>
+              <AlertDescription className="text-xs">
+                As fontes de dados foram alteradas após o pagamento. Diferenças:
+                <ul className="mt-1 list-disc pl-4 tabular-nums">
+                  {Math.abs(diffReex) > 0.005 && (
+                    <li>Reexibição: {diffReex.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</li>
+                  )}
+                  {Math.abs(diffVenda) > 0.005 && (
+                    <li>Venda: {diffVenda.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</li>
+                  )}
+                </ul>
+                <div className="mt-2">
+                  <Button size="sm" variant="destructive" onClick={handleGerarComplemento}>
+                    Gerar conexo complementar
+                  </Button>
+                </div>
+              </AlertDescription>
+            </Alert>
+          )}
+
+
           <section className="space-y-2 rounded-md border bg-muted/30 p-3">
             <h3 className="flex items-center gap-1 text-xs font-semibold uppercase text-muted-foreground">
               View detalhada (preenchimento automático)
