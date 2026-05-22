@@ -244,10 +244,44 @@ function ConexosPage() {
 
   const columns = allColumns.filter((c) => isVisible(c.id));
 
+  // Compõe filtros do usuário + filtro especial DC mês/ano.
+  const effectiveFilters = useMemo<Record<string, FilterValue | undefined>>(() => {
+    if (!dcMesAno) return filters;
+    const [y, m] = dcMesAno.split("-").map(Number);
+    if (!y || !m) return filters;
+    const first = `${y}-${String(m).padStart(2, "0")}-01`;
+    const lastDay = new Date(y, m, 0).getDate();
+    const last = `${y}-${String(m).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+    return {
+      ...filters,
+      dataSolicitacao: { kind: "date", op: "between", a: first, b: last },
+    };
+  }, [filters, dcMesAno]);
+
   const exportar = () => {
-    const csv = toCSV(rows as unknown as Array<Record<string, unknown>>, columns.map((c) => ({ id: c.id, header: c.header })));
+    const data = filteredRows.length ? filteredRows : rows;
+    const csv = toCSV(
+      data as unknown as Array<Record<string, unknown>>,
+      columns.map((c) => ({ id: c.id, header: c.header })),
+    );
     downloadCSV(`conexos-${new Date().toISOString().slice(0, 10)}.csv`, csv);
   };
+
+  const salvarVisao = () => {
+    const nome = window.prompt("Nome da visão:");
+    if (!nome) return;
+    persistViews([
+      ...views,
+      { id: `v-${Date.now().toString(36)}`, nome, filters, visibleCols },
+    ]);
+  };
+  const carregarVisao = (v: SavedView) => {
+    setFilters(v.filters);
+    setVisibleCols(v.visibleCols);
+  };
+  const removerVisao = (id: string) =>
+    persistViews(views.filter((v) => v.id !== id));
+
 
   // Resumo
   const resumo = useMemo(() => {
