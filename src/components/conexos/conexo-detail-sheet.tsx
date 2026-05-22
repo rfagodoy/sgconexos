@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Info, Calculator } from "lucide-react";
+import { Info, Calculator, Lock, GitBranch, AlertTriangle } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -7,9 +7,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { updateConexo } from "@/lib/conexos/store";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { updateConexo, gerarComplemento, getConexo } from "@/lib/conexos/store";
 import type { Conexo } from "@/lib/conexos/types";
 import { BASE_CALCULO_LABEL, type BaseCalculoTipo, type CalcResult } from "@/lib/conexos/calc";
+
 
 import {
   situacoesPagamentoStore,
