@@ -242,7 +242,7 @@ function ConexosPage() {
     });
   };
 
-  const columns = allColumns.filter((c) => isVisible(c.id));
+  const columns = useMemo(() => allColumns.filter((c) => isVisible(c.id)), [allColumns, visibleCols]);
 
   // Compõe filtros do usuário + filtro especial DC mês/ano.
   const effectiveFilters = useMemo<Record<string, FilterValue | undefined>>(() => {
