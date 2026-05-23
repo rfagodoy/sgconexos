@@ -381,8 +381,19 @@ export function DataTable<T>({
     });
   }, [filtered, sort, columns]);
 
+  const lastEmittedRef = useRef<T[] | null>(null);
   useEffect(() => {
-    onFilteredRowsChange?.(sorted);
+    if (!onFilteredRowsChange) return;
+    const prev = lastEmittedRef.current;
+    if (
+      prev &&
+      prev.length === sorted.length &&
+      prev.every((r, i) => r === sorted[i])
+    ) {
+      return;
+    }
+    lastEmittedRef.current = sorted;
+    onFilteredRowsChange(sorted);
   }, [sorted, onFilteredRowsChange]);
 
 
