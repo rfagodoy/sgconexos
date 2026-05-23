@@ -125,6 +125,49 @@ const uid = (p: string) =>
   `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
 /**
+ * Importa registros históricos em lote. Cria conexos "legados" sem
+ * exigir vínculo rígido com produto/contrato/pessoa e registra auditoria
+ * com usuário e arquivo de origem.
+ */
+export function importarConexosHistoricos(
+  registros: Array<Omit<Conexo, "id" | "criadoEm">>,
+  meta: {
+    arquivoNome: string;
+    usuario?: string;
+    usuarioNome?: string;
+    erros?: number;
+    avisos?: number;
+  },
+): { criados: number; audit: ConexoAudit } {
+  const now = new Date().toISOString();
+  const novos: Conexo[] = registros.map((r) => ({
+    ...r,
+    id: uid("cx"),
+    criadoEm: now,
+  }));
+  items = [...novos, ...items];
+
+  const entry: ConexoAudit = {
+    id: uid("au"),
+    produtoId: "",
+    origem: "IMPORTACAO",
+    quantidade: novos.length,
+    detalhes: `Importação histórica: ${novos.length} registros do arquivo "${meta.arquivoNome}"`,
+    criadoEm: now,
+    usuario: meta.usuario,
+    usuarioNome: meta.usuarioNome,
+    tipo: "IMPORTACAO",
+    arquivoNome: meta.arquivoNome,
+    erros: meta.erros,
+    avisos: meta.avisos,
+  };
+  audit = [entry, ...audit];
+  emit();
+  return { criados: novos.length, audit: entry };
+}
+
+
+/**
  * Gera um registro de conexo (origem = VENDA) para cada membro do elenco do produto.
  * Substitui conexos de venda anteriores do mesmo produto para evitar duplicidade.
  */
