@@ -91,4 +91,16 @@ export interface ConexoAudit {
   quantidade: number;
   detalhes?: string;
   criadoEm: string;
+  /** Usuário responsável pela ação (login AD). */
+  usuario?: string;
+  /** Nome exibido do usuário (quando disponível). */
+  usuarioNome?: string;
+  /** Tipo de ação para facilitar filtros: GERACAO | IMPORTACAO | COMPLEMENTO. */
+  tipo?: "GERACAO" | "IMPORTACAO" | "COMPLEMENTO";
+  /** Nome do arquivo da importação histórica, quando aplicável. */
+  arquivoNome?: string;
+  /** Quantidade de erros encontrados na pré-validação. */
+  erros?: number;
+  /** Quantidade de avisos encontrados na pré-validação. */
+  avisos?: number;
 }
