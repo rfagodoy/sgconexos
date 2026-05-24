@@ -280,6 +280,44 @@ function ConexosPage() {
     downloadCSV(`conexos-${new Date().toISOString().slice(0, 10)}.csv`, csv);
   };
 
+  const exportarTemplateAtualizacao = () => {
+    const data = filteredRows.length ? filteredRows : rows;
+    if (data.length === 0) {
+      window.alert("Nenhum registro para exportar. Ajuste os filtros primeiro.");
+      return;
+    }
+    const csv = generateUpdateTemplate(data);
+    downloadCSV(`conexos-atualizacao-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+  };
+
+  const onUpdateFile = async (file: File) => {
+    setUpdateFileName(file.name);
+    const text = await file.text();
+    const result = parseAndValidateUpdate(text, {
+      conexos,
+      tiposSolicitacao: tiposSol,
+      situacoes: situacoes,
+    });
+    setUpdatePreview(result);
+  };
+
+  const aplicarAtualizacao = () => {
+    if (!updatePreview || updatePreview.patches.length === 0) return;
+    const { atualizados } = atualizarConexosEmMassa(updatePreview.patches, {
+      arquivoNome: updateFileName,
+      usuario: user?.username,
+      usuarioNome: user?.displayName,
+      avisos: updatePreview.issues.filter((i) => i.severity === "warning").length,
+      erros: updatePreview.issues.filter((i) => i.severity === "error").length,
+    });
+    window.alert(`${atualizados} registro(s) atualizado(s) com sucesso.`);
+    setUpdatePreview(null);
+    setUpdateFileName("");
+    if (updateInputRef.current) updateInputRef.current.value = "";
+  };
+
+
+
   const salvarVisao = () => {
     const nome = window.prompt("Nome da visão:");
     if (!nome) return;
