@@ -29,8 +29,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuCheckboxItem,
 } from "@/components/ui/dropdown-menu";
-import { useConexos, useConexosAudit } from "@/lib/conexos/store";
+import { useConexos, useConexosAudit, atualizarConexosEmMassa } from "@/lib/conexos/store";
 import { ORIGEM_CONEXO_LABEL } from "@/lib/conexos/types";
+import { useAuth } from "@/lib/auth";
+import {
+  generateUpdateTemplate,
+  parseAndValidateUpdate,
+  type UpdateParseResult,
+} from "@/lib/conexos/bulk-update";
+
 import { useProdutos } from "@/lib/produtos/store";
 import { usePessoas } from "@/lib/pessoas/store";
 import { useContratos } from "@/lib/contratos/store";
