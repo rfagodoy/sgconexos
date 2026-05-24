@@ -363,8 +363,10 @@ function ConexosPage() {
       <Tabs defaultValue="consulta" className="space-y-4">
         <TabsList>
           <TabsTrigger value="consulta"><TableIcon className="mr-2 h-4 w-4" /> Consulta</TabsTrigger>
+          <TabsTrigger value="atualizacao"><RefreshCcw className="mr-2 h-4 w-4" /> Atualização em massa</TabsTrigger>
           <TabsTrigger value="resumo"><BarChart3 className="mr-2 h-4 w-4" /> Resumo</TabsTrigger>
           <TabsTrigger value="auditoria"><ScrollText className="mr-2 h-4 w-4" /> Auditoria</TabsTrigger>
+
         </TabsList>
 
         <TabsContent value="consulta" className="space-y-3">
