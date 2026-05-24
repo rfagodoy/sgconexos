@@ -411,6 +411,10 @@ function ConexosPage() {
               <Button variant="outline" size="sm" className="h-9" onClick={exportar}>
                 <Download className="mr-1 h-4 w-4" /> Exportar CSV
               </Button>
+              <Button variant="outline" size="sm" className="h-9" onClick={exportarTemplateAtualizacao} title="Gera planilha de atualização periódica com os registros filtrados">
+                <FileSpreadsheet className="mr-1 h-4 w-4" /> Exportar p/ atualização
+              </Button>
+
               <div className="flex items-center gap-1 rounded-md border bg-background px-2">
                 <label className="text-xs text-muted-foreground" htmlFor="dc-mes">
                   DC em aberto até (mês/ano):
