@@ -84,8 +84,10 @@ export interface Conexo {
 
   dcBruto?: number;
   dcAbertoAte?: string;
+  dcAberto?: number;
   dcPagos?: number;
 }
+
 
 export interface ConexoAudit {
   id: string;
