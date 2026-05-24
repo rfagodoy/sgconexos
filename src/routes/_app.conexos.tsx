@@ -97,6 +97,11 @@ function ConexosPage() {
   const [busca, setBusca] = useState("");
   const [pageSize, setPageSize] = useState(50);
   const [editing, setEditing] = useState<Conexo | null>(null);
+  const { user } = useAuth();
+  const [updatePreview, setUpdatePreview] = useState<UpdateParseResult | null>(null);
+  const [updateFileName, setUpdateFileName] = useState<string>("");
+  const updateInputRef = useRef<HTMLInputElement>(null);
+
   const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
   const [filteredRows, setFilteredRows] = useState<ConexoRow[]>([]);
   const [views, setViews] = useState<SavedView[]>(() => {
