@@ -101,7 +101,7 @@ export interface ConexoAudit {
   /** Nome exibido do usuário (quando disponível). */
   usuarioNome?: string;
   /** Tipo de ação para facilitar filtros: GERACAO | IMPORTACAO | COMPLEMENTO. */
-  tipo?: "GERACAO" | "IMPORTACAO" | "COMPLEMENTO";
+  tipo?: "GERACAO" | "IMPORTACAO" | "COMPLEMENTO" | "ATUALIZACAO";
   /** Nome do arquivo da importação histórica, quando aplicável. */
   arquivoNome?: string;
   /** Quantidade de erros encontrados na pré-validação. */
