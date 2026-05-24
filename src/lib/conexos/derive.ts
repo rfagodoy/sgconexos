@@ -217,7 +217,7 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
             maximumFractionDigits: 2,
           })}%`
         : "",
-    ordem: reexibicao?.ordem ?? licenciamento?.ordem ?? "",
+    ordem: c.ordem || reexibicao?.ordem || licenciamento?.ordem || "",
     paisOrigem: nameOf(deps.paises, paisId),
     cliente,
     dataReexibicao: reexibicao?.data ?? null,

@@ -48,8 +48,11 @@ export interface Conexo {
   dataBaseAtualizacao?: string;
   observacoes?: string;
   formaParticipacao?: string;
+  /** Override manual do campo "Ordem" (vem do produto por padrão). */
+  ordem?: string;
   /** Tipo de base de cálculo para Reexibição (Elenco). */
   baseCalculoTipo?: BaseCalculoTipo;
+
 
   // ===== Financeiro (informado/complementado) =====
   baseCalculo?: number;
@@ -81,8 +84,10 @@ export interface Conexo {
 
   dcBruto?: number;
   dcAbertoAte?: string;
+  dcAberto?: number;
   dcPagos?: number;
 }
+
 
 export interface ConexoAudit {
   id: string;
@@ -96,7 +101,7 @@ export interface ConexoAudit {
   /** Nome exibido do usuário (quando disponível). */
   usuarioNome?: string;
   /** Tipo de ação para facilitar filtros: GERACAO | IMPORTACAO | COMPLEMENTO. */
-  tipo?: "GERACAO" | "IMPORTACAO" | "COMPLEMENTO";
+  tipo?: "GERACAO" | "IMPORTACAO" | "COMPLEMENTO" | "ATUALIZACAO";
   /** Nome do arquivo da importação histórica, quando aplicável. */
   arquivoNome?: string;
   /** Quantidade de erros encontrados na pré-validação. */

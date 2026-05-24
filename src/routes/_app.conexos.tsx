@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, BarChart3, Bookmark, Save, Trash2 } from "lucide-react";
+import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, BarChart3, Bookmark, Save, Trash2, FileSpreadsheet, Upload, RefreshCcw } from "lucide-react";
+
 
 import {
   Card,
@@ -28,8 +29,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuCheckboxItem,
 } from "@/components/ui/dropdown-menu";
-import { useConexos, useConexosAudit } from "@/lib/conexos/store";
+import { useConexos, useConexosAudit, atualizarConexosEmMassa } from "@/lib/conexos/store";
 import { ORIGEM_CONEXO_LABEL } from "@/lib/conexos/types";
+import { useAuth } from "@/lib/auth";
+import {
+  generateUpdateTemplate,
+  parseAndValidateUpdate,
+  type UpdateParseResult,
+} from "@/lib/conexos/bulk-update";
+
 import { useProdutos } from "@/lib/produtos/store";
 import { usePessoas } from "@/lib/pessoas/store";
 import { useContratos } from "@/lib/contratos/store";
@@ -89,6 +97,11 @@ function ConexosPage() {
   const [busca, setBusca] = useState("");
   const [pageSize, setPageSize] = useState(50);
   const [editing, setEditing] = useState<Conexo | null>(null);
+  const { user } = useAuth();
+  const [updatePreview, setUpdatePreview] = useState<UpdateParseResult | null>(null);
+  const [updateFileName, setUpdateFileName] = useState<string>("");
+  const updateInputRef = useRef<HTMLInputElement>(null);
+
   const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
   const [filteredRows, setFilteredRows] = useState<ConexoRow[]>([]);
   const [views, setViews] = useState<SavedView[]>(() => {
@@ -267,6 +280,44 @@ function ConexosPage() {
     downloadCSV(`conexos-${new Date().toISOString().slice(0, 10)}.csv`, csv);
   };
 
+  const exportarTemplateAtualizacao = () => {
+    const data = filteredRows.length ? filteredRows : rows;
+    if (data.length === 0) {
+      window.alert("Nenhum registro para exportar. Ajuste os filtros primeiro.");
+      return;
+    }
+    const csv = generateUpdateTemplate(data);
+    downloadCSV(`conexos-atualizacao-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+  };
+
+  const onUpdateFile = async (file: File) => {
+    setUpdateFileName(file.name);
+    const text = await file.text();
+    const result = parseAndValidateUpdate(text, {
+      conexos,
+      tiposSolicitacao: tiposSol,
+      situacoes: situacoes,
+    });
+    setUpdatePreview(result);
+  };
+
+  const aplicarAtualizacao = () => {
+    if (!updatePreview || updatePreview.patches.length === 0) return;
+    const { atualizados } = atualizarConexosEmMassa(updatePreview.patches, {
+      arquivoNome: updateFileName,
+      usuario: user?.username,
+      usuarioNome: user?.displayName,
+      avisos: updatePreview.issues.filter((i) => i.severity === "warning").length,
+      erros: updatePreview.issues.filter((i) => i.severity === "error").length,
+    });
+    window.alert(`${atualizados} registro(s) atualizado(s) com sucesso.`);
+    setUpdatePreview(null);
+    setUpdateFileName("");
+    if (updateInputRef.current) updateInputRef.current.value = "";
+  };
+
+
+
   const salvarVisao = () => {
     const nome = window.prompt("Nome da visão:");
     if (!nome) return;
@@ -312,8 +363,10 @@ function ConexosPage() {
       <Tabs defaultValue="consulta" className="space-y-4">
         <TabsList>
           <TabsTrigger value="consulta"><TableIcon className="mr-2 h-4 w-4" /> Consulta</TabsTrigger>
+          <TabsTrigger value="atualizacao"><RefreshCcw className="mr-2 h-4 w-4" /> Atualização em massa</TabsTrigger>
           <TabsTrigger value="resumo"><BarChart3 className="mr-2 h-4 w-4" /> Resumo</TabsTrigger>
           <TabsTrigger value="auditoria"><ScrollText className="mr-2 h-4 w-4" /> Auditoria</TabsTrigger>
+
         </TabsList>
 
         <TabsContent value="consulta" className="space-y-3">
@@ -358,6 +411,10 @@ function ConexosPage() {
               <Button variant="outline" size="sm" className="h-9" onClick={exportar}>
                 <Download className="mr-1 h-4 w-4" /> Exportar CSV
               </Button>
+              <Button variant="outline" size="sm" className="h-9" onClick={exportarTemplateAtualizacao} title="Gera planilha de atualização periódica com os registros filtrados">
+                <FileSpreadsheet className="mr-1 h-4 w-4" /> Exportar p/ atualização
+              </Button>
+
               <div className="flex items-center gap-1 rounded-md border bg-background px-2">
                 <label className="text-xs text-muted-foreground" htmlFor="dc-mes">
                   DC em aberto até (mês/ano):
@@ -442,6 +499,132 @@ function ConexosPage() {
             onFilteredRowsChange={setFilteredRows}
           />
         </TabsContent>
+
+        <TabsContent value="atualizacao" className="space-y-3">
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">Atualização periódica em massa</CardTitle>
+              <CardDescription>
+                Exporte a planilha de atualização com os registros atualmente filtrados, edite os campos liberados e reimporte para aplicar.
+                Registros com situação <strong>Pago</strong> (bloqueados) são ignorados — para registrar diferenças use a ação de
+                “Conexo complementar” na manutenção individual.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="outline" onClick={exportarTemplateAtualizacao}>
+                  <FileSpreadsheet className="mr-1 h-4 w-4" /> Baixar template ({(filteredRows.length || rows.length).toLocaleString("pt-BR")} linhas)
+                </Button>
+                <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border bg-background px-3 text-sm hover:bg-muted">
+                  <Upload className="h-4 w-4" /> Carregar planilha atualizada
+                  <input
+                    ref={updateInputRef}
+                    type="file"
+                    accept=".csv,text/csv"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void onUpdateFile(f);
+                    }}
+                  />
+                </label>
+                {updateFileName && (
+                  <span className="text-xs text-muted-foreground">Arquivo: {updateFileName}</span>
+                )}
+              </div>
+
+              {updatePreview && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
+                    <ResumoCard title="Linhas lidas" value={updatePreview.totalLinhas.toLocaleString("pt-BR")} />
+                    <ResumoCard title="A aplicar" value={updatePreview.patches.length.toLocaleString("pt-BR")} />
+                    <ResumoCard title="Sem alteração" value={updatePreview.semAlteracao.toLocaleString("pt-BR")} />
+                    <ResumoCard title="Bloqueadas" value={updatePreview.bloqueadas.toLocaleString("pt-BR")} />
+                    <ResumoCard title="Erros" value={updatePreview.issues.filter((i) => i.severity === "error").length.toLocaleString("pt-BR")} />
+                  </div>
+
+                  {updatePreview.issues.length > 0 && (
+                    <Card>
+                      <CardHeader className="pb-2">
+                        <CardTitle className="text-sm">Problemas encontrados</CardTitle>
+                      </CardHeader>
+                      <CardContent className="p-0">
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead className="w-16">Linha</TableHead>
+                              <TableHead className="w-24">Severidade</TableHead>
+                              <TableHead>Mensagem</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {updatePreview.issues.slice(0, 50).map((i, idx) => (
+                              <TableRow key={idx}>
+                                <TableCell className="tabular-nums">{i.rowIndex}</TableCell>
+                                <TableCell className={i.severity === "error" ? "text-destructive" : "text-amber-600"}>
+                                  {i.severity === "error" ? "Erro" : "Aviso"}
+                                </TableCell>
+                                <TableCell className="text-xs">{i.message}</TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </CardContent>
+                    </Card>
+                  )}
+
+                  {updatePreview.patches.length > 0 && (
+                    <Card>
+                      <CardHeader className="pb-2">
+                        <CardTitle className="text-sm">Pré-visualização das alterações</CardTitle>
+                        <CardDescription>Mostrando até 20 registros.</CardDescription>
+                      </CardHeader>
+                      <CardContent className="p-0">
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>ID</TableHead>
+                              <TableHead>Produto</TableHead>
+                              <TableHead>Participante</TableHead>
+                              <TableHead>Campos alterados</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {updatePreview.patches.slice(0, 20).map((p) => (
+                              <TableRow key={p.id}>
+                                <TableCell className="font-mono text-xs">{p.id}</TableCell>
+                                <TableCell className="text-xs">{p.produto}</TableCell>
+                                <TableCell className="text-xs">{p.participante}</TableCell>
+                                <TableCell className="text-xs text-muted-foreground">
+                                  {p.changedFields.map((f) => `${f.field}: ${String(f.before ?? "—")} → ${String(f.after ?? "—")}`).join(" • ")}
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </CardContent>
+                    </Card>
+                  )}
+
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      onClick={aplicarAtualizacao}
+                      disabled={updatePreview.patches.length === 0}
+                    >
+                      Aplicar {updatePreview.patches.length} alteração(ões)
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => { setUpdatePreview(null); setUpdateFileName(""); if (updateInputRef.current) updateInputRef.current.value = ""; }}>
+                      Cancelar
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+
 
 
         <TabsContent value="resumo" className="space-y-3">

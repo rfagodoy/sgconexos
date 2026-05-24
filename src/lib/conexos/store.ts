@@ -166,6 +166,53 @@ export function importarConexosHistoricos(
   return { criados: novos.length, audit: entry };
 }
 
+/**
+ * Aplica patches de atualização em massa nos conexos correspondentes.
+ * Registros bloqueados devem ter sido filtrados pela camada de validação.
+ */
+export function atualizarConexosEmMassa(
+  patches: Array<{ id: string; changes: Partial<Conexo>; changedFields: Array<{ field: string; before: unknown; after: unknown }> }>,
+  meta: {
+    arquivoNome: string;
+    usuario?: string;
+    usuarioNome?: string;
+    avisos?: number;
+    erros?: number;
+  },
+): { atualizados: number; audit: ConexoAudit } {
+  const now = new Date().toISOString();
+  const ids = new Set(patches.map((p) => p.id));
+  const map = new Map(patches.map((p) => [p.id, p.changes] as const));
+  let atualizados = 0;
+  items = items.map((c) => {
+    if (!ids.has(c.id)) return c;
+    atualizados++;
+    return { ...c, ...map.get(c.id)!, id: c.id };
+  });
+  const detalhes = patches
+    .slice(0, 5)
+    .map((p) => `${p.id}: ${p.changedFields.map((f) => f.field).join(", ")}`)
+    .join(" | ");
+  const entry: ConexoAudit = {
+    id: uid("au"),
+    produtoId: "",
+    origem: "IMPORTACAO",
+    quantidade: atualizados,
+    detalhes: `Atualização em massa: ${atualizados} registros do arquivo "${meta.arquivoNome}"${detalhes ? ` — ${detalhes}${patches.length > 5 ? "…" : ""}` : ""}`,
+    criadoEm: now,
+    usuario: meta.usuario,
+    usuarioNome: meta.usuarioNome,
+    tipo: "ATUALIZACAO",
+    arquivoNome: meta.arquivoNome,
+    erros: meta.erros,
+    avisos: meta.avisos,
+  };
+  audit = [entry, ...audit];
+  emit();
+  return { atualizados, audit: entry };
+}
+
+
 
 /**
  * Gera um registro de conexo (origem = VENDA) para cada membro do elenco do produto.
