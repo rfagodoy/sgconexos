@@ -48,8 +48,11 @@ export interface Conexo {
   dataBaseAtualizacao?: string;
   observacoes?: string;
   formaParticipacao?: string;
+  /** Override manual do campo "Ordem" (vem do produto por padrão). */
+  ordem?: string;
   /** Tipo de base de cálculo para Reexibição (Elenco). */
   baseCalculoTipo?: BaseCalculoTipo;
+
 
   // ===== Financeiro (informado/complementado) =====
   baseCalculo?: number;
