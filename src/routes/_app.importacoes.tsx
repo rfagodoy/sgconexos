@@ -47,6 +47,8 @@ import {
 } from "@/lib/conexos/store";
 import { useAuth } from "@/lib/auth";
 import { downloadCSV } from "@/lib/conexos/export-csv";
+import { TemplateLayoutDownload } from "@/components/conexos/template-download";
+
 
 export const Route = createFileRoute("/_app/importacoes")({
   component: ImportacoesPage,
@@ -170,11 +172,13 @@ function ImportacoesPage() {
                 <Download className="mr-2 h-4 w-4" />
                 Baixar template CSV
               </Button>
+              <TemplateLayoutDownload variant="ghost" label="Ver versões e ajuda" />
               <span className="text-xs text-muted-foreground">
                 Separador: <code>;</code> · Encoding: UTF-8 · Datas:{" "}
                 <code>YYYY-MM-DD</code> ou <code>DD/MM/YYYY</code>
               </span>
             </CardContent>
+
           </Card>
 
           <Card>

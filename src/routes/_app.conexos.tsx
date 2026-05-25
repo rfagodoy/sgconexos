@@ -1,6 +1,9 @@
 import { useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, BarChart3, Bookmark, Save, Trash2, FileSpreadsheet, Upload, RefreshCcw } from "lucide-react";
+import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, BarChart3, Bookmark, Save, Trash2, FileSpreadsheet, Upload, RefreshCcw, Search, History } from "lucide-react";
+import { TemplateLayoutDownload } from "@/components/conexos/template-download";
+import { EmptyState } from "@/components/ui/empty-state";
+
 
 
 import {
@@ -353,12 +356,23 @@ function ConexosPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Conexos</h1>
-        <p className="text-sm text-muted-foreground">
-          Tela central de consulta e manutenção de direitos conexos gerados por venda, reexibição ou importação.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b pb-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary/10 text-primary">
+              <TableIcon className="h-4 w-4" />
+            </div>
+            <h1 className="text-2xl font-semibold tracking-tight">Conexos</h1>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Tela central de consulta e manutenção de direitos conexos gerados por venda, reexibição ou importação.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <TemplateLayoutDownload />
+        </div>
       </div>
+
 
       <Tabs defaultValue="consulta" className="space-y-4">
         <TabsList>
@@ -370,19 +384,23 @@ function ConexosPage() {
         </TabsList>
 
         <TabsContent value="consulta" className="space-y-3">
-          <Card>
+          <Card className="border-muted-foreground/10 shadow-sm">
             <CardContent className="flex flex-wrap items-center gap-2 pt-4">
-              <Input
-                placeholder="Busca global..."
-                value={busca}
-                onChange={(e) => setBusca(e.target.value)}
-                className="h-9 w-72"
-              />
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  placeholder="Busca global..."
+                  value={busca}
+                  onChange={(e) => setBusca(e.target.value)}
+                  className="h-9 w-72 pl-7"
+                />
+              </div>
               <select
                 className="h-9 rounded-md border bg-background px-2 text-sm"
                 value={pageSize}
                 onChange={(e) => setPageSize(Number(e.target.value))}
               >
+
                 {PAGE_SIZES.map((n) => (
                   <option key={n} value={n}>{n} / página</option>
                 ))}
@@ -646,43 +664,45 @@ function ConexosPage() {
               <CardTitle className="text-base">Auditoria de gerações</CardTitle>
               <CardDescription>Histórico das execuções da ação “Gerar conexos”.</CardDescription>
             </CardHeader>
-            <CardContent className="p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Quando</TableHead>
-                    <TableHead>Produto</TableHead>
-                    <TableHead>Origem</TableHead>
-                    <TableHead className="text-right">Qtd.</TableHead>
-                    <TableHead>Detalhes</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {audit.length === 0 && (
+            <CardContent className={audit.length === 0 ? "" : "p-0"}>
+              {audit.length === 0 ? (
+                <EmptyState
+                  icon={History}
+                  title="Sem registros de auditoria"
+                  description="Quando você executar “Gerar conexos” em um produto, o histórico será exibido aqui com usuário, data e quantidade gerada."
+                />
+              ) : (
+                <Table>
+                  <TableHeader>
                     <TableRow>
-                      <TableCell colSpan={5} className="h-16 text-center text-sm text-muted-foreground">
-                        Sem registros de auditoria.
-                      </TableCell>
+                      <TableHead>Quando</TableHead>
+                      <TableHead>Produto</TableHead>
+                      <TableHead>Origem</TableHead>
+                      <TableHead className="text-right">Qtd.</TableHead>
+                      <TableHead>Detalhes</TableHead>
                     </TableRow>
-                  )}
-                  {audit.map((a) => {
-                    const prod = produtos.find((p) => p.id === a.produtoId);
-                    return (
-                      <TableRow key={a.id}>
-                        <TableCell className="text-xs tabular-nums">{fmtDateTime(a.criadoEm)}</TableCell>
-                        <TableCell>{prod?.titulo ?? a.produtoId}</TableCell>
-                        <TableCell>{ORIGEM_CONEXO_LABEL[a.origem]}</TableCell>
-                        <TableCell className="text-right tabular-nums">{a.quantidade}</TableCell>
-                        <TableCell className="text-xs text-muted-foreground">{a.detalhes}</TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {audit.map((a) => {
+                      const prod = produtos.find((p) => p.id === a.produtoId);
+                      return (
+                        <TableRow key={a.id}>
+                          <TableCell className="text-xs tabular-nums">{fmtDateTime(a.criadoEm)}</TableCell>
+                          <TableCell>{prod?.titulo ?? a.produtoId}</TableCell>
+                          <TableCell>{ORIGEM_CONEXO_LABEL[a.origem]}</TableCell>
+                          <TableCell className="text-right tabular-nums">{a.quantidade}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground">{a.detalhes}</TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
       </Tabs>
+
 
       <ConexoDetailSheet conexo={editing} onClose={() => setEditing(null)} />
     </div>
