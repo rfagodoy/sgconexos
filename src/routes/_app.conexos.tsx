@@ -384,19 +384,23 @@ function ConexosPage() {
         </TabsList>
 
         <TabsContent value="consulta" className="space-y-3">
-          <Card>
+          <Card className="border-muted-foreground/10 shadow-sm">
             <CardContent className="flex flex-wrap items-center gap-2 pt-4">
-              <Input
-                placeholder="Busca global..."
-                value={busca}
-                onChange={(e) => setBusca(e.target.value)}
-                className="h-9 w-72"
-              />
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  placeholder="Busca global..."
+                  value={busca}
+                  onChange={(e) => setBusca(e.target.value)}
+                  className="h-9 w-72 pl-7"
+                />
+              </div>
               <select
                 className="h-9 rounded-md border bg-background px-2 text-sm"
                 value={pageSize}
                 onChange={(e) => setPageSize(Number(e.target.value))}
               >
+
                 {PAGE_SIZES.map((n) => (
                   <option key={n} value={n}>{n} / página</option>
                 ))}
