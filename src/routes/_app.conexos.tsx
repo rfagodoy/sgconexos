@@ -356,12 +356,23 @@ function ConexosPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Conexos</h1>
-        <p className="text-sm text-muted-foreground">
-          Tela central de consulta e manutenção de direitos conexos gerados por venda, reexibição ou importação.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b pb-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary/10 text-primary">
+              <TableIcon className="h-4 w-4" />
+            </div>
+            <h1 className="text-2xl font-semibold tracking-tight">Conexos</h1>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Tela central de consulta e manutenção de direitos conexos gerados por venda, reexibição ou importação.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <TemplateLayoutDownload />
+        </div>
       </div>
+
 
       <Tabs defaultValue="consulta" className="space-y-4">
         <TabsList>
