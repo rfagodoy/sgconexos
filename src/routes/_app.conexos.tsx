@@ -664,43 +664,45 @@ function ConexosPage() {
               <CardTitle className="text-base">Auditoria de gerações</CardTitle>
               <CardDescription>Histórico das execuções da ação “Gerar conexos”.</CardDescription>
             </CardHeader>
-            <CardContent className="p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Quando</TableHead>
-                    <TableHead>Produto</TableHead>
-                    <TableHead>Origem</TableHead>
-                    <TableHead className="text-right">Qtd.</TableHead>
-                    <TableHead>Detalhes</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {audit.length === 0 && (
+            <CardContent className={audit.length === 0 ? "" : "p-0"}>
+              {audit.length === 0 ? (
+                <EmptyState
+                  icon={History}
+                  title="Sem registros de auditoria"
+                  description="Quando você executar “Gerar conexos” em um produto, o histórico será exibido aqui com usuário, data e quantidade gerada."
+                />
+              ) : (
+                <Table>
+                  <TableHeader>
                     <TableRow>
-                      <TableCell colSpan={5} className="h-16 text-center text-sm text-muted-foreground">
-                        Sem registros de auditoria.
-                      </TableCell>
+                      <TableHead>Quando</TableHead>
+                      <TableHead>Produto</TableHead>
+                      <TableHead>Origem</TableHead>
+                      <TableHead className="text-right">Qtd.</TableHead>
+                      <TableHead>Detalhes</TableHead>
                     </TableRow>
-                  )}
-                  {audit.map((a) => {
-                    const prod = produtos.find((p) => p.id === a.produtoId);
-                    return (
-                      <TableRow key={a.id}>
-                        <TableCell className="text-xs tabular-nums">{fmtDateTime(a.criadoEm)}</TableCell>
-                        <TableCell>{prod?.titulo ?? a.produtoId}</TableCell>
-                        <TableCell>{ORIGEM_CONEXO_LABEL[a.origem]}</TableCell>
-                        <TableCell className="text-right tabular-nums">{a.quantidade}</TableCell>
-                        <TableCell className="text-xs text-muted-foreground">{a.detalhes}</TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {audit.map((a) => {
+                      const prod = produtos.find((p) => p.id === a.produtoId);
+                      return (
+                        <TableRow key={a.id}>
+                          <TableCell className="text-xs tabular-nums">{fmtDateTime(a.criadoEm)}</TableCell>
+                          <TableCell>{prod?.titulo ?? a.produtoId}</TableCell>
+                          <TableCell>{ORIGEM_CONEXO_LABEL[a.origem]}</TableCell>
+                          <TableCell className="text-right tabular-nums">{a.quantidade}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground">{a.detalhes}</TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
       </Tabs>
+
 
       <ConexoDetailSheet conexo={editing} onClose={() => setEditing(null)} />
     </div>
