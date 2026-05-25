@@ -47,6 +47,8 @@ import {
 } from "@/lib/conexos/store";
 import { useAuth } from "@/lib/auth";
 import { downloadCSV } from "@/lib/conexos/export-csv";
+import { TemplateLayoutDownload } from "@/components/conexos/template-download";
+
 
 export const Route = createFileRoute("/_app/importacoes")({
   component: ImportacoesPage,
