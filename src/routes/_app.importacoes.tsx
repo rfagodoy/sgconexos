@@ -170,11 +170,13 @@ function ImportacoesPage() {
                 <Download className="mr-2 h-4 w-4" />
                 Baixar template CSV
               </Button>
+              <TemplateLayoutDownload variant="ghost" label="Ver versões e ajuda" />
               <span className="text-xs text-muted-foreground">
                 Separador: <code>;</code> · Encoding: UTF-8 · Datas:{" "}
                 <code>YYYY-MM-DD</code> ou <code>DD/MM/YYYY</code>
               </span>
             </CardContent>
+
           </Card>
 
           <Card>
