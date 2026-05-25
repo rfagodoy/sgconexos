@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, BarChart3, Bookmark, Save, Trash2, FileSpreadsheet, Upload, RefreshCcw, Search, Filter as FilterIcon, History } from "lucide-react";
+import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, BarChart3, Bookmark, Save, Trash2, FileSpreadsheet, Upload, RefreshCcw, Search, History } from "lucide-react";
 import { TemplateLayoutDownload } from "@/components/conexos/template-download";
 import { EmptyState } from "@/components/ui/empty-state";
 
