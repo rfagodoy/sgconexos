@@ -257,8 +257,6 @@ export function gerarConexosVenda(produto: Produto): {
 
   emit();
   return { criados: novos.length, audit: entry };
-  emit();
-  return { criados: novos.length, audit: entry };
 }
 
 /**
