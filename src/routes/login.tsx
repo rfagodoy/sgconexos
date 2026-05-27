@@ -19,7 +19,7 @@ function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  if (isAuthenticated && isAuthorized) return <Navigate to="/" />;
+  if (isAuthenticated && isAuthorized) return <Navigate to="/conexos" />;
   if (isAuthenticated && !isAuthorized) return <Navigate to="/access-denied" />;
 
   const onSubmit = async (e: FormEvent) => {
@@ -31,7 +31,7 @@ function LoginPage() {
       if (!u.groups.includes(AUTHORIZED_GROUP)) {
         navigate({ to: "/access-denied" });
       } else {
-        navigate({ to: "/" });
+        navigate({ to: "/conexos" });
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha na autenticação.");
