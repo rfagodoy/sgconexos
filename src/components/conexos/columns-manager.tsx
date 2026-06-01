@@ -1,0 +1,532 @@
+import { useMemo, useState } from "react";
+import { Plus, Pencil, Eye, EyeOff, Trash2, Lock, AlertCircle, Settings2 } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { useAuth } from "@/lib/auth";
+import { usePermissions } from "@/lib/auth/permissions";
+import {
+  CAMPO_TIPO_LABEL,
+  ENTIDADE_LABEL,
+  addCustomColumn,
+  defaultMaxLengthForType,
+  removeCustomColumn,
+  setNativeOverride,
+  updateCustomColumn,
+  useColumnsConfig,
+  type CampoTipo,
+  type CustomColumn,
+  type EntidadeVinculada,
+  type NativeOverride,
+} from "@/lib/conexos/custom-columns";
+
+export interface NativeColumnMeta {
+  id: string;
+  technicalName: string;
+  defaultLabel: string;
+  type: CampoTipo;
+  entidade: EntidadeVinculada;
+  defaultMaxLength?: number;
+}
+
+interface Props {
+  /** Metadados das colunas nativas (declaradas na tela de Conexos). */
+  nativeColumns: NativeColumnMeta[];
+  /** Notifica troca de visibilidade para que a tela sincronize seu mapa local. */
+  onToggleVisible?: (id: string, visible: boolean) => void;
+}
+
+const TIPOS: CampoTipo[] = ["texto", "numero", "valor", "data", "hora", "datahora", "checkbox", "lista"];
+const ENTIDADES: EntidadeVinculada[] = [
+  "MANUTENCAO_CONEXOS",
+  "CONTRATO",
+  "PRODUTO",
+  "PESSOA",
+  "ELENCO",
+  "LICENCIAMENTO",
+  "REEXIBICAO",
+];
+
+export function ColumnsManagerButton(props: Props) {
+  const [open, setOpen] = useState(false);
+  const { has } = usePermissions();
+  const podeGerenciar = has("conexos.gerenciar_colunas") || has("conexos.editar");
+
+  if (!podeGerenciar) return null;
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="outline" size="sm" className="h-9">
+          <Settings2 className="mr-1 h-4 w-4" /> Gerenciar colunas
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-w-4xl">
+        <DialogHeader>
+          <DialogTitle>Manutenção de colunas — Conexos</DialogTitle>
+          <DialogDescription>
+            Inclua, altere ou oculte colunas exibidas na tela de Manutenção de Conexos.
+            Renomear uma coluna não altera fórmulas nem regras internas — o sistema
+            sempre usa o nome técnico estável.
+          </DialogDescription>
+        </DialogHeader>
+        <ColumnsManager {...props} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ColumnsManager({ nativeColumns, onToggleVisible }: Props) {
+  const cfg = useColumnsConfig();
+  const { user } = useAuth();
+  const userInfo = user
+    ? { username: user.username, displayName: user.displayName }
+    : undefined;
+
+  const [editingNativeId, setEditingNativeId] = useState<string | null>(null);
+  const [editingCustomId, setEditingCustomId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+
+  return (
+    <Tabs defaultValue="nativas" className="mt-2">
+      <div className="flex items-center justify-between">
+        <TabsList>
+          <TabsTrigger value="nativas">Colunas nativas ({nativeColumns.length})</TabsTrigger>
+          <TabsTrigger value="custom">
+            Colunas do usuário ({cfg.custom.length})
+          </TabsTrigger>
+        </TabsList>
+        <Button size="sm" onClick={() => setCreating(true)}>
+          <Plus className="mr-1 h-4 w-4" /> Nova coluna
+        </Button>
+      </div>
+
+      <TabsContent value="nativas" className="mt-3 max-h-[60vh] overflow-y-auto">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-8" />
+              <TableHead>Rótulo</TableHead>
+              <TableHead className="w-32">Tipo</TableHead>
+              <TableHead className="w-44">Entidade</TableHead>
+              <TableHead className="w-28">Máx. caracteres</TableHead>
+              <TableHead className="w-20 text-center">Visível</TableHead>
+              <TableHead className="w-20" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {nativeColumns.map((c) => {
+              const ov: NativeOverride = cfg.overrides[c.id] ?? {};
+              const label = ov.label?.trim() || c.defaultLabel;
+              const maxLen = ov.maxLength ?? c.defaultMaxLength;
+              const visible = ov.visible !== false;
+              return (
+                <TableRow key={c.id}>
+                  <TableCell>
+                    <Lock className="h-3 w-3 text-muted-foreground" aria-label="Nativa" />
+                  </TableCell>
+                  <TableCell>
+                    <div className="font-medium">{label}</div>
+                    <div className="font-mono text-[10px] text-muted-foreground">
+                      {c.technicalName}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-xs">{CAMPO_TIPO_LABEL[c.type]}</TableCell>
+                  <TableCell className="text-xs">{ENTIDADE_LABEL[c.entidade]}</TableCell>
+                  <TableCell className="tabular-nums text-xs">{maxLen ?? "—"}</TableCell>
+                  <TableCell className="text-center">
+                    <Switch
+                      checked={visible}
+                      onCheckedChange={(v) => {
+                        setNativeOverride(c.id, { visible: v });
+                        onToggleVisible?.(c.id, v);
+                      }}
+                    />
+                  </TableCell>
+                  <TableCell>
+                    <Button size="sm" variant="ghost" onClick={() => setEditingNativeId(c.id)}>
+                      <Pencil className="h-3 w-3" />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </TabsContent>
+
+      <TabsContent value="custom" className="mt-3 max-h-[60vh] overflow-y-auto">
+        {cfg.custom.length === 0 ? (
+          <div className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
+            Nenhuma coluna criada pelo usuário. Use “Nova coluna” para incluir.
+          </div>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Rótulo</TableHead>
+                <TableHead className="w-32">Tipo</TableHead>
+                <TableHead className="w-44">Entidade</TableHead>
+                <TableHead className="w-28">Máx. caract.</TableHead>
+                <TableHead className="w-20 text-center">Visível</TableHead>
+                <TableHead className="w-28" />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {cfg.custom.map((c) => (
+                <TableRow key={c.id}>
+                  <TableCell>
+                    <div className="flex items-center gap-2 font-medium">
+                      {c.label}
+                      <Badge variant="secondary" className="text-[10px]">usuário</Badge>
+                    </div>
+                    <div className="font-mono text-[10px] text-muted-foreground">
+                      {c.technicalName}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-xs">
+                    {CAMPO_TIPO_LABEL[c.type]}
+                    {c.type === "lista" && c.opcoes?.length ? (
+                      <div className="text-[10px] text-muted-foreground">
+                        {c.opcoes.length} opção(ões)
+                      </div>
+                    ) : null}
+                  </TableCell>
+                  <TableCell className="text-xs">{ENTIDADE_LABEL[c.entidade]}</TableCell>
+                  <TableCell className="tabular-nums text-xs">{c.maxLength ?? "—"}</TableCell>
+                  <TableCell className="text-center">
+                    <Switch
+                      checked={c.visible}
+                      onCheckedChange={(v) => updateCustomColumn(c.id, { visible: v }, userInfo)}
+                    />
+                  </TableCell>
+                  <TableCell>
+                    <Button size="sm" variant="ghost" onClick={() => setEditingCustomId(c.id)}>
+                      <Pencil className="h-3 w-3" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        if (window.confirm(`Remover a coluna "${c.label}"? Os valores armazenados nos conexos serão preservados mas deixarão de aparecer.`)) {
+                          removeCustomColumn(c.id);
+                        }
+                      }}
+                    >
+                      <Trash2 className="h-3 w-3 text-destructive" />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </TabsContent>
+
+      {/* Editor coluna nativa */}
+      {editingNativeId && (
+        <NativeEditor
+          column={nativeColumns.find((c) => c.id === editingNativeId)!}
+          override={cfg.overrides[editingNativeId] ?? {}}
+          onClose={() => setEditingNativeId(null)}
+          onToggleVisible={onToggleVisible}
+        />
+      )}
+
+      {/* Editor coluna custom */}
+      {editingCustomId && (
+        <CustomEditor
+          column={cfg.custom.find((c) => c.id === editingCustomId)!}
+          mode="edit"
+          onClose={() => setEditingCustomId(null)}
+        />
+      )}
+
+      {creating && (
+        <CustomEditor mode="create" onClose={() => setCreating(false)} />
+      )}
+    </Tabs>
+  );
+}
+
+function NativeEditor({
+  column,
+  override,
+  onClose,
+  onToggleVisible,
+}: {
+  column: NativeColumnMeta;
+  override: NativeOverride;
+  onClose: () => void;
+  onToggleVisible?: (id: string, visible: boolean) => void;
+}) {
+  const [label, setLabel] = useState(override.label ?? column.defaultLabel);
+  const [visible, setVisible] = useState(override.visible !== false);
+  const minMax = Math.max(column.defaultMaxLength ?? 0, override.maxLength ?? 0);
+  const [maxLength, setMaxLength] = useState<number | undefined>(override.maxLength ?? column.defaultMaxLength);
+
+  const save = () => {
+    setNativeOverride(column.id, {
+      label: label.trim() || undefined,
+      visible,
+      maxLength,
+    }, column.defaultMaxLength);
+    onToggleVisible?.(column.id, visible);
+    onClose();
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Editar coluna nativa</DialogTitle>
+          <DialogDescription>
+            Apenas rótulo, visibilidade e tamanho máximo (só para aumentar) podem ser alterados.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <ReadOnly label="Nome técnico" value={column.technicalName} />
+          <ReadOnly label="Tipo" value={CAMPO_TIPO_LABEL[column.type]} />
+          <ReadOnly label="Entidade vinculada" value={ENTIDADE_LABEL[column.entidade]} />
+
+          <div>
+            <Label className="text-xs">Descrição / rótulo</Label>
+            <Input value={label} onChange={(e) => setLabel(e.target.value)} />
+          </div>
+
+          {column.defaultMaxLength != null && (
+            <div>
+              <Label className="text-xs">
+                Qtd. máxima de caracteres (mínimo {minMax})
+              </Label>
+              <Input
+                type="number"
+                min={minMax}
+                value={maxLength ?? ""}
+                onChange={(e) => {
+                  const n = e.target.value === "" ? undefined : Number(e.target.value);
+                  if (n != null && n < minMax) return;
+                  setMaxLength(n);
+                }}
+              />
+            </div>
+          )}
+
+          <div className="flex items-center justify-between rounded-md border p-2">
+            <Label className="text-xs">Visível</Label>
+            <Switch checked={visible} onCheckedChange={setVisible} />
+          </div>
+
+          <Alert>
+            <AlertCircle className="h-4 w-4" />
+            <AlertDescription className="text-xs">
+              O nome técnico <code className="font-mono">{column.technicalName}</code> é usado por todas as fórmulas,
+              filtros e exportações. Mesmo após renomear o rótulo, regras continuam funcionando.
+            </AlertDescription>
+          </Alert>
+        </div>
+        <div className="mt-2 flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose}>Cancelar</Button>
+          <Button onClick={save}>Salvar</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CustomEditor({
+  column,
+  mode,
+  onClose,
+}: {
+  column?: CustomColumn;
+  mode: "create" | "edit";
+  onClose: () => void;
+}) {
+  const { user } = useAuth();
+  const userInfo = user ? { username: user.username, displayName: user.displayName } : undefined;
+
+  const [label, setLabel] = useState(column?.label ?? "");
+  const [technicalName, setTechnicalName] = useState(column?.technicalName ?? "");
+  const [type, setType] = useState<CampoTipo>(column?.type ?? "texto");
+  const [entidade, setEntidade] = useState<EntidadeVinculada>(column?.entidade ?? "MANUTENCAO_CONEXOS");
+  const [visible, setVisible] = useState(column?.visible ?? true);
+  const [opcoes, setOpcoes] = useState<string>((column?.opcoes ?? []).join("\n"));
+  const minMax = column?.maxLength ?? 0;
+  const [maxLength, setMaxLength] = useState<number | undefined>(
+    column?.maxLength ?? defaultMaxLengthForType(column?.type ?? "texto"),
+  );
+
+  // auto-gera nome técnico na criação
+  const suggestedTech = useMemo(() => {
+    if (mode === "edit") return technicalName;
+    return label
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-zA-Z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .toLowerCase();
+  }, [label, mode, technicalName]);
+
+  const save = () => {
+    if (!label.trim()) { window.alert("Informe a descrição/rótulo."); return; }
+    const opcoesArr = type === "lista"
+      ? opcoes.split("\n").map((o) => o.trim()).filter(Boolean)
+      : undefined;
+    if (type === "lista" && (!opcoesArr || opcoesArr.length === 0)) {
+      window.alert("Informe ao menos uma opção para o tipo Lista de opções.");
+      return;
+    }
+    if (mode === "create") {
+      const tech = (technicalName || suggestedTech || "campo").trim();
+      addCustomColumn({
+        technicalName: tech,
+        label: label.trim(),
+        type,
+        entidade,
+        visible,
+        maxLength,
+        opcoes: opcoesArr,
+      }, userInfo);
+    } else if (column) {
+      updateCustomColumn(column.id, {
+        label: label.trim(),
+        visible,
+        entidade,
+        maxLength,
+        opcoes: opcoesArr,
+      }, userInfo);
+    }
+    onClose();
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{mode === "create" ? "Nova coluna" : "Editar coluna"}</DialogTitle>
+          <DialogDescription>
+            Tipo e nome técnico não podem ser alterados após a criação.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div>
+            <Label className="text-xs">Descrição / rótulo *</Label>
+            <Input value={label} onChange={(e) => setLabel(e.target.value)} />
+          </div>
+
+          {mode === "create" ? (
+            <>
+              <div>
+                <Label className="text-xs">Nome técnico (estável)</Label>
+                <Input
+                  value={technicalName || suggestedTech}
+                  onChange={(e) =>
+                    setTechnicalName(
+                      e.target.value.replace(/[^a-zA-Z0-9_]/g, "").toLowerCase(),
+                    )
+                  }
+                  placeholder={suggestedTech}
+                />
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  Será usado por regras internas e não muda mais.
+                </p>
+              </div>
+              <div>
+                <Label className="text-xs">Tipo *</Label>
+                <Select value={type} onValueChange={(v) => setType(v as CampoTipo)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {TIPOS.map((t) => (
+                      <SelectItem key={t} value={t}>{CAMPO_TIPO_LABEL[t]}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </>
+          ) : (
+            <>
+              <ReadOnly label="Nome técnico" value={column!.technicalName} />
+              <ReadOnly label="Tipo" value={CAMPO_TIPO_LABEL[column!.type]} />
+            </>
+          )}
+
+          <div>
+            <Label className="text-xs">Entidade vinculada *</Label>
+            <Select value={entidade} onValueChange={(v) => setEntidade(v as EntidadeVinculada)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {ENTIDADES.map((e) => (
+                  <SelectItem key={e} value={e}>{ENTIDADE_LABEL[e]}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Use “Manutenção de Conexos” quando o campo não pertencer a um cadastro existente.
+            </p>
+          </div>
+
+          {(type === "texto" || type === "numero" || type === "valor") && (
+            <div>
+              <Label className="text-xs">
+                Qtd. máxima de caracteres {mode === "edit" && minMax > 0 ? `(mínimo ${minMax})` : ""}
+              </Label>
+              <Input
+                type="number"
+                min={minMax}
+                value={maxLength ?? ""}
+                onChange={(e) => {
+                  const n = e.target.value === "" ? undefined : Number(e.target.value);
+                  if (n != null && mode === "edit" && n < minMax) return;
+                  setMaxLength(n);
+                }}
+              />
+            </div>
+          )}
+
+          {type === "lista" && (
+            <div>
+              <Label className="text-xs">Opções (uma por linha) *</Label>
+              <textarea
+                className="mt-1 min-h-24 w-full rounded-md border bg-background p-2 text-sm"
+                value={opcoes}
+                onChange={(e) => setOpcoes(e.target.value)}
+                placeholder={"Opção A\nOpção B\nOpção C"}
+              />
+            </div>
+          )}
+
+          <div className="flex items-center justify-between rounded-md border p-2">
+            <Label className="text-xs flex items-center gap-1">
+              {visible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+              Visível na tabela e nas fichas
+            </Label>
+            <Switch checked={visible} onCheckedChange={setVisible} />
+          </div>
+        </div>
+        <div className="mt-2 flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose}>Cancelar</Button>
+          <Button onClick={save}>Salvar</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ReadOnly({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <Label className="text-xs text-muted-foreground">{label}</Label>
+      <div className="mt-1 rounded-md border bg-muted/40 px-2 py-1.5 font-mono text-xs">
+        {value}
+      </div>
+    </div>
+  );
+}

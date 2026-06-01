@@ -62,6 +62,13 @@ export interface Conexo {
   percSobreReexibicaoParcial?: number;
   percCalculado?: number;
   mediaUltimas12?: number;
+
+  /**
+   * Valores de colunas/campos customizados, indexados pelo `technicalName`
+   * cadastrado em "Manutenção de colunas". Estável e desacoplado do rótulo
+   * exibido — renomear a coluna NÃO afeta as chaves armazenadas aqui.
+   */
+  customFields?: Record<string, unknown>;
   valorRetribuicaoMensal?: number;
 
   totalPagoAplicacao?: number;

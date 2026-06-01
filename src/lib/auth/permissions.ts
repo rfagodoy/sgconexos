@@ -25,6 +25,7 @@ export type Permissao =
   | "conexos.importar"
   | "conexos.atualizar_em_massa"
   | "conexos.exportar"
+  | "conexos.gerenciar_colunas"
   | "administracao.ver";
 
 const GROUP_TO_PERFIL: Record<string, Perfil> = {
@@ -56,6 +57,7 @@ const MATRIX: Record<Perfil, Permissao[]> = {
     "conexos.importar",
     "conexos.atualizar_em_massa",
     "conexos.exportar",
+    "conexos.gerenciar_colunas",
     "administracao.ver",
   ],
   FLUXO_CONTAS: [
@@ -126,6 +128,7 @@ export const PERMISSAO_LABEL: Record<Permissao, string> = {
   "conexos.importar": "Conexos — importar histórico",
   "conexos.atualizar_em_massa": "Conexos — atualizar em massa",
   "conexos.exportar": "Conexos — exportar",
+  "conexos.gerenciar_colunas": "Conexos — gerenciar colunas",
   "administracao.ver": "Administração — acessar",
 };
 
@@ -143,6 +146,7 @@ export const PERMISSOES_ORDEM: Permissao[] = [
   "conexos.importar",
   "conexos.atualizar_em_massa",
   "conexos.exportar",
+  "conexos.gerenciar_colunas",
   "administracao.ver",
 ];
 
