@@ -522,3 +522,119 @@ function CalcRow({
   );
 }
 
+function CustomFieldsSection({
+  form,
+  onChange,
+}: {
+  form: Partial<Conexo>;
+  onChange: (technicalName: string, value: unknown) => void;
+}) {
+  const cfg = useColumnsConfig();
+  // Renderiza campos cuja entidade é "MANUTENCAO_CONEXOS" (campos sem cadastro
+  // vinculado). Campos vinculados a outras entidades aparecem nas respectivas
+  // telas de cadastro — aqui ficam apenas os que pertencem à manutenção.
+  const fields = cfg.custom.filter((c) => c.visible && c.entidade === "MANUTENCAO_CONEXOS");
+  if (fields.length === 0) return null;
+
+  return (
+    <section className="space-y-3">
+      <h3 className="text-xs font-semibold uppercase text-muted-foreground">
+        Campos customizados
+      </h3>
+      <div className="grid grid-cols-2 gap-3">
+        {fields.map((f) => (
+          <CustomFieldInput
+            key={f.id}
+            column={f}
+            value={form.customFields?.[f.technicalName]}
+            onChange={(v) => onChange(f.technicalName, v)}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function CustomFieldInput({
+  column,
+  value,
+  onChange,
+}: {
+  column: CustomColumn;
+  value: unknown;
+  onChange: (v: unknown) => void;
+}) {
+  const label = column.label;
+  const maxLength = column.maxLength;
+  switch (column.type) {
+    case "checkbox":
+      return (
+        <div className="col-span-2 flex items-center gap-2 rounded-md border p-2">
+          <Checkbox
+            checked={!!value}
+            onCheckedChange={(v) => onChange(!!v)}
+          />
+          <Label className="text-xs">{label}</Label>
+        </div>
+      );
+    case "lista":
+      return (
+        <Field label={label}>
+          <Select
+            value={(value as string) ?? "__none__"}
+            onValueChange={(v) => onChange(v === "__none__" ? undefined : v)}
+          >
+            <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__none__">—</SelectItem>
+              {(column.opcoes ?? []).map((o) => (
+                <SelectItem key={o} value={o}>{o}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      );
+    case "data":
+      return (
+        <Field label={label}>
+          <Input type="date" value={(value as string) ?? ""} onChange={(e) => onChange(e.target.value || undefined)} />
+        </Field>
+      );
+    case "hora":
+      return (
+        <Field label={label}>
+          <Input type="time" value={(value as string) ?? ""} onChange={(e) => onChange(e.target.value || undefined)} />
+        </Field>
+      );
+    case "datahora":
+      return (
+        <Field label={label}>
+          <Input type="datetime-local" value={(value as string) ?? ""} onChange={(e) => onChange(e.target.value || undefined)} />
+        </Field>
+      );
+    case "numero":
+    case "valor":
+      return (
+        <Field label={label}>
+          <Input
+            type="number"
+            step="0.01"
+            value={value == null ? "" : String(value)}
+            onChange={(e) => onChange(e.target.value === "" ? undefined : Number(e.target.value))}
+          />
+        </Field>
+      );
+    case "texto":
+    default:
+      return (
+        <Field label={label}>
+          <Input
+            value={(value as string) ?? ""}
+            maxLength={maxLength}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        </Field>
+      );
+  }
+}
+
