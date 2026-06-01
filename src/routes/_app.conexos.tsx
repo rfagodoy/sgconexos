@@ -243,11 +243,62 @@ function ConexosPage() {
         { id: "cnpjCpf", header: "CNPJ / CPF", type: "text", accessor: (r) => r.cnpjCpf, width: 150 },
         { id: "observacoes", header: "Observações", type: "text", accessor: (r) => r.observacoes, width: 240 },
       ];
-      // Aplica tooltip de fonte de dados em todas as colunas.
-      return cols.map((c) => ({ ...c, tooltip: CONEXO_FIELD_SOURCES[c.id] }));
+      // Aplica overrides de rótulo (apenas exibição — o id técnico é preservado).
+      const withOverrides = cols.map((c) => ({
+        ...c,
+        header: effectiveLabel(c.id, c.header, columnsCfg.overrides),
+        tooltip: CONEXO_FIELD_SOURCES[c.id],
+      }));
+      // Anexa colunas criadas pelo usuário (com entidade = Manutenção de Conexos
+      // ou marcadas como visíveis em qualquer entidade).
+      const customCols: ColumnDef<ConexoRow>[] = columnsCfg.custom
+        .filter((cc) => cc.visible)
+        .map((cc) => ({
+          id: `cf:${cc.technicalName}`,
+          header: cc.label,
+          type: tipoToColumnType(cc.type),
+          accessor: (r: ConexoRow) => r._raw.customFields?.[cc.technicalName],
+          width: 160,
+          enumOptions: cc.type === "lista" ? cc.opcoes : cc.type === "checkbox" ? ["Sim", "Não"] : undefined,
+          tooltip: `Campo customizado (${cc.entidade}) — ${cc.technicalName}`,
+        }));
+      return [...withOverrides, ...customCols];
     },
-    [moedas, paises, indices, origens, tiposSol, situacoes],
+    [moedas, paises, indices, origens, tiposSol, situacoes, columnsCfg],
   );
+
+  // Metadados das colunas nativas para o gerenciador.
+  const nativeMeta = useMemo<NativeColumnMeta[]>(() => {
+    const ENTIDADE_BY_PREFIX: Array<[RegExp, EntidadeVinculada]> = [
+      [/^(produto|capitulosReexibidos|dataFimGravacao|numeroCapitulos|paisOrigem|cliente|dataReexibicao|descritivoOrcamento|ordem)$/, "PRODUTO"],
+      [/^(numeroContrato|numeroContratoSUse|dataAssinatura|valorBrutoContrato|moeda|deducoes|valorLiquidoRepasse|taxaConversao)$/, "CONTRATO"],
+      [/^(participante|cnpjCpf|empresaContratada)$/, "PESSOA"],
+      [/^(formaParticipacao)$/, "ELENCO"],
+    ];
+    const TYPE_MAP: Record<string, CampoTipo> = {
+      text: "texto",
+      number: "numero",
+      money: "valor",
+      percent: "numero",
+      date: "data",
+      enum: "lista",
+    };
+    return allColumns
+      .filter((c) => !c.id.startsWith("cf:"))
+      .map<NativeColumnMeta>((c) => {
+        const entidade =
+          (ENTIDADE_BY_PREFIX.find(([re]) => re.test(c.id))?.[1]) ?? "MANUTENCAO_CONEXOS";
+        const type = TYPE_MAP[c.type] ?? "texto";
+        return {
+          id: c.id,
+          technicalName: c.id,
+          defaultLabel: c.header,
+          type,
+          entidade,
+          defaultMaxLength: type === "texto" ? 255 : type === "numero" || type === "valor" ? 18 : undefined,
+        };
+      });
+  }, [allColumns]);
 
   const [visibleCols, setVisibleCols] = useState<Record<string, boolean>>(() => {
     if (typeof window === "undefined") return {};
