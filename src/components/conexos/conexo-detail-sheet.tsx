@@ -28,6 +28,8 @@ import { useProdutos } from "@/lib/produtos/store";
 import { useContratos } from "@/lib/contratos/store";
 import { buildRow } from "@/lib/conexos/derive";
 import { CONEXO_FIELD_SOURCES } from "@/lib/conexos/field-sources";
+import { useColumnsConfig, type CustomColumn } from "@/lib/conexos/custom-columns";
+import { Checkbox } from "@/components/ui/checkbox";
 
 interface Props {
   conexo: Conexo | null;
