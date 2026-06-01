@@ -25,6 +25,7 @@ export type Permissao =
   | "conexos.importar"
   | "conexos.atualizar_em_massa"
   | "conexos.exportar"
+  | "conexos.gerenciar_colunas"
   | "administracao.ver";
 
 const GROUP_TO_PERFIL: Record<string, Perfil> = {
