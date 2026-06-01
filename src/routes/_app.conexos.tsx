@@ -309,7 +309,8 @@ function ConexosPage() {
     return {};
   });
 
-  const isVisible = (id: string) => visibleCols[id] !== false;
+  const isVisible = (id: string) =>
+    visibleCols[id] !== false && effectiveVisible(id, true, columnsCfg.overrides);
 
   const toggleCol = (id: string, v: boolean) => {
     setVisibleCols((p) => {
@@ -319,7 +320,11 @@ function ConexosPage() {
     });
   };
 
-  const columns = useMemo(() => allColumns.filter((c) => isVisible(c.id)), [allColumns, visibleCols]);
+  const columns = useMemo(
+    () => allColumns.filter((c) => isVisible(c.id)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allColumns, visibleCols, columnsCfg.overrides],
+  );
 
   // Compõe filtros do usuário + filtro especial DC mês/ano.
   const effectiveFilters = useMemo<Record<string, FilterValue | undefined>>(() => {
