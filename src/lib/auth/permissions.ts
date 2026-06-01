@@ -128,6 +128,7 @@ export const PERMISSAO_LABEL: Record<Permissao, string> = {
   "conexos.importar": "Conexos — importar histórico",
   "conexos.atualizar_em_massa": "Conexos — atualizar em massa",
   "conexos.exportar": "Conexos — exportar",
+  "conexos.gerenciar_colunas": "Conexos — gerenciar colunas",
   "administracao.ver": "Administração — acessar",
 };
 
