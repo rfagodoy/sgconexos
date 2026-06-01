@@ -146,6 +146,7 @@ export const PERMISSOES_ORDEM: Permissao[] = [
   "conexos.importar",
   "conexos.atualizar_em_massa",
   "conexos.exportar",
+  "conexos.gerenciar_colunas",
   "administracao.ver",
 ];
 
