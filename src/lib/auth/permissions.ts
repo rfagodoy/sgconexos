@@ -57,6 +57,7 @@ const MATRIX: Record<Perfil, Permissao[]> = {
     "conexos.importar",
     "conexos.atualizar_em_massa",
     "conexos.exportar",
+    "conexos.gerenciar_colunas",
     "administracao.ver",
   ],
   FLUXO_CONTAS: [
