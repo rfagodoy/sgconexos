@@ -2,6 +2,15 @@ import { useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, BarChart3, Bookmark, Save, Trash2, FileSpreadsheet, Upload, RefreshCcw, Search, History } from "lucide-react";
 import { TemplateLayoutDownload } from "@/components/conexos/template-download";
+import { ColumnsManagerButton, type NativeColumnMeta } from "@/components/conexos/columns-manager";
+import {
+  useColumnsConfig,
+  effectiveLabel,
+  effectiveVisible,
+  tipoToColumnType,
+  type CampoTipo,
+  type EntidadeVinculada,
+} from "@/lib/conexos/custom-columns";
 import { EmptyState } from "@/components/ui/empty-state";
 
 
