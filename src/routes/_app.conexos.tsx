@@ -105,6 +105,7 @@ function ConexosPage() {
   const origens = origemDespesaStore.use();
   const tiposSol = tiposSolicitacaoStore.use();
   const situacoes = situacoesPagamentoStore.use();
+  const columnsCfg = useColumnsConfig();
 
   const [busca, setBusca] = useState("");
   const [pageSize, setPageSize] = useState(50);
