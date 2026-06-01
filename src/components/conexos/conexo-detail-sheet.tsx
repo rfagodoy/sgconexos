@@ -397,6 +397,16 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
             </div>
           </section>
 
+          <CustomFieldsSection
+            form={form}
+            onChange={(tech, value) => {
+              setForm((p) => ({
+                ...p,
+                customFields: { ...(p.customFields ?? {}), [tech]: value },
+              }));
+            }}
+          />
+
           <section className="space-y-2">
             <Label className="text-xs">Observações</Label>
             <Textarea
