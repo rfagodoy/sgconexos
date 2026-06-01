@@ -57,8 +57,7 @@ const ENTIDADES: EntidadeVinculada[] = [
 export function ColumnsManagerButton(props: Props) {
   const [open, setOpen] = useState(false);
   const { has } = usePermissions();
-  const autorizado = has("conexos.editar"); // fallback p/ ambientes sem a nova permissão
-  const podeGerenciar = has("conexos.gerenciar_colunas" as never) || autorizado;
+  const podeGerenciar = has("conexos.gerenciar_colunas") || has("conexos.editar");
 
   if (!podeGerenciar) return null;
 
