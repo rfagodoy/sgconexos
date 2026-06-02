@@ -578,6 +578,87 @@ function ConexosPage() {
             </CardContent>
           </Card>
 
+          <Card className="border-muted-foreground/10 shadow-sm">
+            <CardContent className="flex flex-wrap items-center gap-2 py-3">
+              <span className="text-xs font-medium text-muted-foreground">Manutenção:</span>
+              <Button size="sm" variant="default" onClick={() => setNovoOpen(true)}>
+                <Plus className="mr-1 h-4 w-4" /> Novo conexo
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={selected.size === 0}
+                onClick={() => {
+                  setClipboardIds([...selected]);
+                  window.alert(`${selected.size} linha(s) copiada(s) para a área de transferência.`);
+                }}
+                title="Ctrl+C — copiar linhas selecionadas"
+              >
+                <Copy className="mr-1 h-4 w-4" /> Copiar ({selected.size})
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={clipboardIds.length === 0}
+                onClick={() => {
+                  const novos = duplicarConexos(clipboardIds);
+                  window.alert(`${novos.length} linha(s) coladas como novos registros.`);
+                  setSelected(new Set(novos.map((n) => n.id)));
+                }}
+                title="Ctrl+V — colar como novas linhas"
+              >
+                Colar ({clipboardIds.length})
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={selected.size !== 1}
+                onClick={() => {
+                  const id = [...selected][0];
+                  const motivo = window.prompt("Motivo do estorno (pagamento a maior):", "Estorno de pagamento a maior") ?? undefined;
+                  const novo = gerarEstorno(id, motivo);
+                  if (novo) {
+                    window.alert(`Estorno gerado: ${novo.id}`);
+                    setSelected(new Set([novo.id]));
+                  }
+                }}
+                title="Gera registro com valores negativos para ajuste"
+              >
+                <Undo2 className="mr-1 h-4 w-4" /> Estorno
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={selected.size !== 1}
+                onClick={() => setRateioFor([...selected][0] ?? null)}
+              >
+                <Users className="mr-1 h-4 w-4" /> Rateio herdeiros
+              </Button>
+              <Button
+                size="sm"
+                variant="destructive"
+                disabled={selected.size === 0}
+                onClick={() => {
+                  if (!window.confirm(`Excluir ${selected.size} conexo(s)? Os IDs não poderão ser reutilizados e os participantes correspondentes serão removidos do elenco do produto quando aplicável.`)) return;
+                  let removidos = 0;
+                  let elencoRem = 0;
+                  for (const id of selected) {
+                    const r = deleteConexo(id);
+                    if (r.excluido) removidos++;
+                    if (r.elencoRemovido) elencoRem++;
+                  }
+                  setSelected(new Set());
+                  window.alert(`${removidos} conexo(s) excluído(s).${elencoRem ? ` ${elencoRem} item(ns) de elenco removido(s) do(s) produto(s).` : ""}`);
+                }}
+              >
+                <Trash2 className="mr-1 h-4 w-4" /> Excluir
+              </Button>
+              <span className="ml-auto text-xs text-muted-foreground">
+                {selected.size > 0 ? `${selected.size} selecionado(s)` : "Selecione linhas para habilitar ações em lote"}
+              </span>
+            </CardContent>
+          </Card>
+
           <DataTable<ConexoRow>
             rows={rows}
             columns={columns}
@@ -588,6 +669,8 @@ function ConexosPage() {
             filters={effectiveFilters}
             onFiltersChange={setFilters}
             onFilteredRowsChange={setFilteredRows}
+            selected={selected}
+            onSelectedChange={setSelected}
           />
         </TabsContent>
 
