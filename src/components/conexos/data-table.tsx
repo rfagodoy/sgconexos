@@ -497,49 +497,75 @@ export function DataTable<T>({
             {paged.length === 0 && (
               <tr>
                 <td
-                  colSpan={columns.length}
+                  colSpan={columns.length + (selectionEnabled ? 1 : 0)}
                   className="h-24 text-center text-muted-foreground"
                 >
                   Nenhum registro encontrado.
                 </td>
               </tr>
             )}
-            {paged.map((row, idx) => (
-              <tr
-                key={getRowId(row)}
-                className={cn(
-                  "border-b hover:bg-muted/40",
-                  idx % 2 === 1 && "bg-muted/20",
-                  onRowClick && "cursor-pointer",
-                )}
-                onClick={() => onRowClick?.(row)}
-              >
-                {colsWithSticky.map(({ col, left }) => {
-                  const v = col.accessor(row);
-                  const content = col.render ? col.render(row) : defaultFormatter(col.type, v);
-                  const numericRight =
-                    col.type === "money" ||
-                    col.type === "number" ||
-                    col.type === "percent";
-                  return (
+            {paged.map((row, idx) => {
+              const rid = getRowId(row);
+              const isSelected = selected?.has(rid);
+              return (
+                <tr
+                  key={rid}
+                  className={cn(
+                    "border-b hover:bg-muted/40",
+                    idx % 2 === 1 && "bg-muted/20",
+                    onRowClick && "cursor-pointer",
+                    isSelected && "bg-primary/5",
+                  )}
+                  onClick={() => onRowClick?.(row)}
+                >
+                  {selectionEnabled && (
                     <td
-                      key={col.id}
                       className={cn(
-                        "px-2 py-1 align-middle",
-                        numericRight && "text-right tabular-nums",
-                        col.sticky && "sticky z-[1] bg-card",
-                        idx % 2 === 1 && col.sticky && "bg-muted/20",
+                        "sticky left-0 z-[1] w-9 bg-card px-2 py-1",
+                        idx % 2 === 1 && "bg-muted/20",
+                        isSelected && "bg-primary/5",
                       )}
-                      style={{ minWidth: col.width ?? 140, left }}
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      <div className="truncate" style={{ maxWidth: (col.width ?? 140) + 80 }}>
-                        {content}
-                      </div>
+                      <Checkbox
+                        checked={!!isSelected}
+                        onCheckedChange={(v) => {
+                          const next = new Set(selected ?? []);
+                          if (v) next.add(rid);
+                          else next.delete(rid);
+                          onSelectedChange?.(next);
+                        }}
+                        aria-label="Selecionar linha"
+                      />
                     </td>
-                  );
-                })}
-              </tr>
-            ))}
+                  )}
+                  {colsWithSticky.map(({ col, left }) => {
+                    const v = col.accessor(row);
+                    const content = col.render ? col.render(row) : defaultFormatter(col.type, v);
+                    const numericRight =
+                      col.type === "money" ||
+                      col.type === "number" ||
+                      col.type === "percent";
+                    return (
+                      <td
+                        key={col.id}
+                        className={cn(
+                          "px-2 py-1 align-middle",
+                          numericRight && "text-right tabular-nums",
+                          col.sticky && "sticky z-[1] bg-card",
+                          idx % 2 === 1 && col.sticky && "bg-muted/20",
+                        )}
+                        style={{ minWidth: col.width ?? 140, left: col.sticky ? (left ?? 0) + (selectionEnabled ? 36 : 0) : undefined }}
+                      >
+                        <div className="truncate" style={{ maxWidth: (col.width ?? 140) + 80 }}>
+                          {content}
+                        </div>
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
           </tbody>
           {Object.keys(totals).length > 0 && (
             <tfoot className="sticky bottom-0 bg-muted/95 font-medium">
