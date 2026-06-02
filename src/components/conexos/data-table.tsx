@@ -332,7 +332,10 @@ export function DataTable<T>({
   filters: filtersProp,
   onFiltersChange,
   onFilteredRowsChange,
+  selected,
+  onSelectedChange,
 }: DataTableProps<T>) {
+  const selectionEnabled = !!onSelectedChange;
   const [sort, setSort] = useState<{ id: string; dir: SortDir }>({ id: "", dir: null });
   const [filtersState, setFiltersState] = useState<Record<string, FilterValue | undefined>>({});
   const filters = filtersProp ?? filtersState;
