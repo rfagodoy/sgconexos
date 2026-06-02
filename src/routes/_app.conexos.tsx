@@ -861,6 +861,15 @@ function ConexosPage() {
 
 
       <ConexoDetailSheet conexo={editing} onClose={() => setEditing(null)} />
+      <NovoConexoDialog
+        open={novoOpen}
+        onClose={() => setNovoOpen(false)}
+        onCreated={(c) => setEditing(c)}
+      />
+      <RateioHerdeirosDialog
+        conexoId={rateioFor}
+        onClose={() => setRateioFor(null)}
+      />
     </div>
   );
 }
