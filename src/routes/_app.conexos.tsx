@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, BarChart3, Bookmark, Save, Trash2, FileSpreadsheet, Upload, RefreshCcw, Search, History, Plus, Copy, Undo2, Users } from "lucide-react";
 import { NovoConexoDialog, RateioHerdeirosDialog } from "@/components/conexos/manual-actions";
-import { createConexoManual, duplicarConexos, deleteConexo, gerarEstorno } from "@/lib/conexos/store";
+import { duplicarConexos, deleteConexo, gerarEstorno } from "@/lib/conexos/store";
 import { TemplateLayoutDownload } from "@/components/conexos/template-download";
 import { ColumnsManagerButton, type NativeColumnMeta } from "@/components/conexos/columns-manager";
 import {
