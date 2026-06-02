@@ -45,6 +45,9 @@ export interface DataTableProps<T> {
   onFiltersChange?: (f: Record<string, FilterValue | undefined>) => void;
   /** Notifica linhas filtradas + ordenadas (útil para exportação). */
   onFilteredRowsChange?: (rows: T[]) => void;
+  /** Seleção de linhas (estilo Excel). Quando informado, habilita checkboxes. */
+  selected?: Set<string>;
+  onSelectedChange?: (s: Set<string>) => void;
 }
 
 
