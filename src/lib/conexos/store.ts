@@ -1,12 +1,25 @@
 import { useSyncExternalStore } from "react";
 import type { Conexo, ConexoAudit } from "./types";
 import type { Produto } from "@/lib/produtos/types";
+import { getProduto, updateProduto } from "@/lib/produtos/store";
 
 const STORAGE_KEY = "conexos:conexos:v1";
 const AUDIT_KEY = "conexos:conexos-audit:v1";
+/**
+ * IDs já emitidos para Conexos. Funciona como "tombstone": IDs aqui não
+ * podem ser reutilizados, mesmo após exclusão de um registro.
+ */
+const USED_IDS_KEY = "conexos:conexos-used-ids:v1";
+/** Próximo número sequencial a ser tentado para novos conexos manuais. */
+const SEQ_KEY = "conexos:conexos-seq:v1";
+
+const ID_PREFIX = "CX-";
+const ID_PAD = 6;
 
 let items: Conexo[] = load<Conexo>(STORAGE_KEY);
 let audit: ConexoAudit[] = load<ConexoAudit>(AUDIT_KEY);
+let usedIds: Set<string> = loadSet(USED_IDS_KEY, items.map((c) => c.id));
+let seq: number = loadSeq();
 const listeners = new Set<() => void>();
 
 function load<T>(key: string): T[] {
@@ -19,11 +32,44 @@ function load<T>(key: string): T[] {
   }
 }
 
+function loadSet(key: string, seed: string[]): Set<string> {
+  if (typeof window === "undefined") return new Set(seed);
+  try {
+    const raw = window.localStorage.getItem(key);
+    const arr = raw ? (JSON.parse(raw) as string[]) : [];
+    return new Set([...arr, ...seed]);
+  } catch {
+    return new Set(seed);
+  }
+}
+
+function loadSeq(): number {
+  if (typeof window === "undefined") return 1;
+  try {
+    const raw = window.localStorage.getItem(SEQ_KEY);
+    const n = raw ? Number(raw) : NaN;
+    if (Number.isFinite(n) && n > 0) return n;
+  } catch {
+    /* ignore */
+  }
+  // Inicializa a partir do maior número existente com prefixo CX-.
+  let max = 0;
+  for (const id of usedIds) {
+    if (id.startsWith(ID_PREFIX)) {
+      const n = Number(id.slice(ID_PREFIX.length));
+      if (Number.isFinite(n) && n > max) max = n;
+    }
+  }
+  return max + 1;
+}
+
 function persist() {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
     window.localStorage.setItem(AUDIT_KEY, JSON.stringify(audit));
+    window.localStorage.setItem(USED_IDS_KEY, JSON.stringify([...usedIds]));
+    window.localStorage.setItem(SEQ_KEY, String(seq));
   } catch {
     /* ignore */
   }
@@ -56,6 +102,25 @@ export function getConexo(id: string): Conexo | undefined {
 }
 
 /**
+ * Gera o próximo ID sequencial de conexo (formato CX-000001), respeitando
+ * a sequência atual e pulando IDs já emitidos/excluídos (tombstones).
+ */
+export function nextConexoId(): string {
+  for (let safety = 0; safety < 1_000_000; safety++) {
+    const candidate = `${ID_PREFIX}${String(seq).padStart(ID_PAD, "0")}`;
+    seq++;
+    if (!usedIds.has(candidate)) {
+      usedIds.add(candidate);
+      return candidate;
+    }
+  }
+  // fallback improvável
+  const fallback = `${ID_PREFIX}${Date.now()}`;
+  usedIds.add(fallback);
+  return fallback;
+}
+
+/**
  * Verifica se o conexo está bloqueado para recálculo automático.
  * Considera tanto a flag explícita `bloqueado` quanto a situação atual.
  */
@@ -76,15 +141,291 @@ export function updateConexo(id: string, patch: Partial<Conexo>): Conexo | undef
     updated = { ...c, ...patch, id: c.id };
     return updated;
   });
+  // Sincroniza alterações relevantes nos cadastros vinculados (sem duplicar).
+  if (updated) syncCadastrosFromConexo(updated, patch);
   emit();
   return updated;
 }
 
 /**
- * Gera um conexo complementar (origem herdada do original) contendo APENAS
- * a diferença financeira em relação ao registro pago original.
- * O registro original NÃO é modificado.
+ * Cria um novo conexo manualmente. Gera novo ID sequencial automaticamente
+ * (sem reutilizar IDs excluídos). Campos calculados não são persistidos.
  */
+export function createConexoManual(
+  partial: Partial<Conexo> & { produtoId: string },
+): Conexo {
+  const id = nextConexoId();
+  const novo: Conexo = {
+    contratoId: "",
+    elencoItemId: "",
+    pessoaId: "",
+    funcaoId: "",
+    papel: "",
+    origem: "IMPORTACAO",
+    ...partial,
+    id,
+    criadoEm: new Date().toISOString(),
+  } as Conexo;
+  items = [novo, ...items];
+
+  const entry: ConexoAudit = {
+    id: uid("au"),
+    produtoId: novo.produtoId,
+    origem: novo.origem,
+    quantidade: 1,
+    detalhes: `Inclusão manual de conexo ${novo.id}`,
+    criadoEm: new Date().toISOString(),
+    tipo: "GERACAO",
+  };
+  audit = [entry, ...audit];
+
+  syncCadastrosFromConexo(novo, novo);
+  emit();
+  return novo;
+}
+
+/**
+ * Duplica (copia/cola) uma lista de conexos como NOVAS linhas, cada uma
+ * recebendo novo ID sequencial. Bloqueio/complemento não são herdados.
+ */
+export function duplicarConexos(ids: string[]): Conexo[] {
+  const now = new Date().toISOString();
+  const novos: Conexo[] = [];
+  for (const id of ids) {
+    const original = items.find((c) => c.id === id);
+    if (!original) continue;
+    const novoId = nextConexoId();
+    const copia: Conexo = {
+      ...original,
+      id: novoId,
+      criadoEm: now,
+      bloqueado: false,
+      complementoDeId: undefined,
+      motivoComplemento: undefined,
+      situacaoPagamentoId: undefined,
+      valorPago: undefined,
+      numeroAP: undefined,
+      dataSolicitacao: undefined,
+    };
+    novos.push(copia);
+  }
+  items = [...novos, ...items];
+  if (novos.length) {
+    const entry: ConexoAudit = {
+      id: uid("au"),
+      produtoId: novos[0].produtoId,
+      origem: novos[0].origem,
+      quantidade: novos.length,
+      detalhes: `Cópia de ${novos.length} conexo(s) — novos IDs: ${novos.map((n) => n.id).join(", ")}`,
+      criadoEm: now,
+      tipo: "GERACAO",
+    };
+    audit = [entry, ...audit];
+  }
+  emit();
+  return novos;
+}
+
+/**
+ * Gera um registro de ajuste/estorno (pagamento a maior) copiando os dados do
+ * original e invertendo o sinal dos valores monetários aplicáveis.
+ */
+export function gerarEstorno(originalId: string, motivo?: string): Conexo | undefined {
+  const original = items.find((c) => c.id === originalId);
+  if (!original) return undefined;
+  const inv = (n: number | undefined) =>
+    typeof n === "number" && Number.isFinite(n) ? -n : n;
+  const id = nextConexoId();
+  const now = new Date().toISOString();
+  const estorno: Conexo = {
+    ...original,
+    id,
+    criadoEm: now,
+    bloqueado: false,
+    complementoDeId: original.id,
+    motivoComplemento: motivo ?? "Estorno por pagamento a maior",
+    situacaoPagamentoId: undefined,
+    valorPago: undefined,
+    numeroAP: undefined,
+    dataSolicitacao: undefined,
+    observacoes: `Estorno do conexo ${original.id}. ${motivo ?? ""}`.trim(),
+    // Inverte valores monetários aplicáveis
+    baseCalculo: inv(original.baseCalculo),
+    mediaCriacaoDirecao: inv(original.mediaCriacaoDirecao),
+    mediaUltimas12: inv(original.mediaUltimas12),
+    valorRetribuicaoMensal: inv(original.valorRetribuicaoMensal),
+    totalPagoAplicacao: inv(original.totalPagoAplicacao),
+    totalPagoAplicacaoElenco: inv(original.totalPagoAplicacaoElenco),
+    totalPagarReexibicao: inv(original.totalPagarReexibicao),
+    totalPagarVenda: inv(original.totalPagarVenda),
+    valorPagarReexibicaoDirCriacao: inv(original.valorPagarReexibicaoDirCriacao),
+    valorPagarReexibicaoElenco: inv(original.valorPagarReexibicaoElenco),
+    valorPagarVendaDirCriacao: inv(original.valorPagarVendaDirCriacao),
+    valorPagarVendaElenco: inv(original.valorPagarVendaElenco),
+    valorAtualizadoReexibicao: inv(original.valorAtualizadoReexibicao),
+    valorAtualizadoReexibicaoMesCorrente: inv(original.valorAtualizadoReexibicaoMesCorrente),
+    valorAtualizadoVenda: inv(original.valorAtualizadoVenda),
+    valorVariacaoReexibicao: inv(original.valorVariacaoReexibicao),
+    valorVariacaoVenda: inv(original.valorVariacaoVenda),
+    dcBruto: inv(original.dcBruto),
+    dcPagos: inv(original.dcPagos),
+  };
+  items = [estorno, ...items];
+  audit = [
+    {
+      id: uid("au"),
+      produtoId: original.produtoId,
+      origem: original.origem,
+      quantidade: 1,
+      detalhes: `Estorno gerado para conexo ${original.id} (novo ID ${id})`,
+      criadoEm: now,
+      tipo: "COMPLEMENTO",
+    },
+    ...audit,
+  ];
+  emit();
+  return estorno;
+}
+
+/**
+ * Cria N novas linhas a partir de um conexo existente, distribuindo o valor
+ * entre herdeiros conforme percentuais informados (0–100). Os campos
+ * monetários aplicáveis são rateados proporcionalmente; campos calculados
+ * pela tela ficam livres para edição posterior.
+ */
+export function gerarRateioHerdeiros(
+  originalId: string,
+  herdeiros: Array<{ pessoaId?: string; nome?: string; percentual: number }>,
+): Conexo[] {
+  const original = items.find((c) => c.id === originalId);
+  if (!original || herdeiros.length === 0) return [];
+  const now = new Date().toISOString();
+  const novos: Conexo[] = herdeiros.map((h) => {
+    const f = (h.percentual ?? 0) / 100;
+    const ap = (n: number | undefined) =>
+      typeof n === "number" && Number.isFinite(n) ? n * f : n;
+    return {
+      ...original,
+      id: nextConexoId(),
+      pessoaId: h.pessoaId ?? original.pessoaId,
+      papel: h.nome ? `Herdeiro: ${h.nome}` : original.papel,
+      criadoEm: now,
+      bloqueado: false,
+      complementoDeId: original.id,
+      motivoComplemento: `Rateio para herdeiro (${h.percentual}%)`,
+      situacaoPagamentoId: undefined,
+      valorPago: undefined,
+      numeroAP: undefined,
+      dataSolicitacao: undefined,
+      baseCalculo: ap(original.baseCalculo),
+      mediaCriacaoDirecao: ap(original.mediaCriacaoDirecao),
+      valorRetribuicaoMensal: ap(original.valorRetribuicaoMensal),
+      totalPagoAplicacao: ap(original.totalPagoAplicacao),
+      totalPagoAplicacaoElenco: ap(original.totalPagoAplicacaoElenco),
+      totalPagarReexibicao: ap(original.totalPagarReexibicao),
+      totalPagarVenda: ap(original.totalPagarVenda),
+      valorPagarReexibicaoDirCriacao: ap(original.valorPagarReexibicaoDirCriacao),
+      valorPagarReexibicaoElenco: ap(original.valorPagarReexibicaoElenco),
+      valorPagarVendaDirCriacao: ap(original.valorPagarVendaDirCriacao),
+      valorPagarVendaElenco: ap(original.valorPagarVendaElenco),
+    } as Conexo;
+  });
+  items = [...novos, ...items];
+  audit = [
+    {
+      id: uid("au"),
+      produtoId: original.produtoId,
+      origem: original.origem,
+      quantidade: novos.length,
+      detalhes: `Rateio para ${novos.length} herdeiro(s) a partir de ${original.id}`,
+      criadoEm: now,
+      tipo: "COMPLEMENTO",
+    },
+    ...audit,
+  ];
+  emit();
+  return novos;
+}
+
+/**
+ * Exclui um conexo. O ID é mantido na lista de tombstones e NÃO pode ser
+ * reutilizado. Se `syncProduto = true`, remove o item correspondente do
+ * elenco do produto vinculado (somente quando o conexo é o único do produto
+ * para aquele item de elenco, evitando perda involuntária).
+ */
+export function deleteConexo(
+  id: string,
+  opts: { syncProduto?: boolean } = { syncProduto: true },
+): { excluido: boolean; elencoRemovido: boolean } {
+  const target = items.find((c) => c.id === id);
+  if (!target) return { excluido: false, elencoRemovido: false };
+  items = items.filter((c) => c.id !== id);
+
+  let elencoRemovido = false;
+  if (opts.syncProduto && target.elencoItemId && target.produtoId) {
+    const aindaUsado = items.some(
+      (c) => c.elencoItemId === target.elencoItemId && c.produtoId === target.produtoId,
+    );
+    if (!aindaUsado) {
+      const prod = getProduto(target.produtoId);
+      if (prod) {
+        updateProduto(target.produtoId, {
+          elenco: prod.elenco.filter((e) => e.id !== target.elencoItemId),
+        });
+        elencoRemovido = true;
+      }
+    }
+  }
+
+  audit = [
+    {
+      id: uid("au"),
+      produtoId: target.produtoId,
+      origem: target.origem,
+      quantidade: 1,
+      detalhes: `Conexo ${target.id} excluído${elencoRemovido ? " e elenco do produto atualizado" : ""}. ID inutilizado.`,
+      criadoEm: new Date().toISOString(),
+      tipo: "ATUALIZACAO",
+    },
+    ...audit,
+  ];
+  emit();
+  return { excluido: true, elencoRemovido };
+}
+
+/**
+ * Sincroniza cadastros vinculados a partir de uma alteração no conexo,
+ * evitando duplicidades. Estratégia conservadora: apenas propaga campos
+ * "de superfície" do produto (ex.: ordem) — alterações em cadastros
+ * fortes (Contrato/Pessoa/Lookups) seguem feitas em suas próprias telas.
+ */
+function syncCadastrosFromConexo(c: Conexo, patch: Partial<Conexo>) {
+  if (!c.produtoId) return;
+  const prod = getProduto(c.produtoId);
+  if (!prod) return;
+
+  // Ordem: propaga para o licenciamento ou reexibição vinculado, se houver.
+  if (patch.ordem !== undefined && c.ordem !== undefined) {
+    let changed = false;
+    const licenciamentos = prod.licenciamentos.map((l) => {
+      if (c.licenciamentoId && l.id === c.licenciamentoId && l.ordem !== c.ordem) {
+        changed = true;
+        return { ...l, ordem: c.ordem };
+      }
+      return l;
+    });
+    const reexibicoes = prod.reexibicoes.map((r) => {
+      if (c.reexibicaoId && r.id === c.reexibicaoId && r.ordem !== c.ordem) {
+        changed = true;
+        return { ...r, ordem: c.ordem };
+      }
+      return r;
+    });
+    if (changed) updateProduto(prod.id, { licenciamentos, reexibicoes });
+  }
+}
+
+
 export function gerarComplemento(
   original: Conexo,
   diffs: Partial<Conexo>,
@@ -94,7 +435,7 @@ export function gerarComplemento(
   const novo: Conexo = {
     ...original,
     ...diffs,
-    id: uid("cx"),
+    id: nextConexoId(),
     bloqueado: false,
     complementoDeId: original.id,
     motivoComplemento: motivo,
@@ -113,6 +454,7 @@ export function gerarComplemento(
     quantidade: 1,
     detalhes: `Complemento gerado para conexo ${original.id}: ${motivo}`,
     criadoEm: now,
+    tipo: "COMPLEMENTO",
   };
   audit = [entry, ...audit];
 
@@ -125,9 +467,8 @@ const uid = (p: string) =>
   `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
 /**
- * Importa registros históricos em lote. Cria conexos "legados" sem
- * exigir vínculo rígido com produto/contrato/pessoa e registra auditoria
- * com usuário e arquivo de origem.
+ * Importa registros históricos em lote. Cada novo registro recebe um ID
+ * sequencial CX-###### e o ID é marcado como utilizado.
  */
 export function importarConexosHistoricos(
   registros: Array<Omit<Conexo, "id" | "criadoEm">>,
@@ -142,7 +483,7 @@ export function importarConexosHistoricos(
   const now = new Date().toISOString();
   const novos: Conexo[] = registros.map((r) => ({
     ...r,
-    id: uid("cx"),
+    id: nextConexoId(),
     criadoEm: now,
   }));
   items = [...novos, ...items];
@@ -231,7 +572,7 @@ export function gerarConexosVenda(produto: Produto): {
   const primeiroLicVenda = produto.licenciamentos.find((l) => l.contratoId);
 
   const novos: Conexo[] = produto.elenco.map((e) => ({
-    id: uid("cx"),
+    id: nextConexoId(),
     produtoId: produto.id,
     contratoId: e.contratoId,
     elencoItemId: e.id,
@@ -252,6 +593,7 @@ export function gerarConexosVenda(produto: Produto): {
     quantidade: novos.length,
     detalhes: `Gerados ${novos.length} conexos de venda para "${produto.titulo}"`,
     criadoEm: now,
+    tipo: "GERACAO",
   };
   audit = [entry, ...audit];
 
@@ -284,7 +626,7 @@ export function gerarConexosReexibicao(
   for (const rx of reexibicoes) {
     for (const e of produto.elenco) {
       novos.push({
-        id: uid("cx"),
+        id: nextConexoId(),
         produtoId: produto.id,
         contratoId: e.contratoId,
         elencoItemId: e.id,
@@ -309,6 +651,7 @@ export function gerarConexosReexibicao(
       ? `Gerados ${novos.length} conexos de reexibição (1 reexibição) para "${produto.titulo}"`
       : `Gerados ${novos.length} conexos de reexibição (${reexibicoes.length} reexibições) para "${produto.titulo}"`,
     criadoEm: now,
+    tipo: "GERACAO",
   };
   audit = [entry, ...audit];
 

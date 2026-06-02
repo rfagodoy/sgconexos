@@ -45,6 +45,9 @@ export interface DataTableProps<T> {
   onFiltersChange?: (f: Record<string, FilterValue | undefined>) => void;
   /** Notifica linhas filtradas + ordenadas (útil para exportação). */
   onFilteredRowsChange?: (rows: T[]) => void;
+  /** Seleção de linhas (estilo Excel). Quando informado, habilita checkboxes. */
+  selected?: Set<string>;
+  onSelectedChange?: (s: Set<string>) => void;
 }
 
 
@@ -329,7 +332,10 @@ export function DataTable<T>({
   filters: filtersProp,
   onFiltersChange,
   onFilteredRowsChange,
+  selected,
+  onSelectedChange,
 }: DataTableProps<T>) {
+  const selectionEnabled = !!onSelectedChange;
   const [sort, setSort] = useState<{ id: string; dir: SortDir }>({ id: "", dir: null });
   const [filtersState, setFiltersState] = useState<Record<string, FilterValue | undefined>>({});
   const filters = filtersProp ?? filtersState;
@@ -429,6 +435,22 @@ export function DataTable<T>({
         <table className="w-max min-w-full caption-bottom text-xs">
           <thead className="sticky top-0 z-20 bg-muted/95 backdrop-blur">
             <tr>
+              {selectionEnabled && (
+                <th className="sticky left-0 z-10 w-9 border-b bg-muted/95 px-2 py-1.5">
+                  <Checkbox
+                    checked={
+                      paged.length > 0 && paged.every((r) => selected?.has(getRowId(r)))
+                    }
+                    onCheckedChange={(v) => {
+                      const next = new Set(selected ?? []);
+                      if (v) paged.forEach((r) => next.add(getRowId(r)));
+                      else paged.forEach((r) => next.delete(getRowId(r)));
+                      onSelectedChange?.(next);
+                    }}
+                    aria-label="Selecionar página"
+                  />
+                </th>
+              )}
               {colsWithSticky.map(({ col, left }) => {
                 const isSorted = sort.id === col.id ? sort.dir : null;
                 return (
@@ -438,7 +460,7 @@ export function DataTable<T>({
                       "border-b px-2 py-1.5 text-left font-medium text-muted-foreground",
                       col.sticky && "sticky z-10 bg-muted/95",
                     )}
-                    style={{ minWidth: col.width ?? 140, left }}
+                    style={{ minWidth: col.width ?? 140, left: col.sticky ? (left ?? 0) + (selectionEnabled ? 36 : 0) : undefined }}
                   >
                     <div className="flex items-center gap-1">
                       <button
@@ -475,53 +497,82 @@ export function DataTable<T>({
             {paged.length === 0 && (
               <tr>
                 <td
-                  colSpan={columns.length}
+                  colSpan={columns.length + (selectionEnabled ? 1 : 0)}
                   className="h-24 text-center text-muted-foreground"
                 >
                   Nenhum registro encontrado.
                 </td>
               </tr>
             )}
-            {paged.map((row, idx) => (
-              <tr
-                key={getRowId(row)}
-                className={cn(
-                  "border-b hover:bg-muted/40",
-                  idx % 2 === 1 && "bg-muted/20",
-                  onRowClick && "cursor-pointer",
-                )}
-                onClick={() => onRowClick?.(row)}
-              >
-                {colsWithSticky.map(({ col, left }) => {
-                  const v = col.accessor(row);
-                  const content = col.render ? col.render(row) : defaultFormatter(col.type, v);
-                  const numericRight =
-                    col.type === "money" ||
-                    col.type === "number" ||
-                    col.type === "percent";
-                  return (
+            {paged.map((row, idx) => {
+              const rid = getRowId(row);
+              const isSelected = selected?.has(rid);
+              return (
+                <tr
+                  key={rid}
+                  className={cn(
+                    "border-b hover:bg-muted/40",
+                    idx % 2 === 1 && "bg-muted/20",
+                    onRowClick && "cursor-pointer",
+                    isSelected && "bg-primary/5",
+                  )}
+                  onClick={() => onRowClick?.(row)}
+                >
+                  {selectionEnabled && (
                     <td
-                      key={col.id}
                       className={cn(
-                        "px-2 py-1 align-middle",
-                        numericRight && "text-right tabular-nums",
-                        col.sticky && "sticky z-[1] bg-card",
-                        idx % 2 === 1 && col.sticky && "bg-muted/20",
+                        "sticky left-0 z-[1] w-9 bg-card px-2 py-1",
+                        idx % 2 === 1 && "bg-muted/20",
+                        isSelected && "bg-primary/5",
                       )}
-                      style={{ minWidth: col.width ?? 140, left }}
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      <div className="truncate" style={{ maxWidth: (col.width ?? 140) + 80 }}>
-                        {content}
-                      </div>
+                      <Checkbox
+                        checked={!!isSelected}
+                        onCheckedChange={(v) => {
+                          const next = new Set(selected ?? []);
+                          if (v) next.add(rid);
+                          else next.delete(rid);
+                          onSelectedChange?.(next);
+                        }}
+                        aria-label="Selecionar linha"
+                      />
                     </td>
-                  );
-                })}
-              </tr>
-            ))}
+                  )}
+                  {colsWithSticky.map(({ col, left }) => {
+                    const v = col.accessor(row);
+                    const content = col.render ? col.render(row) : defaultFormatter(col.type, v);
+                    const numericRight =
+                      col.type === "money" ||
+                      col.type === "number" ||
+                      col.type === "percent";
+                    return (
+                      <td
+                        key={col.id}
+                        className={cn(
+                          "px-2 py-1 align-middle",
+                          numericRight && "text-right tabular-nums",
+                          col.sticky && "sticky z-[1] bg-card",
+                          idx % 2 === 1 && col.sticky && "bg-muted/20",
+                        )}
+                        style={{ minWidth: col.width ?? 140, left: col.sticky ? (left ?? 0) + (selectionEnabled ? 36 : 0) : undefined }}
+                      >
+                        <div className="truncate" style={{ maxWidth: (col.width ?? 140) + 80 }}>
+                          {content}
+                        </div>
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
           </tbody>
           {Object.keys(totals).length > 0 && (
             <tfoot className="sticky bottom-0 bg-muted/95 font-medium">
               <tr>
+                {selectionEnabled && (
+                  <td className="sticky left-0 z-[1] w-9 border-t bg-muted/95" />
+                )}
                 {colsWithSticky.map(({ col, left }, i) => (
                   <td
                     key={col.id}
@@ -531,7 +582,7 @@ export function DataTable<T>({
                         "text-right tabular-nums",
                       col.sticky && "sticky z-[1] bg-muted/95",
                     )}
-                    style={{ minWidth: col.width ?? 140, left }}
+                    style={{ minWidth: col.width ?? 140, left: col.sticky ? (left ?? 0) + (selectionEnabled ? 36 : 0) : undefined }}
                   >
                     {i === 0 ? (
                       <span className="text-xs text-muted-foreground">Totais</span>
