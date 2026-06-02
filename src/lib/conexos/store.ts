@@ -156,15 +156,14 @@ export function createConexoManual(
 ): Conexo {
   const id = nextConexoId();
   const novo: Conexo = {
-    id,
-    produtoId: partial.produtoId,
-    contratoId: partial.contratoId ?? "",
-    elencoItemId: partial.elencoItemId ?? "",
-    pessoaId: partial.pessoaId ?? "",
-    funcaoId: partial.funcaoId ?? "",
-    papel: partial.papel ?? "",
-    origem: partial.origem ?? "IMPORTACAO",
+    contratoId: "",
+    elencoItemId: "",
+    pessoaId: "",
+    funcaoId: "",
+    papel: "",
+    origem: "IMPORTACAO",
     ...partial,
+    id,
     criadoEm: new Date().toISOString(),
   } as Conexo;
   items = [novo, ...items];
