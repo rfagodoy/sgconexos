@@ -116,6 +116,10 @@ function ConexosPage() {
   const [updatePreview, setUpdatePreview] = useState<UpdateParseResult | null>(null);
   const [updateFileName, setUpdateFileName] = useState<string>("");
   const updateInputRef = useRef<HTMLInputElement>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [clipboardIds, setClipboardIds] = useState<string[]>([]);
+  const [novoOpen, setNovoOpen] = useState(false);
+  const [rateioFor, setRateioFor] = useState<string | null>(null);
 
   const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
   const [filteredRows, setFilteredRows] = useState<ConexoRow[]>([]);
