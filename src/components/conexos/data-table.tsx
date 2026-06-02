@@ -435,6 +435,22 @@ export function DataTable<T>({
         <table className="w-max min-w-full caption-bottom text-xs">
           <thead className="sticky top-0 z-20 bg-muted/95 backdrop-blur">
             <tr>
+              {selectionEnabled && (
+                <th className="sticky left-0 z-10 w-9 border-b bg-muted/95 px-2 py-1.5">
+                  <Checkbox
+                    checked={
+                      paged.length > 0 && paged.every((r) => selected?.has(getRowId(r)))
+                    }
+                    onCheckedChange={(v) => {
+                      const next = new Set(selected ?? []);
+                      if (v) paged.forEach((r) => next.add(getRowId(r)));
+                      else paged.forEach((r) => next.delete(getRowId(r)));
+                      onSelectedChange?.(next);
+                    }}
+                    aria-label="Selecionar página"
+                  />
+                </th>
+              )}
               {colsWithSticky.map(({ col, left }) => {
                 const isSorted = sort.id === col.id ? sort.dir : null;
                 return (
@@ -444,7 +460,7 @@ export function DataTable<T>({
                       "border-b px-2 py-1.5 text-left font-medium text-muted-foreground",
                       col.sticky && "sticky z-10 bg-muted/95",
                     )}
-                    style={{ minWidth: col.width ?? 140, left }}
+                    style={{ minWidth: col.width ?? 140, left: col.sticky ? (left ?? 0) + (selectionEnabled ? 36 : 0) : undefined }}
                   >
                     <div className="flex items-center gap-1">
                       <button
