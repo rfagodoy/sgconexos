@@ -570,6 +570,9 @@ export function DataTable<T>({
           {Object.keys(totals).length > 0 && (
             <tfoot className="sticky bottom-0 bg-muted/95 font-medium">
               <tr>
+                {selectionEnabled && (
+                  <td className="sticky left-0 z-[1] w-9 border-t bg-muted/95" />
+                )}
                 {colsWithSticky.map(({ col, left }, i) => (
                   <td
                     key={col.id}
@@ -579,7 +582,7 @@ export function DataTable<T>({
                         "text-right tabular-nums",
                       col.sticky && "sticky z-[1] bg-muted/95",
                     )}
-                    style={{ minWidth: col.width ?? 140, left }}
+                    style={{ minWidth: col.width ?? 140, left: col.sticky ? (left ?? 0) + (selectionEnabled ? 36 : 0) : undefined }}
                   >
                     {i === 0 ? (
                       <span className="text-xs text-muted-foreground">Totais</span>
