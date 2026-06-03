@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Filter, ArrowUp, ArrowDown, X } from "lucide-react";
+import { Filter, ArrowUp, ArrowDown, X, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -27,11 +27,46 @@ export interface ColumnDef<T> {
 
 export type SortDir = "asc" | "desc" | null;
 
-export type FilterValue =
-  | { kind: "text"; op: "contains" | "equals" | "starts" | "empty"; value: string }
-  | { kind: "number"; op: "eq" | "neq" | "gt" | "lt" | "between" | "empty"; a: string; b: string }
-  | { kind: "date"; op: "eq" | "before" | "after" | "between" | "empty"; a: string; b: string }
+export type TextOp =
+  | "contains"
+  | "notContains"
+  | "equals"
+  | "notEquals"
+  | "starts"
+  | "notStarts"
+  | "ends"
+  | "notEnds"
+  | "empty";
+
+export type NumberOp =
+  | "eq"
+  | "neq"
+  | "gt"
+  | "gte"
+  | "lt"
+  | "lte"
+  | "between"
+  | "empty";
+
+export type DateOp =
+  | "eq"
+  | "neq"
+  | "before"
+  | "beforeEq"
+  | "after"
+  | "afterEq"
+  | "between"
+  | "empty";
+
+export type FilterExpression =
+  | { kind: "text"; op: TextOp; value: string }
+  | { kind: "number"; op: NumberOp; a: string; b: string }
+  | { kind: "date"; op: DateOp; a: string; b: string }
   | { kind: "enum"; selected: string[] };
+
+export type FilterValue =
+  | FilterExpression
+  | { kind: "compound"; logic: "AND" | "OR"; exprs: FilterExpression[] };
 
 export interface DataTableProps<T> {
   rows: T[];
@@ -84,27 +119,36 @@ function defaultFormatter(type: ColumnType, v: unknown) {
   }
 }
 
-function matchFilter(type: ColumnType, value: unknown, f: FilterValue | undefined): boolean {
-  if (!f) return true;
+function evalExpression(type: ColumnType, value: unknown, f: FilterExpression): boolean {
   if (f.kind === "text") {
     const s = (value == null ? "" : String(value)).toLowerCase();
     const q = f.value.toLowerCase();
     switch (f.op) {
       case "contains":
         return !q || s.includes(q);
+      case "notContains":
+        return !q || !s.includes(q);
       case "equals":
         return s === q;
+      case "notEquals":
+        return s !== q;
       case "starts":
         return s.startsWith(q);
+      case "notStarts":
+        return !s.startsWith(q);
+      case "ends":
+        return s.endsWith(q);
+      case "notEnds":
+        return !s.endsWith(q);
       case "empty":
         return !s;
     }
   }
   if (f.kind === "number") {
-    const n = typeof value === "number" ? value : Number(value);
+    if (f.op === "empty") return value == null || value === "";
+    const n = typeof value === "number" ? value : Number(String(value).replace(/\./g, "").replace(",", "."));
     const a = Number(f.a);
     const b = Number(f.b);
-    if (f.op === "empty") return value == null || value === "";
     if (!Number.isFinite(n)) return false;
     switch (f.op) {
       case "eq":
@@ -113,8 +157,12 @@ function matchFilter(type: ColumnType, value: unknown, f: FilterValue | undefine
         return n !== a;
       case "gt":
         return n > a;
+      case "gte":
+        return n >= a;
       case "lt":
         return n < a;
+      case "lte":
+        return n <= a;
       case "between":
         return n >= a && n <= b;
     }
@@ -126,13 +174,20 @@ function matchFilter(type: ColumnType, value: unknown, f: FilterValue | undefine
     const t = new Date(s).getTime();
     const a = f.a ? new Date(f.a).getTime() : NaN;
     const b = f.b ? new Date(f.b).getTime() : NaN;
+    const day = s.slice(0, 10);
     switch (f.op) {
       case "eq":
-        return s.slice(0, 10) === f.a;
+        return day === f.a;
+      case "neq":
+        return day !== f.a;
       case "before":
         return t < a;
+      case "beforeEq":
+        return t <= a;
       case "after":
         return t > a;
+      case "afterEq":
+        return t >= a;
       case "between":
         return t >= a && t <= b;
     }
@@ -144,24 +199,187 @@ function matchFilter(type: ColumnType, value: unknown, f: FilterValue | undefine
   return true;
 }
 
+function matchFilter(type: ColumnType, value: unknown, f: FilterValue | undefined): boolean {
+  if (!f) return true;
+  if (f.kind === "compound") {
+    if (!f.exprs.length) return true;
+    if (f.logic === "OR") return f.exprs.some((e) => evalExpression(type, value, e));
+    return f.exprs.every((e) => evalExpression(type, value, e));
+  }
+  return evalExpression(type, value, f);
+}
+
+function defaultExpression(type: ColumnType): FilterExpression {
+  if (type === "number" || type === "money" || type === "percent")
+    return { kind: "number", op: "eq", a: "", b: "" };
+  if (type === "date") return { kind: "date", op: "eq", a: "", b: "" };
+  if (type === "enum") return { kind: "enum", selected: [] };
+  return { kind: "text", op: "contains", value: "" };
+}
+
+function toCompound(f: FilterValue | undefined, type: ColumnType): { logic: "AND" | "OR"; exprs: FilterExpression[] } {
+  if (!f) return { logic: "AND", exprs: [defaultExpression(type)] };
+  if (f.kind === "compound") return { logic: f.logic, exprs: f.exprs.length ? f.exprs : [defaultExpression(type)] };
+  return { logic: "AND", exprs: [f] };
+}
+
+function ExpressionEditor({
+  type,
+  expr,
+  onChange,
+  enumOptions,
+}: {
+  type: ColumnType;
+  expr: FilterExpression;
+  onChange: (e: FilterExpression) => void;
+  enumOptions?: string[];
+}) {
+  if (expr.kind === "enum") {
+    return (
+      <div className="max-h-40 space-y-1 overflow-auto rounded border p-1.5">
+        {(enumOptions ?? []).map((opt) => {
+          const sel = expr.selected.includes(opt);
+          return (
+            <label key={opt} className="flex items-center gap-2 text-xs">
+              <Checkbox
+                checked={sel}
+                onCheckedChange={(c) => {
+                  const next = c
+                    ? [...expr.selected, opt]
+                    : expr.selected.filter((x) => x !== opt);
+                  onChange({ kind: "enum", selected: next });
+                }}
+              />
+              <span className="truncate">{opt || "(vazio)"}</span>
+            </label>
+          );
+        })}
+        {(enumOptions ?? []).length === 0 && (
+          <span className="text-xs text-muted-foreground">Sem opções</span>
+        )}
+      </div>
+    );
+  }
+  if (expr.kind === "text") {
+    return (
+      <div className="space-y-2">
+        <select
+          className="h-8 w-full rounded border bg-background px-2 text-xs"
+          value={expr.op}
+          onChange={(e) => onChange({ ...expr, op: e.target.value as TextOp })}
+        >
+          <option value="contains">Contém</option>
+          <option value="notContains">Não contém</option>
+          <option value="equals">Igual a</option>
+          <option value="notEquals">Diferente de</option>
+          <option value="starts">Começa com</option>
+          <option value="notStarts">Não começa com</option>
+          <option value="ends">Termina com</option>
+          <option value="notEnds">Não termina com</option>
+          <option value="empty">Vazio</option>
+        </select>
+        {expr.op !== "empty" && (
+          <Input
+            value={expr.value}
+            onChange={(e) => onChange({ ...expr, value: e.target.value })}
+            className="h-8 text-xs"
+          />
+        )}
+      </div>
+    );
+  }
+  if (expr.kind === "number") {
+    return (
+      <div className="space-y-2">
+        <select
+          className="h-8 w-full rounded border bg-background px-2 text-xs"
+          value={expr.op}
+          onChange={(e) => onChange({ ...expr, op: e.target.value as NumberOp })}
+        >
+          <option value="eq">Igual a (=)</option>
+          <option value="neq">Diferente de (≠)</option>
+          <option value="gt">Maior que (&gt;)</option>
+          <option value="gte">Maior ou igual (≥)</option>
+          <option value="lt">Menor que (&lt;)</option>
+          <option value="lte">Menor ou igual (≤)</option>
+          <option value="between">Entre</option>
+          <option value="empty">Vazio</option>
+        </select>
+        {expr.op !== "empty" && (
+          <Input
+            type="number"
+            value={expr.a}
+            onChange={(e) => onChange({ ...expr, a: e.target.value })}
+            className="h-8 text-xs"
+          />
+        )}
+        {expr.op === "between" && (
+          <Input
+            type="number"
+            value={expr.b}
+            onChange={(e) => onChange({ ...expr, b: e.target.value })}
+            className="h-8 text-xs"
+          />
+        )}
+      </div>
+    );
+  }
+  // date
+  return (
+    <div className="space-y-2">
+      <select
+        className="h-8 w-full rounded border bg-background px-2 text-xs"
+        value={expr.op}
+        onChange={(e) => onChange({ ...expr, op: e.target.value as DateOp })}
+      >
+        <option value="eq">Igual</option>
+        <option value="neq">Diferente</option>
+        <option value="before">Antes de (&lt;)</option>
+        <option value="beforeEq">Antes ou igual (≤)</option>
+        <option value="after">Depois de (&gt;)</option>
+        <option value="afterEq">Depois ou igual (≥)</option>
+        <option value="between">Entre</option>
+        <option value="empty">Vazio</option>
+      </select>
+      {expr.op !== "empty" && (
+        <Input
+          type="date"
+          value={expr.a}
+          onChange={(e) => onChange({ ...expr, a: e.target.value })}
+          className="h-8 text-xs"
+        />
+      )}
+      {expr.op === "between" && (
+        <Input
+          type="date"
+          value={expr.b}
+          onChange={(e) => onChange({ ...expr, b: e.target.value })}
+          className="h-8 text-xs"
+        />
+      )}
+    </div>
+  );
+}
+
 function ColumnFilter<T>({
   column,
   value,
   onChange,
+  onSort,
+  currentSort,
 }: {
   column: ColumnDef<T>;
   value?: FilterValue;
   onChange: (v: FilterValue | undefined) => void;
+  onSort: (dir: SortDir) => void;
+  currentSort: SortDir;
 }) {
   const active = !!value;
-  const isNum = column.type === "number" || column.type === "money" || column.type === "percent";
-  const isDate = column.type === "date";
+  const [draft, setDraft] = useState(() => toCompound(value, column.type));
   const isEnum = column.type === "enum";
 
-  const [draft, setDraft] = useState<FilterValue | undefined>(value);
-
   return (
-    <Popover onOpenChange={(o) => o && setDraft(value)}>
+    <Popover onOpenChange={(o) => o && setDraft(toCompound(value, column.type))}>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -174,151 +392,126 @@ function ColumnFilter<T>({
           <Filter className="h-3 w-3" />
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-64 p-3" align="start">
-        <div className="mb-2 text-xs font-medium">{column.header}</div>
-        {isEnum && (
-          <div className="max-h-56 space-y-1 overflow-auto">
-            {(column.enumOptions ?? []).map((opt) => {
-              const sel =
-                draft && draft.kind === "enum" ? draft.selected.includes(opt) : false;
-              return (
-                <label key={opt} className="flex items-center gap-2 text-xs">
-                  <Checkbox
-                    checked={sel}
-                    onCheckedChange={(c) => {
-                      const cur =
-                        draft && draft.kind === "enum" ? draft.selected : [];
-                      const next = c
-                        ? [...cur, opt]
-                        : cur.filter((x) => x !== opt);
-                      setDraft({ kind: "enum", selected: next });
-                    }}
-                  />
-                  <span>{opt || "(vazio)"}</span>
-                </label>
-              );
-            })}
+      <PopoverContent className="w-72 p-3" align="start">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="text-xs font-medium">{column.header}</span>
+          <div className="flex items-center gap-1">
+            <Button
+              variant={currentSort === "asc" ? "secondary" : "ghost"}
+              size="sm"
+              className="h-6 px-2"
+              onClick={() => onSort("asc")}
+              title="Ordenar ascendente"
+            >
+              <ArrowUp className="h-3 w-3" />
+            </Button>
+            <Button
+              variant={currentSort === "desc" ? "secondary" : "ghost"}
+              size="sm"
+              className="h-6 px-2"
+              onClick={() => onSort("desc")}
+              title="Ordenar descendente"
+            >
+              <ArrowDown className="h-3 w-3" />
+            </Button>
+          </div>
+        </div>
+
+        {!isEnum && draft.exprs.length > 1 && (
+          <div className="mb-2 flex items-center gap-2 text-xs">
+            <span className="text-muted-foreground">Combinar com:</span>
+            <select
+              className="h-7 rounded border bg-background px-2 text-xs"
+              value={draft.logic}
+              onChange={(e) => setDraft({ ...draft, logic: e.target.value as "AND" | "OR" })}
+            >
+              <option value="AND">E (todos)</option>
+              <option value="OR">OU (qualquer)</option>
+            </select>
           </div>
         )}
-        {!isEnum && isNum && (
-          <NumberDateFilter draft={draft} setDraft={setDraft} kind="number" />
+
+        <div className="space-y-2">
+          {draft.exprs.map((expr, idx) => (
+            <div key={idx} className="rounded border p-2">
+              <div className="mb-1 flex items-center justify-between">
+                <span className="text-[10px] uppercase text-muted-foreground">
+                  Expressão {idx + 1}
+                </span>
+                {!isEnum && draft.exprs.length > 1 && (
+                  <button
+                    type="button"
+                    className="text-muted-foreground hover:text-destructive"
+                    onClick={() =>
+                      setDraft({
+                        ...draft,
+                        exprs: draft.exprs.filter((_, i) => i !== idx),
+                      })
+                    }
+                    aria-label="Remover expressão"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+              <ExpressionEditor
+                type={column.type}
+                expr={expr}
+                enumOptions={column.enumOptions}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    exprs: draft.exprs.map((x, i) => (i === idx ? e : x)),
+                  })
+                }
+              />
+            </div>
+          ))}
+        </div>
+
+        {!isEnum && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="mt-2 h-7 w-full text-xs"
+            onClick={() =>
+              setDraft({ ...draft, exprs: [...draft.exprs, defaultExpression(column.type)] })
+            }
+          >
+            <Plus className="mr-1 h-3 w-3" /> Adicionar expressão
+          </Button>
         )}
-        {!isEnum && isDate && (
-          <NumberDateFilter draft={draft} setDraft={setDraft} kind="date" />
-        )}
-        {!isEnum && !isNum && !isDate && (
-          <TextFilter draft={draft} setDraft={setDraft} />
-        )}
+
         <div className="mt-3 flex justify-between gap-2">
           <Button
             variant="ghost"
             size="sm"
             onClick={() => {
-              setDraft(undefined);
+              setDraft({ logic: "AND", exprs: [defaultExpression(column.type)] });
               onChange(undefined);
             }}
           >
             Limpar
           </Button>
-          <Button size="sm" onClick={() => onChange(draft)}>
+          <Button
+            size="sm"
+            onClick={() => {
+              if (!draft.exprs.length) {
+                onChange(undefined);
+                return;
+              }
+              if (draft.exprs.length === 1) {
+                onChange(draft.exprs[0]);
+              } else {
+                onChange({ kind: "compound", logic: draft.logic, exprs: draft.exprs });
+              }
+            }}
+          >
             Aplicar
           </Button>
         </div>
       </PopoverContent>
     </Popover>
-  );
-}
-
-function TextFilter({
-  draft,
-  setDraft,
-}: {
-  draft?: FilterValue;
-  setDraft: (v: FilterValue | undefined) => void;
-}) {
-  const cur = draft && draft.kind === "text" ? draft : { kind: "text" as const, op: "contains" as const, value: "" };
-  return (
-    <div className="space-y-2">
-      <select
-        className="h-8 w-full rounded border bg-background px-2 text-xs"
-        value={cur.op}
-        onChange={(e) => setDraft({ ...cur, op: e.target.value as typeof cur.op })}
-      >
-        <option value="contains">Contém</option>
-        <option value="equals">Igual a</option>
-        <option value="starts">Começa com</option>
-        <option value="empty">Vazio</option>
-      </select>
-      {cur.op !== "empty" && (
-        <Input
-          value={cur.value}
-          onChange={(e) => setDraft({ ...cur, value: e.target.value })}
-          className="h-8 text-xs"
-        />
-      )}
-    </div>
-  );
-}
-
-function NumberDateFilter({
-  draft,
-  setDraft,
-  kind,
-}: {
-  draft?: FilterValue;
-  setDraft: (v: FilterValue | undefined) => void;
-  kind: "number" | "date";
-}) {
-  const isNumber = kind === "number";
-  const fallback: FilterValue = isNumber
-    ? { kind: "number", op: "eq", a: "", b: "" }
-    : { kind: "date", op: "eq", a: "", b: "" };
-  const cur = draft && draft.kind === kind ? draft : fallback;
-  return (
-    <div className="space-y-2">
-      <select
-        className="h-8 w-full rounded border bg-background px-2 text-xs"
-        value={cur.op}
-        onChange={(e) =>
-          setDraft({ ...cur, op: e.target.value as never })
-        }
-      >
-        {isNumber ? (
-          <>
-            <option value="eq">=</option>
-            <option value="neq">≠</option>
-            <option value="gt">&gt;</option>
-            <option value="lt">&lt;</option>
-            <option value="between">Entre</option>
-            <option value="empty">Vazio</option>
-          </>
-        ) : (
-          <>
-            <option value="eq">Igual</option>
-            <option value="before">Antes de</option>
-            <option value="after">Depois de</option>
-            <option value="between">Entre</option>
-            <option value="empty">Vazio</option>
-          </>
-        )}
-      </select>
-      {cur.op !== "empty" && (
-        <Input
-          type={isNumber ? "number" : "date"}
-          value={cur.a}
-          onChange={(e) => setDraft({ ...cur, a: e.target.value })}
-          className="h-8 text-xs"
-        />
-      )}
-      {cur.op === "between" && (
-        <Input
-          type={isNumber ? "number" : "date"}
-          value={cur.b}
-          onChange={(e) => setDraft({ ...cur, b: e.target.value })}
-          className="h-8 text-xs"
-        />
-      )}
-    </div>
   );
 }
 
@@ -354,11 +547,15 @@ export function DataTable<T>({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((row) => {
-      // Global search across visible columns
+      // Global search across all columns — considers raw and formatted values.
       if (q) {
         const hit = columns.some((c) => {
           const v = c.accessor(row);
-          return v != null && String(v).toLowerCase().includes(q);
+          if (v == null) return false;
+          const raw = String(v).toLowerCase();
+          if (raw.includes(q)) return true;
+          const formatted = String(defaultFormatter(c.type, v)).toLowerCase();
+          return formatted.includes(q);
         });
         if (!hit) return false;
       }
@@ -383,7 +580,12 @@ export function DataTable<T>({
       if (va == null) return 1;
       if (vb == null) return -1;
       if (typeof va === "number" && typeof vb === "number") return (va - vb) * factor;
-      return String(va).localeCompare(String(vb), "pt-BR") * factor;
+      if (col.type === "date") {
+        const ta = new Date(String(va)).getTime();
+        const tb = new Date(String(vb)).getTime();
+        if (!Number.isNaN(ta) && !Number.isNaN(tb)) return (ta - tb) * factor;
+      }
+      return String(va).localeCompare(String(vb), "pt-BR", { numeric: true }) * factor;
     });
   }, [filtered, sort, columns]);
 
@@ -482,6 +684,10 @@ export function DataTable<T>({
                       <ColumnFilter
                         column={col}
                         value={filters[col.id]}
+                        currentSort={sort.id === col.id ? sort.dir : null}
+                        onSort={(dir) => {
+                          setSort({ id: col.id, dir });
+                        }}
                         onChange={(v) => {
                           setFilters((p) => ({ ...p, [col.id]: v }));
                           setPage(0);
