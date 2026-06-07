@@ -35,8 +35,8 @@ import {
   deleteProduto,
   toggleStatusProduto,
 } from "@/lib/produtos/store";
-import { fmtBRL, somaElenco } from "@/lib/produtos/types";
-import { tiposObraStore, paisesStore, funcoesStore, orcamentoStore } from "@/lib/lookups/stores";
+import { fmtBRL } from "@/lib/produtos/types";
+import { tiposObraStore, funcoesStore, orcamentoStore } from "@/lib/lookups/stores";
 import { usePessoas } from "@/lib/pessoas/store";
 import { useContratos } from "@/lib/contratos/store";
 import { gerarConexosVenda, getConexosByProduto } from "@/lib/conexos/store";
@@ -57,7 +57,6 @@ function ProdutoDetalhePage() {
   const produto = useProduto(id);
   const navigate = useNavigate();
   const tiposObra = tiposObraStore.use();
-  const paises = paisesStore.use();
   const funcoes = funcoesStore.use();
   const orcamentos = orcamentoStore.use();
   const pessoas = usePessoas();
@@ -75,7 +74,6 @@ function ProdutoDetalhePage() {
   }
 
   const tipoObra = tiposObra.find((t) => t.id === produto.tipoObraId);
-  const totalCalc = somaElenco(produto.elenco);
 
   return (
     <div className="space-y-6">
@@ -217,7 +215,6 @@ function ProdutoDetalhePage() {
                 label="Total pago ao elenco"
                 value={fmtBRL(produto.totalPagoElenco)}
               />
-              <Info label="Soma do elenco" value={fmtBRL(totalCalc)} />
             </CardContent>
           </Card>
         </TabsContent>
@@ -232,15 +229,13 @@ function ProdutoDetalhePage() {
                     <TableHead>Pessoa</TableHead>
                     <TableHead>Função</TableHead>
                     <TableHead>Papel</TableHead>
-                    <TableHead>Personagem</TableHead>
                     <TableHead>Fotos</TableHead>
-                    <TableHead className="text-right">Valor pago</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {produto.elenco.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={7} className="h-20 text-center text-sm text-muted-foreground">
+                      <TableCell colSpan={5} className="h-20 text-center text-sm text-muted-foreground">
                         Sem registros de elenco.
                       </TableCell>
                     </TableRow>
@@ -257,7 +252,6 @@ function ProdutoDetalhePage() {
                         <TableCell>{p?.nome ?? "—"}</TableCell>
                         <TableCell>{f?.nome ?? "—"}</TableCell>
                         <TableCell>{e.papel || "—"}</TableCell>
-                        <TableCell>{e.personagem ?? "—"}</TableCell>
                         <TableCell>
                           {e.fotos && e.fotos.length > 0 ? (
                             <div className="flex gap-1">
@@ -279,9 +273,6 @@ function ProdutoDetalhePage() {
                             <span className="text-xs text-muted-foreground">—</span>
                           )}
                         </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {fmtBRL(e.valorPago)}
-                        </TableCell>
                       </TableRow>
                     );
                   })}
@@ -301,23 +292,19 @@ function ProdutoDetalhePage() {
                     <TableHead>Orçamento</TableHead>
                     <TableHead>Ordem</TableHead>
                     <TableHead>Data base</TableHead>
-                    <TableHead>País</TableHead>
-                    <TableHead>Janela</TableHead>
-                    <TableHead className="text-right">Valor</TableHead>
                     <TableHead>Observações</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {produto.licenciamentos.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={8} className="h-20 text-center text-sm text-muted-foreground">
+                      <TableCell colSpan={5} className="h-20 text-center text-sm text-muted-foreground">
                         Sem licenciamentos cadastrados.
                       </TableCell>
                     </TableRow>
                   )}
                   {produto.licenciamentos.map((l) => {
                     const c = contratos.find((x) => x.id === l.contratoId);
-                    const pais = paises.find((x) => x.id === l.paisId);
                     const orc = orcamentos.find((x) => x.id === l.orcamentoId);
                     return (
                       <TableRow key={l.id}>
@@ -329,13 +316,6 @@ function ProdutoDetalhePage() {
                         </TableCell>
                         <TableCell className="font-mono text-xs">{l.ordem ?? "—"}</TableCell>
                         <TableCell className="text-xs tabular-nums">{fmtDate(l.dataBase)}</TableCell>
-                        <TableCell>{pais ? `${pais.codigo} — ${pais.nome}` : "—"}</TableCell>
-                        <TableCell className="text-xs tabular-nums">
-                          {fmtDate(l.janelaInicio)} → {fmtDate(l.janelaFim)}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {fmtBRL(l.valor)}
-                        </TableCell>
                         <TableCell className="max-w-[240px] text-xs text-muted-foreground">
                           {l.observacoes ?? "—"}
                         </TableCell>

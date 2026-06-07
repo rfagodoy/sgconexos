@@ -75,9 +75,18 @@ function ContratoDetailPage() {
                 <Badge variant="secondary">Inativo</Badge>
               )}
             </div>
+
+            {/* sUse — Serviços artísticos */}
             {contrato.numeroContratoSUse && (
               <p className="text-sm text-muted-foreground">
-                sUse: {contrato.numeroContratoSUse}
+                sUse / SAP: {contrato.numeroContratoSUse}
+              </p>
+            )}
+
+            {/* sUse Licenciamento — Venda */}
+            {contrato.numeroContratoSUseLicenciamento && (
+              <p className="text-sm text-muted-foreground">
+                sUse Licenciamento: {contrato.numeroContratoSUseLicenciamento}
               </p>
             )}
           </div>
@@ -161,6 +170,12 @@ function ContratoDetailPage() {
             <CardTitle className="text-base">Valores e percentuais (Venda)</CardTitle>
           </CardHeader>
           <CardContent className="grid gap-3 sm:grid-cols-3 text-sm">
+            {contrato.numeroContratoSUseLicenciamento && (
+              <Info
+                label="Cadastro sUse — Contrato licenciamento"
+                value={contrato.numeroContratoSUseLicenciamento}
+              />
+            )}
             <Info
               label="Venda bruta"
               value={fmtMoney(contrato.financeiroVenda.vendaBruta, moeda?.codigo)}
@@ -185,7 +200,10 @@ function ContratoDetailPage() {
               value={fmtMoney(contrato.financeiroVenda.valorLiquidoRepasse, moeda?.codigo)}
             />
             <div />
-            <Info label="% sobre venda" value={fmtPct(contrato.financeiroVenda.percentualSobreVenda)} />
+            <Info
+              label="% sobre venda"
+              value={fmtPct(contrato.financeiroVenda.percentualSobreVenda)}
+            />
             <Info
               label="% sobre venda parcial"
               value={fmtPct(contrato.financeiroVenda.percentualSobreVendaParcial)}

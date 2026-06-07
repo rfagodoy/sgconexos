@@ -12,10 +12,6 @@ export interface ElencoItem {
   papel: string;
   /** Fotos da pessoa caracterizada (data URLs). */
   fotos?: string[];
-  /** Personagem (legado, opcional). */
-  personagem?: string;
-  /** Valor pago (legado, opcional). */
-  valorPago?: number;
 }
 
 export interface LicenciamentoItem {
@@ -28,10 +24,6 @@ export interface LicenciamentoItem {
   ordem?: string;
   /** Data base — liquidação/fechamento de câmbio. */
   dataBase?: string;
-  paisId?: string;
-  janelaInicio?: string;
-  janelaFim?: string;
-  valor?: number;
   observacoes?: string;
 }
 
@@ -77,10 +69,6 @@ export const STATUS_PRODUTO_LABEL: Record<StatusProduto, string> = {
   ATIVO: "Ativo",
   INATIVO: "Inativo",
 };
-
-export function somaElenco(elenco: ElencoItem[]): number {
-  return elenco.reduce((acc, e) => acc + (e.valorPago ?? 0), 0);
-}
 
 export function fmtBRL(n: number | undefined): string {
   if (n == null || !Number.isFinite(n)) return "—";

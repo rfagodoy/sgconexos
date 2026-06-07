@@ -43,6 +43,11 @@ export interface Contrato {
   id: string;
   tipoContrato: TipoContrato;
   numeroContrato: string;
+  /** Disponível apenas em contratos do tipo Venda. */
+  instrumentoLicenciamento?: string;
+  /** Disponível apenas em contratos do tipo Venda. */
+  numeroContratoSUseLicenciamento?: string;
+  /** Disponível apenas em contratos do tipo Serviços Artísticos. */
   numeroContratoSUse?: string;
   partes: ParteContrato[];
   inicioVigencia: string; // ISO date (YYYY-MM-DD)

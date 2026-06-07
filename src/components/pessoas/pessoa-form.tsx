@@ -6,7 +6,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+} from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { pessoaSchema } from "@/lib/pessoas/schema";
 import {
@@ -47,6 +53,16 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
   );
   const [codigoSap, setCodigoSap] = useState(initial?.codigoSap ?? "");
   const [email, setEmail] = useState(initial?.email ?? "");
+
+  // ── novos campos ──────────────────────────────────────────────────────────
+  const [dataNascimento, setDataNascimento] = useState(
+    initial?.dataNascimento ?? "",
+  );
+  const [participanteFalecido, setParticipanteFalecido] = useState(
+    initial?.participanteFalecido ?? "",
+  );
+  // ─────────────────────────────────────────────────────────────────────────
+
   const [celulares, setCelulares] = useState<string[]>(
     initial?.telefonesCelular?.length ? initial.telefonesCelular : [""],
   );
@@ -60,6 +76,9 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
   const isPJBR = tipoCadastro === "PJ_BRASILEIRA";
   const isEstrangeiro =
     tipoCadastro === "PF_ESTRANGEIRA" || tipoCadastro === "PJ_ESTRANGEIRA";
+
+  // true quando o tipo é qualquer Pessoa Física
+  const isPF = isPFBR || tipoCadastro === "PF_ESTRANGEIRA";
 
   function updateList(
     list: string[],
@@ -87,6 +106,11 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
       ...(isPFBR ? { cpf } : {}),
       ...(isPJBR ? { cnpj } : {}),
       ...(isEstrangeiro ? { numeroIdentificacao } : {}),
+      // só inclui os campos de PF quando aplicável; valores vazios viram undefined
+      ...(isPF && dataNascimento ? { dataNascimento } : {}),
+      ...(isPF && participanteFalecido.trim()
+        ? { participanteFalecido: participanteFalecido.trim() }
+        : {}),
     };
 
     const result = pessoaSchema.safeParse(payload);
@@ -104,7 +128,9 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
 
     setErrors({});
     if (mode === "create") {
-      const created = createPessoa(result.data as Omit<Pessoa, "id" | "criadoEm" | "atualizadoEm">);
+      const created = createPessoa(
+        result.data as Omit<Pessoa, "id" | "criadoEm" | "atualizadoEm">,
+      );
       toast.success("Pessoa cadastrada com sucesso.");
       navigate({ to: "/cadastros/pessoas/$id", params: { id: created.id } });
     } else if (initial) {
@@ -175,12 +201,22 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
           )}
 
           {isPJBR && (
-            <Field label="CNPJ" required error={errors.cnpj}>
+            <Field
+              label="CNPJ"
+              required
+              error={errors.cnpj}
+              hint="Aceita o novo formato alfanumérico (jul/2026)"
+            >
               <Input
                 value={cnpj}
                 onChange={(e) => setCnpj(maskCNPJ(e.target.value))}
-                placeholder="00.000.000/0000-00"
-                inputMode="numeric"
+                placeholder="AB.CDE.FGH/IJKL-00"
+                maxLength={18}
+                inputMode="text"
+                autoCapitalize="characters"
+                spellCheck={false}
+                autoCorrect="off"
+                className="uppercase tracking-widest"
               />
             </Field>
           )}
@@ -194,11 +230,45 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
               <Input
                 value={numeroIdentificacao}
                 maxLength={15}
-                onChange={(e) => setNumeroIdentificacao(e.target.value.toUpperCase())}
+                onChange={(e) =>
+                  setNumeroIdentificacao(e.target.value.toUpperCase())
+                }
                 placeholder="Ex.: GB123456789"
               />
             </Field>
           )}
+
+          {/* ── campos exclusivos de Pessoa Física ────────────────────────── */}
+          {isPF && (
+            <Field
+              label="Data de nascimento"
+              error={errors.dataNascimento}
+            >
+              <Input
+                type="date"
+                value={dataNascimento}
+                onChange={(e) => setDataNascimento(e.target.value)}
+                // impede datas futuras
+                max={new Date().toISOString().split("T")[0]}
+              />
+            </Field>
+          )}
+
+          {isPF && (
+            <Field
+              label="Participante falecido"
+              error={errors.participanteFalecido}
+              hint={`${participanteFalecido.length}/50 caracteres`}
+            >
+              <Input
+                value={participanteFalecido}
+                maxLength={50}
+                onChange={(e) => setParticipanteFalecido(e.target.value)}
+                placeholder="Ex.: Falecido em 12/03/2020"
+              />
+            </Field>
+          )}
+          {/* ─────────────────────────────────────────────────────────────── */}
 
           <Field label="Código SAP" required error={errors.codigoSap}>
             <Input
@@ -210,7 +280,12 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
             />
           </Field>
 
-          <Field label="E-mail" required error={errors.email} className="sm:col-span-2">
+          <Field
+            label="E-mail"
+            required
+            error={errors.email}
+            className="sm:col-span-2"
+          >
             <Input
               type="email"
               value={email}
@@ -226,7 +301,8 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
         <CardHeader>
           <CardTitle className="text-base">Contatos</CardTitle>
           <CardDescription>
-            Telefones são opcionais. Você pode adicionar quantos forem necessários.
+            Telefones são opcionais. Você pode adicionar quantos forem
+            necessários.
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-6 lg:grid-cols-2">
@@ -248,9 +324,13 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
             placeholder="(XX) XXXX-XXXX"
             values={fixos}
             error={errors.telefonesFixo}
-            onChange={(idx, v) => updateList(fixos, setFixos, idx, maskFixo(v))}
+            onChange={(idx, v) =>
+              updateList(fixos, setFixos, idx, maskFixo(v))
+            }
             onAdd={() => setFixos([...fixos, ""])}
-            onRemove={(idx) => setFixos(fixos.filter((_, i) => i !== idx) || [""])}
+            onRemove={(idx) =>
+              setFixos(fixos.filter((_, i) => i !== idx) || [""])
+            }
           />
         </CardContent>
       </Card>
@@ -273,16 +353,20 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
   );
 }
 
+// ─── componentes internos ────────────────────────────────────────────────────
+
 function Field({
   label,
   required,
   error,
+  hint,
   children,
   className,
 }: {
   label: string;
   required?: boolean;
   error?: string;
+  hint?: string;
   children: React.ReactNode;
   className?: string;
 }) {
@@ -293,7 +377,12 @@ function Field({
         {required && <span className="ml-0.5 text-destructive">*</span>}
       </Label>
       {children}
-      {error && <p className="mt-1 text-xs font-medium text-destructive">{error}</p>}
+      {hint && !error && (
+        <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
+      )}
+      {error && (
+        <p className="mt-1 text-xs font-medium text-destructive">{error}</p>
+      )}
     </div>
   );
 }
@@ -344,7 +433,9 @@ function PhoneList({
           </div>
         ))}
       </div>
-      {error && <p className="mt-1 text-xs font-medium text-destructive">{error}</p>}
+      {error && (
+        <p className="mt-1 text-xs font-medium text-destructive">{error}</p>
+      )}
     </div>
   );
 }

@@ -11,6 +11,8 @@ import {
   Smartphone,
   Hash,
   IdCard,
+  Cake,
+  UserX,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -56,6 +58,11 @@ function PessoaDetailPage() {
     );
   }
 
+  // true para qualquer Pessoa Física
+  const isPF =
+    pessoa.tipoCadastro === "PF_BRASILEIRA" ||
+    pessoa.tipoCadastro === "PF_ESTRANGEIRA";
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -67,7 +74,9 @@ function PessoaDetailPage() {
           </Button>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-semibold tracking-tight">{pessoa.nome}</h1>
+              <h1 className="text-2xl font-semibold tracking-tight">
+                {pessoa.nome}
+              </h1>
               {pessoa.status === "ATIVO" ? (
                 <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">
                   Ativo
@@ -87,7 +96,9 @@ function PessoaDetailPage() {
             onClick={() => {
               toggleStatus(pessoa.id);
               toast.success(
-                pessoa.status === "ATIVO" ? "Pessoa inativada." : "Pessoa ativada.",
+                pessoa.status === "ATIVO"
+                  ? "Pessoa inativada."
+                  : "Pessoa ativada.",
               );
             }}
           >
@@ -124,10 +135,23 @@ function PessoaDetailPage() {
             <CardTitle className="text-base">Informações cadastrais</CardTitle>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2">
-            <Info icon={IdCard} label="Tipo de cadastro" value={TIPO_CADASTRO_LABEL[pessoa.tipoCadastro]} />
-            <Info icon={Hash} label="Código SAP" value={pessoa.codigoSap} mono />
-            {pessoa.cpf && <Info icon={IdCard} label="CPF" value={pessoa.cpf} mono />}
-            {pessoa.cnpj && <Info icon={IdCard} label="CNPJ" value={pessoa.cnpj} mono />}
+            <Info
+              icon={IdCard}
+              label="Tipo de cadastro"
+              value={TIPO_CADASTRO_LABEL[pessoa.tipoCadastro]}
+            />
+            <Info
+              icon={Hash}
+              label="Código SAP"
+              value={pessoa.codigoSap}
+              mono
+            />
+            {pessoa.cpf && (
+              <Info icon={IdCard} label="CPF" value={pessoa.cpf} mono />
+            )}
+            {pessoa.cnpj && (
+              <Info icon={IdCard} label="CNPJ" value={pessoa.cnpj} mono />
+            )}
             {pessoa.numeroIdentificacao && (
               <Info
                 icon={IdCard}
@@ -136,6 +160,26 @@ function PessoaDetailPage() {
                 mono
               />
             )}
+
+            {/* ── campos exclusivos de Pessoa Física ────────────────────── */}
+            {isPF && pessoa.dataNascimento && (
+              <Info
+                icon={Cake}
+                label="Data de nascimento"
+                value={new Date(
+                  pessoa.dataNascimento + "T00:00:00",
+                ).toLocaleDateString("pt-BR")}
+              />
+            )}
+            {isPF && pessoa.participanteFalecido && (
+              <Info
+                icon={UserX}
+                label="Participante falecido"
+                value={pessoa.participanteFalecido}
+              />
+            )}
+            {/* ─────────────────────────────────────────────────────────── */}
+
             <Info icon={Mail} label="E-mail" value={pessoa.email} />
           </CardContent>
         </Card>
@@ -145,9 +189,17 @@ function PessoaDetailPage() {
             <CardTitle className="text-base">Contatos</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 text-sm">
-            <ContactList icon={Smartphone} label="Celulares" values={pessoa.telefonesCelular} />
+            <ContactList
+              icon={Smartphone}
+              label="Celulares"
+              values={pessoa.telefonesCelular}
+            />
             <Separator />
-            <ContactList icon={Phone} label="Telefones fixos" values={pessoa.telefonesFixo} />
+            <ContactList
+              icon={Phone}
+              label="Telefones fixos"
+              values={pessoa.telefonesFixo}
+            />
           </CardContent>
         </Card>
 
@@ -177,7 +229,8 @@ function PessoaDetailPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Excluir cadastro?</AlertDialogTitle>
             <AlertDialogDescription>
-              Esta ação é permanente. Para preservar histórico, considere inativar.
+              Esta ação é permanente. Para preservar histórico, considere
+              inativar.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -217,7 +270,9 @@ function Info({
       </div>
       <div className="min-w-0">
         <p className="text-xs text-muted-foreground">{label}</p>
-        <p className={`text-sm font-medium ${mono ? "tabular-nums" : ""}`}>{value}</p>
+        <p className={`text-sm font-medium ${mono ? "tabular-nums" : ""}`}>
+          {value}
+        </p>
       </div>
     </div>
   );
@@ -252,4 +307,3 @@ function ContactList({
     </div>
   );
 }
-

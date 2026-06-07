@@ -47,11 +47,13 @@ const PAPEIS_SERVICOS: ParteContratoPapel[] = [
 ];
 
 type NumStr = string;
+
 const toNum = (s: NumStr): number => {
   if (s === "" || s == null) return NaN;
   const n = Number(s);
   return Number.isFinite(n) ? n : NaN;
 };
+
 const optNum = (s: NumStr): number | undefined => {
   if (s === "" || s == null) return undefined;
   const n = Number(s);
@@ -65,15 +67,29 @@ export function ContratoForm({ initial, mode }: Props) {
   const [tipoContrato, setTipoContrato] = useState<TipoContrato>(
     initial?.tipoContrato ?? "VENDA",
   );
-  const [numeroContrato, setNumeroContrato] = useState(initial?.numeroContrato ?? "");
-  const [numeroSUse, setNumeroSUse] = useState(initial?.numeroContratoSUse ?? "");
-  const [partes, setPartes] = useState<ParteContrato[]>(initial?.partes ?? []);
+  const [numeroContrato, setNumeroContrato] = useState(
+    initial?.tipoContrato === "VENDA" ? "" : (initial?.numeroContrato ?? ""),
+  );
+  const [instrumentoLicenciamento, setInstrumentoLicenciamento] = useState(
+    initial?.instrumentoLicenciamento ?? "",
+  );
+  const [numeroSUse, setNumeroSUse] = useState(
+    initial?.numeroContratoSUse ?? "",
+  );
+  const [numeroSUseLicenciamento, setNumeroSUseLicenciamento] = useState(
+    initial?.numeroContratoSUseLicenciamento ?? "",
+  );
+  const [partes, setPartes] = useState<ParteContrato[]>(
+    initial?.partes ?? [],
+  );
   const [inicio, setInicio] = useState(initial?.inicioVigencia ?? "");
   const [termino, setTermino] = useState(initial?.terminoVigencia ?? "");
   const [indiceId, setIndiceId] = useState(initial?.indiceReajusteId ?? "");
   const [moedaId, setMoedaId] = useState(initial?.moedaId ?? "");
   const [paisId, setPaisId] = useState(initial?.paisOrigemId ?? "");
-  const [dataAssinatura, setDataAssinatura] = useState(initial?.dataAssinatura ?? "");
+  const [dataAssinatura, setDataAssinatura] = useState(
+    initial?.dataAssinatura ?? "",
+  );
   const [observacoes, setObservacoes] = useState(initial?.observacoes ?? "");
 
   // ----- Financeiro (Venda) -----
@@ -105,6 +121,7 @@ export function ContratoForm({ initial, mode }: Props) {
   const [submitting, setSubmitting] = useState(false);
 
   const isServicos = tipoContrato === "SERVICOS_ARTISTICOS";
+  const isVenda = tipoContrato === "VENDA";
   const papeis = useMemo(
     () => (isServicos ? PAPEIS_SERVICOS : PAPEIS_VENDA),
     [isServicos],
@@ -127,7 +144,7 @@ export function ContratoForm({ initial, mode }: Props) {
     Number.isFinite(dd) ? dd : 0,
   );
 
-  // Se moeda passar a ser BRL, podemos preencher taxa 1 visualmente (opcional)
+  // Se moeda passar a ser BRL, preenche taxa 1 visualmente
   useEffect(() => {
     if (isBRL && taxaConversao === "") setTaxaConversao("1");
   }, [isBRL]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -167,8 +184,16 @@ export function ContratoForm({ initial, mode }: Props) {
 
     const payload = {
       tipoContrato,
-      numeroContrato,
-      numeroContratoSUse: numeroSUse || undefined,
+      numeroContrato: isVenda
+        ? (instrumentoLicenciamento || "")
+        : numeroContrato,
+      instrumentoLicenciamento: isVenda
+        ? instrumentoLicenciamento || undefined
+        : undefined,
+      numeroContratoSUse: isServicos ? (numeroSUse || undefined) : undefined,
+      numeroContratoSUseLicenciamento: isVenda
+        ? numeroSUseLicenciamento || undefined
+        : undefined,
       partes,
       inicioVigencia: inicio,
       terminoVigencia: termino,
@@ -188,9 +213,10 @@ export function ContratoForm({ initial, mode }: Props) {
       for (const issue of result.error.issues) {
         const key = issue.path.join(".") || "_";
         if (!fieldErrors[key]) fieldErrors[key] = issue.message;
-        // Também guarda só a raiz para mensagens curtas
-        const root = issue.path[0]?.toString();
-        if (root && !fieldErrors[root]) fieldErrors[root] = issue.message;
+        if (issue.path.length === 1) {
+          const root = issue.path[0].toString();
+          if (!fieldErrors[root]) fieldErrors[root] = issue.message;
+        }
       }
       setErrors(fieldErrors);
       setSubmitting(false);
@@ -200,6 +226,7 @@ export function ContratoForm({ initial, mode }: Props) {
 
     setErrors({});
     const data = result.data as Omit<Contrato, "id" | "criadoEm" | "atualizadoEm">;
+
     if (mode === "create") {
       const c = createContrato(data);
       toast.success("Contrato cadastrado.");
@@ -209,11 +236,13 @@ export function ContratoForm({ initial, mode }: Props) {
       toast.success("Contrato atualizado.");
       navigate({ to: "/contratos/$id", params: { id: initial.id } });
     }
+
     setSubmitting(false);
   }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
+      {/* ===== Tipo de contrato ===== */}
       <Card className={accent}>
         <CardHeader>
           <div className="flex items-center justify-between gap-3">
@@ -240,6 +269,10 @@ export function ContratoForm({ initial, mode }: Props) {
                 setPartes((arr) =>
                   arr.filter((p) => p.papel !== "INTERVENIENTE"),
                 );
+                setNumeroSUse("");
+              } else {
+                setNumeroSUseLicenciamento("");
+                setInstrumentoLicenciamento("");
               }
             }}
             className="grid gap-3 sm:grid-cols-2"
@@ -251,41 +284,91 @@ export function ContratoForm({ initial, mode }: Props) {
                 className="flex cursor-pointer items-center gap-3 rounded-md border border-input bg-background p-3 text-sm hover:bg-accent has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-accent"
               >
                 <RadioGroupItem value={t} id={`tipo-${t}`} />
-                <span>{t === "VENDA" ? "Venda" : "Serviços artísticos"}</span>
+                <span>
+                  {t === "VENDA" ? "Venda" : "Serviços artísticos"}
+                </span>
               </label>
             ))}
           </RadioGroup>
         </CardContent>
       </Card>
 
+      {/* ===== Identificação ===== */}
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Identificação</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-2">
-          <Field label="Número do contrato" required error={errors.numeroContrato}>
-            <Input
-              value={numeroContrato}
-              maxLength={25}
-              onChange={(e) => setNumeroContrato(e.target.value)}
-              placeholder="Ex.: VND-2025-0001"
-            />
-          </Field>
-          <Field label="Número do contrato (sUse)" error={errors.numeroContratoSUse}>
-            <Input
-              value={numeroSUse}
-              maxLength={25}
-              onChange={(e) => setNumeroSUse(e.target.value)}
-              placeholder="Opcional"
-            />
-          </Field>
+          {/* Serviços Artísticos: campo de número do contrato */}
+          {isServicos && (
+            <Field
+              label="Instrumento de prestação de serviços artísticos"
+              required
+              error={errors.numeroContrato}
+            >
+              <Input
+                value={numeroContrato}
+                maxLength={25}
+                onChange={(e) => setNumeroContrato(e.target.value)}
+                placeholder="Ex.: SA-2025-0001"
+              />
+            </Field>
+          )}
+
+          {/* Serviços Artísticos: sUse / SAP */}
+          {isServicos && (
+            <Field
+              label="Cadastro sUse - Contrato de prestação de serviços e/ou Cadastro SAP"
+              error={errors.numeroContratoSUse}
+            >
+              <Input
+                value={numeroSUse}
+                maxLength={25}
+                onChange={(e) => setNumeroSUse(e.target.value)}
+                placeholder="Opcional"
+              />
+            </Field>
+          )}
+
+          {/* Venda: instrumento de licenciamento (campo principal) */}
+          {isVenda && (
+            <Field
+              label="Instrumento de licenciamento"
+              required
+              error={errors.instrumentoLicenciamento}
+            >
+              <Input
+                value={instrumentoLicenciamento}
+                maxLength={25}
+                onChange={(e) => setInstrumentoLicenciamento(e.target.value)}
+                placeholder="Ex.: LIC-2025-0001"
+              />
+            </Field>
+          )}
+
+          {/* Venda: cadastro sUse licenciamento */}
+          {isVenda && (
+            <Field
+              label="Cadastro sUse — Contrato licenciamento"
+              error={errors.numeroContratoSUseLicenciamento}
+            >
+              <Input
+                value={numeroSUseLicenciamento}
+                maxLength={25}
+                onChange={(e) => setNumeroSUseLicenciamento(e.target.value)}
+                placeholder="Opcional"
+              />
+            </Field>
+          )}
         </CardContent>
       </Card>
 
+      {/* ===== Envolvidos ===== */}
       <Card>
         <CardHeader>
           <CardTitle className="text-base">
-            Envolvidos {isServicos && <span className="text-destructive">*</span>}
+            Envolvidos{" "}
+            {isServicos && <span className="text-destructive">*</span>}
           </CardTitle>
           <CardDescription>
             {isServicos
@@ -303,15 +386,28 @@ export function ContratoForm({ initial, mode }: Props) {
         </CardContent>
       </Card>
 
+      {/* ===== Vigência e assinatura ===== */}
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Vigência e assinatura</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-3">
-          <Field label="Início da vigência" required error={errors.inicioVigencia}>
-            <Input type="date" value={inicio} onChange={(e) => setInicio(e.target.value)} />
+          <Field
+            label="Início da vigência"
+            required
+            error={errors.inicioVigencia}
+          >
+            <Input
+              type="date"
+              value={inicio}
+              onChange={(e) => setInicio(e.target.value)}
+            />
           </Field>
-          <Field label="Término da vigência" required error={errors.terminoVigencia}>
+          <Field
+            label="Término da vigência"
+            required
+            error={errors.terminoVigencia}
+          >
             <Input
               type="date"
               value={termino}
@@ -319,7 +415,11 @@ export function ContratoForm({ initial, mode }: Props) {
               onChange={(e) => setTermino(e.target.value)}
             />
           </Field>
-          <Field label="Data de assinatura" required error={errors.dataAssinatura}>
+          <Field
+            label="Data de assinatura"
+            required
+            error={errors.dataAssinatura}
+          >
             <Input
               type="date"
               value={dataAssinatura}
@@ -329,6 +429,7 @@ export function ContratoForm({ initial, mode }: Props) {
         </CardContent>
       </Card>
 
+      {/* ===== Financeiro e origem ===== */}
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Financeiro e origem</CardTitle>
@@ -368,21 +469,25 @@ export function ContratoForm({ initial, mode }: Props) {
           <CardHeader>
             <div className="flex items-center gap-2">
               <Calculator className="h-4 w-4 text-amber-600" />
-              <CardTitle className="text-base">Valores e percentuais (Venda)</CardTitle>
+              <CardTitle className="text-base">
+                Valores e percentuais (Venda)
+              </CardTitle>
             </div>
             <CardDescription>
               {isBRL
                 ? "Moeda BRL: taxa de conversão fixada em 1."
                 : moedaSelecionada
-                ? `Moeda ${moedaSelecionada.codigo}: informe a taxa de conversão.`
-                : "Selecione a moeda para habilitar o cálculo."}
+                  ? `Moeda ${moedaSelecionada.codigo}: informe a taxa de conversão.`
+                  : "Selecione a moeda para habilitar o cálculo."}
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-3">
             <Field
               label="Venda bruta"
               required
-              error={errors["financeiroVenda.vendaBruta"] ?? errors.financeiroVenda}
+              error={
+                errors["financeiroVenda.vendaBruta"] ?? errors.financeiroVenda
+              }
               hint="10 dígitos · 2 decimais"
             >
               <Input
@@ -506,7 +611,10 @@ export function ContratoForm({ initial, mode }: Props) {
             <Field
               label="% sobre reexibição"
               required
-              error={errors["financeiroServicos.percentualSobreReexibicao"]}
+              error={
+                errors["financeiroServicos.percentualSobreReexibicao"] ??
+                errors.financeiroServicos
+              }
               hint="0 a 100 · 2 decimais"
             >
               <Input
@@ -522,7 +630,9 @@ export function ContratoForm({ initial, mode }: Props) {
             </Field>
             <Field
               label="% sobre reexibição parcial"
-              error={errors["financeiroServicos.percentualSobreReexibicaoParcial"]}
+              error={
+                errors["financeiroServicos.percentualSobreReexibicaoParcial"]
+              }
               hint="Opcional · 0 a 100"
             >
               <Input
@@ -540,6 +650,7 @@ export function ContratoForm({ initial, mode }: Props) {
         </Card>
       )}
 
+      {/* ===== Observações ===== */}
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Observações</CardTitle>
@@ -558,17 +669,23 @@ export function ContratoForm({ initial, mode }: Props) {
       <Separator />
 
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button type="button" variant="outline" onClick={() => navigate({ to: "/contratos" })}>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => navigate({ to: "/contratos" })}
+        >
           <X /> Cancelar
         </Button>
         <Button type="submit" disabled={submitting}>
-          <Save /> {mode === "create" ? "Cadastrar" : "Salvar alterações"}
+          <Save />
+          {mode === "create" ? "Cadastrar" : "Salvar alterações"}
         </Button>
       </div>
     </form>
   );
 }
 
+// ===== Componente auxiliar Field =====
 function Field({
   label,
   required,
@@ -594,7 +711,9 @@ function Field({
       {hint && !error && (
         <p className="mt-1 text-[11px] text-muted-foreground">{hint}</p>
       )}
-      {error && <p className="mt-1 text-xs font-medium text-destructive">{error}</p>}
+      {error && (
+        <p className="mt-1 text-xs font-medium text-destructive">{error}</p>
+      )}
     </div>
   );
 }

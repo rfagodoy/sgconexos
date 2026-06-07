@@ -1,5 +1,7 @@
 // Máscaras e validadores para CPF, CNPJ, telefones.
 
+export { cnpjMask as maskCNPJ, cnpjIsValid as isValidCNPJ } from "./cnpj";
+
 export const onlyDigits = (s: string) => s.replace(/\D/g, "");
 
 export function maskCPF(value: string): string {
@@ -8,15 +10,6 @@ export function maskCPF(value: string): string {
     .replace(/(\d{3})(\d)/, "$1.$2")
     .replace(/(\d{3})\.(\d{3})(\d)/, "$1.$2.$3")
     .replace(/(\d{3})\.(\d{3})\.(\d{3})(\d)/, "$1.$2.$3-$4");
-}
-
-export function maskCNPJ(value: string): string {
-  const d = onlyDigits(value).slice(0, 14);
-  return d
-    .replace(/^(\d{2})(\d)/, "$1.$2")
-    .replace(/^(\d{2})\.(\d{3})(\d)/, "$1.$2.$3")
-    .replace(/\.(\d{3})(\d)/, ".$1/$2")
-    .replace(/(\d{4})(\d)/, "$1-$2");
 }
 
 export function maskCelular(value: string): string {
@@ -47,23 +40,6 @@ export function isValidCPF(value: string): boolean {
   let d2 = (sum * 10) % 11;
   if (d2 === 10) d2 = 0;
   return d2 === parseInt(cpf[10]);
-}
-
-export function isValidCNPJ(value: string): boolean {
-  const cnpj = onlyDigits(value);
-  if (cnpj.length !== 14) return false;
-  if (/^(\d)\1{13}$/.test(cnpj)) return false;
-  const calc = (len: number) => {
-    const weights =
-      len === 12
-        ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
-        : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
-    let sum = 0;
-    for (let i = 0; i < len; i++) sum += parseInt(cnpj[i]) * weights[i];
-    const r = sum % 11;
-    return r < 2 ? 0 : 11 - r;
-  };
-  return calc(12) === parseInt(cnpj[12]) && calc(13) === parseInt(cnpj[13]);
 }
 
 export const isValidCelular = (v: string) => onlyDigits(v).length === 11;

@@ -1,7 +1,16 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { Save, FileText, Users, Globe2, Repeat2, Plus, Trash2 } from "lucide-react";
+import {
+  Save,
+  FileText,
+  Users,
+  Globe2,
+  Repeat2,
+  Plus,
+  Trash2,
+  Sparkles,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -21,16 +30,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { tiposObraStore, paisesStore, funcoesStore, orcamentoStore } from "@/lib/lookups/stores";
+import {
+  tiposObraStore,
+  funcoesStore,
+  orcamentoStore,
+} from "@/lib/lookups/stores";
 import { usePessoas } from "@/lib/pessoas/store";
 import { useContratos } from "@/lib/contratos/store";
 import {
@@ -39,7 +44,6 @@ import {
   type LicenciamentoItem,
   type ReexibicaoItem,
   fmtBRL,
-  somaElenco,
 } from "@/lib/produtos/types";
 import { produtoSchema } from "@/lib/produtos/schema";
 import { createProduto, updateProduto } from "@/lib/produtos/store";
@@ -55,20 +59,21 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Sparkles } from "lucide-react";
 
 interface Props {
   initial?: Produto;
   mode: "create" | "edit";
 }
 
-const uid = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+const uid = (p: string) =>
+  `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
 const toNum = (s: string): number => {
   if (!s) return NaN;
   const n = Number(s);
   return Number.isFinite(n) ? n : NaN;
 };
+
 const optNum = (s: string): number | undefined => {
   if (!s) return undefined;
   const n = Number(s);
@@ -77,11 +82,6 @@ const optNum = (s: string): number | undefined => {
 
 export function ProdutoForm({ initial, mode }: Props) {
   const navigate = useNavigate();
-  const tiposObra = tiposObraStore.use();
-  const paises = paisesStore.use();
-  const funcoes = funcoesStore.use();
-  const pessoas = usePessoas();
-  const contratos = useContratos();
 
   const [aba, setAba] = useState("produto");
 
@@ -91,10 +91,18 @@ export function ProdutoForm({ initial, mode }: Props) {
   const [numeroCapitulos, setNumeroCapitulos] = useState<string>(
     initial?.numeroCapitulos?.toString() ?? "",
   );
-  const [dataInicioGravacao, setDataInicioGravacao] = useState(initial?.dataInicioGravacao ?? "");
-  const [dataFimGravacao, setDataFimGravacao] = useState(initial?.dataFimGravacao ?? "");
-  const [dataInicioExibicao, setDataInicioExibicao] = useState(initial?.dataInicioExibicao ?? "");
-  const [dataFimExibicao, setDataFimExibicao] = useState(initial?.dataFimExibicao ?? "");
+  const [dataInicioGravacao, setDataInicioGravacao] = useState(
+    initial?.dataInicioGravacao ?? "",
+  );
+  const [dataFimGravacao, setDataFimGravacao] = useState(
+    initial?.dataFimGravacao ?? "",
+  );
+  const [dataInicioExibicao, setDataInicioExibicao] = useState(
+    initial?.dataInicioExibicao ?? "",
+  );
+  const [dataFimExibicao, setDataFimExibicao] = useState(
+    initial?.dataFimExibicao ?? "",
+  );
   const [totalPagoElenco, setTotalPagoElenco] = useState<string>(
     initial?.totalPagoElenco?.toString() ?? "",
   );
@@ -104,12 +112,12 @@ export function ProdutoForm({ initial, mode }: Props) {
   const [licenciamentos, setLicenciamentos] = useState<LicenciamentoItem[]>(
     initial?.licenciamentos ?? [],
   );
-  const [reexibicoes, setReexibicoes] = useState<ReexibicaoItem[]>(initial?.reexibicoes ?? []);
+  const [reexibicoes, setReexibicoes] = useState<ReexibicaoItem[]>(
+    initial?.reexibicoes ?? [],
+  );
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
-
-  const totalElencoCalculado = useMemo(() => somaElenco(elenco), [elenco]);
 
   function buildPayload(status: Produto["status"]) {
     return {
@@ -145,7 +153,9 @@ export function ProdutoForm({ initial, mode }: Props) {
   function handleSalvarFinal(e: React.FormEvent) {
     e.preventDefault();
     setSubmitting(true);
-    const payload = buildPayload(initial?.status === "INATIVO" ? "INATIVO" : "ATIVO");
+    const payload = buildPayload(
+      initial?.status === "INATIVO" ? "INATIVO" : "ATIVO",
+    );
     const result = produtoSchema.safeParse(payload);
     if (!result.success) {
       const fe: Record<string, string> = {};
@@ -201,7 +211,11 @@ export function ProdutoForm({ initial, mode }: Props) {
           >
             Cancelar
           </Button>
-          <Button type="button" variant="secondary" onClick={handleSalvarRascunho}>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={handleSalvarRascunho}
+          >
             <FileText /> Salvar rascunho
           </Button>
           <Button type="submit" disabled={submitting}>
@@ -219,7 +233,8 @@ export function ProdutoForm({ initial, mode }: Props) {
             <Users className="mr-1 h-4 w-4" /> Elenco ({elenco.length})
           </TabsTrigger>
           <TabsTrigger value="licenciamento">
-            <Globe2 className="mr-1 h-4 w-4" /> Licenciamento ({licenciamentos.length})
+            <Globe2 className="mr-1 h-4 w-4" /> Licenciamento (
+            {licenciamentos.length})
           </TabsTrigger>
           <TabsTrigger value="reexibicoes">
             <Repeat2 className="mr-1 h-4 w-4" /> Reexibições ({reexibicoes.length})
@@ -237,20 +252,7 @@ export function ProdutoForm({ initial, mode }: Props) {
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-2">
               <Field label="Tipo de obra" required error={errors.tipoObraId}>
-                <Select value={tipoObraId} onValueChange={setTipoObraId}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Selecione" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {tiposObra
-                      .filter((t) => t.status === "ATIVO")
-                      .map((t) => (
-                        <SelectItem key={t.id} value={t.id}>
-                          {t.codigo} — {t.nome}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
+                <TipoObraSelect value={tipoObraId} onChange={setTipoObraId} />
               </Field>
               <Field label="Título da obra" required error={errors.titulo}>
                 <Input
@@ -272,13 +274,14 @@ export function ProdutoForm({ initial, mode }: Props) {
                   min={1}
                   max={999}
                   value={numeroCapitulos}
-                  onChange={(e) => setNumeroCapitulos(e.target.value.slice(0, 3))}
+                  onChange={(e) =>
+                    setNumeroCapitulos(e.target.value.slice(0, 3))
+                  }
                 />
               </Field>
               <Field
                 label="Total pago ao elenco"
                 error={errors.totalPagoElenco}
-                hint={`Calculado pelos itens: ${fmtBRL(totalElencoCalculado)}`}
               >
                 <Input
                   type="number"
@@ -298,14 +301,22 @@ export function ProdutoForm({ initial, mode }: Props) {
               <CardTitle className="text-base">Período de gravação</CardTitle>
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-2">
-              <Field label="Início da gravação" required error={errors.dataInicioGravacao}>
+              <Field
+                label="Início da gravação"
+                required
+                error={errors.dataInicioGravacao}
+              >
                 <Input
                   type="date"
                   value={dataInicioGravacao}
                   onChange={(e) => setDataInicioGravacao(e.target.value)}
                 />
               </Field>
-              <Field label="Final da gravação" required error={errors.dataFimGravacao}>
+              <Field
+                label="Final da gravação"
+                required
+                error={errors.dataFimGravacao}
+              >
                 <Input
                   type="date"
                   value={dataFimGravacao}
@@ -321,14 +332,22 @@ export function ProdutoForm({ initial, mode }: Props) {
               <CardTitle className="text-base">Período de exibição</CardTitle>
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-2">
-              <Field label="Início da exibição" required error={errors.dataInicioExibicao}>
+              <Field
+                label="Início da exibição"
+                required
+                error={errors.dataInicioExibicao}
+              >
                 <Input
                   type="date"
                   value={dataInicioExibicao}
                   onChange={(e) => setDataInicioExibicao(e.target.value)}
                 />
               </Field>
-              <Field label="Término da exibição" required error={errors.dataFimExibicao}>
+              <Field
+                label="Término da exibição"
+                required
+                error={errors.dataFimExibicao}
+              >
                 <Input
                   type="date"
                   value={dataFimExibicao}
@@ -347,8 +366,9 @@ export function ProdutoForm({ initial, mode }: Props) {
               <div>
                 <CardTitle className="text-base">Elenco</CardTitle>
                 <CardDescription>
-                  Selecione o contrato de Serviços Artísticos e, a partir dele, a pessoa
-                  física vinculada. Um mesmo contrato pode ser usado mais de uma vez.
+                  Selecione o contrato de Serviços Artísticos e, a partir dele,
+                  a pessoa física vinculada. Um mesmo contrato pode ser usado
+                  mais de uma vez.
                 </CardDescription>
               </div>
               <Button
@@ -363,8 +383,6 @@ export function ProdutoForm({ initial, mode }: Props) {
                       pessoaId: "",
                       funcaoId: "",
                       papel: "",
-                      personagem: "",
-                      valorPago: undefined,
                       fotos: [],
                     },
                   ])
@@ -396,11 +414,6 @@ export function ProdutoForm({ initial, mode }: Props) {
                   }
                 />
               ))}
-              {elenco.length > 0 && (
-                <p className="text-right text-sm font-medium">
-                  Soma dos valores: {fmtBRL(totalElencoCalculado)}
-                </p>
-              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -412,8 +425,9 @@ export function ProdutoForm({ initial, mode }: Props) {
               <div>
                 <CardTitle className="text-base">Licenciamento</CardTitle>
                 <CardDescription>
-                  Vincule um ou mais contratos do tipo <strong>Venda</strong> ao produto e
-                  complemente orçamento, ordem, data base e observações.
+                  Vincule um ou mais contratos do tipo <strong>Venda</strong>{" "}
+                  ao produto e complemente orçamento, ordem, data base e
+                  observações.
                 </CardDescription>
               </div>
               <div className="flex gap-2">
@@ -428,7 +442,12 @@ export function ProdutoForm({ initial, mode }: Props) {
                   }
                   onConfirm={() => {
                     if (!initial) return;
-                    const produto = { ...initial, titulo, elenco, licenciamentos };
+                    const produto = {
+                      ...initial,
+                      titulo,
+                      elenco,
+                      licenciamentos,
+                    };
                     const res = gerarConexosVenda(produto);
                     toast.success(
                       `${res.criados} conexo(s) de venda gerado(s) para o elenco.`,
@@ -439,7 +458,10 @@ export function ProdutoForm({ initial, mode }: Props) {
                   type="button"
                   size="sm"
                   onClick={() =>
-                    setLicenciamentos((arr) => [...arr, { id: uid("lc") }])
+                    setLicenciamentos((arr) => [
+                      ...arr,
+                      { id: uid("lc") },
+                    ])
                   }
                 >
                   <Plus /> Adicionar
@@ -461,11 +483,15 @@ export function ProdutoForm({ initial, mode }: Props) {
                   errorsBase={`licenciamentos.${idx}`}
                   onChange={(patch) =>
                     setLicenciamentos((arr) =>
-                      arr.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
+                      arr.map((x, i) =>
+                        i === idx ? { ...x, ...patch } : x,
+                      ),
                     )
                   }
                   onRemove={() =>
-                    setLicenciamentos((arr) => arr.filter((_, i) => i !== idx))
+                    setLicenciamentos((arr) =>
+                      arr.filter((_, i) => i !== idx),
+                    )
                   }
                 />
               ))}
@@ -480,8 +506,8 @@ export function ProdutoForm({ initial, mode }: Props) {
               <div>
                 <CardTitle className="text-base">Reexibições</CardTitle>
                 <CardDescription>
-                  Registro das reprises da obra. Cada reexibição pode gerar conexos
-                  para todo o elenco.
+                  Registro das reprises da obra. Cada reexibição pode gerar
+                  conexos para todo o elenco.
                 </CardDescription>
               </div>
               <div className="flex gap-2">
@@ -502,7 +528,12 @@ export function ProdutoForm({ initial, mode }: Props) {
                   }
                   onConfirm={() => {
                     if (!initial) return;
-                    const produto = { ...initial, titulo, elenco, reexibicoes };
+                    const produto = {
+                      ...initial,
+                      titulo,
+                      elenco,
+                      reexibicoes,
+                    };
                     const res = gerarConexosReexibicao(produto);
                     toast.success(
                       `${res.criados} conexo(s) de reexibição gerado(s).`,
@@ -518,7 +549,7 @@ export function ProdutoForm({ initial, mode }: Props) {
                       {
                         id: uid("rx"),
                         data: "",
-                        dataBase: dataFimGravacao || "",
+                        dataBase: "",        // ✅ sempre vazio ao adicionar
                       },
                     ])
                   }
@@ -542,11 +573,15 @@ export function ProdutoForm({ initial, mode }: Props) {
                   errorsBase={`reexibicoes.${idx}`}
                   onChange={(patch) =>
                     setReexibicoes((arr) =>
-                      arr.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
+                      arr.map((x, i) =>
+                        i === idx ? { ...x, ...patch } : x,
+                      ),
                     )
                   }
                   onRemove={() =>
-                    setReexibicoes((arr) => arr.filter((_, i) => i !== idx))
+                    setReexibicoes((arr) =>
+                      arr.filter((_, i) => i !== idx),
+                    )
                   }
                 />
               ))}
@@ -558,6 +593,39 @@ export function ProdutoForm({ initial, mode }: Props) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// TipoObraSelect
+// ---------------------------------------------------------------------------
+function TipoObraSelect({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const tiposObra = tiposObraStore.use();
+
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger>
+        <SelectValue placeholder="Selecione" />
+      </SelectTrigger>
+      <SelectContent>
+        {tiposObra
+          .filter((t) => t.status === "ATIVO")
+          .map((t) => (
+            <SelectItem key={t.id} value={t.id}>
+              {t.codigo} — {t.nome}
+            </SelectItem>
+          ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Field
+// ---------------------------------------------------------------------------
 function Field({
   label,
   required,
@@ -574,15 +642,20 @@ function Field({
   return (
     <div className="space-y-1.5">
       <Label className="text-sm">
-      {label} {required && <span className="text-destructive">*</span>}
+        {label} {required && <span className="text-destructive">*</span>}
       </Label>
       {children}
-      {hint && !error && <p className="text-xs text-muted-foreground">{hint}</p>}
+      {hint && !error && (
+        <p className="text-xs text-muted-foreground">{hint}</p>
+      )}
       {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
   );
 }
 
+// ---------------------------------------------------------------------------
+// ElencoRow
+// ---------------------------------------------------------------------------
 function ElencoRow({
   index,
   item,
@@ -605,7 +678,8 @@ function ElencoRow({
   const contratosArt = useMemo(
     () =>
       contratos.filter(
-        (c) => c.tipoContrato === "SERVICOS_ARTISTICOS" && c.status === "ATIVO",
+        (c) =>
+          c.tipoContrato === "SERVICOS_ARTISTICOS" && c.status === "ATIVO",
       ),
     [contratos],
   );
@@ -618,7 +692,8 @@ function ElencoRow({
     return pessoas.filter(
       (p) =>
         ids.has(p.id) &&
-        (p.tipoCadastro === "PF_BRASILEIRA" || p.tipoCadastro === "PF_ESTRANGEIRA"),
+        (p.tipoCadastro === "PF_BRASILEIRA" ||
+          p.tipoCadastro === "PF_ESTRANGEIRA"),
     );
   }, [contratoSel, pessoas]);
 
@@ -661,15 +736,16 @@ function ElencoRow({
       <div className="grid gap-3 md:grid-cols-2">
         <div>
           <Label className="text-xs">
-            Contrato (Serviços artísticos) <span className="text-destructive">*</span>
+            Contrato (Serviços artísticos){" "}
+            <span className="text-destructive">*</span>
           </Label>
           <Select
             value={item.contratoId}
-            onValueChange={(v) =>
-              onChange({ contratoId: v, pessoaId: "" })
-            }
+            onValueChange={(v) => onChange({ contratoId: v, pessoaId: "" })}
           >
-            <SelectTrigger><SelectValue placeholder="Selecione um contrato" /></SelectTrigger>
+            <SelectTrigger>
+              <SelectValue placeholder="Selecione um contrato" />
+            </SelectTrigger>
             <SelectContent>
               {contratosArt.length === 0 && (
                 <div className="px-2 py-1.5 text-xs text-muted-foreground">
@@ -684,12 +760,15 @@ function ElencoRow({
             </SelectContent>
           </Select>
           {err("contratoId") && (
-            <p className="mt-1 text-xs text-destructive">{err("contratoId")}</p>
+            <p className="mt-1 text-xs text-destructive">
+              {err("contratoId")}
+            </p>
           )}
         </div>
         <div>
           <Label className="text-xs">
-            Pessoa (PF do contrato) <span className="text-destructive">*</span>
+            Pessoa (PF do contrato){" "}
+            <span className="text-destructive">*</span>
           </Label>
           <Select
             value={item.pessoaId}
@@ -698,7 +777,11 @@ function ElencoRow({
           >
             <SelectTrigger>
               <SelectValue
-                placeholder={contratoSel ? "Selecione a pessoa" : "Escolha o contrato primeiro"}
+                placeholder={
+                  contratoSel
+                    ? "Selecione a pessoa"
+                    : "Escolha o contrato primeiro"
+                }
               />
             </SelectTrigger>
             <SelectContent>
@@ -708,7 +791,9 @@ function ElencoRow({
                 </div>
               )}
               {pessoasElegiveis.map((p) => (
-                <SelectItem key={p.id} value={p.id}>{p.nome}</SelectItem>
+                <SelectItem key={p.id} value={p.id}>
+                  {p.nome}
+                </SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -724,7 +809,9 @@ function ElencoRow({
             value={item.funcaoId}
             onValueChange={(v) => onChange({ funcaoId: v })}
           >
-            <SelectTrigger><SelectValue placeholder="Selecione" /></SelectTrigger>
+            <SelectTrigger>
+              <SelectValue placeholder="Selecione" />
+            </SelectTrigger>
             <SelectContent>
               {funcoes.map((f) => (
                 <SelectItem key={f.id} value={f.id}>
@@ -751,27 +838,6 @@ function ElencoRow({
             <p className="mt-1 text-xs text-destructive">{err("papel")}</p>
           )}
         </div>
-        <div>
-          <Label className="text-xs">Personagem (opcional)</Label>
-          <Input
-            value={item.personagem ?? ""}
-            maxLength={100}
-            onChange={(e) => onChange({ personagem: e.target.value })}
-          />
-        </div>
-        <div>
-          <Label className="text-xs">Valor pago (opcional)</Label>
-          <Input
-            type="number"
-            step="0.01"
-            min={0}
-            value={item.valorPago ?? ""}
-            onChange={(e) => {
-              const v = e.target.value;
-              onChange({ valorPago: v ? Number(v) : undefined });
-            }}
-          />
-        </div>
       </div>
       <div>
         <Label className="text-xs">Fotos do personagem</Label>
@@ -787,8 +853,15 @@ function ElencoRow({
         {item.fotos && item.fotos.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-2">
             {item.fotos.map((src, i) => (
-              <div key={i} className="relative h-20 w-20 overflow-hidden rounded-md border">
-                <img src={src} alt={`Foto ${i + 1}`} className="h-full w-full object-cover" />
+              <div
+                key={i}
+                className="relative h-20 w-20 overflow-hidden rounded-md border"
+              >
+                <img
+                  src={src}
+                  alt={`Foto ${i + 1}`}
+                  className="h-full w-full object-cover"
+                />
                 <button
                   type="button"
                   onClick={() => removeFoto(i)}
@@ -806,6 +879,9 @@ function ElencoRow({
   );
 }
 
+// ---------------------------------------------------------------------------
+// GerarConexosButton
+// ---------------------------------------------------------------------------
 function GerarConexosButton({
   disabled,
   reason,
@@ -817,7 +893,13 @@ function GerarConexosButton({
 }) {
   if (disabled) {
     return (
-      <Button type="button" size="sm" variant="outline" disabled title={reason}>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled
+        title={reason}
+      >
         <Sparkles /> Gerar conexos de venda
       </Button>
     );
@@ -833,20 +915,25 @@ function GerarConexosButton({
         <AlertDialogHeader>
           <AlertDialogTitle>Gerar conexos de venda?</AlertDialogTitle>
           <AlertDialogDescription>
-            Será gravado um registro de conexo (origem = <strong>Venda</strong>) para
-            cada integrante do elenco do produto. Conexos de venda anteriores deste
-            produto serão substituídos.
+            Será gravado um registro de conexo (origem ={" "}
+            <strong>Venda</strong>) para cada integrante do elenco do produto.
+            Conexos de venda anteriores deste produto serão substituídos.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancelar</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>Confirmar geração</AlertDialogAction>
+          <AlertDialogAction onClick={onConfirm}>
+            Confirmar geração
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
   );
 }
 
+// ---------------------------------------------------------------------------
+// LicenciamentoRow
+// ---------------------------------------------------------------------------
 function LicenciamentoRow({
   index,
   item,
@@ -862,7 +949,6 @@ function LicenciamentoRow({
   onChange: (patch: Partial<LicenciamentoItem>) => void;
   onRemove: () => void;
 }) {
-  const paises = paisesStore.use();
   const orcamentos = orcamentoStore.use();
   const contratos = useContratos();
   const contratosVenda = useMemo(
@@ -897,7 +983,9 @@ function LicenciamentoRow({
             value={item.contratoId ?? ""}
             onValueChange={(v) => onChange({ contratoId: v })}
           >
-            <SelectTrigger><SelectValue placeholder="Selecione um contrato de venda" /></SelectTrigger>
+            <SelectTrigger>
+              <SelectValue placeholder="Selecione um contrato de venda" />
+            </SelectTrigger>
             <SelectContent>
               {contratosVenda.length === 0 && (
                 <div className="px-2 py-1.5 text-xs text-muted-foreground">
@@ -918,7 +1006,9 @@ function LicenciamentoRow({
             value={item.orcamentoId ?? ""}
             onValueChange={(v) => onChange({ orcamentoId: v })}
           >
-            <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+            <SelectTrigger>
+              <SelectValue placeholder="—" />
+            </SelectTrigger>
             <SelectContent>
               {orcamentos.length === 0 && (
                 <div className="px-2 py-1.5 text-xs text-muted-foreground">
@@ -940,13 +1030,16 @@ function LicenciamentoRow({
             maxLength={10}
             value={item.ordem ?? ""}
             onChange={(e) =>
-              onChange({ ordem: e.target.value.replace(/\D/g, "").slice(0, 10) })
+              onChange({
+                ordem: e.target.value.replace(/\D/g, "").slice(0, 10),
+              })
             }
           />
         </div>
         <div>
           <Label className="text-xs">
-            Data base {item.contratoId && <span className="text-destructive">*</span>}
+            Data base{" "}
+            {item.contratoId && <span className="text-destructive">*</span>}
           </Label>
           <Input
             type="date"
@@ -956,50 +1049,6 @@ function LicenciamentoRow({
           {err("dataBase") && (
             <p className="mt-1 text-xs text-destructive">{err("dataBase")}</p>
           )}
-        </div>
-        <div>
-          <Label className="text-xs">País</Label>
-          <Select
-            value={item.paisId ?? ""}
-            onValueChange={(v) => onChange({ paisId: v })}
-          >
-            <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
-            <SelectContent>
-              {paises.map((p) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {p.codigo} — {p.nome}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div>
-          <Label className="text-xs">Valor</Label>
-          <Input
-            type="number"
-            step="0.01"
-            min={0}
-            value={item.valor ?? ""}
-            onChange={(e) =>
-              onChange({ valor: e.target.value ? Number(e.target.value) : undefined })
-            }
-          />
-        </div>
-        <div className="md:col-span-2">
-          <Label className="text-xs">Janela (opcional)</Label>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <Input
-              type="date"
-              value={item.janelaInicio ?? ""}
-              onChange={(e) => onChange({ janelaInicio: e.target.value })}
-            />
-            <Input
-              type="date"
-              value={item.janelaFim ?? ""}
-              min={item.janelaInicio || undefined}
-              onChange={(e) => onChange({ janelaFim: e.target.value })}
-            />
-          </div>
         </div>
         <div className="md:col-span-2">
           <Label className="text-xs">Observações</Label>
@@ -1015,6 +1064,9 @@ function LicenciamentoRow({
   );
 }
 
+// ---------------------------------------------------------------------------
+// GerarConexosReexibicaoButton
+// ---------------------------------------------------------------------------
 function GerarConexosReexibicaoButton({
   disabled,
   reason,
@@ -1026,7 +1078,13 @@ function GerarConexosReexibicaoButton({
 }) {
   if (disabled) {
     return (
-      <Button type="button" size="sm" variant="outline" disabled title={reason}>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled
+        title={reason}
+      >
         <Sparkles /> Gerar conexos de reexibição
       </Button>
     );
@@ -1043,19 +1101,25 @@ function GerarConexosReexibicaoButton({
           <AlertDialogTitle>Gerar conexos de reexibição?</AlertDialogTitle>
           <AlertDialogDescription>
             Para cada reexibição cadastrada será gravado um registro de conexo
-            (origem = <strong>Reexibição</strong>) para cada integrante do elenco.
-            Conexos de reexibição anteriores deste produto serão substituídos.
+            (origem = <strong>Reexibição</strong>) para cada integrante do
+            elenco. Conexos de reexibição anteriores deste produto serão
+            substituídos.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancelar</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>Confirmar geração</AlertDialogAction>
+          <AlertDialogAction onClick={onConfirm}>
+            Confirmar geração
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
   );
 }
 
+// ---------------------------------------------------------------------------
+// ReexibicaoRow
+// ---------------------------------------------------------------------------
 function ReexibicaoRow({
   index,
   item,
@@ -1098,7 +1162,9 @@ function ReexibicaoRow({
             value={item.data}
             onChange={(e) => onChange({ data: e.target.value })}
           />
-          {err("data") && <p className="mt-1 text-xs text-destructive">{err("data")}</p>}
+          {err("data") && (
+            <p className="mt-1 text-xs text-destructive">{err("data")}</p>
+          )}
         </div>
         <div>
           <Label className="text-xs">
@@ -1119,7 +1185,9 @@ function ReexibicaoRow({
             value={item.orcamentoId ?? ""}
             onValueChange={(v) => onChange({ orcamentoId: v })}
           >
-            <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+            <SelectTrigger>
+              <SelectValue placeholder="—" />
+            </SelectTrigger>
             <SelectContent>
               {orcamentos.length === 0 && (
                 <div className="px-2 py-1.5 text-xs text-muted-foreground">
@@ -1141,7 +1209,9 @@ function ReexibicaoRow({
             maxLength={10}
             value={item.ordem ?? ""}
             onChange={(e) =>
-              onChange({ ordem: e.target.value.replace(/\D/g, "").slice(0, 10) })
+              onChange({
+                ordem: e.target.value.replace(/\D/g, "").slice(0, 10),
+              })
             }
           />
         </div>
@@ -1157,7 +1227,9 @@ function ReexibicaoRow({
             value={item.capitulosReexibidos ?? ""}
             onChange={(e) => {
               const v = e.target.value.slice(0, 5);
-              onChange({ capitulosReexibidos: v ? Number(v) : undefined });
+              onChange({
+                capitulosReexibidos: v ? Number(v) : undefined,
+              });
             }}
           />
           {err("capitulosReexibidos") && (
@@ -1166,14 +1238,7 @@ function ReexibicaoRow({
             </p>
           )}
         </div>
-        <div>
-          <Label className="text-xs">Canal / Programa (opcional)</Label>
-          <Input
-            value={item.canal ?? ""}
-            maxLength={50}
-            onChange={(e) => onChange({ canal: e.target.value })}
-          />
-        </div>
+        {/* ✅ Campo "Canal / Programa" removido */}
         <div className="md:col-span-2">
           <Label className="text-xs">Observações</Label>
           <Textarea

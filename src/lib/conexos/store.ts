@@ -13,9 +13,6 @@ const USED_IDS_KEY = "conexos:conexos-used-ids:v1";
 /** Próximo número sequencial a ser tentado para novos conexos manuais. */
 const SEQ_KEY = "conexos:conexos-seq:v1";
 
-const ID_PREFIX = "CX-";
-const ID_PAD = 6;
-
 let items: Conexo[] = load<Conexo>(STORAGE_KEY);
 let audit: ConexoAudit[] = load<ConexoAudit>(AUDIT_KEY);
 let usedIds: Set<string> = loadSet(USED_IDS_KEY, items.map((c) => c.id));
@@ -52,13 +49,11 @@ function loadSeq(): number {
   } catch {
     /* ignore */
   }
-  // Inicializa a partir do maior número existente com prefixo CX-.
+  // Inicializa a partir do maior ID numérico já emitido.
   let max = 0;
   for (const id of usedIds) {
-    if (id.startsWith(ID_PREFIX)) {
-      const n = Number(id.slice(ID_PREFIX.length));
-      if (Number.isFinite(n) && n > max) max = n;
-    }
+    const n = Number(id);
+    if (Number.isFinite(n) && n > max) max = n;
   }
   return max + 1;
 }
@@ -102,12 +97,12 @@ export function getConexo(id: string): Conexo | undefined {
 }
 
 /**
- * Gera o próximo ID sequencial de conexo (formato CX-000001), respeitando
- * a sequência atual e pulando IDs já emitidos/excluídos (tombstones).
+ * Gera o próximo ID sequencial de conexo (número puro, ex.: 1, 2, 3…),
+ * respeitando a sequência atual e pulando IDs já emitidos/excluídos (tombstones).
  */
 export function nextConexoId(): string {
   for (let safety = 0; safety < 1_000_000; safety++) {
-    const candidate = `${ID_PREFIX}${String(seq).padStart(ID_PAD, "0")}`;
+    const candidate = String(seq);
     seq++;
     if (!usedIds.has(candidate)) {
       usedIds.add(candidate);
@@ -115,7 +110,7 @@ export function nextConexoId(): string {
     }
   }
   // fallback improvável
-  const fallback = `${ID_PREFIX}${Date.now()}`;
+  const fallback = String(Date.now());
   usedIds.add(fallback);
   return fallback;
 }
@@ -425,7 +420,6 @@ function syncCadastrosFromConexo(c: Conexo, patch: Partial<Conexo>) {
   }
 }
 
-
 export function gerarComplemento(
   original: Conexo,
   diffs: Partial<Conexo>,
@@ -462,13 +456,12 @@ export function gerarComplemento(
   return novo;
 }
 
-
 const uid = (p: string) =>
   `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
 /**
  * Importa registros históricos em lote. Cada novo registro recebe um ID
- * sequencial CX-###### e o ID é marcado como utilizado.
+ * sequencial numérico puro e o ID é marcado como utilizado.
  */
 export function importarConexosHistoricos(
   registros: Array<Omit<Conexo, "id" | "criadoEm">>,
@@ -552,8 +545,6 @@ export function atualizarConexosEmMassa(
   emit();
   return { atualizados, audit: entry };
 }
-
-
 
 /**
  * Gera um registro de conexo (origem = VENDA) para cada membro do elenco do produto.

@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+﻿import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   Outlet,
   Link,
@@ -77,18 +77,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { title: "Sistema de Gestão de Conexos" },
       {
         name: "description",
-        content:
-          "Gestão corporativa de direitos conexos: contratos, produtos, importações e auditoria.",
+        content: "Gestão corporativa de direitos conexos: contratos, produtos, importações e auditoria.",
       },
-      { property: "og:title", content: "Sistema de Gestão de Conexos" },
-      { name: "twitter:title", content: "Sistema de Gestão de Conexos" },
-      { name: "description", content: "Sistema de Gestão de Conexos" },
-      { property: "og:description", content: "Sistema de Gestão de Conexos" },
-      { name: "twitter:description", content: "Sistema de Gestão de Conexos" },
-      { property: "og:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/a515093a-a4e1-44c4-b2ea-4ea7bc4f0977/id-preview-1644fd60--b4ebd0de-4b36-436c-9f80-a27cd7ec2101.lovable.app-1779026292866.png" },
-      { name: "twitter:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/a515093a-a4e1-44c4-b2ea-4ea7bc4f0977/id-preview-1644fd60--b4ebd0de-4b36-436c-9f80-a27cd7ec2101.lovable.app-1779026292866.png" },
-      { name: "twitter:card", content: "summary_large_image" },
-      { property: "og:type", content: "website" },
     ],
     links: [{ rel: "stylesheet", href: appCss }],
   }),

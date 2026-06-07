@@ -11,19 +11,16 @@ const parte = z.object({
   papel: z.enum(["CONTRATADA", "INTERVENIENTE", "CLIENTE"]),
 });
 
-// Valor monetário: até 10 dígitos inteiros, 2 decimais
 const valorMonetario = z
   .number({ message: "Informe um valor" })
   .nonnegative("Valor não pode ser negativo")
   .max(9_999_999_999.99, "Valor excede o limite");
 
-// Taxa: até 10 dígitos, 4 decimais
 const taxa = z
   .number({ message: "Informe a taxa" })
   .nonnegative("Taxa não pode ser negativa")
   .max(999_999.9999, "Taxa excede o limite");
 
-// Percentual: até 3 dígitos inteiros, 2 decimais (0 a 100)
 const percentual = z
   .number({ message: "Informe o percentual" })
   .min(0, "Mínimo 0%")
@@ -52,11 +49,25 @@ function isBRLMoeda(moedaId: string): boolean {
 export const contratoSchema = z
   .object({
     tipoContrato: z.enum(["VENDA", "SERVICOS_ARTISTICOS"]),
+    // numeroContrato: obrigatoriedade gerenciada via refine condicional abaixo
     numeroContrato: z
       .string()
       .trim()
-      .min(1, "Número do contrato é obrigatório")
-      .max(25, "Máximo 25 caracteres"),
+      .max(25, "Máximo 25 caracteres")
+      .optional()
+      .or(z.literal("")),
+    instrumentoLicenciamento: z
+      .string()
+      .trim()
+      .max(25, "Máximo 25 caracteres")
+      .optional()
+      .or(z.literal("")),
+    numeroContratoSUseLicenciamento: z
+      .string()
+      .trim()
+      .max(25, "Máximo 25 caracteres")
+      .optional()
+      .or(z.literal("")),
     numeroContratoSUse: z
       .string()
       .trim()
@@ -70,15 +81,31 @@ export const contratoSchema = z
     moedaId: z.string().min(1, "Moeda é obrigatória"),
     paisOrigemId: z.string().optional().or(z.literal("")),
     dataAssinatura: dateString,
-    observacoes: z.string().max(2000, "Máximo 2000 caracteres").optional().or(z.literal("")),
+    observacoes: z
+      .string()
+      .max(2000, "Máximo 2000 caracteres")
+      .optional()
+      .or(z.literal("")),
     status: z.enum(["ATIVO", "INATIVO"]),
     financeiroVenda: financeiroVendaSchema.optional(),
     financeiroServicos: financeiroServicosSchema.optional(),
   })
+  // numeroContrato obrigatório somente para Serviços Artísticos
+  .refine(
+    (d) =>
+      d.tipoContrato !== "SERVICOS_ARTISTICOS" ||
+      (!!d.numeroContrato && d.numeroContrato.trim() !== ""),
+    {
+      path: ["numeroContrato"],
+      message: "Número do contrato é obrigatório",
+    },
+  )
+  // Término não pode ser anterior ao início
   .refine((d) => d.terminoVigencia >= d.inicioVigencia, {
     path: ["terminoVigencia"],
     message: "Término não pode ser anterior ao início",
   })
+  // Serviços artísticos exige ao menos um Interveniente
   .refine(
     (d) =>
       d.tipoContrato !== "SERVICOS_ARTISTICOS" ||
@@ -88,10 +115,13 @@ export const contratoSchema = z
       message: "Para serviços artísticos, é obrigatório informar um Interveniente",
     },
   )
-  // Regras financeiras: Venda exige bloco de venda
+  // Venda exige bloco financeiro de venda
   .refine(
     (d) => d.tipoContrato !== "VENDA" || !!d.financeiroVenda,
-    { path: ["financeiroVenda"], message: "Dados financeiros obrigatórios" },
+    {
+      path: ["financeiroVenda"],
+      message: "Dados financeiros obrigatórios",
+    },
   )
   // Taxa de conversão obrigatória > 0 quando moeda != BRL
   .refine(
@@ -104,10 +134,56 @@ export const contratoSchema = z
       message: "Taxa de conversão é obrigatória para moeda diferente de BRL",
     },
   )
-  // Serviços artísticos exige bloco de serviços
+  // Serviços artísticos exige bloco financeiro de serviços
   .refine(
     (d) => d.tipoContrato !== "SERVICOS_ARTISTICOS" || !!d.financeiroServicos,
-    { path: ["financeiroServicos"], message: "Dados financeiros obrigatórios" },
+    {
+      path: ["financeiroServicos"],
+      message: "Dados financeiros obrigatórios",
+    },
+  )
+  // instrumentoLicenciamento obrigatório para Venda
+  .refine(
+    (d) =>
+      d.tipoContrato !== "VENDA" ||
+      (!!d.instrumentoLicenciamento && d.instrumentoLicenciamento.trim() !== ""),
+    {
+      path: ["instrumentoLicenciamento"],
+      message: "Instrumento de licenciamento é obrigatório para contratos do tipo Venda",
+    },
+  )
+  // instrumentoLicenciamento exclusivo de Venda
+  .refine(
+    (d) =>
+      d.tipoContrato === "VENDA" ||
+      !d.instrumentoLicenciamento ||
+      d.instrumentoLicenciamento === "",
+    {
+      path: ["instrumentoLicenciamento"],
+      message: "Campo exclusivo para contratos do tipo Venda",
+    },
+  )
+  // numeroContratoSUseLicenciamento exclusivo de Venda
+  .refine(
+    (d) =>
+      d.tipoContrato === "VENDA" ||
+      !d.numeroContratoSUseLicenciamento ||
+      d.numeroContratoSUseLicenciamento === "",
+    {
+      path: ["numeroContratoSUseLicenciamento"],
+      message: "Campo exclusivo para contratos do tipo Venda",
+    },
+  )
+  // numeroContratoSUse exclusivo de Serviços Artísticos
+  .refine(
+    (d) =>
+      d.tipoContrato === "SERVICOS_ARTISTICOS" ||
+      !d.numeroContratoSUse ||
+      d.numeroContratoSUse === "",
+    {
+      path: ["numeroContratoSUse"],
+      message: "Campo exclusivo para contratos do tipo Serviços Artísticos",
+    },
   );
 
 export type ContratoFormInput = z.input<typeof contratoSchema>;

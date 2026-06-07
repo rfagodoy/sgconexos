@@ -9,8 +9,6 @@ const elencoItem = z.object({
   funcaoId: z.string().min(1, "Função obrigatória"),
   papel: z.string().min(1, "Papel obrigatório").max(50, "Máximo 50 caracteres"),
   fotos: z.array(z.string()).optional(),
-  personagem: z.string().max(100).optional(),
-  valorPago: z.number().min(0).optional(),
 });
 
 const licenciamentoItem = z
@@ -20,10 +18,6 @@ const licenciamentoItem = z
     orcamentoId: z.string().optional(),
     ordem: z.string().max(10).optional(),
     dataBase: z.string().optional(),
-    paisId: z.string().optional(),
-    janelaInicio: z.string().optional(),
-    janelaFim: z.string().optional(),
-    valor: z.number().min(0).optional(),
     observacoes: z.string().max(500).optional(),
   })
   .refine((l) => !l.contratoId || !!l.dataBase, {

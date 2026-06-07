@@ -1,3 +1,5 @@
+// src/components/app-sidebar.tsx
+
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useState } from "react";
 import {
@@ -6,7 +8,6 @@ import {
   Package,
   Link2,
   Upload,
-  Download,
   Shield,
   ChevronDown,
   Users,
@@ -74,11 +75,7 @@ const operacionalItems: NavItem[] = [
   { title: "Contratos", url: "/contratos", icon: FileText },
   { title: "Produtos", url: "/produtos", icon: Package },
   { title: "Conexos", url: "/conexos", icon: Link2 },
-];
-
-const integracaoItems: NavItem[] = [
   { title: "Importações", url: "/importacoes", icon: Upload },
-  { title: "Exportações", url: "/exportacoes", icon: Download },
 ];
 
 const adminItems: NavItem[] = [
@@ -148,24 +145,6 @@ export function AppSidebar() {
               </Collapsible>
 
               {operacionalItems.map((item) => (
-                <SidebarMenuItem key={item.url}>
-                  <SidebarMenuButton asChild isActive={isActive(item.url)} tooltip={item.title}>
-                    <Link to={item.url}>
-                      <item.icon className="h-4 w-4" />
-                      <span>{item.title}</span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        <SidebarGroup>
-          <SidebarGroupLabel>Integrações</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {integracaoItems.map((item) => (
                 <SidebarMenuItem key={item.url}>
                   <SidebarMenuButton asChild isActive={isActive(item.url)} tooltip={item.title}>
                     <Link to={item.url}>

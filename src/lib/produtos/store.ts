@@ -6,7 +6,7 @@ const STORAGE_KEY = "conexos:produtos:v1";
 const seed: Produto[] = [
   {
     id: "pr-001",
-    tipoObraId: "conexos:tipos-obra:v1-1", // Novela
+    tipoObraId: "conexos:tipos-obra:v1-1",
     titulo: "Sonhos do Amanhecer",
     numeroCapitulos: 120,
     dataInicioGravacao: "2024-03-01",
@@ -21,8 +21,6 @@ const seed: Produto[] = [
         pessoaId: "p-002",
         funcaoId: "conexos:funcoes:v1-1",
         papel: "Protagonista",
-        personagem: "Helena",
-        valorPago: 850000,
         fotos: [],
       },
     ],
@@ -30,14 +28,18 @@ const seed: Produto[] = [
       {
         id: "lc-1",
         contratoId: "c-001",
-        paisId: "conexos:paises:v1-3",
-        janelaInicio: "2025-07-01",
-        janelaFim: "2027-06-30",
-        valor: 1200000,
+        dataBase: "2025-07-01",
+        observacoes: "",
       },
     ],
     reexibicoes: [
-      { id: "rx-1", data: "2026-02-10", canal: "Vale a Pena Ver de Novo" },
+      {
+        id: "rx-1",
+        data: "2026-02-10",
+        dataBase: "2024-11-15",
+        capitulosReexibidos: 120,
+        canal: "Vale a Pena Ver de Novo",
+      },
     ],
     status: "ATIVO",
     criadoEm: "2025-01-10T10:00:00Z",
@@ -45,7 +47,7 @@ const seed: Produto[] = [
   },
   {
     id: "pr-002",
-    tipoObraId: "conexos:tipos-obra:v1-2", // Série
+    tipoObraId: "conexos:tipos-obra:v1-2",
     titulo: "Linha Tênue",
     numeroCapitulos: 10,
     dataInicioGravacao: "2025-05-02",
@@ -85,10 +87,12 @@ function persist() {
     /* ignore */
   }
 }
+
 function emit() {
   persist();
   listeners.forEach((l) => l());
 }
+
 function subscribe(cb: () => void) {
   listeners.add(cb);
   return () => listeners.delete(cb);
@@ -126,7 +130,10 @@ export function createProduto(
   return p;
 }
 
-export function updateProduto(id: string, patch: Partial<Produto>): Produto | undefined {
+export function updateProduto(
+  id: string,
+  patch: Partial<Produto>,
+): Produto | undefined {
   let updated: Produto | undefined;
   items = items.map((p) => {
     if (p.id !== id) return p;

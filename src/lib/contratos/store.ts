@@ -7,8 +7,11 @@ const seed: Contrato[] = [
   {
     id: "c-001",
     tipoContrato: "VENDA",
-    numeroContrato: "VND-2025-0001",
-    numeroContratoSUse: "SU-9087",
+    // numeroContrato espelha instrumentoLicenciamento para exibição na listagem/detalhe
+    numeroContrato: "LIC-2025-0001",
+    instrumentoLicenciamento: "LIC-2025-0001",
+    numeroContratoSUseLicenciamento: "SU-9087",
+    // numeroContratoSUse removido — exclusivo de Serviços Artísticos
     partes: [{ pessoaId: "p-003", papel: "CLIENTE" }],
     inicioVigencia: "2025-01-01",
     terminoVigencia: "2027-12-31",
@@ -18,6 +21,15 @@ const seed: Contrato[] = [
     dataAssinatura: "2024-12-15",
     observacoes: "Contrato de licenciamento internacional.",
     status: "ATIVO",
+    financeiroVenda: {
+      vendaBruta: 100000,
+      taxaConversao: 5.5,
+      deducoes: 5000,
+      valorBrutoContrato: 550000,
+      valorLiquidoRepasse: 545000,
+      percentualSobreVenda: 10,
+      percentualSobreVendaParcial: undefined,
+    },
     criadoEm: "2024-12-15T10:00:00Z",
     atualizadoEm: "2024-12-15T10:00:00Z",
   },
@@ -36,6 +48,10 @@ const seed: Contrato[] = [
     dataAssinatura: "2025-02-20",
     observacoes: "Prestação de serviços artísticos – elenco principal.",
     status: "ATIVO",
+    financeiroServicos: {
+      percentualSobreReexibicao: 15,
+      percentualSobreReexibicaoParcial: undefined,
+    },
     criadoEm: "2025-02-20T09:00:00Z",
     atualizadoEm: "2025-02-20T09:00:00Z",
   },
@@ -64,10 +80,12 @@ function persist() {
     /* ignore */
   }
 }
+
 function emit() {
   persist();
   listeners.forEach((l) => l());
 }
+
 function subscribe(cb: () => void) {
   listeners.add(cb);
   return () => listeners.delete(cb);
@@ -105,11 +123,19 @@ export function createContrato(
   return c;
 }
 
-export function updateContrato(id: string, patch: Partial<Contrato>): Contrato | undefined {
+export function updateContrato(
+  id: string,
+  patch: Partial<Contrato>,
+): Contrato | undefined {
   let updated: Contrato | undefined;
   items = items.map((c) => {
     if (c.id !== id) return c;
-    updated = { ...c, ...patch, id: c.id, atualizadoEm: new Date().toISOString() };
+    updated = {
+      ...c,
+      ...patch,
+      id: c.id,
+      atualizadoEm: new Date().toISOString(),
+    };
     return updated;
   });
   emit();

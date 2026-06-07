@@ -25,8 +25,10 @@ export interface Pessoa {
   tipoCadastro: TipoCadastro;
   nome: string;
   numeroIdentificacao?: string; // estrangeiros
-  cnpj?: string; // PJ BR
-  cpf?: string; // PF BR
+  cnpj?: string;                // PJ BR
+  cpf?: string;                 // PF BR
+  dataNascimento?: string;      // PF BR e PF estrangeira (ISO date: YYYY-MM-DD)
+  participanteFalecido?: string; // PF BR e PF estrangeira (max 50 chars)
   codigoSap: string;
   email: string;
   telefonesCelular: string[];
