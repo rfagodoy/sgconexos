@@ -795,7 +795,7 @@ export function DataTable<T>({
                     <td
                       className={cn(
                         "sticky left-0 z-[1] w-9 bg-card px-2 py-1",
-                        idx % 2 === 1 && "bg-muted/20",
+                        idx % 2 === 1 && "bg-[--table-row-alt]",
                         isSelected && "bg-primary/5",
                       )}
                       onClick={(e) => e.stopPropagation()}
@@ -827,7 +827,7 @@ export function DataTable<T>({
                           "px-2 py-1 align-middle",
                           !isEditing && numericRight && "text-right tabular-nums",
                           col.sticky && "sticky z-[1] bg-card",
-                          idx % 2 === 1 && col.sticky && "bg-muted/20",
+                          idx % 2 === 1 && col.sticky && "bg-[--table-row-alt]",
                           col.editable && !isEditing && "cursor-text hover:ring-1 hover:ring-inset hover:ring-primary/40",
                         )}
                         style={{ minWidth: col.width ?? 140, left: col.sticky ? (left ?? 0) + (selectionEnabled ? 36 : 0) : undefined }}
