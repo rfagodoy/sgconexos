@@ -1,5 +1,7 @@
-import { createFileRoute, Navigate } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/_app/")({
-  component: () => <Navigate to="/conexos" replace />,
+  beforeLoad: () => {
+    throw redirect({ to: "/login", replace: true });
+  },
 });

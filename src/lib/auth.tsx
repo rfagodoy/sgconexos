@@ -45,6 +45,7 @@ type AuthContextType = {
   user: ADUser | null;
   isAuthenticated: boolean;
   isAuthorized: boolean;
+  isLoading: boolean;
   login: (username: string, password: string) => Promise<ADUser>;
   logout: () => void;
 };
@@ -53,9 +54,9 @@ const AuthContext = createContext<AuthContextType | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<ADUser | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
     const stored = window.localStorage.getItem(STORAGE_KEY);
     if (stored) {
       try {
@@ -64,6 +65,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         window.localStorage.removeItem(STORAGE_KEY);
       }
     }
+    setIsLoading(false);
   }, []);
 
   const login = async (username: string, password: string) => {
@@ -88,6 +90,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         isAuthenticated: !!user,
         isAuthorized: !!user && user.groups.includes(AUTHORIZED_GROUP),
+        isLoading,
         login,
         logout,
       }}

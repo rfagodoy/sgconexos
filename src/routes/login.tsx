@@ -1,38 +1,33 @@
-import { createFileRoute, Navigate, useNavigate, Link } from "@tanstack/react-router";
+import { createFileRoute, Navigate, Link } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import { Link2, Loader2, ShieldCheck, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { useAuth, AUTHORIZED_GROUP } from "@/lib/auth";
+import { useAuth } from "@/lib/auth";
 
 export const Route = createFileRoute("/login")({
   component: LoginPage,
 });
 
 function LoginPage() {
-  const { isAuthenticated, isAuthorized, login } = useAuth();
-  const navigate = useNavigate();
+  const { isAuthenticated, isAuthorized, isLoading, login } = useAuth();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  if (isAuthenticated && isAuthorized) return <Navigate to="/conexos" />;
-  if (isAuthenticated && !isAuthorized) return <Navigate to="/access-denied" />;
+  if (!isLoading && isAuthenticated && isAuthorized) return <Navigate to="/conexos" />;
+  if (!isLoading && isAuthenticated && !isAuthorized) return <Navigate to="/access-denied" />;
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
     try {
-      const u = await login(username, password);
-      if (!u.groups.includes(AUTHORIZED_GROUP)) {
-        navigate({ to: "/access-denied" });
-      } else {
-        navigate({ to: "/conexos" });
-      }
+      await login(username, password);
+      // navegação disparada pelo render: as linhas <Navigate> acima detectam isAuthenticated=true
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha na autenticação.");
     } finally {

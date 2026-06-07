@@ -1,4 +1,4 @@
-import { createFileRoute, Outlet, Navigate } from "@tanstack/react-router";
+import { createFileRoute, Navigate, Outlet } from "@tanstack/react-router";
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { AppHeader } from "@/components/app-header";
@@ -9,10 +9,11 @@ export const Route = createFileRoute("/_app")({
 });
 
 function AppLayout() {
-  const { isAuthenticated, isAuthorized } = useAuth();
+  const { isAuthenticated, isAuthorized, isLoading } = useAuth();
 
-  if (!isAuthenticated) return <Navigate to="/login" />;
-  if (!isAuthorized) return <Navigate to="/access-denied" />;
+  if (isLoading) return null;
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
+  if (!isAuthorized) return <Navigate to="/access-denied" replace />;
 
   return (
     <SidebarProvider>
