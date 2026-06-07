@@ -23,6 +23,10 @@ export interface ColumnDef<T> {
   render?: (row: T) => React.ReactNode;
   /** Texto de ajuda exibido como tooltip no header. */
   tooltip?: string;
+  /** Se true, a célula fica editável inline ao ser clicada. */
+  editable?: boolean;
+  /** Opções para colunas editáveis do tipo enum/select: {value=ID, label=nome}. */
+  editOptions?: { value: string; label: string }[];
 }
 
 export type SortDir = "asc" | "desc" | null;
@@ -83,6 +87,8 @@ export interface DataTableProps<T> {
   /** Seleção de linhas (estilo Excel). Quando informado, habilita checkboxes. */
   selected?: Set<string>;
   onSelectedChange?: (s: Set<string>) => void;
+  /** Callback chamado ao confirmar uma edição inline. */
+  onCellEdit?: (rowId: string, colId: string, value: string) => void;
 }
 
 
@@ -515,6 +521,64 @@ function ColumnFilter<T>({
   );
 }
 
+function InlineCellEditor({
+  col,
+  value,
+  onChange,
+  onSave,
+  onCancel,
+}: {
+  col: ColumnDef<unknown>;
+  value: string;
+  onChange: (v: string) => void;
+  onSave: () => void;
+  onCancel: () => void;
+}) {
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") { e.preventDefault(); onSave(); }
+    if (e.key === "Escape") { e.preventDefault(); onCancel(); }
+    e.stopPropagation();
+  };
+
+  if (col.editOptions) {
+    return (
+      <select
+        autoFocus
+        className="h-7 w-full rounded border border-primary/60 bg-background px-1 text-xs outline-none focus:ring-1 focus:ring-primary"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={onSave}
+        onKeyDown={handleKeyDown}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <option value="">—</option>
+        {col.editOptions.map((o) => (
+          <option key={o.value} value={o.value}>{o.label}</option>
+        ))}
+      </select>
+    );
+  }
+
+  const inputType =
+    col.type === "date" ? "date"
+    : col.type === "number" || col.type === "money" || col.type === "percent" ? "number"
+    : "text";
+
+  return (
+    <Input
+      autoFocus
+      type={inputType}
+      step={inputType === "number" ? "0.01" : undefined}
+      className="h-7 min-w-0 text-xs"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={onSave}
+      onKeyDown={handleKeyDown}
+      onClick={(e) => e.stopPropagation()}
+    />
+  );
+}
+
 export function DataTable<T>({
   rows,
   columns,
@@ -527,8 +591,11 @@ export function DataTable<T>({
   onFilteredRowsChange,
   selected,
   onSelectedChange,
+  onCellEdit,
 }: DataTableProps<T>) {
   const selectionEnabled = !!onSelectedChange;
+  const [editingCell, setEditingCell] = useState<{ rowId: string; colId: string } | null>(null);
+  const [editValue, setEditValue] = useState("");
   const [sort, setSort] = useState<{ id: string; dir: SortDir }>({ id: "", dir: null });
   const [filtersState, setFiltersState] = useState<Record<string, FilterValue | undefined>>({});
   const filters = filtersProp ?? filtersState;
@@ -747,6 +814,7 @@ export function DataTable<T>({
                   )}
                   {colsWithSticky.map(({ col, left }) => {
                     const v = col.accessor(row);
+                    const isEditing = editingCell?.rowId === rid && editingCell?.colId === col.id;
                     const content = col.render ? col.render(row) : defaultFormatter(col.type, v);
                     const numericRight =
                       col.type === "money" ||
@@ -757,15 +825,44 @@ export function DataTable<T>({
                         key={col.id}
                         className={cn(
                           "px-2 py-1 align-middle",
-                          numericRight && "text-right tabular-nums",
+                          !isEditing && numericRight && "text-right tabular-nums",
                           col.sticky && "sticky z-[1] bg-card",
                           idx % 2 === 1 && col.sticky && "bg-muted/20",
+                          col.editable && !isEditing && "cursor-text hover:ring-1 hover:ring-inset hover:ring-primary/40",
                         )}
                         style={{ minWidth: col.width ?? 140, left: col.sticky ? (left ?? 0) + (selectionEnabled ? 36 : 0) : undefined }}
+                        onClick={(e) => {
+                          if (col.editable && onCellEdit && !isEditing) {
+                            e.stopPropagation();
+                            let init = "";
+                            if (col.editOptions) {
+                              init = col.editOptions.find((o) => o.label === String(v ?? ""))?.value ?? "";
+                            } else if (col.type === "date") {
+                              init = typeof v === "string" ? v.slice(0, 10) : "";
+                            } else {
+                              init = v == null ? "" : String(v === "—" ? "" : v);
+                            }
+                            setEditValue(init);
+                            setEditingCell({ rowId: rid, colId: col.id });
+                          }
+                        }}
                       >
-                        <div className="truncate" style={{ maxWidth: (col.width ?? 140) + 80 }}>
-                          {content}
-                        </div>
+                        {isEditing ? (
+                          <InlineCellEditor
+                            col={col as ColumnDef<unknown>}
+                            value={editValue}
+                            onChange={setEditValue}
+                            onSave={() => {
+                              onCellEdit?.(rid, col.id, editValue);
+                              setEditingCell(null);
+                            }}
+                            onCancel={() => setEditingCell(null)}
+                          />
+                        ) : (
+                          <div className="truncate" style={{ maxWidth: (col.width ?? 140) + 80 }}>
+                            {content}
+                          </div>
+                        )}
                       </td>
                     );
                   })}

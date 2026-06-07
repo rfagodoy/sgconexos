@@ -70,8 +70,33 @@ import { CONEXO_FIELD_SOURCES } from "@/lib/conexos/field-sources";
 import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
 import { ConexoDetailSheet } from "@/components/conexos/conexo-detail-sheet";
 import { toCSV, downloadCSV } from "@/lib/conexos/export-csv";
+import { updateConexo } from "@/lib/conexos/store";
 import type { Conexo } from "@/lib/conexos/types";
 
+const NUMBER_EDIT_COLS = new Set([
+  "valorPago", "dcBruto", "dcPagos", "percSobreVenda", "percSobreReexibicao",
+  "totalPagarReexibicao", "totalPagarVenda",
+]);
+
+const CELL_EDIT_MAP: Partial<Record<string, keyof Conexo>> = {
+  situacao:             "situacaoPagamentoId",
+  tipoSolicitacao:      "tipoSolicitacaoId",
+  origemDespesa:        "origemDespesaId",
+  indiceReajuste:       "indiceReajusteId",
+  dataSolicitacao:      "dataSolicitacao",
+  dataBaseAtualizacao:  "dataBaseAtualizacao",
+  numeroAP:             "numeroAP",
+  cnpjCpf:              "cnpjCpf",
+  observacoes:          "observacoes",
+  valorPago:            "valorPago",
+  dcBruto:              "dcBruto",
+  dcPagos:              "dcPagos",
+  dcAbertoAte:          "dcAbertoAte",
+  percSobreVenda:       "percSobreVenda",
+  percSobreReexibicao:  "percSobreReexibicao",
+  totalPagarReexibicao: "totalPagarReexibicao",
+  totalPagarVenda:      "totalPagarVenda",
+};
 
 export const Route = createFileRoute("/_app/conexos")({
   component: ConexosPage,
@@ -120,6 +145,15 @@ function ConexosPage() {
   const [clipboardIds, setClipboardIds] = useState<string[]>([]);
   const [novoOpen, setNovoOpen] = useState(false);
   const [rateioFor, setRateioFor] = useState<string | null>(null);
+
+  const onCellEdit = (rowId: string, colId: string, value: string) => {
+    const field = CELL_EDIT_MAP[colId];
+    if (!field) return;
+    const parsed = NUMBER_EDIT_COLS.has(colId)
+      ? (value === "" ? undefined : Number(value))
+      : (value || undefined);
+    updateConexo(rowId, { [field]: parsed } as Partial<Conexo>);
+  };
 
   const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
   const [filteredRows, setFilteredRows] = useState<ConexoRow[]>([]);
@@ -197,7 +231,7 @@ function ConexosPage() {
         { id: "capitulosReexibidos", header: "Capítulos reexibidos", type: "number", accessor: (r) => r.capitulosReexibidos, totalizer: true, width: 140 },
         { id: "dataFimGravacao", header: "Data final da gravação", type: "date", accessor: (r) => r.dataFimGravacao, width: 140 },
         { id: "numeroCapitulos", header: "Número de capítulos", type: "number", accessor: (r) => r.numeroCapitulos, width: 130 },
-        { id: "origemDespesa", header: "Origem da despesa", type: "enum", accessor: (r) => r.origemDespesa, enumOptions: ["Venda", "Reexibição", ...origens.map((o) => o.nome)].filter((v, i, a) => v && a.indexOf(v) === i), width: 140 },
+        { id: "origemDespesa", header: "Origem da despesa", type: "enum", accessor: (r) => r.origemDespesa, enumOptions: ["Venda", "Reexibição", ...origens.map((o) => o.nome)].filter((v, i, a) => v && a.indexOf(v) === i), width: 140, editable: true, editOptions: origens.map((o) => ({ value: o.id, label: o.nome })) },
         { id: "numeroContratoSUse", header: "Nº contrato (sUse)", type: "text", accessor: (r) => r.numeroContratoSUse, width: 140 },
         { id: "numeroContrato", header: "Número do contrato", type: "text", accessor: (r) => r.numeroContrato, width: 160 },
         { id: "dataAssinatura", header: "Data de assinatura", type: "date", accessor: (r) => r.dataAssinatura, width: 140 },
@@ -218,36 +252,36 @@ function ConexosPage() {
         { id: "valorLiquidoRepasse", header: "Valor líquido (Repasse)", type: "money", accessor: (r) => r.valorLiquidoRepasse, totalizer: true, width: 160 },
         { id: "taxaConversao", header: "Taxa de conversão", type: "number", accessor: (r) => r.taxaConversao, width: 130 },
         { id: "percCalculado", header: "% Calculado", type: "percent", accessor: (r) => r.percCalculado, width: 120 },
-        { id: "percSobreVenda", header: "% sobre venda", type: "percent", accessor: (r) => r.percSobreVenda, width: 120 },
-        { id: "percSobreReexibicao", header: "% sobre reexibição", type: "percent", accessor: (r) => r.percSobreReexibicao, width: 130 },
+        { id: "percSobreVenda", header: "% sobre venda", type: "percent", accessor: (r) => r.percSobreVenda, width: 120, editable: true },
+        { id: "percSobreReexibicao", header: "% sobre reexibição", type: "percent", accessor: (r) => r.percSobreReexibicao, width: 130, editable: true },
         { id: "mediaUltimas12", header: "Média 12 retribuições", type: "money", accessor: (r) => r.mediaUltimas12, totalizer: true, width: 160 },
         { id: "percSobreReexibicaoParcial", header: "% sobre reexibição (parcial)", type: "percent", accessor: (r) => r.percSobreReexibicaoParcial, width: 160 },
         { id: "valorRetribuicaoMensal", header: "Valor retribuição mensal", type: "money", accessor: (r) => r.valorRetribuicaoMensal, totalizer: true, width: 160 },
-        { id: "indiceReajuste", header: "Índice de reajuste", type: "enum", accessor: (r) => r.indiceReajuste, enumOptions: indices.map((i) => i.nome), width: 140 },
-        { id: "totalPagarReexibicao", header: "Total a pagar – Reexibição", type: "money", accessor: (r) => r.totalPagarReexibicao, totalizer: true, width: 160 },
-        { id: "totalPagarVenda", header: "Total a pagar – Venda", type: "money", accessor: (r) => r.totalPagarVenda, totalizer: true, width: 160 },
+        { id: "indiceReajuste", header: "Índice de reajuste", type: "enum", accessor: (r) => r.indiceReajuste, enumOptions: indices.map((i) => i.nome), width: 140, editable: true, editOptions: indices.map((i) => ({ value: i.id, label: i.nome })) },
+        { id: "totalPagarReexibicao", header: "Total a pagar – Reexibição", type: "money", accessor: (r) => r.totalPagarReexibicao, totalizer: true, width: 160, editable: true },
+        { id: "totalPagarVenda", header: "Total a pagar – Venda", type: "money", accessor: (r) => r.totalPagarVenda, totalizer: true, width: 160, editable: true },
         { id: "valorPagarReexibicaoDirCriacao", header: "Reexibição – Dir/Criação", type: "money", accessor: (r) => r.valorPagarReexibicaoDirCriacao, totalizer: true, width: 170 },
         { id: "valorPagarReexibicaoElenco", header: "Reexibição – Elenco", type: "money", accessor: (r) => r.valorPagarReexibicaoElenco, totalizer: true, width: 170 },
         { id: "valorPagarVendaDirCriacao", header: "Venda – Dir/Criação", type: "money", accessor: (r) => r.valorPagarVendaDirCriacao, totalizer: true, width: 170 },
         { id: "valorPagarVendaElenco", header: "Venda – Elenco", type: "money", accessor: (r) => r.valorPagarVendaElenco, totalizer: true, width: 170 },
-        { id: "valorPago", header: "Valor pago", type: "money", accessor: (r) => r.valorPago, totalizer: true, width: 140 },
+        { id: "valorPago", header: "Valor pago", type: "money", accessor: (r) => r.valorPago, totalizer: true, width: 140, editable: true },
         { id: "valorAtualizadoReexibicao", header: "Atualizado – Reexibição", type: "money", accessor: (r) => r.valorAtualizadoReexibicao, totalizer: true, width: 170 },
         { id: "valorAtualizadoReexibicaoMesCorrente", header: "Atualizado – Reex. (mês corrente)", type: "money", accessor: (r) => r.valorAtualizadoReexibicaoMesCorrente, totalizer: true, width: 200 },
         { id: "valorAtualizadoVenda", header: "Atualizado – Venda", type: "money", accessor: (r) => r.valorAtualizadoVenda, totalizer: true, width: 170 },
         { id: "valorVariacaoReexibicao", header: "Variação – Reexibição", type: "money", accessor: (r) => r.valorVariacaoReexibicao, totalizer: true, width: 160 },
         { id: "valorVariacaoVenda", header: "Variação – Venda", type: "money", accessor: (r) => r.valorVariacaoVenda, totalizer: true, width: 160 },
         { id: "variacao", header: "Variação", type: "number", accessor: (r) => r.variacao, width: 110 },
-        { id: "dcBruto", header: "DC Bruto", type: "money", accessor: (r) => r.dcBruto, totalizer: true, width: 130 },
-        { id: "dcAbertoAte", header: "DC em aberto até", type: "date", accessor: (r) => r.dcAbertoAte, width: 140 },
-        { id: "dcPagos", header: "DC Pagos", type: "money", accessor: (r) => r.dcPagos, totalizer: true, width: 130 },
-        { id: "dataBaseAtualizacao", header: "Data base (atualização)", type: "date", accessor: (r) => r.dataBaseAtualizacao, width: 150 },
-        { id: "dataSolicitacao", header: "Data de solicitação", type: "date", accessor: (r) => r.dataSolicitacao, width: 140 },
-        { id: "numeroAP", header: "Número AP", type: "text", accessor: (r) => r.numeroAP, width: 130 },
-        { id: "tipoSolicitacao", header: "Tipo de solicitação", type: "enum", accessor: (r) => r.tipoSolicitacao, enumOptions: tiposSol.map((t) => t.nome), width: 140 },
-        { id: "situacao", header: "Situação", type: "enum", accessor: (r) => r.situacao, enumOptions: situacoes.map((s) => s.nome), width: 200 },
+        { id: "dcBruto", header: "DC Bruto", type: "money", accessor: (r) => r.dcBruto, totalizer: true, width: 130, editable: true },
+        { id: "dcAbertoAte", header: "DC em aberto até", type: "date", accessor: (r) => r.dcAbertoAte, width: 140, editable: true },
+        { id: "dcPagos", header: "DC Pagos", type: "money", accessor: (r) => r.dcPagos, totalizer: true, width: 130, editable: true },
+        { id: "dataBaseAtualizacao", header: "Data base (atualização)", type: "date", accessor: (r) => r.dataBaseAtualizacao, width: 150, editable: true },
+        { id: "dataSolicitacao", header: "Data de solicitação", type: "date", accessor: (r) => r.dataSolicitacao, width: 140, editable: true },
+        { id: "numeroAP", header: "Número AP", type: "text", accessor: (r) => r.numeroAP, width: 130, editable: true },
+        { id: "tipoSolicitacao", header: "Tipo de solicitação", type: "enum", accessor: (r) => r.tipoSolicitacao, enumOptions: tiposSol.map((t) => t.nome), width: 140, editable: true, editOptions: tiposSol.map((t) => ({ value: t.id, label: t.nome })) },
+        { id: "situacao", header: "Situação", type: "enum", accessor: (r) => r.situacao, enumOptions: situacoes.map((s) => s.nome), width: 200, editable: true, editOptions: situacoes.map((s) => ({ value: s.id, label: s.nome })) },
         { id: "empresaContratada", header: "Empresa contratada", type: "text", accessor: (r) => r.empresaContratada, width: 200 },
-        { id: "cnpjCpf", header: "CNPJ / CPF", type: "text", accessor: (r) => r.cnpjCpf, width: 150 },
-        { id: "observacoes", header: "Observações", type: "text", accessor: (r) => r.observacoes, width: 240 },
+        { id: "cnpjCpf", header: "CNPJ / CPF", type: "text", accessor: (r) => r.cnpjCpf, width: 150, editable: true },
+        { id: "observacoes", header: "Observações", type: "text", accessor: (r) => r.observacoes, width: 240, editable: true },
       ];
       // Aplica overrides de rótulo (apenas exibição — o id técnico é preservado).
       const withOverrides = cols.map((c) => ({
@@ -671,6 +705,7 @@ function ConexosPage() {
             onFilteredRowsChange={setFilteredRows}
             selected={selected}
             onSelectedChange={setSelected}
+            onCellEdit={onCellEdit}
           />
         </TabsContent>
 
