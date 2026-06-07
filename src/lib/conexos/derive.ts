@@ -130,7 +130,7 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
     : "";
 
   // País de origem: contrato.paisOrigemId ou licenciamento.paisId.
-  const paisId = contrato?.paisOrigemId ?? licenciamento?.paisId;
+  const paisId = contrato?.paisOrigemId;
 
   const fv = contrato?.financeiroVenda;
   const fs = contrato?.financeiroServicos;
