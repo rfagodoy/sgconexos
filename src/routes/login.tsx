@@ -44,7 +44,7 @@ function LoginPage() {
           className="w-64 select-none"
           draggable={false}
         />
-        <p className="text-xl font-semibold tracking-wide text-white">
+        <p className="text-center text-2xl font-semibold tracking-wide text-white">
           Gestão de Conexos
         </p>
       </div>
