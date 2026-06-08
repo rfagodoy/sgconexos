@@ -8,7 +8,10 @@ export default defineConfig({
   plugins: [
     tailwindcss(),
     viteTsConfigPaths({ projects: ["./tsconfig.json"] }),
-    tanstackStart({ server: { entry: "src/ssr.tsx" } }),
+    tanstackStart(),
     react(),
   ],
+  resolve: {
+    noExternal: ["@tanstack/router-core"],
+  },
 })
