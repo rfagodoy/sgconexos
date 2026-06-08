@@ -50,13 +50,31 @@ function LoginPage() {
       </div>
 
       {/* Painel direito — formulário */}
-      <div className="flex items-center justify-center bg-background px-6 py-12">
+      <div
+        className="flex items-center justify-center bg-white px-6 py-12"
+        style={{
+          colorScheme: "light",
+          "--background": "oklch(1 0 0)",
+          "--foreground": "oklch(0.129 0.042 264.695)",
+          "--card": "oklch(1 0 0)",
+          "--card-foreground": "oklch(0.129 0.042 264.695)",
+          "--border": "oklch(0.929 0.013 255.508)",
+          "--input": "oklch(0.929 0.013 255.508)",
+          "--ring": "oklch(0.704 0.04 256.788)",
+          "--muted": "oklch(0.968 0.007 247.896)",
+          "--muted-foreground": "oklch(0.554 0.046 257.417)",
+          "--primary": "oklch(0.38 0.12 250)",
+          "--primary-foreground": "oklch(0.99 0.005 247)",
+          "--destructive": "oklch(0.577 0.245 27.325)",
+          "--destructive-foreground": "oklch(0.984 0.003 247.858)",
+        } as React.CSSProperties}
+      >
         <div className="w-full max-w-sm space-y-6">
           <div>
-            <h2 className="text-2xl font-semibold tracking-tight text-foreground">
+            <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
               Acesso ao sistema
             </h2>
-            <p className="mt-1 text-sm text-muted-foreground">
+            <p className="mt-1 text-sm text-slate-500">
               Use suas credenciais de rede corporativa.
             </p>
           </div>
@@ -102,8 +120,8 @@ function LoginPage() {
             </Button>
           </form>
 
-          <div className="rounded-md border border-dashed border-border bg-muted/40 p-3 text-xs text-muted-foreground">
-            <p className="font-medium text-foreground">Usuários de teste (mock AD)</p>
+          <div className="rounded-md border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-500">
+            <p className="font-medium text-slate-800">Usuários de teste (mock AD)</p>
             <ul className="mt-2 space-y-1">
               <li><code>ana.fluxo</code> / <code>123</code> — autorizado</li>
               <li><code>carlos.dvd</code> / <code>123</code> — autorizado</li>
@@ -111,7 +129,7 @@ function LoginPage() {
             </ul>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2 text-xs text-slate-400">
             <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
             Autenticação corporativa via Active Directory
           </div>
