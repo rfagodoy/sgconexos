@@ -1,5 +1,5 @@
 import { useRouterState, useNavigate, Link } from "@tanstack/react-router";
-import { LogOut, ChevronRight, Home, Sun, Moon, Monitor } from "lucide-react";
+import { LogOut, ChevronRight, Home, Sun, Moon } from "lucide-react";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { useAuth } from "@/lib/auth";
-import { useTheme, type Theme } from "@/lib/theme";
+import { useTheme } from "@/lib/theme";
 
 const LABELS: Record<string, string> = {
   "": "Conexos",
@@ -41,7 +41,7 @@ export function AppHeader() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { user, logout } = useAuth();
   const navigate = useNavigate();
-  const { theme, setTheme, resolvedTheme } = useTheme();
+  const { theme, setTheme } = useTheme();
 
   const segments = pathname.split("/").filter(Boolean);
 
@@ -80,14 +80,14 @@ export function AppHeader() {
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" title="Alternar tema">
-              {resolvedTheme === "dark" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+              {theme === "dark" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuLabel className="text-[10px] font-normal uppercase text-muted-foreground">
               Tema
             </DropdownMenuLabel>
-            <DropdownMenuRadioGroup value={theme} onValueChange={(v) => setTheme(v as Theme)}>
+            <DropdownMenuRadioGroup value={theme} onValueChange={(v) => setTheme(v as "light" | "dark")}>
               <DropdownMenuRadioItem value="light">
                 <Sun className="mr-2 h-4 w-4" />
                 Claro
@@ -95,10 +95,6 @@ export function AppHeader() {
               <DropdownMenuRadioItem value="dark">
                 <Moon className="mr-2 h-4 w-4" />
                 Escuro
-              </DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="system">
-                <Monitor className="mr-2 h-4 w-4" />
-                Sistema
               </DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>

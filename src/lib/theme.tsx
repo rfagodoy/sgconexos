@@ -1,53 +1,26 @@
 import { createContext, useContext, useEffect, useState } from "react";
 
-export type Theme = "light" | "dark" | "system";
+export type Theme = "light" | "dark";
 
 interface ThemeContextValue {
   theme: Theme;
   setTheme: (t: Theme) => void;
-  resolvedTheme: "light" | "dark";
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
-  theme: "system",
+  theme: "light",
   setTheme: () => {},
-  resolvedTheme: "light",
 });
-
-function getResolved(theme: Theme): "light" | "dark" {
-  if (theme !== "system") return theme;
-  if (typeof window === "undefined") return "light";
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(() => {
-    if (typeof window === "undefined") return "system";
-    return (localStorage.getItem("sg-theme") as Theme) ?? "system";
+    if (typeof window === "undefined") return "light";
+    return (localStorage.getItem("sg-theme") as Theme) ?? "light";
   });
 
-  const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">(() =>
-    getResolved(theme),
-  );
-
   useEffect(() => {
-    const resolved = getResolved(theme);
-    setResolvedTheme(resolved);
     document.documentElement.classList.remove("light", "dark");
-    document.documentElement.classList.add(resolved);
-  }, [theme]);
-
-  useEffect(() => {
-    if (theme !== "system") return;
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const handler = () => {
-      const resolved = mq.matches ? "dark" : "light";
-      setResolvedTheme(resolved);
-      document.documentElement.classList.remove("light", "dark");
-      document.documentElement.classList.add(resolved);
-    };
-    mq.addEventListener("change", handler);
-    return () => mq.removeEventListener("change", handler);
+    document.documentElement.classList.add(theme);
   }, [theme]);
 
   const setTheme = (t: Theme) => {
@@ -56,7 +29,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <ThemeContext.Provider value={{ theme, setTheme, resolvedTheme }}>
+    <ThemeContext.Provider value={{ theme, setTheme }}>
       {children}
     </ThemeContext.Provider>
   );
@@ -65,4 +38,4 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 export const useTheme = () => useContext(ThemeContext);
 
 /** Script inline para injetar no <head> — evita flash de tema errado na recarga. */
-export const THEME_SCRIPT = `(function(){var t=localStorage.getItem('sg-theme')||'system';var d=t==='dark'||(t==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.add(d?'dark':'light');})();`;
+export const THEME_SCRIPT = `(function(){var t=localStorage.getItem('sg-theme')||'light';document.documentElement.classList.add(t==='dark'?'dark':'light');})();`;
