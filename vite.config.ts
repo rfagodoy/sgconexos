@@ -11,6 +11,9 @@ export default defineConfig({
     tanstackStart(),
     react(),
   ],
+  server: {
+    allowedHosts: true,
+  },
   resolve: {
     noExternal: ["@tanstack/router-core"],
   },
