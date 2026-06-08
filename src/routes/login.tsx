@@ -37,11 +37,11 @@ function LoginPage() {
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
       {/* Painel esquerdo — branding */}
-      <div className="flex flex-col items-center justify-center gap-6 bg-primary px-10">
+      <div className="flex flex-col items-center justify-center gap-6 bg-[#2533AA] px-10">
         <img
           src="/logo-record.jpg"
           alt="Logo Record"
-          className="w-56 select-none rounded-2xl"
+          className="w-64 select-none"
           draggable={false}
         />
         <p className="text-xl font-semibold tracking-wide text-white">
