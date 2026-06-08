@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, BarChart3, Bookmark, Save, Trash2, FileSpreadsheet, Upload, RefreshCcw, Search, History, Plus, Copy, Undo2, Users } from "lucide-react";
+import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, BarChart3, Bookmark, Save, Trash2, FileSpreadsheet, Upload, RefreshCcw, Search, History, Plus, Copy, Undo2, Users, X } from "lucide-react";
 import { NovoConexoDialog, RateioHerdeirosDialog } from "@/components/conexos/manual-actions";
 import { duplicarConexos, deleteConexo, gerarEstorno } from "@/lib/conexos/store";
 import { TemplateLayoutDownload } from "@/components/conexos/template-download";
@@ -43,6 +43,33 @@ import {
   DropdownMenuSeparator,
   DropdownMenuCheckboxItem,
 } from "@/components/ui/dropdown-menu";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Label } from "@/components/ui/label";
+import { toast } from "sonner";
 import { useConexos, useConexosAudit, atualizarConexosEmMassa } from "@/lib/conexos/store";
 import { ORIGEM_CONEXO_LABEL } from "@/lib/conexos/types";
 import { useAuth } from "@/lib/auth";
@@ -145,6 +172,11 @@ function ConexosPage() {
   const [clipboardIds, setClipboardIds] = useState<string[]>([]);
   const [novoOpen, setNovoOpen] = useState(false);
   const [rateioFor, setRateioFor] = useState<string | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [saveViewOpen, setSaveViewOpen] = useState(false);
+  const [saveViewName, setSaveViewName] = useState("");
+  const [estornoDialogOpen, setEstornoDialogOpen] = useState(false);
+  const [estornoMotivo, setEstornoMotivo] = useState("Estorno de pagamento a maior");
 
   const onCellEdit = (rowId: string, colId: string, value: string) => {
     const field = CELL_EDIT_MAP[colId];
@@ -392,7 +424,7 @@ function ConexosPage() {
   const exportarTemplateAtualizacao = () => {
     const data = filteredRows.length ? filteredRows : rows;
     if (data.length === 0) {
-      window.alert("Nenhum registro para exportar. Ajuste os filtros primeiro.");
+      toast.error("Nenhum registro para exportar. Ajuste os filtros primeiro.");
       return;
     }
     const csv = generateUpdateTemplate(data);
@@ -419,7 +451,7 @@ function ConexosPage() {
       avisos: updatePreview.issues.filter((i) => i.severity === "warning").length,
       erros: updatePreview.issues.filter((i) => i.severity === "error").length,
     });
-    window.alert(`${atualizados} registro(s) atualizado(s) com sucesso.`);
+    toast.success(`${atualizados} registro(s) atualizado(s) com sucesso.`);
     setUpdatePreview(null);
     setUpdateFileName("");
     if (updateInputRef.current) updateInputRef.current.value = "";
@@ -428,12 +460,47 @@ function ConexosPage() {
 
 
   const salvarVisao = () => {
-    const nome = window.prompt("Nome da visão:");
+    setSaveViewName("");
+    setSaveViewOpen(true);
+  };
+
+  const handleSaveView = () => {
+    const nome = saveViewName.trim();
     if (!nome) return;
     persistViews([
       ...views,
       { id: `v-${Date.now().toString(36)}`, nome, filters, visibleCols },
     ]);
+    setSaveViewOpen(false);
+    setSaveViewName("");
+    toast.success("Visão salva.");
+  };
+
+  const handleDelete = () => {
+    let removidos = 0;
+    let elencoRem = 0;
+    for (const id of selected) {
+      const r = deleteConexo(id);
+      if (r.excluido) removidos++;
+      if (r.elencoRemovido) elencoRem++;
+    }
+    setSelected(new Set());
+    setConfirmDeleteOpen(false);
+    toast.success(
+      `${removidos} conexo(s) excluído(s).${elencoRem ? ` ${elencoRem} item(ns) de elenco removido(s).` : ""}`,
+    );
+  };
+
+  const handleEstorno = () => {
+    const id = [...selected][0];
+    if (!id) return;
+    const novo = gerarEstorno(id, estornoMotivo.trim() || undefined);
+    if (novo) {
+      toast.success(`Estorno gerado: ${novo.id}`);
+      setSelected(new Set([novo.id]));
+    }
+    setEstornoDialogOpen(false);
+    setEstornoMotivo("Estorno de pagamento a maior");
   };
   const carregarVisao = (v: SavedView) => {
     setFilters(v.filters);
@@ -502,16 +569,16 @@ function ConexosPage() {
                   className="h-9 w-72 pl-7"
                 />
               </div>
-              <select
-                className="h-9 rounded-md border bg-background px-2 text-sm"
-                value={pageSize}
-                onChange={(e) => setPageSize(Number(e.target.value))}
-              >
-
-                {PAGE_SIZES.map((n) => (
-                  <option key={n} value={n}>{n} / página</option>
-                ))}
-              </select>
+              <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
+                <SelectTrigger className="h-9 w-32">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PAGE_SIZES.map((n) => (
+                    <SelectItem key={n} value={String(n)}>{n} / página</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="sm" className="h-9">
@@ -540,26 +607,27 @@ function ConexosPage() {
                 <FileSpreadsheet className="mr-1 h-4 w-4" /> Exportar p/ atualização
               </Button>
 
-              <div className="flex items-center gap-1 rounded-md border bg-background px-2">
-                <label className="text-xs text-muted-foreground" htmlFor="dc-mes">
-                  DC em aberto até (mês/ano):
-                </label>
-                <input
+              <div className="flex items-center gap-1.5">
+                <Label htmlFor="dc-mes" className="text-xs text-muted-foreground whitespace-nowrap">
+                  DC até:
+                </Label>
+                <Input
                   id="dc-mes"
                   type="month"
-                  className="h-7 bg-transparent text-xs outline-none"
+                  className="h-9 w-36"
                   value={dcMesAno}
                   onChange={(e) => setDcMesAno(e.target.value)}
                 />
                 {dcMesAno && (
-                  <button
-                    type="button"
-                    className="text-xs text-muted-foreground hover:text-foreground"
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-9 w-9 shrink-0"
                     onClick={() => setDcMesAno("")}
-                    title="Limpar"
+                    title="Limpar filtro de DC"
                   >
-                    ×
-                  </button>
+                    <X className="h-3.5 w-3.5" />
+                  </Button>
                 )}
               </div>
               <DropdownMenu>
@@ -624,9 +692,9 @@ function ConexosPage() {
                 disabled={selected.size === 0}
                 onClick={() => {
                   setClipboardIds([...selected]);
-                  window.alert(`${selected.size} linha(s) copiada(s) para a área de transferência.`);
+                  toast.success(`${selected.size} linha(s) copiada(s).`);
                 }}
-                title="Ctrl+C — copiar linhas selecionadas"
+                title="Copiar linhas selecionadas"
               >
                 <Copy className="mr-1 h-4 w-4" /> Copiar ({selected.size})
               </Button>
@@ -636,10 +704,10 @@ function ConexosPage() {
                 disabled={clipboardIds.length === 0}
                 onClick={() => {
                   const novos = duplicarConexos(clipboardIds);
-                  window.alert(`${novos.length} linha(s) coladas como novos registros.`);
+                  toast.success(`${novos.length} linha(s) coladas como novos registros.`);
                   setSelected(new Set(novos.map((n) => n.id)));
                 }}
-                title="Ctrl+V — colar como novas linhas"
+                title="Colar como novas linhas"
               >
                 Colar ({clipboardIds.length})
               </Button>
@@ -647,15 +715,7 @@ function ConexosPage() {
                 size="sm"
                 variant="outline"
                 disabled={selected.size !== 1}
-                onClick={() => {
-                  const id = [...selected][0];
-                  const motivo = window.prompt("Motivo do estorno (pagamento a maior):", "Estorno de pagamento a maior") ?? undefined;
-                  const novo = gerarEstorno(id, motivo);
-                  if (novo) {
-                    window.alert(`Estorno gerado: ${novo.id}`);
-                    setSelected(new Set([novo.id]));
-                  }
-                }}
+                onClick={() => setEstornoDialogOpen(true)}
                 title="Gera registro com valores negativos para ajuste"
               >
                 <Undo2 className="mr-1 h-4 w-4" /> Estorno
@@ -672,18 +732,7 @@ function ConexosPage() {
                 size="sm"
                 variant="destructive"
                 disabled={selected.size === 0}
-                onClick={() => {
-                  if (!window.confirm(`Excluir ${selected.size} conexo(s)? Os IDs não poderão ser reutilizados e os participantes correspondentes serão removidos do elenco do produto quando aplicável.`)) return;
-                  let removidos = 0;
-                  let elencoRem = 0;
-                  for (const id of selected) {
-                    const r = deleteConexo(id);
-                    if (r.excluido) removidos++;
-                    if (r.elencoRemovido) elencoRem++;
-                  }
-                  setSelected(new Set());
-                  window.alert(`${removidos} conexo(s) excluído(s).${elencoRem ? ` ${elencoRem} item(ns) de elenco removido(s) do(s) produto(s).` : ""}`);
-                }}
+                onClick={() => setConfirmDeleteOpen(true)}
               >
                 <Trash2 className="mr-1 h-4 w-4" /> Excluir
               </Button>
@@ -905,6 +954,76 @@ function ConexosPage() {
         conexoId={rateioFor}
         onClose={() => setRateioFor(null)}
       />
+
+      {/* Confirmar exclusão */}
+      <AlertDialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir {selected.size} conexo(s)?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Os IDs não poderão ser reutilizados. Participantes correspondentes serão removidos
+              do elenco do produto quando aplicável. Esta ação é permanente.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDelete}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Excluir
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Salvar visão */}
+      <Dialog open={saveViewOpen} onOpenChange={setSaveViewOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Salvar visão</DialogTitle>
+            <DialogDescription>
+              A visão salva preserva os filtros e colunas visíveis atuais.
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            placeholder="Nome da visão"
+            value={saveViewName}
+            onChange={(e) => setSaveViewName(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && handleSaveView()}
+            autoFocus
+          />
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setSaveViewOpen(false)}>Cancelar</Button>
+            <Button onClick={handleSaveView} disabled={!saveViewName.trim()}>Salvar</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Motivo do estorno */}
+      <Dialog open={estornoDialogOpen} onOpenChange={setEstornoDialogOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Gerar estorno</DialogTitle>
+            <DialogDescription>
+              Será criado um registro com valores negativos para ajuste de pagamento a maior.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="estorno-motivo">Motivo</Label>
+            <Input
+              id="estorno-motivo"
+              value={estornoMotivo}
+              onChange={(e) => setEstornoMotivo(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleEstorno()}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setEstornoDialogOpen(false)}>Cancelar</Button>
+            <Button onClick={handleEstorno}>Gerar estorno</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

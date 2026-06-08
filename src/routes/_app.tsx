@@ -1,4 +1,5 @@
 import { createFileRoute, Navigate, Outlet } from "@tanstack/react-router";
+import { Loader2 } from "lucide-react";
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { AppHeader } from "@/components/app-header";
@@ -11,7 +12,11 @@ export const Route = createFileRoute("/_app")({
 function AppLayout() {
   const { isAuthenticated, isAuthorized, isLoading } = useAuth();
 
-  if (isLoading) return null;
+  if (isLoading) return (
+    <div className="flex min-h-screen items-center justify-center bg-background">
+      <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+    </div>
+  );
   if (!isAuthenticated) return <Navigate to="/login" replace />;
   if (!isAuthorized) return <Navigate to="/access-denied" replace />;
 

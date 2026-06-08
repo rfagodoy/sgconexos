@@ -53,6 +53,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
+import { Label } from "@/components/ui/label";
 import {
   useContratos,
   deleteContrato,
@@ -210,7 +211,8 @@ function ContratosListPage() {
                 ))}
               </SelectContent>
             </Select>
-            <div>
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">Vigência de</Label>
               <Input
                 type="date"
                 value={vigenciaInicio}
@@ -218,7 +220,9 @@ function ContratosListPage() {
                 aria-label="Vigência a partir de"
               />
             </div>
-            <div className="flex items-center gap-2">
+            <div className="space-y-1">
+              <Label className="text-xs text-muted-foreground">Vigência até</Label>
+              <div className="flex items-center gap-2">
               <Input
                 type="date"
                 value={vigenciaFim}
@@ -233,6 +237,7 @@ function ContratosListPage() {
                 <Button
                   variant="ghost"
                   size="sm"
+                  className="self-end"
                   onClick={() => {
                     setMoedaFiltro("TODOS");
                     setPaisFiltro("TODOS");
@@ -244,6 +249,7 @@ function ContratosListPage() {
                   Limpar
                 </Button>
               )}
+              </div>
             </div>
           </div>
         </CardContent>
@@ -298,8 +304,8 @@ function ContratosListPage() {
                       <Badge
                         className={
                           isServicos
-                            ? "bg-indigo-100 text-indigo-700 hover:bg-indigo-100"
-                            : "bg-amber-100 text-amber-800 hover:bg-amber-100"
+                            ? "bg-indigo-100 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950 dark:text-indigo-400 dark:hover:bg-indigo-950"
+                            : "bg-amber-100 text-amber-800 hover:bg-amber-100 dark:bg-amber-950 dark:text-amber-400 dark:hover:bg-amber-950"
                         }
                       >
                         {TIPO_CONTRATO_LABEL[c.tipoContrato]}
@@ -322,7 +328,7 @@ function ContratosListPage() {
                     </TableCell>
                     <TableCell>
                       {c.status === "ATIVO" ? (
-                        <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">
+                        <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950 dark:text-emerald-400 dark:hover:bg-emerald-950">
                           Ativo
                         </Badge>
                       ) : (
