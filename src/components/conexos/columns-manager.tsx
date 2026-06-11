@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Plus, Pencil, Eye, EyeOff, Trash2, Lock, AlertCircle, Settings2 } from "lucide-react";
+import { Plus, Pencil, Eye, EyeOff, Trash2, Lock, AlertCircle, Settings2, Pin, PinOff } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,13 +34,16 @@ export interface NativeColumnMeta {
   type: CampoTipo;
   entidade: EntidadeVinculada;
   defaultMaxLength?: number;
+  defaultSticky?: boolean;
 }
 
 interface Props {
-  /** Metadados das colunas nativas (declaradas na tela de Conexos). */
   nativeColumns: NativeColumnMeta[];
-  /** Notifica troca de visibilidade para que a tela sincronize seu mapa local. */
+  colOrder?: Record<string, number>;
+  colPinned?: Record<string, boolean>;
   onToggleVisible?: (id: string, visible: boolean) => void;
+  onSetOrder?: (id: string, order: number | undefined) => void;
+  onTogglePin?: (id: string, pinned: boolean) => void;
 }
 
 const TIPOS: CampoTipo[] = ["texto", "numero", "valor", "data", "hora", "datahora", "checkbox", "lista"];
@@ -78,12 +81,13 @@ export function ColumnsManagerButton(props: Props) {
           </DialogDescription>
         </DialogHeader>
         <ColumnsManager {...props} />
+
       </DialogContent>
     </Dialog>
   );
 }
 
-function ColumnsManager({ nativeColumns, onToggleVisible }: Props) {
+function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, onSetOrder, onTogglePin }: Props) {
   const cfg = useColumnsConfig();
   const { user } = useAuth();
   const userInfo = user
@@ -116,17 +120,19 @@ function ColumnsManager({ nativeColumns, onToggleVisible }: Props) {
               <TableHead>Rótulo</TableHead>
               <TableHead className="w-32">Tipo</TableHead>
               <TableHead className="w-44">Entidade</TableHead>
-              <TableHead className="w-28">Máx. caracteres</TableHead>
+              <TableHead className="w-20 text-center">Ordem</TableHead>
+              <TableHead className="w-16 text-center">Fixar</TableHead>
               <TableHead className="w-20 text-center">Visível</TableHead>
-              <TableHead className="w-20" />
+              <TableHead className="w-10" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {nativeColumns.map((c) => {
               const ov: NativeOverride = cfg.overrides[c.id] ?? {};
               const label = ov.label?.trim() || c.defaultLabel;
-              const maxLen = ov.maxLength ?? c.defaultMaxLength;
               const visible = ov.visible !== false;
+              const order = colOrder?.[c.id];
+              const pinned = colPinned?.[c.id] !== undefined ? colPinned[c.id] : (c.defaultSticky ?? false);
               return (
                 <TableRow key={c.id}>
                   <TableCell>
@@ -134,13 +140,34 @@ function ColumnsManager({ nativeColumns, onToggleVisible }: Props) {
                   </TableCell>
                   <TableCell>
                     <div className="font-medium">{label}</div>
-                    <div className="font-mono text-[10px] text-muted-foreground">
-                      {c.technicalName}
-                    </div>
+                    <div className="font-mono text-[10px] text-muted-foreground">{c.technicalName}</div>
                   </TableCell>
                   <TableCell className="text-xs">{CAMPO_TIPO_LABEL[c.type]}</TableCell>
                   <TableCell className="text-xs">{ENTIDADE_LABEL[c.entidade]}</TableCell>
-                  <TableCell className="tabular-nums text-xs">{maxLen ?? "—"}</TableCell>
+                  <TableCell className="text-center">
+                    <Input
+                      type="number"
+                      min={1}
+                      value={order ?? ""}
+                      onChange={(e) => {
+                        const v = e.target.value === "" ? undefined : Math.max(1, Number(e.target.value));
+                        onSetOrder?.(c.id, v);
+                      }}
+                      className="h-7 w-16 text-center text-xs tabular-nums"
+                      placeholder="—"
+                    />
+                  </TableCell>
+                  <TableCell className="text-center">
+                    <Button
+                      size="sm"
+                      variant={pinned ? "secondary" : "ghost"}
+                      className="h-7 w-7 p-0"
+                      onClick={() => onTogglePin?.(c.id, !pinned)}
+                      title={pinned ? "Desafixar coluna" : "Fixar coluna"}
+                    >
+                      {pinned ? <Pin className="h-3.5 w-3.5 text-primary" /> : <PinOff className="h-3.5 w-3.5 text-muted-foreground" />}
+                    </Button>
+                  </TableCell>
                   <TableCell className="text-center">
                     <Switch
                       checked={visible}
@@ -151,7 +178,7 @@ function ColumnsManager({ nativeColumns, onToggleVisible }: Props) {
                     />
                   </TableCell>
                   <TableCell>
-                    <Button size="sm" variant="ghost" onClick={() => setEditingNativeId(c.id)}>
+                    <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => setEditingNativeId(c.id)}>
                       <Pencil className="h-3 w-3" />
                     </Button>
                   </TableCell>
@@ -174,57 +201,82 @@ function ColumnsManager({ nativeColumns, onToggleVisible }: Props) {
                 <TableHead>Rótulo</TableHead>
                 <TableHead className="w-32">Tipo</TableHead>
                 <TableHead className="w-44">Entidade</TableHead>
-                <TableHead className="w-28">Máx. caract.</TableHead>
+                <TableHead className="w-20 text-center">Ordem</TableHead>
+                <TableHead className="w-16 text-center">Fixar</TableHead>
                 <TableHead className="w-20 text-center">Visível</TableHead>
-                <TableHead className="w-28" />
+                <TableHead className="w-20" />
               </TableRow>
             </TableHeader>
             <TableBody>
-              {cfg.custom.map((c) => (
-                <TableRow key={c.id}>
-                  <TableCell>
-                    <div className="flex items-center gap-2 font-medium">
-                      {c.label}
-                      <Badge variant="secondary" className="text-[10px]">usuário</Badge>
-                    </div>
-                    <div className="font-mono text-[10px] text-muted-foreground">
-                      {c.technicalName}
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-xs">
-                    {CAMPO_TIPO_LABEL[c.type]}
-                    {c.type === "lista" && c.opcoes?.length ? (
-                      <div className="text-[10px] text-muted-foreground">
-                        {c.opcoes.length} opção(ões)
+              {cfg.custom.map((c) => {
+                const order = colOrder?.[`cf:${c.technicalName}`];
+                const pinned = colPinned?.[`cf:${c.technicalName}`] ?? false;
+                return (
+                  <TableRow key={c.id}>
+                    <TableCell>
+                      <div className="flex items-center gap-2 font-medium">
+                        {c.label}
+                        <Badge variant="secondary" className="text-[10px]">usuário</Badge>
                       </div>
-                    ) : null}
-                  </TableCell>
-                  <TableCell className="text-xs">{ENTIDADE_LABEL[c.entidade]}</TableCell>
-                  <TableCell className="tabular-nums text-xs">{c.maxLength ?? "—"}</TableCell>
-                  <TableCell className="text-center">
-                    <Switch
-                      checked={c.visible}
-                      onCheckedChange={(v) => updateCustomColumn(c.id, { visible: v }, userInfo)}
-                    />
-                  </TableCell>
-                  <TableCell>
-                    <Button size="sm" variant="ghost" onClick={() => setEditingCustomId(c.id)}>
-                      <Pencil className="h-3 w-3" />
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        if (window.confirm(`Remover a coluna "${c.label}"? Os valores armazenados nos conexos serão preservados mas deixarão de aparecer.`)) {
-                          removeCustomColumn(c.id);
-                        }
-                      }}
-                    >
-                      <Trash2 className="h-3 w-3 text-destructive" />
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
+                      <div className="font-mono text-[10px] text-muted-foreground">{c.technicalName}</div>
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {CAMPO_TIPO_LABEL[c.type]}
+                      {c.type === "lista" && c.opcoes?.length ? (
+                        <div className="text-[10px] text-muted-foreground">{c.opcoes.length} opção(ões)</div>
+                      ) : null}
+                    </TableCell>
+                    <TableCell className="text-xs">{ENTIDADE_LABEL[c.entidade]}</TableCell>
+                    <TableCell className="text-center">
+                      <Input
+                        type="number"
+                        min={1}
+                        value={order ?? ""}
+                        onChange={(e) => {
+                          const v = e.target.value === "" ? undefined : Math.max(1, Number(e.target.value));
+                          onSetOrder?.(`cf:${c.technicalName}`, v);
+                        }}
+                        className="h-7 w-16 text-center text-xs tabular-nums"
+                        placeholder="—"
+                      />
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <Button
+                        size="sm"
+                        variant={pinned ? "secondary" : "ghost"}
+                        className="h-7 w-7 p-0"
+                        onClick={() => onTogglePin?.(`cf:${c.technicalName}`, !pinned)}
+                        title={pinned ? "Desafixar coluna" : "Fixar coluna"}
+                      >
+                        {pinned ? <Pin className="h-3.5 w-3.5 text-primary" /> : <PinOff className="h-3.5 w-3.5 text-muted-foreground" />}
+                      </Button>
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <Switch
+                        checked={c.visible}
+                        onCheckedChange={(v) => updateCustomColumn(c.id, { visible: v }, userInfo)}
+                      />
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-1">
+                        <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => setEditingCustomId(c.id)}>
+                          <Pencil className="h-3 w-3" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 w-7 p-0"
+                          onClick={() => {
+                            if (window.confirm(`Remover a coluna "${c.label}"?`)) removeCustomColumn(c.id);
+                          }}
+                        >
+                          <Trash2 className="h-3 w-3 text-destructive" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         )}

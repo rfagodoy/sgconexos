@@ -128,6 +128,8 @@ function fmtDateTime(iso: string) {
 }
 
 const STORAGE_COLS = "conexos:cols:v1";
+const STORAGE_ORDER = "conexos:cols:order:v1";
+const STORAGE_PINNED = "conexos:cols:pinned:v1";
 const STORAGE_VIEWS = "conexos:views:v1";
 const PAGE_SIZES = [25, 50, 100, 200];
 
@@ -359,6 +361,7 @@ function ConexosPage() {
           type,
           entidade,
           defaultMaxLength: type === "texto" ? 255 : type === "numero" || type === "valor" ? 18 : undefined,
+          defaultSticky: c.sticky ?? false,
         };
       });
   }, [allColumns]);
@@ -383,10 +386,48 @@ function ConexosPage() {
     });
   };
 
+  const [colOrder, setColOrderState] = useState<Record<string, number>>(() => {
+    if (typeof window === "undefined") return {};
+    try { const r = window.localStorage.getItem(STORAGE_ORDER); return r ? JSON.parse(r) : {}; } catch { return {}; }
+  });
+
+  const [colPinned, setColPinnedState] = useState<Record<string, boolean>>(() => {
+    if (typeof window === "undefined") return {};
+    try { const r = window.localStorage.getItem(STORAGE_PINNED); return r ? JSON.parse(r) : {}; } catch { return {}; }
+  });
+
+  const setColOrder = (id: string, order: number | undefined) => {
+    setColOrderState((p) => {
+      const next = { ...p };
+      if (order === undefined) delete next[id]; else next[id] = order;
+      try { window.localStorage.setItem(STORAGE_ORDER, JSON.stringify(next)); } catch {/* ignore */}
+      return next;
+    });
+  };
+
+  const toggleColPin = (id: string, pinned: boolean) => {
+    setColPinnedState((p) => {
+      const next = { ...p, [id]: pinned };
+      try { window.localStorage.setItem(STORAGE_PINNED, JSON.stringify(next)); } catch {/* ignore */}
+      return next;
+    });
+  };
+
   const columns = useMemo(
-    () => allColumns.filter((c) => isVisible(c.id)),
+    () =>
+      allColumns
+        .filter((c) => isVisible(c.id))
+        .map((c) => ({
+          ...c,
+          sticky: colPinned[c.id] !== undefined ? colPinned[c.id] : (c.sticky ?? false),
+        }))
+        .sort((a, b) => {
+          const oa = colOrder[a.id] ?? Infinity;
+          const ob = colOrder[b.id] ?? Infinity;
+          return oa - ob;
+        }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [allColumns, visibleCols, columnsCfg.overrides],
+    [allColumns, visibleCols, columnsCfg.overrides, colOrder, colPinned],
   );
 
   // Compõe filtros do usuário + filtro especial DC mês/ano.
@@ -478,7 +519,14 @@ function ConexosPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <ColumnsManagerButton nativeColumns={nativeMeta} onToggleVisible={toggleCol} />
+          <ColumnsManagerButton
+            nativeColumns={nativeMeta}
+            colOrder={colOrder}
+            colPinned={colPinned}
+            onToggleVisible={toggleCol}
+            onSetOrder={setColOrder}
+            onTogglePin={toggleColPin}
+          />
         </div>
       </div>
 
