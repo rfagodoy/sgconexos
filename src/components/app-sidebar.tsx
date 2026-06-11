@@ -7,7 +7,6 @@ import {
   FileText,
   Package,
   Link2,
-  Upload,
   Shield,
   ChevronDown,
   Users,
@@ -75,7 +74,6 @@ const operacionalItems: NavItem[] = [
   { title: "Contratos", url: "/contratos", icon: FileText },
   { title: "Produtos", url: "/produtos", icon: Package },
   { title: "Conexos", url: "/conexos", icon: Link2 },
-  { title: "Importações", url: "/importacoes", icon: Upload },
 ];
 
 const adminItems: NavItem[] = [
@@ -83,7 +81,7 @@ const adminItems: NavItem[] = [
 ];
 
 export function AppSidebar() {
-  const { state } = useSidebar();
+  const { state, setOpen } = useSidebar();
   const collapsed = state === "collapsed";
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isActive = (url: string) => pathname === url || pathname.startsWith(url + "/");
@@ -116,7 +114,14 @@ export function AppSidebar() {
             <SidebarMenu>
               <Collapsible
                 open={openCadastros}
-                onOpenChange={setOpenCadastros}
+                onOpenChange={(open) => {
+                  if (collapsed) {
+                    setOpen(true);
+                    setOpenCadastros(true);
+                  } else {
+                    setOpenCadastros(open);
+                  }
+                }}
                 className="group/collapsible"
               >
                 <SidebarMenuItem>
