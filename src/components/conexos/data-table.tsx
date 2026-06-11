@@ -27,6 +27,8 @@ export interface ColumnDef<T> {
   editable?: boolean;
   /** Opções para colunas editáveis do tipo enum/select: {value=ID, label=nome}. */
   editOptions?: { value: string; label: string }[];
+  /** Se true, o valor é gerado por cálculo automático do sistema (exibe badge ƒ no cabeçalho). */
+  computed?: boolean;
 }
 
 export type SortDir = "asc" | "desc" | null;
@@ -734,7 +736,7 @@ export function DataTable<T>({
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        className="flex-1 truncate text-left hover:text-foreground"
+                        className="flex min-w-0 flex-1 items-center gap-1 truncate text-left hover:text-foreground"
                         onClick={() => {
                           setSort((prev) => {
                             if (prev.id !== col.id) return { id: col.id, dir: "asc" };
@@ -742,11 +744,20 @@ export function DataTable<T>({
                             return { id: "", dir: null };
                           });
                         }}
-                        title={col.tooltip ? `${col.header}\n\nFonte: ${col.tooltip}` : col.header}
+                        title={[
+                          col.header,
+                          col.tooltip ? `Fonte: ${col.tooltip}` : null,
+                          col.computed ? "Campo calculado — valor gerado automaticamente pelo sistema" : null,
+                        ].filter(Boolean).join("\n\n")}
                       >
-                        {col.header}
-                        {isSorted === "asc" && <ArrowUp className="ml-1 inline h-3 w-3" />}
-                        {isSorted === "desc" && <ArrowDown className="ml-1 inline h-3 w-3" />}
+                        <span className="truncate">{col.header}</span>
+                        {col.computed && (
+                          <span className="shrink-0 rounded bg-blue-100 px-[3px] py-px text-[8px] font-mono font-semibold leading-none text-blue-600 dark:bg-blue-950 dark:text-blue-400">
+                            ƒ
+                          </span>
+                        )}
+                        {isSorted === "asc" && <ArrowUp className="shrink-0 h-3 w-3" />}
+                        {isSorted === "desc" && <ArrowDown className="shrink-0 h-3 w-3" />}
                       </button>
                       <ColumnFilter
                         column={col}
