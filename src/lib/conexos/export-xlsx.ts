@@ -1,5 +1,4 @@
 import ExcelJS from "exceljs";
-import { UPDATE_COLUMNS } from "./bulk-update";
 import type { ConexoRow } from "./derive";
 
 const HEADER_BG = "FF1F4E79";
@@ -7,15 +6,15 @@ const HEADER_FG = "FFFFFFFF";
 const READONLY_BG = "FFF2F2F2";
 const EDITABLE_BG = "FFFFFFFF";
 
-// IDs de campos que o importador de atualização em massa aceita como editáveis
-const EDITABLE_IDS = new Set(
-  UPDATE_COLUMNS.filter((c) => !c.readOnly).map((c) => c.key)
-);
+/** Número de linhas em branco adicionadas ao final para inclusão de novos registros. */
+const BLANK_ROWS = 10;
 
 export interface ExportCol {
   id: string;
   header: string;
   getValue: (row: ConexoRow) => unknown;
+  /** Quando true: célula branca e desbloqueada (editável via reimportação). */
+  editable?: boolean;
 }
 
 async function triggerDownload(wb: ExcelJS.Workbook, filename: string) {
@@ -31,7 +30,7 @@ async function triggerDownload(wb: ExcelJS.Workbook, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-function styleHeader(ws: ExcelJS.Worksheet, colCount: number) {
+function styleHeaderRow(ws: ExcelJS.Worksheet, colCount: number) {
   const row = ws.getRow(1);
   for (let i = 1; i <= colCount; i++) {
     const cell = row.getCell(i);
@@ -46,7 +45,8 @@ function styleHeader(ws: ExcelJS.Worksheet, colCount: number) {
 function autoFitColumns(ws: ExcelJS.Worksheet, headers: string[]) {
   ws.columns.forEach((col, i) => {
     let maxLen = headers[i]?.length ?? 0;
-    col.eachCell?.({ includeEmpty: false }, (cell) => {
+    col.eachCell?.({ includeEmpty: false }, (cell, rowNum) => {
+      if (rowNum === 2) return; // pula linha de metadados
       const len = String(cell.value ?? "").length;
       if (len > maxLen) maxLen = len;
     });
@@ -57,28 +57,37 @@ function autoFitColumns(ws: ExcelJS.Worksheet, headers: string[]) {
 /**
  * Exporta exatamente as colunas visíveis na tela.
  *
- * Células brancas = editáveis via reimportação na aba "Atualização em massa".
- * Células cinzas = somente-leitura (serão ignoradas na reimportação).
+ * Estrutura do arquivo:
+ *   Linha 1 – rótulos visíveis (cabeçalho azul, bloqueado)
+ *   Linha 2 – IDs técnicos dos campos (oculta; usada pelo importador para mapear colunas)
+ *   Linhas 3..N+2 – dados (branco = editável; cinza = somente leitura)
+ *   Linhas N+3..N+12 – linhas em branco para inserção de novos registros
  *
- * A coluna ID é sempre incluída como primeira coluna (necessária para reimportação).
+ * A proteção de planilha bloqueia campos calculados; células brancas ficam
+ * desbloqueadas para edição direta no Excel antes da reimportação.
  */
 export async function downloadConexosXLSX(
   filename: string,
   rows: ConexoRow[],
   visibleColumns: ExportCol[]
 ) {
-  // Garante que ID está sempre presente (necessário para reimportação)
   const hasId = visibleColumns.some((c) => c.id === "id");
   const cols: ExportCol[] = hasId
     ? visibleColumns
-    : [{ id: "id", header: "ID", getValue: (r) => r.id }, ...visibleColumns];
+    : [{ id: "id", header: "ID", getValue: (r) => r.id, editable: false }, ...visibleColumns];
 
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Conexos");
 
+  // Linha 1: rótulos
   ws.addRow(cols.map((c) => c.header));
-  styleHeader(ws, cols.length);
+  styleHeaderRow(ws, cols.length);
 
+  // Linha 2: IDs técnicos (oculta — usada pelo importador)
+  const metaRow = ws.addRow(cols.map((c) => c.id));
+  metaRow.hidden = true;
+
+  // Linhas 3..N+2: dados
   for (const row of rows) {
     ws.addRow(cols.map((c) => {
       const v = c.getValue(row);
@@ -86,21 +95,33 @@ export async function downloadConexosXLSX(
     }));
   }
 
-  // Colorir células de dados pela editabilidade
+  // Linhas N+3..N+12: em branco (para novos registros)
+  for (let i = 0; i < BLANK_ROWS; i++) {
+    ws.addRow(cols.map(() => ""));
+  }
+
+  // Cor de fundo + desbloqueio das células editáveis
   ws.eachRow((wsRow, rowNum) => {
-    if (rowNum === 1) return;
+    if (rowNum <= 2) return;
+    const isBlankRow = rowNum > rows.length + 2;
     cols.forEach((col, colIdx) => {
       const cell = wsRow.getCell(colIdx + 1);
+      // ID nunca é editável; linhas em branco têm todos os outros campos desbloqueados
+      const editable = col.id !== "id" && (isBlankRow || col.editable === true);
       cell.fill = {
         type: "pattern",
         pattern: "solid",
-        fgColor: { argb: EDITABLE_IDS.has(col.id) ? EDITABLE_BG : READONLY_BG },
+        fgColor: { argb: editable ? EDITABLE_BG : READONLY_BG },
       };
+      if (editable) cell.protection = { locked: false };
     });
   });
 
   autoFitColumns(ws, cols.map((c) => c.header));
   ws.views = [{ state: "frozen", ySplit: 1 }];
+
+  // Protege planilha: campos bloqueados não podem ser editados; permite inserir linhas
+  ws.protect("", { insertRows: true, selectLockedCells: true, selectUnlockedCells: true });
 
   await triggerDownload(wb, filename);
 }

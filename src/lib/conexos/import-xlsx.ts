@@ -1,0 +1,431 @@
+/**
+ * Rotina de importação de conexos via planilha XLS (gerada pelo "Exportar XLS").
+ *
+ * Estrutura esperada da planilha:
+ *   Linha 1 – rótulos visíveis (cabeçalho)
+ *   Linha 2 – IDs técnicos dos campos (oculta; emitida pelo exportador)
+ *   Linhas 3+ – dados
+ *
+ * Regras:
+ *   - ID vazio  → inclusão (gera novo ID sequencial)
+ *   - ID existente → atualização (apenas campos editáveis são aplicados)
+ *   - ID desconhecido → erro
+ *   - Campos obrigatórios para inclusão: produto, participante, origem
+ *   - Se houver erros, devolve arquivo xlsx com células problemáticas em vermelho
+ */
+import ExcelJS from "exceljs";
+import type { Conexo, OrigemConexo } from "./types";
+import type { LookupItem } from "@/lib/lookups/types";
+import { parseDateISO, parseNumberBR } from "./import";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Mapeamento de ID técnico de coluna → campo Conexo + tipo de dado
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface DirectFieldMeta {
+  conexoKey: keyof Conexo;
+  type: "string" | "number" | "date";
+}
+
+const DIRECT_FIELDS: Record<string, DirectFieldMeta> = {
+  // string
+  ordem:                            { conexoKey: "ordem",                            type: "string" },
+  numeroAP:                         { conexoKey: "numeroAP",                         type: "string" },
+  cnpjCpf:                          { conexoKey: "cnpjCpf",                          type: "string" },
+  observacoes:                      { conexoKey: "observacoes",                      type: "string" },
+  // date
+  dataSolicitacao:                  { conexoKey: "dataSolicitacao",                  type: "date"   },
+  dataBaseAtualizacao:              { conexoKey: "dataBaseAtualizacao",              type: "date"   },
+  dcAbertoAte:                      { conexoKey: "dcAbertoAte",                      type: "date"   },
+  // number
+  totalPagoAplicacao:               { conexoKey: "totalPagoAplicacao",               type: "number" },
+  totalPagoAplicacaoElenco:         { conexoKey: "totalPagoAplicacaoElenco",         type: "number" },
+  baseCalculo:                      { conexoKey: "baseCalculo",                      type: "number" },
+  mediaCriacaoDirecao:              { conexoKey: "mediaCriacaoDirecao",              type: "number" },
+  valorRetribuicaoMensal:           { conexoKey: "valorRetribuicaoMensal",           type: "number" },
+  mediaUltimas12:                   { conexoKey: "mediaUltimas12",                   type: "number" },
+  percSobreReexibicao:              { conexoKey: "percSobreReexibicao",              type: "number" },
+  percSobreVenda:                   { conexoKey: "percSobreVenda",                   type: "number" },
+  valorAtualizadoReexibicao:        { conexoKey: "valorAtualizadoReexibicao",        type: "number" },
+  valorAtualizadoReexibicaoMesCorrente: { conexoKey: "valorAtualizadoReexibicaoMesCorrente", type: "number" },
+  valorAtualizadoVenda:             { conexoKey: "valorAtualizadoVenda",             type: "number" },
+  valorVariacaoReexibicao:          { conexoKey: "valorVariacaoReexibicao",          type: "number" },
+  valorVariacaoVenda:               { conexoKey: "valorVariacaoVenda",               type: "number" },
+  variacao:                         { conexoKey: "variacao",                         type: "number" },
+  dcBruto:                          { conexoKey: "dcBruto",                          type: "number" },
+  dcPagos:                          { conexoKey: "dcPagos",                          type: "number" },
+  valorPago:                        { conexoKey: "valorPago",                        type: "number" },
+  totalPagarReexibicao:             { conexoKey: "totalPagarReexibicao",             type: "number" },
+  totalPagarVenda:                  { conexoKey: "totalPagarVenda",                  type: "number" },
+};
+
+interface LookupFieldMeta {
+  conexoKey: keyof Conexo;
+  storeKey: "tiposSolicitacao" | "situacoes" | "origemDespesa" | "indices";
+}
+
+const LOOKUP_FIELDS: Record<string, LookupFieldMeta> = {
+  tipoSolicitacao: { conexoKey: "tipoSolicitacaoId",   storeKey: "tiposSolicitacao" },
+  situacao:        { conexoKey: "situacaoPagamentoId",  storeKey: "situacoes"        },
+  origemDespesa:   { conexoKey: "origemDespesaId",      storeKey: "origemDespesa"    },
+  indiceReajuste:  { conexoKey: "indiceReajusteId",     storeKey: "indices"          },
+};
+
+const LABEL_TO_ORIGEM: Record<string, OrigemConexo> = {
+  Venda: "VENDA", venda: "VENDA", VENDA: "VENDA",
+  "Reexibição": "REEXIBICAO", reexibição: "REEXIBICAO", REEXIBICAO: "REEXIBICAO",
+  "Importação": "IMPORTACAO", importação: "IMPORTACAO", IMPORTACAO: "IMPORTACAO",
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Tipos públicos
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface ImportDeps {
+  conexos: Conexo[];
+  produtos: Array<{ id: string; titulo: string }>;
+  pessoas: Array<{ id: string; nome: string }>;
+  tiposSolicitacao: LookupItem[];
+  situacoes: LookupItem[];
+  origemDespesa: LookupItem[];
+  indices: LookupItem[];
+}
+
+export interface ImportCreate {
+  produtoId: string;
+  pessoaId: string;
+  origem: OrigemConexo;
+  fields: Partial<Conexo>;
+  // para exibição no preview
+  produto: string;
+  participante: string;
+  origemLabel: string;
+}
+
+export interface ImportUpdate {
+  id: string;
+  changes: Partial<Conexo>;
+  changedFields: Array<{ field: string; before: unknown; after: unknown }>;
+  current: Conexo;
+}
+
+export interface ImportIssue {
+  /** Linha 1-based no xlsx (1=cabeçalho, 2=metadados, 3=1ª linha de dados). */
+  rowIndex: number;
+  /** Coluna 1-based no xlsx (undefined = erro de linha/ID). */
+  colIndex?: number;
+  fieldId?: string;
+  message: string;
+}
+
+export interface ImportResult {
+  toCreate: ImportCreate[];
+  toUpdate: ImportUpdate[];
+  issues: ImportIssue[];
+  totalRows: number;
+  /** Buffer do arquivo de erros (xlsx com células problemáticas em vermelho). */
+  errorBuffer?: ArrayBuffer;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Helpers internos
+// ─────────────────────────────────────────────────────────────────────────────
+
+function cellToString(cell: ExcelJS.Cell): string {
+  const v = cell.value;
+  if (v === null || v === undefined) return "";
+  if (typeof v === "object" && "result" in v)
+    return String((v as ExcelJS.CellFormulaValue).result ?? "");
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === "object" && "richText" in v)
+    return (v as ExcelJS.CellRichTextValue).richText.map((r) => r.text).join("");
+  if (typeof v === "object" && "text" in v)
+    return String((v as unknown as { text: string }).text ?? "");
+  return String(v);
+}
+
+/** Extrai campos editáveis da linha e retorna Partial<Conexo>. */
+function parseEditableFields(
+  row: string[],
+  fieldIds: string[],
+  rowIndex: number,
+  deps: ImportDeps,
+  issues: ImportIssue[]
+): Partial<Conexo> {
+  const result: Partial<Conexo> = {};
+
+  fieldIds.forEach((fieldId, colIdx) => {
+    const value = (row[colIdx] ?? "").trim();
+
+    const direct = DIRECT_FIELDS[fieldId];
+    if (direct) {
+      if (!value) return;
+      if (direct.type === "number") {
+        const n = parseNumberBR(value);
+        if (Number.isNaN(n)) {
+          issues.push({ rowIndex, colIndex: colIdx + 1, fieldId, message: `Valor não numérico: "${value}".` });
+          return;
+        }
+        (result as Record<string, unknown>)[direct.conexoKey] = n;
+      } else if (direct.type === "date") {
+        const iso = parseDateISO(value);
+        if (!iso) {
+          issues.push({ rowIndex, colIndex: colIdx + 1, fieldId, message: `Data inválida: "${value}".` });
+          return;
+        }
+        (result as Record<string, unknown>)[direct.conexoKey] = iso;
+      } else {
+        (result as Record<string, unknown>)[direct.conexoKey] = value;
+      }
+      return;
+    }
+
+    const lookup = LOOKUP_FIELDS[fieldId];
+    if (lookup) {
+      if (!value) return;
+      const list = deps[lookup.storeKey] as LookupItem[];
+      const match = list.find((l) => l.nome.toLowerCase() === value.toLowerCase());
+      if (!match) {
+        issues.push({ rowIndex, colIndex: colIdx + 1, fieldId, message: `"${value}" não encontrado em ${fieldId}.` });
+        return;
+      }
+      (result as Record<string, unknown>)[lookup.conexoKey] = match.id;
+    }
+  });
+
+  return result;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Geração do arquivo de erros
+// ─────────────────────────────────────────────────────────────────────────────
+
+async function generateErrorXLSX(
+  allRows: string[][],
+  issues: ImportIssue[],
+  idColIdx: number
+): Promise<ArrayBuffer> {
+  // mapa: "rowIndex,colIndex" → mensagens de erro
+  const errorMap = new Map<string, string[]>();
+  for (const issue of issues) {
+    const col = issue.colIndex ?? (idColIdx + 1); // fallback: coluna ID
+    const key = `${issue.rowIndex},${col}`;
+    const msgs = errorMap.get(key) ?? [];
+    msgs.push(issue.message);
+    errorMap.set(key, msgs);
+  }
+
+  const errWb = new ExcelJS.Workbook();
+  const errWs = errWb.addWorksheet("Conexos");
+
+  for (const row of allRows) {
+    errWs.addRow(row);
+  }
+
+  // Estilo cabeçalho (linha 1)
+  {
+    const hRow = errWs.getRow(1);
+    const colCount = allRows[0]?.length ?? 1;
+    for (let i = 1; i <= colCount; i++) {
+      const cell = hRow.getCell(i);
+      cell.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 11 };
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F4E79" } };
+      cell.alignment = { vertical: "middle", horizontal: "center" };
+    }
+    hRow.height = 20;
+  }
+
+  // Oculta linha 2 (metadados técnicos)
+  if (allRows.length > 1) errWs.getRow(2).hidden = true;
+
+  errWs.views = [{ state: "frozen", ySplit: 1 }];
+
+  // Destaca células com erro em vermelho e adiciona comentário
+  for (const [key, messages] of errorMap) {
+    const [r, c] = key.split(",").map(Number);
+    const cell = errWs.getRow(r).getCell(c);
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFF4444" } };
+    cell.font = { color: { argb: "FFFFFFFF" }, bold: true };
+    cell.note = messages.join("\n");
+  }
+
+  // Auto-largura básica
+  const headers = allRows[0] ?? [];
+  errWs.columns.forEach((col, i) => {
+    col.width = Math.min(Math.max((headers[i]?.length ?? 0) + 4, 12), 50);
+  });
+
+  return (await errWb.xlsx.writeBuffer()) as unknown as ArrayBuffer;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Função principal
+// ─────────────────────────────────────────────────────────────────────────────
+
+export async function parseAndImportXLSX(
+  buffer: ArrayBuffer,
+  deps: ImportDeps
+): Promise<ImportResult> {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+  const ws = wb.worksheets[0];
+  if (!ws) {
+    return {
+      toCreate: [], toUpdate: [], totalRows: 0,
+      issues: [{ rowIndex: 0, message: "Planilha não encontrada no arquivo." }],
+    };
+  }
+
+  // Lê todas as linhas (incluindo ocultas)
+  const allRows: string[][] = [];
+  ws.eachRow({ includeEmpty: true }, (row) => {
+    const cells: string[] = [];
+    row.eachCell({ includeEmpty: true }, (cell) => cells.push(cellToString(cell)));
+    allRows.push(cells);
+  });
+
+  if (allRows.length < 3) {
+    return {
+      toCreate: [], toUpdate: [], totalRows: 0,
+      issues: [{ rowIndex: 0, message: "Arquivo sem dados ou fora do formato esperado." }],
+    };
+  }
+
+  // Linha 1 (allRows[0]) = rótulos  |  Linha 2 (allRows[1]) = IDs técnicos
+  const fieldIds = allRows[1];
+
+  // Verifica se o arquivo foi gerado pelo exportador (tem linha de metadados)
+  const knownFields = new Set([
+    "id", "produto", "participante", "origemLabel",
+    ...Object.keys(DIRECT_FIELDS),
+    ...Object.keys(LOOKUP_FIELDS),
+  ]);
+  const hasMetadata = fieldIds.some((f) => f && knownFields.has(f));
+  if (!hasMetadata) {
+    return {
+      toCreate: [], toUpdate: [], totalRows: 0,
+      issues: [{
+        rowIndex: 0,
+        message: 'Arquivo incompatível. Use "Exportar XLS" para gerar o arquivo de importação.',
+      }],
+    };
+  }
+
+  const idColIdx = fieldIds.findIndex((f) => f === "id");
+  if (idColIdx === -1) {
+    return {
+      toCreate: [], toUpdate: [], totalRows: 0,
+      issues: [{ rowIndex: 0, message: 'Coluna "id" não encontrada. O arquivo deve conter a coluna ID.' }],
+    };
+  }
+
+  const produtoColIdx    = fieldIds.findIndex((f) => f === "produto");
+  const participanteColIdx = fieldIds.findIndex((f) => f === "participante");
+  const origemColIdx     = fieldIds.findIndex((f) => f === "origemLabel");
+
+  const dataRows = allRows.slice(2);
+  const issues: ImportIssue[] = [];
+  const toCreate: ImportCreate[] = [];
+  const toUpdate: ImportUpdate[] = [];
+  let totalRows = 0;
+
+  for (let i = 0; i < dataRows.length; i++) {
+    const row = dataRows[i];
+    const rowIndex = i + 3; // 1-based xlsx
+
+    if (row.every((c) => !c.trim())) continue; // linha totalmente vazia
+    totalRows++;
+
+    const id = (row[idColIdx] ?? "").trim();
+
+    if (!id) {
+      // ── INCLUSÃO ──────────────────────────────────────────────────────────
+      let hasError = false;
+
+      const produtoName     = produtoColIdx >= 0     ? (row[produtoColIdx] ?? "").trim()     : "";
+      const participanteName = participanteColIdx >= 0 ? (row[participanteColIdx] ?? "").trim() : "";
+      const origemLabel     = origemColIdx >= 0     ? (row[origemColIdx] ?? "").trim()     : "";
+
+      if (!produtoName) {
+        issues.push({ rowIndex, colIndex: produtoColIdx >= 0 ? produtoColIdx + 1 : undefined, fieldId: "produto", message: "Campo obrigatório: Produto." });
+        hasError = true;
+      }
+      if (!participanteName) {
+        issues.push({ rowIndex, colIndex: participanteColIdx >= 0 ? participanteColIdx + 1 : undefined, fieldId: "participante", message: "Campo obrigatório: Participante." });
+        hasError = true;
+      }
+      if (!origemLabel) {
+        issues.push({ rowIndex, colIndex: origemColIdx >= 0 ? origemColIdx + 1 : undefined, fieldId: "origemLabel", message: "Campo obrigatório: Origem." });
+        hasError = true;
+      }
+
+      if (!hasError) {
+        const produto = deps.produtos.find(
+          (p) => p.titulo.toLowerCase() === produtoName.toLowerCase()
+        );
+        if (!produto) {
+          issues.push({ rowIndex, colIndex: produtoColIdx >= 0 ? produtoColIdx + 1 : undefined, fieldId: "produto", message: `Produto "${produtoName}" não encontrado no sistema.` });
+          hasError = true;
+        }
+
+        const pessoa = deps.pessoas.find(
+          (p) => p.nome.toLowerCase() === participanteName.toLowerCase()
+        );
+        if (!pessoa) {
+          issues.push({ rowIndex, colIndex: participanteColIdx >= 0 ? participanteColIdx + 1 : undefined, fieldId: "participante", message: `Participante "${participanteName}" não encontrado no sistema.` });
+          hasError = true;
+        }
+
+        const origem = LABEL_TO_ORIGEM[origemLabel];
+        if (!origem) {
+          issues.push({ rowIndex, colIndex: origemColIdx >= 0 ? origemColIdx + 1 : undefined, fieldId: "origemLabel", message: `Origem "${origemLabel}" inválida. Use: Venda, Reexibição ou Importação.` });
+          hasError = true;
+        }
+
+        if (!hasError && produto && pessoa && origem) {
+          const fields = parseEditableFields(row, fieldIds, rowIndex, deps, issues);
+          toCreate.push({
+            produtoId: produto.id,
+            pessoaId: pessoa.id,
+            origem,
+            fields,
+            produto: produtoName,
+            participante: participanteName,
+            origemLabel,
+          });
+        }
+      }
+    } else {
+      // ── ATUALIZAÇÃO ───────────────────────────────────────────────────────
+      const existing = deps.conexos.find((c) => c.id === id);
+      if (!existing) {
+        issues.push({ rowIndex, colIndex: idColIdx + 1, fieldId: "id", message: `ID "${id}" não encontrado.` });
+        continue;
+      }
+
+      const parsed = parseEditableFields(row, fieldIds, rowIndex, deps, issues);
+      const changes: Partial<Conexo> = {};
+      const changedFields: ImportUpdate["changedFields"] = [];
+
+      for (const [key, newVal] of Object.entries(parsed)) {
+        const conexoKey = key as keyof Conexo;
+        const oldVal = existing[conexoKey];
+        if (oldVal !== newVal) {
+          (changes as Record<string, unknown>)[conexoKey] = newVal;
+          changedFields.push({ field: key, before: oldVal, after: newVal });
+        }
+      }
+
+      if (Object.keys(changes).length > 0) {
+        toUpdate.push({ id, changes, changedFields, current: existing });
+      }
+    }
+  }
+
+  let errorBuffer: ArrayBuffer | undefined;
+  if (issues.length > 0) {
+    errorBuffer = await generateErrorXLSX(allRows, issues, idColIdx);
+  }
+
+  return { toCreate, toUpdate, issues, totalRows, errorBuffer };
+}

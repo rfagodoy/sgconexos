@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Sparkles, ScrollText, Download, Table as TableIcon, Bookmark, Save, Trash2, Search, History, Plus, Copy, Undo2, Users, X } from "lucide-react";
+import { Sparkles, ScrollText, Download, Upload, Table as TableIcon, Bookmark, Save, Trash2, Search, History, Plus, Copy, Undo2, Users, X } from "lucide-react";
 import { NovoConexoDialog, RateioHerdeirosDialog } from "@/components/conexos/manual-actions";
-import { duplicarConexos, deleteConexo, gerarEstorno } from "@/lib/conexos/store";
+import { duplicarConexos, deleteConexo, gerarEstorno, createConexoManual } from "@/lib/conexos/store";
 import { ColumnsManagerButton, type NativeColumnMeta } from "@/components/conexos/columns-manager";
 import {
   useColumnsConfig,
@@ -90,6 +90,7 @@ import { CONEXO_FIELD_SOURCES } from "@/lib/conexos/field-sources";
 import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
 import { ConexoDetailSheet } from "@/components/conexos/conexo-detail-sheet";
 import { downloadConexosXLSX } from "@/lib/conexos/export-xlsx";
+import { parseAndImportXLSX, type ImportResult } from "@/lib/conexos/import-xlsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { updateConexo } from "@/lib/conexos/store";
 import type { Conexo } from "@/lib/conexos/types";
@@ -170,6 +171,10 @@ function ConexosPage() {
   const [saveViewName, setSaveViewName] = useState("");
   const [estornoDialogOpen, setEstornoDialogOpen] = useState(false);
   const [estornoMotivo, setEstornoMotivo] = useState("Estorno de pagamento a maior");
+  const [importResult, setImportResult] = useState<ImportResult | null>(null);
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
+  const [importApplying, setImportApplying] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const onCellEdit = (rowId: string, colId: string, value: string) => {
     const field = CELL_EDIT_MAP[colId];
@@ -449,8 +454,60 @@ function ConexosPage() {
     await downloadConexosXLSX(
       `conexos-${new Date().toISOString().slice(0, 10)}.xlsx`,
       data,
-      columns.map((c) => ({ id: c.id, header: c.header, getValue: c.accessor })),
+      columns.map((c) => ({ id: c.id, header: c.header, getValue: c.accessor, editable: c.editable === true })),
     );
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = "";
+    const buffer = await file.arrayBuffer();
+    const result = await parseAndImportXLSX(buffer, {
+      conexos,
+      produtos,
+      pessoas,
+      tiposSolicitacao: tiposSol,
+      situacoes,
+      origemDespesa: origens,
+      indices,
+    });
+    setImportResult(result);
+    if (result.errorBuffer) {
+      const blob = new Blob([result.errorBuffer], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `conexos-erros-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.error(`${result.issues.length} erro(s) encontrado(s). Arquivo com destaques baixado.`);
+    } else if (result.toCreate.length > 0 || result.toUpdate.length > 0) {
+      setImportDialogOpen(true);
+    } else {
+      toast.info("Nenhuma alteração encontrada no arquivo.");
+    }
+  };
+
+  const handleImportConfirm = () => {
+    if (!importResult) return;
+    setImportApplying(true);
+    let criados = 0;
+    let atualizados = 0;
+    for (const c of importResult.toCreate) {
+      createConexoManual({ produtoId: c.produtoId, pessoaId: c.pessoaId, origem: c.origem, ...c.fields });
+      criados++;
+    }
+    for (const u of importResult.toUpdate) {
+      updateConexo(u.id, u.changes);
+      atualizados++;
+    }
+    setImportApplying(false);
+    setImportDialogOpen(false);
+    setImportResult(null);
+    toast.success(`Importação concluída: ${criados} criado(s), ${atualizados} atualizado(s).`);
   };
 
   const salvarVisao = () => {
@@ -568,10 +625,29 @@ function ConexosPage() {
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent>
-                    <p>Exporta os registros visíveis. Células brancas são editáveis e podem ser reimportadas em Atualização em massa.</p>
+                    <p>Exporta os registros visíveis. Células brancas são editáveis; células cinzas são somente leitura. Use "Importar XLS" para reimportar com alterações.</p>
                   </TooltipContent>
                 </Tooltip>
               </TooltipProvider>
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button variant="outline" size="sm" className="h-9" onClick={() => fileInputRef.current?.click()}>
+                      <Upload className="mr-1 h-4 w-4" /> Importar XLS
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    <p>Reimporta planilha exportada. Linhas com ID vazio criam novos registros; linhas com ID existente atualizam o registro. Apenas células brancas são aplicadas.</p>
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.xls"
+                className="hidden"
+                onChange={handleImportFile}
+              />
 
               <div className="flex items-center gap-1.5">
                 <Label htmlFor="dc-mes" className="text-xs text-muted-foreground whitespace-nowrap">
@@ -822,6 +898,73 @@ function ConexosPage() {
           <DialogFooter>
             <Button variant="ghost" onClick={() => setSaveViewOpen(false)}>Cancelar</Button>
             <Button onClick={handleSaveView} disabled={!saveViewName.trim()}>Salvar</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Preview de importação */}
+      <Dialog open={importDialogOpen} onOpenChange={setImportDialogOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Confirmar importação</DialogTitle>
+            <DialogDescription>
+              Revise as operações antes de aplicar.
+            </DialogDescription>
+          </DialogHeader>
+          {importResult && (
+            <div className="space-y-3">
+              <div className="rounded-md border p-3 text-sm space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Linhas processadas:</span>
+                  <span className="font-medium">{importResult.totalRows}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Novos conexos:</span>
+                  <span className="font-medium text-green-600">{importResult.toCreate.length}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Atualizações:</span>
+                  <span className="font-medium text-blue-600">{importResult.toUpdate.length}</span>
+                </div>
+              </div>
+              {importResult.toCreate.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">A criar</p>
+                  <div className="max-h-40 overflow-auto rounded border text-xs">
+                    {importResult.toCreate.map((c, i) => (
+                      <div key={i} className="flex items-center gap-2 px-2 py-1.5 even:bg-muted/30">
+                        <span className="text-green-600 font-bold">+</span>
+                        <span className="font-medium">{c.produto}</span>
+                        <span className="text-muted-foreground">·</span>
+                        <span>{c.participante}</span>
+                        <span className="text-muted-foreground">·</span>
+                        <span>{c.origemLabel}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {importResult.toUpdate.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">A atualizar</p>
+                  <div className="max-h-40 overflow-auto rounded border text-xs">
+                    {importResult.toUpdate.map((u, i) => (
+                      <div key={i} className="flex items-center gap-2 px-2 py-1.5 even:bg-muted/30">
+                        <span className="text-blue-600 font-bold">~</span>
+                        <span className="font-medium">ID {u.id}</span>
+                        <span className="text-muted-foreground">— {u.changedFields.length} campo(s) alterado(s)</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setImportDialogOpen(false)}>Cancelar</Button>
+            <Button onClick={handleImportConfirm} disabled={importApplying}>
+              {importApplying ? "Aplicando…" : "Confirmar importação"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
