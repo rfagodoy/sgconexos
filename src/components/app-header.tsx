@@ -62,7 +62,7 @@ export function AppHeader() {
       <SidebarTrigger className="-ml-1" />
 
       <nav className="hidden items-center gap-1 text-sm text-muted-foreground md:flex">
-        <Link to="/conexos" className="flex items-center gap-1 hover:text-foreground">
+        <Link to="/" className="flex items-center gap-1 hover:text-foreground">
           <Home className="h-3.5 w-3.5" />
           <span>Início</span>
         </Link>
