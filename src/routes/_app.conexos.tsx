@@ -422,8 +422,8 @@ function ConexosPage() {
           sticky: colPinned[c.id] !== undefined ? colPinned[c.id] : (c.sticky ?? false),
         }))
         .sort((a, b) => {
-          const oa = colOrder[a.id] ?? Infinity;
-          const ob = colOrder[b.id] ?? Infinity;
+          const oa = a.id === "id" ? -Infinity : (colOrder[a.id] ?? Infinity);
+          const ob = b.id === "id" ? -Infinity : (colOrder[b.id] ?? Infinity);
           return oa - ob;
         }),
     // eslint-disable-next-line react-hooks/exhaustive-deps

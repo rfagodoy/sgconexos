@@ -131,6 +131,7 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
               const ov: NativeOverride = cfg.overrides[c.id] ?? {};
               const label = ov.label?.trim() || c.defaultLabel;
               const visible = ov.visible !== false;
+              const isIdCol = c.id === "id";
               const order = colOrder?.[c.id];
               const pinned = colPinned?.[c.id] !== undefined ? colPinned[c.id] : (c.defaultSticky ?? false);
               return (
@@ -148,12 +149,14 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
                     <Input
                       type="number"
                       min={1}
-                      value={order ?? ""}
+                      value={isIdCol ? 1 : (order ?? "")}
                       onChange={(e) => {
+                        if (isIdCol) return;
                         const v = e.target.value === "" ? undefined : Math.max(1, Number(e.target.value));
                         onSetOrder?.(c.id, v);
                       }}
-                      className="h-7 w-16 text-center text-xs tabular-nums"
+                      disabled={isIdCol}
+                      className="h-7 w-16 text-center text-xs tabular-nums disabled:cursor-not-allowed disabled:opacity-60"
                       placeholder="—"
                     />
                   </TableCell>
