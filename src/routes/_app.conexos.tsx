@@ -96,7 +96,9 @@ import { buildRows, type ConexoRow } from "@/lib/conexos/derive";
 import { CONEXO_FIELD_SOURCES } from "@/lib/conexos/field-sources";
 import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
 import { ConexoDetailSheet } from "@/components/conexos/conexo-detail-sheet";
-import { toCSV, downloadCSV } from "@/lib/conexos/export-csv";
+import { downloadXLSX } from "@/lib/conexos/export-xlsx";
+import { downloadCSV } from "@/lib/conexos/export-csv";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { updateConexo } from "@/lib/conexos/store";
 import type { Conexo } from "@/lib/conexos/types";
 
@@ -414,11 +416,11 @@ function ConexosPage() {
 
   const exportar = () => {
     const data = filteredRows.length ? filteredRows : rows;
-    const csv = toCSV(
+    downloadXLSX(
+      `conexos-${new Date().toISOString().slice(0, 10)}.xlsx`,
       data as unknown as Array<Record<string, unknown>>,
       columns.map((c) => ({ id: c.id, header: c.header })),
     );
-    downloadCSV(`conexos-${new Date().toISOString().slice(0, 10)}.csv`, csv);
   };
 
   const exportarTemplateAtualizacao = () => {
@@ -561,12 +563,29 @@ function ConexosPage() {
                   ))}
                 </SelectContent>
               </Select>
-              <Button variant="outline" size="sm" className="h-9" onClick={exportar}>
-                <Download className="mr-1 h-4 w-4" /> Exportar CSV
-              </Button>
-              <Button variant="outline" size="sm" className="h-9" onClick={exportarTemplateAtualizacao} title="Gera planilha de atualização periódica com os registros filtrados">
-                <FileSpreadsheet className="mr-1 h-4 w-4" /> Exportar p/ atualização
-              </Button>
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button variant="outline" size="sm" className="h-9" onClick={exportar}>
+                      <Download className="mr-1 h-4 w-4" /> Exportar XLS
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    <p>Exporta os registros visíveis na tela para uma planilha Excel (.xlsx)</p>
+                  </TooltipContent>
+                </Tooltip>
+
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button variant="outline" size="sm" className="h-9" onClick={exportarTemplateAtualizacao}>
+                      <FileSpreadsheet className="mr-1 h-4 w-4" /> Exportar p/ atualização
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    <p>Gera planilha com campos editáveis para edição externa e reimportação em Atualização em massa</p>
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
 
               <div className="flex items-center gap-1.5">
                 <Label htmlFor="dc-mes" className="text-xs text-muted-foreground whitespace-nowrap">
@@ -978,4 +997,15 @@ function ConexosPage() {
 
 function fmtMoneyBR(n: number) {
   return n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+function ResumoCard({ title, value }: { title: string; value: string }) {
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardDescription>{title}</CardDescription>
+        <CardTitle className="text-xl tabular-nums">{value}</CardTitle>
+      </CardHeader>
+    </Card>
+  );
 }
