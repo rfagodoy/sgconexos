@@ -1,11 +1,11 @@
 import { createFileRoute, Navigate } from "@tanstack/react-router";
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { Loader2, AlertCircle, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { useAuth } from "@/lib/auth";
+import { useAuth, AUTHORIZED_GROUP } from "@/lib/auth";
 
 export const Route = createFileRoute("/login")({
   component: LoginPage,
@@ -21,15 +21,15 @@ function LoginPage() {
   if (!isLoading && isAuthenticated && isAuthorized) return <Navigate to="/conexos" />;
   if (!isLoading && isAuthenticated && !isAuthorized) return <Navigate to="/access-denied" />;
 
-  const onSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleLogin = async () => {
     setError(null);
     setLoading(true);
     try {
-      await login(username, password);
+      const user = await login(username, password);
+      const dest = user.groups.includes(AUTHORIZED_GROUP) ? "/conexos" : "/access-denied";
+      window.location.assign(dest);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha na autenticação.");
-    } finally {
       setLoading(false);
     }
   };
@@ -79,7 +79,7 @@ function LoginPage() {
             </p>
           </div>
 
-          <form onSubmit={onSubmit} className="space-y-4">
+          <div className="space-y-4">
             {error && (
               <Alert variant="destructive">
                 <AlertCircle className="h-4 w-4" />
@@ -114,18 +114,16 @@ function LoginPage() {
               />
             </div>
 
-            <Button type="submit" className="w-full" disabled={loading}>
+            <Button type="button" onClick={handleLogin} className="w-full" disabled={loading}>
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Entrar
             </Button>
-          </form>
+          </div>
 
           <div className="rounded-md border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-500">
-            <p className="font-medium text-slate-800">Usuários de teste (mock AD)</p>
+            <p className="font-medium text-slate-800">Usuário de teste (mock AD)</p>
             <ul className="mt-2 space-y-1">
-              <li><code>ana.fluxo</code> / <code>123</code> — autorizado</li>
-              <li><code>carlos.dvd</code> / <code>123</code> — autorizado</li>
-              <li><code>joao.externo</code> / <code>123</code> — sem permissão</li>
+              <li><code>rfgodoy</code> / <code>123</code></li>
             </ul>
           </div>
 

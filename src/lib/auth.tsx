@@ -12,31 +12,13 @@ export const AUTHORIZED_GROUP = "GP-CONEXOS-USERS";
 
 // Mock de usuários de Active Directory para simulação
 const MOCK_USERS: Record<string, { password: string; user: ADUser }> = {
-  "ana.fluxo": {
+  "rfgodoy": {
     password: "123",
     user: {
-      username: "ana.fluxo",
-      displayName: "Ana Souza",
-      email: "ana.souza@empresa.com.br",
-      groups: ["GP-CONEXOS-USERS", "GP-FLUXO-CONTAS"],
-    },
-  },
-  "carlos.dvd": {
-    password: "123",
-    user: {
-      username: "carlos.dvd",
-      displayName: "Carlos Lima",
-      email: "carlos.lima@empresa.com.br",
-      groups: ["GP-CONEXOS-USERS", "GP-DVD"],
-    },
-  },
-  "joao.externo": {
-    password: "123",
-    user: {
-      username: "joao.externo",
-      displayName: "João Pereira",
-      email: "joao.pereira@empresa.com.br",
-      groups: ["GP-OUTROS"],
+      username: "rfgodoy",
+      displayName: "Rafael Godoy",
+      email: "rafael.f.godoy@gmail.com",
+      groups: ["GP-CONEXOS-USERS", "GP-CONEXOS-ADMIN"],
     },
   },
 };
@@ -74,8 +56,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!record || record.password !== password) {
       throw new Error("Usuário ou senha inválidos.");
     }
-    setUser(record.user);
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(record.user));
+    setUser(record.user);
     return record.user;
   };
 
