@@ -744,11 +744,7 @@ export function DataTable<T>({
                             return { id: "", dir: null };
                           });
                         }}
-                        title={[
-                          col.header,
-                          col.tooltip ? `Fonte: ${col.tooltip}` : null,
-                          col.computed ? "Campo calculado — valor gerado automaticamente pelo sistema" : null,
-                        ].filter(Boolean).join("\n\n")}
+                        title={col.tooltip ?? col.header}
                       >
                         <span className="truncate">{col.header}</span>
                         {col.computed && (

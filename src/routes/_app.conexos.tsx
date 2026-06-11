@@ -86,7 +86,6 @@ import {
   situacoesPagamentoStore,
 } from "@/lib/lookups/stores";
 import { buildRows, type ConexoRow } from "@/lib/conexos/derive";
-import { CONEXO_FIELD_SOURCES } from "@/lib/conexos/field-sources";
 import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
 import { ConexoDetailSheet } from "@/components/conexos/conexo-detail-sheet";
 import { downloadConexosXLSX } from "@/lib/conexos/export-xlsx";
@@ -319,7 +318,7 @@ function ConexosPage() {
       const withOverrides = cols.map((c) => ({
         ...c,
         header: effectiveLabel(c.id, c.header, columnsCfg.overrides),
-        tooltip: CONEXO_FIELD_SOURCES[c.id],
+        tooltip: c.computed ? "Preenchido automaticamente pelo sistema" : "Preenchido manualmente",
       }));
       // Anexa colunas criadas pelo usuário (com entidade = Manutenção de Conexos
       // ou marcadas como visíveis em qualquer entidade).
