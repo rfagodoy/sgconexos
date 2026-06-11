@@ -19,6 +19,7 @@ import {
   DollarSign,
   TrendingUp,
   Wallet,
+  LayoutDashboard,
 } from "lucide-react";
 import {
   Sidebar,
@@ -108,6 +109,21 @@ export function AppSidebar() {
       </SidebarHeader>
 
       <SidebarContent>
+        <SidebarGroup>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={pathname === "/"} tooltip="Início">
+                  <Link to="/">
+                    <LayoutDashboard className="h-4 w-4" />
+                    <span>Início</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
         <SidebarGroup>
           <SidebarGroupLabel>Operacional</SidebarGroupLabel>
           <SidebarGroupContent>
