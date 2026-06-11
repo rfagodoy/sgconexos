@@ -13,7 +13,6 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as AccessDeniedRouteImport } from './routes/access-denied'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as AppIndexRouteImport } from './routes/_app.index'
-import { Route as AppImportacoesRouteImport } from './routes/_app.importacoes'
 import { Route as AppExportacoesRouteImport } from './routes/_app.exportacoes'
 import { Route as AppConexosRouteImport } from './routes/_app.conexos'
 import { Route as AppAdministracaoRouteImport } from './routes/_app.administracao'
@@ -56,11 +55,6 @@ const AppRoute = AppRouteImport.update({
 const AppIndexRoute = AppIndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppImportacoesRoute = AppImportacoesRouteImport.update({
-  id: '/importacoes',
-  path: '/importacoes',
   getParentRoute: () => AppRoute,
 } as any)
 const AppExportacoesRoute = AppExportacoesRouteImport.update({
@@ -197,7 +191,6 @@ export interface FileRoutesByFullPath {
   '/administracao': typeof AppAdministracaoRoute
   '/conexos': typeof AppConexosRoute
   '/exportacoes': typeof AppExportacoesRoute
-  '/importacoes': typeof AppImportacoesRoute
   '/cadastros/funcoes': typeof AppCadastrosFuncoesRoute
   '/cadastros/indices': typeof AppCadastrosIndicesRoute
   '/cadastros/moedas': typeof AppCadastrosMoedasRoute
@@ -226,7 +219,6 @@ export interface FileRoutesByTo {
   '/administracao': typeof AppAdministracaoRoute
   '/conexos': typeof AppConexosRoute
   '/exportacoes': typeof AppExportacoesRoute
-  '/importacoes': typeof AppImportacoesRoute
   '/': typeof AppIndexRoute
   '/cadastros/funcoes': typeof AppCadastrosFuncoesRoute
   '/cadastros/indices': typeof AppCadastrosIndicesRoute
@@ -258,7 +250,6 @@ export interface FileRoutesById {
   '/_app/administracao': typeof AppAdministracaoRoute
   '/_app/conexos': typeof AppConexosRoute
   '/_app/exportacoes': typeof AppExportacoesRoute
-  '/_app/importacoes': typeof AppImportacoesRoute
   '/_app/': typeof AppIndexRoute
   '/_app/cadastros/funcoes': typeof AppCadastrosFuncoesRoute
   '/_app/cadastros/indices': typeof AppCadastrosIndicesRoute
@@ -291,7 +282,6 @@ export interface FileRouteTypes {
     | '/administracao'
     | '/conexos'
     | '/exportacoes'
-    | '/importacoes'
     | '/cadastros/funcoes'
     | '/cadastros/indices'
     | '/cadastros/moedas'
@@ -320,7 +310,6 @@ export interface FileRouteTypes {
     | '/administracao'
     | '/conexos'
     | '/exportacoes'
-    | '/importacoes'
     | '/'
     | '/cadastros/funcoes'
     | '/cadastros/indices'
@@ -351,7 +340,6 @@ export interface FileRouteTypes {
     | '/_app/administracao'
     | '/_app/conexos'
     | '/_app/exportacoes'
-    | '/_app/importacoes'
     | '/_app/'
     | '/_app/cadastros/funcoes'
     | '/_app/cadastros/indices'
@@ -410,13 +398,6 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof AppIndexRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/importacoes': {
-      id: '/_app/importacoes'
-      path: '/importacoes'
-      fullPath: '/importacoes'
-      preLoaderRoute: typeof AppImportacoesRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/exportacoes': {
@@ -594,7 +575,6 @@ interface AppRouteChildren {
   AppAdministracaoRoute: typeof AppAdministracaoRoute
   AppConexosRoute: typeof AppConexosRoute
   AppExportacoesRoute: typeof AppExportacoesRoute
-  AppImportacoesRoute: typeof AppImportacoesRoute
   AppIndexRoute: typeof AppIndexRoute
   AppCadastrosFuncoesRoute: typeof AppCadastrosFuncoesRoute
   AppCadastrosIndicesRoute: typeof AppCadastrosIndicesRoute
@@ -623,7 +603,6 @@ const AppRouteChildren: AppRouteChildren = {
   AppAdministracaoRoute: AppAdministracaoRoute,
   AppConexosRoute: AppConexosRoute,
   AppExportacoesRoute: AppExportacoesRoute,
-  AppImportacoesRoute: AppImportacoesRoute,
   AppIndexRoute: AppIndexRoute,
   AppCadastrosFuncoesRoute: AppCadastrosFuncoesRoute,
   AppCadastrosIndicesRoute: AppCadastrosIndicesRoute,
