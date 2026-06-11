@@ -18,7 +18,7 @@ function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  if (!isLoading && isAuthenticated && isAuthorized) return <Navigate to="/conexos" />;
+  if (!isLoading && isAuthenticated && isAuthorized) return <Navigate to="/" />;
   if (!isLoading && isAuthenticated && !isAuthorized) return <Navigate to="/access-denied" />;
 
   const handleLogin = async () => {
@@ -26,7 +26,7 @@ function LoginPage() {
     setLoading(true);
     try {
       const user = await login(username, password);
-      const dest = user.groups.includes(AUTHORIZED_GROUP) ? "/conexos" : "/access-denied";
+      const dest = user.groups.includes(AUTHORIZED_GROUP) ? "/" : "/access-denied";
       window.location.assign(dest);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha na autenticação.");

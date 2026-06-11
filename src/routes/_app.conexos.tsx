@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, BarChart3, Bookmark, Save, Trash2, FileSpreadsheet, Upload, RefreshCcw, Search, History, Plus, Copy, Undo2, Users, X } from "lucide-react";
+import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, Bookmark, Save, Trash2, FileSpreadsheet, Upload, RefreshCcw, Search, History, Plus, Copy, Undo2, Users, X } from "lucide-react";
 import { NovoConexoDialog, RateioHerdeirosDialog } from "@/components/conexos/manual-actions";
 import { duplicarConexos, deleteConexo, gerarEstorno } from "@/lib/conexos/store";
 import { TemplateLayoutDownload } from "@/components/conexos/template-download";
@@ -510,23 +510,6 @@ function ConexosPage() {
     persistViews(views.filter((v) => v.id !== id));
 
 
-  // Resumo
-  const resumo = useMemo(() => {
-    const por = (origem: string) => rows.filter((r) => r.origemLabel === origem).length;
-    const sum = (k: keyof ConexoRow) =>
-      rows.reduce((acc, r) => acc + (typeof r[k] === "number" ? (r[k] as number) : 0), 0);
-    return {
-      total: rows.length,
-      venda: por("Venda"),
-      reexibicao: por("Reexibição"),
-      importacao: por("Importação"),
-      totalPagarReex: sum("totalPagarReexibicao"),
-      totalPagarVenda: sum("totalPagarVenda"),
-      valorPago: sum("valorPago"),
-      dcAberto: sum("dcBruto") - sum("dcPagos"),
-    };
-  }, [rows]);
-
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3 border-b pb-4">
@@ -552,7 +535,6 @@ function ConexosPage() {
         <TabsList>
           <TabsTrigger value="consulta"><TableIcon className="mr-2 h-4 w-4" /> Consulta</TabsTrigger>
           <TabsTrigger value="atualizacao"><RefreshCcw className="mr-2 h-4 w-4" /> Atualização em massa</TabsTrigger>
-          <TabsTrigger value="resumo"><BarChart3 className="mr-2 h-4 w-4" /> Resumo</TabsTrigger>
           <TabsTrigger value="auditoria"><ScrollText className="mr-2 h-4 w-4" /> Auditoria</TabsTrigger>
 
         </TabsList>
@@ -885,19 +867,6 @@ function ConexosPage() {
 
 
 
-        <TabsContent value="resumo" className="space-y-3">
-          <div className="grid gap-3 md:grid-cols-4">
-            <ResumoCard title="Total de conexos" value={resumo.total.toLocaleString("pt-BR")} />
-            <ResumoCard title="Venda" value={resumo.venda.toLocaleString("pt-BR")} />
-            <ResumoCard title="Reexibição" value={resumo.reexibicao.toLocaleString("pt-BR")} />
-            <ResumoCard title="Importação" value={resumo.importacao.toLocaleString("pt-BR")} />
-            <ResumoCard title="Total a pagar – Reexibição" value={fmtMoneyBR(resumo.totalPagarReex)} />
-            <ResumoCard title="Total a pagar – Venda" value={fmtMoneyBR(resumo.totalPagarVenda)} />
-            <ResumoCard title="Valor pago" value={fmtMoneyBR(resumo.valorPago)} />
-            <ResumoCard title="DC em aberto" value={fmtMoneyBR(resumo.dcAberto)} />
-          </div>
-        </TabsContent>
-
         <TabsContent value="auditoria">
           <Card>
             <CardHeader className="pb-3">
@@ -1025,17 +994,6 @@ function ConexosPage() {
         </DialogContent>
       </Dialog>
     </div>
-  );
-}
-
-function ResumoCard({ title, value }: { title: string; value: string }) {
-  return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardDescription>{title}</CardDescription>
-        <CardTitle className="text-xl tabular-nums">{value}</CardTitle>
-      </CardHeader>
-    </Card>
   );
 }
 
