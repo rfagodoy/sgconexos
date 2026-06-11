@@ -342,7 +342,7 @@ function ConexosPage() {
   // Metadados das colunas nativas para o gerenciador.
   const nativeMeta = useMemo<NativeColumnMeta[]>(() => {
     const ENTIDADE_BY_PREFIX: Array<[RegExp, EntidadeVinculada]> = [
-      [/^(produto|capitulosReexibidos|dataFimGravacao|numeroCapitulos|paisOrigem|cliente|dataReexibicao|descritivoOrcamento|ordem)$/, "PRODUTO"],
+      [/^(produto|capitulosReexibidos|dataInicioGravacao|dataFimGravacao|numeroCapitulos|paisOrigem|cliente|dataReexibicao|descritivoOrcamento|ordem)$/, "PRODUTO"],
       [/^(numeroContrato|numeroContratoSUse|dataAssinatura|valorBrutoContrato|moeda|deducoes|valorLiquidoRepasse|taxaConversao)$/, "CONTRATO"],
       [/^(participante|cnpjCpf|empresaContratada)$/, "PESSOA"],
       [/^(formaParticipacao)$/, "ELENCO"],
