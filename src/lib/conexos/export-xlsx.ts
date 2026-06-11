@@ -1,10 +1,11 @@
 import ExcelJS from "exceljs";
-import { UPDATE_COLUMNS } from "./bulk-update";
+import { UPDATE_COLUMNS, extractUpdateRow } from "./bulk-update";
 import type { ConexoRow } from "./derive";
 
-const HEADER_BG = "FF1F4E79"; // azul escuro (ARGB)
-const HEADER_FG = "FFFFFFFF"; // branco
-const READONLY_BG = "FFF2F2F2"; // cinza claro para colunas somente-leitura
+const HEADER_BG = "FF1F4E79";
+const HEADER_FG = "FFFFFFFF";
+const READONLY_BG = "FFF2F2F2";
+const EDITABLE_BG = "FFFFFFFF";
 
 async function triggerDownload(wb: ExcelJS.Workbook, filename: string) {
   const buffer = await wb.xlsx.writeBuffer();
@@ -19,16 +20,16 @@ async function triggerDownload(wb: ExcelJS.Workbook, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-function applyHeaderStyle(ws: ExcelJS.Worksheet, colCount: number) {
-  const headerRow = ws.getRow(1);
+function styleHeader(ws: ExcelJS.Worksheet, colCount: number) {
+  const row = ws.getRow(1);
   for (let i = 1; i <= colCount; i++) {
-    const cell = headerRow.getCell(i);
+    const cell = row.getCell(i);
     cell.font = { bold: true, color: { argb: HEADER_FG }, size: 11 };
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: HEADER_BG } };
     cell.alignment = { vertical: "middle", horizontal: "center" };
     cell.border = { bottom: { style: "thin", color: { argb: "FF8EA9C1" } } };
   }
-  headerRow.height = 20;
+  row.height = 20;
 }
 
 function autoFitColumns(ws: ExcelJS.Worksheet, headers: string[]) {
@@ -42,6 +43,71 @@ function autoFitColumns(ws: ExcelJS.Worksheet, headers: string[]) {
   });
 }
 
+/**
+ * Exportação unificada de conexos.
+ *
+ * Colunas UPDATE_COLUMNS primeiro (editáveis = branco, somente-leitura = cinza),
+ * depois colunas extras visíveis na tela (sempre cinza, só para contexto).
+ * O arquivo pode ser reimportado na aba "Atualização em massa".
+ */
+export async function downloadConexosXLSX(
+  filename: string,
+  rows: ConexoRow[],
+  extraColumns: Array<{ id: string; header: string }>
+) {
+  // IDs das UPDATE_COLUMNS que já cobrem um campo real de ConexoRow
+  const updateColKeys = new Set(UPDATE_COLUMNS.map((c) => c.key));
+  // Colunas extras = visíveis que não estão cobertas pelas UPDATE_COLUMNS
+  const extra = extraColumns.filter((c) => !updateColKeys.has(c.id) && c.id !== "id");
+
+  const allHeaders = [
+    ...UPDATE_COLUMNS.map((c) => c.header),
+    ...extra.map((c) => c.header),
+  ];
+
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("Conexos");
+
+  ws.addRow(allHeaders);
+  styleHeader(ws, allHeaders.length);
+
+  for (const row of rows) {
+    const updateValues = UPDATE_COLUMNS.map((col) => {
+      const record = extractUpdateRow(row);
+      return record[col.key] ?? "";
+    });
+    const extraValues = extra.map((col) => {
+      const v = (row as unknown as Record<string, unknown>)[col.id];
+      return v == null ? "" : v;
+    });
+    ws.addRow([...updateValues, ...extraValues]);
+  }
+
+  // Colorir células de dados por editabilidade
+  const totalUpdateCols = UPDATE_COLUMNS.length;
+  ws.eachRow((wsRow, rowNum) => {
+    if (rowNum === 1) return;
+    UPDATE_COLUMNS.forEach((col, colIdx) => {
+      const cell = wsRow.getCell(colIdx + 1);
+      cell.fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: col.readOnly ? READONLY_BG : EDITABLE_BG },
+      };
+    });
+    // Colunas extras: sempre cinza
+    for (let i = totalUpdateCols + 1; i <= allHeaders.length; i++) {
+      wsRow.getCell(i).fill = { type: "pattern", pattern: "solid", fgColor: { argb: READONLY_BG } };
+    }
+  });
+
+  autoFitColumns(ws, allHeaders);
+  ws.views = [{ state: "frozen", ySplit: 1 }];
+
+  await triggerDownload(wb, filename);
+}
+
+/** Exportação simples sem distinção de editabilidade (ex.: relatórios). */
 export async function downloadXLSX(
   filename: string,
   rows: Array<Record<string, unknown>>,
@@ -51,53 +117,13 @@ export async function downloadXLSX(
   const ws = wb.addWorksheet("Conexos");
 
   ws.addRow(columns.map((c) => c.header));
-  applyHeaderStyle(ws, columns.length);
+  styleHeader(ws, columns.length);
 
   for (const row of rows) {
     ws.addRow(columns.map((c) => { const v = row[c.id]; return v == null ? "" : v; }));
   }
 
   autoFitColumns(ws, columns.map((c) => c.header));
-  ws.views = [{ state: "frozen", ySplit: 1 }];
-
-  await triggerDownload(wb, filename);
-}
-
-export async function downloadUpdateTemplateXLSX(filename: string, rows: ConexoRow[]) {
-  const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet("Atualização");
-
-  ws.addRow(UPDATE_COLUMNS.map((c) => c.header));
-  applyHeaderStyle(ws, UPDATE_COLUMNS.length);
-
-  for (const row of rows) {
-    const values = UPDATE_COLUMNS.map((col) => {
-      switch (col.key) {
-        case "__id": return row.id;
-        case "__produto": return row.produto ?? "";
-        case "__participante": return row.participante ?? "";
-        case "__bloqueado": return row.bloqueado ? "SIM" : "";
-        case "dcAberto": return (row.dcBruto ?? 0) - (row.dcPagos ?? 0);
-        default: return (row as unknown as Record<string, unknown>)[col.key] ?? "";
-      }
-    });
-    ws.addRow(values);
-  }
-
-  // Fundo cinza nas colunas somente-leitura (todas as linhas de dados)
-  const readOnlyIndexes = UPDATE_COLUMNS
-    .map((c, i) => (c.readOnly ? i + 1 : null))
-    .filter((i): i is number => i !== null);
-
-  ws.eachRow((row, rowNum) => {
-    if (rowNum === 1) return;
-    for (const colIdx of readOnlyIndexes) {
-      const cell = row.getCell(colIdx);
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: READONLY_BG } };
-    }
-  });
-
-  autoFitColumns(ws, UPDATE_COLUMNS.map((c) => c.header));
   ws.views = [{ state: "frozen", ySplit: 1 }];
 
   await triggerDownload(wb, filename);

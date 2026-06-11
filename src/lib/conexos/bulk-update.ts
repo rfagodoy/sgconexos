@@ -1,13 +1,14 @@
 /**
- * Rotina de atualização periódica de conexos via planilha (CSV/Excel).
+ * Rotina de atualização periódica de conexos via planilha (Excel).
  *
  * Fluxo:
  *   1. Usuário filtra/seleciona linhas na tela de Conexos.
- *   2. Exporta planilha de atualização (template) contendo ID + campos editáveis.
- *   3. Edita externamente os valores desejados.
+ *   2. Exporta planilha de atualização via "Exportar XLS" (campos editáveis em branco, somente-leitura em cinza).
+ *   3. Edita externamente os campos em branco.
  *   4. Reimporta a planilha — o sistema valida ID, tipos e bloqueios.
  *   5. Aplica somente os campos alterados e gera log de auditoria.
  */
+import ExcelJS from "exceljs";
 import type { Conexo } from "./types";
 import type { ConexoRow } from "./derive";
 import type { LookupItem } from "@/lib/lookups/types";
@@ -84,36 +85,20 @@ const esc = (v: unknown) => {
   return /[",;\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-/** Gera CSV de atualização para as linhas filtradas selecionadas. */
-export function generateUpdateTemplate(rows: ConexoRow[]): string {
-  const header = UPDATE_COLUMNS.map((c) => c.header).join(";");
-  const lines = rows.map((r) =>
-    UPDATE_COLUMNS.map((col) => {
-      switch (col.key) {
-        case "__id":
-          return esc(r.id);
-        case "__produto":
-          return esc(r.produto);
-        case "__participante":
-          return esc(r.participante);
-        case "__bloqueado":
-          return r.bloqueado ? "SIM" : "";
-        case "tipoSolicitacao":
-          return esc(r.tipoSolicitacao);
-        case "situacao":
-          return esc(r.situacao);
-        case "dcAberto": {
-          const v = (r.dcBruto ?? 0) - (r.dcPagos ?? 0);
-          return esc(v);
-        }
-        default: {
-          const v = (r as unknown as Record<string, unknown>)[col.key];
-          return esc(v ?? "");
-        }
-      }
-    }).join(";"),
-  );
-  return [header, ...lines].join("\n");
+/** Extrai os valores de uma ConexoRow segundo UPDATE_COLUMNS (para exportação). */
+export function extractUpdateRow(row: ConexoRow): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const col of UPDATE_COLUMNS) {
+    switch (col.key) {
+      case "__id": result[col.key] = row.id; break;
+      case "__produto": result[col.key] = row.produto ?? ""; break;
+      case "__participante": result[col.key] = row.participante ?? ""; break;
+      case "__bloqueado": result[col.key] = row.bloqueado ? "SIM" : ""; break;
+      case "dcAberto": result[col.key] = (row.dcBruto ?? 0) - (row.dcPagos ?? 0); break;
+      default: result[col.key] = (row as unknown as Record<string, unknown>)[col.key] ?? ""; break;
+    }
+  }
+  return result;
 }
 
 export interface UpdatePatch {
@@ -149,8 +134,8 @@ interface Deps {
   situacoes: LookupItem[];
 }
 
-export function parseAndValidateUpdate(text: string, deps: Deps): UpdateParseResult {
-  const matrix = parseCSV(text);
+/** Núcleo da validação — aceita matriz string[][] (cabeçalho na linha 0). */
+function validateMatrix(matrix: string[][], deps: Deps): UpdateParseResult {
   const issues: UpdateIssue[] = [];
   if (matrix.length === 0) {
     return { patches: [], issues: [{ rowIndex: 0, severity: "error", message: "Arquivo vazio." }], totalLinhas: 0, semAlteracao: 0, bloqueadas: 0 };
@@ -190,8 +175,7 @@ export function parseAndValidateUpdate(text: string, deps: Deps): UpdateParseRes
     for (const col of UPDATE_COLUMNS) {
       if (col.readOnly) continue;
       const v = raw[col.key];
-      if (v === undefined) continue; // coluna não presente
-      // Resolução por tipo
+      if (v === undefined) continue;
       let next: unknown;
       let before: unknown;
       if (col.type === "lookup") {
@@ -245,7 +229,6 @@ export function parseAndValidateUpdate(text: string, deps: Deps): UpdateParseRes
         next = v === "" ? undefined : v;
       }
 
-      // Comparação tolerante a tipos numéricos vs string vazia
       const beforeNorm = before ?? undefined;
       const nextNorm = next ?? undefined;
       if (beforeNorm !== nextNorm) {
@@ -255,29 +238,53 @@ export function parseAndValidateUpdate(text: string, deps: Deps): UpdateParseRes
     }
 
     const bloqueado = current.bloqueado === true;
-    if (changedFields.length === 0) {
-      semAlteracao++;
-      continue;
-    }
+    if (changedFields.length === 0) { semAlteracao++; continue; }
     if (bloqueado) {
       bloqueadas++;
-      issues.push({
-        rowIndex,
-        severity: "warning",
-        message: `ID ${id} está bloqueado (Pago). Alterações serão ignoradas — use o fluxo de "Conexo complementar" para registrar diferenças.`,
-      });
+      issues.push({ rowIndex, severity: "warning", message: `ID ${id} está bloqueado (Pago). Alterações serão ignoradas.` });
       continue;
     }
-    patches.push({
-      id,
-      produto: raw["__produto"] || "",
-      participante: raw["__participante"] || "",
-      changes,
-      changedFields,
-      current,
-      bloqueado,
-    });
+    patches.push({ id, produto: raw["__produto"] || "", participante: raw["__participante"] || "", changes, changedFields, current, bloqueado });
   }
 
   return { patches, issues, totalLinhas: matrix.length - 1, semAlteracao, bloqueadas };
+}
+
+export function parseAndValidateUpdate(text: string, deps: Deps): UpdateParseResult {
+  return validateMatrix(parseCSV(text), deps);
+}
+
+export async function parseAndValidateUpdateXLSX(buffer: ArrayBuffer, deps: Deps): Promise<UpdateParseResult> {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+  const ws = wb.worksheets[0];
+  if (!ws) {
+    return { patches: [], issues: [{ rowIndex: 0, severity: "error", message: "Planilha não encontrada no arquivo." }], totalLinhas: 0, semAlteracao: 0, bloqueadas: 0 };
+  }
+
+  const matrix: string[][] = [];
+  ws.eachRow((row) => {
+    const cells: string[] = [];
+    row.eachCell({ includeEmpty: true }, (cell) => {
+      const v = cell.value;
+      if (v === null || v === undefined) { cells.push(""); return; }
+      if (typeof v === "object" && "result" in v) { cells.push(String((v as ExcelJS.CellFormulaValue).result ?? "")); return; }
+      if (typeof v === "object" && v instanceof Date) { cells.push(v.toISOString().slice(0, 10)); return; }
+      if (typeof v === "object" && "text" in v) { cells.push(String((v as unknown as { text: string }).text ?? "")); return; }
+      cells.push(String(v));
+    });
+    matrix.push(cells);
+  });
+
+  return validateMatrix(matrix, deps);
+}
+
+/** @deprecated Use downloadConexosXLSX + parseAndValidateUpdateXLSX */
+export function generateUpdateTemplate(rows: ConexoRow[]): string {
+  const header = UPDATE_COLUMNS.map((c) => c.header).join(";");
+  const lines = rows.map((r) => {
+    const record = extractUpdateRow(r);
+    return UPDATE_COLUMNS.map((c) => esc(record[c.key])).join(";");
+  });
+  return [header, ...lines].join("\n");
 }

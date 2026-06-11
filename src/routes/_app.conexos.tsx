@@ -74,7 +74,7 @@ import { useConexos, useConexosAudit, atualizarConexosEmMassa } from "@/lib/cone
 import { ORIGEM_CONEXO_LABEL } from "@/lib/conexos/types";
 import { useAuth } from "@/lib/auth";
 import {
-  parseAndValidateUpdate,
+  parseAndValidateUpdateXLSX,
   type UpdateParseResult,
 } from "@/lib/conexos/bulk-update";
 
@@ -95,7 +95,7 @@ import { buildRows, type ConexoRow } from "@/lib/conexos/derive";
 import { CONEXO_FIELD_SOURCES } from "@/lib/conexos/field-sources";
 import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
 import { ConexoDetailSheet } from "@/components/conexos/conexo-detail-sheet";
-import { downloadXLSX, downloadUpdateTemplateXLSX } from "@/lib/conexos/export-xlsx";
+import { downloadConexosXLSX } from "@/lib/conexos/export-xlsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { updateConexo } from "@/lib/conexos/store";
 import type { Conexo } from "@/lib/conexos/types";
@@ -414,29 +414,17 @@ function ConexosPage() {
 
   const exportar = async () => {
     const data = filteredRows.length ? filteredRows : rows;
-    await downloadXLSX(
+    await downloadConexosXLSX(
       `conexos-${new Date().toISOString().slice(0, 10)}.xlsx`,
-      data as unknown as Array<Record<string, unknown>>,
-      columns.map((c) => ({ id: c.id, header: c.header })),
-    );
-  };
-
-  const exportarTemplateAtualizacao = async () => {
-    const data = filteredRows.length ? filteredRows : rows;
-    if (data.length === 0) {
-      toast.error("Nenhum registro para exportar. Ajuste os filtros primeiro.");
-      return;
-    }
-    await downloadUpdateTemplateXLSX(
-      `conexos-atualizacao-${new Date().toISOString().slice(0, 10)}.xlsx`,
       data,
+      columns.map((c) => ({ id: c.id, header: c.header })),
     );
   };
 
   const onUpdateFile = async (file: File) => {
     setUpdateFileName(file.name);
-    const text = await file.text();
-    const result = parseAndValidateUpdate(text, {
+    const buffer = await file.arrayBuffer();
+    const result = await parseAndValidateUpdateXLSX(buffer, {
       conexos,
       tiposSolicitacao: tiposSol,
       situacoes: situacoes,
@@ -571,18 +559,7 @@ function ConexosPage() {
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent>
-                    <p>Exporta os registros visíveis na tela para uma planilha Excel (.xlsx)</p>
-                  </TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="outline" size="sm" className="h-9" onClick={exportarTemplateAtualizacao}>
-                      <FileSpreadsheet className="mr-1 h-4 w-4" /> Exportar p/ atualização
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>Gera planilha com campos editáveis para edição externa e reimportação em Atualização em massa</p>
+                    <p>Exporta os registros visíveis. Células brancas são editáveis e podem ser reimportadas em Atualização em massa.</p>
                   </TooltipContent>
                 </Tooltip>
               </TooltipProvider>
@@ -743,22 +720,23 @@ function ConexosPage() {
             <CardHeader className="pb-3">
               <CardTitle className="text-base">Atualização periódica em massa</CardTitle>
               <CardDescription>
-                Exporte a planilha de atualização com os registros atualmente filtrados, edite os campos liberados e reimporte para aplicar.
+                Exporte os registros via <strong>Exportar XLS</strong>, edite as células em branco (campos liberados) e reimporte aqui para aplicar.
+                Células cinzas são somente-leitura e serão ignoradas na importação.
                 Registros com situação <strong>Pago</strong> (bloqueados) são ignorados — para registrar diferenças use a ação de
                 “Conexo complementar” na manutenção individual.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="flex flex-wrap items-center gap-2">
-                <Button size="sm" variant="outline" onClick={exportarTemplateAtualizacao}>
-                  <FileSpreadsheet className="mr-1 h-4 w-4" /> Baixar template ({(filteredRows.length || rows.length).toLocaleString("pt-BR")} linhas)
+                <Button size="sm" variant="outline" onClick={exportar}>
+                  <FileSpreadsheet className="mr-1 h-4 w-4" /> Exportar XLS ({(filteredRows.length || rows.length).toLocaleString("pt-BR")} linhas)
                 </Button>
                 <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border bg-background px-3 text-sm hover:bg-muted">
-                  <Upload className="h-4 w-4" /> Carregar planilha atualizada
+                  <Upload className="h-4 w-4" /> Carregar planilha editada
                   <input
                     ref={updateInputRef}
                     type="file"
-                    accept=".csv,text/csv"
+                    accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
