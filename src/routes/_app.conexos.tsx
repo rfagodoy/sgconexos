@@ -414,9 +414,9 @@ function ConexosPage() {
     };
   }, [filters, dcMesAno]);
 
-  const exportar = () => {
+  const exportar = async () => {
     const data = filteredRows.length ? filteredRows : rows;
-    downloadXLSX(
+    await downloadXLSX(
       `conexos-${new Date().toISOString().slice(0, 10)}.xlsx`,
       data as unknown as Array<Record<string, unknown>>,
       columns.map((c) => ({ id: c.id, header: c.header })),
