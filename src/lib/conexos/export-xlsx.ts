@@ -1,11 +1,22 @@
 import ExcelJS from "exceljs";
-import { UPDATE_COLUMNS, extractUpdateRow } from "./bulk-update";
+import { UPDATE_COLUMNS } from "./bulk-update";
 import type { ConexoRow } from "./derive";
 
 const HEADER_BG = "FF1F4E79";
 const HEADER_FG = "FFFFFFFF";
 const READONLY_BG = "FFF2F2F2";
 const EDITABLE_BG = "FFFFFFFF";
+
+// IDs de campos que o importador de atualização em massa aceita como editáveis
+const EDITABLE_IDS = new Set(
+  UPDATE_COLUMNS.filter((c) => !c.readOnly).map((c) => c.key)
+);
+
+export interface ExportCol {
+  id: string;
+  header: string;
+  getValue: (row: ConexoRow) => unknown;
+}
 
 async function triggerDownload(wb: ExcelJS.Workbook, filename: string) {
   const buffer = await wb.xlsx.writeBuffer();
@@ -44,86 +55,51 @@ function autoFitColumns(ws: ExcelJS.Worksheet, headers: string[]) {
 }
 
 /**
- * Exportação unificada de conexos.
+ * Exporta exatamente as colunas visíveis na tela.
  *
- * Colunas UPDATE_COLUMNS primeiro (editáveis = branco, somente-leitura = cinza),
- * depois colunas extras visíveis na tela (sempre cinza, só para contexto).
- * O arquivo pode ser reimportado na aba "Atualização em massa".
+ * Células brancas = editáveis via reimportação na aba "Atualização em massa".
+ * Células cinzas = somente-leitura (serão ignoradas na reimportação).
+ *
+ * A coluna ID é sempre incluída como primeira coluna (necessária para reimportação).
  */
 export async function downloadConexosXLSX(
   filename: string,
   rows: ConexoRow[],
-  extraColumns: Array<{ id: string; header: string }>
+  visibleColumns: ExportCol[]
 ) {
-  // IDs das UPDATE_COLUMNS que já cobrem um campo real de ConexoRow
-  const updateColKeys = new Set(UPDATE_COLUMNS.map((c) => c.key));
-  // Colunas extras = visíveis que não estão cobertas pelas UPDATE_COLUMNS
-  const extra = extraColumns.filter((c) => !updateColKeys.has(c.id) && c.id !== "id");
-
-  const allHeaders = [
-    ...UPDATE_COLUMNS.map((c) => c.header),
-    ...extra.map((c) => c.header),
-  ];
+  // Garante que ID está sempre presente (necessário para reimportação)
+  const hasId = visibleColumns.some((c) => c.id === "id");
+  const cols: ExportCol[] = hasId
+    ? visibleColumns
+    : [{ id: "id", header: "ID", getValue: (r) => r.id }, ...visibleColumns];
 
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Conexos");
 
-  ws.addRow(allHeaders);
-  styleHeader(ws, allHeaders.length);
+  ws.addRow(cols.map((c) => c.header));
+  styleHeader(ws, cols.length);
 
   for (const row of rows) {
-    const updateValues = UPDATE_COLUMNS.map((col) => {
-      const record = extractUpdateRow(row);
-      return record[col.key] ?? "";
-    });
-    const extraValues = extra.map((col) => {
-      const v = (row as unknown as Record<string, unknown>)[col.id];
+    ws.addRow(cols.map((c) => {
+      const v = c.getValue(row);
       return v == null ? "" : v;
-    });
-    ws.addRow([...updateValues, ...extraValues]);
+    }));
   }
 
-  // Colorir células de dados por editabilidade
-  const totalUpdateCols = UPDATE_COLUMNS.length;
+  // Colorir células de dados pela editabilidade
   ws.eachRow((wsRow, rowNum) => {
     if (rowNum === 1) return;
-    UPDATE_COLUMNS.forEach((col, colIdx) => {
+    cols.forEach((col, colIdx) => {
       const cell = wsRow.getCell(colIdx + 1);
       cell.fill = {
         type: "pattern",
         pattern: "solid",
-        fgColor: { argb: col.readOnly ? READONLY_BG : EDITABLE_BG },
+        fgColor: { argb: EDITABLE_IDS.has(col.id) ? EDITABLE_BG : READONLY_BG },
       };
     });
-    // Colunas extras: sempre cinza
-    for (let i = totalUpdateCols + 1; i <= allHeaders.length; i++) {
-      wsRow.getCell(i).fill = { type: "pattern", pattern: "solid", fgColor: { argb: READONLY_BG } };
-    }
   });
 
-  autoFitColumns(ws, allHeaders);
-  ws.views = [{ state: "frozen", ySplit: 1 }];
-
-  await triggerDownload(wb, filename);
-}
-
-/** Exportação simples sem distinção de editabilidade (ex.: relatórios). */
-export async function downloadXLSX(
-  filename: string,
-  rows: Array<Record<string, unknown>>,
-  columns: Array<{ id: string; header: string }>
-) {
-  const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet("Conexos");
-
-  ws.addRow(columns.map((c) => c.header));
-  styleHeader(ws, columns.length);
-
-  for (const row of rows) {
-    ws.addRow(columns.map((c) => { const v = row[c.id]; return v == null ? "" : v; }));
-  }
-
-  autoFitColumns(ws, columns.map((c) => c.header));
+  autoFitColumns(ws, cols.map((c) => c.header));
   ws.views = [{ state: "frozen", ySplit: 1 }];
 
   await triggerDownload(wb, filename);

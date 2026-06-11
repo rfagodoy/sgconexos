@@ -417,7 +417,7 @@ function ConexosPage() {
     await downloadConexosXLSX(
       `conexos-${new Date().toISOString().slice(0, 10)}.xlsx`,
       data,
-      columns.map((c) => ({ id: c.id, header: c.header })),
+      columns.map((c) => ({ id: c.id, header: c.header, getValue: c.accessor })),
     );
   };
 
