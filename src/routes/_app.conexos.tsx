@@ -74,7 +74,6 @@ import { useConexos, useConexosAudit, atualizarConexosEmMassa } from "@/lib/cone
 import { ORIGEM_CONEXO_LABEL } from "@/lib/conexos/types";
 import { useAuth } from "@/lib/auth";
 import {
-  generateUpdateTemplate,
   parseAndValidateUpdate,
   type UpdateParseResult,
 } from "@/lib/conexos/bulk-update";
@@ -96,8 +95,7 @@ import { buildRows, type ConexoRow } from "@/lib/conexos/derive";
 import { CONEXO_FIELD_SOURCES } from "@/lib/conexos/field-sources";
 import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
 import { ConexoDetailSheet } from "@/components/conexos/conexo-detail-sheet";
-import { downloadXLSX } from "@/lib/conexos/export-xlsx";
-import { downloadCSV } from "@/lib/conexos/export-csv";
+import { downloadXLSX, downloadUpdateTemplateXLSX } from "@/lib/conexos/export-xlsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { updateConexo } from "@/lib/conexos/store";
 import type { Conexo } from "@/lib/conexos/types";
@@ -423,14 +421,16 @@ function ConexosPage() {
     );
   };
 
-  const exportarTemplateAtualizacao = () => {
+  const exportarTemplateAtualizacao = async () => {
     const data = filteredRows.length ? filteredRows : rows;
     if (data.length === 0) {
       toast.error("Nenhum registro para exportar. Ajuste os filtros primeiro.");
       return;
     }
-    const csv = generateUpdateTemplate(data);
-    downloadCSV(`conexos-atualizacao-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+    await downloadUpdateTemplateXLSX(
+      `conexos-atualizacao-${new Date().toISOString().slice(0, 10)}.xlsx`,
+      data,
+    );
   };
 
   const onUpdateFile = async (file: File) => {
