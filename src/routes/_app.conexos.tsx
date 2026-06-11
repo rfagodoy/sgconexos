@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Sparkles, ScrollText, Download, Columns3, Table as TableIcon, Bookmark, Save, Trash2, FileSpreadsheet, Upload, RefreshCcw, Search, History, Plus, Copy, Undo2, Users, X } from "lucide-react";
+import { Sparkles, ScrollText, Download, Table as TableIcon, Bookmark, Save, Trash2, FileSpreadsheet, Upload, RefreshCcw, Search, History, Plus, Copy, Undo2, Users, X } from "lucide-react";
 import { NovoConexoDialog, RateioHerdeirosDialog } from "@/components/conexos/manual-actions";
 import { duplicarConexos, deleteConexo, gerarEstorno } from "@/lib/conexos/store";
 import { TemplateLayoutDownload } from "@/components/conexos/template-download";
@@ -561,27 +561,6 @@ function ConexosPage() {
                   ))}
                 </SelectContent>
               </Select>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm" className="h-9">
-                    <Columns3 className="mr-1 h-4 w-4" /> Colunas
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="max-h-96 w-72 overflow-y-auto">
-                  <DropdownMenuLabel>Colunas visíveis</DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  {allColumns.map((c) => (
-                    <DropdownMenuCheckboxItem
-                      key={c.id}
-                      checked={isVisible(c.id)}
-                      onCheckedChange={(v) => toggleCol(c.id, !!v)}
-                      onSelect={(e) => e.preventDefault()}
-                    >
-                      {c.header}
-                    </DropdownMenuCheckboxItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
               <Button variant="outline" size="sm" className="h-9" onClick={exportar}>
                 <Download className="mr-1 h-4 w-4" /> Exportar CSV
               </Button>
