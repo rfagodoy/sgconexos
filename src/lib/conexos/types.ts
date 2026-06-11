@@ -35,6 +35,9 @@ export interface Conexo {
   motivoComplemento?: string;
 
 
+  // ===== Datas herdadas do produto (snapshot no momento da geração) =====
+  dataInicioGravacao?: string;
+
   // ===== Operacional =====
   orcamentoId?: string;
   origemDespesaId?: string;

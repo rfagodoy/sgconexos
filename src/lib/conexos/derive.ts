@@ -29,6 +29,7 @@ export interface ConexoRow {
   descritivoOrcamento: string;
   produto: string;
   capitulosReexibidos: number | null;
+  dataInicioGravacao: string | null;
   dataFimGravacao: string | null;
   numeroCapitulos: number | null;
   origemDespesa: string;
@@ -193,6 +194,7 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
     descritivoOrcamento: nameOf(deps.orcamentos, orcamentoId),
     produto: produto?.titulo ?? "",
     capitulosReexibidos: reexibicao?.capitulosReexibidos ?? null,
+    dataInicioGravacao: c.dataInicioGravacao ?? produto?.dataInicioGravacao ?? null,
     dataFimGravacao: produto?.dataFimGravacao ?? null,
     numeroCapitulos: produto?.numeroCapitulos ?? null,
     origemDespesa:

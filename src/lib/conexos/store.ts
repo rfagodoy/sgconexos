@@ -572,6 +572,7 @@ export function gerarConexosVenda(produto: Produto): {
     papel: e.papel,
     origem: "VENDA",
     licenciamentoId: primeiroLicVenda?.id,
+    dataInicioGravacao: produto.dataInicioGravacao,
     criadoEm: now,
   }));
 
@@ -626,6 +627,7 @@ export function gerarConexosReexibicao(
         papel: e.papel,
         origem: "REEXIBICAO",
         reexibicaoId: rx.id,
+        dataInicioGravacao: produto.dataInicioGravacao,
         criadoEm: now,
       });
     }

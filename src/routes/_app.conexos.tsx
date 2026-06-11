@@ -260,6 +260,7 @@ function ConexosPage() {
         { id: "descritivoOrcamento", header: "Descritivo orçamento", type: "text", accessor: (r) => r.descritivoOrcamento, width: 180, computed: true },
         { id: "produto", header: "Produto", type: "text", accessor: (r) => r.produto, width: 200, sticky: true },
         { id: "capitulosReexibidos", header: "Capítulos reexibidos", type: "number", accessor: (r) => r.capitulosReexibidos, totalizer: true, width: 140, computed: true },
+        { id: "dataInicioGravacao", header: "Início da gravação", type: "date", accessor: (r) => r.dataInicioGravacao, width: 140, computed: true },
         { id: "dataFimGravacao", header: "Data final da gravação", type: "date", accessor: (r) => r.dataFimGravacao, width: 140, computed: true },
         { id: "numeroCapitulos", header: "Número de capítulos", type: "number", accessor: (r) => r.numeroCapitulos, width: 130, computed: true },
         { id: "origemDespesa", header: "Origem da despesa", type: "enum", accessor: (r) => r.origemDespesa, enumOptions: ["Venda", "Reexibição", ...origens.map((o) => o.nome)].filter((v, i, a) => v && a.indexOf(v) === i), width: 140, editable: true, editOptions: origens.map((o) => ({ value: o.id, label: o.nome })) },
