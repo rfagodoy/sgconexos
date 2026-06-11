@@ -3,7 +3,6 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Sparkles, ScrollText, Download, Table as TableIcon, Bookmark, Save, Trash2, FileSpreadsheet, Upload, RefreshCcw, Search, History, Plus, Copy, Undo2, Users, X } from "lucide-react";
 import { NovoConexoDialog, RateioHerdeirosDialog } from "@/components/conexos/manual-actions";
 import { duplicarConexos, deleteConexo, gerarEstorno } from "@/lib/conexos/store";
-import { TemplateLayoutDownload } from "@/components/conexos/template-download";
 import { ColumnsManagerButton, type NativeColumnMeta } from "@/components/conexos/columns-manager";
 import {
   useColumnsConfig,
@@ -516,7 +515,6 @@ function ConexosPage() {
         </div>
         <div className="flex items-center gap-2">
           <ColumnsManagerButton nativeColumns={nativeMeta} onToggleVisible={toggleCol} />
-          <TemplateLayoutDownload />
         </div>
       </div>
 
