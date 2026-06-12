@@ -98,6 +98,29 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
   const [editingCustomId, setEditingCustomId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
+  const sortedNativeColumns = useMemo(() => {
+    const getOrder = (id: string) => id === "id" ? 1 : colOrder?.[id];
+    return [...nativeColumns].sort((a, b) => {
+      const oa = getOrder(a.id);
+      const ob = getOrder(b.id);
+      if (oa !== undefined && ob !== undefined) return oa - ob;
+      if (oa !== undefined) return -1;
+      if (ob !== undefined) return 1;
+      return 0;
+    });
+  }, [nativeColumns, colOrder]);
+
+  const sortedCustomColumns = useMemo(() => {
+    return [...cfg.custom].sort((a, b) => {
+      const oa = colOrder?.[`cf:${a.technicalName}`];
+      const ob = colOrder?.[`cf:${b.technicalName}`];
+      if (oa !== undefined && ob !== undefined) return oa - ob;
+      if (oa !== undefined) return -1;
+      if (ob !== undefined) return 1;
+      return 0;
+    });
+  }, [cfg.custom, colOrder]);
+
   return (
     <Tabs defaultValue="nativas" className="mt-2">
       <div className="flex items-center justify-between">
@@ -127,7 +150,7 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
             </TableRow>
           </TableHeader>
           <TableBody>
-            {nativeColumns.map((c) => {
+            {sortedNativeColumns.map((c) => {
               const ov: NativeOverride = cfg.overrides[c.id] ?? {};
               const label = ov.label?.trim() || c.defaultLabel;
               const visible = ov.visible !== false;
@@ -211,7 +234,7 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
               </TableRow>
             </TableHeader>
             <TableBody>
-              {cfg.custom.map((c) => {
+              {sortedCustomColumns.map((c) => {
                 const order = colOrder?.[`cf:${c.technicalName}`];
                 const pinned = colPinned?.[`cf:${c.technicalName}`] ?? false;
                 return (
