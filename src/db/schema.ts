@@ -228,10 +228,10 @@ export const reexibicoes = pgTable("reexibicoes", {
 export const conexos = pgTable("conexos", {
   id:             text("id").primaryKey(),
   produtoId:      text("produto_id").notNull().references(() => produtos.id),
-  contratoId:     text("contrato_id").notNull().references(() => contratos.id),
-  elencoItemId:   text("elenco_item_id").notNull().references(() => elencoItems.id),
-  pessoaId:       text("pessoa_id").notNull().references(() => pessoas.id),
-  funcaoId:       text("funcao_id").notNull().references(() => funcoes.id),
+  contratoId:     text("contrato_id").references(() => contratos.id),
+  elencoItemId:   text("elenco_item_id").references(() => elencoItems.id),
+  pessoaId:       text("pessoa_id").references(() => pessoas.id),
+  funcaoId:       text("funcao_id").references(() => funcoes.id),
   papel:          text("papel"),
   origem:         text("origem").notNull(), // VENDA | REEXIBICAO | IMPORTACAO
   licenciamentoId: text("licenciamento_id").references(() => licenciamentos.id),

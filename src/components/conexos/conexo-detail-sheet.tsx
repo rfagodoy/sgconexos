@@ -404,7 +404,7 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
             onChange={(tech, value) => {
               setForm((p) => ({
                 ...p,
-                customFields: { ...(p.customFields ?? {}), [tech]: value },
+                customFields: { ...(p.customFields ?? {}), [tech]: value ?? null },
               }));
             }}
           />
@@ -527,7 +527,7 @@ function CustomFieldsSection({
   onChange,
 }: {
   form: Partial<Conexo>;
-  onChange: (technicalName: string, value: unknown) => void;
+  onChange: (technicalName: string, value: string | number | boolean | null | undefined) => void;
 }) {
   const cfg = useColumnsConfig();
   // Renderiza campos cuja entidade é "MANUTENCAO_CONEXOS" (campos sem cadastro
@@ -561,8 +561,8 @@ function CustomFieldInput({
   onChange,
 }: {
   column: CustomColumn;
-  value: unknown;
-  onChange: (v: unknown) => void;
+  value: string | number | boolean | null | undefined;
+  onChange: (v: string | number | boolean | null | undefined) => void;
 }) {
   const label = column.label;
   const maxLength = column.maxLength;

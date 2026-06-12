@@ -71,7 +71,7 @@ export interface Conexo {
    * cadastrado em "Manutenção de colunas". Estável e desacoplado do rótulo
    * exibido — renomear a coluna NÃO afeta as chaves armazenadas aqui.
    */
-  customFields?: Record<string, unknown>;
+  customFields?: Record<string, string | number | boolean | null>;
   valorRetribuicaoMensal?: number;
 
   totalPagoAplicacao?: number;

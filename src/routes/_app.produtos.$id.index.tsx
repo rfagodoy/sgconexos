@@ -40,7 +40,7 @@ import { fmtBRL } from "@/lib/produtos/types";
 import { tiposObraStore, funcoesStore, orcamentoStore } from "@/lib/lookups/stores";
 import { usePessoas } from "@/lib/pessoas/store";
 import { useContratos } from "@/lib/contratos/store";
-import { gerarConexosVenda, getConexosByProduto } from "@/lib/conexos/store";
+import { gerarConexosVenda, useConexosByProduto } from "@/lib/conexos/store";
 import { Sparkles } from "lucide-react";
 
 export const Route = createFileRoute("/_app/produtos/$id/")({
@@ -387,7 +387,7 @@ function Info({ label, value }: { label: string; value: string }) {
 function ConexosDoProduto({ produtoId }: { produtoId: string }) {
   const pessoas = usePessoas();
   const funcoes = funcoesStore.use();
-  const list = getConexosByProduto(produtoId);
+  const list = useConexosByProduto(produtoId);
   return (
     <Card>
       <CardHeader className="pb-3">
