@@ -104,6 +104,29 @@ function RootShell({ children }: { children: React.ReactNode }) {
   );
 }
 
+// Chaves de localStorage que eram usadas antes da migração para PostgreSQL.
+// Removidas uma única vez para evitar que dados antigos apareçam no app.
+const LEGACY_LS_KEYS = [
+  "conexos:tipos-solicitacao:v1",
+  "conexos:situacoes-pagamento:v1",
+  "conexos:origem-despesa:v1",
+  "conexos:tipos-obra:v1",
+  "conexos:funcoes:v1",
+  "conexos:paises:v1",
+  "conexos:moedas:v1",
+  "conexos:indices-reajuste:v1",
+  "conexos:orcamento:v1",
+  "conexos:pessoas:v1",
+  "conexos:contratos:v1",
+  "conexos:produtos:v1",
+  "conexos:conexos:v1",
+  "conexos:conexos-audit:v1",
+];
+
+if (typeof window !== "undefined") {
+  LEGACY_LS_KEYS.forEach((k) => window.localStorage.removeItem(k));
+}
+
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 

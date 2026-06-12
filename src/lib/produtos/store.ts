@@ -1,95 +1,12 @@
 import { useSyncExternalStore } from "react";
 import type { Produto } from "./types";
+import { listProdutos, upsertProduto, deleteProdutoById } from "./actions";
 
-const STORAGE_KEY = "conexos:produtos:v1";
-
-const seed: Produto[] = [
-  {
-    id: "pr-001",
-    tipoObraId: "conexos:tipos-obra:v1-1",
-    titulo: "Sonhos do Amanhecer",
-    numeroCapitulos: 120,
-    dataInicioGravacao: "2024-03-01",
-    dataFimGravacao: "2024-11-15",
-    dataInicioExibicao: "2025-01-13",
-    dataFimExibicao: "2025-06-20",
-    totalPagoElenco: 5240000,
-    elenco: [
-      {
-        id: "el-1",
-        contratoId: "c-002",
-        pessoaId: "p-002",
-        funcaoId: "conexos:funcoes:v1-1",
-        papel: "Protagonista",
-        fotos: [],
-      },
-    ],
-    licenciamentos: [
-      {
-        id: "lc-1",
-        contratoId: "c-001",
-        dataBase: "2025-07-01",
-        observacoes: "",
-      },
-    ],
-    reexibicoes: [
-      {
-        id: "rx-1",
-        data: "2026-02-10",
-        dataBase: "2024-11-15",
-        capitulosReexibidos: 120,
-        canal: "Vale a Pena Ver de Novo",
-      },
-    ],
-    status: "ATIVO",
-    criadoEm: "2025-01-10T10:00:00Z",
-    atualizadoEm: "2025-01-10T10:00:00Z",
-  },
-  {
-    id: "pr-002",
-    tipoObraId: "conexos:tipos-obra:v1-2",
-    titulo: "Linha Tênue",
-    numeroCapitulos: 10,
-    dataInicioGravacao: "2025-05-02",
-    dataFimGravacao: "2025-09-30",
-    dataInicioExibicao: "2026-03-01",
-    dataFimExibicao: "2026-05-10",
-    totalPagoElenco: 1800000,
-    elenco: [],
-    licenciamentos: [],
-    reexibicoes: [],
-    status: "RASCUNHO",
-    criadoEm: "2025-04-12T09:00:00Z",
-    atualizadoEm: "2025-04-12T09:00:00Z",
-  },
-];
-
-let items: Produto[] = load();
+let items: Produto[] = [];
+let initialized = false;
 const listeners = new Set<() => void>();
 
-function load(): Produto[] {
-  if (typeof window === "undefined") return seed;
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return seed;
-    const parsed = JSON.parse(raw) as Produto[];
-    return Array.isArray(parsed) && parsed.length ? parsed : seed;
-  } catch {
-    return seed;
-  }
-}
-
-function persist() {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-  } catch {
-    /* ignore */
-  }
-}
-
-function emit() {
-  persist();
+function notify() {
   listeners.forEach((l) => l());
 }
 
@@ -98,12 +15,26 @@ function subscribe(cb: () => void) {
   return () => listeners.delete(cb);
 }
 
+async function initFromDB() {
+  if (initialized) return;
+  initialized = true;
+  try {
+    const dbItems = await listProdutos();
+    if (dbItems.length > 0) {
+      items = dbItems;
+      notify();
+    }
+  } catch (err) {
+    console.error("[produtos] failed to load from DB:", err);
+    initialized = false;
+  }
+}
+
 export function useProdutos(): Produto[] {
-  return useSyncExternalStore(
-    subscribe,
-    () => items,
-    () => seed,
-  );
+  if (typeof window !== "undefined") {
+    initFromDB();
+  }
+  return useSyncExternalStore(subscribe, () => items, () => []);
 }
 
 export function useProduto(id: string | undefined): Produto | undefined {
@@ -126,7 +57,11 @@ export function createProduto(
     atualizadoEm: now,
   };
   items = [p, ...items];
-  emit();
+  notify();
+  upsertProduto({ data: p }).catch(() => {
+    items = items.filter((x) => x.id !== p.id);
+    notify();
+  });
   return p;
 }
 
@@ -140,13 +75,25 @@ export function updateProduto(
     updated = { ...p, ...patch, id: p.id, atualizadoEm: new Date().toISOString() };
     return updated;
   });
-  emit();
+  notify();
+  if (updated) {
+    upsertProduto({ data: updated }).catch(() => {
+      console.error(`[produtos] failed to update ${id} in DB`);
+    });
+  }
   return updated;
 }
 
 export function deleteProduto(id: string): void {
+  const backup = items.find((p) => p.id === id);
   items = items.filter((p) => p.id !== id);
-  emit();
+  notify();
+  deleteProdutoById({ data: { id } }).catch(() => {
+    if (backup) {
+      items = [...items, backup];
+      notify();
+    }
+  });
 }
 
 export function toggleStatusProduto(id: string): void {

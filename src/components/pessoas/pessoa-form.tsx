@@ -185,7 +185,7 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
               value={nome}
               maxLength={100}
               onChange={(e) => setNome(e.target.value)}
-              placeholder="Ex.: Globosat Programadora Ltda."
+              placeholder="Ex.: Rádio e Televisão Record S.A."
             />
           </Field>
 

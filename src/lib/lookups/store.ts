@@ -1,23 +1,17 @@
 import { useSyncExternalStore } from "react";
 import type { LookupItem, StatusLookup } from "./types";
+import type { LookupTableActions } from "./actions";
 
 export interface LookupStore {
   use: () => LookupItem[];
   list: () => LookupItem[];
-  /** Modo do código: "auto" (sequencial 2 dígitos) ou "manual" (texto). */
   codeMode: "auto" | "manual";
-  /** Comprimento máximo do código (relevante em modo manual). */
   codeLength: number;
   create: (input: { nome: string; codigo?: string; extra?: Record<string, string> }) => LookupItem;
-  update: (
-    id: string,
-    patch: { nome?: string; codigo?: string; extra?: Record<string, string> },
-  ) => void;
+  update: (id: string, patch: { nome?: string; codigo?: string; extra?: Record<string, string> }) => void;
   remove: (id: string) => void;
   toggleStatus: (id: string) => void;
-  /** Verifica se o código já existe (excluindo opcionalmente um id). */
   isCodigoTaken: (codigo: string, ignoreId?: string) => boolean;
-  /** Próximo código sugerido (apenas modo auto). */
   nextCodigo: () => string;
 }
 
@@ -28,14 +22,13 @@ function pad2(n: number) {
 export function createLookupStore(opts: {
   storageKey: string;
   seed: Array<{ nome: string; codigo?: string; extra?: Record<string, string> }>;
-  /** "auto" gera código sequencial de 2 dígitos. "manual" usa código informado. */
   codeMode?: "auto" | "manual";
-  /** Comprimento máximo do código (default: 2 para auto, 3 para manual). */
   codeLength?: number;
+  actions: LookupTableActions;
 }): LookupStore {
   const codeMode = opts.codeMode ?? "auto";
   const codeLength = opts.codeLength ?? (codeMode === "auto" ? 2 : 3);
-  const { storageKey, seed } = opts;
+  const { storageKey, seed, actions } = opts;
 
   function buildSeed(): LookupItem[] {
     const now = new Date().toISOString();
@@ -50,36 +43,32 @@ export function createLookupStore(opts: {
     }));
   }
 
-  function load(): LookupItem[] {
-    if (typeof window === "undefined") return buildSeed();
-    try {
-      const raw = window.localStorage.getItem(storageKey);
-      if (!raw) return buildSeed();
-      const parsed = JSON.parse(raw) as LookupItem[];
-      return Array.isArray(parsed) && parsed.length ? parsed : buildSeed();
-    } catch {
-      return buildSeed();
-    }
-  }
-
-  let items: LookupItem[] = load();
+  let items: LookupItem[] = [];
+  let initialized = false;
   const listeners = new Set<() => void>();
 
-  function persist() {
-    if (typeof window === "undefined") return;
-    try {
-      window.localStorage.setItem(storageKey, JSON.stringify(items));
-    } catch {
-      /* ignore */
-    }
-  }
-  function emit() {
-    persist();
+  function notify() {
     listeners.forEach((l) => l());
   }
+
   function subscribe(cb: () => void) {
     listeners.add(cb);
     return () => listeners.delete(cb);
+  }
+
+  async function initFromDB() {
+    if (initialized) return;
+    initialized = true;
+    try {
+      const dbItems = await actions.listAll();
+      if (dbItems.length > 0) {
+        items = dbItems;
+        notify();
+      }
+    } catch (err) {
+      console.error(`[${storageKey}] failed to load from DB:`, err);
+      initialized = false;
+    }
   }
 
   function nextCodigo(): string {
@@ -96,11 +85,10 @@ export function createLookupStore(opts: {
     codeMode,
     codeLength,
     use() {
-      return useSyncExternalStore(
-        subscribe,
-        () => items,
-        () => items,
-      );
+      if (typeof window !== "undefined") {
+        initFromDB();
+      }
+      return useSyncExternalStore(subscribe, () => items, () => items);
     },
     list() {
       return items;
@@ -109,8 +97,7 @@ export function createLookupStore(opts: {
     isCodigoTaken,
     create({ nome, codigo, extra }) {
       const now = new Date().toISOString();
-      const code =
-        codeMode === "auto" ? nextCodigo() : (codigo ?? "").trim();
+      const code = codeMode === "auto" ? nextCodigo() : (codigo ?? "").trim();
       const item: LookupItem = {
         id: `${storageKey}-${Date.now().toString(36)}`,
         codigo: code,
@@ -121,41 +108,64 @@ export function createLookupStore(opts: {
         atualizadoEm: now,
       };
       items = [...items, item];
-      emit();
+      notify();
+      actions.upsert({ data: item }).catch(() => {
+        items = items.filter((i) => i.id !== item.id);
+        notify();
+      });
       return item;
     },
     update(id, patch) {
-      items = items.map((i) =>
-        i.id === id
-          ? {
-              ...i,
-              nome: patch.nome ?? i.nome,
-              codigo:
-                codeMode === "manual" && patch.codigo !== undefined
-                  ? patch.codigo.trim()
-                  : i.codigo,
-              extra: patch.extra !== undefined ? patch.extra : i.extra,
-              atualizadoEm: new Date().toISOString(),
-            }
-          : i,
-      );
-      emit();
+      let updated: LookupItem | undefined;
+      items = items.map((i) => {
+        if (i.id !== id) return i;
+        updated = {
+          ...i,
+          nome: patch.nome ?? i.nome,
+          codigo:
+            codeMode === "manual" && patch.codigo !== undefined
+              ? patch.codigo.trim()
+              : i.codigo,
+          extra: patch.extra !== undefined ? patch.extra : i.extra,
+          atualizadoEm: new Date().toISOString(),
+        };
+        return updated;
+      });
+      notify();
+      if (updated) {
+        actions.upsert({ data: updated }).catch(() => {
+          console.error(`[${storageKey}] failed to update ${id} in DB`);
+        });
+      }
     },
     remove(id) {
+      const backup = items.find((i) => i.id === id);
       items = items.filter((i) => i.id !== id);
-      emit();
+      notify();
+      actions.delete({ data: { id } }).catch(() => {
+        if (backup) {
+          items = [...items, backup];
+          notify();
+        }
+      });
     },
     toggleStatus(id) {
-      items = items.map((i) =>
-        i.id === id
-          ? {
-              ...i,
-              status: i.status === "ATIVO" ? "INATIVO" : "ATIVO",
-              atualizadoEm: new Date().toISOString(),
-            }
-          : i,
-      );
-      emit();
+      let updated: LookupItem | undefined;
+      items = items.map((i) => {
+        if (i.id !== id) return i;
+        updated = {
+          ...i,
+          status: i.status === "ATIVO" ? "INATIVO" : "ATIVO",
+          atualizadoEm: new Date().toISOString(),
+        };
+        return updated;
+      });
+      notify();
+      if (updated) {
+        actions.upsert({ data: updated }).catch(() => {
+          console.error(`[${storageKey}] failed to toggle status ${id} in DB`);
+        });
+      }
     },
   };
 }

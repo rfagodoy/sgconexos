@@ -31,6 +31,8 @@ export interface ConexoRow {
   capitulosReexibidos: number | null;
   dataInicioGravacao: string | null;
   dataFimGravacao: string | null;
+  dataInicioExibicao: string | null;
+  dataFimExibicao: string | null;
   numeroCapitulos: number | null;
   origemDespesa: string;
   numeroContratoSUse: string;
@@ -196,6 +198,8 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
     capitulosReexibidos: reexibicao?.capitulosReexibidos ?? null,
     dataInicioGravacao: c.dataInicioGravacao ?? produto?.dataInicioGravacao ?? null,
     dataFimGravacao: produto?.dataFimGravacao ?? null,
+    dataInicioExibicao: produto?.dataInicioExibicao ?? null,
+    dataFimExibicao: produto?.dataFimExibicao ?? null,
     numeroCapitulos: produto?.numeroCapitulos ?? null,
     origemDespesa:
       nameOf(deps.origemDespesa, c.origemDespesaId) ||

@@ -6,6 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 
+// ─── TIPOS EXPORTADOS ────────────────────────────────────────────────────────
 
 export type ColumnType = "text" | "number" | "money" | "percent" | "date" | "enum";
 
@@ -17,52 +18,25 @@ export interface ColumnDef<T> {
   width?: number;
   sticky?: boolean;
   totalizer?: boolean;
-  /** Para colunas enum, lista de valores possíveis (label). */
   enumOptions?: string[];
-  /** Render customizado de célula. */
   render?: (row: T) => React.ReactNode;
-  /** Texto de ajuda exibido como tooltip no header. */
   tooltip?: string;
-  /** Se true, a célula fica editável inline ao ser clicada. */
   editable?: boolean;
-  /** Opções para colunas editáveis do tipo enum/select: {value=ID, label=nome}. */
   editOptions?: { value: string; label: string }[];
-  /** Se true, o valor é gerado por cálculo automático do sistema (exibe badge ƒ no cabeçalho). */
   computed?: boolean;
 }
 
 export type SortDir = "asc" | "desc" | null;
 
 export type TextOp =
-  | "contains"
-  | "notContains"
-  | "equals"
-  | "notEquals"
-  | "starts"
-  | "notStarts"
-  | "ends"
-  | "notEnds"
-  | "empty";
+  | "contains" | "notContains" | "equals" | "notEquals"
+  | "starts" | "notStarts" | "ends" | "notEnds" | "empty";
 
 export type NumberOp =
-  | "eq"
-  | "neq"
-  | "gt"
-  | "gte"
-  | "lt"
-  | "lte"
-  | "between"
-  | "empty";
+  | "eq" | "neq" | "gt" | "gte" | "lt" | "lte" | "between" | "empty";
 
 export type DateOp =
-  | "eq"
-  | "neq"
-  | "before"
-  | "beforeEq"
-  | "after"
-  | "afterEq"
-  | "between"
-  | "empty";
+  | "eq" | "neq" | "before" | "beforeEq" | "after" | "afterEq" | "between" | "empty";
 
 export type FilterExpression =
   | { kind: "text"; op: TextOp; value: string }
@@ -81,75 +55,63 @@ export interface DataTableProps<T> {
   pageSize: number;
   onRowClick?: (row: T) => void;
   getRowId: (row: T) => string;
-  /** Filtros controlados (opcional). Quando informado, o estado é externo. */
   filters?: Record<string, FilterValue | undefined>;
   onFiltersChange?: (f: Record<string, FilterValue | undefined>) => void;
-  /** Notifica linhas filtradas + ordenadas (útil para exportação). */
   onFilteredRowsChange?: (rows: T[]) => void;
-  /** Seleção de linhas (estilo Excel). Quando informado, habilita checkboxes. */
   selected?: Set<string>;
   onSelectedChange?: (s: Set<string>) => void;
-  /** Callback chamado ao confirmar uma edição inline. */
   onCellEdit?: (rowId: string, colId: string, value: string) => void;
 }
 
+// ─── FORMATADORES ────────────────────────────────────────────────────────────
 
 const fmtMoney = (n: unknown) =>
   typeof n === "number" && Number.isFinite(n)
     ? n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     : "—";
+
 const fmtNumber = (n: unknown) =>
   typeof n === "number" && Number.isFinite(n) ? n.toLocaleString("pt-BR") : "—";
+
 const fmtPercent = (n: unknown) =>
   typeof n === "number" && Number.isFinite(n)
     ? `${n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
     : "—";
+
 const fmtDate = (s: unknown) => {
   if (typeof s !== "string" || !s) return "—";
   const d = new Date(s);
-  if (Number.isNaN(d.getTime())) return s;
-  return d.toLocaleDateString("pt-BR");
+  return Number.isNaN(d.getTime()) ? s : d.toLocaleDateString("pt-BR");
 };
+
 const fmtText = (s: unknown) => (s == null || s === "" ? "—" : String(s));
 
-function defaultFormatter(type: ColumnType, v: unknown) {
+function defaultFormatter(type: ColumnType, v: unknown): string {
   switch (type) {
-    case "money":
-      return fmtMoney(v);
-    case "number":
-      return fmtNumber(v);
-    case "percent":
-      return fmtPercent(v);
-    case "date":
-      return fmtDate(v);
-    default:
-      return fmtText(v);
+    case "money":   return fmtMoney(v);
+    case "number":  return fmtNumber(v);
+    case "percent": return fmtPercent(v);
+    case "date":    return fmtDate(v);
+    default:        return fmtText(v);
   }
 }
+
+// ─── LÓGICA DE FILTRO ────────────────────────────────────────────────────────
 
 function evalExpression(type: ColumnType, value: unknown, f: FilterExpression): boolean {
   if (f.kind === "text") {
     const s = (value == null ? "" : String(value)).toLowerCase();
     const q = f.value.toLowerCase();
     switch (f.op) {
-      case "contains":
-        return !q || s.includes(q);
-      case "notContains":
-        return !q || !s.includes(q);
-      case "equals":
-        return s === q;
-      case "notEquals":
-        return s !== q;
-      case "starts":
-        return s.startsWith(q);
-      case "notStarts":
-        return !s.startsWith(q);
-      case "ends":
-        return s.endsWith(q);
-      case "notEnds":
-        return !s.endsWith(q);
-      case "empty":
-        return !s;
+      case "contains":    return !q || s.includes(q);
+      case "notContains": return !q || !s.includes(q);
+      case "equals":      return s === q;
+      case "notEquals":   return s !== q;
+      case "starts":      return s.startsWith(q);
+      case "notStarts":   return !s.startsWith(q);
+      case "ends":        return s.endsWith(q);
+      case "notEnds":     return !s.endsWith(q);
+      case "empty":       return !s;
     }
   }
   if (f.kind === "number") {
@@ -159,20 +121,13 @@ function evalExpression(type: ColumnType, value: unknown, f: FilterExpression): 
     const b = Number(f.b);
     if (!Number.isFinite(n)) return false;
     switch (f.op) {
-      case "eq":
-        return n === a;
-      case "neq":
-        return n !== a;
-      case "gt":
-        return n > a;
-      case "gte":
-        return n >= a;
-      case "lt":
-        return n < a;
-      case "lte":
-        return n <= a;
-      case "between":
-        return n >= a && n <= b;
+      case "eq":      return n === a;
+      case "neq":     return n !== a;
+      case "gt":      return n > a;
+      case "gte":     return n >= a;
+      case "lt":      return n < a;
+      case "lte":     return n <= a;
+      case "between": return n >= a && n <= b;
     }
   }
   if (f.kind === "date") {
@@ -184,20 +139,13 @@ function evalExpression(type: ColumnType, value: unknown, f: FilterExpression): 
     const b = f.b ? new Date(f.b).getTime() : NaN;
     const day = s.slice(0, 10);
     switch (f.op) {
-      case "eq":
-        return day === f.a;
-      case "neq":
-        return day !== f.a;
-      case "before":
-        return t < a;
-      case "beforeEq":
-        return t <= a;
-      case "after":
-        return t > a;
-      case "afterEq":
-        return t >= a;
-      case "between":
-        return t >= a && t <= b;
+      case "eq":       return day === f.a;
+      case "neq":      return day !== f.a;
+      case "before":   return t < a;
+      case "beforeEq": return t <= a;
+      case "after":    return t > a;
+      case "afterEq":  return t >= a;
+      case "between":  return t >= a && t <= b;
     }
   }
   if (f.kind === "enum") {
@@ -211,8 +159,9 @@ function matchFilter(type: ColumnType, value: unknown, f: FilterValue | undefine
   if (!f) return true;
   if (f.kind === "compound") {
     if (!f.exprs.length) return true;
-    if (f.logic === "OR") return f.exprs.some((e) => evalExpression(type, value, e));
-    return f.exprs.every((e) => evalExpression(type, value, e));
+    return f.logic === "OR"
+      ? f.exprs.some((e) => evalExpression(type, value, e))
+      : f.exprs.every((e) => evalExpression(type, value, e));
   }
   return evalExpression(type, value, f);
 }
@@ -225,11 +174,13 @@ function defaultExpression(type: ColumnType): FilterExpression {
   return { kind: "text", op: "contains", value: "" };
 }
 
-function toCompound(f: FilterValue | undefined, type: ColumnType): { logic: "AND" | "OR"; exprs: FilterExpression[] } {
-  if (!f) return { logic: "AND", exprs: [defaultExpression(type)] };
+function toCompound(f: FilterValue | undefined, type: ColumnType) {
+  if (!f) return { logic: "AND" as const, exprs: [defaultExpression(type)] };
   if (f.kind === "compound") return { logic: f.logic, exprs: f.exprs.length ? f.exprs : [defaultExpression(type)] };
-  return { logic: "AND", exprs: [f] };
+  return { logic: "AND" as const, exprs: [f] };
 }
+
+// ─── COMPONENTES DE FILTRO ───────────────────────────────────────────────────
 
 function ExpressionEditor({
   type,
@@ -245,29 +196,27 @@ function ExpressionEditor({
   if (expr.kind === "enum") {
     return (
       <div className="max-h-40 space-y-1 overflow-auto rounded border p-1.5">
-        {(enumOptions ?? []).map((opt) => {
-          const sel = expr.selected.includes(opt);
-          return (
-            <label key={opt} className="flex items-center gap-2 text-xs">
-              <Checkbox
-                checked={sel}
-                onCheckedChange={(c) => {
-                  const next = c
-                    ? [...expr.selected, opt]
-                    : expr.selected.filter((x) => x !== opt);
-                  onChange({ kind: "enum", selected: next });
-                }}
-              />
-              <span className="truncate">{opt || "(vazio)"}</span>
-            </label>
-          );
-        })}
+        {(enumOptions ?? []).map((opt) => (
+          <label key={opt} className="flex items-center gap-2 text-xs">
+            <Checkbox
+              checked={expr.selected.includes(opt)}
+              onCheckedChange={(c) => {
+                const next = c
+                  ? [...expr.selected, opt]
+                  : expr.selected.filter((x) => x !== opt);
+                onChange({ kind: "enum", selected: next });
+              }}
+            />
+            <span className="truncate">{opt || "(vazio)"}</span>
+          </label>
+        ))}
         {(enumOptions ?? []).length === 0 && (
           <span className="text-xs text-muted-foreground">Sem opções</span>
         )}
       </div>
     );
   }
+
   if (expr.kind === "text") {
     return (
       <div className="space-y-2">
@@ -296,6 +245,7 @@ function ExpressionEditor({
       </div>
     );
   }
+
   if (expr.kind === "number") {
     return (
       <div className="space-y-2">
@@ -332,7 +282,7 @@ function ExpressionEditor({
       </div>
     );
   }
-  // date
+
   return (
     <div className="space-y-2">
       <select
@@ -383,8 +333,8 @@ function ColumnFilter<T>({
   currentSort: SortDir;
 }) {
   const active = !!value;
-  const [draft, setDraft] = useState(() => toCompound(value, column.type));
   const isEnum = column.type === "enum";
+  const [draft, setDraft] = useState(() => toCompound(value, column.type));
 
   return (
     <Popover onOpenChange={(o) => o && setDraft(toCompound(value, column.type))}>
@@ -450,12 +400,7 @@ function ColumnFilter<T>({
                   <button
                     type="button"
                     className="text-muted-foreground hover:text-destructive"
-                    onClick={() =>
-                      setDraft({
-                        ...draft,
-                        exprs: draft.exprs.filter((_, i) => i !== idx),
-                      })
-                    }
+                    onClick={() => setDraft({ ...draft, exprs: draft.exprs.filter((_, i) => i !== idx) })}
                     aria-label="Remover expressão"
                   >
                     <Trash2 className="h-3 w-3" />
@@ -466,12 +411,7 @@ function ColumnFilter<T>({
                 type={column.type}
                 expr={expr}
                 enumOptions={column.enumOptions}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    exprs: draft.exprs.map((x, i) => (i === idx ? e : x)),
-                  })
-                }
+                onChange={(e) => setDraft({ ...draft, exprs: draft.exprs.map((x, i) => (i === idx ? e : x)) })}
               />
             </div>
           ))}
@@ -482,9 +422,7 @@ function ColumnFilter<T>({
             variant="ghost"
             size="sm"
             className="mt-2 h-7 w-full text-xs"
-            onClick={() =>
-              setDraft({ ...draft, exprs: [...draft.exprs, defaultExpression(column.type)] })
-            }
+            onClick={() => setDraft({ ...draft, exprs: [...draft.exprs, defaultExpression(column.type)] })}
           >
             <Plus className="mr-1 h-3 w-3" /> Adicionar expressão
           </Button>
@@ -504,15 +442,12 @@ function ColumnFilter<T>({
           <Button
             size="sm"
             onClick={() => {
-              if (!draft.exprs.length) {
-                onChange(undefined);
-                return;
-              }
-              if (draft.exprs.length === 1) {
-                onChange(draft.exprs[0]);
-              } else {
-                onChange({ kind: "compound", logic: draft.logic, exprs: draft.exprs });
-              }
+              if (!draft.exprs.length) { onChange(undefined); return; }
+              onChange(
+                draft.exprs.length === 1
+                  ? draft.exprs[0]
+                  : { kind: "compound", logic: draft.logic, exprs: draft.exprs },
+              );
             }}
           >
             Aplicar
@@ -522,6 +457,8 @@ function ColumnFilter<T>({
     </Popover>
   );
 }
+
+// ─── EDITOR INLINE ───────────────────────────────────────────────────────────
 
 function InlineCellEditor({
   col,
@@ -537,7 +474,7 @@ function InlineCellEditor({
   onCancel: () => void;
 }) {
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter") { e.preventDefault(); onSave(); }
+    if (e.key === "Enter")  { e.preventDefault(); onSave(); }
     if (e.key === "Escape") { e.preventDefault(); onCancel(); }
     e.stopPropagation();
   };
@@ -581,6 +518,8 @@ function InlineCellEditor({
   );
 }
 
+// ─── COMPONENTE PRINCIPAL ────────────────────────────────────────────────────
+
 export function DataTable<T>({
   rows,
   columns,
@@ -596,10 +535,13 @@ export function DataTable<T>({
   onCellEdit,
 }: DataTableProps<T>) {
   const selectionEnabled = !!onSelectedChange;
+
   const [editingCell, setEditingCell] = useState<{ rowId: string; colId: string } | null>(null);
   const [editValue, setEditValue] = useState("");
   const [sort, setSort] = useState<{ id: string; dir: SortDir }>({ id: "", dir: null });
   const [filtersState, setFiltersState] = useState<Record<string, FilterValue | undefined>>({});
+  const [page, setPage] = useState(0);
+
   const filters = filtersProp ?? filtersState;
   const setFilters = (
     updater:
@@ -610,25 +552,20 @@ export function DataTable<T>({
     if (onFiltersChange) onFiltersChange(next);
     else setFiltersState(next);
   };
-  const [page, setPage] = useState(0);
 
-
+  // Filtragem (busca global + filtros por coluna)
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((row) => {
-      // Global search across all columns — considers raw and formatted values.
       if (q) {
         const hit = columns.some((c) => {
           const v = c.accessor(row);
           if (v == null) return false;
-          const raw = String(v).toLowerCase();
-          if (raw.includes(q)) return true;
-          const formatted = String(defaultFormatter(c.type, v)).toLowerCase();
-          return formatted.includes(q);
+          if (String(v).toLowerCase().includes(q)) return true;
+          return String(defaultFormatter(c.type, v)).toLowerCase().includes(q);
         });
         if (!hit) return false;
       }
-      // Per-column filters
       for (const c of columns) {
         const f = filters[c.id];
         if (f && !matchFilter(c.type, c.accessor(row), f)) return false;
@@ -637,6 +574,7 @@ export function DataTable<T>({
     });
   }, [rows, columns, search, filters]);
 
+  // Ordenação
   const sorted = useMemo(() => {
     if (!sort.dir || !sort.id) return filtered;
     const col = columns.find((c) => c.id === sort.id);
@@ -658,27 +596,22 @@ export function DataTable<T>({
     });
   }, [filtered, sort, columns]);
 
+  // Emite linhas filtradas+ordenadas para exportação
   const lastEmittedRef = useRef<T[] | null>(null);
   useEffect(() => {
     if (!onFilteredRowsChange) return;
     const prev = lastEmittedRef.current;
-    if (
-      prev &&
-      prev.length === sorted.length &&
-      prev.every((r, i) => r === sorted[i])
-    ) {
-      return;
-    }
+    if (prev && prev.length === sorted.length && prev.every((r, i) => r === sorted[i])) return;
     lastEmittedRef.current = sorted;
     onFilteredRowsChange(sorted);
   }, [sorted, onFilteredRowsChange]);
 
-
+  // Paginação
   const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
   const safePage = Math.min(page, totalPages - 1);
   const paged = sorted.slice(safePage * pageSize, safePage * pageSize + pageSize);
 
-  // Totalizadores sobre a visão filtrada (não paginada)
+  // Totalizadores (sobre a visão filtrada inteira, não só a página)
   const totals = useMemo(() => {
     const out: Record<string, number> = {};
     for (const c of columns) {
@@ -693,25 +626,31 @@ export function DataTable<T>({
     return out;
   }, [sorted, columns]);
 
-  let stickyOffset = 0;
-  const colsWithSticky = columns.map((c) => {
-    const left = c.sticky ? stickyOffset : undefined;
-    if (c.sticky) stickyOffset += c.width ?? 160;
-    return { col: c, left };
-  });
+  // Offset de colunas sticky (calculado uma vez por mudança de colunas)
+  const colsWithSticky = useMemo(() => {
+    let offset = 0;
+    return columns.map((col) => {
+      const left = col.sticky ? offset : undefined;
+      if (col.sticky) offset += col.width ?? 160;
+      return { col, left };
+    });
+  }, [columns]);
+
+  const stickyLeft = (left: number | undefined) =>
+    left !== undefined ? (left + (selectionEnabled ? 36 : 0)) : undefined;
 
   return (
     <div className="space-y-2">
       <div className="relative max-h-[70vh] overflow-auto rounded-md border bg-card">
         <table className="w-max min-w-full caption-bottom text-xs">
+
+          {/* CABEÇALHO */}
           <thead className="sticky top-0 z-20 bg-muted/95 backdrop-blur">
             <tr>
               {selectionEnabled && (
                 <th className="sticky left-0 z-10 w-9 border-b bg-muted/95 px-2 py-1.5">
                   <Checkbox
-                    checked={
-                      paged.length > 0 && paged.every((r) => selected?.has(getRowId(r)))
-                    }
+                    checked={paged.length > 0 && paged.every((r) => selected?.has(getRowId(r)))}
                     onCheckedChange={(v) => {
                       const next = new Set(selected ?? []);
                       if (v) paged.forEach((r) => next.add(getRowId(r)));
@@ -722,57 +661,51 @@ export function DataTable<T>({
                   />
                 </th>
               )}
-              {colsWithSticky.map(({ col, left }) => {
-                const isSorted = sort.id === col.id ? sort.dir : null;
-                return (
-                  <th
-                    key={col.id}
-                    className={cn(
-                      "border-b px-2 py-1.5 text-left font-medium text-muted-foreground",
-                      col.sticky && "sticky z-10 bg-muted/95",
-                    )}
-                    style={{ minWidth: col.width ?? 140, left: col.sticky ? (left ?? 0) + (selectionEnabled ? 36 : 0) : undefined }}
-                  >
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        className="flex min-w-0 flex-1 items-center gap-1 truncate text-left hover:text-foreground"
-                        onClick={() => {
-                          setSort((prev) => {
-                            if (prev.id !== col.id) return { id: col.id, dir: "asc" };
-                            if (prev.dir === "asc") return { id: col.id, dir: "desc" };
-                            return { id: "", dir: null };
-                          });
-                        }}
-                        title={col.tooltip ?? col.header}
-                      >
-                        <span className="truncate">{col.header}</span>
-                        {col.computed && (
-                          <span className="shrink-0 rounded bg-blue-100 px-[3px] py-px text-[8px] font-mono font-semibold leading-none text-blue-600 dark:bg-blue-950 dark:text-blue-400">
-                            ƒ
-                          </span>
-                        )}
-                        {isSorted === "asc" && <ArrowUp className="shrink-0 h-3 w-3" />}
-                        {isSorted === "desc" && <ArrowDown className="shrink-0 h-3 w-3" />}
-                      </button>
-                      <ColumnFilter
-                        column={col}
-                        value={filters[col.id]}
-                        currentSort={sort.id === col.id ? sort.dir : null}
-                        onSort={(dir) => {
-                          setSort({ id: col.id, dir });
-                        }}
-                        onChange={(v) => {
-                          setFilters((p) => ({ ...p, [col.id]: v }));
-                          setPage(0);
-                        }}
-                      />
-                    </div>
-                  </th>
-                );
-              })}
+              {colsWithSticky.map(({ col, left }) => (
+                <th
+                  key={col.id}
+                  className={cn(
+                    "border-b px-2 py-1.5 text-left font-medium text-muted-foreground",
+                    col.sticky && "sticky z-10 bg-muted/95",
+                  )}
+                  style={{ minWidth: col.width ?? 140, left: stickyLeft(left) }}
+                >
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      className="flex min-w-0 flex-1 items-center gap-1 truncate text-left hover:text-foreground"
+                      onClick={() =>
+                        setSort((prev) => {
+                          if (prev.id !== col.id) return { id: col.id, dir: "asc" };
+                          if (prev.dir === "asc") return { id: col.id, dir: "desc" };
+                          return { id: "", dir: null };
+                        })
+                      }
+                      title={col.tooltip ?? col.header}
+                    >
+                      <span className="truncate">{col.header}</span>
+                      {col.computed && (
+                        <span className="shrink-0 rounded bg-blue-100 px-[3px] py-px text-[8px] font-mono font-semibold leading-none text-blue-600 dark:bg-blue-950 dark:text-blue-400">
+                          ƒ
+                        </span>
+                      )}
+                      {sort.id === col.id && sort.dir === "asc"  && <ArrowUp   className="shrink-0 h-3 w-3" />}
+                      {sort.id === col.id && sort.dir === "desc" && <ArrowDown  className="shrink-0 h-3 w-3" />}
+                    </button>
+                    <ColumnFilter
+                      column={col}
+                      value={filters[col.id]}
+                      currentSort={sort.id === col.id ? sort.dir : null}
+                      onSort={(dir) => setSort({ id: col.id, dir })}
+                      onChange={(v) => { setFilters((p) => ({ ...p, [col.id]: v })); setPage(0); }}
+                    />
+                  </div>
+                </th>
+              ))}
             </tr>
           </thead>
+
+          {/* CORPO */}
           <tbody>
             {paged.length === 0 && (
               <tr>
@@ -800,18 +733,14 @@ export function DataTable<T>({
                 >
                   {selectionEnabled && (
                     <td
-                      className={cn(
-                        "sticky left-0 z-[1] w-9 bg-card px-2 py-1",
-                        isSelected && "bg-primary/5",
-                      )}
+                      className={cn("sticky left-0 z-[1] w-9 bg-card px-2 py-1", isSelected && "bg-primary/5")}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <Checkbox
                         checked={!!isSelected}
                         onCheckedChange={(v) => {
                           const next = new Set(selected ?? []);
-                          if (v) next.add(rid);
-                          else next.delete(rid);
+                          if (v) next.add(rid); else next.delete(rid);
                           onSelectedChange?.(next);
                         }}
                         aria-label="Selecionar linha"
@@ -822,34 +751,30 @@ export function DataTable<T>({
                     const v = col.accessor(row);
                     const isEditing = editingCell?.rowId === rid && editingCell?.colId === col.id;
                     const content = col.render ? col.render(row) : defaultFormatter(col.type, v);
-                    const numericRight =
-                      col.type === "money" ||
-                      col.type === "number" ||
-                      col.type === "percent";
+                    const isNumeric = col.type === "money" || col.type === "number" || col.type === "percent";
                     return (
                       <td
                         key={col.id}
                         className={cn(
                           "px-2 py-1 align-middle",
-                          !isEditing && numericRight && "text-right tabular-nums",
+                          !isEditing && isNumeric && "text-right tabular-nums",
                           col.sticky && "sticky z-[1] bg-card",
                           col.editable && !isEditing && "cursor-text hover:ring-1 hover:ring-inset hover:ring-primary/40",
                         )}
-                        style={{ minWidth: col.width ?? 140, left: col.sticky ? (left ?? 0) + (selectionEnabled ? 36 : 0) : undefined }}
+                        style={{ minWidth: col.width ?? 140, left: stickyLeft(left) }}
                         onClick={(e) => {
-                          if (col.editable && onCellEdit && !isEditing) {
-                            e.stopPropagation();
-                            let init = "";
-                            if (col.editOptions) {
-                              init = col.editOptions.find((o) => o.label === String(v ?? ""))?.value ?? "";
-                            } else if (col.type === "date") {
-                              init = typeof v === "string" ? v.slice(0, 10) : "";
-                            } else {
-                              init = v == null ? "" : String(v === "—" ? "" : v);
-                            }
-                            setEditValue(init);
-                            setEditingCell({ rowId: rid, colId: col.id });
+                          if (!col.editable || !onCellEdit || isEditing) return;
+                          e.stopPropagation();
+                          let init = "";
+                          if (col.editOptions) {
+                            init = col.editOptions.find((o) => o.label === String(v ?? ""))?.value ?? "";
+                          } else if (col.type === "date") {
+                            init = typeof v === "string" ? v.slice(0, 10) : "";
+                          } else {
+                            init = v == null ? "" : String(v === "—" ? "" : v);
                           }
+                          setEditValue(init);
+                          setEditingCell({ rowId: rid, colId: col.id });
                         }}
                       >
                         {isEditing ? (
@@ -857,10 +782,7 @@ export function DataTable<T>({
                             col={col as ColumnDef<unknown>}
                             value={editValue}
                             onChange={setEditValue}
-                            onSave={() => {
-                              onCellEdit?.(rid, col.id, editValue);
-                              setEditingCell(null);
-                            }}
+                            onSave={() => { onCellEdit?.(rid, col.id, editValue); setEditingCell(null); }}
                             onCancel={() => setEditingCell(null)}
                           />
                         ) : (
@@ -875,6 +797,8 @@ export function DataTable<T>({
               );
             })}
           </tbody>
+
+          {/* RODAPÉ COM TOTALIZADORES */}
           {Object.keys(totals).length > 0 && (
             <tfoot className="sticky bottom-0 bg-muted/95 font-medium">
               <tr>
@@ -886,69 +810,44 @@ export function DataTable<T>({
                     key={col.id}
                     className={cn(
                       "border-t px-2 py-1.5",
-                      (col.type === "money" || col.type === "number" || col.type === "percent") &&
-                        "text-right tabular-nums",
+                      (col.type === "money" || col.type === "number" || col.type === "percent") && "text-right tabular-nums",
                       col.sticky && "sticky z-[1] bg-muted/95",
                     )}
-                    style={{ minWidth: col.width ?? 140, left: col.sticky ? (left ?? 0) + (selectionEnabled ? 36 : 0) : undefined }}
+                    style={{ minWidth: col.width ?? 140, left: stickyLeft(left) }}
                   >
-                    {i === 0 ? (
-                      <span className="text-xs text-muted-foreground">Totais</span>
-                    ) : col.totalizer ? (
-                      defaultFormatter(col.type, totals[col.id])
-                    ) : null}
+                    {i === 0
+                      ? <span className="text-xs text-muted-foreground">Totais</span>
+                      : col.totalizer ? defaultFormatter(col.type, totals[col.id]) : null}
                   </td>
                 ))}
               </tr>
             </tfoot>
           )}
+
         </table>
       </div>
 
+      {/* PAGINAÇÃO */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="text-muted-foreground">
           {sorted.length === 0
             ? "0 registros"
-            : `${safePage * pageSize + 1}–${Math.min(
-                (safePage + 1) * pageSize,
-                sorted.length,
-              )} de ${sorted.length}`}
+            : `${safePage * pageSize + 1}–${Math.min((safePage + 1) * pageSize, sorted.length)} de ${sorted.length}`}
           {sorted.length !== rows.length && (
-            <span className="ml-2 text-muted-foreground/70">
-              (filtrado de {rows.length})
-            </span>
+            <span className="ml-2 text-muted-foreground/70">(filtrado de {rows.length})</span>
           )}
         </div>
         <div className="flex items-center gap-2">
           {Object.values(filters).some(Boolean) && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setFilters({})}
-              className="h-7 px-2 text-xs"
-            >
+            <Button variant="ghost" size="sm" onClick={() => setFilters({})} className="h-7 px-2 text-xs">
               <X className="mr-1 h-3 w-3" /> Limpar filtros
             </Button>
           )}
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7"
-            disabled={safePage === 0}
-            onClick={() => setPage(safePage - 1)}
-          >
+          <Button variant="outline" size="sm" className="h-7" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}>
             Anterior
           </Button>
-          <span className="tabular-nums">
-            {safePage + 1} / {totalPages}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7"
-            disabled={safePage >= totalPages - 1}
-            onClick={() => setPage(safePage + 1)}
-          >
+          <span className="tabular-nums">{safePage + 1} / {totalPages}</span>
+          <Button variant="outline" size="sm" className="h-7" disabled={safePage >= totalPages - 1} onClick={() => setPage(safePage + 1)}>
             Próxima
           </Button>
         </div>

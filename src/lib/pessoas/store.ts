@@ -1,89 +1,12 @@
 import { useSyncExternalStore } from "react";
 import type { Pessoa } from "./types";
+import { listPessoas, upsertPessoa, deletePessoaById } from "./actions";
 
-const STORAGE_KEY = "conexos:pessoas:v1";
-
-const seed: Pessoa[] = [
-  {
-    id: "p-001",
-    tipoCadastro: "PJ_BRASILEIRA",
-    nome: "Globosat Programadora Ltda.",
-    cnpj: "27.865.757/0001-02",
-    codigoSap: "1000045",
-    email: "contato@globosat.com.br",
-    telefonesCelular: ["(21) 99876-5432"],
-    telefonesFixo: ["(21) 2540-3000"],
-    status: "ATIVO",
-    criadoEm: "2025-09-12T10:00:00Z",
-    atualizadoEm: "2025-09-12T10:00:00Z",
-  },
-  {
-    id: "p-002",
-    tipoCadastro: "PF_BRASILEIRA",
-    nome: "Maria Clara Souza",
-    cpf: "390.533.447-05",
-    codigoSap: "2000128",
-    email: "maria.souza@example.com",
-    telefonesCelular: ["(11) 98765-4321"],
-    telefonesFixo: [],
-    status: "ATIVO",
-    criadoEm: "2025-10-04T14:22:00Z",
-    atualizadoEm: "2025-10-04T14:22:00Z",
-  },
-  {
-    id: "p-003",
-    tipoCadastro: "PJ_ESTRANGEIRA",
-    nome: "BBC Studios Distribution Ltd.",
-    numeroIdentificacao: "GB123456789",
-    codigoSap: "3000077",
-    email: "licensing@bbcstudios.com",
-    telefonesCelular: [],
-    telefonesFixo: [],
-    status: "ATIVO",
-    criadoEm: "2025-08-01T09:15:00Z",
-    atualizadoEm: "2025-11-10T11:00:00Z",
-  },
-  {
-    id: "p-004",
-    tipoCadastro: "PF_ESTRANGEIRA",
-    nome: "John A. Whitman",
-    numeroIdentificacao: "US987654321",
-    codigoSap: "3000078",
-    email: "john.whitman@example.com",
-    telefonesCelular: [],
-    telefonesFixo: [],
-    status: "INATIVO",
-    criadoEm: "2024-12-20T16:00:00Z",
-    atualizadoEm: "2025-04-18T08:30:00Z",
-  },
-];
-
-let pessoas: Pessoa[] = load();
+let pessoas: Pessoa[] = [];
+let initialized = false;
 const listeners = new Set<() => void>();
 
-function load(): Pessoa[] {
-  if (typeof window === "undefined") return seed;
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return seed;
-    const parsed = JSON.parse(raw) as Pessoa[];
-    return Array.isArray(parsed) && parsed.length ? parsed : seed;
-  } catch {
-    return seed;
-  }
-}
-
-function persist() {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(pessoas));
-  } catch {
-    /* ignore */
-  }
-}
-
-function emit() {
-  persist();
+function notify() {
   listeners.forEach((l) => l());
 }
 
@@ -92,12 +15,26 @@ function subscribe(cb: () => void) {
   return () => listeners.delete(cb);
 }
 
+async function initFromDB() {
+  if (initialized) return;
+  initialized = true;
+  try {
+    const dbItems = await listPessoas();
+    if (dbItems.length > 0) {
+      pessoas = dbItems;
+      notify();
+    }
+  } catch (err) {
+    console.error("[pessoas] failed to load from DB:", err);
+    initialized = false;
+  }
+}
+
 export function usePessoas(): Pessoa[] {
-  return useSyncExternalStore(
-    subscribe,
-    () => pessoas,
-    () => seed,
-  );
+  if (typeof window !== "undefined") {
+    initFromDB();
+  }
+  return useSyncExternalStore(subscribe, () => pessoas, () => []);
 }
 
 export function usePessoa(id: string | undefined): Pessoa | undefined {
@@ -118,7 +55,11 @@ export function createPessoa(input: Omit<Pessoa, "id" | "criadoEm" | "atualizado
     atualizadoEm: now,
   };
   pessoas = [pessoa, ...pessoas];
-  emit();
+  notify();
+  upsertPessoa({ data: pessoa }).catch(() => {
+    pessoas = pessoas.filter((p) => p.id !== pessoa.id);
+    notify();
+  });
   return pessoa;
 }
 
@@ -129,13 +70,25 @@ export function updatePessoa(id: string, patch: Partial<Pessoa>): Pessoa | undef
     updated = { ...p, ...patch, id: p.id, atualizadoEm: new Date().toISOString() };
     return updated;
   });
-  emit();
+  notify();
+  if (updated) {
+    upsertPessoa({ data: updated }).catch(() => {
+      console.error(`[pessoas] failed to update ${id} in DB`);
+    });
+  }
   return updated;
 }
 
 export function deletePessoa(id: string): void {
+  const backup = pessoas.find((p) => p.id === id);
   pessoas = pessoas.filter((p) => p.id !== id);
-  emit();
+  notify();
+  deletePessoaById({ data: { id } }).catch(() => {
+    if (backup) {
+      pessoas = [...pessoas, backup];
+      notify();
+    }
+  });
 }
 
 export function toggleStatus(id: string): void {
