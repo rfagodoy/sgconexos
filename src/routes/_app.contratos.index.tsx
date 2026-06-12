@@ -261,7 +261,7 @@ function ContratosListPage() {
             <TableHeader>
               <TableRow>
                 <TableHead className="w-1.5"></TableHead>
-                <TableHead>Número</TableHead>
+                <TableHead className="min-w-[180px]">Número</TableHead>
                 <TableHead>Tipo</TableHead>
                 <TableHead>Envolvidos</TableHead>
                 <TableHead>Vigência</TableHead>
@@ -286,17 +286,20 @@ function ContratosListPage() {
                     <TableCell
                       className={`p-0 ${isServicos ? "bg-indigo-500" : "bg-amber-500"}`}
                     />
-                    <TableCell className="font-medium font-mono">
+                    <TableCell>
                       <Link
                         to="/contratos/$id"
                         params={{ id: c.id }}
-                        className="hover:underline"
+                        className="font-medium font-mono hover:underline"
                       >
-                        {c.numeroContrato}
+                        {c.numeroContrato || <span className="text-muted-foreground font-sans text-xs">s/n</span>}
                       </Link>
-                      {c.numeroContratoSUse && (
-                        <div className="text-[10px] text-muted-foreground">
-                          sUse: {c.numeroContratoSUse}
+                      {(c.numeroContratoSUse || c.numeroContratoSUseLicenciamento) && (
+                        <div className="mt-0.5 flex items-center gap-1 whitespace-nowrap">
+                          <span className="rounded bg-muted px-1 py-px text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">sUse</span>
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {c.numeroContratoSUse || c.numeroContratoSUseLicenciamento}
+                          </span>
                         </div>
                       )}
                     </TableCell>

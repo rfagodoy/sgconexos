@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { Save, X, Calculator } from "lucide-react";
+import { Save, X, Calculator, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -119,6 +119,31 @@ export function ContratoForm({ initial, mode }: Props) {
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+  const saveAndNewRef = useRef(false);
+
+  function resetForm() {
+    setTipoContrato("VENDA");
+    setNumeroContrato("");
+    setInstrumentoLicenciamento("");
+    setNumeroSUse("");
+    setNumeroSUseLicenciamento("");
+    setPartes([]);
+    setInicio("");
+    setTermino("");
+    setIndiceId("");
+    setMoedaId("");
+    setPaisId("");
+    setDataAssinatura("");
+    setObservacoes("");
+    setVendaBruta("");
+    setTaxaConversao("");
+    setDeducoes("");
+    setPctVenda("");
+    setPctVendaParcial("");
+    setPctReex("");
+    setPctReexParcial("");
+    setErrors({});
+  }
 
   const isServicos = tipoContrato === "SERVICOS_ARTISTICOS";
   const isVenda = tipoContrato === "VENDA";
@@ -228,9 +253,15 @@ export function ContratoForm({ initial, mode }: Props) {
     const data = result.data as Omit<Contrato, "id" | "criadoEm" | "atualizadoEm">;
 
     if (mode === "create") {
-      const c = createContrato(data);
-      toast.success("Contrato cadastrado.");
-      navigate({ to: "/contratos/$id", params: { id: c.id } });
+      createContrato(data);
+      if (saveAndNewRef.current) {
+        saveAndNewRef.current = false;
+        resetForm();
+        toast.success("Contrato cadastrado. Formulário pronto para novo cadastro.");
+      } else {
+        toast.success("Contrato cadastrado.");
+        navigate({ to: "/contratos" });
+      }
     } else if (initial) {
       updateContrato(initial.id, data);
       toast.success("Contrato atualizado.");
@@ -676,6 +707,16 @@ export function ContratoForm({ initial, mode }: Props) {
         >
           <X /> Cancelar
         </Button>
+        {mode === "create" && (
+          <Button
+            type="submit"
+            variant="outline"
+            disabled={submitting}
+            onClick={() => { saveAndNewRef.current = true; }}
+          >
+            <Plus /> Salvar e cadastrar outro
+          </Button>
+        )}
         <Button type="submit" disabled={submitting}>
           <Save />
           {mode === "create" ? "Cadastrar" : "Salvar alterações"}
