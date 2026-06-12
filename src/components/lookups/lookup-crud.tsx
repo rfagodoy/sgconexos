@@ -431,6 +431,7 @@ function LookupFormDialog({
               disabled={codeReadOnly}
               maxLength={store.codeLength}
               className="font-mono w-28"
+              autoFocus={!codeReadOnly}
             />
             {errors.codigo && <p className="text-xs text-destructive">{errors.codigo}</p>}
           </div>
@@ -444,7 +445,7 @@ function LookupFormDialog({
               value={nome}
               onChange={(e) => setNome(e.target.value)}
               maxLength={nameMaxLength}
-              autoFocus
+              autoFocus={codeReadOnly}
             />
             {errors.nome && <p className="text-xs text-destructive">{errors.nome}</p>}
           </div>

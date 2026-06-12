@@ -8,6 +8,7 @@ export const Route = createFileRoute("/_app/cadastros/situacoes-pagamento")({
       title="Situações de pagamento"
       description="Estados possíveis de pagamento de um registro de conexo."
       nomeLabel="Origem / Situação"
+      nameMaxLength={100}
       store={situacoesPagamentoStore}
     />
   ),

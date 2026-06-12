@@ -66,14 +66,14 @@ export const moedasStore = createLookupStore({
 export const indicesReajusteStore = createLookupStore({
   storageKey: "conexos:indices-reajuste:v1",
   codeMode: "manual",
-  codeLength: 3,
+  codeLength: 10,
   seed: [],
   actions: { listAll: listIndicesReajuste, upsert: upsertIndiceReajuste, delete: deleteIndiceReajuste },
 });
 
 export const orcamentoStore = createLookupStore({
   storageKey: "conexos:orcamento:v1",
-  codeMode: "manual",
+  codeMode: "auto",
   codeLength: 3,
   seed: [],
   actions: { listAll: listOrcamento, upsert: upsertOrcamento, delete: deleteOrcamento },

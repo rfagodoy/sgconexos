@@ -73,7 +73,7 @@ export function createLookupStore(opts: {
 
   function nextCodigo(): string {
     const max = items.reduce((acc, i) => Math.max(acc, parseInt(i.codigo, 10) || 0), 0);
-    return pad2(max + 1);
+    return (max + 1).toString().padStart(codeLength, "0");
   }
 
   function isCodigoTaken(codigo: string, ignoreId?: string) {
