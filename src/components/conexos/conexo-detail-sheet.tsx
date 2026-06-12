@@ -22,6 +22,7 @@ import {
   funcoesStore,
   moedasStore,
   paisesStore,
+  tiposObraStore,
 } from "@/lib/lookups/stores";
 import { usePessoas } from "@/lib/pessoas/store";
 import { useProdutos } from "@/lib/produtos/store";
@@ -45,6 +46,7 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
   const indices = indicesReajusteStore.use();
   const orcamentos = orcamentoStore.use();
   const funcoes = funcoesStore.use();
+  const tiposObra = tiposObraStore.use();
   const moedas = moedasStore.use();
   const paises = paisesStore.use();
   const pessoas = usePessoas();
@@ -60,11 +62,11 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
   const row = useMemo(() => {
     if (!conexo) return null;
     return buildRow(conexo, {
-      produtos, contratos, pessoas, funcoes, moedas, paises,
+      produtos, contratos, pessoas, funcoes, tiposObra, moedas, paises,
       orcamentos, indices,
       origemDespesa: origens, tiposSolicitacao: tiposSol, situacoes,
     });
-  }, [conexo, produtos, contratos, pessoas, funcoes, moedas, paises, orcamentos, indices, origens, tiposSol, situacoes]);
+  }, [conexo, produtos, contratos, pessoas, funcoes, tiposObra, moedas, paises, orcamentos, indices, origens, tiposSol, situacoes]);
 
   if (!conexo || !row) return null;
 

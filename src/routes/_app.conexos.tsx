@@ -16,6 +16,7 @@ import { useContratos } from "@/lib/contratos/store";
 import {
   funcoesStore, moedasStore, paisesStore, orcamentoStore,
   indicesReajusteStore, origemDespesaStore, tiposSolicitacaoStore, situacoesPagamentoStore,
+  tiposObraStore,
 } from "@/lib/lookups/stores";
 import { buildRows, type ConexoRow } from "@/lib/conexos/derive";
 
@@ -104,6 +105,7 @@ function ConexosPage() {
   const pessoas     = usePessoas();
   const contratos   = useContratos();
   const funcoes     = funcoesStore.use();
+  const tiposObra   = tiposObraStore.use();
   const moedas      = moedasStore.use();
   const paises      = paisesStore.use();
   const orcamentos  = orcamentoStore.use();
@@ -151,13 +153,13 @@ function ConexosPage() {
   const rows = useMemo<ConexoRow[]>(
     () =>
       buildRows(conexos, {
-        produtos, contratos, pessoas, funcoes,
+        produtos, contratos, pessoas, funcoes, tiposObra,
         moedas, paises, orcamentos, indices,
         origemDespesa: origens,
         tiposSolicitacao: tiposSol,
         situacoes,
       }),
-    [conexos, produtos, contratos, pessoas, funcoes, moedas, paises, orcamentos, indices, origens, tiposSol, situacoes],
+    [conexos, produtos, contratos, pessoas, funcoes, tiposObra, moedas, paises, orcamentos, indices, origens, tiposSol, situacoes],
   );
 
   // ── DEFINIÇÃO DE COLUNAS ──────────────────────────────────────────────────
@@ -170,52 +172,78 @@ function ConexosPage() {
     const cols: ColumnDef<ConexoRow>[] = [
 
       // ── CONEXO (campos próprios) ──────────────────────────────────────────
-      {
-        id: "id",
-        header: "ID",
-        type: "text",
-        accessor: (r) => r.id,
-        width: 110,
-        sticky: true,
-      },
-      {
-        id: "origemLabel",
-        header: "Origem",
-        type: "enum",
-        accessor: (r) => r.origemLabel,
-        enumOptions: ["Venda", "Reexibição", "Importação"],
-        width: 110,
-        sticky: true,
-        computed: true,
-      },
-      {
-        id: "origemUnificada",
-        header: "Origem unificada",
-        type: "text",
-        accessor: (r) => r.origemUnificada,
-        width: 320,
-        computed: true,
-      },
+      { id: "id",             header: "ID",              type: "text",   accessor: (r) => r.id,             width: 110, sticky: true },
+      { id: "origemLabel",    header: "Origem",          type: "enum",   accessor: (r) => r.origemLabel,    width: 110, sticky: true, computed: true,
+        enumOptions: ["Venda", "Reexibição", "Importação"] },
+      { id: "origemUnificada", header: "Origem unificada", type: "text", accessor: (r) => r.origemUnificada, width: 320, computed: true },
 
       // ── PRODUTO ───────────────────────────────────────────────────────────
-      {
-        id: "produto",
-        header: "Produto",
-        type: "text",
-        accessor: (r) => r.produto,
-        width: 200,
-        sticky: true,
-      },
+      { id: "produto",            header: "Produto",               type: "text",   accessor: (r) => r.produto,            width: 200, sticky: true },
+      { id: "tipoObra",           header: "Tipo de obra",          type: "text",   accessor: (r) => r.tipoObra,           width: 160, computed: true },
+      { id: "numeroCapitulos",    header: "Nº capítulos",          type: "number", accessor: (r) => r.numeroCapitulos,    width: 110, computed: true },
+      { id: "totalPagoElenco",    header: "Total pago ao elenco",  type: "money",  accessor: (r) => r.totalPagoElenco,    width: 160, computed: true },
+      { id: "dataInicioGravacao", header: "Início da gravação",    type: "date",   accessor: (r) => r.dataInicioGravacao, width: 140, computed: true },
+      { id: "dataFimGravacao",    header: "Fim da gravação",       type: "date",   accessor: (r) => r.dataFimGravacao,    width: 130, computed: true },
+      { id: "dataInicioExibicao", header: "Início da exibição",    type: "date",   accessor: (r) => r.dataInicioExibicao, width: 140, computed: true },
+      { id: "dataFimExibicao",    header: "Fim da exibição",       type: "date",   accessor: (r) => r.dataFimExibicao,    width: 130, computed: true },
+
+      // ── ELENCO ────────────────────────────────────────────────────────────
+      { id: "funcao",            header: "Função",            type: "text", accessor: (r) => r.funcao,            width: 160, computed: true },
+      { id: "papel",             header: "Papel",             type: "text", accessor: (r) => r.papel,             width: 160 },
+      { id: "formaParticipacao", header: "Forma participação", type: "text", accessor: (r) => r.formaParticipacao, width: 200 },
+
+      // ── CONTRATO (Serviços Artísticos) ────────────────────────────────────
+      { id: "numeroContrato",          header: "Nº contrato SA",         type: "text",    accessor: (r) => r.numeroContrato,          width: 160 },
+      { id: "numeroContratoSUse",      header: "Nº SUsE (SA)",           type: "text",    accessor: (r) => r.numeroContratoSUse,      width: 150 },
+      { id: "dataAssinatura",          header: "Data assinatura (SA)",    type: "date",    accessor: (r) => r.dataAssinatura,          width: 160 },
+      { id: "contratoInicioVigencia",  header: "Vigência início (SA)",    type: "date",    accessor: (r) => r.contratoInicioVigencia,  width: 160, computed: true },
+      { id: "contratoTerminoVigencia", header: "Vigência término (SA)",   type: "date",    accessor: (r) => r.contratoTerminoVigencia, width: 160, computed: true },
+      { id: "contratoObservacoes",     header: "Observações (SA)",        type: "text",    accessor: (r) => r.contratoObservacoes,     width: 200, computed: true },
+      { id: "percSobreReexibicao",     header: "% sobre reexibição",      type: "percent", accessor: (r) => r.percSobreReexibicao,     width: 150 },
+      { id: "percSobreReexibicaoParcial", header: "% reexibição parcial", type: "percent", accessor: (r) => r.percSobreReexibicaoParcial, width: 160 },
+      { id: "indiceReajuste",          header: "Índice de reajuste",      type: "text",    accessor: (r) => r.indiceReajuste,          width: 140, computed: true },
+      { id: "valorRetribuicaoMensal",  header: "Retribuição mensal",      type: "money",   accessor: (r) => r.valorRetribuicaoMensal,  width: 160 },
 
       // ── PESSOA (participante) ─────────────────────────────────────────────
-      {
-        id: "participante",
-        header: "Participante",
-        type: "text",
-        accessor: (r) => r.participante,
-        width: 200,
-        sticky: true,
-      },
+      { id: "participante",       header: "Participante",      type: "text", accessor: (r) => r.participante,       width: 200, sticky: true },
+      { id: "pessoaDocumento",    header: "CPF/Documento",     type: "text", accessor: (r) => r.pessoaDocumento,    width: 150, computed: true },
+      { id: "pessoaEmail",        header: "E-mail",            type: "text", accessor: (r) => r.pessoaEmail,        width: 200, computed: true },
+      { id: "pessoaDataNascimento", header: "Data de nascimento", type: "date", accessor: (r) => r.pessoaDataNascimento, width: 150, computed: true },
+      { id: "pessoaTipoCadastro", header: "Tipo de cadastro",  type: "text", accessor: (r) => r.pessoaTipoCadastro, width: 160, computed: true },
+      { id: "pessoaCodigoSap",    header: "Código SAP",        type: "text", accessor: (r) => r.pessoaCodigoSap,   width: 120, computed: true },
+      { id: "pessoaTelefone",     header: "Telefone",          type: "text", accessor: (r) => r.pessoaTelefone,    width: 140, computed: true },
+
+      // ── LICENCIAMENTO (Venda) ─────────────────────────────────────────────
+      { id: "descritivoOrcamento",    header: "Orçamento",              type: "text", accessor: (r) => r.descritivoOrcamento,    width: 160, computed: true },
+      { id: "ordem",                  header: "Ordem",                  type: "text", accessor: (r) => r.ordem,                  width: 100 },
+      { id: "licenciamentoDataBase",  header: "Data base (licen.)",     type: "date", accessor: (r) => r.licenciamentoDataBase,  width: 150, computed: true },
+      { id: "licenciamentoObservacoes", header: "Observações (licen.)", type: "text", accessor: (r) => r.licenciamentoObservacoes, width: 200, computed: true },
+
+      // ── CONTRATO VENDA ────────────────────────────────────────────────────
+      { id: "contratoVendaNumero",          header: "Nº contrato (venda)",       type: "text",    accessor: (r) => r.contratoVendaNumero,          width: 180, computed: true },
+      { id: "contratoVendaNumeroSUse",      header: "Nº SUsE (licenciamento)",   type: "text",    accessor: (r) => r.contratoVendaNumeroSUse,      width: 180, computed: true },
+      { id: "contratoVendaInstrumento",     header: "Instrumento de licen.",      type: "text",    accessor: (r) => r.contratoVendaInstrumento,     width: 180, computed: true },
+      { id: "contratoVendaInicioVigencia",  header: "Vigência início (venda)",   type: "date",    accessor: (r) => r.contratoVendaInicioVigencia,  width: 160, computed: true },
+      { id: "contratoVendaTerminoVigencia", header: "Vigência término (venda)",  type: "date",    accessor: (r) => r.contratoVendaTerminoVigencia, width: 160, computed: true },
+      { id: "contratoVendaDataAssinatura",  header: "Assinatura (venda)",        type: "date",    accessor: (r) => r.contratoVendaDataAssinatura,  width: 150, computed: true },
+      { id: "contratoVendaObservacoes",     header: "Observações (venda)",       type: "text",    accessor: (r) => r.contratoVendaObservacoes,     width: 200, computed: true },
+      { id: "contratoVendaVendaBruta",      header: "Venda bruta",               type: "money",   accessor: (r) => r.contratoVendaVendaBruta,      width: 150, computed: true },
+      { id: "contratoVendaTaxaConversao",   header: "Taxa de conversão",         type: "number",  accessor: (r) => r.contratoVendaTaxaConversao,   width: 150, computed: true },
+      { id: "contratoVendaDeducoes",        header: "Deduções (venda)",          type: "money",   accessor: (r) => r.contratoVendaDeducoes,        width: 150, computed: true },
+      { id: "contratoVendaValorBruto",      header: "Valor bruto contrato",      type: "money",   accessor: (r) => r.contratoVendaValorBruto,      width: 160, computed: true },
+      { id: "contratoVendaValorLiquido",    header: "Valor líquido repasse",     type: "money",   accessor: (r) => r.contratoVendaValorLiquido,    width: 160, computed: true },
+      { id: "contratoVendaPercSobreVenda",  header: "% sobre venda",             type: "percent", accessor: (r) => r.contratoVendaPercSobreVenda,  width: 130, computed: true },
+      { id: "cliente",    header: "Cliente",       type: "text", accessor: (r) => r.cliente,    width: 200, computed: true },
+      { id: "paisOrigem", header: "País de origem", type: "text", accessor: (r) => r.paisOrigem, width: 140, computed: true },
+      { id: "moeda",      header: "Moeda",          type: "text", accessor: (r) => r.moeda,      width: 100, computed: true },
+
+      // ── REEXIBIÇÃO ────────────────────────────────────────────────────────
+      { id: "dataReexibicao",       header: "Data da reexibição",     type: "date",   accessor: (r) => r.dataReexibicao,       width: 150, computed: true },
+      { id: "capitulosReexibidos",  header: "Capítulos reexibidos",   type: "number", accessor: (r) => r.capitulosReexibidos,  width: 160, computed: true },
+      { id: "reexibicaoDataBase",   header: "Data base (reexibição)", type: "date",   accessor: (r) => r.reexibicaoDataBase,   width: 160, computed: true },
+      { id: "reexibicaoObservacoes", header: "Observações (reexib.)", type: "text",   accessor: (r) => r.reexibicaoObservacoes, width: 200, computed: true },
+      { id: "reexibicaoCanal",      header: "Canal",                  type: "text",   accessor: (r) => r.reexibicaoCanal,      width: 140, computed: true },
+      { id: "reexibicaoHorario",    header: "Horário",                type: "text",   accessor: (r) => r.reexibicaoHorario,    width: 110, computed: true },
 
     ];
 
@@ -254,12 +282,12 @@ function ConexosPage() {
   //
   const nativeMeta = useMemo<NativeColumnMeta[]>(() => {
     const ENTIDADE_BY_PREFIX: Array<[RegExp, EntidadeVinculada]> = [
-      // === PRODUTO ===
-      [/^(produto|origemUnificada)$/, "PRODUTO"],
-      // === PESSOA ===
-      [/^(participante)$/, "PESSOA"],
-      // Demais entidades serão adicionadas aqui conforme os blocos de colunas crescerem.
-      // Colunas não mapeadas recebem "MANUTENCAO_CONEXOS" automaticamente.
+      [/^(produto|tipoObra|numeroCapitulos|totalPagoElenco|dataInicioGravacao|dataFimGravacao|dataInicioExibicao|dataFimExibicao|origemUnificada)$/, "PRODUTO"],
+      [/^(funcao|papel|formaParticipacao)$/, "ELENCO"],
+      [/^(numeroContrato|numeroContratoSUse|dataAssinatura|contratoInicioVigencia|contratoTerminoVigencia|contratoObservacoes|percSobreReexibicao|percSobreReexibicaoParcial|indiceReajuste|valorRetribuicaoMensal)$/, "CONTRATO"],
+      [/^(participante|pessoaDocumento|pessoaEmail|pessoaDataNascimento|pessoaTipoCadastro|pessoaCodigoSap|pessoaTelefone)$/, "PESSOA"],
+      [/^(descritivoOrcamento|ordem|licenciamentoDataBase|licenciamentoObservacoes|contratoVenda.*|cliente|paisOrigem|moeda)$/, "LICENCIAMENTO"],
+      [/^(dataReexibicao|capitulosReexibidos|reexibicaoDataBase|reexibicaoObservacoes|reexibicaoCanal|reexibicaoHorario)$/, "REEXIBICAO"],
     ];
     const TYPE_MAP: Record<string, CampoTipo> = {
       text: "texto", number: "numero", money: "valor",
