@@ -48,6 +48,7 @@ import {
 import { produtoSchema } from "@/lib/produtos/schema";
 import { createProduto, updateProduto } from "@/lib/produtos/store";
 import { gerarConexosVenda, gerarConexosReexibicao } from "@/lib/conexos/store";
+import { useAuth } from "@/lib/auth";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -82,6 +83,7 @@ const optNum = (s: string): number | undefined => {
 
 export function ProdutoForm({ initial, mode }: Props) {
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   const [aba, setAba] = useState("produto");
 
@@ -448,7 +450,12 @@ export function ProdutoForm({ initial, mode }: Props) {
                       elenco,
                       licenciamentos,
                     };
-                    const res = gerarConexosVenda(produto);
+                    // Persiste estado atual antes de gerar para evitar perda de dados não salvos
+                    updateProduto(initial.id, { titulo, elenco, licenciamentos });
+                    const res = gerarConexosVenda(produto, {
+                      usuario: user?.username,
+                      usuarioNome: user?.displayName,
+                    });
                     toast.success(
                       `${res.criados} conexo(s) de venda gerado(s) para o elenco.`,
                     );
@@ -534,7 +541,12 @@ export function ProdutoForm({ initial, mode }: Props) {
                       elenco,
                       reexibicoes,
                     };
-                    const res = gerarConexosReexibicao(produto);
+                    // Persiste estado atual antes de gerar para evitar perda de dados não salvos
+                    updateProduto(initial.id, { titulo, elenco, reexibicoes });
+                    const res = gerarConexosReexibicao(produto, undefined, {
+                      usuario: user?.username,
+                      usuarioNome: user?.displayName,
+                    });
                     toast.success(
                       `${res.criados} conexo(s) de reexibição gerado(s).`,
                     );

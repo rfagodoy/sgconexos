@@ -1,5 +1,6 @@
 import { createFileRoute, useParams, useNavigate, Link } from "@tanstack/react-router";
 import { ArrowLeft, Pencil, Trash2, Power, PowerOff } from "lucide-react";
+import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -61,6 +62,7 @@ function ProdutoDetalhePage() {
   const orcamentos = orcamentoStore.use();
   const pessoas = usePessoas();
   const contratos = useContratos();
+  const { user } = useAuth();
 
   if (!produto) {
     return (
@@ -122,7 +124,10 @@ function ProdutoDetalhePage() {
                 <AlertDialogCancel>Cancelar</AlertDialogCancel>
                 <AlertDialogAction
                   onClick={() => {
-                    const r = gerarConexosVenda(produto);
+                    const r = gerarConexosVenda(produto, {
+                      usuario: user?.username,
+                      usuarioNome: user?.displayName,
+                    });
                     toast.success(`${r.criados} conexo(s) gerado(s).`);
                   }}
                 >

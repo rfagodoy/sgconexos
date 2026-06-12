@@ -550,10 +550,10 @@ export function atualizarConexosEmMassa(
  * Gera um registro de conexo (origem = VENDA) para cada membro do elenco do produto.
  * Substitui conexos de venda anteriores do mesmo produto para evitar duplicidade.
  */
-export function gerarConexosVenda(produto: Produto): {
-  criados: number;
-  audit: ConexoAudit;
-} {
+export function gerarConexosVenda(
+  produto: Produto,
+  meta?: { usuario?: string; usuarioNome?: string },
+): { criados: number; audit: ConexoAudit } {
   // Remove conexos de venda anteriores do produto (regeração idempotente).
   items = items.filter(
     (c) => !(c.produtoId === produto.id && c.origem === "VENDA"),
@@ -586,6 +586,8 @@ export function gerarConexosVenda(produto: Produto): {
     detalhes: `Gerados ${novos.length} conexos de venda para "${produto.titulo}"`,
     criadoEm: now,
     tipo: "GERACAO",
+    usuario: meta?.usuario,
+    usuarioNome: meta?.usuarioNome,
   };
   audit = [entry, ...audit];
 
@@ -601,6 +603,7 @@ export function gerarConexosVenda(produto: Produto): {
 export function gerarConexosReexibicao(
   produto: Produto,
   reexibicaoId?: string,
+  meta?: { usuario?: string; usuarioNome?: string },
 ): { criados: number; audit: ConexoAudit } {
   const reexibicoes = reexibicaoId
     ? produto.reexibicoes.filter((r) => r.id === reexibicaoId)
@@ -645,6 +648,8 @@ export function gerarConexosReexibicao(
       : `Gerados ${novos.length} conexos de reexibição (${reexibicoes.length} reexibições) para "${produto.titulo}"`,
     criadoEm: now,
     tipo: "GERACAO",
+    usuario: meta?.usuario,
+    usuarioNome: meta?.usuarioNome,
   };
   audit = [entry, ...audit];
 
