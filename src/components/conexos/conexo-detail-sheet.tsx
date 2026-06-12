@@ -130,7 +130,7 @@ export function ConexoDetailSheet({ conexo, onClose }: Props) {
     { id: "produto", label: "Produto", value: row.produto || "—" },
     { id: "participante", label: "Participante", value: row.participante || "—" },
     { id: "formaParticipacao", label: "Forma de participação", value: row.formaParticipacao || "—" },
-    { id: "cliente", label: "Cliente", value: row.cliente || "—" },
+    { id: "cliente", label: "Contratante", value: row.cliente || "—" },
     { id: "numeroContrato", label: "Nº contrato", value: row.numeroContrato || "—" },
     { id: "numeroContratoSUse", label: "Nº contrato (sUse)", value: row.numeroContratoSUse || "—" },
     { id: "dataAssinatura", label: "Data de assinatura", value: fmtBR(row.dataAssinatura) },

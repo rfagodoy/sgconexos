@@ -168,7 +168,7 @@ export const contratoPartes = pgTable("contrato_partes", {
   id:          text("id").primaryKey(),
   contratoId:  text("contrato_id").notNull().references(() => contratos.id, { onDelete: "cascade" }),
   pessoaId:    text("pessoa_id").notNull().references(() => pessoas.id),
-  papel:       text("papel").notNull(), // CONTRATADA | INTERVENIENTE | CLIENTE
+  papel:       text("papel").notNull(), // CONTRATADA | INTERVENIENTE | CONTRATANTE
 });
 
 // ─── PRODUTOS ────────────────────────────────────────────────────────────────

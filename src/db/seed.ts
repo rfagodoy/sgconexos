@@ -227,7 +227,7 @@ async function seedContratos() {
   ]).onConflictDoNothing();
 
   await db.insert(contratoPartes).values([
-    { id: "cp-c-001-0", contratoId: "c-001", pessoaId: "p-003", papel: "CLIENTE" },
+    { id: "cp-c-001-0", contratoId: "c-001", pessoaId: "p-003", papel: "CONTRATANTE" },
     { id: "cp-c-002-0", contratoId: "c-002", pessoaId: "p-002", papel: "CONTRATADA" },
     { id: "cp-c-002-1", contratoId: "c-002", pessoaId: "p-001", papel: "INTERVENIENTE" },
   ]).onConflictDoNothing();

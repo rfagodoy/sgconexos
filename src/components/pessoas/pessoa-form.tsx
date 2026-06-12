@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { Plus, Trash2, Save, X } from "lucide-react";
@@ -71,6 +71,7 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+  const saveAndNewRef = useRef(false);
 
   const isPFBR = tipoCadastro === "PF_BRASILEIRA";
   const isPJBR = tipoCadastro === "PJ_BRASILEIRA";
@@ -79,6 +80,21 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
 
   // true quando o tipo é qualquer Pessoa Física
   const isPF = isPFBR || tipoCadastro === "PF_ESTRANGEIRA";
+
+  function resetForm() {
+    setTipoCadastro("PJ_BRASILEIRA");
+    setNome("");
+    setCpf("");
+    setCnpj("");
+    setNumeroIdentificacao("");
+    setCodigoSap("");
+    setEmail("");
+    setDataNascimento("");
+    setParticipanteFalecido("");
+    setCelulares([""]);
+    setFixos([""]);
+    setErrors({});
+  }
 
   function updateList(
     list: string[],
@@ -128,11 +144,15 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
 
     setErrors({});
     if (mode === "create") {
-      const created = createPessoa(
-        result.data as Omit<Pessoa, "id" | "criadoEm" | "atualizadoEm">,
-      );
-      toast.success("Pessoa cadastrada com sucesso.");
-      navigate({ to: "/cadastros/pessoas/$id", params: { id: created.id } });
+      createPessoa(result.data as Omit<Pessoa, "id" | "criadoEm" | "atualizadoEm">);
+      if (saveAndNewRef.current) {
+        saveAndNewRef.current = false;
+        resetForm();
+        toast.success("Pessoa cadastrada. Formulário pronto para novo cadastro.");
+      } else {
+        toast.success("Pessoa cadastrada com sucesso.");
+        navigate({ to: "/cadastros/pessoas" });
+      }
     } else if (initial) {
       updatePessoa(initial.id, result.data as Partial<Pessoa>);
       toast.success("Pessoa atualizada com sucesso.");
@@ -185,7 +205,7 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
               value={nome}
               maxLength={100}
               onChange={(e) => setNome(e.target.value)}
-              placeholder="Ex.: Rádio e Televisão Record S.A."
+              placeholder={isPF ? "Ex.: José da Silva" : "Ex.: Rádio e Televisão Record S.A."}
             />
           </Field>
 
@@ -345,6 +365,16 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
         >
           <X /> Cancelar
         </Button>
+        {mode === "create" && (
+          <Button
+            type="submit"
+            variant="outline"
+            disabled={submitting}
+            onClick={() => { saveAndNewRef.current = true; }}
+          >
+            <Plus /> Salvar e cadastrar outro
+          </Button>
+        )}
         <Button type="submit" disabled={submitting}>
           <Save /> {mode === "create" ? "Cadastrar" : "Salvar alterações"}
         </Button>

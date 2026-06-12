@@ -7,12 +7,12 @@ export const TIPO_CONTRATO_LABEL: Record<TipoContrato, string> = {
 
 export type StatusContrato = "ATIVO" | "INATIVO";
 
-export type ParteContratoPapel = "CONTRATADA" | "INTERVENIENTE" | "CLIENTE";
+export type ParteContratoPapel = "CONTRATADA" | "INTERVENIENTE" | "CONTRATANTE";
 
 export const PAPEL_LABEL: Record<ParteContratoPapel, string> = {
   CONTRATADA: "Contratada",
   INTERVENIENTE: "Interveniente",
-  CLIENTE: "Cliente",
+  CONTRATANTE: "Contratante",
 };
 
 export interface ParteContrato {

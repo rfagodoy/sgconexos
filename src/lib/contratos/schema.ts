@@ -8,7 +8,7 @@ const dateString = z
 
 const parte = z.object({
   pessoaId: z.string().min(1, "Selecione uma pessoa"),
-  papel: z.enum(["CONTRATADA", "INTERVENIENTE", "CLIENTE"]),
+  papel: z.enum(["CONTRATADA", "INTERVENIENTE", "CONTRATANTE"]),
 });
 
 const valorMonetario = z

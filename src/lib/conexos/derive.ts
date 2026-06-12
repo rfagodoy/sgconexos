@@ -126,8 +126,8 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
   const orcamentoId =
     c.orcamentoId ?? reexibicao?.orcamentoId ?? licenciamento?.orcamentoId;
 
-  // Cliente: primeira parte com papel CLIENTE no contrato.
-  const clienteParte = contrato?.partes.find((p) => p.papel === "CLIENTE");
+  // Cliente: primeira parte com papel CONTRATANTE no contrato.
+  const clienteParte = contrato?.partes.find((p) => p.papel === "CONTRATANTE");
   const cliente = clienteParte
     ? deps.pessoas.find((p) => p.id === clienteParte.pessoaId)?.nome ?? ""
     : "";

@@ -39,11 +39,11 @@ interface Props {
   mode: "create" | "edit";
 }
 
-const PAPEIS_VENDA: ParteContratoPapel[] = ["CONTRATADA", "CLIENTE"];
+const PAPEIS_VENDA: ParteContratoPapel[] = ["CONTRATADA", "CONTRATANTE"];
 const PAPEIS_SERVICOS: ParteContratoPapel[] = [
   "CONTRATADA",
   "INTERVENIENTE",
-  "CLIENTE",
+  "CONTRATANTE",
 ];
 
 type NumStr = string;
@@ -373,7 +373,7 @@ export function ContratoForm({ initial, mode }: Props) {
           <CardDescription>
             {isServicos
               ? "Para serviços artísticos é obrigatório informar pelo menos um Interveniente."
-              : "Inclua a Contratada e/ou o Cliente. É possível adicionar múltiplos registros."}
+              : "Inclua a Contratada e/ou o Contratante. É possível adicionar múltiplos registros."}
           </CardDescription>
         </CardHeader>
         <CardContent>

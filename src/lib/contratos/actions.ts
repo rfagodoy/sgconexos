@@ -9,7 +9,7 @@ import type { Contrato, ParteContratoPapel, TipoContrato, StatusContrato } from 
 
 const parteSchema = z.object({
   pessoaId: z.string(),
-  papel: z.enum(["CONTRATADA", "INTERVENIENTE", "CLIENTE"]),
+  papel: z.enum(["CONTRATADA", "INTERVENIENTE", "CONTRATANTE"]),
 });
 
 const financeiroVendaSchema = z.object({

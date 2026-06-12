@@ -11,7 +11,7 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   origemLabel: "Tipo de origem do conexo: Venda, Reexibição ou Importação.",
   origemUnificada:
     "Reexibição: 'Reexibição de <Produto> em <Data da reexibição>'. " +
-    "Venda: 'Venda de <Produto> para <Cliente>, Ctr. <Nº do contrato>'.",
+    "Venda: 'Venda de <Produto> para <Contratante>, Ctr. <Nº do contrato>'.",
   descritivoOrcamento:
     "Cadastro de Orçamento, vinculado ao conexo, à reexibição ou ao licenciamento.",
   produto: "Cadastro do Produto (campo Título).",
@@ -37,7 +37,7 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   paisOrigem:
     "Cadastro do Contrato › País de origem, ou Licenciamento › País.",
   cliente:
-    "Cadastro do Contrato › Partes com papel CLIENTE (Cadastro de Pessoas).",
+    "Cadastro do Contrato › Partes com papel CONTRATANTE (Cadastro de Pessoas).",
   dataReexibicao: "Produto › Reexibições › Data da reexibição.",
   valorBrutoContrato:
     "Cadastro do Contrato › Financeiro de venda › Valor bruto.",
