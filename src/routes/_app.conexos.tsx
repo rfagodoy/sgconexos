@@ -727,9 +727,9 @@ function ConexosPage() {
                   <TableHeader>
                     <TableRow>
                       <TableHead>Quando</TableHead>
+                      <TableHead>Quem</TableHead>
                       <TableHead>Produto</TableHead>
                       <TableHead>Origem</TableHead>
-                      <TableHead>Quem</TableHead>
                       <TableHead className="text-right">Qtd.</TableHead>
                       <TableHead>Detalhes</TableHead>
                     </TableRow>
@@ -740,11 +740,11 @@ function ConexosPage() {
                       return (
                         <TableRow key={a.id}>
                           <TableCell className="text-xs tabular-nums">{fmtDateTime(a.criadoEm)}</TableCell>
-                          <TableCell>{prod?.titulo ?? a.produtoId}</TableCell>
-                          <TableCell>{ORIGEM_CONEXO_LABEL[a.origem]}</TableCell>
                           <TableCell className="text-sm">
                             {a.usuarioNome ?? a.usuario ?? <span className="text-muted-foreground">—</span>}
                           </TableCell>
+                          <TableCell>{prod?.titulo ?? a.produtoId}</TableCell>
+                          <TableCell>{ORIGEM_CONEXO_LABEL[a.origem]}</TableCell>
                           <TableCell className="text-right tabular-nums">{a.quantidade}</TableCell>
                           <TableCell className="text-xs text-muted-foreground">{a.detalhes}</TableCell>
                         </TableRow>

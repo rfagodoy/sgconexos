@@ -332,7 +332,6 @@ function ProdutoDetalhePage() {
             </CardContent>
           </Card>
 
-          <ConexosDoProduto produtoId={produto.id} />
         </TabsContent>
 
         <TabsContent value="reexibicoes">
