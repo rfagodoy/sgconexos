@@ -376,7 +376,6 @@ export function ProdutoForm({ initial, mode }: Props) {
                 size="sm"
                 onClick={() =>
                   setElenco((arr) => [
-                    ...arr,
                     {
                       id: uid("el"),
                       contratoId: "",
@@ -385,6 +384,7 @@ export function ProdutoForm({ initial, mode }: Props) {
                       papel: "",
                       fotos: [],
                     },
+                    ...arr,
                   ])
                 }
               >
@@ -831,7 +831,7 @@ function ElencoRow({
           <Input
             value={item.papel}
             maxLength={50}
-            placeholder="Ex.: Protagonista, Antagonista"
+            placeholder="Ex.: Jesus"
             onChange={(e) => onChange({ papel: e.target.value })}
           />
           {err("papel") && (

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { toast } from "sonner";
 import type { Produto } from "./types";
 import { listProdutos, upsertProduto, deleteProdutoById } from "./actions";
 
@@ -58,7 +59,9 @@ export function createProduto(
   };
   items = [p, ...items];
   notify();
-  upsertProduto({ data: p }).catch(() => {
+  upsertProduto({ data: p }).catch((err) => {
+    console.error("[produtos] falha ao salvar no banco:", err);
+    toast.error("Falha ao salvar o produto no banco de dados. Verifique se todos os campos obrigatórios do elenco estão preenchidos.");
     items = items.filter((x) => x.id !== p.id);
     notify();
   });

@@ -188,10 +188,14 @@ export const upsertProduto = createServerFn({ method: "POST" })
       });
 
       // Substitui sub-itens (delete + insert garante consistência)
+      // Filtra itens de elenco incompletos (FKs vazias violam constraints do banco)
+      const elencoCompleto = data.elenco.filter(
+        (e) => e.contratoId && e.pessoaId && e.funcaoId,
+      );
       await tx.delete(elencoItems).where(eq(elencoItems.produtoId, data.id));
-      if (data.elenco.length > 0) {
+      if (elencoCompleto.length > 0) {
         await tx.insert(elencoItems).values(
-          data.elenco.map((e) => ({
+          elencoCompleto.map((e) => ({
             id: e.id,
             produtoId: data.id,
             contratoId: e.contratoId,
