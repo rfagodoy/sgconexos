@@ -30,6 +30,8 @@ interface DirectFieldMeta {
 const DIRECT_FIELDS: Record<string, DirectFieldMeta> = {
   // string
   ordem:                            { conexoKey: "ordem",                            type: "string" },
+  papel:                            { conexoKey: "papel",                            type: "string" },
+  formaParticipacao:                { conexoKey: "formaParticipacao",                type: "string" },
   numeroAP:                         { conexoKey: "numeroAP",                         type: "string" },
   cnpjCpf:                          { conexoKey: "cnpjCpf",                          type: "string" },
   observacoes:                      { conexoKey: "observacoes",                      type: "string" },
@@ -45,6 +47,7 @@ const DIRECT_FIELDS: Record<string, DirectFieldMeta> = {
   valorRetribuicaoMensal:           { conexoKey: "valorRetribuicaoMensal",           type: "number" },
   mediaUltimas12:                   { conexoKey: "mediaUltimas12",                   type: "number" },
   percSobreReexibicao:              { conexoKey: "percSobreReexibicao",              type: "number" },
+  percSobreReexibicaoParcial:       { conexoKey: "percSobreReexibicaoParcial",       type: "number" },
   percSobreVenda:                   { conexoKey: "percSobreVenda",                   type: "number" },
   valorAtualizadoReexibicao:        { conexoKey: "valorAtualizadoReexibicao",        type: "number" },
   valorAtualizadoReexibicaoMesCorrente: { conexoKey: "valorAtualizadoReexibicaoMesCorrente", type: "number" },
