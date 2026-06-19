@@ -47,6 +47,7 @@ import {
 } from "@/lib/produtos/types";
 import { produtoSchema } from "@/lib/produtos/schema";
 import { createProduto, updateProduto } from "@/lib/produtos/store";
+import { upsertProduto } from "@/lib/produtos/actions";
 import { gerarConexosVenda, gerarConexosReexibicao } from "@/lib/conexos/store";
 import { useAuth } from "@/lib/auth";
 import {
@@ -533,16 +534,21 @@ export function ProdutoForm({ initial, mode }: Props) {
                           ? "Adicione ao menos uma reexibição."
                           : undefined
                   }
-                  onConfirm={() => {
+                  onConfirm={async () => {
                     if (!initial) return;
+                    const now = new Date().toISOString();
                     const produto = {
                       ...initial,
                       titulo,
                       elenco,
                       reexibicoes,
+                      atualizadoEm: now,
                     };
-                    // Persiste estado atual antes de gerar para evitar perda de dados não salvos
+                    // Atualiza em memória imediatamente
                     updateProduto(initial.id, { titulo, elenco, reexibicoes });
+                    // Aguarda o produto + reexibições chegarem ao banco antes de
+                    // gerar os conexos (FK: conexos.reexibicao_id → reexibicoes.id)
+                    await upsertProduto({ data: produto }).catch(() => {});
                     const res = gerarConexosReexibicao(produto, undefined, {
                       usuario: user?.username,
                       usuarioNome: user?.displayName,
@@ -1086,8 +1092,10 @@ function GerarConexosReexibicaoButton({
 }: {
   disabled?: boolean;
   reason?: string;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<void>;
 }) {
+  const [loading, setLoading] = useState(false);
+
   if (disabled) {
     return (
       <Button
@@ -1120,8 +1128,15 @@ function GerarConexosReexibicaoButton({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancelar</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>
-            Confirmar geração
+          <AlertDialogAction
+            disabled={loading}
+            onClick={async (e) => {
+              e.preventDefault();
+              setLoading(true);
+              try { await onConfirm(); } finally { setLoading(false); }
+            }}
+          >
+            {loading ? "Salvando…" : "Confirmar geração"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
