@@ -3,19 +3,30 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
   ScrollText, Download, Upload, Table as TableIcon,
   Bookmark, Save, Trash2, Search, History, Copy, Undo2, Users, X,
+  FileSpreadsheet, Loader2, PlusCircle, Plus, PencilLine, PackagePlus,
+  UserPlus, CheckCircle2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { usePermissions } from "@/lib/auth/permissions";
+import { useAuth } from "@/lib/auth";
 
 // ─── STORES E TIPOS ──────────────────────────────────────────────────────────
-import { useConexos, useConexosAudit, updateConexo, createConexoManual, duplicarConexos, deleteConexo, gerarEstorno } from "@/lib/conexos/store";
+import { useConexos, useConexosAudit, updateConexo, duplicarConexos, deleteConexo, gerarEstorno, nextConexoId, reloadConexos } from "@/lib/conexos/store";
 import { ORIGEM_CONEXO_LABEL } from "@/lib/conexos/types";
-import type { Conexo } from "@/lib/conexos/types";
-import { useProdutos, getProduto, updateProduto } from "@/lib/produtos/store";
-import { usePessoas, createPessoa, updatePessoa } from "@/lib/pessoas/store";
-import { upsertPessoa } from "@/lib/pessoas/actions";
-import { useContratos, updateContrato } from "@/lib/contratos/store";
+import type { Conexo, ConexoAudit } from "@/lib/conexos/types";
+import { upsertConexosBatch, bulkInsertAudit } from "@/lib/conexos/actions";
+import { useProdutos, getProduto, updateProduto, reloadProdutos } from "@/lib/produtos/store";
+import { bulkInsertProdutos } from "@/lib/produtos/actions";
+import type { ElencoItem, LicenciamentoItem, Produto } from "@/lib/produtos/types";
+import { usePessoas, updatePessoa, reloadPessoas } from "@/lib/pessoas/store";
+import { bulkInsertPessoas } from "@/lib/pessoas/actions";
+import type { Pessoa } from "@/lib/pessoas/types";
+import { useContratos, updateContrato, reloadContratos } from "@/lib/contratos/store";
+import type { Contrato } from "@/lib/contratos/types";
+import { bulkInsertContratos } from "@/lib/contratos/actions";
+import { upsertMoeda, upsertFuncao, upsertTipoObra } from "@/lib/lookups/actions";
+import type { LookupItem } from "@/lib/lookups/types";
 import {
   funcoesStore, moedasStore, paisesStore, orcamentoStore,
   indicesReajusteStore, origemDespesaStore, tiposSolicitacaoStore, situacoesPagamentoStore,
@@ -51,6 +62,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 // ─── EXPORT / IMPORT XLS ─────────────────────────────────────────────────────
 import { downloadConexosXLSX } from "@/lib/conexos/export-xlsx";
 import { parseAndImportXLSX, type ImportResult, type PessoaToCreate } from "@/lib/conexos/import-xlsx";
+import { parseNumberBR, parseDateISO } from "@/lib/conexos/import";
 
 // ─── GERENCIADOR DE COLUNAS CUSTOMIZADAS ─────────────────────────────────────
 import {
@@ -93,6 +105,7 @@ function fmtDateTime(iso: string) {
 
 function ConexosPage() {
   const { has } = usePermissions();
+  const { user } = useAuth();
   const canEditar           = has("conexos.editar");
   const canExportar         = has("conexos.exportar");
   const canImportar         = has("conexos.importar");
@@ -121,6 +134,10 @@ function ConexosPage() {
   const [selected, setSelected]     = useState<Set<string>>(new Set());
   const [clipboardIds, setClipboardIds] = useState<string[]>([]);
 
+  // Estado da aba Auditoria (mesmo esquema de busca/paginação das demais tabelas)
+  const [auditBusca, setAuditBusca]       = useState("");
+  const [auditPageSize, setAuditPageSize] = useState(50);
+
   // Diálogos
   const [rateioFor, setRateioFor]               = useState<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -144,6 +161,7 @@ function ConexosPage() {
   const [importResult, setImportResult]     = useState<ImportResult | null>(null);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [importApplying, setImportApplying]   = useState(false);
+  const [importProgress, setImportProgress]   = useState<{ done: number; total: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // ── Linhas derivadas (buildRows consome todos os stores) ──────────────────
@@ -170,6 +188,7 @@ function ConexosPage() {
 
       // ── CONEXO ───────────────────────────────────────────────────────────
       { id: "id",                   header: "ID",                    type: "text",   accessor: (r) => r.id,                   width: 110, sticky: true },
+      { id: "origemDespesa",        header: "Origem",                type: "text",   accessor: (r) => r.origemDespesa,        width: 140 },
 
       // ── PRODUTO ───────────────────────────────────────────────────────────
       { id: "tipoObra",             header: "Tipo de obra",          type: "enum",   accessor: (r) => r.tipoObra,             width: 160, editable: true, editOptions: tiposObra.map((t) => ({ value: t.id, label: t.nome })), editOptionsRequired: true },
@@ -196,7 +215,7 @@ function ConexosPage() {
 
       // ── LICENCIAMENTO ─────────────────────────────────────────────────────
       { id: "licenciamentoOrcamento",    header: "Orçamento (Venda)",                  type: "enum", accessor: (r) => r.licenciamentoOrcamento,    width: 180, editable: true, editOptions: orcamentos.map((o) => ({ value: o.id, label: `${o.codigo} — ${o.nome}` })) },
-      { id: "licenciamentoOrdem",        header: "Ordem",                              type: "text", accessor: (r) => r.licenciamentoOrdem,        width: 100, editable: true },
+      { id: "licenciamentoOrdem",        header: "Ordem (Venda)",                      type: "text", accessor: (r) => r.licenciamentoOrdem,        width: 130, editable: true },
       { id: "licenciamentoDataBase",     header: "Data base (Licenciamento)",          type: "date", accessor: (r) => r.licenciamentoDataBase,     width: 180, editable: true },
       { id: "licenciamentoObservacoes",  header: "Observações (Licenciamento)",        type: "text", accessor: (r) => r.licenciamentoObservacoes,  width: 220, editable: true },
 
@@ -204,7 +223,7 @@ function ConexosPage() {
       { id: "dataReexibicao",            header: "Data da reexibição",                 type: "date",   accessor: (r) => r.dataReexibicao,           width: 160, editable: true },
       { id: "reexibicaoDataBase",        header: "Data base (Reexibição)",             type: "date",   accessor: (r) => r.reexibicaoDataBase,        width: 180, editable: true },
       { id: "reexibicaoOrcamento",       header: "Orçamento (Reexibição)",             type: "enum",   accessor: (r) => r.reexibicaoOrcamento,       width: 200, editable: true, editOptions: orcamentos.map((o) => ({ value: o.id, label: `${o.codigo} — ${o.nome}` })) },
-      { id: "reexibicaoOrdem",           header: "Ordem",                              type: "text",   accessor: (r) => r.reexibicaoOrdem,           width: 100, editable: true },
+      { id: "reexibicaoOrdem",           header: "Ordem (Reexibição)",                 type: "text",   accessor: (r) => r.reexibicaoOrdem,           width: 150, editable: true },
       { id: "capitulosReexibidos",       header: "Capítulos reexibidos",               type: "number", accessor: (r) => r.capitulosReexibidos,       width: 160, editable: true },
       { id: "reexibicaoObservacoes",     header: "Observações (Reexibição)",           type: "text",   accessor: (r) => r.reexibicaoObservacoes,     width: 220, editable: true },
 
@@ -349,9 +368,14 @@ function ConexosPage() {
           sticky: colPinned[c.id] !== undefined ? colPinned[c.id] : (c.sticky ?? false),
         }))
         .sort((a, b) => {
-          const oa = a.id === "id" ? -Infinity : (colOrder[a.id] ?? Infinity);
-          const ob = b.id === "id" ? -Infinity : (colOrder[b.id] ?? Infinity);
-          return oa - ob;
+          // "id" sempre primeiro; "Origem" logo em seguida por padrão (a menos
+          // que o usuário a reordene explicitamente); demais seguem colOrder.
+          const rank = (c: ColumnDef<ConexoRow>) =>
+            c.id === "id" ? -Infinity
+            : colOrder[c.id] !== undefined ? colOrder[c.id]
+            : c.id === "origemDespesa" ? -Number.MAX_SAFE_INTEGER
+            : Infinity;
+          return rank(a) - rank(b);
         }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [allColumns, visibleCols, columnsCfg.overrides, colOrder, colPinned],
@@ -390,6 +414,12 @@ function ConexosPage() {
     if (colId === "papel") { updateConexo(rowId, { papel: str(value) ?? "" }); return; }
     if (colId === "funcao") {
       updateConexo(rowId, { funcaoId: (value as string) || undefined });
+      return;
+    }
+
+    // ── CONEXO ──────────────────────────────────────────────────────────────────
+    if (colId === "origemDespesa") {
+      updateConexo(rowId, { origemDespesaId: (value as string) || undefined });
       return;
     }
 
@@ -447,6 +477,48 @@ function ConexosPage() {
     }
   };
 
+  // ── APLICAÇÃO DE CÉLULA IMPORTADA ─────────────────────────────────────────
+  //
+  // Reaproveita onCellEdit (mesma rota de gravação da edição em tela), mas:
+  //  - colunas de lista chegam como NOME na planilha → resolve para id;
+  //  - números e datas são validados/normalizados antes de aplicar;
+  //  - células vazias são ignoradas (não limpam o valor atual).
+  const NUMBER_IMPORT_COLS = new Set(["numeroCapitulos", "totalPagoElenco", "capitulosReexibidos"]);
+  const DATE_IMPORT_COLS = new Set([
+    "dataInicioGravacao", "dataFimGravacao", "dataInicioExibicao", "dataFimExibicao",
+    "licenciamentoDataBase", "reexibicaoDataBase", "dataReexibicao",
+  ]);
+
+  const applyImportedCell = (rowId: string, colId: string, rawValue: string) => {
+    const value = (rawValue ?? "").trim();
+    if (!value) return;
+    const idByNome = (list: Array<{ id: string; nome: string }>) =>
+      list.find((x) => x.nome.toLowerCase() === value.toLowerCase())?.id;
+
+    // Colunas de lista (a planilha traz o nome → converte para id)
+    if (colId === "tipoObra") { const id = idByNome(tiposObra); if (id) onCellEdit(rowId, "tipoObra", id); return; }
+    if (colId === "funcao")   { const id = idByNome(funcoes);   if (id) onCellEdit(rowId, "funcao", id);   return; }
+    if (colId === "licenciamentoOrcamento" || colId === "reexibicaoOrcamento") {
+      const id = idByNome(orcamentos); if (id) onCellEdit(rowId, colId, id); return;
+    }
+    if (colId === "origemDespesa") { const id = idByNome(origens); if (id) updateConexo(rowId, { origemDespesaId: id }); return; }
+
+    // Números (valida e normaliza)
+    if (NUMBER_IMPORT_COLS.has(colId)) {
+      const n = parseNumberBR(value);
+      if (Number.isFinite(n)) onCellEdit(rowId, colId, String(n));
+      return;
+    }
+    // Datas (normaliza para ISO)
+    if (DATE_IMPORT_COLS.has(colId)) {
+      const iso = parseDateISO(value);
+      if (iso) onCellEdit(rowId, colId, iso);
+      return;
+    }
+    // Texto: aplica direto
+    onCellEdit(rowId, colId, value);
+  };
+
   // ── EXPORTAÇÃO XLS ────────────────────────────────────────────────────────
   const exportar = async () => {
     const data = filteredRows.length ? filteredRows : rows;
@@ -466,6 +538,7 @@ function ConexosPage() {
     const result = await parseAndImportXLSX(buffer, {
       conexos, produtos, pessoas,
       tiposSolicitacao: tiposSol, situacoes, origemDespesa: origens, indices,
+      tiposObra,
       createLookup: {
         tiposSolicitacao: (nome) => tiposSolicitacaoStore.create({ nome }),
         situacoes:        (nome) => situacoesPagamentoStore.create({ nome }),
@@ -494,49 +567,299 @@ function ConexosPage() {
     if (!importResult) return;
     setImportApplying(true);
 
-    // 1. Cria participantes novos em memória e aguarda o save no banco
-    //    antes de criar conexos — evita FK violation por race condition.
-    const pessoaIdByName = new Map<string, string>();
-    const pessoaSaves: Promise<unknown>[] = [];
-    for (const c of importResult.toCreate) {
-      if (!c.pessoaToCreate) continue;
-      const nameLower = c.participante.toLowerCase();
-      if (pessoaIdByName.has(nameLower)) continue;
-      const nova = createPessoa({
-        ...(c.pessoaToCreate as Omit<PessoaToCreate, never>),
-        codigoSap: "",
-        email: "",
-        telefonesCelular: [],
-        telefonesFixo: [],
-        status: "ATIVO",
-      });
-      pessoaIdByName.set(nameLower, nova.id);
-      pessoaSaves.push(upsertPessoa({ data: nova }));
-    }
-    if (pessoaSaves.length > 0) await Promise.allSettled(pessoaSaves);
+    const nowISO = new Date().toISOString();
+    let idSeq = 0;
+    const genId = (p: string) =>
+      `${p}-${Date.now().toString(36)}-${(idSeq++).toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    type CreateRow = (typeof importResult.toCreate)[number];
 
-    // 2. Cria conexos com FK garantida
-    let criados = 0; let atualizados = 0;
-    for (const c of importResult.toCreate) {
-      const pessoaId = c.pessoaToCreate
-        ? (pessoaIdByName.get(c.participante.toLowerCase()) ?? "")
-        : c.pessoaId;
-      createConexoManual({ produtoId: c.produtoId, pessoaId, origem: c.origem, ...c.fields });
-      criados++;
-    }
-    for (const u of importResult.toUpdate) {
-      updateConexo(u.id, u.changes);
-      atualizados++;
-    }
+    try {
+      const toCreate = importResult.toCreate;
+      const toUpdate = importResult.toUpdate;
 
-    setImportApplying(false);
-    setImportDialogOpen(false);
-    setImportResult(null);
+      // ── 1. PESSOAS novas (dedupe por nome) ──────────────────────────────────
+      const pessoaIdByName = new Map<string, string>();
+      const pessoasNovas: Pessoa[] = [];
+      for (const c of toCreate) {
+        if (!c.pessoaToCreate) continue;
+        const low = c.participante.toLowerCase();
+        if (pessoaIdByName.has(low)) continue;
+        const pid = genId("p");
+        pessoaIdByName.set(low, pid);
+        const pc = c.pessoaToCreate;
+        pessoasNovas.push({
+          id: pid,
+          tipoCadastro: pc.tipoCadastro,
+          nome: pc.nome,
+          cpf: pc.cpf,
+          cnpj: pc.cnpj,
+          codigoSap: "",
+          email: "",
+          telefonesCelular: [],
+          telefonesFixo: [],
+          status: "ATIVO",
+          criadoEm: nowISO,
+          atualizadoEm: nowISO,
+        } as Pessoa);
+      }
 
-    const pessoasCriadas = pessoaIdByName.size;
-    let msg = `Importação concluída: ${criados} conexo(s) criado(s), ${atualizados} atualizado(s)`;
-    if (pessoasCriadas > 0) msg += `, ${pessoasCriadas} participante(s) novo(s) cadastrado(s)`;
-    toast.success(msg + ".");
+      // ── 2. LOOKUPS (moeda/funções/tipos) — poucos: cria via store + coleta p/ salvar ──
+      const lookupSaves: Promise<unknown>[] = [];
+      let moedaPadraoId = moedas[0]?.id;
+      if (!moedaPadraoId) {
+        const m = moedasStore.create({ nome: "Real", codigo: "BRL" });
+        moedaPadraoId = m.id;
+        lookupSaves.push(upsertMoeda({ data: m }));
+      }
+      const funcaoIdByNome = new Map<string, string>();
+      const resolveFuncaoId = (nome?: string): string | undefined => {
+        const n = (nome ?? "").trim();
+        if (!n) return undefined;
+        const low = n.toLowerCase();
+        const ex = funcoes.find((f) => f.nome.toLowerCase() === low);
+        if (ex) return ex.id;
+        if (funcaoIdByNome.has(low)) return funcaoIdByNome.get(low);
+        const nova = funcoesStore.create({ nome: n });
+        funcaoIdByNome.set(low, nova.id);
+        lookupSaves.push(upsertFuncao({ data: nova }));
+        return nova.id;
+      };
+      const tipoObraIdByNome = new Map<string, string>();
+      const resolveTipoObraId = (nome: string): string => {
+        const low = nome.toLowerCase();
+        const ex = tiposObra.find((t) => t.nome.toLowerCase() === low);
+        if (ex) return ex.id;
+        if (tipoObraIdByNome.has(low)) return tipoObraIdByNome.get(low)!;
+        const nova = tiposObraStore.create({ nome });
+        tipoObraIdByNome.set(low, nova.id);
+        lookupSaves.push(upsertTipoObra({ data: nova }));
+        return nova.id;
+      };
+      const resolveOrcamentoId = (nome?: string): string | undefined => {
+        const n = (nome ?? "").trim();
+        if (!n) return undefined;
+        return orcamentos.find((o) => o.nome.toLowerCase() === n.toLowerCase())?.id;
+      };
+
+      // ── 3. CONTRATOS novos (montados em memória) ────────────────────────────
+      const contratoIdByChave = new Map<string, string>();
+      const contratosNovos: Contrato[] = [];
+      const resolveContratoId = (
+        tipo: "SERVICOS_ARTISTICOS" | "VENDA",
+        numero: string | undefined,
+        extras: Partial<Contrato>,
+      ): string | undefined => {
+        const num = (numero ?? "").trim();
+        if (!num) return undefined;
+        const chave = `${tipo}|${num.toLowerCase()}`;
+        const ex = contratos.find(
+          (c) => c.tipoContrato === tipo && c.numeroContrato.toLowerCase() === num.toLowerCase(),
+        );
+        if (ex) return ex.id;
+        if (contratoIdByChave.has(chave)) return contratoIdByChave.get(chave);
+        const cid = genId("c");
+        contratoIdByChave.set(chave, cid);
+        contratosNovos.push({
+          id: cid,
+          tipoContrato: tipo,
+          numeroContrato: num,
+          partes: [],
+          inicioVigencia: "",
+          terminoVigencia: "",
+          moedaId: moedaPadraoId!,
+          dataAssinatura: "",
+          status: "ATIVO",
+          criadoEm: nowISO,
+          atualizadoEm: nowISO,
+          ...extras,
+        } as Contrato);
+        return cid;
+      };
+
+      // ── 4. PRODUTOS novos (elenco + licenciamentos) + refs por linha ────────
+      const elencoItemIdByRow = new Map<CreateRow, string>();
+      const licenciamentoIdByRow = new Map<CreateRow, string>();
+      const contratoSAIdByRow = new Map<CreateRow, string | undefined>();
+      const funcaoIdByRow = new Map<CreateRow, string | undefined>();
+      const produtoIdByName = new Map<string, string>();
+      const produtosNovos: Produto[] = [];
+
+      const gruposNovos = new Map<string, CreateRow[]>();
+      for (const c of toCreate) {
+        if (!c.produtoToCreate) continue;
+        const key = c.produto.toLowerCase();
+        const arr = gruposNovos.get(key) ?? [];
+        arr.push(c);
+        gruposNovos.set(key, arr);
+      }
+
+      for (const [key, rows] of gruposNovos) {
+        const pc = rows[0].produtoToCreate!;
+        const tipoObraId = resolveTipoObraId(pc.tipoObraNome);
+        const elenco: ElencoItem[] = [];
+        const licenciamentos: LicenciamentoItem[] = [];
+        const licIdByChave = new Map<string, string>();
+
+        for (const row of rows) {
+          const cells = row.cells ?? {};
+          const pessoaId = row.pessoaToCreate
+            ? (pessoaIdByName.get(row.participante.toLowerCase()) ?? "")
+            : row.pessoaId;
+
+          const contratoSAId = resolveContratoId("SERVICOS_ARTISTICOS", cells.numeroContrato, {
+            numeroContratoSUse: cells.numeroContratoSUse,
+          });
+          contratoSAIdByRow.set(row, contratoSAId);
+
+          const funcaoId = resolveFuncaoId(cells.funcao);
+          funcaoIdByRow.set(row, funcaoId);
+
+          if (contratoSAId && pessoaId && funcaoId) {
+            const eid = genId("el");
+            elenco.push({ id: eid, contratoId: contratoSAId, pessoaId, funcaoId, papel: cells.papel ?? "" });
+            elencoItemIdByRow.set(row, eid);
+          }
+
+          const vendaContratoId = resolveContratoId("VENDA", cells.contratoVendaInstrumento, {
+            instrumentoLicenciamento: cells.contratoVendaInstrumento,
+            numeroContratoSUseLicenciamento: cells.contratoVendaNumeroSUse,
+          });
+          const orcamentoId = resolveOrcamentoId(cells.licenciamentoOrcamento);
+          const ordem = cells.licenciamentoOrdem || undefined;
+          const dataBase = cells.licenciamentoDataBase ? (parseDateISO(cells.licenciamentoDataBase) ?? undefined) : undefined;
+          const observacoes = cells.licenciamentoObservacoes || undefined;
+          if (vendaContratoId || orcamentoId || ordem || dataBase || observacoes) {
+            const lk = [vendaContratoId, orcamentoId, ordem, dataBase, observacoes].join("|");
+            let lid = licIdByChave.get(lk);
+            if (!lid) {
+              lid = genId("lc");
+              licenciamentos.push({ id: lid, contratoId: vendaContratoId, orcamentoId, ordem, dataBase, observacoes });
+              licIdByChave.set(lk, lid);
+            }
+            licenciamentoIdByRow.set(row, lid);
+          }
+        }
+
+        const pid = genId("pr");
+        produtoIdByName.set(key, pid);
+        produtosNovos.push({
+          id: pid,
+          tipoObraId,
+          titulo: pc.titulo,
+          numeroCapitulos: pc.numeroCapitulos,
+          dataInicioGravacao: pc.dataInicioGravacao,
+          dataFimGravacao: pc.dataFimGravacao,
+          dataInicioExibicao: pc.dataInicioExibicao,
+          dataFimExibicao: pc.dataFimExibicao,
+          totalPagoElenco: pc.totalPagoElenco,
+          elenco,
+          licenciamentos,
+          reexibicoes: [],
+          status: "ATIVO",
+          criadoEm: nowISO,
+          atualizadoEm: nowISO,
+        } as Produto);
+      }
+
+      // ── 5. CONEXOS + AUDITORIA (montados em memória) ────────────────────────
+      const conexosNovos: Conexo[] = [];
+      const auditNova: ConexoAudit[] = [];
+      for (const c of toCreate) {
+        const pessoaId = c.pessoaToCreate
+          ? (pessoaIdByName.get(c.participante.toLowerCase()) ?? "")
+          : c.pessoaId;
+        const produtoId = c.produtoToCreate
+          ? (produtoIdByName.get(c.produto.toLowerCase()) ?? "")
+          : c.produtoId;
+        if (!produtoId) continue;
+        const cid = nextConexoId();
+        conexosNovos.push({
+          ...c.fields,
+          produtoId,
+          pessoaId,
+          origem: c.origem,
+          contratoId: contratoSAIdByRow.get(c) ?? "",
+          elencoItemId: elencoItemIdByRow.get(c) ?? "",
+          funcaoId: funcaoIdByRow.get(c) ?? "",
+          papel: c.fields.papel ?? "",
+          licenciamentoId: licenciamentoIdByRow.get(c),
+          id: cid,
+          criadoEm: nowISO,
+        } as Conexo);
+        auditNova.push({
+          id: genId("au"),
+          produtoId,
+          origem: c.origem,
+          quantidade: 1,
+          detalhes: `Inclusão via importação de conexo ${cid}`,
+          criadoEm: nowISO,
+          usuario: user?.username,
+          usuarioNome: user?.displayName,
+          tipo: "IMPORTACAO",
+        });
+      }
+
+      // ── 6. Persistência em LOTE, na ordem das chaves estrangeiras ───────────
+      const totalUnidades =
+        pessoasNovas.length + contratosNovos.length + produtosNovos.length +
+        conexosNovos.length + auditNova.length;
+      let feito = 0;
+      setImportProgress({ done: 0, total: totalUnidades });
+      const bump = (n: number) => { feito += n; setImportProgress({ done: feito, total: totalUnidades }); };
+
+      const split = <T,>(arr: T[], size: number): T[][] => {
+        const out: T[][] = [];
+        for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+        return out;
+      };
+      // Dispara os blocos com concorrência limitada (acelera sem sobrecarregar o pool).
+      const runPool = async <T,>(blocks: T[][], worker: (b: T[]) => Promise<void>, concurrency = 4) => {
+        let i = 0;
+        const next = async (): Promise<void> => {
+          const k = i++;
+          if (k >= blocks.length) return;
+          await worker(blocks[k]);
+          bump(blocks[k].length);
+          return next();
+        };
+        await Promise.all(Array.from({ length: Math.min(concurrency, blocks.length) }, next));
+      };
+
+      // Lookups (moeda/funções/tipos) — FK de contratos/produtos/conexos
+      if (lookupSaves.length > 0) await Promise.allSettled(lookupSaves);
+
+      // Ordem entre tabelas mantida (FK); blocos de cada tabela em paralelo.
+      await runPool(split(pessoasNovas, 4000), (b) => bulkInsertPessoas({ data: b }));
+      await runPool(split(contratosNovos, 2000), (b) => bulkInsertContratos({ data: b }));
+      await runPool(split(produtosNovos, 500), (b) => bulkInsertProdutos({ data: b }));
+      await runPool(split(conexosNovos, 1000), (b) => upsertConexosBatch({ data: b }));
+      await runPool(split(auditNova, 4000), (b) => bulkInsertAudit({ data: b }));
+
+      // ── 7. Re-sincroniza a memória com o banco ──────────────────────────────
+      await Promise.all([reloadConexos(), reloadProdutos(), reloadPessoas(), reloadContratos()]);
+
+      // ── 8. Atualizações (toUpdate) — após reload, registro a registro ───────
+      let atualizados = 0;
+      for (const u of toUpdate) {
+        for (const [colId, value] of Object.entries(u.cells)) applyImportedCell(u.id, colId, value);
+        atualizados++;
+      }
+
+      setImportProgress(null);
+      setImportApplying(false);
+      setImportDialogOpen(false);
+      setImportResult(null);
+
+      let msg = `Importação concluída: ${conexosNovos.length} conexo(s) criado(s), ${atualizados} atualizado(s)`;
+      if (produtosNovos.length > 0) msg += `, ${produtosNovos.length} produto(s) novo(s)`;
+      if (pessoasNovas.length > 0) msg += `, ${pessoasNovas.length} participante(s) novo(s)`;
+      toast.success(msg + ".");
+    } catch (err) {
+      console.error("[import] falha ao aplicar:", err);
+      setImportProgress(null);
+      setImportApplying(false);
+      toast.error("Falha ao aplicar a importação. Nenhuma alteração parcial deve ser considerada — verifique e tente novamente.");
+    }
   };
 
   // ── VISÕES SALVAS ─────────────────────────────────────────────────────────
@@ -583,6 +906,17 @@ function ConexosPage() {
     setEstornoDialogOpen(false);
     setEstornoMotivo("Estorno de pagamento a maior");
   };
+
+  // ── COLUNAS DA AUDITORIA (usa o mesmo DataTable das demais tabelas) ────────
+  const auditColumns = useMemo<ColumnDef<ConexoAudit>[]>(() => [
+    { id: "quando",     header: "Quando",   type: "text",   accessor: (a) => a.criadoEm,                              width: 160, render: (a) => <span className="tabular-nums">{fmtDateTime(a.criadoEm)}</span> },
+    { id: "quem",       header: "Quem",     type: "text",   accessor: (a) => a.usuarioNome ?? a.usuario ?? "",        width: 180 },
+    { id: "produto",    header: "Produto",  type: "text",   accessor: (a) => produtos.find((p) => p.id === a.produtoId)?.titulo ?? a.produtoId, width: 220 },
+    { id: "origem",     header: "Origem",   type: "enum",   accessor: (a) => ORIGEM_CONEXO_LABEL[a.origem],           width: 130, enumOptions: ["Venda", "Reexibição", "Importação"] },
+    { id: "tipo",       header: "Tipo",     type: "enum",   accessor: (a) => a.tipo ?? "",                            width: 130, enumOptions: ["GERACAO", "IMPORTACAO", "COMPLEMENTO", "ATUALIZACAO"] },
+    { id: "quantidade", header: "Qtd.",     type: "number", accessor: (a) => a.quantidade,                           width: 90 },
+    { id: "detalhes",   header: "Detalhes", type: "text",   accessor: (a) => a.detalhes ?? "",                       width: 460 },
+  ], [produtos]);
 
   // ── JSX ───────────────────────────────────────────────────────────────────
   return (
@@ -810,52 +1144,56 @@ function ConexosPage() {
         </TabsContent>
 
         {/* ── ABA AUDITORIA ────────────────────────────────────────────────── */}
-        <TabsContent value="auditoria">
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">Auditoria de gerações</CardTitle>
-              <CardDescription>Histórico das execuções da ação "Gerar conexos".</CardDescription>
-            </CardHeader>
-            <CardContent className={audit.length === 0 ? "" : "p-0"}>
-              {audit.length === 0 ? (
+        <TabsContent value="auditoria" className="space-y-3">
+          <Card className="border-muted-foreground/10 shadow-sm">
+            <CardContent className="flex flex-wrap items-center gap-2 py-3">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  placeholder="Busca na auditoria..."
+                  value={auditBusca}
+                  onChange={(e) => setAuditBusca(e.target.value)}
+                  className="h-9 w-72 pl-7"
+                />
+              </div>
+              <Select
+                value={auditPageSize === PAGE_SIZE_ALL ? "all" : String(auditPageSize)}
+                onValueChange={(v) => setAuditPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
+              >
+                <SelectTrigger className="h-9 w-32"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {PAGE_SIZES.map((n) => (
+                    <SelectItem key={n} value={String(n)}>{n} / página</SelectItem>
+                  ))}
+                  <SelectItem value="all">Todos</SelectItem>
+                </SelectContent>
+              </Select>
+              <span className="ml-auto text-xs text-muted-foreground">
+                Histórico de gerações, importações e alterações de conexos.
+              </span>
+            </CardContent>
+          </Card>
+
+          {audit.length === 0 ? (
+            <Card>
+              <CardContent className="p-0">
                 <EmptyState
                   icon={History}
                   title="Sem registros de auditoria"
-                  description='Quando você executar "Gerar conexos" em um produto, o histórico será exibido aqui.'
+                  description='Quando você gerar ou importar conexos, o histórico será exibido aqui.'
                 />
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Quando</TableHead>
-                      <TableHead>Quem</TableHead>
-                      <TableHead>Produto</TableHead>
-                      <TableHead>Origem</TableHead>
-                      <TableHead className="text-right">Qtd.</TableHead>
-                      <TableHead>Detalhes</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {audit.map((a) => {
-                      const prod = produtos.find((p) => p.id === a.produtoId);
-                      return (
-                        <TableRow key={a.id}>
-                          <TableCell className="text-xs tabular-nums">{fmtDateTime(a.criadoEm)}</TableCell>
-                          <TableCell className="text-sm">
-                            {a.usuarioNome ?? a.usuario ?? <span className="text-muted-foreground">—</span>}
-                          </TableCell>
-                          <TableCell>{prod?.titulo ?? a.produtoId}</TableCell>
-                          <TableCell>{ORIGEM_CONEXO_LABEL[a.origem]}</TableCell>
-                          <TableCell className="text-right tabular-nums">{a.quantidade}</TableCell>
-                          <TableCell className="text-xs text-muted-foreground">{a.detalhes}</TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              )}
-            </CardContent>
-          </Card>
+              </CardContent>
+            </Card>
+          ) : (
+            <DataTable<ConexoAudit>
+              rows={audit}
+              columns={auditColumns}
+              search={auditBusca}
+              pageSize={auditPageSize}
+              getRowId={(a) => a.id}
+              containerHeight="calc(100vh - 16rem)"
+            />
+          )}
         </TabsContent>
       </Tabs>
 
@@ -911,94 +1249,209 @@ function ConexosPage() {
       </Dialog>
 
       {/* Preview de importação */}
-      <Dialog open={importDialogOpen} onOpenChange={setImportDialogOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Confirmar importação</DialogTitle>
-            <DialogDescription>Revise as operações antes de aplicar.</DialogDescription>
-          </DialogHeader>
+      <Dialog open={importDialogOpen} onOpenChange={(o) => { if (!importApplying) setImportDialogOpen(o); }}>
+        <DialogContent className="flex h-[90vh] max-h-[920px] w-[96vw] max-w-5xl flex-col gap-0 overflow-hidden p-0">
+          {/* Cabeçalho com faixa */}
+          <div className="shrink-0 border-b bg-gradient-to-br from-primary/[0.07] via-primary/[0.03] to-transparent px-6 py-5">
+            <DialogHeader>
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/20">
+                  <FileSpreadsheet className="h-5 w-5" />
+                </div>
+                <div className="space-y-0.5">
+                  <DialogTitle className="text-lg">Confirmar importação</DialogTitle>
+                  <DialogDescription>
+                    Revise o que será aplicado. Nada é gravado até você confirmar.
+                  </DialogDescription>
+                </div>
+              </div>
+            </DialogHeader>
+          </div>
+
           {importResult && (() => {
             const pessoasNovas = [...new Map(
-              importResult.toCreate
-                .filter(c => c.pessoaToCreate)
-                .map(c => [c.participante.toLowerCase(), c.participante])
+              importResult.toCreate.filter(c => c.pessoaToCreate).map(c => [c.participante.toLowerCase(), c.participante])
             ).values()];
+            const produtosNovos = [...new Map(
+              importResult.toCreate.filter(c => c.produtoToCreate).map(c => [c.produto.toLowerCase(), c.produto])
+            ).values()];
+            const toCreate = importResult.toCreate;
+            const toUpdate = importResult.toUpdate;
+            const totalAcoes = toCreate.length + toUpdate.length;
+            const CAP = 120;
+
+            const origemBadge = (label: string) => {
+              const base = "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium ";
+              if (label === "Venda") return base + "bg-emerald-500/10 text-emerald-600";
+              if (label === "Reexibição") return base + "bg-violet-500/10 text-violet-600";
+              return base + "bg-muted text-muted-foreground";
+            };
+            const novoBadge = (
+              <span className="inline-flex items-center rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none tracking-wide text-amber-600">
+                novo
+              </span>
+            );
+
             return (
-            <div className="space-y-3">
-              <div className="space-y-1.5 rounded-md border p-3 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Linhas processadas:</span>
-                  <span className="font-medium">{importResult.totalRows}</span>
+            <>
+              <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+                {/* Cartões de estatística */}
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  <div className="rounded-xl border bg-card p-4 transition-shadow hover:shadow-sm">
+                    <div className="flex items-center justify-between">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600">
+                        <PlusCircle className="h-5 w-5" />
+                      </span>
+                      <span className="text-3xl font-bold tabular-nums">{toCreate.length}</span>
+                    </div>
+                    <p className="mt-2 text-sm font-medium">Novos conexos</p>
+                    <p className="text-xs text-muted-foreground">serão incluídos</p>
+                  </div>
+                  <div className="rounded-xl border bg-card p-4 transition-shadow hover:shadow-sm">
+                    <div className="flex items-center justify-between">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600">
+                        <PencilLine className="h-5 w-5" />
+                      </span>
+                      <span className="text-3xl font-bold tabular-nums">{toUpdate.length}</span>
+                    </div>
+                    <p className="mt-2 text-sm font-medium">Atualizações</p>
+                    <p className="text-xs text-muted-foreground">registros existentes</p>
+                  </div>
+                  <div className="rounded-xl border bg-card p-4 transition-shadow hover:shadow-sm">
+                    <div className="flex items-center justify-between">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600">
+                        <PackagePlus className="h-5 w-5" />
+                      </span>
+                      <span className="text-3xl font-bold tabular-nums">{produtosNovos.length}</span>
+                    </div>
+                    <p className="mt-2 text-sm font-medium">Produtos novos</p>
+                    <p className="text-xs text-muted-foreground">serão cadastrados</p>
+                  </div>
+                  <div className="rounded-xl border bg-card p-4 transition-shadow hover:shadow-sm">
+                    <div className="flex items-center justify-between">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600">
+                        <UserPlus className="h-5 w-5" />
+                      </span>
+                      <span className="text-3xl font-bold tabular-nums">{pessoasNovas.length}</span>
+                    </div>
+                    <p className="mt-2 text-sm font-medium">Participantes novos</p>
+                    <p className="text-xs text-muted-foreground">serão cadastrados</p>
+                  </div>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Novos conexos:</span>
-                  <span className="font-medium text-green-600">{importResult.toCreate.length}</span>
+
+                {/* Contexto */}
+                <div className="flex flex-wrap gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                    {importResult.totalRows} linha(s) processada(s)
+                  </span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Atualizações:</span>
-                  <span className="font-medium text-blue-600">{importResult.toUpdate.length}</span>
-                </div>
-                {pessoasNovas.length > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Participantes novos a cadastrar:</span>
-                    <span className="font-medium text-amber-600">{pessoasNovas.length}</span>
+
+                {/* Lista: a criar */}
+                {toCreate.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      <Plus className="h-3.5 w-3.5 text-emerald-600" /> A criar
+                      <span className="ml-1 rounded-full bg-emerald-500/10 px-1.5 text-[11px] font-semibold text-emerald-600">{toCreate.length}</span>
+                    </p>
+                    <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+                      {toCreate.slice(0, CAP).map((c, i) => (
+                        <div key={i} className="flex items-center gap-3 rounded-lg border bg-card px-3 py-2 transition-colors hover:bg-muted/40">
+                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600">
+                            <Plus className="h-3.5 w-3.5" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-sm font-medium">{c.produto}</span>
+                              {c.produtoToCreate && novoBadge}
+                            </div>
+                            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                              <span className="truncate">{c.participante}</span>
+                              {c.pessoaToCreate && novoBadge}
+                            </div>
+                          </div>
+                          <span className={origemBadge(c.origemLabel)}>{c.origemLabel}</span>
+                        </div>
+                      ))}
+                      {toCreate.length > CAP && (
+                        <div className="col-span-full rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-center text-xs text-muted-foreground">
+                          + {toCreate.length - CAP} outro(s) conexo(s) não exibido(s)…
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Lista: a atualizar */}
+                {toUpdate.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      <PencilLine className="h-3.5 w-3.5 text-blue-600" /> A atualizar
+                      <span className="ml-1 rounded-full bg-blue-500/10 px-1.5 text-[11px] font-semibold text-blue-600">{toUpdate.length}</span>
+                    </p>
+                    <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+                      {toUpdate.slice(0, CAP).map((u, i) => (
+                        <div key={i} className="flex items-center gap-3 rounded-lg border bg-card px-3 py-2 transition-colors hover:bg-muted/40">
+                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-500/10 text-blue-600">
+                            <PencilLine className="h-3.5 w-3.5" />
+                          </span>
+                          <span className="text-sm font-medium">Conexo {u.id}</span>
+                          <span className="ml-auto text-xs text-muted-foreground">
+                            {u.changedFields.length} coluna(s)
+                          </span>
+                        </div>
+                      ))}
+                      {toUpdate.length > CAP && (
+                        <div className="col-span-full rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-center text-xs text-muted-foreground">
+                          + {toUpdate.length - CAP} outra(s) atualização(ões) não exibida(s)…
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
-              {pessoasNovas.length > 0 && (
-                <div className="space-y-1">
-                  <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Participantes novos</p>
-                  <div className="max-h-28 overflow-auto rounded border text-xs">
-                    {pessoasNovas.map((nome, i) => (
-                      <div key={i} className="flex items-center gap-2 px-2 py-1.5 even:bg-muted/30">
-                        <span className="font-bold text-amber-600">+</span>
-                        <span>{nome}</span>
-                        <span className="ml-auto text-muted-foreground">será cadastrado</span>
-                      </div>
-                    ))}
+
+              {/* Barra de progresso (durante a gravação em massa) */}
+              {importApplying && importProgress && (
+                <div className="shrink-0 border-t px-6 py-3">
+                  <div className="mb-1.5 flex items-center justify-between text-xs">
+                    <span className="flex items-center gap-1.5 font-medium text-foreground">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" /> Gravando no banco…
+                    </span>
+                    <span className="tabular-nums text-muted-foreground">
+                      {importProgress.done.toLocaleString("pt-BR")} / {importProgress.total.toLocaleString("pt-BR")}
+                      {importProgress.total > 0 ? ` (${Math.round((importProgress.done / importProgress.total) * 100)}%)` : ""}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full bg-primary transition-all duration-300"
+                      style={{ width: `${importProgress.total > 0 ? Math.round((importProgress.done / importProgress.total) * 100) : 0}%` }}
+                    />
                   </div>
                 </div>
               )}
-              {importResult.toCreate.length > 0 && (
-                <div className="space-y-1">
-                  <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">A criar</p>
-                  <div className="max-h-40 overflow-auto rounded border text-xs">
-                    {importResult.toCreate.map((c, i) => (
-                      <div key={i} className="flex items-center gap-2 px-2 py-1.5 even:bg-muted/30">
-                        <span className="font-bold text-green-600">+</span>
-                        <span className="font-medium">{c.produto}</span>
-                        <span className="text-muted-foreground">·</span>
-                        <span>{c.participante}</span>
-                        <span className="text-muted-foreground">·</span>
-                        <span>{c.origemLabel}</span>
-                      </div>
-                    ))}
-                  </div>
+
+              {/* Rodapé */}
+              <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-6 py-4">
+                <p className="text-xs text-muted-foreground">
+                  {totalAcoes} {totalAcoes === 1 ? "ação" : "ações"} no total
+                </p>
+                <div className="flex gap-2">
+                  <Button variant="ghost" onClick={() => setImportDialogOpen(false)} disabled={importApplying}>
+                    Cancelar
+                  </Button>
+                  <Button onClick={handleImportConfirm} disabled={importApplying || totalAcoes === 0} className="min-w-[170px]">
+                    {importApplying ? (
+                      <><Loader2 className="mr-1 h-4 w-4 animate-spin" /> Aplicando…</>
+                    ) : (
+                      <><CheckCircle2 className="mr-1 h-4 w-4" /> Confirmar{totalAcoes > 0 ? ` (${totalAcoes})` : ""}</>
+                    )}
+                  </Button>
                 </div>
-              )}
-              {importResult.toUpdate.length > 0 && (
-                <div className="space-y-1">
-                  <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">A atualizar</p>
-                  <div className="max-h-40 overflow-auto rounded border text-xs">
-                    {importResult.toUpdate.map((u, i) => (
-                      <div key={i} className="flex items-center gap-2 px-2 py-1.5 even:bg-muted/30">
-                        <span className="font-bold text-blue-600">~</span>
-                        <span className="font-medium">ID {u.id}</span>
-                        <span className="text-muted-foreground">— {u.changedFields.length} campo(s) alterado(s)</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
+              </div>
+            </>
           );
           })()}
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setImportDialogOpen(false)}>Cancelar</Button>
-            <Button onClick={handleImportConfirm} disabled={importApplying}>
-              {importApplying ? "Aplicando…" : "Confirmar importação"}
-            </Button>
-          </DialogFooter>
         </DialogContent>
       </Dialog>
 

@@ -35,6 +35,7 @@ import {
   tiposObraStore,
   funcoesStore,
   orcamentoStore,
+  origemDespesaStore,
 } from "@/lib/lookups/stores";
 import { usePessoas } from "@/lib/pessoas/store";
 import { useContratos } from "@/lib/contratos/store";
@@ -85,6 +86,8 @@ const optNum = (s: string): number | undefined => {
 export function ProdutoForm({ initial, mode }: Props) {
   const navigate = useNavigate();
   const { user } = useAuth();
+  // Carrega "Origem da despesa" para preencher a coluna Origem ao gerar conexos.
+  origemDespesaStore.use();
 
   const [aba, setAba] = useState("produto");
 

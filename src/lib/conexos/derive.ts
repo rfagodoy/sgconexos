@@ -25,6 +25,8 @@ export interface ConexoRow {
   origem:        OrigemConexo;
   origemLabel:   string;
   origemUnificada: string;
+  /** Valor da coluna "Origem" — vem do cadastro "Origem da despesa". */
+  origemDespesa: string;
 
   // ── PRODUTO ───────────────────────────────────────────────────────────────
   produto:            string;
@@ -72,16 +74,68 @@ export interface ConexoRow {
 const nameOf = (list: LookupItem[], id?: string) =>
   (id && list.find((l) => l.id === id)?.nome) || "";
 
-export function buildRows(conexos: Conexo[], deps: DeriveDeps): ConexoRow[] {
-  return conexos.map((c) => buildRow(c, deps));
+/**
+ * Resolve o valor da coluna "Origem" a partir do cadastro "Origem da despesa".
+ * 1. Usa o vínculo explícito (origemDespesaId) quando existir;
+ * 2. senão, deriva da origem técnica do conexo, buscando o item de cadastro
+ *    correspondente (Venda / Reexibição / Importação);
+ * 3. por fim, cai no rótulo padrão para nunca exibir vazio.
+ */
+function resolveOrigemDespesa(
+  c: Conexo,
+  list: LookupItem[],
+  fallbackLabel: string,
+): string {
+  const byId = nameOf(list, c.origemDespesaId);
+  if (byId) return byId;
+
+  const termo =
+    c.origem === "VENDA" ? "venda"
+    : c.origem === "REEXIBICAO" ? "reexib"
+    : "importa";
+  const norm = (s: string) => s.toLowerCase();
+  const exato = list.find((l) => norm(l.nome) === fallbackLabel.toLowerCase());
+  if (exato) return exato.nome;
+  const parcial = list.find((l) => norm(l.nome).includes(termo));
+  if (parcial) return parcial.nome;
+
+  return fallbackLabel;
 }
 
-export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
-  const produto      = deps.produtos.find((p) => p.id === c.produtoId);
-  const contrato     = deps.contratos.find((x) => x.id === c.contratoId);
-  const pessoa       = deps.pessoas.find((p) => p.id === c.pessoaId);
-  const funcao       = deps.funcoes.find((f) => f.id === c.funcaoId);
-  const tipoObra     = deps.tiposObra.find((t) => t.id === produto?.tipoObraId);
+/**
+ * Índice por id das entidades grandes. Construído UMA vez por lote para evitar
+ * busca linear (`.find`) por conexo — o que tornava buildRows O(n²) e travava a
+ * tela com dezenas de milhares de registros.
+ */
+interface DeriveIndex {
+  produtos: Map<string, Produto>;
+  contratos: Map<string, Contrato>;
+  pessoas: Map<string, Pessoa>;
+  funcoes: Map<string, LookupItem>;
+  tiposObra: Map<string, LookupItem>;
+}
+
+function makeIndex(deps: DeriveDeps): DeriveIndex {
+  return {
+    produtos: new Map(deps.produtos.map((p) => [p.id, p])),
+    contratos: new Map(deps.contratos.map((c) => [c.id, c])),
+    pessoas: new Map(deps.pessoas.map((p) => [p.id, p])),
+    funcoes: new Map(deps.funcoes.map((f) => [f.id, f])),
+    tiposObra: new Map(deps.tiposObra.map((t) => [t.id, t])),
+  };
+}
+
+export function buildRows(conexos: Conexo[], deps: DeriveDeps): ConexoRow[] {
+  const idx = makeIndex(deps);
+  return conexos.map((c) => buildRow(c, deps, idx));
+}
+
+export function buildRow(c: Conexo, deps: DeriveDeps, idx: DeriveIndex = makeIndex(deps)): ConexoRow {
+  const produto      = idx.produtos.get(c.produtoId);
+  const contrato     = c.contratoId ? idx.contratos.get(c.contratoId) : undefined;
+  const pessoa       = c.pessoaId ? idx.pessoas.get(c.pessoaId) : undefined;
+  const funcao       = c.funcaoId ? idx.funcoes.get(c.funcaoId) : undefined;
+  const tipoObra     = produto?.tipoObraId ? idx.tiposObra.get(produto.tipoObraId) : undefined;
 
   const reexibicao: ReexibicaoItem | undefined =
     c.reexibicaoId && produto
@@ -94,12 +148,12 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
       : undefined;
 
   const contratoVenda: Contrato | undefined = licenciamento?.contratoId
-    ? deps.contratos.find((x) => x.id === licenciamento.contratoId)
+    ? idx.contratos.get(licenciamento.contratoId)
     : undefined;
 
   const clienteParte = (contratoVenda ?? contrato)?.partes.find((p) => p.papel === "CONTRATANTE");
   const cliente = clienteParte
-    ? deps.pessoas.find((p) => p.id === clienteParte.pessoaId)?.nome ?? ""
+    ? idx.pessoas.get(clienteParte.pessoaId)?.nome ?? ""
     : "";
 
   const produtoTitulo = produto?.titulo ?? "—";
@@ -131,6 +185,7 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
     origem:         c.origem,
     origemLabel,
     origemUnificada,
+    origemDespesa:  resolveOrigemDespesa(c, deps.origemDespesa, origemLabel),
 
     produto:            produto?.titulo ?? "",
     tipoObra:           tipoObra?.nome ?? "",

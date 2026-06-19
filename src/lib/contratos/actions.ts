@@ -205,3 +205,26 @@ export const deleteContratoById = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await db.delete(contratos).where(eq(contratos.id, data.id));
   });
+
+/** Inserção em massa (importação). Ignora conflitos de id (registros novos). */
+export const bulkInsertContratos = createServerFn({ method: "POST" })
+  .validator(z.array(contratoSchema))
+  .handler(async ({ data }) => {
+    if (data.length === 0) return;
+    const rows = data.map(contratoToDbVals);
+    // ~25 colunas → 2000 linhas/insert ≈ 50k params.
+    for (let i = 0; i < rows.length; i += 2000) {
+      await db.insert(contratos).values(rows.slice(i, i + 2000)).onConflictDoNothing();
+    }
+    const partes = data.flatMap((c) =>
+      c.partes.map((p, i) => ({
+        id: `cp-${c.id}-${i}`,
+        contratoId: c.id,
+        pessoaId: p.pessoaId,
+        papel: p.papel,
+      })),
+    );
+    for (let i = 0; i < partes.length; i += 8000) {
+      await db.insert(contratoPartes).values(partes.slice(i, i + 8000)).onConflictDoNothing();
+    }
+  });

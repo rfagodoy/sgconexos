@@ -31,6 +31,18 @@ async function initFromDB() {
   }
 }
 
+/** Recarrega pessoas do banco (usado após importação em massa). */
+export async function reloadPessoas(): Promise<void> {
+  try {
+    pessoas = await listPessoas();
+    initialized = true;
+    loading = false;
+    notify();
+  } catch (err) {
+    console.error("[pessoas] falha ao recarregar do banco:", err);
+  }
+}
+
 export function usePessoas(): Pessoa[] {
   if (typeof window !== "undefined") {
     initFromDB();
@@ -58,7 +70,7 @@ export function createPessoa(input: Omit<Pessoa, "id" | "criadoEm" | "atualizado
   const now = new Date().toISOString();
   const pessoa: Pessoa = {
     ...input,
-    id: `p-${Date.now().toString(36)}`,
+    id: `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     criadoEm: now,
     atualizadoEm: now,
   };

@@ -247,3 +247,88 @@ export const deleteProdutoById = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await db.delete(produtos).where(eq(produtos.id, data.id));
   });
+
+/**
+ * Inserção em massa (importação): produtos + elenco + licenciamentos + reexibições.
+ *
+ * Importante: o PostgreSQL aceita no máximo ~65.535 parâmetros por statement.
+ * Por isso cada tabela é inserida em sub-blocos limitados por (linhas × colunas),
+ * bem abaixo do teto. Itens de elenco com FKs incompletas são descartados
+ * (mesma regra do upsert individual). Ignora conflitos de id (registros novos).
+ */
+export const bulkInsertProdutos = createServerFn({ method: "POST" })
+  .validator(z.array(produtoSchema))
+  .handler(async ({ data }) => {
+    if (data.length === 0) return;
+
+    const insertChunked = async <T extends Record<string, unknown>>(
+      table: typeof produtos | typeof elencoItems | typeof licenciamentos | typeof reexibicoes,
+      rows: T[],
+      perChunk: number,
+    ) => {
+      for (let i = 0; i < rows.length; i += perChunk) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        await db.insert(table).values(rows.slice(i, i + perChunk) as any).onConflictDoNothing();
+      }
+    };
+
+    // 1) Produtos (FK de elenco/licenciamentos/reexibições) — ~11 colunas
+    await insertChunked(produtos, data.map((d) => ({
+      id: d.id,
+      tipoObraId: d.tipoObraId,
+      titulo: d.titulo,
+      numeroCapitulos: d.numeroCapitulos,
+      dataInicioGravacao: d.dataInicioGravacao,
+      dataFimGravacao: d.dataFimGravacao,
+      dataInicioExibicao: d.dataInicioExibicao,
+      dataFimExibicao: d.dataFimExibicao,
+      totalPagoElenco: d.totalPagoElenco ?? null,
+      status: d.status,
+      criadoEm: new Date(d.criadoEm),
+      atualizadoEm: new Date(d.atualizadoEm),
+    })), 4000);
+
+    // 2) Elenco — 7 colunas → blocos de 8.000 (56k params)
+    await insertChunked(elencoItems, data.flatMap((d) =>
+      d.elenco
+        .filter((e) => e.contratoId && e.pessoaId && e.funcaoId)
+        .map((e) => ({
+          id: e.id,
+          produtoId: d.id,
+          contratoId: e.contratoId,
+          pessoaId: e.pessoaId,
+          funcaoId: e.funcaoId,
+          papel: e.papel,
+          fotos: e.fotos ?? [],
+        })),
+    ), 8000);
+
+    // 3) Licenciamentos — 6 colunas → blocos de 8.000
+    await insertChunked(licenciamentos, data.flatMap((d) =>
+      d.licenciamentos.map((l) => ({
+        id: l.id,
+        produtoId: d.id,
+        contratoId: l.contratoId ?? null,
+        orcamentoId: l.orcamentoId ?? null,
+        ordem: l.ordem ?? null,
+        dataBase: l.dataBase ?? null,
+        observacoes: l.observacoes ?? null,
+      })),
+    ), 8000);
+
+    // 4) Reexibições — 10 colunas → blocos de 5.000
+    await insertChunked(reexibicoes, data.flatMap((d) =>
+      d.reexibicoes.map((r) => ({
+        id: r.id,
+        produtoId: d.id,
+        data: r.data,
+        orcamentoId: r.orcamentoId ?? null,
+        ordem: r.ordem ?? null,
+        dataBase: r.dataBase ?? null,
+        capitulosReexibidos: r.capitulosReexibidos ?? null,
+        canal: r.canal ?? null,
+        horario: r.horario ?? null,
+        observacoes: r.observacoes ?? null,
+      })),
+    ), 5000);
+  });

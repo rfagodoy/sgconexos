@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { Conexo, ConexoAudit } from "./types";
 import type { Produto } from "@/lib/produtos/types";
 import { getProduto, updateProduto } from "@/lib/produtos/store";
+import { origemDespesaStore } from "@/lib/lookups/stores";
 import {
   listConexos,
   listConexosAudit,
@@ -11,6 +12,21 @@ import {
   substituirConexos,
   upsertConexoAudit,
 } from "./actions";
+
+/**
+ * Resolve o id do cadastro "Origem da despesa" cujo nome corresponde ao termo
+ * (ex.: "venda", "reexib"). Usado para preencher a coluna "Origem" quando o
+ * conexo é gerado a partir de um produto. Retorna undefined quando o cadastro
+ * não está carregado ou não há item correspondente — nesse caso a coluna ainda
+ * é exibida corretamente por derivação (ver buildRow em derive.ts).
+ */
+function origemDespesaIdPorTermo(termo: string): string | undefined {
+  const itens = origemDespesaStore.list();
+  const norm = (s: string) => s.toLowerCase();
+  const exato = itens.find((o) => norm(o.nome) === termo);
+  if (exato) return exato.id;
+  return itens.find((o) => norm(o.nome).includes(termo))?.id;
+}
 
 // ─── Estado em memória ────────────────────────────────────────────────────────
 
@@ -49,6 +65,25 @@ async function initFromDB() {
   } catch (err) {
     console.error("[conexos] falha ao carregar do banco:", err);
     initialized = false;
+  }
+}
+
+/** Recarrega conexos e auditoria do banco (usado após importação em massa). */
+export async function reloadConexos(): Promise<void> {
+  try {
+    const [dbItems, dbAudit] = await Promise.all([listConexos(), listConexosAudit()]);
+    items = dbItems;
+    audit = dbAudit;
+    usedIds = new Set(items.map((c) => c.id));
+    const maxNumeric = items.reduce((acc, c) => {
+      const n = parseInt(c.id, 10);
+      return Number.isFinite(n) && n > acc ? n : acc;
+    }, 0);
+    seq = maxNumeric + 1;
+    initialized = true;
+    emit();
+  } catch (err) {
+    console.error("[conexos] falha ao recarregar do banco:", err);
   }
 }
 
@@ -119,7 +154,8 @@ export function updateConexo(id: string, patch: Partial<Conexo>): Conexo | undef
   emit();
   if (updated) {
     const snapshot = updated;
-    upsertConexo({ data: snapshot }).catch(() => {
+    upsertConexo({ data: snapshot }).catch((err) => {
+      console.error("[conexos] falha ao salvar conexo", id, err);
       // rollback
       if (prev) {
         items = items.map((c) => (c.id === id ? prev : c));
@@ -132,6 +168,7 @@ export function updateConexo(id: string, patch: Partial<Conexo>): Conexo | undef
 
 export function createConexoManual(
   partial: Partial<Conexo> & { produtoId: string },
+  opts?: { usuario?: string; usuarioNome?: string; viaImportacao?: boolean },
 ): Conexo {
   const id = nextConexoId();
   const novo: Conexo = {
@@ -152,9 +189,13 @@ export function createConexoManual(
     produtoId: novo.produtoId,
     origem: novo.origem,
     quantidade: 1,
-    detalhes: `Inclusão manual de conexo ${novo.id}`,
+    detalhes: opts?.viaImportacao
+      ? `Inclusão via importação de conexo ${novo.id}`
+      : `Inclusão manual de conexo ${novo.id}`,
     criadoEm: new Date().toISOString(),
-    tipo: "GERACAO",
+    usuario: opts?.usuario,
+    usuarioNome: opts?.usuarioNome,
+    tipo: opts?.viaImportacao ? "IMPORTACAO" : "GERACAO",
   };
   audit = [entry, ...audit];
 
@@ -531,6 +572,7 @@ export function gerarConexosVenda(
 
   const now = new Date().toISOString();
   const primeiroLicVenda = produto.licenciamentos.find((l) => l.contratoId);
+  const origemDespesaVendaId = origemDespesaIdPorTermo("venda");
 
   const novos: Conexo[] = produto.elenco.map((e) => ({
     id: nextConexoId(),
@@ -541,6 +583,7 @@ export function gerarConexosVenda(
     funcaoId: e.funcaoId,
     papel: e.papel,
     origem: "VENDA",
+    origemDespesaId: origemDespesaVendaId,
     licenciamentoId: primeiroLicVenda?.id,
     dataInicioGravacao: produto.dataInicioGravacao,
     criadoEm: now,
@@ -595,6 +638,7 @@ export function gerarConexosReexibicao(
   });
 
   const now = new Date().toISOString();
+  const origemDespesaReexibicaoId = origemDespesaIdPorTermo("reexib");
   const novos: Conexo[] = [];
   for (const rx of reexibicoes) {
     for (const e of produto.elenco) {
@@ -607,6 +651,7 @@ export function gerarConexosReexibicao(
         funcaoId: e.funcaoId,
         papel: e.papel,
         origem: "REEXIBICAO",
+        origemDespesaId: origemDespesaReexibicaoId,
         reexibicaoId: rx.id,
         dataInicioGravacao: produto.dataInicioGravacao,
         criadoEm: now,

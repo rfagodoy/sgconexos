@@ -5,6 +5,7 @@ import type { LookupTableActions } from "./actions";
 export interface LookupStore {
   use: () => LookupItem[];
   list: () => LookupItem[];
+  reload: () => Promise<void>;
   codeMode: "auto" | "manual";
   codeLength: number;
   create: (input: { nome: string; codigo?: string; extra?: Record<string, string> }) => LookupItem;
@@ -93,13 +94,22 @@ export function createLookupStore(opts: {
     list() {
       return items;
     },
+    async reload() {
+      try {
+        items = await actions.listAll();
+        initialized = true;
+        notify();
+      } catch (err) {
+        console.error(`[${storageKey}] falha ao recarregar do banco:`, err);
+      }
+    },
     nextCodigo,
     isCodigoTaken,
     create({ nome, codigo, extra }) {
       const now = new Date().toISOString();
       const code = codeMode === "auto" ? nextCodigo() : (codigo ?? "").trim();
       const item: LookupItem = {
-        id: `${storageKey}-${Date.now().toString(36)}`,
+        id: `${storageKey}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
         codigo: code,
         nome,
         extra,

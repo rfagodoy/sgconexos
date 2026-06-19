@@ -37,7 +37,7 @@ import {
   toggleStatusProduto,
 } from "@/lib/produtos/store";
 import { fmtBRL } from "@/lib/produtos/types";
-import { tiposObraStore, funcoesStore, orcamentoStore } from "@/lib/lookups/stores";
+import { tiposObraStore, funcoesStore, orcamentoStore, origemDespesaStore } from "@/lib/lookups/stores";
 import { usePessoas } from "@/lib/pessoas/store";
 import { useContratos } from "@/lib/contratos/store";
 import { gerarConexosVenda, useConexosByProduto } from "@/lib/conexos/store";
@@ -60,6 +60,8 @@ function ProdutoDetalhePage() {
   const tiposObra = tiposObraStore.use();
   const funcoes = funcoesStore.use();
   const orcamentos = orcamentoStore.use();
+  // Carrega "Origem da despesa" para preencher a coluna Origem ao gerar conexos.
+  origemDespesaStore.use();
   const pessoas = usePessoas();
   const contratos = useContratos();
   const { user } = useAuth();

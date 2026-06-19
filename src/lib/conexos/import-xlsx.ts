@@ -11,6 +11,7 @@
  *   - ID existente → atualização (apenas campos editáveis são aplicados)
  *   - ID desconhecido → erro
  *   - Campos obrigatórios para inclusão: produto, participante, origem
+ *   - Produto inexistente → é criado automaticamente (exige Tipo de obra preenchido)
  *   - Se houver erros, devolve arquivo xlsx com células problemáticas em vermelho
  */
 import ExcelJS from "exceljs";
@@ -92,6 +93,7 @@ export interface ImportDeps {
   situacoes: LookupItem[];
   origemDespesa: LookupItem[];
   indices: LookupItem[];
+  tiposObra: LookupItem[];
   /** Funções para auto-criar registros ausentes em cada tabela de lookup. */
   createLookup: {
     tiposSolicitacao: (nome: string) => LookupItem;
@@ -108,22 +110,45 @@ export interface PessoaToCreate {
   cnpj?: string;
 }
 
+/** Produto a ser criado automaticamente quando não existir no cadastro. */
+export interface ProdutoToCreate {
+  titulo: string;
+  /** Nome do tipo de obra (resolvido/criado no cadastro na confirmação). */
+  tipoObraNome: string;
+  numeroCapitulos: number;
+  dataInicioGravacao: string;
+  dataFimGravacao: string;
+  dataInicioExibicao: string;
+  dataFimExibicao: string;
+  totalPagoElenco?: number;
+}
+
 export interface ImportCreate {
+  /** Vazio quando o produto ainda será criado (ver produtoToCreate). */
   produtoId: string;
   pessoaId: string;
   origem: OrigemConexo;
   fields: Partial<Conexo>;
+  /** Valores crus por id técnico de coluna (usados para montar elenco/licenciamento). */
+  cells: Record<string, string>;
   // para exibição no preview
   produto: string;
   participante: string;
   origemLabel: string;
   /** Preenchido quando o participante não existe e será criado automaticamente. */
   pessoaToCreate?: PessoaToCreate;
+  /** Preenchido quando o produto não existe e será criado automaticamente. */
+  produtoToCreate?: ProdutoToCreate;
 }
 
 export interface ImportUpdate {
   id: string;
-  changes: Partial<Conexo>;
+  /**
+   * Valores crus por id técnico de coluna (apenas células preenchidas).
+   * Reaplicados na confirmação como na edição em tela — inclusive nos
+   * cadastros relacionados (produto, contrato, licenciamento, reexibição).
+   */
+  cells: Record<string, string>;
   changedFields: Array<{ field: string; before: unknown; after: unknown }>;
   current: Conexo;
 }
@@ -351,7 +376,18 @@ export async function parseAndImportXLSX(
 
   const produtoColIdx    = fieldIds.findIndex((f) => f === "produto");
   const participanteColIdx = fieldIds.findIndex((f) => f === "participante");
-  const origemColIdx     = fieldIds.findIndex((f) => f === "origemLabel");
+  // A coluna "Origem" é a `origemDespesa` (cadastro Origem da despesa); aceita
+  // também o id legado `origemLabel` para compatibilidade com arquivos antigos.
+  const origemColIdx     = fieldIds.findIndex((f) => f === "origemDespesa" || f === "origemLabel");
+
+  // Colunas do produto — usadas para criar o produto quando ele não existir.
+  const tipoObraColIdx            = fieldIds.findIndex((f) => f === "tipoObra");
+  const numeroCapitulosColIdx     = fieldIds.findIndex((f) => f === "numeroCapitulos");
+  const dataInicioGravacaoColIdx  = fieldIds.findIndex((f) => f === "dataInicioGravacao");
+  const dataFimGravacaoColIdx     = fieldIds.findIndex((f) => f === "dataFimGravacao");
+  const dataInicioExibicaoColIdx  = fieldIds.findIndex((f) => f === "dataInicioExibicao");
+  const dataFimExibicaoColIdx     = fieldIds.findIndex((f) => f === "dataFimExibicao");
+  const totalPagoElencoColIdx     = fieldIds.findIndex((f) => f === "totalPagoElenco");
 
   const dataRows = allRows.slice(2);
   const issues: ImportIssue[] = [];
@@ -360,6 +396,8 @@ export async function parseAndImportXLSX(
   let totalRows = 0;
   // Rastreia participantes novos neste lote para não duplicar
   const pessoasNovasBatch = new Map<string, PessoaToCreate>();
+  // Rastreia produtos novos neste lote para não duplicar
+  const produtosNovosBatch = new Map<string, ProdutoToCreate>();
   // Cache de lookups criados neste lote (storeKey → nome_lower → item)
   const createdLookups: Record<string, Map<string, LookupItem>> = {};
 
@@ -397,9 +435,35 @@ export async function parseAndImportXLSX(
         const produto = deps.produtos.find(
           (p) => p.titulo.toLowerCase() === produtoName.toLowerCase()
         );
+
+        // Produto inexistente → será criado na confirmação (exige Tipo de obra).
+        let produtoToCreate: ProdutoToCreate | undefined;
         if (!produto) {
-          issues.push({ rowIndex, colIndex: produtoColIdx >= 0 ? produtoColIdx + 1 : undefined, fieldId: "produto", message: `Produto "${produtoName}" não encontrado no sistema.` });
-          hasError = true;
+          const produtoLower = produtoName.toLowerCase();
+          const tipoObraNome = tipoObraColIdx >= 0 ? (row[tipoObraColIdx] ?? "").trim() : "";
+          if (produtosNovosBatch.has(produtoLower)) {
+            produtoToCreate = produtosNovosBatch.get(produtoLower);
+          } else if (!tipoObraNome) {
+            issues.push({ rowIndex, colIndex: tipoObraColIdx >= 0 ? tipoObraColIdx + 1 : (produtoColIdx >= 0 ? produtoColIdx + 1 : undefined), fieldId: "tipoObra", message: `Para criar o produto "${produtoName}" é obrigatório informar o Tipo de obra.` });
+            hasError = true;
+          } else {
+            const numCapStr = numeroCapitulosColIdx >= 0 ? (row[numeroCapitulosColIdx] ?? "").trim() : "";
+            const totStr    = totalPagoElencoColIdx >= 0 ? (row[totalPagoElencoColIdx] ?? "").trim() : "";
+            const numCap = numCapStr ? parseNumberBR(numCapStr) : NaN;
+            const tot    = totStr ? parseNumberBR(totStr) : NaN;
+            const dataCol = (idx: number) => (idx >= 0 ? (parseDateISO((row[idx] ?? "").trim()) ?? "") : "");
+            produtoToCreate = {
+              titulo: produtoName,
+              tipoObraNome,
+              numeroCapitulos: Number.isFinite(numCap) ? Math.round(numCap) : 0,
+              dataInicioGravacao: dataCol(dataInicioGravacaoColIdx),
+              dataFimGravacao: dataCol(dataFimGravacaoColIdx),
+              dataInicioExibicao: dataCol(dataInicioExibicaoColIdx),
+              dataFimExibicao: dataCol(dataFimExibicaoColIdx),
+              totalPagoElenco: Number.isFinite(tot) ? tot : undefined,
+            };
+            produtosNovosBatch.set(produtoLower, produtoToCreate);
+          }
         }
 
         const pessoa = deps.pessoas.find(
@@ -439,17 +503,25 @@ export async function parseAndImportXLSX(
           hasError = true;
         }
 
-        if (!hasError && produto && origem) {
+        if (!hasError && (produto || produtoToCreate) && origem) {
           const fields = parseEditableFields(row, fieldIds, rowIndex, deps, issues, createdLookups);
+          const cells: Record<string, string> = {};
+          fieldIds.forEach((fid, colIdx) => {
+            if (!fid || fid === "id") return;
+            const v = (row[colIdx] ?? "").trim();
+            if (v) cells[fid] = v;
+          });
           toCreate.push({
-            produtoId: produto.id,
+            produtoId: produto?.id ?? "",
             pessoaId,
             origem,
             fields,
+            cells,
             produto: produtoName,
             participante: participanteName,
             origemLabel,
             pessoaToCreate,
+            produtoToCreate,
           });
         }
       }
@@ -461,21 +533,23 @@ export async function parseAndImportXLSX(
         continue;
       }
 
-      const parsed = parseEditableFields(row, fieldIds, rowIndex, deps, issues, createdLookups);
-      const changes: Partial<Conexo> = {};
-      const changedFields: ImportUpdate["changedFields"] = [];
+      // Captura o valor cru de todas as colunas preenchidas (exceto o ID).
+      // A aplicação (na confirmação) decide para qual cadastro cada coluna vai,
+      // replicando a edição em tela.
+      const cells: Record<string, string> = {};
+      fieldIds.forEach((fid, colIdx) => {
+        if (!fid || fid === "id") return;
+        const value = (row[colIdx] ?? "").trim();
+        if (value) cells[fid] = value;
+      });
+      const changedFields = Object.keys(cells).map((f) => ({
+        field: f,
+        before: undefined,
+        after: cells[f],
+      }));
 
-      for (const [key, newVal] of Object.entries(parsed)) {
-        const conexoKey = key as keyof Conexo;
-        const oldVal = existing[conexoKey];
-        if (oldVal !== newVal) {
-          (changes as Record<string, unknown>)[conexoKey] = newVal;
-          changedFields.push({ field: key, before: oldVal, after: newVal });
-        }
-      }
-
-      if (Object.keys(changes).length > 0) {
-        toUpdate.push({ id, changes, changedFields, current: existing });
+      if (Object.keys(cells).length > 0) {
+        toUpdate.push({ id, cells, changedFields, current: existing });
       }
     }
   }

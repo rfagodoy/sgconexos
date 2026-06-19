@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { Filter, ArrowUp, ArrowDown, X, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -552,6 +553,18 @@ export function DataTable<T>({
   const [focusedCell, setFocusedCell] = useState<{ rowId: string; colId: string } | null>(null);
   const clipRef = useRef<{ rawValue: unknown; colType: ColumnType } | null>(null);
 
+  // Container rolável (usado pela virtualização das linhas)
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Debounce da busca: a digitação fica instantânea, mas a filtragem (que
+  // percorre todo o conjunto) só roda ~250ms após o usuário parar — evita
+  // recalcular sobre dezenas de milhares de linhas a cada tecla.
+  const [debouncedSearch, setDebouncedSearch] = useState(search);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 250);
+    return () => clearTimeout(t);
+  }, [search]);
+
   // Column drag-and-drop
   const dragColRef = useRef<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<string | null>(null);
@@ -569,7 +582,7 @@ export function DataTable<T>({
 
   // Filtragem (busca global + filtros por coluna)
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return rows.filter((row) => {
       if (q) {
         const hit = columns.some((c) => {
@@ -586,7 +599,7 @@ export function DataTable<T>({
       }
       return true;
     });
-  }, [rows, columns, search, filters]);
+  }, [rows, columns, debouncedSearch, filters]);
 
   // Ordenação
   const sorted = useMemo(() => {
@@ -624,6 +637,21 @@ export function DataTable<T>({
   const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
   const safePage = Math.min(page, totalPages - 1);
   const paged = sorted.slice(safePage * pageSize, safePage * pageSize + pageSize);
+
+  // ── Virtualização das linhas ──────────────────────────────────────────────
+  // Renderiza apenas as linhas visíveis (mais ~overscan), independentemente de
+  // a página ter 50 ou 150.000 linhas. É o que torna "Exibir todos" viável.
+  const rowVirtualizer = useVirtualizer({
+    count: paged.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 33,
+    overscan: 20,
+  });
+  const virtualRows = rowVirtualizer.getVirtualItems();
+  const totalSize = rowVirtualizer.getTotalSize();
+  const padTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
+  const padBottom = virtualRows.length > 0 ? totalSize - virtualRows[virtualRows.length - 1].end : 0;
+  const totalCols = columns.length + (selectionEnabled ? 1 : 0);
 
   // Totalizadores (sobre a visão filtrada inteira, não só a página)
   const totals = useMemo(() => {
@@ -683,6 +711,7 @@ export function DataTable<T>({
   return (
     <div className="space-y-2">
       <div
+        ref={scrollRef}
         className="relative overflow-auto rounded-md border bg-card outline-none"
         style={containerHeight ? { height: containerHeight } : undefined}
         tabIndex={-1}
@@ -769,19 +798,26 @@ export function DataTable<T>({
             {paged.length === 0 && (
               <tr>
                 <td
-                  colSpan={columns.length + (selectionEnabled ? 1 : 0)}
+                  colSpan={totalCols}
                   className="h-24 text-center text-muted-foreground"
                 >
                   Nenhum registro encontrado.
                 </td>
               </tr>
             )}
-            {paged.map((row, idx) => {
+            {padTop > 0 && (
+              <tr aria-hidden="true"><td colSpan={totalCols} style={{ height: padTop, padding: 0, border: 0 }} /></tr>
+            )}
+            {virtualRows.map((vi) => {
+              const row = paged[vi.index];
+              const idx = vi.index;
               const rid = getRowId(row);
               const isSelected = selected?.has(rid);
               return (
                 <tr
                   key={rid}
+                  data-index={vi.index}
+                  ref={rowVirtualizer.measureElement}
                   className={cn(
                     "border-b hover:bg-muted/40",
                     idx % 2 === 1 && "bg-muted/20",
@@ -859,6 +895,9 @@ export function DataTable<T>({
                 </tr>
               );
             })}
+            {padBottom > 0 && (
+              <tr aria-hidden="true"><td colSpan={totalCols} style={{ height: padBottom, padding: 0, border: 0 }} /></tr>
+            )}
           </tbody>
 
           {/* RODAPÉ COM TOTALIZADORES */}

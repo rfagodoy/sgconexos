@@ -318,7 +318,8 @@ export const upsertConexosBatch = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     if (data.length === 0) return;
     const rows = data.map(conexoToRow);
-    for (const chunk of chunks(rows, 200)) {
+    // ~57 colunas → 1000 linhas/insert ≈ 57k params (< 65.535 do Postgres).
+    for (const chunk of chunks(rows, 1000)) {
       await db.insert(conexosTable).values(chunk).onConflictDoUpdate({
         target: conexosTable.id,
         set: CONEXO_UPDATE_SET,
@@ -330,6 +331,30 @@ export const deleteConexoById = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data }) => {
     await db.delete(conexosTable).where(eq(conexosTable.id, data.id));
+  });
+
+/** Inserção em massa de registros de auditoria (importação). */
+export const bulkInsertAudit = createServerFn({ method: "POST" })
+  .validator(z.array(auditSchema))
+  .handler(async ({ data }) => {
+    if (data.length === 0) return;
+    const rows = data.map((a) => ({
+      id: a.id,
+      produtoId: a.produtoId,
+      origem: a.origem,
+      quantidade: a.quantidade,
+      detalhes: a.detalhes ?? null,
+      criadoEm: new Date(a.criadoEm),
+      usuario: a.usuario ?? null,
+      usuarioNome: a.usuarioNome ?? null,
+      tipo: a.tipo ?? null,
+      arquivoNome: a.arquivoNome ?? null,
+      erros: a.erros ?? null,
+      avisos: a.avisos ?? null,
+    }));
+    for (const chunk of chunks(rows, 4000)) {
+      await db.insert(auditTable).values(chunk).onConflictDoNothing();
+    }
   });
 
 export const deleteConexosByIds = createServerFn({ method: "POST" })

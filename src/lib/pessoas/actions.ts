@@ -113,3 +113,15 @@ export const deletePessoaById = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await db.delete(pessoas).where(eq(pessoas.id, data.id));
   });
+
+/** Inserção em massa (importação). Ignora conflitos de id (registros novos). */
+export const bulkInsertPessoas = createServerFn({ method: "POST" })
+  .validator(z.array(pessoaSchema))
+  .handler(async ({ data }) => {
+    if (data.length === 0) return;
+    const rows = data.map(makeVals);
+    // ~14 colunas → 4000 linhas/insert ≈ 56k params.
+    for (let i = 0; i < rows.length; i += 4000) {
+      await db.insert(pessoas).values(rows.slice(i, i + 4000)).onConflictDoNothing();
+    }
+  });

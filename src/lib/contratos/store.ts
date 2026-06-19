@@ -31,6 +31,18 @@ async function initFromDB() {
   }
 }
 
+/** Recarrega contratos do banco (usado após importação em massa). */
+export async function reloadContratos(): Promise<void> {
+  try {
+    items = await listContratos();
+    initialized = true;
+    loading = false;
+    notify();
+  } catch (err) {
+    console.error("[contratos] falha ao recarregar do banco:", err);
+  }
+}
+
 export function useContratos(): Contrato[] {
   if (typeof window !== "undefined") {
     initFromDB();
@@ -60,7 +72,7 @@ export function createContrato(
   const now = new Date().toISOString();
   const c: Contrato = {
     ...input,
-    id: `c-${Date.now().toString(36)}`,
+    id: `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     criadoEm: now,
     atualizadoEm: now,
   };

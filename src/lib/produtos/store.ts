@@ -32,6 +32,18 @@ async function initFromDB() {
   }
 }
 
+/** Recarrega produtos do banco (usado após importação em massa). */
+export async function reloadProdutos(): Promise<void> {
+  try {
+    items = await listProdutos();
+    initialized = true;
+    loading = false;
+    notify();
+  } catch (err) {
+    console.error("[produtos] falha ao recarregar do banco:", err);
+  }
+}
+
 export function useProdutos(): Produto[] {
   if (typeof window !== "undefined") {
     initFromDB();
@@ -61,7 +73,7 @@ export function createProduto(
   const now = new Date().toISOString();
   const p: Produto = {
     ...input,
-    id: `pr-${Date.now().toString(36)}`,
+    id: `pr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     criadoEm: now,
     atualizadoEm: now,
   };
