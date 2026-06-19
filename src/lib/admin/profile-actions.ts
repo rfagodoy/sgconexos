@@ -31,7 +31,7 @@ function toProfile(r: {
 }): AccessProfile {
   return {
     id: r.id, name: r.name, description: r.description,
-    permissions: (r.permissions as string[]) ?? [],
+    permissions: (r.permissions as unknown as import("@/lib/auth/permission-types").Permissao[]) ?? [],
     isSystem: r.isSystem,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),

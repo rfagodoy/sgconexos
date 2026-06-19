@@ -94,7 +94,7 @@ export function extractUpdateRow(row: ConexoRow): Record<string, unknown> {
       case "__produto": result[col.key] = row.produto ?? ""; break;
       case "__participante": result[col.key] = row.participante ?? ""; break;
       case "__bloqueado": result[col.key] = row.bloqueado ? "SIM" : ""; break;
-      case "dcAberto": result[col.key] = (row.dcBruto ?? 0) - (row.dcPagos ?? 0); break;
+      case "dcAberto": result[col.key] = ""; break;
       default: result[col.key] = (row as unknown as Record<string, unknown>)[col.key] ?? ""; break;
     }
   }

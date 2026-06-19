@@ -69,7 +69,7 @@ function ChangePasswordPage() {
     setSaving(true);
     try {
       const { changePasswordAction } = await import("@/lib/admin/user-actions");
-      await changePasswordAction({ data: { login: user.username, newPassword: nova } });
+      await changePasswordAction({ data: { login: user!.username, newPassword: nova } });
       patchSession({ mustChangePassword: false });
       window.location.assign("/");
     } catch {
