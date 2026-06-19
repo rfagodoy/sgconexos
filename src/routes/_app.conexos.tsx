@@ -187,7 +187,7 @@ function ConexosPage() {
 
       // ── PESSOA / ELENCO ───────────────────────────────────────────────────
       { id: "participante",         header: "Participante",          type: "text",   accessor: (r) => r.participante,         width: 200, sticky: true, editable: true },
-      { id: "funcao",               header: "Função",                type: "text",   accessor: (r) => r.funcao,               width: 160, editable: true },
+      { id: "funcao",               header: "Função",                type: "enum",   accessor: (r) => r.funcao,               width: 160, editable: true, editOptions: funcoes.map((f) => ({ value: f.id, label: f.nome })) },
       { id: "papel",                header: "Papel",                 type: "text",   accessor: (r) => r.papel,                width: 160, editable: true },
 
       // ── CONTRATO VENDA ────────────────────────────────────────────────────
@@ -195,7 +195,7 @@ function ConexosPage() {
       { id: "contratoVendaNumeroSUse",   header: "Cadastro sUse — Contrato licenciamento", type: "text", accessor: (r) => r.contratoVendaNumeroSUse, width: 240, editable: true },
 
       // ── LICENCIAMENTO ─────────────────────────────────────────────────────
-      { id: "licenciamentoOrcamento",    header: "Orçamento",                          type: "text", accessor: (r) => r.licenciamentoOrcamento,    width: 160, editable: true },
+      { id: "licenciamentoOrcamento",    header: "Orçamento (Venda)",                  type: "enum", accessor: (r) => r.licenciamentoOrcamento,    width: 180, editable: true, editOptions: orcamentos.map((o) => ({ value: o.id, label: `${o.codigo} — ${o.nome}` })) },
       { id: "licenciamentoOrdem",        header: "Ordem",                              type: "text", accessor: (r) => r.licenciamentoOrdem,        width: 100, editable: true },
       { id: "licenciamentoDataBase",     header: "Data base (Licenciamento)",          type: "date", accessor: (r) => r.licenciamentoDataBase,     width: 180, editable: true },
       { id: "licenciamentoObservacoes",  header: "Observações (Licenciamento)",        type: "text", accessor: (r) => r.licenciamentoObservacoes,  width: 220, editable: true },
@@ -203,7 +203,7 @@ function ConexosPage() {
       // ── REEXIBIÇÃO ────────────────────────────────────────────────────────
       { id: "dataReexibicao",            header: "Data da reexibição",                 type: "date",   accessor: (r) => r.dataReexibicao,           width: 160, editable: true },
       { id: "reexibicaoDataBase",        header: "Data base (Reexibição)",             type: "date",   accessor: (r) => r.reexibicaoDataBase,        width: 180, editable: true },
-      { id: "reexibicaoOrcamento",       header: "Orçamento",                          type: "text",   accessor: (r) => r.reexibicaoOrcamento,       width: 160, editable: true },
+      { id: "reexibicaoOrcamento",       header: "Orçamento (Reexibição)",             type: "enum",   accessor: (r) => r.reexibicaoOrcamento,       width: 200, editable: true, editOptions: orcamentos.map((o) => ({ value: o.id, label: `${o.codigo} — ${o.nome}` })) },
       { id: "reexibicaoOrdem",           header: "Ordem",                              type: "text",   accessor: (r) => r.reexibicaoOrdem,           width: 100, editable: true },
       { id: "capitulosReexibidos",       header: "Capítulos reexibidos",               type: "number", accessor: (r) => r.capitulosReexibidos,       width: 160, editable: true },
       { id: "reexibicaoObservacoes",     header: "Observações (Reexibição)",           type: "text",   accessor: (r) => r.reexibicaoObservacoes,     width: 220, editable: true },
@@ -233,7 +233,7 @@ function ConexosPage() {
       }));
 
     return [...withOverrides, ...customCols];
-  }, [columnsCfg, tiposObra]);
+  }, [columnsCfg, tiposObra, funcoes, orcamentos]);
 
   // ── METADADOS PARA O GERENCIADOR DE COLUNAS ───────────────────────────────
   //
@@ -389,8 +389,7 @@ function ConexosPage() {
     // ── ELENCO ────────────────────────────────────────────────────────────────
     if (colId === "papel") { updateConexo(rowId, { papel: str(value) ?? "" }); return; }
     if (colId === "funcao") {
-      const found = funcoes.find((f) => f.nome.toLowerCase() === value.toLowerCase());
-      if (found) updateConexo(rowId, { funcaoId: found.id });
+      updateConexo(rowId, { funcaoId: (value as string) || undefined });
       return;
     }
 
@@ -417,8 +416,7 @@ function ConexosPage() {
           if (colId === "licenciamentoDataBase")      return { ...l, dataBase: str(value) };
           if (colId === "licenciamentoObservacoes")   return { ...l, observacoes: str(value) };
           if (colId === "licenciamentoOrcamento") {
-            const found = orcamentos.find((o) => o.nome.toLowerCase() === value.toLowerCase());
-            return { ...l, orcamentoId: found?.id };
+            return { ...l, orcamentoId: (value as string) || undefined };
           }
           return l;
         });
@@ -439,8 +437,7 @@ function ConexosPage() {
           if (colId === "reexibicaoObservacoes") return { ...r, observacoes: str(value) };
           if (colId === "capitulosReexibidos")   return { ...r, capitulosReexibidos: num(value) ?? undefined };
           if (colId === "reexibicaoOrcamento") {
-            const found = orcamentos.find((o) => o.nome.toLowerCase() === value.toLowerCase());
-            return { ...r, orcamentoId: found?.id };
+            return { ...r, orcamentoId: (value as string) || undefined };
           }
           return r;
         });
