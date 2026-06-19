@@ -9,6 +9,7 @@ export const Route = createFileRoute("/_app/cadastros/tipos-obra")({
       description="Classificação dos tipos de obras controladas pelo sistema."
       nomeLabel="Tipo de obra"
       store={tiposObraStore}
+      permissionPrefix="cadastros.tipos_obra"
     />
   ),
 });

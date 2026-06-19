@@ -23,6 +23,7 @@ export interface ColumnDef<T> {
   tooltip?: string;
   editable?: boolean;
   editOptions?: { value: string; label: string }[];
+  editOptionsRequired?: boolean;
   computed?: boolean;
 }
 
@@ -61,6 +62,9 @@ export interface DataTableProps<T> {
   selected?: Set<string>;
   onSelectedChange?: (s: Set<string>) => void;
   onCellEdit?: (rowId: string, colId: string, value: string) => void;
+  onColumnReorder?: (fromId: string, toId: string) => void;
+  /** CSS height of the scroll container. Defaults to calc(100vh - 15rem). */
+  containerHeight?: string;
 }
 
 // ─── FORMATADORES ────────────────────────────────────────────────────────────
@@ -490,7 +494,7 @@ function InlineCellEditor({
         onKeyDown={handleKeyDown}
         onClick={(e) => e.stopPropagation()}
       >
-        <option value="">—</option>
+        {!col.editOptionsRequired && <option value="">—</option>}
         {col.editOptions.map((o) => (
           <option key={o.value} value={o.value}>{o.label}</option>
         ))}
@@ -533,6 +537,8 @@ export function DataTable<T>({
   selected,
   onSelectedChange,
   onCellEdit,
+  onColumnReorder,
+  containerHeight = "calc(100vh - 15rem)",
 }: DataTableProps<T>) {
   const selectionEnabled = !!onSelectedChange;
 
@@ -541,6 +547,14 @@ export function DataTable<T>({
   const [sort, setSort] = useState<{ id: string; dir: SortDir }>({ id: "", dir: null });
   const [filtersState, setFiltersState] = useState<Record<string, FilterValue | undefined>>({});
   const [page, setPage] = useState(0);
+
+  // Copy-paste like Excel
+  const [focusedCell, setFocusedCell] = useState<{ rowId: string; colId: string } | null>(null);
+  const clipRef = useRef<{ rawValue: unknown; colType: ColumnType } | null>(null);
+
+  // Column drag-and-drop
+  const dragColRef = useRef<string | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<string | null>(null);
 
   const filters = filtersProp ?? filtersState;
   const setFilters = (
@@ -639,9 +653,41 @@ export function DataTable<T>({
   const stickyLeft = (left: number | undefined) =>
     left !== undefined ? (left + (selectionEnabled ? 36 : 0)) : undefined;
 
+  function handleTableKeyDown(e: React.KeyboardEvent) {
+    if (!focusedCell) return;
+    const col = columns.find((c) => c.id === focusedCell.colId);
+    if (!col) return;
+
+    if ((e.ctrlKey || e.metaKey) && e.key === "c") {
+      // Find the row
+      const row = paged.find((r) => getRowId(r) === focusedCell.rowId);
+      if (!row) return;
+      const raw = col.accessor(row);
+      clipRef.current = { rawValue: raw, colType: col.type };
+      const formatted = defaultFormatter(col.type, raw);
+      navigator.clipboard.writeText(formatted === "—" ? "" : formatted).catch(() => {});
+      e.preventDefault();
+    }
+
+    if ((e.ctrlKey || e.metaKey) && e.key === "v") {
+      if (!col.editable || !onCellEdit || !clipRef.current) return;
+      const { rawValue, colType } = clipRef.current;
+      let pasteVal = rawValue == null ? "" : String(rawValue === "—" ? "" : rawValue);
+      // For date columns, ensure ISO format slice
+      if (colType === "date" && typeof rawValue === "string") pasteVal = rawValue.slice(0, 10);
+      onCellEdit(focusedCell.rowId, focusedCell.colId, pasteVal);
+      e.preventDefault();
+    }
+  }
+
   return (
     <div className="space-y-2">
-      <div className="relative max-h-[70vh] overflow-auto rounded-md border bg-card">
+      <div
+        className="relative overflow-auto rounded-md border bg-card outline-none"
+        style={containerHeight ? { height: containerHeight } : undefined}
+        tabIndex={-1}
+        onKeyDown={handleTableKeyDown}
+      >
         <table className="w-max min-w-full caption-bottom text-xs">
 
           {/* CABEÇALHO */}
@@ -665,10 +711,23 @@ export function DataTable<T>({
                 <th
                   key={col.id}
                   className={cn(
-                    "border-b px-2 py-1.5 text-left font-medium text-muted-foreground",
+                    "border-b px-2 py-1.5 text-left font-medium text-muted-foreground select-none transition-colors",
                     col.sticky && "sticky z-10 bg-muted/95",
+                    onColumnReorder && !col.sticky && "cursor-grab active:cursor-grabbing",
+                    dragOverCol === col.id && dragColRef.current !== col.id && "bg-primary/10",
                   )}
                   style={{ minWidth: col.width ?? 140, left: stickyLeft(left) }}
+                  draggable={!!onColumnReorder && !col.sticky}
+                  onDragStart={() => { dragColRef.current = col.id; }}
+                  onDragOver={(e) => { if (!onColumnReorder || col.sticky) return; e.preventDefault(); setDragOverCol(col.id); }}
+                  onDragLeave={() => setDragOverCol(null)}
+                  onDrop={() => {
+                    if (!onColumnReorder || !dragColRef.current || dragColRef.current === col.id) return;
+                    onColumnReorder(dragColRef.current, col.id);
+                    dragColRef.current = null;
+                    setDragOverCol(null);
+                  }}
+                  onDragEnd={() => { dragColRef.current = null; setDragOverCol(null); }}
                 >
                   <div className="flex items-center gap-1">
                     <button
@@ -750,6 +809,7 @@ export function DataTable<T>({
                   {colsWithSticky.map(({ col, left }) => {
                     const v = col.accessor(row);
                     const isEditing = editingCell?.rowId === rid && editingCell?.colId === col.id;
+                    const isFocused = focusedCell?.rowId === rid && focusedCell?.colId === col.id;
                     const content = col.render ? col.render(row) : defaultFormatter(col.type, v);
                     const isNumeric = col.type === "money" || col.type === "number" || col.type === "percent";
                     return (
@@ -760,9 +820,12 @@ export function DataTable<T>({
                           !isEditing && isNumeric && "text-right tabular-nums",
                           col.sticky && "sticky z-[1] bg-card",
                           col.editable && !isEditing && "cursor-text hover:ring-1 hover:ring-inset hover:ring-primary/40",
+                          isFocused && !isEditing && "ring-2 ring-inset ring-primary/60",
                         )}
                         style={{ minWidth: col.width ?? 140, left: stickyLeft(left) }}
                         onClick={(e) => {
+                          // Always set focused cell on click
+                          setFocusedCell({ rowId: rid, colId: col.id });
                           if (!col.editable || !onCellEdit || isEditing) return;
                           e.stopPropagation();
                           let init = "";

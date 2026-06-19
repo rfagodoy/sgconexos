@@ -1,0 +1,85 @@
+import http from "http";
+import { readFileSync, existsSync, statSync, createReadStream } from "fs";
+import { join, extname } from "path";
+import { fileURLToPath } from "url";
+
+const __dirname = fileURLToPath(new URL(".", import.meta.url));
+
+// Carrega variáveis do .env
+try {
+  const env = readFileSync(join(__dirname, ".env"), "utf8");
+  for (const line of env.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const idx = trimmed.indexOf("=");
+    if (idx === -1) continue;
+    const key = trimmed.slice(0, idx).trim();
+    const val = trimmed.slice(idx + 1).trim();
+    if (!(key in process.env)) process.env[key] = val;
+  }
+} catch {}
+
+const { default: server } = await import("./dist/server/server.js");
+
+const STATIC_DIR = join(__dirname, "dist/client");
+
+const MIME = {
+  ".js":   "application/javascript",
+  ".mjs":  "application/javascript",
+  ".css":  "text/css",
+  ".html": "text/html",
+  ".svg":  "image/svg+xml",
+  ".png":  "image/png",
+  ".ico":  "image/x-icon",
+  ".woff": "font/woff",
+  ".woff2":"font/woff2",
+  ".json": "application/json",
+};
+
+const PORT = process.env.PORT || 3000;
+
+http.createServer(async (req, res) => {
+  // Serve arquivos estáticos de dist/client/
+  const filePath = join(STATIC_DIR, req.url.split("?")[0]);
+  if (existsSync(filePath) && statSync(filePath).isFile()) {
+    const ext = extname(filePath);
+    res.setHeader("Content-Type", MIME[ext] || "application/octet-stream");
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    createReadStream(filePath).pipe(res);
+    return;
+  }
+
+  // Tudo o resto vai para o servidor SSR
+  const host = req.headers.host || `localhost:${PORT}`;
+  const url = `http://${host}${req.url}`;
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(req.headers)) {
+    if (Array.isArray(v)) v.forEach((val) => headers.append(k, val));
+    else if (v != null) headers.set(k, v);
+  }
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const body = chunks.length > 0 ? Buffer.concat(chunks) : null;
+
+  const request = new Request(url, {
+    method: req.method,
+    headers,
+    body: req.method === "GET" || req.method === "HEAD" ? null : body,
+    duplex: "half",
+  });
+
+  try {
+    const response = await server.fetch(request, {}, {});
+    res.statusCode = response.status;
+    for (const [key, value] of response.headers.entries()) {
+      if (key.toLowerCase() !== "content-encoding") res.setHeader(key, value);
+    }
+    res.end(Buffer.from(await response.arrayBuffer()));
+  } catch (err) {
+    console.error("[server] erro:", err);
+    res.statusCode = 500;
+    res.end("Internal Server Error");
+  }
+}).listen(PORT, () => {
+  console.log(`✓ Servidor rodando em http://localhost:${PORT}`);
+});

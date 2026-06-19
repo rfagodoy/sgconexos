@@ -7,8 +7,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -33,7 +31,6 @@ const LABELS: Record<string, string> = {
   produtos: "Produtos",
   conexos: "Conexos",
   importacoes: "Importações",
-  exportacoes: "Exportações",
   administracao: "Administração",
 };
 
@@ -58,18 +55,22 @@ export function AppHeader() {
   };
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-card px-4">
-      <SidebarTrigger className="-ml-1" />
+    <header className="sticky top-0 z-30 flex h-[72px] items-center gap-3 border-b border-sidebar-border bg-sidebar px-4 text-sidebar-foreground">
 
-      <nav className="hidden items-center gap-1 text-sm text-muted-foreground md:flex">
-        <Link to="/" className="flex items-center gap-1 hover:text-foreground">
+      <SidebarTrigger className="-ml-1 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground" />
+
+      <nav className="hidden items-center gap-1 text-sm text-sidebar-foreground/60 md:flex">
+        <Link to="/" className="flex items-center gap-1 hover:text-sidebar-foreground transition-colors">
           <Home className="h-3.5 w-3.5" />
           <span>Início</span>
         </Link>
         {segments.map((seg, i) => (
           <span key={i} className="flex items-center gap-1">
-            <ChevronRight className="h-3.5 w-3.5" />
-            <span className={i === segments.length - 1 ? "font-medium text-foreground" : ""}>
+            <ChevronRight className="h-3.5 w-3.5 opacity-40" />
+            <span className={i === segments.length - 1
+              ? "font-semibold text-sidebar-foreground tracking-tight"
+              : "hover:text-sidebar-foreground transition-colors"
+            }>
               {LABELS[seg] ?? seg}
             </span>
           </span>
@@ -77,33 +78,16 @@ export function AppHeader() {
       </nav>
 
       <div className="ml-auto flex items-center gap-2">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" title="Alternar tema">
-              {theme === "dark" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuLabel className="text-[10px] font-normal uppercase text-muted-foreground">
-              Tema
-            </DropdownMenuLabel>
-            <DropdownMenuRadioGroup value={theme} onValueChange={(v) => setTheme(v as "light" | "dark")}>
-              <DropdownMenuRadioItem value="light">
-                <Sun className="mr-2 h-4 w-4" />
-                Claro
-              </DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="dark">
-                <Moon className="mr-2 h-4 w-4" />
-                Escuro
-              </DropdownMenuRadioItem>
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+          title={theme === "dark" ? "Mudar para tema claro" : "Mudar para tema escuro"}
+          onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+        >
+          {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+        </Button>
 
-        <div className="hidden text-right text-xs leading-tight md:block">
-          <div className="font-medium text-foreground">{user?.displayName}</div>
-          <div className="text-muted-foreground">{user?.username}</div>
-        </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" className="rounded-full">

@@ -9,6 +9,7 @@ export const Route = createFileRoute("/_app/cadastros/orcamento")({
       description="Definição e acompanhamento de orçamentos por área."
       nomeLabel="Descrição"
       store={orcamentoStore}
+      permissionPrefix="cadastros.orcamento"
     />
   ),
 });

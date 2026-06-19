@@ -10,10 +10,10 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as ChangePasswordRouteImport } from './routes/change-password'
 import { Route as AccessDeniedRouteImport } from './routes/access-denied'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as AppIndexRouteImport } from './routes/_app.index'
-import { Route as AppExportacoesRouteImport } from './routes/_app.exportacoes'
 import { Route as AppConexosRouteImport } from './routes/_app.conexos'
 import { Route as AppAdministracaoRouteImport } from './routes/_app.administracao'
 import { Route as AppProdutosIndexRouteImport } from './routes/_app.produtos.index'
@@ -43,6 +43,11 @@ const LoginRoute = LoginRouteImport.update({
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ChangePasswordRoute = ChangePasswordRouteImport.update({
+  id: '/change-password',
+  path: '/change-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AccessDeniedRoute = AccessDeniedRouteImport.update({
   id: '/access-denied',
   path: '/access-denied',
@@ -55,11 +60,6 @@ const AppRoute = AppRouteImport.update({
 const AppIndexRoute = AppIndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppExportacoesRoute = AppExportacoesRouteImport.update({
-  id: '/exportacoes',
-  path: '/exportacoes',
   getParentRoute: () => AppRoute,
 } as any)
 const AppConexosRoute = AppConexosRouteImport.update({
@@ -187,10 +187,10 @@ const AppCadastrosPessoasIdEditarRoute =
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
   '/access-denied': typeof AccessDeniedRoute
+  '/change-password': typeof ChangePasswordRoute
   '/login': typeof LoginRoute
   '/administracao': typeof AppAdministracaoRoute
   '/conexos': typeof AppConexosRoute
-  '/exportacoes': typeof AppExportacoesRoute
   '/cadastros/funcoes': typeof AppCadastrosFuncoesRoute
   '/cadastros/indices': typeof AppCadastrosIndicesRoute
   '/cadastros/moedas': typeof AppCadastrosMoedasRoute
@@ -215,10 +215,10 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/access-denied': typeof AccessDeniedRoute
+  '/change-password': typeof ChangePasswordRoute
   '/login': typeof LoginRoute
   '/administracao': typeof AppAdministracaoRoute
   '/conexos': typeof AppConexosRoute
-  '/exportacoes': typeof AppExportacoesRoute
   '/': typeof AppIndexRoute
   '/cadastros/funcoes': typeof AppCadastrosFuncoesRoute
   '/cadastros/indices': typeof AppCadastrosIndicesRoute
@@ -246,10 +246,10 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
   '/access-denied': typeof AccessDeniedRoute
+  '/change-password': typeof ChangePasswordRoute
   '/login': typeof LoginRoute
   '/_app/administracao': typeof AppAdministracaoRoute
   '/_app/conexos': typeof AppConexosRoute
-  '/_app/exportacoes': typeof AppExportacoesRoute
   '/_app/': typeof AppIndexRoute
   '/_app/cadastros/funcoes': typeof AppCadastrosFuncoesRoute
   '/_app/cadastros/indices': typeof AppCadastrosIndicesRoute
@@ -278,10 +278,10 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/access-denied'
+    | '/change-password'
     | '/login'
     | '/administracao'
     | '/conexos'
-    | '/exportacoes'
     | '/cadastros/funcoes'
     | '/cadastros/indices'
     | '/cadastros/moedas'
@@ -306,10 +306,10 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/access-denied'
+    | '/change-password'
     | '/login'
     | '/administracao'
     | '/conexos'
-    | '/exportacoes'
     | '/'
     | '/cadastros/funcoes'
     | '/cadastros/indices'
@@ -336,10 +336,10 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_app'
     | '/access-denied'
+    | '/change-password'
     | '/login'
     | '/_app/administracao'
     | '/_app/conexos'
-    | '/_app/exportacoes'
     | '/_app/'
     | '/_app/cadastros/funcoes'
     | '/_app/cadastros/indices'
@@ -367,6 +367,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
   AccessDeniedRoute: typeof AccessDeniedRoute
+  ChangePasswordRoute: typeof ChangePasswordRoute
   LoginRoute: typeof LoginRoute
 }
 
@@ -377,6 +378,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/change-password': {
+      id: '/change-password'
+      path: '/change-password'
+      fullPath: '/change-password'
+      preLoaderRoute: typeof ChangePasswordRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/access-denied': {
@@ -398,13 +406,6 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof AppIndexRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/exportacoes': {
-      id: '/_app/exportacoes'
-      path: '/exportacoes'
-      fullPath: '/exportacoes'
-      preLoaderRoute: typeof AppExportacoesRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/conexos': {
@@ -574,7 +575,6 @@ declare module '@tanstack/react-router' {
 interface AppRouteChildren {
   AppAdministracaoRoute: typeof AppAdministracaoRoute
   AppConexosRoute: typeof AppConexosRoute
-  AppExportacoesRoute: typeof AppExportacoesRoute
   AppIndexRoute: typeof AppIndexRoute
   AppCadastrosFuncoesRoute: typeof AppCadastrosFuncoesRoute
   AppCadastrosIndicesRoute: typeof AppCadastrosIndicesRoute
@@ -602,7 +602,6 @@ interface AppRouteChildren {
 const AppRouteChildren: AppRouteChildren = {
   AppAdministracaoRoute: AppAdministracaoRoute,
   AppConexosRoute: AppConexosRoute,
-  AppExportacoesRoute: AppExportacoesRoute,
   AppIndexRoute: AppIndexRoute,
   AppCadastrosFuncoesRoute: AppCadastrosFuncoesRoute,
   AppCadastrosIndicesRoute: AppCadastrosIndicesRoute,
@@ -632,6 +631,7 @@ const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
   AccessDeniedRoute: AccessDeniedRoute,
+  ChangePasswordRoute: ChangePasswordRoute,
   LoginRoute: LoginRoute,
 }
 export const routeTree = rootRouteImport

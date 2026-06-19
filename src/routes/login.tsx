@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { useAuth, AUTHORIZED_GROUP } from "@/lib/auth";
+import { useAuth } from "@/lib/auth";
 
 export const Route = createFileRoute("/login")({
   component: LoginPage,
@@ -25,9 +25,8 @@ function LoginPage() {
     setError(null);
     setLoading(true);
     try {
-      const user = await login(username, password);
-      const dest = user.groups.includes(AUTHORIZED_GROUP) ? "/" : "/access-denied";
-      window.location.assign(dest);
+      await login(username, password);
+      window.location.assign("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha na autenticação.");
       setLoading(false);
@@ -88,7 +87,7 @@ function LoginPage() {
             )}
 
             <div className="space-y-2">
-              <Label htmlFor="username">Usuário de rede</Label>
+              <Label htmlFor="username" className="text-slate-700">Usuário de rede</Label>
               <Input
                 id="username"
                 autoComplete="username"
@@ -97,11 +96,12 @@ function LoginPage() {
                 onChange={(e) => setUsername(e.target.value)}
                 required
                 disabled={loading}
+                className="bg-white text-slate-900 placeholder:text-slate-400 border-slate-200"
               />
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="password">Senha</Label>
+              <Label htmlFor="password" className="text-slate-700">Senha</Label>
               <Input
                 id="password"
                 type="password"
@@ -111,6 +111,7 @@ function LoginPage() {
                 onChange={(e) => setPassword(e.target.value)}
                 required
                 disabled={loading}
+                className="bg-white text-slate-900 placeholder:text-slate-400 border-slate-200"
               />
             </div>
 
@@ -121,7 +122,7 @@ function LoginPage() {
           </div>
 
           <div className="rounded-md border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-500">
-            <p className="font-medium text-slate-800">Usuário de teste (mock AD)</p>
+            <p className="font-medium text-slate-800">Usuário padrão</p>
             <ul className="mt-2 space-y-1">
               <li><code>rfgodoy</code> / <code>123</code></li>
             </ul>

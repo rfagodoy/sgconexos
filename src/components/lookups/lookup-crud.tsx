@@ -1,32 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  Plus,
-  Search,
-  MoreHorizontal,
-  Pencil,
-  Trash2,
-  Power,
-  PowerOff,
-} from "lucide-react";
+import { Plus, Pencil, Trash2, Power, PowerOff, MoreHorizontal } from "lucide-react";
+import { usePermissions } from "@/lib/auth/permissions";
+import { PermissionGuard } from "@/components/ui/permission-guard";
+import type { Permissao } from "@/lib/auth/permission-types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { RecordStatus } from "@/components/ui/status-badge";
 import {
   Select,
   SelectContent,
@@ -59,21 +39,25 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
+import { ViewsButton, useTableViews } from "@/components/ui/table-views";
+import { useColumnOrder } from "@/hooks/use-column-order";
 import { toast } from "sonner";
 import type { LookupStore } from "@/lib/lookups/store";
 import type { ExtraField, LookupItem } from "@/lib/lookups/types";
 
+const PAGE_SIZE_ALL = Number.MAX_SAFE_INTEGER;
+const PAGE_SIZES = [25, 50, 100, 250];
+
 type Props = {
   title: string;
   description: string;
-  /** Label do campo principal (ex.: "Tipo de solicitação") */
   nomeLabel: string;
   store: LookupStore;
   extraFields?: ExtraField[];
-  /** Tamanho máximo do nome (default 50). */
   nameMaxLength?: number;
-  /** Label customizado da coluna/input de código (default "Código"). */
   codeLabel?: string;
+  permissionPrefix?: string;
 };
 
 export function LookupCrud({
@@ -84,172 +68,163 @@ export function LookupCrud({
   extraFields = [],
   nameMaxLength = 50,
   codeLabel = "Código",
+  permissionPrefix,
 }: Props) {
   const items = store.use();
+  const { has } = usePermissions();
+  const perm = (action: "visualizar" | "incluir" | "alterar" | "excluir") =>
+    permissionPrefix ? has(`${permissionPrefix}.${action}` as Permissao) : true;
   const [busca, setBusca] = useState("");
-  const [statusFiltro, setStatusFiltro] = useState<"TODOS" | "ATIVO" | "INATIVO">("TODOS");
+  const [pageSize, setPageSize] = useState(PAGE_SIZE_ALL);
+  const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
   const [editing, setEditing] = useState<LookupItem | null>(null);
   const [creating, setCreating] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<LookupItem | null>(null);
+  const { views, saveView, deleteView } = useTableViews(`lookup:${title}:views:v1`);
 
-  const filtrados = useMemo(() => {
-    const q = busca.trim().toLowerCase();
-    return [...items]
-      .sort((a, b) => a.codigo.localeCompare(b.codigo))
-      .filter((i) => {
-        if (statusFiltro !== "TODOS" && i.status !== statusFiltro) return false;
-        if (!q) return true;
-        if (i.nome.toLowerCase().includes(q)) return true;
-        if (i.codigo.toLowerCase().includes(q)) return true;
-        return false;
-      });
-  }, [items, busca, statusFiltro]);
+  const columns = useMemo<ColumnDef<LookupItem>[]>(() => [
+    {
+      id: "codigo",
+      header: codeLabel,
+      type: "text",
+      accessor: (i) => i.codigo,
+      width: 100,
+    },
+    {
+      id: "nome",
+      header: nomeLabel,
+      type: "text",
+      accessor: (i) => i.nome,
+      width: 320,
+    },
+    ...extraFields.map((f): ColumnDef<LookupItem> => ({
+      id: f.key,
+      header: f.label,
+      type: f.type === "select" ? "enum" : "text",
+      accessor: (i) => {
+        const v = i.extra?.[f.key];
+        if (!v) return "";
+        if (f.type === "select") return f.options?.find((o) => o.value === v)?.label ?? v;
+        return v;
+      },
+      enumOptions: f.type === "select" ? f.options?.map((o) => o.label) : undefined,
+      width: 160,
+    })),
+    {
+      id: "status",
+      header: "Status",
+      type: "enum",
+      accessor: (i) => i.status,
+      enumOptions: ["ATIVO", "INATIVO"],
+      width: 90,
+      render: (i) => <RecordStatus status={i.status} />,
+    },
+    {
+      id: "_actions",
+      header: "",
+      type: "text",
+      accessor: () => "",
+      width: 44,
+      render: (i) => (
+        <div onClick={(e) => e.stopPropagation()}>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
+                <MoreHorizontal className="h-3.5 w-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {perm("alterar") && (
+                <DropdownMenuItem onClick={() => setEditing(i)}>
+                  <Pencil /> Editar
+                </DropdownMenuItem>
+              )}
+              {perm("alterar") && (
+                <DropdownMenuItem
+                  onClick={() => {
+                    store.toggleStatus(i.id);
+                    toast.success(i.status === "ATIVO" ? "Registro inativado." : "Registro ativado.");
+                  }}
+                >
+                  {i.status === "ATIVO" ? <><PowerOff /> Inativar</> : <><Power /> Ativar</>}
+                </DropdownMenuItem>
+              )}
+              {perm("excluir") && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    className="text-destructive focus:text-destructive"
+                    onClick={() => setConfirmDelete(i)}
+                  >
+                    <Trash2 /> Excluir
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      ),
+    },
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  ], [codeLabel, nomeLabel, extraFields, store]);
 
-  const extraLabel = (field: ExtraField, value?: string) => {
-    if (!value) return "—";
-    if (field.type === "select") {
-      return field.options?.find((o) => o.value === value)?.label ?? value;
-    }
-    return value;
-  };
+  const { orderedColumns, handleColumnReorder } = useColumnOrder(`lookup:${title}:col-order:v1`, columns);
+
+  if (permissionPrefix && !perm("visualizar")) {
+    return <PermissionGuard permission={`${permissionPrefix}.visualizar` as Permissao}>{null}</PermissionGuard>;
+  }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-          <p className="text-sm text-muted-foreground">{description}</p>
+          <h1 className="text-lg font-semibold tracking-tight title-gradient">{title}</h1>
+          <p className="text-xs text-muted-foreground">{description}</p>
         </div>
-        <Button onClick={() => setCreating(true)}>
-          <Plus /> Novo registro
-        </Button>
-      </div>
-
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Busca e filtros</CardTitle>
-          <CardDescription>Pesquise por código ou descrição.</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-3 md:grid-cols-[1fr_180px]">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-              placeholder="Buscar..."
-              className="pl-9"
-            />
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            value={busca}
+            onChange={(e) => setBusca(e.target.value)}
+            placeholder="Busca global..."
+            className="h-8 w-48 text-sm"
+          />
           <Select
-            value={statusFiltro}
-            onValueChange={(v) => setStatusFiltro(v as typeof statusFiltro)}
+            value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
+            onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
           >
-            <SelectTrigger>
-              <SelectValue placeholder="Status" />
-            </SelectTrigger>
+            <SelectTrigger className="h-8 text-sm w-28"><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="TODOS">Todos os status</SelectItem>
-              <SelectItem value="ATIVO">Ativos</SelectItem>
-              <SelectItem value="INATIVO">Inativos</SelectItem>
+              {PAGE_SIZES.map((n) => (
+                <SelectItem key={n} value={String(n)}>{n} / página</SelectItem>
+              ))}
+              <SelectItem value="all">Todos</SelectItem>
             </SelectContent>
           </Select>
-        </CardContent>
-      </Card>
+          <ViewsButton
+            views={views}
+            currentFilters={filters}
+            onApply={setFilters}
+            onSave={saveView}
+            onDelete={deleteView}
+          />
+          {perm("incluir") && (
+            <Button size="sm" onClick={() => setCreating(true)}>
+              <Plus /> Novo
+            </Button>
+          )}
+        </div>
+      </div>
 
-      <Card>
-        <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-24">{codeLabel}</TableHead>
-                <TableHead>{nomeLabel}</TableHead>
-                {extraFields.map((f) => (
-                  <TableHead key={f.key}>{f.label}</TableHead>
-                ))}
-                <TableHead className="w-28">Status</TableHead>
-                <TableHead className="w-12 text-right">Ações</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filtrados.length === 0 && (
-                <TableRow>
-                  <TableCell
-                    colSpan={4 + extraFields.length}
-                    className="h-24 text-center text-sm text-muted-foreground"
-                  >
-                    Nenhum registro encontrado.
-                  </TableCell>
-                </TableRow>
-              )}
-              {filtrados.map((i) => (
-                <TableRow key={i.id}>
-                  <TableCell className="font-mono tabular-nums">{i.codigo}</TableCell>
-                  <TableCell className="font-medium">{i.nome}</TableCell>
-                  {extraFields.map((f) => (
-                    <TableCell key={f.key} className="text-sm">
-                      {extraLabel(f, i.extra?.[f.key])}
-                    </TableCell>
-                  ))}
-                  <TableCell>
-                    {i.status === "ATIVO" ? (
-                      <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">
-                        Ativo
-                      </Badge>
-                    ) : (
-                      <Badge variant="secondary">Inativo</Badge>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button size="icon" variant="ghost" aria-label="Ações">
-                          <MoreHorizontal />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem onClick={() => setEditing(i)}>
-                          <Pencil /> Editar
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => {
-                            store.toggleStatus(i.id);
-                            toast.success(
-                              i.status === "ATIVO"
-                                ? "Registro inativado."
-                                : "Registro ativado.",
-                            );
-                          }}
-                        >
-                          {i.status === "ATIVO" ? (
-                            <>
-                              <PowerOff /> Inativar
-                            </>
-                          ) : (
-                            <>
-                              <Power /> Ativar
-                            </>
-                          )}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          className="text-destructive focus:text-destructive"
-                          onClick={() => setConfirmDelete(i)}
-                        >
-                          <Trash2 /> Excluir
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
-
-      <p className="text-xs text-muted-foreground">
-        {filtrados.length} de {items.length} registro(s)
-      </p>
+      <DataTable<LookupItem>
+        rows={items}
+        columns={orderedColumns}
+        search={busca}
+        pageSize={pageSize}
+        getRowId={(i) => i.id}
+        filters={filters}
+        onFiltersChange={setFilters}
+        onColumnReorder={handleColumnReorder}
+      />
 
       <LookupFormDialog
         open={creating}
@@ -330,6 +305,8 @@ export function LookupCrud({
     </div>
   );
 }
+
+// ── FORM DIALOG (unchanged) ───────────────────────────────────────────────────
 
 type FormDialogProps = {
   open: boolean;

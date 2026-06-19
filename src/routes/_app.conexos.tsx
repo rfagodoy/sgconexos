@@ -1,18 +1,21 @@
 import { useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
-  Sparkles, ScrollText, Download, Upload, Table as TableIcon,
-  Bookmark, Save, Trash2, Search, History, Plus, Copy, Undo2, Users, X,
+  ScrollText, Download, Upload, Table as TableIcon,
+  Bookmark, Save, Trash2, Search, History, Copy, Undo2, Users, X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import { usePermissions } from "@/lib/auth/permissions";
 
 // ─── STORES E TIPOS ──────────────────────────────────────────────────────────
 import { useConexos, useConexosAudit, updateConexo, createConexoManual, duplicarConexos, deleteConexo, gerarEstorno } from "@/lib/conexos/store";
 import { ORIGEM_CONEXO_LABEL } from "@/lib/conexos/types";
 import type { Conexo } from "@/lib/conexos/types";
-import { useProdutos } from "@/lib/produtos/store";
-import { usePessoas } from "@/lib/pessoas/store";
-import { useContratos } from "@/lib/contratos/store";
+import { useProdutos, getProduto, updateProduto } from "@/lib/produtos/store";
+import { usePessoas, createPessoa, updatePessoa } from "@/lib/pessoas/store";
+import { upsertPessoa } from "@/lib/pessoas/actions";
+import { useContratos, updateContrato } from "@/lib/contratos/store";
 import {
   funcoesStore, moedasStore, paisesStore, orcamentoStore,
   indicesReajusteStore, origemDespesaStore, tiposSolicitacaoStore, situacoesPagamentoStore,
@@ -22,8 +25,7 @@ import { buildRows, type ConexoRow } from "@/lib/conexos/derive";
 
 // ─── COMPONENTES ─────────────────────────────────────────────────────────────
 import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
-import { ConexoDetailSheet } from "@/components/conexos/conexo-detail-sheet";
-import { NovoConexoDialog, RateioHerdeirosDialog } from "@/components/conexos/manual-actions";
+import { RateioHerdeirosDialog } from "@/components/conexos/manual-actions";
 import { ColumnsManagerButton, type NativeColumnMeta } from "@/components/conexos/columns-manager";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -48,7 +50,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 
 // ─── EXPORT / IMPORT XLS ─────────────────────────────────────────────────────
 import { downloadConexosXLSX } from "@/lib/conexos/export-xlsx";
-import { parseAndImportXLSX, type ImportResult } from "@/lib/conexos/import-xlsx";
+import { parseAndImportXLSX, type ImportResult, type PessoaToCreate } from "@/lib/conexos/import-xlsx";
 
 // ─── GERENCIADOR DE COLUNAS CUSTOMIZADAS ─────────────────────────────────────
 import {
@@ -58,20 +60,13 @@ import {
 
 // ─── CONSTANTES ──────────────────────────────────────────────────────────────
 
-const PAGE_SIZES = [25, 50, 100, 200];
+const PAGE_SIZES = [50, 100, 250, 500];
+const PAGE_SIZE_ALL = Number.MAX_SAFE_INTEGER;
 const STORAGE_COLS   = "conexos:cols:v1";
 const STORAGE_ORDER  = "conexos:cols:order:v1";
 const STORAGE_PINNED = "conexos:cols:pinned:v1";
 const STORAGE_VIEWS  = "conexos:views:v1";
 
-/**
- * Mapeamento coluna → campo do Conexo para edição inline.
- * Cada entidade adicionada à tabela contribui com seus campos editáveis aqui.
- */
-const CELL_EDIT_MAP: Partial<Record<string, keyof Conexo>> = {
-  // === MANUTENÇÃO DE CONEXOS (campos operacionais editáveis) ===
-  // (será preenchido conforme adicionamos cada bloco de colunas)
-};
 
 // ─── ROTA ────────────────────────────────────────────────────────────────────
 
@@ -97,6 +92,11 @@ function fmtDateTime(iso: string) {
 // ─── COMPONENTE PRINCIPAL ────────────────────────────────────────────────────
 
 function ConexosPage() {
+  const { has } = usePermissions();
+  const canEditar           = has("conexos.editar");
+  const canExportar         = has("conexos.exportar");
+  const canImportar         = has("conexos.importar");
+  const canGerenciarColunas = has("conexos.gerenciar_colunas");
 
   // ── Dados dos stores ──────────────────────────────────────────────────────
   const conexos     = useConexos();
@@ -118,12 +118,10 @@ function ConexosPage() {
   // ── Estado da página ──────────────────────────────────────────────────────
   const [busca, setBusca]           = useState("");
   const [pageSize, setPageSize]     = useState(50);
-  const [editing, setEditing]       = useState<Conexo | null>(null);
   const [selected, setSelected]     = useState<Set<string>>(new Set());
   const [clipboardIds, setClipboardIds] = useState<string[]>([]);
 
   // Diálogos
-  const [novoOpen, setNovoOpen]                 = useState(false);
   const [rateioFor, setRateioFor]               = useState<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [estornoDialogOpen, setEstornoDialogOpen] = useState(false);
@@ -141,7 +139,6 @@ function ConexosPage() {
   // Filtros e exportação
   const [filters, setFilters]         = useState<Record<string, FilterValue | undefined>>({});
   const [filteredRows, setFilteredRows] = useState<ConexoRow[]>([]);
-  const [dcMesAno, setDcMesAno]       = useState<string>("");
 
   // Importação XLS
   const [importResult, setImportResult]     = useState<ImportResult | null>(null);
@@ -171,89 +168,52 @@ function ConexosPage() {
 
     const cols: ColumnDef<ConexoRow>[] = [
 
-      // ── CONEXO (campos próprios) ──────────────────────────────────────────
-      { id: "id",             header: "ID",              type: "text",   accessor: (r) => r.id,             width: 110, sticky: true },
-      { id: "origemLabel",    header: "Origem",          type: "enum",   accessor: (r) => r.origemLabel,    width: 110, sticky: true, computed: true,
-        enumOptions: ["Venda", "Reexibição", "Importação"] },
-      { id: "origemUnificada", header: "Origem unificada", type: "text", accessor: (r) => r.origemUnificada, width: 320, computed: true },
+      // ── CONEXO ───────────────────────────────────────────────────────────
+      { id: "id",                   header: "ID",                    type: "text",   accessor: (r) => r.id,                   width: 110, sticky: true },
 
       // ── PRODUTO ───────────────────────────────────────────────────────────
-      { id: "produto",            header: "Produto",               type: "text",   accessor: (r) => r.produto,            width: 200, sticky: true },
-      { id: "tipoObra",           header: "Tipo de obra",          type: "text",   accessor: (r) => r.tipoObra,           width: 160, computed: true },
-      { id: "numeroCapitulos",    header: "Nº capítulos",          type: "number", accessor: (r) => r.numeroCapitulos,    width: 110, computed: true },
-      { id: "totalPagoElenco",    header: "Total pago ao elenco",  type: "money",  accessor: (r) => r.totalPagoElenco,    width: 160, computed: true },
-      { id: "dataInicioGravacao", header: "Início da gravação",    type: "date",   accessor: (r) => r.dataInicioGravacao, width: 140, computed: true },
-      { id: "dataFimGravacao",    header: "Fim da gravação",       type: "date",   accessor: (r) => r.dataFimGravacao,    width: 130, computed: true },
-      { id: "dataInicioExibicao", header: "Início da exibição",    type: "date",   accessor: (r) => r.dataInicioExibicao, width: 140, computed: true },
-      { id: "dataFimExibicao",    header: "Fim da exibição",       type: "date",   accessor: (r) => r.dataFimExibicao,    width: 130, computed: true },
+      { id: "tipoObra",             header: "Tipo de obra",          type: "enum",   accessor: (r) => r.tipoObra,             width: 160, editable: true, editOptions: tiposObra.map((t) => ({ value: t.id, label: t.nome })), editOptionsRequired: true },
+      { id: "produto",              header: "Título da obra",        type: "text",   accessor: (r) => r.produto,              width: 220, sticky: true, editable: true },
+      { id: "numeroCapitulos",      header: "Número de capítulos",   type: "number", accessor: (r) => r.numeroCapitulos,      width: 140, editable: true },
+      { id: "totalPagoElenco",      header: "Total pago ao elenco",  type: "money",  accessor: (r) => r.totalPagoElenco,      width: 170, editable: true },
+      { id: "dataInicioGravacao",   header: "Início da gravação",    type: "date",   accessor: (r) => r.dataInicioGravacao,   width: 140, editable: true },
+      { id: "dataFimGravacao",      header: "Final da gravação",     type: "date",   accessor: (r) => r.dataFimGravacao,      width: 140, editable: true },
+      { id: "dataInicioExibicao",   header: "Início da exibição",    type: "date",   accessor: (r) => r.dataInicioExibicao,   width: 140, editable: true },
+      { id: "dataFimExibicao",      header: "Término da exibição",   type: "date",   accessor: (r) => r.dataFimExibicao,      width: 150, editable: true },
 
-      // ── ELENCO ────────────────────────────────────────────────────────────
-      { id: "funcao",            header: "Função",            type: "text", accessor: (r) => r.funcao,            width: 160, computed: true },
-      { id: "papel",             header: "Papel",             type: "text", accessor: (r) => r.papel,             width: 160 },
-      { id: "formaParticipacao", header: "Forma participação", type: "text", accessor: (r) => r.formaParticipacao, width: 200 },
+      // ── CONTRATO SA ───────────────────────────────────────────────────────
+      { id: "numeroContrato",    header: "Instrumento de prestação de serviços artísticos",           type: "text", accessor: (r) => r.numeroContrato,    width: 280, editable: true },
+      { id: "numeroContratoSUse", header: "Cadastro sUse - Contrato de prestação de serviços e/ou Cadastro SAP", type: "text", accessor: (r) => r.numeroContratoSUse, width: 320, editable: true },
 
-      // ── CONTRATO (Serviços Artísticos) ────────────────────────────────────
-      { id: "numeroContrato",          header: "Nº contrato SA",         type: "text",    accessor: (r) => r.numeroContrato,          width: 160 },
-      { id: "numeroContratoSUse",      header: "Nº SUsE (SA)",           type: "text",    accessor: (r) => r.numeroContratoSUse,      width: 150 },
-      { id: "dataAssinatura",          header: "Data assinatura (SA)",    type: "date",    accessor: (r) => r.dataAssinatura,          width: 160 },
-      { id: "contratoInicioVigencia",  header: "Vigência início (SA)",    type: "date",    accessor: (r) => r.contratoInicioVigencia,  width: 160, computed: true },
-      { id: "contratoTerminoVigencia", header: "Vigência término (SA)",   type: "date",    accessor: (r) => r.contratoTerminoVigencia, width: 160, computed: true },
-      { id: "contratoObservacoes",     header: "Observações (SA)",        type: "text",    accessor: (r) => r.contratoObservacoes,     width: 200, computed: true },
-      { id: "percSobreReexibicao",     header: "% sobre reexibição",      type: "percent", accessor: (r) => r.percSobreReexibicao,     width: 150 },
-      { id: "percSobreReexibicaoParcial", header: "% reexibição parcial", type: "percent", accessor: (r) => r.percSobreReexibicaoParcial, width: 160 },
-      { id: "indiceReajuste",          header: "Índice de reajuste",      type: "text",    accessor: (r) => r.indiceReajuste,          width: 140, computed: true },
-      { id: "valorRetribuicaoMensal",  header: "Retribuição mensal",      type: "money",   accessor: (r) => r.valorRetribuicaoMensal,  width: 160 },
-
-      // ── PESSOA (participante) ─────────────────────────────────────────────
-      { id: "participante",       header: "Participante",      type: "text", accessor: (r) => r.participante,       width: 200, sticky: true },
-      { id: "pessoaDocumento",    header: "CPF/Documento",     type: "text", accessor: (r) => r.pessoaDocumento,    width: 150, computed: true },
-      { id: "pessoaEmail",        header: "E-mail",            type: "text", accessor: (r) => r.pessoaEmail,        width: 200, computed: true },
-      { id: "pessoaDataNascimento", header: "Data de nascimento", type: "date", accessor: (r) => r.pessoaDataNascimento, width: 150, computed: true },
-      { id: "pessoaTipoCadastro", header: "Tipo de cadastro",  type: "text", accessor: (r) => r.pessoaTipoCadastro, width: 160, computed: true },
-      { id: "pessoaCodigoSap",    header: "Código SAP",        type: "text", accessor: (r) => r.pessoaCodigoSap,   width: 120, computed: true },
-      { id: "pessoaTelefone",     header: "Telefone",          type: "text", accessor: (r) => r.pessoaTelefone,    width: 140, computed: true },
-
-      // ── LICENCIAMENTO (Venda) ─────────────────────────────────────────────
-      { id: "descritivoOrcamento",    header: "Orçamento",              type: "text", accessor: (r) => r.descritivoOrcamento,    width: 160, computed: true },
-      { id: "ordem",                  header: "Ordem",                  type: "text", accessor: (r) => r.ordem,                  width: 100 },
-      { id: "licenciamentoDataBase",  header: "Data base (licen.)",     type: "date", accessor: (r) => r.licenciamentoDataBase,  width: 150, computed: true },
-      { id: "licenciamentoObservacoes", header: "Observações (licen.)", type: "text", accessor: (r) => r.licenciamentoObservacoes, width: 200, computed: true },
+      // ── PESSOA / ELENCO ───────────────────────────────────────────────────
+      { id: "participante",         header: "Participante",          type: "text",   accessor: (r) => r.participante,         width: 200, sticky: true, editable: true },
+      { id: "funcao",               header: "Função",                type: "text",   accessor: (r) => r.funcao,               width: 160, editable: true },
+      { id: "papel",                header: "Papel",                 type: "text",   accessor: (r) => r.papel,                width: 160, editable: true },
 
       // ── CONTRATO VENDA ────────────────────────────────────────────────────
-      { id: "contratoVendaNumero",          header: "Nº contrato (venda)",       type: "text",    accessor: (r) => r.contratoVendaNumero,          width: 180, computed: true },
-      { id: "contratoVendaNumeroSUse",      header: "Nº SUsE (licenciamento)",   type: "text",    accessor: (r) => r.contratoVendaNumeroSUse,      width: 180, computed: true },
-      { id: "contratoVendaInstrumento",     header: "Instrumento de licen.",      type: "text",    accessor: (r) => r.contratoVendaInstrumento,     width: 180, computed: true },
-      { id: "contratoVendaInicioVigencia",  header: "Vigência início (venda)",   type: "date",    accessor: (r) => r.contratoVendaInicioVigencia,  width: 160, computed: true },
-      { id: "contratoVendaTerminoVigencia", header: "Vigência término (venda)",  type: "date",    accessor: (r) => r.contratoVendaTerminoVigencia, width: 160, computed: true },
-      { id: "contratoVendaDataAssinatura",  header: "Assinatura (venda)",        type: "date",    accessor: (r) => r.contratoVendaDataAssinatura,  width: 150, computed: true },
-      { id: "contratoVendaObservacoes",     header: "Observações (venda)",       type: "text",    accessor: (r) => r.contratoVendaObservacoes,     width: 200, computed: true },
-      { id: "contratoVendaVendaBruta",      header: "Venda bruta",               type: "money",   accessor: (r) => r.contratoVendaVendaBruta,      width: 150, computed: true },
-      { id: "contratoVendaTaxaConversao",   header: "Taxa de conversão",         type: "number",  accessor: (r) => r.contratoVendaTaxaConversao,   width: 150, computed: true },
-      { id: "contratoVendaDeducoes",        header: "Deduções (venda)",          type: "money",   accessor: (r) => r.contratoVendaDeducoes,        width: 150, computed: true },
-      { id: "contratoVendaValorBruto",      header: "Valor bruto contrato",      type: "money",   accessor: (r) => r.contratoVendaValorBruto,      width: 160, computed: true },
-      { id: "contratoVendaValorLiquido",    header: "Valor líquido repasse",     type: "money",   accessor: (r) => r.contratoVendaValorLiquido,    width: 160, computed: true },
-      { id: "contratoVendaPercSobreVenda",  header: "% sobre venda",             type: "percent", accessor: (r) => r.contratoVendaPercSobreVenda,  width: 130, computed: true },
-      { id: "cliente",    header: "Cliente",       type: "text", accessor: (r) => r.cliente,    width: 200, computed: true },
-      { id: "paisOrigem", header: "País de origem", type: "text", accessor: (r) => r.paisOrigem, width: 140, computed: true },
-      { id: "moeda",      header: "Moeda",          type: "text", accessor: (r) => r.moeda,      width: 100, computed: true },
+      { id: "contratoVendaInstrumento",  header: "Instrumento de licenciamento",        type: "text", accessor: (r) => r.contratoVendaInstrumento,  width: 220, editable: true },
+      { id: "contratoVendaNumeroSUse",   header: "Cadastro sUse — Contrato licenciamento", type: "text", accessor: (r) => r.contratoVendaNumeroSUse, width: 240, editable: true },
+
+      // ── LICENCIAMENTO ─────────────────────────────────────────────────────
+      { id: "licenciamentoOrcamento",    header: "Orçamento",                          type: "text", accessor: (r) => r.licenciamentoOrcamento,    width: 160, editable: true },
+      { id: "licenciamentoOrdem",        header: "Ordem",                              type: "text", accessor: (r) => r.licenciamentoOrdem,        width: 100, editable: true },
+      { id: "licenciamentoDataBase",     header: "Data base (Licenciamento)",          type: "date", accessor: (r) => r.licenciamentoDataBase,     width: 180, editable: true },
+      { id: "licenciamentoObservacoes",  header: "Observações (Licenciamento)",        type: "text", accessor: (r) => r.licenciamentoObservacoes,  width: 220, editable: true },
 
       // ── REEXIBIÇÃO ────────────────────────────────────────────────────────
-      { id: "dataReexibicao",       header: "Data da reexibição",     type: "date",   accessor: (r) => r.dataReexibicao,       width: 150, computed: true },
-      { id: "capitulosReexibidos",  header: "Capítulos reexibidos",   type: "number", accessor: (r) => r.capitulosReexibidos,  width: 160, computed: true },
-      { id: "reexibicaoDataBase",   header: "Data base (reexibição)", type: "date",   accessor: (r) => r.reexibicaoDataBase,   width: 160, computed: true },
-      { id: "reexibicaoObservacoes", header: "Observações (reexib.)", type: "text",   accessor: (r) => r.reexibicaoObservacoes, width: 200, computed: true },
-      { id: "reexibicaoCanal",      header: "Canal",                  type: "text",   accessor: (r) => r.reexibicaoCanal,      width: 140, computed: true },
-      { id: "reexibicaoHorario",    header: "Horário",                type: "text",   accessor: (r) => r.reexibicaoHorario,    width: 110, computed: true },
+      { id: "dataReexibicao",            header: "Data da reexibição",                 type: "date",   accessor: (r) => r.dataReexibicao,           width: 160, editable: true },
+      { id: "reexibicaoDataBase",        header: "Data base (Reexibição)",             type: "date",   accessor: (r) => r.reexibicaoDataBase,        width: 180, editable: true },
+      { id: "reexibicaoOrcamento",       header: "Orçamento",                          type: "text",   accessor: (r) => r.reexibicaoOrcamento,       width: 160, editable: true },
+      { id: "reexibicaoOrdem",           header: "Ordem",                              type: "text",   accessor: (r) => r.reexibicaoOrdem,           width: 100, editable: true },
+      { id: "capitulosReexibidos",       header: "Capítulos reexibidos",               type: "number", accessor: (r) => r.capitulosReexibidos,       width: 160, editable: true },
+      { id: "reexibicaoObservacoes",     header: "Observações (Reexibição)",           type: "text",   accessor: (r) => r.reexibicaoObservacoes,     width: 220, editable: true },
 
     ];
 
-    // Aplica overrides de rótulo e tooltip padrão
+    // Aplica overrides de rótulo
     const withOverrides = cols.map((c) => ({
       ...c,
       header: effectiveLabel(c.id, c.header, columnsCfg.overrides),
-      tooltip: c.computed
-        ? "Preenchido automaticamente pelo sistema"
-        : "Preenchido manualmente",
     }));
 
     // Colunas customizadas criadas pelo usuário
@@ -273,7 +233,7 @@ function ConexosPage() {
       }));
 
     return [...withOverrides, ...customCols];
-  }, [columnsCfg]);
+  }, [columnsCfg, tiposObra]);
 
   // ── METADADOS PARA O GERENCIADOR DE COLUNAS ───────────────────────────────
   //
@@ -282,12 +242,12 @@ function ConexosPage() {
   //
   const nativeMeta = useMemo<NativeColumnMeta[]>(() => {
     const ENTIDADE_BY_PREFIX: Array<[RegExp, EntidadeVinculada]> = [
-      [/^(produto|tipoObra|numeroCapitulos|totalPagoElenco|dataInicioGravacao|dataFimGravacao|dataInicioExibicao|dataFimExibicao|origemUnificada)$/, "PRODUTO"],
-      [/^(funcao|papel|formaParticipacao)$/, "ELENCO"],
-      [/^(numeroContrato|numeroContratoSUse|dataAssinatura|contratoInicioVigencia|contratoTerminoVigencia|contratoObservacoes|percSobreReexibicao|percSobreReexibicaoParcial|indiceReajuste|valorRetribuicaoMensal)$/, "CONTRATO"],
-      [/^(participante|pessoaDocumento|pessoaEmail|pessoaDataNascimento|pessoaTipoCadastro|pessoaCodigoSap|pessoaTelefone)$/, "PESSOA"],
-      [/^(descritivoOrcamento|ordem|licenciamentoDataBase|licenciamentoObservacoes|contratoVenda.*|cliente|paisOrigem|moeda)$/, "LICENCIAMENTO"],
-      [/^(dataReexibicao|capitulosReexibidos|reexibicaoDataBase|reexibicaoObservacoes|reexibicaoCanal|reexibicaoHorario)$/, "REEXIBICAO"],
+      [/^(produto|tipoObra|numeroCapitulos|totalPagoElenco|dataInicioGravacao|dataFimGravacao|dataInicioExibicao|dataFimExibicao)$/, "PRODUTO"],
+      [/^(numeroContrato|numeroContratoSUse)$/, "CONTRATO"],
+      [/^(participante)$/, "PESSOA"],
+      [/^(funcao|papel)$/, "ELENCO"],
+      [/^(contratoVendaInstrumento|contratoVendaNumeroSUse|licenciamentoOrcamento|licenciamentoOrdem|licenciamentoDataBase|licenciamentoObservacoes)$/, "LICENCIAMENTO"],
+      [/^(dataReexibicao|reexibicaoDataBase|reexibicaoOrcamento|reexibicaoOrdem|capitulosReexibidos|reexibicaoObservacoes)$/, "REEXIBICAO"],
     ];
     const TYPE_MAP: Record<string, CampoTipo> = {
       text: "texto", number: "numero", money: "valor",
@@ -356,6 +316,27 @@ function ConexosPage() {
     });
   };
 
+  const handleColumnReorder = (fromId: string, toId: string) => {
+    setColOrderState((prev) => {
+      // Build ordered list of all visible column ids (excluding "id" which is always first)
+      const allIds = allColumns.map((c) => c.id).filter((id) => id !== "id");
+      const sorted = [...allIds].sort((a, b) => {
+        const oa = prev[a] ?? Infinity;
+        const ob = prev[b] ?? Infinity;
+        return oa - ob;
+      });
+      const fromIdx = sorted.indexOf(fromId);
+      const toIdx = sorted.indexOf(toId);
+      if (fromIdx === -1 || toIdx === -1) return prev;
+      sorted.splice(fromIdx, 1);
+      sorted.splice(toIdx, 0, fromId);
+      const next: Record<string, number> = {};
+      sorted.forEach((id, idx) => { next[id] = idx + 1; });
+      try { window.localStorage.setItem(STORAGE_ORDER, JSON.stringify(next)); } catch {/* ignore */}
+      return next;
+    });
+  };
+
   const isVisible = (id: string) =>
     visibleCols[id] !== false && effectiveVisible(id, true, columnsCfg.overrides);
 
@@ -376,26 +357,97 @@ function ConexosPage() {
     [allColumns, visibleCols, columnsCfg.overrides, colOrder, colPinned],
   );
 
-  // ── FILTRO DC (mês/ano sobre dataSolicitacao) ─────────────────────────────
-  const effectiveFilters = useMemo<Record<string, FilterValue | undefined>>(() => {
-    if (!dcMesAno) return filters;
-    const [y, m] = dcMesAno.split("-").map(Number);
-    if (!y || !m) return filters;
-    const first = `${y}-${String(m).padStart(2, "0")}-01`;
-    const lastDay = new Date(y, m, 0).getDate();
-    const last = `${y}-${String(m).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
-    return { ...filters, dataSolicitacao: { kind: "date", op: "between", a: first, b: last } };
-  }, [filters, dcMesAno]);
 
   // ── EDIÇÃO INLINE ─────────────────────────────────────────────────────────
   const onCellEdit = (rowId: string, colId: string, value: string) => {
-    const field = CELL_EDIT_MAP[colId];
-    if (!field) return;
-    const numericCols = new Set(["valorPago", "dcBruto", "dcPagos", "percSobreVenda", "percSobreReexibicao", "totalPagarReexibicao", "totalPagarVenda"]);
-    const parsed = numericCols.has(colId)
-      ? (value === "" ? undefined : Number(value))
-      : (value || undefined);
-    updateConexo(rowId, { [field]: parsed } as Partial<Conexo>);
+    const row = rows.find((r) => r.id === rowId);
+    if (!row) return;
+    const raw = row._raw;
+    const num = (v: string) => (v === "" ? undefined : Number(v));
+    const str = (v: string) => v || undefined;
+
+    // ── PRODUTO ───────────────────────────────────────────────────────────────
+    if (colId === "produto")            { updateProduto(raw.produtoId, { titulo: value }); return; }
+    if (colId === "numeroCapitulos")    { updateProduto(raw.produtoId, { numeroCapitulos: num(value) ?? 0 }); return; }
+    if (colId === "totalPagoElenco")    { updateProduto(raw.produtoId, { totalPagoElenco: num(value) }); return; }
+    if (colId === "dataInicioGravacao") { updateProduto(raw.produtoId, { dataInicioGravacao: value }); return; }
+    if (colId === "dataFimGravacao")    { updateProduto(raw.produtoId, { dataFimGravacao: value }); return; }
+    if (colId === "dataInicioExibicao") { updateProduto(raw.produtoId, { dataInicioExibicao: value }); return; }
+    if (colId === "dataFimExibicao")    { updateProduto(raw.produtoId, { dataFimExibicao: value }); return; }
+    if (colId === "tipoObra") {
+      if (value) updateProduto(raw.produtoId, { tipoObraId: value });
+      return;
+    }
+
+    // ── CONTRATO SA ───────────────────────────────────────────────────────────
+    if (colId === "numeroContrato")    { updateContrato(raw.contratoId, { numeroContrato: value }); return; }
+    if (colId === "numeroContratoSUse") { updateContrato(raw.contratoId, { numeroContratoSUse: str(value) }); return; }
+
+    // ── PESSOA ────────────────────────────────────────────────────────────────
+    if (colId === "participante") { updatePessoa(raw.pessoaId, { nome: value }); return; }
+
+    // ── ELENCO ────────────────────────────────────────────────────────────────
+    if (colId === "papel") { updateConexo(rowId, { papel: str(value) ?? "" }); return; }
+    if (colId === "funcao") {
+      const found = funcoes.find((f) => f.nome.toLowerCase() === value.toLowerCase());
+      if (found) updateConexo(rowId, { funcaoId: found.id });
+      return;
+    }
+
+    // ── CONTRATO VENDA ────────────────────────────────────────────────────────
+    if (colId === "contratoVendaInstrumento" || colId === "contratoVendaNumeroSUse") {
+      const produto = getProduto(raw.produtoId);
+      const lic = produto?.licenciamentos.find((l) => l.id === raw.licenciamentoId);
+      if (lic?.contratoId) {
+        const patch = colId === "contratoVendaInstrumento"
+          ? { instrumentoLicenciamento: str(value) }
+          : { numeroContratoSUseLicenciamento: str(value) };
+        updateContrato(lic.contratoId, patch);
+      }
+      return;
+    }
+
+    // ── LICENCIAMENTO ─────────────────────────────────────────────────────────
+    if (["licenciamentoOrdem", "licenciamentoDataBase", "licenciamentoObservacoes", "licenciamentoOrcamento"].includes(colId)) {
+      const produto = getProduto(raw.produtoId);
+      if (produto && raw.licenciamentoId) {
+        const updatedLics = produto.licenciamentos.map((l) => {
+          if (l.id !== raw.licenciamentoId) return l;
+          if (colId === "licenciamentoOrdem")         return { ...l, ordem: str(value) };
+          if (colId === "licenciamentoDataBase")      return { ...l, dataBase: str(value) };
+          if (colId === "licenciamentoObservacoes")   return { ...l, observacoes: str(value) };
+          if (colId === "licenciamentoOrcamento") {
+            const found = orcamentos.find((o) => o.nome.toLowerCase() === value.toLowerCase());
+            return { ...l, orcamentoId: found?.id };
+          }
+          return l;
+        });
+        updateProduto(raw.produtoId, { licenciamentos: updatedLics });
+      }
+      return;
+    }
+
+    // ── REEXIBIÇÃO ────────────────────────────────────────────────────────────
+    if (["dataReexibicao", "reexibicaoDataBase", "reexibicaoOrdem", "reexibicaoObservacoes", "reexibicaoOrcamento", "capitulosReexibidos"].includes(colId)) {
+      const produto = getProduto(raw.produtoId);
+      if (produto && raw.reexibicaoId) {
+        const updatedRx = produto.reexibicoes.map((r) => {
+          if (r.id !== raw.reexibicaoId) return r;
+          if (colId === "dataReexibicao")        return { ...r, data: value };
+          if (colId === "reexibicaoDataBase")    return { ...r, dataBase: str(value) };
+          if (colId === "reexibicaoOrdem")       return { ...r, ordem: str(value) };
+          if (colId === "reexibicaoObservacoes") return { ...r, observacoes: str(value) };
+          if (colId === "capitulosReexibidos")   return { ...r, capitulosReexibidos: num(value) ?? undefined };
+          if (colId === "reexibicaoOrcamento") {
+            const found = orcamentos.find((o) => o.nome.toLowerCase() === value.toLowerCase());
+            return { ...r, orcamentoId: found?.id };
+          }
+          return r;
+        });
+        updateProduto(raw.produtoId, { reexibicoes: updatedRx });
+      }
+      return;
+    }
   };
 
   // ── EXPORTAÇÃO XLS ────────────────────────────────────────────────────────
@@ -417,6 +469,12 @@ function ConexosPage() {
     const result = await parseAndImportXLSX(buffer, {
       conexos, produtos, pessoas,
       tiposSolicitacao: tiposSol, situacoes, origemDespesa: origens, indices,
+      createLookup: {
+        tiposSolicitacao: (nome) => tiposSolicitacaoStore.create({ nome }),
+        situacoes:        (nome) => situacoesPagamentoStore.create({ nome }),
+        origemDespesa:    (nome) => origemDespesaStore.create({ nome }),
+        indices:          (nome) => indicesReajusteStore.create({ nome }),
+      },
     });
     setImportResult(result);
     if (result.errorBuffer) {
@@ -435,22 +493,53 @@ function ConexosPage() {
     }
   };
 
-  const handleImportConfirm = () => {
+  const handleImportConfirm = async () => {
     if (!importResult) return;
     setImportApplying(true);
+
+    // 1. Cria participantes novos em memória e aguarda o save no banco
+    //    antes de criar conexos — evita FK violation por race condition.
+    const pessoaIdByName = new Map<string, string>();
+    const pessoaSaves: Promise<unknown>[] = [];
+    for (const c of importResult.toCreate) {
+      if (!c.pessoaToCreate) continue;
+      const nameLower = c.participante.toLowerCase();
+      if (pessoaIdByName.has(nameLower)) continue;
+      const nova = createPessoa({
+        ...(c.pessoaToCreate as Omit<PessoaToCreate, never>),
+        codigoSap: "",
+        email: "",
+        telefonesCelular: [],
+        telefonesFixo: [],
+        status: "ATIVO",
+      });
+      pessoaIdByName.set(nameLower, nova.id);
+      pessoaSaves.push(upsertPessoa({ data: nova }));
+    }
+    if (pessoaSaves.length > 0) await Promise.allSettled(pessoaSaves);
+
+    // 2. Cria conexos com FK garantida
     let criados = 0; let atualizados = 0;
     for (const c of importResult.toCreate) {
-      createConexoManual({ produtoId: c.produtoId, pessoaId: c.pessoaId, origem: c.origem, ...c.fields });
+      const pessoaId = c.pessoaToCreate
+        ? (pessoaIdByName.get(c.participante.toLowerCase()) ?? "")
+        : c.pessoaId;
+      createConexoManual({ produtoId: c.produtoId, pessoaId, origem: c.origem, ...c.fields });
       criados++;
     }
     for (const u of importResult.toUpdate) {
       updateConexo(u.id, u.changes);
       atualizados++;
     }
+
     setImportApplying(false);
     setImportDialogOpen(false);
     setImportResult(null);
-    toast.success(`Importação concluída: ${criados} criado(s), ${atualizados} atualizado(s).`);
+
+    const pessoasCriadas = pessoaIdByName.size;
+    let msg = `Importação concluída: ${criados} conexo(s) criado(s), ${atualizados} atualizado(s)`;
+    if (pessoasCriadas > 0) msg += `, ${pessoasCriadas} participante(s) novo(s) cadastrado(s)`;
+    toast.success(msg + ".");
   };
 
   // ── VISÕES SALVAS ─────────────────────────────────────────────────────────
@@ -515,16 +604,6 @@ function ConexosPage() {
             Tela central de consulta e manutenção de direitos conexos gerados por venda, reexibição ou importação.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <ColumnsManagerButton
-            nativeColumns={nativeMeta}
-            colOrder={colOrder}
-            colPinned={colPinned}
-            onToggleVisible={toggleCol}
-            onSetOrder={setColOrder}
-            onTogglePin={toggleColPin}
-          />
-        </div>
       </div>
 
       <Tabs defaultValue="consulta" className="space-y-4">
@@ -536,9 +615,10 @@ function ConexosPage() {
         {/* ── ABA CONSULTA ────────────────────────────────────────────────── */}
         <TabsContent value="consulta" className="space-y-3">
 
-          {/* Barra de ferramentas: busca, filtros rápidos, export/import, visões */}
+          {/* Toolbar unificada */}
           <Card className="border-muted-foreground/10 shadow-sm">
-            <CardContent className="flex flex-wrap items-center gap-2 pt-4">
+            {/* Linha principal: busca, paginação, export/import, colunas, visões */}
+            <CardContent className="flex flex-wrap items-center gap-2 py-3">
               <div className="relative">
                 <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
@@ -549,61 +629,61 @@ function ConexosPage() {
                 />
               </div>
 
-              <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
+              <Select
+                value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
+                onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
+              >
                 <SelectTrigger className="h-9 w-32"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {PAGE_SIZES.map((n) => (
                     <SelectItem key={n} value={String(n)}>{n} / página</SelectItem>
                   ))}
+                  <SelectItem value="all">Todos</SelectItem>
                 </SelectContent>
               </Select>
 
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="outline" size="sm" className="h-9" onClick={exportar}>
-                      <Download className="mr-1 h-4 w-4" /> Exportar XLS
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>Exporta os registros visíveis. Células brancas são editáveis; cinzas são somente leitura. Use "Importar XLS" para reimportar com alterações.</p>
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
+              {canExportar && (
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button variant="outline" size="sm" className="h-9" onClick={exportar}>
+                        <Download className="mr-1 h-4 w-4" /> Exportar XLS
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      <p>Exporta os registros visíveis. Células brancas são editáveis; cinzas são somente leitura. Use "Importar XLS" para reimportar com alterações.</p>
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              )}
 
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="outline" size="sm" className="h-9" onClick={() => fileInputRef.current?.click()}>
-                      <Upload className="mr-1 h-4 w-4" /> Importar XLS
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>Reimporta planilha exportada. ID vazio cria novo registro; ID existente atualiza. Apenas células brancas são aplicadas.</p>
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
+              {canImportar && (
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button variant="outline" size="sm" className="h-9" onClick={() => fileInputRef.current?.click()}>
+                        <Upload className="mr-1 h-4 w-4" /> Importar XLS
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      <p>Reimporta planilha exportada. ID vazio cria novo registro; ID existente atualiza. Apenas células brancas são aplicadas.</p>
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              )}
 
               <input ref={fileInputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleImportFile} />
 
-              {/* Filtro rápido: DC por mês/ano */}
-              <div className="flex items-center gap-1.5">
-                <Label htmlFor="dc-mes" className="whitespace-nowrap text-xs text-muted-foreground">
-                  DC até:
-                </Label>
-                <Input
-                  id="dc-mes"
-                  type="month"
-                  className="h-9 w-36"
-                  value={dcMesAno}
-                  onChange={(e) => setDcMesAno(e.target.value)}
+              {canGerenciarColunas && (
+                <ColumnsManagerButton
+                  nativeColumns={nativeMeta}
+                  colOrder={colOrder}
+                  colPinned={colPinned}
+                  onToggleVisible={toggleCol}
+                  onSetOrder={setColOrder}
+                  onTogglePin={toggleColPin}
                 />
-                {dcMesAno && (
-                  <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0" onClick={() => setDcMesAno("")} title="Limpar filtro de DC">
-                    <X className="h-3.5 w-3.5" />
-                  </Button>
-                )}
-              </div>
+              )}
 
               {/* Visões salvas */}
               <DropdownMenu>
@@ -647,76 +727,71 @@ function ConexosPage() {
                   </button>
                 </DropdownMenuContent>
               </DropdownMenu>
-
-              <div className="ml-auto text-xs text-muted-foreground">
-                <Sparkles className="mr-1 inline h-3 w-3" />
-                Clique na linha para abrir manutenção
-              </div>
             </CardContent>
-          </Card>
 
-          {/* Barra de ações em lote */}
-          <Card className="border-muted-foreground/10 shadow-sm">
-            <CardContent className="flex flex-wrap items-center gap-2 py-3">
-              <span className="text-xs font-medium text-muted-foreground">Manutenção:</span>
-
-              <Button size="sm" variant="default" onClick={() => setNovoOpen(true)}>
-                <Plus className="mr-1 h-4 w-4" /> Novo conexo
-              </Button>
-
-              <Button
-                size="sm" variant="outline"
-                disabled={selected.size === 0}
-                onClick={() => { setClipboardIds([...selected]); toast.success(`${selected.size} linha(s) copiada(s).`); }}
-                title="Copiar linhas selecionadas"
-              >
-                <Copy className="mr-1 h-4 w-4" /> Copiar ({selected.size})
-              </Button>
-
-              <Button
-                size="sm" variant="outline"
-                disabled={clipboardIds.length === 0}
-                onClick={() => {
-                  const novos = duplicarConexos(clipboardIds);
-                  toast.success(`${novos.length} linha(s) coladas como novos registros.`);
-                  setSelected(new Set(novos.map((n) => n.id)));
-                }}
-                title="Colar como novas linhas"
-              >
-                Colar ({clipboardIds.length})
-              </Button>
-
-              <Button
-                size="sm" variant="outline"
-                disabled={selected.size !== 1}
-                onClick={() => setEstornoDialogOpen(true)}
-                title="Gera registro com valores negativos para ajuste"
-              >
-                <Undo2 className="mr-1 h-4 w-4" /> Estorno
-              </Button>
-
-              <Button
-                size="sm" variant="outline"
-                disabled={selected.size !== 1}
-                onClick={() => setRateioFor([...selected][0] ?? null)}
-              >
-                <Users className="mr-1 h-4 w-4" /> Rateio herdeiros
-              </Button>
-
-              <Button
-                size="sm" variant="destructive"
-                disabled={selected.size === 0}
-                onClick={() => setConfirmDeleteOpen(true)}
-              >
-                <Trash2 className="mr-1 h-4 w-4" /> Excluir
-              </Button>
-
-              <span className="ml-auto text-xs text-muted-foreground">
-                {selected.size > 0
-                  ? `${selected.size} selecionado(s)`
-                  : "Selecione linhas para habilitar ações em lote"}
-              </span>
-            </CardContent>
+            {/* Barra de ações — sempre reserva espaço, conteúdo anima ao selecionar */}
+            <div className="border-t border-muted-foreground/10 flex min-h-[40px] flex-wrap items-center gap-2 px-4 py-2">
+              {selected.size > 0 ? (
+                <div className="animate-in fade-in slide-in-from-top-1 duration-150 flex flex-wrap items-center gap-2 w-full">
+                  <span className="text-xs font-medium text-muted-foreground shrink-0">
+                    {selected.size} selecionado(s)
+                  </span>
+                  <div className="h-4 w-px bg-border shrink-0" />
+                  <Button
+                    size="sm" variant="outline"
+                    onClick={() => { setClipboardIds([...selected]); toast.success(`${selected.size} linha(s) copiada(s).`); }}
+                    title="Copiar linhas selecionadas"
+                  >
+                    <Copy className="mr-1 h-4 w-4" /> Copiar
+                  </Button>
+                  <Button
+                    size="sm" variant="outline"
+                    disabled={clipboardIds.length === 0}
+                    onClick={() => {
+                      const novos = duplicarConexos(clipboardIds);
+                      toast.success(`${novos.length} linha(s) coladas como novos registros.`);
+                      setSelected(new Set(novos.map((n) => n.id)));
+                    }}
+                    title="Colar como novas linhas"
+                  >
+                    Colar {clipboardIds.length > 0 && `(${clipboardIds.length})`}
+                  </Button>
+                  <Button
+                    size="sm" variant="outline"
+                    disabled={selected.size !== 1}
+                    onClick={() => setEstornoDialogOpen(true)}
+                    title="Gera registro com valores negativos para ajuste"
+                  >
+                    <Undo2 className="mr-1 h-4 w-4" /> Estorno
+                  </Button>
+                  <Button
+                    size="sm" variant="outline"
+                    disabled={selected.size !== 1}
+                    onClick={() => setRateioFor([...selected][0] ?? null)}
+                  >
+                    <Users className="mr-1 h-4 w-4" /> Rateio herdeiros
+                  </Button>
+                  <Button
+                    size="sm" variant="destructive"
+                    onClick={() => setConfirmDeleteOpen(true)}
+                  >
+                    <Trash2 className="mr-1 h-4 w-4" /> Excluir
+                  </Button>
+                  <button
+                    type="button"
+                    className="ml-auto rounded p-1 text-muted-foreground hover:text-foreground"
+                    title="Limpar seleção"
+                    onClick={() => setSelected(new Set())}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <span className="text-xs text-muted-foreground">
+                  Selecione linhas para habilitar ações em lote
+                </span>
+              )}
+            </div>
           </Card>
 
           {/* Tabela principal */}
@@ -726,13 +801,14 @@ function ConexosPage() {
             search={busca}
             pageSize={pageSize}
             getRowId={(r) => r.id}
-            onRowClick={(r) => setEditing(r._raw)}
-            filters={effectiveFilters}
+            filters={filters}
             onFiltersChange={setFilters}
             onFilteredRowsChange={setFilteredRows}
             selected={selected}
             onSelectedChange={setSelected}
-            onCellEdit={onCellEdit}
+            onCellEdit={canEditar ? onCellEdit : undefined}
+            onColumnReorder={handleColumnReorder}
+            containerHeight="calc(100vh - 16rem)"
           />
         </TabsContent>
 
@@ -788,13 +864,6 @@ function ConexosPage() {
 
       {/* ── PAINÉIS E DIÁLOGOS ──────────────────────────────────────────────── */}
 
-      <ConexoDetailSheet conexo={editing} onClose={() => setEditing(null)} />
-
-      <NovoConexoDialog
-        open={novoOpen}
-        onClose={() => setNovoOpen(false)}
-        onCreated={(c) => setEditing(c)}
-      />
 
       <RateioHerdeirosDialog
         conexoId={rateioFor}
@@ -851,7 +920,13 @@ function ConexosPage() {
             <DialogTitle>Confirmar importação</DialogTitle>
             <DialogDescription>Revise as operações antes de aplicar.</DialogDescription>
           </DialogHeader>
-          {importResult && (
+          {importResult && (() => {
+            const pessoasNovas = [...new Map(
+              importResult.toCreate
+                .filter(c => c.pessoaToCreate)
+                .map(c => [c.participante.toLowerCase(), c.participante])
+            ).values()];
+            return (
             <div className="space-y-3">
               <div className="space-y-1.5 rounded-md border p-3 text-sm">
                 <div className="flex justify-between">
@@ -866,7 +941,27 @@ function ConexosPage() {
                   <span className="text-muted-foreground">Atualizações:</span>
                   <span className="font-medium text-blue-600">{importResult.toUpdate.length}</span>
                 </div>
+                {pessoasNovas.length > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Participantes novos a cadastrar:</span>
+                    <span className="font-medium text-amber-600">{pessoasNovas.length}</span>
+                  </div>
+                )}
               </div>
+              {pessoasNovas.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Participantes novos</p>
+                  <div className="max-h-28 overflow-auto rounded border text-xs">
+                    {pessoasNovas.map((nome, i) => (
+                      <div key={i} className="flex items-center gap-2 px-2 py-1.5 even:bg-muted/30">
+                        <span className="font-bold text-amber-600">+</span>
+                        <span>{nome}</span>
+                        <span className="ml-auto text-muted-foreground">será cadastrado</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               {importResult.toCreate.length > 0 && (
                 <div className="space-y-1">
                   <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">A criar</p>
@@ -899,7 +994,8 @@ function ConexosPage() {
                 </div>
               )}
             </div>
-          )}
+          );
+          })()}
           <DialogFooter>
             <Button variant="ghost" onClick={() => setImportDialogOpen(false)}>Cancelar</Button>
             <Button onClick={handleImportConfirm} disabled={importApplying}>

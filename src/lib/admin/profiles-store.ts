@@ -1,31 +1,15 @@
 import { useSyncExternalStore } from "react";
 import type { AccessProfile } from "./types";
-import type { Permissao } from "@/lib/auth/permissions";
+import { TODAS_PERMISSOES } from "@/lib/auth/permissions";
 
-const STORAGE_KEY = "conexos:admin:profiles:v2";
+const STORAGE_KEY = "conexos:admin:profiles:v4";
 
 const DEFAULT_PROFILES: AccessProfile[] = [
   {
     id: "system-admin",
     name: "Administrador",
     description: "Acesso total a todos os módulos e funções administrativas.",
-    permissions: [
-      "cadastros.ver",
-      "cadastros.editar",
-      "contratos.ver",
-      "contratos.editar",
-      "produtos.ver",
-      "produtos.editar",
-      "produtos.gerar_conexos",
-      "conexos.ver",
-      "conexos.editar",
-      "conexos.gerar_complemento",
-      "conexos.importar",
-      "conexos.atualizar_em_massa",
-      "conexos.exportar",
-      "conexos.gerenciar_colunas",
-      "administracao.ver",
-    ],
+    permissions: TODAS_PERMISSOES,
     isSystem: true,
     createdAt: "2024-01-01T00:00:00.000Z",
     updatedAt: "2024-01-01T00:00:00.000Z",
@@ -84,7 +68,7 @@ function nextId(): string {
 export function createProfile(data: {
   name: string;
   description: string;
-  permissions: Permissao[];
+  permissions: import("@/lib/auth/permissions").Permissao[];
 }): AccessProfile {
   const now = new Date().toISOString();
   const profile: AccessProfile = {
@@ -103,7 +87,7 @@ export function createProfile(data: {
 
 export function updateProfile(
   id: string,
-  data: { name: string; description: string; permissions: Permissao[] }
+  data: { name: string; description: string; permissions: import("@/lib/auth/permissions").Permissao[] }
 ): void {
   profiles = profiles.map((p) =>
     p.id === id

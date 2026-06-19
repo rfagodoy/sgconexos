@@ -312,6 +312,76 @@ export const conexosAudit = pgTable("conexos_audit", {
   avisos:       integer("avisos"),
 });
 
+// ─── PROCESSOS BPMN ──────────────────────────────────────────────────────────
+
+export const processos = pgTable("processos", {
+  id:          text("id").primaryKey(),
+  nome:        text("nome").notNull(),
+  descricao:   text("descricao"),
+  bpmnXml:     text("bpmn_xml").notNull(),
+  formSchema:  jsonb("form_schema").$type<Record<string, unknown>>().default({}),
+  status:      text("status").notNull().default("RASCUNHO"), // RASCUNHO | ATIVO | INATIVO
+  ...systemTimestamps,
+});
+
+export type DbProcesso       = typeof processos.$inferSelect;
+export type DbProcessoInsert = typeof processos.$inferInsert;
+
+// ─── ADMINISTRAÇÃO: PERFIS E USUÁRIOS ────────────────────────────────────────
+
+export const accessProfiles = pgTable("access_profiles", {
+  id:          text("id").primaryKey(),
+  name:        text("name").notNull(),
+  description: text("description").notNull().default(""),
+  permissions: jsonb("permissions").notNull().$type<string[]>().default([]),
+  isSystem:    boolean("is_system").notNull().default(false),
+  createdAt:   timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt:   timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const managedUsers = pgTable("managed_users", {
+  id:                 text("id").primaryKey(),
+  name:               text("name").notNull(),
+  email:              text("email").notNull(),
+  login:              text("login").notNull().unique(),
+  passwordHash:       text("password_hash").notNull(),
+  profileId:          text("profile_id").notNull(),
+  active:             boolean("active").notNull().default(true),
+  adSync:             boolean("ad_sync").notNull().default(false),
+  mustChangePassword: boolean("must_change_password").notNull().default(false),
+  createdAt:          timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt:          timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type DbAccessProfile = typeof accessProfiles.$inferSelect;
+export type DbManagedUser   = typeof managedUsers.$inferSelect;
+
+// ─── PREFERÊNCIAS DO USUÁRIO ─────────────────────────────────────────────────
+//
+// Armazena configurações de personalização por usuário (ex.: ordem de colunas,
+// visões salvas). Chave composta (user_id + key) garante unicidade.
+//
+
+import { uniqueIndex } from "drizzle-orm/pg-core";
+
+// Tipo que representa qualquer valor JSON válido (serializable por definição)
+type JsonPrimitive = string | number | boolean | null;
+export type JsonValue = JsonPrimitive | JsonValue[] | { [k: string]: JsonValue };
+
+export const userPreferences = pgTable(
+  "user_preferences",
+  {
+    id:        text("id").primaryKey(),          // "{userId}:{key}"
+    userId:    text("user_id").notNull(),
+    key:       text("key").notNull(),
+    value:     jsonb("value").notNull().$type<JsonValue>(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("user_pref_user_key_idx").on(t.userId, t.key)],
+);
+
+export type DbUserPreference = typeof userPreferences.$inferSelect;
+
 // ─── TIPOS INFERIDOS (usados pelas server functions) ─────────────────────────
 
 export type DbPessoa              = typeof pessoas.$inferSelect;

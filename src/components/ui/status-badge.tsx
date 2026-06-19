@@ -51,6 +51,29 @@ export function StatusBadge({
   );
 }
 
+export function RecordStatus({ status }: { status: string }) {
+  if (status === "ATIVO")
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
+        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+        Ativo
+      </span>
+    );
+  if (status === "RASCUNHO")
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400">
+        <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+        Rascunho
+      </span>
+    );
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+      <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/40" />
+      Inativo
+    </span>
+  );
+}
+
 /** Infere a categoria pelo texto da situação. */
 export function inferStatusKind(label?: string | null): StatusKind {
   if (!label) return "neutro";

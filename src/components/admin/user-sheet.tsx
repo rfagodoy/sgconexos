@@ -1,45 +1,76 @@
 import { useState, useEffect } from "react";
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+  UserRound, AtSign, Mail, ShieldCheck, Info,
+  Eye, EyeOff, Lock, RefreshCw, Send, Copy, Check,
+} from "lucide-react";
+import { Sheet, SheetContent, SheetFooter } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import { Info } from "lucide-react";
-import type { ManagedUser } from "@/lib/admin/types";
-import { useProfiles } from "@/lib/admin/profiles-store";
-import { createUser, updateUser } from "@/lib/admin/users-store";
+import type { ManagedUser }   from "@/lib/admin/types";
+import type { AccessProfile } from "@/lib/admin/types";
+import { generatePassword, sendWelcomeEmail } from "@/lib/admin/email-actions";
 
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   user?: ManagedUser;
+  profiles: AccessProfile[];
+  onSaved?: () => void;
 };
 
-export function UserSheet({ open, onOpenChange, user }: Props) {
-  const profiles = useProfiles();
+function getInitials(name: string) {
+  return name.trim().split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join("").toUpperCase() || "?";
+}
+
+function FieldError({ msg }: { msg?: string }) {
+  if (!msg) return null;
+  return <p className="text-xs text-destructive mt-1">{msg}</p>;
+}
+
+function SectionLabel({ children }: { children: React.ReactNode }) {
+  return <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">{children}</span>;
+}
+
+function PasswordInput({ id, value, onChange, disabled, placeholder }: {
+  id: string; value: string; onChange: (v: string) => void; disabled?: boolean; placeholder?: string;
+}) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="relative">
+      <Input id={id} type={show ? "text" : "password"} value={value}
+        onChange={(e) => onChange(e.target.value)} disabled={disabled}
+        placeholder={placeholder} className="pr-9" />
+      <button type="button" tabIndex={-1} onClick={() => setShow((s) => !s)}
+        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors">
+        {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+      </button>
+    </div>
+  );
+}
+
+export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props) {
   const isEdit = !!user;
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [login, setLogin] = useState("");
+
+  const [name,      setName]      = useState("");
+  const [email,     setEmail]     = useState("");
+  const [login,     setLogin]     = useState("");
   const [profileId, setProfileId] = useState("");
-  const [active, setActive] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [active,    setActive]    = useState(true);
+  const [newPass,   setNewPass]   = useState("");
+  const [confirm,   setConfirm]   = useState("");
+
+  const [saving,       setSaving]       = useState(false);
+  const [emailStatus,  setEmailStatus]  = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const [emailError,   setEmailError]   = useState<string | null>(null);
+  const [copiedPass,   setCopiedPass]   = useState(false);
+  const [fallbackPass, setFallbackPass] = useState<string | null>(null);
+  const [errors,       setErrors]       = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (open) {
@@ -48,161 +79,328 @@ export function UserSheet({ open, onOpenChange, user }: Props) {
       setLogin(user?.login ?? "");
       setProfileId(user?.profileId ?? "");
       setActive(user?.active ?? true);
-      setErrors({});
+      setNewPass(""); setConfirm("");
+      setErrors({}); setEmailStatus("idle");
+      setEmailError(null); setFallbackPass(null); setCopiedPass(false);
     }
   }, [open, user]);
 
+  const selectedProfile = profiles.find((p) => p.id === profileId);
+
   function validate(): boolean {
     const e: Record<string, string> = {};
-    if (!name.trim()) e.name = "Nome é obrigatório.";
-    if (!login.trim()) e.login = "Login é obrigatório.";
-    if (!profileId) e.profileId = "Selecione um perfil.";
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      e.email = "Endereço de e-mail inválido.";
+    if (!name.trim())  e.name      = "Nome é obrigatório.";
+    if (!login.trim()) e.login     = "Login é obrigatório.";
+    if (!email.trim()) e.email     = "E-mail é obrigatório.";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) e.email = "E-mail inválido.";
+    if (!profileId)    e.profileId = "Selecione um perfil de acesso.";
+    if (isEdit && newPass) {
+      if (newPass.length < 4)  e.newPass = "Mínimo de 4 caracteres.";
+      if (newPass !== confirm)  e.confirm  = "As senhas não coincidem.";
     }
     setErrors(e);
     return Object.keys(e).length === 0;
   }
 
-  async function handleSave() {
+  async function handleCreate() {
     if (!validate()) return;
     setSaving(true);
+    setEmailStatus("sending");
+    setFallbackPass(null);
+
+    const password = generatePassword();
+    const { createUserAction } = await import("@/lib/admin/user-actions");
+
     try {
-      const data = {
-        name: name.trim(),
-        email: email.trim(),
-        login: login.trim().toLowerCase(),
-        profileId,
-        active,
-        adSync: false,
-      };
-      if (isEdit && user) {
-        updateUser(user.id, data);
-      } else {
-        createUser(data);
+      await createUserAction({ data: {
+        name: name.trim(), email: email.trim(),
+        login: login.trim().toLowerCase(), password,
+        profileId, active, adSync: false,
+      }});
+
+      try {
+        await sendWelcomeEmail({ data: { name: name.trim(), email: email.trim(), login: login.trim().toLowerCase(), password } });
+        setEmailStatus("sent");
+        onSaved?.();
+        setTimeout(() => onOpenChange(false), 1800);
+      } catch (emailErr) {
+        setEmailStatus("error");
+        setEmailError(emailErr instanceof Error ? emailErr.message : "Falha ao enviar e-mail.");
+        setFallbackPass(password);
+        onSaved?.();
       }
-      onOpenChange(false);
+    } catch (err) {
+      setEmailStatus("idle");
+      setErrors({ login: err instanceof Error ? err.message : "Erro ao criar usuário." });
     } finally {
       setSaving(false);
     }
   }
 
+  async function handleSave() {
+    if (!validate()) return;
+    setSaving(true);
+    const { updateUserAction } = await import("@/lib/admin/user-actions");
+    try {
+      await updateUserAction({ data: {
+        id: user!.id,
+        name: name.trim(), email: email.trim(),
+        login: login.trim().toLowerCase(),
+        profileId, active, adSync: false,
+        ...(newPass ? { newPassword: newPass } : {}),
+      }});
+      onSaved?.();
+      onOpenChange(false);
+    } finally { setSaving(false); }
+  }
+
+  async function handleResend() {
+    if (!validate()) return;
+    setSaving(true);
+    setEmailStatus("sending");
+    setFallbackPass(null);
+    const password = generatePassword();
+    const { updateUserAction } = await import("@/lib/admin/user-actions");
+    try {
+      await updateUserAction({ data: {
+        id: user!.id,
+        name: name.trim(), email: email.trim(),
+        login: login.trim().toLowerCase(),
+        profileId, active, adSync: false,
+        newPassword: password,
+      }});
+      await sendWelcomeEmail({ data: { name: name.trim(), email: email.trim(), login: login.trim().toLowerCase(), password } });
+      setEmailStatus("sent");
+      onSaved?.();
+      setTimeout(() => onOpenChange(false), 1800);
+    } catch (err) {
+      setEmailStatus("error");
+      setEmailError(err instanceof Error ? err.message : "Falha ao enviar e-mail.");
+      setFallbackPass(password);
+    } finally { setSaving(false); }
+  }
+
+  function copyPassword() {
+    if (!fallbackPass) return;
+    navigator.clipboard.writeText(fallbackPass).then(() => {
+      setCopiedPass(true);
+      setTimeout(() => setCopiedPass(false), 2000);
+    });
+  }
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="flex flex-col w-full sm:max-w-[480px]" side="right">
-        <SheetHeader className="space-y-1 shrink-0">
-          <SheetTitle>{isEdit ? "Editar usuário" : "Novo usuário"}</SheetTitle>
-          <SheetDescription>
-            Preencha os dados e atribua um perfil de acesso ao usuário.
-          </SheetDescription>
-        </SheetHeader>
+      <SheetContent className="flex flex-col w-full sm:max-w-[480px] gap-0 p-0" side="right">
 
-        <div className="flex-1 overflow-y-auto py-4 space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="user-name">Nome completo</Label>
-            <Input
-              id="user-name"
-              placeholder="Ex.: Maria Silva"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              disabled={saving}
-            />
-            {errors.name && (
-              <p className="text-xs text-destructive">{errors.name}</p>
-            )}
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="user-login">Login de rede</Label>
-            <Input
-              id="user-login"
-              placeholder="Ex.: maria.silva"
-              value={login}
-              onChange={(e) => setLogin(e.target.value)}
-              disabled={saving}
-            />
-            {errors.login && (
-              <p className="text-xs text-destructive">{errors.login}</p>
-            )}
-            <p className="text-xs text-muted-foreground">
-              Usuário de domínio (futuro: validado no Active Directory).
-            </p>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="user-email">
-              E-mail{" "}
-              <span className="text-muted-foreground font-normal">(opcional)</span>
-            </Label>
-            <Input
-              id="user-email"
-              type="email"
-              placeholder="Ex.: maria.silva@empresa.com.br"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              disabled={saving}
-            />
-            {errors.email && (
-              <p className="text-xs text-destructive">{errors.email}</p>
-            )}
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="user-profile">Perfil de acesso</Label>
-            <Select
-              value={profileId}
-              onValueChange={setProfileId}
-              disabled={saving}
-            >
-              <SelectTrigger id="user-profile">
-                <SelectValue placeholder="Selecione um perfil…" />
-              </SelectTrigger>
-              <SelectContent>
-                {profiles.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {errors.profileId && (
-              <p className="text-xs text-destructive">{errors.profileId}</p>
-            )}
-          </div>
-
-          <Separator />
-
-          <div className="flex items-center justify-between rounded-md border border-border bg-muted/30 px-3 py-2.5">
-            <div>
-              <p className="text-sm font-medium">Usuário ativo</p>
-              <p className="text-xs text-muted-foreground">
-                Usuários inativos não podem fazer login no sistema.
+        <div className="shrink-0 border-b border-border px-6 py-5">
+          <div className="flex items-center gap-4">
+            <Avatar className="h-14 w-14 shrink-0">
+              <AvatarFallback className="bg-primary/10 text-primary font-semibold text-lg">
+                {name ? getInitials(name) : <UserRound className="h-6 w-6 opacity-40" />}
+              </AvatarFallback>
+            </Avatar>
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold leading-tight truncate">
+                {name || (isEdit ? "Editar usuário" : "Novo usuário")}
+              </h2>
+              <p className="text-sm text-muted-foreground mt-0.5">
+                {login ? `@${login}` : "Preencha os dados abaixo"}
               </p>
             </div>
-            <Switch
-              checked={active}
-              onCheckedChange={setActive}
-              disabled={saving}
-            />
-          </div>
-
-          <div className="flex items-start gap-2 rounded-md border border-dashed border-border bg-muted/20 px-3 py-2.5 text-xs text-muted-foreground">
-            <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-            <span>
-              Integração com Active Directory em planejamento. Quando ativada,
-              o status de conta do usuário será validado no AD a cada login.
-            </span>
           </div>
         </div>
 
-        <SheetFooter className="shrink-0 pt-2 border-t border-border">
-          <Button
-            onClick={handleSave}
-            disabled={saving}
-            className="w-full"
-          >
-            {saving ? "Salvando…" : isEdit ? "Salvar alterações" : "Criar usuário"}
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+
+          <section className="space-y-3">
+            <SectionLabel>Identificação</SectionLabel>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="col-span-2 space-y-1.5">
+                <Label htmlFor="u-name" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <UserRound className="h-3.5 w-3.5" /> Nome completo
+                </Label>
+                <Input id="u-name" placeholder="Ex.: Maria Silva" value={name}
+                  onChange={(e) => setName(e.target.value)} disabled={saving}
+                  className={errors.name ? "border-destructive" : ""} />
+                <FieldError msg={errors.name} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="u-login" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <AtSign className="h-3.5 w-3.5" /> Login de rede
+                </Label>
+                <Input id="u-login" placeholder="maria.silva" value={login}
+                  onChange={(e) => setLogin(e.target.value.toLowerCase())} disabled={saving || isEdit}
+                  className={errors.login ? "border-destructive" : ""} />
+                <FieldError msg={errors.login} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="u-email" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Mail className="h-3.5 w-3.5" /> E-mail
+                </Label>
+                <Input id="u-email" type="email" placeholder="maria@empresa.com" value={email}
+                  onChange={(e) => setEmail(e.target.value)} disabled={saving}
+                  className={errors.email ? "border-destructive" : ""} />
+                <FieldError msg={errors.email} />
+              </div>
+            </div>
+          </section>
+
+          {isEdit && (
+            <section className="space-y-3">
+              <SectionLabel>Redefinir senha manualmente</SectionLabel>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="u-pass" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Lock className="h-3.5 w-3.5" /> Nova senha <span className="text-muted-foreground/60 font-normal">(opcional)</span>
+                  </Label>
+                  <PasswordInput id="u-pass" value={newPass} onChange={setNewPass}
+                    disabled={saving} placeholder="Deixe em branco para manter" />
+                  <FieldError msg={errors.newPass} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="u-confirm" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Lock className="h-3.5 w-3.5" /> Confirmar senha
+                  </Label>
+                  <PasswordInput id="u-confirm" value={confirm} onChange={setConfirm}
+                    disabled={saving} placeholder="Repita a nova senha" />
+                  <FieldError msg={errors.confirm} />
+                </div>
+              </div>
+            </section>
+          )}
+
+          <section className="space-y-3">
+            <SectionLabel>Perfil de acesso</SectionLabel>
+            <div className="space-y-1.5">
+              <Label htmlFor="u-profile" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <ShieldCheck className="h-3.5 w-3.5" /> Perfil
+              </Label>
+              <Select value={profileId} onValueChange={setProfileId} disabled={saving}>
+                <SelectTrigger id="u-profile" className={errors.profileId ? "border-destructive" : ""}>
+                  <SelectValue placeholder="Selecione um perfil…" />
+                </SelectTrigger>
+                <SelectContent>
+                  {profiles.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      <div className="flex items-center gap-2">
+                        {p.name}
+                        {p.isSystem && <Badge variant="outline" className="text-[10px] px-1 py-0">Sistema</Badge>}
+                      </div>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <FieldError msg={errors.profileId} />
+            </div>
+
+            {selectedProfile && (
+              <div className="rounded-lg border bg-muted/30 px-4 py-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-medium">{selectedProfile.name}</span>
+                  <Badge variant="secondary" className="tabular-nums text-xs">
+                    {selectedProfile.permissions.length} permissão{selectedProfile.permissions.length !== 1 ? "ões" : ""}
+                  </Badge>
+                </div>
+                {selectedProfile.description && (
+                  <p className="text-xs text-muted-foreground leading-relaxed">{selectedProfile.description}</p>
+                )}
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {(["administracao", "cadastros", "contratos", "produtos", "conexos"] as const).map((mod) => {
+                    const hasAny = selectedProfile.permissions.some((p) => p.startsWith(mod));
+                    return hasAny ? (
+                      <span key={mod} className="text-[10px] bg-primary/10 text-primary rounded-full px-2 py-0.5 font-medium capitalize">
+                        {mod === "administracao" ? "Administração" : mod.charAt(0).toUpperCase() + mod.slice(1)}
+                      </span>
+                    ) : null;
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+
+          <section className="space-y-3">
+            <SectionLabel>Status</SectionLabel>
+            <div className="flex items-center justify-between rounded-lg border bg-card px-4 py-3">
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium">Usuário ativo</p>
+                <p className="text-xs text-muted-foreground">Usuários inativos não conseguem fazer login.</p>
+              </div>
+              <Switch checked={active} onCheckedChange={setActive} disabled={saving} />
+            </div>
+          </section>
+
+          {emailStatus === "sent" && (
+            <div className="flex items-center gap-3 rounded-lg border border-green-200 bg-green-50 dark:border-green-900 dark:bg-green-950/30 px-4 py-3">
+              <div className="rounded-full bg-green-100 dark:bg-green-900 p-1.5">
+                <Check className="h-4 w-4 text-green-600 dark:text-green-400" />
+              </div>
+              <div>
+                <p className="text-sm font-medium text-green-800 dark:text-green-300">E-mail enviado!</p>
+                <p className="text-xs text-green-700 dark:text-green-400">Credenciais enviadas para {email}.</p>
+              </div>
+            </div>
+          )}
+
+          {emailStatus === "error" && fallbackPass && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30 px-4 py-3 space-y-2">
+              <p className="text-sm font-medium text-amber-800 dark:text-amber-300">Usuário criado, mas o e-mail não foi enviado.</p>
+              <p className="text-xs text-amber-700 dark:text-amber-400">{emailError}</p>
+              <Separator className="bg-amber-200 dark:bg-amber-800" />
+              <p className="text-xs text-amber-700 dark:text-amber-400 font-medium">Anote a senha gerada e comunique ao usuário:</p>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 rounded bg-white dark:bg-black/20 border border-amber-200 dark:border-amber-800 px-3 py-1.5 text-sm font-mono tracking-wider">
+                  {fallbackPass}
+                </code>
+                <Button size="sm" variant="outline" className="shrink-0 border-amber-300" onClick={copyPassword}>
+                  {copiedPass ? <Check className="h-3.5 w-3.5 text-green-600" /> : <Copy className="h-3.5 w-3.5" />}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {!isEdit && emailStatus === "idle" && (
+            <div className="flex items-start gap-2.5 rounded-lg border border-dashed bg-muted/20 px-4 py-3 text-xs text-muted-foreground">
+              <Send className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+              <span>Uma senha aleatória será gerada e enviada por e-mail ao usuário ao criar o cadastro.</span>
+            </div>
+          )}
+
+          {!isEdit && emailStatus === "idle" && (
+            <div className="flex items-start gap-2.5 rounded-lg border border-dashed bg-muted/20 px-4 py-3 text-xs text-muted-foreground">
+              <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+              <span>Integração com Active Directory em planejamento. Quando ativada, os dados do usuário serão sincronizados automaticamente a cada login.</span>
+            </div>
+          )}
+        </div>
+
+        <SheetFooter className="shrink-0 border-t border-border px-6 py-4 flex flex-row gap-2">
+          <Button variant="outline" className="flex-1" onClick={() => onOpenChange(false)} disabled={saving}>
+            Cancelar
           </Button>
+
+          {!isEdit && (
+            <Button className="flex-1" onClick={handleCreate} disabled={saving || emailStatus === "sent"}>
+              {emailStatus === "sending"
+                ? <><Send className="mr-2 h-4 w-4 animate-pulse" /> Enviando…</>
+                : emailStatus === "sent"
+                ? <><Check className="mr-2 h-4 w-4" /> Criado!</>
+                : <><Send className="mr-2 h-4 w-4" /> Criar e enviar credenciais</>}
+            </Button>
+          )}
+
+          {isEdit && (
+            <>
+              <Button variant="outline" onClick={handleResend} disabled={saving || emailStatus === "sent"}
+                className="flex items-center gap-1.5">
+                {emailStatus === "sending"
+                  ? <><RefreshCw className="h-3.5 w-3.5 animate-spin" /> Enviando…</>
+                  : <><RefreshCw className="h-3.5 w-3.5" /> Gerar nova senha e reenviar</>}
+              </Button>
+              <Button className="flex-1" onClick={handleSave} disabled={saving}>
+                {saving ? "Salvando…" : "Salvar alterações"}
+              </Button>
+            </>
+          )}
         </SheetFooter>
       </SheetContent>
     </Sheet>

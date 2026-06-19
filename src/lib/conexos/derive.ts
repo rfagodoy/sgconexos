@@ -69,6 +69,8 @@ export interface ConexoRow {
   // ── LICENCIAMENTO (Venda) ─────────────────────────────────────────────────
   descritivoOrcamento: string;
   ordem: string;
+  licenciamentoOrcamento: string;
+  licenciamentoOrdem: string;
   licenciamentoDataBase: string | null;
   licenciamentoObservacoes: string;
 
@@ -100,6 +102,8 @@ export interface ConexoRow {
   dataReexibicao: string | null;
   capitulosReexibidos: number | null;
   reexibicaoDataBase: string | null;
+  reexibicaoOrcamento: string;
+  reexibicaoOrdem: string;
   reexibicaoObservacoes: string;
   reexibicaoCanal: string;
   reexibicaoHorario: string;
@@ -306,6 +310,8 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
     // Licenciamento
     descritivoOrcamento: nameOf(deps.orcamentos, orcamentoId),
     ordem: c.ordem || reexibicao?.ordem || licenciamento?.ordem || "",
+    licenciamentoOrcamento: nameOf(deps.orcamentos, licenciamento?.orcamentoId),
+    licenciamentoOrdem: licenciamento?.ordem ?? "",
     licenciamentoDataBase: licenciamento?.dataBase ?? null,
     licenciamentoObservacoes: licenciamento?.observacoes ?? "",
 
@@ -338,6 +344,8 @@ export function buildRow(c: Conexo, deps: DeriveDeps): ConexoRow {
     dataReexibicao: reexibicao?.data ?? null,
     capitulosReexibidos: reexibicao?.capitulosReexibidos ?? null,
     reexibicaoDataBase: reexibicao?.dataBase ?? null,
+    reexibicaoOrcamento: nameOf(deps.orcamentos, reexibicao?.orcamentoId),
+    reexibicaoOrdem: reexibicao?.ordem ?? "",
     reexibicaoObservacoes: reexibicao?.observacoes ?? "",
     reexibicaoCanal: reexibicao?.canal ?? "",
     reexibicaoHorario: reexibicao?.horario ?? "",

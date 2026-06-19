@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { Shield, FolderKanban, FileText, Package, Link2, Check } from "lucide-react";
 import {
   Sheet,
   SheetContent,
@@ -12,74 +13,71 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import type { AccessProfile } from "@/lib/admin/types";
 import type { Permissao } from "@/lib/auth/permissions";
-import { createProfile, updateProfile } from "@/lib/admin/profiles-store";
 
-type ModuleItem = { perm: Permissao; label: string };
-type ModuleGroup = { id: string; label: string; items: ModuleItem[] };
+// ─── Definição dos módulos ────────────────────────────────────────────────────
 
-const MODULE_GROUPS: ModuleGroup[] = [
-  {
-    id: "cadastros",
-    label: "Cadastros",
-    items: [
-      { perm: "cadastros.ver", label: "Visualizar" },
-      { perm: "cadastros.editar", label: "Editar" },
-    ],
-  },
-  {
-    id: "contratos",
-    label: "Contratos",
-    items: [
-      { perm: "contratos.ver", label: "Visualizar" },
-      { perm: "contratos.editar", label: "Editar" },
-    ],
-  },
-  {
-    id: "produtos",
-    label: "Produtos",
-    items: [
-      { perm: "produtos.ver", label: "Visualizar" },
-      { perm: "produtos.editar", label: "Editar" },
-      { perm: "produtos.gerar_conexos", label: "Gerar conexos" },
-    ],
-  },
-  {
-    id: "conexos",
-    label: "Conexos",
-    items: [
-      { perm: "conexos.ver", label: "Visualizar" },
-      { perm: "conexos.editar", label: "Editar" },
-      { perm: "conexos.gerar_complemento", label: "Gerar complemento" },
-      { perm: "conexos.importar", label: "Importar histórico" },
-      { perm: "conexos.atualizar_em_massa", label: "Atualizar em massa" },
-      { perm: "conexos.exportar", label: "Exportar" },
-      { perm: "conexos.gerenciar_colunas", label: "Gerenciar colunas" },
-    ],
-  },
-  {
-    id: "administracao",
-    label: "Administração",
-    items: [{ perm: "administracao.ver", label: "Acessar" }],
-  },
+type CrudPerms = { visualizar: Permissao; incluir: Permissao; alterar: Permissao; excluir: Permissao };
+type CadastroRow = { id: string; label: string; perms: CrudPerms };
+
+const CADASTROS: CadastroRow[] = [
+  { id: "pessoas",             label: "Pessoas / Clientes / Fornecedores", perms: { visualizar: "cadastros.pessoas.visualizar",             incluir: "cadastros.pessoas.incluir",             alterar: "cadastros.pessoas.alterar",             excluir: "cadastros.pessoas.excluir"             } },
+  { id: "tipos_solicitacao",   label: "Tipos de solicitação",              perms: { visualizar: "cadastros.tipos_solicitacao.visualizar",   incluir: "cadastros.tipos_solicitacao.incluir",   alterar: "cadastros.tipos_solicitacao.alterar",   excluir: "cadastros.tipos_solicitacao.excluir"   } },
+  { id: "situacoes_pagamento", label: "Situações de pagamento",            perms: { visualizar: "cadastros.situacoes_pagamento.visualizar", incluir: "cadastros.situacoes_pagamento.incluir", alterar: "cadastros.situacoes_pagamento.alterar", excluir: "cadastros.situacoes_pagamento.excluir" } },
+  { id: "origem_despesa",      label: "Origem da despesa",                 perms: { visualizar: "cadastros.origem_despesa.visualizar",      incluir: "cadastros.origem_despesa.incluir",      alterar: "cadastros.origem_despesa.alterar",      excluir: "cadastros.origem_despesa.excluir"      } },
+  { id: "tipos_obra",          label: "Tipos de obra",                     perms: { visualizar: "cadastros.tipos_obra.visualizar",          incluir: "cadastros.tipos_obra.incluir",          alterar: "cadastros.tipos_obra.alterar",          excluir: "cadastros.tipos_obra.excluir"          } },
+  { id: "funcoes",             label: "Funções",                           perms: { visualizar: "cadastros.funcoes.visualizar",             incluir: "cadastros.funcoes.incluir",             alterar: "cadastros.funcoes.alterar",             excluir: "cadastros.funcoes.excluir"             } },
+  { id: "paises",              label: "Países",                            perms: { visualizar: "cadastros.paises.visualizar",              incluir: "cadastros.paises.incluir",              alterar: "cadastros.paises.alterar",              excluir: "cadastros.paises.excluir"              } },
+  { id: "moedas",              label: "Moedas",                            perms: { visualizar: "cadastros.moedas.visualizar",              incluir: "cadastros.moedas.incluir",              alterar: "cadastros.moedas.alterar",              excluir: "cadastros.moedas.excluir"              } },
+  { id: "indices",             label: "Índices de reajuste",               perms: { visualizar: "cadastros.indices.visualizar",             incluir: "cadastros.indices.incluir",             alterar: "cadastros.indices.alterar",             excluir: "cadastros.indices.excluir"             } },
+  { id: "orcamento",           label: "Orçamento",                         perms: { visualizar: "cadastros.orcamento.visualizar",           incluir: "cadastros.orcamento.incluir",           alterar: "cadastros.orcamento.alterar",           excluir: "cadastros.orcamento.excluir"           } },
 ];
 
-type Props = {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  profile?: AccessProfile;
-};
+const CRUD_COLS: { key: keyof CrudPerms; label: string }[] = [
+  { key: "visualizar", label: "Visualizar" },
+  { key: "incluir",    label: "Incluir"    },
+  { key: "alterar",    label: "Alterar"    },
+  { key: "excluir",    label: "Excluir"    },
+];
 
-export function ProfileSheet({ open, onOpenChange, profile }: Props) {
-  const isEdit = !!profile;
+const SIMPLES_CRUD: { id: string; label: string; icon: React.ReactNode; perms: CrudPerms }[] = [
+  { id: "contratos", label: "Contratos", icon: <FileText className="h-4 w-4" />, perms: { visualizar: "contratos.visualizar", incluir: "contratos.incluir", alterar: "contratos.alterar", excluir: "contratos.excluir" } },
+  { id: "produtos",  label: "Produtos",  icon: <Package  className="h-4 w-4" />, perms: { visualizar: "produtos.visualizar",  incluir: "produtos.incluir",  alterar: "produtos.alterar",  excluir: "produtos.excluir"  } },
+];
+
+const CONEXOS_PERMS: { perm: Permissao; label: string; description: string }[] = [
+  { perm: "conexos.editar",            label: "Alterar conteúdo",  description: "Editar campos diretamente na tabela de conexos" },
+  { perm: "conexos.exportar",          label: "Exportar para XLS", description: "Baixar os registros filtrados em planilha" },
+  { perm: "conexos.importar",          label: "Importar histórico", description: "Carregar lotes de registros via arquivo" },
+  { perm: "conexos.gerenciar_colunas", label: "Gerenciar colunas", description: "Adicionar, remover e reordenar colunas da tabela" },
+];
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function cadAllPerms(cad: CadastroRow)          { return CRUD_COLS.map((c) => cad.perms[c.key]); }
+function colAllPerms(key: keyof CrudPerms)      { return CADASTROS.map((c) => c.perms[key]);     }
+
+function checkState(list: Permissao[], perms: Set<Permissao>): boolean | "indeterminate" {
+  const n = list.filter((p) => perms.has(p)).length;
+  return n === 0 ? false : n === list.length ? true : "indeterminate";
+}
+
+// ─── Componente principal ─────────────────────────────────────────────────────
+
+type Props = { open: boolean; onOpenChange: (open: boolean) => void; profile?: AccessProfile; onSaved?: () => void };
+
+export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
+  const isEdit   = !!profile;
   const isSystem = !!profile?.isSystem;
-  const [name, setName] = useState("");
+  const [name,        setName]        = useState("");
   const [description, setDescription] = useState("");
-  const [perms, setPerms] = useState<Set<Permissao>>(new Set());
-  const [saving, setSaving] = useState(false);
+  const [perms,       setPerms]       = useState<Set<Permissao>>(new Set());
+  const [saving,      setSaving]      = useState(false);
+  const disabled = isSystem || saving;
 
   useEffect(() => {
     if (open) {
@@ -90,154 +88,253 @@ export function ProfileSheet({ open, onOpenChange, profile }: Props) {
   }, [open, profile]);
 
   function toggle(perm: Permissao) {
-    setPerms((prev) => {
-      const next = new Set(prev);
-      if (next.has(perm)) next.delete(perm);
-      else next.add(perm);
-      return next;
-    });
+    setPerms((p) => { const n = new Set(p); n.has(perm) ? n.delete(perm) : n.add(perm); return n; });
   }
 
-  function toggleModule(group: ModuleGroup, check: boolean) {
-    setPerms((prev) => {
-      const next = new Set(prev);
-      for (const item of group.items) {
-        if (check) next.add(item.perm);
-        else next.delete(item.perm);
-      }
-      return next;
-    });
+  function toggleMany(list: Permissao[], check: boolean) {
+    setPerms((p) => { const n = new Set(p); list.forEach((x) => check ? n.add(x) : n.delete(x)); return n; });
   }
 
   async function handleSave() {
     if (!name.trim()) return;
     setSaving(true);
     try {
-      const data = {
-        name,
-        description,
-        permissions: Array.from(perms),
-      };
+      const data = { name, description, permissions: Array.from(perms) };
       if (isEdit && profile) {
-        updateProfile(profile.id, data);
+        const { updateProfileAction } = await import("@/lib/admin/profile-actions");
+        await updateProfileAction({ data: { id: profile.id, ...data } });
       } else {
-        createProfile(data);
+        const { createProfileAction } = await import("@/lib/admin/profile-actions");
+        await createProfileAction({ data });
       }
+      onSaved?.();
       onOpenChange(false);
-    } finally {
-      setSaving(false);
-    }
+    } finally { setSaving(false); }
   }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="flex flex-col w-full sm:max-w-[580px]" side="right">
-        <SheetHeader className="space-y-1 shrink-0">
-          <SheetTitle>{isEdit ? "Editar perfil" : "Novo perfil"}</SheetTitle>
-          <SheetDescription>
-            {isSystem
-              ? "Perfis de sistema têm permissões fixas e não podem ser editados."
-              : "Defina o nome e as permissões concedidas a este perfil."}
-          </SheetDescription>
-        </SheetHeader>
+      <SheetContent className="flex flex-col w-full sm:max-w-[620px] gap-0 p-0" side="right">
 
-        <div className="flex-1 overflow-y-auto py-4 space-y-5">
-          <div className="space-y-2">
-            <Label htmlFor="profile-name">Nome do perfil</Label>
-            <Input
-              id="profile-name"
-              placeholder="Ex.: Operador de Contratos"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              disabled={isSystem || saving}
-            />
-          </div>
+        {/* ── Cabeçalho fixo ──────────────────────────────────────────────── */}
+        <div className="shrink-0 border-b border-border px-6 py-5 space-y-4">
+          <SheetHeader className="space-y-0.5 p-0">
+            <SheetTitle className="text-lg">{isEdit ? "Editar perfil" : "Novo perfil"}</SheetTitle>
+            <SheetDescription>
+              {isSystem
+                ? "Perfis de sistema têm permissões fixas e não podem ser editados."
+                : "Defina o nome, a descrição e as permissões concedidas a este perfil."}
+            </SheetDescription>
+          </SheetHeader>
 
-          <div className="space-y-2">
-            <Label htmlFor="profile-desc">Descrição</Label>
-            <Textarea
-              id="profile-desc"
-              placeholder="Descreva brevemente o papel deste perfil…"
-              rows={2}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              disabled={isSystem || saving}
-            />
-          </div>
-
-          <Separator />
-
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <Label>Permissões por módulo</Label>
-              <Badge variant="secondary" className="tabular-nums text-xs">
-                {perms.size} concedida{perms.size !== 1 ? "s" : ""}
-              </Badge>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="profile-name" className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Nome do perfil</Label>
+              <Input
+                id="profile-name"
+                placeholder="Ex.: Operador de Contratos"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                disabled={disabled}
+              />
             </div>
-
-            {MODULE_GROUPS.map((group) => {
-              const allChecked = group.items.every((i) => perms.has(i.perm));
-              const someChecked = group.items.some((i) => perms.has(i.perm));
-
-              return (
-                <div
-                  key={group.id}
-                  className="rounded-md border border-border bg-muted/30 p-3 space-y-2"
-                >
-                  <div className="flex items-center gap-2">
-                    <Checkbox
-                      id={`module-${group.id}`}
-                      checked={allChecked ? true : someChecked ? "indeterminate" : false}
-                      onCheckedChange={(v) => toggleModule(group, v === true)}
-                      disabled={isSystem || saving}
-                    />
-                    <label
-                      htmlFor={`module-${group.id}`}
-                      className="text-sm font-semibold cursor-pointer"
-                    >
-                      {group.label}
-                    </label>
-                  </div>
-                  <div className="flex flex-wrap gap-x-4 gap-y-1.5 pl-6">
-                    {group.items.map((item) => (
-                      <div key={item.perm} className="flex items-center gap-1.5">
-                        <Checkbox
-                          id={item.perm}
-                          checked={perms.has(item.perm)}
-                          onCheckedChange={() => toggle(item.perm)}
-                          disabled={isSystem || saving}
-                        />
-                        <label
-                          htmlFor={item.perm}
-                          className="text-xs text-muted-foreground cursor-pointer select-none"
-                        >
-                          {item.label}
-                        </label>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
+            <div className="space-y-1.5">
+              <Label htmlFor="profile-desc" className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Descrição</Label>
+              <Input
+                id="profile-desc"
+                placeholder="Papel deste perfil…"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                disabled={disabled}
+              />
+            </div>
           </div>
         </div>
 
-        <SheetFooter className="shrink-0 pt-2 border-t border-border">
+        {/* ── Permissões (scrollável) ─────────────────────────────────────── */}
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Permissões por módulo</span>
+            <Badge variant="secondary" className="tabular-nums text-xs">
+              {perms.size} concedida{perms.size !== 1 ? "s" : ""}
+            </Badge>
+          </div>
+
+          {/* Administração */}
+          <ModuleSection icon={<Shield className="h-4 w-4" />} title="Administração">
+            <div className="space-y-2">
+              {([
+                { perm: "administracao.acessar"       as const, label: "Acessar",                  description: "Criar e editar usuários e perfis de acesso" },
+                { perm: "administracao.configuracoes" as const, label: "Gerenciar configurações",  description: "Configurar servidor de e-mail e parâmetros do sistema" },
+              ]).map((item) => (
+                <div key={item.perm} className="flex items-center justify-between rounded-lg border bg-card px-4 py-3 transition-colors hover:bg-muted/20">
+                  <div className="space-y-0.5 mr-4">
+                    <p className="text-sm font-medium">{item.label}</p>
+                    <p className="text-xs text-muted-foreground">{item.description}</p>
+                  </div>
+                  <Switch
+                    checked={perms.has(item.perm)}
+                    onCheckedChange={() => toggle(item.perm)}
+                    disabled={disabled}
+                  />
+                </div>
+              ))}
+            </div>
+          </ModuleSection>
+
+          {/* Cadastros — matriz */}
+          <ModuleSection icon={<FolderKanban className="h-4 w-4" />} title="Cadastros">
+            <div className="rounded-lg border overflow-hidden">
+              <table className="w-full table-fixed text-sm">
+                <colgroup>
+                  <col />
+                  <col className="w-[84px]" />
+                  <col className="w-[72px]" />
+                  <col className="w-[72px]" />
+                  <col className="w-[72px]" />
+                </colgroup>
+                <thead>
+                  <tr className="bg-muted/60 border-b">
+                    {/* Primeira coluna: rótulo + seleção global de todas as linhas */}
+                    <th className="text-left pl-4 pr-2 py-2">
+                      <div className="flex flex-col gap-2">
+                        <span className="text-xs font-semibold text-muted-foreground">Cadastro</span>
+                        <div className="flex items-center gap-2">
+                          <Checkbox
+                            checked={checkState(CADASTROS.flatMap(cadAllPerms), perms)}
+                            onCheckedChange={(v) => toggleMany(CADASTROS.flatMap(cadAllPerms), v === true)}
+                            disabled={disabled}
+                          />
+                          <span className="text-xs text-muted-foreground">Todos</span>
+                        </div>
+                      </div>
+                    </th>
+                    {/* Colunas de permissão: rótulo em cima, checkbox de seleção de coluna embaixo — alinhados com os dados */}
+                    {CRUD_COLS.map((col) => (
+                      <th key={col.key} className="px-1 py-2">
+                        <div className="flex flex-col items-center gap-2">
+                          <span className="text-xs font-semibold text-muted-foreground">{col.label}</span>
+                          <Checkbox
+                            checked={checkState(colAllPerms(col.key), perms)}
+                            onCheckedChange={(v) => toggleMany(colAllPerms(col.key), v === true)}
+                            disabled={disabled}
+                            title={`Selecionar todos — ${col.label}`}
+                          />
+                        </div>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/50">
+                  {CADASTROS.map((cad) => {
+                    const rowPerms = cadAllPerms(cad);
+                    return (
+                      <tr key={cad.id} className="hover:bg-muted/30 transition-colors">
+                        <td className="py-2.5 pl-4 pr-2">
+                          <div className="flex items-center gap-2.5">
+                            <Checkbox
+                              checked={checkState(rowPerms, perms)}
+                              onCheckedChange={(v) => toggleMany(rowPerms, v === true)}
+                              disabled={disabled}
+                            />
+                            <span className="text-xs">{cad.label}</span>
+                          </div>
+                        </td>
+                        {CRUD_COLS.map((col) => (
+                          <td key={col.key} className="py-2.5 px-1">
+                            <div className="flex justify-center">
+                              <Checkbox
+                                checked={perms.has(cad.perms[col.key])}
+                                onCheckedChange={() => toggle(cad.perms[col.key])}
+                                disabled={disabled}
+                              />
+                            </div>
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </ModuleSection>
+
+          {/* Contratos e Produtos — chips de permissão */}
+          {SIMPLES_CRUD.map((mod) => (
+            <ModuleSection key={mod.id} icon={mod.icon} title={mod.label}>
+              <div className="flex flex-wrap gap-2">
+                {CRUD_COLS.map((col) => {
+                  const active = perms.has(mod.perms[col.key]);
+                  return (
+                    <button
+                      key={col.key}
+                      type="button"
+                      onClick={() => !disabled && toggle(mod.perms[col.key])}
+                      disabled={disabled}
+                      className={cn(
+                        "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium border transition-all select-none",
+                        active
+                          ? "bg-primary/10 text-primary border-primary/40 shadow-sm"
+                          : "bg-transparent text-muted-foreground border-border hover:bg-muted/60 hover:text-foreground",
+                        disabled && "opacity-50 cursor-default"
+                      )}
+                    >
+                      {active
+                        ? <Check className="h-3 w-3 shrink-0" />
+                        : <span className="h-3 w-3 shrink-0 rounded-full border border-current opacity-40" />
+                      }
+                      {col.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </ModuleSection>
+          ))}
+
+          {/* Conexos — switches */}
+          <ModuleSection icon={<Link2 className="h-4 w-4" />} title="Conexos">
+            <div className="space-y-2">
+              {CONEXOS_PERMS.map((item) => (
+                <div key={item.perm} className="flex items-center justify-between rounded-lg border bg-card px-4 py-3 transition-colors hover:bg-muted/20">
+                  <div className="space-y-0.5 mr-4">
+                    <p className="text-sm font-medium">{item.label}</p>
+                    <p className="text-xs text-muted-foreground">{item.description}</p>
+                  </div>
+                  <Switch
+                    checked={perms.has(item.perm)}
+                    onCheckedChange={() => toggle(item.perm)}
+                    disabled={disabled}
+                  />
+                </div>
+              ))}
+            </div>
+          </ModuleSection>
+        </div>
+
+        {/* ── Rodapé fixo ─────────────────────────────────────────────────── */}
+        <SheetFooter className="shrink-0 border-t border-border px-6 py-4">
           {isSystem ? (
-            <Button variant="outline" onClick={() => onOpenChange(false)} className="w-full">
-              Fechar
-            </Button>
+            <Button variant="outline" onClick={() => onOpenChange(false)} className="w-full">Fechar</Button>
           ) : (
-            <Button
-              onClick={handleSave}
-              disabled={!name.trim() || saving}
-              className="w-full"
-            >
+            <Button onClick={handleSave} disabled={!name.trim() || saving} className="w-full">
               {saving ? "Salvando…" : isEdit ? "Salvar alterações" : "Criar perfil"}
             </Button>
           )}
         </SheetFooter>
       </SheetContent>
     </Sheet>
+  );
+}
+
+function ModuleSection({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 text-sm font-semibold">
+        <span className="text-primary">{icon}</span>
+        {title}
+      </div>
+      {children}
+    </div>
   );
 }

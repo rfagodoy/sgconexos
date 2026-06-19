@@ -5,6 +5,7 @@ import { listProdutos, upsertProduto, deleteProdutoById } from "./actions";
 
 let items: Produto[] = [];
 let initialized = false;
+let loading = true;
 const listeners = new Set<() => void>();
 
 function notify() {
@@ -21,13 +22,13 @@ async function initFromDB() {
   initialized = true;
   try {
     const dbItems = await listProdutos();
-    if (dbItems.length > 0) {
-      items = dbItems;
-      notify();
-    }
+    items = dbItems;
   } catch (err) {
     console.error("[produtos] failed to load from DB:", err);
     initialized = false;
+  } finally {
+    loading = false;
+    notify();
   }
 }
 
@@ -36,6 +37,13 @@ export function useProdutos(): Produto[] {
     initFromDB();
   }
   return useSyncExternalStore(subscribe, () => items, () => []);
+}
+
+export function useProdutosLoading(): boolean {
+  if (typeof window !== "undefined") {
+    initFromDB();
+  }
+  return useSyncExternalStore(subscribe, () => loading, () => true);
 }
 
 export function useProduto(id: string | undefined): Produto | undefined {

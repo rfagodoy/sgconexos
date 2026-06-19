@@ -9,6 +9,7 @@ export const Route = createFileRoute("/_app/cadastros/indices")({
       description="Índices econômicos aplicáveis ao reajuste de contratos."
       nomeLabel="Descrição"
       store={indicesReajusteStore}
+      permissionPrefix="cadastros.indices"
     />
   ),
 });

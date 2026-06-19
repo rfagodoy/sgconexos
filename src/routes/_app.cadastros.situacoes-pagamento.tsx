@@ -10,6 +10,7 @@ export const Route = createFileRoute("/_app/cadastros/situacoes-pagamento")({
       nomeLabel="Origem / Situação"
       nameMaxLength={100}
       store={situacoesPagamentoStore}
+      permissionPrefix="cadastros.situacoes_pagamento"
     />
   ),
 });

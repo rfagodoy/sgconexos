@@ -4,6 +4,7 @@ import { listPessoas, upsertPessoa, deletePessoaById } from "./actions";
 
 let pessoas: Pessoa[] = [];
 let initialized = false;
+let loading = true;
 const listeners = new Set<() => void>();
 
 function notify() {
@@ -20,13 +21,13 @@ async function initFromDB() {
   initialized = true;
   try {
     const dbItems = await listPessoas();
-    if (dbItems.length > 0) {
-      pessoas = dbItems;
-      notify();
-    }
+    pessoas = dbItems;
   } catch (err) {
     console.error("[pessoas] failed to load from DB:", err);
     initialized = false;
+  } finally {
+    loading = false;
+    notify();
   }
 }
 
@@ -35,6 +36,13 @@ export function usePessoas(): Pessoa[] {
     initFromDB();
   }
   return useSyncExternalStore(subscribe, () => pessoas, () => []);
+}
+
+export function usePessoasLoading(): boolean {
+  if (typeof window !== "undefined") {
+    initFromDB();
+  }
+  return useSyncExternalStore(subscribe, () => loading, () => true);
 }
 
 export function usePessoa(id: string | undefined): Pessoa | undefined {

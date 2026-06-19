@@ -121,6 +121,17 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
     });
   }, [cfg.custom, colOrder]);
 
+  const allNativeVisible = sortedNativeColumns.every((c) => (cfg.overrides[c.id]?.visible !== false));
+  const anyNativeVisible = sortedNativeColumns.some((c) => (cfg.overrides[c.id]?.visible !== false));
+
+  function toggleAllNative(visible: boolean) {
+    for (const c of nativeColumns) {
+      if (c.id === "id") continue;
+      setNativeOverride(c.id, { visible });
+      onToggleVisible?.(c.id, visible);
+    }
+  }
+
   return (
     <Tabs defaultValue="nativas" className="mt-2">
       <div className="flex items-center justify-between">
@@ -145,7 +156,29 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
               <TableHead className="w-44">Entidade</TableHead>
               <TableHead className="w-20 text-center">Ordem</TableHead>
               <TableHead className="w-16 text-center">Fixar</TableHead>
-              <TableHead className="w-20 text-center">Visível</TableHead>
+              <TableHead className="w-20 text-center">
+                <div className="flex flex-col items-center gap-1">
+                  <span>Visível</span>
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      className="rounded px-1 py-0.5 text-[9px] font-medium bg-primary/10 hover:bg-primary/20 text-primary transition-colors"
+                      onClick={() => toggleAllNative(true)}
+                      title="Mostrar todas as colunas"
+                    >
+                      Todas
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded px-1 py-0.5 text-[9px] font-medium bg-muted hover:bg-muted/80 text-muted-foreground transition-colors"
+                      onClick={() => toggleAllNative(false)}
+                      title="Ocultar todas as colunas"
+                    >
+                      Nenhuma
+                    </button>
+                  </div>
+                </div>
+              </TableHead>
               <TableHead className="w-10" />
             </TableRow>
           </TableHeader>

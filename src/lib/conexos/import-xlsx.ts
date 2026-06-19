@@ -92,6 +92,20 @@ export interface ImportDeps {
   situacoes: LookupItem[];
   origemDespesa: LookupItem[];
   indices: LookupItem[];
+  /** Funções para auto-criar registros ausentes em cada tabela de lookup. */
+  createLookup: {
+    tiposSolicitacao: (nome: string) => LookupItem;
+    situacoes: (nome: string) => LookupItem;
+    origemDespesa: (nome: string) => LookupItem;
+    indices: (nome: string) => LookupItem;
+  };
+}
+
+export interface PessoaToCreate {
+  nome: string;
+  tipoCadastro: "PF_BRASILEIRA" | "PF_ESTRANGEIRA" | "PJ_BRASILEIRA" | "PJ_ESTRANGEIRA";
+  cpf?: string;
+  cnpj?: string;
 }
 
 export interface ImportCreate {
@@ -103,6 +117,8 @@ export interface ImportCreate {
   produto: string;
   participante: string;
   origemLabel: string;
+  /** Preenchido quando o participante não existe e será criado automaticamente. */
+  pessoaToCreate?: PessoaToCreate;
 }
 
 export interface ImportUpdate {
@@ -153,7 +169,8 @@ function parseEditableFields(
   fieldIds: string[],
   rowIndex: number,
   deps: ImportDeps,
-  issues: ImportIssue[]
+  issues: ImportIssue[],
+  createdLookups: Record<string, Map<string, LookupItem>>
 ): Partial<Conexo> {
   const result: Partial<Conexo> = {};
 
@@ -187,12 +204,22 @@ function parseEditableFields(
     if (lookup) {
       if (!value) return;
       const list = deps[lookup.storeKey] as LookupItem[];
-      const match = list.find((l) => l.nome.toLowerCase() === value.toLowerCase());
-      if (!match) {
-        issues.push({ rowIndex, colIndex: colIdx + 1, fieldId, message: `"${value}" não encontrado em ${fieldId}.` });
+      const nameLower = value.toLowerCase();
+      const match = list.find((l) => l.nome.toLowerCase() === nameLower);
+      if (match) {
+        (result as Record<string, unknown>)[lookup.conexoKey] = match.id;
         return;
       }
-      (result as Record<string, unknown>)[lookup.conexoKey] = match.id;
+      // Não encontrado: verifica cache do lote ou cria novo registro
+      const cache = createdLookups[lookup.storeKey] ?? (createdLookups[lookup.storeKey] = new Map());
+      const cached = cache.get(nameLower);
+      if (cached) {
+        (result as Record<string, unknown>)[lookup.conexoKey] = cached.id;
+        return;
+      }
+      const novo = deps.createLookup[lookup.storeKey](value);
+      cache.set(nameLower, novo);
+      (result as Record<string, unknown>)[lookup.conexoKey] = novo.id;
     }
   });
 
@@ -331,6 +358,10 @@ export async function parseAndImportXLSX(
   const toCreate: ImportCreate[] = [];
   const toUpdate: ImportUpdate[] = [];
   let totalRows = 0;
+  // Rastreia participantes novos neste lote para não duplicar
+  const pessoasNovasBatch = new Map<string, PessoaToCreate>();
+  // Cache de lookups criados neste lote (storeKey → nome_lower → item)
+  const createdLookups: Record<string, Map<string, LookupItem>> = {};
 
   for (let i = 0; i < dataRows.length; i++) {
     const row = dataRows[i];
@@ -374,9 +405,32 @@ export async function parseAndImportXLSX(
         const pessoa = deps.pessoas.find(
           (p) => p.nome.toLowerCase() === participanteName.toLowerCase()
         );
+
+        let pessoaId = "";
+        let pessoaToCreate: PessoaToCreate | undefined;
         if (!pessoa) {
-          issues.push({ rowIndex, colIndex: participanteColIdx >= 0 ? participanteColIdx + 1 : undefined, fieldId: "participante", message: `Participante "${participanteName}" não encontrado no sistema.` });
-          hasError = true;
+          const nameLower = participanteName.toLowerCase();
+          if (pessoasNovasBatch.has(nameLower)) {
+            pessoaToCreate = pessoasNovasBatch.get(nameLower);
+          } else {
+            const cnpjCpfColIdx = fieldIds.findIndex((f) => f === "cnpjCpf");
+            const cnpjCpfDigits = cnpjCpfColIdx >= 0
+              ? (row[cnpjCpfColIdx] ?? "").trim().replace(/\D/g, "")
+              : "";
+            let tipoCadastro: PessoaToCreate["tipoCadastro"] = "PF_BRASILEIRA";
+            let cpf: string | undefined;
+            let cnpj: string | undefined;
+            if (cnpjCpfDigits.length === 14) {
+              tipoCadastro = "PJ_BRASILEIRA";
+              cnpj = cnpjCpfDigits;
+            } else if (cnpjCpfDigits.length === 11) {
+              cpf = cnpjCpfDigits;
+            }
+            pessoaToCreate = { nome: participanteName, tipoCadastro, cpf, cnpj };
+            pessoasNovasBatch.set(nameLower, pessoaToCreate);
+          }
+        } else {
+          pessoaId = pessoa.id;
         }
 
         const origem = LABEL_TO_ORIGEM[origemLabel];
@@ -385,16 +439,17 @@ export async function parseAndImportXLSX(
           hasError = true;
         }
 
-        if (!hasError && produto && pessoa && origem) {
-          const fields = parseEditableFields(row, fieldIds, rowIndex, deps, issues);
+        if (!hasError && produto && origem) {
+          const fields = parseEditableFields(row, fieldIds, rowIndex, deps, issues, createdLookups);
           toCreate.push({
             produtoId: produto.id,
-            pessoaId: pessoa.id,
+            pessoaId,
             origem,
             fields,
             produto: produtoName,
             participante: participanteName,
             origemLabel,
+            pessoaToCreate,
           });
         }
       }
@@ -406,7 +461,7 @@ export async function parseAndImportXLSX(
         continue;
       }
 
-      const parsed = parseEditableFields(row, fieldIds, rowIndex, deps, issues);
+      const parsed = parseEditableFields(row, fieldIds, rowIndex, deps, issues, createdLookups);
       const changes: Partial<Conexo> = {};
       const changedFields: ImportUpdate["changedFields"] = [];
 

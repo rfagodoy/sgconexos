@@ -10,6 +10,7 @@ export const Route = createFileRoute("/_app/cadastros/funcoes")({
       nomeLabel="Função"
       store={funcoesStore}
       extraFields={funcoesExtraFields}
+      permissionPrefix="cadastros.funcoes"
     />
   ),
 });

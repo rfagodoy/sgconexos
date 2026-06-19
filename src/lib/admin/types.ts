@@ -1,4 +1,4 @@
-import type { Permissao } from "@/lib/auth/permissions";
+import type { Permissao } from "@/lib/auth/permission-types";
 
 export type AccessProfile = {
   id: string;
@@ -18,6 +18,7 @@ export type ManagedUser = {
   profileId: string;
   active: boolean;
   adSync: boolean;
+  mustChangePassword: boolean;
   createdAt: string;
   updatedAt: string;
 };

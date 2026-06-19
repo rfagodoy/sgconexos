@@ -1,63 +1,45 @@
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { Plus, Pencil, Trash2, Lock, ShieldCheck } from "lucide-react";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
+  Card, CardContent, CardDescription, CardHeader, CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
+  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
+  Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useProfiles, deleteProfile } from "@/lib/admin/profiles-store";
 import type { AccessProfile } from "@/lib/admin/types";
 import { ProfileSheet } from "./profile-sheet";
 
 export function ProfilesTab() {
-  const profiles = useProfiles();
+  const [profiles, setProfiles] = useState<AccessProfile[]>([]);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [editing, setEditing] = useState<AccessProfile | undefined>();
-  const [deleting, setDeleting] = useState<AccessProfile | undefined>();
+  const [editing,   setEditing]   = useState<AccessProfile | undefined>();
+  const [deleting,  setDeleting]  = useState<AccessProfile | undefined>();
 
-  function openNew() {
-    setEditing(undefined);
-    setSheetOpen(true);
-  }
+  const reload = useCallback(async () => {
+    const { listProfiles } = await import("@/lib/admin/profile-actions");
+    setProfiles(await listProfiles());
+  }, []);
 
-  function openEdit(p: AccessProfile) {
-    setEditing(p);
-    setSheetOpen(true);
-  }
+  useEffect(() => { reload(); }, [reload]);
 
-  function confirmDelete() {
-    if (deleting) {
-      deleteProfile(deleting.id);
-      setDeleting(undefined);
-    }
+  function openNew() { setEditing(undefined); setSheetOpen(true); }
+  function openEdit(p: AccessProfile) { setEditing(p); setSheetOpen(true); }
+
+  async function confirmDelete() {
+    if (!deleting) return;
+    const { deleteProfileAction } = await import("@/lib/admin/profile-actions");
+    await deleteProfileAction({ data: { id: deleting.id } });
+    setDeleting(undefined);
+    reload();
   }
 
   return (
@@ -117,28 +99,19 @@ export function ProfilesTab() {
                       <TooltipProvider>
                         <Tooltip>
                           <TooltipTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-7 w-7"
-                              onClick={() => openEdit(p)}
-                            >
+                            <Button variant="ghost" size="icon" className="h-7 w-7"
+                              onClick={() => openEdit(p)}>
                               <Pencil className="h-3.5 w-3.5" />
                             </Button>
                           </TooltipTrigger>
-                          <TooltipContent>
-                            {p.isSystem ? "Visualizar" : "Editar"}
-                          </TooltipContent>
+                          <TooltipContent>{p.isSystem ? "Visualizar" : "Editar"}</TooltipContent>
                         </Tooltip>
                         {!p.isSystem && (
                           <Tooltip>
                             <TooltipTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
+                              <Button variant="ghost" size="icon"
                                 className="h-7 w-7 text-destructive hover:text-destructive"
-                                onClick={() => setDeleting(p)}
-                              >
+                                onClick={() => setDeleting(p)}>
                                 <Trash2 className="h-3.5 w-3.5" />
                               </Button>
                             </TooltipTrigger>
@@ -155,16 +128,10 @@ export function ProfilesTab() {
         </CardContent>
       </Card>
 
-      <ProfileSheet
-        open={sheetOpen}
-        onOpenChange={setSheetOpen}
-        profile={editing}
-      />
+      <ProfileSheet open={sheetOpen} onOpenChange={setSheetOpen}
+        profile={editing} onSaved={reload} />
 
-      <AlertDialog
-        open={!!deleting}
-        onOpenChange={(o) => !o && setDeleting(undefined)}
-      >
+      <AlertDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(undefined)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Excluir perfil?</AlertDialogTitle>
@@ -175,10 +142,8 @@ export function ProfilesTab() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={confirmDelete}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
+            <AlertDialogAction onClick={confirmDelete}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
               Excluir
             </AlertDialogAction>
           </AlertDialogFooter>

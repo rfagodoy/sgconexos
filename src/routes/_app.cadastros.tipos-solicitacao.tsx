@@ -9,6 +9,7 @@ export const Route = createFileRoute("/_app/cadastros/tipos-solicitacao")({
       description="Catálogo dos tipos de solicitação utilizados no fluxo de conexos."
       nomeLabel="Tipo de solicitação"
       store={tiposSolicitacaoStore}
+      permissionPrefix="cadastros.tipos_solicitacao"
     />
   ),
 });

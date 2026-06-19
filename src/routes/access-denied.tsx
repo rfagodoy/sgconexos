@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useAuth, AUTHORIZED_GROUP } from "@/lib/auth";
+import { useAuth } from "@/lib/auth";
 
 export const Route = createFileRoute("/access-denied")({
   component: AccessDenied,
@@ -25,22 +25,9 @@ function AccessDenied() {
         <h1 className="mt-4 text-xl font-semibold text-foreground">Acesso negado</h1>
         <p className="mt-2 text-sm text-muted-foreground">
           {user
-            ? `${user.displayName}, sua conta não pertence ao grupo autorizado para acessar o Sistema de Gestão de Conexos.`
+            ? `${user.displayName}, sua conta não possui acesso ao Sistema de Gestão de Conexos.`
             : "Você precisa estar autenticado para acessar o sistema."}
         </p>
-
-        <div className="mt-4 rounded-md border border-dashed border-border bg-muted/40 p-3 text-left text-xs">
-          <div className="text-muted-foreground">Grupo necessário:</div>
-          <div className="font-mono text-foreground">{AUTHORIZED_GROUP}</div>
-          {user && (
-            <>
-              <div className="mt-2 text-muted-foreground">Seus grupos:</div>
-              <div className="font-mono text-foreground">
-                {user.groups.length ? user.groups.join(", ") : "—"}
-              </div>
-            </>
-          )}
-        </div>
 
         <p className="mt-4 text-xs text-muted-foreground">
           Solicite acesso ao administrador do sistema informando seu usuário de rede.

@@ -1,19 +1,25 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Shield } from "lucide-react";
+import { Settings2, Shield } from "lucide-react";
+import { PermissionGuard } from "@/components/ui/permission-guard";
 import { ProfilesTab } from "@/components/admin/profiles-tab";
 import { UsersTab } from "@/components/admin/users-tab";
+import { ConfigTab } from "@/components/admin/config-tab";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/lib/auth";
+import { usePermissions } from "@/lib/auth/permissions";
 
 export const Route = createFileRoute("/_app/administracao")({
   component: AdministracaoPage,
 });
 
 function AdministracaoPage() {
-  const { user } = useAuth();
+  const { user }    = useAuth();
+  const { has }     = usePermissions();
+  const canSettings = has("administracao.configuracoes");
 
   return (
+    <PermissionGuard permission="administracao.acessar">
     <div className="space-y-6">
       <header className="flex items-center gap-3 border-b border-border pb-4">
         <div className="flex h-10 w-10 items-center justify-center rounded-md bg-primary/10 text-primary">
@@ -22,7 +28,7 @@ function AdministracaoPage() {
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Administração</h1>
           <p className="text-sm text-muted-foreground">
-            Gerencie perfis de acesso e usuários do sistema.
+            Gerencie perfis de acesso, usuários e configurações do sistema.
           </p>
         </div>
         <div className="ml-auto">
@@ -34,6 +40,11 @@ function AdministracaoPage() {
         <TabsList>
           <TabsTrigger value="perfis">Perfis</TabsTrigger>
           <TabsTrigger value="usuarios">Usuários</TabsTrigger>
+          {canSettings && (
+            <TabsTrigger value="configuracoes" className="flex items-center gap-1.5">
+              <Settings2 className="h-3.5 w-3.5" /> Configurações
+            </TabsTrigger>
+          )}
         </TabsList>
 
         <TabsContent value="perfis">
@@ -43,7 +54,14 @@ function AdministracaoPage() {
         <TabsContent value="usuarios">
           <UsersTab />
         </TabsContent>
+
+        {canSettings && (
+          <TabsContent value="configuracoes">
+            <ConfigTab />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
+    </PermissionGuard>
   );
 }

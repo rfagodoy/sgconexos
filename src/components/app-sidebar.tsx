@@ -29,11 +29,13 @@ import {
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
+  SidebarFooter,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSub,
   SidebarMenuSubButton,
   SidebarMenuSubItem,
+  SidebarSeparator,
   useSidebar,
 } from "@/components/ui/sidebar";
 import {
@@ -41,11 +43,14 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { usePermissions } from "@/lib/auth/permissions";
+import type { Permissao } from "@/lib/auth/permission-types";
 
 type NavItem = {
   title: string;
   url: string;
   icon: React.ComponentType<{ className?: string }>;
+  permission?: Permissao;
 };
 
 type NavGroup = {
@@ -58,27 +63,27 @@ const cadastrosGroup: NavGroup = {
   title: "Cadastros",
   icon: FolderKanban,
   items: [
-    { title: "Pessoas / Clientes / Fornecedores", url: "/cadastros/pessoas", icon: Users },
-    { title: "Tipos de solicitação", url: "/cadastros/tipos-solicitacao", icon: Tag },
-    { title: "Situações de pagamento", url: "/cadastros/situacoes-pagamento", icon: CreditCard },
-    { title: "Origem da despesa", url: "/cadastros/origem-despesa", icon: Coins },
-    { title: "Tipos de obra", url: "/cadastros/tipos-obra", icon: Film },
-    { title: "Funções", url: "/cadastros/funcoes", icon: Briefcase },
-    { title: "Países", url: "/cadastros/paises", icon: Globe2 },
-    { title: "Moedas", url: "/cadastros/moedas", icon: DollarSign },
-    { title: "Índices de reajuste", url: "/cadastros/indices", icon: TrendingUp },
-    { title: "Orçamento", url: "/cadastros/orcamento", icon: Wallet },
+    { title: "Pessoas / Clientes / Fornecedores", url: "/cadastros/pessoas",           icon: Users,     permission: "cadastros.pessoas.visualizar"              },
+    { title: "Tipos de solicitação",              url: "/cadastros/tipos-solicitacao",  icon: Tag,       permission: "cadastros.tipos_solicitacao.visualizar"    },
+    { title: "Situações de pagamento",            url: "/cadastros/situacoes-pagamento",icon: CreditCard,permission: "cadastros.situacoes_pagamento.visualizar"  },
+    { title: "Origem da despesa",                 url: "/cadastros/origem-despesa",     icon: Coins,     permission: "cadastros.origem_despesa.visualizar"       },
+    { title: "Tipos de obra",                     url: "/cadastros/tipos-obra",         icon: Film,      permission: "cadastros.tipos_obra.visualizar"           },
+    { title: "Funções",                           url: "/cadastros/funcoes",            icon: Briefcase, permission: "cadastros.funcoes.visualizar"              },
+    { title: "Países",                            url: "/cadastros/paises",             icon: Globe2,    permission: "cadastros.paises.visualizar"               },
+    { title: "Moedas",                            url: "/cadastros/moedas",             icon: DollarSign,permission: "cadastros.moedas.visualizar"              },
+    { title: "Índices de reajuste",               url: "/cadastros/indices",            icon: TrendingUp,permission: "cadastros.indices.visualizar"             },
+    { title: "Orçamento",                         url: "/cadastros/orcamento",          icon: Wallet,    permission: "cadastros.orcamento.visualizar"            },
   ],
 };
 
 const operacionalItems: NavItem[] = [
-  { title: "Contratos", url: "/contratos", icon: FileText },
-  { title: "Produtos", url: "/produtos", icon: Package },
-  { title: "Conexos", url: "/conexos", icon: Link2 },
+  { title: "Contratos", url: "/contratos",  icon: FileText, permission: "contratos.visualizar" },
+  { title: "Produtos",  url: "/produtos",   icon: Package,  permission: "produtos.visualizar"  },
+  { title: "Conexos",   url: "/conexos",    icon: Link2 },
 ];
 
 const adminItems: NavItem[] = [
-  { title: "Administração", url: "/administracao", icon: Shield },
+  { title: "Administração", url: "/administracao", icon: Shield, permission: "administracao.acessar" },
 ];
 
 export function AppSidebar() {
@@ -86,25 +91,24 @@ export function AppSidebar() {
   const collapsed = state === "collapsed";
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isActive = (url: string) => pathname === url || pathname.startsWith(url + "/");
+  const { has } = usePermissions();
+
+  const visibleCadastros = cadastrosGroup.items.filter((i) => !i.permission || has(i.permission));
+  const visibleOperacional = operacionalItems.filter((i) => !i.permission || has(i.permission));
+  const visibleAdmin = adminItems.filter((i) => !i.permission || has(i.permission));
 
   const cadastrosOpen = cadastrosGroup.items.some((i) => isActive(i.url));
   const [openCadastros, setOpenCadastros] = useState(cadastrosOpen);
 
   return (
-    <Sidebar collapsible="icon" className="border-r border-sidebar-border">
-      <SidebarHeader className="border-b border-sidebar-border px-4 py-4">
-        <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
-            <Link2 className="h-4 w-4" />
-          </div>
-          {!collapsed && (
-            <div className="flex flex-col leading-tight">
-              <span className="text-sm font-semibold text-sidebar-foreground">Conexos</span>
-              <span className="text-[10px] uppercase tracking-wider text-sidebar-foreground/60">
-                Sistema de Gestão
-              </span>
-            </div>
-          )}
+    <Sidebar collapsible="icon" className="border-r-0">
+      <SidebarHeader className="p-0">
+        <div className="flex h-[72px] items-center justify-center overflow-hidden px-3">
+          <img
+            src="/logo.png"
+            alt="Conexos — Gestão de Direitos Conexos"
+            className="h-full w-full object-contain"
+          />
         </div>
       </SidebarHeader>
 
@@ -150,7 +154,7 @@ export function AppSidebar() {
                   </CollapsibleTrigger>
                   <CollapsibleContent>
                     <SidebarMenuSub>
-                      {cadastrosGroup.items.map((sub) => (
+                      {visibleCadastros.map((sub) => (
                         <SidebarMenuSubItem key={sub.url}>
                           <SidebarMenuSubButton asChild isActive={isActive(sub.url)}>
                             <Link to={sub.url}>
@@ -165,7 +169,7 @@ export function AppSidebar() {
                 </SidebarMenuItem>
               </Collapsible>
 
-              {operacionalItems.map((item) => (
+              {visibleOperacional.map((item) => (
                 <SidebarMenuItem key={item.url}>
                   <SidebarMenuButton asChild isActive={isActive(item.url)} tooltip={item.title}>
                     <Link to={item.url}>
@@ -179,24 +183,23 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
 
-        <SidebarGroup>
-          <SidebarGroupLabel>Sistema</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {adminItems.map((item) => (
-                <SidebarMenuItem key={item.url}>
-                  <SidebarMenuButton asChild isActive={isActive(item.url)} tooltip={item.title}>
-                    <Link to={item.url}>
-                      <item.icon className="h-4 w-4" />
-                      <span>{item.title}</span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
       </SidebarContent>
+
+      <SidebarSeparator />
+      <SidebarFooter>
+        <SidebarMenu>
+          {visibleAdmin.map((item) => (
+            <SidebarMenuItem key={item.url}>
+              <SidebarMenuButton asChild isActive={isActive(item.url)} tooltip={item.title}>
+                <Link to={item.url}>
+                  <item.icon className="h-4 w-4" />
+                  <span>{item.title}</span>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ))}
+        </SidebarMenu>
+      </SidebarFooter>
     </Sidebar>
   );
 }

@@ -18,7 +18,7 @@ export function NovoConexoDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  onCreated: (c: Conexo) => void;
+  onCreated?: (c: Conexo) => void;
 }) {
   const produtos = useProdutos();
   const pessoas = usePessoas();
@@ -45,7 +45,7 @@ export function NovoConexoDialog({
     });
     reset();
     onClose();
-    onCreated(c);
+    onCreated?.(c);
   };
 
   return (

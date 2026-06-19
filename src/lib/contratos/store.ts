@@ -4,6 +4,7 @@ import { listContratos, upsertContrato, deleteContratoById } from "./actions";
 
 let items: Contrato[] = [];
 let initialized = false;
+let loading = true;
 const listeners = new Set<() => void>();
 
 function notify() {
@@ -20,13 +21,13 @@ async function initFromDB() {
   initialized = true;
   try {
     const dbItems = await listContratos();
-    if (dbItems.length > 0) {
-      items = dbItems;
-      notify();
-    }
+    items = dbItems;
   } catch (err) {
     console.error("[contratos] failed to load from DB:", err);
     initialized = false;
+  } finally {
+    loading = false;
+    notify();
   }
 }
 
@@ -35,6 +36,13 @@ export function useContratos(): Contrato[] {
     initFromDB();
   }
   return useSyncExternalStore(subscribe, () => items, () => []);
+}
+
+export function useContratosLoading(): boolean {
+  if (typeof window !== "undefined") {
+    initFromDB();
+  }
+  return useSyncExternalStore(subscribe, () => loading, () => true);
 }
 
 export function useContrato(id: string | undefined): Contrato | undefined {

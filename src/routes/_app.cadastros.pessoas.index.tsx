@@ -1,68 +1,30 @@
 import { useMemo, useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import {
-  Plus,
-  Search,
-  MoreHorizontal,
-  Eye,
-  Pencil,
-  Trash2,
-  Power,
-  PowerOff,
-} from "lucide-react";
+import { Plus, Eye, Pencil, Trash2, Power, PowerOff, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
+  DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { RecordStatus } from "@/components/ui/status-badge";
+import { TableSkeleton } from "@/components/ui/table-skeleton";
+import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
+import { ViewsButton, useTableViews } from "@/components/ui/table-views";
+import { useColumnOrder } from "@/hooks/use-column-order";
 import { toast } from "sonner";
-import {
-  usePessoas,
-  deletePessoa,
-  toggleStatus,
-} from "@/lib/pessoas/store";
-import {
-  TIPO_CADASTRO_BADGE,
-  getDocumento,
-  type TipoCadastro,
-} from "@/lib/pessoas/types";
+import { usePessoas, usePessoasLoading, deletePessoa, toggleStatus } from "@/lib/pessoas/store";
+import type { Pessoa } from "@/lib/pessoas/types";
+import { TIPO_CADASTRO_BADGE, getDocumento } from "@/lib/pessoas/types";
+
+const PAGE_SIZE_ALL = Number.MAX_SAFE_INTEGER;
+const PAGE_SIZES = [25, 50, 100, 250];
 
 export const Route = createFileRoute("/_app/cadastros/pessoas/")({
   component: PessoasListPage,
@@ -70,209 +32,181 @@ export const Route = createFileRoute("/_app/cadastros/pessoas/")({
 
 function PessoasListPage() {
   const pessoas = usePessoas();
+  const isLoading = usePessoasLoading();
   const navigate = useNavigate();
   const [busca, setBusca] = useState("");
-  const [tipo, setTipo] = useState<TipoCadastro | "TODOS">("TODOS");
-  const [status, setStatus] = useState<"TODOS" | "ATIVO" | "INATIVO">("TODOS");
+  const [pageSize, setPageSize] = useState(50);
+  const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const { views, saveView, deleteView } = useTableViews("pessoas:views:v1");
 
-  const filtradas = useMemo(() => {
-    const q = busca.trim().toLowerCase();
-    return pessoas.filter((p) => {
-      if (tipo !== "TODOS" && p.tipoCadastro !== tipo) return false;
-      if (status !== "TODOS" && p.status !== status) return false;
-      if (!q) return true;
-      return (
-        p.nome.toLowerCase().includes(q) ||
-        p.email.toLowerCase().includes(q) ||
-        p.codigoSap.includes(q) ||
-        (p.cpf ?? "").includes(q) ||
-        (p.cnpj ?? "").includes(q) ||
-        (p.numeroIdentificacao ?? "").toLowerCase().includes(q)
-      );
-    });
-  }, [pessoas, busca, tipo, status]);
+  const columns = useMemo<ColumnDef<Pessoa>[]>(() => [
+    {
+      id: "nome",
+      header: "Nome / Razão social",
+      type: "text",
+      accessor: (p) => p.nome,
+      width: 260,
+      sticky: true,
+      render: (p) => (
+        <Link to="/cadastros/pessoas/$id" params={{ id: p.id }} className="hover:underline font-medium">
+          {p.nome}
+        </Link>
+      ),
+    },
+    {
+      id: "tipoCadastro",
+      header: "Tipo",
+      type: "enum",
+      accessor: (p) => TIPO_CADASTRO_BADGE[p.tipoCadastro],
+      enumOptions: Object.values(TIPO_CADASTRO_BADGE),
+      width: 130,
+      render: (p) => <Badge variant="outline">{TIPO_CADASTRO_BADGE[p.tipoCadastro]}</Badge>,
+    },
+    {
+      id: "documento",
+      header: "Documento",
+      type: "text",
+      accessor: (p) => getDocumento(p),
+      width: 160,
+    },
+    {
+      id: "codigoSap",
+      header: "Cód. SAP",
+      type: "text",
+      accessor: (p) => p.codigoSap,
+      width: 100,
+    },
+    {
+      id: "email",
+      header: "E-mail",
+      type: "text",
+      accessor: (p) => p.email,
+      width: 200,
+    },
+    {
+      id: "dataNascimento",
+      header: "Nascimento",
+      type: "date",
+      accessor: (p) => p.dataNascimento ?? "",
+      width: 110,
+    },
+    {
+      id: "status",
+      header: "Status",
+      type: "enum",
+      accessor: (p) => p.status,
+      enumOptions: ["ATIVO", "INATIVO"],
+      width: 90,
+      render: (p) => <RecordStatus status={p.status} />,
+    },
+    {
+      id: "_actions",
+      header: "",
+      type: "text",
+      accessor: () => "",
+      width: 44,
+      render: (p) => (
+        <div onClick={(e) => e.stopPropagation()}>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
+                <MoreHorizontal className="h-3.5 w-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => navigate({ to: "/cadastros/pessoas/$id", params: { id: p.id } })}>
+                <Eye /> Visualizar
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => navigate({ to: "/cadastros/pessoas/$id/editar", params: { id: p.id } })}>
+                <Pencil /> Editar
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => {
+                toggleStatus(p.id);
+                toast.success(p.status === "ATIVO" ? "Pessoa inativada." : "Pessoa ativada.");
+              }}>
+                {p.status === "ATIVO" ? <><PowerOff /> Inativar</> : <><Power /> Ativar</>}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="text-destructive focus:text-destructive"
+                onClick={() => setConfirmDelete(p.id)}
+              >
+                <Trash2 /> Excluir
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      ),
+    },
+  ], [navigate]);
+
+  const { orderedColumns, handleColumnReorder } = useColumnOrder("pessoas:col-order:v1", columns);
+
+  if (isLoading) {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight title-gradient">Pessoas / Clientes / Fornecedores</h1>
+          <p className="text-xs text-muted-foreground">Cadastro unificado de pessoas físicas e jurídicas.</p>
+        </div>
+        <TableSkeleton columns={8} rows={6} />
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            Pessoas / Clientes / Fornecedores
-          </h1>
-          <p className="text-sm text-muted-foreground">
+          <h1 className="text-lg font-semibold tracking-tight title-gradient">Pessoas / Clientes / Fornecedores</h1>
+          <p className="text-xs text-muted-foreground">
             Cadastro unificado de pessoas físicas e jurídicas envolvidas em conexos.
           </p>
         </div>
-        <Button onClick={() => navigate({ to: "/cadastros/pessoas/novo" })}>
-          <Plus /> Novo cadastro
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            value={busca}
+            onChange={(e) => setBusca(e.target.value)}
+            placeholder="Busca global..."
+            className="h-8 w-48 text-sm"
+          />
+          <Select
+            value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
+            onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
+          >
+            <SelectTrigger className="h-8 text-sm w-28"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {PAGE_SIZES.map((n) => <SelectItem key={n} value={String(n)}>{n} / página</SelectItem>)}
+              <SelectItem value="all">Todos</SelectItem>
+            </SelectContent>
+          </Select>
+          <ViewsButton
+            views={views}
+            currentFilters={filters}
+            onApply={setFilters}
+            onSave={saveView}
+            onDelete={deleteView}
+          />
+          <Button size="sm" onClick={() => navigate({ to: "/cadastros/pessoas/novo" })}>
+            <Plus /> Novo
+          </Button>
+        </div>
       </div>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Busca e filtros</CardTitle>
-          <CardDescription>
-            Pesquise por nome, e-mail, código SAP, CPF, CNPJ ou identificação.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-3 md:grid-cols-[1fr_220px_180px]">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-              placeholder="Buscar..."
-              className="pl-9"
-            />
-          </div>
-          <Select value={tipo} onValueChange={(v) => setTipo(v as typeof tipo)}>
-            <SelectTrigger>
-              <SelectValue placeholder="Tipo" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="TODOS">Todos os tipos</SelectItem>
-              <SelectItem value="PF_BRASILEIRA">PF Brasileira</SelectItem>
-              <SelectItem value="PF_ESTRANGEIRA">PF Estrangeira</SelectItem>
-              <SelectItem value="PJ_BRASILEIRA">PJ Brasileira</SelectItem>
-              <SelectItem value="PJ_ESTRANGEIRA">PJ Estrangeira</SelectItem>
-            </SelectContent>
-          </Select>
-          <Select value={status} onValueChange={(v) => setStatus(v as typeof status)}>
-            <SelectTrigger>
-              <SelectValue placeholder="Status" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="TODOS">Todos os status</SelectItem>
-              <SelectItem value="ATIVO">Ativos</SelectItem>
-              <SelectItem value="INATIVO">Inativos</SelectItem>
-            </SelectContent>
-          </Select>
-        </CardContent>
-      </Card>
+      <DataTable<Pessoa>
+        rows={pessoas}
+        columns={orderedColumns}
+        search={busca}
+        pageSize={pageSize}
+        getRowId={(p) => p.id}
+        onRowClick={(p) => navigate({ to: "/cadastros/pessoas/$id", params: { id: p.id } })}
+        filters={filters}
+        onFiltersChange={setFilters}
+        onColumnReorder={handleColumnReorder}
+      />
 
-      <Card>
-        <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Nome / Razão social</TableHead>
-                <TableHead>Tipo</TableHead>
-                <TableHead>Documento</TableHead>
-                <TableHead>Cód. SAP</TableHead>
-                <TableHead>E-mail</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="w-12 text-right">Ações</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filtradas.length === 0 && (
-                <TableRow>
-                  <TableCell
-                    colSpan={7}
-                    className="h-24 text-center text-sm text-muted-foreground"
-                  >
-                    Nenhum registro encontrado.
-                  </TableCell>
-                </TableRow>
-              )}
-              {filtradas.map((p) => (
-                <TableRow key={p.id}>
-                  <TableCell className="font-medium">
-                    <Link
-                      to="/cadastros/pessoas/$id"
-                      params={{ id: p.id }}
-                      className="hover:underline"
-                    >
-                      {p.nome}
-                    </Link>
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="outline">{TIPO_CADASTRO_BADGE[p.tipoCadastro]}</Badge>
-                  </TableCell>
-                  <TableCell className="text-sm tabular-nums">{getDocumento(p)}</TableCell>
-                  <TableCell className="tabular-nums">{p.codigoSap}</TableCell>
-                  <TableCell className="text-sm">{p.email}</TableCell>
-                  <TableCell>
-                    {p.status === "ATIVO" ? (
-                      <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950 dark:text-emerald-400 dark:hover:bg-emerald-950">
-                        Ativo
-                      </Badge>
-                    ) : (
-                      <Badge variant="secondary">Inativo</Badge>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button size="icon" variant="ghost" aria-label="Ações">
-                          <MoreHorizontal />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
-                          onClick={() =>
-                            navigate({
-                              to: "/cadastros/pessoas/$id",
-                              params: { id: p.id },
-                            })
-                          }
-                        >
-                          <Eye /> Visualizar
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() =>
-                            navigate({
-                              to: "/cadastros/pessoas/$id/editar",
-                              params: { id: p.id },
-                            })
-                          }
-                        >
-                          <Pencil /> Editar
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => {
-                            toggleStatus(p.id);
-                            toast.success(
-                              p.status === "ATIVO" ? "Pessoa inativada." : "Pessoa ativada.",
-                            );
-                          }}
-                        >
-                          {p.status === "ATIVO" ? (
-                            <>
-                              <PowerOff /> Inativar
-                            </>
-                          ) : (
-                            <>
-                              <Power /> Ativar
-                            </>
-                          )}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          className="text-destructive focus:text-destructive"
-                          onClick={() => setConfirmDelete(p.id)}
-                        >
-                          <Trash2 /> Excluir
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
-
-      <p className="text-xs text-muted-foreground">
-        {filtradas.length} de {pessoas.length} registro(s)
-      </p>
-
-      <AlertDialog
-        open={!!confirmDelete}
-        onOpenChange={(open) => !open && setConfirmDelete(null)}
-      >
+      <AlertDialog open={!!confirmDelete} onOpenChange={(open) => !open && setConfirmDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Excluir cadastro?</AlertDialogTitle>
@@ -285,10 +219,7 @@ function PessoasListPage() {
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                if (confirmDelete) {
-                  deletePessoa(confirmDelete);
-                  toast.success("Cadastro excluído.");
-                }
+                if (confirmDelete) { deletePessoa(confirmDelete); toast.success("Cadastro excluído."); }
                 setConfirmDelete(null);
               }}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
