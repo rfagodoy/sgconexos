@@ -931,12 +931,21 @@ export function DataTable<T>({
 
       {/* PAGINAÇÃO */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="text-muted-foreground">
-          {sorted.length === 0
-            ? "0 registros"
-            : `${safePage * pageSize + 1}–${Math.min((safePage + 1) * pageSize, sorted.length)} de ${sorted.length}`}
+        <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+          {/* Total de registros — sempre reflete o filtro aplicado */}
+          <span className="rounded-md bg-muted px-2 py-0.5 font-medium text-foreground">
+            {sorted.length.toLocaleString("pt-BR")} {sorted.length === 1 ? "registro" : "registros"}
+            {sorted.length !== rows.length && (
+              <span className="font-normal text-muted-foreground"> de {rows.length.toLocaleString("pt-BR")}</span>
+            )}
+          </span>
           {sorted.length !== rows.length && (
-            <span className="ml-2 text-muted-foreground/70">(filtrado de {rows.length})</span>
+            <span className="text-muted-foreground/70">(filtrado)</span>
+          )}
+          {sorted.length > 0 && (
+            <span className="text-muted-foreground/80">
+              exibindo {(safePage * pageSize + 1).toLocaleString("pt-BR")}–{Math.min((safePage + 1) * pageSize, sorted.length).toLocaleString("pt-BR")}
+            </span>
           )}
         </div>
         <div className="flex items-center gap-2">
