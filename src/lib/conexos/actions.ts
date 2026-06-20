@@ -1,10 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, inArray, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { conexos as conexosTable, conexosAudit as auditTable } from "@/db/schema";
 import type { Conexo, ConexoAudit, OrigemConexo } from "./types";
 import type { BaseCalculoTipo } from "./calc";
+import type { ConexoRow } from "./derive";
+import { CONEXO_COLUMNS, BLOQUEADO_EXPR, resolveColMeta, type ColType } from "./columns-sql";
+import { buildColumnFilter, escapeLike, type FilterValue } from "./filter-sql";
 
 // ─── Schemas Zod ─────────────────────────────────────────────────────────────
 
@@ -306,6 +309,219 @@ export const listConexos = createServerFn({ method: "GET" }).handler(async () =>
     .orderBy(sql`length(${conexosTable.id}), ${conexosTable.id}`);
   return rows.map(mapConexo);
 });
+
+// ─── Grade server-side (paginação/filtro/ordenação/totais/export) ──────────────
+
+// JOIN que reproduz buildRow (derive.ts). Aliases fixos batem com columns-sql.ts.
+const CONEXO_FROM = sql.raw(`
+  from conexos c
+  join produtos p on p.id = c.produto_id
+  left join tipos_obra tob on tob.id = p.tipo_obra_id
+  left join contratos csa on csa.id = c.contrato_id
+  left join pessoas pe on pe.id = c.pessoa_id
+  left join funcoes fn on fn.id = c.funcao_id
+  left join reexibicoes rx on rx.id = c.reexibicao_id
+  left join licenciamentos lic on lic.id = c.licenciamento_id
+  left join contratos cv on cv.id = lic.contrato_id
+  left join orcamento ocl on ocl.id = lic.orcamento_id
+  left join orcamento ocr on ocr.id = rx.orcamento_id
+  left join situacoes_pagamento sp on sp.id = c.situacao_pagamento_id
+  left join origem_despesa od on od.id = c.origem_despesa_id
+`);
+
+// Colunas da tabela conexos com alias camelCase (para reconstruir o _raw via mapConexo).
+const CONEXO_RAW_COLS = getTableColumns(conexosTable);
+const SELECT_LIST = sql.join(
+  [
+    ...Object.entries(CONEXO_RAW_COLS).map(
+      ([field, col]) => sql`${sql.raw(`c.${col.name}`)} as ${sql.raw(`"${field}"`)}`,
+    ),
+    ...Object.entries(CONEXO_COLUMNS).map(
+      ([colId, meta]) => sql`${sql.raw(meta.expr)} as ${sql.raw(`"${colId}"`)}`,
+    ),
+    sql`${sql.raw(BLOQUEADO_EXPR)} as "_bloqueado"`,
+  ],
+  sql`, `,
+);
+
+const ORIGEM_LABEL = (o: OrigemConexo) =>
+  o === "VENDA" ? "Venda" : o === "REEXIBICAO" ? "Reexibição" : "Importação";
+
+function mapPageRow(row: Record<string, unknown>): ConexoRow {
+  const rawRow: Record<string, unknown> = {};
+  for (const field of Object.keys(CONEXO_RAW_COLS)) rawRow[field] = row[field];
+  const raw = mapConexo(rawRow as typeof conexosTable.$inferSelect);
+  const out: Record<string, unknown> = {
+    origem: raw.origem,
+    origemLabel: ORIGEM_LABEL(raw.origem),
+    origemUnificada: "",
+    bloqueado: row._bloqueado === true,
+    _raw: raw,
+  };
+  for (const [colId, meta] of Object.entries(CONEXO_COLUMNS)) {
+    const v = row[colId];
+    const numericOrDate =
+      meta.type === "number" ||
+      meta.type === "money" ||
+      meta.type === "percent" ||
+      meta.type === "date";
+    out[colId] = v ?? (numericOrDate ? null : "");
+  }
+  return out as unknown as ConexoRow;
+}
+
+/** Constrói a expressão SQL de uma coluna (nativa ou custom) já no formato do tipo. */
+function colExprFor(
+  colId: string,
+  customColTypes?: Record<string, ColType>,
+): { sql: SQL; type: ColType } | null {
+  const r = resolveColMeta(colId, customColTypes?.[colId]);
+  if (!r) return null;
+  if (r.kind === "native") return { sql: sql.raw(r.meta.expr), type: r.meta.type };
+  const numeric = r.type === "number" || r.type === "money" || r.type === "percent";
+  const expr = numeric
+    ? sql`(case when (c.custom_fields ->> ${r.name}) ~ '^-?[0-9]+(\.[0-9]+)?$' then (c.custom_fields ->> ${r.name})::numeric end)`
+    : sql`(c.custom_fields ->> ${r.name})`;
+  return { sql: expr, type: r.type };
+}
+
+const SEARCH_COLS = [
+  "produto",
+  "participante",
+  "numeroContrato",
+  "papel",
+  "funcao",
+  "tipoObra",
+  "origemDespesa",
+  "id",
+];
+
+function buildWhere(
+  search: string,
+  filters: Record<string, FilterValue>,
+  customColTypes?: Record<string, ColType>,
+): SQL | undefined {
+  const conds: SQL[] = [];
+  const q = (search ?? "").trim();
+  if (q) {
+    const pat = `%${escapeLike(q.toLowerCase())}%`;
+    const parts = SEARCH_COLS.map(
+      (id) => sql`lower(coalesce(${sql.raw(CONEXO_COLUMNS[id].expr)}, '')) like ${pat}`,
+    );
+    const search = or(...parts);
+    if (search) conds.push(search);
+  }
+  for (const [colId, fv] of Object.entries(filters ?? {})) {
+    if (!fv) continue;
+    const ce = colExprFor(colId, customColTypes);
+    if (!ce) continue;
+    const cond = buildColumnFilter(ce.sql, ce.type, fv);
+    if (cond) conds.push(cond);
+  }
+  return conds.length ? and(...conds) : undefined;
+}
+
+function buildOrder(
+  sort: { id: string; dir: "asc" | "desc" } | null,
+  customColTypes?: Record<string, ColType>,
+): SQL {
+  if (sort?.id) {
+    const r = resolveColMeta(sort.id, customColTypes?.[sort.id]);
+    if (r) {
+      const dir = sql.raw(sort.dir === "desc" ? "desc" : "asc");
+      if (r.kind === "native") {
+        return sql`order by ${sql.raw(r.meta.sortExpr ?? r.meta.expr)} ${dir} nulls last`;
+      }
+      const ce = colExprFor(sort.id, customColTypes)!;
+      return sql`order by ${ce.sql} ${dir} nulls last`;
+    }
+  }
+  return sql.raw("order by length(c.id), c.id");
+}
+
+const filterExprSchema = z.union([
+  z.object({ kind: z.literal("text"), op: z.string(), value: z.string() }),
+  z.object({ kind: z.literal("number"), op: z.string(), a: z.string(), b: z.string() }),
+  z.object({ kind: z.literal("date"), op: z.string(), a: z.string(), b: z.string() }),
+  z.object({ kind: z.literal("enum"), selected: z.array(z.string()) }),
+]);
+const filterValueSchema = z.union([
+  filterExprSchema,
+  z.object({
+    kind: z.literal("compound"),
+    logic: z.enum(["AND", "OR"]),
+    exprs: z.array(filterExprSchema),
+  }),
+]);
+
+const queryBaseSchema = {
+  search: z.string().default(""),
+  sort: z
+    .object({ id: z.string(), dir: z.enum(["asc", "desc"]) })
+    .nullable()
+    .default(null),
+  filters: z.record(filterValueSchema).default({}),
+  customColTypes: z.record(z.string()).default({}),
+};
+
+export const listConexosPage = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      page: z.number().int().min(0),
+      pageSize: z.number().int().min(1).max(1000),
+      totalizerCols: z.array(z.string()).default([]),
+      ...queryBaseSchema,
+    }),
+  )
+  .handler(async ({ data }) => {
+    const types = data.customColTypes as Record<string, ColType>;
+    const filters = data.filters as Record<string, FilterValue>;
+    const where = buildWhere(data.search, filters, types);
+    const whereFrag = where ? sql` where ${where}` : sql``;
+    const orderFrag = buildOrder(data.sort, types);
+    const offset = data.page * data.pageSize;
+
+    const rowsRes = await db.execute(
+      sql`select ${SELECT_LIST} ${CONEXO_FROM}${whereFrag} ${orderFrag} limit ${data.pageSize} offset ${offset}`,
+    );
+    const totalRes = await db.execute(sql`select count(*)::int as n ${CONEXO_FROM}${whereFrag}`);
+
+    const totals: Record<string, number> = {};
+    const totCols = data.totalizerCols.filter((id) => {
+      const ce = colExprFor(id, types);
+      return ce && (ce.type === "money" || ce.type === "number" || ce.type === "percent");
+    });
+    if (totCols.length) {
+      const sums = totCols.map(
+        (id) => sql`coalesce(sum(${colExprFor(id, types)!.sql}), 0) as ${sql.raw(`"${id}"`)}`,
+      );
+      const sumRes = await db.execute(
+        sql`select ${sql.join(sums, sql`, `)} ${CONEXO_FROM}${whereFrag}`,
+      );
+      const srow = sumRes.rows[0] as Record<string, unknown>;
+      for (const id of totCols) totals[id] = Number(srow[id] ?? 0);
+    }
+
+    return {
+      rows: (rowsRes.rows as Record<string, unknown>[]).map(mapPageRow),
+      total: Number((totalRes.rows[0] as Record<string, unknown>).n),
+      totals,
+    };
+  });
+
+export const exportConexosRows = createServerFn({ method: "POST" })
+  .validator(z.object(queryBaseSchema))
+  .handler(async ({ data }) => {
+    const types = data.customColTypes as Record<string, ColType>;
+    const filters = data.filters as Record<string, FilterValue>;
+    const where = buildWhere(data.search, filters, types);
+    const whereFrag = where ? sql` where ${where}` : sql``;
+    const orderFrag = buildOrder(data.sort, types);
+    const res = await db.execute(
+      sql`select ${SELECT_LIST} ${CONEXO_FROM}${whereFrag} ${orderFrag}`,
+    );
+    return (res.rows as Record<string, unknown>[]).map(mapPageRow);
+  });
 
 export const listConexosAudit = createServerFn({ method: "GET" })
   .validator(z.object({ limit: z.number().int().positive().max(5000).optional() }))
