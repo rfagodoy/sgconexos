@@ -72,6 +72,11 @@ function ContratosListPage() {
   const moedas = moedasStore.use();
   const paises = paisesStore.use();
   const navigate = useNavigate();
+
+  // Índices por id — evitam .find() linear por linha (roda a cada tecla da busca).
+  const pessoaById = useMemo(() => new Map(pessoas.map((p) => [p.id, p])), [pessoas]);
+  const moedaById = useMemo(() => new Map(moedas.map((m) => [m.id, m])), [moedas]);
+  const paisById = useMemo(() => new Map(paises.map((p) => [p.id, p])), [paises]);
   const [busca, setBusca] = useState("");
   const [pageSize, setPageSize] = useState(50);
   const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
@@ -133,7 +138,7 @@ function ContratosListPage() {
         type: "text",
         accessor: (c) =>
           c.partes
-            .map((p) => pessoas.find((x) => x.id === p.pessoaId)?.nome ?? "")
+            .map((p) => pessoaById.get(p.pessoaId)?.nome ?? "")
             .filter(Boolean)
             .join(", "),
         width: 240,
@@ -164,7 +169,7 @@ function ContratosListPage() {
         id: "moeda",
         header: "Moeda",
         type: "enum",
-        accessor: (c) => moedas.find((m) => m.id === c.moedaId)?.codigo ?? "",
+        accessor: (c) => moedaById.get(c.moedaId)?.codigo ?? "",
         enumOptions: moedas.map((m) => m.codigo),
         width: 80,
       },
@@ -172,7 +177,7 @@ function ContratosListPage() {
         id: "paisOrigem",
         header: "País",
         type: "enum",
-        accessor: (c) => paises.find((p) => p.id === c.paisOrigemId)?.nome ?? "",
+        accessor: (c) => paisById.get(c.paisOrigemId ?? "")?.nome ?? "",
         enumOptions: paises.map((p) => p.nome),
         width: 120,
       },
@@ -249,7 +254,7 @@ function ContratosListPage() {
         ),
       },
     ],
-    [pessoas, moedas, paises, navigate],
+    [pessoaById, moedaById, paisById, moedas, paises, navigate],
   );
 
   const { orderedColumns, handleColumnReorder } = useColumnOrder("contratos:col-order:v1", columns);

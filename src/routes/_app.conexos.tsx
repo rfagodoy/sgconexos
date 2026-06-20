@@ -1,10 +1,27 @@
 import { useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
-  ScrollText, Download, Upload, Table as TableIcon,
-  Bookmark, Save, Trash2, Search, History, Copy, Undo2, Users, X,
-  FileSpreadsheet, Loader2, PlusCircle, Plus, PencilLine, PackagePlus,
-  UserPlus, CheckCircle2,
+  ScrollText,
+  Download,
+  Upload,
+  Table as TableIcon,
+  Bookmark,
+  Save,
+  Trash2,
+  Search,
+  History,
+  Copy,
+  Undo2,
+  Users,
+  X,
+  FileSpreadsheet,
+  Loader2,
+  PlusCircle,
+  Plus,
+  PencilLine,
+  PackagePlus,
+  UserPlus,
+  CheckCircle2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -12,7 +29,16 @@ import { usePermissions } from "@/lib/auth/permissions";
 import { useAuth } from "@/lib/auth";
 
 // ─── STORES E TIPOS ──────────────────────────────────────────────────────────
-import { useConexos, useConexosAudit, updateConexo, duplicarConexos, deleteConexo, gerarEstorno, nextConexoId, reloadConexos } from "@/lib/conexos/store";
+import {
+  useConexos,
+  useConexosAudit,
+  updateConexo,
+  duplicarConexos,
+  deleteConexo,
+  gerarEstorno,
+  nextConexoId,
+  reloadConexos,
+} from "@/lib/conexos/store";
 import { ORIGEM_CONEXO_LABEL } from "@/lib/conexos/types";
 import type { Conexo, ConexoAudit } from "@/lib/conexos/types";
 import { upsertConexosBatch, bulkInsertAudit } from "@/lib/conexos/actions";
@@ -28,8 +54,14 @@ import { bulkInsertContratos } from "@/lib/contratos/actions";
 import { upsertMoeda, upsertFuncao, upsertTipoObra } from "@/lib/lookups/actions";
 import type { LookupItem } from "@/lib/lookups/types";
 import {
-  funcoesStore, moedasStore, paisesStore, orcamentoStore,
-  indicesReajusteStore, origemDespesaStore, tiposSolicitacaoStore, situacoesPagamentoStore,
+  funcoesStore,
+  moedasStore,
+  paisesStore,
+  orcamentoStore,
+  indicesReajusteStore,
+  origemDespesaStore,
+  tiposSolicitacaoStore,
+  situacoesPagamentoStore,
   tiposObraStore,
 } from "@/lib/lookups/stores";
 import { buildRows, type ConexoRow } from "@/lib/conexos/derive";
@@ -40,45 +72,79 @@ import { RateioHerdeirosDialog } from "@/components/conexos/manual-actions";
 import { ColumnsManagerButton, type NativeColumnMeta } from "@/components/conexos/columns-manager";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
-  DropdownMenu, DropdownMenuTrigger, DropdownMenuContent,
-  DropdownMenuLabel, DropdownMenuSeparator,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import {
-  Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
 } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 // ─── EXPORT / IMPORT XLS ─────────────────────────────────────────────────────
 import { downloadConexosXLSX } from "@/lib/conexos/export-xlsx";
-import { parseAndImportXLSX, type ImportResult, type PessoaToCreate } from "@/lib/conexos/import-xlsx";
+import {
+  parseAndImportXLSX,
+  type ImportResult,
+  type PessoaToCreate,
+} from "@/lib/conexos/import-xlsx";
 import { parseNumberBR, parseDateISO } from "@/lib/conexos/import";
 
 // ─── GERENCIADOR DE COLUNAS CUSTOMIZADAS ─────────────────────────────────────
 import {
-  useColumnsConfig, effectiveLabel, effectiveVisible, tipoToColumnType,
-  type CampoTipo, type EntidadeVinculada,
+  useColumnsConfig,
+  effectiveLabel,
+  effectiveVisible,
+  tipoToColumnType,
+  type CampoTipo,
+  type EntidadeVinculada,
 } from "@/lib/conexos/custom-columns";
 
 // ─── CONSTANTES ──────────────────────────────────────────────────────────────
 
 const PAGE_SIZES = [50, 100, 250, 500];
 const PAGE_SIZE_ALL = Number.MAX_SAFE_INTEGER;
-const STORAGE_COLS   = "conexos:cols:v1";
-const STORAGE_ORDER  = "conexos:cols:order:v1";
+const STORAGE_COLS = "conexos:cols:v1";
+const STORAGE_ORDER = "conexos:cols:order:v1";
 const STORAGE_PINNED = "conexos:cols:pinned:v1";
-const STORAGE_VIEWS  = "conexos:views:v1";
-
+const STORAGE_VIEWS = "conexos:views:v1";
 
 // ─── ROTA ────────────────────────────────────────────────────────────────────
 
@@ -106,75 +172,101 @@ function fmtDateTime(iso: string) {
 function ConexosPage() {
   const { has } = usePermissions();
   const { user } = useAuth();
-  const canEditar           = has("conexos.editar");
-  const canExportar         = has("conexos.exportar");
-  const canImportar         = has("conexos.importar");
+  const canEditar = has("conexos.editar");
+  const canExportar = has("conexos.exportar");
+  const canImportar = has("conexos.importar");
   const canGerenciarColunas = has("conexos.gerenciar_colunas");
 
   // ── Dados dos stores ──────────────────────────────────────────────────────
-  const conexos     = useConexos();
-  const audit       = useConexosAudit();
-  const produtos    = useProdutos();
-  const pessoas     = usePessoas();
-  const contratos   = useContratos();
-  const funcoes     = funcoesStore.use();
-  const tiposObra   = tiposObraStore.use();
-  const moedas      = moedasStore.use();
-  const paises      = paisesStore.use();
-  const orcamentos  = orcamentoStore.use();
-  const indices     = indicesReajusteStore.use();
-  const origens     = origemDespesaStore.use();
-  const tiposSol    = tiposSolicitacaoStore.use();
-  const situacoes   = situacoesPagamentoStore.use();
-  const columnsCfg  = useColumnsConfig();
+  const conexos = useConexos();
+  const audit = useConexosAudit();
+  const produtos = useProdutos();
+  const pessoas = usePessoas();
+  const contratos = useContratos();
+  const funcoes = funcoesStore.use();
+  const tiposObra = tiposObraStore.use();
+  const moedas = moedasStore.use();
+  const paises = paisesStore.use();
+  const orcamentos = orcamentoStore.use();
+  const indices = indicesReajusteStore.use();
+  const origens = origemDespesaStore.use();
+  const tiposSol = tiposSolicitacaoStore.use();
+  const situacoes = situacoesPagamentoStore.use();
+  const columnsCfg = useColumnsConfig();
 
   // ── Estado da página ──────────────────────────────────────────────────────
-  const [busca, setBusca]           = useState("");
-  const [pageSize, setPageSize]     = useState(50);
-  const [selected, setSelected]     = useState<Set<string>>(new Set());
+  const [busca, setBusca] = useState("");
+  const [pageSize, setPageSize] = useState(50);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [clipboardIds, setClipboardIds] = useState<string[]>([]);
 
   // Estado da aba Auditoria (mesmo esquema de busca/paginação das demais tabelas)
-  const [auditBusca, setAuditBusca]       = useState("");
+  const [auditBusca, setAuditBusca] = useState("");
   const [auditPageSize, setAuditPageSize] = useState(50);
 
   // Diálogos
-  const [rateioFor, setRateioFor]               = useState<string | null>(null);
+  const [rateioFor, setRateioFor] = useState<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [estornoDialogOpen, setEstornoDialogOpen] = useState(false);
-  const [estornoMotivo, setEstornoMotivo]         = useState("Estorno de pagamento a maior");
+  const [estornoMotivo, setEstornoMotivo] = useState("Estorno de pagamento a maior");
 
   // Visões salvas
   const [saveViewOpen, setSaveViewOpen] = useState(false);
   const [saveViewName, setSaveViewName] = useState("");
   const [views, setViews] = useState<SavedView[]>(() => {
     if (typeof window === "undefined") return [];
-    try { return JSON.parse(window.localStorage.getItem(STORAGE_VIEWS) ?? "[]") as SavedView[]; }
-    catch { return []; }
+    try {
+      return JSON.parse(window.localStorage.getItem(STORAGE_VIEWS) ?? "[]") as SavedView[];
+    } catch {
+      return [];
+    }
   });
 
   // Filtros e exportação
-  const [filters, setFilters]         = useState<Record<string, FilterValue | undefined>>({});
+  const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
   const [filteredRows, setFilteredRows] = useState<ConexoRow[]>([]);
 
   // Importação XLS
-  const [importResult, setImportResult]     = useState<ImportResult | null>(null);
+  const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
-  const [importApplying, setImportApplying]   = useState(false);
-  const [importProgress, setImportProgress]   = useState<{ done: number; total: number } | null>(null);
+  const [importApplying, setImportApplying] = useState(false);
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(
+    null,
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // ── Linhas derivadas (buildRows consome todos os stores) ──────────────────
   const rows = useMemo<ConexoRow[]>(
     () =>
       buildRows(conexos, {
-        produtos, contratos, pessoas, funcoes, tiposObra,
-        moedas, paises, orcamentos, indices,
+        produtos,
+        contratos,
+        pessoas,
+        funcoes,
+        tiposObra,
+        moedas,
+        paises,
+        orcamentos,
+        indices,
         origemDespesa: origens,
         tiposSolicitacao: tiposSol,
         situacoes,
       }),
-    [conexos, produtos, contratos, pessoas, funcoes, tiposObra, moedas, paises, orcamentos, indices, origens, tiposSol, situacoes],
+    [
+      conexos,
+      produtos,
+      contratos,
+      pessoas,
+      funcoes,
+      tiposObra,
+      moedas,
+      paises,
+      orcamentos,
+      indices,
+      origens,
+      tiposSol,
+      situacoes,
+    ],
   );
 
   // ── DEFINIÇÃO DE COLUNAS ──────────────────────────────────────────────────
@@ -183,50 +275,235 @@ function ConexosPage() {
   // validamos, e só então avançamos para a próxima entidade.
   //
   const allColumns = useMemo<ColumnDef<ConexoRow>[]>(() => {
-
     const cols: ColumnDef<ConexoRow>[] = [
-
       // ── CONEXO ───────────────────────────────────────────────────────────
-      { id: "id",                   header: "ID",                    type: "text",   accessor: (r) => r.id,                   width: 110, sticky: true },
-      { id: "origemDespesa",        header: "Origem",                type: "text",   accessor: (r) => r.origemDespesa,        width: 140 },
+      { id: "id", header: "ID", type: "text", accessor: (r) => r.id, width: 110, sticky: true },
+      {
+        id: "origemDespesa",
+        header: "Origem",
+        type: "text",
+        accessor: (r) => r.origemDespesa,
+        width: 140,
+      },
 
       // ── PRODUTO ───────────────────────────────────────────────────────────
-      { id: "tipoObra",             header: "Tipo de obra",          type: "enum",   accessor: (r) => r.tipoObra,             width: 160, editable: true, editOptions: tiposObra.map((t) => ({ value: t.id, label: t.nome })), editOptionsRequired: true },
-      { id: "produto",              header: "Título da obra",        type: "text",   accessor: (r) => r.produto,              width: 220, sticky: true, editable: true },
-      { id: "numeroCapitulos",      header: "Número de capítulos",   type: "number", accessor: (r) => r.numeroCapitulos,      width: 140, editable: true },
-      { id: "totalPagoElenco",      header: "Total pago ao elenco",  type: "money",  accessor: (r) => r.totalPagoElenco,      width: 170, editable: true },
-      { id: "dataInicioGravacao",   header: "Início da gravação",    type: "date",   accessor: (r) => r.dataInicioGravacao,   width: 140, editable: true },
-      { id: "dataFimGravacao",      header: "Final da gravação",     type: "date",   accessor: (r) => r.dataFimGravacao,      width: 140, editable: true },
-      { id: "dataInicioExibicao",   header: "Início da exibição",    type: "date",   accessor: (r) => r.dataInicioExibicao,   width: 140, editable: true },
-      { id: "dataFimExibicao",      header: "Término da exibição",   type: "date",   accessor: (r) => r.dataFimExibicao,      width: 150, editable: true },
+      {
+        id: "tipoObra",
+        header: "Tipo de obra",
+        type: "enum",
+        accessor: (r) => r.tipoObra,
+        width: 160,
+        editable: true,
+        editOptions: tiposObra.map((t) => ({ value: t.id, label: t.nome })),
+        editOptionsRequired: true,
+      },
+      {
+        id: "produto",
+        header: "Título da obra",
+        type: "text",
+        accessor: (r) => r.produto,
+        width: 220,
+        sticky: true,
+        editable: true,
+      },
+      {
+        id: "numeroCapitulos",
+        header: "Número de capítulos",
+        type: "number",
+        accessor: (r) => r.numeroCapitulos,
+        width: 140,
+        editable: true,
+      },
+      {
+        id: "totalPagoElenco",
+        header: "Total pago ao elenco",
+        type: "money",
+        accessor: (r) => r.totalPagoElenco,
+        width: 170,
+        editable: true,
+      },
+      {
+        id: "dataInicioGravacao",
+        header: "Início da gravação",
+        type: "date",
+        accessor: (r) => r.dataInicioGravacao,
+        width: 140,
+        editable: true,
+      },
+      {
+        id: "dataFimGravacao",
+        header: "Final da gravação",
+        type: "date",
+        accessor: (r) => r.dataFimGravacao,
+        width: 140,
+        editable: true,
+      },
+      {
+        id: "dataInicioExibicao",
+        header: "Início da exibição",
+        type: "date",
+        accessor: (r) => r.dataInicioExibicao,
+        width: 140,
+        editable: true,
+      },
+      {
+        id: "dataFimExibicao",
+        header: "Término da exibição",
+        type: "date",
+        accessor: (r) => r.dataFimExibicao,
+        width: 150,
+        editable: true,
+      },
 
       // ── CONTRATO SA ───────────────────────────────────────────────────────
-      { id: "numeroContrato",    header: "Instrumento de prestação de serviços artísticos",           type: "text", accessor: (r) => r.numeroContrato,    width: 280, editable: true },
-      { id: "numeroContratoSUse", header: "Cadastro sUse - Contrato de prestação de serviços e/ou Cadastro SAP", type: "text", accessor: (r) => r.numeroContratoSUse, width: 320, editable: true },
+      {
+        id: "numeroContrato",
+        header: "Instrumento de prestação de serviços artísticos",
+        type: "text",
+        accessor: (r) => r.numeroContrato,
+        width: 280,
+        editable: true,
+      },
+      {
+        id: "numeroContratoSUse",
+        header: "Cadastro sUse - Contrato de prestação de serviços e/ou Cadastro SAP",
+        type: "text",
+        accessor: (r) => r.numeroContratoSUse,
+        width: 320,
+        editable: true,
+      },
 
       // ── PESSOA / ELENCO ───────────────────────────────────────────────────
-      { id: "participante",         header: "Participante",          type: "text",   accessor: (r) => r.participante,         width: 200, sticky: true, editable: true },
-      { id: "funcao",               header: "Função",                type: "enum",   accessor: (r) => r.funcao,               width: 160, editable: true, editOptions: funcoes.map((f) => ({ value: f.id, label: f.nome })) },
-      { id: "papel",                header: "Papel",                 type: "text",   accessor: (r) => r.papel,                width: 160, editable: true },
+      {
+        id: "participante",
+        header: "Participante",
+        type: "text",
+        accessor: (r) => r.participante,
+        width: 200,
+        sticky: true,
+        editable: true,
+      },
+      {
+        id: "funcao",
+        header: "Função",
+        type: "enum",
+        accessor: (r) => r.funcao,
+        width: 160,
+        editable: true,
+        editOptions: funcoes.map((f) => ({ value: f.id, label: f.nome })),
+      },
+      {
+        id: "papel",
+        header: "Papel",
+        type: "text",
+        accessor: (r) => r.papel,
+        width: 160,
+        editable: true,
+      },
 
       // ── CONTRATO VENDA ────────────────────────────────────────────────────
-      { id: "contratoVendaInstrumento",  header: "Instrumento de licenciamento",        type: "text", accessor: (r) => r.contratoVendaInstrumento,  width: 220, editable: true },
-      { id: "contratoVendaNumeroSUse",   header: "Cadastro sUse — Contrato licenciamento", type: "text", accessor: (r) => r.contratoVendaNumeroSUse, width: 240, editable: true },
+      {
+        id: "contratoVendaInstrumento",
+        header: "Instrumento de licenciamento",
+        type: "text",
+        accessor: (r) => r.contratoVendaInstrumento,
+        width: 220,
+        editable: true,
+      },
+      {
+        id: "contratoVendaNumeroSUse",
+        header: "Cadastro sUse — Contrato licenciamento",
+        type: "text",
+        accessor: (r) => r.contratoVendaNumeroSUse,
+        width: 240,
+        editable: true,
+      },
 
       // ── LICENCIAMENTO ─────────────────────────────────────────────────────
-      { id: "licenciamentoOrcamento",    header: "Orçamento (Venda)",                  type: "enum", accessor: (r) => r.licenciamentoOrcamento,    width: 180, editable: true, editOptions: orcamentos.map((o) => ({ value: o.id, label: `${o.codigo} — ${o.nome}` })) },
-      { id: "licenciamentoOrdem",        header: "Ordem (Venda)",                      type: "text", accessor: (r) => r.licenciamentoOrdem,        width: 130, editable: true },
-      { id: "licenciamentoDataBase",     header: "Data base (Licenciamento)",          type: "date", accessor: (r) => r.licenciamentoDataBase,     width: 180, editable: true },
-      { id: "licenciamentoObservacoes",  header: "Observações (Licenciamento)",        type: "text", accessor: (r) => r.licenciamentoObservacoes,  width: 220, editable: true },
+      {
+        id: "licenciamentoOrcamento",
+        header: "Orçamento (Venda)",
+        type: "enum",
+        accessor: (r) => r.licenciamentoOrcamento,
+        width: 180,
+        editable: true,
+        editOptions: orcamentos.map((o) => ({ value: o.id, label: `${o.codigo} — ${o.nome}` })),
+      },
+      {
+        id: "licenciamentoOrdem",
+        header: "Ordem (Venda)",
+        type: "text",
+        accessor: (r) => r.licenciamentoOrdem,
+        width: 130,
+        editable: true,
+      },
+      {
+        id: "licenciamentoDataBase",
+        header: "Data base (Licenciamento)",
+        type: "date",
+        accessor: (r) => r.licenciamentoDataBase,
+        width: 180,
+        editable: true,
+      },
+      {
+        id: "licenciamentoObservacoes",
+        header: "Observações (Licenciamento)",
+        type: "text",
+        accessor: (r) => r.licenciamentoObservacoes,
+        width: 220,
+        editable: true,
+      },
 
       // ── REEXIBIÇÃO ────────────────────────────────────────────────────────
-      { id: "dataReexibicao",            header: "Data da reexibição",                 type: "date",   accessor: (r) => r.dataReexibicao,           width: 160, editable: true },
-      { id: "reexibicaoDataBase",        header: "Data base (Reexibição)",             type: "date",   accessor: (r) => r.reexibicaoDataBase,        width: 180, editable: true },
-      { id: "reexibicaoOrcamento",       header: "Orçamento (Reexibição)",             type: "enum",   accessor: (r) => r.reexibicaoOrcamento,       width: 200, editable: true, editOptions: orcamentos.map((o) => ({ value: o.id, label: `${o.codigo} — ${o.nome}` })) },
-      { id: "reexibicaoOrdem",           header: "Ordem (Reexibição)",                 type: "text",   accessor: (r) => r.reexibicaoOrdem,           width: 150, editable: true },
-      { id: "capitulosReexibidos",       header: "Capítulos reexibidos",               type: "number", accessor: (r) => r.capitulosReexibidos,       width: 160, editable: true },
-      { id: "reexibicaoObservacoes",     header: "Observações (Reexibição)",           type: "text",   accessor: (r) => r.reexibicaoObservacoes,     width: 220, editable: true },
-
+      {
+        id: "dataReexibicao",
+        header: "Data da reexibição",
+        type: "date",
+        accessor: (r) => r.dataReexibicao,
+        width: 160,
+        editable: true,
+      },
+      {
+        id: "reexibicaoDataBase",
+        header: "Data base (Reexibição)",
+        type: "date",
+        accessor: (r) => r.reexibicaoDataBase,
+        width: 180,
+        editable: true,
+      },
+      {
+        id: "reexibicaoOrcamento",
+        header: "Orçamento (Reexibição)",
+        type: "enum",
+        accessor: (r) => r.reexibicaoOrcamento,
+        width: 200,
+        editable: true,
+        editOptions: orcamentos.map((o) => ({ value: o.id, label: `${o.codigo} — ${o.nome}` })),
+      },
+      {
+        id: "reexibicaoOrdem",
+        header: "Ordem (Reexibição)",
+        type: "text",
+        accessor: (r) => r.reexibicaoOrdem,
+        width: 150,
+        editable: true,
+      },
+      {
+        id: "capitulosReexibidos",
+        header: "Capítulos reexibidos",
+        type: "number",
+        accessor: (r) => r.capitulosReexibidos,
+        width: 160,
+        editable: true,
+      },
+      {
+        id: "reexibicaoObservacoes",
+        header: "Observações (Reexibição)",
+        type: "text",
+        accessor: (r) => r.reexibicaoObservacoes,
+        width: 220,
+        editable: true,
+      },
     ];
 
     // Aplica overrides de rótulo
@@ -245,9 +522,7 @@ function ConexosPage() {
         accessor: (r: ConexoRow) => r._raw.customFields?.[cc.technicalName],
         width: 160,
         enumOptions:
-          cc.type === "lista" ? cc.opcoes
-          : cc.type === "checkbox" ? ["Sim", "Não"]
-          : undefined,
+          cc.type === "lista" ? cc.opcoes : cc.type === "checkbox" ? ["Sim", "Não"] : undefined,
         tooltip: `Campo customizado (${cc.entidade}) — ${cc.technicalName}`,
       }));
 
@@ -261,16 +536,29 @@ function ConexosPage() {
   //
   const nativeMeta = useMemo<NativeColumnMeta[]>(() => {
     const ENTIDADE_BY_PREFIX: Array<[RegExp, EntidadeVinculada]> = [
-      [/^(produto|tipoObra|numeroCapitulos|totalPagoElenco|dataInicioGravacao|dataFimGravacao|dataInicioExibicao|dataFimExibicao)$/, "PRODUTO"],
+      [
+        /^(produto|tipoObra|numeroCapitulos|totalPagoElenco|dataInicioGravacao|dataFimGravacao|dataInicioExibicao|dataFimExibicao)$/,
+        "PRODUTO",
+      ],
       [/^(numeroContrato|numeroContratoSUse)$/, "CONTRATO"],
       [/^(participante)$/, "PESSOA"],
       [/^(funcao|papel)$/, "ELENCO"],
-      [/^(contratoVendaInstrumento|contratoVendaNumeroSUse|licenciamentoOrcamento|licenciamentoOrdem|licenciamentoDataBase|licenciamentoObservacoes)$/, "LICENCIAMENTO"],
-      [/^(dataReexibicao|reexibicaoDataBase|reexibicaoOrcamento|reexibicaoOrdem|capitulosReexibidos|reexibicaoObservacoes)$/, "REEXIBICAO"],
+      [
+        /^(contratoVendaInstrumento|contratoVendaNumeroSUse|licenciamentoOrcamento|licenciamentoOrdem|licenciamentoDataBase|licenciamentoObservacoes)$/,
+        "LICENCIAMENTO",
+      ],
+      [
+        /^(dataReexibicao|reexibicaoDataBase|reexibicaoOrcamento|reexibicaoOrdem|capitulosReexibidos|reexibicaoObservacoes)$/,
+        "REEXIBICAO",
+      ],
     ];
     const TYPE_MAP: Record<string, CampoTipo> = {
-      text: "texto", number: "numero", money: "valor",
-      percent: "numero", date: "data", enum: "lista",
+      text: "texto",
+      number: "numero",
+      money: "valor",
+      percent: "numero",
+      date: "data",
+      enum: "lista",
     };
     return allColumns
       .filter((c) => !c.id.startsWith("cf:"))
@@ -284,7 +572,8 @@ function ConexosPage() {
           defaultLabel: c.header,
           type,
           entidade,
-          defaultMaxLength: type === "texto" ? 255 : type === "numero" || type === "valor" ? 18 : undefined,
+          defaultMaxLength:
+            type === "texto" ? 255 : type === "numero" || type === "valor" ? 18 : undefined,
           defaultSticky: c.sticky ?? false,
         };
       });
@@ -294,26 +583,39 @@ function ConexosPage() {
 
   const [visibleCols, setVisibleCols] = useState<Record<string, boolean>>(() => {
     if (typeof window === "undefined") return {};
-    try { return JSON.parse(window.localStorage.getItem(STORAGE_COLS) ?? "{}"); }
-    catch { return {}; }
+    try {
+      return JSON.parse(window.localStorage.getItem(STORAGE_COLS) ?? "{}");
+    } catch {
+      return {};
+    }
   });
 
   const [colOrder, setColOrderState] = useState<Record<string, number>>(() => {
     if (typeof window === "undefined") return {};
-    try { return JSON.parse(window.localStorage.getItem(STORAGE_ORDER) ?? "{}"); }
-    catch { return {}; }
+    try {
+      return JSON.parse(window.localStorage.getItem(STORAGE_ORDER) ?? "{}");
+    } catch {
+      return {};
+    }
   });
 
   const [colPinned, setColPinnedState] = useState<Record<string, boolean>>(() => {
     if (typeof window === "undefined") return {};
-    try { return JSON.parse(window.localStorage.getItem(STORAGE_PINNED) ?? "{}"); }
-    catch { return {}; }
+    try {
+      return JSON.parse(window.localStorage.getItem(STORAGE_PINNED) ?? "{}");
+    } catch {
+      return {};
+    }
   });
 
   const toggleCol = (id: string, v: boolean) => {
     setVisibleCols((p) => {
       const next = { ...p, [id]: v };
-      try { window.localStorage.setItem(STORAGE_COLS, JSON.stringify(next)); } catch {/* ignore */}
+      try {
+        window.localStorage.setItem(STORAGE_COLS, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
       return next;
     });
   };
@@ -321,8 +623,13 @@ function ConexosPage() {
   const setColOrder = (id: string, order: number | undefined) => {
     setColOrderState((p) => {
       const next = { ...p };
-      if (order === undefined) delete next[id]; else next[id] = order;
-      try { window.localStorage.setItem(STORAGE_ORDER, JSON.stringify(next)); } catch {/* ignore */}
+      if (order === undefined) delete next[id];
+      else next[id] = order;
+      try {
+        window.localStorage.setItem(STORAGE_ORDER, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
       return next;
     });
   };
@@ -330,7 +637,11 @@ function ConexosPage() {
   const toggleColPin = (id: string, pinned: boolean) => {
     setColPinnedState((p) => {
       const next = { ...p, [id]: pinned };
-      try { window.localStorage.setItem(STORAGE_PINNED, JSON.stringify(next)); } catch {/* ignore */}
+      try {
+        window.localStorage.setItem(STORAGE_PINNED, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
       return next;
     });
   };
@@ -350,8 +661,14 @@ function ConexosPage() {
       sorted.splice(fromIdx, 1);
       sorted.splice(toIdx, 0, fromId);
       const next: Record<string, number> = {};
-      sorted.forEach((id, idx) => { next[id] = idx + 1; });
-      try { window.localStorage.setItem(STORAGE_ORDER, JSON.stringify(next)); } catch {/* ignore */}
+      sorted.forEach((id, idx) => {
+        next[id] = idx + 1;
+      });
+      try {
+        window.localStorage.setItem(STORAGE_ORDER, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
       return next;
     });
   };
@@ -371,16 +688,18 @@ function ConexosPage() {
           // "id" sempre primeiro; "Origem" logo em seguida por padrão (a menos
           // que o usuário a reordene explicitamente); demais seguem colOrder.
           const rank = (c: ColumnDef<ConexoRow>) =>
-            c.id === "id" ? -Infinity
-            : colOrder[c.id] !== undefined ? colOrder[c.id]
-            : c.id === "origemDespesa" ? -Number.MAX_SAFE_INTEGER
-            : Infinity;
+            c.id === "id"
+              ? -Infinity
+              : colOrder[c.id] !== undefined
+                ? colOrder[c.id]
+                : c.id === "origemDespesa"
+                  ? -Number.MAX_SAFE_INTEGER
+                  : Infinity;
           return rank(a) - rank(b);
         }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [allColumns, visibleCols, columnsCfg.overrides, colOrder, colPinned],
   );
-
 
   // ── EDIÇÃO INLINE ─────────────────────────────────────────────────────────
   const onCellEdit = (rowId: string, colId: string, value: string) => {
@@ -391,27 +710,60 @@ function ConexosPage() {
     const str = (v: string) => v || undefined;
 
     // ── PRODUTO ───────────────────────────────────────────────────────────────
-    if (colId === "produto")            { updateProduto(raw.produtoId, { titulo: value }); return; }
-    if (colId === "numeroCapitulos")    { updateProduto(raw.produtoId, { numeroCapitulos: num(value) ?? 0 }); return; }
-    if (colId === "totalPagoElenco")    { updateProduto(raw.produtoId, { totalPagoElenco: num(value) }); return; }
-    if (colId === "dataInicioGravacao") { updateProduto(raw.produtoId, { dataInicioGravacao: value }); return; }
-    if (colId === "dataFimGravacao")    { updateProduto(raw.produtoId, { dataFimGravacao: value }); return; }
-    if (colId === "dataInicioExibicao") { updateProduto(raw.produtoId, { dataInicioExibicao: value }); return; }
-    if (colId === "dataFimExibicao")    { updateProduto(raw.produtoId, { dataFimExibicao: value }); return; }
+    if (colId === "produto") {
+      updateProduto(raw.produtoId, { titulo: value });
+      return;
+    }
+    if (colId === "numeroCapitulos") {
+      updateProduto(raw.produtoId, { numeroCapitulos: num(value) ?? 0 });
+      return;
+    }
+    if (colId === "totalPagoElenco") {
+      updateProduto(raw.produtoId, { totalPagoElenco: num(value) });
+      return;
+    }
+    if (colId === "dataInicioGravacao") {
+      updateProduto(raw.produtoId, { dataInicioGravacao: value });
+      return;
+    }
+    if (colId === "dataFimGravacao") {
+      updateProduto(raw.produtoId, { dataFimGravacao: value });
+      return;
+    }
+    if (colId === "dataInicioExibicao") {
+      updateProduto(raw.produtoId, { dataInicioExibicao: value });
+      return;
+    }
+    if (colId === "dataFimExibicao") {
+      updateProduto(raw.produtoId, { dataFimExibicao: value });
+      return;
+    }
     if (colId === "tipoObra") {
       if (value) updateProduto(raw.produtoId, { tipoObraId: value });
       return;
     }
 
     // ── CONTRATO SA ───────────────────────────────────────────────────────────
-    if (colId === "numeroContrato")    { updateContrato(raw.contratoId, { numeroContrato: value }); return; }
-    if (colId === "numeroContratoSUse") { updateContrato(raw.contratoId, { numeroContratoSUse: str(value) }); return; }
+    if (colId === "numeroContrato") {
+      updateContrato(raw.contratoId, { numeroContrato: value });
+      return;
+    }
+    if (colId === "numeroContratoSUse") {
+      updateContrato(raw.contratoId, { numeroContratoSUse: str(value) });
+      return;
+    }
 
     // ── PESSOA ────────────────────────────────────────────────────────────────
-    if (colId === "participante") { updatePessoa(raw.pessoaId, { nome: value }); return; }
+    if (colId === "participante") {
+      updatePessoa(raw.pessoaId, { nome: value });
+      return;
+    }
 
     // ── ELENCO ────────────────────────────────────────────────────────────────
-    if (colId === "papel") { updateConexo(rowId, { papel: str(value) ?? "" }); return; }
+    if (colId === "papel") {
+      updateConexo(rowId, { papel: str(value) ?? "" });
+      return;
+    }
     if (colId === "funcao") {
       updateConexo(rowId, { funcaoId: (value as string) || undefined });
       return;
@@ -428,23 +780,31 @@ function ConexosPage() {
       const produto = getProduto(raw.produtoId);
       const lic = produto?.licenciamentos.find((l) => l.id === raw.licenciamentoId);
       if (lic?.contratoId) {
-        const patch = colId === "contratoVendaInstrumento"
-          ? { instrumentoLicenciamento: str(value) }
-          : { numeroContratoSUseLicenciamento: str(value) };
+        const patch =
+          colId === "contratoVendaInstrumento"
+            ? { instrumentoLicenciamento: str(value) }
+            : { numeroContratoSUseLicenciamento: str(value) };
         updateContrato(lic.contratoId, patch);
       }
       return;
     }
 
     // ── LICENCIAMENTO ─────────────────────────────────────────────────────────
-    if (["licenciamentoOrdem", "licenciamentoDataBase", "licenciamentoObservacoes", "licenciamentoOrcamento"].includes(colId)) {
+    if (
+      [
+        "licenciamentoOrdem",
+        "licenciamentoDataBase",
+        "licenciamentoObservacoes",
+        "licenciamentoOrcamento",
+      ].includes(colId)
+    ) {
       const produto = getProduto(raw.produtoId);
       if (produto && raw.licenciamentoId) {
         const updatedLics = produto.licenciamentos.map((l) => {
           if (l.id !== raw.licenciamentoId) return l;
-          if (colId === "licenciamentoOrdem")         return { ...l, ordem: str(value) };
-          if (colId === "licenciamentoDataBase")      return { ...l, dataBase: str(value) };
-          if (colId === "licenciamentoObservacoes")   return { ...l, observacoes: str(value) };
+          if (colId === "licenciamentoOrdem") return { ...l, ordem: str(value) };
+          if (colId === "licenciamentoDataBase") return { ...l, dataBase: str(value) };
+          if (colId === "licenciamentoObservacoes") return { ...l, observacoes: str(value) };
           if (colId === "licenciamentoOrcamento") {
             return { ...l, orcamentoId: (value as string) || undefined };
           }
@@ -456,16 +816,26 @@ function ConexosPage() {
     }
 
     // ── REEXIBIÇÃO ────────────────────────────────────────────────────────────
-    if (["dataReexibicao", "reexibicaoDataBase", "reexibicaoOrdem", "reexibicaoObservacoes", "reexibicaoOrcamento", "capitulosReexibidos"].includes(colId)) {
+    if (
+      [
+        "dataReexibicao",
+        "reexibicaoDataBase",
+        "reexibicaoOrdem",
+        "reexibicaoObservacoes",
+        "reexibicaoOrcamento",
+        "capitulosReexibidos",
+      ].includes(colId)
+    ) {
       const produto = getProduto(raw.produtoId);
       if (produto && raw.reexibicaoId) {
         const updatedRx = produto.reexibicoes.map((r) => {
           if (r.id !== raw.reexibicaoId) return r;
-          if (colId === "dataReexibicao")        return { ...r, data: value };
-          if (colId === "reexibicaoDataBase")    return { ...r, dataBase: str(value) };
-          if (colId === "reexibicaoOrdem")       return { ...r, ordem: str(value) };
+          if (colId === "dataReexibicao") return { ...r, data: value };
+          if (colId === "reexibicaoDataBase") return { ...r, dataBase: str(value) };
+          if (colId === "reexibicaoOrdem") return { ...r, ordem: str(value) };
           if (colId === "reexibicaoObservacoes") return { ...r, observacoes: str(value) };
-          if (colId === "capitulosReexibidos")   return { ...r, capitulosReexibidos: num(value) ?? undefined };
+          if (colId === "capitulosReexibidos")
+            return { ...r, capitulosReexibidos: num(value) ?? undefined };
           if (colId === "reexibicaoOrcamento") {
             return { ...r, orcamentoId: (value as string) || undefined };
           }
@@ -485,8 +855,13 @@ function ConexosPage() {
   //  - células vazias são ignoradas (não limpam o valor atual).
   const NUMBER_IMPORT_COLS = new Set(["numeroCapitulos", "totalPagoElenco", "capitulosReexibidos"]);
   const DATE_IMPORT_COLS = new Set([
-    "dataInicioGravacao", "dataFimGravacao", "dataInicioExibicao", "dataFimExibicao",
-    "licenciamentoDataBase", "reexibicaoDataBase", "dataReexibicao",
+    "dataInicioGravacao",
+    "dataFimGravacao",
+    "dataInicioExibicao",
+    "dataFimExibicao",
+    "licenciamentoDataBase",
+    "reexibicaoDataBase",
+    "dataReexibicao",
   ]);
 
   const applyImportedCell = (rowId: string, colId: string, rawValue: string) => {
@@ -496,12 +871,26 @@ function ConexosPage() {
       list.find((x) => x.nome.toLowerCase() === value.toLowerCase())?.id;
 
     // Colunas de lista (a planilha traz o nome → converte para id)
-    if (colId === "tipoObra") { const id = idByNome(tiposObra); if (id) onCellEdit(rowId, "tipoObra", id); return; }
-    if (colId === "funcao")   { const id = idByNome(funcoes);   if (id) onCellEdit(rowId, "funcao", id);   return; }
-    if (colId === "licenciamentoOrcamento" || colId === "reexibicaoOrcamento") {
-      const id = idByNome(orcamentos); if (id) onCellEdit(rowId, colId, id); return;
+    if (colId === "tipoObra") {
+      const id = idByNome(tiposObra);
+      if (id) onCellEdit(rowId, "tipoObra", id);
+      return;
     }
-    if (colId === "origemDespesa") { const id = idByNome(origens); if (id) updateConexo(rowId, { origemDespesaId: id }); return; }
+    if (colId === "funcao") {
+      const id = idByNome(funcoes);
+      if (id) onCellEdit(rowId, "funcao", id);
+      return;
+    }
+    if (colId === "licenciamentoOrcamento" || colId === "reexibicaoOrcamento") {
+      const id = idByNome(orcamentos);
+      if (id) onCellEdit(rowId, colId, id);
+      return;
+    }
+    if (colId === "origemDespesa") {
+      const id = idByNome(origens);
+      if (id) updateConexo(rowId, { origemDespesaId: id });
+      return;
+    }
 
     // Números (valida e normaliza)
     if (NUMBER_IMPORT_COLS.has(colId)) {
@@ -525,7 +914,12 @@ function ConexosPage() {
     await downloadConexosXLSX(
       `conexos-${new Date().toISOString().slice(0, 10)}.xlsx`,
       data,
-      columns.map((c) => ({ id: c.id, header: c.header, getValue: c.accessor, editable: c.editable === true })),
+      columns.map((c) => ({
+        id: c.id,
+        header: c.header,
+        getValue: c.accessor,
+        editable: c.editable === true,
+      })),
     );
   };
 
@@ -536,19 +930,26 @@ function ConexosPage() {
     e.target.value = "";
     const buffer = await file.arrayBuffer();
     const result = await parseAndImportXLSX(buffer, {
-      conexos, produtos, pessoas,
-      tiposSolicitacao: tiposSol, situacoes, origemDespesa: origens, indices,
+      conexos,
+      produtos,
+      pessoas,
+      tiposSolicitacao: tiposSol,
+      situacoes,
+      origemDespesa: origens,
+      indices,
       tiposObra,
       createLookup: {
         tiposSolicitacao: (nome) => tiposSolicitacaoStore.create({ nome }),
-        situacoes:        (nome) => situacoesPagamentoStore.create({ nome }),
-        origemDespesa:    (nome) => origemDespesaStore.create({ nome }),
-        indices:          (nome) => indicesReajusteStore.create({ nome }),
+        situacoes: (nome) => situacoesPagamentoStore.create({ nome }),
+        origemDespesa: (nome) => origemDespesaStore.create({ nome }),
+        indices: (nome) => indicesReajusteStore.create({ nome }),
       },
     });
     setImportResult(result);
     if (result.errorBuffer) {
-      const blob = new Blob([result.errorBuffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+      const blob = new Blob([result.errorBuffer], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -716,7 +1117,13 @@ function ConexosPage() {
 
           if (contratoSAId && pessoaId && funcaoId) {
             const eid = genId("el");
-            elenco.push({ id: eid, contratoId: contratoSAId, pessoaId, funcaoId, papel: cells.papel ?? "" });
+            elenco.push({
+              id: eid,
+              contratoId: contratoSAId,
+              pessoaId,
+              funcaoId,
+              papel: cells.papel ?? "",
+            });
             elencoItemIdByRow.set(row, eid);
           }
 
@@ -726,14 +1133,23 @@ function ConexosPage() {
           });
           const orcamentoId = resolveOrcamentoId(cells.licenciamentoOrcamento);
           const ordem = cells.licenciamentoOrdem || undefined;
-          const dataBase = cells.licenciamentoDataBase ? (parseDateISO(cells.licenciamentoDataBase) ?? undefined) : undefined;
+          const dataBase = cells.licenciamentoDataBase
+            ? (parseDateISO(cells.licenciamentoDataBase) ?? undefined)
+            : undefined;
           const observacoes = cells.licenciamentoObservacoes || undefined;
           if (vendaContratoId || orcamentoId || ordem || dataBase || observacoes) {
             const lk = [vendaContratoId, orcamentoId, ordem, dataBase, observacoes].join("|");
             let lid = licIdByChave.get(lk);
             if (!lid) {
               lid = genId("lc");
-              licenciamentos.push({ id: lid, contratoId: vendaContratoId, orcamentoId, ordem, dataBase, observacoes });
+              licenciamentos.push({
+                id: lid,
+                contratoId: vendaContratoId,
+                orcamentoId,
+                ordem,
+                dataBase,
+                observacoes,
+              });
               licIdByChave.set(lk, lid);
             }
             licenciamentoIdByRow.set(row, lid);
@@ -801,11 +1217,17 @@ function ConexosPage() {
 
       // ── 6. Persistência em LOTE, na ordem das chaves estrangeiras ───────────
       const totalUnidades =
-        pessoasNovas.length + contratosNovos.length + produtosNovos.length +
-        conexosNovos.length + auditNova.length;
+        pessoasNovas.length +
+        contratosNovos.length +
+        produtosNovos.length +
+        conexosNovos.length +
+        auditNova.length;
       let feito = 0;
       setImportProgress({ done: 0, total: totalUnidades });
-      const bump = (n: number) => { feito += n; setImportProgress({ done: feito, total: totalUnidades }); };
+      const bump = (n: number) => {
+        feito += n;
+        setImportProgress({ done: feito, total: totalUnidades });
+      };
 
       const split = <T,>(arr: T[], size: number): T[][] => {
         const out: T[][] = [];
@@ -813,7 +1235,11 @@ function ConexosPage() {
         return out;
       };
       // Dispara os blocos com concorrência limitada (acelera sem sobrecarregar o pool).
-      const runPool = async <T,>(blocks: T[][], worker: (b: T[]) => Promise<void>, concurrency = 4) => {
+      const runPool = async <T,>(
+        blocks: T[][],
+        worker: (b: T[]) => Promise<void>,
+        concurrency = 4,
+      ) => {
         let i = 0;
         const next = async (): Promise<void> => {
           const k = i++;
@@ -858,17 +1284,26 @@ function ConexosPage() {
       console.error("[import] falha ao aplicar:", err);
       setImportProgress(null);
       setImportApplying(false);
-      toast.error("Falha ao aplicar a importação. Nenhuma alteração parcial deve ser considerada — verifique e tente novamente.");
+      toast.error(
+        "Falha ao aplicar a importação. Nenhuma alteração parcial deve ser considerada — verifique e tente novamente.",
+      );
     }
   };
 
   // ── VISÕES SALVAS ─────────────────────────────────────────────────────────
   const persistViews = (next: SavedView[]) => {
     setViews(next);
-    try { window.localStorage.setItem(STORAGE_VIEWS, JSON.stringify(next)); } catch {/* ignore */}
+    try {
+      window.localStorage.setItem(STORAGE_VIEWS, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
   };
 
-  const salvarVisao = () => { setSaveViewName(""); setSaveViewOpen(true); };
+  const salvarVisao = () => {
+    setSaveViewName("");
+    setSaveViewOpen(true);
+  };
 
   const handleSaveView = () => {
     const nome = saveViewName.trim();
@@ -879,12 +1314,16 @@ function ConexosPage() {
     toast.success("Visão salva.");
   };
 
-  const carregarVisao = (v: SavedView) => { setFilters(v.filters); setVisibleCols(v.visibleCols); };
-  const removerVisao  = (id: string)   => persistViews(views.filter((v) => v.id !== id));
+  const carregarVisao = (v: SavedView) => {
+    setFilters(v.filters);
+    setVisibleCols(v.visibleCols);
+  };
+  const removerVisao = (id: string) => persistViews(views.filter((v) => v.id !== id));
 
   // ── AÇÕES EM LOTE ─────────────────────────────────────────────────────────
   const handleDelete = () => {
-    let removidos = 0; let elencoRem = 0;
+    let removidos = 0;
+    let elencoRem = 0;
     for (const id of selected) {
       const r = deleteConexo(id);
       if (r.excluido) removidos++;
@@ -892,7 +1331,9 @@ function ConexosPage() {
     }
     setSelected(new Set());
     setConfirmDeleteOpen(false);
-    toast.success(`${removidos} conexo(s) excluído(s).${elencoRem ? ` ${elencoRem} item(ns) de elenco removido(s).` : ""}`);
+    toast.success(
+      `${removidos} conexo(s) excluído(s).${elencoRem ? ` ${elencoRem} item(ns) de elenco removido(s).` : ""}`,
+    );
   };
 
   const handleEstorno = () => {
@@ -908,38 +1349,91 @@ function ConexosPage() {
   };
 
   // ── COLUNAS DA AUDITORIA (usa o mesmo DataTable das demais tabelas) ────────
-  const auditColumns = useMemo<ColumnDef<ConexoAudit>[]>(() => [
-    { id: "quando",     header: "Quando",   type: "text",   accessor: (a) => a.criadoEm,                              width: 160, render: (a) => <span className="tabular-nums">{fmtDateTime(a.criadoEm)}</span> },
-    { id: "quem",       header: "Quem",     type: "text",   accessor: (a) => a.usuarioNome ?? a.usuario ?? "",        width: 180 },
-    { id: "produto",    header: "Produto",  type: "text",   accessor: (a) => produtos.find((p) => p.id === a.produtoId)?.titulo ?? a.produtoId, width: 220 },
-    { id: "origem",     header: "Origem",   type: "enum",   accessor: (a) => ORIGEM_CONEXO_LABEL[a.origem],           width: 130, enumOptions: ["Venda", "Reexibição", "Importação"] },
-    { id: "tipo",       header: "Tipo",     type: "enum",   accessor: (a) => a.tipo ?? "",                            width: 130, enumOptions: ["GERACAO", "IMPORTACAO", "COMPLEMENTO", "ATUALIZACAO"] },
-    { id: "quantidade", header: "Qtd.",     type: "number", accessor: (a) => a.quantidade,                           width: 90 },
-    { id: "detalhes",   header: "Detalhes", type: "text",   accessor: (a) => a.detalhes ?? "",                       width: 460 },
-  ], [produtos]);
+  // Índice por id — evita .find() linear por linha sobre todos os produtos.
+  const produtosById = useMemo(() => new Map(produtos.map((p) => [p.id, p])), [produtos]);
+  const auditColumns = useMemo<ColumnDef<ConexoAudit>[]>(
+    () => [
+      {
+        id: "quando",
+        header: "Quando",
+        type: "text",
+        accessor: (a) => a.criadoEm,
+        width: 160,
+        render: (a) => <span className="tabular-nums">{fmtDateTime(a.criadoEm)}</span>,
+      },
+      {
+        id: "quem",
+        header: "Quem",
+        type: "text",
+        accessor: (a) => a.usuarioNome ?? a.usuario ?? "",
+        width: 180,
+      },
+      {
+        id: "produto",
+        header: "Produto",
+        type: "text",
+        accessor: (a) => produtosById.get(a.produtoId)?.titulo ?? a.produtoId,
+        width: 220,
+      },
+      {
+        id: "origem",
+        header: "Origem",
+        type: "enum",
+        accessor: (a) => ORIGEM_CONEXO_LABEL[a.origem],
+        width: 130,
+        enumOptions: ["Venda", "Reexibição", "Importação"],
+      },
+      {
+        id: "tipo",
+        header: "Tipo",
+        type: "enum",
+        accessor: (a) => a.tipo ?? "",
+        width: 130,
+        enumOptions: ["GERACAO", "IMPORTACAO", "COMPLEMENTO", "ATUALIZACAO"],
+      },
+      {
+        id: "quantidade",
+        header: "Qtd.",
+        type: "number",
+        accessor: (a) => a.quantidade,
+        width: 90,
+      },
+      {
+        id: "detalhes",
+        header: "Detalhes",
+        type: "text",
+        accessor: (a) => a.detalhes ?? "",
+        width: 460,
+      },
+    ],
+    [produtosById],
+  );
 
   // ── JSX ───────────────────────────────────────────────────────────────────
   return (
     <div className="flex h-full flex-col">
-
       <Tabs defaultValue="consulta" className="flex h-full min-h-0 flex-col gap-3">
         {/* Cabeçalho no padrão do sistema: título compacto + abas à direita */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-lg font-semibold tracking-tight title-gradient">Conexos</h1>
             <p className="text-xs text-muted-foreground">
-              Tela central de consulta e manutenção de direitos conexos gerados por venda, reexibição ou importação.
+              Tela central de consulta e manutenção de direitos conexos gerados por venda,
+              reexibição ou importação.
             </p>
           </div>
           <TabsList>
-            <TabsTrigger value="consulta"><TableIcon className="mr-2 h-4 w-4" /> Consulta</TabsTrigger>
-            <TabsTrigger value="auditoria"><ScrollText className="mr-2 h-4 w-4" /> Auditoria</TabsTrigger>
+            <TabsTrigger value="consulta">
+              <TableIcon className="mr-2 h-4 w-4" /> Consulta
+            </TabsTrigger>
+            <TabsTrigger value="auditoria">
+              <ScrollText className="mr-2 h-4 w-4" /> Auditoria
+            </TabsTrigger>
           </TabsList>
         </div>
 
         {/* ── ABA CONSULTA ────────────────────────────────────────────────── */}
         <TabsContent value="consulta" className="mt-0 flex min-h-0 flex-1 flex-col gap-3">
-
           {/* Toolbar inline (padrão do sistema) */}
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <div className="relative">
@@ -956,10 +1450,14 @@ function ConexosPage() {
               value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
               onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
             >
-              <SelectTrigger className="h-8 w-28 text-sm"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="h-8 w-28 text-sm">
+                <SelectValue />
+              </SelectTrigger>
               <SelectContent>
                 {PAGE_SIZES.map((n) => (
-                  <SelectItem key={n} value={String(n)}>{n} / página</SelectItem>
+                  <SelectItem key={n} value={String(n)}>
+                    {n} / página
+                  </SelectItem>
                 ))}
                 <SelectItem value="all">Todos</SelectItem>
               </SelectContent>
@@ -974,7 +1472,10 @@ function ConexosPage() {
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent>
-                    <p>Exporta os registros visíveis. Células brancas são editáveis; cinzas são somente leitura. Use "Importar XLS" para reimportar com alterações.</p>
+                    <p>
+                      Exporta os registros visíveis. Células brancas são editáveis; cinzas são
+                      somente leitura. Use "Importar XLS" para reimportar com alterações.
+                    </p>
                   </TooltipContent>
                 </Tooltip>
               </TooltipProvider>
@@ -984,18 +1485,31 @@ function ConexosPage() {
               <TooltipProvider>
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
                       <Upload className="mr-1 h-4 w-4" /> Importar XLS
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent>
-                    <p>Reimporta planilha exportada. ID vazio cria novo registro; ID existente atualiza. Apenas células brancas são aplicadas.</p>
+                    <p>
+                      Reimporta planilha exportada. ID vazio cria novo registro; ID existente
+                      atualiza. Apenas células brancas são aplicadas.
+                    </p>
                   </TooltipContent>
                 </Tooltip>
               </TooltipProvider>
             )}
 
-            <input ref={fileInputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleImportFile} />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".xlsx,.xls"
+              className="hidden"
+              onChange={handleImportFile}
+            />
 
             {canGerenciarColunas && (
               <ColumnsManagerButton
@@ -1019,7 +1533,9 @@ function ConexosPage() {
                 <DropdownMenuLabel>Visões salvas</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 {views.length === 0 && (
-                  <div className="px-2 py-1.5 text-xs text-muted-foreground">Nenhuma visão salva.</div>
+                  <div className="px-2 py-1.5 text-xs text-muted-foreground">
+                    Nenhuma visão salva.
+                  </div>
                 )}
                 {views.map((v) => (
                   <div key={v.id} className="flex items-center gap-1 px-1">
@@ -1060,14 +1576,19 @@ function ConexosPage() {
               </span>
               <div className="h-4 w-px shrink-0 bg-border" />
               <Button
-                size="sm" variant="outline"
-                onClick={() => { setClipboardIds([...selected]); toast.success(`${selected.size} linha(s) copiada(s).`); }}
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setClipboardIds([...selected]);
+                  toast.success(`${selected.size} linha(s) copiada(s).`);
+                }}
                 title="Copiar linhas selecionadas"
               >
                 <Copy className="mr-1 h-4 w-4" /> Copiar
               </Button>
               <Button
-                size="sm" variant="outline"
+                size="sm"
+                variant="outline"
                 disabled={clipboardIds.length === 0}
                 onClick={() => {
                   const novos = duplicarConexos(clipboardIds);
@@ -1079,7 +1600,8 @@ function ConexosPage() {
                 Colar {clipboardIds.length > 0 && `(${clipboardIds.length})`}
               </Button>
               <Button
-                size="sm" variant="outline"
+                size="sm"
+                variant="outline"
                 disabled={selected.size !== 1}
                 onClick={() => setEstornoDialogOpen(true)}
                 title="Gera registro com valores negativos para ajuste"
@@ -1087,16 +1609,14 @@ function ConexosPage() {
                 <Undo2 className="mr-1 h-4 w-4" /> Estorno
               </Button>
               <Button
-                size="sm" variant="outline"
+                size="sm"
+                variant="outline"
                 disabled={selected.size !== 1}
                 onClick={() => setRateioFor([...selected][0] ?? null)}
               >
                 <Users className="mr-1 h-4 w-4" /> Rateio herdeiros
               </Button>
-              <Button
-                size="sm" variant="destructive"
-                onClick={() => setConfirmDeleteOpen(true)}
-              >
+              <Button size="sm" variant="destructive" onClick={() => setConfirmDeleteOpen(true)}>
                 <Trash2 className="mr-1 h-4 w-4" /> Excluir
               </Button>
               <button
@@ -1145,10 +1665,14 @@ function ConexosPage() {
               value={auditPageSize === PAGE_SIZE_ALL ? "all" : String(auditPageSize)}
               onValueChange={(v) => setAuditPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
             >
-              <SelectTrigger className="h-8 w-28 text-sm"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="h-8 w-28 text-sm">
+                <SelectValue />
+              </SelectTrigger>
               <SelectContent>
                 {PAGE_SIZES.map((n) => (
-                  <SelectItem key={n} value={String(n)}>{n} / página</SelectItem>
+                  <SelectItem key={n} value={String(n)}>
+                    {n} / página
+                  </SelectItem>
                 ))}
                 <SelectItem value="all">Todos</SelectItem>
               </SelectContent>
@@ -1163,7 +1687,7 @@ function ConexosPage() {
               <EmptyState
                 icon={History}
                 title="Sem registros de auditoria"
-                description='Quando você gerar ou importar conexos, o histórico será exibido aqui.'
+                description="Quando você gerar ou importar conexos, o histórico será exibido aqui."
               />
             </div>
           ) : (
@@ -1181,11 +1705,7 @@ function ConexosPage() {
 
       {/* ── PAINÉIS E DIÁLOGOS ──────────────────────────────────────────────── */}
 
-
-      <RateioHerdeirosDialog
-        conexoId={rateioFor}
-        onClose={() => setRateioFor(null)}
-      />
+      <RateioHerdeirosDialog conexoId={rateioFor} onClose={() => setRateioFor(null)} />
 
       {/* Confirmar exclusão */}
       <AlertDialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
@@ -1193,8 +1713,8 @@ function ConexosPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Excluir {selected.size} conexo(s)?</AlertDialogTitle>
             <AlertDialogDescription>
-              Os IDs não poderão ser reutilizados. Participantes correspondentes serão removidos
-              do elenco do produto quando aplicável. Esta ação é permanente.
+              Os IDs não poderão ser reutilizados. Participantes correspondentes serão removidos do
+              elenco do produto quando aplicável. Esta ação é permanente.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1214,7 +1734,9 @@ function ConexosPage() {
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle>Salvar visão</DialogTitle>
-            <DialogDescription>A visão salva preserva os filtros e colunas visíveis atuais.</DialogDescription>
+            <DialogDescription>
+              A visão salva preserva os filtros e colunas visíveis atuais.
+            </DialogDescription>
           </DialogHeader>
           <Input
             placeholder="Nome da visão"
@@ -1224,14 +1746,23 @@ function ConexosPage() {
             autoFocus
           />
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setSaveViewOpen(false)}>Cancelar</Button>
-            <Button onClick={handleSaveView} disabled={!saveViewName.trim()}>Salvar</Button>
+            <Button variant="ghost" onClick={() => setSaveViewOpen(false)}>
+              Cancelar
+            </Button>
+            <Button onClick={handleSaveView} disabled={!saveViewName.trim()}>
+              Salvar
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Preview de importação */}
-      <Dialog open={importDialogOpen} onOpenChange={(o) => { if (!importApplying) setImportDialogOpen(o); }}>
+      <Dialog
+        open={importDialogOpen}
+        onOpenChange={(o) => {
+          if (!importApplying) setImportDialogOpen(o);
+        }}
+      >
         <DialogContent className="flex h-[90vh] max-h-[920px] w-[96vw] max-w-5xl flex-col gap-0 overflow-hidden p-0">
           {/* Cabeçalho com faixa */}
           <div className="shrink-0 border-b bg-gradient-to-br from-primary/[0.07] via-primary/[0.03] to-transparent px-6 py-5">
@@ -1250,190 +1781,233 @@ function ConexosPage() {
             </DialogHeader>
           </div>
 
-          {importResult && (() => {
-            const pessoasNovas = [...new Map(
-              importResult.toCreate.filter(c => c.pessoaToCreate).map(c => [c.participante.toLowerCase(), c.participante])
-            ).values()];
-            const produtosNovos = [...new Map(
-              importResult.toCreate.filter(c => c.produtoToCreate).map(c => [c.produto.toLowerCase(), c.produto])
-            ).values()];
-            const toCreate = importResult.toCreate;
-            const toUpdate = importResult.toUpdate;
-            const totalAcoes = toCreate.length + toUpdate.length;
-            const CAP = 120;
+          {importResult &&
+            (() => {
+              const pessoasNovas = [
+                ...new Map(
+                  importResult.toCreate
+                    .filter((c) => c.pessoaToCreate)
+                    .map((c) => [c.participante.toLowerCase(), c.participante]),
+                ).values(),
+              ];
+              const produtosNovos = [
+                ...new Map(
+                  importResult.toCreate
+                    .filter((c) => c.produtoToCreate)
+                    .map((c) => [c.produto.toLowerCase(), c.produto]),
+                ).values(),
+              ];
+              const toCreate = importResult.toCreate;
+              const toUpdate = importResult.toUpdate;
+              const totalAcoes = toCreate.length + toUpdate.length;
+              const CAP = 120;
 
-            const origemBadge = (label: string) => {
-              const base = "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium ";
-              if (label === "Venda") return base + "bg-emerald-500/10 text-emerald-600";
-              if (label === "Reexibição") return base + "bg-violet-500/10 text-violet-600";
-              return base + "bg-muted text-muted-foreground";
-            };
-            const novoBadge = (
-              <span className="inline-flex items-center rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none tracking-wide text-amber-600">
-                novo
-              </span>
-            );
+              const origemBadge = (label: string) => {
+                const base =
+                  "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium ";
+                if (label === "Venda") return base + "bg-emerald-500/10 text-emerald-600";
+                if (label === "Reexibição") return base + "bg-violet-500/10 text-violet-600";
+                return base + "bg-muted text-muted-foreground";
+              };
+              const novoBadge = (
+                <span className="inline-flex items-center rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none tracking-wide text-amber-600">
+                  novo
+                </span>
+              );
 
-            return (
-            <>
-              <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
-                {/* Cartões de estatística */}
-                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                  <div className="rounded-xl border bg-card p-4 transition-shadow hover:shadow-sm">
-                    <div className="flex items-center justify-between">
-                      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600">
-                        <PlusCircle className="h-5 w-5" />
-                      </span>
-                      <span className="text-3xl font-bold tabular-nums">{toCreate.length}</span>
-                    </div>
-                    <p className="mt-2 text-sm font-medium">Novos conexos</p>
-                    <p className="text-xs text-muted-foreground">serão incluídos</p>
-                  </div>
-                  <div className="rounded-xl border bg-card p-4 transition-shadow hover:shadow-sm">
-                    <div className="flex items-center justify-between">
-                      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600">
-                        <PencilLine className="h-5 w-5" />
-                      </span>
-                      <span className="text-3xl font-bold tabular-nums">{toUpdate.length}</span>
-                    </div>
-                    <p className="mt-2 text-sm font-medium">Atualizações</p>
-                    <p className="text-xs text-muted-foreground">registros existentes</p>
-                  </div>
-                  <div className="rounded-xl border bg-card p-4 transition-shadow hover:shadow-sm">
-                    <div className="flex items-center justify-between">
-                      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600">
-                        <PackagePlus className="h-5 w-5" />
-                      </span>
-                      <span className="text-3xl font-bold tabular-nums">{produtosNovos.length}</span>
-                    </div>
-                    <p className="mt-2 text-sm font-medium">Produtos novos</p>
-                    <p className="text-xs text-muted-foreground">serão cadastrados</p>
-                  </div>
-                  <div className="rounded-xl border bg-card p-4 transition-shadow hover:shadow-sm">
-                    <div className="flex items-center justify-between">
-                      <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600">
-                        <UserPlus className="h-5 w-5" />
-                      </span>
-                      <span className="text-3xl font-bold tabular-nums">{pessoasNovas.length}</span>
-                    </div>
-                    <p className="mt-2 text-sm font-medium">Participantes novos</p>
-                    <p className="text-xs text-muted-foreground">serão cadastrados</p>
-                  </div>
-                </div>
-
-                {/* Contexto */}
-                <div className="flex flex-wrap gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-xs font-medium text-muted-foreground">
-                    {importResult.totalRows} linha(s) processada(s)
-                  </span>
-                </div>
-
-                {/* Lista: a criar */}
-                {toCreate.length > 0 && (
-                  <div className="space-y-2">
-                    <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      <Plus className="h-3.5 w-3.5 text-emerald-600" /> A criar
-                      <span className="ml-1 rounded-full bg-emerald-500/10 px-1.5 text-[11px] font-semibold text-emerald-600">{toCreate.length}</span>
-                    </p>
-                    <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-                      {toCreate.slice(0, CAP).map((c, i) => (
-                        <div key={i} className="flex items-center gap-3 rounded-lg border bg-card px-3 py-2 transition-colors hover:bg-muted/40">
-                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600">
-                            <Plus className="h-3.5 w-3.5" />
+              return (
+                <>
+                  <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+                    {/* Cartões de estatística */}
+                    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                      <div className="rounded-xl border bg-card p-4 transition-shadow hover:shadow-sm">
+                        <div className="flex items-center justify-between">
+                          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600">
+                            <PlusCircle className="h-5 w-5" />
                           </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate text-sm font-medium">{c.produto}</span>
-                              {c.produtoToCreate && novoBadge}
+                          <span className="text-3xl font-bold tabular-nums">{toCreate.length}</span>
+                        </div>
+                        <p className="mt-2 text-sm font-medium">Novos conexos</p>
+                        <p className="text-xs text-muted-foreground">serão incluídos</p>
+                      </div>
+                      <div className="rounded-xl border bg-card p-4 transition-shadow hover:shadow-sm">
+                        <div className="flex items-center justify-between">
+                          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600">
+                            <PencilLine className="h-5 w-5" />
+                          </span>
+                          <span className="text-3xl font-bold tabular-nums">{toUpdate.length}</span>
+                        </div>
+                        <p className="mt-2 text-sm font-medium">Atualizações</p>
+                        <p className="text-xs text-muted-foreground">registros existentes</p>
+                      </div>
+                      <div className="rounded-xl border bg-card p-4 transition-shadow hover:shadow-sm">
+                        <div className="flex items-center justify-between">
+                          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600">
+                            <PackagePlus className="h-5 w-5" />
+                          </span>
+                          <span className="text-3xl font-bold tabular-nums">
+                            {produtosNovos.length}
+                          </span>
+                        </div>
+                        <p className="mt-2 text-sm font-medium">Produtos novos</p>
+                        <p className="text-xs text-muted-foreground">serão cadastrados</p>
+                      </div>
+                      <div className="rounded-xl border bg-card p-4 transition-shadow hover:shadow-sm">
+                        <div className="flex items-center justify-between">
+                          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600">
+                            <UserPlus className="h-5 w-5" />
+                          </span>
+                          <span className="text-3xl font-bold tabular-nums">
+                            {pessoasNovas.length}
+                          </span>
+                        </div>
+                        <p className="mt-2 text-sm font-medium">Participantes novos</p>
+                        <p className="text-xs text-muted-foreground">serão cadastrados</p>
+                      </div>
+                    </div>
+
+                    {/* Contexto */}
+                    <div className="flex flex-wrap gap-2">
+                      <span className="inline-flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                        {importResult.totalRows} linha(s) processada(s)
+                      </span>
+                    </div>
+
+                    {/* Lista: a criar */}
+                    {toCreate.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          <Plus className="h-3.5 w-3.5 text-emerald-600" /> A criar
+                          <span className="ml-1 rounded-full bg-emerald-500/10 px-1.5 text-[11px] font-semibold text-emerald-600">
+                            {toCreate.length}
+                          </span>
+                        </p>
+                        <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+                          {toCreate.slice(0, CAP).map((c, i) => (
+                            <div
+                              key={i}
+                              className="flex items-center gap-3 rounded-lg border bg-card px-3 py-2 transition-colors hover:bg-muted/40"
+                            >
+                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600">
+                                <Plus className="h-3.5 w-3.5" />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate text-sm font-medium">{c.produto}</span>
+                                  {c.produtoToCreate && novoBadge}
+                                </div>
+                                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                                  <span className="truncate">{c.participante}</span>
+                                  {c.pessoaToCreate && novoBadge}
+                                </div>
+                              </div>
+                              <span className={origemBadge(c.origemLabel)}>{c.origemLabel}</span>
                             </div>
-                            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                              <span className="truncate">{c.participante}</span>
-                              {c.pessoaToCreate && novoBadge}
+                          ))}
+                          {toCreate.length > CAP && (
+                            <div className="col-span-full rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-center text-xs text-muted-foreground">
+                              + {toCreate.length - CAP} outro(s) conexo(s) não exibido(s)…
                             </div>
-                          </div>
-                          <span className={origemBadge(c.origemLabel)}>{c.origemLabel}</span>
+                          )}
                         </div>
-                      ))}
-                      {toCreate.length > CAP && (
-                        <div className="col-span-full rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-center text-xs text-muted-foreground">
-                          + {toCreate.length - CAP} outro(s) conexo(s) não exibido(s)…
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {/* Lista: a atualizar */}
-                {toUpdate.length > 0 && (
-                  <div className="space-y-2">
-                    <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      <PencilLine className="h-3.5 w-3.5 text-blue-600" /> A atualizar
-                      <span className="ml-1 rounded-full bg-blue-500/10 px-1.5 text-[11px] font-semibold text-blue-600">{toUpdate.length}</span>
-                    </p>
-                    <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-                      {toUpdate.slice(0, CAP).map((u, i) => (
-                        <div key={i} className="flex items-center gap-3 rounded-lg border bg-card px-3 py-2 transition-colors hover:bg-muted/40">
-                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-500/10 text-blue-600">
-                            <PencilLine className="h-3.5 w-3.5" />
-                          </span>
-                          <span className="text-sm font-medium">Conexo {u.id}</span>
-                          <span className="ml-auto text-xs text-muted-foreground">
-                            {u.changedFields.length} coluna(s)
-                          </span>
-                        </div>
-                      ))}
-                      {toUpdate.length > CAP && (
-                        <div className="col-span-full rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-center text-xs text-muted-foreground">
-                          + {toUpdate.length - CAP} outra(s) atualização(ões) não exibida(s)…
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Barra de progresso (durante a gravação em massa) */}
-              {importApplying && importProgress && (
-                <div className="shrink-0 border-t px-6 py-3">
-                  <div className="mb-1.5 flex items-center justify-between text-xs">
-                    <span className="flex items-center gap-1.5 font-medium text-foreground">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" /> Gravando no banco…
-                    </span>
-                    <span className="tabular-nums text-muted-foreground">
-                      {importProgress.done.toLocaleString("pt-BR")} / {importProgress.total.toLocaleString("pt-BR")}
-                      {importProgress.total > 0 ? ` (${Math.round((importProgress.done / importProgress.total) * 100)}%)` : ""}
-                    </span>
-                  </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                    <div
-                      className="h-full rounded-full bg-primary transition-all duration-300"
-                      style={{ width: `${importProgress.total > 0 ? Math.round((importProgress.done / importProgress.total) * 100) : 0}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Rodapé */}
-              <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-6 py-4">
-                <p className="text-xs text-muted-foreground">
-                  {totalAcoes} {totalAcoes === 1 ? "ação" : "ações"} no total
-                </p>
-                <div className="flex gap-2">
-                  <Button variant="ghost" onClick={() => setImportDialogOpen(false)} disabled={importApplying}>
-                    Cancelar
-                  </Button>
-                  <Button onClick={handleImportConfirm} disabled={importApplying || totalAcoes === 0} className="min-w-[170px]">
-                    {importApplying ? (
-                      <><Loader2 className="mr-1 h-4 w-4 animate-spin" /> Aplicando…</>
-                    ) : (
-                      <><CheckCircle2 className="mr-1 h-4 w-4" /> Confirmar{totalAcoes > 0 ? ` (${totalAcoes})` : ""}</>
+                      </div>
                     )}
-                  </Button>
-                </div>
-              </div>
-            </>
-          );
-          })()}
+
+                    {/* Lista: a atualizar */}
+                    {toUpdate.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                          <PencilLine className="h-3.5 w-3.5 text-blue-600" /> A atualizar
+                          <span className="ml-1 rounded-full bg-blue-500/10 px-1.5 text-[11px] font-semibold text-blue-600">
+                            {toUpdate.length}
+                          </span>
+                        </p>
+                        <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+                          {toUpdate.slice(0, CAP).map((u, i) => (
+                            <div
+                              key={i}
+                              className="flex items-center gap-3 rounded-lg border bg-card px-3 py-2 transition-colors hover:bg-muted/40"
+                            >
+                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-500/10 text-blue-600">
+                                <PencilLine className="h-3.5 w-3.5" />
+                              </span>
+                              <span className="text-sm font-medium">Conexo {u.id}</span>
+                              <span className="ml-auto text-xs text-muted-foreground">
+                                {u.changedFields.length} coluna(s)
+                              </span>
+                            </div>
+                          ))}
+                          {toUpdate.length > CAP && (
+                            <div className="col-span-full rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-center text-xs text-muted-foreground">
+                              + {toUpdate.length - CAP} outra(s) atualização(ões) não exibida(s)…
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Barra de progresso (durante a gravação em massa) */}
+                  {importApplying && importProgress && (
+                    <div className="shrink-0 border-t px-6 py-3">
+                      <div className="mb-1.5 flex items-center justify-between text-xs">
+                        <span className="flex items-center gap-1.5 font-medium text-foreground">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" /> Gravando no
+                          banco…
+                        </span>
+                        <span className="tabular-nums text-muted-foreground">
+                          {importProgress.done.toLocaleString("pt-BR")} /{" "}
+                          {importProgress.total.toLocaleString("pt-BR")}
+                          {importProgress.total > 0
+                            ? ` (${Math.round((importProgress.done / importProgress.total) * 100)}%)`
+                            : ""}
+                        </span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                        <div
+                          className="h-full rounded-full bg-primary transition-all duration-300"
+                          style={{
+                            width: `${importProgress.total > 0 ? Math.round((importProgress.done / importProgress.total) * 100) : 0}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Rodapé */}
+                  <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-6 py-4">
+                    <p className="text-xs text-muted-foreground">
+                      {totalAcoes} {totalAcoes === 1 ? "ação" : "ações"} no total
+                    </p>
+                    <div className="flex gap-2">
+                      <Button
+                        variant="ghost"
+                        onClick={() => setImportDialogOpen(false)}
+                        disabled={importApplying}
+                      >
+                        Cancelar
+                      </Button>
+                      <Button
+                        onClick={handleImportConfirm}
+                        disabled={importApplying || totalAcoes === 0}
+                        className="min-w-[170px]"
+                      >
+                        {importApplying ? (
+                          <>
+                            <Loader2 className="mr-1 h-4 w-4 animate-spin" /> Aplicando…
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle2 className="mr-1 h-4 w-4" /> Confirmar
+                            {totalAcoes > 0 ? ` (${totalAcoes})` : ""}
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
         </DialogContent>
       </Dialog>
 
@@ -1456,12 +2030,13 @@ function ConexosPage() {
             />
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setEstornoDialogOpen(false)}>Cancelar</Button>
+            <Button variant="ghost" onClick={() => setEstornoDialogOpen(false)}>
+              Cancelar
+            </Button>
             <Button onClick={handleEstorno}>Gerar estorno</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
     </div>
   );
 }

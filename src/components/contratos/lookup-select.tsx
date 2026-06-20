@@ -3,13 +3,7 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   Dialog,
   DialogContent,
@@ -54,6 +48,10 @@ export function LookupSelect({
   const [errors, setErrors] = useState<{ nome?: string; codigo?: string }>({});
 
   const ativos = useMemo(() => items.filter((i) => i.status === "ATIVO"), [items]);
+  const lookupOptions = useMemo(
+    () => ativos.map((i) => ({ value: i.id, label: `${i.codigo} — ${i.nome}` })),
+    [ativos],
+  );
   const isManual = store.codeMode === "manual";
 
   function handleOpen(o: boolean) {
@@ -93,26 +91,14 @@ export function LookupSelect({
         {required && <span className="ml-0.5 text-destructive">*</span>}
       </Label>
       <div className="flex gap-2">
-        <Select value={value || undefined} onValueChange={onChange}>
-          <SelectTrigger className="flex-1">
-            <SelectValue placeholder={placeholder} />
-          </SelectTrigger>
-          <SelectContent>
-            {ativos.length === 0 && (
-              <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                Nenhum registro ativo.
-              </div>
-            )}
-            {ativos.map((i) => (
-              <SelectItem key={i.id} value={i.id}>
-                <span className="font-mono text-xs text-muted-foreground mr-2">
-                  {i.codigo}
-                </span>
-                {i.nome}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <SearchableSelect
+          value={value ?? ""}
+          onChange={onChange}
+          options={lookupOptions}
+          placeholder={placeholder}
+          emptyText="Nenhum registro ativo."
+          className="flex-1"
+        />
         <Button type="button" variant="outline" size="icon" onClick={() => handleOpen(true)}>
           <Plus />
         </Button>
@@ -123,28 +109,20 @@ export function LookupSelect({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{novoLabel}</DialogTitle>
-            <DialogDescription>
-              Crie um novo registro sem sair do contrato.
-            </DialogDescription>
+            <DialogDescription>Crie um novo registro sem sair do contrato.</DialogDescription>
           </DialogHeader>
           <form onSubmit={handleCreate} className="space-y-4">
             <div className="grid gap-2">
-              <Label>
-                Código {isManual && <span className="text-destructive">*</span>}
-              </Label>
+              <Label>Código {isManual && <span className="text-destructive">*</span>}</Label>
               <Input
                 value={codigo}
-                onChange={(e) =>
-                  setCodigo(e.target.value.toUpperCase().slice(0, store.codeLength))
-                }
+                onChange={(e) => setCodigo(e.target.value.toUpperCase().slice(0, store.codeLength))}
                 disabled={!isManual}
                 readOnly={!isManual}
                 maxLength={store.codeLength}
                 className="font-mono w-32"
               />
-              {errors.codigo && (
-                <p className="text-xs text-destructive">{errors.codigo}</p>
-              )}
+              {errors.codigo && <p className="text-xs text-destructive">{errors.codigo}</p>}
             </div>
             <div className="grid gap-2">
               <Label>

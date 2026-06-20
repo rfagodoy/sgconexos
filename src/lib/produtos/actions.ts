@@ -3,7 +3,13 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { produtos, elencoItems, licenciamentos, reexibicoes } from "@/db/schema";
-import type { Produto, ElencoItem, LicenciamentoItem, ReexibicaoItem, StatusProduto } from "./types";
+import type {
+  Produto,
+  ElencoItem,
+  LicenciamentoItem,
+  ReexibicaoItem,
+  StatusProduto,
+} from "./types";
 
 // ─── Schemas ─────────────────────────────────────────────────────────────────
 
@@ -122,23 +128,36 @@ function mapProduto(
 
 // ─── Server functions ─────────────────────────────────────────────────────────
 
-export const listProdutos = createServerFn({ method: "GET" })
-  .handler(async () => {
-    const [produtoRows, elencoRows, licRows, reexRows] = await Promise.all([
-      db.select().from(produtos).orderBy(produtos.titulo),
-      db.select().from(elencoItems),
-      db.select().from(licenciamentos),
-      db.select().from(reexibicoes),
-    ]);
-    return produtoRows.map((p) =>
-      mapProduto(
-        p,
-        elencoRows.filter((e) => e.produtoId === p.id),
-        licRows.filter((l) => l.produtoId === p.id),
-        reexRows.filter((r) => r.produtoId === p.id),
-      ),
-    );
-  });
+// Agrupa filhos por produtoId em O(n) — evita .filter() por produto (O(n×m)).
+function groupByProduto<T extends { produtoId: string }>(rows: T[]): Map<string, T[]> {
+  const m = new Map<string, T[]>();
+  for (const r of rows) {
+    const arr = m.get(r.produtoId);
+    if (arr) arr.push(r);
+    else m.set(r.produtoId, [r]);
+  }
+  return m;
+}
+
+export const listProdutos = createServerFn({ method: "GET" }).handler(async () => {
+  const [produtoRows, elencoRows, licRows, reexRows] = await Promise.all([
+    db.select().from(produtos).orderBy(produtos.titulo),
+    db.select().from(elencoItems),
+    db.select().from(licenciamentos),
+    db.select().from(reexibicoes),
+  ]);
+  const elencoByProduto = groupByProduto(elencoRows);
+  const licByProduto = groupByProduto(licRows);
+  const reexByProduto = groupByProduto(reexRows);
+  return produtoRows.map((p) =>
+    mapProduto(
+      p,
+      elencoByProduto.get(p.id) ?? [],
+      licByProduto.get(p.id) ?? [],
+      reexByProduto.get(p.id) ?? [],
+    ),
+  );
+});
 
 export const getProdutoById = createServerFn({ method: "GET" })
   .validator(idSchema)
@@ -171,27 +190,28 @@ export const upsertProduto = createServerFn({ method: "POST" })
     };
 
     await db.transaction(async (tx) => {
-      await tx.insert(produtos).values(produtoVals).onConflictDoUpdate({
-        target: produtos.id,
-        set: {
-          tipoObraId: produtoVals.tipoObraId,
-          titulo: produtoVals.titulo,
-          numeroCapitulos: produtoVals.numeroCapitulos,
-          dataInicioGravacao: produtoVals.dataInicioGravacao,
-          dataFimGravacao: produtoVals.dataFimGravacao,
-          dataInicioExibicao: produtoVals.dataInicioExibicao,
-          dataFimExibicao: produtoVals.dataFimExibicao,
-          totalPagoElenco: produtoVals.totalPagoElenco,
-          status: produtoVals.status,
-          atualizadoEm: produtoVals.atualizadoEm,
-        },
-      });
+      await tx
+        .insert(produtos)
+        .values(produtoVals)
+        .onConflictDoUpdate({
+          target: produtos.id,
+          set: {
+            tipoObraId: produtoVals.tipoObraId,
+            titulo: produtoVals.titulo,
+            numeroCapitulos: produtoVals.numeroCapitulos,
+            dataInicioGravacao: produtoVals.dataInicioGravacao,
+            dataFimGravacao: produtoVals.dataFimGravacao,
+            dataInicioExibicao: produtoVals.dataInicioExibicao,
+            dataFimExibicao: produtoVals.dataFimExibicao,
+            totalPagoElenco: produtoVals.totalPagoElenco,
+            status: produtoVals.status,
+            atualizadoEm: produtoVals.atualizadoEm,
+          },
+        });
 
       // Substitui sub-itens (delete + insert garante consistência)
       // Filtra itens de elenco incompletos (FKs vazias violam constraints do banco)
-      const elencoCompleto = data.elenco.filter(
-        (e) => e.contratoId && e.pessoaId && e.funcaoId,
-      );
+      const elencoCompleto = data.elenco.filter((e) => e.contratoId && e.pessoaId && e.funcaoId);
       await tx.delete(elencoItems).where(eq(elencoItems.produtoId, data.id));
       if (elencoCompleto.length > 0) {
         await tx.insert(elencoItems).values(
@@ -267,68 +287,87 @@ export const bulkInsertProdutos = createServerFn({ method: "POST" })
       perChunk: number,
     ) => {
       for (let i = 0; i < rows.length; i += perChunk) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        await db.insert(table).values(rows.slice(i, i + perChunk) as any).onConflictDoNothing();
+        await db
+          .insert(table)
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          .values(rows.slice(i, i + perChunk) as any)
+          .onConflictDoNothing();
       }
     };
 
     // 1) Produtos (FK de elenco/licenciamentos/reexibições) — ~11 colunas
-    await insertChunked(produtos, data.map((d) => ({
-      id: d.id,
-      tipoObraId: d.tipoObraId,
-      titulo: d.titulo,
-      numeroCapitulos: d.numeroCapitulos,
-      dataInicioGravacao: d.dataInicioGravacao,
-      dataFimGravacao: d.dataFimGravacao,
-      dataInicioExibicao: d.dataInicioExibicao,
-      dataFimExibicao: d.dataFimExibicao,
-      totalPagoElenco: d.totalPagoElenco ?? null,
-      status: d.status,
-      criadoEm: new Date(d.criadoEm),
-      atualizadoEm: new Date(d.atualizadoEm),
-    })), 4000);
+    await insertChunked(
+      produtos,
+      data.map((d) => ({
+        id: d.id,
+        tipoObraId: d.tipoObraId,
+        titulo: d.titulo,
+        numeroCapitulos: d.numeroCapitulos,
+        dataInicioGravacao: d.dataInicioGravacao,
+        dataFimGravacao: d.dataFimGravacao,
+        dataInicioExibicao: d.dataInicioExibicao,
+        dataFimExibicao: d.dataFimExibicao,
+        totalPagoElenco: d.totalPagoElenco ?? null,
+        status: d.status,
+        criadoEm: new Date(d.criadoEm),
+        atualizadoEm: new Date(d.atualizadoEm),
+      })),
+      4000,
+    );
 
     // 2) Elenco — 7 colunas → blocos de 8.000 (56k params)
-    await insertChunked(elencoItems, data.flatMap((d) =>
-      d.elenco
-        .filter((e) => e.contratoId && e.pessoaId && e.funcaoId)
-        .map((e) => ({
-          id: e.id,
-          produtoId: d.id,
-          contratoId: e.contratoId,
-          pessoaId: e.pessoaId,
-          funcaoId: e.funcaoId,
-          papel: e.papel,
-          fotos: e.fotos ?? [],
-        })),
-    ), 8000);
+    await insertChunked(
+      elencoItems,
+      data.flatMap((d) =>
+        d.elenco
+          .filter((e) => e.contratoId && e.pessoaId && e.funcaoId)
+          .map((e) => ({
+            id: e.id,
+            produtoId: d.id,
+            contratoId: e.contratoId,
+            pessoaId: e.pessoaId,
+            funcaoId: e.funcaoId,
+            papel: e.papel,
+            fotos: e.fotos ?? [],
+          })),
+      ),
+      8000,
+    );
 
     // 3) Licenciamentos — 6 colunas → blocos de 8.000
-    await insertChunked(licenciamentos, data.flatMap((d) =>
-      d.licenciamentos.map((l) => ({
-        id: l.id,
-        produtoId: d.id,
-        contratoId: l.contratoId ?? null,
-        orcamentoId: l.orcamentoId ?? null,
-        ordem: l.ordem ?? null,
-        dataBase: l.dataBase ?? null,
-        observacoes: l.observacoes ?? null,
-      })),
-    ), 8000);
+    await insertChunked(
+      licenciamentos,
+      data.flatMap((d) =>
+        d.licenciamentos.map((l) => ({
+          id: l.id,
+          produtoId: d.id,
+          contratoId: l.contratoId ?? null,
+          orcamentoId: l.orcamentoId ?? null,
+          ordem: l.ordem ?? null,
+          dataBase: l.dataBase ?? null,
+          observacoes: l.observacoes ?? null,
+        })),
+      ),
+      8000,
+    );
 
     // 4) Reexibições — 10 colunas → blocos de 5.000
-    await insertChunked(reexibicoes, data.flatMap((d) =>
-      d.reexibicoes.map((r) => ({
-        id: r.id,
-        produtoId: d.id,
-        data: r.data,
-        orcamentoId: r.orcamentoId ?? null,
-        ordem: r.ordem ?? null,
-        dataBase: r.dataBase ?? null,
-        capitulosReexibidos: r.capitulosReexibidos ?? null,
-        canal: r.canal ?? null,
-        horario: r.horario ?? null,
-        observacoes: r.observacoes ?? null,
-      })),
-    ), 5000);
+    await insertChunked(
+      reexibicoes,
+      data.flatMap((d) =>
+        d.reexibicoes.map((r) => ({
+          id: r.id,
+          produtoId: d.id,
+          data: r.data,
+          orcamentoId: r.orcamentoId ?? null,
+          ordem: r.ordem ?? null,
+          dataBase: r.dataBase ?? null,
+          capitulosReexibidos: r.capitulosReexibidos ?? null,
+          canal: r.canal ?? null,
+          horario: r.horario ?? null,
+          observacoes: r.observacoes ?? null,
+        })),
+      ),
+      5000,
+    );
   });

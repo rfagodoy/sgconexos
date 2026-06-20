@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Plus, Trash2, UserPlus } from "lucide-react";
+import { Trash2, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,30 +19,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { toast } from "sonner";
 import { usePessoas, createPessoa } from "@/lib/pessoas/store";
-import {
-  TIPO_CADASTRO_BADGE,
-  type TipoCadastro,
-} from "@/lib/pessoas/types";
-import {
-  type ParteContrato,
-  type ParteContratoPapel,
-  PAPEL_LABEL,
-} from "@/lib/contratos/types";
+import { TIPO_CADASTRO_BADGE, type TipoCadastro } from "@/lib/pessoas/types";
+import { type ParteContrato, type ParteContratoPapel, PAPEL_LABEL } from "@/lib/contratos/types";
 
 interface Props {
   value: ParteContrato[];
@@ -52,15 +33,18 @@ interface Props {
   error?: string;
 }
 
-export function PartesContratoField({
-  value,
-  onChange,
-  papeisDisponiveis,
-  error,
-}: Props) {
+export function PartesContratoField({ value, onChange, papeisDisponiveis, error }: Props) {
   const pessoas = usePessoas();
   const ativas = useMemo(() => pessoas.filter((p) => p.status === "ATIVO"), [pessoas]);
-  const [pickOpen, setPickOpen] = useState(false);
+  const pessoaById = useMemo(() => new Map(pessoas.map((p) => [p.id, p])), [pessoas]);
+  const pessoaOptions = useMemo(
+    () =>
+      ativas.map((p) => ({
+        value: p.id,
+        label: `${p.nome} — ${TIPO_CADASTRO_BADGE[p.tipoCadastro]} · SAP ${p.codigoSap}`,
+      })),
+    [ativas],
+  );
   const [novoPapel, setNovoPapel] = useState<ParteContratoPapel>(
     papeisDisponiveis[0] ?? "CONTRATADA",
   );
@@ -72,7 +56,6 @@ export function PartesContratoField({
       return;
     }
     onChange([...value, { pessoaId, papel: novoPapel }]);
-    setPickOpen(false);
   }
 
   function remove(idx: number) {
@@ -88,10 +71,7 @@ export function PartesContratoField({
       <div className="mb-2 flex flex-wrap items-end gap-2">
         <div className="grid gap-1.5">
           <Label className="text-xs">Papel</Label>
-          <Select
-            value={novoPapel}
-            onValueChange={(v) => setNovoPapel(v as ParteContratoPapel)}
-          >
+          <Select value={novoPapel} onValueChange={(v) => setNovoPapel(v as ParteContratoPapel)}>
             <SelectTrigger className="w-44">
               <SelectValue />
             </SelectTrigger>
@@ -105,37 +85,17 @@ export function PartesContratoField({
           </Select>
         </div>
 
-        <Popover open={pickOpen} onOpenChange={setPickOpen}>
-          <PopoverTrigger asChild>
-            <Button type="button" variant="outline">
-              <Plus /> Adicionar pessoa
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-96 p-0" align="start">
-            <Command>
-              <CommandInput placeholder="Buscar pessoa..." />
-              <CommandList>
-                <CommandEmpty>Nenhuma pessoa ativa encontrada.</CommandEmpty>
-                <CommandGroup>
-                  {ativas.map((p) => (
-                    <CommandItem
-                      key={p.id}
-                      value={`${p.nome} ${p.email} ${p.codigoSap}`}
-                      onSelect={() => add(p.id)}
-                    >
-                      <div className="flex flex-col">
-                        <span className="font-medium">{p.nome}</span>
-                        <span className="text-xs text-muted-foreground">
-                          {TIPO_CADASTRO_BADGE[p.tipoCadastro]} · SAP {p.codigoSap}
-                        </span>
-                      </div>
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              </CommandList>
-            </Command>
-          </PopoverContent>
-        </Popover>
+        <div className="grid gap-1.5">
+          <Label className="text-xs">Pessoa</Label>
+          <SearchableSelect
+            value=""
+            onChange={(id) => add(id)}
+            options={pessoaOptions}
+            placeholder="Adicionar pessoa"
+            emptyText="Nenhuma pessoa ativa encontrada."
+            className="w-72"
+          />
+        </div>
 
         <Button type="button" variant="ghost" onClick={() => setCreateOpen(true)}>
           <UserPlus /> Cadastrar nova
@@ -149,7 +109,7 @@ export function PartesContratoField({
       ) : (
         <div className="space-y-2">
           {value.map((p, idx) => {
-            const pessoa = pessoas.find((x) => x.id === p.pessoaId);
+            const pessoa = pessoaById.get(p.pessoaId);
             return (
               <div
                 key={`${p.pessoaId}-${idx}`}
@@ -322,9 +282,7 @@ function PessoaQuickCreateDialog({
               maxLength={10}
               onChange={(e) => setCodigoSap(e.target.value.replace(/\D/g, ""))}
             />
-            {errs.codigoSap && (
-              <p className="text-xs text-destructive">{errs.codigoSap}</p>
-            )}
+            {errs.codigoSap && <p className="text-xs text-destructive">{errs.codigoSap}</p>}
           </div>
           <div className="grid gap-1.5">
             <Label>E-mail *</Label>

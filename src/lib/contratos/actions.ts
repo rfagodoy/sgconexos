@@ -124,7 +124,8 @@ function contratoToDbVals(c: z.infer<typeof contratoSchema>) {
     percentualSobreVenda: c.financeiroVenda?.percentualSobreVenda ?? null,
     percentualSobreVendaParcial: c.financeiroVenda?.percentualSobreVendaParcial ?? null,
     percentualSobreReexibicao: c.financeiroServicos?.percentualSobreReexibicao ?? null,
-    percentualSobreReexibicaoParcial: c.financeiroServicos?.percentualSobreReexibicaoParcial ?? null,
+    percentualSobreReexibicaoParcial:
+      c.financeiroServicos?.percentualSobreReexibicaoParcial ?? null,
     criadoEm: new Date(c.criadoEm),
     atualizadoEm: new Date(c.atualizadoEm),
   };
@@ -132,16 +133,20 @@ function contratoToDbVals(c: z.infer<typeof contratoSchema>) {
 
 // ─── Server functions ─────────────────────────────────────────────────────────
 
-export const listContratos = createServerFn({ method: "GET" })
-  .handler(async () => {
-    const [contratoRows, partesRows] = await Promise.all([
-      db.select().from(contratos).orderBy(contratos.numeroContrato),
-      db.select().from(contratoPartes),
-    ]);
-    return contratoRows.map((c) =>
-      mapContrato(c, partesRows.filter((p) => p.contratoId === c.id)),
-    );
-  });
+export const listContratos = createServerFn({ method: "GET" }).handler(async () => {
+  const [contratoRows, partesRows] = await Promise.all([
+    db.select().from(contratos).orderBy(contratos.numeroContrato),
+    db.select().from(contratoPartes),
+  ]);
+  // Agrupa partes por contratoId uma vez (O(n)), evitando .filter() por contrato.
+  const partesByContrato = new Map<string, typeof partesRows>();
+  for (const p of partesRows) {
+    const arr = partesByContrato.get(p.contratoId);
+    if (arr) arr.push(p);
+    else partesByContrato.set(p.contratoId, [p]);
+  }
+  return contratoRows.map((c) => mapContrato(c, partesByContrato.get(c.id) ?? []));
+});
 
 export const getContratoById = createServerFn({ method: "GET" })
   .validator(idSchema)
@@ -158,34 +163,37 @@ export const upsertContrato = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const v = contratoToDbVals(data);
     await db.transaction(async (tx) => {
-      await tx.insert(contratos).values(v).onConflictDoUpdate({
-        target: contratos.id,
-        set: {
-          tipoContrato: v.tipoContrato,
-          numeroContrato: v.numeroContrato,
-          instrumentoLicenciamento: v.instrumentoLicenciamento,
-          numeroContratoSUseLicenciamento: v.numeroContratoSUseLicenciamento,
-          numeroContratoSUse: v.numeroContratoSUse,
-          inicioVigencia: v.inicioVigencia,
-          terminoVigencia: v.terminoVigencia,
-          indiceReajusteId: v.indiceReajusteId,
-          moedaId: v.moedaId,
-          paisOrigemId: v.paisOrigemId,
-          dataAssinatura: v.dataAssinatura,
-          observacoes: v.observacoes,
-          status: v.status,
-          vendaBruta: v.vendaBruta,
-          taxaConversao: v.taxaConversao,
-          deducoes: v.deducoes,
-          valorBrutoContrato: v.valorBrutoContrato,
-          valorLiquidoRepasse: v.valorLiquidoRepasse,
-          percentualSobreVenda: v.percentualSobreVenda,
-          percentualSobreVendaParcial: v.percentualSobreVendaParcial,
-          percentualSobreReexibicao: v.percentualSobreReexibicao,
-          percentualSobreReexibicaoParcial: v.percentualSobreReexibicaoParcial,
-          atualizadoEm: v.atualizadoEm,
-        },
-      });
+      await tx
+        .insert(contratos)
+        .values(v)
+        .onConflictDoUpdate({
+          target: contratos.id,
+          set: {
+            tipoContrato: v.tipoContrato,
+            numeroContrato: v.numeroContrato,
+            instrumentoLicenciamento: v.instrumentoLicenciamento,
+            numeroContratoSUseLicenciamento: v.numeroContratoSUseLicenciamento,
+            numeroContratoSUse: v.numeroContratoSUse,
+            inicioVigencia: v.inicioVigencia,
+            terminoVigencia: v.terminoVigencia,
+            indiceReajusteId: v.indiceReajusteId,
+            moedaId: v.moedaId,
+            paisOrigemId: v.paisOrigemId,
+            dataAssinatura: v.dataAssinatura,
+            observacoes: v.observacoes,
+            status: v.status,
+            vendaBruta: v.vendaBruta,
+            taxaConversao: v.taxaConversao,
+            deducoes: v.deducoes,
+            valorBrutoContrato: v.valorBrutoContrato,
+            valorLiquidoRepasse: v.valorLiquidoRepasse,
+            percentualSobreVenda: v.percentualSobreVenda,
+            percentualSobreVendaParcial: v.percentualSobreVendaParcial,
+            percentualSobreReexibicao: v.percentualSobreReexibicao,
+            percentualSobreReexibicaoParcial: v.percentualSobreReexibicaoParcial,
+            atualizadoEm: v.atualizadoEm,
+          },
+        });
       await tx.delete(contratoPartes).where(eq(contratoPartes.contratoId, data.id));
       if (data.partes.length > 0) {
         await tx.insert(contratoPartes).values(
@@ -214,7 +222,10 @@ export const bulkInsertContratos = createServerFn({ method: "POST" })
     const rows = data.map(contratoToDbVals);
     // ~25 colunas → 2000 linhas/insert ≈ 50k params.
     for (let i = 0; i < rows.length; i += 2000) {
-      await db.insert(contratos).values(rows.slice(i, i + 2000)).onConflictDoNothing();
+      await db
+        .insert(contratos)
+        .values(rows.slice(i, i + 2000))
+        .onConflictDoNothing();
     }
     const partes = data.flatMap((c) =>
       c.partes.map((p, i) => ({
@@ -225,6 +236,9 @@ export const bulkInsertContratos = createServerFn({ method: "POST" })
       })),
     );
     for (let i = 0; i < partes.length; i += 8000) {
-      await db.insert(contratoPartes).values(partes.slice(i, i + 8000)).onConflictDoNothing();
+      await db
+        .insert(contratoPartes)
+        .values(partes.slice(i, i + 8000))
+        .onConflictDoNothing();
     }
   });

@@ -1,10 +1,24 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useProdutos } from "@/lib/produtos/store";
 import { usePessoas } from "@/lib/pessoas/store";
 import { createConexoManual, gerarRateioHerdeiros } from "@/lib/conexos/store";
@@ -22,6 +36,17 @@ export function NovoConexoDialog({
 }) {
   const produtos = useProdutos();
   const pessoas = usePessoas();
+  const produtoOptions = useMemo(
+    () => produtos.map((p) => ({ value: p.id, label: p.titulo })),
+    [produtos],
+  );
+  const participanteOptions = useMemo(
+    () => [
+      { value: "", label: "— (informar avulso)" },
+      ...pessoas.map((p) => ({ value: p.id, label: p.nome })),
+    ],
+    [pessoas],
+  );
   const [produtoId, setProdutoId] = useState<string>("");
   const [pessoaId, setPessoaId] = useState<string>("");
   const [nomeAvulso, setNomeAvulso] = useState<string>("");
@@ -29,7 +54,11 @@ export function NovoConexoDialog({
   const [origem, setOrigem] = useState<OrigemConexo>("IMPORTACAO");
 
   const reset = () => {
-    setProdutoId(""); setPessoaId(""); setNomeAvulso(""); setPapel(""); setOrigem("IMPORTACAO");
+    setProdutoId("");
+    setPessoaId("");
+    setNomeAvulso("");
+    setPapel("");
+    setOrigem("IMPORTACAO");
   };
 
   const submit = () => {
@@ -54,25 +83,26 @@ export function NovoConexoDialog({
         <DialogHeader>
           <DialogTitle>Novo conexo (manual)</DialogTitle>
           <DialogDescription>
-            O ID será gerado automaticamente e é somente leitura. Participantes não cadastrados podem ser informados pelo nome avulso.
+            O ID será gerado automaticamente e é somente leitura. Participantes não cadastrados
+            podem ser informados pelo nome avulso.
           </DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-3">
           <div className="col-span-2">
             <Label className="text-xs">Produto</Label>
-            <Select value={produtoId} onValueChange={setProdutoId}>
-              <SelectTrigger><SelectValue placeholder="Selecione…" /></SelectTrigger>
-              <SelectContent>
-                {produtos.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>{p.titulo}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <SearchableSelect
+              value={produtoId}
+              onChange={setProdutoId}
+              options={produtoOptions}
+              placeholder="Selecione…"
+            />
           </div>
           <div>
             <Label className="text-xs">Origem</Label>
             <Select value={origem} onValueChange={(v) => setOrigem(v as OrigemConexo)}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
               <SelectContent>
                 <SelectItem value="VENDA">Venda</SelectItem>
                 <SelectItem value="REEXIBICAO">Reexibição</SelectItem>
@@ -82,20 +112,21 @@ export function NovoConexoDialog({
           </div>
           <div>
             <Label className="text-xs">Participante (cadastrado)</Label>
-            <Select value={pessoaId || "__none__"} onValueChange={(v) => setPessoaId(v === "__none__" ? "" : v)}>
-              <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__none__">— (informar avulso)</SelectItem>
-                {pessoas.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>{p.nome}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <SearchableSelect
+              value={pessoaId}
+              onChange={setPessoaId}
+              options={participanteOptions}
+              placeholder="—"
+            />
           </div>
           {!pessoaId && (
             <div className="col-span-2">
               <Label className="text-xs">Nome do participante não cadastrado</Label>
-              <Input value={nomeAvulso} onChange={(e) => setNomeAvulso(e.target.value)} placeholder="Ex.: João da Silva" />
+              <Input
+                value={nomeAvulso}
+                onChange={(e) => setNomeAvulso(e.target.value)}
+                placeholder="Ex.: João da Silva"
+              />
             </div>
           )}
           <div className="col-span-2">
@@ -104,7 +135,15 @@ export function NovoConexoDialog({
           </div>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => { reset(); onClose(); }}>Cancelar</Button>
+          <Button
+            variant="outline"
+            onClick={() => {
+              reset();
+              onClose();
+            }}
+          >
+            Cancelar
+          </Button>
           <Button onClick={submit}>Criar conexo</Button>
         </DialogFooter>
       </DialogContent>
@@ -127,6 +166,10 @@ export function RateioHerdeirosDialog({
   onClose: () => void;
 }) {
   const pessoas = usePessoas();
+  const pessoaOptions = useMemo(
+    () => [{ value: "", label: "—" }, ...pessoas.map((p) => ({ value: p.id, label: p.nome }))],
+    [pessoas],
+  );
   const [linhas, setLinhas] = useState<HerdeiroDraft[]>([
     { nome: "", percentual: 50 },
     { nome: "", percentual: 50 },
@@ -137,12 +180,19 @@ export function RateioHerdeirosDialog({
   const submit = () => {
     if (!conexoId) return;
     if (Math.abs(total - 100) > 0.01) {
-      if (!window.confirm(`A soma dos percentuais é ${total}%. Deseja continuar mesmo assim?`)) return;
+      if (!window.confirm(`A soma dos percentuais é ${total}%. Deseja continuar mesmo assim?`))
+        return;
     }
-    const novos = gerarRateioHerdeiros(conexoId, linhas.filter((l) => l.percentual > 0));
+    const novos = gerarRateioHerdeiros(
+      conexoId,
+      linhas.filter((l) => l.percentual > 0),
+    );
     window.alert(`${novos.length} linha(s) criada(s) para rateio.`);
     onClose();
-    setLinhas([{ nome: "", percentual: 50 }, { nome: "", percentual: 50 }]);
+    setLinhas([
+      { nome: "", percentual: 50 },
+      { nome: "", percentual: 50 },
+    ]);
   };
 
   return (
@@ -151,7 +201,8 @@ export function RateioHerdeirosDialog({
         <DialogHeader>
           <DialogTitle>Rateio para herdeiros</DialogTitle>
           <DialogDescription>
-            Cada linha gera um novo conexo (novo ID sequencial), com os valores monetários rateados conforme o percentual. Campos calculados continuam somente leitura.
+            Cada linha gera um novo conexo (novo ID sequencial), com os valores monetários rateados
+            conforme o percentual. Campos calculados continuam somente leitura.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2">
@@ -159,44 +210,67 @@ export function RateioHerdeirosDialog({
             <div key={i} className="grid grid-cols-12 items-end gap-2">
               <div className="col-span-5">
                 <Label className="text-xs">Nome do herdeiro</Label>
-                <Input value={l.nome} onChange={(e) => {
-                  const next = [...linhas]; next[i] = { ...next[i], nome: e.target.value }; setLinhas(next);
-                }} />
+                <Input
+                  value={l.nome}
+                  onChange={(e) => {
+                    const next = [...linhas];
+                    next[i] = { ...next[i], nome: e.target.value };
+                    setLinhas(next);
+                  }}
+                />
               </div>
               <div className="col-span-4">
                 <Label className="text-xs">Pessoa cadastrada (opcional)</Label>
-                <Select value={l.pessoaId ?? "__none__"} onValueChange={(v) => {
-                  const next = [...linhas]; next[i] = { ...next[i], pessoaId: v === "__none__" ? undefined : v }; setLinhas(next);
-                }}>
-                  <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">—</SelectItem>
-                    {pessoas.map((p) => (
-                      <SelectItem key={p.id} value={p.id}>{p.nome}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <SearchableSelect
+                  value={l.pessoaId ?? ""}
+                  onChange={(v) => {
+                    const next = [...linhas];
+                    next[i] = { ...next[i], pessoaId: v === "" ? undefined : v };
+                    setLinhas(next);
+                  }}
+                  options={pessoaOptions}
+                  placeholder="—"
+                />
               </div>
               <div className="col-span-2">
                 <Label className="text-xs">%</Label>
-                <Input type="number" min={0} max={100} step="0.01" value={l.percentual}
-                  onChange={(e) => { const next = [...linhas]; next[i] = { ...next[i], percentual: Number(e.target.value) || 0 }; setLinhas(next); }}
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.01"
+                  value={l.percentual}
+                  onChange={(e) => {
+                    const next = [...linhas];
+                    next[i] = { ...next[i], percentual: Number(e.target.value) || 0 };
+                    setLinhas(next);
+                  }}
                 />
               </div>
               <div className="col-span-1">
-                <Button variant="ghost" size="icon" onClick={() => setLinhas(linhas.filter((_, j) => j !== i))}>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setLinhas(linhas.filter((_, j) => j !== i))}
+                >
                   <Trash2 className="h-4 w-4" />
                 </Button>
               </div>
             </div>
           ))}
-          <Button variant="outline" size="sm" onClick={() => setLinhas([...linhas, { nome: "", percentual: 0 }])}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setLinhas([...linhas, { nome: "", percentual: 0 }])}
+          >
             <Plus className="mr-1 h-4 w-4" /> Adicionar herdeiro
           </Button>
           <div className="text-right text-xs text-muted-foreground">Soma: {total}%</div>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Cancelar</Button>
+          <Button variant="outline" onClick={onClose}>
+            Cancelar
+          </Button>
           <Button onClick={submit}>Gerar rateio</Button>
         </DialogFooter>
       </DialogContent>
