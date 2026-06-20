@@ -4,24 +4,15 @@ import { toast } from "sonner";
 import { Save, X, Calculator, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/ui/money-input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { LookupSelect } from "@/components/contratos/lookup-select";
 import { PartesContratoField } from "@/components/contratos/partes-field";
-import {
-  moedasStore,
-  paisesStore,
-  indicesReajusteStore,
-} from "@/lib/lookups/stores";
+import { moedasStore, paisesStore, indicesReajusteStore } from "@/lib/lookups/stores";
 import {
   type Contrato,
   type ParteContrato,
@@ -40,11 +31,7 @@ interface Props {
 }
 
 const PAPEIS_VENDA: ParteContratoPapel[] = ["CONTRATADA", "CONTRATANTE"];
-const PAPEIS_SERVICOS: ParteContratoPapel[] = [
-  "CONTRATADA",
-  "INTERVENIENTE",
-  "CONTRATANTE",
-];
+const PAPEIS_SERVICOS: ParteContratoPapel[] = ["CONTRATADA", "INTERVENIENTE", "CONTRATANTE"];
 
 type NumStr = string;
 
@@ -64,32 +51,24 @@ export function ContratoForm({ initial, mode }: Props) {
   const navigate = useNavigate();
   const moedas = moedasStore.use();
 
-  const [tipoContrato, setTipoContrato] = useState<TipoContrato>(
-    initial?.tipoContrato ?? "VENDA",
-  );
+  const [tipoContrato, setTipoContrato] = useState<TipoContrato>(initial?.tipoContrato ?? "VENDA");
   const [numeroContrato, setNumeroContrato] = useState(
     initial?.tipoContrato === "VENDA" ? "" : (initial?.numeroContrato ?? ""),
   );
   const [instrumentoLicenciamento, setInstrumentoLicenciamento] = useState(
     initial?.instrumentoLicenciamento ?? "",
   );
-  const [numeroSUse, setNumeroSUse] = useState(
-    initial?.numeroContratoSUse ?? "",
-  );
+  const [numeroSUse, setNumeroSUse] = useState(initial?.numeroContratoSUse ?? "");
   const [numeroSUseLicenciamento, setNumeroSUseLicenciamento] = useState(
     initial?.numeroContratoSUseLicenciamento ?? "",
   );
-  const [partes, setPartes] = useState<ParteContrato[]>(
-    initial?.partes ?? [],
-  );
+  const [partes, setPartes] = useState<ParteContrato[]>(initial?.partes ?? []);
   const [inicio, setInicio] = useState(initial?.inicioVigencia ?? "");
   const [termino, setTermino] = useState(initial?.terminoVigencia ?? "");
   const [indiceId, setIndiceId] = useState(initial?.indiceReajusteId ?? "");
   const [moedaId, setMoedaId] = useState(initial?.moedaId ?? "");
   const [paisId, setPaisId] = useState(initial?.paisOrigemId ?? "");
-  const [dataAssinatura, setDataAssinatura] = useState(
-    initial?.dataAssinatura ?? "",
-  );
+  const [dataAssinatura, setDataAssinatura] = useState(initial?.dataAssinatura ?? "");
   const [observacoes, setObservacoes] = useState(initial?.observacoes ?? "");
 
   // ----- Financeiro (Venda) -----
@@ -147,10 +126,7 @@ export function ContratoForm({ initial, mode }: Props) {
 
   const isServicos = tipoContrato === "SERVICOS_ARTISTICOS";
   const isVenda = tipoContrato === "VENDA";
-  const papeis = useMemo(
-    () => (isServicos ? PAPEIS_SERVICOS : PAPEIS_VENDA),
-    [isServicos],
-  );
+  const papeis = useMemo(() => (isServicos ? PAPEIS_SERVICOS : PAPEIS_VENDA), [isServicos]);
 
   const moedaSelecionada = moedas.find((m) => m.id === moedaId);
   const isBRL = moedaSelecionada?.codigo === "BRL";
@@ -164,10 +140,7 @@ export function ContratoForm({ initial, mode }: Props) {
     Number.isFinite(tc) ? tc : 0,
     isBRL,
   );
-  const valorLiquido = calcValorLiquido(
-    valorBruto,
-    Number.isFinite(dd) ? dd : 0,
-  );
+  const valorLiquido = calcValorLiquido(valorBruto, Number.isFinite(dd) ? dd : 0);
 
   // Se moeda passar a ser BRL, preenche taxa 1 visualmente
   useEffect(() => {
@@ -175,12 +148,8 @@ export function ContratoForm({ initial, mode }: Props) {
   }, [isBRL]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Tema visual: venda = âmbar, serviços = índigo
-  const accent = isServicos
-    ? "border-l-4 border-l-indigo-500"
-    : "border-l-4 border-l-amber-500";
-  const accentBadge = isServicos
-    ? "bg-indigo-100 text-indigo-700"
-    : "bg-amber-100 text-amber-800";
+  const accent = isServicos ? "border-l-4 border-l-indigo-500" : "border-l-4 border-l-amber-500";
+  const accentBadge = isServicos ? "bg-indigo-100 text-indigo-700" : "bg-amber-100 text-amber-800";
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -209,16 +178,10 @@ export function ContratoForm({ initial, mode }: Props) {
 
     const payload = {
       tipoContrato,
-      numeroContrato: isVenda
-        ? (instrumentoLicenciamento || "")
-        : numeroContrato,
-      instrumentoLicenciamento: isVenda
-        ? instrumentoLicenciamento || undefined
-        : undefined,
-      numeroContratoSUse: isServicos ? (numeroSUse || undefined) : undefined,
-      numeroContratoSUseLicenciamento: isVenda
-        ? numeroSUseLicenciamento || undefined
-        : undefined,
+      numeroContrato: isVenda ? instrumentoLicenciamento || "" : numeroContrato,
+      instrumentoLicenciamento: isVenda ? instrumentoLicenciamento || undefined : undefined,
+      numeroContratoSUse: isServicos ? numeroSUse || undefined : undefined,
+      numeroContratoSUseLicenciamento: isVenda ? numeroSUseLicenciamento || undefined : undefined,
       partes,
       inicioVigencia: inicio,
       terminoVigencia: termino,
@@ -283,9 +246,7 @@ export function ContratoForm({ initial, mode }: Props) {
                 A escolha define os papéis de envolvidos e regras aplicáveis.
               </CardDescription>
             </div>
-            <span
-              className={`rounded-md px-2.5 py-1 text-xs font-semibold ${accentBadge}`}
-            >
+            <span className={`rounded-md px-2.5 py-1 text-xs font-semibold ${accentBadge}`}>
               {isServicos ? "Serviços artísticos" : "Venda"}
             </span>
           </div>
@@ -297,9 +258,7 @@ export function ContratoForm({ initial, mode }: Props) {
               const next = v as TipoContrato;
               setTipoContrato(next);
               if (next === "VENDA") {
-                setPartes((arr) =>
-                  arr.filter((p) => p.papel !== "INTERVENIENTE"),
-                );
+                setPartes((arr) => arr.filter((p) => p.papel !== "INTERVENIENTE"));
                 setNumeroSUse("");
               } else {
                 setNumeroSUseLicenciamento("");
@@ -315,9 +274,7 @@ export function ContratoForm({ initial, mode }: Props) {
                 className="flex cursor-pointer items-center gap-3 rounded-md border border-input bg-background p-3 text-sm hover:bg-accent has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-accent"
               >
                 <RadioGroupItem value={t} id={`tipo-${t}`} />
-                <span>
-                  {t === "VENDA" ? "Venda" : "Serviços artísticos"}
-                </span>
+                <span>{t === "VENDA" ? "Venda" : "Serviços artísticos"}</span>
               </label>
             ))}
           </RadioGroup>
@@ -398,8 +355,7 @@ export function ContratoForm({ initial, mode }: Props) {
       <Card>
         <CardHeader>
           <CardTitle className="text-base">
-            Envolvidos{" "}
-            {isServicos && <span className="text-destructive">*</span>}
+            Envolvidos {isServicos && <span className="text-destructive">*</span>}
           </CardTitle>
           <CardDescription>
             {isServicos
@@ -423,22 +379,10 @@ export function ContratoForm({ initial, mode }: Props) {
           <CardTitle className="text-base">Vigência e assinatura</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-3">
-          <Field
-            label="Início da vigência"
-            required
-            error={errors.inicioVigencia}
-          >
-            <Input
-              type="date"
-              value={inicio}
-              onChange={(e) => setInicio(e.target.value)}
-            />
+          <Field label="Início da vigência" required error={errors.inicioVigencia}>
+            <Input type="date" value={inicio} onChange={(e) => setInicio(e.target.value)} />
           </Field>
-          <Field
-            label="Término da vigência"
-            required
-            error={errors.terminoVigencia}
-          >
+          <Field label="Término da vigência" required error={errors.terminoVigencia}>
             <Input
               type="date"
               value={termino}
@@ -446,11 +390,7 @@ export function ContratoForm({ initial, mode }: Props) {
               onChange={(e) => setTermino(e.target.value)}
             />
           </Field>
-          <Field
-            label="Data de assinatura"
-            required
-            error={errors.dataAssinatura}
-          >
+          <Field label="Data de assinatura" required error={errors.dataAssinatura}>
             <Input
               type="date"
               value={dataAssinatura}
@@ -500,9 +440,7 @@ export function ContratoForm({ initial, mode }: Props) {
           <CardHeader>
             <div className="flex items-center gap-2">
               <Calculator className="h-4 w-4 text-amber-600" />
-              <CardTitle className="text-base">
-                Valores e percentuais (Venda)
-              </CardTitle>
+              <CardTitle className="text-base">Valores e percentuais (Venda)</CardTitle>
             </div>
             <CardDescription>
               {isBRL
@@ -516,19 +454,13 @@ export function ContratoForm({ initial, mode }: Props) {
             <Field
               label="Venda bruta"
               required
-              error={
-                errors["financeiroVenda.vendaBruta"] ?? errors.financeiroVenda
-              }
+              error={errors["financeiroVenda.vendaBruta"] ?? errors.financeiroVenda}
               hint="10 dígitos · 2 decimais"
             >
-              <Input
-                type="number"
-                inputMode="decimal"
-                step="0.01"
-                min={0}
-                max={9999999999.99}
+              <MoneyInput
                 value={vendaBruta}
-                onChange={(e) => setVendaBruta(e.target.value)}
+                onChange={setVendaBruta}
+                currency={moedaSelecionada?.codigo}
                 placeholder="0,00"
               />
             </Field>
@@ -555,21 +487,15 @@ export function ContratoForm({ initial, mode }: Props) {
               error={errors["financeiroVenda.deducoes"]}
               hint="10 dígitos · 2 decimais"
             >
-              <Input
-                type="number"
-                inputMode="decimal"
-                step="0.01"
-                min={0}
+              <MoneyInput
                 value={deducoes}
-                onChange={(e) => setDeducoes(e.target.value)}
+                onChange={setDeducoes}
+                currency={moedaSelecionada?.codigo}
                 placeholder="0,00"
               />
             </Field>
 
-            <Field
-              label="Valor bruto do contrato"
-              hint="Calculado: Venda bruta × Taxa"
-            >
+            <Field label="Valor bruto do contrato" hint="Calculado: Venda bruta × Taxa">
               <Input
                 readOnly
                 tabIndex={-1}
@@ -577,10 +503,7 @@ export function ContratoForm({ initial, mode }: Props) {
                 className="bg-muted font-mono"
               />
             </Field>
-            <Field
-              label="Valor líquido (Repasse)"
-              hint="Calculado: Valor bruto − Deduções"
-            >
+            <Field label="Valor líquido (Repasse)" hint="Calculado: Valor bruto − Deduções">
               <Input
                 readOnly
                 tabIndex={-1}
@@ -630,21 +553,16 @@ export function ContratoForm({ initial, mode }: Props) {
           <CardHeader>
             <div className="flex items-center gap-2">
               <Calculator className="h-4 w-4 text-indigo-600" />
-              <CardTitle className="text-base">
-                Percentuais (Serviços artísticos)
-              </CardTitle>
+              <CardTitle className="text-base">Percentuais (Serviços artísticos)</CardTitle>
             </div>
-            <CardDescription>
-              Defina os percentuais aplicáveis à reexibição.
-            </CardDescription>
+            <CardDescription>Defina os percentuais aplicáveis à reexibição.</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2">
             <Field
               label="% sobre reexibição"
               required
               error={
-                errors["financeiroServicos.percentualSobreReexibicao"] ??
-                errors.financeiroServicos
+                errors["financeiroServicos.percentualSobreReexibicao"] ?? errors.financeiroServicos
               }
               hint="0 a 100 · 2 decimais"
             >
@@ -661,9 +579,7 @@ export function ContratoForm({ initial, mode }: Props) {
             </Field>
             <Field
               label="% sobre reexibição parcial"
-              error={
-                errors["financeiroServicos.percentualSobreReexibicaoParcial"]
-              }
+              error={errors["financeiroServicos.percentualSobreReexibicaoParcial"]}
               hint="Opcional · 0 a 100"
             >
               <Input
@@ -700,11 +616,7 @@ export function ContratoForm({ initial, mode }: Props) {
       <Separator />
 
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => navigate({ to: "/contratos" })}
-        >
+        <Button type="button" variant="outline" onClick={() => navigate({ to: "/contratos" })}>
           <X /> Cancelar
         </Button>
         {mode === "create" && (
@@ -712,7 +624,9 @@ export function ContratoForm({ initial, mode }: Props) {
             type="submit"
             variant="outline"
             disabled={submitting}
-            onClick={() => { saveAndNewRef.current = true; }}
+            onClick={() => {
+              saveAndNewRef.current = true;
+            }}
           >
             <Plus /> Salvar e cadastrar outro
           </Button>
@@ -749,12 +663,8 @@ function Field({
         {required && <span className="ml-0.5 text-destructive">*</span>}
       </Label>
       {children}
-      {hint && !error && (
-        <p className="mt-1 text-[11px] text-muted-foreground">{hint}</p>
-      )}
-      {error && (
-        <p className="mt-1 text-xs font-medium text-destructive">{error}</p>
-      )}
+      {hint && !error && <p className="mt-1 text-[11px] text-muted-foreground">{hint}</p>}
+      {error && <p className="mt-1 text-xs font-medium text-destructive">{error}</p>}
     </div>
   );
 }

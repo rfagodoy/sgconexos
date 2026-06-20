@@ -1,27 +1,14 @@
-import { useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
-import {
-  Save,
-  FileText,
-  Users,
-  Globe2,
-  Repeat2,
-  Plus,
-  Trash2,
-  Sparkles,
-} from "lucide-react";
+import { Save, FileText, Users, Globe2, Repeat2, Plus, Trash2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MoneyInput } from "@/components/ui/money-input";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Select,
@@ -39,6 +26,8 @@ import {
 } from "@/lib/lookups/stores";
 import { usePessoas } from "@/lib/pessoas/store";
 import { useContratos } from "@/lib/contratos/store";
+import type { Pessoa } from "@/lib/pessoas/types";
+import type { Contrato } from "@/lib/contratos/types";
 import {
   type Produto,
   type ElencoItem,
@@ -97,18 +86,10 @@ export function ProdutoForm({ initial, mode }: Props) {
   const [numeroCapitulos, setNumeroCapitulos] = useState<string>(
     initial?.numeroCapitulos?.toString() ?? "",
   );
-  const [dataInicioGravacao, setDataInicioGravacao] = useState(
-    initial?.dataInicioGravacao ?? "",
-  );
-  const [dataFimGravacao, setDataFimGravacao] = useState(
-    initial?.dataFimGravacao ?? "",
-  );
-  const [dataInicioExibicao, setDataInicioExibicao] = useState(
-    initial?.dataInicioExibicao ?? "",
-  );
-  const [dataFimExibicao, setDataFimExibicao] = useState(
-    initial?.dataFimExibicao ?? "",
-  );
+  const [dataInicioGravacao, setDataInicioGravacao] = useState(initial?.dataInicioGravacao ?? "");
+  const [dataFimGravacao, setDataFimGravacao] = useState(initial?.dataFimGravacao ?? "");
+  const [dataInicioExibicao, setDataInicioExibicao] = useState(initial?.dataInicioExibicao ?? "");
+  const [dataFimExibicao, setDataFimExibicao] = useState(initial?.dataFimExibicao ?? "");
   const [totalPagoElenco, setTotalPagoElenco] = useState<string>(
     initial?.totalPagoElenco?.toString() ?? "",
   );
@@ -118,8 +99,48 @@ export function ProdutoForm({ initial, mode }: Props) {
   const [licenciamentos, setLicenciamentos] = useState<LicenciamentoItem[]>(
     initial?.licenciamentos ?? [],
   );
-  const [reexibicoes, setReexibicoes] = useState<ReexibicaoItem[]>(
-    initial?.reexibicoes ?? [],
+  const [reexibicoes, setReexibicoes] = useState<ReexibicaoItem[]>(initial?.reexibicoes ?? []);
+
+  // Dados compartilhados pelas linhas, lidos UMA vez aqui (não por linha).
+  // Antes, cada ElencoRow assinava as stores inteiras e refiltrava milhares de
+  // contratos/pessoas — o que travava a edição de produtos com muitos registros.
+  const pessoas = usePessoas();
+  const contratos = useContratos();
+  const funcoes = funcoesStore.use();
+
+  const contratosArtOptions = useMemo(
+    () =>
+      contratos
+        .filter((c) => c.tipoContrato === "SERVICOS_ARTISTICOS" && c.status === "ATIVO")
+        .map((c) => ({ value: c.id, label: c.numeroContrato })),
+    [contratos],
+  );
+  const contratosVendaOptions = useMemo(
+    () =>
+      contratos
+        .filter((c) => c.tipoContrato === "VENDA" && c.status === "ATIVO")
+        .map((c) => ({ value: c.id, label: c.numeroContrato })),
+    [contratos],
+  );
+  const funcaoOptions = useMemo(
+    () => funcoes.map((f) => ({ value: f.id, label: `${f.codigo} — ${f.nome}` })),
+    [funcoes],
+  );
+  const contratosById = useMemo(
+    () => new Map(contratos.map((c) => [c.id, c] as const)),
+    [contratos],
+  );
+  const pessoasById = useMemo(() => new Map(pessoas.map((p) => [p.id, p] as const)), [pessoas]);
+
+  // Callbacks estáveis (por id) — permitem memoizar as linhas com React.memo.
+  const patchElenco = useCallback(
+    (id: string, patch: Partial<ElencoItem>) =>
+      setElenco((arr) => arr.map((x) => (x.id === id ? { ...x, ...patch } : x))),
+    [],
+  );
+  const removeElenco = useCallback(
+    (id: string) => setElenco((arr) => arr.filter((x) => x.id !== id)),
+    [],
   );
 
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -159,9 +180,7 @@ export function ProdutoForm({ initial, mode }: Props) {
   function handleSalvarFinal(e: React.FormEvent) {
     e.preventDefault();
     setSubmitting(true);
-    const payload = buildPayload(
-      initial?.status === "INATIVO" ? "INATIVO" : "ATIVO",
-    );
+    const payload = buildPayload(initial?.status === "INATIVO" ? "INATIVO" : "ATIVO");
     const result = produtoSchema.safeParse(payload);
     if (!result.success) {
       const fe: Record<string, string> = {};
@@ -209,19 +228,13 @@ export function ProdutoForm({ initial, mode }: Props) {
             variant="outline"
             onClick={() =>
               navigate(
-                initial
-                  ? { to: "/produtos/$id", params: { id: initial.id } }
-                  : { to: "/produtos" },
+                initial ? { to: "/produtos/$id", params: { id: initial.id } } : { to: "/produtos" },
               )
             }
           >
             Cancelar
           </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={handleSalvarRascunho}
-          >
+          <Button type="button" variant="secondary" onClick={handleSalvarRascunho}>
             <FileText /> Salvar rascunho
           </Button>
           <Button type="submit" disabled={submitting}>
@@ -239,8 +252,7 @@ export function ProdutoForm({ initial, mode }: Props) {
             <Users className="mr-1 h-4 w-4" /> Elenco ({elenco.length})
           </TabsTrigger>
           <TabsTrigger value="licenciamento">
-            <Globe2 className="mr-1 h-4 w-4" /> Licenciamento (
-            {licenciamentos.length})
+            <Globe2 className="mr-1 h-4 w-4" /> Licenciamento ({licenciamentos.length})
           </TabsTrigger>
           <TabsTrigger value="reexibicoes">
             <Repeat2 className="mr-1 h-4 w-4" /> Reexibições ({reexibicoes.length})
@@ -280,22 +292,13 @@ export function ProdutoForm({ initial, mode }: Props) {
                   min={1}
                   max={999}
                   value={numeroCapitulos}
-                  onChange={(e) =>
-                    setNumeroCapitulos(e.target.value.slice(0, 3))
-                  }
+                  onChange={(e) => setNumeroCapitulos(e.target.value.slice(0, 3))}
                 />
               </Field>
-              <Field
-                label="Total pago ao elenco"
-                error={errors.totalPagoElenco}
-              >
-                <Input
-                  type="number"
-                  inputMode="decimal"
-                  step="0.01"
-                  min={0}
+              <Field label="Total pago ao elenco" error={errors.totalPagoElenco}>
+                <MoneyInput
                   value={totalPagoElenco}
-                  onChange={(e) => setTotalPagoElenco(e.target.value)}
+                  onChange={setTotalPagoElenco}
                   placeholder="0,00"
                 />
               </Field>
@@ -307,22 +310,14 @@ export function ProdutoForm({ initial, mode }: Props) {
               <CardTitle className="text-base">Período de gravação</CardTitle>
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-2">
-              <Field
-                label="Início da gravação"
-                required
-                error={errors.dataInicioGravacao}
-              >
+              <Field label="Início da gravação" required error={errors.dataInicioGravacao}>
                 <Input
                   type="date"
                   value={dataInicioGravacao}
                   onChange={(e) => setDataInicioGravacao(e.target.value)}
                 />
               </Field>
-              <Field
-                label="Final da gravação"
-                required
-                error={errors.dataFimGravacao}
-              >
+              <Field label="Final da gravação" required error={errors.dataFimGravacao}>
                 <Input
                   type="date"
                   value={dataFimGravacao}
@@ -338,22 +333,14 @@ export function ProdutoForm({ initial, mode }: Props) {
               <CardTitle className="text-base">Período de exibição</CardTitle>
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-2">
-              <Field
-                label="Início da exibição"
-                required
-                error={errors.dataInicioExibicao}
-              >
+              <Field label="Início da exibição" required error={errors.dataInicioExibicao}>
                 <Input
                   type="date"
                   value={dataInicioExibicao}
                   onChange={(e) => setDataInicioExibicao(e.target.value)}
                 />
               </Field>
-              <Field
-                label="Término da exibição"
-                required
-                error={errors.dataFimExibicao}
-              >
+              <Field label="Término da exibição" required error={errors.dataFimExibicao}>
                 <Input
                   type="date"
                   value={dataFimExibicao}
@@ -372,9 +359,8 @@ export function ProdutoForm({ initial, mode }: Props) {
               <div>
                 <CardTitle className="text-base">Elenco</CardTitle>
                 <CardDescription>
-                  Selecione o contrato de Serviços Artísticos e, a partir dele,
-                  a pessoa física vinculada. Um mesmo contrato pode ser usado
-                  mais de uma vez.
+                  Selecione o contrato de Serviços Artísticos e, a partir dele, a pessoa física
+                  vinculada. Um mesmo contrato pode ser usado mais de uma vez.
                 </CardDescription>
               </div>
               <Button
@@ -410,14 +396,12 @@ export function ProdutoForm({ initial, mode }: Props) {
                   item={item}
                   errorsBase={`elenco.${idx}`}
                   errors={errors}
-                  onChange={(patch) =>
-                    setElenco((arr) =>
-                      arr.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
-                    )
-                  }
-                  onRemove={() =>
-                    setElenco((arr) => arr.filter((_, i) => i !== idx))
-                  }
+                  contratoOptions={contratosArtOptions}
+                  funcaoOptions={funcaoOptions}
+                  contratosById={contratosById}
+                  pessoasById={pessoasById}
+                  onPatch={patchElenco}
+                  onRemove={removeElenco}
                 />
               ))}
             </CardContent>
@@ -431,9 +415,8 @@ export function ProdutoForm({ initial, mode }: Props) {
               <div>
                 <CardTitle className="text-base">Licenciamento</CardTitle>
                 <CardDescription>
-                  Vincule um ou mais contratos do tipo <strong>Venda</strong>{" "}
-                  ao produto e complemente orçamento, ordem, data base e
-                  observações.
+                  Vincule um ou mais contratos do tipo <strong>Venda</strong> ao produto e
+                  complemente orçamento, ordem, data base e observações.
                 </CardDescription>
               </div>
               <div className="flex gap-2">
@@ -460,20 +443,13 @@ export function ProdutoForm({ initial, mode }: Props) {
                       usuario: user?.username,
                       usuarioNome: user?.displayName,
                     });
-                    toast.success(
-                      `${res.criados} conexo(s) de venda gerado(s) para o elenco.`,
-                    );
+                    toast.success(`${res.criados} conexo(s) de venda gerado(s) para o elenco.`);
                   }}
                 />
                 <Button
                   type="button"
                   size="sm"
-                  onClick={() =>
-                    setLicenciamentos((arr) => [
-                      ...arr,
-                      { id: uid("lc") },
-                    ])
-                  }
+                  onClick={() => setLicenciamentos((arr) => [...arr, { id: uid("lc") }])}
                 >
                   <Plus /> Adicionar
                 </Button>
@@ -492,18 +468,13 @@ export function ProdutoForm({ initial, mode }: Props) {
                   item={item}
                   errors={errors}
                   errorsBase={`licenciamentos.${idx}`}
+                  contratoOptions={contratosVendaOptions}
                   onChange={(patch) =>
                     setLicenciamentos((arr) =>
-                      arr.map((x, i) =>
-                        i === idx ? { ...x, ...patch } : x,
-                      ),
+                      arr.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
                     )
                   }
-                  onRemove={() =>
-                    setLicenciamentos((arr) =>
-                      arr.filter((_, i) => i !== idx),
-                    )
-                  }
+                  onRemove={() => setLicenciamentos((arr) => arr.filter((_, i) => i !== idx))}
                 />
               ))}
             </CardContent>
@@ -517,17 +488,13 @@ export function ProdutoForm({ initial, mode }: Props) {
               <div>
                 <CardTitle className="text-base">Reexibições</CardTitle>
                 <CardDescription>
-                  Registro das reprises da obra. Cada reexibição pode gerar
-                  conexos para todo o elenco.
+                  Registro das reprises da obra. Cada reexibição pode gerar conexos para todo o
+                  elenco.
                 </CardDescription>
               </div>
               <div className="flex gap-2">
                 <GerarConexosReexibicaoButton
-                  disabled={
-                    mode === "create" ||
-                    elenco.length === 0 ||
-                    reexibicoes.length === 0
-                  }
+                  disabled={mode === "create" || elenco.length === 0 || reexibicoes.length === 0}
                   reason={
                     mode === "create"
                       ? "Salve o produto antes de gerar conexos."
@@ -556,9 +523,7 @@ export function ProdutoForm({ initial, mode }: Props) {
                       usuario: user?.username,
                       usuarioNome: user?.displayName,
                     });
-                    toast.success(
-                      `${res.criados} conexo(s) de reexibição gerado(s).`,
-                    );
+                    toast.success(`${res.criados} conexo(s) de reexibição gerado(s).`);
                   }}
                 />
                 <Button
@@ -570,7 +535,7 @@ export function ProdutoForm({ initial, mode }: Props) {
                       {
                         id: uid("rx"),
                         data: "",
-                        dataBase: "",        // ✅ sempre vazio ao adicionar
+                        dataBase: "", // ✅ sempre vazio ao adicionar
                       },
                     ])
                   }
@@ -593,17 +558,9 @@ export function ProdutoForm({ initial, mode }: Props) {
                   errors={errors}
                   errorsBase={`reexibicoes.${idx}`}
                   onChange={(patch) =>
-                    setReexibicoes((arr) =>
-                      arr.map((x, i) =>
-                        i === idx ? { ...x, ...patch } : x,
-                      ),
-                    )
+                    setReexibicoes((arr) => arr.map((x, i) => (i === idx ? { ...x, ...patch } : x)))
                   }
-                  onRemove={() =>
-                    setReexibicoes((arr) =>
-                      arr.filter((_, i) => i !== idx),
-                    )
-                  }
+                  onRemove={() => setReexibicoes((arr) => arr.filter((_, i) => i !== idx))}
                 />
               ))}
             </CardContent>
@@ -617,13 +574,7 @@ export function ProdutoForm({ initial, mode }: Props) {
 // ---------------------------------------------------------------------------
 // TipoObraSelect
 // ---------------------------------------------------------------------------
-function TipoObraSelect({
-  value,
-  onChange,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-}) {
+function TipoObraSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const tiposObra = tiposObraStore.use();
 
   return (
@@ -666,9 +617,7 @@ function Field({
         {label} {required && <span className="text-destructive">*</span>}
       </Label>
       {children}
-      {hint && !error && (
-        <p className="text-xs text-muted-foreground">{hint}</p>
-      )}
+      {hint && !error && <p className="text-xs text-muted-foreground">{hint}</p>}
       {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
   );
@@ -677,46 +626,44 @@ function Field({
 // ---------------------------------------------------------------------------
 // ElencoRow
 // ---------------------------------------------------------------------------
-function ElencoRow({
+const ElencoRow = memo(function ElencoRow({
   index,
   item,
   errors,
   errorsBase,
-  onChange,
+  contratoOptions,
+  funcaoOptions,
+  contratosById,
+  pessoasById,
+  onPatch,
   onRemove,
 }: {
   index: number;
   item: ElencoItem;
   errors: Record<string, string>;
   errorsBase: string;
-  onChange: (patch: Partial<ElencoItem>) => void;
-  onRemove: () => void;
+  contratoOptions: { value: string; label: string }[];
+  funcaoOptions: { value: string; label: string }[];
+  contratosById: Map<string, Contrato>;
+  pessoasById: Map<string, Pessoa>;
+  onPatch: (id: string, patch: Partial<ElencoItem>) => void;
+  onRemove: (id: string) => void;
 }) {
-  const funcoes = funcoesStore.use();
-  const pessoas = usePessoas();
-  const contratos = useContratos();
+  const change = (patch: Partial<ElencoItem>) => onPatch(item.id, patch);
 
-  const contratosArt = useMemo(
-    () =>
-      contratos.filter(
-        (c) =>
-          c.tipoContrato === "SERVICOS_ARTISTICOS" && c.status === "ATIVO",
-      ),
-    [contratos],
-  );
+  const contratoSel = contratosById.get(item.contratoId);
 
-  const contratoSel = contratos.find((c) => c.id === item.contratoId);
-
-  const pessoasElegiveis = useMemo(() => {
+  // Apenas as PFs vinculadas ao contrato selecionado (lista pequena).
+  const pessoaOptions = useMemo(() => {
     if (!contratoSel) return [];
-    const ids = new Set(contratoSel.partes.map((p) => p.pessoaId));
-    return pessoas.filter(
-      (p) =>
-        ids.has(p.id) &&
-        (p.tipoCadastro === "PF_BRASILEIRA" ||
-          p.tipoCadastro === "PF_ESTRANGEIRA"),
-    );
-  }, [contratoSel, pessoas]);
+    return contratoSel.partes
+      .map((pt) => pessoasById.get(pt.pessoaId))
+      .filter(
+        (p): p is Pessoa =>
+          !!p && (p.tipoCadastro === "PF_BRASILEIRA" || p.tipoCadastro === "PF_ESTRANGEIRA"),
+      )
+      .map((p) => ({ value: p.id, label: p.nome }));
+  }, [contratoSel, pessoasById]);
 
   function handleFiles(files: FileList | null) {
     if (!files || !files.length) return;
@@ -730,12 +677,12 @@ function ElencoRow({
         }),
     );
     Promise.all(readers).then((urls) => {
-      onChange({ fotos: [...(item.fotos ?? []), ...urls] });
+      change({ fotos: [...(item.fotos ?? []), ...urls] });
     });
   }
 
   function removeFoto(i: number) {
-    onChange({ fotos: (item.fotos ?? []).filter((_, k) => k !== i) });
+    change({ fotos: (item.fotos ?? []).filter((_, k) => k !== i) });
   }
 
   const err = (k: string) => errors[`${errorsBase}.${k}`];
@@ -748,7 +695,7 @@ function ElencoRow({
           type="button"
           variant="ghost"
           size="icon"
-          onClick={onRemove}
+          onClick={() => onRemove(item.id)}
           aria-label="Remover"
         >
           <Trash2 className="text-destructive" />
@@ -757,93 +704,44 @@ function ElencoRow({
       <div className="grid gap-3 md:grid-cols-2">
         <div>
           <Label className="text-xs">
-            Contrato (Serviços artísticos){" "}
-            <span className="text-destructive">*</span>
+            Contrato (Serviços artísticos) <span className="text-destructive">*</span>
           </Label>
-          <Select
+          <SearchableSelect
             value={item.contratoId}
-            onValueChange={(v) => onChange({ contratoId: v, pessoaId: "" })}
-          >
-            <SelectTrigger>
-              <SelectValue placeholder="Selecione um contrato" />
-            </SelectTrigger>
-            <SelectContent>
-              {contratosArt.length === 0 && (
-                <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                  Nenhum contrato de Serviços Artísticos ativo.
-                </div>
-              )}
-              {contratosArt.map((c) => (
-                <SelectItem key={c.id} value={c.id}>
-                  {c.numeroContrato}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            onChange={(v) => change({ contratoId: v, pessoaId: "" })}
+            options={contratoOptions}
+            placeholder="Selecione um contrato"
+            emptyText="Nenhum contrato de Serviços Artísticos ativo."
+          />
           {err("contratoId") && (
-            <p className="mt-1 text-xs text-destructive">
-              {err("contratoId")}
-            </p>
+            <p className="mt-1 text-xs text-destructive">{err("contratoId")}</p>
           )}
         </div>
         <div>
           <Label className="text-xs">
-            Pessoa (PF do contrato){" "}
-            <span className="text-destructive">*</span>
+            Pessoa (PF do contrato) <span className="text-destructive">*</span>
           </Label>
-          <Select
+          <SearchableSelect
             value={item.pessoaId}
-            onValueChange={(v) => onChange({ pessoaId: v })}
+            onChange={(v) => change({ pessoaId: v })}
+            options={pessoaOptions}
             disabled={!contratoSel}
-          >
-            <SelectTrigger>
-              <SelectValue
-                placeholder={
-                  contratoSel
-                    ? "Selecione a pessoa"
-                    : "Escolha o contrato primeiro"
-                }
-              />
-            </SelectTrigger>
-            <SelectContent>
-              {pessoasElegiveis.length === 0 && contratoSel && (
-                <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                  Sem PF vinculada a este contrato.
-                </div>
-              )}
-              {pessoasElegiveis.map((p) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {p.nome}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {err("pessoaId") && (
-            <p className="mt-1 text-xs text-destructive">{err("pessoaId")}</p>
-          )}
+            placeholder={contratoSel ? "Selecione a pessoa" : "Escolha o contrato primeiro"}
+            emptyText="Sem PF vinculada a este contrato."
+          />
+          {err("pessoaId") && <p className="mt-1 text-xs text-destructive">{err("pessoaId")}</p>}
         </div>
         <div>
           <Label className="text-xs">
             Função <span className="text-destructive">*</span>
           </Label>
-          <Select
+          <SearchableSelect
             value={item.funcaoId}
-            onValueChange={(v) => onChange({ funcaoId: v })}
-          >
-            <SelectTrigger>
-              <SelectValue placeholder="Selecione" />
-            </SelectTrigger>
-            <SelectContent>
-              {funcoes.map((f) => (
-                <SelectItem key={f.id} value={f.id}>
-                  {f.codigo} — {f.nome}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {err("funcaoId") && (
-            <p className="mt-1 text-xs text-destructive">{err("funcaoId")}</p>
-          )}
+            onChange={(v) => change({ funcaoId: v })}
+            options={funcaoOptions}
+            placeholder="Selecione"
+          />
+          {err("funcaoId") && <p className="mt-1 text-xs text-destructive">{err("funcaoId")}</p>}
         </div>
         <div>
           <Label className="text-xs">
@@ -853,11 +751,9 @@ function ElencoRow({
             value={item.papel}
             maxLength={50}
             placeholder="Ex.: Jesus"
-            onChange={(e) => onChange({ papel: e.target.value })}
+            onChange={(e) => change({ papel: e.target.value })}
           />
-          {err("papel") && (
-            <p className="mt-1 text-xs text-destructive">{err("papel")}</p>
-          )}
+          {err("papel") && <p className="mt-1 text-xs text-destructive">{err("papel")}</p>}
         </div>
       </div>
       <div>
@@ -874,15 +770,8 @@ function ElencoRow({
         {item.fotos && item.fotos.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-2">
             {item.fotos.map((src, i) => (
-              <div
-                key={i}
-                className="relative h-20 w-20 overflow-hidden rounded-md border"
-              >
-                <img
-                  src={src}
-                  alt={`Foto ${i + 1}`}
-                  className="h-full w-full object-cover"
-                />
+              <div key={i} className="relative h-20 w-20 overflow-hidden rounded-md border">
+                <img src={src} alt={`Foto ${i + 1}`} className="h-full w-full object-cover" />
                 <button
                   type="button"
                   onClick={() => removeFoto(i)}
@@ -898,7 +787,7 @@ function ElencoRow({
       </div>
     </div>
   );
-}
+});
 
 // ---------------------------------------------------------------------------
 // GerarConexosButton
@@ -914,13 +803,7 @@ function GerarConexosButton({
 }) {
   if (disabled) {
     return (
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        disabled
-        title={reason}
-      >
+      <Button type="button" size="sm" variant="outline" disabled title={reason}>
         <Sparkles /> Gerar conexos de venda
       </Button>
     );
@@ -936,16 +819,14 @@ function GerarConexosButton({
         <AlertDialogHeader>
           <AlertDialogTitle>Gerar conexos de venda?</AlertDialogTitle>
           <AlertDialogDescription>
-            Será gravado um registro de conexo (origem ={" "}
-            <strong>Venda</strong>) para cada integrante do elenco do produto.
-            Conexos de venda anteriores deste produto serão substituídos.
+            Será gravado um registro de conexo (origem = <strong>Venda</strong>) para cada
+            integrante do elenco do produto. Conexos de venda anteriores deste produto serão
+            substituídos.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancelar</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>
-            Confirmar geração
-          </AlertDialogAction>
+          <AlertDialogAction onClick={onConfirm}>Confirmar geração</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -960,6 +841,7 @@ function LicenciamentoRow({
   item,
   errors,
   errorsBase,
+  contratoOptions,
   onChange,
   onRemove,
 }: {
@@ -967,31 +849,18 @@ function LicenciamentoRow({
   item: LicenciamentoItem;
   errors: Record<string, string>;
   errorsBase: string;
+  contratoOptions: { value: string; label: string }[];
   onChange: (patch: Partial<LicenciamentoItem>) => void;
   onRemove: () => void;
 }) {
   const orcamentos = orcamentoStore.use();
-  const contratos = useContratos();
-  const contratosVenda = useMemo(
-    () =>
-      contratos.filter(
-        (c) => c.tipoContrato === "VENDA" && c.status === "ATIVO",
-      ),
-    [contratos],
-  );
   const err = (k: string) => errors[`${errorsBase}.${k}`];
 
   return (
     <div className="space-y-3 rounded-md border p-3">
       <div className="flex items-center justify-between">
         <Badge variant="outline">#{index + 1}</Badge>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          onClick={onRemove}
-          aria-label="Remover"
-        >
+        <Button type="button" variant="ghost" size="icon" onClick={onRemove} aria-label="Remover">
           <Trash2 className="text-destructive" />
         </Button>
       </div>
@@ -1000,26 +869,13 @@ function LicenciamentoRow({
           <Label className="text-xs">
             Contrato (Venda) <span className="text-destructive">*</span>
           </Label>
-          <Select
+          <SearchableSelect
             value={item.contratoId ?? ""}
-            onValueChange={(v) => onChange({ contratoId: v })}
-          >
-            <SelectTrigger>
-              <SelectValue placeholder="Selecione um contrato de venda" />
-            </SelectTrigger>
-            <SelectContent>
-              {contratosVenda.length === 0 && (
-                <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                  Nenhum contrato de Venda ativo.
-                </div>
-              )}
-              {contratosVenda.map((c) => (
-                <SelectItem key={c.id} value={c.id}>
-                  {c.numeroContrato}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            onChange={(v) => onChange({ contratoId: v })}
+            options={contratoOptions}
+            placeholder="Selecione um contrato de venda"
+            emptyText="Nenhum contrato de Venda ativo."
+          />
         </div>
         <div>
           <Label className="text-xs">Orçamento (opcional)</Label>
@@ -1059,17 +915,14 @@ function LicenciamentoRow({
         </div>
         <div>
           <Label className="text-xs">
-            Data base{" "}
-            {item.contratoId && <span className="text-destructive">*</span>}
+            Data base {item.contratoId && <span className="text-destructive">*</span>}
           </Label>
           <Input
             type="date"
             value={item.dataBase ?? ""}
             onChange={(e) => onChange({ dataBase: e.target.value })}
           />
-          {err("dataBase") && (
-            <p className="mt-1 text-xs text-destructive">{err("dataBase")}</p>
-          )}
+          {err("dataBase") && <p className="mt-1 text-xs text-destructive">{err("dataBase")}</p>}
         </div>
         <div className="md:col-span-2">
           <Label className="text-xs">Observações</Label>
@@ -1101,13 +954,7 @@ function GerarConexosReexibicaoButton({
 
   if (disabled) {
     return (
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        disabled
-        title={reason}
-      >
+      <Button type="button" size="sm" variant="outline" disabled title={reason}>
         <Sparkles /> Gerar conexos de reexibição
       </Button>
     );
@@ -1123,10 +970,9 @@ function GerarConexosReexibicaoButton({
         <AlertDialogHeader>
           <AlertDialogTitle>Gerar conexos de reexibição?</AlertDialogTitle>
           <AlertDialogDescription>
-            Para cada reexibição cadastrada será gravado um registro de conexo
-            (origem = <strong>Reexibição</strong>) para cada integrante do
-            elenco. Conexos de reexibição anteriores deste produto serão
-            substituídos.
+            Para cada reexibição cadastrada será gravado um registro de conexo (origem ={" "}
+            <strong>Reexibição</strong>) para cada integrante do elenco. Conexos de reexibição
+            anteriores deste produto serão substituídos.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -1136,7 +982,11 @@ function GerarConexosReexibicaoButton({
             onClick={async (e) => {
               e.preventDefault();
               setLoading(true);
-              try { await onConfirm(); } finally { setLoading(false); }
+              try {
+                await onConfirm();
+              } finally {
+                setLoading(false);
+              }
             }}
           >
             {loading ? "Salvando…" : "Confirmar geração"}
@@ -1172,13 +1022,7 @@ function ReexibicaoRow({
     <div className="space-y-3 rounded-md border p-3">
       <div className="flex items-center justify-between">
         <Badge variant="outline">#{index + 1}</Badge>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          onClick={onRemove}
-          aria-label="Remover"
-        >
+        <Button type="button" variant="ghost" size="icon" onClick={onRemove} aria-label="Remover">
           <Trash2 className="text-destructive" />
         </Button>
       </div>
@@ -1192,9 +1036,7 @@ function ReexibicaoRow({
             value={item.data}
             onChange={(e) => onChange({ data: e.target.value })}
           />
-          {err("data") && (
-            <p className="mt-1 text-xs text-destructive">{err("data")}</p>
-          )}
+          {err("data") && <p className="mt-1 text-xs text-destructive">{err("data")}</p>}
         </div>
         <div>
           <Label className="text-xs">
@@ -1205,9 +1047,7 @@ function ReexibicaoRow({
             value={item.dataBase ?? ""}
             onChange={(e) => onChange({ dataBase: e.target.value })}
           />
-          {err("dataBase") && (
-            <p className="mt-1 text-xs text-destructive">{err("dataBase")}</p>
-          )}
+          {err("dataBase") && <p className="mt-1 text-xs text-destructive">{err("dataBase")}</p>}
         </div>
         <div>
           <Label className="text-xs">Orçamento (opcional)</Label>
@@ -1263,9 +1103,7 @@ function ReexibicaoRow({
             }}
           />
           {err("capitulosReexibidos") && (
-            <p className="mt-1 text-xs text-destructive">
-              {err("capitulosReexibidos")}
-            </p>
+            <p className="mt-1 text-xs text-destructive">{err("capitulosReexibidos")}</p>
           )}
         </div>
         {/* ✅ Campo "Canal / Programa" removido */}

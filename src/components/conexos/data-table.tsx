@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
+import { digitsToRaw, formatAmount } from "@/lib/money";
 
 // ─── TIPOS EXPORTADOS ────────────────────────────────────────────────────────
 
@@ -572,10 +573,27 @@ function InlineCellEditor({
     );
   }
 
+  // Dinheiro: máscara automática — o usuário digita só números e a pontuação
+  // (milhar/decimal) é preenchida em tempo real. `value` permanece o valor cru.
+  if (col.type === "money") {
+    return (
+      <Input
+        autoFocus
+        inputMode="numeric"
+        className="h-7 min-w-0 text-right text-xs"
+        value={formatAmount(value)}
+        onChange={(e) => onChange(digitsToRaw(e.target.value))}
+        onBlur={onSave}
+        onKeyDown={handleKeyDown}
+        onClick={(e) => e.stopPropagation()}
+      />
+    );
+  }
+
   const inputType =
     col.type === "date"
       ? "date"
-      : col.type === "number" || col.type === "money" || col.type === "percent"
+      : col.type === "number" || col.type === "percent"
         ? "number"
         : "text";
 

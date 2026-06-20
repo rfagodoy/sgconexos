@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { createFileRoute, useParams, useNavigate, Link } from "@tanstack/react-router";
 import { ArrowLeft, Pencil, Trash2, Power, PowerOff } from "lucide-react";
 import { useAuth } from "@/lib/auth";
@@ -56,6 +57,19 @@ function ProdutoDetalhePage() {
   const contratos = useContratos();
   const { user } = useAuth();
 
+  // Índices por id — evitam .find() linear sobre as listas inteiras (milhares
+  // de registros) a cada linha/render das tabelas de elenco/licenciamento.
+  const contratosById = useMemo(
+    () => new Map(contratos.map((c) => [c.id, c] as const)),
+    [contratos],
+  );
+  const pessoasById = useMemo(() => new Map(pessoas.map((p) => [p.id, p] as const)), [pessoas]);
+  const funcoesById = useMemo(() => new Map(funcoes.map((f) => [f.id, f] as const)), [funcoes]);
+  const orcamentosById = useMemo(
+    () => new Map(orcamentos.map((o) => [o.id, o] as const)),
+    [orcamentos],
+  );
+
   if (!produto) {
     return (
       <div className="space-y-4">
@@ -74,11 +88,11 @@ function ProdutoDetalhePage() {
       id: "contrato",
       header: "Contrato",
       type: "text",
-      accessor: (e) => contratos.find((x) => x.id === e.contratoId)?.numeroContrato ?? "",
+      accessor: (e) => contratosById.get(e.contratoId)?.numeroContrato ?? "",
       width: 140,
       render: (e) => (
         <span className="font-mono text-xs">
-          {contratos.find((x) => x.id === e.contratoId)?.numeroContrato ?? "—"}
+          {contratosById.get(e.contratoId)?.numeroContrato ?? "—"}
         </span>
       ),
     },
@@ -86,7 +100,7 @@ function ProdutoDetalhePage() {
       id: "pessoa",
       header: "Pessoa",
       type: "text",
-      accessor: (e) => pessoas.find((x) => x.id === e.pessoaId)?.nome ?? "",
+      accessor: (e) => pessoasById.get(e.pessoaId)?.nome ?? "",
       width: 220,
       grow: true,
     },
@@ -94,7 +108,7 @@ function ProdutoDetalhePage() {
       id: "funcao",
       header: "Função",
       type: "text",
-      accessor: (e) => funcoes.find((x) => x.id === e.funcaoId)?.nome ?? "",
+      accessor: (e) => funcoesById.get(e.funcaoId)?.nome ?? "",
       width: 160,
     },
     {
@@ -133,11 +147,11 @@ function ProdutoDetalhePage() {
       id: "contrato",
       header: "Contrato (Venda)",
       type: "text",
-      accessor: (l) => contratos.find((x) => x.id === l.contratoId)?.numeroContrato ?? "",
+      accessor: (l) => contratosById.get(l.contratoId ?? "")?.numeroContrato ?? "",
       width: 150,
       render: (l) => (
         <span className="font-mono text-xs">
-          {contratos.find((x) => x.id === l.contratoId)?.numeroContrato ?? "—"}
+          {contratosById.get(l.contratoId ?? "")?.numeroContrato ?? "—"}
         </span>
       ),
     },
@@ -146,7 +160,7 @@ function ProdutoDetalhePage() {
       header: "Orçamento",
       type: "text",
       accessor: (l) => {
-        const orc = orcamentos.find((x) => x.id === l.orcamentoId);
+        const orc = orcamentosById.get(l.orcamentoId ?? "");
         return orc ? `${orc.codigo} — ${orc.nome}` : "";
       },
       width: 220,
