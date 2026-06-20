@@ -523,6 +523,47 @@ export const exportConexosRows = createServerFn({ method: "POST" })
     return (res.rows as Record<string, unknown>[]).map(mapPageRow);
   });
 
+// Reserva ids sequenciais via SEQUENCE conexos_id_seq (substitui o nextConexoId
+// baseado no array em memória — que não existe mais no modo server-side).
+export const reserveConexoIds = createServerFn({ method: "POST" })
+  .validator(z.object({ count: z.number().int().min(1).max(100000) }))
+  .handler(async ({ data }) => {
+    const res = await db.execute(
+      sql`select nextval('conexos_id_seq') as id from generate_series(1, ${data.count})`,
+    );
+    return (res.rows as Record<string, unknown>[]).map((r) => String(r.id));
+  });
+
+export const getConexoById = createServerFn({ method: "GET" })
+  .validator(z.object({ id: z.string() }))
+  .handler(async ({ data }) => {
+    const [row] = await db.select().from(conexosTable).where(eq(conexosTable.id, data.id));
+    return row ? mapConexo(row) : null;
+  });
+
+export const fetchConexosByProduto = createServerFn({ method: "GET" })
+  .validator(z.object({ produtoId: z.string() }))
+  .handler(async ({ data }) => {
+    const rows = await db
+      .select()
+      .from(conexosTable)
+      .where(eq(conexosTable.produtoId, data.produtoId));
+    return rows.map(mapConexo);
+  });
+
+/** Há outro conexo (≠ excludingId) usando este elenco_item? (poda de elenco no delete) */
+export const isElencoItemStillUsed = createServerFn({ method: "GET" })
+  .validator(z.object({ elencoItemId: z.string(), excludingId: z.string().optional() }))
+  .handler(async ({ data }) => {
+    const conds = [eq(conexosTable.elencoItemId, data.elencoItemId)];
+    if (data.excludingId) conds.push(sql`${conexosTable.id} <> ${data.excludingId}`);
+    const [row] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(conexosTable)
+      .where(and(...conds));
+    return (row?.n ?? 0) > 0;
+  });
+
 export const listConexosAudit = createServerFn({ method: "GET" })
   .validator(z.object({ limit: z.number().int().positive().max(5000).optional() }))
   .handler(async ({ data }) => {
