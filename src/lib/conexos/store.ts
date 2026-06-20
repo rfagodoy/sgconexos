@@ -35,6 +35,7 @@ let audit: ConexoAudit[] = [];
 let usedIds: Set<string> = new Set();
 let seq: number = 1;
 let initialized = false;
+let auditInitialized = false;
 const listeners = new Set<() => void>();
 
 // ─── Infraestrutura ───────────────────────────────────────────────────────────
@@ -52,9 +53,8 @@ async function initFromDB() {
   if (initialized) return;
   initialized = true;
   try {
-    const [dbItems, dbAudit] = await Promise.all([listConexos(), listConexosAudit()]);
+    const dbItems = await listConexos();
     items = dbItems;
-    audit = dbAudit;
     usedIds = new Set(items.map((c) => c.id));
     const maxNumeric = items.reduce((acc, c) => {
       const n = parseInt(c.id, 10);
@@ -68,10 +68,27 @@ async function initFromDB() {
   }
 }
 
+// Auditoria carregada sob demanda — só quando a aba Auditoria é aberta,
+// evitando trazer milhares de linhas em toda abertura da tela de Conexos.
+async function initAuditFromDB() {
+  if (auditInitialized) return;
+  auditInitialized = true;
+  try {
+    audit = await listConexosAudit({ data: { limit: 1000 } });
+    emit();
+  } catch (err) {
+    console.error("[conexos] falha ao carregar auditoria:", err);
+    auditInitialized = false;
+  }
+}
+
 /** Recarrega conexos e auditoria do banco (usado após importação em massa). */
 export async function reloadConexos(): Promise<void> {
   try {
-    const [dbItems, dbAudit] = await Promise.all([listConexos(), listConexosAudit()]);
+    const [dbItems, dbAudit] = await Promise.all([
+      listConexos(),
+      listConexosAudit({ data: { limit: 1000 } }),
+    ]);
     items = dbItems;
     audit = dbAudit;
     usedIds = new Set(items.map((c) => c.id));
@@ -81,6 +98,7 @@ export async function reloadConexos(): Promise<void> {
     }, 0);
     seq = maxNumeric + 1;
     initialized = true;
+    auditInitialized = true;
     emit();
   } catch (err) {
     console.error("[conexos] falha ao recarregar do banco:", err);
@@ -91,12 +109,20 @@ export async function reloadConexos(): Promise<void> {
 
 export function useConexos(): Conexo[] {
   if (typeof window !== "undefined") initFromDB();
-  return useSyncExternalStore(subscribe, () => items, () => []);
+  return useSyncExternalStore(
+    subscribe,
+    () => items,
+    () => [],
+  );
 }
 
 export function useConexosAudit(): ConexoAudit[] {
-  if (typeof window !== "undefined") initFromDB();
-  return useSyncExternalStore(subscribe, () => audit, () => []);
+  if (typeof window !== "undefined") initAuditFromDB();
+  return useSyncExternalStore(
+    subscribe,
+    () => audit,
+    () => [],
+  );
 }
 
 export function useConexosByProduto(produtoId: string): Conexo[] {
@@ -206,7 +232,9 @@ export function createConexoManual(
     items = items.filter((c) => c.id !== novo.id);
     emit();
   });
-  upsertConexoAudit({ data: entry }).catch(() => {/* log only */});
+  upsertConexoAudit({ data: entry }).catch(() => {
+    /* log only */
+  });
 
   return novo;
 }
@@ -252,7 +280,10 @@ export function duplicarConexos(ids: string[]): Conexo[] {
       items = items.filter((c) => !novoIds.has(c.id));
       emit();
     });
-    if (entry) upsertConexoAudit({ data: entry }).catch(() => {/* log only */});
+    if (entry)
+      upsertConexoAudit({ data: entry }).catch(() => {
+        /* log only */
+      });
   }
 
   return novos;
@@ -261,8 +292,7 @@ export function duplicarConexos(ids: string[]): Conexo[] {
 export function gerarEstorno(originalId: string, motivo?: string): Conexo | undefined {
   const original = items.find((c) => c.id === originalId);
   if (!original) return undefined;
-  const inv = (n: number | undefined) =>
-    typeof n === "number" && Number.isFinite(n) ? -n : n;
+  const inv = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) ? -n : n);
   const id = nextConexoId();
   const now = new Date().toISOString();
   const estorno: Conexo = {
@@ -314,7 +344,9 @@ export function gerarEstorno(originalId: string, motivo?: string): Conexo | unde
     items = items.filter((c) => c.id !== estorno.id);
     emit();
   });
-  upsertConexoAudit({ data: entry }).catch(() => {/* log only */});
+  upsertConexoAudit({ data: entry }).catch(() => {
+    /* log only */
+  });
 
   return estorno;
 }
@@ -328,8 +360,7 @@ export function gerarRateioHerdeiros(
   const now = new Date().toISOString();
   const novos: Conexo[] = herdeiros.map((h) => {
     const f = (h.percentual ?? 0) / 100;
-    const ap = (n: number | undefined) =>
-      typeof n === "number" && Number.isFinite(n) ? n * f : n;
+    const ap = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) ? n * f : n);
     return {
       ...original,
       id: nextConexoId(),
@@ -374,7 +405,9 @@ export function gerarRateioHerdeiros(
     items = items.filter((c) => !novoIds.has(c.id));
     emit();
   });
-  upsertConexoAudit({ data: entry }).catch(() => {/* log only */});
+  upsertConexoAudit({ data: entry }).catch(() => {
+    /* log only */
+  });
 
   return novos;
 }
@@ -419,16 +452,14 @@ export function deleteConexo(
     items = [target, ...items];
     emit();
   });
-  upsertConexoAudit({ data: entry }).catch(() => {/* log only */});
+  upsertConexoAudit({ data: entry }).catch(() => {
+    /* log only */
+  });
 
   return { excluido: true, elencoRemovido };
 }
 
-export function gerarComplemento(
-  original: Conexo,
-  diffs: Partial<Conexo>,
-  motivo: string,
-): Conexo {
+export function gerarComplemento(original: Conexo, diffs: Partial<Conexo>, motivo: string): Conexo {
   const now = new Date().toISOString();
   const novo: Conexo = {
     ...original,
@@ -460,7 +491,9 @@ export function gerarComplemento(
     items = items.filter((c) => c.id !== novo.id);
     emit();
   });
-  upsertConexoAudit({ data: entry }).catch(() => {/* log only */});
+  upsertConexoAudit({ data: entry }).catch(() => {
+    /* log only */
+  });
 
   return novo;
 }
@@ -504,13 +537,19 @@ export function importarConexosHistoricos(
     items = items.filter((c) => !novoIds.has(c.id));
     emit();
   });
-  upsertConexoAudit({ data: entry }).catch(() => {/* log only */});
+  upsertConexoAudit({ data: entry }).catch(() => {
+    /* log only */
+  });
 
   return { criados: novos.length, audit: entry };
 }
 
 export function atualizarConexosEmMassa(
-  patches: Array<{ id: string; changes: Partial<Conexo>; changedFields: Array<{ field: string; before: unknown; after: unknown }> }>,
+  patches: Array<{
+    id: string;
+    changes: Partial<Conexo>;
+    changedFields: Array<{ field: string; before: unknown; after: unknown }>;
+  }>,
   meta: {
     arquivoNome: string;
     usuario?: string;
@@ -557,7 +596,9 @@ export function atualizarConexosEmMassa(
     items = items.map((c) => prevItems.get(c.id) ?? c);
     emit();
   });
-  upsertConexoAudit({ data: entry }).catch(() => {/* log only */});
+  upsertConexoAudit({ data: entry }).catch(() => {
+    /* log only */
+  });
 
   return { atualizados, audit: entry };
 }
@@ -566,9 +607,7 @@ export function gerarConexosVenda(
   produto: Produto,
   meta?: { usuario?: string; usuarioNome?: string },
 ): { criados: number; audit: ConexoAudit } {
-  items = items.filter(
-    (c) => !(c.produtoId === produto.id && c.origem === "VENDA"),
-  );
+  items = items.filter((c) => !(c.produtoId === produto.id && c.origem === "VENDA"));
 
   const now = new Date().toISOString();
   const primeiroLicVenda = produto.licenciamentos.find((l) => l.contratoId);

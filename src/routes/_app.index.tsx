@@ -1,15 +1,31 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { useEffect, useState } from "react";
 import {
-  LayoutDashboard, Link2, FileText, Package, Users,
-  TrendingUp, ArrowRight,
+  LayoutDashboard,
+  Link2,
+  FileText,
+  Package,
+  Users,
+  TrendingUp,
+  ArrowRight,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
-import { useConexos } from "@/lib/conexos/store";
-import { useProdutos } from "@/lib/produtos/store";
-import { useContratos } from "@/lib/contratos/store";
-import { usePessoas } from "@/lib/pessoas/store";
+import { getDashboardResumo, type DashboardResumo } from "@/lib/dashboard/actions";
 import { useAuth } from "@/lib/auth";
+
+const RESUMO_ZERO: DashboardResumo = {
+  total: 0,
+  venda: 0,
+  reexibicao: 0,
+  importacao: 0,
+  totalPagarReex: 0,
+  totalPagarVenda: 0,
+  valorPago: 0,
+  dcAberto: 0,
+  totalContratos: 0,
+  totalProdutos: 0,
+  totalPessoas: 0,
+};
 
 export const Route = createFileRoute("/_app/")({
   component: InicioPage,
@@ -17,34 +33,20 @@ export const Route = createFileRoute("/_app/")({
 
 function InicioPage() {
   const { user } = useAuth();
-  const conexos = useConexos();
-  const produtos = useProdutos();
-  const contratos = useContratos();
-  const pessoas = usePessoas();
+  const [data, setData] = useState<DashboardResumo>(RESUMO_ZERO);
 
-  const resumo = useMemo(() => {
-    const sum = (k: keyof (typeof conexos)[0]) =>
-      conexos.reduce((acc, c) => acc + (typeof c[k] === "number" ? (c[k] as number) : 0), 0);
-    const totalPagarReex = sum("totalPagarReexibicao");
-    const totalPagarVenda = sum("totalPagarVenda");
-    const valorPago = sum("valorPago");
-    const totalPagar = totalPagarReex + totalPagarVenda;
-    return {
-      total: conexos.length,
-      venda: conexos.filter((c) => c.origem === "VENDA").length,
-      reexibicao: conexos.filter((c) => c.origem === "REEXIBICAO").length,
-      importacao: conexos.filter((c) => c.origem === "IMPORTACAO").length,
-      totalPagarReex,
-      totalPagarVenda,
-      valorPago,
-      totalPagar,
-      pctPago: totalPagar > 0 ? Math.round((valorPago / totalPagar) * 100) : 0,
-      dcAberto: sum("dcBruto") - sum("dcPagos"),
-      totalContratos: contratos.length,
-      totalProdutos: produtos.length,
-      totalPessoas: pessoas.length,
-    };
-  }, [conexos, contratos, produtos, pessoas]);
+  useEffect(() => {
+    getDashboardResumo()
+      .then(setData)
+      .catch(() => {});
+  }, []);
+
+  const totalPagar = data.totalPagarReex + data.totalPagarVenda;
+  const resumo = {
+    ...data,
+    totalPagar,
+    pctPago: totalPagar > 0 ? Math.round((data.valorPago / totalPagar) * 100) : 0,
+  };
 
   const hora = new Date().getHours();
   const saudacao = hora < 12 ? "Bom dia" : hora < 18 ? "Boa tarde" : "Boa noite";
@@ -70,7 +72,10 @@ function InicioPage() {
           <h2 className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
             Conexos
           </h2>
-          <Link to="/conexos" className="flex items-center gap-1 text-xs text-muted-foreground hover:text-primary transition-colors">
+          <Link
+            to="/conexos"
+            className="flex items-center gap-1 text-xs text-muted-foreground hover:text-primary transition-colors"
+          >
             Ver todos <ArrowRight className="h-3 w-3" />
           </Link>
         </div>
@@ -86,21 +91,33 @@ function InicioPage() {
             href="/conexos"
             label="Venda"
             value={resumo.venda.toLocaleString("pt-BR")}
-            sub={resumo.total > 0 ? `${Math.round((resumo.venda / resumo.total) * 100)}% do total` : undefined}
+            sub={
+              resumo.total > 0
+                ? `${Math.round((resumo.venda / resumo.total) * 100)}% do total`
+                : undefined
+            }
             accent="violet"
           />
           <StatCard
             href="/conexos"
             label="Reexibição"
             value={resumo.reexibicao.toLocaleString("pt-BR")}
-            sub={resumo.total > 0 ? `${Math.round((resumo.reexibicao / resumo.total) * 100)}% do total` : undefined}
+            sub={
+              resumo.total > 0
+                ? `${Math.round((resumo.reexibicao / resumo.total) * 100)}% do total`
+                : undefined
+            }
             accent="amber"
           />
           <StatCard
             href="/conexos"
             label="Importação"
             value={resumo.importacao.toLocaleString("pt-BR")}
-            sub={resumo.total > 0 ? `${Math.round((resumo.importacao / resumo.total) * 100)}% do total` : undefined}
+            sub={
+              resumo.total > 0
+                ? `${Math.round((resumo.importacao / resumo.total) * 100)}% do total`
+                : undefined
+            }
             accent="teal"
           />
         </div>
@@ -141,9 +158,27 @@ function InicioPage() {
           Cadastros
         </h2>
         <div className="grid gap-3 sm:grid-cols-3">
-          <StatCard href="/contratos" label="Contratos" value={resumo.totalContratos.toLocaleString("pt-BR")} icon={FileText} accent="slate" />
-          <StatCard href="/produtos" label="Produtos" value={resumo.totalProdutos.toLocaleString("pt-BR")} icon={Package} accent="slate" />
-          <StatCard href="/cadastros/pessoas" label="Pessoas" value={resumo.totalPessoas.toLocaleString("pt-BR")} icon={Users} accent="slate" />
+          <StatCard
+            href="/contratos"
+            label="Contratos"
+            value={resumo.totalContratos.toLocaleString("pt-BR")}
+            icon={FileText}
+            accent="slate"
+          />
+          <StatCard
+            href="/produtos"
+            label="Produtos"
+            value={resumo.totalProdutos.toLocaleString("pt-BR")}
+            icon={Package}
+            accent="slate"
+          />
+          <StatCard
+            href="/cadastros/pessoas"
+            label="Pessoas"
+            value={resumo.totalPessoas.toLocaleString("pt-BR")}
+            icon={Users}
+            accent="slate"
+          />
         </div>
       </section>
     </div>
@@ -153,14 +188,14 @@ function InicioPage() {
 type Accent = "blue" | "violet" | "amber" | "teal" | "orange" | "green" | "red" | "slate";
 
 const ACCENT_DOT: Record<Accent, string> = {
-  blue:   "bg-blue-500",
+  blue: "bg-blue-500",
   violet: "bg-violet-500",
-  amber:  "bg-amber-500",
-  teal:   "bg-teal-500",
+  amber: "bg-amber-500",
+  teal: "bg-teal-500",
   orange: "bg-orange-500",
-  green:  "bg-emerald-500",
-  red:    "bg-red-500",
-  slate:  "bg-slate-400",
+  green: "bg-emerald-500",
+  red: "bg-red-500",
+  slate: "bg-slate-400",
 };
 
 function StatCard({

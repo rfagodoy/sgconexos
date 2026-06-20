@@ -179,7 +179,6 @@ function ConexosPage() {
 
   // ── Dados dos stores ──────────────────────────────────────────────────────
   const conexos = useConexos();
-  const audit = useConexosAudit();
   const produtos = useProdutos();
   const pessoas = usePessoas();
   const contratos = useContratos();
@@ -199,10 +198,6 @@ function ConexosPage() {
   const [pageSize, setPageSize] = useState(50);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [clipboardIds, setClipboardIds] = useState<string[]>([]);
-
-  // Estado da aba Auditoria (mesmo esquema de busca/paginação das demais tabelas)
-  const [auditBusca, setAuditBusca] = useState("");
-  const [auditPageSize, setAuditPageSize] = useState(50);
 
   // Diálogos
   const [rateioFor, setRateioFor] = useState<string | null>(null);
@@ -1348,67 +1343,6 @@ function ConexosPage() {
     setEstornoMotivo("Estorno de pagamento a maior");
   };
 
-  // ── COLUNAS DA AUDITORIA (usa o mesmo DataTable das demais tabelas) ────────
-  // Índice por id — evita .find() linear por linha sobre todos os produtos.
-  const produtosById = useMemo(() => new Map(produtos.map((p) => [p.id, p])), [produtos]);
-  const auditColumns = useMemo<ColumnDef<ConexoAudit>[]>(
-    () => [
-      {
-        id: "quando",
-        header: "Quando",
-        type: "text",
-        accessor: (a) => a.criadoEm,
-        width: 160,
-        render: (a) => <span className="tabular-nums">{fmtDateTime(a.criadoEm)}</span>,
-      },
-      {
-        id: "quem",
-        header: "Quem",
-        type: "text",
-        accessor: (a) => a.usuarioNome ?? a.usuario ?? "",
-        width: 180,
-      },
-      {
-        id: "produto",
-        header: "Produto",
-        type: "text",
-        accessor: (a) => produtosById.get(a.produtoId)?.titulo ?? a.produtoId,
-        width: 220,
-      },
-      {
-        id: "origem",
-        header: "Origem",
-        type: "enum",
-        accessor: (a) => ORIGEM_CONEXO_LABEL[a.origem],
-        width: 130,
-        enumOptions: ["Venda", "Reexibição", "Importação"],
-      },
-      {
-        id: "tipo",
-        header: "Tipo",
-        type: "enum",
-        accessor: (a) => a.tipo ?? "",
-        width: 130,
-        enumOptions: ["GERACAO", "IMPORTACAO", "COMPLEMENTO", "ATUALIZACAO"],
-      },
-      {
-        id: "quantidade",
-        header: "Qtd.",
-        type: "number",
-        accessor: (a) => a.quantidade,
-        width: 90,
-      },
-      {
-        id: "detalhes",
-        header: "Detalhes",
-        type: "text",
-        accessor: (a) => a.detalhes ?? "",
-        width: 460,
-      },
-    ],
-    [produtosById],
-  );
-
   // ── JSX ───────────────────────────────────────────────────────────────────
   return (
     <div className="flex h-full flex-col">
@@ -1650,56 +1584,9 @@ function ConexosPage() {
 
         {/* ── ABA AUDITORIA ────────────────────────────────────────────────── */}
         <TabsContent value="auditoria" className="mt-0 flex min-h-0 flex-1 flex-col gap-3">
-          {/* Toolbar inline (padrão do sistema) */}
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                placeholder="Busca na auditoria..."
-                value={auditBusca}
-                onChange={(e) => setAuditBusca(e.target.value)}
-                className="h-8 w-56 pl-7 text-sm"
-              />
-            </div>
-            <Select
-              value={auditPageSize === PAGE_SIZE_ALL ? "all" : String(auditPageSize)}
-              onValueChange={(v) => setAuditPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
-            >
-              <SelectTrigger className="h-8 w-28 text-sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {PAGE_SIZES.map((n) => (
-                  <SelectItem key={n} value={String(n)}>
-                    {n} / página
-                  </SelectItem>
-                ))}
-                <SelectItem value="all">Todos</SelectItem>
-              </SelectContent>
-            </Select>
-            <span className="ml-auto text-xs text-muted-foreground">
-              Histórico de gerações, importações e alterações de conexos.
-            </span>
-          </div>
-
-          {audit.length === 0 ? (
-            <div className="rounded-md border">
-              <EmptyState
-                icon={History}
-                title="Sem registros de auditoria"
-                description="Quando você gerar ou importar conexos, o histórico será exibido aqui."
-              />
-            </div>
-          ) : (
-            <DataTable<ConexoAudit>
-              rows={audit}
-              columns={auditColumns}
-              search={auditBusca}
-              pageSize={auditPageSize}
-              getRowId={(a) => a.id}
-              fill
-            />
-          )}
+          {/* Conteúdo num componente próprio: a auditoria só é carregada do
+              banco quando esta aba é aberta (o Radix desmonta abas inativas). */}
+          <AuditoriaTab />
         </TabsContent>
       </Tabs>
 
@@ -2038,5 +1925,128 @@ function ConexosPage() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+// ── ABA AUDITORIA ────────────────────────────────────────────────────────────
+// Componente próprio para que `useConexosAudit()` (e portanto o fetch da
+// auditoria) só rode quando a aba é aberta — o Radix desmonta abas inativas.
+function AuditoriaTab() {
+  const audit = useConexosAudit();
+  const produtos = useProdutos();
+  const [auditBusca, setAuditBusca] = useState("");
+  const [auditPageSize, setAuditPageSize] = useState(50);
+
+  const produtosById = useMemo(() => new Map(produtos.map((p) => [p.id, p])), [produtos]);
+  const auditColumns = useMemo<ColumnDef<ConexoAudit>[]>(
+    () => [
+      {
+        id: "quando",
+        header: "Quando",
+        type: "text",
+        accessor: (a) => a.criadoEm,
+        width: 160,
+        render: (a) => <span className="tabular-nums">{fmtDateTime(a.criadoEm)}</span>,
+      },
+      {
+        id: "quem",
+        header: "Quem",
+        type: "text",
+        accessor: (a) => a.usuarioNome ?? a.usuario ?? "",
+        width: 180,
+      },
+      {
+        id: "produto",
+        header: "Produto",
+        type: "text",
+        accessor: (a) => produtosById.get(a.produtoId)?.titulo ?? a.produtoId,
+        width: 220,
+      },
+      {
+        id: "origem",
+        header: "Origem",
+        type: "enum",
+        accessor: (a) => ORIGEM_CONEXO_LABEL[a.origem],
+        width: 130,
+        enumOptions: ["Venda", "Reexibição", "Importação"],
+      },
+      {
+        id: "tipo",
+        header: "Tipo",
+        type: "enum",
+        accessor: (a) => a.tipo ?? "",
+        width: 130,
+        enumOptions: ["GERACAO", "IMPORTACAO", "COMPLEMENTO", "ATUALIZACAO"],
+      },
+      {
+        id: "quantidade",
+        header: "Qtd.",
+        type: "number",
+        accessor: (a) => a.quantidade,
+        width: 90,
+      },
+      {
+        id: "detalhes",
+        header: "Detalhes",
+        type: "text",
+        accessor: (a) => a.detalhes ?? "",
+        width: 460,
+      },
+    ],
+    [produtosById],
+  );
+
+  return (
+    <>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            placeholder="Busca na auditoria..."
+            value={auditBusca}
+            onChange={(e) => setAuditBusca(e.target.value)}
+            className="h-8 w-56 pl-7 text-sm"
+          />
+        </div>
+        <Select
+          value={auditPageSize === PAGE_SIZE_ALL ? "all" : String(auditPageSize)}
+          onValueChange={(v) => setAuditPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
+        >
+          <SelectTrigger className="h-8 w-28 text-sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {PAGE_SIZES.map((n) => (
+              <SelectItem key={n} value={String(n)}>
+                {n} / página
+              </SelectItem>
+            ))}
+            <SelectItem value="all">Todos</SelectItem>
+          </SelectContent>
+        </Select>
+        <span className="ml-auto text-xs text-muted-foreground">
+          Histórico de gerações, importações e alterações de conexos (1.000 mais recentes).
+        </span>
+      </div>
+
+      {audit.length === 0 ? (
+        <div className="rounded-md border">
+          <EmptyState
+            icon={History}
+            title="Sem registros de auditoria"
+            description="Quando você gerar ou importar conexos, o histórico será exibido aqui."
+          />
+        </div>
+      ) : (
+        <DataTable<ConexoAudit>
+          rows={audit}
+          columns={auditColumns}
+          search={auditBusca}
+          pageSize={auditPageSize}
+          getRowId={(a) => a.id}
+          fill
+        />
+      )}
+    </>
   );
 }

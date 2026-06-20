@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { conexos as conexosTable, conexosAudit as auditTable } from "@/db/schema";
@@ -65,7 +65,10 @@ const conexoSchema = z.object({
   dcAbertoAte: z.string().optional().nullable(),
   dcAberto: z.number().optional().nullable(),
   dcPagos: z.number().optional().nullable(),
-  customFields: z.record(z.union([z.string(), z.number(), z.boolean(), z.null()])).optional().nullable(),
+  customFields: z
+    .record(z.union([z.string(), z.number(), z.boolean(), z.null()]))
+    .optional()
+    .nullable(),
 });
 
 const auditSchema = z.object({
@@ -143,7 +146,8 @@ function mapConexo(row: typeof conexosTable.$inferSelect): Conexo {
     dcAbertoAte: row.dcAbertoAte ?? undefined,
     dcAberto: row.dcAberto ?? undefined,
     dcPagos: row.dcPagos ?? undefined,
-    customFields: (row.customFields as Record<string, string | number | boolean | null>) ?? undefined,
+    customFields:
+      (row.customFields as Record<string, string | number | boolean | null>) ?? undefined,
   };
 }
 
@@ -228,61 +232,61 @@ function conexoToRow(c: z.infer<typeof conexoSchema>) {
 
 // Colunas que podem ser atualizadas no upsert (exclui id e criadoEm)
 const CONEXO_UPDATE_SET = {
-  produtoId:                            sql`excluded.produto_id`,
-  contratoId:                           sql`excluded.contrato_id`,
-  elencoItemId:                         sql`excluded.elenco_item_id`,
-  pessoaId:                             sql`excluded.pessoa_id`,
-  funcaoId:                             sql`excluded.funcao_id`,
-  papel:                                sql`excluded.papel`,
-  origem:                               sql`excluded.origem`,
-  licenciamentoId:                      sql`excluded.licenciamento_id`,
-  reexibicaoId:                         sql`excluded.reexibicao_id`,
-  bloqueado:                            sql`excluded.bloqueado`,
-  complementoDeId:                      sql`excluded.complemento_de_id`,
-  motivoComplemento:                    sql`excluded.motivo_complemento`,
-  dataInicioGravacao:                   sql`excluded.data_inicio_gravacao`,
-  orcamentoId:                          sql`excluded.orcamento_id`,
-  origemDespesaId:                      sql`excluded.origem_despesa_id`,
-  tipoSolicitacaoId:                    sql`excluded.tipo_solicitacao_id`,
-  situacaoPagamentoId:                  sql`excluded.situacao_pagamento_id`,
-  indiceReajusteId:                     sql`excluded.indice_reajuste_id`,
-  empresaContratadaId:                  sql`excluded.empresa_contratada_id`,
-  cnpjCpf:                              sql`excluded.cnpj_cpf`,
-  numeroAP:                             sql`excluded.numero_ap`,
-  dataSolicitacao:                      sql`excluded.data_solicitacao`,
-  dataBaseAtualizacao:                  sql`excluded.data_base_atualizacao`,
-  observacoes:                          sql`excluded.observacoes`,
-  formaParticipacao:                    sql`excluded.forma_participacao`,
-  ordem:                                sql`excluded.ordem`,
-  baseCalculoTipo:                      sql`excluded.base_calculo_tipo`,
-  baseCalculo:                          sql`excluded.base_calculo`,
-  mediaCriacaoDirecao:                  sql`excluded.media_criacao_direcao`,
-  percSobreVenda:                       sql`excluded.perc_sobre_venda`,
-  percSobreReexibicao:                  sql`excluded.perc_sobre_reexibicao`,
-  percSobreReexibicaoParcial:           sql`excluded.perc_sobre_reexibicao_parcial`,
-  percCalculado:                        sql`excluded.perc_calculado`,
-  mediaUltimas12:                       sql`excluded.media_ultimas_12`,
-  valorRetribuicaoMensal:               sql`excluded.valor_retribuicao_mensal`,
-  totalPagoAplicacao:                   sql`excluded.total_pago_aplicacao`,
-  totalPagoAplicacaoElenco:             sql`excluded.total_pago_aplicacao_elenco`,
-  totalPagarReexibicao:                 sql`excluded.total_pagar_reexibicao`,
-  totalPagarVenda:                      sql`excluded.total_pagar_venda`,
-  valorPagarReexibicaoDirCriacao:       sql`excluded.valor_pagar_reexibicao_dir_criacao`,
-  valorPagarReexibicaoElenco:           sql`excluded.valor_pagar_reexibicao_elenco`,
-  valorPagarVendaDirCriacao:            sql`excluded.valor_pagar_venda_dir_criacao`,
-  valorPagarVendaElenco:                sql`excluded.valor_pagar_venda_elenco`,
-  valorPago:                            sql`excluded.valor_pago`,
-  valorAtualizadoReexibicao:            sql`excluded.valor_atualizado_reexibicao`,
+  produtoId: sql`excluded.produto_id`,
+  contratoId: sql`excluded.contrato_id`,
+  elencoItemId: sql`excluded.elenco_item_id`,
+  pessoaId: sql`excluded.pessoa_id`,
+  funcaoId: sql`excluded.funcao_id`,
+  papel: sql`excluded.papel`,
+  origem: sql`excluded.origem`,
+  licenciamentoId: sql`excluded.licenciamento_id`,
+  reexibicaoId: sql`excluded.reexibicao_id`,
+  bloqueado: sql`excluded.bloqueado`,
+  complementoDeId: sql`excluded.complemento_de_id`,
+  motivoComplemento: sql`excluded.motivo_complemento`,
+  dataInicioGravacao: sql`excluded.data_inicio_gravacao`,
+  orcamentoId: sql`excluded.orcamento_id`,
+  origemDespesaId: sql`excluded.origem_despesa_id`,
+  tipoSolicitacaoId: sql`excluded.tipo_solicitacao_id`,
+  situacaoPagamentoId: sql`excluded.situacao_pagamento_id`,
+  indiceReajusteId: sql`excluded.indice_reajuste_id`,
+  empresaContratadaId: sql`excluded.empresa_contratada_id`,
+  cnpjCpf: sql`excluded.cnpj_cpf`,
+  numeroAP: sql`excluded.numero_ap`,
+  dataSolicitacao: sql`excluded.data_solicitacao`,
+  dataBaseAtualizacao: sql`excluded.data_base_atualizacao`,
+  observacoes: sql`excluded.observacoes`,
+  formaParticipacao: sql`excluded.forma_participacao`,
+  ordem: sql`excluded.ordem`,
+  baseCalculoTipo: sql`excluded.base_calculo_tipo`,
+  baseCalculo: sql`excluded.base_calculo`,
+  mediaCriacaoDirecao: sql`excluded.media_criacao_direcao`,
+  percSobreVenda: sql`excluded.perc_sobre_venda`,
+  percSobreReexibicao: sql`excluded.perc_sobre_reexibicao`,
+  percSobreReexibicaoParcial: sql`excluded.perc_sobre_reexibicao_parcial`,
+  percCalculado: sql`excluded.perc_calculado`,
+  mediaUltimas12: sql`excluded.media_ultimas_12`,
+  valorRetribuicaoMensal: sql`excluded.valor_retribuicao_mensal`,
+  totalPagoAplicacao: sql`excluded.total_pago_aplicacao`,
+  totalPagoAplicacaoElenco: sql`excluded.total_pago_aplicacao_elenco`,
+  totalPagarReexibicao: sql`excluded.total_pagar_reexibicao`,
+  totalPagarVenda: sql`excluded.total_pagar_venda`,
+  valorPagarReexibicaoDirCriacao: sql`excluded.valor_pagar_reexibicao_dir_criacao`,
+  valorPagarReexibicaoElenco: sql`excluded.valor_pagar_reexibicao_elenco`,
+  valorPagarVendaDirCriacao: sql`excluded.valor_pagar_venda_dir_criacao`,
+  valorPagarVendaElenco: sql`excluded.valor_pagar_venda_elenco`,
+  valorPago: sql`excluded.valor_pago`,
+  valorAtualizadoReexibicao: sql`excluded.valor_atualizado_reexibicao`,
   valorAtualizadoReexibicaoMesCorrente: sql`excluded.valor_atualizado_reexibicao_mes_corrente`,
-  valorAtualizadoVenda:                 sql`excluded.valor_atualizado_venda`,
-  valorVariacaoReexibicao:              sql`excluded.valor_variacao_reexibicao`,
-  valorVariacaoVenda:                   sql`excluded.valor_variacao_venda`,
-  variacao:                             sql`excluded.variacao`,
-  dcBruto:                              sql`excluded.dc_bruto`,
-  dcAbertoAte:                          sql`excluded.dc_aberto_ate`,
-  dcAberto:                             sql`excluded.dc_aberto`,
-  dcPagos:                              sql`excluded.dc_pagos`,
-  customFields:                         sql`excluded.custom_fields`,
+  valorAtualizadoVenda: sql`excluded.valor_atualizado_venda`,
+  valorVariacaoReexibicao: sql`excluded.valor_variacao_reexibicao`,
+  valorVariacaoVenda: sql`excluded.valor_variacao_venda`,
+  variacao: sql`excluded.variacao`,
+  dcBruto: sql`excluded.dc_bruto`,
+  dcAbertoAte: sql`excluded.dc_aberto_ate`,
+  dcAberto: sql`excluded.dc_aberto`,
+  dcPagos: sql`excluded.dc_pagos`,
+  customFields: sql`excluded.custom_fields`,
 };
 
 function chunks<T>(arr: T[], size: number): T[][] {
@@ -296,14 +300,25 @@ function chunks<T>(arr: T[], size: number): T[][] {
 export const listConexos = createServerFn({ method: "GET" }).handler(async () => {
   // Ordena por ID numérico (os IDs são inteiros sequenciais em texto): ordena
   // por comprimento e depois pelo valor, evitando ordem lexicográfica (1,10,2…).
-  const rows = await db.select().from(conexosTable).orderBy(sql`length(${conexosTable.id}), ${conexosTable.id}`);
+  const rows = await db
+    .select()
+    .from(conexosTable)
+    .orderBy(sql`length(${conexosTable.id}), ${conexosTable.id}`);
   return rows.map(mapConexo);
 });
 
-export const listConexosAudit = createServerFn({ method: "GET" }).handler(async () => {
-  const rows = await db.select().from(auditTable).orderBy(auditTable.criadoEm);
-  return rows.map(mapAudit);
-});
+export const listConexosAudit = createServerFn({ method: "GET" })
+  .validator(z.object({ limit: z.number().int().positive().max(5000).optional() }))
+  .handler(async ({ data }) => {
+    // Mais recentes primeiro, limitado (auditoria cresce sem limite). O
+    // histórico além do limite fica para a paginação server-side (Entrega 2).
+    const rows = await db
+      .select()
+      .from(auditTable)
+      .orderBy(desc(auditTable.criadoEm))
+      .limit(data.limit ?? 1000);
+    return rows.map(mapAudit);
+  });
 
 export const upsertConexo = createServerFn({ method: "POST" })
   .validator(conexoSchema)
@@ -373,13 +388,15 @@ export const deleteConexosByIds = createServerFn({ method: "POST" })
  * e insere os novos — tudo em uma única transação para garantir atomicidade.
  */
 export const substituirConexos = createServerFn({ method: "POST" })
-  .validator(z.object({
-    produtoId: z.string(),
-    origem: z.enum(["VENDA", "REEXIBICAO", "IMPORTACAO"]),
-    reexibicaoId: z.string().optional().nullable(),
-    novos: z.array(conexoSchema),
-    auditEntry: auditSchema,
-  }))
+  .validator(
+    z.object({
+      produtoId: z.string(),
+      origem: z.enum(["VENDA", "REEXIBICAO", "IMPORTACAO"]),
+      reexibicaoId: z.string().optional().nullable(),
+      novos: z.array(conexoSchema),
+      auditEntry: auditSchema,
+    }),
+  )
   .handler(async ({ data }) => {
     await db.transaction(async (tx) => {
       const cond = data.reexibicaoId
@@ -388,10 +405,7 @@ export const substituirConexos = createServerFn({ method: "POST" })
             eq(conexosTable.origem, data.origem),
             eq(conexosTable.reexibicaoId, data.reexibicaoId),
           )
-        : and(
-            eq(conexosTable.produtoId, data.produtoId),
-            eq(conexosTable.origem, data.origem),
-          );
+        : and(eq(conexosTable.produtoId, data.produtoId), eq(conexosTable.origem, data.origem));
 
       await tx.delete(conexosTable).where(cond);
 
@@ -422,18 +436,21 @@ export const substituirConexos = createServerFn({ method: "POST" })
 export const upsertConexoAudit = createServerFn({ method: "POST" })
   .validator(auditSchema)
   .handler(async ({ data }) => {
-    await db.insert(auditTable).values({
-      id: data.id,
-      produtoId: data.produtoId,
-      origem: data.origem,
-      quantidade: data.quantidade,
-      detalhes: data.detalhes ?? null,
-      criadoEm: new Date(data.criadoEm),
-      usuario: data.usuario ?? null,
-      usuarioNome: data.usuarioNome ?? null,
-      tipo: data.tipo ?? null,
-      arquivoNome: data.arquivoNome ?? null,
-      erros: data.erros ?? null,
-      avisos: data.avisos ?? null,
-    }).onConflictDoNothing();
+    await db
+      .insert(auditTable)
+      .values({
+        id: data.id,
+        produtoId: data.produtoId,
+        origem: data.origem,
+        quantidade: data.quantidade,
+        detalhes: data.detalhes ?? null,
+        criadoEm: new Date(data.criadoEm),
+        usuario: data.usuario ?? null,
+        usuarioNome: data.usuarioNome ?? null,
+        tipo: data.tipo ?? null,
+        arquivoNome: data.arquivoNome ?? null,
+        erros: data.erros ?? null,
+        avisos: data.avisos ?? null,
+      })
+      .onConflictDoNothing();
   });
