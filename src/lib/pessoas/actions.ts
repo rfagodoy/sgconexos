@@ -73,7 +73,7 @@ function makeVals(d: z.infer<typeof pessoaSchema>) {
 
 export const listPessoas = createServerFn({ method: "GET" })
   .handler(async () => {
-    const rows = await db.select().from(pessoas).orderBy(pessoas.criadoEm);
+    const rows = await db.select().from(pessoas).orderBy(pessoas.nome);
     return rows.map(mapRow);
   });
 

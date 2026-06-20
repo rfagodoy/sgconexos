@@ -294,7 +294,9 @@ function chunks<T>(arr: T[], size: number): T[][] {
 // ─── Server functions ─────────────────────────────────────────────────────────
 
 export const listConexos = createServerFn({ method: "GET" }).handler(async () => {
-  const rows = await db.select().from(conexosTable).orderBy(conexosTable.criadoEm);
+  // Ordena por ID numérico (os IDs são inteiros sequenciais em texto): ordena
+  // por comprimento e depois pelo valor, evitando ordem lexicográfica (1,10,2…).
+  const rows = await db.select().from(conexosTable).orderBy(sql`length(${conexosTable.id}), ${conexosTable.id}`);
   return rows.map(mapConexo);
 });
 

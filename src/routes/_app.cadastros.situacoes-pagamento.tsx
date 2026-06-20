@@ -7,7 +7,7 @@ export const Route = createFileRoute("/_app/cadastros/situacoes-pagamento")({
     <LookupCrud
       title="Situações de pagamento"
       description="Estados possíveis de pagamento de um registro de conexo."
-      nomeLabel="Origem / Situação"
+      nomeLabel="Situação"
       nameMaxLength={100}
       store={situacoesPagamentoStore}
       permissionPrefix="cadastros.situacoes_pagamento"

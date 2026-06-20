@@ -4,14 +4,29 @@ import { Plus, Eye, Pencil, Trash2, Power, PowerOff, MoreHorizontal } from "luci
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
-  DropdownMenuSeparator, DropdownMenuTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { RecordStatus } from "@/components/ui/status-badge";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
@@ -20,7 +35,10 @@ import { ViewsButton, useTableViews } from "@/components/ui/table-views";
 import { useColumnOrder } from "@/hooks/use-column-order";
 import { toast } from "sonner";
 import {
-  useContratos, useContratosLoading, deleteContrato, toggleStatusContrato,
+  useContratos,
+  useContratosLoading,
+  deleteContrato,
+  toggleStatusContrato,
 } from "@/lib/contratos/store";
 import type { Contrato } from "@/lib/contratos/types";
 import { TIPO_CONTRATO_LABEL } from "@/lib/contratos/types";
@@ -60,161 +78,193 @@ function ContratosListPage() {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const { views, saveView, deleteView } = useTableViews("contratos:views:v1");
 
-  const columns = useMemo<ColumnDef<Contrato>[]>(() => [
-    {
-      id: "numeroContrato",
-      header: "Número",
-      type: "text",
-      accessor: (c) => c.numeroContrato,
-      width: 160,
-      sticky: true,
-      render: (c) => (
-        <Link to="/contratos/$id" params={{ id: c.id }} className="font-medium font-mono hover:underline">
-          {c.numeroContrato || <span className="text-muted-foreground font-sans">s/n</span>}
-        </Link>
-      ),
-    },
-    {
-      id: "numeroSUse",
-      header: "Nº sUse",
-      type: "text",
-      accessor: (c) => c.numeroContratoSUse || c.numeroContratoSUseLicenciamento || "",
-      width: 180,
-    },
-    {
-      id: "tipoContrato",
-      header: "Tipo",
-      type: "enum",
-      accessor: (c) => TIPO_CONTRATO_LABEL[c.tipoContrato],
-      enumOptions: Object.values(TIPO_CONTRATO_LABEL),
-      width: 160,
-      render: (c) => {
-        const isServicos = c.tipoContrato === "SERVICOS_ARTISTICOS";
-        return (
-          <Badge className={cn(
-            "px-1.5 py-0 text-[11px] font-medium",
-            isServicos
-              ? "bg-indigo-100 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950 dark:text-indigo-400"
-              : "bg-amber-100 text-amber-800 hover:bg-amber-100 dark:bg-amber-950 dark:text-amber-400",
-          )}>
-            {TIPO_CONTRATO_LABEL[c.tipoContrato]}
-          </Badge>
-        );
+  const columns = useMemo<ColumnDef<Contrato>[]>(
+    () => [
+      {
+        id: "numeroContrato",
+        header: "Número",
+        type: "text",
+        accessor: (c) => c.numeroContrato,
+        width: 160,
+        sticky: true,
+        render: (c) => (
+          <Link
+            to="/contratos/$id"
+            params={{ id: c.id }}
+            className="font-medium font-mono hover:underline"
+          >
+            {c.numeroContrato || <span className="text-muted-foreground font-sans">s/n</span>}
+          </Link>
+        ),
       },
-    },
-    {
-      id: "envolvidos",
-      header: "Envolvidos",
-      type: "text",
-      accessor: (c) =>
-        c.partes.map((p) => pessoas.find((x) => x.id === p.pessoaId)?.nome ?? "").filter(Boolean).join(", "),
-      width: 240,
-    },
-    {
-      id: "inicioVigencia",
-      header: "Início vigência",
-      type: "date",
-      accessor: (c) => c.inicioVigencia,
-      width: 130,
-    },
-    {
-      id: "terminoVigencia",
-      header: "Término vigência",
-      type: "date",
-      accessor: (c) => c.terminoVigencia,
-      width: 130,
-    },
-    {
-      id: "dataAssinatura",
-      header: "Assinatura",
-      type: "date",
-      accessor: (c) => c.dataAssinatura,
-      width: 110,
-    },
-    {
-      id: "moeda",
-      header: "Moeda",
-      type: "enum",
-      accessor: (c) => moedas.find((m) => m.id === c.moedaId)?.codigo ?? "",
-      enumOptions: moedas.map((m) => m.codigo),
-      width: 80,
-    },
-    {
-      id: "paisOrigem",
-      header: "País",
-      type: "enum",
-      accessor: (c) => paises.find((p) => p.id === c.paisOrigemId)?.nome ?? "",
-      enumOptions: paises.map((p) => p.nome),
-      width: 120,
-    },
-    {
-      id: "status",
-      header: "Status",
-      type: "enum",
-      accessor: (c) => c.status,
-      enumOptions: ["ATIVO", "INATIVO"],
-      width: 90,
-      render: (c) => <RecordStatus status={c.status} />,
-    },
-    {
-      id: "_actions",
-      header: "",
-      type: "text",
-      accessor: () => "",
-      width: 44,
-      render: (c) => (
-        <div onClick={(e) => e.stopPropagation()}>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
-                <MoreHorizontal className="h-3.5 w-3.5" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => navigate({ to: "/contratos/$id", params: { id: c.id } })}>
-                <Eye /> Visualizar
-              </DropdownMenuItem>
-              {canAlterar && (
-                <DropdownMenuItem onClick={() => navigate({ to: "/contratos/$id/editar", params: { id: c.id } })}>
-                  <Pencil /> Editar
-                </DropdownMenuItem>
+      {
+        id: "numeroSUse",
+        header: "Nº sUse",
+        type: "text",
+        accessor: (c) => c.numeroContratoSUse || c.numeroContratoSUseLicenciamento || "",
+        width: 180,
+      },
+      {
+        id: "tipoContrato",
+        header: "Tipo",
+        type: "enum",
+        accessor: (c) => TIPO_CONTRATO_LABEL[c.tipoContrato],
+        enumOptions: Object.values(TIPO_CONTRATO_LABEL),
+        width: 160,
+        render: (c) => {
+          const isServicos = c.tipoContrato === "SERVICOS_ARTISTICOS";
+          return (
+            <Badge
+              className={cn(
+                "px-1.5 py-0 text-[11px] font-medium",
+                isServicos
+                  ? "bg-indigo-100 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950 dark:text-indigo-400"
+                  : "bg-amber-100 text-amber-800 hover:bg-amber-100 dark:bg-amber-950 dark:text-amber-400",
               )}
-              {canAlterar && (
-                <DropdownMenuItem onClick={() => {
-                  toggleStatusContrato(c.id);
-                  toast.success(c.status === "ATIVO" ? "Contrato inativado." : "Contrato ativado.");
-                }}>
-                  {c.status === "ATIVO" ? <><PowerOff /> Inativar</> : <><Power /> Ativar</>}
+            >
+              {TIPO_CONTRATO_LABEL[c.tipoContrato]}
+            </Badge>
+          );
+        },
+      },
+      {
+        id: "envolvidos",
+        header: "Envolvidos",
+        type: "text",
+        accessor: (c) =>
+          c.partes
+            .map((p) => pessoas.find((x) => x.id === p.pessoaId)?.nome ?? "")
+            .filter(Boolean)
+            .join(", "),
+        width: 240,
+        grow: true,
+      },
+      {
+        id: "inicioVigencia",
+        header: "Início vigência",
+        type: "date",
+        accessor: (c) => c.inicioVigencia,
+        width: 130,
+      },
+      {
+        id: "terminoVigencia",
+        header: "Término vigência",
+        type: "date",
+        accessor: (c) => c.terminoVigencia,
+        width: 130,
+      },
+      {
+        id: "dataAssinatura",
+        header: "Assinatura",
+        type: "date",
+        accessor: (c) => c.dataAssinatura,
+        width: 110,
+      },
+      {
+        id: "moeda",
+        header: "Moeda",
+        type: "enum",
+        accessor: (c) => moedas.find((m) => m.id === c.moedaId)?.codigo ?? "",
+        enumOptions: moedas.map((m) => m.codigo),
+        width: 80,
+      },
+      {
+        id: "paisOrigem",
+        header: "País",
+        type: "enum",
+        accessor: (c) => paises.find((p) => p.id === c.paisOrigemId)?.nome ?? "",
+        enumOptions: paises.map((p) => p.nome),
+        width: 120,
+      },
+      {
+        id: "status",
+        header: "Status",
+        type: "enum",
+        accessor: (c) => c.status,
+        enumOptions: ["ATIVO", "INATIVO"],
+        width: 90,
+        render: (c) => <RecordStatus status={c.status} />,
+      },
+      {
+        id: "_actions",
+        header: "",
+        type: "text",
+        accessor: () => "",
+        width: 44,
+        render: (c) => (
+          <div onClick={(e) => e.stopPropagation()}>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
+                  <MoreHorizontal className="h-3.5 w-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  onClick={() => navigate({ to: "/contratos/$id", params: { id: c.id } })}
+                >
+                  <Eye /> Visualizar
                 </DropdownMenuItem>
-              )}
-              {canExcluir && (
-                <>
-                  <DropdownMenuSeparator />
+                {canAlterar && (
                   <DropdownMenuItem
-                    className="text-destructive focus:text-destructive"
-                    onClick={() => setConfirmDelete(c.id)}
+                    onClick={() => navigate({ to: "/contratos/$id/editar", params: { id: c.id } })}
                   >
-                    <Trash2 /> Excluir
+                    <Pencil /> Editar
                   </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      ),
-    },
-  ], [pessoas, moedas, paises, navigate]);
+                )}
+                {canAlterar && (
+                  <DropdownMenuItem
+                    onClick={() => {
+                      toggleStatusContrato(c.id);
+                      toast.success(
+                        c.status === "ATIVO" ? "Contrato inativado." : "Contrato ativado.",
+                      );
+                    }}
+                  >
+                    {c.status === "ATIVO" ? (
+                      <>
+                        <PowerOff /> Inativar
+                      </>
+                    ) : (
+                      <>
+                        <Power /> Ativar
+                      </>
+                    )}
+                  </DropdownMenuItem>
+                )}
+                {canExcluir && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      className="text-destructive focus:text-destructive"
+                      onClick={() => setConfirmDelete(c.id)}
+                    >
+                      <Trash2 /> Excluir
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        ),
+      },
+    ],
+    [pessoas, moedas, paises, navigate],
+  );
 
   const { orderedColumns, handleColumnReorder } = useColumnOrder("contratos:col-order:v1", columns);
 
-  if (!has("contratos.visualizar")) return <PermissionGuard permission="contratos.visualizar">{null}</PermissionGuard>;
+  if (!has("contratos.visualizar"))
+    return <PermissionGuard permission="contratos.visualizar">{null}</PermissionGuard>;
 
   if (isLoading) {
     return (
       <div className="space-y-4">
         <div>
           <h1 className="text-lg font-semibold tracking-tight title-gradient">Contratos</h1>
-          <p className="text-xs text-muted-foreground">Gestão de contratos de venda e de serviços artísticos.</p>
+          <p className="text-xs text-muted-foreground">
+            Gestão de contratos de venda e de serviços artísticos.
+          </p>
         </div>
         <TableSkeleton columns={10} rows={6} />
       </div>
@@ -222,8 +272,8 @@ function ContratosListPage() {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex h-full flex-col gap-4">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold tracking-tight title-gradient">Contratos</h1>
           <p className="text-xs text-muted-foreground">
@@ -241,9 +291,15 @@ function ContratosListPage() {
             value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
             onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
           >
-            <SelectTrigger className="h-8 text-sm w-28"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-8 text-sm w-28">
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent>
-              {PAGE_SIZES.map((n) => <SelectItem key={n} value={String(n)}>{n} / página</SelectItem>)}
+              {PAGE_SIZES.map((n) => (
+                <SelectItem key={n} value={String(n)}>
+                  {n} / página
+                </SelectItem>
+              ))}
               <SelectItem value="all">Todos</SelectItem>
             </SelectContent>
           </Select>
@@ -272,6 +328,7 @@ function ContratosListPage() {
         filters={filters}
         onFiltersChange={setFilters}
         onColumnReorder={handleColumnReorder}
+        fill
       />
 
       <AlertDialog open={!!confirmDelete} onOpenChange={(open) => !open && setConfirmDelete(null)}>
@@ -286,7 +343,10 @@ function ContratosListPage() {
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                if (confirmDelete) { deleteContrato(confirmDelete); toast.success("Contrato excluído."); }
+                if (confirmDelete) {
+                  deleteContrato(confirmDelete);
+                  toast.success("Contrato excluído.");
+                }
                 setConfirmDelete(null);
               }}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"

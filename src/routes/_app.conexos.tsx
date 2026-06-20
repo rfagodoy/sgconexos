@@ -920,210 +920,195 @@ function ConexosPage() {
 
   // ── JSX ───────────────────────────────────────────────────────────────────
   return (
-    <div className="space-y-6">
+    <div className="flex h-full flex-col">
 
-      {/* Cabeçalho da página */}
-      <div className="flex flex-wrap items-end justify-between gap-3 border-b pb-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary/10 text-primary">
-              <TableIcon className="h-4 w-4" />
-            </div>
-            <h1 className="text-2xl font-semibold tracking-tight">Conexos</h1>
+      <Tabs defaultValue="consulta" className="flex h-full min-h-0 flex-col gap-3">
+        {/* Cabeçalho no padrão do sistema: título compacto + abas à direita */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-lg font-semibold tracking-tight title-gradient">Conexos</h1>
+            <p className="text-xs text-muted-foreground">
+              Tela central de consulta e manutenção de direitos conexos gerados por venda, reexibição ou importação.
+            </p>
           </div>
-          <p className="text-sm text-muted-foreground">
-            Tela central de consulta e manutenção de direitos conexos gerados por venda, reexibição ou importação.
-          </p>
+          <TabsList>
+            <TabsTrigger value="consulta"><TableIcon className="mr-2 h-4 w-4" /> Consulta</TabsTrigger>
+            <TabsTrigger value="auditoria"><ScrollText className="mr-2 h-4 w-4" /> Auditoria</TabsTrigger>
+          </TabsList>
         </div>
-      </div>
-
-      <Tabs defaultValue="consulta" className="space-y-4">
-        <TabsList>
-          <TabsTrigger value="consulta"><TableIcon className="mr-2 h-4 w-4" /> Consulta</TabsTrigger>
-          <TabsTrigger value="auditoria"><ScrollText className="mr-2 h-4 w-4" /> Auditoria</TabsTrigger>
-        </TabsList>
 
         {/* ── ABA CONSULTA ────────────────────────────────────────────────── */}
-        <TabsContent value="consulta" className="space-y-3">
+        <TabsContent value="consulta" className="mt-0 flex min-h-0 flex-1 flex-col gap-3">
 
-          {/* Toolbar unificada */}
-          <Card className="border-muted-foreground/10 shadow-sm">
-            {/* Linha principal: busca, paginação, export/import, colunas, visões */}
-            <CardContent className="flex flex-wrap items-center gap-2 py-3">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  placeholder="Busca global..."
-                  value={busca}
-                  onChange={(e) => setBusca(e.target.value)}
-                  className="h-9 w-72 pl-7"
-                />
-              </div>
-
-              <Select
-                value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
-                onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
-              >
-                <SelectTrigger className="h-9 w-32"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {PAGE_SIZES.map((n) => (
-                    <SelectItem key={n} value={String(n)}>{n} / página</SelectItem>
-                  ))}
-                  <SelectItem value="all">Todos</SelectItem>
-                </SelectContent>
-              </Select>
-
-              {canExportar && (
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button variant="outline" size="sm" className="h-9" onClick={exportar}>
-                        <Download className="mr-1 h-4 w-4" /> Exportar XLS
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      <p>Exporta os registros visíveis. Células brancas são editáveis; cinzas são somente leitura. Use "Importar XLS" para reimportar com alterações.</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              )}
-
-              {canImportar && (
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button variant="outline" size="sm" className="h-9" onClick={() => fileInputRef.current?.click()}>
-                        <Upload className="mr-1 h-4 w-4" /> Importar XLS
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      <p>Reimporta planilha exportada. ID vazio cria novo registro; ID existente atualiza. Apenas células brancas são aplicadas.</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              )}
-
-              <input ref={fileInputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleImportFile} />
-
-              {canGerenciarColunas && (
-                <ColumnsManagerButton
-                  nativeColumns={nativeMeta}
-                  colOrder={colOrder}
-                  colPinned={colPinned}
-                  onToggleVisible={toggleCol}
-                  onSetOrder={setColOrder}
-                  onTogglePin={toggleColPin}
-                />
-              )}
-
-              {/* Visões salvas */}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm" className="h-9">
-                    <Bookmark className="mr-1 h-4 w-4" /> Visões
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-72">
-                  <DropdownMenuLabel>Visões salvas</DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  {views.length === 0 && (
-                    <div className="px-2 py-1.5 text-xs text-muted-foreground">Nenhuma visão salva.</div>
-                  )}
-                  {views.map((v) => (
-                    <div key={v.id} className="flex items-center gap-1 px-1">
-                      <button
-                        type="button"
-                        onClick={() => carregarVisao(v)}
-                        className="flex-1 truncate rounded px-2 py-1 text-left text-xs hover:bg-muted"
-                      >
-                        {v.nome}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removerVisao(v.id)}
-                        className="rounded p-1 text-muted-foreground hover:text-destructive"
-                        title="Remover"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ))}
-                  <DropdownMenuSeparator />
-                  <button
-                    type="button"
-                    onClick={salvarVisao}
-                    className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-muted"
-                  >
-                    <Save className="h-3 w-3" /> Salvar visão atual…
-                  </button>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </CardContent>
-
-            {/* Barra de ações — sempre reserva espaço, conteúdo anima ao selecionar */}
-            <div className="border-t border-muted-foreground/10 flex min-h-[40px] flex-wrap items-center gap-2 px-4 py-2">
-              {selected.size > 0 ? (
-                <div className="animate-in fade-in slide-in-from-top-1 duration-150 flex flex-wrap items-center gap-2 w-full">
-                  <span className="text-xs font-medium text-muted-foreground shrink-0">
-                    {selected.size} selecionado(s)
-                  </span>
-                  <div className="h-4 w-px bg-border shrink-0" />
-                  <Button
-                    size="sm" variant="outline"
-                    onClick={() => { setClipboardIds([...selected]); toast.success(`${selected.size} linha(s) copiada(s).`); }}
-                    title="Copiar linhas selecionadas"
-                  >
-                    <Copy className="mr-1 h-4 w-4" /> Copiar
-                  </Button>
-                  <Button
-                    size="sm" variant="outline"
-                    disabled={clipboardIds.length === 0}
-                    onClick={() => {
-                      const novos = duplicarConexos(clipboardIds);
-                      toast.success(`${novos.length} linha(s) coladas como novos registros.`);
-                      setSelected(new Set(novos.map((n) => n.id)));
-                    }}
-                    title="Colar como novas linhas"
-                  >
-                    Colar {clipboardIds.length > 0 && `(${clipboardIds.length})`}
-                  </Button>
-                  <Button
-                    size="sm" variant="outline"
-                    disabled={selected.size !== 1}
-                    onClick={() => setEstornoDialogOpen(true)}
-                    title="Gera registro com valores negativos para ajuste"
-                  >
-                    <Undo2 className="mr-1 h-4 w-4" /> Estorno
-                  </Button>
-                  <Button
-                    size="sm" variant="outline"
-                    disabled={selected.size !== 1}
-                    onClick={() => setRateioFor([...selected][0] ?? null)}
-                  >
-                    <Users className="mr-1 h-4 w-4" /> Rateio herdeiros
-                  </Button>
-                  <Button
-                    size="sm" variant="destructive"
-                    onClick={() => setConfirmDeleteOpen(true)}
-                  >
-                    <Trash2 className="mr-1 h-4 w-4" /> Excluir
-                  </Button>
-                  <button
-                    type="button"
-                    className="ml-auto rounded p-1 text-muted-foreground hover:text-foreground"
-                    title="Limpar seleção"
-                    onClick={() => setSelected(new Set())}
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ) : (
-                <span className="text-xs text-muted-foreground">
-                  Selecione linhas para habilitar ações em lote
-                </span>
-              )}
+          {/* Toolbar inline (padrão do sistema) */}
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                placeholder="Busca global..."
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                className="h-8 w-56 pl-7 text-sm"
+              />
             </div>
-          </Card>
+
+            <Select
+              value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
+              onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
+            >
+              <SelectTrigger className="h-8 w-28 text-sm"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {PAGE_SIZES.map((n) => (
+                  <SelectItem key={n} value={String(n)}>{n} / página</SelectItem>
+                ))}
+                <SelectItem value="all">Todos</SelectItem>
+              </SelectContent>
+            </Select>
+
+            {canExportar && (
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button variant="outline" size="sm" onClick={exportar}>
+                      <Download className="mr-1 h-4 w-4" /> Exportar XLS
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    <p>Exporta os registros visíveis. Células brancas são editáveis; cinzas são somente leitura. Use "Importar XLS" para reimportar com alterações.</p>
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            )}
+
+            {canImportar && (
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
+                      <Upload className="mr-1 h-4 w-4" /> Importar XLS
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    <p>Reimporta planilha exportada. ID vazio cria novo registro; ID existente atualiza. Apenas células brancas são aplicadas.</p>
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            )}
+
+            <input ref={fileInputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleImportFile} />
+
+            {canGerenciarColunas && (
+              <ColumnsManagerButton
+                nativeColumns={nativeMeta}
+                colOrder={colOrder}
+                colPinned={colPinned}
+                onToggleVisible={toggleCol}
+                onSetOrder={setColOrder}
+                onTogglePin={toggleColPin}
+              />
+            )}
+
+            {/* Visões salvas */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm">
+                  <Bookmark className="mr-1 h-4 w-4" /> Visões
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-72">
+                <DropdownMenuLabel>Visões salvas</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                {views.length === 0 && (
+                  <div className="px-2 py-1.5 text-xs text-muted-foreground">Nenhuma visão salva.</div>
+                )}
+                {views.map((v) => (
+                  <div key={v.id} className="flex items-center gap-1 px-1">
+                    <button
+                      type="button"
+                      onClick={() => carregarVisao(v)}
+                      className="flex-1 truncate rounded px-2 py-1 text-left text-xs hover:bg-muted"
+                    >
+                      {v.nome}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removerVisao(v.id)}
+                      className="rounded p-1 text-muted-foreground hover:text-destructive"
+                      title="Remover"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+                <DropdownMenuSeparator />
+                <button
+                  type="button"
+                  onClick={salvarVisao}
+                  className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-muted"
+                >
+                  <Save className="h-3 w-3" /> Salvar visão atual…
+                </button>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+
+          {/* Barra de ações em lote — aparece apenas quando há seleção */}
+          {selected.size > 0 && (
+            <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-3 py-1.5 animate-in fade-in slide-in-from-top-1 duration-150">
+              <span className="shrink-0 text-xs font-medium text-muted-foreground">
+                {selected.size} selecionado(s)
+              </span>
+              <div className="h-4 w-px shrink-0 bg-border" />
+              <Button
+                size="sm" variant="outline"
+                onClick={() => { setClipboardIds([...selected]); toast.success(`${selected.size} linha(s) copiada(s).`); }}
+                title="Copiar linhas selecionadas"
+              >
+                <Copy className="mr-1 h-4 w-4" /> Copiar
+              </Button>
+              <Button
+                size="sm" variant="outline"
+                disabled={clipboardIds.length === 0}
+                onClick={() => {
+                  const novos = duplicarConexos(clipboardIds);
+                  toast.success(`${novos.length} linha(s) coladas como novos registros.`);
+                  setSelected(new Set(novos.map((n) => n.id)));
+                }}
+                title="Colar como novas linhas"
+              >
+                Colar {clipboardIds.length > 0 && `(${clipboardIds.length})`}
+              </Button>
+              <Button
+                size="sm" variant="outline"
+                disabled={selected.size !== 1}
+                onClick={() => setEstornoDialogOpen(true)}
+                title="Gera registro com valores negativos para ajuste"
+              >
+                <Undo2 className="mr-1 h-4 w-4" /> Estorno
+              </Button>
+              <Button
+                size="sm" variant="outline"
+                disabled={selected.size !== 1}
+                onClick={() => setRateioFor([...selected][0] ?? null)}
+              >
+                <Users className="mr-1 h-4 w-4" /> Rateio herdeiros
+              </Button>
+              <Button
+                size="sm" variant="destructive"
+                onClick={() => setConfirmDeleteOpen(true)}
+              >
+                <Trash2 className="mr-1 h-4 w-4" /> Excluir
+              </Button>
+              <button
+                type="button"
+                className="ml-auto rounded p-1 text-muted-foreground hover:text-foreground"
+                title="Limpar seleção"
+                onClick={() => setSelected(new Set())}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
 
           {/* Tabela principal */}
           <DataTable<ConexoRow>
@@ -1139,51 +1124,48 @@ function ConexosPage() {
             onSelectedChange={setSelected}
             onCellEdit={canEditar ? onCellEdit : undefined}
             onColumnReorder={handleColumnReorder}
-            containerHeight="calc(100vh - 16rem)"
+            fill
           />
         </TabsContent>
 
         {/* ── ABA AUDITORIA ────────────────────────────────────────────────── */}
-        <TabsContent value="auditoria" className="space-y-3">
-          <Card className="border-muted-foreground/10 shadow-sm">
-            <CardContent className="flex flex-wrap items-center gap-2 py-3">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  placeholder="Busca na auditoria..."
-                  value={auditBusca}
-                  onChange={(e) => setAuditBusca(e.target.value)}
-                  className="h-9 w-72 pl-7"
-                />
-              </div>
-              <Select
-                value={auditPageSize === PAGE_SIZE_ALL ? "all" : String(auditPageSize)}
-                onValueChange={(v) => setAuditPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
-              >
-                <SelectTrigger className="h-9 w-32"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {PAGE_SIZES.map((n) => (
-                    <SelectItem key={n} value={String(n)}>{n} / página</SelectItem>
-                  ))}
-                  <SelectItem value="all">Todos</SelectItem>
-                </SelectContent>
-              </Select>
-              <span className="ml-auto text-xs text-muted-foreground">
-                Histórico de gerações, importações e alterações de conexos.
-              </span>
-            </CardContent>
-          </Card>
+        <TabsContent value="auditoria" className="mt-0 flex min-h-0 flex-1 flex-col gap-3">
+          {/* Toolbar inline (padrão do sistema) */}
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                placeholder="Busca na auditoria..."
+                value={auditBusca}
+                onChange={(e) => setAuditBusca(e.target.value)}
+                className="h-8 w-56 pl-7 text-sm"
+              />
+            </div>
+            <Select
+              value={auditPageSize === PAGE_SIZE_ALL ? "all" : String(auditPageSize)}
+              onValueChange={(v) => setAuditPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
+            >
+              <SelectTrigger className="h-8 w-28 text-sm"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {PAGE_SIZES.map((n) => (
+                  <SelectItem key={n} value={String(n)}>{n} / página</SelectItem>
+                ))}
+                <SelectItem value="all">Todos</SelectItem>
+              </SelectContent>
+            </Select>
+            <span className="ml-auto text-xs text-muted-foreground">
+              Histórico de gerações, importações e alterações de conexos.
+            </span>
+          </div>
 
           {audit.length === 0 ? (
-            <Card>
-              <CardContent className="p-0">
-                <EmptyState
-                  icon={History}
-                  title="Sem registros de auditoria"
-                  description='Quando você gerar ou importar conexos, o histórico será exibido aqui.'
-                />
-              </CardContent>
-            </Card>
+            <div className="rounded-md border">
+              <EmptyState
+                icon={History}
+                title="Sem registros de auditoria"
+                description='Quando você gerar ou importar conexos, o histórico será exibido aqui.'
+              />
+            </div>
           ) : (
             <DataTable<ConexoAudit>
               rows={audit}
@@ -1191,7 +1173,7 @@ function ConexosPage() {
               search={auditBusca}
               pageSize={auditPageSize}
               getRowId={(a) => a.id}
-              containerHeight="calc(100vh - 16rem)"
+              fill
             />
           )}
         </TabsContent>

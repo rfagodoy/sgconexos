@@ -58,6 +58,8 @@ type Props = {
   nameMaxLength?: number;
   codeLabel?: string;
   permissionPrefix?: string;
+  /** Ordenação inicial da tabela (ex.: { id: "nome", dir: "asc" }). */
+  defaultSort?: { id: string; dir: "asc" | "desc" };
 };
 
 export function LookupCrud({
@@ -69,6 +71,7 @@ export function LookupCrud({
   nameMaxLength = 50,
   codeLabel = "Código",
   permissionPrefix,
+  defaultSort,
 }: Props) {
   const items = store.use();
   const { has } = usePermissions();
@@ -82,101 +85,124 @@ export function LookupCrud({
   const [confirmDelete, setConfirmDelete] = useState<LookupItem | null>(null);
   const { views, saveView, deleteView } = useTableViews(`lookup:${title}:views:v1`);
 
-  const columns = useMemo<ColumnDef<LookupItem>[]>(() => [
-    {
-      id: "codigo",
-      header: codeLabel,
-      type: "text",
-      accessor: (i) => i.codigo,
-      width: 100,
-    },
-    {
-      id: "nome",
-      header: nomeLabel,
-      type: "text",
-      accessor: (i) => i.nome,
-      width: 320,
-    },
-    ...extraFields.map((f): ColumnDef<LookupItem> => ({
-      id: f.key,
-      header: f.label,
-      type: f.type === "select" ? "enum" : "text",
-      accessor: (i) => {
-        const v = i.extra?.[f.key];
-        if (!v) return "";
-        if (f.type === "select") return f.options?.find((o) => o.value === v)?.label ?? v;
-        return v;
+  const columns = useMemo<ColumnDef<LookupItem>[]>(
+    () => [
+      {
+        id: "codigo",
+        header: codeLabel,
+        type: "text",
+        accessor: (i) => i.codigo,
+        width: 100,
       },
-      enumOptions: f.type === "select" ? f.options?.map((o) => o.label) : undefined,
-      width: 160,
-    })),
-    {
-      id: "status",
-      header: "Status",
-      type: "enum",
-      accessor: (i) => i.status,
-      enumOptions: ["ATIVO", "INATIVO"],
-      width: 90,
-      render: (i) => <RecordStatus status={i.status} />,
-    },
-    {
-      id: "_actions",
-      header: "",
-      type: "text",
-      accessor: () => "",
-      width: 44,
-      render: (i) => (
-        <div onClick={(e) => e.stopPropagation()}>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
-                <MoreHorizontal className="h-3.5 w-3.5" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {perm("alterar") && (
-                <DropdownMenuItem onClick={() => setEditing(i)}>
-                  <Pencil /> Editar
-                </DropdownMenuItem>
-              )}
-              {perm("alterar") && (
-                <DropdownMenuItem
-                  onClick={() => {
-                    store.toggleStatus(i.id);
-                    toast.success(i.status === "ATIVO" ? "Registro inativado." : "Registro ativado.");
-                  }}
-                >
-                  {i.status === "ATIVO" ? <><PowerOff /> Inativar</> : <><Power /> Ativar</>}
-                </DropdownMenuItem>
-              )}
-              {perm("excluir") && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    className="text-destructive focus:text-destructive"
-                    onClick={() => setConfirmDelete(i)}
-                  >
-                    <Trash2 /> Excluir
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+      {
+        id: "nome",
+        header: nomeLabel,
+        type: "text",
+        accessor: (i) => i.nome,
+        width: 320,
+        grow: true,
+      },
+      ...extraFields.map(
+        (f): ColumnDef<LookupItem> => ({
+          id: f.key,
+          header: f.label,
+          type: f.type === "select" ? "enum" : "text",
+          accessor: (i) => {
+            const v = i.extra?.[f.key];
+            if (!v) return "";
+            if (f.type === "select") return f.options?.find((o) => o.value === v)?.label ?? v;
+            return v;
+          },
+          enumOptions: f.type === "select" ? f.options?.map((o) => o.label) : undefined,
+          width: 160,
+        }),
       ),
-    },
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [codeLabel, nomeLabel, extraFields, store]);
+      {
+        id: "status",
+        header: "Status",
+        type: "enum",
+        accessor: (i) => i.status,
+        enumOptions: ["ATIVO", "INATIVO"],
+        width: 90,
+        render: (i) => <RecordStatus status={i.status} />,
+      },
+      {
+        id: "_actions",
+        header: "",
+        type: "text",
+        accessor: () => "",
+        width: 44,
+        render: (i) => (
+          <div onClick={(e) => e.stopPropagation()}>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
+                  <MoreHorizontal className="h-3.5 w-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {perm("alterar") && (
+                  <DropdownMenuItem onClick={() => setEditing(i)}>
+                    <Pencil /> Editar
+                  </DropdownMenuItem>
+                )}
+                {perm("alterar") && (
+                  <DropdownMenuItem
+                    onClick={() => {
+                      store.toggleStatus(i.id);
+                      toast.success(
+                        i.status === "ATIVO" ? "Registro inativado." : "Registro ativado.",
+                      );
+                    }}
+                  >
+                    {i.status === "ATIVO" ? (
+                      <>
+                        <PowerOff /> Inativar
+                      </>
+                    ) : (
+                      <>
+                        <Power /> Ativar
+                      </>
+                    )}
+                  </DropdownMenuItem>
+                )}
+                {perm("excluir") && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      className="text-destructive focus:text-destructive"
+                      onClick={() => setConfirmDelete(i)}
+                    >
+                      <Trash2 /> Excluir
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        ),
+      },
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    ],
+    [codeLabel, nomeLabel, extraFields, store],
+  );
 
-  const { orderedColumns, handleColumnReorder } = useColumnOrder(`lookup:${title}:col-order:v1`, columns);
+  const { orderedColumns, handleColumnReorder } = useColumnOrder(
+    `lookup:${title}:col-order:v1`,
+    columns,
+  );
 
   if (permissionPrefix && !perm("visualizar")) {
-    return <PermissionGuard permission={`${permissionPrefix}.visualizar` as Permissao}>{null}</PermissionGuard>;
+    return (
+      <PermissionGuard permission={`${permissionPrefix}.visualizar` as Permissao}>
+        {null}
+      </PermissionGuard>
+    );
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex h-full flex-col gap-4">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold tracking-tight title-gradient">{title}</h1>
           <p className="text-xs text-muted-foreground">{description}</p>
@@ -192,10 +218,14 @@ export function LookupCrud({
             value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
             onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
           >
-            <SelectTrigger className="h-8 text-sm w-28"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-8 text-sm w-28">
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent>
               {PAGE_SIZES.map((n) => (
-                <SelectItem key={n} value={String(n)}>{n} / página</SelectItem>
+                <SelectItem key={n} value={String(n)}>
+                  {n} / página
+                </SelectItem>
               ))}
               <SelectItem value="all">Todos</SelectItem>
             </SelectContent>
@@ -224,6 +254,8 @@ export function LookupCrud({
         filters={filters}
         onFiltersChange={setFilters}
         onColumnReorder={handleColumnReorder}
+        defaultSort={defaultSort}
+        fill
       />
 
       <LookupFormDialog
@@ -274,10 +306,7 @@ export function LookupCrud({
         }}
       />
 
-      <AlertDialog
-        open={!!confirmDelete}
-        onOpenChange={(open) => !open && setConfirmDelete(null)}
-      >
+      <AlertDialog open={!!confirmDelete} onOpenChange={(open) => !open && setConfirmDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Excluir registro?</AlertDialogTitle>
@@ -318,11 +347,7 @@ type FormDialogProps = {
   extraFields: ExtraField[];
   store: LookupStore;
   initial?: LookupItem;
-  onSubmit: (data: {
-    nome: string;
-    codigo?: string;
-    extra?: Record<string, string>;
-  }) => boolean;
+  onSubmit: (data: { nome: string; codigo?: string; extra?: Record<string, string> }) => boolean;
 };
 
 function LookupFormDialog({
@@ -358,8 +383,7 @@ function LookupFormDialog({
     const trimmedNome = nome.trim();
     const trimmedCodigo = codigo.trim();
     if (!trimmedNome) errs.nome = "Campo obrigatório.";
-    else if (trimmedNome.length > nameMaxLength)
-      errs.nome = `Máximo ${nameMaxLength} caracteres.`;
+    else if (trimmedNome.length > nameMaxLength) errs.nome = `Máximo ${nameMaxLength} caracteres.`;
     if (store.codeMode === "manual") {
       if (!trimmedCodigo) errs.codigo = "Campo obrigatório.";
       else if (trimmedCodigo.length > store.codeLength)
@@ -401,9 +425,7 @@ function LookupFormDialog({
             <Input
               id="codigo"
               value={codigo}
-              onChange={(e) =>
-                setCodigo(e.target.value.toUpperCase().slice(0, store.codeLength))
-              }
+              onChange={(e) => setCodigo(e.target.value.toUpperCase().slice(0, store.codeLength))}
               readOnly={codeReadOnly}
               disabled={codeReadOnly}
               maxLength={store.codeLength}
@@ -452,15 +474,11 @@ function LookupFormDialog({
                 <Input
                   id={f.key}
                   value={extra[f.key] ?? ""}
-                  onChange={(e) =>
-                    setExtra((s) => ({ ...s, [f.key]: e.target.value }))
-                  }
+                  onChange={(e) => setExtra((s) => ({ ...s, [f.key]: e.target.value }))}
                   maxLength={50}
                 />
               )}
-              {errors[f.key] && (
-                <p className="text-xs text-destructive">{errors[f.key]}</p>
-              )}
+              {errors[f.key] && <p className="text-xs text-destructive">{errors[f.key]}</p>}
             </div>
           ))}
 

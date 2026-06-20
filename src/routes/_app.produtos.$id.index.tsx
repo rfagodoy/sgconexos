@@ -4,22 +4,9 @@ import { useAuth } from "@/lib/auth";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { DataTable, type ColumnDef } from "@/components/conexos/data-table";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,17 +18,20 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import {
-  useProduto,
-  deleteProduto,
-  toggleStatusProduto,
-} from "@/lib/produtos/store";
+import { useProduto, deleteProduto, toggleStatusProduto } from "@/lib/produtos/store";
 import { fmtBRL } from "@/lib/produtos/types";
-import { tiposObraStore, funcoesStore, orcamentoStore, origemDespesaStore } from "@/lib/lookups/stores";
+import {
+  tiposObraStore,
+  funcoesStore,
+  orcamentoStore,
+  origemDespesaStore,
+} from "@/lib/lookups/stores";
 import { usePessoas } from "@/lib/pessoas/store";
 import { useContratos } from "@/lib/contratos/store";
-import { gerarConexosVenda, useConexosByProduto } from "@/lib/conexos/store";
+import { gerarConexosVenda } from "@/lib/conexos/store";
 import { Sparkles } from "lucide-react";
+
+const SHOW_ALL = Number.MAX_SAFE_INTEGER;
 
 export const Route = createFileRoute("/_app/produtos/$id/")({
   component: ProdutoDetalhePage,
@@ -79,12 +69,152 @@ function ProdutoDetalhePage() {
 
   const tipoObra = tiposObra.find((t) => t.id === produto.tipoObraId);
 
+  const elencoColumns: ColumnDef<(typeof produto.elenco)[number]>[] = [
+    {
+      id: "contrato",
+      header: "Contrato",
+      type: "text",
+      accessor: (e) => contratos.find((x) => x.id === e.contratoId)?.numeroContrato ?? "",
+      width: 140,
+      render: (e) => (
+        <span className="font-mono text-xs">
+          {contratos.find((x) => x.id === e.contratoId)?.numeroContrato ?? "—"}
+        </span>
+      ),
+    },
+    {
+      id: "pessoa",
+      header: "Pessoa",
+      type: "text",
+      accessor: (e) => pessoas.find((x) => x.id === e.pessoaId)?.nome ?? "",
+      width: 220,
+      grow: true,
+    },
+    {
+      id: "funcao",
+      header: "Função",
+      type: "text",
+      accessor: (e) => funcoes.find((x) => x.id === e.funcaoId)?.nome ?? "",
+      width: 160,
+    },
+    {
+      id: "papel",
+      header: "Papel",
+      type: "text",
+      accessor: (e) => e.papel || "",
+      width: 160,
+    },
+    {
+      id: "fotos",
+      header: "Fotos",
+      type: "text",
+      accessor: (e) => e.fotos?.length ?? 0,
+      width: 160,
+      render: (e) =>
+        e.fotos && e.fotos.length > 0 ? (
+          <div className="flex gap-1">
+            {e.fotos.slice(0, 4).map((src, i) => (
+              <img key={i} src={src} alt="" className="h-5 w-5 rounded object-cover" />
+            ))}
+            {e.fotos.length > 4 && (
+              <span className="self-center text-xs text-muted-foreground">
+                +{e.fotos.length - 4}
+              </span>
+            )}
+          </div>
+        ) : (
+          <span className="text-xs text-muted-foreground">—</span>
+        ),
+    },
+  ];
+
+  const licenciamentoColumns: ColumnDef<(typeof produto.licenciamentos)[number]>[] = [
+    {
+      id: "contrato",
+      header: "Contrato (Venda)",
+      type: "text",
+      accessor: (l) => contratos.find((x) => x.id === l.contratoId)?.numeroContrato ?? "",
+      width: 150,
+      render: (l) => (
+        <span className="font-mono text-xs">
+          {contratos.find((x) => x.id === l.contratoId)?.numeroContrato ?? "—"}
+        </span>
+      ),
+    },
+    {
+      id: "orcamento",
+      header: "Orçamento",
+      type: "text",
+      accessor: (l) => {
+        const orc = orcamentos.find((x) => x.id === l.orcamentoId);
+        return orc ? `${orc.codigo} — ${orc.nome}` : "";
+      },
+      width: 220,
+    },
+    {
+      id: "ordem",
+      header: "Ordem",
+      type: "number",
+      accessor: (l) => l.ordem ?? null,
+      width: 90,
+    },
+    {
+      id: "dataBase",
+      header: "Data base",
+      type: "date",
+      accessor: (l) => l.dataBase ?? "",
+      width: 120,
+    },
+    {
+      id: "observacoes",
+      header: "Observações",
+      type: "text",
+      accessor: (l) => l.observacoes ?? "",
+      width: 240,
+      grow: true,
+    },
+  ];
+
+  const reexibicaoColumns: ColumnDef<(typeof produto.reexibicoes)[number]>[] = [
+    {
+      id: "data",
+      header: "Data",
+      type: "date",
+      accessor: (r) => r.data ?? "",
+      width: 120,
+    },
+    {
+      id: "canal",
+      header: "Canal / Programa",
+      type: "text",
+      accessor: (r) => r.canal ?? "",
+      width: 220,
+    },
+    {
+      id: "horario",
+      header: "Horário",
+      type: "text",
+      accessor: (r) => r.horario ?? "",
+      width: 120,
+    },
+    {
+      id: "observacoes",
+      header: "Observações",
+      type: "text",
+      accessor: (r) => r.observacoes ?? "",
+      width: 240,
+      grow: true,
+    },
+  ];
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <Button variant="ghost" size="sm" asChild className="-ml-2">
-            <Link to="/produtos"><ArrowLeft /> Voltar</Link>
+            <Link to="/produtos">
+              <ArrowLeft /> Voltar
+            </Link>
           </Button>
           <h1 className="text-2xl font-semibold tracking-tight">{produto.titulo}</h1>
           <div className="flex items-center gap-2">
@@ -94,14 +224,10 @@ function ProdutoDetalhePage() {
               </Badge>
             )}
             {produto.status === "ATIVO" && (
-              <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">
-                Ativo
-              </Badge>
+              <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">Ativo</Badge>
             )}
             {produto.status === "RASCUNHO" && (
-              <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">
-                Rascunho
-              </Badge>
+              <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">Rascunho</Badge>
             )}
             {produto.status === "INATIVO" && <Badge variant="secondary">Inativo</Badge>}
           </div>
@@ -117,9 +243,9 @@ function ProdutoDetalhePage() {
               <AlertDialogHeader>
                 <AlertDialogTitle>Gerar conexos de venda?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  Será gravado um conexo com origem <strong>Venda</strong> para cada
-                  integrante do elenco ({produto.elenco.length}). Conexos de venda
-                  anteriores deste produto serão substituídos.
+                  Será gravado um conexo com origem <strong>Venda</strong> para cada integrante do
+                  elenco ({produto.elenco.length}). Conexos de venda anteriores deste produto serão
+                  substituídos.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -140,9 +266,7 @@ function ProdutoDetalhePage() {
           </AlertDialog>
           <Button
             variant="outline"
-            onClick={() =>
-              navigate({ to: "/produtos/$id/editar", params: { id: produto.id } })
-            }
+            onClick={() => navigate({ to: "/produtos/$id/editar", params: { id: produto.id } })}
           >
             <Pencil /> Editar
           </Button>
@@ -162,14 +286,14 @@ function ProdutoDetalhePage() {
           )}
           <AlertDialog>
             <AlertDialogTrigger asChild>
-              <Button variant="destructive"><Trash2 /> Excluir</Button>
+              <Button variant="destructive">
+                <Trash2 /> Excluir
+              </Button>
             </AlertDialogTrigger>
             <AlertDialogContent>
               <AlertDialogHeader>
                 <AlertDialogTitle>Excluir produto?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  Esta ação é permanente.
-                </AlertDialogDescription>
+                <AlertDialogDescription>Esta ação é permanente.</AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel>Cancelar</AlertDialogCancel>
@@ -196,9 +320,7 @@ function ProdutoDetalhePage() {
           <TabsTrigger value="licenciamento">
             Licenciamento ({produto.licenciamentos.length})
           </TabsTrigger>
-          <TabsTrigger value="reexibicoes">
-            Reexibições ({produto.reexibicoes.length})
-          </TabsTrigger>
+          <TabsTrigger value="reexibicoes">Reexibições ({produto.reexibicoes.length})</TabsTrigger>
         </TabsList>
 
         <TabsContent value="produto">
@@ -218,156 +340,52 @@ function ProdutoDetalhePage() {
                 label="Exibição"
                 value={`${fmtDate(produto.dataInicioExibicao)} → ${fmtDate(produto.dataFimExibicao)}`}
               />
-              <Info
-                label="Total pago ao elenco"
-                value={fmtBRL(produto.totalPagoElenco)}
-              />
+              <Info label="Total pago ao elenco" value={fmtBRL(produto.totalPagoElenco)} />
             </CardContent>
           </Card>
         </TabsContent>
 
         <TabsContent value="elenco">
           <Card>
-            <CardContent className="p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Contrato</TableHead>
-                    <TableHead>Pessoa</TableHead>
-                    <TableHead>Função</TableHead>
-                    <TableHead>Papel</TableHead>
-                    <TableHead>Fotos</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {produto.elenco.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={5} className="h-20 text-center text-sm text-muted-foreground">
-                        Sem registros de elenco.
-                      </TableCell>
-                    </TableRow>
-                  )}
-                  {produto.elenco.map((e) => {
-                    const p = pessoas.find((x) => x.id === e.pessoaId);
-                    const f = funcoes.find((x) => x.id === e.funcaoId);
-                    const c = contratos.find((x) => x.id === e.contratoId);
-                    return (
-                      <TableRow key={e.id}>
-                        <TableCell className="font-mono text-xs">
-                          {c?.numeroContrato ?? "—"}
-                        </TableCell>
-                        <TableCell>{p?.nome ?? "—"}</TableCell>
-                        <TableCell>{f?.nome ?? "—"}</TableCell>
-                        <TableCell>{e.papel || "—"}</TableCell>
-                        <TableCell>
-                          {e.fotos && e.fotos.length > 0 ? (
-                            <div className="flex gap-1">
-                              {e.fotos.slice(0, 4).map((src, i) => (
-                                <img
-                                  key={i}
-                                  src={src}
-                                  alt=""
-                                  className="h-8 w-8 rounded object-cover"
-                                />
-                              ))}
-                              {e.fotos.length > 4 && (
-                                <span className="self-center text-xs text-muted-foreground">
-                                  +{e.fotos.length - 4}
-                                </span>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">—</span>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
+            <CardContent className="p-3">
+              <DataTable
+                rows={produto.elenco}
+                columns={elencoColumns}
+                search=""
+                pageSize={SHOW_ALL}
+                getRowId={(e) => e.id}
+                containerHeight=""
+              />
             </CardContent>
           </Card>
         </TabsContent>
 
         <TabsContent value="licenciamento" className="space-y-4">
           <Card>
-            <CardContent className="p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Contrato (Venda)</TableHead>
-                    <TableHead>Orçamento</TableHead>
-                    <TableHead>Ordem</TableHead>
-                    <TableHead>Data base</TableHead>
-                    <TableHead>Observações</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {produto.licenciamentos.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={5} className="h-20 text-center text-sm text-muted-foreground">
-                        Sem licenciamentos cadastrados.
-                      </TableCell>
-                    </TableRow>
-                  )}
-                  {produto.licenciamentos.map((l) => {
-                    const c = contratos.find((x) => x.id === l.contratoId);
-                    const orc = orcamentos.find((x) => x.id === l.orcamentoId);
-                    return (
-                      <TableRow key={l.id}>
-                        <TableCell className="font-mono text-xs">
-                          {c?.numeroContrato ?? "—"}
-                        </TableCell>
-                        <TableCell className="text-xs">
-                          {orc ? `${orc.codigo} — ${orc.nome}` : "—"}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs">{l.ordem ?? "—"}</TableCell>
-                        <TableCell className="text-xs tabular-nums">{fmtDate(l.dataBase)}</TableCell>
-                        <TableCell className="max-w-[240px] text-xs text-muted-foreground">
-                          {l.observacoes ?? "—"}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
+            <CardContent className="p-3">
+              <DataTable
+                rows={produto.licenciamentos}
+                columns={licenciamentoColumns}
+                search=""
+                pageSize={SHOW_ALL}
+                getRowId={(l) => l.id}
+                containerHeight=""
+              />
             </CardContent>
           </Card>
-
         </TabsContent>
 
         <TabsContent value="reexibicoes">
           <Card>
-            <CardContent className="p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Data</TableHead>
-                    <TableHead>Canal / Programa</TableHead>
-                    <TableHead>Horário</TableHead>
-                    <TableHead>Observações</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {produto.reexibicoes.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={4} className="h-20 text-center text-sm text-muted-foreground">
-                        Sem reexibições registradas.
-                      </TableCell>
-                    </TableRow>
-                  )}
-                  {produto.reexibicoes.map((r) => (
-                    <TableRow key={r.id}>
-                      <TableCell className="tabular-nums">{fmtDate(r.data)}</TableCell>
-                      <TableCell>{r.canal ?? "—"}</TableCell>
-                      <TableCell className="tabular-nums">{r.horario ?? "—"}</TableCell>
-                      <TableCell className="text-sm text-muted-foreground">
-                        {r.observacoes ?? "—"}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+            <CardContent className="p-3">
+              <DataTable
+                rows={produto.reexibicoes}
+                columns={reexibicaoColumns}
+                search=""
+                pageSize={SHOW_ALL}
+                getRowId={(r) => r.id}
+                containerHeight=""
+              />
             </CardContent>
           </Card>
         </TabsContent>
@@ -382,64 +400,5 @@ function Info({ label, value }: { label: string; value: string }) {
       <p className="text-xs uppercase tracking-wide text-muted-foreground">{label}</p>
       <p className="text-sm font-medium">{value}</p>
     </div>
-  );
-}
-
-function ConexosDoProduto({ produtoId }: { produtoId: string }) {
-  const pessoas = usePessoas();
-  const funcoes = funcoesStore.use();
-  const list = useConexosByProduto(produtoId);
-  return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Sparkles className="h-4 w-4" /> Conexos gerados ({list.length})
-        </CardTitle>
-        <CardDescription>
-          Conexos vinculados a este produto. Use o botão no topo para regerar.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="p-0">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Pessoa</TableHead>
-              <TableHead>Função</TableHead>
-              <TableHead>Papel</TableHead>
-              <TableHead>Origem</TableHead>
-              <TableHead>Gerado em</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {list.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={5} className="h-16 text-center text-sm text-muted-foreground">
-                  Nenhum conexo gerado para este produto.
-                </TableCell>
-              </TableRow>
-            )}
-            {list.map((c) => {
-              const pessoa = pessoas.find((p) => p.id === c.pessoaId);
-              const funcao = funcoes.find((f) => f.id === c.funcaoId);
-              return (
-                <TableRow key={c.id}>
-                  <TableCell>{pessoa?.nome ?? "—"}</TableCell>
-                  <TableCell>{funcao?.nome ?? "—"}</TableCell>
-                  <TableCell>{c.papel}</TableCell>
-                  <TableCell>
-                    <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100">
-                      {c.origem === "VENDA" ? "Venda" : "Reexibição"}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-xs tabular-nums">
-                    {new Date(c.criadoEm).toLocaleString("pt-BR")}
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      </CardContent>
-    </Card>
   );
 }

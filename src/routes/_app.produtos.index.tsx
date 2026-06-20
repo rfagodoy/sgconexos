@@ -3,14 +3,29 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Plus, Eye, Pencil, Trash2, Power, PowerOff, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
-  DropdownMenuSeparator, DropdownMenuTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { RecordStatus } from "@/components/ui/status-badge";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
@@ -18,7 +33,12 @@ import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexo
 import { ViewsButton, useTableViews } from "@/components/ui/table-views";
 import { useColumnOrder } from "@/hooks/use-column-order";
 import { toast } from "sonner";
-import { useProdutos, useProdutosLoading, deleteProduto, toggleStatusProduto } from "@/lib/produtos/store";
+import {
+  useProdutos,
+  useProdutosLoading,
+  deleteProduto,
+  toggleStatusProduto,
+} from "@/lib/produtos/store";
 import type { Produto } from "@/lib/produtos/types";
 import { tiposObraStore } from "@/lib/lookups/stores";
 import { usePermissions } from "@/lib/auth/permissions";
@@ -46,127 +66,148 @@ function ProdutosListPage() {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const { views, saveView, deleteView } = useTableViews("produtos:views:v1");
 
-  const columns = useMemo<ColumnDef<Produto>[]>(() => [
-    {
-      id: "titulo",
-      header: "Título",
-      type: "text",
-      accessor: (p) => p.titulo,
-      width: 280,
-      sticky: true,
-      render: (p) => (
-        <Link to="/produtos/$id" params={{ id: p.id }} className="hover:underline font-medium">
-          {p.titulo}
-        </Link>
-      ),
-    },
-    {
-      id: "tipoObra",
-      header: "Tipo de obra",
-      type: "enum",
-      accessor: (p) => {
-        const t = tiposObra.find((x) => x.id === p.tipoObraId);
-        return t?.nome ?? "";
+  const columns = useMemo<ColumnDef<Produto>[]>(
+    () => [
+      {
+        id: "titulo",
+        header: "Título",
+        type: "text",
+        accessor: (p) => p.titulo,
+        width: 280,
+        sticky: true,
+        grow: true,
+        render: (p) => (
+          <Link to="/produtos/$id" params={{ id: p.id }} className="hover:underline font-medium">
+            {p.titulo}
+          </Link>
+        ),
       },
-      enumOptions: tiposObra.map((t) => t.nome),
-      width: 160,
-    },
-    {
-      id: "numeroCapitulos",
-      header: "Capítulos",
-      type: "number",
-      accessor: (p) => p.numeroCapitulos ?? 0,
-      width: 90,
-    },
-    {
-      id: "dataInicioGravacao",
-      header: "Início gravação",
-      type: "date",
-      accessor: (p) => p.dataInicioGravacao ?? "",
-      width: 130,
-    },
-    {
-      id: "dataFimGravacao",
-      header: "Fim gravação",
-      type: "date",
-      accessor: (p) => p.dataFimGravacao ?? "",
-      width: 130,
-    },
-    {
-      id: "dataInicioExibicao",
-      header: "Início exibição",
-      type: "date",
-      accessor: (p) => p.dataInicioExibicao ?? "",
-      width: 130,
-    },
-    {
-      id: "dataFimExibicao",
-      header: "Fim exibição",
-      type: "date",
-      accessor: (p) => p.dataFimExibicao ?? "",
-      width: 130,
-    },
-    {
-      id: "status",
-      header: "Status",
-      type: "enum",
-      accessor: (p) => p.status,
-      enumOptions: ["RASCUNHO", "ATIVO", "INATIVO"],
-      width: 100,
-      render: (p) => <RecordStatus status={p.status} />,
-    },
-    {
-      id: "_actions",
-      header: "",
-      type: "text",
-      accessor: () => "",
-      width: 44,
-      render: (p) => (
-        <div onClick={(e) => e.stopPropagation()}>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
-                <MoreHorizontal className="h-3.5 w-3.5" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => navigate({ to: "/produtos/$id", params: { id: p.id } })}>
-                <Eye /> Visualizar
-              </DropdownMenuItem>
-              {canAlterar && (
-                <DropdownMenuItem onClick={() => navigate({ to: "/produtos/$id/editar", params: { id: p.id } })}>
-                  <Pencil /> Editar
+      {
+        id: "tipoObra",
+        header: "Tipo de obra",
+        type: "enum",
+        accessor: (p) => {
+          const t = tiposObra.find((x) => x.id === p.tipoObraId);
+          return t?.nome ?? "";
+        },
+        enumOptions: tiposObra.map((t) => t.nome),
+        width: 160,
+      },
+      {
+        id: "numeroCapitulos",
+        header: "Capítulos",
+        type: "number",
+        accessor: (p) => p.numeroCapitulos ?? 0,
+        width: 90,
+      },
+      {
+        id: "dataInicioGravacao",
+        header: "Início gravação",
+        type: "date",
+        accessor: (p) => p.dataInicioGravacao ?? "",
+        width: 130,
+      },
+      {
+        id: "dataFimGravacao",
+        header: "Fim gravação",
+        type: "date",
+        accessor: (p) => p.dataFimGravacao ?? "",
+        width: 130,
+      },
+      {
+        id: "dataInicioExibicao",
+        header: "Início exibição",
+        type: "date",
+        accessor: (p) => p.dataInicioExibicao ?? "",
+        width: 130,
+      },
+      {
+        id: "dataFimExibicao",
+        header: "Fim exibição",
+        type: "date",
+        accessor: (p) => p.dataFimExibicao ?? "",
+        width: 130,
+      },
+      {
+        id: "status",
+        header: "Status",
+        type: "enum",
+        accessor: (p) => p.status,
+        enumOptions: ["RASCUNHO", "ATIVO", "INATIVO"],
+        width: 100,
+        render: (p) => <RecordStatus status={p.status} />,
+      },
+      {
+        id: "_actions",
+        header: "",
+        type: "text",
+        accessor: () => "",
+        width: 44,
+        render: (p) => (
+          <div onClick={(e) => e.stopPropagation()}>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
+                  <MoreHorizontal className="h-3.5 w-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  onClick={() => navigate({ to: "/produtos/$id", params: { id: p.id } })}
+                >
+                  <Eye /> Visualizar
                 </DropdownMenuItem>
-              )}
-              {canAlterar && p.status !== "RASCUNHO" && (
-                <DropdownMenuItem onClick={() => {
-                  toggleStatusProduto(p.id);
-                  toast.success(p.status === "ATIVO" ? "Produto inativado." : "Produto ativado.");
-                }}>
-                  {p.status === "ATIVO" ? <><PowerOff /> Inativar</> : <><Power /> Ativar</>}
-                </DropdownMenuItem>
-              )}
-              {canExcluir && (
-                <>
-                  <DropdownMenuSeparator />
+                {canAlterar && (
                   <DropdownMenuItem
-                    className="text-destructive focus:text-destructive"
-                    onClick={() => setConfirmDelete(p.id)}
+                    onClick={() => navigate({ to: "/produtos/$id/editar", params: { id: p.id } })}
                   >
-                    <Trash2 /> Excluir
+                    <Pencil /> Editar
                   </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      ),
-    },
-  ], [tiposObra, navigate]);
+                )}
+                {canAlterar && p.status !== "RASCUNHO" && (
+                  <DropdownMenuItem
+                    onClick={() => {
+                      toggleStatusProduto(p.id);
+                      toast.success(
+                        p.status === "ATIVO" ? "Produto inativado." : "Produto ativado.",
+                      );
+                    }}
+                  >
+                    {p.status === "ATIVO" ? (
+                      <>
+                        <PowerOff /> Inativar
+                      </>
+                    ) : (
+                      <>
+                        <Power /> Ativar
+                      </>
+                    )}
+                  </DropdownMenuItem>
+                )}
+                {canExcluir && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      className="text-destructive focus:text-destructive"
+                      onClick={() => setConfirmDelete(p.id)}
+                    >
+                      <Trash2 /> Excluir
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        ),
+      },
+    ],
+    [tiposObra, navigate],
+  );
 
   const { orderedColumns, handleColumnReorder } = useColumnOrder("produtos:col-order:v1", columns);
 
-  if (!has("produtos.visualizar")) return <PermissionGuard permission="produtos.visualizar">{null}</PermissionGuard>;
+  if (!has("produtos.visualizar"))
+    return <PermissionGuard permission="produtos.visualizar">{null}</PermissionGuard>;
 
   if (isLoading) {
     return (
@@ -181,8 +222,8 @@ function ProdutosListPage() {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex h-full flex-col gap-4">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold tracking-tight title-gradient">Produtos</h1>
           <p className="text-xs text-muted-foreground">
@@ -200,9 +241,15 @@ function ProdutosListPage() {
             value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
             onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
           >
-            <SelectTrigger className="h-8 text-sm w-28"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-8 text-sm w-28">
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent>
-              {PAGE_SIZES.map((n) => <SelectItem key={n} value={String(n)}>{n} / página</SelectItem>)}
+              {PAGE_SIZES.map((n) => (
+                <SelectItem key={n} value={String(n)}>
+                  {n} / página
+                </SelectItem>
+              ))}
               <SelectItem value="all">Todos</SelectItem>
             </SelectContent>
           </Select>
@@ -231,6 +278,7 @@ function ProdutosListPage() {
         filters={filters}
         onFiltersChange={setFilters}
         onColumnReorder={handleColumnReorder}
+        fill
       />
 
       <AlertDialog open={!!confirmDelete} onOpenChange={(open) => !open && setConfirmDelete(null)}>
@@ -245,7 +293,10 @@ function ProdutosListPage() {
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                if (confirmDelete) { deleteProduto(confirmDelete); toast.success("Produto excluído."); }
+                if (confirmDelete) {
+                  deleteProduto(confirmDelete);
+                  toast.success("Produto excluído.");
+                }
                 setConfirmDelete(null);
               }}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"

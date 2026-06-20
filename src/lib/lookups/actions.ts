@@ -69,7 +69,7 @@ function makeVals(d: z.infer<typeof itemSchema>) {
 
 export const listTiposSolicitacao = createServerFn({ method: "GET" })
   .handler(async () => {
-    const rows = await db.select().from(tiposSolicitacao).orderBy(tiposSolicitacao.codigo);
+    const rows = await db.select().from(tiposSolicitacao).orderBy(tiposSolicitacao.nome);
     return rows.map(mapRow);
   });
 
@@ -93,7 +93,7 @@ export const deleteTipoSolicitacao = createServerFn({ method: "POST" })
 
 export const listSituacoesPagamento = createServerFn({ method: "GET" })
   .handler(async () => {
-    const rows = await db.select().from(situacoesPagamento).orderBy(situacoesPagamento.codigo);
+    const rows = await db.select().from(situacoesPagamento).orderBy(situacoesPagamento.nome);
     return rows.map(mapRow);
   });
 
@@ -117,7 +117,7 @@ export const deleteSituacaoPagamento = createServerFn({ method: "POST" })
 
 export const listOrigemDespesa = createServerFn({ method: "GET" })
   .handler(async () => {
-    const rows = await db.select().from(origemDespesa).orderBy(origemDespesa.codigo);
+    const rows = await db.select().from(origemDespesa).orderBy(origemDespesa.nome);
     return rows.map(mapRow);
   });
 
@@ -141,7 +141,7 @@ export const deleteOrigemDespesa = createServerFn({ method: "POST" })
 
 export const listTiposObra = createServerFn({ method: "GET" })
   .handler(async () => {
-    const rows = await db.select().from(tiposObra).orderBy(tiposObra.codigo);
+    const rows = await db.select().from(tiposObra).orderBy(tiposObra.nome);
     return rows.map(mapRow);
   });
 
@@ -165,7 +165,7 @@ export const deleteTipoObra = createServerFn({ method: "POST" })
 
 export const listFuncoes = createServerFn({ method: "GET" })
   .handler(async () => {
-    const rows = await db.select().from(funcoes).orderBy(funcoes.codigo);
+    const rows = await db.select().from(funcoes).orderBy(funcoes.nome);
     return rows.map(mapRow);
   });
 
@@ -213,7 +213,9 @@ export const deletePais = createServerFn({ method: "POST" })
 
 export const listMoedas = createServerFn({ method: "GET" })
   .handler(async () => {
-    const rows = await db.select().from(moedas).orderBy(moedas.codigo);
+    // Ordena pela descrição (nome) já no SELECT — a tela exibe ordenada sem
+    // depender da ordenação por cabeçalho da tabela.
+    const rows = await db.select().from(moedas).orderBy(moedas.nome);
     return rows.map(mapRow);
   });
 
@@ -237,7 +239,7 @@ export const deleteMoeda = createServerFn({ method: "POST" })
 
 export const listIndicesReajuste = createServerFn({ method: "GET" })
   .handler(async () => {
-    const rows = await db.select().from(indicesReajuste).orderBy(indicesReajuste.codigo);
+    const rows = await db.select().from(indicesReajuste).orderBy(indicesReajuste.nome);
     return rows.map(mapRow);
   });
 
@@ -261,7 +263,7 @@ export const deleteIndiceReajuste = createServerFn({ method: "POST" })
 
 export const listOrcamento = createServerFn({ method: "GET" })
   .handler(async () => {
-    const rows = await db.select().from(orcamento).orderBy(orcamento.codigo);
+    const rows = await db.select().from(orcamento).orderBy(orcamento.nome);
     return rows.map(mapRow);
   });
 

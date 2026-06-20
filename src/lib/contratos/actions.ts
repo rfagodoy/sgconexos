@@ -135,7 +135,7 @@ function contratoToDbVals(c: z.infer<typeof contratoSchema>) {
 export const listContratos = createServerFn({ method: "GET" })
   .handler(async () => {
     const [contratoRows, partesRows] = await Promise.all([
-      db.select().from(contratos).orderBy(contratos.criadoEm),
+      db.select().from(contratos).orderBy(contratos.numeroContrato),
       db.select().from(contratoPartes),
     ]);
     return contratoRows.map((c) =>

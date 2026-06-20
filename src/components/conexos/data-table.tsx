@@ -18,6 +18,10 @@ export interface ColumnDef<T> {
   accessor: (row: T) => unknown;
   width?: number;
   sticky?: boolean;
+  /** Quando true, a coluna se expande para ocupar o espaço livre da tabela,
+   *  enquanto as demais ficam no tamanho do conteúdo. Ideal para a coluna
+   *  principal de texto (nome, descrição, título) em tabelas de poucas colunas. */
+  grow?: boolean;
   totalizer?: boolean;
   enumOptions?: string[];
   render?: (row: T) => React.ReactNode;
@@ -31,14 +35,27 @@ export interface ColumnDef<T> {
 export type SortDir = "asc" | "desc" | null;
 
 export type TextOp =
-  | "contains" | "notContains" | "equals" | "notEquals"
-  | "starts" | "notStarts" | "ends" | "notEnds" | "empty";
+  | "contains"
+  | "notContains"
+  | "equals"
+  | "notEquals"
+  | "starts"
+  | "notStarts"
+  | "ends"
+  | "notEnds"
+  | "empty";
 
-export type NumberOp =
-  | "eq" | "neq" | "gt" | "gte" | "lt" | "lte" | "between" | "empty";
+export type NumberOp = "eq" | "neq" | "gt" | "gte" | "lt" | "lte" | "between" | "empty";
 
 export type DateOp =
-  | "eq" | "neq" | "before" | "beforeEq" | "after" | "afterEq" | "between" | "empty";
+  | "eq"
+  | "neq"
+  | "before"
+  | "beforeEq"
+  | "after"
+  | "afterEq"
+  | "between"
+  | "empty";
 
 export type FilterExpression =
   | { kind: "text"; op: TextOp; value: string }
@@ -66,6 +83,11 @@ export interface DataTableProps<T> {
   onColumnReorder?: (fromId: string, toId: string) => void;
   /** CSS height of the scroll container. Defaults to calc(100vh - 15rem). */
   containerHeight?: string;
+  /** Quando true, a tabela preenche a altura do contêiner pai (flex), com
+   *  rolagem apenas interna — ignora containerHeight. */
+  fill?: boolean;
+  /** Ordenação inicial da tabela (ex.: ordenar por uma coluna ao abrir). */
+  defaultSort?: { id: string; dir: "asc" | "desc" };
 }
 
 // ─── FORMATADORES ────────────────────────────────────────────────────────────
@@ -93,11 +115,16 @@ const fmtText = (s: unknown) => (s == null || s === "" ? "—" : String(s));
 
 function defaultFormatter(type: ColumnType, v: unknown): string {
   switch (type) {
-    case "money":   return fmtMoney(v);
-    case "number":  return fmtNumber(v);
-    case "percent": return fmtPercent(v);
-    case "date":    return fmtDate(v);
-    default:        return fmtText(v);
+    case "money":
+      return fmtMoney(v);
+    case "number":
+      return fmtNumber(v);
+    case "percent":
+      return fmtPercent(v);
+    case "date":
+      return fmtDate(v);
+    default:
+      return fmtText(v);
   }
 }
 
@@ -108,31 +135,50 @@ function evalExpression(type: ColumnType, value: unknown, f: FilterExpression): 
     const s = (value == null ? "" : String(value)).toLowerCase();
     const q = f.value.toLowerCase();
     switch (f.op) {
-      case "contains":    return !q || s.includes(q);
-      case "notContains": return !q || !s.includes(q);
-      case "equals":      return s === q;
-      case "notEquals":   return s !== q;
-      case "starts":      return s.startsWith(q);
-      case "notStarts":   return !s.startsWith(q);
-      case "ends":        return s.endsWith(q);
-      case "notEnds":     return !s.endsWith(q);
-      case "empty":       return !s;
+      case "contains":
+        return !q || s.includes(q);
+      case "notContains":
+        return !q || !s.includes(q);
+      case "equals":
+        return s === q;
+      case "notEquals":
+        return s !== q;
+      case "starts":
+        return s.startsWith(q);
+      case "notStarts":
+        return !s.startsWith(q);
+      case "ends":
+        return s.endsWith(q);
+      case "notEnds":
+        return !s.endsWith(q);
+      case "empty":
+        return !s;
     }
   }
   if (f.kind === "number") {
     if (f.op === "empty") return value == null || value === "";
-    const n = typeof value === "number" ? value : Number(String(value).replace(/\./g, "").replace(",", "."));
+    const n =
+      typeof value === "number"
+        ? value
+        : Number(String(value).replace(/\./g, "").replace(",", "."));
     const a = Number(f.a);
     const b = Number(f.b);
     if (!Number.isFinite(n)) return false;
     switch (f.op) {
-      case "eq":      return n === a;
-      case "neq":     return n !== a;
-      case "gt":      return n > a;
-      case "gte":     return n >= a;
-      case "lt":      return n < a;
-      case "lte":     return n <= a;
-      case "between": return n >= a && n <= b;
+      case "eq":
+        return n === a;
+      case "neq":
+        return n !== a;
+      case "gt":
+        return n > a;
+      case "gte":
+        return n >= a;
+      case "lt":
+        return n < a;
+      case "lte":
+        return n <= a;
+      case "between":
+        return n >= a && n <= b;
     }
   }
   if (f.kind === "date") {
@@ -144,13 +190,20 @@ function evalExpression(type: ColumnType, value: unknown, f: FilterExpression): 
     const b = f.b ? new Date(f.b).getTime() : NaN;
     const day = s.slice(0, 10);
     switch (f.op) {
-      case "eq":       return day === f.a;
-      case "neq":      return day !== f.a;
-      case "before":   return t < a;
-      case "beforeEq": return t <= a;
-      case "after":    return t > a;
-      case "afterEq":  return t >= a;
-      case "between":  return t >= a && t <= b;
+      case "eq":
+        return day === f.a;
+      case "neq":
+        return day !== f.a;
+      case "before":
+        return t < a;
+      case "beforeEq":
+        return t <= a;
+      case "after":
+        return t > a;
+      case "afterEq":
+        return t >= a;
+      case "between":
+        return t >= a && t <= b;
     }
   }
   if (f.kind === "enum") {
@@ -181,7 +234,8 @@ function defaultExpression(type: ColumnType): FilterExpression {
 
 function toCompound(f: FilterValue | undefined, type: ColumnType) {
   if (!f) return { logic: "AND" as const, exprs: [defaultExpression(type)] };
-  if (f.kind === "compound") return { logic: f.logic, exprs: f.exprs.length ? f.exprs : [defaultExpression(type)] };
+  if (f.kind === "compound")
+    return { logic: f.logic, exprs: f.exprs.length ? f.exprs : [defaultExpression(type)] };
   return { logic: "AND" as const, exprs: [f] };
 }
 
@@ -206,9 +260,7 @@ function ExpressionEditor({
             <Checkbox
               checked={expr.selected.includes(opt)}
               onCheckedChange={(c) => {
-                const next = c
-                  ? [...expr.selected, opt]
-                  : expr.selected.filter((x) => x !== opt);
+                const next = c ? [...expr.selected, opt] : expr.selected.filter((x) => x !== opt);
                 onChange({ kind: "enum", selected: next });
               }}
             />
@@ -405,7 +457,9 @@ function ColumnFilter<T>({
                   <button
                     type="button"
                     className="text-muted-foreground hover:text-destructive"
-                    onClick={() => setDraft({ ...draft, exprs: draft.exprs.filter((_, i) => i !== idx) })}
+                    onClick={() =>
+                      setDraft({ ...draft, exprs: draft.exprs.filter((_, i) => i !== idx) })
+                    }
                     aria-label="Remover expressão"
                   >
                     <Trash2 className="h-3 w-3" />
@@ -416,7 +470,9 @@ function ColumnFilter<T>({
                 type={column.type}
                 expr={expr}
                 enumOptions={column.enumOptions}
-                onChange={(e) => setDraft({ ...draft, exprs: draft.exprs.map((x, i) => (i === idx ? e : x)) })}
+                onChange={(e) =>
+                  setDraft({ ...draft, exprs: draft.exprs.map((x, i) => (i === idx ? e : x)) })
+                }
               />
             </div>
           ))}
@@ -427,7 +483,9 @@ function ColumnFilter<T>({
             variant="ghost"
             size="sm"
             className="mt-2 h-7 w-full text-xs"
-            onClick={() => setDraft({ ...draft, exprs: [...draft.exprs, defaultExpression(column.type)] })}
+            onClick={() =>
+              setDraft({ ...draft, exprs: [...draft.exprs, defaultExpression(column.type)] })
+            }
           >
             <Plus className="mr-1 h-3 w-3" /> Adicionar expressão
           </Button>
@@ -447,7 +505,10 @@ function ColumnFilter<T>({
           <Button
             size="sm"
             onClick={() => {
-              if (!draft.exprs.length) { onChange(undefined); return; }
+              if (!draft.exprs.length) {
+                onChange(undefined);
+                return;
+              }
               onChange(
                 draft.exprs.length === 1
                   ? draft.exprs[0]
@@ -479,8 +540,14 @@ function InlineCellEditor({
   onCancel: () => void;
 }) {
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter")  { e.preventDefault(); onSave(); }
-    if (e.key === "Escape") { e.preventDefault(); onCancel(); }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      onSave();
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onCancel();
+    }
     e.stopPropagation();
   };
 
@@ -497,16 +564,20 @@ function InlineCellEditor({
       >
         {!col.editOptionsRequired && <option value="">—</option>}
         {col.editOptions.map((o) => (
-          <option key={o.value} value={o.value}>{o.label}</option>
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
         ))}
       </select>
     );
   }
 
   const inputType =
-    col.type === "date" ? "date"
-    : col.type === "number" || col.type === "money" || col.type === "percent" ? "number"
-    : "text";
+    col.type === "date"
+      ? "date"
+      : col.type === "number" || col.type === "money" || col.type === "percent"
+        ? "number"
+        : "text";
 
   return (
     <Input
@@ -540,12 +611,16 @@ export function DataTable<T>({
   onCellEdit,
   onColumnReorder,
   containerHeight = "calc(100vh - 15rem)",
+  fill = false,
+  defaultSort,
 }: DataTableProps<T>) {
   const selectionEnabled = !!onSelectedChange;
 
   const [editingCell, setEditingCell] = useState<{ rowId: string; colId: string } | null>(null);
   const [editValue, setEditValue] = useState("");
-  const [sort, setSort] = useState<{ id: string; dir: SortDir }>({ id: "", dir: null });
+  const [sort, setSort] = useState<{ id: string; dir: SortDir }>(
+    defaultSort ?? { id: "", dir: null },
+  );
   const [filtersState, setFiltersState] = useState<Record<string, FilterValue | undefined>>({});
   const [page, setPage] = useState(0);
 
@@ -650,7 +725,8 @@ export function DataTable<T>({
   const virtualRows = rowVirtualizer.getVirtualItems();
   const totalSize = rowVirtualizer.getTotalSize();
   const padTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
-  const padBottom = virtualRows.length > 0 ? totalSize - virtualRows[virtualRows.length - 1].end : 0;
+  const padBottom =
+    virtualRows.length > 0 ? totalSize - virtualRows[virtualRows.length - 1].end : 0;
   const totalCols = columns.length + (selectionEnabled ? 1 : 0);
 
   // Totalizadores (sobre a visão filtrada inteira, não só a página)
@@ -679,7 +755,7 @@ export function DataTable<T>({
   }, [columns]);
 
   const stickyLeft = (left: number | undefined) =>
-    left !== undefined ? (left + (selectionEnabled ? 36 : 0)) : undefined;
+    left !== undefined ? left + (selectionEnabled ? 36 : 0) : undefined;
 
   function handleTableKeyDown(e: React.KeyboardEvent) {
     if (!focusedCell) return;
@@ -709,16 +785,26 @@ export function DataTable<T>({
   }
 
   return (
-    <div className="space-y-2">
+    <div className={fill ? "flex min-h-0 flex-1 flex-col gap-2" : "space-y-2"}>
       <div
         ref={scrollRef}
-        className="relative overflow-auto rounded-md border bg-card outline-none"
-        style={containerHeight ? { height: containerHeight } : undefined}
+        className={cn(
+          "relative overflow-auto rounded-md border bg-card outline-none",
+          fill && "min-h-0 flex-1",
+        )}
+        style={!fill && containerHeight ? { height: containerHeight } : undefined}
         tabIndex={-1}
         onKeyDown={handleTableKeyDown}
       >
-        <table className="w-max min-w-full caption-bottom text-xs">
-
+        <table
+          className={cn(
+            // Caixa sempre cheia: com coluna "grow", ela ocupa o espaço livre;
+            // sem grow, a tabela fica no tamanho do conteúdo (rola na horizontal
+            // quando ultrapassa a largura).
+            columns.some((c) => c.grow) ? "w-full" : "w-max",
+            "caption-bottom text-xs",
+          )}
+        >
           {/* CABEÇALHO */}
           <thead className="sticky top-0 z-20 bg-muted/95 backdrop-blur">
             <tr>
@@ -745,18 +831,32 @@ export function DataTable<T>({
                     onColumnReorder && !col.sticky && "cursor-grab active:cursor-grabbing",
                     dragOverCol === col.id && dragColRef.current !== col.id && "bg-primary/10",
                   )}
-                  style={{ minWidth: col.width ?? 140, left: stickyLeft(left) }}
+                  style={{
+                    minWidth: col.width ?? 140,
+                    width: col.grow ? "100%" : undefined,
+                    left: stickyLeft(left),
+                  }}
                   draggable={!!onColumnReorder && !col.sticky}
-                  onDragStart={() => { dragColRef.current = col.id; }}
-                  onDragOver={(e) => { if (!onColumnReorder || col.sticky) return; e.preventDefault(); setDragOverCol(col.id); }}
+                  onDragStart={() => {
+                    dragColRef.current = col.id;
+                  }}
+                  onDragOver={(e) => {
+                    if (!onColumnReorder || col.sticky) return;
+                    e.preventDefault();
+                    setDragOverCol(col.id);
+                  }}
                   onDragLeave={() => setDragOverCol(null)}
                   onDrop={() => {
-                    if (!onColumnReorder || !dragColRef.current || dragColRef.current === col.id) return;
+                    if (!onColumnReorder || !dragColRef.current || dragColRef.current === col.id)
+                      return;
                     onColumnReorder(dragColRef.current, col.id);
                     dragColRef.current = null;
                     setDragOverCol(null);
                   }}
-                  onDragEnd={() => { dragColRef.current = null; setDragOverCol(null); }}
+                  onDragEnd={() => {
+                    dragColRef.current = null;
+                    setDragOverCol(null);
+                  }}
                 >
                   <div className="flex items-center gap-1">
                     <button
@@ -777,15 +877,22 @@ export function DataTable<T>({
                           ƒ
                         </span>
                       )}
-                      {sort.id === col.id && sort.dir === "asc"  && <ArrowUp   className="shrink-0 h-3 w-3" />}
-                      {sort.id === col.id && sort.dir === "desc" && <ArrowDown  className="shrink-0 h-3 w-3" />}
+                      {sort.id === col.id && sort.dir === "asc" && (
+                        <ArrowUp className="shrink-0 h-3 w-3" />
+                      )}
+                      {sort.id === col.id && sort.dir === "desc" && (
+                        <ArrowDown className="shrink-0 h-3 w-3" />
+                      )}
                     </button>
                     <ColumnFilter
                       column={col}
                       value={filters[col.id]}
                       currentSort={sort.id === col.id ? sort.dir : null}
                       onSort={(dir) => setSort({ id: col.id, dir })}
-                      onChange={(v) => { setFilters((p) => ({ ...p, [col.id]: v })); setPage(0); }}
+                      onChange={(v) => {
+                        setFilters((p) => ({ ...p, [col.id]: v }));
+                        setPage(0);
+                      }}
                     />
                   </div>
                 </th>
@@ -797,16 +904,15 @@ export function DataTable<T>({
           <tbody>
             {paged.length === 0 && (
               <tr>
-                <td
-                  colSpan={totalCols}
-                  className="h-24 text-center text-muted-foreground"
-                >
+                <td colSpan={totalCols} className="h-24 text-center text-muted-foreground">
                   Nenhum registro encontrado.
                 </td>
               </tr>
             )}
             {padTop > 0 && (
-              <tr aria-hidden="true"><td colSpan={totalCols} style={{ height: padTop, padding: 0, border: 0 }} /></tr>
+              <tr aria-hidden="true">
+                <td colSpan={totalCols} style={{ height: padTop, padding: 0, border: 0 }} />
+              </tr>
             )}
             {virtualRows.map((vi) => {
               const row = paged[vi.index];
@@ -828,14 +934,18 @@ export function DataTable<T>({
                 >
                   {selectionEnabled && (
                     <td
-                      className={cn("sticky left-0 z-[1] w-9 bg-card px-2 py-1", isSelected && "bg-primary/5")}
+                      className={cn(
+                        "sticky left-0 z-[1] w-9 bg-card px-2 py-0 align-middle",
+                        isSelected && "bg-primary/5",
+                      )}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <Checkbox
                         checked={!!isSelected}
                         onCheckedChange={(v) => {
                           const next = new Set(selected ?? []);
-                          if (v) next.add(rid); else next.delete(rid);
+                          if (v) next.add(rid);
+                          else next.delete(rid);
                           onSelectedChange?.(next);
                         }}
                         aria-label="Selecionar linha"
@@ -847,18 +957,25 @@ export function DataTable<T>({
                     const isEditing = editingCell?.rowId === rid && editingCell?.colId === col.id;
                     const isFocused = focusedCell?.rowId === rid && focusedCell?.colId === col.id;
                     const content = col.render ? col.render(row) : defaultFormatter(col.type, v);
-                    const isNumeric = col.type === "money" || col.type === "number" || col.type === "percent";
+                    const isNumeric =
+                      col.type === "money" || col.type === "number" || col.type === "percent";
                     return (
                       <td
                         key={col.id}
                         className={cn(
-                          "px-2 py-1 align-middle",
+                          "px-2 py-0 align-middle",
                           !isEditing && isNumeric && "text-right tabular-nums",
                           col.sticky && "sticky z-[1] bg-card",
-                          col.editable && !isEditing && "cursor-text hover:ring-1 hover:ring-inset hover:ring-primary/40",
+                          col.editable &&
+                            !isEditing &&
+                            "cursor-text hover:ring-1 hover:ring-inset hover:ring-primary/40",
                           isFocused && !isEditing && "ring-2 ring-inset ring-primary/60",
                         )}
-                        style={{ minWidth: col.width ?? 140, left: stickyLeft(left) }}
+                        style={{
+                          minWidth: col.width ?? 140,
+                          width: col.grow ? "100%" : undefined,
+                          left: stickyLeft(left),
+                        }}
                         onClick={(e) => {
                           // Always set focused cell on click
                           setFocusedCell({ rowId: rid, colId: col.id });
@@ -866,7 +983,8 @@ export function DataTable<T>({
                           e.stopPropagation();
                           let init = "";
                           if (col.editOptions) {
-                            init = col.editOptions.find((o) => o.label === String(v ?? ""))?.value ?? "";
+                            init =
+                              col.editOptions.find((o) => o.label === String(v ?? ""))?.value ?? "";
                           } else if (col.type === "date") {
                             init = typeof v === "string" ? v.slice(0, 10) : "";
                           } else {
@@ -881,12 +999,25 @@ export function DataTable<T>({
                             col={col as ColumnDef<unknown>}
                             value={editValue}
                             onChange={setEditValue}
-                            onSave={() => { onCellEdit?.(rid, col.id, editValue); setEditingCell(null); }}
+                            onSave={() => {
+                              onCellEdit?.(rid, col.id, editValue);
+                              setEditingCell(null);
+                            }}
                             onCancel={() => setEditingCell(null)}
                           />
                         ) : (
-                          <div className="truncate" style={{ maxWidth: (col.width ?? 140) + 80 }}>
-                            {content}
+                          <div
+                            className={cn(
+                              "flex h-6 items-center overflow-hidden",
+                              isNumeric && "justify-end",
+                            )}
+                          >
+                            <div
+                              className="truncate min-w-0"
+                              style={{ maxWidth: col.grow ? undefined : (col.width ?? 140) + 80 }}
+                            >
+                              {content}
+                            </div>
                           </div>
                         )}
                       </td>
@@ -896,7 +1027,9 @@ export function DataTable<T>({
               );
             })}
             {padBottom > 0 && (
-              <tr aria-hidden="true"><td colSpan={totalCols} style={{ height: padBottom, padding: 0, border: 0 }} /></tr>
+              <tr aria-hidden="true">
+                <td colSpan={totalCols} style={{ height: padBottom, padding: 0, border: 0 }} />
+              </tr>
             )}
           </tbody>
 
@@ -912,31 +1045,40 @@ export function DataTable<T>({
                     key={col.id}
                     className={cn(
                       "border-t px-2 py-1.5",
-                      (col.type === "money" || col.type === "number" || col.type === "percent") && "text-right tabular-nums",
+                      (col.type === "money" || col.type === "number" || col.type === "percent") &&
+                        "text-right tabular-nums",
                       col.sticky && "sticky z-[1] bg-muted/95",
                     )}
-                    style={{ minWidth: col.width ?? 140, left: stickyLeft(left) }}
+                    style={{
+                      minWidth: col.width ?? 140,
+                      width: col.grow ? "100%" : undefined,
+                      left: stickyLeft(left),
+                    }}
                   >
-                    {i === 0
-                      ? <span className="text-xs text-muted-foreground">Totais</span>
-                      : col.totalizer ? defaultFormatter(col.type, totals[col.id]) : null}
+                    {i === 0 ? (
+                      <span className="text-xs text-muted-foreground">Totais</span>
+                    ) : col.totalizer ? (
+                      defaultFormatter(col.type, totals[col.id])
+                    ) : null}
                   </td>
                 ))}
               </tr>
             </tfoot>
           )}
-
         </table>
       </div>
 
       {/* PAGINAÇÃO */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
           {/* Total de registros — sempre reflete o filtro aplicado */}
           <span className="rounded-md bg-muted px-2 py-0.5 font-medium text-foreground">
             {sorted.length.toLocaleString("pt-BR")} {sorted.length === 1 ? "registro" : "registros"}
             {sorted.length !== rows.length && (
-              <span className="font-normal text-muted-foreground"> de {rows.length.toLocaleString("pt-BR")}</span>
+              <span className="font-normal text-muted-foreground">
+                {" "}
+                de {rows.length.toLocaleString("pt-BR")}
+              </span>
             )}
           </span>
           {sorted.length !== rows.length && (
@@ -944,21 +1086,41 @@ export function DataTable<T>({
           )}
           {sorted.length > 0 && (
             <span className="text-muted-foreground/80">
-              exibindo {(safePage * pageSize + 1).toLocaleString("pt-BR")}–{Math.min((safePage + 1) * pageSize, sorted.length).toLocaleString("pt-BR")}
+              exibindo {(safePage * pageSize + 1).toLocaleString("pt-BR")}–
+              {Math.min((safePage + 1) * pageSize, sorted.length).toLocaleString("pt-BR")}
             </span>
           )}
         </div>
         <div className="flex items-center gap-2">
           {Object.values(filters).some(Boolean) && (
-            <Button variant="ghost" size="sm" onClick={() => setFilters({})} className="h-7 px-2 text-xs">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setFilters({})}
+              className="h-7 px-2 text-xs"
+            >
               <X className="mr-1 h-3 w-3" /> Limpar filtros
             </Button>
           )}
-          <Button variant="outline" size="sm" className="h-7" disabled={safePage === 0} onClick={() => setPage(safePage - 1)}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7"
+            disabled={safePage === 0}
+            onClick={() => setPage(safePage - 1)}
+          >
             Anterior
           </Button>
-          <span className="tabular-nums">{safePage + 1} / {totalPages}</span>
-          <Button variant="outline" size="sm" className="h-7" disabled={safePage >= totalPages - 1} onClick={() => setPage(safePage + 1)}>
+          <span className="tabular-nums">
+            {safePage + 1} / {totalPages}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7"
+            disabled={safePage >= totalPages - 1}
+            onClick={() => setPage(safePage + 1)}
+          >
             Próxima
           </Button>
         </div>

@@ -4,14 +4,29 @@ import { Plus, Eye, Pencil, Trash2, Power, PowerOff, MoreHorizontal } from "luci
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
-  DropdownMenuSeparator, DropdownMenuTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { RecordStatus } from "@/components/ui/status-badge";
 import { TableSkeleton } from "@/components/ui/table-skeleton";
@@ -40,106 +55,130 @@ function PessoasListPage() {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const { views, saveView, deleteView } = useTableViews("pessoas:views:v1");
 
-  const columns = useMemo<ColumnDef<Pessoa>[]>(() => [
-    {
-      id: "nome",
-      header: "Nome / Razão social",
-      type: "text",
-      accessor: (p) => p.nome,
-      width: 260,
-      sticky: true,
-      render: (p) => (
-        <Link to="/cadastros/pessoas/$id" params={{ id: p.id }} className="hover:underline font-medium">
-          {p.nome}
-        </Link>
-      ),
-    },
-    {
-      id: "tipoCadastro",
-      header: "Tipo",
-      type: "enum",
-      accessor: (p) => TIPO_CADASTRO_BADGE[p.tipoCadastro],
-      enumOptions: Object.values(TIPO_CADASTRO_BADGE),
-      width: 130,
-      render: (p) => <Badge variant="outline">{TIPO_CADASTRO_BADGE[p.tipoCadastro]}</Badge>,
-    },
-    {
-      id: "documento",
-      header: "Documento",
-      type: "text",
-      accessor: (p) => getDocumento(p),
-      width: 160,
-    },
-    {
-      id: "codigoSap",
-      header: "Cód. SAP",
-      type: "text",
-      accessor: (p) => p.codigoSap,
-      width: 100,
-    },
-    {
-      id: "email",
-      header: "E-mail",
-      type: "text",
-      accessor: (p) => p.email,
-      width: 200,
-    },
-    {
-      id: "dataNascimento",
-      header: "Nascimento",
-      type: "date",
-      accessor: (p) => p.dataNascimento ?? "",
-      width: 110,
-    },
-    {
-      id: "status",
-      header: "Status",
-      type: "enum",
-      accessor: (p) => p.status,
-      enumOptions: ["ATIVO", "INATIVO"],
-      width: 90,
-      render: (p) => <RecordStatus status={p.status} />,
-    },
-    {
-      id: "_actions",
-      header: "",
-      type: "text",
-      accessor: () => "",
-      width: 44,
-      render: (p) => (
-        <div onClick={(e) => e.stopPropagation()}>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
-                <MoreHorizontal className="h-3.5 w-3.5" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => navigate({ to: "/cadastros/pessoas/$id", params: { id: p.id } })}>
-                <Eye /> Visualizar
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => navigate({ to: "/cadastros/pessoas/$id/editar", params: { id: p.id } })}>
-                <Pencil /> Editar
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => {
-                toggleStatus(p.id);
-                toast.success(p.status === "ATIVO" ? "Pessoa inativada." : "Pessoa ativada.");
-              }}>
-                {p.status === "ATIVO" ? <><PowerOff /> Inativar</> : <><Power /> Ativar</>}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                className="text-destructive focus:text-destructive"
-                onClick={() => setConfirmDelete(p.id)}
-              >
-                <Trash2 /> Excluir
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      ),
-    },
-  ], [navigate]);
+  const columns = useMemo<ColumnDef<Pessoa>[]>(
+    () => [
+      {
+        id: "nome",
+        header: "Nome / Razão social",
+        type: "text",
+        accessor: (p) => p.nome,
+        width: 260,
+        sticky: true,
+        grow: true,
+        render: (p) => (
+          <Link
+            to="/cadastros/pessoas/$id"
+            params={{ id: p.id }}
+            className="hover:underline font-medium"
+          >
+            {p.nome}
+          </Link>
+        ),
+      },
+      {
+        id: "tipoCadastro",
+        header: "Tipo",
+        type: "enum",
+        accessor: (p) => TIPO_CADASTRO_BADGE[p.tipoCadastro],
+        enumOptions: Object.values(TIPO_CADASTRO_BADGE),
+        width: 130,
+        render: (p) => <Badge variant="outline">{TIPO_CADASTRO_BADGE[p.tipoCadastro]}</Badge>,
+      },
+      {
+        id: "documento",
+        header: "Documento",
+        type: "text",
+        accessor: (p) => getDocumento(p),
+        width: 160,
+      },
+      {
+        id: "codigoSap",
+        header: "Cód. SAP",
+        type: "text",
+        accessor: (p) => p.codigoSap,
+        width: 100,
+      },
+      {
+        id: "email",
+        header: "E-mail",
+        type: "text",
+        accessor: (p) => p.email,
+        width: 200,
+      },
+      {
+        id: "dataNascimento",
+        header: "Nascimento",
+        type: "date",
+        accessor: (p) => p.dataNascimento ?? "",
+        width: 110,
+      },
+      {
+        id: "status",
+        header: "Status",
+        type: "enum",
+        accessor: (p) => p.status,
+        enumOptions: ["ATIVO", "INATIVO"],
+        width: 90,
+        render: (p) => <RecordStatus status={p.status} />,
+      },
+      {
+        id: "_actions",
+        header: "",
+        type: "text",
+        accessor: () => "",
+        width: 44,
+        render: (p) => (
+          <div onClick={(e) => e.stopPropagation()}>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
+                  <MoreHorizontal className="h-3.5 w-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  onClick={() => navigate({ to: "/cadastros/pessoas/$id", params: { id: p.id } })}
+                >
+                  <Eye /> Visualizar
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() =>
+                    navigate({ to: "/cadastros/pessoas/$id/editar", params: { id: p.id } })
+                  }
+                >
+                  <Pencil /> Editar
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => {
+                    toggleStatus(p.id);
+                    toast.success(p.status === "ATIVO" ? "Pessoa inativada." : "Pessoa ativada.");
+                  }}
+                >
+                  {p.status === "ATIVO" ? (
+                    <>
+                      <PowerOff /> Inativar
+                    </>
+                  ) : (
+                    <>
+                      <Power /> Ativar
+                    </>
+                  )}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="text-destructive focus:text-destructive"
+                  onClick={() => setConfirmDelete(p.id)}
+                >
+                  <Trash2 /> Excluir
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        ),
+      },
+    ],
+    [navigate],
+  );
 
   const { orderedColumns, handleColumnReorder } = useColumnOrder("pessoas:col-order:v1", columns);
 
@@ -147,8 +186,12 @@ function PessoasListPage() {
     return (
       <div className="space-y-4">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight title-gradient">Pessoas / Clientes / Fornecedores</h1>
-          <p className="text-xs text-muted-foreground">Cadastro unificado de pessoas físicas e jurídicas.</p>
+          <h1 className="text-lg font-semibold tracking-tight title-gradient">
+            Pessoas / Clientes / Fornecedores
+          </h1>
+          <p className="text-xs text-muted-foreground">
+            Cadastro unificado de pessoas físicas e jurídicas.
+          </p>
         </div>
         <TableSkeleton columns={8} rows={6} />
       </div>
@@ -156,10 +199,12 @@ function PessoasListPage() {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex h-full flex-col gap-4">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight title-gradient">Pessoas / Clientes / Fornecedores</h1>
+          <h1 className="text-lg font-semibold tracking-tight title-gradient">
+            Pessoas / Clientes / Fornecedores
+          </h1>
           <p className="text-xs text-muted-foreground">
             Cadastro unificado de pessoas físicas e jurídicas envolvidas em conexos.
           </p>
@@ -175,9 +220,15 @@ function PessoasListPage() {
             value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
             onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
           >
-            <SelectTrigger className="h-8 text-sm w-28"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="h-8 text-sm w-28">
+              <SelectValue />
+            </SelectTrigger>
             <SelectContent>
-              {PAGE_SIZES.map((n) => <SelectItem key={n} value={String(n)}>{n} / página</SelectItem>)}
+              {PAGE_SIZES.map((n) => (
+                <SelectItem key={n} value={String(n)}>
+                  {n} / página
+                </SelectItem>
+              ))}
               <SelectItem value="all">Todos</SelectItem>
             </SelectContent>
           </Select>
@@ -204,6 +255,7 @@ function PessoasListPage() {
         filters={filters}
         onFiltersChange={setFilters}
         onColumnReorder={handleColumnReorder}
+        fill
       />
 
       <AlertDialog open={!!confirmDelete} onOpenChange={(open) => !open && setConfirmDelete(null)}>
@@ -211,15 +263,18 @@ function PessoasListPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Excluir cadastro?</AlertDialogTitle>
             <AlertDialogDescription>
-              Esta ação é permanente e não poderá ser desfeita. Para preservar histórico,
-              considere inativar o cadastro.
+              Esta ação é permanente e não poderá ser desfeita. Para preservar histórico, considere
+              inativar o cadastro.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                if (confirmDelete) { deletePessoa(confirmDelete); toast.success("Cadastro excluído."); }
+                if (confirmDelete) {
+                  deletePessoa(confirmDelete);
+                  toast.success("Cadastro excluído.");
+                }
                 setConfirmDelete(null);
               }}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"

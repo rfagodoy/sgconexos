@@ -125,7 +125,7 @@ function mapProduto(
 export const listProdutos = createServerFn({ method: "GET" })
   .handler(async () => {
     const [produtoRows, elencoRows, licRows, reexRows] = await Promise.all([
-      db.select().from(produtos).orderBy(produtos.criadoEm),
+      db.select().from(produtos).orderBy(produtos.titulo),
       db.select().from(elencoItems),
       db.select().from(licenciamentos),
       db.select().from(reexibicoes),
