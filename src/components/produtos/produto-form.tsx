@@ -429,7 +429,7 @@ export function ProdutoForm({ initial, mode }: Props) {
                         ? "Adicione integrantes ao elenco primeiro."
                         : undefined
                   }
-                  onConfirm={() => {
+                  onConfirm={async () => {
                     if (!initial) return;
                     const produto = {
                       ...initial,
@@ -439,7 +439,7 @@ export function ProdutoForm({ initial, mode }: Props) {
                     };
                     // Persiste estado atual antes de gerar para evitar perda de dados não salvos
                     updateProduto(initial.id, { titulo, elenco, licenciamentos });
-                    const res = gerarConexosVenda(produto, {
+                    const res = await gerarConexosVenda(produto, {
                       usuario: user?.username,
                       usuarioNome: user?.displayName,
                     });
@@ -519,7 +519,7 @@ export function ProdutoForm({ initial, mode }: Props) {
                     // Aguarda o produto + reexibições chegarem ao banco antes de
                     // gerar os conexos (FK: conexos.reexibicao_id → reexibicoes.id)
                     await upsertProduto({ data: produto }).catch(() => {});
-                    const res = gerarConexosReexibicao(produto, undefined, {
+                    const res = await gerarConexosReexibicao(produto, undefined, {
                       usuario: user?.username,
                       usuarioNome: user?.displayName,
                     });

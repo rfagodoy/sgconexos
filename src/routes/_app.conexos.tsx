@@ -30,18 +30,23 @@ import { useAuth } from "@/lib/auth";
 
 // ─── STORES E TIPOS ──────────────────────────────────────────────────────────
 import {
-  useConexos,
   useConexosAudit,
   updateConexo,
   duplicarConexos,
-  deleteConexo,
+  deleteConexos,
   gerarEstorno,
-  nextConexoId,
-  reloadConexos,
+  reloadAudit,
 } from "@/lib/conexos/store";
 import { ORIGEM_CONEXO_LABEL } from "@/lib/conexos/types";
 import type { Conexo, ConexoAudit } from "@/lib/conexos/types";
-import { upsertConexosBatch, bulkInsertAudit } from "@/lib/conexos/actions";
+import {
+  upsertConexosBatch,
+  bulkInsertAudit,
+  listConexos,
+  listConexosPage,
+  exportConexosRows,
+  reserveConexoIds,
+} from "@/lib/conexos/actions";
 import { useProdutos, getProduto, updateProduto, reloadProdutos } from "@/lib/produtos/store";
 import { bulkInsertProdutos } from "@/lib/produtos/actions";
 import type { ElencoItem, LicenciamentoItem, Produto } from "@/lib/produtos/types";
@@ -178,7 +183,8 @@ function ConexosPage() {
   const canGerenciarColunas = has("conexos.gerenciar_colunas");
 
   // ── Dados dos stores ──────────────────────────────────────────────────────
-  const conexos = useConexos();
+  // Conexos NÃO são mais carregados em massa: a grade é paginada no servidor
+  // (listConexosPage). Os demais stores seguem (editOptions, onCellEdit, import).
   const produtos = useProdutos();
   const pessoas = usePessoas();
   const contratos = useContratos();
@@ -197,10 +203,10 @@ function ConexosPage() {
   const [busca, setBusca] = useState("");
   const [pageSize, setPageSize] = useState(50);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [clipboardIds, setClipboardIds] = useState<string[]>([]);
+  const [clipboard, setClipboard] = useState<Conexo[]>([]);
 
   // Diálogos
-  const [rateioFor, setRateioFor] = useState<string | null>(null);
+  const [rateioFor, setRateioFor] = useState<Conexo | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [estornoDialogOpen, setEstornoDialogOpen] = useState(false);
   const [estornoMotivo, setEstornoMotivo] = useState("Estorno de pagamento a maior");
@@ -217,9 +223,24 @@ function ConexosPage() {
     }
   });
 
-  // Filtros e exportação
+  // Filtros e estado da grade (paginada no servidor)
   const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
-  const [filteredRows, setFilteredRows] = useState<ConexoRow[]>([]);
+  const [sort, setSort] = useState<{ id: string; dir: "asc" | "desc" } | null>(null);
+  const [pageData, setPageData] = useState<{
+    rows: ConexoRow[];
+    total: number;
+    totals: Record<string, number>;
+  }>({ rows: [], total: 0, totals: {} });
+  const [loadingPage, setLoadingPage] = useState(false);
+  const reqIdRef = useRef(0);
+  const lastQueryRef = useRef<{
+    page: number;
+    pageSize: number;
+    search: string;
+    sort: { id: string; dir: "asc" | "desc" } | null;
+    filters: Record<string, FilterValue | undefined>;
+  } | null>(null);
+  const refetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Importação XLS
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
@@ -230,25 +251,27 @@ function ConexosPage() {
   );
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // ── Linhas derivadas (buildRows consome todos os stores) ──────────────────
-  const rows = useMemo<ConexoRow[]>(
-    () =>
-      buildRows(conexos, {
-        produtos,
-        contratos,
-        pessoas,
-        funcoes,
-        tiposObra,
-        moedas,
-        paises,
-        orcamentos,
-        indices,
-        origemDespesa: origens,
-        tiposSolicitacao: tiposSol,
-        situacoes,
-      }),
+  // Página atual de linhas (vinda do servidor).
+  const rows = pageData.rows;
+
+  // Deps para derivar linhas a partir de um conjunto de conexos buscado sob
+  // demanda (usado só na importação, que ainda precisa do dataset completo).
+  const deriveDeps = useMemo(
+    () => ({
+      produtos,
+      contratos,
+      pessoas,
+      funcoes,
+      tiposObra,
+      moedas,
+      paises,
+      orcamentos,
+      indices,
+      origemDespesa: origens,
+      tiposSolicitacao: tiposSol,
+      situacoes,
+    }),
     [
-      conexos,
       produtos,
       contratos,
       pessoas,
@@ -263,6 +286,58 @@ function ConexosPage() {
       situacoes,
     ],
   );
+
+  // Tipos das colunas customizadas (para o servidor saber filtrar/ordenar cf:).
+  const customColTypes = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const cc of columnsCfg.custom) out[`cf:${cc.technicalName}`] = tipoToColumnType(cc.type);
+    return out;
+  }, [columnsCfg.custom]);
+
+  // ── Busca paginada no servidor ────────────────────────────────────────────
+  type Query = {
+    page: number;
+    pageSize: number;
+    search: string;
+    sort: { id: string; dir: "asc" | "desc" } | null;
+    filters: Record<string, FilterValue | undefined>;
+  };
+  const fetchPage = async (q: Query) => {
+    lastQueryRef.current = q;
+    setSort(q.sort);
+    const myReq = ++reqIdRef.current;
+    setLoadingPage(true);
+    try {
+      const cleanFilters = Object.fromEntries(
+        Object.entries(q.filters).filter(([, v]) => !!v),
+      ) as Record<string, FilterValue>;
+      const res = await listConexosPage({
+        data: {
+          page: q.page,
+          pageSize: q.pageSize,
+          search: q.search,
+          sort: q.sort,
+          filters: cleanFilters,
+          customColTypes,
+          totalizerCols: ["totalPagoElenco"],
+        },
+      });
+      if (myReq === reqIdRef.current) {
+        setPageData(res as { rows: ConexoRow[]; total: number; totals: Record<string, number> });
+      }
+    } catch (err) {
+      console.error("[conexos] falha ao carregar página:", err);
+    } finally {
+      if (myReq === reqIdRef.current) setLoadingPage(false);
+    }
+  };
+  const refetchPage = () => {
+    if (lastQueryRef.current) fetchPage(lastQueryRef.current);
+  };
+  const scheduleRefetch = () => {
+    if (refetchTimerRef.current) clearTimeout(refetchTimerRef.current);
+    refetchTimerRef.current = setTimeout(refetchPage, 350);
+  };
 
   // ── DEFINIÇÃO DE COLUNAS ──────────────────────────────────────────────────
   //
@@ -697,8 +772,15 @@ function ConexosPage() {
   );
 
   // ── EDIÇÃO INLINE ─────────────────────────────────────────────────────────
-  const onCellEdit = (rowId: string, colId: string, value: string) => {
-    const row = rows.find((r) => r.id === rowId);
+  // Aplica uma edição de célula. `rowsSource` permite à importação aplicar
+  // edições sobre um conjunto de linhas buscado sob demanda (não só a página).
+  const applyEdit = (
+    rowId: string,
+    colId: string,
+    value: string,
+    rowsSource: ConexoRow[] = rows,
+  ) => {
+    const row = rowsSource.find((r) => r.id === rowId);
     if (!row) return;
     const raw = row._raw;
     const num = (v: string) => (v === "" ? undefined : Number(v));
@@ -756,17 +838,17 @@ function ConexosPage() {
 
     // ── ELENCO ────────────────────────────────────────────────────────────────
     if (colId === "papel") {
-      updateConexo(rowId, { papel: str(value) ?? "" });
+      updateConexo(raw, { papel: str(value) ?? "" });
       return;
     }
     if (colId === "funcao") {
-      updateConexo(rowId, { funcaoId: (value as string) || undefined });
+      updateConexo(raw, { funcaoId: (value as string) || undefined });
       return;
     }
 
     // ── CONEXO ──────────────────────────────────────────────────────────────────
     if (colId === "origemDespesa") {
-      updateConexo(rowId, { origemDespesaId: (value as string) || undefined });
+      updateConexo(raw, { origemDespesaId: (value as string) || undefined });
       return;
     }
 
@@ -842,6 +924,13 @@ function ConexosPage() {
     }
   };
 
+  // Edição interativa na grade: aplica e recarrega a página (campos derivados
+  // podem mudar). O refetch é debounced para suportar colar várias células.
+  const onCellEdit = (rowId: string, colId: string, value: string) => {
+    applyEdit(rowId, colId, value);
+    scheduleRefetch();
+  };
+
   // ── APLICAÇÃO DE CÉLULA IMPORTADA ─────────────────────────────────────────
   //
   // Reaproveita onCellEdit (mesma rota de gravação da edição em tela), mas:
@@ -859,7 +948,12 @@ function ConexosPage() {
     "dataReexibicao",
   ]);
 
-  const applyImportedCell = (rowId: string, colId: string, rawValue: string) => {
+  const applyImportedCell = (
+    rowId: string,
+    colId: string,
+    rawValue: string,
+    rowsSource: ConexoRow[],
+  ) => {
     const value = (rawValue ?? "").trim();
     if (!value) return;
     const idByNome = (list: Array<{ id: string; nome: string }>) =>
@@ -868,44 +962,51 @@ function ConexosPage() {
     // Colunas de lista (a planilha traz o nome → converte para id)
     if (colId === "tipoObra") {
       const id = idByNome(tiposObra);
-      if (id) onCellEdit(rowId, "tipoObra", id);
+      if (id) applyEdit(rowId, "tipoObra", id, rowsSource);
       return;
     }
     if (colId === "funcao") {
       const id = idByNome(funcoes);
-      if (id) onCellEdit(rowId, "funcao", id);
+      if (id) applyEdit(rowId, "funcao", id, rowsSource);
       return;
     }
     if (colId === "licenciamentoOrcamento" || colId === "reexibicaoOrcamento") {
       const id = idByNome(orcamentos);
-      if (id) onCellEdit(rowId, colId, id);
+      if (id) applyEdit(rowId, colId, id, rowsSource);
       return;
     }
     if (colId === "origemDespesa") {
       const id = idByNome(origens);
-      if (id) updateConexo(rowId, { origemDespesaId: id });
+      if (id) applyEdit(rowId, "origemDespesa", id, rowsSource);
       return;
     }
 
     // Números (valida e normaliza)
     if (NUMBER_IMPORT_COLS.has(colId)) {
       const n = parseNumberBR(value);
-      if (Number.isFinite(n)) onCellEdit(rowId, colId, String(n));
+      if (Number.isFinite(n)) applyEdit(rowId, colId, String(n), rowsSource);
       return;
     }
     // Datas (normaliza para ISO)
     if (DATE_IMPORT_COLS.has(colId)) {
       const iso = parseDateISO(value);
-      if (iso) onCellEdit(rowId, colId, iso);
+      if (iso) applyEdit(rowId, colId, iso, rowsSource);
       return;
     }
     // Texto: aplica direto
-    onCellEdit(rowId, colId, value);
+    applyEdit(rowId, colId, value, rowsSource);
   };
 
   // ── EXPORTAÇÃO XLS ────────────────────────────────────────────────────────
+  // Exporta TODAS as linhas do filtro atual (não só a página) — buscadas no
+  // servidor com o mesmo filtro/ordenação da grade.
   const exportar = async () => {
-    const data = filteredRows.length ? filteredRows : rows;
+    const cleanFilters = Object.fromEntries(
+      Object.entries(filters).filter(([, v]) => !!v),
+    ) as Record<string, FilterValue>;
+    const data = (await exportConexosRows({
+      data: { search: busca, sort, filters: cleanFilters, customColTypes },
+    })) as ConexoRow[];
     await downloadConexosXLSX(
       `conexos-${new Date().toISOString().slice(0, 10)}.xlsx`,
       data,
@@ -924,6 +1025,10 @@ function ConexosPage() {
     if (!file) return;
     e.target.value = "";
     const buffer = await file.arrayBuffer();
+    // A importação ainda precisa do dataset completo para dedup/matching —
+    // buscado sob demanda (não fica em memória reativa). Entrega 4 move isto
+    // inteiramente para o servidor.
+    const conexos = await listConexos();
     const result = await parseAndImportXLSX(buffer, {
       conexos,
       produtos,
@@ -1173,6 +1278,9 @@ function ConexosPage() {
       }
 
       // ── 5. CONEXOS + AUDITORIA (montados em memória) ────────────────────────
+      // IDs reservados em lote via SEQUENCE (substitui o nextConexoId em memória).
+      const reservedIds = await reserveConexoIds({ data: { count: toCreate.length } });
+      let ridx = 0;
       const conexosNovos: Conexo[] = [];
       const auditNova: ConexoAudit[] = [];
       for (const c of toCreate) {
@@ -1183,7 +1291,7 @@ function ConexosPage() {
           ? (produtoIdByName.get(c.produto.toLowerCase()) ?? "")
           : c.produtoId;
         if (!produtoId) continue;
-        const cid = nextConexoId();
+        const cid = reservedIds[ridx++];
         conexosNovos.push({
           ...c.fields,
           produtoId,
@@ -1256,15 +1364,25 @@ function ConexosPage() {
       await runPool(split(conexosNovos, 1000), (b) => upsertConexosBatch({ data: b }));
       await runPool(split(auditNova, 4000), (b) => bulkInsertAudit({ data: b }));
 
-      // ── 7. Re-sincroniza a memória com o banco ──────────────────────────────
-      await Promise.all([reloadConexos(), reloadProdutos(), reloadPessoas(), reloadContratos()]);
+      // ── 7. Re-sincroniza os stores auxiliares (produtos/pessoas/contratos) ──
+      await Promise.all([reloadProdutos(), reloadPessoas(), reloadContratos()]);
 
-      // ── 8. Atualizações (toUpdate) — após reload, registro a registro ───────
+      // ── 8. Atualizações (toUpdate) — aplicadas sobre o dataset completo ─────
+      // Busca todos os conexos uma vez e deriva as linhas para resolver `_raw`
+      // (as linhas a atualizar não estão necessariamente na página atual).
       let atualizados = 0;
-      for (const u of toUpdate) {
-        for (const [colId, value] of Object.entries(u.cells)) applyImportedCell(u.id, colId, value);
-        atualizados++;
+      if (toUpdate.length) {
+        const allRows = buildRows(await listConexos(), deriveDeps);
+        for (const u of toUpdate) {
+          for (const [colId, value] of Object.entries(u.cells))
+            applyImportedCell(u.id, colId, value, allRows);
+          atualizados++;
+        }
       }
+
+      // Recarrega a auditoria e a página atual da grade.
+      await reloadAudit();
+      refetchPage();
 
       setImportProgress(null);
       setImportApplying(false);
@@ -1316,31 +1434,30 @@ function ConexosPage() {
   const removerVisao = (id: string) => persistViews(views.filter((v) => v.id !== id));
 
   // ── AÇÕES EM LOTE ─────────────────────────────────────────────────────────
-  const handleDelete = () => {
-    let removidos = 0;
-    let elencoRem = 0;
-    for (const id of selected) {
-      const r = deleteConexo(id);
-      if (r.excluido) removidos++;
-      if (r.elencoRemovido) elencoRem++;
-    }
+  // A seleção é sempre da página atual → o _raw das linhas está em pageData.
+  const selectedRaws = () => rows.filter((r) => selected.has(r.id)).map((r) => r._raw);
+
+  const handleDelete = async () => {
+    const targets = selectedRaws();
+    if (!targets.length) return;
+    const r = await deleteConexos(targets);
     setSelected(new Set());
     setConfirmDeleteOpen(false);
     toast.success(
-      `${removidos} conexo(s) excluído(s).${elencoRem ? ` ${elencoRem} item(ns) de elenco removido(s).` : ""}`,
+      `${r.excluidos} conexo(s) excluído(s).${r.elencoRemovidos ? ` ${r.elencoRemovidos} item(ns) de elenco removido(s).` : ""}`,
     );
+    refetchPage();
   };
 
-  const handleEstorno = () => {
-    const id = [...selected][0];
-    if (!id) return;
-    const novo = gerarEstorno(id, estornoMotivo.trim() || undefined);
-    if (novo) {
-      toast.success(`Estorno gerado: ${novo.id}`);
-      setSelected(new Set([novo.id]));
-    }
+  const handleEstorno = async () => {
+    const target = selectedRaws()[0];
+    if (!target) return;
+    const novo = await gerarEstorno(target, estornoMotivo.trim() || undefined);
+    toast.success(`Estorno gerado: ${novo.id}`);
+    setSelected(new Set());
     setEstornoDialogOpen(false);
     setEstornoMotivo("Estorno de pagamento a maior");
+    refetchPage();
   };
 
   // ── JSX ───────────────────────────────────────────────────────────────────
@@ -1380,10 +1497,7 @@ function ConexosPage() {
               />
             </div>
 
-            <Select
-              value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
-              onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
-            >
+            <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
               <SelectTrigger className="h-8 w-28 text-sm">
                 <SelectValue />
               </SelectTrigger>
@@ -1393,7 +1507,6 @@ function ConexosPage() {
                     {n} / página
                   </SelectItem>
                 ))}
-                <SelectItem value="all">Todos</SelectItem>
               </SelectContent>
             </Select>
 
@@ -1513,7 +1626,7 @@ function ConexosPage() {
                 size="sm"
                 variant="outline"
                 onClick={() => {
-                  setClipboardIds([...selected]);
+                  setClipboard(selectedRaws());
                   toast.success(`${selected.size} linha(s) copiada(s).`);
                 }}
                 title="Copiar linhas selecionadas"
@@ -1523,15 +1636,16 @@ function ConexosPage() {
               <Button
                 size="sm"
                 variant="outline"
-                disabled={clipboardIds.length === 0}
-                onClick={() => {
-                  const novos = duplicarConexos(clipboardIds);
+                disabled={clipboard.length === 0}
+                onClick={async () => {
+                  const novos = await duplicarConexos(clipboard);
                   toast.success(`${novos.length} linha(s) coladas como novos registros.`);
-                  setSelected(new Set(novos.map((n) => n.id)));
+                  setSelected(new Set());
+                  refetchPage();
                 }}
                 title="Colar como novas linhas"
               >
-                Colar {clipboardIds.length > 0 && `(${clipboardIds.length})`}
+                Colar {clipboard.length > 0 && `(${clipboard.length})`}
               </Button>
               <Button
                 size="sm"
@@ -1546,7 +1660,7 @@ function ConexosPage() {
                 size="sm"
                 variant="outline"
                 disabled={selected.size !== 1}
-                onClick={() => setRateioFor([...selected][0] ?? null)}
+                onClick={() => setRateioFor(selectedRaws()[0] ?? null)}
               >
                 <Users className="mr-1 h-4 w-4" /> Rateio herdeiros
               </Button>
@@ -1573,7 +1687,11 @@ function ConexosPage() {
             getRowId={(r) => r.id}
             filters={filters}
             onFiltersChange={setFilters}
-            onFilteredRowsChange={setFilteredRows}
+            serverMode
+            serverTotal={pageData.total}
+            serverTotals={pageData.totals}
+            serverLoading={loadingPage}
+            onServerChange={fetchPage}
             selected={selected}
             onSelectedChange={setSelected}
             onCellEdit={canEditar ? onCellEdit : undefined}
@@ -1592,7 +1710,7 @@ function ConexosPage() {
 
       {/* ── PAINÉIS E DIÁLOGOS ──────────────────────────────────────────────── */}
 
-      <RateioHerdeirosDialog conexoId={rateioFor} onClose={() => setRateioFor(null)} />
+      <RateioHerdeirosDialog conexo={rateioFor} onClose={() => setRateioFor(null)} />
 
       {/* Confirmar exclusão */}
       <AlertDialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>

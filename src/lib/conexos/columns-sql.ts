@@ -71,7 +71,9 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
     type: "text",
     sortable: true,
     filterable: true,
-    sortExpr: "length(c.id), c.id",
+    // Ordena pelo valor numérico do id (são inteiros em texto). O cast é
+    // guardado por regex para tolerar ids não numéricos (ficam por último).
+    sortExpr: "(case when c.id ~ '^[0-9]+$' then c.id::bigint else null end)",
   },
   origemDespesa: T(ORIGEM_DESPESA_EXPR),
 

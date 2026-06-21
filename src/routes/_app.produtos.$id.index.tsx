@@ -265,8 +265,8 @@ function ProdutoDetalhePage() {
               <AlertDialogFooter>
                 <AlertDialogCancel>Cancelar</AlertDialogCancel>
                 <AlertDialogAction
-                  onClick={() => {
-                    const r = gerarConexosVenda(produto, {
+                  onClick={async () => {
+                    const r = await gerarConexosVenda(produto, {
                       usuario: user?.username,
                       usuarioNome: user?.displayName,
                     });

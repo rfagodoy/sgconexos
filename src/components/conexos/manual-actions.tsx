@@ -61,12 +61,12 @@ export function NovoConexoDialog({
     setOrigem("IMPORTACAO");
   };
 
-  const submit = () => {
+  const submit = async () => {
     if (!produtoId) {
       window.alert("Selecione um produto.");
       return;
     }
-    const c = createConexoManual({
+    const c = await createConexoManual({
       produtoId,
       pessoaId: pessoaId || "",
       papel: papel || (pessoaId ? "" : nomeAvulso || "Participante não cadastrado"),
@@ -159,10 +159,10 @@ interface HerdeiroDraft {
 
 /** Diálogo para rateio entre herdeiros a partir de um conexo existente. */
 export function RateioHerdeirosDialog({
-  conexoId,
+  conexo,
   onClose,
 }: {
-  conexoId: string | null;
+  conexo: Conexo | null;
   onClose: () => void;
 }) {
   const pessoas = usePessoas();
@@ -177,14 +177,14 @@ export function RateioHerdeirosDialog({
 
   const total = linhas.reduce((acc, l) => acc + (Number(l.percentual) || 0), 0);
 
-  const submit = () => {
-    if (!conexoId) return;
+  const submit = async () => {
+    if (!conexo) return;
     if (Math.abs(total - 100) > 0.01) {
       if (!window.confirm(`A soma dos percentuais é ${total}%. Deseja continuar mesmo assim?`))
         return;
     }
-    const novos = gerarRateioHerdeiros(
-      conexoId,
+    const novos = await gerarRateioHerdeiros(
+      conexo,
       linhas.filter((l) => l.percentual > 0),
     );
     window.alert(`${novos.length} linha(s) criada(s) para rateio.`);
@@ -196,7 +196,7 @@ export function RateioHerdeirosDialog({
   };
 
   return (
-    <Dialog open={!!conexoId} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={!!conexo} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Rateio para herdeiros</DialogTitle>

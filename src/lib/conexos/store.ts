@@ -4,21 +4,20 @@ import type { Produto } from "@/lib/produtos/types";
 import { getProduto, updateProduto } from "@/lib/produtos/store";
 import { origemDespesaStore } from "@/lib/lookups/stores";
 import {
-  listConexos,
   listConexosAudit,
   upsertConexo,
   upsertConexosBatch,
-  deleteConexoById,
+  deleteConexosByIds,
   substituirConexos,
   upsertConexoAudit,
+  reserveConexoIds,
+  isElencoItemStillUsed,
 } from "./actions";
 
 /**
  * Resolve o id do cadastro "Origem da despesa" cujo nome corresponde ao termo
  * (ex.: "venda", "reexib"). Usado para preencher a coluna "Origem" quando o
- * conexo é gerado a partir de um produto. Retorna undefined quando o cadastro
- * não está carregado ou não há item correspondente — nesse caso a coluna ainda
- * é exibida corretamente por derivação (ver buildRow em derive.ts).
+ * conexo é gerado a partir de um produto.
  */
 function origemDespesaIdPorTermo(termo: string): string | undefined {
   const itens = origemDespesaStore.list();
@@ -28,48 +27,21 @@ function origemDespesaIdPorTermo(termo: string): string | undefined {
   return itens.find((o) => norm(o.nome).includes(termo))?.id;
 }
 
-// ─── Estado em memória ────────────────────────────────────────────────────────
+// ─── Estado em memória (apenas auditoria; conexos são server-side/paginados) ───
 
-let items: Conexo[] = [];
 let audit: ConexoAudit[] = [];
-let usedIds: Set<string> = new Set();
-let seq: number = 1;
-let initialized = false;
 let auditInitialized = false;
 const listeners = new Set<() => void>();
-
-// ─── Infraestrutura ───────────────────────────────────────────────────────────
 
 function emit() {
   listeners.forEach((l) => l());
 }
-
 function subscribe(cb: () => void) {
   listeners.add(cb);
   return () => listeners.delete(cb);
 }
 
-async function initFromDB() {
-  if (initialized) return;
-  initialized = true;
-  try {
-    const dbItems = await listConexos();
-    items = dbItems;
-    usedIds = new Set(items.map((c) => c.id));
-    const maxNumeric = items.reduce((acc, c) => {
-      const n = parseInt(c.id, 10);
-      return Number.isFinite(n) && n > acc ? n : acc;
-    }, 0);
-    seq = maxNumeric + 1;
-    emit();
-  } catch (err) {
-    console.error("[conexos] falha ao carregar do banco:", err);
-    initialized = false;
-  }
-}
-
-// Auditoria carregada sob demanda — só quando a aba Auditoria é aberta,
-// evitando trazer milhares de linhas em toda abertura da tela de Conexos.
+// Auditoria carregada sob demanda — só quando a aba Auditoria é aberta.
 async function initAuditFromDB() {
   if (auditInitialized) return;
   auditInitialized = true;
@@ -82,38 +54,15 @@ async function initAuditFromDB() {
   }
 }
 
-/** Recarrega conexos e auditoria do banco (usado após importação em massa). */
-export async function reloadConexos(): Promise<void> {
+/** Recarrega só a auditoria (após importação/geração em massa). */
+export async function reloadAudit(): Promise<void> {
   try {
-    const [dbItems, dbAudit] = await Promise.all([
-      listConexos(),
-      listConexosAudit({ data: { limit: 1000 } }),
-    ]);
-    items = dbItems;
-    audit = dbAudit;
-    usedIds = new Set(items.map((c) => c.id));
-    const maxNumeric = items.reduce((acc, c) => {
-      const n = parseInt(c.id, 10);
-      return Number.isFinite(n) && n > acc ? n : acc;
-    }, 0);
-    seq = maxNumeric + 1;
-    initialized = true;
+    audit = await listConexosAudit({ data: { limit: 1000 } });
     auditInitialized = true;
     emit();
   } catch (err) {
-    console.error("[conexos] falha ao recarregar do banco:", err);
+    console.error("[conexos] falha ao recarregar auditoria:", err);
   }
-}
-
-// ─── Hooks e leituras ─────────────────────────────────────────────────────────
-
-export function useConexos(): Conexo[] {
-  if (typeof window !== "undefined") initFromDB();
-  return useSyncExternalStore(
-    subscribe,
-    () => items,
-    () => [],
-  );
 }
 
 export function useConexosAudit(): ConexoAudit[] {
@@ -125,37 +74,23 @@ export function useConexosAudit(): ConexoAudit[] {
   );
 }
 
-export function useConexosByProduto(produtoId: string): Conexo[] {
-  const all = useConexos();
-  return all.filter((c) => c.produtoId === produtoId);
+/** Registra uma entrada de auditoria (memória + banco). */
+function pushAudit(entry: ConexoAudit) {
+  audit = [entry, ...audit];
+  emit();
+  upsertConexoAudit({ data: entry }).catch(() => {
+    /* log only */
+  });
 }
 
-export function getConexosByProduto(produtoId: string): Conexo[] {
-  if (typeof window !== "undefined") initFromDB();
-  return items.filter((c) => c.produtoId === produtoId);
+// ─── IDs (via SEQUENCE no banco — substitui o nextConexoId em memória) ─────────
+
+async function reserveIds(count: number): Promise<string[]> {
+  if (count <= 0) return [];
+  return reserveConexoIds({ data: { count } });
 }
 
-export function getConexo(id: string): Conexo | undefined {
-  return items.find((c) => c.id === id);
-}
-
-// ─── Sequência de IDs ─────────────────────────────────────────────────────────
-
-export function nextConexoId(): string {
-  for (let safety = 0; safety < 1_000_000; safety++) {
-    const candidate = String(seq);
-    seq++;
-    if (!usedIds.has(candidate)) {
-      usedIds.add(candidate);
-      return candidate;
-    }
-  }
-  const fallback = String(Date.now());
-  usedIds.add(fallback);
-  return fallback;
-}
-
-// ─── Utilitário ───────────────────────────────────────────────────────────────
+// ─── Utilitários ───────────────────────────────────────────────────────────────
 
 export function isConexoBloqueado(c: Conexo, situacoesPagasIds: string[]): boolean {
   if (c.bloqueado) return true;
@@ -166,37 +101,26 @@ export function isConexoBloqueado(c: Conexo, situacoesPagasIds: string[]): boole
 const uid = (p: string) =>
   `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
-// ─── Mutações ────────────────────────────────────────────────────────────────
+// ─── Mutações (server-first: recebem os dados por parâmetro e persistem) ───────
 
-export function updateConexo(id: string, patch: Partial<Conexo>): Conexo | undefined {
-  let updated: Conexo | undefined;
-  const prev = items.find((c) => c.id === id);
-  items = items.map((c) => {
-    if (c.id !== id) return c;
-    updated = { ...c, ...patch, id: c.id };
-    return updated;
+/**
+ * Salva a edição de um conexo. `base` é o conexo completo (vem de `row._raw`);
+ * `patch` são só os campos alterados (usado para o sync de cadastros vinculados).
+ */
+export function updateConexo(base: Conexo, patch: Partial<Conexo>): Conexo {
+  const updated: Conexo = { ...base, ...patch, id: base.id };
+  syncCadastrosFromConexo(updated, patch);
+  upsertConexo({ data: updated }).catch((err) => {
+    console.error("[conexos] falha ao salvar conexo", base.id, err);
   });
-  if (updated) syncCadastrosFromConexo(updated, patch);
-  emit();
-  if (updated) {
-    const snapshot = updated;
-    upsertConexo({ data: snapshot }).catch((err) => {
-      console.error("[conexos] falha ao salvar conexo", id, err);
-      // rollback
-      if (prev) {
-        items = items.map((c) => (c.id === id ? prev : c));
-        emit();
-      }
-    });
-  }
   return updated;
 }
 
-export function createConexoManual(
+export async function createConexoManual(
   partial: Partial<Conexo> & { produtoId: string },
   opts?: { usuario?: string; usuarioNome?: string; viaImportacao?: boolean },
-): Conexo {
-  const id = nextConexoId();
+): Promise<Conexo> {
+  const [id] = await reserveIds(1);
   const novo: Conexo = {
     contratoId: "",
     elencoItemId: "",
@@ -208,9 +132,9 @@ export function createConexoManual(
     id,
     criadoEm: new Date().toISOString(),
   } as Conexo;
-  items = [novo, ...items];
 
-  const entry: ConexoAudit = {
+  await upsertConexo({ data: novo });
+  pushAudit({
     id: uid("au"),
     produtoId: novo.produtoId,
     origem: novo.origem,
@@ -222,78 +146,42 @@ export function createConexoManual(
     usuario: opts?.usuario,
     usuarioNome: opts?.usuarioNome,
     tipo: opts?.viaImportacao ? "IMPORTACAO" : "GERACAO",
-  };
-  audit = [entry, ...audit];
-
-  syncCadastrosFromConexo(novo, novo);
-  emit();
-
-  upsertConexo({ data: novo }).catch(() => {
-    items = items.filter((c) => c.id !== novo.id);
-    emit();
   });
-  upsertConexoAudit({ data: entry }).catch(() => {
-    /* log only */
-  });
-
   return novo;
 }
 
-export function duplicarConexos(ids: string[]): Conexo[] {
+export async function duplicarConexos(originais: Conexo[]): Promise<Conexo[]> {
+  if (!originais.length) return [];
   const now = new Date().toISOString();
-  const novos: Conexo[] = [];
-  for (const id of ids) {
-    const original = items.find((c) => c.id === id);
-    if (!original) continue;
-    const novoId = nextConexoId();
-    novos.push({
-      ...original,
-      id: novoId,
-      criadoEm: now,
-      bloqueado: false,
-      complementoDeId: undefined,
-      motivoComplemento: undefined,
-      situacaoPagamentoId: undefined,
-      valorPago: undefined,
-      numeroAP: undefined,
-      dataSolicitacao: undefined,
-    });
-  }
-  items = [...novos, ...items];
-  const entry: ConexoAudit | undefined = novos.length
-    ? {
-        id: uid("au"),
-        produtoId: novos[0].produtoId,
-        origem: novos[0].origem,
-        quantidade: novos.length,
-        detalhes: `Cópia de ${novos.length} conexo(s) — novos IDs: ${novos.map((n) => n.id).join(", ")}`,
-        criadoEm: now,
-        tipo: "GERACAO",
-      }
-    : undefined;
-  if (entry) audit = [entry, ...audit];
-  emit();
-
-  if (novos.length) {
-    upsertConexosBatch({ data: novos }).catch(() => {
-      const novoIds = new Set(novos.map((n) => n.id));
-      items = items.filter((c) => !novoIds.has(c.id));
-      emit();
-    });
-    if (entry)
-      upsertConexoAudit({ data: entry }).catch(() => {
-        /* log only */
-      });
-  }
-
+  const ids = await reserveIds(originais.length);
+  const novos: Conexo[] = originais.map((original, i) => ({
+    ...original,
+    id: ids[i],
+    criadoEm: now,
+    bloqueado: false,
+    complementoDeId: undefined,
+    motivoComplemento: undefined,
+    situacaoPagamentoId: undefined,
+    valorPago: undefined,
+    numeroAP: undefined,
+    dataSolicitacao: undefined,
+  }));
+  await upsertConexosBatch({ data: novos });
+  pushAudit({
+    id: uid("au"),
+    produtoId: novos[0].produtoId,
+    origem: novos[0].origem,
+    quantidade: novos.length,
+    detalhes: `Cópia de ${novos.length} conexo(s) — novos IDs: ${novos.map((n) => n.id).join(", ")}`,
+    criadoEm: now,
+    tipo: "GERACAO",
+  });
   return novos;
 }
 
-export function gerarEstorno(originalId: string, motivo?: string): Conexo | undefined {
-  const original = items.find((c) => c.id === originalId);
-  if (!original) return undefined;
+export async function gerarEstorno(original: Conexo, motivo?: string): Promise<Conexo> {
   const inv = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) ? -n : n);
-  const id = nextConexoId();
+  const [id] = await reserveIds(1);
   const now = new Date().toISOString();
   const estorno: Conexo = {
     ...original,
@@ -327,8 +215,8 @@ export function gerarEstorno(originalId: string, motivo?: string): Conexo | unde
     dcBruto: inv(original.dcBruto),
     dcPagos: inv(original.dcPagos),
   };
-  items = [estorno, ...items];
-  const entry: ConexoAudit = {
+  await upsertConexo({ data: estorno });
+  pushAudit({
     id: uid("au"),
     produtoId: original.produtoId,
     origem: original.origem,
@@ -336,34 +224,23 @@ export function gerarEstorno(originalId: string, motivo?: string): Conexo | unde
     detalhes: `Estorno gerado para conexo ${original.id} (novo ID ${id})`,
     criadoEm: now,
     tipo: "COMPLEMENTO",
-  };
-  audit = [entry, ...audit];
-  emit();
-
-  upsertConexo({ data: estorno }).catch(() => {
-    items = items.filter((c) => c.id !== estorno.id);
-    emit();
   });
-  upsertConexoAudit({ data: entry }).catch(() => {
-    /* log only */
-  });
-
   return estorno;
 }
 
-export function gerarRateioHerdeiros(
-  originalId: string,
+export async function gerarRateioHerdeiros(
+  original: Conexo,
   herdeiros: Array<{ pessoaId?: string; nome?: string; percentual: number }>,
-): Conexo[] {
-  const original = items.find((c) => c.id === originalId);
-  if (!original || herdeiros.length === 0) return [];
+): Promise<Conexo[]> {
+  if (!herdeiros.length) return [];
   const now = new Date().toISOString();
-  const novos: Conexo[] = herdeiros.map((h) => {
+  const ids = await reserveIds(herdeiros.length);
+  const novos: Conexo[] = herdeiros.map((h, i) => {
     const f = (h.percentual ?? 0) / 100;
     const ap = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) ? n * f : n);
     return {
       ...original,
-      id: nextConexoId(),
+      id: ids[i],
       pessoaId: h.pessoaId ?? original.pessoaId,
       papel: h.nome ? `Herdeiro: ${h.nome}` : original.papel,
       criadoEm: now,
@@ -387,8 +264,8 @@ export function gerarRateioHerdeiros(
       valorPagarVendaElenco: ap(original.valorPagarVendaElenco),
     } as Conexo;
   });
-  items = [...novos, ...items];
-  const entry: ConexoAudit = {
+  await upsertConexosBatch({ data: novos });
+  pushAudit({
     id: uid("au"),
     produtoId: original.produtoId,
     origem: original.origem,
@@ -396,75 +273,62 @@ export function gerarRateioHerdeiros(
     detalhes: `Rateio para ${novos.length} herdeiro(s) a partir de ${original.id}`,
     criadoEm: now,
     tipo: "COMPLEMENTO",
-  };
-  audit = [entry, ...audit];
-  emit();
-
-  upsertConexosBatch({ data: novos }).catch(() => {
-    const novoIds = new Set(novos.map((n) => n.id));
-    items = items.filter((c) => !novoIds.has(c.id));
-    emit();
   });
-  upsertConexoAudit({ data: entry }).catch(() => {
-    /* log only */
-  });
-
   return novos;
 }
 
-export function deleteConexo(
-  id: string,
-  opts: { syncProduto?: boolean } = { syncProduto: true },
-): { excluido: boolean; elencoRemovido: boolean } {
-  const target = items.find((c) => c.id === id);
-  if (!target) return { excluido: false, elencoRemovido: false };
-  items = items.filter((c) => c.id !== id);
+/**
+ * Exclui um ou mais conexos (por _raw da página). Quando um elenco_item deixa de
+ * ser referenciado por qualquer conexo, remove-o do produto (poda — checada no
+ * servidor, sem o array completo em memória).
+ */
+export async function deleteConexos(
+  targets: Conexo[],
+): Promise<{ excluidos: number; elencoRemovidos: number }> {
+  if (!targets.length) return { excluidos: 0, elencoRemovidos: 0 };
+  const ids = targets.map((t) => t.id);
+  await deleteConexosByIds({ data: { ids } });
 
-  let elencoRemovido = false;
-  if (opts.syncProduto && target.elencoItemId && target.produtoId) {
-    const aindaUsado = items.some(
-      (c) => c.elencoItemId === target.elencoItemId && c.produtoId === target.produtoId,
-    );
+  let elencoRemovidos = 0;
+  for (const target of targets) {
+    if (!target.elencoItemId || !target.produtoId) continue;
+    const aindaUsado = await isElencoItemStillUsed({
+      data: { elencoItemId: target.elencoItemId, excludingId: undefined },
+    }).catch(() => true);
     if (!aindaUsado) {
       const prod = getProduto(target.produtoId);
       if (prod) {
         updateProduto(target.produtoId, {
           elenco: prod.elenco.filter((e) => e.id !== target.elencoItemId),
         });
-        elencoRemovido = true;
+        elencoRemovidos++;
       }
     }
   }
 
-  const entry: ConexoAudit = {
+  pushAudit({
     id: uid("au"),
-    produtoId: target.produtoId,
-    origem: target.origem,
-    quantidade: 1,
-    detalhes: `Conexo ${target.id} excluído${elencoRemovido ? " e elenco do produto atualizado" : ""}. ID inutilizado.`,
+    produtoId: targets[0].produtoId,
+    origem: targets[0].origem,
+    quantidade: targets.length,
+    detalhes: `${targets.length} conexo(s) excluído(s)${elencoRemovidos ? ` e ${elencoRemovidos} item(ns) de elenco removido(s)` : ""}. IDs: ${ids.join(", ")}`,
     criadoEm: new Date().toISOString(),
     tipo: "ATUALIZACAO",
-  };
-  audit = [entry, ...audit];
-  emit();
-
-  deleteConexoById({ data: { id } }).catch(() => {
-    items = [target, ...items];
-    emit();
   });
-  upsertConexoAudit({ data: entry }).catch(() => {
-    /* log only */
-  });
-
-  return { excluido: true, elencoRemovido };
+  return { excluidos: targets.length, elencoRemovidos };
 }
 
-export function gerarComplemento(original: Conexo, diffs: Partial<Conexo>, motivo: string): Conexo {
+export async function gerarComplemento(
+  original: Conexo,
+  diffs: Partial<Conexo>,
+  motivo: string,
+): Promise<Conexo> {
   const now = new Date().toISOString();
+  const [id] = await reserveIds(1);
   const novo: Conexo = {
     ...original,
     ...diffs,
-    id: nextConexoId(),
+    id,
     bloqueado: false,
     complementoDeId: original.id,
     motivoComplemento: motivo,
@@ -474,8 +338,8 @@ export function gerarComplemento(original: Conexo, diffs: Partial<Conexo>, motiv
     dataSolicitacao: undefined,
     criadoEm: now,
   };
-  items = [novo, ...items];
-  const entry: ConexoAudit = {
+  await upsertConexo({ data: novo });
+  pushAudit({
     id: uid("au"),
     produtoId: original.produtoId,
     origem: original.origem,
@@ -483,138 +347,21 @@ export function gerarComplemento(original: Conexo, diffs: Partial<Conexo>, motiv
     detalhes: `Complemento gerado para conexo ${original.id}: ${motivo}`,
     criadoEm: now,
     tipo: "COMPLEMENTO",
-  };
-  audit = [entry, ...audit];
-  emit();
-
-  upsertConexo({ data: novo }).catch(() => {
-    items = items.filter((c) => c.id !== novo.id);
-    emit();
   });
-  upsertConexoAudit({ data: entry }).catch(() => {
-    /* log only */
-  });
-
   return novo;
 }
 
-export function importarConexosHistoricos(
-  registros: Array<Omit<Conexo, "id" | "criadoEm">>,
-  meta: {
-    arquivoNome: string;
-    usuario?: string;
-    usuarioNome?: string;
-    erros?: number;
-    avisos?: number;
-  },
-): { criados: number; audit: ConexoAudit } {
-  const now = new Date().toISOString();
-  const novos: Conexo[] = registros.map((r) => ({
-    ...r,
-    id: nextConexoId(),
-    criadoEm: now,
-  }));
-  items = [...novos, ...items];
-  const entry: ConexoAudit = {
-    id: uid("au"),
-    produtoId: "",
-    origem: "IMPORTACAO",
-    quantidade: novos.length,
-    detalhes: `Importação histórica: ${novos.length} registros do arquivo "${meta.arquivoNome}"`,
-    criadoEm: now,
-    usuario: meta.usuario,
-    usuarioNome: meta.usuarioNome,
-    tipo: "IMPORTACAO",
-    arquivoNome: meta.arquivoNome,
-    erros: meta.erros,
-    avisos: meta.avisos,
-  };
-  audit = [entry, ...audit];
-  emit();
-
-  upsertConexosBatch({ data: novos }).catch(() => {
-    const novoIds = new Set(novos.map((n) => n.id));
-    items = items.filter((c) => !novoIds.has(c.id));
-    emit();
-  });
-  upsertConexoAudit({ data: entry }).catch(() => {
-    /* log only */
-  });
-
-  return { criados: novos.length, audit: entry };
-}
-
-export function atualizarConexosEmMassa(
-  patches: Array<{
-    id: string;
-    changes: Partial<Conexo>;
-    changedFields: Array<{ field: string; before: unknown; after: unknown }>;
-  }>,
-  meta: {
-    arquivoNome: string;
-    usuario?: string;
-    usuarioNome?: string;
-    avisos?: number;
-    erros?: number;
-  },
-): { atualizados: number; audit: ConexoAudit } {
-  const now = new Date().toISOString();
-  const ids = new Set(patches.map((p) => p.id));
-  const map = new Map(patches.map((p) => [p.id, p.changes] as const));
-  const prevItems = new Map(items.filter((c) => ids.has(c.id)).map((c) => [c.id, c]));
-  let atualizados = 0;
-  const atualizadosList: Conexo[] = [];
-  items = items.map((c) => {
-    if (!ids.has(c.id)) return c;
-    atualizados++;
-    const updated = { ...c, ...map.get(c.id)!, id: c.id };
-    atualizadosList.push(updated);
-    return updated;
-  });
-  const detalhes = patches
-    .slice(0, 5)
-    .map((p) => `${p.id}: ${p.changedFields.map((f) => f.field).join(", ")}`)
-    .join(" | ");
-  const entry: ConexoAudit = {
-    id: uid("au"),
-    produtoId: "",
-    origem: "IMPORTACAO",
-    quantidade: atualizados,
-    detalhes: `Atualização em massa: ${atualizados} registros do arquivo "${meta.arquivoNome}"${detalhes ? ` — ${detalhes}${patches.length > 5 ? "…" : ""}` : ""}`,
-    criadoEm: now,
-    usuario: meta.usuario,
-    usuarioNome: meta.usuarioNome,
-    tipo: "ATUALIZACAO",
-    arquivoNome: meta.arquivoNome,
-    erros: meta.erros,
-    avisos: meta.avisos,
-  };
-  audit = [entry, ...audit];
-  emit();
-
-  upsertConexosBatch({ data: atualizadosList }).catch(() => {
-    items = items.map((c) => prevItems.get(c.id) ?? c);
-    emit();
-  });
-  upsertConexoAudit({ data: entry }).catch(() => {
-    /* log only */
-  });
-
-  return { atualizados, audit: entry };
-}
-
-export function gerarConexosVenda(
+export async function gerarConexosVenda(
   produto: Produto,
   meta?: { usuario?: string; usuarioNome?: string },
-): { criados: number; audit: ConexoAudit } {
-  items = items.filter((c) => !(c.produtoId === produto.id && c.origem === "VENDA"));
-
+): Promise<{ criados: number; audit: ConexoAudit }> {
   const now = new Date().toISOString();
   const primeiroLicVenda = produto.licenciamentos.find((l) => l.contratoId);
   const origemDespesaVendaId = origemDespesaIdPorTermo("venda");
+  const ids = await reserveIds(produto.elenco.length);
 
-  const novos: Conexo[] = produto.elenco.map((e) => ({
-    id: nextConexoId(),
+  const novos: Conexo[] = produto.elenco.map((e, i) => ({
+    id: ids[i],
     produtoId: produto.id,
     contratoId: e.contratoId,
     elencoItemId: e.id,
@@ -628,8 +375,6 @@ export function gerarConexosVenda(
     criadoEm: now,
   }));
 
-  items = [...novos, ...items];
-
   const entry: ConexoAudit = {
     id: uid("au"),
     produtoId: produto.id,
@@ -642,47 +387,33 @@ export function gerarConexosVenda(
     usuarioNome: meta?.usuarioNome,
   };
   audit = [entry, ...audit];
-
   emit();
 
-  // Sync atômico: remove os de venda do produto e insere os novos
-  substituirConexos({
-    data: {
-      produtoId: produto.id,
-      origem: "VENDA",
-      reexibicaoId: null,
-      novos,
-      auditEntry: entry,
-    },
-  }).catch((err) => {
-    console.error("[conexos] falha ao persistir geração de venda:", err);
+  // Sync atômico: remove os de venda do produto e insere os novos + auditoria.
+  await substituirConexos({
+    data: { produtoId: produto.id, origem: "VENDA", reexibicaoId: null, novos, auditEntry: entry },
   });
-
   return { criados: novos.length, audit: entry };
 }
 
-export function gerarConexosReexibicao(
+export async function gerarConexosReexibicao(
   produto: Produto,
   reexibicaoId?: string,
   meta?: { usuario?: string; usuarioNome?: string },
-): { criados: number; audit: ConexoAudit } {
+): Promise<{ criados: number; audit: ConexoAudit }> {
   const reexibicoes = reexibicaoId
     ? produto.reexibicoes.filter((r) => r.id === reexibicaoId)
     : produto.reexibicoes;
 
-  items = items.filter((c) => {
-    if (c.produtoId !== produto.id || c.origem !== "REEXIBICAO") return true;
-    if (!reexibicaoId) return false;
-    return c.reexibicaoId !== reexibicaoId;
-  });
-
   const now = new Date().toISOString();
   const origemDespesaReexibicaoId = origemDespesaIdPorTermo("reexib");
+  const ids = await reserveIds(reexibicoes.length * produto.elenco.length);
   const novos: Conexo[] = [];
+  let k = 0;
   for (const rx of reexibicoes) {
     for (const e of produto.elenco) {
       novos.push({
-        id: nextConexoId(),
+        id: ids[k++],
         produtoId: produto.id,
         contratoId: e.contratoId,
         elencoItemId: e.id,
@@ -698,8 +429,6 @@ export function gerarConexosReexibicao(
     }
   }
 
-  items = [...novos, ...items];
-
   const entry: ConexoAudit = {
     id: uid("au"),
     produtoId: produto.id,
@@ -714,10 +443,9 @@ export function gerarConexosReexibicao(
     usuarioNome: meta?.usuarioNome,
   };
   audit = [entry, ...audit];
-
   emit();
 
-  substituirConexos({
+  await substituirConexos({
     data: {
       produtoId: produto.id,
       origem: "REEXIBICAO",
@@ -725,10 +453,7 @@ export function gerarConexosReexibicao(
       novos,
       auditEntry: entry,
     },
-  }).catch((err) => {
-    console.error("[conexos] falha ao persistir geração de reexibição:", err);
   });
-
   return { criados: novos.length, audit: entry };
 }
 
