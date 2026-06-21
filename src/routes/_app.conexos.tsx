@@ -320,7 +320,7 @@ function ConexosPage() {
       sort: q.sort,
       filters: cleanFilters,
       customColTypes,
-      totalizerCols: ["totalPagoElenco"],
+      totalizerCols: [] as string[],
     };
     try {
       if (q.pageSize > LOAD_ALL_CHUNK) {
@@ -415,7 +415,6 @@ function ConexosPage() {
         accessor: (r) => r.totalPagoElenco,
         width: 170,
         editable: true,
-        totalizer: true,
       },
       {
         id: "dataInicioGravacao",
