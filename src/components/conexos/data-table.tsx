@@ -89,6 +89,25 @@ export interface DataTableProps<T> {
   fill?: boolean;
   /** Ordenação inicial da tabela (ex.: ordenar por uma coluna ao abrir). */
   defaultSort?: { id: string; dir: "asc" | "desc" };
+
+  // ── Modo servidor (paginação/filtro/ordenação/totais no backend) ──────────
+  /** Quando true, `rows` já é a página pronta; filtro/ordenação/paginação/totais
+   *  são delegados ao servidor via `onServerChange`. */
+  serverMode?: boolean;
+  /** Total de linhas no conjunto filtrado (server-side). */
+  serverTotal?: number;
+  /** Totais agregados por coluna (server-side). */
+  serverTotals?: Record<string, number>;
+  /** Carregamento em andamento (indicador sutil). */
+  serverLoading?: boolean;
+  /** Emite a query atual (page/pageSize/search/sort/filters) no modo servidor. */
+  onServerChange?: (q: {
+    page: number;
+    pageSize: number;
+    search: string;
+    sort: { id: string; dir: "asc" | "desc" } | null;
+    filters: Record<string, FilterValue | undefined>;
+  }) => void;
 }
 
 // ─── FORMATADORES ────────────────────────────────────────────────────────────
@@ -631,6 +650,11 @@ export function DataTable<T>({
   containerHeight = "calc(100vh - 15rem)",
   fill = false,
   defaultSort,
+  serverMode = false,
+  serverTotal,
+  serverTotals,
+  serverLoading = false,
+  onServerChange,
 }: DataTableProps<T>) {
   const selectionEnabled = !!onSelectedChange;
 
@@ -673,8 +697,10 @@ export function DataTable<T>({
     else setFiltersState(next);
   };
 
-  // Filtragem (busca global + filtros por coluna)
+  // Filtragem (busca global + filtros por coluna). No modo servidor `rows` já é
+  // a página pronta — não há filtragem no cliente.
   const filtered = useMemo(() => {
+    if (serverMode) return rows;
     const q = debouncedSearch.trim().toLowerCase();
     return rows.filter((row) => {
       if (q) {
@@ -692,10 +718,11 @@ export function DataTable<T>({
       }
       return true;
     });
-  }, [rows, columns, debouncedSearch, filters]);
+  }, [rows, columns, debouncedSearch, filters, serverMode]);
 
-  // Ordenação
+  // Ordenação (no modo servidor já vem ordenado do backend)
   const sorted = useMemo(() => {
+    if (serverMode) return filtered;
     if (!sort.dir || !sort.id) return filtered;
     const col = columns.find((c) => c.id === sort.id);
     if (!col) return filtered;
@@ -714,22 +741,44 @@ export function DataTable<T>({
       }
       return String(va).localeCompare(String(vb), "pt-BR", { numeric: true }) * factor;
     });
-  }, [filtered, sort, columns]);
+  }, [filtered, sort, columns, serverMode]);
 
-  // Emite linhas filtradas+ordenadas para exportação
+  // Emite linhas filtradas+ordenadas para exportação (apenas no modo cliente).
   const lastEmittedRef = useRef<T[] | null>(null);
   useEffect(() => {
-    if (!onFilteredRowsChange) return;
+    if (serverMode || !onFilteredRowsChange) return;
     const prev = lastEmittedRef.current;
     if (prev && prev.length === sorted.length && prev.every((r, i) => r === sorted[i])) return;
     lastEmittedRef.current = sorted;
     onFilteredRowsChange(sorted);
-  }, [sorted, onFilteredRowsChange]);
+  }, [sorted, onFilteredRowsChange, serverMode]);
 
-  // Paginação
-  const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
+  // ── Modo servidor: resetar página quando a query (exceto página) muda, e
+  // emitir a query para o backend buscar. ──────────────────────────────────
+  useEffect(() => {
+    if (serverMode) setPage(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverMode, debouncedSearch, pageSize, sort.id, sort.dir, filters]);
+
+  useEffect(() => {
+    if (!serverMode || !onServerChange) return;
+    onServerChange({
+      page,
+      pageSize,
+      search: debouncedSearch,
+      sort: sort.id && sort.dir ? { id: sort.id, dir: sort.dir } : null,
+      filters,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverMode, page, pageSize, debouncedSearch, sort.id, sort.dir, filters]);
+
+  // Paginação (no modo servidor o total vem do backend)
+  const effectiveTotal = serverMode ? (serverTotal ?? rows.length) : sorted.length;
+  const totalPages = Math.max(1, Math.ceil(effectiveTotal / pageSize));
   const safePage = Math.min(page, totalPages - 1);
-  const paged = sorted.slice(safePage * pageSize, safePage * pageSize + pageSize);
+  const paged = serverMode
+    ? rows
+    : sorted.slice(safePage * pageSize, safePage * pageSize + pageSize);
 
   // ── Virtualização das linhas ──────────────────────────────────────────────
   // Renderiza apenas as linhas visíveis (mais ~overscan), independentemente de
@@ -749,6 +798,7 @@ export function DataTable<T>({
 
   // Totalizadores (sobre a visão filtrada inteira, não só a página)
   const totals = useMemo(() => {
+    if (serverMode) return serverTotals ?? {};
     const out: Record<string, number> = {};
     for (const c of columns) {
       if (!c.totalizer) continue;
@@ -760,7 +810,7 @@ export function DataTable<T>({
       out[c.id] = s;
     }
     return out;
-  }, [sorted, columns]);
+  }, [sorted, columns, serverMode, serverTotals]);
 
   // Offset de colunas sticky (calculado uma vez por mudança de colunas)
   const colsWithSticky = useMemo(() => {
@@ -1091,21 +1141,23 @@ export function DataTable<T>({
         <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
           {/* Total de registros — sempre reflete o filtro aplicado */}
           <span className="rounded-md bg-muted px-2 py-0.5 font-medium text-foreground">
-            {sorted.length.toLocaleString("pt-BR")} {sorted.length === 1 ? "registro" : "registros"}
-            {sorted.length !== rows.length && (
+            {effectiveTotal.toLocaleString("pt-BR")}{" "}
+            {effectiveTotal === 1 ? "registro" : "registros"}
+            {!serverMode && sorted.length !== rows.length && (
               <span className="font-normal text-muted-foreground">
                 {" "}
                 de {rows.length.toLocaleString("pt-BR")}
               </span>
             )}
           </span>
-          {sorted.length !== rows.length && (
+          {!serverMode && sorted.length !== rows.length && (
             <span className="text-muted-foreground/70">(filtrado)</span>
           )}
-          {sorted.length > 0 && (
+          {serverLoading && <span className="text-muted-foreground/70">carregando…</span>}
+          {effectiveTotal > 0 && (
             <span className="text-muted-foreground/80">
               exibindo {(safePage * pageSize + 1).toLocaleString("pt-BR")}–
-              {Math.min((safePage + 1) * pageSize, sorted.length).toLocaleString("pt-BR")}
+              {Math.min((safePage + 1) * pageSize, effectiveTotal).toLocaleString("pt-BR")}
             </span>
           )}
         </div>
