@@ -672,6 +672,11 @@ export function DataTable<T>({
 
   // Container rolável (usado pela virtualização das linhas)
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Barra de totais fixa abaixo da tabela (rolagem horizontal sincronizada) e
+  // larguras das colunas medidas do cabeçalho para alinhar a barra à grade.
+  const totalsRef = useRef<HTMLDivElement>(null);
+  const headRowRef = useRef<HTMLTableRowElement>(null);
+  const [colWidths, setColWidths] = useState<number[]>([]);
 
   // Debounce da busca: a digitação fica instantânea, mas a filtragem (que
   // percorre todo o conjunto) só roda ~250ms após o usuário parar — evita
@@ -812,6 +817,23 @@ export function DataTable<T>({
     return out;
   }, [sorted, columns, serverMode, serverTotals]);
 
+  const hasTotals = Object.keys(totals).length > 0;
+
+  // Mede as larguras reais das colunas (a partir do cabeçalho) para alinhar a
+  // barra de totais fixa. Um ResizeObserver reage a mudanças de conteúdo/tamanho.
+  useEffect(() => {
+    if (!hasTotals) return;
+    const measure = () => {
+      const head = headRowRef.current;
+      if (head) setColWidths(Array.from(head.children).map((c) => (c as HTMLElement).offsetWidth));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    if (headRowRef.current) ro.observe(headRowRef.current);
+    if (scrollRef.current) ro.observe(scrollRef.current);
+    return () => ro.disconnect();
+  }, [hasTotals, columns, selectionEnabled]);
+
   // Offset de colunas sticky (calculado uma vez por mudança de colunas)
   const colsWithSticky = useMemo(() => {
     let offset = 0;
@@ -863,6 +885,10 @@ export function DataTable<T>({
         style={!fill && containerHeight ? { height: containerHeight } : undefined}
         tabIndex={-1}
         onKeyDown={handleTableKeyDown}
+        onScroll={(e) => {
+          // Mantém a barra de totais alinhada na rolagem horizontal.
+          if (totalsRef.current) totalsRef.current.scrollLeft = e.currentTarget.scrollLeft;
+        }}
       >
         <table
           className={cn(
@@ -875,7 +901,7 @@ export function DataTable<T>({
         >
           {/* CABEÇALHO */}
           <thead className="sticky top-0 z-20 bg-muted/95 backdrop-blur">
-            <tr>
+            <tr ref={headRowRef}>
               {selectionEnabled && (
                 <th className="sticky left-0 z-10 w-9 border-b bg-muted/95 px-2 py-1.5">
                   <Checkbox
@@ -1100,28 +1126,42 @@ export function DataTable<T>({
               </tr>
             )}
           </tbody>
+        </table>
+      </div>
 
-          {/* RODAPÉ COM TOTALIZADORES */}
-          {Object.keys(totals).length > 0 && (
-            <tfoot className="sticky bottom-0 bg-muted/95 font-medium">
+      {/* BARRA DE TOTAIS — fixa ABAIXO da grade (fora da área de rolagem
+          vertical, então nunca cobre o conteúdo). A rolagem horizontal é
+          sincronizada com a tabela e as larguras vêm do cabeçalho medido. */}
+      {hasTotals && (
+        <div
+          ref={totalsRef}
+          aria-hidden="true"
+          className="shrink-0 overflow-x-hidden rounded-md border bg-muted/95 font-medium"
+        >
+          <table
+            className="caption-bottom text-xs"
+            style={{ tableLayout: "fixed", width: colWidths.reduce((a, b) => a + b, 0) || "100%" }}
+          >
+            <colgroup>
+              {colWidths.map((w, i) => (
+                <col key={i} style={{ width: w }} />
+              ))}
+            </colgroup>
+            <tbody>
               <tr>
                 {selectionEnabled && (
-                  <td className="sticky left-0 z-[1] w-9 border-t bg-muted/95" />
+                  <td className="sticky left-0 z-[1] w-9 bg-muted/95 px-2 py-1.5" />
                 )}
                 {colsWithSticky.map(({ col, left }, i) => (
                   <td
                     key={col.id}
                     className={cn(
-                      "border-t px-2 py-1.5",
+                      "overflow-hidden px-2 py-1.5",
                       (col.type === "money" || col.type === "number" || col.type === "percent") &&
                         "text-right tabular-nums",
                       col.sticky && "sticky z-[1] bg-muted/95",
                     )}
-                    style={{
-                      minWidth: col.width ?? 140,
-                      width: col.grow ? "100%" : undefined,
-                      left: stickyLeft(left),
-                    }}
+                    style={{ left: stickyLeft(left) }}
                   >
                     {i === 0 ? (
                       <span className="text-xs text-muted-foreground">Totais</span>
@@ -1131,10 +1171,10 @@ export function DataTable<T>({
                   </td>
                 ))}
               </tr>
-            </tfoot>
-          )}
-        </table>
-      </div>
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {/* PAGINAÇÃO */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs">

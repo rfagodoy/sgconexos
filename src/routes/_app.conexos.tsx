@@ -415,6 +415,7 @@ function ConexosPage() {
         accessor: (r) => r.totalPagoElenco,
         width: 170,
         editable: true,
+        totalizer: true,
       },
       {
         id: "dataInicioGravacao",
