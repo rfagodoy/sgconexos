@@ -1,8 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
-import { eq, ilike, inArray } from "drizzle-orm";
+import { eq, ilike, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { produtos, elencoItems, licenciamentos, reexibicoes } from "@/db/schema";
+import { produtos, elencoItems, licenciamentos, reexibicoes, conexos } from "@/db/schema";
 
 /** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
 function escapeLike(s: string): string {
@@ -214,55 +214,155 @@ export const upsertProduto = createServerFn({ method: "POST" })
           },
         });
 
-      // Substitui sub-itens (delete + insert garante consistência)
-      // Filtra itens de elenco incompletos (FKs vazias violam constraints do banco)
+      // Sub-itens por DIFF: faz upsert dos que ficam/entram e remove só os que
+      // saíram. NÃO apaga tudo para reinserir — apagar um filho referenciado por
+      // conexos (elenco_item_id / licenciamento_id / reexibicao_id, FK NO ACTION)
+      // abortaria a transação e impediria até editar o título de um produto que
+      // já gerou conexos. Remover um filho ainda em uso é bloqueado com mensagem.
+
+      // ── ELENCO ──
       const elencoCompleto = data.elenco.filter((e) => e.contratoId && e.pessoaId && e.funcaoId);
-      await tx.delete(elencoItems).where(eq(elencoItems.produtoId, data.id));
+      const incomingElenco = new Set(elencoCompleto.map((e) => e.id));
+      const existingElenco = await tx
+        .select({ id: elencoItems.id })
+        .from(elencoItems)
+        .where(eq(elencoItems.produtoId, data.id));
+      const removedElenco = existingElenco.map((r) => r.id).filter((id) => !incomingElenco.has(id));
+      if (removedElenco.length > 0) {
+        const [used] = await tx
+          .select({ id: conexos.id })
+          .from(conexos)
+          .where(inArray(conexos.elencoItemId, removedElenco))
+          .limit(1);
+        if (used) {
+          throw new Error(
+            "Não é possível remover um integrante do elenco que já possui conexos vinculados. Estorne ou exclua os conexos correspondentes antes.",
+          );
+        }
+        await tx.delete(elencoItems).where(inArray(elencoItems.id, removedElenco));
+      }
       if (elencoCompleto.length > 0) {
-        await tx.insert(elencoItems).values(
-          elencoCompleto.map((e) => ({
-            id: e.id,
-            produtoId: data.id,
-            contratoId: e.contratoId,
-            pessoaId: e.pessoaId,
-            funcaoId: e.funcaoId,
-            papel: e.papel,
-            fotos: e.fotos ?? [],
-          })),
-        );
+        await tx
+          .insert(elencoItems)
+          .values(
+            elencoCompleto.map((e) => ({
+              id: e.id,
+              produtoId: data.id,
+              contratoId: e.contratoId,
+              pessoaId: e.pessoaId,
+              funcaoId: e.funcaoId,
+              papel: e.papel,
+              fotos: e.fotos ?? [],
+            })),
+          )
+          .onConflictDoUpdate({
+            target: elencoItems.id,
+            set: {
+              contratoId: sql`excluded.contrato_id`,
+              pessoaId: sql`excluded.pessoa_id`,
+              funcaoId: sql`excluded.funcao_id`,
+              papel: sql`excluded.papel`,
+              fotos: sql`excluded.fotos`,
+            },
+          });
       }
 
-      await tx.delete(licenciamentos).where(eq(licenciamentos.produtoId, data.id));
+      // ── LICENCIAMENTOS ──
+      const incomingLic = new Set(data.licenciamentos.map((l) => l.id));
+      const existingLic = await tx
+        .select({ id: licenciamentos.id })
+        .from(licenciamentos)
+        .where(eq(licenciamentos.produtoId, data.id));
+      const removedLic = existingLic.map((r) => r.id).filter((id) => !incomingLic.has(id));
+      if (removedLic.length > 0) {
+        const [used] = await tx
+          .select({ id: conexos.id })
+          .from(conexos)
+          .where(inArray(conexos.licenciamentoId, removedLic))
+          .limit(1);
+        if (used) {
+          throw new Error(
+            "Não é possível remover um licenciamento que já possui conexos vinculados. Estorne ou exclua os conexos correspondentes antes.",
+          );
+        }
+        await tx.delete(licenciamentos).where(inArray(licenciamentos.id, removedLic));
+      }
       if (data.licenciamentos.length > 0) {
-        await tx.insert(licenciamentos).values(
-          data.licenciamentos.map((l) => ({
-            id: l.id,
-            produtoId: data.id,
-            contratoId: l.contratoId ?? null,
-            orcamentoId: l.orcamentoId ?? null,
-            ordem: l.ordem ?? null,
-            dataBase: l.dataBase ?? null,
-            observacoes: l.observacoes ?? null,
-          })),
-        );
+        await tx
+          .insert(licenciamentos)
+          .values(
+            data.licenciamentos.map((l) => ({
+              id: l.id,
+              produtoId: data.id,
+              contratoId: l.contratoId ?? null,
+              orcamentoId: l.orcamentoId ?? null,
+              ordem: l.ordem ?? null,
+              dataBase: l.dataBase ?? null,
+              observacoes: l.observacoes ?? null,
+            })),
+          )
+          .onConflictDoUpdate({
+            target: licenciamentos.id,
+            set: {
+              contratoId: sql`excluded.contrato_id`,
+              orcamentoId: sql`excluded.orcamento_id`,
+              ordem: sql`excluded.ordem`,
+              dataBase: sql`excluded.data_base`,
+              observacoes: sql`excluded.observacoes`,
+            },
+          });
       }
 
-      await tx.delete(reexibicoes).where(eq(reexibicoes.produtoId, data.id));
+      // ── REEXIBIÇÕES ──
+      const incomingReex = new Set(data.reexibicoes.map((r) => r.id));
+      const existingReex = await tx
+        .select({ id: reexibicoes.id })
+        .from(reexibicoes)
+        .where(eq(reexibicoes.produtoId, data.id));
+      const removedReex = existingReex.map((r) => r.id).filter((id) => !incomingReex.has(id));
+      if (removedReex.length > 0) {
+        const [used] = await tx
+          .select({ id: conexos.id })
+          .from(conexos)
+          .where(inArray(conexos.reexibicaoId, removedReex))
+          .limit(1);
+        if (used) {
+          throw new Error(
+            "Não é possível remover uma reexibição que já possui conexos vinculados. Estorne ou exclua os conexos correspondentes antes.",
+          );
+        }
+        await tx.delete(reexibicoes).where(inArray(reexibicoes.id, removedReex));
+      }
       if (data.reexibicoes.length > 0) {
-        await tx.insert(reexibicoes).values(
-          data.reexibicoes.map((r) => ({
-            id: r.id,
-            produtoId: data.id,
-            data: r.data,
-            orcamentoId: r.orcamentoId ?? null,
-            ordem: r.ordem ?? null,
-            dataBase: r.dataBase ?? null,
-            capitulosReexibidos: r.capitulosReexibidos ?? null,
-            canal: r.canal ?? null,
-            horario: r.horario ?? null,
-            observacoes: r.observacoes ?? null,
-          })),
-        );
+        await tx
+          .insert(reexibicoes)
+          .values(
+            data.reexibicoes.map((r) => ({
+              id: r.id,
+              produtoId: data.id,
+              data: r.data,
+              orcamentoId: r.orcamentoId ?? null,
+              ordem: r.ordem ?? null,
+              dataBase: r.dataBase ?? null,
+              capitulosReexibidos: r.capitulosReexibidos ?? null,
+              canal: r.canal ?? null,
+              horario: r.horario ?? null,
+              observacoes: r.observacoes ?? null,
+            })),
+          )
+          .onConflictDoUpdate({
+            target: reexibicoes.id,
+            set: {
+              data: sql`excluded.data`,
+              orcamentoId: sql`excluded.orcamento_id`,
+              ordem: sql`excluded.ordem`,
+              dataBase: sql`excluded.data_base`,
+              capitulosReexibidos: sql`excluded.capitulos_reexibidos`,
+              canal: sql`excluded.canal`,
+              horario: sql`excluded.horario`,
+              observacoes: sql`excluded.observacoes`,
+            },
+          });
       }
     });
   });
