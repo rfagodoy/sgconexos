@@ -1,7 +1,14 @@
 import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import type { Produto } from "./types";
-import { listProdutos, upsertProduto, deleteProdutoById } from "./actions";
+import type { Produto, LicenciamentoItem, ReexibicaoItem } from "./types";
+import {
+  listProdutos,
+  upsertProduto,
+  deleteProdutoById,
+  updateProdutoFields,
+  updateLicenciamentoFields,
+  updateReexibicaoFields,
+} from "./actions";
 
 let items: Produto[] = [];
 let initialized = false;
@@ -48,14 +55,22 @@ export function useProdutos(): Produto[] {
   if (typeof window !== "undefined") {
     initFromDB();
   }
-  return useSyncExternalStore(subscribe, () => items, () => []);
+  return useSyncExternalStore(
+    subscribe,
+    () => items,
+    () => [],
+  );
 }
 
 export function useProdutosLoading(): boolean {
   if (typeof window !== "undefined") {
     initFromDB();
   }
-  return useSyncExternalStore(subscribe, () => loading, () => true);
+  return useSyncExternalStore(
+    subscribe,
+    () => loading,
+    () => true,
+  );
 }
 
 export function useProduto(id: string | undefined): Produto | undefined {
@@ -67,9 +82,7 @@ export function getProduto(id: string): Produto | undefined {
   return items.find((p) => p.id === id);
 }
 
-export function createProduto(
-  input: Omit<Produto, "id" | "criadoEm" | "atualizadoEm">,
-): Produto {
+export function createProduto(input: Omit<Produto, "id" | "criadoEm" | "atualizadoEm">): Produto {
   const now = new Date().toISOString();
   const p: Produto = {
     ...input,
@@ -81,17 +94,16 @@ export function createProduto(
   notify();
   upsertProduto({ data: p }).catch((err) => {
     console.error("[produtos] falha ao salvar no banco:", err);
-    toast.error("Falha ao salvar o produto no banco de dados. Verifique se todos os campos obrigatórios do elenco estão preenchidos.");
+    toast.error(
+      "Falha ao salvar o produto no banco de dados. Verifique se todos os campos obrigatórios do elenco estão preenchidos.",
+    );
     items = items.filter((x) => x.id !== p.id);
     notify();
   });
   return p;
 }
 
-export function updateProduto(
-  id: string,
-  patch: Partial<Produto>,
-): Produto | undefined {
+export function updateProduto(id: string, patch: Partial<Produto>): Produto | undefined {
   let updated: Produto | undefined;
   items = items.map((p) => {
     if (p.id !== id) return p;
@@ -105,6 +117,58 @@ export function updateProduto(
     });
   }
   return updated;
+}
+
+// ── Edição inline (grid de Conexos): patch parcial otimista + persistência ────
+// por id, SEM reescrever os filhos (evita a violação de FK do upsert completo).
+// Retornam a promise da gravação para o chamador poder aguardar antes do refetch.
+
+export function patchProdutoFields(id: string, patch: Partial<Produto>): Promise<unknown> {
+  items = items.map((p) =>
+    p.id === id ? { ...p, ...patch, id: p.id, atualizadoEm: new Date().toISOString() } : p,
+  );
+  notify();
+  return updateProdutoFields({ data: { id, patch } }).catch((err) => {
+    console.error(`[produtos] failed to patch ${id} in DB`, err);
+  });
+}
+
+export function patchLicenciamentoFields(
+  produtoId: string,
+  licId: string,
+  patch: Partial<LicenciamentoItem>,
+): Promise<unknown> {
+  items = items.map((p) =>
+    p.id !== produtoId
+      ? p
+      : {
+          ...p,
+          licenciamentos: p.licenciamentos.map((l) => (l.id === licId ? { ...l, ...patch } : l)),
+        },
+  );
+  notify();
+  return updateLicenciamentoFields({ data: { id: licId, patch } }).catch((err) => {
+    console.error(`[produtos] failed to patch licenciamento ${licId} in DB`, err);
+  });
+}
+
+export function patchReexibicaoFields(
+  produtoId: string,
+  rxId: string,
+  patch: Partial<ReexibicaoItem>,
+): Promise<unknown> {
+  items = items.map((p) =>
+    p.id !== produtoId
+      ? p
+      : {
+          ...p,
+          reexibicoes: p.reexibicoes.map((r) => (r.id === rxId ? { ...r, ...patch } : r)),
+        },
+  );
+  notify();
+  return updateReexibicaoFields({ data: { id: rxId, patch } }).catch((err) => {
+    console.error(`[produtos] failed to patch reexibição ${rxId} in DB`, err);
+  });
 }
 
 export function deleteProduto(id: string): void {

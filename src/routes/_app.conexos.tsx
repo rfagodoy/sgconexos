@@ -47,7 +47,14 @@ import {
   getConexoById,
   updateConexoFields,
 } from "@/lib/conexos/actions";
-import { useProdutos, getProduto, updateProduto, reloadProdutos } from "@/lib/produtos/store";
+import {
+  useProdutos,
+  getProduto,
+  patchProdutoFields,
+  patchLicenciamentoFields,
+  patchReexibicaoFields,
+  reloadProdutos,
+} from "@/lib/produtos/store";
 import { bulkInsertProdutos } from "@/lib/produtos/actions";
 import type { ElencoItem, LicenciamentoItem, Produto } from "@/lib/produtos/types";
 import { usePessoas, updatePessoa, reloadPessoas } from "@/lib/pessoas/store";
@@ -815,35 +822,28 @@ function ConexosPage() {
 
     // ── PRODUTO ───────────────────────────────────────────────────────────────
     if (colId === "produto") {
-      updateProduto(raw.produtoId, { titulo: value });
-      return;
+      return patchProdutoFields(raw.produtoId, { titulo: value });
     }
     if (colId === "numeroCapitulos") {
-      updateProduto(raw.produtoId, { numeroCapitulos: num(value) ?? 0 });
-      return;
+      return patchProdutoFields(raw.produtoId, { numeroCapitulos: num(value) ?? 0 });
     }
     if (colId === "totalPagoElenco") {
-      updateProduto(raw.produtoId, { totalPagoElenco: num(value) });
-      return;
+      return patchProdutoFields(raw.produtoId, { totalPagoElenco: num(value) });
     }
     if (colId === "dataInicioGravacao") {
-      updateProduto(raw.produtoId, { dataInicioGravacao: value });
-      return;
+      return patchProdutoFields(raw.produtoId, { dataInicioGravacao: value });
     }
     if (colId === "dataFimGravacao") {
-      updateProduto(raw.produtoId, { dataFimGravacao: value });
-      return;
+      return patchProdutoFields(raw.produtoId, { dataFimGravacao: value });
     }
     if (colId === "dataInicioExibicao") {
-      updateProduto(raw.produtoId, { dataInicioExibicao: value });
-      return;
+      return patchProdutoFields(raw.produtoId, { dataInicioExibicao: value });
     }
     if (colId === "dataFimExibicao") {
-      updateProduto(raw.produtoId, { dataFimExibicao: value });
-      return;
+      return patchProdutoFields(raw.produtoId, { dataFimExibicao: value });
     }
     if (colId === "tipoObra") {
-      if (value) updateProduto(raw.produtoId, { tipoObraId: value });
+      if (value) return patchProdutoFields(raw.produtoId, { tipoObraId: value });
       return;
     }
 
@@ -905,21 +905,16 @@ function ConexosPage() {
         "licenciamentoOrcamento",
       ].includes(colId)
     ) {
-      const produto = getProduto(raw.produtoId);
-      if (produto && raw.licenciamentoId) {
-        const updatedLics = produto.licenciamentos.map((l) => {
-          if (l.id !== raw.licenciamentoId) return l;
-          if (colId === "licenciamentoOrdem") return { ...l, ordem: str(value) };
-          if (colId === "licenciamentoDataBase") return { ...l, dataBase: str(value) };
-          if (colId === "licenciamentoObservacoes") return { ...l, observacoes: str(value) };
-          if (colId === "licenciamentoOrcamento") {
-            return { ...l, orcamentoId: (value as string) || undefined };
-          }
-          return l;
-        });
-        updateProduto(raw.produtoId, { licenciamentos: updatedLics });
-      }
-      return;
+      if (!raw.licenciamentoId) return;
+      const patch =
+        colId === "licenciamentoOrdem"
+          ? { ordem: str(value) }
+          : colId === "licenciamentoDataBase"
+            ? { dataBase: str(value) }
+            : colId === "licenciamentoObservacoes"
+              ? { observacoes: str(value) }
+              : { orcamentoId: (value as string) || undefined };
+      return patchLicenciamentoFields(raw.produtoId, raw.licenciamentoId, patch);
     }
 
     // ── REEXIBIÇÃO ────────────────────────────────────────────────────────────
@@ -933,31 +928,28 @@ function ConexosPage() {
         "capitulosReexibidos",
       ].includes(colId)
     ) {
-      const produto = getProduto(raw.produtoId);
-      if (produto && raw.reexibicaoId) {
-        const updatedRx = produto.reexibicoes.map((r) => {
-          if (r.id !== raw.reexibicaoId) return r;
-          if (colId === "dataReexibicao") return { ...r, data: value };
-          if (colId === "reexibicaoDataBase") return { ...r, dataBase: str(value) };
-          if (colId === "reexibicaoOrdem") return { ...r, ordem: str(value) };
-          if (colId === "reexibicaoObservacoes") return { ...r, observacoes: str(value) };
-          if (colId === "capitulosReexibidos")
-            return { ...r, capitulosReexibidos: num(value) ?? undefined };
-          if (colId === "reexibicaoOrcamento") {
-            return { ...r, orcamentoId: (value as string) || undefined };
-          }
-          return r;
-        });
-        updateProduto(raw.produtoId, { reexibicoes: updatedRx });
-      }
-      return;
+      if (!raw.reexibicaoId) return;
+      const patch =
+        colId === "dataReexibicao"
+          ? { data: value }
+          : colId === "reexibicaoDataBase"
+            ? { dataBase: str(value) }
+            : colId === "reexibicaoOrdem"
+              ? { ordem: str(value) }
+              : colId === "reexibicaoObservacoes"
+                ? { observacoes: str(value) }
+                : colId === "capitulosReexibidos"
+                  ? { capitulosReexibidos: num(value) ?? undefined }
+                  : { orcamentoId: (value as string) || undefined };
+      return patchReexibicaoFields(raw.produtoId, raw.reexibicaoId, patch);
     }
   };
 
-  // Edição interativa na grade: aplica e recarrega a página (campos derivados
-  // podem mudar). O refetch é debounced para suportar colar várias células.
-  const onCellEdit = (rowId: string, colId: string, value: string) => {
-    applyEdit(rowId, colId, value);
+  // Edição interativa na grade: persiste no cadastro correspondente e recarrega
+  // a página (campos derivados/relacionados podem mudar em várias linhas).
+  // Aguarda a gravação antes do refetch (debounced) para a alteração refletir.
+  const onCellEdit = async (rowId: string, colId: string, value: string) => {
+    await applyEdit(rowId, colId, value);
     scheduleRefetch();
   };
 

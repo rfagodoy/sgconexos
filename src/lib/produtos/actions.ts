@@ -268,6 +268,67 @@ export const deleteProdutoById = createServerFn({ method: "POST" })
     await db.delete(produtos).where(eq(produtos.id, data.id));
   });
 
+// ── Updates PARCIAIS por id (edição inline a partir do grid de Conexos) ───────
+// Atualizam APENAS as colunas escalares informadas, sem tocar nos filhos
+// (elenco/licenciamentos/reexibições). O upsert completo faz delete+reinsert
+// dos filhos, o que viola a FK conexos→elenco_items (NO ACTION) quando há
+// conexos referenciando o elenco — por isso a edição inline usa estes updates.
+
+const produtoFieldsSchema = z
+  .object({
+    tipoObraId: z.string(),
+    titulo: z.string(),
+    numeroCapitulos: z.number(),
+    dataInicioGravacao: z.string(),
+    dataFimGravacao: z.string(),
+    dataInicioExibicao: z.string(),
+    dataFimExibicao: z.string(),
+    totalPagoElenco: z.number().nullable(),
+    status: z.enum(["RASCUNHO", "ATIVO", "INATIVO"]),
+  })
+  .partial();
+
+export const updateProdutoFields = createServerFn({ method: "POST" })
+  .validator(z.object({ id: z.string(), patch: produtoFieldsSchema }))
+  .handler(async ({ data }) => {
+    const set: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(data.patch)) if (v !== undefined) set[k] = v;
+    if (Object.keys(set).length === 0) return;
+    set.atualizadoEm = new Date();
+    await db.update(produtos).set(set).where(eq(produtos.id, data.id));
+  });
+
+export const updateLicenciamentoFields = createServerFn({ method: "POST" })
+  .validator(z.object({ id: z.string(), patch: licenciamentoSchema.partial() }))
+  .handler(async ({ data }) => {
+    const allowed = ["contratoId", "orcamentoId", "ordem", "dataBase", "observacoes"] as const;
+    const patch = data.patch as Record<string, unknown>;
+    const set: Record<string, unknown> = {};
+    for (const k of allowed) if (k in patch) set[k] = patch[k] ?? null;
+    if (Object.keys(set).length === 0) return;
+    await db.update(licenciamentos).set(set).where(eq(licenciamentos.id, data.id));
+  });
+
+export const updateReexibicaoFields = createServerFn({ method: "POST" })
+  .validator(z.object({ id: z.string(), patch: reexibicaoSchema.partial() }))
+  .handler(async ({ data }) => {
+    const allowed = [
+      "data",
+      "orcamentoId",
+      "ordem",
+      "dataBase",
+      "capitulosReexibidos",
+      "observacoes",
+      "canal",
+      "horario",
+    ] as const;
+    const patch = data.patch as Record<string, unknown>;
+    const set: Record<string, unknown> = {};
+    for (const k of allowed) if (k in patch) set[k] = patch[k] ?? null;
+    if (Object.keys(set).length === 0) return;
+    await db.update(reexibicoes).set(set).where(eq(reexibicoes.id, data.id));
+  });
+
 /**
  * Inserção em massa (importação): produtos + elenco + licenciamentos + reexibições.
  *
