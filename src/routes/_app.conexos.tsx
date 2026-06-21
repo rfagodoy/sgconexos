@@ -1283,7 +1283,6 @@ function ConexosPage() {
       const reservedIds = await reserveConexoIds({ data: { count: toCreate.length } });
       let ridx = 0;
       const conexosNovos: Conexo[] = [];
-      const auditNova: ConexoAudit[] = [];
       for (const c of toCreate) {
         const pessoaId = c.pessoaToCreate
           ? (pessoaIdByName.get(c.participante.toLowerCase()) ?? "")
@@ -1306,18 +1305,24 @@ function ConexosPage() {
           id: cid,
           criadoEm: nowISO,
         } as Conexo);
-        auditNova.push({
-          id: genId("au"),
-          produtoId,
-          origem: c.origem,
-          quantidade: 1,
-          detalhes: `Inclusão via importação de conexo ${cid}`,
-          criadoEm: nowISO,
-          usuario: user?.username,
-          usuarioNome: user?.displayName,
-          tipo: "IMPORTACAO",
-        });
       }
+      // Uma única entrada de auditoria resume a importação — evita gerar
+      // centenas de milhares de linhas de auditoria (uma por conexo).
+      const auditNova: ConexoAudit[] = conexosNovos.length
+        ? [
+            {
+              id: genId("au"),
+              produtoId: "",
+              origem: "IMPORTACAO",
+              quantidade: conexosNovos.length,
+              detalhes: `Importação em massa: ${conexosNovos.length} conexo(s) criado(s)`,
+              criadoEm: nowISO,
+              usuario: user?.username,
+              usuarioNome: user?.displayName,
+              tipo: "IMPORTACAO",
+            },
+          ]
+        : [];
 
       // ── 6. Persistência em LOTE, na ordem das chaves estrangeiras ───────────
       const totalUnidades =

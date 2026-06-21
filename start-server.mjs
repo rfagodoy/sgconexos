@@ -4,6 +4,21 @@ import { join, extname } from "path";
 import { fileURLToPath } from "url";
 import { gzip } from "zlib";
 import { promisify } from "util";
+import { spawnSync } from "child_process";
+
+// Heap suficiente para operações em massa (ex.: "Todos"/exportar/importar com
+// 200k+ registros). O heap padrão do Node (~2 GB) estoura nesse volume, então
+// re-executamos o processo com --max-old-space-size na primeira invocação.
+// Ajuste via env HEAP_MB (padrão 8192 MB).
+if (!process.env.__SG_HEAP_RAISED) {
+  const heapMb = process.env.HEAP_MB || "8192";
+  const res = spawnSync(
+    process.execPath,
+    [`--max-old-space-size=${heapMb}`, fileURLToPath(import.meta.url), ...process.argv.slice(2)],
+    { stdio: "inherit", env: { ...process.env, __SG_HEAP_RAISED: "1" } },
+  );
+  process.exit(res.status ?? 0);
+}
 
 const gzipAsync = promisify(gzip);
 

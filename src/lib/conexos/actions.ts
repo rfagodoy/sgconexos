@@ -526,7 +526,7 @@ export const exportConexosRows = createServerFn({ method: "POST" })
 // Reserva ids sequenciais via SEQUENCE conexos_id_seq (substitui o nextConexoId
 // baseado no array em memória — que não existe mais no modo server-side).
 export const reserveConexoIds = createServerFn({ method: "POST" })
-  .validator(z.object({ count: z.number().int().min(1).max(100000) }))
+  .validator(z.object({ count: z.number().int().min(1).max(1_000_000) }))
   .handler(async ({ data }) => {
     const res = await db.execute(
       sql`select nextval('conexos_id_seq') as id from generate_series(1, ${data.count})`,
