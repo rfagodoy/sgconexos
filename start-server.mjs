@@ -2,6 +2,10 @@ import http from "http";
 import { readFileSync, existsSync, statSync, createReadStream } from "fs";
 import { join, extname } from "path";
 import { fileURLToPath } from "url";
+import { gzip } from "zlib";
+import { promisify } from "util";
+
+const gzipAsync = promisify(gzip);
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
@@ -24,62 +28,75 @@ const { default: server } = await import("./dist/server/server.js");
 const STATIC_DIR = join(__dirname, "dist/client");
 
 const MIME = {
-  ".js":   "application/javascript",
-  ".mjs":  "application/javascript",
-  ".css":  "text/css",
+  ".js": "application/javascript",
+  ".mjs": "application/javascript",
+  ".css": "text/css",
   ".html": "text/html",
-  ".svg":  "image/svg+xml",
-  ".png":  "image/png",
-  ".ico":  "image/x-icon",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
   ".woff": "font/woff",
-  ".woff2":"font/woff2",
+  ".woff2": "font/woff2",
   ".json": "application/json",
 };
 
 const PORT = process.env.PORT || 3000;
 
-http.createServer(async (req, res) => {
-  // Serve arquivos estáticos de dist/client/
-  const filePath = join(STATIC_DIR, req.url.split("?")[0]);
-  if (existsSync(filePath) && statSync(filePath).isFile()) {
-    const ext = extname(filePath);
-    res.setHeader("Content-Type", MIME[ext] || "application/octet-stream");
-    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-    createReadStream(filePath).pipe(res);
-    return;
-  }
-
-  // Tudo o resto vai para o servidor SSR
-  const host = req.headers.host || `localhost:${PORT}`;
-  const url = `http://${host}${req.url}`;
-  const headers = new Headers();
-  for (const [k, v] of Object.entries(req.headers)) {
-    if (Array.isArray(v)) v.forEach((val) => headers.append(k, val));
-    else if (v != null) headers.set(k, v);
-  }
-  const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
-  const body = chunks.length > 0 ? Buffer.concat(chunks) : null;
-
-  const request = new Request(url, {
-    method: req.method,
-    headers,
-    body: req.method === "GET" || req.method === "HEAD" ? null : body,
-    duplex: "half",
-  });
-
-  try {
-    const response = await server.fetch(request, {}, {});
-    res.statusCode = response.status;
-    for (const [key, value] of response.headers.entries()) {
-      if (key.toLowerCase() !== "content-encoding") res.setHeader(key, value);
+http
+  .createServer(async (req, res) => {
+    // Serve arquivos estáticos de dist/client/
+    const filePath = join(STATIC_DIR, req.url.split("?")[0]);
+    if (existsSync(filePath) && statSync(filePath).isFile()) {
+      const ext = extname(filePath);
+      res.setHeader("Content-Type", MIME[ext] || "application/octet-stream");
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      createReadStream(filePath).pipe(res);
+      return;
     }
-    res.end(Buffer.from(await response.arrayBuffer()));
-  } catch (err) {
-    console.error("[server] erro:", err);
-    res.statusCode = 500;
-    res.end("Internal Server Error");
-  }
-}).listen(PORT, () => {
-  console.log(`✓ Servidor rodando em http://localhost:${PORT}`);
-});
+
+    // Tudo o resto vai para o servidor SSR
+    const host = req.headers.host || `localhost:${PORT}`;
+    const url = `http://${host}${req.url}`;
+    const headers = new Headers();
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (Array.isArray(v)) v.forEach((val) => headers.append(k, val));
+      else if (v != null) headers.set(k, v);
+    }
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = chunks.length > 0 ? Buffer.concat(chunks) : null;
+
+    const request = new Request(url, {
+      method: req.method,
+      headers,
+      body: req.method === "GET" || req.method === "HEAD" ? null : body,
+      duplex: "half",
+    });
+
+    try {
+      const response = await server.fetch(request, {}, {});
+      res.statusCode = response.status;
+      for (const [key, value] of response.headers.entries()) {
+        // content-encoding/length são recalculados após a compressão.
+        const k = key.toLowerCase();
+        if (k !== "content-encoding" && k !== "content-length") res.setHeader(key, value);
+      }
+      let body = Buffer.from(await response.arrayBuffer());
+      // Comprime respostas grandes (ex.: "Todos" com centenas de milhares de
+      // linhas) quando o cliente aceita gzip — corta o tráfego ~10x.
+      const acceptsGzip = (req.headers["accept-encoding"] || "").includes("gzip");
+      if (acceptsGzip && body.length > 1024) {
+        body = await gzipAsync(body);
+        res.setHeader("Content-Encoding", "gzip");
+      }
+      res.setHeader("Content-Length", body.length);
+      res.end(body);
+    } catch (err) {
+      console.error("[server] erro:", err);
+      res.statusCode = 500;
+      res.end("Internal Server Error");
+    }
+  })
+  .listen(PORT, () => {
+    console.log(`✓ Servidor rodando em http://localhost:${PORT}`);
+  });

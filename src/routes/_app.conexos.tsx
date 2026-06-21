@@ -145,7 +145,8 @@ import {
 // ─── CONSTANTES ──────────────────────────────────────────────────────────────
 
 const PAGE_SIZES = [50, 100, 250, 500];
-const PAGE_SIZE_ALL = Number.MAX_SAFE_INTEGER;
+// "Todos": limite alto e concreto (validável no servidor; cabe 200k+ com folga).
+const PAGE_SIZE_ALL = 1_000_000;
 const STORAGE_COLS = "conexos:cols:v1";
 const STORAGE_ORDER = "conexos:cols:order:v1";
 const STORAGE_PINNED = "conexos:cols:pinned:v1";
@@ -1497,7 +1498,10 @@ function ConexosPage() {
               />
             </div>
 
-            <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
+            <Select
+              value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
+              onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
+            >
               <SelectTrigger className="h-8 w-28 text-sm">
                 <SelectValue />
               </SelectTrigger>
@@ -1507,6 +1511,7 @@ function ConexosPage() {
                     {n} / página
                   </SelectItem>
                 ))}
+                <SelectItem value="all">Todos</SelectItem>
               </SelectContent>
             </Select>
 

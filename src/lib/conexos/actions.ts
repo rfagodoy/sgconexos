@@ -468,7 +468,7 @@ export const listConexosPage = createServerFn({ method: "POST" })
   .validator(
     z.object({
       page: z.number().int().min(0),
-      pageSize: z.number().int().min(1).max(1000),
+      pageSize: z.number().int().min(1).max(1_000_000),
       totalizerCols: z.array(z.string()).default([]),
       ...queryBaseSchema,
     }),
