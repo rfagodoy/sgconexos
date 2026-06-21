@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import { and, desc, eq, getTableColumns, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { conexos as conexosTable, conexosAudit as auditTable } from "@/db/schema";
@@ -329,12 +329,26 @@ const CONEXO_FROM = sql.raw(`
   left join origem_despesa od on od.id = c.origem_despesa_id
 `);
 
-// Colunas da tabela conexos com alias camelCase (para reconstruir o _raw via mapConexo).
-const CONEXO_RAW_COLS = getTableColumns(conexosTable);
+// Linhas ENXUTAS: em vez do conexo inteiro (~57 campos) no _raw, trazemos só o
+// necessário para a grade — campos exibidos + ids para roteamento de edição +
+// customFields (colunas do usuário). Os campos completos (financeiros etc.) são
+// buscados sob demanda (getConexoById) só quando se edita/estorna/rateia/duplica.
+// Isso reduz payload e memória do navegador no "Todos" com centenas de milhares.
+const LEAN_RAW: Record<string, string> = {
+  _produtoId: "produto_id",
+  _contratoId: "contrato_id",
+  _pessoaId: "pessoa_id",
+  _funcaoId: "funcao_id",
+  _elencoItemId: "elenco_item_id",
+  _licenciamentoId: "licenciamento_id",
+  _reexibicaoId: "reexibicao_id",
+  _origem: "origem",
+  _customFields: "custom_fields",
+};
 const SELECT_LIST = sql.join(
   [
-    ...Object.entries(CONEXO_RAW_COLS).map(
-      ([field, col]) => sql`${sql.raw(`c.${col.name}`)} as ${sql.raw(`"${field}"`)}`,
+    ...Object.entries(LEAN_RAW).map(
+      ([alias, col]) => sql`${sql.raw(`c.${col}`)} as ${sql.raw(`"${alias}"`)}`,
     ),
     ...Object.entries(CONEXO_COLUMNS).map(
       ([colId, meta]) => sql`${sql.raw(meta.expr)} as ${sql.raw(`"${colId}"`)}`,
@@ -348,12 +362,26 @@ const ORIGEM_LABEL = (o: OrigemConexo) =>
   o === "VENDA" ? "Venda" : o === "REEXIBICAO" ? "Reexibição" : "Importação";
 
 function mapPageRow(row: Record<string, unknown>): ConexoRow {
-  const rawRow: Record<string, unknown> = {};
-  for (const field of Object.keys(CONEXO_RAW_COLS)) rawRow[field] = row[field];
-  const raw = mapConexo(rawRow as typeof conexosTable.$inferSelect);
+  const origem = row._origem as OrigemConexo;
+  // _raw enxuto: ids + customFields. Suficiente para roteamento de edição e
+  // exibição de colunas customizadas; o restante vem via getConexoById.
+  const raw = {
+    id: row.id as string,
+    produtoId: (row._produtoId as string | null) ?? "",
+    contratoId: (row._contratoId as string | null) ?? "",
+    elencoItemId: (row._elencoItemId as string | null) ?? "",
+    pessoaId: (row._pessoaId as string | null) ?? "",
+    funcaoId: (row._funcaoId as string | null) ?? "",
+    papel: (row.papel as string | null) ?? "",
+    origem,
+    licenciamentoId: (row._licenciamentoId as string | null) ?? undefined,
+    reexibicaoId: (row._reexibicaoId as string | null) ?? undefined,
+    criadoEm: "",
+    customFields: (row._customFields as Record<string, unknown> | null) ?? {},
+  } as unknown as Conexo;
   const out: Record<string, unknown> = {
-    origem: raw.origem,
-    origemLabel: ORIGEM_LABEL(raw.origem),
+    origem,
+    origemLabel: ORIGEM_LABEL(origem),
     origemUnificada: "",
     bloqueado: row._bloqueado === true,
     _raw: raw,
@@ -556,6 +584,26 @@ export const fetchConexosByProduto = createServerFn({ method: "GET" })
       .from(conexosTable)
       .where(eq(conexosTable.produtoId, data.produtoId));
     return rows.map(mapConexo);
+  });
+
+/**
+ * Atualização PARCIAL de um conexo (só os campos informados). Usado pela edição
+ * inline de campos do conexo (papel/função/origem) — não precisa do conexo
+ * completo (linhas enxutas). `undefined` é ignorado; `null` limpa o campo.
+ */
+export const updateConexoFields = createServerFn({ method: "POST" })
+  .validator(z.object({ id: z.string(), patch: conexoSchema.partial() }))
+  .handler(async ({ data }) => {
+    const set: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(data.patch)) {
+      if (k !== "id" && v !== undefined) set[k] = v;
+    }
+    if (Object.keys(set).length) {
+      await db
+        .update(conexosTable)
+        .set(set as Partial<typeof conexosTable.$inferInsert>)
+        .where(eq(conexosTable.id, data.id));
+    }
   });
 
 /** Há outro conexo (≠ excludingId) usando este elenco_item? (poda de elenco no delete) */

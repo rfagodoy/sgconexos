@@ -31,7 +31,6 @@ import { useAuth } from "@/lib/auth";
 // ─── STORES E TIPOS ──────────────────────────────────────────────────────────
 import {
   useConexosAudit,
-  updateConexo,
   duplicarConexos,
   deleteConexos,
   gerarEstorno,
@@ -45,6 +44,8 @@ import {
   listConexos,
   listConexosPage,
   reserveConexoIds,
+  getConexoById,
+  updateConexoFields,
 } from "@/lib/conexos/actions";
 import { useProdutos, getProduto, updateProduto, reloadProdutos } from "@/lib/produtos/store";
 import { bulkInsertProdutos } from "@/lib/produtos/actions";
@@ -862,19 +863,22 @@ function ConexosPage() {
       return;
     }
 
-    // ── ELENCO ────────────────────────────────────────────────────────────────
+    // ── ELENCO / CONEXO (campos do próprio conexo) ────────────────────────────
+    // Update parcial por id — não exige o conexo completo (linhas enxutas).
+    const saveConexo = (patch: Record<string, unknown>) =>
+      updateConexoFields({ data: { id: raw.id, patch } }).catch((e) =>
+        console.error("[conexos] falha ao salvar conexo", raw.id, e),
+      );
     if (colId === "papel") {
-      updateConexo(raw, { papel: str(value) ?? "" });
+      saveConexo({ papel: str(value) ?? "" });
       return;
     }
     if (colId === "funcao") {
-      updateConexo(raw, { funcaoId: (value as string) || undefined });
+      saveConexo({ funcaoId: (value as string) || null });
       return;
     }
-
-    // ── CONEXO ──────────────────────────────────────────────────────────────────
     if (colId === "origemDespesa") {
-      updateConexo(raw, { origemDespesaId: (value as string) || undefined });
+      saveConexo({ origemDespesaId: (value as string) || null });
       return;
     }
 
@@ -1496,7 +1500,10 @@ function ConexosPage() {
   };
 
   const handleEstorno = async () => {
-    const target = selectedRaws()[0];
+    const id = [...selected][0];
+    if (!id) return;
+    // Estorno inverte os valores financeiros → precisa do conexo completo.
+    const target = await getConexoById({ data: { id } });
     if (!target) return;
     const novo = await gerarEstorno(target, estornoMotivo.trim() || undefined);
     toast.success(`Estorno gerado: ${novo.id}`);
@@ -1688,7 +1695,13 @@ function ConexosPage() {
                 variant="outline"
                 disabled={clipboard.length === 0}
                 onClick={async () => {
-                  const novos = await duplicarConexos(clipboard);
+                  // Duplicar copia TODOS os campos → busca o conexo completo por
+                  // id (o clipboard guarda só o _raw enxuto).
+                  const fulls = (
+                    await Promise.all(clipboard.map((c) => getConexoById({ data: { id: c.id } })))
+                  ).filter((c): c is Conexo => c !== null);
+                  if (!fulls.length) return;
+                  const novos = await duplicarConexos(fulls);
                   toast.success(`${novos.length} linha(s) coladas como novos registros.`);
                   setSelected(new Set());
                   refetchPage();
@@ -1710,7 +1723,11 @@ function ConexosPage() {
                 size="sm"
                 variant="outline"
                 disabled={selected.size !== 1}
-                onClick={() => setRateioFor(selectedRaws()[0] ?? null)}
+                onClick={async () => {
+                  // Rateio escala os valores → precisa do conexo completo.
+                  const id = [...selected][0];
+                  if (id) setRateioFor(await getConexoById({ data: { id } }));
+                }}
               >
                 <Users className="mr-1 h-4 w-4" /> Rateio herdeiros
               </Button>
