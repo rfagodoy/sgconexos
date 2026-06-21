@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,9 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { SearchableSelect } from "@/components/ui/searchable-select";
-import { useProdutos } from "@/lib/produtos/store";
-import { usePessoas } from "@/lib/pessoas/store";
+import { ProdutoSelect, PessoaSelect } from "@/components/ui/entity-select";
 import { createConexoManual, gerarRateioHerdeiros } from "@/lib/conexos/store";
 import type { Conexo, OrigemConexo } from "@/lib/conexos/types";
 
@@ -34,19 +32,6 @@ export function NovoConexoDialog({
   onClose: () => void;
   onCreated?: (c: Conexo) => void;
 }) {
-  const produtos = useProdutos();
-  const pessoas = usePessoas();
-  const produtoOptions = useMemo(
-    () => produtos.map((p) => ({ value: p.id, label: p.titulo })),
-    [produtos],
-  );
-  const participanteOptions = useMemo(
-    () => [
-      { value: "", label: "— (informar avulso)" },
-      ...pessoas.map((p) => ({ value: p.id, label: p.nome })),
-    ],
-    [pessoas],
-  );
   const [produtoId, setProdutoId] = useState<string>("");
   const [pessoaId, setPessoaId] = useState<string>("");
   const [nomeAvulso, setNomeAvulso] = useState<string>("");
@@ -90,12 +75,7 @@ export function NovoConexoDialog({
         <div className="grid grid-cols-2 gap-3">
           <div className="col-span-2">
             <Label className="text-xs">Produto</Label>
-            <SearchableSelect
-              value={produtoId}
-              onChange={setProdutoId}
-              options={produtoOptions}
-              placeholder="Selecione…"
-            />
+            <ProdutoSelect value={produtoId} onChange={setProdutoId} placeholder="Selecione…" />
           </div>
           <div>
             <Label className="text-xs">Origem</Label>
@@ -112,12 +92,7 @@ export function NovoConexoDialog({
           </div>
           <div>
             <Label className="text-xs">Participante (cadastrado)</Label>
-            <SearchableSelect
-              value={pessoaId}
-              onChange={setPessoaId}
-              options={participanteOptions}
-              placeholder="—"
-            />
+            <PessoaSelect value={pessoaId} onChange={setPessoaId} placeholder="—" />
           </div>
           {!pessoaId && (
             <div className="col-span-2">
@@ -165,11 +140,6 @@ export function RateioHerdeirosDialog({
   conexo: Conexo | null;
   onClose: () => void;
 }) {
-  const pessoas = usePessoas();
-  const pessoaOptions = useMemo(
-    () => [{ value: "", label: "—" }, ...pessoas.map((p) => ({ value: p.id, label: p.nome }))],
-    [pessoas],
-  );
   const [linhas, setLinhas] = useState<HerdeiroDraft[]>([
     { nome: "", percentual: 50 },
     { nome: "", percentual: 50 },
@@ -221,14 +191,13 @@ export function RateioHerdeirosDialog({
               </div>
               <div className="col-span-4">
                 <Label className="text-xs">Pessoa cadastrada (opcional)</Label>
-                <SearchableSelect
+                <PessoaSelect
                   value={l.pessoaId ?? ""}
                   onChange={(v) => {
                     const next = [...linhas];
                     next[i] = { ...next[i], pessoaId: v === "" ? undefined : v };
                     setLinhas(next);
                   }}
-                  options={pessoaOptions}
                   placeholder="—"
                 />
               </div>

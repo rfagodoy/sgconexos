@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { Save, FileText, Users, Globe2, Repeat2, Plus, Trash2, Sparkles } from "lucide-react";
@@ -24,10 +24,9 @@ import {
   orcamentoStore,
   origemDespesaStore,
 } from "@/lib/lookups/stores";
-import { usePessoas } from "@/lib/pessoas/store";
-import { useContratos } from "@/lib/contratos/store";
-import type { Pessoa } from "@/lib/pessoas/types";
-import type { Contrato } from "@/lib/contratos/types";
+import { ContratoSelect } from "@/components/ui/entity-select";
+import { contratoPartesPF, contratoPartesPFBatch, contratosByIds } from "@/lib/contratos/actions";
+import type { SearchableOption } from "@/components/ui/searchable-select";
 import {
   type Produto,
   type ElencoItem,
@@ -104,39 +103,82 @@ export function ProdutoForm({ initial, mode }: Props) {
   // Dados compartilhados pelas linhas, lidos UMA vez aqui (não por linha).
   // Antes, cada ElencoRow assinava as stores inteiras e refiltrava milhares de
   // contratos/pessoas — o que travava a edição de produtos com muitos registros.
-  const pessoas = usePessoas();
-  const contratos = useContratos();
   const funcoes = funcoesStore.use();
-
-  const contratosArtOptions = useMemo(
-    () =>
-      contratos
-        .filter((c) => c.tipoContrato === "SERVICOS_ARTISTICOS" && c.status === "ATIVO")
-        .map((c) => ({ value: c.id, label: c.numeroContrato })),
-    [contratos],
-  );
-  const contratosVendaOptions = useMemo(
-    () =>
-      contratos
-        .filter((c) => c.tipoContrato === "VENDA" && c.status === "ATIVO")
-        .map((c) => ({ value: c.id, label: c.numeroContrato })),
-    [contratos],
-  );
   const funcaoOptions = useMemo(
     () => funcoes.map((f) => ({ value: f.id, label: `${f.codigo} — ${f.nome}` })),
     [funcoes],
   );
-  const contratosById = useMemo(
-    () => new Map(contratos.map((c) => [c.id, c] as const)),
-    [contratos],
+
+  // Rótulos dos contratos do elenco/licenciamentos e PFs por contrato: resolvidos
+  // no servidor em UMA ida (lote), não por linha — evita centenas de requisições
+  // num produto com elenco grande.
+  const [contratoLabels, setContratoLabels] = useState<Map<string, string>>(new Map());
+  // Opções de pessoa (PFs) por contrato — o pai é o dono da busca; as linhas
+  // só recebem as opções por prop (efeitos de filho rodam antes do efeito do
+  // pai, então buscar por linha venceria o lote).
+  const [partesPFMap, setPartesPFMap] = useState<Map<string, SearchableOption[]>>(new Map());
+  const partesPFMapRef = useRef(partesPFMap);
+  partesPFMapRef.current = partesPFMap;
+
+  const elencoContratoIdsKey = useMemo(
+    () =>
+      elenco
+        .map((e) => e.contratoId)
+        .filter(Boolean)
+        .join(","),
+    [elenco],
   );
-  const pessoasById = useMemo(() => new Map(pessoas.map((p) => [p.id, p] as const)), [pessoas]);
+  const licContratoIdsKey = useMemo(
+    () =>
+      licenciamentos
+        .map((l) => l.contratoId)
+        .filter(Boolean)
+        .join(","),
+    [licenciamentos],
+  );
+  useEffect(() => {
+    const elencoIds = elencoContratoIdsKey ? elencoContratoIdsKey.split(",") : [];
+    const licIds = licContratoIdsKey ? licContratoIdsKey.split(",") : [];
+    const allIds = [...new Set([...elencoIds, ...licIds])];
+    if (allIds.length === 0) return;
+    let cancelled = false;
+    Promise.all([
+      contratosByIds({ data: { ids: allIds } }),
+      contratoPartesPFBatch({ data: { contratoIds: elencoIds } }),
+    ]).then(([labels, partes]) => {
+      if (cancelled) return;
+      setContratoLabels((prev) => {
+        const m = new Map(prev);
+        for (const l of labels) m.set(l.value, l.label);
+        return m;
+      });
+      const grouped = groupPartesPF(partes);
+      setPartesPFMap((prev) => {
+        const m = new Map(prev);
+        for (const id of elencoIds) m.set(id, grouped.get(id) ?? []);
+        return m;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [elencoContratoIdsKey, licContratoIdsKey]);
+
+  // Busca (sob demanda) as PFs de um contrato recém-selecionado numa linha.
+  const ensurePartesPF = useCallback((contratoId: string) => {
+    if (!contratoId || partesPFMapRef.current.has(contratoId)) return;
+    loadPartesPF(contratoId).then((opts) =>
+      setPartesPFMap((prev) => (prev.has(contratoId) ? prev : new Map(prev).set(contratoId, opts))),
+    );
+  }, []);
 
   // Callbacks estáveis (por id) — permitem memoizar as linhas com React.memo.
   const patchElenco = useCallback(
-    (id: string, patch: Partial<ElencoItem>) =>
-      setElenco((arr) => arr.map((x) => (x.id === id ? { ...x, ...patch } : x))),
-    [],
+    (id: string, patch: Partial<ElencoItem>) => {
+      if (patch.contratoId) ensurePartesPF(patch.contratoId);
+      setElenco((arr) => arr.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+    },
+    [ensurePartesPF],
   );
   const removeElenco = useCallback(
     (id: string) => setElenco((arr) => arr.filter((x) => x.id !== id)),
@@ -396,10 +438,9 @@ export function ProdutoForm({ initial, mode }: Props) {
                   item={item}
                   errorsBase={`elenco.${idx}`}
                   errors={errors}
-                  contratoOptions={contratosArtOptions}
                   funcaoOptions={funcaoOptions}
-                  contratosById={contratosById}
-                  pessoasById={pessoasById}
+                  contratoInitialLabel={contratoLabels.get(item.contratoId)}
+                  pessoaOptions={partesPFMap.get(item.contratoId) ?? EMPTY_OPTS}
                   onPatch={patchElenco}
                   onRemove={removeElenco}
                 />
@@ -468,7 +509,7 @@ export function ProdutoForm({ initial, mode }: Props) {
                   item={item}
                   errors={errors}
                   errorsBase={`licenciamentos.${idx}`}
-                  contratoOptions={contratosVendaOptions}
+                  contratoInitialLabel={contratoLabels.get(item.contratoId ?? "")}
                   onChange={(patch) =>
                     setLicenciamentos((arr) =>
                       arr.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
@@ -624,6 +665,35 @@ function Field({
 }
 
 // ---------------------------------------------------------------------------
+// Partes PF do contrato (server-side), com cache por sessão. O promise-cache
+// deduplica chamadas concorrentes de várias linhas que usam o mesmo contrato.
+// ---------------------------------------------------------------------------
+const EMPTY_OPTS: SearchableOption[] = [];
+const partesPFCache = new Map<string, Promise<SearchableOption[]>>();
+function loadPartesPF(contratoId: string): Promise<SearchableOption[]> {
+  let p = partesPFCache.get(contratoId);
+  if (!p) {
+    p = contratoPartesPF({ data: { contratoId } });
+    partesPFCache.set(contratoId, p);
+  }
+  return p;
+}
+
+/** Agrupa o retorno do lote de partes PF por contratoId. */
+function groupPartesPF(
+  rows: { contratoId: string; value: string; label: string }[],
+): Map<string, SearchableOption[]> {
+  const m = new Map<string, SearchableOption[]>();
+  for (const r of rows) {
+    const arr = m.get(r.contratoId);
+    const opt = { value: r.value, label: r.label };
+    if (arr) arr.push(opt);
+    else m.set(r.contratoId, [opt]);
+  }
+  return m;
+}
+
+// ---------------------------------------------------------------------------
 // ElencoRow
 // ---------------------------------------------------------------------------
 const ElencoRow = memo(function ElencoRow({
@@ -631,10 +701,9 @@ const ElencoRow = memo(function ElencoRow({
   item,
   errors,
   errorsBase,
-  contratoOptions,
   funcaoOptions,
-  contratosById,
-  pessoasById,
+  contratoInitialLabel,
+  pessoaOptions,
   onPatch,
   onRemove,
 }: {
@@ -642,28 +711,16 @@ const ElencoRow = memo(function ElencoRow({
   item: ElencoItem;
   errors: Record<string, string>;
   errorsBase: string;
-  contratoOptions: { value: string; label: string }[];
   funcaoOptions: { value: string; label: string }[];
-  contratosById: Map<string, Contrato>;
-  pessoasById: Map<string, Pessoa>;
+  contratoInitialLabel?: string;
+  pessoaOptions: SearchableOption[];
   onPatch: (id: string, patch: Partial<ElencoItem>) => void;
   onRemove: (id: string) => void;
 }) {
   const change = (patch: Partial<ElencoItem>) => onPatch(item.id, patch);
 
-  const contratoSel = contratosById.get(item.contratoId);
-
-  // Apenas as PFs vinculadas ao contrato selecionado (lista pequena).
-  const pessoaOptions = useMemo(() => {
-    if (!contratoSel) return [];
-    return contratoSel.partes
-      .map((pt) => pessoasById.get(pt.pessoaId))
-      .filter(
-        (p): p is Pessoa =>
-          !!p && (p.tipoCadastro === "PF_BRASILEIRA" || p.tipoCadastro === "PF_ESTRANGEIRA"),
-      )
-      .map((p) => ({ value: p.id, label: p.nome }));
-  }, [contratoSel, pessoasById]);
+  // As PFs do contrato vêm do pai (busca em lote no servidor).
+  const contratoSel = !!item.contratoId;
 
   function handleFiles(files: FileList | null) {
     if (!files || !files.length) return;
@@ -706,12 +763,12 @@ const ElencoRow = memo(function ElencoRow({
           <Label className="text-xs">
             Contrato (Serviços artísticos) <span className="text-destructive">*</span>
           </Label>
-          <SearchableSelect
+          <ContratoSelect
+            tipo="SERVICOS_ARTISTICOS"
             value={item.contratoId}
+            initialLabel={contratoInitialLabel}
             onChange={(v) => change({ contratoId: v, pessoaId: "" })}
-            options={contratoOptions}
             placeholder="Selecione um contrato"
-            emptyText="Nenhum contrato de Serviços Artísticos ativo."
           />
           {err("contratoId") && (
             <p className="mt-1 text-xs text-destructive">{err("contratoId")}</p>
@@ -841,7 +898,7 @@ function LicenciamentoRow({
   item,
   errors,
   errorsBase,
-  contratoOptions,
+  contratoInitialLabel,
   onChange,
   onRemove,
 }: {
@@ -849,7 +906,7 @@ function LicenciamentoRow({
   item: LicenciamentoItem;
   errors: Record<string, string>;
   errorsBase: string;
-  contratoOptions: { value: string; label: string }[];
+  contratoInitialLabel?: string;
   onChange: (patch: Partial<LicenciamentoItem>) => void;
   onRemove: () => void;
 }) {
@@ -869,12 +926,12 @@ function LicenciamentoRow({
           <Label className="text-xs">
             Contrato (Venda) <span className="text-destructive">*</span>
           </Label>
-          <SearchableSelect
+          <ContratoSelect
+            tipo="VENDA"
             value={item.contratoId ?? ""}
+            initialLabel={contratoInitialLabel}
             onChange={(v) => onChange({ contratoId: v })}
-            options={contratoOptions}
             placeholder="Selecione um contrato de venda"
-            emptyText="Nenhum contrato de Venda ativo."
           />
         </div>
         <div>

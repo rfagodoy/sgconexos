@@ -1,8 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
-import { eq } from "drizzle-orm";
+import { eq, ilike, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { produtos, elencoItems, licenciamentos, reexibicoes } from "@/db/schema";
+
+/** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
+function escapeLike(s: string): string {
+  return s.replace(/[\\%_]/g, (m) => `\\${m}`);
+}
 import type {
   Produto,
   ElencoItem,
@@ -327,6 +332,35 @@ export const updateReexibicaoFields = createServerFn({ method: "POST" })
     for (const k of allowed) if (k in patch) set[k] = patch[k] ?? null;
     if (Object.keys(set).length === 0) return;
     await db.update(reexibicoes).set(set).where(eq(reexibicoes.id, data.id));
+  });
+
+// ─── Busca server-side para comboboxes (não carrega a base inteira) ────────────
+
+/** Busca produtos por título (limite pequeno) → opções {value,label}. */
+export const searchProdutos = createServerFn({ method: "GET" })
+  .validator(z.object({ term: z.string().optional(), limit: z.number().optional() }))
+  .handler(async ({ data }) => {
+    const term = (data.term ?? "").trim();
+    const limit = Math.min(Math.max(data.limit ?? 30, 1), 100);
+    const rows = await db
+      .select({ id: produtos.id, titulo: produtos.titulo })
+      .from(produtos)
+      .where(term ? ilike(produtos.titulo, `%${escapeLike(term)}%`) : undefined)
+      .orderBy(produtos.titulo)
+      .limit(limit);
+    return rows.map((r) => ({ value: r.id, label: r.titulo }));
+  });
+
+/** Resolve rótulos de vários produtos por id (para exibir seleções já gravadas). */
+export const produtosByIds = createServerFn({ method: "POST" })
+  .validator(z.object({ ids: z.array(z.string()) }))
+  .handler(async ({ data }) => {
+    if (data.ids.length === 0) return [];
+    const rows = await db
+      .select({ id: produtos.id, titulo: produtos.titulo })
+      .from(produtos)
+      .where(inArray(produtos.id, data.ids));
+    return rows.map((r) => ({ value: r.id, label: r.titulo }));
   });
 
 /**

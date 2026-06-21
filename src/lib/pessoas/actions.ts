@@ -1,9 +1,14 @@
 import { createServerFn } from "@tanstack/react-start";
-import { eq } from "drizzle-orm";
+import { eq, ilike, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { pessoas } from "@/db/schema";
 import type { Pessoa } from "./types";
+
+/** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
+function escapeLike(s: string): string {
+  return s.replace(/[\\%_]/g, (m) => `\\${m}`);
+}
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
 
@@ -71,11 +76,10 @@ function makeVals(d: z.infer<typeof pessoaSchema>) {
 
 // ─── Server functions ─────────────────────────────────────────────────────────
 
-export const listPessoas = createServerFn({ method: "GET" })
-  .handler(async () => {
-    const rows = await db.select().from(pessoas).orderBy(pessoas.nome);
-    return rows.map(mapRow);
-  });
+export const listPessoas = createServerFn({ method: "GET" }).handler(async () => {
+  const rows = await db.select().from(pessoas).orderBy(pessoas.nome);
+  return rows.map(mapRow);
+});
 
 export const getPessoaById = createServerFn({ method: "GET" })
   .validator(idSchema)
@@ -84,28 +88,82 @@ export const getPessoaById = createServerFn({ method: "GET" })
     return row ? mapRow(row) : null;
   });
 
+// ─── Busca server-side para comboboxes (não carrega a base inteira) ────────────
+
+/** Busca pessoas por nome (limite pequeno) → opções {value,label} para combobox. */
+export const searchPessoas = createServerFn({ method: "GET" })
+  .validator(z.object({ term: z.string().optional(), limit: z.number().optional() }))
+  .handler(async ({ data }) => {
+    const term = (data.term ?? "").trim();
+    const limit = Math.min(Math.max(data.limit ?? 30, 1), 100);
+    const rows = await db
+      .select({ id: pessoas.id, nome: pessoas.nome })
+      .from(pessoas)
+      .where(term ? ilike(pessoas.nome, `%${escapeLike(term)}%`) : undefined)
+      .orderBy(pessoas.nome)
+      .limit(limit);
+    return rows.map((r) => ({ value: r.id, label: r.nome }));
+  });
+
+/** Resolve rótulos de várias pessoas por id (para exibir seleções já gravadas). */
+export const pessoasByIds = createServerFn({ method: "POST" })
+  .validator(z.object({ ids: z.array(z.string()) }))
+  .handler(async ({ data }) => {
+    if (data.ids.length === 0) return [];
+    const rows = await db
+      .select({ id: pessoas.id, nome: pessoas.nome })
+      .from(pessoas)
+      .where(inArray(pessoas.id, data.ids));
+    return rows.map((r) => ({ value: r.id, label: r.nome }));
+  });
+
+/** Dados de exibição (nome/tipo/SAP) de várias pessoas por id. */
+export const pessoaCardsByIds = createServerFn({ method: "POST" })
+  .validator(z.object({ ids: z.array(z.string()) }))
+  .handler(async ({ data }) => {
+    if (data.ids.length === 0) return [];
+    const rows = await db
+      .select({
+        id: pessoas.id,
+        nome: pessoas.nome,
+        tipoCadastro: pessoas.tipoCadastro,
+        codigoSap: pessoas.codigoSap,
+      })
+      .from(pessoas)
+      .where(inArray(pessoas.id, data.ids));
+    return rows.map((r) => ({
+      id: r.id,
+      nome: r.nome,
+      tipoCadastro: r.tipoCadastro as Pessoa["tipoCadastro"],
+      codigoSap: r.codigoSap,
+    }));
+  });
+
 export const upsertPessoa = createServerFn({ method: "POST" })
   .validator(pessoaSchema)
   .handler(async ({ data }) => {
     const v = makeVals(data);
-    await db.insert(pessoas).values(v).onConflictDoUpdate({
-      target: pessoas.id,
-      set: {
-        tipoCadastro: v.tipoCadastro,
-        nome: v.nome,
-        numeroIdentificacao: v.numeroIdentificacao,
-        cnpj: v.cnpj,
-        cpf: v.cpf,
-        dataNascimento: v.dataNascimento,
-        participanteFalecido: v.participanteFalecido,
-        codigoSap: v.codigoSap,
-        email: v.email,
-        telefonesCelular: v.telefonesCelular,
-        telefonesFixo: v.telefonesFixo,
-        status: v.status,
-        atualizadoEm: v.atualizadoEm,
-      },
-    });
+    await db
+      .insert(pessoas)
+      .values(v)
+      .onConflictDoUpdate({
+        target: pessoas.id,
+        set: {
+          tipoCadastro: v.tipoCadastro,
+          nome: v.nome,
+          numeroIdentificacao: v.numeroIdentificacao,
+          cnpj: v.cnpj,
+          cpf: v.cpf,
+          dataNascimento: v.dataNascimento,
+          participanteFalecido: v.participanteFalecido,
+          codigoSap: v.codigoSap,
+          email: v.email,
+          telefonesCelular: v.telefonesCelular,
+          telefonesFixo: v.telefonesFixo,
+          status: v.status,
+          atualizadoEm: v.atualizadoEm,
+        },
+      });
   });
 
 export const deletePessoaById = createServerFn({ method: "POST" })
@@ -122,6 +180,9 @@ export const bulkInsertPessoas = createServerFn({ method: "POST" })
     const rows = data.map(makeVals);
     // ~14 colunas → 4000 linhas/insert ≈ 56k params.
     for (let i = 0; i < rows.length; i += 4000) {
-      await db.insert(pessoas).values(rows.slice(i, i + 4000)).onConflictDoNothing();
+      await db
+        .insert(pessoas)
+        .values(rows.slice(i, i + 4000))
+        .onConflictDoNothing();
     }
   });

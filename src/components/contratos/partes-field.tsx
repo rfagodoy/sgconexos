@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Trash2, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,11 +19,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { SearchableSelect } from "@/components/ui/searchable-select";
+import { PessoaSelect } from "@/components/ui/entity-select";
 import { toast } from "sonner";
-import { usePessoas, createPessoa } from "@/lib/pessoas/store";
-import { TIPO_CADASTRO_BADGE, type TipoCadastro } from "@/lib/pessoas/types";
+import { createPessoa } from "@/lib/pessoas/store";
+import { pessoaCardsByIds } from "@/lib/pessoas/actions";
+import { TIPO_CADASTRO_BADGE, type TipoCadastro, type Pessoa } from "@/lib/pessoas/types";
 import { type ParteContrato, type ParteContratoPapel, PAPEL_LABEL } from "@/lib/contratos/types";
+
+type PessoaCard = { nome: string; tipoCadastro: Pessoa["tipoCadastro"]; codigoSap: string };
 
 interface Props {
   value: ParteContrato[];
@@ -34,17 +37,36 @@ interface Props {
 }
 
 export function PartesContratoField({ value, onChange, papeisDisponiveis, error }: Props) {
-  const pessoas = usePessoas();
-  const ativas = useMemo(() => pessoas.filter((p) => p.status === "ATIVO"), [pessoas]);
-  const pessoaById = useMemo(() => new Map(pessoas.map((p) => [p.id, p])), [pessoas]);
-  const pessoaOptions = useMemo(
-    () =>
-      ativas.map((p) => ({
-        value: p.id,
-        label: `${p.nome} — ${TIPO_CADASTRO_BADGE[p.tipoCadastro]} · SAP ${p.codigoSap}`,
-      })),
-    [ativas],
-  );
+  // Exibição das partes já adicionadas: resolve nome/tipo/SAP por id no servidor
+  // (não carrega a base inteira de pessoas).
+  const [cards, setCards] = useState<Map<string, PessoaCard>>(new Map());
+  const seedCard = (p: Pessoa) =>
+    setCards((prev) =>
+      new Map(prev).set(p.id, {
+        nome: p.nome,
+        tipoCadastro: p.tipoCadastro,
+        codigoSap: p.codigoSap,
+      }),
+    );
+
+  useEffect(() => {
+    const faltando = value.map((v) => v.pessoaId).filter((id) => id && !cards.has(id));
+    if (faltando.length === 0) return;
+    let cancelled = false;
+    pessoaCardsByIds({ data: { ids: [...new Set(faltando)] } }).then((rows) => {
+      if (cancelled) return;
+      setCards((prev) => {
+        const next = new Map(prev);
+        for (const r of rows)
+          next.set(r.id, { nome: r.nome, tipoCadastro: r.tipoCadastro, codigoSap: r.codigoSap });
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [value, cards]);
+
   const [novoPapel, setNovoPapel] = useState<ParteContratoPapel>(
     papeisDisponiveis[0] ?? "CONTRATADA",
   );
@@ -87,12 +109,10 @@ export function PartesContratoField({ value, onChange, papeisDisponiveis, error 
 
         <div className="grid gap-1.5">
           <Label className="text-xs">Pessoa</Label>
-          <SearchableSelect
+          <PessoaSelect
             value=""
             onChange={(id) => add(id)}
-            options={pessoaOptions}
             placeholder="Adicionar pessoa"
-            emptyText="Nenhuma pessoa ativa encontrada."
             className="w-72"
           />
         </div>
@@ -109,16 +129,14 @@ export function PartesContratoField({ value, onChange, papeisDisponiveis, error 
       ) : (
         <div className="space-y-2">
           {value.map((p, idx) => {
-            const pessoa = pessoaById.get(p.pessoaId);
+            const pessoa = cards.get(p.pessoaId);
             return (
               <div
                 key={`${p.pessoaId}-${idx}`}
                 className="flex items-center gap-3 rounded-md border bg-background p-3"
               >
                 <div className="flex-1 min-w-0">
-                  <p className="truncate font-medium text-sm">
-                    {pessoa?.nome ?? "(pessoa removida)"}
-                  </p>
+                  <p className="truncate font-medium text-sm">{pessoa?.nome ?? "…"}</p>
                   {pessoa && (
                     <p className="text-xs text-muted-foreground">
                       <Badge variant="outline" className="mr-2">
@@ -163,8 +181,9 @@ export function PartesContratoField({ value, onChange, papeisDisponiveis, error 
       <PessoaQuickCreateDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
-        onCreated={(id) => {
-          add(id);
+        onCreated={(pessoa) => {
+          seedCard(pessoa);
+          add(pessoa.id);
           setCreateOpen(false);
         }}
       />
@@ -179,7 +198,7 @@ function PessoaQuickCreateDialog({
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
-  onCreated: (id: string) => void;
+  onCreated: (pessoa: Pessoa) => void;
 }) {
   const [tipo, setTipo] = useState<TipoCadastro>("PJ_BRASILEIRA");
   const [nome, setNome] = useState("");
@@ -224,7 +243,7 @@ function PessoaQuickCreateDialog({
       ...(isExt ? { numeroIdentificacao: doc } : {}),
     });
     toast.success("Pessoa criada.");
-    onCreated(created.id);
+    onCreated(created);
     reset();
   }
 

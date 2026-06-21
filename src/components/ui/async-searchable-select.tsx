@@ -1,0 +1,175 @@
+import * as React from "react";
+import { Check, ChevronsUpDown, Search, Loader2 } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
+import type { SearchableOption } from "./searchable-select";
+
+interface Props {
+  value: string;
+  onChange: (value: string) => void;
+  /** Busca opções no servidor a partir do termo (debounced internamente). */
+  loadOptions: (term: string) => Promise<SearchableOption[]>;
+  /** Resolve o rótulo do `value` atual quando ele não veio de uma busca
+   *  (ex.: ao abrir um formulário com um id já gravado). */
+  resolveLabel?: (value: string) => Promise<string | undefined>;
+  /** Rótulo já conhecido para o `value` atual — evita uma ida ao servidor. */
+  initialLabel?: string;
+  placeholder?: string;
+  emptyText?: string;
+  disabled?: boolean;
+  className?: string;
+  id?: string;
+}
+
+/**
+ * Combobox cujas opções vêm do SERVIDOR conforme o usuário digita — não carrega
+ * a base inteira no cliente. Mantém o rótulo da seleção atual resolvendo por id
+ * quando necessário. Use os wrappers em `entity-select.tsx` (Pessoa/Contrato/
+ * Produto) em vez de instanciar direto.
+ */
+export function AsyncSearchableSelect({
+  value,
+  onChange,
+  loadOptions,
+  resolveLabel,
+  initialLabel,
+  placeholder = "Selecione",
+  emptyText = "Nenhum resultado.",
+  disabled,
+  className,
+  id,
+}: Props) {
+  const [open, setOpen] = React.useState(false);
+  const [query, setQuery] = React.useState("");
+  const [options, setOptions] = React.useState<SearchableOption[]>([]);
+  const [loading, setLoading] = React.useState(false);
+  const [label, setLabel] = React.useState<string | undefined>(initialLabel);
+  // Para qual `value` o `label` atual é válido (evita re-resolver no servidor).
+  const labelFor = React.useRef<string>(value && initialLabel ? value : "");
+  const reqRef = React.useRef(0);
+
+  // Mantém o rótulo do valor selecionado sincronizado (resolve no servidor se
+  // ainda não conhecido — caso típico de formulário aberto com id já gravado).
+  React.useEffect(() => {
+    if (!value) {
+      setLabel(undefined);
+      labelFor.current = "";
+      return;
+    }
+    if (labelFor.current === value) return;
+    if (initialLabel) {
+      setLabel(initialLabel);
+      labelFor.current = value;
+      return;
+    }
+    if (!resolveLabel) return;
+    let cancelled = false;
+    resolveLabel(value).then((l) => {
+      if (cancelled) return;
+      setLabel(l ?? value);
+      labelFor.current = value;
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [value, initialLabel, resolveLabel]);
+
+  // Carrega opções do servidor ao abrir / digitar (debounce de 250ms ao digitar).
+  React.useEffect(() => {
+    if (!open) return;
+    const myReq = ++reqRef.current;
+    setLoading(true);
+    const t = setTimeout(
+      () => {
+        loadOptions(query)
+          .then((opts) => {
+            if (myReq === reqRef.current) {
+              setOptions(opts);
+              setLoading(false);
+            }
+          })
+          .catch(() => {
+            if (myReq === reqRef.current) setLoading(false);
+          });
+      },
+      query ? 250 : 0,
+    );
+    return () => clearTimeout(t);
+  }, [open, query, loadOptions]);
+
+  const choose = (o: SearchableOption) => {
+    setLabel(o.label);
+    labelFor.current = o.value;
+    onChange(o.value);
+    setOpen(false);
+    setQuery("");
+  };
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (!o) setQuery("");
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button
+          id={id}
+          type="button"
+          disabled={disabled}
+          className={cn(
+            "flex h-9 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-1 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50",
+            className,
+          )}
+        >
+          <span className={cn("truncate", !label && "text-muted-foreground")}>
+            {label || placeholder}
+          </span>
+          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent className="w-[--radix-popover-trigger-width] p-0" align="start">
+        <div className="flex items-center border-b px-2">
+          <Search className="h-4 w-4 shrink-0 opacity-50" />
+          <Input
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Buscar..."
+            className="h-9 border-0 shadow-none focus-visible:ring-0"
+          />
+          {loading && <Loader2 className="h-4 w-4 shrink-0 animate-spin opacity-50" />}
+        </div>
+        <div className="max-h-64 overflow-auto p-1">
+          {options.length === 0 ? (
+            <div className="px-2 py-3 text-center text-xs text-muted-foreground">
+              {loading ? "Buscando..." : emptyText}
+            </div>
+          ) : (
+            options.map((o) => (
+              <button
+                key={o.value}
+                type="button"
+                onClick={() => choose(o)}
+                className={cn(
+                  "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent",
+                  o.value === value && "bg-accent",
+                )}
+              >
+                <Check
+                  className={cn(
+                    "h-4 w-4 shrink-0",
+                    o.value === value ? "opacity-100" : "opacity-0",
+                  )}
+                />
+                <span className="truncate">{o.label}</span>
+              </button>
+            ))
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}

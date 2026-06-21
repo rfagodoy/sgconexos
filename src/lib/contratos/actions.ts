@@ -1,9 +1,14 @@
 import { createServerFn } from "@tanstack/react-start";
-import { eq } from "drizzle-orm";
+import { and, eq, ilike, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { contratos, contratoPartes } from "@/db/schema";
+import { contratos, contratoPartes, pessoas } from "@/db/schema";
 import type { Contrato, ParteContratoPapel, TipoContrato, StatusContrato } from "./types";
+
+/** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
+function escapeLike(s: string): string {
+  return s.replace(/[\\%_]/g, (m) => `\\${m}`);
+}
 
 // ─── Schemas ─────────────────────────────────────────────────────────────────
 
@@ -156,6 +161,91 @@ export const getContratoById = createServerFn({ method: "GET" })
       db.select().from(contratoPartes).where(eq(contratoPartes.contratoId, data.id)),
     ]);
     return row ? mapContrato(row, partes) : null;
+  });
+
+// ─── Busca server-side para comboboxes (não carrega a base inteira) ────────────
+
+/** Busca contratos ATIVOS por número (filtra por tipo) → opções {value,label}. */
+export const searchContratos = createServerFn({ method: "GET" })
+  .validator(
+    z.object({
+      term: z.string().optional(),
+      tipo: z.enum(["VENDA", "SERVICOS_ARTISTICOS"]).optional(),
+      limit: z.number().optional(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const term = (data.term ?? "").trim();
+    const limit = Math.min(Math.max(data.limit ?? 30, 1), 100);
+    const conds = [eq(contratos.status, "ATIVO")];
+    if (data.tipo) conds.push(eq(contratos.tipoContrato, data.tipo));
+    if (term) conds.push(ilike(contratos.numeroContrato, `%${escapeLike(term)}%`));
+    const rows = await db
+      .select({ id: contratos.id, numero: contratos.numeroContrato })
+      .from(contratos)
+      .where(and(...conds))
+      .orderBy(contratos.numeroContrato)
+      .limit(limit);
+    return rows.map((r) => ({ value: r.id, label: r.numero }));
+  });
+
+/**
+ * Partes PF (pessoa física) de um contrato → opções {value,label} para o select
+ * de pessoa do elenco (que lista só as PFs vinculadas ao contrato escolhido).
+ */
+export const contratoPartesPF = createServerFn({ method: "GET" })
+  .validator(z.object({ contratoId: z.string() }))
+  .handler(async ({ data }) => {
+    if (!data.contratoId) return [];
+    const rows = await db
+      .select({
+        pessoaId: contratoPartes.pessoaId,
+        nome: pessoas.nome,
+        tipoCadastro: pessoas.tipoCadastro,
+      })
+      .from(contratoPartes)
+      .innerJoin(pessoas, eq(pessoas.id, contratoPartes.pessoaId))
+      .where(eq(contratoPartes.contratoId, data.contratoId));
+    return rows
+      .filter((r) => r.tipoCadastro === "PF_BRASILEIRA" || r.tipoCadastro === "PF_ESTRANGEIRA")
+      .map((r) => ({ value: r.pessoaId, label: r.nome }));
+  });
+
+/**
+ * Partes PF de VÁRIOS contratos de uma vez (uma ida ao servidor) → para o
+ * produto-form pré-carregar as opções de pessoa de todo o elenco sem disparar
+ * uma requisição por linha.
+ */
+export const contratoPartesPFBatch = createServerFn({ method: "POST" })
+  .validator(z.object({ contratoIds: z.array(z.string()) }))
+  .handler(async ({ data }) => {
+    const ids = [...new Set(data.contratoIds.filter(Boolean))];
+    if (ids.length === 0) return [];
+    const rows = await db
+      .select({
+        contratoId: contratoPartes.contratoId,
+        pessoaId: contratoPartes.pessoaId,
+        nome: pessoas.nome,
+        tipoCadastro: pessoas.tipoCadastro,
+      })
+      .from(contratoPartes)
+      .innerJoin(pessoas, eq(pessoas.id, contratoPartes.pessoaId))
+      .where(inArray(contratoPartes.contratoId, ids));
+    return rows
+      .filter((r) => r.tipoCadastro === "PF_BRASILEIRA" || r.tipoCadastro === "PF_ESTRANGEIRA")
+      .map((r) => ({ contratoId: r.contratoId, value: r.pessoaId, label: r.nome }));
+  });
+
+/** Resolve rótulos de vários contratos por id (para exibir seleções já gravadas). */
+export const contratosByIds = createServerFn({ method: "POST" })
+  .validator(z.object({ ids: z.array(z.string()) }))
+  .handler(async ({ data }) => {
+    if (data.ids.length === 0) return [];
+    const rows = await db
+      .select({ id: contratos.id, numero: contratos.numeroContrato })
+      .from(contratos)
+      .where(inArray(contratos.id, data.ids));
+    return rows.map((r) => ({ value: r.id, label: r.numero }));
   });
 
 export const upsertContrato = createServerFn({ method: "POST" })
