@@ -304,7 +304,9 @@ function ConexosPage() {
   };
   // "Todos" carrega em blocos deste tamanho. Cada bloco é um JSON pequeno —
   // serializar tudo de uma vez estoura o limite de tamanho de string do V8
-  // (~512 MB) com centenas de milhares de linhas.
+  // (~512 MB). Blocos MENORES também reduzem o pico de memória do navegador
+  // (string + parse transitórios): 50k chegou a derrubar a aba em 220k; 20k é
+  // o equilíbrio validado. A otimização real de escala é enxugar as linhas.
   const LOAD_ALL_CHUNK = 20000;
   type PageRes = { rows: ConexoRow[]; total: number; totals: Record<string, number> };
   const fetchPage = async (q: Query) => {
