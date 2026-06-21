@@ -44,7 +44,6 @@ import {
   bulkInsertAudit,
   listConexos,
   listConexosPage,
-  exportConexosRows,
   reserveConexoIds,
 } from "@/lib/conexos/actions";
 import { useProdutos, getProduto, updateProduto, reloadProdutos } from "@/lib/produtos/store";
@@ -303,28 +302,52 @@ function ConexosPage() {
     sort: { id: string; dir: "asc" | "desc" } | null;
     filters: Record<string, FilterValue | undefined>;
   };
+  // "Todos" carrega em blocos deste tamanho. Cada bloco é um JSON pequeno —
+  // serializar tudo de uma vez estoura o limite de tamanho de string do V8
+  // (~512 MB) com centenas de milhares de linhas.
+  const LOAD_ALL_CHUNK = 20000;
+  type PageRes = { rows: ConexoRow[]; total: number; totals: Record<string, number> };
   const fetchPage = async (q: Query) => {
     lastQueryRef.current = q;
     setSort(q.sort);
     const myReq = ++reqIdRef.current;
     setLoadingPage(true);
+    const cleanFilters = Object.fromEntries(
+      Object.entries(q.filters).filter(([, v]) => !!v),
+    ) as Record<string, FilterValue>;
+    const base = {
+      search: q.search,
+      sort: q.sort,
+      filters: cleanFilters,
+      customColTypes,
+      totalizerCols: ["totalPagoElenco"],
+    };
     try {
-      const cleanFilters = Object.fromEntries(
-        Object.entries(q.filters).filter(([, v]) => !!v),
-      ) as Record<string, FilterValue>;
-      const res = await listConexosPage({
-        data: {
-          page: q.page,
-          pageSize: q.pageSize,
-          search: q.search,
-          sort: q.sort,
-          filters: cleanFilters,
-          customColTypes,
-          totalizerCols: ["totalPagoElenco"],
-        },
-      });
-      if (myReq === reqIdRef.current) {
-        setPageData(res as { rows: ConexoRow[]; total: number; totals: Record<string, number> });
+      if (q.pageSize > LOAD_ALL_CHUNK) {
+        // Carrega progressivamente (o usuário vê as linhas crescendo).
+        const acc: ConexoRow[] = [];
+        let total = 0;
+        let totals: Record<string, number> = {};
+        let chunk = 0;
+        for (;;) {
+          const res = (await listConexosPage({
+            data: { ...base, page: chunk, pageSize: LOAD_ALL_CHUNK, withMeta: chunk === 0 },
+          })) as PageRes;
+          if (myReq !== reqIdRef.current) return; // resposta obsoleta
+          if (chunk === 0) {
+            total = res.total;
+            totals = res.totals;
+          }
+          acc.push(...res.rows);
+          setPageData({ rows: acc.slice(), total, totals });
+          chunk++;
+          if (res.rows.length < LOAD_ALL_CHUNK || acc.length >= total) break;
+        }
+      } else {
+        const res = (await listConexosPage({
+          data: { ...base, page: q.page, pageSize: q.pageSize },
+        })) as PageRes;
+        if (myReq === reqIdRef.current) setPageData(res);
       }
     } catch (err) {
       console.error("[conexos] falha ao carregar página:", err);
@@ -1005,9 +1028,24 @@ function ConexosPage() {
     const cleanFilters = Object.fromEntries(
       Object.entries(filters).filter(([, v]) => !!v),
     ) as Record<string, FilterValue>;
-    const data = (await exportConexosRows({
-      data: { search: busca, sort, filters: cleanFilters, customColTypes },
-    })) as ConexoRow[];
+    // Busca todas as linhas do filtro em blocos (mesmo motivo do "Todos":
+    // um único JSON com centenas de milhares de linhas estoura o limite de
+    // tamanho de string do V8).
+    const base = {
+      search: busca,
+      sort,
+      filters: cleanFilters,
+      customColTypes,
+      totalizerCols: [] as string[],
+    };
+    const data: ConexoRow[] = [];
+    for (let chunk = 0; ; chunk++) {
+      const res = (await listConexosPage({
+        data: { ...base, page: chunk, pageSize: LOAD_ALL_CHUNK, withMeta: false },
+      })) as PageRes;
+      data.push(...res.rows);
+      if (res.rows.length < LOAD_ALL_CHUNK) break;
+    }
     await downloadConexosXLSX(
       `conexos-${new Date().toISOString().slice(0, 10)}.xlsx`,
       data,

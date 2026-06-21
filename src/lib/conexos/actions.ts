@@ -470,6 +470,8 @@ export const listConexosPage = createServerFn({ method: "POST" })
       page: z.number().int().min(0),
       pageSize: z.number().int().min(1).max(1_000_000),
       totalizerCols: z.array(z.string()).default([]),
+      // Total + somas só na 1ª requisição do "Todos" (chunks seguintes reusam).
+      withMeta: z.boolean().default(true),
       ...queryBaseSchema,
     }),
   )
@@ -484,27 +486,32 @@ export const listConexosPage = createServerFn({ method: "POST" })
     const rowsRes = await db.execute(
       sql`select ${SELECT_LIST} ${CONEXO_FROM}${whereFrag} ${orderFrag} limit ${data.pageSize} offset ${offset}`,
     );
-    const totalRes = await db.execute(sql`select count(*)::int as n ${CONEXO_FROM}${whereFrag}`);
 
+    let total = 0;
     const totals: Record<string, number> = {};
-    const totCols = data.totalizerCols.filter((id) => {
-      const ce = colExprFor(id, types);
-      return ce && (ce.type === "money" || ce.type === "number" || ce.type === "percent");
-    });
-    if (totCols.length) {
-      const sums = totCols.map(
-        (id) => sql`coalesce(sum(${colExprFor(id, types)!.sql}), 0) as ${sql.raw(`"${id}"`)}`,
-      );
-      const sumRes = await db.execute(
-        sql`select ${sql.join(sums, sql`, `)} ${CONEXO_FROM}${whereFrag}`,
-      );
-      const srow = sumRes.rows[0] as Record<string, unknown>;
-      for (const id of totCols) totals[id] = Number(srow[id] ?? 0);
+    if (data.withMeta) {
+      const totalRes = await db.execute(sql`select count(*)::int as n ${CONEXO_FROM}${whereFrag}`);
+      total = Number((totalRes.rows[0] as Record<string, unknown>).n);
+
+      const totCols = data.totalizerCols.filter((id) => {
+        const ce = colExprFor(id, types);
+        return ce && (ce.type === "money" || ce.type === "number" || ce.type === "percent");
+      });
+      if (totCols.length) {
+        const sums = totCols.map(
+          (id) => sql`coalesce(sum(${colExprFor(id, types)!.sql}), 0) as ${sql.raw(`"${id}"`)}`,
+        );
+        const sumRes = await db.execute(
+          sql`select ${sql.join(sums, sql`, `)} ${CONEXO_FROM}${whereFrag}`,
+        );
+        const srow = sumRes.rows[0] as Record<string, unknown>;
+        for (const id of totCols) totals[id] = Number(srow[id] ?? 0);
+      }
     }
 
     return {
       rows: (rowsRes.rows as Record<string, unknown>[]).map(mapPageRow),
-      total: Number((totalRes.rows[0] as Record<string, unknown>).n),
+      total,
       totals,
     };
   });
