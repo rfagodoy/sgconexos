@@ -326,7 +326,14 @@ const CONEXO_FROM = sql.raw(`
   left join orcamento ocl on ocl.id = lic.orcamento_id
   left join orcamento ocr on ocr.id = rx.orcamento_id
   left join situacoes_pagamento sp on sp.id = c.situacao_pagamento_id
+  left join tipos_solicitacao ts on ts.id = c.tipo_solicitacao_id
   left join origem_despesa od on od.id = c.origem_despesa_id
+  left join moedas msa on msa.id = csa.moeda_id
+  left join paises psa on psa.id = csa.pais_origem_id
+  left join indices_reajuste isa on isa.id = csa.indice_reajuste_id
+  left join moedas mcv on mcv.id = cv.moeda_id
+  left join paises pcv on pcv.id = cv.pais_origem_id
+  left join indices_reajuste icv on icv.id = cv.indice_reajuste_id
 `);
 
 // Linhas ENXUTAS: em vez do conexo inteiro (~57 campos) no _raw, trazemos só o

@@ -23,6 +23,44 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   numeroContratoSUse: "Cadastro do Contrato › Nº do contrato (sUse).",
   numeroContrato: "Cadastro do Contrato › Número do contrato.",
   dataAssinatura: "Cadastro do Contrato › Data de assinatura.",
+
+  // Partes do contrato — unificadas (contrato de Venda tem precedência; senão SA).
+  contratante: "Partes do Contrato com papel Contratante (Venda ou SA) — Cadastro de Pessoas.",
+  contratada: "Partes do Contrato com papel Contratada (Venda ou SA) — Cadastro de Pessoas.",
+  interveniente: "Partes do Contrato com papel Interveniente (Venda ou SA) — Cadastro de Pessoas.",
+
+  // Contrato de Serviços Artísticos (vinculado ao item de elenco do conexo).
+  contratoSaTipo: "Cadastro do Contrato (Serviços Artísticos) › Tipo de contrato.",
+  contratoSaInicioVigencia: "Cadastro do Contrato (SA) › Início da vigência.",
+  contratoSaTerminoVigencia: "Cadastro do Contrato (SA) › Término da vigência.",
+  contratoSaDataAssinatura: "Cadastro do Contrato (SA) › Data de assinatura.",
+  contratoSaMoeda: "Cadastro do Contrato (SA) › Moeda (tabela auxiliar).",
+  contratoSaIndice: "Cadastro do Contrato (SA) › Índice de reajuste (tabela auxiliar).",
+  contratoSaPais: "Cadastro do Contrato (SA) › País de origem (tabela auxiliar).",
+  contratoSaPercReexibicao: "Cadastro do Contrato (SA) › Financeiro de serviços › % sobre Reexibição.",
+  contratoSaPercReexibicaoParcial:
+    "Cadastro do Contrato (SA) › Financeiro de serviços › % sobre Reexibição (parcial).",
+  contratoSaObservacoes: "Cadastro do Contrato (SA) › Observações.",
+
+  // Contrato de Venda (vinculado via Licenciamento do produto).
+  contratoVendaTipo: "Cadastro do Contrato (Venda) › Tipo de contrato.",
+  contratoVendaInicioVigencia: "Cadastro do Contrato (Venda) › Início da vigência.",
+  contratoVendaTerminoVigencia: "Cadastro do Contrato (Venda) › Término da vigência.",
+  contratoVendaDataAssinatura: "Cadastro do Contrato (Venda) › Data de assinatura.",
+  contratoVendaMoeda: "Cadastro do Contrato (Venda) › Moeda (tabela auxiliar).",
+  contratoVendaIndice: "Cadastro do Contrato (Venda) › Índice de reajuste (tabela auxiliar).",
+  contratoVendaPais: "Cadastro do Contrato (Venda) › País de origem (tabela auxiliar).",
+  contratoVendaVendaBruta: "Cadastro do Contrato (Venda) › Financeiro de venda › Venda bruta.",
+  contratoVendaTaxaConversao: "Cadastro do Contrato (Venda) › Financeiro de venda › Taxa de conversão.",
+  contratoVendaDeducoes: "Cadastro do Contrato (Venda) › Financeiro de venda › Deduções.",
+  contratoVendaValorBruto:
+    "Calculado: Venda bruta × (BRL ? 1 : Taxa de conversão). Cadastro do Contrato (Venda).",
+  contratoVendaValorLiquido:
+    "Calculado: Valor bruto do contrato − Deduções. Cadastro do Contrato (Venda).",
+  contratoVendaPercVenda: "Cadastro do Contrato (Venda) › Financeiro de venda › % sobre venda.",
+  contratoVendaPercVendaParcial:
+    "Cadastro do Contrato (Venda) › Financeiro de venda › % sobre venda (parcial).",
+  contratoVendaObservacoes: "Cadastro do Contrato (Venda) › Observações.",
   participante: "Cadastro de Pessoas (vinculada ao item de elenco).",
   formaParticipacao:
     "Elenco do Produto: Função (tabela auxiliar) + Papel (texto livre).",

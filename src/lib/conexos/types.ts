@@ -27,7 +27,9 @@ export interface Conexo {
   criadoEm: string;
 
   // ===== Bloqueio / complementação =====
-  /** Trava o registro contra recálculo automático (definida quando situação = Pago). */
+  /** Flag manual, hoje sem efeito de travamento na aplicação (a situação de
+   *  pagamento "Pago" NÃO trava mais o registro). Mantido no modelo para uso
+   *  futuro; nenhuma regra atual impede edição/recálculo com base nele. */
   bloqueado?: boolean;
   /** Se preenchido, este conexo é um COMPLEMENTO do conexo informado. */
   complementoDeId?: string;

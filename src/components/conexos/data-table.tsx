@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Filter, ArrowUp, ArrowDown, X, Plus, Trash2 } from "lucide-react";
+import { Filter, ArrowUp, ArrowDown, X, Plus, Trash2, Calculator } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -967,9 +967,10 @@ export function DataTable<T>({
                     >
                       <span className="truncate">{col.header}</span>
                       {col.computed && (
-                        <span className="shrink-0 rounded bg-blue-100 px-[3px] py-px text-[8px] font-mono font-semibold leading-none text-blue-600 dark:bg-blue-950 dark:text-blue-400">
-                          ƒ
-                        </span>
+                        <Calculator
+                          className="shrink-0 h-3 w-3 text-blue-600 dark:text-blue-400"
+                          aria-label="Campo calculado pelo sistema"
+                        />
                       )}
                       {sort.id === col.id && sort.dir === "asc" && (
                         <ArrowUp className="shrink-0 h-3 w-3" />

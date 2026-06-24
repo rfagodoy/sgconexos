@@ -61,9 +61,16 @@ import { usePessoas, updatePessoa, reloadPessoas } from "@/lib/pessoas/store";
 import { bulkInsertPessoas } from "@/lib/pessoas/actions";
 import type { Pessoa } from "@/lib/pessoas/types";
 import { useContratos, updateContrato, reloadContratos } from "@/lib/contratos/store";
-import type { Contrato } from "@/lib/contratos/types";
+import type { Contrato, ParteContrato } from "@/lib/contratos/types";
+import { calcValorBruto, calcValorLiquido } from "@/lib/contratos/types";
 import { bulkInsertContratos } from "@/lib/contratos/actions";
-import { upsertMoeda, upsertFuncao, upsertTipoObra } from "@/lib/lookups/actions";
+import {
+  upsertMoeda,
+  upsertFuncao,
+  upsertTipoObra,
+  upsertPais,
+  upsertIndiceReajuste,
+} from "@/lib/lookups/actions";
 import type { LookupItem } from "@/lib/lookups/types";
 import {
   funcoesStore,
@@ -476,6 +483,109 @@ function ConexosPage() {
         width: 320,
         editable: true,
       },
+      {
+        id: "contratoSaTipo",
+        header: "Tipo de contrato (SA)",
+        type: "enum",
+        accessor: (r) => r.contratoSaTipo,
+        width: 160,
+      },
+      {
+        id: "contratante",
+        header: "Contratante",
+        type: "text",
+        accessor: (r) => r.contratante,
+        width: 200,
+      },
+      {
+        id: "contratada",
+        header: "Contratada",
+        type: "text",
+        accessor: (r) => r.contratada,
+        width: 200,
+      },
+      {
+        id: "interveniente",
+        header: "Interveniente",
+        type: "text",
+        accessor: (r) => r.interveniente,
+        width: 200,
+      },
+      {
+        id: "contratoSaInicioVigencia",
+        header: "Início da vigência (SA)",
+        type: "date",
+        accessor: (r) => r.contratoSaInicioVigencia,
+        width: 170,
+        editable: true,
+      },
+      {
+        id: "contratoSaTerminoVigencia",
+        header: "Término da vigência (SA)",
+        type: "date",
+        accessor: (r) => r.contratoSaTerminoVigencia,
+        width: 180,
+        editable: true,
+      },
+      {
+        id: "contratoSaDataAssinatura",
+        header: "Data de assinatura (SA)",
+        type: "date",
+        accessor: (r) => r.contratoSaDataAssinatura,
+        width: 180,
+        editable: true,
+      },
+      {
+        id: "contratoSaMoeda",
+        header: "Moeda (SA)",
+        type: "enum",
+        accessor: (r) => r.contratoSaMoeda,
+        width: 140,
+        editable: true,
+        editOptions: moedas.map((m) => ({ value: m.id, label: m.nome })),
+      },
+      {
+        id: "contratoSaIndice",
+        header: "Índice de reajuste (SA)",
+        type: "enum",
+        accessor: (r) => r.contratoSaIndice,
+        width: 180,
+        editable: true,
+        editOptions: indices.map((x) => ({ value: x.id, label: x.nome })),
+      },
+      {
+        id: "contratoSaPais",
+        header: "País de origem (SA)",
+        type: "enum",
+        accessor: (r) => r.contratoSaPais,
+        width: 160,
+        editable: true,
+        editOptions: paises.map((x) => ({ value: x.id, label: x.nome })),
+      },
+      {
+        id: "contratoSaPercReexibicao",
+        header: "% sobre reexibição (SA)",
+        type: "percent",
+        accessor: (r) => r.contratoSaPercReexibicao,
+        width: 180,
+        editable: true,
+      },
+      {
+        id: "contratoSaPercReexibicaoParcial",
+        header: "% sobre reexibição parcial (SA)",
+        type: "percent",
+        accessor: (r) => r.contratoSaPercReexibicaoParcial,
+        width: 210,
+        editable: true,
+      },
+      {
+        id: "contratoSaObservacoes",
+        header: "Observações (Contrato SA)",
+        type: "text",
+        accessor: (r) => r.contratoSaObservacoes,
+        width: 240,
+        editable: true,
+      },
 
       // ── PESSOA / ELENCO ───────────────────────────────────────────────────
       {
@@ -495,6 +605,7 @@ function ConexosPage() {
         width: 160,
         editable: true,
         editOptions: funcoes.map((f) => ({ value: f.id, label: f.nome })),
+        editOptionsRequired: true,
       },
       {
         id: "papel",
@@ -520,6 +631,130 @@ function ConexosPage() {
         type: "text",
         accessor: (r) => r.contratoVendaNumeroSUse,
         width: 240,
+        editable: true,
+      },
+      {
+        id: "contratoVendaTipo",
+        header: "Tipo de contrato (Venda)",
+        type: "enum",
+        accessor: (r) => r.contratoVendaTipo,
+        width: 170,
+      },
+      {
+        id: "contratoVendaInicioVigencia",
+        header: "Início da vigência (Venda)",
+        type: "date",
+        accessor: (r) => r.contratoVendaInicioVigencia,
+        width: 180,
+        editable: true,
+      },
+      {
+        id: "contratoVendaTerminoVigencia",
+        header: "Término da vigência (Venda)",
+        type: "date",
+        accessor: (r) => r.contratoVendaTerminoVigencia,
+        width: 190,
+        editable: true,
+      },
+      {
+        id: "contratoVendaDataAssinatura",
+        header: "Data de assinatura (Venda)",
+        type: "date",
+        accessor: (r) => r.contratoVendaDataAssinatura,
+        width: 190,
+        editable: true,
+      },
+      {
+        id: "contratoVendaMoeda",
+        header: "Moeda (Venda)",
+        type: "enum",
+        accessor: (r) => r.contratoVendaMoeda,
+        width: 150,
+        editable: true,
+        editOptions: moedas.map((m) => ({ value: m.id, label: m.nome })),
+      },
+      {
+        id: "contratoVendaIndice",
+        header: "Índice de reajuste (Venda)",
+        type: "enum",
+        accessor: (r) => r.contratoVendaIndice,
+        width: 190,
+        editable: true,
+        editOptions: indices.map((x) => ({ value: x.id, label: x.nome })),
+      },
+      {
+        id: "contratoVendaPais",
+        header: "País de origem (Venda)",
+        type: "enum",
+        accessor: (r) => r.contratoVendaPais,
+        width: 170,
+        editable: true,
+        editOptions: paises.map((x) => ({ value: x.id, label: x.nome })),
+      },
+      {
+        id: "contratoVendaVendaBruta",
+        header: "Venda bruta",
+        type: "money",
+        accessor: (r) => r.contratoVendaVendaBruta,
+        width: 150,
+        editable: true,
+      },
+      {
+        id: "contratoVendaTaxaConversao",
+        header: "Taxa de conversão",
+        type: "number",
+        accessor: (r) => r.contratoVendaTaxaConversao,
+        width: 150,
+        editable: true,
+      },
+      {
+        id: "contratoVendaDeducoes",
+        header: "Deduções",
+        type: "money",
+        accessor: (r) => r.contratoVendaDeducoes,
+        width: 140,
+        editable: true,
+      },
+      {
+        id: "contratoVendaValorBruto",
+        header: "Valor bruto do contrato",
+        type: "money",
+        accessor: (r) => r.contratoVendaValorBruto,
+        width: 190,
+        computed: true,
+        tooltip: "Campo calculado pelo sistema: Venda bruta × (BRL ? 1 : Taxa de conversão).",
+      },
+      {
+        id: "contratoVendaValorLiquido",
+        header: "Valor líquido (Repasse)",
+        type: "money",
+        accessor: (r) => r.contratoVendaValorLiquido,
+        width: 190,
+        computed: true,
+        tooltip: "Campo calculado pelo sistema: Valor bruto do contrato − Deduções.",
+      },
+      {
+        id: "contratoVendaPercVenda",
+        header: "% sobre venda",
+        type: "percent",
+        accessor: (r) => r.contratoVendaPercVenda,
+        width: 150,
+        editable: true,
+      },
+      {
+        id: "contratoVendaPercVendaParcial",
+        header: "% sobre venda parcial",
+        type: "percent",
+        accessor: (r) => r.contratoVendaPercVendaParcial,
+        width: 180,
+        editable: true,
+      },
+      {
+        id: "contratoVendaObservacoes",
+        header: "Observações (Contrato Venda)",
+        type: "text",
+        accessor: (r) => r.contratoVendaObservacoes,
+        width: 250,
         editable: true,
       },
 
@@ -608,6 +843,28 @@ function ConexosPage() {
         width: 220,
         editable: true,
       },
+
+      // ── MANUTENÇÃO DO CONEXO ──────────────────────────────────────────────
+      {
+        id: "situacao",
+        header: "Situação de pagamento",
+        type: "enum",
+        accessor: (r) => r.situacao,
+        width: 190,
+        editable: true,
+        editOptions: situacoes.map((s) => ({ value: s.id, label: s.nome })),
+        editOptionsRequired: true,
+      },
+      {
+        id: "tipoSolicitacao",
+        header: "Tipo de solicitação",
+        type: "enum",
+        accessor: (r) => r.tipoSolicitacao,
+        width: 190,
+        editable: true,
+        editOptions: tiposSol.map((t) => ({ value: t.id, label: t.nome })),
+        editOptionsRequired: true,
+      },
     ];
 
     // Aplica overrides de rótulo
@@ -631,7 +888,7 @@ function ConexosPage() {
       }));
 
     return [...withOverrides, ...customCols];
-  }, [columnsCfg, tiposObra, funcoes, orcamentos]);
+  }, [columnsCfg, tiposObra, funcoes, orcamentos, moedas, paises, indices, situacoes, tiposSol]);
 
   // ── METADADOS PARA O GERENCIADOR DE COLUNAS ───────────────────────────────
   //
@@ -644,11 +901,14 @@ function ConexosPage() {
         /^(produto|tipoObra|numeroCapitulos|totalPagoElenco|dataInicioGravacao|dataFimGravacao|dataInicioExibicao|dataFimExibicao)$/,
         "PRODUTO",
       ],
-      [/^(numeroContrato|numeroContratoSUse)$/, "CONTRATO"],
+      [
+        /^(numeroContrato|numeroContratoSUse|contratante|contratada|interveniente|contratoSaTipo|contratoSaInicioVigencia|contratoSaTerminoVigencia|contratoSaDataAssinatura|contratoSaMoeda|contratoSaIndice|contratoSaPais|contratoSaPercReexibicao|contratoSaPercReexibicaoParcial|contratoSaObservacoes)$/,
+        "CONTRATO",
+      ],
       [/^(participante)$/, "PESSOA"],
       [/^(funcao|papel)$/, "ELENCO"],
       [
-        /^(contratoVendaInstrumento|contratoVendaNumeroSUse|licenciamentoOrcamento|licenciamentoOrdem|licenciamentoDataBase|licenciamentoObservacoes)$/,
+        /^(contratoVendaInstrumento|contratoVendaNumeroSUse|contratoVendaTipo|contratoVendaInicioVigencia|contratoVendaTerminoVigencia|contratoVendaDataAssinatura|contratoVendaMoeda|contratoVendaIndice|contratoVendaPais|contratoVendaVendaBruta|contratoVendaTaxaConversao|contratoVendaDeducoes|contratoVendaValorBruto|contratoVendaValorLiquido|contratoVendaPercVenda|contratoVendaPercVendaParcial|contratoVendaObservacoes|licenciamentoOrcamento|licenciamentoOrdem|licenciamentoDataBase|licenciamentoObservacoes)$/,
         "LICENCIAMENTO",
       ],
       [
@@ -820,6 +1080,48 @@ function ConexosPage() {
     const num = (v: string) => (v === "" ? undefined : Number(v));
     const str = (v: string) => v || undefined;
 
+    // Resolve o id do contrato de VENDA do conexo (via licenciamento), no mesmo
+    // caminho usado pelas colunas de instrumento/sUse de venda.
+    const vendaContratoId = (): string | undefined => {
+      const produto = getProduto(raw.produtoId);
+      return produto?.licenciamentos.find((l) => l.id === raw.licenciamentoId)?.contratoId;
+    };
+    // Mescla um campo de financeiro de Serviços Artísticos (% reexibição) no
+    // contrato e persiste — updateContrato faz merge raso, então reconstruímos
+    // o objeto aninhado a partir do atual.
+    const patchFinServicos = (cid: string, key: "percentualSobreReexibicao" | "percentualSobreReexibicaoParcial", n: number | undefined) => {
+      const c = contratos.find((x) => x.id === cid);
+      const fs = { ...(c?.financeiroServicos ?? { percentualSobreReexibicao: 0 }) };
+      if (key === "percentualSobreReexibicaoParcial") fs.percentualSobreReexibicaoParcial = n;
+      else fs.percentualSobreReexibicao = n ?? 0;
+      updateContrato(cid, { financeiroServicos: fs });
+    };
+    // Idem para financeiro de Venda, recalculando os campos derivados (valor
+    // bruto e valor líquido) como faz o cadastro de contrato.
+    const patchFinVenda = (
+      cid: string,
+      key: "vendaBruta" | "taxaConversao" | "deducoes" | "percentualSobreVenda" | "percentualSobreVendaParcial",
+      n: number | undefined,
+    ) => {
+      const c = contratos.find((x) => x.id === cid);
+      const fv = {
+        vendaBruta: 0,
+        taxaConversao: 0,
+        deducoes: 0,
+        valorBrutoContrato: 0,
+        valorLiquidoRepasse: 0,
+        percentualSobreVenda: 0,
+        ...(c?.financeiroVenda ?? {}),
+      };
+      if (key === "percentualSobreVendaParcial") fv.percentualSobreVendaParcial = n;
+      else fv[key] = n ?? 0;
+      const moeda = c ? moedas.find((m) => m.id === c.moedaId) : undefined;
+      const isBRL = (moeda?.codigo ?? "").toUpperCase() === "BRL";
+      fv.valorBrutoContrato = calcValorBruto(fv.vendaBruta, fv.taxaConversao, isBRL);
+      fv.valorLiquidoRepasse = calcValorLiquido(fv.valorBrutoContrato, fv.deducoes);
+      updateContrato(cid, { financeiroVenda: fv });
+    };
+
     // ── PRODUTO ───────────────────────────────────────────────────────────────
     if (colId === "produto") {
       return patchProdutoFields(raw.produtoId, { titulo: value });
@@ -856,6 +1158,42 @@ function ConexosPage() {
       updateContrato(raw.contratoId, { numeroContratoSUse: str(value) });
       return;
     }
+    if (colId === "contratoSaInicioVigencia") {
+      updateContrato(raw.contratoId, { inicioVigencia: value });
+      return;
+    }
+    if (colId === "contratoSaTerminoVigencia") {
+      updateContrato(raw.contratoId, { terminoVigencia: value });
+      return;
+    }
+    if (colId === "contratoSaDataAssinatura") {
+      updateContrato(raw.contratoId, { dataAssinatura: value });
+      return;
+    }
+    if (colId === "contratoSaMoeda") {
+      if (value) updateContrato(raw.contratoId, { moedaId: value });
+      return;
+    }
+    if (colId === "contratoSaIndice") {
+      updateContrato(raw.contratoId, { indiceReajusteId: (value as string) || undefined });
+      return;
+    }
+    if (colId === "contratoSaPais") {
+      updateContrato(raw.contratoId, { paisOrigemId: (value as string) || undefined });
+      return;
+    }
+    if (colId === "contratoSaObservacoes") {
+      updateContrato(raw.contratoId, { observacoes: str(value) });
+      return;
+    }
+    if (colId === "contratoSaPercReexibicao") {
+      patchFinServicos(raw.contratoId, "percentualSobreReexibicao", num(value));
+      return;
+    }
+    if (colId === "contratoSaPercReexibicaoParcial") {
+      patchFinServicos(raw.contratoId, "percentualSobreReexibicaoParcial", num(value));
+      return;
+    }
 
     // ── PESSOA ────────────────────────────────────────────────────────────────
     if (colId === "participante") {
@@ -881,6 +1219,14 @@ function ConexosPage() {
       saveConexo({ origemDespesaId: (value as string) || null });
       return;
     }
+    if (colId === "situacao") {
+      saveConexo({ situacaoPagamentoId: (value as string) || null });
+      return;
+    }
+    if (colId === "tipoSolicitacao") {
+      saveConexo({ tipoSolicitacaoId: (value as string) || null });
+      return;
+    }
 
     // ── CONTRATO VENDA ────────────────────────────────────────────────────────
     if (colId === "contratoVendaInstrumento" || colId === "contratoVendaNumeroSUse") {
@@ -892,6 +1238,64 @@ function ConexosPage() {
             ? { instrumentoLicenciamento: str(value) }
             : { numeroContratoSUseLicenciamento: str(value) };
         updateContrato(lic.contratoId, patch);
+      }
+      return;
+    }
+    if (
+      [
+        "contratoVendaInicioVigencia",
+        "contratoVendaTerminoVigencia",
+        "contratoVendaDataAssinatura",
+        "contratoVendaMoeda",
+        "contratoVendaIndice",
+        "contratoVendaPais",
+        "contratoVendaObservacoes",
+        "contratoVendaVendaBruta",
+        "contratoVendaTaxaConversao",
+        "contratoVendaDeducoes",
+        "contratoVendaPercVenda",
+        "contratoVendaPercVendaParcial",
+      ].includes(colId)
+    ) {
+      const cid = vendaContratoId();
+      if (!cid) return;
+      switch (colId) {
+        case "contratoVendaInicioVigencia":
+          updateContrato(cid, { inicioVigencia: value });
+          return;
+        case "contratoVendaTerminoVigencia":
+          updateContrato(cid, { terminoVigencia: value });
+          return;
+        case "contratoVendaDataAssinatura":
+          updateContrato(cid, { dataAssinatura: value });
+          return;
+        case "contratoVendaMoeda":
+          if (value) updateContrato(cid, { moedaId: value });
+          return;
+        case "contratoVendaIndice":
+          updateContrato(cid, { indiceReajusteId: (value as string) || undefined });
+          return;
+        case "contratoVendaPais":
+          updateContrato(cid, { paisOrigemId: (value as string) || undefined });
+          return;
+        case "contratoVendaObservacoes":
+          updateContrato(cid, { observacoes: str(value) });
+          return;
+        case "contratoVendaVendaBruta":
+          patchFinVenda(cid, "vendaBruta", num(value));
+          return;
+        case "contratoVendaTaxaConversao":
+          patchFinVenda(cid, "taxaConversao", num(value));
+          return;
+        case "contratoVendaDeducoes":
+          patchFinVenda(cid, "deducoes", num(value));
+          return;
+        case "contratoVendaPercVenda":
+          patchFinVenda(cid, "percentualSobreVenda", num(value));
+          return;
+        case "contratoVendaPercVendaParcial":
+          patchFinVenda(cid, "percentualSobreVendaParcial", num(value));
+          return;
       }
       return;
     }
@@ -959,7 +1363,18 @@ function ConexosPage() {
   //  - colunas de lista chegam como NOME na planilha → resolve para id;
   //  - números e datas são validados/normalizados antes de aplicar;
   //  - células vazias são ignoradas (não limpam o valor atual).
-  const NUMBER_IMPORT_COLS = new Set(["numeroCapitulos", "totalPagoElenco", "capitulosReexibidos"]);
+  const NUMBER_IMPORT_COLS = new Set([
+    "numeroCapitulos",
+    "totalPagoElenco",
+    "capitulosReexibidos",
+    "contratoSaPercReexibicao",
+    "contratoSaPercReexibicaoParcial",
+    "contratoVendaVendaBruta",
+    "contratoVendaTaxaConversao",
+    "contratoVendaDeducoes",
+    "contratoVendaPercVenda",
+    "contratoVendaPercVendaParcial",
+  ]);
   const DATE_IMPORT_COLS = new Set([
     "dataInicioGravacao",
     "dataFimGravacao",
@@ -968,6 +1383,12 @@ function ConexosPage() {
     "licenciamentoDataBase",
     "reexibicaoDataBase",
     "dataReexibicao",
+    "contratoSaInicioVigencia",
+    "contratoSaTerminoVigencia",
+    "contratoSaDataAssinatura",
+    "contratoVendaInicioVigencia",
+    "contratoVendaTerminoVigencia",
+    "contratoVendaDataAssinatura",
   ]);
 
   const applyImportedCell = (
@@ -1000,6 +1421,31 @@ function ConexosPage() {
     if (colId === "origemDespesa") {
       const id = idByNome(origens);
       if (id) applyEdit(rowId, "origemDespesa", id, rowsSource);
+      return;
+    }
+    if (colId === "situacao") {
+      const id = idByNome(situacoes);
+      if (id) applyEdit(rowId, "situacao", id, rowsSource);
+      return;
+    }
+    if (colId === "tipoSolicitacao") {
+      const id = idByNome(tiposSol);
+      if (id) applyEdit(rowId, "tipoSolicitacao", id, rowsSource);
+      return;
+    }
+    if (colId === "contratoSaMoeda" || colId === "contratoVendaMoeda") {
+      const id = idByNome(moedas);
+      if (id) applyEdit(rowId, colId, id, rowsSource);
+      return;
+    }
+    if (colId === "contratoSaIndice" || colId === "contratoVendaIndice") {
+      const id = idByNome(indices);
+      if (id) applyEdit(rowId, colId, id, rowsSource);
+      return;
+    }
+    if (colId === "contratoSaPais" || colId === "contratoVendaPais") {
+      const id = idByNome(paises);
+      if (id) applyEdit(rowId, colId, id, rowsSource);
       return;
     }
 
@@ -1052,6 +1498,7 @@ function ConexosPage() {
         header: c.header,
         getValue: c.accessor,
         editable: c.editable === true,
+        computed: c.computed === true,
       })),
     );
   };
@@ -1178,6 +1625,118 @@ function ConexosPage() {
         if (!n) return undefined;
         return orcamentos.find((o) => o.nome.toLowerCase() === n.toLowerCase())?.id;
       };
+      // Moeda/País/Índice por nome (cria se faltar) — para retroalimentar os
+      // campos de contrato vindos da planilha.
+      const moedaIdByNome = new Map<string, string>();
+      const resolveMoedaId = (nome?: string): string | undefined => {
+        const n = (nome ?? "").trim();
+        if (!n) return undefined;
+        const low = n.toLowerCase();
+        const ex = moedas.find((m) => m.nome.toLowerCase() === low);
+        if (ex) return ex.id;
+        if (moedaIdByNome.has(low)) return moedaIdByNome.get(low);
+        const nova = moedasStore.create({ nome: n });
+        moedaIdByNome.set(low, nova.id);
+        lookupSaves.push(upsertMoeda({ data: nova }));
+        return nova.id;
+      };
+      const paisIdByNome = new Map<string, string>();
+      const resolvePaisId = (nome?: string): string | undefined => {
+        const n = (nome ?? "").trim();
+        if (!n) return undefined;
+        const low = n.toLowerCase();
+        const ex = paises.find((p) => p.nome.toLowerCase() === low);
+        if (ex) return ex.id;
+        if (paisIdByNome.has(low)) return paisIdByNome.get(low);
+        const nova = paisesStore.create({ nome: n });
+        paisIdByNome.set(low, nova.id);
+        lookupSaves.push(upsertPais({ data: nova }));
+        return nova.id;
+      };
+      const indiceIdByNome = new Map<string, string>();
+      const resolveIndiceId = (nome?: string): string | undefined => {
+        const n = (nome ?? "").trim();
+        if (!n) return undefined;
+        const low = n.toLowerCase();
+        const ex = indices.find((i) => i.nome.toLowerCase() === low);
+        if (ex) return ex.id;
+        if (indiceIdByNome.has(low)) return indiceIdByNome.get(low);
+        const nova = indicesReajusteStore.create({ nome: n });
+        indiceIdByNome.set(low, nova.id);
+        lookupSaves.push(upsertIndiceReajuste({ data: nova }));
+        return nova.id;
+      };
+      // Pessoa de uma parte do contrato (Contratante/Contratada/Interveniente):
+      // usa a existente por nome, senão cria (entra em pessoasNovas → persiste
+      // antes dos contratos). Sem documento na planilha, assume PJ por padrão.
+      const resolvePartePessoaId = (nome?: string): string | undefined => {
+        const n = (nome ?? "").trim();
+        if (!n) return undefined;
+        const low = n.toLowerCase();
+        const ex = pessoas.find((p) => p.nome.toLowerCase() === low);
+        if (ex) return ex.id;
+        if (pessoaIdByName.has(low)) return pessoaIdByName.get(low);
+        const pid = genId("p");
+        pessoaIdByName.set(low, pid);
+        pessoasNovas.push({
+          id: pid,
+          tipoCadastro: "PJ_BRASILEIRA",
+          nome: n,
+          codigoSap: "",
+          email: "",
+          telefonesCelular: [],
+          telefonesFixo: [],
+          status: "ATIVO",
+          criadoEm: nowISO,
+          atualizadoEm: nowISO,
+        } as Pessoa);
+        return pid;
+      };
+
+      // Conversores tolerantes (planilha BR) para os escalares do contrato.
+      const toNum = (s?: string): number | undefined => {
+        const v = (s ?? "").trim();
+        if (!v) return undefined;
+        const n = parseNumberBR(v);
+        return Number.isFinite(n) ? n : undefined;
+      };
+      const toDate = (s?: string): string | undefined => parseDateISO((s ?? "").trim()) ?? undefined;
+
+      // Monta os campos comuns (vigências, datas, moeda, índice, país, partes,
+      // observações) a partir das células de um grupo de contrato.
+      const buildExtrasComuns = (
+        cells: Record<string, string>,
+        grp: "contratoSa" | "contratoVenda",
+      ): Partial<Contrato> => {
+        const g = (suf: string) => cells[`${grp}${suf}`];
+        const extras: Partial<Contrato> = {};
+        const iniV = toDate(g("InicioVigencia"));
+        if (iniV) extras.inicioVigencia = iniV;
+        const fimV = toDate(g("TerminoVigencia"));
+        if (fimV) extras.terminoVigencia = fimV;
+        const dataAss = toDate(g("DataAssinatura"));
+        if (dataAss) extras.dataAssinatura = dataAss;
+        const moedaId = resolveMoedaId(g("Moeda"));
+        if (moedaId) extras.moedaId = moedaId;
+        const indiceId = resolveIndiceId(g("Indice"));
+        if (indiceId) extras.indiceReajusteId = indiceId;
+        const paisId = resolvePaisId(g("Pais"));
+        if (paisId) extras.paisOrigemId = paisId;
+        const obs = (g("Observacoes") ?? "").trim();
+        if (obs) extras.observacoes = obs;
+        // Partes vêm de colunas UNIFICADAS (uma só Contratante/Contratada/
+        // Interveniente para os dois tipos de contrato) — aplicadas a ambos.
+        const partes: ParteContrato[] = [];
+        const addParte = (nome: string | undefined, papel: ParteContrato["papel"]) => {
+          const pid = resolvePartePessoaId(nome);
+          if (pid) partes.push({ pessoaId: pid, papel });
+        };
+        addParte(cells.contratante, "CONTRATANTE");
+        addParte(cells.contratada, "CONTRATADA");
+        addParte(cells.interveniente, "INTERVENIENTE");
+        if (partes.length) extras.partes = partes;
+        return extras;
+      };
 
       // ── 3. CONTRATOS novos (montados em memória) ────────────────────────────
       const contratoIdByChave = new Map<string, string>();
@@ -1244,8 +1803,20 @@ function ConexosPage() {
             ? (pessoaIdByName.get(row.participante.toLowerCase()) ?? "")
             : row.pessoaId;
 
+          // Financeiro de Serviços (% sobre reexibição) retroalimentado da planilha.
+          const saPercReex = toNum(cells.contratoSaPercReexibicao);
+          const saPercReexParcial = toNum(cells.contratoSaPercReexibicaoParcial);
           const contratoSAId = resolveContratoId("SERVICOS_ARTISTICOS", cells.numeroContrato, {
             numeroContratoSUse: cells.numeroContratoSUse,
+            ...buildExtrasComuns(cells, "contratoSa"),
+            ...(saPercReex != null || saPercReexParcial != null
+              ? {
+                  financeiroServicos: {
+                    percentualSobreReexibicao: saPercReex ?? 0,
+                    percentualSobreReexibicaoParcial: saPercReexParcial,
+                  },
+                }
+              : {}),
           });
           contratoSAIdByRow.set(row, contratoSAId);
 
@@ -1264,9 +1835,39 @@ function ConexosPage() {
             elencoItemIdByRow.set(row, eid);
           }
 
+          const vendaExtras = buildExtrasComuns(cells, "contratoVenda");
+          // Financeiro de Venda retroalimentado: monta e recalcula derivados.
+          const vb = toNum(cells.contratoVendaVendaBruta);
+          const tc = toNum(cells.contratoVendaTaxaConversao);
+          const ded = toNum(cells.contratoVendaDeducoes);
+          const pv = toNum(cells.contratoVendaPercVenda);
+          const pvp = toNum(cells.contratoVendaPercVendaParcial);
+          if ([vb, tc, ded, pv, pvp].some((x) => x != null)) {
+            const moedaObj = moedas.find((m) => m.id === vendaExtras.moedaId);
+            const moedaNome = (cells.contratoVendaMoeda ?? "").trim().toLowerCase();
+            const isBRL =
+              (moedaObj?.codigo ?? "").toUpperCase() === "BRL" ||
+              moedaNome === "brl" ||
+              moedaNome.includes("real");
+            const vendaBruta = vb ?? 0;
+            const taxaConversao = tc ?? 0;
+            const deducoes = ded ?? 0;
+            const valorBrutoContrato = calcValorBruto(vendaBruta, taxaConversao, isBRL);
+            const valorLiquidoRepasse = calcValorLiquido(valorBrutoContrato, deducoes);
+            vendaExtras.financeiroVenda = {
+              vendaBruta,
+              taxaConversao,
+              deducoes,
+              valorBrutoContrato,
+              valorLiquidoRepasse,
+              percentualSobreVenda: pv ?? 0,
+              percentualSobreVendaParcial: pvp,
+            };
+          }
           const vendaContratoId = resolveContratoId("VENDA", cells.contratoVendaInstrumento, {
             instrumentoLicenciamento: cells.contratoVendaInstrumento,
             numeroContratoSUseLicenciamento: cells.contratoVendaNumeroSUse,
+            ...vendaExtras,
           });
           const orcamentoId = resolveOrcamentoId(cells.licenciamentoOrcamento);
           const ordem = cells.licenciamentoOrdem || undefined;

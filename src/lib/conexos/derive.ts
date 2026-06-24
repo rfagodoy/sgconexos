@@ -1,6 +1,7 @@
 import type { Conexo, OrigemConexo } from "./types";
 import type { Produto, ReexibicaoItem, LicenciamentoItem } from "@/lib/produtos/types";
-import type { Contrato } from "@/lib/contratos/types";
+import type { Contrato, ParteContratoPapel } from "@/lib/contratos/types";
+import { TIPO_CONTRATO_LABEL } from "@/lib/contratos/types";
 import type { Pessoa } from "@/lib/pessoas/types";
 import type { LookupItem } from "@/lib/lookups/types";
 
@@ -41,6 +42,20 @@ export interface ConexoRow {
   // ── CONTRATO SA ───────────────────────────────────────────────────────────
   numeroContrato:     string;
   numeroContratoSUse: string;
+  // Partes do contrato — UNIFICADAS entre Venda e SA (Venda tem precedência).
+  contratante:                 string;
+  contratada:                  string;
+  interveniente:               string;
+  contratoSaTipo:              string;
+  contratoSaInicioVigencia:    string | null;
+  contratoSaTerminoVigencia:   string | null;
+  contratoSaDataAssinatura:    string | null;
+  contratoSaMoeda:             string;
+  contratoSaIndice:            string;
+  contratoSaPais:              string;
+  contratoSaPercReexibicao:        number | null;
+  contratoSaPercReexibicaoParcial: number | null;
+  contratoSaObservacoes:       string;
 
   // ── PESSOA / ELENCO ───────────────────────────────────────────────────────
   participante: string;
@@ -50,6 +65,21 @@ export interface ConexoRow {
   // ── CONTRATO VENDA ────────────────────────────────────────────────────────
   contratoVendaInstrumento: string;
   contratoVendaNumeroSUse:  string;
+  contratoVendaTipo:            string;
+  contratoVendaInicioVigencia:  string | null;
+  contratoVendaTerminoVigencia: string | null;
+  contratoVendaDataAssinatura:  string | null;
+  contratoVendaMoeda:           string;
+  contratoVendaIndice:          string;
+  contratoVendaPais:            string;
+  contratoVendaVendaBruta:      number | null;
+  contratoVendaTaxaConversao:   number | null;
+  contratoVendaDeducoes:        number | null;
+  contratoVendaValorBruto:      number | null;
+  contratoVendaValorLiquido:    number | null;
+  contratoVendaPercVenda:       number | null;
+  contratoVendaPercVendaParcial: number | null;
+  contratoVendaObservacoes:     string;
 
   // ── LICENCIAMENTO ─────────────────────────────────────────────────────────
   licenciamentoOrcamento:   string;
@@ -64,6 +94,10 @@ export interface ConexoRow {
   reexibicaoOrcamento:  string;
   reexibicaoOrdem:      string;
   reexibicaoObservacoes: string;
+
+  // ── CONEXO / MANUTENÇÃO ────────────────────────────────────────────────────
+  situacao:        string;
+  tipoSolicitacao: string;
 
   bloqueado: boolean;
 
@@ -156,6 +190,18 @@ export function buildRow(c: Conexo, deps: DeriveDeps, idx: DeriveIndex = makeInd
     ? idx.pessoas.get(clienteParte.pessoaId)?.nome ?? ""
     : "";
 
+  // Nome da pessoa de uma parte do contrato por papel (Contratante/Contratada/
+  // Interveniente). Espelha as subqueries SQL de columns-sql.ts (PARTE).
+  const parteNome = (ctr: Contrato | undefined, papel: ParteContratoPapel) => {
+    const parte = ctr?.partes.find((p) => p.papel === papel);
+    return parte ? idx.pessoas.get(parte.pessoaId)?.nome ?? "" : "";
+  };
+  const tipoLabel = (ctr: Contrato | undefined) =>
+    ctr ? TIPO_CONTRATO_LABEL[ctr.tipoContrato] ?? "" : "";
+  // Parte unificada: contrato de Venda tem precedência; senão, o de SA.
+  const parteUnificada = (papel: ParteContratoPapel) =>
+    parteNome(contratoVenda, papel) || parteNome(contrato, papel);
+
   const produtoTitulo = produto?.titulo ?? "—";
   const numContrato   = contrato?.numeroContrato?.trim() || "s/n";
   const fmtBR = (s?: string | null) => {
@@ -198,6 +244,19 @@ export function buildRow(c: Conexo, deps: DeriveDeps, idx: DeriveIndex = makeInd
 
     numeroContrato:     contrato?.numeroContrato ?? "",
     numeroContratoSUse: contrato?.numeroContratoSUse ?? "",
+    contratante:                 parteUnificada("CONTRATANTE"),
+    contratada:                  parteUnificada("CONTRATADA"),
+    interveniente:               parteUnificada("INTERVENIENTE"),
+    contratoSaTipo:              tipoLabel(contrato),
+    contratoSaInicioVigencia:    contrato?.inicioVigencia || null,
+    contratoSaTerminoVigencia:   contrato?.terminoVigencia || null,
+    contratoSaDataAssinatura:    contrato?.dataAssinatura || null,
+    contratoSaMoeda:             nameOf(deps.moedas, contrato?.moedaId),
+    contratoSaIndice:            nameOf(deps.indices, contrato?.indiceReajusteId),
+    contratoSaPais:              nameOf(deps.paises, contrato?.paisOrigemId),
+    contratoSaPercReexibicao:        contrato?.financeiroServicos?.percentualSobreReexibicao ?? null,
+    contratoSaPercReexibicaoParcial: contrato?.financeiroServicos?.percentualSobreReexibicaoParcial ?? null,
+    contratoSaObservacoes:       contrato?.observacoes ?? "",
 
     participante: pessoa?.nome ?? "",
     funcao:       funcao?.nome ?? "",
@@ -205,6 +264,21 @@ export function buildRow(c: Conexo, deps: DeriveDeps, idx: DeriveIndex = makeInd
 
     contratoVendaInstrumento: contratoVenda?.instrumentoLicenciamento ?? "",
     contratoVendaNumeroSUse:  contratoVenda?.numeroContratoSUseLicenciamento ?? "",
+    contratoVendaTipo:            tipoLabel(contratoVenda),
+    contratoVendaInicioVigencia:  contratoVenda?.inicioVigencia || null,
+    contratoVendaTerminoVigencia: contratoVenda?.terminoVigencia || null,
+    contratoVendaDataAssinatura:  contratoVenda?.dataAssinatura || null,
+    contratoVendaMoeda:           nameOf(deps.moedas, contratoVenda?.moedaId),
+    contratoVendaIndice:          nameOf(deps.indices, contratoVenda?.indiceReajusteId),
+    contratoVendaPais:            nameOf(deps.paises, contratoVenda?.paisOrigemId),
+    contratoVendaVendaBruta:      contratoVenda?.financeiroVenda?.vendaBruta ?? null,
+    contratoVendaTaxaConversao:   contratoVenda?.financeiroVenda?.taxaConversao ?? null,
+    contratoVendaDeducoes:        contratoVenda?.financeiroVenda?.deducoes ?? null,
+    contratoVendaValorBruto:      contratoVenda?.financeiroVenda?.valorBrutoContrato ?? null,
+    contratoVendaValorLiquido:    contratoVenda?.financeiroVenda?.valorLiquidoRepasse ?? null,
+    contratoVendaPercVenda:       contratoVenda?.financeiroVenda?.percentualSobreVenda ?? null,
+    contratoVendaPercVendaParcial: contratoVenda?.financeiroVenda?.percentualSobreVendaParcial ?? null,
+    contratoVendaObservacoes:     contratoVenda?.observacoes ?? "",
 
     licenciamentoOrcamento:   nameOf(deps.orcamentos, licenciamento?.orcamentoId),
     licenciamentoOrdem:       licenciamento?.ordem ?? "",
@@ -218,9 +292,11 @@ export function buildRow(c: Conexo, deps: DeriveDeps, idx: DeriveIndex = makeInd
     reexibicaoOrdem:       reexibicao?.ordem ?? "",
     reexibicaoObservacoes: reexibicao?.observacoes ?? "",
 
-    bloqueado:
-      c.bloqueado === true ||
-      situacaoNome.toLowerCase().includes("pago"),
+    situacao:        situacaoNome,
+    tipoSolicitacao: nameOf(deps.tiposSolicitacao, c.tipoSolicitacaoId),
+
+    // Bloqueio é apenas o flag explícito; a situação "pago" não trava mais.
+    bloqueado: c.bloqueado === true,
 
     _raw: c,
   };

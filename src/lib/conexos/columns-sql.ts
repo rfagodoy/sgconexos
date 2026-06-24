@@ -11,6 +11,8 @@
 //   lic=licenciamentos(c.licenciamento_id)  cv=contratos(venda: lic.contrato_id)
 //   ocl=orcamento(lic.orcamento_id)  ocr=orcamento(rx.orcamento_id)
 //   sp=situacoes_pagamento  od=origem_despesa
+//   msa/psa/isa=moeda/pais/indice do contrato SA (csa)
+//   mcv/pcv/icv=moeda/pais/indice do contrato de venda (cv)
 
 export type ColType = "text" | "number" | "money" | "percent" | "date" | "enum";
 
@@ -64,6 +66,33 @@ const MONEY = (expr: string, totalizer = false): ColMeta => ({
 });
 const DATE = (expr: string): ColMeta => ({ expr, type: "date", sortable: true, filterable: true });
 const ENUM = (expr: string): ColMeta => ({ expr, type: "enum", sortable: true, filterable: true });
+const PERCENT = (expr: string, totalizer = false): ColMeta => ({
+  expr,
+  type: "percent",
+  sortable: true,
+  filterable: true,
+  ...(totalizer ? { totalizer } : {}),
+});
+
+// Rótulo do tipo de contrato (VENDA/SERVICOS_ARTISTICOS → texto exibido).
+const TIPO_CONTRATO = (alias: string) =>
+  `(case ${alias}.tipo_contrato when 'VENDA' then 'Venda' ` +
+  `when 'SERVICOS_ARTISTICOS' then 'Serviços artísticos' else ${alias}.tipo_contrato end)`;
+
+// Nome da pessoa de uma parte do contrato por papel (Contratante/Contratada/
+// Interveniente). `alias` e `papel` são CONSTANTES no código — sem entrada do
+// usuário —, portanto seguras para sql.raw. Reaproveita aliases internos
+// (cp_/pe_) pois cada subquery tem escopo próprio.
+const PARTE = (alias: string, papel: "CONTRATANTE" | "CONTRATADA" | "INTERVENIENTE") =>
+  `(select pe_${alias}.nome from contrato_partes cp_${alias} ` +
+  `join pessoas pe_${alias} on pe_${alias}.id = cp_${alias}.pessoa_id ` +
+  `where cp_${alias}.contrato_id = ${alias}.id and cp_${alias}.papel = '${papel}' ` +
+  `order by cp_${alias}.id limit 1)`;
+
+// Parte unificada: contrato de Venda (cv) tem precedência; se ausente, cai no
+// contrato de Serviços Artísticos (csa). Mesma regra do "cliente" em derive.ts.
+const PARTE_UNIFICADA = (papel: "CONTRATANTE" | "CONTRATADA" | "INTERVENIENTE") =>
+  `COALESCE(${PARTE("cv", papel)}, ${PARTE("csa", papel)})`;
 
 export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   id: {
@@ -90,6 +119,20 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   // Contrato SA
   numeroContrato: T("csa.numero_contrato"),
   numeroContratoSUse: T("csa.numero_contrato_suse"),
+  // Partes do contrato — UNIFICADAS entre Venda e SA (Venda tem precedência).
+  contratante: T(PARTE_UNIFICADA("CONTRATANTE")),
+  contratada: T(PARTE_UNIFICADA("CONTRATADA")),
+  interveniente: T(PARTE_UNIFICADA("INTERVENIENTE")),
+  contratoSaTipo: ENUM(TIPO_CONTRATO("csa")),
+  contratoSaInicioVigencia: DATE("csa.inicio_vigencia"),
+  contratoSaTerminoVigencia: DATE("csa.termino_vigencia"),
+  contratoSaDataAssinatura: DATE("csa.data_assinatura"),
+  contratoSaMoeda: ENUM("msa.nome"),
+  contratoSaIndice: ENUM("isa.nome"),
+  contratoSaPais: ENUM("psa.nome"),
+  contratoSaPercReexibicao: PERCENT("csa.percentual_sobre_reexibicao"),
+  contratoSaPercReexibicaoParcial: PERCENT("csa.percentual_sobre_reexibicao_parcial"),
+  contratoSaObservacoes: T("csa.observacoes"),
 
   // Pessoa / elenco
   participante: T("pe.nome"),
@@ -99,6 +142,21 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   // Contrato de venda
   contratoVendaInstrumento: T("cv.instrumento_licenciamento"),
   contratoVendaNumeroSUse: T("cv.numero_contrato_suse_licenciamento"),
+  contratoVendaTipo: ENUM(TIPO_CONTRATO("cv")),
+  contratoVendaInicioVigencia: DATE("cv.inicio_vigencia"),
+  contratoVendaTerminoVigencia: DATE("cv.termino_vigencia"),
+  contratoVendaDataAssinatura: DATE("cv.data_assinatura"),
+  contratoVendaMoeda: ENUM("mcv.nome"),
+  contratoVendaIndice: ENUM("icv.nome"),
+  contratoVendaPais: ENUM("pcv.nome"),
+  contratoVendaVendaBruta: MONEY("cv.venda_bruta", true),
+  contratoVendaTaxaConversao: NUM("cv.taxa_conversao"),
+  contratoVendaDeducoes: MONEY("cv.deducoes", true),
+  contratoVendaValorBruto: MONEY("cv.valor_bruto_contrato", true),
+  contratoVendaValorLiquido: MONEY("cv.valor_liquido_repasse", true),
+  contratoVendaPercVenda: PERCENT("cv.percentual_sobre_venda"),
+  contratoVendaPercVendaParcial: PERCENT("cv.percentual_sobre_venda_parcial"),
+  contratoVendaObservacoes: T("cv.observacoes"),
 
   // Licenciamento
   licenciamentoOrcamento: ENUM("ocl.nome"),
@@ -113,11 +171,16 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   reexibicaoOrdem: T("rx.ordem"),
   capitulosReexibidos: NUM("rx.capitulos_reexibidos"),
   reexibicaoObservacoes: T("rx.observacoes"),
+
+  // Conexo / manutenção (lookups do próprio conexo)
+  situacao: ENUM("sp.nome"),
+  tipoSolicitacao: ENUM("ts.nome"),
 };
 
-/** Coluna "bloqueado" (derivada) — usada como flag, não filtrável pelo usuário. */
-export const BLOQUEADO_EXPR =
-  "(COALESCE(c.bloqueado, false) OR COALESCE(lower(sp.nome) LIKE '%pago%', false))";
+/** Coluna "bloqueado" (derivada) — usada como flag, não filtrável pelo usuário.
+ *  Bloqueio é APENAS o flag explícito do conexo; a situação de pagamento
+ *  ("pago") não trava mais o registro. */
+export const BLOQUEADO_EXPR = "COALESCE(c.bloqueado, false)";
 
 export type ResolvedCol =
   | { kind: "native"; meta: ColMeta }

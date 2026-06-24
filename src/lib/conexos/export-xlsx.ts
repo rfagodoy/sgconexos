@@ -15,6 +15,8 @@ export interface ExportCol {
   getValue: (row: ConexoRow) => unknown;
   /** Quando true: célula branca e desbloqueada (editável via reimportação). */
   editable?: boolean;
+  /** Campo calculado pelo sistema: NUNCA editável, nem nas linhas em branco. */
+  computed?: boolean;
 }
 
 async function triggerDownload(wb: ExcelJS.Workbook, filename: string) {
@@ -106,8 +108,10 @@ export async function downloadConexosXLSX(
     const isBlankRow = rowNum > rows.length + 2;
     cols.forEach((col, colIdx) => {
       const cell = wsRow.getCell(colIdx + 1);
-      // ID nunca é editável; linhas em branco têm todos os outros campos desbloqueados
-      const editable = col.id !== "id" && (isBlankRow || col.editable === true);
+      // ID e campos calculados nunca são editáveis; demais ficam desbloqueados
+      // nas linhas em branco ou quando a coluna é marcada como editável.
+      const editable =
+        col.id !== "id" && col.computed !== true && (isBlankRow || col.editable === true);
       cell.fill = {
         type: "pattern",
         pattern: "solid",

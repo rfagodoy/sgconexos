@@ -92,12 +92,6 @@ async function reserveIds(count: number): Promise<string[]> {
 
 // ─── Utilitários ───────────────────────────────────────────────────────────────
 
-export function isConexoBloqueado(c: Conexo, situacoesPagasIds: string[]): boolean {
-  if (c.bloqueado) return true;
-  if (c.situacaoPagamentoId && situacoesPagasIds.includes(c.situacaoPagamentoId)) return true;
-  return false;
-}
-
 const uid = (p: string) =>
   `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 

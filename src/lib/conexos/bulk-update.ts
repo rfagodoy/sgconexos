@@ -150,7 +150,8 @@ function validateMatrix(matrix: string[][], deps: Deps): UpdateParseResult {
 
   const patches: UpdatePatch[] = [];
   let semAlteracao = 0;
-  let bloqueadas = 0;
+  // Mantido por compatibilidade do tipo de retorno; sem travamento, é sempre 0.
+  const bloqueadas = 0;
   for (let r = 1; r < matrix.length; r++) {
     const row = matrix[r];
     const rowIndex = r;
@@ -237,14 +238,10 @@ function validateMatrix(matrix: string[][], deps: Deps): UpdateParseResult {
       }
     }
 
-    const bloqueado = current.bloqueado === true;
+    // Sem travamento: toda linha com alterações é aplicada (nenhum registro é
+    // ignorado por estar "bloqueado" / "pago").
     if (changedFields.length === 0) { semAlteracao++; continue; }
-    if (bloqueado) {
-      bloqueadas++;
-      issues.push({ rowIndex, severity: "warning", message: `ID ${id} está bloqueado (Pago). Alterações serão ignoradas.` });
-      continue;
-    }
-    patches.push({ id, produto: raw["__produto"] || "", participante: raw["__participante"] || "", changes, changedFields, current, bloqueado });
+    patches.push({ id, produto: raw["__produto"] || "", participante: raw["__participante"] || "", changes, changedFields, current });
   }
 
   return { patches, issues, totalLinhas: matrix.length - 1, semAlteracao, bloqueadas };
