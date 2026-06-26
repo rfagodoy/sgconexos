@@ -1,0 +1,391 @@
+/* ============================================================================
+   SGConexos — DDL (Microsoft SQL Server 2016+)
+   ----------------------------------------------------------------------------
+   Substitui as migrations do Drizzle. Modelo traduzido de src/db/schema.ts:
+     - text            → NVARCHAR (ids/codigos NVARCHAR(150); rótulos NVARCHAR(450);
+                         texto livre/JSON/XML → NVARCHAR(MAX))
+     - jsonb           → NVARCHAR(MAX) (JSON serializado em app; query via JSON_VALUE)
+     - text[]          → NVARCHAR(MAX) (JSON serializado; SQL Server não tem array)
+     - doublePrecision → FLOAT
+     - boolean         → BIT
+     - timestamptz     → DATETIMEOFFSET (default SYSDATETIMEOFFSET())
+   Ids gerados pela aplicação (nanoid). FKs e índices preservam os nomes do Drizzle.
+   Ordem de criação respeita as dependências de FK.
+   ============================================================================ */
+
+SET XACT_ABORT ON;
+BEGIN TRANSACTION;
+
+/* ─── LOOKUPS (sem FKs) ──────────────────────────────────────────────────── */
+
+CREATE TABLE tipos_solicitacao (
+  id            NVARCHAR(150)  NOT NULL CONSTRAINT pk_tipos_solicitacao PRIMARY KEY,
+  codigo        NVARCHAR(150)  NOT NULL,
+  nome          NVARCHAR(450)  NOT NULL,
+  status        NVARCHAR(150)  NOT NULL CONSTRAINT df_tipos_solicitacao_status DEFAULT 'ATIVO',
+  extra         NVARCHAR(MAX)  NULL,
+  criado_em     DATETIMEOFFSET NOT NULL CONSTRAINT df_tipos_solicitacao_criado    DEFAULT SYSDATETIMEOFFSET(),
+  atualizado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_tipos_solicitacao_atualiz   DEFAULT SYSDATETIMEOFFSET()
+);
+
+CREATE TABLE situacoes_pagamento (
+  id            NVARCHAR(150)  NOT NULL CONSTRAINT pk_situacoes_pagamento PRIMARY KEY,
+  codigo        NVARCHAR(150)  NOT NULL,
+  nome          NVARCHAR(450)  NOT NULL,
+  status        NVARCHAR(150)  NOT NULL CONSTRAINT df_situacoes_pagamento_status DEFAULT 'ATIVO',
+  extra         NVARCHAR(MAX)  NULL,
+  criado_em     DATETIMEOFFSET NOT NULL CONSTRAINT df_situacoes_pagamento_criado  DEFAULT SYSDATETIMEOFFSET(),
+  atualizado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_situacoes_pagamento_atualiz DEFAULT SYSDATETIMEOFFSET()
+);
+
+CREATE TABLE origem_despesa (
+  id            NVARCHAR(150)  NOT NULL CONSTRAINT pk_origem_despesa PRIMARY KEY,
+  codigo        NVARCHAR(150)  NOT NULL,
+  nome          NVARCHAR(450)  NOT NULL,
+  status        NVARCHAR(150)  NOT NULL CONSTRAINT df_origem_despesa_status DEFAULT 'ATIVO',
+  extra         NVARCHAR(MAX)  NULL,
+  criado_em     DATETIMEOFFSET NOT NULL CONSTRAINT df_origem_despesa_criado  DEFAULT SYSDATETIMEOFFSET(),
+  atualizado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_origem_despesa_atualiz DEFAULT SYSDATETIMEOFFSET()
+);
+
+CREATE TABLE tipos_obra (
+  id            NVARCHAR(150)  NOT NULL CONSTRAINT pk_tipos_obra PRIMARY KEY,
+  codigo        NVARCHAR(150)  NOT NULL,
+  nome          NVARCHAR(450)  NOT NULL,
+  status        NVARCHAR(150)  NOT NULL CONSTRAINT df_tipos_obra_status DEFAULT 'ATIVO',
+  extra         NVARCHAR(MAX)  NULL,
+  criado_em     DATETIMEOFFSET NOT NULL CONSTRAINT df_tipos_obra_criado  DEFAULT SYSDATETIMEOFFSET(),
+  atualizado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_tipos_obra_atualiz DEFAULT SYSDATETIMEOFFSET()
+);
+
+-- extra.considerar: 'ELENCO_ARTISTICO' | 'DIRECAO_CRIACAO'
+CREATE TABLE funcoes (
+  id            NVARCHAR(150)  NOT NULL CONSTRAINT pk_funcoes PRIMARY KEY,
+  codigo        NVARCHAR(150)  NOT NULL,
+  nome          NVARCHAR(450)  NOT NULL,
+  status        NVARCHAR(150)  NOT NULL CONSTRAINT df_funcoes_status DEFAULT 'ATIVO',
+  extra         NVARCHAR(MAX)  NULL,
+  criado_em     DATETIMEOFFSET NOT NULL CONSTRAINT df_funcoes_criado  DEFAULT SYSDATETIMEOFFSET(),
+  atualizado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_funcoes_atualiz DEFAULT SYSDATETIMEOFFSET()
+);
+
+CREATE TABLE paises (
+  id            NVARCHAR(150)  NOT NULL CONSTRAINT pk_paises PRIMARY KEY,
+  codigo        NVARCHAR(150)  NOT NULL,
+  nome          NVARCHAR(450)  NOT NULL,
+  status        NVARCHAR(150)  NOT NULL CONSTRAINT df_paises_status DEFAULT 'ATIVO',
+  extra         NVARCHAR(MAX)  NULL,
+  criado_em     DATETIMEOFFSET NOT NULL CONSTRAINT df_paises_criado  DEFAULT SYSDATETIMEOFFSET(),
+  atualizado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_paises_atualiz DEFAULT SYSDATETIMEOFFSET()
+);
+
+CREATE TABLE moedas (
+  id            NVARCHAR(150)  NOT NULL CONSTRAINT pk_moedas PRIMARY KEY,
+  codigo        NVARCHAR(150)  NOT NULL,
+  nome          NVARCHAR(450)  NOT NULL,
+  status        NVARCHAR(150)  NOT NULL CONSTRAINT df_moedas_status DEFAULT 'ATIVO',
+  extra         NVARCHAR(MAX)  NULL,
+  criado_em     DATETIMEOFFSET NOT NULL CONSTRAINT df_moedas_criado  DEFAULT SYSDATETIMEOFFSET(),
+  atualizado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_moedas_atualiz DEFAULT SYSDATETIMEOFFSET()
+);
+
+CREATE TABLE indices_reajuste (
+  id            NVARCHAR(150)  NOT NULL CONSTRAINT pk_indices_reajuste PRIMARY KEY,
+  codigo        NVARCHAR(150)  NOT NULL,
+  nome          NVARCHAR(450)  NOT NULL,
+  status        NVARCHAR(150)  NOT NULL CONSTRAINT df_indices_reajuste_status DEFAULT 'ATIVO',
+  extra         NVARCHAR(MAX)  NULL,
+  criado_em     DATETIMEOFFSET NOT NULL CONSTRAINT df_indices_reajuste_criado  DEFAULT SYSDATETIMEOFFSET(),
+  atualizado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_indices_reajuste_atualiz DEFAULT SYSDATETIMEOFFSET()
+);
+
+CREATE TABLE orcamento (
+  id            NVARCHAR(150)  NOT NULL CONSTRAINT pk_orcamento PRIMARY KEY,
+  codigo        NVARCHAR(150)  NOT NULL,
+  nome          NVARCHAR(450)  NOT NULL,
+  status        NVARCHAR(150)  NOT NULL CONSTRAINT df_orcamento_status DEFAULT 'ATIVO',
+  extra         NVARCHAR(MAX)  NULL,
+  criado_em     DATETIMEOFFSET NOT NULL CONSTRAINT df_orcamento_criado  DEFAULT SYSDATETIMEOFFSET(),
+  atualizado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_orcamento_atualiz DEFAULT SYSDATETIMEOFFSET()
+);
+
+/* ─── PESSOAS ────────────────────────────────────────────────────────────── */
+
+CREATE TABLE pessoas (
+  id                    NVARCHAR(150)  NOT NULL CONSTRAINT pk_pessoas PRIMARY KEY,
+  tipo_cadastro         NVARCHAR(150)  NOT NULL,
+  nome                  NVARCHAR(450)  NOT NULL,
+  numero_identificacao  NVARCHAR(450)  NULL,
+  cnpj                  NVARCHAR(100)  NULL,
+  cpf                   NVARCHAR(100)  NULL,
+  data_nascimento       NVARCHAR(100)  NULL,
+  participante_falecido NVARCHAR(100)  NULL,
+  codigo_sap            NVARCHAR(150)  NOT NULL,
+  email                 NVARCHAR(450)  NOT NULL,
+  telefones_celular     NVARCHAR(MAX)  NOT NULL CONSTRAINT df_pessoas_tel_cel  DEFAULT '[]',  -- JSON
+  telefones_fixo        NVARCHAR(MAX)  NOT NULL CONSTRAINT df_pessoas_tel_fixo DEFAULT '[]',  -- JSON
+  status                NVARCHAR(150)  NOT NULL CONSTRAINT df_pessoas_status   DEFAULT 'ATIVO',
+  criado_em             DATETIMEOFFSET NOT NULL CONSTRAINT df_pessoas_criado   DEFAULT SYSDATETIMEOFFSET(),
+  atualizado_em         DATETIMEOFFSET NOT NULL CONSTRAINT df_pessoas_atualiz  DEFAULT SYSDATETIMEOFFSET()
+);
+CREATE INDEX pessoas_nome_idx ON pessoas (nome);
+
+/* ─── CONTRATOS ──────────────────────────────────────────────────────────── */
+
+CREATE TABLE contratos (
+  id                                  NVARCHAR(150)  NOT NULL CONSTRAINT pk_contratos PRIMARY KEY,
+  tipo_contrato                       NVARCHAR(150)  NOT NULL,
+  numero_contrato                     NVARCHAR(450)  NOT NULL,
+  instrumento_licenciamento           NVARCHAR(450)  NULL,
+  numero_contrato_suse_licenciamento  NVARCHAR(450)  NULL,
+  numero_contrato_suse                NVARCHAR(450)  NULL,
+  inicio_vigencia                     NVARCHAR(100)  NOT NULL,
+  termino_vigencia                    NVARCHAR(100)  NOT NULL,
+  data_assinatura                     NVARCHAR(100)  NOT NULL,
+  observacoes                         NVARCHAR(MAX)  NULL,
+  status                              NVARCHAR(150)  NOT NULL CONSTRAINT df_contratos_status DEFAULT 'ATIVO',
+  indice_reajuste_id                  NVARCHAR(150)  NULL,
+  moeda_id                            NVARCHAR(150)  NOT NULL,
+  pais_origem_id                      NVARCHAR(150)  NULL,
+  venda_bruta                         FLOAT NULL,
+  taxa_conversao                      FLOAT NULL,
+  deducoes                            FLOAT NULL,
+  valor_bruto_contrato                FLOAT NULL,
+  valor_liquido_repasse               FLOAT NULL,
+  percentual_sobre_venda              FLOAT NULL,
+  percentual_sobre_venda_parcial      FLOAT NULL,
+  percentual_sobre_reexibicao         FLOAT NULL,
+  percentual_sobre_reexibicao_parcial FLOAT NULL,
+  criado_em                           DATETIMEOFFSET NOT NULL CONSTRAINT df_contratos_criado  DEFAULT SYSDATETIMEOFFSET(),
+  atualizado_em                       DATETIMEOFFSET NOT NULL CONSTRAINT df_contratos_atualiz DEFAULT SYSDATETIMEOFFSET(),
+  CONSTRAINT fk_contratos_indice FOREIGN KEY (indice_reajuste_id) REFERENCES indices_reajuste (id),
+  CONSTRAINT fk_contratos_moeda  FOREIGN KEY (moeda_id)           REFERENCES moedas (id),
+  CONSTRAINT fk_contratos_pais   FOREIGN KEY (pais_origem_id)     REFERENCES paises (id)
+);
+CREATE INDEX contratos_numero_idx ON contratos (numero_contrato);
+CREATE INDEX contratos_moeda_idx  ON contratos (moeda_id);
+
+CREATE TABLE contrato_partes (
+  id          NVARCHAR(150) NOT NULL CONSTRAINT pk_contrato_partes PRIMARY KEY,
+  contrato_id NVARCHAR(150) NOT NULL,
+  pessoa_id   NVARCHAR(150) NOT NULL,
+  papel       NVARCHAR(150) NOT NULL,
+  CONSTRAINT fk_contrato_partes_contrato FOREIGN KEY (contrato_id) REFERENCES contratos (id) ON DELETE CASCADE,
+  CONSTRAINT fk_contrato_partes_pessoa   FOREIGN KEY (pessoa_id)   REFERENCES pessoas (id)
+);
+CREATE INDEX contrato_partes_contrato_idx ON contrato_partes (contrato_id);
+
+/* ─── PRODUTOS ───────────────────────────────────────────────────────────── */
+
+CREATE TABLE produtos (
+  id                   NVARCHAR(150)  NOT NULL CONSTRAINT pk_produtos PRIMARY KEY,
+  tipo_obra_id         NVARCHAR(150)  NOT NULL,
+  titulo               NVARCHAR(450)  NOT NULL,
+  numero_capitulos     INT            NOT NULL,
+  data_inicio_gravacao NVARCHAR(100)  NOT NULL,
+  data_fim_gravacao    NVARCHAR(100)  NOT NULL,
+  data_inicio_exibicao NVARCHAR(100)  NOT NULL,
+  data_fim_exibicao    NVARCHAR(100)  NOT NULL,
+  total_pago_elenco    FLOAT          NULL,
+  status               NVARCHAR(150)  NOT NULL CONSTRAINT df_produtos_status DEFAULT 'RASCUNHO',
+  criado_em            DATETIMEOFFSET NOT NULL CONSTRAINT df_produtos_criado  DEFAULT SYSDATETIMEOFFSET(),
+  atualizado_em        DATETIMEOFFSET NOT NULL CONSTRAINT df_produtos_atualiz DEFAULT SYSDATETIMEOFFSET(),
+  CONSTRAINT fk_produtos_tipo_obra FOREIGN KEY (tipo_obra_id) REFERENCES tipos_obra (id)
+);
+CREATE INDEX produtos_titulo_idx    ON produtos (titulo);
+CREATE INDEX produtos_tipo_obra_idx ON produtos (tipo_obra_id);
+
+CREATE TABLE elenco_items (
+  id          NVARCHAR(150) NOT NULL CONSTRAINT pk_elenco_items PRIMARY KEY,
+  produto_id  NVARCHAR(150) NOT NULL,
+  contrato_id NVARCHAR(150) NOT NULL,
+  pessoa_id   NVARCHAR(150) NOT NULL,
+  funcao_id   NVARCHAR(150) NOT NULL,
+  papel       NVARCHAR(150) NOT NULL,
+  fotos       NVARCHAR(MAX) NOT NULL CONSTRAINT df_elenco_items_fotos DEFAULT '[]',  -- JSON
+  CONSTRAINT fk_elenco_produto  FOREIGN KEY (produto_id)  REFERENCES produtos (id) ON DELETE CASCADE,
+  CONSTRAINT fk_elenco_contrato FOREIGN KEY (contrato_id) REFERENCES contratos (id),
+  CONSTRAINT fk_elenco_pessoa   FOREIGN KEY (pessoa_id)   REFERENCES pessoas (id),
+  CONSTRAINT fk_elenco_funcao   FOREIGN KEY (funcao_id)   REFERENCES funcoes (id)
+);
+CREATE INDEX elenco_items_produto_idx ON elenco_items (produto_id);
+
+CREATE TABLE licenciamentos (
+  id           NVARCHAR(150) NOT NULL CONSTRAINT pk_licenciamentos PRIMARY KEY,
+  produto_id   NVARCHAR(150) NOT NULL,
+  contrato_id  NVARCHAR(150) NULL,
+  orcamento_id NVARCHAR(150) NULL,
+  ordem        NVARCHAR(150) NULL,
+  data_base    NVARCHAR(100) NULL,
+  observacoes  NVARCHAR(MAX) NULL,
+  CONSTRAINT fk_lic_produto   FOREIGN KEY (produto_id)   REFERENCES produtos (id) ON DELETE CASCADE,
+  CONSTRAINT fk_lic_contrato  FOREIGN KEY (contrato_id)  REFERENCES contratos (id),
+  CONSTRAINT fk_lic_orcamento FOREIGN KEY (orcamento_id) REFERENCES orcamento (id)
+);
+CREATE INDEX licenciamentos_produto_idx ON licenciamentos (produto_id);
+
+CREATE TABLE reexibicoes (
+  id                   NVARCHAR(150) NOT NULL CONSTRAINT pk_reexibicoes PRIMARY KEY,
+  produto_id           NVARCHAR(150) NOT NULL,
+  data                 NVARCHAR(100) NOT NULL,
+  orcamento_id         NVARCHAR(150) NULL,
+  ordem                NVARCHAR(150) NULL,
+  data_base            NVARCHAR(100) NULL,
+  capitulos_reexibidos INT           NULL,
+  canal                NVARCHAR(450) NULL,
+  horario              NVARCHAR(100) NULL,
+  observacoes          NVARCHAR(MAX) NULL,
+  CONSTRAINT fk_reex_produto   FOREIGN KEY (produto_id)   REFERENCES produtos (id) ON DELETE CASCADE,
+  CONSTRAINT fk_reex_orcamento FOREIGN KEY (orcamento_id) REFERENCES orcamento (id)
+);
+CREATE INDEX reexibicoes_produto_idx ON reexibicoes (produto_id);
+
+/* ─── CONEXOS ────────────────────────────────────────────────────────────── */
+
+CREATE TABLE conexos (
+  id                    NVARCHAR(150)  NOT NULL CONSTRAINT pk_conexos PRIMARY KEY,
+  produto_id            NVARCHAR(150)  NOT NULL,
+  contrato_id           NVARCHAR(150)  NULL,
+  elenco_item_id        NVARCHAR(150)  NULL,
+  pessoa_id             NVARCHAR(150)  NULL,
+  funcao_id             NVARCHAR(150)  NULL,
+  papel                 NVARCHAR(150)  NULL,
+  origem                NVARCHAR(150)  NOT NULL,
+  licenciamento_id      NVARCHAR(150)  NULL,
+  reexibicao_id         NVARCHAR(150)  NULL,
+  criado_em             DATETIMEOFFSET NOT NULL CONSTRAINT df_conexos_criado DEFAULT SYSDATETIMEOFFSET(),
+  bloqueado             BIT            NULL CONSTRAINT df_conexos_bloqueado DEFAULT 0,
+  complemento_de_id     NVARCHAR(150)  NULL,  -- self-ref sem FK (referência circular)
+  motivo_complemento    NVARCHAR(MAX)  NULL,
+  data_inicio_gravacao  NVARCHAR(100)  NULL,
+  orcamento_id          NVARCHAR(150)  NULL,
+  origem_despesa_id     NVARCHAR(150)  NULL,
+  tipo_solicitacao_id   NVARCHAR(150)  NULL,
+  situacao_pagamento_id NVARCHAR(150)  NULL,
+  indice_reajuste_id    NVARCHAR(150)  NULL,
+  empresa_contratada_id NVARCHAR(150)  NULL,
+  cnpj_cpf              NVARCHAR(100)  NULL,
+  numero_ap             NVARCHAR(150)  NULL,
+  data_solicitacao      NVARCHAR(100)  NULL,
+  data_base_atualizacao NVARCHAR(100)  NULL,
+  observacoes           NVARCHAR(MAX)  NULL,
+  forma_participacao    NVARCHAR(450)  NULL,
+  ordem                 NVARCHAR(150)  NULL,
+  base_calculo_tipo     NVARCHAR(150)  NULL,
+  base_calculo                              FLOAT NULL,
+  media_criacao_direcao                     FLOAT NULL,
+  perc_sobre_venda                          FLOAT NULL,
+  perc_sobre_reexibicao                     FLOAT NULL,
+  perc_sobre_reexibicao_parcial             FLOAT NULL,
+  perc_calculado                            FLOAT NULL,
+  media_ultimas_12                          FLOAT NULL,
+  valor_retribuicao_mensal                  FLOAT NULL,
+  total_pago_aplicacao                      FLOAT NULL,
+  total_pago_aplicacao_elenco               FLOAT NULL,
+  total_pagar_reexibicao                    FLOAT NULL,
+  total_pagar_venda                         FLOAT NULL,
+  valor_pagar_reexibicao_dir_criacao        FLOAT NULL,
+  valor_pagar_reexibicao_elenco             FLOAT NULL,
+  valor_pagar_venda_dir_criacao             FLOAT NULL,
+  valor_pagar_venda_elenco                  FLOAT NULL,
+  valor_pago                                FLOAT NULL,
+  valor_atualizado_reexibicao               FLOAT NULL,
+  valor_atualizado_reexibicao_mes_corrente  FLOAT NULL,
+  valor_atualizado_venda                    FLOAT NULL,
+  valor_variacao_reexibicao                 FLOAT NULL,
+  valor_variacao_venda                      FLOAT NULL,
+  variacao                                  FLOAT NULL,
+  dc_bruto                                  FLOAT NULL,
+  dc_aberto_ate                             NVARCHAR(100) NULL,
+  dc_aberto                                 FLOAT NULL,
+  dc_pagos                                  FLOAT NULL,
+  custom_fields         NVARCHAR(MAX)  NULL CONSTRAINT df_conexos_custom DEFAULT '{}',  -- JSON
+  CONSTRAINT fk_conexos_produto       FOREIGN KEY (produto_id)            REFERENCES produtos (id),
+  CONSTRAINT fk_conexos_contrato      FOREIGN KEY (contrato_id)           REFERENCES contratos (id),
+  CONSTRAINT fk_conexos_elenco        FOREIGN KEY (elenco_item_id)        REFERENCES elenco_items (id),
+  CONSTRAINT fk_conexos_pessoa        FOREIGN KEY (pessoa_id)             REFERENCES pessoas (id),
+  CONSTRAINT fk_conexos_funcao        FOREIGN KEY (funcao_id)             REFERENCES funcoes (id),
+  CONSTRAINT fk_conexos_licenciamento FOREIGN KEY (licenciamento_id)      REFERENCES licenciamentos (id),
+  CONSTRAINT fk_conexos_reexibicao    FOREIGN KEY (reexibicao_id)         REFERENCES reexibicoes (id),
+  CONSTRAINT fk_conexos_orcamento     FOREIGN KEY (orcamento_id)          REFERENCES orcamento (id),
+  CONSTRAINT fk_conexos_origem_desp   FOREIGN KEY (origem_despesa_id)     REFERENCES origem_despesa (id),
+  CONSTRAINT fk_conexos_tipo_sol      FOREIGN KEY (tipo_solicitacao_id)   REFERENCES tipos_solicitacao (id),
+  CONSTRAINT fk_conexos_situacao      FOREIGN KEY (situacao_pagamento_id) REFERENCES situacoes_pagamento (id),
+  CONSTRAINT fk_conexos_indice        FOREIGN KEY (indice_reajuste_id)    REFERENCES indices_reajuste (id),
+  CONSTRAINT fk_conexos_empresa       FOREIGN KEY (empresa_contratada_id) REFERENCES pessoas (id)
+);
+CREATE INDEX conexos_produto_origem_reex_idx ON conexos (produto_id, origem, reexibicao_id);
+CREATE INDEX conexos_produto_idx             ON conexos (produto_id);
+CREATE INDEX conexos_pessoa_idx              ON conexos (pessoa_id);
+CREATE INDEX conexos_contrato_idx            ON conexos (contrato_id);
+
+/* ─── AUDITORIA ──────────────────────────────────────────────────────────── */
+
+CREATE TABLE conexos_audit (
+  id           NVARCHAR(150)  NOT NULL CONSTRAINT pk_conexos_audit PRIMARY KEY,
+  produto_id   NVARCHAR(150)  NOT NULL,
+  origem       NVARCHAR(150)  NOT NULL,
+  quantidade   INT            NOT NULL,
+  detalhes     NVARCHAR(MAX)  NULL,
+  criado_em    DATETIMEOFFSET NOT NULL CONSTRAINT df_conexos_audit_criado DEFAULT SYSDATETIMEOFFSET(),
+  usuario      NVARCHAR(150)  NULL,
+  usuario_nome NVARCHAR(450)  NULL,
+  tipo         NVARCHAR(150)  NULL,
+  arquivo_nome NVARCHAR(450)  NULL,
+  erros        INT            NULL,
+  avisos       INT            NULL
+);
+CREATE INDEX conexos_audit_criado_em_idx ON conexos_audit (criado_em);
+CREATE INDEX conexos_audit_produto_idx   ON conexos_audit (produto_id);
+
+/* ─── PROCESSOS BPMN ─────────────────────────────────────────────────────── */
+
+CREATE TABLE processos (
+  id            NVARCHAR(150)  NOT NULL CONSTRAINT pk_processos PRIMARY KEY,
+  nome          NVARCHAR(450)  NOT NULL,
+  descricao     NVARCHAR(MAX)  NULL,
+  bpmn_xml      NVARCHAR(MAX)  NOT NULL,
+  form_schema   NVARCHAR(MAX)  NOT NULL CONSTRAINT df_processos_form DEFAULT '{}',  -- JSON
+  status        NVARCHAR(150)  NOT NULL CONSTRAINT df_processos_status DEFAULT 'RASCUNHO',
+  criado_em     DATETIMEOFFSET NOT NULL CONSTRAINT df_processos_criado  DEFAULT SYSDATETIMEOFFSET(),
+  atualizado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_processos_atualiz DEFAULT SYSDATETIMEOFFSET()
+);
+
+/* ─── ADMINISTRAÇÃO ──────────────────────────────────────────────────────── */
+
+CREATE TABLE access_profiles (
+  id          NVARCHAR(150)  NOT NULL CONSTRAINT pk_access_profiles PRIMARY KEY,
+  name        NVARCHAR(450)  NOT NULL,
+  description NVARCHAR(MAX)  NOT NULL CONSTRAINT df_access_profiles_desc DEFAULT '',
+  permissions NVARCHAR(MAX)  NOT NULL CONSTRAINT df_access_profiles_perm DEFAULT '[]',  -- JSON
+  is_system   BIT            NOT NULL CONSTRAINT df_access_profiles_sys  DEFAULT 0,
+  created_at  DATETIMEOFFSET NOT NULL CONSTRAINT df_access_profiles_created DEFAULT SYSDATETIMEOFFSET(),
+  updated_at  DATETIMEOFFSET NOT NULL CONSTRAINT df_access_profiles_updated DEFAULT SYSDATETIMEOFFSET()
+);
+
+CREATE TABLE managed_users (
+  id                   NVARCHAR(150)  NOT NULL CONSTRAINT pk_managed_users PRIMARY KEY,
+  name                 NVARCHAR(450)  NOT NULL,
+  email                NVARCHAR(450)  NOT NULL,
+  login                NVARCHAR(450)  NOT NULL CONSTRAINT uq_managed_users_login UNIQUE,
+  password_hash        NVARCHAR(450)  NOT NULL,
+  profile_id           NVARCHAR(150)  NOT NULL,
+  active               BIT            NOT NULL CONSTRAINT df_managed_users_active  DEFAULT 1,
+  ad_sync              BIT            NOT NULL CONSTRAINT df_managed_users_adsync  DEFAULT 0,
+  must_change_password BIT            NOT NULL CONSTRAINT df_managed_users_mustpwd DEFAULT 0,
+  created_at           DATETIMEOFFSET NOT NULL CONSTRAINT df_managed_users_created DEFAULT SYSDATETIMEOFFSET(),
+  updated_at           DATETIMEOFFSET NOT NULL CONSTRAINT df_managed_users_updated DEFAULT SYSDATETIMEOFFSET()
+);
+
+/* ─── PREFERÊNCIAS DO USUÁRIO ────────────────────────────────────────────── */
+
+CREATE TABLE user_preferences (
+  id         NVARCHAR(400)  NOT NULL CONSTRAINT pk_user_preferences PRIMARY KEY,  -- "{userId}:{key}"
+  user_id    NVARCHAR(150)  NOT NULL,
+  [key]      NVARCHAR(300)  NOT NULL,
+  value      NVARCHAR(MAX)  NOT NULL,  -- JSON
+  updated_at DATETIMEOFFSET NOT NULL CONSTRAINT df_user_preferences_updated DEFAULT SYSDATETIMEOFFSET()
+);
+CREATE UNIQUE INDEX user_pref_user_key_idx ON user_preferences (user_id, [key]);
+
+COMMIT TRANSACTION;

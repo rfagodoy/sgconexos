@@ -1,0 +1,169 @@
+// Camada de acesso ao SQL Server (driver `mssql`/tedious) — substitui o
+// Drizzle/pg. Pool único reutilizado entre requisições, com guard no
+// globalThis para sobreviver ao hot-reload do Vite em desenvolvimento.
+//
+// Convenção de bind parameters: as queries usam placeholders @p0, @p1, … e
+// recebem os operandos por array posicional. NUNCA concatene entrada do
+// usuário no texto SQL — todo operando vai por parâmetro.
+
+import sql from "mssql";
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __mssqlPool: sql.ConnectionPool | undefined;
+  // eslint-disable-next-line no-var
+  var __mssqlPoolConnecting: Promise<sql.ConnectionPool> | undefined;
+}
+
+/** Monta a config do pool a partir das variáveis de ambiente. */
+function buildConfig(): sql.config {
+  const {
+    SQLSERVER_HOST,
+    SQLSERVER_PORT,
+    SQLSERVER_DATABASE,
+    SQLSERVER_USER,
+    SQLSERVER_PASSWORD,
+    SQLSERVER_ENCRYPT,
+    SQLSERVER_TRUST_CERT,
+    SQLSERVER_INSTANCE,
+  } = process.env;
+
+  if (!SQLSERVER_DATABASE) {
+    throw new Error(
+      "SQLSERVER_DATABASE não definida. Configure as variáveis SQLSERVER_* no .env " +
+        "(HOST, PORT, DATABASE, USER, PASSWORD, ENCRYPT, TRUST_CERT).",
+    );
+  }
+
+  return {
+    server: SQLSERVER_HOST || "localhost",
+    port: SQLSERVER_PORT ? Number(SQLSERVER_PORT) : 1433,
+    database: SQLSERVER_DATABASE,
+    user: SQLSERVER_USER,
+    password: SQLSERVER_PASSWORD,
+    options: {
+      // Encrypt por padrão; em SQL Server local com certificado self-signed,
+      // TrustServerCertificate evita erro de cadeia de certificação.
+      encrypt: SQLSERVER_ENCRYPT ? SQLSERVER_ENCRYPT !== "false" : true,
+      trustServerCertificate: SQLSERVER_TRUST_CERT ? SQLSERVER_TRUST_CERT !== "false" : true,
+      ...(SQLSERVER_INSTANCE ? { instanceName: SQLSERVER_INSTANCE } : {}),
+      enableArithAbort: true,
+    },
+    pool: { max: 10, min: 0, idleTimeoutMillis: 30000 },
+  };
+}
+
+/** Retorna o pool conectado (criando-o sob demanda, uma única vez). */
+export async function getPool(): Promise<sql.ConnectionPool> {
+  if (globalThis.__mssqlPool?.connected) return globalThis.__mssqlPool;
+  if (globalThis.__mssqlPoolConnecting) return globalThis.__mssqlPoolConnecting;
+
+  globalThis.__mssqlPoolConnecting = (async () => {
+    const pool = new sql.ConnectionPool(buildConfig());
+    pool.on("error", (err) => {
+      // Erros do pool não devem derrubar o processo; loga e descarta o cache
+      // para forçar reconexão na próxima chamada.
+      console.error("[mssql] erro no pool:", err);
+      globalThis.__mssqlPool = undefined;
+    });
+    await pool.connect();
+    globalThis.__mssqlPool = pool;
+    globalThis.__mssqlPoolConnecting = undefined;
+    return pool;
+  })();
+
+  return globalThis.__mssqlPoolConnecting;
+}
+
+/** Aplica os parâmetros posicionais (@p0..@pN) a um request. */
+function bindParams(req: sql.Request, params: readonly unknown[]): void {
+  params.forEach((value, i) => {
+    // mssql infere o tipo a partir do valor (null → NVarChar; SQL Server faz a
+    // conversão implícita para a coluna-alvo). Datas/JSON já chegam como string.
+    req.input(`p${i}`, value === undefined ? null : value);
+  });
+}
+
+/**
+ * Executa uma query de leitura e devolve as linhas tipadas.
+ * Placeholders @p0..@pN resolvidos por `params` (posicional).
+ */
+export async function query<T = Record<string, unknown>>(
+  text: string,
+  params: readonly unknown[] = [],
+): Promise<T[]> {
+  const pool = await getPool();
+  const req = pool.request();
+  bindParams(req, params);
+  const result = await req.query<T>(text);
+  return result.recordset ?? [];
+}
+
+/** Versão de conveniência: primeira linha (ou null). */
+export async function queryOne<T = Record<string, unknown>>(
+  text: string,
+  params: readonly unknown[] = [],
+): Promise<T | null> {
+  const rows = await query<T>(text, params);
+  return rows[0] ?? null;
+}
+
+/**
+ * Executa um comando de escrita (INSERT/UPDATE/DELETE) e devolve a contagem de
+ * linhas afetadas. Use a cláusula OUTPUT no texto quando precisar de retorno.
+ */
+export async function execute(
+  text: string,
+  params: readonly unknown[] = [],
+): Promise<number> {
+  const pool = await getPool();
+  const req = pool.request();
+  bindParams(req, params);
+  const result = await req.query(text);
+  return Array.isArray(result.rowsAffected)
+    ? result.rowsAffected.reduce((a, b) => a + b, 0)
+    : 0;
+}
+
+/**
+ * Executa `fn` dentro de uma transação. Recebe um executor `tx` com a mesma
+ * assinatura de `query`/`execute`, porém ligado à transação. Faz commit no
+ * sucesso e rollback em qualquer erro.
+ */
+export async function withTransaction<R>(
+  fn: (tx: {
+    query: <T = Record<string, unknown>>(text: string, params?: readonly unknown[]) => Promise<T[]>;
+    execute: (text: string, params?: readonly unknown[]) => Promise<number>;
+  }) => Promise<R>,
+): Promise<R> {
+  const pool = await getPool();
+  const transaction = new sql.Transaction(pool);
+  await transaction.begin();
+  const txQuery = async <T = Record<string, unknown>>(
+    text: string,
+    params: readonly unknown[] = [],
+  ): Promise<T[]> => {
+    const req = new sql.Request(transaction);
+    bindParams(req, params);
+    const result = await req.query<T>(text);
+    return result.recordset ?? [];
+  };
+  const txExecute = async (text: string, params: readonly unknown[] = []): Promise<number> => {
+    const req = new sql.Request(transaction);
+    bindParams(req, params);
+    const result = await req.query(text);
+    return Array.isArray(result.rowsAffected)
+      ? result.rowsAffected.reduce((a, b) => a + b, 0)
+      : 0;
+  };
+  try {
+    const out = await fn({ query: txQuery, execute: txExecute });
+    await transaction.commit();
+    return out;
+  } catch (err) {
+    await transaction.rollback();
+    throw err;
+  }
+}
+
+export { sql };
