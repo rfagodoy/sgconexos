@@ -14,29 +14,22 @@ export async function ensureDefaultAdmin(): Promise<void> {
 
   const bcrypt = await import("bcryptjs");
   const { nanoid } = await import("nanoid");
-  const { generatePassword } = await import("./email-actions");
   const { ensureDefaultProfile } = await import("./profile-actions");
 
   await ensureDefaultProfile();
 
-  const password = generatePassword(14);
-  const hash = await bcrypt.hash(password, 12);
+  // Usuário padrão do sistema: login "admin", senha "admin123*".
+  const hash = await bcrypt.hash("admin123*", 12);
   const now = new Date();
 
   await execute(
     `INSERT INTO managed_users
        (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
      VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10)`,
-    [nanoid(), "Administrador", "", "admin", hash, "system-admin", true, false, true, now, now],
+    [nanoid(), "Administrador", "", "admin", hash, "system-admin", true, false, false, now, now],
   );
 
-  // Exibe a senha inicial apenas no servidor (stdout)
-  console.log("╔══════════════════════════════════════════════════╗");
-  console.log("║  PRIMEIRO ACESSO — credenciais do administrador  ║");
-  console.log("║  Login  : admin                                  ║");
-  console.log(`║  Senha  : ${password.padEnd(38)}  ║`);
-  console.log("║  Troca obrigatória na 1ª entrada                 ║");
-  console.log("╚══════════════════════════════════════════════════╝");
+  console.log("Usuário padrão criado: login 'admin' / senha 'admin123*'.");
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
