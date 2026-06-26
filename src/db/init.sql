@@ -379,7 +379,8 @@ CREATE TABLE managed_users (
   ad_sync              BIT            NOT NULL CONSTRAINT df_managed_users_adsync  DEFAULT 0,
   must_change_password BIT            NOT NULL CONSTRAINT df_managed_users_mustpwd DEFAULT 0,
   created_at           DATETIMEOFFSET NOT NULL CONSTRAINT df_managed_users_created DEFAULT SYSDATETIMEOFFSET(),
-  updated_at           DATETIMEOFFSET NOT NULL CONSTRAINT df_managed_users_updated DEFAULT SYSDATETIMEOFFSET()
+  updated_at           DATETIMEOFFSET NOT NULL CONSTRAINT df_managed_users_updated DEFAULT SYSDATETIMEOFFSET(),
+  CONSTRAINT fk_managed_users_profile FOREIGN KEY (profile_id) REFERENCES access_profiles (id)
 );
 
 /* ─── PREFERÊNCIAS DO USUÁRIO ────────────────────────────────────────────── */
