@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
+import { toast } from "sonner";
 import { Plus, Pencil, Trash2, Lock, ShieldCheck } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -46,10 +47,15 @@ export function ProfilesTab() {
 
   async function confirmDelete() {
     if (!deleting) return;
-    const { deleteProfileAction } = await import("@/lib/admin/profile-actions");
-    await deleteProfileAction({ data: { id: deleting.id } });
-    setDeleting(undefined);
-    reload();
+    try {
+      const { deleteProfileAction } = await import("@/lib/admin/profile-actions");
+      await deleteProfileAction({ data: { id: deleting.id } });
+      reload();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Falha ao excluir o perfil.");
+    } finally {
+      setDeleting(undefined);
+    }
   }
 
   const columns = useMemo<ColumnDef<AccessProfile>[]>(

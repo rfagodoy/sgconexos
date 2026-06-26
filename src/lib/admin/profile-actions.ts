@@ -126,7 +126,18 @@ export const updateProfileAction = createServerFn({ method: "POST" })
 export const deleteProfileAction = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data }) => {
-    const { execute } = await import("@/db/client");
+    const { queryOne, execute } = await import("@/db/client");
+    // Bloqueia a exclusão de um perfil em uso (a FK do banco rejeitaria de
+    // qualquer forma; aqui devolvemos uma mensagem clara antes de tentar).
+    const inUse = await queryOne<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM managed_users WHERE profile_id = @p0`,
+      [data.id],
+    );
+    if ((inUse?.n ?? 0) > 0) {
+      throw new Error(
+        `Não é possível excluir: há ${inUse!.n} usuário(s) usando este perfil.`,
+      );
+    }
     await execute(`DELETE FROM access_profiles WHERE id = @p0`, [data.id]);
     return { ok: true };
   });
