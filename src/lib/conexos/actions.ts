@@ -1,6 +1,14 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { query, queryOne, execute, withTransaction } from "@/db/client";
+import {
+  query,
+  queryOne,
+  execute,
+  withTransaction,
+  bulkInsert,
+  sql,
+  type BulkColumn,
+} from "@/db/client";
 import type { Conexo, ConexoAudit, OrigemConexo } from "./types";
 import type { BaseCalculoTipo } from "./calc";
 import type { ConexoRow } from "./derive";
@@ -168,6 +176,48 @@ const AUDIT_COLS = [
 ] as const satisfies ReadonlyArray<readonly [string, string]>;
 
 const AUDIT_SELECT_ALL = AUDIT_COLS.map(([camel, db]) => `${db} as [${camel}]`).join(", ");
+
+// Spec de tipos para o bulk copy de conexos (importação em massa).
+const CONEXO_FLOAT_DB = new Set([
+  "base_calculo",
+  "media_criacao_direcao",
+  "perc_sobre_venda",
+  "perc_sobre_reexibicao",
+  "perc_sobre_reexibicao_parcial",
+  "perc_calculado",
+  "media_ultimas_12",
+  "valor_retribuicao_mensal",
+  "total_pago_aplicacao",
+  "total_pago_aplicacao_elenco",
+  "total_pagar_reexibicao",
+  "total_pagar_venda",
+  "valor_pagar_reexibicao_dir_criacao",
+  "valor_pagar_reexibicao_elenco",
+  "valor_pagar_venda_dir_criacao",
+  "valor_pagar_venda_elenco",
+  "valor_pago",
+  "valor_atualizado_reexibicao",
+  "valor_atualizado_reexibicao_mes_corrente",
+  "valor_atualizado_venda",
+  "valor_variacao_reexibicao",
+  "valor_variacao_venda",
+  "variacao",
+  "dc_bruto",
+  "dc_aberto",
+  "dc_pagos",
+]);
+const CONEXO_NOT_NULL_DB = new Set(["id", "produto_id", "origem", "criado_em"]);
+const CONEXO_TEXT_MAX_DB = new Set(["observacoes", "motivo_complemento", "custom_fields"]);
+
+export const CONEXO_BULK_COLUMNS: BulkColumn[] = CONEXO_COLS.map(([, db]) => {
+  const nullable = !CONEXO_NOT_NULL_DB.has(db);
+  if (db === "criado_em")
+    return { name: db, type: sql.DateTimeOffset, options: { nullable: false } };
+  if (db === "bloqueado") return { name: db, type: sql.Bit, options: { nullable: true } };
+  if (CONEXO_FLOAT_DB.has(db)) return { name: db, type: sql.Float, options: { nullable } };
+  const type = CONEXO_TEXT_MAX_DB.has(db) ? sql.NVarChar(sql.MAX) : sql.NVarChar(450);
+  return { name: db, type, options: { nullable } };
+});
 
 // ─── Tipos de linha (SELECT) ─────────────────────────────────────────────────
 // Refletem o que o driver mssql devolve: snake→camel via alias, timestamps como
@@ -413,6 +463,13 @@ function conexoBindValue(camel: string, row: Record<string, unknown>): unknown {
   const v = row[camel];
   if (camel === "customFields") return v == null ? null : JSON.stringify(v);
   return v ?? null;
+}
+
+// Linha no formato do bulk copy: chaveada pela coluna física (snake_case).
+function conexoToBulkRow(row: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [camel, db] of CONEXO_COLS) out[db] = conexoBindValue(camel, row);
+  return out;
 }
 
 function auditToRow(a: z.infer<typeof auditSchema>): Record<string, unknown> {
@@ -858,6 +915,19 @@ export const upsertConexosBatch = createServerFn({ method: "POST" })
         await tx.execute(text, params);
       }
     });
+  });
+
+/**
+ * Inserção em massa de conexos NOVOS via bulk copy (TDS) — ~10× mais rápido que
+ * INSERTs e sem o teto de 2100 parâmetros. Só insere (ids devem ser inéditos,
+ * ex.: reservados por reserveConexoIds). É o caminho da importação de 200k.
+ */
+export const bulkInsertConexos = createServerFn({ method: "POST" })
+  .validator(z.array(conexoSchema))
+  .handler(async ({ data }) => {
+    if (data.length === 0) return;
+    const rows = data.map((c) => conexoToBulkRow(conexoToRow(c)));
+    await bulkInsert("conexos", CONEXO_BULK_COLUMNS, rows);
   });
 
 export const deleteConexoById = createServerFn({ method: "POST" })

@@ -158,4 +158,46 @@ export async function withTransaction<R>(
   }
 }
 
+// ─── Bulk copy (importação em massa) ─────────────────────────────────────────
+//
+// Usa o protocolo TDS bulk insert do SQL Server (muito mais rápido que INSERTs
+// multi-linha, e sem o teto de 2100 parâmetros). Só insere (não faz upsert).
+
+export interface BulkColumn {
+  /** Nome físico da coluna (snake_case). */
+  name: string;
+  /** Tipo mssql, ex.: sql.NVarChar(sql.MAX), sql.Float, sql.Bit, sql.DateTimeOffset. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  type: any;
+  options?: sql.IColumnOptions;
+}
+
+function buildBulkTable(
+  tableName: string,
+  columns: BulkColumn[],
+  rows: Record<string, unknown>[],
+): sql.Table {
+  const table = new sql.Table(tableName);
+  table.create = false;
+  for (const c of columns) table.columns.add(c.name, c.type, c.options ?? { nullable: true });
+  for (const r of rows) {
+    table.rows.add(
+      ...columns.map((c) => (r[c.name] ?? null) as string | number | boolean | Date | null),
+    );
+  }
+  return table;
+}
+
+/** Insere `rows` em `tableName` por bulk copy. `req` opcional liga à transação. */
+export async function bulkInsert(
+  tableName: string,
+  columns: BulkColumn[],
+  rows: Record<string, unknown>[],
+  req?: sql.Request,
+): Promise<void> {
+  if (rows.length === 0) return;
+  const request = req ?? (await getPool()).request();
+  await request.bulk(buildBulkTable(tableName, columns, rows));
+}
+
 export { sql };

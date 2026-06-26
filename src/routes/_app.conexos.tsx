@@ -39,7 +39,7 @@ import {
 import { ORIGEM_CONEXO_LABEL } from "@/lib/conexos/types";
 import type { Conexo, ConexoAudit } from "@/lib/conexos/types";
 import {
-  upsertConexosBatch,
+  bulkInsertConexos,
   bulkInsertAudit,
   listConexos,
   listConexosPage,
@@ -2071,7 +2071,7 @@ function ConexosPage() {
       await runPool(split(pessoasNovas, 4000), (b) => bulkInsertPessoas({ data: b }));
       await runPool(split(contratosNovos, 2000), (b) => bulkInsertContratos({ data: b }));
       await runPool(split(produtosNovos, 500), (b) => bulkInsertProdutos({ data: b }));
-      await runPool(split(conexosNovos, 1000), (b) => upsertConexosBatch({ data: b }));
+      await runPool(split(conexosNovos, 10000), (b) => bulkInsertConexos({ data: b }), 2);
       await runPool(split(auditNova, 4000), (b) => bulkInsertAudit({ data: b }));
 
       // ── 7. Re-sincroniza os stores auxiliares (produtos/pessoas/contratos) ──
