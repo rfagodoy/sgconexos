@@ -58,7 +58,7 @@ import {
 import { bulkInsertProdutos } from "@/lib/produtos/actions";
 import type { ElencoItem, LicenciamentoItem, Produto } from "@/lib/produtos/types";
 import { usePessoas, updatePessoa, reloadPessoas } from "@/lib/pessoas/store";
-import { bulkInsertPessoas } from "@/lib/pessoas/actions";
+import { bulkInsertPessoas, updatePessoaFields } from "@/lib/pessoas/actions";
 import type { Pessoa } from "@/lib/pessoas/types";
 import { useContratos, updateContrato, reloadContratos } from "@/lib/contratos/store";
 import type { Contrato, ParteContrato } from "@/lib/contratos/types";
@@ -144,7 +144,8 @@ import { downloadConexosXLSX } from "@/lib/conexos/export-xlsx";
 import {
   parseAndImportXLSX,
   type ImportResult,
-  type PessoaToCreate,
+  type PessoaImport,
+  type PessoaResolution,
 } from "@/lib/conexos/import-xlsx";
 import { parseNumberBR, parseDateISO } from "@/lib/conexos/import";
 
@@ -1648,30 +1649,65 @@ function ConexosPage() {
         }
       }
 
-      // ── 1. PESSOAS novas (dedupe por nome) ──────────────────────────────────
+      // ── 1. PESSOAS (participante + empresa contratada): dedupe por documento ─
+      // pessoaIdByName é usado APENAS pelas partes do contrato (resolvePartePessoaId).
       const pessoaIdByName = new Map<string, string>();
       const pessoasNovas: Pessoa[] = [];
-      for (const c of toCreate) {
-        if (!c.pessoaToCreate) continue;
-        const low = c.participante.toLowerCase();
-        if (pessoaIdByName.has(low)) continue;
+      const pessoaIdByKey = new Map<string, string>(); // dedupKey → id final
+      const pessoasUpdates = new Map<string, Partial<Pessoa>>(); // id existente → merge
+
+      // Patch de atualização: só os campos PREENCHIDOS (não apaga dado bom).
+      const toPessoaPatch = (d: PessoaImport): Partial<Pessoa> => {
+        const patch: Partial<Pessoa> = {};
+        if (d.nome) patch.nome = d.nome;
+        if (d.tipoCadastro) patch.tipoCadastro = d.tipoCadastro;
+        if (d.cnpj) patch.cnpj = d.cnpj;
+        if (d.cpf) patch.cpf = d.cpf;
+        if (d.numeroIdentificacao) patch.numeroIdentificacao = d.numeroIdentificacao;
+        if (d.codigoSap) patch.codigoSap = d.codigoSap;
+        if (d.email) patch.email = d.email;
+        if (d.dataNascimento) patch.dataNascimento = d.dataNascimento;
+        if (d.participanteFalecido) patch.participanteFalecido = d.participanteFalecido;
+        if (d.telefonesCelular?.length) patch.telefonesCelular = d.telefonesCelular;
+        if (d.telefonesFixo?.length) patch.telefonesFixo = d.telefonesFixo;
+        return patch;
+      };
+
+      // Existe → atualiza (merge). Não existe → cria (campos completos, vazios OK).
+      const resolveImportPessoa = (res: PessoaResolution | undefined): void => {
+        if (!res) return;
+        if (pessoaIdByKey.has(res.dedupKey)) return;
+        if (res.matchedId) {
+          pessoaIdByKey.set(res.dedupKey, res.matchedId);
+          if (!pessoasUpdates.has(res.matchedId))
+            pessoasUpdates.set(res.matchedId, toPessoaPatch(res.data));
+          return;
+        }
         const pid = genId("p");
-        pessoaIdByName.set(low, pid);
-        const pc = c.pessoaToCreate;
+        pessoaIdByKey.set(res.dedupKey, pid);
+        const d = res.data;
         pessoasNovas.push({
           id: pid,
-          tipoCadastro: pc.tipoCadastro,
-          nome: pc.nome,
-          cpf: pc.cpf,
-          cnpj: pc.cnpj,
-          codigoSap: "",
-          email: "",
-          telefonesCelular: [],
-          telefonesFixo: [],
+          tipoCadastro: d.tipoCadastro ?? "PJ_BRASILEIRA",
+          nome: d.nome,
+          numeroIdentificacao: d.numeroIdentificacao,
+          cnpj: d.cnpj,
+          cpf: d.cpf,
+          dataNascimento: d.dataNascimento,
+          participanteFalecido: d.participanteFalecido,
+          codigoSap: d.codigoSap ?? "",
+          email: d.email ?? "",
+          telefonesCelular: d.telefonesCelular ?? [],
+          telefonesFixo: d.telefonesFixo ?? [],
           status: "ATIVO",
           criadoEm: nowISO,
           atualizadoEm: nowISO,
         } as Pessoa);
+      };
+
+      for (const c of toCreate) {
+        resolveImportPessoa(c.participantePessoa);
+        if (c.empresaPessoa) resolveImportPessoa(c.empresaPessoa);
       }
 
       // ── 2. LOOKUPS (moeda/funções/tipos) — poucos: cria via store + coleta p/ salvar ──
@@ -1898,9 +1934,7 @@ function ConexosPage() {
 
         for (const row of rows) {
           const cells = row.cells ?? {};
-          const pessoaId = row.pessoaToCreate
-            ? (pessoaIdByName.get(row.participante.toLowerCase()) ?? "")
-            : row.pessoaId;
+          const pessoaId = pessoaIdByKey.get(row.participantePessoa.dedupKey) ?? "";
 
           // Financeiro de Serviços (% sobre reexibição) retroalimentado da planilha.
           const saPercReex = toNum(cells.contratoSaPercReexibicao);
@@ -2020,9 +2054,10 @@ function ConexosPage() {
       let ridx = 0;
       const conexosNovos: Conexo[] = [];
       for (const c of toCreate) {
-        const pessoaId = c.pessoaToCreate
-          ? (pessoaIdByName.get(c.participante.toLowerCase()) ?? "")
-          : c.pessoaId;
+        const pessoaId = pessoaIdByKey.get(c.participantePessoa.dedupKey) ?? "";
+        const empresaContratadaId = c.empresaPessoa
+          ? (pessoaIdByKey.get(c.empresaPessoa.dedupKey) ?? undefined)
+          : undefined;
         const produtoId = c.produtoToCreate
           ? (produtoIdByName.get(c.produto.toLowerCase()) ?? "")
           : c.produtoId;
@@ -2032,6 +2067,7 @@ function ConexosPage() {
           ...c.fields,
           produtoId,
           pessoaId,
+          empresaContratadaId,
           origem: c.origem,
           contratoId: contratoSAIdByRow.get(c) ?? "",
           elencoItemId: elencoItemIdByRow.get(c) ?? "",
@@ -2101,6 +2137,15 @@ function ConexosPage() {
 
       // Ordem entre tabelas mantida (FK); blocos de cada tabela em paralelo.
       await runPool(split(pessoasNovas, 4000), (b) => bulkInsertPessoas({ data: b }));
+      // Atualiza (merge) as pessoas existentes que casaram por documento/nome.
+      {
+        const upd = [...pessoasUpdates.entries()];
+        for (let i = 0; i < upd.length; i += 8) {
+          await Promise.all(
+            upd.slice(i, i + 8).map(([id, patch]) => updatePessoaFields({ data: { id, patch } })),
+          );
+        }
+      }
       await runPool(split(contratosNovos, 2000), (b) => bulkInsertContratos({ data: b }));
       await runPool(split(produtosNovos, 500), (b) => bulkInsertProdutos({ data: b }));
       await runPool(split(conexosNovos, 10000), (b) => bulkInsertConexos({ data: b }), 2);
@@ -2133,7 +2178,7 @@ function ConexosPage() {
 
       let msg = `Importação concluída: ${conexosNovos.length} conexo(s) criado(s), ${atualizados} atualizado(s)`;
       if (produtosNovos.length > 0) msg += `, ${produtosNovos.length} produto(s) novo(s)`;
-      if (pessoasNovas.length > 0) msg += `, ${pessoasNovas.length} participante(s) novo(s)`;
+      if (pessoasNovas.length > 0) msg += `, ${pessoasNovas.length} pessoa(s) nova(s)`;
       toast.success(msg + ".");
     } catch (err) {
       console.error("[import] falha ao aplicar:", err);
@@ -2550,8 +2595,9 @@ function ConexosPage() {
               const pessoasNovas = [
                 ...new Map(
                   importResult.toCreate
-                    .filter((c) => c.pessoaToCreate)
-                    .map((c) => [c.participante.toLowerCase(), c.participante]),
+                    .flatMap((c) => [c.participantePessoa, c.empresaPessoa])
+                    .filter((r): r is PessoaResolution => !!r && !r.matchedId)
+                    .map((r) => [r.dedupKey, r.data.nome] as const),
                 ).values(),
               ];
               const produtosNovos = [
@@ -2625,8 +2671,8 @@ function ConexosPage() {
                             {pessoasNovas.length}
                           </span>
                         </div>
-                        <p className="mt-2 text-sm font-medium">Participantes novos</p>
-                        <p className="text-xs text-muted-foreground">serão cadastrados</p>
+                        <p className="mt-2 text-sm font-medium">Pessoas novas</p>
+                        <p className="text-xs text-muted-foreground">participante + empresa</p>
                       </div>
                     </div>
 
@@ -2662,7 +2708,7 @@ function ConexosPage() {
                                 </div>
                                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                                   <span className="truncate">{c.participante}</span>
-                                  {c.pessoaToCreate && novoBadge}
+                                  {!c.participantePessoa.matchedId && novoBadge}
                                 </div>
                               </div>
                               <span className={origemBadge(c.origemLabel)}>{c.origemLabel}</span>

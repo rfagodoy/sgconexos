@@ -255,6 +255,45 @@ export const deletePessoaById = createServerFn({ method: "POST" })
     await execute(`DELETE FROM pessoas WHERE id = @p0`, [data.id]);
   });
 
+// Mapa camelCase → coluna física, para o update parcial.
+const PESSOA_DB_COL: Record<string, string> = {
+  nome: "nome",
+  tipoCadastro: "tipo_cadastro",
+  numeroIdentificacao: "numero_identificacao",
+  cnpj: "cnpj",
+  cpf: "cpf",
+  dataNascimento: "data_nascimento",
+  participanteFalecido: "participante_falecido",
+  codigoSap: "codigo_sap",
+  email: "email",
+  telefonesCelular: "telefones_celular",
+  telefonesFixo: "telefones_fixo",
+  status: "status",
+};
+
+/**
+ * Atualização PARCIAL de pessoa: aplica só os campos informados (merge),
+ * preservando os demais. Telefones vão como JSON. Usado na importação para
+ * atualizar uma pessoa já existente sem apagar dados não informados.
+ */
+export const updatePessoaFields = createServerFn({ method: "POST" })
+  .validator(z.object({ id: z.string(), patch: pessoaSchema.partial() }))
+  .handler(async ({ data }) => {
+    const params: unknown[] = [data.id];
+    const sets: string[] = [];
+    for (const [k, v] of Object.entries(data.patch)) {
+      if (k === "id" || v === undefined) continue;
+      const col = PESSOA_DB_COL[k];
+      if (!col) continue;
+      params.push(k === "telefonesCelular" || k === "telefonesFixo" ? JSON.stringify(v ?? []) : v);
+      sets.push(`${col} = @p${params.length - 1}`);
+    }
+    if (sets.length === 0) return;
+    params.push(new Date());
+    sets.push(`atualizado_em = @p${params.length - 1}`);
+    await execute(`UPDATE pessoas SET ${sets.join(", ")} WHERE id = @p0`, params);
+  });
+
 /** Inserção em massa (importação). Ignora conflitos de id (registros novos). */
 export const bulkInsertPessoas = createServerFn({ method: "POST" })
   .validator(z.array(pessoaSchema))

@@ -17,6 +17,7 @@
 import ExcelJS from "exceljs";
 import type { Conexo, OrigemConexo } from "./types";
 import type { LookupItem } from "@/lib/lookups/types";
+import type { TipoCadastro } from "@/lib/pessoas/types";
 import { parseDateISO, parseNumberBR } from "./import";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -97,7 +98,14 @@ const LABEL_TO_ORIGEM: Record<string, OrigemConexo> = {
 export interface ImportDeps {
   conexos: Conexo[];
   produtos: Array<{ id: string; titulo: string }>;
-  pessoas: Array<{ id: string; nome: string }>;
+  pessoas: Array<{
+    id: string;
+    nome: string;
+    tipoCadastro?: TipoCadastro;
+    cnpj?: string;
+    cpf?: string;
+    numeroIdentificacao?: string;
+  }>;
   tiposSolicitacao: LookupItem[];
   situacoes: LookupItem[];
   origemDespesa: LookupItem[];
@@ -112,11 +120,156 @@ export interface ImportDeps {
   };
 }
 
-export interface PessoaToCreate {
+/** Campos do cadastro de pessoa lidos da planilha (por papel). */
+export interface PessoaImport {
   nome: string;
-  tipoCadastro: "PF_BRASILEIRA" | "PF_ESTRANGEIRA" | "PJ_BRASILEIRA" | "PJ_ESTRANGEIRA";
-  cpf?: string;
+  tipoCadastro?: TipoCadastro;
   cnpj?: string;
+  cpf?: string;
+  numeroIdentificacao?: string;
+  codigoSap?: string;
+  email?: string;
+  dataNascimento?: string;
+  participanteFalecido?: string;
+  telefonesCelular?: string[];
+  telefonesFixo?: string[];
+}
+
+/** Resolução de uma pessoa: casou com existente (matchedId) ou é nova. */
+export interface PessoaResolution {
+  data: PessoaImport;
+  matchedId?: string;
+  dedupKey: string;
+}
+
+const onlyDigits = (s: string) => s.replace(/\D/g, "");
+
+function normLabel(s: string): string {
+  return Array.from(s.normalize("NFD"))
+    .filter((ch) => {
+      const code = ch.codePointAt(0) ?? 0;
+      return code < 0x0300 || code > 0x036f; // remove diacriticos combinantes
+    })
+    .join("")
+    .toLowerCase()
+    .trim();
+}
+
+const TIPO_CADASTRO_BY_LABEL: Record<string, TipoCadastro> = {
+  "pf brasileira": "PF_BRASILEIRA",
+  "pessoa fisica brasileira": "PF_BRASILEIRA",
+  pf_brasileira: "PF_BRASILEIRA",
+  "pj brasileira": "PJ_BRASILEIRA",
+  "pessoa juridica brasileira": "PJ_BRASILEIRA",
+  pj_brasileira: "PJ_BRASILEIRA",
+  "pf estrangeira": "PF_ESTRANGEIRA",
+  "pessoa fisica estrangeira": "PF_ESTRANGEIRA",
+  pf_estrangeira: "PF_ESTRANGEIRA",
+  "pj estrangeira": "PJ_ESTRANGEIRA",
+  "pessoa juridica estrangeira": "PJ_ESTRANGEIRA",
+  pj_estrangeira: "PJ_ESTRANGEIRA",
+};
+
+function parseTipoCadastro(s: string): TipoCadastro | undefined {
+  if (!s.trim()) return undefined;
+  return TIPO_CADASTRO_BY_LABEL[normLabel(s)];
+}
+
+function splitTelefones(s: string): string[] {
+  return s
+    .split(/[;,\n]/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+}
+
+/** Chave de deduplicação por documento conforme o tipo (CNPJ/CPF só dígitos;
+ *  Nº de identificação por texto). Sem tipo → fallback por nome. */
+function importDedupKey(p: PessoaImport): string {
+  if (p.tipoCadastro === "PJ_BRASILEIRA") return `PJ_BRASILEIRA:${onlyDigits(p.cnpj ?? "")}`;
+  if (p.tipoCadastro === "PF_BRASILEIRA") return `PF_BRASILEIRA:${onlyDigits(p.cpf ?? "")}`;
+  if (p.tipoCadastro === "PF_ESTRANGEIRA" || p.tipoCadastro === "PJ_ESTRANGEIRA")
+    return `${p.tipoCadastro}:${(p.numeroIdentificacao ?? "").trim().toLowerCase()}`;
+  return `nome:${p.nome.trim().toLowerCase()}`;
+}
+
+interface PessoaExistente {
+  id: string;
+  nome: string;
+  tipoCadastro?: TipoCadastro;
+  cnpj?: string;
+  cpf?: string;
+  numeroIdentificacao?: string;
+}
+
+/** Todas as chaves sob as quais uma pessoa existente pode ser encontrada. */
+function existingKeys(p: PessoaExistente): string[] {
+  const keys = [`nome:${p.nome.trim().toLowerCase()}`];
+  if (p.tipoCadastro === "PJ_BRASILEIRA" && p.cnpj) keys.push(`PJ_BRASILEIRA:${onlyDigits(p.cnpj)}`);
+  if (p.tipoCadastro === "PF_BRASILEIRA" && p.cpf) keys.push(`PF_BRASILEIRA:${onlyDigits(p.cpf)}`);
+  if ((p.tipoCadastro === "PF_ESTRANGEIRA" || p.tipoCadastro === "PJ_ESTRANGEIRA") && p.numeroIdentificacao)
+    keys.push(`${p.tipoCadastro}:${p.numeroIdentificacao.trim().toLowerCase()}`);
+  return keys;
+}
+
+/** Lê os campos de pessoa de uma linha, para um dado prefixo de coluna. */
+function readPessoaImport(
+  row: string[],
+  colIdx: Map<string, number>,
+  nameColIdx: number,
+  prefix: string,
+): PessoaImport {
+  const get = (suffix: string) => {
+    const i = colIdx.get(`${prefix}${suffix}`);
+    return i != null ? (row[i] ?? "").trim() : "";
+  };
+  const u = (s: string) => (s ? s : undefined);
+  const tel = (s: string) => (s ? splitTelefones(s) : undefined);
+  return {
+    nome: nameColIdx >= 0 ? (row[nameColIdx] ?? "").trim() : "",
+    tipoCadastro: parseTipoCadastro(get("TipoCadastro")),
+    cnpj: u(get("Cnpj")),
+    cpf: u(get("Cpf")),
+    numeroIdentificacao: u(get("NumeroIdentificacao")),
+    codigoSap: u(get("CodigoSap")),
+    email: u(get("Email")),
+    dataNascimento: u(parseDateISO(get("DataNascimento")) ?? ""),
+    participanteFalecido: u(get("Falecido")),
+    telefonesCelular: tel(get("TelefoneCelular")),
+    telefonesFixo: tel(get("TelefoneFixo")),
+  };
+}
+
+/** Valida (doc obrigatório quando o tipo é informado) e resolve a pessoa
+ *  contra os existentes. Em erro, registra a issue e devolve undefined. */
+function resolvePessoaImport(
+  p: PessoaImport,
+  pessoaByKey: Map<string, PessoaExistente>,
+  rowIndex: number,
+  fieldIds: string[],
+  prefix: string,
+  issues: ImportIssue[],
+): PessoaResolution | undefined {
+  if (p.tipoCadastro) {
+    const need =
+      p.tipoCadastro === "PJ_BRASILEIRA"
+        ? { suffix: "Cnpj", val: p.cnpj, label: "CNPJ" }
+        : p.tipoCadastro === "PF_BRASILEIRA"
+          ? { suffix: "Cpf", val: p.cpf, label: "CPF" }
+          : { suffix: "NumeroIdentificacao", val: p.numeroIdentificacao, label: "Nº de identificação" };
+    if (!need.val) {
+      const colIndex = fieldIds.findIndex((f) => f === `${prefix}${need.suffix}`);
+      issues.push({
+        rowIndex,
+        colIndex: colIndex >= 0 ? colIndex + 1 : undefined,
+        fieldId: `${prefix}${need.suffix}`,
+        message: `${need.label} é obrigatório para o tipo de cadastro informado.`,
+      });
+      return undefined;
+    }
+  }
+  const dedupKey = importDedupKey(p);
+  const matched = pessoaByKey.get(dedupKey);
+  return { data: p, matchedId: matched?.id, dedupKey };
 }
 
 /** Produto a ser criado automaticamente quando não existir no cadastro. */
@@ -135,7 +288,6 @@ export interface ProdutoToCreate {
 export interface ImportCreate {
   /** Vazio quando o produto ainda será criado (ver produtoToCreate). */
   produtoId: string;
-  pessoaId: string;
   origem: OrigemConexo;
   fields: Partial<Conexo>;
   /** Valores crus por id técnico de coluna (usados para montar elenco/licenciamento). */
@@ -144,8 +296,10 @@ export interface ImportCreate {
   produto: string;
   participante: string;
   origemLabel: string;
-  /** Preenchido quando o participante não existe e será criado automaticamente. */
-  pessoaToCreate?: PessoaToCreate;
+  /** Resolução do PARTICIPANTE (define pessoa_id) — sempre presente. */
+  participantePessoa: PessoaResolution;
+  /** Resolução da EMPRESA CONTRATADA (define empresa_contratada_id), se informada. */
+  empresaPessoa?: PessoaResolution;
   /** Preenchido quando o produto não existe e será criado automaticamente. */
   produtoToCreate?: ProdutoToCreate;
 }
@@ -423,15 +577,15 @@ export async function parseAndImportXLSX(
   const dataInicioExibicaoColIdx = fieldIds.findIndex((f) => f === "dataInicioExibicao");
   const dataFimExibicaoColIdx = fieldIds.findIndex((f) => f === "dataFimExibicao");
   const totalPagoElencoColIdx = fieldIds.findIndex((f) => f === "totalPagoElenco");
-  const cnpjCpfColIdx = fieldIds.findIndex((f) => f === "cnpjCpf");
+  const empresaColIdx = fieldIds.findIndex((f) => f === "empresaContratada");
+  // Índice coluna→posição (1 vez) para leitura dos campos de pessoa por prefixo.
+  const colIdx = new Map(fieldIds.map((f, i) => [f, i] as const));
 
   const dataRows = allRows.slice(2);
   const issues: ImportIssue[] = [];
   const toCreate: ImportCreate[] = [];
   const toUpdate: ImportUpdate[] = [];
   let totalRows = 0;
-  // Rastreia participantes novos neste lote para não duplicar
-  const pessoasNovasBatch = new Map<string, PessoaToCreate>();
   // Rastreia produtos novos neste lote para não duplicar
   const produtosNovosBatch = new Map<string, ProdutoToCreate>();
   // Cache de lookups criados neste lote (storeKey → nome_lower → item)
@@ -444,10 +598,12 @@ export async function parseAndImportXLSX(
     const k = p.titulo.toLowerCase();
     if (!produtoByTitulo.has(k)) produtoByTitulo.set(k, p);
   }
-  const pessoaByNome = new Map<string, (typeof deps.pessoas)[number]>();
+  // Índice de pessoas existentes por TODAS as chaves possíveis (documento + nome).
+  const pessoaByKey = new Map<string, PessoaExistente>();
   for (const p of deps.pessoas) {
-    const k = p.nome.toLowerCase();
-    if (!pessoaByNome.has(k)) pessoaByNome.set(k, p);
+    for (const k of existingKeys(p)) {
+      if (!pessoaByKey.has(k)) pessoaByKey.set(k, p);
+    }
   }
   const conexoById = new Map(deps.conexos.map((c) => [c.id, c] as const));
 
@@ -543,31 +699,31 @@ export async function parseAndImportXLSX(
           }
         }
 
-        const pessoa = pessoaByNome.get(participanteName.toLowerCase());
+        // PARTICIPANTE (obrigatório): lê campos de pessoa, valida documento e
+        // resolve contra os existentes (casa por documento/nome).
+        const participantePessoa = resolvePessoaImport(
+          readPessoaImport(row, colIdx, participanteColIdx, "participante"),
+          pessoaByKey,
+          rowIndex,
+          fieldIds,
+          "participante",
+          issues,
+        );
+        if (!participantePessoa) hasError = true;
 
-        let pessoaId = "";
-        let pessoaToCreate: PessoaToCreate | undefined;
-        if (!pessoa) {
-          const nameLower = participanteName.toLowerCase();
-          if (pessoasNovasBatch.has(nameLower)) {
-            pessoaToCreate = pessoasNovasBatch.get(nameLower);
-          } else {
-            const cnpjCpfDigits =
-              cnpjCpfColIdx >= 0 ? (row[cnpjCpfColIdx] ?? "").trim().replace(/\D/g, "") : "";
-            let tipoCadastro: PessoaToCreate["tipoCadastro"] = "PF_BRASILEIRA";
-            let cpf: string | undefined;
-            let cnpj: string | undefined;
-            if (cnpjCpfDigits.length === 14) {
-              tipoCadastro = "PJ_BRASILEIRA";
-              cnpj = cnpjCpfDigits;
-            } else if (cnpjCpfDigits.length === 11) {
-              cpf = cnpjCpfDigits;
-            }
-            pessoaToCreate = { nome: participanteName, tipoCadastro, cpf, cnpj };
-            pessoasNovasBatch.set(nameLower, pessoaToCreate);
-          }
-        } else {
-          pessoaId = pessoa.id;
+        // EMPRESA CONTRATADA (opcional): só processa se o Nome dela vier na linha.
+        const empresaNome = empresaColIdx >= 0 ? (row[empresaColIdx] ?? "").trim() : "";
+        let empresaPessoa: PessoaResolution | undefined;
+        if (empresaNome) {
+          empresaPessoa = resolvePessoaImport(
+            readPessoaImport(row, colIdx, empresaColIdx, "empresaContratada"),
+            pessoaByKey,
+            rowIndex,
+            fieldIds,
+            "empresaContratada",
+            issues,
+          );
+          if (!empresaPessoa) hasError = true;
         }
 
         const origem = LABEL_TO_ORIGEM[origemLabel];
@@ -581,24 +737,24 @@ export async function parseAndImportXLSX(
           hasError = true;
         }
 
-        if (!hasError && (produto || produtoToCreate) && origem) {
+        if (!hasError && participantePessoa && (produto || produtoToCreate) && origem) {
           const fields = parseEditableFields(row, fieldIds, rowIndex, deps, issues, createdLookups);
           const cells: Record<string, string> = {};
-          fieldIds.forEach((fid, colIdx) => {
+          fieldIds.forEach((fid, ci) => {
             if (!fid || fid === "id") return;
-            const v = (row[colIdx] ?? "").trim();
+            const v = (row[ci] ?? "").trim();
             if (v) cells[fid] = v;
           });
           toCreate.push({
             produtoId: produto?.id ?? "",
-            pessoaId,
             origem,
             fields,
             cells,
             produto: produtoName,
             participante: participanteName,
             origemLabel,
-            pessoaToCreate,
+            participantePessoa,
+            empresaPessoa,
             produtoToCreate,
           });
         }
