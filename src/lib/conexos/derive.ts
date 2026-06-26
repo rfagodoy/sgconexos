@@ -3,6 +3,7 @@ import type { Produto, ReexibicaoItem, LicenciamentoItem } from "@/lib/produtos/
 import type { Contrato, ParteContratoPapel } from "@/lib/contratos/types";
 import { TIPO_CONTRATO_LABEL } from "@/lib/contratos/types";
 import type { Pessoa } from "@/lib/pessoas/types";
+import { TIPO_CADASTRO_BADGE } from "@/lib/pessoas/types";
 import type { LookupItem } from "@/lib/lookups/types";
 
 export interface DeriveDeps {
@@ -57,11 +58,34 @@ export interface ConexoRow {
   contratoSaPercReexibicaoParcial: number | null;
   contratoSaObservacoes:       string;
 
-  // ── PESSOA / ELENCO ───────────────────────────────────────────────────────
-  participante:     string;
+  // ── PESSOA / ELENCO (PARTICIPANTE) ────────────────────────────────────────
+  participante:                    string;
+  participanteTipoCadastro:        string;
+  participanteCnpj:                string;
+  participanteCpf:                 string;
+  participanteNumeroIdentificacao: string;
+  participanteCodigoSap:           string;
+  participanteEmail:               string;
+  participanteDataNascimento:      string;
+  participanteFalecido:            string;
+  participanteTelefoneCelular:     string;
+  participanteTelefoneFixo:        string;
   funcao:           string;
   considerarFuncao: string;
   papel:            string;
+
+  // ── EMPRESA CONTRATADA ────────────────────────────────────────────────────
+  empresaContratada:                    string;
+  empresaContratadaTipoCadastro:        string;
+  empresaContratadaCnpj:                string;
+  empresaContratadaCpf:                 string;
+  empresaContratadaNumeroIdentificacao: string;
+  empresaContratadaCodigoSap:           string;
+  empresaContratadaEmail:               string;
+  empresaContratadaDataNascimento:      string;
+  empresaContratadaFalecido:            string;
+  empresaContratadaTelefoneCelular:     string;
+  empresaContratadaTelefoneFixo:        string;
 
   // ── CONTRATO VENDA ────────────────────────────────────────────────────────
   contratoVendaInstrumento: string;
@@ -169,6 +193,7 @@ export function buildRow(c: Conexo, deps: DeriveDeps, idx: DeriveIndex = makeInd
   const produto      = idx.produtos.get(c.produtoId);
   const contrato     = c.contratoId ? idx.contratos.get(c.contratoId) : undefined;
   const pessoa       = c.pessoaId ? idx.pessoas.get(c.pessoaId) : undefined;
+  const empContratada = c.empresaContratadaId ? idx.pessoas.get(c.empresaContratadaId) : undefined;
   const funcao       = c.funcaoId ? idx.funcoes.get(c.funcaoId) : undefined;
   const tipoObra     = produto?.tipoObraId ? idx.tiposObra.get(produto.tipoObraId) : undefined;
 
@@ -260,6 +285,16 @@ export function buildRow(c: Conexo, deps: DeriveDeps, idx: DeriveIndex = makeInd
     contratoSaObservacoes:       contrato?.observacoes ?? "",
 
     participante: pessoa?.nome ?? "",
+    participanteTipoCadastro: pessoa ? TIPO_CADASTRO_BADGE[pessoa.tipoCadastro] : "",
+    participanteCnpj: pessoa?.cnpj ?? "",
+    participanteCpf: pessoa?.cpf ?? "",
+    participanteNumeroIdentificacao: pessoa?.numeroIdentificacao ?? "",
+    participanteCodigoSap: pessoa?.codigoSap ?? "",
+    participanteEmail: pessoa?.email ?? "",
+    participanteDataNascimento: pessoa?.dataNascimento ?? "",
+    participanteFalecido: pessoa?.participanteFalecido ?? "",
+    participanteTelefoneCelular: (pessoa?.telefonesCelular ?? []).join(", "),
+    participanteTelefoneFixo: (pessoa?.telefonesFixo ?? []).join(", "),
     funcao:       funcao?.nome ?? "",
     considerarFuncao:
       funcao?.extra?.considerar === "ELENCO_ARTISTICO"
@@ -268,6 +303,18 @@ export function buildRow(c: Conexo, deps: DeriveDeps, idx: DeriveIndex = makeInd
           ? "Direção/criação"
           : "",
     papel:        c.papel ?? "",
+
+    empresaContratada: empContratada?.nome ?? "",
+    empresaContratadaTipoCadastro: empContratada ? TIPO_CADASTRO_BADGE[empContratada.tipoCadastro] : "",
+    empresaContratadaCnpj: empContratada?.cnpj ?? "",
+    empresaContratadaCpf: empContratada?.cpf ?? "",
+    empresaContratadaNumeroIdentificacao: empContratada?.numeroIdentificacao ?? "",
+    empresaContratadaCodigoSap: empContratada?.codigoSap ?? "",
+    empresaContratadaEmail: empContratada?.email ?? "",
+    empresaContratadaDataNascimento: empContratada?.dataNascimento ?? "",
+    empresaContratadaFalecido: empContratada?.participanteFalecido ?? "",
+    empresaContratadaTelefoneCelular: (empContratada?.telefonesCelular ?? []).join(", "),
+    empresaContratadaTelefoneFixo: (empContratada?.telefonesFixo ?? []).join(", "),
 
     contratoVendaInstrumento: contratoVenda?.instrumentoLicenciamento ?? "",
     contratoVendaNumeroSUse:  contratoVenda?.numeroContratoSUseLicenciamento ?? "",

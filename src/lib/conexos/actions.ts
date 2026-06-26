@@ -557,6 +557,7 @@ const CONEXO_FROM = `
   left join tipos_obra tob on tob.id = p.tipo_obra_id
   left join contratos csa on csa.id = c.contrato_id
   left join pessoas pe on pe.id = c.pessoa_id
+  left join pessoas ec on ec.id = c.empresa_contratada_id
   left join funcoes fn on fn.id = c.funcao_id
   left join reexibicoes rx on rx.id = c.reexibicao_id
   left join licenciamentos lic on lic.id = c.licenciamento_id

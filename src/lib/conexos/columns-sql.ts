@@ -94,6 +94,36 @@ const PARTE = (alias: string, papel: "CONTRATANTE" | "CONTRATADA" | "INTERVENIEN
 const PARTE_UNIFICADA = (papel: "CONTRATANTE" | "CONTRATADA" | "INTERVENIENTE") =>
   `COALESCE(${PARTE("cv", papel)}, ${PARTE("csa", papel)})`;
 
+// Rótulo do tipo de cadastro da pessoa (PF/PJ, BR/Estrangeira).
+const TIPO_CADASTRO = (alias: string) =>
+  `(case ${alias}.tipo_cadastro ` +
+  `when 'PF_BRASILEIRA' then 'PF Brasileira' ` +
+  `when 'PJ_BRASILEIRA' then 'PJ Brasileira' ` +
+  `when 'PF_ESTRANGEIRA' then 'PF Estrangeira' ` +
+  `when 'PJ_ESTRANGEIRA' then 'PJ Estrangeira' else ${alias}.tipo_cadastro end)`;
+
+// Telefones são arrays JSON em NVARCHAR(MAX); converte para texto legível
+// (remove colchetes/aspas; vírgula → ", "). Compatível com SQL Server 2016.
+const TEL = (col: string) =>
+  `replace(replace(replace(replace(${col}, '"', ''), '[', ''), ']', ''), ',', ', ')`;
+
+// Conjunto de colunas do cadastro de uma pessoa (alias da tabela `pessoas`),
+// com prefixo no id da coluna. Usado para participante (pe) e empresa contratada (ec).
+function pessoaCols(alias: string, prefix: string): Record<string, ColMeta> {
+  return {
+    [`${prefix}TipoCadastro`]: ENUM(TIPO_CADASTRO(alias)),
+    [`${prefix}Cnpj`]: T(`${alias}.cnpj`),
+    [`${prefix}Cpf`]: T(`${alias}.cpf`),
+    [`${prefix}NumeroIdentificacao`]: T(`${alias}.numero_identificacao`),
+    [`${prefix}CodigoSap`]: T(`${alias}.codigo_sap`),
+    [`${prefix}Email`]: T(`${alias}.email`),
+    [`${prefix}DataNascimento`]: DATE(`${alias}.data_nascimento`),
+    [`${prefix}Falecido`]: T(`${alias}.participante_falecido`),
+    [`${prefix}TelefoneCelular`]: T(TEL(`${alias}.telefones_celular`)),
+    [`${prefix}TelefoneFixo`]: T(TEL(`${alias}.telefones_fixo`)),
+  };
+}
+
 export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   id: {
     expr: "c.id",
@@ -134,8 +164,9 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   contratoSaPercReexibicaoParcial: PERCENT("csa.percentual_sobre_reexibicao_parcial"),
   contratoSaObservacoes: T("csa.observacoes"),
 
-  // Pessoa / elenco
+  // Pessoa / elenco (PARTICIPANTE = pessoas via c.pessoa_id, alias pe)
   participante: T("pe.nome"),
+  ...pessoaCols("pe", "participante"),
   funcao: ENUM("fn.nome"),
   considerarFuncao: ENUM(
     `(case JSON_VALUE(fn.extra, '$.considerar') ` +
@@ -143,6 +174,10 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
       `when 'DIRECAO_CRIACAO' then 'Direção/criação' else '' end)`,
   ),
   papel: T("c.papel"),
+
+  // Empresa contratada (pessoas via c.empresa_contratada_id, alias ec)
+  empresaContratada: T("ec.nome"),
+  ...pessoaCols("ec", "empresaContratada"),
 
   // Contrato de venda
   contratoVendaInstrumento: T("cv.instrumento_licenciamento"),

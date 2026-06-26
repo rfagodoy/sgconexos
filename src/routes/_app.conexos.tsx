@@ -198,6 +198,27 @@ function mapConsiderar(s?: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Colunas (somente leitura) dos campos do cadastro de uma pessoa (participante
+ * ou empresa contratada). Os valores vêm do JOIN com `pessoas` na grade.
+ */
+function pessoaColumnDefs(prefix: string, label: string): ColumnDef<ConexoRow>[] {
+  const get = (suffix: string) => (r: ConexoRow) =>
+    (r as unknown as Record<string, string>)[`${prefix}${suffix}`] ?? "";
+  return [
+    { id: `${prefix}TipoCadastro`, header: `Tipo de cadastro (${label})`, type: "enum", accessor: get("TipoCadastro"), width: 160 },
+    { id: `${prefix}Cnpj`, header: `CNPJ (${label})`, type: "text", accessor: get("Cnpj"), width: 160 },
+    { id: `${prefix}Cpf`, header: `CPF (${label})`, type: "text", accessor: get("Cpf"), width: 150 },
+    { id: `${prefix}NumeroIdentificacao`, header: `Nº de identificação (${label})`, type: "text", accessor: get("NumeroIdentificacao"), width: 180 },
+    { id: `${prefix}CodigoSap`, header: `Código SAP (${label})`, type: "text", accessor: get("CodigoSap"), width: 140 },
+    { id: `${prefix}Email`, header: `E-mail (${label})`, type: "text", accessor: get("Email"), width: 220 },
+    { id: `${prefix}DataNascimento`, header: `Data de nascimento (${label})`, type: "date", accessor: get("DataNascimento"), width: 170 },
+    { id: `${prefix}Falecido`, header: `Participante falecido (${label})`, type: "text", accessor: get("Falecido"), width: 180 },
+    { id: `${prefix}TelefoneCelular`, header: `Telefone celular (${label})`, type: "text", accessor: get("TelefoneCelular"), width: 170 },
+    { id: `${prefix}TelefoneFixo`, header: `Telefone fixo (${label})`, type: "text", accessor: get("TelefoneFixo"), width: 170 },
+  ];
+}
+
 // ─── COMPONENTE PRINCIPAL ────────────────────────────────────────────────────
 
 function ConexosPage() {
@@ -636,6 +657,17 @@ function ConexosPage() {
         width: 160,
         editable: true,
       },
+      ...pessoaColumnDefs("participante", "Participante"),
+
+      // ── EMPRESA CONTRATADA ────────────────────────────────────────────────
+      {
+        id: "empresaContratada",
+        header: "Empresa contratada",
+        type: "text",
+        accessor: (r) => r.empresaContratada,
+        width: 220,
+      },
+      ...pessoaColumnDefs("empresaContratada", "Empresa contratada"),
 
       // ── CONTRATO VENDA ────────────────────────────────────────────────────
       {
