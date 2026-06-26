@@ -163,13 +163,40 @@ export async function withTransaction<R>(
 // Usa o protocolo TDS bulk insert do SQL Server (muito mais rápido que INSERTs
 // multi-linha, e sem o teto de 2100 parâmetros). Só insere (não faz upsert).
 
+// Tags de tipo (strings) — definidas pelos chamadores SEM tocar no objeto `sql`.
+// Isso é crítico: se um arquivo de actions referenciasse `sql.*` no nível de
+// módulo, o bundler arrastaria o driver mssql para o bundle do CLIENTE. As tags
+// são resolvidas para os tipos mssql aqui (código server-only).
+export type BulkColumnType =
+  | "nvarchar"
+  | "nvarcharmax"
+  | "float"
+  | "bit"
+  | "int"
+  | "datetimeoffset";
+
 export interface BulkColumn {
   /** Nome físico da coluna (snake_case). */
   name: string;
-  /** Tipo mssql, ex.: sql.NVarChar(sql.MAX), sql.Float, sql.Bit, sql.DateTimeOffset. */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  type: any;
-  options?: sql.IColumnOptions;
+  type: BulkColumnType;
+  nullable?: boolean;
+}
+
+function resolveBulkType(t: BulkColumnType) {
+  switch (t) {
+    case "nvarcharmax":
+      return sql.NVarChar(sql.MAX);
+    case "nvarchar":
+      return sql.NVarChar(450);
+    case "float":
+      return sql.Float;
+    case "bit":
+      return sql.Bit;
+    case "int":
+      return sql.Int;
+    case "datetimeoffset":
+      return sql.DateTimeOffset;
+  }
 }
 
 function buildBulkTable(
@@ -179,7 +206,9 @@ function buildBulkTable(
 ): sql.Table {
   const table = new sql.Table(tableName);
   table.create = false;
-  for (const c of columns) table.columns.add(c.name, c.type, c.options ?? { nullable: true });
+  for (const c of columns) {
+    table.columns.add(c.name, resolveBulkType(c.type), { nullable: c.nullable ?? true });
+  }
   for (const r of rows) {
     table.rows.add(
       ...columns.map((c) => (r[c.name] ?? null) as string | number | boolean | Date | null),

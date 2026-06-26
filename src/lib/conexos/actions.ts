@@ -1,14 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import {
-  query,
-  queryOne,
-  execute,
-  withTransaction,
-  bulkInsert,
-  sql,
-  type BulkColumn,
-} from "@/db/client";
+import { query, queryOne, execute, withTransaction, bulkInsert, type BulkColumn } from "@/db/client";
 import type { Conexo, ConexoAudit, OrigemConexo } from "./types";
 import type { BaseCalculoTipo } from "./calc";
 import type { ConexoRow } from "./derive";
@@ -209,14 +201,12 @@ const CONEXO_FLOAT_DB = new Set([
 const CONEXO_NOT_NULL_DB = new Set(["id", "produto_id", "origem", "criado_em"]);
 const CONEXO_TEXT_MAX_DB = new Set(["observacoes", "motivo_complemento", "custom_fields"]);
 
-export const CONEXO_BULK_COLUMNS: BulkColumn[] = CONEXO_COLS.map(([, db]) => {
+const CONEXO_BULK_COLUMNS: BulkColumn[] = CONEXO_COLS.map(([, db]): BulkColumn => {
   const nullable = !CONEXO_NOT_NULL_DB.has(db);
-  if (db === "criado_em")
-    return { name: db, type: sql.DateTimeOffset, options: { nullable: false } };
-  if (db === "bloqueado") return { name: db, type: sql.Bit, options: { nullable: true } };
-  if (CONEXO_FLOAT_DB.has(db)) return { name: db, type: sql.Float, options: { nullable } };
-  const type = CONEXO_TEXT_MAX_DB.has(db) ? sql.NVarChar(sql.MAX) : sql.NVarChar(450);
-  return { name: db, type, options: { nullable } };
+  if (db === "criado_em") return { name: db, type: "datetimeoffset", nullable: false };
+  if (db === "bloqueado") return { name: db, type: "bit", nullable: true };
+  if (CONEXO_FLOAT_DB.has(db)) return { name: db, type: "float", nullable };
+  return { name: db, type: CONEXO_TEXT_MAX_DB.has(db) ? "nvarcharmax" : "nvarchar", nullable };
 });
 
 // ─── Tipos de linha (SELECT) ─────────────────────────────────────────────────
