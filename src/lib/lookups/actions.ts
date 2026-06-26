@@ -1,19 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
-import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/db";
-import {
-  tiposSolicitacao,
-  situacoesPagamento,
-  origemDespesa,
-  tiposObra,
-  funcoes,
-  paises,
-  moedas,
-  indicesReajuste,
-  orcamento,
-} from "@/db/schema";
-import type { LookupItem } from "./types";
+import { query, execute } from "@/db/client";
+import type { LookupItem, StatusLookup } from "./types";
 
 // ─── Schemas ─────────────────────────────────────────────────────────────────
 
@@ -29,258 +17,235 @@ const itemSchema = z.object({
 
 const idSchema = z.object({ id: z.string() });
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
+// ─── Mapeamento de linha ─────────────────────────────────────────────────────
+//
+// O SQL Server devolve `extra` como NVARCHAR(MAX) (JSON serializado) e os
+// timestamps como Date. mapRow reconstrói o LookupItem de domínio.
 
-type DbRow = {
+type LookupRow = {
   id: string;
   codigo: string;
   nome: string;
   status: string;
-  extra: Record<string, string> | null;
+  extra: string | null; // JSON
   criadoEm: Date;
   atualizadoEm: Date;
 };
 
-function mapRow(row: DbRow): LookupItem {
+function mapRow(row: LookupRow): LookupItem {
   return {
     id: row.id,
     codigo: row.codigo,
     nome: row.nome,
-    status: row.status as "ATIVO" | "INATIVO",
-    extra: row.extra ?? undefined,
+    status: row.status as StatusLookup,
+    extra: row.extra ? (JSON.parse(row.extra) as Record<string, string>) : undefined,
     criadoEm: row.criadoEm.toISOString(),
     atualizadoEm: row.atualizadoEm.toISOString(),
   };
 }
 
-function makeVals(d: z.infer<typeof itemSchema>) {
-  return {
-    id: d.id,
-    codigo: d.codigo,
-    nome: d.nome,
-    status: d.status,
-    extra: d.extra ?? null,
-    criadoEm: new Date(d.criadoEm),
-    atualizadoEm: new Date(d.atualizadoEm),
-  };
+// ─── Helpers de acesso (T-SQL) ───────────────────────────────────────────────
+//
+// `table`/`orderCol` são identificadores CONSTANTES internos (nunca entrada do
+// usuário) — seguros para interpolar. Todo operando vai por bind param @pN.
+
+async function lookupList(table: string, orderCol: string): Promise<LookupItem[]> {
+  const rows = await query<LookupRow>(
+    `SELECT id, codigo, nome, status, extra,
+            criado_em AS criadoEm, atualizado_em AS atualizadoEm
+       FROM ${table}
+      ORDER BY ${orderCol}`,
+  );
+  return rows.map(mapRow);
+}
+
+// Upsert por id: atualiza as colunas mutáveis (preserva criado_em); se nenhuma
+// linha foi afetada, insere. Equivale ao onConflictDoUpdate do Drizzle.
+async function lookupUpsert(table: string, data: z.infer<typeof itemSchema>): Promise<void> {
+  const extra = data.extra ? JSON.stringify(data.extra) : null;
+  await execute(
+    `UPDATE ${table}
+        SET codigo = @p1, nome = @p2, status = @p3, extra = @p4, atualizado_em = @p6
+      WHERE id = @p0;
+     IF @@ROWCOUNT = 0
+       INSERT INTO ${table} (id, codigo, nome, status, extra, criado_em, atualizado_em)
+       VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6);`,
+    [
+      data.id,
+      data.codigo,
+      data.nome,
+      data.status,
+      extra,
+      new Date(data.criadoEm),
+      new Date(data.atualizadoEm),
+    ],
+  );
+}
+
+async function lookupDelete(table: string, id: string): Promise<void> {
+  await execute(`DELETE FROM ${table} WHERE id = @p0`, [id]);
 }
 
 // ─── tipos_solicitacao ────────────────────────────────────────────────────────
 
-export const listTiposSolicitacao = createServerFn({ method: "GET" })
-  .handler(async () => {
-    const rows = await db.select().from(tiposSolicitacao).orderBy(tiposSolicitacao.nome);
-    return rows.map(mapRow);
-  });
+export const listTiposSolicitacao = createServerFn({ method: "GET" }).handler(async () =>
+  lookupList("tipos_solicitacao", "nome"),
+);
 
 export const upsertTipoSolicitacao = createServerFn({ method: "POST" })
   .validator(itemSchema)
   .handler(async ({ data }) => {
-    const v = makeVals(data);
-    await db.insert(tiposSolicitacao).values(v).onConflictDoUpdate({
-      target: tiposSolicitacao.id,
-      set: { codigo: v.codigo, nome: v.nome, status: v.status, extra: v.extra, atualizadoEm: v.atualizadoEm },
-    });
+    await lookupUpsert("tipos_solicitacao", data);
   });
 
 export const deleteTipoSolicitacao = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    await db.delete(tiposSolicitacao).where(eq(tiposSolicitacao.id, data.id));
+    await lookupDelete("tipos_solicitacao", data.id);
   });
 
 // ─── situacoes_pagamento ──────────────────────────────────────────────────────
 
-export const listSituacoesPagamento = createServerFn({ method: "GET" })
-  .handler(async () => {
-    const rows = await db.select().from(situacoesPagamento).orderBy(situacoesPagamento.nome);
-    return rows.map(mapRow);
-  });
+export const listSituacoesPagamento = createServerFn({ method: "GET" }).handler(async () =>
+  lookupList("situacoes_pagamento", "nome"),
+);
 
 export const upsertSituacaoPagamento = createServerFn({ method: "POST" })
   .validator(itemSchema)
   .handler(async ({ data }) => {
-    const v = makeVals(data);
-    await db.insert(situacoesPagamento).values(v).onConflictDoUpdate({
-      target: situacoesPagamento.id,
-      set: { codigo: v.codigo, nome: v.nome, status: v.status, extra: v.extra, atualizadoEm: v.atualizadoEm },
-    });
+    await lookupUpsert("situacoes_pagamento", data);
   });
 
 export const deleteSituacaoPagamento = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    await db.delete(situacoesPagamento).where(eq(situacoesPagamento.id, data.id));
+    await lookupDelete("situacoes_pagamento", data.id);
   });
 
 // ─── origem_despesa ───────────────────────────────────────────────────────────
 
-export const listOrigemDespesa = createServerFn({ method: "GET" })
-  .handler(async () => {
-    const rows = await db.select().from(origemDespesa).orderBy(origemDespesa.nome);
-    return rows.map(mapRow);
-  });
+export const listOrigemDespesa = createServerFn({ method: "GET" }).handler(async () =>
+  lookupList("origem_despesa", "nome"),
+);
 
 export const upsertOrigemDespesa = createServerFn({ method: "POST" })
   .validator(itemSchema)
   .handler(async ({ data }) => {
-    const v = makeVals(data);
-    await db.insert(origemDespesa).values(v).onConflictDoUpdate({
-      target: origemDespesa.id,
-      set: { codigo: v.codigo, nome: v.nome, status: v.status, extra: v.extra, atualizadoEm: v.atualizadoEm },
-    });
+    await lookupUpsert("origem_despesa", data);
   });
 
 export const deleteOrigemDespesa = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    await db.delete(origemDespesa).where(eq(origemDespesa.id, data.id));
+    await lookupDelete("origem_despesa", data.id);
   });
 
 // ─── tipos_obra ───────────────────────────────────────────────────────────────
 
-export const listTiposObra = createServerFn({ method: "GET" })
-  .handler(async () => {
-    const rows = await db.select().from(tiposObra).orderBy(tiposObra.nome);
-    return rows.map(mapRow);
-  });
+export const listTiposObra = createServerFn({ method: "GET" }).handler(async () =>
+  lookupList("tipos_obra", "nome"),
+);
 
 export const upsertTipoObra = createServerFn({ method: "POST" })
   .validator(itemSchema)
   .handler(async ({ data }) => {
-    const v = makeVals(data);
-    await db.insert(tiposObra).values(v).onConflictDoUpdate({
-      target: tiposObra.id,
-      set: { codigo: v.codigo, nome: v.nome, status: v.status, extra: v.extra, atualizadoEm: v.atualizadoEm },
-    });
+    await lookupUpsert("tipos_obra", data);
   });
 
 export const deleteTipoObra = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    await db.delete(tiposObra).where(eq(tiposObra.id, data.id));
+    await lookupDelete("tipos_obra", data.id);
   });
 
 // ─── funcoes ──────────────────────────────────────────────────────────────────
 
-export const listFuncoes = createServerFn({ method: "GET" })
-  .handler(async () => {
-    const rows = await db.select().from(funcoes).orderBy(funcoes.nome);
-    return rows.map(mapRow);
-  });
+export const listFuncoes = createServerFn({ method: "GET" }).handler(async () =>
+  lookupList("funcoes", "nome"),
+);
 
 export const upsertFuncao = createServerFn({ method: "POST" })
   .validator(itemSchema)
   .handler(async ({ data }) => {
-    const v = makeVals(data);
-    await db.insert(funcoes).values(v).onConflictDoUpdate({
-      target: funcoes.id,
-      set: { codigo: v.codigo, nome: v.nome, status: v.status, extra: v.extra, atualizadoEm: v.atualizadoEm },
-    });
+    await lookupUpsert("funcoes", data);
   });
 
 export const deleteFuncao = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    await db.delete(funcoes).where(eq(funcoes.id, data.id));
+    await lookupDelete("funcoes", data.id);
   });
 
 // ─── paises ───────────────────────────────────────────────────────────────────
 
-export const listPaises = createServerFn({ method: "GET" })
-  .handler(async () => {
-    const rows = await db.select().from(paises).orderBy(paises.codigo);
-    return rows.map(mapRow);
-  });
+export const listPaises = createServerFn({ method: "GET" }).handler(async () =>
+  lookupList("paises", "codigo"),
+);
 
 export const upsertPais = createServerFn({ method: "POST" })
   .validator(itemSchema)
   .handler(async ({ data }) => {
-    const v = makeVals(data);
-    await db.insert(paises).values(v).onConflictDoUpdate({
-      target: paises.id,
-      set: { codigo: v.codigo, nome: v.nome, status: v.status, extra: v.extra, atualizadoEm: v.atualizadoEm },
-    });
+    await lookupUpsert("paises", data);
   });
 
 export const deletePais = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    await db.delete(paises).where(eq(paises.id, data.id));
+    await lookupDelete("paises", data.id);
   });
 
 // ─── moedas ───────────────────────────────────────────────────────────────────
 
-export const listMoedas = createServerFn({ method: "GET" })
-  .handler(async () => {
-    // Ordena pela descrição (nome) já no SELECT — a tela exibe ordenada sem
-    // depender da ordenação por cabeçalho da tabela.
-    const rows = await db.select().from(moedas).orderBy(moedas.nome);
-    return rows.map(mapRow);
-  });
+export const listMoedas = createServerFn({ method: "GET" }).handler(async () =>
+  lookupList("moedas", "nome"),
+);
 
 export const upsertMoeda = createServerFn({ method: "POST" })
   .validator(itemSchema)
   .handler(async ({ data }) => {
-    const v = makeVals(data);
-    await db.insert(moedas).values(v).onConflictDoUpdate({
-      target: moedas.id,
-      set: { codigo: v.codigo, nome: v.nome, status: v.status, extra: v.extra, atualizadoEm: v.atualizadoEm },
-    });
+    await lookupUpsert("moedas", data);
   });
 
 export const deleteMoeda = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    await db.delete(moedas).where(eq(moedas.id, data.id));
+    await lookupDelete("moedas", data.id);
   });
 
 // ─── indices_reajuste ─────────────────────────────────────────────────────────
 
-export const listIndicesReajuste = createServerFn({ method: "GET" })
-  .handler(async () => {
-    const rows = await db.select().from(indicesReajuste).orderBy(indicesReajuste.nome);
-    return rows.map(mapRow);
-  });
+export const listIndicesReajuste = createServerFn({ method: "GET" }).handler(async () =>
+  lookupList("indices_reajuste", "nome"),
+);
 
 export const upsertIndiceReajuste = createServerFn({ method: "POST" })
   .validator(itemSchema)
   .handler(async ({ data }) => {
-    const v = makeVals(data);
-    await db.insert(indicesReajuste).values(v).onConflictDoUpdate({
-      target: indicesReajuste.id,
-      set: { codigo: v.codigo, nome: v.nome, status: v.status, extra: v.extra, atualizadoEm: v.atualizadoEm },
-    });
+    await lookupUpsert("indices_reajuste", data);
   });
 
 export const deleteIndiceReajuste = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    await db.delete(indicesReajuste).where(eq(indicesReajuste.id, data.id));
+    await lookupDelete("indices_reajuste", data.id);
   });
 
 // ─── orcamento ────────────────────────────────────────────────────────────────
 
-export const listOrcamento = createServerFn({ method: "GET" })
-  .handler(async () => {
-    const rows = await db.select().from(orcamento).orderBy(orcamento.nome);
-    return rows.map(mapRow);
-  });
+export const listOrcamento = createServerFn({ method: "GET" }).handler(async () =>
+  lookupList("orcamento", "nome"),
+);
 
 export const upsertOrcamento = createServerFn({ method: "POST" })
   .validator(itemSchema)
   .handler(async ({ data }) => {
-    const v = makeVals(data);
-    await db.insert(orcamento).values(v).onConflictDoUpdate({
-      target: orcamento.id,
-      set: { codigo: v.codigo, nome: v.nome, status: v.status, extra: v.extra, atualizadoEm: v.atualizadoEm },
-    });
+    await lookupUpsert("orcamento", data);
   });
 
 export const deleteOrcamento = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    await db.delete(orcamento).where(eq(orcamento.id, data.id));
+    await lookupDelete("orcamento", data.id);
   });
 
 // ─── Tipos exportados para o store ───────────────────────────────────────────
