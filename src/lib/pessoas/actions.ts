@@ -229,7 +229,7 @@ export const upsertPessoa = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const v = pessoaParams(data);
     // Upsert por id: atualiza colunas mutáveis (preserva criado_em); se nenhuma
-    // linha foi afetada, insere. Equivale ao onConflictDoUpdate do Drizzle.
+    // linha foi afetada, insere.
     await execute(
       `UPDATE pessoas
           SET tipo_cadastro = @p1, nome = @p2, numero_identificacao = @p3,
@@ -266,7 +266,7 @@ export const bulkInsertPessoas = createServerFn({ method: "POST" })
 
 // ─── Bulk insert "ignore" (T-SQL) ─────────────────────────────────────────────
 //
-// Equivale ao onConflictDoNothing do Drizzle: insere apenas as linhas cujo id
+// Insert-ignore: insere apenas as linhas cujo id
 // ainda não existe na tabela. Cada lote respeita o teto de ~2100 parâmetros do
 // SQL Server (≈ 2000/colunas linhas por statement).
 

@@ -60,7 +60,7 @@ async function lookupList(table: string, orderCol: string): Promise<LookupItem[]
 }
 
 // Upsert por id: atualiza as colunas mutáveis (preserva criado_em); se nenhuma
-// linha foi afetada, insere. Equivale ao onConflictDoUpdate do Drizzle.
+// linha foi afetada, insere.
 async function lookupUpsert(table: string, data: z.infer<typeof itemSchema>): Promise<void> {
   const extra = data.extra ? JSON.stringify(data.extra) : null;
   await execute(

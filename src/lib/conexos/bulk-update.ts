@@ -276,12 +276,3 @@ export async function parseAndValidateUpdateXLSX(buffer: ArrayBuffer, deps: Deps
   return validateMatrix(matrix, deps);
 }
 
-/** @deprecated Use downloadConexosXLSX + parseAndValidateUpdateXLSX */
-export function generateUpdateTemplate(rows: ConexoRow[]): string {
-  const header = UPDATE_COLUMNS.map((c) => c.header).join(";");
-  const lines = rows.map((r) => {
-    const record = extractUpdateRow(r);
-    return UPDATE_COLUMNS.map((c) => esc(record[c.key])).join(";");
-  });
-  return [header, ...lines].join("\n");
-}

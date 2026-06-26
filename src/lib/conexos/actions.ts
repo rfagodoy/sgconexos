@@ -498,7 +498,7 @@ function chunks<T>(arr: T[], size: number): T[][] {
 type Exec = (text: string, params?: readonly unknown[]) => Promise<number>;
 
 // Upsert de UM conexo por id: atualiza tudo (menos id/criado_em); se não existe,
-// insere. Equivale ao onConflictDoUpdate do Drizzle.
+// insere.
 function buildConexoUpsert(row: Record<string, unknown>): { text: string; params: unknown[] } {
   const bag = new ParamBag();
   const pId = bag.add(conexoBindValue("id", row));
@@ -530,7 +530,7 @@ async function insertConexosChunked(rows: Record<string, unknown>[], exec: Exec)
   }
 }
 
-// INSERT de auditoria ignorando ids já existentes (≡ onConflictDoNothing).
+// INSERT de auditoria ignorando ids já existentes (insert-ignore).
 const AUDIT_INSERT_CHUNK = 150;
 async function insertAuditIgnore(rows: Record<string, unknown>[], exec: Exec): Promise<void> {
   const cols = AUDIT_COLS.map(([, db]) => db);

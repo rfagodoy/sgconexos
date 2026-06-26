@@ -591,7 +591,7 @@ export const produtosByIds = createServerFn({ method: "POST" })
  * 1.000 linhas por VALUES. Por isso cada tabela é inserida em sub-blocos
  * limitados por (linhas × colunas), bem abaixo do teto. Itens de elenco com FKs
  * incompletas são descartados (mesma regra do upsert individual). Ignora ids já
- * existentes via NOT EXISTS (equivale ao onConflictDoNothing).
+ * existentes via NOT EXISTS (insert-ignore).
  */
 async function bulkInsertIgnore(
   table: string,

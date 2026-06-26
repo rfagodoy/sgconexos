@@ -38,8 +38,7 @@ export const setUserPreference = createServerFn({ method: "POST" })
     const id = `${data.userId}:${data.key}`;
     const value = JSON.stringify(data.value);
     const updatedAt = new Date();
-    // Upsert por id: atualiza se já existe, senão insere (equivale ao
-    // onConflictDoUpdate do Drizzle, alvo na PK `id`).
+    // Upsert por id (PK): atualiza se já existe, senão insere.
     await execute(
       `UPDATE user_preferences SET value = @p1, updated_at = @p2 WHERE id = @p0;
        IF @@ROWCOUNT = 0
