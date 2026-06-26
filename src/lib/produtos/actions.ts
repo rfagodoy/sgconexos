@@ -131,10 +131,10 @@ const ELENCO_COLS = `id, produto_id AS produtoId, contrato_id AS contratoId, pes
        funcao_id AS funcaoId, papel, fotos`;
 
 const LIC_COLS = `id, produto_id AS produtoId, contrato_id AS contratoId, orcamento_id AS orcamentoId,
-       ordem, data_base AS dataBase, observacoes`;
+       ordem, data_base AS [dataBase], observacoes`;
 
 const REEX_COLS = `id, produto_id AS produtoId, data, orcamento_id AS orcamentoId, ordem,
-       data_base AS dataBase, capitulos_reexibidos AS capitulosReexibidos, canal, horario, observacoes`;
+       data_base AS [dataBase], capitulos_reexibidos AS capitulosReexibidos, canal, horario, observacoes`;
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
