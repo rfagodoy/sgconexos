@@ -70,6 +70,7 @@ import {
   upsertTipoObra,
   upsertPais,
   upsertIndiceReajuste,
+  upsertOrcamento,
 } from "@/lib/lookups/actions";
 import type { LookupItem } from "@/lib/lookups/types";
 import {
@@ -82,6 +83,7 @@ import {
   tiposSolicitacaoStore,
   situacoesPagamentoStore,
   tiposObraStore,
+  CONSIDERAR_FUNCAO_OPTIONS,
 } from "@/lib/lookups/stores";
 import { buildRows, type ConexoRow } from "@/lib/conexos/derive";
 
@@ -185,6 +187,15 @@ interface SavedView {
 
 function fmtDateTime(iso: string) {
   return new Date(iso).toLocaleString("pt-BR");
+}
+
+/** Normaliza "Considerar função" (aceita rótulo ou código) → valor canônico. */
+function mapConsiderar(s?: string): string | undefined {
+  const v = (s ?? "").trim().toLowerCase();
+  if (!v) return undefined;
+  if (v === "elenco_artistico" || v.includes("elenco")) return "ELENCO_ARTISTICO";
+  if (v === "direcao_criacao" || v.includes("dire") || v.includes("cria")) return "DIRECAO_CRIACAO";
+  return undefined;
 }
 
 // ─── COMPONENTE PRINCIPAL ────────────────────────────────────────────────────
@@ -608,6 +619,16 @@ function ConexosPage() {
         editOptionsRequired: true,
       },
       {
+        id: "considerarFuncao",
+        header: "Considerar função",
+        type: "enum",
+        accessor: (r) => r.considerarFuncao,
+        width: 170,
+        editable: true,
+        editOptions: CONSIDERAR_FUNCAO_OPTIONS,
+        editOptionsRequired: true,
+      },
+      {
         id: "papel",
         header: "Papel",
         type: "text",
@@ -906,7 +927,7 @@ function ConexosPage() {
         "CONTRATO",
       ],
       [/^(participante)$/, "PESSOA"],
-      [/^(funcao|papel)$/, "ELENCO"],
+      [/^(funcao|considerarFuncao|papel)$/, "ELENCO"],
       [
         /^(contratoVendaInstrumento|contratoVendaNumeroSUse|contratoVendaTipo|contratoVendaInicioVigencia|contratoVendaTerminoVigencia|contratoVendaDataAssinatura|contratoVendaMoeda|contratoVendaIndice|contratoVendaPais|contratoVendaVendaBruta|contratoVendaTaxaConversao|contratoVendaDeducoes|contratoVendaValorBruto|contratoVendaValorLiquido|contratoVendaPercVenda|contratoVendaPercVendaParcial|contratoVendaObservacoes|licenciamentoOrcamento|licenciamentoOrdem|licenciamentoDataBase|licenciamentoObservacoes)$/,
         "LICENCIAMENTO",
@@ -1215,6 +1236,12 @@ function ConexosPage() {
       saveConexo({ funcaoId: (value as string) || null });
       return;
     }
+    // "Considerar função" é atributo da própria função (lookup); a edição
+    // atualiza o cadastro de Funções, refletindo em todos os conexos da função.
+    if (colId === "considerarFuncao") {
+      if (raw.funcaoId && value) funcoesStore.update(raw.funcaoId, { extra: { considerar: value } });
+      return;
+    }
     if (colId === "origemDespesa") {
       saveConexo({ origemDespesaId: (value as string) || null });
       return;
@@ -1399,53 +1426,60 @@ function ConexosPage() {
   ) => {
     const value = (rawValue ?? "").trim();
     if (!value) return;
-    const idByNome = (list: Array<{ id: string; nome: string }>) =>
-      list.find((x) => x.nome.toLowerCase() === value.toLowerCase())?.id;
+    // Resolve por descrição (case-insensitive) ou CRIA o lookup (retroalimentação).
+    // Usa store.list() — reflete itens recém-criados de forma síncrona, dedupando
+    // dentro do mesmo lote sem duplicar descrição.
+    const resolveOrCreate = (store: {
+      list: () => Array<{ id: string; nome: string }>;
+      create: (i: { nome: string }) => { id: string };
+    }): string => {
+      const ex = store.list().find((x) => x.nome.toLowerCase() === value.toLowerCase());
+      return ex ? ex.id : store.create({ nome: value }).id;
+    };
 
-    // Colunas de lista (a planilha traz o nome → converte para id)
+    // Colunas de lista (a planilha traz o nome → resolve/cria e converte para id)
     if (colId === "tipoObra") {
-      const id = idByNome(tiposObra);
-      if (id) applyEdit(rowId, "tipoObra", id, rowsSource);
+      applyEdit(rowId, "tipoObra", resolveOrCreate(tiposObraStore), rowsSource);
       return;
     }
     if (colId === "funcao") {
-      const id = idByNome(funcoes);
+      // Função NOVA exige "Considerar função" (classificação) — só disponível no
+      // fluxo de criação. Na atualização, resolve apenas funções já existentes.
+      const id = funcoes.find((x) => x.nome.toLowerCase() === value.toLowerCase())?.id;
       if (id) applyEdit(rowId, "funcao", id, rowsSource);
       return;
     }
+    if (colId === "considerarFuncao") {
+      const v = mapConsiderar(value);
+      if (v) applyEdit(rowId, "considerarFuncao", v, rowsSource);
+      return;
+    }
     if (colId === "licenciamentoOrcamento" || colId === "reexibicaoOrcamento") {
-      const id = idByNome(orcamentos);
-      if (id) applyEdit(rowId, colId, id, rowsSource);
+      applyEdit(rowId, colId, resolveOrCreate(orcamentoStore), rowsSource);
       return;
     }
     if (colId === "origemDespesa") {
-      const id = idByNome(origens);
-      if (id) applyEdit(rowId, "origemDespesa", id, rowsSource);
+      applyEdit(rowId, "origemDespesa", resolveOrCreate(origemDespesaStore), rowsSource);
       return;
     }
     if (colId === "situacao") {
-      const id = idByNome(situacoes);
-      if (id) applyEdit(rowId, "situacao", id, rowsSource);
+      applyEdit(rowId, "situacao", resolveOrCreate(situacoesPagamentoStore), rowsSource);
       return;
     }
     if (colId === "tipoSolicitacao") {
-      const id = idByNome(tiposSol);
-      if (id) applyEdit(rowId, "tipoSolicitacao", id, rowsSource);
+      applyEdit(rowId, "tipoSolicitacao", resolveOrCreate(tiposSolicitacaoStore), rowsSource);
       return;
     }
     if (colId === "contratoSaMoeda" || colId === "contratoVendaMoeda") {
-      const id = idByNome(moedas);
-      if (id) applyEdit(rowId, colId, id, rowsSource);
+      applyEdit(rowId, colId, resolveOrCreate(moedasStore), rowsSource);
       return;
     }
     if (colId === "contratoSaIndice" || colId === "contratoVendaIndice") {
-      const id = idByNome(indices);
-      if (id) applyEdit(rowId, colId, id, rowsSource);
+      applyEdit(rowId, colId, resolveOrCreate(indicesReajusteStore), rowsSource);
       return;
     }
     if (colId === "contratoSaPais" || colId === "contratoVendaPais") {
-      const id = idByNome(paises);
-      if (id) applyEdit(rowId, colId, id, rowsSource);
+      applyEdit(rowId, colId, resolveOrCreate(paisesStore), rowsSource);
       return;
     }
 
@@ -1562,6 +1596,26 @@ function ConexosPage() {
       const toCreate = importResult.toCreate;
       const toUpdate = importResult.toUpdate;
 
+      // ── 0. VALIDAÇÃO: função NOVA exige "Considerar função" ─────────────────
+      // (regra obrigatória: sem classificação não criamos a função no import)
+      {
+        const funcExistentes = new Set(funcoes.map((f) => f.nome.toLowerCase()));
+        const semConsiderar = new Set<string>();
+        for (const c of toCreate) {
+          const fn = (c.cells?.funcao ?? "").trim();
+          if (fn && !funcExistentes.has(fn.toLowerCase()) && !mapConsiderar(c.cells?.considerarFuncao))
+            semConsiderar.add(fn);
+        }
+        if (semConsiderar.size > 0) {
+          setImportApplying(false);
+          toast.error(
+            `Importação cancelada: informe "Considerar função" (Elenco artístico / Direção-criação) ` +
+              `para a(s) função(ões) nova(s): ${[...semConsiderar].join(", ")}.`,
+          );
+          return;
+        }
+      }
+
       // ── 1. PESSOAS novas (dedupe por nome) ──────────────────────────────────
       const pessoaIdByName = new Map<string, string>();
       const pessoasNovas: Pessoa[] = [];
@@ -1597,14 +1651,18 @@ function ConexosPage() {
         lookupSaves.push(upsertMoeda({ data: m }));
       }
       const funcaoIdByNome = new Map<string, string>();
-      const resolveFuncaoId = (nome?: string): string | undefined => {
+      const resolveFuncaoId = (nome?: string, considerar?: string): string | undefined => {
         const n = (nome ?? "").trim();
         if (!n) return undefined;
         const low = n.toLowerCase();
         const ex = funcoes.find((f) => f.nome.toLowerCase() === low);
         if (ex) return ex.id;
         if (funcaoIdByNome.has(low)) return funcaoIdByNome.get(low);
-        const nova = funcoesStore.create({ nome: n });
+        const cons = mapConsiderar(considerar);
+        const nova = funcoesStore.create({
+          nome: n,
+          extra: cons ? { considerar: cons } : undefined,
+        });
         funcaoIdByNome.set(low, nova.id);
         lookupSaves.push(upsertFuncao({ data: nova }));
         return nova.id;
@@ -1620,10 +1678,19 @@ function ConexosPage() {
         lookupSaves.push(upsertTipoObra({ data: nova }));
         return nova.id;
       };
+      // Orçamento: resolve por descrição ou CRIA (código sequencial automático).
+      const orcamentoIdByNome = new Map<string, string>();
       const resolveOrcamentoId = (nome?: string): string | undefined => {
         const n = (nome ?? "").trim();
         if (!n) return undefined;
-        return orcamentos.find((o) => o.nome.toLowerCase() === n.toLowerCase())?.id;
+        const low = n.toLowerCase();
+        const ex = orcamentos.find((o) => o.nome.toLowerCase() === low);
+        if (ex) return ex.id;
+        if (orcamentoIdByNome.has(low)) return orcamentoIdByNome.get(low);
+        const nova = orcamentoStore.create({ nome: n });
+        orcamentoIdByNome.set(low, nova.id);
+        lookupSaves.push(upsertOrcamento({ data: nova }));
+        return nova.id;
       };
       // Moeda/País/Índice por nome (cria se faltar) — para retroalimentar os
       // campos de contrato vindos da planilha.
@@ -1820,7 +1887,7 @@ function ConexosPage() {
           });
           contratoSAIdByRow.set(row, contratoSAId);
 
-          const funcaoId = resolveFuncaoId(cells.funcao);
+          const funcaoId = resolveFuncaoId(cells.funcao, cells.considerarFuncao);
           funcaoIdByRow.set(row, funcaoId);
 
           if (contratoSAId && pessoaId && funcaoId) {

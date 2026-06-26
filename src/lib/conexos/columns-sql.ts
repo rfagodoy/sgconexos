@@ -137,6 +137,11 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   // Pessoa / elenco
   participante: T("pe.nome"),
   funcao: ENUM("fn.nome"),
+  considerarFuncao: ENUM(
+    `(case fn.extra->>'considerar' ` +
+      `when 'ELENCO_ARTISTICO' then 'Elenco artístico' ` +
+      `when 'DIRECAO_CRIACAO' then 'Direção/criação' else '' end)`,
+  ),
   papel: T("c.papel"),
 
   // Contrato de venda

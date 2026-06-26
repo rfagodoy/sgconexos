@@ -58,9 +58,10 @@ export interface ConexoRow {
   contratoSaObservacoes:       string;
 
   // ── PESSOA / ELENCO ───────────────────────────────────────────────────────
-  participante: string;
-  funcao:       string;
-  papel:        string;
+  participante:     string;
+  funcao:           string;
+  considerarFuncao: string;
+  papel:            string;
 
   // ── CONTRATO VENDA ────────────────────────────────────────────────────────
   contratoVendaInstrumento: string;
@@ -260,6 +261,12 @@ export function buildRow(c: Conexo, deps: DeriveDeps, idx: DeriveIndex = makeInd
 
     participante: pessoa?.nome ?? "",
     funcao:       funcao?.nome ?? "",
+    considerarFuncao:
+      funcao?.extra?.considerar === "ELENCO_ARTISTICO"
+        ? "Elenco artístico"
+        : funcao?.extra?.considerar === "DIRECAO_CRIACAO"
+          ? "Direção/criação"
+          : "",
     papel:        c.papel ?? "",
 
     contratoVendaInstrumento: contratoVenda?.instrumentoLicenciamento ?? "",
