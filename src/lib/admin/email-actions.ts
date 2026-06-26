@@ -3,21 +3,22 @@ import { z } from "zod";
 
 // ─── Geração de senha ─────────────────────────────────────────────────────────
 
-const UPPER   = "ABCDEFGHJKLMNPQRSTUVWXYZ";   // sem I e O (confusos)
-const LOWER   = "abcdefghjkmnpqrstuvwxyz";    // sem i, l, o
-const DIGITS  = "23456789";                    // sem 0 e 1
+const UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ"; // sem I e O (confusos)
+const LOWER = "abcdefghjkmnpqrstuvwxyz"; // sem i, l, o
+const DIGITS = "23456789"; // sem 0 e 1
 const SPECIAL = "!@#$%&*";
 
 export function generatePassword(length = 12): string {
   const pool = UPPER + LOWER + DIGITS + SPECIAL;
   const required = [
-    UPPER  [Math.floor(Math.random() * UPPER.length)],
-    LOWER  [Math.floor(Math.random() * LOWER.length)],
-    DIGITS [Math.floor(Math.random() * DIGITS.length)],
+    UPPER[Math.floor(Math.random() * UPPER.length)],
+    LOWER[Math.floor(Math.random() * LOWER.length)],
+    DIGITS[Math.floor(Math.random() * DIGITS.length)],
     SPECIAL[Math.floor(Math.random() * SPECIAL.length)],
   ];
-  const rest = Array.from({ length: length - 4 }, () =>
-    pool[Math.floor(Math.random() * pool.length)]
+  const rest = Array.from(
+    { length: length - 4 },
+    () => pool[Math.floor(Math.random() * pool.length)],
   );
   return [...required, ...rest].sort(() => Math.random() - 0.5).join("");
 }
@@ -25,32 +26,44 @@ export function generatePassword(length = 12): string {
 // ─── Server function de envio ────────────────────────────────────────────────
 
 export const sendWelcomeEmail = createServerFn({ method: "POST" })
-  .validator(z.object({
-    name:     z.string(),
-    email:    z.string().email(),
-    login:    z.string(),
-    password: z.string(),
-  }))
+  .validator(
+    z.object({
+      name: z.string(),
+      email: z.string().email(),
+      login: z.string(),
+      password: z.string(),
+    }),
+  )
   .handler(async ({ data }) => {
     const nodemailer = await import("nodemailer");
 
     // Prioridade: configuração salva no banco → variáveis de ambiente
-    const { db }              = await import("@/db");
-    const { userPreferences } = await import("@/db/schema");
-    const { eq, and }         = await import("drizzle-orm");
-    const rows = await db.select().from(userPreferences)
-      .where(and(eq(userPreferences.userId, "system"), eq(userPreferences.key, "smtp")));
-    type SmtpCfg = { host: string; port: number; secure: boolean; user: string; pass: string; from: string };
-    const dbCfg  = (rows[0]?.value ?? null) as SmtpCfg | null;
-    const host   = dbCfg?.host   ?? process.env.SMTP_HOST;
-    const port   = dbCfg?.port   ?? Number(process.env.SMTP_PORT ?? 587);
-    const secure = dbCfg?.secure ?? (process.env.SMTP_SECURE === "true");
-    const user   = dbCfg?.user   ?? process.env.SMTP_USER;
-    const pass   = dbCfg?.pass   ?? process.env.SMTP_PASS;
-    const from   = dbCfg?.from   ?? process.env.SMTP_FROM ?? user;
+    const { queryOne } = await import("@/db/client");
+    type SmtpCfg = {
+      host: string;
+      port: number;
+      secure: boolean;
+      user: string;
+      pass: string;
+      from: string;
+    };
+    // `value` é NVARCHAR(MAX) com a config SMTP serializada em JSON.
+    const row = await queryOne<{ value: string }>(
+      `SELECT value FROM user_preferences WHERE user_id = @p0 AND [key] = @p1`,
+      ["system", "smtp"],
+    );
+    const dbCfg = row ? (JSON.parse(row.value) as SmtpCfg) : null;
+    const host = dbCfg?.host ?? process.env.SMTP_HOST;
+    const port = dbCfg?.port ?? Number(process.env.SMTP_PORT ?? 587);
+    const secure = dbCfg?.secure ?? process.env.SMTP_SECURE === "true";
+    const user = dbCfg?.user ?? process.env.SMTP_USER;
+    const pass = dbCfg?.pass ?? process.env.SMTP_PASS;
+    const from = dbCfg?.from ?? process.env.SMTP_FROM ?? user;
 
     if (!host || !user || !pass) {
-      throw new Error("SMTP não configurado. Acesse Administração → Configurações para preencher os dados do servidor de e-mail.");
+      throw new Error(
+        "SMTP não configurado. Acesse Administração → Configurações para preencher os dados do servidor de e-mail.",
+      );
     }
 
     const transporter = nodemailer.createTransport({ host, port, secure, auth: { user, pass } });

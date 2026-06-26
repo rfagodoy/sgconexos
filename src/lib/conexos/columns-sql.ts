@@ -1,9 +1,9 @@
-// Mapa único coluna→SQL para a grade de Conexos server-side.
+// Mapa único coluna→SQL (T-SQL / SQL Server) para a grade de Conexos server-side.
 //
 // Espelha `buildRow` (derive.ts): cada coluna da grade corresponde a uma
 // expressão SQL sobre o JOIN montado em `listConexosPage` (actions.ts).
 // As expressões são CONSTANTES (apenas alias.coluna / SQL fixo) — portanto
-// seguras para `sql.raw`. Todo operando de filtro vai por bind param.
+// seguras para interpolar no texto. Todo operando de filtro vai por bind param.
 //
 // Aliases de tabela usados pela query (ver actions.ts):
 //   c=conexos  p=produtos  tob=tipos_obra  csa=contratos(SA: c.contrato_id)
@@ -31,12 +31,12 @@ export interface ColMeta {
 // vínculo explícito → match parcial por termo → rótulo padrão.
 const ORIGEM_DESPESA_EXPR = `COALESCE(
   od.nome,
-  (SELECT o2.nome FROM origem_despesa o2
+  (SELECT TOP 1 o2.nome FROM origem_despesa o2
      WHERE lower(o2.nome) LIKE CASE c.origem
        WHEN 'VENDA' THEN '%venda%'
        WHEN 'REEXIBICAO' THEN '%reexib%'
        ELSE '%importa%' END
-     ORDER BY length(o2.nome) LIMIT 1),
+     ORDER BY LEN(o2.nome)),
   CASE c.origem
     WHEN 'VENDA' THEN 'Venda'
     WHEN 'REEXIBICAO' THEN 'Reexibição'
@@ -84,10 +84,10 @@ const TIPO_CONTRATO = (alias: string) =>
 // usuário —, portanto seguras para sql.raw. Reaproveita aliases internos
 // (cp_/pe_) pois cada subquery tem escopo próprio.
 const PARTE = (alias: string, papel: "CONTRATANTE" | "CONTRATADA" | "INTERVENIENTE") =>
-  `(select pe_${alias}.nome from contrato_partes cp_${alias} ` +
+  `(select top 1 pe_${alias}.nome from contrato_partes cp_${alias} ` +
   `join pessoas pe_${alias} on pe_${alias}.id = cp_${alias}.pessoa_id ` +
   `where cp_${alias}.contrato_id = ${alias}.id and cp_${alias}.papel = '${papel}' ` +
-  `order by cp_${alias}.id limit 1)`;
+  `order by cp_${alias}.id)`;
 
 // Parte unificada: contrato de Venda (cv) tem precedência; se ausente, cai no
 // contrato de Serviços Artísticos (csa). Mesma regra do "cliente" em derive.ts.
@@ -100,9 +100,9 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
     type: "text",
     sortable: true,
     filterable: true,
-    // Ordena pelo valor numérico do id (são inteiros em texto). O cast é
-    // guardado por regex para tolerar ids não numéricos (ficam por último).
-    sortExpr: "(case when c.id ~ '^[0-9]+$' then c.id::bigint else null end)",
+    // Ordena pelo valor numérico do id (são inteiros em texto). TRY_CAST
+    // devolve NULL para ids não numéricos (ficam por último no order by).
+    sortExpr: "TRY_CAST(c.id AS BIGINT)",
   },
   origemDespesa: T(ORIGEM_DESPESA_EXPR),
 
@@ -138,7 +138,7 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   participante: T("pe.nome"),
   funcao: ENUM("fn.nome"),
   considerarFuncao: ENUM(
-    `(case fn.extra->>'considerar' ` +
+    `(case JSON_VALUE(fn.extra, '$.considerar') ` +
       `when 'ELENCO_ARTISTICO' then 'Elenco artístico' ` +
       `when 'DIRECAO_CRIACAO' then 'Direção/criação' else '' end)`,
   ),
@@ -185,7 +185,7 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
 /** Coluna "bloqueado" (derivada) — usada como flag, não filtrável pelo usuário.
  *  Bloqueio é APENAS o flag explícito do conexo; a situação de pagamento
  *  ("pago") não trava mais o registro. */
-export const BLOQUEADO_EXPR = "COALESCE(c.bloqueado, false)";
+export const BLOQUEADO_EXPR = "CONVERT(bit, COALESCE(c.bloqueado, 0))";
 
 export type ResolvedCol =
   | { kind: "native"; meta: ColMeta }
@@ -194,7 +194,8 @@ export type ResolvedCol =
 
 /**
  * Resolve um id de coluna da grade. Colunas customizadas têm id `cf:<tech>` e
- * são lidas de conexos.custom_fields (JSONB); o `tech` SEMPRE vai por bind param.
+ * são lidas de conexos.custom_fields (JSON em NVARCHAR(MAX)) via JSON_VALUE; o
+ * `tech` é validado por whitelist (ver colExprFor em actions.ts).
  */
 export function resolveColMeta(colId: string, customType: ColType = "text"): ResolvedCol {
   if (colId.startsWith("cf:")) {

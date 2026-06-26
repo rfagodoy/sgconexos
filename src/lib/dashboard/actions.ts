@@ -1,6 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import { sql } from "drizzle-orm";
-import { db } from "@/db";
+import { query } from "@/db/client";
 
 // Resumo do dashboard calculado por agregação no banco — não traz nenhuma
 // linha de conexos/contratos/produtos/pessoas para o cliente.
@@ -18,38 +17,53 @@ export interface DashboardResumo {
   totalPessoas: number;
 }
 
+// Linhas devolvidas pelas agregações (snake_case do T-SQL).
+type ResumoRow = {
+  total: number;
+  venda: number;
+  reexibicao: number;
+  importacao: number;
+  total_pagar_reex: number;
+  total_pagar_venda: number;
+  valor_pago: number;
+  dc_aberto: number;
+};
+
+type ContagemRow = { n: number };
+
 export const getDashboardResumo = createServerFn({ method: "GET" }).handler(
   async (): Promise<DashboardResumo> => {
+    // SQL Server não tem a cláusula FILTER do Postgres — usamos SUM(CASE WHEN).
     const [cx, ct, pr, pe] = await Promise.all([
-      db.execute(sql`
+      query<ResumoRow>(`
         SELECT
-          count(*)::int                                                   AS total,
-          count(*) FILTER (WHERE origem = 'VENDA')::int                   AS venda,
-          count(*) FILTER (WHERE origem = 'REEXIBICAO')::int              AS reexibicao,
-          count(*) FILTER (WHERE origem = 'IMPORTACAO')::int              AS importacao,
-          COALESCE(sum(total_pagar_reexibicao), 0)::float8                AS total_pagar_reex,
-          COALESCE(sum(total_pagar_venda), 0)::float8                     AS total_pagar_venda,
-          COALESCE(sum(valor_pago), 0)::float8                            AS valor_pago,
-          (COALESCE(sum(dc_bruto), 0) - COALESCE(sum(dc_pagos), 0))::float8 AS dc_aberto
+          COUNT(*)                                                          AS total,
+          SUM(CASE WHEN origem = 'VENDA'      THEN 1 ELSE 0 END)            AS venda,
+          SUM(CASE WHEN origem = 'REEXIBICAO' THEN 1 ELSE 0 END)            AS reexibicao,
+          SUM(CASE WHEN origem = 'IMPORTACAO' THEN 1 ELSE 0 END)            AS importacao,
+          COALESCE(SUM(total_pagar_reexibicao), 0)                          AS total_pagar_reex,
+          COALESCE(SUM(total_pagar_venda), 0)                              AS total_pagar_venda,
+          COALESCE(SUM(valor_pago), 0)                                     AS valor_pago,
+          (COALESCE(SUM(dc_bruto), 0) - COALESCE(SUM(dc_pagos), 0))         AS dc_aberto
         FROM conexos
       `),
-      db.execute(sql`SELECT count(*)::int AS n FROM contratos`),
-      db.execute(sql`SELECT count(*)::int AS n FROM produtos`),
-      db.execute(sql`SELECT count(*)::int AS n FROM pessoas`),
+      query<ContagemRow>(`SELECT COUNT(*) AS n FROM contratos`),
+      query<ContagemRow>(`SELECT COUNT(*) AS n FROM produtos`),
+      query<ContagemRow>(`SELECT COUNT(*) AS n FROM pessoas`),
     ]);
 
-    const r = cx.rows[0] as Record<string, unknown>;
-    const n = (row: { rows: Record<string, unknown>[] }) => Number(row.rows[0]?.n ?? 0);
+    const r = cx[0];
+    const n = (rows: ContagemRow[]) => Number(rows[0]?.n ?? 0);
 
     return {
-      total: Number(r.total),
-      venda: Number(r.venda),
-      reexibicao: Number(r.reexibicao),
-      importacao: Number(r.importacao),
-      totalPagarReex: Number(r.total_pagar_reex),
-      totalPagarVenda: Number(r.total_pagar_venda),
-      valorPago: Number(r.valor_pago),
-      dcAberto: Number(r.dc_aberto),
+      total: Number(r?.total ?? 0),
+      venda: Number(r?.venda ?? 0),
+      reexibicao: Number(r?.reexibicao ?? 0),
+      importacao: Number(r?.importacao ?? 0),
+      totalPagarReex: Number(r?.total_pagar_reex ?? 0),
+      totalPagarVenda: Number(r?.total_pagar_venda ?? 0),
+      valorPago: Number(r?.valor_pago ?? 0),
+      dcAberto: Number(r?.dc_aberto ?? 0),
       totalContratos: n(ct),
       totalProdutos: n(pr),
       totalPessoas: n(pe),

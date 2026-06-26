@@ -16,6 +16,11 @@
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 
+/* ─── SEQUENCE de ids de conexos ─────────────────────────────────────────────
+   Os ids de `conexos` são inteiros sequenciais (em texto), reservados pelo
+   servidor (reserveConexoIds). Substitui o `conexos_id_seq` do Postgres. */
+CREATE SEQUENCE conexos_id_seq AS BIGINT START WITH 1 INCREMENT BY 1;
+
 /* ─── LOOKUPS (sem FKs) ──────────────────────────────────────────────────── */
 
 CREATE TABLE tipos_solicitacao (

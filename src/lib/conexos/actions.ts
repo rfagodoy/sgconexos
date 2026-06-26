@@ -1,13 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
-import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/db";
-import { conexos as conexosTable, conexosAudit as auditTable } from "@/db/schema";
+import { query, queryOne, execute, withTransaction } from "@/db/client";
 import type { Conexo, ConexoAudit, OrigemConexo } from "./types";
 import type { BaseCalculoTipo } from "./calc";
 import type { ConexoRow } from "./derive";
 import { CONEXO_COLUMNS, BLOQUEADO_EXPR, resolveColMeta, type ColType } from "./columns-sql";
-import { buildColumnFilter, escapeLike, type FilterValue } from "./filter-sql";
+import { buildColumnFilter, escapeLike, ParamBag, type FilterValue } from "./filter-sql";
 
 // ─── Schemas Zod ─────────────────────────────────────────────────────────────
 
@@ -89,9 +87,186 @@ const auditSchema = z.object({
   avisos: z.number().int().optional().nullable(),
 });
 
+// ─── Mapa coluna camelCase → coluna física (snake_case) ──────────────────────
+// Fonte única para inserts/updates/upserts de conexos. Ordem usada nos INSERTs.
+const CONEXO_COLS = [
+  ["id", "id"],
+  ["produtoId", "produto_id"],
+  ["contratoId", "contrato_id"],
+  ["elencoItemId", "elenco_item_id"],
+  ["pessoaId", "pessoa_id"],
+  ["funcaoId", "funcao_id"],
+  ["papel", "papel"],
+  ["origem", "origem"],
+  ["licenciamentoId", "licenciamento_id"],
+  ["reexibicaoId", "reexibicao_id"],
+  ["criadoEm", "criado_em"],
+  ["bloqueado", "bloqueado"],
+  ["complementoDeId", "complemento_de_id"],
+  ["motivoComplemento", "motivo_complemento"],
+  ["dataInicioGravacao", "data_inicio_gravacao"],
+  ["orcamentoId", "orcamento_id"],
+  ["origemDespesaId", "origem_despesa_id"],
+  ["tipoSolicitacaoId", "tipo_solicitacao_id"],
+  ["situacaoPagamentoId", "situacao_pagamento_id"],
+  ["indiceReajusteId", "indice_reajuste_id"],
+  ["empresaContratadaId", "empresa_contratada_id"],
+  ["cnpjCpf", "cnpj_cpf"],
+  ["numeroAP", "numero_ap"],
+  ["dataSolicitacao", "data_solicitacao"],
+  ["dataBaseAtualizacao", "data_base_atualizacao"],
+  ["observacoes", "observacoes"],
+  ["formaParticipacao", "forma_participacao"],
+  ["ordem", "ordem"],
+  ["baseCalculoTipo", "base_calculo_tipo"],
+  ["baseCalculo", "base_calculo"],
+  ["mediaCriacaoDirecao", "media_criacao_direcao"],
+  ["percSobreVenda", "perc_sobre_venda"],
+  ["percSobreReexibicao", "perc_sobre_reexibicao"],
+  ["percSobreReexibicaoParcial", "perc_sobre_reexibicao_parcial"],
+  ["percCalculado", "perc_calculado"],
+  ["mediaUltimas12", "media_ultimas_12"],
+  ["valorRetribuicaoMensal", "valor_retribuicao_mensal"],
+  ["totalPagoAplicacao", "total_pago_aplicacao"],
+  ["totalPagoAplicacaoElenco", "total_pago_aplicacao_elenco"],
+  ["totalPagarReexibicao", "total_pagar_reexibicao"],
+  ["totalPagarVenda", "total_pagar_venda"],
+  ["valorPagarReexibicaoDirCriacao", "valor_pagar_reexibicao_dir_criacao"],
+  ["valorPagarReexibicaoElenco", "valor_pagar_reexibicao_elenco"],
+  ["valorPagarVendaDirCriacao", "valor_pagar_venda_dir_criacao"],
+  ["valorPagarVendaElenco", "valor_pagar_venda_elenco"],
+  ["valorPago", "valor_pago"],
+  ["valorAtualizadoReexibicao", "valor_atualizado_reexibicao"],
+  ["valorAtualizadoReexibicaoMesCorrente", "valor_atualizado_reexibicao_mes_corrente"],
+  ["valorAtualizadoVenda", "valor_atualizado_venda"],
+  ["valorVariacaoReexibicao", "valor_variacao_reexibicao"],
+  ["valorVariacaoVenda", "valor_variacao_venda"],
+  ["variacao", "variacao"],
+  ["dcBruto", "dc_bruto"],
+  ["dcAbertoAte", "dc_aberto_ate"],
+  ["dcAberto", "dc_aberto"],
+  ["dcPagos", "dc_pagos"],
+  ["customFields", "custom_fields"],
+] as const satisfies ReadonlyArray<readonly [string, string]>;
+
+const CONEXO_DB_BY_CAMEL: Record<string, string> = Object.fromEntries(CONEXO_COLS);
+const CONEXO_SELECT_ALL = CONEXO_COLS.map(([camel, db]) => `${db} as [${camel}]`).join(", ");
+
+const AUDIT_COLS = [
+  ["id", "id"],
+  ["produtoId", "produto_id"],
+  ["origem", "origem"],
+  ["quantidade", "quantidade"],
+  ["detalhes", "detalhes"],
+  ["criadoEm", "criado_em"],
+  ["usuario", "usuario"],
+  ["usuarioNome", "usuario_nome"],
+  ["tipo", "tipo"],
+  ["arquivoNome", "arquivo_nome"],
+  ["erros", "erros"],
+  ["avisos", "avisos"],
+] as const satisfies ReadonlyArray<readonly [string, string]>;
+
+const AUDIT_SELECT_ALL = AUDIT_COLS.map(([camel, db]) => `${db} as [${camel}]`).join(", ");
+
+// ─── Tipos de linha (SELECT) ─────────────────────────────────────────────────
+// Refletem o que o driver mssql devolve: snake→camel via alias, timestamps como
+// Date, BIT como boolean, NVARCHAR(MAX) JSON (custom_fields) como string.
+
+interface ConexoSelectRow {
+  id: string;
+  produtoId: string;
+  contratoId: string | null;
+  elencoItemId: string | null;
+  pessoaId: string | null;
+  funcaoId: string | null;
+  papel: string | null;
+  origem: string;
+  licenciamentoId: string | null;
+  reexibicaoId: string | null;
+  criadoEm: Date | string;
+  bloqueado: boolean | null;
+  complementoDeId: string | null;
+  motivoComplemento: string | null;
+  dataInicioGravacao: string | null;
+  orcamentoId: string | null;
+  origemDespesaId: string | null;
+  tipoSolicitacaoId: string | null;
+  situacaoPagamentoId: string | null;
+  indiceReajusteId: string | null;
+  empresaContratadaId: string | null;
+  cnpjCpf: string | null;
+  numeroAP: string | null;
+  dataSolicitacao: string | null;
+  dataBaseAtualizacao: string | null;
+  observacoes: string | null;
+  formaParticipacao: string | null;
+  ordem: string | null;
+  baseCalculoTipo: string | null;
+  baseCalculo: number | null;
+  mediaCriacaoDirecao: number | null;
+  percSobreVenda: number | null;
+  percSobreReexibicao: number | null;
+  percSobreReexibicaoParcial: number | null;
+  percCalculado: number | null;
+  mediaUltimas12: number | null;
+  valorRetribuicaoMensal: number | null;
+  totalPagoAplicacao: number | null;
+  totalPagoAplicacaoElenco: number | null;
+  totalPagarReexibicao: number | null;
+  totalPagarVenda: number | null;
+  valorPagarReexibicaoDirCriacao: number | null;
+  valorPagarReexibicaoElenco: number | null;
+  valorPagarVendaDirCriacao: number | null;
+  valorPagarVendaElenco: number | null;
+  valorPago: number | null;
+  valorAtualizadoReexibicao: number | null;
+  valorAtualizadoReexibicaoMesCorrente: number | null;
+  valorAtualizadoVenda: number | null;
+  valorVariacaoReexibicao: number | null;
+  valorVariacaoVenda: number | null;
+  variacao: number | null;
+  dcBruto: number | null;
+  dcAbertoAte: string | null;
+  dcAberto: number | null;
+  dcPagos: number | null;
+  customFields: string | null; // JSON em NVARCHAR(MAX)
+}
+
+interface AuditSelectRow {
+  id: string;
+  produtoId: string;
+  origem: string;
+  quantidade: number;
+  detalhes: string | null;
+  criadoEm: Date | string;
+  usuario: string | null;
+  usuarioNome: string | null;
+  tipo: string | null;
+  arquivoNome: string | null;
+  erros: number | null;
+  avisos: number | null;
+}
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function mapConexo(row: typeof conexosTable.$inferSelect): Conexo {
+function toIso(v: Date | string): string {
+  return v instanceof Date ? v.toISOString() : String(v);
+}
+
+function parseCustomFields(
+  v: unknown,
+): Record<string, string | number | boolean | null> | undefined {
+  if (v == null || v === "") return undefined;
+  if (typeof v === "object") return v as Record<string, string | number | boolean | null>;
+  try {
+    return JSON.parse(v as string) as Record<string, string | number | boolean | null>;
+  } catch {
+    return undefined;
+  }
+}
+
+function mapConexo(row: ConexoSelectRow): Conexo {
   return {
     id: row.id,
     produtoId: row.produtoId,
@@ -103,7 +278,7 @@ function mapConexo(row: typeof conexosTable.$inferSelect): Conexo {
     origem: row.origem as OrigemConexo,
     licenciamentoId: row.licenciamentoId ?? undefined,
     reexibicaoId: row.reexibicaoId ?? undefined,
-    criadoEm: row.criadoEm instanceof Date ? row.criadoEm.toISOString() : String(row.criadoEm),
+    criadoEm: toIso(row.criadoEm),
     bloqueado: row.bloqueado ?? undefined,
     complementoDeId: row.complementoDeId ?? undefined,
     motivoComplemento: row.motivoComplemento ?? undefined,
@@ -149,19 +324,18 @@ function mapConexo(row: typeof conexosTable.$inferSelect): Conexo {
     dcAbertoAte: row.dcAbertoAte ?? undefined,
     dcAberto: row.dcAberto ?? undefined,
     dcPagos: row.dcPagos ?? undefined,
-    customFields:
-      (row.customFields as Record<string, string | number | boolean | null>) ?? undefined,
+    customFields: parseCustomFields(row.customFields),
   };
 }
 
-function mapAudit(row: typeof auditTable.$inferSelect): ConexoAudit {
+function mapAudit(row: AuditSelectRow): ConexoAudit {
   return {
     id: row.id,
     produtoId: row.produtoId,
     origem: row.origem as OrigemConexo,
     quantidade: row.quantidade,
     detalhes: row.detalhes ?? undefined,
-    criadoEm: row.criadoEm instanceof Date ? row.criadoEm.toISOString() : String(row.criadoEm),
+    criadoEm: toIso(row.criadoEm),
     usuario: row.usuario ?? undefined,
     usuarioNome: row.usuarioNome ?? undefined,
     tipo: (row.tipo as ConexoAudit["tipo"]) ?? undefined,
@@ -171,7 +345,8 @@ function mapAudit(row: typeof auditTable.$inferSelect): ConexoAudit {
   };
 }
 
-function conexoToRow(c: z.infer<typeof conexoSchema>) {
+// Converte o conexo validado num objeto de valores camelCase para escrita.
+function conexoToRow(c: z.infer<typeof conexoSchema>): Record<string, unknown> {
   return {
     id: c.id,
     produtoId: c.produtoId,
@@ -233,64 +408,29 @@ function conexoToRow(c: z.infer<typeof conexoSchema>) {
   };
 }
 
-// Colunas que podem ser atualizadas no upsert (exclui id e criadoEm)
-const CONEXO_UPDATE_SET = {
-  produtoId: sql`excluded.produto_id`,
-  contratoId: sql`excluded.contrato_id`,
-  elencoItemId: sql`excluded.elenco_item_id`,
-  pessoaId: sql`excluded.pessoa_id`,
-  funcaoId: sql`excluded.funcao_id`,
-  papel: sql`excluded.papel`,
-  origem: sql`excluded.origem`,
-  licenciamentoId: sql`excluded.licenciamento_id`,
-  reexibicaoId: sql`excluded.reexibicao_id`,
-  bloqueado: sql`excluded.bloqueado`,
-  complementoDeId: sql`excluded.complemento_de_id`,
-  motivoComplemento: sql`excluded.motivo_complemento`,
-  dataInicioGravacao: sql`excluded.data_inicio_gravacao`,
-  orcamentoId: sql`excluded.orcamento_id`,
-  origemDespesaId: sql`excluded.origem_despesa_id`,
-  tipoSolicitacaoId: sql`excluded.tipo_solicitacao_id`,
-  situacaoPagamentoId: sql`excluded.situacao_pagamento_id`,
-  indiceReajusteId: sql`excluded.indice_reajuste_id`,
-  empresaContratadaId: sql`excluded.empresa_contratada_id`,
-  cnpjCpf: sql`excluded.cnpj_cpf`,
-  numeroAP: sql`excluded.numero_ap`,
-  dataSolicitacao: sql`excluded.data_solicitacao`,
-  dataBaseAtualizacao: sql`excluded.data_base_atualizacao`,
-  observacoes: sql`excluded.observacoes`,
-  formaParticipacao: sql`excluded.forma_participacao`,
-  ordem: sql`excluded.ordem`,
-  baseCalculoTipo: sql`excluded.base_calculo_tipo`,
-  baseCalculo: sql`excluded.base_calculo`,
-  mediaCriacaoDirecao: sql`excluded.media_criacao_direcao`,
-  percSobreVenda: sql`excluded.perc_sobre_venda`,
-  percSobreReexibicao: sql`excluded.perc_sobre_reexibicao`,
-  percSobreReexibicaoParcial: sql`excluded.perc_sobre_reexibicao_parcial`,
-  percCalculado: sql`excluded.perc_calculado`,
-  mediaUltimas12: sql`excluded.media_ultimas_12`,
-  valorRetribuicaoMensal: sql`excluded.valor_retribuicao_mensal`,
-  totalPagoAplicacao: sql`excluded.total_pago_aplicacao`,
-  totalPagoAplicacaoElenco: sql`excluded.total_pago_aplicacao_elenco`,
-  totalPagarReexibicao: sql`excluded.total_pagar_reexibicao`,
-  totalPagarVenda: sql`excluded.total_pagar_venda`,
-  valorPagarReexibicaoDirCriacao: sql`excluded.valor_pagar_reexibicao_dir_criacao`,
-  valorPagarReexibicaoElenco: sql`excluded.valor_pagar_reexibicao_elenco`,
-  valorPagarVendaDirCriacao: sql`excluded.valor_pagar_venda_dir_criacao`,
-  valorPagarVendaElenco: sql`excluded.valor_pagar_venda_elenco`,
-  valorPago: sql`excluded.valor_pago`,
-  valorAtualizadoReexibicao: sql`excluded.valor_atualizado_reexibicao`,
-  valorAtualizadoReexibicaoMesCorrente: sql`excluded.valor_atualizado_reexibicao_mes_corrente`,
-  valorAtualizadoVenda: sql`excluded.valor_atualizado_venda`,
-  valorVariacaoReexibicao: sql`excluded.valor_variacao_reexibicao`,
-  valorVariacaoVenda: sql`excluded.valor_variacao_venda`,
-  variacao: sql`excluded.variacao`,
-  dcBruto: sql`excluded.dc_bruto`,
-  dcAbertoAte: sql`excluded.dc_aberto_ate`,
-  dcAberto: sql`excluded.dc_aberto`,
-  dcPagos: sql`excluded.dc_pagos`,
-  customFields: sql`excluded.custom_fields`,
-};
+// Valor de bind para uma coluna: custom_fields vai como JSON serializado.
+function conexoBindValue(camel: string, row: Record<string, unknown>): unknown {
+  const v = row[camel];
+  if (camel === "customFields") return v == null ? null : JSON.stringify(v);
+  return v ?? null;
+}
+
+function auditToRow(a: z.infer<typeof auditSchema>): Record<string, unknown> {
+  return {
+    id: a.id,
+    produtoId: a.produtoId,
+    origem: a.origem,
+    quantidade: a.quantidade,
+    detalhes: a.detalhes ?? null,
+    criadoEm: new Date(a.criadoEm),
+    usuario: a.usuario ?? null,
+    usuarioNome: a.usuarioNome ?? null,
+    tipo: a.tipo ?? null,
+    arquivoNome: a.arquivoNome ?? null,
+    erros: a.erros ?? null,
+    avisos: a.avisos ?? null,
+  };
+}
 
 function chunks<T>(arr: T[], size: number): T[][] {
   const result: T[][] = [];
@@ -298,22 +438,73 @@ function chunks<T>(arr: T[], size: number): T[][] {
   return result;
 }
 
+type Exec = (text: string, params?: readonly unknown[]) => Promise<number>;
+
+// Upsert de UM conexo por id: atualiza tudo (menos id/criado_em); se não existe,
+// insere. Equivale ao onConflictDoUpdate do Drizzle.
+function buildConexoUpsert(row: Record<string, unknown>): { text: string; params: unknown[] } {
+  const bag = new ParamBag();
+  const pId = bag.add(conexoBindValue("id", row));
+  const updatable = CONEXO_COLS.filter(([c]) => c !== "id" && c !== "criadoEm");
+  const ph = updatable.map(([camel]) => bag.add(conexoBindValue(camel, row)));
+  const pCriado = bag.add(conexoBindValue("criadoEm", row));
+  const setClause = updatable.map(([, db], i) => `${db} = ${ph[i]}`).join(", ");
+  const insertCols = ["id", ...updatable.map(([, db]) => db), "criado_em"];
+  const insertVals = [pId, ...ph, pCriado];
+  const text =
+    `update conexos set ${setClause} where id = ${pId}; ` +
+    `if @@rowcount = 0 insert into conexos (${insertCols.join(", ")}) values (${insertVals.join(", ")});`;
+  return { text, params: bag.params };
+}
+
+// INSERT multi-linha de conexos, em blocos que respeitam o teto de ~2100
+// parâmetros do SQL Server (57 colunas → 30 linhas ≈ 1710 params).
+const CONEXO_INSERT_CHUNK = 30;
+async function insertConexosChunked(rows: Record<string, unknown>[], exec: Exec): Promise<void> {
+  const cols = CONEXO_COLS.map(([, db]) => db);
+  for (const chunk of chunks(rows, CONEXO_INSERT_CHUNK)) {
+    const bag = new ParamBag();
+    const valuesSql = chunk
+      .map(
+        (r) => `(${CONEXO_COLS.map(([camel]) => bag.add(conexoBindValue(camel, r))).join(", ")})`,
+      )
+      .join(", ");
+    await exec(`insert into conexos (${cols.join(", ")}) values ${valuesSql}`, bag.params);
+  }
+}
+
+// INSERT de auditoria ignorando ids já existentes (≡ onConflictDoNothing).
+const AUDIT_INSERT_CHUNK = 150;
+async function insertAuditIgnore(rows: Record<string, unknown>[], exec: Exec): Promise<void> {
+  const cols = AUDIT_COLS.map(([, db]) => db);
+  for (const chunk of chunks(rows, AUDIT_INSERT_CHUNK)) {
+    const bag = new ParamBag();
+    const valuesSql = chunk
+      .map((r) => `(${AUDIT_COLS.map(([camel]) => bag.add(r[camel] ?? null)).join(", ")})`)
+      .join(", ");
+    const text =
+      `insert into conexos_audit (${cols.join(", ")}) ` +
+      `select v.${cols.join(", v.")} from (values ${valuesSql}) as v(${cols.join(", ")}) ` +
+      `where not exists (select 1 from conexos_audit a where a.id = v.id)`;
+    await exec(text, bag.params);
+  }
+}
+
 // ─── Server functions ─────────────────────────────────────────────────────────
 
 export const listConexos = createServerFn({ method: "GET" }).handler(async () => {
-  // Ordena por ID numérico (os IDs são inteiros sequenciais em texto): ordena
-  // por comprimento e depois pelo valor, evitando ordem lexicográfica (1,10,2…).
-  const rows = await db
-    .select()
-    .from(conexosTable)
-    .orderBy(sql`length(${conexosTable.id}), ${conexosTable.id}`);
+  // Ordena por ID numérico (inteiros sequenciais em texto): comprimento e depois
+  // valor, evitando ordem lexicográfica (1,10,2…).
+  const rows = await query<ConexoSelectRow>(
+    `select ${CONEXO_SELECT_ALL} from conexos order by len(id), id`,
+  );
   return rows.map(mapConexo);
 });
 
 // ─── Grade server-side (paginação/filtro/ordenação/totais/export) ──────────────
 
 // JOIN que reproduz buildRow (derive.ts). Aliases fixos batem com columns-sql.ts.
-const CONEXO_FROM = sql.raw(`
+const CONEXO_FROM = `
   from conexos c
   join produtos p on p.id = c.produto_id
   left join tipos_obra tob on tob.id = p.tipo_obra_id
@@ -334,13 +525,11 @@ const CONEXO_FROM = sql.raw(`
   left join moedas mcv on mcv.id = cv.moeda_id
   left join paises pcv on pcv.id = cv.pais_origem_id
   left join indices_reajuste icv on icv.id = cv.indice_reajuste_id
-`);
+`;
 
-// Linhas ENXUTAS: em vez do conexo inteiro (~57 campos) no _raw, trazemos só o
-// necessário para a grade — campos exibidos + ids para roteamento de edição +
-// customFields (colunas do usuário). Os campos completos (financeiros etc.) são
-// buscados sob demanda (getConexoById) só quando se edita/estorna/rateia/duplica.
-// Isso reduz payload e memória do navegador no "Todos" com centenas de milhares.
+// Linhas ENXUTAS: só o necessário para a grade — campos exibidos + ids para
+// roteamento de edição + customFields. Os campos completos vêm sob demanda
+// (getConexoById) ao editar/estornar/ratear/duplicar.
 const LEAN_RAW: Record<string, string> = {
   _produtoId: "produto_id",
   _contratoId: "contrato_id",
@@ -352,26 +541,17 @@ const LEAN_RAW: Record<string, string> = {
   _origem: "origem",
   _customFields: "custom_fields",
 };
-const SELECT_LIST = sql.join(
-  [
-    ...Object.entries(LEAN_RAW).map(
-      ([alias, col]) => sql`${sql.raw(`c.${col}`)} as ${sql.raw(`"${alias}"`)}`,
-    ),
-    ...Object.entries(CONEXO_COLUMNS).map(
-      ([colId, meta]) => sql`${sql.raw(meta.expr)} as ${sql.raw(`"${colId}"`)}`,
-    ),
-    sql`${sql.raw(BLOQUEADO_EXPR)} as "_bloqueado"`,
-  ],
-  sql`, `,
-);
+const SELECT_LIST = [
+  ...Object.entries(LEAN_RAW).map(([alias, col]) => `c.${col} as [${alias}]`),
+  ...Object.entries(CONEXO_COLUMNS).map(([colId, meta]) => `${meta.expr} as [${colId}]`),
+  `${BLOQUEADO_EXPR} as [_bloqueado]`,
+].join(", ");
 
 const ORIGEM_LABEL = (o: OrigemConexo) =>
   o === "VENDA" ? "Venda" : o === "REEXIBICAO" ? "Reexibição" : "Importação";
 
 function mapPageRow(row: Record<string, unknown>): ConexoRow {
   const origem = row._origem as OrigemConexo;
-  // _raw enxuto: ids + customFields. Suficiente para roteamento de edição e
-  // exibição de colunas customizadas; o restante vem via getConexoById.
   const raw = {
     id: row.id as string,
     produtoId: (row._produtoId as string | null) ?? "",
@@ -384,13 +564,14 @@ function mapPageRow(row: Record<string, unknown>): ConexoRow {
     licenciamentoId: (row._licenciamentoId as string | null) ?? undefined,
     reexibicaoId: (row._reexibicaoId as string | null) ?? undefined,
     criadoEm: "",
-    customFields: (row._customFields as Record<string, unknown> | null) ?? {},
+    customFields: parseCustomFields(row._customFields) ?? {},
   } as unknown as Conexo;
+  const bl = row._bloqueado;
   const out: Record<string, unknown> = {
     origem,
     origemLabel: ORIGEM_LABEL(origem),
     origemUnificada: "",
-    bloqueado: row._bloqueado === true,
+    bloqueado: bl === true || bl === 1,
     _raw: raw,
   };
   for (const [colId, meta] of Object.entries(CONEXO_COLUMNS)) {
@@ -405,19 +586,21 @@ function mapPageRow(row: Record<string, unknown>): ConexoRow {
   return out as unknown as ConexoRow;
 }
 
-/** Constrói a expressão SQL de uma coluna (nativa ou custom) já no formato do tipo. */
+/** Expressão SQL (constante, sem params) de uma coluna nativa ou custom. */
 function colExprFor(
   colId: string,
   customColTypes?: Record<string, ColType>,
-): { sql: SQL; type: ColType } | null {
+): { sql: string; type: ColType } | null {
   const r = resolveColMeta(colId, customColTypes?.[colId]);
   if (!r) return null;
-  if (r.kind === "native") return { sql: sql.raw(r.meta.expr), type: r.meta.type };
+  if (r.kind === "native") return { sql: r.meta.expr, type: r.meta.type };
+  // Custom field: nome técnico validado por whitelist (JSON path precisa ser
+  // literal no SQL Server 2016). Nomes fora do padrão viram NULL (não casam).
+  const safe = /^[A-Za-z0-9_]+$/.test(r.name) ? r.name : null;
+  if (!safe) return { sql: "NULL", type: r.type };
+  const base = `JSON_VALUE(c.custom_fields, '$.${safe}')`;
   const numeric = r.type === "number" || r.type === "money" || r.type === "percent";
-  const expr = numeric
-    ? sql`(case when (c.custom_fields ->> ${r.name}) ~ '^-?[0-9]+(\.[0-9]+)?$' then (c.custom_fields ->> ${r.name})::numeric end)`
-    : sql`(c.custom_fields ->> ${r.name})`;
-  return { sql: expr, type: r.type };
+  return { sql: numeric ? `TRY_CAST(${base} AS FLOAT)` : base, type: r.type };
 }
 
 const SEARCH_COLS = [
@@ -431,47 +614,49 @@ const SEARCH_COLS = [
   "id",
 ];
 
+// Monta o fragmento WHERE (sem a palavra "where"), acumulando params em `bag`.
 function buildWhere(
   search: string,
   filters: Record<string, FilterValue>,
+  bag: ParamBag,
   customColTypes?: Record<string, ColType>,
-): SQL | undefined {
-  const conds: SQL[] = [];
+): string | undefined {
+  const conds: string[] = [];
   const q = (search ?? "").trim();
   if (q) {
-    const pat = `%${escapeLike(q.toLowerCase())}%`;
+    const p = bag.add(`%${escapeLike(q.toLowerCase())}%`);
     const parts = SEARCH_COLS.map(
-      (id) => sql`lower(coalesce(${sql.raw(CONEXO_COLUMNS[id].expr)}, '')) like ${pat}`,
+      (id) => `lower(coalesce(${CONEXO_COLUMNS[id].expr}, '')) like ${p} escape '\\'`,
     );
-    const search = or(...parts);
-    if (search) conds.push(search);
+    conds.push(`(${parts.join(" or ")})`);
   }
   for (const [colId, fv] of Object.entries(filters ?? {})) {
     if (!fv) continue;
     const ce = colExprFor(colId, customColTypes);
     if (!ce) continue;
-    const cond = buildColumnFilter(ce.sql, ce.type, fv);
+    const cond = buildColumnFilter(ce.sql, ce.type, fv, bag);
     if (cond) conds.push(cond);
   }
-  return conds.length ? and(...conds) : undefined;
+  return conds.length ? conds.join(" and ") : undefined;
 }
 
+// ORDER BY com NULLS LAST manual (T-SQL não tem a cláusula).
 function buildOrder(
   sort: { id: string; dir: "asc" | "desc" } | null,
   customColTypes?: Record<string, ColType>,
-): SQL {
+): string {
   if (sort?.id) {
     const r = resolveColMeta(sort.id, customColTypes?.[sort.id]);
     if (r) {
-      const dir = sql.raw(sort.dir === "desc" ? "desc" : "asc");
-      if (r.kind === "native") {
-        return sql`order by ${sql.raw(r.meta.sortExpr ?? r.meta.expr)} ${dir} nulls last`;
-      }
-      const ce = colExprFor(sort.id, customColTypes)!;
-      return sql`order by ${ce.sql} ${dir} nulls last`;
+      const dir = sort.dir === "desc" ? "desc" : "asc";
+      const expr =
+        r.kind === "native"
+          ? (r.meta.sortExpr ?? r.meta.expr)
+          : colExprFor(sort.id, customColTypes)!.sql;
+      return `order by case when (${expr}) is null then 1 else 0 end, ${expr} ${dir}`;
     }
   }
-  return sql.raw("order by length(c.id), c.id");
+  return "order by len(c.id), c.id";
 }
 
 const filterExprSchema = z.union([
@@ -505,7 +690,6 @@ export const listConexosPage = createServerFn({ method: "POST" })
       page: z.number().int().min(0),
       pageSize: z.number().int().min(1).max(1_000_000),
       totalizerCols: z.array(z.string()).default([]),
-      // Total + somas só na 1ª requisição do "Todos" (chunks seguintes reusam).
       withMeta: z.boolean().default(true),
       ...queryBaseSchema,
     }),
@@ -513,20 +697,32 @@ export const listConexosPage = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const types = data.customColTypes as Record<string, ColType>;
     const filters = data.filters as Record<string, FilterValue>;
-    const where = buildWhere(data.search, filters, types);
-    const whereFrag = where ? sql` where ${where}` : sql``;
+
+    // WHERE construído uma vez; seus params são reusados por página/contagem/totais.
+    const bag = new ParamBag();
+    const whereText = buildWhere(data.search, filters, bag, types);
+    const whereParams = bag.params.slice();
+    const whereFrag = whereText ? ` where ${whereText}` : "";
     const orderFrag = buildOrder(data.sort, types);
     const offset = data.page * data.pageSize;
 
-    const rowsRes = await db.execute(
-      sql`select ${SELECT_LIST} ${CONEXO_FROM}${whereFrag} ${orderFrag} limit ${data.pageSize} offset ${offset}`,
+    // Página: os params de offset/fetch vêm DEPOIS dos params do WHERE.
+    const pOffset = `@p${whereParams.length}`;
+    const pFetch = `@p${whereParams.length + 1}`;
+    const rows = await query<Record<string, unknown>>(
+      `select ${SELECT_LIST} ${CONEXO_FROM}${whereFrag} ${orderFrag} ` +
+        `offset ${pOffset} rows fetch next ${pFetch} rows only`,
+      [...whereParams, offset, data.pageSize],
     );
 
     let total = 0;
     const totals: Record<string, number> = {};
     if (data.withMeta) {
-      const totalRes = await db.execute(sql`select count(*)::int as n ${CONEXO_FROM}${whereFrag}`);
-      total = Number((totalRes.rows[0] as Record<string, unknown>).n);
+      const totalRow = await queryOne<{ n: number }>(
+        `select count(*) as n ${CONEXO_FROM}${whereFrag}`,
+        whereParams,
+      );
+      total = Number(totalRow?.n ?? 0);
 
       const totCols = data.totalizerCols.filter((id) => {
         const ce = colExprFor(id, types);
@@ -534,21 +730,17 @@ export const listConexosPage = createServerFn({ method: "POST" })
       });
       if (totCols.length) {
         const sums = totCols.map(
-          (id) => sql`coalesce(sum(${colExprFor(id, types)!.sql}), 0) as ${sql.raw(`"${id}"`)}`,
+          (id) => `coalesce(sum(${colExprFor(id, types)!.sql}), 0) as [${id}]`,
         );
-        const sumRes = await db.execute(
-          sql`select ${sql.join(sums, sql`, `)} ${CONEXO_FROM}${whereFrag}`,
+        const srow = await queryOne<Record<string, unknown>>(
+          `select ${sums.join(", ")} ${CONEXO_FROM}${whereFrag}`,
+          whereParams,
         );
-        const srow = sumRes.rows[0] as Record<string, unknown>;
-        for (const id of totCols) totals[id] = Number(srow[id] ?? 0);
+        for (const id of totCols) totals[id] = Number(srow?.[id] ?? 0);
       }
     }
 
-    return {
-      rows: (rowsRes.rows as Record<string, unknown>[]).map(mapPageRow),
-      total,
-      totals,
-    };
+    return { rows: rows.map(mapPageRow), total, totals };
   });
 
 export const exportConexosRows = createServerFn({ method: "POST" })
@@ -556,97 +748,103 @@ export const exportConexosRows = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const types = data.customColTypes as Record<string, ColType>;
     const filters = data.filters as Record<string, FilterValue>;
-    const where = buildWhere(data.search, filters, types);
-    const whereFrag = where ? sql` where ${where}` : sql``;
+    const bag = new ParamBag();
+    const whereText = buildWhere(data.search, filters, bag, types);
+    const whereFrag = whereText ? ` where ${whereText}` : "";
     const orderFrag = buildOrder(data.sort, types);
-    const res = await db.execute(
-      sql`select ${SELECT_LIST} ${CONEXO_FROM}${whereFrag} ${orderFrag}`,
+    const rows = await query<Record<string, unknown>>(
+      `select ${SELECT_LIST} ${CONEXO_FROM}${whereFrag} ${orderFrag}`,
+      bag.params,
     );
-    return (res.rows as Record<string, unknown>[]).map(mapPageRow);
+    return rows.map(mapPageRow);
   });
 
-// Reserva ids sequenciais via SEQUENCE conexos_id_seq (substitui o nextConexoId
-// baseado no array em memória — que não existe mais no modo server-side).
+// Reserva um intervalo contíguo de ids via SEQUENCE conexos_id_seq (substitui o
+// nextConexoId baseado em array). sp_sequence_get_range aloca o range numa só ida.
 export const reserveConexoIds = createServerFn({ method: "POST" })
   .validator(z.object({ count: z.number().int().min(1).max(1_000_000) }))
   .handler(async ({ data }) => {
-    const res = await db.execute(
-      sql`select nextval('conexos_id_seq') as id from generate_series(1, ${data.count})`,
+    const row = await queryOne<{ firstId: number | string }>(
+      `declare @first sql_variant;
+       exec sys.sp_sequence_get_range
+         @sequence_name = N'dbo.conexos_id_seq',
+         @range_size = @p0,
+         @range_first_value = @first output;
+       select convert(bigint, @first) as firstId;`,
+      [data.count],
     );
-    return (res.rows as Record<string, unknown>[]).map((r) => String(r.id));
+    const first = Number(row?.firstId ?? 0);
+    return Array.from({ length: data.count }, (_, i) => String(first + i));
   });
 
 export const getConexoById = createServerFn({ method: "GET" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data }) => {
-    const [row] = await db.select().from(conexosTable).where(eq(conexosTable.id, data.id));
+    const row = await queryOne<ConexoSelectRow>(
+      `select ${CONEXO_SELECT_ALL} from conexos where id = @p0`,
+      [data.id],
+    );
     return row ? mapConexo(row) : null;
   });
 
 export const fetchConexosByProduto = createServerFn({ method: "GET" })
   .validator(z.object({ produtoId: z.string() }))
   .handler(async ({ data }) => {
-    const rows = await db
-      .select()
-      .from(conexosTable)
-      .where(eq(conexosTable.produtoId, data.produtoId));
+    const rows = await query<ConexoSelectRow>(
+      `select ${CONEXO_SELECT_ALL} from conexos where produto_id = @p0`,
+      [data.produtoId],
+    );
     return rows.map(mapConexo);
   });
 
 /**
- * Atualização PARCIAL de um conexo (só os campos informados). Usado pela edição
- * inline de campos do conexo (papel/função/origem) — não precisa do conexo
- * completo (linhas enxutas). `undefined` é ignorado; `null` limpa o campo.
+ * Atualização PARCIAL de um conexo (só os campos informados). `undefined` é
+ * ignorado; `null` limpa o campo.
  */
 export const updateConexoFields = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string(), patch: conexoSchema.partial() }))
   .handler(async ({ data }) => {
-    const set: Record<string, unknown> = {};
+    const bag = new ParamBag();
+    const sets: string[] = [];
     for (const [k, v] of Object.entries(data.patch)) {
-      if (k !== "id" && v !== undefined) set[k] = v;
+      if (k === "id" || v === undefined) continue;
+      const db = CONEXO_DB_BY_CAMEL[k];
+      if (!db) continue;
+      const val = k === "customFields" ? (v == null ? null : JSON.stringify(v)) : v;
+      sets.push(`${db} = ${bag.add(val)}`);
     }
-    if (Object.keys(set).length) {
-      await db
-        .update(conexosTable)
-        .set(set as Partial<typeof conexosTable.$inferInsert>)
-        .where(eq(conexosTable.id, data.id));
+    if (sets.length) {
+      const pId = bag.add(data.id);
+      await execute(`update conexos set ${sets.join(", ")} where id = ${pId}`, bag.params);
     }
   });
 
-/** Há outro conexo (≠ excludingId) usando este elenco_item? (poda de elenco no delete) */
+/** Há outro conexo (≠ excludingId) usando este elenco_item? (poda no delete) */
 export const isElencoItemStillUsed = createServerFn({ method: "GET" })
   .validator(z.object({ elencoItemId: z.string(), excludingId: z.string().optional() }))
   .handler(async ({ data }) => {
-    const conds = [eq(conexosTable.elencoItemId, data.elencoItemId)];
-    if (data.excludingId) conds.push(sql`${conexosTable.id} <> ${data.excludingId}`);
-    const [row] = await db
-      .select({ n: sql<number>`count(*)::int` })
-      .from(conexosTable)
-      .where(and(...conds));
+    const bag = new ParamBag();
+    let text = `select count(*) as n from conexos where elenco_item_id = ${bag.add(data.elencoItemId)}`;
+    if (data.excludingId) text += ` and id <> ${bag.add(data.excludingId)}`;
+    const row = await queryOne<{ n: number }>(text, bag.params);
     return (row?.n ?? 0) > 0;
   });
 
 export const listConexosAudit = createServerFn({ method: "GET" })
   .validator(z.object({ limit: z.number().int().positive().max(5000).optional() }))
   .handler(async ({ data }) => {
-    // Mais recentes primeiro, limitado (auditoria cresce sem limite). O
-    // histórico além do limite fica para a paginação server-side (Entrega 2).
-    const rows = await db
-      .select()
-      .from(auditTable)
-      .orderBy(desc(auditTable.criadoEm))
-      .limit(data.limit ?? 1000);
+    const rows = await query<AuditSelectRow>(
+      `select top (@p0) ${AUDIT_SELECT_ALL} from conexos_audit order by criado_em desc`,
+      [data.limit ?? 1000],
+    );
     return rows.map(mapAudit);
   });
 
 export const upsertConexo = createServerFn({ method: "POST" })
   .validator(conexoSchema)
   .handler(async ({ data }) => {
-    const row = conexoToRow(data);
-    await db.insert(conexosTable).values(row).onConflictDoUpdate({
-      target: conexosTable.id,
-      set: CONEXO_UPDATE_SET,
-    });
+    const { text, params } = buildConexoUpsert(conexoToRow(data));
+    await execute(text, params);
   });
 
 export const upsertConexosBatch = createServerFn({ method: "POST" })
@@ -654,19 +852,18 @@ export const upsertConexosBatch = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     if (data.length === 0) return;
     const rows = data.map(conexoToRow);
-    // ~57 colunas → 1000 linhas/insert ≈ 57k params (< 65.535 do Postgres).
-    for (const chunk of chunks(rows, 1000)) {
-      await db.insert(conexosTable).values(chunk).onConflictDoUpdate({
-        target: conexosTable.id,
-        set: CONEXO_UPDATE_SET,
-      });
-    }
+    await withTransaction(async (tx) => {
+      for (const row of rows) {
+        const { text, params } = buildConexoUpsert(row);
+        await tx.execute(text, params);
+      }
+    });
   });
 
 export const deleteConexoById = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data }) => {
-    await db.delete(conexosTable).where(eq(conexosTable.id, data.id));
+    await execute(`delete from conexos where id = @p0`, [data.id]);
   });
 
 /** Inserção em massa de registros de auditoria (importação). */
@@ -674,23 +871,7 @@ export const bulkInsertAudit = createServerFn({ method: "POST" })
   .validator(z.array(auditSchema))
   .handler(async ({ data }) => {
     if (data.length === 0) return;
-    const rows = data.map((a) => ({
-      id: a.id,
-      produtoId: a.produtoId,
-      origem: a.origem,
-      quantidade: a.quantidade,
-      detalhes: a.detalhes ?? null,
-      criadoEm: new Date(a.criadoEm),
-      usuario: a.usuario ?? null,
-      usuarioNome: a.usuarioNome ?? null,
-      tipo: a.tipo ?? null,
-      arquivoNome: a.arquivoNome ?? null,
-      erros: a.erros ?? null,
-      avisos: a.avisos ?? null,
-    }));
-    for (const chunk of chunks(rows, 4000)) {
-      await db.insert(auditTable).values(chunk).onConflictDoNothing();
-    }
+    await insertAuditIgnore(data.map(auditToRow), execute);
   });
 
 export const deleteConexosByIds = createServerFn({ method: "POST" })
@@ -698,13 +879,15 @@ export const deleteConexosByIds = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     if (data.ids.length === 0) return;
     for (const chunk of chunks(data.ids, 500)) {
-      await db.delete(conexosTable).where(inArray(conexosTable.id, chunk));
+      const bag = new ParamBag();
+      const ph = chunk.map((id) => bag.add(id)).join(", ");
+      await execute(`delete from conexos where id in (${ph})`, bag.params);
     }
   });
 
 /**
- * Remove conexos de um produto por origem (e opcionalmente por reexibicaoId)
- * e insere os novos — tudo em uma única transação para garantir atomicidade.
+ * Remove conexos de um produto por origem (e opcionalmente por reexibicaoId) e
+ * insere os novos — tudo em uma transação para garantir atomicidade.
  */
 export const substituirConexos = createServerFn({ method: "POST" })
   .validator(
@@ -717,59 +900,22 @@ export const substituirConexos = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }) => {
-    await db.transaction(async (tx) => {
-      const cond = data.reexibicaoId
-        ? and(
-            eq(conexosTable.produtoId, data.produtoId),
-            eq(conexosTable.origem, data.origem),
-            eq(conexosTable.reexibicaoId, data.reexibicaoId),
-          )
-        : and(eq(conexosTable.produtoId, data.produtoId), eq(conexosTable.origem, data.origem));
-
-      await tx.delete(conexosTable).where(cond);
+    await withTransaction(async (tx) => {
+      const delBag = new ParamBag();
+      let cond = `produto_id = ${delBag.add(data.produtoId)} and origem = ${delBag.add(data.origem)}`;
+      if (data.reexibicaoId) cond += ` and reexibicao_id = ${delBag.add(data.reexibicaoId)}`;
+      await tx.execute(`delete from conexos where ${cond}`, delBag.params);
 
       if (data.novos.length > 0) {
-        const rows = data.novos.map(conexoToRow);
-        for (const chunk of chunks(rows, 200)) {
-          await tx.insert(conexosTable).values(chunk);
-        }
+        await insertConexosChunked(data.novos.map(conexoToRow), tx.execute);
       }
 
-      await tx.insert(auditTable).values({
-        id: data.auditEntry.id,
-        produtoId: data.auditEntry.produtoId,
-        origem: data.auditEntry.origem,
-        quantidade: data.auditEntry.quantidade,
-        detalhes: data.auditEntry.detalhes ?? null,
-        criadoEm: new Date(data.auditEntry.criadoEm),
-        usuario: data.auditEntry.usuario ?? null,
-        usuarioNome: data.auditEntry.usuarioNome ?? null,
-        tipo: data.auditEntry.tipo ?? null,
-        arquivoNome: data.auditEntry.arquivoNome ?? null,
-        erros: data.auditEntry.erros ?? null,
-        avisos: data.auditEntry.avisos ?? null,
-      });
+      await insertAuditIgnore([auditToRow(data.auditEntry)], tx.execute);
     });
   });
 
 export const upsertConexoAudit = createServerFn({ method: "POST" })
   .validator(auditSchema)
   .handler(async ({ data }) => {
-    await db
-      .insert(auditTable)
-      .values({
-        id: data.id,
-        produtoId: data.produtoId,
-        origem: data.origem,
-        quantidade: data.quantidade,
-        detalhes: data.detalhes ?? null,
-        criadoEm: new Date(data.criadoEm),
-        usuario: data.usuario ?? null,
-        usuarioNome: data.usuarioNome ?? null,
-        tipo: data.tipo ?? null,
-        arquivoNome: data.arquivoNome ?? null,
-        erros: data.erros ?? null,
-        avisos: data.avisos ?? null,
-      })
-      .onConflictDoNothing();
+    await insertAuditIgnore([auditToRow(data)], execute);
   });

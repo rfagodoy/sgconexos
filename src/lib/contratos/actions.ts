@@ -1,8 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
-import { and, eq, ilike, inArray } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/db";
-import { contratos, contratoPartes, pessoas } from "@/db/schema";
+import { query, queryOne, execute, withTransaction } from "@/db/client";
 import type { Contrato, ParteContratoPapel, TipoContrato, StatusContrato } from "./types";
 
 /** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
@@ -56,12 +54,69 @@ const contratoSchema = z.object({
 
 const idSchema = z.object({ id: z.string() });
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
+// ─── Mapeamento de linha ─────────────────────────────────────────────────────
+//
+// SELECT com ALIAS snake → camelCase. FLOAT volta como number|null, texto como
+// string|null, timestamps como Date.
 
-function mapContrato(
-  row: typeof contratos.$inferSelect,
-  partes: (typeof contratoPartes.$inferSelect)[],
-): Contrato {
+type ContratoRow = {
+  id: string;
+  tipoContrato: string;
+  numeroContrato: string;
+  instrumentoLicenciamento: string | null;
+  numeroContratoSUseLicenciamento: string | null;
+  numeroContratoSUse: string | null;
+  inicioVigencia: string;
+  terminoVigencia: string;
+  dataAssinatura: string;
+  observacoes: string | null;
+  status: string;
+  indiceReajusteId: string | null;
+  moedaId: string;
+  paisOrigemId: string | null;
+  vendaBruta: number | null;
+  taxaConversao: number | null;
+  deducoes: number | null;
+  valorBrutoContrato: number | null;
+  valorLiquidoRepasse: number | null;
+  percentualSobreVenda: number | null;
+  percentualSobreVendaParcial: number | null;
+  percentualSobreReexibicao: number | null;
+  percentualSobreReexibicaoParcial: number | null;
+  criadoEm: Date;
+  atualizadoEm: Date;
+};
+
+type ParteRow = { pessoaId: string; papel: string };
+
+/** Lista de colunas (snake → camelCase) reutilizada nos SELECTs de Contrato. */
+const CONTRATO_COLS = `id,
+       tipo_contrato                       AS tipoContrato,
+       numero_contrato                     AS numeroContrato,
+       instrumento_licenciamento           AS instrumentoLicenciamento,
+       numero_contrato_suse_licenciamento  AS numeroContratoSUseLicenciamento,
+       numero_contrato_suse                AS numeroContratoSUse,
+       inicio_vigencia                     AS inicioVigencia,
+       termino_vigencia                    AS terminoVigencia,
+       data_assinatura                     AS dataAssinatura,
+       observacoes,
+       status,
+       indice_reajuste_id                  AS indiceReajusteId,
+       moeda_id                            AS moedaId,
+       pais_origem_id                      AS paisOrigemId,
+       venda_bruta                         AS vendaBruta,
+       taxa_conversao                      AS taxaConversao,
+       deducoes,
+       valor_bruto_contrato                AS valorBrutoContrato,
+       valor_liquido_repasse               AS valorLiquidoRepasse,
+       percentual_sobre_venda              AS percentualSobreVenda,
+       percentual_sobre_venda_parcial      AS percentualSobreVendaParcial,
+       percentual_sobre_reexibicao         AS percentualSobreReexibicao,
+       percentual_sobre_reexibicao_parcial AS percentualSobreReexibicaoParcial,
+       criado_em                           AS criadoEm,
+       atualizado_em                       AS atualizadoEm`;
+
+function mapContrato(row: ContratoRow, partes: ParteRow[]): Contrato {
   return {
     id: row.id,
     tipoContrato: row.tipoContrato as TipoContrato,
@@ -105,46 +160,83 @@ function mapContrato(
   };
 }
 
-function contratoToDbVals(c: z.infer<typeof contratoSchema>) {
-  return {
-    id: c.id,
-    tipoContrato: c.tipoContrato,
-    numeroContrato: c.numeroContrato,
-    instrumentoLicenciamento: c.instrumentoLicenciamento ?? null,
-    numeroContratoSUseLicenciamento: c.numeroContratoSUseLicenciamento ?? null,
-    numeroContratoSUse: c.numeroContratoSUse ?? null,
-    inicioVigencia: c.inicioVigencia,
-    terminoVigencia: c.terminoVigencia,
-    indiceReajusteId: c.indiceReajusteId ?? null,
-    moedaId: c.moedaId,
-    paisOrigemId: c.paisOrigemId ?? null,
-    dataAssinatura: c.dataAssinatura,
-    observacoes: c.observacoes ?? null,
-    status: c.status,
-    vendaBruta: c.financeiroVenda?.vendaBruta ?? null,
-    taxaConversao: c.financeiroVenda?.taxaConversao ?? null,
-    deducoes: c.financeiroVenda?.deducoes ?? null,
-    valorBrutoContrato: c.financeiroVenda?.valorBrutoContrato ?? null,
-    valorLiquidoRepasse: c.financeiroVenda?.valorLiquidoRepasse ?? null,
-    percentualSobreVenda: c.financeiroVenda?.percentualSobreVenda ?? null,
-    percentualSobreVendaParcial: c.financeiroVenda?.percentualSobreVendaParcial ?? null,
-    percentualSobreReexibicao: c.financeiroServicos?.percentualSobreReexibicao ?? null,
-    percentualSobreReexibicaoParcial:
-      c.financeiroServicos?.percentualSobreReexibicaoParcial ?? null,
-    criadoEm: new Date(c.criadoEm),
-    atualizadoEm: new Date(c.atualizadoEm),
-  };
+// ─── Parâmetros de escrita ───────────────────────────────────────────────────
+//
+// Tupla ordenada com os valores físicos de um contrato. A ordem casa com a
+// lista de colunas usada no UPSERT e no bulk insert.
+
+function contratoParams(c: z.infer<typeof contratoSchema>): unknown[] {
+  return [
+    c.id, //                                            @p0  id
+    c.tipoContrato, //                                  @p1  tipo_contrato
+    c.numeroContrato, //                                @p2  numero_contrato
+    c.instrumentoLicenciamento ?? null, //              @p3  instrumento_licenciamento
+    c.numeroContratoSUseLicenciamento ?? null, //       @p4  numero_contrato_suse_licenciamento
+    c.numeroContratoSUse ?? null, //                    @p5  numero_contrato_suse
+    c.inicioVigencia, //                                @p6  inicio_vigencia
+    c.terminoVigencia, //                               @p7  termino_vigencia
+    c.indiceReajusteId ?? null, //                      @p8  indice_reajuste_id
+    c.moedaId, //                                       @p9  moeda_id
+    c.paisOrigemId ?? null, //                          @p10 pais_origem_id
+    c.dataAssinatura, //                                @p11 data_assinatura
+    c.observacoes ?? null, //                           @p12 observacoes
+    c.status, //                                        @p13 status
+    c.financeiroVenda?.vendaBruta ?? null, //           @p14 venda_bruta
+    c.financeiroVenda?.taxaConversao ?? null, //        @p15 taxa_conversao
+    c.financeiroVenda?.deducoes ?? null, //             @p16 deducoes
+    c.financeiroVenda?.valorBrutoContrato ?? null, //   @p17 valor_bruto_contrato
+    c.financeiroVenda?.valorLiquidoRepasse ?? null, //  @p18 valor_liquido_repasse
+    c.financeiroVenda?.percentualSobreVenda ?? null, // @p19 percentual_sobre_venda
+    c.financeiroVenda?.percentualSobreVendaParcial ?? null, // @p20 percentual_sobre_venda_parcial
+    c.financeiroServicos?.percentualSobreReexibicao ?? null, // @p21 percentual_sobre_reexibicao
+    c.financeiroServicos?.percentualSobreReexibicaoParcial ?? null, // @p22 percentual_sobre_reexibicao_parcial
+    new Date(c.criadoEm), //                            @p23 criado_em
+    new Date(c.atualizadoEm), //                        @p24 atualizado_em
+  ];
 }
+
+/** Colunas físicas de contratos, na mesma ordem de `contratoParams`. */
+const CONTRATO_INSERT_COLS = [
+  "id",
+  "tipo_contrato",
+  "numero_contrato",
+  "instrumento_licenciamento",
+  "numero_contrato_suse_licenciamento",
+  "numero_contrato_suse",
+  "inicio_vigencia",
+  "termino_vigencia",
+  "indice_reajuste_id",
+  "moeda_id",
+  "pais_origem_id",
+  "data_assinatura",
+  "observacoes",
+  "status",
+  "venda_bruta",
+  "taxa_conversao",
+  "deducoes",
+  "valor_bruto_contrato",
+  "valor_liquido_repasse",
+  "percentual_sobre_venda",
+  "percentual_sobre_venda_parcial",
+  "percentual_sobre_reexibicao",
+  "percentual_sobre_reexibicao_parcial",
+  "criado_em",
+  "atualizado_em",
+];
+
+const PARTE_INSERT_COLS = ["id", "contrato_id", "pessoa_id", "papel"];
 
 // ─── Server functions ─────────────────────────────────────────────────────────
 
 export const listContratos = createServerFn({ method: "GET" }).handler(async () => {
   const [contratoRows, partesRows] = await Promise.all([
-    db.select().from(contratos).orderBy(contratos.numeroContrato),
-    db.select().from(contratoPartes),
+    query<ContratoRow>(`SELECT ${CONTRATO_COLS} FROM contratos ORDER BY numero_contrato`),
+    query<ParteRow & { contratoId: string }>(
+      `SELECT contrato_id AS contratoId, pessoa_id AS pessoaId, papel FROM contrato_partes`,
+    ),
   ]);
   // Agrupa partes por contratoId uma vez (O(n)), evitando .filter() por contrato.
-  const partesByContrato = new Map<string, typeof partesRows>();
+  const partesByContrato = new Map<string, ParteRow[]>();
   for (const p of partesRows) {
     const arr = partesByContrato.get(p.contratoId);
     if (arr) arr.push(p);
@@ -156,9 +248,12 @@ export const listContratos = createServerFn({ method: "GET" }).handler(async () 
 export const getContratoById = createServerFn({ method: "GET" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    const [[row], partes] = await Promise.all([
-      db.select().from(contratos).where(eq(contratos.id, data.id)),
-      db.select().from(contratoPartes).where(eq(contratoPartes.contratoId, data.id)),
+    const [row, partes] = await Promise.all([
+      queryOne<ContratoRow>(`SELECT ${CONTRATO_COLS} FROM contratos WHERE id = @p0`, [data.id]),
+      query<ParteRow>(
+        `SELECT pessoa_id AS pessoaId, papel FROM contrato_partes WHERE contrato_id = @p0`,
+        [data.id],
+      ),
     ]);
     return row ? mapContrato(row, partes) : null;
   });
@@ -176,16 +271,24 @@ export const searchContratos = createServerFn({ method: "GET" })
   )
   .handler(async ({ data }) => {
     const term = (data.term ?? "").trim();
-    const limit = Math.min(Math.max(data.limit ?? 30, 1), 100);
-    const conds = [eq(contratos.status, "ATIVO")];
-    if (data.tipo) conds.push(eq(contratos.tipoContrato, data.tipo));
-    if (term) conds.push(ilike(contratos.numeroContrato, `%${escapeLike(term)}%`));
-    const rows = await db
-      .select({ id: contratos.id, numero: contratos.numeroContrato })
-      .from(contratos)
-      .where(and(...conds))
-      .orderBy(contratos.numeroContrato)
-      .limit(limit);
+    const limit = Math.min(Math.max(Math.floor(data.limit ?? 30), 1), 100);
+    const params: unknown[] = ["ATIVO"];
+    let where = "status = @p0";
+    if (data.tipo) {
+      params.push(data.tipo);
+      where += ` AND tipo_contrato = @p${params.length - 1}`;
+    }
+    if (term) {
+      params.push(`%${escapeLike(term)}%`);
+      where += ` AND numero_contrato LIKE @p${params.length - 1} ESCAPE '\\'`;
+    }
+    const rows = await query<{ id: string; numero: string }>(
+      `SELECT TOP (${limit}) id, numero_contrato AS numero
+         FROM contratos
+        WHERE ${where}
+        ORDER BY numero_contrato`,
+      params,
+    );
     return rows.map((r) => ({ value: r.id, label: r.numero }));
   });
 
@@ -197,15 +300,13 @@ export const contratoPartesPF = createServerFn({ method: "GET" })
   .validator(z.object({ contratoId: z.string() }))
   .handler(async ({ data }) => {
     if (!data.contratoId) return [];
-    const rows = await db
-      .select({
-        pessoaId: contratoPartes.pessoaId,
-        nome: pessoas.nome,
-        tipoCadastro: pessoas.tipoCadastro,
-      })
-      .from(contratoPartes)
-      .innerJoin(pessoas, eq(pessoas.id, contratoPartes.pessoaId))
-      .where(eq(contratoPartes.contratoId, data.contratoId));
+    const rows = await query<{ pessoaId: string; nome: string; tipoCadastro: string }>(
+      `SELECT cp.pessoa_id AS pessoaId, p.nome, p.tipo_cadastro AS tipoCadastro
+         FROM contrato_partes cp
+         INNER JOIN pessoas p ON p.id = cp.pessoa_id
+        WHERE cp.contrato_id = @p0`,
+      [data.contratoId],
+    );
     return rows
       .filter((r) => r.tipoCadastro === "PF_BRASILEIRA" || r.tipoCadastro === "PF_ESTRANGEIRA")
       .map((r) => ({ value: r.pessoaId, label: r.nome }));
@@ -221,16 +322,20 @@ export const contratoPartesPFBatch = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const ids = [...new Set(data.contratoIds.filter(Boolean))];
     if (ids.length === 0) return [];
-    const rows = await db
-      .select({
-        contratoId: contratoPartes.contratoId,
-        pessoaId: contratoPartes.pessoaId,
-        nome: pessoas.nome,
-        tipoCadastro: pessoas.tipoCadastro,
-      })
-      .from(contratoPartes)
-      .innerJoin(pessoas, eq(pessoas.id, contratoPartes.pessoaId))
-      .where(inArray(contratoPartes.contratoId, ids));
+    const placeholders = ids.map((_, i) => `@p${i}`).join(", ");
+    const rows = await query<{
+      contratoId: string;
+      pessoaId: string;
+      nome: string;
+      tipoCadastro: string;
+    }>(
+      `SELECT cp.contrato_id AS contratoId, cp.pessoa_id AS pessoaId,
+              p.nome, p.tipo_cadastro AS tipoCadastro
+         FROM contrato_partes cp
+         INNER JOIN pessoas p ON p.id = cp.pessoa_id
+        WHERE cp.contrato_id IN (${placeholders})`,
+      ids,
+    );
     return rows
       .filter((r) => r.tipoCadastro === "PF_BRASILEIRA" || r.tipoCadastro === "PF_ESTRANGEIRA")
       .map((r) => ({ contratoId: r.contratoId, value: r.pessoaId, label: r.nome }));
@@ -241,58 +346,67 @@ export const contratosByIds = createServerFn({ method: "POST" })
   .validator(z.object({ ids: z.array(z.string()) }))
   .handler(async ({ data }) => {
     if (data.ids.length === 0) return [];
-    const rows = await db
-      .select({ id: contratos.id, numero: contratos.numeroContrato })
-      .from(contratos)
-      .where(inArray(contratos.id, data.ids));
+    const placeholders = data.ids.map((_, i) => `@p${i}`).join(", ");
+    const rows = await query<{ id: string; numero: string }>(
+      `SELECT id, numero_contrato AS numero FROM contratos WHERE id IN (${placeholders})`,
+      data.ids,
+    );
     return rows.map((r) => ({ value: r.id, label: r.numero }));
   });
 
 export const upsertContrato = createServerFn({ method: "POST" })
   .validator(contratoSchema)
   .handler(async ({ data }) => {
-    const v = contratoToDbVals(data);
-    await db.transaction(async (tx) => {
-      await tx
-        .insert(contratos)
-        .values(v)
-        .onConflictDoUpdate({
-          target: contratos.id,
-          set: {
-            tipoContrato: v.tipoContrato,
-            numeroContrato: v.numeroContrato,
-            instrumentoLicenciamento: v.instrumentoLicenciamento,
-            numeroContratoSUseLicenciamento: v.numeroContratoSUseLicenciamento,
-            numeroContratoSUse: v.numeroContratoSUse,
-            inicioVigencia: v.inicioVigencia,
-            terminoVigencia: v.terminoVigencia,
-            indiceReajusteId: v.indiceReajusteId,
-            moedaId: v.moedaId,
-            paisOrigemId: v.paisOrigemId,
-            dataAssinatura: v.dataAssinatura,
-            observacoes: v.observacoes,
-            status: v.status,
-            vendaBruta: v.vendaBruta,
-            taxaConversao: v.taxaConversao,
-            deducoes: v.deducoes,
-            valorBrutoContrato: v.valorBrutoContrato,
-            valorLiquidoRepasse: v.valorLiquidoRepasse,
-            percentualSobreVenda: v.percentualSobreVenda,
-            percentualSobreVendaParcial: v.percentualSobreVendaParcial,
-            percentualSobreReexibicao: v.percentualSobreReexibicao,
-            percentualSobreReexibicaoParcial: v.percentualSobreReexibicaoParcial,
-            atualizadoEm: v.atualizadoEm,
-          },
-        });
-      await tx.delete(contratoPartes).where(eq(contratoPartes.contratoId, data.id));
+    const v = contratoParams(data);
+    await withTransaction(async (tx) => {
+      // Upsert por id: atualiza colunas mutáveis (preserva criado_em); se nenhuma
+      // linha foi afetada, insere. Equivale ao onConflictDoUpdate do Drizzle.
+      await tx.execute(
+        `UPDATE contratos
+            SET tipo_contrato = @p1, numero_contrato = @p2,
+                instrumento_licenciamento = @p3,
+                numero_contrato_suse_licenciamento = @p4,
+                numero_contrato_suse = @p5, inicio_vigencia = @p6,
+                termino_vigencia = @p7, indice_reajuste_id = @p8, moeda_id = @p9,
+                pais_origem_id = @p10, data_assinatura = @p11, observacoes = @p12,
+                status = @p13, venda_bruta = @p14, taxa_conversao = @p15,
+                deducoes = @p16, valor_bruto_contrato = @p17,
+                valor_liquido_repasse = @p18, percentual_sobre_venda = @p19,
+                percentual_sobre_venda_parcial = @p20,
+                percentual_sobre_reexibicao = @p21,
+                percentual_sobre_reexibicao_parcial = @p22,
+                atualizado_em = @p24
+          WHERE id = @p0;
+         IF @@ROWCOUNT = 0
+           INSERT INTO contratos
+             (id, tipo_contrato, numero_contrato, instrumento_licenciamento,
+              numero_contrato_suse_licenciamento, numero_contrato_suse,
+              inicio_vigencia, termino_vigencia, indice_reajuste_id, moeda_id,
+              pais_origem_id, data_assinatura, observacoes, status, venda_bruta,
+              taxa_conversao, deducoes, valor_bruto_contrato, valor_liquido_repasse,
+              percentual_sobre_venda, percentual_sobre_venda_parcial,
+              percentual_sobre_reexibicao, percentual_sobre_reexibicao_parcial,
+              criado_em, atualizado_em)
+           VALUES
+             (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11, @p12,
+              @p13, @p14, @p15, @p16, @p17, @p18, @p19, @p20, @p21, @p22, @p23, @p24);`,
+        v,
+      );
+      // Substitui as partes do contrato (mesma lógica do original: apaga e reinsere).
+      await tx.execute(`DELETE FROM contrato_partes WHERE contrato_id = @p0`, [data.id]);
       if (data.partes.length > 0) {
-        await tx.insert(contratoPartes).values(
-          data.partes.map((p, i) => ({
-            id: `cp-${data.id}-${i}`,
-            contratoId: data.id,
-            pessoaId: p.pessoaId,
-            papel: p.papel,
-          })),
+        const params: unknown[] = [];
+        const valuesSql = data.partes
+          .map((p, i) => {
+            const base = params.length;
+            params.push(`cp-${data.id}-${i}`, data.id, p.pessoaId, p.papel);
+            return `(@p${base}, @p${base + 1}, @p${base + 2}, @p${base + 3})`;
+          })
+          .join(", ");
+        await tx.execute(
+          `INSERT INTO contrato_partes (id, contrato_id, pessoa_id, papel)
+           VALUES ${valuesSql};`,
+          params,
         );
       }
     });
@@ -301,7 +415,8 @@ export const upsertContrato = createServerFn({ method: "POST" })
 export const deleteContratoById = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    await db.delete(contratos).where(eq(contratos.id, data.id));
+    // contrato_partes tem ON DELETE CASCADE → os filhos somem junto.
+    await execute(`DELETE FROM contratos WHERE id = @p0`, [data.id]);
   });
 
 /** Inserção em massa (importação). Ignora conflitos de id (registros novos). */
@@ -309,26 +424,53 @@ export const bulkInsertContratos = createServerFn({ method: "POST" })
   .validator(z.array(contratoSchema))
   .handler(async ({ data }) => {
     if (data.length === 0) return;
-    const rows = data.map(contratoToDbVals);
-    // ~25 colunas → 2000 linhas/insert ≈ 50k params.
-    for (let i = 0; i < rows.length; i += 2000) {
-      await db
-        .insert(contratos)
-        .values(rows.slice(i, i + 2000))
-        .onConflictDoNothing();
-    }
-    const partes = data.flatMap((c) =>
-      c.partes.map((p, i) => ({
-        id: `cp-${c.id}-${i}`,
-        contratoId: c.id,
-        pessoaId: p.pessoaId,
-        papel: p.papel,
-      })),
+    const contratoRows = data.map(contratoParams);
+    await bulkInsertIgnore("contratos", CONTRATO_INSERT_COLS, "id", contratoRows);
+
+    const parteRows = data.flatMap((c) =>
+      c.partes.map((p, i) => [`cp-${c.id}-${i}`, c.id, p.pessoaId, p.papel] as unknown[]),
     );
-    for (let i = 0; i < partes.length; i += 8000) {
-      await db
-        .insert(contratoPartes)
-        .values(partes.slice(i, i + 8000))
-        .onConflictDoNothing();
-    }
+    await bulkInsertIgnore("contrato_partes", PARTE_INSERT_COLS, "id", parteRows);
   });
+
+// ─── Bulk insert "ignore" (T-SQL) ─────────────────────────────────────────────
+//
+// Equivale ao onConflictDoNothing do Drizzle: insere apenas as linhas cujo id
+// ainda não existe na tabela. Cada lote respeita o teto de ~2100 parâmetros do
+// SQL Server (≈ 2000/colunas linhas por statement).
+
+async function bulkInsertIgnore(
+  table: string,
+  columns: string[],
+  idCol: string,
+  rows: unknown[][],
+): Promise<void> {
+  if (rows.length === 0) return;
+  const colList = columns.join(", ");
+  const aliasList = columns.map((_, i) => `a${i}`).join(", ");
+  const idAlias = `a${columns.indexOf(idCol)}`;
+  const maxRows = Math.max(1, Math.floor(2000 / columns.length));
+  for (let i = 0; i < rows.length; i += maxRows) {
+    const batch = rows.slice(i, i + maxRows);
+    const params: unknown[] = [];
+    const valuesSql = batch
+      .map((row) => {
+        const ph = row
+          .map((val) => {
+            const idx = params.length;
+            params.push(val);
+            return `@p${idx}`;
+          })
+          .join(", ");
+        return `(${ph})`;
+      })
+      .join(", ");
+    await execute(
+      `INSERT INTO ${table} (${colList})
+       SELECT ${aliasList}
+         FROM (VALUES ${valuesSql}) AS v(${aliasList})
+        WHERE NOT EXISTS (SELECT 1 FROM ${table} t WHERE t.${idCol} = v.${idAlias});`,
+      params,
+    );
+  }
+}

@@ -1,31 +1,31 @@
 /**
- * Script de seed inicial — popula as tabelas com os dados de demonstração.
+ * Script de seed inicial — popula as tabelas com os dados de demonstração (SQL Server).
  * Execute com: npx tsx src/db/seed.ts
+ *
+ * As linhas usam colunas físicas (snake_case); arrays/objetos JSON vão como
+ * string (NVARCHAR(MAX)). insertIgnore só insere quando o id ainda não existe.
  */
-import { db } from "./index";
-import {
-  tiposSolicitacao,
-  situacoesPagamento,
-  origemDespesa,
-  tiposObra,
-  funcoes,
-  paises,
-  moedas,
-  indicesReajuste,
-  orcamento,
-  pessoas,
-  contratos,
-  contratoPartes,
-  produtos,
-  elencoItems,
-  licenciamentos,
-  reexibicoes,
-} from "./schema";
+import { execute, getPool } from "./client";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function pad2(n: number) {
   return n.toString().padStart(2, "0");
+}
+
+/** INSERT idempotente por id; colunas = chaves do objeto (já em snake_case). */
+async function insertIgnore(table: string, rows: Record<string, unknown>[]) {
+  for (const row of rows) {
+    const cols = Object.keys(row);
+    const params = cols.map((c) => row[c]);
+    const placeholders = cols.map((_, i) => `@p${i}`);
+    const idIdx = cols.indexOf("id");
+    const guard = idIdx >= 0 ? `if not exists (select 1 from ${table} where id = @p${idIdx}) ` : "";
+    await execute(
+      `${guard}insert into ${table} (${cols.join(", ")}) values (${placeholders.join(", ")})`,
+      params,
+    );
+  }
 }
 
 function buildLookupSeed(
@@ -38,9 +38,9 @@ function buildLookupSeed(
     codigo: s.codigo ?? pad2(idx + 1),
     nome: s.nome,
     status: "ATIVO",
-    extra: s.extra ?? null,
-    criadoEm: now,
-    atualizadoEm: now,
+    extra: s.extra ? JSON.stringify(s.extra) : null,
+    criado_em: now,
+    atualizado_em: now,
   }));
 }
 
@@ -49,12 +49,14 @@ function buildLookupSeed(
 async function seedLookups() {
   console.log("Seeding lookup tables...");
 
-  await db.insert(tiposSolicitacao)
-    .values(buildLookupSeed("conexos:tipos-solicitacao:v1", [{ nome: "PJ" }, { nome: "PF" }]))
-    .onConflictDoNothing();
+  await insertIgnore(
+    "tipos_solicitacao",
+    buildLookupSeed("conexos:tipos-solicitacao:v1", [{ nome: "PJ" }, { nome: "PF" }]),
+  );
 
-  await db.insert(situacoesPagamento)
-    .values(buildLookupSeed("conexos:situacoes-pagamento:v1", [
+  await insertIgnore(
+    "situacoes_pagamento",
+    buildLookupSeed("conexos:situacoes-pagamento:v1", [
       { nome: "Aguardando liberação" },
       { nome: "Em aberto" },
       { nome: "Pago" },
@@ -63,32 +65,36 @@ async function seedLookups() {
       { nome: "Bloqueado – Empresa baixada na Receita Federal" },
       { nome: "Bloqueado – Empresa inapta/suspensa na Receita Federal" },
       { nome: "Bloqueado – Interveniente falecido – Inventário em andamento" },
-    ]))
-    .onConflictDoNothing();
+    ]),
+  );
 
-  await db.insert(origemDespesa)
-    .values(buildLookupSeed("conexos:origem-despesa:v1", [{ nome: "Venda" }, { nome: "Reexibição" }]))
-    .onConflictDoNothing();
+  await insertIgnore(
+    "origem_despesa",
+    buildLookupSeed("conexos:origem-despesa:v1", [{ nome: "Venda" }, { nome: "Reexibição" }]),
+  );
 
-  await db.insert(tiposObra)
-    .values(buildLookupSeed("conexos:tipos-obra:v1", [{ nome: "Novela" }, { nome: "Série" }]))
-    .onConflictDoNothing();
+  await insertIgnore(
+    "tipos_obra",
+    buildLookupSeed("conexos:tipos-obra:v1", [{ nome: "Novela" }, { nome: "Série" }]),
+  );
 
-  await db.insert(funcoes)
-    .values(buildLookupSeed("conexos:funcoes:v1", [
-      { nome: "Ator",              extra: { considerar: "ELENCO_ARTISTICO" } },
-      { nome: "Atriz",             extra: { considerar: "ELENCO_ARTISTICO" } },
-      { nome: "Narrador",          extra: { considerar: "ELENCO_ARTISTICO" } },
-      { nome: "Narradora",         extra: { considerar: "ELENCO_ARTISTICO" } },
+  await insertIgnore(
+    "funcoes",
+    buildLookupSeed("conexos:funcoes:v1", [
+      { nome: "Ator", extra: { considerar: "ELENCO_ARTISTICO" } },
+      { nome: "Atriz", extra: { considerar: "ELENCO_ARTISTICO" } },
+      { nome: "Narrador", extra: { considerar: "ELENCO_ARTISTICO" } },
+      { nome: "Narradora", extra: { considerar: "ELENCO_ARTISTICO" } },
       { nome: "Direção – Base elenco", extra: { considerar: "DIRECAO_CRIACAO" } },
-      { nome: "Roteirista",        extra: { considerar: "DIRECAO_CRIACAO" } },
-      { nome: "Autor",             extra: { considerar: "DIRECAO_CRIACAO" } },
-      { nome: "Autora",            extra: { considerar: "DIRECAO_CRIACAO" } },
-    ]))
-    .onConflictDoNothing();
+      { nome: "Roteirista", extra: { considerar: "DIRECAO_CRIACAO" } },
+      { nome: "Autor", extra: { considerar: "DIRECAO_CRIACAO" } },
+      { nome: "Autora", extra: { considerar: "DIRECAO_CRIACAO" } },
+    ]),
+  );
 
-  await db.insert(paises)
-    .values(buildLookupSeed("conexos:paises:v1", [
+  await insertIgnore(
+    "paises",
+    buildLookupSeed("conexos:paises:v1", [
       { codigo: "BRA", nome: "Brasil" },
       { codigo: "USA", nome: "Estados Unidos" },
       { codigo: "GBR", nome: "Reino Unido" },
@@ -99,24 +105,26 @@ async function seedLookups() {
       { codigo: "DEU", nome: "Alemanha" },
       { codigo: "ARG", nome: "Argentina" },
       { codigo: "MEX", nome: "México" },
-    ]))
-    .onConflictDoNothing();
+    ]),
+  );
 
-  await db.insert(moedas)
-    .values(buildLookupSeed("conexos:moedas:v1", [
+  await insertIgnore(
+    "moedas",
+    buildLookupSeed("conexos:moedas:v1", [
       { codigo: "BRL", nome: "Real" },
       { codigo: "EUR", nome: "Euro" },
       { codigo: "GBP", nome: "Libra" },
       { codigo: "USD", nome: "Dólar Americano" },
-    ]))
-    .onConflictDoNothing();
+    ]),
+  );
 
-  await db.insert(indicesReajuste)
-    .values(buildLookupSeed("conexos:indices-reajuste:v1", [
+  await insertIgnore(
+    "indices_reajuste",
+    buildLookupSeed("conexos:indices-reajuste:v1", [
       { codigo: "01", nome: "IPCA" },
       { codigo: "02", nome: "IGP-M" },
-    ]))
-    .onConflictDoNothing();
+    ]),
+  );
 
   // orcamento: sem seed inicial
   console.log("  ✓ lookups");
@@ -125,60 +133,60 @@ async function seedLookups() {
 async function seedPessoas() {
   console.log("Seeding pessoas...");
   const now = new Date();
-  await db.insert(pessoas).values([
+  await insertIgnore("pessoas", [
     {
       id: "p-001",
-      tipoCadastro: "PJ_BRASILEIRA",
+      tipo_cadastro: "PJ_BRASILEIRA",
       nome: "Globosat Programadora Ltda.",
       cnpj: "27.865.757/0001-02",
-      codigoSap: "1000045",
+      codigo_sap: "1000045",
       email: "contato@globosat.com.br",
-      telefonesCelular: ["(21) 99876-5432"],
-      telefonesFixo: ["(21) 2540-3000"],
+      telefones_celular: JSON.stringify(["(21) 99876-5432"]),
+      telefones_fixo: JSON.stringify(["(21) 2540-3000"]),
       status: "ATIVO",
-      criadoEm: new Date("2025-09-12T10:00:00Z"),
-      atualizadoEm: now,
+      criado_em: new Date("2025-09-12T10:00:00Z"),
+      atualizado_em: now,
     },
     {
       id: "p-002",
-      tipoCadastro: "PF_BRASILEIRA",
+      tipo_cadastro: "PF_BRASILEIRA",
       nome: "Maria Clara Souza",
       cpf: "390.533.447-05",
-      codigoSap: "2000128",
+      codigo_sap: "2000128",
       email: "maria.souza@example.com",
-      telefonesCelular: ["(11) 98765-4321"],
-      telefonesFixo: [],
+      telefones_celular: JSON.stringify(["(11) 98765-4321"]),
+      telefones_fixo: JSON.stringify([]),
       status: "ATIVO",
-      criadoEm: new Date("2025-10-04T14:22:00Z"),
-      atualizadoEm: now,
+      criado_em: new Date("2025-10-04T14:22:00Z"),
+      atualizado_em: now,
     },
     {
       id: "p-003",
-      tipoCadastro: "PJ_ESTRANGEIRA",
+      tipo_cadastro: "PJ_ESTRANGEIRA",
       nome: "BBC Studios Distribution Ltd.",
-      numeroIdentificacao: "GB123456789",
-      codigoSap: "3000077",
+      numero_identificacao: "GB123456789",
+      codigo_sap: "3000077",
       email: "licensing@bbcstudios.com",
-      telefonesCelular: [],
-      telefonesFixo: [],
+      telefones_celular: JSON.stringify([]),
+      telefones_fixo: JSON.stringify([]),
       status: "ATIVO",
-      criadoEm: new Date("2025-08-01T09:15:00Z"),
-      atualizadoEm: now,
+      criado_em: new Date("2025-08-01T09:15:00Z"),
+      atualizado_em: now,
     },
     {
       id: "p-004",
-      tipoCadastro: "PF_ESTRANGEIRA",
+      tipo_cadastro: "PF_ESTRANGEIRA",
       nome: "John A. Whitman",
-      numeroIdentificacao: "US987654321",
-      codigoSap: "3000078",
+      numero_identificacao: "US987654321",
+      codigo_sap: "3000078",
       email: "john.whitman@example.com",
-      telefonesCelular: [],
-      telefonesFixo: [],
+      telefones_celular: JSON.stringify([]),
+      telefones_fixo: JSON.stringify([]),
       status: "INATIVO",
-      criadoEm: new Date("2024-12-20T16:00:00Z"),
-      atualizadoEm: now,
+      criado_em: new Date("2024-12-20T16:00:00Z"),
+      atualizado_em: now,
     },
-  ]).onConflictDoNothing();
+  ]);
   console.log("  ✓ pessoas");
 }
 
@@ -186,51 +194,51 @@ async function seedContratos() {
   console.log("Seeding contratos...");
   const now = new Date();
 
-  await db.insert(contratos).values([
+  await insertIgnore("contratos", [
     {
       id: "c-001",
-      tipoContrato: "VENDA",
-      numeroContrato: "LIC-2025-0001",
-      instrumentoLicenciamento: "LIC-2025-0001",
-      numeroContratoSUseLicenciamento: "SU-9087",
-      inicioVigencia: "2025-01-01",
-      terminoVigencia: "2027-12-31",
-      moedaId: "conexos:moedas:v1-2",       // EUR
-      paisOrigemId: "conexos:paises:v1-3",  // GBR
-      dataAssinatura: "2024-12-15",
+      tipo_contrato: "VENDA",
+      numero_contrato: "LIC-2025-0001",
+      instrumento_licenciamento: "LIC-2025-0001",
+      numero_contrato_suse_licenciamento: "SU-9087",
+      inicio_vigencia: "2025-01-01",
+      termino_vigencia: "2027-12-31",
+      moeda_id: "conexos:moedas:v1-2", // EUR
+      pais_origem_id: "conexos:paises:v1-3", // GBR
+      data_assinatura: "2024-12-15",
       observacoes: "Contrato de licenciamento internacional.",
       status: "ATIVO",
-      vendaBruta: 100000,
-      taxaConversao: 5.5,
+      venda_bruta: 100000,
+      taxa_conversao: 5.5,
       deducoes: 5000,
-      valorBrutoContrato: 550000,
-      valorLiquidoRepasse: 545000,
-      percentualSobreVenda: 10,
-      criadoEm: new Date("2024-12-15T10:00:00Z"),
-      atualizadoEm: now,
+      valor_bruto_contrato: 550000,
+      valor_liquido_repasse: 545000,
+      percentual_sobre_venda: 10,
+      criado_em: new Date("2024-12-15T10:00:00Z"),
+      atualizado_em: now,
     },
     {
       id: "c-002",
-      tipoContrato: "SERVICOS_ARTISTICOS",
-      numeroContrato: "SA-2025-0042",
-      inicioVigencia: "2025-03-01",
-      terminoVigencia: "2026-02-28",
-      moedaId: "conexos:moedas:v1-1",      // BRL
-      paisOrigemId: "conexos:paises:v1-1", // BRA
-      dataAssinatura: "2025-02-20",
+      tipo_contrato: "SERVICOS_ARTISTICOS",
+      numero_contrato: "SA-2025-0042",
+      inicio_vigencia: "2025-03-01",
+      termino_vigencia: "2026-02-28",
+      moeda_id: "conexos:moedas:v1-1", // BRL
+      pais_origem_id: "conexos:paises:v1-1", // BRA
+      data_assinatura: "2025-02-20",
       observacoes: "Prestação de serviços artísticos – elenco principal.",
       status: "ATIVO",
-      percentualSobreReexibicao: 15,
-      criadoEm: new Date("2025-02-20T09:00:00Z"),
-      atualizadoEm: now,
+      percentual_sobre_reexibicao: 15,
+      criado_em: new Date("2025-02-20T09:00:00Z"),
+      atualizado_em: now,
     },
-  ]).onConflictDoNothing();
+  ]);
 
-  await db.insert(contratoPartes).values([
-    { id: "cp-c-001-0", contratoId: "c-001", pessoaId: "p-003", papel: "CONTRATANTE" },
-    { id: "cp-c-002-0", contratoId: "c-002", pessoaId: "p-002", papel: "CONTRATADA" },
-    { id: "cp-c-002-1", contratoId: "c-002", pessoaId: "p-001", papel: "INTERVENIENTE" },
-  ]).onConflictDoNothing();
+  await insertIgnore("contrato_partes", [
+    { id: "cp-c-001-0", contrato_id: "c-001", pessoa_id: "p-003", papel: "CONTRATANTE" },
+    { id: "cp-c-002-0", contrato_id: "c-002", pessoa_id: "p-002", papel: "CONTRATADA" },
+    { id: "cp-c-002-1", contrato_id: "c-002", pessoa_id: "p-001", papel: "INTERVENIENTE" },
+  ]);
 
   console.log("  ✓ contratos");
 }
@@ -239,69 +247,69 @@ async function seedProdutos() {
   console.log("Seeding produtos...");
   const now = new Date();
 
-  await db.insert(produtos).values([
+  await insertIgnore("produtos", [
     {
       id: "pr-001",
-      tipoObraId: "conexos:tipos-obra:v1-1", // Novela
+      tipo_obra_id: "conexos:tipos-obra:v1-1", // Novela
       titulo: "Sonhos do Amanhecer",
-      numeroCapitulos: 120,
-      dataInicioGravacao: "2024-03-01",
-      dataFimGravacao: "2024-11-15",
-      dataInicioExibicao: "2025-01-13",
-      dataFimExibicao: "2025-06-20",
-      totalPagoElenco: 5240000,
+      numero_capitulos: 120,
+      data_inicio_gravacao: "2024-03-01",
+      data_fim_gravacao: "2024-11-15",
+      data_inicio_exibicao: "2025-01-13",
+      data_fim_exibicao: "2025-06-20",
+      total_pago_elenco: 5240000,
       status: "ATIVO",
-      criadoEm: new Date("2025-01-10T10:00:00Z"),
-      atualizadoEm: now,
+      criado_em: new Date("2025-01-10T10:00:00Z"),
+      atualizado_em: now,
     },
     {
       id: "pr-002",
-      tipoObraId: "conexos:tipos-obra:v1-2", // Série
+      tipo_obra_id: "conexos:tipos-obra:v1-2", // Série
       titulo: "Linha Tênue",
-      numeroCapitulos: 10,
-      dataInicioGravacao: "2025-05-02",
-      dataFimGravacao: "2025-09-30",
-      dataInicioExibicao: "2026-03-01",
-      dataFimExibicao: "2026-05-10",
-      totalPagoElenco: 1800000,
+      numero_capitulos: 10,
+      data_inicio_gravacao: "2025-05-02",
+      data_fim_gravacao: "2025-09-30",
+      data_inicio_exibicao: "2026-03-01",
+      data_fim_exibicao: "2026-05-10",
+      total_pago_elenco: 1800000,
       status: "RASCUNHO",
-      criadoEm: new Date("2025-04-12T09:00:00Z"),
-      atualizadoEm: now,
+      criado_em: new Date("2025-04-12T09:00:00Z"),
+      atualizado_em: now,
     },
-  ]).onConflictDoNothing();
+  ]);
 
-  await db.insert(elencoItems).values([
+  await insertIgnore("elenco_items", [
     {
       id: "el-1",
-      produtoId: "pr-001",
-      contratoId: "c-002",
-      pessoaId: "p-002",
-      funcaoId: "conexos:funcoes:v1-1", // Ator
+      produto_id: "pr-001",
+      contrato_id: "c-002",
+      pessoa_id: "p-002",
+      funcao_id: "conexos:funcoes:v1-1", // Ator
       papel: "Protagonista",
-      fotos: [],
+      fotos: JSON.stringify([]),
     },
-  ]).onConflictDoNothing();
+  ]);
 
-  await db.insert(licenciamentos).values([
+  await insertIgnore("licenciamentos", [
     {
       id: "lc-1",
-      produtoId: "pr-001",
-      contratoId: "c-001",
-      dataBase: "2025-07-01",
+      produto_id: "pr-001",
+      contrato_id: "c-001",
+      data_base: "2025-07-01",
       observacoes: "",
     },
-  ]).onConflictDoNothing();
+  ]);
 
-  await db.insert(reexibicoes).values([
+  await insertIgnore("reexibicoes", [
     {
       id: "rx-1",
-      produtoId: "pr-001",
+      produto_id: "pr-001",
       data: "2026-02-10",
-      dataBase: "2024-11-15",
-      capitulosReexibidos: 120,
+      data_base: "2024-11-15",
+      capitulos_reexibidos: 120,
       canal: "Vale a Pena Ver de Novo",
     },
-  ]).onConflictDoNothing();
+  ]);
 
   console.log("  ✓ produtos");
 }
@@ -315,6 +323,7 @@ async function main() {
   await seedContratos();
   await seedProdutos();
   console.log("=== Seed concluído ===");
+  await (await getPool()).close();
   process.exit(0);
 }
 

@@ -1,8 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
-import { eq, ilike, inArray } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/db";
-import { pessoas } from "@/db/schema";
+import { query, queryOne, execute } from "@/db/client";
 import type { Pessoa } from "./types";
 
 /** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
@@ -32,9 +30,59 @@ const pessoaSchema = z.object({
 
 const idSchema = z.object({ id: z.string() });
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
+// ─── Mapeamento de linha ─────────────────────────────────────────────────────
+//
+// O SELECT abaixo já devolve as colunas snake_case com ALIAS em camelCase. Os
+// timestamps voltam como Date (DATETIMEOFFSET) e as colunas de telefone como
+// NVARCHAR(MAX) contendo um array JSON.
 
-function mapRow(row: typeof pessoas.$inferSelect): Pessoa {
+type PessoaRow = {
+  id: string;
+  tipoCadastro: string;
+  nome: string;
+  numeroIdentificacao: string | null;
+  cnpj: string | null;
+  cpf: string | null;
+  dataNascimento: string | null;
+  participanteFalecido: string | null;
+  codigoSap: string;
+  email: string;
+  telefonesCelular: string | null; // JSON array
+  telefonesFixo: string | null; // JSON array
+  status: string;
+  criadoEm: Date;
+  atualizadoEm: Date;
+};
+
+/** Lista de colunas (snake → camelCase) reutilizada nos SELECTs de Pessoa. */
+const PESSOA_COLS = `id,
+       tipo_cadastro         AS tipoCadastro,
+       nome,
+       numero_identificacao  AS numeroIdentificacao,
+       cnpj,
+       cpf,
+       data_nascimento       AS dataNascimento,
+       participante_falecido AS participanteFalecido,
+       codigo_sap            AS codigoSap,
+       email,
+       telefones_celular     AS telefonesCelular,
+       telefones_fixo        AS telefonesFixo,
+       status,
+       criado_em             AS criadoEm,
+       atualizado_em         AS atualizadoEm`;
+
+/** JSON array → string[] (null/'' → []). */
+function parseTelefones(s: string | null): string[] {
+  if (!s) return [];
+  try {
+    const v = JSON.parse(s);
+    return Array.isArray(v) ? (v as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function mapRow(row: PessoaRow): Pessoa {
   return {
     id: row.id,
     tipoCadastro: row.tipoCadastro as Pessoa["tipoCadastro"],
@@ -46,45 +94,72 @@ function mapRow(row: typeof pessoas.$inferSelect): Pessoa {
     participanteFalecido: row.participanteFalecido ?? undefined,
     codigoSap: row.codigoSap,
     email: row.email,
-    telefonesCelular: row.telefonesCelular,
-    telefonesFixo: row.telefonesFixo,
+    telefonesCelular: parseTelefones(row.telefonesCelular),
+    telefonesFixo: parseTelefones(row.telefonesFixo),
     status: row.status as "ATIVO" | "INATIVO",
     criadoEm: row.criadoEm.toISOString(),
     atualizadoEm: row.atualizadoEm.toISOString(),
   };
 }
 
-function makeVals(d: z.infer<typeof pessoaSchema>) {
-  return {
-    id: d.id,
-    tipoCadastro: d.tipoCadastro,
-    nome: d.nome,
-    numeroIdentificacao: d.numeroIdentificacao ?? null,
-    cnpj: d.cnpj ?? null,
-    cpf: d.cpf ?? null,
-    dataNascimento: d.dataNascimento ?? null,
-    participanteFalecido: d.participanteFalecido ?? null,
-    codigoSap: d.codigoSap,
-    email: d.email,
-    telefonesCelular: d.telefonesCelular,
-    telefonesFixo: d.telefonesFixo,
-    status: d.status,
-    criadoEm: new Date(d.criadoEm),
-    atualizadoEm: new Date(d.atualizadoEm),
-  };
+// ─── Parâmetros de escrita ───────────────────────────────────────────────────
+//
+// Tupla ordenada com os valores físicos de uma pessoa. Os arrays de telefone
+// viram JSON (default '[]') e os timestamps viram Date. A ordem casa com a
+// lista de colunas usada no UPSERT e no bulk insert.
+
+function pessoaParams(d: z.infer<typeof pessoaSchema>): unknown[] {
+  return [
+    d.id, //                          @p0  id
+    d.tipoCadastro, //                @p1  tipo_cadastro
+    d.nome, //                        @p2  nome
+    d.numeroIdentificacao ?? null, // @p3  numero_identificacao
+    d.cnpj ?? null, //                @p4  cnpj
+    d.cpf ?? null, //                 @p5  cpf
+    d.dataNascimento ?? null, //      @p6  data_nascimento
+    d.participanteFalecido ?? null, //@p7  participante_falecido
+    d.codigoSap, //                   @p8  codigo_sap
+    d.email, //                       @p9  email
+    JSON.stringify(d.telefonesCelular ?? []), // @p10 telefones_celular
+    JSON.stringify(d.telefonesFixo ?? []), //    @p11 telefones_fixo
+    d.status, //                      @p12 status
+    new Date(d.criadoEm), //          @p13 criado_em
+    new Date(d.atualizadoEm), //      @p14 atualizado_em
+  ];
 }
+
+/** Colunas físicas de pessoas, na mesma ordem de `pessoaParams`. */
+const PESSOA_INSERT_COLS = [
+  "id",
+  "tipo_cadastro",
+  "nome",
+  "numero_identificacao",
+  "cnpj",
+  "cpf",
+  "data_nascimento",
+  "participante_falecido",
+  "codigo_sap",
+  "email",
+  "telefones_celular",
+  "telefones_fixo",
+  "status",
+  "criado_em",
+  "atualizado_em",
+];
 
 // ─── Server functions ─────────────────────────────────────────────────────────
 
 export const listPessoas = createServerFn({ method: "GET" }).handler(async () => {
-  const rows = await db.select().from(pessoas).orderBy(pessoas.nome);
+  const rows = await query<PessoaRow>(`SELECT ${PESSOA_COLS} FROM pessoas ORDER BY nome`);
   return rows.map(mapRow);
 });
 
 export const getPessoaById = createServerFn({ method: "GET" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    const [row] = await db.select().from(pessoas).where(eq(pessoas.id, data.id));
+    const row = await queryOne<PessoaRow>(`SELECT ${PESSOA_COLS} FROM pessoas WHERE id = @p0`, [
+      data.id,
+    ]);
     return row ? mapRow(row) : null;
   });
 
@@ -95,13 +170,19 @@ export const searchPessoas = createServerFn({ method: "GET" })
   .validator(z.object({ term: z.string().optional(), limit: z.number().optional() }))
   .handler(async ({ data }) => {
     const term = (data.term ?? "").trim();
-    const limit = Math.min(Math.max(data.limit ?? 30, 1), 100);
-    const rows = await db
-      .select({ id: pessoas.id, nome: pessoas.nome })
-      .from(pessoas)
-      .where(term ? ilike(pessoas.nome, `%${escapeLike(term)}%`) : undefined)
-      .orderBy(pessoas.nome)
-      .limit(limit);
+    const limit = Math.min(Math.max(Math.floor(data.limit ?? 30), 1), 100);
+    // TOP recebe um inteiro já validado/clampado (constante, nunca entrada crua).
+    const rows = term
+      ? await query<{ id: string; nome: string }>(
+          `SELECT TOP (${limit}) id, nome
+             FROM pessoas
+            WHERE nome LIKE @p0 ESCAPE '\\'
+            ORDER BY nome`,
+          [`%${escapeLike(term)}%`],
+        )
+      : await query<{ id: string; nome: string }>(
+          `SELECT TOP (${limit}) id, nome FROM pessoas ORDER BY nome`,
+        );
     return rows.map((r) => ({ value: r.id, label: r.nome }));
   });
 
@@ -110,10 +191,11 @@ export const pessoasByIds = createServerFn({ method: "POST" })
   .validator(z.object({ ids: z.array(z.string()) }))
   .handler(async ({ data }) => {
     if (data.ids.length === 0) return [];
-    const rows = await db
-      .select({ id: pessoas.id, nome: pessoas.nome })
-      .from(pessoas)
-      .where(inArray(pessoas.id, data.ids));
+    const placeholders = data.ids.map((_, i) => `@p${i}`).join(", ");
+    const rows = await query<{ id: string; nome: string }>(
+      `SELECT id, nome FROM pessoas WHERE id IN (${placeholders})`,
+      data.ids,
+    );
     return rows.map((r) => ({ value: r.id, label: r.nome }));
   });
 
@@ -122,15 +204,18 @@ export const pessoaCardsByIds = createServerFn({ method: "POST" })
   .validator(z.object({ ids: z.array(z.string()) }))
   .handler(async ({ data }) => {
     if (data.ids.length === 0) return [];
-    const rows = await db
-      .select({
-        id: pessoas.id,
-        nome: pessoas.nome,
-        tipoCadastro: pessoas.tipoCadastro,
-        codigoSap: pessoas.codigoSap,
-      })
-      .from(pessoas)
-      .where(inArray(pessoas.id, data.ids));
+    const placeholders = data.ids.map((_, i) => `@p${i}`).join(", ");
+    const rows = await query<{
+      id: string;
+      nome: string;
+      tipoCadastro: string;
+      codigoSap: string;
+    }>(
+      `SELECT id, nome, tipo_cadastro AS tipoCadastro, codigo_sap AS codigoSap
+         FROM pessoas
+        WHERE id IN (${placeholders})`,
+      data.ids,
+    );
     return rows.map((r) => ({
       id: r.id,
       nome: r.nome,
@@ -142,34 +227,32 @@ export const pessoaCardsByIds = createServerFn({ method: "POST" })
 export const upsertPessoa = createServerFn({ method: "POST" })
   .validator(pessoaSchema)
   .handler(async ({ data }) => {
-    const v = makeVals(data);
-    await db
-      .insert(pessoas)
-      .values(v)
-      .onConflictDoUpdate({
-        target: pessoas.id,
-        set: {
-          tipoCadastro: v.tipoCadastro,
-          nome: v.nome,
-          numeroIdentificacao: v.numeroIdentificacao,
-          cnpj: v.cnpj,
-          cpf: v.cpf,
-          dataNascimento: v.dataNascimento,
-          participanteFalecido: v.participanteFalecido,
-          codigoSap: v.codigoSap,
-          email: v.email,
-          telefonesCelular: v.telefonesCelular,
-          telefonesFixo: v.telefonesFixo,
-          status: v.status,
-          atualizadoEm: v.atualizadoEm,
-        },
-      });
+    const v = pessoaParams(data);
+    // Upsert por id: atualiza colunas mutáveis (preserva criado_em); se nenhuma
+    // linha foi afetada, insere. Equivale ao onConflictDoUpdate do Drizzle.
+    await execute(
+      `UPDATE pessoas
+          SET tipo_cadastro = @p1, nome = @p2, numero_identificacao = @p3,
+              cnpj = @p4, cpf = @p5, data_nascimento = @p6,
+              participante_falecido = @p7, codigo_sap = @p8, email = @p9,
+              telefones_celular = @p10, telefones_fixo = @p11, status = @p12,
+              atualizado_em = @p14
+        WHERE id = @p0;
+       IF @@ROWCOUNT = 0
+         INSERT INTO pessoas
+           (id, tipo_cadastro, nome, numero_identificacao, cnpj, cpf,
+            data_nascimento, participante_falecido, codigo_sap, email,
+            telefones_celular, telefones_fixo, status, criado_em, atualizado_em)
+         VALUES
+           (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11, @p12, @p13, @p14);`,
+      v,
+    );
   });
 
 export const deletePessoaById = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    await db.delete(pessoas).where(eq(pessoas.id, data.id));
+    await execute(`DELETE FROM pessoas WHERE id = @p0`, [data.id]);
   });
 
 /** Inserção em massa (importação). Ignora conflitos de id (registros novos). */
@@ -177,12 +260,48 @@ export const bulkInsertPessoas = createServerFn({ method: "POST" })
   .validator(z.array(pessoaSchema))
   .handler(async ({ data }) => {
     if (data.length === 0) return;
-    const rows = data.map(makeVals);
-    // ~14 colunas → 4000 linhas/insert ≈ 56k params.
-    for (let i = 0; i < rows.length; i += 4000) {
-      await db
-        .insert(pessoas)
-        .values(rows.slice(i, i + 4000))
-        .onConflictDoNothing();
-    }
+    const rows = data.map(pessoaParams);
+    await bulkInsertIgnore("pessoas", PESSOA_INSERT_COLS, "id", rows);
   });
+
+// ─── Bulk insert "ignore" (T-SQL) ─────────────────────────────────────────────
+//
+// Equivale ao onConflictDoNothing do Drizzle: insere apenas as linhas cujo id
+// ainda não existe na tabela. Cada lote respeita o teto de ~2100 parâmetros do
+// SQL Server (≈ 2000/colunas linhas por statement).
+
+async function bulkInsertIgnore(
+  table: string,
+  columns: string[],
+  idCol: string,
+  rows: unknown[][],
+): Promise<void> {
+  if (rows.length === 0) return;
+  const colList = columns.join(", ");
+  const aliasList = columns.map((_, i) => `a${i}`).join(", ");
+  const idAlias = `a${columns.indexOf(idCol)}`;
+  const maxRows = Math.max(1, Math.floor(2000 / columns.length));
+  for (let i = 0; i < rows.length; i += maxRows) {
+    const batch = rows.slice(i, i + maxRows);
+    const params: unknown[] = [];
+    const valuesSql = batch
+      .map((row) => {
+        const ph = row
+          .map((val) => {
+            const idx = params.length;
+            params.push(val);
+            return `@p${idx}`;
+          })
+          .join(", ");
+        return `(${ph})`;
+      })
+      .join(", ");
+    await execute(
+      `INSERT INTO ${table} (${colList})
+       SELECT ${aliasList}
+         FROM (VALUES ${valuesSql}) AS v(${aliasList})
+        WHERE NOT EXISTS (SELECT 1 FROM ${table} t WHERE t.${idCol} = v.${idAlias});`,
+      params,
+    );
+  }
+}

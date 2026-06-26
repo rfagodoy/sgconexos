@@ -9,9 +9,8 @@
 import sql from "mssql";
 
 declare global {
-  // eslint-disable-next-line no-var
   var __mssqlPool: sql.ConnectionPool | undefined;
-  // eslint-disable-next-line no-var
+
   var __mssqlPoolConnecting: Promise<sql.ConnectionPool> | undefined;
 }
 
@@ -112,17 +111,12 @@ export async function queryOne<T = Record<string, unknown>>(
  * Executa um comando de escrita (INSERT/UPDATE/DELETE) e devolve a contagem de
  * linhas afetadas. Use a cláusula OUTPUT no texto quando precisar de retorno.
  */
-export async function execute(
-  text: string,
-  params: readonly unknown[] = [],
-): Promise<number> {
+export async function execute(text: string, params: readonly unknown[] = []): Promise<number> {
   const pool = await getPool();
   const req = pool.request();
   bindParams(req, params);
   const result = await req.query(text);
-  return Array.isArray(result.rowsAffected)
-    ? result.rowsAffected.reduce((a, b) => a + b, 0)
-    : 0;
+  return Array.isArray(result.rowsAffected) ? result.rowsAffected.reduce((a, b) => a + b, 0) : 0;
 }
 
 /**
@@ -152,9 +146,7 @@ export async function withTransaction<R>(
     const req = new sql.Request(transaction);
     bindParams(req, params);
     const result = await req.query(text);
-    return Array.isArray(result.rowsAffected)
-      ? result.rowsAffected.reduce((a, b) => a + b, 0)
-      : 0;
+    return Array.isArray(result.rowsAffected) ? result.rowsAffected.reduce((a, b) => a + b, 0) : 0;
   };
   try {
     const out = await fn({ query: txQuery, execute: txExecute });

@@ -2,33 +2,33 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import type { ManagedUser } from "./types";
 import type { Permissao } from "@/lib/auth/permission-types";
-import type { ADUser }    from "@/lib/auth";
+import type { ADUser } from "@/lib/auth";
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
 
 export async function ensureDefaultAdmin(): Promise<void> {
-  const { db }          = await import("@/db");
-  const { managedUsers } = await import("@/db/schema");
-  const rows = await db.select().from(managedUsers).limit(1);
-  if (rows.length > 0) return;
+  const { queryOne, execute } = await import("@/db/client");
 
-  const bcrypt      = await import("bcryptjs");
-  const { nanoid }  = await import("nanoid");
+  const existing = await queryOne<{ id: string }>(`SELECT TOP (1) id FROM managed_users`);
+  if (existing) return;
+
+  const bcrypt = await import("bcryptjs");
+  const { nanoid } = await import("nanoid");
   const { generatePassword } = await import("./email-actions");
   const { ensureDefaultProfile } = await import("./profile-actions");
 
   await ensureDefaultProfile();
 
   const password = generatePassword(14);
-  const hash     = await bcrypt.hash(password, 12);
-  const now      = new Date();
+  const hash = await bcrypt.hash(password, 12);
+  const now = new Date();
 
-  await db.insert(managedUsers).values({
-    id: nanoid(), name: "Administrador", email: "",
-    login: "admin", passwordHash: hash,
-    profileId: "system-admin", active: true, adSync: false,
-    mustChangePassword: true, createdAt: now, updatedAt: now,
-  });
+  await execute(
+    `INSERT INTO managed_users
+       (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
+     VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10)`,
+    [nanoid(), "Administrador", "", "admin", hash, "system-admin", true, false, true, now, now],
+  );
 
   // Exibe a senha inicial apenas no servidor (stdout)
   console.log("╔══════════════════════════════════════════════════╗");
@@ -42,52 +42,88 @@ export async function ensureDefaultAdmin(): Promise<void> {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 type DbUser = {
-  id: string; name: string; email: string; login: string;
-  profileId: string; active: boolean; adSync: boolean;
-  mustChangePassword: boolean; createdAt: Date; updatedAt: Date;
+  id: string;
+  name: string;
+  email: string;
+  login: string;
+  profileId: string;
+  active: boolean;
+  adSync: boolean;
+  mustChangePassword: boolean;
+  createdAt: Date;
+  updatedAt: Date;
 };
 
 function toUser(r: DbUser): ManagedUser {
   return {
-    id: r.id, name: r.name, email: r.email, login: r.login,
-    profileId: r.profileId, active: r.active, adSync: r.adSync,
+    id: r.id,
+    name: r.name,
+    email: r.email,
+    login: r.login,
+    profileId: r.profileId,
+    active: r.active,
+    adSync: r.adSync,
     mustChangePassword: r.mustChangePassword,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };
 }
 
+// Projeção padrão de usuário (colunas físicas → camelCase de domínio).
+const USER_COLUMNS = `
+  id, name, email, login,
+  profile_id AS profileId, active, ad_sync AS adSync,
+  must_change_password AS mustChangePassword,
+  created_at AS createdAt, updated_at AS updatedAt`;
+
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
 export const loginAction = createServerFn({ method: "POST" })
   .validator(z.object({ username: z.string(), password: z.string() }))
   .handler(async ({ data }): Promise<ADUser> => {
-    const { db }                    = await import("@/db");
-    const { managedUsers, accessProfiles } = await import("@/db/schema");
-    const { eq }                    = await import("drizzle-orm");
-    const bcrypt                    = await import("bcryptjs");
+    const { queryOne } = await import("@/db/client");
+    const bcrypt = await import("bcryptjs");
 
     await ensureDefaultAdmin();
 
-    const rows = await db.select().from(managedUsers)
-      .where(eq(managedUsers.login, data.username.trim().toLowerCase()));
+    const user = await queryOne<{
+      id: string;
+      name: string;
+      email: string;
+      login: string;
+      passwordHash: string;
+      profileId: string;
+      active: boolean;
+      mustChangePassword: boolean;
+    }>(
+      `SELECT id, name, email, login,
+              password_hash AS passwordHash,
+              profile_id AS profileId, active,
+              must_change_password AS mustChangePassword
+         FROM managed_users
+        WHERE login = @p0`,
+      [data.username.trim().toLowerCase()],
+    );
 
-    const user = rows[0];
-    if (!user)         throw new Error("Usuário não encontrado.");
-    if (!user.active)  throw new Error("Usuário inativo. Contate o administrador.");
+    if (!user) throw new Error("Usuário não encontrado.");
+    if (!user.active) throw new Error("Usuário inativo. Contate o administrador.");
 
     const valid = await bcrypt.compare(data.password, user.passwordHash);
     if (!valid) throw new Error("Senha incorreta.");
 
-    const profiles = await db.select().from(accessProfiles)
-      .where(eq(accessProfiles.id, user.profileId));
-    const permissions = ((profiles[0]?.permissions ?? []) as Permissao[]);
+    const profile = await queryOne<{ permissions: string | null }>(
+      `SELECT permissions FROM access_profiles WHERE id = @p0`,
+      [user.profileId],
+    );
+    const permissions = (
+      profile?.permissions ? JSON.parse(profile.permissions) : []
+    ) as Permissao[];
 
     return {
-      username:           user.login,
-      displayName:        user.name,
-      email:              user.email,
-      groups:             [],
+      username: user.login,
+      displayName: user.name,
+      email: user.email,
+      groups: [],
       permissions,
       mustChangePassword: user.mustChangePassword,
     };
@@ -95,122 +131,163 @@ export const loginAction = createServerFn({ method: "POST" })
 
 // ─── CRUD ─────────────────────────────────────────────────────────────────────
 
-export const listUsers = createServerFn({ method: "GET" })
-  .handler(async (): Promise<ManagedUser[]> => {
-    const { db }          = await import("@/db");
-    const { managedUsers } = await import("@/db/schema");
+export const listUsers = createServerFn({ method: "GET" }).handler(
+  async (): Promise<ManagedUser[]> => {
+    const { query } = await import("@/db/client");
     await ensureDefaultAdmin();
-    const rows = await db.select({
-      id: managedUsers.id, name: managedUsers.name, email: managedUsers.email,
-      login: managedUsers.login, profileId: managedUsers.profileId,
-      active: managedUsers.active, adSync: managedUsers.adSync,
-      mustChangePassword: managedUsers.mustChangePassword,
-      createdAt: managedUsers.createdAt, updatedAt: managedUsers.updatedAt,
-    }).from(managedUsers).orderBy(managedUsers.createdAt);
+    const rows = await query<DbUser>(
+      `SELECT ${USER_COLUMNS}
+         FROM managed_users
+        ORDER BY created_at`,
+    );
     return rows.map(toUser);
-  });
+  },
+);
 
 const createUserSchema = z.object({
-  name: z.string().min(1), email: z.string().email(),
-  login: z.string().min(1), password: z.string().min(1),
-  profileId: z.string().min(1), active: z.boolean(), adSync: z.boolean(),
+  name: z.string().min(1),
+  email: z.string().email(),
+  login: z.string().min(1),
+  password: z.string().min(1),
+  profileId: z.string().min(1),
+  active: z.boolean(),
+  adSync: z.boolean(),
 });
 
 export const createUserAction = createServerFn({ method: "POST" })
   .validator(createUserSchema)
   .handler(async ({ data }): Promise<ManagedUser> => {
-    const { db }          = await import("@/db");
-    const { managedUsers } = await import("@/db/schema");
-    const bcrypt          = await import("bcryptjs");
-    const { nanoid }      = await import("nanoid");
+    const { queryOne, execute } = await import("@/db/client");
+    const bcrypt = await import("bcryptjs");
+    const { nanoid } = await import("nanoid");
 
-    const existing = await db.select().from(managedUsers)
-      .where((await import("drizzle-orm")).eq(managedUsers.login, data.login.trim().toLowerCase()));
-    if (existing.length > 0) throw new Error(`Login "${data.login}" já está em uso.`);
+    const existing = await queryOne<{ id: string }>(
+      `SELECT TOP (1) id FROM managed_users WHERE login = @p0`,
+      [data.login.trim().toLowerCase()],
+    );
+    if (existing) throw new Error(`Login "${data.login}" já está em uso.`);
 
     const hash = await bcrypt.hash(data.password, 12);
-    const now  = new Date();
-    const id   = nanoid();
-    await db.insert(managedUsers).values({
-      id, name: data.name.trim(), email: data.email.trim(),
-      login: data.login.trim().toLowerCase(), passwordHash: hash,
-      profileId: data.profileId, active: data.active, adSync: data.adSync,
-      mustChangePassword: true, createdAt: now, updatedAt: now,
+    const now = new Date();
+    const id = nanoid();
+    await execute(
+      `INSERT INTO managed_users
+         (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
+       VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10)`,
+      [
+        id,
+        data.name.trim(),
+        data.email.trim(),
+        data.login.trim().toLowerCase(),
+        hash,
+        data.profileId,
+        data.active,
+        data.adSync,
+        true,
+        now,
+        now,
+      ],
+    );
+    return toUser({
+      id,
+      name: data.name.trim(),
+      email: data.email.trim(),
+      login: data.login.trim().toLowerCase(),
+      profileId: data.profileId,
+      active: data.active,
+      adSync: data.adSync,
+      mustChangePassword: true,
+      createdAt: now,
+      updatedAt: now,
     });
-    return toUser({ id, name: data.name.trim(), email: data.email.trim(),
-      login: data.login.trim().toLowerCase(), profileId: data.profileId,
-      active: data.active, adSync: data.adSync, mustChangePassword: true,
-      createdAt: now, updatedAt: now });
   });
 
 const updateUserSchema = z.object({
-  id: z.string(), name: z.string().min(1), email: z.string().email(),
-  login: z.string().min(1), profileId: z.string().min(1),
-  active: z.boolean(), adSync: z.boolean(),
+  id: z.string(),
+  name: z.string().min(1),
+  email: z.string().email(),
+  login: z.string().min(1),
+  profileId: z.string().min(1),
+  active: z.boolean(),
+  adSync: z.boolean(),
   newPassword: z.string().optional(),
 });
 
 export const updateUserAction = createServerFn({ method: "POST" })
   .validator(updateUserSchema)
   .handler(async ({ data }): Promise<ManagedUser> => {
-    const { db }          = await import("@/db");
-    const { managedUsers } = await import("@/db/schema");
-    const { eq }          = await import("drizzle-orm");
-    const bcrypt          = await import("bcryptjs");
+    const { query, execute } = await import("@/db/client");
+    const bcrypt = await import("bcryptjs");
 
-    const set: Record<string, unknown> = {
-      name: data.name.trim(), email: data.email.trim(),
-      login: data.login.trim().toLowerCase(),
-      profileId: data.profileId, active: data.active, adSync: data.adSync,
-      updatedAt: new Date(),
-    };
-    if (data.newPassword) set.passwordHash = await bcrypt.hash(data.newPassword, 12);
+    // Colunas mutáveis sempre atualizadas; a senha entra só quando informada.
+    const cols = [
+      "name = @p1",
+      "email = @p2",
+      "login = @p3",
+      "profile_id = @p4",
+      "active = @p5",
+      "ad_sync = @p6",
+      "updated_at = @p7",
+    ];
+    const params: unknown[] = [
+      data.id,
+      data.name.trim(),
+      data.email.trim(),
+      data.login.trim().toLowerCase(),
+      data.profileId,
+      data.active,
+      data.adSync,
+      new Date(),
+    ];
+    if (data.newPassword) {
+      cols.push("password_hash = @p8");
+      params.push(await bcrypt.hash(data.newPassword, 12));
+    }
 
-    await db.update(managedUsers).set(set).where(eq(managedUsers.id, data.id));
-    const rows = await db.select({
-      id: managedUsers.id, name: managedUsers.name, email: managedUsers.email,
-      login: managedUsers.login, profileId: managedUsers.profileId,
-      active: managedUsers.active, adSync: managedUsers.adSync,
-      mustChangePassword: managedUsers.mustChangePassword,
-      createdAt: managedUsers.createdAt, updatedAt: managedUsers.updatedAt,
-    }).from(managedUsers).where(eq(managedUsers.id, data.id));
+    await execute(`UPDATE managed_users SET ${cols.join(", ")} WHERE id = @p0`, params);
+    const rows = await query<DbUser>(
+      `SELECT ${USER_COLUMNS}
+         FROM managed_users
+        WHERE id = @p0`,
+      [data.id],
+    );
     return toUser(rows[0]);
   });
 
 export const deleteUserAction = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data }) => {
-    const { db }          = await import("@/db");
-    const { managedUsers } = await import("@/db/schema");
-    const { eq }          = await import("drizzle-orm");
-    await db.delete(managedUsers).where(eq(managedUsers.id, data.id));
+    const { execute } = await import("@/db/client");
+    await execute(`DELETE FROM managed_users WHERE id = @p0`, [data.id]);
     return { ok: true };
   });
 
 export const changePasswordAction = createServerFn({ method: "POST" })
   .validator(z.object({ login: z.string(), newPassword: z.string().min(8) }))
   .handler(async ({ data }) => {
-    const { db }          = await import("@/db");
-    const { managedUsers } = await import("@/db/schema");
-    const { eq }          = await import("drizzle-orm");
-    const bcrypt          = await import("bcryptjs");
+    const { execute } = await import("@/db/client");
+    const bcrypt = await import("bcryptjs");
     const hash = await bcrypt.hash(data.newPassword, 12);
-    await db.update(managedUsers)
-      .set({ passwordHash: hash, mustChangePassword: false, updatedAt: new Date() })
-      .where(eq(managedUsers.login, data.login));
+    await execute(
+      `UPDATE managed_users
+          SET password_hash = @p1, must_change_password = @p2, updated_at = @p3
+        WHERE login = @p0`,
+      [data.login, hash, false, new Date()],
+    );
     return { ok: true };
   });
 
 export const resetPasswordAction = createServerFn({ method: "POST" })
   .validator(z.object({ userId: z.string(), newPassword: z.string().min(1) }))
   .handler(async ({ data }) => {
-    const { db }          = await import("@/db");
-    const { managedUsers } = await import("@/db/schema");
-    const { eq }          = await import("drizzle-orm");
-    const bcrypt          = await import("bcryptjs");
+    const { execute } = await import("@/db/client");
+    const bcrypt = await import("bcryptjs");
     const hash = await bcrypt.hash(data.newPassword, 12);
-    await db.update(managedUsers)
-      .set({ passwordHash: hash, mustChangePassword: true, updatedAt: new Date() })
-      .where(eq(managedUsers.id, data.userId));
+    await execute(
+      `UPDATE managed_users
+          SET password_hash = @p1, must_change_password = @p2, updated_at = @p3
+        WHERE id = @p0`,
+      [data.userId, hash, true, new Date()],
+    );
     return { ok: true };
   });

@@ -1,8 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
-import { eq, ilike, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/db";
-import { produtos, elencoItems, licenciamentos, reexibicoes, conexos } from "@/db/schema";
+import { query, execute, withTransaction } from "@/db/client";
 
 /** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
 function escapeLike(s: string): string {
@@ -68,20 +66,91 @@ const produtoSchema = z.object({
 
 const idSchema = z.object({ id: z.string() });
 
+// ─── Tipos de linha (resultado das SELECTs com alias para camelCase) ───────────
+//
+// As colunas físicas (snake_case do init.sql) são aliased no SQL para o
+// camelCase que o domínio espera. Os timestamps DATETIMEOFFSET voltam como Date;
+// INT/FLOAT como number; `fotos` é NVARCHAR(MAX) com JSON serializado.
+
+type ProdutoRow = {
+  id: string;
+  tipoObraId: string;
+  titulo: string;
+  numeroCapitulos: number;
+  dataInicioGravacao: string;
+  dataFimGravacao: string;
+  dataInicioExibicao: string;
+  dataFimExibicao: string;
+  totalPagoElenco: number | null;
+  status: string;
+  criadoEm: Date;
+  atualizadoEm: Date;
+};
+
+type ElencoRow = {
+  id: string;
+  produtoId: string;
+  contratoId: string;
+  pessoaId: string;
+  funcaoId: string;
+  papel: string;
+  fotos: string | null; // JSON array
+};
+
+type LicRow = {
+  id: string;
+  produtoId: string;
+  contratoId: string | null;
+  orcamentoId: string | null;
+  ordem: string | null;
+  dataBase: string | null;
+  observacoes: string | null;
+};
+
+type ReexRow = {
+  id: string;
+  produtoId: string;
+  data: string;
+  orcamentoId: string | null;
+  ordem: string | null;
+  dataBase: string | null;
+  capitulosReexibidos: number | null;
+  canal: string | null;
+  horario: string | null;
+  observacoes: string | null;
+};
+
+// Listas de colunas (físico → camelCase) reutilizadas pelas leituras.
+const PRODUTO_COLS = `id, tipo_obra_id AS tipoObraId, titulo, numero_capitulos AS numeroCapitulos,
+       data_inicio_gravacao AS dataInicioGravacao, data_fim_gravacao AS dataFimGravacao,
+       data_inicio_exibicao AS dataInicioExibicao, data_fim_exibicao AS dataFimExibicao,
+       total_pago_elenco AS totalPagoElenco, status,
+       criado_em AS criadoEm, atualizado_em AS atualizadoEm`;
+
+const ELENCO_COLS = `id, produto_id AS produtoId, contrato_id AS contratoId, pessoa_id AS pessoaId,
+       funcao_id AS funcaoId, papel, fotos`;
+
+const LIC_COLS = `id, produto_id AS produtoId, contrato_id AS contratoId, orcamento_id AS orcamentoId,
+       ordem, data_base AS dataBase, observacoes`;
+
+const REEX_COLS = `id, produto_id AS produtoId, data, orcamento_id AS orcamentoId, ordem,
+       data_base AS dataBase, capitulos_reexibidos AS capitulosReexibidos, canal, horario, observacoes`;
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function mapElenco(row: typeof elencoItems.$inferSelect): ElencoItem {
+function mapElenco(row: ElencoRow): ElencoItem {
+  const fotos: string[] = row.fotos ? (JSON.parse(row.fotos) as string[]) : [];
   return {
     id: row.id,
     contratoId: row.contratoId,
     pessoaId: row.pessoaId,
     funcaoId: row.funcaoId,
     papel: row.papel,
-    fotos: row.fotos.length > 0 ? row.fotos : undefined,
+    fotos: fotos.length > 0 ? fotos : undefined,
   };
 }
 
-function mapLicenciamento(row: typeof licenciamentos.$inferSelect): LicenciamentoItem {
+function mapLicenciamento(row: LicRow): LicenciamentoItem {
   return {
     id: row.id,
     contratoId: row.contratoId ?? undefined,
@@ -92,7 +161,7 @@ function mapLicenciamento(row: typeof licenciamentos.$inferSelect): Licenciament
   };
 }
 
-function mapReexibicao(row: typeof reexibicoes.$inferSelect): ReexibicaoItem {
+function mapReexibicao(row: ReexRow): ReexibicaoItem {
   return {
     id: row.id,
     data: row.data,
@@ -107,10 +176,10 @@ function mapReexibicao(row: typeof reexibicoes.$inferSelect): ReexibicaoItem {
 }
 
 function mapProduto(
-  row: typeof produtos.$inferSelect,
-  elenco: (typeof elencoItems.$inferSelect)[],
-  lics: (typeof licenciamentos.$inferSelect)[],
-  reex: (typeof reexibicoes.$inferSelect)[],
+  row: ProdutoRow,
+  elenco: ElencoRow[],
+  lics: LicRow[],
+  reex: ReexRow[],
 ): Produto {
   return {
     id: row.id,
@@ -146,10 +215,10 @@ function groupByProduto<T extends { produtoId: string }>(rows: T[]): Map<string,
 
 export const listProdutos = createServerFn({ method: "GET" }).handler(async () => {
   const [produtoRows, elencoRows, licRows, reexRows] = await Promise.all([
-    db.select().from(produtos).orderBy(produtos.titulo),
-    db.select().from(elencoItems),
-    db.select().from(licenciamentos),
-    db.select().from(reexibicoes),
+    query<ProdutoRow>(`SELECT ${PRODUTO_COLS} FROM produtos ORDER BY titulo`),
+    query<ElencoRow>(`SELECT ${ELENCO_COLS} FROM elenco_items`),
+    query<LicRow>(`SELECT ${LIC_COLS} FROM licenciamentos`),
+    query<ReexRow>(`SELECT ${REEX_COLS} FROM reexibicoes`),
   ]);
   const elencoByProduto = groupByProduto(elencoRows);
   const licByProduto = groupByProduto(licRows);
@@ -167,52 +236,49 @@ export const listProdutos = createServerFn({ method: "GET" }).handler(async () =
 export const getProdutoById = createServerFn({ method: "GET" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    const [[row], elencoRows, licRows, reexRows] = await Promise.all([
-      db.select().from(produtos).where(eq(produtos.id, data.id)),
-      db.select().from(elencoItems).where(eq(elencoItems.produtoId, data.id)),
-      db.select().from(licenciamentos).where(eq(licenciamentos.produtoId, data.id)),
-      db.select().from(reexibicoes).where(eq(reexibicoes.produtoId, data.id)),
+    const [produtoRows, elencoRows, licRows, reexRows] = await Promise.all([
+      query<ProdutoRow>(`SELECT ${PRODUTO_COLS} FROM produtos WHERE id = @p0`, [data.id]),
+      query<ElencoRow>(`SELECT ${ELENCO_COLS} FROM elenco_items WHERE produto_id = @p0`, [data.id]),
+      query<LicRow>(`SELECT ${LIC_COLS} FROM licenciamentos WHERE produto_id = @p0`, [data.id]),
+      query<ReexRow>(`SELECT ${REEX_COLS} FROM reexibicoes WHERE produto_id = @p0`, [data.id]),
     ]);
+    const row = produtoRows[0];
     return row ? mapProduto(row, elencoRows, licRows, reexRows) : null;
   });
 
 export const upsertProduto = createServerFn({ method: "POST" })
   .validator(produtoSchema)
   .handler(async ({ data }) => {
-    const produtoVals = {
-      id: data.id,
-      tipoObraId: data.tipoObraId,
-      titulo: data.titulo,
-      numeroCapitulos: data.numeroCapitulos,
-      dataInicioGravacao: data.dataInicioGravacao,
-      dataFimGravacao: data.dataFimGravacao,
-      dataInicioExibicao: data.dataInicioExibicao,
-      dataFimExibicao: data.dataFimExibicao,
-      totalPagoElenco: data.totalPagoElenco ?? null,
-      status: data.status,
-      criadoEm: new Date(data.criadoEm),
-      atualizadoEm: new Date(data.atualizadoEm),
-    };
-
-    await db.transaction(async (tx) => {
-      await tx
-        .insert(produtos)
-        .values(produtoVals)
-        .onConflictDoUpdate({
-          target: produtos.id,
-          set: {
-            tipoObraId: produtoVals.tipoObraId,
-            titulo: produtoVals.titulo,
-            numeroCapitulos: produtoVals.numeroCapitulos,
-            dataInicioGravacao: produtoVals.dataInicioGravacao,
-            dataFimGravacao: produtoVals.dataFimGravacao,
-            dataInicioExibicao: produtoVals.dataInicioExibicao,
-            dataFimExibicao: produtoVals.dataFimExibicao,
-            totalPagoElenco: produtoVals.totalPagoElenco,
-            status: produtoVals.status,
-            atualizadoEm: produtoVals.atualizadoEm,
-          },
-        });
+    await withTransaction(async (tx) => {
+      // ── PRODUTO (upsert por id; preserva criado_em) ──
+      await tx.execute(
+        `UPDATE produtos
+            SET tipo_obra_id = @p1, titulo = @p2, numero_capitulos = @p3,
+                data_inicio_gravacao = @p4, data_fim_gravacao = @p5,
+                data_inicio_exibicao = @p6, data_fim_exibicao = @p7,
+                total_pago_elenco = @p8, status = @p9, atualizado_em = @p11
+          WHERE id = @p0;
+         IF @@ROWCOUNT = 0
+           INSERT INTO produtos (id, tipo_obra_id, titulo, numero_capitulos,
+                                 data_inicio_gravacao, data_fim_gravacao,
+                                 data_inicio_exibicao, data_fim_exibicao,
+                                 total_pago_elenco, status, criado_em, atualizado_em)
+           VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11);`,
+        [
+          data.id,
+          data.tipoObraId,
+          data.titulo,
+          data.numeroCapitulos,
+          data.dataInicioGravacao,
+          data.dataFimGravacao,
+          data.dataInicioExibicao,
+          data.dataFimExibicao,
+          data.totalPagoElenco ?? null,
+          data.status,
+          new Date(data.criadoEm),
+          new Date(data.atualizadoEm),
+        ],
+      );
 
       // Sub-itens por DIFF: faz upsert dos que ficam/entram e remove só os que
       // saíram. NÃO apaga tudo para reinserir — apagar um filho referenciado por
@@ -220,149 +286,140 @@ export const upsertProduto = createServerFn({ method: "POST" })
       // abortaria a transação e impediria até editar o título de um produto que
       // já gerou conexos. Remover um filho ainda em uso é bloqueado com mensagem.
 
+      // Monta a lista de placeholders @p0..@pN para um IN (...) com `items`.
+      const inList = (items: readonly unknown[]) =>
+        items.length > 0 ? items.map((_, i) => `@p${i}`).join(", ") : "NULL";
+
       // ── ELENCO ──
       const elencoCompleto = data.elenco.filter((e) => e.contratoId && e.pessoaId && e.funcaoId);
       const incomingElenco = new Set(elencoCompleto.map((e) => e.id));
-      const existingElenco = await tx
-        .select({ id: elencoItems.id })
-        .from(elencoItems)
-        .where(eq(elencoItems.produtoId, data.id));
+      const existingElenco = await tx.query<{ id: string }>(
+        `SELECT id FROM elenco_items WHERE produto_id = @p0`,
+        [data.id],
+      );
       const removedElenco = existingElenco.map((r) => r.id).filter((id) => !incomingElenco.has(id));
       if (removedElenco.length > 0) {
-        const [used] = await tx
-          .select({ id: conexos.id })
-          .from(conexos)
-          .where(inArray(conexos.elencoItemId, removedElenco))
-          .limit(1);
-        if (used) {
+        const used = await tx.query<{ id: string }>(
+          `SELECT TOP (1) id FROM conexos WHERE elenco_item_id IN (${inList(removedElenco)})`,
+          removedElenco,
+        );
+        if (used.length > 0) {
           throw new Error(
             "Não é possível remover um integrante do elenco que já possui conexos vinculados. Estorne ou exclua os conexos correspondentes antes.",
           );
         }
-        await tx.delete(elencoItems).where(inArray(elencoItems.id, removedElenco));
+        await tx.execute(
+          `DELETE FROM elenco_items WHERE id IN (${inList(removedElenco)})`,
+          removedElenco,
+        );
       }
-      if (elencoCompleto.length > 0) {
-        await tx
-          .insert(elencoItems)
-          .values(
-            elencoCompleto.map((e) => ({
-              id: e.id,
-              produtoId: data.id,
-              contratoId: e.contratoId,
-              pessoaId: e.pessoaId,
-              funcaoId: e.funcaoId,
-              papel: e.papel,
-              fotos: e.fotos ?? [],
-            })),
-          )
-          .onConflictDoUpdate({
-            target: elencoItems.id,
-            set: {
-              contratoId: sql`excluded.contrato_id`,
-              pessoaId: sql`excluded.pessoa_id`,
-              funcaoId: sql`excluded.funcao_id`,
-              papel: sql`excluded.papel`,
-              fotos: sql`excluded.fotos`,
-            },
-          });
+      for (const e of elencoCompleto) {
+        await tx.execute(
+          `UPDATE elenco_items
+              SET contrato_id = @p1, pessoa_id = @p2, funcao_id = @p3, papel = @p4, fotos = @p5
+            WHERE id = @p0;
+           IF @@ROWCOUNT = 0
+             INSERT INTO elenco_items (id, produto_id, contrato_id, pessoa_id, funcao_id, papel, fotos)
+             VALUES (@p0, @p6, @p1, @p2, @p3, @p4, @p5);`,
+          [
+            e.id,
+            e.contratoId,
+            e.pessoaId,
+            e.funcaoId,
+            e.papel,
+            JSON.stringify(e.fotos ?? []),
+            data.id,
+          ],
+        );
       }
 
       // ── LICENCIAMENTOS ──
       const incomingLic = new Set(data.licenciamentos.map((l) => l.id));
-      const existingLic = await tx
-        .select({ id: licenciamentos.id })
-        .from(licenciamentos)
-        .where(eq(licenciamentos.produtoId, data.id));
+      const existingLic = await tx.query<{ id: string }>(
+        `SELECT id FROM licenciamentos WHERE produto_id = @p0`,
+        [data.id],
+      );
       const removedLic = existingLic.map((r) => r.id).filter((id) => !incomingLic.has(id));
       if (removedLic.length > 0) {
-        const [used] = await tx
-          .select({ id: conexos.id })
-          .from(conexos)
-          .where(inArray(conexos.licenciamentoId, removedLic))
-          .limit(1);
-        if (used) {
+        const used = await tx.query<{ id: string }>(
+          `SELECT TOP (1) id FROM conexos WHERE licenciamento_id IN (${inList(removedLic)})`,
+          removedLic,
+        );
+        if (used.length > 0) {
           throw new Error(
             "Não é possível remover um licenciamento que já possui conexos vinculados. Estorne ou exclua os conexos correspondentes antes.",
           );
         }
-        await tx.delete(licenciamentos).where(inArray(licenciamentos.id, removedLic));
+        await tx.execute(
+          `DELETE FROM licenciamentos WHERE id IN (${inList(removedLic)})`,
+          removedLic,
+        );
       }
-      if (data.licenciamentos.length > 0) {
-        await tx
-          .insert(licenciamentos)
-          .values(
-            data.licenciamentos.map((l) => ({
-              id: l.id,
-              produtoId: data.id,
-              contratoId: l.contratoId ?? null,
-              orcamentoId: l.orcamentoId ?? null,
-              ordem: l.ordem ?? null,
-              dataBase: l.dataBase ?? null,
-              observacoes: l.observacoes ?? null,
-            })),
-          )
-          .onConflictDoUpdate({
-            target: licenciamentos.id,
-            set: {
-              contratoId: sql`excluded.contrato_id`,
-              orcamentoId: sql`excluded.orcamento_id`,
-              ordem: sql`excluded.ordem`,
-              dataBase: sql`excluded.data_base`,
-              observacoes: sql`excluded.observacoes`,
-            },
-          });
+      for (const l of data.licenciamentos) {
+        await tx.execute(
+          `UPDATE licenciamentos
+              SET contrato_id = @p1, orcamento_id = @p2, ordem = @p3, data_base = @p4, observacoes = @p5
+            WHERE id = @p0;
+           IF @@ROWCOUNT = 0
+             INSERT INTO licenciamentos (id, produto_id, contrato_id, orcamento_id, ordem, data_base, observacoes)
+             VALUES (@p0, @p6, @p1, @p2, @p3, @p4, @p5);`,
+          [
+            l.id,
+            l.contratoId ?? null,
+            l.orcamentoId ?? null,
+            l.ordem ?? null,
+            l.dataBase ?? null,
+            l.observacoes ?? null,
+            data.id,
+          ],
+        );
       }
 
       // ── REEXIBIÇÕES ──
       const incomingReex = new Set(data.reexibicoes.map((r) => r.id));
-      const existingReex = await tx
-        .select({ id: reexibicoes.id })
-        .from(reexibicoes)
-        .where(eq(reexibicoes.produtoId, data.id));
+      const existingReex = await tx.query<{ id: string }>(
+        `SELECT id FROM reexibicoes WHERE produto_id = @p0`,
+        [data.id],
+      );
       const removedReex = existingReex.map((r) => r.id).filter((id) => !incomingReex.has(id));
       if (removedReex.length > 0) {
-        const [used] = await tx
-          .select({ id: conexos.id })
-          .from(conexos)
-          .where(inArray(conexos.reexibicaoId, removedReex))
-          .limit(1);
-        if (used) {
+        const used = await tx.query<{ id: string }>(
+          `SELECT TOP (1) id FROM conexos WHERE reexibicao_id IN (${inList(removedReex)})`,
+          removedReex,
+        );
+        if (used.length > 0) {
           throw new Error(
             "Não é possível remover uma reexibição que já possui conexos vinculados. Estorne ou exclua os conexos correspondentes antes.",
           );
         }
-        await tx.delete(reexibicoes).where(inArray(reexibicoes.id, removedReex));
+        await tx.execute(
+          `DELETE FROM reexibicoes WHERE id IN (${inList(removedReex)})`,
+          removedReex,
+        );
       }
-      if (data.reexibicoes.length > 0) {
-        await tx
-          .insert(reexibicoes)
-          .values(
-            data.reexibicoes.map((r) => ({
-              id: r.id,
-              produtoId: data.id,
-              data: r.data,
-              orcamentoId: r.orcamentoId ?? null,
-              ordem: r.ordem ?? null,
-              dataBase: r.dataBase ?? null,
-              capitulosReexibidos: r.capitulosReexibidos ?? null,
-              canal: r.canal ?? null,
-              horario: r.horario ?? null,
-              observacoes: r.observacoes ?? null,
-            })),
-          )
-          .onConflictDoUpdate({
-            target: reexibicoes.id,
-            set: {
-              data: sql`excluded.data`,
-              orcamentoId: sql`excluded.orcamento_id`,
-              ordem: sql`excluded.ordem`,
-              dataBase: sql`excluded.data_base`,
-              capitulosReexibidos: sql`excluded.capitulos_reexibidos`,
-              canal: sql`excluded.canal`,
-              horario: sql`excluded.horario`,
-              observacoes: sql`excluded.observacoes`,
-            },
-          });
+      for (const r of data.reexibicoes) {
+        await tx.execute(
+          `UPDATE reexibicoes
+              SET data = @p1, orcamento_id = @p2, ordem = @p3, data_base = @p4,
+                  capitulos_reexibidos = @p5, canal = @p6, horario = @p7, observacoes = @p8
+            WHERE id = @p0;
+           IF @@ROWCOUNT = 0
+             INSERT INTO reexibicoes (id, produto_id, data, orcamento_id, ordem, data_base,
+                                      capitulos_reexibidos, canal, horario, observacoes)
+             VALUES (@p0, @p9, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8);`,
+          [
+            r.id,
+            r.data,
+            r.orcamentoId ?? null,
+            r.ordem ?? null,
+            r.dataBase ?? null,
+            r.capitulosReexibidos ?? null,
+            r.canal ?? null,
+            r.horario ?? null,
+            r.observacoes ?? null,
+            data.id,
+          ],
+        );
       }
     });
   });
@@ -370,7 +427,7 @@ export const upsertProduto = createServerFn({ method: "POST" })
 export const deleteProdutoById = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    await db.delete(produtos).where(eq(produtos.id, data.id));
+    await execute(`DELETE FROM produtos WHERE id = @p0`, [data.id]);
   });
 
 // ── Updates PARCIAIS por id (edição inline a partir do grid de Conexos) ───────
@@ -393,14 +450,55 @@ const produtoFieldsSchema = z
   })
   .partial();
 
+// Mapas camelCase (chave do patch) → coluna física, por tabela.
+const PRODUTO_COL_MAP: Record<string, string> = {
+  tipoObraId: "tipo_obra_id",
+  titulo: "titulo",
+  numeroCapitulos: "numero_capitulos",
+  dataInicioGravacao: "data_inicio_gravacao",
+  dataFimGravacao: "data_fim_gravacao",
+  dataInicioExibicao: "data_inicio_exibicao",
+  dataFimExibicao: "data_fim_exibicao",
+  totalPagoElenco: "total_pago_elenco",
+  status: "status",
+};
+
+const LIC_COL_MAP: Record<string, string> = {
+  contratoId: "contrato_id",
+  orcamentoId: "orcamento_id",
+  ordem: "ordem",
+  dataBase: "data_base",
+  observacoes: "observacoes",
+};
+
+const REEX_COL_MAP: Record<string, string> = {
+  data: "data",
+  orcamentoId: "orcamento_id",
+  ordem: "ordem",
+  dataBase: "data_base",
+  capitulosReexibidos: "capitulos_reexibidos",
+  observacoes: "observacoes",
+  canal: "canal",
+  horario: "horario",
+};
+
 export const updateProdutoFields = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string(), patch: produtoFieldsSchema }))
   .handler(async ({ data }) => {
-    const set: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(data.patch)) if (v !== undefined) set[k] = v;
-    if (Object.keys(set).length === 0) return;
-    set.atualizadoEm = new Date();
-    await db.update(produtos).set(set).where(eq(produtos.id, data.id));
+    const cols: string[] = [];
+    const vals: unknown[] = [];
+    for (const [k, v] of Object.entries(data.patch)) {
+      if (v !== undefined && PRODUTO_COL_MAP[k]) {
+        cols.push(PRODUTO_COL_MAP[k]);
+        vals.push(v);
+      }
+    }
+    if (cols.length === 0) return;
+    cols.push("atualizado_em");
+    vals.push(new Date());
+    // @p0 = id; demais valores começam em @p1.
+    const assignments = cols.map((c, i) => `${c} = @p${i + 1}`).join(", ");
+    await execute(`UPDATE produtos SET ${assignments} WHERE id = @p0`, [data.id, ...vals]);
   });
 
 export const updateLicenciamentoFields = createServerFn({ method: "POST" })
@@ -408,10 +506,17 @@ export const updateLicenciamentoFields = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const allowed = ["contratoId", "orcamentoId", "ordem", "dataBase", "observacoes"] as const;
     const patch = data.patch as Record<string, unknown>;
-    const set: Record<string, unknown> = {};
-    for (const k of allowed) if (k in patch) set[k] = patch[k] ?? null;
-    if (Object.keys(set).length === 0) return;
-    await db.update(licenciamentos).set(set).where(eq(licenciamentos.id, data.id));
+    const cols: string[] = [];
+    const vals: unknown[] = [];
+    for (const k of allowed) {
+      if (k in patch) {
+        cols.push(LIC_COL_MAP[k]);
+        vals.push(patch[k] ?? null);
+      }
+    }
+    if (cols.length === 0) return;
+    const assignments = cols.map((c, i) => `${c} = @p${i + 1}`).join(", ");
+    await execute(`UPDATE licenciamentos SET ${assignments} WHERE id = @p0`, [data.id, ...vals]);
   });
 
 export const updateReexibicaoFields = createServerFn({ method: "POST" })
@@ -428,10 +533,17 @@ export const updateReexibicaoFields = createServerFn({ method: "POST" })
       "horario",
     ] as const;
     const patch = data.patch as Record<string, unknown>;
-    const set: Record<string, unknown> = {};
-    for (const k of allowed) if (k in patch) set[k] = patch[k] ?? null;
-    if (Object.keys(set).length === 0) return;
-    await db.update(reexibicoes).set(set).where(eq(reexibicoes.id, data.id));
+    const cols: string[] = [];
+    const vals: unknown[] = [];
+    for (const k of allowed) {
+      if (k in patch) {
+        cols.push(REEX_COL_MAP[k]);
+        vals.push(patch[k] ?? null);
+      }
+    }
+    if (cols.length === 0) return;
+    const assignments = cols.map((c, i) => `${c} = @p${i + 1}`).join(", ");
+    await execute(`UPDATE reexibicoes SET ${assignments} WHERE id = @p0`, [data.id, ...vals]);
   });
 
 // ─── Busca server-side para comboboxes (não carrega a base inteira) ────────────
@@ -442,12 +554,20 @@ export const searchProdutos = createServerFn({ method: "GET" })
   .handler(async ({ data }) => {
     const term = (data.term ?? "").trim();
     const limit = Math.min(Math.max(data.limit ?? 30, 1), 100);
-    const rows = await db
-      .select({ id: produtos.id, titulo: produtos.titulo })
-      .from(produtos)
-      .where(term ? ilike(produtos.titulo, `%${escapeLike(term)}%`) : undefined)
-      .orderBy(produtos.titulo)
-      .limit(limit);
+    // `limit` é um inteiro clamp 1..100 (constante segura) → pode ir no TOP (n).
+    // O termo do usuário vai por bind param; ESCAPE '\' reproduz o escape de
+    // curingas que o ilike do Postgres fazia (collation do SQL Server já é
+    // case-insensitive).
+    const rows = term
+      ? await query<{ id: string; titulo: string }>(
+          `SELECT TOP (${limit}) id, titulo FROM produtos
+            WHERE titulo LIKE @p0 ESCAPE '\\'
+            ORDER BY titulo`,
+          [`%${escapeLike(term)}%`],
+        )
+      : await query<{ id: string; titulo: string }>(
+          `SELECT TOP (${limit}) id, titulo FROM produtos ORDER BY titulo`,
+        );
     return rows.map((r) => ({ value: r.id, label: r.titulo }));
   });
 
@@ -456,113 +576,155 @@ export const produtosByIds = createServerFn({ method: "POST" })
   .validator(z.object({ ids: z.array(z.string()) }))
   .handler(async ({ data }) => {
     if (data.ids.length === 0) return [];
-    const rows = await db
-      .select({ id: produtos.id, titulo: produtos.titulo })
-      .from(produtos)
-      .where(inArray(produtos.id, data.ids));
+    const placeholders = data.ids.map((_, i) => `@p${i}`).join(", ");
+    const rows = await query<{ id: string; titulo: string }>(
+      `SELECT id, titulo FROM produtos WHERE id IN (${placeholders})`,
+      data.ids,
+    );
     return rows.map((r) => ({ value: r.id, label: r.titulo }));
   });
 
 /**
  * Inserção em massa (importação): produtos + elenco + licenciamentos + reexibições.
  *
- * Importante: o PostgreSQL aceita no máximo ~65.535 parâmetros por statement.
- * Por isso cada tabela é inserida em sub-blocos limitados por (linhas × colunas),
- * bem abaixo do teto. Itens de elenco com FKs incompletas são descartados
- * (mesma regra do upsert individual). Ignora conflitos de id (registros novos).
+ * Importante: o SQL Server aceita no máximo 2.100 parâmetros por statement e até
+ * 1.000 linhas por VALUES. Por isso cada tabela é inserida em sub-blocos
+ * limitados por (linhas × colunas), bem abaixo do teto. Itens de elenco com FKs
+ * incompletas são descartados (mesma regra do upsert individual). Ignora ids já
+ * existentes via NOT EXISTS (equivale ao onConflictDoNothing).
  */
+async function bulkInsertIgnore(
+  table: string,
+  columns: string[],
+  rows: unknown[][],
+  perChunk: number,
+): Promise<void> {
+  const ncol = columns.length;
+  for (let i = 0; i < rows.length; i += perChunk) {
+    const chunk = rows.slice(i, i + perChunk);
+    if (chunk.length === 0) continue;
+    const valuesSql = chunk
+      .map((_, r) => `(${columns.map((_, c) => `@p${r * ncol + c}`).join(", ")})`)
+      .join(", ");
+    const params = chunk.flat();
+    // columns[0] é sempre `id` — a 1ª coluna física de cada tabela. Linhas cujo
+    // id já existe são ignoradas (não reinsere/atualiza).
+    await execute(
+      `INSERT INTO ${table} (${columns.join(", ")})
+       SELECT ${columns.map((c) => `v.${c}`).join(", ")}
+         FROM (VALUES ${valuesSql}) AS v (${columns.join(", ")})
+        WHERE NOT EXISTS (SELECT 1 FROM ${table} t WHERE t.id = v.${columns[0]});`,
+      params,
+    );
+  }
+}
+
 export const bulkInsertProdutos = createServerFn({ method: "POST" })
   .validator(z.array(produtoSchema))
   .handler(async ({ data }) => {
     if (data.length === 0) return;
 
-    const insertChunked = async <T extends Record<string, unknown>>(
-      table: typeof produtos | typeof elencoItems | typeof licenciamentos | typeof reexibicoes,
-      rows: T[],
-      perChunk: number,
-    ) => {
-      for (let i = 0; i < rows.length; i += perChunk) {
-        await db
-          .insert(table)
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          .values(rows.slice(i, i + perChunk) as any)
-          .onConflictDoNothing();
-      }
-    };
-
-    // 1) Produtos (FK de elenco/licenciamentos/reexibições) — ~11 colunas
-    await insertChunked(
-      produtos,
-      data.map((d) => ({
-        id: d.id,
-        tipoObraId: d.tipoObraId,
-        titulo: d.titulo,
-        numeroCapitulos: d.numeroCapitulos,
-        dataInicioGravacao: d.dataInicioGravacao,
-        dataFimGravacao: d.dataFimGravacao,
-        dataInicioExibicao: d.dataInicioExibicao,
-        dataFimExibicao: d.dataFimExibicao,
-        totalPagoElenco: d.totalPagoElenco ?? null,
-        status: d.status,
-        criadoEm: new Date(d.criadoEm),
-        atualizadoEm: new Date(d.atualizadoEm),
-      })),
-      4000,
+    // 1) Produtos (FK de elenco/licenciamentos/reexibições) — 12 colunas → 150/bloco (1800 params)
+    await bulkInsertIgnore(
+      "produtos",
+      [
+        "id",
+        "tipo_obra_id",
+        "titulo",
+        "numero_capitulos",
+        "data_inicio_gravacao",
+        "data_fim_gravacao",
+        "data_inicio_exibicao",
+        "data_fim_exibicao",
+        "total_pago_elenco",
+        "status",
+        "criado_em",
+        "atualizado_em",
+      ],
+      data.map((d) => [
+        d.id,
+        d.tipoObraId,
+        d.titulo,
+        d.numeroCapitulos,
+        d.dataInicioGravacao,
+        d.dataFimGravacao,
+        d.dataInicioExibicao,
+        d.dataFimExibicao,
+        d.totalPagoElenco ?? null,
+        d.status,
+        new Date(d.criadoEm),
+        new Date(d.atualizadoEm),
+      ]),
+      150,
     );
 
-    // 2) Elenco — 7 colunas → blocos de 8.000 (56k params)
-    await insertChunked(
-      elencoItems,
+    // 2) Elenco — 7 colunas → 250/bloco (1750 params)
+    await bulkInsertIgnore(
+      "elenco_items",
+      ["id", "produto_id", "contrato_id", "pessoa_id", "funcao_id", "papel", "fotos"],
       data.flatMap((d) =>
         d.elenco
           .filter((e) => e.contratoId && e.pessoaId && e.funcaoId)
-          .map((e) => ({
-            id: e.id,
-            produtoId: d.id,
-            contratoId: e.contratoId,
-            pessoaId: e.pessoaId,
-            funcaoId: e.funcaoId,
-            papel: e.papel,
-            fotos: e.fotos ?? [],
-          })),
+          .map((e) => [
+            e.id,
+            d.id,
+            e.contratoId,
+            e.pessoaId,
+            e.funcaoId,
+            e.papel,
+            JSON.stringify(e.fotos ?? []),
+          ]),
       ),
-      8000,
+      250,
     );
 
-    // 3) Licenciamentos — 6 colunas → blocos de 8.000
-    await insertChunked(
-      licenciamentos,
+    // 3) Licenciamentos — 7 colunas → 250/bloco
+    await bulkInsertIgnore(
+      "licenciamentos",
+      ["id", "produto_id", "contrato_id", "orcamento_id", "ordem", "data_base", "observacoes"],
       data.flatMap((d) =>
-        d.licenciamentos.map((l) => ({
-          id: l.id,
-          produtoId: d.id,
-          contratoId: l.contratoId ?? null,
-          orcamentoId: l.orcamentoId ?? null,
-          ordem: l.ordem ?? null,
-          dataBase: l.dataBase ?? null,
-          observacoes: l.observacoes ?? null,
-        })),
+        d.licenciamentos.map((l) => [
+          l.id,
+          d.id,
+          l.contratoId ?? null,
+          l.orcamentoId ?? null,
+          l.ordem ?? null,
+          l.dataBase ?? null,
+          l.observacoes ?? null,
+        ]),
       ),
-      8000,
+      250,
     );
 
-    // 4) Reexibições — 10 colunas → blocos de 5.000
-    await insertChunked(
-      reexibicoes,
+    // 4) Reexibições — 10 colunas → 200/bloco (2000 params)
+    await bulkInsertIgnore(
+      "reexibicoes",
+      [
+        "id",
+        "produto_id",
+        "data",
+        "orcamento_id",
+        "ordem",
+        "data_base",
+        "capitulos_reexibidos",
+        "canal",
+        "horario",
+        "observacoes",
+      ],
       data.flatMap((d) =>
-        d.reexibicoes.map((r) => ({
-          id: r.id,
-          produtoId: d.id,
-          data: r.data,
-          orcamentoId: r.orcamentoId ?? null,
-          ordem: r.ordem ?? null,
-          dataBase: r.dataBase ?? null,
-          capitulosReexibidos: r.capitulosReexibidos ?? null,
-          canal: r.canal ?? null,
-          horario: r.horario ?? null,
-          observacoes: r.observacoes ?? null,
-        })),
+        d.reexibicoes.map((r) => [
+          r.id,
+          d.id,
+          r.data,
+          r.orcamentoId ?? null,
+          r.ordem ?? null,
+          r.dataBase ?? null,
+          r.capitulosReexibidos ?? null,
+          r.canal ?? null,
+          r.horario ?? null,
+          r.observacoes ?? null,
+        ]),
       ),
-      5000,
+      200,
     );
   });
