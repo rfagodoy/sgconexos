@@ -171,7 +171,8 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   considerarFuncao: ENUM(
     `(case JSON_VALUE(fn.extra, '$.considerar') ` +
       `when 'ELENCO_ARTISTICO' then 'Elenco artístico' ` +
-      `when 'DIRECAO_CRIACAO' then 'Direção/criação' else '' end)`,
+      `when 'DIRECAO_CRIACAO' then 'Direção/criação' ` +
+      `when 'DIRECAO_CRIACAO_BASE_ELENCO' then 'Direção/criação – Base elenco' else '' end)`,
   ),
   papel: T("c.papel"),
 

@@ -63,7 +63,7 @@ CREATE TABLE tipos_obra (
   atualizado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_tipos_obra_atualiz DEFAULT SYSDATETIMEOFFSET()
 );
 
--- extra.considerar: 'ELENCO_ARTISTICO' | 'DIRECAO_CRIACAO'
+-- extra.considerar: 'ELENCO_ARTISTICO' | 'DIRECAO_CRIACAO' | 'DIRECAO_CRIACAO_BASE_ELENCO'
 CREATE TABLE funcoes (
   id            NVARCHAR(150)  NOT NULL CONSTRAINT pk_funcoes PRIMARY KEY,
   codigo        NVARCHAR(150)  NOT NULL,

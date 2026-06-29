@@ -299,7 +299,9 @@ export function buildRow(
         ? "Elenco artístico"
         : funcao?.extra?.considerar === "DIRECAO_CRIACAO"
           ? "Direção/criação"
-          : "",
+          : funcao?.extra?.considerar === "DIRECAO_CRIACAO_BASE_ELENCO"
+            ? "Direção/criação – Base elenco"
+            : "",
     papel: c.papel ?? "",
 
     empresaContratada: empContratada?.nome ?? "",

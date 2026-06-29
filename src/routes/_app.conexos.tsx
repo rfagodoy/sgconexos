@@ -194,6 +194,9 @@ function fmtDateTime(iso: string) {
 function mapConsiderar(s?: string): string | undefined {
   const v = (s ?? "").trim().toLowerCase();
   if (!v) return undefined;
+  // "Direção/criação – Base elenco" contém "elenco" E "dire": testar primeiro.
+  if (v === "direcao_criacao_base_elenco" || (v.includes("base") && v.includes("elenco")))
+    return "DIRECAO_CRIACAO_BASE_ELENCO";
   if (v === "elenco_artistico" || v.includes("elenco")) return "ELENCO_ARTISTICO";
   if (v === "direcao_criacao" || v.includes("dire") || v.includes("cria")) return "DIRECAO_CRIACAO";
   return undefined;
@@ -1756,7 +1759,7 @@ function ConexosPage() {
         if (semConsiderar.size > 0) {
           setImportApplying(false);
           toast.error(
-            `Importação cancelada: informe "Considerar função" (Elenco artístico / Direção-criação) ` +
+            `Importação cancelada: informe "Considerar função" (Elenco artístico / Direção/criação / Direção/criação – Base elenco) ` +
               `para a(s) função(ões) nova(s): ${[...semConsiderar].join(", ")}.`,
           );
           return;

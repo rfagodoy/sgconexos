@@ -65,6 +65,7 @@ export const tiposObraStore = createLookupStore({
 export const CONSIDERAR_FUNCAO_OPTIONS = [
   { value: "ELENCO_ARTISTICO", label: "Elenco artístico" },
   { value: "DIRECAO_CRIACAO", label: "Direção/criação" },
+  { value: "DIRECAO_CRIACAO_BASE_ELENCO", label: "Direção/criação – Base elenco" },
 ];
 
 export const funcoesStore = createLookupStore({
