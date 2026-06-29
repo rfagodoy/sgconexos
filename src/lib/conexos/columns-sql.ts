@@ -124,6 +124,74 @@ function pessoaCols(alias: string, prefix: string): Record<string, ColMeta> {
   };
 }
 
+// ─── RF007: expressões calculadas (espelham calculados.ts) ───────────────────
+// Compostas por substituição de string p/ preservar o contrato "1 coluna = 1
+// expr standalone" (sort/filtro/totalizador) apesar das dependências. Qualquer
+// mudança aqui deve casar com computeCalculados() — paridade checada por teste.
+const NZ = (e: string) => `COALESCE(${e}, 0)`;
+const PCT = (e: string) => `(${NZ(e)} / 100.0)`; // 15 → 0,15
+const R2 = (e: string) => `ROUND(${e}, 2)`;
+const UEQ = (e: string, lit: string) => `UPPER(${e}) = UPPER(N'${lit}')`;
+
+// Nome efetivo da Origem da Despesa (enxuto; sem a subquery do display).
+const OD_NOME = `COALESCE(od.nome, CASE c.origem WHEN 'VENDA' THEN N'Venda' WHEN 'REEXIBICAO' THEN N'Reexibição' ELSE N'Importação' END)`;
+const IS_VENDA = UEQ(OD_NOME, "Venda");
+const IS_PARCIAL = UEQ(OD_NOME, "Reexibição Parcial - Cláusula");
+const IS_PAGO = UEQ("COALESCE(sp.nome, '')", "Pago");
+const IS_ELENCO = `JSON_VALUE(fn.extra, '$.considerar') = 'ELENCO_ARTISTICO'`;
+const IS_BASE_ELENCO = `JSON_VALUE(fn.extra, '$.considerar') = 'DIRECAO_CRIACAO_BASE_ELENCO'`;
+const PSV = PCT("cv.percentual_sobre_venda");
+
+// "Total Pago - Elenco": override do conexo, senão valor do produto.
+const TPE = `COALESCE(c.total_pago_aplicacao_elenco, p.total_pago_elenco)`;
+
+// Bases do repasse.
+const RF_VALOR_BRUTO = R2(`(${NZ("cv.venda_bruta")} * ${NZ("cv.taxa_conversao")})`);
+const RF_VALOR_LIQUIDO = R2(`(${RF_VALOR_BRUTO} - ${NZ("cv.deducoes")})`);
+const PERC_CALC = `(CASE WHEN ${NZ(TPE)} = 0 THEN 0 ELSE ${NZ("c.total_media_aplicacao_periodo")} / ${NZ(TPE)} END)`;
+
+// Venda.
+const VENDA_ELENCO = R2(
+  `CASE WHEN ${IS_ELENCO} THEN ${PSV} * ${PERC_CALC} * ${RF_VALOR_LIQUIDO} ELSE 0 END`,
+);
+const VENDA_DIR = R2(
+  `CASE WHEN ${IS_BASE_ELENCO} THEN ${PSV} * ${PERC_CALC} * ${RF_VALOR_LIQUIDO} ` +
+    `WHEN ${IS_ELENCO} THEN 0 ELSE ${PSV} * ${RF_VALOR_LIQUIDO} END`,
+);
+
+// Reexibição (zera quando origem = Venda).
+const PSR = PCT("csa.percentual_sobre_reexibicao");
+const PSRP = PCT("csa.percentual_sobre_reexibicao_parcial");
+const REEX = R2(
+  `CASE WHEN ${IS_VENDA} THEN 0 ELSE ${PSR} * ${NZ("c.total_media_aplicacao_periodo")} END`,
+);
+const REEX_MEDIA = R2(`CASE WHEN ${IS_VENDA} THEN 0 ELSE ${PSR} * ${NZ("c.media_ultimas_12")} END`);
+const REEX_PARCIAL = R2(
+  `CASE WHEN ${IS_PARCIAL} THEN ${PSRP} * ${NZ("c.valor_retribuicao_mensal")} ` +
+    `ELSE (CASE WHEN ${NZ("p.numero_capitulos")} = 0 THEN 0 ELSE ` +
+    `(${NZ("c.total_media_aplicacao_periodo")} / ${NZ("p.numero_capitulos")}) * ${NZ("rx.capitulos_reexibidos")} * ${PSRP} END) END`,
+);
+
+// Totais, variação, atualizados.
+const TOTAL_REEX = R2(`${REEX_MEDIA} + ${REEX_PARCIAL} + ${REEX}`);
+const TOTAL_VENDA = R2(`${VENDA_DIR} + ${VENDA_ELENCO}`);
+const VAR_REEX = R2(`${NZ("c.variacao")} * ${TOTAL_REEX}`);
+const VAR_VENDA = R2(`${NZ("c.variacao")} * ${TOTAL_VENDA}`);
+const ATU_REEX = R2(`${TOTAL_REEX} + ${VAR_REEX}`);
+const ATU_VENDA = R2(`${TOTAL_VENDA} + ${VAR_VENDA}`);
+const DC_ORIGINAL = R2(`${TOTAL_REEX} + ${TOTAL_VENDA}`);
+const DC_ABERTO = `(CASE WHEN ${IS_PAGO} THEN 0 ELSE ${R2(`${TOTAL_REEX} + ${TOTAL_VENDA}`)} END)`;
+const DC_PAGOS = `(CASE WHEN ${IS_PAGO} THEN ${R2(`${ATU_REEX} + ${ATU_VENDA}`)} ELSE 0 END)`;
+
+// Origem Unificada (concatenação conforme RF007).
+const OBRA = `COALESCE(NULLIF(p.titulo, ''), N'—')`;
+const DATA_REEX_FMT = `ISNULL(FORMAT(TRY_CONVERT(date, rx.data), 'dd/MM/yyyy'), '')`;
+const ORIGEM_UNIFICADA =
+  `(CASE WHEN ${IS_VENDA} THEN ${OD_NOME} + N' de ' + ${OBRA} + N' para ' + ` +
+  `COALESCE(NULLIF(${PARTE_UNIFICADA("CONTRATANTE")}, ''), N'—') + N', Ctr. ' + ` +
+  `COALESCE(NULLIF(cv.instrumento_licenciamento, ''), N's/n') ` +
+  `ELSE ${OD_NOME} + N' de ' + ${OBRA} + N' em ' + ${DATA_REEX_FMT} END)`;
+
 export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   id: {
     expr: "c.id",
@@ -219,6 +287,27 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
 
   // Conexo / financeiro (informado na manutenção)
   totalMediaAplicacaoPeriodo: MONEY("c.total_media_aplicacao_periodo", true),
+
+  // ── RF007: colunas calculadas (read-only; espelham calculados.ts) ─────────
+  origemUnificada: T(ORIGEM_UNIFICADA),
+  tipoParticipacao: ENUM(`(CASE WHEN ${IS_ELENCO} THEN N'Elenco' ELSE N'Direção' END)`),
+  valorBrutoReais: MONEY(RF_VALOR_BRUTO, true),
+  valorLiquidoRepasse: MONEY(RF_VALOR_LIQUIDO, true),
+  percCalculado: NUM(PERC_CALC),
+  valorPagarVendaElenco: MONEY(VENDA_ELENCO, true),
+  valorPagarVendaDirCriacao: MONEY(VENDA_DIR, true),
+  valorPagarReexibicao: MONEY(REEX, true),
+  valorPagarReexibicaoMedia: MONEY(REEX_MEDIA, true),
+  valorPagarReexibicaoParcial: MONEY(REEX_PARCIAL, true),
+  totalPagarReexibicao: MONEY(TOTAL_REEX, true),
+  totalPagarVenda: MONEY(TOTAL_VENDA, true),
+  valorVariacaoReexibicao: MONEY(VAR_REEX, true),
+  valorVariacaoVenda: MONEY(VAR_VENDA, true),
+  valorAtualizadoReexibicao: MONEY(ATU_REEX, true),
+  valorAtualizadoVenda: MONEY(ATU_VENDA, true),
+  dcOriginal: MONEY(DC_ORIGINAL, true),
+  dcEmAberto: MONEY(DC_ABERTO, true),
+  dcPagos: MONEY(DC_PAGOS, true),
 };
 
 /** Coluna "bloqueado" (derivada) — usada como flag, não filtrável pelo usuário.

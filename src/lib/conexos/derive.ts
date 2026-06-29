@@ -1,4 +1,5 @@
 import type { Conexo, OrigemConexo } from "./types";
+import { computeCalculados } from "./calculados";
 import type { Produto, ReexibicaoItem, LicenciamentoItem } from "@/lib/produtos/types";
 import type { Contrato, ParteContratoPapel } from "@/lib/contratos/types";
 import { TIPO_CONTRATO_LABEL } from "@/lib/contratos/types";
@@ -128,6 +129,26 @@ export interface ConexoRow {
   /** RF007: base "Total/Média – Aplicação/Período contratual". */
   totalMediaAplicacaoPeriodo: number | null;
 
+  // ── CALCULADOS (RF007) — derivados, read-only; ver calculados.ts ──────────
+  tipoParticipacao: string;
+  valorBrutoReais: number;
+  valorLiquidoRepasse: number;
+  percCalculado: number;
+  valorPagarVendaElenco: number;
+  valorPagarVendaDirCriacao: number;
+  valorPagarReexibicao: number;
+  valorPagarReexibicaoMedia: number;
+  valorPagarReexibicaoParcial: number;
+  totalPagarReexibicao: number;
+  totalPagarVenda: number;
+  valorVariacaoReexibicao: number;
+  valorVariacaoVenda: number;
+  valorAtualizadoReexibicao: number;
+  valorAtualizadoVenda: number;
+  dcOriginal: number;
+  dcEmAberto: number;
+  dcPagos: number;
+
   bloqueado: boolean;
 
   /** Referência ao conexo original (para edição e campos customizados). */
@@ -228,33 +249,44 @@ export function buildRow(
     parteNome(contratoVenda, papel) || parteNome(contrato, papel);
 
   const produtoTitulo = produto?.titulo ?? "—";
-  const numContrato = contrato?.numeroContrato?.trim() || "s/n";
-  const fmtBR = (s?: string | null) => {
-    if (!s) return "—";
-    const d = new Date(s);
-    return Number.isNaN(d.getTime()) ? s : d.toLocaleDateString("pt-BR");
-  };
 
   const origemLabel =
     c.origem === "VENDA" ? "Venda" : c.origem === "REEXIBICAO" ? "Reexibição" : "Importação";
 
-  let origemUnificada = "";
-  if (c.origem === "REEXIBICAO") {
-    origemUnificada = `Reexibição de ${produtoTitulo} em ${fmtBR(reexibicao?.data)}`;
-  } else if (c.origem === "VENDA") {
-    origemUnificada = `Venda de ${produtoTitulo} para ${cliente || "—"}, Ctr. ${numContrato}`;
-  } else {
-    origemUnificada = `Importação de ${produtoTitulo}`;
-  }
-
   const situacaoNome = nameOf(deps.situacoes, c.situacaoPagamentoId);
+  const origemDespesaNome = resolveOrigemDespesa(c, deps.origemDespesa, origemLabel);
+
+  // RF007 — colunas calculadas (motor único; espelhado em columns-sql.ts).
+  const calc = computeCalculados({
+    origemDespesaNome,
+    situacaoNome,
+    considerar: funcao?.extra?.considerar,
+    obra: produtoTitulo,
+    cliente,
+    instrumentoLicenciamento: contratoVenda?.instrumentoLicenciamento ?? "",
+    dataReexibicao: reexibicao?.data ?? null,
+    vendaBruta: contratoVenda?.financeiroVenda?.vendaBruta ?? null,
+    taxaConversao: contratoVenda?.financeiroVenda?.taxaConversao ?? null,
+    deducoes: contratoVenda?.financeiroVenda?.deducoes ?? null,
+    percSobreVenda: contratoVenda?.financeiroVenda?.percentualSobreVenda ?? null,
+    percSobreReexibicao: contrato?.financeiroServicos?.percentualSobreReexibicao ?? null,
+    percSobreReexibicaoParcial:
+      contrato?.financeiroServicos?.percentualSobreReexibicaoParcial ?? null,
+    totalMediaAplicacaoPeriodo: c.totalMediaAplicacaoPeriodo ?? null,
+    totalPagoElenco: c.totalPagoAplicacaoElenco ?? produto?.totalPagoElenco ?? null,
+    mediaUltimas12: c.mediaUltimas12 ?? null,
+    valorRetribuicaoMensal: c.valorRetribuicaoMensal ?? null,
+    numeroCapitulos: produto?.numeroCapitulos ?? null,
+    capitulosReexibidos: reexibicao?.capitulosReexibidos ?? null,
+    variacao: c.variacao ?? null,
+  });
 
   return {
     id: c.id,
     origem: c.origem,
     origemLabel,
-    origemUnificada,
-    origemDespesa: resolveOrigemDespesa(c, deps.origemDespesa, origemLabel),
+    origemUnificada: calc.origemUnificada,
+    origemDespesa: origemDespesaNome,
 
     produto: produto?.titulo ?? "",
     tipoObra: tipoObra?.nome ?? "",
@@ -353,6 +385,26 @@ export function buildRow(
     tipoSolicitacao: nameOf(deps.tiposSolicitacao, c.tipoSolicitacaoId),
 
     totalMediaAplicacaoPeriodo: c.totalMediaAplicacaoPeriodo ?? null,
+
+    // RF007 — calculados (espelhados em columns-sql.ts)
+    tipoParticipacao: calc.tipoParticipacao,
+    valorBrutoReais: calc.valorBrutoReais,
+    valorLiquidoRepasse: calc.valorLiquidoRepasse,
+    percCalculado: calc.percCalculado,
+    valorPagarVendaElenco: calc.valorPagarVendaElenco,
+    valorPagarVendaDirCriacao: calc.valorPagarVendaDirCriacao,
+    valorPagarReexibicao: calc.valorPagarReexibicao,
+    valorPagarReexibicaoMedia: calc.valorPagarReexibicaoMedia,
+    valorPagarReexibicaoParcial: calc.valorPagarReexibicaoParcial,
+    totalPagarReexibicao: calc.totalPagarReexibicao,
+    totalPagarVenda: calc.totalPagarVenda,
+    valorVariacaoReexibicao: calc.valorVariacaoReexibicao,
+    valorVariacaoVenda: calc.valorVariacaoVenda,
+    valorAtualizadoReexibicao: calc.valorAtualizadoReexibicao,
+    valorAtualizadoVenda: calc.valorAtualizadoVenda,
+    dcOriginal: calc.dcOriginal,
+    dcEmAberto: calc.dcEmAberto,
+    dcPagos: calc.dcPagos,
 
     // Bloqueio é apenas o flag explícito; a situação "pago" não trava mais.
     bloqueado: c.bloqueado === true,
