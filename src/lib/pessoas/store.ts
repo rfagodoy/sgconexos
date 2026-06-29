@@ -47,14 +47,22 @@ export function usePessoas(): Pessoa[] {
   if (typeof window !== "undefined") {
     initFromDB();
   }
-  return useSyncExternalStore(subscribe, () => pessoas, () => []);
+  return useSyncExternalStore(
+    subscribe,
+    () => pessoas,
+    () => [],
+  );
 }
 
 export function usePessoasLoading(): boolean {
   if (typeof window !== "undefined") {
     initFromDB();
   }
-  return useSyncExternalStore(subscribe, () => loading, () => true);
+  return useSyncExternalStore(
+    subscribe,
+    () => loading,
+    () => true,
+  );
 }
 
 export function usePessoa(id: string | undefined): Pessoa | undefined {

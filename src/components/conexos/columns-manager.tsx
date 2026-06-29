@@ -1,12 +1,43 @@
 import { useMemo, useState } from "react";
-import { Plus, Pencil, Eye, EyeOff, Trash2, Lock, AlertCircle, Settings2, Pin, PinOff } from "lucide-react";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import {
+  Plus,
+  Pencil,
+  Eye,
+  EyeOff,
+  Trash2,
+  Lock,
+  AlertCircle,
+  Settings2,
+  Pin,
+  PinOff,
+} from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -46,7 +77,16 @@ interface Props {
   onTogglePin?: (id: string, pinned: boolean) => void;
 }
 
-const TIPOS: CampoTipo[] = ["texto", "numero", "valor", "data", "hora", "datahora", "checkbox", "lista"];
+const TIPOS: CampoTipo[] = [
+  "texto",
+  "numero",
+  "valor",
+  "data",
+  "hora",
+  "datahora",
+  "checkbox",
+  "lista",
+];
 const ENTIDADES: EntidadeVinculada[] = [
   "MANUTENCAO_CONEXOS",
   "CONTRATO",
@@ -75,31 +115,35 @@ export function ColumnsManagerButton(props: Props) {
         <DialogHeader>
           <DialogTitle>Manutenção de colunas — Conexos</DialogTitle>
           <DialogDescription>
-            Inclua, altere ou oculte colunas exibidas na tela de Manutenção de Conexos.
-            Renomear uma coluna não altera fórmulas nem regras internas — o sistema
-            sempre usa o nome técnico estável.
+            Inclua, altere ou oculte colunas exibidas na tela de Manutenção de Conexos. Renomear uma
+            coluna não altera fórmulas nem regras internas — o sistema sempre usa o nome técnico
+            estável.
           </DialogDescription>
         </DialogHeader>
         <ColumnsManager {...props} />
-
       </DialogContent>
     </Dialog>
   );
 }
 
-function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, onSetOrder, onTogglePin }: Props) {
+function ColumnsManager({
+  nativeColumns,
+  colOrder,
+  colPinned,
+  onToggleVisible,
+  onSetOrder,
+  onTogglePin,
+}: Props) {
   const cfg = useColumnsConfig();
   const { user } = useAuth();
-  const userInfo = user
-    ? { username: user.username, displayName: user.displayName }
-    : undefined;
+  const userInfo = user ? { username: user.username, displayName: user.displayName } : undefined;
 
   const [editingNativeId, setEditingNativeId] = useState<string | null>(null);
   const [editingCustomId, setEditingCustomId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
   const sortedNativeColumns = useMemo(() => {
-    const getOrder = (id: string) => id === "id" ? 1 : colOrder?.[id];
+    const getOrder = (id: string) => (id === "id" ? 1 : colOrder?.[id]);
     return [...nativeColumns].sort((a, b) => {
       const oa = getOrder(a.id);
       const ob = getOrder(b.id);
@@ -121,8 +165,8 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
     });
   }, [cfg.custom, colOrder]);
 
-  const allNativeVisible = sortedNativeColumns.every((c) => (cfg.overrides[c.id]?.visible !== false));
-  const anyNativeVisible = sortedNativeColumns.some((c) => (cfg.overrides[c.id]?.visible !== false));
+  const allNativeVisible = sortedNativeColumns.every((c) => cfg.overrides[c.id]?.visible !== false);
+  const anyNativeVisible = sortedNativeColumns.some((c) => cfg.overrides[c.id]?.visible !== false);
 
   function toggleAllNative(visible: boolean) {
     for (const c of nativeColumns) {
@@ -137,9 +181,7 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
       <div className="flex items-center justify-between">
         <TabsList>
           <TabsTrigger value="nativas">Colunas nativas ({nativeColumns.length})</TabsTrigger>
-          <TabsTrigger value="custom">
-            Colunas do usuário ({cfg.custom.length})
-          </TabsTrigger>
+          <TabsTrigger value="custom">Colunas do usuário ({cfg.custom.length})</TabsTrigger>
         </TabsList>
         <Button size="sm" onClick={() => setCreating(true)}>
           <Plus className="mr-1 h-4 w-4" /> Nova coluna
@@ -189,7 +231,8 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
               const visible = ov.visible !== false;
               const isIdCol = c.id === "id";
               const order = colOrder?.[c.id];
-              const pinned = colPinned?.[c.id] !== undefined ? colPinned[c.id] : (c.defaultSticky ?? false);
+              const pinned =
+                colPinned?.[c.id] !== undefined ? colPinned[c.id] : (c.defaultSticky ?? false);
               return (
                 <TableRow key={c.id}>
                   <TableCell>
@@ -197,7 +240,9 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
                   </TableCell>
                   <TableCell>
                     <div className="font-medium">{label}</div>
-                    <div className="font-mono text-[10px] text-muted-foreground">{c.technicalName}</div>
+                    <div className="font-mono text-[10px] text-muted-foreground">
+                      {c.technicalName}
+                    </div>
                   </TableCell>
                   <TableCell className="text-xs">{CAMPO_TIPO_LABEL[c.type]}</TableCell>
                   <TableCell className="text-xs">{ENTIDADE_LABEL[c.entidade]}</TableCell>
@@ -208,7 +253,8 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
                       value={isIdCol ? 1 : (order ?? "")}
                       onChange={(e) => {
                         if (isIdCol) return;
-                        const v = e.target.value === "" ? undefined : Math.max(1, Number(e.target.value));
+                        const v =
+                          e.target.value === "" ? undefined : Math.max(1, Number(e.target.value));
                         onSetOrder?.(c.id, v);
                       }}
                       disabled={isIdCol}
@@ -224,7 +270,11 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
                       onClick={() => onTogglePin?.(c.id, !pinned)}
                       title={pinned ? "Desafixar coluna" : "Fixar coluna"}
                     >
-                      {pinned ? <Pin className="h-3.5 w-3.5 text-primary" /> : <PinOff className="h-3.5 w-3.5 text-muted-foreground" />}
+                      {pinned ? (
+                        <Pin className="h-3.5 w-3.5 text-primary" />
+                      ) : (
+                        <PinOff className="h-3.5 w-3.5 text-muted-foreground" />
+                      )}
                     </Button>
                   </TableCell>
                   <TableCell className="text-center">
@@ -237,7 +287,12 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
                     />
                   </TableCell>
                   <TableCell>
-                    <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => setEditingNativeId(c.id)}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 w-7 p-0"
+                      onClick={() => setEditingNativeId(c.id)}
+                    >
                       <Pencil className="h-3 w-3" />
                     </Button>
                   </TableCell>
@@ -275,14 +330,20 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
                     <TableCell>
                       <div className="flex items-center gap-2 font-medium">
                         {c.label}
-                        <Badge variant="secondary" className="text-[10px]">usuário</Badge>
+                        <Badge variant="secondary" className="text-[10px]">
+                          usuário
+                        </Badge>
                       </div>
-                      <div className="font-mono text-[10px] text-muted-foreground">{c.technicalName}</div>
+                      <div className="font-mono text-[10px] text-muted-foreground">
+                        {c.technicalName}
+                      </div>
                     </TableCell>
                     <TableCell className="text-xs">
                       {CAMPO_TIPO_LABEL[c.type]}
                       {c.type === "lista" && c.opcoes?.length ? (
-                        <div className="text-[10px] text-muted-foreground">{c.opcoes.length} opção(ões)</div>
+                        <div className="text-[10px] text-muted-foreground">
+                          {c.opcoes.length} opção(ões)
+                        </div>
                       ) : null}
                     </TableCell>
                     <TableCell className="text-xs">{ENTIDADE_LABEL[c.entidade]}</TableCell>
@@ -292,7 +353,8 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
                         min={1}
                         value={order ?? ""}
                         onChange={(e) => {
-                          const v = e.target.value === "" ? undefined : Math.max(1, Number(e.target.value));
+                          const v =
+                            e.target.value === "" ? undefined : Math.max(1, Number(e.target.value));
                           onSetOrder?.(`cf:${c.technicalName}`, v);
                         }}
                         className="h-7 w-16 text-center text-xs tabular-nums"
@@ -307,7 +369,11 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
                         onClick={() => onTogglePin?.(`cf:${c.technicalName}`, !pinned)}
                         title={pinned ? "Desafixar coluna" : "Fixar coluna"}
                       >
-                        {pinned ? <Pin className="h-3.5 w-3.5 text-primary" /> : <PinOff className="h-3.5 w-3.5 text-muted-foreground" />}
+                        {pinned ? (
+                          <Pin className="h-3.5 w-3.5 text-primary" />
+                        ) : (
+                          <PinOff className="h-3.5 w-3.5 text-muted-foreground" />
+                        )}
                       </Button>
                     </TableCell>
                     <TableCell className="text-center">
@@ -318,7 +384,12 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1">
-                        <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={() => setEditingCustomId(c.id)}>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 w-7 p-0"
+                          onClick={() => setEditingCustomId(c.id)}
+                        >
                           <Pencil className="h-3 w-3" />
                         </Button>
                         <Button
@@ -326,7 +397,8 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
                           variant="ghost"
                           className="h-7 w-7 p-0"
                           onClick={() => {
-                            if (window.confirm(`Remover a coluna "${c.label}"?`)) removeCustomColumn(c.id);
+                            if (window.confirm(`Remover a coluna "${c.label}"?`))
+                              removeCustomColumn(c.id);
                           }}
                         >
                           <Trash2 className="h-3 w-3 text-destructive" />
@@ -360,9 +432,7 @@ function ColumnsManager({ nativeColumns, colOrder, colPinned, onToggleVisible, o
         />
       )}
 
-      {creating && (
-        <CustomEditor mode="create" onClose={() => setCreating(false)} />
-      )}
+      {creating && <CustomEditor mode="create" onClose={() => setCreating(false)} />}
     </Tabs>
   );
 }
@@ -381,14 +451,20 @@ function NativeEditor({
   const [label, setLabel] = useState(override.label ?? column.defaultLabel);
   const [visible, setVisible] = useState(override.visible !== false);
   const minMax = Math.max(column.defaultMaxLength ?? 0, override.maxLength ?? 0);
-  const [maxLength, setMaxLength] = useState<number | undefined>(override.maxLength ?? column.defaultMaxLength);
+  const [maxLength, setMaxLength] = useState<number | undefined>(
+    override.maxLength ?? column.defaultMaxLength,
+  );
 
   const save = () => {
-    setNativeOverride(column.id, {
-      label: label.trim() || undefined,
-      visible,
-      maxLength,
-    }, column.defaultMaxLength);
+    setNativeOverride(
+      column.id,
+      {
+        label: label.trim() || undefined,
+        visible,
+        maxLength,
+      },
+      column.defaultMaxLength,
+    );
     onToggleVisible?.(column.id, visible);
     onClose();
   };
@@ -414,9 +490,7 @@ function NativeEditor({
 
           {column.defaultMaxLength != null && (
             <div>
-              <Label className="text-xs">
-                Qtd. máxima de caracteres (mínimo {minMax})
-              </Label>
+              <Label className="text-xs">Qtd. máxima de caracteres (mínimo {minMax})</Label>
               <Input
                 type="number"
                 min={minMax}
@@ -438,13 +512,16 @@ function NativeEditor({
           <Alert>
             <AlertCircle className="h-4 w-4" />
             <AlertDescription className="text-xs">
-              O nome técnico <code className="font-mono">{column.technicalName}</code> é usado por todas as fórmulas,
-              filtros e exportações. Mesmo após renomear o rótulo, regras continuam funcionando.
+              O nome técnico <code className="font-mono">{column.technicalName}</code> é usado por
+              todas as fórmulas, filtros e exportações. Mesmo após renomear o rótulo, regras
+              continuam funcionando.
             </AlertDescription>
           </Alert>
         </div>
         <div className="mt-2 flex justify-end gap-2">
-          <Button variant="outline" onClick={onClose}>Cancelar</Button>
+          <Button variant="outline" onClick={onClose}>
+            Cancelar
+          </Button>
           <Button onClick={save}>Salvar</Button>
         </div>
       </DialogContent>
@@ -467,7 +544,9 @@ function CustomEditor({
   const [label, setLabel] = useState(column?.label ?? "");
   const [technicalName, setTechnicalName] = useState(column?.technicalName ?? "");
   const [type, setType] = useState<CampoTipo>(column?.type ?? "texto");
-  const [entidade, setEntidade] = useState<EntidadeVinculada>(column?.entidade ?? "MANUTENCAO_CONEXOS");
+  const [entidade, setEntidade] = useState<EntidadeVinculada>(
+    column?.entidade ?? "MANUTENCAO_CONEXOS",
+  );
   const [visible, setVisible] = useState(column?.visible ?? true);
   const [opcoes, setOpcoes] = useState<string>((column?.opcoes ?? []).join("\n"));
   const minMax = column?.maxLength ?? 0;
@@ -487,33 +566,47 @@ function CustomEditor({
   }, [label, mode, technicalName]);
 
   const save = () => {
-    if (!label.trim()) { window.alert("Informe a descrição/rótulo."); return; }
-    const opcoesArr = type === "lista"
-      ? opcoes.split("\n").map((o) => o.trim()).filter(Boolean)
-      : undefined;
+    if (!label.trim()) {
+      window.alert("Informe a descrição/rótulo.");
+      return;
+    }
+    const opcoesArr =
+      type === "lista"
+        ? opcoes
+            .split("\n")
+            .map((o) => o.trim())
+            .filter(Boolean)
+        : undefined;
     if (type === "lista" && (!opcoesArr || opcoesArr.length === 0)) {
       window.alert("Informe ao menos uma opção para o tipo Lista de opções.");
       return;
     }
     if (mode === "create") {
       const tech = (technicalName || suggestedTech || "campo").trim();
-      addCustomColumn({
-        technicalName: tech,
-        label: label.trim(),
-        type,
-        entidade,
-        visible,
-        maxLength,
-        opcoes: opcoesArr,
-      }, userInfo);
+      addCustomColumn(
+        {
+          technicalName: tech,
+          label: label.trim(),
+          type,
+          entidade,
+          visible,
+          maxLength,
+          opcoes: opcoesArr,
+        },
+        userInfo,
+      );
     } else if (column) {
-      updateCustomColumn(column.id, {
-        label: label.trim(),
-        visible,
-        entidade,
-        maxLength,
-        opcoes: opcoesArr,
-      }, userInfo);
+      updateCustomColumn(
+        column.id,
+        {
+          label: label.trim(),
+          visible,
+          entidade,
+          maxLength,
+          opcoes: opcoesArr,
+        },
+        userInfo,
+      );
     }
     onClose();
   };
@@ -540,9 +633,7 @@ function CustomEditor({
                 <Input
                   value={technicalName || suggestedTech}
                   onChange={(e) =>
-                    setTechnicalName(
-                      e.target.value.replace(/[^a-zA-Z0-9_]/g, "").toLowerCase(),
-                    )
+                    setTechnicalName(e.target.value.replace(/[^a-zA-Z0-9_]/g, "").toLowerCase())
                   }
                   placeholder={suggestedTech}
                 />
@@ -553,10 +644,14 @@ function CustomEditor({
               <div>
                 <Label className="text-xs">Tipo *</Label>
                 <Select value={type} onValueChange={(v) => setType(v as CampoTipo)}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
                   <SelectContent>
                     {TIPOS.map((t) => (
-                      <SelectItem key={t} value={t}>{CAMPO_TIPO_LABEL[t]}</SelectItem>
+                      <SelectItem key={t} value={t}>
+                        {CAMPO_TIPO_LABEL[t]}
+                      </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -572,10 +667,14 @@ function CustomEditor({
           <div>
             <Label className="text-xs">Entidade vinculada *</Label>
             <Select value={entidade} onValueChange={(v) => setEntidade(v as EntidadeVinculada)}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
               <SelectContent>
                 {ENTIDADES.map((e) => (
-                  <SelectItem key={e} value={e}>{ENTIDADE_LABEL[e]}</SelectItem>
+                  <SelectItem key={e} value={e}>
+                    {ENTIDADE_LABEL[e]}
+                  </SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -587,7 +686,8 @@ function CustomEditor({
           {(type === "texto" || type === "numero" || type === "valor") && (
             <div>
               <Label className="text-xs">
-                Qtd. máxima de caracteres {mode === "edit" && minMax > 0 ? `(mínimo ${minMax})` : ""}
+                Qtd. máxima de caracteres{" "}
+                {mode === "edit" && minMax > 0 ? `(mínimo ${minMax})` : ""}
               </Label>
               <Input
                 type="number"
@@ -623,7 +723,9 @@ function CustomEditor({
           </div>
         </div>
         <div className="mt-2 flex justify-end gap-2">
-          <Button variant="outline" onClick={onClose}>Cancelar</Button>
+          <Button variant="outline" onClick={onClose}>
+            Cancelar
+          </Button>
           <Button onClick={save}>Salvar</Button>
         </div>
       </DialogContent>

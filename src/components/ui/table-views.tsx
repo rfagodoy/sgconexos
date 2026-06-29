@@ -4,8 +4,12 @@ import { Button } from "./button";
 import { Input } from "./input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "./dialog";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
-  DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
 } from "./dropdown-menu";
 import type { FilterValue } from "@/components/conexos/data-table";
 
@@ -18,13 +22,20 @@ export interface TableView {
 export function useTableViews(storageKey: string) {
   const [views, setViews] = useState<TableView[]>(() => {
     if (typeof window === "undefined") return [];
-    try { return JSON.parse(window.localStorage.getItem(storageKey) ?? "[]") as TableView[]; }
-    catch { return []; }
+    try {
+      return JSON.parse(window.localStorage.getItem(storageKey) ?? "[]") as TableView[];
+    } catch {
+      return [];
+    }
   });
 
   const persistViews = (next: TableView[]) => {
     setViews(next);
-    try { window.localStorage.setItem(storageKey, JSON.stringify(next)); } catch {/* ignore */}
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
   };
 
   const saveView = (nome: string, filters: Record<string, FilterValue | undefined>) => {
@@ -45,7 +56,13 @@ interface ViewsButtonProps {
   onDelete: (id: string) => void;
 }
 
-export function ViewsButton({ views, currentFilters, onApply, onSave, onDelete }: ViewsButtonProps) {
+export function ViewsButton({
+  views,
+  currentFilters,
+  onApply,
+  onSave,
+  onDelete,
+}: ViewsButtonProps) {
   const [saveOpen, setSaveOpen] = useState(false);
   const [nome, setNome] = useState("");
 
@@ -65,7 +82,10 @@ export function ViewsButton({ views, currentFilters, onApply, onSave, onDelete }
           )}
           {views.map((v) => (
             <div key={v.id} className="flex items-center gap-1 px-1">
-              <DropdownMenuItem className="flex-1 cursor-pointer" onClick={() => onApply(v.filters)}>
+              <DropdownMenuItem
+                className="flex-1 cursor-pointer"
+                onClick={() => onApply(v.filters)}
+              >
                 {v.nome}
               </DropdownMenuItem>
               <button
@@ -78,7 +98,12 @@ export function ViewsButton({ views, currentFilters, onApply, onSave, onDelete }
             </div>
           ))}
           <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => { setNome(""); setSaveOpen(true); }}>
+          <DropdownMenuItem
+            onClick={() => {
+              setNome("");
+              setSaveOpen(true);
+            }}
+          >
             <Save className="mr-2 h-3.5 w-3.5" /> Salvar visão atual...
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -102,10 +127,18 @@ export function ViewsButton({ views, currentFilters, onApply, onSave, onDelete }
             }}
           />
           <DialogFooter>
-            <Button variant="outline" onClick={() => setSaveOpen(false)}>Cancelar</Button>
-            <Button disabled={!nome.trim()} onClick={() => {
-              if (nome.trim()) { onSave(nome.trim(), currentFilters); setSaveOpen(false); }
-            }}>
+            <Button variant="outline" onClick={() => setSaveOpen(false)}>
+              Cancelar
+            </Button>
+            <Button
+              disabled={!nome.trim()}
+              onClick={() => {
+                if (nome.trim()) {
+                  onSave(nome.trim(), currentFilters);
+                  setSaveOpen(false);
+                }
+              }}
+            >
               Salvar
             </Button>
           </DialogFooter>

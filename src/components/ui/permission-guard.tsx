@@ -19,7 +19,8 @@ function AccessDenied() {
       <div className="space-y-1">
         <h2 className="text-base font-semibold">Acesso restrito</h2>
         <p className="text-sm text-muted-foreground max-w-xs">
-          Você não tem permissão para acessar este módulo.<br />
+          Você não tem permissão para acessar este módulo.
+          <br />
           Entre em contato com o administrador do sistema.
         </p>
       </div>

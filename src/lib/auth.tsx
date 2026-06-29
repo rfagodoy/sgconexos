@@ -2,32 +2,32 @@ import { createContext, useContext, useState, useEffect, type ReactNode } from "
 import type { Permissao } from "@/lib/auth/permission-types";
 
 export type ADUser = {
-  username:           string;
-  displayName:        string;
-  email:              string;
-  groups:             string[];
-  permissions:        Permissao[];
+  username: string;
+  displayName: string;
+  email: string;
+  groups: string[];
+  permissions: Permissao[];
   mustChangePassword?: boolean;
-  expiresAt?:         number;
+  expiresAt?: number;
 };
 
-const STORAGE_KEY  = "conexos.auth.user";
-const SESSION_TTL  = 8 * 60 * 60 * 1000; // 8 horas
+const STORAGE_KEY = "conexos.auth.user";
+const SESSION_TTL = 8 * 60 * 60 * 1000; // 8 horas
 
 type AuthContextType = {
-  user:            ADUser | null;
+  user: ADUser | null;
   isAuthenticated: boolean;
-  isAuthorized:    boolean;
-  isLoading:       boolean;
-  login:           (username: string, password: string) => Promise<ADUser>;
-  logout:          () => void;
-  patchSession:    (updates: Partial<ADUser>) => void;
+  isAuthorized: boolean;
+  isLoading: boolean;
+  login: (username: string, password: string) => Promise<ADUser>;
+  logout: () => void;
+  patchSession: (updates: Partial<ADUser>) => void;
 };
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user,      setUser]      = useState<ADUser | null>(null);
+  const [user, setUser] = useState<ADUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
@@ -36,8 +36,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const parsed: ADUser = JSON.parse(stored);
         const isValid =
-          Array.isArray(parsed.permissions) &&
-          (!parsed.expiresAt || parsed.expiresAt > Date.now());
+          Array.isArray(parsed.permissions) && (!parsed.expiresAt || parsed.expiresAt > Date.now());
 
         if (!isValid) {
           window.localStorage.removeItem(STORAGE_KEY);
@@ -75,10 +74,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{
-      user, isAuthenticated: !!user, isAuthorized: !!user,
-      isLoading, login, logout, patchSession,
-    }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        isAuthenticated: !!user,
+        isAuthorized: !!user,
+        isLoading,
+        login,
+        logout,
+        patchSession,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

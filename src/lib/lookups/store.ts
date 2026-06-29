@@ -9,7 +9,10 @@ export interface LookupStore {
   codeMode: "auto" | "manual";
   codeLength: number;
   create: (input: { nome: string; codigo?: string; extra?: Record<string, string> }) => LookupItem;
-  update: (id: string, patch: { nome?: string; codigo?: string; extra?: Record<string, string> }) => void;
+  update: (
+    id: string,
+    patch: { nome?: string; codigo?: string; extra?: Record<string, string> },
+  ) => void;
   remove: (id: string) => void;
   toggleStatus: (id: string) => void;
   isCodigoTaken: (codigo: string, ignoreId?: string) => boolean;
@@ -89,7 +92,11 @@ export function createLookupStore(opts: {
       if (typeof window !== "undefined") {
         initFromDB();
       }
-      return useSyncExternalStore(subscribe, () => items, () => items);
+      return useSyncExternalStore(
+        subscribe,
+        () => items,
+        () => items,
+      );
     },
     list() {
       return items;
@@ -133,9 +140,7 @@ export function createLookupStore(opts: {
           ...i,
           nome: patch.nome ?? i.nome,
           codigo:
-            codeMode === "manual" && patch.codigo !== undefined
-              ? patch.codigo.trim()
-              : i.codigo,
+            codeMode === "manual" && patch.codigo !== undefined ? patch.codigo.trim() : i.codigo,
           extra: patch.extra !== undefined ? patch.extra : i.extra,
           atualizadoEm: new Date().toISOString(),
         };

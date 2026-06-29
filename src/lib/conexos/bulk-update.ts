@@ -41,7 +41,11 @@ export const UPDATE_COLUMNS: UpdateColumn[] = [
   { key: "mediaUltimas12", header: "Média 12 retribuições", type: "number" },
   { key: "percSobreReexibicao", header: "% sobre Reexibição", type: "number" },
   { key: "valorAtualizadoReexibicao", header: "Valor atualizado Reexibição", type: "number" },
-  { key: "valorAtualizadoReexibicaoMesCorrente", header: "Valor atualizado Reexibição (mês corrente)", type: "number" },
+  {
+    key: "valorAtualizadoReexibicaoMesCorrente",
+    header: "Valor atualizado Reexibição (mês corrente)",
+    type: "number",
+  },
   { key: "valorAtualizadoVenda", header: "Valor atualizado Venda", type: "number" },
   { key: "valorVariacaoReexibicao", header: "Variação Reexibição", type: "number" },
   { key: "valorVariacaoVenda", header: "Variação Venda", type: "number" },
@@ -51,7 +55,12 @@ export const UPDATE_COLUMNS: UpdateColumn[] = [
   { key: "dcPagos", header: "DC Pagos", type: "number" },
   { key: "dataSolicitacao", header: "Data de solicitação", type: "date" },
   { key: "numeroAP", header: "Número AP", type: "string" },
-  { key: "tipoSolicitacao", header: "Tipo de solicitação", type: "lookup", lookupStore: "tiposSolicitacao" },
+  {
+    key: "tipoSolicitacao",
+    header: "Tipo de solicitação",
+    type: "lookup",
+    lookupStore: "tiposSolicitacao",
+  },
   { key: "situacao", header: "Situação", type: "lookup", lookupStore: "situacoes" },
   { key: "dataBaseAtualizacao", header: "Data base (atualização)", type: "date" },
 ];
@@ -90,12 +99,24 @@ export function extractUpdateRow(row: ConexoRow): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   for (const col of UPDATE_COLUMNS) {
     switch (col.key) {
-      case "__id": result[col.key] = row.id; break;
-      case "__produto": result[col.key] = row.produto ?? ""; break;
-      case "__participante": result[col.key] = row.participante ?? ""; break;
-      case "__bloqueado": result[col.key] = row.bloqueado ? "SIM" : ""; break;
-      case "dcAberto": result[col.key] = ""; break;
-      default: result[col.key] = (row as unknown as Record<string, unknown>)[col.key] ?? ""; break;
+      case "__id":
+        result[col.key] = row.id;
+        break;
+      case "__produto":
+        result[col.key] = row.produto ?? "";
+        break;
+      case "__participante":
+        result[col.key] = row.participante ?? "";
+        break;
+      case "__bloqueado":
+        result[col.key] = row.bloqueado ? "SIM" : "";
+        break;
+      case "dcAberto":
+        result[col.key] = "";
+        break;
+      default:
+        result[col.key] = (row as unknown as Record<string, unknown>)[col.key] ?? "";
+        break;
     }
   }
   return result;
@@ -138,14 +159,28 @@ interface Deps {
 function validateMatrix(matrix: string[][], deps: Deps): UpdateParseResult {
   const issues: UpdateIssue[] = [];
   if (matrix.length === 0) {
-    return { patches: [], issues: [{ rowIndex: 0, severity: "error", message: "Arquivo vazio." }], totalLinhas: 0, semAlteracao: 0, bloqueadas: 0 };
+    return {
+      patches: [],
+      issues: [{ rowIndex: 0, severity: "error", message: "Arquivo vazio." }],
+      totalLinhas: 0,
+      semAlteracao: 0,
+      bloqueadas: 0,
+    };
   }
   const headers = matrix[0].map((h) => h.trim().toLowerCase());
   const colByHeader = new Map<string, UpdateColumn>();
   for (const c of UPDATE_COLUMNS) colByHeader.set(c.header.toLowerCase(), c);
   const indexes = headers.map((h) => colByHeader.get(h));
   if (!indexes.some((c) => c?.key === "__id")) {
-    return { patches: [], issues: [{ rowIndex: 0, severity: "error", message: 'Coluna "ID" não encontrada no arquivo.' }], totalLinhas: 0, semAlteracao: 0, bloqueadas: 0 };
+    return {
+      patches: [],
+      issues: [
+        { rowIndex: 0, severity: "error", message: 'Coluna "ID" não encontrada no arquivo.' },
+      ],
+      totalLinhas: 0,
+      semAlteracao: 0,
+      bloqueadas: 0,
+    };
   }
 
   const patches: UpdatePatch[] = [];
@@ -166,7 +201,12 @@ function validateMatrix(matrix: string[][], deps: Deps): UpdateParseResult {
     }
     const current = deps.conexos.find((c) => c.id === id);
     if (!current) {
-      issues.push({ rowIndex, severity: "error", field: "__id", message: `ID "${id}" não encontrado.` });
+      issues.push({
+        rowIndex,
+        severity: "error",
+        field: "__id",
+        message: `ID "${id}" não encontrado.`,
+      });
       continue;
     }
 
@@ -180,15 +220,22 @@ function validateMatrix(matrix: string[][], deps: Deps): UpdateParseResult {
       let next: unknown;
       let before: unknown;
       if (col.type === "lookup") {
-        const list = col.lookupStore === "tiposSolicitacao" ? deps.tiposSolicitacao : deps.situacoes;
-        const targetIdField = col.key === "tipoSolicitacao" ? "tipoSolicitacaoId" : "situacaoPagamentoId";
+        const list =
+          col.lookupStore === "tiposSolicitacao" ? deps.tiposSolicitacao : deps.situacoes;
+        const targetIdField =
+          col.key === "tipoSolicitacao" ? "tipoSolicitacaoId" : "situacaoPagamentoId";
         before = current[targetIdField as keyof Conexo];
         if (v === "") {
           next = undefined;
         } else {
           const match = list.find((l) => l.nome.toLowerCase() === v.toLowerCase());
           if (!match) {
-            issues.push({ rowIndex, field: col.key, severity: "error", message: `${col.header}: valor "${v}" não corresponde a nenhum item cadastrado.` });
+            issues.push({
+              rowIndex,
+              field: col.key,
+              severity: "error",
+              message: `${col.header}: valor "${v}" não corresponde a nenhum item cadastrado.`,
+            });
             continue;
           }
           next = match.id;
@@ -210,7 +257,12 @@ function validateMatrix(matrix: string[][], deps: Deps): UpdateParseResult {
         } else {
           const n = parseNumberBR(v);
           if (Number.isNaN(n)) {
-            issues.push({ rowIndex, field: col.key, severity: "error", message: `${col.header}: valor não numérico "${v}".` });
+            issues.push({
+              rowIndex,
+              field: col.key,
+              severity: "error",
+              message: `${col.header}: valor não numérico "${v}".`,
+            });
             continue;
           }
           next = n;
@@ -221,7 +273,12 @@ function validateMatrix(matrix: string[][], deps: Deps): UpdateParseResult {
         } else {
           const iso = parseDateISO(v);
           if (!iso) {
-            issues.push({ rowIndex, field: col.key, severity: "error", message: `${col.header}: data inválida "${v}".` });
+            issues.push({
+              rowIndex,
+              field: col.key,
+              severity: "error",
+              message: `${col.header}: data inválida "${v}".`,
+            });
             continue;
           }
           next = iso;
@@ -240,8 +297,18 @@ function validateMatrix(matrix: string[][], deps: Deps): UpdateParseResult {
 
     // Sem travamento: toda linha com alterações é aplicada (nenhum registro é
     // ignorado por estar "bloqueado" / "pago").
-    if (changedFields.length === 0) { semAlteracao++; continue; }
-    patches.push({ id, produto: raw["__produto"] || "", participante: raw["__participante"] || "", changes, changedFields, current });
+    if (changedFields.length === 0) {
+      semAlteracao++;
+      continue;
+    }
+    patches.push({
+      id,
+      produto: raw["__produto"] || "",
+      participante: raw["__participante"] || "",
+      changes,
+      changedFields,
+      current,
+    });
   }
 
   return { patches, issues, totalLinhas: matrix.length - 1, semAlteracao, bloqueadas };
@@ -251,12 +318,21 @@ export function parseAndValidateUpdate(text: string, deps: Deps): UpdateParseRes
   return validateMatrix(parseCSV(text), deps);
 }
 
-export async function parseAndValidateUpdateXLSX(buffer: ArrayBuffer, deps: Deps): Promise<UpdateParseResult> {
+export async function parseAndValidateUpdateXLSX(
+  buffer: ArrayBuffer,
+  deps: Deps,
+): Promise<UpdateParseResult> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buffer);
   const ws = wb.worksheets[0];
   if (!ws) {
-    return { patches: [], issues: [{ rowIndex: 0, severity: "error", message: "Planilha não encontrada no arquivo." }], totalLinhas: 0, semAlteracao: 0, bloqueadas: 0 };
+    return {
+      patches: [],
+      issues: [{ rowIndex: 0, severity: "error", message: "Planilha não encontrada no arquivo." }],
+      totalLinhas: 0,
+      semAlteracao: 0,
+      bloqueadas: 0,
+    };
   }
 
   const matrix: string[][] = [];
@@ -264,10 +340,22 @@ export async function parseAndValidateUpdateXLSX(buffer: ArrayBuffer, deps: Deps
     const cells: string[] = [];
     row.eachCell({ includeEmpty: true }, (cell) => {
       const v = cell.value;
-      if (v === null || v === undefined) { cells.push(""); return; }
-      if (typeof v === "object" && "result" in v) { cells.push(String((v as ExcelJS.CellFormulaValue).result ?? "")); return; }
-      if (typeof v === "object" && v instanceof Date) { cells.push(v.toISOString().slice(0, 10)); return; }
-      if (typeof v === "object" && "text" in v) { cells.push(String((v as unknown as { text: string }).text ?? "")); return; }
+      if (v === null || v === undefined) {
+        cells.push("");
+        return;
+      }
+      if (typeof v === "object" && "result" in v) {
+        cells.push(String((v as ExcelJS.CellFormulaValue).result ?? ""));
+        return;
+      }
+      if (typeof v === "object" && v instanceof Date) {
+        cells.push(v.toISOString().slice(0, 10));
+        return;
+      }
+      if (typeof v === "object" && "text" in v) {
+        cells.push(String((v as unknown as { text: string }).text ?? ""));
+        return;
+      }
       cells.push(String(v));
     });
     matrix.push(cells);
@@ -275,4 +363,3 @@ export async function parseAndValidateUpdateXLSX(buffer: ArrayBuffer, deps: Deps
 
   return validateMatrix(matrix, deps);
 }
-

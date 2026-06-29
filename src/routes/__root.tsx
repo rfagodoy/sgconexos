@@ -78,7 +78,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { title: "Sistema de Gestão de Conexos" },
       {
         name: "description",
-        content: "Gestão corporativa de direitos conexos: contratos, produtos, importações e auditoria.",
+        content:
+          "Gestão corporativa de direitos conexos: contratos, produtos, importações e auditoria.",
       },
     ],
     links: [{ rel: "stylesheet", href: appCss }],

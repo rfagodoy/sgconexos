@@ -15,10 +15,7 @@ export function useColumnOrder<T>(storageKey: string, columns: ColumnDef<T>[]) {
   const effectiveOrder = useMemo(() => {
     if (savedOrder) {
       const ids = columns.map((c) => c.id);
-      if (
-        savedOrder.length === ids.length &&
-        ids.every((id) => savedOrder.includes(id))
-      ) {
+      if (savedOrder.length === ids.length && ids.every((id) => savedOrder.includes(id))) {
         return savedOrder;
       }
     }

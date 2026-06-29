@@ -1,8 +1,4 @@
-export type TipoCadastro =
-  | "PF_ESTRANGEIRA"
-  | "PF_BRASILEIRA"
-  | "PJ_ESTRANGEIRA"
-  | "PJ_BRASILEIRA";
+export type TipoCadastro = "PF_ESTRANGEIRA" | "PF_BRASILEIRA" | "PJ_ESTRANGEIRA" | "PJ_BRASILEIRA";
 
 export const TIPO_CADASTRO_LABEL: Record<TipoCadastro, string> = {
   PF_ESTRANGEIRA: "Pessoa Física Estrangeira",
@@ -25,9 +21,9 @@ export interface Pessoa {
   tipoCadastro: TipoCadastro;
   nome: string;
   numeroIdentificacao?: string; // estrangeiros
-  cnpj?: string;                // PJ BR
-  cpf?: string;                 // PF BR
-  dataNascimento?: string;      // PF BR e PF estrangeira (ISO date: YYYY-MM-DD)
+  cnpj?: string; // PJ BR
+  cpf?: string; // PF BR
+  dataNascimento?: string; // PF BR e PF estrangeira (ISO date: YYYY-MM-DD)
   participanteFalecido?: string; // PF BR e PF estrangeira (max 50 chars)
   codigoSap: string;
   email: string;

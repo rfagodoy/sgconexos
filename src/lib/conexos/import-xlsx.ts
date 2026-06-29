@@ -204,9 +204,13 @@ interface PessoaExistente {
 /** Todas as chaves sob as quais uma pessoa existente pode ser encontrada. */
 function existingKeys(p: PessoaExistente): string[] {
   const keys = [`nome:${p.nome.trim().toLowerCase()}`];
-  if (p.tipoCadastro === "PJ_BRASILEIRA" && p.cnpj) keys.push(`PJ_BRASILEIRA:${onlyDigits(p.cnpj)}`);
+  if (p.tipoCadastro === "PJ_BRASILEIRA" && p.cnpj)
+    keys.push(`PJ_BRASILEIRA:${onlyDigits(p.cnpj)}`);
   if (p.tipoCadastro === "PF_BRASILEIRA" && p.cpf) keys.push(`PF_BRASILEIRA:${onlyDigits(p.cpf)}`);
-  if ((p.tipoCadastro === "PF_ESTRANGEIRA" || p.tipoCadastro === "PJ_ESTRANGEIRA") && p.numeroIdentificacao)
+  if (
+    (p.tipoCadastro === "PF_ESTRANGEIRA" || p.tipoCadastro === "PJ_ESTRANGEIRA") &&
+    p.numeroIdentificacao
+  )
     keys.push(`${p.tipoCadastro}:${p.numeroIdentificacao.trim().toLowerCase()}`);
   return keys;
 }
@@ -255,7 +259,11 @@ function resolvePessoaImport(
         ? { suffix: "Cnpj", val: p.cnpj, label: "CNPJ" }
         : p.tipoCadastro === "PF_BRASILEIRA"
           ? { suffix: "Cpf", val: p.cpf, label: "CPF" }
-          : { suffix: "NumeroIdentificacao", val: p.numeroIdentificacao, label: "Nº de identificação" };
+          : {
+              suffix: "NumeroIdentificacao",
+              val: p.numeroIdentificacao,
+              label: "Nº de identificação",
+            };
     if (!need.val) {
       const colIndex = fieldIds.findIndex((f) => f === `${prefix}${need.suffix}`);
       issues.push({

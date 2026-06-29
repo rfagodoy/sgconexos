@@ -1,7 +1,17 @@
 import { useState, useEffect } from "react";
 import {
-  Mail, Server, Lock, User, Send, Check, AlertCircle,
-  Eye, EyeOff, Wifi, WifiOff, Settings2,
+  Mail,
+  Server,
+  Lock,
+  User,
+  Send,
+  Check,
+  AlertCircle,
+  Eye,
+  EyeOff,
+  Wifi,
+  WifiOff,
+  Settings2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,9 +19,18 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+  DialogDescription,
 } from "@/components/ui/dialog";
-import { getSmtpConfig, saveSmtpConfig, testSmtpConnection } from "@/lib/admin/system-config-actions";
+import {
+  getSmtpConfig,
+  saveSmtpConfig,
+  testSmtpConnection,
+} from "@/lib/admin/system-config-actions";
 import { usePermissions } from "@/lib/auth/permissions";
 import { PermissionGuard } from "@/components/ui/permission-guard";
 import { useAuth } from "@/lib/auth";
@@ -29,18 +48,37 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
-function PasswordField({ id, value, onChange, placeholder, disabled }: {
-  id: string; value: string; onChange: (v: string) => void;
-  placeholder?: string; disabled?: boolean;
+function PasswordField({
+  id,
+  value,
+  onChange,
+  placeholder,
+  disabled,
+}: {
+  id: string;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  disabled?: boolean;
 }) {
   const [show, setShow] = useState(false);
   return (
     <div className="relative">
-      <Input id={id} type={show ? "text" : "password"} value={value}
-        onChange={(e) => onChange(e.target.value)} placeholder={placeholder}
-        disabled={disabled} className="pr-9" />
-      <button type="button" tabIndex={-1} onClick={() => setShow((s) => !s)}
-        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors">
+      <Input
+        id={id}
+        type={show ? "text" : "password"}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        disabled={disabled}
+        className="pr-9"
+      />
+      <button
+        type="button"
+        tabIndex={-1}
+        onClick={() => setShow((s) => !s)}
+        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+      >
         {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
       </button>
     </div>
@@ -57,51 +95,53 @@ export function ConfigTab() {
 
 function ConfigTabInner() {
   const { user } = useAuth();
-  const { has }  = usePermissions();
-  const canEdit  = has("administracao.configuracoes");
+  const { has } = usePermissions();
+  const canEdit = has("administracao.configuracoes");
 
   // Campos do formulário
-  const [host,   setHost]   = useState("");
-  const [port,   setPort]   = useState(587);
+  const [host, setHost] = useState("");
+  const [port, setPort] = useState(587);
   const [secure, setSecure] = useState(false);
   const [smtpUser, setSmtpUser] = useState("");
-  const [pass,   setPass]   = useState("");
-  const [from,   setFrom]   = useState("");
+  const [pass, setPass] = useState("");
+  const [from, setFrom] = useState("");
 
   // Estados de UI
-  const [loading,  setLoading]  = useState(true);
-  const [saving,   setSaving]   = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [hasExistingPass, setHasExistingPass] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "error">("idle");
-  const [errors,   setErrors]   = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
 
   // Diálogo de teste
-  const [testOpen,  setTestOpen]  = useState(false);
+  const [testOpen, setTestOpen] = useState(false);
   const [testEmail, setTestEmail] = useState(user?.email ?? "");
-  const [testing,   setTesting]   = useState(false);
+  const [testing, setTesting] = useState(false);
   const [testStatus, setTestStatus] = useState<"idle" | "ok" | "error">("idle");
-  const [testError,  setTestError]  = useState<string | null>(null);
+  const [testError, setTestError] = useState<string | null>(null);
 
   useEffect(() => {
-    getSmtpConfig().then((cfg) => {
-      if (cfg) {
-        setHost(cfg.host);
-        setPort(cfg.port);
-        setSecure(cfg.secure);
-        setSmtpUser(cfg.user);
-        setFrom(cfg.from);
-        setHasExistingPass(cfg.hasPass);
-      }
-    }).finally(() => setLoading(false));
+    getSmtpConfig()
+      .then((cfg) => {
+        if (cfg) {
+          setHost(cfg.host);
+          setPort(cfg.port);
+          setSecure(cfg.secure);
+          setSmtpUser(cfg.user);
+          setFrom(cfg.from);
+          setHasExistingPass(cfg.hasPass);
+        }
+      })
+      .finally(() => setLoading(false));
   }, []);
 
   function validate(): boolean {
     const e: Record<string, string> = {};
-    if (!host.trim())     e.host     = "Host é obrigatório.";
+    if (!host.trim()) e.host = "Host é obrigatório.";
     if (!smtpUser.trim()) e.smtpUser = "Usuário SMTP é obrigatório.";
-    if (!from.trim())     e.from     = "Remetente é obrigatório.";
+    if (!from.trim()) e.from = "Remetente é obrigatório.";
     if (!pass && !hasExistingPass) e.pass = "Senha é obrigatória.";
-    if (port < 1 || port > 65535)  e.port = "Porta inválida (1-65535).";
+    if (port < 1 || port > 65535) e.port = "Porta inválida (1-65535).";
     setErrors(e);
     return Object.keys(e).length === 0;
   }
@@ -133,15 +173,22 @@ function ConfigTabInner() {
   }
 
   async function handleTest() {
-    if (!validate()) { setTestOpen(true); return; }
+    if (!validate()) {
+      setTestOpen(true);
+      return;
+    }
     setTestStatus("idle");
     setTestError(null);
     setTesting(true);
     try {
       await testSmtpConnection({
         data: {
-          host: host.trim(), port, secure,
-          user: smtpUser.trim(), pass, from: from.trim(),
+          host: host.trim(),
+          port,
+          secure,
+          user: smtpUser.trim(),
+          pass,
+          from: from.trim(),
           testEmail,
         },
       });
@@ -164,7 +211,6 @@ function ConfigTabInner() {
 
   return (
     <div className="max-w-xl space-y-8">
-
       {/* Header da seção */}
       <div className="flex items-center gap-3">
         <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primary/10 text-primary">
@@ -185,19 +231,36 @@ function ConfigTabInner() {
         <SectionLabel>Servidor</SectionLabel>
         <div className="grid grid-cols-3 gap-3">
           <div className="col-span-2 space-y-1.5">
-            <Label htmlFor="smtp-host" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Label
+              htmlFor="smtp-host"
+              className="flex items-center gap-1.5 text-xs text-muted-foreground"
+            >
               <Server className="h-3.5 w-3.5" /> Host
             </Label>
-            <Input id="smtp-host" placeholder="smtp.empresa.com.br" value={host}
-              onChange={(e) => setHost(e.target.value)} disabled={!canEdit || saving}
-              className={errors.host ? "border-destructive" : ""} />
+            <Input
+              id="smtp-host"
+              placeholder="smtp.empresa.com.br"
+              value={host}
+              onChange={(e) => setHost(e.target.value)}
+              disabled={!canEdit || saving}
+              className={errors.host ? "border-destructive" : ""}
+            />
             <FieldError msg={errors.host} />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="smtp-port" className="text-xs text-muted-foreground">Porta</Label>
-            <Input id="smtp-port" type="number" min={1} max={65535} value={port}
-              onChange={(e) => setPort(Number(e.target.value))} disabled={!canEdit || saving}
-              className={errors.port ? "border-destructive" : ""} />
+            <Label htmlFor="smtp-port" className="text-xs text-muted-foreground">
+              Porta
+            </Label>
+            <Input
+              id="smtp-port"
+              type="number"
+              min={1}
+              max={65535}
+              value={port}
+              onChange={(e) => setPort(Number(e.target.value))}
+              disabled={!canEdit || saving}
+              className={errors.port ? "border-destructive" : ""}
+            />
             <FieldError msg={errors.port} />
           </div>
         </div>
@@ -218,24 +281,41 @@ function ConfigTabInner() {
         <SectionLabel>Autenticação</SectionLabel>
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
-            <Label htmlFor="smtp-user" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Label
+              htmlFor="smtp-user"
+              className="flex items-center gap-1.5 text-xs text-muted-foreground"
+            >
               <User className="h-3.5 w-3.5" /> Usuário
             </Label>
-            <Input id="smtp-user" placeholder="sistema@empresa.com.br" value={smtpUser}
-              onChange={(e) => setSmtpUser(e.target.value)} disabled={!canEdit || saving}
-              className={errors.smtpUser ? "border-destructive" : ""} />
+            <Input
+              id="smtp-user"
+              placeholder="sistema@empresa.com.br"
+              value={smtpUser}
+              onChange={(e) => setSmtpUser(e.target.value)}
+              disabled={!canEdit || saving}
+              className={errors.smtpUser ? "border-destructive" : ""}
+            />
             <FieldError msg={errors.smtpUser} />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="smtp-pass" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Label
+              htmlFor="smtp-pass"
+              className="flex items-center gap-1.5 text-xs text-muted-foreground"
+            >
               <Lock className="h-3.5 w-3.5" /> Senha
               {hasExistingPass && !pass && (
-                <span className="text-muted-foreground/60 font-normal">(salva — deixe em branco para manter)</span>
+                <span className="text-muted-foreground/60 font-normal">
+                  (salva — deixe em branco para manter)
+                </span>
               )}
             </Label>
-            <PasswordField id="smtp-pass" value={pass} onChange={setPass}
+            <PasswordField
+              id="smtp-pass"
+              value={pass}
+              onChange={setPass}
               placeholder={hasExistingPass ? "••••••••" : "Senha do usuário SMTP"}
-              disabled={!canEdit || saving} />
+              disabled={!canEdit || saving}
+            />
             <FieldError msg={errors.pass} />
           </div>
         </div>
@@ -245,15 +325,25 @@ function ConfigTabInner() {
       <section className="space-y-4">
         <SectionLabel>Remetente</SectionLabel>
         <div className="space-y-1.5">
-          <Label htmlFor="smtp-from" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Label
+            htmlFor="smtp-from"
+            className="flex items-center gap-1.5 text-xs text-muted-foreground"
+          >
             <Mail className="h-3.5 w-3.5" /> Nome e endereço do remetente
           </Label>
-          <Input id="smtp-from" placeholder='Sistema Conexos <sistema@empresa.com.br>' value={from}
-            onChange={(e) => setFrom(e.target.value)} disabled={!canEdit || saving}
-            className={errors.from ? "border-destructive" : ""} />
+          <Input
+            id="smtp-from"
+            placeholder="Sistema Conexos <sistema@empresa.com.br>"
+            value={from}
+            onChange={(e) => setFrom(e.target.value)}
+            disabled={!canEdit || saving}
+            className={errors.from ? "border-destructive" : ""}
+          />
           <FieldError msg={errors.from} />
           <p className="text-[11px] text-muted-foreground">
-            Formato: <code className="bg-muted px-1 rounded">Nome exibido &lt;email@dominio.com&gt;</code> ou apenas o e-mail.
+            Formato:{" "}
+            <code className="bg-muted px-1 rounded">Nome exibido &lt;email@dominio.com&gt;</code> ou
+            apenas o e-mail.
           </p>
         </div>
       </section>
@@ -275,36 +365,67 @@ function ConfigTabInner() {
       {/* Ações */}
       {canEdit && (
         <div className="flex gap-3 pt-2">
-          <Button variant="outline" onClick={() => { setTestOpen(true); setTestStatus("idle"); setTestError(null); }}
-            disabled={saving} className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => {
+              setTestOpen(true);
+              setTestStatus("idle");
+              setTestError(null);
+            }}
+            disabled={saving}
+            className="flex items-center gap-2"
+          >
             <Wifi className="h-4 w-4" /> Testar conexão
           </Button>
           <Button onClick={handleSave} disabled={saving} className="flex items-center gap-2">
-            {saving
-              ? <><Send className="h-4 w-4 animate-pulse" /> Salvando…</>
-              : <><Check className="h-4 w-4" /> Salvar configurações</>}
+            {saving ? (
+              <>
+                <Send className="h-4 w-4 animate-pulse" /> Salvando…
+              </>
+            ) : (
+              <>
+                <Check className="h-4 w-4" /> Salvar configurações
+              </>
+            )}
           </Button>
         </div>
       )}
 
       {/* Diálogo de teste */}
-      <Dialog open={testOpen} onOpenChange={(o) => { setTestOpen(o); if (!o) { setTestStatus("idle"); setTestError(null); } }}>
+      <Dialog
+        open={testOpen}
+        onOpenChange={(o) => {
+          setTestOpen(o);
+          if (!o) {
+            setTestStatus("idle");
+            setTestError(null);
+          }
+        }}
+      >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Wifi className="h-4 w-4 text-primary" /> Testar conexão SMTP
             </DialogTitle>
             <DialogDescription>
-              Informe o e-mail que receberá a mensagem de teste. As configurações atuais do formulário serão usadas.
+              Informe o e-mail que receberá a mensagem de teste. As configurações atuais do
+              formulário serão usadas.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3 py-2">
             <div className="space-y-1.5">
-              <Label htmlFor="test-email" className="text-xs text-muted-foreground">E-mail de destino</Label>
-              <Input id="test-email" type="email" value={testEmail}
-                onChange={(e) => setTestEmail(e.target.value)} placeholder="seu@email.com"
-                disabled={testing} />
+              <Label htmlFor="test-email" className="text-xs text-muted-foreground">
+                E-mail de destino
+              </Label>
+              <Input
+                id="test-email"
+                type="email"
+                value={testEmail}
+                onChange={(e) => setTestEmail(e.target.value)}
+                placeholder="seu@email.com"
+                disabled={testing}
+              />
             </div>
 
             {testStatus === "ok" && (
@@ -324,11 +445,23 @@ function ConfigTabInner() {
           </div>
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => setTestOpen(false)}>Fechar</Button>
-            <Button onClick={handleTest} disabled={testing || !testEmail} className="flex items-center gap-2">
-              {testing
-                ? <><Send className="h-4 w-4 animate-pulse" /> Enviando…</>
-                : <><Send className="h-4 w-4" /> Enviar e-mail de teste</>}
+            <Button variant="outline" onClick={() => setTestOpen(false)}>
+              Fechar
+            </Button>
+            <Button
+              onClick={handleTest}
+              disabled={testing || !testEmail}
+              className="flex items-center gap-2"
+            >
+              {testing ? (
+                <>
+                  <Send className="h-4 w-4 animate-pulse" /> Enviando…
+                </>
+              ) : (
+                <>
+                  <Send className="h-4 w-4" /> Enviar e-mail de teste
+                </>
+              )}
             </Button>
           </DialogFooter>
         </DialogContent>

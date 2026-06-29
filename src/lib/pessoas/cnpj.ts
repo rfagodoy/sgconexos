@@ -40,8 +40,7 @@ export function cnpjMask(value: string): string {
   if (len <= 2) return v;
   if (len <= 5) return `${v.slice(0, 2)}.${v.slice(2)}`;
   if (len <= 8) return `${v.slice(0, 2)}.${v.slice(2, 5)}.${v.slice(5)}`;
-  if (len <= 12)
-    return `${v.slice(0, 2)}.${v.slice(2, 5)}.${v.slice(5, 8)}/${v.slice(8)}`;
+  if (len <= 12) return `${v.slice(0, 2)}.${v.slice(2, 5)}.${v.slice(5, 8)}/${v.slice(8)}`;
   return `${v.slice(0, 2)}.${v.slice(2, 5)}.${v.slice(5, 8)}/${v.slice(8, 12)}-${v.slice(12, 14)}`;
 }
 

@@ -23,17 +23,11 @@ const baseFields = {
   telefonesCelular: z
     .array(z.string())
     .transform((arr) => arr.map((s) => s.trim()).filter(Boolean))
-    .refine(
-      (arr) => arr.every(isValidCelular),
-      "Celulares devem ter formato (XX) XXXXX-XXXX",
-    ),
+    .refine((arr) => arr.every(isValidCelular), "Celulares devem ter formato (XX) XXXXX-XXXX"),
   telefonesFixo: z
     .array(z.string())
     .transform((arr) => arr.map((s) => s.trim()).filter(Boolean))
-    .refine(
-      (arr) => arr.every(isValidFixo),
-      "Telefones fixos devem ter formato (XX) XXXX-XXXX",
-    ),
+    .refine((arr) => arr.every(isValidFixo), "Telefones fixos devem ter formato (XX) XXXX-XXXX"),
   status: z.enum(["ATIVO", "INATIVO"]),
 };
 
@@ -42,20 +36,13 @@ const pfFields = {
   dataNascimento: z
     .string()
     .optional()
-    .refine(
-      (v) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v),
-      "Data de nascimento inválida",
-    )
+    .refine((v) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v), "Data de nascimento inválida")
     .refine((v) => {
       if (!v) return true;
       const d = new Date(v + "T00:00:00");
       return d <= new Date();
     }, "Data de nascimento não pode ser futura"),
-  participanteFalecido: z
-    .string()
-    .trim()
-    .max(50, "Máximo 50 caracteres")
-    .optional(),
+  participanteFalecido: z.string().trim().max(50, "Máximo 50 caracteres").optional(),
 };
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -63,10 +50,7 @@ export const pessoaSchema = z.discriminatedUnion("tipoCadastro", [
   // ── Pessoa Física Brasileira ──────────────────────────────────────────────
   z.object({
     tipoCadastro: z.literal("PF_BRASILEIRA"),
-    cpf: z
-      .string()
-      .min(1, "CPF é obrigatório")
-      .refine(isValidCPF, "CPF inválido"),
+    cpf: z.string().min(1, "CPF é obrigatório").refine(isValidCPF, "CPF inválido"),
     ...pfFields,
     ...baseFields,
   }),

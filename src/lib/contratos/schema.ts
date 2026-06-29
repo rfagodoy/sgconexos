@@ -50,12 +50,7 @@ export const contratoSchema = z
   .object({
     tipoContrato: z.enum(["VENDA", "SERVICOS_ARTISTICOS"]),
     // numeroContrato: obrigatoriedade gerenciada via refine condicional abaixo
-    numeroContrato: z
-      .string()
-      .trim()
-      .max(25, "Máximo 25 caracteres")
-      .optional()
-      .or(z.literal("")),
+    numeroContrato: z.string().trim().max(25, "Máximo 25 caracteres").optional().or(z.literal("")),
     instrumentoLicenciamento: z
       .string()
       .trim()
@@ -81,11 +76,7 @@ export const contratoSchema = z
     moedaId: z.string().min(1, "Moeda é obrigatória"),
     paisOrigemId: z.string().optional().or(z.literal("")),
     dataAssinatura: dateString,
-    observacoes: z
-      .string()
-      .max(2000, "Máximo 2000 caracteres")
-      .optional()
-      .or(z.literal("")),
+    observacoes: z.string().max(2000, "Máximo 2000 caracteres").optional().or(z.literal("")),
     status: z.enum(["ATIVO", "INATIVO"]),
     financeiroVenda: financeiroVendaSchema.optional(),
     financeiroServicos: financeiroServicosSchema.optional(),
@@ -108,21 +99,17 @@ export const contratoSchema = z
   // Serviços artísticos exige ao menos um Interveniente
   .refine(
     (d) =>
-      d.tipoContrato !== "SERVICOS_ARTISTICOS" ||
-      d.partes.some((p) => p.papel === "INTERVENIENTE"),
+      d.tipoContrato !== "SERVICOS_ARTISTICOS" || d.partes.some((p) => p.papel === "INTERVENIENTE"),
     {
       path: ["partes"],
       message: "Para serviços artísticos, é obrigatório informar um Interveniente",
     },
   )
   // Venda exige bloco financeiro de venda
-  .refine(
-    (d) => d.tipoContrato !== "VENDA" || !!d.financeiroVenda,
-    {
-      path: ["financeiroVenda"],
-      message: "Dados financeiros obrigatórios",
-    },
-  )
+  .refine((d) => d.tipoContrato !== "VENDA" || !!d.financeiroVenda, {
+    path: ["financeiroVenda"],
+    message: "Dados financeiros obrigatórios",
+  })
   // Taxa de conversão obrigatória > 0 quando moeda != BRL
   .refine(
     (d) =>
@@ -135,13 +122,10 @@ export const contratoSchema = z
     },
   )
   // Serviços artísticos exige bloco financeiro de serviços
-  .refine(
-    (d) => d.tipoContrato !== "SERVICOS_ARTISTICOS" || !!d.financeiroServicos,
-    {
-      path: ["financeiroServicos"],
-      message: "Dados financeiros obrigatórios",
-    },
-  )
+  .refine((d) => d.tipoContrato !== "SERVICOS_ARTISTICOS" || !!d.financeiroServicos, {
+    path: ["financeiroServicos"],
+    message: "Dados financeiros obrigatórios",
+  })
   // instrumentoLicenciamento obrigatório para Venda
   .refine(
     (d) =>

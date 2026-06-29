@@ -182,7 +182,6 @@ export function LookupCrud({
           </div>
         ),
       },
-      // eslint-disable-next-line react-hooks/exhaustive-deps
     ],
     [codeLabel, nomeLabel, extraFields, store],
   );

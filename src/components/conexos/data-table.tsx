@@ -762,7 +762,6 @@ export function DataTable<T>({
   // emitir a query para o backend buscar. ──────────────────────────────────
   useEffect(() => {
     if (serverMode) setPage(0);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverMode, debouncedSearch, pageSize, sort.id, sort.dir, filters]);
 
   useEffect(() => {

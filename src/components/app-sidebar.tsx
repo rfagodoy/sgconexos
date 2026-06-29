@@ -38,11 +38,7 @@ import {
   SidebarSeparator,
   useSidebar,
 } from "@/components/ui/sidebar";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { usePermissions } from "@/lib/auth/permissions";
 import type { Permissao } from "@/lib/auth/permission-types";
 
@@ -63,27 +59,82 @@ const cadastrosGroup: NavGroup = {
   title: "Cadastros",
   icon: FolderKanban,
   items: [
-    { title: "Pessoas / Clientes / Fornecedores", url: "/cadastros/pessoas",           icon: Users,     permission: "cadastros.pessoas.visualizar"              },
-    { title: "Tipos de solicitação",              url: "/cadastros/tipos-solicitacao",  icon: Tag,       permission: "cadastros.tipos_solicitacao.visualizar"    },
-    { title: "Situações de pagamento",            url: "/cadastros/situacoes-pagamento",icon: CreditCard,permission: "cadastros.situacoes_pagamento.visualizar"  },
-    { title: "Origem da despesa",                 url: "/cadastros/origem-despesa",     icon: Coins,     permission: "cadastros.origem_despesa.visualizar"       },
-    { title: "Tipos de obra",                     url: "/cadastros/tipos-obra",         icon: Film,      permission: "cadastros.tipos_obra.visualizar"           },
-    { title: "Funções",                           url: "/cadastros/funcoes",            icon: Briefcase, permission: "cadastros.funcoes.visualizar"              },
-    { title: "Países",                            url: "/cadastros/paises",             icon: Globe2,    permission: "cadastros.paises.visualizar"               },
-    { title: "Moedas",                            url: "/cadastros/moedas",             icon: DollarSign,permission: "cadastros.moedas.visualizar"              },
-    { title: "Índices de reajuste",               url: "/cadastros/indices",            icon: TrendingUp,permission: "cadastros.indices.visualizar"             },
-    { title: "Orçamento",                         url: "/cadastros/orcamento",          icon: Wallet,    permission: "cadastros.orcamento.visualizar"            },
+    {
+      title: "Pessoas / Clientes / Fornecedores",
+      url: "/cadastros/pessoas",
+      icon: Users,
+      permission: "cadastros.pessoas.visualizar",
+    },
+    {
+      title: "Tipos de solicitação",
+      url: "/cadastros/tipos-solicitacao",
+      icon: Tag,
+      permission: "cadastros.tipos_solicitacao.visualizar",
+    },
+    {
+      title: "Situações de pagamento",
+      url: "/cadastros/situacoes-pagamento",
+      icon: CreditCard,
+      permission: "cadastros.situacoes_pagamento.visualizar",
+    },
+    {
+      title: "Origem da despesa",
+      url: "/cadastros/origem-despesa",
+      icon: Coins,
+      permission: "cadastros.origem_despesa.visualizar",
+    },
+    {
+      title: "Tipos de obra",
+      url: "/cadastros/tipos-obra",
+      icon: Film,
+      permission: "cadastros.tipos_obra.visualizar",
+    },
+    {
+      title: "Funções",
+      url: "/cadastros/funcoes",
+      icon: Briefcase,
+      permission: "cadastros.funcoes.visualizar",
+    },
+    {
+      title: "Países",
+      url: "/cadastros/paises",
+      icon: Globe2,
+      permission: "cadastros.paises.visualizar",
+    },
+    {
+      title: "Moedas",
+      url: "/cadastros/moedas",
+      icon: DollarSign,
+      permission: "cadastros.moedas.visualizar",
+    },
+    {
+      title: "Índices de reajuste",
+      url: "/cadastros/indices",
+      icon: TrendingUp,
+      permission: "cadastros.indices.visualizar",
+    },
+    {
+      title: "Orçamento",
+      url: "/cadastros/orcamento",
+      icon: Wallet,
+      permission: "cadastros.orcamento.visualizar",
+    },
   ],
 };
 
 const operacionalItems: NavItem[] = [
-  { title: "Contratos", url: "/contratos",  icon: FileText, permission: "contratos.visualizar" },
-  { title: "Produtos",  url: "/produtos",   icon: Package,  permission: "produtos.visualizar"  },
-  { title: "Conexos",   url: "/conexos",    icon: Link2 },
+  { title: "Contratos", url: "/contratos", icon: FileText, permission: "contratos.visualizar" },
+  { title: "Produtos", url: "/produtos", icon: Package, permission: "produtos.visualizar" },
+  { title: "Conexos", url: "/conexos", icon: Link2 },
 ];
 
 const adminItems: NavItem[] = [
-  { title: "Administração", url: "/administracao", icon: Shield, permission: "administracao.acessar" },
+  {
+    title: "Administração",
+    url: "/administracao",
+    icon: Shield,
+    permission: "administracao.acessar",
+  },
 ];
 
 export function AppSidebar() {
@@ -182,7 +233,6 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
-
       </SidebarContent>
 
       <SidebarSeparator />

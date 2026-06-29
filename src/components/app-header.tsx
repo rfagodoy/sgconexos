@@ -56,21 +56,26 @@ export function AppHeader() {
 
   return (
     <header className="sticky top-0 z-30 flex h-[72px] items-center gap-3 border-b border-sidebar-border bg-sidebar px-4 text-sidebar-foreground">
-
       <SidebarTrigger className="-ml-1 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground" />
 
       <nav className="hidden items-center gap-1 text-sm text-sidebar-foreground/60 md:flex">
-        <Link to="/" className="flex items-center gap-1 hover:text-sidebar-foreground transition-colors">
+        <Link
+          to="/"
+          className="flex items-center gap-1 hover:text-sidebar-foreground transition-colors"
+        >
           <Home className="h-3.5 w-3.5" />
           <span>Início</span>
         </Link>
         {segments.map((seg, i) => (
           <span key={i} className="flex items-center gap-1">
             <ChevronRight className="h-3.5 w-3.5 opacity-40" />
-            <span className={i === segments.length - 1
-              ? "font-semibold text-sidebar-foreground tracking-tight"
-              : "hover:text-sidebar-foreground transition-colors"
-            }>
+            <span
+              className={
+                i === segments.length - 1
+                  ? "font-semibold text-sidebar-foreground tracking-tight"
+                  : "hover:text-sidebar-foreground transition-colors"
+              }
+            >
               {LABELS[seg] ?? seg}
             </span>
           </span>

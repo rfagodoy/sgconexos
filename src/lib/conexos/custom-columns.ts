@@ -71,11 +71,11 @@ export interface NativeOverride {
 
 /** Coluna criada pelo usuário. */
 export interface CustomColumn {
-  id: string;                  // id estável, gerado uma vez (não renomeia)
-  technicalName: string;       // nome técnico do campo (estável)
-  label: string;               // rótulo exibido
+  id: string; // id estável, gerado uma vez (não renomeia)
+  technicalName: string; // nome técnico do campo (estável)
+  label: string; // rótulo exibido
   type: CampoTipo;
-  maxLength?: number;          // aplicável a texto/numero/valor
+  maxLength?: number; // aplicável a texto/numero/valor
   entidade: EntidadeVinculada;
   visible: boolean;
   /** Opções quando type === "lista". */
@@ -144,20 +144,13 @@ export function getColumnsConfigSnapshot(): ColumnsConfigState {
 }
 
 /** Atualiza override de uma coluna nativa (apenas campos permitidos). */
-export function setNativeOverride(
-  id: string,
-  patch: NativeOverride,
-  defaultMaxLength?: number,
-) {
+export function setNativeOverride(id: string, patch: NativeOverride, defaultMaxLength?: number) {
   const current = state.overrides[id] ?? {};
   const next: NativeOverride = { ...current, ...patch };
 
   // Regra: maxLength só pode aumentar a partir do default (ou do valor atual).
   if (patch.maxLength != null) {
-    const minimum = Math.max(
-      defaultMaxLength ?? 0,
-      current.maxLength ?? defaultMaxLength ?? 0,
-    );
+    const minimum = Math.max(defaultMaxLength ?? 0, current.maxLength ?? defaultMaxLength ?? 0);
     if (patch.maxLength < minimum) next.maxLength = minimum;
   }
 
@@ -220,11 +213,7 @@ export function removeCustomColumn(id: string) {
 }
 
 /** Util para a UI: rótulo efetivo (override > default). */
-export function effectiveLabel(
-  id: string,
-  fallback: string,
-  overrides = state.overrides,
-): string {
+export function effectiveLabel(id: string, fallback: string, overrides = state.overrides): string {
   const ov = overrides[id]?.label?.trim();
   return ov && ov.length > 0 ? ov : fallback;
 }
@@ -243,9 +232,7 @@ export function effectiveVisible(
  * Mapeia o tipo "de negócio" do campo configurável para o ColumnType da
  * data-table genérica.
  */
-export function tipoToColumnType(
-  t: CampoTipo,
-): "text" | "number" | "money" | "date" | "enum" {
+export function tipoToColumnType(t: CampoTipo): "text" | "number" | "money" | "date" | "enum" {
   switch (t) {
     case "numero":
       return "number";

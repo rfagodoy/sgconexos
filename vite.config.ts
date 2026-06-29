@@ -1,9 +1,9 @@
-import { defineConfig, createRunnableDevEnvironment } from "vite"
-import react from "@vitejs/plugin-react"
-import { tanstackStart } from "@tanstack/react-start/plugin/vite"
-import tailwindcss from "@tailwindcss/vite"
-import viteTsConfigPaths from "vite-tsconfig-paths"
-import path from "node:path"
+import { defineConfig, createRunnableDevEnvironment } from "vite";
+import react from "@vitejs/plugin-react";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+import tailwindcss from "@tailwindcss/vite";
+import viteTsConfigPaths from "vite-tsconfig-paths";
+import path from "node:path";
 
 export default defineConfig({
   plugins: [
@@ -19,7 +19,7 @@ export default defineConfig({
     ssr: {
       dev: {
         createEnvironment(name, config) {
-          return createRunnableDevEnvironment(name, config)
+          return createRunnableDevEnvironment(name, config);
         },
       },
     },
@@ -30,9 +30,7 @@ export default defineConfig({
     allowedHosts: true,
   },
   optimizeDeps: {
-    include: [
-      "use-sync-external-store/shim/with-selector",
-    ],
+    include: ["use-sync-external-store/shim/with-selector"],
   },
   resolve: {
     alias: {
@@ -40,4 +38,4 @@ export default defineConfig({
     },
     noExternal: ["@tanstack/router-core"],
   },
-})
+});

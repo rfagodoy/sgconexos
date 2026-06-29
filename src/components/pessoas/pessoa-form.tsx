@@ -6,26 +6,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { pessoaSchema } from "@/lib/pessoas/schema";
-import {
-  maskCNPJ,
-  maskCPF,
-  maskCelular,
-  maskFixo,
-} from "@/lib/pessoas/validators";
-import {
-  TIPO_CADASTRO_LABEL,
-  type Pessoa,
-  type TipoCadastro,
-} from "@/lib/pessoas/types";
+import { maskCNPJ, maskCPF, maskCelular, maskFixo } from "@/lib/pessoas/validators";
+import { TIPO_CADASTRO_LABEL, type Pessoa, type TipoCadastro } from "@/lib/pessoas/types";
 import { createPessoa, updatePessoa } from "@/lib/pessoas/store";
 
 interface PessoaFormProps {
@@ -55,9 +40,7 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
   const [email, setEmail] = useState(initial?.email ?? "");
 
   // ── novos campos ──────────────────────────────────────────────────────────
-  const [dataNascimento, setDataNascimento] = useState(
-    initial?.dataNascimento ?? "",
-  );
+  const [dataNascimento, setDataNascimento] = useState(initial?.dataNascimento ?? "");
   const [participanteFalecido, setParticipanteFalecido] = useState(
     initial?.participanteFalecido ?? "",
   );
@@ -75,8 +58,7 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
 
   const isPFBR = tipoCadastro === "PF_BRASILEIRA";
   const isPJBR = tipoCadastro === "PJ_BRASILEIRA";
-  const isEstrangeiro =
-    tipoCadastro === "PF_ESTRANGEIRA" || tipoCadastro === "PJ_ESTRANGEIRA";
+  const isEstrangeiro = tipoCadastro === "PF_ESTRANGEIRA" || tipoCadastro === "PJ_ESTRANGEIRA";
 
   // true quando o tipo é qualquer Pessoa Física
   const isPF = isPFBR || tipoCadastro === "PF_ESTRANGEIRA";
@@ -96,12 +78,7 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
     setErrors({});
   }
 
-  function updateList(
-    list: string[],
-    setList: (l: string[]) => void,
-    idx: number,
-    value: string,
-  ) {
+  function updateList(list: string[], setList: (l: string[]) => void, idx: number, value: string) {
     const next = [...list];
     next[idx] = value;
     setList(next);
@@ -166,9 +143,7 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Tipo de cadastro</CardTitle>
-          <CardDescription>
-            A escolha define quais documentos serão exigidos.
-          </CardDescription>
+          <CardDescription>A escolha define quais documentos serão exigidos.</CardDescription>
         </CardHeader>
         <CardContent>
           <RadioGroup
@@ -195,12 +170,7 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
           <CardTitle className="text-base">Identificação</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-2">
-          <Field
-            label="Nome / Razão Social"
-            required
-            error={errors.nome}
-            className="sm:col-span-2"
-          >
+          <Field label="Nome / Razão Social" required error={errors.nome} className="sm:col-span-2">
             <Input
               value={nome}
               maxLength={100}
@@ -242,17 +212,11 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
           )}
 
           {isEstrangeiro && (
-            <Field
-              label="Número de identificação"
-              required
-              error={errors.numeroIdentificacao}
-            >
+            <Field label="Número de identificação" required error={errors.numeroIdentificacao}>
               <Input
                 value={numeroIdentificacao}
                 maxLength={15}
-                onChange={(e) =>
-                  setNumeroIdentificacao(e.target.value.toUpperCase())
-                }
+                onChange={(e) => setNumeroIdentificacao(e.target.value.toUpperCase())}
                 placeholder="Ex.: GB123456789"
               />
             </Field>
@@ -260,10 +224,7 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
 
           {/* ── campos exclusivos de Pessoa Física ────────────────────────── */}
           {isPF && (
-            <Field
-              label="Data de nascimento"
-              error={errors.dataNascimento}
-            >
+            <Field label="Data de nascimento" error={errors.dataNascimento}>
               <Input
                 type="date"
                 value={dataNascimento}
@@ -300,12 +261,7 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
             />
           </Field>
 
-          <Field
-            label="E-mail"
-            required
-            error={errors.email}
-            className="sm:col-span-2"
-          >
+          <Field label="E-mail" required error={errors.email} className="sm:col-span-2">
             <Input
               type="email"
               value={email}
@@ -321,8 +277,7 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
         <CardHeader>
           <CardTitle className="text-base">Contatos</CardTitle>
           <CardDescription>
-            Telefones são opcionais. Você pode adicionar quantos forem
-            necessários.
+            Telefones são opcionais. Você pode adicionar quantos forem necessários.
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-6 lg:grid-cols-2">
@@ -331,26 +286,18 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
             placeholder="(XX) XXXXX-XXXX"
             values={celulares}
             error={errors.telefonesCelular}
-            onChange={(idx, v) =>
-              updateList(celulares, setCelulares, idx, maskCelular(v))
-            }
+            onChange={(idx, v) => updateList(celulares, setCelulares, idx, maskCelular(v))}
             onAdd={() => setCelulares([...celulares, ""])}
-            onRemove={(idx) =>
-              setCelulares(celulares.filter((_, i) => i !== idx) || [""])
-            }
+            onRemove={(idx) => setCelulares(celulares.filter((_, i) => i !== idx) || [""])}
           />
           <PhoneList
             label="Telefone fixo"
             placeholder="(XX) XXXX-XXXX"
             values={fixos}
             error={errors.telefonesFixo}
-            onChange={(idx, v) =>
-              updateList(fixos, setFixos, idx, maskFixo(v))
-            }
+            onChange={(idx, v) => updateList(fixos, setFixos, idx, maskFixo(v))}
             onAdd={() => setFixos([...fixos, ""])}
-            onRemove={(idx) =>
-              setFixos(fixos.filter((_, i) => i !== idx) || [""])
-            }
+            onRemove={(idx) => setFixos(fixos.filter((_, i) => i !== idx) || [""])}
           />
         </CardContent>
       </Card>
@@ -370,7 +317,9 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
             type="submit"
             variant="outline"
             disabled={submitting}
-            onClick={() => { saveAndNewRef.current = true; }}
+            onClick={() => {
+              saveAndNewRef.current = true;
+            }}
           >
             <Plus /> Salvar e cadastrar outro
           </Button>
@@ -407,12 +356,8 @@ function Field({
         {required && <span className="ml-0.5 text-destructive">*</span>}
       </Label>
       {children}
-      {hint && !error && (
-        <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
-      )}
-      {error && (
-        <p className="mt-1 text-xs font-medium text-destructive">{error}</p>
-      )}
+      {hint && !error && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
+      {error && <p className="mt-1 text-xs font-medium text-destructive">{error}</p>}
     </div>
   );
 }
@@ -463,9 +408,7 @@ function PhoneList({
           </div>
         ))}
       </div>
-      {error && (
-        <p className="mt-1 text-xs font-medium text-destructive">{error}</p>
-      )}
+      {error && <p className="mt-1 text-xs font-medium text-destructive">{error}</p>}
     </div>
   );
 }

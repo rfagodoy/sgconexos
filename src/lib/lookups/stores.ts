@@ -1,27 +1,53 @@
 import { createLookupStore } from "./store";
 import type { ExtraField } from "./types";
 import {
-  listTiposSolicitacao, upsertTipoSolicitacao, deleteTipoSolicitacao,
-  listSituacoesPagamento, upsertSituacaoPagamento, deleteSituacaoPagamento,
-  listOrigemDespesa, upsertOrigemDespesa, deleteOrigemDespesa,
-  listTiposObra, upsertTipoObra, deleteTipoObra,
-  listFuncoes, upsertFuncao, deleteFuncao,
-  listPaises, upsertPais, deletePais,
-  listMoedas, upsertMoeda, deleteMoeda,
-  listIndicesReajuste, upsertIndiceReajuste, deleteIndiceReajuste,
-  listOrcamento, upsertOrcamento, deleteOrcamento,
+  listTiposSolicitacao,
+  upsertTipoSolicitacao,
+  deleteTipoSolicitacao,
+  listSituacoesPagamento,
+  upsertSituacaoPagamento,
+  deleteSituacaoPagamento,
+  listOrigemDespesa,
+  upsertOrigemDespesa,
+  deleteOrigemDespesa,
+  listTiposObra,
+  upsertTipoObra,
+  deleteTipoObra,
+  listFuncoes,
+  upsertFuncao,
+  deleteFuncao,
+  listPaises,
+  upsertPais,
+  deletePais,
+  listMoedas,
+  upsertMoeda,
+  deleteMoeda,
+  listIndicesReajuste,
+  upsertIndiceReajuste,
+  deleteIndiceReajuste,
+  listOrcamento,
+  upsertOrcamento,
+  deleteOrcamento,
 } from "./actions";
 
 export const tiposSolicitacaoStore = createLookupStore({
   storageKey: "conexos:tipos-solicitacao:v1",
   seed: [],
-  actions: { listAll: listTiposSolicitacao, upsert: upsertTipoSolicitacao, delete: deleteTipoSolicitacao },
+  actions: {
+    listAll: listTiposSolicitacao,
+    upsert: upsertTipoSolicitacao,
+    delete: deleteTipoSolicitacao,
+  },
 });
 
 export const situacoesPagamentoStore = createLookupStore({
   storageKey: "conexos:situacoes-pagamento:v1",
   seed: [],
-  actions: { listAll: listSituacoesPagamento, upsert: upsertSituacaoPagamento, delete: deleteSituacaoPagamento },
+  actions: {
+    listAll: listSituacoesPagamento,
+    upsert: upsertSituacaoPagamento,
+    delete: deleteSituacaoPagamento,
+  },
 });
 
 export const origemDespesaStore = createLookupStore({
@@ -68,7 +94,11 @@ export const indicesReajusteStore = createLookupStore({
   codeMode: "manual",
   codeLength: 10,
   seed: [],
-  actions: { listAll: listIndicesReajuste, upsert: upsertIndiceReajuste, delete: deleteIndiceReajuste },
+  actions: {
+    listAll: listIndicesReajuste,
+    upsert: upsertIndiceReajuste,
+    delete: deleteIndiceReajuste,
+  },
 });
 
 export const orcamentoStore = createLookupStore({

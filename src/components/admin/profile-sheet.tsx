@@ -21,45 +21,180 @@ import type { Permissao } from "@/lib/auth/permissions";
 
 // ─── Definição dos módulos ────────────────────────────────────────────────────
 
-type CrudPerms = { visualizar: Permissao; incluir: Permissao; alterar: Permissao; excluir: Permissao };
+type CrudPerms = {
+  visualizar: Permissao;
+  incluir: Permissao;
+  alterar: Permissao;
+  excluir: Permissao;
+};
 type CadastroRow = { id: string; label: string; perms: CrudPerms };
 
 const CADASTROS: CadastroRow[] = [
-  { id: "pessoas",             label: "Pessoas / Clientes / Fornecedores", perms: { visualizar: "cadastros.pessoas.visualizar",             incluir: "cadastros.pessoas.incluir",             alterar: "cadastros.pessoas.alterar",             excluir: "cadastros.pessoas.excluir"             } },
-  { id: "tipos_solicitacao",   label: "Tipos de solicitação",              perms: { visualizar: "cadastros.tipos_solicitacao.visualizar",   incluir: "cadastros.tipos_solicitacao.incluir",   alterar: "cadastros.tipos_solicitacao.alterar",   excluir: "cadastros.tipos_solicitacao.excluir"   } },
-  { id: "situacoes_pagamento", label: "Situações de pagamento",            perms: { visualizar: "cadastros.situacoes_pagamento.visualizar", incluir: "cadastros.situacoes_pagamento.incluir", alterar: "cadastros.situacoes_pagamento.alterar", excluir: "cadastros.situacoes_pagamento.excluir" } },
-  { id: "origem_despesa",      label: "Origem da despesa",                 perms: { visualizar: "cadastros.origem_despesa.visualizar",      incluir: "cadastros.origem_despesa.incluir",      alterar: "cadastros.origem_despesa.alterar",      excluir: "cadastros.origem_despesa.excluir"      } },
-  { id: "tipos_obra",          label: "Tipos de obra",                     perms: { visualizar: "cadastros.tipos_obra.visualizar",          incluir: "cadastros.tipos_obra.incluir",          alterar: "cadastros.tipos_obra.alterar",          excluir: "cadastros.tipos_obra.excluir"          } },
-  { id: "funcoes",             label: "Funções",                           perms: { visualizar: "cadastros.funcoes.visualizar",             incluir: "cadastros.funcoes.incluir",             alterar: "cadastros.funcoes.alterar",             excluir: "cadastros.funcoes.excluir"             } },
-  { id: "paises",              label: "Países",                            perms: { visualizar: "cadastros.paises.visualizar",              incluir: "cadastros.paises.incluir",              alterar: "cadastros.paises.alterar",              excluir: "cadastros.paises.excluir"              } },
-  { id: "moedas",              label: "Moedas",                            perms: { visualizar: "cadastros.moedas.visualizar",              incluir: "cadastros.moedas.incluir",              alterar: "cadastros.moedas.alterar",              excluir: "cadastros.moedas.excluir"              } },
-  { id: "indices",             label: "Índices de reajuste",               perms: { visualizar: "cadastros.indices.visualizar",             incluir: "cadastros.indices.incluir",             alterar: "cadastros.indices.alterar",             excluir: "cadastros.indices.excluir"             } },
-  { id: "orcamento",           label: "Orçamento",                         perms: { visualizar: "cadastros.orcamento.visualizar",           incluir: "cadastros.orcamento.incluir",           alterar: "cadastros.orcamento.alterar",           excluir: "cadastros.orcamento.excluir"           } },
+  {
+    id: "pessoas",
+    label: "Pessoas / Clientes / Fornecedores",
+    perms: {
+      visualizar: "cadastros.pessoas.visualizar",
+      incluir: "cadastros.pessoas.incluir",
+      alterar: "cadastros.pessoas.alterar",
+      excluir: "cadastros.pessoas.excluir",
+    },
+  },
+  {
+    id: "tipos_solicitacao",
+    label: "Tipos de solicitação",
+    perms: {
+      visualizar: "cadastros.tipos_solicitacao.visualizar",
+      incluir: "cadastros.tipos_solicitacao.incluir",
+      alterar: "cadastros.tipos_solicitacao.alterar",
+      excluir: "cadastros.tipos_solicitacao.excluir",
+    },
+  },
+  {
+    id: "situacoes_pagamento",
+    label: "Situações de pagamento",
+    perms: {
+      visualizar: "cadastros.situacoes_pagamento.visualizar",
+      incluir: "cadastros.situacoes_pagamento.incluir",
+      alterar: "cadastros.situacoes_pagamento.alterar",
+      excluir: "cadastros.situacoes_pagamento.excluir",
+    },
+  },
+  {
+    id: "origem_despesa",
+    label: "Origem da despesa",
+    perms: {
+      visualizar: "cadastros.origem_despesa.visualizar",
+      incluir: "cadastros.origem_despesa.incluir",
+      alterar: "cadastros.origem_despesa.alterar",
+      excluir: "cadastros.origem_despesa.excluir",
+    },
+  },
+  {
+    id: "tipos_obra",
+    label: "Tipos de obra",
+    perms: {
+      visualizar: "cadastros.tipos_obra.visualizar",
+      incluir: "cadastros.tipos_obra.incluir",
+      alterar: "cadastros.tipos_obra.alterar",
+      excluir: "cadastros.tipos_obra.excluir",
+    },
+  },
+  {
+    id: "funcoes",
+    label: "Funções",
+    perms: {
+      visualizar: "cadastros.funcoes.visualizar",
+      incluir: "cadastros.funcoes.incluir",
+      alterar: "cadastros.funcoes.alterar",
+      excluir: "cadastros.funcoes.excluir",
+    },
+  },
+  {
+    id: "paises",
+    label: "Países",
+    perms: {
+      visualizar: "cadastros.paises.visualizar",
+      incluir: "cadastros.paises.incluir",
+      alterar: "cadastros.paises.alterar",
+      excluir: "cadastros.paises.excluir",
+    },
+  },
+  {
+    id: "moedas",
+    label: "Moedas",
+    perms: {
+      visualizar: "cadastros.moedas.visualizar",
+      incluir: "cadastros.moedas.incluir",
+      alterar: "cadastros.moedas.alterar",
+      excluir: "cadastros.moedas.excluir",
+    },
+  },
+  {
+    id: "indices",
+    label: "Índices de reajuste",
+    perms: {
+      visualizar: "cadastros.indices.visualizar",
+      incluir: "cadastros.indices.incluir",
+      alterar: "cadastros.indices.alterar",
+      excluir: "cadastros.indices.excluir",
+    },
+  },
+  {
+    id: "orcamento",
+    label: "Orçamento",
+    perms: {
+      visualizar: "cadastros.orcamento.visualizar",
+      incluir: "cadastros.orcamento.incluir",
+      alterar: "cadastros.orcamento.alterar",
+      excluir: "cadastros.orcamento.excluir",
+    },
+  },
 ];
 
 const CRUD_COLS: { key: keyof CrudPerms; label: string }[] = [
   { key: "visualizar", label: "Visualizar" },
-  { key: "incluir",    label: "Incluir"    },
-  { key: "alterar",    label: "Alterar"    },
-  { key: "excluir",    label: "Excluir"    },
+  { key: "incluir", label: "Incluir" },
+  { key: "alterar", label: "Alterar" },
+  { key: "excluir", label: "Excluir" },
 ];
 
 const SIMPLES_CRUD: { id: string; label: string; icon: React.ReactNode; perms: CrudPerms }[] = [
-  { id: "contratos", label: "Contratos", icon: <FileText className="h-4 w-4" />, perms: { visualizar: "contratos.visualizar", incluir: "contratos.incluir", alterar: "contratos.alterar", excluir: "contratos.excluir" } },
-  { id: "produtos",  label: "Produtos",  icon: <Package  className="h-4 w-4" />, perms: { visualizar: "produtos.visualizar",  incluir: "produtos.incluir",  alterar: "produtos.alterar",  excluir: "produtos.excluir"  } },
+  {
+    id: "contratos",
+    label: "Contratos",
+    icon: <FileText className="h-4 w-4" />,
+    perms: {
+      visualizar: "contratos.visualizar",
+      incluir: "contratos.incluir",
+      alterar: "contratos.alterar",
+      excluir: "contratos.excluir",
+    },
+  },
+  {
+    id: "produtos",
+    label: "Produtos",
+    icon: <Package className="h-4 w-4" />,
+    perms: {
+      visualizar: "produtos.visualizar",
+      incluir: "produtos.incluir",
+      alterar: "produtos.alterar",
+      excluir: "produtos.excluir",
+    },
+  },
 ];
 
 const CONEXOS_PERMS: { perm: Permissao; label: string; description: string }[] = [
-  { perm: "conexos.editar",            label: "Alterar conteúdo",  description: "Editar campos diretamente na tabela de conexos" },
-  { perm: "conexos.exportar",          label: "Exportar para XLS", description: "Baixar os registros filtrados em planilha" },
-  { perm: "conexos.importar",          label: "Importar histórico", description: "Carregar lotes de registros via arquivo" },
-  { perm: "conexos.gerenciar_colunas", label: "Gerenciar colunas", description: "Adicionar, remover e reordenar colunas da tabela" },
+  {
+    perm: "conexos.editar",
+    label: "Alterar conteúdo",
+    description: "Editar campos diretamente na tabela de conexos",
+  },
+  {
+    perm: "conexos.exportar",
+    label: "Exportar para XLS",
+    description: "Baixar os registros filtrados em planilha",
+  },
+  {
+    perm: "conexos.importar",
+    label: "Importar histórico",
+    description: "Carregar lotes de registros via arquivo",
+  },
+  {
+    perm: "conexos.gerenciar_colunas",
+    label: "Gerenciar colunas",
+    description: "Adicionar, remover e reordenar colunas da tabela",
+  },
 ];
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function cadAllPerms(cad: CadastroRow)          { return CRUD_COLS.map((c) => cad.perms[c.key]); }
-function colAllPerms(key: keyof CrudPerms)      { return CADASTROS.map((c) => c.perms[key]);     }
+function cadAllPerms(cad: CadastroRow) {
+  return CRUD_COLS.map((c) => cad.perms[c.key]);
+}
+function colAllPerms(key: keyof CrudPerms) {
+  return CADASTROS.map((c) => c.perms[key]);
+}
 
 function checkState(list: Permissao[], perms: Set<Permissao>): boolean | "indeterminate" {
   const n = list.filter((p) => perms.has(p)).length;
@@ -68,15 +203,20 @@ function checkState(list: Permissao[], perms: Set<Permissao>): boolean | "indete
 
 // ─── Componente principal ─────────────────────────────────────────────────────
 
-type Props = { open: boolean; onOpenChange: (open: boolean) => void; profile?: AccessProfile; onSaved?: () => void };
+type Props = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  profile?: AccessProfile;
+  onSaved?: () => void;
+};
 
 export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
-  const isEdit   = !!profile;
+  const isEdit = !!profile;
   const isSystem = !!profile?.isSystem;
-  const [name,        setName]        = useState("");
+  const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [perms,       setPerms]       = useState<Set<Permissao>>(new Set());
-  const [saving,      setSaving]      = useState(false);
+  const [perms, setPerms] = useState<Set<Permissao>>(new Set());
+  const [saving, setSaving] = useState(false);
   const disabled = isSystem || saving;
 
   useEffect(() => {
@@ -88,11 +228,20 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
   }, [open, profile]);
 
   function toggle(perm: Permissao) {
-    setPerms((p) => { const n = new Set(p); n.has(perm) ? n.delete(perm) : n.add(perm); return n; });
+    setPerms((p) => {
+      const n = new Set(p);
+      if (n.has(perm)) n.delete(perm);
+      else n.add(perm);
+      return n;
+    });
   }
 
   function toggleMany(list: Permissao[], check: boolean) {
-    setPerms((p) => { const n = new Set(p); list.forEach((x) => check ? n.add(x) : n.delete(x)); return n; });
+    setPerms((p) => {
+      const n = new Set(p);
+      list.forEach((x) => (check ? n.add(x) : n.delete(x)));
+      return n;
+    });
   }
 
   async function handleSave() {
@@ -109,13 +258,14 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
       }
       onSaved?.();
       onOpenChange(false);
-    } finally { setSaving(false); }
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="flex flex-col w-full sm:max-w-[620px] gap-0 p-0" side="right">
-
         {/* ── Cabeçalho fixo ──────────────────────────────────────────────── */}
         <div className="shrink-0 border-b border-border px-6 py-5 space-y-4">
           <SheetHeader className="space-y-0.5 p-0">
@@ -129,7 +279,12 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="profile-name" className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Nome do perfil</Label>
+              <Label
+                htmlFor="profile-name"
+                className="text-xs font-medium text-muted-foreground uppercase tracking-wide"
+              >
+                Nome do perfil
+              </Label>
               <Input
                 id="profile-name"
                 placeholder="Ex.: Operador de Contratos"
@@ -139,7 +294,12 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="profile-desc" className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Descrição</Label>
+              <Label
+                htmlFor="profile-desc"
+                className="text-xs font-medium text-muted-foreground uppercase tracking-wide"
+              >
+                Descrição
+              </Label>
               <Input
                 id="profile-desc"
                 placeholder="Papel deste perfil…"
@@ -153,9 +313,10 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
 
         {/* ── Permissões (scrollável) ─────────────────────────────────────── */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
-
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Permissões por módulo</span>
+            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Permissões por módulo
+            </span>
             <Badge variant="secondary" className="tabular-nums text-xs">
               {perms.size} concedida{perms.size !== 1 ? "s" : ""}
             </Badge>
@@ -164,11 +325,22 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
           {/* Administração */}
           <ModuleSection icon={<Shield className="h-4 w-4" />} title="Administração">
             <div className="space-y-2">
-              {([
-                { perm: "administracao.acessar"       as const, label: "Acessar",                  description: "Criar e editar usuários e perfis de acesso" },
-                { perm: "administracao.configuracoes" as const, label: "Gerenciar configurações",  description: "Configurar servidor de e-mail e parâmetros do sistema" },
-              ]).map((item) => (
-                <div key={item.perm} className="flex items-center justify-between rounded-lg border bg-card px-4 py-3 transition-colors hover:bg-muted/20">
+              {[
+                {
+                  perm: "administracao.acessar" as const,
+                  label: "Acessar",
+                  description: "Criar e editar usuários e perfis de acesso",
+                },
+                {
+                  perm: "administracao.configuracoes" as const,
+                  label: "Gerenciar configurações",
+                  description: "Configurar servidor de e-mail e parâmetros do sistema",
+                },
+              ].map((item) => (
+                <div
+                  key={item.perm}
+                  className="flex items-center justify-between rounded-lg border bg-card px-4 py-3 transition-colors hover:bg-muted/20"
+                >
                   <div className="space-y-0.5 mr-4">
                     <p className="text-sm font-medium">{item.label}</p>
                     <p className="text-xs text-muted-foreground">{item.description}</p>
@@ -199,11 +371,15 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
                     {/* Primeira coluna: rótulo + seleção global de todas as linhas */}
                     <th className="text-left pl-4 pr-2 py-2">
                       <div className="flex flex-col gap-2">
-                        <span className="text-xs font-semibold text-muted-foreground">Cadastro</span>
+                        <span className="text-xs font-semibold text-muted-foreground">
+                          Cadastro
+                        </span>
                         <div className="flex items-center gap-2">
                           <Checkbox
                             checked={checkState(CADASTROS.flatMap(cadAllPerms), perms)}
-                            onCheckedChange={(v) => toggleMany(CADASTROS.flatMap(cadAllPerms), v === true)}
+                            onCheckedChange={(v) =>
+                              toggleMany(CADASTROS.flatMap(cadAllPerms), v === true)
+                            }
                             disabled={disabled}
                           />
                           <span className="text-xs text-muted-foreground">Todos</span>
@@ -214,7 +390,9 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
                     {CRUD_COLS.map((col) => (
                       <th key={col.key} className="px-1 py-2">
                         <div className="flex flex-col items-center gap-2">
-                          <span className="text-xs font-semibold text-muted-foreground">{col.label}</span>
+                          <span className="text-xs font-semibold text-muted-foreground">
+                            {col.label}
+                          </span>
                           <Checkbox
                             checked={checkState(colAllPerms(col.key), perms)}
                             onCheckedChange={(v) => toggleMany(colAllPerms(col.key), v === true)}
@@ -277,13 +455,14 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
                         active
                           ? "bg-primary/10 text-primary border-primary/40 shadow-sm"
                           : "bg-transparent text-muted-foreground border-border hover:bg-muted/60 hover:text-foreground",
-                        disabled && "opacity-50 cursor-default"
+                        disabled && "opacity-50 cursor-default",
                       )}
                     >
-                      {active
-                        ? <Check className="h-3 w-3 shrink-0" />
-                        : <span className="h-3 w-3 shrink-0 rounded-full border border-current opacity-40" />
-                      }
+                      {active ? (
+                        <Check className="h-3 w-3 shrink-0" />
+                      ) : (
+                        <span className="h-3 w-3 shrink-0 rounded-full border border-current opacity-40" />
+                      )}
                       {col.label}
                     </button>
                   );
@@ -296,7 +475,10 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
           <ModuleSection icon={<Link2 className="h-4 w-4" />} title="Conexos">
             <div className="space-y-2">
               {CONEXOS_PERMS.map((item) => (
-                <div key={item.perm} className="flex items-center justify-between rounded-lg border bg-card px-4 py-3 transition-colors hover:bg-muted/20">
+                <div
+                  key={item.perm}
+                  className="flex items-center justify-between rounded-lg border bg-card px-4 py-3 transition-colors hover:bg-muted/20"
+                >
                   <div className="space-y-0.5 mr-4">
                     <p className="text-sm font-medium">{item.label}</p>
                     <p className="text-xs text-muted-foreground">{item.description}</p>
@@ -315,7 +497,9 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
         {/* ── Rodapé fixo ─────────────────────────────────────────────────── */}
         <SheetFooter className="shrink-0 border-t border-border px-6 py-4">
           {isSystem ? (
-            <Button variant="outline" onClick={() => onOpenChange(false)} className="w-full">Fechar</Button>
+            <Button variant="outline" onClick={() => onOpenChange(false)} className="w-full">
+              Fechar
+            </Button>
           ) : (
             <Button onClick={handleSave} disabled={!name.trim() || saving} className="w-full">
               {saving ? "Salvando…" : isEdit ? "Salvar alterações" : "Criar perfil"}
@@ -327,7 +511,15 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
   );
 }
 
-function ModuleSection({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
+function ModuleSection({
+  icon,
+  title,
+  children,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  children: React.ReactNode;
+}) {
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2 text-sm font-semibold">

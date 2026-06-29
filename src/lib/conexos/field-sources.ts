@@ -37,7 +37,8 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   contratoSaMoeda: "Cadastro do Contrato (SA) › Moeda (tabela auxiliar).",
   contratoSaIndice: "Cadastro do Contrato (SA) › Índice de reajuste (tabela auxiliar).",
   contratoSaPais: "Cadastro do Contrato (SA) › País de origem (tabela auxiliar).",
-  contratoSaPercReexibicao: "Cadastro do Contrato (SA) › Financeiro de serviços › % sobre Reexibição.",
+  contratoSaPercReexibicao:
+    "Cadastro do Contrato (SA) › Financeiro de serviços › % sobre Reexibição.",
   contratoSaPercReexibicaoParcial:
     "Cadastro do Contrato (SA) › Financeiro de serviços › % sobre Reexibição (parcial).",
   contratoSaObservacoes: "Cadastro do Contrato (SA) › Observações.",
@@ -51,7 +52,8 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   contratoVendaIndice: "Cadastro do Contrato (Venda) › Índice de reajuste (tabela auxiliar).",
   contratoVendaPais: "Cadastro do Contrato (Venda) › País de origem (tabela auxiliar).",
   contratoVendaVendaBruta: "Cadastro do Contrato (Venda) › Financeiro de venda › Venda bruta.",
-  contratoVendaTaxaConversao: "Cadastro do Contrato (Venda) › Financeiro de venda › Taxa de conversão.",
+  contratoVendaTaxaConversao:
+    "Cadastro do Contrato (Venda) › Financeiro de venda › Taxa de conversão.",
   contratoVendaDeducoes: "Cadastro do Contrato (Venda) › Financeiro de venda › Deduções.",
   contratoVendaValorBruto:
     "Calculado: Venda bruta × (BRL ? 1 : Taxa de conversão). Cadastro do Contrato (Venda).",
@@ -62,41 +64,30 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
     "Cadastro do Contrato (Venda) › Financeiro de venda › % sobre venda (parcial).",
   contratoVendaObservacoes: "Cadastro do Contrato (Venda) › Observações.",
   participante: "Cadastro de Pessoas (vinculada ao item de elenco).",
-  formaParticipacao:
-    "Elenco do Produto: Função (tabela auxiliar) + Papel (texto livre).",
+  formaParticipacao: "Elenco do Produto: Função (tabela auxiliar) + Papel (texto livre).",
   totalPagoAplicacao: "Informado na manutenção do conexo (financeiro).",
   totalPagoAplicacaoElenco:
     "Cadastro do Produto › Total pago elenco; pode ser sobrescrito na manutenção.",
   baseCalculo: "Informado na manutenção do conexo (financeiro).",
   mediaCriacaoDirecao: "Informado na manutenção do conexo (financeiro).",
-  percSobreReexibicaoLabel:
-    "Cadastro do Contrato › Financeiro de serviços › % sobre Reexibição.",
+  percSobreReexibicaoLabel: "Cadastro do Contrato › Financeiro de serviços › % sobre Reexibição.",
   ordem: "Produto › Reexibição/Licenciamento › Ordem.",
-  paisOrigem:
-    "Cadastro do Contrato › País de origem, ou Licenciamento › País.",
-  cliente:
-    "Cadastro do Contrato › Partes com papel CONTRATANTE (Cadastro de Pessoas).",
+  paisOrigem: "Cadastro do Contrato › País de origem, ou Licenciamento › País.",
+  cliente: "Cadastro do Contrato › Partes com papel CONTRATANTE (Cadastro de Pessoas).",
   dataReexibicao: "Produto › Reexibições › Data da reexibição.",
-  valorBrutoContrato:
-    "Cadastro do Contrato › Financeiro de venda › Valor bruto.",
+  valorBrutoContrato: "Cadastro do Contrato › Financeiro de venda › Valor bruto.",
   moeda: "Cadastro do Contrato › Moeda (tabela auxiliar).",
   deducoes: "Cadastro do Contrato › Financeiro de venda › Deduções.",
-  valorLiquidoRepasse:
-    "Cadastro do Contrato › Financeiro de venda › Valor líquido (Repasse).",
-  taxaConversao:
-    "Cadastro do Contrato › Financeiro de venda › Taxa de conversão.",
-  percCalculado:
-    "Informado na manutenção; se vazio, derivado de % sobre Venda/Reexibição.",
-  percSobreVenda:
-    "Cadastro do Contrato › Financeiro de venda › % sobre venda.",
-  percSobreReexibicao:
-    "Cadastro do Contrato › Financeiro de serviços › % sobre Reexibição.",
+  valorLiquidoRepasse: "Cadastro do Contrato › Financeiro de venda › Valor líquido (Repasse).",
+  taxaConversao: "Cadastro do Contrato › Financeiro de venda › Taxa de conversão.",
+  percCalculado: "Informado na manutenção; se vazio, derivado de % sobre Venda/Reexibição.",
+  percSobreVenda: "Cadastro do Contrato › Financeiro de venda › % sobre venda.",
+  percSobreReexibicao: "Cadastro do Contrato › Financeiro de serviços › % sobre Reexibição.",
   mediaUltimas12: "Informado na manutenção do conexo (financeiro).",
   percSobreReexibicaoParcial:
     "Cadastro do Contrato › Financeiro de serviços › % sobre Reexibição (parcial).",
   valorRetribuicaoMensal: "Informado na manutenção do conexo (financeiro).",
-  indiceReajuste:
-    "Cadastro do Contrato › Índice de reajuste, ou definido na manutenção do conexo.",
+  indiceReajuste: "Cadastro do Contrato › Índice de reajuste, ou definido na manutenção do conexo.",
   totalPagarReexibicao: "Informado/calculado na manutenção do conexo.",
   totalPagarVenda: "Informado/calculado na manutenção do conexo.",
   valorPagarReexibicaoDirCriacao: "Informado na manutenção do conexo.",
@@ -116,12 +107,9 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   dataBaseAtualizacao: "Informado na manutenção do conexo.",
   dataSolicitacao: "Informado na manutenção do conexo.",
   numeroAP: "Informado na manutenção do conexo.",
-  tipoSolicitacao:
-    "Tabela auxiliar Tipos de solicitação; definido na manutenção do conexo.",
-  situacao:
-    "Tabela auxiliar Situações de pagamento; definido na manutenção do conexo.",
-  empresaContratada:
-    "Cadastro de Pessoas (jurídica), informada na manutenção do conexo.",
+  tipoSolicitacao: "Tabela auxiliar Tipos de solicitação; definido na manutenção do conexo.",
+  situacao: "Tabela auxiliar Situações de pagamento; definido na manutenção do conexo.",
+  empresaContratada: "Cadastro de Pessoas (jurídica), informada na manutenção do conexo.",
   cnpjCpf: "Informado na manutenção do conexo.",
   observacoes: "Informado na manutenção do conexo.",
 };

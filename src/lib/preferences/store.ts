@@ -8,7 +8,9 @@ let currentUserId: string | null = null;
 let initialized = false;
 
 const listeners = new Set<() => void>();
-function notify() { listeners.forEach((l) => l()); }
+function notify() {
+  listeners.forEach((l) => l());
+}
 
 function subscribe(cb: () => void) {
   listeners.add(cb);
@@ -34,21 +36,27 @@ export function initPreferences(userId: string) {
       cache = { ...cache, ...JSON.parse(raw) };
       notify();
     }
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
 
   // Authoritative path: load from DB, overwrite cache, persist back to localStorage
-  getUserPreferences({ data: { userId } }).then((dbPrefs) => {
-    cache = { ...cache, ...(dbPrefs as Record<string, unknown>) };
-    initialized = true;
-    try {
-      window.localStorage.setItem(lsKey, JSON.stringify(cache));
-    } catch { /* ignore */ }
-    notify();
-  }).catch(() => {
-    // DB unreachable — localStorage values remain in cache
-    initialized = true;
-    notify();
-  });
+  getUserPreferences({ data: { userId } })
+    .then((dbPrefs) => {
+      cache = { ...cache, ...(dbPrefs as Record<string, unknown>) };
+      initialized = true;
+      try {
+        window.localStorage.setItem(lsKey, JSON.stringify(cache));
+      } catch {
+        /* ignore */
+      }
+      notify();
+    })
+    .catch(() => {
+      // DB unreachable — localStorage values remain in cache
+      initialized = true;
+      notify();
+    });
 }
 
 /** Clears in-memory cache on logout. */
@@ -77,7 +85,9 @@ export async function setPreference(key: string, value: unknown): Promise<void> 
   const lsKey = `prefs:${currentUserId}`;
   try {
     window.localStorage.setItem(lsKey, JSON.stringify(cache));
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
 
   notify();
 
@@ -98,5 +108,9 @@ export function usePreference<T>(key: string): T | undefined {
 
 /** True while the initial DB load is still in flight. */
 export function usePreferencesReady(): boolean {
-  return useSyncExternalStore(subscribe, () => initialized, () => false);
+  return useSyncExternalStore(
+    subscribe,
+    () => initialized,
+    () => false,
+  );
 }

@@ -2,12 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeft, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useContrato } from "@/lib/contratos/store";
 import { TIPO_CONTRATO_LABEL, PAPEL_LABEL, fmtMoney, fmtPct } from "@/lib/contratos/types";
 import { usePessoas } from "@/lib/pessoas/store";
@@ -71,9 +66,7 @@ function ContratoDetailPage() {
               >
                 {TIPO_CONTRATO_LABEL[contrato.tipoContrato]}
               </Badge>
-              {contrato.status === "INATIVO" && (
-                <Badge variant="secondary">Inativo</Badge>
-              )}
+              {contrato.status === "INATIVO" && <Badge variant="secondary">Inativo</Badge>}
             </div>
 
             {/* sUse — Serviços artísticos */}
@@ -98,9 +91,7 @@ function ContratoDetailPage() {
         </Button>
       </div>
 
-      <div
-        className={`h-1 rounded-full ${isServicos ? "bg-indigo-500" : "bg-amber-500"}`}
-      />
+      <div className={`h-1 rounded-full ${isServicos ? "bg-indigo-500" : "bg-amber-500"}`} />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
@@ -145,9 +136,7 @@ function ContratoDetailPage() {
                 className="flex items-center justify-between gap-3 rounded-md border bg-background p-3"
               >
                 <div className="min-w-0">
-                  <p className="font-medium truncate">
-                    {pessoa?.nome ?? "(pessoa removida)"}
-                  </p>
+                  <p className="font-medium truncate">{pessoa?.nome ?? "(pessoa removida)"}</p>
                   {pessoa && (
                     <p className="text-xs text-muted-foreground">
                       <Badge variant="outline" className="mr-2">

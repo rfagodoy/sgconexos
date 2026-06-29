@@ -64,11 +64,7 @@ export interface Contrato {
   atualizadoEm: string;
 }
 
-export function calcValorBruto(
-  vendaBruta: number,
-  taxaConversao: number,
-  isBRL: boolean,
-): number {
+export function calcValorBruto(vendaBruta: number, taxaConversao: number, isBRL: boolean): number {
   const v = Number.isFinite(vendaBruta) ? vendaBruta : 0;
   const t = Number.isFinite(taxaConversao) ? taxaConversao : 0;
   return round2(v * (isBRL ? 1 : t));

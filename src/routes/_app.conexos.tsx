@@ -207,16 +207,76 @@ function pessoaColumnDefs(prefix: string, label: string): ColumnDef<ConexoRow>[]
   const get = (suffix: string) => (r: ConexoRow) =>
     (r as unknown as Record<string, string>)[`${prefix}${suffix}`] ?? "";
   return [
-    { id: `${prefix}TipoCadastro`, header: `Tipo de cadastro (${label})`, type: "enum", accessor: get("TipoCadastro"), width: 160 },
-    { id: `${prefix}Cnpj`, header: `CNPJ (${label})`, type: "text", accessor: get("Cnpj"), width: 160 },
-    { id: `${prefix}Cpf`, header: `CPF (${label})`, type: "text", accessor: get("Cpf"), width: 150 },
-    { id: `${prefix}NumeroIdentificacao`, header: `Nº de identificação (${label})`, type: "text", accessor: get("NumeroIdentificacao"), width: 180 },
-    { id: `${prefix}CodigoSap`, header: `Código SAP (${label})`, type: "text", accessor: get("CodigoSap"), width: 140 },
-    { id: `${prefix}Email`, header: `E-mail (${label})`, type: "text", accessor: get("Email"), width: 220 },
-    { id: `${prefix}DataNascimento`, header: `Data de nascimento (${label})`, type: "date", accessor: get("DataNascimento"), width: 170 },
-    { id: `${prefix}Falecido`, header: `Participante falecido (${label})`, type: "text", accessor: get("Falecido"), width: 180 },
-    { id: `${prefix}TelefoneCelular`, header: `Telefone celular (${label})`, type: "text", accessor: get("TelefoneCelular"), width: 170 },
-    { id: `${prefix}TelefoneFixo`, header: `Telefone fixo (${label})`, type: "text", accessor: get("TelefoneFixo"), width: 170 },
+    {
+      id: `${prefix}TipoCadastro`,
+      header: `Tipo de cadastro (${label})`,
+      type: "enum",
+      accessor: get("TipoCadastro"),
+      width: 160,
+    },
+    {
+      id: `${prefix}Cnpj`,
+      header: `CNPJ (${label})`,
+      type: "text",
+      accessor: get("Cnpj"),
+      width: 160,
+    },
+    {
+      id: `${prefix}Cpf`,
+      header: `CPF (${label})`,
+      type: "text",
+      accessor: get("Cpf"),
+      width: 150,
+    },
+    {
+      id: `${prefix}NumeroIdentificacao`,
+      header: `Nº de identificação (${label})`,
+      type: "text",
+      accessor: get("NumeroIdentificacao"),
+      width: 180,
+    },
+    {
+      id: `${prefix}CodigoSap`,
+      header: `Código SAP (${label})`,
+      type: "text",
+      accessor: get("CodigoSap"),
+      width: 140,
+    },
+    {
+      id: `${prefix}Email`,
+      header: `E-mail (${label})`,
+      type: "text",
+      accessor: get("Email"),
+      width: 220,
+    },
+    {
+      id: `${prefix}DataNascimento`,
+      header: `Data de nascimento (${label})`,
+      type: "date",
+      accessor: get("DataNascimento"),
+      width: 170,
+    },
+    {
+      id: `${prefix}Falecido`,
+      header: `Participante falecido (${label})`,
+      type: "text",
+      accessor: get("Falecido"),
+      width: 180,
+    },
+    {
+      id: `${prefix}TelefoneCelular`,
+      header: `Telefone celular (${label})`,
+      type: "text",
+      accessor: get("TelefoneCelular"),
+      width: 170,
+    },
+    {
+      id: `${prefix}TelefoneFixo`,
+      header: `Telefone fixo (${label})`,
+      type: "text",
+      accessor: get("TelefoneFixo"),
+      width: 170,
+    },
   ];
 }
 
@@ -1143,7 +1203,11 @@ function ConexosPage() {
     // Mescla um campo de financeiro de Serviços Artísticos (% reexibição) no
     // contrato e persiste — updateContrato faz merge raso, então reconstruímos
     // o objeto aninhado a partir do atual.
-    const patchFinServicos = (cid: string, key: "percentualSobreReexibicao" | "percentualSobreReexibicaoParcial", n: number | undefined) => {
+    const patchFinServicos = (
+      cid: string,
+      key: "percentualSobreReexibicao" | "percentualSobreReexibicaoParcial",
+      n: number | undefined,
+    ) => {
       const c = contratos.find((x) => x.id === cid);
       const fs = { ...(c?.financeiroServicos ?? { percentualSobreReexibicao: 0 }) };
       if (key === "percentualSobreReexibicaoParcial") fs.percentualSobreReexibicaoParcial = n;
@@ -1154,7 +1218,12 @@ function ConexosPage() {
     // bruto e valor líquido) como faz o cadastro de contrato.
     const patchFinVenda = (
       cid: string,
-      key: "vendaBruta" | "taxaConversao" | "deducoes" | "percentualSobreVenda" | "percentualSobreVendaParcial",
+      key:
+        | "vendaBruta"
+        | "taxaConversao"
+        | "deducoes"
+        | "percentualSobreVenda"
+        | "percentualSobreVendaParcial",
       n: number | undefined,
     ) => {
       const c = contratos.find((x) => x.id === cid);
@@ -1272,7 +1341,8 @@ function ConexosPage() {
     // "Considerar função" é atributo da própria função (lookup); a edição
     // atualiza o cadastro de Funções, refletindo em todos os conexos da função.
     if (colId === "considerarFuncao") {
-      if (raw.funcaoId && value) funcoesStore.update(raw.funcaoId, { extra: { considerar: value } });
+      if (raw.funcaoId && value)
+        funcoesStore.update(raw.funcaoId, { extra: { considerar: value } });
       return;
     }
     if (colId === "origemDespesa") {
@@ -1636,7 +1706,11 @@ function ConexosPage() {
         const semConsiderar = new Set<string>();
         for (const c of toCreate) {
           const fn = (c.cells?.funcao ?? "").trim();
-          if (fn && !funcExistentes.has(fn.toLowerCase()) && !mapConsiderar(c.cells?.considerarFuncao))
+          if (
+            fn &&
+            !funcExistentes.has(fn.toLowerCase()) &&
+            !mapConsiderar(c.cells?.considerarFuncao)
+          )
             semConsiderar.add(fn);
         }
         if (semConsiderar.size > 0) {
@@ -1835,7 +1909,8 @@ function ConexosPage() {
         const n = parseNumberBR(v);
         return Number.isFinite(n) ? n : undefined;
       };
-      const toDate = (s?: string): string | undefined => parseDateISO((s ?? "").trim()) ?? undefined;
+      const toDate = (s?: string): string | undefined =>
+        parseDateISO((s ?? "").trim()) ?? undefined;
 
       // Monta os campos comuns (vigências, datas, moeda, índice, país, partes,
       // observações) a partir das células de um grupo de contrato.

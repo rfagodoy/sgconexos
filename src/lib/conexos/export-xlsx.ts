@@ -71,7 +71,7 @@ function autoFitColumns(ws: ExcelJS.Worksheet, headers: string[]) {
 export async function downloadConexosXLSX(
   filename: string,
   rows: ConexoRow[],
-  visibleColumns: ExportCol[]
+  visibleColumns: ExportCol[],
 ) {
   const hasId = visibleColumns.some((c) => c.id === "id");
   const cols: ExportCol[] = hasId
@@ -91,10 +91,12 @@ export async function downloadConexosXLSX(
 
   // Linhas 3..N+2: dados
   for (const row of rows) {
-    ws.addRow(cols.map((c) => {
-      const v = c.getValue(row);
-      return v == null ? "" : v;
-    }));
+    ws.addRow(
+      cols.map((c) => {
+        const v = c.getValue(row);
+        return v == null ? "" : v;
+      }),
+    );
   }
 
   // Linhas N+3..N+12: em branco (para novos registros)
@@ -121,7 +123,10 @@ export async function downloadConexosXLSX(
     });
   });
 
-  autoFitColumns(ws, cols.map((c) => c.header));
+  autoFitColumns(
+    ws,
+    cols.map((c) => c.header),
+  );
   ws.views = [{ state: "frozen", ySplit: 1 }];
 
   // Protege planilha: campos bloqueados não podem ser editados; permite inserir linhas

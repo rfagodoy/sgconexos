@@ -1,4 +1,7 @@
-export function toCSV(rows: Array<Record<string, unknown>>, columns: Array<{ id: string; header: string }>): string {
+export function toCSV(
+  rows: Array<Record<string, unknown>>,
+  columns: Array<{ id: string; header: string }>,
+): string {
   const esc = (v: unknown) => {
     if (v == null) return "";
     const s = String(v);

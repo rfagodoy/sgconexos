@@ -7,121 +7,121 @@ import { TIPO_CADASTRO_BADGE } from "@/lib/pessoas/types";
 import type { LookupItem } from "@/lib/lookups/types";
 
 export interface DeriveDeps {
-  produtos:         Produto[];
-  contratos:        Contrato[];
-  pessoas:          Pessoa[];
-  funcoes:          LookupItem[];
-  tiposObra:        LookupItem[];
-  moedas:           LookupItem[];
-  paises:           LookupItem[];
-  orcamentos:       LookupItem[];
-  indices:          LookupItem[];
-  origemDespesa:    LookupItem[];
+  produtos: Produto[];
+  contratos: Contrato[];
+  pessoas: Pessoa[];
+  funcoes: LookupItem[];
+  tiposObra: LookupItem[];
+  moedas: LookupItem[];
+  paises: LookupItem[];
+  orcamentos: LookupItem[];
+  indices: LookupItem[];
+  origemDespesa: LookupItem[];
   tiposSolicitacao: LookupItem[];
-  situacoes:        LookupItem[];
+  situacoes: LookupItem[];
 }
 
 /** Linha achatada usada pela tabela de conexos. */
 export interface ConexoRow {
-  id:            string;
-  origem:        OrigemConexo;
-  origemLabel:   string;
+  id: string;
+  origem: OrigemConexo;
+  origemLabel: string;
   origemUnificada: string;
   /** Valor da coluna "Origem" — vem do cadastro "Origem da despesa". */
   origemDespesa: string;
 
   // ── PRODUTO ───────────────────────────────────────────────────────────────
-  produto:            string;
-  tipoObra:           string;
-  numeroCapitulos:    number | null;
-  totalPagoElenco:    number | null;
+  produto: string;
+  tipoObra: string;
+  numeroCapitulos: number | null;
+  totalPagoElenco: number | null;
   dataInicioGravacao: string | null;
-  dataFimGravacao:    string | null;
+  dataFimGravacao: string | null;
   dataInicioExibicao: string | null;
-  dataFimExibicao:    string | null;
+  dataFimExibicao: string | null;
 
   // ── CONTRATO SA ───────────────────────────────────────────────────────────
-  numeroContrato:     string;
+  numeroContrato: string;
   numeroContratoSUse: string;
   // Partes do contrato — UNIFICADAS entre Venda e SA (Venda tem precedência).
-  contratante:                 string;
-  contratada:                  string;
-  interveniente:               string;
-  contratoSaTipo:              string;
-  contratoSaInicioVigencia:    string | null;
-  contratoSaTerminoVigencia:   string | null;
-  contratoSaDataAssinatura:    string | null;
-  contratoSaMoeda:             string;
-  contratoSaIndice:            string;
-  contratoSaPais:              string;
-  contratoSaPercReexibicao:        number | null;
+  contratante: string;
+  contratada: string;
+  interveniente: string;
+  contratoSaTipo: string;
+  contratoSaInicioVigencia: string | null;
+  contratoSaTerminoVigencia: string | null;
+  contratoSaDataAssinatura: string | null;
+  contratoSaMoeda: string;
+  contratoSaIndice: string;
+  contratoSaPais: string;
+  contratoSaPercReexibicao: number | null;
   contratoSaPercReexibicaoParcial: number | null;
-  contratoSaObservacoes:       string;
+  contratoSaObservacoes: string;
 
   // ── PESSOA / ELENCO (PARTICIPANTE) ────────────────────────────────────────
-  participante:                    string;
-  participanteTipoCadastro:        string;
-  participanteCnpj:                string;
-  participanteCpf:                 string;
+  participante: string;
+  participanteTipoCadastro: string;
+  participanteCnpj: string;
+  participanteCpf: string;
   participanteNumeroIdentificacao: string;
-  participanteCodigoSap:           string;
-  participanteEmail:               string;
-  participanteDataNascimento:      string;
-  participanteFalecido:            string;
-  participanteTelefoneCelular:     string;
-  participanteTelefoneFixo:        string;
-  funcao:           string;
+  participanteCodigoSap: string;
+  participanteEmail: string;
+  participanteDataNascimento: string;
+  participanteFalecido: string;
+  participanteTelefoneCelular: string;
+  participanteTelefoneFixo: string;
+  funcao: string;
   considerarFuncao: string;
-  papel:            string;
+  papel: string;
 
   // ── EMPRESA CONTRATADA ────────────────────────────────────────────────────
-  empresaContratada:                    string;
-  empresaContratadaTipoCadastro:        string;
-  empresaContratadaCnpj:                string;
-  empresaContratadaCpf:                 string;
+  empresaContratada: string;
+  empresaContratadaTipoCadastro: string;
+  empresaContratadaCnpj: string;
+  empresaContratadaCpf: string;
   empresaContratadaNumeroIdentificacao: string;
-  empresaContratadaCodigoSap:           string;
-  empresaContratadaEmail:               string;
-  empresaContratadaDataNascimento:      string;
-  empresaContratadaFalecido:            string;
-  empresaContratadaTelefoneCelular:     string;
-  empresaContratadaTelefoneFixo:        string;
+  empresaContratadaCodigoSap: string;
+  empresaContratadaEmail: string;
+  empresaContratadaDataNascimento: string;
+  empresaContratadaFalecido: string;
+  empresaContratadaTelefoneCelular: string;
+  empresaContratadaTelefoneFixo: string;
 
   // ── CONTRATO VENDA ────────────────────────────────────────────────────────
   contratoVendaInstrumento: string;
-  contratoVendaNumeroSUse:  string;
-  contratoVendaTipo:            string;
-  contratoVendaInicioVigencia:  string | null;
+  contratoVendaNumeroSUse: string;
+  contratoVendaTipo: string;
+  contratoVendaInicioVigencia: string | null;
   contratoVendaTerminoVigencia: string | null;
-  contratoVendaDataAssinatura:  string | null;
-  contratoVendaMoeda:           string;
-  contratoVendaIndice:          string;
-  contratoVendaPais:            string;
-  contratoVendaVendaBruta:      number | null;
-  contratoVendaTaxaConversao:   number | null;
-  contratoVendaDeducoes:        number | null;
-  contratoVendaValorBruto:      number | null;
-  contratoVendaValorLiquido:    number | null;
-  contratoVendaPercVenda:       number | null;
+  contratoVendaDataAssinatura: string | null;
+  contratoVendaMoeda: string;
+  contratoVendaIndice: string;
+  contratoVendaPais: string;
+  contratoVendaVendaBruta: number | null;
+  contratoVendaTaxaConversao: number | null;
+  contratoVendaDeducoes: number | null;
+  contratoVendaValorBruto: number | null;
+  contratoVendaValorLiquido: number | null;
+  contratoVendaPercVenda: number | null;
   contratoVendaPercVendaParcial: number | null;
-  contratoVendaObservacoes:     string;
+  contratoVendaObservacoes: string;
 
   // ── LICENCIAMENTO ─────────────────────────────────────────────────────────
-  licenciamentoOrcamento:   string;
-  licenciamentoOrdem:       string;
-  licenciamentoDataBase:    string | null;
+  licenciamentoOrcamento: string;
+  licenciamentoOrdem: string;
+  licenciamentoDataBase: string | null;
   licenciamentoObservacoes: string;
 
   // ── REEXIBIÇÃO ────────────────────────────────────────────────────────────
-  dataReexibicao:       string | null;
-  capitulosReexibidos:  number | null;
-  reexibicaoDataBase:   string | null;
-  reexibicaoOrcamento:  string;
-  reexibicaoOrdem:      string;
+  dataReexibicao: string | null;
+  capitulosReexibidos: number | null;
+  reexibicaoDataBase: string | null;
+  reexibicaoOrcamento: string;
+  reexibicaoOrdem: string;
   reexibicaoObservacoes: string;
 
   // ── CONEXO / MANUTENÇÃO ────────────────────────────────────────────────────
-  situacao:        string;
+  situacao: string;
   tipoSolicitacao: string;
 
   bloqueado: boolean;
@@ -140,18 +140,11 @@ const nameOf = (list: LookupItem[], id?: string) =>
  *    correspondente (Venda / Reexibição / Importação);
  * 3. por fim, cai no rótulo padrão para nunca exibir vazio.
  */
-function resolveOrigemDespesa(
-  c: Conexo,
-  list: LookupItem[],
-  fallbackLabel: string,
-): string {
+function resolveOrigemDespesa(c: Conexo, list: LookupItem[], fallbackLabel: string): string {
   const byId = nameOf(list, c.origemDespesaId);
   if (byId) return byId;
 
-  const termo =
-    c.origem === "VENDA" ? "venda"
-    : c.origem === "REEXIBICAO" ? "reexib"
-    : "importa";
+  const termo = c.origem === "VENDA" ? "venda" : c.origem === "REEXIBICAO" ? "reexib" : "importa";
   const norm = (s: string) => s.toLowerCase();
   const exato = list.find((l) => norm(l.nome) === fallbackLabel.toLowerCase());
   if (exato) return exato.nome;
@@ -189,13 +182,17 @@ export function buildRows(conexos: Conexo[], deps: DeriveDeps): ConexoRow[] {
   return conexos.map((c) => buildRow(c, deps, idx));
 }
 
-export function buildRow(c: Conexo, deps: DeriveDeps, idx: DeriveIndex = makeIndex(deps)): ConexoRow {
-  const produto      = idx.produtos.get(c.produtoId);
-  const contrato     = c.contratoId ? idx.contratos.get(c.contratoId) : undefined;
-  const pessoa       = c.pessoaId ? idx.pessoas.get(c.pessoaId) : undefined;
+export function buildRow(
+  c: Conexo,
+  deps: DeriveDeps,
+  idx: DeriveIndex = makeIndex(deps),
+): ConexoRow {
+  const produto = idx.produtos.get(c.produtoId);
+  const contrato = c.contratoId ? idx.contratos.get(c.contratoId) : undefined;
+  const pessoa = c.pessoaId ? idx.pessoas.get(c.pessoaId) : undefined;
   const empContratada = c.empresaContratadaId ? idx.pessoas.get(c.empresaContratadaId) : undefined;
-  const funcao       = c.funcaoId ? idx.funcoes.get(c.funcaoId) : undefined;
-  const tipoObra     = produto?.tipoObraId ? idx.tiposObra.get(produto.tipoObraId) : undefined;
+  const funcao = c.funcaoId ? idx.funcoes.get(c.funcaoId) : undefined;
+  const tipoObra = produto?.tipoObraId ? idx.tiposObra.get(produto.tipoObraId) : undefined;
 
   const reexibicao: ReexibicaoItem | undefined =
     c.reexibicaoId && produto
@@ -212,24 +209,22 @@ export function buildRow(c: Conexo, deps: DeriveDeps, idx: DeriveIndex = makeInd
     : undefined;
 
   const clienteParte = (contratoVenda ?? contrato)?.partes.find((p) => p.papel === "CONTRATANTE");
-  const cliente = clienteParte
-    ? idx.pessoas.get(clienteParte.pessoaId)?.nome ?? ""
-    : "";
+  const cliente = clienteParte ? (idx.pessoas.get(clienteParte.pessoaId)?.nome ?? "") : "";
 
   // Nome da pessoa de uma parte do contrato por papel (Contratante/Contratada/
   // Interveniente). Espelha as subqueries SQL de columns-sql.ts (PARTE).
   const parteNome = (ctr: Contrato | undefined, papel: ParteContratoPapel) => {
     const parte = ctr?.partes.find((p) => p.papel === papel);
-    return parte ? idx.pessoas.get(parte.pessoaId)?.nome ?? "" : "";
+    return parte ? (idx.pessoas.get(parte.pessoaId)?.nome ?? "") : "";
   };
   const tipoLabel = (ctr: Contrato | undefined) =>
-    ctr ? TIPO_CONTRATO_LABEL[ctr.tipoContrato] ?? "" : "";
+    ctr ? (TIPO_CONTRATO_LABEL[ctr.tipoContrato] ?? "") : "";
   // Parte unificada: contrato de Venda tem precedência; senão, o de SA.
   const parteUnificada = (papel: ParteContratoPapel) =>
     parteNome(contratoVenda, papel) || parteNome(contrato, papel);
 
   const produtoTitulo = produto?.titulo ?? "—";
-  const numContrato   = contrato?.numeroContrato?.trim() || "s/n";
+  const numContrato = contrato?.numeroContrato?.trim() || "s/n";
   const fmtBR = (s?: string | null) => {
     if (!s) return "—";
     const d = new Date(s);
@@ -237,9 +232,7 @@ export function buildRow(c: Conexo, deps: DeriveDeps, idx: DeriveIndex = makeInd
   };
 
   const origemLabel =
-    c.origem === "VENDA" ? "Venda"
-    : c.origem === "REEXIBICAO" ? "Reexibição"
-    : "Importação";
+    c.origem === "VENDA" ? "Venda" : c.origem === "REEXIBICAO" ? "Reexibição" : "Importação";
 
   let origemUnificada = "";
   if (c.origem === "REEXIBICAO") {
@@ -253,36 +246,37 @@ export function buildRow(c: Conexo, deps: DeriveDeps, idx: DeriveIndex = makeInd
   const situacaoNome = nameOf(deps.situacoes, c.situacaoPagamentoId);
 
   return {
-    id:             c.id,
-    origem:         c.origem,
+    id: c.id,
+    origem: c.origem,
     origemLabel,
     origemUnificada,
-    origemDespesa:  resolveOrigemDespesa(c, deps.origemDespesa, origemLabel),
+    origemDespesa: resolveOrigemDespesa(c, deps.origemDespesa, origemLabel),
 
-    produto:            produto?.titulo ?? "",
-    tipoObra:           tipoObra?.nome ?? "",
-    numeroCapitulos:    produto?.numeroCapitulos ?? null,
-    totalPagoElenco:    produto?.totalPagoElenco ?? null,
+    produto: produto?.titulo ?? "",
+    tipoObra: tipoObra?.nome ?? "",
+    numeroCapitulos: produto?.numeroCapitulos ?? null,
+    totalPagoElenco: produto?.totalPagoElenco ?? null,
     dataInicioGravacao: c.dataInicioGravacao ?? produto?.dataInicioGravacao ?? null,
-    dataFimGravacao:    produto?.dataFimGravacao ?? null,
+    dataFimGravacao: produto?.dataFimGravacao ?? null,
     dataInicioExibicao: produto?.dataInicioExibicao ?? null,
-    dataFimExibicao:    produto?.dataFimExibicao ?? null,
+    dataFimExibicao: produto?.dataFimExibicao ?? null,
 
-    numeroContrato:     contrato?.numeroContrato ?? "",
+    numeroContrato: contrato?.numeroContrato ?? "",
     numeroContratoSUse: contrato?.numeroContratoSUse ?? "",
-    contratante:                 parteUnificada("CONTRATANTE"),
-    contratada:                  parteUnificada("CONTRATADA"),
-    interveniente:               parteUnificada("INTERVENIENTE"),
-    contratoSaTipo:              tipoLabel(contrato),
-    contratoSaInicioVigencia:    contrato?.inicioVigencia || null,
-    contratoSaTerminoVigencia:   contrato?.terminoVigencia || null,
-    contratoSaDataAssinatura:    contrato?.dataAssinatura || null,
-    contratoSaMoeda:             nameOf(deps.moedas, contrato?.moedaId),
-    contratoSaIndice:            nameOf(deps.indices, contrato?.indiceReajusteId),
-    contratoSaPais:              nameOf(deps.paises, contrato?.paisOrigemId),
-    contratoSaPercReexibicao:        contrato?.financeiroServicos?.percentualSobreReexibicao ?? null,
-    contratoSaPercReexibicaoParcial: contrato?.financeiroServicos?.percentualSobreReexibicaoParcial ?? null,
-    contratoSaObservacoes:       contrato?.observacoes ?? "",
+    contratante: parteUnificada("CONTRATANTE"),
+    contratada: parteUnificada("CONTRATADA"),
+    interveniente: parteUnificada("INTERVENIENTE"),
+    contratoSaTipo: tipoLabel(contrato),
+    contratoSaInicioVigencia: contrato?.inicioVigencia || null,
+    contratoSaTerminoVigencia: contrato?.terminoVigencia || null,
+    contratoSaDataAssinatura: contrato?.dataAssinatura || null,
+    contratoSaMoeda: nameOf(deps.moedas, contrato?.moedaId),
+    contratoSaIndice: nameOf(deps.indices, contrato?.indiceReajusteId),
+    contratoSaPais: nameOf(deps.paises, contrato?.paisOrigemId),
+    contratoSaPercReexibicao: contrato?.financeiroServicos?.percentualSobreReexibicao ?? null,
+    contratoSaPercReexibicaoParcial:
+      contrato?.financeiroServicos?.percentualSobreReexibicaoParcial ?? null,
+    contratoSaObservacoes: contrato?.observacoes ?? "",
 
     participante: pessoa?.nome ?? "",
     participanteTipoCadastro: pessoa ? TIPO_CADASTRO_BADGE[pessoa.tipoCadastro] : "",
@@ -295,17 +289,19 @@ export function buildRow(c: Conexo, deps: DeriveDeps, idx: DeriveIndex = makeInd
     participanteFalecido: pessoa?.participanteFalecido ?? "",
     participanteTelefoneCelular: (pessoa?.telefonesCelular ?? []).join(", "),
     participanteTelefoneFixo: (pessoa?.telefonesFixo ?? []).join(", "),
-    funcao:       funcao?.nome ?? "",
+    funcao: funcao?.nome ?? "",
     considerarFuncao:
       funcao?.extra?.considerar === "ELENCO_ARTISTICO"
         ? "Elenco artístico"
         : funcao?.extra?.considerar === "DIRECAO_CRIACAO"
           ? "Direção/criação"
           : "",
-    papel:        c.papel ?? "",
+    papel: c.papel ?? "",
 
     empresaContratada: empContratada?.nome ?? "",
-    empresaContratadaTipoCadastro: empContratada ? TIPO_CADASTRO_BADGE[empContratada.tipoCadastro] : "",
+    empresaContratadaTipoCadastro: empContratada
+      ? TIPO_CADASTRO_BADGE[empContratada.tipoCadastro]
+      : "",
     empresaContratadaCnpj: empContratada?.cnpj ?? "",
     empresaContratadaCpf: empContratada?.cpf ?? "",
     empresaContratadaNumeroIdentificacao: empContratada?.numeroIdentificacao ?? "",
@@ -317,36 +313,37 @@ export function buildRow(c: Conexo, deps: DeriveDeps, idx: DeriveIndex = makeInd
     empresaContratadaTelefoneFixo: (empContratada?.telefonesFixo ?? []).join(", "),
 
     contratoVendaInstrumento: contratoVenda?.instrumentoLicenciamento ?? "",
-    contratoVendaNumeroSUse:  contratoVenda?.numeroContratoSUseLicenciamento ?? "",
-    contratoVendaTipo:            tipoLabel(contratoVenda),
-    contratoVendaInicioVigencia:  contratoVenda?.inicioVigencia || null,
+    contratoVendaNumeroSUse: contratoVenda?.numeroContratoSUseLicenciamento ?? "",
+    contratoVendaTipo: tipoLabel(contratoVenda),
+    contratoVendaInicioVigencia: contratoVenda?.inicioVigencia || null,
     contratoVendaTerminoVigencia: contratoVenda?.terminoVigencia || null,
-    contratoVendaDataAssinatura:  contratoVenda?.dataAssinatura || null,
-    contratoVendaMoeda:           nameOf(deps.moedas, contratoVenda?.moedaId),
-    contratoVendaIndice:          nameOf(deps.indices, contratoVenda?.indiceReajusteId),
-    contratoVendaPais:            nameOf(deps.paises, contratoVenda?.paisOrigemId),
-    contratoVendaVendaBruta:      contratoVenda?.financeiroVenda?.vendaBruta ?? null,
-    contratoVendaTaxaConversao:   contratoVenda?.financeiroVenda?.taxaConversao ?? null,
-    contratoVendaDeducoes:        contratoVenda?.financeiroVenda?.deducoes ?? null,
-    contratoVendaValorBruto:      contratoVenda?.financeiroVenda?.valorBrutoContrato ?? null,
-    contratoVendaValorLiquido:    contratoVenda?.financeiroVenda?.valorLiquidoRepasse ?? null,
-    contratoVendaPercVenda:       contratoVenda?.financeiroVenda?.percentualSobreVenda ?? null,
-    contratoVendaPercVendaParcial: contratoVenda?.financeiroVenda?.percentualSobreVendaParcial ?? null,
-    contratoVendaObservacoes:     contratoVenda?.observacoes ?? "",
+    contratoVendaDataAssinatura: contratoVenda?.dataAssinatura || null,
+    contratoVendaMoeda: nameOf(deps.moedas, contratoVenda?.moedaId),
+    contratoVendaIndice: nameOf(deps.indices, contratoVenda?.indiceReajusteId),
+    contratoVendaPais: nameOf(deps.paises, contratoVenda?.paisOrigemId),
+    contratoVendaVendaBruta: contratoVenda?.financeiroVenda?.vendaBruta ?? null,
+    contratoVendaTaxaConversao: contratoVenda?.financeiroVenda?.taxaConversao ?? null,
+    contratoVendaDeducoes: contratoVenda?.financeiroVenda?.deducoes ?? null,
+    contratoVendaValorBruto: contratoVenda?.financeiroVenda?.valorBrutoContrato ?? null,
+    contratoVendaValorLiquido: contratoVenda?.financeiroVenda?.valorLiquidoRepasse ?? null,
+    contratoVendaPercVenda: contratoVenda?.financeiroVenda?.percentualSobreVenda ?? null,
+    contratoVendaPercVendaParcial:
+      contratoVenda?.financeiroVenda?.percentualSobreVendaParcial ?? null,
+    contratoVendaObservacoes: contratoVenda?.observacoes ?? "",
 
-    licenciamentoOrcamento:   nameOf(deps.orcamentos, licenciamento?.orcamentoId),
-    licenciamentoOrdem:       licenciamento?.ordem ?? "",
-    licenciamentoDataBase:    licenciamento?.dataBase ?? null,
+    licenciamentoOrcamento: nameOf(deps.orcamentos, licenciamento?.orcamentoId),
+    licenciamentoOrdem: licenciamento?.ordem ?? "",
+    licenciamentoDataBase: licenciamento?.dataBase ?? null,
     licenciamentoObservacoes: licenciamento?.observacoes ?? "",
 
-    dataReexibicao:        reexibicao?.data ?? null,
-    capitulosReexibidos:   reexibicao?.capitulosReexibidos ?? null,
-    reexibicaoDataBase:    reexibicao?.dataBase ?? null,
-    reexibicaoOrcamento:   nameOf(deps.orcamentos, reexibicao?.orcamentoId),
-    reexibicaoOrdem:       reexibicao?.ordem ?? "",
+    dataReexibicao: reexibicao?.data ?? null,
+    capitulosReexibidos: reexibicao?.capitulosReexibidos ?? null,
+    reexibicaoDataBase: reexibicao?.dataBase ?? null,
+    reexibicaoOrcamento: nameOf(deps.orcamentos, reexibicao?.orcamentoId),
+    reexibicaoOrdem: reexibicao?.ordem ?? "",
     reexibicaoObservacoes: reexibicao?.observacoes ?? "",
 
-    situacao:        situacaoNome,
+    situacao: situacaoNome,
     tipoSolicitacao: nameOf(deps.tiposSolicitacao, c.tipoSolicitacaoId),
 
     // Bloqueio é apenas o flag explícito; a situação "pago" não trava mais.

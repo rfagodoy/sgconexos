@@ -14,54 +14,54 @@ export const Route = createFileRoute("/_app/administracao")({
 });
 
 function AdministracaoPage() {
-  const { user }    = useAuth();
-  const { has }     = usePermissions();
+  const { user } = useAuth();
+  const { has } = usePermissions();
   const canSettings = has("administracao.configuracoes");
 
   return (
     <PermissionGuard permission="administracao.acessar">
-    <div className="space-y-6">
-      <header className="flex items-center gap-3 border-b border-border pb-4">
-        <div className="flex h-10 w-10 items-center justify-center rounded-md bg-primary/10 text-primary">
-          <Shield className="h-5 w-5" />
-        </div>
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Administração</h1>
-          <p className="text-sm text-muted-foreground">
-            Gerencie perfis de acesso, usuários e configurações do sistema.
-          </p>
-        </div>
-        <div className="ml-auto">
-          <Badge variant="outline">Sessão: {user?.displayName ?? "—"}</Badge>
-        </div>
-      </header>
+      <div className="space-y-6">
+        <header className="flex items-center gap-3 border-b border-border pb-4">
+          <div className="flex h-10 w-10 items-center justify-center rounded-md bg-primary/10 text-primary">
+            <Shield className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">Administração</h1>
+            <p className="text-sm text-muted-foreground">
+              Gerencie perfis de acesso, usuários e configurações do sistema.
+            </p>
+          </div>
+          <div className="ml-auto">
+            <Badge variant="outline">Sessão: {user?.displayName ?? "—"}</Badge>
+          </div>
+        </header>
 
-      <Tabs defaultValue="perfis" className="space-y-4">
-        <TabsList>
-          <TabsTrigger value="perfis">Perfis</TabsTrigger>
-          <TabsTrigger value="usuarios">Usuários</TabsTrigger>
-          {canSettings && (
-            <TabsTrigger value="configuracoes" className="flex items-center gap-1.5">
-              <Settings2 className="h-3.5 w-3.5" /> Configurações
-            </TabsTrigger>
-          )}
-        </TabsList>
+        <Tabs defaultValue="perfis" className="space-y-4">
+          <TabsList>
+            <TabsTrigger value="perfis">Perfis</TabsTrigger>
+            <TabsTrigger value="usuarios">Usuários</TabsTrigger>
+            {canSettings && (
+              <TabsTrigger value="configuracoes" className="flex items-center gap-1.5">
+                <Settings2 className="h-3.5 w-3.5" /> Configurações
+              </TabsTrigger>
+            )}
+          </TabsList>
 
-        <TabsContent value="perfis">
-          <ProfilesTab />
-        </TabsContent>
-
-        <TabsContent value="usuarios">
-          <UsersTab />
-        </TabsContent>
-
-        {canSettings && (
-          <TabsContent value="configuracoes">
-            <ConfigTab />
+          <TabsContent value="perfis">
+            <ProfilesTab />
           </TabsContent>
-        )}
-      </Tabs>
-    </div>
+
+          <TabsContent value="usuarios">
+            <UsersTab />
+          </TabsContent>
+
+          {canSettings && (
+            <TabsContent value="configuracoes">
+              <ConfigTab />
+            </TabsContent>
+          )}
+        </Tabs>
+      </div>
     </PermissionGuard>
   );
 }

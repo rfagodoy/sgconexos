@@ -13,12 +13,19 @@ export function TableSkeleton({ columns = 5, rows = 8 }: TableSkeletonProps) {
         <div className="w-full">
           <div className="border-b bg-muted/50 px-2 py-1 flex gap-4">
             {Array.from({ length: columns }).map((_, i) => (
-              <Skeleton key={i} className="h-3.5 flex-1" style={{ maxWidth: i === 0 ? "40%" : undefined }} />
+              <Skeleton
+                key={i}
+                className="h-3.5 flex-1"
+                style={{ maxWidth: i === 0 ? "40%" : undefined }}
+              />
             ))}
           </div>
           <div className="divide-y">
             {Array.from({ length: rows }).map((_, row) => (
-              <div key={row} className={`flex gap-4 px-2 py-1.5 ${row % 2 === 1 ? "bg-muted/20" : ""}`}>
+              <div
+                key={row}
+                className={`flex gap-4 px-2 py-1.5 ${row % 2 === 1 ? "bg-muted/20" : ""}`}
+              >
                 {Array.from({ length: columns }).map((_, col) => (
                   <Skeleton
                     key={col}

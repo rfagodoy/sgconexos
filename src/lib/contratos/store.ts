@@ -47,14 +47,22 @@ export function useContratos(): Contrato[] {
   if (typeof window !== "undefined") {
     initFromDB();
   }
-  return useSyncExternalStore(subscribe, () => items, () => []);
+  return useSyncExternalStore(
+    subscribe,
+    () => items,
+    () => [],
+  );
 }
 
 export function useContratosLoading(): boolean {
   if (typeof window !== "undefined") {
     initFromDB();
   }
-  return useSyncExternalStore(subscribe, () => loading, () => true);
+  return useSyncExternalStore(
+    subscribe,
+    () => loading,
+    () => true,
+  );
 }
 
 export function useContrato(id: string | undefined): Contrato | undefined {
@@ -85,10 +93,7 @@ export function createContrato(
   return c;
 }
 
-export function updateContrato(
-  id: string,
-  patch: Partial<Contrato>,
-): Contrato | undefined {
+export function updateContrato(id: string, patch: Partial<Contrato>): Contrato | undefined {
   let updated: Contrato | undefined;
   items = items.map((c) => {
     if (c.id !== id) return c;

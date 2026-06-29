@@ -2,7 +2,6 @@ import type { BaseCalculoTipo } from "./calc";
 
 export type OrigemConexo = "VENDA" | "REEXIBICAO" | "IMPORTACAO";
 
-
 export const ORIGEM_CONEXO_LABEL: Record<OrigemConexo, string> = {
   VENDA: "Venda",
   REEXIBICAO: "Reexibição",
@@ -36,7 +35,6 @@ export interface Conexo {
   /** Texto explicando o motivo da geração do complemento. */
   motivoComplemento?: string;
 
-
   // ===== Datas herdadas do produto (snapshot no momento da geração) =====
   dataInicioGravacao?: string;
 
@@ -57,7 +55,6 @@ export interface Conexo {
   ordem?: string;
   /** Tipo de base de cálculo para Reexibição (Elenco). */
   baseCalculoTipo?: BaseCalculoTipo;
-
 
   // ===== Financeiro (informado/complementado) =====
   baseCalculo?: number;
@@ -99,7 +96,6 @@ export interface Conexo {
   dcAberto?: number;
   dcPagos?: number;
 }
-
 
 export interface ConexoAudit {
   id: string;

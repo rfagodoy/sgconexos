@@ -15,10 +15,8 @@ export type BaseCalculoTipo =
   | "PERC_RETRIBUICAO_MENSAL";
 
 export const BASE_CALCULO_LABEL: Record<BaseCalculoTipo, string> = {
-  PERC_TOTAL_RETRIBUICOES:
-    "% sobre o total das retribuições recebidas pela aplicação",
-  PERC_MEDIA_12:
-    "% sobre a média das últimas 12 retribuições mensais recebidas pela aplicação",
+  PERC_TOTAL_RETRIBUICOES: "% sobre o total das retribuições recebidas pela aplicação",
+  PERC_MEDIA_12: "% sobre a média das últimas 12 retribuições mensais recebidas pela aplicação",
   PERC_RETRIBUICAO_MENSAL: "% sobre uma retribuição mensal",
 };
 
@@ -95,7 +93,10 @@ export function calcVendaElenco(i: VendaInput): CalcResult {
   const ps = i.percSobreVenda;
   const vl = i.valorLiquidoRepasse;
   if (!ok(pc as number) || !ok(ps as number) || !ok(vl as number)) {
-    return { value: null, memoria: "Sem dados: % calculado, % sobre venda ou valor líquido ausentes." };
+    return {
+      value: null,
+      memoria: "Sem dados: % calculado, % sobre venda ou valor líquido ausentes.",
+    };
   }
   const v = (pc as number) * ((ps as number) / 100) * (vl as number);
   return {
@@ -175,7 +176,10 @@ export function calcReexibicaoElenco(i: ReexibicaoInput): CalcResult {
 
   // Para as outras duas variantes precisamos de nº de capítulos / reexibidos
   if (!ok(pr as number) || !ok(nc as number) || !ok(cr as number)) {
-    return { value: null, memoria: "Sem dados: % sobre reexibição, nº de capítulos ou capítulos reexibidos ausentes." };
+    return {
+      value: null,
+      memoria: "Sem dados: % sobre reexibição, nº de capítulos ou capítulos reexibidos ausentes.",
+    };
   }
   if ((nc as number) === 0) {
     return { value: null, memoria: "Divisão por zero: Número de capítulos = 0." };
@@ -215,7 +219,11 @@ export function calcReexibicaoDirCriacao(i: ReexibicaoInput): CalcResult {
   const nc = i.numeroCapitulos;
   const cr = i.capitulosReexibidos;
   if (!ok(pr as number) || !ok(md as number) || !ok(nc as number) || !ok(cr as number)) {
-    return { value: null, memoria: "Sem dados: % sobre reexibição, Média Criação/Direção, nº de capítulos ou capítulos reexibidos ausentes." };
+    return {
+      value: null,
+      memoria:
+        "Sem dados: % sobre reexibição, Média Criação/Direção, nº de capítulos ou capítulos reexibidos ausentes.",
+    };
   }
   if ((nc as number) === 0) {
     return { value: null, memoria: "Divisão por zero: Número de capítulos = 0." };
@@ -272,7 +280,10 @@ export function calcularConexo(ctx: ConexoCalcContext): ConexoCalculados {
   const pcAuto = calcPercCalculado(ctx);
   const pc: CalcResult =
     ctx.percCalculadoManual != null && Number.isFinite(ctx.percCalculadoManual)
-      ? { value: ctx.percCalculadoManual, memoria: `Informado manualmente: ${fmt(ctx.percCalculadoManual)}` }
+      ? {
+          value: ctx.percCalculadoManual,
+          memoria: `Informado manualmente: ${fmt(ctx.percCalculadoManual)}`,
+        }
       : pcAuto;
 
   const vE = calcVendaElenco({

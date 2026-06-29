@@ -69,7 +69,12 @@ export const IMPORT_COLUMNS: ImportColumn[] = [
   { key: "participante", header: "Participante", type: "string", required: true },
   { key: "funcao", header: "Função", type: "string" },
   { key: "papel", header: "Papel", type: "string" },
-  { key: "origem", header: "Origem", type: "origem", hint: "VENDA | REEXIBICAO | IMPORTACAO (padrão)" },
+  {
+    key: "origem",
+    header: "Origem",
+    type: "origem",
+    hint: "VENDA | REEXIBICAO | IMPORTACAO (padrão)",
+  },
   { key: "numeroContrato", header: "Número do contrato", type: "string" },
   { key: "numeroContratoSUse", header: "Número do contrato (sUse)", type: "string" },
   { key: "descritivoOrcamento", header: "Descritivo orçamento", type: "string" },
@@ -96,13 +101,25 @@ export const IMPORT_COLUMNS: ImportColumn[] = [
   { key: "valorRetribuicaoMensal", header: "Valor retribuição mensal", type: "number" },
   { key: "totalPagarReexibicao", header: "Total a pagar reexibição", type: "number" },
   { key: "totalPagarVenda", header: "Total a pagar venda", type: "number" },
-  { key: "valorPagarReexibicaoDirCriacao", header: "Valor a pagar reexibição (Dir/Criação)", type: "number" },
-  { key: "valorPagarReexibicaoElenco", header: "Valor a pagar reexibição (Elenco)", type: "number" },
+  {
+    key: "valorPagarReexibicaoDirCriacao",
+    header: "Valor a pagar reexibição (Dir/Criação)",
+    type: "number",
+  },
+  {
+    key: "valorPagarReexibicaoElenco",
+    header: "Valor a pagar reexibição (Elenco)",
+    type: "number",
+  },
   { key: "valorPagarVendaDirCriacao", header: "Valor a pagar venda (Dir/Criação)", type: "number" },
   { key: "valorPagarVendaElenco", header: "Valor a pagar venda (Elenco)", type: "number" },
   { key: "valorPago", header: "Valor pago", type: "number" },
   { key: "valorAtualizadoReexibicao", header: "Valor atualizado reexibição", type: "number" },
-  { key: "valorAtualizadoReexibicaoMesCorrente", header: "Valor atualizado reexibição (mês corrente)", type: "number" },
+  {
+    key: "valorAtualizadoReexibicaoMesCorrente",
+    header: "Valor atualizado reexibição (mês corrente)",
+    type: "number",
+  },
   { key: "valorAtualizadoVenda", header: "Valor atualizado venda", type: "number" },
   { key: "valorVariacaoReexibicao", header: "Variação reexibição", type: "number" },
   { key: "valorVariacaoVenda", header: "Variação venda", type: "number" },
@@ -226,11 +243,21 @@ export function validateRows(rows: ImportRow[]): ValidationResult {
     let rowHasError = false;
     // Mínimos: produto + participante (regras flexíveis para legado)
     if (!row.produto) {
-      issues.push({ rowIndex, field: "produto", severity: "error", message: "Produto é obrigatório." });
+      issues.push({
+        rowIndex,
+        field: "produto",
+        severity: "error",
+        message: "Produto é obrigatório.",
+      });
       rowHasError = true;
     }
     if (!row.participante) {
-      issues.push({ rowIndex, field: "participante", severity: "error", message: "Participante é obrigatório." });
+      issues.push({
+        rowIndex,
+        field: "participante",
+        severity: "error",
+        message: "Participante é obrigatório.",
+      });
       rowHasError = true;
     }
     if (row.origem && !ORIGEM_VALIDAS.has(row.origem.toUpperCase() as OrigemConexo)) {
@@ -313,7 +340,7 @@ export function toConexo(row: ImportRow): Omit<Conexo, "id" | "criadoEm"> {
     const n = parseNumberBR(v);
     return Number.isNaN(n) ? undefined : n;
   };
-  const date = (v?: string) => (v ? parseDateISO(v) ?? undefined : undefined);
+  const date = (v?: string) => (v ? (parseDateISO(v) ?? undefined) : undefined);
   const origem: OrigemConexo =
     row.origem && ORIGEM_VALIDAS.has(row.origem.toUpperCase() as OrigemConexo)
       ? (row.origem.toUpperCase() as OrigemConexo)
@@ -326,9 +353,7 @@ export function toConexo(row: ImportRow): Omit<Conexo, "id" | "criadoEm"> {
     funcaoId: "",
     papel: row.papel ?? "",
     origem,
-    formaParticipacao:
-      row.formaParticipacao ||
-      [row.funcao, row.papel].filter(Boolean).join(" / "),
+    formaParticipacao: row.formaParticipacao || [row.funcao, row.papel].filter(Boolean).join(" / "),
     cnpjCpf: row.cnpjCpf,
     numeroAP: row.numeroAP,
     dataSolicitacao: date(row.dataSolicitacao),

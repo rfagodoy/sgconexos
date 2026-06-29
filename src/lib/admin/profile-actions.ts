@@ -134,9 +134,7 @@ export const deleteProfileAction = createServerFn({ method: "POST" })
       [data.id],
     );
     if ((inUse?.n ?? 0) > 0) {
-      throw new Error(
-        `Não é possível excluir: há ${inUse!.n} usuário(s) usando este perfil.`,
-      );
+      throw new Error(`Não é possível excluir: há ${inUse!.n} usuário(s) usando este perfil.`);
     }
     await execute(`DELETE FROM access_profiles WHERE id = @p0`, [data.id]);
     return { ok: true };

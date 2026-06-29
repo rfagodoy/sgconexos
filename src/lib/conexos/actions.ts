@@ -1,6 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { query, queryOne, execute, withTransaction, bulkInsert, type BulkColumn } from "@/db/client";
+import {
+  query,
+  queryOne,
+  execute,
+  withTransaction,
+  bulkInsert,
+  type BulkColumn,
+} from "@/db/client";
 import type { Conexo, ConexoAudit, OrigemConexo } from "./types";
 import type { BaseCalculoTipo } from "./calc";
 import type { ConexoRow } from "./derive";
