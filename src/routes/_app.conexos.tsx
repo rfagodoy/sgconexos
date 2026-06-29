@@ -1098,19 +1098,47 @@ function ConexosPage() {
     });
   };
 
-  const setColOrder = (id: string, order: number | undefined) => {
-    setColOrderState((p) => {
-      const next = { ...p };
-      if (order === undefined) delete next[id];
-      else next[id] = order;
-      try {
-        window.localStorage.setItem(STORAGE_ORDER, JSON.stringify(next));
-      } catch {
-        /* ignore */
-      }
-      return next;
+  // Reordena colunas a partir de uma lista densa de ids (1..N) vinda do
+  // gerenciador de colunas (botões mover acima/abaixo). "id" fica sempre
+  // primeiro e não entra na lista — a ordem é calculada pelo sistema, sem
+  // o usuário precisar digitar números.
+  const reorderColumns = (orderedNonIdKeys: string[]) => {
+    const next: Record<string, number> = {};
+    orderedNonIdKeys.forEach((id, idx) => {
+      next[id] = idx + 1;
     });
+    setColOrderState(next);
+    try {
+      window.localStorage.setItem(STORAGE_ORDER, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
   };
+
+  // Lista completa de chaves de coluna (nativas + custom, incl. ocultas) na
+  // MESMA ordem do grid — fonte única de verdade passada ao gerenciador de
+  // colunas, garantindo que a ordem exibida lá bata com a tela.
+  const managedColumnKeys = useMemo(() => {
+    const keys = [
+      ...nativeMeta.map((m) => m.id),
+      ...columnsCfg.custom.map((c) => `cf:${c.technicalName}`),
+    ];
+    const rank = (k: string) =>
+      k === "id"
+        ? -Infinity
+        : colOrder[k] !== undefined
+          ? colOrder[k]
+          : k === "origemDespesa"
+            ? -Number.MAX_SAFE_INTEGER
+            : Infinity;
+    return keys
+      .map((key, idx) => ({ key, idx }))
+      .sort((a, b) => {
+        const d = rank(a.key) - rank(b.key);
+        return d !== 0 ? d : a.idx - b.idx;
+      })
+      .map((x) => x.key);
+  }, [nativeMeta, columnsCfg.custom, colOrder]);
 
   const toggleColPin = (id: string, pinned: boolean) => {
     setColPinnedState((p) => {
@@ -2430,10 +2458,10 @@ function ConexosPage() {
             {canGerenciarColunas && (
               <ColumnsManagerButton
                 nativeColumns={nativeMeta}
-                colOrder={colOrder}
+                orderedKeys={managedColumnKeys}
                 colPinned={colPinned}
                 onToggleVisible={toggleCol}
-                onSetOrder={setColOrder}
+                onReorderColumns={reorderColumns}
                 onTogglePin={toggleColPin}
               />
             )}

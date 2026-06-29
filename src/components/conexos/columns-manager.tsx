@@ -10,6 +10,8 @@ import {
   Settings2,
   Pin,
   PinOff,
+  ChevronUp,
+  ChevronDown,
 } from "lucide-react";
 import {
   Dialog,
@@ -70,10 +72,12 @@ export interface NativeColumnMeta {
 
 interface Props {
   nativeColumns: NativeColumnMeta[];
-  colOrder?: Record<string, number>;
+  /** Todas as chaves de coluna (incl. ocultas) já na ordem do grid. */
+  orderedKeys?: string[];
   colPinned?: Record<string, boolean>;
   onToggleVisible?: (id: string, visible: boolean) => void;
-  onSetOrder?: (id: string, order: number | undefined) => void;
+  /** Persiste a nova ordem das colunas como lista densa de ids (sem "id"). */
+  onReorderColumns?: (orderedNonIdKeys: string[]) => void;
   onTogglePin?: (id: string, pinned: boolean) => void;
 }
 
@@ -115,9 +119,10 @@ export function ColumnsManagerButton(props: Props) {
         <DialogHeader>
           <DialogTitle>Manutenção de colunas — Conexos</DialogTitle>
           <DialogDescription>
-            Inclua, altere ou oculte colunas exibidas na tela de Manutenção de Conexos. Renomear uma
-            coluna não altera fórmulas nem regras internas — o sistema sempre usa o nome técnico
-            estável.
+            Inclua, altere ou oculte colunas exibidas na tela de Manutenção de Conexos. A ordem é
+            gerada automaticamente conforme as colunas são criadas — use as setas para reordená-las.
+            Renomear uma coluna não altera fórmulas nem regras internas — o sistema sempre usa o
+            nome técnico estável.
           </DialogDescription>
         </DialogHeader>
         <ColumnsManager {...props} />
@@ -128,10 +133,10 @@ export function ColumnsManagerButton(props: Props) {
 
 function ColumnsManager({
   nativeColumns,
-  colOrder,
+  orderedKeys,
   colPinned,
   onToggleVisible,
-  onSetOrder,
+  onReorderColumns,
   onTogglePin,
 }: Props) {
   const cfg = useColumnsConfig();
@@ -142,28 +147,55 @@ function ColumnsManager({
   const [editingCustomId, setEditingCustomId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
-  const sortedNativeColumns = useMemo(() => {
-    const getOrder = (id: string) => (id === "id" ? 1 : colOrder?.[id]);
-    return [...nativeColumns].sort((a, b) => {
-      const oa = getOrder(a.id);
-      const ob = getOrder(b.id);
-      if (oa !== undefined && ob !== undefined) return oa - ob;
-      if (oa !== undefined) return -1;
-      if (ob !== undefined) return 1;
-      return 0;
-    });
-  }, [nativeColumns, colOrder]);
+  // Lista única de chaves na ordem do grid (vinda da rota, fonte da verdade).
+  // "id" sempre primeiro; a ordem é calculada pelo sistema — o usuário só
+  // reordena pelas setas, sem digitar números.
+  const keys = useMemo(() => orderedKeys ?? [], [orderedKeys]);
+  const isCustomKey = (key: string) => key.startsWith("cf:");
 
-  const sortedCustomColumns = useMemo(() => {
-    return [...cfg.custom].sort((a, b) => {
-      const oa = colOrder?.[`cf:${a.technicalName}`];
-      const ob = colOrder?.[`cf:${b.technicalName}`];
-      if (oa !== undefined && ob !== undefined) return oa - ob;
-      if (oa !== undefined) return -1;
-      if (ob !== undefined) return 1;
-      return 0;
-    });
-  }, [cfg.custom, colOrder]);
+  // Posição (1-based) exibida na coluna "Ordem" — gerada pelo sistema.
+  const positionOf = (key: string) => keys.indexOf(key) + 1;
+
+  // Move uma coluna uma posição acima/abaixo DENTRO da sua aba (nativa ou
+  // custom), trocando-a com a vizinha do mesmo tipo, e persiste a ordem densa.
+  const moveColumn = (key: string, dir: "up" | "down") => {
+    if (key === "id") return;
+    const custom = isCustomKey(key);
+    const tabKeys = keys.filter((k) => k !== "id" && isCustomKey(k) === custom);
+    const pos = tabKeys.indexOf(key);
+    const swapWith = tabKeys[dir === "up" ? pos - 1 : pos + 1];
+    if (swapWith === undefined) return;
+    const nonId = keys.filter((k) => k !== "id");
+    const i = nonId.indexOf(key);
+    const j = nonId.indexOf(swapWith);
+    [nonId[i], nonId[j]] = [nonId[j], nonId[i]];
+    onReorderColumns?.(nonId);
+  };
+
+  // Helpers de borda para desabilitar os botões nas pontas de cada aba.
+  const tabPosition = (key: string) => {
+    const custom = isCustomKey(key);
+    const tabKeys = keys.filter((k) => k !== "id" && isCustomKey(k) === custom);
+    return { index: tabKeys.indexOf(key), last: tabKeys.length - 1 };
+  };
+
+  const sortedNativeColumns = useMemo(
+    () =>
+      keys
+        .filter((k) => !isCustomKey(k))
+        .map((k) => nativeColumns.find((c) => c.id === k))
+        .filter((c): c is NativeColumnMeta => c !== undefined),
+    [keys, nativeColumns],
+  );
+
+  const sortedCustomColumns = useMemo(
+    () =>
+      keys
+        .filter((k) => isCustomKey(k))
+        .map((k) => cfg.custom.find((c) => `cf:${c.technicalName}` === k))
+        .filter((c): c is CustomColumn => c !== undefined),
+    [keys, cfg.custom],
+  );
 
   const allNativeVisible = sortedNativeColumns.every((c) => cfg.overrides[c.id]?.visible !== false);
   const anyNativeVisible = sortedNativeColumns.some((c) => cfg.overrides[c.id]?.visible !== false);
@@ -230,7 +262,7 @@ function ColumnsManager({
               const label = ov.label?.trim() || c.defaultLabel;
               const visible = ov.visible !== false;
               const isIdCol = c.id === "id";
-              const order = colOrder?.[c.id];
+              const nativePos = tabPosition(c.id);
               const pinned =
                 colPinned?.[c.id] !== undefined ? colPinned[c.id] : (c.defaultSticky ?? false);
               return (
@@ -246,20 +278,14 @@ function ColumnsManager({
                   </TableCell>
                   <TableCell className="text-xs">{CAMPO_TIPO_LABEL[c.type]}</TableCell>
                   <TableCell className="text-xs">{ENTIDADE_LABEL[c.entidade]}</TableCell>
-                  <TableCell className="text-center">
-                    <Input
-                      type="number"
-                      min={1}
-                      value={isIdCol ? 1 : (order ?? "")}
-                      onChange={(e) => {
-                        if (isIdCol) return;
-                        const v =
-                          e.target.value === "" ? undefined : Math.max(1, Number(e.target.value));
-                        onSetOrder?.(c.id, v);
-                      }}
-                      disabled={isIdCol}
-                      className="h-7 w-16 text-center text-xs tabular-nums disabled:cursor-not-allowed disabled:opacity-60"
-                      placeholder="—"
+                  <TableCell>
+                    <OrderCell
+                      position={positionOf(c.id)}
+                      locked={isIdCol}
+                      canUp={!isIdCol && nativePos.index > 0}
+                      canDown={!isIdCol && nativePos.index < nativePos.last}
+                      onUp={() => moveColumn(c.id, "up")}
+                      onDown={() => moveColumn(c.id, "down")}
                     />
                   </TableCell>
                   <TableCell className="text-center">
@@ -323,8 +349,9 @@ function ColumnsManager({
             </TableHeader>
             <TableBody>
               {sortedCustomColumns.map((c) => {
-                const order = colOrder?.[`cf:${c.technicalName}`];
-                const pinned = colPinned?.[`cf:${c.technicalName}`] ?? false;
+                const customKey = `cf:${c.technicalName}`;
+                const customPos = tabPosition(customKey);
+                const pinned = colPinned?.[customKey] ?? false;
                 return (
                   <TableRow key={c.id}>
                     <TableCell>
@@ -347,18 +374,13 @@ function ColumnsManager({
                       ) : null}
                     </TableCell>
                     <TableCell className="text-xs">{ENTIDADE_LABEL[c.entidade]}</TableCell>
-                    <TableCell className="text-center">
-                      <Input
-                        type="number"
-                        min={1}
-                        value={order ?? ""}
-                        onChange={(e) => {
-                          const v =
-                            e.target.value === "" ? undefined : Math.max(1, Number(e.target.value));
-                          onSetOrder?.(`cf:${c.technicalName}`, v);
-                        }}
-                        className="h-7 w-16 text-center text-xs tabular-nums"
-                        placeholder="—"
+                    <TableCell>
+                      <OrderCell
+                        position={positionOf(customKey)}
+                        canUp={customPos.index > 0}
+                        canDown={customPos.index < customPos.last}
+                        onUp={() => moveColumn(customKey, "up")}
+                        onDown={() => moveColumn(customKey, "down")}
                       />
                     </TableCell>
                     <TableCell className="text-center">
@@ -730,6 +752,51 @@ function CustomEditor({
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Célula da coluna "Ordem": posição automática + botões de mover. */
+function OrderCell({
+  position,
+  canUp,
+  canDown,
+  onUp,
+  onDown,
+  locked,
+}: {
+  position: number;
+  canUp: boolean;
+  canDown: boolean;
+  onUp: () => void;
+  onDown: () => void;
+  locked?: boolean;
+}) {
+  return (
+    <div className="flex items-center justify-center gap-1.5">
+      <span className="w-5 text-right text-xs tabular-nums text-muted-foreground">{position}</span>
+      {!locked && (
+        <div className="flex flex-col">
+          <button
+            type="button"
+            onClick={onUp}
+            disabled={!canUp}
+            title="Mover para cima"
+            className="flex h-3.5 w-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+          >
+            <ChevronUp className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onDown}
+            disabled={!canDown}
+            title="Mover para baixo"
+            className="flex h-3.5 w-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
