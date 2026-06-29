@@ -65,10 +65,16 @@ export async function getPool(): Promise<sql.ConnectionPool> {
       console.error("[mssql] erro no pool:", err);
       globalThis.__mssqlPool = undefined;
     });
-    await pool.connect();
-    globalThis.__mssqlPool = pool;
-    globalThis.__mssqlPoolConnecting = undefined;
-    return pool;
+    try {
+      await pool.connect();
+      globalThis.__mssqlPool = pool;
+      return pool;
+    } finally {
+      // Limpa o cache da promise em sucesso E falha: se a conexão inicial
+      // falhar (ex.: banco fora no boot), a próxima chamada reconecta em vez
+      // de devolver a promise rejeitada para sempre.
+      globalThis.__mssqlPoolConnecting = undefined;
+    }
   })();
 
   return globalThis.__mssqlPoolConnecting;
