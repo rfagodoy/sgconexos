@@ -215,6 +215,9 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   // Conexo / manutenção (lookups do próprio conexo)
   situacao: ENUM("sp.nome"),
   tipoSolicitacao: ENUM("ts.nome"),
+
+  // Conexo / financeiro (informado na manutenção)
+  totalMediaAplicacaoPeriodo: MONEY("c.total_media_aplicacao_periodo", true),
 };
 
 /** Coluna "bloqueado" (derivada) — usada como flag, não filtrável pelo usuário.

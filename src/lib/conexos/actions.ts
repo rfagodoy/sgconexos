@@ -56,6 +56,7 @@ const conexoSchema = z.object({
   valorRetribuicaoMensal: z.number().optional().nullable(),
   totalPagoAplicacao: z.number().optional().nullable(),
   totalPagoAplicacaoElenco: z.number().optional().nullable(),
+  totalMediaAplicacaoPeriodo: z.number().optional().nullable(),
   totalPagarReexibicao: z.number().optional().nullable(),
   totalPagarVenda: z.number().optional().nullable(),
   valorPagarReexibicaoDirCriacao: z.number().optional().nullable(),
@@ -136,6 +137,7 @@ const CONEXO_COLS = [
   ["valorRetribuicaoMensal", "valor_retribuicao_mensal"],
   ["totalPagoAplicacao", "total_pago_aplicacao"],
   ["totalPagoAplicacaoElenco", "total_pago_aplicacao_elenco"],
+  ["totalMediaAplicacaoPeriodo", "total_media_aplicacao_periodo"],
   ["totalPagarReexibicao", "total_pagar_reexibicao"],
   ["totalPagarVenda", "total_pagar_venda"],
   ["valorPagarReexibicaoDirCriacao", "valor_pagar_reexibicao_dir_criacao"],
@@ -260,6 +262,7 @@ interface ConexoSelectRow {
   valorRetribuicaoMensal: number | null;
   totalPagoAplicacao: number | null;
   totalPagoAplicacaoElenco: number | null;
+  totalMediaAplicacaoPeriodo: number | null;
   totalPagarReexibicao: number | null;
   totalPagarVenda: number | null;
   valorPagarReexibicaoDirCriacao: number | null;
@@ -354,6 +357,7 @@ function mapConexo(row: ConexoSelectRow): Conexo {
     valorRetribuicaoMensal: row.valorRetribuicaoMensal ?? undefined,
     totalPagoAplicacao: row.totalPagoAplicacao ?? undefined,
     totalPagoAplicacaoElenco: row.totalPagoAplicacaoElenco ?? undefined,
+    totalMediaAplicacaoPeriodo: row.totalMediaAplicacaoPeriodo ?? undefined,
     totalPagarReexibicao: row.totalPagarReexibicao ?? undefined,
     totalPagarVenda: row.totalPagarVenda ?? undefined,
     valorPagarReexibicaoDirCriacao: row.valorPagarReexibicaoDirCriacao ?? undefined,
@@ -434,6 +438,7 @@ function conexoToRow(c: z.infer<typeof conexoSchema>): Record<string, unknown> {
     valorRetribuicaoMensal: c.valorRetribuicaoMensal ?? null,
     totalPagoAplicacao: c.totalPagoAplicacao ?? null,
     totalPagoAplicacaoElenco: c.totalPagoAplicacaoElenco ?? null,
+    totalMediaAplicacaoPeriodo: c.totalMediaAplicacaoPeriodo ?? null,
     totalPagarReexibicao: c.totalPagarReexibicao ?? null,
     totalPagarVenda: c.totalPagarVenda ?? null,
     valorPagarReexibicaoDirCriacao: c.valorPagarReexibicaoDirCriacao ?? null,

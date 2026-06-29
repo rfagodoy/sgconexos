@@ -979,6 +979,14 @@ function ConexosPage() {
         editOptions: tiposSol.map((t) => ({ value: t.id, label: t.nome })),
         editOptionsRequired: true,
       },
+      {
+        id: "totalMediaAplicacaoPeriodo",
+        header: "Total/Média – Aplicação/Período contratual",
+        type: "money",
+        accessor: (r) => r.totalMediaAplicacaoPeriodo,
+        width: 240,
+        editable: true,
+      },
     ];
 
     // Aplica overrides de rótulo
@@ -1383,6 +1391,10 @@ function ConexosPage() {
     }
     if (colId === "tipoSolicitacao") {
       saveConexo({ tipoSolicitacaoId: (value as string) || null });
+      return;
+    }
+    if (colId === "totalMediaAplicacaoPeriodo") {
+      saveConexo({ totalMediaAplicacaoPeriodo: value === "" ? null : Number(value) });
       return;
     }
 

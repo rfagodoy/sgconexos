@@ -68,6 +68,7 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   totalPagoAplicacao: "Informado na manutenção do conexo (financeiro).",
   totalPagoAplicacaoElenco:
     "Cadastro do Produto › Total pago elenco; pode ser sobrescrito na manutenção.",
+  totalMediaAplicacaoPeriodo: "Informado na manutenção do conexo (financeiro).",
   baseCalculo: "Informado na manutenção do conexo (financeiro).",
   mediaCriacaoDirecao: "Informado na manutenção do conexo (financeiro).",
   percSobreReexibicaoLabel: "Cadastro do Contrato › Financeiro de serviços › % sobre Reexibição.",

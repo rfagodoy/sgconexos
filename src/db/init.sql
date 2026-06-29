@@ -287,6 +287,7 @@ CREATE TABLE conexos (
   valor_retribuicao_mensal                  FLOAT NULL,
   total_pago_aplicacao                      FLOAT NULL,
   total_pago_aplicacao_elenco               FLOAT NULL,
+  total_media_aplicacao_periodo             FLOAT NULL,
   total_pagar_reexibicao                    FLOAT NULL,
   total_pagar_venda                         FLOAT NULL,
   valor_pagar_reexibicao_dir_criacao        FLOAT NULL,

@@ -75,6 +75,10 @@ export interface Conexo {
 
   totalPagoAplicacao?: number;
   totalPagoAplicacaoElenco?: number;
+  /** RF007: base "Total/Média – Aplicação/Período contratual" informada na
+   *  manutenção. Insumo de Perc. Calculado e Valor a Pagar - Reexibição
+   *  (inclusive Parcial). */
+  totalMediaAplicacaoPeriodo?: number;
 
   totalPagarReexibicao?: number;
   totalPagarVenda?: number;

@@ -124,6 +124,10 @@ export interface ConexoRow {
   situacao: string;
   tipoSolicitacao: string;
 
+  // ── CONEXO / FINANCEIRO (informado na manutenção) ─────────────────────────
+  /** RF007: base "Total/Média – Aplicação/Período contratual". */
+  totalMediaAplicacaoPeriodo: number | null;
+
   bloqueado: boolean;
 
   /** Referência ao conexo original (para edição e campos customizados). */
@@ -345,6 +349,8 @@ export function buildRow(
 
     situacao: situacaoNome,
     tipoSolicitacao: nameOf(deps.tiposSolicitacao, c.tipoSolicitacaoId),
+
+    totalMediaAplicacaoPeriodo: c.totalMediaAplicacaoPeriodo ?? null,
 
     // Bloqueio é apenas o flag explícito; a situação "pago" não trava mais.
     bloqueado: c.bloqueado === true,
