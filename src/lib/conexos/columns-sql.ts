@@ -290,7 +290,7 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
 
   // ── RF007: colunas calculadas (read-only; espelham calculados.ts) ─────────
   origemUnificada: T(ORIGEM_UNIFICADA),
-  tipoParticipacao: ENUM(`(CASE WHEN ${IS_ELENCO} THEN N'Elenco' ELSE N'Direção' END)`),
+  tipoParticipacao: T(`(CASE WHEN ${IS_ELENCO} THEN N'Elenco' ELSE N'Direção' END)`),
   valorBrutoReais: MONEY(RF_VALOR_BRUTO, true),
   valorLiquidoRepasse: MONEY(RF_VALOR_LIQUIDO, true),
   percCalculado: NUM(PERC_CALC),

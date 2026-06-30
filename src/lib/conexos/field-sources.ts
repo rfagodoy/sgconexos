@@ -69,6 +69,16 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   totalPagoAplicacaoElenco:
     "Cadastro do Produto › Total pago elenco; pode ser sobrescrito na manutenção.",
   totalMediaAplicacaoPeriodo: "Informado na manutenção do conexo (financeiro).",
+
+  // RF007 — colunas calculadas novas (derivadas, read-only).
+  tipoParticipacao: "Calculado: Elenco quando a função é 'Elenco artístico'; senão Direção.",
+  valorBrutoReais: "Calculado: Venda bruta × Taxa de conversão.",
+  valorPagarReexibicao: "Calculado (RF007): % sobre reexibição × Total/Média (zera em Venda).",
+  valorPagarReexibicaoMedia: "Calculado (RF007): % sobre reexibição × Média 12 (zera em Venda).",
+  valorPagarReexibicaoParcial:
+    "Calculado (RF007) conforme cláusula parcial ou capítulos reexibidos.",
+  dcOriginal: "Calculado: Total a Pagar - Reexibição + Total a Pagar - Venda.",
+  dcEmAberto: "Calculado: D.C. quando a Situação não é 'Pago'; senão 0.",
   baseCalculo: "Informado na manutenção do conexo (financeiro).",
   mediaCriacaoDirecao: "Informado na manutenção do conexo (financeiro).",
   percSobreReexibicaoLabel: "Cadastro do Contrato › Financeiro de serviços › % sobre Reexibição.",
