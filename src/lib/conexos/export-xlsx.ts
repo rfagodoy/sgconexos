@@ -17,7 +17,13 @@ export interface ExportCol {
   editable?: boolean;
   /** Campo calculado pelo sistema: NUNCA editável, nem nas linhas em branco. */
   computed?: boolean;
+  /** Tipo da coluna — define formato numérico/alinhamento na planilha. */
+  type?: "text" | "number" | "money" | "percent" | "date" | "enum";
 }
+
+const CELL_BORDER = { style: "thin" as const, color: { argb: "FFD9D9D9" } };
+/** Formato BR de número/moeda (milhar com ponto, 2 decimais) no Excel. */
+const NUM_FMT = "#,##0.00";
 
 async function triggerDownload(wb: ExcelJS.Workbook, filename: string) {
   const buffer = await wb.xlsx.writeBuffer();
@@ -104,12 +110,21 @@ export async function downloadConexosXLSX(
     ws.addRow(cols.map(() => ""));
   }
 
-  // Cor de fundo + desbloqueio das células editáveis
+  // Formatação completa de TODAS as células de dados e em branco: bordas,
+  // cor de fundo (editável/somente-leitura), formato numérico e alinhamento.
+  // Aplica-se igualmente ao modelo vazio (sem registros) e ao export com dados.
   ws.eachRow((wsRow, rowNum) => {
-    if (rowNum <= 2) return;
+    if (rowNum <= 2) return; // 1 = cabeçalho (já estilizado), 2 = metadados (oculta)
+    wsRow.height = 18;
     const isBlankRow = rowNum > rows.length + 2;
     cols.forEach((col, colIdx) => {
       const cell = wsRow.getCell(colIdx + 1);
+      cell.border = {
+        top: CELL_BORDER,
+        bottom: CELL_BORDER,
+        left: CELL_BORDER,
+        right: CELL_BORDER,
+      };
       // ID e campos calculados nunca são editáveis; demais ficam desbloqueados
       // nas linhas em branco ou quando a coluna é marcada como editável.
       const editable =
@@ -120,6 +135,12 @@ export async function downloadConexosXLSX(
         fgColor: { argb: editable ? EDITABLE_BG : READONLY_BG },
       };
       if (editable) cell.protection = { locked: false };
+      if (col.type === "money" || col.type === "number" || col.type === "percent") {
+        cell.numFmt = NUM_FMT;
+        cell.alignment = { horizontal: "right", vertical: "middle" };
+      } else {
+        cell.alignment = { vertical: "middle" };
+      }
     });
   });
 

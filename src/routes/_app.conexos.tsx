@@ -1839,6 +1839,7 @@ function ConexosPage() {
         getValue: c.accessor,
         editable: c.editable === true,
         computed: c.computed === true,
+        type: c.type,
       })),
     );
   };
