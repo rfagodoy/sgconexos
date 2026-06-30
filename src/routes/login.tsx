@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useAuth } from "@/lib/auth";
+import { APP_VERSION } from "@/lib/version";
 
 export const Route = createFileRoute("/login")({
   component: LoginPage,
@@ -129,6 +130,8 @@ function LoginPage() {
             <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
             Autenticação corporativa via Active Directory
           </div>
+
+          <div className="mt-1 text-center text-xs text-slate-400">Versão {APP_VERSION}</div>
         </div>
       </div>
     </div>

@@ -41,6 +41,7 @@ import {
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { usePermissions } from "@/lib/auth/permissions";
 import type { Permissao } from "@/lib/auth/permission-types";
+import { APP_VERSION } from "@/lib/version";
 
 type NavItem = {
   title: string;
@@ -249,6 +250,9 @@ export function AppSidebar() {
             </SidebarMenuItem>
           ))}
         </SidebarMenu>
+        <div className="px-3 pb-1 pt-1 text-[10px] text-sidebar-foreground/45 group-data-[collapsible=icon]:hidden">
+          Versão {APP_VERSION}
+        </div>
       </SidebarFooter>
     </Sidebar>
   );
