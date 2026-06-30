@@ -85,7 +85,7 @@ async function seedLookups() {
       { nome: "Atriz", extra: { considerar: "ELENCO_ARTISTICO" } },
       { nome: "Narrador", extra: { considerar: "ELENCO_ARTISTICO" } },
       { nome: "Narradora", extra: { considerar: "ELENCO_ARTISTICO" } },
-      { nome: "Direção – Base elenco", extra: { considerar: "DIRECAO_CRIACAO" } },
+      { nome: "Direção – Base elenco", extra: { considerar: "DIRECAO_CRIACAO_BASE_ELENCO" } },
       { nome: "Roteirista", extra: { considerar: "DIRECAO_CRIACAO" } },
       { nome: "Autor", extra: { considerar: "DIRECAO_CRIACAO" } },
       { nome: "Autora", extra: { considerar: "DIRECAO_CRIACAO" } },
