@@ -169,6 +169,30 @@ const STORAGE_ORDER = "conexos:cols:order:v1";
 const STORAGE_PINNED = "conexos:cols:pinned:v1";
 const STORAGE_VIEWS = "conexos:views:v1";
 
+// Colunas calculadas (RF007) — recebem o ícone de calculadora no cabeçalho
+// (mesmo indicador das colunas "Valor bruto"/"Valor líquido" do contrato).
+const RF007_CALC_IDS = new Set([
+  "origemUnificada",
+  "tipoParticipacao",
+  "valorBrutoReais",
+  "valorLiquidoRepasse",
+  "percCalculado",
+  "valorPagarVendaElenco",
+  "valorPagarVendaDirCriacao",
+  "valorPagarReexibicao",
+  "valorPagarReexibicaoMedia",
+  "valorPagarReexibicaoParcial",
+  "totalPagarReexibicao",
+  "totalPagarVenda",
+  "valorVariacaoReexibicao",
+  "valorVariacaoVenda",
+  "valorAtualizadoReexibicao",
+  "valorAtualizadoVenda",
+  "dcOriginal",
+  "dcEmAberto",
+  "dcPagos",
+]);
+
 // ─── ROTA ────────────────────────────────────────────────────────────────────
 
 export const Route = createFileRoute("/_app/conexos")({
@@ -1131,6 +1155,7 @@ function ConexosPage() {
     const withOverrides = cols.map((c) => ({
       ...c,
       header: effectiveLabel(c.id, c.header, columnsCfg.overrides),
+      computed: c.computed || RF007_CALC_IDS.has(c.id),
     }));
 
     // Colunas customizadas criadas pelo usuário
