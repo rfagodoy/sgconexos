@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { query, execute, withTransaction } from "@/db/client";
+import { query, execute, withTransaction, bulkInsertRows, type BulkColumn } from "@/db/client";
 
 /** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
 function escapeLike(s: string): string {
@@ -620,28 +620,63 @@ async function bulkInsertIgnore(
   }
 }
 
+// Specs de tipo para o bulk copy TDS (mesma ordem das colunas de cada tabela).
+// `nullable` PRECISA bater com a coluna real (o bulk copy rejeita NOT NULL
+// declarado como nullable).
+const PRODUTO_BULK: BulkColumn[] = [
+  { name: "id", type: "nvarchar", nullable: false },
+  { name: "tipo_obra_id", type: "nvarchar", nullable: true },
+  { name: "titulo", type: "nvarchar", nullable: false },
+  { name: "numero_capitulos", type: "int", nullable: false },
+  { name: "data_inicio_gravacao", type: "nvarchar", nullable: false },
+  { name: "data_fim_gravacao", type: "nvarchar", nullable: false },
+  { name: "data_inicio_exibicao", type: "nvarchar", nullable: false },
+  { name: "data_fim_exibicao", type: "nvarchar", nullable: false },
+  { name: "total_pago_elenco", type: "float", nullable: true },
+  { name: "status", type: "nvarchar", nullable: false },
+  { name: "criado_em", type: "datetimeoffset", nullable: false },
+  { name: "atualizado_em", type: "datetimeoffset", nullable: false },
+];
+const ELENCO_BULK: BulkColumn[] = [
+  { name: "id", type: "nvarchar", nullable: false },
+  { name: "produto_id", type: "nvarchar", nullable: false },
+  { name: "contrato_id", type: "nvarchar", nullable: false },
+  { name: "pessoa_id", type: "nvarchar", nullable: false },
+  { name: "funcao_id", type: "nvarchar", nullable: false },
+  { name: "papel", type: "nvarchar", nullable: false },
+  { name: "fotos", type: "nvarcharmax", nullable: false },
+];
+const LIC_BULK: BulkColumn[] = [
+  { name: "id", type: "nvarchar", nullable: false },
+  { name: "produto_id", type: "nvarchar", nullable: false },
+  { name: "contrato_id", type: "nvarchar", nullable: true },
+  { name: "orcamento_id", type: "nvarchar", nullable: true },
+  { name: "ordem", type: "nvarchar", nullable: true },
+  { name: "data_base", type: "nvarchar", nullable: true },
+  { name: "observacoes", type: "nvarcharmax", nullable: true },
+];
+const REEX_BULK: BulkColumn[] = [
+  { name: "id", type: "nvarchar", nullable: false },
+  { name: "produto_id", type: "nvarchar", nullable: false },
+  { name: "data", type: "nvarchar", nullable: false },
+  { name: "orcamento_id", type: "nvarchar", nullable: true },
+  { name: "ordem", type: "nvarchar", nullable: true },
+  { name: "data_base", type: "nvarchar", nullable: true },
+  { name: "capitulos_reexibidos", type: "int", nullable: true },
+  { name: "canal", type: "nvarchar", nullable: true },
+  { name: "horario", type: "nvarchar", nullable: true },
+  { name: "observacoes", type: "nvarcharmax", nullable: true },
+];
+
 export const bulkInsertProdutos = createServerFn({ method: "POST" })
   .validator(z.array(produtoSchema))
   .handler(async ({ data }) => {
     if (data.length === 0) return;
 
-    // 1) Produtos (FK de elenco/licenciamentos/reexibições) — 12 colunas → 150/bloco (1800 params)
-    await bulkInsertIgnore(
+    // 1) Produtos (FK de elenco/licenciamentos/reexibições) — bulk copy TDS.
+    await bulkInsertRows(
       "produtos",
-      [
-        "id",
-        "tipo_obra_id",
-        "titulo",
-        "numero_capitulos",
-        "data_inicio_gravacao",
-        "data_fim_gravacao",
-        "data_inicio_exibicao",
-        "data_fim_exibicao",
-        "total_pago_elenco",
-        "status",
-        "criado_em",
-        "atualizado_em",
-      ],
+      PRODUTO_BULK,
       data.map((d) => [
         d.id,
         d.tipoObraId || null,
@@ -656,13 +691,12 @@ export const bulkInsertProdutos = createServerFn({ method: "POST" })
         new Date(d.criadoEm),
         new Date(d.atualizadoEm),
       ]),
-      150,
     );
 
-    // 2) Elenco — 7 colunas → 250/bloco (1750 params)
-    await bulkInsertIgnore(
+    // 2) Elenco — bulk copy TDS.
+    await bulkInsertRows(
       "elenco_items",
-      ["id", "produto_id", "contrato_id", "pessoa_id", "funcao_id", "papel", "fotos"],
+      ELENCO_BULK,
       data.flatMap((d) =>
         d.elenco
           .filter((e) => e.contratoId && e.pessoaId && e.funcaoId)
@@ -676,13 +710,12 @@ export const bulkInsertProdutos = createServerFn({ method: "POST" })
             JSON.stringify(e.fotos ?? []),
           ]),
       ),
-      250,
     );
 
-    // 3) Licenciamentos — 7 colunas → 250/bloco
-    await bulkInsertIgnore(
+    // 3) Licenciamentos — bulk copy TDS.
+    await bulkInsertRows(
       "licenciamentos",
-      ["id", "produto_id", "contrato_id", "orcamento_id", "ordem", "data_base", "observacoes"],
+      LIC_BULK,
       data.flatMap((d) =>
         d.licenciamentos.map((l) => [
           l.id,
@@ -694,24 +727,12 @@ export const bulkInsertProdutos = createServerFn({ method: "POST" })
           l.observacoes ?? null,
         ]),
       ),
-      250,
     );
 
-    // 4) Reexibições — 10 colunas → 200/bloco (2000 params)
-    await bulkInsertIgnore(
+    // 4) Reexibições — bulk copy TDS.
+    await bulkInsertRows(
       "reexibicoes",
-      [
-        "id",
-        "produto_id",
-        "data",
-        "orcamento_id",
-        "ordem",
-        "data_base",
-        "capitulos_reexibidos",
-        "canal",
-        "horario",
-        "observacoes",
-      ],
+      REEX_BULK,
       data.flatMap((d) =>
         d.reexibicoes.map((r) => [
           r.id,
@@ -726,6 +747,5 @@ export const bulkInsertProdutos = createServerFn({ method: "POST" })
           r.observacoes ?? null,
         ]),
       ),
-      200,
     );
   });

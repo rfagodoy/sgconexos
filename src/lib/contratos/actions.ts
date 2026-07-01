@@ -1,6 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { query, queryOne, execute, withTransaction } from "@/db/client";
+import {
+  query,
+  queryOne,
+  execute,
+  withTransaction,
+  bulkInsertRows,
+  type BulkColumn,
+} from "@/db/client";
 import type { Contrato, ParteContratoPapel, TipoContrato, StatusContrato } from "./types";
 
 /** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
@@ -226,6 +233,50 @@ const CONTRATO_INSERT_COLS = [
 
 const PARTE_INSERT_COLS = ["id", "contrato_id", "pessoa_id", "papel"];
 
+// Tipos para o bulk copy (mesma ordem das listas *_INSERT_COLS). Colunas
+// FLOAT/observacoes/timestamps tratadas à parte; demais NVARCHAR.
+const CONTRATO_FLOAT = new Set([
+  "venda_bruta",
+  "taxa_conversao",
+  "deducoes",
+  "valor_bruto_contrato",
+  "valor_liquido_repasse",
+  "percentual_sobre_venda",
+  "percentual_sobre_venda_parcial",
+  "percentual_sobre_reexibicao",
+  "percentual_sobre_reexibicao_parcial",
+]);
+// O flag `nullable` precisa bater com a coluna real (bulk copy TDS rejeita
+// NOT NULL declarado como nullable).
+const CONTRATO_NOT_NULL = new Set([
+  "id",
+  "tipo_contrato",
+  "numero_contrato",
+  "inicio_vigencia",
+  "termino_vigencia",
+  "data_assinatura",
+  "status",
+  "moeda_id",
+  "criado_em",
+  "atualizado_em",
+]);
+const CONTRATO_BULK: BulkColumn[] = CONTRATO_INSERT_COLS.map((name) => ({
+  name,
+  type: CONTRATO_FLOAT.has(name)
+    ? "float"
+    : name === "observacoes"
+      ? "nvarcharmax"
+      : name === "criado_em" || name === "atualizado_em"
+        ? "datetimeoffset"
+        : "nvarchar",
+  nullable: !CONTRATO_NOT_NULL.has(name),
+}));
+const PARTE_BULK: BulkColumn[] = PARTE_INSERT_COLS.map((name) => ({
+  name,
+  type: "nvarchar",
+  nullable: false, // id, contrato_id, pessoa_id, papel são todos NOT NULL
+}));
+
 // ─── Server functions ─────────────────────────────────────────────────────────
 
 export const listContratos = createServerFn({ method: "GET" }).handler(async () => {
@@ -425,12 +476,12 @@ export const bulkInsertContratos = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     if (data.length === 0) return;
     const contratoRows = data.map(contratoParams);
-    await bulkInsertIgnore("contratos", CONTRATO_INSERT_COLS, "id", contratoRows);
+    await bulkInsertRows("contratos", CONTRATO_BULK, contratoRows);
 
     const parteRows = data.flatMap((c) =>
       c.partes.map((p, i) => [`cp-${c.id}-${i}`, c.id, p.pessoaId, p.papel] as unknown[]),
     );
-    await bulkInsertIgnore("contrato_partes", PARTE_INSERT_COLS, "id", parteRows);
+    await bulkInsertRows("contrato_partes", PARTE_BULK, parteRows);
   });
 
 // ─── Bulk insert "ignore" (T-SQL) ─────────────────────────────────────────────

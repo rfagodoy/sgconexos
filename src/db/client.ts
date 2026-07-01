@@ -235,4 +235,37 @@ export async function bulkInsert(
   await request.bulk(buildBulkTable(tableName, columns, rows));
 }
 
+/**
+ * Bulk copy a partir de linhas POSICIONAIS (cada linha na MESMA ordem de
+ * `columns`). Usado pela importação em massa: é o protocolo TDS bulk (uma
+ * operação em streaming, sem o teto de 2100 parâmetros dos INSERT ... VALUES).
+ * Substitui os antigos INSERT ... WHERE NOT EXISTS fatiados (lentos).
+ */
+export async function bulkInsertRows(
+  tableName: string,
+  columns: BulkColumn[],
+  rows: unknown[][],
+  req?: sql.Request,
+): Promise<void> {
+  if (rows.length === 0) return;
+  const table = new sql.Table(tableName);
+  table.create = false;
+  for (const c of columns) {
+    table.columns.add(c.name, resolveBulkType(c.type), { nullable: c.nullable ?? true });
+  }
+  for (const r of rows) {
+    table.rows.add(
+      ...columns.map((_, i) => (r[i] === undefined ? null : r[i])) as (
+        | string
+        | number
+        | boolean
+        | Date
+        | null
+      )[],
+    );
+  }
+  const request = req ?? (await getPool()).request();
+  await request.bulk(table);
+}
+
 export { sql };

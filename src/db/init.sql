@@ -179,6 +179,9 @@ CREATE TABLE contrato_partes (
   CONSTRAINT fk_contrato_partes_pessoa   FOREIGN KEY (pessoa_id)   REFERENCES pessoas (id)
 );
 CREATE INDEX contrato_partes_contrato_idx ON contrato_partes (contrato_id);
+-- Acelera as subqueries de "parte por papel" (contratante/contratada/interveniente)
+-- da grade de Conexos, que filtram por contrato_id + papel e leem pessoa_id.
+CREATE INDEX ix_cp_contrato_papel ON contrato_partes (contrato_id, papel) INCLUDE (pessoa_id, id);
 
 /* ─── PRODUTOS ───────────────────────────────────────────────────────────── */
 

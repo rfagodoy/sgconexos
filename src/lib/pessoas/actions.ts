@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { query, queryOne, execute } from "@/db/client";
+import { query, queryOne, execute, bulkInsertRows, type BulkColumn } from "@/db/client";
 import type { Pessoa } from "./types";
 
 /** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
@@ -146,6 +146,31 @@ const PESSOA_INSERT_COLS = [
   "criado_em",
   "atualizado_em",
 ];
+// Tipos para o bulk copy (mesma ordem de PESSOA_INSERT_COLS). O flag `nullable`
+// PRECISA bater com a coluna real (o bulk copy TDS rejeita NOT NULL declarado
+// como nullable). JSON em NVARCHAR(MAX), timestamps em DATETIMEOFFSET.
+const PESSOA_NOT_NULL = new Set([
+  "id",
+  "tipo_cadastro",
+  "nome",
+  "codigo_sap",
+  "email",
+  "telefones_celular",
+  "telefones_fixo",
+  "status",
+  "criado_em",
+  "atualizado_em",
+]);
+const PESSOA_BULK: BulkColumn[] = PESSOA_INSERT_COLS.map((name) => ({
+  name,
+  type:
+    name === "telefones_celular" || name === "telefones_fixo"
+      ? "nvarcharmax"
+      : name === "criado_em" || name === "atualizado_em"
+        ? "datetimeoffset"
+        : "nvarchar",
+  nullable: !PESSOA_NOT_NULL.has(name),
+}));
 
 // ─── Server functions ─────────────────────────────────────────────────────────
 
@@ -300,7 +325,7 @@ export const bulkInsertPessoas = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     if (data.length === 0) return;
     const rows = data.map(pessoaParams);
-    await bulkInsertIgnore("pessoas", PESSOA_INSERT_COLS, "id", rows);
+    await bulkInsertRows("pessoas", PESSOA_BULK, rows);
   });
 
 // ─── Bulk insert "ignore" (T-SQL) ─────────────────────────────────────────────
