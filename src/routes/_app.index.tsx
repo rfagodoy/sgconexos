@@ -79,7 +79,7 @@ function InicioPage() {
             Ver todos <ArrowRight className="h-3 w-3" />
           </Link>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <StatCard
             href="/conexos"
             label="Total de conexos"
@@ -108,17 +108,6 @@ function InicioPage() {
                 : undefined
             }
             accent="amber"
-          />
-          <StatCard
-            href="/conexos"
-            label="Importação"
-            value={resumo.importacao.toLocaleString("pt-BR")}
-            sub={
-              resumo.total > 0
-                ? `${Math.round((resumo.importacao / resumo.total) * 100)}% do total`
-                : undefined
-            }
-            accent="teal"
           />
         </div>
       </section>
