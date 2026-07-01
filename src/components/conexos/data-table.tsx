@@ -127,6 +127,11 @@ const fmtPercent = (n: unknown) =>
 
 const fmtDate = (s: unknown) => {
   if (typeof s !== "string" || !s) return "—";
+  // Datas são date-only ("YYYY-MM-DD"). Formata direto para DD/MM/AAAA SEM
+  // new Date()/toLocaleDateString — que interpretam a string como UTC meia-noite
+  // e, ao converter para o fuso local, deslocam o dia (ex.: 16/11 → 15/11).
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[3]}/${m[2]}/${m[1]}`;
   const d = new Date(s);
   return Number.isNaN(d.getTime()) ? s : d.toLocaleDateString("pt-BR");
 };
@@ -687,8 +692,15 @@ export function DataTable<T>({
     return () => clearTimeout(t);
   }, [search]);
 
-  // Column drag-and-drop
-  const dragColRef = useRef<string | null>(null);
+  // Reordenar colunas por arrastar o cabeçalho. Usamos Pointer Events (não a
+  // API nativa draggable/HTML5 DnD): a nativa não inicia o arrasto quando o
+  // gesto começa sobre um controle de formulário e é instável a mudanças de
+  // layout — o que fazia o recurso "parar de funcionar". Pointer Events nos dão
+  // controle total e comportamento consistente.
+  const dragColRef = useRef<string | null>(null); // coluna sendo arrastada
+  const dragStartXRef = useRef(0); // x inicial (limiar para diferenciar clique)
+  const draggingRef = useRef(false); // limiar ultrapassado → é arrasto, não clique
+  const didDragRef = useRef(false); // houve reorder → suprime o clique-ordenar seguinte
   const [dragOverCol, setDragOverCol] = useState<string | null>(null);
 
   const filters = filtersProp ?? filtersState;
@@ -846,6 +858,20 @@ export function DataTable<T>({
   const stickyLeft = (left: number | undefined) =>
     left !== undefined ? left + (selectionEnabled ? 36 : 0) : undefined;
 
+  // Qual coluna está sob a coordenada X da tela (usado durante o arrasto para
+  // saber o alvo do reorder). Percorre os <th> do cabeçalho pelos seus rects.
+  const colIdAtX = (x: number): string | null => {
+    const head = headRowRef.current;
+    if (!head) return null;
+    for (const child of Array.from(head.children) as HTMLElement[]) {
+      const id = child.dataset.colId;
+      if (!id) continue;
+      const r = child.getBoundingClientRect();
+      if (x >= r.left && x <= r.right) return id;
+    }
+    return null;
+  };
+
   function handleTableKeyDown(e: React.KeyboardEvent) {
     if (!focusedCell) return;
     const col = columns.find((c) => c.id === focusedCell.colId);
@@ -924,44 +950,87 @@ export function DataTable<T>({
                     onColumnReorder && !col.sticky && "cursor-grab active:cursor-grabbing",
                     dragOverCol === col.id && dragColRef.current !== col.id && "bg-primary/10",
                   )}
+                  data-col-id={col.id}
                   style={{
                     minWidth: col.width ?? 140,
                     width: col.grow ? "100%" : undefined,
                     left: stickyLeft(left),
                   }}
-                  draggable={!!onColumnReorder && !col.sticky}
-                  onDragStart={() => {
+                  onPointerDown={(e) => {
+                    // Só arrasta colunas não-fixas, com botão esquerdo e quando o
+                    // gesto NÃO começa sobre um botão (ex.: filtro/ordenar fica em
+                    // <span>, não em <button>). Captura o ponteiro p/ continuar
+                    // recebendo move/up mesmo fora da célula.
+                    if (!onColumnReorder || col.sticky || e.button !== 0) return;
+                    if ((e.target as HTMLElement).closest("button")) return;
                     dragColRef.current = col.id;
+                    dragStartXRef.current = e.clientX;
+                    draggingRef.current = false;
+                    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
                   }}
-                  onDragOver={(e) => {
-                    if (!onColumnReorder || col.sticky) return;
-                    e.preventDefault();
-                    setDragOverCol(col.id);
+                  onPointerMove={(e) => {
+                    if (!onColumnReorder || dragColRef.current == null) return;
+                    if (!draggingRef.current) {
+                      if (Math.abs(e.clientX - dragStartXRef.current) < 5) return;
+                      draggingRef.current = true; // virou arrasto
+                    }
+                    const target = colIdAtX(e.clientX);
+                    setDragOverCol(target && target !== dragColRef.current ? target : null);
                   }}
-                  onDragLeave={() => setDragOverCol(null)}
-                  onDrop={() => {
-                    if (!onColumnReorder || !dragColRef.current || dragColRef.current === col.id)
-                      return;
-                    onColumnReorder(dragColRef.current, col.id);
+                  onPointerUp={(e) => {
+                    const from = dragColRef.current;
+                    (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+                    if (onColumnReorder && draggingRef.current && from) {
+                      const target = colIdAtX(e.clientX);
+                      if (target && target !== from) {
+                        onColumnReorder(from, target);
+                        didDragRef.current = true; // não deixa o clique ordenar
+                      }
+                    }
                     dragColRef.current = null;
+                    draggingRef.current = false;
                     setDragOverCol(null);
                   }}
-                  onDragEnd={() => {
+                  onPointerCancel={() => {
                     dragColRef.current = null;
+                    draggingRef.current = false;
                     setDragOverCol(null);
                   }}
                 >
                   <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      className="flex min-w-0 flex-1 items-center gap-1 truncate text-left hover:text-foreground"
-                      onClick={() =>
+                    {/* Disparo da ordenação é um <span role="button"> em vez de
+                        <button>: o Chrome NÃO inicia o drag nativo do <th> quando
+                        o gesto começa sobre um controle de formulário (button/
+                        input). Como este elemento ocupa a célula inteira (flex-1),
+                        usar <button> matava o arrastar-para-reordenar colunas. O
+                        span preserva clicar-para-ordenar e acessibilidade por
+                        teclado sem engolir o drag. */}
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 truncate text-left hover:text-foreground"
+                      onClick={() => {
+                        // Suprime o clique-ordenar que o navegador dispara logo
+                        // após concluir um arrasto de reordenação.
+                        if (didDragRef.current) {
+                          didDragRef.current = false;
+                          return;
+                        }
                         setSort((prev) => {
                           if (prev.id !== col.id) return { id: col.id, dir: "asc" };
                           if (prev.dir === "asc") return { id: col.id, dir: "desc" };
                           return { id: "", dir: null };
-                        })
-                      }
+                        });
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key !== "Enter" && e.key !== " ") return;
+                        e.preventDefault();
+                        setSort((prev) => {
+                          if (prev.id !== col.id) return { id: col.id, dir: "asc" };
+                          if (prev.dir === "asc") return { id: col.id, dir: "desc" };
+                          return { id: "", dir: null };
+                        });
+                      }}
                       title={col.tooltip ?? col.header}
                     >
                       <span className="truncate">{col.header}</span>
@@ -977,7 +1046,7 @@ export function DataTable<T>({
                       {sort.id === col.id && sort.dir === "desc" && (
                         <ArrowDown className="shrink-0 h-3 w-3" />
                       )}
-                    </button>
+                    </span>
                     <ColumnFilter
                       column={col}
                       value={filters[col.id]}

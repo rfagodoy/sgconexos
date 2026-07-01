@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Plus,
   Pencil,
@@ -119,10 +119,11 @@ export function ColumnsManagerButton(props: Props) {
         <DialogHeader>
           <DialogTitle>Manutenção de colunas — Conexos</DialogTitle>
           <DialogDescription>
-            Inclua, altere ou oculte colunas exibidas na tela de Manutenção de Conexos. A ordem é
-            gerada automaticamente conforme as colunas são criadas — use as setas para reordená-las.
-            Renomear uma coluna não altera fórmulas nem regras internas — o sistema sempre usa o
-            nome técnico estável.
+            Inclua, altere ou oculte colunas exibidas na tela de Manutenção de Conexos. Para
+            reordenar, digite o número da posição desejada na coluna "Ordem" e tecle Enter (as
+            demais colunas são renumeradas automaticamente) — ou use as setas para mover de uma em
+            uma. Renomear uma coluna não altera fórmulas nem regras internas — o sistema sempre usa
+            o nome técnico estável.
           </DialogDescription>
         </DialogHeader>
         <ColumnsManager {...props} />
@@ -169,6 +170,24 @@ function ColumnsManager({
     const i = nonId.indexOf(key);
     const j = nonId.indexOf(swapWith);
     [nonId[i], nonId[j]] = [nonId[j], nonId[i]];
+    onReorderColumns?.(nonId);
+  };
+
+  // Move uma coluna para uma POSIÇÃO ABSOLUTA na grade (1 = "id", fixa).
+  // O usuário digita o número da posição de destino e o sistema reinsere a
+  // coluna ali, renumerando todas as outras densamente (1..N) — sem buracos
+  // nem conflitos. Resolve o caso "mover a última para a 2ª" em uma ação.
+  const moveToPosition = (key: string, globalPos: number) => {
+    if (key === "id" || Number.isNaN(globalPos)) return;
+    const nonId = keys.filter((k) => k !== "id");
+    const from = nonId.indexOf(key);
+    if (from === -1) return;
+    // Posição global: 1 = "id"; 2 = primeira coluna não-fixa. Converte para
+    // índice na lista sem "id" e limita ao intervalo válido.
+    const target = Math.min(Math.max(globalPos - 2, 0), nonId.length - 1);
+    if (target === from) return;
+    nonId.splice(from, 1);
+    nonId.splice(target, 0, key);
     onReorderColumns?.(nonId);
   };
 
@@ -286,6 +305,7 @@ function ColumnsManager({
                       canDown={!isIdCol && nativePos.index < nativePos.last}
                       onUp={() => moveColumn(c.id, "up")}
                       onDown={() => moveColumn(c.id, "down")}
+                      onSetPosition={(p) => moveToPosition(c.id, p)}
                     />
                   </TableCell>
                   <TableCell className="text-center">
@@ -381,6 +401,7 @@ function ColumnsManager({
                         canDown={customPos.index < customPos.last}
                         onUp={() => moveColumn(customKey, "up")}
                         onDown={() => moveColumn(customKey, "down")}
+                        onSetPosition={(p) => moveToPosition(customKey, p)}
                       />
                     </TableCell>
                     <TableCell className="text-center">
@@ -755,13 +776,14 @@ function CustomEditor({
   );
 }
 
-/** Célula da coluna "Ordem": posição automática + botões de mover. */
+/** Célula da coluna "Ordem": número editável (digite a posição) + setas. */
 function OrderCell({
   position,
   canUp,
   canDown,
   onUp,
   onDown,
+  onSetPosition,
   locked,
 }: {
   position: number;
@@ -769,11 +791,43 @@ function OrderCell({
   canDown: boolean;
   onUp: () => void;
   onDown: () => void;
+  onSetPosition?: (pos: number) => void;
   locked?: boolean;
 }) {
+  // Valor digitado no campo; ressincroniza sempre que a posição muda (após
+  // qualquer reordenação, seta ou edição de outra linha).
+  const [val, setVal] = useState(String(position));
+  useEffect(() => setVal(String(position)), [position]);
+
+  const commit = () => {
+    const n = parseInt(val, 10);
+    if (!Number.isNaN(n) && n !== position) onSetPosition?.(n);
+    else setVal(String(position)); // valor inválido/igual: volta ao atual
+  };
+
   return (
     <div className="flex items-center justify-center gap-1.5">
-      <span className="w-5 text-right text-xs tabular-nums text-muted-foreground">{position}</span>
+      {locked ? (
+        <span className="w-8 text-center text-xs tabular-nums text-muted-foreground">
+          {position}
+        </span>
+      ) : (
+        <input
+          type="number"
+          min={2}
+          value={val}
+          onChange={(e) => setVal(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              (e.target as HTMLInputElement).blur();
+            }
+          }}
+          className="h-7 w-12 rounded border bg-background text-center text-xs tabular-nums focus:ring-1 focus:ring-primary"
+          title="Digite a posição de destino e tecle Enter"
+        />
+      )}
       {!locked && (
         <div className="flex flex-col">
           <button
