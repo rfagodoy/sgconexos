@@ -8,6 +8,11 @@ import {
   Users,
   TrendingUp,
   ArrowRight,
+  Coins,
+  Repeat,
+  Wallet,
+  CheckCircle2,
+  Clock,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { getDashboardResumo, type DashboardResumo } from "@/lib/dashboard/actions";
@@ -34,205 +39,312 @@ export const Route = createFileRoute("/_app/")({
 function InicioPage() {
   const { user } = useAuth();
   const [data, setData] = useState<DashboardResumo>(RESUMO_ZERO);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     getDashboardResumo()
       .then(setData)
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLoading(false));
   }, []);
 
   const totalPagar = data.totalPagarReex + data.totalPagarVenda;
-  const resumo = {
-    ...data,
-    totalPagar,
-    pctPago: totalPagar > 0 ? Math.round((data.valorPago / totalPagar) * 100) : 0,
-  };
+  const pctPago = totalPagar > 0 ? Math.round((data.valorPago / totalPagar) * 100) : 0;
+  const pct = (v: number) => (data.total > 0 ? Math.round((v / data.total) * 100) : 0);
 
   const hora = new Date().getHours();
   const saudacao = hora < 12 ? "Bom dia" : hora < 18 ? "Boa tarde" : "Boa noite";
+  const hoje = new Date().toLocaleDateString("pt-BR", {
+    weekday: "long",
+    day: "2-digit",
+    month: "long",
+    year: "numeric",
+  });
 
   return (
-    <div className="space-y-6">
-      <header className="flex items-center gap-3 border-b border-border pb-4">
-        <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary/10 text-primary">
-          <LayoutDashboard className="h-4 w-4" />
-        </div>
-        <div>
-          <h1 className="text-lg font-medium tracking-tight">
-            {saudacao}, {user?.displayName?.split(" ")[0] ?? "bem-vindo"}
-          </h1>
-          <p className="text-xs text-muted-foreground">
-            Resumo geral do Sistema de Gestão de Conexos.
-          </p>
+    <div className="space-y-8">
+      {/* ── Hero ──────────────────────────────────────────────────────────── */}
+      <header className="relative overflow-hidden rounded-2xl border border-border/60 bg-gradient-to-br from-primary/10 via-primary/5 to-transparent p-6">
+        <div className="pointer-events-none absolute -right-8 -top-10 h-40 w-40 rounded-full bg-primary/10 blur-3xl" />
+        <div className="relative flex items-center gap-4">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary/15 text-primary shadow-sm">
+            <LayoutDashboard className="h-6 w-6" />
+          </div>
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-foreground">
+              {saudacao}, {user?.displayName?.split(" ")[0] ?? "bem-vindo"} 👋
+            </h1>
+            <p className="mt-0.5 text-sm capitalize text-muted-foreground">{hoje}</p>
+          </div>
         </div>
       </header>
 
-      <section className="space-y-2">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-            Conexos
-          </h2>
-          <Link
-            to="/conexos"
-            className="flex items-center gap-1 text-xs text-muted-foreground hover:text-primary transition-colors"
-          >
-            Ver todos <ArrowRight className="h-3 w-3" />
-          </Link>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {/* ── Conexos ───────────────────────────────────────────────────────── */}
+      <Section title="Conexos" action={{ to: "/conexos", label: "Ver todos" }}>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <StatCard
             href="/conexos"
             label="Total de conexos"
-            value={resumo.total.toLocaleString("pt-BR")}
+            value={loading ? "—" : data.total.toLocaleString("pt-BR")}
             icon={Link2}
             accent="blue"
-          />
+            loading={loading}
+          >
+            {data.total > 0 && (
+              <div className="space-y-1.5">
+                <div className="flex h-2 overflow-hidden rounded-full bg-muted">
+                  <div className="bg-violet-500" style={{ width: `${pct(data.venda)}%` }} />
+                  <div className="bg-amber-500" style={{ width: `${pct(data.reexibicao)}%` }} />
+                  <div className="bg-teal-500" style={{ width: `${pct(data.importacao)}%` }} />
+                </div>
+                <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground">
+                  <Legend color="bg-violet-500" label={`Venda ${pct(data.venda)}%`} />
+                  <Legend color="bg-amber-500" label={`Reexib. ${pct(data.reexibicao)}%`} />
+                  {data.importacao > 0 && (
+                    <Legend color="bg-teal-500" label={`Import. ${pct(data.importacao)}%`} />
+                  )}
+                </div>
+              </div>
+            )}
+          </StatCard>
+
           <StatCard
             href="/conexos"
             label="Venda"
-            value={resumo.venda.toLocaleString("pt-BR")}
-            sub={
-              resumo.total > 0
-                ? `${Math.round((resumo.venda / resumo.total) * 100)}% do total`
-                : undefined
-            }
+            value={loading ? "—" : data.venda.toLocaleString("pt-BR")}
+            icon={Coins}
             accent="violet"
-          />
+            loading={loading}
+          >
+            <Bar pct={pct(data.venda)} color="bg-violet-500" caption={`${pct(data.venda)}% do total`} />
+          </StatCard>
+
           <StatCard
             href="/conexos"
             label="Reexibição"
-            value={resumo.reexibicao.toLocaleString("pt-BR")}
-            sub={
-              resumo.total > 0
-                ? `${Math.round((resumo.reexibicao / resumo.total) * 100)}% do total`
-                : undefined
-            }
+            value={loading ? "—" : data.reexibicao.toLocaleString("pt-BR")}
+            icon={Repeat}
             accent="amber"
-          />
+            loading={loading}
+          >
+            <Bar
+              pct={pct(data.reexibicao)}
+              color="bg-amber-500"
+              caption={`${pct(data.reexibicao)}% do total`}
+            />
+          </StatCard>
         </div>
-      </section>
+      </Section>
 
-      <section className="space-y-2">
-        <h2 className="text-xs font-medium text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-          <TrendingUp className="h-3.5 w-3.5" /> Financeiro
-        </h2>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {/* ── Financeiro ────────────────────────────────────────────────────── */}
+      <Section title="Financeiro" icon={TrendingUp}>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard
             label="Total a pagar – Reexibição"
-            value={fmtMoneyBR(resumo.totalPagarReex)}
+            value={fmtMoneyBR(data.totalPagarReex)}
+            icon={Repeat}
             accent="orange"
+            loading={loading}
           />
           <StatCard
             label="Total a pagar – Venda"
-            value={fmtMoneyBR(resumo.totalPagarVenda)}
+            value={fmtMoneyBR(data.totalPagarVenda)}
+            icon={Coins}
             accent="orange"
+            loading={loading}
           />
           <StatCard
             label="Valor pago"
-            value={fmtMoneyBR(resumo.valorPago)}
+            value={fmtMoneyBR(data.valorPago)}
+            icon={CheckCircle2}
             accent="green"
-            progress={resumo.pctPago}
-            sub={`${resumo.pctPago}% do total comprometido`}
-          />
+            loading={loading}
+          >
+            <div className="space-y-1">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-emerald-500 transition-all duration-1000"
+                  style={{ width: `${Math.min(pctPago, 100)}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-muted-foreground/70">
+                {pctPago}% do total comprometido
+              </p>
+            </div>
+          </StatCard>
           <StatCard
-            label="DC em aberto"
-            value={fmtMoneyBR(resumo.dcAberto)}
-            accent={resumo.dcAberto > 0 ? "red" : "green"}
+            label="D.C. em aberto"
+            value={fmtMoneyBR(data.dcAberto)}
+            icon={Clock}
+            accent={data.dcAberto > 0 ? "red" : "green"}
+            loading={loading}
           />
         </div>
-      </section>
+      </Section>
 
-      <section className="space-y-2">
-        <h2 className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-          Cadastros
-        </h2>
-        <div className="grid gap-3 sm:grid-cols-3">
+      {/* ── Cadastros ─────────────────────────────────────────────────────── */}
+      <Section title="Cadastros">
+        <div className="grid gap-4 sm:grid-cols-3">
           <StatCard
             href="/contratos"
             label="Contratos"
-            value={resumo.totalContratos.toLocaleString("pt-BR")}
+            value={loading ? "—" : data.totalContratos.toLocaleString("pt-BR")}
             icon={FileText}
             accent="slate"
+            loading={loading}
           />
           <StatCard
             href="/produtos"
             label="Produtos"
-            value={resumo.totalProdutos.toLocaleString("pt-BR")}
+            value={loading ? "—" : data.totalProdutos.toLocaleString("pt-BR")}
             icon={Package}
             accent="slate"
+            loading={loading}
           />
           <StatCard
             href="/cadastros/pessoas"
             label="Pessoas"
-            value={resumo.totalPessoas.toLocaleString("pt-BR")}
+            value={loading ? "—" : data.totalPessoas.toLocaleString("pt-BR")}
             icon={Users}
             accent="slate"
+            loading={loading}
           />
         </div>
-      </section>
+      </Section>
     </div>
   );
 }
 
+// ─── Subcomponentes ──────────────────────────────────────────────────────────
+
 type Accent = "blue" | "violet" | "amber" | "teal" | "orange" | "green" | "red" | "slate";
 
-const ACCENT_DOT: Record<Accent, string> = {
-  blue: "bg-blue-500",
-  violet: "bg-violet-500",
-  amber: "bg-amber-500",
-  teal: "bg-teal-500",
-  orange: "bg-orange-500",
-  green: "bg-emerald-500",
-  red: "bg-red-500",
-  slate: "bg-slate-400",
+const ACCENT: Record<Accent, { badge: string; grad: string }> = {
+  blue: { badge: "bg-blue-500/10 text-blue-600 dark:text-blue-400", grad: "from-blue-500/70" },
+  violet: {
+    badge: "bg-violet-500/10 text-violet-600 dark:text-violet-400",
+    grad: "from-violet-500/70",
+  },
+  amber: { badge: "bg-amber-500/10 text-amber-600 dark:text-amber-400", grad: "from-amber-500/70" },
+  teal: { badge: "bg-teal-500/10 text-teal-600 dark:text-teal-400", grad: "from-teal-500/70" },
+  orange: {
+    badge: "bg-orange-500/10 text-orange-600 dark:text-orange-400",
+    grad: "from-orange-500/70",
+  },
+  green: {
+    badge: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+    grad: "from-emerald-500/70",
+  },
+  red: { badge: "bg-red-500/10 text-red-600 dark:text-red-400", grad: "from-red-500/70" },
+  slate: { badge: "bg-slate-500/10 text-slate-600 dark:text-slate-300", grad: "from-slate-400/70" },
 };
+
+function Section({
+  title,
+  icon: Icon,
+  action,
+  children,
+}: {
+  title: string;
+  icon?: React.ComponentType<{ className?: string }>;
+  action?: { to: string; label: string };
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="space-y-3">
+      <div className="flex items-center justify-between">
+        <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          {Icon && <Icon className="h-3.5 w-3.5" />}
+          {title}
+        </h2>
+        {action && (
+          <Link
+            to={action.to}
+            className="flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-primary"
+          >
+            {action.label} <ArrowRight className="h-3 w-3" />
+          </Link>
+        )}
+      </div>
+      {children}
+    </section>
+  );
+}
 
 function StatCard({
   label,
   value,
-  sub,
   href,
   icon: Icon,
   accent = "slate",
-  progress,
+  loading,
+  children,
 }: {
   label: string;
   value: string;
-  sub?: string;
   href?: string;
   icon?: React.ComponentType<{ className?: string }>;
   accent?: Accent;
-  progress?: number;
+  loading?: boolean;
+  children?: React.ReactNode;
 }) {
+  const a = ACCENT[accent];
   const inner = (
-    <Card className={href ? "group hover:shadow-md transition-shadow cursor-pointer" : ""}>
-      <div className="px-4 pb-4 pt-4 space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className={`h-2 w-2 rounded-full shrink-0 ${ACCENT_DOT[accent]}`} />
-            <p className="text-xs text-muted-foreground leading-tight">{label}</p>
+    <Card className="group relative h-full overflow-hidden border-border/60 transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-lg">
+      <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r to-transparent ${a.grad}`} />
+      <div className="flex h-full flex-col p-4">
+        <div className="flex items-start justify-between">
+          <div
+            className={`flex h-9 w-9 items-center justify-center rounded-xl ${a.badge} transition-transform group-hover:scale-110`}
+          >
+            {Icon && <Icon className="h-5 w-5" />}
           </div>
-          {Icon && <Icon className="h-3.5 w-3.5 text-muted-foreground/40" />}
-          {href && !Icon && (
-            <ArrowRight className="h-3 w-3 text-muted-foreground/30 group-hover:text-primary group-hover:translate-x-0.5 transition-all" />
+          {href && (
+            <ArrowRight className="h-4 w-4 text-muted-foreground/30 transition-all group-hover:translate-x-0.5 group-hover:text-primary" />
           )}
         </div>
-        <p className="text-xl font-semibold tabular-nums tracking-tight">{value}</p>
-        {sub && <p className="text-[11px] text-muted-foreground/70">{sub}</p>}
-        {progress !== undefined && (
-          <div className="h-1 w-full rounded-full bg-muted overflow-hidden">
-            <div
-              className="h-full rounded-full bg-emerald-500 transition-all duration-700"
-              style={{ width: `${Math.min(progress, 100)}%` }}
-            />
-          </div>
+        <p className="mt-3 text-xs font-medium text-muted-foreground">{label}</p>
+        {loading ? (
+          <div className="mt-1.5 h-7 w-24 animate-pulse rounded bg-muted" />
+        ) : (
+          <p className="mt-0.5 text-2xl font-bold tabular-nums tracking-tight text-foreground">
+            {value}
+          </p>
         )}
+        {children && <div className="mt-auto pt-3">{children}</div>}
       </div>
     </Card>
   );
 
-  if (href) return <Link to={href}>{inner}</Link>;
+  if (href)
+    return (
+      <Link to={href} className="block h-full">
+        {inner}
+      </Link>
+    );
   return inner;
+}
+
+function Bar({ pct, color, caption }: { pct: number; color: string; caption: string }) {
+  return (
+    <div className="space-y-1">
+      <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+        <div
+          className={`h-full rounded-full ${color} transition-all duration-1000`}
+          style={{ width: `${Math.min(pct, 100)}%` }}
+        />
+      </div>
+      <p className="text-[11px] text-muted-foreground/70">{caption}</p>
+    </div>
+  );
+}
+
+function Legend({ color, label }: { color: string; label: string }) {
+  return (
+    <span className="flex items-center gap-1">
+      <span className={`h-1.5 w-1.5 rounded-full ${color}`} /> {label}
+    </span>
+  );
 }
 
 function fmtMoneyBR(n: number) {

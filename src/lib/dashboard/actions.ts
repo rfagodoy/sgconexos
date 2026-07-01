@@ -1,5 +1,23 @@
 import { createServerFn } from "@tanstack/react-start";
 import { query } from "@/db/client";
+import { CONEXO_COLUMNS } from "@/lib/conexos/columns-sql";
+
+// Junta as tabelas necessárias para as fórmulas RF007 financeiras (subconjunto
+// do JOIN da grade). Aliases (c/p/csa/cv/lic/fn/sp/od/rx) batem com columns-sql.
+const FINANCEIRO_FROM = `
+  from conexos c
+  join produtos p on p.id = c.produto_id
+  left join contratos csa on csa.id = c.contrato_id
+  left join funcoes fn on fn.id = c.funcao_id
+  left join reexibicoes rx on rx.id = c.reexibicao_id
+  left join licenciamentos lic on lic.id = c.licenciamento_id
+  left join contratos cv on cv.id = lic.contrato_id
+  left join situacoes_pagamento sp on sp.id = c.situacao_pagamento_id
+  left join origem_despesa od on od.id = c.origem_despesa_id
+`;
+// Somatórias que ESPELHAM as colunas calculadas da tela de Conexos (não os
+// campos brutos armazenados) — garante que o dashboard bata com o grid.
+const S = (colId: string) => `COALESCE(SUM(${CONEXO_COLUMNS[colId].expr}), 0)`;
 
 // Resumo do dashboard calculado por agregação no banco — não traz nenhuma
 // linha de conexos/contratos/produtos/pessoas para o cliente.
@@ -37,15 +55,15 @@ export const getDashboardResumo = createServerFn({ method: "GET" }).handler(
     const [cx, ct, pr, pe] = await Promise.all([
       query<ResumoRow>(`
         SELECT
-          COUNT(*)                                                          AS total,
-          SUM(CASE WHEN origem = 'VENDA'      THEN 1 ELSE 0 END)            AS venda,
-          SUM(CASE WHEN origem = 'REEXIBICAO' THEN 1 ELSE 0 END)            AS reexibicao,
-          SUM(CASE WHEN origem = 'IMPORTACAO' THEN 1 ELSE 0 END)            AS importacao,
-          COALESCE(SUM(total_pagar_reexibicao), 0)                          AS total_pagar_reex,
-          COALESCE(SUM(total_pagar_venda), 0)                              AS total_pagar_venda,
-          COALESCE(SUM(valor_pago), 0)                                     AS valor_pago,
-          (COALESCE(SUM(dc_bruto), 0) - COALESCE(SUM(dc_pagos), 0))         AS dc_aberto
-        FROM conexos
+          COUNT(*)                                                     AS total,
+          SUM(CASE WHEN c.origem = 'VENDA'      THEN 1 ELSE 0 END)      AS venda,
+          SUM(CASE WHEN c.origem = 'REEXIBICAO' THEN 1 ELSE 0 END)      AS reexibicao,
+          SUM(CASE WHEN c.origem = 'IMPORTACAO' THEN 1 ELSE 0 END)      AS importacao,
+          ${S("totalPagarReexibicao")}                                 AS total_pagar_reex,
+          ${S("totalPagarVenda")}                                      AS total_pagar_venda,
+          ${S("dcPagos")}                                              AS valor_pago,
+          ${S("dcEmAberto")}                                           AS dc_aberto
+        ${FINANCEIRO_FROM}
       `),
       query<ContagemRow>(`SELECT COUNT(*) AS n FROM contratos`),
       query<ContagemRow>(`SELECT COUNT(*) AS n FROM produtos`),
