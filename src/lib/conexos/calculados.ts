@@ -137,7 +137,9 @@ export function computeCalculados(i: CalculadosInput): Calculados {
   );
   const totalPagarVenda = r2(valorPagarVendaDirCriacao + valorPagarVendaElenco);
 
-  // 12-13. Variação.
+  // 12-13. Variação. `variacao` é armazenada como FATOR/FRAÇÃO (ex.: 0,20711189
+  // = 20,71%), aplicado direto ao total — mesma convenção do cliente
+  // (=[@Variação]*[@[Total...]]). Espelhado em columns-sql.ts (VAR_REEX/VAR_VENDA).
   const valorVariacaoReexibicao = r2(n(i.variacao) * totalPagarReexibicao);
   const valorVariacaoVenda = r2(n(i.variacao) * totalPagarVenda);
 

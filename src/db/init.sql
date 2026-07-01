@@ -184,7 +184,7 @@ CREATE INDEX contrato_partes_contrato_idx ON contrato_partes (contrato_id);
 
 CREATE TABLE produtos (
   id                   NVARCHAR(150)  NOT NULL CONSTRAINT pk_produtos PRIMARY KEY,
-  tipo_obra_id         NVARCHAR(150)  NOT NULL,
+  tipo_obra_id         NVARCHAR(150)  NULL,  -- opcional: import pode criar produto sem tipo de obra
   titulo               NVARCHAR(450)  NOT NULL,
   numero_capitulos     INT            NOT NULL,
   data_inicio_gravacao NVARCHAR(100)  NOT NULL,
@@ -273,6 +273,7 @@ CREATE TABLE conexos (
   numero_ap             NVARCHAR(150)  NULL,
   data_solicitacao      NVARCHAR(100)  NULL,
   data_base_atualizacao NVARCHAR(100)  NULL,
+  territorio_exibicao_id NVARCHAR(150) NULL,
   observacoes           NVARCHAR(MAX)  NULL,
   forma_participacao    NVARCHAR(450)  NULL,
   ordem                 NVARCHAR(150)  NULL,
@@ -288,6 +289,8 @@ CREATE TABLE conexos (
   total_pago_aplicacao                      FLOAT NULL,
   total_pago_aplicacao_elenco               FLOAT NULL,
   total_media_aplicacao_periodo             FLOAT NULL,
+  aplicacao_inicio                          FLOAT NULL,
+  aplicacao_termino                         FLOAT NULL,
   total_pagar_reexibicao                    FLOAT NULL,
   total_pagar_venda                         FLOAT NULL,
   valor_pagar_reexibicao_dir_criacao        FLOAT NULL,
@@ -318,7 +321,8 @@ CREATE TABLE conexos (
   CONSTRAINT fk_conexos_tipo_sol      FOREIGN KEY (tipo_solicitacao_id)   REFERENCES tipos_solicitacao (id),
   CONSTRAINT fk_conexos_situacao      FOREIGN KEY (situacao_pagamento_id) REFERENCES situacoes_pagamento (id),
   CONSTRAINT fk_conexos_indice        FOREIGN KEY (indice_reajuste_id)    REFERENCES indices_reajuste (id),
-  CONSTRAINT fk_conexos_empresa       FOREIGN KEY (empresa_contratada_id) REFERENCES pessoas (id)
+  CONSTRAINT fk_conexos_empresa       FOREIGN KEY (empresa_contratada_id) REFERENCES pessoas (id),
+  CONSTRAINT fk_conexos_territorio    FOREIGN KEY (territorio_exibicao_id) REFERENCES paises (id)
 );
 CREATE INDEX conexos_produto_origem_reex_idx ON conexos (produto_id, origem, reexibicao_id);
 CREATE INDEX conexos_produto_idx             ON conexos (produto_id);

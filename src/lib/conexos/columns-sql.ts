@@ -175,6 +175,8 @@ const REEX_PARCIAL = R2(
 // Totais, variação, atualizados.
 const TOTAL_REEX = R2(`${REEX_MEDIA} + ${REEX_PARCIAL} + ${REEX}`);
 const TOTAL_VENDA = R2(`${VENDA_DIR} + ${VENDA_ELENCO}`);
+// `variacao` é armazenada como FATOR/FRAÇÃO (0,20711189 = 20,71%), aplicado
+// direto ao total — convenção do cliente. Espelha calculados.ts (valorVariacao*).
 const VAR_REEX = R2(`${NZ("c.variacao")} * ${TOTAL_REEX}`);
 const VAR_VENDA = R2(`${NZ("c.variacao")} * ${TOTAL_VENDA}`);
 const ATU_REEX = R2(`${TOTAL_REEX} + ${VAR_REEX}`);
@@ -284,9 +286,21 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   // Conexo / manutenção (lookups do próprio conexo)
   situacao: ENUM("sp.nome"),
   tipoSolicitacao: ENUM("ts.nome"),
+  // Território de exibição (país do próprio conexo via c.territorio_exibicao_id).
+  territorioExibicao: ENUM("ptr.nome"),
+  // Data base de atualização (informada no conexo).
+  dataBaseAtualizacao: DATE("c.data_base_atualizacao"),
 
   // Conexo / financeiro (informado na manutenção)
   totalMediaAplicacaoPeriodo: MONEY("c.total_media_aplicacao_periodo", true),
+  aplicacaoInicio: MONEY("c.aplicacao_inicio", true),
+  aplicacaoTermino: MONEY("c.aplicacao_termino", true),
+  // Variação: armazenada como fração (0,20711189). Exibida como percentual
+  // (× 100 → 20,71%). No cálculo usa a fração direta (VAR_REEX/VAR_VENDA).
+  variacao: PERCENT("c.variacao * 100"),
+  // Média das últimas 12 retribuições e retribuição mensal (informados).
+  mediaUltimas12: MONEY("c.media_ultimas_12", true),
+  valorRetribuicaoMensal: MONEY("c.valor_retribuicao_mensal", true),
 
   // ── RF007: colunas calculadas (read-only; espelham calculados.ts) ─────────
   origemUnificada: T(ORIGEM_UNIFICADA),

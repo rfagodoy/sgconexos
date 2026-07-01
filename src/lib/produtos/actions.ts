@@ -48,7 +48,8 @@ const reexibicaoSchema = z.object({
 
 const produtoSchema = z.object({
   id: z.string(),
-  tipoObraId: z.string(),
+  // Opcional: importação pode criar produto sem tipo de obra (vazio/null).
+  tipoObraId: z.string().optional().nullable(),
   titulo: z.string(),
   numeroCapitulos: z.number(),
   dataInicioGravacao: z.string(),
@@ -74,7 +75,7 @@ const idSchema = z.object({ id: z.string() });
 
 type ProdutoRow = {
   id: string;
-  tipoObraId: string;
+  tipoObraId: string | null;
   titulo: string;
   numeroCapitulos: number;
   dataInicioGravacao: string;
@@ -183,7 +184,7 @@ function mapProduto(
 ): Produto {
   return {
     id: row.id,
-    tipoObraId: row.tipoObraId,
+    tipoObraId: row.tipoObraId ?? undefined,
     titulo: row.titulo,
     numeroCapitulos: row.numeroCapitulos,
     dataInicioGravacao: row.dataInicioGravacao,
@@ -266,7 +267,7 @@ export const upsertProduto = createServerFn({ method: "POST" })
            VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11);`,
         [
           data.id,
-          data.tipoObraId,
+          data.tipoObraId || null,
           data.titulo,
           data.numeroCapitulos,
           data.dataInicioGravacao,
@@ -643,7 +644,7 @@ export const bulkInsertProdutos = createServerFn({ method: "POST" })
       ],
       data.map((d) => [
         d.id,
-        d.tipoObraId,
+        d.tipoObraId || null,
         d.titulo,
         d.numeroCapitulos,
         d.dataInicioGravacao,

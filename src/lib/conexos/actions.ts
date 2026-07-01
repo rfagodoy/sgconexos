@@ -42,6 +42,7 @@ const conexoSchema = z.object({
   numeroAP: z.string().optional().nullable(),
   dataSolicitacao: z.string().optional().nullable(),
   dataBaseAtualizacao: z.string().optional().nullable(),
+  territorioExibicaoId: z.string().optional().nullable(),
   observacoes: z.string().optional().nullable(),
   formaParticipacao: z.string().optional().nullable(),
   ordem: z.string().optional().nullable(),
@@ -57,6 +58,8 @@ const conexoSchema = z.object({
   totalPagoAplicacao: z.number().optional().nullable(),
   totalPagoAplicacaoElenco: z.number().optional().nullable(),
   totalMediaAplicacaoPeriodo: z.number().optional().nullable(),
+  aplicacaoInicio: z.number().optional().nullable(),
+  aplicacaoTermino: z.number().optional().nullable(),
   totalPagarReexibicao: z.number().optional().nullable(),
   totalPagarVenda: z.number().optional().nullable(),
   valorPagarReexibicaoDirCriacao: z.number().optional().nullable(),
@@ -123,6 +126,7 @@ const CONEXO_COLS = [
   ["numeroAP", "numero_ap"],
   ["dataSolicitacao", "data_solicitacao"],
   ["dataBaseAtualizacao", "data_base_atualizacao"],
+  ["territorioExibicaoId", "territorio_exibicao_id"],
   ["observacoes", "observacoes"],
   ["formaParticipacao", "forma_participacao"],
   ["ordem", "ordem"],
@@ -138,6 +142,8 @@ const CONEXO_COLS = [
   ["totalPagoAplicacao", "total_pago_aplicacao"],
   ["totalPagoAplicacaoElenco", "total_pago_aplicacao_elenco"],
   ["totalMediaAplicacaoPeriodo", "total_media_aplicacao_periodo"],
+  ["aplicacaoInicio", "aplicacao_inicio"],
+  ["aplicacaoTermino", "aplicacao_termino"],
   ["totalPagarReexibicao", "total_pagar_reexibicao"],
   ["totalPagarVenda", "total_pagar_venda"],
   ["valorPagarReexibicaoDirCriacao", "valor_pagar_reexibicao_dir_criacao"],
@@ -188,6 +194,9 @@ const CONEXO_FLOAT_DB = new Set([
   "perc_calculado",
   "media_ultimas_12",
   "valor_retribuicao_mensal",
+  "aplicacao_inicio",
+  "aplicacao_termino",
+  "total_media_aplicacao_periodo",
   "total_pago_aplicacao",
   "total_pago_aplicacao_elenco",
   "total_pagar_reexibicao",
@@ -248,6 +257,7 @@ interface ConexoSelectRow {
   numeroAP: string | null;
   dataSolicitacao: string | null;
   dataBaseAtualizacao: string | null;
+  territorioExibicaoId: string | null;
   observacoes: string | null;
   formaParticipacao: string | null;
   ordem: string | null;
@@ -263,6 +273,8 @@ interface ConexoSelectRow {
   totalPagoAplicacao: number | null;
   totalPagoAplicacaoElenco: number | null;
   totalMediaAplicacaoPeriodo: number | null;
+  aplicacaoInicio: number | null;
+  aplicacaoTermino: number | null;
   totalPagarReexibicao: number | null;
   totalPagarVenda: number | null;
   valorPagarReexibicaoDirCriacao: number | null;
@@ -343,6 +355,7 @@ function mapConexo(row: ConexoSelectRow): Conexo {
     numeroAP: row.numeroAP ?? undefined,
     dataSolicitacao: row.dataSolicitacao ?? undefined,
     dataBaseAtualizacao: row.dataBaseAtualizacao ?? undefined,
+    territorioExibicaoId: row.territorioExibicaoId ?? undefined,
     observacoes: row.observacoes ?? undefined,
     formaParticipacao: row.formaParticipacao ?? undefined,
     ordem: row.ordem ?? undefined,
@@ -358,6 +371,8 @@ function mapConexo(row: ConexoSelectRow): Conexo {
     totalPagoAplicacao: row.totalPagoAplicacao ?? undefined,
     totalPagoAplicacaoElenco: row.totalPagoAplicacaoElenco ?? undefined,
     totalMediaAplicacaoPeriodo: row.totalMediaAplicacaoPeriodo ?? undefined,
+    aplicacaoInicio: row.aplicacaoInicio ?? undefined,
+    aplicacaoTermino: row.aplicacaoTermino ?? undefined,
     totalPagarReexibicao: row.totalPagarReexibicao ?? undefined,
     totalPagarVenda: row.totalPagarVenda ?? undefined,
     valorPagarReexibicaoDirCriacao: row.valorPagarReexibicaoDirCriacao ?? undefined,
@@ -424,6 +439,7 @@ function conexoToRow(c: z.infer<typeof conexoSchema>): Record<string, unknown> {
     numeroAP: c.numeroAP ?? null,
     dataSolicitacao: c.dataSolicitacao ?? null,
     dataBaseAtualizacao: c.dataBaseAtualizacao ?? null,
+    territorioExibicaoId: c.territorioExibicaoId ?? null,
     observacoes: c.observacoes ?? null,
     formaParticipacao: c.formaParticipacao ?? null,
     ordem: c.ordem ?? null,
@@ -439,6 +455,8 @@ function conexoToRow(c: z.infer<typeof conexoSchema>): Record<string, unknown> {
     totalPagoAplicacao: c.totalPagoAplicacao ?? null,
     totalPagoAplicacaoElenco: c.totalPagoAplicacaoElenco ?? null,
     totalMediaAplicacaoPeriodo: c.totalMediaAplicacaoPeriodo ?? null,
+    aplicacaoInicio: c.aplicacaoInicio ?? null,
+    aplicacaoTermino: c.aplicacaoTermino ?? null,
     totalPagarReexibicao: c.totalPagarReexibicao ?? null,
     totalPagarVenda: c.totalPagarVenda ?? null,
     valorPagarReexibicaoDirCriacao: c.valorPagarReexibicaoDirCriacao ?? null,
@@ -579,6 +597,7 @@ const CONEXO_FROM = `
   left join situacoes_pagamento sp on sp.id = c.situacao_pagamento_id
   left join tipos_solicitacao ts on ts.id = c.tipo_solicitacao_id
   left join origem_despesa od on od.id = c.origem_despesa_id
+  left join paises ptr on ptr.id = c.territorio_exibicao_id
   left join moedas msa on msa.id = csa.moeda_id
   left join paises psa on psa.id = csa.pais_origem_id
   left join indices_reajuste isa on isa.id = csa.indice_reajuste_id

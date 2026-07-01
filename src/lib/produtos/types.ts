@@ -47,7 +47,9 @@ export interface ReexibicaoItem {
 export interface Produto {
   id: string;
   // Seção Produto
-  tipoObraId: string;
+  /** Tipo de obra (FK). Opcional: a importação pode criar o produto sem tipo
+   *  quando a planilha não o informa; o cadastro manual continua exigindo. */
+  tipoObraId?: string;
   titulo: string;
   numeroCapitulos: number;
   dataInicioGravacao: string;

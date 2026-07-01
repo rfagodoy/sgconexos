@@ -49,6 +49,9 @@ export interface Conexo {
   numeroAP?: string;
   dataSolicitacao?: string;
   dataBaseAtualizacao?: string;
+  /** Território de exibição (FK para a tabela de países), informado na
+   *  manutenção do conexo. */
+  territorioExibicaoId?: string;
   observacoes?: string;
   formaParticipacao?: string;
   /** Override manual do campo "Ordem" (vem do produto por padrão). */
@@ -79,6 +82,10 @@ export interface Conexo {
    *  manutenção. Insumo de Perc. Calculado e Valor a Pagar - Reexibição
    *  (inclusive Parcial). */
   totalMediaAplicacaoPeriodo?: number;
+  /** Valor monetário de "Aplicação - Início" (informado na manutenção). */
+  aplicacaoInicio?: number;
+  /** Valor monetário de "Aplicação - Término" (informado na manutenção). */
+  aplicacaoTermino?: number;
 
   totalPagarReexibicao?: number;
   totalPagarVenda?: number;

@@ -44,6 +44,9 @@ const DIRECT_FIELDS: Record<string, DirectFieldMeta> = {
   // number
   totalPagoAplicacao: { conexoKey: "totalPagoAplicacao", type: "number" },
   totalPagoAplicacaoElenco: { conexoKey: "totalPagoAplicacaoElenco", type: "number" },
+  totalMediaAplicacaoPeriodo: { conexoKey: "totalMediaAplicacaoPeriodo", type: "number" },
+  aplicacaoInicio: { conexoKey: "aplicacaoInicio", type: "number" },
+  aplicacaoTermino: { conexoKey: "aplicacaoTermino", type: "number" },
   baseCalculo: { conexoKey: "baseCalculo", type: "number" },
   mediaCriacaoDirecao: { conexoKey: "mediaCriacaoDirecao", type: "number" },
   valorRetribuicaoMensal: { conexoKey: "valorRetribuicaoMensal", type: "number" },
@@ -90,6 +93,24 @@ const LABEL_TO_ORIGEM: Record<string, OrigemConexo> = {
   importação: "IMPORTACAO",
   IMPORTACAO: "IMPORTACAO",
 };
+
+// Deriva a OrigemConexo base (VENDA/REEXIBICAO/IMPORTACAO) a partir do rótulo da
+// coluna "Origem". Essa coluna é o cadastro "Origem da despesa", que tem
+// variações (ex.: "Reexibição Parcial - Obra", "Reexibição Parcial - Cláusula").
+// Casa primeiro pelo rótulo exato (compatibilidade) e depois por termo — mesma
+// regra do display (columns-sql.ts / resolveOrigemDespesa em derive.ts). O
+// próprio origemDespesaId continua sendo resolvido/criado via LOOKUP_FIELDS.
+function resolveOrigemBase(label: string): OrigemConexo | undefined {
+  const exact = LABEL_TO_ORIGEM[label];
+  if (exact) return exact;
+  // Os termos "venda"/"reexib"/"importa" já são substrings ASCII dos rótulos
+  // (mesmo acentuados), então basta comparar em minúsculas.
+  const norm = label.toLowerCase();
+  if (norm.includes("venda")) return "VENDA";
+  if (norm.includes("reexib")) return "REEXIBICAO";
+  if (norm.includes("importa")) return "IMPORTACAO";
+  return undefined;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Tipos públicos
@@ -664,26 +685,14 @@ export async function parseAndImportXLSX(
       if (!hasError) {
         const produto = produtoByTitulo.get(produtoName.toLowerCase());
 
-        // Produto inexistente → será criado na confirmação (exige Tipo de obra).
+        // Produto inexistente → será criado na confirmação. O Tipo de obra é
+        // OPCIONAL: se a planilha não informar, o produto é criado sem tipo.
         let produtoToCreate: ProdutoToCreate | undefined;
         if (!produto) {
           const produtoLower = produtoName.toLowerCase();
           const tipoObraNome = tipoObraColIdx >= 0 ? (row[tipoObraColIdx] ?? "").trim() : "";
           if (produtosNovosBatch.has(produtoLower)) {
             produtoToCreate = produtosNovosBatch.get(produtoLower);
-          } else if (!tipoObraNome) {
-            issues.push({
-              rowIndex,
-              colIndex:
-                tipoObraColIdx >= 0
-                  ? tipoObraColIdx + 1
-                  : produtoColIdx >= 0
-                    ? produtoColIdx + 1
-                    : undefined,
-              fieldId: "tipoObra",
-              message: `Para criar o produto "${produtoName}" é obrigatório informar o Tipo de obra.`,
-            });
-            hasError = true;
           } else {
             const numCapStr =
               numeroCapitulosColIdx >= 0 ? (row[numeroCapitulosColIdx] ?? "").trim() : "";
@@ -734,13 +743,15 @@ export async function parseAndImportXLSX(
           if (!empresaPessoa) hasError = true;
         }
 
-        const origem = LABEL_TO_ORIGEM[origemLabel];
+        const origem = resolveOrigemBase(origemLabel);
         if (!origem) {
           issues.push({
             rowIndex,
             colIndex: origemColIdx >= 0 ? origemColIdx + 1 : undefined,
             fieldId: "origemLabel",
-            message: `Origem "${origemLabel}" inválida. Use: Venda, Reexibição ou Importação.`,
+            message:
+              `Origem "${origemLabel}" inválida. Deve ser um valor de "Origem da despesa" ` +
+              `baseado em Venda, Reexibição (ex.: "Reexibição Parcial - Obra") ou Importação.`,
           });
           hasError = true;
         }

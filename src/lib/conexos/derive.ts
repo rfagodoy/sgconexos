@@ -124,10 +124,20 @@ export interface ConexoRow {
   // ── CONEXO / MANUTENÇÃO ────────────────────────────────────────────────────
   situacao: string;
   tipoSolicitacao: string;
+  /** Território de exibição (nome do país). */
+  territorioExibicao: string;
+  /** Data base - Atualização (informada no conexo). */
+  dataBaseAtualizacao: string | null;
 
   // ── CONEXO / FINANCEIRO (informado na manutenção) ─────────────────────────
   /** RF007: base "Total/Média – Aplicação/Período contratual". */
   totalMediaAplicacaoPeriodo: number | null;
+  aplicacaoInicio: number | null;
+  aplicacaoTermino: number | null;
+  /** Variação (%) informada — multiplicador de "Valor da Variação". */
+  variacao: number | null;
+  mediaUltimas12: number | null;
+  valorRetribuicaoMensal: number | null;
 
   // ── CALCULADOS (RF007) — derivados, read-only; ver calculados.ts ──────────
   tipoParticipacao: string;
@@ -383,8 +393,16 @@ export function buildRow(
 
     situacao: situacaoNome,
     tipoSolicitacao: nameOf(deps.tiposSolicitacao, c.tipoSolicitacaoId),
+    territorioExibicao: nameOf(deps.paises, c.territorioExibicaoId),
+    dataBaseAtualizacao: c.dataBaseAtualizacao ?? null,
 
     totalMediaAplicacaoPeriodo: c.totalMediaAplicacaoPeriodo ?? null,
+    aplicacaoInicio: c.aplicacaoInicio ?? null,
+    aplicacaoTermino: c.aplicacaoTermino ?? null,
+    // Fração no banco; exibida como % (× 100) na grade/preview.
+    variacao: c.variacao != null ? c.variacao * 100 : null,
+    mediaUltimas12: c.mediaUltimas12 ?? null,
+    valorRetribuicaoMensal: c.valorRetribuicaoMensal ?? null,
 
     // RF007 — calculados (espelhados em columns-sql.ts)
     tipoParticipacao: calc.tipoParticipacao,

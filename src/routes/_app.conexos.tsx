@@ -56,7 +56,7 @@ import {
   reloadProdutos,
 } from "@/lib/produtos/store";
 import { bulkInsertProdutos } from "@/lib/produtos/actions";
-import type { ElencoItem, LicenciamentoItem, Produto } from "@/lib/produtos/types";
+import type { ElencoItem, LicenciamentoItem, ReexibicaoItem, Produto } from "@/lib/produtos/types";
 import { usePessoas, updatePessoa, reloadPessoas } from "@/lib/pessoas/store";
 import { bulkInsertPessoas, updatePessoaFields } from "@/lib/pessoas/actions";
 import type { Pessoa } from "@/lib/pessoas/types";
@@ -611,8 +611,11 @@ function ConexosPage() {
         width: 160,
       },
       {
+        // Cliente = contratante (parte CONTRATANTE) do contrato — prioriza o
+        // contrato de venda/licenciamento. Renomeado de "Contratante" p/
+        // "Cliente" a pedido; o id técnico permanece estável (import/export/SQL).
         id: "contratante",
-        header: "Contratante",
+        header: "Cliente",
         type: "text",
         accessor: (r) => r.contratante,
         width: 200,
@@ -1012,6 +1015,63 @@ function ConexosPage() {
         type: "money",
         accessor: (r) => r.totalMediaAplicacaoPeriodo,
         width: 240,
+        editable: true,
+      },
+      {
+        id: "territorioExibicao",
+        header: "Território de exibição",
+        type: "enum",
+        accessor: (r) => r.territorioExibicao,
+        width: 190,
+        editable: true,
+        editOptions: paises.map((x) => ({ value: x.id, label: x.nome })),
+      },
+      {
+        id: "dataBaseAtualizacao",
+        header: "Data base - Atualização",
+        type: "date",
+        accessor: (r) => r.dataBaseAtualizacao,
+        width: 170,
+        editable: true,
+      },
+      {
+        id: "aplicacaoInicio",
+        header: "Aplicação - Início",
+        type: "money",
+        accessor: (r) => r.aplicacaoInicio,
+        width: 160,
+        editable: true,
+      },
+      {
+        id: "aplicacaoTermino",
+        header: "Aplicação - Término",
+        type: "money",
+        accessor: (r) => r.aplicacaoTermino,
+        width: 160,
+        editable: true,
+      },
+      {
+        id: "variacao",
+        header: "Variação",
+        type: "percent",
+        accessor: (r) => r.variacao,
+        width: 120,
+        editable: true,
+      },
+      {
+        id: "mediaUltimas12",
+        header: "Média Últimas 12 Retribuições - Aplicação",
+        type: "money",
+        accessor: (r) => r.mediaUltimas12,
+        width: 260,
+        editable: true,
+      },
+      {
+        id: "valorRetribuicaoMensal",
+        header: "Valor Retribuição Mensal",
+        type: "money",
+        accessor: (r) => r.valorRetribuicaoMensal,
+        width: 190,
         editable: true,
       },
 
@@ -1560,6 +1620,35 @@ function ConexosPage() {
       saveConexo({ totalMediaAplicacaoPeriodo: value === "" ? null : Number(value) });
       return;
     }
+    if (colId === "territorioExibicao") {
+      saveConexo({ territorioExibicaoId: (value as string) || null });
+      return;
+    }
+    if (colId === "dataBaseAtualizacao") {
+      saveConexo({ dataBaseAtualizacao: str(value) ?? null });
+      return;
+    }
+    if (colId === "aplicacaoInicio") {
+      saveConexo({ aplicacaoInicio: value === "" ? null : Number(value) });
+      return;
+    }
+    if (colId === "aplicacaoTermino") {
+      saveConexo({ aplicacaoTermino: value === "" ? null : Number(value) });
+      return;
+    }
+    if (colId === "variacao") {
+      // Exibida como % (× 100); grava como fração (÷ 100). Ex.: 20,71 → 0,2071.
+      saveConexo({ variacao: value === "" ? null : Number(value) / 100 });
+      return;
+    }
+    if (colId === "mediaUltimas12") {
+      saveConexo({ mediaUltimas12: value === "" ? null : Number(value) });
+      return;
+    }
+    if (colId === "valorRetribuicaoMensal") {
+      saveConexo({ valorRetribuicaoMensal: value === "" ? null : Number(value) });
+      return;
+    }
 
     // ── CONTRATO VENDA ────────────────────────────────────────────────────────
     if (colId === "contratoVendaInstrumento" || colId === "contratoVendaNumeroSUse") {
@@ -2015,6 +2104,9 @@ function ConexosPage() {
       };
       const tipoObraIdByNome = new Map<string, string>();
       const resolveTipoObraId = (nome: string): string => {
+        // Sem Tipo de obra na planilha → cria o produto sem tipo (id vazio, que
+        // o backend grava como NULL). Não cria um tipo de obra em branco.
+        if (!nome.trim()) return "";
         const low = nome.toLowerCase();
         const ex = tiposObra.find((t) => t.nome.toLowerCase() === low);
         if (ex) return ex.id;
@@ -2065,6 +2157,15 @@ function ConexosPage() {
         paisIdByNome.set(low, nova.id);
         lookupSaves.push(upsertPais({ data: nova }));
         return nova.id;
+      };
+      // Território de exibição: só CASA um país já cadastrado por nome. NÃO cria
+      // país novo — país é lookup de código manual (codigo NOT NULL); criar a
+      // partir de um texto livre falharia a persistência e quebraria a FK do
+      // conexo. Sem correspondência → conexo fica sem território.
+      const matchPaisId = (nome?: string): string | undefined => {
+        const n = (nome ?? "").trim().toLowerCase();
+        if (!n) return undefined;
+        return paises.find((p) => p.nome.toLowerCase() === n)?.id;
       };
       const indiceIdByNome = new Map<string, string>();
       const resolveIndiceId = (nome?: string): string | undefined => {
@@ -2155,6 +2256,59 @@ function ConexosPage() {
       // ── 3. CONTRATOS novos (montados em memória) ────────────────────────────
       const contratoIdByChave = new Map<string, string>();
       const contratosNovos: Contrato[] = [];
+      // Completa campos financeiros de um contrato já criado no lote sem
+      // sobrescrever valores bons — a planilha repete o contrato em várias
+      // linhas, e o % reexibição parcial pode só aparecer numa linha posterior.
+      const mergeContratoFinanceiro = (alvo: Contrato, extras: Partial<Contrato>) => {
+        if (extras.financeiroServicos) {
+          const cur = alvo.financeiroServicos;
+          alvo.financeiroServicos = {
+            percentualSobreReexibicao:
+              cur?.percentualSobreReexibicao ||
+              extras.financeiroServicos.percentualSobreReexibicao ||
+              0,
+            percentualSobreReexibicaoParcial:
+              cur?.percentualSobreReexibicaoParcial ??
+              extras.financeiroServicos.percentualSobreReexibicaoParcial,
+          };
+        }
+        if (extras.financeiroVenda && !alvo.financeiroVenda) {
+          alvo.financeiroVenda = extras.financeiroVenda;
+        }
+      };
+      // "s/n" (e variações) NÃO identificam um contrato — vários contratos
+      // distintos usam esse placeholder. Nesses casos deduplicamos pelo CONTEÚDO
+      // (instrumento/financeiro/vigências), senão contratos diferentes seriam
+      // fundidos (ex.: dois contratos de venda "s/n" com valores diferentes).
+      const isPlaceholderNum = (n: string) =>
+        /^s\s*\/?\s*n\.?(º|o)?$/i.test(n) || n.toLowerCase() === "sn" || n === "-";
+      const contratoContentKey = (tipo: string, extras: Partial<Contrato>) =>
+        `${tipo}|@conteudo|` +
+        JSON.stringify({
+          i: extras.instrumentoLicenciamento ?? "",
+          s: extras.numeroContratoSUseLicenciamento ?? "",
+          iv: extras.inicioVigencia ?? "",
+          tv: extras.terminoVigencia ?? "",
+          da: extras.dataAssinatura ?? "",
+          m: extras.moedaId ?? "",
+          p: extras.paisOrigemId ?? "",
+          ir: extras.indiceReajusteId ?? "",
+          fv: extras.financeiroVenda
+            ? [
+                extras.financeiroVenda.vendaBruta,
+                extras.financeiroVenda.taxaConversao,
+                extras.financeiroVenda.deducoes,
+                extras.financeiroVenda.percentualSobreVenda,
+                extras.financeiroVenda.percentualSobreVendaParcial,
+              ]
+            : null,
+          fs: extras.financeiroServicos
+            ? [
+                extras.financeiroServicos.percentualSobreReexibicao,
+                extras.financeiroServicos.percentualSobreReexibicaoParcial,
+              ]
+            : null,
+        });
       const resolveContratoId = (
         tipo: "SERVICOS_ARTISTICOS" | "VENDA",
         numero: string | undefined,
@@ -2162,12 +2316,24 @@ function ConexosPage() {
       ): string | undefined => {
         const num = (numero ?? "").trim();
         if (!num) return undefined;
-        const chave = `${tipo}|${num.toLowerCase()}`;
-        const ex = contratos.find(
-          (c) => c.tipoContrato === tipo && c.numeroContrato.toLowerCase() === num.toLowerCase(),
-        );
+        const placeholder = isPlaceholderNum(num);
+        const chave = placeholder
+          ? contratoContentKey(tipo, extras)
+          : `${tipo}|${num.toLowerCase()}`;
+        // Só casa contrato existente por número quando há número REAL — um
+        // placeholder ("s/n") não identifica um contrato específico.
+        const ex = placeholder
+          ? undefined
+          : contratos.find(
+              (c) => c.tipoContrato === tipo && c.numeroContrato.toLowerCase() === num.toLowerCase(),
+            );
         if (ex) return ex.id;
-        if (contratoIdByChave.has(chave)) return contratoIdByChave.get(chave);
+        if (contratoIdByChave.has(chave)) {
+          const cid = contratoIdByChave.get(chave)!;
+          const existing = contratosNovos.find((c) => c.id === cid);
+          if (existing) mergeContratoFinanceiro(existing, extras);
+          return cid;
+        }
         const cid = genId("c");
         contratoIdByChave.set(chave, cid);
         contratosNovos.push({
@@ -2187,9 +2353,10 @@ function ConexosPage() {
         return cid;
       };
 
-      // ── 4. PRODUTOS novos (elenco + licenciamentos) + refs por linha ────────
+      // ── 4. PRODUTOS novos (elenco + licenciamentos + reexibições) + refs ─────
       const elencoItemIdByRow = new Map<CreateRow, string>();
       const licenciamentoIdByRow = new Map<CreateRow, string>();
+      const reexibicaoIdByRow = new Map<CreateRow, string>();
       const contratoSAIdByRow = new Map<CreateRow, string | undefined>();
       const funcaoIdByRow = new Map<CreateRow, string | undefined>();
       const produtoIdByName = new Map<string, string>();
@@ -2210,6 +2377,8 @@ function ConexosPage() {
         const elenco: ElencoItem[] = [];
         const licenciamentos: LicenciamentoItem[] = [];
         const licIdByChave = new Map<string, string>();
+        const reexibicoes: ReexibicaoItem[] = [];
+        const reexIdByChave = new Map<string, string>();
 
         for (const row of rows) {
           const cells = row.cells ?? {};
@@ -2304,6 +2473,37 @@ function ConexosPage() {
             }
             licenciamentoIdByRow.set(row, lid);
           }
+
+          // Reexibição: cria a partir das colunas da planilha quando há Data da
+          // reexibição (obrigatória). Espelha o bloco de licenciamento; o conexo
+          // desta linha passa a apontar para a reexibição (reexibicaoIdByRow),
+          // preenchendo Data/Ordem/Orçamento/Capítulos/Data base na grade.
+          const rxData = cells.dataReexibicao
+            ? (parseDateISO(cells.dataReexibicao) ?? undefined)
+            : undefined;
+          if (rxData) {
+            const rxOrcamentoId = resolveOrcamentoId(cells.reexibicaoOrcamento);
+            const rxOrdem = cells.reexibicaoOrdem || undefined;
+            const rxDataBase = cells.reexibicaoDataBase
+              ? (parseDateISO(cells.reexibicaoDataBase) ?? undefined)
+              : undefined;
+            const rxCap = toNum(cells.capitulosReexibidos);
+            const rk = [rxData, rxOrdem, rxOrcamentoId, rxDataBase, rxCap].join("|");
+            let rid = reexIdByChave.get(rk);
+            if (!rid) {
+              rid = genId("rx");
+              reexibicoes.push({
+                id: rid,
+                data: rxData,
+                orcamentoId: rxOrcamentoId,
+                ordem: rxOrdem,
+                dataBase: rxDataBase,
+                capitulosReexibidos: rxCap != null ? Math.round(rxCap) : undefined,
+              });
+              reexIdByChave.set(rk, rid);
+            }
+            reexibicaoIdByRow.set(row, rid);
+          }
         }
 
         const pid = genId("pr");
@@ -2320,7 +2520,7 @@ function ConexosPage() {
           totalPagoElenco: pc.totalPagoElenco,
           elenco,
           licenciamentos,
-          reexibicoes: [],
+          reexibicoes,
           status: "ATIVO",
           criadoEm: nowISO,
           atualizadoEm: nowISO,
@@ -2353,6 +2553,9 @@ function ConexosPage() {
           funcaoId: funcaoIdByRow.get(c) ?? "",
           papel: c.fields.papel ?? "",
           licenciamentoId: licenciamentoIdByRow.get(c),
+          reexibicaoId: reexibicaoIdByRow.get(c),
+          // Território: casa país existente por nome (match-only, sem criar).
+          territorioExibicaoId: matchPaisId(c.cells?.territorioExibicao),
           id: cid,
           criadoEm: nowISO,
         } as Conexo);
