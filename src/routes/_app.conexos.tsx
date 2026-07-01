@@ -1934,53 +1934,81 @@ function ConexosPage() {
   };
 
   // ── IMPORTAÇÃO XLS ────────────────────────────────────────────────────────
+  // Cronômetro (diagnóstico): tempo de leitura da planilha e de listConexos,
+  // exibidos junto do tempo de aplicar no toast final.
+  const importTimingRef = useRef({ readMs: 0, listMs: 0 });
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     e.target.value = "";
-    const buffer = await file.arrayBuffer();
-    // A importação ainda precisa do dataset completo para dedup/matching —
-    // buscado sob demanda (não fica em memória reativa). Entrega 4 move isto
-    // inteiramente para o servidor.
-    const conexos = await listConexos();
-    const result = await parseAndImportXLSX(buffer, {
-      conexos,
-      produtos,
-      pessoas,
-      tiposSolicitacao: tiposSol,
-      situacoes,
-      origemDespesa: origens,
-      indices,
-      tiposObra,
-      createLookup: {
-        tiposSolicitacao: (nome) => tiposSolicitacaoStore.create({ nome }),
-        situacoes: (nome) => situacoesPagamentoStore.create({ nome }),
-        origemDespesa: (nome) => origemDespesaStore.create({ nome }),
-        indices: (nome) => indicesReajusteStore.create({ nome }),
-      },
-    });
-    setImportResult(result);
-    if (result.errorBuffer) {
-      const blob = new Blob([result.errorBuffer], {
-        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    // Feedback durante a LEITURA da planilha (a barra de progresso só aparece na
+    // fase de aplicar). Sem isto, arquivos grandes parecem "travados".
+    const mb = (file.size / 1024 / 1024).toFixed(1);
+    const tid = toast.loading(`Processando planilha "${file.name}" (${mb} MB)…`);
+    try {
+      const buffer = await file.arrayBuffer();
+      // A importação ainda precisa do dataset completo para dedup/matching —
+      // buscado sob demanda (não fica em memória reativa). Entrega 4 move isto
+      // inteiramente para o servidor.
+      const tList0 = performance.now();
+      const conexos = await listConexos();
+      const listMs = performance.now() - tList0;
+      const tRead0 = performance.now();
+      const result = await parseAndImportXLSX(buffer, {
+        conexos,
+        produtos,
+        pessoas,
+        tiposSolicitacao: tiposSol,
+        situacoes,
+        origemDespesa: origens,
+        indices,
+        tiposObra,
+        createLookup: {
+          tiposSolicitacao: (nome) => tiposSolicitacaoStore.create({ nome }),
+          situacoes: (nome) => situacoesPagamentoStore.create({ nome }),
+          origemDespesa: (nome) => origemDespesaStore.create({ nome }),
+          indices: (nome) => indicesReajusteStore.create({ nome }),
+        },
       });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `conexos-erros-${new Date().toISOString().slice(0, 10)}.xlsx`;
-      a.click();
-      URL.revokeObjectURL(url);
-      toast.error(`${result.issues.length} erro(s) encontrado(s). Arquivo com destaques baixado.`);
-    } else if (result.toCreate.length > 0 || result.toUpdate.length > 0) {
-      setImportDialogOpen(true);
-    } else {
-      toast.info("Nenhuma alteração encontrada no arquivo.");
+      const readMs = performance.now() - tRead0;
+      importTimingRef.current = { readMs, listMs };
+      console.log(
+        `[import] leitura planilha: ${(readMs / 1000).toFixed(1)}s | listConexos: ${(listMs / 1000).toFixed(1)}s`,
+      );
+      toast.dismiss(tid);
+      setImportResult(result);
+      if (result.errorBuffer) {
+        const blob = new Blob([result.errorBuffer], {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `conexos-erros-${new Date().toISOString().slice(0, 10)}.xlsx`;
+        a.click();
+        URL.revokeObjectURL(url);
+        toast.error(
+          `${result.issues.length} erro(s) encontrado(s). Arquivo com destaques baixado.`,
+        );
+      } else if (result.toCreate.length > 0 || result.toUpdate.length > 0) {
+        setImportDialogOpen(true);
+      } else {
+        toast.info("Nenhuma alteração encontrada no arquivo.");
+      }
+    } catch (err) {
+      toast.dismiss(tid);
+      console.error("[import] falha ao processar planilha:", err);
+      toast.error(
+        "Falha ao processar a planilha (arquivo muito grande ou fora do formato). " +
+          "Divida em arquivos menores e tente novamente.",
+      );
     }
   };
 
   const handleImportConfirm = async () => {
     if (!importResult) return;
     setImportApplying(true);
+    const tApply0 = performance.now();
 
     const nowISO = new Date().toISOString();
     let idSeq = 0;
@@ -2661,7 +2689,17 @@ function ConexosPage() {
       let msg = `Importação concluída: ${conexosNovos.length} conexo(s) criado(s), ${atualizados} atualizado(s)`;
       if (produtosNovos.length > 0) msg += `, ${produtosNovos.length} produto(s) novo(s)`;
       if (pessoasNovas.length > 0) msg += `, ${pessoasNovas.length} pessoa(s) nova(s)`;
-      toast.success(msg + ".");
+      const applyMs = performance.now() - tApply0;
+      const { readMs, listMs } = importTimingRef.current;
+      const s = (ms: number) => (ms / 1000).toFixed(0);
+      console.log(
+        `[import] TEMPOS — leitura: ${s(readMs)}s | listConexos: ${s(listMs)}s | aplicar: ${s(applyMs)}s`,
+      );
+      toast.success(
+        `${msg}. Tempos → leitura ${s(readMs)}s · aplicar ${s(applyMs)}s` +
+          (listMs > 1000 ? ` · listar ${s(listMs)}s` : ""),
+        { duration: 15000 },
+      );
     } catch (err) {
       console.error("[import] falha ao aplicar:", err);
       setImportProgress(null);
