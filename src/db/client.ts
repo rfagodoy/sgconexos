@@ -177,6 +177,7 @@ export type BulkColumnType =
   | "nvarchar"
   | "nvarcharmax"
   | "float"
+  | "decimal"
   | "bit"
   | "int"
   | "datetimeoffset";
@@ -196,6 +197,8 @@ function resolveBulkType(t: BulkColumnType) {
       return sql.NVarChar(450);
     case "float":
       return sql.Float;
+    case "decimal":
+      return sql.Decimal(18, 9);
     case "bit":
       return sql.Bit;
     case "int":

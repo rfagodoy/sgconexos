@@ -662,7 +662,7 @@ const REEX_BULK: BulkColumn[] = [
   { name: "orcamento_id", type: "nvarchar", nullable: true },
   { name: "ordem", type: "nvarchar", nullable: true },
   { name: "data_base", type: "nvarchar", nullable: true },
-  { name: "capitulos_reexibidos", type: "int", nullable: true },
+  { name: "capitulos_reexibidos", type: "decimal", nullable: true },
   { name: "canal", type: "nvarchar", nullable: true },
   { name: "horario", type: "nvarchar", nullable: true },
   { name: "observacoes", type: "nvarcharmax", nullable: true },

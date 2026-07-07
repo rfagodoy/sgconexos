@@ -293,8 +293,8 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
 
   // Conexo / financeiro (informado na manutenção)
   totalMediaAplicacaoPeriodo: MONEY("c.total_media_aplicacao_periodo", true),
-  aplicacaoInicio: MONEY("c.aplicacao_inicio", true),
-  aplicacaoTermino: MONEY("c.aplicacao_termino", true),
+  aplicacaoInicio: DATE("c.aplicacao_inicio"),
+  aplicacaoTermino: DATE("c.aplicacao_termino"),
   // Variação: armazenada como fração (0,20711189). Exibida como percentual
   // (× 100 → 20,71%). No cálculo usa a fração direta (VAR_REEX/VAR_VENDA).
   variacao: PERCENT("c.variacao * 100"),

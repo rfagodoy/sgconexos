@@ -33,7 +33,6 @@ const reexibicaoItem = z.object({
   dataBase: z.string().min(1, "Data base obrigatória"),
   capitulosReexibidos: z
     .number({ invalid_type_error: "Informe os capítulos reexibidos" })
-    .int()
     .min(1, "Mínimo 1")
     .max(99999, "Máximo 99999"),
   canal: z.string().max(50).optional(),

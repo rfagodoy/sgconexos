@@ -975,6 +975,7 @@ function ConexosPage() {
         id: "capitulosReexibidos",
         header: "Capítulos reexibidos",
         type: "number",
+        decimals: 9,
         accessor: (r) => r.capitulosReexibidos,
         width: 160,
         editable: true,
@@ -1037,7 +1038,7 @@ function ConexosPage() {
       {
         id: "aplicacaoInicio",
         header: "Aplicação - Início",
-        type: "money",
+        type: "date",
         accessor: (r) => r.aplicacaoInicio,
         width: 160,
         editable: true,
@@ -1045,7 +1046,7 @@ function ConexosPage() {
       {
         id: "aplicacaoTermino",
         header: "Aplicação - Término",
-        type: "money",
+        type: "date",
         accessor: (r) => r.aplicacaoTermino,
         width: 160,
         editable: true,
@@ -1054,6 +1055,7 @@ function ConexosPage() {
         id: "variacao",
         header: "Variação",
         type: "percent",
+        decimals: 9,
         accessor: (r) => r.variacao,
         width: 120,
         editable: true,
@@ -1108,6 +1110,7 @@ function ConexosPage() {
         id: "percCalculado",
         header: "Perc. Calculado",
         type: "number",
+        decimals: 9,
         accessor: (r) => r.percCalculado,
         width: 130,
       },
@@ -1629,11 +1632,11 @@ function ConexosPage() {
       return;
     }
     if (colId === "aplicacaoInicio") {
-      saveConexo({ aplicacaoInicio: value === "" ? null : Number(value) });
+      saveConexo({ aplicacaoInicio: str(value) ?? null });
       return;
     }
     if (colId === "aplicacaoTermino") {
-      saveConexo({ aplicacaoTermino: value === "" ? null : Number(value) });
+      saveConexo({ aplicacaoTermino: str(value) ?? null });
       return;
     }
     if (colId === "variacao") {
@@ -2268,13 +2271,19 @@ function ConexosPage() {
         const obs = (g("Observacoes") ?? "").trim();
         if (obs) extras.observacoes = obs;
         // Partes vêm de colunas UNIFICADAS (uma só Contratante/Contratada/
-        // Interveniente para os dois tipos de contrato) — aplicadas a ambos.
+        // Interveniente). CONTRATADA/INTERVENIENTE valem para os dois contratos
+        // (a produtora contratada é parte legítima do SA e do Venda). Já o
+        // "Cliente" (CONTRATANTE) é o COMPRADOR da venda — pertence SÓ ao
+        // contrato de Venda. Aplicá-lo também ao contrato de Serviços
+        // Artísticos faria o cliente vazar para conexos de reexibição que
+        // compartilham o MESMO nº de contrato SA (dedup por número), pois a
+        // grade cai no contratante do SA quando não há contrato de Venda.
         const partes: ParteContrato[] = [];
         const addParte = (nome: string | undefined, papel: ParteContrato["papel"]) => {
           const pid = resolvePartePessoaId(nome);
           if (pid) partes.push({ pessoaId: pid, papel });
         };
-        addParte(cells.contratante, "CONTRATANTE");
+        if (grp === "contratoVenda") addParte(cells.contratante, "CONTRATANTE");
         addParte(cells.contratada, "CONTRATADA");
         addParte(cells.interveniente, "INTERVENIENTE");
         if (partes.length) extras.partes = partes;
@@ -2284,10 +2293,14 @@ function ConexosPage() {
       // ── 3. CONTRATOS novos (montados em memória) ────────────────────────────
       const contratoIdByChave = new Map<string, string>();
       const contratosNovos: Contrato[] = [];
-      // Completa campos financeiros de um contrato já criado no lote sem
-      // sobrescrever valores bons — a planilha repete o contrato em várias
-      // linhas, e o % reexibição parcial pode só aparecer numa linha posterior.
-      const mergeContratoFinanceiro = (alvo: Contrato, extras: Partial<Contrato>) => {
+      // Completa campos de um contrato já criado no lote sem sobrescrever
+      // valores bons — a planilha repete o MESMO contrato em várias linhas, e um
+      // campo pode só vir preenchido numa linha POSTERIOR (ex.: o contrato SA é
+      // criado por uma linha de Venda com o Índice em branco, e o Índice só
+      // aparece na linha de Reexibição seguinte). O backfill vale para o
+      // financeiro E para os demais escalares/partes: preenche só o que estava
+      // vazio, nunca troca um valor já presente.
+      const mergeContrato = (alvo: Contrato, extras: Partial<Contrato>) => {
         if (extras.financeiroServicos) {
           const cur = alvo.financeiroServicos;
           alvo.financeiroServicos = {
@@ -2303,6 +2316,24 @@ function ConexosPage() {
         if (extras.financeiroVenda && !alvo.financeiroVenda) {
           alvo.financeiroVenda = extras.financeiroVenda;
         }
+        // Índice de reajuste, país, vigências, data de assinatura e observações:
+        // só preenche quando ainda estão vazios no contrato do lote.
+        if (extras.indiceReajusteId && !alvo.indiceReajusteId)
+          alvo.indiceReajusteId = extras.indiceReajusteId;
+        if (extras.paisOrigemId && !alvo.paisOrigemId) alvo.paisOrigemId = extras.paisOrigemId;
+        if (extras.inicioVigencia && !alvo.inicioVigencia)
+          alvo.inicioVigencia = extras.inicioVigencia;
+        if (extras.terminoVigencia && !alvo.terminoVigencia)
+          alvo.terminoVigencia = extras.terminoVigencia;
+        if (extras.dataAssinatura && !alvo.dataAssinatura)
+          alvo.dataAssinatura = extras.dataAssinatura;
+        if (extras.observacoes && !alvo.observacoes) alvo.observacoes = extras.observacoes;
+        // Moeda tem DEFAULT (moedaPadraoId) na criação; só troca se ainda for o
+        // default e a linha posterior trouxer uma moeda real.
+        if (extras.moedaId && (!alvo.moedaId || alvo.moedaId === moedaPadraoId))
+          alvo.moedaId = extras.moedaId;
+        // Partes: preenche apenas quando o contrato ainda não tinha nenhuma.
+        if (extras.partes?.length && !alvo.partes?.length) alvo.partes = extras.partes;
       };
       // "s/n" (e variações) NÃO identificam um contrato — vários contratos
       // distintos usam esse placeholder. Nesses casos deduplicamos pelo CONTEÚDO
@@ -2359,7 +2390,7 @@ function ConexosPage() {
         if (contratoIdByChave.has(chave)) {
           const cid = contratoIdByChave.get(chave)!;
           const existing = contratosNovos.find((c) => c.id === cid);
-          if (existing) mergeContratoFinanceiro(existing, extras);
+          if (existing) mergeContrato(existing, extras);
           return cid;
         }
         const cid = genId("c");
@@ -2526,7 +2557,7 @@ function ConexosPage() {
                 orcamentoId: rxOrcamentoId,
                 ordem: rxOrdem,
                 dataBase: rxDataBase,
-                capitulosReexibidos: rxCap != null ? Math.round(rxCap) : undefined,
+                capitulosReexibidos: rxCap ?? undefined,
               });
               reexIdByChave.set(rk, rid);
             }

@@ -132,8 +132,8 @@ export interface ConexoRow {
   // ── CONEXO / FINANCEIRO (informado na manutenção) ─────────────────────────
   /** RF007: base "Total/Média – Aplicação/Período contratual". */
   totalMediaAplicacaoPeriodo: number | null;
-  aplicacaoInicio: number | null;
-  aplicacaoTermino: number | null;
+  aplicacaoInicio: string | null;
+  aplicacaoTermino: string | null;
   /** Variação (%) informada — multiplicador de "Valor da Variação". */
   variacao: number | null;
   mediaUltimas12: number | null;

@@ -82,10 +82,10 @@ export interface Conexo {
    *  manutenção. Insumo de Perc. Calculado e Valor a Pagar - Reexibição
    *  (inclusive Parcial). */
   totalMediaAplicacaoPeriodo?: number;
-  /** Valor monetário de "Aplicação - Início" (informado na manutenção). */
-  aplicacaoInicio?: number;
-  /** Valor monetário de "Aplicação - Término" (informado na manutenção). */
-  aplicacaoTermino?: number;
+  /** Data de "Aplicação - Início" (ISO YYYY-MM-DD; informado na manutenção). */
+  aplicacaoInicio?: string;
+  /** Data de "Aplicação - Término" (ISO YYYY-MM-DD; informado na manutenção). */
+  aplicacaoTermino?: string;
 
   totalPagarReexibicao?: number;
   totalPagarVenda?: number;

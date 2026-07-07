@@ -58,8 +58,8 @@ const conexoSchema = z.object({
   totalPagoAplicacao: z.number().optional().nullable(),
   totalPagoAplicacaoElenco: z.number().optional().nullable(),
   totalMediaAplicacaoPeriodo: z.number().optional().nullable(),
-  aplicacaoInicio: z.number().optional().nullable(),
-  aplicacaoTermino: z.number().optional().nullable(),
+  aplicacaoInicio: z.string().optional().nullable(),
+  aplicacaoTermino: z.string().optional().nullable(),
   totalPagarReexibicao: z.number().optional().nullable(),
   totalPagarVenda: z.number().optional().nullable(),
   valorPagarReexibicaoDirCriacao: z.number().optional().nullable(),
@@ -194,8 +194,6 @@ const CONEXO_FLOAT_DB = new Set([
   "perc_calculado",
   "media_ultimas_12",
   "valor_retribuicao_mensal",
-  "aplicacao_inicio",
-  "aplicacao_termino",
   "total_media_aplicacao_periodo",
   "total_pago_aplicacao",
   "total_pago_aplicacao_elenco",
@@ -273,8 +271,8 @@ interface ConexoSelectRow {
   totalPagoAplicacao: number | null;
   totalPagoAplicacaoElenco: number | null;
   totalMediaAplicacaoPeriodo: number | null;
-  aplicacaoInicio: number | null;
-  aplicacaoTermino: number | null;
+  aplicacaoInicio: string | null;
+  aplicacaoTermino: string | null;
   totalPagarReexibicao: number | null;
   totalPagarVenda: number | null;
   valorPagarReexibicaoDirCriacao: number | null;

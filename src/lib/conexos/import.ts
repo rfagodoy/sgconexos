@@ -330,6 +330,18 @@ export function parseDateISO(v: string): string | null {
     const d = new Date(iso);
     return Number.isNaN(d.getTime()) ? null : iso;
   }
+  // Serial do Excel: célula numérica NÃO formatada como data chega como número
+  // puro (ex.: "42290" ou "41938,95833"). Converte contando dias a partir de
+  // 1899-12-30 (época do Excel; a parte fracionária = hora, descartada).
+  // Ex.: 42290 → 2015-10-13. Só datas plausíveis (1..2958465 ≈ ano 9999).
+  if (/^\d+(?:[.,]\d+)?$/.test(v)) {
+    const serial = Number(v.replace(",", "."));
+    if (Number.isFinite(serial) && serial >= 1 && serial < 2958466) {
+      const ms = Math.floor(serial) * 86400000 + Date.UTC(1899, 11, 30);
+      const d = new Date(ms);
+      return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+    }
+  }
   return null;
 }
 

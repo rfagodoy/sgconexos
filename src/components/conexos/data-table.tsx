@@ -26,6 +26,9 @@ export interface ColumnDef<T> {
   totalizer?: boolean;
   enumOptions?: string[];
   render?: (row: T) => React.ReactNode;
+  /** Número fixo de casas decimais na exibição (money/number/percent).
+   *  Quando omitido: money/percent usam 2 casas e number usa o padrão do locale. */
+  decimals?: number;
   tooltip?: string;
   editable?: boolean;
   editOptions?: { value: string; label: string }[];
@@ -112,17 +115,24 @@ export interface DataTableProps<T> {
 
 // ─── FORMATADORES ────────────────────────────────────────────────────────────
 
-const fmtMoney = (n: unknown) =>
+const fmtMoney = (n: unknown, decimals = 2) =>
   typeof n === "number" && Number.isFinite(n)
-    ? n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    ? n.toLocaleString("pt-BR", { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
     : "—";
 
-const fmtNumber = (n: unknown) =>
-  typeof n === "number" && Number.isFinite(n) ? n.toLocaleString("pt-BR") : "—";
-
-const fmtPercent = (n: unknown) =>
+const fmtNumber = (n: unknown, decimals?: number) =>
   typeof n === "number" && Number.isFinite(n)
-    ? `${n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`
+    ? n.toLocaleString(
+        "pt-BR",
+        decimals != null
+          ? { minimumFractionDigits: decimals, maximumFractionDigits: decimals }
+          : undefined,
+      )
+    : "—";
+
+const fmtPercent = (n: unknown, decimals = 2) =>
+  typeof n === "number" && Number.isFinite(n)
+    ? `${n.toLocaleString("pt-BR", { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}%`
     : "—";
 
 const fmtDate = (s: unknown) => {
@@ -138,14 +148,14 @@ const fmtDate = (s: unknown) => {
 
 const fmtText = (s: unknown) => (s == null || s === "" ? "—" : String(s));
 
-function defaultFormatter(type: ColumnType, v: unknown): string {
+function defaultFormatter(type: ColumnType, v: unknown, decimals?: number): string {
   switch (type) {
     case "money":
-      return fmtMoney(v);
+      return fmtMoney(v, decimals ?? 2);
     case "number":
-      return fmtNumber(v);
+      return fmtNumber(v, decimals);
     case "percent":
-      return fmtPercent(v);
+      return fmtPercent(v, decimals ?? 2);
     case "date":
       return fmtDate(v);
     default:
@@ -725,7 +735,7 @@ export function DataTable<T>({
           const v = c.accessor(row);
           if (v == null) return false;
           if (String(v).toLowerCase().includes(q)) return true;
-          return String(defaultFormatter(c.type, v)).toLowerCase().includes(q);
+          return String(defaultFormatter(c.type, v, c.decimals)).toLowerCase().includes(q);
         });
         if (!hit) return false;
       }
@@ -883,7 +893,7 @@ export function DataTable<T>({
       if (!row) return;
       const raw = col.accessor(row);
       clipRef.current = { rawValue: raw, colType: col.type };
-      const formatted = defaultFormatter(col.type, raw);
+      const formatted = defaultFormatter(col.type, raw, col.decimals);
       navigator.clipboard.writeText(formatted === "—" ? "" : formatted).catch(() => {});
       e.preventDefault();
     }
@@ -1119,7 +1129,9 @@ export function DataTable<T>({
                     const v = col.accessor(row);
                     const isEditing = editingCell?.rowId === rid && editingCell?.colId === col.id;
                     const isFocused = focusedCell?.rowId === rid && focusedCell?.colId === col.id;
-                    const content = col.render ? col.render(row) : defaultFormatter(col.type, v);
+                    const content = col.render
+                      ? col.render(row)
+                      : defaultFormatter(col.type, v, col.decimals);
                     const isNumeric =
                       col.type === "money" || col.type === "number" || col.type === "percent";
                     return (
@@ -1235,7 +1247,7 @@ export function DataTable<T>({
                     {i === 0 ? (
                       <span className="text-xs text-muted-foreground">Totais</span>
                     ) : col.totalizer ? (
-                      defaultFormatter(col.type, totals[col.id])
+                      defaultFormatter(col.type, totals[col.id], col.decimals)
                     ) : null}
                   </td>
                 ))}
