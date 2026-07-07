@@ -6,6 +6,8 @@ import {
   execute,
   withTransaction,
   bulkInsert,
+  getPool,
+  sql,
   type BulkColumn,
 } from "@/db/client";
 import type { Conexo, ConexoAudit, OrigemConexo } from "./types";
@@ -94,6 +96,8 @@ const auditSchema = z.object({
   usuarioNome: z.string().optional().nullable(),
   tipo: z.enum(["GERACAO", "IMPORTACAO", "COMPLEMENTO", "ATUALIZACAO"]).optional().nullable(),
   arquivoNome: z.string().optional().nullable(),
+  arquivoTamanho: z.number().int().optional().nullable(),
+  arquivoHash: z.string().optional().nullable(),
   erros: z.number().int().optional().nullable(),
   avisos: z.number().int().optional().nullable(),
 });
@@ -178,6 +182,8 @@ const AUDIT_COLS = [
   ["usuarioNome", "usuario_nome"],
   ["tipo", "tipo"],
   ["arquivoNome", "arquivo_nome"],
+  ["arquivoTamanho", "arquivo_tamanho"],
+  ["arquivoHash", "arquivo_hash"],
   ["erros", "erros"],
   ["avisos", "avisos"],
 ] as const satisfies ReadonlyArray<readonly [string, string]>;
@@ -304,6 +310,8 @@ interface AuditSelectRow {
   usuarioNome: string | null;
   tipo: string | null;
   arquivoNome: string | null;
+  arquivoTamanho: number | null;
+  arquivoHash: string | null;
   erros: number | null;
   avisos: number | null;
 }
@@ -404,6 +412,8 @@ function mapAudit(row: AuditSelectRow): ConexoAudit {
     usuarioNome: row.usuarioNome ?? undefined,
     tipo: (row.tipo as ConexoAudit["tipo"]) ?? undefined,
     arquivoNome: row.arquivoNome ?? undefined,
+    arquivoTamanho: row.arquivoTamanho ?? undefined,
+    arquivoHash: row.arquivoHash ?? undefined,
     erros: row.erros ?? undefined,
     avisos: row.avisos ?? undefined,
   };
@@ -502,6 +512,8 @@ function auditToRow(a: z.infer<typeof auditSchema>): Record<string, unknown> {
     usuarioNome: a.usuarioNome ?? null,
     tipo: a.tipo ?? null,
     arquivoNome: a.arquivoNome ?? null,
+    arquivoTamanho: a.arquivoTamanho ?? null,
+    arquivoHash: a.arquivoHash ?? null,
     erros: a.erros ?? null,
     avisos: a.avisos ?? null,
   };
@@ -915,6 +927,44 @@ export const listConexosAudit = createServerFn({ method: "GET" })
       [data.limit ?? 1000],
     );
     return rows.map(mapAudit);
+  });
+
+// Guarda o conteúdo binário da planilha de uma carga, ligado ao log de
+// auditoria (audit_id). Recebe o arquivo em base64; grava como VARBINARY(MAX).
+// Insert-ignore: reenvio do mesmo audit_id não duplica nem sobrescreve.
+export const saveConexoAuditArquivo = createServerFn({ method: "POST" })
+  .validator(z.object({ auditId: z.string().min(1), conteudoBase64: z.string() }))
+  .handler(async ({ data }) => {
+    const buf = Buffer.from(data.conteudoBase64, "base64");
+    const pool = await getPool();
+    await pool
+      .request()
+      .input("id", sql.NVarChar(150), data.auditId)
+      .input("conteudo", sql.VarBinary(sql.MAX), buf)
+      .query(
+        `insert into conexos_audit_arquivo (audit_id, conteudo)
+         select @id, @conteudo
+         where not exists (select 1 from conexos_audit_arquivo where audit_id = @id)`,
+      );
+  });
+
+// Devolve a planilha guardada de uma carga (para download na tela de
+// auditoria). Retorna null quando não há arquivo associado ao log.
+export const getConexoAuditArquivo = createServerFn({ method: "GET" })
+  .validator(z.object({ auditId: z.string().min(1) }))
+  .handler(async ({ data }) => {
+    const row = await queryOne<{ conteudo: Buffer; nome: string | null }>(
+      `select af.conteudo, a.arquivo_nome as nome
+         from conexos_audit_arquivo af
+         join conexos_audit a on a.id = af.audit_id
+        where af.audit_id = @p0`,
+      [data.auditId],
+    );
+    if (!row) return null;
+    return {
+      nome: row.nome ?? "carga.xlsx",
+      conteudoBase64: Buffer.from(row.conteudo).toString("base64"),
+    };
   });
 
 export const upsertConexo = createServerFn({ method: "POST" })

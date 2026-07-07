@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   ScrollText,
@@ -41,6 +41,8 @@ import type { Conexo, ConexoAudit } from "@/lib/conexos/types";
 import {
   bulkInsertConexos,
   bulkInsertAudit,
+  saveConexoAuditArquivo,
+  getConexoAuditArquivo,
   listConexos,
   listConexosPage,
   reserveConexoIds,
@@ -212,6 +214,45 @@ interface SavedView {
 
 function fmtDateTime(iso: string) {
   return new Date(iso).toLocaleString("pt-BR");
+}
+
+/** Tamanho legível (B/KB/MB) para exibir o arquivo da carga na auditoria. */
+function fmtBytes(n?: number): string {
+  if (!n || n <= 0) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// Acima deste tamanho o conteúdo da planilha NÃO é guardado (só nome+hash) —
+// evita estourar o corpo do POST e inchar o banco. Ajuste conforme necessário.
+const CARGA_ARQUIVO_CAP_BYTES = 25 * 1024 * 1024;
+
+/** SHA-256 (hex) de um ArrayBuffer via Web Crypto — impressão digital da carga. */
+async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", buffer);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/** ArrayBuffer → base64 (em blocos, p/ não estourar a pilha em arquivos grandes). */
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+/** base64 → Blob para disparar o download do arquivo guardado na auditoria. */
+function base64ToBlob(b64: string, type: string): Blob {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type });
 }
 
 /** Normaliza "Considerar função" (aceita rótulo ou código) → valor canônico. */
@@ -1940,6 +1981,14 @@ function ConexosPage() {
   // Cronômetro (diagnóstico): tempo de leitura da planilha e de listConexos,
   // exibidos junto do tempo de aplicar no toast final.
   const importTimingRef = useRef({ readMs: 0, listMs: 0 });
+  // Arquivo da carga capturado na leitura (nome, tamanho, hash e bytes) — usado
+  // ao gravar o log de auditoria e guardar a planilha para download posterior.
+  const importFileRef = useRef<{
+    name: string;
+    size: number;
+    hashHex: string;
+    buffer: ArrayBuffer;
+  } | null>(null);
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1950,6 +1999,14 @@ function ConexosPage() {
     const tid = toast.loading(`Processando planilha "${file.name}" (${mb} MB)…`);
     try {
       const buffer = await file.arrayBuffer();
+      // Impressão digital da carga (auditoria): guarda nome, tamanho, hash e
+      // bytes; persistidos junto do log só na confirmação da importação.
+      importFileRef.current = {
+        name: file.name,
+        size: file.size,
+        hashHex: await sha256Hex(buffer),
+        buffer,
+      };
       // A importação ainda precisa do dataset completo para dedup/matching —
       // buscado sob demanda (não fica em memória reativa). Entrega 4 move isto
       // inteiramente para o servidor.
@@ -2384,7 +2441,8 @@ function ConexosPage() {
         const ex = placeholder
           ? undefined
           : contratos.find(
-              (c) => c.tipoContrato === tipo && c.numeroContrato.toLowerCase() === num.toLowerCase(),
+              (c) =>
+                c.tipoContrato === tipo && c.numeroContrato.toLowerCase() === num.toLowerCase(),
             );
         if (ex) return ex.id;
         if (contratoIdByChave.has(chave)) {
@@ -2621,18 +2679,31 @@ function ConexosPage() {
       }
       // Uma única entrada de auditoria resume a importação — evita gerar
       // centenas de milhares de linhas de auditoria (uma por conexo).
+      // Anexa a planilha da carga (nome/tamanho/hash) para material de
+      // auditoria; o conteúdo (blob) é guardado após inserir o log.
+      const arq = importFileRef.current;
+      const guardarArquivo = !!arq && arq.size <= CARGA_ARQUIVO_CAP_BYTES;
+      const auditId = genId("au");
       const auditNova: ConexoAudit[] = conexosNovos.length
         ? [
             {
-              id: genId("au"),
+              id: auditId,
               produtoId: "",
               origem: "IMPORTACAO",
               quantidade: conexosNovos.length,
-              detalhes: `Importação em massa: ${conexosNovos.length} conexo(s) criado(s)`,
+              detalhes:
+                `Importação em massa: ${conexosNovos.length} conexo(s) criado(s)` +
+                (arq ? ` — planilha "${arq.name}"` : "") +
+                (arq && !guardarArquivo
+                  ? ` (arquivo não anexado: ${fmtBytes(arq.size)} excede o limite)`
+                  : ""),
               criadoEm: nowISO,
               usuario: user?.username,
               usuarioNome: user?.displayName,
               tipo: "IMPORTACAO",
+              arquivoNome: arq?.name,
+              arquivoTamanho: arq?.size,
+              arquivoHash: arq?.hashHex,
             },
           ]
         : [];
@@ -2691,6 +2762,21 @@ function ConexosPage() {
       await runPool(split(produtosNovos, 500), (b) => bulkInsertProdutos({ data: b }));
       await runPool(split(conexosNovos, 10000), (b) => bulkInsertConexos({ data: b }), 2);
       await runPool(split(auditNova, 4000), (b) => bulkInsertAudit({ data: b }));
+
+      // Guarda o conteúdo da planilha (blob) ligado ao log — só depois do log
+      // existir (FK). Falha aqui não invalida a importação: apenas avisa e o
+      // log fica com os metadados (nome/tamanho/hash), sem o arquivo.
+      if (auditNova.length && guardarArquivo && arq) {
+        try {
+          await saveConexoAuditArquivo({
+            data: { auditId, conteudoBase64: arrayBufferToBase64(arq.buffer) },
+          });
+        } catch (err) {
+          console.error("[import] falha ao guardar a planilha na auditoria:", err);
+          toast.warning("Conexos importados, mas não foi possível anexar a planilha à auditoria.");
+        }
+      }
+      importFileRef.current = null;
 
       // ── 7. Re-sincroniza os stores auxiliares (produtos/pessoas/contratos) ──
       await Promise.all([reloadProdutos(), reloadPessoas(), reloadContratos()]);
@@ -3407,11 +3493,33 @@ function ConexosPage() {
 // auditoria) só rode quando a aba é aberta — o Radix desmonta abas inativas.
 function AuditoriaTab() {
   const audit = useConexosAudit();
-  const produtos = useProdutos();
   const [auditBusca, setAuditBusca] = useState("");
   const [auditPageSize, setAuditPageSize] = useState(50);
 
-  const produtosById = useMemo(() => new Map(produtos.map((p) => [p.id, p])), [produtos]);
+  // Baixa a planilha guardada de uma carga (blob no banco → download local).
+  const baixarArquivo = useCallback(async (a: ConexoAudit) => {
+    try {
+      const res = await getConexoAuditArquivo({ data: { auditId: a.id } });
+      if (!res) {
+        toast.error("Planilha não encontrada para este registro.");
+        return;
+      }
+      const blob = base64ToBlob(
+        res.conteudoBase64,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      );
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = res.nome || a.arquivoNome || "carga.xlsx";
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error("[auditoria] falha ao baixar planilha:", err);
+      toast.error("Falha ao baixar a planilha.");
+    }
+  }, []);
+
   const auditColumns = useMemo<ColumnDef<ConexoAudit>[]>(
     () => [
       {
@@ -3430,21 +3538,6 @@ function AuditoriaTab() {
         width: 180,
       },
       {
-        id: "produto",
-        header: "Produto",
-        type: "text",
-        accessor: (a) => produtosById.get(a.produtoId)?.titulo ?? a.produtoId,
-        width: 220,
-      },
-      {
-        id: "origem",
-        header: "Origem",
-        type: "enum",
-        accessor: (a) => ORIGEM_CONEXO_LABEL[a.origem],
-        width: 130,
-        enumOptions: ["Venda", "Reexibição", "Importação"],
-      },
-      {
         id: "tipo",
         header: "Tipo",
         type: "enum",
@@ -3460,6 +3553,45 @@ function AuditoriaTab() {
         width: 90,
       },
       {
+        id: "arquivo",
+        header: "Arquivo",
+        type: "text",
+        accessor: (a) => a.arquivoNome ?? "",
+        width: 240,
+        render: (a) => {
+          if (!a.arquivoNome) return <span className="text-muted-foreground">—</span>;
+          const temBlob =
+            !!a.arquivoHash && (a.arquivoTamanho ?? Infinity) <= CARGA_ARQUIVO_CAP_BYTES;
+          return (
+            <span className="flex items-center gap-1.5">
+              {temBlob ? (
+                <button
+                  type="button"
+                  onClick={() => baixarArquivo(a)}
+                  title={`Baixar planilha da carga${a.arquivoHash ? `\nSHA-256: ${a.arquivoHash}` : ""}`}
+                  className="inline-flex items-center gap-1 text-primary hover:underline"
+                >
+                  <Download className="h-3.5 w-3.5 shrink-0" />
+                  <span className="max-w-[150px] truncate">{a.arquivoNome}</span>
+                </button>
+              ) : (
+                <span
+                  className="max-w-[150px] truncate"
+                  title={a.arquivoHash ? `SHA-256: ${a.arquivoHash}` : undefined}
+                >
+                  {a.arquivoNome}
+                </span>
+              )}
+              {a.arquivoTamanho ? (
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {fmtBytes(a.arquivoTamanho)}
+                </span>
+              ) : null}
+            </span>
+          );
+        },
+      },
+      {
         id: "detalhes",
         header: "Detalhes",
         type: "text",
@@ -3467,7 +3599,7 @@ function AuditoriaTab() {
         width: 460,
       },
     ],
-    [produtosById],
+    [baixarArquivo],
   );
 
   return (

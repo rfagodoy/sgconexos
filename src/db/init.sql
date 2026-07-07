@@ -343,13 +343,25 @@ CREATE TABLE conexos_audit (
   criado_em    DATETIMEOFFSET NOT NULL CONSTRAINT df_conexos_audit_criado DEFAULT SYSDATETIMEOFFSET(),
   usuario      NVARCHAR(150)  NULL,
   usuario_nome NVARCHAR(450)  NULL,
-  tipo         NVARCHAR(150)  NULL,
-  arquivo_nome NVARCHAR(450)  NULL,
-  erros        INT            NULL,
-  avisos       INT            NULL
+  tipo            NVARCHAR(150)  NULL,
+  arquivo_nome    NVARCHAR(450)  NULL,
+  arquivo_tamanho INT            NULL,   -- bytes da planilha da carga
+  arquivo_hash    NVARCHAR(64)   NULL,   -- SHA-256 (hex) do arquivo importado
+  erros           INT            NULL,
+  avisos          INT            NULL
 );
 CREATE INDEX conexos_audit_criado_em_idx ON conexos_audit (criado_em);
 CREATE INDEX conexos_audit_produto_idx   ON conexos_audit (produto_id);
+
+/* Conteúdo binário da planilha usada em cada carga (material de auditoria).
+   Blob em tabela SEPARADA para a listagem da auditoria continuar leve — só é
+   lido no download. 1 arquivo por log de importação; cai junto com o log. */
+CREATE TABLE conexos_audit_arquivo (
+  audit_id  NVARCHAR(150)  NOT NULL CONSTRAINT pk_conexos_audit_arquivo PRIMARY KEY,
+  conteudo  VARBINARY(MAX) NOT NULL,
+  criado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_conexos_audit_arquivo_criado DEFAULT SYSDATETIMEOFFSET(),
+  CONSTRAINT fk_conexos_audit_arquivo FOREIGN KEY (audit_id) REFERENCES conexos_audit (id) ON DELETE CASCADE
+);
 
 /* ─── PROCESSOS BPMN ─────────────────────────────────────────────────────── */
 

@@ -123,6 +123,10 @@ export interface ConexoAudit {
   tipo?: "GERACAO" | "IMPORTACAO" | "COMPLEMENTO" | "ATUALIZACAO";
   /** Nome do arquivo da importação histórica, quando aplicável. */
   arquivoNome?: string;
+  /** Tamanho do arquivo importado, em bytes. */
+  arquivoTamanho?: number;
+  /** SHA-256 (hex) do arquivo importado — prova de integridade da carga. */
+  arquivoHash?: string;
   /** Quantidade de erros encontrados na pré-validação. */
   erros?: number;
   /** Quantidade de avisos encontrados na pré-validação. */
