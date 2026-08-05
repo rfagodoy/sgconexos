@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   ScrollText,
@@ -471,6 +471,10 @@ function ConexosPage() {
   }, [columnsCfg.custom]);
 
   // ── Busca paginada no servidor ────────────────────────────────────────────
+  // Ids das colunas visíveis, enviados em toda consulta. Atualizado durante o
+  // render (logo após `columns`) porque o primeiro fetch parte de um efeito da
+  // DataTable — que roda ANTES dos efeitos desta tela.
+  const visibleColsRef = useRef<string[]>([]);
   type Query = {
     page: number;
     pageSize: number;
@@ -484,6 +488,11 @@ function ConexosPage() {
   // (string + parse transitórios): 50k chegou a derrubar a aba em 220k; 20k é
   // o equilíbrio validado. A otimização real de escala é enxugar as linhas.
   const LOAD_ALL_CHUNK = 20000;
+  // Blocos do "Todos" buscados em paralelo. O gargalo é o servidor calculando as
+  // colunas; enquanto um bloco é montado no SQL Server, os outros já estão a
+  // caminho. Acima de ~4 a fila do pool de conexões passa a ser o limite e o
+  // pico de memória do navegador cresce sem ganho de tempo.
+  const LOAD_ALL_PARALELO = 4;
   type PageRes = { rows: ConexoRow[]; total: number; totals: Record<string, number> };
   const fetchPage = async (q: Query) => {
     lastQueryRef.current = q;
@@ -499,28 +508,48 @@ function ConexosPage() {
       filters: cleanFilters,
       customColTypes,
       totalizerCols: [] as string[],
+      // Só as colunas visíveis: o servidor não calcula nem serializa o resto.
+      cols: visibleColsRef.current,
     };
     try {
       if (q.pageSize > LOAD_ALL_CHUNK) {
-        // Carrega progressivamente (o usuário vê as linhas crescendo).
-        const acc: ConexoRow[] = [];
-        let total = 0;
-        let totals: Record<string, number> = {};
-        let chunk = 0;
-        for (;;) {
-          const res = (await listConexosPage({
-            data: { ...base, page: chunk, pageSize: LOAD_ALL_CHUNK, withMeta: chunk === 0 },
-          })) as PageRes;
-          if (myReq !== reqIdRef.current) return; // resposta obsoleta
-          if (chunk === 0) {
-            total = res.total;
-            totals = res.totals;
+        // Primeiro bloco isolado: traz o total, que define quantos faltam.
+        const first = (await listConexosPage({
+          data: { ...base, page: 0, pageSize: LOAD_ALL_CHUNK, withMeta: true },
+        })) as PageRes;
+        if (myReq !== reqIdRef.current) return; // resposta obsoleta
+        const { total, totals } = first;
+        const partes: (ConexoRow[] | undefined)[] = [first.rows];
+        setPageData({ rows: first.rows.slice(), total, totals });
+
+        const nBlocos = Math.ceil(total / LOAD_ALL_CHUNK);
+        // Publica o maior prefixo contíguo já recebido — a grade cresce em
+        // ordem mesmo que um bloco posterior chegue antes de um anterior.
+        const publicar = () => {
+          const pronto: ConexoRow[] = [];
+          for (let i = 0; i < nBlocos; i++) {
+            const parte = partes[i];
+            if (!parte) break;
+            pronto.push(...parte);
           }
-          acc.push(...res.rows);
-          setPageData({ rows: acc.slice(), total, totals });
-          chunk++;
-          if (res.rows.length < LOAD_ALL_CHUNK || acc.length >= total) break;
-        }
+          setPageData({ rows: pronto, total, totals });
+        };
+
+        let proximo = 1;
+        const worker = async () => {
+          for (;;) {
+            const bloco = proximo++;
+            if (bloco >= nBlocos || myReq !== reqIdRef.current) return;
+            const res = (await listConexosPage({
+              data: { ...base, page: bloco, pageSize: LOAD_ALL_CHUNK, withMeta: false },
+            })) as PageRes;
+            if (myReq !== reqIdRef.current) return;
+            partes[bloco] = res.rows;
+            publicar();
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(LOAD_ALL_PARALELO, nBlocos - 1) }, worker));
+        if (myReq !== reqIdRef.current) return;
       } else {
         const res = (await listConexosPage({
           data: { ...base, page: q.page, pageSize: q.pageSize },
@@ -1482,6 +1511,20 @@ function ConexosPage() {
     [allColumns, visibleCols, columnsCfg.overrides, colOrder, colPinned],
   );
 
+  const visibleColIds = useMemo(() => columns.map((c) => c.id), [columns]);
+  visibleColsRef.current = visibleColIds;
+
+  // Mostrar uma coluna nova exige buscar o dado dela; esconder não — o que já
+  // veio continua em memória. Assim mexer na visibilidade não recarrega a
+  // grade inteira à toa.
+  const loadedColsRef = useRef<string[] | null>(null);
+  useEffect(() => {
+    const anterior = loadedColsRef.current;
+    loadedColsRef.current = visibleColIds;
+    if (anterior && visibleColIds.some((id) => !anterior.includes(id))) scheduleRefetch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleColIds]);
+
   // ── EDIÇÃO INLINE ─────────────────────────────────────────────────────────
   // Aplica uma edição de célula. `rowsSource` permite à importação aplicar
   // edições sobre um conjunto de linhas buscado sob demanda (não só a página).
@@ -1954,6 +1997,9 @@ function ConexosPage() {
       filters: cleanFilters,
       customColTypes,
       totalizerCols: [] as string[],
+      // A planilha leva exatamente as colunas visíveis — não adianta o servidor
+      // calcular as demais.
+      cols: visibleColsRef.current,
     };
     const data: ConexoRow[] = [];
     for (let chunk = 0; ; chunk++) {

@@ -11,7 +11,8 @@
     "format": "prettier --write .",
     "db:init": "tsx --env-file=.env src/db/init.ts",
     "db:seed": "tsx --env-file=.env src/db/seed.ts",
-    "db:reset": "tsx --env-file=.env src/db/reset.ts"
+    "db:reset": "tsx --env-file=.env src/db/reset.ts",
+    "check:rf007": "tsx --env-file=.env scripts/verificar-paridade-rf007.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",

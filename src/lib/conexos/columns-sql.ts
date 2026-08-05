@@ -25,6 +25,12 @@ export interface ColMeta {
   /** Expressão de ordenação alternativa (ex.: id por valor numérico). */
   sortExpr?: string;
   totalizer?: boolean;
+  /**
+   * Ids dos blocos APPLY dos quais a expressão depende (ver CONEXO_APPLIES).
+   * O FROM é montado sob demanda: só entram os APPLYs realmente referenciados
+   * pelas colunas selecionadas/filtradas/ordenadas.
+   */
+  needs?: readonly string[];
 }
 
 // Coluna "Origem" (origem_despesa) reproduzindo resolveOrigemDespesa:
@@ -80,19 +86,42 @@ const TIPO_CONTRATO = (alias: string) =>
   `when 'SERVICOS_ARTISTICOS' then 'Serviços artísticos' else ${alias}.tipo_contrato end)`;
 
 // Nome da pessoa de uma parte do contrato por papel (Contratante/Contratada/
-// Interveniente). `alias` e `papel` são CONSTANTES no código — sem entrada do
-// usuário —, portanto seguras para sql.raw. Reaproveita aliases internos
-// (cp_/pe_) pois cada subquery tem escopo próprio.
-const PARTE = (alias: string, papel: "CONTRATANTE" | "CONTRATADA" | "INTERVENIENTE") =>
-  `(select top 1 pe_${alias}.nome from contrato_partes cp_${alias} ` +
-  `join pessoas pe_${alias} on pe_${alias}.id = cp_${alias}.pessoa_id ` +
-  `where cp_${alias}.contrato_id = ${alias}.id and cp_${alias}.papel = '${papel}' ` +
-  `order by cp_${alias}.id)`;
+// Interveniente).
+//
+// ANTES cada uso era uma subquery correlacionada inline; como `contratante`,
+// `contratada`, `interveniente` e `origemUnificada` referenciam as mesmas
+// partes, a mesma busca era repetida até 9x por linha. AGORA cada par
+// (contrato, papel) vira um OUTER APPLY emitido no FROM (ver CONEXO_APPLIES):
+// resolvido UMA vez por linha e referenciado por alias. `alias` e `papel` são
+// CONSTANTES no código — sem entrada do usuário.
+type Papel = "CONTRATANTE" | "CONTRATADA" | "INTERVENIENTE";
+
+const PARTE_APPLY = (id: string, alias: string, papel: Papel) =>
+  `outer apply (select top 1 pe_${id}.nome as nome from contrato_partes cp_${id} ` +
+  `join pessoas pe_${id} on pe_${id}.id = cp_${id}.pessoa_id ` +
+  `where cp_${id}.contrato_id = ${alias}.id and cp_${id}.papel = '${papel}' ` +
+  `order by cp_${id}.id) ${id}`;
+
+// Ids dos applies de parte, por papel: [venda (cv), serviços artísticos (csa)].
+const PARTE_IDS: Record<Papel, [string, string]> = {
+  CONTRATANTE: ["pv_ctt", "ps_ctt"],
+  CONTRATADA: ["pv_cda", "ps_cda"],
+  INTERVENIENTE: ["pv_itv", "ps_itv"],
+};
+
+const PARTE_APPLIES: Record<string, string> = {
+  pv_ctt: PARTE_APPLY("pv_ctt", "cv", "CONTRATANTE"),
+  ps_ctt: PARTE_APPLY("ps_ctt", "csa", "CONTRATANTE"),
+  pv_cda: PARTE_APPLY("pv_cda", "cv", "CONTRATADA"),
+  ps_cda: PARTE_APPLY("ps_cda", "csa", "CONTRATADA"),
+  pv_itv: PARTE_APPLY("pv_itv", "cv", "INTERVENIENTE"),
+  ps_itv: PARTE_APPLY("ps_itv", "csa", "INTERVENIENTE"),
+};
 
 // Parte unificada: contrato de Venda (cv) tem precedência; se ausente, cai no
 // contrato de Serviços Artísticos (csa). Mesma regra do "cliente" em derive.ts.
-const PARTE_UNIFICADA = (papel: "CONTRATANTE" | "CONTRATADA" | "INTERVENIENTE") =>
-  `COALESCE(${PARTE("cv", papel)}, ${PARTE("csa", papel)})`;
+const PARTE_UNIFICADA = (papel: Papel) =>
+  `COALESCE(${PARTE_IDS[papel][0]}.nome, ${PARTE_IDS[papel][1]}.nome)`;
 
 // Rótulo do tipo de cadastro da pessoa (PF/PJ, BR/Estrangeira).
 const TIPO_CADASTRO = (alias: string) =>
@@ -125,74 +154,139 @@ function pessoaCols(alias: string, prefix: string): Record<string, ColMeta> {
 }
 
 // ─── RF007: expressões calculadas (espelham calculados.ts) ───────────────────
-// Compostas por substituição de string p/ preservar o contrato "1 coluna = 1
-// expr standalone" (sort/filtro/totalizador) apesar das dependências. Qualquer
-// mudança aqui deve casar com computeCalculados() — paridade checada por teste.
+//
+// ANTES: as expressões eram compostas por SUBSTITUIÇÃO DE STRING para preservar
+// o contrato "1 coluna = 1 expr standalone" (sort/filtro/totalizador). O custo
+// disso é que cada nível reduplicava a subárvore inteira — o SELECT da grade
+// chegava a 30 mil caracteres, com `cv.venda_bruta` recomputada 30x por linha,
+// `od.nome` 31x e `JSON_VALUE(fn.extra)` 29x. `dcPagos` sozinha era uma
+// expressão de 4.881 caracteres.
+//
+// AGORA: as bases compartilhadas são calculadas UMA vez por linha, em níveis
+// encadeados de CROSS APPLY emitidos no FROM. Como APPLY faz parte da cláusula
+// FROM, seus aliases são referenciáveis em SELECT, WHERE, ORDER BY e SUM — o
+// contrato "1 coluna = 1 expr standalone" continua valendo, agora com a
+// expressão sendo apenas `k3.total_reex`.
+//
+// Cada nível só pode referenciar níveis ANTERIORES (k1 vê k0, k2 vê k0/k1…) —
+// aliases irmãos dentro do mesmo SELECT não são visíveis entre si.
+// Qualquer mudança aqui deve casar com computeCalculados() — rode
+// `npm run check:rf007` (scripts/verificar-paridade-rf007.ts), que compara as
+// duas implementações sobre TODAS as linhas do banco.
 const NZ = (e: string) => `COALESCE(${e}, 0)`;
 const PCT = (e: string) => `(${NZ(e)} / 100.0)`; // 15 → 0,15
 const R2 = (e: string) => `ROUND(${e}, 2)`;
-const UEQ = (e: string, lit: string) => `UPPER(${e}) = UPPER(N'${lit}')`;
-
-// Nome efetivo da Origem da Despesa (enxuto; sem a subquery do display).
-const OD_NOME = `COALESCE(od.nome, CASE c.origem WHEN 'VENDA' THEN N'Venda' WHEN 'REEXIBICAO' THEN N'Reexibição' ELSE N'Importação' END)`;
-const IS_VENDA = UEQ(OD_NOME, "Venda");
-const IS_PARCIAL = UEQ(OD_NOME, "Reexibição Parcial - Cláusula");
-const IS_PAGO = UEQ("COALESCE(sp.nome, '')", "Pago");
-const IS_ELENCO = `JSON_VALUE(fn.extra, '$.considerar') = 'ELENCO_ARTISTICO'`;
-const IS_BASE_ELENCO = `JSON_VALUE(fn.extra, '$.considerar') = 'DIRECAO_CRIACAO_BASE_ELENCO'`;
-const PSV = PCT("cv.percentual_sobre_venda");
-
-// "Total Pago - Elenco": override do conexo, senão valor do produto.
-const TPE = `COALESCE(c.total_pago_aplicacao_elenco, p.total_pago_elenco)`;
-
-// Bases do repasse.
-const RF_VALOR_BRUTO = R2(`(${NZ("cv.venda_bruta")} * ${NZ("cv.taxa_conversao")})`);
-const RF_VALOR_LIQUIDO = R2(`(${RF_VALOR_BRUTO} - ${NZ("cv.deducoes")})`);
-const PERC_CALC = `(CASE WHEN ${NZ(TPE)} = 0 THEN 0 ELSE ${NZ("c.total_media_aplicacao_periodo")} / ${NZ(TPE)} END)`;
-
-// Venda.
-const VENDA_ELENCO = R2(
-  `CASE WHEN ${IS_ELENCO} THEN ${PSV} * ${PERC_CALC} * ${RF_VALOR_LIQUIDO} ELSE 0 END`,
-);
-const VENDA_DIR = R2(
-  `CASE WHEN ${IS_BASE_ELENCO} THEN ${PSV} * ${PERC_CALC} * ${RF_VALOR_LIQUIDO} ` +
-    `WHEN ${IS_ELENCO} THEN 0 ELSE ${PSV} * ${RF_VALOR_LIQUIDO} END`,
-);
-
-// Reexibição (zera quando origem = Venda).
-const PSR = PCT("csa.percentual_sobre_reexibicao");
-const PSRP = PCT("csa.percentual_sobre_reexibicao_parcial");
-const REEX = R2(
-  `CASE WHEN ${IS_VENDA} THEN 0 ELSE ${PSR} * ${NZ("c.total_media_aplicacao_periodo")} END`,
-);
-const REEX_MEDIA = R2(`CASE WHEN ${IS_VENDA} THEN 0 ELSE ${PSR} * ${NZ("c.media_ultimas_12")} END`);
-const REEX_PARCIAL = R2(
-  `CASE WHEN ${IS_PARCIAL} THEN ${PSRP} * ${NZ("c.valor_retribuicao_mensal")} ` +
-    `ELSE (CASE WHEN ${NZ("p.numero_capitulos")} = 0 THEN 0 ELSE ` +
-    `(${NZ("c.total_media_aplicacao_periodo")} / ${NZ("p.numero_capitulos")}) * ${NZ("rx.capitulos_reexibidos")} * ${PSRP} END) END`,
-);
-
-// Totais, variação, atualizados.
-const TOTAL_REEX = R2(`${REEX_MEDIA} + ${REEX_PARCIAL} + ${REEX}`);
-const TOTAL_VENDA = R2(`${VENDA_DIR} + ${VENDA_ELENCO}`);
-// `variacao` é armazenada como FATOR/FRAÇÃO (0,20711189 = 20,71%), aplicado
-// direto ao total — convenção do cliente. Espelha calculados.ts (valorVariacao*).
-const VAR_REEX = R2(`${NZ("c.variacao")} * ${TOTAL_REEX}`);
-const VAR_VENDA = R2(`${NZ("c.variacao")} * ${TOTAL_VENDA}`);
-const ATU_REEX = R2(`${TOTAL_REEX} + ${VAR_REEX}`);
-const ATU_VENDA = R2(`${TOTAL_VENDA} + ${VAR_VENDA}`);
-const DC_ORIGINAL = R2(`${TOTAL_REEX} + ${TOTAL_VENDA}`);
-const DC_ABERTO = `(CASE WHEN ${IS_PAGO} THEN 0 ELSE ${R2(`${TOTAL_REEX} + ${TOTAL_VENDA}`)} END)`;
-const DC_PAGOS = `(CASE WHEN ${IS_PAGO} THEN ${R2(`${ATU_REEX} + ${ATU_VENDA}`)} ELSE 0 END)`;
 
 // Origem Unificada (concatenação conforme RF007).
 const OBRA = `COALESCE(NULLIF(p.titulo, ''), N'—')`;
 const DATA_REEX_FMT = `ISNULL(FORMAT(TRY_CONVERT(date, rx.data), 'dd/MM/yyyy'), '')`;
 const ORIGEM_UNIFICADA =
-  `(CASE WHEN ${IS_VENDA} THEN ${OD_NOME} + N' de ' + ${OBRA} + N' para ' + ` +
+  `(CASE WHEN k1.is_venda = 1 THEN k0.od_nome + N' de ' + ${OBRA} + N' para ' + ` +
   `COALESCE(NULLIF(${PARTE_UNIFICADA("CONTRATANTE")}, ''), N'—') + N', Ctr. ' + ` +
   `COALESCE(NULLIF(cv.instrumento_licenciamento, ''), N's/n') ` +
-  `ELSE ${OD_NOME} + N' de ' + ${OBRA} + N' em ' + ${DATA_REEX_FMT} END)`;
+  `ELSE k0.od_nome + N' de ' + ${OBRA} + N' em ' + ${DATA_REEX_FMT} END)`;
+
+/**
+ * Níveis da cadeia de CROSS APPLY das colunas calculadas, em ordem topológica.
+ * Emitidos em bloco (all-or-nothing): são operações escalares baratas, e
+ * separá-las por coluna traria complexidade sem ganho mensurável.
+ */
+const CALC_LEVELS: readonly { id: string; cols: Record<string, string> }[] = [
+  {
+    // Nível 0 — leituras diretas e normalizações. Nada depende de nada aqui.
+    id: "k0",
+    cols: {
+      od_nome: `COALESCE(od.nome, CASE c.origem WHEN 'VENDA' THEN N'Venda' WHEN 'REEXIBICAO' THEN N'Reexibição' ELSE N'Importação' END)`,
+      // "Total Pago - Elenco": override do conexo, senão valor do produto.
+      tpe: `COALESCE(c.total_pago_aplicacao_elenco, p.total_pago_elenco)`,
+      considerar: `JSON_VALUE(fn.extra, '$.considerar')`,
+      is_pago: `CASE WHEN UPPER(COALESCE(sp.nome, '')) = UPPER(N'Pago') THEN 1 ELSE 0 END`,
+      psv: PCT("cv.percentual_sobre_venda"),
+      psr: PCT("csa.percentual_sobre_reexibicao"),
+      psrp: PCT("csa.percentual_sobre_reexibicao_parcial"),
+      tmap: NZ("c.total_media_aplicacao_periodo"),
+      variacao: NZ("c.variacao"),
+      v_bruto: R2(`(${NZ("cv.venda_bruta")} * ${NZ("cv.taxa_conversao")})`),
+    },
+  },
+  {
+    // Nível 1 — flags de classificação e bases do repasse.
+    id: "k1",
+    cols: {
+      is_venda: `CASE WHEN UPPER(k0.od_nome) = UPPER(N'Venda') THEN 1 ELSE 0 END`,
+      is_parcial: `CASE WHEN UPPER(k0.od_nome) = UPPER(N'Reexibição Parcial - Cláusula') THEN 1 ELSE 0 END`,
+      is_elenco: `CASE WHEN k0.considerar = 'ELENCO_ARTISTICO' THEN 1 ELSE 0 END`,
+      is_base_elenco: `CASE WHEN k0.considerar = 'DIRECAO_CRIACAO_BASE_ELENCO' THEN 1 ELSE 0 END`,
+      v_liquido: R2(`(k0.v_bruto - ${NZ("cv.deducoes")})`),
+      perc_calc: `(CASE WHEN ${NZ("k0.tpe")} = 0 THEN 0 ELSE k0.tmap / ${NZ("k0.tpe")} END)`,
+    },
+  },
+  {
+    // Nível 2 — parcelas de venda e de reexibição.
+    id: "k2",
+    cols: {
+      venda_elenco: R2(
+        `CASE WHEN k1.is_elenco = 1 THEN k0.psv * k1.perc_calc * k1.v_liquido ELSE 0 END`,
+      ),
+      venda_dir: R2(
+        `CASE WHEN k1.is_base_elenco = 1 THEN k0.psv * k1.perc_calc * k1.v_liquido ` +
+          `WHEN k1.is_elenco = 1 THEN 0 ELSE k0.psv * k1.v_liquido END`,
+      ),
+      // Reexibição zera quando a origem é Venda.
+      reex: R2(`CASE WHEN k1.is_venda = 1 THEN 0 ELSE k0.psr * k0.tmap END`),
+      reex_media: R2(
+        `CASE WHEN k1.is_venda = 1 THEN 0 ELSE k0.psr * ${NZ("c.media_ultimas_12")} END`,
+      ),
+      reex_parcial: R2(
+        `CASE WHEN k1.is_parcial = 1 THEN k0.psrp * ${NZ("c.valor_retribuicao_mensal")} ` +
+          `ELSE (CASE WHEN ${NZ("p.numero_capitulos")} = 0 THEN 0 ELSE ` +
+          `(k0.tmap / ${NZ("p.numero_capitulos")}) * ${NZ("rx.capitulos_reexibidos")} * k0.psrp END) END`,
+      ),
+    },
+  },
+  {
+    // Nível 3 — totais.
+    id: "k3",
+    cols: {
+      total_reex: R2(`k2.reex_media + k2.reex_parcial + k2.reex`),
+      total_venda: R2(`k2.venda_dir + k2.venda_elenco`),
+    },
+  },
+  {
+    // Nível 4 — variação e D.C. original. `variacao` é armazenada como
+    // FATOR/FRAÇÃO (0,20711189 = 20,71%), aplicado direto ao total — convenção
+    // do cliente. Espelha calculados.ts (valorVariacao*).
+    id: "k4",
+    cols: {
+      var_reex: R2(`k0.variacao * k3.total_reex`),
+      var_venda: R2(`k0.variacao * k3.total_venda`),
+      dc_original: R2(`k3.total_reex + k3.total_venda`),
+    },
+  },
+  {
+    // Nível 5 — valores atualizados.
+    id: "k5",
+    cols: {
+      atu_reex: R2(`k3.total_reex + k4.var_reex`),
+      atu_venda: R2(`k3.total_venda + k4.var_venda`),
+    },
+  },
+  {
+    // Nível 6 — D.C. condicionados pela situação de pagamento. `dc_aberto`
+    // reaproveita `dc_original`: são a mesma expressão no ramo não-pago.
+    id: "k6",
+    cols: {
+      dc_aberto: `(CASE WHEN k0.is_pago = 1 THEN 0 ELSE k4.dc_original END)`,
+      dc_pagos: `(CASE WHEN k0.is_pago = 1 THEN ${R2("k5.atu_reex + k5.atu_venda")} ELSE 0 END)`,
+    },
+  },
+];
+
+/** Token que representa a cadeia calculada inteira em `ColMeta.needs`. */
+const CALC = "@calc";
+
+/** Marca as dependências de APPLY de uma coluna (ver `buildApplies`). */
+const dep = (meta: ColMeta, ...ids: string[]): ColMeta => ({ ...meta, needs: ids });
 
 export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   id: {
@@ -220,9 +314,9 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   numeroContrato: T("csa.numero_contrato"),
   numeroContratoSUse: T("csa.numero_contrato_suse"),
   // Partes do contrato — UNIFICADAS entre Venda e SA (Venda tem precedência).
-  contratante: T(PARTE_UNIFICADA("CONTRATANTE")),
-  contratada: T(PARTE_UNIFICADA("CONTRATADA")),
-  interveniente: T(PARTE_UNIFICADA("INTERVENIENTE")),
+  contratante: dep(T(PARTE_UNIFICADA("CONTRATANTE")), ...PARTE_IDS.CONTRATANTE),
+  contratada: dep(T(PARTE_UNIFICADA("CONTRATADA")), ...PARTE_IDS.CONTRATADA),
+  interveniente: dep(T(PARTE_UNIFICADA("INTERVENIENTE")), ...PARTE_IDS.INTERVENIENTE),
   contratoSaTipo: ENUM(TIPO_CONTRATO("csa")),
   contratoSaInicioVigencia: DATE("csa.inicio_vigencia"),
   contratoSaTerminoVigencia: DATE("csa.termino_vigencia"),
@@ -303,26 +397,57 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   valorRetribuicaoMensal: MONEY("c.valor_retribuicao_mensal", true),
 
   // ── RF007: colunas calculadas (read-only; espelham calculados.ts) ─────────
-  origemUnificada: T(ORIGEM_UNIFICADA),
-  tipoParticipacao: T(`(CASE WHEN ${IS_ELENCO} THEN N'Elenco' ELSE N'Direção' END)`),
-  valorBrutoReais: MONEY(RF_VALOR_BRUTO, true),
-  valorLiquidoRepasse: MONEY(RF_VALOR_LIQUIDO, true),
-  percCalculado: NUM(PERC_CALC),
-  valorPagarVendaElenco: MONEY(VENDA_ELENCO, true),
-  valorPagarVendaDirCriacao: MONEY(VENDA_DIR, true),
-  valorPagarReexibicao: MONEY(REEX, true),
-  valorPagarReexibicaoMedia: MONEY(REEX_MEDIA, true),
-  valorPagarReexibicaoParcial: MONEY(REEX_PARCIAL, true),
-  totalPagarReexibicao: MONEY(TOTAL_REEX, true),
-  totalPagarVenda: MONEY(TOTAL_VENDA, true),
-  valorVariacaoReexibicao: MONEY(VAR_REEX, true),
-  valorVariacaoVenda: MONEY(VAR_VENDA, true),
-  valorAtualizadoReexibicao: MONEY(ATU_REEX, true),
-  valorAtualizadoVenda: MONEY(ATU_VENDA, true),
-  dcOriginal: MONEY(DC_ORIGINAL, true),
-  dcEmAberto: MONEY(DC_ABERTO, true),
-  dcPagos: MONEY(DC_PAGOS, true),
+  // Cada expressão é hoje um alias da cadeia de CROSS APPLY (ver CALC_LEVELS).
+  origemUnificada: dep(T(ORIGEM_UNIFICADA), CALC, ...PARTE_IDS.CONTRATANTE),
+  tipoParticipacao: dep(T(`(CASE WHEN k1.is_elenco = 1 THEN N'Elenco' ELSE N'Direção' END)`), CALC),
+  valorBrutoReais: dep(MONEY("k0.v_bruto", true), CALC),
+  valorLiquidoRepasse: dep(MONEY("k1.v_liquido", true), CALC),
+  percCalculado: dep(NUM("k1.perc_calc"), CALC),
+  valorPagarVendaElenco: dep(MONEY("k2.venda_elenco", true), CALC),
+  valorPagarVendaDirCriacao: dep(MONEY("k2.venda_dir", true), CALC),
+  valorPagarReexibicao: dep(MONEY("k2.reex", true), CALC),
+  valorPagarReexibicaoMedia: dep(MONEY("k2.reex_media", true), CALC),
+  valorPagarReexibicaoParcial: dep(MONEY("k2.reex_parcial", true), CALC),
+  totalPagarReexibicao: dep(MONEY("k3.total_reex", true), CALC),
+  totalPagarVenda: dep(MONEY("k3.total_venda", true), CALC),
+  valorVariacaoReexibicao: dep(MONEY("k4.var_reex", true), CALC),
+  valorVariacaoVenda: dep(MONEY("k4.var_venda", true), CALC),
+  valorAtualizadoReexibicao: dep(MONEY("k5.atu_reex", true), CALC),
+  valorAtualizadoVenda: dep(MONEY("k5.atu_venda", true), CALC),
+  dcOriginal: dep(MONEY("k4.dc_original", true), CALC),
+  dcEmAberto: dep(MONEY("k6.dc_aberto", true), CALC),
+  dcPagos: dep(MONEY("k6.dc_pagos", true), CALC),
 };
+
+/**
+ * Monta os blocos APPLY necessários para um conjunto de colunas.
+ *
+ * Só entram no FROM os APPLYs realmente referenciados — se nenhuma coluna
+ * calculada está visível, a cadeia inteira some do plano; se `contratada` não
+ * está visível, suas duas buscas de parte não são executadas. A cadeia
+ * calculada é all-or-nothing e sempre emitida na ordem topológica k0…k6.
+ */
+export function buildApplies(colIds: Iterable<string>): string {
+  const needed = new Set<string>();
+  for (const id of colIds) {
+    const meta = CONEXO_COLUMNS[id];
+    if (meta?.needs) for (const n of meta.needs) needed.add(n);
+  }
+  const out: string[] = [];
+  // Partes primeiro: a cadeia calculada (origemUnificada) referencia seus aliases.
+  for (const [id, sqlText] of Object.entries(PARTE_APPLIES)) {
+    if (needed.has(id)) out.push(sqlText);
+  }
+  if (needed.has(CALC)) {
+    for (const lvl of CALC_LEVELS) {
+      const cols = Object.entries(lvl.cols)
+        .map(([name, expr]) => `${expr} as ${name}`)
+        .join(", ");
+      out.push(`cross apply (select ${cols}) ${lvl.id}`);
+    }
+  }
+  return out.length ? "\n  " + out.join("\n  ") + "\n" : "";
+}
 
 /** Coluna "bloqueado" (derivada) — usada como flag, não filtrável pelo usuário.
  *  Bloqueio é APENAS o flag explícito do conexo; a situação de pagamento

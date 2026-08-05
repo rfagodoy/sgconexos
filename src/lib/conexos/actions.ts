@@ -13,7 +13,13 @@ import {
 import type { Conexo, ConexoAudit, OrigemConexo } from "./types";
 import type { BaseCalculoTipo } from "./calc";
 import type { ConexoRow } from "./derive";
-import { CONEXO_COLUMNS, BLOQUEADO_EXPR, resolveColMeta, type ColType } from "./columns-sql";
+import {
+  CONEXO_COLUMNS,
+  BLOQUEADO_EXPR,
+  buildApplies,
+  resolveColMeta,
+  type ColType,
+} from "./columns-sql";
 import { buildColumnFilter, escapeLike, ParamBag, type FilterValue } from "./filter-sql";
 
 // ─── Schemas Zod ─────────────────────────────────────────────────────────────
@@ -630,16 +636,46 @@ const LEAN_RAW: Record<string, string> = {
   _origem: "origem",
   _customFields: "custom_fields",
 };
-const SELECT_LIST = [
-  ...Object.entries(LEAN_RAW).map(([alias, col]) => `c.${col} as [${alias}]`),
-  ...Object.entries(CONEXO_COLUMNS).map(([colId, meta]) => `${meta.expr} as [${colId}]`),
-  `${BLOQUEADO_EXPR} as [_bloqueado]`,
-].join(", ");
+const ALL_COL_IDS = Object.keys(CONEXO_COLUMNS);
+
+/**
+ * Colunas que a grade sempre precisa, independentemente do que está visível:
+ * `id` alimenta o `_raw` usado por edição/estorno/rateio/duplicação.
+ */
+const CORE_COL_IDS = ["id"] as const;
+
+/**
+ * Normaliza a lista de colunas pedida pelo cliente. Ids desconhecidos (inclusive
+ * `cf:*`, que vêm por `_customFields` e não têm expressão própria) são
+ * descartados; lista vazia/ausente = todas as colunas (comportamento anterior).
+ */
+function resolveCols(cols?: readonly string[]): string[] {
+  if (!cols?.length) return ALL_COL_IDS;
+  const set = new Set<string>(CORE_COL_IDS);
+  for (const id of cols) if (CONEXO_COLUMNS[id]) set.add(id);
+  return [...set];
+}
+
+function selectListFor(colIds: readonly string[]): string {
+  return [
+    ...Object.entries(LEAN_RAW).map(([alias, col]) => `c.${col} as [${alias}]`),
+    ...colIds.map((id) => `${CONEXO_COLUMNS[id].expr} as [${id}]`),
+    `${BLOQUEADO_EXPR} as [_bloqueado]`,
+  ].join(", ");
+}
+
+/**
+ * FROM completo para um conjunto de colunas: os JOINs fixos mais apenas os
+ * blocos APPLY de que essas colunas dependem (ver `buildApplies`).
+ */
+function fromFor(colIds: Iterable<string>): string {
+  return CONEXO_FROM + buildApplies(colIds);
+}
 
 const ORIGEM_LABEL = (o: OrigemConexo) =>
   o === "VENDA" ? "Venda" : o === "REEXIBICAO" ? "Reexibição" : "Importação";
 
-function mapPageRow(row: Record<string, unknown>): ConexoRow {
+function mapPageRow(row: Record<string, unknown>, colIds: readonly string[]): ConexoRow {
   const origem = row._origem as OrigemConexo;
   const raw = {
     id: row.id as string,
@@ -663,7 +699,8 @@ function mapPageRow(row: Record<string, unknown>): ConexoRow {
     bloqueado: bl === true || bl === 1,
     _raw: raw,
   };
-  for (const [colId, meta] of Object.entries(CONEXO_COLUMNS)) {
+  for (const colId of colIds) {
+    const meta = CONEXO_COLUMNS[colId];
     const v = row[colId];
     const numericOrDate =
       meta.type === "number" ||
@@ -780,12 +817,15 @@ export const listConexosPage = createServerFn({ method: "POST" })
       pageSize: z.number().int().min(1).max(1_000_000),
       totalizerCols: z.array(z.string()).default([]),
       withMeta: z.boolean().default(true),
+      /** Colunas visíveis na grade. Vazio = todas (compatibilidade). */
+      cols: z.array(z.string()).default([]),
       ...queryBaseSchema,
     }),
   )
   .handler(async ({ data }) => {
     const types = data.customColTypes as Record<string, ColType>;
     const filters = data.filters as Record<string, FilterValue>;
+    const colIds = resolveCols(data.cols);
 
     // WHERE construído uma vez; seus params são reusados por página/contagem/totais.
     const bag = new ParamBag();
@@ -795,11 +835,17 @@ export const listConexosPage = createServerFn({ method: "POST" })
     const orderFrag = buildOrder(data.sort, types);
     const offset = data.page * data.pageSize;
 
+    // Filtro, busca e ordenação também referenciam APPLYs — precisam entrar no
+    // FROM mesmo quando a coluna correspondente não está visível.
+    const whereCols = [...Object.keys(filters ?? {}), ...(data.search.trim() ? SEARCH_COLS : [])];
+    const sortCols = data.sort?.id ? [data.sort.id] : [];
+
     // Página: os params de offset/fetch vêm DEPOIS dos params do WHERE.
     const pOffset = `@p${whereParams.length}`;
     const pFetch = `@p${whereParams.length + 1}`;
     const rows = await query<Record<string, unknown>>(
-      `select ${SELECT_LIST} ${CONEXO_FROM}${whereFrag} ${orderFrag} ` +
+      `select ${selectListFor(colIds)} ${fromFor([...colIds, ...whereCols, ...sortCols])}` +
+        `${whereFrag} ${orderFrag} ` +
         `offset ${pOffset} rows fetch next ${pFetch} rows only`,
       [...whereParams, offset, data.pageSize],
     );
@@ -807,8 +853,9 @@ export const listConexosPage = createServerFn({ method: "POST" })
     let total = 0;
     const totals: Record<string, number> = {};
     if (data.withMeta) {
+      // A contagem não seleciona colunas: só precisa dos APPLYs do filtro.
       const totalRow = await queryOne<{ n: number }>(
-        `select count(*) as n ${CONEXO_FROM}${whereFrag}`,
+        `select count(*) as n ${fromFor(whereCols)}${whereFrag}`,
         whereParams,
       );
       total = Number(totalRow?.n ?? 0);
@@ -822,14 +869,14 @@ export const listConexosPage = createServerFn({ method: "POST" })
           (id) => `coalesce(sum(${colExprFor(id, types)!.sql}), 0) as [${id}]`,
         );
         const srow = await queryOne<Record<string, unknown>>(
-          `select ${sums.join(", ")} ${CONEXO_FROM}${whereFrag}`,
+          `select ${sums.join(", ")} ${fromFor([...totCols, ...whereCols])}${whereFrag}`,
           whereParams,
         );
         for (const id of totCols) totals[id] = Number(srow?.[id] ?? 0);
       }
     }
 
-    return { rows: rows.map(mapPageRow), total, totals };
+    return { rows: rows.map((r) => mapPageRow(r, colIds)), total, totals };
   });
 
 export const exportConexosRows = createServerFn({ method: "POST" })
@@ -841,11 +888,13 @@ export const exportConexosRows = createServerFn({ method: "POST" })
     const whereText = buildWhere(data.search, filters, bag, types);
     const whereFrag = whereText ? ` where ${whereText}` : "";
     const orderFrag = buildOrder(data.sort, types);
+    // A exportação leva todas as colunas, independentemente do que está visível.
+    const colIds = resolveCols();
     const rows = await query<Record<string, unknown>>(
-      `select ${SELECT_LIST} ${CONEXO_FROM}${whereFrag} ${orderFrag}`,
+      `select ${selectListFor(colIds)} ${fromFor(colIds)}${whereFrag} ${orderFrag}`,
       bag.params,
     );
-    return rows.map(mapPageRow);
+    return rows.map((r) => mapPageRow(r, colIds));
   });
 
 // Reserva um intervalo contíguo de ids via SEQUENCE conexos_id_seq (substitui o
