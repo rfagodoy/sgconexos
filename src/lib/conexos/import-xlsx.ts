@@ -214,6 +214,51 @@ function importDedupKey(p: PessoaImport): string {
 }
 
 /**
+ * Campos escalares do conexo a partir das CÉLULAS já lidas (id técnico →
+ * valor), para a importação no servidor. Espelha a parte de `DIRECT_FIELDS` de
+ * `parseEditableFields` — os campos de LOOKUP não entram aqui porque no fluxo do
+ * servidor eles já foram resolvidos para id numa etapa anterior.
+ *
+ * Devolve também os problemas de conversão (valor não numérico, data inválida),
+ * que viram pendências da importação em vez de interromper a leitura.
+ */
+export function camposEscalaresDeCelulas(celulas: Record<string, string>): {
+  campos: Record<string, unknown>;
+  problemas: Array<{ campo: string; mensagem: string }>;
+} {
+  const campos: Record<string, unknown> = {};
+  const problemas: Array<{ campo: string; mensagem: string }> = [];
+
+  for (const [fieldId, meta] of Object.entries(DIRECT_FIELDS)) {
+    const valor = (celulas[fieldId] ?? "").trim();
+    if (!valor) continue;
+    if (meta.type === "number") {
+      const n = parseNumberBR(valor);
+      if (Number.isNaN(n)) {
+        problemas.push({ campo: fieldId, mensagem: `Valor não numérico: "${valor}".` });
+        continue;
+      }
+      campos[meta.conexoKey] = n;
+    } else if (meta.type === "date") {
+      const iso = parseDateISO(valor);
+      if (!iso) {
+        problemas.push({ campo: fieldId, mensagem: `Data inválida: "${valor}".` });
+        continue;
+      }
+      campos[meta.conexoKey] = iso;
+    } else {
+      campos[meta.conexoKey] = valor;
+    }
+  }
+  return { campos, problemas };
+}
+
+/** Rótulo da coluna "Origem" → origem base do conexo. */
+export function origemBaseDeRotulo(label: string): OrigemConexo | undefined {
+  return resolveOrigemBase(label);
+}
+
+/**
  * Campos do cadastro de pessoa a partir das CÉLULAS já lidas, por prefixo de
  * coluna. Espelha `readPessoaImport` (que lê de um array posicional) para a
  * importação no servidor, que trabalha com o mapa de células do staging.

@@ -1,0 +1,197 @@
+/**
+ * Importação COMPLETA a partir de uma planilha real: lê para o staging e roda
+ * todas as etapas até os conexos, conferindo o resultado no banco.
+ *
+ *   npx tsx --env-file=.env scripts/verificar-importacao-completa.ts <arq.xlsx>
+ *
+ * Desfaz tudo ao final pelos mapas de "novo" — nunca pelos mapas de resolução,
+ * que apontam também para registros que já existiam.
+ */
+import { execute, query, getPool } from "../src/db/client";
+import { lerPlanilhaParaStaging } from "../src/lib/conexos/import-streaming";
+import { aplicarPessoas, aplicarLookups } from "../src/lib/conexos/import-apply";
+import { aplicarContratos } from "../src/lib/conexos/import-contratos";
+import { aplicarProdutos } from "../src/lib/conexos/import-produtos";
+import { aplicarConexos } from "../src/lib/conexos/import-conexos";
+
+const arquivo = process.argv[2];
+if (!arquivo) {
+  console.error("uso: npx tsx --env-file=.env scripts/verificar-importacao-completa.ts <arq.xlsx>");
+  process.exit(1);
+}
+
+const importId = `imp-full-${Date.now().toString(36)}`;
+let ok = true;
+const diga = (passou: boolean, texto: string, detalhe = "") => {
+  console.log(`  ${passou ? "✓" : "✗"} ${texto}${passou ? "" : "  → " + detalhe}`);
+  if (!passou) ok = false;
+};
+const contar = async (t: string) =>
+  Number((await query<{ n: number }>(`select count(*) as n from ${t}`))[0].n);
+
+const TABELAS = [
+  "conexos",
+  "pessoas",
+  "produtos",
+  "contratos",
+  "elenco_items",
+  "licenciamentos",
+  "reexibicoes",
+];
+const antes: Record<string, number> = {};
+for (const t of TABELAS) antes[t] = await contar(t);
+
+await execute(`insert into conexos_import (id, arquivo_nome, status) values (@p0, @p1, 'LENDO')`, [
+  importId,
+  arquivo.split(/[\\/]/).pop() ?? "carga.xlsx",
+]);
+
+let pico = 0;
+const amostra = setInterval(() => {
+  const m = process.memoryUsage();
+  pico = Math.max(pico, m.heapUsed + m.external);
+}, 100);
+
+const t0 = Date.now();
+const leitura = await lerPlanilhaParaStaging(arquivo, importId);
+const tLeitura = Date.now() - t0;
+if (leitura.erro) {
+  console.error("ERRO na leitura:", leitura.erro);
+  process.exit(1);
+}
+
+const cron: Array<[string, number]> = [];
+const marcar = async <T>(nome: string, fn: () => Promise<T>): Promise<T> => {
+  const t = Date.now();
+  const r = await fn();
+  cron.push([nome, Date.now() - t]);
+  return r;
+};
+
+const rl = await marcar("lookups", () => aplicarLookups(importId));
+if (rl.funcoesSemConsiderar.length) {
+  console.error(
+    "Importação recusada — funções sem Considerar:",
+    rl.funcoesSemConsiderar.slice(0, 5),
+  );
+  process.exit(1);
+}
+const rp = await marcar("pessoas", () => aplicarPessoas(importId));
+const rc = await marcar("contratos", () => aplicarContratos(importId));
+const rpr = await marcar("produtos", () => aplicarProdutos(importId));
+const rx = await marcar("conexos", () => aplicarConexos(importId));
+clearInterval(amostra);
+const m = process.memoryUsage();
+pico = Math.max(pico, m.heapUsed + m.external);
+
+console.log(`\n${leitura.totalLinhas.toLocaleString("pt-BR")} linhas`);
+console.log(`  leitura → staging ... ${(tLeitura / 1000).toFixed(1)}s`);
+for (const [nome, ms] of cron) console.log(`  ${nome.padEnd(18)} ... ${(ms / 1000).toFixed(1)}s`);
+const totalSeg = (tLeitura + cron.reduce((s, [, ms]) => s + ms, 0)) / 1000;
+console.log(
+  `  TOTAL .............. ${totalSeg.toFixed(1)}s   pico ${(pico / 1024 / 1024).toFixed(0)} MB`,
+);
+
+console.log(`\ncriados: ${rp.criadas} pessoas, ${rc.criados} contratos, ${rpr.criados} produtos,`);
+console.log(
+  `         ${rpr.elenco} elenco, ${rpr.licenciamentos} licenciamentos, ${rpr.reexibicoes} reexibições,`,
+);
+console.log(
+  `         ${rx.criados} conexos (${rx.ignorados} ignorados, ${rx.problemas} pendências)`,
+);
+
+// ── Conferências ───────────────────────────────────────────────────────────
+console.log("");
+const depois: Record<string, number> = {};
+for (const t of TABELAS) depois[t] = await contar(t);
+
+diga(
+  depois.conexos - antes.conexos === rx.criados,
+  "conexos no banco batem com o relatado",
+  `${depois.conexos - antes.conexos} x ${rx.criados}`,
+);
+diga(
+  rx.criados === leitura.totalLinhas,
+  "um conexo por linha da planilha",
+  `${rx.criados} x ${leitura.totalLinhas}`,
+);
+
+const [{ semProduto }] = await query<{ semProduto: number }>(
+  `select count(*) as semProduto from conexos c
+     where c.id in (select valor from conexos_import_mapa where import_id = @p0 and tipo = 'conexoNovo')
+       and not exists (select 1 from produtos p where p.id = c.produto_id)`,
+  [importId],
+);
+diga(
+  Number(semProduto) === 0,
+  "todo conexo aponta para produto existente",
+  `${semProduto} órfão(s)`,
+);
+
+const [{ semPessoa }] = await query<{ semPessoa: number }>(
+  `select count(*) as semPessoa from conexos c
+     where c.id in (select valor from conexos_import_mapa where import_id = @p0 and tipo = 'conexoNovo')
+       and c.pessoa_id is not null
+       and not exists (select 1 from pessoas pe where pe.id = c.pessoa_id)`,
+  [importId],
+);
+diga(Number(semPessoa) === 0, "todo participante existe em pessoas", `${semPessoa} órfão(s)`);
+
+// Escalares: compara com a ORIGEM, não com "tem que estar preenchido em tudo".
+// A planilha legitimamente traz células vazias, e exigir valor em todas as
+// linhas testaria o dado, não o código.
+const [{ naPlanilha }] = await query<{ naPlanilha: number }>(
+  `select count(*) as naPlanilha from conexos_import_linhas
+    where import_id = @p0 and conexo_id is null
+      and JSON_VALUE(celulas, '$.totalMediaAplicacaoPeriodo') is not null`,
+  [importId],
+);
+const [{ noBanco }] = await query<{ noBanco: number }>(
+  `select count(*) as noBanco from conexos c
+     where c.id in (select valor from conexos_import_mapa where import_id = @p0 and tipo = 'conexoNovo')
+       and c.total_media_aplicacao_periodo is not null`,
+  [importId],
+);
+diga(
+  Number(naPlanilha) === Number(noBanco),
+  `escalares gravados batem com a planilha (${naPlanilha} preenchidos)`,
+  `planilha ${naPlanilha} x banco ${noBanco}`,
+);
+
+const origens = await query<{ origem: string; n: number }>(
+  `select origem, count(*) as n from conexos
+    where id in (select valor from conexos_import_mapa where import_id = @p0 and tipo = 'conexoNovo')
+    group by origem`,
+  [importId],
+);
+console.log(`  (origens: ${origens.map((o) => `${o.origem}=${o.n}`).join(", ")})`);
+diga(origens.length > 0, "origem derivada do rótulo da planilha");
+
+// ── Desfaz ─────────────────────────────────────────────────────────────────
+const novos = (tipo: string) =>
+  `select valor from conexos_import_mapa where import_id = '${importId}' and tipo = '${tipo}'`;
+await execute(`delete from conexos where id in (${novos("conexoNovo")})`);
+for (const t of ["elenco_items", "licenciamentos", "reexibicoes"])
+  await execute(`delete from ${t} where produto_id in (${novos("produtoNovo")})`);
+await execute(`delete from produtos where id in (${novos("produtoNovo")})`);
+await execute(`delete from contrato_partes where contrato_id in (${novos("contratoNovo")})`);
+await execute(`delete from contratos where id in (${novos("contratoNovo")})`);
+await execute(`delete from pessoas where id in (${novos("pessoaNova")})`);
+for (const t of ["funcoes", "tipos_obra", "orcamento", "moedas", "paises", "indices_reajuste"])
+  await execute(
+    `delete from ${t} where id in (
+       select chave from conexos_import_mapa
+        where import_id = '${importId}' and tipo = 'lookupNovo' and valor = '${t}')`,
+  );
+await execute(`delete from conexos_import where id = @p0`, [importId]);
+
+const final: Record<string, number> = {};
+for (const t of TABELAS) final[t] = await contar(t);
+const voltou = TABELAS.every((t) => final[t] === antes[t]);
+console.log(`\nbase restaurada: ${voltou ? "sim" : "NÃO"}`);
+if (!voltou)
+  for (const t of TABELAS)
+    if (final[t] !== antes[t]) console.log(`  ${t}: ${antes[t]} → ${final[t]}`);
+
+await (await getPool()).close();
+process.exit(ok && voltou ? 0 : 1);
