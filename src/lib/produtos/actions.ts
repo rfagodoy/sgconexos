@@ -500,6 +500,10 @@ export const updateProdutoFields = createServerFn({ method: "POST" })
     // @p0 = id; demais valores começam em @p1.
     const assignments = cols.map((c, i) => `${c} = @p${i + 1}`).join(", ");
     await execute(`UPDATE produtos SET ${assignments} WHERE id = @p0`, [data.id, ...vals]);
+    // Insumo do RF007: os conexos que dependem deste registro precisam ter as
+    // colunas `calc_*` regravadas, senão a grade mostra o valor de antes.
+    const { recalcularConexos } = await import("@/lib/conexos/recalculo");
+    await recalcularConexos({ tipo: "produto", produtoId: data.id });
   });
 
 export const updateLicenciamentoFields = createServerFn({ method: "POST" })
@@ -518,6 +522,10 @@ export const updateLicenciamentoFields = createServerFn({ method: "POST" })
     if (cols.length === 0) return;
     const assignments = cols.map((c, i) => `${c} = @p${i + 1}`).join(", ");
     await execute(`UPDATE licenciamentos SET ${assignments} WHERE id = @p0`, [data.id, ...vals]);
+    // Insumo do RF007: os conexos que dependem deste registro precisam ter as
+    // colunas `calc_*` regravadas, senão a grade mostra o valor de antes.
+    const { recalcularConexos } = await import("@/lib/conexos/recalculo");
+    await recalcularConexos({ tipo: "licenciamento", licenciamentoId: data.id });
   });
 
 export const updateReexibicaoFields = createServerFn({ method: "POST" })
@@ -545,6 +553,10 @@ export const updateReexibicaoFields = createServerFn({ method: "POST" })
     if (cols.length === 0) return;
     const assignments = cols.map((c, i) => `${c} = @p${i + 1}`).join(", ");
     await execute(`UPDATE reexibicoes SET ${assignments} WHERE id = @p0`, [data.id, ...vals]);
+    // Insumo do RF007: os conexos que dependem deste registro precisam ter as
+    // colunas `calc_*` regravadas, senão a grade mostra o valor de antes.
+    const { recalcularConexos } = await import("@/lib/conexos/recalculo");
+    await recalcularConexos({ tipo: "reexibicao", reexibicaoId: data.id });
   });
 
 // ─── Busca server-side para comboboxes (não carrega a base inteira) ────────────

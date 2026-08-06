@@ -333,6 +333,13 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     const conexos = await aplicarConexos(data.importId);
     const atualizacao = await aplicarAtualizacoes(data.importId);
 
+    // As colunas `calc_*` são materializadas: o que a carga criou nasce com elas
+    // vazias, e o que ela ATUALIZOU pode ter mudado insumo de conexos que nem
+    // estavam na planilha (um contrato, um produto, uma função). O escopo sai do
+    // rastro da própria carga — ver `recalcularPorImportacao`.
+    const { recalcularPorImportacao } = await import("./recalculo");
+    await recalcularPorImportacao(data.importId);
+
     // Auditoria: uma linha por carga. Registra também a carga que SÓ atualiza —
     // antes o log só existia quando havia conexo criado, e uma planilha inteira
     // de atualizações passava sem deixar rastro na auditoria.

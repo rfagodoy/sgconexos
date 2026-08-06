@@ -461,6 +461,11 @@ export const upsertContrato = createServerFn({ method: "POST" })
         );
       }
     });
+    // Percentuais e financeiro do contrato são insumo do RF007 — os conexos que
+    // o usam (pelo contrato de serviços artísticos OU pelo licenciamento de
+    // venda) precisam ter as colunas `calc_*` regravadas.
+    const { recalcularConexos } = await import("@/lib/conexos/recalculo");
+    await recalcularConexos({ tipo: "contrato", contratoId: data.id });
   });
 
 export const deleteContratoById = createServerFn({ method: "POST" })

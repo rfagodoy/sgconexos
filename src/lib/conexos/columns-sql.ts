@@ -317,6 +317,54 @@ const CALC = "@calc";
 /** Marca as dependências de APPLY de uma coluna (ver `buildApplies`). */
 const dep = (meta: ColMeta, ...ids: string[]): ColMeta => ({ ...meta, needs: ids });
 
+/**
+ * Colunas calculadas NUMÉRICAS materializadas em `conexos`.
+ *
+ * `alias` é a saída da cadeia de CROSS APPLY (a fórmula); `coluna` é onde ela
+ * fica gravada. Este mapa é a ÚNICA fonte dos dois lados: a leitura da grade usa
+ * `coluna`, e `recalcularConexos()` monta o UPDATE a partir de `alias`. Some uma
+ * entrada aqui e ela some dos dois — não há como um lado ficar para trás.
+ *
+ * Somar 1 coluna calculada em 200 mil linhas custava 6,68s; lendo a
+ * materializada, 0,12s. Ver migrations/005-conexos-calc-persistido.sql.
+ */
+export const CALC_PERSISTIDAS = {
+  valorBrutoReais: { coluna: "calc_valor_bruto", alias: "k0.v_bruto", tipo: "money" },
+  valorLiquidoRepasse: { coluna: "calc_valor_liquido", alias: "k1.v_liquido", tipo: "money" },
+  percCalculado: { coluna: "calc_perc_calculado", alias: "k1.perc_calc", tipo: "num" },
+  valorPagarVendaElenco: { coluna: "calc_venda_elenco", alias: "k2.venda_elenco", tipo: "money" },
+  valorPagarVendaDirCriacao: { coluna: "calc_venda_dir", alias: "k2.venda_dir", tipo: "money" },
+  valorPagarReexibicao: { coluna: "calc_reex", alias: "k2.reex", tipo: "money" },
+  valorPagarReexibicaoMedia: { coluna: "calc_reex_media", alias: "k2.reex_media", tipo: "money" },
+  valorPagarReexibicaoParcial: {
+    coluna: "calc_reex_parcial",
+    alias: "k2.reex_parcial",
+    tipo: "money",
+  },
+  totalPagarReexibicao: { coluna: "calc_total_reex", alias: "k3.total_reex", tipo: "money" },
+  totalPagarVenda: { coluna: "calc_total_venda", alias: "k3.total_venda", tipo: "money" },
+  valorVariacaoReexibicao: { coluna: "calc_var_reex", alias: "k4.var_reex", tipo: "money" },
+  valorVariacaoVenda: { coluna: "calc_var_venda", alias: "k4.var_venda", tipo: "money" },
+  valorAtualizadoReexibicao: { coluna: "calc_atu_reex", alias: "k5.atu_reex", tipo: "money" },
+  valorAtualizadoVenda: { coluna: "calc_atu_venda", alias: "k5.atu_venda", tipo: "money" },
+  dcOriginal: { coluna: "calc_dc_original", alias: "k4.dc_original", tipo: "money" },
+  dcEmAberto: { coluna: "calc_dc_aberto", alias: "k6.dc_aberto", tipo: "money" },
+  dcPagos: { coluna: "calc_dc_pagos", alias: "k6.dc_pagos", tipo: "money" },
+} as const satisfies Record<string, { coluna: string; alias: string; tipo: "money" | "num" }>;
+
+/**
+ * Entradas de `CONEXO_COLUMNS` para as materializadas: leem `c.calc_*` e, por
+ * isso, NÃO declaram dependência de APPLY — é o que tira a cadeia inteira das
+ * consultas da grade, dos filtros, da ordenação e dos totalizadores.
+ */
+function calcPersistidasComoColunas(): Record<string, ColMeta> {
+  const out: Record<string, ColMeta> = {};
+  for (const [id, m] of Object.entries(CALC_PERSISTIDAS)) {
+    out[id] = m.tipo === "money" ? MONEY(`c.${m.coluna}`, true) : NUM(`c.${m.coluna}`);
+  }
+  return out;
+}
+
 export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   id: {
     expr: "c.id",
@@ -426,26 +474,13 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   valorRetribuicaoMensal: MONEY("c.valor_retribuicao_mensal", true),
 
   // ── RF007: colunas calculadas (read-only; espelham calculados.ts) ─────────
-  // Cada expressão é hoje um alias da cadeia de CROSS APPLY (ver CALC_LEVELS).
+  // As duas de TEXTO continuam saindo da cadeia de CROSS APPLY: ninguém as
+  // soma, e materializar texto custaria espaço sem ganho.
   origemUnificada: dep(T(ORIGEM_UNIFICADA), CALC, ...PARTE_IDS.CONTRATANTE),
   tipoParticipacao: dep(T(`(CASE WHEN k1.is_elenco = 1 THEN N'Elenco' ELSE N'Direção' END)`), CALC),
-  valorBrutoReais: dep(MONEY("k0.v_bruto", true), CALC),
-  valorLiquidoRepasse: dep(MONEY("k1.v_liquido", true), CALC),
-  percCalculado: dep(NUM("k1.perc_calc"), CALC),
-  valorPagarVendaElenco: dep(MONEY("k2.venda_elenco", true), CALC),
-  valorPagarVendaDirCriacao: dep(MONEY("k2.venda_dir", true), CALC),
-  valorPagarReexibicao: dep(MONEY("k2.reex", true), CALC),
-  valorPagarReexibicaoMedia: dep(MONEY("k2.reex_media", true), CALC),
-  valorPagarReexibicaoParcial: dep(MONEY("k2.reex_parcial", true), CALC),
-  totalPagarReexibicao: dep(MONEY("k3.total_reex", true), CALC),
-  totalPagarVenda: dep(MONEY("k3.total_venda", true), CALC),
-  valorVariacaoReexibicao: dep(MONEY("k4.var_reex", true), CALC),
-  valorVariacaoVenda: dep(MONEY("k4.var_venda", true), CALC),
-  valorAtualizadoReexibicao: dep(MONEY("k5.atu_reex", true), CALC),
-  valorAtualizadoVenda: dep(MONEY("k5.atu_venda", true), CALC),
-  dcOriginal: dep(MONEY("k4.dc_original", true), CALC),
-  dcEmAberto: dep(MONEY("k6.dc_aberto", true), CALC),
-  dcPagos: dep(MONEY("k6.dc_pagos", true), CALC),
+  // As NUMÉRICAS vêm da coluna materializada — ver CALC_PERSISTIDAS logo abaixo,
+  // que é de onde estas entradas são geradas.
+  ...calcPersistidasComoColunas(),
 };
 
 /**
@@ -467,15 +502,31 @@ export function buildApplies(colIds: Iterable<string>): string {
   for (const [id, sqlText] of Object.entries(PARTE_APPLIES)) {
     if (needed.has(id)) out.push(sqlText);
   }
-  if (needed.has(CALC)) {
-    for (const lvl of CALC_LEVELS) {
-      const cols = Object.entries(lvl.cols)
-        .map(([name, expr]) => `${expr} as ${name}`)
-        .join(", ");
-      out.push(`cross apply (select ${cols}) ${lvl.id}`);
-    }
-  }
+  if (needed.has(CALC)) out.push(...cadeiaCalculada());
   return out.length ? "\n  " + out.join("\n  ") + "\n" : "";
+}
+
+/** Os níveis k0..k6, em ordem topológica. */
+function cadeiaCalculada(): string[] {
+  return CALC_LEVELS.map((lvl) => {
+    const cols = Object.entries(lvl.cols)
+      .map(([name, expr]) => `${expr} as ${name}`)
+      .join(", ");
+    return `cross apply (select ${cols}) ${lvl.id}`;
+  });
+}
+
+/**
+ * Cadeia de CROSS APPLY das colunas calculadas, SEMPRE emitida.
+ *
+ * `buildApplies` a emite só quando alguma coluna pedida declara depender dela —
+ * e as materializadas (`CALC_PERSISTIDAS`) não declaram mais, justamente porque
+ * leem `c.calc_*`. Quem precisa da FÓRMULA, e não do valor gravado, é
+ * `recalcularConexos()`: é ele que produz o valor, e é daqui que ele monta o
+ * FROM. Ver src/lib/conexos/recalculo.ts.
+ */
+export function buildCalcApplies(): string {
+  return "\n  " + cadeiaCalculada().join("\n  ") + "\n";
 }
 
 /** Coluna "bloqueado" (derivada) — usada como flag, não filtrável pelo usuário.

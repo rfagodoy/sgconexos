@@ -312,6 +312,36 @@ CREATE TABLE conexos (
   dc_aberto                                 FLOAT NULL,
   dc_pagos                                  FLOAT NULL,
   custom_fields         NVARCHAR(MAX)  NULL CONSTRAINT df_conexos_custom DEFAULT '{}',  -- JSON
+  /* Ordenação padrão da grade: os ids legados são numéricos em texto, então a
+     ordem é (comprimento, id) — sem isso "10" viria antes de "2". `LEN(id)` é
+     função sobre a coluna e nenhum índice serviria; PERSISTED vira leitura de
+     índice, e é o que permite o OFFSET da paginação profunda acontecer só sobre
+     estas duas colunas. Ver migrations/004-conexos-ordem.sql. */
+  id_ordem              AS LEN(id) PERSISTED,
+  /* RF007 MATERIALIZADO. As 19 colunas calculadas eram avaliadas a cada leitura;
+     somar UMA delas sobre 200 mil conexos custava 6,68s, porque o otimizador
+     inlineia a cadeia de CROSS APPLY e cada linha reavalia a árvore inteira.
+     Gravadas, as mesmas somas custam 0,12s.
+     ⚠️ Só `src/lib/conexos/recalculo.ts` escreve aqui, e quem altera INSUMO tem
+     de chamá-lo. `npm run check:rf007` compara estas colunas com o cálculo em
+     TypeScript — valor velho reprova. Ver migrations/005. */
+  calc_valor_bruto      FLOAT NULL,  -- valorBrutoReais
+  calc_valor_liquido    FLOAT NULL,  -- valorLiquidoRepasse
+  calc_perc_calculado   FLOAT NULL,  -- percCalculado (razão, não monetário)
+  calc_venda_elenco     FLOAT NULL,  -- valorPagarVendaElenco
+  calc_venda_dir        FLOAT NULL,  -- valorPagarVendaDirCriacao
+  calc_reex             FLOAT NULL,  -- valorPagarReexibicao
+  calc_reex_media       FLOAT NULL,  -- valorPagarReexibicaoMedia
+  calc_reex_parcial     FLOAT NULL,  -- valorPagarReexibicaoParcial
+  calc_total_reex       FLOAT NULL,  -- totalPagarReexibicao
+  calc_total_venda      FLOAT NULL,  -- totalPagarVenda
+  calc_var_reex         FLOAT NULL,  -- valorVariacaoReexibicao
+  calc_var_venda        FLOAT NULL,  -- valorVariacaoVenda
+  calc_atu_reex         FLOAT NULL,  -- valorAtualizadoReexibicao
+  calc_atu_venda        FLOAT NULL,  -- valorAtualizadoVenda
+  calc_dc_original      FLOAT NULL,  -- dcOriginal
+  calc_dc_aberto        FLOAT NULL,  -- dcEmAberto
+  calc_dc_pagos         FLOAT NULL,  -- dcPagos
   CONSTRAINT fk_conexos_produto       FOREIGN KEY (produto_id)            REFERENCES produtos (id),
   CONSTRAINT fk_conexos_contrato      FOREIGN KEY (contrato_id)           REFERENCES contratos (id),
   CONSTRAINT fk_conexos_elenco        FOREIGN KEY (elenco_item_id)        REFERENCES elenco_items (id),
@@ -331,6 +361,12 @@ CREATE INDEX conexos_produto_origem_reex_idx ON conexos (produto_id, origem, ree
 CREATE INDEX conexos_produto_idx             ON conexos (produto_id);
 CREATE INDEX conexos_pessoa_idx              ON conexos (pessoa_id);
 CREATE INDEX conexos_contrato_idx            ON conexos (contrato_id);
+
+CREATE INDEX ix_conexos_ordem            ON conexos (id_ordem, id);
+-- Ordenar/filtrar a grade pelas calculadas mais usadas sem varrer 200 mil linhas.
+CREATE INDEX ix_conexos_calc_dc_original ON conexos (calc_dc_original) INCLUDE (id);
+CREATE INDEX ix_conexos_calc_total_reex  ON conexos (calc_total_reex)  INCLUDE (id);
+CREATE INDEX ix_conexos_calc_total_venda ON conexos (calc_total_venda) INCLUDE (id);
 
 /* ─── AUDITORIA ──────────────────────────────────────────────────────────── */
 

@@ -20,6 +20,7 @@ import { aplicarContratos } from "../src/lib/conexos/import-contratos";
 import { aplicarProdutos } from "../src/lib/conexos/import-produtos";
 import { aplicarConexos } from "../src/lib/conexos/import-conexos";
 import { aplicarAtualizacoes, desfazerAtualizacoes } from "../src/lib/conexos/import-atualizacao";
+import { recalcularPorImportacao, recalcularConexos } from "../src/lib/conexos/recalculo";
 
 const args = process.argv.slice(2);
 
@@ -55,6 +56,10 @@ async function desfazer(importId: string) {
          where import_id = '${importId}' and tipo = 'lookupNovo' and valor = '${t}')`,
     );
   await execute(`delete from conexos_import where id = @p0`, [importId]);
+  // O desfazer restaurou VALORES de insumo; as colunas calc_* derivadas deles
+  // continuariam com o resultado da carga desfeita.
+  const rec = await recalcularConexos({ tipo: "todos" });
+  console.log(`  ${"recálculo".padEnd(16)} ${rec} linha(s)`);
   console.log("Desfeito.");
 }
 
@@ -125,6 +130,9 @@ const rx = await etapa("conexos", () => aplicarConexos(importId));
 // Atualizações por último, como no fluxo antigo da tela: as inclusões já
 // criaram produtos/contratos/lookups que uma linha de atualização pode citar.
 const ra = await etapa("atualizações", () => aplicarAtualizacoes(importId));
+// As colunas calc_* são materializadas: sem isto a grade e o dashboard ficariam
+// com o valor de antes da carga.
+await etapa("recálculo (calc_*)", () => recalcularPorImportacao(importId));
 clearInterval(amostra);
 
 await execute(`update conexos_import set status = 'APLICADA' where id = @p0`, [importId]);

@@ -672,6 +672,51 @@ function fromFor(colIds: Iterable<string>): string {
   return CONEXO_FROM + buildApplies(colIds);
 }
 
+/**
+ * FROM em que a PÁGINA é escolhida antes dos JOINs: uma subconsulta lê só
+ * `conexos`, aplica a ordem e o OFFSET/FETCH sobre o índice `ix_conexos_ordem`
+ * e devolve 50 ids; os 20 JOINs e as colunas calculadas rodam apenas sobre eles.
+ *
+ * Sem isso, o SQL Server junta e calcula as 200 mil linhas para depois descartar
+ * tudo menos a página. Medido (offset em 200 mil conexos):
+ *
+ *     offset  25.000   3,01s → 0,065s
+ *     offset 100.000   9,01s → 0,076s
+ *     offset 199.000  15,15s → 0,093s
+ *
+ * ⚠️ Só vale quando o WHERE e a ORDEM não saem de `conexos` — ver
+ * `ordemSoDaBase`. Com filtro ou ordenação sobre coluna de outra tabela (ou
+ * calculada), a subconsulta precisaria dos mesmos JOINs e o ganho evapora.
+ */
+function fromPaginado(colIds: Iterable<string>, ordemBase: string, pOff: string, pFetch: string) {
+  const paginaDeIds =
+    `(select c.id from conexos c ${ordemBase} ` +
+    `offset ${pOff} rows fetch next ${pFetch} rows only) k`;
+  return (
+    CONEXO_FROM.replace("from conexos c", `from ${paginaDeIds} join conexos c on c.id = k.id`) +
+    buildApplies(colIds)
+  );
+}
+
+/**
+ * Ordem que pode ser resolvida SÓ com `conexos` — condição para o join diferido.
+ * Devolve null quando a ordenação depende de JOIN ou de coluna calculada.
+ */
+function ordemSoDaBase(
+  sort: { id: string; dir: "asc" | "desc" } | null,
+  customColTypes?: Record<string, ColType>,
+): string | null {
+  if (!sort?.id) return ORDEM_PADRAO;
+  const r = resolveColMeta(sort.id, customColTypes?.[sort.id]);
+  if (!r || r.kind !== "native" || r.meta.needs?.length) return null;
+  const expr = r.meta.sortExpr ?? r.meta.expr;
+  // Apenas coluna crua de `conexos` (`c.algo`) — nada de função ou outro alias.
+  if (!/^c\.[A-Za-z0-9_]+$/.test(expr)) return null;
+  const dir = sort.dir === "desc" ? "desc" : "asc";
+  // `c.id` no fim mantém a página estável entre valores repetidos.
+  return `order by case when ${expr} is null then 1 else 0 end, ${expr} ${dir}, c.id`;
+}
+
 const ORIGEM_LABEL = (o: OrigemConexo) =>
   o === "VENDA" ? "Venda" : o === "REEXIBICAO" ? "Reexibição" : "Importação";
 
@@ -782,8 +827,18 @@ function buildOrder(
       return `order by case when (${expr}) is null then 1 else 0 end, ${expr} ${dir}`;
     }
   }
-  return "order by len(c.id), c.id";
+  return ORDEM_PADRAO;
 }
+
+/**
+ * Ordem padrão: ids legados são numéricos em texto, então ordena por
+ * (comprimento, id) — sem isso "10" viria antes de "2".
+ *
+ * Usa a coluna PERSISTIDA `id_ordem`, não `len(c.id)`: função sobre coluna não
+ * usa índice, e o índice `ix_conexos_ordem (id_ordem, id)` é o que torna a
+ * paginação profunda barata. Mesma ordem de antes, verificada linha a linha.
+ */
+const ORDEM_PADRAO = "order by c.id_ordem, c.id";
 
 const filterExprSchema = z.union([
   z.object({ kind: z.literal("text"), op: z.string(), value: z.string() }),
@@ -843,10 +898,22 @@ export const listConexosPage = createServerFn({ method: "POST" })
     // Página: os params de offset/fetch vêm DEPOIS dos params do WHERE.
     const pOffset = `@p${whereParams.length}`;
     const pFetch = `@p${whereParams.length + 1}`;
+
+    // Sem filtro e com ordem que sai só de `conexos`, a página é escolhida ANTES
+    // dos JOINs — é o caso de navegação comum, e o que evita juntar/calcular 200
+    // mil linhas para mostrar 50. Havendo filtro ou ordenação por coluna de
+    // outra tabela, cai no caminho de sempre.
+    const ordemBase = whereFrag ? null : ordemSoDaBase(data.sort, types);
     const rows = await query<Record<string, unknown>>(
-      `select ${selectListFor(colIds)} ${fromFor([...colIds, ...whereCols, ...sortCols])}` +
-        `${whereFrag} ${orderFrag} ` +
-        `offset ${pOffset} rows fetch next ${pFetch} rows only`,
+      ordemBase
+        ? // A ordem EXTERNA repete a interna (inclusive o desempate por `c.id`):
+          // as 50 linhas voltam do join sem ordem garantida, e usar `orderFrag`
+          // aqui deixaria empates em ordem diferente da que definiu a página.
+          `select ${selectListFor(colIds)} ` +
+            `${fromPaginado(colIds, ordemBase, pOffset, pFetch)} ${ordemBase}`
+        : `select ${selectListFor(colIds)} ${fromFor([...colIds, ...whereCols, ...sortCols])}` +
+            `${whereFrag} ${orderFrag} ` +
+            `offset ${pOffset} rows fetch next ${pFetch} rows only`,
       [...whereParams, offset, data.pageSize],
     );
 
@@ -954,6 +1021,10 @@ export const updateConexoFields = createServerFn({ method: "POST" })
     if (sets.length) {
       const pId = bag.add(data.id);
       await execute(`update conexos set ${sets.join(", ")} where id = ${pId}`, bag.params);
+      // As colunas `calc_*` são materializadas: sem isto a grade mostraria o
+      // valor de antes da edição. Uma linha só — sai em milissegundos.
+      const { recalcularConexos } = await import("./recalculo");
+      await recalcularConexos({ tipo: "conexos", ids: [data.id] });
     }
   });
 
@@ -1021,6 +1092,9 @@ export const upsertConexo = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { text, params } = buildConexoUpsert(conexoToRow(data));
     await execute(text, params);
+    // Colunas `calc_*` são materializadas — conexo novo/alterado nasce sem elas.
+    const { recalcularConexos } = await import("./recalculo");
+    await recalcularConexos({ tipo: "conexos", ids: [data.id] });
   });
 
 export const upsertConexosBatch = createServerFn({ method: "POST" })
@@ -1034,6 +1108,9 @@ export const upsertConexosBatch = createServerFn({ method: "POST" })
         await tx.execute(text, params);
       }
     });
+    // Colunas `calc_*` são materializadas — conexo novo/alterado nasce sem elas.
+    const { recalcularConexos } = await import("./recalculo");
+    await recalcularConexos({ tipo: "conexos", ids: data.map((c) => c.id) });
   });
 
 /**
@@ -1047,6 +1124,9 @@ export const bulkInsertConexos = createServerFn({ method: "POST" })
     if (data.length === 0) return;
     const rows = data.map((c) => conexoToBulkRow(conexoToRow(c)));
     await bulkInsert("conexos", CONEXO_BULK_COLUMNS, rows);
+    // Colunas `calc_*` são materializadas — conexo novo/alterado nasce sem elas.
+    const { recalcularConexos } = await import("./recalculo");
+    await recalcularConexos({ tipo: "conexos", ids: data.map((c) => c.id) });
   });
 
 export const deleteConexoById = createServerFn({ method: "POST" })
