@@ -214,6 +214,34 @@ function importDedupKey(p: PessoaImport): string {
 }
 
 /**
+ * Campos do cadastro de pessoa a partir das CÉLULAS já lidas, por prefixo de
+ * coluna. Espelha `readPessoaImport` (que lê de um array posicional) para a
+ * importação no servidor, que trabalha com o mapa de células do staging.
+ */
+export function dadosPessoaDeCelulas(
+  celulas: Record<string, string>,
+  prefixo: "participante" | "empresaContratada",
+  nome: string,
+): PessoaImport {
+  const get = (sufixo: string) => (celulas[`${prefixo}${sufixo}`] ?? "").trim();
+  const u = (s: string) => (s ? s : undefined);
+  const tel = (s: string) => (s ? splitTelefones(s) : undefined);
+  return {
+    nome,
+    tipoCadastro: parseTipoCadastro(get("TipoCadastro")),
+    cnpj: u(get("Cnpj")),
+    cpf: u(get("Cpf")),
+    numeroIdentificacao: u(get("NumeroIdentificacao")),
+    codigoSap: u(get("CodigoSap")),
+    email: u(get("Email")),
+    dataNascimento: u(parseDateISO(get("DataNascimento")) ?? ""),
+    participanteFalecido: u(get("Falecido")),
+    telefonesCelular: tel(get("TelefoneCelular")),
+    telefonesFixo: tel(get("TelefoneFixo")),
+  };
+}
+
+/**
  * Chave de dedup a partir das CÉLULAS já lidas (id técnico → valor), usada pelo
  * parse em streaming no servidor. Reaproveita `importDedupKey` para que a regra
  * exista num lugar só — cliente e servidor precisam casar pessoa do mesmo jeito.
