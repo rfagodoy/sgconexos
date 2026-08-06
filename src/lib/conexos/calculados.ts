@@ -13,6 +13,7 @@
  * - Comparações de Origem da Despesa / Situação usam os NOMES de cadastro,
  *   normalizados (caixa/limpeza de espaços).
  */
+import { arredondar2 } from "@/lib/arredondar";
 
 export type ConsiderarFuncao =
   | "ELENCO_ARTISTICO"
@@ -73,41 +74,12 @@ const n = (v: number | null | undefined): number =>
 /** Percentual digitado como inteiro (15 = 15%) → razão. */
 const pct = (v: number | null | undefined): number => n(v) / 100;
 /**
- * Casas em que o ruído binário é normalizado ANTES de arredondar ao centavo.
- *
- * Um double não guarda 0,015 × 893.495 como 13.402,425 e sim como
- * 13.402,42499999999927; e 0,15 × 58.104.403,30 vira 8.715.660,4949999991804.
- * Arredondar isso direto derruba um centavo em todo empate de meio centavo. O
- * ruído aparece a partir da ~9ª casa (quanto maior o valor, mais cedo), então
- * limpar em 6 casas resolve com folga e ainda fica 4 ordens de grandeza mais
- * fino que o centavo que se quer decidir.
- *
- * ⚠️ Este número existe IGUAL em columns-sql.ts (`CASAS_NORMALIZACAO`). Mudar
- * num lado sem mudar no outro reabre a divergência que `npm run check:rf007`
- * pega.
+ * Arredonda valor monetário a 2 casas. A implementação (e o porquê de não ser
+ * um `Math.round` simples) está em `@/lib/arredondar`, que é a mesma usada pelo
+ * cadastro de contratos — e espelhada em T-SQL por `R2` em columns-sql.ts.
+ * Qualquer mudança lá exige rodar `npm run check:rf007`.
  */
-export const CASAS_NORMALIZACAO = 6;
-
-/**
- * Arredonda valor monetário a 2 casas, MEIO PARA LONGE DO ZERO — convenção de
- * moeda: 1,005 → 1,01 e −1,005 → −1,01. (O `Math.round` puro erra o segundo
- * caso: ele arredonda para +∞, devolvendo −1,00.)
- *
- * Espelhado por `R2` em columns-sql.ts, que faz o mesmo via DECIMAL.
- * Qualquer mudança aqui exige rodar `npm run check:rf007`.
- */
-const r2 = (v: number): number => {
-  if (!Number.isFinite(v)) return 0;
-  const a = Math.abs(v);
-  // Acima disto `String()` sai em notação exponencial e o deslocamento de
-  // expoente abaixo não vale; valor monetário assim não existe no domínio.
-  if (a >= 1e15) return v;
-  // Deslocar o expoente na STRING move a vírgula de forma exata — `a * 100`
-  // reintroduziria o erro binário que acabamos de limpar.
-  const limpo = Number(a.toFixed(CASAS_NORMALIZACAO));
-  const arredondado = Number(`${Math.round(Number(`${limpo}e+2`))}e-2`);
-  return v < 0 ? -arredondado || 0 : arredondado;
-};
+const r2 = arredondar2;
 /** Comparação de texto normalizada (caixa/espacos), preservando acentos. */
 const eq = (a: string | null | undefined, b: string): boolean =>
   (a ?? "").trim().toUpperCase() === b.trim().toUpperCase();

@@ -14,7 +14,7 @@
 //   msa/psa/isa=moeda/pais/indice do contrato SA (csa)
 //   mcv/pcv/icv=moeda/pais/indice do contrato de venda (cv)
 
-import { CASAS_NORMALIZACAO } from "./calculados";
+import { CASAS_NORMALIZACAO } from "@/lib/arredondar";
 
 export type ColType = "text" | "number" | "money" | "percent" | "date" | "enum";
 
