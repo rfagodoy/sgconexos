@@ -85,3 +85,46 @@ IF OBJECT_ID('dbo.conexos_import_linhas', 'U') IS NOT NULL
 IF OBJECT_ID('dbo.conexos_import_pendencias', 'U') IS NOT NULL
    AND NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'ix_cip_import')
   CREATE INDEX ix_cip_import ON conexos_import_pendencias (import_id, linha);
+
+/* ----------------------------------------------------------------------------
+   Ids RESOLVIDOS, gravados de volta na própria linha de staging.
+
+   A resolução (casar ou criar produto/pessoa/contrato/função…) é procedural e
+   depende da ordem das linhas — a planilha repete o mesmo contrato em várias
+   linhas e um campo pode só aparecer preenchido numa linha posterior. Ela roda
+   uma vez, em lotes, mantendo em memória apenas os mapas de resolução, que são
+   pequenos (milhares de produtos e dezenas de milhares de pessoas).
+
+   Com os ids gravados aqui, a inserção dos conexos — a parte que tem centenas
+   de milhares de linhas — vira um INSERT ... SELECT sobre esta tabela, sem
+   passar linha nenhuma pela memória do servidor.
+   -------------------------------------------------------------------------- */
+IF COL_LENGTH('dbo.conexos_import_linhas', 'r_produto_id') IS NULL
+  ALTER TABLE conexos_import_linhas ADD
+    r_produto_id       NVARCHAR(150) NULL,
+    r_pessoa_id        NVARCHAR(150) NULL,
+    r_empresa_id       NVARCHAR(150) NULL,
+    r_contrato_sa_id   NVARCHAR(150) NULL,
+    r_funcao_id        NVARCHAR(150) NULL,
+    r_elenco_item_id   NVARCHAR(150) NULL,
+    r_licenciamento_id NVARCHAR(150) NULL,
+    r_reexibicao_id    NVARCHAR(150) NULL,
+    r_conexo_id        NVARCHAR(150) NULL,
+    -- Campos escalares do conexo já convertidos (datas ISO, decimais).
+    r_campos           NVARCHAR(MAX) NULL,
+    -- Origem base derivada do rótulo (VENDA/REEXIBICAO/IMPORTACAO).
+    r_origem           NVARCHAR(20)  NULL;
+
+/* Mapa chave→id da resolução (pessoa por chave de dedup, produto por título,
+   contrato por número…). Fica no banco para os ids voltarem às linhas com um
+   único UPDATE ... FROM, em vez de centenas de milhares de updates avulsos. */
+IF OBJECT_ID('dbo.conexos_import_mapa', 'U') IS NULL
+  CREATE TABLE conexos_import_mapa (
+    import_id NVARCHAR(40)  NOT NULL,
+    tipo      NVARCHAR(30)  NOT NULL,  -- pessoa | produto | contrato | funcao …
+    chave     NVARCHAR(350) NOT NULL,
+    valor     NVARCHAR(150) NOT NULL,
+    CONSTRAINT pk_conexos_import_mapa PRIMARY KEY (import_id, tipo, chave),
+    CONSTRAINT fk_conexos_import_mapa FOREIGN KEY (import_id)
+      REFERENCES conexos_import (id) ON DELETE CASCADE
+  );

@@ -446,6 +446,22 @@ CREATE TABLE conexos_import_linhas (
   participante_chave NVARCHAR(400) NULL,
   empresa_chave      NVARCHAR(400) NULL,
   celulas            NVARCHAR(MAX) NOT NULL,
+  -- Ids RESOLVIDOS: a resolução (casar ou criar produto/pessoa/contrato/função)
+  -- é procedural e depende da ordem das linhas, então roda uma vez, em lotes,
+  -- com apenas os mapas pequenos em memória. Gravados aqui, a inserção dos
+  -- conexos vira um INSERT ... SELECT desta tabela — nenhuma das centenas de
+  -- milhares de linhas passa pela memória do servidor.
+  r_produto_id       NVARCHAR(150) NULL,
+  r_pessoa_id        NVARCHAR(150) NULL,
+  r_empresa_id       NVARCHAR(150) NULL,
+  r_contrato_sa_id   NVARCHAR(150) NULL,
+  r_funcao_id        NVARCHAR(150) NULL,
+  r_elenco_item_id   NVARCHAR(150) NULL,
+  r_licenciamento_id NVARCHAR(150) NULL,
+  r_reexibicao_id    NVARCHAR(150) NULL,
+  r_conexo_id        NVARCHAR(150) NULL,
+  r_campos           NVARCHAR(MAX) NULL,
+  r_origem           NVARCHAR(20)  NULL,
   CONSTRAINT pk_conexos_import_linhas PRIMARY KEY (import_id, linha),
   CONSTRAINT fk_conexos_import_linhas FOREIGN KEY (import_id)
     REFERENCES conexos_import (id) ON DELETE CASCADE
@@ -454,6 +470,18 @@ CREATE INDEX ix_cil_produto      ON conexos_import_linhas (import_id, produto);
 CREATE INDEX ix_cil_participante ON conexos_import_linhas (import_id, participante_chave);
 CREATE INDEX ix_cil_empresa      ON conexos_import_linhas (import_id, empresa_chave);
 CREATE INDEX ix_cil_conexo       ON conexos_import_linhas (import_id, conexo_id);
+
+/* Mapa chave→id da resolução (pessoa por chave de dedup, produto por título…).
+   Fica no banco para os ids voltarem às linhas com um único UPDATE ... FROM. */
+CREATE TABLE conexos_import_mapa (
+  import_id NVARCHAR(40)  NOT NULL,
+  tipo      NVARCHAR(30)  NOT NULL,
+  chave     NVARCHAR(350) NOT NULL,
+  valor     NVARCHAR(150) NOT NULL,
+  CONSTRAINT pk_conexos_import_mapa PRIMARY KEY (import_id, tipo, chave),
+  CONSTRAINT fk_conexos_import_mapa FOREIGN KEY (import_id)
+    REFERENCES conexos_import (id) ON DELETE CASCADE
+);
 
 CREATE TABLE conexos_import_pendencias (
   id        INT IDENTITY(1,1) NOT NULL CONSTRAINT pk_conexos_import_pendencias PRIMARY KEY,
