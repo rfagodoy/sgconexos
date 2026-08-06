@@ -144,11 +144,14 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 // ─── EXPORT / IMPORT XLS ─────────────────────────────────────────────────────
 import { downloadConexosXLSX } from "@/lib/conexos/export-xlsx";
 import {
-  parseAndImportXLSX,
-  type ImportResult,
-  type PessoaImport,
-  type PessoaResolution,
-} from "@/lib/conexos/import-xlsx";
+  enviarPlanilhaImportacao,
+  aplicarImportacao,
+  cancelarImportacao,
+  type ResumoImportacao,
+} from "@/lib/conexos/import-actions";
+
+/** Acima disto a planilha não é anexada ao log de auditoria (só os metadados). */
+const LIMITE_ARQUIVO_AUDITORIA = 25 * 1024 * 1024;
 import { parseNumberBR, parseDateISO } from "@/lib/conexos/import";
 
 // ─── GERENCIADOR DE COLUNAS CUSTOMIZADAS ─────────────────────────────────────
@@ -419,7 +422,7 @@ function ConexosPage() {
   const refetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Importação XLS
-  const [importResult, setImportResult] = useState<ImportResult | null>(null);
+  const [importResumo, setImportResumo] = useState<ResumoImportacao | null>(null);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [importApplying, setImportApplying] = useState(false);
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(
@@ -2039,783 +2042,96 @@ function ConexosPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     e.target.value = "";
-    // Feedback durante a LEITURA da planilha (a barra de progresso só aparece na
-    // fase de aplicar). Sem isto, arquivos grandes parecem "travados".
     const mb = (file.size / 1024 / 1024).toFixed(1);
-    const tid = toast.loading(`Processando planilha "${file.name}" (${mb} MB)…`);
+    const tid = toast.loading(`Enviando planilha "${file.name}" (${mb} MB) para o servidor…`);
     try {
+      // A planilha vai INTEIRA para o servidor, que a lê em streaming direto
+      // para uma área de staging no banco. Antes ela era aberta aqui no
+      // navegador com o modelo de objetos do ExcelJS, que custa 25–29 KB por
+      // linha: 200 mil linhas pediam ~5,9 GB e derrubavam a aba (teto ~4 GB).
+      // Agora o pico do servidor fica em ~460 MB, independentemente do volume,
+      // e o que volta é só um resumo de alguns kilobytes.
       const buffer = await file.arrayBuffer();
-      // Impressão digital da carga (auditoria): guarda nome, tamanho, hash e
-      // bytes; persistidos junto do log só na confirmação da importação.
       importFileRef.current = {
         name: file.name,
         size: file.size,
         hashHex: await sha256Hex(buffer),
         buffer,
       };
-      // A importação ainda precisa do dataset completo para dedup/matching —
-      // buscado sob demanda (não fica em memória reativa). Entrega 4 move isto
-      // inteiramente para o servidor.
-      const tList0 = performance.now();
-      const conexos = await listConexos();
-      const listMs = performance.now() - tList0;
-      const tRead0 = performance.now();
-      const result = await parseAndImportXLSX(buffer, {
-        conexos,
-        produtos,
-        pessoas,
-        tiposSolicitacao: tiposSol,
-        situacoes,
-        origemDespesa: origens,
-        indices,
-        tiposObra,
-        createLookup: {
-          tiposSolicitacao: (nome) => tiposSolicitacaoStore.create({ nome }),
-          situacoes: (nome) => situacoesPagamentoStore.create({ nome }),
-          origemDespesa: (nome) => origemDespesaStore.create({ nome }),
-          indices: (nome) => indicesReajusteStore.create({ nome }),
-        },
-      });
-      const readMs = performance.now() - tRead0;
-      importTimingRef.current = { readMs, listMs };
-      console.log(
-        `[import] leitura planilha: ${(readMs / 1000).toFixed(1)}s | listConexos: ${(listMs / 1000).toFixed(1)}s`,
-      );
+
+      const form = new FormData();
+      form.append("arquivo", file);
+      const t0 = performance.now();
+      const resumo = await enviarPlanilhaImportacao({ data: form });
+      const readMs = performance.now() - t0;
+      importTimingRef.current = { readMs, listMs: 0 };
+      console.log(`[import] leitura no servidor: ${(readMs / 1000).toFixed(1)}s`);
+
       toast.dismiss(tid);
-      setImportResult(result);
-      if (result.errorBuffer) {
-        const blob = new Blob([result.errorBuffer], {
-          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `conexos-erros-${new Date().toISOString().slice(0, 10)}.xlsx`;
-        a.click();
-        URL.revokeObjectURL(url);
-        toast.error(
-          `${result.issues.length} erro(s) encontrado(s). Arquivo com destaques baixado.`,
-        );
-      } else if (result.toCreate.length > 0 || result.toUpdate.length > 0) {
-        setImportDialogOpen(true);
-      } else {
-        toast.info("Nenhuma alteração encontrada no arquivo.");
+
+      if (resumo.erro) {
+        toast.error(resumo.erro);
+        await cancelarImportacao({ data: { importId: resumo.importId } });
+        return;
       }
+      // Guarda: esta versão importa apenas INCLUSÕES. Aplicar só metade do
+      // arquivo em silêncio seria pior que recusar.
+      if (resumo.atualizacoesPedidas > 0) {
+        toast.error(
+          `A planilha tem ${resumo.atualizacoesPedidas.toLocaleString("pt-BR")} linha(s) com ID ` +
+            `preenchido (atualização de conexo existente). Esta versão importa apenas inclusões — ` +
+            `deixe a coluna ID em branco e refaça a carga.`,
+          { duration: 15000 },
+        );
+        await cancelarImportacao({ data: { importId: resumo.importId } });
+        return;
+      }
+      if (resumo.totalLinhas === 0) {
+        toast.info("Nenhuma linha encontrada na planilha.");
+        await cancelarImportacao({ data: { importId: resumo.importId } });
+        return;
+      }
+      setImportResumo(resumo);
+      setImportDialogOpen(true);
     } catch (err) {
       toast.dismiss(tid);
       console.error("[import] falha ao processar planilha:", err);
       toast.error(
-        "Falha ao processar a planilha (arquivo muito grande ou fora do formato). " +
-          "Divida em arquivos menores e tente novamente.",
+        "Falha ao enviar a planilha para o servidor. Verifique o arquivo e tente novamente.",
       );
     }
   };
 
   const handleImportConfirm = async () => {
-    if (!importResult) return;
+    if (!importResumo) return;
     setImportApplying(true);
-    const tApply0 = performance.now();
-
-    const nowISO = new Date().toISOString();
-    let idSeq = 0;
-    const genId = (p: string) =>
-      `${p}-${Date.now().toString(36)}-${(idSeq++).toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    type CreateRow = (typeof importResult.toCreate)[number];
-
+    const t0 = performance.now();
     try {
-      const toCreate = importResult.toCreate;
-      const toUpdate = importResult.toUpdate;
+      // Toda a aplicação acontece NO SERVIDOR, a partir do staging: pessoas,
+      // lookups, contratos, produtos (com elenco/licenciamentos/reexibições) e
+      // conexos. Antes isto eram ~790 linhas que montavam tudo em memória aqui
+      // — inviável no volume que a carga real tem.
+      const r = await aplicarImportacao({
+        data: {
+          importId: importResumo.importId,
+          usuario: user?.username,
+          usuarioNome: user?.displayName,
+        },
+      });
 
-      // ── 0. VALIDAÇÃO: função NOVA exige "Considerar função" ─────────────────
-      // (regra obrigatória: sem classificação não criamos a função no import)
-      {
-        const funcExistentes = new Set(funcoes.map((f) => f.nome.toLowerCase()));
-        const semConsiderar = new Set<string>();
-        for (const c of toCreate) {
-          const fn = (c.cells?.funcao ?? "").trim();
-          if (
-            fn &&
-            !funcExistentes.has(fn.toLowerCase()) &&
-            !mapConsiderar(c.cells?.considerarFuncao)
-          )
-            semConsiderar.add(fn);
-        }
-        if (semConsiderar.size > 0) {
-          setImportApplying(false);
-          toast.error(
-            `Importação cancelada: informe "Considerar função" (Elenco artístico / Direção/criação / Direção/criação – Base elenco) ` +
-              `para a(s) função(ões) nova(s): ${[...semConsiderar].join(", ")}.`,
-          );
-          return;
-        }
+      if (!r.ok) {
+        setImportApplying(false);
+        toast.error(r.recusa ?? "Não foi possível aplicar a importação.", { duration: 15000 });
+        return;
       }
 
-      // ── 1. PESSOAS (participante + empresa contratada): dedupe por documento ─
-      // pessoaIdByName é usado APENAS pelas partes do contrato (resolvePartePessoaId).
-      const pessoaIdByName = new Map<string, string>();
-      const pessoasNovas: Pessoa[] = [];
-      const pessoaIdByKey = new Map<string, string>(); // dedupKey → id final
-      const pessoasUpdates = new Map<string, Partial<Pessoa>>(); // id existente → merge
-
-      // Patch de atualização: só os campos PREENCHIDOS (não apaga dado bom).
-      const toPessoaPatch = (d: PessoaImport): Partial<Pessoa> => {
-        const patch: Partial<Pessoa> = {};
-        if (d.nome) patch.nome = d.nome;
-        if (d.tipoCadastro) patch.tipoCadastro = d.tipoCadastro;
-        if (d.cnpj) patch.cnpj = d.cnpj;
-        if (d.cpf) patch.cpf = d.cpf;
-        if (d.numeroIdentificacao) patch.numeroIdentificacao = d.numeroIdentificacao;
-        if (d.codigoSap) patch.codigoSap = d.codigoSap;
-        if (d.email) patch.email = d.email;
-        if (d.dataNascimento) patch.dataNascimento = d.dataNascimento;
-        if (d.participanteFalecido) patch.participanteFalecido = d.participanteFalecido;
-        if (d.telefonesCelular?.length) patch.telefonesCelular = d.telefonesCelular;
-        if (d.telefonesFixo?.length) patch.telefonesFixo = d.telefonesFixo;
-        return patch;
-      };
-
-      // Existe → atualiza (merge). Não existe → cria (campos completos, vazios OK).
-      const resolveImportPessoa = (res: PessoaResolution | undefined): void => {
-        if (!res) return;
-        if (pessoaIdByKey.has(res.dedupKey)) return;
-        if (res.matchedId) {
-          pessoaIdByKey.set(res.dedupKey, res.matchedId);
-          if (!pessoasUpdates.has(res.matchedId))
-            pessoasUpdates.set(res.matchedId, toPessoaPatch(res.data));
-          return;
-        }
-        const pid = genId("p");
-        pessoaIdByKey.set(res.dedupKey, pid);
-        const d = res.data;
-        pessoasNovas.push({
-          id: pid,
-          tipoCadastro: d.tipoCadastro ?? "PJ_BRASILEIRA",
-          nome: d.nome,
-          numeroIdentificacao: d.numeroIdentificacao,
-          cnpj: d.cnpj,
-          cpf: d.cpf,
-          dataNascimento: d.dataNascimento,
-          participanteFalecido: d.participanteFalecido,
-          codigoSap: d.codigoSap ?? "",
-          email: d.email ?? "",
-          telefonesCelular: d.telefonesCelular ?? [],
-          telefonesFixo: d.telefonesFixo ?? [],
-          status: "ATIVO",
-          criadoEm: nowISO,
-          atualizadoEm: nowISO,
-        } as Pessoa);
-      };
-
-      for (const c of toCreate) {
-        resolveImportPessoa(c.participantePessoa);
-        if (c.empresaPessoa) resolveImportPessoa(c.empresaPessoa);
-      }
-
-      // ── 2. LOOKUPS (moeda/funções/tipos) — poucos: cria via store + coleta p/ salvar ──
-      const lookupSaves: Promise<unknown>[] = [];
-      let moedaPadraoId = moedas[0]?.id;
-      if (!moedaPadraoId) {
-        const m = moedasStore.create({ nome: "Real", codigo: "BRL" });
-        moedaPadraoId = m.id;
-        lookupSaves.push(upsertMoeda({ data: m }));
-      }
-      const funcaoIdByNome = new Map<string, string>();
-      const resolveFuncaoId = (nome?: string, considerar?: string): string | undefined => {
-        const n = (nome ?? "").trim();
-        if (!n) return undefined;
-        const low = n.toLowerCase();
-        const ex = funcoes.find((f) => f.nome.toLowerCase() === low);
-        if (ex) return ex.id;
-        if (funcaoIdByNome.has(low)) return funcaoIdByNome.get(low);
-        const cons = mapConsiderar(considerar);
-        const nova = funcoesStore.create({
-          nome: n,
-          extra: cons ? { considerar: cons } : undefined,
-        });
-        funcaoIdByNome.set(low, nova.id);
-        lookupSaves.push(upsertFuncao({ data: nova }));
-        return nova.id;
-      };
-      const tipoObraIdByNome = new Map<string, string>();
-      const resolveTipoObraId = (nome: string): string => {
-        // Sem Tipo de obra na planilha → cria o produto sem tipo (id vazio, que
-        // o backend grava como NULL). Não cria um tipo de obra em branco.
-        if (!nome.trim()) return "";
-        const low = nome.toLowerCase();
-        const ex = tiposObra.find((t) => t.nome.toLowerCase() === low);
-        if (ex) return ex.id;
-        if (tipoObraIdByNome.has(low)) return tipoObraIdByNome.get(low)!;
-        const nova = tiposObraStore.create({ nome });
-        tipoObraIdByNome.set(low, nova.id);
-        lookupSaves.push(upsertTipoObra({ data: nova }));
-        return nova.id;
-      };
-      // Orçamento: resolve por descrição ou CRIA (código sequencial automático).
-      const orcamentoIdByNome = new Map<string, string>();
-      const resolveOrcamentoId = (nome?: string): string | undefined => {
-        const n = (nome ?? "").trim();
-        if (!n) return undefined;
-        const low = n.toLowerCase();
-        const ex = orcamentos.find((o) => o.nome.toLowerCase() === low);
-        if (ex) return ex.id;
-        if (orcamentoIdByNome.has(low)) return orcamentoIdByNome.get(low);
-        const nova = orcamentoStore.create({ nome: n });
-        orcamentoIdByNome.set(low, nova.id);
-        lookupSaves.push(upsertOrcamento({ data: nova }));
-        return nova.id;
-      };
-      // Moeda/País/Índice por nome (cria se faltar) — para retroalimentar os
-      // campos de contrato vindos da planilha.
-      const moedaIdByNome = new Map<string, string>();
-      const resolveMoedaId = (nome?: string): string | undefined => {
-        const n = (nome ?? "").trim();
-        if (!n) return undefined;
-        const low = n.toLowerCase();
-        const ex = moedas.find((m) => m.nome.toLowerCase() === low);
-        if (ex) return ex.id;
-        if (moedaIdByNome.has(low)) return moedaIdByNome.get(low);
-        const nova = moedasStore.create({ nome: n });
-        moedaIdByNome.set(low, nova.id);
-        lookupSaves.push(upsertMoeda({ data: nova }));
-        return nova.id;
-      };
-      const paisIdByNome = new Map<string, string>();
-      const resolvePaisId = (nome?: string): string | undefined => {
-        const n = (nome ?? "").trim();
-        if (!n) return undefined;
-        const low = n.toLowerCase();
-        const ex = paises.find((p) => p.nome.toLowerCase() === low);
-        if (ex) return ex.id;
-        if (paisIdByNome.has(low)) return paisIdByNome.get(low);
-        const nova = paisesStore.create({ nome: n });
-        paisIdByNome.set(low, nova.id);
-        lookupSaves.push(upsertPais({ data: nova }));
-        return nova.id;
-      };
-      // Território de exibição: só CASA um país já cadastrado por nome. NÃO cria
-      // país novo — país é lookup de código manual (codigo NOT NULL); criar a
-      // partir de um texto livre falharia a persistência e quebraria a FK do
-      // conexo. Sem correspondência → conexo fica sem território.
-      const matchPaisId = (nome?: string): string | undefined => {
-        const n = (nome ?? "").trim().toLowerCase();
-        if (!n) return undefined;
-        return paises.find((p) => p.nome.toLowerCase() === n)?.id;
-      };
-      const indiceIdByNome = new Map<string, string>();
-      const resolveIndiceId = (nome?: string): string | undefined => {
-        const n = (nome ?? "").trim();
-        if (!n) return undefined;
-        const low = n.toLowerCase();
-        const ex = indices.find((i) => i.nome.toLowerCase() === low);
-        if (ex) return ex.id;
-        if (indiceIdByNome.has(low)) return indiceIdByNome.get(low);
-        const nova = indicesReajusteStore.create({ nome: n });
-        indiceIdByNome.set(low, nova.id);
-        lookupSaves.push(upsertIndiceReajuste({ data: nova }));
-        return nova.id;
-      };
-      // Pessoa de uma parte do contrato (Contratante/Contratada/Interveniente):
-      // usa a existente por nome, senão cria (entra em pessoasNovas → persiste
-      // antes dos contratos). Sem documento na planilha, assume PJ por padrão.
-      const resolvePartePessoaId = (nome?: string): string | undefined => {
-        const n = (nome ?? "").trim();
-        if (!n) return undefined;
-        const low = n.toLowerCase();
-        const ex = pessoas.find((p) => p.nome.toLowerCase() === low);
-        if (ex) return ex.id;
-        if (pessoaIdByName.has(low)) return pessoaIdByName.get(low);
-        const pid = genId("p");
-        pessoaIdByName.set(low, pid);
-        pessoasNovas.push({
-          id: pid,
-          tipoCadastro: "PJ_BRASILEIRA",
-          nome: n,
-          codigoSap: "",
-          email: "",
-          telefonesCelular: [],
-          telefonesFixo: [],
-          status: "ATIVO",
-          criadoEm: nowISO,
-          atualizadoEm: nowISO,
-        } as Pessoa);
-        return pid;
-      };
-
-      // Conversores tolerantes (planilha BR) para os escalares do contrato.
-      const toNum = (s?: string): number | undefined => {
-        const v = (s ?? "").trim();
-        if (!v) return undefined;
-        const n = parseNumberBR(v);
-        return Number.isFinite(n) ? n : undefined;
-      };
-      const toDate = (s?: string): string | undefined =>
-        parseDateISO((s ?? "").trim()) ?? undefined;
-
-      // Monta os campos comuns (vigências, datas, moeda, índice, país, partes,
-      // observações) a partir das células de um grupo de contrato.
-      const buildExtrasComuns = (
-        cells: Record<string, string>,
-        grp: "contratoSa" | "contratoVenda",
-      ): Partial<Contrato> => {
-        const g = (suf: string) => cells[`${grp}${suf}`];
-        const extras: Partial<Contrato> = {};
-        const iniV = toDate(g("InicioVigencia"));
-        if (iniV) extras.inicioVigencia = iniV;
-        const fimV = toDate(g("TerminoVigencia"));
-        if (fimV) extras.terminoVigencia = fimV;
-        const dataAss = toDate(g("DataAssinatura"));
-        if (dataAss) extras.dataAssinatura = dataAss;
-        const moedaId = resolveMoedaId(g("Moeda"));
-        if (moedaId) extras.moedaId = moedaId;
-        const indiceId = resolveIndiceId(g("Indice"));
-        if (indiceId) extras.indiceReajusteId = indiceId;
-        const paisId = resolvePaisId(g("Pais"));
-        if (paisId) extras.paisOrigemId = paisId;
-        const obs = (g("Observacoes") ?? "").trim();
-        if (obs) extras.observacoes = obs;
-        // Partes vêm de colunas UNIFICADAS (uma só Contratante/Contratada/
-        // Interveniente). CONTRATADA/INTERVENIENTE valem para os dois contratos
-        // (a produtora contratada é parte legítima do SA e do Venda). Já o
-        // "Cliente" (CONTRATANTE) é o COMPRADOR da venda — pertence SÓ ao
-        // contrato de Venda. Aplicá-lo também ao contrato de Serviços
-        // Artísticos faria o cliente vazar para conexos de reexibição que
-        // compartilham o MESMO nº de contrato SA (dedup por número), pois a
-        // grade cai no contratante do SA quando não há contrato de Venda.
-        const partes: ParteContrato[] = [];
-        const addParte = (nome: string | undefined, papel: ParteContrato["papel"]) => {
-          const pid = resolvePartePessoaId(nome);
-          if (pid) partes.push({ pessoaId: pid, papel });
-        };
-        if (grp === "contratoVenda") addParte(cells.contratante, "CONTRATANTE");
-        addParte(cells.contratada, "CONTRATADA");
-        addParte(cells.interveniente, "INTERVENIENTE");
-        if (partes.length) extras.partes = partes;
-        return extras;
-      };
-
-      // ── 3. CONTRATOS novos (montados em memória) ────────────────────────────
-      const contratoIdByChave = new Map<string, string>();
-      const contratosNovos: Contrato[] = [];
-      // Completa campos de um contrato já criado no lote sem sobrescrever
-      // valores bons — a planilha repete o MESMO contrato em várias linhas, e um
-      // campo pode só vir preenchido numa linha POSTERIOR (ex.: o contrato SA é
-      // criado por uma linha de Venda com o Índice em branco, e o Índice só
-      // aparece na linha de Reexibição seguinte). O backfill vale para o
-      // financeiro E para os demais escalares/partes: preenche só o que estava
-      // vazio, nunca troca um valor já presente.
-      const mergeContrato = (alvo: Contrato, extras: Partial<Contrato>) => {
-        if (extras.financeiroServicos) {
-          const cur = alvo.financeiroServicos;
-          alvo.financeiroServicos = {
-            percentualSobreReexibicao:
-              cur?.percentualSobreReexibicao ||
-              extras.financeiroServicos.percentualSobreReexibicao ||
-              0,
-            percentualSobreReexibicaoParcial:
-              cur?.percentualSobreReexibicaoParcial ??
-              extras.financeiroServicos.percentualSobreReexibicaoParcial,
-          };
-        }
-        if (extras.financeiroVenda && !alvo.financeiroVenda) {
-          alvo.financeiroVenda = extras.financeiroVenda;
-        }
-        // Índice de reajuste, país, vigências, data de assinatura e observações:
-        // só preenche quando ainda estão vazios no contrato do lote.
-        if (extras.indiceReajusteId && !alvo.indiceReajusteId)
-          alvo.indiceReajusteId = extras.indiceReajusteId;
-        if (extras.paisOrigemId && !alvo.paisOrigemId) alvo.paisOrigemId = extras.paisOrigemId;
-        if (extras.inicioVigencia && !alvo.inicioVigencia)
-          alvo.inicioVigencia = extras.inicioVigencia;
-        if (extras.terminoVigencia && !alvo.terminoVigencia)
-          alvo.terminoVigencia = extras.terminoVigencia;
-        if (extras.dataAssinatura && !alvo.dataAssinatura)
-          alvo.dataAssinatura = extras.dataAssinatura;
-        if (extras.observacoes && !alvo.observacoes) alvo.observacoes = extras.observacoes;
-        // Moeda tem DEFAULT (moedaPadraoId) na criação; só troca se ainda for o
-        // default e a linha posterior trouxer uma moeda real.
-        if (extras.moedaId && (!alvo.moedaId || alvo.moedaId === moedaPadraoId))
-          alvo.moedaId = extras.moedaId;
-        // Partes: preenche apenas quando o contrato ainda não tinha nenhuma.
-        if (extras.partes?.length && !alvo.partes?.length) alvo.partes = extras.partes;
-      };
-      // "s/n" (e variações) NÃO identificam um contrato — vários contratos
-      // distintos usam esse placeholder. Nesses casos deduplicamos pelo CONTEÚDO
-      // (instrumento/financeiro/vigências), senão contratos diferentes seriam
-      // fundidos (ex.: dois contratos de venda "s/n" com valores diferentes).
-      const isPlaceholderNum = (n: string) =>
-        /^s\s*\/?\s*n\.?(º|o)?$/i.test(n) || n.toLowerCase() === "sn" || n === "-";
-      const contratoContentKey = (tipo: string, extras: Partial<Contrato>) =>
-        `${tipo}|@conteudo|` +
-        JSON.stringify({
-          i: extras.instrumentoLicenciamento ?? "",
-          s: extras.numeroContratoSUseLicenciamento ?? "",
-          iv: extras.inicioVigencia ?? "",
-          tv: extras.terminoVigencia ?? "",
-          da: extras.dataAssinatura ?? "",
-          m: extras.moedaId ?? "",
-          p: extras.paisOrigemId ?? "",
-          ir: extras.indiceReajusteId ?? "",
-          fv: extras.financeiroVenda
-            ? [
-                extras.financeiroVenda.vendaBruta,
-                extras.financeiroVenda.taxaConversao,
-                extras.financeiroVenda.deducoes,
-                extras.financeiroVenda.percentualSobreVenda,
-                extras.financeiroVenda.percentualSobreVendaParcial,
-              ]
-            : null,
-          fs: extras.financeiroServicos
-            ? [
-                extras.financeiroServicos.percentualSobreReexibicao,
-                extras.financeiroServicos.percentualSobreReexibicaoParcial,
-              ]
-            : null,
-        });
-      const resolveContratoId = (
-        tipo: "SERVICOS_ARTISTICOS" | "VENDA",
-        numero: string | undefined,
-        extras: Partial<Contrato>,
-      ): string | undefined => {
-        const num = (numero ?? "").trim();
-        if (!num) return undefined;
-        const placeholder = isPlaceholderNum(num);
-        const chave = placeholder
-          ? contratoContentKey(tipo, extras)
-          : `${tipo}|${num.toLowerCase()}`;
-        // Só casa contrato existente por número quando há número REAL — um
-        // placeholder ("s/n") não identifica um contrato específico.
-        const ex = placeholder
-          ? undefined
-          : contratos.find(
-              (c) =>
-                c.tipoContrato === tipo && c.numeroContrato.toLowerCase() === num.toLowerCase(),
-            );
-        if (ex) return ex.id;
-        if (contratoIdByChave.has(chave)) {
-          const cid = contratoIdByChave.get(chave)!;
-          const existing = contratosNovos.find((c) => c.id === cid);
-          if (existing) mergeContrato(existing, extras);
-          return cid;
-        }
-        const cid = genId("c");
-        contratoIdByChave.set(chave, cid);
-        contratosNovos.push({
-          id: cid,
-          tipoContrato: tipo,
-          numeroContrato: num,
-          partes: [],
-          inicioVigencia: "",
-          terminoVigencia: "",
-          moedaId: moedaPadraoId!,
-          dataAssinatura: "",
-          status: "ATIVO",
-          criadoEm: nowISO,
-          atualizadoEm: nowISO,
-          ...extras,
-        } as Contrato);
-        return cid;
-      };
-
-      // ── 4. PRODUTOS novos (elenco + licenciamentos + reexibições) + refs ─────
-      const elencoItemIdByRow = new Map<CreateRow, string>();
-      const licenciamentoIdByRow = new Map<CreateRow, string>();
-      const reexibicaoIdByRow = new Map<CreateRow, string>();
-      const contratoSAIdByRow = new Map<CreateRow, string | undefined>();
-      const funcaoIdByRow = new Map<CreateRow, string | undefined>();
-      const produtoIdByName = new Map<string, string>();
-      const produtosNovos: Produto[] = [];
-
-      const gruposNovos = new Map<string, CreateRow[]>();
-      for (const c of toCreate) {
-        if (!c.produtoToCreate) continue;
-        const key = c.produto.toLowerCase();
-        const arr = gruposNovos.get(key) ?? [];
-        arr.push(c);
-        gruposNovos.set(key, arr);
-      }
-
-      for (const [key, rows] of gruposNovos) {
-        const pc = rows[0].produtoToCreate!;
-        const tipoObraId = resolveTipoObraId(pc.tipoObraNome);
-        const elenco: ElencoItem[] = [];
-        const licenciamentos: LicenciamentoItem[] = [];
-        const licIdByChave = new Map<string, string>();
-        const reexibicoes: ReexibicaoItem[] = [];
-        const reexIdByChave = new Map<string, string>();
-
-        for (const row of rows) {
-          const cells = row.cells ?? {};
-          const pessoaId = pessoaIdByKey.get(row.participantePessoa.dedupKey) ?? "";
-
-          // Financeiro de Serviços (% sobre reexibição) retroalimentado da planilha.
-          const saPercReex = toNum(cells.contratoSaPercReexibicao);
-          const saPercReexParcial = toNum(cells.contratoSaPercReexibicaoParcial);
-          const contratoSAId = resolveContratoId("SERVICOS_ARTISTICOS", cells.numeroContrato, {
-            numeroContratoSUse: cells.numeroContratoSUse,
-            ...buildExtrasComuns(cells, "contratoSa"),
-            ...(saPercReex != null || saPercReexParcial != null
-              ? {
-                  financeiroServicos: {
-                    percentualSobreReexibicao: saPercReex ?? 0,
-                    percentualSobreReexibicaoParcial: saPercReexParcial,
-                  },
-                }
-              : {}),
-          });
-          contratoSAIdByRow.set(row, contratoSAId);
-
-          const funcaoId = resolveFuncaoId(cells.funcao, cells.considerarFuncao);
-          funcaoIdByRow.set(row, funcaoId);
-
-          if (contratoSAId && pessoaId && funcaoId) {
-            const eid = genId("el");
-            elenco.push({
-              id: eid,
-              contratoId: contratoSAId,
-              pessoaId,
-              funcaoId,
-              papel: cells.papel ?? "",
-            });
-            elencoItemIdByRow.set(row, eid);
-          }
-
-          const vendaExtras = buildExtrasComuns(cells, "contratoVenda");
-          // Financeiro de Venda retroalimentado: monta e recalcula derivados.
-          const vb = toNum(cells.contratoVendaVendaBruta);
-          const tc = toNum(cells.contratoVendaTaxaConversao);
-          const ded = toNum(cells.contratoVendaDeducoes);
-          const pv = toNum(cells.contratoVendaPercVenda);
-          const pvp = toNum(cells.contratoVendaPercVendaParcial);
-          if ([vb, tc, ded, pv, pvp].some((x) => x != null)) {
-            const moedaObj = moedas.find((m) => m.id === vendaExtras.moedaId);
-            const moedaNome = (cells.contratoVendaMoeda ?? "").trim().toLowerCase();
-            const isBRL =
-              (moedaObj?.codigo ?? "").toUpperCase() === "BRL" ||
-              moedaNome === "brl" ||
-              moedaNome.includes("real");
-            const vendaBruta = vb ?? 0;
-            const taxaConversao = tc ?? 0;
-            const deducoes = ded ?? 0;
-            const valorBrutoContrato = calcValorBruto(vendaBruta, taxaConversao, isBRL);
-            const valorLiquidoRepasse = calcValorLiquido(valorBrutoContrato, deducoes);
-            vendaExtras.financeiroVenda = {
-              vendaBruta,
-              taxaConversao,
-              deducoes,
-              valorBrutoContrato,
-              valorLiquidoRepasse,
-              percentualSobreVenda: pv ?? 0,
-              percentualSobreVendaParcial: pvp,
-            };
-          }
-          const vendaContratoId = resolveContratoId("VENDA", cells.contratoVendaInstrumento, {
-            instrumentoLicenciamento: cells.contratoVendaInstrumento,
-            numeroContratoSUseLicenciamento: cells.contratoVendaNumeroSUse,
-            ...vendaExtras,
-          });
-          const orcamentoId = resolveOrcamentoId(cells.licenciamentoOrcamento);
-          const ordem = cells.licenciamentoOrdem || undefined;
-          const dataBase = cells.licenciamentoDataBase
-            ? (parseDateISO(cells.licenciamentoDataBase) ?? undefined)
-            : undefined;
-          const observacoes = cells.licenciamentoObservacoes || undefined;
-          if (vendaContratoId || orcamentoId || ordem || dataBase || observacoes) {
-            const lk = [vendaContratoId, orcamentoId, ordem, dataBase, observacoes].join("|");
-            let lid = licIdByChave.get(lk);
-            if (!lid) {
-              lid = genId("lc");
-              licenciamentos.push({
-                id: lid,
-                contratoId: vendaContratoId,
-                orcamentoId,
-                ordem,
-                dataBase,
-                observacoes,
-              });
-              licIdByChave.set(lk, lid);
-            }
-            licenciamentoIdByRow.set(row, lid);
-          }
-
-          // Reexibição: cria a partir das colunas da planilha quando há Data da
-          // reexibição (obrigatória). Espelha o bloco de licenciamento; o conexo
-          // desta linha passa a apontar para a reexibição (reexibicaoIdByRow),
-          // preenchendo Data/Ordem/Orçamento/Capítulos/Data base na grade.
-          const rxData = cells.dataReexibicao
-            ? (parseDateISO(cells.dataReexibicao) ?? undefined)
-            : undefined;
-          if (rxData) {
-            const rxOrcamentoId = resolveOrcamentoId(cells.reexibicaoOrcamento);
-            const rxOrdem = cells.reexibicaoOrdem || undefined;
-            const rxDataBase = cells.reexibicaoDataBase
-              ? (parseDateISO(cells.reexibicaoDataBase) ?? undefined)
-              : undefined;
-            const rxCap = toNum(cells.capitulosReexibidos);
-            const rk = [rxData, rxOrdem, rxOrcamentoId, rxDataBase, rxCap].join("|");
-            let rid = reexIdByChave.get(rk);
-            if (!rid) {
-              rid = genId("rx");
-              reexibicoes.push({
-                id: rid,
-                data: rxData,
-                orcamentoId: rxOrcamentoId,
-                ordem: rxOrdem,
-                dataBase: rxDataBase,
-                capitulosReexibidos: rxCap ?? undefined,
-              });
-              reexIdByChave.set(rk, rid);
-            }
-            reexibicaoIdByRow.set(row, rid);
-          }
-        }
-
-        const pid = genId("pr");
-        produtoIdByName.set(key, pid);
-        produtosNovos.push({
-          id: pid,
-          tipoObraId,
-          titulo: pc.titulo,
-          numeroCapitulos: pc.numeroCapitulos,
-          dataInicioGravacao: pc.dataInicioGravacao,
-          dataFimGravacao: pc.dataFimGravacao,
-          dataInicioExibicao: pc.dataInicioExibicao,
-          dataFimExibicao: pc.dataFimExibicao,
-          totalPagoElenco: pc.totalPagoElenco,
-          elenco,
-          licenciamentos,
-          reexibicoes,
-          status: "ATIVO",
-          criadoEm: nowISO,
-          atualizadoEm: nowISO,
-        } as Produto);
-      }
-
-      // ── 5. CONEXOS + AUDITORIA (montados em memória) ────────────────────────
-      // IDs reservados em lote via SEQUENCE (substitui o nextConexoId em memória).
-      const reservedIds = await reserveConexoIds({ data: { count: toCreate.length } });
-      let ridx = 0;
-      const conexosNovos: Conexo[] = [];
-      for (const c of toCreate) {
-        const pessoaId = pessoaIdByKey.get(c.participantePessoa.dedupKey) ?? "";
-        const empresaContratadaId = c.empresaPessoa
-          ? (pessoaIdByKey.get(c.empresaPessoa.dedupKey) ?? undefined)
-          : undefined;
-        const produtoId = c.produtoToCreate
-          ? (produtoIdByName.get(c.produto.toLowerCase()) ?? "")
-          : c.produtoId;
-        if (!produtoId) continue;
-        const cid = reservedIds[ridx++];
-        conexosNovos.push({
-          ...c.fields,
-          produtoId,
-          pessoaId,
-          empresaContratadaId,
-          origem: c.origem,
-          contratoId: contratoSAIdByRow.get(c) ?? "",
-          elencoItemId: elencoItemIdByRow.get(c) ?? "",
-          funcaoId: funcaoIdByRow.get(c) ?? "",
-          papel: c.fields.papel ?? "",
-          licenciamentoId: licenciamentoIdByRow.get(c),
-          reexibicaoId: reexibicaoIdByRow.get(c),
-          // Território: casa país existente por nome (match-only, sem criar).
-          territorioExibicaoId: matchPaisId(c.cells?.territorioExibicao),
-          id: cid,
-          criadoEm: nowISO,
-        } as Conexo);
-      }
-      // Uma única entrada de auditoria resume a importação — evita gerar
-      // centenas de milhares de linhas de auditoria (uma por conexo).
-      // Anexa a planilha da carga (nome/tamanho/hash) para material de
-      // auditoria; o conteúdo (blob) é guardado após inserir o log.
+      // Planilha anexada ao log de auditoria (o servidor já gravou nome,
+      // tamanho e hash; o conteúdo sobe daqui, como antes).
       const arq = importFileRef.current;
-      const guardarArquivo = !!arq && arq.size <= CARGA_ARQUIVO_CAP_BYTES;
-      const auditId = genId("au");
-      const auditNova: ConexoAudit[] = conexosNovos.length
-        ? [
-            {
-              id: auditId,
-              produtoId: "",
-              origem: "IMPORTACAO",
-              quantidade: conexosNovos.length,
-              detalhes:
-                `Importação em massa: ${conexosNovos.length} conexo(s) criado(s)` +
-                (arq ? ` — planilha "${arq.name}"` : "") +
-                (arq && !guardarArquivo
-                  ? ` (arquivo não anexado: ${fmtBytes(arq.size)} excede o limite)`
-                  : ""),
-              criadoEm: nowISO,
-              usuario: user?.username,
-              usuarioNome: user?.displayName,
-              tipo: "IMPORTACAO",
-              arquivoNome: arq?.name,
-              arquivoTamanho: arq?.size,
-              arquivoHash: arq?.hashHex,
-            },
-          ]
-        : [];
-
-      // ── 6. Persistência em LOTE, na ordem das chaves estrangeiras ───────────
-      const totalUnidades =
-        pessoasNovas.length +
-        contratosNovos.length +
-        produtosNovos.length +
-        conexosNovos.length +
-        auditNova.length;
-      let feito = 0;
-      setImportProgress({ done: 0, total: totalUnidades });
-      const bump = (n: number) => {
-        feito += n;
-        setImportProgress({ done: feito, total: totalUnidades });
-      };
-
-      const split = <T,>(arr: T[], size: number): T[][] => {
-        const out: T[][] = [];
-        for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
-        return out;
-      };
-      // Dispara os blocos com concorrência limitada (acelera sem sobrecarregar o pool).
-      const runPool = async <T,>(
-        blocks: T[][],
-        worker: (b: T[]) => Promise<void>,
-        concurrency = 4,
-      ) => {
-        let i = 0;
-        const next = async (): Promise<void> => {
-          const k = i++;
-          if (k >= blocks.length) return;
-          await worker(blocks[k]);
-          bump(blocks[k].length);
-          return next();
-        };
-        await Promise.all(Array.from({ length: Math.min(concurrency, blocks.length) }, next));
-      };
-
-      // Lookups (moeda/funções/tipos) — FK de contratos/produtos/conexos
-      if (lookupSaves.length > 0) await Promise.allSettled(lookupSaves);
-
-      // Ordem entre tabelas mantida (FK); blocos de cada tabela em paralelo.
-      await runPool(split(pessoasNovas, 4000), (b) => bulkInsertPessoas({ data: b }));
-      // Atualiza (merge) as pessoas existentes que casaram por documento/nome.
-      {
-        const upd = [...pessoasUpdates.entries()];
-        for (let i = 0; i < upd.length; i += 8) {
-          await Promise.all(
-            upd.slice(i, i + 8).map(([id, patch]) => updatePessoaFields({ data: { id, patch } })),
-          );
-        }
-      }
-      await runPool(split(contratosNovos, 2000), (b) => bulkInsertContratos({ data: b }));
-      await runPool(split(produtosNovos, 500), (b) => bulkInsertProdutos({ data: b }));
-      await runPool(split(conexosNovos, 10000), (b) => bulkInsertConexos({ data: b }), 2);
-      await runPool(split(auditNova, 4000), (b) => bulkInsertAudit({ data: b }));
-
-      // Guarda o conteúdo da planilha (blob) ligado ao log — só depois do log
-      // existir (FK). Falha aqui não invalida a importação: apenas avisa e o
-      // log fica com os metadados (nome/tamanho/hash), sem o arquivo.
-      if (auditNova.length && guardarArquivo && arq) {
+      if (r.auditId && arq && arq.size <= LIMITE_ARQUIVO_AUDITORIA) {
         try {
           await saveConexoAuditArquivo({
-            data: { auditId, conteudoBase64: arrayBufferToBase64(arq.buffer) },
+            data: { auditId: r.auditId, conteudoBase64: arrayBufferToBase64(arq.buffer) },
           });
         } catch (err) {
           console.error("[import] falha ao guardar a planilha na auditoria:", err);
@@ -2824,48 +2140,22 @@ function ConexosPage() {
       }
       importFileRef.current = null;
 
-      // ── 7. Re-sincroniza os stores auxiliares (produtos/pessoas/contratos) ──
       await Promise.all([reloadProdutos(), reloadPessoas(), reloadContratos()]);
-
-      // ── 8. Atualizações (toUpdate) — aplicadas sobre o dataset completo ─────
-      // Busca todos os conexos uma vez e deriva as linhas para resolver `_raw`
-      // (as linhas a atualizar não estão necessariamente na página atual).
-      let atualizados = 0;
-      if (toUpdate.length) {
-        const allRows = buildRows(await listConexos(), deriveDeps);
-        for (const u of toUpdate) {
-          for (const [colId, value] of Object.entries(u.cells))
-            applyImportedCell(u.id, colId, value, allRows);
-          atualizados++;
-        }
-      }
-
-      // Recarrega a auditoria e a página atual da grade.
       await reloadAudit();
       refetchPage();
 
-      setImportProgress(null);
       setImportApplying(false);
       setImportDialogOpen(false);
-      setImportResult(null);
+      setImportResumo(null);
 
-      let msg = `Importação concluída: ${conexosNovos.length} conexo(s) criado(s), ${atualizados} atualizado(s)`;
-      if (produtosNovos.length > 0) msg += `, ${produtosNovos.length} produto(s) novo(s)`;
-      if (pessoasNovas.length > 0) msg += `, ${pessoasNovas.length} pessoa(s) nova(s)`;
-      const applyMs = performance.now() - tApply0;
-      const { readMs, listMs } = importTimingRef.current;
-      const s = (ms: number) => (ms / 1000).toFixed(0);
-      console.log(
-        `[import] TEMPOS — leitura: ${s(readMs)}s | listConexos: ${s(listMs)}s | aplicar: ${s(applyMs)}s`,
-      );
-      toast.success(
-        `${msg}. Tempos → leitura ${s(readMs)}s · aplicar ${s(applyMs)}s` +
-          (listMs > 1000 ? ` · listar ${s(listMs)}s` : ""),
-        { duration: 15000 },
-      );
+      const seg = ((performance.now() - t0) / 1000).toFixed(0);
+      let msg = `Importação concluída: ${r.conexos.toLocaleString("pt-BR")} conexo(s) criado(s)`;
+      if (r.produtos > 0) msg += `, ${r.produtos.toLocaleString("pt-BR")} produto(s) novo(s)`;
+      if (r.pessoas > 0) msg += `, ${r.pessoas.toLocaleString("pt-BR")} pessoa(s) nova(s)`;
+      if (r.ignorados > 0) msg += ` — ${r.ignorados} linha(s) ignorada(s)`;
+      toast.success(`${msg}. Aplicar levou ${seg}s.`, { duration: 15000 });
     } catch (err) {
       console.error("[import] falha ao aplicar:", err);
-      setImportProgress(null);
       setImportApplying(false);
       toast.error(
         "Falha ao aplicar a importação. Nenhuma alteração parcial deve ser considerada — verifique e tente novamente.",
@@ -3273,234 +2563,153 @@ function ConexosPage() {
             </DialogHeader>
           </div>
 
-          {importResult &&
-            (() => {
-              const pessoasNovas = [
-                ...new Map(
-                  importResult.toCreate
-                    .flatMap((c) => [c.participantePessoa, c.empresaPessoa])
-                    .filter((r): r is PessoaResolution => !!r && !r.matchedId)
-                    .map((r) => [r.dedupKey, r.data.nome] as const),
-                ).values(),
-              ];
-              const produtosNovos = [
-                ...new Map(
-                  importResult.toCreate
-                    .filter((c) => c.produtoToCreate)
-                    .map((c) => [c.produto.toLowerCase(), c.produto]),
-                ).values(),
-              ];
-              const toCreate = importResult.toCreate;
-              const toUpdate = importResult.toUpdate;
-              const totalAcoes = toCreate.length + toUpdate.length;
-              const CAP = 120;
-
-              const origemBadge = (label: string) => {
-                const base =
-                  "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium ";
-                if (label === "Venda") return base + "bg-emerald-500/10 text-emerald-600";
-                if (label === "Reexibição") return base + "bg-violet-500/10 text-violet-600";
-                return base + "bg-muted text-muted-foreground";
-              };
-              const novoBadge = (
-                <span className="inline-flex items-center rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none tracking-wide text-amber-600">
-                  novo
-                </span>
-              );
-
-              return (
-                <>
-                  <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
-                    {/* Cartões de estatística */}
-                    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                      <div className="rounded-xl border bg-card p-4 transition-shadow hover:shadow-sm">
-                        <div className="flex items-center justify-between">
-                          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600">
-                            <PlusCircle className="h-5 w-5" />
-                          </span>
-                          <span className="text-3xl font-bold tabular-nums">{toCreate.length}</span>
-                        </div>
-                        <p className="mt-2 text-sm font-medium">Novos conexos</p>
-                        <p className="text-xs text-muted-foreground">serão incluídos</p>
-                      </div>
-                      <div className="rounded-xl border bg-card p-4 transition-shadow hover:shadow-sm">
-                        <div className="flex items-center justify-between">
-                          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600">
-                            <PencilLine className="h-5 w-5" />
-                          </span>
-                          <span className="text-3xl font-bold tabular-nums">{toUpdate.length}</span>
-                        </div>
-                        <p className="mt-2 text-sm font-medium">Atualizações</p>
-                        <p className="text-xs text-muted-foreground">registros existentes</p>
-                      </div>
-                      <div className="rounded-xl border bg-card p-4 transition-shadow hover:shadow-sm">
-                        <div className="flex items-center justify-between">
-                          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600">
-                            <PackagePlus className="h-5 w-5" />
-                          </span>
-                          <span className="text-3xl font-bold tabular-nums">
-                            {produtosNovos.length}
-                          </span>
-                        </div>
-                        <p className="mt-2 text-sm font-medium">Produtos novos</p>
-                        <p className="text-xs text-muted-foreground">serão cadastrados</p>
-                      </div>
-                      <div className="rounded-xl border bg-card p-4 transition-shadow hover:shadow-sm">
-                        <div className="flex items-center justify-between">
-                          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600">
-                            <UserPlus className="h-5 w-5" />
-                          </span>
-                          <span className="text-3xl font-bold tabular-nums">
-                            {pessoasNovas.length}
-                          </span>
-                        </div>
-                        <p className="mt-2 text-sm font-medium">Pessoas novas</p>
-                        <p className="text-xs text-muted-foreground">participante + empresa</p>
-                      </div>
+          {importResumo && (
+            <div className="flex-1 overflow-auto px-6 py-4">
+              {/* O resumo vem PRONTO do servidor: contagens por agregação em SQL,
+                  não listas. Antes esta tela recebia todas as linhas da planilha
+                  — 0,44 GB de JSON para uma carga de 200 mil. */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {[
+                  ["Conexos a criar", importResumo.inclusoes, "text-primary"],
+                  ["Obras novas", importResumo.produtosNovos, ""],
+                  ["Pessoas novas", importResumo.pessoasNovas, ""],
+                  [
+                    "Pendências",
+                    importResumo.totalPendencias,
+                    importResumo.totalPendencias > 0 ? "text-amber-600" : "",
+                  ],
+                ].map(([rotulo, valor, cor]) => (
+                  <div
+                    key={String(rotulo)}
+                    className="rounded-lg border bg-muted/20 px-3 py-3 text-center"
+                  >
+                    <div className={cn("text-2xl font-bold tabular-nums", String(cor))}>
+                      {Number(valor).toLocaleString("pt-BR")}
                     </div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">{String(rotulo)}</div>
+                  </div>
+                ))}
+              </div>
 
-                    {/* Contexto */}
-                    <div className="flex flex-wrap gap-2">
-                      <span className="inline-flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-xs font-medium text-muted-foreground">
-                        {importResult.totalRows} linha(s) processada(s)
-                      </span>
-                    </div>
+              <p className="mt-3 text-center text-xs text-muted-foreground">
+                {importResumo.totalLinhas.toLocaleString("pt-BR")} linha(s) lida(s) da planilha
+              </p>
 
-                    {/* Lista: a criar */}
-                    {toCreate.length > 0 && (
-                      <div className="space-y-2">
-                        <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                          <Plus className="h-3.5 w-3.5 text-emerald-600" /> A criar
-                          <span className="ml-1 rounded-full bg-emerald-500/10 px-1.5 text-[11px] font-semibold text-emerald-600">
-                            {toCreate.length}
-                          </span>
-                        </p>
-                        <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-                          {toCreate.slice(0, CAP).map((c, i) => (
-                            <div
-                              key={i}
-                              className="flex items-center gap-3 rounded-lg border bg-card px-3 py-2 transition-colors hover:bg-muted/40"
-                            >
-                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600">
-                                <Plus className="h-3.5 w-3.5" />
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="truncate text-sm font-medium">{c.produto}</span>
-                                  {c.produtoToCreate && novoBadge}
-                                </div>
-                                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                                  <span className="truncate">{c.participante}</span>
-                                  {!c.participantePessoa.matchedId && novoBadge}
-                                </div>
-                              </div>
-                              <span className={origemBadge(c.origemLabel)}>{c.origemLabel}</span>
-                            </div>
-                          ))}
-                          {toCreate.length > CAP && (
-                            <div className="col-span-full rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-center text-xs text-muted-foreground">
-                              + {toCreate.length - CAP} outro(s) conexo(s) não exibido(s)…
-                            </div>
-                          )}
-                        </div>
+              {importResumo.totalPendencias > 0 && (
+                <div className="mt-4 rounded-lg border border-amber-300/60 bg-amber-50/50 p-3 dark:bg-amber-950/20">
+                  <div className="mb-2 text-xs font-semibold text-amber-700 dark:text-amber-400">
+                    Pendências ({importResumo.totalPendencias.toLocaleString("pt-BR")}) — as linhas
+                    afetadas entram sem esses campos
+                  </div>
+                  <div className="max-h-40 space-y-1 overflow-auto">
+                    {importResumo.pendencias.map((p, i) => (
+                      <div key={i} className="text-xs text-muted-foreground">
+                        Linha {p.linha}
+                        {p.campo ? ` · ${p.campo}` : ""}: {p.mensagem}
                       </div>
-                    )}
-
-                    {/* Lista: a atualizar */}
-                    {toUpdate.length > 0 && (
-                      <div className="space-y-2">
-                        <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                          <PencilLine className="h-3.5 w-3.5 text-blue-600" /> A atualizar
-                          <span className="ml-1 rounded-full bg-blue-500/10 px-1.5 text-[11px] font-semibold text-blue-600">
-                            {toUpdate.length}
-                          </span>
-                        </p>
-                        <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-                          {toUpdate.slice(0, CAP).map((u, i) => (
-                            <div
-                              key={i}
-                              className="flex items-center gap-3 rounded-lg border bg-card px-3 py-2 transition-colors hover:bg-muted/40"
-                            >
-                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-500/10 text-blue-600">
-                                <PencilLine className="h-3.5 w-3.5" />
-                              </span>
-                              <span className="text-sm font-medium">Conexo {u.id}</span>
-                              <span className="ml-auto text-xs text-muted-foreground">
-                                {u.changedFields.length} coluna(s)
-                              </span>
-                            </div>
-                          ))}
-                          {toUpdate.length > CAP && (
-                            <div className="col-span-full rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-center text-xs text-muted-foreground">
-                              + {toUpdate.length - CAP} outra(s) atualização(ões) não exibida(s)…
-                            </div>
-                          )}
-                        </div>
+                    ))}
+                    {importResumo.totalPendencias > importResumo.pendencias.length && (
+                      <div className="text-xs italic text-muted-foreground">
+                        +{" "}
+                        {(
+                          importResumo.totalPendencias - importResumo.pendencias.length
+                        ).toLocaleString("pt-BR")}{" "}
+                        outra(s)…
                       </div>
                     )}
                   </div>
+                </div>
+              )}
 
-                  {/* Barra de progresso (durante a gravação em massa) */}
-                  {importApplying && importProgress && (
-                    <div className="shrink-0 border-t px-6 py-3">
-                      <div className="mb-1.5 flex items-center justify-between text-xs">
-                        <span className="flex items-center gap-1.5 font-medium text-foreground">
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" /> Gravando no
-                          banco…
+              {importResumo.previa.length > 0 && (
+                <div className="mt-4">
+                  <div className="mb-2 text-xs font-semibold text-muted-foreground">
+                    Prévia das primeiras linhas
+                  </div>
+                  <div className="max-h-48 overflow-auto rounded-lg border">
+                    {importResumo.previa.map((l) => (
+                      <div
+                        key={l.linha}
+                        className="flex gap-3 border-b px-3 py-1.5 text-xs last:border-0"
+                      >
+                        <span className="w-12 shrink-0 tabular-nums text-muted-foreground">
+                          L{l.linha}
                         </span>
-                        <span className="tabular-nums text-muted-foreground">
-                          {importProgress.done.toLocaleString("pt-BR")} /{" "}
-                          {importProgress.total.toLocaleString("pt-BR")}
-                          {importProgress.total > 0
-                            ? ` (${Math.round((importProgress.done / importProgress.total) * 100)}%)`
-                            : ""}
+                        <span className="w-20 shrink-0 text-muted-foreground">{l.origem}</span>
+                        <span className="flex-1 truncate font-medium">{l.produto}</span>
+                        <span className="flex-1 truncate text-muted-foreground">
+                          {l.participante}
                         </span>
                       </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                        <div
-                          className="h-full rounded-full bg-primary transition-all duration-300"
-                          style={{
-                            width: `${importProgress.total > 0 ? Math.round((importProgress.done / importProgress.total) * 100) : 0}%`,
-                          }}
-                        />
-                      </div>
-                    </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div>
+            {/* Barra de progresso (durante a gravação em massa) */}
+            {importApplying && importProgress && (
+              <div className="shrink-0 border-t px-6 py-3">
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <span className="flex items-center gap-1.5 font-medium text-foreground">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" /> Gravando no banco…
+                  </span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {importProgress.done.toLocaleString("pt-BR")} /{" "}
+                    {importProgress.total.toLocaleString("pt-BR")}
+                    {importProgress.total > 0
+                      ? ` (${Math.round((importProgress.done / importProgress.total) * 100)}%)`
+                      : ""}
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className="h-full rounded-full bg-primary transition-all duration-300"
+                    style={{
+                      width: `${importProgress.total > 0 ? Math.round((importProgress.done / importProgress.total) * 100) : 0}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Rodapé */}
+            <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-6 py-4">
+              <p className="text-xs text-muted-foreground">
+                {(importResumo?.inclusoes ?? 0).toLocaleString("pt-BR")}{" "}
+                {importResumo?.inclusoes === 1 ? "inclusão" : "inclusões"} no total
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  variant="ghost"
+                  onClick={() => setImportDialogOpen(false)}
+                  disabled={importApplying}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  onClick={handleImportConfirm}
+                  disabled={importApplying || !importResumo || importResumo.inclusoes === 0}
+                  className="min-w-[170px]"
+                >
+                  {importApplying ? (
+                    <>
+                      <Loader2 className="mr-1 h-4 w-4 animate-spin" /> Aplicando…
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="mr-1 h-4 w-4" /> Confirmar
+                      {importResumo && importResumo.inclusoes > 0
+                        ? ` (${importResumo.inclusoes.toLocaleString("pt-BR")})`
+                        : ""}
+                    </>
                   )}
-
-                  {/* Rodapé */}
-                  <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-6 py-4">
-                    <p className="text-xs text-muted-foreground">
-                      {totalAcoes} {totalAcoes === 1 ? "ação" : "ações"} no total
-                    </p>
-                    <div className="flex gap-2">
-                      <Button
-                        variant="ghost"
-                        onClick={() => setImportDialogOpen(false)}
-                        disabled={importApplying}
-                      >
-                        Cancelar
-                      </Button>
-                      <Button
-                        onClick={handleImportConfirm}
-                        disabled={importApplying || totalAcoes === 0}
-                        className="min-w-[170px]"
-                      >
-                        {importApplying ? (
-                          <>
-                            <Loader2 className="mr-1 h-4 w-4 animate-spin" /> Aplicando…
-                          </>
-                        ) : (
-                          <>
-                            <CheckCircle2 className="mr-1 h-4 w-4" /> Confirmar
-                            {totalAcoes > 0 ? ` (${totalAcoes})` : ""}
-                          </>
-                        )}
-                      </Button>
-                    </div>
-                  </div>
-                </>
-              );
-            })()}
+                </Button>
+              </div>
+            </div>
+          </div>
         </DialogContent>
       </Dialog>
 

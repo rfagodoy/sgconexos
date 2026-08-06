@@ -58,6 +58,8 @@ export interface ResumoImportacao {
   /** Primeiras pendências, para exibição. */
   pendencias: Array<{ linha: number; campo?: string; mensagem: string }>;
   totalPendencias: number;
+  /** Linhas com ID preenchido (atualização) — recusadas nesta versão. */
+  atualizacoesPedidas: number;
   /** Prévia das primeiras linhas. */
   previa: Array<{ linha: number; produto: string; participante: string; origem: string }>;
   erro?: string;
@@ -120,6 +122,7 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
           pessoasNovas: 0,
           pendencias: [],
           totalPendencias: 0,
+          atualizacoesPedidas: 0,
           previa: [],
           erro: r.erro,
         };
@@ -212,6 +215,7 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
     totalLinhas: Number(cab?.total_linhas ?? 0),
     inclusoes: Number(cont?.inclusoes ?? 0),
     atualizacoes: Number(cont?.atualizacoes ?? 0),
+    atualizacoesPedidas: Number(cont?.atualizacoes ?? 0) + Number(cont?.ids_desconhecidos ?? 0),
     idsDesconhecidos: Number(cont?.ids_desconhecidos ?? 0),
     produtosNovos: Number(novos?.produtos_novos ?? 0),
     pessoasNovas: Number(novos?.pessoas_novas ?? 0),
@@ -234,6 +238,137 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
 export const obterResumoImportacao = createServerFn({ method: "GET" })
   .validator(z.object({ importId: z.string() }))
   .handler(async ({ data }) => montarResumo(data.importId));
+
+export interface ResultadoAplicacao {
+  ok: boolean;
+  /** Id do log de auditoria criado (para anexar a planilha depois). */
+  auditId?: string;
+  conexos: number;
+  pessoas: number;
+  contratos: number;
+  produtos: number;
+  ignorados: number;
+  pendencias: number;
+  /** Preenchido quando a carga é recusada; nada foi gravado. */
+  recusa?: string;
+}
+
+/**
+ * Aplica uma importação já lida para o staging.
+ *
+ * Só processa INCLUSÕES. Linhas com ID preenchido (atualização) fazem a carga
+ * ser RECUSADA por inteiro, com a contagem no aviso — o roteamento de célula
+ * para a entidade de origem ainda não existe no servidor, e aplicar só metade
+ * do arquivo em silêncio seria pior que recusar.
+ */
+export const aplicarImportacao = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      importId: z.string(),
+      usuario: z.string().optional(),
+      usuarioNome: z.string().optional(),
+    }),
+  )
+  .handler(async ({ data }): Promise<ResultadoAplicacao> => {
+    const { aplicarPessoas, aplicarLookups } = await import("./import-apply");
+    const { aplicarContratos } = await import("./import-contratos");
+    const { aplicarProdutos } = await import("./import-produtos");
+    const { aplicarConexos } = await import("./import-conexos");
+
+    const vazio = {
+      ok: false,
+      conexos: 0,
+      pessoas: 0,
+      contratos: 0,
+      produtos: 0,
+      ignorados: 0,
+      pendencias: 0,
+    };
+
+    const cab = await queryOne<{
+      status: string;
+      arquivo_nome: string | null;
+      arquivo_tamanho: number | null;
+      arquivo_hash: string | null;
+    }>(
+      `select status, arquivo_nome, arquivo_tamanho, arquivo_hash from conexos_import where id = @p0`,
+      [data.importId],
+    );
+    if (!cab) return { ...vazio, recusa: "Importação não encontrada." };
+    if (cab.status === "APLICADA") return { ...vazio, recusa: "Esta importação já foi aplicada." };
+
+    const atualizacoes = Number(
+      (
+        await queryOne<{ n: number }>(
+          `select count(*) as n from conexos_import_linhas
+            where import_id = @p0 and conexo_id is not null`,
+          [data.importId],
+        )
+      )?.n ?? 0,
+    );
+    if (atualizacoes > 0) {
+      return {
+        ...vazio,
+        recusa:
+          `A planilha tem ${atualizacoes.toLocaleString("pt-BR")} linha(s) com ID preenchido ` +
+          `(atualização de conexo existente). Esta versão importa apenas INCLUSÕES. ` +
+          `Remova a coluna ID ou deixe-a em branco para incluir, e refaça a carga.`,
+      };
+    }
+
+    const lookups = await aplicarLookups(data.importId);
+    if (lookups.funcoesSemConsiderar.length) {
+      return {
+        ...vazio,
+        recusa:
+          `Informe "Considerar função" (Elenco artístico / Direção-criação / Direção-criação – Base elenco) ` +
+          `para a(s) função(ões) nova(s): ${lookups.funcoesSemConsiderar.slice(0, 10).join(", ")}.`,
+      };
+    }
+
+    const pessoas = await aplicarPessoas(data.importId);
+    const contratos = await aplicarContratos(data.importId);
+    const produtos = await aplicarProdutos(data.importId);
+    const conexos = await aplicarConexos(data.importId);
+
+    // Auditoria: uma linha por carga, no mesmo formato do fluxo antigo.
+    let auditId: string | undefined;
+    if (conexos.criados > 0) {
+      auditId = `au-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      await execute(
+        `insert into conexos_audit
+           (id, produto_id, origem, quantidade, detalhes, criado_em, usuario, usuario_nome,
+            tipo, arquivo_nome, arquivo_tamanho, arquivo_hash, erros, avisos)
+         values (@p0, '', 'IMPORTACAO', @p1, @p2, sysdatetimeoffset(), @p3, @p4,
+                 'IMPORTACAO', @p5, @p6, @p7, 0, @p8)`,
+        [
+          auditId,
+          conexos.criados,
+          `Importação em massa: ${conexos.criados} conexo(s) criado(s)` +
+            (cab.arquivo_nome ? ` — planilha "${cab.arquivo_nome}"` : ""),
+          data.usuario ?? null,
+          data.usuarioNome ?? null,
+          cab.arquivo_nome,
+          cab.arquivo_tamanho,
+          cab.arquivo_hash,
+          conexos.problemas,
+        ],
+      );
+    }
+
+    await execute(`update conexos_import set status = 'APLICADA' where id = @p0`, [data.importId]);
+
+    return {
+      ok: true,
+      auditId,
+      conexos: conexos.criados,
+      pessoas: pessoas.criadas,
+      contratos: contratos.criados,
+      produtos: produtos.criados,
+      ignorados: conexos.ignorados,
+      pendencias: conexos.problemas,
+    };
+  });
 
 /** Descarta o staging de uma importação não aplicada. */
 export const cancelarImportacao = createServerFn({ method: "POST" })
