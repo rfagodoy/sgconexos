@@ -14,6 +14,8 @@
 //   msa/psa/isa=moeda/pais/indice do contrato SA (csa)
 //   mcv/pcv/icv=moeda/pais/indice do contrato de venda (cv)
 
+import { CASAS_NORMALIZACAO } from "./calculados";
+
 export type ColType = "text" | "number" | "money" | "percent" | "date" | "enum";
 
 export interface ColMeta {
@@ -175,7 +177,34 @@ function pessoaCols(alias: string, prefix: string): Record<string, ColMeta> {
 // duas implementações sobre TODAS as linhas do banco.
 const NZ = (e: string) => `COALESCE(${e}, 0)`;
 const PCT = (e: string) => `(${NZ(e)} / 100.0)`; // 15 → 0,15
-const R2 = (e: string) => `ROUND(${e}, 2)`;
+/**
+ * Arredonda valor monetário a 2 casas, MEIO PARA LONGE DO ZERO.
+ *
+ * `ROUND(float, 2)` puro NÃO serve: ele arredonda o BINÁRIO, e 0,015 × 893.495
+ * — 13.402,425 em decimal — é guardado como 13.402,42499999999927, virando
+ * 13.402,42, um centavo abaixo do que o usuário vê. O mesmo vale para
+ * 0,15 × 58.104.403,30 = 8.715.660,495, guardado como ...4949999991804.
+ *
+ * O CAST para DECIMAL normaliza esse ruído primeiro; só então o ROUND decimal
+ * — que já arredonda meio para longe do zero, como `r2` — decide o centavo. O
+ * CAST de volta para FLOAT mantém o resto da cadeia no tipo de antes: só o passo
+ * de arredondar mudou. As casas da normalização vêm de `CASAS_NORMALIZACAO`, a
+ * MESMA constante que o TS usa.
+ *
+ * ⚠️ Já tentado e DESCARTADO: `ROUND(e + SIGN(e) * 5e-7, 2)`, que faria o mesmo
+ * sem sair do float e sem custo. Ele cita `e` DUAS vezes, e como o otimizador
+ * inlineia os CROSS APPLY, a duplicação compõe pelos 7 níveis (2^7) e derruba a
+ * consulta com "An expression services limit has been reached". Qualquer forma
+ * nova aqui precisa avaliar `e` uma única vez.
+ *
+ * Custo medido (SUM das 16 colunas monetárias sobre 200 mil conexos, cache
+ * quente): 29,8s → 34,6s, +16%. DECIMAL(18,6) não é mais rápido que (38,6), então
+ * fica o mais largo, que tem margem maior contra estouro.
+ *
+ * Mudou aqui, rode `npm run check:rf007`.
+ */
+const R2 = (e: string) =>
+  `CAST(ROUND(CAST(${e} AS DECIMAL(38,${CASAS_NORMALIZACAO})), 2) AS FLOAT)`;
 
 // Origem Unificada (concatenação conforme RF007).
 const OBRA = `COALESCE(NULLIF(p.titulo, ''), N'—')`;
