@@ -1,0 +1,247 @@
+/**
+ * Server functions da importação de conexos (fase de LEITURA).
+ *
+ * Fluxo: o navegador envia o arquivo → o servidor grava num temporário →
+ * lê em streaming para a área de staging (`conexos_import*`) → devolve apenas
+ * um RESUMO (contagens, primeiras pendências, prévia). O resultado completo
+ * NUNCA trafega: para 200 mil linhas ele daria ~0,44 GB de JSON, encostando no
+ * limite de string do V8 e estourando a memória da aba.
+ *
+ * A fase de APLICAR consome o staging direto no banco (ver import-apply).
+ */
+import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import { query, queryOne, execute } from "@/db/client";
+
+/**
+ * Remove a máscara de um documento. Os cadastros guardam CPF/CNPJ FORMATADOS
+ * ("013.981.917-79"), enquanto a chave de dedup usa só dígitos — sem isso o
+ * casamento por documento nunca acontece. T-SQL não tem regex, então os
+ * separadores saem por REPLACE aninhado.
+ */
+const SO_DIGITOS = (col: string) =>
+  `replace(replace(replace(replace(${col}, '.', ''), '-', ''), '/', ''), ' ', '')`;
+
+/**
+ * Todas as chaves sob as quais uma pessoa JÁ CADASTRADA pode ser encontrada.
+ * Espelha `existingKeys` de import-xlsx.ts — cliente e servidor precisam casar
+ * pessoa exatamente do mesmo jeito.
+ */
+const CHAVES_PESSOA_SQL = [
+  `'nome:' + lower(ltrim(rtrim(pe.nome)))`,
+  `case when pe.tipo_cadastro = 'PJ_BRASILEIRA' and pe.cnpj is not null
+        then 'PJ_BRASILEIRA:' + ${SO_DIGITOS("pe.cnpj")} end`,
+  `case when pe.tipo_cadastro = 'PF_BRASILEIRA' and pe.cpf is not null
+        then 'PF_BRASILEIRA:' + ${SO_DIGITOS("pe.cpf")} end`,
+  `case when pe.tipo_cadastro in ('PF_ESTRANGEIRA', 'PJ_ESTRANGEIRA')
+             and pe.numero_identificacao is not null
+        then pe.tipo_cadastro + ':' + lower(ltrim(rtrim(pe.numero_identificacao))) end`,
+].join(", ");
+
+/** Id curto e ordenável por tempo, no mesmo formato dos demais ids do sistema. */
+function novoImportId(): string {
+  return `imp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export interface ResumoImportacao {
+  importId: string;
+  totalLinhas: number;
+  /** Linhas sem ID → inclusão. */
+  inclusoes: number;
+  /** Linhas com ID preenchido → atualização. */
+  atualizacoes: number;
+  /** Linhas cujo ID não existe no banco (erro). */
+  idsDesconhecidos: number;
+  /** Entidades que a carga vai criar (contagens distintas). */
+  produtosNovos: number;
+  pessoasNovas: number;
+  /** Primeiras pendências, para exibição. */
+  pendencias: Array<{ linha: number; campo?: string; mensagem: string }>;
+  totalPendencias: number;
+  /** Prévia das primeiras linhas. */
+  previa: Array<{ linha: number; produto: string; participante: string; origem: string }>;
+  erro?: string;
+}
+
+/**
+ * Recebe a planilha, lê para o staging e devolve o resumo.
+ *
+ * O corpo chega como FormData para o arquivo subir como binário — mandar o
+ * conteúdo em JSON/base64 inflaria em ~33% e obrigaria a materializar a string
+ * inteira dos dois lados.
+ */
+export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
+  .validator((data: FormData) => {
+    if (!(data instanceof FormData)) throw new Error("Envio inválido: esperado FormData.");
+    return data;
+  })
+  .handler(async ({ data }): Promise<ResumoImportacao> => {
+    const { writeFile, unlink, mkdtemp } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { createHash } = await import("node:crypto");
+    const { lerPlanilhaParaStaging } = await import("./import-streaming");
+
+    const arquivo = data.get("arquivo");
+    if (!arquivo || typeof arquivo === "string") {
+      throw new Error("Arquivo não recebido.");
+    }
+    const bytes = Buffer.from(await arquivo.arrayBuffer());
+    const nome = (arquivo as File).name || "carga.xlsx";
+    const hash = createHash("sha256").update(bytes).digest("hex");
+
+    const importId = novoImportId();
+    await execute(
+      `insert into conexos_import (id, arquivo_nome, arquivo_tamanho, arquivo_hash, status)
+       values (@p0, @p1, @p2, @p3, 'LENDO')`,
+      [importId, nome.slice(0, 400), bytes.length, hash],
+    );
+
+    // O ExcelJS em streaming lê de um caminho no disco; gravar o temporário
+    // evita manter o arquivo inteiro em memória durante toda a leitura.
+    const dir = await mkdtemp(join(tmpdir(), "sgconexos-import-"));
+    const caminho = join(dir, "carga.xlsx");
+    await writeFile(caminho, bytes);
+
+    try {
+      const r = await lerPlanilhaParaStaging(caminho, importId);
+      if (r.erro) {
+        await execute(`update conexos_import set status = 'ERRO', mensagem = @p1 where id = @p0`, [
+          importId,
+          r.erro.slice(0, 400),
+        ]);
+        return {
+          importId,
+          totalLinhas: 0,
+          inclusoes: 0,
+          atualizacoes: 0,
+          idsDesconhecidos: 0,
+          produtosNovos: 0,
+          pessoasNovas: 0,
+          pendencias: [],
+          totalPendencias: 0,
+          previa: [],
+          erro: r.erro,
+        };
+      }
+      await execute(`update conexos_import set status = 'PRONTA' where id = @p0`, [importId]);
+      return await montarResumo(importId);
+    } catch (err) {
+      await execute(`update conexos_import set status = 'ERRO', mensagem = @p1 where id = @p0`, [
+        importId,
+        String((err as Error).message ?? err).slice(0, 400),
+      ]);
+      throw err;
+    } finally {
+      await unlink(caminho).catch(() => {});
+    }
+  });
+
+/**
+ * Monta o resumo a partir do staging — tudo por agregação em SQL, sem trazer
+ * linha nenhuma para a memória do servidor.
+ */
+export async function montarResumo(importId: string): Promise<ResumoImportacao> {
+  const cab = await queryOne<{ total_linhas: number }>(
+    `select total_linhas from conexos_import where id = @p0`,
+    [importId],
+  );
+
+  const cont = await queryOne<{
+    inclusoes: number;
+    atualizacoes: number;
+    ids_desconhecidos: number;
+  }>(
+    `select
+       sum(case when l.conexo_id is null then 1 else 0 end) as inclusoes,
+       sum(case when l.conexo_id is not null and c.id is not null then 1 else 0 end) as atualizacoes,
+       sum(case when l.conexo_id is not null and c.id is null then 1 else 0 end) as ids_desconhecidos
+     from conexos_import_linhas l
+     left join conexos c on c.id = l.conexo_id
+     where l.import_id = @p0`,
+    [importId],
+  );
+
+  // Produtos e pessoas que ainda não existem — casamento por nome/chave, os
+  // mesmos critérios da importação atual, agora resolvidos pelo banco.
+  const novos = await queryOne<{ produtos_novos: number; pessoas_novas: number }>(
+    `select
+       (select count(*) from (
+          select distinct l.produto from conexos_import_linhas l
+          where l.import_id = @p0 and l.produto is not null
+            and not exists (select 1 from produtos p where lower(p.titulo) = lower(l.produto))
+        ) x) as produtos_novos,
+       (select count(*) from (
+          select distinct k.chave from (
+            select l.participante_chave as chave from conexos_import_linhas l
+              where l.import_id = @p0 and l.participante_chave is not null
+            union
+            select l.empresa_chave from conexos_import_linhas l
+              where l.import_id = @p0 and l.empresa_chave is not null
+          ) k
+          where not exists (
+            select 1 from pessoas pe where k.chave in (${CHAVES_PESSOA_SQL})
+          )
+        ) y) as pessoas_novas`,
+    [importId],
+  );
+
+  const pend = await query<{ linha: number; campo: string | null; mensagem: string }>(
+    `select top 50 linha, campo, mensagem from conexos_import_pendencias
+     where import_id = @p0 order by linha`,
+    [importId],
+  );
+  const totalPend = await queryOne<{ n: number }>(
+    `select count(*) as n from conexos_import_pendencias where import_id = @p0`,
+    [importId],
+  );
+
+  const previa = await query<{
+    linha: number;
+    produto: string | null;
+    participante: string | null;
+    origem_despesa: string | null;
+  }>(
+    `select top 20 linha, produto, participante, origem_despesa
+     from conexos_import_linhas where import_id = @p0 order by linha`,
+    [importId],
+  );
+
+  return {
+    importId,
+    totalLinhas: Number(cab?.total_linhas ?? 0),
+    inclusoes: Number(cont?.inclusoes ?? 0),
+    atualizacoes: Number(cont?.atualizacoes ?? 0),
+    idsDesconhecidos: Number(cont?.ids_desconhecidos ?? 0),
+    produtosNovos: Number(novos?.produtos_novos ?? 0),
+    pessoasNovas: Number(novos?.pessoas_novas ?? 0),
+    pendencias: pend.map((p) => ({
+      linha: p.linha,
+      campo: p.campo ?? undefined,
+      mensagem: p.mensagem,
+    })),
+    totalPendencias: Number(totalPend?.n ?? 0),
+    previa: previa.map((p) => ({
+      linha: p.linha,
+      produto: p.produto ?? "",
+      participante: p.participante ?? "",
+      origem: p.origem_despesa ?? "",
+    })),
+  };
+}
+
+/** Resumo de uma importação já lida (relê o staging sem reenviar o arquivo). */
+export const obterResumoImportacao = createServerFn({ method: "GET" })
+  .validator(z.object({ importId: z.string() }))
+  .handler(async ({ data }) => montarResumo(data.importId));
+
+/** Descarta o staging de uma importação não aplicada. */
+export const cancelarImportacao = createServerFn({ method: "POST" })
+  .validator(z.object({ importId: z.string() }))
+  .handler(async ({ data }) => {
+    // As linhas e pendências saem por ON DELETE CASCADE.
+    await execute(`delete from conexos_import where id = @p0 and status <> 'APLICADA'`, [
+      data.importId,
+    ]);
+    return { ok: true };
+  });

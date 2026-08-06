@@ -25,6 +25,7 @@ function buildConfig(): sql.config {
     SQLSERVER_ENCRYPT,
     SQLSERVER_TRUST_CERT,
     SQLSERVER_INSTANCE,
+    SQLSERVER_REQUEST_TIMEOUT,
   } = process.env;
 
   if (!SQLSERVER_DATABASE) {
@@ -48,6 +49,13 @@ function buildConfig(): sql.config {
       ...(SQLSERVER_INSTANCE ? { instanceName: SQLSERVER_INSTANCE } : {}),
       enableArithAbort: true,
     },
+    // O padrão do driver é 15s, curto demais para este sistema: a leitura da
+    // planilha para o staging despeja lotes de dezenas de milhares de linhas, e
+    // a grade em "Todos" monta blocos que passam de 30s em volume alto — ambos
+    // batiam em ETIMEOUT antes de terminar. Ajustável por
+    // SQLSERVER_REQUEST_TIMEOUT (ms) quando o servidor do cliente exigir outro
+    // teto.
+    requestTimeout: SQLSERVER_REQUEST_TIMEOUT ? Number(SQLSERVER_REQUEST_TIMEOUT) : 300_000,
     pool: { max: 10, min: 0, idleTimeoutMillis: 30000 },
   };
 }
@@ -258,13 +266,13 @@ export async function bulkInsertRows(
   }
   for (const r of rows) {
     table.rows.add(
-      ...columns.map((_, i) => (r[i] === undefined ? null : r[i])) as (
+      ...(columns.map((_, i) => (r[i] === undefined ? null : r[i])) as (
         | string
         | number
         | boolean
         | Date
         | null
-      )[],
+      )[]),
     );
   }
   const request = req ?? (await getPool()).request();

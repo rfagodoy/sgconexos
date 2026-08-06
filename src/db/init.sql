@@ -414,4 +414,57 @@ CREATE TABLE user_preferences (
 );
 CREATE UNIQUE INDEX user_pref_user_key_idx ON user_preferences (user_id, [key]);
 
+/* ─── STAGING DA IMPORTAÇÃO ──────────────────────────────────────────────── */
+/* A planilha é lida em STREAMING no servidor e gravada aqui linha a linha, em
+   vez de ser montada inteira na memória do navegador (que estourava em ~150k
+   linhas). As colunas usadas no casamento são promovidas e indexadas; o resto
+   da linha fica em `celulas` como JSON, para o schema não depender de quais
+   colunas a exportação inclui. Ver migrations/002-import-staging.sql. */
+
+CREATE TABLE conexos_import (
+  id              NVARCHAR(40)   NOT NULL CONSTRAINT pk_conexos_import PRIMARY KEY,
+  arquivo_nome    NVARCHAR(400)  NULL,
+  arquivo_tamanho INT            NULL,
+  arquivo_hash    NVARCHAR(64)   NULL,
+  total_linhas    INT            NOT NULL CONSTRAINT df_conexos_import_total DEFAULT 0,
+  status          NVARCHAR(20)   NOT NULL CONSTRAINT df_conexos_import_status DEFAULT 'LENDO',
+  mensagem        NVARCHAR(400)  NULL,
+  usuario         NVARCHAR(150)  NULL,
+  usuario_nome    NVARCHAR(200)  NULL,
+  criado_em       DATETIMEOFFSET NOT NULL CONSTRAINT df_conexos_import_criado DEFAULT SYSDATETIMEOFFSET()
+);
+
+CREATE TABLE conexos_import_linhas (
+  import_id          NVARCHAR(40)  NOT NULL,
+  linha              INT           NOT NULL,
+  conexo_id          NVARCHAR(150) NULL,
+  produto            NVARCHAR(400) NULL,
+  participante       NVARCHAR(400) NULL,
+  origem_despesa     NVARCHAR(200) NULL,
+  funcao             NVARCHAR(200) NULL,
+  empresa_contratada NVARCHAR(400) NULL,
+  participante_chave NVARCHAR(400) NULL,
+  empresa_chave      NVARCHAR(400) NULL,
+  celulas            NVARCHAR(MAX) NOT NULL,
+  CONSTRAINT pk_conexos_import_linhas PRIMARY KEY (import_id, linha),
+  CONSTRAINT fk_conexos_import_linhas FOREIGN KEY (import_id)
+    REFERENCES conexos_import (id) ON DELETE CASCADE
+);
+CREATE INDEX ix_cil_produto      ON conexos_import_linhas (import_id, produto);
+CREATE INDEX ix_cil_participante ON conexos_import_linhas (import_id, participante_chave);
+CREATE INDEX ix_cil_empresa      ON conexos_import_linhas (import_id, empresa_chave);
+CREATE INDEX ix_cil_conexo       ON conexos_import_linhas (import_id, conexo_id);
+
+CREATE TABLE conexos_import_pendencias (
+  id        INT IDENTITY(1,1) NOT NULL CONSTRAINT pk_conexos_import_pendencias PRIMARY KEY,
+  import_id NVARCHAR(40)  NOT NULL,
+  linha     INT           NOT NULL,
+  coluna    INT           NULL,
+  campo     NVARCHAR(80)  NULL,
+  mensagem  NVARCHAR(400) NOT NULL,
+  CONSTRAINT fk_conexos_import_pendencias FOREIGN KEY (import_id)
+    REFERENCES conexos_import (id) ON DELETE CASCADE
+);
+CREATE INDEX ix_cip_import ON conexos_import_pendencias (import_id, linha);
+
 COMMIT TRANSACTION;

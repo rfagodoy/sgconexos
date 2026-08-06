@@ -213,6 +213,26 @@ function importDedupKey(p: PessoaImport): string {
   return `nome:${p.nome.trim().toLowerCase()}`;
 }
 
+/**
+ * Chave de dedup a partir das CÉLULAS já lidas (id técnico → valor), usada pelo
+ * parse em streaming no servidor. Reaproveita `importDedupKey` para que a regra
+ * exista num lugar só — cliente e servidor precisam casar pessoa do mesmo jeito.
+ */
+export function dedupKeyDeCelulas(
+  celulas: Record<string, string>,
+  prefixo: "participante" | "empresaContratada",
+  nome: string,
+): string {
+  const get = (sufixo: string) => (celulas[`${prefixo}${sufixo}`] ?? "").trim();
+  return importDedupKey({
+    nome,
+    tipoCadastro: parseTipoCadastro(get("TipoCadastro")),
+    cnpj: get("Cnpj") || undefined,
+    cpf: get("Cpf") || undefined,
+    numeroIdentificacao: get("NumeroIdentificacao") || undefined,
+  });
+}
+
 interface PessoaExistente {
   id: string;
   nome: string;
