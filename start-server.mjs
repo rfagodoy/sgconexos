@@ -60,11 +60,22 @@ const PORT = process.env.PORT || 3000;
 http
   .createServer(async (req, res) => {
     // Serve arquivos estáticos de dist/client/
-    const filePath = join(STATIC_DIR, req.url.split("?")[0]);
+    const urlPath = req.url.split("?")[0];
+    const filePath = join(STATIC_DIR, urlPath);
     if (existsSync(filePath) && statSync(filePath).isFile()) {
       const ext = extname(filePath);
       res.setHeader("Content-Type", MIME[ext] || "application/octet-stream");
-      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      // Só os arquivos de /assets/ têm hash no nome (gerados pelo Vite): esses
+      // podem ser guardados para sempre, porque uma nova versão vira um nome
+      // novo. Os demais (logo.png, favicons…) mantêm o MESMO nome entre
+      // versões — marcá-los como "immutable" prenderia o usuário a um logo
+      // antigo por um ano.
+      res.setHeader(
+        "Cache-Control",
+        urlPath.startsWith("/assets/")
+          ? "public, max-age=31536000, immutable"
+          : "public, max-age=300",
+      );
       createReadStream(filePath).pipe(res);
       return;
     }
@@ -91,11 +102,20 @@ http
     try {
       const response = await server.fetch(request, {}, {});
       res.statusCode = response.status;
+      let temCacheControl = false;
       for (const [key, value] of response.headers.entries()) {
         // content-encoding/length são recalculados após a compressão.
         const k = key.toLowerCase();
+        if (k === "cache-control") temCacheControl = true;
         if (k !== "content-encoding" && k !== "content-length") res.setHeader(key, value);
       }
+      // O HTML do SSR referencia os assets pelo nome COM HASH. Sem instrução de
+      // cache, navegador e proxy podem guardá-lo por heurística — e aí, depois
+      // de uma atualização do sistema, a página velha pede um chunk que não
+      // existe mais e o app quebra com "Failed to fetch dynamically imported
+      // module". `no-cache` não desliga o cache: manda revalidar antes de usar,
+      // então o HTML vem sempre atual e os assets seguem vindo do disco local.
+      if (!temCacheControl) res.setHeader("Cache-Control", "no-cache");
       let body = Buffer.from(await response.arrayBuffer());
       // Comprime respostas grandes (ex.: "Todos" com centenas de milhares de
       // linhas) quando o cliente aceita gzip — corta o tráfego ~10x.
