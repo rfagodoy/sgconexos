@@ -1,0 +1,196 @@
+/**
+ * Confere a etapa de PRODUTOS: criação da obra, elenco/licenciamentos/
+ * reexibições apenas para produtos NOVOS, e deduplicação por conteúdo.
+ *
+ *   npx tsx --env-file=.env scripts/verificar-aplicar-produtos.ts
+ *
+ * Cada caso é escopado pelo próprio import_id (nunca por janela de tempo — os
+ * casos rodam dentro do mesmo segundo e as janelas se sobrepõem). Desfaz tudo
+ * ao final pelo import_id, não por `criado_em`.
+ */
+import { execute, query, getPool } from "../src/db/client";
+import { aplicarPessoas, aplicarLookups } from "../src/lib/conexos/import-apply";
+import { aplicarContratos } from "../src/lib/conexos/import-contratos";
+import { aplicarProdutos } from "../src/lib/conexos/import-produtos";
+
+const SUF = Date.now().toString(36).slice(-5);
+const criados: string[] = [];
+let ok = true;
+const diga = (passou: boolean, texto: string, detalhe = "") => {
+  console.log(`  ${passou ? "✓" : "✗"} ${texto}${passou ? "" : "  → " + detalhe}`);
+  if (!passou) ok = false;
+};
+
+async function rodar(sufixo: string, linhas: Array<Record<string, string>>) {
+  const importId = `imp-pr${sufixo}-${SUF}`;
+  criados.push(importId);
+  await execute(
+    `insert into conexos_import (id, arquivo_nome, status) values (@p0, 'teste', 'PRONTA')`,
+    [importId],
+  );
+  let n = 2;
+  for (const c of linhas) {
+    n++;
+    await execute(
+      `insert into conexos_import_linhas
+         (import_id, linha, produto, participante, funcao, empresa_contratada,
+          participante_chave, celulas)
+       values (@p0, @p1, @p2, @p3, @p4, null, @p5, @p6)`,
+      [
+        importId,
+        n,
+        c.produto ?? null,
+        c.participante ?? null,
+        c.funcao ?? null,
+        c.participante ? `nome:${c.participante.toLowerCase()}` : null,
+        JSON.stringify(c),
+      ],
+    );
+  }
+  await aplicarLookups(importId);
+  await aplicarPessoas(importId);
+  await aplicarContratos(importId);
+  return { importId, r: await aplicarProdutos(importId) };
+}
+
+const doImport = (id: string) =>
+  `p.id in (select valor from conexos_import_mapa where import_id = '${id}' and tipo = 'produtoNovo')`;
+
+// ── Caso 1: produto novo com elenco, licenciamento e reexibição ────────────
+console.log("Caso 1 — obra nova, com elenco/licenciamento/reexibição:");
+const base = {
+  produto: `Obra Nova ${SUF}`,
+  tipoObra: "Novela",
+  numeroCapitulos: "120",
+  totalPagoElenco: "1000000",
+  funcao: "Ator",
+  numeroContrato: `SA-${SUF}`,
+  contratoVendaInstrumento: `INS-${SUF}`,
+  licenciamentoOrdem: "88022004",
+  dataReexibicao: "2024-02-18",
+  capitulosReexibidos: "10",
+};
+const c1 = await rodar("1", [
+  { ...base, participante: `Ator Um ${SUF}` },
+  { ...base, participante: `Ator Dois ${SUF}` },
+]);
+diga(c1.r.criados === 1, "criou 1 produto", `${c1.r.criados}`);
+diga(c1.r.elenco === 2, "criou 2 itens de elenco (um por linha)", `${c1.r.elenco}`);
+diga(
+  c1.r.licenciamentos === 1,
+  "as 2 linhas deduplicaram em 1 licenciamento",
+  `${c1.r.licenciamentos}`,
+);
+diga(c1.r.reexibicoes === 1, "as 2 linhas deduplicaram em 1 reexibição", `${c1.r.reexibicoes}`);
+diga(
+  c1.r.linhasComProduto === 2,
+  "as 2 linhas ficaram com produto resolvido",
+  `${c1.r.linhasComProduto}`,
+);
+
+const [p1] = await query<{ cap: number; tipo: string | null; total: number | null }>(
+  `select p.numero_capitulos as cap, p.tipo_obra_id as tipo, p.total_pago_elenco as total
+     from produtos p where ${doImport(c1.importId)}`,
+);
+diga(Number(p1.cap) === 120, "número de capítulos veio da 1ª linha", String(p1.cap));
+diga(!!p1.tipo, "tipo de obra foi vinculado", "ficou nulo");
+diga(Number(p1.total) === 1000000, "total pago ao elenco gravado", String(p1.total));
+
+const [{ semLinha }] = await query<{ semLinha: number }>(
+  `select count(*) as semLinha from conexos_import_linhas
+    where import_id = @p0 and (r_elenco_item_id is null or r_licenciamento_id is null
+      or r_reexibicao_id is null)`,
+  [c1.importId],
+);
+diga(
+  Number(semLinha) === 0,
+  "toda linha ficou com elenco, licenciamento e reexibição",
+  `${semLinha} incompleta(s)`,
+);
+
+// ── Caso 2: obra JÁ cadastrada não ganha elenco/licenciamento/reexibição ───
+console.log("\nCaso 2 — obra que já existe no cadastro:");
+const [{ tituloExistente }] = await query<{ tituloExistente: string }>(
+  `select top 1 titulo as tituloExistente from produtos order by criado_em`,
+);
+const c2 = await rodar("2", [
+  {
+    produto: tituloExistente,
+    participante: `Ator Tres ${SUF}`,
+    funcao: "Ator",
+    numeroContrato: `SA2-${SUF}`,
+    licenciamentoOrdem: "999",
+    dataReexibicao: "2024-03-01",
+  },
+]);
+diga(
+  c2.r.criados === 0,
+  `reaproveitou "${tituloExistente}" sem criar`,
+  `${c2.r.criados} criado(s)`,
+);
+diga(c2.r.elenco === 0, "NÃO criou item de elenco", `${c2.r.elenco}`);
+diga(c2.r.licenciamentos === 0, "NÃO criou licenciamento", `${c2.r.licenciamentos}`);
+diga(c2.r.reexibicoes === 0, "NÃO criou reexibição", `${c2.r.reexibicoes}`);
+diga(
+  c2.r.linhasComProduto === 1,
+  "mas a linha ficou apontando para a obra",
+  `${c2.r.linhasComProduto}`,
+);
+
+// ── Caso 3: sem Tipo de obra → produto nasce sem tipo ──────────────────────
+console.log("\nCaso 3 — obra nova SEM tipo de obra:");
+const c3 = await rodar("3", [
+  { produto: `Obra Sem Tipo ${SUF}`, participante: `Ator Quatro ${SUF}`, numeroCapitulos: "8" },
+]);
+const [p3] = await query<{ tipo: string | null; cap: number }>(
+  `select p.tipo_obra_id as tipo, p.numero_capitulos as cap from produtos p where ${doImport(c3.importId)}`,
+);
+diga(c3.r.criados === 1, "criou o produto mesmo assim");
+diga(p3.tipo === null, "nasceu sem tipo de obra (NULL)", String(p3.tipo));
+diga(Number(p3.cap) === 8, "capítulos preservados", String(p3.cap));
+
+// ── Caso 4: reexibições diferentes NÃO deduplicam ─────────────────────────
+console.log("\nCaso 4 — duas datas de reexibição diferentes:");
+const b4 = { produto: `Obra Reex ${SUF}`, funcao: "Ator", numeroContrato: `SA4-${SUF}` };
+const c4 = await rodar("4", [
+  { ...b4, participante: `Ator Cinco ${SUF}`, dataReexibicao: "2024-01-10" },
+  { ...b4, participante: `Ator Seis ${SUF}`, dataReexibicao: "2024-06-20" },
+]);
+diga(c4.r.reexibicoes === 2, "viraram 2 reexibições separadas", `${c4.r.reexibicoes}`);
+
+// ── Desfaz ────────────────────────────────────────────────────────────────
+// Usa APENAS os mapas de "novo": os mapas de resolução (`pessoa`, `funcao`,
+// `produto`…) apontam também para registros que JÁ existiam, e apagar por eles
+// destruiria cadastro bom. A primeira versão deste script fazia isso e só não
+// causou estrago porque uma FK barrou o DELETE.
+for (const id of criados) {
+  const novos = (tipo: string) =>
+    `select valor from conexos_import_mapa where import_id = '${id}' and tipo = '${tipo}'`;
+  const chaves = (tipo: string) =>
+    `select chave from conexos_import_mapa where import_id = '${id}' and tipo = '${tipo}'`;
+
+  for (const t of ["elenco_items", "licenciamentos", "reexibicoes"])
+    await execute(`delete from ${t} where produto_id in (${novos("produtoNovo")})`);
+  await execute(`delete from produtos where id in (${novos("produtoNovo")})`);
+  await execute(`delete from contrato_partes where contrato_id in (${novos("contratoNovo")})`);
+  await execute(`delete from contratos where id in (${novos("contratoNovo")})`);
+  await execute(`delete from pessoas where id in (${novos("pessoaNova")})`);
+  for (const t of ["funcoes", "tipos_obra", "orcamento", "moedas", "paises", "indices_reajuste"])
+    await execute(
+      `delete from ${t} where id in (${chaves("lookupNovo")}
+         intersect select chave from conexos_import_mapa
+          where import_id = '${id}' and tipo = 'lookupNovo' and valor = '${t}')`,
+    );
+  await execute(`delete from conexos_import where id = @p0`, [id]);
+}
+
+const [{ sobra }] = await query<{ sobra: number }>(
+  `select count(*) as sobra from produtos where titulo like @p0`,
+  [`%${SUF}%`],
+);
+console.log(
+  `\nbase restaurada: ${Number(sobra) === 0 ? "sim" : `NÃO (${sobra} produto(s) sobraram)`}`,
+);
+
+await (await getPool()).close();
+process.exit(ok && Number(sobra) === 0 ? 0 : 1);

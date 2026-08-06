@@ -430,6 +430,18 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
   // licenciamento, na etapa de produtos, que lê o mapa direto.
   await gravarMapa(importId, "contratoSaPorLinha", porLinhaSa);
   await gravarMapa(importId, "contratoVendaPorLinha", porLinhaVenda);
+  // Só os CRIADOS — os mapas por linha apontam também para contratos que já
+  // existiam, então não servem para desfazer a importação.
+  await gravarMapa(
+    importId,
+    "contratoNovo",
+    novos.map((c) => [c.id, c.id] as [string, string]),
+  );
+  await gravarMapa(
+    importId,
+    "pessoaNova",
+    pessoasNovas.map((l) => [String(l[0]), String(l[0])] as [string, string]),
+  );
   const linhasComContratoSa = await execute(
     `update l set l.r_contrato_sa_id = m.valor
        from conexos_import_linhas l

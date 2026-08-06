@@ -130,6 +130,14 @@ export async function aplicarPessoas(importId: string): Promise<ResultadoPessoas
   }
 
   await gravarMapa(importId, "pessoa", mapa);
+  // Registra o que foi CRIADO (e não apenas resolvido). O mapa `pessoa` guarda
+  // também os ids de quem JÁ existia, então ele não serve para desfazer uma
+  // importação — apagar por ele destruiria cadastro bom.
+  await gravarMapa(
+    importId,
+    "pessoaNova",
+    novas.map((l) => [String(l[0]), String(l[0])] as [string, string]),
+  );
   const linhasComParticipante = await aplicarMapa(
     importId,
     "pessoa",
@@ -325,6 +333,13 @@ export async function aplicarLookups(importId: string): Promise<ResultadoLookups
 
     if (novos.length) await bulkInsertRows(esp.tabela, COLS_LOOKUP, novos);
     await gravarMapa(importId, esp.tipo, mapa);
+    // id → tabela dos lookups CRIADOS, para a importação ser desfazível. O mapa
+    // `esp.tipo` inclui os que já existiam e não serve para isso.
+    await gravarMapa(
+      importId,
+      "lookupNovo",
+      novos.map((l) => [String(l[0]), esp.tabela] as [string, string]),
+    );
     criados[esp.tipo] = novos.length;
   }
 
