@@ -495,4 +495,31 @@ CREATE TABLE conexos_import_pendencias (
 );
 CREATE INDEX ix_cip_import ON conexos_import_pendencias (import_id, linha);
 
+/* Rastro das ATUALIZAÇÕES (linhas com ID de conexo preenchido) — a única etapa
+   que altera dado existente. Um registro por CAMPO alterado, com o valor
+   anterior e o novo em JSON (preserva número x texto x nulo).
+
+   DE PROPÓSITO sem FK para `conexos_import`: o desfazer apaga o cabeçalho da
+   importação, e o rastro precisa sobreviver a isso — é justamente o que permite
+   restaurar. `import_id` é só escopo de consulta.
+   Ver migrations/003-import-alteracoes.sql. */
+CREATE TABLE conexos_import_alteracoes (
+  id             BIGINT IDENTITY(1,1) NOT NULL
+                   CONSTRAINT pk_conexos_import_alteracoes PRIMARY KEY,
+  import_id      NVARCHAR(40)   NOT NULL,
+  linha          INT            NOT NULL,
+  entidade       NVARCHAR(30)   NOT NULL,  -- conexo | produto | contratoSa | …
+  tabela         NVARCHAR(60)   NOT NULL,
+  registro_id    NVARCHAR(150)  NOT NULL,
+  campo          NVARCHAR(80)   NOT NULL,  -- coluna física
+  valor_anterior NVARCHAR(MAX)  NULL,      -- JSON
+  valor_novo     NVARCHAR(MAX)  NULL,      -- JSON
+  criado_em      DATETIMEOFFSET NOT NULL
+                   CONSTRAINT df_conexos_import_alteracoes_criado DEFAULT SYSDATETIMEOFFSET()
+);
+-- Desfazer varre por importação em ordem de gravação: o PRIMEIRO registro de
+-- cada (tabela, registro_id, campo) carrega o valor original.
+CREATE INDEX ix_cia_import   ON conexos_import_alteracoes (import_id, id);
+CREATE INDEX ix_cia_registro ON conexos_import_alteracoes (tabela, registro_id, campo);
+
 COMMIT TRANSACTION;

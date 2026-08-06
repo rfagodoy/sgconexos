@@ -4,13 +4,14 @@
  *   npx tsx --env-file=.env scripts/importar-planilha.ts <arquivo.xlsx>
  *   npx tsx --env-file=.env scripts/importar-planilha.ts --desfazer <importId>
  *
- * Enquanto a tela não usa o caminho novo, este é o jeito de carregar volumes que
- * o navegador não aguenta. O desfazer usa os mapas de "novo" (pessoaNova,
- * lookupNovo, contratoNovo, produtoNovo, conexoNovo) — nunca os mapas de
- * resolução, que apontam também para registros que já existiam.
+ * Este é o jeito de carregar volumes que o navegador não aguenta. O desfazer usa
+ * os mapas de "novo" (pessoaNova, lookupNovo, contratoNovo, produtoNovo,
+ * conexoNovo) — nunca os mapas de resolução, que apontam também para registros
+ * que já existiam.
  *
- * Só processa INCLUSÕES: linhas com ID preenchido (atualização) são contadas e
- * relatadas, não aplicadas.
+ * Processa INCLUSÕES e ATUALIZAÇÕES (linhas com ID de conexo preenchido). As
+ * atualizações são revertidas pelo rastro em `conexos_import_alteracoes`, que
+ * guarda o valor anterior de cada campo.
  */
 import { execute, query, getPool } from "../src/db/client";
 import { lerPlanilhaParaStaging } from "../src/lib/conexos/import-streaming";
@@ -18,6 +19,7 @@ import { aplicarPessoas, aplicarLookups } from "../src/lib/conexos/import-apply"
 import { aplicarContratos } from "../src/lib/conexos/import-contratos";
 import { aplicarProdutos } from "../src/lib/conexos/import-produtos";
 import { aplicarConexos } from "../src/lib/conexos/import-conexos";
+import { aplicarAtualizacoes, desfazerAtualizacoes } from "../src/lib/conexos/import-atualizacao";
 
 const args = process.argv.slice(2);
 
@@ -27,6 +29,14 @@ async function desfazer(importId: string) {
   console.log(`Desfazendo ${importId}…`);
   const n = (t: string, sql: string) =>
     execute(sql).then((r) => console.log(`  ${t.padEnd(16)} ${r} removido(s)`));
+
+  // ANTES de apagar o que foi criado: uma atualização pode ter apontado um
+  // conexo para um lookup novo, e restaurar primeiro libera a remoção dele.
+  const rev = await desfazerAtualizacoes(importId);
+  if (rev.campos)
+    console.log(
+      `  ${"atualizações".padEnd(16)} ${rev.campos} campo(s) em ${rev.registros} registro(s) restaurado(s)`,
+    );
 
   await n("conexos", `delete from conexos where id in (${novos("conexoNovo")})`);
   for (const t of ["elenco_items", "licenciamentos", "reexibicoes"])
@@ -99,12 +109,6 @@ if (leitura.erro) {
   process.exit(1);
 }
 
-const [{ atualizacoes }] = await query<{ atualizacoes: number }>(
-  `select count(*) as atualizacoes from conexos_import_linhas
-    where import_id = @p0 and conexo_id is not null`,
-  [importId],
-);
-
 const rl = await etapa("lookups", () => aplicarLookups(importId));
 if (rl.funcoesSemConsiderar.length) {
   console.error(
@@ -118,6 +122,9 @@ const rp = await etapa("pessoas", () => aplicarPessoas(importId));
 const rc = await etapa("contratos", () => aplicarContratos(importId));
 const rpr = await etapa("produtos", () => aplicarProdutos(importId));
 const rx = await etapa("conexos", () => aplicarConexos(importId));
+// Atualizações por último, como no fluxo antigo da tela: as inclusões já
+// criaram produtos/contratos/lookups que uma linha de atualização pode citar.
+const ra = await etapa("atualizações", () => aplicarAtualizacoes(importId));
 clearInterval(amostra);
 
 await execute(`update conexos_import set status = 'APLICADA' where id = @p0`, [importId]);
@@ -138,11 +145,28 @@ console.log(`  reexibições ...... ${rpr.reexibicoes.toLocaleString("pt-BR")}`)
 console.log(`  CONEXOS .......... ${rx.criados.toLocaleString("pt-BR")}`);
 if (rx.ignorados) console.log(`  ignorados ........ ${rx.ignorados}`);
 if (rx.problemas) console.log(`  pendências ....... ${rx.problemas}`);
-if (Number(atualizacoes) > 0)
+
+if (ra.linhas || ra.idsDesconhecidos) {
   console.log(
-    `\n  ATENÇÃO: ${atualizacoes} linha(s) com ID preenchido NÃO foram aplicadas — ` +
-      `a atualização ainda não existe no caminho do servidor.`,
+    `\n  ATUALIZADOS ...... ${ra.linhas.toLocaleString("pt-BR")} conexo(s), ` +
+      `${ra.camposAplicados.toLocaleString("pt-BR")} campo(s)`,
   );
+  const ent = Object.entries(ra.porEntidade)
+    .map(([e, n]) => `${e} ${n}`)
+    .join(", ");
+  if (ent) console.log(`    por entidade ... ${ent}`);
+  const cc = ra.cadastrosCompartilhados;
+  if (cc.produtos || cc.pessoas || cc.funcoes)
+    console.log(
+      `    ATENÇÃO: cadastro compartilhado alterado — ` +
+        `${cc.produtos} produto(s), ${cc.pessoas} pessoa(s), ${cc.funcoes} função(ões). ` +
+        `Isso vale para TODOS os conexos que os usam.`,
+    );
+  if (ra.camposSemAlvo) console.log(`    sem alvo ....... ${ra.camposSemAlvo} (viraram pendência)`);
+  if (ra.camposInvalidos) console.log(`    inválidos ...... ${ra.camposInvalidos}`);
+  if (ra.idsDesconhecidos)
+    console.log(`    ID inexistente . ${ra.idsDesconhecidos} linha(s) não aplicada(s)`);
+}
 
 const [{ total }] = await query<{ total: number }>(`select count(*) as total from conexos`);
 console.log(`\ntotal de conexos no banco: ${Number(total).toLocaleString("pt-BR")}`);

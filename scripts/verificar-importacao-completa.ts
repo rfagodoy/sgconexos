@@ -13,6 +13,7 @@ import { aplicarPessoas, aplicarLookups } from "../src/lib/conexos/import-apply"
 import { aplicarContratos } from "../src/lib/conexos/import-contratos";
 import { aplicarProdutos } from "../src/lib/conexos/import-produtos";
 import { aplicarConexos } from "../src/lib/conexos/import-conexos";
+import { aplicarAtualizacoes, desfazerAtualizacoes } from "../src/lib/conexos/import-atualizacao";
 
 const arquivo = process.argv[2];
 if (!arquivo) {
@@ -80,6 +81,9 @@ const rp = await marcar("pessoas", () => aplicarPessoas(importId));
 const rc = await marcar("contratos", () => aplicarContratos(importId));
 const rpr = await marcar("produtos", () => aplicarProdutos(importId));
 const rx = await marcar("conexos", () => aplicarConexos(importId));
+// Atualizações por último: as inclusões já criaram o que uma linha de
+// atualização pode citar. Numa planilha só de inclusões roda a vazio.
+const ra = await marcar("atualizações", () => aplicarAtualizacoes(importId));
 clearInterval(amostra);
 const m = process.memoryUsage();
 pico = Math.max(pico, m.heapUsed + m.external);
@@ -99,6 +103,11 @@ console.log(
 console.log(
   `         ${rx.criados} conexos (${rx.ignorados} ignorados, ${rx.problemas} pendências)`,
 );
+if (ra.linhas || ra.idsDesconhecidos)
+  console.log(
+    `atualizados: ${ra.linhas} conexos, ${ra.camposAplicados} campos ` +
+      `(${ra.idsDesconhecidos} ID(s) inexistente(s))`,
+  );
 
 // ── Conferências ───────────────────────────────────────────────────────────
 console.log("");
@@ -167,7 +176,23 @@ const origens = await query<{ origem: string; n: number }>(
 console.log(`  (origens: ${origens.map((o) => `${o.origem}=${o.n}`).join(", ")})`);
 diga(origens.length > 0, "origem derivada do rótulo da planilha");
 
+// Contagem de tabela não pega atualização (não muda nº de linhas): confere que
+// o rastro tem um registro por campo gravado, que é o que o desfazer consome.
+const [{ nRastro }] = await query<{ nRastro: number }>(
+  `select count(*) as nRastro from conexos_import_alteracoes where import_id = @p0`,
+  [importId],
+);
+diga(
+  Number(nRastro) === ra.camposAplicados,
+  `rastro cobre os ${ra.camposAplicados} campo(s) atualizado(s)`,
+  `${nRastro} x ${ra.camposAplicados}`,
+);
+
 // ── Desfaz ─────────────────────────────────────────────────────────────────
+// Atualizações primeiro: uma delas pode apontar para lookup criado nesta carga.
+const rev = await desfazerAtualizacoes(importId);
+if (rev.campos) console.log(`\ndesfazer: ${rev.campos} campo(s) restaurado(s)`);
+
 const novos = (tipo: string) =>
   `select valor from conexos_import_mapa where import_id = '${importId}' and tipo = '${tipo}'`;
 await execute(`delete from conexos where id in (${novos("conexoNovo")})`);

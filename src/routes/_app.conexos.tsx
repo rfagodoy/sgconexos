@@ -2074,17 +2074,15 @@ function ConexosPage() {
         await cancelarImportacao({ data: { importId: resumo.importId } });
         return;
       }
-      // Guarda: esta versão importa apenas INCLUSÕES. Aplicar só metade do
-      // arquivo em silêncio seria pior que recusar.
-      if (resumo.atualizacoesPedidas > 0) {
-        toast.error(
-          `A planilha tem ${resumo.atualizacoesPedidas.toLocaleString("pt-BR")} linha(s) com ID ` +
-            `preenchido (atualização de conexo existente). Esta versão importa apenas inclusões — ` +
-            `deixe a coluna ID em branco e refaça a carga.`,
+      // Linhas com ID preenchido ALTERAM cadastro existente. Não recusamos mais
+      // a carga, mas o aviso vai antes do diálogo: é a única etapa da importação
+      // que sobrescreve dado, e o usuário decide com o número na frente.
+      if (resumo.idsDesconhecidos > 0) {
+        toast.warning(
+          `${resumo.idsDesconhecidos.toLocaleString("pt-BR")} linha(s) têm ID de conexo que não ` +
+            `existe no banco e não serão aplicadas. Confira a coluna ID.`,
           { duration: 15000 },
         );
-        await cancelarImportacao({ data: { importId: resumo.importId } });
-        return;
       }
       if (resumo.totalLinhas === 0) {
         toast.info("Nenhuma linha encontrada na planilha.");
@@ -2150,10 +2148,26 @@ function ConexosPage() {
 
       const seg = ((performance.now() - t0) / 1000).toFixed(0);
       let msg = `Importação concluída: ${r.conexos.toLocaleString("pt-BR")} conexo(s) criado(s)`;
+      if (r.atualizados > 0)
+        msg +=
+          `, ${r.atualizados.toLocaleString("pt-BR")} atualizado(s) ` +
+          `(${r.camposAtualizados.toLocaleString("pt-BR")} campo(s))`;
       if (r.produtos > 0) msg += `, ${r.produtos.toLocaleString("pt-BR")} produto(s) novo(s)`;
       if (r.pessoas > 0) msg += `, ${r.pessoas.toLocaleString("pt-BR")} pessoa(s) nova(s)`;
       if (r.ignorados > 0) msg += ` — ${r.ignorados} linha(s) ignorada(s)`;
+      if (r.idsDesconhecidos > 0) msg += ` — ${r.idsDesconhecidos} ID(s) inexistente(s)`;
       toast.success(`${msg}. Aplicar levou ${seg}s.`, { duration: 15000 });
+
+      // Alterar cadastro compartilhado reflete em conexos que não estavam na
+      // planilha — merece aviso separado, não uma linha no meio do sucesso.
+      const compart = r.produtosAlterados + r.pessoasAlteradas + r.funcoesAlteradas;
+      if (compart > 0)
+        toast.warning(
+          `A carga alterou cadastro compartilhado: ${r.produtosAlterados} obra(s), ` +
+            `${r.pessoasAlteradas} pessoa(s), ${r.funcoesAlteradas} função(ões). ` +
+            `Isso vale para todos os conexos que os utilizam.`,
+          { duration: 20000 },
+        );
     } catch (err) {
       console.error("[import] falha ao aplicar:", err);
       setImportApplying(false);
@@ -2568,9 +2582,14 @@ function ConexosPage() {
               {/* O resumo vem PRONTO do servidor: contagens por agregação em SQL,
                   não listas. Antes esta tela recebia todas as linhas da planilha
                   — 0,44 GB de JSON para uma carga de 200 mil. */}
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                 {[
                   ["Conexos a criar", importResumo.inclusoes, "text-primary"],
+                  [
+                    "Conexos a ATUALIZAR",
+                    importResumo.atualizacoes,
+                    importResumo.atualizacoes > 0 ? "text-amber-600" : "",
+                  ],
                   ["Obras novas", importResumo.produtosNovos, ""],
                   ["Pessoas novas", importResumo.pessoasNovas, ""],
                   [
@@ -2594,6 +2613,29 @@ function ConexosPage() {
               <p className="mt-3 text-center text-xs text-muted-foreground">
                 {importResumo.totalLinhas.toLocaleString("pt-BR")} linha(s) lida(s) da planilha
               </p>
+
+              {/* Único ponto da importação que SOBRESCREVE cadastro existente:
+                  o aviso precisa estar na frente de quem confirma. */}
+              {importResumo.atualizacoes > 0 && (
+                <div className="mt-4 rounded-lg border border-amber-300/60 bg-amber-50/50 p-3 dark:bg-amber-950/20">
+                  <div className="text-xs font-semibold text-amber-700 dark:text-amber-400">
+                    {importResumo.atualizacoes.toLocaleString("pt-BR")} linha(s) têm ID preenchido e
+                    vão ALTERAR dados já cadastrados
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Célula preenchida sobrescreve o valor atual; célula vazia não mexe em nada.
+                    Colunas de obra, contrato, pessoa e função valem para{" "}
+                    <strong>todos os conexos</strong> que compartilham esse cadastro, não só para as
+                    linhas da planilha. Dá para reverter depois pelo rastro da carga.
+                  </p>
+                  {importResumo.idsDesconhecidos > 0 && (
+                    <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                      {importResumo.idsDesconhecidos.toLocaleString("pt-BR")} dessas linhas têm ID
+                      inexistente e serão ignoradas.
+                    </p>
+                  )}
+                </div>
+              )}
 
               {importResumo.totalPendencias > 0 && (
                 <div className="mt-4 rounded-lg border border-amber-300/60 bg-amber-50/50 p-3 dark:bg-amber-950/20">
@@ -2678,8 +2720,20 @@ function ConexosPage() {
             {/* Rodapé */}
             <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-6 py-4">
               <p className="text-xs text-muted-foreground">
-                {(importResumo?.inclusoes ?? 0).toLocaleString("pt-BR")}{" "}
-                {importResumo?.inclusoes === 1 ? "inclusão" : "inclusões"} no total
+                {[
+                  importResumo?.inclusoes
+                    ? `${importResumo.inclusoes.toLocaleString("pt-BR")} ${
+                        importResumo.inclusoes === 1 ? "inclusão" : "inclusões"
+                      }`
+                    : null,
+                  importResumo?.atualizacoes
+                    ? `${importResumo.atualizacoes.toLocaleString("pt-BR")} ${
+                        importResumo.atualizacoes === 1 ? "atualização" : "atualizações"
+                      }`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" + ") || "nada a aplicar"}
               </p>
               <div className="flex gap-2">
                 <Button
@@ -2689,9 +2743,15 @@ function ConexosPage() {
                 >
                   Cancelar
                 </Button>
+                {/* Uma planilha só de atualizações tem `inclusoes === 0` e é
+                    válida — o botão libera com qualquer uma das duas. */}
                 <Button
                   onClick={handleImportConfirm}
-                  disabled={importApplying || !importResumo || importResumo.inclusoes === 0}
+                  disabled={
+                    importApplying ||
+                    !importResumo ||
+                    importResumo.inclusoes + importResumo.atualizacoes === 0
+                  }
                   className="min-w-[170px]"
                 >
                   {importApplying ? (
@@ -2701,8 +2761,10 @@ function ConexosPage() {
                   ) : (
                     <>
                       <CheckCircle2 className="mr-1 h-4 w-4" /> Confirmar
-                      {importResumo && importResumo.inclusoes > 0
-                        ? ` (${importResumo.inclusoes.toLocaleString("pt-BR")})`
+                      {importResumo && importResumo.inclusoes + importResumo.atualizacoes > 0
+                        ? ` (${(importResumo.inclusoes + importResumo.atualizacoes).toLocaleString(
+                            "pt-BR",
+                          )})`
                         : ""}
                     </>
                   )}
