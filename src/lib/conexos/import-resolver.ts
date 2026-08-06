@@ -169,6 +169,76 @@ export async function titulosDeProduto(
   }));
 }
 
+/**
+ * Valores DISTINTOS de um conjunto de campos da planilha, já com o id do
+ * registro de lookup que casou por nome (quando existe).
+ *
+ * Os campos vêm do JSON de células, exceto os promovidos a coluna. O SQL Server
+ * 2016 exige caminho LITERAL em JSON_VALUE, então os nomes de campo são
+ * validados como identificadores antes de entrar no texto — nunca há entrada de
+ * usuário aqui, mas a checagem impede que uma coluna nova mal nomeada vire
+ * injeção.
+ */
+export async function valoresDistintosDeLookup(
+  importId: string,
+  campos: string[],
+  tabela: string,
+): Promise<Array<{ valor: string; existenteId?: string }>> {
+  const PROMOVIDOS: Record<string, string> = {
+    funcao: "l.funcao",
+    origemDespesa: "l.origem_despesa",
+    produto: "l.produto",
+  };
+  const fontes = campos.map((c) => {
+    if (PROMOVIDOS[c]) return PROMOVIDOS[c];
+    if (!/^[A-Za-z0-9_]+$/.test(c)) throw new Error(`Campo inválido para lookup: ${c}`);
+    return `JSON_VALUE(l.celulas, '$.${c}')`;
+  });
+  if (!/^[a-z_]+$/.test(tabela)) throw new Error(`Tabela inválida: ${tabela}`);
+
+  const uniao = fontes
+    .map((f) => `select ${f} as v from conexos_import_linhas l where l.import_id = @p0`)
+    .join(" union ");
+
+  return (
+    await query<{ valor: string; existente_id: string | null }>(
+      `with vals as (${uniao})
+       select distinct ltrim(rtrim(v.v)) as valor,
+              (select top 1 k.id from ${tabela} k
+                where lower(k.nome) = lower(ltrim(rtrim(v.v))) order by k.id) as existente_id
+         from vals v
+        where v.v is not null and ltrim(rtrim(v.v)) <> ''`,
+      [importId],
+    )
+  ).map((r) => ({ valor: r.valor, existenteId: r.existente_id ?? undefined }));
+}
+
+/**
+ * Para cada FUNÇÃO da planilha, o primeiro "Considerar função" informado. Uma
+ * função NOVA sem essa classificação cancela a importação (regra do RF007: sem
+ * ela o cálculo não sabe se a linha é elenco ou direção).
+ */
+export async function considerarPorFuncao(importId: string): Promise<Map<string, string>> {
+  const linhas = await query<{ funcao: string; considerar: string | null }>(
+    `with v as (
+       select l.funcao,
+              JSON_VALUE(l.celulas, '$.considerarFuncao') as considerar,
+              row_number() over (
+                partition by lower(ltrim(rtrim(l.funcao)))
+                order by case when JSON_VALUE(l.celulas, '$.considerarFuncao') is null then 1 else 0 end,
+                         l.linha
+              ) as rn
+         from conexos_import_linhas l
+        where l.import_id = @p0 and l.funcao is not null and ltrim(rtrim(l.funcao)) <> ''
+     )
+     select funcao, considerar from v where rn = 1`,
+    [importId],
+  );
+  const m = new Map<string, string>();
+  for (const l of linhas) if (l.considerar) m.set(l.funcao.trim().toLowerCase(), l.considerar);
+  return m;
+}
+
 /** Campos do cadastro de pessoa lidos das células, por prefixo. */
 export interface DadosPessoa {
   nome: string;

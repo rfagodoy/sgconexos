@@ -9,9 +9,15 @@
  *
  * Espelha a semântica do `handleImportConfirm` que rodava na tela.
  */
-import { bulkInsertRows, execute, type BulkColumn } from "@/db/client";
+import { bulkInsertRows, execute, queryOne, type BulkColumn } from "@/db/client";
 import { dadosPessoaDeCelulas } from "./import-xlsx";
-import { chavesDePessoa, gravarMapa, aplicarMapa } from "./import-resolver";
+import {
+  chavesDePessoa,
+  gravarMapa,
+  aplicarMapa,
+  valoresDistintosDeLookup,
+  considerarPorFuncao,
+} from "./import-resolver";
 
 /** Ids no mesmo formato dos gerados pela tela (`genId`). */
 let seq = 0;
@@ -138,4 +144,194 @@ export async function aplicarPessoas(importId: string): Promise<ResultadoPessoas
     linhasComParticipante,
     linhasComEmpresa,
   };
+}
+
+// ─── Lookups ─────────────────────────────────────────────────────────────────
+
+/** Todas as tabelas de lookup têm a mesma forma. */
+const COLS_LOOKUP: BulkColumn[] = [
+  { name: "id", type: "nvarchar", nullable: false },
+  { name: "codigo", type: "nvarchar", nullable: false },
+  { name: "nome", type: "nvarchar", nullable: false },
+  { name: "status", type: "nvarchar", nullable: false },
+  { name: "extra", type: "nvarcharmax" },
+  { name: "criado_em", type: "datetimeoffset", nullable: false },
+  { name: "atualizado_em", type: "datetimeoffset", nullable: false },
+];
+
+interface EspecLookup {
+  /** Nome do mapa (as etapas seguintes leem por ele). */
+  tipo: string;
+  tabela: string;
+  /** Ids de célula que alimentam este lookup. */
+  campos: string[];
+  /**
+   * `false` = só casa, nunca cria. É o caso do Território de exibição: país é
+   * cadastro de código manual, e criar a partir de texto livre da planilha
+   * deixaria um país sem código. Sem correspondência, o conexo fica sem
+   * território — mesmo comportamento do `matchPaisId` da tela.
+   */
+  criar: boolean;
+  /**
+   * `true` = código sequencial de 2 dígitos (stores em modo "auto").
+   * `false` = código em branco, como o `create({ nome })` dos stores em modo
+   * manual (paises/moedas/indices) já faz hoje. Preservado para não mudar
+   * comportamento; não há unique em `codigo`, então não colide.
+   */
+  codigoAuto: boolean;
+}
+
+const LOOKUPS: EspecLookup[] = [
+  { tipo: "funcao", tabela: "funcoes", campos: ["funcao"], criar: true, codigoAuto: true },
+  { tipo: "tipoObra", tabela: "tipos_obra", campos: ["tipoObra"], criar: true, codigoAuto: true },
+  {
+    tipo: "orcamento",
+    tabela: "orcamento",
+    campos: ["licenciamentoOrcamento", "reexibicaoOrcamento"],
+    criar: true,
+    codigoAuto: true,
+  },
+  {
+    tipo: "tipoSolicitacao",
+    tabela: "tipos_solicitacao",
+    campos: ["tipoSolicitacao"],
+    criar: true,
+    codigoAuto: true,
+  },
+  {
+    tipo: "situacao",
+    tabela: "situacoes_pagamento",
+    campos: ["situacao"],
+    criar: true,
+    codigoAuto: true,
+  },
+  {
+    tipo: "origemDespesa",
+    tabela: "origem_despesa",
+    campos: ["origemDespesa"],
+    criar: true,
+    codigoAuto: true,
+  },
+  {
+    tipo: "moeda",
+    tabela: "moedas",
+    campos: ["contratoSaMoeda", "contratoVendaMoeda"],
+    criar: true,
+    codigoAuto: false,
+  },
+  {
+    tipo: "pais",
+    tabela: "paises",
+    campos: ["contratoSaPais", "contratoVendaPais"],
+    criar: true,
+    codigoAuto: false,
+  },
+  {
+    tipo: "indice",
+    tabela: "indices_reajuste",
+    campos: ["contratoSaIndice", "contratoVendaIndice", "indiceReajuste"],
+    criar: true,
+    codigoAuto: false,
+  },
+  // Território de exibição: casa país já cadastrado, nunca cria.
+  {
+    tipo: "territorio",
+    tabela: "paises",
+    campos: ["territorioExibicao"],
+    criar: false,
+    codigoAuto: false,
+  },
+];
+
+/** Normaliza "Considerar função" (rótulo ou código) → valor canônico. Espelha
+ *  `mapConsiderar` da tela. */
+export function mapConsiderar(s?: string): string | undefined {
+  const v = (s ?? "").trim().toLowerCase();
+  if (!v) return undefined;
+  // "Direção/criação – Base elenco" contém "elenco" E "dire": testar primeiro.
+  if (v === "direcao_criacao_base_elenco" || (v.includes("base") && v.includes("elenco")))
+    return "DIRECAO_CRIACAO_BASE_ELENCO";
+  if (v === "elenco_artistico" || v.includes("elenco")) return "ELENCO_ARTISTICO";
+  if (v === "direcao_criacao" || v.includes("dire") || v.includes("cria")) return "DIRECAO_CRIACAO";
+  return undefined;
+}
+
+export interface ResultadoLookups {
+  criados: Record<string, number>;
+  /** Funções novas sem "Considerar função" — impedem a importação. */
+  funcoesSemConsiderar: string[];
+}
+
+/**
+ * Resolve todos os lookups da planilha: casa por nome e cria os que faltam,
+ * gravando o mapa nome→id que as etapas de contratos/produtos/conexos leem.
+ *
+ * Uma função NOVA sem "Considerar função" não é criada: a importação inteira é
+ * recusada, como na tela — sem essa classificação o RF007 não sabe se a linha
+ * entra como elenco ou como direção.
+ */
+export async function aplicarLookups(importId: string): Promise<ResultadoLookups> {
+  const agora = new Date();
+  const criados: Record<string, number> = {};
+  const considerar = await considerarPorFuncao(importId);
+  const funcoesSemConsiderar: string[] = [];
+
+  for (const esp of LOOKUPS) {
+    const valores = await valoresDistintosDeLookup(importId, esp.campos, esp.tabela);
+    const mapa: Array<[string, string]> = [];
+    const novos: unknown[][] = [];
+
+    // Código sequencial continua de onde o cadastro parou.
+    let proximo = 0;
+    if (esp.codigoAuto && valores.some((v) => !v.existenteId)) {
+      const r = await queryOne<{ maximo: number }>(
+        `select max(try_cast(codigo as int)) as maximo from ${esp.tabela}`,
+      );
+      proximo = Number(r?.maximo ?? 0);
+    }
+
+    for (const v of valores) {
+      const chave = v.valor.toLowerCase();
+      if (v.existenteId) {
+        mapa.push([chave, v.existenteId]);
+        continue;
+      }
+      if (!esp.criar) continue; // sem correspondência: fica sem vínculo
+
+      let extra: string | null = null;
+      if (esp.tipo === "funcao") {
+        const cons = mapConsiderar(considerar.get(chave));
+        if (!cons) {
+          funcoesSemConsiderar.push(v.valor);
+          continue; // não cria; a importação será recusada
+        }
+        extra = JSON.stringify({ considerar: cons });
+      }
+
+      const id = novoId(esp.tipo);
+      mapa.push([chave, id]);
+      novos.push([
+        id,
+        esp.codigoAuto ? String(++proximo).padStart(2, "0") : "",
+        v.valor,
+        "ATIVO",
+        extra,
+        agora,
+        agora,
+      ]);
+    }
+
+    if (funcoesSemConsiderar.length) continue; // não grava nada se vai recusar
+
+    if (novos.length) await bulkInsertRows(esp.tabela, COLS_LOOKUP, novos);
+    await gravarMapa(importId, esp.tipo, mapa);
+    criados[esp.tipo] = novos.length;
+  }
+
+  if (funcoesSemConsiderar.length) return { criados: {}, funcoesSemConsiderar };
+
+  // Só a função tem coluna própria na linha; os demais são lidos do mapa pelas
+  // etapas de contratos/produtos.
+  await aplicarMapa(importId, "funcao", "funcao", "r_funcao_id");
+  return { criados, funcoesSemConsiderar: [] };
 }
