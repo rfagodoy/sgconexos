@@ -28,7 +28,7 @@ export function novoId(prefixo: string): string {
 }
 
 /** Colunas de `pessoas` para bulk copy — mesma ordem de PESSOA_INSERT_COLS. */
-const COLS_PESSOA: BulkColumn[] = [
+export const COLS_PESSOA: BulkColumn[] = [
   { name: "id", type: "nvarchar", nullable: false },
   { name: "tipo_cadastro", type: "nvarchar", nullable: false },
   { name: "nome", type: "nvarchar", nullable: false },
