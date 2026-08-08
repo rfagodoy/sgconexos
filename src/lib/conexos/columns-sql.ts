@@ -517,6 +517,40 @@ function cadeiaCalculada(): string[] {
 }
 
 /**
+ * Colunas que a busca da grade varre. Fonte única: `buildWhere` (actions.ts)
+ * usa a COLUNA materializada, e `recalcularConexos` monta o conteúdo dela a
+ * partir destas expressões.
+ */
+export const COLUNAS_DE_BUSCA = [
+  "produto",
+  "participante",
+  "numeroContrato",
+  "papel",
+  "funcao",
+  "tipoObra",
+  "origemDespesa",
+  "id",
+] as const;
+
+/** Coluna física que guarda o texto pesquisável. Ver migration 006. */
+export const COLUNA_BUSCA = "calc_busca";
+
+/**
+ * Conteúdo de `calc_busca`: as colunas de busca concatenadas em minúsculas.
+ *
+ * Substitui o `OR` de oito `like` sobre tabelas juntadas, que custava 19s em 200
+ * mil linhas — não por uma coluna cara (isoladas somam ~4,3s), mas porque o OR
+ * impedia qualquer índice e explodia o plano.
+ *
+ * Truncado no tamanho da coluna: é texto de BUSCA, não de exibição, e um
+ * NVARCHAR(MAX) aqui inviabilizaria o índice de cobertura.
+ */
+export function buscaExpr(): string {
+  const partes = COLUNAS_DE_BUSCA.map((id) => `COALESCE(${CONEXO_COLUMNS[id].expr}, '')`);
+  return `LEFT(LOWER(CONCAT(${partes.join(", ' ', ")})), 450)`;
+}
+
+/**
  * Cadeia de CROSS APPLY das colunas calculadas, SEMPRE emitida.
  *
  * `buildApplies` a emite só quando alguma coluna pedida declara depender dela —

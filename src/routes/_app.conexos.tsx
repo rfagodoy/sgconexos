@@ -88,6 +88,7 @@ import {
   CONSIDERAR_FUNCAO_OPTIONS,
 } from "@/lib/lookups/stores";
 import { buildRows, type ConexoRow } from "@/lib/conexos/derive";
+import { decodificarLinha, type PaginaConexos } from "@/lib/conexos/pagina";
 
 // ─── COMPONENTES ─────────────────────────────────────────────────────────────
 import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
@@ -411,6 +412,16 @@ function ConexosPage() {
     totals: Record<string, number>;
   }>({ rows: [], total: 0, totals: {} });
   const [loadingPage, setLoadingPage] = useState(false);
+  /**
+   * Progresso do carregamento "Todos", que vem em blocos. Uma página comum
+   * chega numa consulta só (~60 ms) e não tem progresso a mostrar — por isso
+   * isto é `null` fora do modo "Todos", em vez de derivar de `rows.length`, que
+   * ali valeria 50 de 200.008 e assustaria à toa.
+   */
+  const [progressoTodos, setProgressoTodos] = useState<{
+    recebidos: number;
+    total: number;
+  } | null>(null);
   const reqIdRef = useRef(0);
   const lastQueryRef = useRef<{
     page: number;
@@ -496,7 +507,35 @@ function ConexosPage() {
   // caminho. Acima de ~4 a fila do pool de conexões passa a ser o limite e o
   // pico de memória do navegador cresce sem ganho de tempo.
   const LOAD_ALL_PARALELO = 4;
-  type PageRes = { rows: ConexoRow[]; total: number; totals: Record<string, number> };
+
+  // ── JANELA DESLIZANTE ("Todos") ───────────────────────────────────────────
+  // Linhas por bloco. Medido com as 107 colunas: 200 linhas custam 0,28s, 500
+  // custam 0,40s, 2.000 custam 1,06s — há ~0,2s de custo fixo por requisição,
+  // então blocos pequenos demais desperdiçam ida-e-volta e grandes demais
+  // atrasam a rolagem. 500 é o equilíbrio.
+  const JANELA_BLOCO = 500;
+  // Teto de blocos em memória (~12.000 linhas). É o que troca 1,2 GB de heap
+  // por um consumo constante, independente do tamanho da base.
+  const JANELA_MAX_BLOCOS = 24;
+  // Blocos buscados além da faixa visível, para a rolagem não esperar.
+  const JANELA_PREFETCH = 2;
+
+  type Janela = {
+    base: Record<string, unknown>;
+    linhas: ConexoRow[]; // ESPARSO: tamanho = total, buracos = ainda não veio
+    total: number;
+    totals: Record<string, number>;
+    req: number;
+    uso: Map<number, number>; // bloco → último acesso (para descartar o antigo)
+    buscando: Set<number>;
+  };
+  const janelaRef = useRef<Janela | null>(null);
+  // O servidor manda linha como ARRAY (ver pagina.ts); `decodificar` remonta a
+  // linha da grade. Fazer isso aqui evita alocar 200 mil objetos de ~120
+  // propriedades no JSON.parse, que é onde a aba engasgava.
+  type PageRes = PaginaConexos;
+  const decodificar = (res: PaginaConexos): ConexoRow[] =>
+    res.rows.map((v) => decodificarLinha(v, res.cols));
   const fetchPage = async (q: Query) => {
     lastQueryRef.current = q;
     setSort(q.sort);
@@ -516,55 +555,111 @@ function ConexosPage() {
     };
     try {
       if (q.pageSize > LOAD_ALL_CHUNK) {
-        // Primeiro bloco isolado: traz o total, que define quantos faltam.
-        const first = (await listConexosPage({
-          data: { ...base, page: 0, pageSize: LOAD_ALL_CHUNK, withMeta: true },
+        // ── "Todos": JANELA DESLIZANTE ──────────────────────────────────────
+        // Antes esta ramificação baixava as 200 mil linhas em blocos de 20 mil
+        // e as guardava todas em memória: 3min36 e 1,2 GB de heap, medido. Agora
+        // carrega só o total (contagem barata) e o primeiro bloco; o resto vem
+        // conforme a rolagem, por `carregarFaixa`. A grade continua mostrando
+        // 200.008 registros e a barra de rolagem continua do tamanho certo —
+        // `rows` é um array ESPARSO do tamanho total.
+        const primeiro = (await listConexosPage({
+          data: { ...base, page: 0, pageSize: JANELA_BLOCO, withMeta: true },
         })) as PageRes;
         if (myReq !== reqIdRef.current) return; // resposta obsoleta
-        const { total, totals } = first;
-        const partes: (ConexoRow[] | undefined)[] = [first.rows];
-        setPageData({ rows: first.rows.slice(), total, totals });
+        const { total, totals } = primeiro;
 
-        const nBlocos = Math.ceil(total / LOAD_ALL_CHUNK);
-        // Publica o maior prefixo contíguo já recebido — a grade cresce em
-        // ordem mesmo que um bloco posterior chegue antes de um anterior.
-        const publicar = () => {
-          const pronto: ConexoRow[] = [];
-          for (let i = 0; i < nBlocos; i++) {
-            const parte = partes[i];
-            if (!parte) break;
-            pronto.push(...parte);
-          }
-          setPageData({ rows: pronto, total, totals });
-        };
+        const linhas = new Array<ConexoRow>(total);
+        const bloco0 = decodificar(primeiro);
+        for (let i = 0; i < bloco0.length; i++) linhas[i] = bloco0[i];
 
-        let proximo = 1;
-        const worker = async () => {
-          for (;;) {
-            const bloco = proximo++;
-            if (bloco >= nBlocos || myReq !== reqIdRef.current) return;
-            const res = (await listConexosPage({
-              data: { ...base, page: bloco, pageSize: LOAD_ALL_CHUNK, withMeta: false },
-            })) as PageRes;
-            if (myReq !== reqIdRef.current) return;
-            partes[bloco] = res.rows;
-            publicar();
-          }
+        janelaRef.current = {
+          base,
+          linhas,
+          total,
+          totals,
+          req: myReq,
+          uso: new Map([[0, Date.now()]]),
+          buscando: new Set(),
         };
-        await Promise.all(Array.from({ length: Math.min(LOAD_ALL_PARALELO, nBlocos - 1) }, worker));
-        if (myReq !== reqIdRef.current) return;
+        setPageData({ rows: linhas, total, totals });
       } else {
+        janelaRef.current = null;
         const res = (await listConexosPage({
           data: { ...base, page: q.page, pageSize: q.pageSize },
         })) as PageRes;
-        if (myReq === reqIdRef.current) setPageData(res);
+        if (myReq === reqIdRef.current)
+          setPageData({ rows: decodificar(res), total: res.total, totals: res.totals });
       }
     } catch (err) {
       console.error("[conexos] falha ao carregar página:", err);
     } finally {
-      if (myReq === reqIdRef.current) setLoadingPage(false);
+      if (myReq === reqIdRef.current) {
+        setLoadingPage(false);
+        setProgressoTodos(null);
+      }
     }
   };
+  /**
+   * Garante que os blocos da faixa visível estejam carregados, e descarta os
+   * mais antigos acima do teto. Chamada pela grade a cada mudança de rolagem.
+   *
+   * Idempotente e tolerante a corrida: blocos já em voo ficam em `buscando`, e
+   * resposta de uma consulta antiga (`req` diferente) é ignorada.
+   */
+  const carregarFaixa = useCallback(async (inicio: number, fim: number) => {
+    const j = janelaRef.current;
+    if (!j) return; // só existe no modo "Todos"
+
+    const de = Math.max(0, Math.floor(inicio / JANELA_BLOCO) - JANELA_PREFETCH);
+    const ate = Math.min(
+      Math.ceil(j.total / JANELA_BLOCO) - 1,
+      Math.floor(fim / JANELA_BLOCO) + JANELA_PREFETCH,
+    );
+
+    const faltando: number[] = [];
+    for (let b = de; b <= ate; b++) {
+      j.uso.set(b, Date.now()); // visível agora → não é candidato a descarte
+      if (j.buscando.has(b)) continue;
+      if (j.linhas[b * JANELA_BLOCO] !== undefined) continue; // já carregado
+      faltando.push(b);
+    }
+    if (!faltando.length) return;
+
+    for (const b of faltando) j.buscando.add(b);
+    await Promise.all(
+      faltando.map(async (b) => {
+        try {
+          const res = (await listConexosPage({
+            data: { ...j.base, page: b, pageSize: JANELA_BLOCO, withMeta: false },
+          })) as PageRes;
+          if (janelaRef.current !== j || j.req !== reqIdRef.current) return; // obsoleto
+          const linhas = decodificar(res);
+          const off = b * JANELA_BLOCO;
+          for (let i = 0; i < linhas.length; i++) j.linhas[off + i] = linhas[i];
+        } catch (err) {
+          console.error("[conexos] falha ao carregar bloco", b, err);
+        } finally {
+          j.buscando.delete(b);
+        }
+      }),
+    );
+    if (janelaRef.current !== j || j.req !== reqIdRef.current) return;
+
+    // Descarta os blocos menos usados — é o que mantém a memória constante.
+    if (j.uso.size > JANELA_MAX_BLOCOS) {
+      const porIdade = [...j.uso.entries()].sort((a, b) => a[1] - b[1]);
+      for (const [b] of porIdade.slice(0, j.uso.size - JANELA_MAX_BLOCOS)) {
+        const off = b * JANELA_BLOCO;
+        const ate2 = Math.min(off + JANELA_BLOCO, j.total);
+        for (let i = off; i < ate2; i++) delete j.linhas[i];
+        j.uso.delete(b);
+      }
+    }
+    // Referência nova para o React perceber; o array esparso não é copiado
+    // valor a valor — `slice` preserva os buracos.
+    setPageData({ rows: j.linhas.slice(), total: j.total, totals: j.totals });
+  }, []);
+
   const refetchPage = () => {
     if (lastQueryRef.current) fetchPage(lastQueryRef.current);
   };
@@ -2009,7 +2104,9 @@ function ConexosPage() {
       const res = (await listConexosPage({
         data: { ...base, page: chunk, pageSize: LOAD_ALL_CHUNK, withMeta: false },
       })) as PageRes;
-      data.push(...res.rows);
+      // Laço, não spread: `push(...20k)` passa 20 mil ARGUMENTOS e raspa o
+      // limite de pilha do V8.
+      for (const linha of decodificar(res)) data.push(linha);
       if (res.rows.length < LOAD_ALL_CHUNK) break;
     }
     await downloadConexosXLSX(
@@ -2482,6 +2579,8 @@ function ConexosPage() {
             serverTotal={pageData.total}
             serverTotals={pageData.totals}
             serverLoading={loadingPage}
+            loadProgress={progressoTodos}
+            onVisibleRangeChange={carregarFaixa}
             onServerChange={fetchPage}
             selected={selected}
             onSelectedChange={setSelected}

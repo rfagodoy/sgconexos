@@ -16,11 +16,13 @@ import type { ConexoRow } from "./derive";
 import {
   CONEXO_COLUMNS,
   BLOQUEADO_EXPR,
+  COLUNA_BUSCA,
   buildApplies,
   resolveColMeta,
   type ColType,
 } from "./columns-sql";
 import { buildColumnFilter, escapeLike, ParamBag, type FilterValue } from "./filter-sql";
+import { LEAN_RAW, ordemDaLinha, codificarLinha, type PaginaConexos } from "./pagina";
 
 // ─── Schemas Zod ─────────────────────────────────────────────────────────────
 
@@ -625,17 +627,6 @@ const CONEXO_FROM = `
 // Linhas ENXUTAS: só o necessário para a grade — campos exibidos + ids para
 // roteamento de edição + customFields. Os campos completos vêm sob demanda
 // (getConexoById) ao editar/estornar/ratear/duplicar.
-const LEAN_RAW: Record<string, string> = {
-  _produtoId: "produto_id",
-  _contratoId: "contrato_id",
-  _pessoaId: "pessoa_id",
-  _funcaoId: "funcao_id",
-  _elencoItemId: "elenco_item_id",
-  _licenciamentoId: "licenciamento_id",
-  _reexibicaoId: "reexibicao_id",
-  _origem: "origem",
-  _customFields: "custom_fields",
-};
 const ALL_COL_IDS = Object.keys(CONEXO_COLUMNS);
 
 /**
@@ -774,16 +765,9 @@ function colExprFor(
   return { sql: numeric ? `TRY_CAST(${base} AS FLOAT)` : base, type: r.type };
 }
 
-const SEARCH_COLS = [
-  "produto",
-  "participante",
-  "numeroContrato",
-  "papel",
-  "funcao",
-  "tipoObra",
-  "origemDespesa",
-  "id",
-];
+// A busca lê a COLUNA MATERIALIZADA (ver migration 006). A lista de origem
+// vive em columns-sql.ts (`COLUNAS_DE_BUSCA`), de onde `recalcularConexos` monta
+// o conteúdo — aqui só se consulta.
 
 // Monta o fragmento WHERE (sem a palavra "where"), acumulando params em `bag`.
 function buildWhere(
@@ -796,10 +780,11 @@ function buildWhere(
   const q = (search ?? "").trim();
   if (q) {
     const p = bag.add(`%${escapeLike(q.toLowerCase())}%`);
-    const parts = SEARCH_COLS.map(
-      (id) => `lower(coalesce(${CONEXO_COLUMNS[id].expr}, '')) like ${p} escape '\\'`,
-    );
-    conds.push(`(${parts.join(" or ")})`);
+    // Antes: OR de oito `like` sobre tabelas juntadas — 19s em 200 mil linhas,
+    // não por uma coluna cara (isoladas somam ~4,3s), mas porque o OR impedia
+    // índice e explodia o plano. Agora é um LIKE sobre uma coluna estreita da
+    // própria `conexos`, coberta por `ix_conexos_busca`.
+    conds.push(`c.${COLUNA_BUSCA} like ${p} escape '\\'`);
   }
   for (const [colId, fv] of Object.entries(filters ?? {})) {
     if (!fv) continue;
@@ -892,7 +877,8 @@ export const listConexosPage = createServerFn({ method: "POST" })
 
     // Filtro, busca e ordenação também referenciam APPLYs — precisam entrar no
     // FROM mesmo quando a coluna correspondente não está visível.
-    const whereCols = [...Object.keys(filters ?? {}), ...(data.search.trim() ? SEARCH_COLS : [])];
+    // A busca não entra aqui: virou coluna da própria `conexos`, sem APPLY.
+    const whereCols = Object.keys(filters ?? {});
     const sortCols = data.sort?.id ? [data.sort.id] : [];
 
     // Página: os params de offset/fetch vêm DEPOIS dos params do WHERE.
@@ -943,7 +929,15 @@ export const listConexosPage = createServerFn({ method: "POST" })
       }
     }
 
-    return { rows: rows.map((r) => mapPageRow(r, colIds)), total, totals };
+    // Linha como ARRAY (ver pagina.ts): os ~120 nomes de campo iam repetidos em
+    // cada uma das 200 mil linhas. O cliente remonta com `decodificarLinha`.
+    const ordem = ordemDaLinha(colIds);
+    return {
+      cols: colIds,
+      rows: rows.map((r) => codificarLinha(r, ordem)),
+      total,
+      totals,
+    } satisfies PaginaConexos;
   });
 
 export const exportConexosRows = createServerFn({ method: "POST" })

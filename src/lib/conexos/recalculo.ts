@@ -29,7 +29,7 @@
  * erro de fórmula.
  */
 import { execute, query } from "@/db/client";
-import { CALC_PERSISTIDAS, buildCalcApplies } from "./columns-sql";
+import { CALC_PERSISTIDAS, COLUNA_BUSCA, buildCalcApplies, buscaExpr } from "./columns-sql";
 
 /**
  * JOINs de que a cadeia precisa. É um subconjunto do FROM da grade: os níveis
@@ -44,11 +44,15 @@ const FROM_CALC = `
   left join licenciamentos lic on lic.id = c.licenciamento_id
   left join contratos cv on cv.id = lic.contrato_id
   left join situacoes_pagamento sp on sp.id = c.situacao_pagamento_id
-  left join origem_despesa od on od.id = c.origem_despesa_id`;
+  left join origem_despesa od on od.id = c.origem_despesa_id
+  left join pessoas pe on pe.id = c.pessoa_id
+  left join tipos_obra tob on tob.id = p.tipo_obra_id`;
 
-const SETS = Object.values(CALC_PERSISTIDAS)
-  .map((m) => `${m.coluna} = ${m.alias}`)
-  .join(", ");
+const SETS = [
+  ...Object.values(CALC_PERSISTIDAS).map((m) => `${m.coluna} = ${m.alias}`),
+  // Texto pesquisável: mesma passada, mesmo escopo (ver migration 006).
+  `${COLUNA_BUSCA} = ${buscaExpr()}`,
+].join(", ");
 
 export type EscopoRecalculo =
   | { tipo: "todos" }
@@ -58,7 +62,8 @@ export type EscopoRecalculo =
   | { tipo: "contrato"; contratoId: string }
   | { tipo: "reexibicao"; reexibicaoId: string }
   | { tipo: "licenciamento"; licenciamentoId: string }
-  | { tipo: "funcao"; funcaoId: string };
+  | { tipo: "funcao"; funcaoId: string }
+  | { tipo: "pessoa"; pessoaId: string };
 
 /**
  * Condição que seleciona os conexos do escopo, sobre o alias `z` de uma
@@ -96,6 +101,9 @@ function condicaoDoEscopo(e: EscopoRecalculo): { cond: string; params: unknown[]
       return { cond: "z.licenciamento_id = @p0", params: [e.licenciamentoId] };
     case "funcao":
       return { cond: "z.funcao_id = @p0", params: [e.funcaoId] };
+    case "pessoa":
+      // Só a BUSCA depende do nome da pessoa; nenhuma fórmula do RF007 depende.
+      return { cond: "z.pessoa_id = @p0", params: [e.pessoaId] };
   }
 }
 
@@ -179,8 +187,9 @@ export async function recalcularPorImportacao(importId: string): Promise<number>
     licenciamento: "licenciamento",
     reexibicao: "reexibicao",
     funcao: "funcao",
-    // `pessoa` fica de fora de propósito: o nome do participante não entra em
-    // nenhuma fórmula do RF007.
+    // `pessoa` entra desde a migration 006: o nome do participante não afeta
+    // nenhuma fórmula do RF007, mas compõe o texto de BUSCA.
+    pessoa: "pessoa",
   };
 
   const conexosIds: string[] = [];
@@ -200,7 +209,9 @@ export async function recalcularPorImportacao(importId: string): Promise<number>
             ? { tipo, licenciamentoId: t.registro_id }
             : tipo === "reexibicao"
               ? { tipo, reexibicaoId: t.registro_id }
-              : { tipo: "funcao", funcaoId: t.registro_id },
+              : tipo === "pessoa"
+                ? { tipo, pessoaId: t.registro_id }
+                : { tipo: "funcao", funcaoId: t.registro_id },
     );
   }
   if (conexosIds.length) total += await recalcularConexos({ tipo: "conexos", ids: conexosIds });

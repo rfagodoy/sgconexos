@@ -103,6 +103,19 @@ export interface DataTableProps<T> {
   serverTotals?: Record<string, number>;
   /** Carregamento em andamento (indicador sutil). */
   serverLoading?: boolean;
+  /**
+   * Progresso do carregamento "Todos" (linhas já recebidas / total). Só vem
+   * preenchido nesse modo: numa página comum não há progresso a mostrar.
+   */
+  loadProgress?: { recebidos: number; total: number } | null;
+  /**
+   * JANELA DESLIZANTE: avisa qual faixa de índices está visível para o pai
+   * buscar só esses blocos. Quando ligada, `rows` pode ser um array ESPARSO do
+   * tamanho total — os buracos viram linha-fantasma até o bloco chegar.
+   * A identidade da função precisa ser estável (useCallback), senão o efeito
+   * dispara a cada render.
+   */
+  onVisibleRangeChange?: (inicio: number, fim: number) => void;
   /** Emite a query atual (page/pageSize/search/sort/filters) no modo servidor. */
   onServerChange?: (q: {
     page: number;
@@ -117,7 +130,10 @@ export interface DataTableProps<T> {
 
 const fmtMoney = (n: unknown, decimals = 2) =>
   typeof n === "number" && Number.isFinite(n)
-    ? n.toLocaleString("pt-BR", { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+    ? n.toLocaleString("pt-BR", {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+      })
     : "—";
 
 const fmtNumber = (n: unknown, decimals?: number) =>
@@ -669,6 +685,8 @@ export function DataTable<T>({
   serverTotal,
   serverTotals,
   serverLoading = false,
+  loadProgress = null,
+  onVisibleRangeChange,
   onServerChange,
 }: DataTableProps<T>) {
   const selectionEnabled = !!onSelectedChange;
@@ -735,7 +753,9 @@ export function DataTable<T>({
           const v = c.accessor(row);
           if (v == null) return false;
           if (String(v).toLowerCase().includes(q)) return true;
-          return String(defaultFormatter(c.type, v, c.decimals)).toLowerCase().includes(q);
+          return String(defaultFormatter(c.type, v, c.decimals))
+            .toLowerCase()
+            .includes(q);
         });
         if (!hit) return false;
       }
@@ -821,6 +841,16 @@ export function DataTable<T>({
   const padBottom =
     virtualRows.length > 0 ? totalSize - virtualRows[virtualRows.length - 1].end : 0;
   const totalCols = columns.length + (selectionEnabled ? 1 : 0);
+
+  // Faixa visível → o pai carrega os blocos que faltam. Só os índices das
+  // pontas entram nas dependências: o array de itens virtuais muda de
+  // identidade a cada rolagem, e usá-lo dispararia o efeito sem parar.
+  const primeiroVisivel = virtualRows.length ? virtualRows[0].index : 0;
+  const ultimoVisivel = virtualRows.length ? virtualRows[virtualRows.length - 1].index : 0;
+  useEffect(() => {
+    if (!onVisibleRangeChange) return;
+    onVisibleRangeChange(primeiroVisivel, ultimoVisivel);
+  }, [primeiroVisivel, ultimoVisivel, onVisibleRangeChange]);
 
   // Totalizadores (sobre a visão filtrada inteira, não só a página)
   const totals = useMemo(() => {
@@ -1089,6 +1119,22 @@ export function DataTable<T>({
             )}
             {virtualRows.map((vi) => {
               const row = paged[vi.index];
+              // JANELA DESLIZANTE: o bloco desta linha ainda não chegou. Ocupa
+              // a mesma altura, para a rolagem não pular quando ele chegar.
+              if (!row) {
+                return (
+                  <tr
+                    key={`aguardando-${vi.index}`}
+                    data-index={vi.index}
+                    ref={rowVirtualizer.measureElement}
+                    className="border-b"
+                  >
+                    <td colSpan={totalCols} className="px-3 py-2">
+                      <span className="block h-3 w-48 animate-pulse rounded bg-muted" />
+                    </td>
+                  </tr>
+                );
+              }
               const idx = vi.index;
               const rid = getRowId(row);
               const isSelected = selected?.has(rid);
@@ -1274,7 +1320,13 @@ export function DataTable<T>({
           {!serverMode && sorted.length !== rows.length && (
             <span className="text-muted-foreground/70">(filtrado)</span>
           )}
-          {serverLoading && <span className="text-muted-foreground/70">carregando…</span>}
+          {serverLoading && (
+            <span className="text-muted-foreground/70">
+              {loadProgress
+                ? `carregando… ${loadProgress.recebidos.toLocaleString("pt-BR")} de ${loadProgress.total.toLocaleString("pt-BR")}`
+                : "carregando…"}
+            </span>
+          )}
           {effectiveTotal > 0 && (
             <span className="text-muted-foreground/80">
               exibindo {(safePage * pageSize + 1).toLocaleString("pt-BR")}–
