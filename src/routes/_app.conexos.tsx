@@ -89,6 +89,7 @@ import {
 } from "@/lib/lookups/stores";
 import { buildRows, type ConexoRow } from "@/lib/conexos/derive";
 import { decodificarLinha, type PaginaConexos } from "@/lib/conexos/pagina";
+import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
 
 // ─── COMPONENTES ─────────────────────────────────────────────────────────────
 import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
@@ -163,6 +164,7 @@ import {
   tipoToColumnType,
   type CampoTipo,
   type EntidadeVinculada,
+  useSincronizarColumnsConfig,
 } from "@/lib/conexos/custom-columns";
 
 // ─── CONSTANTES ──────────────────────────────────────────────────────────────
@@ -215,6 +217,21 @@ interface SavedView {
 }
 
 // ─── UTILITÁRIOS ─────────────────────────────────────────────────────────────
+
+/**
+ * Duração legível a partir de milissegundos. Importação vai de menos de um
+ * segundo (planilha de gabarito) a dezenas de minutos (200 mil linhas), então a
+ * unidade acompanha a grandeza em vez de despejar milissegundos crus.
+ */
+function fmtDuracao(ms: number): string {
+  if (ms < 1000) return `${ms} ms`;
+  const seg = ms / 1000;
+  if (seg < 60) return `${seg.toFixed(1)}s`;
+  const min = Math.floor(seg / 60);
+  const resto = Math.round(seg % 60);
+  if (min < 60) return `${min}min ${String(resto).padStart(2, "0")}s`;
+  return `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, "0")}min`;
+}
 
 function fmtDateTime(iso: string) {
   return new Date(iso).toLocaleString("pt-BR");
@@ -394,14 +411,15 @@ function ConexosPage() {
   // Visões salvas
   const [saveViewOpen, setSaveViewOpen] = useState(false);
   const [saveViewName, setSaveViewName] = useState("");
-  const [views, setViews] = useState<SavedView[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      return JSON.parse(window.localStorage.getItem(STORAGE_VIEWS) ?? "[]") as SavedView[];
-    } catch {
-      return [];
-    }
-  });
+  // Traz a configuração de colunas (personalizadas + overrides) do banco para o
+  // store de módulo. Sem isto ele fica vazio.
+  useSincronizarColumnsConfig();
+
+  // Visões, colunas visíveis, ordem e fixação vivem no BANCO por usuário (ver
+  // preferences/persistido.ts). Ficavam em localStorage, que é isolado por
+  // ORIGEM — a visão salva por `localhost` não existia ao abrir pelo IP da
+  // rede, e sumia ao limpar cache ou trocar de máquina.
+  const [views, persistViews] = usePreferenciaPersistida<SavedView[]>(STORAGE_VIEWS, []);
 
   // Filtros e estado da grade (paginada no servidor)
   const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
@@ -1461,44 +1479,20 @@ function ConexosPage() {
 
   // ── VISIBILIDADE E ORDENAÇÃO DAS COLUNAS ──────────────────────────────────
 
-  const [visibleCols, setVisibleCols] = useState<Record<string, boolean>>(() => {
-    if (typeof window === "undefined") return {};
-    try {
-      return JSON.parse(window.localStorage.getItem(STORAGE_COLS) ?? "{}");
-    } catch {
-      return {};
-    }
-  });
+  const [visibleCols, setVisibleCols] = usePreferenciaPersistida<Record<string, boolean>>(
+    STORAGE_COLS,
+    {},
+  );
+  const [colOrder, setColOrderState] = usePreferenciaPersistida<Record<string, number>>(
+    STORAGE_ORDER,
+    {},
+  );
+  const [colPinned, setColPinnedState] = usePreferenciaPersistida<Record<string, boolean>>(
+    STORAGE_PINNED,
+    {},
+  );
 
-  const [colOrder, setColOrderState] = useState<Record<string, number>>(() => {
-    if (typeof window === "undefined") return {};
-    try {
-      return JSON.parse(window.localStorage.getItem(STORAGE_ORDER) ?? "{}");
-    } catch {
-      return {};
-    }
-  });
-
-  const [colPinned, setColPinnedState] = useState<Record<string, boolean>>(() => {
-    if (typeof window === "undefined") return {};
-    try {
-      return JSON.parse(window.localStorage.getItem(STORAGE_PINNED) ?? "{}");
-    } catch {
-      return {};
-    }
-  });
-
-  const toggleCol = (id: string, v: boolean) => {
-    setVisibleCols((p) => {
-      const next = { ...p, [id]: v };
-      try {
-        window.localStorage.setItem(STORAGE_COLS, JSON.stringify(next));
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
-  };
+  const toggleCol = (id: string, v: boolean) => setVisibleCols((p) => ({ ...p, [id]: v }));
 
   // Reordena colunas a partir de uma lista densa de ids (1..N) vinda do
   // gerenciador de colunas (botões mover acima/abaixo). "id" fica sempre
@@ -1510,11 +1504,6 @@ function ConexosPage() {
       next[id] = idx + 1;
     });
     setColOrderState(next);
-    try {
-      window.localStorage.setItem(STORAGE_ORDER, JSON.stringify(next));
-    } catch {
-      /* ignore */
-    }
   };
 
   // Lista completa de chaves de coluna (nativas + custom, incl. ocultas) na
@@ -1542,17 +1531,8 @@ function ConexosPage() {
       .map((x) => x.key);
   }, [nativeMeta, columnsCfg.custom, colOrder]);
 
-  const toggleColPin = (id: string, pinned: boolean) => {
-    setColPinnedState((p) => {
-      const next = { ...p, [id]: pinned };
-      try {
-        window.localStorage.setItem(STORAGE_PINNED, JSON.stringify(next));
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
-  };
+  const toggleColPin = (id: string, pinned: boolean) =>
+    setColPinnedState((p) => ({ ...p, [id]: pinned }));
 
   const handleColumnReorder = (fromId: string, toId: string) => {
     setColOrderState((prev) => {
@@ -1572,11 +1552,6 @@ function ConexosPage() {
       sorted.forEach((id, idx) => {
         next[id] = idx + 1;
       });
-      try {
-        window.localStorage.setItem(STORAGE_ORDER, JSON.stringify(next));
-      } catch {
-        /* ignore */
-      }
       return next;
     });
   };
@@ -2275,15 +2250,6 @@ function ConexosPage() {
   };
 
   // ── VISÕES SALVAS ─────────────────────────────────────────────────────────
-  const persistViews = (next: SavedView[]) => {
-    setViews(next);
-    try {
-      window.localStorage.setItem(STORAGE_VIEWS, JSON.stringify(next));
-    } catch {
-      /* ignore */
-    }
-  };
-
   const salvarVisao = () => {
     setSaveViewName("");
     setSaveViewOpen(true);
@@ -2960,6 +2926,22 @@ function AuditoriaTab() {
         accessor: (a) => a.tipo ?? "",
         width: 130,
         enumOptions: ["GERACAO", "IMPORTACAO", "COMPLEMENTO", "ATUALIZACAO"],
+      },
+      {
+        id: "duracao",
+        header: "Duração",
+        type: "text",
+        accessor: (a) => a.duracaoMs ?? "",
+        width: 110,
+        render: (a) =>
+          a.duracaoMs == null ? (
+            // Carga anterior à migration 007, ou ação que não é importação
+            // (geração/complemento): não há tempo a mostrar, e exibir "0s"
+            // faria parecer instantâneo.
+            <span className="text-muted-foreground">—</span>
+          ) : (
+            <span className="tabular-nums">{fmtDuracao(a.duracaoMs)}</span>
+          ),
       },
       {
         id: "quantidade",

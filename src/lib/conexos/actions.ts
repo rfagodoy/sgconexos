@@ -194,6 +194,8 @@ const AUDIT_COLS = [
   ["arquivoHash", "arquivo_hash"],
   ["erros", "erros"],
   ["avisos", "avisos"],
+  // Leitura + aplicação da importação. Ver migration 007.
+  ["duracaoMs", "duracao_ms"],
 ] as const satisfies ReadonlyArray<readonly [string, string]>;
 
 const AUDIT_SELECT_ALL = AUDIT_COLS.map(([camel, db]) => `${db} as [${camel}]`).join(", ");

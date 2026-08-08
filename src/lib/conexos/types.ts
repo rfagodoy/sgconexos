@@ -131,4 +131,12 @@ export interface ConexoAudit {
   erros?: number;
   /** Quantidade de avisos encontrados na pré-validação. */
   avisos?: number;
+  /**
+   * Tempo da importação em milissegundos: leitura da planilha + aplicação no
+   * banco. NÃO inclui o intervalo em que o usuário revisou o diálogo de
+   * confirmação — incluí-lo faria o número medir a hesitação, não o sistema.
+   * Ausente em cargas anteriores à migration 007 e em ações que não são
+   * importação (geração, complemento).
+   */
+  duracaoMs?: number;
 }

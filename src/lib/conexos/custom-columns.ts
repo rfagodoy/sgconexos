@@ -1,4 +1,6 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { setPreference } from "@/lib/preferences/store";
+import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
 
 /**
  * Manutenção de colunas/campos configuráveis da tela de Conexos.
@@ -93,33 +95,42 @@ export interface ColumnsConfigState {
   custom: CustomColumn[];
 }
 
+/**
+ * Chave da configuração de colunas. Mora no BANCO por usuário (via
+ * `preferences/persistido`): ficava em localStorage, que é isolado por ORIGEM,
+ * então a coluna personalizada criada abrindo o sistema por `localhost` não
+ * existia ao abrir pelo IP da rede. Ver `useSincronizarColumnsConfig`.
+ */
 const STORAGE_KEY = "conexos:columns-config:v1";
 
-const listeners = new Set<() => void>();
-let state: ColumnsConfigState = load();
+const VAZIO: ColumnsConfigState = { overrides: {}, custom: [] };
 
-function load(): ColumnsConfigState {
-  if (typeof window === "undefined") return { overrides: {}, custom: [] };
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { overrides: {}, custom: [] };
-    const parsed = JSON.parse(raw) as Partial<ColumnsConfigState>;
-    return {
-      overrides: parsed.overrides ?? {},
-      custom: Array.isArray(parsed.custom) ? parsed.custom : [],
-    };
-  } catch {
-    return { overrides: {}, custom: [] };
-  }
-}
+const listeners = new Set<() => void>();
+// Nasce vazio: o conteúdo chega do banco em `useSincronizarColumnsConfig`, que
+// roda quando as preferências do usuário terminam de carregar.
+let state: ColumnsConfigState = VAZIO;
 
 function persist() {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    /* ignore */
-  }
+  void setPreference(STORAGE_KEY, state);
+}
+
+/**
+ * Liga este store às preferências do usuário. Deve ser chamado UMA vez, na tela
+ * que usa a configuração de colunas (a de Conexos) — sem isso o store fica
+ * vazio, porque não há mais leitura de `localStorage` no carregamento do módulo.
+ */
+export function useSincronizarColumnsConfig() {
+  const [doBanco] = usePreferenciaPersistida<ColumnsConfigState>(STORAGE_KEY, VAZIO);
+  useEffect(() => {
+    // Identidade igual = foi este store que acabou de gravar; reaplicar
+    // dispararia um emit em laço.
+    if (doBanco === state) return;
+    state = {
+      overrides: doBanco.overrides ?? {},
+      custom: Array.isArray(doBanco.custom) ? doBanco.custom : [],
+    };
+    emit();
+  }, [doBanco]);
 }
 
 function emit() {

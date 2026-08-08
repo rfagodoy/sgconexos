@@ -108,6 +108,7 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
     const caminho = join(dir, "carga.xlsx");
     await writeFile(caminho, bytes);
 
+    const tLeitura = Date.now();
     try {
       const r = await lerPlanilhaParaStaging(caminho, importId);
       if (r.erro) {
@@ -130,7 +131,12 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
           erro: r.erro,
         };
       }
-      await execute(`update conexos_import set status = 'PRONTA' where id = @p0`, [importId]);
+      // A duração da LEITURA fica guardada para a aplicação somá-la depois. O
+      // tempo entre as duas fases é do usuário revisando o diálogo e não entra.
+      await execute(
+        `update conexos_import set status = 'PRONTA', leitura_ms = @p1 where id = @p0`,
+        [importId, Date.now() - tLeitura],
+      );
       return await montarResumo(importId);
     } catch (err) {
       await execute(`update conexos_import set status = 'ERRO', mensagem = @p1 where id = @p0`, [
@@ -283,6 +289,7 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }): Promise<ResultadoAplicacao> => {
+    const tAplicacao = Date.now();
     const { aplicarPessoas, aplicarLookups } = await import("./import-apply");
     const { aplicarContratos } = await import("./import-contratos");
     const { aplicarProdutos } = await import("./import-produtos");
@@ -310,8 +317,10 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
       arquivo_nome: string | null;
       arquivo_tamanho: number | null;
       arquivo_hash: string | null;
+      leitura_ms: number | null;
     }>(
-      `select status, arquivo_nome, arquivo_tamanho, arquivo_hash from conexos_import where id = @p0`,
+      `select status, arquivo_nome, arquivo_tamanho, arquivo_hash, leitura_ms
+         from conexos_import where id = @p0`,
       [data.importId],
     );
     if (!cab) return { ...vazio, recusa: "Importação não encontrada." };
@@ -364,9 +373,9 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
       await execute(
         `insert into conexos_audit
            (id, produto_id, origem, quantidade, detalhes, criado_em, usuario, usuario_nome,
-            tipo, arquivo_nome, arquivo_tamanho, arquivo_hash, erros, avisos)
+            tipo, arquivo_nome, arquivo_tamanho, arquivo_hash, erros, avisos, duracao_ms)
          values (@p0, '', 'IMPORTACAO', @p1, @p2, sysdatetimeoffset(), @p3, @p4,
-                 @p5, @p6, @p7, @p8, 0, @p9)`,
+                 @p5, @p6, @p7, @p8, 0, @p9, @p10)`,
         [
           auditId,
           // Conexos AFETADOS (criados + atualizados) — senão uma carga só de
@@ -381,6 +390,10 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
           cab.arquivo_tamanho,
           cab.arquivo_hash,
           conexos.problemas + atualizacao.camposSemAlvo + atualizacao.camposInvalidos,
+          // Leitura + aplicação. O intervalo entre as duas (usuário revisando o
+          // diálogo) fica de fora: incluí-lo faria o número medir a hesitação
+          // do usuário, não o sistema. Ver migration 007.
+          (cab.leitura_ms ?? 0) + (Date.now() - tAplicacao),
         ],
       );
     }

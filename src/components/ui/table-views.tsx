@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
 import { Bookmark, Save, Trash2 } from "lucide-react";
 import { Button } from "./button";
 import { Input } from "./input";
@@ -19,24 +20,16 @@ export interface TableView {
   filters: Record<string, FilterValue | undefined>;
 }
 
+/**
+ * Visões salvas de uma tabela, persistidas NO BANCO por usuário.
+ *
+ * Antes ficavam em `window.localStorage`, que é isolado por ORIGEM: a visão
+ * salva abrindo o sistema por `localhost` não existia ao abrir pelo IP da rede,
+ * e sumia ao limpar cache ou trocar de máquina. Ver `preferences/persistido.ts`.
+ * O que já estava no navegador é promovido para o banco na primeira carga.
+ */
 export function useTableViews(storageKey: string) {
-  const [views, setViews] = useState<TableView[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      return JSON.parse(window.localStorage.getItem(storageKey) ?? "[]") as TableView[];
-    } catch {
-      return [];
-    }
-  });
-
-  const persistViews = (next: TableView[]) => {
-    setViews(next);
-    try {
-      window.localStorage.setItem(storageKey, JSON.stringify(next));
-    } catch {
-      /* ignore */
-    }
-  };
+  const [views, persistViews] = usePreferenciaPersistida<TableView[]>(storageKey, []);
 
   const saveView = (nome: string, filters: Record<string, FilterValue | undefined>) => {
     const id = Math.random().toString(36).slice(2, 8);
