@@ -186,7 +186,11 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
     const bloco: unknown[][] = [];
     for (const l of linhas) {
       const c = JSON.parse(l.celulas) as Record<string, string>;
-      const origem = origemBaseDeRotulo((l.origem_despesa ?? "").trim());
+      // Origem é OBRIGATÓRIA e decide de qual lado do produto o conexo lê
+      // (licenciamento ou reexibição). Não há palpite padrão: gravar no lado
+      // errado muda o cálculo de venda, então a linha é recusada com o motivo.
+      const rotuloOrigem = (l.origem_despesa ?? "").trim();
+      const origem = origemBaseDeRotulo(rotuloOrigem);
       if (!origem) {
         ignorados++;
         pendencias.push([
@@ -194,7 +198,12 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
           l.linha,
           null,
           "origemDespesa",
-          `Origem não reconhecida: "${l.origem_despesa ?? ""}".`,
+          rotuloOrigem
+            ? `Origem "${rotuloOrigem}" não permite decidir entre Venda e Reexibição. ` +
+              `Use um valor de "Origem da despesa" baseado em Venda ou em Reexibição ` +
+              `(ex.: "Venda", "Reexibição", "Reexibição Parcial - Cláusula").`
+            : `Origem não informada. A coluna "Origem" é obrigatória e deve ser ` +
+              `baseada em Venda ou em Reexibição.`,
         ]);
         continue;
       }

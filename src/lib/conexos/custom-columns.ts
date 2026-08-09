@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { setPreference } from "@/lib/preferences/store";
 import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
+import { migrarChavesUnificadas } from "./colunas-unificadas";
 
 /**
  * Manutenção de colunas/campos configuráveis da tela de Conexos.
@@ -125,10 +126,25 @@ export function useSincronizarColumnsConfig() {
     // Identidade igual = foi este store que acabou de gravar; reaplicar
     // dispararia um emit em laço.
     if (doBanco === state) return;
+
+    // Rótulos renomeados, visibilidade e tamanho das colunas que viraram uma só
+    // seguem indexados pelos ids antigos. Migra na entrada, que é o único ponto
+    // por onde a configuração do banco vira estado — assim a grade e o
+    // gerenciador de colunas enxergam a mesma coisa.
+    //
+    // Migra na LEITURA e não grava de volta. Gravar aqui parecia mais limpo
+    // (limparia as chaves mortas do banco), mas esta função roda ANTES de a
+    // carga autoritativa do banco terminar: o `setPreference` sairia com o
+    // valor semeado pelo localStorage e poderia sobrescrever no banco uma
+    // configuração mais nova — e `setPreference` engole o erro, então a perda
+    // seria silenciosa. As chaves antigas ficam no banco, inertes, até a próxima
+    // vez que o usuário mexer em colunas (aí o store grava o estado inteiro, já
+    // migrado).
     state = {
-      overrides: doBanco.overrides ?? {},
+      overrides: migrarChavesUnificadas(doBanco.overrides ?? {}),
       custom: Array.isArray(doBanco.custom) ? doBanco.custom : [],
     };
+
     emit();
   }, [doBanco]);
 }

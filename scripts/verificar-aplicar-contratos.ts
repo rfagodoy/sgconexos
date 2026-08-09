@@ -40,9 +40,19 @@ async function montar(importId: string, linhas: Array<Record<string, string>>) {
   for (const c of linhas) {
     n++;
     await execute(
-      `insert into conexos_import_linhas (import_id, linha, produto, participante, funcao, celulas)
-       values (@p0, @p1, @p2, @p3, @p4, @p5)`,
-      [importId, n, c.produto ?? null, c.participante ?? null, c.funcao ?? null, JSON.stringify(c)],
+      `insert into conexos_import_linhas
+         (import_id, linha, produto, participante, funcao, origem_despesa, celulas)
+       values (@p0, @p1, @p2, @p3, @p4, @p5, @p6)`,
+      [
+        importId,
+        n,
+        c.produto ?? null,
+        c.participante ?? null,
+        c.funcao ?? null,
+        // Origem é obrigatória e decide o lado do conexo; padrão de teste: Venda.
+        c.origemDespesa ?? "Venda",
+        JSON.stringify(c),
+      ],
     );
   }
   await aplicarLookups(importId);

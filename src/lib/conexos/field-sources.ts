@@ -8,7 +8,7 @@
  */
 export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   id: "Gerado automaticamente no momento da geração dos conexos ou da importação histórica.",
-  origemLabel: "Tipo de origem do conexo: Venda, Reexibição ou Importação.",
+  origemLabel: "Tipo de origem do conexo: Venda ou Reexibição.",
   origemUnificada:
     "Reexibição: 'Reexibição de <Produto> em <Data da reexibição>'. " +
     "Venda: 'Venda de <Produto> para <Contratante>, Ctr. <Nº do contrato>'.",
@@ -34,7 +34,6 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   contratoSaInicioVigencia: "Cadastro do Contrato (SA) › Início da vigência.",
   contratoSaTerminoVigencia: "Cadastro do Contrato (SA) › Término da vigência.",
   contratoSaDataAssinatura: "Cadastro do Contrato (SA) › Data de assinatura.",
-  contratoSaMoeda: "Cadastro do Contrato (SA) › Moeda (tabela auxiliar).",
   contratoSaIndice: "Cadastro do Contrato (SA) › Índice de reajuste (tabela auxiliar).",
   contratoSaPais: "Cadastro do Contrato (SA) › País de origem (tabela auxiliar).",
   contratoSaPercReexibicao:
@@ -48,8 +47,6 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   contratoVendaInicioVigencia: "Cadastro do Contrato (Venda) › Início da vigência.",
   contratoVendaTerminoVigencia: "Cadastro do Contrato (Venda) › Término da vigência.",
   contratoVendaDataAssinatura: "Cadastro do Contrato (Venda) › Data de assinatura.",
-  contratoVendaMoeda: "Cadastro do Contrato (Venda) › Moeda (tabela auxiliar).",
-  contratoVendaIndice: "Cadastro do Contrato (Venda) › Índice de reajuste (tabela auxiliar).",
   contratoVendaPais: "Cadastro do Contrato (Venda) › País de origem (tabela auxiliar).",
   contratoVendaVendaBruta: "Cadastro do Contrato (Venda) › Financeiro de venda › Venda bruta.",
   contratoVendaTaxaConversao:
@@ -82,12 +79,19 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   baseCalculo: "Informado na manutenção do conexo (financeiro).",
   mediaCriacaoDirecao: "Informado na manutenção do conexo (financeiro).",
   percSobreReexibicaoLabel: "Cadastro do Contrato › Financeiro de serviços › % sobre Reexibição.",
-  ordem: "Produto › Reexibição/Licenciamento › Ordem.",
+  // ── Colunas unificadas: o lado sai da ORIGEM do conexo ────────────────────
+  orcamento:
+    "Venda: Produto › Licenciamento › Orçamento. Reexibição: Produto › Reexibição › Orçamento.",
+  ordem: "Venda: Produto › Licenciamento › Ordem. Reexibição: Produto › Reexibição › Ordem.",
+  dataBase:
+    "Venda: Produto › Licenciamento › Data base. Reexibição: Produto › Reexibição › Data base.",
   paisOrigem: "Cadastro do Contrato › País de origem, ou Licenciamento › País.",
   cliente: "Cadastro do Contrato › Partes com papel CONTRATANTE (Cadastro de Pessoas).",
   dataReexibicao: "Produto › Reexibições › Data da reexibição.",
   valorBrutoContrato: "Cadastro do Contrato › Financeiro de venda › Valor bruto.",
-  moeda: "Cadastro do Contrato › Moeda (tabela auxiliar).",
+  moeda:
+    "Cadastro do Contrato › Moeda. É atributo do contrato, não do tipo: o de Venda " +
+    "tem precedência; sem contrato de venda, vem o de Serviços Artísticos.",
   deducoes: "Cadastro do Contrato › Financeiro de venda › Deduções.",
   valorLiquidoRepasse: "Cadastro do Contrato › Financeiro de venda › Valor líquido (Repasse).",
   taxaConversao: "Cadastro do Contrato › Financeiro de venda › Taxa de conversão.",
@@ -122,7 +126,8 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   situacao: "Tabela auxiliar Situações de pagamento; definido na manutenção do conexo.",
   empresaContratada: "Cadastro de Pessoas (jurídica), informada na manutenção do conexo.",
   cnpjCpf: "Informado na manutenção do conexo.",
-  observacoes: "Informado na manutenção do conexo.",
+  observacoes:
+    "Venda: Produto › Licenciamento › Observações. Reexibição: Produto › Reexibição › Observações.",
 };
 
 export function sourceOf(fieldId: string): string {

@@ -52,7 +52,6 @@ export interface ConexoRow {
   contratoSaInicioVigencia: string | null;
   contratoSaTerminoVigencia: string | null;
   contratoSaDataAssinatura: string | null;
-  contratoSaMoeda: string;
   contratoSaIndice: string;
   contratoSaPais: string;
   contratoSaPercReexibicao: number | null;
@@ -95,8 +94,6 @@ export interface ConexoRow {
   contratoVendaInicioVigencia: string | null;
   contratoVendaTerminoVigencia: string | null;
   contratoVendaDataAssinatura: string | null;
-  contratoVendaMoeda: string;
-  contratoVendaIndice: string;
   contratoVendaPais: string;
   contratoVendaVendaBruta: number | null;
   contratoVendaTaxaConversao: number | null;
@@ -107,19 +104,20 @@ export interface ConexoRow {
   contratoVendaPercVendaParcial: number | null;
   contratoVendaObservacoes: string;
 
-  // ── LICENCIAMENTO ─────────────────────────────────────────────────────────
-  licenciamentoOrcamento: string;
-  licenciamentoOrdem: string;
-  licenciamentoDataBase: string | null;
-  licenciamentoObservacoes: string;
+  /** Moeda do contrato (Venda tem precedência; senão Serviços Artísticos). */
+  moeda: string;
 
-  // ── REEXIBIÇÃO ────────────────────────────────────────────────────────────
+  // ── LICENCIAMENTO / REEXIBIÇÃO (unificados pela origem) ───────────────────
+  // Venda lê do licenciamento; reexibição lê da reexibição. Espelha `LADO` em
+  // columns-sql.ts, que faz a mesma escolha em T-SQL.
+  orcamento: string;
+  ordem: string;
+  dataBase: string | null;
+  observacoes: string;
+
+  // ── REEXIBIÇÃO (sem par do lado da venda) ─────────────────────────────────
   dataReexibicao: string | null;
   capitulosReexibidos: number | null;
-  reexibicaoDataBase: string | null;
-  reexibicaoOrcamento: string;
-  reexibicaoOrdem: string;
-  reexibicaoObservacoes: string;
 
   // ── CONEXO / MANUTENÇÃO ────────────────────────────────────────────────────
   situacao: string;
@@ -172,14 +170,14 @@ const nameOf = (list: LookupItem[], id?: string) =>
  * Resolve o valor da coluna "Origem" a partir do cadastro "Origem da despesa".
  * 1. Usa o vínculo explícito (origemDespesaId) quando existir;
  * 2. senão, deriva da origem técnica do conexo, buscando o item de cadastro
- *    correspondente (Venda / Reexibição / Importação);
+ *    correspondente (Venda / Reexibição);
  * 3. por fim, cai no rótulo padrão para nunca exibir vazio.
  */
 function resolveOrigemDespesa(c: Conexo, list: LookupItem[], fallbackLabel: string): string {
   const byId = nameOf(list, c.origemDespesaId);
   if (byId) return byId;
 
-  const termo = c.origem === "VENDA" ? "venda" : c.origem === "REEXIBICAO" ? "reexib" : "importa";
+  const termo = c.origem === "VENDA" ? "venda" : "reexib";
   const norm = (s: string) => s.toLowerCase();
   const exato = list.find((l) => norm(l.nome) === fallbackLabel.toLowerCase());
   if (exato) return exato.nome;
@@ -260,8 +258,8 @@ export function buildRow(
 
   const produtoTitulo = produto?.titulo ?? "—";
 
-  const origemLabel =
-    c.origem === "VENDA" ? "Venda" : c.origem === "REEXIBICAO" ? "Reexibição" : "Importação";
+  const ehVenda = c.origem === "VENDA";
+  const origemLabel = ehVenda ? "Venda" : "Reexibição";
 
   const situacaoNome = nameOf(deps.situacoes, c.situacaoPagamentoId);
   const origemDespesaNome = resolveOrigemDespesa(c, deps.origemDespesa, origemLabel);
@@ -316,7 +314,6 @@ export function buildRow(
     contratoSaInicioVigencia: contrato?.inicioVigencia || null,
     contratoSaTerminoVigencia: contrato?.terminoVigencia || null,
     contratoSaDataAssinatura: contrato?.dataAssinatura || null,
-    contratoSaMoeda: nameOf(deps.moedas, contrato?.moedaId),
     contratoSaIndice: nameOf(deps.indices, contrato?.indiceReajusteId),
     contratoSaPais: nameOf(deps.paises, contrato?.paisOrigemId),
     contratoSaPercReexibicao: contrato?.financeiroServicos?.percentualSobreReexibicao ?? null,
@@ -366,8 +363,6 @@ export function buildRow(
     contratoVendaInicioVigencia: contratoVenda?.inicioVigencia || null,
     contratoVendaTerminoVigencia: contratoVenda?.terminoVigencia || null,
     contratoVendaDataAssinatura: contratoVenda?.dataAssinatura || null,
-    contratoVendaMoeda: nameOf(deps.moedas, contratoVenda?.moedaId),
-    contratoVendaIndice: nameOf(deps.indices, contratoVenda?.indiceReajusteId),
     contratoVendaPais: nameOf(deps.paises, contratoVenda?.paisOrigemId),
     contratoVendaVendaBruta: contratoVenda?.financeiroVenda?.vendaBruta ?? null,
     contratoVendaTaxaConversao: contratoVenda?.financeiroVenda?.taxaConversao ?? null,
@@ -379,17 +374,23 @@ export function buildRow(
       contratoVenda?.financeiroVenda?.percentualSobreVendaParcial ?? null,
     contratoVendaObservacoes: contratoVenda?.observacoes ?? "",
 
-    licenciamentoOrcamento: nameOf(deps.orcamentos, licenciamento?.orcamentoId),
-    licenciamentoOrdem: licenciamento?.ordem ?? "",
-    licenciamentoDataBase: licenciamento?.dataBase ?? null,
-    licenciamentoObservacoes: licenciamento?.observacoes ?? "",
+    // Moeda é do CONTRATO: precedência do de Venda, caindo no de SA — mesma
+    // regra de contratante/contratada. Espelha o COALESCE em columns-sql.ts.
+    moeda: nameOf(deps.moedas, contratoVenda?.moedaId ?? contrato?.moedaId),
+
+    // Unificados: o lado é escolhido pela origem, nunca pelo que está
+    // preenchido — um conexo de venda com reexibição pendurada por engano
+    // continua lendo o licenciamento, que é o seu lado.
+    orcamento: nameOf(
+      deps.orcamentos,
+      ehVenda ? licenciamento?.orcamentoId : reexibicao?.orcamentoId,
+    ),
+    ordem: (ehVenda ? licenciamento?.ordem : reexibicao?.ordem) ?? "",
+    dataBase: (ehVenda ? licenciamento?.dataBase : reexibicao?.dataBase) ?? null,
+    observacoes: (ehVenda ? licenciamento?.observacoes : reexibicao?.observacoes) ?? "",
 
     dataReexibicao: reexibicao?.data ?? null,
     capitulosReexibidos: reexibicao?.capitulosReexibidos ?? null,
-    reexibicaoDataBase: reexibicao?.dataBase ?? null,
-    reexibicaoOrcamento: nameOf(deps.orcamentos, reexibicao?.orcamentoId),
-    reexibicaoOrdem: reexibicao?.ordem ?? "",
-    reexibicaoObservacoes: reexibicao?.observacoes ?? "",
 
     situacao: situacaoNome,
     tipoSolicitacao: nameOf(deps.tiposSolicitacao, c.tipoSolicitacaoId),

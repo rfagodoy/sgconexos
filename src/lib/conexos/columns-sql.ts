@@ -12,7 +12,7 @@
 //   ocl=orcamento(lic.orcamento_id)  ocr=orcamento(rx.orcamento_id)
 //   sp=situacoes_pagamento  od=origem_despesa
 //   msa/psa/isa=moeda/pais/indice do contrato SA (csa)
-//   mcv/pcv/icv=moeda/pais/indice do contrato de venda (cv)
+//   mcv/pcv=moeda/pais do contrato de venda (cv) — venda não tem índice
 
 import { CASAS_NORMALIZACAO } from "@/lib/arredondar";
 
@@ -42,14 +42,23 @@ const ORIGEM_DESPESA_EXPR = `COALESCE(
   (SELECT TOP 1 o2.nome FROM origem_despesa o2
      WHERE lower(o2.nome) LIKE CASE c.origem
        WHEN 'VENDA' THEN '%venda%'
-       WHEN 'REEXIBICAO' THEN '%reexib%'
-       ELSE '%importa%' END
+       ELSE '%reexib%' END
      ORDER BY LEN(o2.nome)),
   CASE c.origem
     WHEN 'VENDA' THEN 'Venda'
-    WHEN 'REEXIBICAO' THEN 'Reexibição'
-    ELSE 'Importação' END
+    ELSE 'Reexibição' END
 )`;
+
+/**
+ * Escolhe a expressão pelo LADO do conexo: venda lê do licenciamento, reexibição
+ * lê da reexibição. Base das quatro colunas unificadas (Orçamento, Ordem, Data
+ * base, Observações).
+ *
+ * Usa `c.origem`, que só tem dois valores — por isso o `ELSE` é a reexibição e
+ * não existe terceiro ramo. Ver `OrigemConexo` em types.ts.
+ */
+const LADO = (venda: string, reexibicao: string) =>
+  `CASE c.origem WHEN 'VENDA' THEN ${venda} ELSE ${reexibicao} END`;
 
 const T = (expr: string, totalizer = false): ColMeta => ({
   expr,
@@ -225,7 +234,7 @@ const CALC_LEVELS: readonly { id: string; cols: Record<string, string> }[] = [
     // Nível 0 — leituras diretas e normalizações. Nada depende de nada aqui.
     id: "k0",
     cols: {
-      od_nome: `COALESCE(od.nome, CASE c.origem WHEN 'VENDA' THEN N'Venda' WHEN 'REEXIBICAO' THEN N'Reexibição' ELSE N'Importação' END)`,
+      od_nome: `COALESCE(od.nome, CASE c.origem WHEN 'VENDA' THEN N'Venda' ELSE N'Reexibição' END)`,
       // "Total Pago - Elenco": override do conexo, senão valor do produto.
       tpe: `COALESCE(c.total_pago_aplicacao_elenco, p.total_pago_elenco)`,
       considerar: `JSON_VALUE(fn.extra, '$.considerar')`,
@@ -398,7 +407,6 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   contratoSaInicioVigencia: DATE("csa.inicio_vigencia"),
   contratoSaTerminoVigencia: DATE("csa.termino_vigencia"),
   contratoSaDataAssinatura: DATE("csa.data_assinatura"),
-  contratoSaMoeda: ENUM("msa.nome"),
   contratoSaIndice: ENUM("isa.nome"),
   contratoSaPais: ENUM("psa.nome"),
   contratoSaPercReexibicao: PERCENT("csa.percentual_sobre_reexibicao"),
@@ -428,8 +436,6 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   contratoVendaInicioVigencia: DATE("cv.inicio_vigencia"),
   contratoVendaTerminoVigencia: DATE("cv.termino_vigencia"),
   contratoVendaDataAssinatura: DATE("cv.data_assinatura"),
-  contratoVendaMoeda: ENUM("mcv.nome"),
-  contratoVendaIndice: ENUM("icv.nome"),
   contratoVendaPais: ENUM("pcv.nome"),
   contratoVendaVendaBruta: MONEY("cv.venda_bruta", true),
   contratoVendaTaxaConversao: NUM("cv.taxa_conversao"),
@@ -440,19 +446,37 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   contratoVendaPercVendaParcial: PERCENT("cv.percentual_sobre_venda_parcial"),
   contratoVendaObservacoes: T("cv.observacoes"),
 
-  // Licenciamento
-  licenciamentoOrcamento: ENUM("ocl.nome"),
-  licenciamentoOrdem: T("lic.ordem"),
-  licenciamentoDataBase: DATE("lic.data_base"),
-  licenciamentoObservacoes: T("lic.observacoes"),
+  // ── Licenciamento / Reexibição: quatro colunas UNIFICADAS ─────────────────
+  //
+  // O mesmo conceito existia duas vezes ("Orçamento (Venda)" e "Orçamento
+  // (Reexibição)"), e para qualquer conexo uma das duas estava sempre vazia —
+  // porque o conexo lê de UM lado só. Agora é uma coluna por conceito, resolvida
+  // pela origem: venda lê do licenciamento, reexibição lê da reexibição.
+  //
+  // `LADO` é o único lugar que codifica essa escolha; os JOINs `lic`/`rx` e
+  // `ocl`/`ocr` já existiam no FROM. Espelhado em `derive.ts` (buildRow), que
+  // faz a mesma escolha em TypeScript.
+  /**
+   * Moeda é atributo do CONTRATO, não do tipo de contrato — existe uma só no
+   * cadastro. Um conexo, porém, pode enxergar dois contratos: o de Serviços
+   * Artísticos (sempre, pelo item de elenco) e o de Venda (via licenciamento).
+   *
+   * Precedência do contrato de VENDA, caindo no de SA — mesma regra de
+   * `PARTE_UNIFICADA` para Contratante/Contratada/Interveniente, e não um `CASE`
+   * por origem: assim um conexo de venda cujo licenciamento ainda não tem
+   * contrato de venda mostra a moeda do contrato que ele de fato tem, em vez de
+   * uma célula vazia.
+   */
+  moeda: ENUM("COALESCE(mcv.nome, msa.nome)"),
 
-  // Reexibição
+  orcamento: ENUM(LADO("ocl.nome", "ocr.nome")),
+  ordem: T(LADO("lic.ordem", "rx.ordem")),
+  dataBase: DATE(LADO("lic.data_base", "rx.data_base")),
+  observacoes: T(LADO("lic.observacoes", "rx.observacoes")),
+
+  // Reexibição — sem par do lado da venda, continuam próprias
   dataReexibicao: DATE("rx.data"),
-  reexibicaoDataBase: DATE("rx.data_base"),
-  reexibicaoOrcamento: ENUM("ocr.nome"),
-  reexibicaoOrdem: T("rx.ordem"),
   capitulosReexibidos: NUM("rx.capitulos_reexibidos"),
-  reexibicaoObservacoes: T("rx.observacoes"),
 
   // Conexo / manutenção (lookups do próprio conexo)
   situacao: ENUM("sp.nome"),

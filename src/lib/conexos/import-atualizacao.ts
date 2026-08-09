@@ -46,6 +46,14 @@ type Alvo =
   | "pessoa"
   | "funcao";
 
+/**
+ * Alvo declarado em CAMPOS. "lado" é VIRTUAL: não é uma entidade, é "o lado do
+ * conexo" — resolvido por linha para `licenciamento` (venda) ou `reexibicao`
+ * (reexibição). Nasceu com as colunas unificadas, que existem uma vez só e
+ * gravam num destino que só se sabe olhando a origem do conexo.
+ */
+type AlvoDeclarado = Alvo | "lado" | "contrato";
+
 interface Destino {
   tabela: string;
   /** `licenciamentos` e `reexibicoes` não têm carimbo de atualização. */
@@ -69,7 +77,7 @@ const DESTINOS: Record<Alvo, Destino> = {
 };
 
 interface Campo {
-  alvo: Alvo;
+  alvo: AlvoDeclarado;
   coluna: string;
   tipo: "texto" | "numero" | "data" | "lookup";
   /** Mapa de lookup já resolvido pela etapa `aplicarLookups` (só tipo "lookup"). */
@@ -136,7 +144,6 @@ const CAMPOS: Record<string, Campo> = {
   contratoSaInicioVigencia: { alvo: "contratoSa", coluna: "inicio_vigencia", tipo: "data" },
   contratoSaTerminoVigencia: { alvo: "contratoSa", coluna: "termino_vigencia", tipo: "data" },
   contratoSaDataAssinatura: { alvo: "contratoSa", coluna: "data_assinatura", tipo: "data" },
-  contratoSaMoeda: { alvo: "contratoSa", coluna: "moeda_id", tipo: "lookup", mapa: "moeda" },
   contratoSaIndice: {
     alvo: "contratoSa",
     coluna: "indice_reajuste_id",
@@ -160,13 +167,9 @@ const CAMPOS: Record<string, Campo> = {
   contratoVendaInicioVigencia: { alvo: "contratoVenda", coluna: "inicio_vigencia", tipo: "data" },
   contratoVendaTerminoVigencia: { alvo: "contratoVenda", coluna: "termino_vigencia", tipo: "data" },
   contratoVendaDataAssinatura: { alvo: "contratoVenda", coluna: "data_assinatura", tipo: "data" },
-  contratoVendaMoeda: { alvo: "contratoVenda", coluna: "moeda_id", tipo: "lookup", mapa: "moeda" },
-  contratoVendaIndice: {
-    alvo: "contratoVenda",
-    coluna: "indice_reajuste_id",
-    tipo: "lookup",
-    mapa: "indice",
-  },
+  // Moeda é do CONTRATO: grava no de venda quando existe, senão no de SA —
+  // mesma precedência com que a coluna é lida.
+  moeda: { alvo: "contrato", coluna: "moeda_id", tipo: "lookup", mapa: "moeda" },
   contratoVendaPais: {
     alvo: "contratoVenda",
     coluna: "pais_origem_id",
@@ -175,29 +178,18 @@ const CAMPOS: Record<string, Campo> = {
   },
   contratoVendaObservacoes: { alvo: "contratoVenda", coluna: "observacoes", tipo: "texto" },
 
-  // ── LICENCIAMENTO ─────────────────────────────────────────────────────────
-  licenciamentoOrdem: { alvo: "licenciamento", coluna: "ordem", tipo: "texto" },
-  licenciamentoDataBase: { alvo: "licenciamento", coluna: "data_base", tipo: "data" },
-  licenciamentoObservacoes: { alvo: "licenciamento", coluna: "observacoes", tipo: "texto" },
-  licenciamentoOrcamento: {
-    alvo: "licenciamento",
-    coluna: "orcamento_id",
-    tipo: "lookup",
-    mapa: "orcamento",
-  },
+  // ── LICENCIAMENTO / REEXIBIÇÃO (colunas unificadas) ───────────────────────
+  // Alvo "lado": resolvido por linha a partir da ORIGEM do conexo — venda grava
+  // no licenciamento, reexibição grava na reexibição. Mesma escolha que a
+  // leitura faz em `LADO` (columns-sql.ts) e em buildRow (derive.ts).
+  ordem: { alvo: "lado", coluna: "ordem", tipo: "texto" },
+  dataBase: { alvo: "lado", coluna: "data_base", tipo: "data" },
+  observacoes: { alvo: "lado", coluna: "observacoes", tipo: "texto" },
+  orcamento: { alvo: "lado", coluna: "orcamento_id", tipo: "lookup", mapa: "orcamento" },
 
-  // ── REEXIBIÇÃO ────────────────────────────────────────────────────────────
+  // ── REEXIBIÇÃO (sem par do lado da venda) ─────────────────────────────────
   dataReexibicao: { alvo: "reexibicao", coluna: "data", tipo: "data" },
-  reexibicaoDataBase: { alvo: "reexibicao", coluna: "data_base", tipo: "data" },
-  reexibicaoOrdem: { alvo: "reexibicao", coluna: "ordem", tipo: "texto" },
-  reexibicaoObservacoes: { alvo: "reexibicao", coluna: "observacoes", tipo: "texto" },
   capitulosReexibidos: { alvo: "reexibicao", coluna: "capitulos_reexibidos", tipo: "numero" },
-  reexibicaoOrcamento: {
-    alvo: "reexibicao",
-    coluna: "orcamento_id",
-    tipo: "lookup",
-    mapa: "orcamento",
-  },
 
   // ── PESSOA ────────────────────────────────────────────────────────────────
   participante: { alvo: "pessoa", coluna: "nome", tipo: "texto" },
@@ -372,11 +364,12 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
       licenciamento_id: string | null;
       reexibicao_id: string | null;
       contrato_venda_id: string | null;
+      origem: string | null;
     }>(
       `select l.linha, l.conexo_id, l.celulas,
               case when c.id is null then 0 else 1 end as existe,
               c.produto_id, c.contrato_id, c.pessoa_id, c.funcao_id,
-              c.licenciamento_id, c.reexibicao_id,
+              c.licenciamento_id, c.reexibicao_id, c.origem,
               lic.contrato_id as contrato_venda_id
          from conexos_import_linhas l
          left join conexos c on c.id = l.conexo_id
@@ -437,8 +430,20 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
         const campo = CAMPOS[coluna];
         if (!campo) continue; // coluna calculada/desconhecida: ignorada, como na tela
 
-        if (!idDoAlvo[campo.alvo]) {
-          semAlvo(coluna, campo.alvo);
+        // "lado" vira a entidade concreta conforme a origem DESTE conexo.
+        const alvo: Alvo =
+          campo.alvo === "lado"
+            ? l.origem === "VENDA"
+              ? "licenciamento"
+              : "reexibicao"
+            : campo.alvo === "contrato"
+              ? idDoAlvo.contratoVenda
+                ? "contratoVenda"
+                : "contratoSa"
+              : campo.alvo;
+
+        if (!idDoAlvo[alvo]) {
+          semAlvo(coluna, alvo);
           continue;
         }
 
@@ -449,7 +454,7 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
             pendencia(coluna, `Sem correspondência no cadastro: "${texto}".`.slice(0, 400));
             continue;
           }
-          gravar(campo.alvo, campo.coluna, id);
+          gravar(alvo, campo.coluna, id);
         } else if (campo.tipo === "numero") {
           const n = parseNumberBR(texto);
           if (!Number.isFinite(n)) {
@@ -457,7 +462,7 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
             pendencia(coluna, `Valor não numérico: "${texto}".`.slice(0, 400));
             continue;
           }
-          gravar(campo.alvo, campo.coluna, campo.fracao ? n / 100 : n);
+          gravar(alvo, campo.coluna, campo.fracao ? n / 100 : n);
         } else if (campo.tipo === "data") {
           const iso = parseDateISO(texto);
           if (!iso) {
@@ -465,9 +470,9 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
             pendencia(coluna, `Data inválida: "${texto}".`.slice(0, 400));
             continue;
           }
-          gravar(campo.alvo, campo.coluna, iso);
+          gravar(alvo, campo.coluna, iso);
         } else {
-          gravar(campo.alvo, campo.coluna, texto);
+          gravar(alvo, campo.coluna, texto);
         }
       }
 

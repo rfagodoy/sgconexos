@@ -19,7 +19,7 @@ export interface ImportRow {
   participante?: string;
   funcao?: string;
   papel?: string;
-  origem?: string; // VENDA | REEXIBICAO | IMPORTACAO
+  origem?: string; // VENDA | REEXIBICAO
   numeroContrato?: string;
   numeroContratoSUse?: string;
   // Operacional
@@ -73,7 +73,8 @@ export const IMPORT_COLUMNS: ImportColumn[] = [
     key: "origem",
     header: "Origem",
     type: "origem",
-    hint: "VENDA | REEXIBICAO | IMPORTACAO (padrão)",
+    required: true,
+    hint: "VENDA | REEXIBICAO (obrigatório)",
   },
   { key: "numeroContrato", header: "Número do contrato", type: "string" },
   { key: "numeroContratoSUse", header: "Número do contrato (sUse)", type: "string" },
@@ -136,7 +137,7 @@ export function generateTemplateCSV(): string {
     if (c.key === "produto") return "A História de Ester";
     if (c.key === "participante") return "Maria Silva";
     if (c.key === "funcao") return "Elenco artístico";
-    if (c.key === "origem") return "IMPORTACAO";
+    if (c.key === "origem") return "REEXIBICAO";
     if (c.key === "dataSolicitacao") return "2023-11-14";
     if (c.key === "valorPago") return "1250.50";
     return "";
@@ -233,7 +234,7 @@ export interface ValidationResult {
   warningCount: number;
 }
 
-const ORIGEM_VALIDAS = new Set<OrigemConexo>(["VENDA", "REEXIBICAO", "IMPORTACAO"]);
+const ORIGEM_VALIDAS = new Set<OrigemConexo>(["VENDA", "REEXIBICAO"]);
 
 export function validateRows(rows: ImportRow[]): ValidationResult {
   const issues: ValidationIssue[] = [];
@@ -260,13 +261,24 @@ export function validateRows(rows: ImportRow[]): ValidationResult {
       });
       rowHasError = true;
     }
-    if (row.origem && !ORIGEM_VALIDAS.has(row.origem.toUpperCase() as OrigemConexo)) {
+    // Origem é obrigatória e só tem dois valores. Não há mais palpite padrão:
+    // gravar no lado errado altera o cálculo de venda do conexo.
+    if (!row.origem) {
       issues.push({
         rowIndex,
         field: "origem",
-        severity: "warning",
-        message: `Origem desconhecida "${row.origem}". Será usada IMPORTACAO.`,
+        severity: "error",
+        message: "Origem é obrigatória (VENDA ou REEXIBICAO).",
       });
+      rowHasError = true;
+    } else if (!ORIGEM_VALIDAS.has(row.origem.toUpperCase() as OrigemConexo)) {
+      issues.push({
+        rowIndex,
+        field: "origem",
+        severity: "error",
+        message: `Origem desconhecida "${row.origem}". Use VENDA ou REEXIBICAO.`,
+      });
+      rowHasError = true;
     }
     // valida números
     for (const col of IMPORT_COLUMNS) {
@@ -345,7 +357,13 @@ export function parseDateISO(v: string): string | null {
   return null;
 }
 
-/** Converte ImportRow validada em Conexo "legado" (origem IMPORTACAO por padrão). */
+/**
+ * Converte ImportRow JÁ VALIDADA em Conexo.
+ *
+ * Exige origem válida e lança se não houver: `validateRows` recusa a linha antes
+ * de chegar aqui, então cair neste erro significa que alguém pulou a validação.
+ * Assumir um padrão seria pior — colocaria o conexo num lado que ninguém pediu.
+ */
 export function toConexo(row: ImportRow): Omit<Conexo, "id" | "criadoEm"> {
   const num = (v?: string) => {
     if (!v) return undefined;
@@ -353,10 +371,14 @@ export function toConexo(row: ImportRow): Omit<Conexo, "id" | "criadoEm"> {
     return Number.isNaN(n) ? undefined : n;
   };
   const date = (v?: string) => (v ? (parseDateISO(v) ?? undefined) : undefined);
-  const origem: OrigemConexo =
-    row.origem && ORIGEM_VALIDAS.has(row.origem.toUpperCase() as OrigemConexo)
-      ? (row.origem.toUpperCase() as OrigemConexo)
-      : "IMPORTACAO";
+  const bruta = (row.origem ?? "").toUpperCase() as OrigemConexo;
+  if (!ORIGEM_VALIDAS.has(bruta)) {
+    throw new Error(
+      `Linha sem origem válida ("${row.origem ?? ""}"). Use VENDA ou REEXIBICAO — ` +
+        "a origem decide de qual lado do produto o conexo lê e não tem padrão.",
+    );
+  }
+  const origem: OrigemConexo = bruta;
   return {
     produtoId: "",
     contratoId: "",

@@ -111,10 +111,13 @@ function ContratoDetailPage() {
           </CardHeader>
           <CardContent className="grid gap-3 sm:grid-cols-3 text-sm">
             <Info label="Moeda" value={moeda ? `${moeda.codigo} — ${moeda.nome}` : "—"} />
-            <Info
-              label="Índice de reajuste"
-              value={indice ? `${indice.codigo} — ${indice.nome}` : "—"}
-            />
+            {/* Índice de reajuste só existe em Serviços Artísticos. */}
+            {isServicos && (
+              <Info
+                label="Índice de reajuste"
+                value={indice ? `${indice.codigo} — ${indice.nome}` : "—"}
+              />
+            )}
             <Info label="País de origem" value={pais ? `${pais.codigo} — ${pais.nome}` : "—"} />
           </CardContent>
         </Card>

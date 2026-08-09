@@ -68,8 +68,7 @@ const linhas = alvos.map((a, i) => [
     mediaUltimas12: "1000,50",
     numeroCapitulos: String(100 + (i % 50)),
     numeroContrato: `MED-${i % 500}`,
-    licenciamentoOrdem: `OL-${i % 300}`,
-    reexibicaoOrdem: `OR-${i % 300}`,
+    ordem: `OL-${i % 300}`,
   }),
 ]);
 const t0 = Date.now();

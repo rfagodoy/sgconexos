@@ -29,14 +29,17 @@ async function montarStaging(importId: string, linhas: Array<Record<string, stri
     n++;
     await execute(
       `insert into conexos_import_linhas
-         (import_id, linha, produto, participante, funcao, celulas)
-       values (@p0, @p1, @p2, @p3, @p4, @p5)`,
+         (import_id, linha, produto, participante, funcao, origem_despesa, celulas)
+       values (@p0, @p1, @p2, @p3, @p4, @p5, @p6)`,
       [
         importId,
         n,
         celulas.produto ?? null,
         celulas.participante ?? null,
         celulas.funcao ?? null,
+        // Origem é obrigatória: decide se a linha registra licenciamento ou
+        // reexibição (ver aplicarProdutos). Padrão de teste: Venda.
+        celulas.origemDespesa ?? "Venda",
         JSON.stringify(celulas),
       ],
     );
@@ -61,10 +64,12 @@ await montarStaging(id1, [
     funcao: "Contrarregra-Chefe",
     considerarFuncao: "Direção/criação",
     tipoObra: "Documentário Especial",
-    licenciamentoOrcamento: "Orçamento Teste 9000",
-    contratoVendaMoeda: "Dólar Canadense",
+    orcamento: "Orçamento Teste 9000",
+    moeda: "Dólar Canadense",
     contratoVendaPais: "Nárnia",
-    contratoVendaIndice: "IGP-Teste",
+    // Índice vem pelo contrato de SERVIÇOS ARTÍSTICOS: contrato de Venda não
+    // tem índice de reajuste, e a coluna correspondente não é mais reconhecida.
+    contratoSaIndice: "IGP-Teste",
     territorioExibicao: "Brasil",
   },
 ]);

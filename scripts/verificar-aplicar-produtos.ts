@@ -34,8 +34,8 @@ async function rodar(sufixo: string, linhas: Array<Record<string, string>>) {
     await execute(
       `insert into conexos_import_linhas
          (import_id, linha, produto, participante, funcao, empresa_contratada,
-          participante_chave, celulas)
-       values (@p0, @p1, @p2, @p3, @p4, null, @p5, @p6)`,
+          participante_chave, origem_despesa, celulas)
+       values (@p0, @p1, @p2, @p3, @p4, null, @p5, @p6, @p7)`,
       [
         importId,
         n,
@@ -43,6 +43,9 @@ async function rodar(sufixo: string, linhas: Array<Record<string, string>>) {
         c.participante ?? null,
         c.funcao ?? null,
         c.participante ? `nome:${c.participante.toLowerCase()}` : null,
+        // Origem é obrigatória e decide QUAL entidade a linha registra:
+        // licenciamento (Venda) ou reexibição (Reexibição). Padrão: Venda.
+        c.origemDespesa ?? "Venda",
         JSON.stringify(c),
       ],
     );
@@ -66,9 +69,8 @@ const base = {
   funcao: "Ator",
   numeroContrato: `SA-${SUF}`,
   contratoVendaInstrumento: `INS-${SUF}`,
-  licenciamentoOrdem: "88022004",
-  dataReexibicao: "2024-02-18",
-  capitulosReexibidos: "10",
+  ordem: "88022004",
+  origemDespesa: "Venda",
 };
 const c1 = await rodar("1", [
   { ...base, participante: `Ator Um ${SUF}` },
@@ -81,7 +83,9 @@ diga(
   "as 2 linhas deduplicaram em 1 licenciamento",
   `${c1.r.licenciamentos}`,
 );
-diga(c1.r.reexibicoes === 1, "as 2 linhas deduplicaram em 1 reexibição", `${c1.r.reexibicoes}`);
+// Linha de VENDA não registra reexibição: a importação espelha o cadastro do
+// produto, onde um conexo pertence a um lado só.
+diga(c1.r.reexibicoes === 0, "linha de venda NÃO criou reexibição", `${c1.r.reexibicoes}`);
 diga(
   c1.r.linhasComProduto === 2,
   "as 2 linhas ficaram com produto resolvido",
@@ -99,12 +103,12 @@ diga(Number(p1.total) === 1000000, "total pago ao elenco gravado", String(p1.tot
 const [{ semLinha }] = await query<{ semLinha: number }>(
   `select count(*) as semLinha from conexos_import_linhas
     where import_id = @p0 and (r_elenco_item_id is null or r_licenciamento_id is null
-      or r_reexibicao_id is null)`,
+      or r_reexibicao_id is not null)`,
   [c1.importId],
 );
 diga(
   Number(semLinha) === 0,
-  "toda linha ficou com elenco, licenciamento e reexibição",
+  "toda linha de venda ficou com elenco e licenciamento, e SEM reexibição",
   `${semLinha} incompleta(s)`,
 );
 
@@ -119,7 +123,8 @@ const c2 = await rodar("2", [
     participante: `Ator Tres ${SUF}`,
     funcao: "Ator",
     numeroContrato: `SA2-${SUF}`,
-    licenciamentoOrdem: "999",
+    ordem: "999",
+    origemDespesa: "Reexibição",
     dataReexibicao: "2024-03-01",
   },
 ]);
@@ -151,7 +156,12 @@ diga(Number(p3.cap) === 8, "capítulos preservados", String(p3.cap));
 
 // ── Caso 4: reexibições diferentes NÃO deduplicam ─────────────────────────
 console.log("\nCaso 4 — duas datas de reexibição diferentes:");
-const b4 = { produto: `Obra Reex ${SUF}`, funcao: "Ator", numeroContrato: `SA4-${SUF}` };
+const b4 = {
+  produto: `Obra Reex ${SUF}`,
+  funcao: "Ator",
+  numeroContrato: `SA4-${SUF}`,
+  origemDespesa: "Reexibição",
+};
 const c4 = await rodar("4", [
   { ...b4, participante: `Ator Cinco ${SUF}`, dataReexibicao: "2024-01-10" },
   { ...b4, participante: `Ator Seis ${SUF}`, dataReexibicao: "2024-06-20" },

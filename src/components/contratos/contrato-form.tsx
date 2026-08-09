@@ -185,7 +185,11 @@ export function ContratoForm({ initial, mode }: Props) {
       partes,
       inicioVigencia: inicio,
       terminoVigencia: termino,
-      indiceReajusteId: indiceId || undefined,
+      // Só Serviços Artísticos grava índice. Segue o mesmo padrão de
+      // `numeroContratoSUse`/`numeroContratoSUseLicenciamento` logo acima: o
+      // campo que não pertence ao tipo sai como undefined, então um contrato
+      // convertido para Venda não carrega índice de reajuste esquecido.
+      indiceReajusteId: isServicos ? indiceId || undefined : undefined,
       moedaId,
       paisOrigemId: paisId || undefined,
       dataAssinatura,
@@ -415,14 +419,20 @@ export function ContratoForm({ initial, mode }: Props) {
             error={errors.moedaId}
             novoLabel="Nova moeda"
           />
-          <LookupSelect
-            label="Índice de reajuste"
-            value={indiceId}
-            onChange={setIndiceId}
-            store={indicesReajusteStore}
-            error={errors.indiceReajusteId}
-            novoLabel="Novo índice"
-          />
+          {/* Índice de reajuste é exclusivo de Serviços Artísticos: contrato de
+              Venda não reajusta por índice. O valor não é limpo ao trocar o
+              tipo — quem alterna VENDA↔SA sem querer não perde o que digitou;
+              o descarte fica a cargo do `payload` abaixo. */}
+          {isServicos && (
+            <LookupSelect
+              label="Índice de reajuste"
+              value={indiceId}
+              onChange={setIndiceId}
+              store={indicesReajusteStore}
+              error={errors.indiceReajusteId}
+              novoLabel="Novo índice"
+            />
+          )}
           <LookupSelect
             label="País de origem"
             value={paisId}

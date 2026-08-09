@@ -13,6 +13,14 @@ export interface TemplateVersion {
 
 export const TEMPLATE_VERSIONS: TemplateVersion[] = [
   {
+    version: "1.3.0",
+    publishedAt: "2026-08-08",
+    changes: [
+      "Origem passou a ser OBRIGATÓRIA e só aceita VENDA ou REEXIBICAO — a linha que não permitir decidir vira pendência.",
+      "O valor IMPORTACAO deixou de existir: ele não pertencia a nenhum dos dois lados do produto.",
+    ],
+  },
+  {
     version: "1.2.0",
     publishedAt: "2026-05-25",
     changes: [
@@ -52,12 +60,12 @@ export const TEMPLATE_HELP_SECTIONS: { title: string; items: string[] }[] = [
       "Encoding UTF-8, separador `;` ou `,` (detectado automaticamente).",
       "Datas em `YYYY-MM-DD` ou `DD/MM/YYYY`.",
       "Valores monetários e percentuais: aceitam `1.250,50`, `1250.50` ou `1.250.50%`.",
-      "Apenas `Produto` e `Participante` são obrigatórios — demais campos são opcionais.",
+      "`Produto`, `Participante` e `Origem` são obrigatórios — demais campos são opcionais.",
     ],
   },
   {
     title: "Origem aceita",
-    items: ["`VENDA`", "`REEXIBICAO`", "`IMPORTACAO` (padrão para dados legados)"],
+    items: ["`VENDA`", "`REEXIBICAO`", "Sem padrão: a origem é obrigatória em toda linha."],
   },
   {
     title: "Campos não mapeados",

@@ -37,7 +37,6 @@ export interface DashboardResumo {
   total: number;
   venda: number;
   reexibicao: number;
-  importacao: number;
   totalPagarReex: number;
   totalPagarVenda: number;
   valorPago: number;
@@ -52,7 +51,6 @@ type ResumoRow = {
   total: number;
   venda: number;
   reexibicao: number;
-  importacao: number;
   total_pagar_reex: number;
   total_pagar_venda: number;
   valor_pago: number;
@@ -70,7 +68,6 @@ export const getDashboardResumo = createServerFn({ method: "GET" }).handler(
           COUNT(*)                                                     AS total,
           SUM(CASE WHEN c.origem = 'VENDA'      THEN 1 ELSE 0 END)      AS venda,
           SUM(CASE WHEN c.origem = 'REEXIBICAO' THEN 1 ELSE 0 END)      AS reexibicao,
-          SUM(CASE WHEN c.origem = 'IMPORTACAO' THEN 1 ELSE 0 END)      AS importacao,
           ${S("totalPagarReexibicao")}                                 AS total_pagar_reex,
           ${S("totalPagarVenda")}                                      AS total_pagar_venda,
           ${S("dcPagos")}                                              AS valor_pago,
@@ -89,7 +86,6 @@ export const getDashboardResumo = createServerFn({ method: "GET" }).handler(
       total: Number(r?.total ?? 0),
       venda: Number(r?.venda ?? 0),
       reexibicao: Number(r?.reexibicao ?? 0),
-      importacao: Number(r?.importacao ?? 0),
       totalPagarReex: Number(r?.total_pagar_reex ?? 0),
       totalPagarVenda: Number(r?.total_pagar_venda ?? 0),
       valorPago: Number(r?.valor_pago ?? 0),

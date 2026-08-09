@@ -89,26 +89,30 @@ const LABEL_TO_ORIGEM: Record<string, OrigemConexo> = {
   Reexibição: "REEXIBICAO",
   reexibição: "REEXIBICAO",
   REEXIBICAO: "REEXIBICAO",
-  Importação: "IMPORTACAO",
-  importação: "IMPORTACAO",
-  IMPORTACAO: "IMPORTACAO",
 };
 
-// Deriva a OrigemConexo base (VENDA/REEXIBICAO/IMPORTACAO) a partir do rótulo da
-// coluna "Origem". Essa coluna é o cadastro "Origem da despesa", que tem
-// variações (ex.: "Reexibição Parcial - Obra", "Reexibição Parcial - Cláusula").
-// Casa primeiro pelo rótulo exato (compatibilidade) e depois por termo — mesma
-// regra do display (columns-sql.ts / resolveOrigemDespesa em derive.ts). O
-// próprio origemDespesaId continua sendo resolvido/criado via LOOKUP_FIELDS.
+/**
+ * Deriva a origem base (VENDA/REEXIBICAO) do rótulo da coluna "Origem". Essa
+ * coluna é o cadastro "Origem da despesa", que tem variações (ex.: "Reexibição
+ * Parcial - Obra", "Reexibição Parcial - Cláusula"). Casa primeiro pelo rótulo
+ * exato e depois por termo — mesma regra do display (columns-sql.ts /
+ * resolveOrigemDespesa em derive.ts). O próprio origemDespesaId continua sendo
+ * resolvido/criado via LOOKUP_FIELDS.
+ *
+ * Devolve `undefined` quando o rótulo não permite decidir. NÃO existe mais um
+ * palpite padrão: antes o indeciso virava "IMPORTACAO", uma origem que não
+ * pertencia a lado nenhum e da qual as colunas unificadas não têm como se
+ * resolver. Quem chama transforma o `undefined` em PENDÊNCIA — errar o lado em
+ * silêncio muda o cálculo de venda do conexo.
+ */
 function resolveOrigemBase(label: string): OrigemConexo | undefined {
   const exact = LABEL_TO_ORIGEM[label];
   if (exact) return exact;
-  // Os termos "venda"/"reexib"/"importa" já são substrings ASCII dos rótulos
-  // (mesmo acentuados), então basta comparar em minúsculas.
+  // Os termos "venda"/"reexib" já são substrings ASCII dos rótulos (mesmo
+  // acentuados), então basta comparar em minúsculas.
   const norm = label.toLowerCase();
   if (norm.includes("venda")) return "VENDA";
   if (norm.includes("reexib")) return "REEXIBICAO";
-  if (norm.includes("importa")) return "IMPORTACAO";
   return undefined;
 }
 
@@ -844,7 +848,7 @@ export async function parseAndImportXLSX(
             fieldId: "origemLabel",
             message:
               `Origem "${origemLabel}" inválida. Deve ser um valor de "Origem da despesa" ` +
-              `baseado em Venda, Reexibição (ex.: "Reexibição Parcial - Obra") ou Importação.`,
+              `baseado em Venda ou em Reexibição (ex.: "Reexibição Parcial - Obra").`,
           });
           hasError = true;
         }

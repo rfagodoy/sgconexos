@@ -227,21 +227,21 @@ const celulas: Record<string, string> = {
   // contrato de venda (via licenciamento)
   contratoVendaInstrumento: "INSTR-VENDA-TESTE",
   contratoVendaNumeroSUse: "SUSE-VENDA-TESTE",
-  contratoVendaMoeda: moedaUSD.nome,
+  moeda: moedaUSD.nome,
   contratoVendaVendaBruta: "1.000,00",
   contratoVendaTaxaConversao: "5",
   contratoVendaDeducoes: "500",
   contratoVendaPercVenda: "10",
   // licenciamento
-  licenciamentoOrdem: "ORD-LIC-TESTE",
-  licenciamentoDataBase: "10/01/2024",
-  licenciamentoObservacoes: "OBS-LIC-TESTE",
-  licenciamentoOrcamento: orcamento.nome,
+  ordem: "ORD-LIC-TESTE",
+  dataBase: "10/01/2024",
+  observacoes: "OBS-LIC-TESTE",
+  orcamento: orcamento.nome,
   // reexibição
   dataReexibicao: "20/06/2024",
-  reexibicaoOrdem: "ORD-REX-TESTE",
+  ordem: "ORD-REX-TESTE",
   capitulosReexibidos: "12,5",
-  reexibicaoOrcamento: orcamento.nome,
+  orcamento: orcamento.nome,
   // pessoa
   participante: "PESSOA-TESTE-IMPORT",
   // cadastro de funções
@@ -264,7 +264,7 @@ if (semReex)
     [
       importId,
       semReex.id,
-      JSON.stringify({ id: semReex.id, reexibicaoOrdem: "X", capitulosReexibidos: "3" }),
+      JSON.stringify({ id: semReex.id, ordem: "X", capitulosReexibidos: "3" }),
     ],
   );
 if (semLic)
@@ -276,7 +276,7 @@ if (semLic)
       semLic.id,
       JSON.stringify({
         id: semLic.id,
-        licenciamentoOrdem: "X",
+        ordem: "X",
         contratoVendaInstrumento: "Y",
         contratoVendaVendaBruta: "10",
       }),
@@ -425,14 +425,12 @@ const pend = await query<{ linha: number; campo: string; mensagem: string }>(
 for (const p of pend) console.log(`    linha ${p.linha} · ${p.campo}: ${p.mensagem}`);
 if (semReex)
   diga(
-    pend.some(
-      (p) => p.linha === 4 && p.campo === "reexibicaoOrdem" && /sem reexibição/i.test(p.mensagem),
-    ),
+    pend.some((p) => p.linha === 4 && p.campo === "ordem" && /sem reexibição/i.test(p.mensagem)),
     "conexo sem reexibição → pendência, não gravação",
   );
 if (semLic) {
   diga(
-    pend.some((p) => p.linha === 5 && p.campo === "licenciamentoOrdem"),
+    pend.some((p) => p.linha === 5 && p.campo === "ordem"),
     "conexo sem licenciamento → pendência",
   );
   diga(

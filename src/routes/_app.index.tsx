@@ -22,7 +22,6 @@ const RESUMO_ZERO: DashboardResumo = {
   total: 0,
   venda: 0,
   reexibicao: 0,
-  importacao: 0,
   totalPagarReex: 0,
   totalPagarVenda: 0,
   valorPago: 0,
@@ -115,14 +114,10 @@ function InicioPage() {
                 <div className="flex h-2 overflow-hidden rounded-full bg-muted">
                   <div className="bg-violet-500" style={{ width: `${pct(data.venda)}%` }} />
                   <div className="bg-amber-500" style={{ width: `${pct(data.reexibicao)}%` }} />
-                  <div className="bg-teal-500" style={{ width: `${pct(data.importacao)}%` }} />
                 </div>
                 <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground">
                   <Legend color="bg-violet-500" label={`Venda ${pct(data.venda)}%`} />
                   <Legend color="bg-amber-500" label={`Reexib. ${pct(data.reexibicao)}%`} />
-                  {data.importacao > 0 && (
-                    <Legend color="bg-teal-500" label={`Import. ${pct(data.importacao)}%`} />
-                  )}
                 </div>
               </div>
             )}

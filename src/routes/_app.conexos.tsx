@@ -22,6 +22,7 @@ import {
   PackagePlus,
   UserPlus,
   CheckCircle2,
+  Calculator,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -48,6 +49,7 @@ import {
   reserveConexoIds,
   getConexoById,
   updateConexoFields,
+  getInsumosCalculo,
 } from "@/lib/conexos/actions";
 import {
   useProdutos,
@@ -57,7 +59,7 @@ import {
   patchReexibicaoFields,
   reloadProdutos,
 } from "@/lib/produtos/store";
-import { bulkInsertProdutos } from "@/lib/produtos/actions";
+import { bulkInsertProdutos, criarLicenciamentoParaConexo } from "@/lib/produtos/actions";
 import type { ElencoItem, LicenciamentoItem, ReexibicaoItem, Produto } from "@/lib/produtos/types";
 import { usePessoas, updatePessoa, reloadPessoas } from "@/lib/pessoas/store";
 import { bulkInsertPessoas, updatePessoaFields } from "@/lib/pessoas/actions";
@@ -145,6 +147,13 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 
 // ─── EXPORT / IMPORT XLS ─────────────────────────────────────────────────────
 import { downloadConexosXLSX } from "@/lib/conexos/export-xlsx";
+import {
+  CONVENCOES,
+  formulaDe,
+  memoriaDe,
+  type MemoriaCalculo,
+} from "@/lib/conexos/formulas-didaticas";
+import { migrarChavesUnificadas } from "@/lib/conexos/colunas-unificadas";
 import {
   enviarPlanilhaImportacao,
   aplicarImportacao,
@@ -845,15 +854,19 @@ function ConexosPage() {
         editable: true,
       },
       {
-        id: "contratoSaMoeda",
-        header: "Moeda (SA)",
+        // Moeda é atributo do CONTRATO, não do tipo: o cadastro tem uma só.
+        // Venda tem precedência; sem contrato de venda, mostra a do SA.
+        id: "moeda",
+        header: "Moeda",
         type: "enum",
-        accessor: (r) => r.contratoSaMoeda,
+        accessor: (r) => r.moeda,
         width: 140,
         editable: true,
         editOptions: moedas.map((m) => ({ value: m.id, label: m.nome })),
       },
       {
+        // Índice de reajuste existe SÓ em contrato de Serviços Artísticos — não
+        // há coluna equivalente para o contrato de Venda, de propósito.
         id: "contratoSaIndice",
         header: "Índice de reajuste (SA)",
         type: "enum",
@@ -995,24 +1008,6 @@ function ConexosPage() {
         editable: true,
       },
       {
-        id: "contratoVendaMoeda",
-        header: "Moeda (Venda)",
-        type: "enum",
-        accessor: (r) => r.contratoVendaMoeda,
-        width: 150,
-        editable: true,
-        editOptions: moedas.map((m) => ({ value: m.id, label: m.nome })),
-      },
-      {
-        id: "contratoVendaIndice",
-        header: "Índice de reajuste (Venda)",
-        type: "enum",
-        accessor: (r) => r.contratoVendaIndice,
-        width: 190,
-        editable: true,
-        editOptions: indices.map((x) => ({ value: x.id, label: x.nome })),
-      },
-      {
         id: "contratoVendaPais",
         header: "País de origem (Venda)",
         type: "enum",
@@ -1088,42 +1083,44 @@ function ConexosPage() {
         editable: true,
       },
 
-      // ── LICENCIAMENTO ─────────────────────────────────────────────────────
+      // ── LICENCIAMENTO / REEXIBIÇÃO (unificados pela origem) ───────────────
+      // Uma coluna por conceito: conexo de venda lê do licenciamento, conexo de
+      // reexibição lê da reexibição. A edição segue o mesmo caminho.
       {
-        id: "licenciamentoOrcamento",
-        header: "Orçamento (Venda)",
+        id: "orcamento",
+        header: "Orçamento",
         type: "enum",
-        accessor: (r) => r.licenciamentoOrcamento,
-        width: 180,
+        accessor: (r) => r.orcamento,
+        width: 200,
         editable: true,
         editOptions: orcamentos.map((o) => ({ value: o.id, label: `${o.codigo} — ${o.nome}` })),
       },
       {
-        id: "licenciamentoOrdem",
-        header: "Ordem (Venda)",
+        id: "ordem",
+        header: "Ordem",
         type: "text",
-        accessor: (r) => r.licenciamentoOrdem,
+        accessor: (r) => r.ordem,
         width: 130,
         editable: true,
       },
       {
-        id: "licenciamentoDataBase",
-        header: "Data base (Licenciamento)",
+        id: "dataBase",
+        header: "Data base",
         type: "date",
-        accessor: (r) => r.licenciamentoDataBase,
-        width: 180,
+        accessor: (r) => r.dataBase,
+        width: 160,
         editable: true,
       },
       {
-        id: "licenciamentoObservacoes",
-        header: "Observações (Licenciamento)",
+        id: "observacoes",
+        header: "Observações",
         type: "text",
-        accessor: (r) => r.licenciamentoObservacoes,
+        accessor: (r) => r.observacoes,
         width: 220,
         editable: true,
       },
 
-      // ── REEXIBIÇÃO ────────────────────────────────────────────────────────
+      // ── REEXIBIÇÃO (sem par do lado da venda) ─────────────────────────────
       {
         id: "dataReexibicao",
         header: "Data da reexibição",
@@ -1133,45 +1130,12 @@ function ConexosPage() {
         editable: true,
       },
       {
-        id: "reexibicaoDataBase",
-        header: "Data base (Reexibição)",
-        type: "date",
-        accessor: (r) => r.reexibicaoDataBase,
-        width: 180,
-        editable: true,
-      },
-      {
-        id: "reexibicaoOrcamento",
-        header: "Orçamento (Reexibição)",
-        type: "enum",
-        accessor: (r) => r.reexibicaoOrcamento,
-        width: 200,
-        editable: true,
-        editOptions: orcamentos.map((o) => ({ value: o.id, label: `${o.codigo} — ${o.nome}` })),
-      },
-      {
-        id: "reexibicaoOrdem",
-        header: "Ordem (Reexibição)",
-        type: "text",
-        accessor: (r) => r.reexibicaoOrdem,
-        width: 150,
-        editable: true,
-      },
-      {
         id: "capitulosReexibidos",
         header: "Capítulos reexibidos",
         type: "number",
         decimals: 9,
         accessor: (r) => r.capitulosReexibidos,
         width: 160,
-        editable: true,
-      },
-      {
-        id: "reexibicaoObservacoes",
-        header: "Observações (Reexibição)",
-        type: "text",
-        accessor: (r) => r.reexibicaoObservacoes,
-        width: 220,
         editable: true,
       },
 
@@ -1400,11 +1364,14 @@ function ConexosPage() {
       },
     ];
 
-    // Aplica overrides de rótulo
+    // Aplica overrides de rótulo. A explicação didática vem de
+    // `formulas-didaticas.ts`, a mesma fonte que alimenta o comentário do
+    // cabeçalho e a aba "Dicionário" da planilha exportada.
     const withOverrides = cols.map((c) => ({
       ...c,
       header: effectiveLabel(c.id, c.header, columnsCfg.overrides),
       computed: c.computed || RF007_CALC_IDS.has(c.id),
+      explicacao: formulaDe(c.id),
     }));
 
     // Colunas customizadas criadas pelo usuário
@@ -1436,19 +1403,16 @@ function ConexosPage() {
         "PRODUTO",
       ],
       [
-        /^(numeroContrato|numeroContratoSUse|contratante|contratada|interveniente|contratoSaTipo|contratoSaInicioVigencia|contratoSaTerminoVigencia|contratoSaDataAssinatura|contratoSaMoeda|contratoSaIndice|contratoSaPais|contratoSaPercReexibicao|contratoSaPercReexibicaoParcial|contratoSaObservacoes)$/,
+        /^(numeroContrato|numeroContratoSUse|contratante|contratada|interveniente|contratoSaTipo|contratoSaInicioVigencia|contratoSaTerminoVigencia|contratoSaDataAssinatura|contratoSaIndice|contratoSaPais|contratoSaPercReexibicao|contratoSaPercReexibicaoParcial|contratoSaObservacoes)$/,
         "CONTRATO",
       ],
       [/^(participante)$/, "PESSOA"],
       [/^(funcao|considerarFuncao|papel)$/, "ELENCO"],
       [
-        /^(contratoVendaInstrumento|contratoVendaNumeroSUse|contratoVendaTipo|contratoVendaInicioVigencia|contratoVendaTerminoVigencia|contratoVendaDataAssinatura|contratoVendaMoeda|contratoVendaIndice|contratoVendaPais|contratoVendaVendaBruta|contratoVendaTaxaConversao|contratoVendaDeducoes|contratoVendaValorBruto|contratoVendaValorLiquido|contratoVendaPercVenda|contratoVendaPercVendaParcial|contratoVendaObservacoes|licenciamentoOrcamento|licenciamentoOrdem|licenciamentoDataBase|licenciamentoObservacoes)$/,
+        /^(contratoVendaInstrumento|contratoVendaNumeroSUse|contratoVendaTipo|contratoVendaInicioVigencia|contratoVendaTerminoVigencia|contratoVendaDataAssinatura|contratoVendaPais|moeda|contratoVendaVendaBruta|contratoVendaTaxaConversao|contratoVendaDeducoes|contratoVendaValorBruto|contratoVendaValorLiquido|contratoVendaPercVenda|contratoVendaPercVendaParcial|contratoVendaObservacoes|orcamento|ordem|dataBase|observacoes)$/,
         "LICENCIAMENTO",
       ],
-      [
-        /^(dataReexibicao|reexibicaoDataBase|reexibicaoOrcamento|reexibicaoOrdem|capitulosReexibidos|reexibicaoObservacoes)$/,
-        "REEXIBICAO",
-      ],
+      [/^(dataReexibicao|capitulosReexibidos)$/, "REEXIBICAO"],
     ];
     const TYPE_MAP: Record<string, CampoTipo> = {
       text: "texto",
@@ -1483,10 +1447,20 @@ function ConexosPage() {
     STORAGE_COLS,
     {},
   );
-  const [colOrder, setColOrderState] = usePreferenciaPersistida<Record<string, number>>(
+  const [colOrderBruto, setColOrderState] = usePreferenciaPersistida<Record<string, number>>(
     STORAGE_ORDER,
     {},
   );
+
+  // As quatro colunas unificadas herdam a posição/visibilidade que a coluna do
+  // lado da VENDA tinha. Sem isto, a preferência gravada continuaria apontando
+  // para ids que não existem mais e as colunas novas apareceriam no fim da
+  // grade — o usuário teria que reordenar quatro colunas à mão.
+  //
+  // O lado da venda vence porque as duas descreviam o mesmo conceito e uma
+  // posição só sobra; as chaves da reexibição são descartadas.
+  const colOrder = useMemo(() => migrarChavesUnificadas(colOrderBruto), [colOrderBruto]);
+  const visibleColsMigrado = useMemo(() => migrarChavesUnificadas(visibleCols), [visibleCols]);
   const [colPinned, setColPinnedState] = usePreferenciaPersistida<Record<string, boolean>>(
     STORAGE_PINNED,
     {},
@@ -1557,7 +1531,7 @@ function ConexosPage() {
   };
 
   const isVisible = (id: string) =>
-    visibleCols[id] !== false && effectiveVisible(id, true, columnsCfg.overrides);
+    visibleColsMigrado[id] !== false && effectiveVisible(id, true, columnsCfg.overrides);
 
   const columns = useMemo(
     () =>
@@ -1601,7 +1575,9 @@ function ConexosPage() {
   // ── EDIÇÃO INLINE ─────────────────────────────────────────────────────────
   // Aplica uma edição de célula. `rowsSource` permite à importação aplicar
   // edições sobre um conjunto de linhas buscado sob demanda (não só a página).
-  const applyEdit = (
+  // `async` por causa da coluna unificada: quando o conexo de venda ainda não
+  // tem licenciamento, a edição precisa criá-lo no servidor antes de seguir.
+  const applyEdit = async (
     rowId: string,
     colId: string,
     value: string,
@@ -1712,8 +1688,14 @@ function ConexosPage() {
       updateContrato(raw.contratoId, { dataAssinatura: value });
       return;
     }
-    if (colId === "contratoSaMoeda") {
-      if (value) updateContrato(raw.contratoId, { moedaId: value });
+    // Moeda é do CONTRATO. Grava no MESMO contrato de onde a coluna lê:
+    // o de venda quando existe, senão o de serviços artísticos. Ler de um e
+    // gravar no outro faria a célula "não obedecer" à própria edição.
+    if (colId === "moeda") {
+      if (!value) return;
+      const cidVenda = vendaContratoId();
+      const alvo = cidVenda ?? raw.contratoId;
+      if (alvo) updateContrato(alvo, { moedaId: value });
       return;
     }
     if (colId === "contratoSaIndice") {
@@ -1828,8 +1810,6 @@ function ConexosPage() {
         "contratoVendaInicioVigencia",
         "contratoVendaTerminoVigencia",
         "contratoVendaDataAssinatura",
-        "contratoVendaMoeda",
-        "contratoVendaIndice",
         "contratoVendaPais",
         "contratoVendaObservacoes",
         "contratoVendaVendaBruta",
@@ -1850,12 +1830,6 @@ function ConexosPage() {
           return;
         case "contratoVendaDataAssinatura":
           updateContrato(cid, { dataAssinatura: value });
-          return;
-        case "contratoVendaMoeda":
-          if (value) updateContrato(cid, { moedaId: value });
-          return;
-        case "contratoVendaIndice":
-          updateContrato(cid, { indiceReajusteId: (value as string) || undefined });
           return;
         case "contratoVendaPais":
           updateContrato(cid, { paisOrigemId: (value as string) || undefined });
@@ -1882,51 +1856,52 @@ function ConexosPage() {
       return;
     }
 
-    // ── LICENCIAMENTO ─────────────────────────────────────────────────────────
-    if (
-      [
-        "licenciamentoOrdem",
-        "licenciamentoDataBase",
-        "licenciamentoObservacoes",
-        "licenciamentoOrcamento",
-      ].includes(colId)
-    ) {
-      if (!raw.licenciamentoId) return;
+    // ── COLUNAS UNIFICADAS (licenciamento / reexibição) ──────────────────────
+    // A origem do conexo escolhe o destino: venda grava no licenciamento,
+    // reexibição grava na reexibição. É a mesma escolha que a leitura faz em
+    // `LADO` (columns-sql.ts) e em buildRow (derive.ts).
+    if (["orcamento", "ordem", "dataBase", "observacoes"].includes(colId)) {
       const patch =
-        colId === "licenciamentoOrdem"
+        colId === "ordem"
           ? { ordem: str(value) }
-          : colId === "licenciamentoDataBase"
+          : colId === "dataBase"
             ? { dataBase: str(value) }
-            : colId === "licenciamentoObservacoes"
+            : colId === "observacoes"
               ? { observacoes: str(value) }
               : { orcamentoId: (value as string) || undefined };
-      return patchLicenciamentoFields(raw.produtoId, raw.licenciamentoId, patch);
+
+      if (raw.origem === "VENDA") {
+        if (raw.licenciamentoId) {
+          return patchLicenciamentoFields(raw.produtoId, raw.licenciamentoId, patch);
+        }
+        // Sem licenciamento ainda: cria um já com o campo editado e vincula o
+        // conexo, em vez de descartar a digitação em silêncio.
+        await criarLicenciamentoParaConexo({
+          data: { conexoId: raw.id, produtoId: raw.produtoId, patch },
+        });
+        toast.success("Licenciamento criado no produto e vinculado a este conexo.");
+        return;
+      }
+
+      if (!raw.reexibicaoId) {
+        // Reexibição exige Data da reexibição (coluna NOT NULL), que a edição de
+        // célula não tem como informar — daí a assimetria com o lado da venda.
+        toast.error(
+          "Este conexo de reexibição ainda não tem reexibição vinculada. " +
+            "Cadastre-a no produto (a Data da reexibição é obrigatória) e edite depois.",
+        );
+        return;
+      }
+      return patchReexibicaoFields(raw.produtoId, raw.reexibicaoId, patch);
     }
 
-    // ── REEXIBIÇÃO ────────────────────────────────────────────────────────────
-    if (
-      [
-        "dataReexibicao",
-        "reexibicaoDataBase",
-        "reexibicaoOrdem",
-        "reexibicaoObservacoes",
-        "reexibicaoOrcamento",
-        "capitulosReexibidos",
-      ].includes(colId)
-    ) {
+    // ── REEXIBIÇÃO (campos sem par do lado da venda) ─────────────────────────
+    if (["dataReexibicao", "capitulosReexibidos"].includes(colId)) {
       if (!raw.reexibicaoId) return;
       const patch =
         colId === "dataReexibicao"
           ? { data: value }
-          : colId === "reexibicaoDataBase"
-            ? { dataBase: str(value) }
-            : colId === "reexibicaoOrdem"
-              ? { ordem: str(value) }
-              : colId === "reexibicaoObservacoes"
-                ? { observacoes: str(value) }
-                : colId === "capitulosReexibidos"
-                  ? { capitulosReexibidos: num(value) ?? undefined }
-                  : { orcamentoId: (value as string) || undefined };
+          : { capitulosReexibidos: num(value) ?? undefined };
       return patchReexibicaoFields(raw.produtoId, raw.reexibicaoId, patch);
     }
   };
@@ -1962,8 +1937,7 @@ function ConexosPage() {
     "dataFimGravacao",
     "dataInicioExibicao",
     "dataFimExibicao",
-    "licenciamentoDataBase",
-    "reexibicaoDataBase",
+    "dataBase",
     "dataReexibicao",
     "contratoSaInicioVigencia",
     "contratoSaTerminoVigencia",
@@ -2009,7 +1983,7 @@ function ConexosPage() {
       if (v) applyEdit(rowId, "considerarFuncao", v, rowsSource);
       return;
     }
-    if (colId === "licenciamentoOrcamento" || colId === "reexibicaoOrcamento") {
+    if (colId === "orcamento") {
       applyEdit(rowId, colId, resolveOrCreate(orcamentoStore), rowsSource);
       return;
     }
@@ -2025,11 +1999,11 @@ function ConexosPage() {
       applyEdit(rowId, "tipoSolicitacao", resolveOrCreate(tiposSolicitacaoStore), rowsSource);
       return;
     }
-    if (colId === "contratoSaMoeda" || colId === "contratoVendaMoeda") {
+    if (colId === "moeda") {
       applyEdit(rowId, colId, resolveOrCreate(moedasStore), rowsSource);
       return;
     }
-    if (colId === "contratoSaIndice" || colId === "contratoVendaIndice") {
+    if (colId === "contratoSaIndice") {
       applyEdit(rowId, colId, resolveOrCreate(indicesReajusteStore), rowsSource);
       return;
     }
@@ -2053,6 +2027,51 @@ function ConexosPage() {
     // Texto: aplica direto
     applyEdit(rowId, colId, value, rowsSource);
   };
+
+  // ── MEMÓRIA DE CÁLCULO (RF007) ────────────────────────────────────────────
+  // Clicar numa célula calculada abre a conta daquela linha, com os números
+  // reais. Os insumos vêm do servidor porque a grade só carrega as colunas
+  // visíveis — os operandos podem não estar em tela.
+  const [memoria, setMemoria] = useState<{
+    colId: string;
+    titulo: string;
+    carregando: boolean;
+    dados: MemoriaCalculo | null;
+    erro?: string;
+  } | null>(null);
+
+  const abrirMemoriaCalculo = useCallback(async (rowId: string, colId: string) => {
+    const f = formulaDe(colId);
+    if (!f) return;
+    setMemoria({ colId, titulo: f.titulo, carregando: true, dados: null });
+    try {
+      const insumos = await getInsumosCalculo({ data: { id: rowId } });
+      if (!insumos) {
+        setMemoria({
+          colId,
+          titulo: f.titulo,
+          carregando: false,
+          dados: null,
+          erro: "Conexo não encontrado.",
+        });
+        return;
+      }
+      setMemoria({
+        colId,
+        titulo: f.titulo,
+        carregando: false,
+        dados: memoriaDe(colId, insumos),
+      });
+    } catch {
+      setMemoria({
+        colId,
+        titulo: f.titulo,
+        carregando: false,
+        dados: null,
+        erro: "Não foi possível carregar os insumos do cálculo.",
+      });
+    }
+  }, []);
 
   // ── EXPORTAÇÃO XLS ────────────────────────────────────────────────────────
   // Exporta TODAS as linhas do filtro atual (não só a página) — buscadas no
@@ -2410,6 +2429,9 @@ function ConexosPage() {
                 onToggleVisible={toggleCol}
                 onReorderColumns={reorderColumns}
                 onTogglePin={toggleColPin}
+                // Mesma função que a grade usa para decidir o que desenhar —
+                // é o que garante que a numeração do gerenciador bata com a tela.
+                colunaVisivel={isVisible}
               />
             )}
 
@@ -2551,6 +2573,7 @@ function ConexosPage() {
             selected={selected}
             onSelectedChange={setSelected}
             onCellEdit={canEditar ? onCellEdit : undefined}
+            onExplicarCelula={abrirMemoriaCalculo}
             onColumnReorder={handleColumnReorder}
             fill
           />
@@ -2864,6 +2887,75 @@ function ConexosPage() {
             </Button>
             <Button onClick={handleEstorno}>Gerar estorno</Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Memória de cálculo: a conta da linha, com os números que entraram. */}
+      <Dialog open={!!memoria} onOpenChange={(o) => !o && setMemoria(null)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Calculator className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+              {memoria?.titulo}
+            </DialogTitle>
+            <DialogDescription>
+              Como o sistema chegou a este valor nesta linha. Campo somente leitura.
+            </DialogDescription>
+          </DialogHeader>
+
+          {memoria?.carregando && (
+            <p className="text-sm text-muted-foreground">Carregando os insumos…</p>
+          )}
+          {memoria?.erro && <p className="text-sm text-destructive">{memoria.erro}</p>}
+
+          {memoria?.dados && (
+            <div className="space-y-3 text-sm">
+              <div>
+                <p className="mb-1 text-xs font-medium text-muted-foreground">Fórmula</p>
+                <p className="rounded bg-muted px-2 py-1.5 font-mono text-xs leading-relaxed">
+                  {formulaDe(memoria.colId)?.formula}
+                </p>
+              </div>
+
+              {memoria.dados.passos.length > 0 && (
+                <div>
+                  <p className="mb-1 text-xs font-medium text-muted-foreground">
+                    Com os valores desta linha
+                  </p>
+                  {memoria.dados.passos.map((p) => (
+                    <p
+                      key={p}
+                      className="rounded bg-muted px-2 py-1.5 font-mono text-xs leading-relaxed"
+                    >
+                      {p}
+                    </p>
+                  ))}
+                </div>
+              )}
+
+              {memoria.dados.motivo && (
+                <p className="rounded border-l-2 border-l-amber-500 bg-amber-500/5 px-2 py-1.5 text-xs">
+                  {memoria.dados.motivo}
+                </p>
+              )}
+
+              <div className="flex items-baseline justify-between border-t pt-3">
+                <span className="text-xs font-medium text-muted-foreground">Resultado</span>
+                <span className="font-mono text-base font-semibold tabular-nums">
+                  {memoria.dados.resultado}
+                </span>
+              </div>
+
+              <details className="text-xs text-muted-foreground">
+                <summary className="cursor-pointer select-none">Convenções do cálculo</summary>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                  {CONVENCOES.map((c) => (
+                    <li key={c}>{c}</li>
+                  ))}
+                </ul>
+              </details>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>

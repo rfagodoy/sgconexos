@@ -34,7 +34,7 @@ const conexoSchema = z.object({
   pessoaId: z.string().optional().nullable(),
   funcaoId: z.string().optional().nullable(),
   papel: z.string().optional().nullable(),
-  origem: z.enum(["VENDA", "REEXIBICAO", "IMPORTACAO"]),
+  origem: z.enum(["VENDA", "REEXIBICAO"]),
   licenciamentoId: z.string().optional().nullable(),
   reexibicaoId: z.string().optional().nullable(),
   criadoEm: z.string(),
@@ -96,6 +96,8 @@ const conexoSchema = z.object({
 const auditSchema = z.object({
   id: z.string(),
   produtoId: z.string(),
+  // Vocabulário da AUDITORIA (ver OrigemAuditoria): o lote de importação afeta
+  // conexos dos dois lados e não tem origem de conexo.
   origem: z.enum(["VENDA", "REEXIBICAO", "IMPORTACAO"]),
   quantidade: z.number().int(),
   detalhes: z.string().optional().nullable(),
@@ -623,7 +625,6 @@ const CONEXO_FROM = `
   left join indices_reajuste isa on isa.id = csa.indice_reajuste_id
   left join moedas mcv on mcv.id = cv.moeda_id
   left join paises pcv on pcv.id = cv.pais_origem_id
-  left join indices_reajuste icv on icv.id = cv.indice_reajuste_id
 `;
 
 // Linhas ENXUTAS: só o necessário para a grade — campos exibidos + ids para
@@ -710,8 +711,7 @@ function ordemSoDaBase(
   return `order by case when ${expr} is null then 1 else 0 end, ${expr} ${dir}, c.id`;
 }
 
-const ORIGEM_LABEL = (o: OrigemConexo) =>
-  o === "VENDA" ? "Venda" : o === "REEXIBICAO" ? "Reexibição" : "Importação";
+const ORIGEM_LABEL = (o: OrigemConexo) => (o === "VENDA" ? "Venda" : "Reexibição");
 
 function mapPageRow(row: Record<string, unknown>, colIds: readonly string[]): ConexoRow {
   const origem = row._origem as OrigemConexo;
@@ -1158,7 +1158,7 @@ export const substituirConexos = createServerFn({ method: "POST" })
   .validator(
     z.object({
       produtoId: z.string(),
-      origem: z.enum(["VENDA", "REEXIBICAO", "IMPORTACAO"]),
+      origem: z.enum(["VENDA", "REEXIBICAO"]),
       reexibicaoId: z.string().optional().nullable(),
       novos: z.array(conexoSchema),
       auditEntry: auditSchema,
@@ -1183,4 +1183,112 @@ export const upsertConexoAudit = createServerFn({ method: "POST" })
   .validator(auditSchema)
   .handler(async ({ data }) => {
     await insertAuditIgnore([auditToRow(data)], execute);
+  });
+
+// ─── Memória de cálculo (RF007) ───────────────────────────────────────────────
+//
+// Insumos de UMA linha, para o painel que explica o cálculo com os números
+// reais. Traz os operandos CRUS — não as expressões calculadas — porque quem
+// calcula é `computeCalculados` no cliente, o mesmo motor da grade. Assim o
+// painel não vira uma terceira implementação da fórmula.
+//
+// Os aliases (c, p, csa, cv, lic, rx, fn, sp, od) e o COALESCE do cliente
+// espelham FROM_CALC de recalculo.ts e PARTE_UNIFICADA de columns-sql.ts.
+
+export const getInsumosCalculo = createServerFn({ method: "GET" })
+  .validator(z.object({ id: z.string() }))
+  .handler(async ({ data }) => {
+    const row = await queryOne<{
+      origemDespesaNome: string | null;
+      situacaoNome: string | null;
+      considerar: string | null;
+      obra: string | null;
+      cliente: string | null;
+      instrumentoLicenciamento: string | null;
+      dataReexibicao: string | null;
+      vendaBruta: number | null;
+      taxaConversao: number | null;
+      deducoes: number | null;
+      percSobreVenda: number | null;
+      percSobreReexibicao: number | null;
+      percSobreReexibicaoParcial: number | null;
+      totalMediaAplicacaoPeriodo: number | null;
+      totalPagoElenco: number | null;
+      mediaUltimas12: number | null;
+      valorRetribuicaoMensal: number | null;
+      numeroCapitulos: number | null;
+      capitulosReexibidos: number | null;
+      variacao: number | null;
+      origem: string | null;
+    }>(
+      `select top 1
+         od.nome                                as origemDespesaNome,
+         sp.nome                                as situacaoNome,
+         JSON_VALUE(fn.extra, '$.considerar')   as considerar,
+         p.titulo                               as obra,
+         COALESCE(pv_ctt.nome, ps_ctt.nome)     as cliente,
+         cv.instrumento_licenciamento           as instrumentoLicenciamento,
+         rx.data                                as dataReexibicao,
+         cv.venda_bruta                         as vendaBruta,
+         cv.taxa_conversao                      as taxaConversao,
+         cv.deducoes                            as deducoes,
+         cv.percentual_sobre_venda              as percSobreVenda,
+         csa.percentual_sobre_reexibicao        as percSobreReexibicao,
+         csa.percentual_sobre_reexibicao_parcial as percSobreReexibicaoParcial,
+         c.total_media_aplicacao_periodo        as totalMediaAplicacaoPeriodo,
+         COALESCE(c.total_pago_aplicacao_elenco, p.total_pago_elenco) as totalPagoElenco,
+         c.media_ultimas_12                     as mediaUltimas12,
+         c.valor_retribuicao_mensal             as valorRetribuicaoMensal,
+         p.numero_capitulos                     as numeroCapitulos,
+         rx.capitulos_reexibidos                as capitulosReexibidos,
+         c.variacao                             as variacao,
+         c.origem                               as origem
+       from conexos c
+       join produtos p on p.id = c.produto_id
+       left join contratos csa on csa.id = c.contrato_id
+       left join funcoes fn on fn.id = c.funcao_id
+       left join reexibicoes rx on rx.id = c.reexibicao_id
+       left join licenciamentos lic on lic.id = c.licenciamento_id
+       left join contratos cv on cv.id = lic.contrato_id
+       left join situacoes_pagamento sp on sp.id = c.situacao_pagamento_id
+       left join origem_despesa od on od.id = c.origem_despesa_id
+       outer apply (select top 1 pe1.nome as nome from contrato_partes cp1
+                    join pessoas pe1 on pe1.id = cp1.pessoa_id
+                    where cp1.contrato_id = cv.id and cp1.papel = 'CONTRATANTE'
+                    order by cp1.id) pv_ctt
+       outer apply (select top 1 pe2.nome as nome from contrato_partes cp2
+                    join pessoas pe2 on pe2.id = cp2.pessoa_id
+                    where cp2.contrato_id = csa.id and cp2.papel = 'CONTRATANTE'
+                    order by cp2.id) ps_ctt
+       where c.id = @p0`,
+      [data.id],
+    );
+    if (!row) return null;
+
+    // Origem da despesa pode não estar vinculada: cai no rótulo da origem
+    // técnica do conexo, como resolveOrigemDespesa faz em derive.ts.
+    const fallback = row.origem === "VENDA" ? "Venda" : "Reexibição";
+
+    return {
+      origemDespesaNome: row.origemDespesaNome || fallback,
+      situacaoNome: row.situacaoNome ?? "",
+      considerar: row.considerar ?? undefined,
+      obra: row.obra ?? "",
+      cliente: row.cliente ?? "",
+      instrumentoLicenciamento: row.instrumentoLicenciamento ?? "",
+      dataReexibicao: row.dataReexibicao ?? null,
+      vendaBruta: row.vendaBruta,
+      taxaConversao: row.taxaConversao,
+      deducoes: row.deducoes,
+      percSobreVenda: row.percSobreVenda,
+      percSobreReexibicao: row.percSobreReexibicao,
+      percSobreReexibicaoParcial: row.percSobreReexibicaoParcial,
+      totalMediaAplicacaoPeriodo: row.totalMediaAplicacaoPeriodo,
+      totalPagoElenco: row.totalPagoElenco,
+      mediaUltimas12: row.mediaUltimas12,
+      valorRetribuicaoMensal: row.valorRetribuicaoMensal,
+      numeroCapitulos: row.numeroCapitulos,
+      capitulosReexibidos: row.capitulosReexibidos,
+      variacao: row.variacao,
+    };
   });

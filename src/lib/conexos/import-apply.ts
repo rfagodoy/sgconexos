@@ -195,7 +195,8 @@ const LOOKUPS: EspecLookup[] = [
   {
     tipo: "orcamento",
     tabela: "orcamento",
-    campos: ["licenciamentoOrcamento", "reexibicaoOrcamento"],
+    // Coluna unificada: o lado (licenciamento ou reexibição) sai da origem.
+    campos: ["orcamento"],
     criar: true,
     codigoAuto: true,
   },
@@ -223,7 +224,8 @@ const LOOKUPS: EspecLookup[] = [
   {
     tipo: "moeda",
     tabela: "moedas",
-    campos: ["contratoSaMoeda", "contratoVendaMoeda"],
+    // Coluna unificada: moeda é do contrato, não do tipo de contrato.
+    campos: ["moeda"],
     criar: true,
     codigoAuto: false,
   },
@@ -237,7 +239,8 @@ const LOOKUPS: EspecLookup[] = [
   {
     tipo: "indice",
     tabela: "indices_reajuste",
-    campos: ["contratoSaIndice", "contratoVendaIndice", "indiceReajuste"],
+    // Sem "contratoVendaIndice": índice é exclusivo de Serviços Artísticos.
+    campos: ["contratoSaIndice", "indiceReajuste"],
     criar: true,
     codigoAuto: false,
   },

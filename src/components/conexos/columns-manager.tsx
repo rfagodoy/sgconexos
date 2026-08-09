@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Plus,
   Pencil,
@@ -79,6 +79,13 @@ interface Props {
   /** Persiste a nova ordem das colunas como lista densa de ids (sem "id"). */
   onReorderColumns?: (orderedNonIdKeys: string[]) => void;
   onTogglePin?: (id: string, pinned: boolean) => void;
+  /**
+   * Se a coluna aparece na grade. Vem da ROTA, que é quem decide a visibilidade
+   * de fato (preferência do usuário + override de configuração) — se este
+   * gerenciador tentasse deduzir só pelos overrides, os dois poderiam divergir e
+   * a numeração voltaria a não bater com a tela. Ausente = tudo visível.
+   */
+  colunaVisivel?: (id: string) => boolean;
 }
 
 const TIPOS: CampoTipo[] = [
@@ -122,8 +129,10 @@ export function ColumnsManagerButton(props: Props) {
             Inclua, altere ou oculte colunas exibidas na tela de Manutenção de Conexos. Para
             reordenar, digite o número da posição desejada na coluna "Ordem" e tecle Enter (as
             demais colunas são renumeradas automaticamente) — ou use as setas para mover de uma em
-            uma. Renomear uma coluna não altera fórmulas nem regras internas — o sistema sempre usa
-            o nome técnico estável.
+            uma. A numeração conta apenas as colunas VISÍVEIS, na mesma contagem da grade; colunas
+            ocultas aparecem com "—" e guardam sua posição para quando forem reexibidas. Renomear
+            uma coluna não altera fórmulas nem regras internas — o sistema sempre usa o nome técnico
+            estável.
           </DialogDescription>
         </DialogHeader>
         <ColumnsManager {...props} />
@@ -139,6 +148,7 @@ function ColumnsManager({
   onToggleVisible,
   onReorderColumns,
   onTogglePin,
+  colunaVisivel,
 }: Props) {
   const cfg = useColumnsConfig();
   const { user } = useAuth();
@@ -153,49 +163,75 @@ function ColumnsManager({
   // reordena pelas setas, sem digitar números.
   const keys = useMemo(() => orderedKeys ?? [], [orderedKeys]);
   const isCustomKey = (key: string) => key.startsWith("cf:");
+  const visivel = useCallback((k: string) => colunaVisivel?.(k) ?? true, [colunaVisivel]);
 
-  // Posição (1-based) exibida na coluna "Ordem" — gerada pelo sistema.
-  const positionOf = (key: string) => keys.indexOf(key) + 1;
+  // ── NUMERAÇÃO: conta só o que aparece na grade ────────────────────────────
+  //
+  // Antes a posição era o índice em TODAS as colunas, ocultas inclusive. Como a
+  // grade só desenha as visíveis, o número digitado aqui não correspondia à
+  // posição na tela — pedir "73" numa base com 32 colunas ocultas antes dela
+  // colocava a coluna em outro lugar, e o usuário via o sistema desobedecendo.
+  // Agora a numeração é a mesma que se conta na tela.
+  //
+  // A ORDEM persistida continua cobrindo todas as colunas: as ocultas mantêm
+  // sua posição relativa e voltam ao lugar certo quando reexibidas. Só a
+  // NUMERAÇÃO mudou de referência.
+  const visiveisNonId = useMemo(
+    () => keys.filter((k) => k !== "id" && visivel(k)),
+    [keys, visivel],
+  );
 
-  // Move uma coluna uma posição acima/abaixo DENTRO da sua aba (nativa ou
-  // custom), trocando-a com a vizinha do mesmo tipo, e persiste a ordem densa.
+  /** Posição exibida: 1 = "id"; 0 = coluna oculta (não tem lugar na grade). */
+  const positionOf = (key: string) => {
+    if (key === "id") return 1;
+    if (!visivel(key)) return 0;
+    return visiveisNonId.indexOf(key) + 2;
+  };
+
+  /** Lista sobre a qual a coluna se move: mesma aba E mesma visibilidade. */
+  const listaDe = (key: string) =>
+    keys.filter(
+      (k) => k !== "id" && isCustomKey(k) === isCustomKey(key) && visivel(k) === visivel(key),
+    );
+
+  /**
+   * Reinsere `key` de modo que ela passe a ocupar `alvo` na lista de irmãs
+   * (mesma aba e visibilidade), preservando a posição relativa de todo o resto
+   * — inclusive das ocultas, que não aparecem em nenhuma dessas listas.
+   */
+  const reinserir = (key: string, alvo: number) => {
+    const irmas = listaDe(key);
+    const atual = irmas.indexOf(key);
+    const destino = Math.min(Math.max(alvo, 0), irmas.length - 1);
+    if (atual === -1 || destino === atual) return;
+    const ancora = irmas[destino];
+    const semChave = keys.filter((k) => k !== "id" && k !== key);
+    const iAncora = semChave.indexOf(ancora);
+    // Descendo, a coluna entra DEPOIS da âncora; subindo, ANTES dela.
+    semChave.splice(destino > atual ? iAncora + 1 : iAncora, 0, key);
+    onReorderColumns?.(semChave);
+  };
+
+  // Move uma posição acima/abaixo entre as irmãs — pular uma coluna oculta não
+  // produziria mudança nenhuma na tela e pareceria um botão quebrado.
   const moveColumn = (key: string, dir: "up" | "down") => {
     if (key === "id") return;
-    const custom = isCustomKey(key);
-    const tabKeys = keys.filter((k) => k !== "id" && isCustomKey(k) === custom);
-    const pos = tabKeys.indexOf(key);
-    const swapWith = tabKeys[dir === "up" ? pos - 1 : pos + 1];
-    if (swapWith === undefined) return;
-    const nonId = keys.filter((k) => k !== "id");
-    const i = nonId.indexOf(key);
-    const j = nonId.indexOf(swapWith);
-    [nonId[i], nonId[j]] = [nonId[j], nonId[i]];
-    onReorderColumns?.(nonId);
+    const atual = listaDe(key).indexOf(key);
+    if (atual === -1) return;
+    reinserir(key, dir === "up" ? atual - 1 : atual + 1);
   };
 
-  // Move uma coluna para uma POSIÇÃO ABSOLUTA na grade (1 = "id", fixa).
-  // O usuário digita o número da posição de destino e o sistema reinsere a
-  // coluna ali, renumerando todas as outras densamente (1..N) — sem buracos
-  // nem conflitos. Resolve o caso "mover a última para a 2ª" em uma ação.
+  // Move para uma POSIÇÃO ABSOLUTA da grade (1 = "id", fixa). O número digitado
+  // é contado sobre as colunas VISÍVEIS, igual ao que se enxerga na tela.
   const moveToPosition = (key: string, globalPos: number) => {
-    if (key === "id" || Number.isNaN(globalPos)) return;
-    const nonId = keys.filter((k) => k !== "id");
-    const from = nonId.indexOf(key);
-    if (from === -1) return;
-    // Posição global: 1 = "id"; 2 = primeira coluna não-fixa. Converte para
-    // índice na lista sem "id" e limita ao intervalo válido.
-    const target = Math.min(Math.max(globalPos - 2, 0), nonId.length - 1);
-    if (target === from) return;
-    nonId.splice(from, 1);
-    nonId.splice(target, 0, key);
-    onReorderColumns?.(nonId);
+    if (key === "id" || Number.isNaN(globalPos) || !visivel(key)) return;
+    reinserir(key, globalPos - 2);
   };
 
-  // Helpers de borda para desabilitar os botões nas pontas de cada aba.
+  // Helpers de borda para desabilitar os botões nas pontas de cada lista.
   const tabPosition = (key: string) => {
-    const custom = isCustomKey(key);
-    const tabKeys = keys.filter((k) => k !== "id" && isCustomKey(k) === custom);
-    return { index: tabKeys.indexOf(key), last: tabKeys.length - 1 };
+    const irmas = listaDe(key);
+    return { index: irmas.indexOf(key), last: irmas.length - 1 };
   };
 
   const sortedNativeColumns = useMemo(
@@ -799,6 +835,11 @@ function OrderCell({
   const [val, setVal] = useState(String(position));
   useEffect(() => setVal(String(position)), [position]);
 
+  // position 0 = coluna oculta: ela não ocupa lugar na grade, então não há
+  // número honesto a exibir. Mostrar um número aqui foi justamente o que fazia
+  // a numeração não bater com a tela.
+  const oculta = position === 0;
+
   const commit = () => {
     const n = parseInt(val, 10);
     if (!Number.isNaN(n) && n !== position) onSetPosition?.(n);
@@ -807,7 +848,14 @@ function OrderCell({
 
   return (
     <div className="flex items-center justify-center gap-1.5">
-      {locked ? (
+      {oculta ? (
+        <span
+          className="w-8 text-center text-xs text-muted-foreground"
+          title="Coluna oculta: não ocupa posição na grade. Exiba-a para poder numerá-la; as setas continuam ordenando entre as ocultas."
+        >
+          —
+        </span>
+      ) : locked ? (
         <span className="w-8 text-center text-xs tabular-nums text-muted-foreground">
           {position}
         </span>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Filter, ArrowUp, ArrowDown, X, Plus, Trash2, Calculator } from "lucide-react";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -34,6 +35,17 @@ export interface ColumnDef<T> {
   editOptions?: { value: string; label: string }[];
   editOptionsRequired?: boolean;
   computed?: boolean;
+  /**
+   * Explicação didática da coluna calculada, exibida ao passar o mouse sobre o
+   * ícone de calculadora. Dado puro de propósito: a tabela é genérica e só
+   * renderiza — quem conhece as fórmulas é quem monta as colunas.
+   */
+  explicacao?: {
+    titulo: string;
+    formula: string;
+    condicoes?: string[];
+    nota?: string;
+  };
 }
 
 export type SortDir = "asc" | "desc" | null;
@@ -84,6 +96,12 @@ export interface DataTableProps<T> {
   selected?: Set<string>;
   onSelectedChange?: (s: Set<string>) => void;
   onCellEdit?: (rowId: string, colId: string, value: string) => void;
+  /**
+   * Clique numa célula de coluna calculada. A tabela só avisa QUEM foi clicado;
+   * buscar os insumos e montar a memória de cálculo é de quem a usa — é uma ida
+   * ao servidor, e não cabe dentro de um componente de tabela.
+   */
+  onExplicarCelula?: (rowId: string, colId: string) => void;
   onColumnReorder?: (fromId: string, toId: string) => void;
   /** CSS height of the scroll container. Defaults to calc(100vh - 15rem). */
   containerHeight?: string;
@@ -677,6 +695,7 @@ export function DataTable<T>({
   selected,
   onSelectedChange,
   onCellEdit,
+  onExplicarCelula,
   onColumnReorder,
   containerHeight = "calc(100vh - 15rem)",
   fill = false,
@@ -1074,12 +1093,94 @@ export function DataTable<T>({
                       title={col.tooltip ?? col.header}
                     >
                       <span className="truncate">{col.header}</span>
-                      {col.computed && (
-                        <Calculator
-                          className="shrink-0 h-3 w-3 text-blue-600 dark:text-blue-400"
-                          aria-label="Campo calculado pelo sistema"
-                        />
-                      )}
+                      {col.computed &&
+                        (col.explicacao ? (
+                          <HoverCard openDelay={150} closeDelay={80}>
+                            <HoverCardTrigger asChild>
+                              {/* O clique no ícone NÃO propaga: o <span> que o
+                                  envolve ordena a coluna, e quem só quer ler a
+                                  fórmula não espera reordenar a grade. */}
+                              <span
+                                className="inline-flex shrink-0 cursor-help"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <Calculator
+                                  className="h-3 w-3 text-blue-600 dark:text-blue-400"
+                                  aria-label={`Como se calcula: ${col.explicacao.titulo}`}
+                                />
+                              </span>
+                            </HoverCardTrigger>
+                            <HoverCardContent
+                              align="start"
+                              sideOffset={8}
+                              collisionPadding={16}
+                              // Largura fluida com teto: nunca ultrapassa a
+                              // janela, então o cartão não é cortado pela borda
+                              // da tela nas colunas mais à direita da grade.
+                              className="w-[min(30rem,calc(100vw-2rem))] p-0 text-xs font-normal"
+                            >
+                              <div className="flex items-start gap-2 border-b bg-muted/40 px-3.5 py-2.5">
+                                <Calculator className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                                <div className="min-w-0">
+                                  <p className="text-sm leading-tight font-semibold">
+                                    {col.explicacao.titulo}
+                                  </p>
+                                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                    Calculado pelo sistema · somente leitura
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="space-y-3 px-3.5 py-3">
+                                <div>
+                                  <p className="mb-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+                                    Cálculo
+                                  </p>
+                                  <div className="rounded-md border-l-2 border-l-blue-500/60 bg-muted/60 px-2.5 py-2 font-mono text-[11px] leading-[1.6]">
+                                    {col.explicacao.formula}
+                                  </div>
+                                </div>
+
+                                {!!col.explicacao.condicoes?.length && (
+                                  <div>
+                                    <p className="mb-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+                                      Condições
+                                    </p>
+                                    <ul className="space-y-1">
+                                      {col.explicacao.condicoes.map((c) => (
+                                        <li key={c} className="flex gap-2 leading-snug">
+                                          <span
+                                            aria-hidden
+                                            className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-muted-foreground/60"
+                                          />
+                                          <span className="min-w-0">{c}</span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                )}
+
+                                {col.explicacao.nota && (
+                                  <p className="leading-snug text-muted-foreground italic">
+                                    {col.explicacao.nota}
+                                  </p>
+                                )}
+                              </div>
+
+                              {onExplicarCelula && (
+                                <p className="border-t bg-muted/30 px-3.5 py-2 text-[11px] leading-snug text-muted-foreground">
+                                  Clique numa célula desta coluna para ver o cálculo com os números
+                                  da linha.
+                                </p>
+                              )}
+                            </HoverCardContent>
+                          </HoverCard>
+                        ) : (
+                          <Calculator
+                            className="shrink-0 h-3 w-3 text-blue-600 dark:text-blue-400"
+                            aria-label="Campo calculado pelo sistema"
+                          />
+                        ))}
                       {sort.id === col.id && sort.dir === "asc" && (
                         <ArrowUp className="shrink-0 h-3 w-3" />
                       )}
@@ -1190,6 +1291,9 @@ export function DataTable<T>({
                           col.editable &&
                             !isEditing &&
                             "cursor-text hover:ring-1 hover:ring-inset hover:ring-primary/40",
+                          col.computed &&
+                            onExplicarCelula &&
+                            "cursor-help hover:ring-1 hover:ring-inset hover:ring-blue-500/50",
                           isFocused && !isEditing && "ring-2 ring-inset ring-primary/60",
                         )}
                         style={{
@@ -1200,6 +1304,13 @@ export function DataTable<T>({
                         onClick={(e) => {
                           // Always set focused cell on click
                           setFocusedCell({ rowId: rid, colId: col.id });
+                          // Coluna calculada não é editável: o clique fica livre
+                          // para abrir a memória de cálculo daquela linha.
+                          if (col.computed && onExplicarCelula) {
+                            e.stopPropagation();
+                            onExplicarCelula(rid, col.id);
+                            return;
+                          }
                           if (!col.editable || !onCellEdit || isEditing) return;
                           e.stopPropagation();
                           let init = "";

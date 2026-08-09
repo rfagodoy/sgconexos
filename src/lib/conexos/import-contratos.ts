@@ -206,8 +206,16 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
       inicioVigencia: dataISO(g("InicioVigencia")),
       terminoVigencia: dataISO(g("TerminoVigencia")),
       dataAssinatura: dataISO(g("DataAssinatura")),
-      moedaId: moedas.get((g("Moeda") ?? "").trim().toLowerCase()),
-      indiceId: indices.get((g("Indice") ?? "").trim().toLowerCase()),
+      // Moeda é atributo do CONTRATO e a planilha traz uma coluna só — os dois
+      // contratos que a linha possa criar (SA e Venda) recebem o mesmo valor.
+      // Por isso não usa `g()`, que prefixaria com o grupo.
+      moedaId: moedas.get((c.moeda ?? "").trim().toLowerCase()),
+      // Índice de reajuste pertence SÓ ao contrato de Serviços Artísticos —
+      // contrato de Venda não reajusta por índice. Mesma lógica do CONTRATANTE
+      // acima: campo que não é do tipo não é lido, nem que a planilha traga a
+      // coluna à mão.
+      indiceId:
+        grp === "contratoSa" ? indices.get((g("Indice") ?? "").trim().toLowerCase()) : undefined,
       paisId: paises.get((g("Pais") ?? "").trim().toLowerCase()),
       observacoes: (g("Observacoes") ?? "").trim() || undefined,
       partes,
@@ -366,7 +374,7 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
         suseLicenciamento: c.contratoVendaNumeroSUse,
       };
       if ([vb, tc, ded, pv, pvp].some((x) => x != null)) {
-        const nomeMoeda = (c.contratoVendaMoeda ?? "").trim().toLowerCase();
+        const nomeMoeda = (c.moeda ?? "").trim().toLowerCase();
         const isBRL = nomeMoeda === "brl" || nomeMoeda.includes("real");
         const bruto = calcValorBruto(vb ?? 0, tc ?? 0, isBRL);
         extraVenda = {
