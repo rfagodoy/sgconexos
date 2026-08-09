@@ -103,6 +103,12 @@ http
       const response = await server.fetch(request, {}, {});
       res.statusCode = response.status;
       let temCacheControl = false;
+      // O entrypoint SSR (src/server.ts) já comprime em fluxo o que vale a pena.
+      // Guardamos a codificação que ele definiu para repassá-la intacta lá
+      // embaixo — comprimir por cima produziria um corpo gzipado DUAS vezes sob
+      // um cabeçalho que declara uma camada só, e o navegador, que descomprime
+      // uma vez, renderiza binário na tela.
+      const encodingDoSsr = response.headers.get("content-encoding");
       for (const [key, value] of response.headers.entries()) {
         // content-encoding/length são recalculados após a compressão.
         const k = key.toLowerCase();
@@ -120,7 +126,10 @@ http
       // Comprime respostas grandes (ex.: "Todos" com centenas de milhares de
       // linhas) quando o cliente aceita gzip — corta o tráfego ~10x.
       const acceptsGzip = (req.headers["accept-encoding"] || "").includes("gzip");
-      if (acceptsGzip && body.length > 1024) {
+      if (encodingDoSsr) {
+        // Já comprimido pelo SSR: repassa como veio, sem uma segunda camada.
+        res.setHeader("Content-Encoding", encodingDoSsr);
+      } else if (acceptsGzip && body.length > 1024) {
         body = await gzipAsync(body);
         res.setHeader("Content-Encoding", "gzip");
       }
