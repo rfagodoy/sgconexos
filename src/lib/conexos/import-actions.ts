@@ -46,12 +46,12 @@ function novoImportId(): string {
 export interface ResumoImportacao {
   importId: string;
   totalLinhas: number;
-  /** Linhas sem ID → inclusão. */
+  /** Linhas sem ID → inclusão com id da sequence. */
   inclusoes: number;
-  /** Linhas com ID preenchido → atualização. */
+  /** Linhas com ID que JÁ existe → atualização. */
   atualizacoes: number;
-  /** Linhas cujo ID não existe no banco (erro). */
-  idsDesconhecidos: number;
+  /** Linhas com ID que NÃO existe → inclusão preservando o id informado. */
+  inclusoesComId: number;
   /** Entidades que a carga vai criar (contagens distintas). */
   produtosNovos: number;
   pessoasNovas: number;
@@ -59,8 +59,11 @@ export interface ResumoImportacao {
   pendencias: Array<{ linha: number; campo?: string; mensagem: string }>;
   totalPendencias: number;
   /**
-   * Linhas com ID preenchido, incluindo as de ID inexistente. É o número que a
-   * tela usa para AVISAR que a carga vai alterar dado existente.
+   * Linhas que vão ALTERAR dado existente. É o número que a tela usa no aviso, e
+   * hoje é igual a `atualizacoes`: id inexistente virou inclusão e não altera
+   * nada. O campo continua separado porque o aviso fala de risco, não de
+   * roteamento — se amanhã outra situação passar a alterar registro, ela entra
+   * aqui sem mexer na contagem de atualizações.
    */
   atualizacoesPedidas: number;
   /** Prévia das primeiras linhas. */
@@ -121,7 +124,7 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
           totalLinhas: 0,
           inclusoes: 0,
           atualizacoes: 0,
-          idsDesconhecidos: 0,
+          inclusoesComId: 0,
           produtosNovos: 0,
           pessoasNovas: 0,
           pendencias: [],
@@ -159,15 +162,18 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
     [importId],
   );
 
+  // Três destinos, não dois. Id preenchido que não existe no banco deixou de ser
+  // erro: vira inclusão COM aquele id (carga histórica preserva a numeração do
+  // sistema legado). Ver `aplicarConexos`.
   const cont = await queryOne<{
     inclusoes: number;
     atualizacoes: number;
-    ids_desconhecidos: number;
+    inclusoes_com_id: number;
   }>(
     `select
        sum(case when l.conexo_id is null then 1 else 0 end) as inclusoes,
        sum(case when l.conexo_id is not null and c.id is not null then 1 else 0 end) as atualizacoes,
-       sum(case when l.conexo_id is not null and c.id is null then 1 else 0 end) as ids_desconhecidos
+       sum(case when l.conexo_id is not null and c.id is null then 1 else 0 end) as inclusoes_com_id
      from conexos_import_linhas l
      left join conexos c on c.id = l.conexo_id
      where l.import_id = @p0`,
@@ -224,8 +230,8 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
     totalLinhas: Number(cab?.total_linhas ?? 0),
     inclusoes: Number(cont?.inclusoes ?? 0),
     atualizacoes: Number(cont?.atualizacoes ?? 0),
-    atualizacoesPedidas: Number(cont?.atualizacoes ?? 0) + Number(cont?.ids_desconhecidos ?? 0),
-    idsDesconhecidos: Number(cont?.ids_desconhecidos ?? 0),
+    atualizacoesPedidas: Number(cont?.atualizacoes ?? 0),
+    inclusoesComId: Number(cont?.inclusoes_com_id ?? 0),
     produtosNovos: Number(novos?.produtos_novos ?? 0),
     pessoasNovas: Number(novos?.pessoas_novas ?? 0),
     pendencias: pend.map((p) => ({
@@ -367,7 +373,9 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
             `${cc.pessoas} pessoa(s), ${cc.funcoes} função(ões)`,
         );
       if (atualizacao.idsDesconhecidos > 0)
-        partes.push(`${atualizacao.idsDesconhecidos} ID(s) inexistente(s) não aplicado(s)`);
+        partes.push(
+          `${atualizacao.idsDesconhecidos} linha(s) com ID inexistente que não puderam ser criadas`,
+        );
 
       auditId = `au-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
       await execute(

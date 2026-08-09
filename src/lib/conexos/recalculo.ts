@@ -35,8 +35,8 @@ import { CALC_PERSISTIDAS, COLUNA_BUSCA, buildCalcApplies, buscaExpr } from "./c
  * JOINs de que a cadeia precisa. É um subconjunto do FROM da grade: os níveis
  * k0..k6 só tocam c, p, csa, cv, lic, rx, fn, sp e od.
  */
-const FROM_CALC = `
-  from conexos c
+/** Só os JOINs, sem o `from` — o UPDATE por escopo amplo entra pela temporária. */
+const JOINS_CALC = `
   join produtos p on p.id = c.produto_id
   left join contratos csa on csa.id = c.contrato_id
   left join funcoes fn on fn.id = c.funcao_id
@@ -47,6 +47,8 @@ const FROM_CALC = `
   left join origem_despesa od on od.id = c.origem_despesa_id
   left join pessoas pe on pe.id = c.pessoa_id
   left join tipos_obra tob on tob.id = p.tipo_obra_id`;
+
+const FROM_CALC = `from conexos c${JOINS_CALC}`;
 
 const SETS = [
   ...Object.values(CALC_PERSISTIDAS).map((m) => `${m.coluna} = ${m.alias}`),
@@ -143,22 +145,55 @@ export async function recalcularConexos(
   }
 
   const { cond, params } = condicaoDoEscopo(escopo);
-  const pOff = `@p${params.length}`;
-  const pLote = `@p${params.length + 1}`;
-  const janela =
-    `select z.id from conexos z${cond ? ` where ${cond}` : ""} ` +
-    `order by z.id_ordem, z.id offset ${pOff} rows fetch next ${pLote} rows only`;
 
-  let total = 0;
-  for (let offset = 0; ; offset += LOTE_LINHAS) {
-    const escritas = await execute(
-      `update c set ${SETS} ${FROM_CALC}${applies} where c.id in (${janela})`,
-      [...params, offset, LOTE_LINHAS],
-    );
-    total += escritas;
-    if (escritas < LOTE_LINHAS) break;
-  }
-  return total;
+  // O escopo é MATERIALIZADO numa tabela temporária antes do UPDATE, e o laço
+  // dos lotes roda dentro do próprio lote de SQL.
+  //
+  // ⚠️ Isto não é estilo: é a diferença entre segundos e minutos. A forma
+  // anterior — `where c.id in (select … order by … offset/fetch)` — fazia o
+  // otimizador avaliar a cadeia de CROSS APPLY sobre a tabela INTEIRA e só
+  // depois filtrar. Medido com 10 mil conexos numa base de 10 mil:
+  //
+  //     UPDATE … where c.id in (janela), 200 linhas ...... 263s
+  //     UPDATE … where c.id in (janela), 800 linhas ...... 277s   ← não é o volume
+  //     UPDATE … join #alvo, 10.000 linhas ................ 2,6s
+  //
+  // O tempo quase não mudava entre 200 e 800 linhas, o que denuncia que o custo
+  // não vinha das linhas escritas. Com a temporária (chave primária em `n`,
+  // cardinalidade conhecida) o plano vira um seek dirigido pelo alvo.
+  //
+  // O laço fica no servidor porque a temporária vive na CONEXÃO: um laço em
+  // TypeScript mandaria cada lote pelo pool, e o segundo poderia cair noutra
+  // conexão, onde `#alvo` não existe. Cada UPDATE é autocommit — nenhuma
+  // transação longa segurando lock, que é o que o lote sempre evitou.
+  const [linha] = await query<{ total: number }>(
+    `if object_id('tempdb..#alvo') is not null drop table #alvo;
+     create table #alvo (n bigint not null primary key, id nvarchar(150) not null unique);
+     insert into #alvo (n, id)
+       select row_number() over (order by z.id_ordem, z.id), z.id
+         from conexos z${cond ? ` where ${cond}` : ""};
+
+     -- O laço anda pelo TAMANHO DO ALVO, não pelo que cada lote escreveu.
+     -- Parar no primeiro lote que escreve menos que o pedido parece equivalente
+     -- e não é: o join com produtos é INNER, então um conexo sem produto faria
+     -- a varredura terminar no meio, deixando o resto com valor velho -- em
+     -- silêncio, que e o pior jeito de errar aqui.
+     declare @off bigint = 0, @total bigint = 0;
+     declare @max bigint = (select isnull(max(n), 0) from #alvo);
+     while @off < @max
+     begin
+       update c set ${SETS}
+         from conexos c
+         join #alvo a on a.id = c.id and a.n > @off and a.n <= @off + ${LOTE_LINHAS}
+         ${JOINS_CALC}${applies};
+       set @total = @total + @@rowcount;
+       set @off = @off + ${LOTE_LINHAS};
+     end
+     drop table #alvo;
+     select @total as total;`,
+    params,
+  );
+  return linha?.total ?? 0;
 }
 
 /**

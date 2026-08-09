@@ -111,6 +111,7 @@ export interface ResultadoConexos {
  * tela, para os ids da importação não colidirem com os da inclusão manual.
  */
 async function reservarIds(quantidade: number): Promise<number> {
+  if (quantidade <= 0) return 0;
   const row = await queryOne<{ primeiro: number | string }>(
     `declare @first sql_variant;
      exec sys.sp_sequence_get_range
@@ -123,20 +124,75 @@ async function reservarIds(quantidade: number): Promise<number> {
   return Number(row?.primeiro ?? 0);
 }
 
+/** Só dígitos: é o domínio de id que a sequence produz. Ver `idDeclarado`. */
+const SO_DIGITOS = /^\d+$/;
+
+/**
+ * Empurra a sequence para depois do maior id informado na planilha.
+ *
+ * ⚠️ Isto não é higiene, é o que impede uma falha adiada. Entrando o id 187593
+ * numa base com a sequence em 1, as inclusões automáticas seguintes recebem
+ * 1, 2, 3… e quebram com violação de chave primária ao chegar num id que a
+ * carga já ocupou — semanas depois, longe da importação que causou.
+ *
+ * `RESTART WITH` só é emitido quando a sequence está ATRÁS: recuá-la seria pior
+ * que não fazer nada.
+ */
+async function empurrarSequence(maiorIdInformado: number): Promise<number | null> {
+  if (!Number.isFinite(maiorIdInformado) || maiorIdInformado <= 0) return null;
+  const row = await queryOne<{ atual: number | string | null }>(
+    `select convert(bigint, current_value) as atual
+       from sys.sequences where name = 'conexos_id_seq'`,
+  );
+  const atual = Number(row?.atual ?? 0);
+  if (atual > maiorIdInformado) return null;
+  const novo = maiorIdInformado + 1;
+  // `ALTER SEQUENCE` não aceita parâmetro; o valor é um inteiro que acabou de
+  // ser validado por `SO_DIGITOS` e convertido por `Number`.
+  await execute(`alter sequence conexos_id_seq restart with ${novo}`);
+  return novo;
+}
+
 export async function aplicarConexos(importId: string): Promise<ResultadoConexos> {
   const agora = new Date();
 
-  // Só entram linhas de INCLUSÃO (sem id na planilha) que chegaram com produto
-  // resolvido — sem produto não há conexo possível.
+  // Entram as linhas de INCLUSÃO que chegaram com produto resolvido — sem
+  // produto não há conexo possível. São dois casos:
+  //
+  //   • id em branco ................ inclusão com id da sequence
+  //   • id preenchido que NÃO existe . inclusão COM O ID INFORMADO
+  //
+  // O segundo caso existe para a carga histórica: o gabarito traz os números do
+  // sistema legado, esparsos, e eles têm de ser preservados. Antes essas linhas
+  // eram recusadas com "ID não existe".
+  //
+  // Id preenchido que JÁ existe não entra aqui: é atualização, tratada por
+  // `aplicarAtualizacoes`.
   const alvo = `from conexos_import_linhas l
-     where l.import_id = @p0 and l.conexo_id is null and l.r_produto_id is not null`;
+     where l.import_id = @p0 and l.r_produto_id is not null
+       and (l.conexo_id is null
+            or not exists (select 1 from conexos c where c.id = l.conexo_id))`;
   const total = Number(
     (await queryOne<{ n: number }>(`select count(*) as n ${alvo}`, [importId]))?.n ?? 0,
   );
   if (total === 0) return { criados: 0, ignorados: 0, problemas: 0 };
 
-  const primeiroId = await reservarIds(total);
-  let proximo = primeiroId;
+  // A sequence só cobre as linhas SEM id informado. Reservar para todas gastaria
+  // faixa à toa e abriria buraco na numeração.
+  const semId = Number(
+    (
+      await queryOne<{ n: number }>(`select count(*) as n ${alvo} and l.conexo_id is null`, [
+        importId,
+      ])
+    )?.n ?? 0,
+  );
+  let proximo = await reservarIds(semId);
+
+  // Ids informados já usados nesta carga: a planilha pode repetir o mesmo número
+  // em duas linhas, e sem esta checagem o segundo estouraria a chave primária no
+  // meio do bulk insert — derrubando o lote inteiro, não só a linha ruim.
+  const idsInformados = new Set<string>();
+  let maiorInformado = 0;
 
   // Lookups por linha vêm dos mapas montados nas etapas anteriores.
   const mapaDe = async (tipo: string) =>
@@ -163,6 +219,7 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
   for (let offset = 0; ; offset += LOTE) {
     const linhas = await query<{
       linha: number;
+      conexo_id: string | null;
       celulas: string;
       origem_despesa: string | null;
       r_produto_id: string;
@@ -174,7 +231,7 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
       r_licenciamento_id: string | null;
       r_reexibicao_id: string | null;
     }>(
-      `select l.linha, l.celulas, l.origem_despesa, l.r_produto_id, l.r_pessoa_id,
+      `select l.linha, l.conexo_id, l.celulas, l.origem_despesa, l.r_produto_id, l.r_pessoa_id,
               l.r_empresa_id, l.r_funcao_id, l.r_contrato_sa_id, l.r_elenco_item_id,
               l.r_licenciamento_id, l.r_reexibicao_id
          ${alvo}
@@ -208,13 +265,39 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
         continue;
       }
 
+      // ── Id: o informado na planilha, ou o próximo da sequence ──────────────
+      // Fica DEPOIS da checagem de origem de propósito: linha recusada ali não
+      // é inserida, e marcar o id como usado faria uma linha boa mais adiante,
+      // com o mesmo número, ser recusada como duplicada.
+      const informado = (l.conexo_id ?? "").trim();
+      let id: string;
+      if (informado) {
+        const recusa = !SO_DIGITOS.test(informado)
+          ? `ID "${informado}" não é numérico. O ID de conexo aceita só dígitos — é o mesmo domínio que o sistema gera.`
+          : !Number.isSafeInteger(Number(informado))
+            ? `ID "${informado}" é grande demais para ser tratado com segurança.`
+            : idsInformados.has(informado)
+              ? `ID "${informado}" aparece em mais de uma linha desta planilha. Cada conexo novo precisa de um ID único.`
+              : null;
+        if (recusa) {
+          ignorados++;
+          pendencias.push([importId, l.linha, null, "id", recusa]);
+          continue;
+        }
+        idsInformados.add(informado);
+        maiorInformado = Math.max(maiorInformado, Number(informado));
+        id = informado;
+      } else {
+        id = String(proximo++);
+      }
+
       const { campos, problemas } = camposEscalaresDeCelulas(c);
       for (const p of problemas) {
         pendencias.push([importId, l.linha, null, p.campo, p.mensagem]);
       }
 
       const valores: Record<string, unknown> = {
-        id: String(proximo++),
+        id,
         produto_id: l.r_produto_id,
         origem,
         criado_em: agora,
@@ -261,6 +344,14 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
         pendencias.slice(i, i + 20_000),
       );
     }
+  }
+
+  // Depois de gravar, e só depois: a sequence tem de ficar à frente de todo id
+  // que a planilha trouxe, senão a próxima inclusão automática caminha para
+  // cima de um id já ocupado. Ver `empurrarSequence`.
+  const sequenceEm = await empurrarSequence(maiorInformado);
+  if (sequenceEm) {
+    console.log(`[import] sequence de conexos empurrada para ${sequenceEm}`);
   }
 
   await gravarMapa(importId, "conexoNovo", conexoPorLinha);

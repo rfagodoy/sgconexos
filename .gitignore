@@ -37,3 +37,5 @@ dist-ssr
 !.env.example
 server-out.txt
 server-err.txt
+# Saída do servidor de PRD rodando destacado (start-server.mjs)
+prd-server.log*

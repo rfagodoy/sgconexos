@@ -25,6 +25,9 @@ export const UNIFICADAS_ANTIGAS: Record<string, string> = {
   // Moeda: atributo do contrato. A leitura dá precedência ao contrato de
   // venda, então a preferência do lado da venda é a que se promove.
   contratoVendaMoeda: "moeda",
+  // Data de assinatura: idem — atributo do contrato, leitura com precedência
+  // do de venda, então é a preferência do lado da venda que se promove.
+  contratoVendaDataAssinatura: "dataAssinatura",
   licenciamentoOrcamento: "orcamento",
   licenciamentoOrdem: "ordem",
   licenciamentoDataBase: "dataBase",
@@ -34,6 +37,7 @@ export const UNIFICADAS_ANTIGAS: Record<string, string> = {
 /** Ids antigos do lado da reexibição: sem par para herdar, são removidos. */
 export const UNIFICADAS_DESCARTADAS = new Set([
   "contratoSaMoeda",
+  "contratoSaDataAssinatura",
   "reexibicaoOrcamento",
   "reexibicaoOrdem",
   "reexibicaoDataBase",

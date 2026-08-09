@@ -275,12 +275,22 @@ export function dadosPessoaDeCelulas(
   const get = (sufixo: string) => (celulas[`${prefixo}${sufixo}`] ?? "").trim();
   const u = (s: string) => (s ? s : undefined);
   const tel = (s: string) => (s ? splitTelefones(s) : undefined);
+  const cnpj = u(get("Cnpj"));
+  const cpf = u(get("Cpf"));
+  const numeroIdentificacao = u(get("NumeroIdentificacao"));
   return {
     nome,
-    tipoCadastro: parseTipoCadastro(get("TipoCadastro")),
-    cnpj: u(get("Cnpj")),
-    cpf: u(get("Cpf")),
-    numeroIdentificacao: u(get("NumeroIdentificacao")),
+    // Sem a coluna "Tipo de cadastro", o tipo sai do DOCUMENTO que veio. Antes
+    // caía num padrão fixo PJ_BRASILEIRA lá na gravação, e uma pessoa física
+    // com CPF era cadastrada como pessoa jurídica — errado na tela e, pior, na
+    // chave de deduplicação, que é montada por TIPO + documento: a mesma pessoa
+    // voltava a ser criada na carga seguinte.
+    tipoCadastro:
+      parseTipoCadastro(get("TipoCadastro")) ??
+      (cnpj ? "PJ_BRASILEIRA" : cpf ? "PF_BRASILEIRA" : undefined),
+    cnpj,
+    cpf,
+    numeroIdentificacao,
     codigoSap: u(get("CodigoSap")),
     email: u(get("Email")),
     dataNascimento: u(parseDateISO(get("DataNascimento")) ?? ""),

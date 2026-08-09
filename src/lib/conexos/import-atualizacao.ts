@@ -93,7 +93,7 @@ interface Campo {
  * DATE_IMPORT_COLS vira `data` e as colunas de lista viram `lookup` (a planilha
  * traz o NOME; o id sai do mapa que `aplicarLookups` gravou).
  */
-const CAMPOS: Record<string, Campo> = {
+export const CAMPOS: Record<string, Campo> = {
   // ── CONEXO ────────────────────────────────────────────────────────────────
   papel: { alvo: "conexo", coluna: "papel", tipo: "texto" },
   dataBaseAtualizacao: { alvo: "conexo", coluna: "data_base_atualizacao", tipo: "data" },
@@ -143,7 +143,9 @@ const CAMPOS: Record<string, Campo> = {
   numeroContratoSUse: { alvo: "contratoSa", coluna: "numero_contrato_suse", tipo: "texto" },
   contratoSaInicioVigencia: { alvo: "contratoSa", coluna: "inicio_vigencia", tipo: "data" },
   contratoSaTerminoVigencia: { alvo: "contratoSa", coluna: "termino_vigencia", tipo: "data" },
-  contratoSaDataAssinatura: { alvo: "contratoSa", coluna: "data_assinatura", tipo: "data" },
+  // Data de assinatura é do CONTRATO: grava no de venda quando existe, senão no
+  // de SA — mesma precedência com que a coluna é lida. Ver `moeda`, logo abaixo.
+  dataAssinatura: { alvo: "contrato", coluna: "data_assinatura", tipo: "data" },
   contratoSaIndice: {
     alvo: "contratoSa",
     coluna: "indice_reajuste_id",
@@ -166,7 +168,6 @@ const CAMPOS: Record<string, Campo> = {
   },
   contratoVendaInicioVigencia: { alvo: "contratoVenda", coluna: "inicio_vigencia", tipo: "data" },
   contratoVendaTerminoVigencia: { alvo: "contratoVenda", coluna: "termino_vigencia", tipo: "data" },
-  contratoVendaDataAssinatura: { alvo: "contratoVenda", coluna: "data_assinatura", tipo: "data" },
   // Moeda é do CONTRATO: grava no de venda quando existe, senão no de SA —
   // mesma precedência com que a coluna é lida.
   moeda: { alvo: "contrato", coluna: "moeda_id", tipo: "lookup", mapa: "moeda" },
@@ -375,6 +376,21 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
          left join conexos c on c.id = l.conexo_id
          left join licenciamentos lic on lic.id = c.licenciamento_id
         where l.import_id = @p0 and l.conexo_id is not null
+          -- Conexo CRIADO por esta mesma carga não é atualização.
+          --
+          -- O casamento é pelo ID criado (m.valor), não pela linha que o criou,
+          -- e isso cobre dois casos:
+          --   1. a própria linha da inclusão, que chega aqui com o conexo já
+          --      gravado e passaria por "existe" — seria reaplicada sobre si
+          --      mesma, gravando rastro em conexos_import_alteracoes e sujando
+          --      o desfazer com um "valor anterior" que nunca existiu;
+          --   2. outra linha repetindo o MESMO id. Ela já foi recusada na
+          --      inclusão como duplicada, e o usuário viu a pendência; deixá-la
+          --      virar atualização silenciosa contrariaria o que foi avisado.
+          and not exists (
+            select 1 from conexos_import_mapa m
+             where m.import_id = l.import_id and m.tipo = 'conexoNovo'
+               and m.valor = l.conexo_id)
         order by l.linha offset ${offset} rows fetch next ${LOTE} rows only`,
       [importId],
     );
@@ -382,8 +398,19 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
 
     for (const l of linhasLote) {
       if (!l.existe) {
+        // Chegar aqui ficou raro: id inexistente normalmente vira INCLUSÃO com
+        // aquele id. Sobra quem não pôde ser criado — linha sem produto
+        // resolvido, sem origem decidível ou com id recusado —, e nesses casos
+        // o motivo real já está registrado como pendência pela fase anterior.
         idsDesconhecidos++;
-        pendencias.push([importId, l.linha, null, "id", `Conexo "${l.conexo_id}" não existe.`]);
+        pendencias.push([
+          importId,
+          l.linha,
+          null,
+          "id",
+          `Conexo "${l.conexo_id}" não existe e não pôde ser criado. ` +
+            `Confira as outras pendências desta linha.`,
+        ]);
         continue;
       }
       linhas++;

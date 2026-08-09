@@ -115,6 +115,7 @@ import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
@@ -146,7 +147,13 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 // ─── EXPORT / IMPORT XLS ─────────────────────────────────────────────────────
-import { downloadConexosXLSX } from "@/lib/conexos/export-xlsx";
+import {
+  downloadConexosXLSX,
+  colunasDoModelo,
+  comNomeDePessoa,
+  type ExportCol,
+  type ModoExport,
+} from "@/lib/conexos/export-xlsx";
 import {
   CONVENCOES,
   formulaDe,
@@ -846,10 +853,13 @@ function ConexosPage() {
         editable: true,
       },
       {
-        id: "contratoSaDataAssinatura",
-        header: "Data de assinatura (SA)",
+        // Data de assinatura é atributo do CONTRATO, não do tipo: o cadastro
+        // tem um campo só. Venda tem precedência; sem contrato de venda,
+        // mostra a do SA. Mesma regra da Moeda, logo abaixo.
+        id: "dataAssinatura",
+        header: "Data de assinatura",
         type: "date",
-        accessor: (r) => r.contratoSaDataAssinatura,
+        accessor: (r) => r.dataAssinatura,
         width: 180,
         editable: true,
       },
@@ -996,14 +1006,6 @@ function ConexosPage() {
         header: "Término da vigência (Venda)",
         type: "date",
         accessor: (r) => r.contratoVendaTerminoVigencia,
-        width: 190,
-        editable: true,
-      },
-      {
-        id: "contratoVendaDataAssinatura",
-        header: "Data de assinatura (Venda)",
-        type: "date",
-        accessor: (r) => r.contratoVendaDataAssinatura,
         width: 190,
         editable: true,
       },
@@ -1403,13 +1405,13 @@ function ConexosPage() {
         "PRODUTO",
       ],
       [
-        /^(numeroContrato|numeroContratoSUse|contratante|contratada|interveniente|contratoSaTipo|contratoSaInicioVigencia|contratoSaTerminoVigencia|contratoSaDataAssinatura|contratoSaIndice|contratoSaPais|contratoSaPercReexibicao|contratoSaPercReexibicaoParcial|contratoSaObservacoes)$/,
+        /^(numeroContrato|numeroContratoSUse|contratante|contratada|interveniente|contratoSaTipo|contratoSaInicioVigencia|contratoSaTerminoVigencia|dataAssinatura|contratoSaIndice|contratoSaPais|contratoSaPercReexibicao|contratoSaPercReexibicaoParcial|contratoSaObservacoes)$/,
         "CONTRATO",
       ],
       [/^(participante)$/, "PESSOA"],
       [/^(funcao|considerarFuncao|papel)$/, "ELENCO"],
       [
-        /^(contratoVendaInstrumento|contratoVendaNumeroSUse|contratoVendaTipo|contratoVendaInicioVigencia|contratoVendaTerminoVigencia|contratoVendaDataAssinatura|contratoVendaPais|moeda|contratoVendaVendaBruta|contratoVendaTaxaConversao|contratoVendaDeducoes|contratoVendaValorBruto|contratoVendaValorLiquido|contratoVendaPercVenda|contratoVendaPercVendaParcial|contratoVendaObservacoes|orcamento|ordem|dataBase|observacoes)$/,
+        /^(contratoVendaInstrumento|contratoVendaNumeroSUse|contratoVendaTipo|contratoVendaInicioVigencia|contratoVendaTerminoVigencia|contratoVendaPais|moeda|contratoVendaVendaBruta|contratoVendaTaxaConversao|contratoVendaDeducoes|contratoVendaValorBruto|contratoVendaValorLiquido|contratoVendaPercVenda|contratoVendaPercVendaParcial|contratoVendaObservacoes|orcamento|ordem|dataBase|observacoes)$/,
         "LICENCIAMENTO",
       ],
       [/^(dataReexibicao|capitulosReexibidos)$/, "REEXIBICAO"],
@@ -1684,13 +1686,15 @@ function ConexosPage() {
       updateContrato(raw.contratoId, { terminoVigencia: value });
       return;
     }
-    if (colId === "contratoSaDataAssinatura") {
-      updateContrato(raw.contratoId, { dataAssinatura: value });
+    // Data de assinatura e Moeda são do CONTRATO. Gravam no MESMO contrato de
+    // onde a coluna lê: o de venda quando existe, senão o de serviços
+    // artísticos. Ler de um e gravar no outro faria a célula "não obedecer" à
+    // própria edição.
+    if (colId === "dataAssinatura") {
+      const alvo = vendaContratoId() ?? raw.contratoId;
+      if (alvo) updateContrato(alvo, { dataAssinatura: value });
       return;
     }
-    // Moeda é do CONTRATO. Grava no MESMO contrato de onde a coluna lê:
-    // o de venda quando existe, senão o de serviços artísticos. Ler de um e
-    // gravar no outro faria a célula "não obedecer" à própria edição.
     if (colId === "moeda") {
       if (!value) return;
       const cidVenda = vendaContratoId();
@@ -1809,7 +1813,6 @@ function ConexosPage() {
       [
         "contratoVendaInicioVigencia",
         "contratoVendaTerminoVigencia",
-        "contratoVendaDataAssinatura",
         "contratoVendaPais",
         "contratoVendaObservacoes",
         "contratoVendaVendaBruta",
@@ -1827,9 +1830,6 @@ function ConexosPage() {
           return;
         case "contratoVendaTerminoVigencia":
           updateContrato(cid, { terminoVigencia: value });
-          return;
-        case "contratoVendaDataAssinatura":
-          updateContrato(cid, { dataAssinatura: value });
           return;
         case "contratoVendaPais":
           updateContrato(cid, { paisOrigemId: (value as string) || undefined });
@@ -1941,10 +1941,9 @@ function ConexosPage() {
     "dataReexibicao",
     "contratoSaInicioVigencia",
     "contratoSaTerminoVigencia",
-    "contratoSaDataAssinatura",
     "contratoVendaInicioVigencia",
     "contratoVendaTerminoVigencia",
-    "contratoVendaDataAssinatura",
+    "dataAssinatura",
   ]);
 
   const applyImportedCell = (
@@ -2074,9 +2073,41 @@ function ConexosPage() {
   }, []);
 
   // ── EXPORTAÇÃO XLS ────────────────────────────────────────────────────────
-  // Exporta TODAS as linhas do filtro atual (não só a página) — buscadas no
-  // servidor com o mesmo filtro/ordenação da grade.
-  const exportar = async () => {
+  //
+  // Dois propósitos, dois arquivos. Quem decide inclusão x atualização na
+  // reimportação é a coluna ID, e antes o mesmo arquivo trazia as duas coisas:
+  // linhas reais com ID e dez linhas vazias no rodapé. Agora a intenção é
+  // escolhida no menu.
+  //
+  //   "dados"  — as linhas do filtro atual, com ID, sem linha em branco.
+  //   "modelo" — nenhuma linha, nenhuma coluna calculada, sem proteção.
+  //
+  const paraExportCol = (c: ColumnDef<ConexoRow>): ExportCol => ({
+    id: c.id,
+    header: c.header,
+    getValue: c.accessor,
+    editable: c.editable === true,
+    computed: c.computed === true,
+    type: c.type,
+  });
+
+  const exportar = async (modo: ModoExport = "dados") => {
+    const hoje = new Date().toISOString().slice(0, 10);
+
+    const visiveis = columns.map(paraExportCol);
+    const universo = allColumns.map(paraExportCol);
+
+    // O modelo não leva dado nenhum — nem vale ir ao servidor buscar linha.
+    if (modo === "modelo") {
+      await downloadConexosXLSX(
+        `modelo-conexos-${hoje}.xlsx`,
+        [],
+        comNomeDePessoa(colunasDoModelo(visiveis, universo), universo),
+        "modelo",
+      );
+      return;
+    }
+
     const cleanFilters = Object.fromEntries(
       Object.entries(filters).filter(([, v]) => !!v),
     ) as Record<string, FilterValue>;
@@ -2104,16 +2135,10 @@ function ConexosPage() {
       if (res.rows.length < LOAD_ALL_CHUNK) break;
     }
     await downloadConexosXLSX(
-      `conexos-${new Date().toISOString().slice(0, 10)}.xlsx`,
+      `conexos-${hoje}.xlsx`,
       data,
-      columns.map((c) => ({
-        id: c.id,
-        header: c.header,
-        getValue: c.accessor,
-        editable: c.editable === true,
-        computed: c.computed === true,
-        type: c.type,
-      })),
+      comNomeDePessoa(visiveis, universo),
+      "dados",
     );
   };
 
@@ -2165,14 +2190,15 @@ function ConexosPage() {
         await cancelarImportacao({ data: { importId: resumo.importId } });
         return;
       }
-      // Linhas com ID preenchido ALTERAM cadastro existente. Não recusamos mais
-      // a carga, mas o aviso vai antes do diálogo: é a única etapa da importação
-      // que sobrescreve dado, e o usuário decide com o número na frente.
-      if (resumo.idsDesconhecidos > 0) {
-        toast.warning(
-          `${resumo.idsDesconhecidos.toLocaleString("pt-BR")} linha(s) têm ID de conexo que não ` +
-            `existe no banco e não serão aplicadas. Confira a coluna ID.`,
-          { duration: 15000 },
+      // ID informado que não existe no banco deixou de ser erro: a linha é
+      // INCLUÍDA preservando aquele número, que é o que a carga histórica
+      // precisa. Informa, não alarma — quem alarma é o aviso de atualização,
+      // logo adiante, porque ali sim há dado sendo sobrescrito.
+      if (resumo.inclusoesComId > 0) {
+        toast.info(
+          `${resumo.inclusoesComId.toLocaleString("pt-BR")} linha(s) trazem ID que ainda não ` +
+            `existe: serão INCLUÍDAS com esse mesmo ID.`,
+          { duration: 12000 },
         );
       }
       if (resumo.totalLinhas === 0) {
@@ -2246,7 +2272,10 @@ function ConexosPage() {
       if (r.produtos > 0) msg += `, ${r.produtos.toLocaleString("pt-BR")} produto(s) novo(s)`;
       if (r.pessoas > 0) msg += `, ${r.pessoas.toLocaleString("pt-BR")} pessoa(s) nova(s)`;
       if (r.ignorados > 0) msg += ` — ${r.ignorados} linha(s) ignorada(s)`;
-      if (r.idsDesconhecidos > 0) msg += ` — ${r.idsDesconhecidos} ID(s) inexistente(s)`;
+      // Resíduo: ID inexistente que também não pôde virar inclusão (linha sem
+      // produto resolvido, sem origem decidível ou com ID recusado).
+      if (r.idsDesconhecidos > 0)
+        msg += ` — ${r.idsDesconhecidos} linha(s) com ID inexistente que não puderam ser criadas`;
       toast.success(`${msg}. Aplicar levou ${seg}s.`, { duration: 15000 });
 
       // Alterar cadastro compartilhado reflete em conexos que não estavam na
@@ -2373,22 +2402,45 @@ function ConexosPage() {
               </SelectContent>
             </Select>
 
-            {canExportar && (
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="outline" size="sm" onClick={exportar}>
-                      <Download className="mr-1 h-4 w-4" /> Exportar XLS
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>
-                      Exporta os registros visíveis. Células brancas são editáveis; cinzas são
-                      somente leitura. Use "Importar XLS" para reimportar com alterações.
-                    </p>
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
+            {(canExportar || canImportar) && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm">
+                    <Download className="mr-1 h-4 w-4" /> Exportar XLS
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-80">
+                  <DropdownMenuLabel>O que você vai fazer com a planilha?</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {/* Exportar DADOS é ver o conteúdo da base: exige permissão de
+                      exportação. O modelo em branco não carrega dado nenhum —
+                      é insumo de importação, e quem importa precisa dele. */}
+                  {canExportar && (
+                    <DropdownMenuItem
+                      className="flex-col items-start gap-0.5"
+                      onSelect={() => void exportar("dados")}
+                    >
+                      <span className="font-medium">Dados atuais — para atualizar</span>
+                      <span className="text-muted-foreground text-xs">
+                        Os registros do filtro atual, cada um com seu ID. Reimportar altera esses
+                        registros; não cria novos.
+                      </span>
+                    </DropdownMenuItem>
+                  )}
+                  {canImportar && (
+                    <DropdownMenuItem
+                      className="flex-col items-start gap-0.5"
+                      onSelect={() => void exportar("modelo")}
+                    >
+                      <span className="font-medium">Modelo em branco — para incluir</span>
+                      <span className="text-muted-foreground text-xs">
+                        Sem dados. Obrigatórias em laranja; calculadas em cinza, preenchidas pelo
+                        sistema. Traz 1.000 linhas formatadas — dá para colar mais abaixo.
+                      </span>
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
 
             {canImportar && (
@@ -2672,7 +2724,14 @@ function ConexosPage() {
                   — 0,44 GB de JSON para uma carga de 200 mil. */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                 {[
-                  ["Conexos a criar", importResumo.inclusoes, "text-primary"],
+                  // Criar é criar, com id da sequence ou com o id que a planilha
+                  // trouxe. Somar os dois aqui evita o "0 a criar" que travava o
+                  // botão numa carga histórica, em que TODA linha traz id.
+                  [
+                    "Conexos a criar",
+                    importResumo.inclusoes + importResumo.inclusoesComId,
+                    "text-primary",
+                  ],
                   [
                     "Conexos a ATUALIZAR",
                     importResumo.atualizacoes,
@@ -2716,12 +2775,22 @@ function ConexosPage() {
                     <strong>todos os conexos</strong> que compartilham esse cadastro, não só para as
                     linhas da planilha. Dá para reverter depois pelo rastro da carga.
                   </p>
-                  {importResumo.idsDesconhecidos > 0 && (
-                    <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
-                      {importResumo.idsDesconhecidos.toLocaleString("pt-BR")} dessas linhas têm ID
-                      inexistente e serão ignoradas.
-                    </p>
-                  )}
+                </div>
+              )}
+
+              {/* Inclusão com ID informado: não sobrescreve nada, então é
+                  informativa e fica separada do aviso de alteração acima. */}
+              {importResumo.inclusoesComId > 0 && (
+                <div className="mt-4 rounded-lg border border-sky-300/60 bg-sky-50/50 p-3 dark:bg-sky-950/20">
+                  <div className="text-xs font-semibold text-sky-700 dark:text-sky-400">
+                    {importResumo.inclusoesComId.toLocaleString("pt-BR")} linha(s) trazem ID que
+                    ainda não existe e serão INCLUÍDAS com esse mesmo ID
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    É o que preserva a numeração de origem numa carga histórica. A numeração
+                    automática é reposicionada depois do maior ID informado, para as próximas
+                    inclusões não caírem sobre esses números.
+                  </p>
                 </div>
               )}
 
@@ -2808,20 +2877,23 @@ function ConexosPage() {
             {/* Rodapé */}
             <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-6 py-4">
               <p className="text-xs text-muted-foreground">
-                {[
-                  importResumo?.inclusoes
-                    ? `${importResumo.inclusoes.toLocaleString("pt-BR")} ${
-                        importResumo.inclusoes === 1 ? "inclusão" : "inclusões"
-                      }`
-                    : null,
-                  importResumo?.atualizacoes
-                    ? `${importResumo.atualizacoes.toLocaleString("pt-BR")} ${
-                        importResumo.atualizacoes === 1 ? "atualização" : "atualizações"
-                      }`
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(" + ") || "nada a aplicar"}
+                {(() => {
+                  const criar =
+                    (importResumo?.inclusoes ?? 0) + (importResumo?.inclusoesComId ?? 0);
+                  const atualizar = importResumo?.atualizacoes ?? 0;
+                  return (
+                    [
+                      criar
+                        ? `${criar.toLocaleString("pt-BR")} ${criar === 1 ? "inclusão" : "inclusões"}`
+                        : null,
+                      atualizar
+                        ? `${atualizar.toLocaleString("pt-BR")} ${atualizar === 1 ? "atualização" : "atualizações"}`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" + ") || "nada a aplicar"
+                  );
+                })()}
               </p>
               <div className="flex gap-2">
                 <Button
@@ -2831,14 +2903,20 @@ function ConexosPage() {
                 >
                   Cancelar
                 </Button>
-                {/* Uma planilha só de atualizações tem `inclusoes === 0` e é
-                    válida — o botão libera com qualquer uma das duas. */}
+                {/* O botão libera com QUALQUER linha aplicável. São três formas,
+                    e esquecer uma delas trava a importação inteira: planilha só
+                    de atualizações tem `inclusoes === 0`, e carga histórica tem
+                    `inclusoes === 0` E `atualizacoes === 0`, porque toda linha
+                    traz um id que ainda não existe. */}
                 <Button
                   onClick={handleImportConfirm}
                   disabled={
                     importApplying ||
                     !importResumo ||
-                    importResumo.inclusoes + importResumo.atualizacoes === 0
+                    importResumo.inclusoes +
+                      importResumo.inclusoesComId +
+                      importResumo.atualizacoes ===
+                      0
                   }
                   className="min-w-[170px]"
                 >

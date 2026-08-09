@@ -326,6 +326,8 @@ interface AuditSelectRow {
   arquivoHash: string | null;
   erros: number | null;
   avisos: number | null;
+  /** Leitura + aplicação da importação, em ms. Ver migration 007. */
+  duracaoMs: number | null;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -412,6 +414,17 @@ function mapConexo(row: ConexoSelectRow): Conexo {
   };
 }
 
+/** Nomes camelCase que o SELECT da auditoria devolve. */
+type CampoAudit = (typeof AUDIT_COLS)[number][0];
+
+/**
+ * O `satisfies Record<CampoAudit, unknown>` é o que impede o erro que a coluna
+ * "Duração" sofreu: `duracao_ms` era gravada, era selecionada e a tela sabia
+ * exibi-la, mas ESTE mapeamento não a copiava — e como o campo é opcional em
+ * `ConexoAudit`, nada reclamava. A tela mostrava "—" para todo mundo.
+ *
+ * Agora omitir qualquer coluna de `AUDIT_COLS` aqui não compila.
+ */
 function mapAudit(row: AuditSelectRow): ConexoAudit {
   return {
     id: row.id,
@@ -428,7 +441,8 @@ function mapAudit(row: AuditSelectRow): ConexoAudit {
     arquivoHash: row.arquivoHash ?? undefined,
     erros: row.erros ?? undefined,
     avisos: row.avisos ?? undefined,
-  };
+    duracaoMs: row.duracaoMs ?? undefined,
+  } satisfies Record<CampoAudit, unknown> & ConexoAudit;
 }
 
 // Converte o conexo validado num objeto de valores camelCase para escrita.

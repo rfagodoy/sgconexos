@@ -371,16 +371,9 @@ for (let i = 0; i < N; i++) {
   set(linha, "contratoVendaInstrumento", `${PREFIXO}INSTR-${1000 + iCtrV}`);
   set(linha, "numeroContratoSUse", `${PREFIXO}CCT_${400_000 + iCtrS}/01-00`);
   set(linha, "numeroContrato", `${PREFIXO}${100 + (iCtrS % 900)}-${iCtrS % 10}`);
-  set(
-    linha,
-    "contratoVendaDataAssinatura",
-    iso(2016 + (iCtrV % 8), 1 + (iCtrV % 12), 1 + (iCtrV % 28)),
-  );
-  set(
-    linha,
-    "contratoSaDataAssinatura",
-    iso(2016 + (iCtrS % 8), 1 + (iCtrS % 12), 1 + (iCtrS % 28)),
-  );
+  // Coluna unificada: a data de assinatura é do contrato, e a leitura dá
+  // precedência ao de venda — então a semente é a do contrato de venda.
+  set(linha, "dataAssinatura", iso(2016 + (iCtrV % 8), 1 + (iCtrV % 12), 1 + (iCtrV % 28)));
   set(linha, "moeda", "Real");
   set(linha, "contratoSaIndice", escolhe(INDICES, iCtrS));
   set(linha, "territorioExibicao", escolhe(TERRITORIOS, iProd));

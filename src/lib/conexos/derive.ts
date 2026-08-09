@@ -51,7 +51,6 @@ export interface ConexoRow {
   contratoSaTipo: string;
   contratoSaInicioVigencia: string | null;
   contratoSaTerminoVigencia: string | null;
-  contratoSaDataAssinatura: string | null;
   contratoSaIndice: string;
   contratoSaPais: string;
   contratoSaPercReexibicao: number | null;
@@ -93,7 +92,6 @@ export interface ConexoRow {
   contratoVendaTipo: string;
   contratoVendaInicioVigencia: string | null;
   contratoVendaTerminoVigencia: string | null;
-  contratoVendaDataAssinatura: string | null;
   contratoVendaPais: string;
   contratoVendaVendaBruta: number | null;
   contratoVendaTaxaConversao: number | null;
@@ -106,6 +104,9 @@ export interface ConexoRow {
 
   /** Moeda do contrato (Venda tem precedência; senão Serviços Artísticos). */
   moeda: string;
+
+  /** Data de assinatura do contrato — mesma precedência da Moeda. */
+  dataAssinatura: string | null;
 
   // ── LICENCIAMENTO / REEXIBIÇÃO (unificados pela origem) ───────────────────
   // Venda lê do licenciamento; reexibição lê da reexibição. Espelha `LADO` em
@@ -313,7 +314,6 @@ export function buildRow(
     contratoSaTipo: tipoLabel(contrato),
     contratoSaInicioVigencia: contrato?.inicioVigencia || null,
     contratoSaTerminoVigencia: contrato?.terminoVigencia || null,
-    contratoSaDataAssinatura: contrato?.dataAssinatura || null,
     contratoSaIndice: nameOf(deps.indices, contrato?.indiceReajusteId),
     contratoSaPais: nameOf(deps.paises, contrato?.paisOrigemId),
     contratoSaPercReexibicao: contrato?.financeiroServicos?.percentualSobreReexibicao ?? null,
@@ -362,7 +362,6 @@ export function buildRow(
     contratoVendaTipo: tipoLabel(contratoVenda),
     contratoVendaInicioVigencia: contratoVenda?.inicioVigencia || null,
     contratoVendaTerminoVigencia: contratoVenda?.terminoVigencia || null,
-    contratoVendaDataAssinatura: contratoVenda?.dataAssinatura || null,
     contratoVendaPais: nameOf(deps.paises, contratoVenda?.paisOrigemId),
     contratoVendaVendaBruta: contratoVenda?.financeiroVenda?.vendaBruta ?? null,
     contratoVendaTaxaConversao: contratoVenda?.financeiroVenda?.taxaConversao ?? null,
@@ -374,9 +373,11 @@ export function buildRow(
       contratoVenda?.financeiroVenda?.percentualSobreVendaParcial ?? null,
     contratoVendaObservacoes: contratoVenda?.observacoes ?? "",
 
-    // Moeda é do CONTRATO: precedência do de Venda, caindo no de SA — mesma
-    // regra de contratante/contratada. Espelha o COALESCE em columns-sql.ts.
+    // Moeda e Data de assinatura são do CONTRATO: precedência do de Venda,
+    // caindo no de SA — mesma regra de contratante/contratada. Espelham os
+    // COALESCE de columns-sql.ts.
     moeda: nameOf(deps.moedas, contratoVenda?.moedaId ?? contrato?.moedaId),
+    dataAssinatura: contratoVenda?.dataAssinatura || contrato?.dataAssinatura || null,
 
     // Unificados: o lado é escolhido pela origem, nunca pelo que está
     // preenchido — um conexo de venda com reexibição pendurada por engano

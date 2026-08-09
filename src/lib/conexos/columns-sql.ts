@@ -406,7 +406,6 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   contratoSaTipo: ENUM(TIPO_CONTRATO("csa")),
   contratoSaInicioVigencia: DATE("csa.inicio_vigencia"),
   contratoSaTerminoVigencia: DATE("csa.termino_vigencia"),
-  contratoSaDataAssinatura: DATE("csa.data_assinatura"),
   contratoSaIndice: ENUM("isa.nome"),
   contratoSaPais: ENUM("psa.nome"),
   contratoSaPercReexibicao: PERCENT("csa.percentual_sobre_reexibicao"),
@@ -435,7 +434,6 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   contratoVendaTipo: ENUM(TIPO_CONTRATO("cv")),
   contratoVendaInicioVigencia: DATE("cv.inicio_vigencia"),
   contratoVendaTerminoVigencia: DATE("cv.termino_vigencia"),
-  contratoVendaDataAssinatura: DATE("cv.data_assinatura"),
   contratoVendaPais: ENUM("pcv.nome"),
   contratoVendaVendaBruta: MONEY("cv.venda_bruta", true),
   contratoVendaTaxaConversao: NUM("cv.taxa_conversao"),
@@ -468,6 +466,18 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
    * uma célula vazia.
    */
   moeda: ENUM("COALESCE(mcv.nome, msa.nome)"),
+
+  /**
+   * Data de assinatura: mesma história da Moeda. É atributo do CONTRATO — o
+   * cadastro tem um campo só, preenchido igual para Serviços Artísticos e para
+   * Venda —, então "Data de assinatura (SA)" e "(Venda)" eram dois nomes para o
+   * mesmo conceito, e em qualquer conexo pelo menos uma das duas vinha vazia.
+   *
+   * Precedência do contrato de VENDA, caindo no de SA, e não um `CASE` por
+   * origem: um conexo de venda cujo licenciamento ainda não tem contrato de
+   * venda mostra a data do contrato que ele de fato tem.
+   */
+  dataAssinatura: DATE("COALESCE(cv.data_assinatura, csa.data_assinatura)"),
 
   orcamento: ENUM(LADO("ocl.nome", "ocr.nome")),
   ordem: T(LADO("lic.ordem", "rx.ordem")),

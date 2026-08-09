@@ -22,7 +22,9 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
     "Tabela auxiliar Origem da despesa, ou definido pela origem do conexo (Venda/Reexibição).",
   numeroContratoSUse: "Cadastro do Contrato › Nº do contrato (sUse).",
   numeroContrato: "Cadastro do Contrato › Número do contrato.",
-  dataAssinatura: "Cadastro do Contrato › Data de assinatura.",
+  dataAssinatura:
+    "Cadastro do Contrato › Data de assinatura. É atributo do contrato, não do " +
+    "tipo: o de Venda tem precedência; sem contrato de venda, vem o de Serviços Artísticos.",
 
   // Partes do contrato — unificadas (contrato de Venda tem precedência; senão SA).
   contratante: "Partes do Contrato com papel Contratante (Venda ou SA) — Cadastro de Pessoas.",
@@ -33,7 +35,6 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   contratoSaTipo: "Cadastro do Contrato (Serviços Artísticos) › Tipo de contrato.",
   contratoSaInicioVigencia: "Cadastro do Contrato (SA) › Início da vigência.",
   contratoSaTerminoVigencia: "Cadastro do Contrato (SA) › Término da vigência.",
-  contratoSaDataAssinatura: "Cadastro do Contrato (SA) › Data de assinatura.",
   contratoSaIndice: "Cadastro do Contrato (SA) › Índice de reajuste (tabela auxiliar).",
   contratoSaPais: "Cadastro do Contrato (SA) › País de origem (tabela auxiliar).",
   contratoSaPercReexibicao:
@@ -46,7 +47,6 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   contratoVendaTipo: "Cadastro do Contrato (Venda) › Tipo de contrato.",
   contratoVendaInicioVigencia: "Cadastro do Contrato (Venda) › Início da vigência.",
   contratoVendaTerminoVigencia: "Cadastro do Contrato (Venda) › Término da vigência.",
-  contratoVendaDataAssinatura: "Cadastro do Contrato (Venda) › Data de assinatura.",
   contratoVendaPais: "Cadastro do Contrato (Venda) › País de origem (tabela auxiliar).",
   contratoVendaVendaBruta: "Cadastro do Contrato (Venda) › Financeiro de venda › Venda bruta.",
   contratoVendaTaxaConversao:

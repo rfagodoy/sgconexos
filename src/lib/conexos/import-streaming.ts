@@ -67,6 +67,46 @@ function celulaParaTexto(v: unknown): string {
   return String(v);
 }
 
+/**
+ * Os dois grupos de colunas de pessoa. A coluna do NOME é o que amarra o grupo:
+ * é por ela que a pessoa é encontrada ou criada, e os sufixos (Cnpj, Cpf,
+ * CodigoSap…) só existem pendurados nela.
+ */
+const GRUPOS_PESSOA = [
+  { nome: "participante", rotulo: "Participante" },
+  { nome: "empresaContratada", rotulo: "Empresa contratada" },
+] as const;
+
+/**
+ * Avisa quando a planilha traz documentos de uma pessoa SEM a coluna do nome
+ * dela.
+ *
+ * Esse arquivo é montado à mão com frequência, e o grupo órfão passava batido:
+ * "CNPJ (Empresa contratada)" preenchido, coluna "Empresa contratada" ausente,
+ * e o CNPJ era descartado sem uma linha de aviso. O usuário só descobria
+ * conferindo o cadastro depois — que foi exatamente como isto apareceu.
+ */
+async function avisarPessoaSemNome(importId: string, campos: string[]) {
+  const presentes = new Set(campos.filter(Boolean));
+  for (const g of GRUPOS_PESSOA) {
+    if (presentes.has(g.nome)) continue;
+    const orfas = campos.filter((c) => c && c !== g.nome && c.startsWith(g.nome));
+    if (!orfas.length) continue;
+    await execute(
+      `insert into conexos_import_pendencias (import_id, linha, coluna, campo, mensagem)
+       values (@p0, 2, null, @p1, @p2)`,
+      [
+        importId,
+        g.nome,
+        `A planilha tem ${orfas.length} coluna(s) de "${g.rotulo}" ` +
+          `(${orfas.join(", ")}) mas NÃO tem a coluna "${g.rotulo}" com o nome. ` +
+          `Sem o nome não há a quem vincular esses dados, e eles serão ignorados. ` +
+          `Inclua a coluna "${g.rotulo}" na planilha.`,
+      ],
+    );
+  }
+}
+
 export interface ResultadoLeitura {
   totalLinhas: number;
   /** Ids técnicos encontrados na linha 2 (metadados do exportador). */
@@ -116,6 +156,7 @@ export async function lerPlanilhaParaStaging(
         campos = [];
         for (let i = 1; i < valores.length; i++) campos[i - 1] = celulaParaTexto(valores[i]).trim();
         idxDe = new Map(campos.map((f, i) => [f, i] as const));
+        await avisarPessoaSemNome(importId, campos);
         if (!idxDe.has("id")) {
           return {
             totalLinhas: 0,

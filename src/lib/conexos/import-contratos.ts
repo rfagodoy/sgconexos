@@ -205,10 +205,11 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
     return {
       inicioVigencia: dataISO(g("InicioVigencia")),
       terminoVigencia: dataISO(g("TerminoVigencia")),
-      dataAssinatura: dataISO(g("DataAssinatura")),
-      // Moeda é atributo do CONTRATO e a planilha traz uma coluna só — os dois
-      // contratos que a linha possa criar (SA e Venda) recebem o mesmo valor.
-      // Por isso não usa `g()`, que prefixaria com o grupo.
+      // Data de assinatura e Moeda são atributos do CONTRATO e a planilha traz
+      // uma coluna só de cada — os dois contratos que a linha possa criar (SA e
+      // Venda) recebem o mesmo valor. Por isso nenhum dos dois usa `g()`, que
+      // prefixaria com o grupo e procuraria uma coluna que não existe.
+      dataAssinatura: dataISO(c.dataAssinatura),
       moedaId: moedas.get((c.moeda ?? "").trim().toLowerCase()),
       // Índice de reajuste pertence SÓ ao contrato de Serviços Artísticos —
       // contrato de Venda não reajusta por índice. Mesma lógica do CONTRATANTE

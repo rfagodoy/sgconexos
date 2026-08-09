@@ -176,21 +176,21 @@ export function formulaDe(colId: string): FormulaDidatica | undefined {
 }
 
 /**
- * Nota do cabeçalho da planilha — versão CURTA e quebrada à mão.
+ * Nota do cabeçalho da planilha — o texto INTEIRO, quebrado à mão.
  *
- * O ExcelJS grava a caixa de comentário com tamanho FIXO no próprio código
+ * O ExcelJS grava a caixa de comentário com tamanho fixo no próprio código
  * (`width:97.8pt;height:59.1pt` em `vml-shape-xform.js`), sem parâmetro nem API
- * para mudar. Texto maior que isso não rola nem expande: o Excel simplesmente
- * corta — foi o que aconteceu com "Total a Pagar - Venda", que exibia
- * "+ Valor a" e parava no meio.
+ * para mudar, e o Excel corta o que não couber — em vez de rolar ou expandir.
+ * Por isso a nota já nasceu truncada, com a última linha mandando o leitor para
+ * a aba "Dicionário".
  *
- * Então o texto é dimensionado para a caixa: quebra em `COLUNAS` caracteres
- * (nas palavras, nunca no meio) e cabe em `LINHAS`. O que não couber não é
- * escondido em silêncio — a última linha manda para a aba "Dicionário", que
- * carrega a descrição inteira.
+ * O truncamento acabou: `export-xlsx.ts` reescreve a geometria da caixa no VML
+ * depois que o ExcelJS grava o arquivo, dimensionando-a a partir DESTE texto.
+ * O contrato entre os dois é a quebra de linha: aqui as linhas saem prontas,
+ * com no máximo `NOTA_COLUNAS` caracteres, e lá a caixa é dimensionada contando
+ * essas linhas. Mexer na largura sem mexer no cálculo da caixa volta a cortar.
  */
-const NOTA_COLUNAS = 44;
-const NOTA_LINHAS = 6;
+export const NOTA_COLUNAS = 64;
 
 /** Quebra em linhas de no máximo `largura`, respeitando as palavras. */
 function quebrar(texto: string, largura: number): string[] {
@@ -214,23 +214,22 @@ export function notaPlanilha(colId: string): string {
   const f = FORMULAS[colId];
   if (!f) return "";
 
-  const corpo = [
+  const linhas = [
     ...quebrar(f.titulo, NOTA_COLUNAS),
     "Calculado pelo sistema — não editável.",
     "",
     ...quebrar(`= ${f.formula}`, NOTA_COLUNAS),
   ];
 
-  const temMais = !!f.condicoes?.length || !!f.nota;
-  const ponteiro = 'Condições e detalhes: aba "Dicionário".';
+  // Condições e observação entram na íntegra: são justamente a parte que antes
+  // ficava só na aba "Dicionário" e que o usuário não via ao passar o mouse.
+  if (f.condicoes?.length) {
+    linhas.push("");
+    for (const c of f.condicoes) linhas.push(...quebrar(`• ${c}`, NOTA_COLUNAS));
+  }
+  if (f.nota) linhas.push("", ...quebrar(f.nota, NOTA_COLUNAS));
 
-  // Cabe inteiro e não há mais nada a dizer: fica só o corpo.
-  if (corpo.length <= NOTA_LINHAS && !temMais) return corpo.join("\n");
-
-  // Reserva a última linha para o ponteiro e corta o corpo no que sobrar.
-  const cabem = corpo.slice(0, NOTA_LINHAS - 1);
-  if (cabem.length < corpo.length) cabem[cabem.length - 1] += " …";
-  return [...cabem, ponteiro].join("\n");
+  return linhas.join("\n");
 }
 
 /**
