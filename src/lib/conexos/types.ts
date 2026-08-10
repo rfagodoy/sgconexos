@@ -164,4 +164,8 @@ export interface ConexoAudit {
    * importação (geração, complemento).
    */
   duracaoMs?: number;
+  /** Carga que originou o log — é por ela que o "Desfazer" acha o rastro. */
+  importId?: string;
+  /** Quando a carga foi revertida. Preenchido = o log continua, a carga não. */
+  desfeitoEm?: string;
 }

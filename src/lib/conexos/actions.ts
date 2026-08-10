@@ -198,6 +198,9 @@ const AUDIT_COLS = [
   ["avisos", "avisos"],
   // Leitura + aplicação da importação. Ver migration 007.
   ["duracaoMs", "duracao_ms"],
+  // Vínculo com a carga e carimbo do desfazer. Ver migration 008.
+  ["importId", "import_id"],
+  ["desfeitoEm", "desfeito_em"],
 ] as const satisfies ReadonlyArray<readonly [string, string]>;
 
 const AUDIT_SELECT_ALL = AUDIT_COLS.map(([camel, db]) => `${db} as [${camel}]`).join(", ");
@@ -328,6 +331,8 @@ interface AuditSelectRow {
   avisos: number | null;
   /** Leitura + aplicação da importação, em ms. Ver migration 007. */
   duracaoMs: number | null;
+  importId: string | null;
+  desfeitoEm: Date | string | null;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -442,6 +447,8 @@ function mapAudit(row: AuditSelectRow): ConexoAudit {
     erros: row.erros ?? undefined,
     avisos: row.avisos ?? undefined,
     duracaoMs: row.duracaoMs ?? undefined,
+    importId: row.importId ?? undefined,
+    desfeitoEm: row.desfeitoEm ? toIso(row.desfeitoEm) : undefined,
   } satisfies Record<CampoAudit, unknown> & ConexoAudit;
 }
 

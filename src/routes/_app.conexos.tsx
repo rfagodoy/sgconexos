@@ -165,6 +165,7 @@ import {
   enviarPlanilhaImportacao,
   aplicarImportacao,
   cancelarImportacao,
+  desfazerImportacao,
   type ResumoImportacao,
 } from "@/lib/conexos/import-actions";
 
@@ -3043,10 +3044,29 @@ function ConexosPage() {
 // ── ABA AUDITORIA ────────────────────────────────────────────────────────────
 // Componente próprio para que `useConexosAudit()` (e portanto o fetch da
 // auditoria) só rode quando a aba é aberta — o Radix desmonta abas inativas.
+/**
+ * Por que uma carga não pode ser desfeita pela tela. `null` = pode.
+ *
+ * O servidor refaz estas checagens antes de agir — a tela pode estar com dado
+ * velho, e desfazer é destrutivo e sem volta. Aqui elas existem para não
+ * oferecer um botão que vai recusar.
+ */
+function motivoParaNaoDesfazer(a: ConexoAudit): string | null {
+  if (a.tipo !== "IMPORTACAO" && a.tipo !== "ATUALIZACAO")
+    return "Só cargas de importação deixam rastro para desfazer.";
+  if (!a.importId)
+    return "Carga anterior ao registro do vínculo com a importação — não há rastro para desfazer.";
+  return null;
+}
+
 function AuditoriaTab() {
   const audit = useConexosAudit();
   const [auditBusca, setAuditBusca] = useState("");
   const [auditPageSize, setAuditPageSize] = useState(50);
+  const { has } = usePermissions();
+  const canImportar = has("conexos.importar");
+  const [desfazerAlvo, setDesfazerAlvo] = useState<ConexoAudit | null>(null);
+  const [desfazendo, setDesfazendo] = useState(false);
 
   // Baixa a planilha guardada de uma carga (blob no banco → download local).
   const baixarArquivo = useCallback(async (a: ConexoAudit) => {
@@ -3166,8 +3186,50 @@ function AuditoriaTab() {
         accessor: (a) => a.detalhes ?? "",
         width: 460,
       },
+      {
+        id: "desfazer",
+        header: "Desfazer",
+        type: "text",
+        accessor: (a) => (a.desfeitoEm ? "desfeita" : a.importId ? "disponível" : ""),
+        width: 150,
+        render: (a) => {
+          const motivo = motivoParaNaoDesfazer(a);
+          if (a.desfeitoEm) {
+            return (
+              <span className="text-xs text-muted-foreground">
+                Desfeita em {fmtDateTime(a.desfeitoEm)}
+              </span>
+            );
+          }
+          if (!canImportar) return null;
+          if (motivo) {
+            return (
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span className="text-xs text-muted-foreground">indisponível</span>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>{motivo}</p>
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            );
+          }
+          return (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 text-xs text-amber-700 hover:text-amber-800 dark:text-amber-400"
+              onClick={() => setDesfazerAlvo(a)}
+            >
+              <Undo2 className="mr-1 h-3.5 w-3.5" /> Desfazer
+            </Button>
+          );
+        },
+      },
     ],
-    [baixarArquivo],
+    [baixarArquivo, canImportar],
   );
 
   return (
@@ -3202,6 +3264,102 @@ function AuditoriaTab() {
           Histórico de gerações, importações e alterações de conexos (1.000 mais recentes).
         </span>
       </div>
+
+      <AlertDialog
+        open={!!desfazerAlvo}
+        onOpenChange={(aberto) => {
+          if (!aberto && !desfazendo) setDesfazerAlvo(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Desfazer esta importação?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm">
+                <p>
+                  A carga de{" "}
+                  <strong>{desfazerAlvo ? fmtDateTime(desfazerAlvo.criadoEm) : ""}</strong>
+                  {desfazerAlvo?.arquivoNome ? (
+                    <>
+                      , do arquivo <strong>{desfazerAlvo.arquivoNome}</strong>
+                    </>
+                  ) : null}
+                  , afetou{" "}
+                  <strong>
+                    {(desfazerAlvo?.quantidade ?? 0).toLocaleString("pt-BR")} conexo(s)
+                  </strong>
+                  .
+                </p>
+                <p>
+                  Serão <strong>apagados</strong> os registros que ela criou — conexos, obras,
+                  contratos, pessoas e tabelas auxiliares — e <strong>restaurados</strong> os
+                  valores anteriores dos campos que ela alterou.
+                </p>
+                {/* Alterar cadastro compartilhado alcança conexos que nunca
+                    estiveram na planilha; desfazer também. */}
+                <p className="text-amber-700 dark:text-amber-400">
+                  Se a carga alterou obra, contrato, pessoa ou função, o valor anterior volta para{" "}
+                  <strong>todos</strong> os conexos que compartilham esse cadastro, não só os da
+                  planilha. Não há como desfazer o desfazer.
+                </p>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={desfazendo}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={desfazendo}
+              onClick={async (e) => {
+                e.preventDefault();
+                if (!desfazerAlvo) return;
+                setDesfazendo(true);
+                const tid = toast.loading("Desfazendo a importação…");
+                try {
+                  const r = await desfazerImportacao({ data: { auditId: desfazerAlvo.id } });
+                  toast.dismiss(tid);
+                  if (!r.ok) {
+                    toast.error(r.recusa ?? "Não foi possível desfazer esta carga.");
+                    return;
+                  }
+                  const partes = [
+                    r.conexos ? `${r.conexos.toLocaleString("pt-BR")} conexo(s)` : null,
+                    r.produtos ? `${r.produtos} obra(s)` : null,
+                    r.contratos ? `${r.contratos} contrato(s)` : null,
+                    r.pessoas ? `${r.pessoas} pessoa(s)` : null,
+                  ].filter(Boolean);
+                  toast.success(
+                    `Importação desfeita: ${partes.join(", ") || "nada a remover"}` +
+                      (r.camposRestaurados
+                        ? ` — ${r.camposRestaurados} campo(s) restaurado(s)`
+                        : ""),
+                    { duration: 12000 },
+                  );
+                  setDesfazerAlvo(null);
+                  // A grade de Conexos vive noutro componente; recarregar os
+                  // cadastros e a auditoria é o que dá para fazer daqui, e a
+                  // grade refaz a consulta ao voltar para a aba Consulta.
+                  await Promise.all([reloadProdutos(), reloadPessoas(), reloadContratos()]);
+                  await reloadAudit();
+                } catch (err) {
+                  toast.dismiss(tid);
+                  console.error("[auditoria] falha ao desfazer:", err);
+                  toast.error("Falha ao desfazer a importação.");
+                } finally {
+                  setDesfazendo(false);
+                }
+              }}
+            >
+              {desfazendo ? (
+                <>
+                  <Loader2 className="mr-1 h-4 w-4 animate-spin" /> Desfazendo…
+                </>
+              ) : (
+                "Desfazer importação"
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {audit.length === 0 ? (
         <div className="rounded-md border">

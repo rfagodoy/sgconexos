@@ -19,47 +19,29 @@ import { aplicarPessoas, aplicarLookups } from "../src/lib/conexos/import-apply"
 import { aplicarContratos } from "../src/lib/conexos/import-contratos";
 import { aplicarProdutos } from "../src/lib/conexos/import-produtos";
 import { aplicarConexos } from "../src/lib/conexos/import-conexos";
-import { aplicarAtualizacoes, desfazerAtualizacoes } from "../src/lib/conexos/import-atualizacao";
+import { aplicarAtualizacoes } from "../src/lib/conexos/import-atualizacao";
+import { desfazerImportacaoCompleta } from "../src/lib/conexos/import-desfazer";
 import { recalcularPorImportacao, recalcularConexos } from "../src/lib/conexos/recalculo";
 
 const args = process.argv.slice(2);
 
 async function desfazer(importId: string) {
-  const novos = (tipo: string) =>
-    `select valor from conexos_import_mapa where import_id = '${importId}' and tipo = '${tipo}'`;
+  // A implementação vive em `import-desfazer.ts`, compartilhada com o botão da
+  // tela de Auditoria. Duas cópias de uma operação destrutiva e sem volta
+  // divergiriam na primeira correção feita só de um lado.
   console.log(`Desfazendo ${importId}…`);
-  const n = (t: string, sql: string) =>
-    execute(sql).then((r) => console.log(`  ${t.padEnd(16)} ${r} removido(s)`));
-
-  // ANTES de apagar o que foi criado: uma atualização pode ter apontado um
-  // conexo para um lookup novo, e restaurar primeiro libera a remoção dele.
-  const rev = await desfazerAtualizacoes(importId);
-  if (rev.campos)
+  const r = await desfazerImportacaoCompleta(importId);
+  const linha = (rotulo: string, n: number) => console.log(`  ${rotulo.padEnd(16)} ${n}`);
+  if (r.camposRestaurados)
     console.log(
-      `  ${"atualizações".padEnd(16)} ${rev.campos} campo(s) em ${rev.registros} registro(s) restaurado(s)`,
+      `  ${"atualizacoes".padEnd(16)} ${r.camposRestaurados} campo(s) em ${r.registrosRestaurados} registro(s) restaurado(s)`,
     );
-
-  await n("conexos", `delete from conexos where id in (${novos("conexoNovo")})`);
-  for (const t of ["elenco_items", "licenciamentos", "reexibicoes"])
-    await n(t, `delete from ${t} where produto_id in (${novos("produtoNovo")})`);
-  await n("produtos", `delete from produtos where id in (${novos("produtoNovo")})`);
-  await n(
-    "contrato_partes",
-    `delete from contrato_partes where contrato_id in (${novos("contratoNovo")})`,
-  );
-  await n("contratos", `delete from contratos where id in (${novos("contratoNovo")})`);
-  await n("pessoas", `delete from pessoas where id in (${novos("pessoaNova")})`);
-  for (const t of ["funcoes", "tipos_obra", "orcamento", "moedas", "paises", "indices_reajuste"])
-    await n(
-      t,
-      `delete from ${t} where id in (select chave from conexos_import_mapa
-         where import_id = '${importId}' and tipo = 'lookupNovo' and valor = '${t}')`,
-    );
-  await execute(`delete from conexos_import where id = @p0`, [importId]);
-  // O desfazer restaurou VALORES de insumo; as colunas calc_* derivadas deles
-  // continuariam com o resultado da carga desfeita.
-  const rec = await recalcularConexos({ tipo: "todos" });
-  console.log(`  ${"recálculo".padEnd(16)} ${rec} linha(s)`);
+  linha("conexos", r.conexos);
+  linha("produtos", r.produtos);
+  linha("contratos", r.contratos);
+  linha("pessoas", r.pessoas);
+  linha("lookups", r.lookups);
+  linha("recalculo", r.recalculados);
   console.log("Desfeito.");
 }
 

@@ -381,9 +381,10 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
       await execute(
         `insert into conexos_audit
            (id, produto_id, origem, quantidade, detalhes, criado_em, usuario, usuario_nome,
-            tipo, arquivo_nome, arquivo_tamanho, arquivo_hash, erros, avisos, duracao_ms)
+            tipo, arquivo_nome, arquivo_tamanho, arquivo_hash, erros, avisos, duracao_ms,
+            import_id)
          values (@p0, '', 'IMPORTACAO', @p1, @p2, sysdatetimeoffset(), @p3, @p4,
-                 @p5, @p6, @p7, @p8, 0, @p9, @p10)`,
+                 @p5, @p6, @p7, @p8, 0, @p9, @p10, @p11)`,
         [
           auditId,
           // Conexos AFETADOS (criados + atualizados) — senão uma carga só de
@@ -402,6 +403,10 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
           // diálogo) fica de fora: incluí-lo faria o número medir a hesitação
           // do usuário, não o sistema. Ver migration 007.
           (cab.leitura_ms ?? 0) + (Date.now() - tAplicacao),
+          // Vínculo com a carga: é por ele que o botão "Desfazer" da Auditoria
+          // encontra o rastro. Casar por hash do arquivo seria ambíguo — a mesma
+          // planilha importada duas vezes gera duas cargas com o mesmo hash.
+          data.importId,
         ],
       );
     }
@@ -423,6 +428,69 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
       pessoasAlteradas: atualizacao.cadastrosCompartilhados.pessoas,
       funcoesAlteradas: atualizacao.cadastrosCompartilhados.funcoes,
       idsDesconhecidos: atualizacao.idsDesconhecidos,
+    };
+  });
+
+export interface ResultadoDesfazerImportacao {
+  ok: boolean;
+  /** Preenchido quando a operação NÃO acontece — é o texto exibido ao usuário. */
+  recusa?: string;
+  conexos: number;
+  produtos: number;
+  contratos: number;
+  pessoas: number;
+  camposRestaurados: number;
+}
+
+/**
+ * Desfaz uma carga a partir da linha da AUDITORIA.
+ *
+ * As três recusas são verificadas aqui, no servidor, e não só escondendo o
+ * botão: a tela pode estar com dado velho, e esta é uma operação destrutiva sem
+ * volta. O log NÃO é apagado — recebe o carimbo `desfeito_em`, que é o que
+ * barra um segundo desfazer sobre um rastro que já não existe.
+ */
+export const desfazerImportacao = createServerFn({ method: "POST" })
+  .validator(z.object({ auditId: z.string().min(1) }))
+  .handler(async ({ data }): Promise<ResultadoDesfazerImportacao> => {
+    const vazio = { conexos: 0, produtos: 0, contratos: 0, pessoas: 0, camposRestaurados: 0 };
+
+    const log = await queryOne<{ import_id: string | null; desfeito_em: Date | null }>(
+      `select import_id, desfeito_em from conexos_audit where id = @p0`,
+      [data.auditId],
+    );
+    if (!log) return { ...vazio, ok: false, recusa: "Registro de auditoria não encontrado." };
+    if (log.desfeito_em) return { ...vazio, ok: false, recusa: "Esta carga já foi desfeita." };
+    if (!log.import_id)
+      return {
+        ...vazio,
+        ok: false,
+        recusa:
+          "Esta carga é anterior ao registro do vínculo com a importação e não pode ser desfeita pela tela.",
+      };
+
+    const { podeDesfazer, desfazerImportacaoCompleta } = await import("./import-desfazer");
+    if (!(await podeDesfazer(log.import_id)))
+      return {
+        ...vazio,
+        ok: false,
+        recusa:
+          "O rastro desta carga não existe mais (o staging da importação foi limpo). " +
+          "Sem ele não há como saber o que a carga criou.",
+      };
+
+    const r = await desfazerImportacaoCompleta(log.import_id);
+    await execute(`update conexos_audit set desfeito_em = sysdatetimeoffset() where id = @p0`, [
+      data.auditId,
+    ]);
+
+    return {
+      ok: true,
+      conexos: r.conexos,
+      produtos: r.produtos,
+      contratos: r.contratos,
+      pessoas: r.pessoas,
+      camposRestaurados: r.camposRestaurados,
     };
   });
 

@@ -388,10 +388,19 @@ CREATE TABLE conexos_audit (
   /* Tempo da importação: leitura da planilha + aplicação no banco, SEM o tempo
      em que o usuário ficou revisando o diálogo de confirmação. Ver
      migrations/007-auditoria-duracao.sql. */
-  duracao_ms      INT            NULL
+  duracao_ms      INT            NULL,
+  /* Carga que originou o log — é o que o botão "Desfazer" da tela de Auditoria
+     usa para achar o rastro. SEM foreign key de propósito: o desfazer apaga o
+     cabeçalho da importação no fim, e uma FK levaria o log junto, apagando a
+     evidência de que a carga existiu. Ver migrations/008-auditoria-desfazer.sql. */
+  import_id       NVARCHAR(40)   NULL,
+  /* Quando a carga foi revertida. O log NÃO é apagado no desfazer: um log que
+     se apaga deixa de ser log, e é este carimbo que barra um segundo desfazer. */
+  desfeito_em     DATETIMEOFFSET NULL
 );
 CREATE INDEX conexos_audit_criado_em_idx ON conexos_audit (criado_em);
 CREATE INDEX conexos_audit_produto_idx   ON conexos_audit (produto_id);
+CREATE INDEX ix_conexos_audit_import     ON conexos_audit (import_id);
 
 /* Conteúdo binário da planilha usada em cada carga (material de auditoria).
    Blob em tabela SEPARADA para a listagem da auditoria continuar leve — só é
