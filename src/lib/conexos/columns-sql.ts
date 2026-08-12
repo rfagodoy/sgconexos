@@ -7,7 +7,7 @@
 //
 // Aliases de tabela usados pela query (ver actions.ts):
 //   c=conexos  p=produtos  tob=tipos_obra  csa=contratos(SA: c.contrato_id)
-//   pe=pessoas  fn=funcoes  rx=reexibicoes(c.reexibicao_id)
+//   pe=pessoas(participante)  fn=funcoes  rx=reexibicoes(c.reexibicao_id)
 //   lic=licenciamentos(c.licenciamento_id)  cv=contratos(venda: lic.contrato_id)
 //   ocl=orcamento(lic.orcamento_id)  ocr=orcamento(rx.orcamento_id)
 //   sp=situacoes_pagamento  od=origem_despesa
@@ -107,8 +107,34 @@ const TIPO_CONTRATO = (alias: string) =>
 // CONSTANTES no código — sem entrada do usuário.
 type Papel = "CONTRATANTE" | "CONTRATADA" | "INTERVENIENTE";
 
-const PARTE_APPLY = (id: string, alias: string, papel: Papel) =>
-  `outer apply (select top 1 pe_${id}.nome as nome from contrato_partes cp_${id} ` +
+/**
+ * Campos do cadastro que o bloco da parte expõe ALÉM do nome.
+ *
+ * Só a CONTRATADA os emite (ver `PARTE_APPLIES`): é a única parte cujos
+ * documentos aparecem na grade. Emiti-los nas seis partes seria pagar por
+ * expressão que ninguém lê — e este arquivo já esbarrou no limite do
+ * otimizador uma vez (ver `R2`).
+ *
+ * Não custam JOIN nem linha extra: a pessoa já está junta no bloco, é só
+ * trazer mais colunas da MESMA linha.
+ */
+const CAMPOS_PESSOA_PARTE = [
+  "tipo_cadastro",
+  "cnpj",
+  "cpf",
+  "numero_identificacao",
+  "codigo_sap",
+  "email",
+  "data_nascimento",
+  "participante_falecido",
+  "telefones_celular",
+  "telefones_fixo",
+] as const;
+
+const PARTE_APPLY = (id: string, alias: string, papel: Papel, comCadastro = false) =>
+  `outer apply (select top 1 pe_${id}.nome as nome` +
+  (comCadastro ? CAMPOS_PESSOA_PARTE.map((c) => `, pe_${id}.${c} as ${c}`).join("") : "") +
+  ` from contrato_partes cp_${id} ` +
   `join pessoas pe_${id} on pe_${id}.id = cp_${id}.pessoa_id ` +
   `where cp_${id}.contrato_id = ${alias}.id and cp_${id}.papel = '${papel}' ` +
   `order by cp_${id}.id) ${id}`;
@@ -123,24 +149,38 @@ const PARTE_IDS: Record<Papel, [string, string]> = {
 const PARTE_APPLIES: Record<string, string> = {
   pv_ctt: PARTE_APPLY("pv_ctt", "cv", "CONTRATANTE"),
   ps_ctt: PARTE_APPLY("ps_ctt", "csa", "CONTRATANTE"),
-  pv_cda: PARTE_APPLY("pv_cda", "cv", "CONTRATADA"),
-  ps_cda: PARTE_APPLY("ps_cda", "csa", "CONTRATADA"),
+  pv_cda: PARTE_APPLY("pv_cda", "cv", "CONTRATADA", true),
+  ps_cda: PARTE_APPLY("ps_cda", "csa", "CONTRATADA", true),
   pv_itv: PARTE_APPLY("pv_itv", "cv", "INTERVENIENTE"),
   ps_itv: PARTE_APPLY("ps_itv", "csa", "INTERVENIENTE"),
 };
 
-// Parte unificada: contrato de Venda (cv) tem precedência; se ausente, cai no
-// contrato de Serviços Artísticos (csa). Mesma regra do "cliente" em derive.ts.
-const PARTE_UNIFICADA = (papel: Papel) =>
-  `COALESCE(${PARTE_IDS[papel][0]}.nome, ${PARTE_IDS[papel][1]}.nome)`;
+/**
+ * Campo de uma parte unificada: contrato de Venda (cv) tem precedência; se
+ * ausente, cai no de Serviços Artísticos (csa). Mesma regra do "cliente" em
+ * derive.ts.
+ *
+ * A escolha do LADO é feita uma vez, pelo nome, e vale para todos os campos —
+ * um `COALESCE` campo a campo misturaria duas pessoas diferentes quando o
+ * contrato de venda tem contratada sem CNPJ e o de SA tem outra com CNPJ.
+ * Para o próprio nome, é idêntico ao COALESCE que havia aqui antes.
+ */
+const PARTE_CAMPO = (papel: Papel, campo: string) => {
+  const [venda, sa] = PARTE_IDS[papel];
+  return `(CASE WHEN ${venda}.nome IS NOT NULL THEN ${venda}.${campo} ELSE ${sa}.${campo} END)`;
+};
 
-// Rótulo do tipo de cadastro da pessoa (PF/PJ, BR/Estrangeira).
-const TIPO_CADASTRO = (alias: string) =>
-  `(case ${alias}.tipo_cadastro ` +
+const PARTE_UNIFICADA = (papel: Papel) => PARTE_CAMPO(papel, "nome");
+
+// Rótulo do tipo de cadastro da pessoa (PF/PJ, BR/Estrangeira). Recebe a
+// EXPRESSÃO do campo, não o alias: nas partes do contrato o valor vem de um
+// CASE que escolhe entre o contrato de venda e o de serviços artísticos.
+const TIPO_CADASTRO = (expr: string) =>
+  `(case ${expr} ` +
   `when 'PF_BRASILEIRA' then 'PF Brasileira' ` +
   `when 'PJ_BRASILEIRA' then 'PJ Brasileira' ` +
   `when 'PF_ESTRANGEIRA' then 'PF Estrangeira' ` +
-  `when 'PJ_ESTRANGEIRA' then 'PJ Estrangeira' else ${alias}.tipo_cadastro end)`;
+  `when 'PJ_ESTRANGEIRA' then 'PJ Estrangeira' else ${expr} end)`;
 
 // Telefones são arrays JSON em NVARCHAR(MAX); converte para texto legível
 // (remove colchetes/aspas; vírgula → ", "). Compatível com SQL Server 2016.
@@ -151,7 +191,7 @@ const TEL = (col: string) =>
 // com prefixo no id da coluna. Usado para participante (pe) e empresa contratada (ec).
 function pessoaCols(alias: string, prefix: string): Record<string, ColMeta> {
   return {
-    [`${prefix}TipoCadastro`]: ENUM(TIPO_CADASTRO(alias)),
+    [`${prefix}TipoCadastro`]: ENUM(TIPO_CADASTRO(`${alias}.tipo_cadastro`)),
     [`${prefix}Cnpj`]: T(`${alias}.cnpj`),
     [`${prefix}Cpf`]: T(`${alias}.cpf`),
     [`${prefix}NumeroIdentificacao`]: T(`${alias}.numero_identificacao`),
@@ -161,6 +201,28 @@ function pessoaCols(alias: string, prefix: string): Record<string, ColMeta> {
     [`${prefix}Falecido`]: T(`${alias}.participante_falecido`),
     [`${prefix}TelefoneCelular`]: T(TEL(`${alias}.telefones_celular`)),
     [`${prefix}TelefoneFixo`]: T(TEL(`${alias}.telefones_fixo`)),
+  };
+}
+
+/**
+ * O mesmo conjunto de campos, porém lido da PARTE do contrato (via os blocos
+ * APPLY) em vez de um alias de tabela. Todas declaram depender dos dois blocos
+ * da parte, porque a escolha do lado é feita dentro da expressão.
+ */
+function partePessoaCols(papel: Papel, prefix: string): Record<string, ColMeta> {
+  const f = (campo: string) => PARTE_CAMPO(papel, campo);
+  const d = (meta: ColMeta) => dep(meta, ...PARTE_IDS[papel]);
+  return {
+    [`${prefix}TipoCadastro`]: d(ENUM(TIPO_CADASTRO(f("tipo_cadastro")))),
+    [`${prefix}Cnpj`]: d(T(f("cnpj"))),
+    [`${prefix}Cpf`]: d(T(f("cpf"))),
+    [`${prefix}NumeroIdentificacao`]: d(T(f("numero_identificacao"))),
+    [`${prefix}CodigoSap`]: d(T(f("codigo_sap"))),
+    [`${prefix}Email`]: d(T(f("email"))),
+    [`${prefix}DataNascimento`]: d(DATE(f("data_nascimento"))),
+    [`${prefix}Falecido`]: d(T(f("participante_falecido"))),
+    [`${prefix}TelefoneCelular`]: d(T(TEL(f("telefones_celular")))),
+    [`${prefix}TelefoneFixo`]: d(T(TEL(f("telefones_fixo")))),
   };
 }
 
@@ -390,7 +452,28 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   tipoObra: ENUM("tob.nome"),
   produto: T("p.titulo"),
   numeroCapitulos: NUM("p.numero_capitulos"),
-  totalPagoElenco: MONEY("p.total_pago_elenco", true),
+  /**
+   * "Total pago ao elenco": valor do PRODUTO, salvo quando este conexo tem
+   * exceção própria.
+   *
+   * O atributo continua sendo do produto — o cadastro é lá, e a importação
+   * grava lá. O que existe por conexo é uma EXCEÇÃO, criada na grade quando um
+   * participante específico precisa de outro valor. Antes esta coluna lia só
+   * `p.total_pago_elenco` enquanto o CÁLCULO já lia o COALESCE (`k0.tpe`): a
+   * célula mostrava um número e a fórmula usava outro.
+   *
+   * Mesma expressão de `k0.tpe`, repetida aqui de propósito: colunas da grade
+   * precisam ser expressões standalone (servem a sort, filtro e totalizador),
+   * e depender da cadeia de APPLY traria os sete níveis para consultas que não
+   * precisam deles.
+   *
+   * ⚠️ A planilha exportada leva o valor EFETIVO desta coluna, mas a importação
+   * a devolve ao PRODUTO (`CAMPOS.totalPagoElenco`). Reimportar "Dados atuais"
+   * de uma linha com exceção carimba esse valor no produto inteiro. Chegou a
+   * existir uma coluna separada só para a exceção, que tornava a ida e volta
+   * reversível; foi descartada por deixar a leitura da grade pior.
+   */
+  totalPagoElenco: MONEY("COALESCE(c.total_pago_aplicacao_elenco, p.total_pago_elenco)", true),
   dataInicioGravacao: DATE("COALESCE(c.data_inicio_gravacao, p.data_inicio_gravacao)"),
   dataFimGravacao: DATE("p.data_fim_gravacao"),
   dataInicioExibicao: DATE("p.data_inicio_exibicao"),
@@ -401,7 +484,18 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   numeroContratoSUse: T("csa.numero_contrato_suse"),
   // Partes do contrato — UNIFICADAS entre Venda e SA (Venda tem precedência).
   contratante: dep(T(PARTE_UNIFICADA("CONTRATANTE")), ...PARTE_IDS.CONTRATANTE),
+  /**
+   * Contratada — a empresa que presta o serviço, com o cadastro dela junto.
+   *
+   * Havia DUAS colunas para esta mesma empresa: esta (a parte do contrato) e
+   * "Empresa contratada" (`conexos.empresa_contratada_id`), que carregava
+   * sozinha CNPJ, CPF e código SAP. Nos dados, as duas nunca divergiram — e a
+   * segunda estava preenchida em 8 conexos de 125.008, o que deixava os
+   * documentos inalcançáveis para o resto da base. Agora é uma coluna só, com
+   * os documentos pendurados nela.
+   */
   contratada: dep(T(PARTE_UNIFICADA("CONTRATADA")), ...PARTE_IDS.CONTRATADA),
+  ...partePessoaCols("CONTRATADA", "contratada"),
   interveniente: dep(T(PARTE_UNIFICADA("INTERVENIENTE")), ...PARTE_IDS.INTERVENIENTE),
   contratoSaTipo: ENUM(TIPO_CONTRATO("csa")),
   contratoSaInicioVigencia: DATE("csa.inicio_vigencia"),
@@ -423,10 +517,6 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
       `when 'DIRECAO_CRIACAO_BASE_ELENCO' then 'Direção/criação – Base elenco' else '' end)`,
   ),
   papel: T("c.papel"),
-
-  // Empresa contratada (pessoas via c.empresa_contratada_id, alias ec)
-  empresaContratada: T("ec.nome"),
-  ...pessoaCols("ec", "empresaContratada"),
 
   // Contrato de venda
   contratoVendaInstrumento: T("cv.instrumento_licenciamento"),

@@ -35,7 +35,10 @@ export interface ConexoRow {
   produto: string;
   tipoObra: string;
   numeroCapitulos: number | null;
+  /** Valor EFETIVO: exceção do conexo quando existe, senão o do produto. */
   totalPagoElenco: number | null;
+  /** Valor do produto, sempre — o "herdado" exibido na dica da célula. */
+  totalPagoElencoProduto: number | null;
   dataInicioGravacao: string | null;
   dataFimGravacao: string | null;
   dataInicioExibicao: string | null;
@@ -46,7 +49,18 @@ export interface ConexoRow {
   numeroContratoSUse: string;
   // Partes do contrato — UNIFICADAS entre Venda e SA (Venda tem precedência).
   contratante: string;
+  /** Contratada e o cadastro dela — ver `partePessoaCols` em columns-sql.ts. */
   contratada: string;
+  contratadaTipoCadastro: string;
+  contratadaCnpj: string;
+  contratadaCpf: string;
+  contratadaNumeroIdentificacao: string;
+  contratadaCodigoSap: string;
+  contratadaEmail: string;
+  contratadaDataNascimento: string;
+  contratadaFalecido: string;
+  contratadaTelefoneCelular: string;
+  contratadaTelefoneFixo: string;
   interveniente: string;
   contratoSaTipo: string;
   contratoSaInicioVigencia: string | null;
@@ -72,19 +86,6 @@ export interface ConexoRow {
   funcao: string;
   considerarFuncao: string;
   papel: string;
-
-  // ── EMPRESA CONTRATADA ────────────────────────────────────────────────────
-  empresaContratada: string;
-  empresaContratadaTipoCadastro: string;
-  empresaContratadaCnpj: string;
-  empresaContratadaCpf: string;
-  empresaContratadaNumeroIdentificacao: string;
-  empresaContratadaCodigoSap: string;
-  empresaContratadaEmail: string;
-  empresaContratadaDataNascimento: string;
-  empresaContratadaFalecido: string;
-  empresaContratadaTelefoneCelular: string;
-  empresaContratadaTelefoneFixo: string;
 
   // ── CONTRATO VENDA ────────────────────────────────────────────────────────
   contratoVendaInstrumento: string;
@@ -224,7 +225,6 @@ export function buildRow(
   const produto = idx.produtos.get(c.produtoId);
   const contrato = c.contratoId ? idx.contratos.get(c.contratoId) : undefined;
   const pessoa = c.pessoaId ? idx.pessoas.get(c.pessoaId) : undefined;
-  const empContratada = c.empresaContratadaId ? idx.pessoas.get(c.empresaContratadaId) : undefined;
   const funcao = c.funcaoId ? idx.funcoes.get(c.funcaoId) : undefined;
   const tipoObra = produto?.tipoObraId ? idx.tiposObra.get(produto.tipoObraId) : undefined;
 
@@ -247,10 +247,21 @@ export function buildRow(
 
   // Nome da pessoa de uma parte do contrato por papel (Contratante/Contratada/
   // Interveniente). Espelha as subqueries SQL de columns-sql.ts (PARTE).
-  const parteNome = (ctr: Contrato | undefined, papel: ParteContratoPapel) => {
+  const partePessoa = (ctr: Contrato | undefined, papel: ParteContratoPapel) => {
     const parte = ctr?.partes.find((p) => p.papel === papel);
-    return parte ? (idx.pessoas.get(parte.pessoaId)?.nome ?? "") : "";
+    return parte ? idx.pessoas.get(parte.pessoaId) : undefined;
   };
+  const parteNome = (ctr: Contrato | undefined, papel: ParteContratoPapel) =>
+    partePessoa(ctr, papel)?.nome ?? "";
+  /**
+   * A PESSOA da parte unificada — o lado é escolhido uma vez (pelo nome) e vale
+   * para todos os campos. Espelha `PARTE_CAMPO` em columns-sql.ts; ler cada
+   * campo com sua própria precedência misturaria duas pessoas.
+   */
+  const parteUnificadaPessoa = (papel: ParteContratoPapel) =>
+    parteNome(contratoVenda, papel)
+      ? partePessoa(contratoVenda, papel)
+      : partePessoa(contrato, papel);
   const tipoLabel = (ctr: Contrato | undefined) =>
     ctr ? (TIPO_CONTRATO_LABEL[ctr.tipoContrato] ?? "") : "";
   // Parte unificada: contrato de Venda tem precedência; senão, o de SA.
@@ -300,7 +311,11 @@ export function buildRow(
     produto: produto?.titulo ?? "",
     tipoObra: tipoObra?.nome ?? "",
     numeroCapitulos: produto?.numeroCapitulos ?? null,
-    totalPagoElenco: produto?.totalPagoElenco ?? null,
+    // Mesma precedência do cálculo (ver `totalPagoElenco` passado a
+    // computeCalculados acima) e do COALESCE em columns-sql.ts. Antes esta
+    // linha lia só o produto, e a célula divergia da fórmula que a usava.
+    totalPagoElenco: c.totalPagoAplicacaoElenco ?? produto?.totalPagoElenco ?? null,
+    totalPagoElencoProduto: produto?.totalPagoElenco ?? null,
     dataInicioGravacao: c.dataInicioGravacao ?? produto?.dataInicioGravacao ?? null,
     dataFimGravacao: produto?.dataFimGravacao ?? null,
     dataInicioExibicao: produto?.dataInicioExibicao ?? null,
@@ -310,6 +325,21 @@ export function buildRow(
     numeroContratoSUse: contrato?.numeroContratoSUse ?? "",
     contratante: parteUnificada("CONTRATANTE"),
     contratada: parteUnificada("CONTRATADA"),
+    ...(() => {
+      const p = parteUnificadaPessoa("CONTRATADA");
+      return {
+        contratadaTipoCadastro: p ? TIPO_CADASTRO_BADGE[p.tipoCadastro] : "",
+        contratadaCnpj: p?.cnpj ?? "",
+        contratadaCpf: p?.cpf ?? "",
+        contratadaNumeroIdentificacao: p?.numeroIdentificacao ?? "",
+        contratadaCodigoSap: p?.codigoSap ?? "",
+        contratadaEmail: p?.email ?? "",
+        contratadaDataNascimento: p?.dataNascimento ?? "",
+        contratadaFalecido: p?.participanteFalecido ?? "",
+        contratadaTelefoneCelular: (p?.telefonesCelular ?? []).join(", "),
+        contratadaTelefoneFixo: (p?.telefonesFixo ?? []).join(", "),
+      };
+    })(),
     interveniente: parteUnificada("INTERVENIENTE"),
     contratoSaTipo: tipoLabel(contrato),
     contratoSaInicioVigencia: contrato?.inicioVigencia || null,
@@ -342,20 +372,6 @@ export function buildRow(
             ? "Direção/criação – Base elenco"
             : "",
     papel: c.papel ?? "",
-
-    empresaContratada: empContratada?.nome ?? "",
-    empresaContratadaTipoCadastro: empContratada
-      ? TIPO_CADASTRO_BADGE[empContratada.tipoCadastro]
-      : "",
-    empresaContratadaCnpj: empContratada?.cnpj ?? "",
-    empresaContratadaCpf: empContratada?.cpf ?? "",
-    empresaContratadaNumeroIdentificacao: empContratada?.numeroIdentificacao ?? "",
-    empresaContratadaCodigoSap: empContratada?.codigoSap ?? "",
-    empresaContratadaEmail: empContratada?.email ?? "",
-    empresaContratadaDataNascimento: empContratada?.dataNascimento ?? "",
-    empresaContratadaFalecido: empContratada?.participanteFalecido ?? "",
-    empresaContratadaTelefoneCelular: (empContratada?.telefonesCelular ?? []).join(", "),
-    empresaContratadaTelefoneFixo: (empContratada?.telefonesFixo ?? []).join(", "),
 
     contratoVendaInstrumento: contratoVenda?.instrumentoLicenciamento ?? "",
     contratoVendaNumeroSUse: contratoVenda?.numeroContratoSUseLicenciamento ?? "",

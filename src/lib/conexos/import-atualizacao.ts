@@ -34,6 +34,7 @@ import { bulkInsertRows, query, execute } from "@/db/client";
 import type { BulkColumn } from "@/db/client";
 import { parseNumberBR, parseDateISO } from "./import";
 import { mapConsiderar } from "./import-apply";
+import { customFieldsPatchDeCelulas, tiposDeColunasDeUsuario } from "./import-conexos";
 import { calcValorBruto, calcValorLiquido } from "@/lib/contratos/types";
 
 type Alvo =
@@ -275,6 +276,9 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
         )
       ).map((l) => [l.chave, l.valor] as const),
     );
+  // Tipos das colunas de usuário: uma leitura por carga, para converter as
+  // células `cf:` pelo tipo declarado (data vira ISO, número vira número).
+  const tiposCf = await tiposDeColunasDeUsuario();
   const lookups: Record<string, Map<string, string>> = {};
   for (const nome of new Set(
     Object.values(CAMPOS)
@@ -444,6 +448,18 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
         if (lista) lista.push([coluna, valor]);
         else porAlvo.set(alvo, [[coluna, valor]]);
       };
+
+      // ── Colunas de USUÁRIO (cf:) ──────────────────────────────────────────
+      // Viram UMA escrita no JSON `conexos.custom_fields`, chave a chave, via
+      // JSON_MODIFY — ver o caso especial na montagem do UPDATE, adiante. O
+      // helper já ignora célula vazia (mesma regra dos campos simples) e
+      // valida o nome técnico, que vira caminho JSON literal.
+      const cf = customFieldsPatchDeCelulas(celulas, tiposCf);
+      for (const p of cf.problemas) {
+        camposInvalidos++;
+        pendencia(p.campo, p.mensagem.slice(0, 400));
+      }
+      if (cf.patch) gravar("conexo", "custom_fields", cf.patch);
 
       // ── Campos simples (campo → coluna) ───────────────────────────────────
       for (const [coluna, bruto] of Object.entries(celulas)) {
@@ -646,6 +662,20 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
 
         const params: unknown[] = [alvoId];
         const atribuicoes = sets.map(([coluna, valor]) => {
+          // Colunas de usuário: o valor é um PATCH {nomeTecnico: texto} e a
+          // escrita é uma cadeia de JSON_MODIFY sobre o JSON atual — mesclar no
+          // banco dispensa ler o valor antes e não apaga as chaves que a
+          // planilha não trouxe. Os nomes vêm validados por
+          // `customFieldsPatchDeCelulas` (só [a-z0-9_]), o que os torna seguros
+          // como caminho JSON literal; os VALORES vão por parâmetro.
+          if (coluna === "custom_fields") {
+            let expr = `coalesce(custom_fields, '{}')`;
+            for (const [nome, texto] of Object.entries(valor as Record<string, string>)) {
+              params.push(texto);
+              expr = `json_modify(${expr}, '$.${nome}', @p${params.length - 1})`;
+            }
+            return `custom_fields = ${expr}`;
+          }
           params.push(valor);
           return `${coluna} = @p${params.length - 1}`;
         });

@@ -172,6 +172,7 @@ export function ProfilesTab() {
         </CardHeader>
         <CardContent>
           <DataTable<AccessProfile>
+            gridId="admin-perfis"
             rows={profiles}
             columns={columns}
             search=""

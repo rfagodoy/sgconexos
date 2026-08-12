@@ -32,6 +32,27 @@ export const UNIFICADAS_ANTIGAS: Record<string, string> = {
   licenciamentoOrdem: "ordem",
   licenciamentoDataBase: "dataBase",
   licenciamentoObservacoes: "observacoes",
+
+  // "Empresa contratada" e "Contratada" eram a MESMA empresa por dois caminhos:
+  // `conexos.empresa_contratada_id` e a parte CONTRATADA do contrato. Nos dados
+  // nunca divergiram, e a primeira só existia em 8 conexos de 125.008 — os
+  // documentos ficavam inalcançáveis no resto da base. Agora há uma coluna só,
+  // com o cadastro pendurado nela.
+  //
+  // O NOME não tem par a herdar: "contratada" já existia como coluna própria,
+  // com posição e visibilidade próprias, e `migrarChavesUnificadas` mantém a
+  // preferência que já estava lá. Os DETALHES, sim, se mudam de prefixo.
+  empresaContratada: "contratada",
+  empresaContratadaTipoCadastro: "contratadaTipoCadastro",
+  empresaContratadaCnpj: "contratadaCnpj",
+  empresaContratadaCpf: "contratadaCpf",
+  empresaContratadaNumeroIdentificacao: "contratadaNumeroIdentificacao",
+  empresaContratadaCodigoSap: "contratadaCodigoSap",
+  empresaContratadaEmail: "contratadaEmail",
+  empresaContratadaDataNascimento: "contratadaDataNascimento",
+  empresaContratadaFalecido: "contratadaFalecido",
+  empresaContratadaTelefoneCelular: "contratadaTelefoneCelular",
+  empresaContratadaTelefoneFixo: "contratadaTelefoneFixo",
 };
 
 /** Ids antigos do lado da reexibição: sem par para herdar, são removidos. */

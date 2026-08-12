@@ -74,7 +74,9 @@ function celulaParaTexto(v: unknown): string {
  */
 const GRUPOS_PESSOA = [
   { nome: "participante", rotulo: "Participante" },
-  { nome: "empresaContratada", rotulo: "Empresa contratada" },
+  // "Contratada" — a parte do contrato. Já foi "Empresa contratada", uma
+  // segunda coluna para a mesma empresa; ver `UNIFICADAS_ANTIGAS`.
+  { nome: "contratada", rotulo: "Contratada" },
 ] as const;
 
 /**
@@ -185,7 +187,10 @@ export async function lerPlanilhaParaStaging(
       totalLinhas++;
 
       const participante = celulas.participante ?? "";
-      const empresa = celulas.empresaContratada ?? "";
+      // As colunas físicas do staging seguem chamando `empresa_*` — renomeá-las
+      // exigiria migração sem ganho nenhum. O que mudou é a COLUNA DA PLANILHA
+      // que as alimenta: era "Empresa contratada", agora é "Contratada".
+      const empresa = celulas.contratada ?? "";
       lote.push([
         importId,
         n,
@@ -197,7 +202,7 @@ export async function lerPlanilhaParaStaging(
         celulas.funcao || null,
         empresa || null,
         participante ? dedupKeyDeCelulas(celulas, "participante", participante) : null,
-        empresa ? dedupKeyDeCelulas(celulas, "empresaContratada", empresa) : null,
+        empresa ? dedupKeyDeCelulas(celulas, "contratada", empresa) : null,
         JSON.stringify(celulas),
       ]);
 

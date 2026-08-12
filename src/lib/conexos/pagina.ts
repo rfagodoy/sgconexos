@@ -34,13 +34,29 @@ export const LEAN_RAW: Record<string, string> = {
   _reexibicaoId: "reexibicao_id",
   _origem: "origem",
   _customFields: "custom_fields",
+  // Exceção de "Total pago ao elenco" deste conexo. Vem NULA na maioria das
+  // linhas; é o que distingue "valor próprio" de "herdado do produto" — sem
+  // ela a grade não teria como marcar a célula nem saber o que limpar.
+  _tpaElenco: "total_pago_aplicacao_elenco",
+};
+
+/**
+ * Aliases cuja origem NÃO é uma coluna crua de `conexos` — por isso não cabem
+ * em `LEAN_RAW`, cujos valores são prefixados com `c.` no SELECT.
+ */
+export const LEAN_EXPR: Record<string, string> = {
+  // Valor do PRODUTO, sempre, mesmo quando o conexo tem exceção: é o que a
+  // dica da célula mostra como "valor herdado". Não dá para tirar da própria
+  // coluna, que exibe o COALESCE — nela o valor do produto já sumiu.
+  _tpElencoProduto: "p.total_pago_elenco",
 };
 
 const LEAN_RAW_IDS = Object.keys(LEAN_RAW);
+const LEAN_EXPR_IDS = Object.keys(LEAN_EXPR);
 
 /** Posição de cada campo dentro do array de uma linha. */
 export function ordemDaLinha(colIds: readonly string[]): string[] {
-  return [...LEAN_RAW_IDS, ...colIds, "_bloqueado"];
+  return [...LEAN_RAW_IDS, ...LEAN_EXPR_IDS, ...colIds, "_bloqueado"];
 }
 
 /**
@@ -57,7 +73,8 @@ export interface PaginaConexos {
   /** Uma linha = um array de valores, na ordem de `ordemDaLinha(cols)`. */
   rows: ValorCelula[][];
   total: number;
-  totals: Record<string, number>;
+  /** Agregado por coluna. Texto quando é mín/máx de data. */
+  totals: Record<string, number | string>;
 }
 
 /** Linha do driver (objeto por alias) → array na ordem do contrato. */
@@ -95,6 +112,7 @@ export function decodificarLinha(
   let i = 0;
   const bruto: Record<string, unknown> = {};
   for (const id of LEAN_RAW_IDS) bruto[id] = valores[i++];
+  for (const id of LEAN_EXPR_IDS) bruto[id] = valores[i++];
   const base = i;
   const bloqueado = valores[base + colIds.length];
 
@@ -112,6 +130,7 @@ export function decodificarLinha(
     reexibicaoId: (bruto._reexibicaoId as string | null) ?? undefined,
     criadoEm: "",
     customFields: parseCustomFields(bruto._customFields),
+    totalPagoAplicacaoElenco: (bruto._tpaElenco as number | null) ?? undefined,
   } as unknown as Conexo;
 
   const out: Record<string, unknown> = {
@@ -119,6 +138,7 @@ export function decodificarLinha(
     origemLabel: ORIGEM_LABEL(origem),
     origemUnificada: "",
     bloqueado: bloqueado === true || bloqueado === 1,
+    totalPagoElencoProduto: (bruto._tpElencoProduto as number | null) ?? null,
     _raw: raw,
   };
   for (let c = 0; c < colIds.length; c++) {

@@ -269,7 +269,7 @@ export function origemBaseDeRotulo(label: string): OrigemConexo | undefined {
  */
 export function dadosPessoaDeCelulas(
   celulas: Record<string, string>,
-  prefixo: "participante" | "empresaContratada",
+  prefixo: "participante" | "contratada",
   nome: string,
 ): PessoaImport {
   const get = (sufixo: string) => (celulas[`${prefixo}${sufixo}`] ?? "").trim();
@@ -307,7 +307,7 @@ export function dadosPessoaDeCelulas(
  */
 export function dedupKeyDeCelulas(
   celulas: Record<string, string>,
-  prefixo: "participante" | "empresaContratada",
+  prefixo: "participante" | "contratada",
   nome: string,
 ): string {
   const get = (sufixo: string) => (celulas[`${prefixo}${sufixo}`] ?? "").trim();
@@ -713,7 +713,7 @@ export async function parseAndImportXLSX(
   const dataInicioExibicaoColIdx = fieldIds.findIndex((f) => f === "dataInicioExibicao");
   const dataFimExibicaoColIdx = fieldIds.findIndex((f) => f === "dataFimExibicao");
   const totalPagoElencoColIdx = fieldIds.findIndex((f) => f === "totalPagoElenco");
-  const empresaColIdx = fieldIds.findIndex((f) => f === "empresaContratada");
+  const empresaColIdx = fieldIds.findIndex((f) => f === "contratada");
   // Índice coluna→posição (1 vez) para leitura dos campos de pessoa por prefixo.
   const colIdx = new Map(fieldIds.map((f, i) => [f, i] as const));
 
@@ -840,11 +840,11 @@ export async function parseAndImportXLSX(
         let empresaPessoa: PessoaResolution | undefined;
         if (empresaNome) {
           empresaPessoa = resolvePessoaImport(
-            readPessoaImport(row, colIdx, empresaColIdx, "empresaContratada"),
+            readPessoaImport(row, colIdx, empresaColIdx, "contratada"),
             pessoaByKey,
             rowIndex,
             fieldIds,
-            "empresaContratada",
+            "contratada",
             issues,
           );
           if (!empresaPessoa) hasError = true;

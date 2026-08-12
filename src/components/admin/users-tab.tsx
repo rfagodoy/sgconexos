@@ -191,6 +191,7 @@ export function UsersTab() {
         </CardHeader>
         <CardContent>
           <DataTable<ManagedUser>
+            gridId="admin-usuarios"
             rows={users}
             columns={columns}
             search=""

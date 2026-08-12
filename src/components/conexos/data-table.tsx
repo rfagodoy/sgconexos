@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Filter, ArrowUp, ArrowDown, X, Plus, Trash2, Calculator } from "lucide-react";
+import { Filter, ArrowUp, ArrowDown, X, Plus, Trash2, Calculator, Rows3 } from "lucide-react";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,10 +8,110 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { digitsToRaw, formatAmount } from "@/lib/money";
+import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
 
 // ─── TIPOS EXPORTADOS ────────────────────────────────────────────────────────
 
 export type ColumnType = "text" | "number" | "money" | "percent" | "date" | "enum";
+
+/**
+ * Altura das linhas. FIXA por modo, de propósito: o virtualizador estima o
+ * tamanho de todas as linhas antes de medi-las, e altura variável por conteúdo
+ * faria a barra de rolagem mudar de tamanho enquanto o usuário rola — com 125
+ * mil linhas isso é um salto visível a cada quadro. Com três alturas fixas o
+ * `estimateSize` acerta de primeira.
+ */
+export type Densidade = "compacta" | "media" | "alta";
+
+export const DENSIDADES: Record<
+  Densidade,
+  { rotulo: string; celula: string; padding: string; linha: number }
+> = {
+  compacta: { rotulo: "Compacta", celula: "h-5", padding: "py-0", linha: 25 },
+  media: { rotulo: "Média", celula: "h-6", padding: "py-0", linha: 33 },
+  alta: { rotulo: "Alta", celula: "h-10", padding: "py-1", linha: 53 },
+};
+
+/** Limites do arraste de largura, em pixels. */
+const LARGURA_MIN = 60;
+const LARGURA_MAX = 900;
+
+/** Como uma coluna é totalizada no rodapé. Uma coluna, um agregado. */
+export type Agregado = "soma" | "media" | "min" | "max" | "preenchidos" | "vazios";
+
+/**
+ * Agregados disponíveis, na ordem em que aparecem no menu.
+ *
+ * `prefixo` é o que distingue os números no rodapé: sem ele, "125.008" numa
+ * coluna de dinheiro se lê como soma quando é contagem.
+ *
+ * `tipos` é a regra de oferta. SOMA só existe para dinheiro e número puro —
+ * somar "% sobre venda" de 125 mil linhas dá um número sem significado, e
+ * exibi-lo ao lado de totais legítimos convida a lê-lo como se tivesse. As
+ * demais contas valem para percentual normalmente. MÍN/MÁX incluem DATA, onde
+ * revelam o período coberto pelo filtro.
+ */
+export const AGREGADOS: Record<
+  Agregado,
+  { rotulo: string; prefixo: string; tipos: readonly ColumnType[] }
+> = {
+  soma: { rotulo: "Soma dos valores", prefixo: "Σ", tipos: ["money", "number"] },
+  media: { rotulo: "Média dos valores", prefixo: "x̄", tipos: ["money", "number", "percent"] },
+  min: { rotulo: "Menor valor", prefixo: "mín", tipos: ["money", "number", "percent", "date"] },
+  max: { rotulo: "Maior valor", prefixo: "máx", tipos: ["money", "number", "percent", "date"] },
+  // Contagem vale para QUALQUER tipo: é o único totalizador possível em texto e
+  // lista. "Preenchidos" conta as linhas em que a coluna tem valor — e não o
+  // total de linhas, que o rodapé já exibe e seria o mesmo número em todas.
+  preenchidos: {
+    rotulo: "Registros preenchidos",
+    prefixo: "n",
+    tipos: ["money", "number", "percent", "date", "text", "enum"],
+  },
+  vazios: {
+    rotulo: "Registros em branco",
+    prefixo: "∅",
+    tipos: ["money", "number", "percent", "date", "text", "enum"],
+  },
+};
+
+const ORDEM_AGREGADOS = Object.keys(AGREGADOS) as Agregado[];
+
+/** Agregados oferecidos para um tipo de coluna, na ordem do menu. */
+export const agregadosDe = (t: ColumnType): Agregado[] =>
+  ORDEM_AGREGADOS.filter((a) => AGREGADOS[a].tipos.includes(t));
+
+/** Contagens são inteiros; o resto herda a formatação da coluna. */
+export function formatarTotal(
+  agregado: Agregado,
+  tipo: ColumnType,
+  valor: unknown,
+  decimals?: number,
+): string {
+  if (agregado === "preenchidos" || agregado === "vazios") {
+    return typeof valor === "number" && Number.isFinite(valor)
+      ? valor.toLocaleString("pt-BR")
+      : "—";
+  }
+  return defaultFormatter(tipo, valor, decimals);
+}
+
+/**
+ * Preferências que a tabela guarda por conta própria, por usuário e por tabela
+ * (ver `gridId`). Chave no banco: `grid:<gridId>:v1`.
+ */
+export interface GridPrefs {
+  larguras?: Record<string, number>;
+  /** colId → agregado. Aceita o formato antigo (lista de ids = soma). */
+  totalizadas?: Record<string, Agregado> | string[];
+  densidade?: Densidade;
+}
+
+/** Normaliza a preferência, promovendo o formato antigo (lista = soma). */
+function lerTotalizadas(v: GridPrefs["totalizadas"]): Record<string, Agregado> | undefined {
+  if (!v) return undefined;
+  if (!Array.isArray(v)) return v;
+  return Object.fromEntries(v.map((id) => [id, "soma" as Agregado]));
+}
 
 export interface ColumnDef<T> {
   id: string;
@@ -117,8 +217,8 @@ export interface DataTableProps<T> {
   serverMode?: boolean;
   /** Total de linhas no conjunto filtrado (server-side). */
   serverTotal?: number;
-  /** Totais agregados por coluna (server-side). */
-  serverTotals?: Record<string, number>;
+  /** Totais agregados por coluna (server-side). Texto quando é mín/máx de data. */
+  serverTotals?: Record<string, number | string>;
   /** Carregamento em andamento (indicador sutil). */
   serverLoading?: boolean;
   /**
@@ -142,6 +242,22 @@ export interface DataTableProps<T> {
     sort: { id: string; dir: "asc" | "desc" } | null;
     filters: Record<string, FilterValue | undefined>;
   }) => void;
+
+  // ── Preferências por tabela (largura, densidade, totalizadores) ───────────
+  /**
+   * Identidade desta tabela para gravar as preferências do usuário no banco.
+   * Sem ela, largura/densidade/totalizadores funcionam mas não sobrevivem ao
+   * recarregar — é o que separa "a tabela lembra" de "a tabela esquece".
+   * Precisa ser ESTÁVEL entre versões: é a chave do registro.
+   */
+  gridId?: string;
+  /**
+   * Avisa quais colunas estão totalizadas e com qual agregado. Só interessa a
+   * quem agrega no SERVIDOR (a grade de conexos): a tabela já sabe fazer a
+   * conta sozinha sobre o que tem em mãos, mas o resultado sobre o conjunto
+   * filtrado inteiro só o backend pode dar.
+   */
+  onTotalizadasChange?: (porColuna: Record<string, Agregado>) => void;
 }
 
 // ─── FORMATADORES ────────────────────────────────────────────────────────────
@@ -182,7 +298,7 @@ const fmtDate = (s: unknown) => {
 
 const fmtText = (s: unknown) => (s == null || s === "" ? "—" : String(s));
 
-function defaultFormatter(type: ColumnType, v: unknown, decimals?: number): string {
+export function defaultFormatter(type: ColumnType, v: unknown, decimals?: number): string {
   switch (type) {
     case "money":
       return fmtMoney(v, decimals ?? 2);
@@ -451,19 +567,33 @@ function ColumnFilter<T>({
   onChange,
   onSort,
   currentSort,
+  agregado,
+  onAgregadoChange,
 }: {
   column: ColumnDef<T>;
   value?: FilterValue;
   onChange: (v: FilterValue | undefined) => void;
   onSort: (dir: SortDir) => void;
   currentSort: SortDir;
+  agregado?: Agregado;
+  onAgregadoChange?: (a: Agregado | null) => void;
 }) {
   const active = !!value;
   const isEnum = column.type === "enum";
   const [draft, setDraft] = useState(() => toCompound(value, column.type));
+  const opcoes = onAgregadoChange ? agregadosDe(column.type) : [];
+  // Controlado para poder FECHAR ao escolher o totalizador — ver o onClick das
+  // opções abaixo.
+  const [aberto, setAberto] = useState(false);
 
   return (
-    <Popover onOpenChange={(o) => o && setDraft(toCompound(value, column.type))}>
+    <Popover
+      open={aberto}
+      onOpenChange={(o) => {
+        setAberto(o);
+        if (o) setDraft(toCompound(value, column.type));
+      }}
+    >
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -500,6 +630,48 @@ function ColumnFilter<T>({
             </Button>
           </div>
         </div>
+
+        {/* TOTALIZAR — some no rodapé o que esta coluna soma. Fica acima do
+            filtro porque é decisão de LEITURA da coluna, não um critério de
+            recorte, e é aplicada na hora (sem passar pelo "Aplicar"). */}
+        {/* TOTALIZAR — qual conta esta coluna mostra no rodapé. As opções
+            dependem do TIPO: texto e lista só contam registros; número, valor,
+            percentual e data ganham as contas cabíveis (ver AGREGADOS). Fica
+            acima do filtro porque é decisão de LEITURA da coluna, não um
+            critério de recorte, e vale na hora (sem passar pelo "Aplicar").
+
+            Cada opção é um <button> de linha inteira, e NÃO um <label> em volta
+            do Checkbox: o Checkbox do Radix é um <button>, que não é elemento
+            "rotulável" — o <label> não repassa o clique e o texto ficava
+            morto. */}
+        {opcoes.length > 0 && (
+          <div className="mb-2 rounded border">
+            <p className="border-b px-2 py-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+              Totalizar no rodapé
+            </p>
+            {opcoes.map((a) => (
+              <button
+                key={a}
+                type="button"
+                className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs hover:bg-muted/60"
+                onClick={() => {
+                  // Vale na hora E fecha. O totalizador não passa pelo
+                  // "Aplicar" — deixar o painel aberto com esse botão à vista
+                  // convida a clicar nele, e um clique em "Aplicar" com a
+                  // expressão em branco cria um FILTRO ativo (acende o funil,
+                  // liga o "Limpar filtros" e força uma recarga) sem o usuário
+                  // ter pedido filtro nenhum.
+                  onAgregadoChange?.(agregado === a ? null : a);
+                  setAberto(false);
+                }}
+              >
+                <Checkbox checked={agregado === a} tabIndex={-1} className="pointer-events-none" />
+                <span className="flex-1">{AGREGADOS[a].rotulo}</span>
+                <span className="text-muted-foreground/70">{AGREGADOS[a].prefixo}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {!isEnum && draft.exprs.length > 1 && (
           <div className="mb-2 flex items-center gap-2 text-xs">
@@ -567,6 +739,7 @@ function ColumnFilter<T>({
             onClick={() => {
               setDraft({ logic: "AND", exprs: [defaultExpression(column.type)] });
               onChange(undefined);
+              setAberto(false);
             }}
           >
             Limpar
@@ -574,6 +747,7 @@ function ColumnFilter<T>({
           <Button
             size="sm"
             onClick={() => {
+              setAberto(false);
               if (!draft.exprs.length) {
                 onChange(undefined);
                 return;
@@ -707,8 +881,84 @@ export function DataTable<T>({
   loadProgress = null,
   onVisibleRangeChange,
   onServerChange,
+  gridId,
+  onTotalizadasChange,
 }: DataTableProps<T>) {
   const selectionEnabled = !!onSelectedChange;
+
+  // ── PREFERÊNCIAS DA TABELA (largura / densidade / totalizadores) ───────────
+  //
+  // Os dois hooks são chamados SEMPRE, mesmo sem `gridId`: a ordem dos hooks
+  // não pode depender de prop. Sem `gridId` a chave é inerte (ninguém escreve
+  // nela) e vale o estado local, que morre com a página.
+  const [prefsDoBanco, gravarPrefs] = usePreferenciaPersistida<GridPrefs>(
+    `grid:${gridId ?? "__sem-id__"}:v1`,
+    {},
+  );
+  const [prefsLocais, setPrefsLocais] = useState<GridPrefs>({});
+  const prefs = gridId ? prefsDoBanco : prefsLocais;
+  const setPrefs = useCallback(
+    (patch: Partial<GridPrefs>) => {
+      if (gridId) gravarPrefs((p) => ({ ...p, ...patch }));
+      else setPrefsLocais((p) => ({ ...p, ...patch }));
+    },
+    [gridId, gravarPrefs],
+  );
+
+  const densidade = prefs.densidade ?? "media";
+  const alturaLinha = DENSIDADES[densidade].linha;
+
+  // Largura: a preferência do usuário vence a da definição da coluna. Durante o
+  // arraste vale a largura provisória, para o usuário ver o resultado enquanto
+  // arrasta em vez de só ao soltar.
+  const [arrastando, setArrastando] = useState<{ colId: string; largura: number } | null>(null);
+  const larguraDe = useCallback(
+    // `padrao` existe porque o offset das colunas fixas sempre usou 160 como
+    // fallback e as células, 140. Mantido como estava para não deslocar as
+    // colunas fixas de quem nunca arrastou nada.
+    (col: ColumnDef<T>, padrao = 140) =>
+      (arrastando?.colId === col.id ? arrastando.largura : undefined) ??
+      prefs.larguras?.[col.id] ??
+      col.width ??
+      padrao,
+    [arrastando, prefs.larguras],
+  );
+  /** Largura definida pelo usuário: a coluna passa a ser EXATAMENTE isto. */
+  const temLarguraManual = (col: ColumnDef<T>) =>
+    arrastando?.colId === col.id || prefs.larguras?.[col.id] != null;
+
+  // Totalizadores escolhidos pelo usuário: colId → agregado. Sem escolha
+  // gravada valem os padrões da definição das colunas (`col.totalizer`, soma).
+  const totalizadas = useMemo<Record<string, Agregado>>(() => {
+    const gravado = lerTotalizadas(prefs.totalizadas);
+    if (gravado) return gravado;
+    return Object.fromEntries(
+      columns.filter((c) => c.totalizer).map((c) => [c.id, "soma" as Agregado]),
+    );
+  }, [prefs.totalizadas, columns]);
+
+  /** `null` desliga a totalização da coluna. */
+  const definirAgregado = useCallback(
+    (colId: string, agregado: Agregado | null) => {
+      const { [colId]: _fora, ...resto } = totalizadas;
+      void _fora;
+      setPrefs({ totalizadas: agregado ? { ...resto, [colId]: agregado } : resto });
+    },
+    [totalizadas, setPrefs],
+  );
+
+  // O pai só é avisado quando o CONTEÚDO muda — `totalizadas` ganha identidade
+  // nova a cada render de `columns`, e avisar por identidade poria a grade de
+  // conexos num laço de refetch.
+  const assinaturaTotais = JSON.stringify(
+    Object.keys(totalizadas)
+      .sort()
+      .map((k) => [k, totalizadas[k]]),
+  );
+  useEffect(() => {
+    onTotalizadasChange?.(Object.fromEntries(JSON.parse(assinaturaTotais) as [string, Agregado][]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assinaturaTotais]);
 
   const [editingCell, setEditingCell] = useState<{ rowId: string; colId: string } | null>(null);
   const [editValue, setEditValue] = useState("");
@@ -848,12 +1098,23 @@ export function DataTable<T>({
   // ── Virtualização das linhas ──────────────────────────────────────────────
   // Renderiza apenas as linhas visíveis (mais ~overscan), independentemente de
   // a página ter 50 ou 150.000 linhas. É o que torna "Exibir todos" viável.
+  // `estimateSize` acompanha a densidade: é a altura que o virtualizador usa
+  // para dimensionar a barra de rolagem ANTES de medir as linhas. Deixá-la fixa
+  // em 33 com a densidade alta faria a barra encolher enquanto o usuário rola.
   const rowVirtualizer = useVirtualizer({
     count: paged.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 33,
+    estimateSize: () => alturaLinha,
     overscan: 20,
   });
+  // Trocar a densidade invalida TODA medição já feita: sem isto o virtualizador
+  // continuaria usando as alturas medidas no modo anterior e as linhas se
+  // sobreporiam ao espaçador de topo.
+  useEffect(() => {
+    rowVirtualizer.measure();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [densidade]);
+
   const virtualRows = rowVirtualizer.getVirtualItems();
   const totalSize = rowVirtualizer.getTotalSize();
   const padTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
@@ -871,21 +1132,42 @@ export function DataTable<T>({
     onVisibleRangeChange(primeiroVisivel, ultimoVisivel);
   }, [primeiroVisivel, ultimoVisivel, onVisibleRangeChange]);
 
-  // Totalizadores (sobre a visão filtrada inteira, não só a página)
+  // Totalizadores (sobre a visão filtrada inteira, não só a página).
+  //
+  // No modo servidor quem soma é o backend — é o único que enxerga o conjunto
+  // filtrado inteiro; aqui a tabela tem, no máximo, a página. Nas demais
+  // tabelas a conta é local, sobre as linhas em mãos.
   const totals = useMemo(() => {
     if (serverMode) return serverTotals ?? {};
-    const out: Record<string, number> = {};
+    const out: Record<string, number | string> = {};
     for (const c of columns) {
-      if (!c.totalizer) continue;
-      let s = 0;
-      for (const r of sorted) {
-        const v = c.accessor(r);
-        if (typeof v === "number" && Number.isFinite(v)) s += v;
+      const agregado = totalizadas[c.id];
+      if (!agregado) continue;
+      const brutos = sorted.map((r) => c.accessor(r));
+      // "Vazio" cobre nulo, indefinido e texto em branco: é o que a própria
+      // grade desenha como "—". Contar só o nulo diria que uma coluna de texto
+      // está 100% preenchida quando está cheia de célula vazia.
+      const vazio = (v: unknown) =>
+        v == null || (typeof v === "string" && v.trim() === "") || v === "—";
+      if (agregado === "preenchidos") out[c.id] = brutos.filter((v) => !vazio(v)).length;
+      else if (agregado === "vazios") out[c.id] = brutos.filter(vazio).length;
+      else if (c.type === "date") {
+        const datas = brutos.filter((v): v is string => typeof v === "string" && v !== "").sort();
+        if (datas.length) out[c.id] = agregado === "min" ? datas[0] : datas[datas.length - 1];
+      } else {
+        const nums = brutos.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+        if (agregado === "soma") out[c.id] = nums.reduce((a, b) => a + b, 0);
+        else if (nums.length) {
+          if (agregado === "media") out[c.id] = nums.reduce((a, b) => a + b, 0) / nums.length;
+          // `reduce`, não `Math.min(...nums)`: o spread passa um argumento por
+          // linha e estoura a pilha do V8 em tabela grande.
+          else if (agregado === "min") out[c.id] = nums.reduce((a, b) => (b < a ? b : a));
+          else out[c.id] = nums.reduce((a, b) => (b > a ? b : a));
+        }
       }
-      out[c.id] = s;
     }
     return out;
-  }, [sorted, columns, serverMode, serverTotals]);
+  }, [sorted, columns, serverMode, serverTotals, totalizadas]);
 
   const hasTotals = Object.keys(totals).length > 0;
 
@@ -904,15 +1186,17 @@ export function DataTable<T>({
     return () => ro.disconnect();
   }, [hasTotals, columns, selectionEnabled]);
 
-  // Offset de colunas sticky (calculado uma vez por mudança de colunas)
+  // Offset de colunas sticky. Usa a largura EFETIVA (a do usuário, quando
+  // existe): redimensionar uma coluna fixa e continuar somando a largura antiga
+  // deixaria as fixas seguintes desalinhadas do conteúdo.
   const colsWithSticky = useMemo(() => {
     let offset = 0;
     return columns.map((col) => {
       const left = col.sticky ? offset : undefined;
-      if (col.sticky) offset += col.width ?? 160;
+      if (col.sticky) offset += larguraDe(col, 160);
       return { col, left };
     });
-  }, [columns]);
+  }, [columns, larguraDe]);
 
   const stickyLeft = (left: number | undefined) =>
     left !== undefined ? left + (selectionEnabled ? 36 : 0) : undefined;
@@ -1004,15 +1288,19 @@ export function DataTable<T>({
                 <th
                   key={col.id}
                   className={cn(
-                    "border-b px-2 py-1.5 text-left font-medium text-muted-foreground select-none transition-colors",
+                    "relative border-b px-2 py-1.5 text-left font-medium text-muted-foreground select-none transition-colors",
                     col.sticky && "sticky z-10 bg-muted/95",
                     onColumnReorder && !col.sticky && "cursor-grab active:cursor-grabbing",
                     dragOverCol === col.id && dragColRef.current !== col.id && "bg-primary/10",
                   )}
                   data-col-id={col.id}
                   style={{
-                    minWidth: col.width ?? 140,
-                    width: col.grow ? "100%" : undefined,
+                    // Largura arrastada pelo usuário vira medida EXATA (min =
+                    // width = max): só assim a coluna para de crescer com o
+                    // conteúdo e obedece ao que foi arrastado.
+                    minWidth: larguraDe(col),
+                    width: temLarguraManual(col) ? larguraDe(col) : col.grow ? "100%" : undefined,
+                    maxWidth: temLarguraManual(col) ? larguraDe(col) : undefined,
                     left: stickyLeft(left),
                   }}
                   onPointerDown={(e) => {
@@ -1197,8 +1485,74 @@ export function DataTable<T>({
                         setFilters((p) => ({ ...p, [col.id]: v }));
                         setPage(0);
                       }}
+                      agregado={totalizadas[col.id]}
+                      onAgregadoChange={(a) => definirAgregado(col.id, a)}
                     />
                   </div>
+
+                  {/* ALÇA DE REDIMENSIONAMENTO — borda direita do cabeçalho.
+                      `stopPropagation` no pointerdown é o que impede o gesto de
+                      virar um arrasto de REORDENAÇÃO de coluna, que escuta no
+                      mesmo <th>. */}
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label={`Ajustar largura da coluna ${col.header}`}
+                    className={cn(
+                      "absolute top-0 right-0 z-20 h-full w-1.5 cursor-col-resize touch-none",
+                      "hover:bg-primary/40 active:bg-primary/60",
+                      arrastando?.colId === col.id && "bg-primary/60",
+                    )}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      const inicioX = e.clientX;
+                      const alvo = e.currentTarget;
+                      // Parte da largura RENDERIZADA, não da declarada: sem
+                      // largura manual a coluna costuma estar mais larga que o
+                      // `col.width` (o `minWidth` é um piso, e a tabela estica
+                      // com o conteúdo). Partir da declarada faria a coluna
+                      // saltar para trás no primeiro pixel de arraste.
+                      const th = alvo.closest("th");
+                      const inicioW = th
+                        ? Math.round(th.getBoundingClientRect().width)
+                        : larguraDe(col);
+                      alvo.setPointerCapture(e.pointerId);
+                      const mover = (ev: PointerEvent) => {
+                        const w = Math.min(
+                          LARGURA_MAX,
+                          Math.max(LARGURA_MIN, inicioW + (ev.clientX - inicioX)),
+                        );
+                        setArrastando({ colId: col.id, largura: w });
+                      };
+                      const soltar = (ev: PointerEvent) => {
+                        alvo.releasePointerCapture?.(ev.pointerId);
+                        alvo.removeEventListener("pointermove", mover);
+                        alvo.removeEventListener("pointerup", soltar);
+                        alvo.removeEventListener("pointercancel", soltar);
+                        const w = Math.min(
+                          LARGURA_MAX,
+                          Math.max(LARGURA_MIN, inicioW + (ev.clientX - inicioX)),
+                        );
+                        setArrastando(null);
+                        // Só grava se de fato mudou: um clique seco na alça não
+                        // deve criar preferência para a coluna.
+                        if (w !== inicioW) {
+                          setPrefs({ larguras: { ...(prefs.larguras ?? {}), [col.id]: w } });
+                        }
+                      };
+                      alvo.addEventListener("pointermove", mover);
+                      alvo.addEventListener("pointerup", soltar);
+                      alvo.addEventListener("pointercancel", soltar);
+                    }}
+                    onDoubleClick={(e) => {
+                      // Duplo clique devolve a largura original da coluna.
+                      e.stopPropagation();
+                      const { [col.id]: _removida, ...resto } = prefs.larguras ?? {};
+                      void _removida;
+                      setPrefs({ larguras: resto });
+                    }}
+                  />
                 </th>
               ))}
             </tr>
@@ -1285,7 +1639,8 @@ export function DataTable<T>({
                       <td
                         key={col.id}
                         className={cn(
-                          "px-2 py-0 align-middle",
+                          "px-2 align-middle",
+                          DENSIDADES[densidade].padding,
                           !isEditing && isNumeric && "text-right tabular-nums",
                           col.sticky && "sticky z-[1] bg-card",
                           col.editable &&
@@ -1297,8 +1652,13 @@ export function DataTable<T>({
                           isFocused && !isEditing && "ring-2 ring-inset ring-primary/60",
                         )}
                         style={{
-                          minWidth: col.width ?? 140,
-                          width: col.grow ? "100%" : undefined,
+                          minWidth: larguraDe(col),
+                          width: temLarguraManual(col)
+                            ? larguraDe(col)
+                            : col.grow
+                              ? "100%"
+                              : undefined,
+                          maxWidth: temLarguraManual(col) ? larguraDe(col) : undefined,
                           left: stickyLeft(left),
                         }}
                         onClick={(e) => {
@@ -1340,13 +1700,23 @@ export function DataTable<T>({
                         ) : (
                           <div
                             className={cn(
-                              "flex h-6 items-center overflow-hidden",
+                              "flex items-center overflow-hidden",
+                              DENSIDADES[densidade].celula,
                               isNumeric && "justify-end",
                             )}
                           >
                             <div
                               className="truncate min-w-0"
-                              style={{ maxWidth: col.grow ? undefined : (col.width ?? 140) + 80 }}
+                              style={{
+                                // Coluna com largura definida pelo usuário trunca
+                                // NA largura pedida; sem definição vale a folga
+                                // histórica de 80px sobre a largura sugerida.
+                                maxWidth: temLarguraManual(col)
+                                  ? larguraDe(col)
+                                  : col.grow
+                                    ? undefined
+                                    : larguraDe(col) + 80,
+                              }}
                             >
                               {content}
                             </div>
@@ -1403,8 +1773,15 @@ export function DataTable<T>({
                   >
                     {i === 0 ? (
                       <span className="text-xs text-muted-foreground">Totais</span>
-                    ) : col.totalizer ? (
-                      defaultFormatter(col.type, totals[col.id], col.decimals)
+                    ) : totalizadas[col.id] ? (
+                      // O prefixo é o que impede ler contagem como soma: numa
+                      // coluna de dinheiro, "125.008" sozinho parece total.
+                      <span className="inline-flex items-baseline gap-1">
+                        <span className="text-[10px] font-normal text-muted-foreground">
+                          {AGREGADOS[totalizadas[col.id]].prefixo}
+                        </span>
+                        {formatarTotal(totalizadas[col.id], col.type, totals[col.id], col.decimals)}
+                      </span>
                     ) : null}
                   </td>
                 ))}
@@ -1444,6 +1821,37 @@ export function DataTable<T>({
               {Math.min((safePage + 1) * pageSize, effectiveTotal).toLocaleString("pt-BR")}
             </span>
           )}
+
+          {/* DENSIDADE — altura das linhas desta tabela. */}
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                title="Altura das linhas"
+              >
+                <Rows3 className="mr-1 h-3 w-3" />
+                {DENSIDADES[densidade].rotulo}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-44 p-1">
+              {(Object.keys(DENSIDADES) as Densidade[]).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  className={cn(
+                    "flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs hover:bg-muted",
+                    d === densidade && "bg-muted font-medium",
+                  )}
+                  onClick={() => setPrefs({ densidade: d })}
+                >
+                  {DENSIDADES[d].rotulo}
+                  <span className="text-muted-foreground/70">{DENSIDADES[d].linha}px</span>
+                </button>
+              ))}
+            </PopoverContent>
+          </Popover>
         </div>
         <div className="flex items-center gap-2">
           {Object.values(filters).some(Boolean) && (

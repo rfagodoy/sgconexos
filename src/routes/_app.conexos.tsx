@@ -94,7 +94,13 @@ import { decodificarLinha, type PaginaConexos } from "@/lib/conexos/pagina";
 import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
 
 // ─── COMPONENTES ─────────────────────────────────────────────────────────────
-import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
+import {
+  DataTable,
+  defaultFormatter,
+  type Agregado,
+  type ColumnDef,
+  type FilterValue,
+} from "@/components/conexos/data-table";
 import { RateioHerdeirosDialog } from "@/components/conexos/manual-actions";
 import { ColumnsManagerButton, type NativeColumnMeta } from "@/components/conexos/columns-manager";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -444,7 +450,7 @@ function ConexosPage() {
   const [pageData, setPageData] = useState<{
     rows: ConexoRow[];
     total: number;
-    totals: Record<string, number>;
+    totals: Record<string, number | string>;
   }>({ rows: [], total: 0, totals: {} });
   const [loadingPage, setLoadingPage] = useState(false);
   /**
@@ -524,6 +530,11 @@ function ConexosPage() {
   // render (logo após `columns`) porque o primeiro fetch parte de um efeito da
   // DataTable — que roda ANTES dos efeitos desta tela.
   const visibleColsRef = useRef<string[]>([]);
+  // Agregado escolhido por coluna (soma, média, mín/máx, preenchidos, vazios).
+  // Quem manda é a DataTable (é ela que guarda a preferência, por `gridId`);
+  // aqui só guardamos para mandar ao servidor, que é o único capaz de agregar o
+  // conjunto FILTRADO inteiro — a tela tem em mãos, no máximo, a página.
+  const totalizadoresRef = useRef<Record<string, Agregado>>({});
   type Query = {
     page: number;
     pageSize: number;
@@ -559,7 +570,7 @@ function ConexosPage() {
     base: Record<string, unknown>;
     linhas: ConexoRow[]; // ESPARSO: tamanho = total, buracos = ainda não veio
     total: number;
-    totals: Record<string, number>;
+    totals: Record<string, number | string>;
     req: number;
     uso: Map<number, number>; // bloco → último acesso (para descartar o antigo)
     buscando: Set<number>;
@@ -584,7 +595,7 @@ function ConexosPage() {
       sort: q.sort,
       filters: cleanFilters,
       customColTypes,
-      totalizerCols: [] as string[],
+      totalizadores: totalizadoresRef.current,
       // Só as colunas visíveis: o servidor não calcula nem serializa o resto.
       cols: visibleColsRef.current,
     };
@@ -703,6 +714,17 @@ function ConexosPage() {
     refetchTimerRef.current = setTimeout(refetchPage, 350);
   };
 
+  // A escolha de quais colunas totalizar é da DataTable (é ela que guarda a
+  // preferência do usuário). Aqui só reagimos: guardamos para a próxima
+  // consulta e pedimos os totais ao servidor. Função comum, não `useCallback`:
+  // ela chama `fetchPage`, que é remontada a cada render e lê o estado atual —
+  // uma closure memorizada mandaria a consulta com filtros velhos.
+  const aoMudarTotalizadas = (porColuna: Record<string, Agregado>) => {
+    if (JSON.stringify(totalizadoresRef.current) === JSON.stringify(porColuna)) return;
+    totalizadoresRef.current = porColuna;
+    scheduleRefetch();
+  };
+
   // ── DEFINIÇÃO DE COLUNAS ──────────────────────────────────────────────────
   //
   // Cada bloco abaixo representa uma entidade. Adicionamos um bloco por vez,
@@ -755,6 +777,28 @@ function ConexosPage() {
         accessor: (r) => r.totalPagoElenco,
         width: 170,
         editable: true,
+        // O atributo é do PRODUTO, mas o negócio precisa excepcionar um
+        // participante sem mexer nos demais. A célula mostra o valor efetivo e
+        // marca quando ele é próprio da linha, com a dica dizendo o que o
+        // produto tem e como voltar a herdar — sem a marca, duas linhas do
+        // mesmo produto com valores diferentes pareceriam erro do sistema.
+        render: (r) => {
+          const efetivo = defaultFormatter("money", r.totalPagoElenco);
+          if (r._raw.totalPagoAplicacaoElenco == null) return efetivo;
+          const doProduto = defaultFormatter("money", r.totalPagoElencoProduto);
+          return (
+            <span
+              className="inline-flex items-center gap-1.5"
+              title={`Exceção deste conexo. O produto tem ${doProduto}. Apague a célula para voltar a herdar.`}
+            >
+              <span
+                aria-hidden
+                className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500 dark:bg-amber-400"
+              />
+              {efetivo}
+            </span>
+          );
+        },
       },
       {
         id: "dataInicioGravacao",
@@ -830,6 +874,11 @@ function ConexosPage() {
         accessor: (r) => r.contratada,
         width: 200,
       },
+      // O cadastro da contratada vem pendurado nela. Existia uma segunda
+      // coluna, "Empresa contratada", que carregava esses mesmos documentos por
+      // um caminho próprio (`conexos.empresa_contratada_id`) — nunca divergiu
+      // desta e estava preenchida em 8 conexos de 125.008.
+      ...pessoaColumnDefs("contratada", "Contratada"),
       {
         id: "interveniente",
         header: "Interveniente",
@@ -959,16 +1008,6 @@ function ConexosPage() {
         editable: true,
       },
       ...pessoaColumnDefs("participante", "Participante"),
-
-      // ── EMPRESA CONTRATADA ────────────────────────────────────────────────
-      {
-        id: "empresaContratada",
-        header: "Empresa contratada",
-        type: "text",
-        accessor: (r) => r.empresaContratada,
-        width: 220,
-      },
-      ...pessoaColumnDefs("empresaContratada", "Empresa contratada"),
 
       // ── CONTRATO VENDA ────────────────────────────────────────────────────
       {
@@ -1650,9 +1689,6 @@ function ConexosPage() {
     if (colId === "numeroCapitulos") {
       return patchProdutoFields(raw.produtoId, { numeroCapitulos: num(value) ?? 0 });
     }
-    if (colId === "totalPagoElenco") {
-      return patchProdutoFields(raw.produtoId, { totalPagoElenco: num(value) });
-    }
     if (colId === "dataInicioGravacao") {
       return patchProdutoFields(raw.produtoId, { dataInicioGravacao: value });
     }
@@ -1732,17 +1768,23 @@ function ConexosPage() {
 
     // ── ELENCO / CONEXO (campos do próprio conexo) ────────────────────────────
     // Update parcial por id — não exige o conexo completo (linhas enxutas).
+    //
+    // ⚠️ Todo `saveConexo` é RETORNADO, nunca disparado e esquecido: quem chama
+    // `applyEdit` é o `onCellEdit`, que aguarda a gravação antes de recarregar a
+    // página. Sem o `return`, a promessa não era aguardada e o refetch corria
+    // contra o UPDATE — o `updateConexoFields` ainda recalcula as `calc_*` da
+    // linha, então a consulta chegava primeiro e a grade repintava com o valor
+    // ANTERIOR. O sintoma é editar, ver a célula voltar ao que era, e o valor
+    // novo só aparecer na recarga seguinte.
     const saveConexo = (patch: Record<string, unknown>) =>
       updateConexoFields({ data: { id: raw.id, patch } }).catch((e) =>
         console.error("[conexos] falha ao salvar conexo", raw.id, e),
       );
     if (colId === "papel") {
-      saveConexo({ papel: str(value) ?? "" });
-      return;
+      return saveConexo({ papel: str(value) ?? "" });
     }
     if (colId === "funcao") {
-      saveConexo({ funcaoId: (value as string) || null });
-      return;
+      return saveConexo({ funcaoId: (value as string) || null });
     }
     // "Considerar função" é atributo da própria função (lookup); a edição
     // atualiza o cadastro de Funções, refletindo em todos os conexos da função.
@@ -1752,49 +1794,52 @@ function ConexosPage() {
       return;
     }
     if (colId === "origemDespesa") {
-      saveConexo({ origemDespesaId: (value as string) || null });
-      return;
+      return saveConexo({ origemDespesaId: (value as string) || null });
     }
     if (colId === "situacao") {
-      saveConexo({ situacaoPagamentoId: (value as string) || null });
-      return;
+      return saveConexo({ situacaoPagamentoId: (value as string) || null });
     }
     if (colId === "tipoSolicitacao") {
-      saveConexo({ tipoSolicitacaoId: (value as string) || null });
-      return;
+      return saveConexo({ tipoSolicitacaoId: (value as string) || null });
     }
     if (colId === "totalMediaAplicacaoPeriodo") {
-      saveConexo({ totalMediaAplicacaoPeriodo: value === "" ? null : Number(value) });
-      return;
+      return saveConexo({ totalMediaAplicacaoPeriodo: value === "" ? null : Number(value) });
+    }
+    // "Total pago ao elenco" é atributo do PRODUTO, mas editá-lo aqui grava uma
+    // EXCEÇÃO deste conexo — antes ia para `patchProdutoFields` e alterava, de
+    // uma vez, todos os conexos do mesmo produto. O cadastro do produto e a
+    // importação continuam sendo o caminho do valor oficial.
+    //
+    // Célula vazia grava NULL e a linha volta a herdar do produto: é o único
+    // jeito de desfazer a exceção sem um comando à parte.
+    //
+    // `updateConexoFields` recalcula as colunas `calc_*` desta linha — o valor
+    // participa do RF007 (percCalculado = total/média ÷ total pago ao elenco),
+    // e sem o recálculo a grade mostraria o percentual de antes.
+    if (colId === "totalPagoElenco") {
+      return saveConexo({ totalPagoAplicacaoElenco: value === "" ? null : Number(value) });
     }
     if (colId === "territorioExibicao") {
-      saveConexo({ territorioExibicaoId: (value as string) || null });
-      return;
+      return saveConexo({ territorioExibicaoId: (value as string) || null });
     }
     if (colId === "dataBaseAtualizacao") {
-      saveConexo({ dataBaseAtualizacao: str(value) ?? null });
-      return;
+      return saveConexo({ dataBaseAtualizacao: str(value) ?? null });
     }
     if (colId === "aplicacaoInicio") {
-      saveConexo({ aplicacaoInicio: str(value) ?? null });
-      return;
+      return saveConexo({ aplicacaoInicio: str(value) ?? null });
     }
     if (colId === "aplicacaoTermino") {
-      saveConexo({ aplicacaoTermino: str(value) ?? null });
-      return;
+      return saveConexo({ aplicacaoTermino: str(value) ?? null });
     }
     if (colId === "variacao") {
       // Exibida como % (× 100); grava como fração (÷ 100). Ex.: 20,71 → 0,2071.
-      saveConexo({ variacao: value === "" ? null : Number(value) / 100 });
-      return;
+      return saveConexo({ variacao: value === "" ? null : Number(value) / 100 });
     }
     if (colId === "mediaUltimas12") {
-      saveConexo({ mediaUltimas12: value === "" ? null : Number(value) });
-      return;
+      return saveConexo({ mediaUltimas12: value === "" ? null : Number(value) });
     }
     if (colId === "valorRetribuicaoMensal") {
-      saveConexo({ valorRetribuicaoMensal: value === "" ? null : Number(value) });
-      return;
+      return saveConexo({ valorRetribuicaoMensal: value === "" ? null : Number(value) });
     }
 
     // ── CONTRATO VENDA ────────────────────────────────────────────────────────
@@ -2120,7 +2165,9 @@ function ConexosPage() {
       sort,
       filters: cleanFilters,
       customColTypes,
-      totalizerCols: [] as string[],
+      // A exportação não usa a barra de totais: agregar aqui seria uma conta
+      // por bloco baixado, sem ninguém para ler o resultado.
+      totalizadores: {} as Record<string, Agregado>,
       // A planilha leva exatamente as colunas visíveis — não adianta o servidor
       // calcular as demais.
       cols: visibleColsRef.current,
@@ -2609,6 +2656,7 @@ function ConexosPage() {
 
           {/* Tabela principal */}
           <DataTable<ConexoRow>
+            gridId="conexos"
             rows={rows}
             columns={columns}
             search={busca}
@@ -2616,6 +2664,7 @@ function ConexosPage() {
             getRowId={(r) => r.id}
             filters={filters}
             onFiltersChange={setFilters}
+            onTotalizadasChange={aoMudarTotalizadas}
             serverMode
             serverTotal={pageData.total}
             serverTotals={pageData.totals}
@@ -3371,6 +3420,7 @@ function AuditoriaTab() {
         </div>
       ) : (
         <DataTable<ConexoAudit>
+          gridId="conexos-auditoria"
           rows={audit}
           columns={auditColumns}
           search={auditBusca}

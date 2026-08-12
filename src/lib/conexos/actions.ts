@@ -22,7 +22,7 @@ import {
   type ColType,
 } from "./columns-sql";
 import { buildColumnFilter, escapeLike, ParamBag, type FilterValue } from "./filter-sql";
-import { LEAN_RAW, ordemDaLinha, codificarLinha, type PaginaConexos } from "./pagina";
+import { LEAN_RAW, LEAN_EXPR, ordemDaLinha, codificarLinha, type PaginaConexos } from "./pagina";
 
 // ─── Schemas Zod ─────────────────────────────────────────────────────────────
 
@@ -630,7 +630,6 @@ const CONEXO_FROM = `
   left join tipos_obra tob on tob.id = p.tipo_obra_id
   left join contratos csa on csa.id = c.contrato_id
   left join pessoas pe on pe.id = c.pessoa_id
-  left join pessoas ec on ec.id = c.empresa_contratada_id
   left join funcoes fn on fn.id = c.funcao_id
   left join reexibicoes rx on rx.id = c.reexibicao_id
   left join licenciamentos lic on lic.id = c.licenciamento_id
@@ -674,6 +673,7 @@ function resolveCols(cols?: readonly string[]): string[] {
 function selectListFor(colIds: readonly string[]): string {
   return [
     ...Object.entries(LEAN_RAW).map(([alias, col]) => `c.${col} as [${alias}]`),
+    ...Object.entries(LEAN_EXPR).map(([alias, expr]) => `${expr} as [${alias}]`),
     ...colIds.map((id) => `${CONEXO_COLUMNS[id].expr} as [${id}]`),
     `${BLOQUEADO_EXPR} as [_bloqueado]`,
   ].join(", ");
@@ -788,6 +788,62 @@ function colExprFor(
   return { sql: numeric ? `TRY_CAST(${base} AS FLOAT)` : base, type: r.type };
 }
 
+// ─── Totalizadores por coluna ────────────────────────────────────────────────
+//
+// Espelha `AGREGADOS` da DataTable: os mesmos seis nomes, a mesma regra de qual
+// cabe em qual tipo. Divergir aqui faria a tela oferecer uma conta que o
+// servidor recusa em silêncio — a coluna simplesmente não apareceria no rodapé.
+
+const AGREGADO = z.enum(["soma", "media", "min", "max", "preenchidos", "vazios"]);
+type Agregado = z.infer<typeof AGREGADO>;
+
+/** Tipos textuais: "vazio" inclui a string em branco, não só o NULL. */
+const EH_TEXTO = (t: ColType) => t === "text" || t === "enum";
+
+function agregadoCabe(ag: Agregado, tipo: ColType): boolean {
+  if (ag === "preenchidos" || ag === "vazios") return true;
+  if (ag === "soma") return tipo === "money" || tipo === "number";
+  if (ag === "media") return tipo === "money" || tipo === "number" || tipo === "percent";
+  // min/max: numéricos e DATA (onde revelam o período coberto pelo filtro).
+  return tipo === "money" || tipo === "number" || tipo === "percent" || tipo === "date";
+}
+
+/**
+ * SQL de um agregado sobre a expressão da coluna.
+ *
+ * `preenchidos`/`vazios` não usam `count(e)` puro em texto: colunas de texto
+ * chegam tanto NULAS (vindas de LEFT JOIN) quanto EM BRANCO (`c.papel` nasce
+ * ''), e as duas se desenham como "—" na grade. Contar só o nulo diria que a
+ * coluna está preenchida onde a tela mostra vazio.
+ */
+function sqlDoAgregado(ag: Agregado, ce: { sql: string; type: ColType }): string {
+  const e = ce.sql;
+  const temValor = EH_TEXTO(ce.type)
+    ? `${e} is not null and ltrim(rtrim(${e})) <> ''`
+    : `${e} is not null`;
+  switch (ag) {
+    case "soma":
+      return `coalesce(sum(${e}), 0)`;
+    case "media":
+      return `avg(${e})`;
+    case "min":
+      return `min(${e})`;
+    case "max":
+      return `max(${e})`;
+    case "preenchidos":
+      return `sum(case when ${temValor} then 1 else 0 end)`;
+    case "vazios":
+      return `sum(case when ${temValor} then 0 else 1 end)`;
+  }
+}
+
+/** Devolve o valor como veio (texto de data ou número), nunca `undefined`. */
+function mantemTipo(v: unknown): number | string {
+  if (typeof v === "number") return v;
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  return v == null ? "" : String(v);
+}
+
 // A busca lê a COLUNA MATERIALIZADA (ver migration 006). A lista de origem
 // vive em columns-sql.ts (`COLUNAS_DE_BUSCA`), de onde `recalcularConexos` monta
 // o conteúdo — aqui só se consulta.
@@ -878,7 +934,8 @@ export const listConexosPage = createServerFn({ method: "POST" })
     z.object({
       page: z.number().int().min(0),
       pageSize: z.number().int().min(1).max(1_000_000),
-      totalizerCols: z.array(z.string()).default([]),
+      /** colId → agregado exibido no rodapé. Ver `AGREGADOS` na DataTable. */
+      totalizadores: z.record(z.string(), AGREGADO).default({}),
       withMeta: z.boolean().default(true),
       /** Colunas visíveis na grade. Vazio = todas (compatibilidade). */
       cols: z.array(z.string()).default([]),
@@ -927,7 +984,7 @@ export const listConexosPage = createServerFn({ method: "POST" })
     );
 
     let total = 0;
-    const totals: Record<string, number> = {};
+    const totals: Record<string, number | string> = {};
     if (data.withMeta) {
       // A contagem não seleciona colunas: só precisa dos APPLYs do filtro.
       const totalRow = await queryOne<{ n: number }>(
@@ -936,19 +993,28 @@ export const listConexosPage = createServerFn({ method: "POST" })
       );
       total = Number(totalRow?.n ?? 0);
 
-      const totCols = data.totalizerCols.filter((id) => {
+      // Um agregado por coluna, todos na MESMA consulta: N colunas
+      // totalizadas custam N expressões numa passagem, não N passagens.
+      const pedidos = Object.entries(data.totalizadores).filter(([id, ag]) => {
         const ce = colExprFor(id, types);
-        return ce && (ce.type === "money" || ce.type === "number" || ce.type === "percent");
+        return ce && agregadoCabe(ag, ce.type);
       });
-      if (totCols.length) {
-        const sums = totCols.map(
-          (id) => `coalesce(sum(${colExprFor(id, types)!.sql}), 0) as [${id}]`,
-        );
+      if (pedidos.length) {
+        const exprs = pedidos.map(([id, ag]) => {
+          const ce = colExprFor(id, types)!;
+          return `${sqlDoAgregado(ag, ce)} as [${id}]`;
+        });
         const srow = await queryOne<Record<string, unknown>>(
-          `select ${sums.join(", ")} ${fromFor([...totCols, ...whereCols])}${whereFrag}`,
+          `select ${exprs.join(", ")} ` +
+            `${fromFor([...pedidos.map(([id]) => id), ...whereCols])}${whereFrag}`,
           whereParams,
         );
-        for (const id of totCols) totals[id] = Number(srow?.[id] ?? 0);
+        for (const [id, ag] of pedidos) {
+          const v = srow?.[id];
+          // Mín/máx de DATA volta como texto e é assim que segue para a tela;
+          // o resto é número. Converter a data para Number daria NaN.
+          totals[id] = ag === "min" || ag === "max" ? mantemTipo(v) : Number(v ?? 0);
+        }
       }
     }
 

@@ -124,7 +124,9 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   numeroAP: "Informado na manutenção do conexo.",
   tipoSolicitacao: "Tabela auxiliar Tipos de solicitação; definido na manutenção do conexo.",
   situacao: "Tabela auxiliar Situações de pagamento; definido na manutenção do conexo.",
-  empresaContratada: "Cadastro de Pessoas (jurídica), informada na manutenção do conexo.",
+  contratadaCnpj: "Cadastro de Pessoas da parte CONTRATADA do contrato.",
+  contratadaCpf: "Cadastro de Pessoas da parte CONTRATADA do contrato.",
+  contratadaCodigoSap: "Cadastro de Pessoas da parte CONTRATADA do contrato.",
   cnpjCpf: "Informado na manutenção do conexo.",
   observacoes:
     "Venda: Produto › Licenciamento › Observações. Reexibição: Produto › Reexibição › Observações.",

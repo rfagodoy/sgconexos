@@ -9,6 +9,7 @@
 import { bulkInsertRows, query, queryOne, execute, type BulkColumn } from "@/db/client";
 import { camposEscalaresDeCelulas, origemBaseDeRotulo } from "./import-xlsx";
 import { gravarMapa } from "./import-resolver";
+import { parseDateISO, parseNumberBR } from "./import";
 
 /** camelCase (Conexo) → coluna física, só dos campos que a importação preenche. */
 const CAMPO_PARA_COLUNA: Record<string, string> = {
@@ -96,7 +97,117 @@ const COLS_CONEXO: BulkColumn[] = [
   { name: "valor_pago", type: "float" },
   { name: "total_pagar_reexibicao", type: "float" },
   { name: "total_pagar_venda", type: "float" },
+  { name: "custom_fields", type: "nvarcharmax" },
 ];
+
+/**
+ * COLUNAS DE USUÁRIO: células cujo id técnico é `cf:<nome>` viram entradas no
+ * JSON `conexos.custom_fields`, chaveadas pelo nome técnico.
+ *
+ * A planilha sempre carregou essas colunas (o exportador emite qualquer coluna
+ * visível, inclusive as criadas pelo usuário) e o parser sempre as guardou no
+ * staging — mas nenhuma fase de aplicação as lia, então voltavam para o sistema
+ * como se não existissem. O valor é gravado como TEXTO, exatamente como veio:
+ * o servidor não conhece o tipo declarado no gerenciador de colunas (a
+ * definição mora na preferência do usuário), e a grade já lê tudo por
+ * `JSON_VALUE` com `TRY_CAST` quando precisa de número.
+ *
+ * O nome técnico é validado antes de virar chave: ele volta a aparecer dentro
+ * de caminhos JSON literais (`$.nome`) na atualização.
+ */
+const CF_PREFIXO = "cf:";
+const CF_NOME_VALIDO = /^[a-z0-9_]+$/i;
+
+/** Tipo declarado no gerenciador de colunas, por nome técnico. */
+export type TiposDeColunaDeUsuario = Record<string, string>;
+
+/**
+ * Lê o TIPO de cada coluna de usuário da configuração gravada.
+ *
+ * O tipo mora na preferência (`conexos:columns-config:v1`), não no banco de
+ * dados do conexo — `custom_fields` é um JSON sem esquema. Sem consultá-lo, a
+ * importação não teria como saber que "ID_:Data de Solicitação" é DATA, e
+ * gravaria o que a planilha entregou: o serial cru do Excel.
+ *
+ * Varre as configurações de TODOS os usuários e fica com a primeira definição
+ * de cada nome técnico. As colunas de usuário são schema compartilhado (quem
+ * cria é a administração) — o que varia por pessoa é rótulo, ordem e
+ * visibilidade, não o tipo.
+ */
+export async function tiposDeColunasDeUsuario(): Promise<TiposDeColunaDeUsuario> {
+  const linhas = await query<{ value: string }>(
+    `select value from user_preferences where [key] = 'conexos:columns-config:v1'`,
+  );
+  const out: TiposDeColunaDeUsuario = {};
+  for (const l of linhas) {
+    try {
+      const cfg = JSON.parse(l.value) as {
+        custom?: Array<{ technicalName?: string; type?: string }>;
+      };
+      for (const c of cfg.custom ?? []) {
+        if (c.technicalName && c.type && !(c.technicalName in out)) {
+          out[c.technicalName] = c.type;
+        }
+      }
+    } catch {
+      // Configuração ilegível não derruba a carga: as colunas dela caem no
+      // tratamento de texto, que é o padrão.
+    }
+  }
+  return out;
+}
+
+export interface ProblemaCelula {
+  campo: string;
+  mensagem: string;
+}
+
+/**
+ * Patch {nomeTecnico: valor} das células de coluna de usuário.
+ *
+ * Converte pelo TIPO declarado, exatamente como as colunas nativas: data vira
+ * ISO (inclusive a partir do SERIAL do Excel — o leitor em streaming roda com
+ * `styles: "ignore"`, então célula formatada como data chega como número puro)
+ * e número vira número de verdade, sem o ponto de milhar e com a vírgula
+ * decimal já resolvida. Sem isso, "15/09/2016" era gravado como "42628" e a
+ * grade, que formata a coluna como data, exibia "01/01/42628".
+ *
+ * Valor que não casa com o tipo vira PENDÊNCIA, e não um dado torto gravado em
+ * silêncio — mesma regra dos campos nativos.
+ */
+export function customFieldsPatchDeCelulas(
+  c: Record<string, string>,
+  tipos: TiposDeColunaDeUsuario,
+): { patch: Record<string, string | number> | null; problemas: ProblemaCelula[] } {
+  let patch: Record<string, string | number> | null = null;
+  const problemas: ProblemaCelula[] = [];
+  for (const [id, valor] of Object.entries(c)) {
+    if (!id.startsWith(CF_PREFIXO)) continue;
+    const nome = id.slice(CF_PREFIXO.length);
+    if (!CF_NOME_VALIDO.test(nome)) continue;
+    const texto = (valor ?? "").trim();
+    if (!texto) continue;
+    const tipo = tipos[nome];
+    if (tipo === "data" || tipo === "datahora") {
+      const iso = parseDateISO(texto);
+      if (!iso) {
+        problemas.push({ campo: id, mensagem: `Data inválida: "${texto}".` });
+        continue;
+      }
+      (patch ??= {})[nome] = iso;
+    } else if (tipo === "numero" || tipo === "valor") {
+      const n = parseNumberBR(texto);
+      if (!Number.isFinite(n)) {
+        problemas.push({ campo: id, mensagem: `Valor não numérico: "${texto}".` });
+        continue;
+      }
+      (patch ??= {})[nome] = n;
+    } else {
+      (patch ??= {})[nome] = texto;
+    }
+  }
+  return { patch, problemas };
+}
 
 const ORDEM_COLUNAS = COLS_CONEXO.map((c) => c.name);
 
@@ -204,6 +315,9 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
         )
       ).map((l) => [l.chave, l.valor] as const),
     );
+  // Tipos das colunas de usuário: lidos UMA vez por carga (ver
+  // `tiposDeColunasDeUsuario`) e usados para converter cada célula `cf:`.
+  const tiposCf = await tiposDeColunasDeUsuario();
   const situacoes = await mapaDe("situacao");
   const tiposSolicitacao = await mapaDe("tipoSolicitacao");
   const origensDespesa = await mapaDe("origemDespesa");
@@ -316,6 +430,11 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
         // Território só casa país já cadastrado; sem correspondência fica nulo.
         territorio_exibicao_id:
           territorios.get((c.territorioExibicao ?? "").trim().toLowerCase()) ?? null,
+        custom_fields: (() => {
+          const { patch, problemas: probCf } = customFieldsPatchDeCelulas(c, tiposCf);
+          for (const p of probCf) pendencias.push([importId, l.linha, null, p.campo, p.mensagem]);
+          return patch ? JSON.stringify(patch) : null;
+        })(),
       };
       for (const [campo, valor] of Object.entries(campos)) {
         const col = CAMPO_PARA_COLUNA[campo];

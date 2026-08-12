@@ -91,7 +91,7 @@ export interface PessoaChave {
   /** Células da PRIMEIRA linha com essa chave (fonte dos dados do cadastro). */
   celulas: Record<string, string>;
   /** Prefixo das colunas de pessoa nessa linha. */
-  prefixo: "participante" | "empresaContratada";
+  prefixo: "participante" | "contratada";
   nome: string;
 }
 
@@ -115,7 +115,7 @@ export async function chavesDePessoa(importId: string): Promise<PessoaChave[]> {
          from conexos_import_linhas l
         where l.import_id = @p0 and l.participante_chave is not null
        union all
-       select l.empresa_chave, 'empresaContratada', l.empresa_contratada, l.celulas, l.linha
+       select l.empresa_chave, 'contratada', l.empresa_contratada, l.celulas, l.linha
          from conexos_import_linhas l
         where l.import_id = @p0 and l.empresa_chave is not null
      ),
@@ -135,7 +135,7 @@ export async function chavesDePessoa(importId: string): Promise<PessoaChave[]> {
     chave: l.chave,
     existenteId: l.existente_id ?? undefined,
     celulas: JSON.parse(l.celulas) as Record<string, string>,
-    prefixo: l.prefixo as "participante" | "empresaContratada",
+    prefixo: l.prefixo as "participante" | "contratada",
     nome: l.nome ?? "",
   }));
 }

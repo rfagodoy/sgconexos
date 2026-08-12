@@ -104,7 +104,7 @@ export function colunasDoModelo(visiveis: ExportCol[], todas: ExportCol[]): Expo
 }
 
 /** Grupos de pessoa: a coluna do nome amarra os sufixos (Cnpj, Cpf, CodigoSap…). */
-const GRUPOS_PESSOA = ["participante", "empresaContratada"] as const;
+const GRUPOS_PESSOA = ["participante", "contratada"] as const;
 
 /**
  * Garante a coluna do NOME sempre que o arquivo levar algum detalhe da pessoa.

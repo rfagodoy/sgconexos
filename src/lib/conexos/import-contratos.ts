@@ -187,7 +187,18 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
     return pid ? { pessoaId: pid, papel } : undefined;
   };
 
-  const comuns = (c: Record<string, string>, grp: "contratoSa" | "contratoVenda"): Comuns => {
+  const comuns = (
+    c: Record<string, string>,
+    grp: "contratoSa" | "contratoVenda",
+    // Pessoa da CONTRATADA já resolvida pela etapa de pessoas (`r_empresa_id`),
+    // que roda ANTES desta. É ela que traz o cadastro completo — CNPJ, CPF,
+    // código SAP — vindo das colunas "(Contratada)" da planilha. O caminho por
+    // NOME abaixo continua valendo para contratante e interveniente, e como
+    // reserva: ele cria a pessoa como PJ brasileira SEM documento nenhum, então
+    // usá-lo aqui faria a mesma empresa nascer duas vezes — uma com documentos,
+    // outra sem.
+    contratadaId?: string,
+  ): Comuns => {
     const g = (suf: string) => c[`${grp}${suf}`];
     const partes: Array<{ pessoaId: string; papel: Papel }> = [];
     // CONTRATADA/INTERVENIENTE valem para os dois contratos. O CONTRATANTE é o
@@ -198,7 +209,9 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
       const p = parteDe(c.contratante, "CONTRATANTE");
       if (p) partes.push(p);
     }
-    const pc = parteDe(c.contratada, "CONTRATADA");
+    const pc = contratadaId
+      ? { pessoaId: contratadaId, papel: "CONTRATADA" as Papel }
+      : parteDe(c.contratada, "CONTRATADA");
     if (pc) partes.push(pc);
     const pi = parteDe(c.interveniente, "INTERVENIENTE");
     if (pi) partes.push(pi);
@@ -341,8 +354,8 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
   // ── Passe pelas linhas, EM ORDEM ──────────────────────────────────────────
   const LOTE_LEITURA = 20_000;
   for (let offset = 0; ; offset += LOTE_LEITURA) {
-    const linhas = await query<{ linha: number; celulas: string }>(
-      `select linha, celulas from conexos_import_linhas where import_id = @p0
+    const linhas = await query<{ linha: number; celulas: string; r_empresa_id: string | null }>(
+      `select linha, celulas, r_empresa_id from conexos_import_linhas where import_id = @p0
         order by linha offset ${offset} rows fetch next ${LOTE_LEITURA} rows only`,
       [importId],
     );
@@ -350,9 +363,10 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
 
     for (const l of linhas) {
       const c = JSON.parse(l.celulas) as Record<string, string>;
+      const contratadaId = l.r_empresa_id ?? undefined;
 
       // Serviços artísticos
-      const exSa = comuns(c, "contratoSa");
+      const exSa = comuns(c, "contratoSa", contratadaId);
       const pReex = num(c.contratoSaPercReexibicao);
       const pReexP = num(c.contratoSaPercReexibicaoParcial);
       const saId = resolver("SERVICOS_ARTISTICOS", c.numeroContrato, exSa, {
@@ -364,7 +378,7 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
       if (saId) porLinhaSa.push([String(l.linha), saId]);
 
       // Venda
-      const exV = comuns(c, "contratoVenda");
+      const exV = comuns(c, "contratoVenda", contratadaId);
       const vb = num(c.contratoVendaVendaBruta);
       const tc = num(c.contratoVendaTaxaConversao);
       const ded = num(c.contratoVendaDeducoes);
