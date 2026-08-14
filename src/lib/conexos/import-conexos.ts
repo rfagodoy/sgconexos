@@ -122,38 +122,25 @@ const CF_NOME_VALIDO = /^[a-z0-9_]+$/i;
 export type TiposDeColunaDeUsuario = Record<string, string>;
 
 /**
- * Lê o TIPO de cada coluna de usuário da configuração gravada.
+ * Lê o TIPO de cada coluna de usuário.
  *
- * O tipo mora na preferência (`conexos:columns-config:v1`), não no banco de
- * dados do conexo — `custom_fields` é um JSON sem esquema. Sem consultá-lo, a
- * importação não teria como saber que "ID_:Data de Solicitação" é DATA, e
- * gravaria o que a planilha entregou: o serial cru do Excel.
+ * `custom_fields` é um JSON sem esquema; sem esta consulta a importação não
+ * teria como saber que "ID_:Data de Solicitação" é DATA, e gravaria o que a
+ * planilha entregou — o serial cru do Excel.
  *
- * Varre as configurações de TODOS os usuários e fica com a primeira definição
- * de cada nome técnico. As colunas de usuário são schema compartilhado (quem
- * cria é a administração) — o que varia por pessoa é rótulo, ordem e
- * visibilidade, não o tipo.
+ * ⚠️ Isto lia as PREFERÊNCIAS de todos os usuários e ficava com "a primeira
+ * definição" de cada nome técnico, num select SEM `order by`: dois usuários
+ * declarando o mesmo nome com tipos diferentes faziam o vencedor depender da
+ * ordem que o SQL Server devolvesse, e mudar entre execuções. A definição virou
+ * schema numa tabela, com o nome técnico ÚNICO — não há mais o que desempatar.
+ * Ver `migrations/011-colunas-usuario.sql`.
  */
 export async function tiposDeColunasDeUsuario(): Promise<TiposDeColunaDeUsuario> {
-  const linhas = await query<{ value: string }>(
-    `select value from user_preferences where [key] = 'conexos:columns-config:v1'`,
+  const linhas = await query<{ nome: string; tipo: string }>(
+    `select nome_tecnico as nome, tipo from conexos_colunas_usuario`,
   );
   const out: TiposDeColunaDeUsuario = {};
-  for (const l of linhas) {
-    try {
-      const cfg = JSON.parse(l.value) as {
-        custom?: Array<{ technicalName?: string; type?: string }>;
-      };
-      for (const c of cfg.custom ?? []) {
-        if (c.technicalName && c.type && !(c.technicalName in out)) {
-          out[c.technicalName] = c.type;
-        }
-      }
-    } catch {
-      // Configuração ilegível não derruba a carga: as colunas dela caem no
-      // tratamento de texto, que é o padrão.
-    }
-  }
+  for (const l of linhas) out[l.nome] = l.tipo;
   return out;
 }
 

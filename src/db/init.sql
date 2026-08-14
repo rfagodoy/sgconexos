@@ -472,6 +472,30 @@ CREATE TABLE managed_users (
   CONSTRAINT fk_managed_users_profile FOREIGN KEY (profile_id) REFERENCES access_profiles (id)
 );
 
+/* ─── COLUNAS DE USUÁRIO ─────────────────────────────────────────────────── */
+/* A DEFINIÇÃO das colunas criadas no gerenciador — nome técnico, tipo, opções —
+   é schema COMPARTILHADO, porque o dado que elas descrevem (conexos.custom_fields)
+   é global. Vivia em `user_preferences`, o que deixava o significado do dado com
+   uma pessoa só. O que continua sendo de cada usuário (visibilidade, ordem,
+   largura, rótulo sobrescrito) segue na preferência, igual às colunas nativas.
+   Ver migrations/011-colunas-usuario.sql. */
+
+CREATE TABLE conexos_colunas_usuario (
+  id             NVARCHAR(150)  NOT NULL CONSTRAINT pk_conexos_colunas_usuario PRIMARY KEY,
+  /* Vira caminho JSON literal em `json_modify($.nome)` na importação, e é a
+     chave dentro de `conexos.custom_fields`. Validado por ^[a-z0-9_]+$. */
+  nome_tecnico   NVARCHAR(150)  NOT NULL CONSTRAINT uq_colunas_usuario_nome UNIQUE,
+  rotulo         NVARCHAR(450)  NOT NULL,
+  tipo           NVARCHAR(30)   NOT NULL,
+  tamanho_max    INT            NULL,
+  entidade       NVARCHAR(40)   NOT NULL CONSTRAINT df_colunas_usuario_ent DEFAULT 'MANUTENCAO_CONEXOS',
+  opcoes         NVARCHAR(MAX)  NULL,  -- JSON array, quando tipo = 'lista'
+  criado_em      DATETIMEOFFSET NOT NULL CONSTRAINT df_colunas_usuario_criado DEFAULT SYSDATETIMEOFFSET(),
+  criado_por     NVARCHAR(200)  NULL,
+  atualizado_em  DATETIMEOFFSET NULL,
+  atualizado_por NVARCHAR(200)  NULL
+);
+
 /* ─── SESSÃO ─────────────────────────────────────────────────────────────── */
 /* Quem está falando. É a ÚNICA fonte de identidade aceita pelo servidor: cada
    server function resolve a sessão por aqui e confere a permissão contra o

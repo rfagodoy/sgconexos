@@ -43,7 +43,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { useAuth } from "@/lib/auth";
+import { toast } from "sonner";
 import { usePermissions } from "@/lib/auth/permissions";
 import {
   CAMPO_TIPO_LABEL,
@@ -151,8 +151,8 @@ function ColumnsManager({
   colunaVisivel,
 }: Props) {
   const cfg = useColumnsConfig();
-  const { user } = useAuth();
-  const userInfo = user ? { username: user.username, displayName: user.displayName } : undefined;
+  // O autor da coluna passou a ser lido da SESSÃO, no servidor — identidade
+  // vinda do cliente não é mais aceita.
 
   const [editingNativeId, setEditingNativeId] = useState<string | null>(null);
   const [editingCustomId, setEditingCustomId] = useState<string | null>(null);
@@ -458,7 +458,7 @@ function ColumnsManager({
                     <TableCell className="text-center">
                       <Switch
                         checked={c.visible}
-                        onCheckedChange={(v) => updateCustomColumn(c.id, { visible: v }, userInfo)}
+                        onCheckedChange={(v) => void updateCustomColumn(c.id, { visible: v })}
                       />
                     </TableCell>
                     <TableCell>
@@ -476,8 +476,24 @@ function ColumnsManager({
                           variant="ghost"
                           className="h-7 w-7 p-0"
                           onClick={() => {
-                            if (window.confirm(`Remover a coluna "${c.label}"?`))
-                              removeCustomColumn(c.id);
+                            if (!window.confirm(`Remover a coluna "${c.label}"?`)) return;
+                            void (async () => {
+                              try {
+                                const { conexosComValor } = await removeCustomColumn(c.id);
+                                // O DADO não é apagado junto — dizer isso importa:
+                                // recriar a coluna com o mesmo nome técnico o traz
+                                // de volta, e ninguém precisa temer o clique.
+                                toast.success(
+                                  conexosComValor > 0
+                                    ? `Coluna removida. O valor segue guardado em ${conexosComValor.toLocaleString("pt-BR")} conexo(s) e reaparece se a coluna for recriada com o mesmo nome técnico.`
+                                    : "Coluna removida.",
+                                );
+                              } catch (e) {
+                                toast.error(
+                                  e instanceof Error ? e.message : "Não foi possível remover.",
+                                );
+                              }
+                            })();
                           }}
                         >
                           <Trash2 className="h-3 w-3 text-destructive" />
@@ -617,9 +633,6 @@ function CustomEditor({
   mode: "create" | "edit";
   onClose: () => void;
 }) {
-  const { user } = useAuth();
-  const userInfo = user ? { username: user.username, displayName: user.displayName } : undefined;
-
   const [label, setLabel] = useState(column?.label ?? "");
   const [technicalName, setTechnicalName] = useState(column?.technicalName ?? "");
   const [type, setType] = useState<CampoTipo>(column?.type ?? "texto");
@@ -660,34 +673,39 @@ function CustomEditor({
       window.alert("Informe ao menos uma opção para o tipo Lista de opções.");
       return;
     }
-    if (mode === "create") {
-      const tech = (technicalName || suggestedTech || "campo").trim();
-      addCustomColumn(
-        {
-          technicalName: tech,
-          label: label.trim(),
-          type,
-          entidade,
-          visible,
-          maxLength,
-          opcoes: opcoesArr,
-        },
-        userInfo,
-      );
-    } else if (column) {
-      updateCustomColumn(
-        column.id,
-        {
-          label: label.trim(),
-          visible,
-          entidade,
-          maxLength,
-          opcoes: opcoesArr,
-        },
-        userInfo,
-      );
-    }
-    onClose();
+    // A definição agora é gravada no SERVIDOR (schema compartilhado), então isto
+    // é assíncrono e pode ser recusado — por permissão ou por nome já em uso.
+    // Falhar em silêncio deixaria o usuário achando que salvou.
+    void (async () => {
+      try {
+        if (mode === "create") {
+          const tech = (technicalName || suggestedTech || "campo").trim();
+          const criada = await addCustomColumn({
+            technicalName: tech,
+            label: label.trim(),
+            type,
+            entidade,
+            maxLength,
+            opcoes: opcoesArr,
+          });
+          // Visibilidade é de cada usuário; entra depois de a coluna existir.
+          if (!visible) await updateCustomColumn(criada.id, { visible: false });
+          toast.success(`Coluna "${criada.label}" criada.`);
+        } else if (column) {
+          await updateCustomColumn(column.id, {
+            label: label.trim(),
+            visible,
+            entidade,
+            maxLength,
+            opcoes: opcoesArr,
+          });
+          toast.success("Coluna atualizada.");
+        }
+        onClose();
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Não foi possível salvar a coluna.");
+      }
+    })();
   };
 
   return (
