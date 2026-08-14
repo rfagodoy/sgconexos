@@ -11,40 +11,77 @@ import { camposEscalaresDeCelulas, origemBaseDeRotulo } from "./import-xlsx";
 import { gravarMapa } from "./import-resolver";
 import { parseDateISO, parseNumberBR } from "./import";
 
-/** camelCase (Conexo) → coluna física, só dos campos que a importação preenche. */
+/**
+ * camelCase (Conexo) → coluna física, só dos campos que a importação preenche.
+ *
+ * ⚠️ Só entra aqui campo que alguém LÊ de volta. A auditoria (F4.4) encontrou 17
+ * campos financeiros que a planilha entregava, a importação gravava, e nada no
+ * sistema exibia: a grade mostra o RF007 materializado (`calc_*`) e o recálculo
+ * não usa nenhum deles como insumo. O número entrava no banco e sumia.
+ *
+ * Eles saíram deste mapa e passaram por `CAMPOS_RECUSADOS`, que registra
+ * pendência por linha. Ver o comentário lá.
+ *
+ * `ordem` e `observacoes` também saíram, por outro motivo: a grade lê o lado da
+ * origem (`lic.ordem` / `rx.ordem`), e as etapas de licenciamento e reexibição
+ * já gravam lá. Manter a cópia no conexo era escrever duas vezes o mesmo valor —
+ * conferido: 0 divergência em 100.008 conexos — e criar um par que a primeira
+ * edição pela grade separaria em silêncio, porque a edição só mexe num lado.
+ */
 const CAMPO_PARA_COLUNA: Record<string, string> = {
   papel: "papel",
-  ordem: "ordem",
   formaParticipacao: "forma_participacao",
   numeroAP: "numero_ap",
   cnpjCpf: "cnpj_cpf",
-  observacoes: "observacoes",
   dataSolicitacao: "data_solicitacao",
   dataBaseAtualizacao: "data_base_atualizacao",
-  dcAbertoAte: "dc_aberto_ate",
   aplicacaoInicio: "aplicacao_inicio",
   aplicacaoTermino: "aplicacao_termino",
-  totalPagoAplicacao: "total_pago_aplicacao",
   totalPagoAplicacaoElenco: "total_pago_aplicacao_elenco",
   totalMediaAplicacaoPeriodo: "total_media_aplicacao_periodo",
-  baseCalculo: "base_calculo",
-  mediaCriacaoDirecao: "media_criacao_direcao",
   valorRetribuicaoMensal: "valor_retribuicao_mensal",
   mediaUltimas12: "media_ultimas_12",
-  percSobreReexibicao: "perc_sobre_reexibicao",
-  percSobreReexibicaoParcial: "perc_sobre_reexibicao_parcial",
-  percSobreVenda: "perc_sobre_venda",
-  valorAtualizadoReexibicao: "valor_atualizado_reexibicao",
-  valorAtualizadoReexibicaoMesCorrente: "valor_atualizado_reexibicao_mes_corrente",
-  valorAtualizadoVenda: "valor_atualizado_venda",
-  valorVariacaoReexibicao: "valor_variacao_reexibicao",
-  valorVariacaoVenda: "valor_variacao_venda",
   variacao: "variacao",
-  dcBruto: "dc_bruto",
-  dcPagos: "dc_pagos",
-  valorPago: "valor_pago",
-  totalPagarReexibicao: "total_pagar_reexibicao",
-  totalPagarVenda: "total_pagar_venda",
+};
+
+/**
+ * Campos que a planilha pode trazer e que o sistema NÃO tem como honrar.
+ *
+ * Antes eram gravados em silêncio em colunas que ninguém lê. Agora viram
+ * PENDÊNCIA: o usuário vê, na mesma tela onde vê os outros problemas da carga,
+ * que aquele número não entrou — e por quê. Um valor ignorado que ninguém avisa
+ * é pior que um erro, porque quem conferir a planilha vai jurar que importou.
+ *
+ * O motivo é diferente conforme o campo, e a mensagem diz qual é:
+ *
+ *   • RF007 — o sistema CALCULA e mostra o resultado em `calc_*`. Informar pela
+ *     planilha não teria efeito nenhum na tela.
+ *   • CONTRATO — o percentual vem do cadastro do contrato (`cv.percentual_*`),
+ *     não do conexo. Gravar no conexo não muda o cálculo.
+ *   • SEM EXIBIÇÃO — existe coluna no banco, mas nenhuma tela mostra e nenhuma
+ *     conta usa. É resto do desenho antigo.
+ */
+const CAMPOS_RECUSADOS: Record<string, string> = {
+  // Saídas do RF007 (ver CALC_PERSISTIDAS em columns-sql.ts).
+  totalPagarReexibicao: "é calculado pelo sistema (RF007)",
+  totalPagarVenda: "é calculado pelo sistema (RF007)",
+  valorAtualizadoReexibicao: "é calculado pelo sistema (RF007)",
+  valorAtualizadoVenda: "é calculado pelo sistema (RF007)",
+  valorVariacaoReexibicao: "é calculado pelo sistema (RF007)",
+  valorVariacaoVenda: "é calculado pelo sistema (RF007)",
+  dcPagos: "é calculado pelo sistema (RF007)",
+  // Insumos que o cálculo lê do CONTRATO, não do conexo.
+  percSobreVenda: "vem do cadastro do Contrato (Financeiro de venda)",
+  percSobreReexibicao: "vem do cadastro do Contrato (Financeiro de serviços)",
+  percSobreReexibicaoParcial: "vem do cadastro do Contrato (Financeiro de serviços)",
+  // Colunas sem nenhuma leitura no sistema.
+  baseCalculo: "não é exibido nem usado pelo sistema",
+  mediaCriacaoDirecao: "não é exibido nem usado pelo sistema",
+  totalPagoAplicacao: "não é exibido nem usado pelo sistema",
+  valorPago: "não é exibido nem usado pelo sistema",
+  valorAtualizadoReexibicaoMesCorrente: "não é exibido nem usado pelo sistema",
+  dcBruto: "não é exibido nem usado pelo sistema",
+  dcAbertoAte: "não é exibido nem usado pelo sistema",
 };
 
 /** Colunas gravadas, na ordem posicional do bulk copy. */
@@ -434,6 +471,21 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
       const { campos, problemas } = camposEscalaresDeCelulas(c);
       for (const p of problemas) {
         pendencias.push([importId, l.linha, null, p.campo, p.mensagem]);
+      }
+
+      // Campo que o sistema não honra vira PENDÊNCIA VISÍVEL, não descarte
+      // silencioso. Só reclama do que veio PREENCHIDO: a planilha exportada
+      // traz a coluna, e reclamar de célula vazia encheria a carga de ruído.
+      for (const [campo, motivo] of Object.entries(CAMPOS_RECUSADOS)) {
+        const valor = campos[campo];
+        if (valor === undefined || valor === null || valor === "") continue;
+        pendencias.push([
+          importId,
+          l.linha,
+          null,
+          campo,
+          `"${campo}" ${motivo}. O valor da planilha foi ignorado.`,
+        ]);
       }
 
       const valores: Record<string, unknown> = {
