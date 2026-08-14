@@ -239,7 +239,21 @@ async function reservarIds(quantidade: number): Promise<number> {
 const SO_DIGITOS = /^\d+$/;
 
 /**
- * Empurra a sequence para depois do maior id informado na planilha.
+ * Maior id NUMÉRICO já gravado em `conexos`.
+ *
+ * `TRY_CONVERT` porque a coluna é NVARCHAR: um id não numérico (que a validação
+ * de hoje recusa, mas que pode existir de carga antiga) viraria NULL em vez de
+ * derrubar a consulta inteira.
+ */
+async function maiorIdNaTabela(): Promise<number> {
+  const row = await queryOne<{ maior: number | string | null }>(
+    `select max(try_convert(bigint, id)) as maior from conexos`,
+  );
+  return Number(row?.maior ?? 0);
+}
+
+/**
+ * Garante que a sequence esteja ADIANTE de `piso`.
  *
  * ⚠️ Isto não é higiene, é o que impede uma falha adiada. Entrando o id 187593
  * numa base com a sequence em 1, as inclusões automáticas seguintes recebem
@@ -249,17 +263,17 @@ const SO_DIGITOS = /^\d+$/;
  * `RESTART WITH` só é emitido quando a sequence está ATRÁS: recuá-la seria pior
  * que não fazer nada.
  */
-async function empurrarSequence(maiorIdInformado: number): Promise<number | null> {
-  if (!Number.isFinite(maiorIdInformado) || maiorIdInformado <= 0) return null;
+async function garantirSequenceAdiante(piso: number): Promise<number | null> {
+  if (!Number.isFinite(piso) || piso <= 0) return null;
   const row = await queryOne<{ atual: number | string | null }>(
     `select convert(bigint, current_value) as atual
        from sys.sequences where name = 'conexos_id_seq'`,
   );
   const atual = Number(row?.atual ?? 0);
-  if (atual > maiorIdInformado) return null;
-  const novo = maiorIdInformado + 1;
-  // `ALTER SEQUENCE` não aceita parâmetro; o valor é um inteiro que acabou de
-  // ser validado por `SO_DIGITOS` e convertido por `Number`.
+  if (atual > piso) return null;
+  const novo = piso + 1;
+  // `ALTER SEQUENCE` não aceita parâmetro; o valor é um inteiro que veio de
+  // `TRY_CONVERT(bigint, …)` ou de `SO_DIGITOS`, e passou por `Number`.
   await execute(`alter sequence conexos_id_seq restart with ${novo}`);
   return novo;
 }
@@ -287,6 +301,24 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
     (await queryOne<{ n: number }>(`select count(*) as n ${alvo}`, [importId]))?.n ?? 0,
   );
   if (total === 0) return { criados: 0, ignorados: 0, problemas: 0 };
+
+  // ANTES de reservar: a sequence tem de estar adiante do que a TABELA já ocupa.
+  //
+  // ⚠️ Sem isto a carga escreve por cima de ids existentes. Aconteceu: numa base
+  // cujos conexos vinham de carga histórica (ids esparsos até 187593) com a
+  // sequence em 1, uma planilha de 100 mil linhas SEM id informado reservou a
+  // faixa 1..100000 e morreu no id 47186, já ocupado — depois de gravar 40 mil
+  // conexos, que o desfazer não conseguiu remover.
+  //
+  // A guarda que existia (ver `garantirSequenceAdiante`, chamada no fim) olhava
+  // só o maior id vindo da PLANILHA. Planilha sem id informado a deixava com
+  // zero, e ela não fazia nada — exatamente o caso que quebrou.
+  const sequenceSincronizada = await garantirSequenceAdiante(await maiorIdNaTabela());
+  if (sequenceSincronizada) {
+    console.log(
+      `[import] sequence de conexos estava atrás da tabela; empurrada para ${sequenceSincronizada}`,
+    );
+  }
 
   // A sequence só cobre as linhas SEM id informado. Reservar para todas gastaria
   // faixa à toa e abriria buraco na numeração.
@@ -324,7 +356,6 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
   const indices = await mapaDe("indice");
   const territorios = await mapaDe("territorio");
 
-  const conexoPorLinha: Array<[string, string]> = [];
   const pendencias: unknown[][] = [];
   let criados = 0;
   let ignorados = 0;
@@ -355,6 +386,14 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
     if (!linhas.length) break;
 
     const bloco: unknown[][] = [];
+    // Par linha→id DESTE lote. Antes era um acumulador único, gravado depois do
+    // laço inteiro — e era isso que tornava uma carga interrompida
+    // irrecuperável: o mapa `conexoNovo` é a única coisa que o desfazer consulta
+    // para saber quais conexos remover. Uma falha no meio deixava conexos
+    // gravados e mapa vazio, então o desfazer apagava produtos e pessoas, não
+    // apagava conexo nenhum, e ainda esbarrava em `fk_conexos_produto` ao tentar
+    // remover produto que já tinha conexo apontando.
+    const paresDoLote: Array<[string, string]> = [];
     for (const l of linhas) {
       const c = JSON.parse(l.celulas) as Record<string, string>;
       // Origem é OBRIGATÓRIA e decide de qual lado do produto o conexo lê
@@ -442,11 +481,16 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
       }
 
       bloco.push(ORDEM_COLUNAS.map((col) => valores[col] ?? null));
-      conexoPorLinha.push([String(l.linha), String(valores.id)]);
+      paresDoLote.push([String(l.linha), String(valores.id)]);
       criados++;
     }
 
-    if (bloco.length) await bulkInsertRows("conexos", COLS_CONEXO, bloco);
+    if (bloco.length) {
+      await bulkInsertRows("conexos", COLS_CONEXO, bloco);
+      // Rastro do lote gravado ANTES de seguir para o próximo: se a carga cair
+      // no lote seguinte, o desfazer ainda encontra tudo o que já entrou.
+      await gravarMapa(importId, "conexoNovo", paresDoLote);
+    }
   }
 
   if (pendencias.length) {
@@ -467,13 +511,12 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
 
   // Depois de gravar, e só depois: a sequence tem de ficar à frente de todo id
   // que a planilha trouxe, senão a próxima inclusão automática caminha para
-  // cima de um id já ocupado. Ver `empurrarSequence`.
-  const sequenceEm = await empurrarSequence(maiorInformado);
+  // cima de um id já ocupado. Ver `garantirSequenceAdiante`.
+  const sequenceEm = await garantirSequenceAdiante(maiorInformado);
   if (sequenceEm) {
     console.log(`[import] sequence de conexos empurrada para ${sequenceEm}`);
   }
 
-  await gravarMapa(importId, "conexoNovo", conexoPorLinha);
   await execute(
     `update l set l.r_conexo_id = m.valor
        from conexos_import_linhas l

@@ -182,6 +182,7 @@ CREATE INDEX contrato_partes_contrato_idx ON contrato_partes (contrato_id);
 -- Acelera as subqueries de "parte por papel" (contratante/contratada/interveniente)
 -- da grade de Conexos, que filtram por contrato_id + papel e leem pessoa_id.
 CREATE INDEX ix_cp_contrato_papel ON contrato_partes (contrato_id, papel) INCLUDE (pessoa_id, id);
+CREATE INDEX ix_contrato_partes_pessoa ON contrato_partes (pessoa_id);
 
 /* ─── PRODUTOS ───────────────────────────────────────────────────────────── */
 
@@ -217,6 +218,10 @@ CREATE TABLE elenco_items (
   CONSTRAINT fk_elenco_funcao   FOREIGN KEY (funcao_id)   REFERENCES funcoes (id)
 );
 CREATE INDEX elenco_items_produto_idx ON elenco_items (produto_id);
+-- Apoio às FKs (ver migrations/009-indices-fk.sql).
+CREATE INDEX ix_elenco_contrato ON elenco_items (contrato_id);
+CREATE INDEX ix_elenco_pessoa   ON elenco_items (pessoa_id);
+CREATE INDEX ix_elenco_funcao   ON elenco_items (funcao_id);
 
 CREATE TABLE licenciamentos (
   id           NVARCHAR(150) NOT NULL CONSTRAINT pk_licenciamentos PRIMARY KEY,
@@ -231,6 +236,8 @@ CREATE TABLE licenciamentos (
   CONSTRAINT fk_lic_orcamento FOREIGN KEY (orcamento_id) REFERENCES orcamento (id)
 );
 CREATE INDEX licenciamentos_produto_idx ON licenciamentos (produto_id);
+CREATE INDEX ix_lic_contrato  ON licenciamentos (contrato_id);
+CREATE INDEX ix_lic_orcamento ON licenciamentos (orcamento_id);
 
 CREATE TABLE reexibicoes (
   id                   NVARCHAR(150) NOT NULL CONSTRAINT pk_reexibicoes PRIMARY KEY,
@@ -247,6 +254,7 @@ CREATE TABLE reexibicoes (
   CONSTRAINT fk_reex_orcamento FOREIGN KEY (orcamento_id) REFERENCES orcamento (id)
 );
 CREATE INDEX reexibicoes_produto_idx ON reexibicoes (produto_id);
+CREATE INDEX ix_reex_orcamento ON reexibicoes (orcamento_id);
 
 /* ─── CONEXOS ────────────────────────────────────────────────────────────── */
 
@@ -367,6 +375,18 @@ CREATE INDEX ix_conexos_ordem            ON conexos (id_ordem, id);
 CREATE INDEX ix_conexos_calc_dc_original ON conexos (calc_dc_original) INCLUDE (id);
 CREATE INDEX ix_conexos_calc_total_reex  ON conexos (calc_total_reex)  INCLUDE (id);
 CREATE INDEX ix_conexos_calc_total_venda ON conexos (calc_total_venda) INCLUDE (id);
+
+/* Apoio às FKs que apontam para tabelas cujas linhas são apagadas. Sem eles,
+   apagar UM `elenco_items` obriga a varrer `conexos` inteira para provar que
+   ninguém o referencia — 1.000 exclusões custaram 111,90s contra 0,69s com
+   índice (162x), e era o que estourava o timeout do desfazer de uma carga.
+   Ver migrations/009-indices-fk.sql. */
+CREATE INDEX ix_conexos_elenco_item        ON conexos (elenco_item_id);
+CREATE INDEX ix_conexos_licenciamento      ON conexos (licenciamento_id);
+CREATE INDEX ix_conexos_reexibicao         ON conexos (reexibicao_id);
+CREATE INDEX ix_conexos_empresa_contratada ON conexos (empresa_contratada_id);
+CREATE INDEX ix_conexos_funcao             ON conexos (funcao_id);
+CREATE INDEX ix_conexos_orcamento          ON conexos (orcamento_id);
 
 /* ─── AUDITORIA ──────────────────────────────────────────────────────────── */
 
