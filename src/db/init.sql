@@ -472,6 +472,25 @@ CREATE TABLE managed_users (
   CONSTRAINT fk_managed_users_profile FOREIGN KEY (profile_id) REFERENCES access_profiles (id)
 );
 
+/* ─── SESSÃO ─────────────────────────────────────────────────────────────── */
+/* Quem está falando. É a ÚNICA fonte de identidade aceita pelo servidor: cada
+   server function resolve a sessão por aqui e confere a permissão contra o
+   perfil, a cada requisição. O cliente só carrega o token, num cookie HttpOnly
+   que ele não consegue ler nem forjar.
+   Tabela (e não cookie assinado) porque revogação precisa funcionar: desativar
+   ou excluir um usuário derruba a sessão na hora. Ver migrations/010-sessoes.sql. */
+
+CREATE TABLE sessions (
+  token     NVARCHAR(88)   NOT NULL CONSTRAINT pk_sessions PRIMARY KEY,  -- 64 bytes base64url
+  user_id   NVARCHAR(150)  NOT NULL,
+  criado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_sessions_criado DEFAULT SYSDATETIMEOFFSET(),
+  expira_em DATETIMEOFFSET NOT NULL,
+  CONSTRAINT fk_sessions_user FOREIGN KEY (user_id)
+    REFERENCES managed_users (id) ON DELETE CASCADE
+);
+CREATE INDEX ix_sessions_user   ON sessions (user_id);
+CREATE INDEX ix_sessions_expira ON sessions (expira_em);
+
 /* ─── PREFERÊNCIAS DO USUÁRIO ────────────────────────────────────────────── */
 
 CREATE TABLE user_preferences (

@@ -86,7 +86,8 @@ function ChangePasswordPage() {
     setSaving(true);
     try {
       const { changePasswordAction } = await import("@/lib/admin/user-actions");
-      await changePasswordAction({ data: { login: user!.username, newPassword: nova } });
+      // O alvo é o usuário da SESSÃO; não se passa mais o login.
+      await changePasswordAction({ data: { newPassword: nova } });
       patchSession({ mustChangePassword: false });
       window.location.assign("/");
     } catch {

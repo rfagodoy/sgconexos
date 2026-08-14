@@ -9,6 +9,7 @@ import {
   type BulkColumn,
 } from "@/db/client";
 import type { Contrato, ParteContratoPapel, TipoContrato, StatusContrato } from "./types";
+import { exigirPermissao } from "@/lib/auth/sessao";
 
 /** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
 function escapeLike(s: string): string {
@@ -280,6 +281,7 @@ const PARTE_BULK: BulkColumn[] = PARTE_INSERT_COLS.map((name) => ({
 // ─── Server functions ─────────────────────────────────────────────────────────
 
 export const listContratos = createServerFn({ method: "GET" }).handler(async () => {
+  await exigirPermissao("contratos.visualizar");
   const [contratoRows, partesRows] = await Promise.all([
     query<ContratoRow>(`SELECT ${CONTRATO_COLS} FROM contratos ORDER BY numero_contrato`),
     query<ParteRow & { contratoId: string }>(
@@ -299,6 +301,7 @@ export const listContratos = createServerFn({ method: "GET" }).handler(async () 
 export const getContratoById = createServerFn({ method: "GET" })
   .validator(idSchema)
   .handler(async ({ data }) => {
+    await exigirPermissao("contratos.visualizar");
     const [row, partes] = await Promise.all([
       queryOne<ContratoRow>(`SELECT ${CONTRATO_COLS} FROM contratos WHERE id = @p0`, [data.id]),
       query<ParteRow>(
@@ -321,6 +324,7 @@ export const searchContratos = createServerFn({ method: "GET" })
     }),
   )
   .handler(async ({ data }) => {
+    await exigirPermissao("contratos.visualizar");
     const term = (data.term ?? "").trim();
     const limit = Math.min(Math.max(Math.floor(data.limit ?? 30), 1), 100);
     const params: unknown[] = ["ATIVO"];
@@ -350,6 +354,7 @@ export const searchContratos = createServerFn({ method: "GET" })
 export const contratoPartesPF = createServerFn({ method: "GET" })
   .validator(z.object({ contratoId: z.string() }))
   .handler(async ({ data }) => {
+    await exigirPermissao("contratos.visualizar");
     if (!data.contratoId) return [];
     const rows = await query<{ pessoaId: string; nome: string; tipoCadastro: string }>(
       `SELECT cp.pessoa_id AS pessoaId, p.nome, p.tipo_cadastro AS tipoCadastro
@@ -371,6 +376,7 @@ export const contratoPartesPF = createServerFn({ method: "GET" })
 export const contratoPartesPFBatch = createServerFn({ method: "POST" })
   .validator(z.object({ contratoIds: z.array(z.string()) }))
   .handler(async ({ data }) => {
+    await exigirPermissao("contratos.visualizar");
     const ids = [...new Set(data.contratoIds.filter(Boolean))];
     if (ids.length === 0) return [];
     const placeholders = ids.map((_, i) => `@p${i}`).join(", ");
@@ -396,6 +402,7 @@ export const contratoPartesPFBatch = createServerFn({ method: "POST" })
 export const contratosByIds = createServerFn({ method: "POST" })
   .validator(z.object({ ids: z.array(z.string()) }))
   .handler(async ({ data }) => {
+    await exigirPermissao("contratos.visualizar");
     if (data.ids.length === 0) return [];
     const placeholders = data.ids.map((_, i) => `@p${i}`).join(", ");
     const rows = await query<{ id: string; numero: string }>(
@@ -408,6 +415,7 @@ export const contratosByIds = createServerFn({ method: "POST" })
 export const upsertContrato = createServerFn({ method: "POST" })
   .validator(contratoSchema)
   .handler(async ({ data }) => {
+    await exigirPermissao("contratos.incluir", "contratos.alterar");
     const v = contratoParams(data);
     await withTransaction(async (tx) => {
       // Upsert por id: atualiza colunas mutáveis (preserva criado_em); se nenhuma
@@ -471,6 +479,7 @@ export const upsertContrato = createServerFn({ method: "POST" })
 export const deleteContratoById = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
+    await exigirPermissao("contratos.excluir");
     // contrato_partes tem ON DELETE CASCADE → os filhos somem junto.
     await execute(`DELETE FROM contratos WHERE id = @p0`, [data.id]);
   });
@@ -479,6 +488,7 @@ export const deleteContratoById = createServerFn({ method: "POST" })
 export const bulkInsertContratos = createServerFn({ method: "POST" })
   .validator(z.array(contratoSchema))
   .handler(async ({ data }) => {
+    await exigirPermissao("conexos.importar");
     if (data.length === 0) return;
     const contratoRows = data.map(contratoParams);
     await bulkInsertRows("contratos", CONTRATO_BULK, contratoRows);

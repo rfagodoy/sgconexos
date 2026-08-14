@@ -49,8 +49,10 @@ export function AppHeader() {
     .join("")
     .toUpperCase();
 
-  const handleLogout = () => {
-    logout();
+  // Aguarda o servidor apagar a sessão antes de sair. Navegar antes deixaria o
+  // cookie vivo se a chamada falhasse.
+  const handleLogout = async () => {
+    await logout();
     navigate({ to: "/login" });
   };
 

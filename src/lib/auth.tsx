@@ -1,6 +1,23 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from "react";
 import type { Permissao } from "@/lib/auth/permission-types";
 
+/**
+ * Identidade no CLIENTE — para desenhar a tela, e só.
+ *
+ * ⚠️ Isto não é mais a fonte da verdade sobre autorização. Antes era: o objeto
+ * abaixo vivia em `localStorage` com um `expiresAt` que o próprio cliente
+ * calculava, `usePermissions()` lia as permissões dali, e nenhum server function
+ * conferia nada — então editar o JSON no navegador bastava para virar
+ * administrador, e chamar o endpoint direto dispensava até isso.
+ *
+ * Hoje a sessão vive no servidor (`sessions`, endereçada por cookie HttpOnly) e
+ * cada server function exige a sua permissão contra o BANCO. O que está aqui é
+ * um espelho: serve para esconder botão e escolher rota. Adulterar não dá acesso
+ * a nada — a requisição correspondente é recusada com 403.
+ *
+ * Por isso também não há mais cópia em `localStorage`: a verdade vem de
+ * `meAction()` a cada carga da página.
+ */
 export type ADUser = {
   username: string;
   displayName: string;
@@ -8,11 +25,7 @@ export type ADUser = {
   groups: string[];
   permissions: Permissao[];
   mustChangePassword?: boolean;
-  expiresAt?: number;
 };
-
-const STORAGE_KEY = "conexos.auth.user";
-const SESSION_TTL = 8 * 60 * 60 * 1000; // 8 horas
 
 type AuthContextType = {
   user: ADUser | null;
@@ -20,7 +33,7 @@ type AuthContextType = {
   isAuthorized: boolean;
   isLoading: boolean;
   login: (username: string, password: string) => Promise<ADUser>;
-  logout: () => void;
+  logout: () => Promise<void>;
   patchSession: (updates: Partial<ADUser>) => void;
 };
 
@@ -30,47 +43,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<ADUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  // Reidrata pelo SERVIDOR. Uma consulta indexada por carga de página — e é o
+  // que faz sessão expirada, conta desativada ou permissão removida valerem de
+  // imediato, em vez de só quando o `expiresAt` local vencesse.
   useEffect(() => {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
-    if (stored) {
+    let vivo = true;
+    (async () => {
       try {
-        const parsed: ADUser = JSON.parse(stored);
-        const isValid =
-          Array.isArray(parsed.permissions) && (!parsed.expiresAt || parsed.expiresAt > Date.now());
-
-        if (!isValid) {
-          window.localStorage.removeItem(STORAGE_KEY);
-        } else {
-          setUser(parsed);
-        }
+        const { meAction } = await import("@/lib/admin/user-actions");
+        const atual = await meAction();
+        if (vivo) setUser(atual);
       } catch {
-        window.localStorage.removeItem(STORAGE_KEY);
+        if (vivo) setUser(null);
+      } finally {
+        if (vivo) setIsLoading(false);
       }
-    }
-    setIsLoading(false);
+    })();
+    return () => {
+      vivo = false;
+    };
   }, []);
 
   const login = async (username: string, password: string): Promise<ADUser> => {
     const { loginAction } = await import("@/lib/admin/user-actions");
+    // O cookie de sessão vem na resposta desta chamada; o retorno é só a tela.
     const adUser = await loginAction({ data: { username, password } });
-    const withExpiry: ADUser = { ...adUser, expiresAt: Date.now() + SESSION_TTL };
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(withExpiry));
-    setUser(withExpiry);
-    return withExpiry;
+    setUser(adUser);
+    return adUser;
   };
 
-  const logout = () => {
-    setUser(null);
-    window.localStorage.removeItem(STORAGE_KEY);
+  const logout = async () => {
+    const { logoutAction } = await import("@/lib/admin/user-actions");
+    // Encerrar no servidor é o que importa: apaga a linha de `sessions`. Limpar
+    // só o estado local deixaria o cookie válido.
+    try {
+      await logoutAction();
+    } finally {
+      setUser(null);
+    }
   };
 
+  /** Ajuste local de exibição (ex.: acabou de trocar a senha). Não dá acesso. */
   const patchSession = (updates: Partial<ADUser>) => {
-    setUser((prev) => {
-      if (!prev) return prev;
-      const next = { ...prev, ...updates };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      return next;
-    });
+    setUser((prev) => (prev ? { ...prev, ...updates } : prev));
   };
 
   return (

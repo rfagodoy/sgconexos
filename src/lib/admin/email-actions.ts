@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { exigirPermissao } from "@/lib/auth/sessao";
 
 // ─── Geração de senha ─────────────────────────────────────────────────────────
 
@@ -35,6 +36,7 @@ export const sendWelcomeEmail = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }) => {
+    await exigirPermissao("administracao.acessar");
     const nodemailer = await import("nodemailer");
 
     // Prioridade: configuração salva no banco → variáveis de ambiente

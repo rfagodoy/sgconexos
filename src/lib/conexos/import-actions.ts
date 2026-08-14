@@ -12,6 +12,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, queryOne, execute } from "@/db/client";
+import { exigirPermissao } from "@/lib/auth/sessao";
 
 /**
  * Remove a máscara de um documento. Os cadastros guardam CPF/CNPJ FORMATADOS
@@ -84,6 +85,7 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
     return data;
   })
   .handler(async ({ data }): Promise<ResumoImportacao> => {
+    await exigirPermissao("conexos.importar");
     const { writeFile, unlink, mkdtemp } = await import("node:fs/promises");
     const { join } = await import("node:path");
     const { tmpdir } = await import("node:os");
@@ -252,7 +254,10 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
 /** Resumo de uma importação já lida (relê o staging sem reenviar o arquivo). */
 export const obterResumoImportacao = createServerFn({ method: "GET" })
   .validator(z.object({ importId: z.string() }))
-  .handler(async ({ data }) => montarResumo(data.importId));
+  .handler(async ({ data }) => {
+    await exigirPermissao("conexos.importar");
+    return montarResumo(data.importId);
+  });
 
 export interface ResultadoAplicacao {
   ok: boolean;
@@ -295,6 +300,7 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }): Promise<ResultadoAplicacao> => {
+    await exigirPermissao("conexos.importar");
     const tAplicacao = Date.now();
     const { aplicarPessoas, aplicarLookups } = await import("./import-apply");
     const { aplicarContratos } = await import("./import-contratos");
@@ -453,6 +459,7 @@ export interface ResultadoDesfazerImportacao {
 export const desfazerImportacao = createServerFn({ method: "POST" })
   .validator(z.object({ auditId: z.string().min(1) }))
   .handler(async ({ data }): Promise<ResultadoDesfazerImportacao> => {
+    await exigirPermissao("conexos.importar");
     const vazio = { conexos: 0, produtos: 0, contratos: 0, pessoas: 0, camposRestaurados: 0 };
 
     const log = await queryOne<{ import_id: string | null; desfeito_em: Date | null }>(
@@ -498,6 +505,7 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
 export const cancelarImportacao = createServerFn({ method: "POST" })
   .validator(z.object({ importId: z.string() }))
   .handler(async ({ data }) => {
+    await exigirPermissao("conexos.importar");
     // As linhas e pendências saem por ON DELETE CASCADE.
     await execute(`delete from conexos_import where id = @p0 and status <> 'APLICADA'`, [
       data.importId,

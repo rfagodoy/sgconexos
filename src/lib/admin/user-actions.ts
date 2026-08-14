@@ -3,6 +3,15 @@ import { z } from "zod";
 import type { ManagedUser } from "./types";
 import type { Permissao } from "@/lib/auth/permission-types";
 import type { ADUser } from "@/lib/auth";
+import {
+  criarSessao,
+  encerrarSessao,
+  exigirPermissao,
+  exigirSessao,
+  revogarSessoesDoUsuario,
+  rotaPublica,
+  sessaoAtual,
+} from "@/lib/auth/sessao";
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
 
@@ -74,6 +83,9 @@ const USER_COLUMNS = `
 export const loginAction = createServerFn({ method: "POST" })
   .validator(z.object({ username: z.string(), password: z.string() }))
   .handler(async ({ data }): Promise<ADUser> => {
+    // Pública por definição: é a porta. Declarada, não esquecida — ver
+    // `rotaPublica` e `scripts/verificar-autorizacao.ts`.
+    rotaPublica();
     const { queryOne } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
 
@@ -112,6 +124,10 @@ export const loginAction = createServerFn({ method: "POST" })
       profile?.permissions ? JSON.parse(profile.permissions) : []
     ) as Permissao[];
 
+    // A partir daqui existe sessão no SERVIDOR. O que o cliente recebe abaixo é
+    // só para desenhar a tela; a autorização não depende mais disso.
+    await criarSessao(user.id);
+
     return {
       username: user.login,
       displayName: user.name,
@@ -122,12 +138,41 @@ export const loginAction = createServerFn({ method: "POST" })
     };
   });
 
+/**
+ * Quem sou eu, segundo o servidor.
+ *
+ * É por aqui que a tela reidrata depois de um F5, em vez de reler o JSON que ela
+ * mesma tinha escrito no `localStorage`. Devolve `null` quando não há sessão —
+ * não é erro, é a resposta.
+ */
+export const meAction = createServerFn({ method: "GET" }).handler(
+  async (): Promise<ADUser | null> => {
+    rotaPublica();
+    const s = await sessaoAtual();
+    if (!s) return null;
+    return {
+      username: s.login,
+      displayName: s.nome,
+      email: s.email,
+      groups: [],
+      permissions: [...s.permissoes],
+      mustChangePassword: s.mustChangePassword,
+    };
+  },
+);
+
+export const logoutAction = createServerFn({ method: "POST" }).handler(async () => {
+  rotaPublica();
+  await encerrarSessao();
+  return { ok: true };
+});
+
 // ─── CRUD ─────────────────────────────────────────────────────────────────────
 
 export const listUsers = createServerFn({ method: "GET" }).handler(
   async (): Promise<ManagedUser[]> => {
+    await exigirPermissao("administracao.acessar");
     const { query } = await import("@/db/client");
-    await ensureDefaultAdmin();
     const rows = await query<DbUser>(
       `SELECT ${USER_COLUMNS}
          FROM managed_users
@@ -150,6 +195,7 @@ const createUserSchema = z.object({
 export const createUserAction = createServerFn({ method: "POST" })
   .validator(createUserSchema)
   .handler(async ({ data }): Promise<ManagedUser> => {
+    await exigirPermissao("administracao.acessar");
     const { queryOne, execute } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
     const { nanoid } = await import("nanoid");
@@ -209,6 +255,7 @@ const updateUserSchema = z.object({
 export const updateUserAction = createServerFn({ method: "POST" })
   .validator(updateUserSchema)
   .handler(async ({ data }): Promise<ManagedUser> => {
+    await exigirPermissao("administracao.acessar");
     const { query, execute } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
 
@@ -238,6 +285,12 @@ export const updateUserAction = createServerFn({ method: "POST" })
     }
 
     await execute(`UPDATE managed_users SET ${cols.join(", ")} WHERE id = @p0`, params);
+
+    // Desativar a conta, trocar o perfil ou a senha tem de valer AGORA. Sem
+    // isto, quem já estava logado seguiria com a autorização antiga até a sessão
+    // vencer — que é justamente o que a tabela de sessões existe para evitar.
+    if (!data.active || data.newPassword) await revogarSessoesDoUsuario(data.id);
+
     const rows = await query<DbUser>(
       `SELECT ${USER_COLUMNS}
          FROM managed_users
@@ -250,29 +303,45 @@ export const updateUserAction = createServerFn({ method: "POST" })
 export const deleteUserAction = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data }) => {
+    await exigirPermissao("administracao.acessar");
     const { execute } = await import("@/db/client");
+    // As sessões caem por `ON DELETE CASCADE` (migration 010).
     await execute(`DELETE FROM managed_users WHERE id = @p0`, [data.id]);
     return { ok: true };
   });
 
+/**
+ * Troca a senha do PRÓPRIO usuário da sessão.
+ *
+ * ⚠️ Antes recebia o `login` como parâmetro e não verificava chamador nenhum: um
+ * POST anônimo trocava a senha de qualquer conta, `admin` inclusive, e o passo
+ * seguinte era entrar pela tela normalmente. O alvo agora sai da SESSÃO, e o
+ * parâmetro deixou de existir — não há como apontar para outra pessoa.
+ *
+ * Para redefinir a senha de OUTRO usuário existe `resetPasswordAction`, que pede
+ * permissão de administração.
+ */
 export const changePasswordAction = createServerFn({ method: "POST" })
-  .validator(z.object({ login: z.string(), newPassword: z.string().min(8) }))
+  .validator(z.object({ newPassword: z.string().min(8) }))
   .handler(async ({ data }) => {
+    const s = await exigirSessao();
     const { execute } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
     const hash = await bcrypt.hash(data.newPassword, 12);
     await execute(
       `UPDATE managed_users
           SET password_hash = @p1, must_change_password = @p2, updated_at = @p3
-        WHERE login = @p0`,
-      [data.login, hash, false, new Date()],
+        WHERE id = @p0`,
+      [s.userId, hash, false, new Date()],
     );
     return { ok: true };
   });
 
+/** Redefine a senha de outro usuário e obriga a troca no próximo acesso. */
 export const resetPasswordAction = createServerFn({ method: "POST" })
   .validator(z.object({ userId: z.string(), newPassword: z.string().min(1) }))
   .handler(async ({ data }) => {
+    await exigirPermissao("administracao.acessar");
     const { execute } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
     const hash = await bcrypt.hash(data.newPassword, 12);
@@ -282,5 +351,7 @@ export const resetPasswordAction = createServerFn({ method: "POST" })
         WHERE id = @p0`,
       [data.userId, hash, true, new Date()],
     );
+    // Quem estava com a senha antiga sai agora.
+    await revogarSessoesDoUsuario(data.userId);
     return { ok: true };
   });

@@ -126,6 +126,10 @@ const LEGACY_LS_KEYS = [
   "conexos:produtos:v1",
   "conexos:conexos:v1",
   "conexos:conexos-audit:v1",
+  // Identidade e permissões que o cliente guardava por conta própria. A sessão
+  // passou a viver no servidor (cookie + tabela `sessions`); deixar a cópia
+  // antiga no navegador só serviria para confundir quem fosse depurar.
+  "conexos.auth.user",
 ];
 
 if (typeof window !== "undefined") {
