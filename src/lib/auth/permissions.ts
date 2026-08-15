@@ -59,14 +59,11 @@ export const TODAS_PERMISSOES: Permissao[] = [
   "conexos.gerenciar_colunas",
 ];
 
-export const PERFIL_LABEL: Record<Perfil, string> = {
-  ADMINISTRADOR: "Administrador",
-  FLUXO_CONTAS: "Fluxo de Contas",
-  DVD: "DVD / Licenciamento",
-  CONSULTA: "Consulta",
-};
-
-export const PERFIS_ORDEM: Perfil[] = ["ADMINISTRADOR", "FLUXO_CONTAS", "DVD", "CONSULTA"];
+// `PERFIL_LABEL` e `PERFIS_ORDEM` viviam aqui, com os quatro perfis fixos do
+// desenho antigo. Saíram na limpeza da auditoria: nenhuma tela os usava, porque
+// os perfis passaram a ser CADASTRÁVEIS (`access_profiles`) e a tela lê a lista
+// do banco. Uma constante com quatro nomes fixos ao lado de um cadastro livre só
+// serviria para divergir.
 
 // usePermissions lê as permissões diretamente do usuário logado (vindas do perfil cadastrado)
 export function usePermissions() {

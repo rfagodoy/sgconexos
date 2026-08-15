@@ -13,56 +13,10 @@
  * módulo `template-versions.ts` inteiro, que existia só para versionar aquele
  * template. Quem gera o modelo de importação hoje é `export-xlsx.ts`, no modo
  * "modelo".
+ *
+ * O `parseCSV` também saiu, na limpeza da auditoria: seu último consumidor era
+ * `bulk-update.ts`, que não era chamado por ninguém. O sistema lê XLSX, não CSV.
  */
-
-/** Parser CSV simples (suporta ; ou , e aspas duplas). */
-export function parseCSV(text: string): string[][] {
-  const rows: string[][] = [];
-  let cur: string[] = [];
-  let field = "";
-  let inQuotes = false;
-  const sep = detectSeparator(text);
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (inQuotes) {
-      if (ch === '"' && text[i + 1] === '"') {
-        field += '"';
-        i++;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        field += ch;
-      }
-    } else {
-      if (ch === '"') inQuotes = true;
-      else if (ch === sep) {
-        cur.push(field);
-        field = "";
-      } else if (ch === "\n") {
-        cur.push(field);
-        rows.push(cur);
-        cur = [];
-        field = "";
-      } else if (ch === "\r") {
-        // ignora
-      } else {
-        field += ch;
-      }
-    }
-  }
-  if (field.length > 0 || cur.length > 0) {
-    cur.push(field);
-    rows.push(cur);
-  }
-  return rows.filter((r) => r.some((c) => c.trim().length > 0));
-}
-
-function detectSeparator(text: string): string {
-  const firstLine = text.split(/\r?\n/)[0] ?? "";
-  const semi = (firstLine.match(/;/g) || []).length;
-  const com = (firstLine.match(/,/g) || []).length;
-  return semi >= com ? ";" : ",";
-}
 
 export function parseNumberBR(v: string): number {
   if (!v) return NaN;

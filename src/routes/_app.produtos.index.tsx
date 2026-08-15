@@ -201,7 +201,9 @@ function ProdutosListPage() {
         ),
       },
     ],
-    [tiposObra, navigate],
+    // Ver a nota em `_app.contratos.index.tsx`: as ações dependem da permissão,
+    // então a permissão precisa estar nas dependências.
+    [tiposObra, navigate, canAlterar, canExcluir],
   );
 
   const { orderedColumns, handleColumnReorder } = useColumnOrder("produtos:col-order:v1", columns);

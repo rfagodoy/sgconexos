@@ -11,7 +11,7 @@ import {
   type BulkColumn,
 } from "@/db/client";
 import type { Conexo, ConexoAudit, OrigemConexo } from "./types";
-import type { BaseCalculoTipo } from "./calc";
+import type { BaseCalculoTipo } from "./types";
 import type { ConexoRow } from "./derive";
 import {
   CONEXO_COLUMNS,

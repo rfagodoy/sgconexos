@@ -432,18 +432,11 @@ CREATE TABLE conexos_audit_arquivo (
   CONSTRAINT fk_conexos_audit_arquivo FOREIGN KEY (audit_id) REFERENCES conexos_audit (id) ON DELETE CASCADE
 );
 
-/* ─── PROCESSOS BPMN ─────────────────────────────────────────────────────── */
-
-CREATE TABLE processos (
-  id            NVARCHAR(150)  NOT NULL CONSTRAINT pk_processos PRIMARY KEY,
-  nome          NVARCHAR(450)  NOT NULL,
-  descricao     NVARCHAR(MAX)  NULL,
-  bpmn_xml      NVARCHAR(MAX)  NOT NULL,
-  form_schema   NVARCHAR(MAX)  NOT NULL CONSTRAINT df_processos_form DEFAULT '{}',  -- JSON
-  status        NVARCHAR(150)  NOT NULL CONSTRAINT df_processos_status DEFAULT 'RASCUNHO',
-  criado_em     DATETIMEOFFSET NOT NULL CONSTRAINT df_processos_criado  DEFAULT SYSDATETIMEOFFSET(),
-  atualizado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_processos_atualiz DEFAULT SYSDATETIMEOFFSET()
-);
+/* A tabela `processos` (BPMN) foi removida daqui: era a única das 28 sem nenhuma
+   referência em código, com zero linhas, e a dependência `bpmn-js` que a
+   acompanhava também nunca foi importada. Instalação nova não a cria mais.
+   Bancos que já existem seguem com ela — não há migration derrubando tabela, que
+   é irreversível e não ganharia nada. */
 
 /* ─── ADMINISTRAÇÃO ──────────────────────────────────────────────────────── */
 

@@ -1,4 +1,16 @@
-import type { BaseCalculoTipo } from "./calc";
+/**
+ * Base de cálculo declarada no conexo.
+ *
+ * Vinha de `calc.ts`, que era o motor de cálculo ANTIGO — 300 linhas com memória
+ * de cálculo passo a passo, e nenhuma função chamada em lugar nenhum desde que o
+ * RF007 passou a ser feito em `calculados.ts` (TypeScript) e `columns-sql.ts`
+ * (T-SQL). O arquivo sobrevivia só porque este tipo morava lá; o próprio
+ * cabeçalho dele pedia esta mudança.
+ */
+export type BaseCalculoTipo =
+  | "PERC_TOTAL_RETRIBUICOES"
+  | "PERC_MEDIA_12"
+  | "PERC_RETRIBUICAO_MENSAL";
 
 /**
  * Origem do conexo. Só existem DUAS: todo conexo nasce de uma venda ou de uma

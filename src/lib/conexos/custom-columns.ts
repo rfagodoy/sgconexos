@@ -224,10 +224,6 @@ export function useColumnsConfig(): ColumnsConfigState {
   );
 }
 
-export function getColumnsConfigSnapshot(): ColumnsConfigState {
-  return state;
-}
-
 /** Atualiza override de uma coluna nativa (apenas campos permitidos). */
 export function setNativeOverride(id: string, patch: NativeOverride, defaultMaxLength?: number) {
   const current = state.overrides[id] ?? {};
