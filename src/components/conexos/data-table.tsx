@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Filter, ArrowUp, ArrowDown, X, Plus, Trash2, Calculator, Rows3 } from "lucide-react";
+import { Filter, ArrowUp, ArrowDown, X, Plus, Trash2, Calculator, Rows3, Info } from "lucide-react";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -146,6 +146,12 @@ export interface ColumnDef<T> {
     condicoes?: string[];
     nota?: string;
   };
+  /**
+   * De onde vem o dado, em linguagem de quem usa ("Cadastro do Contrato ›
+   * Moeda"). Aparece num ícone de informação no cabeçalho, para as colunas NÃO
+   * calculadas — as calculadas já explicam a fórmula no ícone de calculadora.
+   */
+  origem?: string;
 }
 
 export type SortDir = "asc" | "desc" | null;
@@ -1469,6 +1475,41 @@ export function DataTable<T>({
                             aria-label="Campo calculado pelo sistema"
                           />
                         ))}
+                      {/* De ONDE vem o dado. A coluna calculada já explica a
+                          fórmula no ícone azul; esta é a procedência das demais
+                          — que é o que o usuário pergunta diante de uma grade
+                          com quase cem colunas. */}
+                      {!col.computed && col.origem && (
+                        <HoverCard openDelay={150} closeDelay={80}>
+                          <HoverCardTrigger asChild>
+                            <span
+                              className="inline-flex shrink-0 cursor-help"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <Info
+                                className="h-3 w-3 text-muted-foreground/70"
+                                aria-label={`De onde vem: ${col.header}`}
+                              />
+                            </span>
+                          </HoverCardTrigger>
+                          <HoverCardContent
+                            align="start"
+                            sideOffset={8}
+                            className="w-[min(24rem,calc(100vw-2rem))] p-0 text-xs font-normal"
+                          >
+                            <div className="flex items-start gap-2 border-b bg-muted/40 px-3.5 py-2.5">
+                              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                              <div className="min-w-0">
+                                <p className="text-sm leading-tight font-semibold">{col.header}</p>
+                                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                  Origem do dado
+                                </p>
+                              </div>
+                            </div>
+                            <p className="px-3.5 py-2.5 leading-snug">{col.origem}</p>
+                          </HoverCardContent>
+                        </HoverCard>
+                      )}
                       {sort.id === col.id && sort.dir === "asc" && (
                         <ArrowUp className="shrink-0 h-3 w-3" />
                       )}

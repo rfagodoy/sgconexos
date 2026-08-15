@@ -199,10 +199,12 @@ import {
   effectiveLabel,
   effectiveVisible,
   tipoToColumnType,
+  ENTIDADE_LABEL,
   type CampoTipo,
   type EntidadeVinculada,
   useSincronizarColumnsConfig,
 } from "@/lib/conexos/custom-columns";
+import { sourceOf } from "@/lib/conexos/field-sources";
 
 // ─── CONSTANTES ──────────────────────────────────────────────────────────────
 
@@ -1407,12 +1409,14 @@ function ConexosPage() {
 
     // Aplica overrides de rótulo. A explicação didática vem de
     // `formulas-didaticas.ts`, a mesma fonte que alimenta o comentário do
-    // cabeçalho e a aba "Dicionário" da planilha exportada.
+    // cabeçalho e a aba "Dicionário" da planilha exportada; a ORIGEM vem de
+    // `field-sources.ts`, mantida em dia por `verificar-origens-colunas.ts`.
     const withOverrides = cols.map((c) => ({
       ...c,
       header: effectiveLabel(c.id, c.header, columnsCfg.overrides),
       computed: c.computed || RF007_CALC_IDS.has(c.id),
       explicacao: formulaDe(c.id),
+      origem: sourceOf(c.id) || undefined,
     }));
 
     // Colunas customizadas criadas pelo usuário
@@ -1427,6 +1431,7 @@ function ConexosPage() {
         enumOptions:
           cc.type === "lista" ? cc.opcoes : cc.type === "checkbox" ? ["Sim", "Não"] : undefined,
         tooltip: `Campo customizado (${cc.entidade}) — ${cc.technicalName}`,
+        origem: `Coluna criada no gerenciador de colunas (${ENTIDADE_LABEL[cc.entidade] ?? cc.entidade}). Nome técnico: ${cc.technicalName}.`,
       }));
 
     return [...withOverrides, ...customCols];
