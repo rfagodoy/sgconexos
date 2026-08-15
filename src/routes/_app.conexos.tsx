@@ -499,6 +499,8 @@ function ConexosPage() {
     filters: Record<string, FilterValue | undefined>;
   } | null>(null);
   const refetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Promessa do refetch ainda não disparado — ver `scheduleRefetch`. */
+  const refetchPendenteRef = useRef<{ promessa: Promise<void>; resolver: () => void } | null>(null);
 
   // Importação XLS
   const [importResumo, setImportResumo] = useState<ResumoImportacao | null>(null);
@@ -707,12 +709,32 @@ function ConexosPage() {
     setPageData({ rows: j.linhas.slice(), total: j.total, totals: j.totals });
   }, []);
 
-  const refetchPage = () => {
-    if (lastQueryRef.current) fetchPage(lastQueryRef.current);
-  };
-  const scheduleRefetch = () => {
+  const refetchPage = (): Promise<void> =>
+    lastQueryRef.current ? fetchPage(lastQueryRef.current) : Promise.resolve();
+
+  /**
+   * Recarrega a página, com debounce, e DEVOLVE uma promessa que só resolve
+   * quando a consulta termina.
+   *
+   * Quem edita uma célula precisa saber quando o dado ficou fresco: sem isso o
+   * indicador de "salvando" some assim que o UPDATE volta, e a grade ainda passa
+   * segundos exibindo o valor ANTIGO — que é exatamente a queixa (F7.2). Várias
+   * edições seguidas compartilham a MESMA promessa, então o debounce continua
+   * juntando as consultas em vez de disparar uma por tecla.
+   */
+  const scheduleRefetch = (): Promise<void> => {
     if (refetchTimerRef.current) clearTimeout(refetchTimerRef.current);
-    refetchTimerRef.current = setTimeout(refetchPage, 350);
+    if (!refetchPendenteRef.current) {
+      let resolver!: () => void;
+      const promessa = new Promise<void>((r) => (resolver = r));
+      refetchPendenteRef.current = { promessa, resolver };
+    }
+    const pendente = refetchPendenteRef.current;
+    refetchTimerRef.current = setTimeout(() => {
+      refetchPendenteRef.current = null;
+      void refetchPage().finally(pendente.resolver);
+    }, 350);
+    return pendente.promessa;
   };
 
   // A escolha de quais colunas totalizar é da DataTable (é ela que guarda a
@@ -1970,9 +1992,13 @@ function ConexosPage() {
   // Edição interativa na grade: persiste no cadastro correspondente e recarrega
   // a página (campos derivados/relacionados podem mudar em várias linhas).
   // Aguarda a gravação antes do refetch (debounced) para a alteração refletir.
+  // Aguarda a gravação E o recarregamento. A DataTable usa esta promessa para
+  // manter a célula marcada como "salvando" até o valor novo aparecer de fato —
+  // antes, a marca sumiria no fim do UPDATE e a grade seguiria mostrando o valor
+  // antigo por segundos.
   const onCellEdit = async (rowId: string, colId: string, value: string) => {
     await applyEdit(rowId, colId, value);
-    scheduleRefetch();
+    await scheduleRefetch();
   };
 
   // ── APLICAÇÃO DE CÉLULA IMPORTADA ─────────────────────────────────────────

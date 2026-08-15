@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Filter, ArrowUp, ArrowDown, X, Plus, Trash2, Calculator, Rows3, Info } from "lucide-react";
+import {
+  Filter,
+  ArrowUp,
+  ArrowDown,
+  X,
+  Plus,
+  Trash2,
+  Calculator,
+  Rows3,
+  Info,
+  Loader2,
+} from "lucide-react";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -201,7 +212,12 @@ export interface DataTableProps<T> {
   onFilteredRowsChange?: (rows: T[]) => void;
   selected?: Set<string>;
   onSelectedChange?: (s: Set<string>) => void;
-  onCellEdit?: (rowId: string, colId: string, value: string) => void;
+  /**
+   * Grava a célula. Se devolver promessa, a tabela marca a célula como
+   * "salvando" ENQUANTO ela não resolve — e quem grava deve só resolvê-la
+   * quando o valor novo já estiver na tela, não quando o UPDATE voltar.
+   */
+  onCellEdit?: (rowId: string, colId: string, value: string) => void | Promise<void>;
   /**
    * Clique numa célula de coluna calculada. A tabela só avisa QUEM foi clicado;
    * buscar os insumos e montar a memória de cálculo é de quem a usa — é uma ida
@@ -968,6 +984,37 @@ export function DataTable<T>({
 
   const [editingCell, setEditingCell] = useState<{ rowId: string; colId: string } | null>(null);
   const [editValue, setEditValue] = useState("");
+
+  /**
+   * Células com gravação em andamento.
+   *
+   * Editar uma célula levava ~3,5s até a grade assentar (gravação + recarga da
+   * página, sobre centenas de milhares de registros) e NADA na tela dizia isso:
+   * do lado de quem usa, era indistinguível de travamento — ou pior, de edição
+   * perdida, já que a célula seguia mostrando o valor antigo. Ver F7.2 da
+   * auditoria.
+   */
+  const [salvando, setSalvando] = useState<ReadonlySet<string>>(() => new Set());
+  const chaveCelula = (rowId: string, colId: string) => `${rowId} ${colId}`;
+
+  /** Grava e mantém a marca até a promessa de quem grava resolver. */
+  const gravarCelula = useCallback(
+    async (rowId: string, colId: string, valor: string) => {
+      if (!onCellEdit) return;
+      const chave = chaveCelula(rowId, colId);
+      setSalvando((s) => new Set(s).add(chave));
+      try {
+        await onCellEdit(rowId, colId, valor);
+      } finally {
+        setSalvando((s) => {
+          const proximo = new Set(s);
+          proximo.delete(chave);
+          return proximo;
+        });
+      }
+    },
+    [onCellEdit],
+  );
   const [sort, setSort] = useState<{ id: string; dir: SortDir }>(
     defaultSort ?? { id: "", dir: null },
   );
@@ -1243,7 +1290,7 @@ export function DataTable<T>({
       let pasteVal = rawValue == null ? "" : String(rawValue === "—" ? "" : rawValue);
       // For date columns, ensure ISO format slice
       if (colType === "date" && typeof rawValue === "string") pasteVal = rawValue.slice(0, 10);
-      onCellEdit(focusedCell.rowId, focusedCell.colId, pasteVal);
+      void gravarCelula(focusedCell.rowId, focusedCell.colId, pasteVal);
       e.preventDefault();
     }
   }
@@ -1671,6 +1718,7 @@ export function DataTable<T>({
                     const v = col.accessor(row);
                     const isEditing = editingCell?.rowId === rid && editingCell?.colId === col.id;
                     const isFocused = focusedCell?.rowId === rid && focusedCell?.colId === col.id;
+                    const isSalvando = salvando.has(chaveCelula(rid, col.id));
                     const content = col.render
                       ? col.render(row)
                       : defaultFormatter(col.type, v, col.decimals);
@@ -1691,6 +1739,11 @@ export function DataTable<T>({
                             onExplicarCelula &&
                             "cursor-help hover:ring-1 hover:ring-inset hover:ring-blue-500/50",
                           isFocused && !isEditing && "ring-2 ring-inset ring-primary/60",
+                          // Gravando: a célula fica marcada até o valor NOVO
+                          // aparecer. Sem cor de erro nem de sucesso — é estado
+                          // em andamento, e prometer "salvo" antes da hora seria
+                          // pior que não dizer nada.
+                          isSalvando && "bg-primary/5 ring-1 ring-inset ring-primary/30",
                         )}
                         style={{
                           minWidth: larguraDe(col),
@@ -1733,7 +1786,7 @@ export function DataTable<T>({
                             value={editValue}
                             onChange={setEditValue}
                             onSave={() => {
-                              onCellEdit?.(rid, col.id, editValue);
+                              void gravarCelula(rid, col.id, editValue);
                               setEditingCell(null);
                             }}
                             onCancel={() => setEditingCell(null)}
@@ -1746,8 +1799,14 @@ export function DataTable<T>({
                               isNumeric && "justify-end",
                             )}
                           >
+                            {isSalvando && (
+                              <Loader2
+                                className="mr-1.5 h-3 w-3 shrink-0 animate-spin text-primary"
+                                aria-label="Salvando"
+                              />
+                            )}
                             <div
-                              className="truncate min-w-0"
+                              className={cn("truncate min-w-0", isSalvando && "opacity-50")}
                               style={{
                                 // Coluna com largura definida pelo usuário trunca
                                 // NA largura pedida; sem definição vale a folga
