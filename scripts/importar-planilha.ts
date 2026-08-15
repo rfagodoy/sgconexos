@@ -21,6 +21,7 @@ import { aplicarProdutos } from "../src/lib/conexos/import-produtos";
 import { aplicarConexos } from "../src/lib/conexos/import-conexos";
 import { aplicarAtualizacoes } from "../src/lib/conexos/import-atualizacao";
 import { desfazerImportacaoCompleta } from "../src/lib/conexos/import-desfazer";
+import { verificarAntesDeAplicar } from "../src/lib/conexos/import-preflight";
 import { recalcularPorImportacao, recalcularConexos } from "../src/lib/conexos/recalculo";
 
 const args = process.argv.slice(2);
@@ -92,6 +93,19 @@ if (leitura.erro) {
   await execute(`update conexos_import set status='ERRO', mensagem=@p1 where id=@p0`, [
     importId,
     leitura.erro.slice(0, 400),
+  ]);
+  process.exit(1);
+}
+
+// Conferência antes de gastar as fases caras. Ver `import-preflight.ts` e F6.2.
+const pf = await etapa("conferência", () => verificarAntesDeAplicar(importId));
+for (const a of pf.avisos) console.warn(`    ⚠ ${a}`);
+if (pf.bloqueios.length) {
+  console.error(`\nIMPORTAÇÃO RECUSADA antes de gravar qualquer cadastro:`);
+  for (const b of pf.bloqueios) console.error(`  • ${b}`);
+  await execute(`update conexos_import set status='ERRO', mensagem=@p1 where id=@p0`, [
+    importId,
+    pf.bloqueios.join(" ").slice(0, 400),
   ]);
   process.exit(1);
 }

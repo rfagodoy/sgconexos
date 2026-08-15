@@ -13,6 +13,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, queryOne, execute } from "@/db/client";
 import { exigirPermissao } from "@/lib/auth/sessao";
+import { verificarAntesDeAplicar } from "./import-preflight";
 
 /**
  * Remove a máscara de um documento. Os cadastros guardam CPF/CNPJ FORMATADOS
@@ -69,6 +70,13 @@ export interface ResumoImportacao {
   atualizacoesPedidas: number;
   /** Prévia das primeiras linhas. */
   previa: Array<{ linha: number; produto: string; participante: string; origem: string }>;
+  /**
+   * Conferência feita ANTES de aplicar (ver `import-preflight.ts`). `bloqueios`
+   * não vazio significa que a carga não deve nem começar — a tela desabilita o
+   * botão, e `aplicarImportacao` recusa mesmo se for chamada.
+   */
+  bloqueios: string[];
+  avisos: string[];
   erro?: string;
 }
 
@@ -133,6 +141,10 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
           totalPendencias: 0,
           atualizacoesPedidas: 0,
           previa: [],
+          // A leitura nem chegou ao staging: não há o que conferir, e o `erro`
+          // acima já é a mensagem que a tela mostra.
+          bloqueios: [],
+          avisos: [],
           erro: r.erro,
         };
       }
@@ -227,6 +239,10 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
     [importId],
   );
 
+  // Conferência prévia: é o que permite a tela avisar (ou barrar) ANTES de a
+  // carga começar a gravar cadastro. Ver `import-preflight.ts` e F6.2.
+  const pf = await verificarAntesDeAplicar(importId);
+
   return {
     importId,
     totalLinhas: Number(cab?.total_linhas ?? 0),
@@ -248,6 +264,8 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
       participante: p.participante ?? "",
       origem: p.origem_despesa ?? "",
     })),
+    bloqueios: pf.bloqueios,
+    avisos: pf.avisos,
   };
 }
 
@@ -337,6 +355,12 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     );
     if (!cab) return { ...vazio, recusa: "Importação não encontrada." };
     if (cab.status === "APLICADA") return { ...vazio, recusa: "Esta importação já foi aplicada." };
+
+    // Recusa ANTES de gravar qualquer cadastro. A tela já mostra isto no diálogo
+    // e desabilita o botão, mas a checagem vive aqui também: a decisão de gravar
+    // é do servidor, e o cliente não é a última palavra sobre nada.
+    const pf = await verificarAntesDeAplicar(data.importId);
+    if (pf.bloqueios.length) return { ...vazio, recusa: pf.bloqueios.join(" ") };
 
     const lookups = await aplicarLookups(data.importId);
     if (lookups.funcoesSemConsiderar.length) {

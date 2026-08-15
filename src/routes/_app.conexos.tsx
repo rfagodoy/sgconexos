@@ -2884,6 +2884,51 @@ function ConexosPage() {
                 </div>
               )}
 
+              {/* Conferência prévia (F6.2). Bloqueio para antes de gravar
+                  qualquer cadastro; aviso deixa seguir, mas informado. */}
+              {importResumo.bloqueios.length > 0 && (
+                <div className="mt-4 rounded-lg border border-destructive/60 bg-destructive/5 p-3">
+                  <div className="mb-1 text-xs font-semibold text-destructive">
+                    Esta carga não pode ser aplicada
+                  </div>
+                  {importResumo.bloqueios.map((b) => (
+                    <p key={b} className="text-xs text-muted-foreground">
+                      {b}
+                    </p>
+                  ))}
+                </div>
+              )}
+
+              {importResumo.avisos.length > 0 && importResumo.bloqueios.length === 0 && (
+                <div className="mt-4 rounded-lg border border-amber-300/60 bg-amber-50/50 p-3 dark:bg-amber-950/20">
+                  <div className="mb-1 text-xs font-semibold text-amber-700 dark:text-amber-400">
+                    Confira antes de aplicar
+                  </div>
+                  <ul className="space-y-1">
+                    {importResumo.avisos.map((a) => (
+                      <li key={a} className="text-xs leading-snug text-muted-foreground">
+                        • {a}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* F7.5 — a importação NÃO é atômica, e quem confirma precisa
+                  saber. As fases commitam uma a uma de propósito (transação
+                  única seguraria lock por dezenas de minutos), então um erro no
+                  meio deixa gravado o que já entrou. */}
+              <div className="mt-4 rounded-lg border border-border bg-muted/40 p-3">
+                <div className="mb-1 text-xs font-semibold">A carga é aplicada por etapas</div>
+                <p className="text-xs leading-snug text-muted-foreground">
+                  Pessoas, contratos, obras e conexos entram em etapas separadas, e cada uma é
+                  gravada assim que termina — é o que permite carregar centenas de milhares de
+                  linhas sem travar o banco. Se algo falhar no meio,{" "}
+                  <strong>o que já entrou permanece</strong>: use o botão Desfazer na aba Auditoria
+                  para reverter a carga inteira.
+                </p>
+              </div>
+
               {importResumo.totalPendencias > 0 && (
                 <div className="mt-4 rounded-lg border border-amber-300/60 bg-amber-50/50 p-3 dark:bg-amber-950/20">
                   <div className="mb-2 text-xs font-semibold text-amber-700 dark:text-amber-400">
@@ -3003,6 +3048,8 @@ function ConexosPage() {
                   disabled={
                     importApplying ||
                     !importResumo ||
+                    // Conferência prévia reprovou: nem oferece o botão.
+                    importResumo.bloqueios.length > 0 ||
                     importResumo.inclusoes +
                       importResumo.inclusoesComId +
                       importResumo.atualizacoes ===

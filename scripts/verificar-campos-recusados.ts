@@ -13,8 +13,10 @@
  * confere e desfaz.
  */
 import ExcelJS from "exceljs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { query, getPool } from "../src/db/client";
+import { escreverWorkbook } from "../src/lib/conexos/export-xlsx";
 
 const ORIGEM = join(
   process.env.USERPROFILE ?? "",
@@ -68,7 +70,10 @@ async function montarPlanilha(): Promise<string[]> {
     preenchidas.push(`${rotulo} → ${coluna}`);
   }
 
-  await wb.xlsx.writeFile(DESTINO);
+  // Ver a nota em `verificar-preflight-importacao.ts`: `wb.xlsx.writeFile` grava
+  // o workbook.xml por último e o leitor em streaming não sobrevive a isso em
+  // arquivo com mais de uma aba. `escreverWorkbook` reordena o zip.
+  await writeFile(DESTINO, Buffer.from(await escreverWorkbook(wb)));
   return preenchidas;
 }
 
