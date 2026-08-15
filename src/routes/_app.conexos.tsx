@@ -52,22 +52,36 @@ import {
   getInsumosCalculo,
 } from "@/lib/conexos/actions";
 import {
-  useProdutos,
-  getProduto,
   patchProdutoFields,
   patchLicenciamentoFields,
   patchReexibicaoFields,
-  reloadProdutos,
 } from "@/lib/produtos/store";
-import { bulkInsertProdutos, criarLicenciamentoParaConexo } from "@/lib/produtos/actions";
+import {
+  bulkInsertProdutos,
+  criarLicenciamentoParaConexo,
+  getProdutoById,
+} from "@/lib/produtos/actions";
 import type { ElencoItem, LicenciamentoItem, ReexibicaoItem, Produto } from "@/lib/produtos/types";
-import { usePessoas, updatePessoa, reloadPessoas } from "@/lib/pessoas/store";
 import { bulkInsertPessoas, updatePessoaFields } from "@/lib/pessoas/actions";
 import type { Pessoa } from "@/lib/pessoas/types";
-import { useContratos, updateContrato, reloadContratos } from "@/lib/contratos/store";
 import type { Contrato, ParteContrato } from "@/lib/contratos/types";
 import { calcValorBruto, calcValorLiquido } from "@/lib/contratos/types";
-import { bulkInsertContratos } from "@/lib/contratos/actions";
+import {
+  bulkInsertContratos,
+  getContratoById,
+  updateContratoFields,
+} from "@/lib/contratos/actions";
+
+/**
+ * Grava campos de um contrato direto no servidor.
+ *
+ * Substitui `updateContrato` do store, que fazia merge sobre o cache em memória
+ * e SÓ persistia se o contrato estivesse lá — sem o cache carregado, a gravação
+ * sumia em silêncio. Ver `updateContratoFields` e F7.1 da auditoria.
+ */
+async function patchContrato(id: string, patch: Record<string, unknown>): Promise<void> {
+  await updateContratoFields({ data: { id, patch } });
+}
 import {
   upsertMoeda,
   upsertFuncao,
@@ -403,11 +417,22 @@ function ConexosPage() {
   const canGerenciarColunas = has("conexos.gerenciar_colunas");
 
   // ── Dados dos stores ──────────────────────────────────────────────────────
-  // Conexos NÃO são mais carregados em massa: a grade é paginada no servidor
-  // (listConexosPage). Os demais stores seguem (editOptions, onCellEdit, import).
-  const produtos = useProdutos();
-  const pessoas = usePessoas();
-  const contratos = useContratos();
+  // ⚠️ Esta tela NÃO carrega mais nenhum cadastro inteiro.
+  //
+  // Carregava três. Medido com 100 mil conexos, só para abrir a tela:
+  //
+  //     listProdutos() .... 11,35s   46,4 MB   (4 consultas sem WHERE)
+  //     listPessoas() .....             5,9 MB
+  //     listContratos() ...             2,2 MB
+  //     ─────────────────────────────────────
+  //     primeira página da grade ....  0,013s
+  //
+  // Nada disso era necessário: o array de produtos e o de pessoas só
+  // alimentavam `deriveDeps`, que estava definido e nunca usado; o de contratos
+  // servia a duas buscas por id. O que a edição precisa hoje vem por consulta
+  // pontual (`getProdutoById`, `getContratoById`) e por atualização de campos
+  // (`updateContratoFields`, `updatePessoaFields`), que não dependem de cache.
+  // Ver F7.1 da auditoria.
   const funcoes = funcoesStore.use();
   const tiposObra = tiposObraStore.use();
   const moedas = moedasStore.use();
@@ -485,38 +510,12 @@ function ConexosPage() {
   // Página atual de linhas (vinda do servidor).
   const rows = pageData.rows;
 
-  // Deps para derivar linhas a partir de um conjunto de conexos buscado sob
-  // demanda (usado só na importação, que ainda precisa do dataset completo).
-  const deriveDeps = useMemo(
-    () => ({
-      produtos,
-      contratos,
-      pessoas,
-      funcoes,
-      tiposObra,
-      moedas,
-      paises,
-      orcamentos,
-      indices,
-      origemDespesa: origens,
-      tiposSolicitacao: tiposSol,
-      situacoes,
-    }),
-    [
-      produtos,
-      contratos,
-      pessoas,
-      funcoes,
-      tiposObra,
-      moedas,
-      paises,
-      orcamentos,
-      indices,
-      origens,
-      tiposSol,
-      situacoes,
-    ],
-  );
+  // `deriveDeps` existia aqui — um objeto com os cadastros inteiros para derivar
+  // linhas em memória, do tempo em que a importação montava tudo no navegador.
+  // Estava DEFINIDO E NUNCA USADO: a importação passou a acontecer no servidor,
+  // a partir do staging. Era ele que segurava `useProdutos()` vivo, e com ele a
+  // tela pagava `listProdutos()` — 4 consultas sem WHERE, 11,35s e 46,4 MB — a
+  // cada abertura, para nada. Ver F7.1 da auditoria.
 
   // Tipos das colunas customizadas (para o servidor saber filtrar/ordenar cf:).
   const customColTypes = useMemo(() => {
@@ -1633,27 +1632,31 @@ function ConexosPage() {
 
     // Resolve o id do contrato de VENDA do conexo (via licenciamento), no mesmo
     // caminho usado pelas colunas de instrumento/sUse de venda.
-    const vendaContratoId = (): string | undefined => {
-      const produto = getProduto(raw.produtoId);
+    //
+    // Busca UM produto no servidor em vez de procurar no cache do store. O cache
+    // custava `listProdutos()` — 4 consultas sem WHERE, 11,35s e 46,4 MB — na
+    // abertura da tela, para atender a estas duas buscas por id.
+    const vendaContratoId = async (): Promise<string | undefined> => {
+      const produto = await getProdutoById({ data: { id: raw.produtoId } });
       return produto?.licenciamentos.find((l) => l.id === raw.licenciamentoId)?.contratoId;
     };
-    // Mescla um campo de financeiro de Serviços Artísticos (% reexibição) no
-    // contrato e persiste — updateContrato faz merge raso, então reconstruímos
-    // o objeto aninhado a partir do atual.
-    const patchFinServicos = (
+    // Financeiro de Serviços Artísticos (% reexibição).
+    //
+    // As colunas do financeiro são PLANAS na tabela; só o domínio as aninha. A
+    // atualização por campos grava direto, sem precisar do objeto inteiro — e
+    // portanto sem o `listContratos()` que a tela carregava só para achar um
+    // contrato por id. Ver F7.1 da auditoria.
+    const patchFinServicos = async (
       cid: string,
       key: "percentualSobreReexibicao" | "percentualSobreReexibicaoParcial",
       n: number | undefined,
     ) => {
-      const c = contratos.find((x) => x.id === cid);
-      const fs = { ...(c?.financeiroServicos ?? { percentualSobreReexibicao: 0 }) };
-      if (key === "percentualSobreReexibicaoParcial") fs.percentualSobreReexibicaoParcial = n;
-      else fs.percentualSobreReexibicao = n ?? 0;
-      updateContrato(cid, { financeiroServicos: fs });
+      await patchContrato(cid, { [key]: key === "percentualSobreReexibicao" ? (n ?? 0) : n });
     };
-    // Idem para financeiro de Venda, recalculando os campos derivados (valor
-    // bruto e valor líquido) como faz o cadastro de contrato.
-    const patchFinVenda = (
+    // Financeiro de Venda. Aqui o contrato ATUAL é necessário: valor bruto e
+    // valor líquido são derivados dos três outros campos e da moeda, então não
+    // dá para gravar um sem reler os demais.
+    const patchFinVenda = async (
       cid: string,
       key:
         | "vendaBruta"
@@ -1663,13 +1666,11 @@ function ConexosPage() {
         | "percentualSobreVendaParcial",
       n: number | undefined,
     ) => {
-      const c = contratos.find((x) => x.id === cid);
+      const c = await getContratoById({ data: { id: cid } });
       const fv = {
         vendaBruta: 0,
         taxaConversao: 0,
         deducoes: 0,
-        valorBrutoContrato: 0,
-        valorLiquidoRepasse: 0,
         percentualSobreVenda: 0,
         ...(c?.financeiroVenda ?? {}),
       };
@@ -1677,9 +1678,16 @@ function ConexosPage() {
       else fv[key] = n ?? 0;
       const moeda = c ? moedas.find((m) => m.id === c.moedaId) : undefined;
       const isBRL = (moeda?.codigo ?? "").toUpperCase() === "BRL";
-      fv.valorBrutoContrato = calcValorBruto(fv.vendaBruta, fv.taxaConversao, isBRL);
-      fv.valorLiquidoRepasse = calcValorLiquido(fv.valorBrutoContrato, fv.deducoes);
-      updateContrato(cid, { financeiroVenda: fv });
+      const valorBrutoContrato = calcValorBruto(fv.vendaBruta, fv.taxaConversao, isBRL);
+      await patchContrato(cid, {
+        vendaBruta: fv.vendaBruta,
+        taxaConversao: fv.taxaConversao,
+        deducoes: fv.deducoes,
+        percentualSobreVenda: fv.percentualSobreVenda,
+        percentualSobreVendaParcial: fv.percentualSobreVendaParcial,
+        valorBrutoContrato,
+        valorLiquidoRepasse: calcValorLiquido(valorBrutoContrato, fv.deducoes),
+      });
     };
 
     // ── PRODUTO ───────────────────────────────────────────────────────────────
@@ -1708,19 +1716,19 @@ function ConexosPage() {
 
     // ── CONTRATO SA ───────────────────────────────────────────────────────────
     if (colId === "numeroContrato") {
-      updateContrato(raw.contratoId, { numeroContrato: value });
+      await patchContrato(raw.contratoId, { numeroContrato: value });
       return;
     }
     if (colId === "numeroContratoSUse") {
-      updateContrato(raw.contratoId, { numeroContratoSUse: str(value) });
+      await patchContrato(raw.contratoId, { numeroContratoSUse: str(value) });
       return;
     }
     if (colId === "contratoSaInicioVigencia") {
-      updateContrato(raw.contratoId, { inicioVigencia: value });
+      await patchContrato(raw.contratoId, { inicioVigencia: value });
       return;
     }
     if (colId === "contratoSaTerminoVigencia") {
-      updateContrato(raw.contratoId, { terminoVigencia: value });
+      await patchContrato(raw.contratoId, { terminoVigencia: value });
       return;
     }
     // Data de assinatura e Moeda são do CONTRATO. Gravam no MESMO contrato de
@@ -1728,27 +1736,27 @@ function ConexosPage() {
     // artísticos. Ler de um e gravar no outro faria a célula "não obedecer" à
     // própria edição.
     if (colId === "dataAssinatura") {
-      const alvo = vendaContratoId() ?? raw.contratoId;
-      if (alvo) updateContrato(alvo, { dataAssinatura: value });
+      const alvo = (await vendaContratoId()) ?? raw.contratoId;
+      if (alvo) await patchContrato(alvo, { dataAssinatura: value });
       return;
     }
     if (colId === "moeda") {
       if (!value) return;
-      const cidVenda = vendaContratoId();
+      const cidVenda = await vendaContratoId();
       const alvo = cidVenda ?? raw.contratoId;
-      if (alvo) updateContrato(alvo, { moedaId: value });
+      if (alvo) await patchContrato(alvo, { moedaId: value });
       return;
     }
     if (colId === "contratoSaIndice") {
-      updateContrato(raw.contratoId, { indiceReajusteId: (value as string) || undefined });
+      await patchContrato(raw.contratoId, { indiceReajusteId: (value as string) || undefined });
       return;
     }
     if (colId === "contratoSaPais") {
-      updateContrato(raw.contratoId, { paisOrigemId: (value as string) || undefined });
+      await patchContrato(raw.contratoId, { paisOrigemId: (value as string) || undefined });
       return;
     }
     if (colId === "contratoSaObservacoes") {
-      updateContrato(raw.contratoId, { observacoes: str(value) });
+      await patchContrato(raw.contratoId, { observacoes: str(value) });
       return;
     }
     if (colId === "contratoSaPercReexibicao") {
@@ -1762,7 +1770,9 @@ function ConexosPage() {
 
     // ── PESSOA ────────────────────────────────────────────────────────────────
     if (colId === "participante") {
-      updatePessoa(raw.pessoaId, { nome: value });
+      // Grava direto por campos: `updatePessoa` do store dependia do cache em
+      // memória e não persistiria nada sem ele.
+      await updatePessoaFields({ data: { id: raw.pessoaId, patch: { nome: value } } });
       return;
     }
 
@@ -1844,14 +1854,14 @@ function ConexosPage() {
 
     // ── CONTRATO VENDA ────────────────────────────────────────────────────────
     if (colId === "contratoVendaInstrumento" || colId === "contratoVendaNumeroSUse") {
-      const produto = getProduto(raw.produtoId);
+      const produto = await getProdutoById({ data: { id: raw.produtoId } });
       const lic = produto?.licenciamentos.find((l) => l.id === raw.licenciamentoId);
       if (lic?.contratoId) {
         const patch =
           colId === "contratoVendaInstrumento"
             ? { instrumentoLicenciamento: str(value) }
             : { numeroContratoSUseLicenciamento: str(value) };
-        updateContrato(lic.contratoId, patch);
+        await patchContrato(lic.contratoId, patch);
       }
       return;
     }
@@ -1868,20 +1878,20 @@ function ConexosPage() {
         "contratoVendaPercVendaParcial",
       ].includes(colId)
     ) {
-      const cid = vendaContratoId();
+      const cid = await vendaContratoId();
       if (!cid) return;
       switch (colId) {
         case "contratoVendaInicioVigencia":
-          updateContrato(cid, { inicioVigencia: value });
+          await patchContrato(cid, { inicioVigencia: value });
           return;
         case "contratoVendaTerminoVigencia":
-          updateContrato(cid, { terminoVigencia: value });
+          await patchContrato(cid, { terminoVigencia: value });
           return;
         case "contratoVendaPais":
-          updateContrato(cid, { paisOrigemId: (value as string) || undefined });
+          await patchContrato(cid, { paisOrigemId: (value as string) || undefined });
           return;
         case "contratoVendaObservacoes":
-          updateContrato(cid, { observacoes: str(value) });
+          await patchContrato(cid, { observacoes: str(value) });
           return;
         case "contratoVendaVendaBruta":
           patchFinVenda(cid, "vendaBruta", num(value));
@@ -2303,7 +2313,6 @@ function ConexosPage() {
       }
       importFileRef.current = null;
 
-      await Promise.all([reloadProdutos(), reloadPessoas(), reloadContratos()]);
       await reloadAudit();
       refetchPage();
 
@@ -3387,7 +3396,6 @@ function AuditoriaTab() {
                   // A grade de Conexos vive noutro componente; recarregar os
                   // cadastros e a auditoria é o que dá para fazer daqui, e a
                   // grade refaz a consulta ao voltar para a aba Consulta.
-                  await Promise.all([reloadProdutos(), reloadPessoas(), reloadContratos()]);
                   await reloadAudit();
                 } catch (err) {
                   toast.dismiss(tid);

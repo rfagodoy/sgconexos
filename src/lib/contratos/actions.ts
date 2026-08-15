@@ -234,6 +234,38 @@ const CONTRATO_INSERT_COLS = [
 
 const PARTE_INSERT_COLS = ["id", "contrato_id", "pessoa_id", "papel"];
 
+/**
+ * Campo de domínio → coluna física, para a atualização por CAMPOS.
+ *
+ * O financeiro é aninhado no domínio (`financeiroVenda.vendaBruta`) e PLANO na
+ * tabela (`venda_bruta`); aqui só entram as chaves planas, que é o que a edição
+ * pela grade mexe uma de cada vez.
+ */
+const CONTRATO_DB_COL: Record<string, string> = {
+  tipoContrato: "tipo_contrato",
+  numeroContrato: "numero_contrato",
+  instrumentoLicenciamento: "instrumento_licenciamento",
+  numeroContratoSUseLicenciamento: "numero_contrato_suse_licenciamento",
+  numeroContratoSUse: "numero_contrato_suse",
+  inicioVigencia: "inicio_vigencia",
+  terminoVigencia: "termino_vigencia",
+  indiceReajusteId: "indice_reajuste_id",
+  moedaId: "moeda_id",
+  paisOrigemId: "pais_origem_id",
+  dataAssinatura: "data_assinatura",
+  observacoes: "observacoes",
+  status: "status",
+  vendaBruta: "venda_bruta",
+  taxaConversao: "taxa_conversao",
+  deducoes: "deducoes",
+  valorBrutoContrato: "valor_bruto_contrato",
+  valorLiquidoRepasse: "valor_liquido_repasse",
+  percentualSobreVenda: "percentual_sobre_venda",
+  percentualSobreVendaParcial: "percentual_sobre_venda_parcial",
+  percentualSobreReexibicao: "percentual_sobre_reexibicao",
+  percentualSobreReexibicaoParcial: "percentual_sobre_reexibicao_parcial",
+};
+
 // Tipos para o bulk copy (mesma ordem das listas *_INSERT_COLS). Colunas
 // FLOAT/observacoes/timestamps tratadas à parte; demais NVARCHAR.
 const CONTRATO_FLOAT = new Set([
@@ -410,6 +442,41 @@ export const contratosByIds = createServerFn({ method: "POST" })
       data.ids,
     );
     return rows.map((r) => ({ value: r.id, label: r.numero }));
+  });
+
+/**
+ * Atualiza CAMPOS de um contrato, sem exigir o objeto inteiro.
+ *
+ * Espelha `updateProdutoFields` e `updatePessoaFields`, que já existiam. O
+ * contrato não tinha equivalente, então a edição pela grade precisava do objeto
+ * completo — e por isso a tela de Conexos carregava `listContratos()` inteiro só
+ * para achar um por id. Ver F7.1 da auditoria.
+ *
+ * ⚠️ Vários destes campos são INSUMO do RF007 (`percentual_sobre_venda`,
+ * `percentual_sobre_reexibicao`, `venda_bruta`, `taxa_conversao`, `deducoes`).
+ * Quem chama tem de disparar o recálculo dos conexos afetados — é o mesmo
+ * contrato de `upsertContrato`, e a rede de segurança segue sendo
+ * `npm run check:rf007`.
+ */
+export const updateContratoFields = createServerFn({ method: "POST" })
+  .validator(z.object({ id: z.string().min(1), patch: z.record(z.unknown()) }))
+  .handler(async ({ data }) => {
+    await exigirPermissao("contratos.alterar");
+    const sets: string[] = [];
+    const params: unknown[] = [data.id];
+    for (const [chave, valor] of Object.entries(data.patch)) {
+      const col = CONTRATO_DB_COL[chave];
+      // Chave desconhecida é ignorada em silêncio de propósito: o mapa é a
+      // whitelist que impede a coluna vir do cliente.
+      if (!col || valor === undefined) continue;
+      params.push(valor);
+      sets.push(`${col} = @p${params.length - 1}`);
+    }
+    if (!sets.length) return { ok: true, campos: 0 };
+    params.push(new Date());
+    sets.push(`atualizado_em = @p${params.length - 1}`);
+    await execute(`UPDATE contratos SET ${sets.join(", ")} WHERE id = @p0`, params);
+    return { ok: true, campos: sets.length - 1 };
   });
 
 export const upsertContrato = createServerFn({ method: "POST" })
