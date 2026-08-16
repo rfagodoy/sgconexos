@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from "react";
+import { toast } from "sonner";
 import type { Permissao } from "@/lib/auth/permission-types";
 
 /**
@@ -61,6 +62,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })();
     return () => {
       vivo = false;
+    };
+  }, []);
+
+  // Sessão que expira NO MEIO do uso: os server functions respondem 401 (via
+  // `recusar`), mas sem isto a falha só virava tela vazia / toast solto. Um
+  // interceptor de fetch detecta qualquer 401 e manda para o login uma vez —
+  // é o único ponto por onde toda chamada de server function passa. Falha de
+  // LOGIN não cai aqui: `loginAction` lança Error comum (não 401).
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const original = window.fetch;
+    let redirecionando = false;
+    window.fetch = async (...args) => {
+      const res = await original(...args);
+      if (
+        res.status === 401 &&
+        !redirecionando &&
+        !window.location.pathname.startsWith("/login")
+      ) {
+        redirecionando = true;
+        setUser(null);
+        toast.error("Sua sessão expirou. Entre novamente.");
+        setTimeout(() => window.location.assign("/login"), 500);
+      }
+      return res;
+    };
+    return () => {
+      window.fetch = original;
     };
   }, []);
 

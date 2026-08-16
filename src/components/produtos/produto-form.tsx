@@ -36,6 +36,7 @@ import {
 } from "@/lib/produtos/types";
 import { produtoSchema } from "@/lib/produtos/schema";
 import { createProduto, updateProduto } from "@/lib/produtos/store";
+import { focarPrimeiroErro } from "@/lib/focar-erro";
 import { upsertProduto } from "@/lib/produtos/actions";
 import { gerarConexosVenda, gerarConexosReexibicao } from "@/lib/conexos/store";
 import { useAuth } from "@/lib/auth";
@@ -236,6 +237,7 @@ export function ProdutoForm({ initial, mode }: Props) {
       setSubmitting(false);
       toast.error("Verifique os campos destacados.");
       setAba("produto");
+      focarPrimeiroErro(Object.keys(fe));
       return;
     }
     setErrors({});
