@@ -346,111 +346,159 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
       [data.importId],
     );
     if (!cab) return { ...vazio, recusa: "Importação não encontrada." };
-    if (cab.status === "APLICADA") return { ...vazio, recusa: "Esta importação já foi aplicada." };
 
-    // Recusa ANTES de gravar qualquer cadastro. A tela já mostra isto no diálogo
-    // e desabilita o botão, mas a checagem vive aqui também: a decisão de gravar
-    // é do servidor, e o cliente não é a última palavra sobre nada.
+    // Recusa ANTES de gravar qualquer cadastro e ANTES de travar (é leitura). A
+    // tela já mostra isto no diálogo e desabilita o botão, mas a checagem vive
+    // aqui também: a decisão de gravar é do servidor, e o cliente não é a última
+    // palavra sobre nada.
     const pf = await verificarAntesDeAplicar(data.importId);
     if (pf.bloqueios.length) return { ...vazio, recusa: pf.bloqueios.join(" ") };
 
-    const lookups = await aplicarLookups(data.importId);
-    if (lookups.funcoesSemConsiderar.length) {
-      return {
-        ...vazio,
-        recusa:
-          `Informe "Considerar função" (Elenco artístico / Direção-criação / Direção-criação – Base elenco) ` +
-          `para a(s) função(ões) nova(s): ${lookups.funcoesSemConsiderar.slice(0, 10).join(", ")}.`,
-      };
+    // Trava atômica PRONTA → APLICANDO. Sem ela, duas aplicações simultâneas da
+    // mesma carga (duas abas, ou clique + retry de rede) passavam ambas pela
+    // checagem de status e gravavam tudo em DOBRO. A segunda agora encontra
+    // status ≠ 'PRONTA' e é recusada. Se a aplicação cair no meio, o status fica
+    // 'ERRO_APLICACAO' (ou 'APLICANDO'), o que BARRA a reaplicação cega — quem
+    // recupera é o "Desfazer" da carga parcial, não repetir a importação.
+    const travou = await execute(
+      `update conexos_import set status = 'APLICANDO' where id = @p0 and status = 'PRONTA'`,
+      [data.importId],
+    );
+    if (travou === 0) {
+      const cur = await queryOne<{ status: string }>(
+        `select status from conexos_import where id = @p0`,
+        [data.importId],
+      );
+      const st = cur?.status;
+      const recusa =
+        st === "APLICADA"
+          ? "Esta importação já foi aplicada."
+          : st === "APLICANDO"
+            ? "Esta importação já está sendo aplicada. Aguarde a conclusão."
+            : st === "ERRO_APLICACAO"
+              ? "Uma tentativa anterior de aplicar esta carga falhou no meio. Verifique a auditoria antes de repetir."
+              : st === "ERRO"
+                ? "Esta importação teve erro na leitura e não pode ser aplicada."
+                : "Esta importação não está pronta para ser aplicada.";
+      return { ...vazio, recusa };
     }
 
-    const pessoas = await aplicarPessoas(data.importId);
-    const contratos = await aplicarContratos(data.importId);
-    const produtos = await aplicarProdutos(data.importId);
-    const conexos = await aplicarConexos(data.importId);
-    const atualizacao = await aplicarAtualizacoes(data.importId);
+    try {
+      const lookups = await aplicarLookups(data.importId);
+      if (lookups.funcoesSemConsiderar.length) {
+        // Recusa após travar e após aplicar lookups: destrava para o usuário
+        // corrigir e repetir.
+        await execute(`update conexos_import set status = 'PRONTA' where id = @p0`, [
+          data.importId,
+        ]);
+        return {
+          ...vazio,
+          recusa:
+            `Informe "Considerar função" (Elenco artístico / Direção-criação / Direção-criação – Base elenco) ` +
+            `para a(s) função(ões) nova(s): ${lookups.funcoesSemConsiderar.slice(0, 10).join(", ")}.`,
+        };
+      }
 
-    // As colunas `calc_*` são materializadas: o que a carga criou nasce com elas
-    // vazias, e o que ela ATUALIZOU pode ter mudado insumo de conexos que nem
-    // estavam na planilha (um contrato, um produto, uma função). O escopo sai do
-    // rastro da própria carga — ver `recalcularPorImportacao`.
-    const { recalcularPorImportacao } = await import("./recalculo");
-    await recalcularPorImportacao(data.importId);
+      const pessoas = await aplicarPessoas(data.importId);
+      const contratos = await aplicarContratos(data.importId);
+      const produtos = await aplicarProdutos(data.importId);
+      const conexos = await aplicarConexos(data.importId);
+      const atualizacao = await aplicarAtualizacoes(data.importId);
 
-    // Auditoria: uma linha por carga. Registra também a carga que SÓ atualiza —
-    // antes o log só existia quando havia conexo criado, e uma planilha inteira
-    // de atualizações passava sem deixar rastro na auditoria.
-    let auditId: string | undefined;
-    if (conexos.criados > 0 || atualizacao.linhas > 0) {
-      const cc = atualizacao.cadastrosCompartilhados;
-      const partes: string[] = [];
-      if (conexos.criados > 0) partes.push(`${conexos.criados} conexo(s) criado(s)`);
-      if (atualizacao.linhas > 0)
-        partes.push(
-          `${atualizacao.linhas} conexo(s) atualizado(s) em ${atualizacao.camposAplicados} campo(s)`,
-        );
-      if (cc.produtos || cc.pessoas || cc.funcoes)
-        partes.push(
-          `cadastro compartilhado alterado: ${cc.produtos} produto(s), ` +
-            `${cc.pessoas} pessoa(s), ${cc.funcoes} função(ões)`,
-        );
-      if (atualizacao.idsDesconhecidos > 0)
-        partes.push(
-          `${atualizacao.idsDesconhecidos} linha(s) com ID inexistente que não puderam ser criadas`,
-        );
+      // As colunas `calc_*` são materializadas: o que a carga criou nasce com elas
+      // vazias, e o que ela ATUALIZOU pode ter mudado insumo de conexos que nem
+      // estavam na planilha (um contrato, um produto, uma função). O escopo sai do
+      // rastro da própria carga — ver `recalcularPorImportacao`.
+      const { recalcularPorImportacao } = await import("./recalculo");
+      await recalcularPorImportacao(data.importId);
 
-      auditId = `au-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-      await execute(
-        `insert into conexos_audit
+      // Auditoria: uma linha por carga. Registra também a carga que SÓ atualiza —
+      // antes o log só existia quando havia conexo criado, e uma planilha inteira
+      // de atualizações passava sem deixar rastro na auditoria.
+      let auditId: string | undefined;
+      if (conexos.criados > 0 || atualizacao.linhas > 0) {
+        const cc = atualizacao.cadastrosCompartilhados;
+        const partes: string[] = [];
+        if (conexos.criados > 0) partes.push(`${conexos.criados} conexo(s) criado(s)`);
+        if (atualizacao.linhas > 0)
+          partes.push(
+            `${atualizacao.linhas} conexo(s) atualizado(s) em ${atualizacao.camposAplicados} campo(s)`,
+          );
+        if (cc.produtos || cc.pessoas || cc.funcoes)
+          partes.push(
+            `cadastro compartilhado alterado: ${cc.produtos} produto(s), ` +
+              `${cc.pessoas} pessoa(s), ${cc.funcoes} função(ões)`,
+          );
+        if (atualizacao.idsDesconhecidos > 0)
+          partes.push(
+            `${atualizacao.idsDesconhecidos} linha(s) com ID inexistente que não puderam ser criadas`,
+          );
+
+        auditId = `au-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        await execute(
+          `insert into conexos_audit
            (id, produto_id, origem, quantidade, detalhes, criado_em, usuario, usuario_nome,
             tipo, arquivo_nome, arquivo_tamanho, arquivo_hash, erros, avisos, duracao_ms,
             import_id)
          values (@p0, '', 'IMPORTACAO', @p1, @p2, sysdatetimeoffset(), @p3, @p4,
                  @p5, @p6, @p7, @p8, 0, @p9, @p10, @p11)`,
-        [
-          auditId,
-          // Conexos AFETADOS (criados + atualizados) — senão uma carga só de
-          // atualização apareceria como zero na grade de auditoria.
-          conexos.criados + atualizacao.linhas,
-          `Importação em massa: ${partes.join("; ")}` +
-            (cab.arquivo_nome ? ` — planilha "${cab.arquivo_nome}"` : ""),
-          data.usuario ?? null,
-          data.usuarioNome ?? null,
-          conexos.criados > 0 ? "IMPORTACAO" : "ATUALIZACAO",
-          cab.arquivo_nome,
-          cab.arquivo_tamanho,
-          cab.arquivo_hash,
-          conexos.problemas + atualizacao.camposSemAlvo + atualizacao.camposInvalidos,
-          // Leitura + aplicação. O intervalo entre as duas (usuário revisando o
-          // diálogo) fica de fora: incluí-lo faria o número medir a hesitação
-          // do usuário, não o sistema. Ver migration 007.
-          (cab.leitura_ms ?? 0) + (Date.now() - tAplicacao),
-          // Vínculo com a carga: é por ele que o botão "Desfazer" da Auditoria
-          // encontra o rastro. Casar por hash do arquivo seria ambíguo — a mesma
-          // planilha importada duas vezes gera duas cargas com o mesmo hash.
-          data.importId,
-        ],
+          [
+            auditId,
+            // Conexos AFETADOS (criados + atualizados) — senão uma carga só de
+            // atualização apareceria como zero na grade de auditoria.
+            conexos.criados + atualizacao.linhas,
+            `Importação em massa: ${partes.join("; ")}` +
+              (cab.arquivo_nome ? ` — planilha "${cab.arquivo_nome}"` : ""),
+            data.usuario ?? null,
+            data.usuarioNome ?? null,
+            conexos.criados > 0 ? "IMPORTACAO" : "ATUALIZACAO",
+            cab.arquivo_nome,
+            cab.arquivo_tamanho,
+            cab.arquivo_hash,
+            conexos.problemas + atualizacao.camposSemAlvo + atualizacao.camposInvalidos,
+            // Leitura + aplicação. O intervalo entre as duas (usuário revisando o
+            // diálogo) fica de fora: incluí-lo faria o número medir a hesitação
+            // do usuário, não o sistema. Ver migration 007.
+            (cab.leitura_ms ?? 0) + (Date.now() - tAplicacao),
+            // Vínculo com a carga: é por ele que o botão "Desfazer" da Auditoria
+            // encontra o rastro. Casar por hash do arquivo seria ambíguo — a mesma
+            // planilha importada duas vezes gera duas cargas com o mesmo hash.
+            data.importId,
+          ],
+        );
+      }
+
+      await execute(`update conexos_import set status = 'APLICADA' where id = @p0`, [
+        data.importId,
+      ]);
+
+      return {
+        ok: true,
+        auditId,
+        conexos: conexos.criados,
+        pessoas: pessoas.criadas,
+        contratos: contratos.criados,
+        produtos: produtos.criados,
+        ignorados: conexos.ignorados,
+        pendencias: conexos.problemas + atualizacao.camposSemAlvo + atualizacao.camposInvalidos,
+        atualizados: atualizacao.linhas,
+        camposAtualizados: atualizacao.camposAplicados,
+        produtosAlterados: atualizacao.cadastrosCompartilhados.produtos,
+        pessoasAlteradas: atualizacao.cadastrosCompartilhados.pessoas,
+        funcoesAlteradas: atualizacao.cadastrosCompartilhados.funcoes,
+        idsDesconhecidos: atualizacao.idsDesconhecidos,
+      };
+    } catch (e) {
+      // A aplicação NÃO é atômica (fases commitam em separado). Uma queda no
+      // meio deixa dado parcial; marcamos 'ERRO_APLICACAO' para barrar a
+      // reaplicação cega e sinalizar à tela que o caminho de recuperação é o
+      // "Desfazer" da carga, não repetir.
+      await execute(
+        `update conexos_import set status = 'ERRO_APLICACAO', mensagem = @p1 where id = @p0`,
+        [data.importId, String((e as Error)?.message ?? e).slice(0, 500)],
       );
+      throw e;
     }
-
-    await execute(`update conexos_import set status = 'APLICADA' where id = @p0`, [data.importId]);
-
-    return {
-      ok: true,
-      auditId,
-      conexos: conexos.criados,
-      pessoas: pessoas.criadas,
-      contratos: contratos.criados,
-      produtos: produtos.criados,
-      ignorados: conexos.ignorados,
-      pendencias: conexos.problemas + atualizacao.camposSemAlvo + atualizacao.camposInvalidos,
-      atualizados: atualizacao.linhas,
-      camposAtualizados: atualizacao.camposAplicados,
-      produtosAlterados: atualizacao.cadastrosCompartilhados.produtos,
-      pessoasAlteradas: atualizacao.cadastrosCompartilhados.pessoas,
-      funcoesAlteradas: atualizacao.cadastrosCompartilhados.funcoes,
-      idsDesconhecidos: atualizacao.idsDesconhecidos,
-    };
   });
 
 export interface ResultadoDesfazerImportacao {

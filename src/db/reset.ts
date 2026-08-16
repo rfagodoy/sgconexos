@@ -27,7 +27,25 @@ const TABLES_IN_ORDER = [
 ];
 
 async function main() {
-  console.log("=== Reset iniciado ===");
+  // Trava contra apagar o banco errado. `db:reset` faz DELETE em todas as
+  // tabelas e NÃO tem volta — um .env apontando para produção + este comando =
+  // perda total. Exige que o operador digite o nome do banco como confirmação:
+  //   npm run db:reset -- <nome-do-banco>
+  const alvo = process.env.SQLSERVER_DATABASE ?? "";
+  const confirmado = process.argv[2];
+  if (!alvo) {
+    console.error("Recusado: SQLSERVER_DATABASE não está definido no .env.");
+    process.exit(1);
+  }
+  if (confirmado !== alvo) {
+    console.error(
+      `\n⚠️  Recusado: este comando APAGA TODOS OS DADOS do banco "${alvo}" e não tem volta.\n` +
+        `Para confirmar, rode:\n\n    npm run db:reset -- ${alvo}\n`,
+    );
+    process.exit(1);
+  }
+
+  console.log(`=== Reset iniciado em "${alvo}" ===`);
 
   for (const t of TABLES_IN_ORDER) {
     await execute(`DELETE FROM ${t}`);

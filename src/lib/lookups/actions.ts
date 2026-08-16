@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { query, execute } from "@/db/client";
+import { query, queryOne, execute } from "@/db/client";
 import type { LookupItem, StatusLookup } from "./types";
 import { exigirAutenticado, exigirPermissao } from "@/lib/auth/sessao";
 import type { Permissao } from "@/lib/auth/permission-types";
@@ -95,12 +95,38 @@ async function lookupList(table: string, orderCol: string): Promise<LookupItem[]
   return rows.map(mapRow);
 }
 
+// Lookups cujo CONTEÚDO entra no cálculo materializado (`calc_*`): o NOME de
+// `origem_despesa`/`situacoes_pagamento` é comparado na fórmula ("Venda",
+// "Pago") e `funcoes.extra.considerar` decide o ramo elenco × direção. Renomear
+// um deles muda o cálculo de todos os conexos que o usam — ver recalculo.ts.
+// `funcoes` recalcula só quem usa aquela função; os outros dois entram na
+// comparação de forma ampla, então recalculam "todos".
+function escopoRecalculoLookup(
+  table: string,
+  id: string,
+): { tipo: "todos" } | { tipo: "funcao"; funcaoId: string } | null {
+  if (table === "funcoes") return { tipo: "funcao", funcaoId: id };
+  if (table === "origem_despesa" || table === "situacoes_pagamento") return { tipo: "todos" };
+  return null;
+}
+
 // Upsert por id: atualiza as colunas mutáveis (preserva criado_em); se nenhuma
 // linha foi afetada, insere.
 async function lookupUpsert(table: string, data: z.infer<typeof itemSchema>): Promise<void> {
   // Upsert cobre inclusão e alteração; qualquer uma das duas permissões serve.
   await exigirPermissao(...permissoesDe(table, "incluir", "alterar"));
   const extra = data.extra ? JSON.stringify(data.extra) : null;
+
+  // Estado anterior: se `nome`/`extra` mudou num lookup que alimenta o cálculo,
+  // as colunas materializadas dos conexos que o usam ficam velhas sem recálculo.
+  const escopo = escopoRecalculoLookup(table, data.id);
+  const antes = escopo
+    ? await queryOne<{ nome: string; extra: string | null }>(
+        `SELECT nome, extra FROM ${table} WHERE id = @p0`,
+        [data.id],
+      )
+    : null;
+
   await execute(
     `UPDATE ${table}
         SET codigo = @p1, nome = @p2, status = @p3, extra = @p4, atualizado_em = @p6
@@ -118,6 +144,13 @@ async function lookupUpsert(table: string, data: z.infer<typeof itemSchema>): Pr
       new Date(data.atualizadoEm),
     ],
   );
+
+  // Só recalcula alteração real (não inclusão nova, que nenhum conexo referencia
+  // ainda) e só quando o insumo do cálculo mudou.
+  if (escopo && antes && (antes.nome !== data.nome || (antes.extra ?? null) !== extra)) {
+    const { recalcularConexos } = await import("@/lib/conexos/recalculo");
+    await recalcularConexos(escopo);
+  }
 }
 
 async function lookupDelete(table: string, id: string): Promise<void> {

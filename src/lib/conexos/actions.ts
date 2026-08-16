@@ -613,16 +613,6 @@ async function insertAuditIgnore(rows: Record<string, unknown>[], exec: Exec): P
 
 // ─── Server functions ─────────────────────────────────────────────────────────
 
-export const listConexos = createServerFn({ method: "GET" }).handler(async () => {
-  await exigirAutenticado();
-  // Ordena por ID numérico (inteiros sequenciais em texto): comprimento e depois
-  // valor, evitando ordem lexicográfica (1,10,2…).
-  const rows = await query<ConexoSelectRow>(
-    `select ${CONEXO_SELECT_ALL} from conexos order by len(id), id`,
-  );
-  return rows.map(mapConexo);
-});
-
 // ─── Grade server-side (paginação/filtro/ordenação/totais/export) ──────────────
 
 // JOIN que reproduz buildRow (derive.ts). Aliases fixos batem com columns-sql.ts.
@@ -782,9 +772,10 @@ function colExprFor(
   if (!r) return null;
   if (r.kind === "native") return { sql: r.meta.expr, type: r.meta.type };
   // Custom field: nome técnico validado por whitelist (JSON path precisa ser
-  // literal no SQL Server 2016). Nomes fora do padrão viram NULL (não casam).
+  // literal no SQL Server 2016). Nome fora do padrão não é coluna válida —
+  // devolve `null` para o chamador descartar (e não vira alias no SELECT).
   const safe = /^[A-Za-z0-9_]+$/.test(r.name) ? r.name : null;
-  if (!safe) return { sql: "NULL", type: r.type };
+  if (!safe) return null;
   const base = `JSON_VALUE(c.custom_fields, '$.${safe}')`;
   const numeric = r.type === "number" || r.type === "money" || r.type === "percent";
   return { sql: numeric ? `TRY_CAST(${base} AS FLOAT)` : base, type: r.type };
@@ -885,12 +876,14 @@ function buildOrder(
   if (sort?.id) {
     const r = resolveColMeta(sort.id, customColTypes?.[sort.id]);
     if (r) {
-      const dir = sort.dir === "desc" ? "desc" : "asc";
       const expr =
         r.kind === "native"
           ? (r.meta.sortExpr ?? r.meta.expr)
-          : colExprFor(sort.id, customColTypes)!.sql;
-      return `order by case when (${expr}) is null then 1 else 0 end, ${expr} ${dir}`;
+          : colExprFor(sort.id, customColTypes)?.sql;
+      if (expr) {
+        const dir = sort.dir === "desc" ? "desc" : "asc";
+        return `order by case when (${expr}) is null then 1 else 0 end, ${expr} ${dir}`;
+      }
     }
   }
   return ORDEM_PADRAO;
@@ -1005,7 +998,8 @@ export const listConexosPage = createServerFn({ method: "POST" })
       if (pedidos.length) {
         const exprs = pedidos.map(([id, ag]) => {
           const ce = colExprFor(id, types)!;
-          return `${sqlDoAgregado(ag, ce)} as [${id}]`;
+          // `id` é chave livre do cliente: dobra o `]` para não escapar do alias.
+          return `${sqlDoAgregado(ag, ce)} as [${id.replace(/]/g, "]]")}]`;
         });
         const srow = await queryOne<Record<string, unknown>>(
           `select ${exprs.join(", ")} ` +
@@ -1246,6 +1240,14 @@ export const substituirConexos = createServerFn({ method: "POST" })
 
       await insertAuditIgnore([auditToRow(data.auditEntry)], tx.execute);
     });
+
+    // Colunas `calc_*` (e `calc_busca`) são materializadas: o conexo recém-gerado
+    // nasce sem elas. Sem este recálculo ele soma zero nos totalizadores e fica
+    // invisível para a busca até outra operação disparar a materialização.
+    if (data.novos.length > 0) {
+      const { recalcularConexos } = await import("./recalculo");
+      await recalcularConexos({ tipo: "conexos", ids: data.novos.map((c) => c.id) });
+    }
   });
 
 export const upsertConexoAudit = createServerFn({ method: "POST" })

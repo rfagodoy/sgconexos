@@ -1,18 +1,23 @@
 {
   "name": "sgconexos",
   "private": true,
+  "version": "1.0.1",
   "sideEffects": false,
   "type": "module",
   "scripts": {
     "dev": "vite dev",
     "build": "cross-env NITRO_PRESET=node-server vite build",
-    "start": "node .output/server/index.mjs",
+    "start": "node start-server.mjs",
     "lint": "eslint .",
     "format": "prettier --write .",
     "db:init": "tsx --env-file=.env src/db/init.ts",
     "db:seed": "tsx --env-file=.env src/db/seed.ts",
     "db:reset": "tsx --env-file=.env src/db/reset.ts",
+    "db:migrate": "tsx --env-file=.env scripts/aplicar-migrations.ts",
     "check:rf007": "tsx --env-file=.env scripts/verificar-paridade-rf007.ts"
+  },
+  "engines": {
+    "node": ">=20"
   },
   "dependencies": {
     "@radix-ui/react-alert-dialog": "^1.1.15",
@@ -35,7 +40,6 @@
     "@tanstack/react-router": "^1.170.15",
     "@tanstack/react-start": "^1.168.20",
     "@tanstack/react-virtual": "^3.14.3",
-    "@types/bcryptjs": "^2.4.6",
     "bcryptjs": "^3.0.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -43,6 +47,7 @@
     "jszip": "^3.10.1",
     "lucide-react": "^0.575.0",
     "mssql": "^12.6.0",
+    "nanoid": "^3.3.11",
     "nodemailer": "^9.0.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

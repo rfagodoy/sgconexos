@@ -67,7 +67,3 @@ export const produtoSchema = z
     path: ["dataFimExibicao"],
     message: "Data de término da exibição não pode ser menor que a inicial",
   });
-
-export const produtoRascunhoSchema = z.object({
-  titulo: z.string().min(1, "Informe um título para salvar o rascunho").max(100),
-});

@@ -44,7 +44,6 @@ import {
   bulkInsertAudit,
   saveConexoAuditArquivo,
   getConexoAuditArquivo,
-  listConexos,
   listConexosPage,
   reserveConexoIds,
   getConexoById,
@@ -644,6 +643,8 @@ function ConexosPage() {
       }
     } catch (err) {
       console.error("[conexos] falha ao carregar página:", err);
+      if (myReq === reqIdRef.current)
+        toast.error("Não foi possível carregar os conexos. Verifique a conexão e tente novamente.");
     } finally {
       if (myReq === reqIdRef.current) {
         setLoadingPage(false);
@@ -1817,9 +1818,10 @@ function ConexosPage() {
     // ANTERIOR. O sintoma é editar, ver a célula voltar ao que era, e o valor
     // novo só aparecer na recarga seguinte.
     const saveConexo = (patch: Record<string, unknown>) =>
-      updateConexoFields({ data: { id: raw.id, patch } }).catch((e) =>
-        console.error("[conexos] falha ao salvar conexo", raw.id, e),
-      );
+      updateConexoFields({ data: { id: raw.id, patch } }).catch((e) => {
+        console.error("[conexos] falha ao salvar conexo", raw.id, e);
+        toast.error("Não foi possível salvar a alteração. O valor anterior foi mantido.");
+      });
     if (colId === "papel") {
       return saveConexo({ papel: str(value) ?? "" });
     }
@@ -2392,7 +2394,8 @@ function ConexosPage() {
       console.error("[import] falha ao aplicar:", err);
       setImportApplying(false);
       toast.error(
-        "Falha ao aplicar a importação. Nenhuma alteração parcial deve ser considerada — verifique e tente novamente.",
+        "Falha ao aplicar a importação. A carga pode ter sido aplicada PARCIALMENTE — não repita a importação: verifique na Auditoria e, se necessário, use o Desfazer da carga antes de tentar de novo.",
+        { duration: 20000 },
       );
     }
   };

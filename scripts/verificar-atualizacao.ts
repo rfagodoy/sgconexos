@@ -233,10 +233,12 @@ const celulas: Record<string, string> = {
   contratoVendaDeducoes: "500",
   contratoVendaPercVenda: "10",
   // licenciamento
-  ordem: "ORD-LIC-TESTE",
+  // `ordem`/`orcamento` são colunas UNIFICADAS por origem (uma coluna cada,
+  // resolvida pela origem do conexo-alvo) — não há `ordem` de licenciamento E de
+  // reexibição na mesma linha. Ficam sob a reexibição abaixo; aqui vão só os
+  // campos próprios do licenciamento.
   dataBase: "10/01/2024",
   observacoes: "OBS-LIC-TESTE",
-  orcamento: orcamento.nome,
   // reexibição
   dataReexibicao: "20/06/2024",
   ordem: "ORD-REX-TESTE",

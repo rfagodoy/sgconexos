@@ -9,19 +9,39 @@ const LOWER = "abcdefghjkmnpqrstuvwxyz"; // sem i, l, o
 const DIGITS = "23456789"; // sem 0 e 1
 const SPECIAL = "!@#$%&*";
 
+/**
+ * Índice aleatório em [0, max) por CSPRNG (`crypto.getRandomValues`, presente no
+ * navegador e no Node 20+), com rejeição de amostra para não enviesar. Substitui
+ * `Math.random()`, que não é criptográfico: a senha de primeiro acesso é enviada
+ * por e-mail e vale até a troca obrigatória — não pode ser previsível.
+ */
+function randInt(max: number): number {
+  const limite = Math.floor(0xffffffff / max) * max;
+  const buf = new Uint32Array(1);
+  let x: number;
+  do {
+    globalThis.crypto.getRandomValues(buf);
+    x = buf[0];
+  } while (x >= limite);
+  return x % max;
+}
+
 export function generatePassword(length = 12): string {
   const pool = UPPER + LOWER + DIGITS + SPECIAL;
-  const required = [
-    UPPER[Math.floor(Math.random() * UPPER.length)],
-    LOWER[Math.floor(Math.random() * LOWER.length)],
-    DIGITS[Math.floor(Math.random() * DIGITS.length)],
-    SPECIAL[Math.floor(Math.random() * SPECIAL.length)],
+  const chars = [
+    UPPER[randInt(UPPER.length)],
+    LOWER[randInt(LOWER.length)],
+    DIGITS[randInt(DIGITS.length)],
+    SPECIAL[randInt(SPECIAL.length)],
+    ...Array.from({ length: Math.max(0, length - 4) }, () => pool[randInt(pool.length)]),
   ];
-  const rest = Array.from(
-    { length: length - 4 },
-    () => pool[Math.floor(Math.random() * pool.length)],
-  );
-  return [...required, ...rest].sort(() => Math.random() - 0.5).join("");
+  // Fisher-Yates: o `sort(() => Math.random() - 0.5)` anterior, além de fraco,
+  // produz permutação enviesada.
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randInt(i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join("");
 }
 
 // ─── Server function de envio ────────────────────────────────────────────────

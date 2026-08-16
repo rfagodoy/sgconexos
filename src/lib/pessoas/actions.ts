@@ -250,6 +250,10 @@ export const upsertPessoa = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await exigirPermissao("cadastros.pessoas.incluir", "cadastros.pessoas.alterar");
     const v = pessoaParams(data);
+    // Nome anterior: se mudou, `calc_busca` dos conexos da pessoa fica velho.
+    const antes = await queryOne<{ nome: string }>(`SELECT nome FROM pessoas WHERE id = @p0`, [
+      data.id,
+    ]);
     // Upsert por id: atualiza colunas mutáveis (preserva criado_em); se nenhuma
     // linha foi afetada, insere.
     await execute(
@@ -269,6 +273,13 @@ export const upsertPessoa = createServerFn({ method: "POST" })
            (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11, @p12, @p13, @p14);`,
       v,
     );
+
+    // Só recalcula alteração real de nome (não inclusão nova, que ainda não tem
+    // conexos). Escopo "pessoa" cobre só os conexos dela.
+    if (antes && antes.nome !== data.nome) {
+      const { recalcularConexos } = await import("@/lib/conexos/recalculo");
+      await recalcularConexos({ tipo: "pessoa", pessoaId: data.id });
+    }
   });
 
 export const deletePessoaById = createServerFn({ method: "POST" })
@@ -316,6 +327,15 @@ export const updatePessoaFields = createServerFn({ method: "POST" })
     params.push(new Date());
     sets.push(`atualizado_em = @p${params.length - 1}`);
     await execute(`UPDATE pessoas SET ${sets.join(", ")} WHERE id = @p0`, params);
+
+    // O nome da pessoa é materializado em `calc_busca` dos conexos dela; sem
+    // recálculo, buscar pelo nome novo não encontra esses conexos. Só a BUSCA
+    // depende do nome — nenhuma fórmula do RF007 —, e o escopo "pessoa" cobre
+    // exatamente os conexos afetados.
+    if (Object.prototype.hasOwnProperty.call(data.patch, "nome")) {
+      const { recalcularConexos } = await import("@/lib/conexos/recalculo");
+      await recalcularConexos({ tipo: "pessoa", pessoaId: data.id });
+    }
   });
 
 /** Inserção em massa (importação). Ignora conflitos de id (registros novos). */

@@ -70,7 +70,7 @@ if (r.erro) {
   );
   console.log(`  inclusões ............ ${resumo.inclusoes.toLocaleString("pt-BR")}`);
   console.log(`  atualizações ......... ${resumo.atualizacoes.toLocaleString("pt-BR")}`);
-  console.log(`  ids desconhecidos .... ${resumo.idsDesconhecidos.toLocaleString("pt-BR")}`);
+  console.log(`  inclusões com ID ..... ${resumo.inclusoesComId.toLocaleString("pt-BR")}`);
   console.log(`  produtos novos ....... ${resumo.produtosNovos.toLocaleString("pt-BR")}`);
   console.log(`  pessoas novas ........ ${resumo.pessoasNovas.toLocaleString("pt-BR")}`);
   console.log(`  pendências ........... ${resumo.totalPendencias.toLocaleString("pt-BR")}`);
