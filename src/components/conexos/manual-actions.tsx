@@ -19,119 +19,19 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ProdutoSelect, PessoaSelect } from "@/components/ui/entity-select";
-import { createConexoManual, gerarRateioHerdeiros } from "@/lib/conexos/store";
+import { gerarRateioHerdeiros } from "@/lib/conexos/store";
 import type { Conexo, OrigemConexo } from "@/lib/conexos/types";
 
-/** Diálogo de criação manual de conexo (inclusive participante não cadastrado). */
-export function NovoConexoDialog({
-  open,
-  onClose,
-  onCreated,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onCreated?: (c: Conexo) => void;
-}) {
-  const [produtoId, setProdutoId] = useState<string>("");
-  const [pessoaId, setPessoaId] = useState<string>("");
-  const [nomeAvulso, setNomeAvulso] = useState<string>("");
-  const [papel, setPapel] = useState<string>("");
-  // Sem valor pré-selecionado: a origem decide de qual lado do produto o conexo
-  // lê (licenciamento ou reexibição) e entra no cálculo de venda. Com apenas
-  // duas opções, um padrão silencioso viraria conexo criado no lado errado por
-  // desatenção — então o formulário exige a escolha.
-  const [origem, setOrigem] = useState<OrigemConexo | "">("");
-
-  const reset = () => {
-    setProdutoId("");
-    setPessoaId("");
-    setNomeAvulso("");
-    setPapel("");
-    setOrigem("");
-  };
-
-  const submit = async () => {
-    if (!produtoId) {
-      window.alert("Selecione um produto.");
-      return;
-    }
-    if (!origem) {
-      window.alert("Selecione a origem do conexo: Venda ou Reexibição.");
-      return;
-    }
-    const c = await createConexoManual({
-      produtoId,
-      pessoaId: pessoaId || "",
-      papel: papel || (pessoaId ? "" : nomeAvulso || "Participante não cadastrado"),
-      origem,
-    });
-    reset();
-    onClose();
-    onCreated?.(c);
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Novo conexo (manual)</DialogTitle>
-          <DialogDescription>
-            O ID será gerado automaticamente e é somente leitura. Participantes não cadastrados
-            podem ser informados pelo nome avulso.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="col-span-2">
-            <Label className="text-xs">Produto</Label>
-            <ProdutoSelect value={produtoId} onChange={setProdutoId} placeholder="Selecione…" />
-          </div>
-          <div>
-            <Label className="text-xs">Origem</Label>
-            <Select value={origem} onValueChange={(v) => setOrigem(v as OrigemConexo)}>
-              <SelectTrigger>
-                <SelectValue placeholder="Selecione…" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="VENDA">Venda</SelectItem>
-                <SelectItem value="REEXIBICAO">Reexibição</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div>
-            <Label className="text-xs">Participante (cadastrado)</Label>
-            <PessoaSelect value={pessoaId} onChange={setPessoaId} placeholder="—" />
-          </div>
-          {!pessoaId && (
-            <div className="col-span-2">
-              <Label className="text-xs">Nome do participante não cadastrado</Label>
-              <Input
-                value={nomeAvulso}
-                onChange={(e) => setNomeAvulso(e.target.value)}
-                placeholder="Ex.: João da Silva"
-              />
-            </div>
-          )}
-          <div className="col-span-2">
-            <Label className="text-xs">Papel</Label>
-            <Input value={papel} onChange={(e) => setPapel(e.target.value)} />
-          </div>
-        </div>
-        <DialogFooter>
-          <Button
-            variant="outline"
-            onClick={() => {
-              reset();
-              onClose();
-            }}
-          >
-            Cancelar
-          </Button>
-          <Button onClick={submit}>Criar conexo</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
+/**
+ * Ações manuais sobre conexos disparadas pela grade.
+ *
+ * Havia aqui também um `NovoConexoDialog` — criação manual de conexo, inclusive
+ * com participante não cadastrado, por nome avulso. Ele estava COMPLETO e nunca
+ * era renderizado: a tela importava só o rateio deste arquivo, e não existia
+ * caminho na interface para criar um conexo à mão. Conexo nasce da geração a
+ * partir do produto ou da importação, e o Rafael confirmou que é assim que deve
+ * ser (F3.2 da auditoria).
+ */
 
 interface HerdeiroDraft {
   nome: string;

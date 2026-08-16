@@ -2,6 +2,8 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, execute } from "@/db/client";
 import type { LookupItem, StatusLookup } from "./types";
+import { exigirAutenticado, exigirPermissao } from "@/lib/auth/sessao";
+import type { Permissao } from "@/lib/auth/permission-types";
 
 // ─── Schemas ─────────────────────────────────────────────────────────────────
 
@@ -44,12 +46,46 @@ function mapRow(row: LookupRow): LookupItem {
   };
 }
 
+// ─── Autorização ─────────────────────────────────────────────────────────────
+//
+// A guarda mora nos TRÊS helpers abaixo, não nos 27 server functions que os
+// chamam. É de propósito: espalhada, ela seria esquecida no próximo lookup que
+// alguém acrescentar; aqui, um cadastro novo nasce protegido, e esquecer de
+// registrar a tabela no mapa abaixo faz a operação FALHAR — nunca liberar.
+//
+// A separação é: LER a lista basta estar autenticado (toda tela de cadastro
+// precisa dos lookups para desenhar um select, e exigir a permissão do cadastro
+// quebraria a tela de quem só consulta); MEXER exige a permissão do cadastro.
+
+const PERMISSAO_POR_TABELA: Record<string, string> = {
+  tipos_solicitacao: "cadastros.tipos_solicitacao",
+  situacoes_pagamento: "cadastros.situacoes_pagamento",
+  origem_despesa: "cadastros.origem_despesa",
+  tipos_obra: "cadastros.tipos_obra",
+  funcoes: "cadastros.funcoes",
+  paises: "cadastros.paises",
+  moedas: "cadastros.moedas",
+  indices_reajuste: "cadastros.indices",
+  orcamento: "cadastros.orcamento",
+};
+
+function permissoesDe(table: string, ...acoes: Array<"incluir" | "alterar" | "excluir">) {
+  const prefixo = PERMISSAO_POR_TABELA[table];
+  if (!prefixo) {
+    // Falha fechada: tabela não mapeada é defeito de programação, e o caminho
+    // seguro é recusar, não deixar passar.
+    throw new Error(`Lookup "${table}" sem permissão mapeada em PERMISSAO_POR_TABELA.`);
+  }
+  return acoes.map((a) => `${prefixo}.${a}` as Permissao);
+}
+
 // ─── Helpers de acesso (T-SQL) ───────────────────────────────────────────────
 //
 // `table`/`orderCol` são identificadores CONSTANTES internos (nunca entrada do
 // usuário) — seguros para interpolar. Todo operando vai por bind param @pN.
 
 async function lookupList(table: string, orderCol: string): Promise<LookupItem[]> {
+  await exigirAutenticado();
   const rows = await query<LookupRow>(
     `SELECT id, codigo, nome, status, extra,
             criado_em AS criadoEm, atualizado_em AS atualizadoEm
@@ -62,6 +98,8 @@ async function lookupList(table: string, orderCol: string): Promise<LookupItem[]
 // Upsert por id: atualiza as colunas mutáveis (preserva criado_em); se nenhuma
 // linha foi afetada, insere.
 async function lookupUpsert(table: string, data: z.infer<typeof itemSchema>): Promise<void> {
+  // Upsert cobre inclusão e alteração; qualquer uma das duas permissões serve.
+  await exigirPermissao(...permissoesDe(table, "incluir", "alterar"));
   const extra = data.extra ? JSON.stringify(data.extra) : null;
   await execute(
     `UPDATE ${table}
@@ -83,6 +121,7 @@ async function lookupUpsert(table: string, data: z.infer<typeof itemSchema>): Pr
 }
 
 async function lookupDelete(table: string, id: string): Promise<void> {
+  await exigirPermissao(...permissoesDe(table, "excluir"));
   await execute(`DELETE FROM ${table} WHERE id = @p0`, [id]);
 }
 

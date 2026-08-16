@@ -24,6 +24,20 @@ function subscribe(cb: () => void) {
   return () => listeners.delete(cb);
 }
 
+/**
+ * Marca o cache como velho SEM recarregar.
+ *
+ * Depois de uma importação em massa, a tela de Conexos precisa que os cadastros
+ * sejam relidos — mas ela não os usa mais, e chamar `listProdutos()` dali custava
+ * 46 MB para encher um cache que ninguém naquela tela lê (ver F7.1). Invalidar é
+ * o que essa tela precisa: quem abrir Produtos depois busca do banco, na hora em
+ * que realmente precisa.
+ */
+export function invalidarProdutos(): void {
+  initialized = false;
+  loading = true;
+}
+
 async function initFromDB() {
   if (initialized) return;
   initialized = true;
@@ -36,18 +50,6 @@ async function initFromDB() {
   } finally {
     loading = false;
     notify();
-  }
-}
-
-/** Recarrega produtos do banco (usado após importação em massa). */
-export async function reloadProdutos(): Promise<void> {
-  try {
-    items = await listProdutos();
-    initialized = true;
-    loading = false;
-    notify();
-  } catch (err) {
-    console.error("[produtos] falha ao recarregar do banco:", err);
   }
 }
 

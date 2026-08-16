@@ -11,40 +11,77 @@ import { camposEscalaresDeCelulas, origemBaseDeRotulo } from "./import-xlsx";
 import { gravarMapa } from "./import-resolver";
 import { parseDateISO, parseNumberBR } from "./import";
 
-/** camelCase (Conexo) → coluna física, só dos campos que a importação preenche. */
+/**
+ * camelCase (Conexo) → coluna física, só dos campos que a importação preenche.
+ *
+ * ⚠️ Só entra aqui campo que alguém LÊ de volta. A auditoria (F4.4) encontrou 17
+ * campos financeiros que a planilha entregava, a importação gravava, e nada no
+ * sistema exibia: a grade mostra o RF007 materializado (`calc_*`) e o recálculo
+ * não usa nenhum deles como insumo. O número entrava no banco e sumia.
+ *
+ * Eles saíram deste mapa e passaram por `CAMPOS_RECUSADOS`, que registra
+ * pendência por linha. Ver o comentário lá.
+ *
+ * `ordem` e `observacoes` também saíram, por outro motivo: a grade lê o lado da
+ * origem (`lic.ordem` / `rx.ordem`), e as etapas de licenciamento e reexibição
+ * já gravam lá. Manter a cópia no conexo era escrever duas vezes o mesmo valor —
+ * conferido: 0 divergência em 100.008 conexos — e criar um par que a primeira
+ * edição pela grade separaria em silêncio, porque a edição só mexe num lado.
+ */
 const CAMPO_PARA_COLUNA: Record<string, string> = {
   papel: "papel",
-  ordem: "ordem",
   formaParticipacao: "forma_participacao",
   numeroAP: "numero_ap",
   cnpjCpf: "cnpj_cpf",
-  observacoes: "observacoes",
   dataSolicitacao: "data_solicitacao",
   dataBaseAtualizacao: "data_base_atualizacao",
-  dcAbertoAte: "dc_aberto_ate",
   aplicacaoInicio: "aplicacao_inicio",
   aplicacaoTermino: "aplicacao_termino",
-  totalPagoAplicacao: "total_pago_aplicacao",
   totalPagoAplicacaoElenco: "total_pago_aplicacao_elenco",
   totalMediaAplicacaoPeriodo: "total_media_aplicacao_periodo",
-  baseCalculo: "base_calculo",
-  mediaCriacaoDirecao: "media_criacao_direcao",
   valorRetribuicaoMensal: "valor_retribuicao_mensal",
   mediaUltimas12: "media_ultimas_12",
-  percSobreReexibicao: "perc_sobre_reexibicao",
-  percSobreReexibicaoParcial: "perc_sobre_reexibicao_parcial",
-  percSobreVenda: "perc_sobre_venda",
-  valorAtualizadoReexibicao: "valor_atualizado_reexibicao",
-  valorAtualizadoReexibicaoMesCorrente: "valor_atualizado_reexibicao_mes_corrente",
-  valorAtualizadoVenda: "valor_atualizado_venda",
-  valorVariacaoReexibicao: "valor_variacao_reexibicao",
-  valorVariacaoVenda: "valor_variacao_venda",
   variacao: "variacao",
-  dcBruto: "dc_bruto",
-  dcPagos: "dc_pagos",
-  valorPago: "valor_pago",
-  totalPagarReexibicao: "total_pagar_reexibicao",
-  totalPagarVenda: "total_pagar_venda",
+};
+
+/**
+ * Campos que a planilha pode trazer e que o sistema NÃO tem como honrar.
+ *
+ * Antes eram gravados em silêncio em colunas que ninguém lê. Agora viram
+ * PENDÊNCIA: o usuário vê, na mesma tela onde vê os outros problemas da carga,
+ * que aquele número não entrou — e por quê. Um valor ignorado que ninguém avisa
+ * é pior que um erro, porque quem conferir a planilha vai jurar que importou.
+ *
+ * O motivo é diferente conforme o campo, e a mensagem diz qual é:
+ *
+ *   • RF007 — o sistema CALCULA e mostra o resultado em `calc_*`. Informar pela
+ *     planilha não teria efeito nenhum na tela.
+ *   • CONTRATO — o percentual vem do cadastro do contrato (`cv.percentual_*`),
+ *     não do conexo. Gravar no conexo não muda o cálculo.
+ *   • SEM EXIBIÇÃO — existe coluna no banco, mas nenhuma tela mostra e nenhuma
+ *     conta usa. É resto do desenho antigo.
+ */
+const CAMPOS_RECUSADOS: Record<string, string> = {
+  // Saídas do RF007 (ver CALC_PERSISTIDAS em columns-sql.ts).
+  totalPagarReexibicao: "é calculado pelo sistema (RF007)",
+  totalPagarVenda: "é calculado pelo sistema (RF007)",
+  valorAtualizadoReexibicao: "é calculado pelo sistema (RF007)",
+  valorAtualizadoVenda: "é calculado pelo sistema (RF007)",
+  valorVariacaoReexibicao: "é calculado pelo sistema (RF007)",
+  valorVariacaoVenda: "é calculado pelo sistema (RF007)",
+  dcPagos: "é calculado pelo sistema (RF007)",
+  // Insumos que o cálculo lê do CONTRATO, não do conexo.
+  percSobreVenda: "vem do cadastro do Contrato (Financeiro de venda)",
+  percSobreReexibicao: "vem do cadastro do Contrato (Financeiro de serviços)",
+  percSobreReexibicaoParcial: "vem do cadastro do Contrato (Financeiro de serviços)",
+  // Colunas sem nenhuma leitura no sistema.
+  baseCalculo: "não é exibido nem usado pelo sistema",
+  mediaCriacaoDirecao: "não é exibido nem usado pelo sistema",
+  totalPagoAplicacao: "não é exibido nem usado pelo sistema",
+  valorPago: "não é exibido nem usado pelo sistema",
+  valorAtualizadoReexibicaoMesCorrente: "não é exibido nem usado pelo sistema",
+  dcBruto: "não é exibido nem usado pelo sistema",
+  dcAbertoAte: "não é exibido nem usado pelo sistema",
 };
 
 /** Colunas gravadas, na ordem posicional do bulk copy. */
@@ -122,38 +159,25 @@ const CF_NOME_VALIDO = /^[a-z0-9_]+$/i;
 export type TiposDeColunaDeUsuario = Record<string, string>;
 
 /**
- * Lê o TIPO de cada coluna de usuário da configuração gravada.
+ * Lê o TIPO de cada coluna de usuário.
  *
- * O tipo mora na preferência (`conexos:columns-config:v1`), não no banco de
- * dados do conexo — `custom_fields` é um JSON sem esquema. Sem consultá-lo, a
- * importação não teria como saber que "ID_:Data de Solicitação" é DATA, e
- * gravaria o que a planilha entregou: o serial cru do Excel.
+ * `custom_fields` é um JSON sem esquema; sem esta consulta a importação não
+ * teria como saber que "ID_:Data de Solicitação" é DATA, e gravaria o que a
+ * planilha entregou — o serial cru do Excel.
  *
- * Varre as configurações de TODOS os usuários e fica com a primeira definição
- * de cada nome técnico. As colunas de usuário são schema compartilhado (quem
- * cria é a administração) — o que varia por pessoa é rótulo, ordem e
- * visibilidade, não o tipo.
+ * ⚠️ Isto lia as PREFERÊNCIAS de todos os usuários e ficava com "a primeira
+ * definição" de cada nome técnico, num select SEM `order by`: dois usuários
+ * declarando o mesmo nome com tipos diferentes faziam o vencedor depender da
+ * ordem que o SQL Server devolvesse, e mudar entre execuções. A definição virou
+ * schema numa tabela, com o nome técnico ÚNICO — não há mais o que desempatar.
+ * Ver `migrations/011-colunas-usuario.sql`.
  */
 export async function tiposDeColunasDeUsuario(): Promise<TiposDeColunaDeUsuario> {
-  const linhas = await query<{ value: string }>(
-    `select value from user_preferences where [key] = 'conexos:columns-config:v1'`,
+  const linhas = await query<{ nome: string; tipo: string }>(
+    `select nome_tecnico as nome, tipo from conexos_colunas_usuario`,
   );
   const out: TiposDeColunaDeUsuario = {};
-  for (const l of linhas) {
-    try {
-      const cfg = JSON.parse(l.value) as {
-        custom?: Array<{ technicalName?: string; type?: string }>;
-      };
-      for (const c of cfg.custom ?? []) {
-        if (c.technicalName && c.type && !(c.technicalName in out)) {
-          out[c.technicalName] = c.type;
-        }
-      }
-    } catch {
-      // Configuração ilegível não derruba a carga: as colunas dela caem no
-      // tratamento de texto, que é o padrão.
-    }
-  }
+  for (const l of linhas) out[l.nome] = l.tipo;
   return out;
 }
 
@@ -239,7 +263,21 @@ async function reservarIds(quantidade: number): Promise<number> {
 const SO_DIGITOS = /^\d+$/;
 
 /**
- * Empurra a sequence para depois do maior id informado na planilha.
+ * Maior id NUMÉRICO já gravado em `conexos`.
+ *
+ * `TRY_CONVERT` porque a coluna é NVARCHAR: um id não numérico (que a validação
+ * de hoje recusa, mas que pode existir de carga antiga) viraria NULL em vez de
+ * derrubar a consulta inteira.
+ */
+async function maiorIdNaTabela(): Promise<number> {
+  const row = await queryOne<{ maior: number | string | null }>(
+    `select max(try_convert(bigint, id)) as maior from conexos`,
+  );
+  return Number(row?.maior ?? 0);
+}
+
+/**
+ * Garante que a sequence esteja ADIANTE de `piso`.
  *
  * ⚠️ Isto não é higiene, é o que impede uma falha adiada. Entrando o id 187593
  * numa base com a sequence em 1, as inclusões automáticas seguintes recebem
@@ -249,17 +287,17 @@ const SO_DIGITOS = /^\d+$/;
  * `RESTART WITH` só é emitido quando a sequence está ATRÁS: recuá-la seria pior
  * que não fazer nada.
  */
-async function empurrarSequence(maiorIdInformado: number): Promise<number | null> {
-  if (!Number.isFinite(maiorIdInformado) || maiorIdInformado <= 0) return null;
+async function garantirSequenceAdiante(piso: number): Promise<number | null> {
+  if (!Number.isFinite(piso) || piso <= 0) return null;
   const row = await queryOne<{ atual: number | string | null }>(
     `select convert(bigint, current_value) as atual
        from sys.sequences where name = 'conexos_id_seq'`,
   );
   const atual = Number(row?.atual ?? 0);
-  if (atual > maiorIdInformado) return null;
-  const novo = maiorIdInformado + 1;
-  // `ALTER SEQUENCE` não aceita parâmetro; o valor é um inteiro que acabou de
-  // ser validado por `SO_DIGITOS` e convertido por `Number`.
+  if (atual > piso) return null;
+  const novo = piso + 1;
+  // `ALTER SEQUENCE` não aceita parâmetro; o valor é um inteiro que veio de
+  // `TRY_CONVERT(bigint, …)` ou de `SO_DIGITOS`, e passou por `Number`.
   await execute(`alter sequence conexos_id_seq restart with ${novo}`);
   return novo;
 }
@@ -287,6 +325,24 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
     (await queryOne<{ n: number }>(`select count(*) as n ${alvo}`, [importId]))?.n ?? 0,
   );
   if (total === 0) return { criados: 0, ignorados: 0, problemas: 0 };
+
+  // ANTES de reservar: a sequence tem de estar adiante do que a TABELA já ocupa.
+  //
+  // ⚠️ Sem isto a carga escreve por cima de ids existentes. Aconteceu: numa base
+  // cujos conexos vinham de carga histórica (ids esparsos até 187593) com a
+  // sequence em 1, uma planilha de 100 mil linhas SEM id informado reservou a
+  // faixa 1..100000 e morreu no id 47186, já ocupado — depois de gravar 40 mil
+  // conexos, que o desfazer não conseguiu remover.
+  //
+  // A guarda que existia (ver `garantirSequenceAdiante`, chamada no fim) olhava
+  // só o maior id vindo da PLANILHA. Planilha sem id informado a deixava com
+  // zero, e ela não fazia nada — exatamente o caso que quebrou.
+  const sequenceSincronizada = await garantirSequenceAdiante(await maiorIdNaTabela());
+  if (sequenceSincronizada) {
+    console.log(
+      `[import] sequence de conexos estava atrás da tabela; empurrada para ${sequenceSincronizada}`,
+    );
+  }
 
   // A sequence só cobre as linhas SEM id informado. Reservar para todas gastaria
   // faixa à toa e abriria buraco na numeração.
@@ -324,7 +380,6 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
   const indices = await mapaDe("indice");
   const territorios = await mapaDe("territorio");
 
-  const conexoPorLinha: Array<[string, string]> = [];
   const pendencias: unknown[][] = [];
   let criados = 0;
   let ignorados = 0;
@@ -355,6 +410,14 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
     if (!linhas.length) break;
 
     const bloco: unknown[][] = [];
+    // Par linha→id DESTE lote. Antes era um acumulador único, gravado depois do
+    // laço inteiro — e era isso que tornava uma carga interrompida
+    // irrecuperável: o mapa `conexoNovo` é a única coisa que o desfazer consulta
+    // para saber quais conexos remover. Uma falha no meio deixava conexos
+    // gravados e mapa vazio, então o desfazer apagava produtos e pessoas, não
+    // apagava conexo nenhum, e ainda esbarrava em `fk_conexos_produto` ao tentar
+    // remover produto que já tinha conexo apontando.
+    const paresDoLote: Array<[string, string]> = [];
     for (const l of linhas) {
       const c = JSON.parse(l.celulas) as Record<string, string>;
       // Origem é OBRIGATÓRIA e decide de qual lado do produto o conexo lê
@@ -410,6 +473,21 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
         pendencias.push([importId, l.linha, null, p.campo, p.mensagem]);
       }
 
+      // Campo que o sistema não honra vira PENDÊNCIA VISÍVEL, não descarte
+      // silencioso. Só reclama do que veio PREENCHIDO: a planilha exportada
+      // traz a coluna, e reclamar de célula vazia encheria a carga de ruído.
+      for (const [campo, motivo] of Object.entries(CAMPOS_RECUSADOS)) {
+        const valor = campos[campo];
+        if (valor === undefined || valor === null || valor === "") continue;
+        pendencias.push([
+          importId,
+          l.linha,
+          null,
+          campo,
+          `"${campo}" ${motivo}. O valor da planilha foi ignorado.`,
+        ]);
+      }
+
       const valores: Record<string, unknown> = {
         id,
         produto_id: l.r_produto_id,
@@ -442,11 +520,16 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
       }
 
       bloco.push(ORDEM_COLUNAS.map((col) => valores[col] ?? null));
-      conexoPorLinha.push([String(l.linha), String(valores.id)]);
+      paresDoLote.push([String(l.linha), String(valores.id)]);
       criados++;
     }
 
-    if (bloco.length) await bulkInsertRows("conexos", COLS_CONEXO, bloco);
+    if (bloco.length) {
+      await bulkInsertRows("conexos", COLS_CONEXO, bloco);
+      // Rastro do lote gravado ANTES de seguir para o próximo: se a carga cair
+      // no lote seguinte, o desfazer ainda encontra tudo o que já entrou.
+      await gravarMapa(importId, "conexoNovo", paresDoLote);
+    }
   }
 
   if (pendencias.length) {
@@ -467,13 +550,12 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
 
   // Depois de gravar, e só depois: a sequence tem de ficar à frente de todo id
   // que a planilha trouxe, senão a próxima inclusão automática caminha para
-  // cima de um id já ocupado. Ver `empurrarSequence`.
-  const sequenceEm = await empurrarSequence(maiorInformado);
+  // cima de um id já ocupado. Ver `garantirSequenceAdiante`.
+  const sequenceEm = await garantirSequenceAdiante(maiorInformado);
   if (sequenceEm) {
     console.log(`[import] sequence de conexos empurrada para ${sequenceEm}`);
   }
 
-  await gravarMapa(importId, "conexoNovo", conexoPorLinha);
   await execute(
     `update l set l.r_conexo_id = m.valor
        from conexos_import_linhas l

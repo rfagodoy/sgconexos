@@ -40,8 +40,10 @@ export function initPreferences(userId: string) {
     /* ignore */
   }
 
-  // Authoritative path: load from DB, overwrite cache, persist back to localStorage
-  getUserPreferences({ data: { userId } })
+  // Authoritative path: load from DB, overwrite cache, persist back to localStorage.
+  // O DONO da preferência é resolvido pela SESSÃO no servidor; o `userId` daqui
+  // só nomeia a chave do cache local.
+  getUserPreferences()
     .then((dbPrefs) => {
       cache = { ...cache, ...(dbPrefs as Record<string, unknown>) };
       initialized = true;
@@ -92,7 +94,7 @@ export async function setPreference(key: string, value: unknown): Promise<void> 
   notify();
 
   // Persist to DB (fire-and-forget; failures are silent — localStorage keeps the value)
-  setUserPreference({ data: { userId: currentUserId, key, value } }).catch(() => {});
+  setUserPreference({ data: { key, value } }).catch(() => {});
 }
 
 // ─── Hooks ────────────────────────────────────────────────────────────────────

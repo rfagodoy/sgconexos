@@ -182,6 +182,7 @@ CREATE INDEX contrato_partes_contrato_idx ON contrato_partes (contrato_id);
 -- Acelera as subqueries de "parte por papel" (contratante/contratada/interveniente)
 -- da grade de Conexos, que filtram por contrato_id + papel e leem pessoa_id.
 CREATE INDEX ix_cp_contrato_papel ON contrato_partes (contrato_id, papel) INCLUDE (pessoa_id, id);
+CREATE INDEX ix_contrato_partes_pessoa ON contrato_partes (pessoa_id);
 
 /* ─── PRODUTOS ───────────────────────────────────────────────────────────── */
 
@@ -217,6 +218,10 @@ CREATE TABLE elenco_items (
   CONSTRAINT fk_elenco_funcao   FOREIGN KEY (funcao_id)   REFERENCES funcoes (id)
 );
 CREATE INDEX elenco_items_produto_idx ON elenco_items (produto_id);
+-- Apoio às FKs (ver migrations/009-indices-fk.sql).
+CREATE INDEX ix_elenco_contrato ON elenco_items (contrato_id);
+CREATE INDEX ix_elenco_pessoa   ON elenco_items (pessoa_id);
+CREATE INDEX ix_elenco_funcao   ON elenco_items (funcao_id);
 
 CREATE TABLE licenciamentos (
   id           NVARCHAR(150) NOT NULL CONSTRAINT pk_licenciamentos PRIMARY KEY,
@@ -231,6 +236,8 @@ CREATE TABLE licenciamentos (
   CONSTRAINT fk_lic_orcamento FOREIGN KEY (orcamento_id) REFERENCES orcamento (id)
 );
 CREATE INDEX licenciamentos_produto_idx ON licenciamentos (produto_id);
+CREATE INDEX ix_lic_contrato  ON licenciamentos (contrato_id);
+CREATE INDEX ix_lic_orcamento ON licenciamentos (orcamento_id);
 
 CREATE TABLE reexibicoes (
   id                   NVARCHAR(150) NOT NULL CONSTRAINT pk_reexibicoes PRIMARY KEY,
@@ -247,6 +254,7 @@ CREATE TABLE reexibicoes (
   CONSTRAINT fk_reex_orcamento FOREIGN KEY (orcamento_id) REFERENCES orcamento (id)
 );
 CREATE INDEX reexibicoes_produto_idx ON reexibicoes (produto_id);
+CREATE INDEX ix_reex_orcamento ON reexibicoes (orcamento_id);
 
 /* ─── CONEXOS ────────────────────────────────────────────────────────────── */
 
@@ -368,6 +376,18 @@ CREATE INDEX ix_conexos_calc_dc_original ON conexos (calc_dc_original) INCLUDE (
 CREATE INDEX ix_conexos_calc_total_reex  ON conexos (calc_total_reex)  INCLUDE (id);
 CREATE INDEX ix_conexos_calc_total_venda ON conexos (calc_total_venda) INCLUDE (id);
 
+/* Apoio às FKs que apontam para tabelas cujas linhas são apagadas. Sem eles,
+   apagar UM `elenco_items` obriga a varrer `conexos` inteira para provar que
+   ninguém o referencia — 1.000 exclusões custaram 111,90s contra 0,69s com
+   índice (162x), e era o que estourava o timeout do desfazer de uma carga.
+   Ver migrations/009-indices-fk.sql. */
+CREATE INDEX ix_conexos_elenco_item        ON conexos (elenco_item_id);
+CREATE INDEX ix_conexos_licenciamento      ON conexos (licenciamento_id);
+CREATE INDEX ix_conexos_reexibicao         ON conexos (reexibicao_id);
+CREATE INDEX ix_conexos_empresa_contratada ON conexos (empresa_contratada_id);
+CREATE INDEX ix_conexos_funcao             ON conexos (funcao_id);
+CREATE INDEX ix_conexos_orcamento          ON conexos (orcamento_id);
+
 /* ─── AUDITORIA ──────────────────────────────────────────────────────────── */
 
 CREATE TABLE conexos_audit (
@@ -412,18 +432,11 @@ CREATE TABLE conexos_audit_arquivo (
   CONSTRAINT fk_conexos_audit_arquivo FOREIGN KEY (audit_id) REFERENCES conexos_audit (id) ON DELETE CASCADE
 );
 
-/* ─── PROCESSOS BPMN ─────────────────────────────────────────────────────── */
-
-CREATE TABLE processos (
-  id            NVARCHAR(150)  NOT NULL CONSTRAINT pk_processos PRIMARY KEY,
-  nome          NVARCHAR(450)  NOT NULL,
-  descricao     NVARCHAR(MAX)  NULL,
-  bpmn_xml      NVARCHAR(MAX)  NOT NULL,
-  form_schema   NVARCHAR(MAX)  NOT NULL CONSTRAINT df_processos_form DEFAULT '{}',  -- JSON
-  status        NVARCHAR(150)  NOT NULL CONSTRAINT df_processos_status DEFAULT 'RASCUNHO',
-  criado_em     DATETIMEOFFSET NOT NULL CONSTRAINT df_processos_criado  DEFAULT SYSDATETIMEOFFSET(),
-  atualizado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_processos_atualiz DEFAULT SYSDATETIMEOFFSET()
-);
+/* A tabela `processos` (BPMN) foi removida daqui: era a única das 28 sem nenhuma
+   referência em código, com zero linhas, e a dependência `bpmn-js` que a
+   acompanhava também nunca foi importada. Instalação nova não a cria mais.
+   Bancos que já existem seguem com ela — não há migration derrubando tabela, que
+   é irreversível e não ganharia nada. */
 
 /* ─── ADMINISTRAÇÃO ──────────────────────────────────────────────────────── */
 
@@ -451,6 +464,49 @@ CREATE TABLE managed_users (
   updated_at           DATETIMEOFFSET NOT NULL CONSTRAINT df_managed_users_updated DEFAULT SYSDATETIMEOFFSET(),
   CONSTRAINT fk_managed_users_profile FOREIGN KEY (profile_id) REFERENCES access_profiles (id)
 );
+
+/* ─── COLUNAS DE USUÁRIO ─────────────────────────────────────────────────── */
+/* A DEFINIÇÃO das colunas criadas no gerenciador — nome técnico, tipo, opções —
+   é schema COMPARTILHADO, porque o dado que elas descrevem (conexos.custom_fields)
+   é global. Vivia em `user_preferences`, o que deixava o significado do dado com
+   uma pessoa só. O que continua sendo de cada usuário (visibilidade, ordem,
+   largura, rótulo sobrescrito) segue na preferência, igual às colunas nativas.
+   Ver migrations/011-colunas-usuario.sql. */
+
+CREATE TABLE conexos_colunas_usuario (
+  id             NVARCHAR(150)  NOT NULL CONSTRAINT pk_conexos_colunas_usuario PRIMARY KEY,
+  /* Vira caminho JSON literal em `json_modify($.nome)` na importação, e é a
+     chave dentro de `conexos.custom_fields`. Validado por ^[a-z0-9_]+$. */
+  nome_tecnico   NVARCHAR(150)  NOT NULL CONSTRAINT uq_colunas_usuario_nome UNIQUE,
+  rotulo         NVARCHAR(450)  NOT NULL,
+  tipo           NVARCHAR(30)   NOT NULL,
+  tamanho_max    INT            NULL,
+  entidade       NVARCHAR(40)   NOT NULL CONSTRAINT df_colunas_usuario_ent DEFAULT 'MANUTENCAO_CONEXOS',
+  opcoes         NVARCHAR(MAX)  NULL,  -- JSON array, quando tipo = 'lista'
+  criado_em      DATETIMEOFFSET NOT NULL CONSTRAINT df_colunas_usuario_criado DEFAULT SYSDATETIMEOFFSET(),
+  criado_por     NVARCHAR(200)  NULL,
+  atualizado_em  DATETIMEOFFSET NULL,
+  atualizado_por NVARCHAR(200)  NULL
+);
+
+/* ─── SESSÃO ─────────────────────────────────────────────────────────────── */
+/* Quem está falando. É a ÚNICA fonte de identidade aceita pelo servidor: cada
+   server function resolve a sessão por aqui e confere a permissão contra o
+   perfil, a cada requisição. O cliente só carrega o token, num cookie HttpOnly
+   que ele não consegue ler nem forjar.
+   Tabela (e não cookie assinado) porque revogação precisa funcionar: desativar
+   ou excluir um usuário derruba a sessão na hora. Ver migrations/010-sessoes.sql. */
+
+CREATE TABLE sessions (
+  token     NVARCHAR(88)   NOT NULL CONSTRAINT pk_sessions PRIMARY KEY,  -- 64 bytes base64url
+  user_id   NVARCHAR(150)  NOT NULL,
+  criado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_sessions_criado DEFAULT SYSDATETIMEOFFSET(),
+  expira_em DATETIMEOFFSET NOT NULL,
+  CONSTRAINT fk_sessions_user FOREIGN KEY (user_id)
+    REFERENCES managed_users (id) ON DELETE CASCADE
+);
+CREATE INDEX ix_sessions_user   ON sessions (user_id);
+CREATE INDEX ix_sessions_expira ON sessions (expira_em);
 
 /* ─── PREFERÊNCIAS DO USUÁRIO ────────────────────────────────────────────── */
 

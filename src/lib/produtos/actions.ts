@@ -1,11 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, execute, withTransaction, bulkInsertRows, type BulkColumn } from "@/db/client";
-
-/** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
-function escapeLike(s: string): string {
-  return s.replace(/[\\%_]/g, (m) => `\\${m}`);
-}
+import { exigirPermissao } from "@/lib/auth/sessao";
 import type {
   Produto,
   ElencoItem,
@@ -13,6 +9,11 @@ import type {
   ReexibicaoItem,
   StatusProduto,
 } from "./types";
+
+/** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
+function escapeLike(s: string): string {
+  return s.replace(/[\\%_]/g, (m) => `\\${m}`);
+}
 
 // ─── Schemas ─────────────────────────────────────────────────────────────────
 
@@ -215,6 +216,7 @@ function groupByProduto<T extends { produtoId: string }>(rows: T[]): Map<string,
 }
 
 export const listProdutos = createServerFn({ method: "GET" }).handler(async () => {
+  await exigirPermissao("produtos.visualizar");
   const [produtoRows, elencoRows, licRows, reexRows] = await Promise.all([
     query<ProdutoRow>(`SELECT ${PRODUTO_COLS} FROM produtos ORDER BY titulo`),
     query<ElencoRow>(`SELECT ${ELENCO_COLS} FROM elenco_items`),
@@ -237,6 +239,7 @@ export const listProdutos = createServerFn({ method: "GET" }).handler(async () =
 export const getProdutoById = createServerFn({ method: "GET" })
   .validator(idSchema)
   .handler(async ({ data }) => {
+    await exigirPermissao("produtos.visualizar");
     const [produtoRows, elencoRows, licRows, reexRows] = await Promise.all([
       query<ProdutoRow>(`SELECT ${PRODUTO_COLS} FROM produtos WHERE id = @p0`, [data.id]),
       query<ElencoRow>(`SELECT ${ELENCO_COLS} FROM elenco_items WHERE produto_id = @p0`, [data.id]),
@@ -250,6 +253,7 @@ export const getProdutoById = createServerFn({ method: "GET" })
 export const upsertProduto = createServerFn({ method: "POST" })
   .validator(produtoSchema)
   .handler(async ({ data }) => {
+    await exigirPermissao("produtos.incluir", "produtos.alterar");
     await withTransaction(async (tx) => {
       // ── PRODUTO (upsert por id; preserva criado_em) ──
       await tx.execute(
@@ -428,6 +432,7 @@ export const upsertProduto = createServerFn({ method: "POST" })
 export const deleteProdutoById = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
+    await exigirPermissao("produtos.excluir");
     await execute(`DELETE FROM produtos WHERE id = @p0`, [data.id]);
   });
 
@@ -486,6 +491,7 @@ const REEX_COL_MAP: Record<string, string> = {
 export const updateProdutoFields = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string(), patch: produtoFieldsSchema }))
   .handler(async ({ data }) => {
+    await exigirPermissao("produtos.alterar");
     const cols: string[] = [];
     const vals: unknown[] = [];
     for (const [k, v] of Object.entries(data.patch)) {
@@ -509,6 +515,7 @@ export const updateProdutoFields = createServerFn({ method: "POST" })
 export const updateLicenciamentoFields = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string(), patch: licenciamentoSchema.partial() }))
   .handler(async ({ data }) => {
+    await exigirPermissao("produtos.alterar");
     const allowed = ["contratoId", "orcamentoId", "ordem", "dataBase", "observacoes"] as const;
     const patch = data.patch as Record<string, unknown>;
     const cols: string[] = [];
@@ -551,6 +558,7 @@ export const criarLicenciamentoParaConexo = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }) => {
+    await exigirPermissao("produtos.alterar");
     const id = `lc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const p = data.patch as Record<string, unknown>;
     await withTransaction(async (tx) => {
@@ -582,6 +590,7 @@ export const criarLicenciamentoParaConexo = createServerFn({ method: "POST" })
 export const updateReexibicaoFields = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string(), patch: reexibicaoSchema.partial() }))
   .handler(async ({ data }) => {
+    await exigirPermissao("produtos.alterar");
     const allowed = [
       "data",
       "orcamentoId",
@@ -616,6 +625,7 @@ export const updateReexibicaoFields = createServerFn({ method: "POST" })
 export const searchProdutos = createServerFn({ method: "GET" })
   .validator(z.object({ term: z.string().optional(), limit: z.number().optional() }))
   .handler(async ({ data }) => {
+    await exigirPermissao("produtos.visualizar");
     const term = (data.term ?? "").trim();
     const limit = Math.min(Math.max(data.limit ?? 30, 1), 100);
     // `limit` é um inteiro clamp 1..100 (constante segura) → pode ir no TOP (n).
@@ -639,6 +649,7 @@ export const searchProdutos = createServerFn({ method: "GET" })
 export const produtosByIds = createServerFn({ method: "POST" })
   .validator(z.object({ ids: z.array(z.string()) }))
   .handler(async ({ data }) => {
+    await exigirPermissao("produtos.visualizar");
     if (data.ids.length === 0) return [];
     const placeholders = data.ids.map((_, i) => `@p${i}`).join(", ");
     const rows = await query<{ id: string; titulo: string }>(
@@ -734,6 +745,7 @@ const REEX_BULK: BulkColumn[] = [
 export const bulkInsertProdutos = createServerFn({ method: "POST" })
   .validator(z.array(produtoSchema))
   .handler(async ({ data }) => {
+    await exigirPermissao("conexos.importar");
     if (data.length === 0) return;
 
     // 1) Produtos (FK de elenco/licenciamentos/reexibições) — bulk copy TDS.

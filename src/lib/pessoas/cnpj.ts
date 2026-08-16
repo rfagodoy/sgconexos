@@ -91,8 +91,3 @@ export function cnpjIsValid(value: string): boolean {
 
   return dvInformado === dvCalculado;
 }
-
-/** Retorna true se o campo já atingiu 14 chars (completo). */
-export function cnpjIsComplete(value: string): boolean {
-  return cnpjStrip(value).length === 14;
-}

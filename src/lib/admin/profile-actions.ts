@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AccessProfile } from "./types";
 import type { Permissao } from "@/lib/auth/permission-types";
 import { TODAS_PERMISSOES } from "@/lib/auth/permissions";
+import { exigirPermissao } from "@/lib/auth/sessao";
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
 
@@ -59,6 +60,7 @@ function toProfile(r: ProfileRow): AccessProfile {
 
 export const listProfiles = createServerFn({ method: "GET" }).handler(
   async (): Promise<AccessProfile[]> => {
+    await exigirPermissao("administracao.acessar");
     const { query } = await import("@/db/client");
     await ensureDefaultProfile();
     const rows = await query<ProfileRow>(
@@ -81,6 +83,7 @@ const profileSchema = z.object({
 export const createProfileAction = createServerFn({ method: "POST" })
   .validator(profileSchema)
   .handler(async ({ data }): Promise<AccessProfile> => {
+    await exigirPermissao("administracao.acessar");
     const { execute } = await import("@/db/client");
     const { nanoid } = await import("nanoid");
     const now = new Date();
@@ -104,6 +107,7 @@ export const createProfileAction = createServerFn({ method: "POST" })
 export const updateProfileAction = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string(), ...profileSchema.shape }))
   .handler(async ({ data }): Promise<AccessProfile> => {
+    await exigirPermissao("administracao.acessar");
     const { query, execute } = await import("@/db/client");
     const now = new Date();
     await execute(
@@ -126,6 +130,7 @@ export const updateProfileAction = createServerFn({ method: "POST" })
 export const deleteProfileAction = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data }) => {
+    await exigirPermissao("administracao.acessar");
     const { queryOne, execute } = await import("@/db/client");
     // Bloqueia a exclusão de um perfil em uso (a FK do banco rejeitaria de
     // qualquer forma; aqui devolvemos uma mensagem clara antes de tentar).

@@ -3,6 +3,16 @@ import { z } from "zod";
 import type { ManagedUser } from "./types";
 import type { Permissao } from "@/lib/auth/permission-types";
 import type { ADUser } from "@/lib/auth";
+import {
+  criarSessao,
+  encerrarSessao,
+  exigirPermissao,
+  exigirSessao,
+  limparSessoesExpiradas,
+  revogarSessoesDoUsuario,
+  rotaPublica,
+  sessaoAtual,
+} from "@/lib/auth/sessao";
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
 
@@ -19,6 +29,11 @@ export async function ensureDefaultAdmin(): Promise<void> {
   await ensureDefaultProfile();
 
   // Usuário padrão do sistema: login "admin", senha "admin123*".
+  //
+  // ⚠️ Nasce com `must_change_password = true`. A senha inicial está no código,
+  // e portanto é pública: quem lê o repositório a conhece. Era a ÚNICA conta
+  // isenta da troca obrigatória que `createUserAction` impõe a todo usuário
+  // novo — justamente a mais poderosa do sistema.
   const hash = await bcrypt.hash("admin123*", 12);
   const now = new Date();
 
@@ -26,10 +41,12 @@ export async function ensureDefaultAdmin(): Promise<void> {
     `INSERT INTO managed_users
        (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
      VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10)`,
-    [nanoid(), "Administrador", "", "admin", hash, "system-admin", true, false, false, now, now],
+    [nanoid(), "Administrador", "", "admin", hash, "system-admin", true, false, true, now, now],
   );
 
-  console.log("Usuário padrão criado: login 'admin' / senha 'admin123*'.");
+  console.log(
+    "Usuário padrão criado: login 'admin' / senha 'admin123*' — a troca é exigida no primeiro acesso.",
+  );
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -74,6 +91,9 @@ const USER_COLUMNS = `
 export const loginAction = createServerFn({ method: "POST" })
   .validator(z.object({ username: z.string(), password: z.string() }))
   .handler(async ({ data }): Promise<ADUser> => {
+    // Pública por definição: é a porta. Declarada, não esquecida — ver
+    // `rotaPublica` e `scripts/verificar-autorizacao.ts`.
+    rotaPublica();
     const { queryOne } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
 
@@ -112,6 +132,17 @@ export const loginAction = createServerFn({ method: "POST" })
       profile?.permissions ? JSON.parse(profile.permissions) : []
     ) as Permissao[];
 
+    // A partir daqui existe sessão no SERVIDOR. O que o cliente recebe abaixo é
+    // só para desenhar a tela; a autorização não depende mais disso.
+    await criarSessao(user.id);
+
+    // Faxina das sessões vencidas, de carona no login: é o único evento que
+    // acontece na frequência certa (algumas por dia) e o DELETE é coberto por
+    // índice. Um job à parte seria mais uma peça para o cliente operar.
+    void limparSessoesExpiradas().catch(() => {
+      /* faxina não pode derrubar o login */
+    });
+
     return {
       username: user.login,
       displayName: user.name,
@@ -122,12 +153,41 @@ export const loginAction = createServerFn({ method: "POST" })
     };
   });
 
+/**
+ * Quem sou eu, segundo o servidor.
+ *
+ * É por aqui que a tela reidrata depois de um F5, em vez de reler o JSON que ela
+ * mesma tinha escrito no `localStorage`. Devolve `null` quando não há sessão —
+ * não é erro, é a resposta.
+ */
+export const meAction = createServerFn({ method: "GET" }).handler(
+  async (): Promise<ADUser | null> => {
+    rotaPublica();
+    const s = await sessaoAtual();
+    if (!s) return null;
+    return {
+      username: s.login,
+      displayName: s.nome,
+      email: s.email,
+      groups: [],
+      permissions: [...s.permissoes],
+      mustChangePassword: s.mustChangePassword,
+    };
+  },
+);
+
+export const logoutAction = createServerFn({ method: "POST" }).handler(async () => {
+  rotaPublica();
+  await encerrarSessao();
+  return { ok: true };
+});
+
 // ─── CRUD ─────────────────────────────────────────────────────────────────────
 
 export const listUsers = createServerFn({ method: "GET" }).handler(
   async (): Promise<ManagedUser[]> => {
+    await exigirPermissao("administracao.acessar");
     const { query } = await import("@/db/client");
-    await ensureDefaultAdmin();
     const rows = await query<DbUser>(
       `SELECT ${USER_COLUMNS}
          FROM managed_users
@@ -150,6 +210,7 @@ const createUserSchema = z.object({
 export const createUserAction = createServerFn({ method: "POST" })
   .validator(createUserSchema)
   .handler(async ({ data }): Promise<ManagedUser> => {
+    await exigirPermissao("administracao.acessar");
     const { queryOne, execute } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
     const { nanoid } = await import("nanoid");
@@ -209,6 +270,7 @@ const updateUserSchema = z.object({
 export const updateUserAction = createServerFn({ method: "POST" })
   .validator(updateUserSchema)
   .handler(async ({ data }): Promise<ManagedUser> => {
+    await exigirPermissao("administracao.acessar");
     const { query, execute } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
 
@@ -238,6 +300,12 @@ export const updateUserAction = createServerFn({ method: "POST" })
     }
 
     await execute(`UPDATE managed_users SET ${cols.join(", ")} WHERE id = @p0`, params);
+
+    // Desativar a conta, trocar o perfil ou a senha tem de valer AGORA. Sem
+    // isto, quem já estava logado seguiria com a autorização antiga até a sessão
+    // vencer — que é justamente o que a tabela de sessões existe para evitar.
+    if (!data.active || data.newPassword) await revogarSessoesDoUsuario(data.id);
+
     const rows = await query<DbUser>(
       `SELECT ${USER_COLUMNS}
          FROM managed_users
@@ -250,29 +318,28 @@ export const updateUserAction = createServerFn({ method: "POST" })
 export const deleteUserAction = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data }) => {
+    await exigirPermissao("administracao.acessar");
     const { execute } = await import("@/db/client");
+    // As sessões caem por `ON DELETE CASCADE` (migration 010).
     await execute(`DELETE FROM managed_users WHERE id = @p0`, [data.id]);
     return { ok: true };
   });
 
+/**
+ * Troca a senha do PRÓPRIO usuário da sessão.
+ *
+ * ⚠️ Antes recebia o `login` como parâmetro e não verificava chamador nenhum: um
+ * POST anônimo trocava a senha de qualquer conta, `admin` inclusive, e o passo
+ * seguinte era entrar pela tela normalmente. O alvo agora sai da SESSÃO, e o
+ * parâmetro deixou de existir — não há como apontar para outra pessoa.
+ *
+ * Para redefinir a senha de OUTRO usuário existe `resetPasswordAction`, que pede
+ * permissão de administração.
+ */
 export const changePasswordAction = createServerFn({ method: "POST" })
-  .validator(z.object({ login: z.string(), newPassword: z.string().min(8) }))
+  .validator(z.object({ newPassword: z.string().min(8) }))
   .handler(async ({ data }) => {
-    const { execute } = await import("@/db/client");
-    const bcrypt = await import("bcryptjs");
-    const hash = await bcrypt.hash(data.newPassword, 12);
-    await execute(
-      `UPDATE managed_users
-          SET password_hash = @p1, must_change_password = @p2, updated_at = @p3
-        WHERE login = @p0`,
-      [data.login, hash, false, new Date()],
-    );
-    return { ok: true };
-  });
-
-export const resetPasswordAction = createServerFn({ method: "POST" })
-  .validator(z.object({ userId: z.string(), newPassword: z.string().min(1) }))
-  .handler(async ({ data }) => {
+    const s = await exigirSessao();
     const { execute } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
     const hash = await bcrypt.hash(data.newPassword, 12);
@@ -280,7 +347,7 @@ export const resetPasswordAction = createServerFn({ method: "POST" })
       `UPDATE managed_users
           SET password_hash = @p1, must_change_password = @p2, updated_at = @p3
         WHERE id = @p0`,
-      [data.userId, hash, true, new Date()],
+      [s.userId, hash, false, new Date()],
     );
     return { ok: true };
   });

@@ -254,7 +254,11 @@ function ContratosListPage() {
         ),
       },
     ],
-    [pessoaById, moedaById, paisById, moedas, paises, navigate],
+    // `canAlterar`/`canExcluir` entram nas dependências: as ações da linha são
+    // desenhadas conforme a permissão, e sem elas a coluna não recalcularia se a
+    // permissão mudasse dentro da sessão — o que passou a ser possível, já que
+    // as permissões agora são relidas do banco a cada requisição.
+    [pessoaById, moedaById, paisById, moedas, paises, navigate, canAlterar, canExcluir],
   );
 
   const { orderedColumns, handleColumnReorder } = useColumnOrder("contratos:col-order:v1", columns);

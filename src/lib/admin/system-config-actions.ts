@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { exigirPermissao } from "@/lib/auth/sessao";
 
 export type SmtpConfig = {
   host: string;
@@ -28,6 +29,7 @@ async function fetchSmtpConfigFromDb(): Promise<SmtpConfig | null> {
 // ─── Server functions públicas ────────────────────────────────────────────────
 
 export const getSmtpConfig = createServerFn({ method: "GET" }).handler(async () => {
+  await exigirPermissao("administracao.configuracoes");
   const cfg = await fetchSmtpConfigFromDb();
   if (!cfg) return null;
   return {
@@ -52,6 +54,7 @@ const smtpSchema = z.object({
 export const saveSmtpConfig = createServerFn({ method: "POST" })
   .validator(smtpSchema)
   .handler(async ({ data }) => {
+    await exigirPermissao("administracao.configuracoes");
     const { execute } = await import("@/db/client");
 
     const id = `${SYSTEM_ID}:${SMTP_KEY}`;
@@ -89,6 +92,7 @@ export const testSmtpConnection = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }) => {
+    await exigirPermissao("administracao.configuracoes");
     const nodemailer = await import("nodemailer");
     // Se a senha não foi preenchida no formulário, usa a salva no banco
     const pass = data.pass || (await fetchSmtpConfigFromDb())?.pass || "";

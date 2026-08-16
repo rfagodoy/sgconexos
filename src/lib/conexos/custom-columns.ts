@@ -72,7 +72,19 @@ export interface NativeOverride {
   visible?: boolean;
 }
 
-/** Coluna criada pelo usuário. */
+/**
+ * Coluna criada pelo usuário.
+ *
+ * ⚠️ A DEFINIÇÃO (nome técnico, tipo, rótulo, opções, tamanho) é SCHEMA
+ * COMPARTILHADO e vive na tabela `conexos_colunas_usuario` — ver
+ * `colunas-usuario-actions.ts` e `migrations/011`. Vinha de
+ * `user_preferences`, o que deixava o significado do dado com uma pessoa
+ * enquanto o dado (em `conexos.custom_fields`) era de todos.
+ *
+ * `visible` é a exceção: continua sendo de CADA usuário, e é resolvido a partir
+ * de `overrides["cf:<nome>"]`, o mesmo mecanismo das colunas nativas. O campo
+ * segue aqui, já preenchido, para os consumidores não precisarem saber disso.
+ */
 export interface CustomColumn {
   id: string; // id estável, gerado uma vez (não renomeia)
   technicalName: string; // nome técnico do campo (estável)
@@ -80,6 +92,7 @@ export interface CustomColumn {
   type: CampoTipo;
   maxLength?: number; // aplicável a texto/numero/valor
   entidade: EntidadeVinculada;
+  /** Resolvido por usuário a partir de `overrides`. Não vem da tabela. */
   visible: boolean;
   /** Opções quando type === "lista". */
   opcoes?: string[];
@@ -115,13 +128,57 @@ function persist() {
   void setPreference(STORAGE_KEY, state);
 }
 
+/** Definições vindas da tabela (schema compartilhado). */
+let definicoes: Array<Omit<CustomColumn, "visible">> = [];
+
+/** Recarrega o schema compartilhado e reemite. */
+export async function recarregarColunasUsuario(): Promise<void> {
+  const { listarColunasUsuario } = await import("./colunas-usuario-actions");
+  const lista = await listarColunasUsuario();
+  definicoes = lista.map((c) => ({
+    id: c.id,
+    technicalName: c.technicalName,
+    label: c.label,
+    type: c.type as CampoTipo,
+    maxLength: c.maxLength,
+    entidade: c.entidade as EntidadeVinculada,
+    opcoes: c.opcoes,
+    native: false as const,
+    createdAt: c.criadoEm,
+    createdBy: c.criadoPor,
+    updatedAt: c.atualizadoEm,
+    updatedBy: c.atualizadoPor,
+  }));
+  aplicar();
+}
+
+/** Junta o schema (compartilhado) com a visibilidade (de cada usuário). */
+function aplicar() {
+  state = {
+    overrides: state.overrides,
+    custom: definicoes.map((d) => ({
+      ...d,
+      visible: effectiveVisible(`${CF}${d.technicalName}`, true, state.overrides),
+    })),
+  };
+  emit();
+}
+
+/** Prefixo das chaves de coluna de usuário na grade e nas preferências. */
+const CF = "cf:";
+
 /**
- * Liga este store às preferências do usuário. Deve ser chamado UMA vez, na tela
- * que usa a configuração de colunas (a de Conexos) — sem isso o store fica
- * vazio, porque não há mais leitura de `localStorage` no carregamento do módulo.
+ * Liga este store às preferências do usuário E ao schema compartilhado. Deve ser
+ * chamado UMA vez, na tela que usa a configuração de colunas (a de Conexos).
  */
 export function useSincronizarColumnsConfig() {
   const [doBanco] = usePreferenciaPersistida<ColumnsConfigState>(STORAGE_KEY, VAZIO);
+
+  // As definições vêm da tabela, não da preferência. Uma vez por montagem.
+  useEffect(() => {
+    void recarregarColunasUsuario();
+  }, []);
+
   useEffect(() => {
     // Identidade igual = foi este store que acabou de gravar; reaplicar
     // dispararia um emit em laço.
@@ -140,12 +197,13 @@ export function useSincronizarColumnsConfig() {
     // seria silenciosa. As chaves antigas ficam no banco, inertes, até a próxima
     // vez que o usuário mexer em colunas (aí o store grava o estado inteiro, já
     // migrado).
-    state = {
-      overrides: migrarChavesUnificadas(doBanco.overrides ?? {}),
-      custom: Array.isArray(doBanco.custom) ? doBanco.custom : [],
-    };
-
-    emit();
+    //
+    // `doBanco.custom` é IGNORADO: a lista de colunas passou a vir da tabela
+    // (migration 011). O que sobrou da preferência é `overrides` — rótulo,
+    // visibilidade e tamanho, que continuam sendo de cada pessoa. Configurações
+    // antigas seguem com o `custom` gravado, inerte, até a próxima escrita.
+    state = { overrides: migrarChavesUnificadas(doBanco.overrides ?? {}), custom: state.custom };
+    aplicar();
   }, [doBanco]);
 }
 
@@ -166,10 +224,6 @@ export function useColumnsConfig(): ColumnsConfigState {
   );
 }
 
-export function getColumnsConfigSnapshot(): ColumnsConfigState {
-  return state;
-}
-
 /** Atualiza override de uma coluna nativa (apenas campos permitidos). */
 export function setNativeOverride(id: string, patch: NativeOverride, defaultMaxLength?: number) {
   const current = state.overrides[id] ?? {};
@@ -186,57 +240,73 @@ export function setNativeOverride(id: string, patch: NativeOverride, defaultMaxL
   emit();
 }
 
-export function addCustomColumn(
-  data: Omit<CustomColumn, "id" | "native" | "createdAt"> & { id?: string },
-  user?: { username?: string; displayName?: string },
-): CustomColumn {
-  const id = data.id ?? `cc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-  const col: CustomColumn = {
-    ...data,
-    id,
-    native: false,
-    createdAt: new Date().toISOString(),
-    createdBy: user?.displayName ?? user?.username,
-    visible: data.visible ?? true,
-  };
-  state = { ...state, custom: [...state.custom, col] };
-  persist();
-  emit();
-  return col;
+/**
+ * Cria a coluna no SCHEMA — vale para todos os usuários.
+ *
+ * Exige `conexos.gerenciar_colunas` no servidor. O autor é lido da sessão lá;
+ * o parâmetro `user` sumiu porque identidade vinda do cliente não é aceita.
+ */
+export async function addCustomColumn(
+  data: Omit<CustomColumn, "id" | "native" | "createdAt" | "visible">,
+): Promise<CustomColumn> {
+  const { criarColunaUsuario } = await import("./colunas-usuario-actions");
+  const criada = await criarColunaUsuario({
+    data: {
+      technicalName: data.technicalName,
+      label: data.label,
+      type: data.type,
+      maxLength: data.maxLength ?? null,
+      entidade: data.entidade,
+      opcoes: data.opcoes ?? null,
+    },
+  });
+  await recarregarColunasUsuario();
+  return state.custom.find((c) => c.id === criada.id)!;
 }
 
-export function updateCustomColumn(
+/**
+ * Altera a coluna.
+ *
+ * `visible` é a única parte que NÃO vai ao servidor: é de cada usuário, e vira
+ * override local — esconder uma coluna não pode escondê-la para os outros. Tipo
+ * e nome técnico continuam imutáveis; `maxLength` só aumenta (imposto também no
+ * servidor).
+ */
+export async function updateCustomColumn(
   id: string,
   patch: Partial<Pick<CustomColumn, "label" | "visible" | "maxLength" | "entidade" | "opcoes">>,
-  user?: { username?: string; displayName?: string },
-) {
-  state = {
-    ...state,
-    custom: state.custom.map((c) => {
-      if (c.id !== id) return c;
-      // Tipo e nome técnico são imutáveis (regra 6).
-      // maxLength só pode aumentar.
-      let nextMax = c.maxLength;
-      if (patch.maxLength != null) {
-        nextMax = Math.max(c.maxLength ?? 0, patch.maxLength);
-      }
-      return {
-        ...c,
-        ...patch,
-        maxLength: nextMax,
-        updatedAt: new Date().toISOString(),
-        updatedBy: user?.displayName ?? user?.username,
-      };
-    }),
-  };
-  persist();
-  emit();
+): Promise<void> {
+  const { visible, ...compartilhado } = patch;
+
+  if (visible !== undefined) {
+    const col = state.custom.find((c) => c.id === id);
+    if (col) setNativeOverride(`${CF}${col.technicalName}`, { visible });
+  }
+
+  if (Object.keys(compartilhado).length === 0) return;
+
+  const { atualizarColunaUsuario } = await import("./colunas-usuario-actions");
+  await atualizarColunaUsuario({
+    data: {
+      id,
+      ...(compartilhado.label !== undefined ? { label: compartilhado.label } : {}),
+      ...(compartilhado.maxLength !== undefined ? { maxLength: compartilhado.maxLength } : {}),
+      ...(compartilhado.entidade !== undefined ? { entidade: compartilhado.entidade } : {}),
+      ...(compartilhado.opcoes !== undefined ? { opcoes: compartilhado.opcoes ?? null } : {}),
+    },
+  });
+  await recarregarColunasUsuario();
 }
 
-export function removeCustomColumn(id: string) {
-  state = { ...state, custom: state.custom.filter((c) => c.id !== id) };
-  persist();
-  emit();
+/**
+ * Remove a definição. Devolve quantos conexos ficam com valor órfão, para a tela
+ * poder avisar — o DADO não é apagado (ver `removerColunaUsuario`).
+ */
+export async function removeCustomColumn(id: string): Promise<{ conexosComValor: number }> {
+  const { removerColunaUsuario } = await import("./colunas-usuario-actions");
+  const r = await removerColunaUsuario({ data: { id } });
+  await recarregarColunasUsuario();
+  return { conexosComValor: r.conexosComValor ?? 0 };
 }
 
 /** Util para a UI: rótulo efetivo (override > default). */

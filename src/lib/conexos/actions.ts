@@ -11,7 +11,7 @@ import {
   type BulkColumn,
 } from "@/db/client";
 import type { Conexo, ConexoAudit, OrigemConexo } from "./types";
-import type { BaseCalculoTipo } from "./calc";
+import type { BaseCalculoTipo } from "./types";
 import type { ConexoRow } from "./derive";
 import {
   CONEXO_COLUMNS,
@@ -23,6 +23,7 @@ import {
 } from "./columns-sql";
 import { buildColumnFilter, escapeLike, ParamBag, type FilterValue } from "./filter-sql";
 import { LEAN_RAW, LEAN_EXPR, ordemDaLinha, codificarLinha, type PaginaConexos } from "./pagina";
+import { exigirAutenticado, exigirPermissao } from "@/lib/auth/sessao";
 
 // ─── Schemas Zod ─────────────────────────────────────────────────────────────
 
@@ -613,6 +614,7 @@ async function insertAuditIgnore(rows: Record<string, unknown>[], exec: Exec): P
 // ─── Server functions ─────────────────────────────────────────────────────────
 
 export const listConexos = createServerFn({ method: "GET" }).handler(async () => {
+  await exigirAutenticado();
   // Ordena por ID numérico (inteiros sequenciais em texto): comprimento e depois
   // valor, evitando ordem lexicográfica (1,10,2…).
   const rows = await query<ConexoSelectRow>(
@@ -943,6 +945,7 @@ export const listConexosPage = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }) => {
+    await exigirAutenticado();
     const types = data.customColTypes as Record<string, ColType>;
     const filters = data.filters as Record<string, FilterValue>;
     const colIds = resolveCols(data.cols);
@@ -1029,29 +1032,12 @@ export const listConexosPage = createServerFn({ method: "POST" })
     } satisfies PaginaConexos;
   });
 
-export const exportConexosRows = createServerFn({ method: "POST" })
-  .validator(z.object(queryBaseSchema))
-  .handler(async ({ data }) => {
-    const types = data.customColTypes as Record<string, ColType>;
-    const filters = data.filters as Record<string, FilterValue>;
-    const bag = new ParamBag();
-    const whereText = buildWhere(data.search, filters, bag, types);
-    const whereFrag = whereText ? ` where ${whereText}` : "";
-    const orderFrag = buildOrder(data.sort, types);
-    // A exportação leva todas as colunas, independentemente do que está visível.
-    const colIds = resolveCols();
-    const rows = await query<Record<string, unknown>>(
-      `select ${selectListFor(colIds)} ${fromFor(colIds)}${whereFrag} ${orderFrag}`,
-      bag.params,
-    );
-    return rows.map((r) => mapPageRow(r, colIds));
-  });
-
 // Reserva um intervalo contíguo de ids via SEQUENCE conexos_id_seq (substitui o
 // nextConexoId baseado em array). sp_sequence_get_range aloca o range numa só ida.
 export const reserveConexoIds = createServerFn({ method: "POST" })
   .validator(z.object({ count: z.number().int().min(1).max(1_000_000) }))
   .handler(async ({ data }) => {
+    await exigirPermissao("conexos.editar");
     const row = await queryOne<{ firstId: number | string }>(
       `declare @first sql_variant;
        exec sys.sp_sequence_get_range
@@ -1068,21 +1054,12 @@ export const reserveConexoIds = createServerFn({ method: "POST" })
 export const getConexoById = createServerFn({ method: "GET" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data }) => {
+    await exigirAutenticado();
     const row = await queryOne<ConexoSelectRow>(
       `select ${CONEXO_SELECT_ALL} from conexos where id = @p0`,
       [data.id],
     );
     return row ? mapConexo(row) : null;
-  });
-
-export const fetchConexosByProduto = createServerFn({ method: "GET" })
-  .validator(z.object({ produtoId: z.string() }))
-  .handler(async ({ data }) => {
-    const rows = await query<ConexoSelectRow>(
-      `select ${CONEXO_SELECT_ALL} from conexos where produto_id = @p0`,
-      [data.produtoId],
-    );
-    return rows.map(mapConexo);
   });
 
 /**
@@ -1092,6 +1069,7 @@ export const fetchConexosByProduto = createServerFn({ method: "GET" })
 export const updateConexoFields = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string(), patch: conexoSchema.partial() }))
   .handler(async ({ data }) => {
+    await exigirPermissao("conexos.editar");
     const bag = new ParamBag();
     const sets: string[] = [];
     for (const [k, v] of Object.entries(data.patch)) {
@@ -1115,6 +1093,7 @@ export const updateConexoFields = createServerFn({ method: "POST" })
 export const isElencoItemStillUsed = createServerFn({ method: "GET" })
   .validator(z.object({ elencoItemId: z.string(), excludingId: z.string().optional() }))
   .handler(async ({ data }) => {
+    await exigirAutenticado();
     const bag = new ParamBag();
     let text = `select count(*) as n from conexos where elenco_item_id = ${bag.add(data.elencoItemId)}`;
     if (data.excludingId) text += ` and id <> ${bag.add(data.excludingId)}`;
@@ -1125,6 +1104,7 @@ export const isElencoItemStillUsed = createServerFn({ method: "GET" })
 export const listConexosAudit = createServerFn({ method: "GET" })
   .validator(z.object({ limit: z.number().int().positive().max(5000).optional() }))
   .handler(async ({ data }) => {
+    await exigirAutenticado();
     const rows = await query<AuditSelectRow>(
       `select top (@p0) ${AUDIT_SELECT_ALL} from conexos_audit order by criado_em desc`,
       [data.limit ?? 1000],
@@ -1138,6 +1118,7 @@ export const listConexosAudit = createServerFn({ method: "GET" })
 export const saveConexoAuditArquivo = createServerFn({ method: "POST" })
   .validator(z.object({ auditId: z.string().min(1), conteudoBase64: z.string() }))
   .handler(async ({ data }) => {
+    await exigirPermissao("conexos.importar");
     const buf = Buffer.from(data.conteudoBase64, "base64");
     const pool = await getPool();
     await pool
@@ -1156,6 +1137,7 @@ export const saveConexoAuditArquivo = createServerFn({ method: "POST" })
 export const getConexoAuditArquivo = createServerFn({ method: "GET" })
   .validator(z.object({ auditId: z.string().min(1) }))
   .handler(async ({ data }) => {
+    await exigirAutenticado();
     const row = await queryOne<{ conteudo: Buffer; nome: string | null }>(
       `select af.conteudo, a.arquivo_nome as nome
          from conexos_audit_arquivo af
@@ -1173,6 +1155,7 @@ export const getConexoAuditArquivo = createServerFn({ method: "GET" })
 export const upsertConexo = createServerFn({ method: "POST" })
   .validator(conexoSchema)
   .handler(async ({ data }) => {
+    await exigirPermissao("conexos.editar");
     const { text, params } = buildConexoUpsert(conexoToRow(data));
     await execute(text, params);
     // Colunas `calc_*` são materializadas — conexo novo/alterado nasce sem elas.
@@ -1183,6 +1166,7 @@ export const upsertConexo = createServerFn({ method: "POST" })
 export const upsertConexosBatch = createServerFn({ method: "POST" })
   .validator(z.array(conexoSchema))
   .handler(async ({ data }) => {
+    await exigirPermissao("conexos.editar");
     if (data.length === 0) return;
     const rows = data.map(conexoToRow);
     await withTransaction(async (tx) => {
@@ -1204,6 +1188,7 @@ export const upsertConexosBatch = createServerFn({ method: "POST" })
 export const bulkInsertConexos = createServerFn({ method: "POST" })
   .validator(z.array(conexoSchema))
   .handler(async ({ data }) => {
+    await exigirPermissao("conexos.importar");
     if (data.length === 0) return;
     const rows = data.map((c) => conexoToBulkRow(conexoToRow(c)));
     await bulkInsert("conexos", CONEXO_BULK_COLUMNS, rows);
@@ -1212,16 +1197,11 @@ export const bulkInsertConexos = createServerFn({ method: "POST" })
     await recalcularConexos({ tipo: "conexos", ids: data.map((c) => c.id) });
   });
 
-export const deleteConexoById = createServerFn({ method: "POST" })
-  .validator(z.object({ id: z.string() }))
-  .handler(async ({ data }) => {
-    await execute(`delete from conexos where id = @p0`, [data.id]);
-  });
-
 /** Inserção em massa de registros de auditoria (importação). */
 export const bulkInsertAudit = createServerFn({ method: "POST" })
   .validator(z.array(auditSchema))
   .handler(async ({ data }) => {
+    await exigirPermissao("conexos.importar");
     if (data.length === 0) return;
     await insertAuditIgnore(data.map(auditToRow), execute);
   });
@@ -1229,6 +1209,7 @@ export const bulkInsertAudit = createServerFn({ method: "POST" })
 export const deleteConexosByIds = createServerFn({ method: "POST" })
   .validator(z.object({ ids: z.array(z.string()) }))
   .handler(async ({ data }) => {
+    await exigirPermissao("conexos.editar");
     if (data.ids.length === 0) return;
     for (const chunk of chunks(data.ids, 500)) {
       const bag = new ParamBag();
@@ -1252,6 +1233,7 @@ export const substituirConexos = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }) => {
+    await exigirPermissao("conexos.editar");
     await withTransaction(async (tx) => {
       const delBag = new ParamBag();
       let cond = `produto_id = ${delBag.add(data.produtoId)} and origem = ${delBag.add(data.origem)}`;
@@ -1269,6 +1251,7 @@ export const substituirConexos = createServerFn({ method: "POST" })
 export const upsertConexoAudit = createServerFn({ method: "POST" })
   .validator(auditSchema)
   .handler(async ({ data }) => {
+    await exigirPermissao("conexos.editar");
     await insertAuditIgnore([auditToRow(data)], execute);
   });
 
@@ -1285,6 +1268,7 @@ export const upsertConexoAudit = createServerFn({ method: "POST" })
 export const getInsumosCalculo = createServerFn({ method: "GET" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data }) => {
+    await exigirAutenticado();
     const row = await queryOne<{
       origemDespesaNome: string | null;
       situacaoNome: string | null;

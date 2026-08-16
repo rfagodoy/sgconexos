@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, queryOne, execute, bulkInsertRows, type BulkColumn } from "@/db/client";
 import type { Pessoa } from "./types";
+import { exigirPermissao } from "@/lib/auth/sessao";
 
 /** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
 function escapeLike(s: string): string {
@@ -175,18 +176,10 @@ const PESSOA_BULK: BulkColumn[] = PESSOA_INSERT_COLS.map((name) => ({
 // ─── Server functions ─────────────────────────────────────────────────────────
 
 export const listPessoas = createServerFn({ method: "GET" }).handler(async () => {
+  await exigirPermissao("cadastros.pessoas.visualizar");
   const rows = await query<PessoaRow>(`SELECT ${PESSOA_COLS} FROM pessoas ORDER BY nome`);
   return rows.map(mapRow);
 });
-
-export const getPessoaById = createServerFn({ method: "GET" })
-  .validator(idSchema)
-  .handler(async ({ data }) => {
-    const row = await queryOne<PessoaRow>(`SELECT ${PESSOA_COLS} FROM pessoas WHERE id = @p0`, [
-      data.id,
-    ]);
-    return row ? mapRow(row) : null;
-  });
 
 // ─── Busca server-side para comboboxes (não carrega a base inteira) ────────────
 
@@ -194,6 +187,7 @@ export const getPessoaById = createServerFn({ method: "GET" })
 export const searchPessoas = createServerFn({ method: "GET" })
   .validator(z.object({ term: z.string().optional(), limit: z.number().optional() }))
   .handler(async ({ data }) => {
+    await exigirPermissao("cadastros.pessoas.visualizar");
     const term = (data.term ?? "").trim();
     const limit = Math.min(Math.max(Math.floor(data.limit ?? 30), 1), 100);
     // TOP recebe um inteiro já validado/clampado (constante, nunca entrada crua).
@@ -215,6 +209,7 @@ export const searchPessoas = createServerFn({ method: "GET" })
 export const pessoasByIds = createServerFn({ method: "POST" })
   .validator(z.object({ ids: z.array(z.string()) }))
   .handler(async ({ data }) => {
+    await exigirPermissao("cadastros.pessoas.visualizar");
     if (data.ids.length === 0) return [];
     const placeholders = data.ids.map((_, i) => `@p${i}`).join(", ");
     const rows = await query<{ id: string; nome: string }>(
@@ -228,6 +223,7 @@ export const pessoasByIds = createServerFn({ method: "POST" })
 export const pessoaCardsByIds = createServerFn({ method: "POST" })
   .validator(z.object({ ids: z.array(z.string()) }))
   .handler(async ({ data }) => {
+    await exigirPermissao("cadastros.pessoas.visualizar");
     if (data.ids.length === 0) return [];
     const placeholders = data.ids.map((_, i) => `@p${i}`).join(", ");
     const rows = await query<{
@@ -252,6 +248,7 @@ export const pessoaCardsByIds = createServerFn({ method: "POST" })
 export const upsertPessoa = createServerFn({ method: "POST" })
   .validator(pessoaSchema)
   .handler(async ({ data }) => {
+    await exigirPermissao("cadastros.pessoas.incluir", "cadastros.pessoas.alterar");
     const v = pessoaParams(data);
     // Upsert por id: atualiza colunas mutáveis (preserva criado_em); se nenhuma
     // linha foi afetada, insere.
@@ -277,6 +274,7 @@ export const upsertPessoa = createServerFn({ method: "POST" })
 export const deletePessoaById = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
+    await exigirPermissao("cadastros.pessoas.excluir");
     await execute(`DELETE FROM pessoas WHERE id = @p0`, [data.id]);
   });
 
@@ -304,6 +302,7 @@ const PESSOA_DB_COL: Record<string, string> = {
 export const updatePessoaFields = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string(), patch: pessoaSchema.partial() }))
   .handler(async ({ data }) => {
+    await exigirPermissao("cadastros.pessoas.alterar");
     const params: unknown[] = [data.id];
     const sets: string[] = [];
     for (const [k, v] of Object.entries(data.patch)) {
@@ -323,6 +322,7 @@ export const updatePessoaFields = createServerFn({ method: "POST" })
 export const bulkInsertPessoas = createServerFn({ method: "POST" })
   .validator(z.array(pessoaSchema))
   .handler(async ({ data }) => {
+    await exigirPermissao("conexos.importar");
     if (data.length === 0) return;
     const rows = data.map(pessoaParams);
     await bulkInsertRows("pessoas", PESSOA_BULK, rows);

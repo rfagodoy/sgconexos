@@ -1,0 +1,226 @@
+/**
+ * Sessão do lado do SERVIDOR — quem está falando, e o que essa pessoa pode.
+ *
+ * Este módulo é a única resposta autoritativa para as duas perguntas. Antes dele
+ * não havia resposta nenhuma: a identidade e as permissões viviam num JSON no
+ * `localStorage` do navegador, e nenhum dos ~100 server functions verificava
+ * coisa alguma. As permissões escondiam botões na tela; qualquer requisição
+ * feita por fora da tela passava.
+ *
+ * ⚠️ NADA aqui aceita identidade vinda do cliente. O único dado que atravessa é
+ * o token opaco do cookie, que endereça uma linha de `sessions`. Login, perfil e
+ * permissões saem SEMPRE do banco, a cada requisição — trocar o perfil de
+ * alguém, ou desativar a conta, passa a valer na hora.
+ *
+ * Ver `migrations/010-sessoes.sql` para por que a sessão é uma tabela e não um
+ * cookie assinado.
+ */
+import {
+  getCookie,
+  setCookie,
+  deleteCookie,
+  getRequestProtocol,
+  setResponseStatus,
+} from "@tanstack/react-start/server";
+import { randomBytes } from "node:crypto";
+import { query, queryOne, execute } from "@/db/client";
+import type { Permissao } from "./permission-types";
+
+/** Nome do cookie. Trocar isto desloga todo mundo — é o efeito esperado. */
+const COOKIE = "sg_sessao";
+
+/** Mesma janela que o cliente usava antes (8h), agora imposta pelo servidor. */
+const DURACAO_MS = 8 * 60 * 60 * 1000;
+
+/** Quem está falando, montado a partir do banco. */
+export interface Sessao {
+  userId: string;
+  login: string;
+  nome: string;
+  email: string;
+  permissoes: Set<Permissao>;
+  mustChangePassword: boolean;
+}
+
+/**
+ * Erro com status HTTP. O middleware de `src/start.ts` repassa erros que têm
+ * `statusCode` em vez de trocá-los pela página de erro genérica — sem isso, uma
+ * recusa de permissão chegaria ao usuário como "erro interno".
+ */
+export class ErroHttp extends Error {
+  constructor(
+    readonly statusCode: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ErroHttp";
+  }
+}
+
+/**
+ * Cria a sessão e devolve o cookie ao navegador.
+ *
+ * `Secure` só entra em HTTPS: o sistema roda on-premise e pode ser servido em
+ * HTTP puro na rede interna. Marcar `Secure` sempre faria o navegador engolir o
+ * cookie em silêncio, e o login pararia de funcionar sem dizer por quê.
+ *
+ * `SameSite=Lax` é o que barra CSRF: o cookie não viaja em requisição disparada
+ * por outro site. Como o cookie é a única credencial, isso é a defesa.
+ */
+export async function criarSessao(userId: string): Promise<void> {
+  const token = randomBytes(64).toString("base64url");
+  const expira = new Date(Date.now() + DURACAO_MS);
+
+  await execute(`insert into sessions (token, user_id, expira_em) values (@p0, @p1, @p2)`, [
+    token,
+    userId,
+    expira,
+  ]);
+
+  setCookie(COOKIE, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: getRequestProtocol() === "https",
+    path: "/",
+    maxAge: Math.floor(DURACAO_MS / 1000),
+  });
+}
+
+/**
+ * Quem está falando, ou `null`.
+ *
+ * Uma consulta só, por chave primária, trazendo junto o perfil. As condições
+ * ficam TODAS no banco de propósito: sessão viva, não expirada e usuário ativo.
+ * Deixar qualquer uma delas para o TypeScript abriria a porta de esquecer uma.
+ */
+export async function sessaoAtual(): Promise<Sessao | null> {
+  const token = getCookie(COOKIE);
+  if (!token) return null;
+
+  const row = await queryOne<{
+    userId: string;
+    login: string;
+    nome: string;
+    email: string;
+    permissoes: string | null;
+    mustChangePassword: boolean;
+  }>(
+    `select u.id                   as userId,
+            u.login                as login,
+            u.name                 as nome,
+            u.email                as email,
+            p.permissions          as permissoes,
+            u.must_change_password as mustChangePassword
+       from sessions s
+       join managed_users u  on u.id = s.user_id
+       left join access_profiles p on p.id = u.profile_id
+      where s.token = @p0
+        and s.expira_em > sysdatetimeoffset()
+        and u.active = 1`,
+    [token],
+  );
+  if (!row) return null;
+
+  let permissoes: Permissao[] = [];
+  try {
+    permissoes = row.permissoes ? (JSON.parse(row.permissoes) as Permissao[]) : [];
+  } catch {
+    // Perfil com JSON corrompido vira perfil SEM permissão, nunca com todas.
+    permissoes = [];
+  }
+
+  return {
+    userId: row.userId,
+    login: row.login,
+    nome: row.nome,
+    email: row.email,
+    permissoes: new Set(permissoes),
+    mustChangePassword: row.mustChangePassword,
+  };
+}
+
+/** Apaga a sessão desta requisição (logout). */
+export async function encerrarSessao(): Promise<void> {
+  const token = getCookie(COOKIE);
+  if (token) await execute(`delete from sessions where token = @p0`, [token]);
+  deleteCookie(COOKIE, { path: "/" });
+}
+
+/**
+ * Derruba TODAS as sessões de um usuário.
+ *
+ * Chamado ao trocar senha, desativar ou excluir a conta. Sem isso, quem já
+ * estava dentro continuaria dentro até a sessão vencer — que é exatamente a
+ * limitação que fez a tabela ser preferida ao cookie assinado.
+ */
+export async function revogarSessoesDoUsuario(userId: string): Promise<void> {
+  await execute(`delete from sessions where user_id = @p0`, [userId]);
+}
+
+/** Remove sessões vencidas. Barato: há índice em `expira_em`. */
+export async function limparSessoesExpiradas(): Promise<number> {
+  return await execute(`delete from sessions where expira_em <= sysdatetimeoffset()`);
+}
+
+// ─── Guardas ──────────────────────────────────────────────────────────────────
+//
+// Todo server function começa por uma destas. A regra é NEGAR POR PADRÃO: função
+// sem guarda é considerada defeito, e `scripts/verificar-autorizacao.ts` reprova
+// a build por isso.
+
+/**
+ * Recusa: marca o status HTTP e lança.
+ *
+ * O `throw` sozinho já barra a operação — o TanStack serializa o erro e o
+ * cliente o recebe —, mas a resposta sairia com HTTP 200 e a recusa ficaria
+ * invisível para proxy, log e monitoração. `setResponseStatus` é o que torna a
+ * negativa legível na camada de transporte.
+ */
+function recusar(status: number, mensagem: string): never {
+  setResponseStatus(status);
+  throw new ErroHttp(status, mensagem);
+}
+
+/** Exige apenas estar autenticado. Devolve a sessão para o handler usar. */
+export async function exigirSessao(): Promise<Sessao> {
+  const s = await sessaoAtual();
+  if (!s) recusar(401, "Sessão expirada ou inexistente. Entre novamente.");
+  return s;
+}
+
+/**
+ * Exige uma permissão específica.
+ *
+ * A comparação é contra o que o BANCO diz agora, não contra o que o cliente
+ * afirma ter. Uma permissão removida do perfil vale a partir da próxima
+ * requisição.
+ */
+export async function exigirPermissao(...permissoes: Permissao[]): Promise<Sessao> {
+  const s = await exigirSessao();
+  const tem = permissoes.some((p) => s.permissoes.has(p));
+  if (!tem) recusar(403, `Sem permissão para esta operação (requer ${permissoes.join(" ou ")}).`);
+  return s;
+}
+
+/**
+ * Operação pública, declarada como tal.
+ *
+ * Existe para ser EXPLÍCITA: o verificador exige que todo server function tenha
+ * uma guarda, e esta é a forma de dizer "esta aqui é aberta de propósito" em vez
+ * de simplesmente esquecer de proteger. Hoje só o login usa.
+ */
+export function rotaPublica(): void {
+  /* intencionalmente vazio */
+}
+
+/**
+ * Consulta de leitura que qualquer usuário autenticado pode fazer.
+ *
+ * Muitas telas precisam de lookups (moedas, países, funções) para desenhar um
+ * select, e exigir a permissão do CADASTRO correspondente quebraria a tela de
+ * quem só consulta. A separação é: LER a lista, basta estar autenticado; MEXER
+ * nela exige a permissão do cadastro.
+ */
+export async function exigirAutenticado(): Promise<Sessao> {
+  return await exigirSessao();
+}

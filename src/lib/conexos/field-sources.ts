@@ -1,137 +1,173 @@
 /**
- * Mapeamento centralizado: origem (fonte) de cada coluna/campo
- * exibido na tela de Conexos. Usado para tooltips de ajuda e para
- * a visualização detalhada do registro.
+ * De onde vem cada coluna da tela de Conexos.
  *
- * Cada entrada descreve, em linguagem humana, de onde a informação
- * é preenchida automaticamente no momento da geração ou da consulta.
+ * A grade tem quase cem colunas com nomes como "Cadastro sUse — Contrato
+ * licenciamento" e "Total/Média – Aplicação/Período contratual". Saber se aquilo
+ * veio do contrato, do produto, do elenco ou foi digitado na própria célula é a
+ * diferença entre confiar no número e desconfiar dele. Este mapa é esse texto, e
+ * a grade o mostra no ícone de informação do cabeçalho.
+ *
+ * ⚠️ Ficou ESCRITO E DESLIGADO por muito tempo — nenhuma tela o consumia — e
+ * silenciosamente defasou: documentava 26 ids que a unificação de colunas tinha
+ * eliminado (`cliente`, `moeda`, `deducoes`, `percSobreVenda`…) e não
+ * documentava 30 colunas que existiam, entre elas todos os campos de cadastro do
+ * Participante. Nada denunciava, porque nada lia.
+ *
+ * `scripts/verificar-origens-colunas.ts` compara este mapa com `CONEXO_COLUMNS`
+ * e reprova nas duas direções. É o que impede a defasagem voltar.
+ *
+ * Regras internas (fórmulas, validação, exportação) referenciam o ID técnico,
+ * nunca este texto.
  */
 export const CONEXO_FIELD_SOURCES: Record<string, string> = {
-  id: "Gerado automaticamente no momento da geração dos conexos ou da importação histórica.",
-  origemLabel: "Tipo de origem do conexo: Venda ou Reexibição.",
+  id: "Gerado automaticamente na geração dos conexos ou na importação histórica.",
+
+  // ── Conexo ────────────────────────────────────────────────────────────────
+  origemDespesa:
+    "Tabela auxiliar Origem da despesa, ou definido pela origem do conexo (Venda/Reexibição).",
   origemUnificada:
     "Reexibição: 'Reexibição de <Produto> em <Data da reexibição>'. " +
     "Venda: 'Venda de <Produto> para <Contratante>, Ctr. <Nº do contrato>'.",
-  descritivoOrcamento:
-    "Cadastro de Orçamento, vinculado ao conexo, à reexibição ou ao licenciamento.",
-  produto: "Cadastro do Produto (campo Título).",
-  capitulosReexibidos: "Produto › Reexibições › Capítulos reexibidos.",
-  dataFimGravacao: "Cadastro do Produto › Data final da gravação.",
+  situacao: "Tabela auxiliar Situações de pagamento; definido na própria célula.",
+  tipoSolicitacao: "Tabela auxiliar Tipos de solicitação; definido na própria célula.",
+  territorioExibicao: "Tabela auxiliar Países; definido na própria célula.",
+  dataBaseAtualizacao: "Informado na própria célula.",
+  aplicacaoInicio: "Informado na própria célula.",
+  aplicacaoTermino: "Informado na própria célula.",
+  totalMediaAplicacaoPeriodo: "Informado na própria célula. É insumo do cálculo do RF007.",
+  mediaUltimas12: "Informado na própria célula. É insumo do cálculo do RF007.",
+  valorRetribuicaoMensal: "Informado na própria célula. É insumo do cálculo do RF007.",
+  variacao: "Informado na própria célula. É insumo do cálculo do RF007.",
+
+  // ── Produto ───────────────────────────────────────────────────────────────
+  produto: "Cadastro do Produto › Título.",
+  tipoObra: "Cadastro do Produto › Tipo de obra (tabela auxiliar).",
   numeroCapitulos: "Cadastro do Produto › Número de capítulos.",
-  origemDespesa:
-    "Tabela auxiliar Origem da despesa, ou definido pela origem do conexo (Venda/Reexibição).",
-  numeroContratoSUse: "Cadastro do Contrato › Nº do contrato (sUse).",
+  dataInicioGravacao: "Cadastro do Produto › Início da gravação.",
+  dataFimGravacao: "Cadastro do Produto › Data final da gravação.",
+  dataInicioExibicao: "Cadastro do Produto › Início da exibição.",
+  dataFimExibicao: "Cadastro do Produto › Término da exibição.",
+  totalPagoElenco:
+    "Cadastro do Produto › Total pago elenco. Editar a célula grava uma EXCEÇÃO só deste " +
+    "conexo; apagar faz a linha voltar a herdar o valor do produto.",
+
+  // ── Elenco ────────────────────────────────────────────────────────────────
+  participante: "Elenco do Produto › Pessoa (Cadastro de Pessoas).",
+  funcao: "Elenco do Produto › Função (tabela auxiliar).",
+  papel: "Elenco do Produto › Papel (texto livre).",
+  considerarFuncao:
+    "Cadastro de Funções › Considerar. Decide se a linha entra como Elenco ou como " +
+    "Direção/Criação no cálculo do RF007.",
+
+  // ── Reexibição / Licenciamento (lado escolhido pela ORIGEM) ───────────────
+  dataReexibicao: "Produto › Reexibições › Data da reexibição.",
+  capitulosReexibidos: "Produto › Reexibições › Capítulos reexibidos.",
+  orcamento:
+    "Venda: Produto › Licenciamento › Orçamento. Reexibição: Produto › Reexibição › Orçamento.",
+  ordem: "Venda: Produto › Licenciamento › Ordem. Reexibição: Produto › Reexibição › Ordem.",
+  dataBase:
+    "Venda: Produto › Licenciamento › Data base. Reexibição: Produto › Reexibição › Data base.",
+  observacoes:
+    "Venda: Produto › Licenciamento › Observações. Reexibição: Produto › Reexibição › Observações.",
+
+  // ── Contrato (atributos que valem para os dois tipos) ─────────────────────
   numeroContrato: "Cadastro do Contrato › Número do contrato.",
+  numeroContratoSUse: "Cadastro do Contrato › Nº do contrato (sUse).",
   dataAssinatura:
-    "Cadastro do Contrato › Data de assinatura. É atributo do contrato, não do " +
-    "tipo: o de Venda tem precedência; sem contrato de venda, vem o de Serviços Artísticos.",
+    "Cadastro do Contrato › Data de assinatura. É atributo do contrato, não do tipo: o de " +
+    "Venda tem precedência; sem contrato de venda, vem o de Serviços Artísticos.",
+  moeda:
+    "Cadastro do Contrato › Moeda. Mesma precedência da data de assinatura: Venda primeiro, " +
+    "depois Serviços Artísticos.",
 
-  // Partes do contrato — unificadas (contrato de Venda tem precedência; senão SA).
-  contratante: "Partes do Contrato com papel Contratante (Venda ou SA) — Cadastro de Pessoas.",
-  contratada: "Partes do Contrato com papel Contratada (Venda ou SA) — Cadastro de Pessoas.",
-  interveniente: "Partes do Contrato com papel Interveniente (Venda ou SA) — Cadastro de Pessoas.",
+  // ── Partes do contrato (Venda tem precedência sobre Serviços Artísticos) ──
+  contratante: "Partes do Contrato com papel CONTRATANTE — Cadastro de Pessoas.",
+  contratada: "Partes do Contrato com papel CONTRATADA — Cadastro de Pessoas.",
+  interveniente: "Partes do Contrato com papel INTERVENIENTE — Cadastro de Pessoas.",
+  contratadaTipoCadastro: "Cadastro de Pessoas da parte CONTRATADA › Tipo de cadastro.",
+  contratadaCnpj: "Cadastro de Pessoas da parte CONTRATADA › CNPJ.",
+  contratadaCpf: "Cadastro de Pessoas da parte CONTRATADA › CPF.",
+  contratadaNumeroIdentificacao:
+    "Cadastro de Pessoas da parte CONTRATADA › Número de identificação.",
+  contratadaCodigoSap: "Cadastro de Pessoas da parte CONTRATADA › Código SAP.",
+  contratadaEmail: "Cadastro de Pessoas da parte CONTRATADA › E-mail.",
+  contratadaDataNascimento: "Cadastro de Pessoas da parte CONTRATADA › Data de nascimento.",
+  contratadaFalecido: "Cadastro de Pessoas da parte CONTRATADA › Participante falecido.",
+  contratadaTelefoneCelular: "Cadastro de Pessoas da parte CONTRATADA › Telefone celular.",
+  contratadaTelefoneFixo: "Cadastro de Pessoas da parte CONTRATADA › Telefone fixo.",
 
-  // Contrato de Serviços Artísticos (vinculado ao item de elenco do conexo).
+  // ── Cadastro do PARTICIPANTE (a pessoa do item de elenco) ─────────────────
+  participanteTipoCadastro: "Cadastro de Pessoas do participante › Tipo de cadastro.",
+  participanteCnpj: "Cadastro de Pessoas do participante › CNPJ.",
+  participanteCpf: "Cadastro de Pessoas do participante › CPF.",
+  participanteNumeroIdentificacao: "Cadastro de Pessoas do participante › Número de identificação.",
+  participanteCodigoSap: "Cadastro de Pessoas do participante › Código SAP.",
+  participanteEmail: "Cadastro de Pessoas do participante › E-mail.",
+  participanteDataNascimento: "Cadastro de Pessoas do participante › Data de nascimento.",
+  participanteFalecido: "Cadastro de Pessoas do participante › Participante falecido.",
+  participanteTelefoneCelular: "Cadastro de Pessoas do participante › Telefone celular.",
+  participanteTelefoneFixo: "Cadastro de Pessoas do participante › Telefone fixo.",
+
+  // ── Contrato de Serviços Artísticos (vinculado ao item de elenco) ─────────
   contratoSaTipo: "Cadastro do Contrato (Serviços Artísticos) › Tipo de contrato.",
   contratoSaInicioVigencia: "Cadastro do Contrato (SA) › Início da vigência.",
   contratoSaTerminoVigencia: "Cadastro do Contrato (SA) › Término da vigência.",
   contratoSaIndice: "Cadastro do Contrato (SA) › Índice de reajuste (tabela auxiliar).",
   contratoSaPais: "Cadastro do Contrato (SA) › País de origem (tabela auxiliar).",
   contratoSaPercReexibicao:
-    "Cadastro do Contrato (SA) › Financeiro de serviços › % sobre Reexibição.",
+    "Cadastro do Contrato (SA) › Financeiro de serviços › % sobre Reexibição. " +
+    "É insumo do cálculo do RF007.",
   contratoSaPercReexibicaoParcial:
     "Cadastro do Contrato (SA) › Financeiro de serviços › % sobre Reexibição (parcial).",
   contratoSaObservacoes: "Cadastro do Contrato (SA) › Observações.",
 
-  // Contrato de Venda (vinculado via Licenciamento do produto).
+  // ── Contrato de Venda (vinculado via Licenciamento do produto) ────────────
   contratoVendaTipo: "Cadastro do Contrato (Venda) › Tipo de contrato.",
+  contratoVendaInstrumento: "Cadastro do Contrato (Venda) › Instrumento de licenciamento.",
+  contratoVendaNumeroSUse: "Cadastro do Contrato (Venda) › Nº do contrato de licenciamento (sUse).",
   contratoVendaInicioVigencia: "Cadastro do Contrato (Venda) › Início da vigência.",
   contratoVendaTerminoVigencia: "Cadastro do Contrato (Venda) › Término da vigência.",
   contratoVendaPais: "Cadastro do Contrato (Venda) › País de origem (tabela auxiliar).",
-  contratoVendaVendaBruta: "Cadastro do Contrato (Venda) › Financeiro de venda › Venda bruta.",
+  contratoVendaVendaBruta:
+    "Cadastro do Contrato (Venda) › Financeiro de venda › Venda bruta. É insumo do RF007.",
   contratoVendaTaxaConversao:
     "Cadastro do Contrato (Venda) › Financeiro de venda › Taxa de conversão.",
   contratoVendaDeducoes: "Cadastro do Contrato (Venda) › Financeiro de venda › Deduções.",
   contratoVendaValorBruto:
-    "Calculado: Venda bruta × (BRL ? 1 : Taxa de conversão). Cadastro do Contrato (Venda).",
+    "Calculado no cadastro do Contrato: Venda bruta × (moeda BRL ? 1 : Taxa de conversão).",
   contratoVendaValorLiquido:
-    "Calculado: Valor bruto do contrato − Deduções. Cadastro do Contrato (Venda).",
-  contratoVendaPercVenda: "Cadastro do Contrato (Venda) › Financeiro de venda › % sobre venda.",
+    "Calculado no cadastro do Contrato: Valor bruto do contrato − Deduções.",
+  contratoVendaPercVenda:
+    "Cadastro do Contrato (Venda) › Financeiro de venda › % sobre venda. É insumo do RF007.",
   contratoVendaPercVendaParcial:
     "Cadastro do Contrato (Venda) › Financeiro de venda › % sobre venda (parcial).",
   contratoVendaObservacoes: "Cadastro do Contrato (Venda) › Observações.",
-  participante: "Cadastro de Pessoas (vinculada ao item de elenco).",
-  formaParticipacao: "Elenco do Produto: Função (tabela auxiliar) + Papel (texto livre).",
-  totalPagoAplicacao: "Informado na manutenção do conexo (financeiro).",
-  totalPagoAplicacaoElenco:
-    "Cadastro do Produto › Total pago elenco; pode ser sobrescrito na manutenção.",
-  totalMediaAplicacaoPeriodo: "Informado na manutenção do conexo (financeiro).",
 
-  // RF007 — colunas calculadas novas (derivadas, read-only).
-  tipoParticipacao: "Calculado: Elenco quando a função é 'Elenco artístico'; senão Direção.",
+  // ── Calculadas (RF007) ────────────────────────────────────────────────────
+  // Estas já trazem fórmula e condições no ícone de calculadora; o texto aqui é
+  // só a procedência, para quem passa o mouse no ícone de informação.
+  tipoParticipacao: "Calculado: Elenco quando a função é de elenco artístico; senão Direção.",
   valorBrutoReais: "Calculado: Venda bruta × Taxa de conversão.",
+  valorLiquidoRepasse: "Calculado: Valor bruto do contrato − Deduções.",
+  percCalculado: "Calculado a partir de % sobre Venda / % sobre Reexibição.",
   valorPagarReexibicao: "Calculado (RF007): % sobre reexibição × Total/Média (zera em Venda).",
   valorPagarReexibicaoMedia: "Calculado (RF007): % sobre reexibição × Média 12 (zera em Venda).",
   valorPagarReexibicaoParcial:
     "Calculado (RF007) conforme cláusula parcial ou capítulos reexibidos.",
+  valorPagarVendaElenco: "Calculado (RF007) para a parcela de elenco da venda.",
+  valorPagarVendaDirCriacao: "Calculado (RF007) para a parcela de direção/criação da venda.",
+  totalPagarReexibicao: "Calculado (RF007): soma das parcelas de reexibição.",
+  totalPagarVenda: "Calculado (RF007): soma das parcelas de venda.",
+  valorVariacaoReexibicao: "Calculado (RF007): Variação × Total a Pagar - Reexibição.",
+  valorVariacaoVenda: "Calculado (RF007): Variação × Total a Pagar - Venda.",
+  valorAtualizadoReexibicao: "Calculado (RF007): Total a Pagar - Reexibição + a variação.",
+  valorAtualizadoVenda: "Calculado (RF007): Total a Pagar - Venda + a variação.",
   dcOriginal: "Calculado: Total a Pagar - Reexibição + Total a Pagar - Venda.",
-  dcEmAberto: "Calculado: D.C. quando a Situação não é 'Pago'; senão 0.",
-  baseCalculo: "Informado na manutenção do conexo (financeiro).",
-  mediaCriacaoDirecao: "Informado na manutenção do conexo (financeiro).",
-  percSobreReexibicaoLabel: "Cadastro do Contrato › Financeiro de serviços › % sobre Reexibição.",
-  // ── Colunas unificadas: o lado sai da ORIGEM do conexo ────────────────────
-  orcamento:
-    "Venda: Produto › Licenciamento › Orçamento. Reexibição: Produto › Reexibição › Orçamento.",
-  ordem: "Venda: Produto › Licenciamento › Ordem. Reexibição: Produto › Reexibição › Ordem.",
-  dataBase:
-    "Venda: Produto › Licenciamento › Data base. Reexibição: Produto › Reexibição › Data base.",
-  paisOrigem: "Cadastro do Contrato › País de origem, ou Licenciamento › País.",
-  cliente: "Cadastro do Contrato › Partes com papel CONTRATANTE (Cadastro de Pessoas).",
-  dataReexibicao: "Produto › Reexibições › Data da reexibição.",
-  valorBrutoContrato: "Cadastro do Contrato › Financeiro de venda › Valor bruto.",
-  moeda:
-    "Cadastro do Contrato › Moeda. É atributo do contrato, não do tipo: o de Venda " +
-    "tem precedência; sem contrato de venda, vem o de Serviços Artísticos.",
-  deducoes: "Cadastro do Contrato › Financeiro de venda › Deduções.",
-  valorLiquidoRepasse: "Cadastro do Contrato › Financeiro de venda › Valor líquido (Repasse).",
-  taxaConversao: "Cadastro do Contrato › Financeiro de venda › Taxa de conversão.",
-  percCalculado: "Informado na manutenção; se vazio, derivado de % sobre Venda/Reexibição.",
-  percSobreVenda: "Cadastro do Contrato › Financeiro de venda › % sobre venda.",
-  percSobreReexibicao: "Cadastro do Contrato › Financeiro de serviços › % sobre Reexibição.",
-  mediaUltimas12: "Informado na manutenção do conexo (financeiro).",
-  percSobreReexibicaoParcial:
-    "Cadastro do Contrato › Financeiro de serviços › % sobre Reexibição (parcial).",
-  valorRetribuicaoMensal: "Informado na manutenção do conexo (financeiro).",
-  indiceReajuste: "Cadastro do Contrato › Índice de reajuste, ou definido na manutenção do conexo.",
-  totalPagarReexibicao: "Informado/calculado na manutenção do conexo.",
-  totalPagarVenda: "Informado/calculado na manutenção do conexo.",
-  valorPagarReexibicaoDirCriacao: "Informado na manutenção do conexo.",
-  valorPagarReexibicaoElenco: "Informado na manutenção do conexo.",
-  valorPagarVendaDirCriacao: "Informado na manutenção do conexo.",
-  valorPagarVendaElenco: "Informado na manutenção do conexo.",
-  valorPago: "Informado na manutenção do conexo.",
-  valorAtualizadoReexibicao: "Informado na manutenção do conexo.",
-  valorAtualizadoReexibicaoMesCorrente: "Informado na manutenção do conexo.",
-  valorAtualizadoVenda: "Informado na manutenção do conexo.",
-  valorVariacaoReexibicao: "Informado na manutenção do conexo.",
-  valorVariacaoVenda: "Informado na manutenção do conexo.",
-  variacao: "Informado na manutenção do conexo.",
-  dcBruto: "Informado na manutenção do conexo.",
-  dcAbertoAte: "Informado na manutenção do conexo.",
-  dcPagos: "Informado na manutenção do conexo.",
-  dataBaseAtualizacao: "Informado na manutenção do conexo.",
-  dataSolicitacao: "Informado na manutenção do conexo.",
-  numeroAP: "Informado na manutenção do conexo.",
-  tipoSolicitacao: "Tabela auxiliar Tipos de solicitação; definido na manutenção do conexo.",
-  situacao: "Tabela auxiliar Situações de pagamento; definido na manutenção do conexo.",
-  contratadaCnpj: "Cadastro de Pessoas da parte CONTRATADA do contrato.",
-  contratadaCpf: "Cadastro de Pessoas da parte CONTRATADA do contrato.",
-  contratadaCodigoSap: "Cadastro de Pessoas da parte CONTRATADA do contrato.",
-  cnpjCpf: "Informado na manutenção do conexo.",
-  observacoes:
-    "Venda: Produto › Licenciamento › Observações. Reexibição: Produto › Reexibição › Observações.",
+  dcEmAberto: "Calculado: o D.C. quando a Situação não é 'Pago'; senão 0.",
+  dcPagos: "Calculado: o D.C. quando a Situação é 'Pago'; senão 0.",
 };
 
+/** Texto de origem da coluna, ou string vazia quando não houver. */
 export function sourceOf(fieldId: string): string {
   return CONEXO_FIELD_SOURCES[fieldId] ?? "";
 }

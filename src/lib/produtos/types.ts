@@ -66,12 +66,6 @@ export interface Produto {
   atualizadoEm: string;
 }
 
-export const STATUS_PRODUTO_LABEL: Record<StatusProduto, string> = {
-  RASCUNHO: "Rascunho",
-  ATIVO: "Ativo",
-  INATIVO: "Inativo",
-};
-
 export function fmtBRL(n: number | undefined): string {
   if (n == null || !Number.isFinite(n)) return "—";
   return new Intl.NumberFormat("pt-BR", {

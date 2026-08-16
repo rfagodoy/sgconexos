@@ -9,6 +9,7 @@ import {
   type BulkColumn,
 } from "@/db/client";
 import type { Contrato, ParteContratoPapel, TipoContrato, StatusContrato } from "./types";
+import { exigirPermissao } from "@/lib/auth/sessao";
 
 /** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
 function escapeLike(s: string): string {
@@ -233,6 +234,38 @@ const CONTRATO_INSERT_COLS = [
 
 const PARTE_INSERT_COLS = ["id", "contrato_id", "pessoa_id", "papel"];
 
+/**
+ * Campo de domínio → coluna física, para a atualização por CAMPOS.
+ *
+ * O financeiro é aninhado no domínio (`financeiroVenda.vendaBruta`) e PLANO na
+ * tabela (`venda_bruta`); aqui só entram as chaves planas, que é o que a edição
+ * pela grade mexe uma de cada vez.
+ */
+const CONTRATO_DB_COL: Record<string, string> = {
+  tipoContrato: "tipo_contrato",
+  numeroContrato: "numero_contrato",
+  instrumentoLicenciamento: "instrumento_licenciamento",
+  numeroContratoSUseLicenciamento: "numero_contrato_suse_licenciamento",
+  numeroContratoSUse: "numero_contrato_suse",
+  inicioVigencia: "inicio_vigencia",
+  terminoVigencia: "termino_vigencia",
+  indiceReajusteId: "indice_reajuste_id",
+  moedaId: "moeda_id",
+  paisOrigemId: "pais_origem_id",
+  dataAssinatura: "data_assinatura",
+  observacoes: "observacoes",
+  status: "status",
+  vendaBruta: "venda_bruta",
+  taxaConversao: "taxa_conversao",
+  deducoes: "deducoes",
+  valorBrutoContrato: "valor_bruto_contrato",
+  valorLiquidoRepasse: "valor_liquido_repasse",
+  percentualSobreVenda: "percentual_sobre_venda",
+  percentualSobreVendaParcial: "percentual_sobre_venda_parcial",
+  percentualSobreReexibicao: "percentual_sobre_reexibicao",
+  percentualSobreReexibicaoParcial: "percentual_sobre_reexibicao_parcial",
+};
+
 // Tipos para o bulk copy (mesma ordem das listas *_INSERT_COLS). Colunas
 // FLOAT/observacoes/timestamps tratadas à parte; demais NVARCHAR.
 const CONTRATO_FLOAT = new Set([
@@ -280,6 +313,7 @@ const PARTE_BULK: BulkColumn[] = PARTE_INSERT_COLS.map((name) => ({
 // ─── Server functions ─────────────────────────────────────────────────────────
 
 export const listContratos = createServerFn({ method: "GET" }).handler(async () => {
+  await exigirPermissao("contratos.visualizar");
   const [contratoRows, partesRows] = await Promise.all([
     query<ContratoRow>(`SELECT ${CONTRATO_COLS} FROM contratos ORDER BY numero_contrato`),
     query<ParteRow & { contratoId: string }>(
@@ -299,6 +333,7 @@ export const listContratos = createServerFn({ method: "GET" }).handler(async () 
 export const getContratoById = createServerFn({ method: "GET" })
   .validator(idSchema)
   .handler(async ({ data }) => {
+    await exigirPermissao("contratos.visualizar");
     const [row, partes] = await Promise.all([
       queryOne<ContratoRow>(`SELECT ${CONTRATO_COLS} FROM contratos WHERE id = @p0`, [data.id]),
       query<ParteRow>(
@@ -321,6 +356,7 @@ export const searchContratos = createServerFn({ method: "GET" })
     }),
   )
   .handler(async ({ data }) => {
+    await exigirPermissao("contratos.visualizar");
     const term = (data.term ?? "").trim();
     const limit = Math.min(Math.max(Math.floor(data.limit ?? 30), 1), 100);
     const params: unknown[] = ["ATIVO"];
@@ -350,6 +386,7 @@ export const searchContratos = createServerFn({ method: "GET" })
 export const contratoPartesPF = createServerFn({ method: "GET" })
   .validator(z.object({ contratoId: z.string() }))
   .handler(async ({ data }) => {
+    await exigirPermissao("contratos.visualizar");
     if (!data.contratoId) return [];
     const rows = await query<{ pessoaId: string; nome: string; tipoCadastro: string }>(
       `SELECT cp.pessoa_id AS pessoaId, p.nome, p.tipo_cadastro AS tipoCadastro
@@ -371,6 +408,7 @@ export const contratoPartesPF = createServerFn({ method: "GET" })
 export const contratoPartesPFBatch = createServerFn({ method: "POST" })
   .validator(z.object({ contratoIds: z.array(z.string()) }))
   .handler(async ({ data }) => {
+    await exigirPermissao("contratos.visualizar");
     const ids = [...new Set(data.contratoIds.filter(Boolean))];
     if (ids.length === 0) return [];
     const placeholders = ids.map((_, i) => `@p${i}`).join(", ");
@@ -396,6 +434,7 @@ export const contratoPartesPFBatch = createServerFn({ method: "POST" })
 export const contratosByIds = createServerFn({ method: "POST" })
   .validator(z.object({ ids: z.array(z.string()) }))
   .handler(async ({ data }) => {
+    await exigirPermissao("contratos.visualizar");
     if (data.ids.length === 0) return [];
     const placeholders = data.ids.map((_, i) => `@p${i}`).join(", ");
     const rows = await query<{ id: string; numero: string }>(
@@ -405,9 +444,45 @@ export const contratosByIds = createServerFn({ method: "POST" })
     return rows.map((r) => ({ value: r.id, label: r.numero }));
   });
 
+/**
+ * Atualiza CAMPOS de um contrato, sem exigir o objeto inteiro.
+ *
+ * Espelha `updateProdutoFields` e `updatePessoaFields`, que já existiam. O
+ * contrato não tinha equivalente, então a edição pela grade precisava do objeto
+ * completo — e por isso a tela de Conexos carregava `listContratos()` inteiro só
+ * para achar um por id. Ver F7.1 da auditoria.
+ *
+ * ⚠️ Vários destes campos são INSUMO do RF007 (`percentual_sobre_venda`,
+ * `percentual_sobre_reexibicao`, `venda_bruta`, `taxa_conversao`, `deducoes`).
+ * Quem chama tem de disparar o recálculo dos conexos afetados — é o mesmo
+ * contrato de `upsertContrato`, e a rede de segurança segue sendo
+ * `npm run check:rf007`.
+ */
+export const updateContratoFields = createServerFn({ method: "POST" })
+  .validator(z.object({ id: z.string().min(1), patch: z.record(z.unknown()) }))
+  .handler(async ({ data }) => {
+    await exigirPermissao("contratos.alterar");
+    const sets: string[] = [];
+    const params: unknown[] = [data.id];
+    for (const [chave, valor] of Object.entries(data.patch)) {
+      const col = CONTRATO_DB_COL[chave];
+      // Chave desconhecida é ignorada em silêncio de propósito: o mapa é a
+      // whitelist que impede a coluna vir do cliente.
+      if (!col || valor === undefined) continue;
+      params.push(valor);
+      sets.push(`${col} = @p${params.length - 1}`);
+    }
+    if (!sets.length) return { ok: true, campos: 0 };
+    params.push(new Date());
+    sets.push(`atualizado_em = @p${params.length - 1}`);
+    await execute(`UPDATE contratos SET ${sets.join(", ")} WHERE id = @p0`, params);
+    return { ok: true, campos: sets.length - 1 };
+  });
+
 export const upsertContrato = createServerFn({ method: "POST" })
   .validator(contratoSchema)
   .handler(async ({ data }) => {
+    await exigirPermissao("contratos.incluir", "contratos.alterar");
     const v = contratoParams(data);
     await withTransaction(async (tx) => {
       // Upsert por id: atualiza colunas mutáveis (preserva criado_em); se nenhuma
@@ -471,6 +546,7 @@ export const upsertContrato = createServerFn({ method: "POST" })
 export const deleteContratoById = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
+    await exigirPermissao("contratos.excluir");
     // contrato_partes tem ON DELETE CASCADE → os filhos somem junto.
     await execute(`DELETE FROM contratos WHERE id = @p0`, [data.id]);
   });
@@ -479,6 +555,7 @@ export const deleteContratoById = createServerFn({ method: "POST" })
 export const bulkInsertContratos = createServerFn({ method: "POST" })
   .validator(z.array(contratoSchema))
   .handler(async ({ data }) => {
+    await exigirPermissao("conexos.importar");
     if (data.length === 0) return;
     const contratoRows = data.map(contratoParams);
     await bulkInsertRows("contratos", CONTRATO_BULK, contratoRows);
