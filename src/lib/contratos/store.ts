@@ -16,6 +16,12 @@ function subscribe(cb: () => void) {
   return () => listeners.delete(cb);
 }
 
+/** Marca o cache como velho sem recarregar. Ver `invalidarProdutos`. */
+export function invalidarContratos(): void {
+  initialized = false;
+  loading = true;
+}
+
 async function initFromDB() {
   if (initialized) return;
   initialized = true;
@@ -28,18 +34,6 @@ async function initFromDB() {
   } finally {
     loading = false;
     notify();
-  }
-}
-
-/** Recarrega contratos do banco (usado após importação em massa). */
-export async function reloadContratos(): Promise<void> {
-  try {
-    items = await listContratos();
-    initialized = true;
-    loading = false;
-    notify();
-  } catch (err) {
-    console.error("[contratos] falha ao recarregar do banco:", err);
   }
 }
 
@@ -68,10 +62,6 @@ export function useContratosLoading(): boolean {
 export function useContrato(id: string | undefined): Contrato | undefined {
   const list = useContratos();
   return id ? list.find((c) => c.id === id) : undefined;
-}
-
-export function getContrato(id: string): Contrato | undefined {
-  return items.find((c) => c.id === id);
 }
 
 export function createContrato(

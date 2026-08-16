@@ -169,6 +169,3 @@ export const contratoSchema = z
       message: "Campo exclusivo para contratos do tipo Serviços Artísticos",
     },
   );
-
-export type ContratoFormInput = z.input<typeof contratoSchema>;
-export type ContratoFormOutput = z.output<typeof contratoSchema>;

@@ -181,16 +181,6 @@ export const listPessoas = createServerFn({ method: "GET" }).handler(async () =>
   return rows.map(mapRow);
 });
 
-export const getPessoaById = createServerFn({ method: "GET" })
-  .validator(idSchema)
-  .handler(async ({ data }) => {
-    await exigirPermissao("cadastros.pessoas.visualizar");
-    const row = await queryOne<PessoaRow>(`SELECT ${PESSOA_COLS} FROM pessoas WHERE id = @p0`, [
-      data.id,
-    ]);
-    return row ? mapRow(row) : null;
-  });
-
 // ─── Busca server-side para comboboxes (não carrega a base inteira) ────────────
 
 /** Busca pessoas por nome (limite pequeno) → opções {value,label} para combobox. */

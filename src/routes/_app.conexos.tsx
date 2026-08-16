@@ -55,6 +55,7 @@ import {
   patchProdutoFields,
   patchLicenciamentoFields,
   patchReexibicaoFields,
+  invalidarProdutos,
 } from "@/lib/produtos/store";
 import {
   bulkInsertProdutos,
@@ -62,8 +63,10 @@ import {
   getProdutoById,
 } from "@/lib/produtos/actions";
 import type { ElencoItem, LicenciamentoItem, ReexibicaoItem, Produto } from "@/lib/produtos/types";
+import { invalidarPessoas } from "@/lib/pessoas/store";
 import { bulkInsertPessoas, updatePessoaFields } from "@/lib/pessoas/actions";
 import type { Pessoa } from "@/lib/pessoas/types";
+import { invalidarContratos } from "@/lib/contratos/store";
 import type { Contrato, ParteContrato } from "@/lib/contratos/types";
 import { calcValorBruto, calcValorLiquido } from "@/lib/contratos/types";
 import {
@@ -2344,6 +2347,15 @@ function ConexosPage() {
       }
       importFileRef.current = null;
 
+      // A carga criou/alterou produtos, pessoas e contratos. Esta tela não os
+      // carrega mais (F7.1), mas as telas DELES leem um cache de módulo que
+      // sobrevive à navegação — sem invalidar, quem abrisse Produtos depois da
+      // importação veria a lista de antes. Invalidar não custa consulta nenhuma:
+      // quem precisar busca na hora em que precisar.
+      invalidarProdutos();
+      invalidarPessoas();
+      invalidarContratos();
+
       await reloadAudit();
       refetchPage();
 
@@ -3471,9 +3483,11 @@ function AuditoriaTab() {
                     { duration: 12000 },
                   );
                   setDesfazerAlvo(null);
-                  // A grade de Conexos vive noutro componente; recarregar os
-                  // cadastros e a auditoria é o que dá para fazer daqui, e a
-                  // grade refaz a consulta ao voltar para a aba Consulta.
+                  // O desfazer removeu cadastros: o cache das telas deles fica
+                  // velho. Ver a mesma invalidação depois da importação.
+                  invalidarProdutos();
+                  invalidarPessoas();
+                  invalidarContratos();
                   await reloadAudit();
                 } catch (err) {
                   toast.dismiss(tid);

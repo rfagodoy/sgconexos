@@ -97,55 +97,6 @@ const uid = (p: string) =>
 
 // ─── Mutações (server-first: recebem os dados por parâmetro e persistem) ───────
 
-/**
- * Salva a edição de um conexo. `base` é o conexo completo (vem de `row._raw`);
- * `patch` são só os campos alterados (usado para o sync de cadastros vinculados).
- */
-export function updateConexo(base: Conexo, patch: Partial<Conexo>): Conexo {
-  const updated: Conexo = { ...base, ...patch, id: base.id };
-  syncCadastrosFromConexo(updated, patch);
-  upsertConexo({ data: updated }).catch((err) => {
-    console.error("[conexos] falha ao salvar conexo", base.id, err);
-  });
-  return updated;
-}
-
-export async function createConexoManual(
-  // `origem` é obrigatória: ela decide de qual lado do produto o conexo lê e
-  // entra no cálculo de venda. Antes havia um padrão ("IMPORTACAO") que cobria a
-  // omissão; sem ele, o tipo é quem passa a exigir a escolha.
-  partial: Partial<Conexo> & { produtoId: string; origem: OrigemConexo },
-  opts?: { usuario?: string; usuarioNome?: string; viaImportacao?: boolean },
-): Promise<Conexo> {
-  const [id] = await reserveIds(1);
-  const novo: Conexo = {
-    contratoId: "",
-    elencoItemId: "",
-    pessoaId: "",
-    funcaoId: "",
-    papel: "",
-    ...partial,
-    id,
-    criadoEm: new Date().toISOString(),
-  } as Conexo;
-
-  await upsertConexo({ data: novo });
-  pushAudit({
-    id: uid("au"),
-    produtoId: novo.produtoId,
-    origem: novo.origem,
-    quantidade: 1,
-    detalhes: opts?.viaImportacao
-      ? `Inclusão via importação de conexo ${novo.id}`
-      : `Inclusão manual de conexo ${novo.id}`,
-    criadoEm: new Date().toISOString(),
-    usuario: opts?.usuario,
-    usuarioNome: opts?.usuarioNome,
-    tipo: opts?.viaImportacao ? "IMPORTACAO" : "GERACAO",
-  });
-  return novo;
-}
-
 export async function duplicarConexos(originais: Conexo[]): Promise<Conexo[]> {
   if (!originais.length) return [];
   const now = new Date().toISOString();
@@ -312,39 +263,6 @@ export async function deleteConexos(
     tipo: "ATUALIZACAO",
   });
   return { excluidos: targets.length, elencoRemovidos };
-}
-
-export async function gerarComplemento(
-  original: Conexo,
-  diffs: Partial<Conexo>,
-  motivo: string,
-): Promise<Conexo> {
-  const now = new Date().toISOString();
-  const [id] = await reserveIds(1);
-  const novo: Conexo = {
-    ...original,
-    ...diffs,
-    id,
-    bloqueado: false,
-    complementoDeId: original.id,
-    motivoComplemento: motivo,
-    situacaoPagamentoId: undefined,
-    valorPago: undefined,
-    numeroAP: undefined,
-    dataSolicitacao: undefined,
-    criadoEm: now,
-  };
-  await upsertConexo({ data: novo });
-  pushAudit({
-    id: uid("au"),
-    produtoId: original.produtoId,
-    origem: original.origem,
-    quantidade: 1,
-    detalhes: `Complemento gerado para conexo ${original.id}: ${motivo}`,
-    criadoEm: now,
-    tipo: "COMPLEMENTO",
-  });
-  return novo;
 }
 
 export async function gerarConexosVenda(

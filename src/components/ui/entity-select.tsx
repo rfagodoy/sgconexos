@@ -80,19 +80,3 @@ export function ProdutoSelect(props: BaseProps) {
     />
   );
 }
-
-/** Resolve rótulos de várias pessoas de uma vez (para listas com muitos itens). */
-export async function resolvePessoaLabels(ids: string[]): Promise<Map<string, string>> {
-  const uniq = [...new Set(ids.filter(Boolean))];
-  if (uniq.length === 0) return new Map();
-  const rows = await pessoasByIds({ data: { ids: uniq } });
-  return new Map(rows.map((r) => [r.value, r.label]));
-}
-
-/** Resolve rótulos de vários contratos de uma vez. */
-export async function resolveContratoLabels(ids: string[]): Promise<Map<string, string>> {
-  const uniq = [...new Set(ids.filter(Boolean))];
-  if (uniq.length === 0) return new Map();
-  const rows = await contratosByIds({ data: { ids: uniq } });
-  return new Map(rows.map((r) => [r.value, r.label]));
-}

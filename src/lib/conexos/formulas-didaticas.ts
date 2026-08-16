@@ -232,23 +232,6 @@ export function notaPlanilha(colId: string): string {
   return linhas.join("\n");
 }
 
-/**
- * Renderiza a descrição COMPLETA como texto puro. Usada na aba "Dicionário",
- * onde não há limite de tamanho.
- */
-export function textoDidatico(colId: string): string {
-  const f = FORMULAS[colId];
-  if (!f) return "";
-  const linhas = [`${f.titulo} — campo calculado pelo sistema (somente leitura).`, ""];
-  linhas.push(`Cálculo: ${f.formula}`);
-  if (f.condicoes?.length) {
-    linhas.push("", "Condições:");
-    for (const c of f.condicoes) linhas.push(`• ${c}`);
-  }
-  if (f.nota) linhas.push("", `Observação: ${f.nota}`);
-  return linhas.join("\n");
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Memória de cálculo — a fórmula com os números REAIS da linha
 // ─────────────────────────────────────────────────────────────────────────────

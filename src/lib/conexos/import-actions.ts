@@ -269,14 +269,6 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
   };
 }
 
-/** Resumo de uma importação já lida (relê o staging sem reenviar o arquivo). */
-export const obterResumoImportacao = createServerFn({ method: "GET" })
-  .validator(z.object({ importId: z.string() }))
-  .handler(async ({ data }) => {
-    await exigirPermissao("conexos.importar");
-    return montarResumo(data.importId);
-  });
-
 export interface ResultadoAplicacao {
   ok: boolean;
   /** Id do log de auditoria criado (para anexar a planilha depois). */

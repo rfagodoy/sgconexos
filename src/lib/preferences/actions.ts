@@ -59,14 +59,3 @@ export const setUserPreference = createServerFn({ method: "POST" })
       [id, value, updatedAt, s.login, data.key],
     );
   });
-
-/** Apaga uma preferência do usuário da sessão. */
-export const deleteUserPreference = createServerFn({ method: "POST" })
-  .validator(z.object({ key: z.string().min(1) }))
-  .handler(async ({ data }) => {
-    const s = await exigirSessao();
-    await execute(`DELETE FROM user_preferences WHERE user_id = @p0 AND [key] = @p1`, [
-      s.login,
-      data.key,
-    ]);
-  });

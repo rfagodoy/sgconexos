@@ -351,22 +351,3 @@ export const changePasswordAction = createServerFn({ method: "POST" })
     );
     return { ok: true };
   });
-
-/** Redefine a senha de outro usuário e obriga a troca no próximo acesso. */
-export const resetPasswordAction = createServerFn({ method: "POST" })
-  .validator(z.object({ userId: z.string(), newPassword: z.string().min(1) }))
-  .handler(async ({ data }) => {
-    await exigirPermissao("administracao.acessar");
-    const { execute } = await import("@/db/client");
-    const bcrypt = await import("bcryptjs");
-    const hash = await bcrypt.hash(data.newPassword, 12);
-    await execute(
-      `UPDATE managed_users
-          SET password_hash = @p1, must_change_password = @p2, updated_at = @p3
-        WHERE id = @p0`,
-      [data.userId, hash, true, new Date()],
-    );
-    // Quem estava com a senha antiga sai agora.
-    await revogarSessoesDoUsuario(data.userId);
-    return { ok: true };
-  });

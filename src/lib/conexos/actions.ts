@@ -1032,25 +1032,6 @@ export const listConexosPage = createServerFn({ method: "POST" })
     } satisfies PaginaConexos;
   });
 
-export const exportConexosRows = createServerFn({ method: "POST" })
-  .validator(z.object(queryBaseSchema))
-  .handler(async ({ data }) => {
-    await exigirPermissao("conexos.exportar");
-    const types = data.customColTypes as Record<string, ColType>;
-    const filters = data.filters as Record<string, FilterValue>;
-    const bag = new ParamBag();
-    const whereText = buildWhere(data.search, filters, bag, types);
-    const whereFrag = whereText ? ` where ${whereText}` : "";
-    const orderFrag = buildOrder(data.sort, types);
-    // A exportação leva todas as colunas, independentemente do que está visível.
-    const colIds = resolveCols();
-    const rows = await query<Record<string, unknown>>(
-      `select ${selectListFor(colIds)} ${fromFor(colIds)}${whereFrag} ${orderFrag}`,
-      bag.params,
-    );
-    return rows.map((r) => mapPageRow(r, colIds));
-  });
-
 // Reserva um intervalo contíguo de ids via SEQUENCE conexos_id_seq (substitui o
 // nextConexoId baseado em array). sp_sequence_get_range aloca o range numa só ida.
 export const reserveConexoIds = createServerFn({ method: "POST" })
@@ -1079,17 +1060,6 @@ export const getConexoById = createServerFn({ method: "GET" })
       [data.id],
     );
     return row ? mapConexo(row) : null;
-  });
-
-export const fetchConexosByProduto = createServerFn({ method: "GET" })
-  .validator(z.object({ produtoId: z.string() }))
-  .handler(async ({ data }) => {
-    await exigirAutenticado();
-    const rows = await query<ConexoSelectRow>(
-      `select ${CONEXO_SELECT_ALL} from conexos where produto_id = @p0`,
-      [data.produtoId],
-    );
-    return rows.map(mapConexo);
   });
 
 /**
@@ -1225,13 +1195,6 @@ export const bulkInsertConexos = createServerFn({ method: "POST" })
     // Colunas `calc_*` são materializadas — conexo novo/alterado nasce sem elas.
     const { recalcularConexos } = await import("./recalculo");
     await recalcularConexos({ tipo: "conexos", ids: data.map((c) => c.id) });
-  });
-
-export const deleteConexoById = createServerFn({ method: "POST" })
-  .validator(z.object({ id: z.string() }))
-  .handler(async ({ data }) => {
-    await exigirPermissao("conexos.editar");
-    await execute(`delete from conexos where id = @p0`, [data.id]);
   });
 
 /** Inserção em massa de registros de auditoria (importação). */

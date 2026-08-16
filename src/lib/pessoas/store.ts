@@ -16,6 +16,12 @@ function subscribe(cb: () => void) {
   return () => listeners.delete(cb);
 }
 
+/** Marca o cache como velho sem recarregar. Ver `invalidarProdutos`. */
+export function invalidarPessoas(): void {
+  initialized = false;
+  loading = true;
+}
+
 async function initFromDB() {
   if (initialized) return;
   initialized = true;
@@ -28,18 +34,6 @@ async function initFromDB() {
   } finally {
     loading = false;
     notify();
-  }
-}
-
-/** Recarrega pessoas do banco (usado após importação em massa). */
-export async function reloadPessoas(): Promise<void> {
-  try {
-    pessoas = await listPessoas();
-    initialized = true;
-    loading = false;
-    notify();
-  } catch (err) {
-    console.error("[pessoas] falha ao recarregar do banco:", err);
   }
 }
 
@@ -68,10 +62,6 @@ export function usePessoasLoading(): boolean {
 export function usePessoa(id: string | undefined): Pessoa | undefined {
   const list = usePessoas();
   return id ? list.find((p) => p.id === id) : undefined;
-}
-
-export function getPessoa(id: string): Pessoa | undefined {
-  return pessoas.find((p) => p.id === id);
 }
 
 export function createPessoa(input: Omit<Pessoa, "id" | "criadoEm" | "atualizadoEm">): Pessoa {

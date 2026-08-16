@@ -90,6 +90,3 @@ export const pessoaSchema = z.discriminatedUnion("tipoCadastro", [
     ...baseFields,
   }),
 ]);
-
-export type PessoaFormInput = z.input<typeof pessoaSchema>;
-export type PessoaFormOutput = z.output<typeof pessoaSchema>;
