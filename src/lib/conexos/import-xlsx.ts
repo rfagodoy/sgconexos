@@ -89,26 +89,30 @@ const LABEL_TO_ORIGEM: Record<string, OrigemConexo> = {
   Reexibição: "REEXIBICAO",
   reexibição: "REEXIBICAO",
   REEXIBICAO: "REEXIBICAO",
-  Importação: "IMPORTACAO",
-  importação: "IMPORTACAO",
-  IMPORTACAO: "IMPORTACAO",
 };
 
-// Deriva a OrigemConexo base (VENDA/REEXIBICAO/IMPORTACAO) a partir do rótulo da
-// coluna "Origem". Essa coluna é o cadastro "Origem da despesa", que tem
-// variações (ex.: "Reexibição Parcial - Obra", "Reexibição Parcial - Cláusula").
-// Casa primeiro pelo rótulo exato (compatibilidade) e depois por termo — mesma
-// regra do display (columns-sql.ts / resolveOrigemDespesa em derive.ts). O
-// próprio origemDespesaId continua sendo resolvido/criado via LOOKUP_FIELDS.
+/**
+ * Deriva a origem base (VENDA/REEXIBICAO) do rótulo da coluna "Origem". Essa
+ * coluna é o cadastro "Origem da despesa", que tem variações (ex.: "Reexibição
+ * Parcial - Obra", "Reexibição Parcial - Cláusula"). Casa primeiro pelo rótulo
+ * exato e depois por termo — mesma regra do display (columns-sql.ts /
+ * resolveOrigemDespesa em derive.ts). O próprio origemDespesaId continua sendo
+ * resolvido/criado via LOOKUP_FIELDS.
+ *
+ * Devolve `undefined` quando o rótulo não permite decidir. NÃO existe mais um
+ * palpite padrão: antes o indeciso virava "IMPORTACAO", uma origem que não
+ * pertencia a lado nenhum e da qual as colunas unificadas não têm como se
+ * resolver. Quem chama transforma o `undefined` em PENDÊNCIA — errar o lado em
+ * silêncio muda o cálculo de venda do conexo.
+ */
 function resolveOrigemBase(label: string): OrigemConexo | undefined {
   const exact = LABEL_TO_ORIGEM[label];
   if (exact) return exact;
-  // Os termos "venda"/"reexib"/"importa" já são substrings ASCII dos rótulos
-  // (mesmo acentuados), então basta comparar em minúsculas.
+  // Os termos "venda"/"reexib" já são substrings ASCII dos rótulos (mesmo
+  // acentuados), então basta comparar em minúsculas.
   const norm = label.toLowerCase();
   if (norm.includes("venda")) return "VENDA";
   if (norm.includes("reexib")) return "REEXIBICAO";
-  if (norm.includes("importa")) return "IMPORTACAO";
   return undefined;
 }
 
@@ -265,18 +269,28 @@ export function origemBaseDeRotulo(label: string): OrigemConexo | undefined {
  */
 export function dadosPessoaDeCelulas(
   celulas: Record<string, string>,
-  prefixo: "participante" | "empresaContratada",
+  prefixo: "participante" | "contratada",
   nome: string,
 ): PessoaImport {
   const get = (sufixo: string) => (celulas[`${prefixo}${sufixo}`] ?? "").trim();
   const u = (s: string) => (s ? s : undefined);
   const tel = (s: string) => (s ? splitTelefones(s) : undefined);
+  const cnpj = u(get("Cnpj"));
+  const cpf = u(get("Cpf"));
+  const numeroIdentificacao = u(get("NumeroIdentificacao"));
   return {
     nome,
-    tipoCadastro: parseTipoCadastro(get("TipoCadastro")),
-    cnpj: u(get("Cnpj")),
-    cpf: u(get("Cpf")),
-    numeroIdentificacao: u(get("NumeroIdentificacao")),
+    // Sem a coluna "Tipo de cadastro", o tipo sai do DOCUMENTO que veio. Antes
+    // caía num padrão fixo PJ_BRASILEIRA lá na gravação, e uma pessoa física
+    // com CPF era cadastrada como pessoa jurídica — errado na tela e, pior, na
+    // chave de deduplicação, que é montada por TIPO + documento: a mesma pessoa
+    // voltava a ser criada na carga seguinte.
+    tipoCadastro:
+      parseTipoCadastro(get("TipoCadastro")) ??
+      (cnpj ? "PJ_BRASILEIRA" : cpf ? "PF_BRASILEIRA" : undefined),
+    cnpj,
+    cpf,
+    numeroIdentificacao,
     codigoSap: u(get("CodigoSap")),
     email: u(get("Email")),
     dataNascimento: u(parseDateISO(get("DataNascimento")) ?? ""),
@@ -293,7 +307,7 @@ export function dadosPessoaDeCelulas(
  */
 export function dedupKeyDeCelulas(
   celulas: Record<string, string>,
-  prefixo: "participante" | "empresaContratada",
+  prefixo: "participante" | "contratada",
   nome: string,
 ): string {
   const get = (sufixo: string) => (celulas[`${prefixo}${sufixo}`] ?? "").trim();
@@ -699,7 +713,7 @@ export async function parseAndImportXLSX(
   const dataInicioExibicaoColIdx = fieldIds.findIndex((f) => f === "dataInicioExibicao");
   const dataFimExibicaoColIdx = fieldIds.findIndex((f) => f === "dataFimExibicao");
   const totalPagoElencoColIdx = fieldIds.findIndex((f) => f === "totalPagoElenco");
-  const empresaColIdx = fieldIds.findIndex((f) => f === "empresaContratada");
+  const empresaColIdx = fieldIds.findIndex((f) => f === "contratada");
   // Índice coluna→posição (1 vez) para leitura dos campos de pessoa por prefixo.
   const colIdx = new Map(fieldIds.map((f, i) => [f, i] as const));
 
@@ -826,11 +840,11 @@ export async function parseAndImportXLSX(
         let empresaPessoa: PessoaResolution | undefined;
         if (empresaNome) {
           empresaPessoa = resolvePessoaImport(
-            readPessoaImport(row, colIdx, empresaColIdx, "empresaContratada"),
+            readPessoaImport(row, colIdx, empresaColIdx, "contratada"),
             pessoaByKey,
             rowIndex,
             fieldIds,
-            "empresaContratada",
+            "contratada",
             issues,
           );
           if (!empresaPessoa) hasError = true;
@@ -844,7 +858,7 @@ export async function parseAndImportXLSX(
             fieldId: "origemLabel",
             message:
               `Origem "${origemLabel}" inválida. Deve ser um valor de "Origem da despesa" ` +
-              `baseado em Venda, Reexibição (ex.: "Reexibição Parcial - Obra") ou Importação.`,
+              `baseado em Venda ou em Reexibição (ex.: "Reexibição Parcial - Obra").`,
           });
           hasError = true;
         }

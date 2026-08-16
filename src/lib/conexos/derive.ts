@@ -35,7 +35,10 @@ export interface ConexoRow {
   produto: string;
   tipoObra: string;
   numeroCapitulos: number | null;
+  /** Valor EFETIVO: exceção do conexo quando existe, senão o do produto. */
   totalPagoElenco: number | null;
+  /** Valor do produto, sempre — o "herdado" exibido na dica da célula. */
+  totalPagoElencoProduto: number | null;
   dataInicioGravacao: string | null;
   dataFimGravacao: string | null;
   dataInicioExibicao: string | null;
@@ -46,13 +49,22 @@ export interface ConexoRow {
   numeroContratoSUse: string;
   // Partes do contrato — UNIFICADAS entre Venda e SA (Venda tem precedência).
   contratante: string;
+  /** Contratada e o cadastro dela — ver `partePessoaCols` em columns-sql.ts. */
   contratada: string;
+  contratadaTipoCadastro: string;
+  contratadaCnpj: string;
+  contratadaCpf: string;
+  contratadaNumeroIdentificacao: string;
+  contratadaCodigoSap: string;
+  contratadaEmail: string;
+  contratadaDataNascimento: string;
+  contratadaFalecido: string;
+  contratadaTelefoneCelular: string;
+  contratadaTelefoneFixo: string;
   interveniente: string;
   contratoSaTipo: string;
   contratoSaInicioVigencia: string | null;
   contratoSaTerminoVigencia: string | null;
-  contratoSaDataAssinatura: string | null;
-  contratoSaMoeda: string;
   contratoSaIndice: string;
   contratoSaPais: string;
   contratoSaPercReexibicao: number | null;
@@ -75,28 +87,12 @@ export interface ConexoRow {
   considerarFuncao: string;
   papel: string;
 
-  // ── EMPRESA CONTRATADA ────────────────────────────────────────────────────
-  empresaContratada: string;
-  empresaContratadaTipoCadastro: string;
-  empresaContratadaCnpj: string;
-  empresaContratadaCpf: string;
-  empresaContratadaNumeroIdentificacao: string;
-  empresaContratadaCodigoSap: string;
-  empresaContratadaEmail: string;
-  empresaContratadaDataNascimento: string;
-  empresaContratadaFalecido: string;
-  empresaContratadaTelefoneCelular: string;
-  empresaContratadaTelefoneFixo: string;
-
   // ── CONTRATO VENDA ────────────────────────────────────────────────────────
   contratoVendaInstrumento: string;
   contratoVendaNumeroSUse: string;
   contratoVendaTipo: string;
   contratoVendaInicioVigencia: string | null;
   contratoVendaTerminoVigencia: string | null;
-  contratoVendaDataAssinatura: string | null;
-  contratoVendaMoeda: string;
-  contratoVendaIndice: string;
   contratoVendaPais: string;
   contratoVendaVendaBruta: number | null;
   contratoVendaTaxaConversao: number | null;
@@ -107,19 +103,23 @@ export interface ConexoRow {
   contratoVendaPercVendaParcial: number | null;
   contratoVendaObservacoes: string;
 
-  // ── LICENCIAMENTO ─────────────────────────────────────────────────────────
-  licenciamentoOrcamento: string;
-  licenciamentoOrdem: string;
-  licenciamentoDataBase: string | null;
-  licenciamentoObservacoes: string;
+  /** Moeda do contrato (Venda tem precedência; senão Serviços Artísticos). */
+  moeda: string;
 
-  // ── REEXIBIÇÃO ────────────────────────────────────────────────────────────
+  /** Data de assinatura do contrato — mesma precedência da Moeda. */
+  dataAssinatura: string | null;
+
+  // ── LICENCIAMENTO / REEXIBIÇÃO (unificados pela origem) ───────────────────
+  // Venda lê do licenciamento; reexibição lê da reexibição. Espelha `LADO` em
+  // columns-sql.ts, que faz a mesma escolha em T-SQL.
+  orcamento: string;
+  ordem: string;
+  dataBase: string | null;
+  observacoes: string;
+
+  // ── REEXIBIÇÃO (sem par do lado da venda) ─────────────────────────────────
   dataReexibicao: string | null;
   capitulosReexibidos: number | null;
-  reexibicaoDataBase: string | null;
-  reexibicaoOrcamento: string;
-  reexibicaoOrdem: string;
-  reexibicaoObservacoes: string;
 
   // ── CONEXO / MANUTENÇÃO ────────────────────────────────────────────────────
   situacao: string;
@@ -172,14 +172,14 @@ const nameOf = (list: LookupItem[], id?: string) =>
  * Resolve o valor da coluna "Origem" a partir do cadastro "Origem da despesa".
  * 1. Usa o vínculo explícito (origemDespesaId) quando existir;
  * 2. senão, deriva da origem técnica do conexo, buscando o item de cadastro
- *    correspondente (Venda / Reexibição / Importação);
+ *    correspondente (Venda / Reexibição);
  * 3. por fim, cai no rótulo padrão para nunca exibir vazio.
  */
 function resolveOrigemDespesa(c: Conexo, list: LookupItem[], fallbackLabel: string): string {
   const byId = nameOf(list, c.origemDespesaId);
   if (byId) return byId;
 
-  const termo = c.origem === "VENDA" ? "venda" : c.origem === "REEXIBICAO" ? "reexib" : "importa";
+  const termo = c.origem === "VENDA" ? "venda" : "reexib";
   const norm = (s: string) => s.toLowerCase();
   const exato = list.find((l) => norm(l.nome) === fallbackLabel.toLowerCase());
   if (exato) return exato.nome;
@@ -225,7 +225,6 @@ export function buildRow(
   const produto = idx.produtos.get(c.produtoId);
   const contrato = c.contratoId ? idx.contratos.get(c.contratoId) : undefined;
   const pessoa = c.pessoaId ? idx.pessoas.get(c.pessoaId) : undefined;
-  const empContratada = c.empresaContratadaId ? idx.pessoas.get(c.empresaContratadaId) : undefined;
   const funcao = c.funcaoId ? idx.funcoes.get(c.funcaoId) : undefined;
   const tipoObra = produto?.tipoObraId ? idx.tiposObra.get(produto.tipoObraId) : undefined;
 
@@ -248,10 +247,21 @@ export function buildRow(
 
   // Nome da pessoa de uma parte do contrato por papel (Contratante/Contratada/
   // Interveniente). Espelha as subqueries SQL de columns-sql.ts (PARTE).
-  const parteNome = (ctr: Contrato | undefined, papel: ParteContratoPapel) => {
+  const partePessoa = (ctr: Contrato | undefined, papel: ParteContratoPapel) => {
     const parte = ctr?.partes.find((p) => p.papel === papel);
-    return parte ? (idx.pessoas.get(parte.pessoaId)?.nome ?? "") : "";
+    return parte ? idx.pessoas.get(parte.pessoaId) : undefined;
   };
+  const parteNome = (ctr: Contrato | undefined, papel: ParteContratoPapel) =>
+    partePessoa(ctr, papel)?.nome ?? "";
+  /**
+   * A PESSOA da parte unificada — o lado é escolhido uma vez (pelo nome) e vale
+   * para todos os campos. Espelha `PARTE_CAMPO` em columns-sql.ts; ler cada
+   * campo com sua própria precedência misturaria duas pessoas.
+   */
+  const parteUnificadaPessoa = (papel: ParteContratoPapel) =>
+    parteNome(contratoVenda, papel)
+      ? partePessoa(contratoVenda, papel)
+      : partePessoa(contrato, papel);
   const tipoLabel = (ctr: Contrato | undefined) =>
     ctr ? (TIPO_CONTRATO_LABEL[ctr.tipoContrato] ?? "") : "";
   // Parte unificada: contrato de Venda tem precedência; senão, o de SA.
@@ -260,8 +270,8 @@ export function buildRow(
 
   const produtoTitulo = produto?.titulo ?? "—";
 
-  const origemLabel =
-    c.origem === "VENDA" ? "Venda" : c.origem === "REEXIBICAO" ? "Reexibição" : "Importação";
+  const ehVenda = c.origem === "VENDA";
+  const origemLabel = ehVenda ? "Venda" : "Reexibição";
 
   const situacaoNome = nameOf(deps.situacoes, c.situacaoPagamentoId);
   const origemDespesaNome = resolveOrigemDespesa(c, deps.origemDespesa, origemLabel);
@@ -301,7 +311,11 @@ export function buildRow(
     produto: produto?.titulo ?? "",
     tipoObra: tipoObra?.nome ?? "",
     numeroCapitulos: produto?.numeroCapitulos ?? null,
-    totalPagoElenco: produto?.totalPagoElenco ?? null,
+    // Mesma precedência do cálculo (ver `totalPagoElenco` passado a
+    // computeCalculados acima) e do COALESCE em columns-sql.ts. Antes esta
+    // linha lia só o produto, e a célula divergia da fórmula que a usava.
+    totalPagoElenco: c.totalPagoAplicacaoElenco ?? produto?.totalPagoElenco ?? null,
+    totalPagoElencoProduto: produto?.totalPagoElenco ?? null,
     dataInicioGravacao: c.dataInicioGravacao ?? produto?.dataInicioGravacao ?? null,
     dataFimGravacao: produto?.dataFimGravacao ?? null,
     dataInicioExibicao: produto?.dataInicioExibicao ?? null,
@@ -311,12 +325,25 @@ export function buildRow(
     numeroContratoSUse: contrato?.numeroContratoSUse ?? "",
     contratante: parteUnificada("CONTRATANTE"),
     contratada: parteUnificada("CONTRATADA"),
+    ...(() => {
+      const p = parteUnificadaPessoa("CONTRATADA");
+      return {
+        contratadaTipoCadastro: p ? TIPO_CADASTRO_BADGE[p.tipoCadastro] : "",
+        contratadaCnpj: p?.cnpj ?? "",
+        contratadaCpf: p?.cpf ?? "",
+        contratadaNumeroIdentificacao: p?.numeroIdentificacao ?? "",
+        contratadaCodigoSap: p?.codigoSap ?? "",
+        contratadaEmail: p?.email ?? "",
+        contratadaDataNascimento: p?.dataNascimento ?? "",
+        contratadaFalecido: p?.participanteFalecido ?? "",
+        contratadaTelefoneCelular: (p?.telefonesCelular ?? []).join(", "),
+        contratadaTelefoneFixo: (p?.telefonesFixo ?? []).join(", "),
+      };
+    })(),
     interveniente: parteUnificada("INTERVENIENTE"),
     contratoSaTipo: tipoLabel(contrato),
     contratoSaInicioVigencia: contrato?.inicioVigencia || null,
     contratoSaTerminoVigencia: contrato?.terminoVigencia || null,
-    contratoSaDataAssinatura: contrato?.dataAssinatura || null,
-    contratoSaMoeda: nameOf(deps.moedas, contrato?.moedaId),
     contratoSaIndice: nameOf(deps.indices, contrato?.indiceReajusteId),
     contratoSaPais: nameOf(deps.paises, contrato?.paisOrigemId),
     contratoSaPercReexibicao: contrato?.financeiroServicos?.percentualSobreReexibicao ?? null,
@@ -346,28 +373,11 @@ export function buildRow(
             : "",
     papel: c.papel ?? "",
 
-    empresaContratada: empContratada?.nome ?? "",
-    empresaContratadaTipoCadastro: empContratada
-      ? TIPO_CADASTRO_BADGE[empContratada.tipoCadastro]
-      : "",
-    empresaContratadaCnpj: empContratada?.cnpj ?? "",
-    empresaContratadaCpf: empContratada?.cpf ?? "",
-    empresaContratadaNumeroIdentificacao: empContratada?.numeroIdentificacao ?? "",
-    empresaContratadaCodigoSap: empContratada?.codigoSap ?? "",
-    empresaContratadaEmail: empContratada?.email ?? "",
-    empresaContratadaDataNascimento: empContratada?.dataNascimento ?? "",
-    empresaContratadaFalecido: empContratada?.participanteFalecido ?? "",
-    empresaContratadaTelefoneCelular: (empContratada?.telefonesCelular ?? []).join(", "),
-    empresaContratadaTelefoneFixo: (empContratada?.telefonesFixo ?? []).join(", "),
-
     contratoVendaInstrumento: contratoVenda?.instrumentoLicenciamento ?? "",
     contratoVendaNumeroSUse: contratoVenda?.numeroContratoSUseLicenciamento ?? "",
     contratoVendaTipo: tipoLabel(contratoVenda),
     contratoVendaInicioVigencia: contratoVenda?.inicioVigencia || null,
     contratoVendaTerminoVigencia: contratoVenda?.terminoVigencia || null,
-    contratoVendaDataAssinatura: contratoVenda?.dataAssinatura || null,
-    contratoVendaMoeda: nameOf(deps.moedas, contratoVenda?.moedaId),
-    contratoVendaIndice: nameOf(deps.indices, contratoVenda?.indiceReajusteId),
     contratoVendaPais: nameOf(deps.paises, contratoVenda?.paisOrigemId),
     contratoVendaVendaBruta: contratoVenda?.financeiroVenda?.vendaBruta ?? null,
     contratoVendaTaxaConversao: contratoVenda?.financeiroVenda?.taxaConversao ?? null,
@@ -379,17 +389,25 @@ export function buildRow(
       contratoVenda?.financeiroVenda?.percentualSobreVendaParcial ?? null,
     contratoVendaObservacoes: contratoVenda?.observacoes ?? "",
 
-    licenciamentoOrcamento: nameOf(deps.orcamentos, licenciamento?.orcamentoId),
-    licenciamentoOrdem: licenciamento?.ordem ?? "",
-    licenciamentoDataBase: licenciamento?.dataBase ?? null,
-    licenciamentoObservacoes: licenciamento?.observacoes ?? "",
+    // Moeda e Data de assinatura são do CONTRATO: precedência do de Venda,
+    // caindo no de SA — mesma regra de contratante/contratada. Espelham os
+    // COALESCE de columns-sql.ts.
+    moeda: nameOf(deps.moedas, contratoVenda?.moedaId ?? contrato?.moedaId),
+    dataAssinatura: contratoVenda?.dataAssinatura || contrato?.dataAssinatura || null,
+
+    // Unificados: o lado é escolhido pela origem, nunca pelo que está
+    // preenchido — um conexo de venda com reexibição pendurada por engano
+    // continua lendo o licenciamento, que é o seu lado.
+    orcamento: nameOf(
+      deps.orcamentos,
+      ehVenda ? licenciamento?.orcamentoId : reexibicao?.orcamentoId,
+    ),
+    ordem: (ehVenda ? licenciamento?.ordem : reexibicao?.ordem) ?? "",
+    dataBase: (ehVenda ? licenciamento?.dataBase : reexibicao?.dataBase) ?? null,
+    observacoes: (ehVenda ? licenciamento?.observacoes : reexibicao?.observacoes) ?? "",
 
     dataReexibicao: reexibicao?.data ?? null,
     capitulosReexibidos: reexibicao?.capitulosReexibidos ?? null,
-    reexibicaoDataBase: reexibicao?.dataBase ?? null,
-    reexibicaoOrcamento: nameOf(deps.orcamentos, reexibicao?.orcamentoId),
-    reexibicaoOrdem: reexibicao?.ordem ?? "",
-    reexibicaoObservacoes: reexibicao?.observacoes ?? "",
 
     situacao: situacaoNome,
     tipoSolicitacao: nameOf(deps.tiposSolicitacao, c.tipoSolicitacaoId),

@@ -7,7 +7,17 @@
  * Todas as funções tratam:
  * - dados ausentes (retorna null + memória explicando o motivo)
  * - divisão por zero (retorna null + memória)
+ *
+ * ⚠️ NADA AQUI ESTÁ EM USO (verificado em 2026-08-06). De todo o arquivo, só o
+ * TIPO `BaseCalculoTipo` é importado, por actions.ts e types.ts; nenhuma das
+ * funções `calc*` é chamada em lugar nenhum. O cálculo que a tela usa hoje é o
+ * do RF007, em `calculados.ts`, espelhado em T-SQL por `columns-sql.ts`.
+ *
+ * Mantido por ora porque carrega a memória de cálculo passo-a-passo, que não
+ * existe no caminho novo. Se não for aproveitada, o certo é apagar o arquivo e
+ * mover `BaseCalculoTipo`/`BASE_CALCULO_LABEL` para `types.ts`.
  */
+import { arredondar2 } from "@/lib/arredondar";
 
 export type BaseCalculoTipo =
   | "PERC_TOTAL_RETRIBUICOES"
@@ -36,7 +46,8 @@ export interface CalcResult {
 }
 
 const ok = (n: number) => Number.isFinite(n);
-const round2 = (n: number) => Math.round(n * 100) / 100;
+/** Arredondamento do sistema — ver `@/lib/arredondar`. */
+const round2 = arredondar2;
 
 const fmt = (n: number | undefined | null) =>
   n == null || !Number.isFinite(n)

@@ -36,19 +36,27 @@ export function NovoConexoDialog({
   const [pessoaId, setPessoaId] = useState<string>("");
   const [nomeAvulso, setNomeAvulso] = useState<string>("");
   const [papel, setPapel] = useState<string>("");
-  const [origem, setOrigem] = useState<OrigemConexo>("IMPORTACAO");
+  // Sem valor pré-selecionado: a origem decide de qual lado do produto o conexo
+  // lê (licenciamento ou reexibição) e entra no cálculo de venda. Com apenas
+  // duas opções, um padrão silencioso viraria conexo criado no lado errado por
+  // desatenção — então o formulário exige a escolha.
+  const [origem, setOrigem] = useState<OrigemConexo | "">("");
 
   const reset = () => {
     setProdutoId("");
     setPessoaId("");
     setNomeAvulso("");
     setPapel("");
-    setOrigem("IMPORTACAO");
+    setOrigem("");
   };
 
   const submit = async () => {
     if (!produtoId) {
       window.alert("Selecione um produto.");
+      return;
+    }
+    if (!origem) {
+      window.alert("Selecione a origem do conexo: Venda ou Reexibição.");
       return;
     }
     const c = await createConexoManual({
@@ -81,12 +89,11 @@ export function NovoConexoDialog({
             <Label className="text-xs">Origem</Label>
             <Select value={origem} onValueChange={(v) => setOrigem(v as OrigemConexo)}>
               <SelectTrigger>
-                <SelectValue />
+                <SelectValue placeholder="Selecione…" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="VENDA">Venda</SelectItem>
                 <SelectItem value="REEXIBICAO">Reexibição</SelectItem>
-                <SelectItem value="IMPORTACAO">Importação / Manual</SelectItem>
               </SelectContent>
             </Select>
           </div>

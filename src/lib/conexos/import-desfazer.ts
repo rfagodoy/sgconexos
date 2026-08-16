@@ -1,0 +1,110 @@
+/**
+ * Desfazer de uma importação — a implementação única, usada pela tela de
+ * Auditoria e pelo `scripts/importar-planilha.ts --desfazer`.
+ *
+ * Vivia só dentro do script. Ao ligar o botão na tela, copiar a lógica criaria
+ * duas versões do que é uma operação destrutiva e sem volta; ela mora aqui e os
+ * dois caminhos chamam a mesma função.
+ *
+ * ⚠️ A ORDEM importa e não é arbitrária:
+ *
+ *   1. Restaurar as ATUALIZAÇÕES antes de apagar o que foi criado. Uma
+ *      atualização pode ter apontado um conexo para um lookup novo; restaurar
+ *      primeiro é o que libera a remoção desse lookup adiante.
+ *   2. Apagar filho antes de pai (conexos → elenco/licenciamento/reexibição →
+ *      produtos; partes → contratos), senão a chave estrangeira recusa.
+ *   3. Recalcular no fim. O desfazer restaura VALORES DE INSUMO, e as colunas
+ *      `calc_*` derivadas deles continuariam com o resultado da carga desfeita.
+ *
+ * Só os mapas de "novo" são consultados (`conexoNovo`, `produtoNovo`,
+ * `contratoNovo`, `pessoaNova`, `lookupNovo`). Os mapas de RESOLUÇÃO apontam
+ * também para registros que já existiam antes da carga — usá-los aqui apagaria
+ * cadastro alheio.
+ */
+import { execute, queryOne } from "@/db/client";
+import { desfazerAtualizacoes } from "./import-atualizacao";
+import { recalcularConexos } from "./recalculo";
+
+export interface ResultadoDesfazer {
+  conexos: number;
+  produtos: number;
+  contratos: number;
+  pessoas: number;
+  lookups: number;
+  camposRestaurados: number;
+  registrosRestaurados: number;
+  recalculados: number;
+}
+
+/** Tabelas de lookup que a carga pode ter criado, na chave `lookupNovo`. */
+const LOOKUPS = [
+  "funcoes",
+  "tipos_obra",
+  "orcamento",
+  "moedas",
+  "paises",
+  "indices_reajuste",
+] as const;
+
+/**
+ * O rastro de uma carga sobrevive? Sem `conexos_import` não há mapa (a FK é
+ * ON DELETE CASCADE), e sem mapa não há como saber o que a carga criou.
+ *
+ * Isso acontece de verdade: a manutenção do ambiente limpa o staging, e o log
+ * de auditoria continua lá. A tela precisa saber disso ANTES de oferecer o
+ * botão, em vez de descobrir no meio da operação.
+ */
+export async function podeDesfazer(importId: string): Promise<boolean> {
+  const r = await queryOne<{ n: number }>(
+    `select count(*) as n from conexos_import where id = @p0`,
+    [importId],
+  );
+  return Number(r?.n ?? 0) > 0;
+}
+
+export async function desfazerImportacaoCompleta(importId: string): Promise<ResultadoDesfazer> {
+  const novos = (tipo: string) =>
+    `select valor from conexos_import_mapa where import_id = @p0 and tipo = '${tipo}'`;
+  const apagar = (sql: string) => execute(sql, [importId]);
+
+  // 1. Atualizações primeiro — ver o cabeçalho.
+  const rev = await desfazerAtualizacoes(importId);
+
+  // 2. O que a carga criou, de filho para pai.
+  const conexos = await apagar(`delete from conexos where id in (${novos("conexoNovo")})`);
+  for (const t of ["elenco_items", "licenciamentos", "reexibicoes"]) {
+    await apagar(`delete from ${t} where produto_id in (${novos("produtoNovo")})`);
+  }
+  const produtos = await apagar(`delete from produtos where id in (${novos("produtoNovo")})`);
+  await apagar(`delete from contrato_partes where contrato_id in (${novos("contratoNovo")})`);
+  const contratos = await apagar(`delete from contratos where id in (${novos("contratoNovo")})`);
+  const pessoas = await apagar(`delete from pessoas where id in (${novos("pessoaNova")})`);
+
+  let lookups = 0;
+  for (const t of LOOKUPS) {
+    lookups += await apagar(
+      `delete from ${t} where id in (select chave from conexos_import_mapa
+         where import_id = @p0 and tipo = 'lookupNovo' and valor = '${t}')`,
+    );
+  }
+
+  // Apagar o cabeçalho leva o staging junto (FK em cascata). O rastro de
+  // ALTERAÇÕES não vai: `conexos_import_alteracoes` é sem FK de propósito, e
+  // `desfazerAtualizacoes` já o consumiu acima.
+  await execute(`delete from conexos_import where id = @p0`, [importId]);
+
+  // 3. Recálculo. Escopo "todos" porque o insumo restaurado pode pertencer a um
+  //    contrato ou produto compartilhado com conexos que não estavam na carga.
+  const recalculados = await recalcularConexos({ tipo: "todos" });
+
+  return {
+    conexos,
+    produtos,
+    contratos,
+    pessoas,
+    lookups,
+    camposRestaurados: rev.campos,
+    registrosRestaurados: rev.registros,
+    recalculados,
+  };
+}

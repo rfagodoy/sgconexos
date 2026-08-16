@@ -46,19 +46,25 @@ function novoImportId(): string {
 export interface ResumoImportacao {
   importId: string;
   totalLinhas: number;
-  /** Linhas sem ID → inclusão. */
+  /** Linhas sem ID → inclusão com id da sequence. */
   inclusoes: number;
-  /** Linhas com ID preenchido → atualização. */
+  /** Linhas com ID que JÁ existe → atualização. */
   atualizacoes: number;
-  /** Linhas cujo ID não existe no banco (erro). */
-  idsDesconhecidos: number;
+  /** Linhas com ID que NÃO existe → inclusão preservando o id informado. */
+  inclusoesComId: number;
   /** Entidades que a carga vai criar (contagens distintas). */
   produtosNovos: number;
   pessoasNovas: number;
   /** Primeiras pendências, para exibição. */
   pendencias: Array<{ linha: number; campo?: string; mensagem: string }>;
   totalPendencias: number;
-  /** Linhas com ID preenchido (atualização) — recusadas nesta versão. */
+  /**
+   * Linhas que vão ALTERAR dado existente. É o número que a tela usa no aviso, e
+   * hoje é igual a `atualizacoes`: id inexistente virou inclusão e não altera
+   * nada. O campo continua separado porque o aviso fala de risco, não de
+   * roteamento — se amanhã outra situação passar a alterar registro, ela entra
+   * aqui sem mexer na contagem de atualizações.
+   */
   atualizacoesPedidas: number;
   /** Prévia das primeiras linhas. */
   previa: Array<{ linha: number; produto: string; participante: string; origem: string }>;
@@ -105,6 +111,7 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
     const caminho = join(dir, "carga.xlsx");
     await writeFile(caminho, bytes);
 
+    const tLeitura = Date.now();
     try {
       const r = await lerPlanilhaParaStaging(caminho, importId);
       if (r.erro) {
@@ -117,7 +124,7 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
           totalLinhas: 0,
           inclusoes: 0,
           atualizacoes: 0,
-          idsDesconhecidos: 0,
+          inclusoesComId: 0,
           produtosNovos: 0,
           pessoasNovas: 0,
           pendencias: [],
@@ -127,7 +134,12 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
           erro: r.erro,
         };
       }
-      await execute(`update conexos_import set status = 'PRONTA' where id = @p0`, [importId]);
+      // A duração da LEITURA fica guardada para a aplicação somá-la depois. O
+      // tempo entre as duas fases é do usuário revisando o diálogo e não entra.
+      await execute(
+        `update conexos_import set status = 'PRONTA', leitura_ms = @p1 where id = @p0`,
+        [importId, Date.now() - tLeitura],
+      );
       return await montarResumo(importId);
     } catch (err) {
       await execute(`update conexos_import set status = 'ERRO', mensagem = @p1 where id = @p0`, [
@@ -150,15 +162,18 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
     [importId],
   );
 
+  // Três destinos, não dois. Id preenchido que não existe no banco deixou de ser
+  // erro: vira inclusão COM aquele id (carga histórica preserva a numeração do
+  // sistema legado). Ver `aplicarConexos`.
   const cont = await queryOne<{
     inclusoes: number;
     atualizacoes: number;
-    ids_desconhecidos: number;
+    inclusoes_com_id: number;
   }>(
     `select
        sum(case when l.conexo_id is null then 1 else 0 end) as inclusoes,
        sum(case when l.conexo_id is not null and c.id is not null then 1 else 0 end) as atualizacoes,
-       sum(case when l.conexo_id is not null and c.id is null then 1 else 0 end) as ids_desconhecidos
+       sum(case when l.conexo_id is not null and c.id is null then 1 else 0 end) as inclusoes_com_id
      from conexos_import_linhas l
      left join conexos c on c.id = l.conexo_id
      where l.import_id = @p0`,
@@ -215,8 +230,8 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
     totalLinhas: Number(cab?.total_linhas ?? 0),
     inclusoes: Number(cont?.inclusoes ?? 0),
     atualizacoes: Number(cont?.atualizacoes ?? 0),
-    atualizacoesPedidas: Number(cont?.atualizacoes ?? 0) + Number(cont?.ids_desconhecidos ?? 0),
-    idsDesconhecidos: Number(cont?.ids_desconhecidos ?? 0),
+    atualizacoesPedidas: Number(cont?.atualizacoes ?? 0),
+    inclusoesComId: Number(cont?.inclusoes_com_id ?? 0),
     produtosNovos: Number(novos?.produtos_novos ?? 0),
     pessoasNovas: Number(novos?.pessoas_novas ?? 0),
     pendencias: pend.map((p) => ({
@@ -249,17 +264,27 @@ export interface ResultadoAplicacao {
   produtos: number;
   ignorados: number;
   pendencias: number;
+  /** Conexos ATUALIZADOS (linhas com ID preenchido) e campos gravados. */
+  atualizados: number;
+  camposAtualizados: number;
+  /** Registros de cadastro COMPARTILHADO alterados por atualização. */
+  produtosAlterados: number;
+  pessoasAlteradas: number;
+  funcoesAlteradas: number;
+  /** Linhas de atualização cujo ID não existe — não aplicadas. */
+  idsDesconhecidos: number;
   /** Preenchido quando a carga é recusada; nada foi gravado. */
   recusa?: string;
 }
 
 /**
- * Aplica uma importação já lida para o staging.
+ * Aplica uma importação já lida para o staging: primeiro as INCLUSÕES, depois
+ * as ATUALIZAÇÕES (linhas com ID de conexo preenchido).
  *
- * Só processa INCLUSÕES. Linhas com ID preenchido (atualização) fazem a carga
- * ser RECUSADA por inteiro, com a contagem no aviso — o roteamento de célula
- * para a entidade de origem ainda não existe no servidor, e aplicar só metade
- * do arquivo em silêncio seria pior que recusar.
+ * As atualizações vão por último de propósito — as inclusões já criaram
+ * produtos, contratos e lookups que uma linha de atualização pode citar. Cada
+ * campo alterado deixa rastro em `conexos_import_alteracoes`, que é o que
+ * permite reverter depois.
  */
 export const aplicarImportacao = createServerFn({ method: "POST" })
   .validator(
@@ -270,10 +295,12 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }): Promise<ResultadoAplicacao> => {
+    const tAplicacao = Date.now();
     const { aplicarPessoas, aplicarLookups } = await import("./import-apply");
     const { aplicarContratos } = await import("./import-contratos");
     const { aplicarProdutos } = await import("./import-produtos");
     const { aplicarConexos } = await import("./import-conexos");
+    const { aplicarAtualizacoes } = await import("./import-atualizacao");
 
     const vazio = {
       ok: false,
@@ -283,6 +310,12 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
       produtos: 0,
       ignorados: 0,
       pendencias: 0,
+      atualizados: 0,
+      camposAtualizados: 0,
+      produtosAlterados: 0,
+      pessoasAlteradas: 0,
+      funcoesAlteradas: 0,
+      idsDesconhecidos: 0,
     };
 
     const cab = await queryOne<{
@@ -290,31 +323,14 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
       arquivo_nome: string | null;
       arquivo_tamanho: number | null;
       arquivo_hash: string | null;
+      leitura_ms: number | null;
     }>(
-      `select status, arquivo_nome, arquivo_tamanho, arquivo_hash from conexos_import where id = @p0`,
+      `select status, arquivo_nome, arquivo_tamanho, arquivo_hash, leitura_ms
+         from conexos_import where id = @p0`,
       [data.importId],
     );
     if (!cab) return { ...vazio, recusa: "Importação não encontrada." };
     if (cab.status === "APLICADA") return { ...vazio, recusa: "Esta importação já foi aplicada." };
-
-    const atualizacoes = Number(
-      (
-        await queryOne<{ n: number }>(
-          `select count(*) as n from conexos_import_linhas
-            where import_id = @p0 and conexo_id is not null`,
-          [data.importId],
-        )
-      )?.n ?? 0,
-    );
-    if (atualizacoes > 0) {
-      return {
-        ...vazio,
-        recusa:
-          `A planilha tem ${atualizacoes.toLocaleString("pt-BR")} linha(s) com ID preenchido ` +
-          `(atualização de conexo existente). Esta versão importa apenas INCLUSÕES. ` +
-          `Remova a coluna ID ou deixe-a em branco para incluir, e refaça a carga.`,
-      };
-    }
 
     const lookups = await aplicarLookups(data.importId);
     if (lookups.funcoesSemConsiderar.length) {
@@ -330,28 +346,67 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     const contratos = await aplicarContratos(data.importId);
     const produtos = await aplicarProdutos(data.importId);
     const conexos = await aplicarConexos(data.importId);
+    const atualizacao = await aplicarAtualizacoes(data.importId);
 
-    // Auditoria: uma linha por carga, no mesmo formato do fluxo antigo.
+    // As colunas `calc_*` são materializadas: o que a carga criou nasce com elas
+    // vazias, e o que ela ATUALIZOU pode ter mudado insumo de conexos que nem
+    // estavam na planilha (um contrato, um produto, uma função). O escopo sai do
+    // rastro da própria carga — ver `recalcularPorImportacao`.
+    const { recalcularPorImportacao } = await import("./recalculo");
+    await recalcularPorImportacao(data.importId);
+
+    // Auditoria: uma linha por carga. Registra também a carga que SÓ atualiza —
+    // antes o log só existia quando havia conexo criado, e uma planilha inteira
+    // de atualizações passava sem deixar rastro na auditoria.
     let auditId: string | undefined;
-    if (conexos.criados > 0) {
+    if (conexos.criados > 0 || atualizacao.linhas > 0) {
+      const cc = atualizacao.cadastrosCompartilhados;
+      const partes: string[] = [];
+      if (conexos.criados > 0) partes.push(`${conexos.criados} conexo(s) criado(s)`);
+      if (atualizacao.linhas > 0)
+        partes.push(
+          `${atualizacao.linhas} conexo(s) atualizado(s) em ${atualizacao.camposAplicados} campo(s)`,
+        );
+      if (cc.produtos || cc.pessoas || cc.funcoes)
+        partes.push(
+          `cadastro compartilhado alterado: ${cc.produtos} produto(s), ` +
+            `${cc.pessoas} pessoa(s), ${cc.funcoes} função(ões)`,
+        );
+      if (atualizacao.idsDesconhecidos > 0)
+        partes.push(
+          `${atualizacao.idsDesconhecidos} linha(s) com ID inexistente que não puderam ser criadas`,
+        );
+
       auditId = `au-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
       await execute(
         `insert into conexos_audit
            (id, produto_id, origem, quantidade, detalhes, criado_em, usuario, usuario_nome,
-            tipo, arquivo_nome, arquivo_tamanho, arquivo_hash, erros, avisos)
+            tipo, arquivo_nome, arquivo_tamanho, arquivo_hash, erros, avisos, duracao_ms,
+            import_id)
          values (@p0, '', 'IMPORTACAO', @p1, @p2, sysdatetimeoffset(), @p3, @p4,
-                 'IMPORTACAO', @p5, @p6, @p7, 0, @p8)`,
+                 @p5, @p6, @p7, @p8, 0, @p9, @p10, @p11)`,
         [
           auditId,
-          conexos.criados,
-          `Importação em massa: ${conexos.criados} conexo(s) criado(s)` +
+          // Conexos AFETADOS (criados + atualizados) — senão uma carga só de
+          // atualização apareceria como zero na grade de auditoria.
+          conexos.criados + atualizacao.linhas,
+          `Importação em massa: ${partes.join("; ")}` +
             (cab.arquivo_nome ? ` — planilha "${cab.arquivo_nome}"` : ""),
           data.usuario ?? null,
           data.usuarioNome ?? null,
+          conexos.criados > 0 ? "IMPORTACAO" : "ATUALIZACAO",
           cab.arquivo_nome,
           cab.arquivo_tamanho,
           cab.arquivo_hash,
-          conexos.problemas,
+          conexos.problemas + atualizacao.camposSemAlvo + atualizacao.camposInvalidos,
+          // Leitura + aplicação. O intervalo entre as duas (usuário revisando o
+          // diálogo) fica de fora: incluí-lo faria o número medir a hesitação
+          // do usuário, não o sistema. Ver migration 007.
+          (cab.leitura_ms ?? 0) + (Date.now() - tAplicacao),
+          // Vínculo com a carga: é por ele que o botão "Desfazer" da Auditoria
+          // encontra o rastro. Casar por hash do arquivo seria ambíguo — a mesma
+          // planilha importada duas vezes gera duas cargas com o mesmo hash.
+          data.importId,
         ],
       );
     }
@@ -366,7 +421,76 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
       contratos: contratos.criados,
       produtos: produtos.criados,
       ignorados: conexos.ignorados,
-      pendencias: conexos.problemas,
+      pendencias: conexos.problemas + atualizacao.camposSemAlvo + atualizacao.camposInvalidos,
+      atualizados: atualizacao.linhas,
+      camposAtualizados: atualizacao.camposAplicados,
+      produtosAlterados: atualizacao.cadastrosCompartilhados.produtos,
+      pessoasAlteradas: atualizacao.cadastrosCompartilhados.pessoas,
+      funcoesAlteradas: atualizacao.cadastrosCompartilhados.funcoes,
+      idsDesconhecidos: atualizacao.idsDesconhecidos,
+    };
+  });
+
+export interface ResultadoDesfazerImportacao {
+  ok: boolean;
+  /** Preenchido quando a operação NÃO acontece — é o texto exibido ao usuário. */
+  recusa?: string;
+  conexos: number;
+  produtos: number;
+  contratos: number;
+  pessoas: number;
+  camposRestaurados: number;
+}
+
+/**
+ * Desfaz uma carga a partir da linha da AUDITORIA.
+ *
+ * As três recusas são verificadas aqui, no servidor, e não só escondendo o
+ * botão: a tela pode estar com dado velho, e esta é uma operação destrutiva sem
+ * volta. O log NÃO é apagado — recebe o carimbo `desfeito_em`, que é o que
+ * barra um segundo desfazer sobre um rastro que já não existe.
+ */
+export const desfazerImportacao = createServerFn({ method: "POST" })
+  .validator(z.object({ auditId: z.string().min(1) }))
+  .handler(async ({ data }): Promise<ResultadoDesfazerImportacao> => {
+    const vazio = { conexos: 0, produtos: 0, contratos: 0, pessoas: 0, camposRestaurados: 0 };
+
+    const log = await queryOne<{ import_id: string | null; desfeito_em: Date | null }>(
+      `select import_id, desfeito_em from conexos_audit where id = @p0`,
+      [data.auditId],
+    );
+    if (!log) return { ...vazio, ok: false, recusa: "Registro de auditoria não encontrado." };
+    if (log.desfeito_em) return { ...vazio, ok: false, recusa: "Esta carga já foi desfeita." };
+    if (!log.import_id)
+      return {
+        ...vazio,
+        ok: false,
+        recusa:
+          "Esta carga é anterior ao registro do vínculo com a importação e não pode ser desfeita pela tela.",
+      };
+
+    const { podeDesfazer, desfazerImportacaoCompleta } = await import("./import-desfazer");
+    if (!(await podeDesfazer(log.import_id)))
+      return {
+        ...vazio,
+        ok: false,
+        recusa:
+          "O rastro desta carga não existe mais (o staging da importação foi limpo). " +
+          "Sem ele não há como saber o que a carga criou.",
+      };
+
+    const r = await desfazerImportacaoCompleta(log.import_id);
+    await execute(`update conexos_audit set desfeito_em = sysdatetimeoffset() where id = @p0`, [
+      data.auditId,
+    ]);
+
+    return {
+      ok: true,
+      conexos: r.conexos,
+      produtos: r.produtos,
+      contratos: r.contratos,
+      pessoas: r.pessoas,
+      camposRestaurados: r.camposRestaurados,
     };
   });
 

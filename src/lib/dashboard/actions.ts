@@ -1,9 +1,20 @@
 import { createServerFn } from "@tanstack/react-start";
 import { query } from "@/db/client";
-import { CONEXO_COLUMNS } from "@/lib/conexos/columns-sql";
+import { CONEXO_COLUMNS, buildApplies } from "@/lib/conexos/columns-sql";
+
+/** Colunas calculadas que o dashboard soma. */
+const COLS_SOMADAS = ["totalPagarReexibicao", "totalPagarVenda", "dcPagos", "dcEmAberto"] as const;
 
 // Junta as tabelas necessárias para as fórmulas RF007 financeiras (subconjunto
 // do JOIN da grade). Aliases (c/p/csa/cv/lic/fn/sp/od/rx) batem com columns-sql.
+//
+// ⚠️ `buildApplies` no fim NÃO é opcional: desde a otimização da grade, as
+// colunas calculadas não são mais expressões independentes — `.expr` devolve uma
+// referência aos níveis de CROSS APPLY (`k3.total_reex`, `k6.dc_pagos`), que só
+// existem se os APPLYs forem emitidos aqui. Sem isso a consulta inteira falha
+// com "The multi-part identifier ... could not be bound" — foi o que deixou este
+// dashboard zerado. Quem usar `CONEXO_COLUMNS[...].expr` tem de emitir os APPLYs
+// das mesmas colunas.
 const FINANCEIRO_FROM = `
   from conexos c
   join produtos p on p.id = c.produto_id
@@ -14,7 +25,8 @@ const FINANCEIRO_FROM = `
   left join contratos cv on cv.id = lic.contrato_id
   left join situacoes_pagamento sp on sp.id = c.situacao_pagamento_id
   left join origem_despesa od on od.id = c.origem_despesa_id
-`;
+${buildApplies(COLS_SOMADAS)}`;
+
 // Somatórias que ESPELHAM as colunas calculadas da tela de Conexos (não os
 // campos brutos armazenados) — garante que o dashboard bata com o grid.
 const S = (colId: string) => `COALESCE(SUM(${CONEXO_COLUMNS[colId].expr}), 0)`;
@@ -25,7 +37,6 @@ export interface DashboardResumo {
   total: number;
   venda: number;
   reexibicao: number;
-  importacao: number;
   totalPagarReex: number;
   totalPagarVenda: number;
   valorPago: number;
@@ -40,7 +51,6 @@ type ResumoRow = {
   total: number;
   venda: number;
   reexibicao: number;
-  importacao: number;
   total_pagar_reex: number;
   total_pagar_venda: number;
   valor_pago: number;
@@ -58,7 +68,6 @@ export const getDashboardResumo = createServerFn({ method: "GET" }).handler(
           COUNT(*)                                                     AS total,
           SUM(CASE WHEN c.origem = 'VENDA'      THEN 1 ELSE 0 END)      AS venda,
           SUM(CASE WHEN c.origem = 'REEXIBICAO' THEN 1 ELSE 0 END)      AS reexibicao,
-          SUM(CASE WHEN c.origem = 'IMPORTACAO' THEN 1 ELSE 0 END)      AS importacao,
           ${S("totalPagarReexibicao")}                                 AS total_pagar_reex,
           ${S("totalPagarVenda")}                                      AS total_pagar_venda,
           ${S("dcPagos")}                                              AS valor_pago,
@@ -77,7 +86,6 @@ export const getDashboardResumo = createServerFn({ method: "GET" }).handler(
       total: Number(r?.total ?? 0),
       venda: Number(r?.venda ?? 0),
       reexibicao: Number(r?.reexibicao ?? 0),
-      importacao: Number(r?.importacao ?? 0),
       totalPagarReex: Number(r?.total_pagar_reex ?? 0),
       totalPagarVenda: Number(r?.total_pagar_venda ?? 0),
       valorPago: Number(r?.valor_pago ?? 0),

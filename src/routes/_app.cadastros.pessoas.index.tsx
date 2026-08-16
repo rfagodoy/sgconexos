@@ -246,6 +246,7 @@ function PessoasListPage() {
       </div>
 
       <DataTable<Pessoa>
+        gridId="pessoas"
         rows={pessoas}
         columns={orderedColumns}
         search={busca}

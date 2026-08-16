@@ -1,12 +1,37 @@
 import type { BaseCalculoTipo } from "./calc";
 
-export type OrigemConexo = "VENDA" | "REEXIBICAO" | "IMPORTACAO";
+/**
+ * Origem do conexo. Só existem DUAS: todo conexo nasce de uma venda ou de uma
+ * reexibição, e é isso que decide de qual entidade do produto ele lê
+ * (licenciamento ou reexibição) — ver as colunas unificadas em columns-sql.ts.
+ *
+ * Havia uma terceira, `IMPORTACAO`, usada como vala comum: era o padrão da
+ * importação histórica e da criação manual. Um conexo com essa origem não
+ * pertencia a nenhum dos dois lados, então as colunas unificadas não teriam de
+ * onde se resolver. Ela saiu; a importação agora EXIGE a coluna Origem e recusa
+ * a linha que não permita decidir.
+ *
+ * ⚠️ Não confundir com `conexos_audit.tipo`, que também tem um valor
+ * "IMPORTACAO" — lá significa "esta carga veio de planilha" e continua valendo.
+ */
+export type OrigemConexo = "VENDA" | "REEXIBICAO";
 
 export const ORIGEM_CONEXO_LABEL: Record<OrigemConexo, string> = {
   VENDA: "Venda",
   REEXIBICAO: "Reexibição",
-  IMPORTACAO: "Importação",
 };
+
+/**
+ * Origem de um REGISTRO DE AUDITORIA — vocabulário próprio, não é a origem de um
+ * conexo.
+ *
+ * Uma geração audita um lote de venda ou de reexibição, e aí os dois valores
+ * coincidem com `OrigemConexo`. Já uma importação em massa afeta conexos dos
+ * dois lados de uma vez: o registro de lote não tem origem de conexo, e usa
+ * `IMPORTACAO` para dizer "veio de planilha". Não é exibido na grade de
+ * auditoria (que mostra Quando/Quem/Tipo/Duração); serve de rastro.
+ */
+export type OrigemAuditoria = OrigemConexo | "IMPORTACAO";
 
 export interface Conexo {
   id: string;
@@ -111,7 +136,7 @@ export interface Conexo {
 export interface ConexoAudit {
   id: string;
   produtoId: string;
-  origem: OrigemConexo;
+  origem: OrigemAuditoria;
   quantidade: number;
   detalhes?: string;
   criadoEm: string;
@@ -131,4 +156,16 @@ export interface ConexoAudit {
   erros?: number;
   /** Quantidade de avisos encontrados na pré-validação. */
   avisos?: number;
+  /**
+   * Tempo da importação em milissegundos: leitura da planilha + aplicação no
+   * banco. NÃO inclui o intervalo em que o usuário revisou o diálogo de
+   * confirmação — incluí-lo faria o número medir a hesitação, não o sistema.
+   * Ausente em cargas anteriores à migration 007 e em ações que não são
+   * importação (geração, complemento).
+   */
+  duracaoMs?: number;
+  /** Carga que originou o log — é por ela que o "Desfazer" acha o rastro. */
+  importId?: string;
+  /** Quando a carga foi revertida. Preenchido = o log continua, a carga não. */
+  desfeitoEm?: string;
 }

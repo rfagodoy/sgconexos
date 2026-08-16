@@ -324,6 +324,7 @@ function ContratosListPage() {
       </div>
 
       <DataTable<Contrato>
+        gridId="contratos"
         rows={contratos}
         columns={orderedColumns}
         search={busca}

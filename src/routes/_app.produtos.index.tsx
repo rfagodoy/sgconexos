@@ -269,6 +269,7 @@ function ProdutosListPage() {
       </div>
 
       <DataTable<Produto>
+        gridId="produtos"
         rows={produtos}
         columns={orderedColumns}
         search={busca}

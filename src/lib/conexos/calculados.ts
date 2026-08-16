@@ -13,6 +13,7 @@
  * - Comparações de Origem da Despesa / Situação usam os NOMES de cadastro,
  *   normalizados (caixa/limpeza de espaços).
  */
+import { arredondar2 } from "@/lib/arredondar";
 
 export type ConsiderarFuncao =
   | "ELENCO_ARTISTICO"
@@ -72,8 +73,13 @@ const n = (v: number | null | undefined): number =>
   typeof v === "number" && Number.isFinite(v) ? v : 0;
 /** Percentual digitado como inteiro (15 = 15%) → razão. */
 const pct = (v: number | null | undefined): number => n(v) / 100;
-/** Arredonda valor monetário a 2 casas. */
-const r2 = (v: number): number => Math.round((v + Number.EPSILON) * 100) / 100;
+/**
+ * Arredonda valor monetário a 2 casas. A implementação (e o porquê de não ser
+ * um `Math.round` simples) está em `@/lib/arredondar`, que é a mesma usada pelo
+ * cadastro de contratos — e espelhada em T-SQL por `R2` em columns-sql.ts.
+ * Qualquer mudança lá exige rodar `npm run check:rf007`.
+ */
+const r2 = arredondar2;
 /** Comparação de texto normalizada (caixa/espacos), preservando acentos. */
 const eq = (a: string | null | undefined, b: string): boolean =>
   (a ?? "").trim().toUpperCase() === b.trim().toUpperCase();

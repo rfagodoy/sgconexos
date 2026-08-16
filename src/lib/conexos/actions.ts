@@ -16,11 +16,13 @@ import type { ConexoRow } from "./derive";
 import {
   CONEXO_COLUMNS,
   BLOQUEADO_EXPR,
+  COLUNA_BUSCA,
   buildApplies,
   resolveColMeta,
   type ColType,
 } from "./columns-sql";
 import { buildColumnFilter, escapeLike, ParamBag, type FilterValue } from "./filter-sql";
+import { LEAN_RAW, LEAN_EXPR, ordemDaLinha, codificarLinha, type PaginaConexos } from "./pagina";
 
 // ─── Schemas Zod ─────────────────────────────────────────────────────────────
 
@@ -32,7 +34,7 @@ const conexoSchema = z.object({
   pessoaId: z.string().optional().nullable(),
   funcaoId: z.string().optional().nullable(),
   papel: z.string().optional().nullable(),
-  origem: z.enum(["VENDA", "REEXIBICAO", "IMPORTACAO"]),
+  origem: z.enum(["VENDA", "REEXIBICAO"]),
   licenciamentoId: z.string().optional().nullable(),
   reexibicaoId: z.string().optional().nullable(),
   criadoEm: z.string(),
@@ -94,6 +96,8 @@ const conexoSchema = z.object({
 const auditSchema = z.object({
   id: z.string(),
   produtoId: z.string(),
+  // Vocabulário da AUDITORIA (ver OrigemAuditoria): o lote de importação afeta
+  // conexos dos dois lados e não tem origem de conexo.
   origem: z.enum(["VENDA", "REEXIBICAO", "IMPORTACAO"]),
   quantidade: z.number().int(),
   detalhes: z.string().optional().nullable(),
@@ -192,6 +196,11 @@ const AUDIT_COLS = [
   ["arquivoHash", "arquivo_hash"],
   ["erros", "erros"],
   ["avisos", "avisos"],
+  // Leitura + aplicação da importação. Ver migration 007.
+  ["duracaoMs", "duracao_ms"],
+  // Vínculo com a carga e carimbo do desfazer. Ver migration 008.
+  ["importId", "import_id"],
+  ["desfeitoEm", "desfeito_em"],
 ] as const satisfies ReadonlyArray<readonly [string, string]>;
 
 const AUDIT_SELECT_ALL = AUDIT_COLS.map(([camel, db]) => `${db} as [${camel}]`).join(", ");
@@ -320,6 +329,10 @@ interface AuditSelectRow {
   arquivoHash: string | null;
   erros: number | null;
   avisos: number | null;
+  /** Leitura + aplicação da importação, em ms. Ver migration 007. */
+  duracaoMs: number | null;
+  importId: string | null;
+  desfeitoEm: Date | string | null;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -406,6 +419,17 @@ function mapConexo(row: ConexoSelectRow): Conexo {
   };
 }
 
+/** Nomes camelCase que o SELECT da auditoria devolve. */
+type CampoAudit = (typeof AUDIT_COLS)[number][0];
+
+/**
+ * O `satisfies Record<CampoAudit, unknown>` é o que impede o erro que a coluna
+ * "Duração" sofreu: `duracao_ms` era gravada, era selecionada e a tela sabia
+ * exibi-la, mas ESTE mapeamento não a copiava — e como o campo é opcional em
+ * `ConexoAudit`, nada reclamava. A tela mostrava "—" para todo mundo.
+ *
+ * Agora omitir qualquer coluna de `AUDIT_COLS` aqui não compila.
+ */
 function mapAudit(row: AuditSelectRow): ConexoAudit {
   return {
     id: row.id,
@@ -422,7 +446,10 @@ function mapAudit(row: AuditSelectRow): ConexoAudit {
     arquivoHash: row.arquivoHash ?? undefined,
     erros: row.erros ?? undefined,
     avisos: row.avisos ?? undefined,
-  };
+    duracaoMs: row.duracaoMs ?? undefined,
+    importId: row.importId ?? undefined,
+    desfeitoEm: row.desfeitoEm ? toIso(row.desfeitoEm) : undefined,
+  } satisfies Record<CampoAudit, unknown> & ConexoAudit;
 }
 
 // Converte o conexo validado num objeto de valores camelCase para escrita.
@@ -603,7 +630,6 @@ const CONEXO_FROM = `
   left join tipos_obra tob on tob.id = p.tipo_obra_id
   left join contratos csa on csa.id = c.contrato_id
   left join pessoas pe on pe.id = c.pessoa_id
-  left join pessoas ec on ec.id = c.empresa_contratada_id
   left join funcoes fn on fn.id = c.funcao_id
   left join reexibicoes rx on rx.id = c.reexibicao_id
   left join licenciamentos lic on lic.id = c.licenciamento_id
@@ -619,23 +645,11 @@ const CONEXO_FROM = `
   left join indices_reajuste isa on isa.id = csa.indice_reajuste_id
   left join moedas mcv on mcv.id = cv.moeda_id
   left join paises pcv on pcv.id = cv.pais_origem_id
-  left join indices_reajuste icv on icv.id = cv.indice_reajuste_id
 `;
 
 // Linhas ENXUTAS: só o necessário para a grade — campos exibidos + ids para
 // roteamento de edição + customFields. Os campos completos vêm sob demanda
 // (getConexoById) ao editar/estornar/ratear/duplicar.
-const LEAN_RAW: Record<string, string> = {
-  _produtoId: "produto_id",
-  _contratoId: "contrato_id",
-  _pessoaId: "pessoa_id",
-  _funcaoId: "funcao_id",
-  _elencoItemId: "elenco_item_id",
-  _licenciamentoId: "licenciamento_id",
-  _reexibicaoId: "reexibicao_id",
-  _origem: "origem",
-  _customFields: "custom_fields",
-};
 const ALL_COL_IDS = Object.keys(CONEXO_COLUMNS);
 
 /**
@@ -659,6 +673,7 @@ function resolveCols(cols?: readonly string[]): string[] {
 function selectListFor(colIds: readonly string[]): string {
   return [
     ...Object.entries(LEAN_RAW).map(([alias, col]) => `c.${col} as [${alias}]`),
+    ...Object.entries(LEAN_EXPR).map(([alias, expr]) => `${expr} as [${alias}]`),
     ...colIds.map((id) => `${CONEXO_COLUMNS[id].expr} as [${id}]`),
     `${BLOQUEADO_EXPR} as [_bloqueado]`,
   ].join(", ");
@@ -672,8 +687,52 @@ function fromFor(colIds: Iterable<string>): string {
   return CONEXO_FROM + buildApplies(colIds);
 }
 
-const ORIGEM_LABEL = (o: OrigemConexo) =>
-  o === "VENDA" ? "Venda" : o === "REEXIBICAO" ? "Reexibição" : "Importação";
+/**
+ * FROM em que a PÁGINA é escolhida antes dos JOINs: uma subconsulta lê só
+ * `conexos`, aplica a ordem e o OFFSET/FETCH sobre o índice `ix_conexos_ordem`
+ * e devolve 50 ids; os 20 JOINs e as colunas calculadas rodam apenas sobre eles.
+ *
+ * Sem isso, o SQL Server junta e calcula as 200 mil linhas para depois descartar
+ * tudo menos a página. Medido (offset em 200 mil conexos):
+ *
+ *     offset  25.000   3,01s → 0,065s
+ *     offset 100.000   9,01s → 0,076s
+ *     offset 199.000  15,15s → 0,093s
+ *
+ * ⚠️ Só vale quando o WHERE e a ORDEM não saem de `conexos` — ver
+ * `ordemSoDaBase`. Com filtro ou ordenação sobre coluna de outra tabela (ou
+ * calculada), a subconsulta precisaria dos mesmos JOINs e o ganho evapora.
+ */
+function fromPaginado(colIds: Iterable<string>, ordemBase: string, pOff: string, pFetch: string) {
+  const paginaDeIds =
+    `(select c.id from conexos c ${ordemBase} ` +
+    `offset ${pOff} rows fetch next ${pFetch} rows only) k`;
+  return (
+    CONEXO_FROM.replace("from conexos c", `from ${paginaDeIds} join conexos c on c.id = k.id`) +
+    buildApplies(colIds)
+  );
+}
+
+/**
+ * Ordem que pode ser resolvida SÓ com `conexos` — condição para o join diferido.
+ * Devolve null quando a ordenação depende de JOIN ou de coluna calculada.
+ */
+function ordemSoDaBase(
+  sort: { id: string; dir: "asc" | "desc" } | null,
+  customColTypes?: Record<string, ColType>,
+): string | null {
+  if (!sort?.id) return ORDEM_PADRAO;
+  const r = resolveColMeta(sort.id, customColTypes?.[sort.id]);
+  if (!r || r.kind !== "native" || r.meta.needs?.length) return null;
+  const expr = r.meta.sortExpr ?? r.meta.expr;
+  // Apenas coluna crua de `conexos` (`c.algo`) — nada de função ou outro alias.
+  if (!/^c\.[A-Za-z0-9_]+$/.test(expr)) return null;
+  const dir = sort.dir === "desc" ? "desc" : "asc";
+  // `c.id` no fim mantém a página estável entre valores repetidos.
+  return `order by case when ${expr} is null then 1 else 0 end, ${expr} ${dir}, c.id`;
+}
+
+const ORIGEM_LABEL = (o: OrigemConexo) => (o === "VENDA" ? "Venda" : "Reexibição");
 
 function mapPageRow(row: Record<string, unknown>, colIds: readonly string[]): ConexoRow {
   const origem = row._origem as OrigemConexo;
@@ -729,16 +788,65 @@ function colExprFor(
   return { sql: numeric ? `TRY_CAST(${base} AS FLOAT)` : base, type: r.type };
 }
 
-const SEARCH_COLS = [
-  "produto",
-  "participante",
-  "numeroContrato",
-  "papel",
-  "funcao",
-  "tipoObra",
-  "origemDespesa",
-  "id",
-];
+// ─── Totalizadores por coluna ────────────────────────────────────────────────
+//
+// Espelha `AGREGADOS` da DataTable: os mesmos seis nomes, a mesma regra de qual
+// cabe em qual tipo. Divergir aqui faria a tela oferecer uma conta que o
+// servidor recusa em silêncio — a coluna simplesmente não apareceria no rodapé.
+
+const AGREGADO = z.enum(["soma", "media", "min", "max", "preenchidos", "vazios"]);
+type Agregado = z.infer<typeof AGREGADO>;
+
+/** Tipos textuais: "vazio" inclui a string em branco, não só o NULL. */
+const EH_TEXTO = (t: ColType) => t === "text" || t === "enum";
+
+function agregadoCabe(ag: Agregado, tipo: ColType): boolean {
+  if (ag === "preenchidos" || ag === "vazios") return true;
+  if (ag === "soma") return tipo === "money" || tipo === "number";
+  if (ag === "media") return tipo === "money" || tipo === "number" || tipo === "percent";
+  // min/max: numéricos e DATA (onde revelam o período coberto pelo filtro).
+  return tipo === "money" || tipo === "number" || tipo === "percent" || tipo === "date";
+}
+
+/**
+ * SQL de um agregado sobre a expressão da coluna.
+ *
+ * `preenchidos`/`vazios` não usam `count(e)` puro em texto: colunas de texto
+ * chegam tanto NULAS (vindas de LEFT JOIN) quanto EM BRANCO (`c.papel` nasce
+ * ''), e as duas se desenham como "—" na grade. Contar só o nulo diria que a
+ * coluna está preenchida onde a tela mostra vazio.
+ */
+function sqlDoAgregado(ag: Agregado, ce: { sql: string; type: ColType }): string {
+  const e = ce.sql;
+  const temValor = EH_TEXTO(ce.type)
+    ? `${e} is not null and ltrim(rtrim(${e})) <> ''`
+    : `${e} is not null`;
+  switch (ag) {
+    case "soma":
+      return `coalesce(sum(${e}), 0)`;
+    case "media":
+      return `avg(${e})`;
+    case "min":
+      return `min(${e})`;
+    case "max":
+      return `max(${e})`;
+    case "preenchidos":
+      return `sum(case when ${temValor} then 1 else 0 end)`;
+    case "vazios":
+      return `sum(case when ${temValor} then 0 else 1 end)`;
+  }
+}
+
+/** Devolve o valor como veio (texto de data ou número), nunca `undefined`. */
+function mantemTipo(v: unknown): number | string {
+  if (typeof v === "number") return v;
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  return v == null ? "" : String(v);
+}
+
+// A busca lê a COLUNA MATERIALIZADA (ver migration 006). A lista de origem
+// vive em columns-sql.ts (`COLUNAS_DE_BUSCA`), de onde `recalcularConexos` monta
+// o conteúdo — aqui só se consulta.
 
 // Monta o fragmento WHERE (sem a palavra "where"), acumulando params em `bag`.
 function buildWhere(
@@ -751,10 +859,11 @@ function buildWhere(
   const q = (search ?? "").trim();
   if (q) {
     const p = bag.add(`%${escapeLike(q.toLowerCase())}%`);
-    const parts = SEARCH_COLS.map(
-      (id) => `lower(coalesce(${CONEXO_COLUMNS[id].expr}, '')) like ${p} escape '\\'`,
-    );
-    conds.push(`(${parts.join(" or ")})`);
+    // Antes: OR de oito `like` sobre tabelas juntadas — 19s em 200 mil linhas,
+    // não por uma coluna cara (isoladas somam ~4,3s), mas porque o OR impedia
+    // índice e explodia o plano. Agora é um LIKE sobre uma coluna estreita da
+    // própria `conexos`, coberta por `ix_conexos_busca`.
+    conds.push(`c.${COLUNA_BUSCA} like ${p} escape '\\'`);
   }
   for (const [colId, fv] of Object.entries(filters ?? {})) {
     if (!fv) continue;
@@ -782,8 +891,18 @@ function buildOrder(
       return `order by case when (${expr}) is null then 1 else 0 end, ${expr} ${dir}`;
     }
   }
-  return "order by len(c.id), c.id";
+  return ORDEM_PADRAO;
 }
+
+/**
+ * Ordem padrão: ids legados são numéricos em texto, então ordena por
+ * (comprimento, id) — sem isso "10" viria antes de "2".
+ *
+ * Usa a coluna PERSISTIDA `id_ordem`, não `len(c.id)`: função sobre coluna não
+ * usa índice, e o índice `ix_conexos_ordem (id_ordem, id)` é o que torna a
+ * paginação profunda barata. Mesma ordem de antes, verificada linha a linha.
+ */
+const ORDEM_PADRAO = "order by c.id_ordem, c.id";
 
 const filterExprSchema = z.union([
   z.object({ kind: z.literal("text"), op: z.string(), value: z.string() }),
@@ -815,7 +934,8 @@ export const listConexosPage = createServerFn({ method: "POST" })
     z.object({
       page: z.number().int().min(0),
       pageSize: z.number().int().min(1).max(1_000_000),
-      totalizerCols: z.array(z.string()).default([]),
+      /** colId → agregado exibido no rodapé. Ver `AGREGADOS` na DataTable. */
+      totalizadores: z.record(z.string(), AGREGADO).default({}),
       withMeta: z.boolean().default(true),
       /** Colunas visíveis na grade. Vazio = todas (compatibilidade). */
       cols: z.array(z.string()).default([]),
@@ -837,21 +957,34 @@ export const listConexosPage = createServerFn({ method: "POST" })
 
     // Filtro, busca e ordenação também referenciam APPLYs — precisam entrar no
     // FROM mesmo quando a coluna correspondente não está visível.
-    const whereCols = [...Object.keys(filters ?? {}), ...(data.search.trim() ? SEARCH_COLS : [])];
+    // A busca não entra aqui: virou coluna da própria `conexos`, sem APPLY.
+    const whereCols = Object.keys(filters ?? {});
     const sortCols = data.sort?.id ? [data.sort.id] : [];
 
     // Página: os params de offset/fetch vêm DEPOIS dos params do WHERE.
     const pOffset = `@p${whereParams.length}`;
     const pFetch = `@p${whereParams.length + 1}`;
+
+    // Sem filtro e com ordem que sai só de `conexos`, a página é escolhida ANTES
+    // dos JOINs — é o caso de navegação comum, e o que evita juntar/calcular 200
+    // mil linhas para mostrar 50. Havendo filtro ou ordenação por coluna de
+    // outra tabela, cai no caminho de sempre.
+    const ordemBase = whereFrag ? null : ordemSoDaBase(data.sort, types);
     const rows = await query<Record<string, unknown>>(
-      `select ${selectListFor(colIds)} ${fromFor([...colIds, ...whereCols, ...sortCols])}` +
-        `${whereFrag} ${orderFrag} ` +
-        `offset ${pOffset} rows fetch next ${pFetch} rows only`,
+      ordemBase
+        ? // A ordem EXTERNA repete a interna (inclusive o desempate por `c.id`):
+          // as 50 linhas voltam do join sem ordem garantida, e usar `orderFrag`
+          // aqui deixaria empates em ordem diferente da que definiu a página.
+          `select ${selectListFor(colIds)} ` +
+            `${fromPaginado(colIds, ordemBase, pOffset, pFetch)} ${ordemBase}`
+        : `select ${selectListFor(colIds)} ${fromFor([...colIds, ...whereCols, ...sortCols])}` +
+            `${whereFrag} ${orderFrag} ` +
+            `offset ${pOffset} rows fetch next ${pFetch} rows only`,
       [...whereParams, offset, data.pageSize],
     );
 
     let total = 0;
-    const totals: Record<string, number> = {};
+    const totals: Record<string, number | string> = {};
     if (data.withMeta) {
       // A contagem não seleciona colunas: só precisa dos APPLYs do filtro.
       const totalRow = await queryOne<{ n: number }>(
@@ -860,23 +993,40 @@ export const listConexosPage = createServerFn({ method: "POST" })
       );
       total = Number(totalRow?.n ?? 0);
 
-      const totCols = data.totalizerCols.filter((id) => {
+      // Um agregado por coluna, todos na MESMA consulta: N colunas
+      // totalizadas custam N expressões numa passagem, não N passagens.
+      const pedidos = Object.entries(data.totalizadores).filter(([id, ag]) => {
         const ce = colExprFor(id, types);
-        return ce && (ce.type === "money" || ce.type === "number" || ce.type === "percent");
+        return ce && agregadoCabe(ag, ce.type);
       });
-      if (totCols.length) {
-        const sums = totCols.map(
-          (id) => `coalesce(sum(${colExprFor(id, types)!.sql}), 0) as [${id}]`,
-        );
+      if (pedidos.length) {
+        const exprs = pedidos.map(([id, ag]) => {
+          const ce = colExprFor(id, types)!;
+          return `${sqlDoAgregado(ag, ce)} as [${id}]`;
+        });
         const srow = await queryOne<Record<string, unknown>>(
-          `select ${sums.join(", ")} ${fromFor([...totCols, ...whereCols])}${whereFrag}`,
+          `select ${exprs.join(", ")} ` +
+            `${fromFor([...pedidos.map(([id]) => id), ...whereCols])}${whereFrag}`,
           whereParams,
         );
-        for (const id of totCols) totals[id] = Number(srow?.[id] ?? 0);
+        for (const [id, ag] of pedidos) {
+          const v = srow?.[id];
+          // Mín/máx de DATA volta como texto e é assim que segue para a tela;
+          // o resto é número. Converter a data para Number daria NaN.
+          totals[id] = ag === "min" || ag === "max" ? mantemTipo(v) : Number(v ?? 0);
+        }
       }
     }
 
-    return { rows: rows.map((r) => mapPageRow(r, colIds)), total, totals };
+    // Linha como ARRAY (ver pagina.ts): os ~120 nomes de campo iam repetidos em
+    // cada uma das 200 mil linhas. O cliente remonta com `decodificarLinha`.
+    const ordem = ordemDaLinha(colIds);
+    return {
+      cols: colIds,
+      rows: rows.map((r) => codificarLinha(r, ordem)),
+      total,
+      totals,
+    } satisfies PaginaConexos;
   });
 
 export const exportConexosRows = createServerFn({ method: "POST" })
@@ -954,6 +1104,10 @@ export const updateConexoFields = createServerFn({ method: "POST" })
     if (sets.length) {
       const pId = bag.add(data.id);
       await execute(`update conexos set ${sets.join(", ")} where id = ${pId}`, bag.params);
+      // As colunas `calc_*` são materializadas: sem isto a grade mostraria o
+      // valor de antes da edição. Uma linha só — sai em milissegundos.
+      const { recalcularConexos } = await import("./recalculo");
+      await recalcularConexos({ tipo: "conexos", ids: [data.id] });
     }
   });
 
@@ -1021,6 +1175,9 @@ export const upsertConexo = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { text, params } = buildConexoUpsert(conexoToRow(data));
     await execute(text, params);
+    // Colunas `calc_*` são materializadas — conexo novo/alterado nasce sem elas.
+    const { recalcularConexos } = await import("./recalculo");
+    await recalcularConexos({ tipo: "conexos", ids: [data.id] });
   });
 
 export const upsertConexosBatch = createServerFn({ method: "POST" })
@@ -1034,6 +1191,9 @@ export const upsertConexosBatch = createServerFn({ method: "POST" })
         await tx.execute(text, params);
       }
     });
+    // Colunas `calc_*` são materializadas — conexo novo/alterado nasce sem elas.
+    const { recalcularConexos } = await import("./recalculo");
+    await recalcularConexos({ tipo: "conexos", ids: data.map((c) => c.id) });
   });
 
 /**
@@ -1047,6 +1207,9 @@ export const bulkInsertConexos = createServerFn({ method: "POST" })
     if (data.length === 0) return;
     const rows = data.map((c) => conexoToBulkRow(conexoToRow(c)));
     await bulkInsert("conexos", CONEXO_BULK_COLUMNS, rows);
+    // Colunas `calc_*` são materializadas — conexo novo/alterado nasce sem elas.
+    const { recalcularConexos } = await import("./recalculo");
+    await recalcularConexos({ tipo: "conexos", ids: data.map((c) => c.id) });
   });
 
 export const deleteConexoById = createServerFn({ method: "POST" })
@@ -1082,7 +1245,7 @@ export const substituirConexos = createServerFn({ method: "POST" })
   .validator(
     z.object({
       produtoId: z.string(),
-      origem: z.enum(["VENDA", "REEXIBICAO", "IMPORTACAO"]),
+      origem: z.enum(["VENDA", "REEXIBICAO"]),
       reexibicaoId: z.string().optional().nullable(),
       novos: z.array(conexoSchema),
       auditEntry: auditSchema,
@@ -1107,4 +1270,112 @@ export const upsertConexoAudit = createServerFn({ method: "POST" })
   .validator(auditSchema)
   .handler(async ({ data }) => {
     await insertAuditIgnore([auditToRow(data)], execute);
+  });
+
+// ─── Memória de cálculo (RF007) ───────────────────────────────────────────────
+//
+// Insumos de UMA linha, para o painel que explica o cálculo com os números
+// reais. Traz os operandos CRUS — não as expressões calculadas — porque quem
+// calcula é `computeCalculados` no cliente, o mesmo motor da grade. Assim o
+// painel não vira uma terceira implementação da fórmula.
+//
+// Os aliases (c, p, csa, cv, lic, rx, fn, sp, od) e o COALESCE do cliente
+// espelham FROM_CALC de recalculo.ts e PARTE_UNIFICADA de columns-sql.ts.
+
+export const getInsumosCalculo = createServerFn({ method: "GET" })
+  .validator(z.object({ id: z.string() }))
+  .handler(async ({ data }) => {
+    const row = await queryOne<{
+      origemDespesaNome: string | null;
+      situacaoNome: string | null;
+      considerar: string | null;
+      obra: string | null;
+      cliente: string | null;
+      instrumentoLicenciamento: string | null;
+      dataReexibicao: string | null;
+      vendaBruta: number | null;
+      taxaConversao: number | null;
+      deducoes: number | null;
+      percSobreVenda: number | null;
+      percSobreReexibicao: number | null;
+      percSobreReexibicaoParcial: number | null;
+      totalMediaAplicacaoPeriodo: number | null;
+      totalPagoElenco: number | null;
+      mediaUltimas12: number | null;
+      valorRetribuicaoMensal: number | null;
+      numeroCapitulos: number | null;
+      capitulosReexibidos: number | null;
+      variacao: number | null;
+      origem: string | null;
+    }>(
+      `select top 1
+         od.nome                                as origemDespesaNome,
+         sp.nome                                as situacaoNome,
+         JSON_VALUE(fn.extra, '$.considerar')   as considerar,
+         p.titulo                               as obra,
+         COALESCE(pv_ctt.nome, ps_ctt.nome)     as cliente,
+         cv.instrumento_licenciamento           as instrumentoLicenciamento,
+         rx.data                                as dataReexibicao,
+         cv.venda_bruta                         as vendaBruta,
+         cv.taxa_conversao                      as taxaConversao,
+         cv.deducoes                            as deducoes,
+         cv.percentual_sobre_venda              as percSobreVenda,
+         csa.percentual_sobre_reexibicao        as percSobreReexibicao,
+         csa.percentual_sobre_reexibicao_parcial as percSobreReexibicaoParcial,
+         c.total_media_aplicacao_periodo        as totalMediaAplicacaoPeriodo,
+         COALESCE(c.total_pago_aplicacao_elenco, p.total_pago_elenco) as totalPagoElenco,
+         c.media_ultimas_12                     as mediaUltimas12,
+         c.valor_retribuicao_mensal             as valorRetribuicaoMensal,
+         p.numero_capitulos                     as numeroCapitulos,
+         rx.capitulos_reexibidos                as capitulosReexibidos,
+         c.variacao                             as variacao,
+         c.origem                               as origem
+       from conexos c
+       join produtos p on p.id = c.produto_id
+       left join contratos csa on csa.id = c.contrato_id
+       left join funcoes fn on fn.id = c.funcao_id
+       left join reexibicoes rx on rx.id = c.reexibicao_id
+       left join licenciamentos lic on lic.id = c.licenciamento_id
+       left join contratos cv on cv.id = lic.contrato_id
+       left join situacoes_pagamento sp on sp.id = c.situacao_pagamento_id
+       left join origem_despesa od on od.id = c.origem_despesa_id
+       outer apply (select top 1 pe1.nome as nome from contrato_partes cp1
+                    join pessoas pe1 on pe1.id = cp1.pessoa_id
+                    where cp1.contrato_id = cv.id and cp1.papel = 'CONTRATANTE'
+                    order by cp1.id) pv_ctt
+       outer apply (select top 1 pe2.nome as nome from contrato_partes cp2
+                    join pessoas pe2 on pe2.id = cp2.pessoa_id
+                    where cp2.contrato_id = csa.id and cp2.papel = 'CONTRATANTE'
+                    order by cp2.id) ps_ctt
+       where c.id = @p0`,
+      [data.id],
+    );
+    if (!row) return null;
+
+    // Origem da despesa pode não estar vinculada: cai no rótulo da origem
+    // técnica do conexo, como resolveOrigemDespesa faz em derive.ts.
+    const fallback = row.origem === "VENDA" ? "Venda" : "Reexibição";
+
+    return {
+      origemDespesaNome: row.origemDespesaNome || fallback,
+      situacaoNome: row.situacaoNome ?? "",
+      considerar: row.considerar ?? undefined,
+      obra: row.obra ?? "",
+      cliente: row.cliente ?? "",
+      instrumentoLicenciamento: row.instrumentoLicenciamento ?? "",
+      dataReexibicao: row.dataReexibicao ?? null,
+      vendaBruta: row.vendaBruta,
+      taxaConversao: row.taxaConversao,
+      deducoes: row.deducoes,
+      percSobreVenda: row.percSobreVenda,
+      percSobreReexibicao: row.percSobreReexibicao,
+      percSobreReexibicaoParcial: row.percSobreReexibicaoParcial,
+      totalMediaAplicacaoPeriodo: row.totalMediaAplicacaoPeriodo,
+      totalPagoElenco: row.totalPagoElenco,
+      mediaUltimas12: row.mediaUltimas12,
+      valorRetribuicaoMensal: row.valorRetribuicaoMensal,
+      numeroCapitulos: row.numeroCapitulos,
+      capitulosReexibidos: row.capitulosReexibidos,
+      variacao: row.variacao,
+    };
   });

@@ -66,12 +66,58 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
   return brandedErrorResponse();
 }
 
+/**
+ * Tipos que valem comprimir. Imagem, PDF e zip já vêm comprimidos — passar
+ * gzip por cima só gasta CPU e costuma AUMENTAR o tamanho.
+ */
+const COMPRIMIVEL = /^(?:text\/|application\/(?:json|javascript|xml|xhtml\+xml))/i;
+
+/**
+ * Abaixo disto o cabeçalho de gzip custa mais que o que ele economiza. Só vale
+ * quando o tamanho é conhecido de antemão; resposta em streaming (sem
+ * content-length) é comprimida sempre — é justamente onde estão as grandes.
+ */
+const MINIMO_PARA_COMPRIMIR = 1024;
+
+/**
+ * Comprime a resposta quando o cliente aceita.
+ *
+ * A grade de Conexos manda array de objetos: os 107 NOMES de coluna se repetem
+ * em cada uma das 200 mil linhas. Medido sobre o payload real: 668 MB crus
+ * contra 28 MB em gzip — 24x. Como é texto altamente repetitivo, a compressão
+ * é de longe a maior relação ganho/esforço do caminho de dados.
+ *
+ * `CompressionStream` comprime o corpo EM FLUXO (`pipeThrough`), então o SSR em
+ * streaming continua streaming — nada é acumulado em memória no servidor.
+ */
+function comprimir(request: Request, response: Response): Response {
+  if (!response.body) return response;
+  if (response.headers.get("content-encoding")) return response; // já veio comprimido
+  if (!/\bgzip\b/i.test(request.headers.get("accept-encoding") ?? "")) return response;
+  if (!COMPRIMIVEL.test(response.headers.get("content-type") ?? "")) return response;
+
+  const tamanho = Number(response.headers.get("content-length") ?? NaN);
+  if (Number.isFinite(tamanho) && tamanho < MINIMO_PARA_COMPRIMIR) return response;
+
+  const headers = new Headers(response.headers);
+  headers.set("content-encoding", "gzip");
+  // O tamanho muda com a compressão; mantê-lo faria o cliente cortar o corpo.
+  headers.delete("content-length");
+  headers.append("vary", "accept-encoding");
+
+  return new Response(response.body.pipeThrough(new CompressionStream("gzip")), {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
-      return await normalizeCatastrophicSsrResponse(response);
+      return comprimir(request, await normalizeCatastrophicSsrResponse(response));
     } catch (error) {
       console.error(error);
       return brandedErrorResponse();

@@ -1,139 +1,538 @@
 /**
- * Confere a etapa de ATUALIZAÇÃO sobre um conexo REAL do banco: altera campos
- * do próprio conexo, verifica o resultado e RESTAURA os valores originais.
+ * Confere a etapa de ATUALIZAÇÃO sobre registros REAIS do banco: monta uma
+ * linha de planilha que toca as OITO entidades roteadas, aplica, verifica e
+ * RESTAURA tudo ao estado original.
  *
  *   npx tsx --env-file=.env scripts/verificar-atualizacao.ts
+ *
+ * É a rede de segurança da única etapa que altera dado existente. Duas armadilhas
+ * ficam cobertas explicitamente:
+ *
+ *  1. o contrato de VENDA não sai do conexo — vem de licenciamentos.contrato_id;
+ *  2. "Considerar função" recai sobre a função ORIGINAL do conexo, mesmo quando
+ *     a mesma linha troca a função (a tela lia `raw.funcaoId`, nunca mutado).
+ *
+ * As conferências são escopadas por `import_id`, nunca por janela de tempo: os
+ * casos rodam todos dentro do mesmo segundo.
  */
 import { execute, query, getPool } from "../src/db/client";
 import { aplicarLookups } from "../src/lib/conexos/import-apply";
-import { aplicarAtualizacoes } from "../src/lib/conexos/import-atualizacao";
+import { aplicarAtualizacoes, desfazerAtualizacoes } from "../src/lib/conexos/import-atualizacao";
 
 let ok = true;
 const diga = (passou: boolean, texto: string, detalhe = "") => {
   console.log(`  ${passou ? "✓" : "✗"} ${texto}${passou ? "" : "  → " + detalhe}`);
   if (!passou) ok = false;
 };
+const perto = (a: unknown, b: number) => Math.abs(Number(a) - b) < 1e-6;
 
-// Conexo cobaia: o primeiro do banco. Guardamos o estado para restaurar.
+// ── 1. Cobaias ──────────────────────────────────────────────────────────────
+// Conexo com TODOS os vínculos: é o único que exercita os oito grupos.
 const [alvo] = await query<{
   id: string;
-  papel: string | null;
-  media_ultimas_12: number | null;
-  variacao: number | null;
-  situacao_pagamento_id: string | null;
-  numero_capitulos: number;
+  produto_id: string;
+  contrato_id: string;
+  pessoa_id: string;
+  funcao_id: string;
+  licenciamento_id: string;
+  reexibicao_id: string;
+  venda_id: string;
 }>(
-  `select top 1 c.id, c.papel, c.media_ultimas_12, c.variacao, c.situacao_pagamento_id,
-          p.numero_capitulos
-     from conexos c join produtos p on p.id = c.produto_id order by len(c.id), c.id`,
+  `select top 1 c.id, c.produto_id, c.contrato_id, c.pessoa_id, c.funcao_id,
+          c.licenciamento_id, c.reexibicao_id, lic.contrato_id as venda_id
+     from conexos c
+     join licenciamentos lic on lic.id = c.licenciamento_id
+    where c.contrato_id is not null and c.pessoa_id is not null
+      and c.funcao_id is not null and c.reexibicao_id is not null
+      and lic.contrato_id is not null and lic.contrato_id <> c.contrato_id
+    order by len(c.id), c.id`,
 );
-console.log(`conexo cobaia: ${alvo.id}\n`);
-const original = { ...alvo };
+if (!alvo) {
+  console.error("Sem conexo com todos os vínculos (produto/contrato/licenciamento/reexibição).");
+  process.exit(1);
+}
 
+// Cobaias das PENDÊNCIAS: células cujo alvo não existe no conexo.
+const [semReex] = await query<{ id: string }>(
+  `select top 1 id from conexos where reexibicao_id is null order by len(id), id`,
+);
+const [semLic] = await query<{ id: string }>(
+  `select top 1 id from conexos where licenciamento_id is null order by len(id), id`,
+);
+
+console.log(`conexo cobaia: ${alvo.id}`);
+console.log(`  produto ${alvo.produto_id} | contrato SA ${alvo.contrato_id}`);
+console.log(`  licenciamento ${alvo.licenciamento_id} → contrato venda ${alvo.venda_id}`);
+console.log(`  reexibição ${alvo.reexibicao_id} | pessoa ${alvo.pessoa_id}`);
+console.log(`  função ${alvo.funcao_id}`);
+console.log(`  sem reexibição: ${semReex?.id ?? "—"} | sem licenciamento: ${semLic?.id ?? "—"}\n`);
+
+// ── 2. Fixtures de lookup (sempre valores JÁ cadastrados, para a etapa de
+//       lookups não criar nada no banco do cliente) ──────────────────────────
+const outro = async (tabela: string, atualId: string | null) =>
+  (
+    await query<{ id: string; nome: string }>(
+      `select top 1 id, nome from ${tabela} where id <> @p0 order by id`,
+      [atualId ?? ""],
+    )
+  )[0];
+
+const [prodAtual] = await query<{ tipo_obra_id: string | null }>(
+  `select tipo_obra_id from produtos where id = @p0`,
+  [alvo.produto_id],
+);
+const tipoObra = await outro("tipos_obra", prodAtual?.tipo_obra_id ?? null);
+const orcamento = await outro("orcamento", null);
+const pais = await outro("paises", null);
+const indice = await outro("indices_reajuste", null);
+const situacao = await outro("situacoes_pagamento", null);
+// Moeda NÃO-BRL: é o que faz o valor bruto passar pela taxa de conversão.
+const [moedaUSD] = await query<{ id: string; nome: string; codigo: string }>(
+  `select top 1 id, nome, codigo from moedas where upper(codigo) <> 'BRL' and codigo <> '' order by id`,
+);
+// Função de DESTINO (diferente da atual do conexo) — arma a armadilha nº 2.
+const funcaoDestino = await outro("funcoes", alvo.funcao_id);
+
+const considerarDe = (extra: string | null) => {
+  try {
+    return (JSON.parse(extra ?? "{}") as { considerar?: string }).considerar ?? null;
+  } catch {
+    return null;
+  }
+};
+const [funcOrigemAntes] = await query<{ extra: string | null }>(
+  `select extra from funcoes where id = @p0`,
+  [alvo.funcao_id],
+);
+const [funcDestinoAntes] = await query<{ extra: string | null }>(
+  `select extra from funcoes where id = @p0`,
+  [funcaoDestino.id],
+);
+// Classificação diferente da atual das DUAS funções, para a conferência
+// distinguir quem mudou de quem ficou parado.
+const ROTULOS: Record<string, string> = {
+  ELENCO_ARTISTICO: "Elenco artístico",
+  DIRECAO_CRIACAO: "Direção/criação",
+  DIRECAO_CRIACAO_BASE_ELENCO: "Direção/criação – Base elenco",
+};
+const usados = [considerarDe(funcOrigemAntes?.extra), considerarDe(funcDestinoAntes?.extra)];
+const considerarNovo = Object.keys(ROTULOS).find((c) => !usados.includes(c))!;
+
+// ── 3. Snapshot ─────────────────────────────────────────────────────────────
+const COLUNAS: Record<string, { tabela: string; id: string; cols: string[] }> = {
+  conexo: {
+    tabela: "conexos",
+    id: alvo.id,
+    cols: ["papel", "media_ultimas_12", "variacao", "situacao_pagamento_id", "funcao_id"],
+  },
+  produto: {
+    tabela: "produtos",
+    id: alvo.produto_id,
+    cols: [
+      "titulo",
+      "numero_capitulos",
+      "total_pago_elenco",
+      "data_inicio_gravacao",
+      "tipo_obra_id",
+      "atualizado_em",
+    ],
+  },
+  contratoSa: {
+    tabela: "contratos",
+    id: alvo.contrato_id,
+    cols: [
+      "numero_contrato",
+      "numero_contrato_suse",
+      "inicio_vigencia",
+      "observacoes",
+      "moeda_id",
+      "pais_origem_id",
+      "indice_reajuste_id",
+      "percentual_sobre_reexibicao",
+      "percentual_sobre_reexibicao_parcial",
+      "atualizado_em",
+    ],
+  },
+  contratoVenda: {
+    tabela: "contratos",
+    id: alvo.venda_id,
+    cols: [
+      "instrumento_licenciamento",
+      "numero_contrato_suse_licenciamento",
+      "moeda_id",
+      "venda_bruta",
+      "taxa_conversao",
+      "deducoes",
+      "valor_bruto_contrato",
+      "valor_liquido_repasse",
+      "percentual_sobre_venda",
+      "percentual_sobre_venda_parcial",
+      "atualizado_em",
+    ],
+  },
+  licenciamento: {
+    tabela: "licenciamentos",
+    id: alvo.licenciamento_id,
+    cols: ["ordem", "data_base", "observacoes", "orcamento_id"],
+  },
+  reexibicao: {
+    tabela: "reexibicoes",
+    id: alvo.reexibicao_id,
+    cols: ["data", "data_base", "ordem", "observacoes", "capitulos_reexibidos", "orcamento_id"],
+  },
+  pessoa: { tabela: "pessoas", id: alvo.pessoa_id, cols: ["nome", "atualizado_em"] },
+  funcaoOrigem: { tabela: "funcoes", id: alvo.funcao_id, cols: ["extra", "atualizado_em"] },
+  funcaoDestino: { tabela: "funcoes", id: funcaoDestino.id, cols: ["extra", "atualizado_em"] },
+};
+
+const antes: Record<string, Record<string, unknown>> = {};
+for (const [nome, e] of Object.entries(COLUNAS)) {
+  const [r] = await query<Record<string, unknown>>(
+    `select ${e.cols.join(", ")} from ${e.tabela} where id = @p0`,
+    [e.id],
+  );
+  antes[nome] = r;
+}
+
+// ── 4. Planilha de teste ────────────────────────────────────────────────────
 const importId = `imp-upd-${Date.now().toString(36)}`;
 await execute(
   `insert into conexos_import (id, arquivo_nome, status) values (@p0,'teste','PRONTA')`,
   [importId],
 );
 
-// Uma linha de ATUALIZAÇÃO: id preenchido, campos do conexo + um campo de
-// produto (que deve ser recusado, não aplicado).
-const celulas = {
+const celulas: Record<string, string> = {
   id: alvo.id,
+  // conexo
   papel: "PAPEL-TESTE",
   mediaUltimas12: "1234,56",
   variacao: "20,71",
-  situacao: "Pago",
-  numeroCapitulos: "999", // pertence ao PRODUTO → deve virar pendência
-  produto: "Nome Que Nao Deve Mudar", // idem
+  situacao: situacao.nome,
+  funcao: funcaoDestino.nome,
+  // produto
+  produto: "TITULO-TESTE-IMPORT",
+  numeroCapitulos: "999",
+  totalPagoElenco: "12.345,67",
+  dataInicioGravacao: "15/03/2024",
+  tipoObra: tipoObra.nome,
+  // contrato de serviços artísticos
+  numeroContrato: "SA-TESTE-001",
+  numeroContratoSUse: "SUSE-SA-TESTE",
+  contratoSaInicioVigencia: "01/02/2023",
+  contratoSaObservacoes: "OBS-SA-TESTE",
+  contratoSaPais: pais.nome,
+  contratoSaIndice: indice.nome,
+  contratoSaPercReexibicao: "7,5",
+  contratoSaPercReexibicaoParcial: "2,5",
+  // contrato de venda (via licenciamento)
+  contratoVendaInstrumento: "INSTR-VENDA-TESTE",
+  contratoVendaNumeroSUse: "SUSE-VENDA-TESTE",
+  moeda: moedaUSD.nome,
+  contratoVendaVendaBruta: "1.000,00",
+  contratoVendaTaxaConversao: "5",
+  contratoVendaDeducoes: "500",
+  contratoVendaPercVenda: "10",
+  // licenciamento
+  ordem: "ORD-LIC-TESTE",
+  dataBase: "10/01/2024",
+  observacoes: "OBS-LIC-TESTE",
+  orcamento: orcamento.nome,
+  // reexibição
+  dataReexibicao: "20/06/2024",
+  ordem: "ORD-REX-TESTE",
+  capitulosReexibidos: "12,5",
+  orcamento: orcamento.nome,
+  // pessoa
+  participante: "PESSOA-TESTE-IMPORT",
+  // cadastro de funções
+  considerarFuncao: ROTULOS[considerarNovo],
 };
+
+// A função entra também na coluna PROMOVIDA — é de lá que a etapa de lookups
+// monta o mapa nome→id (JSON_VALUE não é usado para `funcao`).
 await execute(
   `insert into conexos_import_linhas (import_id, linha, conexo_id, produto, funcao, celulas)
-   values (@p0, 3, @p1, null, null, @p2)`,
-  [importId, alvo.id, JSON.stringify(celulas)],
+   values (@p0, 3, @p1, null, @p2, @p3)`,
+  [importId, alvo.id, funcaoDestino.nome, JSON.stringify(celulas)],
 );
 
-await aplicarLookups(importId);
+// Linhas de PENDÊNCIA: alvo inexistente no conexo.
+if (semReex)
+  await execute(
+    `insert into conexos_import_linhas (import_id, linha, conexo_id, produto, funcao, celulas)
+     values (@p0, 4, @p1, null, null, @p2)`,
+    [
+      importId,
+      semReex.id,
+      JSON.stringify({ id: semReex.id, ordem: "X", capitulosReexibidos: "3" }),
+    ],
+  );
+if (semLic)
+  await execute(
+    `insert into conexos_import_linhas (import_id, linha, conexo_id, produto, funcao, celulas)
+     values (@p0, 5, @p1, null, null, @p2)`,
+    [
+      importId,
+      semLic.id,
+      JSON.stringify({
+        id: semLic.id,
+        ordem: "X",
+        contratoVendaInstrumento: "Y",
+        contratoVendaVendaBruta: "10",
+      }),
+    ],
+  );
+// Conexo inexistente.
+await execute(
+  `insert into conexos_import_linhas (import_id, linha, conexo_id, produto, funcao, celulas)
+   values (@p0, 6, 'conexo-que-nao-existe', null, null, @p1)`,
+  [importId, JSON.stringify({ id: "conexo-que-nao-existe", papel: "X" })],
+);
+
+// ── 5. Aplicação ────────────────────────────────────────────────────────────
+const rl = await aplicarLookups(importId);
+if (rl.funcoesSemConsiderar.length) {
+  console.error("Etapa de lookups recusou funções:", rl.funcoesSemConsiderar);
+  process.exit(1);
+}
 const r = await aplicarAtualizacoes(importId);
 console.log(
-  `linhas=${r.linhas}  campos aplicados=${r.camposAplicados}  ` +
-    `não suportados=${r.camposNaoSuportados}  ids desconhecidos=${r.idsDesconhecidos}\n`,
+  `linhas=${r.linhas}  aplicados=${r.camposAplicados}  sem alvo=${r.camposSemAlvo}  ` +
+    `inválidos=${r.camposInvalidos}  ids desconhecidos=${r.idsDesconhecidos}`,
+);
+console.log(`por entidade: ${JSON.stringify(r.porEntidade)}`);
+console.log(`cadastros compartilhados: ${JSON.stringify(r.cadastrosCompartilhados)}\n`);
+
+// ── 6. Conferências ─────────────────────────────────────────────────────────
+const ler = async (nome: string) => {
+  const e = COLUNAS[nome];
+  const [row] = await query<Record<string, unknown>>(
+    `select ${e.cols.join(", ")} from ${e.tabela} where id = @p0`,
+    [e.id],
+  );
+  return row;
+};
+
+console.log("CONEXO");
+const cx = await ler("conexo");
+diga(cx.papel === "PAPEL-TESTE", "papel", String(cx.papel));
+diga(perto(cx.media_ultimas_12, 1234.56), "decimal BR (1234,56)", String(cx.media_ultimas_12));
+diga(perto(cx.variacao, 0.2071), "variação como fração (÷100)", String(cx.variacao));
+diga(
+  cx.situacao_pagamento_id === situacao.id,
+  "situação por nome",
+  String(cx.situacao_pagamento_id),
+);
+diga(cx.funcao_id === funcaoDestino.id, "função trocada", String(cx.funcao_id));
+
+console.log("\nPRODUTO");
+const pr = await ler("produto");
+diga(pr.titulo === "TITULO-TESTE-IMPORT", "título", String(pr.titulo));
+diga(Number(pr.numero_capitulos) === 999, "nº de capítulos", String(pr.numero_capitulos));
+diga(perto(pr.total_pago_elenco, 12345.67), "total pago elenco", String(pr.total_pago_elenco));
+diga(pr.data_inicio_gravacao === "2024-03-15", "data BR → ISO", String(pr.data_inicio_gravacao));
+diga(pr.tipo_obra_id === tipoObra.id, "tipo de obra por nome", String(pr.tipo_obra_id));
+
+console.log("\nCONTRATO DE SERVIÇOS ARTÍSTICOS");
+const sa = await ler("contratoSa");
+diga(sa.numero_contrato === "SA-TESTE-001", "número do contrato", String(sa.numero_contrato));
+diga(sa.numero_contrato_suse === "SUSE-SA-TESTE", "nº SUse", String(sa.numero_contrato_suse));
+diga(sa.inicio_vigencia === "2023-02-01", "início de vigência", String(sa.inicio_vigencia));
+diga(sa.observacoes === "OBS-SA-TESTE", "observações", String(sa.observacoes));
+diga(sa.pais_origem_id === pais.id, "país por nome", String(sa.pais_origem_id));
+diga(sa.indice_reajuste_id === indice.id, "índice por nome", String(sa.indice_reajuste_id));
+diga(
+  perto(sa.percentual_sobre_reexibicao, 7.5),
+  "% reexibição",
+  String(sa.percentual_sobre_reexibicao),
+);
+diga(
+  perto(sa.percentual_sobre_reexibicao_parcial, 2.5),
+  "% reexibição parcial",
+  String(sa.percentual_sobre_reexibicao_parcial),
 );
 
-const [depois] = await query<{
-  papel: string | null;
-  media_ultimas_12: number | null;
-  variacao: number | null;
-  situacao_pagamento_id: string | null;
-  numero_capitulos: number;
-  situacao_nome: string | null;
-}>(
-  `select c.papel, c.media_ultimas_12, c.variacao, c.situacao_pagamento_id,
-          p.numero_capitulos, sp.nome as situacao_nome
-     from conexos c join produtos p on p.id = c.produto_id
-     left join situacoes_pagamento sp on sp.id = c.situacao_pagamento_id
-    where c.id = @p0`,
-  [alvo.id],
+console.log("\nCONTRATO DE VENDA (via licenciamento)");
+const vd = await ler("contratoVenda");
+diga(
+  vd.instrumento_licenciamento === "INSTR-VENDA-TESTE",
+  "instrumento — foi para o contrato do LICENCIAMENTO, não o do conexo",
+  String(vd.instrumento_licenciamento),
+);
+diga(
+  vd.numero_contrato_suse_licenciamento === "SUSE-VENDA-TESTE",
+  "nº SUse de licenciamento",
+  String(vd.numero_contrato_suse_licenciamento),
+);
+diga(vd.moeda_id === moedaUSD.id, `moeda trocada p/ ${moedaUSD.codigo}`, String(vd.moeda_id));
+diga(perto(vd.venda_bruta, 1000), "venda bruta", String(vd.venda_bruta));
+diga(perto(vd.taxa_conversao, 5), "taxa de conversão", String(vd.taxa_conversao));
+diga(perto(vd.deducoes, 500), "deduções", String(vd.deducoes));
+diga(
+  perto(vd.valor_bruto_contrato, 5000),
+  "valor bruto RECALCULADO (1000 × 5, moeda não-BRL)",
+  String(vd.valor_bruto_contrato),
+);
+diga(
+  perto(vd.valor_liquido_repasse, 4500),
+  "valor líquido RECALCULADO (5000 − 500)",
+  String(vd.valor_liquido_repasse),
+);
+diga(perto(vd.percentual_sobre_venda, 10), "% sobre venda", String(vd.percentual_sobre_venda));
+diga(
+  antes.contratoSa.venda_bruta === undefined || alvo.contrato_id !== alvo.venda_id,
+  "contrato SA e de venda são registros distintos",
 );
 
-diga(depois.papel === "PAPEL-TESTE", "papel atualizado", String(depois.papel));
+console.log("\nLICENCIAMENTO");
+const lc = await ler("licenciamento");
+diga(lc.ordem === "ORD-LIC-TESTE", "ordem", String(lc.ordem));
+diga(lc.data_base === "2024-01-10", "data-base", String(lc.data_base));
+diga(lc.observacoes === "OBS-LIC-TESTE", "observações", String(lc.observacoes));
+diga(lc.orcamento_id === orcamento.id, "orçamento por nome", String(lc.orcamento_id));
+
+console.log("\nREEXIBIÇÃO");
+const rx = await ler("reexibicao");
+diga(rx.data === "2024-06-20", "data", String(rx.data));
+diga(rx.ordem === "ORD-REX-TESTE", "ordem", String(rx.ordem));
+diga(perto(rx.capitulos_reexibidos, 12.5), "capítulos reexibidos", String(rx.capitulos_reexibidos));
+diga(rx.orcamento_id === orcamento.id, "orçamento por nome", String(rx.orcamento_id));
+
+console.log("\nPESSOA");
+const pe = await ler("pessoa");
+diga(pe.nome === "PESSOA-TESTE-IMPORT", "nome do participante", String(pe.nome));
+
+console.log("\nCADASTRO DE FUNÇÕES (armadilha: vale a função ORIGINAL)");
+const fo = await ler("funcaoOrigem");
+const fd = await ler("funcaoDestino");
 diga(
-  Number(depois.media_ultimas_12) === 1234.56,
-  "decimal BR convertido (1234,56)",
-  String(depois.media_ultimas_12),
+  considerarDe(fo.extra as string) === considerarNovo,
+  `função ORIGINAL reclassificada p/ ${considerarNovo}`,
+  String(fo.extra),
 );
-// Exibida como % e gravada como fração: 20,71 → 0,2071.
 diga(
-  Math.abs(Number(depois.variacao) - 0.2071) < 1e-9,
-  "variação gravada como fração (÷100)",
-  String(depois.variacao),
-);
-diga(depois.situacao_nome === "Pago", "lookup resolvido por nome", String(depois.situacao_nome));
-diga(
-  Number(depois.numero_capitulos) === Number(original.numero_capitulos),
-  "campo de PRODUTO não foi alterado (recusado)",
-  `${original.numero_capitulos} → ${depois.numero_capitulos}`,
-);
-diga(
-  r.camposNaoSuportados === 2,
-  "as 2 colunas de produto viraram pendência",
-  `${r.camposNaoSuportados}`,
+  considerarDe(fd.extra as string) === considerarDe(funcDestinoAntes?.extra ?? null),
+  "função de DESTINO intacta",
+  String(fd.extra),
 );
 
-const pend = await query<{ campo: string; mensagem: string }>(
-  `select campo, mensagem from conexos_import_pendencias where import_id = @p0`,
+console.log("\nPENDÊNCIAS");
+const pend = await query<{ linha: number; campo: string; mensagem: string }>(
+  `select linha, campo, mensagem from conexos_import_pendencias
+    where import_id = @p0 order by linha, campo`,
   [importId],
 );
-console.log(`\n  pendências registradas:`);
-for (const p of pend) console.log(`    · ${p.campo}: ${p.mensagem}`);
+for (const p of pend) console.log(`    linha ${p.linha} · ${p.campo}: ${p.mensagem}`);
+if (semReex)
+  diga(
+    pend.some((p) => p.linha === 4 && p.campo === "ordem" && /sem reexibição/i.test(p.mensagem)),
+    "conexo sem reexibição → pendência, não gravação",
+  );
+if (semLic) {
+  diga(
+    pend.some((p) => p.linha === 5 && p.campo === "ordem"),
+    "conexo sem licenciamento → pendência",
+  );
+  diga(
+    pend.some((p) => p.linha === 5 && p.campo === "contratoVendaVendaBruta"),
+    "financeiro de venda sem contrato → pendência",
+  );
+}
+diga(r.idsDesconhecidos === 1, "id inexistente contabilizado", String(r.idsDesconhecidos));
+diga(r.camposSemAlvo === pend.filter((p) => p.campo !== "id").length, "sem alvo = pendências");
 
-const [{ anteriores }] = await query<{ anteriores: number }>(
-  `select count(*) as anteriores from conexos_import_mapa where import_id = @p0 and tipo = 'campoAnterior'`,
+// Quebra por entidade: o financeiro reescreve o BLOCO inteiro, então o contrato
+// de venda recebe 10 colunas (3 diretas + 7 do bloco) para 7 células, e o de
+// serviços artísticos 8 (6 diretas + 2 do bloco) para 8 células.
+const ESPERADO: Record<string, number> = {
+  conexo: 5,
+  produto: 5,
+  contratoSa: 8,
+  contratoVenda: 10,
+  licenciamento: 4,
+  reexibicao: 4,
+  pessoa: 1,
+  funcao: 1,
+};
+for (const [entidade, n] of Object.entries(ESPERADO))
+  diga(
+    r.porEntidade[entidade] === n,
+    `${entidade}: ${n} coluna(s)`,
+    String(r.porEntidade[entidade]),
+  );
+diga(
+  r.camposAplicados === Object.values(ESPERADO).reduce((a, b) => a + b, 0),
+  "total de campos aplicados",
+  String(r.camposAplicados),
+);
+
+console.log("\nRASTRO PARA DESFAZER");
+const rastro = await query<{ entidade: string; n: number }>(
+  `select entidade, count(*) as n from conexos_import_alteracoes
+    where import_id = @p0 group by entidade order by entidade`,
   [importId],
 );
-diga(Number(anteriores) === 1, "valor anterior guardado para auditoria", `${anteriores}`);
-
-// ── Restaura ───────────────────────────────────────────────────────────────
-await execute(
-  `update conexos set papel = @p1, media_ultimas_12 = @p2, variacao = @p3,
-          situacao_pagamento_id = @p4 where id = @p0`,
-  [
-    alvo.id,
-    original.papel,
-    original.media_ultimas_12,
-    original.variacao,
-    original.situacao_pagamento_id,
-  ],
+diga(
+  rastro.reduce((a, b) => a + Number(b.n), 0) === r.camposAplicados,
+  "um registro de rastro por campo alterado",
+  rastro.map((x) => `${x.entidade}=${x.n}`).join(" "),
 );
+diga(rastro.length === 8, "rastro cobre as 8 entidades", String(rastro.length));
+
+// ── 7. Desfazer ─────────────────────────────────────────────────────────────
+// A restauração é feita pela FUNÇÃO DE PRODUÇÃO, não à mão: é o que prova que
+// o desfazer funciona, e não só que o teste sabe limpar a própria sujeira.
+const rev = await desfazerAtualizacoes(importId);
+console.log(`\ndesfazer: ${rev.campos} campo(s) em ${rev.registros} registro(s)`);
+diga(rev.campos === r.camposAplicados, "desfez exatamente o que aplicou", String(rev.campos));
+
+// `atualizado_em` NÃO volta de propósito — o registro foi mexido de fato.
+const CARIMBO = "atualizado_em";
+let restaurou = true;
+for (const [nome, e] of Object.entries(COLUNAS)) {
+  const depois = await ler(nome);
+  for (const c of e.cols) {
+    if (c === CARIMBO) continue;
+    const a = antes[nome][c];
+    const b = depois[c];
+    const igual =
+      a instanceof Date && b instanceof Date
+        ? a.getTime() === b.getTime()
+        : a == null && b == null
+          ? true
+          : String(a) === String(b);
+    if (!igual) {
+      restaurou = false;
+      console.log(`  ✗ ${nome}.${c}: esperado ${String(a)}, veio ${String(b)}`);
+    }
+  }
+}
+diga(restaurou, "todos os valores voltaram ao original pelo desfazer");
+
+const depoisProduto = await ler("produto");
+diga(
+  (depoisProduto[CARIMBO] as Date)?.getTime() !== (antes.produto[CARIMBO] as Date)?.getTime(),
+  "atualizado_em MANTÉM o carimbo da carga (o registro foi mexido mesmo)",
+);
+
+const sobrou = await query<{ n: number }>(
+  `select count(*) as n from conexos_import_alteracoes where import_id = @p0`,
+  [importId],
+);
+diga(Number(sobrou[0].n) === 0, "rastro consumido pelo desfazer", String(sobrou[0].n));
+
+// O rastro NÃO pode cair junto com o staging: é o motivo de ele viver fora.
 await execute(`delete from conexos_import where id = @p0`, [importId]);
 
-const [fim] = await query<{ papel: string | null; variacao: number | null }>(
-  `select papel, variacao from conexos where id = @p0`,
-  [alvo.id],
-);
-const restaurou =
-  fim.papel === original.papel && Number(fim.variacao ?? 0) === Number(original.variacao ?? 0);
-console.log(`\nconexo restaurado: ${restaurou ? "sim" : "NÃO"}`);
+// Devolve o carimbo, para o banco ficar exatamente como estava.
+for (const [nome, e] of Object.entries(COLUNAS)) {
+  if (!e.cols.includes(CARIMBO)) continue;
+  await execute(`update ${e.tabela} set ${CARIMBO} = @p1 where id = @p0`, [
+    e.id,
+    antes[nome][CARIMBO],
+  ]);
+}
+console.log(`\nregistros restaurados: ${restaurou ? "sim" : "NÃO"}`);
 
 await (await getPool()).close();
 process.exit(ok && restaurou ? 0 : 1);

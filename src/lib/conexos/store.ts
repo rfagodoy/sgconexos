@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { Conexo, ConexoAudit } from "./types";
+import type { Conexo, ConexoAudit, OrigemConexo } from "./types";
 import type { Produto } from "@/lib/produtos/types";
 import { getProduto, updateProduto } from "@/lib/produtos/store";
 import { origemDespesaStore } from "@/lib/lookups/stores";
@@ -111,7 +111,10 @@ export function updateConexo(base: Conexo, patch: Partial<Conexo>): Conexo {
 }
 
 export async function createConexoManual(
-  partial: Partial<Conexo> & { produtoId: string },
+  // `origem` é obrigatória: ela decide de qual lado do produto o conexo lê e
+  // entra no cálculo de venda. Antes havia um padrão ("IMPORTACAO") que cobria a
+  // omissão; sem ele, o tipo é quem passa a exigir a escolha.
+  partial: Partial<Conexo> & { produtoId: string; origem: OrigemConexo },
   opts?: { usuario?: string; usuarioNome?: string; viaImportacao?: boolean },
 ): Promise<Conexo> {
   const [id] = await reserveIds(1);
@@ -121,7 +124,6 @@ export async function createConexoManual(
     pessoaId: "",
     funcaoId: "",
     papel: "",
-    origem: "IMPORTACAO",
     ...partial,
     id,
     criadoEm: new Date().toISOString(),

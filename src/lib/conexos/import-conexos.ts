@@ -9,6 +9,7 @@
 import { bulkInsertRows, query, queryOne, execute, type BulkColumn } from "@/db/client";
 import { camposEscalaresDeCelulas, origemBaseDeRotulo } from "./import-xlsx";
 import { gravarMapa } from "./import-resolver";
+import { parseDateISO, parseNumberBR } from "./import";
 
 /** camelCase (Conexo) → coluna física, só dos campos que a importação preenche. */
 const CAMPO_PARA_COLUNA: Record<string, string> = {
@@ -96,7 +97,117 @@ const COLS_CONEXO: BulkColumn[] = [
   { name: "valor_pago", type: "float" },
   { name: "total_pagar_reexibicao", type: "float" },
   { name: "total_pagar_venda", type: "float" },
+  { name: "custom_fields", type: "nvarcharmax" },
 ];
+
+/**
+ * COLUNAS DE USUÁRIO: células cujo id técnico é `cf:<nome>` viram entradas no
+ * JSON `conexos.custom_fields`, chaveadas pelo nome técnico.
+ *
+ * A planilha sempre carregou essas colunas (o exportador emite qualquer coluna
+ * visível, inclusive as criadas pelo usuário) e o parser sempre as guardou no
+ * staging — mas nenhuma fase de aplicação as lia, então voltavam para o sistema
+ * como se não existissem. O valor é gravado como TEXTO, exatamente como veio:
+ * o servidor não conhece o tipo declarado no gerenciador de colunas (a
+ * definição mora na preferência do usuário), e a grade já lê tudo por
+ * `JSON_VALUE` com `TRY_CAST` quando precisa de número.
+ *
+ * O nome técnico é validado antes de virar chave: ele volta a aparecer dentro
+ * de caminhos JSON literais (`$.nome`) na atualização.
+ */
+const CF_PREFIXO = "cf:";
+const CF_NOME_VALIDO = /^[a-z0-9_]+$/i;
+
+/** Tipo declarado no gerenciador de colunas, por nome técnico. */
+export type TiposDeColunaDeUsuario = Record<string, string>;
+
+/**
+ * Lê o TIPO de cada coluna de usuário da configuração gravada.
+ *
+ * O tipo mora na preferência (`conexos:columns-config:v1`), não no banco de
+ * dados do conexo — `custom_fields` é um JSON sem esquema. Sem consultá-lo, a
+ * importação não teria como saber que "ID_:Data de Solicitação" é DATA, e
+ * gravaria o que a planilha entregou: o serial cru do Excel.
+ *
+ * Varre as configurações de TODOS os usuários e fica com a primeira definição
+ * de cada nome técnico. As colunas de usuário são schema compartilhado (quem
+ * cria é a administração) — o que varia por pessoa é rótulo, ordem e
+ * visibilidade, não o tipo.
+ */
+export async function tiposDeColunasDeUsuario(): Promise<TiposDeColunaDeUsuario> {
+  const linhas = await query<{ value: string }>(
+    `select value from user_preferences where [key] = 'conexos:columns-config:v1'`,
+  );
+  const out: TiposDeColunaDeUsuario = {};
+  for (const l of linhas) {
+    try {
+      const cfg = JSON.parse(l.value) as {
+        custom?: Array<{ technicalName?: string; type?: string }>;
+      };
+      for (const c of cfg.custom ?? []) {
+        if (c.technicalName && c.type && !(c.technicalName in out)) {
+          out[c.technicalName] = c.type;
+        }
+      }
+    } catch {
+      // Configuração ilegível não derruba a carga: as colunas dela caem no
+      // tratamento de texto, que é o padrão.
+    }
+  }
+  return out;
+}
+
+export interface ProblemaCelula {
+  campo: string;
+  mensagem: string;
+}
+
+/**
+ * Patch {nomeTecnico: valor} das células de coluna de usuário.
+ *
+ * Converte pelo TIPO declarado, exatamente como as colunas nativas: data vira
+ * ISO (inclusive a partir do SERIAL do Excel — o leitor em streaming roda com
+ * `styles: "ignore"`, então célula formatada como data chega como número puro)
+ * e número vira número de verdade, sem o ponto de milhar e com a vírgula
+ * decimal já resolvida. Sem isso, "15/09/2016" era gravado como "42628" e a
+ * grade, que formata a coluna como data, exibia "01/01/42628".
+ *
+ * Valor que não casa com o tipo vira PENDÊNCIA, e não um dado torto gravado em
+ * silêncio — mesma regra dos campos nativos.
+ */
+export function customFieldsPatchDeCelulas(
+  c: Record<string, string>,
+  tipos: TiposDeColunaDeUsuario,
+): { patch: Record<string, string | number> | null; problemas: ProblemaCelula[] } {
+  let patch: Record<string, string | number> | null = null;
+  const problemas: ProblemaCelula[] = [];
+  for (const [id, valor] of Object.entries(c)) {
+    if (!id.startsWith(CF_PREFIXO)) continue;
+    const nome = id.slice(CF_PREFIXO.length);
+    if (!CF_NOME_VALIDO.test(nome)) continue;
+    const texto = (valor ?? "").trim();
+    if (!texto) continue;
+    const tipo = tipos[nome];
+    if (tipo === "data" || tipo === "datahora") {
+      const iso = parseDateISO(texto);
+      if (!iso) {
+        problemas.push({ campo: id, mensagem: `Data inválida: "${texto}".` });
+        continue;
+      }
+      (patch ??= {})[nome] = iso;
+    } else if (tipo === "numero" || tipo === "valor") {
+      const n = parseNumberBR(texto);
+      if (!Number.isFinite(n)) {
+        problemas.push({ campo: id, mensagem: `Valor não numérico: "${texto}".` });
+        continue;
+      }
+      (patch ??= {})[nome] = n;
+    } else {
+      (patch ??= {})[nome] = texto;
+    }
+  }
+  return { patch, problemas };
+}
 
 const ORDEM_COLUNAS = COLS_CONEXO.map((c) => c.name);
 
@@ -111,6 +222,7 @@ export interface ResultadoConexos {
  * tela, para os ids da importação não colidirem com os da inclusão manual.
  */
 async function reservarIds(quantidade: number): Promise<number> {
+  if (quantidade <= 0) return 0;
   const row = await queryOne<{ primeiro: number | string }>(
     `declare @first sql_variant;
      exec sys.sp_sequence_get_range
@@ -123,20 +235,75 @@ async function reservarIds(quantidade: number): Promise<number> {
   return Number(row?.primeiro ?? 0);
 }
 
+/** Só dígitos: é o domínio de id que a sequence produz. Ver `idDeclarado`. */
+const SO_DIGITOS = /^\d+$/;
+
+/**
+ * Empurra a sequence para depois do maior id informado na planilha.
+ *
+ * ⚠️ Isto não é higiene, é o que impede uma falha adiada. Entrando o id 187593
+ * numa base com a sequence em 1, as inclusões automáticas seguintes recebem
+ * 1, 2, 3… e quebram com violação de chave primária ao chegar num id que a
+ * carga já ocupou — semanas depois, longe da importação que causou.
+ *
+ * `RESTART WITH` só é emitido quando a sequence está ATRÁS: recuá-la seria pior
+ * que não fazer nada.
+ */
+async function empurrarSequence(maiorIdInformado: number): Promise<number | null> {
+  if (!Number.isFinite(maiorIdInformado) || maiorIdInformado <= 0) return null;
+  const row = await queryOne<{ atual: number | string | null }>(
+    `select convert(bigint, current_value) as atual
+       from sys.sequences where name = 'conexos_id_seq'`,
+  );
+  const atual = Number(row?.atual ?? 0);
+  if (atual > maiorIdInformado) return null;
+  const novo = maiorIdInformado + 1;
+  // `ALTER SEQUENCE` não aceita parâmetro; o valor é um inteiro que acabou de
+  // ser validado por `SO_DIGITOS` e convertido por `Number`.
+  await execute(`alter sequence conexos_id_seq restart with ${novo}`);
+  return novo;
+}
+
 export async function aplicarConexos(importId: string): Promise<ResultadoConexos> {
   const agora = new Date();
 
-  // Só entram linhas de INCLUSÃO (sem id na planilha) que chegaram com produto
-  // resolvido — sem produto não há conexo possível.
+  // Entram as linhas de INCLUSÃO que chegaram com produto resolvido — sem
+  // produto não há conexo possível. São dois casos:
+  //
+  //   • id em branco ................ inclusão com id da sequence
+  //   • id preenchido que NÃO existe . inclusão COM O ID INFORMADO
+  //
+  // O segundo caso existe para a carga histórica: o gabarito traz os números do
+  // sistema legado, esparsos, e eles têm de ser preservados. Antes essas linhas
+  // eram recusadas com "ID não existe".
+  //
+  // Id preenchido que JÁ existe não entra aqui: é atualização, tratada por
+  // `aplicarAtualizacoes`.
   const alvo = `from conexos_import_linhas l
-     where l.import_id = @p0 and l.conexo_id is null and l.r_produto_id is not null`;
+     where l.import_id = @p0 and l.r_produto_id is not null
+       and (l.conexo_id is null
+            or not exists (select 1 from conexos c where c.id = l.conexo_id))`;
   const total = Number(
     (await queryOne<{ n: number }>(`select count(*) as n ${alvo}`, [importId]))?.n ?? 0,
   );
   if (total === 0) return { criados: 0, ignorados: 0, problemas: 0 };
 
-  const primeiroId = await reservarIds(total);
-  let proximo = primeiroId;
+  // A sequence só cobre as linhas SEM id informado. Reservar para todas gastaria
+  // faixa à toa e abriria buraco na numeração.
+  const semId = Number(
+    (
+      await queryOne<{ n: number }>(`select count(*) as n ${alvo} and l.conexo_id is null`, [
+        importId,
+      ])
+    )?.n ?? 0,
+  );
+  let proximo = await reservarIds(semId);
+
+  // Ids informados já usados nesta carga: a planilha pode repetir o mesmo número
+  // em duas linhas, e sem esta checagem o segundo estouraria a chave primária no
+  // meio do bulk insert — derrubando o lote inteiro, não só a linha ruim.
+  const idsInformados = new Set<string>();
+  let maiorInformado = 0;
 
   // Lookups por linha vêm dos mapas montados nas etapas anteriores.
   const mapaDe = async (tipo: string) =>
@@ -148,6 +315,9 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
         )
       ).map((l) => [l.chave, l.valor] as const),
     );
+  // Tipos das colunas de usuário: lidos UMA vez por carga (ver
+  // `tiposDeColunasDeUsuario`) e usados para converter cada célula `cf:`.
+  const tiposCf = await tiposDeColunasDeUsuario();
   const situacoes = await mapaDe("situacao");
   const tiposSolicitacao = await mapaDe("tipoSolicitacao");
   const origensDespesa = await mapaDe("origemDespesa");
@@ -163,6 +333,7 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
   for (let offset = 0; ; offset += LOTE) {
     const linhas = await query<{
       linha: number;
+      conexo_id: string | null;
       celulas: string;
       origem_despesa: string | null;
       r_produto_id: string;
@@ -174,7 +345,7 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
       r_licenciamento_id: string | null;
       r_reexibicao_id: string | null;
     }>(
-      `select l.linha, l.celulas, l.origem_despesa, l.r_produto_id, l.r_pessoa_id,
+      `select l.linha, l.conexo_id, l.celulas, l.origem_despesa, l.r_produto_id, l.r_pessoa_id,
               l.r_empresa_id, l.r_funcao_id, l.r_contrato_sa_id, l.r_elenco_item_id,
               l.r_licenciamento_id, l.r_reexibicao_id
          ${alvo}
@@ -186,7 +357,11 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
     const bloco: unknown[][] = [];
     for (const l of linhas) {
       const c = JSON.parse(l.celulas) as Record<string, string>;
-      const origem = origemBaseDeRotulo((l.origem_despesa ?? "").trim());
+      // Origem é OBRIGATÓRIA e decide de qual lado do produto o conexo lê
+      // (licenciamento ou reexibição). Não há palpite padrão: gravar no lado
+      // errado muda o cálculo de venda, então a linha é recusada com o motivo.
+      const rotuloOrigem = (l.origem_despesa ?? "").trim();
+      const origem = origemBaseDeRotulo(rotuloOrigem);
       if (!origem) {
         ignorados++;
         pendencias.push([
@@ -194,9 +369,40 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
           l.linha,
           null,
           "origemDespesa",
-          `Origem não reconhecida: "${l.origem_despesa ?? ""}".`,
+          rotuloOrigem
+            ? `Origem "${rotuloOrigem}" não permite decidir entre Venda e Reexibição. ` +
+              `Use um valor de "Origem da despesa" baseado em Venda ou em Reexibição ` +
+              `(ex.: "Venda", "Reexibição", "Reexibição Parcial - Cláusula").`
+            : `Origem não informada. A coluna "Origem" é obrigatória e deve ser ` +
+              `baseada em Venda ou em Reexibição.`,
         ]);
         continue;
+      }
+
+      // ── Id: o informado na planilha, ou o próximo da sequence ──────────────
+      // Fica DEPOIS da checagem de origem de propósito: linha recusada ali não
+      // é inserida, e marcar o id como usado faria uma linha boa mais adiante,
+      // com o mesmo número, ser recusada como duplicada.
+      const informado = (l.conexo_id ?? "").trim();
+      let id: string;
+      if (informado) {
+        const recusa = !SO_DIGITOS.test(informado)
+          ? `ID "${informado}" não é numérico. O ID de conexo aceita só dígitos — é o mesmo domínio que o sistema gera.`
+          : !Number.isSafeInteger(Number(informado))
+            ? `ID "${informado}" é grande demais para ser tratado com segurança.`
+            : idsInformados.has(informado)
+              ? `ID "${informado}" aparece em mais de uma linha desta planilha. Cada conexo novo precisa de um ID único.`
+              : null;
+        if (recusa) {
+          ignorados++;
+          pendencias.push([importId, l.linha, null, "id", recusa]);
+          continue;
+        }
+        idsInformados.add(informado);
+        maiorInformado = Math.max(maiorInformado, Number(informado));
+        id = informado;
+      } else {
+        id = String(proximo++);
       }
 
       const { campos, problemas } = camposEscalaresDeCelulas(c);
@@ -205,7 +411,7 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
       }
 
       const valores: Record<string, unknown> = {
-        id: String(proximo++),
+        id,
         produto_id: l.r_produto_id,
         origem,
         criado_em: agora,
@@ -224,6 +430,11 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
         // Território só casa país já cadastrado; sem correspondência fica nulo.
         territorio_exibicao_id:
           territorios.get((c.territorioExibicao ?? "").trim().toLowerCase()) ?? null,
+        custom_fields: (() => {
+          const { patch, problemas: probCf } = customFieldsPatchDeCelulas(c, tiposCf);
+          for (const p of probCf) pendencias.push([importId, l.linha, null, p.campo, p.mensagem]);
+          return patch ? JSON.stringify(patch) : null;
+        })(),
       };
       for (const [campo, valor] of Object.entries(campos)) {
         const col = CAMPO_PARA_COLUNA[campo];
@@ -252,6 +463,14 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
         pendencias.slice(i, i + 20_000),
       );
     }
+  }
+
+  // Depois de gravar, e só depois: a sequence tem de ficar à frente de todo id
+  // que a planilha trouxe, senão a próxima inclusão automática caminha para
+  // cima de um id já ocupado. Ver `empurrarSequence`.
+  const sequenceEm = await empurrarSequence(maiorInformado);
+  if (sequenceEm) {
+    console.log(`[import] sequence de conexos empurrada para ${sequenceEm}`);
   }
 
   await gravarMapa(importId, "conexoNovo", conexoPorLinha);

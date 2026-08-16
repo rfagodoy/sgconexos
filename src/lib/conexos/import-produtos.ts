@@ -14,6 +14,7 @@ import { bulkInsertRows, query, execute, type BulkColumn } from "@/db/client";
 import { parseNumberBR, parseDateISO } from "./import";
 import { gravarMapa, aplicarMapa, titulosDeProduto } from "./import-resolver";
 import { novoId } from "./import-apply";
+import { origemBaseDeRotulo } from "./import-xlsx";
 
 const COLS_PRODUTO: BulkColumn[] = [
   { name: "id", type: "nvarchar", nullable: false },
@@ -163,9 +164,10 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
       r_funcao_id: string | null;
       r_contrato_sa_id: string | null;
       contrato_venda_id: string | null;
+      origem_despesa: string | null;
     }>(
       `select l.linha, l.celulas, l.r_produto_id, l.r_pessoa_id, l.r_funcao_id,
-              l.r_contrato_sa_id, mv.valor as contrato_venda_id
+              l.r_contrato_sa_id, l.origem_despesa, mv.valor as contrato_venda_id
          from conexos_import_linhas l
          join conexos_import_mapa mn
            on mn.import_id = l.import_id and mn.tipo = 'produtoNovo'
@@ -199,12 +201,29 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
         elencoPorLinha.push([String(l.linha), eid]);
       }
 
-      // Licenciamento
-      const orcId = mapaOrcamento.get((c.licenciamentoOrcamento ?? "").trim().toLowerCase());
-      const ordem = c.licenciamentoOrdem || undefined;
-      const dataBase = c.licenciamentoDataBase ? dataISO(c.licenciamentoDataBase) : undefined;
-      const obs = c.licenciamentoObservacoes || undefined;
-      if (l.contrato_venda_id || orcId || ordem || dataBase || obs) {
+      // ── A ORIGEM DA LINHA DECIDE QUAL ENTIDADE É CRIADA ────────────────────
+      //
+      // Antes, licenciamento e reexibição eram criados por condições
+      // INDEPENDENTES: a mesma linha podia produzir os dois, e o conexo saía com
+      // `licenciamento_id` E `reexibicao_id`. Isso não é o que o cadastro do
+      // produto permite, e tinha efeito no dinheiro: o licenciamento aponta para
+      // o contrato de VENDA, que alimenta `Valor a Pagar - Venda (Dir/Criação)`
+      // — e `calculados.ts` calcula essa coluna sem olhar a origem. Resultado:
+      // um conexo de reexibição IMPORTADO vinha com valores de venda que o mesmo
+      // conexo GERADO pelo sistema não tem (`store.ts` só preenche um dos dois).
+      //
+      // Agora a importação espelha o cadastro: linha de venda registra
+      // licenciamento, linha de reexibição registra reexibição, nunca as duas.
+      // Linha cuja origem não dá para decidir não registra nenhuma — ela já vira
+      // pendência em `import-conexos.ts` e não gera conexo.
+      const origemLinha = origemBaseDeRotulo((l.origem_despesa ?? "").trim());
+
+      // Licenciamento — só em linha de VENDA.
+      const orcId = mapaOrcamento.get((c.orcamento ?? "").trim().toLowerCase());
+      const ordem = c.ordem || undefined;
+      const dataBase = c.dataBase ? dataISO(c.dataBase) : undefined;
+      const obs = c.observacoes || undefined;
+      if (origemLinha === "VENDA" && (l.contrato_venda_id || orcId || ordem || dataBase || obs)) {
         const chave = `${produtoId}|${[l.contrato_venda_id, orcId, ordem, dataBase, obs].join("|")}`;
         let lid = licPorChave.get(chave);
         if (!lid) {
@@ -223,12 +242,13 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
         licPorLinha.push([String(l.linha), lid]);
       }
 
-      // Reexibição: só existe quando há Data da reexibição.
+      // Reexibição — só em linha de REEXIBICAO, e só com Data da reexibição
+      // (a coluna `data` é NOT NULL: sem ela não há reexibição a registrar).
       const rxData = c.dataReexibicao ? dataISO(c.dataReexibicao) : undefined;
-      if (rxData) {
-        const rxOrc = mapaOrcamento.get((c.reexibicaoOrcamento ?? "").trim().toLowerCase());
-        const rxOrdem = c.reexibicaoOrdem || undefined;
-        const rxDataBase = c.reexibicaoDataBase ? dataISO(c.reexibicaoDataBase) : undefined;
+      if (origemLinha === "REEXIBICAO" && rxData) {
+        const rxOrc = mapaOrcamento.get((c.orcamento ?? "").trim().toLowerCase());
+        const rxOrdem = c.ordem || undefined;
+        const rxDataBase = c.dataBase ? dataISO(c.dataBase) : undefined;
         const rxCap = num(c.capitulosReexibidos);
         const chave = `${produtoId}|${[rxData, rxOrdem, rxOrc, rxDataBase, rxCap].join("|")}`;
         let rid = reexPorChave.get(chave);
@@ -245,7 +265,7 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
             rxCap ?? null,
             null,
             null,
-            c.reexibicaoObservacoes || null,
+            c.observacoes || null,
           ]);
         }
         reexPorLinha.push([String(l.linha), rid]);

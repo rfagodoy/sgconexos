@@ -363,6 +363,7 @@ function ProdutoDetalhePage() {
           <Card>
             <CardContent className="p-3">
               <DataTable
+                gridId="produto-elenco"
                 rows={produto.elenco}
                 columns={elencoColumns}
                 search=""
@@ -378,6 +379,7 @@ function ProdutoDetalhePage() {
           <Card>
             <CardContent className="p-3">
               <DataTable
+                gridId="produto-licenciamentos"
                 rows={produto.licenciamentos}
                 columns={licenciamentoColumns}
                 search=""
@@ -393,6 +395,7 @@ function ProdutoDetalhePage() {
           <Card>
             <CardContent className="p-3">
               <DataTable
+                gridId="produto-reexibicoes"
                 rows={produto.reexibicoes}
                 columns={reexibicaoColumns}
                 search=""

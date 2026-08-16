@@ -102,3 +102,5 @@ Concatenação descritiva da origem do conexo.
 | Origem da Despesa, Situação, Considerar função | Tabelas de cadastro |
 
 > Implementação: motor único em `src/lib/conexos/calculados.ts` (JavaScript), espelhado em T-SQL em `src/lib/conexos/columns-sql.ts` (a grade é processada no banco). A paridade entre as duas implementações é verificada por teste.
+
+> ⚠️ **Este documento não é mais a fonte do texto exibido ao usuário.** A descrição que aparece no ícone de calculadora da tela, no comentário do cabeçalho da planilha e na aba "Dicionário" do Excel vem de `src/lib/conexos/formulas-didaticas.ts`. Este `.md` (e o PDF gerado dele) seguem existindo como material de leitura e impressão — mas quem alterar uma fórmula precisa alterar **os dois**, porque nada os compara automaticamente.

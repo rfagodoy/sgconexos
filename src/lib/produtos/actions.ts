@@ -500,6 +500,10 @@ export const updateProdutoFields = createServerFn({ method: "POST" })
     // @p0 = id; demais valores começam em @p1.
     const assignments = cols.map((c, i) => `${c} = @p${i + 1}`).join(", ");
     await execute(`UPDATE produtos SET ${assignments} WHERE id = @p0`, [data.id, ...vals]);
+    // Insumo do RF007: os conexos que dependem deste registro precisam ter as
+    // colunas `calc_*` regravadas, senão a grade mostra o valor de antes.
+    const { recalcularConexos } = await import("@/lib/conexos/recalculo");
+    await recalcularConexos({ tipo: "produto", produtoId: data.id });
   });
 
 export const updateLicenciamentoFields = createServerFn({ method: "POST" })
@@ -518,6 +522,61 @@ export const updateLicenciamentoFields = createServerFn({ method: "POST" })
     if (cols.length === 0) return;
     const assignments = cols.map((c, i) => `${c} = @p${i + 1}`).join(", ");
     await execute(`UPDATE licenciamentos SET ${assignments} WHERE id = @p0`, [data.id, ...vals]);
+    // Insumo do RF007: os conexos que dependem deste registro precisam ter as
+    // colunas `calc_*` regravadas, senão a grade mostra o valor de antes.
+    const { recalcularConexos } = await import("@/lib/conexos/recalculo");
+    await recalcularConexos({ tipo: "licenciamento", licenciamentoId: data.id });
+  });
+
+/**
+ * Cria um licenciamento para o produto e o VINCULA ao conexo, numa transação.
+ *
+ * Existe por causa da coluna unificada da grade: um conexo de venda cujo produto
+ * ainda não tem licenciamento não tem onde gravar Orçamento/Ordem/Data
+ * base/Observações. Em vez de recusar a edição, o licenciamento é criado com o
+ * campo editado e o conexo passa a apontar para ele.
+ *
+ * Só existe para o lado da VENDA. A reexibição exige `data` (NOT NULL), que uma
+ * edição de célula não tem como fornecer — lá a edição é recusada com mensagem.
+ *
+ * O conexo é atualizado no MESMO commit: um licenciamento criado sem vínculo
+ * seria lixo invisível no cadastro do produto.
+ */
+export const criarLicenciamentoParaConexo = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      conexoId: z.string(),
+      produtoId: z.string(),
+      patch: licenciamentoSchema.partial(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const id = `lc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const p = data.patch as Record<string, unknown>;
+    await withTransaction(async (tx) => {
+      await tx.execute(
+        `INSERT INTO licenciamentos (id, produto_id, contrato_id, orcamento_id, ordem, data_base, observacoes)
+         VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6)`,
+        [
+          id,
+          data.produtoId,
+          p.contratoId ?? null,
+          p.orcamentoId ?? null,
+          p.ordem ?? null,
+          p.dataBase ?? null,
+          p.observacoes ?? null,
+        ],
+      );
+      await tx.execute(`UPDATE conexos SET licenciamento_id = @p1 WHERE id = @p0`, [
+        data.conexoId,
+        id,
+      ]);
+    });
+    // O vínculo novo muda os insumos de venda do conexo (contrato via
+    // licenciamento), então as colunas `calc_*` precisam ser regravadas.
+    const { recalcularConexos } = await import("@/lib/conexos/recalculo");
+    await recalcularConexos({ tipo: "conexos", ids: [data.conexoId] });
+    return { id };
   });
 
 export const updateReexibicaoFields = createServerFn({ method: "POST" })
@@ -545,6 +604,10 @@ export const updateReexibicaoFields = createServerFn({ method: "POST" })
     if (cols.length === 0) return;
     const assignments = cols.map((c, i) => `${c} = @p${i + 1}`).join(", ");
     await execute(`UPDATE reexibicoes SET ${assignments} WHERE id = @p0`, [data.id, ...vals]);
+    // Insumo do RF007: os conexos que dependem deste registro precisam ter as
+    // colunas `calc_*` regravadas, senão a grade mostra o valor de antes.
+    const { recalcularConexos } = await import("@/lib/conexos/recalculo");
+    await recalcularConexos({ tipo: "reexibicao", reexibicaoId: data.id });
   });
 
 // ─── Busca server-side para comboboxes (não carrega a base inteira) ────────────

@@ -245,6 +245,9 @@ export function LookupCrud({
       </div>
 
       <DataTable<LookupItem>
+        // Mesma convenção de `useTableViews` acima: a chave da preferência sai
+        // do título do cadastro, que é o que distingue um lookup do outro.
+        gridId={`lookup:${title}`}
         rows={items}
         columns={orderedColumns}
         search={busca}

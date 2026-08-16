@@ -90,8 +90,14 @@ const FROM = `
   left join indices_reajuste icv on icv.id = cv.indice_reajuste_id
 `;
 
-// Tolerância de arredondamento: os dois lados fazem ROUND a 2 casas sobre
-// binários de ponto flutuante, então meio centavo de diferença é ruído.
+// As duas implementações arredondam pela MESMA regra (normalizam o ruído
+// binário em `CASAS_NORMALIZACAO` casas e então arredondam meio para longe do
+// zero), então o esperado é igualdade EXATA — não "perto o suficiente".
+//
+// A tolerância continua aqui só para separar, no relatório, o que seria ruído
+// de arredondamento de uma divergência de fórmula. Qualquer diferença, de
+// qualquer tamanho, reprova: qualquer uma delas é um centavo que a tela mostra
+// diferente do que o cálculo em memória produz.
 const TOLERANCIA = 0.005;
 const LOTE = 20_000;
 
@@ -138,8 +144,11 @@ async function main() {
         if (typeof a === "number") {
           const nb = b == null ? 0 : Number(b);
           igual = a === nb;
-          if (!igual && Math.abs(a - nb) > TOLERANCIA) {
-            foraTolerancia[id] = (foraTolerancia[id] ?? 0) + 1;
+          if (!igual) {
+            if (Math.abs(a - nb) > TOLERANCIA) foraTolerancia[id] = (foraTolerancia[id] ?? 0) + 1;
+            // Exemplo para QUALQUER diferença, inclusive sub-centavo: com a
+            // mesma regra de arredondamento dos dois lados, ela não deveria
+            // acontecer, e é o exemplo que mostra por onde começar a olhar.
             if (exemplos.length < 15)
               exemplos.push(`  id=${row._id} ${id}: ts=${a} sql=${nb} (Δ ${(a - nb).toFixed(6)})`);
           }
@@ -162,23 +171,28 @@ async function main() {
   const somaExatas = Object.values(divergencias).reduce((s, n) => s + n, 0);
   const somaReais = Object.values(foraTolerancia).reduce((s, n) => s + n, 0);
 
-  if (somaReais === 0) {
+  if (somaExatas === 0) {
     console.log(
-      `✓ PARIDADE OK — ${lidos.toLocaleString("pt-BR")} linhas, ` +
-        `${(lidos * CALC_IDS.length).toLocaleString("pt-BR")} comparações.`,
+      `✓ PARIDADE EXATA — ${lidos.toLocaleString("pt-BR")} linhas, ` +
+        `${(lidos * CALC_IDS.length).toLocaleString("pt-BR")} comparações, ZERO diferenças.`,
     );
-    if (somaExatas > 0)
-      console.log(`  (${somaExatas} diferenças ≤ ${TOLERANCIA} — ruído de arredondamento)`);
   } else {
-    console.log(`✗ ${somaReais} DIVERGÊNCIAS REAIS (acima de ${TOLERANCIA}):\n`);
-    for (const [id, n] of Object.entries(foraTolerancia).sort((a, b) => b[1] - a[1]))
-      console.log(`  ${id.padEnd(30)} ${n}`);
+    console.log(
+      `✗ ${somaExatas} DIVERGÊNCIA(S) — ${somaReais} acima de ${TOLERANCIA} ` +
+        `(o resto é sub-centavo, mas também não deveria existir):\n`,
+    );
+    const porColuna: Record<string, number> = {};
+    for (const [id, n] of Object.entries(divergencias)) porColuna[id] = n;
+    for (const [id, n] of Object.entries(porColuna).sort((a, b) => b[1] - a[1]))
+      console.log(
+        `  ${id.padEnd(30)} ${n}${foraTolerancia[id] ? ` (${foraTolerancia[id]} > tol)` : ""}`,
+      );
     console.log("\nPrimeiras ocorrências:");
     for (const e of exemplos) console.log(e);
   }
 
   await (await getPool()).close();
-  process.exit(somaReais === 0 ? 0 : 1);
+  process.exit(somaExatas === 0 ? 0 : 1);
 }
 
 main().catch((e) => {

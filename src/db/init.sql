@@ -312,6 +312,36 @@ CREATE TABLE conexos (
   dc_aberto                                 FLOAT NULL,
   dc_pagos                                  FLOAT NULL,
   custom_fields         NVARCHAR(MAX)  NULL CONSTRAINT df_conexos_custom DEFAULT '{}',  -- JSON
+  /* Ordenação padrão da grade: os ids legados são numéricos em texto, então a
+     ordem é (comprimento, id) — sem isso "10" viria antes de "2". `LEN(id)` é
+     função sobre a coluna e nenhum índice serviria; PERSISTED vira leitura de
+     índice, e é o que permite o OFFSET da paginação profunda acontecer só sobre
+     estas duas colunas. Ver migrations/004-conexos-ordem.sql. */
+  id_ordem              AS LEN(id) PERSISTED,
+  /* RF007 MATERIALIZADO. As 19 colunas calculadas eram avaliadas a cada leitura;
+     somar UMA delas sobre 200 mil conexos custava 6,68s, porque o otimizador
+     inlineia a cadeia de CROSS APPLY e cada linha reavalia a árvore inteira.
+     Gravadas, as mesmas somas custam 0,12s.
+     ⚠️ Só `src/lib/conexos/recalculo.ts` escreve aqui, e quem altera INSUMO tem
+     de chamá-lo. `npm run check:rf007` compara estas colunas com o cálculo em
+     TypeScript — valor velho reprova. Ver migrations/005. */
+  calc_valor_bruto      FLOAT NULL,  -- valorBrutoReais
+  calc_valor_liquido    FLOAT NULL,  -- valorLiquidoRepasse
+  calc_perc_calculado   FLOAT NULL,  -- percCalculado (razão, não monetário)
+  calc_venda_elenco     FLOAT NULL,  -- valorPagarVendaElenco
+  calc_venda_dir        FLOAT NULL,  -- valorPagarVendaDirCriacao
+  calc_reex             FLOAT NULL,  -- valorPagarReexibicao
+  calc_reex_media       FLOAT NULL,  -- valorPagarReexibicaoMedia
+  calc_reex_parcial     FLOAT NULL,  -- valorPagarReexibicaoParcial
+  calc_total_reex       FLOAT NULL,  -- totalPagarReexibicao
+  calc_total_venda      FLOAT NULL,  -- totalPagarVenda
+  calc_var_reex         FLOAT NULL,  -- valorVariacaoReexibicao
+  calc_var_venda        FLOAT NULL,  -- valorVariacaoVenda
+  calc_atu_reex         FLOAT NULL,  -- valorAtualizadoReexibicao
+  calc_atu_venda        FLOAT NULL,  -- valorAtualizadoVenda
+  calc_dc_original      FLOAT NULL,  -- dcOriginal
+  calc_dc_aberto        FLOAT NULL,  -- dcEmAberto
+  calc_dc_pagos         FLOAT NULL,  -- dcPagos
   CONSTRAINT fk_conexos_produto       FOREIGN KEY (produto_id)            REFERENCES produtos (id),
   CONSTRAINT fk_conexos_contrato      FOREIGN KEY (contrato_id)           REFERENCES contratos (id),
   CONSTRAINT fk_conexos_elenco        FOREIGN KEY (elenco_item_id)        REFERENCES elenco_items (id),
@@ -332,6 +362,12 @@ CREATE INDEX conexos_produto_idx             ON conexos (produto_id);
 CREATE INDEX conexos_pessoa_idx              ON conexos (pessoa_id);
 CREATE INDEX conexos_contrato_idx            ON conexos (contrato_id);
 
+CREATE INDEX ix_conexos_ordem            ON conexos (id_ordem, id);
+-- Ordenar/filtrar a grade pelas calculadas mais usadas sem varrer 200 mil linhas.
+CREATE INDEX ix_conexos_calc_dc_original ON conexos (calc_dc_original) INCLUDE (id);
+CREATE INDEX ix_conexos_calc_total_reex  ON conexos (calc_total_reex)  INCLUDE (id);
+CREATE INDEX ix_conexos_calc_total_venda ON conexos (calc_total_venda) INCLUDE (id);
+
 /* ─── AUDITORIA ──────────────────────────────────────────────────────────── */
 
 CREATE TABLE conexos_audit (
@@ -348,10 +384,23 @@ CREATE TABLE conexos_audit (
   arquivo_tamanho INT            NULL,   -- bytes da planilha da carga
   arquivo_hash    NVARCHAR(64)   NULL,   -- SHA-256 (hex) do arquivo importado
   erros           INT            NULL,
-  avisos          INT            NULL
+  avisos          INT            NULL,
+  /* Tempo da importação: leitura da planilha + aplicação no banco, SEM o tempo
+     em que o usuário ficou revisando o diálogo de confirmação. Ver
+     migrations/007-auditoria-duracao.sql. */
+  duracao_ms      INT            NULL,
+  /* Carga que originou o log — é o que o botão "Desfazer" da tela de Auditoria
+     usa para achar o rastro. SEM foreign key de propósito: o desfazer apaga o
+     cabeçalho da importação no fim, e uma FK levaria o log junto, apagando a
+     evidência de que a carga existiu. Ver migrations/008-auditoria-desfazer.sql. */
+  import_id       NVARCHAR(40)   NULL,
+  /* Quando a carga foi revertida. O log NÃO é apagado no desfazer: um log que
+     se apaga deixa de ser log, e é este carimbo que barra um segundo desfazer. */
+  desfeito_em     DATETIMEOFFSET NULL
 );
 CREATE INDEX conexos_audit_criado_em_idx ON conexos_audit (criado_em);
 CREATE INDEX conexos_audit_produto_idx   ON conexos_audit (produto_id);
+CREATE INDEX ix_conexos_audit_import     ON conexos_audit (import_id);
 
 /* Conteúdo binário da planilha usada em cada carga (material de auditoria).
    Blob em tabela SEPARADA para a listagem da auditoria continuar leve — só é
@@ -431,6 +480,9 @@ CREATE TABLE conexos_import (
   mensagem        NVARCHAR(400)  NULL,
   usuario         NVARCHAR(150)  NULL,
   usuario_nome    NVARCHAR(200)  NULL,
+  /* Quanto levou a leitura da planilha para o staging. A aplicação soma este
+     valor ao próprio tempo para compor `conexos_audit.duracao_ms`. */
+  leitura_ms      INT            NULL,
   criado_em       DATETIMEOFFSET NOT NULL CONSTRAINT df_conexos_import_criado DEFAULT SYSDATETIMEOFFSET()
 );
 
@@ -494,5 +546,32 @@ CREATE TABLE conexos_import_pendencias (
     REFERENCES conexos_import (id) ON DELETE CASCADE
 );
 CREATE INDEX ix_cip_import ON conexos_import_pendencias (import_id, linha);
+
+/* Rastro das ATUALIZAÇÕES (linhas com ID de conexo preenchido) — a única etapa
+   que altera dado existente. Um registro por CAMPO alterado, com o valor
+   anterior e o novo em JSON (preserva número x texto x nulo).
+
+   DE PROPÓSITO sem FK para `conexos_import`: o desfazer apaga o cabeçalho da
+   importação, e o rastro precisa sobreviver a isso — é justamente o que permite
+   restaurar. `import_id` é só escopo de consulta.
+   Ver migrations/003-import-alteracoes.sql. */
+CREATE TABLE conexos_import_alteracoes (
+  id             BIGINT IDENTITY(1,1) NOT NULL
+                   CONSTRAINT pk_conexos_import_alteracoes PRIMARY KEY,
+  import_id      NVARCHAR(40)   NOT NULL,
+  linha          INT            NOT NULL,
+  entidade       NVARCHAR(30)   NOT NULL,  -- conexo | produto | contratoSa | …
+  tabela         NVARCHAR(60)   NOT NULL,
+  registro_id    NVARCHAR(150)  NOT NULL,
+  campo          NVARCHAR(80)   NOT NULL,  -- coluna física
+  valor_anterior NVARCHAR(MAX)  NULL,      -- JSON
+  valor_novo     NVARCHAR(MAX)  NULL,      -- JSON
+  criado_em      DATETIMEOFFSET NOT NULL
+                   CONSTRAINT df_conexos_import_alteracoes_criado DEFAULT SYSDATETIMEOFFSET()
+);
+-- Desfazer varre por importação em ordem de gravação: o PRIMEIRO registro de
+-- cada (tabela, registro_id, campo) carrega o valor original.
+CREATE INDEX ix_cia_import   ON conexos_import_alteracoes (import_id, id);
+CREATE INDEX ix_cia_registro ON conexos_import_alteracoes (tabela, registro_id, campo);
 
 COMMIT TRANSACTION;

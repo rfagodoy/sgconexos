@@ -7,12 +7,14 @@
 //
 // Aliases de tabela usados pela query (ver actions.ts):
 //   c=conexos  p=produtos  tob=tipos_obra  csa=contratos(SA: c.contrato_id)
-//   pe=pessoas  fn=funcoes  rx=reexibicoes(c.reexibicao_id)
+//   pe=pessoas(participante)  fn=funcoes  rx=reexibicoes(c.reexibicao_id)
 //   lic=licenciamentos(c.licenciamento_id)  cv=contratos(venda: lic.contrato_id)
 //   ocl=orcamento(lic.orcamento_id)  ocr=orcamento(rx.orcamento_id)
 //   sp=situacoes_pagamento  od=origem_despesa
 //   msa/psa/isa=moeda/pais/indice do contrato SA (csa)
-//   mcv/pcv/icv=moeda/pais/indice do contrato de venda (cv)
+//   mcv/pcv=moeda/pais do contrato de venda (cv) — venda não tem índice
+
+import { CASAS_NORMALIZACAO } from "@/lib/arredondar";
 
 export type ColType = "text" | "number" | "money" | "percent" | "date" | "enum";
 
@@ -40,14 +42,23 @@ const ORIGEM_DESPESA_EXPR = `COALESCE(
   (SELECT TOP 1 o2.nome FROM origem_despesa o2
      WHERE lower(o2.nome) LIKE CASE c.origem
        WHEN 'VENDA' THEN '%venda%'
-       WHEN 'REEXIBICAO' THEN '%reexib%'
-       ELSE '%importa%' END
+       ELSE '%reexib%' END
      ORDER BY LEN(o2.nome)),
   CASE c.origem
     WHEN 'VENDA' THEN 'Venda'
-    WHEN 'REEXIBICAO' THEN 'Reexibição'
-    ELSE 'Importação' END
+    ELSE 'Reexibição' END
 )`;
+
+/**
+ * Escolhe a expressão pelo LADO do conexo: venda lê do licenciamento, reexibição
+ * lê da reexibição. Base das quatro colunas unificadas (Orçamento, Ordem, Data
+ * base, Observações).
+ *
+ * Usa `c.origem`, que só tem dois valores — por isso o `ELSE` é a reexibição e
+ * não existe terceiro ramo. Ver `OrigemConexo` em types.ts.
+ */
+const LADO = (venda: string, reexibicao: string) =>
+  `CASE c.origem WHEN 'VENDA' THEN ${venda} ELSE ${reexibicao} END`;
 
 const T = (expr: string, totalizer = false): ColMeta => ({
   expr,
@@ -96,8 +107,34 @@ const TIPO_CONTRATO = (alias: string) =>
 // CONSTANTES no código — sem entrada do usuário.
 type Papel = "CONTRATANTE" | "CONTRATADA" | "INTERVENIENTE";
 
-const PARTE_APPLY = (id: string, alias: string, papel: Papel) =>
-  `outer apply (select top 1 pe_${id}.nome as nome from contrato_partes cp_${id} ` +
+/**
+ * Campos do cadastro que o bloco da parte expõe ALÉM do nome.
+ *
+ * Só a CONTRATADA os emite (ver `PARTE_APPLIES`): é a única parte cujos
+ * documentos aparecem na grade. Emiti-los nas seis partes seria pagar por
+ * expressão que ninguém lê — e este arquivo já esbarrou no limite do
+ * otimizador uma vez (ver `R2`).
+ *
+ * Não custam JOIN nem linha extra: a pessoa já está junta no bloco, é só
+ * trazer mais colunas da MESMA linha.
+ */
+const CAMPOS_PESSOA_PARTE = [
+  "tipo_cadastro",
+  "cnpj",
+  "cpf",
+  "numero_identificacao",
+  "codigo_sap",
+  "email",
+  "data_nascimento",
+  "participante_falecido",
+  "telefones_celular",
+  "telefones_fixo",
+] as const;
+
+const PARTE_APPLY = (id: string, alias: string, papel: Papel, comCadastro = false) =>
+  `outer apply (select top 1 pe_${id}.nome as nome` +
+  (comCadastro ? CAMPOS_PESSOA_PARTE.map((c) => `, pe_${id}.${c} as ${c}`).join("") : "") +
+  ` from contrato_partes cp_${id} ` +
   `join pessoas pe_${id} on pe_${id}.id = cp_${id}.pessoa_id ` +
   `where cp_${id}.contrato_id = ${alias}.id and cp_${id}.papel = '${papel}' ` +
   `order by cp_${id}.id) ${id}`;
@@ -112,24 +149,38 @@ const PARTE_IDS: Record<Papel, [string, string]> = {
 const PARTE_APPLIES: Record<string, string> = {
   pv_ctt: PARTE_APPLY("pv_ctt", "cv", "CONTRATANTE"),
   ps_ctt: PARTE_APPLY("ps_ctt", "csa", "CONTRATANTE"),
-  pv_cda: PARTE_APPLY("pv_cda", "cv", "CONTRATADA"),
-  ps_cda: PARTE_APPLY("ps_cda", "csa", "CONTRATADA"),
+  pv_cda: PARTE_APPLY("pv_cda", "cv", "CONTRATADA", true),
+  ps_cda: PARTE_APPLY("ps_cda", "csa", "CONTRATADA", true),
   pv_itv: PARTE_APPLY("pv_itv", "cv", "INTERVENIENTE"),
   ps_itv: PARTE_APPLY("ps_itv", "csa", "INTERVENIENTE"),
 };
 
-// Parte unificada: contrato de Venda (cv) tem precedência; se ausente, cai no
-// contrato de Serviços Artísticos (csa). Mesma regra do "cliente" em derive.ts.
-const PARTE_UNIFICADA = (papel: Papel) =>
-  `COALESCE(${PARTE_IDS[papel][0]}.nome, ${PARTE_IDS[papel][1]}.nome)`;
+/**
+ * Campo de uma parte unificada: contrato de Venda (cv) tem precedência; se
+ * ausente, cai no de Serviços Artísticos (csa). Mesma regra do "cliente" em
+ * derive.ts.
+ *
+ * A escolha do LADO é feita uma vez, pelo nome, e vale para todos os campos —
+ * um `COALESCE` campo a campo misturaria duas pessoas diferentes quando o
+ * contrato de venda tem contratada sem CNPJ e o de SA tem outra com CNPJ.
+ * Para o próprio nome, é idêntico ao COALESCE que havia aqui antes.
+ */
+const PARTE_CAMPO = (papel: Papel, campo: string) => {
+  const [venda, sa] = PARTE_IDS[papel];
+  return `(CASE WHEN ${venda}.nome IS NOT NULL THEN ${venda}.${campo} ELSE ${sa}.${campo} END)`;
+};
 
-// Rótulo do tipo de cadastro da pessoa (PF/PJ, BR/Estrangeira).
-const TIPO_CADASTRO = (alias: string) =>
-  `(case ${alias}.tipo_cadastro ` +
+const PARTE_UNIFICADA = (papel: Papel) => PARTE_CAMPO(papel, "nome");
+
+// Rótulo do tipo de cadastro da pessoa (PF/PJ, BR/Estrangeira). Recebe a
+// EXPRESSÃO do campo, não o alias: nas partes do contrato o valor vem de um
+// CASE que escolhe entre o contrato de venda e o de serviços artísticos.
+const TIPO_CADASTRO = (expr: string) =>
+  `(case ${expr} ` +
   `when 'PF_BRASILEIRA' then 'PF Brasileira' ` +
   `when 'PJ_BRASILEIRA' then 'PJ Brasileira' ` +
   `when 'PF_ESTRANGEIRA' then 'PF Estrangeira' ` +
-  `when 'PJ_ESTRANGEIRA' then 'PJ Estrangeira' else ${alias}.tipo_cadastro end)`;
+  `when 'PJ_ESTRANGEIRA' then 'PJ Estrangeira' else ${expr} end)`;
 
 // Telefones são arrays JSON em NVARCHAR(MAX); converte para texto legível
 // (remove colchetes/aspas; vírgula → ", "). Compatível com SQL Server 2016.
@@ -140,7 +191,7 @@ const TEL = (col: string) =>
 // com prefixo no id da coluna. Usado para participante (pe) e empresa contratada (ec).
 function pessoaCols(alias: string, prefix: string): Record<string, ColMeta> {
   return {
-    [`${prefix}TipoCadastro`]: ENUM(TIPO_CADASTRO(alias)),
+    [`${prefix}TipoCadastro`]: ENUM(TIPO_CADASTRO(`${alias}.tipo_cadastro`)),
     [`${prefix}Cnpj`]: T(`${alias}.cnpj`),
     [`${prefix}Cpf`]: T(`${alias}.cpf`),
     [`${prefix}NumeroIdentificacao`]: T(`${alias}.numero_identificacao`),
@@ -150,6 +201,28 @@ function pessoaCols(alias: string, prefix: string): Record<string, ColMeta> {
     [`${prefix}Falecido`]: T(`${alias}.participante_falecido`),
     [`${prefix}TelefoneCelular`]: T(TEL(`${alias}.telefones_celular`)),
     [`${prefix}TelefoneFixo`]: T(TEL(`${alias}.telefones_fixo`)),
+  };
+}
+
+/**
+ * O mesmo conjunto de campos, porém lido da PARTE do contrato (via os blocos
+ * APPLY) em vez de um alias de tabela. Todas declaram depender dos dois blocos
+ * da parte, porque a escolha do lado é feita dentro da expressão.
+ */
+function partePessoaCols(papel: Papel, prefix: string): Record<string, ColMeta> {
+  const f = (campo: string) => PARTE_CAMPO(papel, campo);
+  const d = (meta: ColMeta) => dep(meta, ...PARTE_IDS[papel]);
+  return {
+    [`${prefix}TipoCadastro`]: d(ENUM(TIPO_CADASTRO(f("tipo_cadastro")))),
+    [`${prefix}Cnpj`]: d(T(f("cnpj"))),
+    [`${prefix}Cpf`]: d(T(f("cpf"))),
+    [`${prefix}NumeroIdentificacao`]: d(T(f("numero_identificacao"))),
+    [`${prefix}CodigoSap`]: d(T(f("codigo_sap"))),
+    [`${prefix}Email`]: d(T(f("email"))),
+    [`${prefix}DataNascimento`]: d(DATE(f("data_nascimento"))),
+    [`${prefix}Falecido`]: d(T(f("participante_falecido"))),
+    [`${prefix}TelefoneCelular`]: d(T(TEL(f("telefones_celular")))),
+    [`${prefix}TelefoneFixo`]: d(T(TEL(f("telefones_fixo")))),
   };
 }
 
@@ -175,7 +248,34 @@ function pessoaCols(alias: string, prefix: string): Record<string, ColMeta> {
 // duas implementações sobre TODAS as linhas do banco.
 const NZ = (e: string) => `COALESCE(${e}, 0)`;
 const PCT = (e: string) => `(${NZ(e)} / 100.0)`; // 15 → 0,15
-const R2 = (e: string) => `ROUND(${e}, 2)`;
+/**
+ * Arredonda valor monetário a 2 casas, MEIO PARA LONGE DO ZERO.
+ *
+ * `ROUND(float, 2)` puro NÃO serve: ele arredonda o BINÁRIO, e 0,015 × 893.495
+ * — 13.402,425 em decimal — é guardado como 13.402,42499999999927, virando
+ * 13.402,42, um centavo abaixo do que o usuário vê. O mesmo vale para
+ * 0,15 × 58.104.403,30 = 8.715.660,495, guardado como ...4949999991804.
+ *
+ * O CAST para DECIMAL normaliza esse ruído primeiro; só então o ROUND decimal
+ * — que já arredonda meio para longe do zero, como `r2` — decide o centavo. O
+ * CAST de volta para FLOAT mantém o resto da cadeia no tipo de antes: só o passo
+ * de arredondar mudou. As casas da normalização vêm de `CASAS_NORMALIZACAO`, a
+ * MESMA constante que o TS usa.
+ *
+ * ⚠️ Já tentado e DESCARTADO: `ROUND(e + SIGN(e) * 5e-7, 2)`, que faria o mesmo
+ * sem sair do float e sem custo. Ele cita `e` DUAS vezes, e como o otimizador
+ * inlineia os CROSS APPLY, a duplicação compõe pelos 7 níveis (2^7) e derruba a
+ * consulta com "An expression services limit has been reached". Qualquer forma
+ * nova aqui precisa avaliar `e` uma única vez.
+ *
+ * Custo medido (SUM das 16 colunas monetárias sobre 200 mil conexos, cache
+ * quente): 29,8s → 34,6s, +16%. DECIMAL(18,6) não é mais rápido que (38,6), então
+ * fica o mais largo, que tem margem maior contra estouro.
+ *
+ * Mudou aqui, rode `npm run check:rf007`.
+ */
+const R2 = (e: string) =>
+  `CAST(ROUND(CAST(${e} AS DECIMAL(38,${CASAS_NORMALIZACAO})), 2) AS FLOAT)`;
 
 // Origem Unificada (concatenação conforme RF007).
 const OBRA = `COALESCE(NULLIF(p.titulo, ''), N'—')`;
@@ -196,7 +296,7 @@ const CALC_LEVELS: readonly { id: string; cols: Record<string, string> }[] = [
     // Nível 0 — leituras diretas e normalizações. Nada depende de nada aqui.
     id: "k0",
     cols: {
-      od_nome: `COALESCE(od.nome, CASE c.origem WHEN 'VENDA' THEN N'Venda' WHEN 'REEXIBICAO' THEN N'Reexibição' ELSE N'Importação' END)`,
+      od_nome: `COALESCE(od.nome, CASE c.origem WHEN 'VENDA' THEN N'Venda' ELSE N'Reexibição' END)`,
       // "Total Pago - Elenco": override do conexo, senão valor do produto.
       tpe: `COALESCE(c.total_pago_aplicacao_elenco, p.total_pago_elenco)`,
       considerar: `JSON_VALUE(fn.extra, '$.considerar')`,
@@ -288,6 +388,54 @@ const CALC = "@calc";
 /** Marca as dependências de APPLY de uma coluna (ver `buildApplies`). */
 const dep = (meta: ColMeta, ...ids: string[]): ColMeta => ({ ...meta, needs: ids });
 
+/**
+ * Colunas calculadas NUMÉRICAS materializadas em `conexos`.
+ *
+ * `alias` é a saída da cadeia de CROSS APPLY (a fórmula); `coluna` é onde ela
+ * fica gravada. Este mapa é a ÚNICA fonte dos dois lados: a leitura da grade usa
+ * `coluna`, e `recalcularConexos()` monta o UPDATE a partir de `alias`. Some uma
+ * entrada aqui e ela some dos dois — não há como um lado ficar para trás.
+ *
+ * Somar 1 coluna calculada em 200 mil linhas custava 6,68s; lendo a
+ * materializada, 0,12s. Ver migrations/005-conexos-calc-persistido.sql.
+ */
+export const CALC_PERSISTIDAS = {
+  valorBrutoReais: { coluna: "calc_valor_bruto", alias: "k0.v_bruto", tipo: "money" },
+  valorLiquidoRepasse: { coluna: "calc_valor_liquido", alias: "k1.v_liquido", tipo: "money" },
+  percCalculado: { coluna: "calc_perc_calculado", alias: "k1.perc_calc", tipo: "num" },
+  valorPagarVendaElenco: { coluna: "calc_venda_elenco", alias: "k2.venda_elenco", tipo: "money" },
+  valorPagarVendaDirCriacao: { coluna: "calc_venda_dir", alias: "k2.venda_dir", tipo: "money" },
+  valorPagarReexibicao: { coluna: "calc_reex", alias: "k2.reex", tipo: "money" },
+  valorPagarReexibicaoMedia: { coluna: "calc_reex_media", alias: "k2.reex_media", tipo: "money" },
+  valorPagarReexibicaoParcial: {
+    coluna: "calc_reex_parcial",
+    alias: "k2.reex_parcial",
+    tipo: "money",
+  },
+  totalPagarReexibicao: { coluna: "calc_total_reex", alias: "k3.total_reex", tipo: "money" },
+  totalPagarVenda: { coluna: "calc_total_venda", alias: "k3.total_venda", tipo: "money" },
+  valorVariacaoReexibicao: { coluna: "calc_var_reex", alias: "k4.var_reex", tipo: "money" },
+  valorVariacaoVenda: { coluna: "calc_var_venda", alias: "k4.var_venda", tipo: "money" },
+  valorAtualizadoReexibicao: { coluna: "calc_atu_reex", alias: "k5.atu_reex", tipo: "money" },
+  valorAtualizadoVenda: { coluna: "calc_atu_venda", alias: "k5.atu_venda", tipo: "money" },
+  dcOriginal: { coluna: "calc_dc_original", alias: "k4.dc_original", tipo: "money" },
+  dcEmAberto: { coluna: "calc_dc_aberto", alias: "k6.dc_aberto", tipo: "money" },
+  dcPagos: { coluna: "calc_dc_pagos", alias: "k6.dc_pagos", tipo: "money" },
+} as const satisfies Record<string, { coluna: string; alias: string; tipo: "money" | "num" }>;
+
+/**
+ * Entradas de `CONEXO_COLUMNS` para as materializadas: leem `c.calc_*` e, por
+ * isso, NÃO declaram dependência de APPLY — é o que tira a cadeia inteira das
+ * consultas da grade, dos filtros, da ordenação e dos totalizadores.
+ */
+function calcPersistidasComoColunas(): Record<string, ColMeta> {
+  const out: Record<string, ColMeta> = {};
+  for (const [id, m] of Object.entries(CALC_PERSISTIDAS)) {
+    out[id] = m.tipo === "money" ? MONEY(`c.${m.coluna}`, true) : NUM(`c.${m.coluna}`);
+  }
+  return out;
+}
+
 export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   id: {
     expr: "c.id",
@@ -304,7 +452,28 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   tipoObra: ENUM("tob.nome"),
   produto: T("p.titulo"),
   numeroCapitulos: NUM("p.numero_capitulos"),
-  totalPagoElenco: MONEY("p.total_pago_elenco", true),
+  /**
+   * "Total pago ao elenco": valor do PRODUTO, salvo quando este conexo tem
+   * exceção própria.
+   *
+   * O atributo continua sendo do produto — o cadastro é lá, e a importação
+   * grava lá. O que existe por conexo é uma EXCEÇÃO, criada na grade quando um
+   * participante específico precisa de outro valor. Antes esta coluna lia só
+   * `p.total_pago_elenco` enquanto o CÁLCULO já lia o COALESCE (`k0.tpe`): a
+   * célula mostrava um número e a fórmula usava outro.
+   *
+   * Mesma expressão de `k0.tpe`, repetida aqui de propósito: colunas da grade
+   * precisam ser expressões standalone (servem a sort, filtro e totalizador),
+   * e depender da cadeia de APPLY traria os sete níveis para consultas que não
+   * precisam deles.
+   *
+   * ⚠️ A planilha exportada leva o valor EFETIVO desta coluna, mas a importação
+   * a devolve ao PRODUTO (`CAMPOS.totalPagoElenco`). Reimportar "Dados atuais"
+   * de uma linha com exceção carimba esse valor no produto inteiro. Chegou a
+   * existir uma coluna separada só para a exceção, que tornava a ida e volta
+   * reversível; foi descartada por deixar a leitura da grade pior.
+   */
+  totalPagoElenco: MONEY("COALESCE(c.total_pago_aplicacao_elenco, p.total_pago_elenco)", true),
   dataInicioGravacao: DATE("COALESCE(c.data_inicio_gravacao, p.data_inicio_gravacao)"),
   dataFimGravacao: DATE("p.data_fim_gravacao"),
   dataInicioExibicao: DATE("p.data_inicio_exibicao"),
@@ -315,13 +484,22 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   numeroContratoSUse: T("csa.numero_contrato_suse"),
   // Partes do contrato — UNIFICADAS entre Venda e SA (Venda tem precedência).
   contratante: dep(T(PARTE_UNIFICADA("CONTRATANTE")), ...PARTE_IDS.CONTRATANTE),
+  /**
+   * Contratada — a empresa que presta o serviço, com o cadastro dela junto.
+   *
+   * Havia DUAS colunas para esta mesma empresa: esta (a parte do contrato) e
+   * "Empresa contratada" (`conexos.empresa_contratada_id`), que carregava
+   * sozinha CNPJ, CPF e código SAP. Nos dados, as duas nunca divergiram — e a
+   * segunda estava preenchida em 8 conexos de 125.008, o que deixava os
+   * documentos inalcançáveis para o resto da base. Agora é uma coluna só, com
+   * os documentos pendurados nela.
+   */
   contratada: dep(T(PARTE_UNIFICADA("CONTRATADA")), ...PARTE_IDS.CONTRATADA),
+  ...partePessoaCols("CONTRATADA", "contratada"),
   interveniente: dep(T(PARTE_UNIFICADA("INTERVENIENTE")), ...PARTE_IDS.INTERVENIENTE),
   contratoSaTipo: ENUM(TIPO_CONTRATO("csa")),
   contratoSaInicioVigencia: DATE("csa.inicio_vigencia"),
   contratoSaTerminoVigencia: DATE("csa.termino_vigencia"),
-  contratoSaDataAssinatura: DATE("csa.data_assinatura"),
-  contratoSaMoeda: ENUM("msa.nome"),
   contratoSaIndice: ENUM("isa.nome"),
   contratoSaPais: ENUM("psa.nome"),
   contratoSaPercReexibicao: PERCENT("csa.percentual_sobre_reexibicao"),
@@ -340,19 +518,12 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   ),
   papel: T("c.papel"),
 
-  // Empresa contratada (pessoas via c.empresa_contratada_id, alias ec)
-  empresaContratada: T("ec.nome"),
-  ...pessoaCols("ec", "empresaContratada"),
-
   // Contrato de venda
   contratoVendaInstrumento: T("cv.instrumento_licenciamento"),
   contratoVendaNumeroSUse: T("cv.numero_contrato_suse_licenciamento"),
   contratoVendaTipo: ENUM(TIPO_CONTRATO("cv")),
   contratoVendaInicioVigencia: DATE("cv.inicio_vigencia"),
   contratoVendaTerminoVigencia: DATE("cv.termino_vigencia"),
-  contratoVendaDataAssinatura: DATE("cv.data_assinatura"),
-  contratoVendaMoeda: ENUM("mcv.nome"),
-  contratoVendaIndice: ENUM("icv.nome"),
   contratoVendaPais: ENUM("pcv.nome"),
   contratoVendaVendaBruta: MONEY("cv.venda_bruta", true),
   contratoVendaTaxaConversao: NUM("cv.taxa_conversao"),
@@ -363,19 +534,49 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   contratoVendaPercVendaParcial: PERCENT("cv.percentual_sobre_venda_parcial"),
   contratoVendaObservacoes: T("cv.observacoes"),
 
-  // Licenciamento
-  licenciamentoOrcamento: ENUM("ocl.nome"),
-  licenciamentoOrdem: T("lic.ordem"),
-  licenciamentoDataBase: DATE("lic.data_base"),
-  licenciamentoObservacoes: T("lic.observacoes"),
+  // ── Licenciamento / Reexibição: quatro colunas UNIFICADAS ─────────────────
+  //
+  // O mesmo conceito existia duas vezes ("Orçamento (Venda)" e "Orçamento
+  // (Reexibição)"), e para qualquer conexo uma das duas estava sempre vazia —
+  // porque o conexo lê de UM lado só. Agora é uma coluna por conceito, resolvida
+  // pela origem: venda lê do licenciamento, reexibição lê da reexibição.
+  //
+  // `LADO` é o único lugar que codifica essa escolha; os JOINs `lic`/`rx` e
+  // `ocl`/`ocr` já existiam no FROM. Espelhado em `derive.ts` (buildRow), que
+  // faz a mesma escolha em TypeScript.
+  /**
+   * Moeda é atributo do CONTRATO, não do tipo de contrato — existe uma só no
+   * cadastro. Um conexo, porém, pode enxergar dois contratos: o de Serviços
+   * Artísticos (sempre, pelo item de elenco) e o de Venda (via licenciamento).
+   *
+   * Precedência do contrato de VENDA, caindo no de SA — mesma regra de
+   * `PARTE_UNIFICADA` para Contratante/Contratada/Interveniente, e não um `CASE`
+   * por origem: assim um conexo de venda cujo licenciamento ainda não tem
+   * contrato de venda mostra a moeda do contrato que ele de fato tem, em vez de
+   * uma célula vazia.
+   */
+  moeda: ENUM("COALESCE(mcv.nome, msa.nome)"),
 
-  // Reexibição
+  /**
+   * Data de assinatura: mesma história da Moeda. É atributo do CONTRATO — o
+   * cadastro tem um campo só, preenchido igual para Serviços Artísticos e para
+   * Venda —, então "Data de assinatura (SA)" e "(Venda)" eram dois nomes para o
+   * mesmo conceito, e em qualquer conexo pelo menos uma das duas vinha vazia.
+   *
+   * Precedência do contrato de VENDA, caindo no de SA, e não um `CASE` por
+   * origem: um conexo de venda cujo licenciamento ainda não tem contrato de
+   * venda mostra a data do contrato que ele de fato tem.
+   */
+  dataAssinatura: DATE("COALESCE(cv.data_assinatura, csa.data_assinatura)"),
+
+  orcamento: ENUM(LADO("ocl.nome", "ocr.nome")),
+  ordem: T(LADO("lic.ordem", "rx.ordem")),
+  dataBase: DATE(LADO("lic.data_base", "rx.data_base")),
+  observacoes: T(LADO("lic.observacoes", "rx.observacoes")),
+
+  // Reexibição — sem par do lado da venda, continuam próprias
   dataReexibicao: DATE("rx.data"),
-  reexibicaoDataBase: DATE("rx.data_base"),
-  reexibicaoOrcamento: ENUM("ocr.nome"),
-  reexibicaoOrdem: T("rx.ordem"),
   capitulosReexibidos: NUM("rx.capitulos_reexibidos"),
-  reexibicaoObservacoes: T("rx.observacoes"),
 
   // Conexo / manutenção (lookups do próprio conexo)
   situacao: ENUM("sp.nome"),
@@ -397,26 +598,13 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   valorRetribuicaoMensal: MONEY("c.valor_retribuicao_mensal", true),
 
   // ── RF007: colunas calculadas (read-only; espelham calculados.ts) ─────────
-  // Cada expressão é hoje um alias da cadeia de CROSS APPLY (ver CALC_LEVELS).
+  // As duas de TEXTO continuam saindo da cadeia de CROSS APPLY: ninguém as
+  // soma, e materializar texto custaria espaço sem ganho.
   origemUnificada: dep(T(ORIGEM_UNIFICADA), CALC, ...PARTE_IDS.CONTRATANTE),
   tipoParticipacao: dep(T(`(CASE WHEN k1.is_elenco = 1 THEN N'Elenco' ELSE N'Direção' END)`), CALC),
-  valorBrutoReais: dep(MONEY("k0.v_bruto", true), CALC),
-  valorLiquidoRepasse: dep(MONEY("k1.v_liquido", true), CALC),
-  percCalculado: dep(NUM("k1.perc_calc"), CALC),
-  valorPagarVendaElenco: dep(MONEY("k2.venda_elenco", true), CALC),
-  valorPagarVendaDirCriacao: dep(MONEY("k2.venda_dir", true), CALC),
-  valorPagarReexibicao: dep(MONEY("k2.reex", true), CALC),
-  valorPagarReexibicaoMedia: dep(MONEY("k2.reex_media", true), CALC),
-  valorPagarReexibicaoParcial: dep(MONEY("k2.reex_parcial", true), CALC),
-  totalPagarReexibicao: dep(MONEY("k3.total_reex", true), CALC),
-  totalPagarVenda: dep(MONEY("k3.total_venda", true), CALC),
-  valorVariacaoReexibicao: dep(MONEY("k4.var_reex", true), CALC),
-  valorVariacaoVenda: dep(MONEY("k4.var_venda", true), CALC),
-  valorAtualizadoReexibicao: dep(MONEY("k5.atu_reex", true), CALC),
-  valorAtualizadoVenda: dep(MONEY("k5.atu_venda", true), CALC),
-  dcOriginal: dep(MONEY("k4.dc_original", true), CALC),
-  dcEmAberto: dep(MONEY("k6.dc_aberto", true), CALC),
-  dcPagos: dep(MONEY("k6.dc_pagos", true), CALC),
+  // As NUMÉRICAS vêm da coluna materializada — ver CALC_PERSISTIDAS logo abaixo,
+  // que é de onde estas entradas são geradas.
+  ...calcPersistidasComoColunas(),
 };
 
 /**
@@ -438,15 +626,65 @@ export function buildApplies(colIds: Iterable<string>): string {
   for (const [id, sqlText] of Object.entries(PARTE_APPLIES)) {
     if (needed.has(id)) out.push(sqlText);
   }
-  if (needed.has(CALC)) {
-    for (const lvl of CALC_LEVELS) {
-      const cols = Object.entries(lvl.cols)
-        .map(([name, expr]) => `${expr} as ${name}`)
-        .join(", ");
-      out.push(`cross apply (select ${cols}) ${lvl.id}`);
-    }
-  }
+  if (needed.has(CALC)) out.push(...cadeiaCalculada());
   return out.length ? "\n  " + out.join("\n  ") + "\n" : "";
+}
+
+/** Os níveis k0..k6, em ordem topológica. */
+function cadeiaCalculada(): string[] {
+  return CALC_LEVELS.map((lvl) => {
+    const cols = Object.entries(lvl.cols)
+      .map(([name, expr]) => `${expr} as ${name}`)
+      .join(", ");
+    return `cross apply (select ${cols}) ${lvl.id}`;
+  });
+}
+
+/**
+ * Colunas que a busca da grade varre. Fonte única: `buildWhere` (actions.ts)
+ * usa a COLUNA materializada, e `recalcularConexos` monta o conteúdo dela a
+ * partir destas expressões.
+ */
+export const COLUNAS_DE_BUSCA = [
+  "produto",
+  "participante",
+  "numeroContrato",
+  "papel",
+  "funcao",
+  "tipoObra",
+  "origemDespesa",
+  "id",
+] as const;
+
+/** Coluna física que guarda o texto pesquisável. Ver migration 006. */
+export const COLUNA_BUSCA = "calc_busca";
+
+/**
+ * Conteúdo de `calc_busca`: as colunas de busca concatenadas em minúsculas.
+ *
+ * Substitui o `OR` de oito `like` sobre tabelas juntadas, que custava 19s em 200
+ * mil linhas — não por uma coluna cara (isoladas somam ~4,3s), mas porque o OR
+ * impedia qualquer índice e explodia o plano.
+ *
+ * Truncado no tamanho da coluna: é texto de BUSCA, não de exibição, e um
+ * NVARCHAR(MAX) aqui inviabilizaria o índice de cobertura.
+ */
+export function buscaExpr(): string {
+  const partes = COLUNAS_DE_BUSCA.map((id) => `COALESCE(${CONEXO_COLUMNS[id].expr}, '')`);
+  return `LEFT(LOWER(CONCAT(${partes.join(", ' ', ")})), 450)`;
+}
+
+/**
+ * Cadeia de CROSS APPLY das colunas calculadas, SEMPRE emitida.
+ *
+ * `buildApplies` a emite só quando alguma coluna pedida declara depender dela —
+ * e as materializadas (`CALC_PERSISTIDAS`) não declaram mais, justamente porque
+ * leem `c.calc_*`. Quem precisa da FÓRMULA, e não do valor gravado, é
+ * `recalcularConexos()`: é ele que produz o valor, e é daqui que ele monta o
+ * FROM. Ver src/lib/conexos/recalculo.ts.
+ */
+export function buildCalcApplies(): string {
+  return "\n  " + cadeiaCalculada().join("\n  ") + "\n";
 }
 
 /** Coluna "bloqueado" (derivada) — usada como flag, não filtrável pelo usuário.

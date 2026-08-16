@@ -22,7 +22,6 @@ const RESUMO_ZERO: DashboardResumo = {
   total: 0,
   venda: 0,
   reexibicao: 0,
-  importacao: 0,
   totalPagarReex: 0,
   totalPagarVenda: 0,
   valorPago: 0,
@@ -40,11 +39,21 @@ function InicioPage() {
   const { user } = useAuth();
   const [data, setData] = useState<DashboardResumo>(RESUMO_ZERO);
   const [loading, setLoading] = useState(true);
+  const [erro, setErro] = useState(false);
 
   useEffect(() => {
     getDashboardResumo()
-      .then(setData)
-      .catch(() => {})
+      .then((r) => {
+        setData(r);
+        setErro(false);
+      })
+      // Engolir a falha em silêncio deixava a tela com zeros por toda parte,
+      // indistinguível de uma base vazia — foi o que escondeu por semanas que a
+      // consulta estava quebrada. Zero é um número; falha tem de aparecer.
+      .catch((e) => {
+        console.error("[inicio] falha ao carregar o resumo:", e);
+        setErro(true);
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -79,6 +88,16 @@ function InicioPage() {
         </div>
       </header>
 
+      {erro && (
+        <div className="rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm">
+          <p className="font-medium text-destructive">Não foi possível carregar o resumo.</p>
+          <p className="mt-0.5 text-muted-foreground">
+            Os números abaixo estão zerados por falha na consulta, não porque não há dados. O
+            detalhe do erro está no console.
+          </p>
+        </div>
+      )}
+
       {/* ── Conexos ───────────────────────────────────────────────────────── */}
       <Section title="Conexos" action={{ to: "/conexos", label: "Ver todos" }}>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -95,14 +114,10 @@ function InicioPage() {
                 <div className="flex h-2 overflow-hidden rounded-full bg-muted">
                   <div className="bg-violet-500" style={{ width: `${pct(data.venda)}%` }} />
                   <div className="bg-amber-500" style={{ width: `${pct(data.reexibicao)}%` }} />
-                  <div className="bg-teal-500" style={{ width: `${pct(data.importacao)}%` }} />
                 </div>
                 <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground">
                   <Legend color="bg-violet-500" label={`Venda ${pct(data.venda)}%`} />
                   <Legend color="bg-amber-500" label={`Reexib. ${pct(data.reexibicao)}%`} />
-                  {data.importacao > 0 && (
-                    <Legend color="bg-teal-500" label={`Import. ${pct(data.importacao)}%`} />
-                  )}
                 </div>
               </div>
             )}
@@ -116,7 +131,11 @@ function InicioPage() {
             accent="violet"
             loading={loading}
           >
-            <Bar pct={pct(data.venda)} color="bg-violet-500" caption={`${pct(data.venda)}% do total`} />
+            <Bar
+              pct={pct(data.venda)}
+              color="bg-violet-500"
+              caption={`${pct(data.venda)}% do total`}
+            />
           </StatCard>
 
           <StatCard

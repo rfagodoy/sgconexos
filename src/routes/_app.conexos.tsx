@@ -22,6 +22,7 @@ import {
   PackagePlus,
   UserPlus,
   CheckCircle2,
+  Calculator,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -48,6 +49,7 @@ import {
   reserveConexoIds,
   getConexoById,
   updateConexoFields,
+  getInsumosCalculo,
 } from "@/lib/conexos/actions";
 import {
   useProdutos,
@@ -57,7 +59,7 @@ import {
   patchReexibicaoFields,
   reloadProdutos,
 } from "@/lib/produtos/store";
-import { bulkInsertProdutos } from "@/lib/produtos/actions";
+import { bulkInsertProdutos, criarLicenciamentoParaConexo } from "@/lib/produtos/actions";
 import type { ElencoItem, LicenciamentoItem, ReexibicaoItem, Produto } from "@/lib/produtos/types";
 import { usePessoas, updatePessoa, reloadPessoas } from "@/lib/pessoas/store";
 import { bulkInsertPessoas, updatePessoaFields } from "@/lib/pessoas/actions";
@@ -88,9 +90,17 @@ import {
   CONSIDERAR_FUNCAO_OPTIONS,
 } from "@/lib/lookups/stores";
 import { buildRows, type ConexoRow } from "@/lib/conexos/derive";
+import { decodificarLinha, type PaginaConexos } from "@/lib/conexos/pagina";
+import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
 
 // ─── COMPONENTES ─────────────────────────────────────────────────────────────
-import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
+import {
+  DataTable,
+  defaultFormatter,
+  type Agregado,
+  type ColumnDef,
+  type FilterValue,
+} from "@/components/conexos/data-table";
 import { RateioHerdeirosDialog } from "@/components/conexos/manual-actions";
 import { ColumnsManagerButton, type NativeColumnMeta } from "@/components/conexos/columns-manager";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -111,6 +121,7 @@ import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
@@ -142,11 +153,25 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 // ─── EXPORT / IMPORT XLS ─────────────────────────────────────────────────────
-import { downloadConexosXLSX } from "@/lib/conexos/export-xlsx";
+import {
+  downloadConexosXLSX,
+  colunasDoModelo,
+  comNomeDePessoa,
+  type ExportCol,
+  type ModoExport,
+} from "@/lib/conexos/export-xlsx";
+import {
+  CONVENCOES,
+  formulaDe,
+  memoriaDe,
+  type MemoriaCalculo,
+} from "@/lib/conexos/formulas-didaticas";
+import { migrarChavesUnificadas } from "@/lib/conexos/colunas-unificadas";
 import {
   enviarPlanilhaImportacao,
   aplicarImportacao,
   cancelarImportacao,
+  desfazerImportacao,
   type ResumoImportacao,
 } from "@/lib/conexos/import-actions";
 
@@ -162,6 +187,7 @@ import {
   tipoToColumnType,
   type CampoTipo,
   type EntidadeVinculada,
+  useSincronizarColumnsConfig,
 } from "@/lib/conexos/custom-columns";
 
 // ─── CONSTANTES ──────────────────────────────────────────────────────────────
@@ -214,6 +240,21 @@ interface SavedView {
 }
 
 // ─── UTILITÁRIOS ─────────────────────────────────────────────────────────────
+
+/**
+ * Duração legível a partir de milissegundos. Importação vai de menos de um
+ * segundo (planilha de gabarito) a dezenas de minutos (200 mil linhas), então a
+ * unidade acompanha a grandeza em vez de despejar milissegundos crus.
+ */
+function fmtDuracao(ms: number): string {
+  if (ms < 1000) return `${ms} ms`;
+  const seg = ms / 1000;
+  if (seg < 60) return `${seg.toFixed(1)}s`;
+  const min = Math.floor(seg / 60);
+  const resto = Math.round(seg % 60);
+  if (min < 60) return `${min}min ${String(resto).padStart(2, "0")}s`;
+  return `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, "0")}min`;
+}
 
 function fmtDateTime(iso: string) {
   return new Date(iso).toLocaleString("pt-BR");
@@ -393,14 +434,15 @@ function ConexosPage() {
   // Visões salvas
   const [saveViewOpen, setSaveViewOpen] = useState(false);
   const [saveViewName, setSaveViewName] = useState("");
-  const [views, setViews] = useState<SavedView[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      return JSON.parse(window.localStorage.getItem(STORAGE_VIEWS) ?? "[]") as SavedView[];
-    } catch {
-      return [];
-    }
-  });
+  // Traz a configuração de colunas (personalizadas + overrides) do banco para o
+  // store de módulo. Sem isto ele fica vazio.
+  useSincronizarColumnsConfig();
+
+  // Visões, colunas visíveis, ordem e fixação vivem no BANCO por usuário (ver
+  // preferences/persistido.ts). Ficavam em localStorage, que é isolado por
+  // ORIGEM — a visão salva por `localhost` não existia ao abrir pelo IP da
+  // rede, e sumia ao limpar cache ou trocar de máquina.
+  const [views, persistViews] = usePreferenciaPersistida<SavedView[]>(STORAGE_VIEWS, []);
 
   // Filtros e estado da grade (paginada no servidor)
   const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
@@ -408,9 +450,19 @@ function ConexosPage() {
   const [pageData, setPageData] = useState<{
     rows: ConexoRow[];
     total: number;
-    totals: Record<string, number>;
+    totals: Record<string, number | string>;
   }>({ rows: [], total: 0, totals: {} });
   const [loadingPage, setLoadingPage] = useState(false);
+  /**
+   * Progresso do carregamento "Todos", que vem em blocos. Uma página comum
+   * chega numa consulta só (~60 ms) e não tem progresso a mostrar — por isso
+   * isto é `null` fora do modo "Todos", em vez de derivar de `rows.length`, que
+   * ali valeria 50 de 200.008 e assustaria à toa.
+   */
+  const [progressoTodos, setProgressoTodos] = useState<{
+    recebidos: number;
+    total: number;
+  } | null>(null);
   const reqIdRef = useRef(0);
   const lastQueryRef = useRef<{
     page: number;
@@ -478,6 +530,11 @@ function ConexosPage() {
   // render (logo após `columns`) porque o primeiro fetch parte de um efeito da
   // DataTable — que roda ANTES dos efeitos desta tela.
   const visibleColsRef = useRef<string[]>([]);
+  // Agregado escolhido por coluna (soma, média, mín/máx, preenchidos, vazios).
+  // Quem manda é a DataTable (é ela que guarda a preferência, por `gridId`);
+  // aqui só guardamos para mandar ao servidor, que é o único capaz de agregar o
+  // conjunto FILTRADO inteiro — a tela tem em mãos, no máximo, a página.
+  const totalizadoresRef = useRef<Record<string, Agregado>>({});
   type Query = {
     page: number;
     pageSize: number;
@@ -496,7 +553,35 @@ function ConexosPage() {
   // caminho. Acima de ~4 a fila do pool de conexões passa a ser o limite e o
   // pico de memória do navegador cresce sem ganho de tempo.
   const LOAD_ALL_PARALELO = 4;
-  type PageRes = { rows: ConexoRow[]; total: number; totals: Record<string, number> };
+
+  // ── JANELA DESLIZANTE ("Todos") ───────────────────────────────────────────
+  // Linhas por bloco. Medido com as 107 colunas: 200 linhas custam 0,28s, 500
+  // custam 0,40s, 2.000 custam 1,06s — há ~0,2s de custo fixo por requisição,
+  // então blocos pequenos demais desperdiçam ida-e-volta e grandes demais
+  // atrasam a rolagem. 500 é o equilíbrio.
+  const JANELA_BLOCO = 500;
+  // Teto de blocos em memória (~12.000 linhas). É o que troca 1,2 GB de heap
+  // por um consumo constante, independente do tamanho da base.
+  const JANELA_MAX_BLOCOS = 24;
+  // Blocos buscados além da faixa visível, para a rolagem não esperar.
+  const JANELA_PREFETCH = 2;
+
+  type Janela = {
+    base: Record<string, unknown>;
+    linhas: ConexoRow[]; // ESPARSO: tamanho = total, buracos = ainda não veio
+    total: number;
+    totals: Record<string, number | string>;
+    req: number;
+    uso: Map<number, number>; // bloco → último acesso (para descartar o antigo)
+    buscando: Set<number>;
+  };
+  const janelaRef = useRef<Janela | null>(null);
+  // O servidor manda linha como ARRAY (ver pagina.ts); `decodificar` remonta a
+  // linha da grade. Fazer isso aqui evita alocar 200 mil objetos de ~120
+  // propriedades no JSON.parse, que é onde a aba engasgava.
+  type PageRes = PaginaConexos;
+  const decodificar = (res: PaginaConexos): ConexoRow[] =>
+    res.rows.map((v) => decodificarLinha(v, res.cols));
   const fetchPage = async (q: Query) => {
     lastQueryRef.current = q;
     setSort(q.sort);
@@ -510,67 +595,134 @@ function ConexosPage() {
       sort: q.sort,
       filters: cleanFilters,
       customColTypes,
-      totalizerCols: [] as string[],
+      totalizadores: totalizadoresRef.current,
       // Só as colunas visíveis: o servidor não calcula nem serializa o resto.
       cols: visibleColsRef.current,
     };
     try {
       if (q.pageSize > LOAD_ALL_CHUNK) {
-        // Primeiro bloco isolado: traz o total, que define quantos faltam.
-        const first = (await listConexosPage({
-          data: { ...base, page: 0, pageSize: LOAD_ALL_CHUNK, withMeta: true },
+        // ── "Todos": JANELA DESLIZANTE ──────────────────────────────────────
+        // Antes esta ramificação baixava as 200 mil linhas em blocos de 20 mil
+        // e as guardava todas em memória: 3min36 e 1,2 GB de heap, medido. Agora
+        // carrega só o total (contagem barata) e o primeiro bloco; o resto vem
+        // conforme a rolagem, por `carregarFaixa`. A grade continua mostrando
+        // 200.008 registros e a barra de rolagem continua do tamanho certo —
+        // `rows` é um array ESPARSO do tamanho total.
+        const primeiro = (await listConexosPage({
+          data: { ...base, page: 0, pageSize: JANELA_BLOCO, withMeta: true },
         })) as PageRes;
         if (myReq !== reqIdRef.current) return; // resposta obsoleta
-        const { total, totals } = first;
-        const partes: (ConexoRow[] | undefined)[] = [first.rows];
-        setPageData({ rows: first.rows.slice(), total, totals });
+        const { total, totals } = primeiro;
 
-        const nBlocos = Math.ceil(total / LOAD_ALL_CHUNK);
-        // Publica o maior prefixo contíguo já recebido — a grade cresce em
-        // ordem mesmo que um bloco posterior chegue antes de um anterior.
-        const publicar = () => {
-          const pronto: ConexoRow[] = [];
-          for (let i = 0; i < nBlocos; i++) {
-            const parte = partes[i];
-            if (!parte) break;
-            pronto.push(...parte);
-          }
-          setPageData({ rows: pronto, total, totals });
-        };
+        const linhas = new Array<ConexoRow>(total);
+        const bloco0 = decodificar(primeiro);
+        for (let i = 0; i < bloco0.length; i++) linhas[i] = bloco0[i];
 
-        let proximo = 1;
-        const worker = async () => {
-          for (;;) {
-            const bloco = proximo++;
-            if (bloco >= nBlocos || myReq !== reqIdRef.current) return;
-            const res = (await listConexosPage({
-              data: { ...base, page: bloco, pageSize: LOAD_ALL_CHUNK, withMeta: false },
-            })) as PageRes;
-            if (myReq !== reqIdRef.current) return;
-            partes[bloco] = res.rows;
-            publicar();
-          }
+        janelaRef.current = {
+          base,
+          linhas,
+          total,
+          totals,
+          req: myReq,
+          uso: new Map([[0, Date.now()]]),
+          buscando: new Set(),
         };
-        await Promise.all(Array.from({ length: Math.min(LOAD_ALL_PARALELO, nBlocos - 1) }, worker));
-        if (myReq !== reqIdRef.current) return;
+        setPageData({ rows: linhas, total, totals });
       } else {
+        janelaRef.current = null;
         const res = (await listConexosPage({
           data: { ...base, page: q.page, pageSize: q.pageSize },
         })) as PageRes;
-        if (myReq === reqIdRef.current) setPageData(res);
+        if (myReq === reqIdRef.current)
+          setPageData({ rows: decodificar(res), total: res.total, totals: res.totals });
       }
     } catch (err) {
       console.error("[conexos] falha ao carregar página:", err);
     } finally {
-      if (myReq === reqIdRef.current) setLoadingPage(false);
+      if (myReq === reqIdRef.current) {
+        setLoadingPage(false);
+        setProgressoTodos(null);
+      }
     }
   };
+  /**
+   * Garante que os blocos da faixa visível estejam carregados, e descarta os
+   * mais antigos acima do teto. Chamada pela grade a cada mudança de rolagem.
+   *
+   * Idempotente e tolerante a corrida: blocos já em voo ficam em `buscando`, e
+   * resposta de uma consulta antiga (`req` diferente) é ignorada.
+   */
+  const carregarFaixa = useCallback(async (inicio: number, fim: number) => {
+    const j = janelaRef.current;
+    if (!j) return; // só existe no modo "Todos"
+
+    const de = Math.max(0, Math.floor(inicio / JANELA_BLOCO) - JANELA_PREFETCH);
+    const ate = Math.min(
+      Math.ceil(j.total / JANELA_BLOCO) - 1,
+      Math.floor(fim / JANELA_BLOCO) + JANELA_PREFETCH,
+    );
+
+    const faltando: number[] = [];
+    for (let b = de; b <= ate; b++) {
+      j.uso.set(b, Date.now()); // visível agora → não é candidato a descarte
+      if (j.buscando.has(b)) continue;
+      if (j.linhas[b * JANELA_BLOCO] !== undefined) continue; // já carregado
+      faltando.push(b);
+    }
+    if (!faltando.length) return;
+
+    for (const b of faltando) j.buscando.add(b);
+    await Promise.all(
+      faltando.map(async (b) => {
+        try {
+          const res = (await listConexosPage({
+            data: { ...j.base, page: b, pageSize: JANELA_BLOCO, withMeta: false },
+          })) as PageRes;
+          if (janelaRef.current !== j || j.req !== reqIdRef.current) return; // obsoleto
+          const linhas = decodificar(res);
+          const off = b * JANELA_BLOCO;
+          for (let i = 0; i < linhas.length; i++) j.linhas[off + i] = linhas[i];
+        } catch (err) {
+          console.error("[conexos] falha ao carregar bloco", b, err);
+        } finally {
+          j.buscando.delete(b);
+        }
+      }),
+    );
+    if (janelaRef.current !== j || j.req !== reqIdRef.current) return;
+
+    // Descarta os blocos menos usados — é o que mantém a memória constante.
+    if (j.uso.size > JANELA_MAX_BLOCOS) {
+      const porIdade = [...j.uso.entries()].sort((a, b) => a[1] - b[1]);
+      for (const [b] of porIdade.slice(0, j.uso.size - JANELA_MAX_BLOCOS)) {
+        const off = b * JANELA_BLOCO;
+        const ate2 = Math.min(off + JANELA_BLOCO, j.total);
+        for (let i = off; i < ate2; i++) delete j.linhas[i];
+        j.uso.delete(b);
+      }
+    }
+    // Referência nova para o React perceber; o array esparso não é copiado
+    // valor a valor — `slice` preserva os buracos.
+    setPageData({ rows: j.linhas.slice(), total: j.total, totals: j.totals });
+  }, []);
+
   const refetchPage = () => {
     if (lastQueryRef.current) fetchPage(lastQueryRef.current);
   };
   const scheduleRefetch = () => {
     if (refetchTimerRef.current) clearTimeout(refetchTimerRef.current);
     refetchTimerRef.current = setTimeout(refetchPage, 350);
+  };
+
+  // A escolha de quais colunas totalizar é da DataTable (é ela que guarda a
+  // preferência do usuário). Aqui só reagimos: guardamos para a próxima
+  // consulta e pedimos os totais ao servidor. Função comum, não `useCallback`:
+  // ela chama `fetchPage`, que é remontada a cada render e lê o estado atual —
+  // uma closure memorizada mandaria a consulta com filtros velhos.
+  const aoMudarTotalizadas = (porColuna: Record<string, Agregado>) => {
+    if (JSON.stringify(totalizadoresRef.current) === JSON.stringify(porColuna)) return;
+    totalizadoresRef.current = porColuna;
+    scheduleRefetch();
   };
 
   // ── DEFINIÇÃO DE COLUNAS ──────────────────────────────────────────────────
@@ -625,6 +777,28 @@ function ConexosPage() {
         accessor: (r) => r.totalPagoElenco,
         width: 170,
         editable: true,
+        // O atributo é do PRODUTO, mas o negócio precisa excepcionar um
+        // participante sem mexer nos demais. A célula mostra o valor efetivo e
+        // marca quando ele é próprio da linha, com a dica dizendo o que o
+        // produto tem e como voltar a herdar — sem a marca, duas linhas do
+        // mesmo produto com valores diferentes pareceriam erro do sistema.
+        render: (r) => {
+          const efetivo = defaultFormatter("money", r.totalPagoElenco);
+          if (r._raw.totalPagoAplicacaoElenco == null) return efetivo;
+          const doProduto = defaultFormatter("money", r.totalPagoElencoProduto);
+          return (
+            <span
+              className="inline-flex items-center gap-1.5"
+              title={`Exceção deste conexo. O produto tem ${doProduto}. Apague a célula para voltar a herdar.`}
+            >
+              <span
+                aria-hidden
+                className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500 dark:bg-amber-400"
+              />
+              {efetivo}
+            </span>
+          );
+        },
       },
       {
         id: "dataInicioGravacao",
@@ -700,6 +874,11 @@ function ConexosPage() {
         accessor: (r) => r.contratada,
         width: 200,
       },
+      // O cadastro da contratada vem pendurado nela. Existia uma segunda
+      // coluna, "Empresa contratada", que carregava esses mesmos documentos por
+      // um caminho próprio (`conexos.empresa_contratada_id`) — nunca divergiu
+      // desta e estava preenchida em 8 conexos de 125.008.
+      ...pessoaColumnDefs("contratada", "Contratada"),
       {
         id: "interveniente",
         header: "Interveniente",
@@ -724,23 +903,30 @@ function ConexosPage() {
         editable: true,
       },
       {
-        id: "contratoSaDataAssinatura",
-        header: "Data de assinatura (SA)",
+        // Data de assinatura é atributo do CONTRATO, não do tipo: o cadastro
+        // tem um campo só. Venda tem precedência; sem contrato de venda,
+        // mostra a do SA. Mesma regra da Moeda, logo abaixo.
+        id: "dataAssinatura",
+        header: "Data de assinatura",
         type: "date",
-        accessor: (r) => r.contratoSaDataAssinatura,
+        accessor: (r) => r.dataAssinatura,
         width: 180,
         editable: true,
       },
       {
-        id: "contratoSaMoeda",
-        header: "Moeda (SA)",
+        // Moeda é atributo do CONTRATO, não do tipo: o cadastro tem uma só.
+        // Venda tem precedência; sem contrato de venda, mostra a do SA.
+        id: "moeda",
+        header: "Moeda",
         type: "enum",
-        accessor: (r) => r.contratoSaMoeda,
+        accessor: (r) => r.moeda,
         width: 140,
         editable: true,
         editOptions: moedas.map((m) => ({ value: m.id, label: m.nome })),
       },
       {
+        // Índice de reajuste existe SÓ em contrato de Serviços Artísticos — não
+        // há coluna equivalente para o contrato de Venda, de propósito.
         id: "contratoSaIndice",
         header: "Índice de reajuste (SA)",
         type: "enum",
@@ -823,16 +1009,6 @@ function ConexosPage() {
       },
       ...pessoaColumnDefs("participante", "Participante"),
 
-      // ── EMPRESA CONTRATADA ────────────────────────────────────────────────
-      {
-        id: "empresaContratada",
-        header: "Empresa contratada",
-        type: "text",
-        accessor: (r) => r.empresaContratada,
-        width: 220,
-      },
-      ...pessoaColumnDefs("empresaContratada", "Empresa contratada"),
-
       // ── CONTRATO VENDA ────────────────────────────────────────────────────
       {
         id: "contratoVendaInstrumento",
@@ -872,32 +1048,6 @@ function ConexosPage() {
         accessor: (r) => r.contratoVendaTerminoVigencia,
         width: 190,
         editable: true,
-      },
-      {
-        id: "contratoVendaDataAssinatura",
-        header: "Data de assinatura (Venda)",
-        type: "date",
-        accessor: (r) => r.contratoVendaDataAssinatura,
-        width: 190,
-        editable: true,
-      },
-      {
-        id: "contratoVendaMoeda",
-        header: "Moeda (Venda)",
-        type: "enum",
-        accessor: (r) => r.contratoVendaMoeda,
-        width: 150,
-        editable: true,
-        editOptions: moedas.map((m) => ({ value: m.id, label: m.nome })),
-      },
-      {
-        id: "contratoVendaIndice",
-        header: "Índice de reajuste (Venda)",
-        type: "enum",
-        accessor: (r) => r.contratoVendaIndice,
-        width: 190,
-        editable: true,
-        editOptions: indices.map((x) => ({ value: x.id, label: x.nome })),
       },
       {
         id: "contratoVendaPais",
@@ -975,42 +1125,44 @@ function ConexosPage() {
         editable: true,
       },
 
-      // ── LICENCIAMENTO ─────────────────────────────────────────────────────
+      // ── LICENCIAMENTO / REEXIBIÇÃO (unificados pela origem) ───────────────
+      // Uma coluna por conceito: conexo de venda lê do licenciamento, conexo de
+      // reexibição lê da reexibição. A edição segue o mesmo caminho.
       {
-        id: "licenciamentoOrcamento",
-        header: "Orçamento (Venda)",
+        id: "orcamento",
+        header: "Orçamento",
         type: "enum",
-        accessor: (r) => r.licenciamentoOrcamento,
-        width: 180,
+        accessor: (r) => r.orcamento,
+        width: 200,
         editable: true,
         editOptions: orcamentos.map((o) => ({ value: o.id, label: `${o.codigo} — ${o.nome}` })),
       },
       {
-        id: "licenciamentoOrdem",
-        header: "Ordem (Venda)",
+        id: "ordem",
+        header: "Ordem",
         type: "text",
-        accessor: (r) => r.licenciamentoOrdem,
+        accessor: (r) => r.ordem,
         width: 130,
         editable: true,
       },
       {
-        id: "licenciamentoDataBase",
-        header: "Data base (Licenciamento)",
+        id: "dataBase",
+        header: "Data base",
         type: "date",
-        accessor: (r) => r.licenciamentoDataBase,
-        width: 180,
+        accessor: (r) => r.dataBase,
+        width: 160,
         editable: true,
       },
       {
-        id: "licenciamentoObservacoes",
-        header: "Observações (Licenciamento)",
+        id: "observacoes",
+        header: "Observações",
         type: "text",
-        accessor: (r) => r.licenciamentoObservacoes,
+        accessor: (r) => r.observacoes,
         width: 220,
         editable: true,
       },
 
-      // ── REEXIBIÇÃO ────────────────────────────────────────────────────────
+      // ── REEXIBIÇÃO (sem par do lado da venda) ─────────────────────────────
       {
         id: "dataReexibicao",
         header: "Data da reexibição",
@@ -1020,45 +1172,12 @@ function ConexosPage() {
         editable: true,
       },
       {
-        id: "reexibicaoDataBase",
-        header: "Data base (Reexibição)",
-        type: "date",
-        accessor: (r) => r.reexibicaoDataBase,
-        width: 180,
-        editable: true,
-      },
-      {
-        id: "reexibicaoOrcamento",
-        header: "Orçamento (Reexibição)",
-        type: "enum",
-        accessor: (r) => r.reexibicaoOrcamento,
-        width: 200,
-        editable: true,
-        editOptions: orcamentos.map((o) => ({ value: o.id, label: `${o.codigo} — ${o.nome}` })),
-      },
-      {
-        id: "reexibicaoOrdem",
-        header: "Ordem (Reexibição)",
-        type: "text",
-        accessor: (r) => r.reexibicaoOrdem,
-        width: 150,
-        editable: true,
-      },
-      {
         id: "capitulosReexibidos",
         header: "Capítulos reexibidos",
         type: "number",
         decimals: 9,
         accessor: (r) => r.capitulosReexibidos,
         width: 160,
-        editable: true,
-      },
-      {
-        id: "reexibicaoObservacoes",
-        header: "Observações (Reexibição)",
-        type: "text",
-        accessor: (r) => r.reexibicaoObservacoes,
-        width: 220,
         editable: true,
       },
 
@@ -1287,11 +1406,14 @@ function ConexosPage() {
       },
     ];
 
-    // Aplica overrides de rótulo
+    // Aplica overrides de rótulo. A explicação didática vem de
+    // `formulas-didaticas.ts`, a mesma fonte que alimenta o comentário do
+    // cabeçalho e a aba "Dicionário" da planilha exportada.
     const withOverrides = cols.map((c) => ({
       ...c,
       header: effectiveLabel(c.id, c.header, columnsCfg.overrides),
       computed: c.computed || RF007_CALC_IDS.has(c.id),
+      explicacao: formulaDe(c.id),
     }));
 
     // Colunas customizadas criadas pelo usuário
@@ -1323,19 +1445,16 @@ function ConexosPage() {
         "PRODUTO",
       ],
       [
-        /^(numeroContrato|numeroContratoSUse|contratante|contratada|interveniente|contratoSaTipo|contratoSaInicioVigencia|contratoSaTerminoVigencia|contratoSaDataAssinatura|contratoSaMoeda|contratoSaIndice|contratoSaPais|contratoSaPercReexibicao|contratoSaPercReexibicaoParcial|contratoSaObservacoes)$/,
+        /^(numeroContrato|numeroContratoSUse|contratante|contratada|interveniente|contratoSaTipo|contratoSaInicioVigencia|contratoSaTerminoVigencia|dataAssinatura|contratoSaIndice|contratoSaPais|contratoSaPercReexibicao|contratoSaPercReexibicaoParcial|contratoSaObservacoes)$/,
         "CONTRATO",
       ],
       [/^(participante)$/, "PESSOA"],
       [/^(funcao|considerarFuncao|papel)$/, "ELENCO"],
       [
-        /^(contratoVendaInstrumento|contratoVendaNumeroSUse|contratoVendaTipo|contratoVendaInicioVigencia|contratoVendaTerminoVigencia|contratoVendaDataAssinatura|contratoVendaMoeda|contratoVendaIndice|contratoVendaPais|contratoVendaVendaBruta|contratoVendaTaxaConversao|contratoVendaDeducoes|contratoVendaValorBruto|contratoVendaValorLiquido|contratoVendaPercVenda|contratoVendaPercVendaParcial|contratoVendaObservacoes|licenciamentoOrcamento|licenciamentoOrdem|licenciamentoDataBase|licenciamentoObservacoes)$/,
+        /^(contratoVendaInstrumento|contratoVendaNumeroSUse|contratoVendaTipo|contratoVendaInicioVigencia|contratoVendaTerminoVigencia|contratoVendaPais|moeda|contratoVendaVendaBruta|contratoVendaTaxaConversao|contratoVendaDeducoes|contratoVendaValorBruto|contratoVendaValorLiquido|contratoVendaPercVenda|contratoVendaPercVendaParcial|contratoVendaObservacoes|orcamento|ordem|dataBase|observacoes)$/,
         "LICENCIAMENTO",
       ],
-      [
-        /^(dataReexibicao|reexibicaoDataBase|reexibicaoOrcamento|reexibicaoOrdem|capitulosReexibidos|reexibicaoObservacoes)$/,
-        "REEXIBICAO",
-      ],
+      [/^(dataReexibicao|capitulosReexibidos)$/, "REEXIBICAO"],
     ];
     const TYPE_MAP: Record<string, CampoTipo> = {
       text: "texto",
@@ -1366,44 +1485,30 @@ function ConexosPage() {
 
   // ── VISIBILIDADE E ORDENAÇÃO DAS COLUNAS ──────────────────────────────────
 
-  const [visibleCols, setVisibleCols] = useState<Record<string, boolean>>(() => {
-    if (typeof window === "undefined") return {};
-    try {
-      return JSON.parse(window.localStorage.getItem(STORAGE_COLS) ?? "{}");
-    } catch {
-      return {};
-    }
-  });
+  const [visibleCols, setVisibleCols] = usePreferenciaPersistida<Record<string, boolean>>(
+    STORAGE_COLS,
+    {},
+  );
+  const [colOrderBruto, setColOrderState] = usePreferenciaPersistida<Record<string, number>>(
+    STORAGE_ORDER,
+    {},
+  );
 
-  const [colOrder, setColOrderState] = useState<Record<string, number>>(() => {
-    if (typeof window === "undefined") return {};
-    try {
-      return JSON.parse(window.localStorage.getItem(STORAGE_ORDER) ?? "{}");
-    } catch {
-      return {};
-    }
-  });
+  // As quatro colunas unificadas herdam a posição/visibilidade que a coluna do
+  // lado da VENDA tinha. Sem isto, a preferência gravada continuaria apontando
+  // para ids que não existem mais e as colunas novas apareceriam no fim da
+  // grade — o usuário teria que reordenar quatro colunas à mão.
+  //
+  // O lado da venda vence porque as duas descreviam o mesmo conceito e uma
+  // posição só sobra; as chaves da reexibição são descartadas.
+  const colOrder = useMemo(() => migrarChavesUnificadas(colOrderBruto), [colOrderBruto]);
+  const visibleColsMigrado = useMemo(() => migrarChavesUnificadas(visibleCols), [visibleCols]);
+  const [colPinned, setColPinnedState] = usePreferenciaPersistida<Record<string, boolean>>(
+    STORAGE_PINNED,
+    {},
+  );
 
-  const [colPinned, setColPinnedState] = useState<Record<string, boolean>>(() => {
-    if (typeof window === "undefined") return {};
-    try {
-      return JSON.parse(window.localStorage.getItem(STORAGE_PINNED) ?? "{}");
-    } catch {
-      return {};
-    }
-  });
-
-  const toggleCol = (id: string, v: boolean) => {
-    setVisibleCols((p) => {
-      const next = { ...p, [id]: v };
-      try {
-        window.localStorage.setItem(STORAGE_COLS, JSON.stringify(next));
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
-  };
+  const toggleCol = (id: string, v: boolean) => setVisibleCols((p) => ({ ...p, [id]: v }));
 
   // Reordena colunas a partir de uma lista densa de ids (1..N) vinda do
   // gerenciador de colunas (botões mover acima/abaixo). "id" fica sempre
@@ -1415,11 +1520,6 @@ function ConexosPage() {
       next[id] = idx + 1;
     });
     setColOrderState(next);
-    try {
-      window.localStorage.setItem(STORAGE_ORDER, JSON.stringify(next));
-    } catch {
-      /* ignore */
-    }
   };
 
   // Lista completa de chaves de coluna (nativas + custom, incl. ocultas) na
@@ -1447,17 +1547,8 @@ function ConexosPage() {
       .map((x) => x.key);
   }, [nativeMeta, columnsCfg.custom, colOrder]);
 
-  const toggleColPin = (id: string, pinned: boolean) => {
-    setColPinnedState((p) => {
-      const next = { ...p, [id]: pinned };
-      try {
-        window.localStorage.setItem(STORAGE_PINNED, JSON.stringify(next));
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
-  };
+  const toggleColPin = (id: string, pinned: boolean) =>
+    setColPinnedState((p) => ({ ...p, [id]: pinned }));
 
   const handleColumnReorder = (fromId: string, toId: string) => {
     setColOrderState((prev) => {
@@ -1477,17 +1568,12 @@ function ConexosPage() {
       sorted.forEach((id, idx) => {
         next[id] = idx + 1;
       });
-      try {
-        window.localStorage.setItem(STORAGE_ORDER, JSON.stringify(next));
-      } catch {
-        /* ignore */
-      }
       return next;
     });
   };
 
   const isVisible = (id: string) =>
-    visibleCols[id] !== false && effectiveVisible(id, true, columnsCfg.overrides);
+    visibleColsMigrado[id] !== false && effectiveVisible(id, true, columnsCfg.overrides);
 
   const columns = useMemo(
     () =>
@@ -1531,7 +1617,9 @@ function ConexosPage() {
   // ── EDIÇÃO INLINE ─────────────────────────────────────────────────────────
   // Aplica uma edição de célula. `rowsSource` permite à importação aplicar
   // edições sobre um conjunto de linhas buscado sob demanda (não só a página).
-  const applyEdit = (
+  // `async` por causa da coluna unificada: quando o conexo de venda ainda não
+  // tem licenciamento, a edição precisa criá-lo no servidor antes de seguir.
+  const applyEdit = async (
     rowId: string,
     colId: string,
     value: string,
@@ -1601,9 +1689,6 @@ function ConexosPage() {
     if (colId === "numeroCapitulos") {
       return patchProdutoFields(raw.produtoId, { numeroCapitulos: num(value) ?? 0 });
     }
-    if (colId === "totalPagoElenco") {
-      return patchProdutoFields(raw.produtoId, { totalPagoElenco: num(value) });
-    }
     if (colId === "dataInicioGravacao") {
       return patchProdutoFields(raw.produtoId, { dataInicioGravacao: value });
     }
@@ -1638,12 +1723,20 @@ function ConexosPage() {
       updateContrato(raw.contratoId, { terminoVigencia: value });
       return;
     }
-    if (colId === "contratoSaDataAssinatura") {
-      updateContrato(raw.contratoId, { dataAssinatura: value });
+    // Data de assinatura e Moeda são do CONTRATO. Gravam no MESMO contrato de
+    // onde a coluna lê: o de venda quando existe, senão o de serviços
+    // artísticos. Ler de um e gravar no outro faria a célula "não obedecer" à
+    // própria edição.
+    if (colId === "dataAssinatura") {
+      const alvo = vendaContratoId() ?? raw.contratoId;
+      if (alvo) updateContrato(alvo, { dataAssinatura: value });
       return;
     }
-    if (colId === "contratoSaMoeda") {
-      if (value) updateContrato(raw.contratoId, { moedaId: value });
+    if (colId === "moeda") {
+      if (!value) return;
+      const cidVenda = vendaContratoId();
+      const alvo = cidVenda ?? raw.contratoId;
+      if (alvo) updateContrato(alvo, { moedaId: value });
       return;
     }
     if (colId === "contratoSaIndice") {
@@ -1675,17 +1768,23 @@ function ConexosPage() {
 
     // ── ELENCO / CONEXO (campos do próprio conexo) ────────────────────────────
     // Update parcial por id — não exige o conexo completo (linhas enxutas).
+    //
+    // ⚠️ Todo `saveConexo` é RETORNADO, nunca disparado e esquecido: quem chama
+    // `applyEdit` é o `onCellEdit`, que aguarda a gravação antes de recarregar a
+    // página. Sem o `return`, a promessa não era aguardada e o refetch corria
+    // contra o UPDATE — o `updateConexoFields` ainda recalcula as `calc_*` da
+    // linha, então a consulta chegava primeiro e a grade repintava com o valor
+    // ANTERIOR. O sintoma é editar, ver a célula voltar ao que era, e o valor
+    // novo só aparecer na recarga seguinte.
     const saveConexo = (patch: Record<string, unknown>) =>
       updateConexoFields({ data: { id: raw.id, patch } }).catch((e) =>
         console.error("[conexos] falha ao salvar conexo", raw.id, e),
       );
     if (colId === "papel") {
-      saveConexo({ papel: str(value) ?? "" });
-      return;
+      return saveConexo({ papel: str(value) ?? "" });
     }
     if (colId === "funcao") {
-      saveConexo({ funcaoId: (value as string) || null });
-      return;
+      return saveConexo({ funcaoId: (value as string) || null });
     }
     // "Considerar função" é atributo da própria função (lookup); a edição
     // atualiza o cadastro de Funções, refletindo em todos os conexos da função.
@@ -1695,49 +1794,52 @@ function ConexosPage() {
       return;
     }
     if (colId === "origemDespesa") {
-      saveConexo({ origemDespesaId: (value as string) || null });
-      return;
+      return saveConexo({ origemDespesaId: (value as string) || null });
     }
     if (colId === "situacao") {
-      saveConexo({ situacaoPagamentoId: (value as string) || null });
-      return;
+      return saveConexo({ situacaoPagamentoId: (value as string) || null });
     }
     if (colId === "tipoSolicitacao") {
-      saveConexo({ tipoSolicitacaoId: (value as string) || null });
-      return;
+      return saveConexo({ tipoSolicitacaoId: (value as string) || null });
     }
     if (colId === "totalMediaAplicacaoPeriodo") {
-      saveConexo({ totalMediaAplicacaoPeriodo: value === "" ? null : Number(value) });
-      return;
+      return saveConexo({ totalMediaAplicacaoPeriodo: value === "" ? null : Number(value) });
+    }
+    // "Total pago ao elenco" é atributo do PRODUTO, mas editá-lo aqui grava uma
+    // EXCEÇÃO deste conexo — antes ia para `patchProdutoFields` e alterava, de
+    // uma vez, todos os conexos do mesmo produto. O cadastro do produto e a
+    // importação continuam sendo o caminho do valor oficial.
+    //
+    // Célula vazia grava NULL e a linha volta a herdar do produto: é o único
+    // jeito de desfazer a exceção sem um comando à parte.
+    //
+    // `updateConexoFields` recalcula as colunas `calc_*` desta linha — o valor
+    // participa do RF007 (percCalculado = total/média ÷ total pago ao elenco),
+    // e sem o recálculo a grade mostraria o percentual de antes.
+    if (colId === "totalPagoElenco") {
+      return saveConexo({ totalPagoAplicacaoElenco: value === "" ? null : Number(value) });
     }
     if (colId === "territorioExibicao") {
-      saveConexo({ territorioExibicaoId: (value as string) || null });
-      return;
+      return saveConexo({ territorioExibicaoId: (value as string) || null });
     }
     if (colId === "dataBaseAtualizacao") {
-      saveConexo({ dataBaseAtualizacao: str(value) ?? null });
-      return;
+      return saveConexo({ dataBaseAtualizacao: str(value) ?? null });
     }
     if (colId === "aplicacaoInicio") {
-      saveConexo({ aplicacaoInicio: str(value) ?? null });
-      return;
+      return saveConexo({ aplicacaoInicio: str(value) ?? null });
     }
     if (colId === "aplicacaoTermino") {
-      saveConexo({ aplicacaoTermino: str(value) ?? null });
-      return;
+      return saveConexo({ aplicacaoTermino: str(value) ?? null });
     }
     if (colId === "variacao") {
       // Exibida como % (× 100); grava como fração (÷ 100). Ex.: 20,71 → 0,2071.
-      saveConexo({ variacao: value === "" ? null : Number(value) / 100 });
-      return;
+      return saveConexo({ variacao: value === "" ? null : Number(value) / 100 });
     }
     if (colId === "mediaUltimas12") {
-      saveConexo({ mediaUltimas12: value === "" ? null : Number(value) });
-      return;
+      return saveConexo({ mediaUltimas12: value === "" ? null : Number(value) });
     }
     if (colId === "valorRetribuicaoMensal") {
-      saveConexo({ valorRetribuicaoMensal: value === "" ? null : Number(value) });
-      return;
+      return saveConexo({ valorRetribuicaoMensal: value === "" ? null : Number(value) });
     }
 
     // ── CONTRATO VENDA ────────────────────────────────────────────────────────
@@ -1757,9 +1859,6 @@ function ConexosPage() {
       [
         "contratoVendaInicioVigencia",
         "contratoVendaTerminoVigencia",
-        "contratoVendaDataAssinatura",
-        "contratoVendaMoeda",
-        "contratoVendaIndice",
         "contratoVendaPais",
         "contratoVendaObservacoes",
         "contratoVendaVendaBruta",
@@ -1777,15 +1876,6 @@ function ConexosPage() {
           return;
         case "contratoVendaTerminoVigencia":
           updateContrato(cid, { terminoVigencia: value });
-          return;
-        case "contratoVendaDataAssinatura":
-          updateContrato(cid, { dataAssinatura: value });
-          return;
-        case "contratoVendaMoeda":
-          if (value) updateContrato(cid, { moedaId: value });
-          return;
-        case "contratoVendaIndice":
-          updateContrato(cid, { indiceReajusteId: (value as string) || undefined });
           return;
         case "contratoVendaPais":
           updateContrato(cid, { paisOrigemId: (value as string) || undefined });
@@ -1812,51 +1902,52 @@ function ConexosPage() {
       return;
     }
 
-    // ── LICENCIAMENTO ─────────────────────────────────────────────────────────
-    if (
-      [
-        "licenciamentoOrdem",
-        "licenciamentoDataBase",
-        "licenciamentoObservacoes",
-        "licenciamentoOrcamento",
-      ].includes(colId)
-    ) {
-      if (!raw.licenciamentoId) return;
+    // ── COLUNAS UNIFICADAS (licenciamento / reexibição) ──────────────────────
+    // A origem do conexo escolhe o destino: venda grava no licenciamento,
+    // reexibição grava na reexibição. É a mesma escolha que a leitura faz em
+    // `LADO` (columns-sql.ts) e em buildRow (derive.ts).
+    if (["orcamento", "ordem", "dataBase", "observacoes"].includes(colId)) {
       const patch =
-        colId === "licenciamentoOrdem"
+        colId === "ordem"
           ? { ordem: str(value) }
-          : colId === "licenciamentoDataBase"
+          : colId === "dataBase"
             ? { dataBase: str(value) }
-            : colId === "licenciamentoObservacoes"
+            : colId === "observacoes"
               ? { observacoes: str(value) }
               : { orcamentoId: (value as string) || undefined };
-      return patchLicenciamentoFields(raw.produtoId, raw.licenciamentoId, patch);
+
+      if (raw.origem === "VENDA") {
+        if (raw.licenciamentoId) {
+          return patchLicenciamentoFields(raw.produtoId, raw.licenciamentoId, patch);
+        }
+        // Sem licenciamento ainda: cria um já com o campo editado e vincula o
+        // conexo, em vez de descartar a digitação em silêncio.
+        await criarLicenciamentoParaConexo({
+          data: { conexoId: raw.id, produtoId: raw.produtoId, patch },
+        });
+        toast.success("Licenciamento criado no produto e vinculado a este conexo.");
+        return;
+      }
+
+      if (!raw.reexibicaoId) {
+        // Reexibição exige Data da reexibição (coluna NOT NULL), que a edição de
+        // célula não tem como informar — daí a assimetria com o lado da venda.
+        toast.error(
+          "Este conexo de reexibição ainda não tem reexibição vinculada. " +
+            "Cadastre-a no produto (a Data da reexibição é obrigatória) e edite depois.",
+        );
+        return;
+      }
+      return patchReexibicaoFields(raw.produtoId, raw.reexibicaoId, patch);
     }
 
-    // ── REEXIBIÇÃO ────────────────────────────────────────────────────────────
-    if (
-      [
-        "dataReexibicao",
-        "reexibicaoDataBase",
-        "reexibicaoOrdem",
-        "reexibicaoObservacoes",
-        "reexibicaoOrcamento",
-        "capitulosReexibidos",
-      ].includes(colId)
-    ) {
+    // ── REEXIBIÇÃO (campos sem par do lado da venda) ─────────────────────────
+    if (["dataReexibicao", "capitulosReexibidos"].includes(colId)) {
       if (!raw.reexibicaoId) return;
       const patch =
         colId === "dataReexibicao"
           ? { data: value }
-          : colId === "reexibicaoDataBase"
-            ? { dataBase: str(value) }
-            : colId === "reexibicaoOrdem"
-              ? { ordem: str(value) }
-              : colId === "reexibicaoObservacoes"
-                ? { observacoes: str(value) }
-                : colId === "capitulosReexibidos"
-                  ? { capitulosReexibidos: num(value) ?? undefined }
-                  : { orcamentoId: (value as string) || undefined };
+          : { capitulosReexibidos: num(value) ?? undefined };
       return patchReexibicaoFields(raw.produtoId, raw.reexibicaoId, patch);
     }
   };
@@ -1892,15 +1983,13 @@ function ConexosPage() {
     "dataFimGravacao",
     "dataInicioExibicao",
     "dataFimExibicao",
-    "licenciamentoDataBase",
-    "reexibicaoDataBase",
+    "dataBase",
     "dataReexibicao",
     "contratoSaInicioVigencia",
     "contratoSaTerminoVigencia",
-    "contratoSaDataAssinatura",
     "contratoVendaInicioVigencia",
     "contratoVendaTerminoVigencia",
-    "contratoVendaDataAssinatura",
+    "dataAssinatura",
   ]);
 
   const applyImportedCell = (
@@ -1939,7 +2028,7 @@ function ConexosPage() {
       if (v) applyEdit(rowId, "considerarFuncao", v, rowsSource);
       return;
     }
-    if (colId === "licenciamentoOrcamento" || colId === "reexibicaoOrcamento") {
+    if (colId === "orcamento") {
       applyEdit(rowId, colId, resolveOrCreate(orcamentoStore), rowsSource);
       return;
     }
@@ -1955,11 +2044,11 @@ function ConexosPage() {
       applyEdit(rowId, "tipoSolicitacao", resolveOrCreate(tiposSolicitacaoStore), rowsSource);
       return;
     }
-    if (colId === "contratoSaMoeda" || colId === "contratoVendaMoeda") {
+    if (colId === "moeda") {
       applyEdit(rowId, colId, resolveOrCreate(moedasStore), rowsSource);
       return;
     }
-    if (colId === "contratoSaIndice" || colId === "contratoVendaIndice") {
+    if (colId === "contratoSaIndice") {
       applyEdit(rowId, colId, resolveOrCreate(indicesReajusteStore), rowsSource);
       return;
     }
@@ -1984,10 +2073,87 @@ function ConexosPage() {
     applyEdit(rowId, colId, value, rowsSource);
   };
 
+  // ── MEMÓRIA DE CÁLCULO (RF007) ────────────────────────────────────────────
+  // Clicar numa célula calculada abre a conta daquela linha, com os números
+  // reais. Os insumos vêm do servidor porque a grade só carrega as colunas
+  // visíveis — os operandos podem não estar em tela.
+  const [memoria, setMemoria] = useState<{
+    colId: string;
+    titulo: string;
+    carregando: boolean;
+    dados: MemoriaCalculo | null;
+    erro?: string;
+  } | null>(null);
+
+  const abrirMemoriaCalculo = useCallback(async (rowId: string, colId: string) => {
+    const f = formulaDe(colId);
+    if (!f) return;
+    setMemoria({ colId, titulo: f.titulo, carregando: true, dados: null });
+    try {
+      const insumos = await getInsumosCalculo({ data: { id: rowId } });
+      if (!insumos) {
+        setMemoria({
+          colId,
+          titulo: f.titulo,
+          carregando: false,
+          dados: null,
+          erro: "Conexo não encontrado.",
+        });
+        return;
+      }
+      setMemoria({
+        colId,
+        titulo: f.titulo,
+        carregando: false,
+        dados: memoriaDe(colId, insumos),
+      });
+    } catch {
+      setMemoria({
+        colId,
+        titulo: f.titulo,
+        carregando: false,
+        dados: null,
+        erro: "Não foi possível carregar os insumos do cálculo.",
+      });
+    }
+  }, []);
+
   // ── EXPORTAÇÃO XLS ────────────────────────────────────────────────────────
-  // Exporta TODAS as linhas do filtro atual (não só a página) — buscadas no
-  // servidor com o mesmo filtro/ordenação da grade.
-  const exportar = async () => {
+  //
+  // Dois propósitos, dois arquivos. Quem decide inclusão x atualização na
+  // reimportação é a coluna ID, e antes o mesmo arquivo trazia as duas coisas:
+  // linhas reais com ID e dez linhas vazias no rodapé. Agora a intenção é
+  // escolhida no menu.
+  //
+  //   "dados"  — as linhas do filtro atual, com ID, sem linha em branco.
+  //   "modelo" — nenhuma linha, nenhuma coluna calculada, sem proteção.
+  //
+  const paraExportCol = (c: ColumnDef<ConexoRow>): ExportCol => ({
+    id: c.id,
+    header: c.header,
+    getValue: c.accessor,
+    editable: c.editable === true,
+    computed: c.computed === true,
+    type: c.type,
+  });
+
+  const exportar = async (modo: ModoExport = "dados") => {
+    const hoje = new Date().toISOString().slice(0, 10);
+
+    const visiveis = columns.map(paraExportCol);
+    const universo = allColumns.map(paraExportCol);
+
+    // O modelo não leva dado nenhum — nem vale ir ao servidor buscar linha.
+    if (modo === "modelo") {
+      await downloadConexosXLSX(
+        `modelo-conexos-${hoje}.xlsx`,
+        [],
+        comNomeDePessoa(colunasDoModelo(visiveis, universo), universo),
+        "modelo",
+      );
+      return;
+    }
+
     const cleanFilters = Object.fromEntries(
       Object.entries(filters).filter(([, v]) => !!v),
     ) as Record<string, FilterValue>;
@@ -1999,7 +2165,9 @@ function ConexosPage() {
       sort,
       filters: cleanFilters,
       customColTypes,
-      totalizerCols: [] as string[],
+      // A exportação não usa a barra de totais: agregar aqui seria uma conta
+      // por bloco baixado, sem ninguém para ler o resultado.
+      totalizadores: {} as Record<string, Agregado>,
       // A planilha leva exatamente as colunas visíveis — não adianta o servidor
       // calcular as demais.
       cols: visibleColsRef.current,
@@ -2009,20 +2177,16 @@ function ConexosPage() {
       const res = (await listConexosPage({
         data: { ...base, page: chunk, pageSize: LOAD_ALL_CHUNK, withMeta: false },
       })) as PageRes;
-      data.push(...res.rows);
+      // Laço, não spread: `push(...20k)` passa 20 mil ARGUMENTOS e raspa o
+      // limite de pilha do V8.
+      for (const linha of decodificar(res)) data.push(linha);
       if (res.rows.length < LOAD_ALL_CHUNK) break;
     }
     await downloadConexosXLSX(
-      `conexos-${new Date().toISOString().slice(0, 10)}.xlsx`,
+      `conexos-${hoje}.xlsx`,
       data,
-      columns.map((c) => ({
-        id: c.id,
-        header: c.header,
-        getValue: c.accessor,
-        editable: c.editable === true,
-        computed: c.computed === true,
-        type: c.type,
-      })),
+      comNomeDePessoa(visiveis, universo),
+      "dados",
     );
   };
 
@@ -2074,17 +2238,16 @@ function ConexosPage() {
         await cancelarImportacao({ data: { importId: resumo.importId } });
         return;
       }
-      // Guarda: esta versão importa apenas INCLUSÕES. Aplicar só metade do
-      // arquivo em silêncio seria pior que recusar.
-      if (resumo.atualizacoesPedidas > 0) {
-        toast.error(
-          `A planilha tem ${resumo.atualizacoesPedidas.toLocaleString("pt-BR")} linha(s) com ID ` +
-            `preenchido (atualização de conexo existente). Esta versão importa apenas inclusões — ` +
-            `deixe a coluna ID em branco e refaça a carga.`,
-          { duration: 15000 },
+      // ID informado que não existe no banco deixou de ser erro: a linha é
+      // INCLUÍDA preservando aquele número, que é o que a carga histórica
+      // precisa. Informa, não alarma — quem alarma é o aviso de atualização,
+      // logo adiante, porque ali sim há dado sendo sobrescrito.
+      if (resumo.inclusoesComId > 0) {
+        toast.info(
+          `${resumo.inclusoesComId.toLocaleString("pt-BR")} linha(s) trazem ID que ainda não ` +
+            `existe: serão INCLUÍDAS com esse mesmo ID.`,
+          { duration: 12000 },
         );
-        await cancelarImportacao({ data: { importId: resumo.importId } });
-        return;
       }
       if (resumo.totalLinhas === 0) {
         toast.info("Nenhuma linha encontrada na planilha.");
@@ -2150,10 +2313,29 @@ function ConexosPage() {
 
       const seg = ((performance.now() - t0) / 1000).toFixed(0);
       let msg = `Importação concluída: ${r.conexos.toLocaleString("pt-BR")} conexo(s) criado(s)`;
+      if (r.atualizados > 0)
+        msg +=
+          `, ${r.atualizados.toLocaleString("pt-BR")} atualizado(s) ` +
+          `(${r.camposAtualizados.toLocaleString("pt-BR")} campo(s))`;
       if (r.produtos > 0) msg += `, ${r.produtos.toLocaleString("pt-BR")} produto(s) novo(s)`;
       if (r.pessoas > 0) msg += `, ${r.pessoas.toLocaleString("pt-BR")} pessoa(s) nova(s)`;
       if (r.ignorados > 0) msg += ` — ${r.ignorados} linha(s) ignorada(s)`;
+      // Resíduo: ID inexistente que também não pôde virar inclusão (linha sem
+      // produto resolvido, sem origem decidível ou com ID recusado).
+      if (r.idsDesconhecidos > 0)
+        msg += ` — ${r.idsDesconhecidos} linha(s) com ID inexistente que não puderam ser criadas`;
       toast.success(`${msg}. Aplicar levou ${seg}s.`, { duration: 15000 });
+
+      // Alterar cadastro compartilhado reflete em conexos que não estavam na
+      // planilha — merece aviso separado, não uma linha no meio do sucesso.
+      const compart = r.produtosAlterados + r.pessoasAlteradas + r.funcoesAlteradas;
+      if (compart > 0)
+        toast.warning(
+          `A carga alterou cadastro compartilhado: ${r.produtosAlterados} obra(s), ` +
+            `${r.pessoasAlteradas} pessoa(s), ${r.funcoesAlteradas} função(ões). ` +
+            `Isso vale para todos os conexos que os utilizam.`,
+          { duration: 20000 },
+        );
     } catch (err) {
       console.error("[import] falha ao aplicar:", err);
       setImportApplying(false);
@@ -2164,15 +2346,6 @@ function ConexosPage() {
   };
 
   // ── VISÕES SALVAS ─────────────────────────────────────────────────────────
-  const persistViews = (next: SavedView[]) => {
-    setViews(next);
-    try {
-      window.localStorage.setItem(STORAGE_VIEWS, JSON.stringify(next));
-    } catch {
-      /* ignore */
-    }
-  };
-
   const salvarVisao = () => {
     setSaveViewName("");
     setSaveViewOpen(true);
@@ -2277,22 +2450,45 @@ function ConexosPage() {
               </SelectContent>
             </Select>
 
-            {canExportar && (
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="outline" size="sm" onClick={exportar}>
-                      <Download className="mr-1 h-4 w-4" /> Exportar XLS
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>
-                      Exporta os registros visíveis. Células brancas são editáveis; cinzas são
-                      somente leitura. Use "Importar XLS" para reimportar com alterações.
-                    </p>
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
+            {(canExportar || canImportar) && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm">
+                    <Download className="mr-1 h-4 w-4" /> Exportar XLS
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-80">
+                  <DropdownMenuLabel>O que você vai fazer com a planilha?</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {/* Exportar DADOS é ver o conteúdo da base: exige permissão de
+                      exportação. O modelo em branco não carrega dado nenhum —
+                      é insumo de importação, e quem importa precisa dele. */}
+                  {canExportar && (
+                    <DropdownMenuItem
+                      className="flex-col items-start gap-0.5"
+                      onSelect={() => void exportar("dados")}
+                    >
+                      <span className="font-medium">Dados atuais — para atualizar</span>
+                      <span className="text-muted-foreground text-xs">
+                        Os registros do filtro atual, cada um com seu ID. Reimportar altera esses
+                        registros; não cria novos.
+                      </span>
+                    </DropdownMenuItem>
+                  )}
+                  {canImportar && (
+                    <DropdownMenuItem
+                      className="flex-col items-start gap-0.5"
+                      onSelect={() => void exportar("modelo")}
+                    >
+                      <span className="font-medium">Modelo em branco — para incluir</span>
+                      <span className="text-muted-foreground text-xs">
+                        Sem dados. Obrigatórias em laranja; calculadas em cinza, preenchidas pelo
+                        sistema. Traz 1.000 linhas formatadas — dá para colar mais abaixo.
+                      </span>
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
 
             {canImportar && (
@@ -2333,6 +2529,9 @@ function ConexosPage() {
                 onToggleVisible={toggleCol}
                 onReorderColumns={reorderColumns}
                 onTogglePin={toggleColPin}
+                // Mesma função que a grade usa para decidir o que desenhar —
+                // é o que garante que a numeração do gerenciador bata com a tela.
+                colunaVisivel={isVisible}
               />
             )}
 
@@ -2457,6 +2656,7 @@ function ConexosPage() {
 
           {/* Tabela principal */}
           <DataTable<ConexoRow>
+            gridId="conexos"
             rows={rows}
             columns={columns}
             search={busca}
@@ -2464,14 +2664,18 @@ function ConexosPage() {
             getRowId={(r) => r.id}
             filters={filters}
             onFiltersChange={setFilters}
+            onTotalizadasChange={aoMudarTotalizadas}
             serverMode
             serverTotal={pageData.total}
             serverTotals={pageData.totals}
             serverLoading={loadingPage}
+            loadProgress={progressoTodos}
+            onVisibleRangeChange={carregarFaixa}
             onServerChange={fetchPage}
             selected={selected}
             onSelectedChange={setSelected}
             onCellEdit={canEditar ? onCellEdit : undefined}
+            onExplicarCelula={abrirMemoriaCalculo}
             onColumnReorder={handleColumnReorder}
             fill
           />
@@ -2568,9 +2772,21 @@ function ConexosPage() {
               {/* O resumo vem PRONTO do servidor: contagens por agregação em SQL,
                   não listas. Antes esta tela recebia todas as linhas da planilha
                   — 0,44 GB de JSON para uma carga de 200 mil. */}
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                 {[
-                  ["Conexos a criar", importResumo.inclusoes, "text-primary"],
+                  // Criar é criar, com id da sequence ou com o id que a planilha
+                  // trouxe. Somar os dois aqui evita o "0 a criar" que travava o
+                  // botão numa carga histórica, em que TODA linha traz id.
+                  [
+                    "Conexos a criar",
+                    importResumo.inclusoes + importResumo.inclusoesComId,
+                    "text-primary",
+                  ],
+                  [
+                    "Conexos a ATUALIZAR",
+                    importResumo.atualizacoes,
+                    importResumo.atualizacoes > 0 ? "text-amber-600" : "",
+                  ],
                   ["Obras novas", importResumo.produtosNovos, ""],
                   ["Pessoas novas", importResumo.pessoasNovas, ""],
                   [
@@ -2594,6 +2810,39 @@ function ConexosPage() {
               <p className="mt-3 text-center text-xs text-muted-foreground">
                 {importResumo.totalLinhas.toLocaleString("pt-BR")} linha(s) lida(s) da planilha
               </p>
+
+              {/* Único ponto da importação que SOBRESCREVE cadastro existente:
+                  o aviso precisa estar na frente de quem confirma. */}
+              {importResumo.atualizacoes > 0 && (
+                <div className="mt-4 rounded-lg border border-amber-300/60 bg-amber-50/50 p-3 dark:bg-amber-950/20">
+                  <div className="text-xs font-semibold text-amber-700 dark:text-amber-400">
+                    {importResumo.atualizacoes.toLocaleString("pt-BR")} linha(s) têm ID preenchido e
+                    vão ALTERAR dados já cadastrados
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Célula preenchida sobrescreve o valor atual; célula vazia não mexe em nada.
+                    Colunas de obra, contrato, pessoa e função valem para{" "}
+                    <strong>todos os conexos</strong> que compartilham esse cadastro, não só para as
+                    linhas da planilha. Dá para reverter depois pelo rastro da carga.
+                  </p>
+                </div>
+              )}
+
+              {/* Inclusão com ID informado: não sobrescreve nada, então é
+                  informativa e fica separada do aviso de alteração acima. */}
+              {importResumo.inclusoesComId > 0 && (
+                <div className="mt-4 rounded-lg border border-sky-300/60 bg-sky-50/50 p-3 dark:bg-sky-950/20">
+                  <div className="text-xs font-semibold text-sky-700 dark:text-sky-400">
+                    {importResumo.inclusoesComId.toLocaleString("pt-BR")} linha(s) trazem ID que
+                    ainda não existe e serão INCLUÍDAS com esse mesmo ID
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    É o que preserva a numeração de origem numa carga histórica. A numeração
+                    automática é reposicionada depois do maior ID informado, para as próximas
+                    inclusões não caírem sobre esses números.
+                  </p>
+                </div>
+              )}
 
               {importResumo.totalPendencias > 0 && (
                 <div className="mt-4 rounded-lg border border-amber-300/60 bg-amber-50/50 p-3 dark:bg-amber-950/20">
@@ -2678,8 +2927,23 @@ function ConexosPage() {
             {/* Rodapé */}
             <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-6 py-4">
               <p className="text-xs text-muted-foreground">
-                {(importResumo?.inclusoes ?? 0).toLocaleString("pt-BR")}{" "}
-                {importResumo?.inclusoes === 1 ? "inclusão" : "inclusões"} no total
+                {(() => {
+                  const criar =
+                    (importResumo?.inclusoes ?? 0) + (importResumo?.inclusoesComId ?? 0);
+                  const atualizar = importResumo?.atualizacoes ?? 0;
+                  return (
+                    [
+                      criar
+                        ? `${criar.toLocaleString("pt-BR")} ${criar === 1 ? "inclusão" : "inclusões"}`
+                        : null,
+                      atualizar
+                        ? `${atualizar.toLocaleString("pt-BR")} ${atualizar === 1 ? "atualização" : "atualizações"}`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" + ") || "nada a aplicar"
+                  );
+                })()}
               </p>
               <div className="flex gap-2">
                 <Button
@@ -2689,9 +2953,21 @@ function ConexosPage() {
                 >
                   Cancelar
                 </Button>
+                {/* O botão libera com QUALQUER linha aplicável. São três formas,
+                    e esquecer uma delas trava a importação inteira: planilha só
+                    de atualizações tem `inclusoes === 0`, e carga histórica tem
+                    `inclusoes === 0` E `atualizacoes === 0`, porque toda linha
+                    traz um id que ainda não existe. */}
                 <Button
                   onClick={handleImportConfirm}
-                  disabled={importApplying || !importResumo || importResumo.inclusoes === 0}
+                  disabled={
+                    importApplying ||
+                    !importResumo ||
+                    importResumo.inclusoes +
+                      importResumo.inclusoesComId +
+                      importResumo.atualizacoes ===
+                      0
+                  }
                   className="min-w-[170px]"
                 >
                   {importApplying ? (
@@ -2701,8 +2977,10 @@ function ConexosPage() {
                   ) : (
                     <>
                       <CheckCircle2 className="mr-1 h-4 w-4" /> Confirmar
-                      {importResumo && importResumo.inclusoes > 0
-                        ? ` (${importResumo.inclusoes.toLocaleString("pt-BR")})`
+                      {importResumo && importResumo.inclusoes + importResumo.atualizacoes > 0
+                        ? ` (${(importResumo.inclusoes + importResumo.atualizacoes).toLocaleString(
+                            "pt-BR",
+                          )})`
                         : ""}
                     </>
                   )}
@@ -2739,6 +3017,75 @@ function ConexosPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Memória de cálculo: a conta da linha, com os números que entraram. */}
+      <Dialog open={!!memoria} onOpenChange={(o) => !o && setMemoria(null)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Calculator className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+              {memoria?.titulo}
+            </DialogTitle>
+            <DialogDescription>
+              Como o sistema chegou a este valor nesta linha. Campo somente leitura.
+            </DialogDescription>
+          </DialogHeader>
+
+          {memoria?.carregando && (
+            <p className="text-sm text-muted-foreground">Carregando os insumos…</p>
+          )}
+          {memoria?.erro && <p className="text-sm text-destructive">{memoria.erro}</p>}
+
+          {memoria?.dados && (
+            <div className="space-y-3 text-sm">
+              <div>
+                <p className="mb-1 text-xs font-medium text-muted-foreground">Fórmula</p>
+                <p className="rounded bg-muted px-2 py-1.5 font-mono text-xs leading-relaxed">
+                  {formulaDe(memoria.colId)?.formula}
+                </p>
+              </div>
+
+              {memoria.dados.passos.length > 0 && (
+                <div>
+                  <p className="mb-1 text-xs font-medium text-muted-foreground">
+                    Com os valores desta linha
+                  </p>
+                  {memoria.dados.passos.map((p) => (
+                    <p
+                      key={p}
+                      className="rounded bg-muted px-2 py-1.5 font-mono text-xs leading-relaxed"
+                    >
+                      {p}
+                    </p>
+                  ))}
+                </div>
+              )}
+
+              {memoria.dados.motivo && (
+                <p className="rounded border-l-2 border-l-amber-500 bg-amber-500/5 px-2 py-1.5 text-xs">
+                  {memoria.dados.motivo}
+                </p>
+              )}
+
+              <div className="flex items-baseline justify-between border-t pt-3">
+                <span className="text-xs font-medium text-muted-foreground">Resultado</span>
+                <span className="font-mono text-base font-semibold tabular-nums">
+                  {memoria.dados.resultado}
+                </span>
+              </div>
+
+              <details className="text-xs text-muted-foreground">
+                <summary className="cursor-pointer select-none">Convenções do cálculo</summary>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                  {CONVENCOES.map((c) => (
+                    <li key={c}>{c}</li>
+                  ))}
+                </ul>
+              </details>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -2746,10 +3093,29 @@ function ConexosPage() {
 // ── ABA AUDITORIA ────────────────────────────────────────────────────────────
 // Componente próprio para que `useConexosAudit()` (e portanto o fetch da
 // auditoria) só rode quando a aba é aberta — o Radix desmonta abas inativas.
+/**
+ * Por que uma carga não pode ser desfeita pela tela. `null` = pode.
+ *
+ * O servidor refaz estas checagens antes de agir — a tela pode estar com dado
+ * velho, e desfazer é destrutivo e sem volta. Aqui elas existem para não
+ * oferecer um botão que vai recusar.
+ */
+function motivoParaNaoDesfazer(a: ConexoAudit): string | null {
+  if (a.tipo !== "IMPORTACAO" && a.tipo !== "ATUALIZACAO")
+    return "Só cargas de importação deixam rastro para desfazer.";
+  if (!a.importId)
+    return "Carga anterior ao registro do vínculo com a importação — não há rastro para desfazer.";
+  return null;
+}
+
 function AuditoriaTab() {
   const audit = useConexosAudit();
   const [auditBusca, setAuditBusca] = useState("");
   const [auditPageSize, setAuditPageSize] = useState(50);
+  const { has } = usePermissions();
+  const canImportar = has("conexos.importar");
+  const [desfazerAlvo, setDesfazerAlvo] = useState<ConexoAudit | null>(null);
+  const [desfazendo, setDesfazendo] = useState(false);
 
   // Baixa a planilha guardada de uma carga (blob no banco → download local).
   const baixarArquivo = useCallback(async (a: ConexoAudit) => {
@@ -2799,6 +3165,22 @@ function AuditoriaTab() {
         accessor: (a) => a.tipo ?? "",
         width: 130,
         enumOptions: ["GERACAO", "IMPORTACAO", "COMPLEMENTO", "ATUALIZACAO"],
+      },
+      {
+        id: "duracao",
+        header: "Duração",
+        type: "text",
+        accessor: (a) => a.duracaoMs ?? "",
+        width: 110,
+        render: (a) =>
+          a.duracaoMs == null ? (
+            // Carga anterior à migration 007, ou ação que não é importação
+            // (geração/complemento): não há tempo a mostrar, e exibir "0s"
+            // faria parecer instantâneo.
+            <span className="text-muted-foreground">—</span>
+          ) : (
+            <span className="tabular-nums">{fmtDuracao(a.duracaoMs)}</span>
+          ),
       },
       {
         id: "quantidade",
@@ -2853,8 +3235,50 @@ function AuditoriaTab() {
         accessor: (a) => a.detalhes ?? "",
         width: 460,
       },
+      {
+        id: "desfazer",
+        header: "Desfazer",
+        type: "text",
+        accessor: (a) => (a.desfeitoEm ? "desfeita" : a.importId ? "disponível" : ""),
+        width: 150,
+        render: (a) => {
+          const motivo = motivoParaNaoDesfazer(a);
+          if (a.desfeitoEm) {
+            return (
+              <span className="text-xs text-muted-foreground">
+                Desfeita em {fmtDateTime(a.desfeitoEm)}
+              </span>
+            );
+          }
+          if (!canImportar) return null;
+          if (motivo) {
+            return (
+              <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span className="text-xs text-muted-foreground">indisponível</span>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-xs">
+                    <p>{motivo}</p>
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            );
+          }
+          return (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 text-xs text-amber-700 hover:text-amber-800 dark:text-amber-400"
+              onClick={() => setDesfazerAlvo(a)}
+            >
+              <Undo2 className="mr-1 h-3.5 w-3.5" /> Desfazer
+            </Button>
+          );
+        },
+      },
     ],
-    [baixarArquivo],
+    [baixarArquivo, canImportar],
   );
 
   return (
@@ -2890,6 +3314,102 @@ function AuditoriaTab() {
         </span>
       </div>
 
+      <AlertDialog
+        open={!!desfazerAlvo}
+        onOpenChange={(aberto) => {
+          if (!aberto && !desfazendo) setDesfazerAlvo(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Desfazer esta importação?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm">
+                <p>
+                  A carga de{" "}
+                  <strong>{desfazerAlvo ? fmtDateTime(desfazerAlvo.criadoEm) : ""}</strong>
+                  {desfazerAlvo?.arquivoNome ? (
+                    <>
+                      , do arquivo <strong>{desfazerAlvo.arquivoNome}</strong>
+                    </>
+                  ) : null}
+                  , afetou{" "}
+                  <strong>
+                    {(desfazerAlvo?.quantidade ?? 0).toLocaleString("pt-BR")} conexo(s)
+                  </strong>
+                  .
+                </p>
+                <p>
+                  Serão <strong>apagados</strong> os registros que ela criou — conexos, obras,
+                  contratos, pessoas e tabelas auxiliares — e <strong>restaurados</strong> os
+                  valores anteriores dos campos que ela alterou.
+                </p>
+                {/* Alterar cadastro compartilhado alcança conexos que nunca
+                    estiveram na planilha; desfazer também. */}
+                <p className="text-amber-700 dark:text-amber-400">
+                  Se a carga alterou obra, contrato, pessoa ou função, o valor anterior volta para{" "}
+                  <strong>todos</strong> os conexos que compartilham esse cadastro, não só os da
+                  planilha. Não há como desfazer o desfazer.
+                </p>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={desfazendo}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={desfazendo}
+              onClick={async (e) => {
+                e.preventDefault();
+                if (!desfazerAlvo) return;
+                setDesfazendo(true);
+                const tid = toast.loading("Desfazendo a importação…");
+                try {
+                  const r = await desfazerImportacao({ data: { auditId: desfazerAlvo.id } });
+                  toast.dismiss(tid);
+                  if (!r.ok) {
+                    toast.error(r.recusa ?? "Não foi possível desfazer esta carga.");
+                    return;
+                  }
+                  const partes = [
+                    r.conexos ? `${r.conexos.toLocaleString("pt-BR")} conexo(s)` : null,
+                    r.produtos ? `${r.produtos} obra(s)` : null,
+                    r.contratos ? `${r.contratos} contrato(s)` : null,
+                    r.pessoas ? `${r.pessoas} pessoa(s)` : null,
+                  ].filter(Boolean);
+                  toast.success(
+                    `Importação desfeita: ${partes.join(", ") || "nada a remover"}` +
+                      (r.camposRestaurados
+                        ? ` — ${r.camposRestaurados} campo(s) restaurado(s)`
+                        : ""),
+                    { duration: 12000 },
+                  );
+                  setDesfazerAlvo(null);
+                  // A grade de Conexos vive noutro componente; recarregar os
+                  // cadastros e a auditoria é o que dá para fazer daqui, e a
+                  // grade refaz a consulta ao voltar para a aba Consulta.
+                  await Promise.all([reloadProdutos(), reloadPessoas(), reloadContratos()]);
+                  await reloadAudit();
+                } catch (err) {
+                  toast.dismiss(tid);
+                  console.error("[auditoria] falha ao desfazer:", err);
+                  toast.error("Falha ao desfazer a importação.");
+                } finally {
+                  setDesfazendo(false);
+                }
+              }}
+            >
+              {desfazendo ? (
+                <>
+                  <Loader2 className="mr-1 h-4 w-4 animate-spin" /> Desfazendo…
+                </>
+              ) : (
+                "Desfazer importação"
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       {audit.length === 0 ? (
         <div className="rounded-md border">
           <EmptyState
@@ -2900,6 +3420,7 @@ function AuditoriaTab() {
         </div>
       ) : (
         <DataTable<ConexoAudit>
+          gridId="conexos-auditoria"
           rows={audit}
           columns={auditColumns}
           search={auditBusca}

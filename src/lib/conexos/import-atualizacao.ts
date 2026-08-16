@@ -2,122 +2,232 @@
  * Etapa de ATUALIZAÇÃO da importação: linhas com ID de conexo preenchido.
  *
  * ⚠️ É a única etapa que ALTERA dado existente. As demais só criam, e criar
- * errado se desfaz com `importar-planilha.ts --desfazer`. Aqui, sobrescrever
- * errado não tem rastro — por isso o valor ANTERIOR de cada campo é guardado no
- * mapa (`campoAnterior`) antes de gravar.
+ * errado se desfaz apagando o que foi criado; sobrescrever, não. Por isso o
+ * valor ANTERIOR de cada campo é lido e gravado em `conexos_import_alteracoes`
+ * antes do UPDATE — é dali que `importar-planilha.ts --desfazer` restaura.
  *
- * ROTEAMENTO (extraído de `applyEdit` em _app.conexos.tsx). Cada coluna da
- * planilha pertence a uma entidade:
+ * ROTEAMENTO (portado de `applyEdit` + `applyImportedCell` de _app.conexos.tsx).
+ * Cada coluna da planilha pertence a uma entidade, e o ALVO vem sempre do conexo
+ * COMO ESTÁ NO BANCO antes de a linha ser aplicada — igual ao `raw` da tela, que
+ * `applyEdit` lia mas nunca mutava:
  *
- *   conexo ......... papel, funcao, origemDespesa, situacao, tipoSolicitacao,
- *                    totalMediaAplicacaoPeriodo, territorioExibicao,
- *                    dataBaseAtualizacao, aplicacaoInicio, aplicacaoTermino,
- *                    variacao, mediaUltimas12, valorRetribuicaoMensal
- *   produto ........ produto, numeroCapitulos, totalPagoElenco, dataInicio/Fim
- *                    Gravacao, dataInicio/FimExibicao, tipoObra
- *   contrato SA .... numeroContrato, numeroContratoSUse, vigências, moeda,
- *                    índice, país, observações, 2 percentuais
- *   contrato venda . instrumento, sUse, vigências, moeda, índice, país, obs,
- *                    financeiro (recalcula valor bruto e líquido)
- *   licenciamento .. ordem, dataBase, observações, orçamento
- *   reexibição ..... data, dataBase, ordem, observações, orçamento, capítulos
- *   pessoa ......... participante
- *   lookup função .. considerarFuncao
+ *   conexo ......... o próprio conexo
+ *   produto ........ conexo.produto_id
+ *   contrato SA .... conexo.contrato_id
+ *   contrato venda . licenciamentos[conexo.licenciamento_id].contrato_id
+ *   licenciamento .. conexo.licenciamento_id
+ *   reexibição ..... conexo.reexibicao_id
+ *   pessoa ......... conexo.pessoa_id
+ *   função ......... conexo.funcao_id (considerarFuncao altera o CADASTRO)
  *
- * ESTA VERSÃO cobre apenas o grupo do CONEXO. As demais colunas de uma linha de
- * atualização são registradas como pendência, NÃO aplicadas em silêncio — quem
- * lê o relatório sabe exatamente o que entrou e o que não entrou.
+ * ⚠️ Três colunas mudam cadastro COMPARTILHADO, não só a linha da planilha:
+ * `produto` renomeia o produto, `participante` renomeia a pessoa e
+ * `considerarFuncao` reclassifica a função para TODOS os conexos que a usam.
+ * Era o que a tela fazia; o resultado agora conta essas alterações por entidade
+ * para que apareçam no relatório em vez de passarem despercebidas.
+ *
+ * Nada é aplicado em silêncio: célula cujo alvo não existe (conexo sem
+ * licenciamento, sem reexibição…), número/data inválidos ou lookup sem
+ * correspondência viram PENDÊNCIA com o motivo.
  */
-import { bulkInsertRows, query, execute, type BulkColumn } from "@/db/client";
-import { camposEscalaresDeCelulas } from "./import-xlsx";
-import { gravarMapa } from "./import-resolver";
+import { bulkInsertRows, query, execute } from "@/db/client";
+import type { BulkColumn } from "@/db/client";
+import { parseNumberBR, parseDateISO } from "./import";
+import { mapConsiderar } from "./import-apply";
+import { customFieldsPatchDeCelulas, tiposDeColunasDeUsuario } from "./import-conexos";
+import { calcValorBruto, calcValorLiquido } from "@/lib/contratos/types";
 
-/** Colunas da planilha que pertencem ao PRÓPRIO conexo → coluna física. */
-const CAMPOS_DO_CONEXO: Record<string, { coluna: string; tipo: "texto" | "numero" | "lookup" }> = {
-  papel: { coluna: "papel", tipo: "texto" },
-  dataBaseAtualizacao: { coluna: "data_base_atualizacao", tipo: "texto" },
-  aplicacaoInicio: { coluna: "aplicacao_inicio", tipo: "texto" },
-  aplicacaoTermino: { coluna: "aplicacao_termino", tipo: "texto" },
-  totalMediaAplicacaoPeriodo: { coluna: "total_media_aplicacao_periodo", tipo: "numero" },
-  mediaUltimas12: { coluna: "media_ultimas_12", tipo: "numero" },
-  valorRetribuicaoMensal: { coluna: "valor_retribuicao_mensal", tipo: "numero" },
-  variacao: { coluna: "variacao", tipo: "numero" },
-  funcao: { coluna: "funcao_id", tipo: "lookup" },
-  origemDespesa: { coluna: "origem_despesa_id", tipo: "lookup" },
-  situacao: { coluna: "situacao_pagamento_id", tipo: "lookup" },
-  tipoSolicitacao: { coluna: "tipo_solicitacao_id", tipo: "lookup" },
-  territorioExibicao: { coluna: "territorio_exibicao_id", tipo: "lookup" },
+type Alvo =
+  | "conexo"
+  | "produto"
+  | "contratoSa"
+  | "contratoVenda"
+  | "licenciamento"
+  | "reexibicao"
+  | "pessoa"
+  | "funcao";
+
+/**
+ * Alvo declarado em CAMPOS. "lado" é VIRTUAL: não é uma entidade, é "o lado do
+ * conexo" — resolvido por linha para `licenciamento` (venda) ou `reexibicao`
+ * (reexibição). Nasceu com as colunas unificadas, que existem uma vez só e
+ * gravam num destino que só se sabe olhando a origem do conexo.
+ */
+type AlvoDeclarado = Alvo | "lado" | "contrato";
+
+interface Destino {
+  tabela: string;
+  /** `licenciamentos` e `reexibicoes` não têm carimbo de atualização. */
+  temAtualizadoEm: boolean;
+  rotulo: string;
+}
+
+const DESTINOS: Record<Alvo, Destino> = {
+  conexo: { tabela: "conexos", temAtualizadoEm: false, rotulo: "conexo" },
+  produto: { tabela: "produtos", temAtualizadoEm: true, rotulo: "produto" },
+  contratoSa: {
+    tabela: "contratos",
+    temAtualizadoEm: true,
+    rotulo: "contrato de serviços artísticos",
+  },
+  contratoVenda: { tabela: "contratos", temAtualizadoEm: true, rotulo: "contrato de venda" },
+  licenciamento: { tabela: "licenciamentos", temAtualizadoEm: false, rotulo: "licenciamento" },
+  reexibicao: { tabela: "reexibicoes", temAtualizadoEm: false, rotulo: "reexibição" },
+  pessoa: { tabela: "pessoas", temAtualizadoEm: true, rotulo: "pessoa" },
+  funcao: { tabela: "funcoes", temAtualizadoEm: true, rotulo: "cadastro de funções" },
 };
 
-/** Mapa da coluna da planilha → nome do mapa de lookup já resolvido. */
-const MAPA_DO_LOOKUP: Record<string, string> = {
-  funcao: "funcao",
-  origemDespesa: "origemDespesa",
-  situacao: "situacao",
-  tipoSolicitacao: "tipoSolicitacao",
-  territorioExibicao: "territorio",
+interface Campo {
+  alvo: AlvoDeclarado;
+  coluna: string;
+  tipo: "texto" | "numero" | "data" | "lookup";
+  /** Mapa de lookup já resolvido pela etapa `aplicarLookups` (só tipo "lookup"). */
+  mapa?: string;
+  /** Exibida como % e gravada como fração (÷ 100). */
+  fracao?: boolean;
+}
+
+/**
+ * Coluna da planilha → entidade + coluna física + conversão.
+ *
+ * As conversões espelham `applyImportedCell`: NUMBER_IMPORT_COLS vira `numero`,
+ * DATE_IMPORT_COLS vira `data` e as colunas de lista viram `lookup` (a planilha
+ * traz o NOME; o id sai do mapa que `aplicarLookups` gravou).
+ */
+export const CAMPOS: Record<string, Campo> = {
+  // ── CONEXO ────────────────────────────────────────────────────────────────
+  papel: { alvo: "conexo", coluna: "papel", tipo: "texto" },
+  dataBaseAtualizacao: { alvo: "conexo", coluna: "data_base_atualizacao", tipo: "data" },
+  aplicacaoInicio: { alvo: "conexo", coluna: "aplicacao_inicio", tipo: "data" },
+  aplicacaoTermino: { alvo: "conexo", coluna: "aplicacao_termino", tipo: "data" },
+  totalMediaAplicacaoPeriodo: {
+    alvo: "conexo",
+    coluna: "total_media_aplicacao_periodo",
+    tipo: "numero",
+  },
+  mediaUltimas12: { alvo: "conexo", coluna: "media_ultimas_12", tipo: "numero" },
+  valorRetribuicaoMensal: { alvo: "conexo", coluna: "valor_retribuicao_mensal", tipo: "numero" },
+  variacao: { alvo: "conexo", coluna: "variacao", tipo: "numero", fracao: true },
+  funcao: { alvo: "conexo", coluna: "funcao_id", tipo: "lookup", mapa: "funcao" },
+  origemDespesa: {
+    alvo: "conexo",
+    coluna: "origem_despesa_id",
+    tipo: "lookup",
+    mapa: "origemDespesa",
+  },
+  situacao: { alvo: "conexo", coluna: "situacao_pagamento_id", tipo: "lookup", mapa: "situacao" },
+  tipoSolicitacao: {
+    alvo: "conexo",
+    coluna: "tipo_solicitacao_id",
+    tipo: "lookup",
+    mapa: "tipoSolicitacao",
+  },
+  territorioExibicao: {
+    alvo: "conexo",
+    coluna: "territorio_exibicao_id",
+    tipo: "lookup",
+    mapa: "territorio",
+  },
+
+  // ── PRODUTO ───────────────────────────────────────────────────────────────
+  produto: { alvo: "produto", coluna: "titulo", tipo: "texto" },
+  numeroCapitulos: { alvo: "produto", coluna: "numero_capitulos", tipo: "numero" },
+  totalPagoElenco: { alvo: "produto", coluna: "total_pago_elenco", tipo: "numero" },
+  dataInicioGravacao: { alvo: "produto", coluna: "data_inicio_gravacao", tipo: "data" },
+  dataFimGravacao: { alvo: "produto", coluna: "data_fim_gravacao", tipo: "data" },
+  dataInicioExibicao: { alvo: "produto", coluna: "data_inicio_exibicao", tipo: "data" },
+  dataFimExibicao: { alvo: "produto", coluna: "data_fim_exibicao", tipo: "data" },
+  tipoObra: { alvo: "produto", coluna: "tipo_obra_id", tipo: "lookup", mapa: "tipoObra" },
+
+  // ── CONTRATO DE SERVIÇOS ARTÍSTICOS ───────────────────────────────────────
+  numeroContrato: { alvo: "contratoSa", coluna: "numero_contrato", tipo: "texto" },
+  numeroContratoSUse: { alvo: "contratoSa", coluna: "numero_contrato_suse", tipo: "texto" },
+  contratoSaInicioVigencia: { alvo: "contratoSa", coluna: "inicio_vigencia", tipo: "data" },
+  contratoSaTerminoVigencia: { alvo: "contratoSa", coluna: "termino_vigencia", tipo: "data" },
+  // Data de assinatura é do CONTRATO: grava no de venda quando existe, senão no
+  // de SA — mesma precedência com que a coluna é lida. Ver `moeda`, logo abaixo.
+  dataAssinatura: { alvo: "contrato", coluna: "data_assinatura", tipo: "data" },
+  contratoSaIndice: {
+    alvo: "contratoSa",
+    coluna: "indice_reajuste_id",
+    tipo: "lookup",
+    mapa: "indice",
+  },
+  contratoSaPais: { alvo: "contratoSa", coluna: "pais_origem_id", tipo: "lookup", mapa: "pais" },
+  contratoSaObservacoes: { alvo: "contratoSa", coluna: "observacoes", tipo: "texto" },
+
+  // ── CONTRATO DE VENDA ─────────────────────────────────────────────────────
+  contratoVendaInstrumento: {
+    alvo: "contratoVenda",
+    coluna: "instrumento_licenciamento",
+    tipo: "texto",
+  },
+  contratoVendaNumeroSUse: {
+    alvo: "contratoVenda",
+    coluna: "numero_contrato_suse_licenciamento",
+    tipo: "texto",
+  },
+  contratoVendaInicioVigencia: { alvo: "contratoVenda", coluna: "inicio_vigencia", tipo: "data" },
+  contratoVendaTerminoVigencia: { alvo: "contratoVenda", coluna: "termino_vigencia", tipo: "data" },
+  // Moeda é do CONTRATO: grava no de venda quando existe, senão no de SA —
+  // mesma precedência com que a coluna é lida.
+  moeda: { alvo: "contrato", coluna: "moeda_id", tipo: "lookup", mapa: "moeda" },
+  contratoVendaPais: {
+    alvo: "contratoVenda",
+    coluna: "pais_origem_id",
+    tipo: "lookup",
+    mapa: "pais",
+  },
+  contratoVendaObservacoes: { alvo: "contratoVenda", coluna: "observacoes", tipo: "texto" },
+
+  // ── LICENCIAMENTO / REEXIBIÇÃO (colunas unificadas) ───────────────────────
+  // Alvo "lado": resolvido por linha a partir da ORIGEM do conexo — venda grava
+  // no licenciamento, reexibição grava na reexibição. Mesma escolha que a
+  // leitura faz em `LADO` (columns-sql.ts) e em buildRow (derive.ts).
+  ordem: { alvo: "lado", coluna: "ordem", tipo: "texto" },
+  dataBase: { alvo: "lado", coluna: "data_base", tipo: "data" },
+  observacoes: { alvo: "lado", coluna: "observacoes", tipo: "texto" },
+  orcamento: { alvo: "lado", coluna: "orcamento_id", tipo: "lookup", mapa: "orcamento" },
+
+  // ── REEXIBIÇÃO (sem par do lado da venda) ─────────────────────────────────
+  dataReexibicao: { alvo: "reexibicao", coluna: "data", tipo: "data" },
+  capitulosReexibidos: { alvo: "reexibicao", coluna: "capitulos_reexibidos", tipo: "numero" },
+
+  // ── PESSOA ────────────────────────────────────────────────────────────────
+  participante: { alvo: "pessoa", coluna: "nome", tipo: "texto" },
 };
 
-/** Colunas de atualização que esta versão ainda NÃO aplica, por entidade. */
-const NAO_SUPORTADAS: Record<string, string> = {};
-for (const [entidade, colunas] of Object.entries({
-  produto: [
-    "produto",
-    "numeroCapitulos",
-    "totalPagoElenco",
-    "dataInicioGravacao",
-    "dataFimGravacao",
-    "dataInicioExibicao",
-    "dataFimExibicao",
-    "tipoObra",
-  ],
-  "contrato de serviços artísticos": [
-    "numeroContrato",
-    "numeroContratoSUse",
-    "contratoSaInicioVigencia",
-    "contratoSaTerminoVigencia",
-    "contratoSaDataAssinatura",
-    "contratoSaMoeda",
-    "contratoSaIndice",
-    "contratoSaPais",
-    "contratoSaObservacoes",
-    "contratoSaPercReexibicao",
-    "contratoSaPercReexibicaoParcial",
-  ],
-  "contrato de venda": [
-    "contratoVendaInstrumento",
-    "contratoVendaNumeroSUse",
-    "contratoVendaInicioVigencia",
-    "contratoVendaTerminoVigencia",
-    "contratoVendaDataAssinatura",
-    "contratoVendaMoeda",
-    "contratoVendaIndice",
-    "contratoVendaPais",
-    "contratoVendaObservacoes",
-    "contratoVendaVendaBruta",
-    "contratoVendaTaxaConversao",
-    "contratoVendaDeducoes",
-    "contratoVendaPercVenda",
-    "contratoVendaPercVendaParcial",
-  ],
-  licenciamento: [
-    "licenciamentoOrdem",
-    "licenciamentoDataBase",
-    "licenciamentoObservacoes",
-    "licenciamentoOrcamento",
-  ],
-  reexibição: [
-    "dataReexibicao",
-    "reexibicaoDataBase",
-    "reexibicaoOrdem",
-    "reexibicaoObservacoes",
-    "reexibicaoOrcamento",
-    "capitulosReexibidos",
-  ],
-  pessoa: ["participante"],
-  "cadastro de funções": ["considerarFuncao"],
-})) {
-  for (const c of colunas) NAO_SUPORTADAS[c] = entidade;
+/**
+ * O financeiro do contrato NÃO cabe em campo→coluna: os valores gravados
+ * dependem dos ATUAIS (o cadastro monta o objeto inteiro e reescreve todas as
+ * colunas do bloco) e, na venda, de um recálculo. Ficam fora de `CAMPOS`.
+ */
+const FIN_SA = {
+  contratoSaPercReexibicao: "percReex",
+  contratoSaPercReexibicaoParcial: "percReexParcial",
+} as const;
+
+const FIN_VENDA = {
+  contratoVendaVendaBruta: "vendaBruta",
+  contratoVendaTaxaConversao: "taxaConversao",
+  contratoVendaDeducoes: "deducoes",
+  contratoVendaPercVenda: "percVenda",
+  contratoVendaPercVendaParcial: "percVendaParcial",
+} as const;
+
+/** "Considerar função" não é campo do conexo: reclassifica o CADASTRO da função. */
+const COL_CONSIDERAR = "considerarFuncao";
+
+/** Estado financeiro corrente de um contrato (base do merge, como no cadastro). */
+interface EstadoContrato {
+  moedaId: string | null;
+  vendaBruta: number | null;
+  taxaConversao: number | null;
+  deducoes: number | null;
+  percVenda: number | null;
+  percVendaParcial: number | null;
+  percReex: number | null;
+  percReexParcial: number | null;
 }
 
 const COLS_PENDENCIA: BulkColumn[] = [
@@ -128,14 +238,35 @@ const COLS_PENDENCIA: BulkColumn[] = [
   { name: "mensagem", type: "nvarchar", nullable: false },
 ];
 
+/** Rastro por CAMPO alterado — a base do desfazer. `id` é IDENTITY. */
+const COLS_ALTERACAO: BulkColumn[] = [
+  { name: "import_id", type: "nvarchar", nullable: false },
+  { name: "linha", type: "int", nullable: false },
+  { name: "entidade", type: "nvarchar", nullable: false },
+  { name: "tabela", type: "nvarchar", nullable: false },
+  { name: "registro_id", type: "nvarchar", nullable: false },
+  { name: "campo", type: "nvarchar", nullable: false },
+  { name: "valor_anterior", type: "nvarcharmax" },
+  { name: "valor_novo", type: "nvarcharmax" },
+];
+
 export interface ResultadoAtualizacao {
   linhas: number;
   camposAplicados: number;
-  camposNaoSuportados: number;
+  /** Célula cujo alvo não existe no conexo (sem licenciamento, sem reexibição…). */
+  camposSemAlvo: number;
+  /** Número/data que não converteram, ou lookup sem correspondência. */
+  camposInvalidos: number;
   idsDesconhecidos: number;
+  /** Campos aplicados por entidade — expõe o alcance de cada carga. */
+  porEntidade: Record<string, number>;
+  /** Registros de cadastro COMPARTILHADO alterados (produto/pessoa/função). */
+  cadastrosCompartilhados: { produtos: number; pessoas: number; funcoes: number };
 }
 
 export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAtualizacao> {
+  const agora = new Date();
+
   const mapaDe = async (tipo: string) =>
     new Map(
       (
@@ -145,14 +276,83 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
         )
       ).map((l) => [l.chave, l.valor] as const),
     );
+  // Tipos das colunas de usuário: uma leitura por carga, para converter as
+  // células `cf:` pelo tipo declarado (data vira ISO, número vira número).
+  const tiposCf = await tiposDeColunasDeUsuario();
   const lookups: Record<string, Map<string, string>> = {};
-  for (const nome of new Set(Object.values(MAPA_DO_LOOKUP))) lookups[nome] = await mapaDe(nome);
+  for (const nome of new Set(
+    Object.values(CAMPOS)
+      .map((c) => c.mapa)
+      .filter((m): m is string => !!m),
+  )) {
+    lookups[nome] = await mapaDe(nome);
+  }
+
+  // ── Caches de leitura ─────────────────────────────────────────────────────
+  // Durante a importação somos o único escritor, então o estado em cache
+  // acompanha o que já gravamos: linhas seguintes que tocam o mesmo contrato
+  // enxergam o valor novo, que é a semântica sequencial da tela.
+  const estados = new Map<string, EstadoContrato>();
+  const estadoContrato = async (cid: string): Promise<EstadoContrato | null> => {
+    const emCache = estados.get(cid);
+    if (emCache) return emCache;
+    const [r] = await query<{
+      moeda_id: string | null;
+      venda_bruta: number | null;
+      taxa_conversao: number | null;
+      deducoes: number | null;
+      percentual_sobre_venda: number | null;
+      percentual_sobre_venda_parcial: number | null;
+      percentual_sobre_reexibicao: number | null;
+      percentual_sobre_reexibicao_parcial: number | null;
+    }>(
+      `select moeda_id, venda_bruta, taxa_conversao, deducoes,
+              percentual_sobre_venda, percentual_sobre_venda_parcial,
+              percentual_sobre_reexibicao, percentual_sobre_reexibicao_parcial
+         from contratos where id = @p0`,
+      [cid],
+    );
+    if (!r) return null;
+    const est: EstadoContrato = {
+      moedaId: r.moeda_id,
+      vendaBruta: r.venda_bruta,
+      taxaConversao: r.taxa_conversao,
+      deducoes: r.deducoes,
+      percVenda: r.percentual_sobre_venda,
+      percVendaParcial: r.percentual_sobre_venda_parcial,
+      percReex: r.percentual_sobre_reexibicao,
+      percReexParcial: r.percentual_sobre_reexibicao_parcial,
+    };
+    estados.set(cid, est);
+    return est;
+  };
+
+  // A conversão do bruto usa o CÓDIGO da moeda do contrato (não o nome na
+  // planilha) — é o que `patchFinVenda` fazia na tela.
+  const codigos = new Map<string, string>();
+  const ehBRL = async (moedaId: string | null): Promise<boolean> => {
+    if (!moedaId) return false;
+    let cod = codigos.get(moedaId);
+    if (cod === undefined) {
+      const [m] = await query<{ codigo: string }>(`select codigo from moedas where id = @p0`, [
+        moedaId,
+      ]);
+      cod = m?.codigo ?? "";
+      codigos.set(moedaId, cod);
+    }
+    return cod.toUpperCase() === "BRL";
+  };
 
   const pendencias: unknown[][] = [];
-  const anteriores: Array<[string, string]> = [];
+  const alteracoes: unknown[][] = [];
+  const porEntidade: Record<string, number> = {};
+  const produtosTocados = new Set<string>();
+  const pessoasTocadas = new Set<string>();
+  const funcoesTocadas = new Set<string>();
   let linhas = 0;
   let camposAplicados = 0;
-  let camposNaoSuportados = 0;
+  let camposSemAlvo = 0;
+  let camposInvalidos = 0;
   let idsDesconhecidos = 0;
 
   const LOTE = 5_000;
@@ -162,12 +362,39 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
       conexo_id: string;
       celulas: string;
       existe: number;
+      produto_id: string | null;
+      contrato_id: string | null;
+      pessoa_id: string | null;
+      funcao_id: string | null;
+      licenciamento_id: string | null;
+      reexibicao_id: string | null;
+      contrato_venda_id: string | null;
+      origem: string | null;
     }>(
       `select l.linha, l.conexo_id, l.celulas,
-              case when c.id is null then 0 else 1 end as existe
+              case when c.id is null then 0 else 1 end as existe,
+              c.produto_id, c.contrato_id, c.pessoa_id, c.funcao_id,
+              c.licenciamento_id, c.reexibicao_id, c.origem,
+              lic.contrato_id as contrato_venda_id
          from conexos_import_linhas l
          left join conexos c on c.id = l.conexo_id
+         left join licenciamentos lic on lic.id = c.licenciamento_id
         where l.import_id = @p0 and l.conexo_id is not null
+          -- Conexo CRIADO por esta mesma carga não é atualização.
+          --
+          -- O casamento é pelo ID criado (m.valor), não pela linha que o criou,
+          -- e isso cobre dois casos:
+          --   1. a própria linha da inclusão, que chega aqui com o conexo já
+          --      gravado e passaria por "existe" — seria reaplicada sobre si
+          --      mesma, gravando rastro em conexos_import_alteracoes e sujando
+          --      o desfazer com um "valor anterior" que nunca existiu;
+          --   2. outra linha repetindo o MESMO id. Ela já foi recusada na
+          --      inclusão como duplicada, e o usuário viu a pendência; deixá-la
+          --      virar atualização silenciosa contrariaria o que foi avisado.
+          and not exists (
+            select 1 from conexos_import_mapa m
+             where m.import_id = l.import_id and m.tipo = 'conexoNovo'
+               and m.valor = l.conexo_id)
         order by l.linha offset ${offset} rows fetch next ${LOTE} rows only`,
       [importId],
     );
@@ -175,73 +402,320 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
 
     for (const l of linhasLote) {
       if (!l.existe) {
+        // Chegar aqui ficou raro: id inexistente normalmente vira INCLUSÃO com
+        // aquele id. Sobra quem não pôde ser criado — linha sem produto
+        // resolvido, sem origem decidível ou com id recusado —, e nesses casos
+        // o motivo real já está registrado como pendência pela fase anterior.
         idsDesconhecidos++;
-        pendencias.push([importId, l.linha, null, "id", `Conexo "${l.conexo_id}" não existe.`]);
+        pendencias.push([
+          importId,
+          l.linha,
+          null,
+          "id",
+          `Conexo "${l.conexo_id}" não existe e não pôde ser criado. ` +
+            `Confira as outras pendências desta linha.`,
+        ]);
         continue;
       }
       linhas++;
       const celulas = JSON.parse(l.celulas) as Record<string, string>;
-      const { campos } = camposEscalaresDeCelulas(celulas);
 
-      const sets: string[] = [];
-      const params: unknown[] = [l.conexo_id];
-      const alterados: string[] = [];
+      const idDoAlvo: Record<Alvo, string | null> = {
+        conexo: l.conexo_id,
+        produto: l.produto_id,
+        contratoSa: l.contrato_id,
+        contratoVenda: l.contrato_venda_id,
+        licenciamento: l.licenciamento_id,
+        reexibicao: l.reexibicao_id,
+        pessoa: l.pessoa_id,
+        funcao: l.funcao_id,
+      };
 
-      for (const [coluna, valor] of Object.entries(celulas)) {
+      const pendencia = (campo: string, mensagem: string) =>
+        pendencias.push([importId, l.linha, null, campo, mensagem]);
+      const semAlvo = (campo: string, alvo: Alvo) => {
+        camposSemAlvo++;
+        pendencia(
+          campo,
+          `Conexo sem ${DESTINOS[alvo].rotulo} vinculado — valor ignorado.`.slice(0, 400),
+        );
+      };
+
+      /** Colunas a gravar nesta linha, agrupadas por entidade de destino. */
+      const porAlvo = new Map<Alvo, Array<[string, unknown]>>();
+      const gravar = (alvo: Alvo, coluna: string, valor: unknown) => {
+        const lista = porAlvo.get(alvo);
+        if (lista) lista.push([coluna, valor]);
+        else porAlvo.set(alvo, [[coluna, valor]]);
+      };
+
+      // ── Colunas de USUÁRIO (cf:) ──────────────────────────────────────────
+      // Viram UMA escrita no JSON `conexos.custom_fields`, chave a chave, via
+      // JSON_MODIFY — ver o caso especial na montagem do UPDATE, adiante. O
+      // helper já ignora célula vazia (mesma regra dos campos simples) e
+      // valida o nome técnico, que vira caminho JSON literal.
+      const cf = customFieldsPatchDeCelulas(celulas, tiposCf);
+      for (const p of cf.problemas) {
+        camposInvalidos++;
+        pendencia(p.campo, p.mensagem.slice(0, 400));
+      }
+      if (cf.patch) gravar("conexo", "custom_fields", cf.patch);
+
+      // ── Campos simples (campo → coluna) ───────────────────────────────────
+      for (const [coluna, bruto] of Object.entries(celulas)) {
         if (coluna === "id") continue;
-        const texto = (valor ?? "").trim();
+        const texto = (bruto ?? "").trim();
         // Célula vazia NUNCA sobrescreve — mesma regra da tela.
         if (!texto) continue;
+        // Financeiro e "Considerar função" têm tratamento próprio, adiante.
+        if (coluna in FIN_SA || coluna in FIN_VENDA || coluna === COL_CONSIDERAR) continue;
 
-        const entidade = NAO_SUPORTADAS[coluna];
-        if (entidade) {
-          camposNaoSuportados++;
-          pendencias.push([
-            importId,
-            l.linha,
-            null,
-            coluna,
-            `Atualização de campo de ${entidade} ainda não suportada — valor ignorado.`,
-          ]);
+        const campo = CAMPOS[coluna];
+        if (!campo) continue; // coluna calculada/desconhecida: ignorada, como na tela
+
+        // "lado" vira a entidade concreta conforme a origem DESTE conexo.
+        const alvo: Alvo =
+          campo.alvo === "lado"
+            ? l.origem === "VENDA"
+              ? "licenciamento"
+              : "reexibicao"
+            : campo.alvo === "contrato"
+              ? idDoAlvo.contratoVenda
+                ? "contratoVenda"
+                : "contratoSa"
+              : campo.alvo;
+
+        if (!idDoAlvo[alvo]) {
+          semAlvo(coluna, alvo);
           continue;
         }
 
-        const meta = CAMPOS_DO_CONEXO[coluna];
-        if (!meta) continue; // coluna calculada/desconhecida: ignorada, como na tela
-
-        let novo: unknown;
-        if (meta.tipo === "lookup") {
-          const id = lookups[MAPA_DO_LOOKUP[coluna]]?.get(texto.toLowerCase());
-          if (!id) continue; // sem correspondência: não mexe no vínculo
-          novo = id;
-        } else if (meta.tipo === "numero") {
-          const n = campos[coluna === "variacao" ? "variacao" : coluna] as number | undefined;
-          if (n === undefined) continue;
-          // `variacao` é exibida como % e gravada como fração (÷ 100).
-          novo = coluna === "variacao" ? n / 100 : n;
+        if (campo.tipo === "lookup") {
+          const id = lookups[campo.mapa!]?.get(texto.toLowerCase());
+          if (!id) {
+            camposInvalidos++;
+            pendencia(coluna, `Sem correspondência no cadastro: "${texto}".`.slice(0, 400));
+            continue;
+          }
+          gravar(alvo, campo.coluna, id);
+        } else if (campo.tipo === "numero") {
+          const n = parseNumberBR(texto);
+          if (!Number.isFinite(n)) {
+            camposInvalidos++;
+            pendencia(coluna, `Valor não numérico: "${texto}".`.slice(0, 400));
+            continue;
+          }
+          gravar(alvo, campo.coluna, campo.fracao ? n / 100 : n);
+        } else if (campo.tipo === "data") {
+          const iso = parseDateISO(texto);
+          if (!iso) {
+            camposInvalidos++;
+            pendencia(coluna, `Data inválida: "${texto}".`.slice(0, 400));
+            continue;
+          }
+          gravar(alvo, campo.coluna, iso);
         } else {
-          novo = campos[coluna] ?? texto;
+          gravar(alvo, campo.coluna, texto);
+        }
+      }
+
+      // ── Financeiro do contrato ────────────────────────────────────────────
+      // Lê os cinco/dois percentuais da linha e, se algum veio preenchido,
+      // reescreve o BLOCO inteiro a partir do estado atual do contrato — que é
+      // o que `patchFinVenda`/`patchFinServicos` faziam ao remontar o objeto
+      // aninhado antes de mandar o cadastro gravar.
+      const numeroDaCelula = (coluna: string): number | undefined => {
+        const texto = (celulas[coluna] ?? "").trim();
+        if (!texto) return undefined;
+        const n = parseNumberBR(texto);
+        if (!Number.isFinite(n)) {
+          camposInvalidos++;
+          pendencia(coluna, `Valor não numérico: "${texto}".`.slice(0, 400));
+          return undefined;
+        }
+        return n;
+      };
+
+      // Serviços artísticos: % sobre reexibição (total e parcial).
+      const editSa: Partial<Record<(typeof FIN_SA)[keyof typeof FIN_SA], number>> = {};
+      let temEditSa = false;
+      for (const [coluna, chave] of Object.entries(FIN_SA)) {
+        if (!(celulas[coluna] ?? "").trim()) continue;
+        if (!idDoAlvo.contratoSa) {
+          semAlvo(coluna, "contratoSa");
+          continue;
+        }
+        const n = numeroDaCelula(coluna);
+        if (n === undefined) continue;
+        editSa[chave] = n;
+        temEditSa = true;
+      }
+      if (temEditSa && idDoAlvo.contratoSa) {
+        const est = await estadoContrato(idDoAlvo.contratoSa);
+        if (est) {
+          // Sem bloco financeiro no contrato, o cadastro parte de
+          // `{ percentualSobreReexibicao: 0 }` — daí o total virar 0, e não
+          // nulo, quando só a parcial é informada.
+          const base = est.percReex != null ? est.percReex : 0;
+          const percReex = editSa.percReex ?? base;
+          const percReexParcial =
+            editSa.percReexParcial ?? (est.percReex != null ? est.percReexParcial : null);
+          gravar("contratoSa", "percentual_sobre_reexibicao", percReex);
+          gravar("contratoSa", "percentual_sobre_reexibicao_parcial", percReexParcial ?? null);
+          est.percReex = percReex;
+          est.percReexParcial = percReexParcial ?? null;
+        }
+      }
+
+      // Venda: os cinco campos exigem RECALCULAR bruto e líquido.
+      const editVenda: Partial<Record<(typeof FIN_VENDA)[keyof typeof FIN_VENDA], number>> = {};
+      let temEditVenda = false;
+      for (const [coluna, chave] of Object.entries(FIN_VENDA)) {
+        if (!(celulas[coluna] ?? "").trim()) continue;
+        if (!idDoAlvo.contratoVenda) {
+          semAlvo(coluna, "contratoVenda");
+          continue;
+        }
+        const n = numeroDaCelula(coluna);
+        if (n === undefined) continue;
+        editVenda[chave] = n;
+        temEditVenda = true;
+      }
+      if (temEditVenda && idDoAlvo.contratoVenda) {
+        const est = await estadoContrato(idDoAlvo.contratoVenda);
+        if (est) {
+          // O cadastro só considera que há financeiro de venda quando a venda
+          // bruta está preenchida; sem ela, o bloco parte de zeros.
+          const tinha = est.vendaBruta != null;
+          const vendaBruta = editVenda.vendaBruta ?? (tinha ? (est.vendaBruta ?? 0) : 0);
+          const taxaConversao = editVenda.taxaConversao ?? (tinha ? (est.taxaConversao ?? 0) : 0);
+          const deducoes = editVenda.deducoes ?? (tinha ? (est.deducoes ?? 0) : 0);
+          const percVenda = editVenda.percVenda ?? (tinha ? (est.percVenda ?? 0) : 0);
+          const percVendaParcial =
+            editVenda.percVendaParcial ?? (tinha ? est.percVendaParcial : null);
+
+          // A moeda vale a desta linha: se a planilha também troca a moeda do
+          // contrato, o recálculo já usa a NOVA (a tela aplicava as células em
+          // ordem de coluna, e a moeda vem antes do financeiro no gabarito).
+          const moedaNova = (porAlvo.get("contratoVenda") ?? []).find(
+            ([col]) => col === "moeda_id",
+          )?.[1] as string | undefined;
+          const moedaId = moedaNova ?? est.moedaId;
+          const bruto = calcValorBruto(vendaBruta, taxaConversao, await ehBRL(moedaId));
+          const liquido = calcValorLiquido(bruto, deducoes);
+
+          gravar("contratoVenda", "venda_bruta", vendaBruta);
+          gravar("contratoVenda", "taxa_conversao", taxaConversao);
+          gravar("contratoVenda", "deducoes", deducoes);
+          gravar("contratoVenda", "valor_bruto_contrato", bruto);
+          gravar("contratoVenda", "valor_liquido_repasse", liquido);
+          gravar("contratoVenda", "percentual_sobre_venda", percVenda);
+          gravar("contratoVenda", "percentual_sobre_venda_parcial", percVendaParcial ?? null);
+
+          est.moedaId = moedaId;
+          est.vendaBruta = vendaBruta;
+          est.taxaConversao = taxaConversao;
+          est.deducoes = deducoes;
+          est.percVenda = percVenda;
+          est.percVendaParcial = percVendaParcial ?? null;
+        }
+      }
+
+      // Moeda trocada sem mexer no financeiro: o cache precisa acompanhar para
+      // um recálculo numa linha posterior não usar a moeda antiga.
+      if (!temEditVenda && idDoAlvo.contratoVenda) {
+        const moedaNova = (porAlvo.get("contratoVenda") ?? []).find(
+          ([col]) => col === "moeda_id",
+        )?.[1] as string | undefined;
+        const est = moedaNova ? estados.get(idDoAlvo.contratoVenda) : undefined;
+        if (est && moedaNova) est.moedaId = moedaNova;
+      }
+
+      // ── "Considerar função" ───────────────────────────────────────────────
+      // Atributo da própria FUNÇÃO: reclassifica o cadastro e reflete em todos
+      // os conexos daquela função. Vale a função ORIGINAL do conexo, mesmo que
+      // a linha também troque a função — `applyEdit` lia `raw.funcaoId`, que
+      // não era mutado pela edição.
+      const textoConsiderar = (celulas[COL_CONSIDERAR] ?? "").trim();
+      if (textoConsiderar) {
+        if (!idDoAlvo.funcao) {
+          semAlvo(COL_CONSIDERAR, "funcao");
+        } else {
+          const valor = mapConsiderar(textoConsiderar);
+          if (!valor) {
+            camposInvalidos++;
+            pendencia(
+              COL_CONSIDERAR,
+              `Classificação de função não reconhecida: "${textoConsiderar}".`.slice(0, 400),
+            );
+          } else {
+            gravar("funcao", "extra", JSON.stringify({ considerar: valor }));
+          }
+        }
+      }
+
+      // ── Gravação: um UPDATE por entidade tocada nesta linha ───────────────
+      for (const [alvo, sets] of porAlvo) {
+        if (!sets.length) continue;
+        const alvoId = idDoAlvo[alvo]!;
+        const destino = DESTINOS[alvo];
+
+        const params: unknown[] = [alvoId];
+        const atribuicoes = sets.map(([coluna, valor]) => {
+          // Colunas de usuário: o valor é um PATCH {nomeTecnico: texto} e a
+          // escrita é uma cadeia de JSON_MODIFY sobre o JSON atual — mesclar no
+          // banco dispensa ler o valor antes e não apaga as chaves que a
+          // planilha não trouxe. Os nomes vêm validados por
+          // `customFieldsPatchDeCelulas` (só [a-z0-9_]), o que os torna seguros
+          // como caminho JSON literal; os VALORES vão por parâmetro.
+          if (coluna === "custom_fields") {
+            let expr = `coalesce(custom_fields, '{}')`;
+            for (const [nome, texto] of Object.entries(valor as Record<string, string>)) {
+              params.push(texto);
+              expr = `json_modify(${expr}, '$.${nome}', @p${params.length - 1})`;
+            }
+            return `custom_fields = ${expr}`;
+          }
+          params.push(valor);
+          return `${coluna} = @p${params.length - 1}`;
+        });
+        if (destino.temAtualizadoEm) {
+          params.push(agora);
+          atribuicoes.push(`atualizado_em = @p${params.length - 1}`);
         }
 
-        params.push(novo);
-        sets.push(`${meta.coluna} = @p${params.length - 1}`);
-        alterados.push(meta.coluna);
+        // O estado ANTERIOR sai do PRÓPRIO UPDATE, por `OUTPUT deleted.*`, em
+        // vez de um SELECT antes: o custo desta etapa é dominado por ida-e-volta
+        // ao banco, e assim são metade delas (medido em 2.000 linhas × 5
+        // entidades: 212s → 117s). De quebra, ler o valor antigo e gravar o novo
+        // viram uma operação só, sem janela entre as duas.
+        const [antes] = await query<Record<string, unknown>>(
+          `update ${destino.tabela} set ${atribuicoes.join(", ")}
+              output ${sets.map(([c]) => `deleted.${c}`).join(", ")}
+            where id = @p0`,
+          params,
+        );
+        // Um registro de rastro por campo, com o valor em JSON para
+        // número/texto/nulo voltarem intactos no desfazer.
+        for (const [coluna, valorNovo] of sets) {
+          alteracoes.push([
+            importId,
+            l.linha,
+            alvo,
+            destino.tabela,
+            alvoId,
+            coluna,
+            JSON.stringify(antes?.[coluna] ?? null),
+            JSON.stringify(valorNovo ?? null),
+          ]);
+        }
+
+        camposAplicados += sets.length;
+        porEntidade[alvo] = (porEntidade[alvo] ?? 0) + sets.length;
+        if (alvo === "produto") produtosTocados.add(alvoId);
+        if (alvo === "pessoa") pessoasTocadas.add(alvoId);
+        if (alvo === "funcao") funcoesTocadas.add(alvoId);
       }
-
-      if (!sets.length) continue;
-
-      // Guarda o valor ANTERIOR antes de sobrescrever — é o que permite auditar
-      // (e futuramente desfazer) uma atualização.
-      const antes = await query<Record<string, unknown>>(
-        `select ${alterados.join(", ")} from conexos where id = @p0`,
-        [l.conexo_id],
-      );
-      if (antes[0]) {
-        anteriores.push([`${l.linha}`, JSON.stringify(antes[0]).slice(0, 150)]);
-      }
-
-      await execute(`update conexos set ${sets.join(", ")} where id = @p0`, params);
-      camposAplicados += sets.length;
     }
   }
 
@@ -253,7 +727,101 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
         pendencias.slice(i, i + 20_000),
       );
   }
-  await gravarMapa(importId, "campoAnterior", anteriores);
+  for (let i = 0; i < alteracoes.length; i += 20_000)
+    await bulkInsertRows(
+      "conexos_import_alteracoes",
+      COLS_ALTERACAO,
+      alteracoes.slice(i, i + 20_000),
+    );
 
-  return { linhas, camposAplicados, camposNaoSuportados, idsDesconhecidos };
+  return {
+    linhas,
+    camposAplicados,
+    camposSemAlvo,
+    camposInvalidos,
+    idsDesconhecidos,
+    porEntidade,
+    cadastrosCompartilhados: {
+      produtos: produtosTocados.size,
+      pessoas: pessoasTocadas.size,
+      funcoes: funcoesTocadas.size,
+    },
+  };
+}
+
+/** Tabelas que a etapa de atualização pode escrever — e, portanto, reverter. */
+const TABELAS_REVERSIVEIS = new Set(Object.values(DESTINOS).map((d) => d.tabela));
+
+export interface ResultadoDesfazerAtualizacoes {
+  registros: number;
+  campos: number;
+}
+
+/**
+ * Reverte as atualizações de uma importação, devolvendo a cada campo o valor
+ * que tinha ANTES da carga.
+ *
+ * De cada (tabela, registro, campo) vale o PRIMEIRO rastro gravado: os
+ * seguintes são reescritas dentro da própria importação, e o estado original é
+ * o anterior à primeira delas.
+ *
+ * ⚠️ Reverte o VALOR, não o histórico: `atualizado_em` fica com o carimbo da
+ * importação, porque o registro de fato foi mexido. E, se alguém editou o campo
+ * pela tela DEPOIS da importação, esta função sobrescreve essa edição — é uma
+ * volta ao estado anterior à carga, não um merge.
+ *
+ * Deve rodar ANTES de apagar o que a importação criou: uma atualização pode ter
+ * apontado um conexo para um lookup novo, e restaurar primeiro evita esbarrar
+ * na FK ao remover esse lookup.
+ */
+export async function desfazerAtualizacoes(
+  importId: string,
+): Promise<ResultadoDesfazerAtualizacoes> {
+  const rastro = await query<{
+    tabela: string;
+    registro_id: string;
+    campo: string;
+    valor_anterior: string | null;
+  }>(
+    `with primeiro as (
+       select tabela, registro_id, campo, valor_anterior,
+              row_number() over (partition by tabela, registro_id, campo order by id) as rn
+         from conexos_import_alteracoes
+        where import_id = @p0
+     )
+     select tabela, registro_id, campo, valor_anterior from primeiro where rn = 1
+      order by tabela, registro_id`,
+    [importId],
+  );
+  if (!rastro.length) return { registros: 0, campos: 0 };
+
+  // Um UPDATE por registro, com todos os campos dele de uma vez.
+  const porRegistro = new Map<
+    string,
+    { tabela: string; id: string; campos: Array<[string, unknown]> }
+  >();
+  for (const r of rastro) {
+    // Nomes vêm do nosso próprio mapa de destinos, mas entram em texto de SQL:
+    // a checagem impede que um rastro adulterado no banco vire injeção.
+    if (!TABELAS_REVERSIVEIS.has(r.tabela)) continue;
+    if (!/^[a-z_][a-z0-9_]*$/.test(r.campo)) continue;
+    const chave = `${r.tabela} ${r.registro_id}`;
+    const alvo = porRegistro.get(chave) ?? { tabela: r.tabela, id: r.registro_id, campos: [] };
+    alvo.campos.push([r.campo, JSON.parse(r.valor_anterior ?? "null")]);
+    porRegistro.set(chave, alvo);
+  }
+
+  let campos = 0;
+  for (const alvo of porRegistro.values()) {
+    const params: unknown[] = [alvo.id];
+    const atribuicoes = alvo.campos.map(([coluna, valor]) => {
+      params.push(valor);
+      return `${coluna} = @p${params.length - 1}`;
+    });
+    await execute(`update ${alvo.tabela} set ${atribuicoes.join(", ")} where id = @p0`, params);
+    campos += alvo.campos.length;
+  }
+
+  await execute(`delete from conexos_import_alteracoes where import_id = @p0`, [importId]);
+  return { registros: porRegistro.size, campos };
 }

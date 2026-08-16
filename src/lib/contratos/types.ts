@@ -1,3 +1,5 @@
+import { arredondar2 } from "@/lib/arredondar";
+
 export type TipoContrato = "VENDA" | "SERVICOS_ARTISTICOS";
 
 export const TIPO_CONTRATO_LABEL: Record<TipoContrato, string> = {
@@ -75,9 +77,12 @@ export function calcValorLiquido(valorBruto: number, deducoes: number): number {
   return round2(valorBruto - d);
 }
 
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
+/**
+ * Arredondamento do sistema. Era `Math.round(n * 100) / 100` aqui, que erra o
+ * empate de meio centavo e o sinal — e estes dois valores são GRAVADOS
+ * (`valor_bruto_contrato`, `valor_liquido_repasse`). Ver `@/lib/arredondar`.
+ */
+const round2 = arredondar2;
 
 export const fmtMoney = (n: number | undefined, codigo?: string) =>
   n == null || !Number.isFinite(n)
