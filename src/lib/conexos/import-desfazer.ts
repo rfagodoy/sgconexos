@@ -62,6 +62,38 @@ export async function podeDesfazer(importId: string): Promise<boolean> {
   return Number(r?.n ?? 0) > 0;
 }
 
+/**
+ * Verifica, ANTES de apagar qualquer coisa, se existe conexo que NÃO veio desta
+ * carga apontando para um produto/contrato/pessoa que ela criou. Se existir, o
+ * desfazer bateria numa FK ao apagar esse pai — mas só depois de já ter apagado
+ * conexos e filhos, deixando estado parcial e o cabeçalho sem `desfeito_em`.
+ * Melhor recusar limpo aqui. Devolve a mensagem de recusa, ou null se pode seguir.
+ *
+ * Usa NOT EXISTS/EXISTS (não `NOT IN`) para ser à prova de NULL na subconsulta.
+ */
+export async function conflitoDesfazer(importId: string): Promise<string | null> {
+  const r = await queryOne<{ n: number }>(
+    `select count(*) as n from conexos c
+      where not exists (select 1 from conexos_import_mapa m
+                         where m.import_id = @p0 and m.tipo = 'conexoNovo' and m.valor = c.id)
+        and ( exists (select 1 from conexos_import_mapa m
+                       where m.import_id = @p0 and m.tipo = 'produtoNovo' and m.valor = c.produto_id)
+           or exists (select 1 from conexos_import_mapa m
+                       where m.import_id = @p0 and m.tipo = 'contratoNovo' and m.valor = c.contrato_id)
+           or exists (select 1 from conexos_import_mapa m
+                       where m.import_id = @p0 and m.tipo = 'pessoaNova' and m.valor = c.pessoa_id) )`,
+    [importId],
+  );
+  if (Number(r?.n ?? 0) > 0) {
+    return (
+      "Não é possível desfazer esta carga: existem conexos criados fora dela que " +
+      "dependem de produtos, contratos ou pessoas que ela criou. Remova esses conexos " +
+      "antes de desfazer."
+    );
+  }
+  return null;
+}
+
 export async function desfazerImportacaoCompleta(importId: string): Promise<ResultadoDesfazer> {
   const novos = (tipo: string) =>
     `select valor from conexos_import_mapa where import_id = @p0 and tipo = '${tipo}'`;

@@ -32,6 +32,7 @@ const RESUMO_ZERO: DashboardResumo = {
 };
 
 export const Route = createFileRoute("/_app/")({
+  head: () => ({ meta: [{ title: "Início — SGConexos" }] }),
   component: InicioPage,
 });
 

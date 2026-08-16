@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/lib/auth";
 
 export const Route = createFileRoute("/change-password")({
+  head: () => ({ meta: [{ title: "Definir senha — SGConexos" }] }),
   component: ChangePasswordPage,
 });
 
@@ -115,7 +116,14 @@ function ChangePasswordPage() {
           </div>
 
           {/* Corpo */}
-          <div className="px-8 py-7 space-y-5">
+          <form
+            className="px-8 py-7 space-y-5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (saving || nova.length < 8 || nova !== confirma) return;
+              handleSubmit();
+            }}
+          >
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 flex items-start gap-2">
               <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5" />
               <span>
@@ -185,13 +193,13 @@ function ChangePasswordPage() {
             )}
 
             <Button
-              onClick={handleSubmit}
+              type="submit"
               disabled={saving || nova.length < 8 || nova !== confirma}
               className="w-full"
             >
               {saving ? "Salvando…" : "Salvar e entrar no sistema"}
             </Button>
-          </div>
+          </form>
         </div>
 
         <p className="mt-4 text-center text-xs text-slate-400">Sistema de Gestão de Conexos</p>

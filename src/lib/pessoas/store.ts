@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { toast } from "sonner";
 import type { Pessoa } from "./types";
 import { listPessoas, upsertPessoa, deletePessoaById } from "./actions";
 
@@ -74,14 +75,17 @@ export function createPessoa(input: Omit<Pessoa, "id" | "criadoEm" | "atualizado
   };
   pessoas = [pessoa, ...pessoas];
   notify();
-  upsertPessoa({ data: pessoa }).catch(() => {
+  upsertPessoa({ data: pessoa }).catch((e) => {
+    console.error(`[pessoas] falha ao criar ${pessoa.id}`, e);
     pessoas = pessoas.filter((p) => p.id !== pessoa.id);
     notify();
+    toast.error("Não foi possível criar a pessoa. O cadastro foi desfeito.");
   });
   return pessoa;
 }
 
 export function updatePessoa(id: string, patch: Partial<Pessoa>): Pessoa | undefined {
+  const original = pessoas.find((p) => p.id === id);
   let updated: Pessoa | undefined;
   pessoas = pessoas.map((p) => {
     if (p.id !== id) return p;
@@ -90,8 +94,13 @@ export function updatePessoa(id: string, patch: Partial<Pessoa>): Pessoa | undef
   });
   notify();
   if (updated) {
-    upsertPessoa({ data: updated }).catch(() => {
-      console.error(`[pessoas] failed to update ${id} in DB`);
+    upsertPessoa({ data: updated }).catch((e) => {
+      console.error(`[pessoas] falha ao gravar ${id}`, e);
+      if (original) {
+        pessoas = pessoas.map((p) => (p.id === id ? original : p));
+        notify();
+      }
+      toast.error("Não foi possível salvar a pessoa. A alteração foi revertida.");
     });
   }
   return updated;
@@ -101,11 +110,13 @@ export function deletePessoa(id: string): void {
   const backup = pessoas.find((p) => p.id === id);
   pessoas = pessoas.filter((p) => p.id !== id);
   notify();
-  deletePessoaById({ data: { id } }).catch(() => {
+  deletePessoaById({ data: { id } }).catch((e) => {
+    console.error(`[pessoas] falha ao excluir ${id}`, e);
     if (backup) {
       pessoas = [...pessoas, backup];
       notify();
     }
+    toast.error("Não foi possível excluir a pessoa. Ela foi mantida.");
   });
 }
 

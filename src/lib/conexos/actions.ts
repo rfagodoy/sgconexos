@@ -1059,6 +1059,12 @@ export const getConexoById = createServerFn({ method: "GET" })
 /**
  * Atualização PARCIAL de um conexo (só os campos informados). `undefined` é
  * ignorado; `null` limpa o campo.
+ *
+ * NOTA (`conexos.bloqueado`): a coluna existe (`BIT DEFAULT 0`) mas está
+ * DORMENTE — nada no sistema a marca `true` e não há tela de bloquear/desbloquear.
+ * Por isso não há guarda de "não editar bloqueado" aqui. Quando a trava for
+ * ligada, é neste handler (e em `deleteConexosByIds`) que ela entra: recusar o
+ * UPDATE/DELETE quando `coalesce(bloqueado,0)=1`, isentando o próprio toggle.
  */
 export const updateConexoFields = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string(), patch: conexoSchema.partial() }))

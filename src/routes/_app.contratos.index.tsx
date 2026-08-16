@@ -52,6 +52,7 @@ const PAGE_SIZE_ALL = Number.MAX_SAFE_INTEGER;
 const PAGE_SIZES = [25, 50, 100, 250];
 
 export const Route = createFileRoute("/_app/contratos/")({
+  head: () => ({ meta: [{ title: "Contratos — SGConexos" }] }),
   component: ContratosListPage,
 });
 

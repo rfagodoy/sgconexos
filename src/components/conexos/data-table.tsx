@@ -995,7 +995,7 @@ export function DataTable<T>({
    * auditoria.
    */
   const [salvando, setSalvando] = useState<ReadonlySet<string>>(() => new Set());
-  const chaveCelula = (rowId: string, colId: string) => `${rowId} ${colId}`;
+  const chaveCelula = (rowId: string, colId: string) => `${rowId}\u0000${colId}`;
 
   /** Grava e mantém a marca até a promessa de quem grava resolver. */
   const gravarCelula = useCallback(

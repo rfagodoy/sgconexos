@@ -245,6 +245,7 @@ const RF007_CALC_IDS = new Set([
 // ─── ROTA ────────────────────────────────────────────────────────────────────
 
 export const Route = createFileRoute("/_app/conexos")({
+  head: () => ({ meta: [{ title: "Conexos — SGConexos" }] }),
   component: ConexosPage,
 });
 

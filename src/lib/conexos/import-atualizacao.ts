@@ -805,7 +805,7 @@ export async function desfazerAtualizacoes(
     // a checagem impede que um rastro adulterado no banco vire injeção.
     if (!TABELAS_REVERSIVEIS.has(r.tabela)) continue;
     if (!/^[a-z_][a-z0-9_]*$/.test(r.campo)) continue;
-    const chave = `${r.tabela} ${r.registro_id}`;
+    const chave = `${r.tabela}\u0000${r.registro_id}`;
     const alvo = porRegistro.get(chave) ?? { tabela: r.tabela, id: r.registro_id, campos: [] };
     alvo.campos.push([r.campo, JSON.parse(r.valor_anterior ?? "null")]);
     porRegistro.set(chave, alvo);

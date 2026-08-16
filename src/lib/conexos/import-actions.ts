@@ -540,7 +540,8 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
           "Esta carga é anterior ao registro do vínculo com a importação e não pode ser desfeita pela tela.",
       };
 
-    const { podeDesfazer, desfazerImportacaoCompleta } = await import("./import-desfazer");
+    const { podeDesfazer, conflitoDesfazer, desfazerImportacaoCompleta } =
+      await import("./import-desfazer");
     if (!(await podeDesfazer(log.import_id)))
       return {
         ...vazio,
@@ -549,6 +550,11 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
           "O rastro desta carga não existe mais (o staging da importação foi limpo). " +
           "Sem ele não há como saber o que a carga criou.",
       };
+
+    // Recusa ANTES de apagar qualquer coisa se houver dependência criada fora da
+    // carga — senão o desfazer quebraria numa FK no meio, deixando estado parcial.
+    const conflito = await conflitoDesfazer(log.import_id);
+    if (conflito) return { ...vazio, ok: false, recusa: conflito };
 
     const r = await desfazerImportacaoCompleta(log.import_id);
     await execute(`update conexos_audit set desfeito_em = sysdatetimeoffset() where id = @p0`, [
