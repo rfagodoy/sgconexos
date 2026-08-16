@@ -32,7 +32,15 @@ const LABELS: Record<string, string> = {
   conexos: "Conexos",
   importacoes: "Importações",
   administracao: "Administração",
+  novo: "Novo",
+  editar: "Editar",
 };
+
+// Ids do sistema têm prefixo + traço ("c-lxk2abc", "p-...", "u-..."): não devem
+// aparecer crus no breadcrumb. Segmento com dígito ou nesse formato é omitido.
+const pareceId = (s: string) => /\d/.test(s) || /^[a-z]{1,5}-/.test(s);
+const rotular = (seg: string) =>
+  LABELS[seg] ?? (pareceId(seg) ? null : seg.charAt(0).toUpperCase() + seg.slice(1));
 
 export function AppHeader() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -40,7 +48,11 @@ export function AppHeader() {
   const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
 
-  const segments = pathname.split("/").filter(Boolean);
+  const crumbs = pathname
+    .split("/")
+    .filter(Boolean)
+    .map((seg) => ({ seg, label: rotular(seg) }))
+    .filter((c): c is { seg: string; label: string } => c.label !== null);
 
   const initials = (user?.displayName ?? "US")
     .split(" ")
@@ -68,17 +80,17 @@ export function AppHeader() {
           <Home className="h-3.5 w-3.5" />
           <span>Início</span>
         </Link>
-        {segments.map((seg, i) => (
+        {crumbs.map((c, i) => (
           <span key={i} className="flex items-center gap-1">
             <ChevronRight className="h-3.5 w-3.5 opacity-40" />
             <span
               className={
-                i === segments.length - 1
+                i === crumbs.length - 1
                   ? "font-semibold text-sidebar-foreground tracking-tight"
-                  : "hover:text-sidebar-foreground transition-colors"
+                  : "text-sidebar-foreground/60"
               }
             >
-              {LABELS[seg] ?? seg}
+              {c.label}
             </span>
           </span>
         ))}
