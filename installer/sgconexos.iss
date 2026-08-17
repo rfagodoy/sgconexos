@@ -33,6 +33,21 @@ WizardStyle=modern
 DisableWelcomePage=no
 UninstallDisplayName={#AppNomeLongo}
 
+; --- Assinatura de codigo (opcional) ---------------------------------------
+; Sem assinar, o Windows SmartScreen mostra "editor desconhecido". Com um
+; certificado de assinatura de codigo (.pfx), compile assim para assinar o
+; setup.exe E o desinstalador de uma vez:
+;
+;   ISCC /DSIGN ^
+;     /Ssgconexos="signtool.exe sign /fd sha256 /f $qC:\cert.pfx$q /p SENHA /tr http://timestamp.digicert.com /td sha256 $f" ^
+;     installer\sgconexos.iss
+;
+; (signtool.exe vem do Windows SDK.) Sem /DSIGN, compila normal, sem assinar.
+#ifdef SIGN
+SignTool=sgconexos
+SignedUninstaller=yes
+#endif
+
 [Languages]
 Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 

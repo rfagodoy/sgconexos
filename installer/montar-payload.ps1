@@ -69,6 +69,23 @@ New-Item -ItemType Directory -Path (Join-Path $dbDst "migrations") | Out-Null
 Copy-Item (Join-Path $raiz "src\db\init.sql") $dbDst
 Copy-Item (Join-Path $raiz "src\db\migrations\*.sql") (Join-Path $dbDst "migrations")
 
+# Poda de pacotes de BUILD que o @tanstack/react-start lista como dependencia
+# normal, mas que o runtime compilado (dist\) NAO usa. Testado: o servidor sobe e
+# renderiza igual sem eles (economia ~70 MB). Remover so o que e comprovadamente
+# de build — mssql/bcryptjs/exceljs/nodemailer/react-dom/tanstack-runtime ficam.
+Write-Host "     podando pacotes de build do node_modules..."
+$nmDst = Join-Path $payload "node_modules"
+$buildOnly = @(
+  "vite","tsx","prettier","vitefu","esbuild","rollup","tailwindcss",
+  "lightningcss","lightningcss-win32-x64-msvc","tw-animate-css",
+  "@tanstack\router-generator","@tanstack\start-plugin-core","@tanstack\router-plugin",
+  "@tailwindcss","@esbuild","@rollup","@vitejs"
+)
+foreach ($p in $buildOnly) {
+  $full = Join-Path $nmDst $p
+  if (Test-Path $full) { Remove-Item $full -Recurse -Force }
+}
+
 Remove-Item $prod -Recurse -Force
 
 $mb = "{0:N0}" -f ((Get-ChildItem $payload -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)

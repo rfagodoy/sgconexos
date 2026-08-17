@@ -50,14 +50,32 @@ Rode o `setup.exe` novo por cima: ele atualiza os arquivos e o `db-setup.mjs`
 aplica só as migrations que faltarem (o schema não é recriado). **Faça backup do
 banco antes** (ver `docs/operacao-deploy.md`).
 
+## Assinatura de código (evita o aviso do SmartScreen)
+
+Sem assinar, o Windows mostra "editor desconhecido". Com um **certificado de
+assinatura de código** (`.pfx`), gere um instalador assinado (setup **e**
+desinstalador) passando `/DSIGN` e o sign tool ao compilar — ver o comentário no
+topo de `sgconexos.iss`. Sem `/DSIGN`, compila normal, sem assinar.
+
+## Testar antes do cliente
+
+Ver **`TESTE.md`** (roteiro ponta a ponta numa VM) e **`verificar-instalacao.ps1`**
+(confere serviço, health, firewall e logs automaticamente após instalar).
+
 ## Estrutura
 
 | Arquivo | Papel |
 |---|---|
-| `sgconexos.iss` | Script Inno Setup (assistente, serviço, firewall) |
-| `montar-payload.ps1` | Monta `payload\` (app + node_modules prod + Node 20 + NSSM + db) |
+| `sgconexos.iss` | Script Inno Setup (assistente, serviço, firewall, assinatura opcional) |
+| `montar-payload.ps1` | Monta `payload\` (app + node_modules prod **podado** + Node 20 + NSSM + db) |
 | `db-setup.mjs` | Setup do banco em Node puro (schema + migrations), testado |
+| `verificar-instalacao.ps1` | Confere a instalação no servidor (serviço/health/firewall/logs) |
+| `TESTE.md` | Roteiro de teste ponta a ponta numa VM |
 | `bin\`, `payload\`, `Output\` | Artefatos de build (não versionados) |
+
+> O `montar-payload.ps1` **poda** os pacotes de build que o TanStack lista como
+> dependência mas o runtime compilado não usa (vite, tsx, prettier, plugins…) —
+> ~70 MB a menos. Testado: o servidor sobe e renderiza igual sem eles.
 
 ## Pendências (versões futuras)
 
