@@ -64,7 +64,14 @@ Etapa "3/5  Montando $kit"
 if (Test-Path $kit) { Remove-Item $kit -Recurse -Force }
 New-Item -ItemType Directory -Path $kit -Force | Out-Null
 
-Copy-Item $payload (Join-Path $kit "app") -Recurse
+# robocopy em vez de Copy-Item: sao ~20 mil arquivos e o Copy-Item leva DEZENAS
+# de minutos neles. /MT usa varias threads; /NFL /NDL /NJH /NJS calam a listagem.
+# robocopy devolve 0-7 em sucesso (>=8 e erro de verdade) — nao trate como falha.
+$rc = Start-Process robocopy -ArgumentList @(
+  "`"$payload`"", "`"$(Join-Path $kit "app")`"", "/E", "/MT:16", "/R:1", "/W:1",
+  "/NFL", "/NDL", "/NJH", "/NJS", "/NP"
+) -Wait -PassThru -NoNewWindow
+if ($rc.ExitCode -ge 8) { throw "robocopy falhou ao copiar o payload (codigo $($rc.ExitCode))." }
 # O .env e escrito pelo time de TI do cliente a partir do env.modelo. Se alguma
 # copia de teste tiver sobrado no payload, ela levaria embora a nossa senha de
 # desenvolvimento - por isso removemos explicitamente.
