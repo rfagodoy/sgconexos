@@ -108,10 +108,20 @@ Write-Host "  todas as pecas presentes"
 Etapa "5/5  Compactando"
 $zip = "$kit.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
-# A pasta INTEIRA, nao o conteudo dela: o cliente extrai e ganha uma unica
-# pasta "sgconexos-manual-<versao>", em vez de quatro pastas soltas onde quer
-# que tenha extraido.
-Compress-Archive -Path $kit -DestinationPath $zip -CompressionLevel Optimal
+# tar.exe (bsdtar, nativo no Windows 10+) em vez de Compress-Archive: com as
+# ~20 mil entradas do node_modules o Compress-Archive leva DEZENAS de minutos
+# (ou nunca termina); o tar faz em segundos. Compress-Archive fica de reserva
+# para um Windows sem tar.
+# Compacta a pasta INTEIRA, nao o conteudo dela: o cliente extrai e ganha uma
+# unica pasta "sgconexos-manual-<versao>", em vez de quatro pastas soltas.
+$tar = Get-Command tar.exe -ErrorAction SilentlyContinue
+if ($tar) {
+  & $tar.Source -a -c -f $zip -C $saida (Split-Path -Leaf $kit)
+  if ($LASTEXITCODE -ne 0) { throw "tar falhou ao compactar (codigo $LASTEXITCODE)." }
+} else {
+  Write-Host "  tar.exe ausente - usando Compress-Archive (lento, pode levar dezenas de minutos)"
+  Compress-Archive -Path $kit -DestinationPath $zip -CompressionLevel Optimal
+}
 $mb = "{0:N0}" -f ((Get-Item $zip).Length / 1MB)
 
 Write-Host "`n=== Kit pronto ===" -ForegroundColor Green
