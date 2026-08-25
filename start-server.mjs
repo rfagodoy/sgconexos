@@ -127,6 +127,11 @@ const MIME = {
 };
 
 const PORT = process.env.PORT || 3000;
+// Interface em que o servidor escuta. Vazio = todas (instalação direta, em que o
+// próprio Node atende a rede). Atrás de um proxy reverso (nginx), defina
+// HOST=127.0.0.1: sem isso a porta do Node continua alcançável pela rede e dá
+// para contornar o proxy — e com ele o HTTPS, as regras de acesso e os logs.
+const HOST = process.env.HOST || "";
 
 const servidorHttp = http
   .createServer(async (req, res) => {
@@ -230,8 +235,11 @@ const servidorHttp = http
       res.end("Internal Server Error");
     }
   })
-  .listen(PORT, () => {
-    console.log(`✓ Servidor rodando em http://localhost:${PORT}`);
+  .listen(...(HOST ? [PORT, HOST] : [PORT]), () => {
+    console.log(
+      `✓ Servidor rodando em http://localhost:${PORT}` +
+        (HOST ? ` (escutando somente em ${HOST})` : ""),
+    );
   });
 
 // Encerramento gracioso: parar o serviço (NSSM/Windows) não deve cortar uma

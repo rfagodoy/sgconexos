@@ -1,0 +1,539 @@
+# Procedimento de Instalação Manual — Sistema de Gestão de Conexos
+
+**Servidor Windows + nginx como proxy reverso**
+
+Este documento descreve a instalação **manual** do sistema, sem o assistente
+`setup.exe`. Todos os comandos estão explícitos e podem ser executados um a um.
+Cada passo tem também um script equivalente (na pasta `scripts\`), que faz
+exatamente o que está descrito — use o que a política da casa preferir.
+
+> **Público:** equipe de infraestrutura / TI. Requer acesso administrativo ao
+> servidor Windows e os dados de conexão do SQL Server.
+
+---
+
+## 1. O que vai ser instalado
+
+O sistema é uma aplicação **Node.js** que atende em uma porta local, com os
+dados em **SQL Server**. O **nginx** fica na frente, como proxy reverso: é ele
+quem atende as estações, termina o HTTPS e repassa para a aplicação.
+
+```
+                     porta 80 / 443                 porta 3000
+   Estações  ───────────────────────►  nginx  ────────────────────►  Node
+  (navegador)          rede interna              somente localhost   (aplicação)
+                                                                          │
+                                                                          ▼
+                                                                    SQL Server
+```
+
+Pontos que decorrem desse desenho e valem entender antes de começar:
+
+- **O nginx não substitui a aplicação.** Toda a regra de negócio (cálculos,
+  importação, permissões) roda no processo Node. O nginx só encaminha.
+- **A porta 3000 não fica exposta na rede.** A aplicação escuta apenas em
+  `127.0.0.1`. Isso é deliberado: se a porta ficasse aberta, qualquer estação
+  poderia acessar o sistema em HTTP puro, contornando o HTTPS, as regras de
+  acesso e os logs do nginx.
+- **Dois serviços do Windows** serão criados: `SGConexos` (a aplicação) e
+  `nginx` (o proxy). Ambos com início automático.
+
+### Conteúdo do kit
+
+| Pasta / arquivo | O que é |
+|---|---|
+| `app\` | A aplicação pronta: código compilado, dependências, `node.exe` e `nssm.exe` embutidos, e os scripts de banco (`db\`) |
+| `env.modelo` | Modelo do arquivo de configuração `.env` |
+| `nginx\` | Configurações do proxy reverso (HTTP e HTTPS) |
+| `nginx-bin\` | O nginx para Windows (zip oficial), para instalar sem internet |
+| `scripts\` | Scripts PowerShell de instalação, verificação, atualização e remoção |
+
+> **Nada aqui precisa de internet no servidor.** O Node.js e o nginx vêm
+> embutidos no kit; não é necessário instalar Node.js separadamente.
+
+---
+
+## 2. Pré-requisitos
+
+Antes de começar, confirme:
+
+- [ ] **Windows Server** (ou Windows 10/11) com acesso de **Administrador**.
+- [ ] **SQL Server 2016 ou superior** acessível, com:
+  - [ ] **Autenticação SQL Server** habilitada (modo misto);
+  - [ ] protocolo **TCP/IP** habilitado e porta conhecida (padrão `1433`);
+  - [ ] um **login SQL** com permissão para **criar banco e tabelas** — o
+        recomendado é um login dedicado (ex.: `sgconexos_app`), não o `sa`.
+- [ ] **Dados de conexão em mãos:** host, porta, nome do banco, usuário e senha.
+- [ ] **Portas livres** no servidor: `80` e/ou `443` (nginx) e `3000` (uso
+      interno da aplicação; não precisa ser liberada no firewall).
+- [ ] **Se for usar HTTPS:** o certificado do servidor e o nome DNS já definido
+      (ex.: `conexos.empresa.com.br`) apontando para este servidor.
+- [ ] *(Opcional)* dados do servidor **SMTP**, se for usar notificações por
+      e-mail — pode ser configurado depois, pela tela de Administração.
+
+**Espaço em disco:** cerca de 500 MB para a aplicação, mais o que o banco vier a
+ocupar. **Memória:** a aplicação é configurada para até 8 GB de heap; uma
+importação de 200 mil linhas tem pico próximo de 460 MB.
+
+---
+
+## 3. Preparar a configuração (`.env`)
+
+Toda a configuração do sistema vive num único arquivo. **Nada fica chumbado no
+código.**
+
+1. Copie o kit inteiro para o servidor, por exemplo em `C:\temp\sgconexos-manual-1.0.1\`.
+2. Copie `env.modelo` para `app\.env` (com o ponto na frente, **sem extensão**).
+3. Edite `app\.env` e preencha os dados do SQL Server.
+
+Os valores que precisam de atenção:
+
+| Variável | O que colocar |
+|---|---|
+| `SQLSERVER_HOST` | Endereço do SQL Server (`localhost` se for o mesmo servidor) |
+| `SQLSERVER_PORT` | Porta do SQL Server (padrão `1433`) |
+| `SQLSERVER_DATABASE` | Nome do banco (ex.: `sgconexos`) — **criado automaticamente** se não existir |
+| `SQLSERVER_USER` / `SQLSERVER_PASSWORD` | Login SQL com permissão de criar banco e tabelas |
+| `SQLSERVER_TRUST_CERT` | `true` se o banco está no mesmo servidor. **`false`** se o banco está em **outro servidor** — nesse caso o SQL precisa de certificado válido, senão a conexão aceitaria qualquer certificado em silêncio |
+| `PORT` | Porta interna da aplicação (padrão `3000`) |
+| `HOST` | **Deixe `127.0.0.1`.** É o que impede o acesso à aplicação por fora do nginx |
+
+> ⚠️ O `.env` contém a **senha do banco**. O passo 4 restringe o acesso ao
+> arquivo a Administradores e à conta do serviço. Não o envie por e-mail nem o
+> deixe em pasta compartilhada.
+
+O serviço **recusa subir** se faltar `SQLSERVER_DATABASE`, `SQLSERVER_USER` ou
+`SQLSERVER_PASSWORD` — e diz qual falta, em `logs\servico-err.log`.
+
+---
+
+## 4. Instalar a aplicação
+
+### 4.1 Passo a passo manual
+
+Abra o **PowerShell como Administrador** e execute, ajustando os caminhos:
+
+```powershell
+# 1. Copiar os arquivos para o destino definitivo
+$kit = "C:\temp\sgconexos-manual-1.0.1"
+$app = "C:\SGConexos"
+New-Item -ItemType Directory -Path $app -Force
+Copy-Item "$kit\app\*" $app -Recurse -Force
+New-Item -ItemType Directory -Path "$app\logs" -Force
+
+# 2. Preparar o banco: cria o banco se não existir, cria o schema numa base
+#    nova, aplica as migrations pendentes e popula os cadastros básicos.
+#    Pode rodar de novo sem problema.
+Set-Location $app
+.\node.exe db-setup.mjs
+
+# 3. Registrar o serviço do Windows (NSSM, já incluído no kit)
+.\nssm.exe install SGConexos "$app\node.exe" "$app\start-server.mjs"
+.\nssm.exe set SGConexos AppDirectory $app
+.\nssm.exe set SGConexos DisplayName "Sistema de Gestao de Conexos"
+.\nssm.exe set SGConexos Start SERVICE_AUTO_START
+.\nssm.exe set SGConexos AppEnvironmentExtra "NODE_OPTIONS=--max-old-space-size=8192" "__SG_HEAP_RAISED=1"
+.\nssm.exe set SGConexos AppExit Default Restart
+.\nssm.exe set SGConexos AppRestartDelay 5000
+.\nssm.exe set SGConexos AppStdout "$app\logs\servico-out.log"
+.\nssm.exe set SGConexos AppStderr "$app\logs\servico-err.log"
+.\nssm.exe set SGConexos AppRotateFiles 1
+.\nssm.exe set SGConexos AppRotateBytes 10485760
+
+# 4. Iniciar
+.\nssm.exe start SGConexos
+
+# 5. Conferir (aguarde alguns segundos)
+Invoke-WebRequest http://127.0.0.1:3000/health -UseBasicParsing
+```
+
+O último comando deve responder algo como
+`{"status":"ok","version":"1.0.1","uptimeSeg":12,...}`.
+
+O passo 2 deixa o sistema **pronto para uso**, não apenas com as tabelas
+criadas. Ele popula os **cadastros básicos** — Funções, Situações de pagamento,
+Índices de reajuste, Moedas, Países, Tipos de obra, Tipos de solicitação e
+Origem de despesa — com os valores padrão do sistema. A saída informa quantos
+foram aplicados.
+
+> As Funções vêm com a **classificação de cálculo** já definida (elenco
+> artístico × direção/criação). É ela que o sistema usa para calcular os valores
+> devidos. Se a equipe cadastrar funções novas depois, pela tela de Cadastros,
+> **essa classificação precisa ser preenchida** — uma função sem ela produz
+> valor errado sem exibir erro.
+>
+> A lista **Orçamento** nasce vazia de propósito: depende do plano de contas do
+> cliente.
+>
+> Os cadastros são repostos a cada execução do `db-setup.mjs`, mas **nunca
+> sobrescrevem** o que já existir — o que a equipe editar pelas telas permanece.
+
+Notas sobre o que foi feito:
+
+- `AppEnvironmentExtra` define o limite de memória direto no Node. O
+  `__SG_HEAP_RAISED=1` impede que a aplicação relance o próprio processo para
+  ajustar memória — sob serviço, esse relançamento confunde o NSSM.
+- `AppExit Default Restart` faz o serviço voltar sozinho se cair.
+- **Nenhuma porta é liberada no firewall neste passo.** Quem atende a rede é o
+  nginx (passo 5).
+
+### 4.2 Atalho equivalente
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\1-instalar-app.ps1
+```
+
+O script faz exatamente os passos acima, e ainda restringe as permissões do
+`.env`, valida a configuração antes de começar e espera o `/health` responder.
+Aceita `-Destino "D:\SGConexos"` para instalar em outro caminho.
+
+---
+
+## 5. Instalar e configurar o nginx
+
+### 5.1 Instalar o nginx
+
+Se a casa **já tem** um nginx servindo outros sistemas, pule para 5.2 — não é
+preciso instalar outro.
+
+Para uma instalação nova, a partir do zip que veio no kit:
+
+```powershell
+Expand-Archive "$kit\nginx-bin\nginx-1.28.0.zip" -DestinationPath C:\temp\nginx-tmp
+# O zip traz uma pasta raiz "nginx-1.28.0"; queremos o conteúdo dela em C:\nginx
+Copy-Item "C:\temp\nginx-tmp\nginx-1.28.0\*" C:\nginx -Recurse -Force
+```
+
+### 5.2 Escolher e ajustar a configuração
+
+O kit traz duas configurações. **Use uma ou outra, nunca as duas** (declaram o
+mesmo *upstream* e o nginx recusaria subir).
+
+| Arquivo | Quando usar |
+|---|---|
+| `nginx\sgconexos-https.conf` | **Recomendado.** Há certificado para o servidor |
+| `nginx\sgconexos-http.conf` | Rede interna confiável, sem certificado. O cookie de sessão trafega em texto claro |
+
+**Se for HTTPS**, edite `nginx\sgconexos-https.conf` **antes** de aplicar e
+ajuste os três pontos marcados `<<< AJUSTAR >>>`:
+
+- `server_name` — o nome DNS do sistema (nos dois blocos `server`);
+- `ssl_certificate` — caminho do certificado **com a cadeia**;
+- `ssl_certificate_key` — caminho da chave privada.
+
+> **Certificado em `.pfx`:** o nginx só lê PEM. O cabeçalho do arquivo
+> `sgconexos-https.conf` traz os comandos `openssl` para converter, incluindo a
+> concatenação do certificado **com a cadeia** no mesmo arquivo. Sem a cadeia
+> junto, o navegador acusa "certificado não confiável" mesmo com o certificado
+> correto instalado — é o erro mais comum nessa etapa.
+>
+> **Atenção aos caminhos:** dentro do nginx use **barra normal** (`C:/nginx/...`),
+> mesmo no Windows. Barra invertida não é aceita.
+
+### 5.3 Aplicar
+
+```powershell
+# Copiar as configurações
+Copy-Item "$kit\nginx\sgconexos-https.conf" C:\nginx\conf\sgconexos.conf   # ou -http
+Copy-Item "$kit\nginx\sgconexos-comum.conf" C:\nginx\conf\
+
+# Instalação NOVA do nginx: usar o nginx.conf do kit
+Copy-Item "$kit\nginx\nginx.conf.exemplo" C:\nginx\conf\nginx.conf
+
+# nginx JÁ EXISTENTE: NÃO substitua o nginx.conf dos outros sites.
+# Apenas acrescente esta linha dentro do bloco http { } do nginx.conf atual:
+#     include sgconexos.conf;
+
+# Validar ANTES de subir — aponta erro de sintaxe e certificado ilegível
+C:\nginx\nginx.exe -t -p "C:\nginx"
+```
+
+O `nginx -t` deve terminar com `syntax is ok` e `test is successful`. **Não
+prossiga se não terminar** — subir com configuração inválida deixa o sistema
+fora do ar sem aviso claro.
+
+### 5.4 Registrar o nginx como serviço e liberar o firewall
+
+O nginx para Windows não se registra como serviço sozinho: sem isso, ele não
+sobe no boot e morre quando o administrador faz logoff. Usamos o mesmo NSSM.
+
+```powershell
+$nssm = "C:\SGConexos\nssm.exe"
+& $nssm install nginx "C:\nginx\nginx.exe"
+& $nssm set nginx AppDirectory "C:\nginx"
+& $nssm set nginx AppParameters '-p "C:\nginx"'
+& $nssm set nginx DisplayName "nginx (SGConexos)"
+& $nssm set nginx Start SERVICE_AUTO_START
+& $nssm set nginx AppExit Default Restart
+& $nssm set nginx AppRestartDelay 5000
+# O nginx sobe um processo mestre e um worker. Sem derrubar a árvore inteira, o
+# worker fica órfão segurando a porta e o próximo start falha.
+& $nssm set nginx AppKillProcessTree 1
+& $nssm set nginx AppStdout "C:\nginx\logs\servico-out.log"
+& $nssm set nginx AppStderr "C:\nginx\logs\servico-err.log"
+& $nssm start nginx
+
+# Firewall: liberar SOMENTE as portas do nginx
+New-NetFirewallRule -DisplayName "SGConexos (nginx TCP 80)"  -Direction Inbound -Action Allow -Protocol TCP -LocalPort 80
+New-NetFirewallRule -DisplayName "SGConexos (nginx TCP 443)" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 443
+```
+
+### 5.5 Atalho equivalente
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\2-configurar-nginx.ps1 -Modo https
+```
+
+Instala o nginx se não houver, aplica as configurações (preservando o
+`nginx.conf` de um nginx que já exista), valida com `nginx -t`, registra o
+serviço e libera o firewall. Aceita `-Modo http`, `-NginxDir` e `-AppDir`.
+
+### 5.6 Por que a configuração do kit não é a padrão do nginx
+
+Quatro ajustes na configuração fornecida existem por motivos concretos deste
+sistema. **Se a equipe optar por escrever a própria configuração, estes quatro
+precisam ir junto** — os três primeiros quebram funcionalidades de forma
+silenciosa, e o quarto é uma falha de segurança que não aparece na tela.
+
+| Ajuste | Padrão do nginx | O que acontece sem o ajuste |
+|---|---|---|
+| `client_max_body_size 1024m` | 1 MB | A importação sobe a planilha inteira num único POST. Uma carga de 200 mil linhas passa muito de 1 MB: o nginx corta com **413** e a tela mostra um erro sem causa aparente |
+| `proxy_read_timeout 3600s` | 60 s | Importação, exportação e a consulta "Todos" levam **minutos** (uma carga grande leva ~28 min). Com 60 s a tela recebe erro no meio de uma operação que estava indo bem — e o usuário reexecuta, o que é pior |
+| `proxy_buffering off` | ligado | O nginx acumula respostas grandes em disco antes de repassar: latência e I/O sem nenhum ganho num sistema interno com poucos usuários simultâneos |
+| `proxy_set_header X-Forwarded-Proto $scheme` | não enviado | **O mais perigoso.** O cookie de sessão só recebe a marca `Secure` quando a aplicação enxerga que a origem é HTTPS. Atrás do proxy o Node recebe HTTP puro; sem esse cabeçalho o cookie de sessão trafega **sem `Secure`** mesmo o usuário estando em HTTPS, e nada na tela denuncia |
+
+A configuração do kit também liga `gzip` para os arquivos estáticos (JS/CSS),
+que a aplicação serve sem compressão. Não há risco de compressão dupla: as
+respostas dinâmicas já vêm comprimidas da aplicação, com `Content-Encoding`
+declarado, e o nginx não recomprime essas.
+
+---
+
+## 6. Verificação final
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\3-verificar.ps1 -Url https://conexos.empresa.com.br
+```
+
+O script não altera nada e confere:
+
+- os dois serviços existem, estão **em execução** e com início automático;
+- a aplicação responde em `127.0.0.1:3000/health`;
+- **a porta 3000 NÃO está acessível pelo IP de rede** (é o que garante que
+  ninguém contorna o nginx);
+- a configuração do nginx repassa `X-Forwarded-Proto` e tem tempo limite e
+  limite de envio adequados;
+- `/health` e a tela de login respondem pelo **endereço real de produção**;
+- em HTTPS, que o acesso por HTTP redireciona;
+- que a aplicação e o nginx estão gravando log.
+
+> Se o certificado ainda não é confiado pelo próprio servidor (comum logo após
+> instalar um certificado corporativo), acrescente `-IgnorarCertificado`. Isso
+> afeta **apenas o teste**, não a configuração.
+
+Conferência manual mínima, se preferir:
+
+```powershell
+Get-Service SGConexos, nginx                                    # Running / Automatic
+Invoke-WebRequest http://127.0.0.1:3000/health -UseBasicParsing # 200 + versão
+Test-NetConnection <IP-do-servidor> -Port 3000                  # deve FALHAR
+Invoke-WebRequest https://conexos.empresa.com.br/health -UseBasicParsing  # 200
+```
+
+---
+
+## 7. Primeiro acesso
+
+1. Numa estação, abra `https://<endereço-do-sistema>/`.
+2. Entre com o usuário inicial:
+   - **Usuário:** `admin`
+   - **Senha:** `admin123*`
+3. O sistema **exige a troca da senha** no primeiro acesso. Defina uma senha
+   forte e guarde-a com segurança.
+
+> Navegadores homologados: Chrome, Edge ou Firefox atualizados.
+
+---
+
+## 8. Operação do dia a dia
+
+| Ação | Como |
+|---|---|
+| Ver estado | `services.msc` → **Sistema de Gestao de Conexos** e **nginx (SGConexos)** |
+| Parar / iniciar a aplicação | `net stop SGConexos` / `net start SGConexos` (como Administrador) |
+| Recarregar só a configuração do nginx | `C:\nginx\nginx.exe -s reload -p "C:\nginx"` — não derruba conexões |
+| Reiniciar o nginx | `net stop nginx` / `net start nginx` |
+| Saúde | `https://<endereço>/health` → `{"status":"ok",...}` — útil para monitoração externa |
+
+**Logs — sempre o primeiro lugar a olhar:**
+
+| Arquivo | Conteúdo |
+|---|---|
+| `C:\SGConexos\logs\sgconexos-AAAA-MM-DD.log` | Log da aplicação, com rotação automática a cada 10 MB |
+| `C:\SGConexos\logs\servico-err.log` | Erros na subida do serviço (ex.: `.env` incompleto, banco inacessível) |
+| `C:\nginx\logs\sgconexos-acesso.log` | Requisições que chegaram pelo nginx |
+| `C:\nginx\logs\sgconexos-erro.log` | Erros do proxy (413, 502, 504, TLS) |
+
+> ⚠️ **Não pare o serviço durante uma importação em massa.** A aplicação da
+> carga não é atômica: uma parada no meio deixa dado parcial, e a recuperação é
+> o "Desfazer" da carga na tela de Auditoria — não reimportar.
+
+---
+
+## 9. Backup
+
+O sistema guarda **tudo** no banco SQL Server. A pasta da aplicação não tem
+dado de negócio — pode ser reinstalada a qualquer momento.
+
+- Agende **backup diário** do banco (SQL Server Agent ou Tarefa Agendada com
+  `sqlcmd`), com `CHECKSUM`, e **teste a restauração** periodicamente. Backup
+  que nunca foi restaurado não é backup.
+- Faça backup **antes de cada atualização de versão** e **antes de cada
+  importação em massa**.
+
+```sql
+BACKUP DATABASE [sgconexos]
+  TO DISK = 'C:\Backups\sgconexos_diario.bak'
+  WITH INIT, CHECKSUM, COMPRESSION;
+```
+
+Guarde também uma cópia do arquivo `C:\SGConexos\.env` em local seguro — é a
+única coisa da instalação que não se reconstrói a partir do kit.
+
+---
+
+## 10. Atualização de versão
+
+1. **Faça o backup do banco** (seção 9). Não existe rollback de migration: a
+   recuperação é restaurar o backup.
+2. Confirme que **não há importação em andamento**.
+3. Copie o kit da nova versão para o servidor e execute:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\atualizar-versao.ps1
+```
+
+O script para o serviço, guarda uma cópia da versão atual, substitui os
+arquivos **preservando o `.env` e os logs**, aplica as migrations pendentes,
+reinicia e confere o `/health`.
+
+Manualmente, é o equivalente a:
+
+```powershell
+C:\SGConexos\nssm.exe stop SGConexos
+Copy-Item "$kitNovo\app\*" C:\SGConexos -Recurse -Force   # o .env não vem no kit
+Set-Location C:\SGConexos
+.\node.exe db-setup.mjs
+.\nssm.exe start SGConexos
+```
+
+**O nginx não precisa ser mexido** numa atualização de versão.
+
+Depois, rode `scripts\3-verificar.ps1` para confirmar.
+
+---
+
+## 11. Remoção
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\desinstalar.ps1
+```
+
+Remove o serviço, as regras de firewall e os arquivos, preservando os logs numa
+pasta datada. Por padrão **o nginx é mantido** (pode estar servindo outros
+sistemas da casa); use `-RemoverNginx` para tirá-lo também.
+
+> **O banco de dados NÃO é apagado.** Os dados permanecem no SQL Server. Para
+> apagá-los, faça `DROP DATABASE` manualmente — depois de um backup.
+
+---
+
+## 12. Problemas comuns
+
+### Na instalação
+
+| Sintoma | Causa provável | O que fazer |
+|---|---|---|
+| `db-setup.mjs` falha ao conectar | TCP/IP desabilitado no SQL, autenticação SQL não habilitada, porta errada, firewall do SQL | Conferir no SQL Server Configuration Manager: **TCP/IP habilitado** e **modo misto**. Testar a conexão com `sqlcmd -S host,porta -U usuario -P senha` |
+| `db-setup.mjs` falha ao criar o banco | Login SQL sem permissão | Usar um login com permissão de criar banco, ou criar o banco vazio antes e dar `db_owner` nele ao login |
+| Serviço `SGConexos` não inicia | `.env` incompleto ou banco inacessível | `C:\SGConexos\logs\servico-err.log` diz exatamente qual variável falta |
+| `nginx -t` acusa erro no certificado | Caminho errado, barra invertida, ou arquivo sem a cadeia | Usar **barra normal** (`C:/nginx/conf/ssl/...`); conferir se o `.crt` traz certificado **e** cadeia (seção 5.2) |
+| `nginx` não inicia — porta 80 em uso | **IIS** ou outro serviço já ocupa a 80 (comum em Windows Server) | `netstat -ano \| findstr :80` para achar o processo. Parar o IIS (`iisreset /stop` + desabilitar o *World Wide Web Publishing Service*), ou usar outra porta no `listen` |
+| `nginx` não inicia depois de parar | Um `nginx.exe` órfão segurando a porta | `taskkill /F /IM nginx.exe` e iniciar o serviço de novo |
+
+### No uso
+
+| Sintoma | Causa provável | O que fazer |
+|---|---|---|
+| **413** ao importar planilha | `client_max_body_size` baixo no nginx | Confirmar `client_max_body_size 1024m;` no `conf\sgconexos.conf` e recarregar (`nginx -s reload`) |
+| **504** no meio de importação/exportação | Tempo limite do proxy baixo | Confirmar `proxy_read_timeout 3600s;` no `conf\sgconexos-comum.conf` |
+| **502 Bad Gateway** | A aplicação está parada ou não escuta na porta esperada | `Get-Service SGConexos`; conferir `PORT` no `.env` **e** a porta do `upstream` no `sgconexos.conf` — têm de bater |
+| Sistema abre, mas o login não "gruda" | Cookie de sessão sendo descartado | Verificar se o nginx envia `X-Forwarded-Proto` (seção 5.6). Acessar sempre pelo mesmo endereço — trocar de nome DNS no meio invalida o cookie |
+| Navegador acusa certificado não confiável | Cadeia ausente no `.crt` | Concatenar certificado + cadeia num arquivo só (seção 5.2) |
+| `Failed to fetch dynamically imported module` após atualizar | Página antiga em cache pedindo um arquivo que não existe mais | Recarregar com **Ctrl+F5**. O servidor já manda `no-cache` no HTML; é uma aba que ficou aberta durante a atualização |
+| "Muitas tentativas de acesso" | 5 senhas erradas seguidas no mesmo login | Aguardar 15 minutos, ou reiniciar o serviço (a contagem é em memória) |
+| Cálculo divergente depois de importar | Colunas materializadas desatualizadas | Acionar o suporte: há uma verificação (`check:rf007`) e um recálculo próprios |
+| Importação travada em "Aplicando" | Queda no meio da aplicação da carga | O status fica `ERRO_APLICACAO`. Usar o **"Desfazer"** da carga na tela de Auditoria — **não** reimportar |
+| Esqueceram a senha do administrador | — | Contatar o suporte para redefinição |
+
+### Diagnóstico rápido: de quem é o problema?
+
+```powershell
+# 1. A aplicação está no ar? (não passa pelo nginx)
+Invoke-WebRequest http://127.0.0.1:3000/health -UseBasicParsing
+
+# 2. O nginx está no ar e chegando na aplicação?
+Invoke-WebRequest https://<endereço>/health -UseBasicParsing
+```
+
+- **1 falha** → problema na aplicação ou no banco: ver `C:\SGConexos\logs\`.
+- **1 funciona e 2 falha** → problema no nginx, na rede ou no firewall: ver
+  `C:\nginx\logs\sgconexos-erro.log`.
+
+---
+
+## 13. Limitações conhecidas (versão 1.0)
+
+Registradas aqui para não virarem surpresa em produção:
+
+- **A aplicação de uma importação não é atômica.** As fases são gravadas em
+  separado; uma queda no meio deixa dado parcial. Há trava contra aplicar duas
+  vezes, e a recuperação é o "Desfazer" da carga — não repetir a importação.
+- **Valores monetários são armazenados em ponto flutuante.** O arredondamento
+  por linha é centralizado e validado automaticamente; somas de volume muito
+  grande podem divergir em centavos. A migração para tipo decimal está prevista
+  para uma versão futura.
+- **O limite de tentativas de login é por instância e fica em memória.**
+  Reiniciar o serviço zera a contagem.
+- **O nginx para Windows usa um único processo de trabalho** (limitação da
+  plataforma, não da configuração), com teto de 1024 conexões simultâneas —
+  folgado para o uso interno previsto, mas é o teto.
+
+---
+
+## 14. Resumo — instalação em 6 comandos
+
+Para quem já leu o documento e vai repetir a instalação:
+
+```powershell
+# 1. Configuração
+Copy-Item .\env.modelo .\app\.env ; notepad .\app\.env
+
+# 2. Aplicação + serviço
+powershell -ExecutionPolicy Bypass -File scripts\1-instalar-app.ps1
+
+# 3. (só em HTTPS) ajustar server_name e certificado
+notepad .\nginx\sgconexos-https.conf
+
+# 4. nginx + firewall
+powershell -ExecutionPolicy Bypass -File scripts\2-configurar-nginx.ps1 -Modo https
+
+# 5. Conferir
+powershell -ExecutionPolicy Bypass -File scripts\3-verificar.ps1 -Url https://conexos.empresa.com.br
+
+# 6. Primeiro acesso: admin / admin123*  (troca de senha obrigatória)
+```
+
+---
+
+*Dúvidas na instalação: entrar em contato com o suporte técnico do sistema.*

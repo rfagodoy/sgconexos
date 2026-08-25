@@ -77,6 +77,26 @@ npx tsx --env-file=.env scripts/verificar-autorizacao.ts
 - Abrir `http://localhost:3000/health` → deve responder `{"status":"ok","version":"..."}`.
 - Login funciona e a **versão** aparece no rodapé da barra lateral.
 
+## 4.4 Instalação atrás de proxy reverso (nginx)
+
+Quando a TI do cliente publica o sistema por **nginx** (HTTPS, nome DNS,
+padronização com os demais sistemas da casa), o caminho é o **kit de instalação
+manual**, não o `setup.exe`:
+
+```powershell
+pwsh installer\manual\montar-kit.ps1     # gera o ZIP autocontido
+```
+
+O procedimento entregue ao cliente é `installer/manual/PROCEDIMENTO-INSTALACAO.md`.
+Dois pontos que valem para qualquer proxy à frente deste sistema:
+
+- **`HOST=127.0.0.1` no `.env`** — sem isso a porta da aplicação continua
+  alcançável pela rede e dá para contornar o proxy (e com ele o HTTPS).
+- **Quatro ajustes obrigatórios no proxy** — `client_max_body_size`,
+  `proxy_read_timeout`, `proxy_buffering off` e `X-Forwarded-Proto`. Os três
+  primeiros quebram importação/exportação; o quarto faz o cookie de sessão
+  perder a marca `Secure` em silêncio. Detalhes na seção 5.6 do procedimento.
+
 ## 5. Rodar como Serviço do Windows (NSSM)
 
 Sem serviço, o app não sobe no boot, não reinicia em queda e morre no logoff.
