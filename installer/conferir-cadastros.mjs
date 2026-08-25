@@ -1,0 +1,98 @@
+/**
+ * Confere que os CADASTROS BÁSICOS chegaram ao banco — Node puro, para rodar
+ * no servidor do cliente com o `node.exe` do pacote.
+ *
+ *   node conferir-cadastros.mjs
+ *
+ * Existe porque "serviço no ar" e "/health respondendo" NÃO provam que o
+ * sistema está usável: uma base sem os cadastros sobe verde e só quebra quando
+ * alguém tenta lançar um conexo. Pior, uma função sem `extra.considerar` faz o
+ * RF007 calcular errado SEM dar erro — é isto que a checagem final pega.
+ *
+ * Sai com código 1 se algo estiver faltando, para servir em script.
+ */
+import { readFileSync, existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
+
+const aqui = dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+const sql = require("mssql");
+
+for (const cand of [join(aqui, ".env"), join(aqui, "..", ".env")]) {
+  if (!existsSync(cand)) continue;
+  for (const linha of readFileSync(cand, "utf8").split("\n")) {
+    const t = linha.trim();
+    if (!t || t.startsWith("#")) continue;
+    const i = t.indexOf("=");
+    if (i === -1) continue;
+    const k = t.slice(0, i).trim();
+    let v = t.slice(i + 1).trim();
+    if (v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1);
+    if (!(k in process.env)) process.env[k] = v;
+  }
+  break;
+}
+
+// Quantos itens cada lista deve ter no mínimo. `orcamento` fica de fora: nasce
+// vazio de propósito, porque depende do plano de contas do cliente.
+const ESPERADO = {
+  tipos_solicitacao: 2,
+  situacoes_pagamento: 8,
+  origem_despesa: 2,
+  tipos_obra: 2,
+  funcoes: 8,
+  paises: 10,
+  moedas: 4,
+  indices_reajuste: 2,
+};
+
+const pool = await new sql.ConnectionPool({
+  server: process.env.SQLSERVER_HOST || "localhost",
+  port: process.env.SQLSERVER_PORT ? Number(process.env.SQLSERVER_PORT) : 1433,
+  user: process.env.SQLSERVER_USER,
+  password: process.env.SQLSERVER_PASSWORD,
+  database: process.env.SQLSERVER_DATABASE,
+  options: {
+    encrypt: process.env.SQLSERVER_ENCRYPT ? process.env.SQLSERVER_ENCRYPT !== "false" : true,
+    trustServerCertificate: process.env.SQLSERVER_TRUST_CERT
+      ? process.env.SQLSERVER_TRUST_CERT !== "false"
+      : true,
+    ...(process.env.SQLSERVER_INSTANCE ? { instanceName: process.env.SQLSERVER_INSTANCE } : {}),
+  },
+}).connect();
+
+let falhas = 0;
+console.log("\n=== Cadastros básicos ===\n");
+for (const [tabela, minimo] of Object.entries(ESPERADO)) {
+  const r = await pool.request().query(`select count(*) as n from ${tabela}`);
+  const n = r.recordset[0].n;
+  const ok = n >= minimo;
+  if (!ok) falhas++;
+  console.log(`  [${ok ? "OK" : "FALHA"}] ${tabela.padEnd(20)} ${String(n).padStart(3)} (mínimo ${minimo})`);
+}
+
+// A checagem que realmente importa: função sem classificação de cálculo.
+const semClass = await pool.request().query(
+  `select nome from funcoes
+    where status = 'ATIVO'
+      and (extra is null or json_value(extra, '$.considerar') is null)`,
+);
+if (semClass.recordset.length) {
+  falhas++;
+  console.log(`\n  [FALHA] ${semClass.recordset.length} função(ões) ATIVA(s) sem classificação de cálculo:`);
+  for (const f of semClass.recordset) console.log(`            - ${f.nome}`);
+  console.log("          Isso faz o RF007 calcular errado sem exibir erro.");
+  console.log("          Corrija em Cadastros → Funções, definindo a classificação.");
+} else {
+  console.log("\n  [OK]    todas as funções ativas têm classificação de cálculo");
+}
+
+await pool.close();
+console.log(
+  falhas === 0
+    ? "\n=== Cadastros OK ===\n"
+    : `\n=== ${falhas} problema(s) — ver acima ===\n`,
+);
+process.exit(falhas === 0 ? 0 : 1);

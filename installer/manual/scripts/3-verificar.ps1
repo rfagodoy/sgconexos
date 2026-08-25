@@ -1,4 +1,4 @@
-<#
+﻿<#
   SGConexos - Passo 3: conferir a instalacao de ponta a ponta. NAO altera nada.
 
       powershell -ExecutionPolicy Bypass -File 3-verificar.ps1 -Url https://conexos.empresa.com.br
@@ -133,8 +133,25 @@ if ($Url.StartsWith("https://")) {
   Alertar "Sistema servido em HTTP" "- o cookie de sessao trafega em texto claro na rede"
 }
 
-# -- 5. Logs ------------------------------------------------------------------
-Write-Host "`n5. Logs"
+# -- 5. Cadastros basicos -----------------------------------------------------
+# "Servico no ar" nao prova que o sistema e usavel: uma base sem os cadastros
+# sobe verde e so quebra quando alguem tenta lancar um conexo. E uma funcao sem
+# classificacao de calculo faz o RF007 errar SEM exibir erro.
+Write-Host "`n5. Cadastros basicos"
+$nodeExe = Join-Path $AppDir "node.exe"
+$confCad = Join-Path $AppDir "conferir-cadastros.mjs"
+if ((Test-Path $nodeExe) -and (Test-Path $confCad)) {
+  Push-Location $AppDir
+  & $nodeExe "conferir-cadastros.mjs" | ForEach-Object { Write-Host ("  " + $_) }
+  $rcCad = $LASTEXITCODE
+  Pop-Location
+  Checar "Cadastros basicos completos" ($rcCad -eq 0)
+} else {
+  Alertar "Nao consegui conferir os cadastros" "- node.exe ou conferir-cadastros.mjs ausente em $AppDir"
+}
+
+# -- 6. Logs ------------------------------------------------------------------
+Write-Host "`n6. Logs"
 $logsApp = Get-ChildItem (Join-Path $AppDir "logs") -Filter "sgconexos-*.log" -ErrorAction SilentlyContinue
 Checar "Aplicacao esta gravando log" ($logsApp.Count -gt 0) ("- " + (Join-Path $AppDir "logs"))
 $erroSvc = Join-Path $AppDir "logs\servico-err.log"

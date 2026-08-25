@@ -26,8 +26,10 @@ O `setup.exe` sai em `installer\Output\`.
 1. Copia o app para `C:\Program Files\SGConexos` (com `node.exe` 20 e `nssm.exe`).
 2. **Assistente** coleta: conexão do SQL Server (host/porta/banco/usuário/senha),
    porta HTTP e SMTP (opcional). Grava o `.env`.
-3. Roda `db-setup.mjs`: cria o banco se não existir, aplica o schema (`init.sql`)
-   e as migrations, registrando em `schema_migrations`. Idempotente.
+3. Roda `db-setup.mjs`: cria o banco se não existir, aplica o schema (`init.sql`),
+   as migrations (registrando em `schema_migrations`) e os **cadastros básicos**
+   (`seed-config.sql` — funções, situações de pagamento, índices, moedas…).
+   Idempotente: reaplicar repõe o que faltar sem tocar no que o cliente editou.
 4. Registra e inicia o **Serviço do Windows** `SGConexos` (auto-start, restart em
    falha, logs em `logs\`, heap de 8 GB via `NODE_OPTIONS`).
 5. Abre a porta HTTP no **firewall** do Windows.
@@ -80,5 +82,10 @@ Ver **`TESTE.md`** (roteiro ponta a ponta numa VM) e **`verificar-instalacao.ps1
 ## Pendências (versões futuras)
 
 - Opção de o instalador **instalar o SQL Server Express** (hoje assume que já existe).
-- **HTTPS/TLS** (proxy reverso IIS ou certificado) — hoje HTTP interno.
 - Coletar o **admin inicial** no assistente (hoje usa o `admin` padrão com troca forçada).
+
+> **HTTPS/TLS saiu desta lista.** Quem precisa publicar o sistema com
+> certificado e nome DNS usa o **kit de instalação manual** (`installer/manual/`),
+> que põe o nginx na frente como proxy reverso. Os dois caminhos convivem e
+> compartilham `payload` e `db-setup.mjs`; o `setup.exe` segue sendo o caminho
+> simples, em HTTP interno.

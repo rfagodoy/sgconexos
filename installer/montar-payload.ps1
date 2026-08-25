@@ -1,4 +1,4 @@
-<#
+﻿<#
   Monta a pasta installer\payload\ com tudo que o instalador empacota:
   app buildado, node_modules de producao, Node 20 (node.exe), nssm.exe, e os
   arquivos de banco (init.sql + migrations). Rode a partir da raiz do projeto:
@@ -61,6 +61,7 @@ Copy-Item (Join-Path $prod "node_modules")    (Join-Path $payload "node_modules"
 Copy-Item (Join-Path $raiz "start-server.mjs") $payload
 Copy-Item (Join-Path $raiz "package.json")     $payload
 Copy-Item (Join-Path $inst "db-setup.mjs")     $payload
+Copy-Item (Join-Path $inst "conferir-cadastros.mjs") $payload
 Copy-Item $nodeExe $payload
 Copy-Item $nssmExe $payload
 # Banco: init.sql + migrations (db-setup.mjs procura em db\)

@@ -1,4 +1,4 @@
-<#
+﻿<#
   Verifica uma instalacao do SGConexos no servidor (rode DEPOIS do setup.exe).
   Confere: serviço, porta/health, firewall, logs e arquivos. Nao altera nada.
 
@@ -48,6 +48,22 @@ Checar "node.exe embutido" (Test-Path (Join-Path $Dir "node.exe"))
 Checar "Pasta de logs" (Test-Path (Join-Path $Dir "logs"))
 $logs = Get-ChildItem (Join-Path $Dir "logs") -Filter *.log -ErrorAction SilentlyContinue
 Checar "Ha arquivo de log" ($logs.Count -gt 0)
+
+# 6. Cadastros basicos no banco. "Servico no ar" nao prova que o sistema e
+# usavel: uma base sem os cadastros sobe verde e so quebra quando alguem tenta
+# lancar um conexo. E funcao sem classificacao de calculo faz o RF007 errar sem
+# exibir erro.
+$node = Join-Path $Dir "node.exe"
+$conf = Join-Path $Dir "conferir-cadastros.mjs"
+if ((Test-Path $node) -and (Test-Path $conf)) {
+  Push-Location $Dir
+  & $node "conferir-cadastros.mjs" | ForEach-Object { Write-Host ("  " + $_) }
+  $rcCad = $LASTEXITCODE
+  Pop-Location
+  Checar "Cadastros basicos no banco" ($rcCad -eq 0)
+} else {
+  Write-Host "  [PULADO] conferencia de cadastros (node.exe ou script ausente)" -ForegroundColor DarkGray
+}
 
 Write-Host ""
 if ($falhas -eq 0) { Write-Host ("=== TUDO OK ({0} verificacoes) ===" -f $ok) -ForegroundColor Green }

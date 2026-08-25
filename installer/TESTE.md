@@ -41,7 +41,8 @@ powershell -ExecutionPolicy Bypass -File verificar-instalacao.ps1 -Porta 3000
 ```
 
 Deve dar **TUDO OK**: serviço rodando com auto-start, `/health` respondendo,
-tela de login carregando, regra de firewall, `.env`, `node.exe` e logs.
+tela de login carregando, regra de firewall, `.env`, `node.exe`, logs e os
+**cadastros básicos** no banco.
 
 ## 4. Conferir (manual)
 
@@ -49,6 +50,14 @@ tela de login carregando, regra de firewall, `.env`, `node.exe` e logs.
 - [ ] Abrir `http://localhost:3000/` no navegador da VM → tela de login.
 - [ ] Entrar com **admin / admin123\*** → deve **exigir a troca de senha**.
 - [ ] Depois de trocar, o sistema abre com as grades vazias.
+- [ ] **Cadastros preenchidos** (é o que denuncia um `seed-config.sql` que não
+      foi aplicado): Cadastros → **Funções** deve listar 8 itens, e cada um
+      precisa ter a **classificação de cálculo** definida (Ator/Atriz/Narrador
+      = elenco artístico; Roteirista/Autor = direção e criação). Função sem essa
+      marca faz o RF007 calcular errado **sem exibir erro**.
+- [ ] Conferir também que **Situações de pagamento** (8), **Índices de
+      reajuste** (IPCA, IGP-M), **Moedas** (4) e **Países** (10) vieram
+      preenchidos. **Orçamento** fica vazio de propósito.
 - [ ] `services.msc` → "Sistema de Gestao de Conexos" = **Em execução / Automático**.
 
 ## 5. Resiliência
@@ -71,6 +80,24 @@ tela de login carregando, regra de firewall, `.env`, `node.exe` e logs.
 - [ ] Conferir: serviço removido (`Get-Service SGConexos` não acha), regra de
       firewall removida, pasta `C:\Program Files\SGConexos` apagada.
 - [ ] **O banco de dados NÃO é apagado** — é de propósito (dados do cliente).
+
+## 8. Kit de instalação manual (nginx)
+
+O kit de `installer/manual/` tem procedimento e verificador próprios — teste-o
+numa VM separada, não por cima desta:
+
+- [ ] Seguir o `PROCEDIMENTO-INSTALACAO.pdf` do ZIP (seções 3 a 5).
+- [ ] Ao final, rodar o verificador do kit, que confere o que o
+      `verificar-instalacao.ps1` não cobre — porta da aplicação **fechada** na
+      rede, `X-Forwarded-Proto` no proxy, tempo limite e tamanho de envio:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts-verificar.ps1 -Url https://<endereco>
+```
+
+- [ ] **Importar uma planilha grande** (dezenas de MB) pela tela: é o teste que
+      pega um `client_max_body_size` esquecido (413) e um `proxy_read_timeout`
+      curto (504). Nenhum dos dois aparece em teste de tela pequena.
 
 ## Problemas comuns
 
