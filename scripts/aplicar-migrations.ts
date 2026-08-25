@@ -1,6 +1,9 @@
 /**
- * Aplica TODAS as migrations pendentes de `src/db/migrations`, em ordem, e
- * registra cada uma numa tabela de controle `schema_migrations`.
+ * Aplica TODAS as migrations pendentes de `src/db/migrations`, em ordem,
+ * registra cada uma numa tabela de controle `schema_migrations` e, ao final,
+ * aplica os cadastros básicos (`seed-config.sql`) — espelhando o que o
+ * `db-setup.mjs` da instalação faz, para que os dois caminhos produzam
+ * exatamente a mesma base.
  *
  *   npx tsx --env-file=.env scripts/aplicar-migrations.ts
  *   npm run db:migrate
@@ -18,7 +21,7 @@
  * ⚠️ As migrations 005 e 006 materializam colunas calculadas; depois delas rode
  *    `npx tsx --env-file=.env scripts/recalcular-conexos.ts` se já houver dados.
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getPool } from "../src/db/client";
 
@@ -82,6 +85,25 @@ async function main() {
       ? "\nNada pendente — o banco já está na última versão."
       : `\n${aplicou} migration(s) aplicada(s). Se as 005/006 entraram agora e já há dados, rode recalcular-conexos.ts.`,
   );
+
+  // Cadastros básicos, no mesmo lugar em que o `db-setup.mjs` da instalacao os
+  // aplica. É o que torna `db:init && db:migrate` equivalente ao que o cliente
+  // recebe — sem isto, instalar a partir do repositório produzia uma base com
+  // as oito listas de Cadastros VAZIAS, e o `considerar` das funções (que o
+  // RF007 usa) simplesmente não existia.
+  const seedConfig = join(process.cwd(), "src", "db", "seed-config.sql");
+  if (existsSync(seedConfig)) {
+    const lotes = readFileSync(seedConfig, "utf8")
+      .split(/^\s*GO\s*$/gim)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    for (const lote of lotes) await pool.request().batch(lote);
+    const r = await pool.request().query<{ n: number }>(`SELECT COUNT(*) AS n FROM funcoes`);
+    console.log(`✓ cadastros básicos aplicados (${r.recordset[0].n} funções)`);
+  } else {
+    console.log("· seed-config.sql ausente — rode `npm run gen:seed-config`");
+  }
+
   await pool.close();
   process.exit(0);
 }
