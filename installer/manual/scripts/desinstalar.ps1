@@ -1,4 +1,4 @@
-<#
+﻿<#
   SGConexos - Remocao da instalacao manual.
 
       powershell -ExecutionPolicy Bypass -File desinstalar.ps1

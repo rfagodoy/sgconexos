@@ -1,4 +1,4 @@
-<#
+﻿<#
   SGConexos - Atualizacao de versao (instalacao manual).
 
       powershell -ExecutionPolicy Bypass -File atualizar-versao.ps1

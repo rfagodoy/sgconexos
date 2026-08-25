@@ -1,4 +1,4 @@
-<#
+﻿<#
   SGConexos - Passo 2: colocar o nginx na frente da aplicacao.
 
   Faz os passos da secao 5 do PROCEDIMENTO-INSTALACAO.md: instala o nginx (se

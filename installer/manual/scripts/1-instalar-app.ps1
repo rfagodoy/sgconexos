@@ -1,4 +1,4 @@
-<#
+﻿<#
   SGConexos - Passo 1: instalar a aplicacao e registrar o servico do Windows.
 
   Faz exatamente os passos descritos na secao 4 do PROCEDIMENTO-INSTALACAO.md.
