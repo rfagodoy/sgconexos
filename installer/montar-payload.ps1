@@ -68,6 +68,11 @@ $dbDst = Join-Path $payload "db"
 New-Item -ItemType Directory -Path (Join-Path $dbDst "migrations") | Out-Null
 Copy-Item (Join-Path $raiz "src\db\init.sql") $dbDst
 Copy-Item (Join-Path $raiz "src\db\migrations\*.sql") (Join-Path $dbDst "migrations")
+# Cadastros basicos (funcoes com 'considerar', situacoes, indices, moedas...).
+# Sem este arquivo o cliente instala e encontra as listas de Cadastros VAZIAS.
+$seedCfg = Join-Path $raiz "src\db\seed-config.sql"
+if (-not (Test-Path $seedCfg)) { throw "seed-config.sql nao existe. Rode: npm run gen:seed-config" }
+Copy-Item $seedCfg $dbDst
 
 # Poda de pacotes de BUILD que o @tanstack/react-start lista como dependencia
 # normal, mas que o runtime compilado (dist\) NAO usa. Testado: o servidor sobe e

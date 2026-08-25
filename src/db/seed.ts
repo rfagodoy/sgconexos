@@ -6,12 +6,9 @@
  * string (NVARCHAR(MAX)). insertIgnore só insere quando o id ainda não existe.
  */
 import { execute, getPool } from "./client";
+import { LOOKUPS_PADRAO, linhasDoLookup } from "./lookups-padrao";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function pad2(n: number) {
-  return n.toString().padStart(2, "0");
-}
 
 /** INSERT idempotente por id; colunas = chaves do objeto (já em snake_case). */
 async function insertIgnore(table: string, rows: Record<string, unknown>[]) {
@@ -28,106 +25,24 @@ async function insertIgnore(table: string, rows: Record<string, unknown>[]) {
   }
 }
 
-function buildLookupSeed(
-  storageKey: string,
-  seed: Array<{ nome: string; codigo?: string; extra?: Record<string, string> }>,
-) {
-  const now = new Date();
-  return seed.map((s, idx) => ({
-    id: `${storageKey}-${idx + 1}`,
-    codigo: s.codigo ?? pad2(idx + 1),
-    nome: s.nome,
-    status: "ATIVO",
-    extra: s.extra ? JSON.stringify(s.extra) : null,
-    criado_em: now,
-    atualizado_em: now,
-  }));
-}
-
 // ─── Seed data ────────────────────────────────────────────────────────────────
 
+/**
+ * Cadastros básicos. Os valores NÃO ficam aqui: vêm de `lookups-padrao.ts`, a
+ * mesma fonte que gera o `seed-config.sql` aplicado na instalação do cliente.
+ * Duplicá-los aqui faria a base de desenvolvimento divergir da de produção sem
+ * ninguém perceber.
+ */
 async function seedLookups() {
   console.log("Seeding lookup tables...");
-
-  await insertIgnore(
-    "tipos_solicitacao",
-    buildLookupSeed("conexos:tipos-solicitacao:v1", [{ nome: "PJ" }, { nome: "PF" }]),
-  );
-
-  await insertIgnore(
-    "situacoes_pagamento",
-    buildLookupSeed("conexos:situacoes-pagamento:v1", [
-      { nome: "Aguardando liberação" },
-      { nome: "Em aberto" },
-      { nome: "Pago" },
-      { nome: "Bloqueado – Aguardando conclusão de cessão de direitos" },
-      { nome: "Bloqueado – Dados bancários desatualizados" },
-      { nome: "Bloqueado – Empresa baixada na Receita Federal" },
-      { nome: "Bloqueado – Empresa inapta/suspensa na Receita Federal" },
-      { nome: "Bloqueado – Interveniente falecido – Inventário em andamento" },
-    ]),
-  );
-
-  await insertIgnore(
-    "origem_despesa",
-    buildLookupSeed("conexos:origem-despesa:v1", [{ nome: "Venda" }, { nome: "Reexibição" }]),
-  );
-
-  await insertIgnore(
-    "tipos_obra",
-    buildLookupSeed("conexos:tipos-obra:v1", [{ nome: "Novela" }, { nome: "Série" }]),
-  );
-
-  await insertIgnore(
-    "funcoes",
-    buildLookupSeed("conexos:funcoes:v1", [
-      { nome: "Ator", extra: { considerar: "ELENCO_ARTISTICO" } },
-      { nome: "Atriz", extra: { considerar: "ELENCO_ARTISTICO" } },
-      { nome: "Narrador", extra: { considerar: "ELENCO_ARTISTICO" } },
-      { nome: "Narradora", extra: { considerar: "ELENCO_ARTISTICO" } },
-      { nome: "Direção – Base elenco", extra: { considerar: "DIRECAO_CRIACAO_BASE_ELENCO" } },
-      { nome: "Roteirista", extra: { considerar: "DIRECAO_CRIACAO" } },
-      { nome: "Autor", extra: { considerar: "DIRECAO_CRIACAO" } },
-      { nome: "Autora", extra: { considerar: "DIRECAO_CRIACAO" } },
-    ]),
-  );
-
-  await insertIgnore(
-    "paises",
-    buildLookupSeed("conexos:paises:v1", [
-      { codigo: "BRA", nome: "Brasil" },
-      { codigo: "USA", nome: "Estados Unidos" },
-      { codigo: "GBR", nome: "Reino Unido" },
-      { codigo: "PRT", nome: "Portugal" },
-      { codigo: "ESP", nome: "Espanha" },
-      { codigo: "FRA", nome: "França" },
-      { codigo: "ITA", nome: "Itália" },
-      { codigo: "DEU", nome: "Alemanha" },
-      { codigo: "ARG", nome: "Argentina" },
-      { codigo: "MEX", nome: "México" },
-    ]),
-  );
-
-  await insertIgnore(
-    "moedas",
-    buildLookupSeed("conexos:moedas:v1", [
-      { codigo: "BRL", nome: "Real" },
-      { codigo: "EUR", nome: "Euro" },
-      { codigo: "GBP", nome: "Libra" },
-      { codigo: "USD", nome: "Dólar Americano" },
-    ]),
-  );
-
-  await insertIgnore(
-    "indices_reajuste",
-    buildLookupSeed("conexos:indices-reajuste:v1", [
-      { codigo: "01", nome: "IPCA" },
-      { codigo: "02", nome: "IGP-M" },
-    ]),
-  );
-
-  // orcamento: sem seed inicial
-  console.log("  ✓ lookups");
+  const now = new Date();
+  for (const lookup of LOOKUPS_PADRAO) {
+    await insertIgnore(
+      lookup.tabela,
+      linhasDoLookup(lookup).map((r) => ({ ...r, criado_em: now, atualizado_em: now })),
+    );
+  }
+  console.log(`  ✓ lookups (${LOOKUPS_PADRAO.length} tabelas)`);
 }
 
 async function seedPessoas() {

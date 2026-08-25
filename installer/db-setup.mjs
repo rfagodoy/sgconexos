@@ -7,7 +7,11 @@
  * Faz, na ordem:
  *   1. cria o banco (SQLSERVER_DATABASE) se ainda não existir;
  *   2. se o schema ainda não existe, aplica o `init.sql` (schema completo);
- *   3. aplica as migrations pendentes e registra em `schema_migrations`.
+ *   3. aplica as migrations pendentes e registra em `schema_migrations`;
+ *   4. aplica o `seed-config.sql` — os cadastros básicos (funções, situações
+ *      de pagamento, índices, moedas…). Sem ele o cliente instala e encontra
+ *      todas as listas de Cadastros vazias; pior, uma função cadastrada à mão
+ *      sem a marca `considerar` faz o cálculo do RF007 sair errado em silêncio.
  *
  * Idempotente: rodar de novo numa instalação já feita não recria o schema e só
  * aplica migration que faltar. Serve tanto para instalação nova quanto para
@@ -127,6 +131,22 @@ async function main() {
     aplicou++;
   }
   console.log(aplicou ? `✓ ${aplicou} migration(s) aplicada(s)` : "· nenhuma migration pendente");
+
+  // 4. Cadastros básicos. Idempotente por construção (cada INSERT é guardado
+  //    por `if not exists`), então numa atualização de versão ele repõe o que
+  //    faltar sem tocar no que o cliente já editou pelas telas.
+  const seedConfig = join(dir, "seed-config.sql");
+  if (existsSync(seedConfig)) {
+    const lotes = readFileSync(seedConfig, "utf8")
+      .split(/^\s*GO\s*$/gim)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const lote of lotes) await pool.request().batch(lote);
+    const n = await pool.request().query(`select count(*) as n from funcoes`);
+    console.log(`✓ cadastros básicos aplicados (${n.recordset[0].n} funções)`);
+  } else {
+    console.log("· seed-config.sql ausente — cadastros NÃO foram populados");
+  }
 
   await pool.close();
   console.log("\n=== Banco pronto para uso ===");
