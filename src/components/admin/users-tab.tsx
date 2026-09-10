@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { Plus, Pencil, Trash2, UserCheck, UserX, Users } from "lucide-react";
+import { Plus, Pencil, Trash2, UserCheck, UserX, Users, Lock, LockOpen } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -17,6 +17,7 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ManagedUser } from "@/lib/admin/types";
 import type { AccessProfile } from "@/lib/admin/types";
+import { toast } from "sonner";
 import { UserSheet } from "./user-sheet";
 
 const SHOW_ALL = Number.MAX_SAFE_INTEGER;
@@ -27,6 +28,7 @@ export function UsersTab() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState<ManagedUser | undefined>();
   const [deleting, setDeleting] = useState<ManagedUser | undefined>();
+  const [desbloqueando, setDesbloqueando] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     const [{ listUsers }, { listProfiles }] = await Promise.all([
@@ -59,11 +61,34 @@ export function UsersTab() {
     reload();
   }
 
+  /**
+   * Levanta o bloqueio por tentativas na hora, sem esperar os 15 minutos.
+   *
+   * Recarrega a lista inteira em vez de só apagar o selo localmente: o estado
+   * de bloqueio dos OUTROS usuários também pode ter mudado enquanto esta tela
+   * estava aberta (o prazo corre sozinho), e mostrar "bloqueado" para quem já
+   * liberou faria o administrador desbloquear quem não precisava.
+   */
+  async function desbloquear(u: ManagedUser) {
+    setDesbloqueando(u.id);
+    try {
+      const { unlockUserAction } = await import("@/lib/admin/user-actions");
+      await unlockUserAction({ data: { id: u.id } });
+      toast.success(`Acesso de "${u.name}" desbloqueado.`);
+      await reload();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Falha ao desbloquear.");
+    } finally {
+      setDesbloqueando(null);
+    }
+  }
+
   function getProfileName(profileId: string) {
     return profiles.find((p) => p.id === profileId)?.name ?? "—";
   }
 
   const active = users.filter((u) => u.active).length;
+  const bloqueados = users.filter((u) => u.bloqueio.bloqueado).length;
 
   const columns = useMemo<ColumnDef<ManagedUser>[]>(
     () => [
@@ -127,14 +152,61 @@ export function UsersTab() {
           ),
       },
       {
+        id: "acesso",
+        header: "Acesso",
+        type: "enum",
+        accessor: (u) => (u.bloqueio.bloqueado ? "Bloqueado" : "Liberado"),
+        enumOptions: ["Liberado", "Bloqueado"],
+        width: 150,
+        render: (u) =>
+          u.bloqueio.bloqueado ? (
+            <Badge
+              variant="secondary"
+              className="text-xs gap-1 text-amber-700 bg-amber-50 border-amber-200"
+            >
+              <Lock className="h-3 w-3" />
+              Bloqueado
+              {u.bloqueio.minutosRestantes !== null && ` · ${u.bloqueio.minutosRestantes} min`}
+            </Badge>
+          ) : u.bloqueio.falhas > 0 ? (
+            // Falha sem bloqueio ainda: quem está errando a senha aparece ANTES
+            // de virar bloqueio, que é quando dá para ajudar sem ninguém travar.
+            <span className="text-xs text-muted-foreground">
+              {u.bloqueio.falhas} tentativa{u.bloqueio.falhas !== 1 ? "s" : ""}
+            </span>
+          ) : (
+            <span className="text-xs text-muted-foreground">—</span>
+          ),
+      },
+      {
         id: "_actions",
         header: "",
         type: "text",
         accessor: () => "",
-        width: 90,
+        width: 124,
         render: (u) => (
           <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
             <TooltipProvider>
+              {u.bloqueio.bloqueado && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-7 w-7 text-amber-700 hover:text-amber-800"
+                      disabled={desbloqueando === u.id}
+                      onClick={() => desbloquear(u)}
+                    >
+                      <LockOpen className="h-3.5 w-3.5" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    Desbloquear acesso agora
+                    {u.bloqueio.minutosRestantes !== null &&
+                      ` (liberaria sozinho em ${u.bloqueio.minutosRestantes} min)`}
+                  </TooltipContent>
+                </Tooltip>
+              )}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
@@ -167,7 +239,7 @@ export function UsersTab() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [profiles],
+    [profiles, desbloqueando],
   );
 
   return (
@@ -182,6 +254,9 @@ export function UsersTab() {
             <CardDescription className="mt-1">
               {users.length} usuário{users.length !== 1 ? "s" : ""} cadastrado
               {users.length !== 1 ? "s" : ""} · {active} ativo{active !== 1 ? "s" : ""}
+              {bloqueados > 0 && (
+                <span className="text-amber-700"> · {bloqueados} com acesso bloqueado</span>
+              )}
             </CardDescription>
           </div>
           <Button size="sm" onClick={openNew} className="shrink-0">

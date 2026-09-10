@@ -1,9 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Settings2, Shield } from "lucide-react";
+import { Bookmark, Settings2, Shield } from "lucide-react";
 import { PermissionGuard } from "@/components/ui/permission-guard";
 import { ProfilesTab } from "@/components/admin/profiles-tab";
 import { UsersTab } from "@/components/admin/users-tab";
 import { ConfigTab } from "@/components/admin/config-tab";
+import { VisoesTab } from "@/components/admin/visoes-tab";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/lib/auth";
@@ -29,7 +30,7 @@ function AdministracaoPage() {
           <div>
             <h1 className="text-xl font-semibold tracking-tight">Administração</h1>
             <p className="text-sm text-muted-foreground">
-              Gerencie perfis de acesso, usuários e configurações do sistema.
+              Gerencie perfis de acesso, usuários, visões e configurações do sistema.
             </p>
           </div>
           <div className="ml-auto">
@@ -41,6 +42,9 @@ function AdministracaoPage() {
           <TabsList>
             <TabsTrigger value="perfis">Perfis</TabsTrigger>
             <TabsTrigger value="usuarios">Usuários</TabsTrigger>
+            <TabsTrigger value="visoes" className="flex items-center gap-1.5">
+              <Bookmark className="h-3.5 w-3.5" /> Visões
+            </TabsTrigger>
             {canSettings && (
               <TabsTrigger value="configuracoes" className="flex items-center gap-1.5">
                 <Settings2 className="h-3.5 w-3.5" /> Configurações
@@ -54,6 +58,10 @@ function AdministracaoPage() {
 
           <TabsContent value="usuarios">
             <UsersTab />
+          </TabsContent>
+
+          <TabsContent value="visoes">
+            <VisoesTab />
           </TabsContent>
 
           {canSettings && (

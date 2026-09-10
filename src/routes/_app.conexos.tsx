@@ -108,6 +108,8 @@ import {
 import { buildRows, type ConexoRow } from "@/lib/conexos/derive";
 import { decodificarLinha, type PaginaConexos } from "@/lib/conexos/pagina";
 import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
+import { usePreferencesReady } from "@/lib/preferences/store";
+import { GRID_CONEXOS, type VisaoSistema } from "@/lib/admin/visoes-actions";
 
 // ─── COMPONENTES ─────────────────────────────────────────────────────────────
 import {
@@ -256,6 +258,21 @@ interface SavedView {
   nome: string;
   filters: Record<string, FilterValue | undefined>;
   visibleCols: Record<string, boolean>;
+}
+
+/**
+ * Uma linha do menu "Visões": a visão pessoal do usuário ou uma NATIVA do
+ * sistema, que vale para todo mundo (ver `admin/visoes-actions.ts`).
+ *
+ * As duas moram no mesmo tipo de propósito — o JSON gravado é o mesmo — então
+ * aplicar uma nativa passa exatamente pelo caminho que já aplicava uma pessoal.
+ * Só `sistema` muda o que a tela desenha: nativa não ganha lixeira, porque
+ * apagá-la é decisão da Administração e não de quem está olhando a grade.
+ */
+interface VisaoNoMenu extends SavedView {
+  sistema: boolean;
+  /** Nativa aplicada a quem ainda não configurou colunas. */
+  padrao: boolean;
 }
 
 // ─── UTILITÁRIOS ─────────────────────────────────────────────────────────────
@@ -473,6 +490,27 @@ function ConexosPage() {
   // ORIGEM — a visão salva por `localhost` não existia ao abrir pelo IP da
   // rede, e sumia ao limpar cache ou trocar de máquina.
   const [views, persistViews] = usePreferenciaPersistida<SavedView[]>(STORAGE_VIEWS, []);
+
+  // Visões NATIVAS do sistema — as mesmas para todo mundo. Vêm do banco, não da
+  // preferência: quem entra pela primeira vez não tem preferência nenhuma, e é
+  // exatamente quem mais precisa de um recorte pronto das 131 colunas.
+  const [visoesSistema, setVisoesSistema] = useState<VisaoSistema[]>([]);
+  useEffect(() => {
+    let vivo = true;
+    void (async () => {
+      try {
+        const { listVisoesSistema } = await import("@/lib/admin/visoes-actions");
+        const vs = (await listVisoesSistema({ data: { gridId: GRID_CONEXOS } })) as VisaoSistema[];
+        if (vivo) setVisoesSistema(vs);
+      } catch {
+        // Sem visão nativa a grade abre com o padrão de colunas de sempre. Não é
+        // motivo para derrubar a tela inteira.
+      }
+    })();
+    return () => {
+      vivo = false;
+    };
+  }, []);
 
   // Filtros e estado da grade (paginada no servidor)
   const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
@@ -1534,12 +1572,71 @@ function ConexosPage() {
   // posição só sobra; as chaves da reexibição são descartadas.
   const colOrder = useMemo(() => migrarChavesUnificadas(colOrderBruto), [colOrderBruto]);
   const visibleColsMigrado = useMemo(() => migrarChavesUnificadas(visibleCols), [visibleCols]);
+
+  // ── VISÃO INICIAL DO SISTEMA ──────────────────────────────────────────────
+  //
+  // A nativa marcada como `padrao` é o ponto de partida de quem AINDA NÃO
+  // configurou coluna nenhuma. Sem ela, a primeira abertura despeja as 131
+  // colunas e cada pessoa monta o recorte do zero.
+  //
+  // ⚠️ É uma BASE, não uma escrita: nada é gravado na preferência do usuário.
+  // Duas consequências, as duas desejadas — mexer numa coluna já basta para a
+  // configuração da pessoa passar a valer (o mapa deixa de ser vazio e vence
+  // daqui em diante), e enquanto ninguém mexeu, ajustar a visão nativa na
+  // Administração chega a todo mundo que ainda não configurou. Gravar aqui
+  // congelaria uma cópia por usuário no primeiro acesso e a atualização nunca
+  // mais alcançaria ninguém.
+  const visaoPadraoSistema = useMemo(
+    () => visoesSistema.find((v) => v.padrao) ?? null,
+    [visoesSistema],
+  );
+  // `prefsReady` separa "não configurou" de "ainda não carregou": as duas
+  // situações têm o mapa vazio. Sem essa distinção, quem TEM configuração
+  // própria veria a visão do sistema piscar na tela — e pagaria uma busca das
+  // 99 colunas dela — antes da preferência chegar do banco.
+  const prefsReady = usePreferencesReady();
+  const usuarioConfigurouColunas = Object.keys(visibleCols).length > 0;
+  const visibleColsBase = useMemo(() => {
+    if (!prefsReady || usuarioConfigurouColunas || !visaoPadraoSistema) return visibleColsMigrado;
+    return migrarChavesUnificadas(visaoPadraoSistema.visibleCols);
+  }, [prefsReady, usuarioConfigurouColunas, visaoPadraoSistema, visibleColsMigrado]);
+
+  /**
+   * Filtros da visão inicial do sistema, aplicados uma única vez.
+   *
+   * As COLUNAS entram como base derivada (acima) porque são estado de layout: dá
+   * para recalcular a cada render sem efeito colateral. Filtro não — ele é
+   * estado editável da tela, o usuário mexe nele o tempo todo, e recalculá-lo a
+   * cada render desfaria o que a pessoa acabou de digitar.
+   *
+   * Por isso aqui é efeito com trava (`filtrosPadraoAplicadosRef`): semeia e sai
+   * do caminho. Hoje a visão "Padrão" não tem filtro nenhum, e este bloco é um
+   * no-op; ele existe para uma visão inicial que venha a ter.
+   */
+  const filtrosPadraoAplicadosRef = useRef(false);
+  useEffect(() => {
+    if (filtrosPadraoAplicadosRef.current) return;
+    if (!prefsReady || usuarioConfigurouColunas || !visaoPadraoSistema) return;
+    const filtrosDaVisao = visaoPadraoSistema.filters as Record<string, FilterValue | undefined>;
+    filtrosPadraoAplicadosRef.current = true;
+    if (Object.keys(filtrosDaVisao).length === 0) return;
+    // Não sobrescreve filtro que o usuário já tenha aplicado nesta sessão.
+    setFilters((atuais) => (Object.keys(atuais).length > 0 ? atuais : filtrosDaVisao));
+  }, [prefsReady, usuarioConfigurouColunas, visaoPadraoSistema]);
   const [colPinned, setColPinnedState] = usePreferenciaPersistida<Record<string, boolean>>(
     STORAGE_PINNED,
     {},
   );
 
-  const toggleCol = (id: string, v: boolean) => setVisibleCols((p) => ({ ...p, [id]: v }));
+  // Parte da BASE, e não do mapa gravado: enquanto a visão inicial do sistema
+  // está valendo, o mapa do usuário é `{}`. Espalhar `{}` aqui gravaria só a
+  // coluna clicada e traria de volta as outras 32 que a visão escondia — o
+  // sintoma seria "escondi uma coluna e apareceram trinta".
+  const toggleCol = (id: string, v: boolean) =>
+    setVisibleCols((p) => ({
+      ...(Object.keys(p).length > 0 ? p : visibleColsBase),
+      [id]: v,
+    }));
 
   // Reordena colunas a partir de uma lista densa de ids (1..N) vinda do
   // gerenciador de colunas (botões mover acima/abaixo). "id" fica sempre
@@ -1604,7 +1701,7 @@ function ConexosPage() {
   };
 
   const isVisible = (id: string) =>
-    visibleColsMigrado[id] !== false && effectiveVisible(id, true, columnsCfg.overrides);
+    visibleColsBase[id] !== false && effectiveVisible(id, true, columnsCfg.overrides);
 
   const columns = useMemo(
     () =>
@@ -1628,7 +1725,7 @@ function ConexosPage() {
           return rank(a) - rank(b);
         }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [allColumns, visibleCols, columnsCfg.overrides, colOrder, colPinned],
+    [allColumns, visibleColsBase, columnsCfg.overrides, colOrder, colPinned],
   );
 
   const visibleColIds = useMemo(() => columns.map((c) => c.id), [columns]);
@@ -2410,7 +2507,13 @@ function ConexosPage() {
   const handleSaveView = () => {
     const nome = saveViewName.trim();
     if (!nome) return;
-    persistViews([...views, { id: `v-${Date.now().toString(36)}`, nome, filters, visibleCols }]);
+    // `visibleColsBase`, não `visibleCols`: com a visão inicial do sistema
+    // valendo, o mapa do usuário está vazio e a visão salva nasceria com "todas
+    // as colunas" — diferente do que a pessoa vê na tela na hora de salvar.
+    persistViews([
+      ...views,
+      { id: `v-${Date.now().toString(36)}`, nome, filters, visibleCols: visibleColsBase },
+    ]);
     setSaveViewOpen(false);
     setSaveViewName("");
     toast.success("Visão salva.");
@@ -2421,6 +2524,28 @@ function ConexosPage() {
     setVisibleCols(v.visibleCols);
   };
   const removerVisao = (id: string) => persistViews(views.filter((v) => v.id !== id));
+
+  /**
+   * Menu de visões: as NATIVAS do sistema primeiro, depois as do usuário.
+   *
+   * Nativa vem antes porque é a que existe para todo mundo — inclusive para
+   * quem acabou de entrar e não tem nenhuma própria, que é justamente quem
+   * abre este menu procurando por onde começar.
+   */
+  const visoesDoMenu = useMemo<VisaoNoMenu[]>(
+    () => [
+      ...visoesSistema.map((v) => ({
+        id: v.id,
+        nome: v.nome,
+        filters: v.filters as Record<string, FilterValue | undefined>,
+        visibleCols: v.visibleCols,
+        sistema: true,
+        padrao: v.padrao,
+      })),
+      ...views.map((v) => ({ ...v, sistema: false, padrao: false })),
+    ],
+    [visoesSistema, views],
+  );
 
   // ── AÇÕES EM LOTE ─────────────────────────────────────────────────────────
   // A seleção é sempre da página atual → o _raw das linhas está em pageData.
@@ -2456,15 +2581,15 @@ function ConexosPage() {
   return (
     <div className="flex h-full flex-col">
       <Tabs defaultValue="consulta" className="flex h-full min-h-0 flex-col gap-3">
-        {/* Cabeçalho no padrão do sistema: título compacto + abas à direita */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-lg font-semibold tracking-tight title-gradient">Conexos</h1>
-            <p className="text-xs text-muted-foreground">
-              Tela central de consulta e manutenção de direitos conexos gerados por venda,
-              reexibição ou importação.
-            </p>
-          </div>
+        {/*
+          O título e a descrição da tela saíram: com o cabeçalho flutuante logo
+          acima já dizendo "Início › Conexos", eles repetiam a mesma informação
+          duas vezes e custavam ~46px de altura da grade.
+
+          ⚠️ A trilha do topo passa a ser a ÚNICA indicação de onde a pessoa
+          está nesta tela. Se a trilha sumir do cabeçalho, isto aqui volta.
+        */}
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-3">
           <TabsList>
             <TabsTrigger value="consulta">
               <TableIcon className="mr-2 h-4 w-4" /> Consulta
@@ -2477,8 +2602,15 @@ function ConexosPage() {
 
         {/* ── ABA CONSULTA ────────────────────────────────────────────────── */}
         <TabsContent value="consulta" className="mt-0 flex min-h-0 flex-1 flex-col gap-3">
-          {/* Toolbar inline (padrão do sistema) */}
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {/*
+            Barra de ferramentas como PÍLULA flutuante: ela deixa de dividir a
+            tela e passa a pousar sobre o degradê, ao lado das abas.
+
+            `self-start` mantém a pílula do tamanho do conteúdo — esticada de
+            ponta a ponta ela voltaria a ser uma faixa, que é justamente o que
+            saiu daqui.
+          */}
+          <div className="vidro flex shrink-0 flex-wrap items-center gap-2 self-start rounded-full bg-[var(--vidro-controle)] p-1.5">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -2601,28 +2733,44 @@ function ConexosPage() {
               <DropdownMenuContent align="start" className="w-72">
                 <DropdownMenuLabel>Visões salvas</DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                {views.length === 0 && (
+                {visoesDoMenu.length === 0 && (
                   <div className="px-2 py-1.5 text-xs text-muted-foreground">
                     Nenhuma visão salva.
                   </div>
                 )}
-                {views.map((v) => (
+                {visoesDoMenu.map((v) => (
                   <div key={v.id} className="flex items-center gap-1 px-1">
                     <button
                       type="button"
                       onClick={() => carregarVisao(v)}
                       className="flex-1 truncate rounded px-2 py-1 text-left text-xs hover:bg-muted"
                     >
-                      {v.nome}
+                      <span className="truncate">{v.nome}</span>
+                      {v.sistema && (
+                        <span
+                          className="ml-1.5 text-[10px] text-muted-foreground"
+                          title={
+                            v.padrao
+                              ? "Visão do sistema — abre por padrão para quem não configurou colunas"
+                              : "Visão do sistema — disponível para todos os usuários"
+                          }
+                        >
+                          {v.padrao ? "· do sistema (inicial)" : "· do sistema"}
+                        </span>
+                      )}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => removerVisao(v.id)}
-                      className="rounded p-1 text-muted-foreground hover:text-destructive"
-                      title="Remover"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
+                    {/* Visão do sistema não ganha lixeira: removê-la é decisão da
+                        Administração, não de quem está olhando a grade. */}
+                    {!v.sistema && (
+                      <button
+                        type="button"
+                        onClick={() => removerVisao(v.id)}
+                        className="rounded p-1 text-muted-foreground hover:text-destructive"
+                        title="Remover"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
                   </div>
                 ))}
                 <DropdownMenuSeparator />
