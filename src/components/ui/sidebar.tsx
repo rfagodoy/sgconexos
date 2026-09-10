@@ -20,7 +20,28 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
-const SIDEBAR_WIDTH = "16rem";
+/**
+ * 252px, ditado pelo item mais longo do submenu.
+ *
+ * Começou em 256px (o padrão do shadcn, nunca uma escolha deste sistema) e foi a
+ * 200px na passada de densidade. Subiu de volta para caber
+ * "Pessoas / Clientes / Fornecedores" inteiro, e a conta é em três partes:
+ *
+ *   texto natural do item .......... 184px  (com o corpo de 12,5px)
+ *   folga de segurança .............   4px  (renderização de fonte varia por máquina)
+ *   cromo do menu .................  43px  (recuo do submenu + ícone + respiro)
+ *   margem da ilha flutuante ......  16px  (8px de cada lado, variante `floating`)
+ *                                   -----
+ *                                    252px
+ *
+ * Sem a folga o item cabe exato, e "exato" quebra: a fonte do sistema renderiza
+ * com larguras ligeiramente diferentes conforme a máquina e o DPI. Um menu mais
+ * largo que AINDA corta seria o pior dos dois mundos.
+ *
+ * ⚠️ É este rótulo que dita a largura. Encurtá-lo (para "Pessoas", por exemplo)
+ * devolve o menu a 200px de imediato — os outros nove itens cabem folgados lá.
+ */
+const SIDEBAR_WIDTH = "15.75rem";
 const SIDEBAR_WIDTH_MOBILE = "18rem";
 const SIDEBAR_WIDTH_ICON = "3rem";
 const SIDEBAR_KEYBOARD_SHORTCUT = "b";
@@ -244,9 +265,15 @@ const Sidebar = React.forwardRef<
           )}
           {...props}
         >
+          {/* A variante `floating` é a ilha de vidro: descola das bordas, ganha
+              raio grande e deixa o degradê do fundo passar por baixo. As demais
+              variantes seguem opacas — quem não pediu vidro não recebe. */}
           <div
             data-sidebar="sidebar"
-            className="flex h-full w-full flex-col bg-sidebar group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow"
+            className={cn(
+              "flex h-full w-full flex-col",
+              variant === "floating" ? "vidro rounded-2xl bg-[var(--vidro-lateral)]" : "bg-sidebar",
+            )}
           >
             {children}
           </div>
@@ -317,7 +344,9 @@ const SidebarInset = React.forwardRef<HTMLDivElement, React.ComponentProps<"main
       <main
         ref={ref}
         className={cn(
-          "relative flex w-full flex-1 flex-col bg-background",
+          // Sem fundo próprio: o degradê do `body` precisa passar por baixo,
+          // senão as superfícies de vidro não têm o que refratar.
+          "relative flex w-full flex-1 flex-col bg-transparent",
           "md:peer-data-[variant=inset]:m-2 md:peer-data-[state=collapsed]:peer-data-[variant=inset]:ml-2 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow",
           className,
         )}
@@ -412,7 +441,7 @@ const SidebarGroup = React.forwardRef<HTMLDivElement, React.ComponentProps<"div"
       <div
         ref={ref}
         data-sidebar="group"
-        className={cn("relative flex w-full min-w-0 flex-col p-2", className)}
+        className={cn("relative flex w-full min-w-0 flex-col px-1 py-1.5", className)}
         {...props}
       />
     );
@@ -431,7 +460,7 @@ const SidebarGroupLabel = React.forwardRef<
       ref={ref}
       data-sidebar="group-label"
       className={cn(
-        "flex h-8 shrink-0 items-center rounded-md px-2 text-xs font-medium text-sidebar-foreground/70 outline-none ring-sidebar-ring transition-[margin,opacity] duration-200 ease-linear focus-visible:ring-2 [&>svg]:size-4 [&>svg]:shrink-0",
+        "flex h-[19px] shrink-0 items-center rounded-md px-2 text-[9.5px] uppercase tracking-[0.07em] font-semibold text-sidebar-foreground/60 outline-none ring-sidebar-ring transition-[margin,opacity] duration-200 ease-linear focus-visible:ring-2 [&>svg]:size-4 [&>svg]:shrink-0",
         "group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0",
         className,
       )}
@@ -481,7 +510,7 @@ const SidebarMenu = React.forwardRef<HTMLUListElement, React.ComponentProps<"ul"
     <ul
       ref={ref}
       data-sidebar="menu"
-      className={cn("flex w-full min-w-0 flex-col gap-1", className)}
+      className={cn("flex w-full min-w-0 flex-col gap-px", className)}
       {...props}
     />
   ),
@@ -501,7 +530,7 @@ const SidebarMenuItem = React.forwardRef<HTMLLIElement, React.ComponentProps<"li
 SidebarMenuItem.displayName = "SidebarMenuItem";
 
 const sidebarMenuButtonVariants = cva(
-  "peer/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-none ring-sidebar-ring cursor-pointer transition-[width,height,padding] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 disabled:cursor-not-allowed group-has-[[data-sidebar=menu-action]]/menu-item:pr-8 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground data-[state=open]:hover:bg-sidebar-accent data-[state=open]:hover:text-sidebar-accent-foreground group-data-[collapsible=icon]:!size-8 group-data-[collapsible=icon]:!p-2 [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0",
+  "peer/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md px-2 py-0 text-left text-sm outline-none ring-sidebar-ring cursor-pointer transition-[width,height,padding] hover:bg-[oklch(1_0_0_/_0.09)] hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 disabled:cursor-not-allowed group-has-[[data-sidebar=menu-action]]/menu-item:pr-8 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-[oklch(1_0_0_/_0.16)] data-[active=true]:shadow-[inset_0_1px_0_oklch(1_0_0_/_0.30),0_1px_4px_oklch(0_0_0_/_0.18)] data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground data-[state=open]:hover:bg-sidebar-accent data-[state=open]:hover:text-sidebar-accent-foreground group-data-[collapsible=icon]:!size-8 group-data-[collapsible=icon]:!p-2 [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -510,9 +539,12 @@ const sidebarMenuButtonVariants = cva(
           "bg-background shadow-[0_0_0_1px_var(--sidebar-border)] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground hover:shadow-[0_0_0_1px_var(--sidebar-accent)]",
       },
       size: {
-        default: "h-8 text-sm",
-        sm: "h-7 text-xs",
-        lg: "h-12 text-sm group-data-[collapsible=icon]:!p-0",
+        // 25px / 12,5px: o menu tem 6 itens e não precisa do alvo de toque de
+        // 32px que o padrão assume. Ver `lg`, que segue grande — é o do
+        // cabeçalho, onde o alvo é um só.
+        default: "h-[25px] text-[12.5px]",
+        sm: "h-6 text-[11.5px]",
+        lg: "h-11 text-sm group-data-[collapsible=icon]:!p-0",
       },
     },
     defaultVariants: {
@@ -671,7 +703,14 @@ const SidebarMenuSub = React.forwardRef<HTMLUListElement, React.ComponentProps<"
       ref={ref}
       data-sidebar="menu-sub"
       className={cn(
-        "mx-3.5 flex min-w-0 translate-x-px flex-col gap-1 border-l border-sidebar-border px-2.5 py-0.5",
+        // Indentação enxuta. Eram `mx-3.5 px-2.5` (48px só em margem e respiro do
+        // container), e o texto do subitem ficava com 78px dentro de um painel de
+        // 184 — a indentação comia mais da metade do menu. A linha-guia da
+        // esquerda é o que marca a hierarquia; ela não precisa de 24px de recuo
+        // de cada lado para ser lida como submenu.
+        // Sem linha-guia à esquerda: o recuo sozinho já marca a hierarquia, e a
+        // linha competia com a borda da própria ilha de vidro da lateral.
+        "ml-1 mr-0 flex min-w-0 flex-col gap-px pl-1 pr-0 py-0.5",
         "group-data-[collapsible=icon]:hidden",
         className,
       )}
@@ -703,10 +742,18 @@ const SidebarMenuSubButton = React.forwardRef<
       data-size={size}
       data-active={isActive}
       className={cn(
-        "flex h-7 min-w-0 -translate-x-px items-center gap-2 overflow-hidden rounded-md px-2 text-sidebar-foreground outline-none ring-sidebar-ring cursor-pointer hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:pointer-events-none aria-disabled:opacity-50 [&>span:last-child]:truncate [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-sidebar-accent-foreground",
-        "data-[active=true]:bg-sidebar-accent data-[active=true]:text-sidebar-accent-foreground",
-        size === "sm" && "text-xs",
-        size === "md" && "text-sm",
+        // Hover e estado ativo em VIDRO, iguais aos do item principal. O subitem
+        // tinha ficado com o `bg-sidebar-accent` chapado de antes: aberto o menu
+        // Cadastros, o item do pai era uma pílula translúcida e o do filho um
+        // bloco opaco, lado a lado.
+        "flex h-[25px] min-w-0 items-center gap-1 overflow-hidden rounded-md pl-[5px] pr-[2px] text-sidebar-foreground outline-none ring-sidebar-ring cursor-pointer hover:bg-[oklch(1_0_0_/_0.09)] hover:text-sidebar-accent-foreground focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:pointer-events-none aria-disabled:opacity-50 [&>span:last-child]:truncate [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:text-sidebar-accent-foreground",
+        "data-[active=true]:bg-[oklch(1_0_0_/_0.16)] data-[active=true]:shadow-[inset_0_1px_0_oklch(1_0_0_/_0.30),0_1px_4px_oklch(0_0_0_/_0.18)] data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground",
+        // ⚠️ Mesmo corpo do item principal (`SidebarMenuButton`, variante
+        // `default`). Estava em `text-sm` (14px) contra os 12,5px do pai — o
+        // filho maior que quem o contém, o que lê como erro de hierarquia.
+        // Se um mudar, o outro muda junto.
+        size === "sm" && "text-[11.5px]",
+        size === "md" && "text-[12.5px]",
         "group-data-[collapsible=icon]:hidden",
         className,
       )}

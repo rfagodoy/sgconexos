@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import type { ManagedUser } from "./types";
+import type { BloqueioUsuario, ManagedUser } from "./types";
 import type { Permissao } from "@/lib/auth/permission-types";
 import type { ADUser } from "@/lib/auth";
 import {
@@ -13,6 +13,14 @@ import {
   rotaPublica,
   sessaoAtual,
 } from "@/lib/auth/sessao";
+import {
+  bloqueioEmMinutos,
+  bloqueiosDosLogins,
+  desbloquearLogin,
+  limparBloqueiosExpirados,
+  limparFalhasLogin,
+  registrarFalhaLogin,
+} from "@/lib/auth/bloqueio-login";
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
 
@@ -64,7 +72,10 @@ type DbUser = {
   updatedAt: Date;
 };
 
-function toUser(r: DbUser): ManagedUser {
+/** Sem linha em `login_bloqueios` significa "nunca errou a senha". */
+const SEM_BLOQUEIO: BloqueioUsuario = { bloqueado: false, minutosRestantes: null, falhas: 0 };
+
+function toUser(r: DbUser, bloqueio: BloqueioUsuario = SEM_BLOQUEIO): ManagedUser {
   return {
     id: r.id,
     name: r.name,
@@ -76,6 +87,7 @@ function toUser(r: DbUser): ManagedUser {
     mustChangePassword: r.mustChangePassword,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
+    bloqueio,
   };
 }
 
@@ -88,41 +100,16 @@ const USER_COLUMNS = `
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
-// Proteção contra força bruta. Estado em memória: basta para on-premise de
-// instância única (o sistema roda como um processo Node só). Conta as falhas
-// por login numa janela e bloqueia temporariamente ao estourar o limite.
-const TENTATIVAS_MAX = 5;
-const JANELA_MS = 15 * 60_000;
-const BLOQUEIO_MS = 15 * 60_000;
-const falhasLogin = new Map<string, { fails: number; primeiraEm: number; bloqueadoAte?: number }>();
-
 // Hash bcrypt descartável (senha aleatória, custo 12). Comparar contra ele
 // quando o login NÃO existe iguala o tempo de resposta ao do caminho "login
 // existe, senha errada" — fecha o oráculo de timing que denunciaria quais
 // logins são válidos.
 const HASH_DUMMY = "$2b$12$nh0Arc4FWPqNU2bokaSAx.H/NognAkDjKavu3C9wzkY3HSwaHgtli";
 
-/** Minutos restantes de bloqueio, ou null se liberado. */
-function bloqueioEmMinutos(login: string): number | null {
-  const e = falhasLogin.get(login);
-  if (e?.bloqueadoAte && e.bloqueadoAte > Date.now()) {
-    return Math.max(1, Math.ceil((e.bloqueadoAte - Date.now()) / 60_000));
-  }
-  return null;
-}
-function registrarFalhaLogin(login: string): void {
-  const agora = Date.now();
-  const e = falhasLogin.get(login);
-  if (!e || agora - e.primeiraEm > JANELA_MS) {
-    falhasLogin.set(login, { fails: 1, primeiraEm: agora });
-    return;
-  }
-  e.fails += 1;
-  if (e.fails >= TENTATIVAS_MAX) e.bloqueadoAte = agora + BLOQUEIO_MS;
-}
-function limparFalhasLogin(login: string): void {
-  falhasLogin.delete(login);
-}
+// O contador de tentativas vivia aqui, num `Map` de módulo. Reiniciar o sistema
+// zerava todos os bloqueios em silêncio, ninguém conseguia SABER quem estava
+// bloqueado, e não havia como levantar um bloqueio antes dos 15 minutos. Agora
+// é uma linha por login, no banco — ver `@/lib/auth/bloqueio-login`.
 
 export const loginAction = createServerFn({ method: "POST" })
   .validator(z.object({ username: z.string(), password: z.string() }))
@@ -134,7 +121,7 @@ export const loginAction = createServerFn({ method: "POST" })
     const bcrypt = await import("bcryptjs");
 
     const login = data.username.trim().toLowerCase();
-    const bloqueio = bloqueioEmMinutos(login);
+    const bloqueio = await bloqueioEmMinutos(login);
     if (bloqueio !== null) {
       throw new Error(
         `Muitas tentativas de acesso. Tente novamente em ${bloqueio} min ou contate o administrador.`,
@@ -167,11 +154,11 @@ export const loginAction = createServerFn({ method: "POST" })
     // resposta e o tempo denunciariam quais logins são válidos.
     const senhaConfere = await bcrypt.compare(data.password, user?.passwordHash ?? HASH_DUMMY);
     if (!user || !senhaConfere) {
-      registrarFalhaLogin(login);
+      await registrarFalhaLogin(login);
       throw new Error("Usuário ou senha inválidos.");
     }
     if (!user.active) throw new Error("Usuário inativo. Contate o administrador.");
-    limparFalhasLogin(login);
+    await limparFalhasLogin(login);
 
     const profile = await queryOne<{ permissions: string | null }>(
       `SELECT permissions FROM access_profiles WHERE id = @p0`,
@@ -190,6 +177,9 @@ export const loginAction = createServerFn({ method: "POST" })
     // índice. Um job à parte seria mais uma peça para o cliente operar.
     void limparSessoesExpiradas().catch(() => {
       /* faxina não pode derrubar o login */
+    });
+    void limparBloqueiosExpirados().catch(() => {
+      /* idem: tentativa de login inexistente cria linha, e ela precisa sair */
     });
 
     return {
@@ -242,9 +232,55 @@ export const listUsers = createServerFn({ method: "GET" }).handler(
          FROM managed_users
         ORDER BY created_at`,
     );
-    return rows.map(toUser);
+
+    // O bloqueio vem numa consulta à parte, e não por JOIN, porque a tabela é
+    // indexada por LOGIN DIGITADO — inclusive de conta que não existe (ver
+    // `bloqueio-login.ts`). Um JOIN esconderia o fato de que as duas tabelas não
+    // têm relação formal, e a projeção de usuário é reaproveitada em toda parte.
+    const bloqueios = new Map(
+      (await bloqueiosDosLogins(rows.map((r) => r.login))).map((b) => [b.login, b]),
+    );
+
+    return rows.map((r) => {
+      const b = bloqueios.get(r.login);
+      return toUser(
+        r,
+        b
+          ? {
+              bloqueado: b.minutosRestantes !== null,
+              minutosRestantes: b.minutosRestantes,
+              falhas: b.falhas,
+            }
+          : SEM_BLOQUEIO,
+      );
+    });
   },
 );
+
+/**
+ * Levanta o bloqueio por tentativas de um usuário, na hora.
+ *
+ * Existe porque o bloqueio automático não tinha saída manual: quem errava a
+ * senha cinco vezes ficava 15 minutos fora, e o administrador só podia mandar
+ * esperar. Numa operação em que a pessoa precisa entrar AGORA, isso vira
+ * chamado.
+ *
+ * O alvo sai do id do usuário, não do login digitado pelo cliente: assim não dá
+ * para usar esta ação para varrer quais logins existem.
+ */
+export const unlockUserAction = createServerFn({ method: "POST" })
+  .validator(z.object({ id: z.string() }))
+  .handler(async ({ data }) => {
+    const s = await exigirPermissao("administracao.acessar");
+    const { queryOne } = await import("@/db/client");
+    const alvo = await queryOne<{ login: string }>(
+      `SELECT login FROM managed_users WHERE id = @p0`,
+      [data.id],
+    );
+    if (!alvo) throw new Error("Usuário não encontrado.");
+    await desbloquearLogin(alvo.login, s.login);
+    return { ok: true };
+  });
 
 const createUserSchema = z.object({
   name: z.string().min(1),
@@ -343,8 +379,20 @@ export const updateUserAction = createServerFn({ method: "POST" })
       data.adSync,
       new Date(),
     ];
+    // ⚠️ Senha nova posta pelo ADMINISTRADOR obriga a troca no próximo acesso —
+    // sempre, não só na primeira vez.
+    //
+    // Antes só `createUserAction` gravava `must_change_password = 1`. Aqui a
+    // coluna não era tocada, então a partir da SEGUNDA senha gerada ela
+    // continuava valendo `0` — herdado da troca que o usuário já tinha feito — e
+    // o sistema deixava entrar direto com a senha que o administrador escolheu e
+    // mandou por e-mail. Ou seja: exatamente a senha que mais gente conhece era
+    // a única que o sistema não pedia para trocar.
+    //
+    // Vale para os dois caminhos da tela ("Gerar nova senha e reenviar" e o
+    // campo de senha manual), porque ambos chegam aqui.
     if (data.newPassword) {
-      cols.push("password_hash = @p8");
+      cols.push("password_hash = @p8", "must_change_password = 1");
       params.push(await bcrypt.hash(data.newPassword, 12));
     }
 

@@ -508,6 +508,26 @@ CREATE TABLE sessions (
 CREATE INDEX ix_sessions_user   ON sessions (user_id);
 CREATE INDEX ix_sessions_expira ON sessions (expira_em);
 
+/* ─── BLOQUEIO DE LOGIN ──────────────────────────────────────────────────── */
+/* Contagem de tentativas falhas por login. Ficava num `Map` na memória do
+   processo: reiniciar o sistema zerava todos os bloqueios em silêncio, o
+   administrador não tinha como saber quem estava barrado, e não havia como
+   levantar um bloqueio antes do prazo.
+   ⚠️ A chave é o LOGIN DIGITADO — inclusive de conta que não existe. Contar só
+   para conta real faria a resposta denunciar quais logins são válidos.
+   Ver migrations/012-bloqueio-login.sql. */
+
+CREATE TABLE login_bloqueios (
+  login            NVARCHAR(450)  NOT NULL CONSTRAINT pk_login_bloqueios PRIMARY KEY,
+  falhas           INT            NOT NULL CONSTRAINT df_login_bloqueios_falhas DEFAULT 0,
+  primeira_em      DATETIMEOFFSET NOT NULL CONSTRAINT df_login_bloqueios_primeira DEFAULT SYSDATETIMEOFFSET(),
+  ultima_em        DATETIMEOFFSET NOT NULL CONSTRAINT df_login_bloqueios_ultima DEFAULT SYSDATETIMEOFFSET(),
+  bloqueado_ate    DATETIMEOFFSET NULL,  -- NULL = liberado
+  desbloqueado_em  DATETIMEOFFSET NULL,
+  desbloqueado_por NVARCHAR(200)  NULL
+);
+CREATE INDEX ix_login_bloqueios_limpeza ON login_bloqueios (ultima_em) INCLUDE (bloqueado_ate);
+
 /* ─── PREFERÊNCIAS DO USUÁRIO ────────────────────────────────────────────── */
 
 CREATE TABLE user_preferences (
@@ -518,6 +538,31 @@ CREATE TABLE user_preferences (
   updated_at DATETIMEOFFSET NOT NULL CONSTRAINT df_user_preferences_updated DEFAULT SYSDATETIMEOFFSET()
 );
 CREATE UNIQUE INDEX user_pref_user_key_idx ON user_preferences (user_id, [key]);
+
+/* ─── VISÕES NATIVAS DO SISTEMA ──────────────────────────────────────────── */
+/* Visão salva sempre foi pessoal (user_preferences, chave `conexos:views:v1`):
+   quem montava um bom recorte da grade não tinha como oferecê-lo à equipe, e
+   cada pessoa nova encarava as 131 colunas e montava a sua do zero. Aqui a
+   visão do SISTEMA ganha tabela própria; as pessoais seguem na preferência.
+   `config` é o MESMO JSON `{ filters, visibleCols }` da visão pessoal, de
+   propósito: promover é copiar, e aplicar passa pelo mesmo caminho de código.
+   `padrao = 1` é aplicada a quem ainda não configurou colunas — no máximo uma
+   por grid_id, regra imposta no servidor.
+   Ver migrations/013-visoes-sistema.sql. */
+
+CREATE TABLE visoes_sistema (
+  id             NVARCHAR(40)   NOT NULL CONSTRAINT pk_visoes_sistema PRIMARY KEY,
+  grid_id        NVARCHAR(100)  NOT NULL,
+  nome           NVARCHAR(200)  NOT NULL,
+  config         NVARCHAR(MAX)  NOT NULL,  -- JSON { filters, visibleCols }
+  padrao         BIT            NOT NULL CONSTRAINT df_visoes_sistema_padrao DEFAULT 0,
+  ordem          INT            NOT NULL CONSTRAINT df_visoes_sistema_ordem DEFAULT 0,
+  criado_em      DATETIMEOFFSET NOT NULL CONSTRAINT df_visoes_sistema_criado DEFAULT SYSDATETIMEOFFSET(),
+  criado_por     NVARCHAR(200)  NULL,
+  atualizado_em  DATETIMEOFFSET NULL,
+  atualizado_por NVARCHAR(200)  NULL
+);
+CREATE UNIQUE INDEX uq_visoes_sistema_grid_nome ON visoes_sistema (grid_id, nome);
 
 /* ─── STAGING DA IMPORTAÇÃO ──────────────────────────────────────────────── */
 /* A planilha é lida em STREAMING no servidor e gravada aqui linha a linha, em

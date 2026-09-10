@@ -126,9 +126,13 @@ function ChangePasswordPage() {
           >
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 flex items-start gap-2">
               <ShieldCheck className="h-4 w-4 shrink-0 mt-0.5" />
+              {/* Não diz mais "esta é sua primeira entrada": a troca passou a ser
+                  exigida a CADA senha definida pelo administrador, então na maioria
+                  das vezes não é a primeira — e o texto antigo faria o usuário achar
+                  que caiu na tela errada. */}
               <span>
-                Bem-vindo, <strong>{user.displayName.split(" ")[0]}</strong>! Esta é sua primeira
-                entrada. Escolha uma senha que só você conheça.
+                Olá, <strong>{user.displayName.split(" ")[0]}</strong>! A senha atual foi definida
+                pelo administrador. Escolha uma senha que só você conheça.
               </span>
             </div>
 

@@ -35,11 +35,14 @@ function AppLayout() {
 
   return (
     <SidebarProvider>
-      <div className="flex h-screen w-full overflow-hidden bg-muted/30">
+      {/* `bg-muted/30` saiu daqui: era uma camada opaca entre o degradê do
+          `body` e as superfícies de vidro, e sem o degradê visível o vidro não
+          refrata nada. */}
+      <div className="flex h-screen w-full overflow-hidden">
         <AppSidebar />
         <SidebarInset className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <AppHeader />
-          <main className="flex-1 overflow-y-auto p-5">
+          <main className="flex flex-1 flex-col overflow-y-auto p-2.5 pt-0">
             <Outlet />
           </main>
         </SidebarInset>
