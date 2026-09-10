@@ -1,0 +1,331 @@
+/**
+ * FONTE ÚNICA das variáveis de ambiente do sistema.
+ *
+ * Antes desta lista, uma variável nova precisava ser lembrada em SEIS lugares —
+ * `.env.example`, `installer/manual/env.modelo`, `MontarEnv` e `ComplementarEnv`
+ * no `sgconexos.iss`, o `1-instalar-app.ps1` do kit manual e a validação de boot
+ * do `start-server.mjs` — e nenhum deles reclamava se você esquecesse. O sintoma
+ * aparecia longe: quem instalava do zero ficava com a chave, quem atualizava
+ * não, e a diferença só se manifestava quando aquela funcionalidade era usada.
+ *
+ * É o mesmo defeito que `lookups-padrao.ts` resolveu para os cadastros básicos,
+ * e a solução é a mesma: declarar aqui, gerar o resto, e ter um verificador que
+ * denuncia quando algo sai de sincronia.
+ *
+ *   npm run gen:env      regenera os arquivos derivados
+ *   npm run check:env    confere que tudo está em dia (roda no CI e antes de publicar)
+ *
+ * ─── COMO ACRESCENTAR UMA VARIÁVEL ──────────────────────────────────────────
+ *
+ *   1. Acrescente uma entrada aqui, com `desdeVersao` na versão que vai sair.
+ *   2. `npm run gen:env`
+ *   3. `npm run check:env`
+ *
+ * `desdeVersao` é o que faz a variável chegar em quem ATUALIZA: o instalador
+ * acrescenta ao `.env` existente as chaves que ainda não estão lá. Sem ela, a
+ * variável só existiria em instalação nova.
+ */
+
+/** Onde a variável precisa aparecer, além do `.env.example`. */
+export type DestinoVariavel =
+  /** Modelo do kit de instalação manual (`installer/manual/env.modelo`). */
+  | "modelo-manual"
+  /** Escrita pelo assistente do setup.exe a partir das telas (`MontarEnv`). */
+  | "assistente"
+  /** Acrescentada na ATUALIZAÇÃO quando faltar (`ComplementarEnv`). */
+  | "complementar";
+
+export interface VariavelAmbiente {
+  nome: string;
+  /**
+   * O serviço RECUSA subir sem ela. Mantido em sincronia com
+   * `CONFIG_OBRIGATORIA` do `start-server.mjs` pelo `check:env`.
+   */
+  obrigatoria: boolean;
+  /**
+   * Valor padrão quando a variável não está no `.env`. `null` = sem padrão
+   * (obrigatórias e opcionais puras, como as de SMTP).
+   */
+  padrao: string | null;
+  /** Uma linha, escrita para quem opera o servidor — não para quem programa. */
+  descricao: string;
+  /** Linhas extras de comentário, quando a escolha tem consequência. */
+  detalhe?: string[];
+  /** Sai comentada nos modelos: não se aplica a toda instalação. */
+  comentada?: boolean;
+  /** Valor de exemplo nos modelos, quando `padrao` não serve como exemplo. */
+  exemplo?: string;
+  destinos: DestinoVariavel[];
+  grupo: GrupoVariavel;
+  /**
+   * Versão em que a variável passou a existir. Quem atualiza de uma versão
+   * ANTERIOR a esta recebe a linha acrescentada ao `.env`.
+   */
+  desdeVersao: string;
+}
+
+export type GrupoVariavel = "banco" | "servidor" | "smtp" | "ajuste";
+
+export const GRUPOS: Record<GrupoVariavel, string> = {
+  banco: "Banco de dados (SQL Server 2016+)",
+  servidor: "Servidor da aplicação",
+  smtp: "E-mail (SMTP) — opcional",
+  ajuste: "Ajuste fino",
+};
+
+export const VARIAVEIS: VariavelAmbiente[] = [
+  // ─── Banco ────────────────────────────────────────────────────────────────
+  {
+    nome: "SQLSERVER_HOST",
+    obrigatoria: false,
+    padrao: "localhost",
+    descricao: "Nome ou IP do servidor do SQL Server.",
+    destinos: ["modelo-manual", "assistente"],
+    grupo: "banco",
+    desdeVersao: "1.0.0",
+  },
+  {
+    nome: "SQLSERVER_PORT",
+    obrigatoria: false,
+    padrao: "1433",
+    descricao: "Porta do SQL Server. Ignorada quando há instância nomeada.",
+    destinos: ["modelo-manual", "assistente"],
+    grupo: "banco",
+    desdeVersao: "1.0.0",
+  },
+  {
+    nome: "SQLSERVER_DATABASE",
+    obrigatoria: true,
+    padrao: "sgconexos",
+    descricao: "Nome do banco de dados do sistema.",
+    destinos: ["modelo-manual", "assistente"],
+    grupo: "banco",
+    desdeVersao: "1.0.0",
+  },
+  {
+    nome: "SQLSERVER_USER",
+    obrigatoria: true,
+    padrao: null,
+    exemplo: "sgconexos_app",
+    descricao: "Login SQL usado pelo sistema.",
+    detalhe: [
+      "Recomendado: um login dedicado com db_owner APENAS neste banco, em vez",
+      "de `sa`. Use `sa` só se o cliente não permitir criar um login próprio.",
+    ],
+    destinos: ["modelo-manual", "assistente"],
+    grupo: "banco",
+    desdeVersao: "1.0.0",
+  },
+  {
+    nome: "SQLSERVER_PASSWORD",
+    obrigatoria: true,
+    padrao: null,
+    exemplo: "TROCAR_PELA_SENHA_REAL",
+    descricao: "Senha do login SQL.",
+    detalhe: ["⚠️ Em texto puro: restrinja o acesso à pasta a Administradores."],
+    destinos: ["modelo-manual", "assistente"],
+    grupo: "banco",
+    desdeVersao: "1.0.0",
+  },
+  {
+    nome: "SQLSERVER_ENCRYPT",
+    obrigatoria: false,
+    padrao: "true",
+    descricao: "Criptografa a conexão com o banco.",
+    destinos: ["modelo-manual", "assistente"],
+    grupo: "banco",
+    desdeVersao: "1.0.0",
+  },
+  {
+    nome: "SQLSERVER_TRUST_CERT",
+    obrigatoria: false,
+    padrao: "true",
+    descricao: "Aceita certificado autoassinado do SQL Server.",
+    detalhe: [
+      "Banco no MESMO servidor, com certificado autoassinado: mantenha `true`.",
+      "Banco em servidor SEPARADO: use `false` e um certificado válido, para não",
+      "aceitar qualquer certificado em silêncio.",
+    ],
+    destinos: ["modelo-manual", "assistente"],
+    grupo: "banco",
+    desdeVersao: "1.0.0",
+  },
+  {
+    nome: "SQLSERVER_INSTANCE",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "SQLEXPRESS",
+    comentada: true,
+    descricao: "Instância nomeada. Deixe ausente na instância padrão.",
+    destinos: ["modelo-manual", "assistente"],
+    grupo: "banco",
+    desdeVersao: "1.0.0",
+  },
+  {
+    nome: "SQLSERVER_CRIAR_BANCO",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "false",
+    comentada: true,
+    descricao: "Use `false` quando o banco já foi criado pelo administrador.",
+    detalhe: [
+      "Com `false` o setup não acessa o `master` — é o caso do login ter db_owner",
+      "apenas neste banco, sem permissão para criar bancos.",
+    ],
+    destinos: ["modelo-manual", "assistente"],
+    grupo: "banco",
+    desdeVersao: "1.0.0",
+  },
+
+  // ─── Servidor ─────────────────────────────────────────────────────────────
+  {
+    nome: "PORT",
+    obrigatoria: false,
+    padrao: "3000",
+    descricao: "Porta em que o Node escuta.",
+    detalhe: [
+      "Atrás do nginx NÃO é a porta que o usuário acessa: o usuário entra pelo",
+      "nginx (80/443), que repassa para cá.",
+    ],
+    destinos: ["modelo-manual", "assistente"],
+    grupo: "servidor",
+    desdeVersao: "1.0.0",
+  },
+  {
+    nome: "HOST",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "127.0.0.1",
+    comentada: true,
+    descricao: "Interface em que o Node escuta. Ausente = atende a rede.",
+    detalhe: [
+      "Atrás do nginx, ESTA LINHA É IMPORTANTE: faz o Node escutar somente em",
+      "localhost. Sem ela a porta continua alcançável pela rede e é possível",
+      "contornar o proxy — e com ele o HTTPS, as regras de acesso e os logs.",
+    ],
+    destinos: ["modelo-manual", "assistente"],
+    grupo: "servidor",
+    desdeVersao: "1.0.0",
+  },
+  {
+    nome: "HEAP_MB",
+    obrigatoria: false,
+    padrao: "8192",
+    descricao: "Limite de memória do Node, em MB.",
+    detalhe: [
+      "Ajuste à RAM do servidor; a importação de 200 mil linhas tem pico próximo",
+      "de 460 MB.",
+    ],
+    destinos: ["modelo-manual", "assistente", "complementar"],
+    grupo: "servidor",
+    desdeVersao: "1.0.1",
+  },
+
+  // ─── SMTP ─────────────────────────────────────────────────────────────────
+  {
+    nome: "SMTP_HOST",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "smtp.empresa.com.br",
+    comentada: true,
+    descricao: "Servidor de e-mail de saída.",
+    detalhe: [
+      "Usado no e-mail de boas-vindas ao cadastrar usuário. Pode ficar em branco",
+      "e ser configurado depois na tela de Administração — o que estiver no banco",
+      "tem prioridade sobre o que estiver aqui.",
+    ],
+    destinos: ["modelo-manual", "assistente"],
+    grupo: "smtp",
+    desdeVersao: "1.0.0",
+  },
+  {
+    nome: "SMTP_PORT",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "587",
+    comentada: true,
+    descricao: "Porta do servidor de e-mail.",
+    destinos: ["modelo-manual", "assistente"],
+    grupo: "smtp",
+    desdeVersao: "1.0.0",
+  },
+  {
+    nome: "SMTP_SECURE",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "false",
+    comentada: true,
+    descricao: "`true` para TLS implícito (porta 465).",
+    destinos: ["modelo-manual"],
+    grupo: "smtp",
+    desdeVersao: "1.0.0",
+  },
+  {
+    nome: "SMTP_USER",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "sistema@empresa.com.br",
+    comentada: true,
+    descricao: "Usuário de autenticação no SMTP.",
+    destinos: ["modelo-manual", "assistente"],
+    grupo: "smtp",
+    desdeVersao: "1.0.0",
+  },
+  {
+    nome: "SMTP_PASS",
+    obrigatoria: false,
+    padrao: null,
+    comentada: true,
+    descricao: "Senha de autenticação no SMTP.",
+    destinos: ["modelo-manual", "assistente"],
+    grupo: "smtp",
+    desdeVersao: "1.0.0",
+  },
+  {
+    nome: "SMTP_FROM",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "nao-responder@empresa.com.br",
+    comentada: true,
+    descricao: "Remetente que aparece para quem recebe.",
+    destinos: ["modelo-manual", "assistente"],
+    grupo: "smtp",
+    desdeVersao: "1.0.0",
+  },
+
+  // ─── Ajuste fino ──────────────────────────────────────────────────────────
+  {
+    nome: "SQLSERVER_REQUEST_TIMEOUT",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "300000",
+    comentada: true,
+    descricao: "Timeout de consulta em ms (padrão 300000 = 5 min).",
+    detalhe: ["Aumente só se o servidor do cliente exigir para cargas muito grandes."],
+    destinos: [],
+    grupo: "ajuste",
+    desdeVersao: "1.0.0",
+  },
+  {
+    nome: "SG_IMPORT_LOTE",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "50000",
+    comentada: true,
+    descricao: "Tamanho do lote de parse em streaming (padrão 50000).",
+    detalhe: ["Raramente precisa mudar."],
+    destinos: [],
+    grupo: "ajuste",
+    desdeVersao: "1.0.0",
+  },
+];
+
+/** Nomes das que o serviço exige para subir. */
+export const OBRIGATORIAS = VARIAVEIS.filter((v) => v.obrigatoria).map((v) => v.nome);
+
+/** As que o instalador acrescenta ao `.env` na atualização, quando faltarem. */
+export const COMPLEMENTARES = VARIAVEIS.filter((v) => v.destinos.includes("complementar"));
+
+export function variaveisDoGrupo(g: GrupoVariavel): VariavelAmbiente[] {
+  return VARIAVEIS.filter((v) => v.grupo === g);
+}

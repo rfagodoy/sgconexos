@@ -109,7 +109,75 @@ async function main() {
     console.log("· schema já existe — pulando init.sql");
   }
 
-  // 3. Migrations pendentes + controle de versão.
+  // ── 3. Backup ANTES de alterar o banco ──────────────────────────────────
+  //
+  // Migration nao tem volta: `schema_migrations` so registra o que foi
+  // aplicado, nao guarda como desfazer. Numa atualizacao de versao, se a
+  // migration falhar no meio, o banco fica num estado que nenhum caminho do
+  // codigo previu — e o dado do cliente esta la dentro.
+  //
+  // So faz backup quando ha migration PENDENTE: reinstalar a mesma versao, ou
+  // reparar arquivos, nao mexe no banco e nao precisa de copia.
+  //
+  // ⚠️ O .bak fica no SERVIDOR do SQL Server, nao na maquina onde o instalador
+  // roda. Com banco remoto, e no disco do outro servidor que o espaco precisa
+  // existir — e e la que o arquivo deve ser procurado depois.
+  //
+  // Falha aqui SAI COM CODIGO 3 (nao 1), para o instalador poder distinguir
+  // "nao consegui a copia de seguranca" de "a atualizacao falhou" e oferecer
+  // seguir sem backup.
+  async function backupAntesDeMigrar(pendentes) {
+    if (!pendentes.length) {
+      console.log("· nenhuma migration pendente — backup dispensado");
+      return;
+    }
+    if (process.env.SG_BACKUP_ANTES === "0") {
+      console.log("· backup desligado por SG_BACKUP_ANTES=0");
+      return;
+    }
+
+    const versao = process.env.SG_VERSAO || "nova";
+    const carimbo = new Date()
+      .toISOString()
+      .replace(/[-:T]/g, "")
+      .slice(0, 14);
+    const arquivo = `${dbName}_antes_de_${versao}_${carimbo}.bak`;
+
+    try {
+      // Diretorio padrao de backup da instancia. `InstanceDefaultBackupPath`
+      // existe do SQL Server 2012 em diante; sem ele, o BACKUP sem caminho
+      // resolveria para o diretorio padrao de qualquer forma.
+      const r = await pool
+        .request()
+        .query(`select cast(serverproperty('InstanceDefaultBackupPath') as nvarchar(4000)) as p`);
+      const destino = (r.recordset[0].p || "") + arquivo;
+
+      console.log(`· gerando backup: ${destino}`);
+      await pool
+        .request()
+        .query(
+          `backup database [${dbName}] to disk = N'${destino.replace(/'/g, "''")}' ` +
+            `with init, compression, name = N'SGConexos antes da versao ${versao}'`,
+        );
+      console.log(`✓ backup gerado em ${destino}`);
+    } catch (e) {
+      console.error("");
+      console.error("=== NAO FOI POSSIVEL GERAR O BACKUP ===");
+      console.error(
+        `As ${pendentes.length} atualizacao(oes) pendente(s) do banco NAO foram aplicadas.`,
+      );
+      console.error(`Motivo: ${e?.message || e}`);
+      console.error("");
+      console.error(
+        `Causas comuns: o login "${process.env.SQLSERVER_USER}" nao tem a permissao ` +
+          `BACKUP DATABASE, ou falta espaco no disco do servidor SQL.`,
+      );
+      await pool.close();
+      process.exit(3);
+    }
+  }
+
+  // 4. Migrations pendentes + controle de versão.
   await pool.request().batch(`
     IF OBJECT_ID('dbo.schema_migrations','U') IS NULL
       CREATE TABLE schema_migrations (
@@ -125,6 +193,9 @@ async function main() {
         .filter((f) => f.endsWith(".sql"))
         .sort()
     : [];
+  const pendentes = arquivos.filter((f) => !aplicadas.has(f));
+  await backupAntesDeMigrar(pendentes);
+
   let aplicou = 0;
   for (const nome of arquivos) {
     if (aplicadas.has(nome)) continue;
@@ -139,7 +210,7 @@ async function main() {
   }
   console.log(aplicou ? `✓ ${aplicou} migration(s) aplicada(s)` : "· nenhuma migration pendente");
 
-  // 4. Cadastros básicos. Idempotente por construção (cada INSERT é guardado
+  // 5. Cadastros básicos. Idempotente por construção (cada INSERT é guardado
   //    por `if not exists`), então numa atualização de versão ele repõe o que
   //    faltar sem tocar no que o cliente já editou pelas telas.
   const seedConfig = join(dir, "seed-config.sql");

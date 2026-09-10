@@ -27,7 +27,10 @@ AppId={{7C2E9A10-9C3B-4E2A-8B1D-5A2F0C4E9B10}
 AppName={#AppNomeLongo}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
-DefaultDirName={autopf}\{#AppName}
+; No modo silencioso nao ha tela de pasta: a atualizacao tem de acontecer na
+; pasta da instalacao encontrada, senao o setup instalaria uma segunda copia em
+; "Arquivos de Programas" e o servico continuaria apontando para a antiga.
+DefaultDirName={code:PastaPadrao}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 OutputBaseFilename=sgconexos-setup-{#AppVersion}
@@ -117,6 +120,23 @@ var
   AntAchou, AntServico, AntRodando, AntNginx: Boolean;
   AntPasta, AntVersao, AntUninstall, AntTipo: String;
 
+  { --- atualização --- }
+  { `.env` da instalação encontrada, lido inteiro. Numa atualização ele é a
+    FONTE da configuração: o assistente não pergunta nada de banco, e o arquivo
+    é preservado como está — só as chaves que a versão nova passou a exigir são
+    acrescentadas ao fim. Reescrever do zero apagaria ajustes que o cliente
+    tenha feito à mão (SMTP, HEAP_MB, porta). }
+  EnvAnterior: TArrayOfString;
+  EnvLido: Boolean;
+  { Caminho do backup .bak feito antes das migrations; '' quando não houve. }
+  BackupFeito: String;
+  { Pasta com a cópia dos arquivos da versão anterior, para desfazer a troca se
+    o serviço não subir. '' quando não houve. }
+  RollbackPasta: String;
+  ModoSilencioso: Boolean;
+  { Descartavel: Exec exige um var para o codigo de saida. }
+  CodigoIgnorado: Integer;
+
   { --- páginas --- }
   PagAnterior: TWizardPage;
   RbAtualizar, RbLimpo: TNewRadioButton;
@@ -157,10 +177,120 @@ var
 {  Utilidades                                                                 }
 { ========================================================================== }
 
+{ Pasta padrao da instalacao. Numa atualizacao (inclusive silenciosa) e a pasta
+  ja existente; numa instalacao nova, "Arquivos de Programas". }
+function PastaPadrao(Param: String): String;
+begin
+  if AntPasta <> '' then
+    Result := AntPasta
+  else
+    Result := ExpandConstant('{autopf}\{#AppName}');
+end;
+
 function EhAtualizar(): Boolean;
 begin
+  { No modo silencioso não há radio button: achou instalação, é atualização. }
+  if ModoSilencioso then begin
+    Result := AntAchou;
+    exit;
+  end;
   Result := AntAchou and (RbAtualizar <> nil) and RbAtualizar.Checked;
 end;
+
+{ --------------------------------------------------------------------------
+  Versão: comparação numérica campo a campo.
+
+  Comparar como TEXTO erraria justamente onde importa: '1.10.0' < '1.9.0' na
+  ordem alfabética. Devolve -1, 0 ou 1.
+  -------------------------------------------------------------------------- }
+function CampoVersao(const V: String; N: Integer): Integer;
+var
+  S: String;
+  i, p: Integer;
+begin
+  S := V;
+  for i := 1 to N do begin
+    p := Pos('.', S);
+    if p = 0 then begin
+      if i = N then break;
+      S := '';
+      break;
+    end;
+    if i = N then S := Copy(S, 1, p - 1)
+    else S := Copy(S, p + 1, MaxInt);
+  end;
+  { Corta sufixo de pré-lançamento ('1.2.0-rc1' -> '1.2.0'). }
+  p := Pos('-', S);
+  if p > 0 then S := Copy(S, 1, p - 1);
+  Result := StrToIntDef(Trim(S), 0);
+end;
+
+function CompararVersao(const A, B: String): Integer;
+var
+  i, ca, cb: Integer;
+begin
+  Result := 0;
+  for i := 1 to 4 do begin
+    ca := CampoVersao(A, i);
+    cb := CampoVersao(B, i);
+    if ca > cb then begin Result := 1; exit; end;
+    if ca < cb then begin Result := -1; exit; end;
+  end;
+end;
+
+{ --------------------------------------------------------------------------
+  `.env` da instalação encontrada.
+  -------------------------------------------------------------------------- }
+procedure LerEnvAnterior();
+begin
+  EnvLido := False;
+  SetArrayLength(EnvAnterior, 0);
+  if AntPasta = '' then exit;
+  EnvLido := LoadStringsFromFile(AddBackslash(AntPasta) + '.env', EnvAnterior);
+end;
+
+{ Valor de uma chave do `.env` lido, ou '' se não existir. }
+function EnvValor(const Chave: String): String;
+var
+  i, p: Integer;
+  L: String;
+begin
+  Result := '';
+  for i := 0 to GetArrayLength(EnvAnterior) - 1 do begin
+    L := Trim(EnvAnterior[i]);
+    if (L = '') or (Copy(L, 1, 1) = '#') then continue;
+    p := Pos('=', L);
+    if p = 0 then continue;
+    if CompareText(Trim(Copy(L, 1, p - 1)), Chave) = 0 then begin
+      Result := Trim(Copy(L, p + 1, MaxInt));
+      exit;
+    end;
+  end;
+end;
+
+function EnvTemChave(const Chave: String): Boolean;
+var
+  i, p: Integer;
+  L: String;
+begin
+  Result := False;
+  for i := 0 to GetArrayLength(EnvAnterior) - 1 do begin
+    L := Trim(EnvAnterior[i]);
+    if (L = '') or (Copy(L, 1, 1) = '#') then continue;
+    p := Pos('=', L);
+    if p = 0 then continue;
+    if CompareText(Trim(Copy(L, 1, p - 1)), Chave) = 0 then begin
+      Result := True;
+      exit;
+    end;
+  end;
+end;
+
+{ Chaves que a atualizacao acrescenta ao .env quando faltarem.
+  GERADO de src/config/variaveis-ambiente.ts por `npm run gen:env`.
+  Fica AQUI, e nao no topo, porque a procedure gerada chama EnvTemChave:
+  no Pascal Script do Inno o que e usado tem de estar declarado antes. }
+#include "env-complementar.iss"
 
 function BancoRemoto(): Boolean;
 begin
@@ -180,9 +310,34 @@ begin
   Result := (RbCriarBanco <> nil) and RbCriarBanco.Checked;
 end;
 
+{ --------------------------------------------------------------------------
+  Porta da aplicação e uso de nginx.
+
+  ⚠️ Numa ATUALIZAÇÃO as telas de banco e de aplicação são puladas, então os
+  campos do assistente estão vazios: os dois valores têm de vir do `.env` que
+  já está na máquina. Sem isto o firewall abriria a porta errada e o atalho do
+  menu Iniciar apontaria para `http://localhost:/`.
+
+  `HOST=127.0.0.1` no `.env` é a marca de "está atrás do nginx" — é exatamente
+  o que o instalador grava nesse caso.
+  -------------------------------------------------------------------------- }
 function UsaNginx(): Boolean;
 begin
+  if EhAtualizar and EnvLido then begin
+    Result := (EnvValor('HOST') = '127.0.0.1');
+    exit;
+  end;
   Result := (RbNginx <> nil) and RbNginx.Checked;
+end;
+
+function PortaApp(): String;
+begin
+  if EhAtualizar and EnvLido then begin
+    Result := EnvValor('PORT');
+    if Result = '' then Result := '3000';
+    exit;
+  end;
+  Result := Trim(EdPortaApp.Text);
 end;
 
 { Endereço no formato que os provedores OLE DB e o driver do Node entendem. }
@@ -200,7 +355,7 @@ begin
   if UsaNginx then
     Result := 'http://localhost/'
   else
-    Result := 'http://localhost:' + Trim(EdPortaApp.Text) + '/';
+    Result := 'http://localhost:' + PortaApp + '/';
 end;
 
 function InstalacaoOk(): Boolean;
@@ -638,12 +793,56 @@ end;
 {  Montagem do assistente                                                     }
 { ========================================================================== }
 
+{ --------------------------------------------------------------------------
+  Modo silencioso: `setup.exe /SILENT` (ou /VERYSILENT).
+
+  So faz sentido para ATUALIZAR: a instalacao do zero precisa de servidor,
+  banco, usuario e senha, que nao existem em lugar nenhum ainda. Atualizar, ao
+  contrario, ja tem tudo no `.env` da maquina — e e exatamente o caso de quem
+  quer distribuir a nova versao por script ou GPO.
+
+  Sem instalacao anterior detectada, o setup silencioso PARA com aviso, em vez
+  de instalar pela metade com valores em branco.
+
+  A guarda de versao tambem vale aqui, e sem ninguem para responder: versao
+  igual ou mais antiga aborta com codigo de saida != 0, que e o que um script
+  consegue checar.
+  -------------------------------------------------------------------------- }
+function InitializeSetup(): Boolean;
+begin
+  Result := True;
+  ModoSilencioso := WizardSilent;
+  if not ModoSilencioso then exit;
+
+  DetectarAnterior;
+  LerEnvAnterior;
+
+  if (not AntAchou) or (AntPasta = '') then begin
+    Log('Modo silencioso sem instalacao anterior detectada: abortando.');
+    Result := False;
+    exit;
+  end;
+  if not EnvLido then begin
+    Log('Modo silencioso: .env nao encontrado em ' + AntPasta + ' — abortando.');
+    Result := False;
+    exit;
+  end;
+  if (AntVersao <> '') and (CompararVersao('{#AppVersion}', AntVersao) <= 0) then begin
+    Log('Modo silencioso: versao instalada (' + AntVersao + ') e igual ou mais nova que ' +
+        'a deste pacote ({#AppVersion}) — abortando.');
+    Result := False;
+    exit;
+  end;
+  Log('Modo silencioso: atualizando de ' + AntVersao + ' para {#AppVersion} em ' + AntPasta);
+end;
+
 procedure InitializeWizard();
 var
   Env: String;
   v: String;
 begin
   DetectarAnterior;
+  LerEnvAnterior;
 
   { --- Instalação anterior ------------------------------------------------ }
   PagAnterior := CreateCustomPage(wpWelcome,
@@ -851,12 +1050,33 @@ end;
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := False;
-  if PageID = PagAnterior.ID then
-    Result := not AntAchou
-  else if PageID = wpSelectDir then
-    { Atualizar não pergunta a pasta: trocar de pasta aqui deixaria duas cópias
-      na máquina e o serviço apontando para a antiga. }
-    Result := EhAtualizar;
+
+  if PageID = PagAnterior.ID then begin
+    Result := not AntAchou;
+    exit;
+  end;
+
+  { --- ATUALIZAÇÃO: nada de banco é perguntado de novo ------------------
+    O `.env` da instalação encontrada já tem servidor, banco, usuário e senha,
+    e foi ele que subiu o sistema que está rodando agora. Perguntar tudo outra
+    vez — inclusive obrigar a redigitar a senha do banco, que o instalador não
+    consegue pré-preencher — transformava uma troca de versão em nove telas.
+
+    O fluxo de atualização vira: detectou → confirma → instala.
+
+    A pasta some pelo mesmo motivo de sempre: trocá-la deixaria duas cópias na
+    máquina e o serviço apontando para a antiga. }
+  if EhAtualizar then begin
+    if (PageID = wpSelectDir) or
+       (PageID = PagLocal.ID) or
+       (PageID = PagServidor.ID) or
+       (PageID = PagLogin.ID) or
+       (PageID = PagBanco.ID) or
+       (PageID = PagTeste.ID) or
+       (PageID = PagApp.ID) or
+       (PageID = PagSmtp.ID) then
+      Result := True;
+  end;
 end;
 
 function ListaDiscos(): String;
@@ -944,7 +1164,7 @@ end;
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   Erro: String;
-  p: Integer;
+  p, Cmp: Integer;
 begin
   Result := True;
 
@@ -958,6 +1178,46 @@ begin
         Result := False;
         exit;
       end;
+
+      { --- Versão do pacote contra a instalada ---------------------------
+        Instalar uma versão IGUAL OU MAIS ANTIGA por cima é o defeito
+        silencioso desta operação: os ARQUIVOS voltam, mas as migrations já
+        aplicadas NÃO voltam — não existe caminho de volta em
+        `schema_migrations`. O resultado é código velho lendo schema novo, que
+        falha longe daqui e é difícil de ligar à causa.
+
+        Reinstalar a MESMA versão é legítimo (reparar uma instalação), então
+        avisa e deixa seguir. Mais antiga exige confirmação explícita. }
+      if AntVersao <> '' then begin
+        Cmp := CompararVersao('{#AppVersion}', AntVersao);
+
+        if Cmp < 0 then begin
+          if MsgBox('Este instalador é da versão {#AppVersion}, e a versão instalada é a ' +
+                    AntVersao + ' — mais NOVA.' + #13#10 + #13#10 +
+                    'Os arquivos do sistema voltariam para a versão {#AppVersion}, mas as ' +
+                    'atualizações já aplicadas no banco de dados NÃO têm volta. O sistema ' +
+                    'ficaria com o programa antigo sobre um banco novo, e passaria a falhar ' +
+                    'de formas difíceis de diagnosticar.' + #13#10 + #13#10 +
+                    'O recomendado é cancelar e usar o instalador da versão ' + AntVersao +
+                    ' ou mais nova.' + #13#10 + #13#10 +
+                    'Continuar mesmo assim?', mbError, MB_YESNO or MB_DEFBUTTON2) = IDNO then begin
+            Result := False;
+            exit;
+          end;
+        end
+
+        else if Cmp = 0 then begin
+          if MsgBox('A versão {#AppVersion} já está instalada.' + #13#10 + #13#10 +
+                    'Prosseguir vai reinstalar os arquivos do sistema por cima dos atuais — ' +
+                    'útil para reparar uma instalação com arquivo corrompido. A configuração ' +
+                    'e os dados são mantidos.' + #13#10 + #13#10 +
+                    'Deseja continuar?', mbConfirmation, MB_YESNO) = IDNO then begin
+            Result := False;
+            exit;
+          end;
+        end;
+      end;
+
       WizardForm.DirEdit.Text := AntPasta;
     end;
   end
@@ -1036,6 +1296,31 @@ begin
     S := S + Space + 'o banco de dados NÃO será apagado' + NewLine + NewLine;
   end;
 
+  { --- ATUALIZAÇÃO: o resumo descreve o que muda, não o que foi digitado ---
+    As telas de banco não foram exibidas, então repetir aqui "servidor / banco /
+    usuário" a partir de campos vazios mostraria informação em branco ou, pior,
+    errada. O que interessa a quem atualiza é outra coisa: de qual versão para
+    qual, o que acontece com a configuração, e o que será feito no banco. }
+  if EhAtualizar then begin
+    S := S + 'Atualização:' + NewLine;
+    if AntVersao <> '' then
+      S := S + Space + 'da versão ' + AntVersao + ' para a {#AppVersion}' + NewLine
+    else
+      S := S + Space + 'para a versão {#AppVersion}' + NewLine;
+    S := S + Space + 'configuração (.env) mantida como está' + NewLine;
+    S := S + Space + 'backup do banco antes de alterá-lo' + NewLine;
+    S := S + Space + 'atualizações pendentes do banco aplicadas' + NewLine;
+    S := S + Space + 'serviço parado e reiniciado ao final' + NewLine + NewLine;
+    S := S + 'Aplicação:' + NewLine;
+    S := S + Space + 'porta HTTP: ' + PortaApp + ' (do .env atual)' + NewLine;
+    if UsaNginx then
+      S := S + Space + 'atrás do nginx (escuta só em 127.0.0.1)' + NewLine
+    else
+      S := S + Space + 'acesso direto pela rede' + NewLine;
+    Result := S;
+    exit;
+  end;
+
   S := S + MemoDirInfo + NewLine + NewLine;
 
   S := S + 'Banco de dados:' + NewLine;
@@ -1081,6 +1366,34 @@ begin
   WizardForm.StatusLabel.Update;
 end;
 
+{ Copia um item da instalacao atual para a pasta de rollback. Aceita arquivo
+  ou pasta; ausencia nao e erro (versao antiga pode nao ter o item). }
+procedure GuardarParaRollback(const Nome: String);
+var
+  Origem, Destino: String;
+begin
+  Origem := AddBackslash(ExpandConstant('{app}')) + Nome;
+  Destino := AddBackslash(RollbackPasta) + Nome;
+  if DirExists(Origem) then begin
+    CreateDir(Destino);
+    Exec(ExpandConstant('{sys}\xcopy.exe'), '"' + Origem + '" "' + Destino + '" /E /I /Q /Y /H',
+         '', SW_HIDE, ewWaitUntilTerminated, CodigoIgnorado);
+  end else if FileExists(Origem) then
+    FileCopy(Origem, Destino, False);
+end;
+
+{ Devolve os arquivos guardados. Chamado so quando o servico nao sobe depois da
+  atualizacao — o cliente fica com a versao que estava funcionando. }
+procedure DesfazerTroca();
+begin
+  if RollbackPasta = '' then exit;
+  if not DirExists(RollbackPasta) then exit;
+  Status('Desfazendo a troca de arquivos...');
+  Exec(ExpandConstant('{sys}\xcopy.exe'),
+       '"' + AddBackslash(RollbackPasta) + '*" "' + AddBackslash(ExpandConstant('{app}')) + '" /E /I /Q /Y /H',
+       '', SW_HIDE, ewWaitUntilTerminated, CodigoIgnorado);
+end;
+
 { Roda ANTES de copiar arquivo nenhum: é aqui que dá para parar o serviço (que
   mantém o node.exe em uso) e desmontar a instalação anterior. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -1097,6 +1410,28 @@ begin
                 'instalador novamente.';
       exit;
     end;
+  end;
+
+  { --- ATUALIZACAO: guarda a versao anterior antes de trocar os arquivos ---
+    So o que a troca sobrescreve: `dist`, `db`, os .mjs e o package.json. O
+    node.exe, o nssm.exe e o node_modules pesam ~200 MB e mudam raramente — e
+    o `.env` e a pasta `logs` nao sao tocados pela copia.
+
+    Se o servico nao subir depois, `DesfazerTroca` devolve estes arquivos. Nao
+    desfaz o BANCO: para isso existe o backup .bak, que e restaurado a mao —
+    reverter migration automaticamente exigiria um "down" por migration que
+    este projeto nao tem. }
+  if EhAtualizar then begin
+    Status('Guardando a versão anterior...');
+    RollbackPasta := ExpandConstant('{app}\.versao-anterior');
+    DelTree(RollbackPasta, True, True, True);
+    CreateDir(RollbackPasta);
+    GuardarParaRollback('dist');
+    GuardarParaRollback('db');
+    GuardarParaRollback('package.json');
+    GuardarParaRollback('start-server.mjs');
+    GuardarParaRollback('db-setup.mjs');
+    GuardarParaRollback('conferir-cadastros.mjs');
   end;
 
   if AntAchou and not EhAtualizar then begin
@@ -1135,10 +1470,10 @@ begin
   if not CriarBanco then
     S := S + '# O banco é criado pelo administrador do SQL Server, não pelo sistema.' + #13#10 +
              'SQLSERVER_CRIAR_BANCO=false' + #13#10;
-  S := S + #13#10 + 'PORT=' + Trim(EdPortaApp.Text) + #13#10;
+  S := S + #13#10 + 'PORT=' + PortaApp + #13#10;
   if UsaNginx then
     S := S + '# Atrás do nginx: escutar só em localhost, para não ser possível' + #13#10 +
-             '# contornar o proxy pela porta ' + Trim(EdPortaApp.Text) + '.' + #13#10 +
+             '# contornar o proxy pela porta ' + PortaApp + '.' + #13#10 +
              'HOST=127.0.0.1' + #13#10;
   S := S + 'HEAP_MB=8192' + #13#10;
   if Trim(PagSmtp.Values[0]) <> '' then
@@ -1176,23 +1511,56 @@ begin
     if i >= 0 then Result := Result + Linhas[i] + #13#10;
 end;
 
+{ Executa o db-setup com as variaveis de ambiente da atualizacao. `Backup` e
+  '1' ou '0' — ver SG_BACKUP_ANTES no db-setup.mjs. }
+procedure RodarDbSetup(const ArqLog, Backup: String; var Code: Integer);
+begin
+  Exec(ExpandConstant('{cmd}'),
+       '/c "set SG_VERSAO={#AppVersion}&& set SG_BACKUP_ANTES=' + Backup + '&& ""' +
+       ExpandConstant('{app}\node.exe') + '" "' + ExpandConstant('{app}\db-setup.mjs') +
+       '" > "' + ArqLog + '" 2>&1"',
+       ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
 procedure ConfigurarBanco();
 var
   Code: Integer;
-  Log: String;
+  ArqLog: String;
 begin
   Status('Configurando o banco de dados...');
-  Log := ExpandConstant('{app}\logs\instalacao-banco.log');
-  Exec(ExpandConstant('{cmd}'),
-       '/c ""' + ExpandConstant('{app}\node.exe') + '" "' + ExpandConstant('{app}\db-setup.mjs') +
-       '" > "' + Log + '" 2>&1"',
-       ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code);
+  ArqLog := ExpandConstant('{app}\logs\instalacao-banco.log');
+
+  { SG_VERSAO nomeia o arquivo de backup; SG_BACKUP_ANTES liga a copia de
+    seguranca antes das migrations (so acontece se houver alguma pendente). }
+  RodarDbSetup(ArqLog, '1', Code);
+
+  { Codigo 3 = o db-setup nao conseguiu o backup e PAROU antes de mexer no
+    banco. E o unico caso em que vale perguntar: o banco esta intacto, e a
+    decisao de seguir sem copia de seguranca e do cliente, nao do instalador.
+
+    Sem esta distincao, quem nao tem permissao de BACKUP DATABASE (comum
+    quando o DBA entrega o banco pronto com db_owner) ficaria travado sem
+    conseguir atualizar. }
+  if Code = 3 then begin
+    if MsgBox('Não foi possível gerar o backup do banco antes de atualizá-lo.' + #13#10 + #13#10 +
+              UltimasLinhas(ArqLog, 8) + #13#10 +
+              'O banco ainda NÃO foi alterado.' + #13#10 + #13#10 +
+              'Continuar a atualização SEM a cópia de segurança? As alterações no banco ' +
+              'não têm como ser desfeitas depois.' + #13#10 + #13#10 +
+              'O recomendado é responder Não, resolver a permissão ou o espaço em disco, ' +
+              'e executar o instalador de novo.',
+              mbError, MB_YESNO or MB_DEFBUTTON2) = IDYES then begin
+      Status('Atualizando o banco sem backup...');
+      RodarDbSetup(ArqLog, '0', Code);
+    end;
+  end;
+
   BancoFalhou := (Code <> 0);
   if BancoFalhou then
     MsgBox('A configuração do banco de dados falhou.' + #13#10 + #13#10 +
-           UltimasLinhas(Log, 12) + #13#10 +
+           UltimasLinhas(ArqLog, 12) + #13#10 +
            'O sistema foi instalado, mas o serviço NÃO será iniciado enquanto isso não ' +
-           'for resolvido. O registro completo está em:' + #13#10 + Log,
+           'for resolvido. O registro completo está em:' + #13#10 + ArqLog,
            mbError, MB_OK);
 end;
 
@@ -1245,9 +1613,44 @@ begin
   end;
   if not ServicoRodando(SERVICO) then begin
     ServicoFalhou := True;
-    MsgBox('O serviço "' + SERVICO + '" foi instalado, mas não entrou em execução.' + #13#10 + #13#10 +
-           'O motivo costuma estar registrado em:' + #13#10 +
-           App + '\logs\servico-err.log', mbError, MB_OK);
+
+    { Numa ATUALIZACAO, servico que nao sobe deixa o cliente sem sistema — e o
+      dele estava funcionando ha cinco minutos. Oferece voltar os arquivos.
+
+      ⚠️ O BANCO nao volta junto: as migrations ja aplicadas continuam. Se a
+      versao anterior nao souber lidar com o schema novo, o caminho e restaurar
+      o .bak, e por isso a mensagem diz onde ele esta. }
+    if EhAtualizar and (RollbackPasta <> '') then begin
+      if MsgBox('A nova versão foi instalada, mas o serviço "' + SERVICO + '" não entrou em ' +
+                'execução.' + #13#10 + #13#10 +
+                'O motivo costuma estar em:' + #13#10 + App + '\logs\servico-err.log' + #13#10 + #13#10 +
+                'Deseja voltar para a versão anterior (' + AntVersao + ')?' + #13#10 + #13#10 +
+                'ATENÇÃO: os arquivos do sistema voltam, mas as alterações já feitas no ' +
+                'BANCO DE DADOS não. Se a versão anterior não funcionar com o banco atualizado, ' +
+                'será preciso restaurar o backup gerado antes desta atualização.',
+                mbError, MB_YESNO) = IDYES then begin
+        Exec(Nssm, 'stop ' + SERVICO, '', SW_HIDE, ewWaitUntilTerminated, Code);
+        DesfazerTroca;
+        Exec(Nssm, 'start ' + SERVICO, '', SW_HIDE, ewWaitUntilTerminated, Code);
+        for i := 1 to 40 do begin
+          if ServicoRodando(SERVICO) then break;
+          Sleep(500);
+        end;
+        if ServicoRodando(SERVICO) then
+          MsgBox('A versão anterior foi restaurada e o serviço está em execução.' + #13#10 + #13#10 +
+                 'O sistema voltou ao estado de antes desta atualização.', mbInformation, MB_OK)
+        else
+          MsgBox('A versão anterior foi restaurada, mas o serviço continua fora do ar.' + #13#10 + #13#10 +
+                 'Verifique:' + #13#10 + App + '\logs\servico-err.log', mbError, MB_OK);
+      end;
+    end else
+      MsgBox('O serviço "' + SERVICO + '" foi instalado, mas não entrou em execução.' + #13#10 + #13#10 +
+             'O motivo costuma estar registrado em:' + #13#10 +
+             App + '\logs\servico-err.log', mbError, MB_OK);
+  end else begin
+    { Deu certo: a copia de rollback (~50 MB) nao precisa ficar ocupando disco
+      na maquina do cliente. O backup do BANCO fica — esse e o que importa. }
+    if RollbackPasta <> '' then DelTree(RollbackPasta, True, True, True);
   end;
 end;
 
@@ -1262,13 +1665,58 @@ begin
   Status('Liberando a porta no firewall do Windows...');
   Exec(ExpandConstant('{sys}\netsh.exe'),
        'advfirewall firewall add rule name="' + REGRA_FW + '" dir=in action=allow protocol=TCP localport=' +
-       Trim(EdPortaApp.Text), '', SW_HIDE, ewWaitUntilTerminated, Code);
+       PortaApp, '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+{ --------------------------------------------------------------------------
+  `.env` numa ATUALIZAÇÃO: preservar, não reescrever.
+
+  O arquivo é do cliente depois da primeira instalação — ele pode ter mexido em
+  SMTP, HEAP_MB, porta, ou acrescentado algo que só o ambiente dele exige.
+  Reescrever a partir das telas apagaria tudo isso em silêncio.
+
+  Aqui só ACRESCENTAMOS as chaves que a versão nova passou a exigir e que ainda
+  não existem no arquivo. Chave que já está lá nunca é tocada, nem para
+  "corrigir" o valor: se está diferente do padrão, é porque alguém quis.
+
+  ⚠️ Ao introduzir uma variável de ambiente nova numa versão futura, a linha
+  correspondente entra AQUI. Sem isso o sistema sobe sem ela na máquina de quem
+  atualizou, e só quem instalou do zero teria a chave.
+  -------------------------------------------------------------------------- }
+procedure ComplementarEnv();
+var
+  Novas, Env: String;
+begin
+  Env := ExpandConstant('{app}\.env');
+  Novas := '';
+
+  { A lista vem GERADA de src/config/variaveis-ambiente.ts. Estava digitada aqui,
+    e era o unico lugar que fazia uma variavel nova chegar em quem ATUALIZA —
+    depender de alguem lembrar de edita-la era o proprio defeito. Agora sai da
+    mesma fonte que o .env.example e o env.modelo, e o `check:env` denuncia se
+    ficar para tras. }
+  ChavesNovasDoEnv(Novas);
+
+  if Novas = '' then exit;
+
+  Status('Complementando a configuração...');
+  { A linha nao pode COMECAR com #13: o pre-processador do Inno le '#' no inicio
+    da linha como diretiva e para com "Unknown preprocessor directive". }
+  SaveStringToFile(Env, '' + #13#10 +
+    '# --- acrescentado pela atualização para a versão {#AppVersion} ---' + #13#10 +
+    Novas, True);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then begin
-    SaveStringToFile(ExpandConstant('{app}\.env'), MontarEnv, False);
+    if EhAtualizar then begin
+      { O `.env` veio junto na pasta e não foi tocado pela cópia (ele não está
+        na seção [Files]). Só completa o que falta. }
+      ComplementarEnv;
+    end else begin
+      SaveStringToFile(ExpandConstant('{app}\.env'), MontarEnv, False);
+    end;
     ProtegerEnv;
     ConfigurarBanco;
     ConfigurarFirewall;

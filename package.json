@@ -17,7 +17,9 @@
     "prep:instalacao": "tsx --env-file=.env scripts/preparar-base-instalacao.ts",
     "check:rf007": "tsx --env-file=.env scripts/verificar-paridade-rf007.ts",
     "gen:seed-config": "tsx scripts/gerar-seed-config.ts",
-    "check:seed-config": "tsx scripts/verificar-seed-config.ts"
+    "check:seed-config": "tsx scripts/verificar-seed-config.ts",
+    "gen:env": "tsx scripts/gerar-env.ts",
+    "check:env": "tsx scripts/verificar-env.ts"
   },
   "engines": {
     "node": ">=20"
