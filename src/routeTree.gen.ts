@@ -18,6 +18,7 @@ import { Route as AppConexosRouteImport } from './routes/_app.conexos'
 import { Route as AppAdministracaoRouteImport } from './routes/_app.administracao'
 import { Route as AppProdutosIndexRouteImport } from './routes/_app.produtos.index'
 import { Route as AppContratosIndexRouteImport } from './routes/_app.contratos.index'
+import { Route as AuthSsoCallbackRouteImport } from './routes/auth.sso.callback'
 import { Route as AppProdutosNovoRouteImport } from './routes/_app.produtos.novo'
 import { Route as AppContratosNovoRouteImport } from './routes/_app.contratos.novo'
 import { Route as AppCadastrosTiposSolicitacaoRouteImport } from './routes/_app.cadastros.tipos-solicitacao'
@@ -81,6 +82,11 @@ const AppContratosIndexRoute = AppContratosIndexRouteImport.update({
   id: '/contratos/',
   path: '/contratos/',
   getParentRoute: () => AppRoute,
+} as any)
+const AuthSsoCallbackRoute = AuthSsoCallbackRouteImport.update({
+  id: '/auth/sso/callback',
+  path: '/auth/sso/callback',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const AppProdutosNovoRoute = AppProdutosNovoRouteImport.update({
   id: '/produtos/novo',
@@ -202,6 +208,7 @@ export interface FileRoutesByFullPath {
   '/cadastros/tipos-solicitacao': typeof AppCadastrosTiposSolicitacaoRoute
   '/contratos/novo': typeof AppContratosNovoRoute
   '/produtos/novo': typeof AppProdutosNovoRoute
+  '/auth/sso/callback': typeof AuthSsoCallbackRoute
   '/contratos/': typeof AppContratosIndexRoute
   '/produtos/': typeof AppProdutosIndexRoute
   '/cadastros/pessoas/novo': typeof AppCadastrosPessoasNovoRoute
@@ -231,6 +238,7 @@ export interface FileRoutesByTo {
   '/cadastros/tipos-solicitacao': typeof AppCadastrosTiposSolicitacaoRoute
   '/contratos/novo': typeof AppContratosNovoRoute
   '/produtos/novo': typeof AppProdutosNovoRoute
+  '/auth/sso/callback': typeof AuthSsoCallbackRoute
   '/contratos': typeof AppContratosIndexRoute
   '/produtos': typeof AppProdutosIndexRoute
   '/cadastros/pessoas/novo': typeof AppCadastrosPessoasNovoRoute
@@ -262,6 +270,7 @@ export interface FileRoutesById {
   '/_app/cadastros/tipos-solicitacao': typeof AppCadastrosTiposSolicitacaoRoute
   '/_app/contratos/novo': typeof AppContratosNovoRoute
   '/_app/produtos/novo': typeof AppProdutosNovoRoute
+  '/auth/sso/callback': typeof AuthSsoCallbackRoute
   '/_app/contratos/': typeof AppContratosIndexRoute
   '/_app/produtos/': typeof AppProdutosIndexRoute
   '/_app/cadastros/pessoas/novo': typeof AppCadastrosPessoasNovoRoute
@@ -293,6 +302,7 @@ export interface FileRouteTypes {
     | '/cadastros/tipos-solicitacao'
     | '/contratos/novo'
     | '/produtos/novo'
+    | '/auth/sso/callback'
     | '/contratos/'
     | '/produtos/'
     | '/cadastros/pessoas/novo'
@@ -322,6 +332,7 @@ export interface FileRouteTypes {
     | '/cadastros/tipos-solicitacao'
     | '/contratos/novo'
     | '/produtos/novo'
+    | '/auth/sso/callback'
     | '/contratos'
     | '/produtos'
     | '/cadastros/pessoas/novo'
@@ -352,6 +363,7 @@ export interface FileRouteTypes {
     | '/_app/cadastros/tipos-solicitacao'
     | '/_app/contratos/novo'
     | '/_app/produtos/novo'
+    | '/auth/sso/callback'
     | '/_app/contratos/'
     | '/_app/produtos/'
     | '/_app/cadastros/pessoas/novo'
@@ -369,6 +381,7 @@ export interface RootRouteChildren {
   AccessDeniedRoute: typeof AccessDeniedRoute
   ChangePasswordRoute: typeof ChangePasswordRoute
   LoginRoute: typeof LoginRoute
+  AuthSsoCallbackRoute: typeof AuthSsoCallbackRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -435,6 +448,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/contratos/'
       preLoaderRoute: typeof AppContratosIndexRouteImport
       parentRoute: typeof AppRoute
+    }
+    '/auth/sso/callback': {
+      id: '/auth/sso/callback'
+      path: '/auth/sso/callback'
+      fullPath: '/auth/sso/callback'
+      preLoaderRoute: typeof AuthSsoCallbackRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_app/produtos/novo': {
       id: '/_app/produtos/novo'
@@ -633,6 +653,7 @@ const rootRouteChildren: RootRouteChildren = {
   AccessDeniedRoute: AccessDeniedRoute,
   ChangePasswordRoute: ChangePasswordRoute,
   LoginRoute: LoginRoute,
+  AuthSsoCallbackRoute: AuthSsoCallbackRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

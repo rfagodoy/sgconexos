@@ -158,6 +158,27 @@ export const loginAction = createServerFn({ method: "POST" })
       throw new Error("Usuário ou senha inválidos.");
     }
     if (!user.active) throw new Error("Usuário inativo. Contate o administrador.");
+
+    // ─── SSO LIGADO: senha local só vale para a conta de emergência ─────────
+    //
+    // A conferência vem DEPOIS do bcrypt de propósito. Recusar antes faria o
+    // tempo de resposta denunciar quais logins são de emergência e quais não —
+    // o mesmo oráculo que o `HASH_DUMMY` fecha para "o login existe?".
+    //
+    // Também vem depois de `active`: uma conta desativada deve dizer que está
+    // desativada, não que "deve entrar pelo provedor".
+    {
+      const { lerSsoConfig } = await import("@/lib/auth/sso-servidor");
+      const { LOGIN_EMERGENCIA } = await import("@/lib/auth/sso-config");
+      const sso = await lerSsoConfig();
+      if (sso.habilitado && login !== LOGIN_EMERGENCIA) {
+        throw new Error(
+          "Este sistema entra pela conta da empresa. Use o botão de login da " +
+            "empresa na tela de entrada.",
+        );
+      }
+    }
+
     await limparFalhasLogin(login);
 
     const profile = await queryOne<{ permissions: string | null }>(
