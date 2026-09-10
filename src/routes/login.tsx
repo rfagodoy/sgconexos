@@ -9,7 +9,7 @@ import { useAuth } from "@/lib/auth";
 import { APP_VERSION } from "@/lib/version";
 
 export const Route = createFileRoute("/login")({
-  head: () => ({ meta: [{ title: "Entrar — SGConexos" }] }),
+  head: () => ({ meta: [{ title: "Entrar — Gestão de Conexos" }] }),
   component: LoginPage,
 });
 

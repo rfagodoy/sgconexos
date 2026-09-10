@@ -11,7 +11,7 @@ import { useAuth } from "@/lib/auth";
 import { usePermissions } from "@/lib/auth/permissions";
 
 export const Route = createFileRoute("/_app/administracao")({
-  head: () => ({ meta: [{ title: "Administração — SGConexos" }] }),
+  head: () => ({ meta: [{ title: "Administração — Gestão de Conexos" }] }),
   component: AdministracaoPage,
 });
 

@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
  * jeito, e o `client_secret` nunca sai de lá.
  */
 export const Route = createFileRoute("/auth/sso/callback")({
-  head: () => ({ meta: [{ title: "Entrando… — SGConexos" }] }),
+  head: () => ({ meta: [{ title: "Entrando… — Gestão de Conexos" }] }),
   component: CallbackSso,
 });
 

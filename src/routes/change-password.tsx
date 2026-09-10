@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/lib/auth";
 
 export const Route = createFileRoute("/change-password")({
-  head: () => ({ meta: [{ title: "Definir senha — SGConexos" }] }),
+  head: () => ({ meta: [{ title: "Definir senha — Gestão de Conexos" }] }),
   component: ChangePasswordPage,
 });
 

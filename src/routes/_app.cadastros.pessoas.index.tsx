@@ -42,7 +42,7 @@ const PAGE_SIZE_ALL = Number.MAX_SAFE_INTEGER;
 const PAGE_SIZES = [25, 50, 100, 250];
 
 export const Route = createFileRoute("/_app/cadastros/pessoas/")({
-  head: () => ({ meta: [{ title: "Pessoas — SGConexos" }] }),
+  head: () => ({ meta: [{ title: "Pessoas — Gestão de Conexos" }] }),
   component: PessoasListPage,
 });
 
