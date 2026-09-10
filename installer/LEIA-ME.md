@@ -152,10 +152,22 @@ Use `/LOG="C:	emp\sg.log"` para registrar o motivo.
 > do zero"** — atualizar mantém a pasta de propósito, para não deixar duas cópias
 > na máquina com o serviço apontando para a errada.
 
-> **Ao criar uma variável de ambiente nova numa versão futura**, acrescente a
-> linha correspondente em `ComplementarEnv` no `sgconexos.iss`. Sem isso o
-> sistema sobe sem ela em quem atualizou, e só quem instala do zero fica com a
-> chave.
+### Criar uma variável de ambiente nova
+
+Declare em **`src/config/variaveis-ambiente.ts`** e rode:
+
+```bash
+npm run gen:env      # regenera .env.example, env.modelo e env-complementar.iss
+npm run check:env    # confere que os 6 lugares continuam de acordo
+```
+
+`desdeVersao` é o campo que faz a variável chegar em **quem atualiza**: o
+instalador acrescenta ao `.env` existente o que ainda não está lá. Sem ele, a
+variável só existiria em instalação nova.
+
+Antes dessa fonte única, uma variável nova precisava ser lembrada em seis
+lugares — e nenhum reclamava se você esquecesse. Hoje três são gerados e três
+são conferidos pelo `check:env`, que falha apontando qual falta onde.
 
 ## Assinatura de código (evita o aviso do SmartScreen)
 

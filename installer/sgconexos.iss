@@ -286,6 +286,12 @@ begin
   end;
 end;
 
+{ Chaves que a atualizacao acrescenta ao .env quando faltarem.
+  GERADO de src/config/variaveis-ambiente.ts por `npm run gen:env`.
+  Fica AQUI, e nao no topo, porque a procedure gerada chama EnvTemChave:
+  no Pascal Script do Inno o que e usado tem de estar declarado antes. }
+#include "env-complementar.iss"
+
 function BancoRemoto(): Boolean;
 begin
   Result := (RbBancoRemoto <> nil) and RbBancoRemoto.Checked;
@@ -1684,10 +1690,12 @@ begin
   Env := ExpandConstant('{app}\.env');
   Novas := '';
 
-  { HEAP_MB nasceu depois da 1.0.0. Sem ela o start-server usa o padrão do Node
-    (bem menor), e a importação de 200 mil linhas estoura a memória. }
-  if not EnvTemChave('HEAP_MB') then
-    Novas := Novas + 'HEAP_MB=8192' + #13#10;
+  { A lista vem GERADA de src/config/variaveis-ambiente.ts. Estava digitada aqui,
+    e era o unico lugar que fazia uma variavel nova chegar em quem ATUALIZA —
+    depender de alguem lembrar de edita-la era o proprio defeito. Agora sai da
+    mesma fonte que o .env.example e o env.modelo, e o `check:env` denuncia se
+    ficar para tras. }
+  ChavesNovasDoEnv(Novas);
 
   if Novas = '' then exit;
 
