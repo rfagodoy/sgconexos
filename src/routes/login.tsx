@@ -9,6 +9,7 @@ import { useAuth } from "@/lib/auth";
 import { APP_VERSION } from "@/lib/version";
 
 export const Route = createFileRoute("/login")({
+  head: () => ({ meta: [{ title: "Entrar — SGConexos" }] }),
   component: LoginPage,
 });
 
@@ -76,7 +77,13 @@ function LoginPage() {
             <p className="mt-1 text-sm text-slate-500">Use suas credenciais de rede corporativa.</p>
           </div>
 
-          <div className="space-y-4">
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!loading) handleLogin();
+            }}
+          >
             {error && (
               <Alert variant="destructive">
                 <AlertCircle className="h-4 w-4" />
@@ -117,11 +124,11 @@ function LoginPage() {
               />
             </div>
 
-            <Button type="button" onClick={handleLogin} className="w-full" disabled={loading}>
+            <Button type="submit" className="w-full" disabled={loading}>
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Entrar
             </Button>
-          </div>
+          </form>
 
           <div className="flex items-center gap-2 text-xs text-slate-400">
             <ShieldCheck className="h-3.5 w-3.5 shrink-0" />

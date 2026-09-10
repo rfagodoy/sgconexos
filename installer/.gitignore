@@ -1,0 +1,6 @@
+# Artefatos de build do instalador (gerados por montar-payload.ps1 / ISCC)
+payload/
+bin/
+_prod/
+Output/
+*.exe

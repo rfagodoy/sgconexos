@@ -1,5 +1,13 @@
 import http from "http";
-import { readFileSync, existsSync, statSync, createReadStream } from "fs";
+import {
+  readFileSync,
+  existsSync,
+  statSync,
+  createReadStream,
+  appendFileSync,
+  mkdirSync,
+  renameSync,
+} from "fs";
 import { join, extname } from "path";
 import { fileURLToPath } from "url";
 import { gzip } from "zlib";
@@ -38,6 +46,69 @@ try {
   }
 } catch {}
 
+// ─── Log em arquivo com rotação ──────────────────────────────────────────────
+// Sem isto, um erro de produção no cliente vive só no console e some quando a
+// janela fecha — indiagnosticável no dia seguinte. Espelha console.log/error em
+// arquivos diários sob logs/, com rotação por tamanho. O stdout continua
+// intacto (o serviço/NSSM ainda o vê).
+const LOG_DIR = join(__dirname, "logs");
+const MAX_LOG_BYTES = 10 * 1024 * 1024;
+try {
+  mkdirSync(LOG_DIR, { recursive: true });
+} catch {}
+function caminhoLogDoDia() {
+  const d = new Date();
+  const dia = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate(),
+  ).padStart(2, "0")}`;
+  return join(LOG_DIR, `sgconexos-${dia}.log`);
+}
+function escreverLog(nivel, args) {
+  try {
+    const p = caminhoLogDoDia();
+    try {
+      if (statSync(p).size > MAX_LOG_BYTES)
+        renameSync(p, p.replace(/\.log$/, `-${Date.now()}.log`));
+    } catch {}
+    const texto = args
+      .map((a) =>
+        typeof a === "string" ? a : a instanceof Error ? (a.stack ?? a.message) : JSON.stringify(a),
+      )
+      .join(" ");
+    appendFileSync(p, `${new Date().toISOString()} [${nivel}] ${texto}\n`);
+  } catch {}
+}
+const _log = console.log.bind(console);
+const _err = console.error.bind(console);
+console.log = (...a) => {
+  _log(...a);
+  escreverLog("INFO", a);
+};
+console.error = (...a) => {
+  _err(...a);
+  escreverLog("ERRO", a);
+};
+process.on("uncaughtException", (e) => console.error("[uncaughtException]", e));
+process.on("unhandledRejection", (e) => console.error("[unhandledRejection]", e));
+
+// ─── Validação de configuração na subida ─────────────────────────────────────
+// Falha CEDO e com mensagem clara se o .env estiver incompleto, em vez de subir
+// "verde" e quebrar só no primeiro acesso ao banco.
+const CONFIG_OBRIGATORIA = ["SQLSERVER_DATABASE", "SQLSERVER_USER", "SQLSERVER_PASSWORD"];
+const configFaltando = CONFIG_OBRIGATORIA.filter((k) => !process.env[k]);
+if (configFaltando.length) {
+  console.error(
+    `[boot] Configuração incompleta: falta(m) ${configFaltando.join(", ")} no .env. ` +
+      `Consulte .env.example.`,
+  );
+  process.exit(1);
+}
+
+let APP_VERSION = "";
+try {
+  APP_VERSION = JSON.parse(readFileSync(join(__dirname, "package.json"), "utf8")).version ?? "";
+} catch {}
+
 const { default: server } = await import("./dist/server/server.js");
 
 const STATIC_DIR = join(__dirname, "dist/client");
@@ -57,10 +128,28 @@ const MIME = {
 
 const PORT = process.env.PORT || 3000;
 
-http
+const servidorHttp = http
   .createServer(async (req, res) => {
-    // Serve arquivos estáticos de dist/client/
     const urlPath = req.url.split("?")[0];
+
+    // Health check: liveness sem autenticação e sem dado sensível, para a TI do
+    // cliente monitorar "está no ar". Responde antes de qualquer outra coisa.
+    if (urlPath === "/health") {
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "application/json");
+      res.setHeader("Cache-Control", "no-store");
+      res.end(
+        JSON.stringify({
+          status: "ok",
+          version: APP_VERSION,
+          uptimeSeg: Math.round(process.uptime()),
+          hora: new Date().toISOString(),
+        }),
+      );
+      return;
+    }
+
+    // Serve arquivos estáticos de dist/client/
     const filePath = join(STATIC_DIR, urlPath);
     if (existsSync(filePath) && statSync(filePath).isFile()) {
       const ext = extname(filePath);
@@ -144,3 +233,13 @@ http
   .listen(PORT, () => {
     console.log(`✓ Servidor rodando em http://localhost:${PORT}`);
   });
+
+// Encerramento gracioso: parar o serviço (NSSM/Windows) não deve cortar uma
+// resposta no meio. Drena as conexões abertas e sai; o teto evita travar.
+for (const sinal of ["SIGTERM", "SIGINT"]) {
+  process.on(sinal, () => {
+    console.log(`[server] ${sinal} recebido — encerrando.`);
+    servidorHttp.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 10_000).unref();
+  });
+}

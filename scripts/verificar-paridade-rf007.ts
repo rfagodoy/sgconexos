@@ -132,7 +132,7 @@ async function main() {
       const entrada = {} as CalculadosInput;
       for (const k of Object.keys(INSUMOS) as (keyof CalculadosInput)[]) {
         const v = row[`in_${k}`];
-        (entrada as Record<string, unknown>)[k] =
+        (entrada as unknown as Record<string, unknown>)[k] =
           typeof v === "number" || v === null || v === undefined ? (v ?? null) : v;
       }
       const ts = computeCalculados(entrada);

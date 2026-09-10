@@ -1,0 +1,152 @@
+# Roteiro de deploy e operação — SGConexos
+
+Guia para instalar, atualizar e operar o SGConexos no servidor Windows do
+cliente. Complementa o `docs/guia-instalacao-requisitos.pdf` (pré-instalação);
+este cobre o **pós**: subir, atualizar, monitorar e diagnosticar.
+
+> Versão do sistema: campo `version` do `package.json` e `src/lib/version.ts`
+> (exibida no login e no rodapé da barra lateral). Mantenha os dois iguais a cada
+> release.
+
+---
+
+## 1. Requisitos no servidor
+
+- **Windows** com **Node.js 20 LTS** (o `package.json` exige `>=20`).
+- **SQL Server 2016+** acessível (local ou em rede), com um login SQL dedicado
+  (recomendado `db_owner` apenas no banco do sistema — evite `sa`).
+- Porta HTTP livre (padrão **3000**, configurável por `PORT`).
+
+## 2. Configuração (`.env`)
+
+Copie `.env.example` para `.env` e preencha. Variáveis obrigatórias
+(o servidor **recusa subir** sem elas, com mensagem clara):
+
+- `SQLSERVER_DATABASE`, `SQLSERVER_USER`, `SQLSERVER_PASSWORD`
+
+Demais (host, porta, encrypt, timeout, SMTP, heap) estão documentadas com
+default no próprio `.env.example`. Em app e banco **em servidores separados**,
+use `SQLSERVER_TRUST_CERT=false` com certificado válido.
+
+## 3. Instalação nova
+
+```powershell
+npm ci                      # instala exatamente o lockfile (reprodutível)
+npm run build               # gera dist/
+npm run db:init             # cria o schema completo (init.sql)
+npm run db:migrate          # aplica migrations e registra em schema_migrations
+npm start                   # sobe em http://localhost:3000
+```
+
+Primeiro acesso: **admin / admin123\*** — o sistema **exige troca de senha** no
+primeiro login. Troque imediatamente.
+
+## 4. Atualização de versão (deploy incremental)
+
+> ⚠️ **Faça backup do banco ANTES de migrar** (passo 4.1). Não há rollback de
+> migration — a recuperação é restaurar o backup.
+
+### 4.1 Backup obrigatório
+
+```sql
+BACKUP DATABASE [sgconexos]
+  TO DISK = 'C:\Backups\sgconexos_pre_deploy.bak'
+  WITH INIT, CHECKSUM, COMPRESSION;
+```
+
+### 4.2 Aplicar
+
+```powershell
+git pull                    # ou copiar a nova versão dos arquivos
+npm ci
+npm run build
+npm run db:migrate          # só aplica o que faltar; idempotente
+# Se 005/006 entraram agora e já há dados, recalcular as colunas materializadas:
+npx tsx --env-file=.env scripts/recalcular-conexos.ts
+```
+
+Reinicie o serviço (seção 5).
+
+### 4.3 Conferência pós-deploy
+
+```powershell
+npm run check:rf007                                   # paridade do cálculo TS × T-SQL
+npx tsx --env-file=.env scripts/verificar-autorizacao.ts
+```
+
+- Abrir `http://localhost:3000/health` → deve responder `{"status":"ok","version":"..."}`.
+- Login funciona e a **versão** aparece no rodapé da barra lateral.
+
+## 5. Rodar como Serviço do Windows (NSSM)
+
+Sem serviço, o app não sobe no boot, não reinicia em queda e morre no logoff.
+Use o [NSSM](https://nssm.cc) (copie `nssm.exe` para o servidor):
+
+```powershell
+# Instala o serviço apontando para o Node e o start-server.mjs
+nssm install SGConexos "C:\Program Files\nodejs\node.exe" "C:\sgconexos\start-server.mjs"
+nssm set SGConexos AppDirectory "C:\sgconexos"
+# Reinício automático em caso de queda
+nssm set SGConexos AppExit Default Restart
+nssm set SGConexos AppRestartDelay 5000
+# Logs do serviço (além dos logs/ que o app já grava) com rotação por tamanho
+nssm set SGConexos AppStdout "C:\sgconexos\logs\servico-out.log"
+nssm set SGConexos AppStderr "C:\sgconexos\logs\servico-err.log"
+nssm set SGConexos AppRotateFiles 1
+nssm set SGConexos AppRotateBytes 10485760
+
+nssm start SGConexos
+```
+
+> **Heap:** rodando sob serviço, prefira passar o heap direto ao Node em vez do
+> re-exec interno. Defina no NSSM `AppParameters` incluindo
+> `--max-old-space-size=8192` **antes** do caminho do script, ou a variável de
+> ambiente `NODE_OPTIONS=--max-old-space-size=8192`, e
+> `__SG_HEAP_RAISED=1` para o `start-server.mjs` não relançar o processo.
+
+Parar/atualizar: `nssm stop SGConexos` (o app encerra de forma graciosa em
+SIGTERM). **Não pare o serviço durante uma importação em massa.**
+
+## 6. Logs
+
+- O app grava tudo do console em `logs/sgconexos-AAAA-MM-DD.log`, com rotação
+  automática ao passar de 10 MB. É o primeiro lugar a olhar num erro de produção.
+- Se rodar sob NSSM, há também `logs/servico-out.log` / `servico-err.log`.
+
+## 7. Health check
+
+`GET /health` (sem autenticação) devolve `200` com versão e uptime enquanto o
+processo está no ar. Use num monitor externo ou load balancer para saber que o
+sistema responde.
+
+## 8. Backup e retenção (recorrente)
+
+- Agende `BACKUP DATABASE` diário (SQL Agent Job ou Tarefa Agendada com
+  `sqlcmd`), com `CHECKSUM`, e **teste o restore** periodicamente — backup que
+  nunca foi restaurado não é backup.
+- Faça backup manual **antes de cada importação em massa** (a aplicação da carga
+  **não é atômica**: uma queda no meio deixa dado parcial; ver a Auditoria e o
+  "Desfazer" da carga).
+
+## 9. Troubleshooting
+
+| Sintoma | Causa provável | Ação |
+|---|---|---|
+| `[boot] Configuração incompleta` | falta variável no `.env` | preencher as SQLSERVER_\* (seção 2) |
+| Serviço não sobe | Node errado, porta ocupada, `.env` ausente | ver `logs/servico-err.log`; conferir `node -v` (≥20) e a porta |
+| Login mostra erro de conexão | SQL Server fora ou credencial errada | testar conexão; conferir host/porta/encrypt no `.env` |
+| "Muitas tentativas de acesso" | 5 senhas erradas no mesmo login | aguardar 15 min ou reiniciar o serviço |
+| `Failed to fetch dynamically imported module` após atualizar | página velha em cache pedindo chunk novo | recarregar com Ctrl+F5; o servidor já manda `no-cache` no HTML |
+| Cálculo divergente após importar | colunas materializadas desatualizadas | `npm run check:rf007`; se acusar, `recalcular-conexos.ts` |
+| Importação travada em "Aplicando" | queda no meio da aplicação | status fica `ERRO_APLICACAO`; usar o "Desfazer" da carga na Auditoria, **não** reimportar |
+
+## 10. Limitações conhecidas (v1.0)
+
+- **Aplicação de importação não é atômica** (fases commitam em separado). A trava
+  de concorrência impede aplicar duas vezes e marca `ERRO_APLICACAO` em falha; a
+  recuperação de carga parcial é o "Desfazer", não repetir.
+- **Valores monetários em `FLOAT`.** O arredondamento por linha é centralizado e
+  validado (`check:rf007`); somas muito grandes podem divergir em centavos.
+  Migração para `DECIMAL` fica para uma versão futura, com revalidação da paridade.
+- **Rate limit de login em memória** (instância única). Reiniciar o serviço zera
+  a contagem.

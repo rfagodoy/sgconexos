@@ -1,0 +1,181 @@
+/**
+ * Gera o PDF do manual de instalação do cliente com a identidade visual.
+ * Lê docs/manual-instalacao-cliente.md, converte e renderiza pelo Playwright
+ * usando o Edge/Chrome instalado (sem baixar browser).
+ *
+ *   node scripts/gerar-pdf-manual.mjs
+ */
+import { readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+
+const raiz = process.cwd();
+const md = readFileSync(join(raiz, "docs", "manual-instalacao-cliente.md"), "utf8");
+const logo = readFileSync(join(raiz, "public", "logo.png")).toString("base64");
+
+// ── Conversão Markdown → HTML (subconjunto usado no manual) ──────────────────
+const esc = (s) =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const inline = (s) =>
+  esc(s)
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>");
+
+function converter(texto) {
+  const linhas = texto.split("\n");
+  const out = [];
+  let i = 0;
+  const fecharLista = (t) => {
+    if (t) out.push(`</${t}>`);
+    return null;
+  };
+  let lista = null;
+
+  while (i < linhas.length) {
+    const l = linhas[i];
+
+    // Tabela (bloco de linhas iniciando com |)
+    if (l.trim().startsWith("|")) {
+      lista = fecharLista(lista);
+      const bloco = [];
+      while (i < linhas.length && linhas[i].trim().startsWith("|")) {
+        bloco.push(linhas[i]);
+        i++;
+      }
+      const linha = (s) => s.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const head = linha(bloco[0]);
+      const corpo = bloco.slice(2); // pula o separador |---|
+      out.push('<table><thead><tr>');
+      for (const c of head) out.push(`<th>${inline(c)}</th>`);
+      out.push("</tr></thead><tbody>");
+      for (const r of corpo) {
+        out.push("<tr>");
+        for (const c of linha(r)) out.push(`<td>${inline(c)}</td>`);
+        out.push("</tr>");
+      }
+      out.push("</tbody></table>");
+      continue;
+    }
+
+    // Cabeçalhos
+    const h = l.match(/^(#{1,4})\s+(.*)$/);
+    if (h) {
+      lista = fecharLista(lista);
+      out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`);
+      i++;
+      continue;
+    }
+
+    // Regra horizontal
+    if (/^---+\s*$/.test(l)) {
+      lista = fecharLista(lista);
+      out.push("<hr/>");
+      i++;
+      continue;
+    }
+
+    // Citação
+    if (l.trim().startsWith(">")) {
+      lista = fecharLista(lista);
+      out.push(`<blockquote>${inline(l.replace(/^\s*>\s?/, ""))}</blockquote>`);
+      i++;
+      continue;
+    }
+
+    // Itens de lista (- , - [ ] , 1. )
+    const li = l.match(/^\s*(?:[-*]|\d+\.)\s+(.*)$/);
+    if (li) {
+      const ordenada = /^\s*\d+\./.test(l);
+      const tipo = ordenada ? "ol" : "ul";
+      if (lista !== tipo) {
+        lista = fecharLista(lista);
+        out.push(`<${tipo}>`);
+        lista = tipo;
+      }
+      let txt = li[1];
+      txt = txt.replace(/^\[ \]\s*/, "☐ ").replace(/^\[[xX]\]\s*/, "☑ ");
+      out.push(`<li>${inline(txt)}</li>`);
+      i++;
+      continue;
+    }
+
+    // Linha em branco / parágrafo
+    if (l.trim() === "") {
+      lista = fecharLista(lista);
+      i++;
+      continue;
+    }
+    lista = fecharLista(lista);
+    out.push(`<p>${inline(l)}</p>`);
+    i++;
+  }
+  fecharLista(lista);
+  return out.join("\n");
+}
+
+const NAVY = "#15233f";
+const ACCENT = "#3a6fd4";
+const corpo = converter(md);
+
+const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"/>
+<style>
+  @page { size: A4; margin: 22mm 16mm 18mm 16mm; }
+  * { box-sizing: border-box; }
+  body { font: 10.5pt/1.5 "Segoe UI", Arial, sans-serif; color: #1e2733; margin: 0; }
+  .capa-faixa { background: ${NAVY}; color: #fff; padding: 18px 22px; border-radius: 8px;
+    display: flex; align-items: center; gap: 16px; margin-bottom: 22px; }
+  .capa-faixa img { height: 46px; }
+  .capa-faixa .t { font-size: 17pt; font-weight: 700; line-height: 1.2; }
+  .capa-faixa .s { font-size: 10pt; opacity: .85; }
+  h1 { display: none; } /* o título vem na faixa */
+  h2 { color: ${NAVY}; font-size: 13.5pt; margin: 20px 0 6px; padding-bottom: 4px;
+    border-bottom: 2px solid ${ACCENT}; break-after: avoid; }
+  h3 { color: ${NAVY}; font-size: 11pt; margin: 14px 0 4px; break-after: avoid; }
+  p { margin: 5px 0; }
+  ul, ol { margin: 5px 0 8px; padding-left: 20px; }
+  li { margin: 2px 0; }
+  code { background: #eef2f8; color: ${NAVY}; padding: 1px 5px; border-radius: 4px;
+    font-family: "Consolas", monospace; font-size: 9.5pt; }
+  strong { color: ${NAVY}; }
+  hr { border: none; border-top: 1px solid #dfe6f0; margin: 14px 0; }
+  blockquote { margin: 8px 0; padding: 8px 12px; background: #f3f7fd;
+    border-left: 3px solid ${ACCENT}; color: #3a4658; font-size: 9.8pt; border-radius: 0 4px 4px 0; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 9.7pt;
+    break-inside: avoid; }
+  th { background: ${NAVY}; color: #fff; text-align: left; padding: 6px 9px; font-weight: 600; }
+  td { padding: 6px 9px; border-bottom: 1px solid #e3e9f2; vertical-align: top; }
+  tr:nth-child(even) td { background: #f7f9fc; }
+</style></head><body>
+  <div class="capa-faixa">
+    <img src="data:image/png;base64,${logo}"/>
+    <div>
+      <div class="t">Sistema de Gestão de Conexos</div>
+      <div class="s">Manual de Instalação</div>
+    </div>
+  </div>
+  ${corpo}
+</body></html>`;
+
+const pdfPath = join(raiz, "docs", "manual-instalacao-cliente.pdf");
+const browser = await chromium.launch({ channel: "msedge" });
+const page = await browser.newPage();
+await page.setContent(html, { waitUntil: "networkidle" });
+await page.pdf({
+  path: pdfPath,
+  format: "A4",
+  printBackground: true,
+  displayHeaderFooter: true,
+  headerTemplate: "<span></span>",
+  footerTemplate:
+    `<div style="width:100%;font-size:8pt;color:#8a96a8;padding:0 16mm;display:flex;justify-content:space-between;">
+       <span>Sistema de Gestão de Conexos — Manual de Instalação</span>
+       <span>Página <span class="pageNumber"></span> de <span class="totalPages"></span></span>
+     </div>`,
+  margin: { top: "22mm", bottom: "18mm", left: "16mm", right: "16mm" },
+});
+if (process.env.PREVIEW_PNG) await page.screenshot({ path: process.env.PREVIEW_PNG, fullPage: true });
+await browser.close();
+console.log(`PDF gerado: ${pdfPath}`);
+process.exit(0);

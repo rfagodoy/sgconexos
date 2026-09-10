@@ -106,6 +106,7 @@ export function createProduto(input: Omit<Produto, "id" | "criadoEm" | "atualiza
 }
 
 export function updateProduto(id: string, patch: Partial<Produto>): Produto | undefined {
+  const original = items.find((p) => p.id === id);
   let updated: Produto | undefined;
   items = items.map((p) => {
     if (p.id !== id) return p;
@@ -114,8 +115,13 @@ export function updateProduto(id: string, patch: Partial<Produto>): Produto | un
   });
   notify();
   if (updated) {
-    upsertProduto({ data: updated }).catch(() => {
-      console.error(`[produtos] failed to update ${id} in DB`);
+    upsertProduto({ data: updated }).catch((e) => {
+      console.error(`[produtos] falha ao gravar ${id}`, e);
+      if (original) {
+        items = items.map((p) => (p.id === id ? original : p));
+        notify();
+      }
+      toast.error("Não foi possível salvar o produto. A alteração foi revertida.");
     });
   }
   return updated;
@@ -131,7 +137,8 @@ export function patchProdutoFields(id: string, patch: Partial<Produto>): Promise
   );
   notify();
   return updateProdutoFields({ data: { id, patch } }).catch((err) => {
-    console.error(`[produtos] failed to patch ${id} in DB`, err);
+    console.error(`[produtos] falha ao gravar campos de ${id}`, err);
+    toast.error("Não foi possível salvar a alteração no produto.");
   });
 }
 
@@ -150,7 +157,8 @@ export function patchLicenciamentoFields(
   );
   notify();
   return updateLicenciamentoFields({ data: { id: licId, patch } }).catch((err) => {
-    console.error(`[produtos] failed to patch licenciamento ${licId} in DB`, err);
+    console.error(`[produtos] falha ao gravar licenciamento ${licId}`, err);
+    toast.error("Não foi possível salvar a alteração no licenciamento.");
   });
 }
 
@@ -169,7 +177,8 @@ export function patchReexibicaoFields(
   );
   notify();
   return updateReexibicaoFields({ data: { id: rxId, patch } }).catch((err) => {
-    console.error(`[produtos] failed to patch reexibição ${rxId} in DB`, err);
+    console.error(`[produtos] falha ao gravar reexibição ${rxId}`, err);
+    toast.error("Não foi possível salvar a alteração na reexibição.");
   });
 }
 
@@ -177,11 +186,13 @@ export function deleteProduto(id: string): void {
   const backup = items.find((p) => p.id === id);
   items = items.filter((p) => p.id !== id);
   notify();
-  deleteProdutoById({ data: { id } }).catch(() => {
+  deleteProdutoById({ data: { id } }).catch((e) => {
+    console.error(`[produtos] falha ao excluir ${id}`, e);
     if (backup) {
       items = [...items, backup];
       notify();
     }
+    toast.error("Não foi possível excluir o produto. Ele foi mantido.");
   });
 }
 

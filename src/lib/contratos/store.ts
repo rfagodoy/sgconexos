@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { toast } from "sonner";
 import type { Contrato } from "./types";
 import { listContratos, upsertContrato, deleteContratoById } from "./actions";
 
@@ -84,6 +85,7 @@ export function createContrato(
 }
 
 export function updateContrato(id: string, patch: Partial<Contrato>): Contrato | undefined {
+  const original = items.find((c) => c.id === id);
   let updated: Contrato | undefined;
   items = items.map((c) => {
     if (c.id !== id) return c;
@@ -92,8 +94,14 @@ export function updateContrato(id: string, patch: Partial<Contrato>): Contrato |
   });
   notify();
   if (updated) {
-    upsertContrato({ data: updated }).catch(() => {
-      console.error(`[contratos] failed to update ${id} in DB`);
+    upsertContrato({ data: updated }).catch((e) => {
+      console.error(`[contratos] falha ao gravar ${id}`, e);
+      // Reverte o otimismo: sem isto o usuário via o dado "salvo" que não gravou.
+      if (original) {
+        items = items.map((c) => (c.id === id ? original : c));
+        notify();
+      }
+      toast.error("Não foi possível salvar o contrato. A alteração foi revertida.");
     });
   }
   return updated;
@@ -103,11 +111,13 @@ export function deleteContrato(id: string): void {
   const backup = items.find((c) => c.id === id);
   items = items.filter((c) => c.id !== id);
   notify();
-  deleteContratoById({ data: { id } }).catch(() => {
+  deleteContratoById({ data: { id } }).catch((e) => {
+    console.error(`[contratos] falha ao excluir ${id}`, e);
     if (backup) {
       items = [...items, backup];
       notify();
     }
+    toast.error("Não foi possível excluir o contrato. Ele foi mantido.");
   });
 }
 

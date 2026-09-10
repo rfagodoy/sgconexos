@@ -88,6 +88,42 @@ const USER_COLUMNS = `
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
+// Proteção contra força bruta. Estado em memória: basta para on-premise de
+// instância única (o sistema roda como um processo Node só). Conta as falhas
+// por login numa janela e bloqueia temporariamente ao estourar o limite.
+const TENTATIVAS_MAX = 5;
+const JANELA_MS = 15 * 60_000;
+const BLOQUEIO_MS = 15 * 60_000;
+const falhasLogin = new Map<string, { fails: number; primeiraEm: number; bloqueadoAte?: number }>();
+
+// Hash bcrypt descartável (senha aleatória, custo 12). Comparar contra ele
+// quando o login NÃO existe iguala o tempo de resposta ao do caminho "login
+// existe, senha errada" — fecha o oráculo de timing que denunciaria quais
+// logins são válidos.
+const HASH_DUMMY = "$2b$12$nh0Arc4FWPqNU2bokaSAx.H/NognAkDjKavu3C9wzkY3HSwaHgtli";
+
+/** Minutos restantes de bloqueio, ou null se liberado. */
+function bloqueioEmMinutos(login: string): number | null {
+  const e = falhasLogin.get(login);
+  if (e?.bloqueadoAte && e.bloqueadoAte > Date.now()) {
+    return Math.max(1, Math.ceil((e.bloqueadoAte - Date.now()) / 60_000));
+  }
+  return null;
+}
+function registrarFalhaLogin(login: string): void {
+  const agora = Date.now();
+  const e = falhasLogin.get(login);
+  if (!e || agora - e.primeiraEm > JANELA_MS) {
+    falhasLogin.set(login, { fails: 1, primeiraEm: agora });
+    return;
+  }
+  e.fails += 1;
+  if (e.fails >= TENTATIVAS_MAX) e.bloqueadoAte = agora + BLOQUEIO_MS;
+}
+function limparFalhasLogin(login: string): void {
+  falhasLogin.delete(login);
+}
+
 export const loginAction = createServerFn({ method: "POST" })
   .validator(z.object({ username: z.string(), password: z.string() }))
   .handler(async ({ data }): Promise<ADUser> => {
@@ -96,6 +132,14 @@ export const loginAction = createServerFn({ method: "POST" })
     rotaPublica();
     const { queryOne } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
+
+    const login = data.username.trim().toLowerCase();
+    const bloqueio = bloqueioEmMinutos(login);
+    if (bloqueio !== null) {
+      throw new Error(
+        `Muitas tentativas de acesso. Tente novamente em ${bloqueio} min ou contate o administrador.`,
+      );
+    }
 
     await ensureDefaultAdmin();
 
@@ -115,14 +159,19 @@ export const loginAction = createServerFn({ method: "POST" })
               must_change_password AS mustChangePassword
          FROM managed_users
         WHERE login = @p0`,
-      [data.username.trim().toLowerCase()],
+      [login],
     );
 
-    if (!user) throw new Error("Usuário não encontrado.");
+    // Compara SEMPRE (mesmo sem usuário, contra o hash descartável) e devolve a
+    // MESMA mensagem para "login não existe" e "senha errada": sem isso, a
+    // resposta e o tempo denunciariam quais logins são válidos.
+    const senhaConfere = await bcrypt.compare(data.password, user?.passwordHash ?? HASH_DUMMY);
+    if (!user || !senhaConfere) {
+      registrarFalhaLogin(login);
+      throw new Error("Usuário ou senha inválidos.");
+    }
     if (!user.active) throw new Error("Usuário inativo. Contate o administrador.");
-
-    const valid = await bcrypt.compare(data.password, user.passwordHash);
-    if (!valid) throw new Error("Senha incorreta.");
+    limparFalhasLogin(login);
 
     const profile = await queryOne<{ permissions: string | null }>(
       `SELECT permissions FROM access_profiles WHERE id = @p0`,
@@ -349,5 +398,10 @@ export const changePasswordAction = createServerFn({ method: "POST" })
         WHERE id = @p0`,
       [s.userId, hash, false, new Date()],
     );
+    // Trocar a senha invalida TODAS as sessões do usuário (o caso típico é "trocei
+    // por suspeita de acesso indevido") e recria a atual — quem trocou continua
+    // logado com um cookie novo; qualquer sessão paralela cai.
+    await revogarSessoesDoUsuario(s.userId);
+    await criarSessao(s.userId);
     return { ok: true };
   });

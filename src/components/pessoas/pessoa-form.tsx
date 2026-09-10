@@ -12,6 +12,7 @@ import { pessoaSchema } from "@/lib/pessoas/schema";
 import { maskCNPJ, maskCPF, maskCelular, maskFixo } from "@/lib/pessoas/validators";
 import { TIPO_CADASTRO_LABEL, type Pessoa, type TipoCadastro } from "@/lib/pessoas/types";
 import { createPessoa, updatePessoa } from "@/lib/pessoas/store";
+import { focarPrimeiroErro } from "@/lib/focar-erro";
 
 interface PessoaFormProps {
   initial?: Pessoa;
@@ -116,6 +117,7 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
       setErrors(fieldErrors);
       setSubmitting(false);
       toast.error("Verifique os campos destacados.");
+      focarPrimeiroErro(Object.keys(fieldErrors));
       return;
     }
 

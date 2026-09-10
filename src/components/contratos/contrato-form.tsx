@@ -24,6 +24,7 @@ import {
 } from "@/lib/contratos/types";
 import { contratoSchema } from "@/lib/contratos/schema";
 import { createContrato, updateContrato } from "@/lib/contratos/store";
+import { focarPrimeiroErro } from "@/lib/focar-erro";
 
 interface Props {
   initial?: Contrato;
@@ -213,6 +214,7 @@ export function ContratoForm({ initial, mode }: Props) {
       setErrors(fieldErrors);
       setSubmitting(false);
       toast.error("Verifique os campos destacados.");
+      focarPrimeiroErro(Object.keys(fieldErrors));
       return;
     }
 
