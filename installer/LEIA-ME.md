@@ -85,17 +85,77 @@ uma reinstalação futura já vem preenchida). **O banco de dados NÃO é apagad
 
 ## Atualização de versão
 
-Rode o `setup.exe` novo por cima e escolha **"Atualizar a instalação existente"**
-na primeira tela: ele para o serviço, atualiza os arquivos na mesma pasta,
-mantém o `.env` e o `db-setup.mjs` aplica só as migrations que faltarem (o schema
-não é recriado). Funciona também sobre uma **instalação manual** (`C:\SGConexos`),
-que não aparece em "Adicionar ou remover programas" e é detectada pelo serviço.
-Não há backup automático da pasta anterior. **Faça backup do banco antes**
-(ver `docs/operacao-deploy.md`).
+**Rode o `setup.exe` da versão nova. Só isso.** Ele detecta a instalação, e a
+atualização vira: *tela de boas-vindas → confirmar → instalar*. Nenhuma pergunta
+sobre banco é refeita — nem a senha, que o instalador não teria como
+pré-preencher.
+
+Funciona também sobre uma **instalação manual** (`C:\SGConexos`), que não aparece
+em "Adicionar ou remover programas" e é detectada pelo serviço.
+
+O que ele faz, em ordem:
+
+1. **Confere a versão.** Igual pede confirmação (é o caso de reparar arquivos);
+   mais antiga avisa em vermelho e exige confirmação explícita — ver o porquê
+   abaixo.
+2. **Para o serviço** e espera ele parar, senão o `node.exe` fica em uso.
+3. **Guarda a versão atual** em `.versao-anterior\` (só `dist`, `db` e os
+   `.mjs` — cerca de 50 MB; `node.exe` e `node_modules` não mudam).
+4. **Troca os arquivos.** O `.env` e a pasta `logs\` não são tocados: não estão
+   no pacote copiado.
+5. **Faz backup do banco** — só se houver migration pendente, com
+   `BACKUP DATABASE ... WITH COMPRESSION`.
+6. **Aplica as migrations pendentes** e repõe cadastros que faltarem.
+7. **Complementa o `.env`** com as chaves que a versão nova passou a exigir. As
+   que já existem nunca são alteradas.
+8. **Sobe o serviço.** Se não subir, oferece **voltar para a versão anterior**.
+9. Deu certo, apaga o `.versao-anterior\`.
+
+### Onde fica o backup do banco
+
+No **servidor do SQL Server**, não na máquina do instalador — importante quando o
+banco é remoto: é lá que o espaço em disco precisa existir e é lá que o arquivo
+deve ser procurado. Nome:
+`<banco>_antes_de_<versão>_<AAAAMMDDHHMMSS>.bak`.
+
+Se o backup falhar (falta a permissão `BACKUP DATABASE`, ou espaço), o instalador
+**para antes de tocar no banco** e pergunta se você quer seguir sem cópia de
+segurança. O recomendado é responder Não, resolver, e rodar de novo.
+
+### Por que instalar uma versão mais antiga é perigoso
+
+Os **arquivos** voltam, mas as **migrations já aplicadas não** — `schema_migrations`
+só registra o que foi aplicado, não como desfazer. O resultado é o programa antigo
+lendo um banco novo, que falha longe da causa. Se precisar mesmo voltar, restaure
+o `.bak` junto.
+
+O mesmo vale para o rollback automático do passo 8: ele devolve os **arquivos**,
+não o banco.
+
+### Atualização silenciosa (script, GPO)
+
+```
+sgconexos-setup-1.0.2.exe /VERYSILENT
+```
+
+Só serve para **atualizar** — instalação nova precisa de servidor, banco, usuário
+e senha, que não existem em lugar nenhum ainda. Aborta com código de saída ≠ 0,
+sem instalar nada, quando:
+
+- não há instalação anterior na máquina;
+- o `.env` não foi encontrado;
+- a versão instalada é igual ou mais nova que a do pacote.
+
+Use `/LOG="C:	emp\sg.log"` para registrar o motivo.
 
 > Para trocar a pasta ou o disco, use **"Remover a instalação anterior e instalar
 > do zero"** — atualizar mantém a pasta de propósito, para não deixar duas cópias
 > na máquina com o serviço apontando para a errada.
+
+> **Ao criar uma variável de ambiente nova numa versão futura**, acrescente a
+> linha correspondente em `ComplementarEnv` no `sgconexos.iss`. Sem isso o
+> sistema sobe sem ela em quem atualizou, e só quem instala do zero fica com a
+> chave.
 
 ## Assinatura de código (evita o aviso do SmartScreen)
 
