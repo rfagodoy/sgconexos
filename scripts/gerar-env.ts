@@ -17,6 +17,7 @@
  */
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   GRUPOS,
   VARIAVEIS,
@@ -116,43 +117,52 @@ function montarComplementarIss(): string {
   return out.join("\r\n");
 }
 
+/**
+ * Monta o conteúdo dos três arquivos SEM escrever.
+ *
+ * Exportado para o `check:env` comparar sem tocar em nada: um verificador que
+ * reescreve arquivos como efeito colateral confunde diff, CI e quem estava
+ * olhando o repositório. E usar a mesma função evita a segunda implementação do
+ * formato, que divergiria com o tempo.
+ */
+export function montarTudo(): Record<string, string> {
+  const saida: Record<string, string> = {};
+
+  saida[CAMINHOS.exemplo] = montarArquivoEnv(
+    [
+      "SGConexos — variáveis de ambiente (referência de desenvolvimento)",
+      "",
+      "Copie para `.env` e ajuste. Este arquivo lista TODAS as variáveis, inclusive",
+      "as de ajuste fino que não aparecem nos modelos de instalação.",
+    ],
+    "exemplo",
+  );
+
+  saida[CAMINHOS.modelo] = montarArquivoEnv(
+    [
+      "SGConexos — configuração da instalação",
+      "",
+      "Renomeie este arquivo para  .env  (com o ponto na frente, sem extensão) e",
+      "coloque-o na pasta da aplicação, ao lado de start-server.mjs.",
+      "",
+      "⚠️ Este arquivo contém a SENHA do banco. Restrinja o acesso à pasta a",
+      "   Administradores e à conta que roda o serviço; não o versione nem o",
+      "   envie por e-mail.",
+      "",
+      "O serviço RECUSA subir se faltar SQLSERVER_DATABASE, SQLSERVER_USER ou",
+      "SQLSERVER_PASSWORD — a mensagem aparece em logs\\servico-err.log.",
+    ],
+    "modelo-manual",
+  );
+
+  saida[CAMINHOS.complementar] = montarComplementarIss();
+  return saida;
+}
+
 function main() {
-  writeFileSync(
-    CAMINHOS.exemplo,
-    montarArquivoEnv(
-      [
-        "SGConexos — variáveis de ambiente (referência de desenvolvimento)",
-        "",
-        "Copie para `.env` e ajuste. Este arquivo lista TODAS as variáveis, inclusive",
-        "as de ajuste fino que não aparecem nos modelos de instalação.",
-      ],
-      "exemplo",
-    ),
-    "utf8",
-  );
-
-  writeFileSync(
-    CAMINHOS.modelo,
-    montarArquivoEnv(
-      [
-        "SGConexos — configuração da instalação",
-        "",
-        "Renomeie este arquivo para  .env  (com o ponto na frente, sem extensão) e",
-        "coloque-o na pasta da aplicação, ao lado de start-server.mjs.",
-        "",
-        "⚠️ Este arquivo contém a SENHA do banco. Restrinja o acesso à pasta a",
-        "   Administradores e à conta que roda o serviço; não o versione nem o",
-        "   envie por e-mail.",
-        "",
-        "O serviço RECUSA subir se faltar SQLSERVER_DATABASE, SQLSERVER_USER ou",
-        "SQLSERVER_PASSWORD — a mensagem aparece em logs\\servico-err.log.",
-      ],
-      "modelo-manual",
-    ),
-    "utf8",
-  );
-
-  writeFileSync(CAMINHOS.complementar, montarComplementarIss(), "utf8");
+  for (const [caminho, conteudo] of Object.entries(montarTudo())) {
+    writeFileSync(caminho, conteudo, "utf8");
+  }
 
   console.log(`✓ .env.example                    (${VARIAVEIS.length} variáveis)`);
   console.log(
@@ -163,4 +173,13 @@ function main() {
   );
 }
 
-main();
+/*
+ * ⚠️ Só executa quando chamado direto (`npm run gen:env`).
+ *
+ * Sem esta guarda, o `check:env` — que importa `montarTudo` daqui — disparava o
+ * `main()` no import e REESCREVIA os três arquivos. Um verificador que altera o
+ * repositório é pior do que nenhum: some com o diff que a pessoa estava olhando
+ * e faz o CI acusar mudanças que ele mesmo criou.
+ */
+const executadoDireto = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+if (executadoDireto) main();

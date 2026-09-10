@@ -9,7 +9,7 @@
  *   GERADOS  — `.env.example`, `env.modelo` e `env-complementar.iss` têm de ser
  *              idênticos ao que `gen:env` produziria agora. Difere = alguém
  *              editou o arquivo gerado à mão, ou mexeu na fonte e esqueceu de
- *              regenerar.
+ *              regenerar. Nada é reescrito aqui: o check só lê.
  *
  *   ESCRITOS À MÃO — `CONFIG_OBRIGATORIA` no `start-server.mjs`, o
  *              `1-instalar-app.ps1` do kit manual e o `MontarEnv` do
@@ -20,9 +20,9 @@
  * Sai com código 1 quando algo diverge, para travar o CI e a publicação.
  */
 import { readFileSync, existsSync } from "node:fs";
-import { execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { VARIAVEIS, OBRIGATORIAS } from "../src/config/variaveis-ambiente";
+import { montarTudo } from "./gerar-env";
 
 const RAIZ = process.cwd();
 const problemas: string[] = [];
@@ -31,42 +31,39 @@ function conferir(condicao: boolean, mensagem: string) {
   if (!condicao) problemas.push(mensagem);
 }
 
+/**
+ * Compara ignorando quebra de linha.
+ *
+ * ⚠️ Com `core.autocrlf=true` — o padrão no Windows — o git deixa CRLF no disco,
+ * e o gerador escreve LF. Comparar byte a byte acusaria os três arquivos como
+ * desatualizados logo depois de um checkout limpo, e o aviso perderia o valor
+ * por ser sempre falso.
+ */
+function mesmoConteudo(a: string, b: string): boolean {
+  const lf = (s: string) => s.split("\r\n").join("\n");
+  return lf(a) === lf(b);
+}
+
 // ─── 1. Os três arquivos gerados ─────────────────────────────────────────────
-// Regenera num diretório temporário e compara, em vez de reimplementar o
-// formato aqui: duas implementações do mesmo formato divergiriam com o tempo, e
-// o verificador passaria a aprovar o que o gerador não produz.
+// Usa a MESMA função do gerador, sem escrever nada: reimplementar o formato aqui
+// criaria uma segunda versão que divergiria com o tempo, e o verificador
+// passaria a aprovar o que o gerador não produz. E um `check` que reescreve
+// arquivos como efeito colateral confunde diff, CI e quem está olhando o
+// repositório.
 function conferirGerados() {
-  const alvos = [
-    { caminho: join(RAIZ, ".env.example"), rotulo: ".env.example" },
-    {
-      caminho: join(RAIZ, "installer", "manual", "env.modelo"),
-      rotulo: "installer/manual/env.modelo",
-    },
-    {
-      caminho: join(RAIZ, "installer", "env-complementar.iss"),
-      rotulo: "installer/env-complementar.iss",
-    },
-  ];
-
-  const antes = alvos.map((a) => (existsSync(a.caminho) ? readFileSync(a.caminho, "utf8") : null));
-
-  execFileSync("npx", ["tsx", join("scripts", "gerar-env.ts")], {
-    cwd: RAIZ,
-    stdio: "pipe",
-    shell: process.platform === "win32",
-  });
-
-  alvos.forEach((a, i) => {
-    const depois = existsSync(a.caminho) ? readFileSync(a.caminho, "utf8") : null;
-    if (antes[i] === null) {
-      problemas.push(`${a.rotulo} não existia — foi gerado agora. Confira e comite.`);
-    } else if (antes[i] !== depois) {
+  for (const [caminho, esperado] of Object.entries(montarTudo())) {
+    const rotulo = relative(RAIZ, caminho).split("\\").join("/");
+    if (!existsSync(caminho)) {
+      problemas.push(`${rotulo} não existe. Rode \`npm run gen:env\`.`);
+      continue;
+    }
+    if (!mesmoConteudo(readFileSync(caminho, "utf8"), esperado)) {
       problemas.push(
-        `${a.rotulo} estava DESATUALIZADO em relação a variaveis-ambiente.ts ` +
-          `(foi regenerado agora; confira o diff e comite).`,
+        `${rotulo} está DESATUALIZADO em relação a variaveis-ambiente.ts. ` +
+          `Rode \`npm run gen:env\` e comite.`,
       );
     }
-  });
+  }
 }
 
 // ─── 2. start-server.mjs: as obrigatórias ────────────────────────────────────
