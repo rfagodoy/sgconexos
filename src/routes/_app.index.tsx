@@ -1,7 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import {
-  LayoutDashboard,
   Link2,
   FileText,
   Package,
@@ -72,21 +71,21 @@ function InicioPage() {
   });
 
   return (
-    <div className="space-y-8">
-      {/* ── Hero ──────────────────────────────────────────────────────────── */}
-      <header className="relative overflow-hidden rounded-2xl border border-border/60 bg-gradient-to-br from-primary/10 via-primary/5 to-transparent p-6">
-        <div className="pointer-events-none absolute -right-8 -top-10 h-40 w-40 rounded-full bg-primary/10 blur-3xl" />
-        <div className="relative flex items-center gap-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary/15 text-primary shadow-sm">
-            <LayoutDashboard className="h-6 w-6" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">
-              {saudacao}, {user?.displayName?.split(" ")[0] ?? "bem-vindo"} 👋
-            </h1>
-            <p className="mt-0.5 text-sm capitalize text-muted-foreground">{hoje}</p>
-          </div>
-        </div>
+    <div className="space-y-4">
+      {/*
+        A saudação virou UMA LINHA.
+        Era um bloco de ~110px com degradê, borda, halo desfocado e um ícone de
+        48px — desenho de página inicial de produto, numa tela que o usuário abre
+        dez vezes por dia e usa para conferir número. O cabeçalho flutuante logo
+        acima já diz "Início", então o ícone e o título repetiam o que estava a
+        30px de distância. O que sobrou é o que só existe aqui: o nome de quem
+        entrou e a data.
+      */}
+      <header className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+        <h1 className="text-base font-semibold tracking-tight text-foreground">
+          {saudacao}, {user?.displayName?.split(" ")[0] ?? "bem-vindo"} 👋
+        </h1>
+        <p className="text-xs capitalize text-muted-foreground">{hoje}</p>
       </header>
 
       {erro && (
@@ -101,7 +100,7 @@ function InicioPage() {
 
       {/* ── Conexos ───────────────────────────────────────────────────────── */}
       <Section title="Conexos" action={{ to: "/conexos", label: "Ver todos" }}>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
           <StatCard
             href="/conexos"
             label="Total de conexos"
@@ -111,8 +110,8 @@ function InicioPage() {
             loading={loading}
           >
             {data.total > 0 && (
-              <div className="space-y-1.5">
-                <div className="flex h-2 overflow-hidden rounded-full bg-muted">
+              <div className="space-y-1">
+                <div className="flex h-1.5 overflow-hidden rounded-full bg-muted">
                   <div className="bg-violet-500" style={{ width: `${pct(data.venda)}%` }} />
                   <div className="bg-amber-500" style={{ width: `${pct(data.reexibicao)}%` }} />
                 </div>
@@ -158,7 +157,7 @@ function InicioPage() {
 
       {/* ── Financeiro ────────────────────────────────────────────────────── */}
       <Section title="Financeiro" icon={TrendingUp}>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard
             label="Total a pagar – Reexibição"
             value={fmtMoneyBR(data.totalPagarReex)}
@@ -181,7 +180,7 @@ function InicioPage() {
             loading={loading}
           >
             <div className="space-y-1">
-              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                 <div
                   className="h-full rounded-full bg-emerald-500 transition-all duration-1000"
                   style={{ width: `${Math.min(pctPago, 100)}%` }}
@@ -204,7 +203,7 @@ function InicioPage() {
 
       {/* ── Cadastros ─────────────────────────────────────────────────────── */}
       <Section title="Cadastros">
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-2.5 sm:grid-cols-3">
           <StatCard
             href="/contratos"
             label="Contratos"
@@ -271,7 +270,7 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <section className="space-y-3">
+    <section className="space-y-2">
       <div className="flex items-center justify-between">
         <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           {Icon && <Icon className="h-3.5 w-3.5" />}
@@ -310,28 +309,45 @@ function StatCard({
 }) {
   const a = ACCENT[accent];
   const inner = (
-    <Card className="group relative h-full overflow-hidden border-border/60 transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-lg">
-      <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r to-transparent ${a.grad}`} />
-      <div className="flex h-full flex-col p-4">
-        <div className="flex items-start justify-between">
+    /*
+      O cartão perdeu ~34px de altura, e quase tudo veio de respiro, não de
+      conteúdo: ícone 36→28, rótulo e número na MESMA linha do ícone (eram três
+      blocos empilhados), respiro interno 16→10.
+
+      O `-translate-y` e a sombra grande no hover saíram junto: levantar o cartão
+      do chão é gesto de cartão de vitrine, e numa tela de conferir número o
+      movimento chama atenção para o lugar errado. A borda ao passar o mouse
+      continua — ela diz "isto é clicável" sem mexer no layout.
+
+      A faixa de cor no topo afinou de 4px para 2px: ela codifica a origem
+      (venda/reexibição/pago), então fica; só não precisa de 4px para isso.
+    */
+    <Card className="group relative h-full overflow-hidden transition-colors duration-150 hover:border-primary/40">
+      <div className={`absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r to-transparent ${a.grad}`} />
+      <div className="flex h-full flex-col p-2.5">
+        <div className="flex items-center gap-2">
           <div
-            className={`flex h-9 w-9 items-center justify-center rounded-xl ${a.badge} transition-transform group-hover:scale-110`}
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${a.badge}`}
           >
-            {Icon && <Icon className="h-5 w-5" />}
+            {Icon && <Icon className="h-4 w-4" />}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[11px] font-medium leading-tight text-muted-foreground">
+              {label}
+            </p>
+            {loading ? (
+              <div className="mt-0.5 h-5 w-20 animate-pulse rounded bg-muted" />
+            ) : (
+              <p className="truncate text-lg font-bold leading-tight tabular-nums tracking-tight text-foreground">
+                {value}
+              </p>
+            )}
           </div>
           {href && (
-            <ArrowRight className="h-4 w-4 text-muted-foreground/30 transition-all group-hover:translate-x-0.5 group-hover:text-primary" />
+            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/30 transition-colors group-hover:text-primary" />
           )}
         </div>
-        <p className="mt-3 text-xs font-medium text-muted-foreground">{label}</p>
-        {loading ? (
-          <div className="mt-1.5 h-7 w-24 animate-pulse rounded bg-muted" />
-        ) : (
-          <p className="mt-0.5 text-2xl font-bold tabular-nums tracking-tight text-foreground">
-            {value}
-          </p>
-        )}
-        {children && <div className="mt-auto pt-3">{children}</div>}
+        {children && <div className="mt-auto pt-2">{children}</div>}
       </div>
     </Card>
   );
@@ -348,7 +364,7 @@ function StatCard({
 function Bar({ pct, color, caption }: { pct: number; color: string; caption: string }) {
   return (
     <div className="space-y-1">
-      <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
         <div
           className={`h-full rounded-full ${color} transition-all duration-1000`}
           style={{ width: `${Math.min(pct, 100)}%` }}

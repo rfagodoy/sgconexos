@@ -96,6 +96,46 @@
   --sidebar-accent-foreground: oklch(0.96 0.010 260);
   --sidebar-border: oklch(0.22 0.075 262);
   --sidebar-ring: oklch(0.60 0.18 262);
+
+  /* ─── VIDRO ────────────────────────────────────────────────────────────────
+     Material translúcido no estilo do iOS 26: a superfície deixa ver o que
+     está atrás, ganha um realce claro na borda de CIMA (é ele que faz parecer
+     material, não a transparência) e uma sombra larga e baixa.
+
+     ⚠️ Vidro só existe porque há degradê atrás. Sobre o fundo liso que este
+     sistema tinha, `backdrop-filter` não tem o que refratar e a superfície vira
+     cinza fosco — por isso `--mesh-*` abaixo e o fundo pintado em `body`.
+
+     As opacidades são altas de propósito nas superfícies que carregam DADO
+     (cartão, cabeçalho da grade): abaixo destes valores o contraste do texto
+     passa a depender de por onde o degradê passa, e a coluna de valor a pagar
+     é a que menos pode ficar dúbia. */
+  --vidro-desfoque: 28px;
+  --vidro-satura: 195%;
+  --vidro-spec: oklch(1 0 0 / 0.55);          /* realce da borda superior */
+  --vidro-spec-baixo: oklch(0.30 0.06 262 / 0.10);
+  --vidro-borda: oklch(1 0 0 / 0.30);
+  --vidro-sombra: oklch(0.22 0.075 262 / 0.16);
+
+  --vidro-lateral: oklch(0.22 0.075 262 / 0.62);
+  --vidro-topo: oklch(0.22 0.075 262 / 0.55);
+  --vidro-cartao: oklch(1 0 0 / 0.58);
+  --vidro-controle: oklch(1 0 0 / 0.40);
+  --vidro-cabecalho: oklch(1 0 0 / 0.42);
+  /* Versão OPACA do cabeçalho, para as colunas FIXAS.
+     Elas deslizam por cima das demais na rolagem horizontal: translúcidas,
+     deixam ver o rótulo da coluna que passa por baixo, e os dois textos se
+     sobrepõem. É o mesmo motivo pelo qual a célula fixa do corpo é `bg-card`. */
+  --vidro-cabecalho-fixo: oklch(0.962 0.008 250);
+  /* Azul do sistema em alfa baixo, não branco: sobre o degradê claro o branco
+     translúcido some, e a grade perde a alternância que orienta a leitura ao
+     percorrer uma linha de 100 colunas. */
+  --vidro-zebra: oklch(0.45 0.06 258 / 0.10);
+
+  /* Degradê do fundo. Substitui o `--background` liso como superfície do app. */
+  --mesh-1: oklch(0.70 0.14 252 / 0.52);
+  --mesh-2: oklch(0.80 0.10 214 / 0.44);
+  --mesh-3: oklch(0.86 0.08 62 / 0.44);
 }
 
 .dark {
@@ -131,6 +171,25 @@
   --sidebar-accent-foreground: oklch(0.984 0.003 247.858);
   --sidebar-border: oklch(0.208 0.042 265.755);
   --sidebar-ring: oklch(0.551 0.027 264.364);
+
+  /* No escuro o vidro é fumê, não branco esmaecido — e o degradê precisa de
+     mais força, porque o mesmo alfa some contra fundo escuro. */
+  --vidro-spec: oklch(1 0 0 / 0.20);
+  --vidro-spec-baixo: oklch(0 0 0 / 0.22);
+  --vidro-borda: oklch(1 0 0 / 0.13);
+  --vidro-sombra: oklch(0 0 0 / 0.42);
+
+  --vidro-lateral: oklch(0.208 0.042 265.755 / 0.62);
+  --vidro-topo: oklch(0.208 0.042 265.755 / 0.55);
+  --vidro-cartao: oklch(0.24 0.04 264 / 0.52);
+  --vidro-controle: oklch(0.30 0.04 264 / 0.42);
+  --vidro-cabecalho: oklch(0.27 0.04 264 / 0.40);
+  --vidro-cabecalho-fixo: oklch(0.262 0.04 264);
+  --vidro-zebra: oklch(1 0 0 / 0.05);
+
+  --mesh-1: oklch(0.70 0.14 252 / 0.62);
+  --mesh-2: oklch(0.80 0.10 214 / 0.56);
+  --mesh-3: oklch(0.86 0.08 62 / 0.46);
 }
 
 @layer base {
@@ -165,7 +224,16 @@
   }
 
   body {
+    /* O degradê é fixo em relação à viewport (`background-attachment: fixed`):
+       preso ao documento, ele rolaria junto e o vidro mostraria uma faixa
+       diferente a cada rolagem — o material passaria a "piscar" ao rolar. */
     background-color: var(--color-background);
+    background-image:
+      radial-gradient(120% 90% at 12% -10%, var(--mesh-1), transparent 62%),
+      radial-gradient(100% 80% at 92% 8%, var(--mesh-2), transparent 64%),
+      radial-gradient(110% 95% at 62% 112%, var(--mesh-3), transparent 62%);
+    background-attachment: fixed;
+    background-repeat: no-repeat;
     color: var(--color-foreground);
   }
 
@@ -186,6 +254,77 @@
 }
 
 @layer utilities {
+  /*
+   * Superfície de vidro. Uma receita, um lugar.
+   *
+   * Quem usa escolhe só a COR de fundo (`--vidro-cartao`, `--vidro-lateral`, …);
+   * desfoque, realce da borda e sombra vêm daqui, para as superfícies não
+   * divergirem entre si com o tempo.
+   *
+   * `-webkit-backdrop-filter` fica junto: sem ele o efeito não aparece no
+   * Safari/iPad, que é onde o cliente mais provavelmente vai abrir isto fora
+   * do desktop.
+   */
+  /*
+   * ⚠️ CUSTO. `backdrop-filter` obriga o navegador a recompor a região borrada a
+   * cada quadro em que o que está ATRÁS dela muda. Três regras que vieram da
+   * implementação e valem manter:
+   *
+   *   1. Não aninhar. Uma superfície de vidro dentro de outra paga duas
+   *      composições e não muda um pixel — foi o caso das células fixas do
+   *      cabeçalho da grade.
+   *   2. A superfície GRANDE não precisa de desfoque. A caixa da grade usa só
+   *      a cor translúcida; o desfoque fica no cabeçalho e no rodapé, que são
+   *      faixas. Borrar a área inteira da tabela custaria caro e mudaria pouco.
+   *   3. O que rola é o caro. O cabeçalho fixo da grade é a única superfície
+   *      borrada com conteúdo passando por baixo — é o primeiro lugar a olhar
+   *      se a rolagem engasgar em máquina fraca.
+   */
+  .vidro {
+    backdrop-filter: blur(var(--vidro-desfoque)) saturate(var(--vidro-satura));
+    -webkit-backdrop-filter: blur(var(--vidro-desfoque)) saturate(var(--vidro-satura));
+    border: 1px solid var(--vidro-borda);
+    box-shadow:
+      inset 0 1px 0 var(--vidro-spec),
+      inset 0 -1px 0 var(--vidro-spec-baixo),
+      0 8px 26px var(--vidro-sombra);
+  }
+
+  /* Superfície de vidro SEM borda própria — para quem já está dentro de um
+     recorte arredondado (cabeçalho e rodapé da grade dentro do cartão). */
+  .vidro-interno {
+    backdrop-filter: blur(14px) saturate(160%);
+    -webkit-backdrop-filter: blur(14px) saturate(160%);
+    box-shadow: inset 0 1px 0 var(--vidro-spec);
+  }
+
+  /*
+   * Desliga o vidro quando o sistema pede menos movimento/efeito, quando o
+   * navegador não suporta `backdrop-filter`, e na impressão.
+   *
+   * Sem este bloco, um navegador sem suporte renderiza a superfície com a cor
+   * translúcida CRUA e sem desfoque — o texto da grade fica sobre o degradê,
+   * direto. É o pior resultado possível, e acontece em silêncio.
+   */
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .vidro,
+    .vidro-interno {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      background-color: var(--color-card);
+    }
+  }
+
+  @media print {
+    .vidro,
+    .vidro-interno {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      background-color: #fff;
+      box-shadow: none;
+    }
+  }
+
   .title-gradient {
     background: linear-gradient(
       135deg,

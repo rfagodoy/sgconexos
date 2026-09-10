@@ -1,7 +1,7 @@
 // src/components/app-sidebar.tsx
 
 import { Link, useRouterState } from "@tanstack/react-router";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import {
   FolderKanban,
   FileText,
@@ -138,6 +138,30 @@ const adminItems: NavItem[] = [
   },
 ];
 
+/**
+ * Rótulo do menu que revela o texto inteiro ao passar o mouse — mas só quando
+ * ele está de fato cortado.
+ *
+ * O `title` fixo em todo item faria o navegador mostrar uma dica também no que
+ * já se lê inteiro, e uma dica que repete o que está na tela é ruído. A medição
+ * é uma leitura de layout por item, feita no `ref` (ou seja, uma vez, quando o
+ * nó entra) — não custa nada em rolagem nem em render.
+ *
+ * ⚠️ A medição depende da largura do menu. Se ela virar ajustável, isto precisa
+ * remedir — hoje `SIDEBAR_WIDTH` é constante.
+ */
+function RotuloMenu({ texto }: { texto: string }) {
+  const [cortado, setCortado] = useState(false);
+  const medir = useCallback((el: HTMLSpanElement | null) => {
+    if (el) setCortado(el.scrollWidth > el.clientWidth + 1);
+  }, []);
+  return (
+    <span ref={medir} className="truncate" title={cortado ? texto : undefined}>
+      {texto}
+    </span>
+  );
+}
+
 export function AppSidebar() {
   const { state, setOpen } = useSidebar();
   const collapsed = state === "collapsed";
@@ -153,9 +177,9 @@ export function AppSidebar() {
   const [openCadastros, setOpenCadastros] = useState(cadastrosOpen);
 
   return (
-    <Sidebar collapsible="icon" className="border-r-0">
+    <Sidebar collapsible="icon" variant="floating" className="border-r-0">
       <SidebarHeader className="p-0">
-        <div className="flex h-[72px] items-center justify-center overflow-hidden px-3">
+        <div className="flex h-[46px] items-center justify-center overflow-hidden px-2.5">
           <img
             src="/logo.png"
             alt="Conexos — Gestão de Direitos Conexos"
@@ -211,7 +235,7 @@ export function AppSidebar() {
                           <SidebarMenuSubButton asChild isActive={isActive(sub.url)}>
                             <Link to={sub.url}>
                               <sub.icon className="h-3.5 w-3.5" />
-                              <span className="truncate">{sub.title}</span>
+                              <RotuloMenu texto={sub.title} />
                             </Link>
                           </SidebarMenuSubButton>
                         </SidebarMenuSubItem>

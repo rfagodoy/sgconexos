@@ -38,10 +38,43 @@ export const DENSIDADES: Record<
   Densidade,
   { rotulo: string; celula: string; padding: string; linha: number }
 > = {
-  compacta: { rotulo: "Compacta", celula: "h-5", padding: "py-0", linha: 25 },
-  media: { rotulo: "Média", celula: "h-6", padding: "py-0", linha: 33 },
-  alta: { rotulo: "Alta", celula: "h-10", padding: "py-1", linha: 53 },
+  compacta: { rotulo: "Compacta", celula: "h-4", padding: "py-[1.5px]", linha: 20 },
+  media: { rotulo: "Média", celula: "h-5", padding: "py-[1.5px]", linha: 24 },
+  alta: { rotulo: "Alta", celula: "h-7", padding: "py-[3.5px]", linha: 36 },
 };
+
+/*
+ * A escala inteira desceu um degrau (era 25 / 33 / 53).
+ *
+ * O alvo era a linha PADRÃO em 24px. Baixar só a "Média" a deixaria menor que a
+ * "Compacta", e o seletor passaria a oferecer três opções onde a do meio é a
+ * mais apertada — um defeito que ninguém reporta, só estranha.
+ *
+ * A "Alta" foi de 53 para 36 pelo mesmo motivo de escala: 53px ao lado de uma
+ * média de 24 é um salto de mais do dobro, e quem precisa de linha folgada não
+ * precisa de linha dupla. 36 continua confortável.
+ *
+ * ⚠️ `linha` é a estimativa que o virtualizador usa ANTES de medir, e ela tem de
+ * bater com a altura REAL: se divergirem, a barra de rolagem "corrige" de
+ * tamanho enquanto o usuário rola, e com 200 mil linhas o salto é visível.
+ *
+ * A conta que fecha é `celula + padding*2 + 1px de borda`, e foi ela que ditou
+ * os paddings quebrados. Medido no navegador: com `py-0` a linha "Média" saía a
+ * 20,8px — 3px abaixo dos 24 pretendidos, e a estimativa mentia na mesma
+ * medida. Ao mexer numa altura de célula, meça a linha renderizada e ajuste a
+ * estimativa junto; não confie na soma no papel.
+ */
+
+/**
+ * Largura da coluna de seleção (a das caixas de marcar).
+ *
+ * Vive aqui porque aparece em QUATRO lugares — o `th`, o `td`, a barra de
+ * totais e o cálculo do deslocamento das colunas fixas — e o último é um número
+ * puro. Ao estreitá-la de 36px para 28px na passada de densidade, os três
+ * primeiros mudaram e o quarto não: as colunas fixas passaram a ser desenhadas
+ * 8px à direita do lugar, sobrepondo o rótulo da coluna vizinha no cabeçalho.
+ */
+const LARGURA_SELECAO = 28;
 
 /** Limites do arraste de largura, em pixels. */
 const LARGURA_MIN = 60;
@@ -794,16 +827,33 @@ function ColumnFilter<T>({
 function InlineCellEditor({
   col,
   value,
+  densidade,
   onChange,
   onSave,
   onCancel,
 }: {
   col: ColumnDef<unknown>;
   value: string;
+  /**
+   * ⚠️ O editor PRECISA ter a altura da CÉLULA, não da linha.
+   *
+   * Ele era `h-7` (28px) fixo, acima da linha inteira na densidade média — a
+   * linha crescia ao entrar em edição, e numa grade virtualizada isso
+   * reposiciona tudo abaixo dela: o conteúdo salta sob o cursor no instante em
+   * que a pessoa clica para editar.
+   *
+   * Medir contra a LINHA também não resolve: o editor substitui só o conteúdo
+   * interno da `td`, e o `padding` da densidade continua somando por fora.
+   * Igualar `celula` é o que faz a linha ficar parada — por isso a altura sai
+   * de `DENSIDADES`, e não de uma segunda tabela que precisaria ser mantida em
+   * dia junto com ela.
+   */
+  densidade: Densidade;
   onChange: (v: string) => void;
   onSave: () => void;
   onCancel: () => void;
 }) {
+  const alturaEditor = DENSIDADES[densidade].celula;
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") {
       e.preventDefault();
@@ -820,7 +870,10 @@ function InlineCellEditor({
     return (
       <select
         autoFocus
-        className="h-7 w-full rounded border border-primary/60 bg-background px-1 text-xs outline-none focus:ring-1 focus:ring-primary"
+        className={cn(
+          alturaEditor,
+          "w-full rounded border border-primary/60 bg-background px-1 text-[11px] leading-none outline-none focus:ring-1 focus:ring-primary",
+        )}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onBlur={onSave}
@@ -844,7 +897,7 @@ function InlineCellEditor({
       <Input
         autoFocus
         inputMode="numeric"
-        className="h-7 min-w-0 text-right text-xs"
+        className={cn(alturaEditor, "min-w-0 py-0 text-right text-[11px] leading-none")}
         value={formatAmount(value)}
         onChange={(e) => onChange(digitsToRaw(e.target.value))}
         onBlur={onSave}
@@ -866,7 +919,7 @@ function InlineCellEditor({
       autoFocus
       type={inputType}
       step={inputType === "number" ? "0.01" : undefined}
-      className="h-7 min-w-0 text-xs"
+      className={cn(alturaEditor, "min-w-0 py-0 text-[11px] leading-none")}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       onBlur={onSave}
@@ -1252,7 +1305,7 @@ export function DataTable<T>({
   }, [columns, larguraDe]);
 
   const stickyLeft = (left: number | undefined) =>
-    left !== undefined ? left + (selectionEnabled ? 36 : 0) : undefined;
+    left !== undefined ? left + (selectionEnabled ? LARGURA_SELECAO : 0) : undefined;
 
   // Qual coluna está sob a coordenada X da tela (usado durante o arrasto para
   // saber o alvo do reorder). Percorre os <th> do cabeçalho pelos seus rects.
@@ -1300,7 +1353,7 @@ export function DataTable<T>({
       <div
         ref={scrollRef}
         className={cn(
-          "relative overflow-auto rounded-md border bg-card outline-none",
+          "relative overflow-auto rounded-2xl border border-[var(--vidro-borda)] bg-[var(--vidro-cartao)] outline-none",
           fill && "min-h-0 flex-1",
         )}
         style={!fill && containerHeight ? { height: containerHeight } : undefined}
@@ -1317,14 +1370,23 @@ export function DataTable<T>({
             // sem grow, a tabela fica no tamanho do conteúdo (rola na horizontal
             // quando ultrapassa a largura).
             columns.some((c) => c.grow) ? "w-full" : "w-max",
-            "caption-bottom text-xs",
+            // 11px com entrelinha de 16px: a entrelinha herdada do corpo
+            // (1,55) somaria 17px e a célula de 20px da densidade "Compacta"
+            // passaria a cortar o texto.
+            "caption-bottom text-[11px] leading-4",
           )}
         >
           {/* CABEÇALHO */}
-          <thead className="sticky top-0 z-20 bg-muted/95 backdrop-blur">
+          {/* CABEÇALHO — vidro. Ele é `sticky`, então o desfoque é recomposto a
+              cada quadro da rolagem vertical; é a superfície mais cara da tela
+              e o primeiro lugar a olhar se a grade engasgar em máquina fraca. */}
+          <thead className="vidro-interno sticky top-0 z-20 bg-[var(--vidro-cabecalho)]">
             <tr ref={headRowRef}>
               {selectionEnabled && (
-                <th className="sticky left-0 z-10 w-9 border-b bg-muted/95 px-2 py-1.5">
+                <th
+                  className="sticky left-0 z-10 border-b bg-[var(--vidro-cabecalho-fixo)] px-[5px] py-1"
+                  style={{ width: LARGURA_SELECAO, minWidth: LARGURA_SELECAO }}
+                >
                   <Checkbox
                     checked={paged.length > 0 && paged.every((r) => selected?.has(getRowId(r)))}
                     onCheckedChange={(v) => {
@@ -1341,8 +1403,8 @@ export function DataTable<T>({
                 <th
                   key={col.id}
                   className={cn(
-                    "relative border-b px-2 py-1.5 text-left font-medium text-muted-foreground select-none transition-colors",
-                    col.sticky && "sticky z-10 bg-muted/95",
+                    "relative border-b px-[5px] py-1 text-left font-medium text-muted-foreground select-none transition-colors",
+                    col.sticky && "sticky z-10 bg-[var(--vidro-cabecalho-fixo)]",
                     onColumnReorder && !col.sticky && "cursor-grab active:cursor-grabbing",
                     dragOverCol === col.id && dragColRef.current !== col.id && "bg-primary/10",
                   )}
@@ -1687,8 +1749,8 @@ export function DataTable<T>({
                   data-index={vi.index}
                   ref={rowVirtualizer.measureElement}
                   className={cn(
-                    "border-b hover:bg-muted/40",
-                    idx % 2 === 1 && "bg-muted/20",
+                    "border-b border-[color-mix(in_oklch,var(--border)_45%,transparent)] hover:bg-muted/40",
+                    idx % 2 === 1 && "bg-[var(--vidro-zebra)]",
                     onRowClick && "cursor-pointer",
                     isSelected && "bg-primary/5",
                   )}
@@ -1697,9 +1759,10 @@ export function DataTable<T>({
                   {selectionEnabled && (
                     <td
                       className={cn(
-                        "sticky left-0 z-[1] w-9 bg-card px-2 py-0 align-middle",
+                        "sticky left-0 z-[1] bg-card px-[5px] py-0 align-middle",
                         isSelected && "bg-primary/5",
                       )}
+                      style={{ width: LARGURA_SELECAO, minWidth: LARGURA_SELECAO }}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <Checkbox
@@ -1728,7 +1791,7 @@ export function DataTable<T>({
                       <td
                         key={col.id}
                         className={cn(
-                          "px-2 align-middle",
+                          "px-[5px] align-middle",
                           DENSIDADES[densidade].padding,
                           !isEditing && isNumeric && "text-right tabular-nums",
                           col.sticky && "sticky z-[1] bg-card",
@@ -1784,6 +1847,7 @@ export function DataTable<T>({
                           <InlineCellEditor
                             col={col as ColumnDef<unknown>}
                             value={editValue}
+                            densidade={densidade}
                             onChange={setEditValue}
                             onSave={() => {
                               void gravarCelula(rid, col.id, editValue);
@@ -1858,7 +1922,10 @@ export function DataTable<T>({
             <tbody>
               <tr>
                 {selectionEnabled && (
-                  <td className="sticky left-0 z-[1] w-9 bg-muted/95 px-2 py-1.5" />
+                  <td
+                    className="sticky left-0 z-[1] bg-muted/95 px-[5px] py-1"
+                    style={{ width: LARGURA_SELECAO, minWidth: LARGURA_SELECAO }}
+                  />
                 )}
                 {colsWithSticky.map(({ col, left }, i) => (
                   <td
@@ -1891,11 +1958,13 @@ export function DataTable<T>({
         </div>
       )}
 
-      {/* PAGINAÇÃO */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs">
+      {/* PAGINAÇÃO — camada de vidro própria. Sem ela a paginação ficava
+          "solta" sobre o degradê, sem superfície embaixo: parecia texto
+          esquecido no fundo da tela, não o rodapé da grade. */}
+      <div className="vidro flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-full bg-[var(--vidro-controle)] px-3 py-1.5 text-xs">
         <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
           {/* Total de registros — sempre reflete o filtro aplicado */}
-          <span className="rounded-md bg-muted px-2 py-0.5 font-medium text-foreground">
+          <span className="rounded-full bg-[oklch(0.55_0.05_258_/_0.12)] px-2.5 py-0.5 font-medium text-foreground">
             {effectiveTotal.toLocaleString("pt-BR")}{" "}
             {effectiveTotal === 1 ? "registro" : "registros"}
             {!serverMode && sorted.length !== rows.length && (

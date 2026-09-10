@@ -69,8 +69,12 @@ export function AppHeader() {
   };
 
   return (
-    <header className="sticky top-0 z-30 flex h-[72px] items-center gap-3 border-b border-sidebar-border bg-sidebar px-4 text-sidebar-foreground">
-      <SidebarTrigger className="-ml-1 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground" />
+    // Descolado das bordas e arredondado: o cabeçalho deixou de ser uma faixa
+    // que divide a tela e virou uma camada que flutua sobre o degradê. A altura
+    // caiu de 72px para 52px junto — a faixa larga só fazia sentido quando ela
+    // era o topo da página.
+    <header className="sticky top-0 z-30 m-2.5 flex h-[52px] items-center gap-3 rounded-2xl bg-[var(--vidro-topo)] px-4 text-sidebar-foreground vidro">
+      <SidebarTrigger className="-ml-1 text-sidebar-foreground hover:bg-[oklch(1_0_0_/_0.12)] hover:text-sidebar-foreground" />
 
       <nav className="hidden items-center gap-1 text-sm text-sidebar-foreground/60 md:flex">
         <Link
