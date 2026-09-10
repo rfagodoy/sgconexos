@@ -33,6 +33,7 @@ import { usePessoa, deletePessoa, toggleStatus } from "@/lib/pessoas/store";
 import { TIPO_CADASTRO_LABEL, getDocumento } from "@/lib/pessoas/types";
 
 export const Route = createFileRoute("/_app/cadastros/pessoas/$id/")({
+  head: () => ({ meta: [{ title: "Cadastro — Gestão de Conexos" }] }),
   component: PessoaDetailPage,
 });
 

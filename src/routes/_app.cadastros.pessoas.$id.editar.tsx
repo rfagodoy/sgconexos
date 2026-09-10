@@ -5,6 +5,7 @@ import { PessoaForm } from "@/components/pessoas/pessoa-form";
 import { usePessoa } from "@/lib/pessoas/store";
 
 export const Route = createFileRoute("/_app/cadastros/pessoas/$id/editar")({
+  head: () => ({ meta: [{ title: "Editar cadastro — Gestão de Conexos" }] }),
   component: EditarPessoaPage,
 });
 

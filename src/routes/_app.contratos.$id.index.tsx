@@ -10,6 +10,7 @@ import { TIPO_CADASTRO_BADGE } from "@/lib/pessoas/types";
 import { moedasStore, paisesStore, indicesReajusteStore } from "@/lib/lookups/stores";
 
 export const Route = createFileRoute("/_app/contratos/$id/")({
+  head: () => ({ meta: [{ title: "Contrato — Gestão de Conexos" }] }),
   component: ContratoDetailPage,
 });
 

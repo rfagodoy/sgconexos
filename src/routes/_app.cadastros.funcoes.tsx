@@ -3,6 +3,7 @@ import { LookupCrud } from "@/components/lookups/lookup-crud";
 import { funcoesStore, funcoesExtraFields } from "@/lib/lookups/stores";
 
 export const Route = createFileRoute("/_app/cadastros/funcoes")({
+  head: () => ({ meta: [{ title: "Funções — Gestão de Conexos" }] }),
   component: () => (
     <LookupCrud
       title="Funções"

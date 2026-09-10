@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { PessoaForm } from "@/components/pessoas/pessoa-form";
 
 export const Route = createFileRoute("/_app/cadastros/pessoas/novo")({
+  head: () => ({ meta: [{ title: "Novo cadastro — Gestão de Conexos" }] }),
   component: NovaPessoaPage,
 });
 

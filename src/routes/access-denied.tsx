@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth";
 
 export const Route = createFileRoute("/access-denied")({
+  head: () => ({ meta: [{ title: "Acesso negado — Gestão de Conexos" }] }),
   component: AccessDenied,
 });
 

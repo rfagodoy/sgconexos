@@ -4,6 +4,7 @@ import { useProduto } from "@/lib/produtos/store";
 import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/_app/produtos/$id/editar")({
+  head: () => ({ meta: [{ title: "Editar produto — Gestão de Conexos" }] }),
   component: EditarProdutoPage,
 });
 

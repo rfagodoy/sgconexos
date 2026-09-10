@@ -3,6 +3,7 @@ import { LookupCrud } from "@/components/lookups/lookup-crud";
 import { moedasStore } from "@/lib/lookups/stores";
 
 export const Route = createFileRoute("/_app/cadastros/moedas")({
+  head: () => ({ meta: [{ title: "Moedas — Gestão de Conexos" }] }),
   component: () => (
     <LookupCrud
       title="Moedas"

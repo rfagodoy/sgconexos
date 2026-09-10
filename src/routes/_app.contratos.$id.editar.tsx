@@ -5,6 +5,7 @@ import { ContratoForm } from "@/components/contratos/contrato-form";
 import { useContrato } from "@/lib/contratos/store";
 
 export const Route = createFileRoute("/_app/contratos/$id/editar")({
+  head: () => ({ meta: [{ title: "Editar contrato — Gestão de Conexos" }] }),
   component: EditarContratoPage,
 });
 
