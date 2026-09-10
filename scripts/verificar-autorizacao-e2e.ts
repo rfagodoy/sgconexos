@@ -127,10 +127,18 @@ async function main() {
       );
     }
 
-    // `user-actions.ts` concentra as PÚBLICAS (login/me/logout) — descartado
-    // inteiro, porque uma delas passar sem sessão não prova nada. Sobram
-    // `dashboard` e `preferences`, cujos handlers exigem sessão.
-    const alvo = chamadas.find((c) => !arquivoDe(c.nome).includes("/admin/user-actions"));
+    // Arquivos que CONTÊM server functions públicos são descartados inteiros:
+    // um público passar sem sessão não prova buraco nenhum, e o replay não sabe
+    // qual das funções do arquivo ele está repetindo.
+    //
+    //   user-actions.ts ... login / me / logout
+    //   sso-actions.ts .... estadoSsoPublico, que a TELA DE ENTRADA chama antes
+    //                       de qualquer autenticação para saber se desenha o
+    //                       botão do provedor. É `rotaPublica()` de propósito.
+    //
+    // Sobram `dashboard` e `preferences`, cujos handlers exigem sessão.
+    const COM_PUBLICOS = ["/admin/user-actions", "/admin/sso-actions"];
+    const alvo = chamadas.find((c) => !COM_PUBLICOS.some((f) => arquivoDe(c.nome).includes(f)));
 
     if (!alvo) {
       diga(false, "capturei alguma chamada PROTEGIDA", "só chamadas públicas foram observadas");
