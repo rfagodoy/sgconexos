@@ -182,12 +182,12 @@ function LoginPage() {
               <>
                 <div className="space-y-2">
                   <Label htmlFor="username" className="text-slate-700">
-                    Usuário de rede
+                    Usuário
                   </Label>
                   <Input
                     id="username"
                     autoComplete="username"
-                    placeholder="ex.: ana.fluxo"
+                    placeholder="Login ou E-mail"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     required
