@@ -140,14 +140,22 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
 
   const selectedProfile = profiles.find((p) => p.id === profileId);
 
-  function validate(): boolean {
+  /**
+   * `conferirSenhaManual` existe porque nem todo fluxo digita senha.
+   *
+   * "Gerar nova senha e reenviar" cria a senha sozinho — o campo de senha
+   * manual não participa. Validá-lo ali travava a ação com "as senhas não
+   * coincidem" e pedia que o administrador repetisse uma senha que ele não
+   * tem: ela só existe depois de gerada, e vai por e-mail.
+   */
+  function validate(conferirSenhaManual = true): boolean {
     const e: Record<string, string> = {};
     if (!name.trim()) e.name = "Nome é obrigatório.";
     if (!login.trim()) e.login = "Login é obrigatório.";
     if (!email.trim()) e.email = "E-mail é obrigatório.";
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) e.email = "E-mail inválido.";
     if (!profileId) e.profileId = "Selecione um perfil de acesso.";
-    if (isEdit && newPass) {
+    if (conferirSenhaManual && isEdit && newPass) {
       if (newPass.length < 4) e.newPass = "Mínimo de 4 caracteres.";
       if (newPass !== confirm) e.confirm = "As senhas não coincidem.";
     }
@@ -228,7 +236,7 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
   }
 
   async function handleResend() {
-    if (!validate()) return;
+    if (!validate(false)) return;
     setSaving(true);
     setEmailStatus("sending");
     setFallbackPass(null);
@@ -544,61 +552,77 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
           )}
         </div>
 
-        <SheetFooter className="shrink-0 border-t border-border px-6 py-4 flex flex-row gap-2">
-          <Button
-            variant="outline"
-            className="flex-1"
-            onClick={() => onOpenChange(false)}
-            disabled={saving}
-          >
-            Cancelar
-          </Button>
+        {/*
+          EM COLUNA, nao em linha.
 
-          {!isEdit && (
+          Eram tres botoes lado a lado — Cancelar, "Gerar nova senha e reenviar"
+          e Salvar — em 432px uteis (o sheet tem 480px menos o respiro lateral).
+          O do meio sozinho passa de 200px e nao encolhe, entao o conjunto
+          transbordava e o ultimo botao saia da tela.
+
+          Agora a acao de senha ocupa uma linha propria, acima, e Cancelar +
+          Salvar dividem a de baixo. Tambem lê melhor: gerar senha nao e
+          alternativa a salvar, e uma acao separada com efeito proprio (troca a
+          senha e dispara e-mail na hora, sem passar por "Salvar").
+        */}
+        <SheetFooter className="shrink-0 flex-col gap-2 border-t border-border px-6 py-4 sm:flex-col sm:space-x-0">
+          {isEdit && (
             <Button
-              className="flex-1"
-              onClick={handleCreate}
+              variant="outline"
+              onClick={handleResend}
               disabled={saving || emailStatus === "sent"}
+              className="w-full justify-center gap-1.5"
             >
               {emailStatus === "sending" ? (
                 <>
-                  <Send className="mr-2 h-4 w-4 animate-pulse" /> Enviando…
-                </>
-              ) : emailStatus === "sent" ? (
-                <>
-                  <Check className="mr-2 h-4 w-4" /> Criado!
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Enviando…
                 </>
               ) : (
                 <>
-                  <Send className="mr-2 h-4 w-4" /> Criar e enviar credenciais
+                  <RefreshCw className="h-3.5 w-3.5" /> Gerar nova senha e reenviar
                 </>
               )}
             </Button>
           )}
 
-          {isEdit && (
-            <>
+          <div className="flex w-full flex-row gap-2">
+            <Button
+              variant="outline"
+              className="flex-1"
+              onClick={() => onOpenChange(false)}
+              disabled={saving}
+            >
+              Cancelar
+            </Button>
+
+            {!isEdit && (
               <Button
-                variant="outline"
-                onClick={handleResend}
+                className="flex-1"
+                onClick={handleCreate}
                 disabled={saving || emailStatus === "sent"}
-                className="flex items-center gap-1.5"
               >
                 {emailStatus === "sending" ? (
                   <>
-                    <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Enviando…
+                    <Send className="mr-2 h-4 w-4 animate-pulse" /> Enviando…
+                  </>
+                ) : emailStatus === "sent" ? (
+                  <>
+                    <Check className="mr-2 h-4 w-4" /> Criado!
                   </>
                 ) : (
                   <>
-                    <RefreshCw className="h-3.5 w-3.5" /> Gerar nova senha e reenviar
+                    <Send className="mr-2 h-4 w-4" /> Criar e enviar credenciais
                   </>
                 )}
               </Button>
+            )}
+
+            {isEdit && (
               <Button className="flex-1" onClick={handleSave} disabled={saving}>
                 {saving ? "Salvando…" : "Salvar alterações"}
               </Button>
-            </>
-          )}
+            )}
+          </div>
         </SheetFooter>
       </SheetContent>
     </Sheet>
