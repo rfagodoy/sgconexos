@@ -1,18 +1,30 @@
 /**
- * Gera o PDF do manual de instalação do cliente com a identidade visual.
- * Lê docs/manual-instalacao-cliente.md, converte e renderiza pelo Playwright
- * usando o Edge/Chrome instalado (sem baixar browser).
+ * Gera o PDF de um documento em Markdown com a identidade visual do sistema.
+ * Converte e renderiza pelo Playwright usando o Edge/Chrome instalado (sem
+ * baixar browser).
  *
  *   node scripts/gerar-pdf-manual.mjs
+ *   node scripts/gerar-pdf-manual.mjs --md installer/manual/PROCEDIMENTO-INSTALACAO.md  *        --pdf installer/manual/PROCEDIMENTO-INSTALACAO.pdf --subtitulo "Instalação Manual"
+ *
+ * Sem argumentos, mantém o comportamento antigo: gera o manual do cliente.
  */
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 
 const raiz = process.cwd();
-const md = readFileSync(join(raiz, "docs", "manual-instalacao-cliente.md"), "utf8");
+
+function arg(nome, padrao) {
+  const i = process.argv.indexOf(`--${nome}`);
+  return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : padrao;
+}
+const mdPath = arg("md", join("docs", "manual-instalacao-cliente.md"));
+const pdfPath = join(raiz, arg("pdf", join("docs", "manual-instalacao-cliente.pdf")));
+const subtitulo = arg("subtitulo", "Manual de Instalação");
+
+const md = readFileSync(join(raiz, mdPath), "utf8");
 const logo = readFileSync(join(raiz, "public", "logo.png")).toString("base64");
 
 // ── Conversão Markdown → HTML (subconjunto usado no manual) ──────────────────
@@ -35,6 +47,20 @@ function converter(texto) {
 
   while (i < linhas.length) {
     const l = linhas[i];
+
+    // Bloco de código cercado por ```
+    if (l.trim().startsWith("```")) {
+      lista = fecharLista(lista);
+      i++;
+      const codigo = [];
+      while (i < linhas.length && !linhas[i].trim().startsWith("```")) {
+        codigo.push(linhas[i]);
+        i++;
+      }
+      i++; // fecha a cerca
+      out.push(`<pre><code>${esc(codigo.join("\n"))}</code></pre>`);
+      continue;
+    }
 
     // Tabela (bloco de linhas iniciando com |)
     if (l.trim().startsWith("|")) {
@@ -138,6 +164,10 @@ const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"/>
   li { margin: 2px 0; }
   code { background: #eef2f8; color: ${NAVY}; padding: 1px 5px; border-radius: 4px;
     font-family: "Consolas", monospace; font-size: 9.5pt; }
+  pre { background: #f7f9fc; border: 1px solid #dfe6f0; border-left: 3px solid ${ACCENT};
+    border-radius: 0 4px 4px 0; padding: 9px 12px; margin: 8px 0 12px; overflow: hidden;
+    white-space: pre-wrap; word-break: break-word; break-inside: avoid; }
+  pre code { background: none; padding: 0; font-size: 8.8pt; line-height: 1.45; color: #23303f; }
   strong { color: ${NAVY}; }
   hr { border: none; border-top: 1px solid #dfe6f0; margin: 14px 0; }
   blockquote { margin: 8px 0; padding: 8px 12px; background: #f3f7fd;
@@ -152,13 +182,12 @@ const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"/>
     <img src="data:image/png;base64,${logo}"/>
     <div>
       <div class="t">Sistema de Gestão de Conexos</div>
-      <div class="s">Manual de Instalação</div>
+      <div class="s">${subtitulo}</div>
     </div>
   </div>
   ${corpo}
 </body></html>`;
 
-const pdfPath = join(raiz, "docs", "manual-instalacao-cliente.pdf");
 const browser = await chromium.launch({ channel: "msedge" });
 const page = await browser.newPage();
 await page.setContent(html, { waitUntil: "networkidle" });
@@ -170,7 +199,7 @@ await page.pdf({
   headerTemplate: "<span></span>",
   footerTemplate:
     `<div style="width:100%;font-size:8pt;color:#8a96a8;padding:0 16mm;display:flex;justify-content:space-between;">
-       <span>Sistema de Gestão de Conexos — Manual de Instalação</span>
+       <span>Sistema de Gestão de Conexos — ${subtitulo}</span>
        <span>Página <span class="pageNumber"></span> de <span class="totalPages"></span></span>
      </div>`,
   margin: { top: "22mm", bottom: "18mm", left: "16mm", right: "16mm" },

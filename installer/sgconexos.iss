@@ -1,12 +1,19 @@
-; ============================================================================
+﻿; ============================================================================
 ;  Instalador do Sistema de Gestão de Conexos (SGConexos)
 ;  Inno Setup 6 — compile com ISCC.exe sgconexos.iss (ver LEIA-ME.md)
 ;
 ;  Antes de compilar, rode  montar-payload.ps1  para gerar a pasta payload\
 ;  (app buildado + node_modules de produção + node.exe + nssm.exe + db/).
 ;
-;  Assume que o SQL Server 2016+ JÁ EXISTE no servidor (o assistente só coleta a
-;  conexão). Instalar o SQL Express fica para uma versão futura.
+;  Assume que o SQL Server 2016+ JÁ EXISTE — na própria máquina ou em outro
+;  servidor da rede. O assistente coleta a conexão, TESTA antes de instalar e
+;  só então cria/configura o banco. Instalar o SQL Express fica para uma versão
+;  futura.
+;
+;  ATENÇÃO — ESTE ARQUIVO É UTF-8 COM BOM. O Inno só lê o .iss como UTF-8 se o
+;  BOM estiver presente; sem ele, todo texto acentuado do assistente aparece
+;  embaralhado para o cliente. Se seu editor remover o BOM ao salvar, os textos
+;  das telas vão quebrar.
 ; ============================================================================
 
 #define AppName "SGConexos"
@@ -32,6 +39,9 @@ ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 DisableWelcomePage=no
 UninstallDisplayName={#AppNomeLongo}
+; A pasta escolhida pode já existir (atualização de uma instalação manual);
+; quem avisa sobre isso é a nossa tela de instalação anterior, com contexto.
+DirExistsWarning=no
 
 ; --- Assinatura de codigo (opcional) ---------------------------------------
 ; Sem assinar, o Windows SmartScreen mostra "editor desconhecido". Com um
@@ -60,37 +70,18 @@ Source: "payload\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ig
 Name: "{app}\logs"
 
 [Icons]
-Name: "{group}\Abrir o {#AppName} no navegador"; Filename: "http://localhost:{code:GetPorta}/"
+Name: "{group}\Abrir o {#AppName} no navegador"; Filename: "{code:GetUrl}"
 Name: "{group}\Pasta de logs"; Filename: "{app}\logs"
 Name: "{group}\Desinstalar o {#AppName}"; Filename: "{uninstallexe}"
 
 [Run]
-; 1. Configura o banco (cria schema + migrations). O .env já foi escrito no ssPostInstall.
-Filename: "{app}\node.exe"; Parameters: """{app}\db-setup.mjs"""; WorkingDir: "{app}"; \
-  StatusMsg: "Configurando o banco de dados..."; Flags: runhidden waituntilterminated
-
-; 2. Instala o serviço do Windows apontando para o start-server.mjs.
-;    NODE_OPTIONS eleva o heap direto (sob serviço não usamos o re-exec interno);
-;    __SG_HEAP_RAISED=1 evita que o start-server relance o processo.
-Filename: "{app}\nssm.exe"; Parameters: "install {#ServiceName} ""{app}\node.exe"" ""{app}\start-server.mjs"""; Flags: runhidden waituntilterminated
-Filename: "{app}\nssm.exe"; Parameters: "set {#ServiceName} AppDirectory ""{app}"""; Flags: runhidden waituntilterminated
-Filename: "{app}\nssm.exe"; Parameters: "set {#ServiceName} DisplayName ""{#AppNomeLongo}"""; Flags: runhidden waituntilterminated
-Filename: "{app}\nssm.exe"; Parameters: "set {#ServiceName} Description ""Servidor do {#AppNomeLongo}"""; Flags: runhidden waituntilterminated
-Filename: "{app}\nssm.exe"; Parameters: "set {#ServiceName} Start SERVICE_AUTO_START"; Flags: runhidden waituntilterminated
-Filename: "{app}\nssm.exe"; Parameters: "set {#ServiceName} AppEnvironmentExtra NODE_OPTIONS=--max-old-space-size=8192 __SG_HEAP_RAISED=1"; Flags: runhidden waituntilterminated
-Filename: "{app}\nssm.exe"; Parameters: "set {#ServiceName} AppExit Default Restart"; Flags: runhidden waituntilterminated
-Filename: "{app}\nssm.exe"; Parameters: "set {#ServiceName} AppRestartDelay 5000"; Flags: runhidden waituntilterminated
-Filename: "{app}\nssm.exe"; Parameters: "set {#ServiceName} AppStdout ""{app}\logs\servico-out.log"""; Flags: runhidden waituntilterminated
-Filename: "{app}\nssm.exe"; Parameters: "set {#ServiceName} AppStderr ""{app}\logs\servico-err.log"""; Flags: runhidden waituntilterminated
-Filename: "{app}\nssm.exe"; Parameters: "set {#ServiceName} AppRotateFiles 1"; Flags: runhidden waituntilterminated
-Filename: "{app}\nssm.exe"; Parameters: "set {#ServiceName} AppRotateBytes 10485760"; Flags: runhidden waituntilterminated
-Filename: "{app}\nssm.exe"; Parameters: "start {#ServiceName}"; Flags: runhidden waituntilterminated
-
-; 3. Libera a porta HTTP no firewall do Windows.
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{#AppNomeLongo}"" dir=in action=allow protocol=TCP localport={code:GetPorta}"; Flags: runhidden waituntilterminated
-
-; 4. Abre o sistema no navegador ao final (opcional).
-Filename: "http://localhost:{code:GetPorta}/"; Description: "Abrir o {#AppName} no navegador"; Flags: postinstall shellexec skipifsilent
+; Configuração do banco, criação do serviço e firewall acontecem em [Code]
+; (CurStepChanged/ssPostInstall). Ficaram lá porque aqui não dá para verificar
+; se cada passo deu certo: com Flags runhidden, uma falha do db-setup ou um
+; "serviço já existe" passavam batidos e o instalador dizia "concluído" com o
+; sistema quebrado — foi exatamente o que aconteceu em campo.
+Filename: "{code:GetUrl}"; Description: "Abrir o {#AppName} no navegador"; \
+  Flags: postinstall shellexec skipifsilent; Check: InstalacaoOk
 
 [UninstallRun]
 Filename: "{app}\nssm.exe"; Parameters: "stop {#ServiceName}"; Flags: runhidden waituntilterminated; RunOnceId: "StopSvc"
@@ -99,89 +90,1211 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\logs"
-Type: files; Name: "{app}\.env"
+; O .env NÃO é apagado aqui: ele guarda servidor, usuário e senha do banco, e
+; quem desinstala para reinstalar perderia tudo isso sem perceber. A pergunta é
+; feita em CurUninstallStepChanged, e só então o arquivo é removido.
 
 [Code]
+const
+  SERVICO = 'SGConexos';
+  REGRA_FW = 'Sistema de Gestao de Conexos';
+  CHAVE_SERVICO = 'SYSTEM\CurrentControlSet\Services\SGConexos';
+  CHAVE_DESINST = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7C2E9A10-9C3B-4E2A-8B1D-5A2F0C4E9B10}_is1';
+  DRIVE_REMOVIVEL = 2;
+  DRIVE_FIXO      = 3;
+  DRIVE_REDE      = 4;
+  DRIVE_CDROM     = 5;
+  GB = 1073741824;
+
+{ GetDriveType do Windows: é o que distingue disco local de unidade mapeada.
+  Instalar em unidade de rede compila e copia, mas o serviço nunca sobe — ele
+  roda como Sistema Local, que não enxerga mapeamento de usuário. }
+function GetDriveTypeW(lpRootPathName: String): Cardinal;
+  external 'GetDriveTypeW@kernel32.dll stdcall';
+
 var
-  PaginaSql: TInputQueryWizardPage;
-  PaginaApp: TInputQueryWizardPage;
-  PaginaSmtp: TInputQueryWizardPage;
+  { --- instalação anterior detectada --- }
+  AntAchou, AntServico, AntRodando, AntNginx: Boolean;
+  AntPasta, AntVersao, AntUninstall, AntTipo: String;
 
-procedure InitializeWizard;
+  { --- páginas --- }
+  PagAnterior: TWizardPage;
+  RbAtualizar, RbLimpo: TNewRadioButton;
+
+  LblDiscos: TNewStaticText;
+
+  PagLocal: TWizardPage;
+  RbBancoLocal, RbBancoRemoto: TNewRadioButton;
+
+  PagServidor: TWizardPage;
+  EdHost, EdPorta, EdInstancia: TNewEdit;
+  RbInstPadrao, RbInstNomeada: TNewRadioButton;
+  ChkConfiarCert: TNewCheckBox;
+
+  PagLogin: TInputQueryWizardPage;
+
+  PagBanco: TWizardPage;
+  EdBanco: TNewEdit;
+  RbCriarBanco, RbBancoExiste: TNewRadioButton;
+
+  PagTeste: TWizardPage;
+  BtnTestar: TNewButton;
+  MemoTeste: TNewMemo;
+  ChkIgnorarTeste: TNewCheckBox;
+  TesteOk: Boolean;
+  TesteAssinatura: String;
+
+  PagApp: TWizardPage;
+  EdPortaApp: TNewEdit;
+  RbDireto, RbNginx: TNewRadioButton;
+
+  PagSmtp: TInputQueryWizardPage;
+
+  { --- resultado da instalação --- }
+  BancoFalhou, ServicoFalhou: Boolean;
+
+{ ========================================================================== }
+{  Utilidades                                                                 }
+{ ========================================================================== }
+
+function EhAtualizar(): Boolean;
 begin
-  { --- Banco de dados --- }
-  PaginaSql := CreateInputQueryPage(wpSelectDir,
-    'Banco de Dados', 'Conexao com o Microsoft SQL Server',
-    'Informe os dados de conexao. O SQL Server 2016+ deve estar instalado e acessivel.');
-  PaginaSql.Add('Servidor (host):', False);
-  PaginaSql.Add('Porta:', False);
-  PaginaSql.Add('Nome do banco:', False);
-  PaginaSql.Add('Usuario:', False);
-  PaginaSql.Add('Senha:', True);
-  PaginaSql.Values[0] := 'localhost';
-  PaginaSql.Values[1] := '1433';
-  PaginaSql.Values[2] := 'sgconexos';
-  PaginaSql.Values[3] := 'sa';
-
-  { --- Aplicacao --- }
-  PaginaApp := CreateInputQueryPage(PaginaSql.ID,
-    'Aplicacao', 'Porta de acesso',
-    'Porta HTTP em que o sistema sera acessado pelo navegador.');
-  PaginaApp.Add('Porta HTTP:', False);
-  PaginaApp.Values[0] := '3000';
-
-  { --- SMTP (opcional) --- }
-  PaginaSmtp := CreateInputQueryPage(PaginaApp.ID,
-    'E-mail (SMTP)', 'Envio de e-mails - opcional',
-    'Deixe em branco se o cliente nao for usar envio de e-mail. Pode ser configurado depois na tela de Administracao.');
-  PaginaSmtp.Add('Servidor SMTP:', False);
-  PaginaSmtp.Add('Porta:', False);
-  PaginaSmtp.Add('Usuario:', False);
-  PaginaSmtp.Add('Senha:', True);
-  PaginaSmtp.Add('E-mail remetente:', False);
+  Result := AntAchou and (RbAtualizar <> nil) and RbAtualizar.Checked;
 end;
 
-function GetPorta(Param: String): String;
+function BancoRemoto(): Boolean;
 begin
-  Result := PaginaApp.Values[0];
+  Result := (RbBancoRemoto <> nil) and RbBancoRemoto.Checked;
 end;
 
-{ Valida as entradas obrigatorias do banco antes de avancar. }
-function NextButtonClick(CurPageID: Integer): Boolean;
+function InstanciaNome(): String;
+begin
+  if (RbInstNomeada <> nil) and RbInstNomeada.Checked then
+    Result := Trim(EdInstancia.Text)
+  else
+    Result := '';
+end;
+
+function CriarBanco(): Boolean;
+begin
+  Result := (RbCriarBanco <> nil) and RbCriarBanco.Checked;
+end;
+
+function UsaNginx(): Boolean;
+begin
+  Result := (RbNginx <> nil) and RbNginx.Checked;
+end;
+
+{ Endereço no formato que os provedores OLE DB e o driver do Node entendem. }
+function FonteDados(): String;
+begin
+  if InstanciaNome <> '' then
+    Result := Trim(EdHost.Text) + '\' + InstanciaNome
+  else
+    Result := Trim(EdHost.Text) + ',' + Trim(EdPorta.Text);
+end;
+
+function GetUrl(Param: String): String;
+begin
+  { Com nginx na frente, quem atende o usuário é a porta 80, não a do Node. }
+  if UsaNginx then
+    Result := 'http://localhost/'
+  else
+    Result := 'http://localhost:' + Trim(EdPortaApp.Text) + '/';
+end;
+
+function InstalacaoOk(): Boolean;
+begin
+  Result := (not BancoFalhou) and (not ServicoFalhou);
+end;
+
+function Rotulo(Pag: TWizardPage; const Txt: String; Topo, Altura: Integer): TNewStaticText;
+begin
+  Result := TNewStaticText.Create(WizardForm);
+  Result.Parent := Pag.Surface;
+  Result.Left := 0;
+  Result.Top := ScaleY(Topo);
+  Result.Width := Pag.SurfaceWidth;
+  Result.Height := ScaleY(Altura);
+  Result.AutoSize := False;
+  Result.WordWrap := True;
+  Result.Caption := Txt;
+end;
+
+function Campo(Pag: TWizardPage; Topo, Esquerda, Largura: Integer): TNewEdit;
+begin
+  Result := TNewEdit.Create(WizardForm);
+  Result.Parent := Pag.Surface;
+  Result.Left := ScaleX(Esquerda);
+  Result.Top := ScaleY(Topo);
+  Result.Width := ScaleX(Largura);
+end;
+
+function Radio(Pag: TWizardPage; const Txt: String; Topo: Integer): TNewRadioButton;
+begin
+  Result := TNewRadioButton.Create(WizardForm);
+  Result.Parent := Pag.Surface;
+  Result.Left := 0;
+  Result.Top := ScaleY(Topo);
+  Result.Width := Pag.SurfaceWidth;
+  Result.Caption := Txt;
+end;
+
+{ Lê uma chave do .env de uma instalação existente, para pré-preencher as telas
+  e o cliente não ter que redigitar servidor, banco e usuário. }
+function LerEnv(const Arquivo, Chave: String): String;
+var
+  Linhas: TArrayOfString;
+  i: Integer;
+  s: String;
+begin
+  Result := '';
+  if not FileExists(Arquivo) then exit;
+  if not LoadStringsFromFile(Arquivo, Linhas) then exit;
+  for i := 0 to GetArrayLength(Linhas) - 1 do begin
+    s := Trim(Linhas[i]);
+    if (s = '') or (Copy(s, 1, 1) = '#') then continue;
+    if Pos(Uppercase(Chave) + '=', Uppercase(s)) = 1 then begin
+      Result := Trim(Copy(s, Length(Chave) + 2, MaxInt));
+      if (Length(Result) >= 2) and (Copy(Result, 1, 1) = '"') then
+        Result := Copy(Result, 2, Length(Result) - 2);
+      exit;
+    end;
+  end;
+end;
+
+function ServicoExiste(const Nome: String): Boolean;
+begin
+  Result := RegKeyExists(HKEY_LOCAL_MACHINE, 'SYSTEM\CurrentControlSet\Services\' + Nome);
+end;
+
+function ServicoRodando(const Nome: String): Boolean;
+var
+  Code: Integer;
+begin
+  Result := False;
+  if not ServicoExiste(Nome) then exit;
+  { findstr devolve 0 quando acha RUNNING na saída do sc query. }
+  if Exec(ExpandConstant('{cmd}'), '/c sc query "' + Nome + '" | findstr /i "RUNNING" >nul',
+          '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Result := (Code = 0);
+end;
+
+{ Para o serviço e ESPERA ele realmente parar. Sem isso o node.exe continua
+  em uso e a cópia dos arquivos falha no meio da instalação. }
+function PararServico(const Nome: String): Boolean;
+var
+  Code, i: Integer;
 begin
   Result := True;
-  if CurPageID = PaginaSql.ID then begin
-    if (PaginaSql.Values[0] = '') or (PaginaSql.Values[2] = '') or
-       (PaginaSql.Values[3] = '') or (PaginaSql.Values[4] = '') then begin
-      MsgBox('Preencha servidor, banco, usuario e senha do SQL Server.', mbError, MB_OK);
+  if not ServicoExiste(Nome) then exit;
+  Exec(ExpandConstant('{sys}\sc.exe'), 'stop "' + Nome + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  for i := 1 to 40 do begin
+    if not ServicoRodando(Nome) then exit;
+    Sleep(500);
+  end;
+  Result := not ServicoRodando(Nome);
+end;
+
+procedure RemoverServico(const Nome, PastaNssm: String);
+var
+  Code: Integer;
+  Nssm: String;
+begin
+  if not ServicoExiste(Nome) then exit;
+  PararServico(Nome);
+  Nssm := AddBackslash(PastaNssm) + 'nssm.exe';
+  if (PastaNssm <> '') and FileExists(Nssm) then
+    Exec(Nssm, 'remove "' + Nome + '" confirm', '', SW_HIDE, ewWaitUntilTerminated, Code)
+  else
+    Exec(ExpandConstant('{sys}\sc.exe'), 'delete "' + Nome + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+{ netsh "add rule" não substitui: cria outra regra com o mesmo nome. Sem apagar
+  antes, as regras se acumulam a cada reinstalação. }
+procedure RemoverFirewall();
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\netsh.exe'),
+       'advfirewall firewall delete rule name="' + REGRA_FW + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+function VersaoDaPasta(const Pasta: String): String;
+var
+  Linhas: TArrayOfString;
+  i, p: Integer;
+  s: String;
+begin
+  Result := '';
+  if not LoadStringsFromFile(AddBackslash(Pasta) + 'package.json', Linhas) then exit;
+  for i := 0 to GetArrayLength(Linhas) - 1 do begin
+    s := Linhas[i];
+    p := Pos('"version"', s);
+    if p > 0 then begin
+      s := Copy(s, p + 9, MaxInt);
+      p := Pos(':', s);
+      if p = 0 then exit;
+      s := Trim(Copy(s, p + 1, MaxInt));
+      s := RemoveQuotes(Trim(Copy(s, 1, Pos(',', s + ',') - 1)));
+      Result := RemoveQuotes(Trim(s));
+      exit;
+    end;
+  end;
+end;
+
+function EhInstalacaoSG(const Pasta: String): Boolean;
+begin
+  Result := (Pasta <> '') and FileExists(AddBackslash(Pasta) + 'start-server.mjs');
+end;
+
+{ ========================================================================== }
+{  Detecção da instalação anterior                                            }
+{ ========================================================================== }
+
+procedure DetectarAnterior();
+var
+  s: String;
+begin
+  AntAchou := False; AntPasta := ''; AntVersao := ''; AntUninstall := ''; AntTipo := '';
+  AntServico := ServicoExiste(SERVICO);
+  AntRodando := ServicoRodando(SERVICO);
+  AntNginx := ServicoExiste('nginx');
+
+  { 1. A pasta pelo próprio serviço — o NSSM guarda AppDirectory no registro.
+       É a única pista que funciona para a instalação manual, que não cria
+       entrada em "Adicionar ou remover programas". }
+  if AntServico then
+    if RegQueryStringValue(HKEY_LOCAL_MACHINE, CHAVE_SERVICO + '\Parameters', 'AppDirectory', s) then
+      if EhInstalacaoSG(s) then AntPasta := s;
+
+  { 2. Entrada de desinstalação de um setup.exe anterior (mesmo AppId). }
+  if RegQueryStringValue(HKEY_LOCAL_MACHINE, CHAVE_DESINST, 'UninstallString', s) and (s <> '') then begin
+    AntUninstall := RemoveQuotes(s);
+    if RegQueryStringValue(HKEY_LOCAL_MACHINE, CHAVE_DESINST, 'InstallLocation', s) then
+      if (AntPasta = '') and EhInstalacaoSG(s) then AntPasta := RemoveBackslashUnlessRoot(s);
+  end;
+
+  { 3. Pastas conhecidas, para o caso de o serviço ter sido removido à mão. }
+  if AntPasta = '' then begin
+    if EhInstalacaoSG('C:\SGConexos') then AntPasta := 'C:\SGConexos'
+    else if EhInstalacaoSG(ExpandConstant('{autopf}\SGConexos')) then AntPasta := ExpandConstant('{autopf}\SGConexos')
+    else if EhInstalacaoSG(ExpandConstant('{autopf32}\SGConexos')) then AntPasta := ExpandConstant('{autopf32}\SGConexos');
+  end;
+
+  if AntPasta <> '' then AntVersao := VersaoDaPasta(AntPasta);
+  if AntUninstall <> '' then AntTipo := 'instalação feita pelo instalador (setup.exe)'
+  else AntTipo := 'instalação manual (kit em PowerShell)';
+
+  AntAchou := AntServico or (AntPasta <> '') or (AntUninstall <> '');
+end;
+
+function ResumoAnterior(): String;
+begin
+  Result := 'O que foi encontrado nesta máquina:' + #13#10 + #13#10;
+  Result := Result + '    • Tipo: ' + AntTipo + #13#10;
+  if AntPasta <> '' then
+    Result := Result + '    • Pasta: ' + AntPasta + #13#10
+  else
+    Result := Result + '    • Pasta: não localizada (só o serviço do Windows)' + #13#10;
+  if AntVersao <> '' then
+    Result := Result + '    • Versão instalada: ' + AntVersao + #13#10;
+  if AntServico then begin
+    if AntRodando then
+      Result := Result + '    • Serviço "SGConexos": instalado e EM EXECUÇÃO' + #13#10
+    else
+      Result := Result + '    • Serviço "SGConexos": instalado e parado' + #13#10;
+  end else
+    Result := Result + '    • Serviço "SGConexos": não instalado' + #13#10;
+  if AntNginx then
+    Result := Result + '    • nginx: instalado como serviço (será preservado)' + #13#10;
+end;
+
+{ ========================================================================== }
+{  Teste de conexão com o SQL Server                                          }
+{ ========================================================================== }
+
+{ Resolve o nome e testa a porta com um tempo-limite curto. O Test-NetConnection
+  do PowerShell espera o timeout inteiro do TCP quando a porta está filtrada
+  (mais de 20 s de tela travada); com TcpClient assíncrono o teto é nosso. }
+function TestarRede(const Host, Porta: String; var Detalhe: String): Integer;
+var
+  Arq, Cmd: String;
+  Code: Integer;
+  Linhas: TArrayOfString;
+  r: String;
+begin
+  Result := -1;  { -1 = indeterminado, 0 = DNS falhou, 1 = porta fechada, 2 = ok }
+  Detalhe := '';
+  Arq := ExpandConstant('{tmp}\teste-rede.txt');
+  DeleteFile(Arq);
+  Cmd := '-NoProfile -ExecutionPolicy Bypass -Command "' +
+         '$r = ''INDEF''; ' +
+         'try { [Net.Dns]::GetHostAddresses(''' + Host + ''') | Out-Null } catch { $r = ''DNS'' }; ' +
+         'if ($r -eq ''INDEF'') { try { ' +
+         '$c = New-Object Net.Sockets.TcpClient; ' +
+         '$a = $c.BeginConnect(''' + Host + ''', ' + Porta + ', $null, $null); ' +
+         'if ($a.AsyncWaitHandle.WaitOne(6000)) { $c.EndConnect($a); $r = ''OK'' } else { $r = ''PORTA'' }; ' +
+         '$c.Close() } catch { $r = ''PORTA'' } }; ' +
+         'Set-Content -Path ''' + Arq + ''' -Value $r -Encoding ASCII"';
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Cmd,
+              '', SW_HIDE, ewWaitUntilTerminated, Code) then exit;
+  if not LoadStringsFromFile(Arq, Linhas) then exit;
+  if GetArrayLength(Linhas) = 0 then exit;
+  r := Trim(Linhas[0]);
+  if CompareText(r, 'DNS') = 0 then Result := 0
+  else if CompareText(r, 'PORTA') = 0 then Result := 1
+  else if CompareText(r, 'OK') = 0 then Result := 2;
+end;
+
+{ Qual provedor OLE DB usar. Decidido pelo registro em vez de tentativa e erro:
+  as mensagens do ADO são traduzidas pelo Windows e comparar texto para saber
+  se "o provedor não existe" quebraria em máquina em outro idioma. }
+function EscolherProvider(): String;
+begin
+  if RegKeyExists(HKEY_CLASSES_ROOT, 'MSOLEDBSQL') then Result := 'MSOLEDBSQL'
+  else if RegKeyExists(HKEY_CLASSES_ROOT, 'SQLNCLI11') then Result := 'SQLNCLI11'
+  else Result := 'SQLOLEDB';
+end;
+
+function StringConexao(const Catalogo: String): String;
+var
+  Prov: String;
+begin
+  Prov := EscolherProvider;
+  Result := 'Provider=' + Prov + ';Data Source=' + FonteDados +
+            ';Initial Catalog=' + Catalogo +
+            ';User ID=' + Trim(PagLogin.Values[0]) + ';Password=' + PagLogin.Values[1] + ';';
+  { O SQLOLEDB antigo rejeita a chave; os modernos exigem quando o servidor usa
+    certificado autoassinado, que é o caso da maioria das instalações. }
+  if (Prov <> 'SQLOLEDB') and ChkConfiarCert.Checked then
+    Result := Result + 'TrustServerCertificate=Yes;';
+end;
+
+{ Lê um escalar. Todas as consultas convertem para varchar na origem: um NULL
+  ou um inteiro vindo como Variant estoura na conversão para String. }
+function Escalar(Conn: Variant; const Sql: String; var Valor: String): Boolean;
+var
+  Rs: Variant;
+begin
+  Result := False;
+  try
+    Rs := Conn.Execute(Sql);
+    if not Rs.EOF then begin
+      Valor := Rs.Fields.Item[0].Value;
+      Result := True;
+    end;
+  except
+    Result := False;
+  end;
+end;
+
+function TestarConexao(var Msg: String): Boolean;
+var
+  Conn: Variant;
+  Erro, v, Detalhe, Aviso: String;
+  Rede: Integer;
+  Host, Banco: String;
+begin
+  Result := False;
+  Aviso := '';
+  Host := Trim(EdHost.Text);
+  Banco := Trim(EdBanco.Text);
+
+  { 1. Rede. Na instância nomeada a porta é dinâmica (quem informa é o SQL
+       Server Browser), então só dá para conferir o nome do servidor. }
+  Rede := TestarRede(Host, Trim(EdPorta.Text), Detalhe);
+  if Rede = 0 then begin
+    Msg := 'O servidor "' + Host + '" não foi encontrado na rede.' + #13#10 + #13#10 +
+           'Confira se o nome está correto (ou use o endereço IP) e se esta máquina ' +
+           'enxerga o servidor do banco.';
+    exit;
+  end;
+  if (Rede = 1) and (InstanciaNome = '') then begin
+    Msg := 'O servidor "' + Host + '" respondeu, mas a porta ' + Trim(EdPorta.Text) +
+           ' não aceita conexão.' + #13#10 + #13#10 +
+           'No servidor do banco, verifique:' + #13#10 +
+           '    • o protocolo TCP/IP está habilitado no SQL Server Configuration Manager;' + #13#10 +
+           '    • a porta ' + Trim(EdPorta.Text) + ' está liberada no firewall do Windows;' + #13#10 +
+           '    • o serviço do SQL Server está em execução.';
+    exit;
+  end;
+
+  { 2. Conexão. Vai direto ao banco quando ele já existe; ao master quando o
+       instalador é quem vai criá-lo. }
+  try
+    Conn := CreateOleObject('ADODB.Connection');
+    Conn.ConnectionTimeout := 10;
+    if CriarBanco then
+      Conn.Open(StringConexao('master'))
+    else
+      Conn.Open(StringConexao(Banco));
+  except
+    Erro := GetExceptionMessage;
+    { A ordem importa: banco inexistente responde "Cannot open database ... The
+      login failed", que também casa com o teste de credencial abaixo. Testado
+      contra SQL Server 2022 — invertido, o cliente era mandado conferir a senha
+      quando o problema era o banco não existir. }
+    if (not CriarBanco) and (Pos(Banco, Erro) > 0) then
+      Msg := 'Não foi possível abrir o banco "' + Banco + '".' + #13#10 + #13#10 +
+             'Se ele ainda não existe, volte uma tela e marque "ainda não existe, ' +
+             'criar agora". Se existe, confirme que este login tem acesso a ele.' + #13#10 + #13#10 +
+             'Mensagem do servidor: ' + Erro
+    else if (Pos('ogin', Erro) > 0) or (Pos('ogon', Erro) > 0) then
+      Msg := 'Usuário ou senha inválidos para o SQL Server.' + #13#10 + #13#10 +
+             'Confira o login e lembre-se de que ele precisa ser um login SQL — ' +
+             'autenticação do Windows não é usada por esta versão.' + #13#10 + #13#10 +
+             'Mensagem do servidor: ' + Erro
+    else if InstanciaNome <> '' then
+      Msg := 'Não foi possível conectar à instância "' + InstanciaNome + '".' + #13#10 + #13#10 +
+             'Em instância nomeada, o serviço SQL Server Browser precisa estar em ' +
+             'execução no servidor do banco e a porta UDP 1434 liberada no firewall.' + #13#10 + #13#10 +
+             'Mensagem do servidor: ' + Erro
+    else
+      Msg := 'Não foi possível conectar ao SQL Server.' + #13#10 + #13#10 +
+             'Mensagem do servidor: ' + Erro;
+    exit;
+  end;
+
+  { 3. Versão mínima: o schema usa recursos de SQL Server 2016 (13.x). }
+  if Escalar(Conn, 'select cast(serverproperty(''ProductVersion'') as varchar(30))', v) then begin
+    if StrToIntDef(Copy(v, 1, Pos('.', v + '.') - 1), 99) < 13 then begin
+      Msg := 'Conectado, mas este SQL Server é a versão ' + v + '.' + #13#10 + #13#10 +
+             'O sistema exige SQL Server 2016 (13.x) ou superior.';
+      exit;
+    end;
+    Aviso := Aviso + '    • Versão do SQL Server: ' + v + #13#10;
+  end;
+
+  { 4. Permissões — o erro que só apareceria lá na frente, com o banco pela
+       metade, aparece aqui. }
+  if CriarBanco then begin
+    if Escalar(Conn, 'select cast(case when db_id(''' + Banco + ''') is null then 0 else 1 end as varchar(2))', v) and (v = '1') then
+      Aviso := Aviso + '    • Atenção: o banco "' + Banco + '" JÁ existe neste servidor. ' +
+               'O instalador vai apenas configurá-lo; nada será apagado.' + #13#10
+    else begin
+      { Falha ao LER a permissão não bloqueia: a conexão já provou que o servidor
+        e o login estão certos, e barrar por uma verificação que nem rodou seria
+        impedir uma instalação boa. Bloqueia só quando a resposta é um "não". }
+      if not Escalar(Conn,
+        'select cast(case when IS_SRVROLEMEMBER(''sysadmin'') = 1 or IS_SRVROLEMEMBER(''dbcreator'') = 1 ' +
+        'or HAS_PERMS_BY_NAME(null, null, ''CREATE ANY DATABASE'') = 1 then 1 else 0 end as varchar(2))', v) then
+        Aviso := Aviso + '    • Não foi possível verificar a permissão de criar bancos.' + #13#10
+      else if v <> '1' then begin
+        Msg := 'Conectado, mas o login "' + Trim(PagLogin.Values[0]) +
+               '" não tem permissão para criar bancos de dados.' + #13#10 + #13#10 +
+               'Peça ao administrador do SQL Server para criar o banco "' + Banco +
+               '" e conceder db_owner nele — depois volte uma tela e marque ' +
+               '"já existe, apenas configurar".';
+        exit;
+      end else
+        Aviso := Aviso + '    • O login pode criar o banco "' + Banco + '".' + #13#10;
+    end;
+  end else begin
+    if not Escalar(Conn,
+      'select cast(case when IS_ROLEMEMBER(''db_owner'') = 1 or IS_SRVROLEMEMBER(''sysadmin'') = 1 ' +
+      'then 1 else 0 end as varchar(2))', v) then
+      Aviso := Aviso + '    • Não foi possível verificar se o login é db_owner.' + #13#10
+    else if v <> '1' then begin
+      Msg := 'Conectado ao banco "' + Banco + '", mas o login "' + Trim(PagLogin.Values[0]) +
+             '" não é db_owner nele.' + #13#10 + #13#10 +
+             'O instalador precisa criar tabelas e índices. Peça ao administrador do ' +
+             'SQL Server para conceder db_owner neste banco.';
+      exit;
+    end else
+      Aviso := Aviso + '    • Login com db_owner em "' + Banco + '".' + #13#10;
+  end;
+
+  Msg := 'Conexão bem-sucedida.' + #13#10 + #13#10 + Aviso;
+  Result := True;
+end;
+
+procedure TestarClick(Sender: TObject);
+var
+  Msg: String;
+begin
+  BtnTestar.Enabled := False;
+  MemoTeste.Lines.Text := 'Testando a conexão com ' + FonteDados + '...';
+  MemoTeste.Update;
+  TesteOk := TestarConexao(Msg);
+  MemoTeste.Lines.Text := Msg;
+  BtnTestar.Enabled := True;
+  ChkIgnorarTeste.Visible := not TesteOk;
+  WizardForm.NextButton.Enabled := TesteOk or ChkIgnorarTeste.Checked;
+end;
+
+procedure IgnorarTesteClick(Sender: TObject);
+begin
+  WizardForm.NextButton.Enabled := TesteOk or ChkIgnorarTeste.Checked;
+end;
+
+procedure TipoInstanciaClick(Sender: TObject);
+begin
+  EdPorta.Enabled := RbInstPadrao.Checked;
+  EdInstancia.Enabled := RbInstNomeada.Checked;
+end;
+
+{ ========================================================================== }
+{  Montagem do assistente                                                     }
+{ ========================================================================== }
+
+procedure InitializeWizard();
+var
+  Env: String;
+  v: String;
+begin
+  DetectarAnterior;
+
+  { --- Instalação anterior ------------------------------------------------ }
+  PagAnterior := CreateCustomPage(wpWelcome,
+    'Instalação existente',
+    'Já existe uma instalação do sistema nesta máquina');
+  Rotulo(PagAnterior, ResumoAnterior, 0, 92);
+  Rotulo(PagAnterior, 'O que você deseja fazer?', 100, 14);
+  RbAtualizar := Radio(PagAnterior,
+    'Atualizar a instalação existente (mantém a configuração e os dados)', 118);
+  Rotulo(PagAnterior,
+    'Os arquivos do sistema são substituídos na mesma pasta, o arquivo de configuração é ' +
+    'mantido e só as atualizações pendentes do banco são aplicadas.', 136, 28);
+  RbLimpo := Radio(PagAnterior,
+    'Remover a instalação anterior e instalar do zero', 170);
+  Rotulo(PagAnterior,
+    'Remove o serviço, os arquivos e as regras de firewall da instalação anterior antes de ' +
+    'instalar. Permite trocar a pasta ou o disco de instalação.', 188, 28);
+  Rotulo(PagAnterior,
+    'Em qualquer uma das opções, O BANCO DE DADOS NÃO É APAGADO: os dados continuam ' +
+    'no SQL Server. O nginx, se existir, também é preservado.', 226, 32);
+  RbAtualizar.Checked := True;
+
+  { --- Pasta de instalação: lista de discos ------------------------------- }
+  LblDiscos := TNewStaticText.Create(WizardForm);
+  LblDiscos.Parent := WizardForm.SelectDirPage;
+  LblDiscos.Left := WizardForm.DiskSpaceLabel.Left;
+  LblDiscos.Top := WizardForm.DiskSpaceLabel.Top + ScaleY(16);
+  LblDiscos.Width := WizardForm.SelectDirBitmapImage.Left - WizardForm.DiskSpaceLabel.Left;
+  LblDiscos.Height := ScaleY(90);
+  LblDiscos.AutoSize := False;
+  LblDiscos.WordWrap := True;
+
+  { --- Onde fica o banco -------------------------------------------------- }
+  PagLocal := CreateCustomPage(wpSelectDir,
+    'Banco de dados',
+    'Onde está o Microsoft SQL Server?');
+  Rotulo(PagLocal,
+    'O sistema guarda todos os dados em um banco SQL Server 2016 ou superior, que precisa ' +
+    'estar instalado e em execução.', 0, 28);
+  RbBancoLocal := Radio(PagLocal, 'Nesta mesma máquina', 40);
+  RbBancoRemoto := Radio(PagLocal, 'Em outro servidor da rede', 64);
+  Rotulo(PagLocal,
+    'Em outro servidor, três coisas precisam estar prontas do lado do banco: o protocolo ' +
+    'TCP/IP habilitado, a porta liberada no firewall e, em instância nomeada, o serviço ' +
+    'SQL Server Browser em execução. O instalador confere tudo isso antes de continuar.', 92, 48);
+  RbBancoLocal.Checked := True;
+
+  { --- Servidor ----------------------------------------------------------- }
+  PagServidor := CreateCustomPage(PagLocal.ID,
+    'Banco de dados',
+    'Endereço do servidor');
+  Rotulo(PagServidor, 'Servidor (nome na rede ou endereço IP):', 0, 14);
+  EdHost := Campo(PagServidor, 18, 0, 260);
+  RbInstPadrao := Radio(PagServidor, 'Instância padrão, na porta:', 56);
+  EdPorta := Campo(PagServidor, 76, 16, 70);
+  RbInstNomeada := Radio(PagServidor, 'Instância nomeada:', 108);
+  EdInstancia := Campo(PagServidor, 128, 16, 180);
+  Rotulo(PagServidor,
+    'Instância nomeada é quando o banco é acessado como SERVIDOR\NOME — o caso mais ' +
+    'comum é o SQL Server Express, instalado como SQLEXPRESS.', 156, 30);
+  ChkConfiarCert := TNewCheckBox.Create(WizardForm);
+  ChkConfiarCert.Parent := PagServidor.Surface;
+  ChkConfiarCert.Left := 0;
+  ChkConfiarCert.Top := ScaleY(196);
+  ChkConfiarCert.Width := PagServidor.SurfaceWidth;
+  ChkConfiarCert.Caption := 'Aceitar o certificado do servidor sem validar (autoassinado)';
+  ChkConfiarCert.Checked := True;
+  Rotulo(PagServidor,
+    'Desmarque apenas se o SQL Server tiver certificado emitido por uma autoridade ' +
+    'reconhecida pelo servidor — caso contrário a conexão será recusada.', 216, 30);
+  RbInstPadrao.Checked := True;
+  RbInstPadrao.OnClick := @TipoInstanciaClick;
+  RbInstNomeada.OnClick := @TipoInstanciaClick;
+  EdHost.Text := 'localhost';
+  EdPorta.Text := '1433';
+  EdInstancia.Enabled := False;
+
+  { --- Login -------------------------------------------------------------- }
+  PagLogin := CreateInputQueryPage(PagServidor.ID,
+    'Banco de dados', 'Usuário e senha',
+    'Informe um login SQL Server (autenticação do Windows não é usada por esta versão). ' +
+    'O ideal é um login dedicado ao sistema, e não o "sa".');
+  PagLogin.Add('Usuário:', False);
+  PagLogin.Add('Senha:', True);
+  PagLogin.Values[0] := 'sa';
+
+  { --- O banco ------------------------------------------------------------ }
+  PagBanco := CreateCustomPage(PagLogin.ID,
+    'Banco de dados',
+    'Nome do banco');
+  Rotulo(PagBanco, 'Nome do banco de dados:', 0, 14);
+  EdBanco := Campo(PagBanco, 18, 0, 200);
+  EdBanco.Text := 'sgconexos';
+  RbCriarBanco := Radio(PagBanco, 'Ainda não existe — criar agora', 56);
+  Rotulo(PagBanco,
+    'O login informado precisa ter permissão para criar bancos (dbcreator ou sysadmin).', 74, 16);
+  RbBancoExiste := Radio(PagBanco, 'Já existe — apenas configurar', 100);
+  Rotulo(PagBanco,
+    'Use esta opção quando o administrador do SQL Server já tiver criado o banco. Basta ' +
+    'que o login seja db_owner nele; o instalador não toca em mais nada do servidor.', 118, 30);
+  Rotulo(PagBanco,
+    'Em nenhum dos casos dados existentes são apagados: se o banco já tiver as tabelas do ' +
+    'sistema, apenas as atualizações pendentes são aplicadas.', 156, 30);
+  RbCriarBanco.Checked := True;
+
+  { --- Teste de conexão --------------------------------------------------- }
+  PagTeste := CreateCustomPage(PagBanco.ID,
+    'Banco de dados',
+    'Teste de conexão');
+  Rotulo(PagTeste,
+    'Antes de instalar qualquer coisa, vamos confirmar que o sistema consegue chegar ao ' +
+    'banco com os dados informados.', 0, 28);
+  BtnTestar := TNewButton.Create(WizardForm);
+  BtnTestar.Parent := PagTeste.Surface;
+  BtnTestar.Left := 0;
+  BtnTestar.Top := ScaleY(36);
+  BtnTestar.Width := ScaleX(120);
+  BtnTestar.Height := ScaleY(25);
+  BtnTestar.Caption := 'Testar conexão';
+  BtnTestar.OnClick := @TestarClick;
+  MemoTeste := TNewMemo.Create(WizardForm);
+  MemoTeste.Parent := PagTeste.Surface;
+  MemoTeste.Left := 0;
+  MemoTeste.Top := ScaleY(72);
+  MemoTeste.Width := PagTeste.SurfaceWidth;
+  MemoTeste.Height := ScaleY(130);
+  MemoTeste.ReadOnly := True;
+  MemoTeste.ScrollBars := ssVertical;
+  MemoTeste.WordWrap := True;
+  ChkIgnorarTeste := TNewCheckBox.Create(WizardForm);
+  ChkIgnorarTeste.Parent := PagTeste.Surface;
+  ChkIgnorarTeste.Left := 0;
+  ChkIgnorarTeste.Top := ScaleY(210);
+  ChkIgnorarTeste.Width := PagTeste.SurfaceWidth;
+  ChkIgnorarTeste.Caption := 'Continuar mesmo assim (o banco será configurado depois)';
+  ChkIgnorarTeste.Visible := False;
+  ChkIgnorarTeste.OnClick := @IgnorarTesteClick;
+
+  { --- Aplicação ---------------------------------------------------------- }
+  PagApp := CreateCustomPage(PagTeste.ID,
+    'Aplicação',
+    'Como o sistema será acessado');
+  Rotulo(PagApp, 'Porta HTTP do sistema:', 0, 14);
+  EdPortaApp := Campo(PagApp, 18, 0, 70);
+  EdPortaApp.Text := '3000';
+  RbDireto := Radio(PagApp, 'Acesso direto pela rede, nesta porta', 56);
+  Rotulo(PagApp,
+    'O sistema atende a rede diretamente e a porta é liberada no firewall do Windows.', 74, 16);
+  RbNginx := Radio(PagApp, 'Atrás do nginx (proxy reverso)', 100);
+  Rotulo(PagApp,
+    'O usuário acessa pelo nginx (porta 80/443) e o nginx repassa para esta porta. Nesse ' +
+    'caso o sistema escuta somente em 127.0.0.1 e a porta NÃO é aberta no firewall — sem ' +
+    'isso é possível contornar o proxy e, com ele, o HTTPS e os registros de acesso. ' +
+    'A configuração do nginx é feita à parte, pelo kit manual.', 118, 60);
+  RbDireto.Checked := True;
+
+  { --- SMTP --------------------------------------------------------------- }
+  PagSmtp := CreateInputQueryPage(PagApp.ID,
+    'E-mail (SMTP)', 'Envio de e-mails — opcional',
+    'Deixe em branco se o cliente não for usar envio de e-mail. Pode ser configurado ' +
+    'depois na tela de Administração.');
+  PagSmtp.Add('Servidor SMTP:', False);
+  PagSmtp.Add('Porta:', False);
+  PagSmtp.Add('Usuário:', False);
+  PagSmtp.Add('Senha:', True);
+  PagSmtp.Add('E-mail remetente:', False);
+
+  { --- Pré-preenchimento a partir da instalação encontrada ---------------- }
+  if AntPasta <> '' then begin
+    Env := AddBackslash(AntPasta) + '.env';
+    if FileExists(Env) then begin
+      v := LerEnv(Env, 'SQLSERVER_HOST');
+      if v <> '' then begin
+        EdHost.Text := v;
+        if (CompareText(v, 'localhost') <> 0) and (CompareText(v, '127.0.0.1') <> 0) then
+          RbBancoRemoto.Checked := True;
+      end;
+      v := LerEnv(Env, 'SQLSERVER_PORT');      if v <> '' then EdPorta.Text := v;
+      v := LerEnv(Env, 'SQLSERVER_DATABASE');  if v <> '' then EdBanco.Text := v;
+      v := LerEnv(Env, 'SQLSERVER_USER');      if v <> '' then PagLogin.Values[0] := v;
+      v := LerEnv(Env, 'SQLSERVER_INSTANCE');
+      if v <> '' then begin
+        RbInstNomeada.Checked := True;
+        EdInstancia.Text := v;
+        TipoInstanciaClick(nil);
+      end;
+      v := LerEnv(Env, 'SQLSERVER_TRUST_CERT');
+      if v <> '' then ChkConfiarCert.Checked := (CompareText(v, 'false') <> 0);
+      v := LerEnv(Env, 'PORT');                if v <> '' then EdPortaApp.Text := v;
+      v := LerEnv(Env, 'HOST');
+      if (v = '127.0.0.1') or (CompareText(v, 'localhost') = 0) then RbNginx.Checked := True;
+      { A senha é a única coisa que não reaproveitamos: ela vai ser digitada de
+        novo, para o instalador não repassar segredo que ninguém conferiu. }
+      v := LerEnv(Env, 'SMTP_HOST');
+      if v <> '' then begin
+        PagSmtp.Values[0] := v;
+        PagSmtp.Values[1] := LerEnv(Env, 'SMTP_PORT');
+        PagSmtp.Values[2] := LerEnv(Env, 'SMTP_USER');
+        PagSmtp.Values[4] := LerEnv(Env, 'SMTP_FROM');
+      end;
+    end;
+  end;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if PageID = PagAnterior.ID then
+    Result := not AntAchou
+  else if PageID = wpSelectDir then
+    { Atualizar não pergunta a pasta: trocar de pasta aqui deixaria duas cópias
+      na máquina e o serviço apontando para a antiga. }
+    Result := EhAtualizar;
+end;
+
+function ListaDiscos(): String;
+var
+  i: Integer;
+  Raiz: String;
+  Livre, Total: Int64;
+begin
+  Result := 'Espaço nos discos locais desta máquina:' + #13#10;
+  for i := 67 to 90 do begin   { C..Z }
+    Raiz := Chr(i) + ':\';
+    if GetDriveTypeW(Raiz) = DRIVE_FIXO then
+      if GetSpaceOnDisk64(Raiz, Livre, Total) then
+        Result := Result + '    ' + Chr(i) + ':  ' + IntToStr(Livre div GB) +
+                  ' GB livres de ' + IntToStr(Total div GB) + ' GB' + #13#10;
+  end;
+  Result := Result + #13#10 +
+    'O sistema ocupa cerca de 230 MB. O que cresce com o uso fica no SQL Server, ' +
+    'não nesta pasta.';
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+var
+  Assinatura: String;
+begin
+  if CurPageID = wpSelectDir then
+    LblDiscos.Caption := ListaDiscos
+  else if CurPageID = PagServidor.ID then begin
+    { Banco nesta máquina: o endereço é sempre localhost, mas a instância ainda
+      pode ser nomeada (SQLEXPRESS é o caso mais comum). }
+    if not BancoRemoto then begin
+      EdHost.Text := 'localhost';
+      EdHost.Enabled := False;
+    end else
+      EdHost.Enabled := True;
+  end
+  else if CurPageID = PagTeste.ID then begin
+    Assinatura := FonteDados + '|' + PagLogin.Values[0] + '|' + PagLogin.Values[1] + '|' +
+                  EdBanco.Text + '|' + IntToStr(Integer(CriarBanco)) + '|' +
+                  IntToStr(Integer(ChkConfiarCert.Checked));
+    { Voltou e mudou algum dado? O resultado anterior não vale mais. }
+    if Assinatura <> TesteAssinatura then begin
+      TesteAssinatura := Assinatura;
+      TesteOk := False;
+      MemoTeste.Lines.Text := '';
+      ChkIgnorarTeste.Checked := False;
+      ChkIgnorarTeste.Visible := False;
+    end;
+    WizardForm.NextButton.Enabled := TesteOk or ChkIgnorarTeste.Checked;
+  end;
+end;
+
+function ValidarPasta(const Dir: String): String;
+var
+  T: Cardinal;
+  Raiz: String;
+begin
+  Result := '';
+  if Copy(Dir, 1, 2) = '\\' then begin
+    Result := 'Não é possível instalar em uma pasta de rede.' + #13#10 + #13#10 +
+              'O sistema roda como serviço do Windows, com a conta Sistema Local, que não ' +
+              'enxerga pastas de rede nem unidades mapeadas. Escolha um disco local.';
+    exit;
+  end;
+  if (Length(Dir) < 3) or (Copy(Dir, 2, 2) <> ':\') then begin
+    Result := 'Informe um caminho completo, começando pela letra da unidade — por ' +
+              'exemplo, D:\SGConexos.';
+    exit;
+  end;
+  Raiz := Copy(Dir, 1, 3);
+  T := GetDriveTypeW(Raiz);
+  if T = DRIVE_REDE then
+    Result := 'A unidade ' + Copy(Raiz, 1, 2) + ' é uma unidade de rede mapeada.' + #13#10 + #13#10 +
+              'O serviço do Windows roda como Sistema Local e não enxerga mapeamentos de ' +
+              'usuário: a instalação terminaria, mas o sistema não subiria. Escolha um disco local.'
+  else if T = DRIVE_REMOVIVEL then
+    Result := 'A unidade ' + Copy(Raiz, 1, 2) + ' é removível.' + #13#10 + #13#10 +
+              'O sistema deixaria de funcionar assim que ela fosse retirada. Escolha um disco fixo.'
+  else if T = DRIVE_CDROM then
+    Result := 'A unidade ' + Copy(Raiz, 1, 2) + ' é somente leitura.'
+  else if T <> DRIVE_FIXO then
+    Result := 'A unidade ' + Copy(Raiz, 1, 2) + ' não é um disco local desta máquina.';
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Erro: String;
+  p: Integer;
+begin
+  Result := True;
+
+  if CurPageID = PagAnterior.ID then begin
+    { Atualizar = mesma pasta da instalação encontrada. }
+    if EhAtualizar then begin
+      if AntPasta = '' then begin
+        MsgBox('O serviço "SGConexos" existe, mas a pasta da instalação não foi ' +
+               'localizada, então não há o que atualizar.' + #13#10 + #13#10 +
+               'Escolha "Remover a instalação anterior e instalar do zero".', mbError, MB_OK);
+        Result := False;
+        exit;
+      end;
+      WizardForm.DirEdit.Text := AntPasta;
+    end;
+  end
+
+  else if CurPageID = wpSelectDir then begin
+    Erro := ValidarPasta(WizardForm.DirEdit.Text);
+    if Erro <> '' then begin
+      MsgBox(Erro, mbError, MB_OK);
+      Result := False;
+    end;
+  end
+
+  else if CurPageID = PagServidor.ID then begin
+    if Trim(EdHost.Text) = '' then begin
+      MsgBox('Informe o nome ou o endereço IP do servidor do banco.', mbError, MB_OK);
+      Result := False;
+    end else if RbInstPadrao.Checked then begin
+      p := StrToIntDef(Trim(EdPorta.Text), 0);
+      if (p < 1) or (p > 65535) then begin
+        MsgBox('Informe a porta do SQL Server (o padrão é 1433).', mbError, MB_OK);
+        Result := False;
+      end;
+    end else if Trim(EdInstancia.Text) = '' then begin
+      MsgBox('Informe o nome da instância (por exemplo, SQLEXPRESS).', mbError, MB_OK);
+      Result := False;
+    end;
+  end
+
+  else if CurPageID = PagLogin.ID then begin
+    if (Trim(PagLogin.Values[0]) = '') or (PagLogin.Values[1] = '') then begin
+      MsgBox('Informe o usuário e a senha do SQL Server.', mbError, MB_OK);
+      Result := False;
+    end;
+  end
+
+  else if CurPageID = PagBanco.ID then begin
+    if Trim(EdBanco.Text) = '' then begin
+      MsgBox('Informe o nome do banco de dados.', mbError, MB_OK);
+      Result := False;
+    end else if Pos(']', EdBanco.Text) > 0 then begin
+      MsgBox('O nome do banco não pode conter o caractere "]".', mbError, MB_OK);
+      Result := False;
+    end;
+  end
+
+  else if CurPageID = PagTeste.ID then begin
+    if not (TesteOk or ChkIgnorarTeste.Checked) then begin
+      MsgBox('Clique em "Testar conexão" antes de continuar.', mbInformation, MB_OK);
+      Result := False;
+    end;
+  end
+
+  else if CurPageID = PagApp.ID then begin
+    p := StrToIntDef(Trim(EdPortaApp.Text), 0);
+    if (p < 1) or (p > 65535) then begin
+      MsgBox('Informe a porta HTTP do sistema (o padrão é 3000).', mbError, MB_OK);
       Result := False;
     end;
   end;
 end;
 
-{ Escreve o .env com o que foi coletado, ANTES de rodar o db-setup e o servico. }
+function UpdateReadyMemo(const Space, NewLine, MemoUserInfoInfo, MemoDirInfo,
+  MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+var
+  S: String;
+begin
+  S := '';
+  if AntAchou then begin
+    S := S + 'Instalação existente:' + NewLine;
+    if EhAtualizar then
+      S := S + Space + 'atualizar a instalação em ' + AntPasta + NewLine
+    else begin
+      S := S + Space + 'REMOVER a instalação em ' + AntPasta + NewLine;
+      S := S + Space + 'e instalar do zero' + NewLine;
+    end;
+    S := S + Space + 'o banco de dados NÃO será apagado' + NewLine + NewLine;
+  end;
+
+  S := S + MemoDirInfo + NewLine + NewLine;
+
+  S := S + 'Banco de dados:' + NewLine;
+  if BancoRemoto then
+    S := S + Space + 'servidor: ' + FonteDados + ' (outro servidor da rede)' + NewLine
+  else
+    S := S + Space + 'servidor: ' + FonteDados + ' (nesta máquina)' + NewLine;
+  S := S + Space + 'banco: ' + Trim(EdBanco.Text);
+  if CriarBanco then S := S + ' (criar agora)' else S := S + ' (já existe)';
+  S := S + NewLine;
+  S := S + Space + 'usuário: ' + Trim(PagLogin.Values[0]) + NewLine;
+  if not TesteOk then
+    S := S + Space + 'ATENÇÃO: a conexão não foi testada com sucesso' + NewLine;
+  S := S + NewLine;
+
+  S := S + 'Aplicação:' + NewLine;
+  S := S + Space + 'porta HTTP: ' + Trim(EdPortaApp.Text) + NewLine;
+  if UsaNginx then begin
+    S := S + Space + 'atrás do nginx (escuta só em 127.0.0.1)' + NewLine;
+    S := S + Space + 'a porta NÃO será aberta no firewall' + NewLine;
+  end else begin
+    S := S + Space + 'acesso direto pela rede' + NewLine;
+    S := S + Space + 'a porta será liberada no firewall do Windows' + NewLine;
+  end;
+  S := S + NewLine;
+
+  S := S + 'E-mail (SMTP):' + NewLine;
+  if Trim(PagSmtp.Values[0]) <> '' then
+    S := S + Space + PagSmtp.Values[0] + ':' + PagSmtp.Values[1] + NewLine
+  else
+    S := S + Space + 'não configurado (pode ser feito depois na tela de Administração)' + NewLine;
+
+  Result := S;
+end;
+
+{ ========================================================================== }
+{  Instalação                                                                 }
+{ ========================================================================== }
+
+procedure Status(const Txt: String);
+begin
+  WizardForm.StatusLabel.Caption := Txt;
+  WizardForm.StatusLabel.Update;
+end;
+
+{ Roda ANTES de copiar arquivo nenhum: é aqui que dá para parar o serviço (que
+  mantém o node.exe em uso) e desmontar a instalação anterior. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Result := '';
+
+  if ServicoExiste(SERVICO) then begin
+    Status('Parando o serviço do sistema...');
+    if not PararServico(SERVICO) then begin
+      Result := 'Não foi possível parar o serviço "' + SERVICO + '".' + #13#10 + #13#10 +
+                'Pare o serviço pelo Gerenciador de Serviços do Windows e execute o ' +
+                'instalador novamente.';
+      exit;
+    end;
+  end;
+
+  if AntAchou and not EhAtualizar then begin
+    Status('Removendo a instalação anterior...');
+    RemoverServico(SERVICO, AntPasta);
+    RemoverFirewall;
+    if AntUninstall <> '' then
+      Exec(AntUninstall, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    { A instalação manual não tem desinstalador; e mesmo a do setup.exe pode
+      deixar a pasta para trás. A guarda do start-server.mjs evita apagar uma
+      pasta que não seja nossa, caso a detecção tenha errado. }
+    if EhInstalacaoSG(AntPasta) and (CompareText(AntPasta, ExpandConstant('{app}')) <> 0) then
+      DelTree(AntPasta, True, True, True);
+  end;
+end;
+
+function MontarEnv(): String;
+var
+  S: String;
+begin
+  S := '# Gerado pelo instalador do SGConexos ' + '{#AppVersion}' + #13#10 +
+       '# Contém a SENHA do banco: o acesso a este arquivo é restrito a' + #13#10 +
+       '# Administradores e à conta que roda o serviço.' + #13#10 + #13#10 +
+       'SQLSERVER_HOST=' + Trim(EdHost.Text) + #13#10 +
+       'SQLSERVER_PORT=' + Trim(EdPorta.Text) + #13#10 +
+       'SQLSERVER_DATABASE=' + Trim(EdBanco.Text) + #13#10 +
+       'SQLSERVER_USER=' + Trim(PagLogin.Values[0]) + #13#10 +
+       'SQLSERVER_PASSWORD=' + PagLogin.Values[1] + #13#10 +
+       'SQLSERVER_ENCRYPT=true' + #13#10;
+  if ChkConfiarCert.Checked then
+    S := S + 'SQLSERVER_TRUST_CERT=true' + #13#10
+  else
+    S := S + 'SQLSERVER_TRUST_CERT=false' + #13#10;
+  if InstanciaNome <> '' then
+    S := S + 'SQLSERVER_INSTANCE=' + InstanciaNome + #13#10;
+  if not CriarBanco then
+    S := S + '# O banco é criado pelo administrador do SQL Server, não pelo sistema.' + #13#10 +
+             'SQLSERVER_CRIAR_BANCO=false' + #13#10;
+  S := S + #13#10 + 'PORT=' + Trim(EdPortaApp.Text) + #13#10;
+  if UsaNginx then
+    S := S + '# Atrás do nginx: escutar só em localhost, para não ser possível' + #13#10 +
+             '# contornar o proxy pela porta ' + Trim(EdPortaApp.Text) + '.' + #13#10 +
+             'HOST=127.0.0.1' + #13#10;
+  S := S + 'HEAP_MB=8192' + #13#10;
+  if Trim(PagSmtp.Values[0]) <> '' then
+    S := S + #13#10 +
+         'SMTP_HOST=' + Trim(PagSmtp.Values[0]) + #13#10 +
+         'SMTP_PORT=' + Trim(PagSmtp.Values[1]) + #13#10 +
+         'SMTP_USER=' + Trim(PagSmtp.Values[2]) + #13#10 +
+         'SMTP_PASS=' + PagSmtp.Values[3] + #13#10 +
+         'SMTP_FROM=' + Trim(PagSmtp.Values[4]) + #13#10;
+  Result := S;
+end;
+
+{ Fora de "Arquivos de Programas" — em D:\SGConexos, por exemplo — a pasta
+  herda permissão que deixa qualquer usuário do servidor ler o conteúdo. E o
+  .env tem a senha do banco em texto puro. }
+procedure ProtegerEnv();
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\icacls.exe'),
+       '"' + ExpandConstant('{app}\.env') + '" /inheritance:r ' +
+       '/grant *S-1-5-32-544:(F) /grant *S-1-5-18:(F)',
+       '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+function UltimasLinhas(const Arquivo: String; Quantas: Integer): String;
+var
+  Linhas: TArrayOfString;
+  i, n: Integer;
+begin
+  Result := '';
+  if not LoadStringsFromFile(Arquivo, Linhas) then exit;
+  n := GetArrayLength(Linhas);
+  for i := n - Quantas to n - 1 do
+    if i >= 0 then Result := Result + Linhas[i] + #13#10;
+end;
+
+procedure ConfigurarBanco();
+var
+  Code: Integer;
+  Log: String;
+begin
+  Status('Configurando o banco de dados...');
+  Log := ExpandConstant('{app}\logs\instalacao-banco.log');
+  Exec(ExpandConstant('{cmd}'),
+       '/c ""' + ExpandConstant('{app}\node.exe') + '" "' + ExpandConstant('{app}\db-setup.mjs') +
+       '" > "' + Log + '" 2>&1"',
+       ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code);
+  BancoFalhou := (Code <> 0);
+  if BancoFalhou then
+    MsgBox('A configuração do banco de dados falhou.' + #13#10 + #13#10 +
+           UltimasLinhas(Log, 12) + #13#10 +
+           'O sistema foi instalado, mas o serviço NÃO será iniciado enquanto isso não ' +
+           'for resolvido. O registro completo está em:' + #13#10 + Log,
+           mbError, MB_OK);
+end;
+
+procedure ConfigurarServico();
+var
+  Code: Integer;
+  Nssm, Node, App: String;
+  i: Integer;
+begin
+  Status('Instalando o serviço do Windows...');
+  Nssm := ExpandConstant('{app}\nssm.exe');
+  Node := ExpandConstant('{app}\node.exe');
+  App := ExpandConstant('{app}');
+
+  { Recriar em vez de instalar por cima: "nssm install" num serviço existente
+    falha, e antes essa falha passava despercebida — o serviço continuava
+    apontando para a instalação velha. }
+  RemoverServico(SERVICO, App);
+
+  Exec(Nssm, 'install ' + SERVICO + ' "' + Node + '" "' + App + '\start-server.mjs"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if Code <> 0 then begin
+    ServicoFalhou := True;
+    MsgBox('Não foi possível criar o serviço do Windows "' + SERVICO + '".', mbError, MB_OK);
+    exit;
+  end;
+  Exec(Nssm, 'set ' + SERVICO + ' AppDirectory "' + App + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(Nssm, 'set ' + SERVICO + ' DisplayName "{#AppNomeLongo}"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(Nssm, 'set ' + SERVICO + ' Description "Servidor do {#AppNomeLongo}"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(Nssm, 'set ' + SERVICO + ' Start SERVICE_AUTO_START', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  { NODE_OPTIONS eleva o heap direto (sob serviço não usamos o re-exec interno);
+    __SG_HEAP_RAISED=1 evita que o start-server relance o processo. }
+  Exec(Nssm, 'set ' + SERVICO + ' AppEnvironmentExtra NODE_OPTIONS=--max-old-space-size=8192 __SG_HEAP_RAISED=1', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(Nssm, 'set ' + SERVICO + ' AppExit Default Restart', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(Nssm, 'set ' + SERVICO + ' AppRestartDelay 5000', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(Nssm, 'set ' + SERVICO + ' AppStdout "' + App + '\logs\servico-out.log"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(Nssm, 'set ' + SERVICO + ' AppStderr "' + App + '\logs\servico-err.log"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(Nssm, 'set ' + SERVICO + ' AppRotateFiles 1', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(Nssm, 'set ' + SERVICO + ' AppRotateBytes 10485760', '', SW_HIDE, ewWaitUntilTerminated, Code);
+
+  if BancoFalhou then begin
+    Status('Serviço instalado, mas não iniciado (banco pendente).');
+    exit;
+  end;
+
+  Status('Iniciando o serviço...');
+  Exec(Nssm, 'start ' + SERVICO, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  for i := 1 to 40 do begin
+    if ServicoRodando(SERVICO) then break;
+    Sleep(500);
+  end;
+  if not ServicoRodando(SERVICO) then begin
+    ServicoFalhou := True;
+    MsgBox('O serviço "' + SERVICO + '" foi instalado, mas não entrou em execução.' + #13#10 + #13#10 +
+           'O motivo costuma estar registrado em:' + #13#10 +
+           App + '\logs\servico-err.log', mbError, MB_OK);
+  end;
+end;
+
+procedure ConfigurarFirewall();
+var
+  Code: Integer;
+begin
+  RemoverFirewall;
+  { Atrás do nginx a porta do Node não é aberta de propósito: quem atende a
+    rede é o proxy. }
+  if UsaNginx then exit;
+  Status('Liberando a porta no firewall do Windows...');
+  Exec(ExpandConstant('{sys}\netsh.exe'),
+       'advfirewall firewall add rule name="' + REGRA_FW + '" dir=in action=allow protocol=TCP localport=' +
+       Trim(EdPortaApp.Text), '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then begin
+    SaveStringToFile(ExpandConstant('{app}\.env'), MontarEnv, False);
+    ProtegerEnv;
+    ConfigurarBanco;
+    ConfigurarFirewall;
+    ConfigurarServico;
+  end;
+end;
+
+{ ========================================================================== }
+{  Desinstalação                                                              }
+{ ========================================================================== }
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Env: String;
 begin
-  if CurStep = ssPostInstall then begin
-    Env :=
-      '# Gerado pelo instalador do SGConexos' + #13#10 +
-      'SQLSERVER_HOST=' + PaginaSql.Values[0] + #13#10 +
-      'SQLSERVER_PORT=' + PaginaSql.Values[1] + #13#10 +
-      'SQLSERVER_DATABASE=' + PaginaSql.Values[2] + #13#10 +
-      'SQLSERVER_USER=' + PaginaSql.Values[3] + #13#10 +
-      'SQLSERVER_PASSWORD=' + PaginaSql.Values[4] + #13#10 +
-      'SQLSERVER_ENCRYPT=true' + #13#10 +
-      'SQLSERVER_TRUST_CERT=true' + #13#10 +
-      'PORT=' + PaginaApp.Values[0] + #13#10;
-    if PaginaSmtp.Values[0] <> '' then
-      Env := Env +
-        'SMTP_HOST=' + PaginaSmtp.Values[0] + #13#10 +
-        'SMTP_PORT=' + PaginaSmtp.Values[1] + #13#10 +
-        'SMTP_USER=' + PaginaSmtp.Values[2] + #13#10 +
-        'SMTP_PASS=' + PaginaSmtp.Values[3] + #13#10 +
-        'SMTP_FROM=' + PaginaSmtp.Values[4] + #13#10;
-    SaveStringToFile(ExpandConstant('{app}\.env'), Env, False);
+  if CurUninstallStep = usPostUninstall then begin
+    Env := ExpandConstant('{app}\.env');
+    if FileExists(Env) then begin
+      if MsgBox('Deseja manter o arquivo de configuração (.env) com os dados de conexão ' +
+                'do banco?' + #13#10 + #13#10 +
+                'Mantendo, uma reinstalação futura já vem preenchida com servidor, banco e ' +
+                'usuário. O arquivo contém a senha do banco.' + #13#10 + #13#10 +
+                Env, mbConfirmation, MB_YESNO) = IDNO then
+        DeleteFile(Env);
+    end;
+    { O banco de dados nunca é tocado na desinstalação — os dados do cliente
+      continuam no SQL Server. }
   end;
 end;

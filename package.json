@@ -15,7 +15,9 @@
     "db:reset": "tsx --env-file=.env src/db/reset.ts",
     "db:migrate": "tsx --env-file=.env scripts/aplicar-migrations.ts",
     "prep:instalacao": "tsx --env-file=.env scripts/preparar-base-instalacao.ts",
-    "check:rf007": "tsx --env-file=.env scripts/verificar-paridade-rf007.ts"
+    "check:rf007": "tsx --env-file=.env scripts/verificar-paridade-rf007.ts",
+    "gen:seed-config": "tsx scripts/gerar-seed-config.ts",
+    "check:seed-config": "tsx scripts/verificar-seed-config.ts"
   },
   "engines": {
     "node": ">=20"

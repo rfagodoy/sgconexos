@@ -34,9 +34,19 @@ use `SQLSERVER_TRUST_CERT=false` com certificado válido.
 npm ci                      # instala exatamente o lockfile (reprodutível)
 npm run build               # gera dist/
 npm run db:init             # cria o schema completo (init.sql)
-npm run db:migrate          # aplica migrations e registra em schema_migrations
+npm run db:migrate          # migrations + cadastros básicos (seed-config.sql)
 npm start                   # sobe em http://localhost:3000
 ```
+
+O `db:migrate` termina aplicando os **cadastros básicos** — Funções, Situações
+de pagamento, Índices, Moedas, Países, Tipos de obra, Tipos de solicitação e
+Origem de despesa. É o mesmo `seed-config.sql` que o `db-setup.mjs` da
+instalação aplica, para os dois caminhos produzirem a mesma base. Sem ele o
+sistema sobe com as listas vazias, e uma Função sem a marca `considerar` faz o
+RF007 calcular errado **sem dar erro**.
+
+> Não confunda com `npm run db:seed`, que é dado de **demonstração** (pessoas,
+> contratos, produtos, conexos) e não deve rodar em produção.
 
 Primeiro acesso: **admin / admin123\*** — o sistema **exige troca de senha** no
 primeiro login. Troque imediatamente.
@@ -76,6 +86,26 @@ npx tsx --env-file=.env scripts/verificar-autorizacao.ts
 
 - Abrir `http://localhost:3000/health` → deve responder `{"status":"ok","version":"..."}`.
 - Login funciona e a **versão** aparece no rodapé da barra lateral.
+
+## 4.4 Instalação atrás de proxy reverso (nginx)
+
+Quando a TI do cliente publica o sistema por **nginx** (HTTPS, nome DNS,
+padronização com os demais sistemas da casa), o caminho é o **kit de instalação
+manual**, não o `setup.exe`:
+
+```powershell
+pwsh installer\manual\montar-kit.ps1     # gera o ZIP autocontido
+```
+
+O procedimento entregue ao cliente é `installer/manual/PROCEDIMENTO-INSTALACAO.md`.
+Dois pontos que valem para qualquer proxy à frente deste sistema:
+
+- **`HOST=127.0.0.1` no `.env`** — sem isso a porta da aplicação continua
+  alcançável pela rede e dá para contornar o proxy (e com ele o HTTPS).
+- **Quatro ajustes obrigatórios no proxy** — `client_max_body_size`,
+  `proxy_read_timeout`, `proxy_buffering off` e `X-Forwarded-Proto`. Os três
+  primeiros quebram importação/exportação; o quarto faz o cookie de sessão
+  perder a marca `Secure` em silêncio. Detalhes na seção 5.6 do procedimento.
 
 ## 5. Rodar como Serviço do Windows (NSSM)
 

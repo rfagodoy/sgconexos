@@ -5,9 +5,16 @@
  *   node db-setup.mjs
  *
  * Faz, na ordem:
- *   1. cria o banco (SQLSERVER_DATABASE) se ainda não existir;
+ *   1. cria o banco (SQLSERVER_DATABASE) se ainda não existir — a menos que
+ *      SQLSERVER_CRIAR_BANCO=false, caso em que nem o `master` é acessado (é o
+ *      cenário em que o DBA já entregou o banco pronto e o login só tem
+ *      db_owner nele, sem permissão de criar bancos);
  *   2. se o schema ainda não existe, aplica o `init.sql` (schema completo);
- *   3. aplica as migrations pendentes e registra em `schema_migrations`.
+ *   3. aplica as migrations pendentes e registra em `schema_migrations`;
+ *   4. aplica o `seed-config.sql` — os cadastros básicos (funções, situações
+ *      de pagamento, índices, moedas…). Sem ele o cliente instala e encontra
+ *      todas as listas de Cadastros vazias; pior, uma função cadastrada à mão
+ *      sem a marca `considerar` faz o cálculo do RF007 sair errado em silêncio.
  *
  * Idempotente: rodar de novo numa instalação já feita não recria o schema e só
  * aplica migration que faltar. Serve tanto para instalação nova quanto para
@@ -80,10 +87,14 @@ async function main() {
   const dir = localBanco();
 
   // 1. Cria o banco se não existir (conectando no master).
-  const master = await new sql.ConnectionPool(conexao("master")).connect();
-  await master.request().query(`if db_id('${dbName}') is null create database [${dbName}]`);
-  await master.close();
-  console.log(`✓ banco "${dbName}" pronto`);
+  if (process.env.SQLSERVER_CRIAR_BANCO === "false") {
+    console.log(`· criação do banco desativada (SQLSERVER_CRIAR_BANCO=false) — "${dbName}" deve existir`);
+  } else {
+    const master = await new sql.ConnectionPool(conexao("master")).connect();
+    await master.request().query(`if db_id('${dbName}') is null create database [${dbName}]`);
+    await master.close();
+    console.log(`✓ banco "${dbName}" pronto`);
+  }
 
   const pool = await new sql.ConnectionPool(conexao(dbName)).connect();
 
@@ -128,12 +139,97 @@ async function main() {
   }
   console.log(aplicou ? `✓ ${aplicou} migration(s) aplicada(s)` : "· nenhuma migration pendente");
 
+  // 4. Cadastros básicos. Idempotente por construção (cada INSERT é guardado
+  //    por `if not exists`), então numa atualização de versão ele repõe o que
+  //    faltar sem tocar no que o cliente já editou pelas telas.
+  const seedConfig = join(dir, "seed-config.sql");
+  if (existsSync(seedConfig)) {
+    const lotes = readFileSync(seedConfig, "utf8")
+      .split(/^\s*GO\s*$/gim)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const lote of lotes) await pool.request().batch(lote);
+    const n = await pool.request().query(`select count(*) as n from funcoes`);
+    console.log(`✓ cadastros básicos aplicados (${n.recordset[0].n} funções)`);
+  } else {
+    console.log("· seed-config.sql ausente — cadastros NÃO foram populados");
+  }
+
   await pool.close();
   console.log("\n=== Banco pronto para uso ===");
   process.exit(0);
 }
 
-main().catch((e) => {
-  console.error("Setup do banco falhou:", e);
+/**
+ * O driver não distingue "senha errada" de "banco não existe": nos dois casos
+ * o tedious entrega `ELOGIN / Login failed for user`, engolindo o detalhe 4060
+ * do SQL Server (verificado contra o SQL Server 2022). O desempate é tentar
+ * uma segunda conexão SEM especificar banco: se essa passa, a credencial está
+ * certa e o problema é o banco.
+ */
+async function credenciaisValidas() {
+  try {
+    const cfg = conexao(undefined);
+    delete cfg.database;
+    const p = await new sql.ConnectionPool(cfg).connect();
+    await p.close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Traduz o erro do driver para uma frase que sirva a quem está com o
+ * instalador aberto: o setup.exe mostra as últimas linhas desta saída numa
+ * caixa de mensagem, e "ELOGIN" sozinho não diz a ninguém o que fazer.
+ */
+async function diagnostico(e) {
+  const cod = e?.code || e?.originalError?.code || "";
+  const txt = `${e?.message || ""} ${e?.originalError?.message || ""}`;
+  const banco = process.env.SQLSERVER_DATABASE;
+  const alvo = `${process.env.SQLSERVER_HOST || "localhost"}${
+    process.env.SQLSERVER_INSTANCE ? "\\" + process.env.SQLSERVER_INSTANCE : ":" + (process.env.SQLSERVER_PORT || 1433)
+  }`;
+
+  if (cod === "ESOCKET" || cod === "ETIMEOUT" || /getaddrinfo|ENOTFOUND/i.test(txt))
+    return (
+      `Não foi possível chegar ao SQL Server em ${alvo}.\n` +
+      `Verifique, no servidor do banco: TCP/IP habilitado, porta liberada no firewall e, ` +
+      `em instância nomeada, o serviço SQL Server Browser em execução.`
+    );
+
+  if (cod === "ELOGIN" || /login failed|falha de logon/i.test(txt)) {
+    if (await credenciaisValidas())
+      return (
+        `O login "${process.env.SQLSERVER_USER}" está correto, mas não consegue abrir o banco ` +
+        `"${banco}" — ele não existe ou este login não tem acesso a ele.\n` +
+        `Se o banco ainda não foi criado, tire a linha SQLSERVER_CRIAR_BANCO=false do .env ` +
+        `(exige permissão de criar bancos) ou peça ao administrador do SQL Server para criá-lo ` +
+        `e conceder db_owner ao login.`
+      );
+    return `Usuário ou senha do SQL Server inválidos (login "${process.env.SQLSERVER_USER}" em ${alvo}).`;
+  }
+
+  if (/create database permission|permission was denied/i.test(txt))
+    return (
+      `O login "${process.env.SQLSERVER_USER}" não tem permissão para criar o banco "${banco}".\n` +
+      `Peça ao administrador do SQL Server para criar o banco e conceder db_owner nele; ` +
+      `depois acrescente SQLSERVER_CRIAR_BANCO=false ao .env.`
+    );
+
+  return "";
+}
+
+main().catch(async (e) => {
+  let dica = "";
+  try {
+    dica = await diagnostico(e);
+  } catch {
+    /* o diagnóstico é um extra; nunca pode esconder o erro original */
+  }
+  console.error("\n=== A configuração do banco FALHOU ===");
+  if (dica) console.error(dica);
+  console.error(`\nDetalhe técnico: ${e?.message || e}`);
   process.exit(1);
 });

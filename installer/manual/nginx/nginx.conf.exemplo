@@ -1,0 +1,43 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  nginx.conf — instalação NOVA do nginx dedicada ao SGConexos (Windows)
+#
+#  Use este arquivo APENAS se o nginx estiver sendo instalado agora, só para
+#  este sistema. Se a casa já tem um nginx com outros sites, NÃO substitua o
+#  nginx.conf existente: apenas acrescente a linha
+#      include sgconexos.conf;
+#  dentro do bloco http { } que já existe.
+#
+#  Instalação: copie para   C:\nginx\conf\nginx.conf
+# ─────────────────────────────────────────────────────────────────────────────
+
+# No Windows o nginx não ganha nada com mais de um worker (os processos não
+# compartilham conexões como no Linux). Um worker atende folgadamente o volume
+# de um sistema interno.
+worker_processes 1;
+
+events {
+    # Teto de conexões simultâneas por worker. No Windows o nginx usa select(),
+    # que é limitado a 1024 — não adianta aumentar além disso.
+    worker_connections 1024;
+}
+
+http {
+    include       mime.types;
+    default_type  application/octet-stream;
+
+    sendfile        on;
+    keepalive_timeout 65;
+
+    # Não anunciar a versão do nginx nas respostas e nas páginas de erro.
+    server_tokens off;
+
+    log_format padrao '$remote_addr - $remote_user [$time_local] "$request" '
+                      '$status $body_bytes_sent "$http_referer" '
+                      '"$http_user_agent" ${request_time}s';
+    access_log logs/access.log padrao;
+    error_log  logs/error.log  warn;
+
+    # O sistema. Copie para conf\sgconexos.conf o arquivo escolhido:
+    # sgconexos-https.conf (recomendado) ou sgconexos-http.conf.
+    include sgconexos.conf;
+}
