@@ -1505,18 +1505,37 @@ var
   i, n: Integer;
 begin
   Result := '';
-  if not LoadStringsFromFile(Arquivo, Linhas) then exit;
-  n := GetArrayLength(Linhas);
-  for i := n - Quantas to n - 1 do
-    if i >= 0 then Result := Result + Linhas[i] + #13#10;
+  if LoadStringsFromFile(Arquivo, Linhas) then begin
+    n := GetArrayLength(Linhas);
+    for i := n - Quantas to n - 1 do
+      if i >= 0 then Result := Result + Linhas[i] + #13#10;
+  end;
+  { Log ausente ou vazio quer dizer que o comando nem chegou a rodar. Dizer isso
+    e melhor do que uma caixa de mensagem com um buraco no meio. }
+  if Trim(Result) = '' then
+    Result := '(o registro nao foi gerado — o comando de configuracao do banco ' +
+              'nao chegou a ser executado)' + #13#10;
 end;
 
 { Executa o db-setup com as variaveis de ambiente da atualizacao. `Backup` e
-  '1' ou '0' — ver SG_BACKUP_ANTES no db-setup.mjs. }
+  '1' ou '0' — ver SG_BACKUP_ANTES no db-setup.mjs.
+
+  Cuidado com as aspas. O `cmd /c` tira a PRIMEIRA e a ULTIMA aspa da linha e
+  executa o que sobra. Enquanto a linha comecava direto no caminho do node ela
+  precisava de uma aspa a mais (o '""' antes do caminho) para sobrar uma depois
+  da poda; com os `set` na frente, essa aspa extra passou a cair no MEIO do
+  comando e o cmd respondia "A sintaxe do nome do arquivo, do nome do diretorio
+  ou do rotulo do volume esta incorreta" sem nem rodar o db-setup — e sem abrir
+  o arquivo de log, entao o log da instalacao ANTERIOR continuava la e o
+  instalador mostrava um registro de sucesso velho junto da mensagem de falha.
+
+  Por isso o log e apagado antes: se o cmd nao chegar a cria-lo, a mensagem de
+  erro mostra vazio em vez de mentir com o conteudo da instalacao anterior. }
 procedure RodarDbSetup(const ArqLog, Backup: String; var Code: Integer);
 begin
+  DeleteFile(ArqLog);
   Exec(ExpandConstant('{cmd}'),
-       '/c "set SG_VERSAO={#AppVersion}&& set SG_BACKUP_ANTES=' + Backup + '&& ""' +
+       '/c "set SG_VERSAO={#AppVersion}&& set SG_BACKUP_ANTES=' + Backup + '&& "' +
        ExpandConstant('{app}\node.exe') + '" "' + ExpandConstant('{app}\db-setup.mjs') +
        '" > "' + ArqLog + '" 2>&1"',
        ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code);
