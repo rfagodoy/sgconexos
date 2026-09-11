@@ -76,11 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let redirecionando = false;
     window.fetch = async (...args) => {
       const res = await original(...args);
-      if (
-        res.status === 401 &&
-        !redirecionando &&
-        !window.location.pathname.startsWith("/login")
-      ) {
+      if (res.status === 401 && !redirecionando && !window.location.pathname.startsWith("/login")) {
         redirecionando = true;
         setUser(null);
         toast.error("Sua sessão expirou. Entre novamente.");

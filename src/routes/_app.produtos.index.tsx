@@ -48,7 +48,7 @@ const PAGE_SIZE_ALL = Number.MAX_SAFE_INTEGER;
 const PAGE_SIZES = [25, 50, 100, 250];
 
 export const Route = createFileRoute("/_app/produtos/")({
-  head: () => ({ meta: [{ title: "Produtos — SGConexos" }] }),
+  head: () => ({ meta: [{ title: "Produtos — Gestão de Conexos" }] }),
   component: ProdutosListPage,
 });
 

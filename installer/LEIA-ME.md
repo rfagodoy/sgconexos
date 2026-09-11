@@ -11,6 +11,19 @@ precisa instalar nada além do SQL Server.
 - **Inno Setup 6** — https://jrsoftware.org/isdl.php (grátis). É ele que compila o `.iss`.
 - Internet (baixa o Node 20 e o NSSM uma vez, guardados em `installer\bin\`).
 
+## Subir a versão antes de gerar
+
+```bash
+npm run versao 1.0.3     # package.json + src/lib/version.ts + sgconexos.iss
+npm run check:versao     # confere que os três ficaram iguais
+```
+
+O `package.json` é a fonte; os outros dois são derivados. Eles já divergiram uma
+vez neste projeto (`1.0.01` contra `1.0.1`), e desde a 1.0.2 isso ficou mais
+caro: o instalador usa a versão do `.iss` para impedir que uma versão antiga
+entre por cima de uma nova, então um número errado ali deixa passar exatamente
+o caso que a guarda existe para barrar.
+
 ## Como gerar o setup.exe
 
 ```powershell

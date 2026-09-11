@@ -1,0 +1,192 @@
+/**
+ * Login único (SSO) — configuração e fluxo de entrada.
+ *
+ * Ver `@/lib/auth/sso-config` para o desenho e `@/lib/auth/sso-servidor` para a
+ * conversa com o provedor.
+ */
+import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import { exigirPermissao, rotaPublica, criarSessao } from "@/lib/auth/sessao";
+import {
+  SSO_PADRAO,
+  LOGIN_EMERGENCIA,
+  validarSso,
+  type SsoConfig,
+  type SsoConfigPublica,
+} from "@/lib/auth/sso-config";
+
+const SYSTEM_ID = "system";
+const SSO_KEY = "sso";
+
+const mapeamentoSchema = z.object({ grupo: z.string(), perfilId: z.string() });
+
+const ssoSchema = z.object({
+  habilitado: z.boolean(),
+  tipo: z.enum(["entra", "adfs"]),
+  tenantId: z.string(),
+  adfsHost: z.string(),
+  clientId: z.string(),
+  /** Vazio = manter o segredo que já está gravado. */
+  clientSecret: z.string(),
+  urlBase: z.string(),
+  claimGrupos: z.string(),
+  mapeamentos: z.array(mapeamentoSchema),
+  rotuloBotao: z.string(),
+});
+
+// ─── Configuração ─────────────────────────────────────────────────────────────
+
+/**
+ * Config para a tela — SEM o segredo.
+ *
+ * Devolver o `clientSecret` mandaria uma credencial do provedor para o
+ * navegador a cada abertura da tela, onde qualquer extensão a lê. A tela só
+ * precisa saber se existe um segredo gravado.
+ */
+export const getSsoConfig = createServerFn({ method: "GET" }).handler(
+  async (): Promise<SsoConfigPublica> => {
+    await exigirPermissao("administracao.configuracoes");
+    const { lerSsoConfig } = await import("@/lib/auth/sso-servidor");
+    const cfg = await lerSsoConfig();
+    const { clientSecret, ...resto } = cfg;
+    return { ...resto, temSegredo: clientSecret.length > 0 };
+  },
+);
+
+export const saveSsoConfig = createServerFn({ method: "POST" })
+  .validator(ssoSchema)
+  .handler(async ({ data }): Promise<{ ok: true }> => {
+    await exigirPermissao("administracao.configuracoes");
+    const { execute } = await import("@/db/client");
+    const { lerSsoConfig } = await import("@/lib/auth/sso-servidor");
+
+    const atual = await lerSsoConfig();
+    // Segredo em branco = não mexer no que está gravado. A tela nunca recebe o
+    // valor atual, então enviá-lo de volta vazio é o caso NORMAL de quem só
+    // mudou outro campo — tratar isso como "apagar o segredo" quebraria o SSO
+    // a cada edição de rótulo.
+    const clientSecret = data.clientSecret.trim() || atual.clientSecret;
+
+    const cfg: SsoConfig = { ...SSO_PADRAO, ...data, clientSecret };
+
+    // O servidor valida de novo: a tela avisa enquanto se digita, mas quem
+    // decide é aqui.
+    const erros = validarSso(cfg, clientSecret.length > 0);
+    if (erros.length) throw new Error(erros.join(" "));
+
+    const id = `${SYSTEM_ID}:${SSO_KEY}`;
+    await execute(
+      `UPDATE user_preferences SET value = @p1, updated_at = @p2 WHERE id = @p0;
+       IF @@ROWCOUNT = 0
+         INSERT INTO user_preferences (id, user_id, [key], value, updated_at)
+         VALUES (@p0, @p3, @p4, @p1, @p2);`,
+      [id, JSON.stringify(cfg), new Date(), SYSTEM_ID, SSO_KEY],
+    );
+    return { ok: true };
+  });
+
+export const testarSso = createServerFn({ method: "POST" })
+  .validator(ssoSchema)
+  .handler(async ({ data }) => {
+    await exigirPermissao("administracao.configuracoes");
+    const { lerSsoConfig, testarProvedor } = await import("@/lib/auth/sso-servidor");
+    const atual = await lerSsoConfig();
+    const cfg: SsoConfig = {
+      ...SSO_PADRAO,
+      ...data,
+      clientSecret: data.clientSecret.trim() || atual.clientSecret,
+    };
+    return testarProvedor(cfg);
+  });
+
+// ─── O que a tela de LOGIN precisa saber ──────────────────────────────────────
+
+/**
+ * Estado do SSO para a tela de entrada, antes de qualquer autenticação.
+ *
+ * Pública de propósito: é lida por quem ainda não entrou. Devolve só o que
+ * decide o desenho da tela — nada de tenant, client id ou endpoints.
+ */
+export const estadoSsoPublico = createServerFn({ method: "GET" }).handler(async () => {
+  rotaPublica();
+  const { lerSsoConfig } = await import("@/lib/auth/sso-servidor");
+  const cfg = await lerSsoConfig();
+  return {
+    habilitado: cfg.habilitado,
+    rotuloBotao: cfg.rotuloBotao || SSO_PADRAO.rotuloBotao,
+    loginEmergencia: LOGIN_EMERGENCIA,
+  };
+});
+
+export const iniciarLoginSso = createServerFn({ method: "POST" })
+  .validator(z.object({ destino: z.string().optional() }))
+  .handler(async ({ data }): Promise<{ url: string }> => {
+    rotaPublica();
+    const { iniciar } = await import("@/lib/auth/sso-servidor");
+    // Só caminho interno: aceitar destino absoluto viraria um redirecionador
+    // aberto, útil para phishing com o domínio do cliente.
+    const destino = data.destino && data.destino.startsWith("/") ? data.destino : "/";
+    return { url: await iniciar(destino) };
+  });
+
+/**
+ * Conclui o login: valida o retorno do provedor e decide se a pessoa entra.
+ *
+ * ─── AS TRÊS REGRAS, NESTA ORDEM ────────────────────────────────────────────
+ *
+ * 1. O login precisa EXISTIR em `managed_users`. Autenticar no provedor prova
+ *    quem a pessoa é, não que ela deva usar este sistema — o cliente escolheu
+ *    que ninguém é criado automaticamente.
+ * 2. A conta precisa estar ativa.
+ * 3. O perfil sai do GRUPO quando algum mapeamento casar; senão, fica o que
+ *    está no cadastro. Assim o cliente pode governar pelo AD sem perder o
+ *    ajuste caso a caso.
+ */
+export const concluirLoginSso = createServerFn({ method: "POST" })
+  .validator(z.object({ url: z.string() }))
+  .handler(async ({ data }): Promise<{ destino: string }> => {
+    rotaPublica();
+    const { concluir, lerSsoConfig } = await import("@/lib/auth/sso-servidor");
+    const { queryOne, execute } = await import("@/db/client");
+
+    const { identidade, destino } = await concluir(data.url);
+    const cfg = await lerSsoConfig();
+
+    const login = identidade.login.toLowerCase();
+    const usuario = await queryOne<{ id: string; active: boolean; profileId: string }>(
+      `SELECT id, active, profile_id AS profileId FROM managed_users WHERE login = @p0`,
+      [login],
+    );
+
+    if (!usuario) {
+      throw new Error(
+        `A conta "${identidade.login}" foi autenticada pelo provedor, mas não está ` +
+          `cadastrada neste sistema. Peça ao administrador para cadastrá-la em ` +
+          `Administração › Usuários.`,
+      );
+    }
+    if (!usuario.active) {
+      throw new Error(`A conta "${identidade.login}" está inativa neste sistema.`);
+    }
+
+    // Grupo → perfil. O primeiro mapeamento que casar vence; a ordem da lista é
+    // a prioridade, e é por isso que a tela deixa reordenar.
+    const emMinusculas = identidade.grupos.map((g) => g.toLowerCase());
+    const casou = cfg.mapeamentos.find((m) => emMinusculas.includes(m.grupo.trim().toLowerCase()));
+
+    const perfilFinal = casou?.perfilId ?? usuario.profileId;
+
+    await execute(
+      `UPDATE managed_users
+          SET ad_sync = 1,
+              profile_id = @p1,
+              name = CASE WHEN @p2 <> '' THEN @p2 ELSE name END,
+              email = CASE WHEN @p3 <> '' THEN @p3 ELSE email END,
+              updated_at = @p4
+        WHERE id = @p0`,
+      [usuario.id, perfilFinal, identidade.nome, identidade.email, new Date()],
+    );
+
+    await criarSessao(usuario.id);
+    return { destino };
+  });

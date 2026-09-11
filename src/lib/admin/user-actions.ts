@@ -120,7 +120,19 @@ export const loginAction = createServerFn({ method: "POST" })
     const { queryOne } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
 
+    // Pode ser o login OU o e-mail — a tela aceita os dois. O nome da variável
+    // segue `login` porque é ele que identifica a conta em todo o resto do
+    // fluxo (bloqueio por tentativas, conta de emergência do SSO).
     const login = data.username.trim().toLowerCase();
+    /*
+     * O bloqueio é chaveado pelo TEXTO DIGITADO, não pela conta.
+     *
+     * Antes de consultar o banco não se sabe de quem é a credencial — e
+     * descobrir isso primeiro criaria o oráculo que este código evita em toda
+     * parte. A consequência aceita: quem conhece o login E o e-mail da mesma
+     * pessoa tem duas cotas de tentativa em vez de uma. Em compensação, um
+     * login bem-sucedido zera as duas (ver `limparFalhasLogin` abaixo).
+     */
     const bloqueio = await bloqueioEmMinutos(login);
     if (bloqueio !== null) {
       throw new Error(
@@ -140,12 +152,31 @@ export const loginAction = createServerFn({ method: "POST" })
       active: boolean;
       mustChangePassword: boolean;
     }>(
-      `SELECT id, name, email, login,
+      /*
+       * Encontra a conta pelo LOGIN ou pelo E-MAIL — a tela oferece os dois.
+       *
+       * Duas armadilhas tratadas no próprio SQL:
+       *
+       *   • `email <> ''` — o usuário `admin` nasce sem e-mail, e sem esta
+       *     guarda alguém digitando uma string vazia casaria com ele.
+       *   • `ORDER BY` — nada impede dois cadastros com o mesmo e-mail (não há
+       *     índice único nessa coluna). Sem ordem explícita, qual conta
+       *     responde dependeria do plano de execução e podia mudar entre
+       *     execuções. Aqui o casamento por LOGIN sempre vence o por e-mail, e
+       *     o desempate seguinte é o mais antigo.
+       *
+       * A comparação é case-insensitive porque o collation do banco é CI —
+       * o mesmo motivo pelo qual `login` já funcionava sem `LOWER()`.
+       */
+      `SELECT TOP (1)
+              id, name, email, login,
               password_hash AS passwordHash,
               profile_id AS profileId, active,
               must_change_password AS mustChangePassword
          FROM managed_users
-        WHERE login = @p0`,
+        WHERE login = @p0
+           OR (email = @p0 AND email <> '')
+        ORDER BY CASE WHEN login = @p0 THEN 0 ELSE 1 END, created_at`,
       [login],
     );
 
@@ -158,7 +189,36 @@ export const loginAction = createServerFn({ method: "POST" })
       throw new Error("Usuário ou senha inválidos.");
     }
     if (!user.active) throw new Error("Usuário inativo. Contate o administrador.");
+
+    // ─── SSO LIGADO: senha local só vale para a conta de emergência ─────────
+    //
+    // A conferência vem DEPOIS do bcrypt de propósito. Recusar antes faria o
+    // tempo de resposta denunciar quais logins são de emergência e quais não —
+    // o mesmo oráculo que o `HASH_DUMMY` fecha para "o login existe?".
+    //
+    // Também vem depois de `active`: uma conta desativada deve dizer que está
+    // desativada, não que "deve entrar pelo provedor".
+    {
+      const { lerSsoConfig } = await import("@/lib/auth/sso-servidor");
+      const { LOGIN_EMERGENCIA } = await import("@/lib/auth/sso-config");
+      const sso = await lerSsoConfig();
+      // ⚠️ Compara com `user.login`, NÃO com o que foi digitado: desde que a
+      // tela aceita e-mail, o texto digitado pode ser o e-mail do próprio
+      // admin — e comparar com ele trancaria para fora justamente a conta que
+      // existe para destrancar o sistema.
+      if (sso.habilitado && user.login !== LOGIN_EMERGENCIA) {
+        throw new Error(
+          "Este sistema entra pela conta da empresa. Use o botão de login da " +
+            "empresa na tela de entrada.",
+        );
+      }
+    }
+
+    // Limpa as duas chaves possíveis: quem errou três vezes com o login e
+    // acertou pelo e-mail deixaria a contagem do login viva, e o próximo erro
+    // ali bloquearia com uma cota que já deveria ter sido zerada.
     await limparFalhasLogin(login);
+    if (user.login !== login) await limparFalhasLogin(user.login);
 
     const profile = await queryOne<{ permissions: string | null }>(
       `SELECT permissions FROM access_profiles WHERE id = @p0`,

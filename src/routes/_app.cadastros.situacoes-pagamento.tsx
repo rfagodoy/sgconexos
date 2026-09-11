@@ -3,6 +3,7 @@ import { LookupCrud } from "@/components/lookups/lookup-crud";
 import { situacoesPagamentoStore } from "@/lib/lookups/stores";
 
 export const Route = createFileRoute("/_app/cadastros/situacoes-pagamento")({
+  head: () => ({ meta: [{ title: "Situações de pagamento — Gestão de Conexos" }] }),
   component: () => (
     <LookupCrud
       title="Situações de pagamento"

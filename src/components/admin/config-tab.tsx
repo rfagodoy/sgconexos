@@ -34,6 +34,7 @@ import {
 import { usePermissions } from "@/lib/auth/permissions";
 import { PermissionGuard } from "@/components/ui/permission-guard";
 import { useAuth } from "@/lib/auth";
+import { SsoSection } from "./sso-section";
 
 function FieldError({ msg }: { msg?: string }) {
   if (!msg) return null;
@@ -466,6 +467,12 @@ function ConfigTabInner() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Login pela conta da empresa (SSO). Arquivo proprio: a configuracao de
+          SMTP e a de autenticacao nao se falam, e juntar as duas neste
+          componente so faria ele crescer sem ganho. */}
+      <Separator />
+      <SsoSection podeEditar={canEdit} />
     </div>
   );
 }

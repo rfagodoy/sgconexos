@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { ContratoForm } from "@/components/contratos/contrato-form";
 
 export const Route = createFileRoute("/_app/contratos/novo")({
+  head: () => ({ meta: [{ title: "Novo contrato — Gestão de Conexos" }] }),
   component: NovoContratoPage,
 });
 

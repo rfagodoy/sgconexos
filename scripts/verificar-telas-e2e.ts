@@ -1,0 +1,109 @@
+/**
+ * Passa por todas as telas autenticadas e cobra que cada uma renderize.
+ *
+ *   npx tsx --env-file=.env scripts/verificar-telas-e2e.ts [baseUrl]
+ *
+ * Sobe um navegador, faz login de verdade e chama os MESMOS server functions
+ * que a aplicação chama — é o que prova a rota inteira, e não só o SQL.
+ *
+ * O padrão é a porta do `npm start`; em desenvolvimento (`npm run dev`) passe
+ * o endereço: `... scripts/verificar-telas-e2e.ts http://localhost:5173`.
+ *
+ * Cria e remove os próprios usuários — não depende de credencial de ninguém.
+ */
+import { chromium } from "playwright";
+import { query, execute, getPool } from "../src/db/client";
+
+const BASE = process.argv[2] ?? "http://localhost:3100";
+const LOGIN = "e2e-telas";
+const SENHA = "Telas!2026#e2e";
+
+let falhas = 0;
+const diga = (ok: boolean, txt: string, det = "") => {
+  console.log(`  ${ok ? "✓" : "✗"} ${txt}${ok ? "" : "  → " + det}`);
+  if (!ok) falhas++;
+};
+
+const TELAS: Array<[string, string]> = [
+  ["/", "Início"],
+  ["/conexos", "Conexos"],
+  ["/produtos", "Produtos"],
+  ["/produtos/novo", "Produto · novo"],
+  ["/contratos", "Contratos"],
+  ["/contratos/novo", "Contrato · novo"],
+  ["/cadastros/pessoas", "Pessoas"],
+  ["/cadastros/pessoas/novo", "Pessoa · nova"],
+  ["/cadastros/funcoes", "Funções"],
+  ["/cadastros/moedas", "Moedas"],
+  ["/cadastros/paises", "Países"],
+  ["/cadastros/indices", "Índices de reajuste"],
+  ["/cadastros/orcamento", "Orçamento"],
+  ["/cadastros/tipos-obra", "Tipos de obra"],
+  ["/cadastros/tipos-solicitacao", "Tipos de solicitação"],
+  ["/cadastros/situacoes-pagamento", "Situações de pagamento"],
+  ["/cadastros/origem-despesa", "Origem da despesa"],
+  ["/administracao", "Administração"],
+];
+
+async function semear() {
+  const bcrypt = await import("bcryptjs");
+  const { nanoid } = await import("nanoid");
+  const hash = await bcrypt.hash(SENHA, 12);
+  const [perfil] = await query<{ id: string }>(
+    `select top (1) id from access_profiles order by len(permissions) desc`,
+  );
+  if (!perfil) throw new Error("nenhum access_profile na base");
+  await execute(`delete from managed_users where login = @p0`, [LOGIN]);
+  await execute(
+    `insert into managed_users (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
+     values (@p0, @p1, @p2, @p3, @p4, @p5, 1, 0, 0, @p6, @p6)`,
+    [nanoid(), "E2E Telas", "telas@local", LOGIN, hash, perfil.id, new Date()],
+  );
+}
+
+const browser = await chromium.launch();
+try {
+  await semear();
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+
+  const erros: string[] = [];
+  page.on("pageerror", (e) => erros.push(String(e.message)));
+
+  await page.goto(`${BASE}/login`, { waitUntil: "networkidle", timeout: 120_000 });
+  await page.fill("#username", LOGIN, { timeout: 60_000 });
+  await page.fill("#password", SENHA);
+  await page.getByRole("button", { name: "Entrar" }).click();
+  await page.waitForTimeout(15_000);
+  diga(!!(await ctx.cookies()).find((c) => c.name === "sg_sessao"), "login");
+
+  console.log("");
+  for (const [rota, nome] of TELAS) {
+    erros.length = 0;
+    try {
+      await page.goto(`${BASE}${rota}`, { waitUntil: "networkidle", timeout: 90_000 });
+      await page.waitForTimeout(2500);
+      const corpo = await page.locator("body").innerText();
+      const titulo = await page.title();
+      const quebrou =
+        /Unexpected Application Error|Internal Server Error|Cannot read propert|is not a function/i.test(
+          corpo,
+        );
+      const vazio = corpo.trim().length < 40;
+      diga(
+        !quebrou && !vazio && erros.length === 0,
+        `${nome.padEnd(24)} ${rota.padEnd(34)} [${titulo.slice(0, 34)}]`,
+        quebrou ? corpo.slice(0, 160) : vazio ? "tela em branco" : erros.slice(0, 2).join(" | "),
+      );
+    } catch (e) {
+      diga(false, `${nome.padEnd(24)} ${rota}`, e instanceof Error ? e.message : String(e));
+    }
+  }
+} finally {
+  await browser.close();
+  await execute(`delete from managed_users where login = @p0`, [LOGIN]);
+  await getPool().then((p) => p.close());
+}
+
+console.log(falhas === 0 ? "\nTudo certo." : `\n${falhas} falha(s).`);
+process.exit(falhas === 0 ? 0 : 1);

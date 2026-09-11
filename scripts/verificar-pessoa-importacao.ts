@@ -50,8 +50,8 @@ const TODAS: ExportCol[] = [
   col("produto", "Obra"),
   col("participante", "Participante"),
   col("participanteCpf", "CPF (Participante)"),
-  col("empresaContratada", "Empresa contratada"),
-  col("empresaContratadaCnpj", "CNPJ (Empresa contratada)"),
+  col("contratada", "Contratada"),
+  col("contratadaCnpj", "CNPJ (Contratada)"),
   col("origemDespesa", "Origem da Despesa"),
 ];
 
@@ -85,8 +85,8 @@ async function main() {
     produto: `${PREFIXO} Obra`,
     participante: `${PREFIXO} Adriana`,
     participanteCpf: "013.981.917-79",
-    empresaContratada: `${PREFIXO} Palindromo Ltda`,
-    empresaContratadaCnpj: "06.146.298/0001-29",
+    contratada: `${PREFIXO} Palindromo Ltda`,
+    contratadaCnpj: "06.146.298/0001-29",
     origemDespesa: "Venda",
   });
   await execute(`insert into conexos_import (id) values (@p0)`, [IMP_OK]);
@@ -130,11 +130,11 @@ async function main() {
   // ── 3: sem a coluna do nome, pendência visível ─────────────────────────────
   const IMP_ORFAO = "ZZTEST-pes-orfao";
   await limpar(IMP_ORFAO);
-  const semNome = TODAS.filter((c) => c.id !== "empresaContratada");
+  const semNome = TODAS.filter((c) => c.id !== "contratada");
   await planilha(semNome, {
     produto: `${PREFIXO} Obra`,
     participante: `${PREFIXO} Adriana`,
-    empresaContratadaCnpj: "06.146.298/0001-29",
+    contratadaCnpj: "06.146.298/0001-29",
     origemDespesa: "Venda",
   });
   await execute(`insert into conexos_import (id) values (@p0)`, [IMP_ORFAO]);
@@ -144,7 +144,7 @@ async function main() {
     [IMP_ORFAO],
   );
   diga(
-    pend.some((p) => p.campo === "empresaContratada" && p.mensagem.includes("serão ignorados")),
+    pend.some((p) => p.campo === "contratada" && p.mensagem.includes("serão ignorados")),
     "coluna de pessoa órfã vira pendência em vez de sumir em silêncio",
     JSON.stringify(pend),
   );
@@ -152,8 +152,8 @@ async function main() {
 
   // ── 4: o exportador não produz mais esse arquivo ───────────────────────────
   const corrigidas = comNomeDePessoa(semNome, TODAS);
-  const iNome = corrigidas.findIndex((c) => c.id === "empresaContratada");
-  const iCnpj = corrigidas.findIndex((c) => c.id === "empresaContratadaCnpj");
+  const iNome = corrigidas.findIndex((c) => c.id === "contratada");
+  const iCnpj = corrigidas.findIndex((c) => c.id === "contratadaCnpj");
   diga(iNome >= 0, "exportador reinsere a coluna do nome quando só o detalhe está visível");
   diga(iNome < iCnpj, "e a põe ANTES do detalhe", `nome=${iNome} cnpj=${iCnpj}`);
 }

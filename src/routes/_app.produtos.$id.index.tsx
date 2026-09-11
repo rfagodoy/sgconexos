@@ -35,6 +35,7 @@ import { Sparkles } from "lucide-react";
 const SHOW_ALL = Number.MAX_SAFE_INTEGER;
 
 export const Route = createFileRoute("/_app/produtos/$id/")({
+  head: () => ({ meta: [{ title: "Produto — Gestão de Conexos" }] }),
   component: ProdutoDetalhePage,
 });
 

@@ -222,7 +222,14 @@ async function main() {
   // identifica a linha aqui é o papel que ela trouxe.
   const semId = await query<{ id: string }>(`select id from conexos where papel = 'sem id'`);
   diga(
-    semId.length === 1 && /^\d+$/.test(semId[0].id) && Number(semId[0].id) < Number(ID_NOVO_A),
+    semId.length === 1 &&
+      /^\d+$/.test(semId[0].id) &&
+      ![ID_NOVO_A, ID_NOVO_B, ID_EXISTENTE].includes(semId[0].id),
+    // Não se exige um id BAIXO: este teste planta o ID_EXISTENTE na tabela, e a
+    // importação empurra a sequence para além do maior id já ocupado ANTES de
+    // reservar (ver `garantirSequenceAdiante` em import-conexos.ts). O id da
+    // linha sem id sai, portanto, acima dos informados — e é isso que evita
+    // colisão. O que se exige é que tenha vindo da sequence, e não da planilha.
     "linha sem id recebeu id da sequence",
     JSON.stringify(semId),
   );

@@ -1,7 +1,7 @@
 {
   "name": "sgconexos",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.3",
   "sideEffects": false,
   "type": "module",
   "scripts": {
@@ -19,7 +19,9 @@
     "gen:seed-config": "tsx scripts/gerar-seed-config.ts",
     "check:seed-config": "tsx scripts/verificar-seed-config.ts",
     "gen:env": "tsx scripts/gerar-env.ts",
-    "check:env": "tsx scripts/verificar-env.ts"
+    "check:env": "tsx scripts/verificar-env.ts",
+    "versao": "tsx scripts/versao.ts",
+    "check:versao": "tsx scripts/versao.ts --check"
   },
   "engines": {
     "node": ">=20"
@@ -54,6 +56,7 @@
     "mssql": "^12.6.0",
     "nanoid": "^3.3.11",
     "nodemailer": "^9.0.1",
+    "openid-client": "^6.8.8",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "sonner": "^2.0.7",
