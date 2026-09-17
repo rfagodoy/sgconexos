@@ -2,6 +2,7 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
+import { responderEventos } from "./lib/eventos/rota";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -67,6 +68,18 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
 }
 
 /**
+ * Tipos que NUNCA se comprime, mesmo casando com `COMPRIMIVEL`.
+ *
+ * `text/event-stream` casa com o `text/` de `COMPRIMIVEL`, e comprimi-lo mata o
+ * canal de avisos: `CompressionStream` junta bytes antes de emitir, então o
+ * evento só sairia quando o buffer enchesse — num canal que manda ~20 bytes por
+ * vez, isso é "nunca". Hoje a rota de eventos é atendida antes desta função e
+ * não passaria por aqui; a exceção fica pelo dia em que alguém servir um stream
+ * pelo caminho normal e for depurar por que o navegador não recebe nada.
+ */
+const NUNCA_COMPRIMIR = /^text\/event-stream/i;
+
+/**
  * Tipos que valem comprimir. Imagem, PDF e zip já vêm comprimidos — passar
  * gzip por cima só gasta CPU e costuma AUMENTAR o tamanho.
  */
@@ -94,7 +107,9 @@ function comprimir(request: Request, response: Response): Response {
   if (!response.body) return response;
   if (response.headers.get("content-encoding")) return response; // já veio comprimido
   if (!/\bgzip\b/i.test(request.headers.get("accept-encoding") ?? "")) return response;
-  if (!COMPRIMIVEL.test(response.headers.get("content-type") ?? "")) return response;
+  const tipo = response.headers.get("content-type") ?? "";
+  if (NUNCA_COMPRIMIR.test(tipo)) return response;
+  if (!COMPRIMIVEL.test(tipo)) return response;
 
   const tamanho = Number(response.headers.get("content-length") ?? NaN);
   if (Number.isFinite(tamanho) && tamanho < MINIMO_PARA_COMPRIMIR) return response;
@@ -115,6 +130,12 @@ function comprimir(request: Request, response: Response): Response {
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
+      // O canal de eventos é atendido ANTES do roteador: a resposta fica aberta
+      // por horas e não pode passar pela compressão abaixo. Devolve `null`
+      // quando a requisição é qualquer outra coisa, que é o caso normal.
+      const eventos = await responderEventos(request);
+      if (eventos) return eventos;
+
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
       return comprimir(request, await normalizeCatastrophicSsrResponse(response));

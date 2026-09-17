@@ -1,6 +1,15 @@
-import { createContext, useContext, useState, useEffect, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+  type ReactNode,
+} from "react";
 import { toast } from "sonner";
 import type { Permissao } from "@/lib/auth/permission-types";
+import { CAMINHO_EVENTOS, EVENTO_PERMISSOES } from "@/lib/eventos/protocolo";
 
 /**
  * Identidade no CLIENTE — para desenhar a tela, e só.
@@ -40,9 +49,77 @@ type AuthContextType = {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
+/**
+ * Rede de segurança do canal de eventos.
+ *
+ * O canal cobre o caso normal e é instantâneo. Este intervalo existe para o
+ * caso anormal: proxy que derrubou a conexão e o navegador ainda não
+ * reconectou, máquina que voltou de suspensão, ou um dia em que o sistema rode
+ * em mais de um processo e o aviso não alcance todos. É deliberadamente folgado
+ * — é rede, não mecanismo principal.
+ */
+const REVALIDAR_MS = 60_000;
+
+/** Duas listas de permissão são a mesma coisa? A ordem não importa. */
+function mesmasPermissoes(a: Permissao[] = [], b: Permissao[] = []): boolean {
+  if (a.length !== b.length) return false;
+  const ordenada = [...b].sort();
+  return [...a].sort().every((p, i) => p === ordenada[i]);
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<ADUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+
+  // O valor mais recente, legível de dentro de callbacks que não devem ser
+  // recriados a cada troca de estado (o EventSource seria reaberto a cada
+  // render se `revalidar` dependesse de `user`).
+  const userRef = useRef<ADUser | null>(null);
+  userRef.current = user;
+
+  /**
+   * Relê do servidor quem eu sou e o que eu posso, e aplica se mudou.
+   *
+   * Só chama `setUser` quando as permissões REALMENTE mudaram. Sem essa
+   * comparação, o intervalo abaixo re-renderizaria a árvore inteira a cada
+   * minuto — e numa tela como a grade de Conexos isso é visível.
+   */
+  const revalidar = useCallback(async () => {
+    let atual: ADUser | null;
+    try {
+      const { meAction } = await import("@/lib/admin/user-actions");
+      atual = await meAction();
+    } catch {
+      // Rede caiu, servidor reiniciando: não é motivo para mexer na sessão.
+      // A próxima passagem tenta de novo.
+      return;
+    }
+
+    const anterior = userRef.current;
+
+    // Sessão sumiu (conta desativada, sessão revogada). O interceptor de 401 não
+    // pega este caso, porque `meAction` é rota pública e responde 200 com null.
+    if (!atual) {
+      if (anterior) {
+        setUser(null);
+        toast.error("Sua sessão foi encerrada. Entre novamente.");
+        setTimeout(() => window.location.assign("/login"), 500);
+      }
+      return;
+    }
+
+    if (anterior && mesmasPermissoes(anterior.permissions, atual.permissions)) return;
+
+    setUser(atual);
+
+    // O aviso só faz sentido quando havia um estado anterior para comparar —
+    // na primeira carga não houve mudança nenhuma, houve chegada.
+    if (anterior) {
+      toast.info("Suas permissões foram alteradas pelo administrador.", {
+        description: "A tela foi atualizada para refletir o novo perfil de acesso.",
+      });
+    }
+  }, []);
 
   // Reidrata pelo SERVIDOR. Uma consulta indexada por carga de página — e é o
   // que faz sessão expirada, conta desativada ou permissão removida valerem de
@@ -64,6 +141,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       vivo = false;
     };
   }, []);
+
+  /**
+   * O canal de avisos, aberto enquanto houver alguém logado.
+   *
+   * A alteração de um perfil de acesso passava a valer no servidor na hora, mas
+   * a TELA só se ajustava no próximo login ou num F5 — o usuário seguia vendo
+   * botões que o servidor já recusava. Aqui o servidor avisa, e o cliente relê.
+   *
+   * O `EventSource` reconecta sozinho quando a conexão cai, então não há
+   * tentativa de reconexão escrita à mão. `onerror` serve só para não sujar o
+   * console: no navegador ele dispara a cada queda, inclusive nas normais.
+   */
+  useEffect(() => {
+    if (typeof window === "undefined" || !user) return;
+
+    const fonte = new EventSource(CAMINHO_EVENTOS);
+    fonte.addEventListener(EVENTO_PERMISSOES, () => void revalidar());
+    fonte.onerror = () => {
+      // Queda é esperada (suspensão, troca de rede, reinício do servidor). O
+      // próprio EventSource tenta de novo; o intervalo abaixo cobre a espera.
+    };
+
+    const intervalo = setInterval(() => void revalidar(), REVALIDAR_MS);
+
+    return () => {
+      clearInterval(intervalo);
+      fonte.close();
+    };
+    // Só a PRESENÇA de usuário importa: reabrir o canal a cada troca de objeto
+    // `user` (que a própria revalidação causa) derrubaria e refaria a conexão
+    // justamente quando ela acabou de ser útil.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!user, revalidar]);
 
   // Sessão que expira NO MEIO do uso: os server functions respondem 401 (via
   // `recusar`), mas sem isto a falha só virava tela vazia / toast solto. Um

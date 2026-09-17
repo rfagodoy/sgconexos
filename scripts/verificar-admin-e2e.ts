@@ -52,7 +52,11 @@ try {
   await page.fill("#password", SENHA);
   await page.getByRole("button", { name: "Entrar" }).click();
   await page.waitForTimeout(15_000);
-  await page.goto(`${BASE}/administracao`, { waitUntil: "networkidle", timeout: 120_000 });
+  // `load`, e não `networkidle`: depois do login a página mantém o canal de
+  // eventos (`/api/eventos`, SSE) aberto de propósito, e uma requisição que
+  // nunca termina faz `networkidle` esperar para sempre. Quem dá o tempo de
+  // assentar aqui é o `waitForTimeout` logo abaixo, como sempre foi.
+  await page.goto(`${BASE}/administracao`, { waitUntil: "load", timeout: 120_000 });
   await page.waitForTimeout(6_000);
 
   const chamar = <T>(mod: string, fn: string, data?: unknown): Promise<T> =>

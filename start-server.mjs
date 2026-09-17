@@ -11,6 +11,7 @@ import {
 import { join, extname } from "path";
 import { fileURLToPath } from "url";
 import { gzip } from "zlib";
+import { Readable } from "stream";
 import { promisify } from "util";
 import { spawnSync } from "child_process";
 
@@ -216,6 +217,32 @@ const servidorHttp = http
       // module". `no-cache` não desliga o cache: manda revalidar antes de usar,
       // então o HTML vem sempre atual e os assets seguem vindo do disco local.
       if (!temCacheControl) res.setHeader("Cache-Control", "no-cache");
+
+      // ⚠️ Resposta que NUNCA termina tem de ser encaminhada em fluxo.
+      //
+      // Logo abaixo, `await response.arrayBuffer()` junta o corpo inteiro antes
+      // de escrever o primeiro byte. Para uma página ou um JSON isso é apenas
+      // uma escolha; para o canal de eventos (`/api/eventos`, SSE), que fica
+      // aberto por horas mandando um aviso de vez em quando, a promessa
+      // simplesmente nunca resolve — a requisição pendura e o navegador não
+      // recebe nada. E como o servidor de desenvolvimento (Vite) encaminha em
+      // fluxo por conta própria, o canal funcionaria perfeitamente em dev e
+      // estaria MORTO na instalação do cliente, que é quem passa por aqui.
+      //
+      // O `Request` montado acima também não tem `signal` ligado ao socket do
+      // Node, então o `abort` que a rota escuta não dispara aqui. Por isso o
+      // cancelamento do stream é feito no fechamento da resposta: é ele que faz
+      // a rota desinscrever a conexão e parar o ping. Sem isso, cada aba fechada
+      // deixaria um temporizador vivo para sempre.
+      if (/^text\/event-stream/i.test(response.headers.get("content-type") || "")) {
+        if (!response.body) return res.end();
+        const fluxo = Readable.fromWeb(response.body);
+        res.on("close", () => fluxo.destroy());
+        fluxo.on("error", () => res.destroy());
+        fluxo.pipe(res);
+        return;
+      }
+
       let body = Buffer.from(await response.arrayBuffer());
       // Comprime respostas grandes (ex.: "Todos" com centenas de milhares de
       // linhas) quando o cliente aceita gzip — corta o tráfego ~10x.

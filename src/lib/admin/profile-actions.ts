@@ -124,6 +124,20 @@ export const updateProfileAction = createServerFn({ method: "POST" })
         WHERE id = @p0`,
       [data.id],
     );
+
+    // Avisa quem está com o sistema aberto e usa este perfil. A autorização já
+    // valia a partir do UPDATE acima — `sessaoAtual()` relê o perfil a cada
+    // requisição; o que o aviso conserta é a TELA, que até então só se ajustava
+    // no próximo login ou num F5. Falhar aqui não pode derrubar o salvamento:
+    // o perfil já está gravado, e o pior caso sem o aviso é a tela do usuário
+    // ficar velha por até 60 s, que é o intervalo do poll do cliente.
+    try {
+      const { publicarParaPerfil, EVENTO_PERMISSOES } = await import("@/lib/eventos/hub");
+      await publicarParaPerfil(data.id, EVENTO_PERMISSOES);
+    } catch (e) {
+      console.error("aviso de permissões não publicado:", e);
+    }
+
     return toProfile(rows[0]);
   });
 

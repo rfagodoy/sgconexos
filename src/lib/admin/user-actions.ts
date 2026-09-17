@@ -463,6 +463,20 @@ export const updateUserAction = createServerFn({ method: "POST" })
     // vencer — que é justamente o que a tabela de sessões existe para evitar.
     if (!data.active || data.newPassword) await revogarSessoesDoUsuario(data.id);
 
+    // Trocar alguém de PERFIL muda as permissões sem derrubar a sessão — e é por
+    // isso que precisa do aviso. Os outros dois casos acima já revogam a sessão,
+    // então o usuário cai no login pelo interceptor de 401 e não há tela velha
+    // para consertar. Mesmo raciocínio de `updateProfileAction`: o aviso é
+    // acessório, não pode derrubar a gravação.
+    if (data.active && !data.newPassword) {
+      try {
+        const { publicarParaUsuarios, EVENTO_PERMISSOES } = await import("@/lib/eventos/hub");
+        publicarParaUsuarios([data.id], EVENTO_PERMISSOES);
+      } catch (e) {
+        console.error("aviso de permissões não publicado:", e);
+      }
+    }
+
     const rows = await query<DbUser>(
       `SELECT ${USER_COLUMNS}
          FROM managed_users

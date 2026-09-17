@@ -29,6 +29,18 @@ import type { Permissao } from "./permission-types";
 /** Nome do cookie. Trocar isto desloga todo mundo — é o efeito esperado. */
 const COOKIE = "sg_sessao";
 
+/**
+ * O mesmo nome, exportado.
+ *
+ * O canal de eventos (`src/lib/eventos/`) é servido FORA do roteador do
+ * framework — em `src/server.ts`, antes de `handler.fetch` — porque uma
+ * resposta em streaming não passa pelo caminho normal de server function. Lá não
+ * existe o contexto de requisição que `getCookie` usa, então o token tem de ser
+ * lido do cabeçalho cru. Exportar o nome daqui evita a string repetida em dois
+ * lugares, que é como esse tipo de coisa se perde.
+ */
+export const COOKIE_SESSAO = COOKIE;
+
 /** Mesma janela que o cliente usava antes (8h), agora imposta pelo servidor. */
 const DURACAO_MS = 8 * 60 * 60 * 1000;
 
@@ -94,7 +106,19 @@ export async function criarSessao(userId: string): Promise<void> {
  * Deixar qualquer uma delas para o TypeScript abriria a porta de esquecer uma.
  */
 export async function sessaoAtual(): Promise<Sessao | null> {
-  const token = getCookie(COOKIE);
+  return sessaoPorToken(getCookie(COOKIE));
+}
+
+/**
+ * A mesma sessão, a partir de um token JÁ EXTRAÍDO do cookie.
+ *
+ * Existe para o canal de eventos, que roda fora do contexto de requisição do
+ * framework e por isso não pode chamar `getCookie`. O corpo é este, e não uma
+ * cópia, de propósito: as três condições que tornam uma sessão válida — linha
+ * existente, não expirada e usuário ativo — precisam morar num lugar só. Uma
+ * segunda consulta parecida é exatamente onde uma delas seria esquecida.
+ */
+export async function sessaoPorToken(token: string | undefined | null): Promise<Sessao | null> {
   if (!token) return null;
 
   const row = await queryOne<{
