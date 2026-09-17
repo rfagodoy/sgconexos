@@ -2,11 +2,16 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ContratoForm } from "@/components/contratos/contrato-form";
+import { PermissionGuard } from "@/components/ui/permission-guard";
 import { useContrato } from "@/lib/contratos/store";
 
 export const Route = createFileRoute("/_app/contratos/$id/editar")({
   head: () => ({ meta: [{ title: "Editar contrato — Gestão de Conexos" }] }),
-  component: EditarContratoPage,
+  component: () => (
+    <PermissionGuard permission="contratos.alterar">
+      <EditarContratoPage />
+    </PermissionGuard>
+  ),
 });
 
 function EditarContratoPage() {

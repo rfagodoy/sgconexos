@@ -2,10 +2,15 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PessoaForm } from "@/components/pessoas/pessoa-form";
+import { PermissionGuard } from "@/components/ui/permission-guard";
 
 export const Route = createFileRoute("/_app/cadastros/pessoas/novo")({
   head: () => ({ meta: [{ title: "Novo cadastro — Gestão de Conexos" }] }),
-  component: NovaPessoaPage,
+  component: () => (
+    <PermissionGuard permission="cadastros.pessoas.incluir">
+      <NovaPessoaPage />
+    </PermissionGuard>
+  ),
 });
 
 function NovaPessoaPage() {
