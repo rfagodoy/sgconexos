@@ -2,6 +2,8 @@ import { useMemo } from "react";
 import { createFileRoute, useParams, useNavigate, Link } from "@tanstack/react-router";
 import { ArrowLeft, Pencil, Trash2, Power, PowerOff } from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import { usePermissions } from "@/lib/auth/permissions";
+import { PermissionGuard } from "@/components/ui/permission-guard";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -47,6 +49,12 @@ function fmtDate(d?: string) {
 
 function ProdutoDetalhePage() {
   const { id } = useParams({ from: "/_app/produtos/$id/" });
+  const { has } = usePermissions();
+  const canAlterar = has("produtos.alterar");
+  const canExcluir = has("produtos.excluir");
+  // Gerar conexos GRAVA em conexos, não em produtos: quem manda é a permissão
+  // que o servidor cobra em `substituirConexos`.
+  const canGerarConexos = has("conexos.editar");
   const produto = useProduto(id);
   const navigate = useNavigate();
   const tiposObra = tiposObraStore.use();
@@ -70,6 +78,9 @@ function ProdutoDetalhePage() {
     () => new Map(orcamentos.map((o) => [o.id, o] as const)),
     [orcamentos],
   );
+
+  if (!has("produtos.visualizar"))
+    return <PermissionGuard permission="produtos.visualizar">{null}</PermissionGuard>;
 
   if (!produto) {
     return (
@@ -248,44 +259,48 @@ function ProdutoDetalhePage() {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button variant="outline" disabled={produto.elenco.length === 0}>
-                <Sparkles /> Gerar conexos de venda
-              </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Gerar conexos de venda?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  Será gravado um conexo com origem <strong>Venda</strong> para cada integrante do
-                  elenco ({produto.elenco.length}). Conexos de venda anteriores deste produto serão
-                  substituídos.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Cancelar</AlertDialogCancel>
-                <AlertDialogAction
-                  onClick={async () => {
-                    const r = await gerarConexosVenda(produto, {
-                      usuario: user?.username,
-                      usuarioNome: user?.displayName,
-                    });
-                    toast.success(`${r.criados} conexo(s) gerado(s).`);
-                  }}
-                >
-                  Confirmar geração
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
-          <Button
-            variant="outline"
-            onClick={() => navigate({ to: "/produtos/$id/editar", params: { id: produto.id } })}
-          >
-            <Pencil /> Editar
-          </Button>
-          {produto.status !== "RASCUNHO" && (
+          {canGerarConexos && (
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button variant="outline" disabled={produto.elenco.length === 0}>
+                  <Sparkles /> Gerar conexos de venda
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Gerar conexos de venda?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    Será gravado um conexo com origem <strong>Venda</strong> para cada integrante do
+                    elenco ({produto.elenco.length}). Conexos de venda anteriores deste produto
+                    serão substituídos.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                  <AlertDialogAction
+                    onClick={async () => {
+                      const r = await gerarConexosVenda(produto, {
+                        usuario: user?.username,
+                        usuarioNome: user?.displayName,
+                      });
+                      toast.success(`${r.criados} conexo(s) gerado(s).`);
+                    }}
+                  >
+                    Confirmar geração
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          )}
+          {canAlterar && (
+            <Button
+              variant="outline"
+              onClick={() => navigate({ to: "/produtos/$id/editar", params: { id: produto.id } })}
+            >
+              <Pencil /> Editar
+            </Button>
+          )}
+          {canAlterar && produto.status !== "RASCUNHO" && (
             <Button
               variant="outline"
               onClick={() => {
@@ -299,32 +314,34 @@ function ProdutoDetalhePage() {
               {produto.status === "ATIVO" ? "Inativar" : "Ativar"}
             </Button>
           )}
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button variant="destructive">
-                <Trash2 /> Excluir
-              </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Excluir produto?</AlertDialogTitle>
-                <AlertDialogDescription>Esta ação é permanente.</AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Cancelar</AlertDialogCancel>
-                <AlertDialogAction
-                  onClick={() => {
-                    deleteProduto(produto.id);
-                    toast.success("Produto excluído.");
-                    navigate({ to: "/produtos" });
-                  }}
-                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                >
-                  Excluir
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+          {canExcluir && (
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button variant="destructive">
+                  <Trash2 /> Excluir
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Excluir produto?</AlertDialogTitle>
+                  <AlertDialogDescription>Esta ação é permanente.</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                  <AlertDialogAction
+                    onClick={() => {
+                      deleteProduto(produto.id);
+                      toast.success("Produto excluído.");
+                      navigate({ to: "/produtos" });
+                    }}
+                    className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                  >
+                    Excluir
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          )}
         </div>
       </div>
 

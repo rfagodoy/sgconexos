@@ -29,6 +29,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
+import { usePermissions } from "@/lib/auth/permissions";
+import { PermissionGuard } from "@/components/ui/permission-guard";
 import { usePessoa, deletePessoa, toggleStatus } from "@/lib/pessoas/store";
 import { TIPO_CADASTRO_LABEL, getDocumento } from "@/lib/pessoas/types";
 
@@ -39,9 +41,15 @@ export const Route = createFileRoute("/_app/cadastros/pessoas/$id/")({
 
 function PessoaDetailPage() {
   const { id } = Route.useParams();
+  const { has } = usePermissions();
+  const canAlterar = has("cadastros.pessoas.alterar");
+  const canExcluir = has("cadastros.pessoas.excluir");
   const pessoa = usePessoa(id);
   const navigate = useNavigate();
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  if (!has("cadastros.pessoas.visualizar"))
+    return <PermissionGuard permission="cadastros.pessoas.visualizar">{null}</PermissionGuard>;
 
   if (!pessoa) {
     return (
@@ -83,37 +91,43 @@ function PessoaDetailPage() {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            onClick={() => {
-              toggleStatus(pessoa.id);
-              toast.success(pessoa.status === "ATIVO" ? "Pessoa inativada." : "Pessoa ativada.");
-            }}
-          >
-            {pessoa.status === "ATIVO" ? (
-              <>
-                <PowerOff /> Inativar
-              </>
-            ) : (
-              <>
-                <Power /> Ativar
-              </>
-            )}
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() =>
-              navigate({
-                to: "/cadastros/pessoas/$id/editar",
-                params: { id: pessoa.id },
-              })
-            }
-          >
-            <Pencil /> Editar
-          </Button>
-          <Button variant="destructive" onClick={() => setConfirmDelete(true)}>
-            <Trash2 /> Excluir
-          </Button>
+          {canAlterar && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                toggleStatus(pessoa.id);
+                toast.success(pessoa.status === "ATIVO" ? "Pessoa inativada." : "Pessoa ativada.");
+              }}
+            >
+              {pessoa.status === "ATIVO" ? (
+                <>
+                  <PowerOff /> Inativar
+                </>
+              ) : (
+                <>
+                  <Power /> Ativar
+                </>
+              )}
+            </Button>
+          )}
+          {canAlterar && (
+            <Button
+              variant="outline"
+              onClick={() =>
+                navigate({
+                  to: "/cadastros/pessoas/$id/editar",
+                  params: { id: pessoa.id },
+                })
+              }
+            >
+              <Pencil /> Editar
+            </Button>
+          )}
+          {canExcluir && (
+            <Button variant="destructive" onClick={() => setConfirmDelete(true)}>
+              <Trash2 /> Excluir
+            </Button>
+          )}
         </div>
       </div>
 

@@ -2,10 +2,15 @@ import { createFileRoute, useParams, Link } from "@tanstack/react-router";
 import { ProdutoForm } from "@/components/produtos/produto-form";
 import { useProduto } from "@/lib/produtos/store";
 import { Button } from "@/components/ui/button";
+import { PermissionGuard } from "@/components/ui/permission-guard";
 
 export const Route = createFileRoute("/_app/produtos/$id/editar")({
   head: () => ({ meta: [{ title: "Editar produto — Gestão de Conexos" }] }),
-  component: EditarProdutoPage,
+  component: () => (
+    <PermissionGuard permission="produtos.alterar">
+      <EditarProdutoPage />
+    </PermissionGuard>
+  ),
 });
 
 function EditarProdutoPage() {

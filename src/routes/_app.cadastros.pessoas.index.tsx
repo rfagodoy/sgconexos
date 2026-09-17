@@ -33,6 +33,8 @@ import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
 import { ViewsButton, useTableViews } from "@/components/ui/table-views";
 import { useColumnOrder } from "@/hooks/use-column-order";
+import { usePermissions } from "@/lib/auth/permissions";
+import { PermissionGuard } from "@/components/ui/permission-guard";
 import { toast } from "sonner";
 import { usePessoas, usePessoasLoading, deletePessoa, toggleStatus } from "@/lib/pessoas/store";
 import type { Pessoa } from "@/lib/pessoas/types";
@@ -47,6 +49,10 @@ export const Route = createFileRoute("/_app/cadastros/pessoas/")({
 });
 
 function PessoasListPage() {
+  const { has } = usePermissions();
+  const canIncluir = has("cadastros.pessoas.incluir");
+  const canAlterar = has("cadastros.pessoas.alterar");
+  const canExcluir = has("cadastros.pessoas.excluir");
   const pessoas = usePessoas();
   const isLoading = usePessoasLoading();
   const navigate = useNavigate();
@@ -142,46 +148,59 @@ function PessoasListPage() {
                 >
                   <Eye /> Visualizar
                 </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() =>
-                    navigate({ to: "/cadastros/pessoas/$id/editar", params: { id: p.id } })
-                  }
-                >
-                  <Pencil /> Editar
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => {
-                    toggleStatus(p.id);
-                    toast.success(p.status === "ATIVO" ? "Pessoa inativada." : "Pessoa ativada.");
-                  }}
-                >
-                  {p.status === "ATIVO" ? (
-                    <>
-                      <PowerOff /> Inativar
-                    </>
-                  ) : (
-                    <>
-                      <Power /> Ativar
-                    </>
-                  )}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  className="text-destructive focus:text-destructive"
-                  onClick={() => setConfirmDelete(p.id)}
-                >
-                  <Trash2 /> Excluir
-                </DropdownMenuItem>
+                {canAlterar && (
+                  <DropdownMenuItem
+                    onClick={() =>
+                      navigate({ to: "/cadastros/pessoas/$id/editar", params: { id: p.id } })
+                    }
+                  >
+                    <Pencil /> Editar
+                  </DropdownMenuItem>
+                )}
+                {canAlterar && (
+                  <DropdownMenuItem
+                    onClick={() => {
+                      toggleStatus(p.id);
+                      toast.success(p.status === "ATIVO" ? "Pessoa inativada." : "Pessoa ativada.");
+                    }}
+                  >
+                    {p.status === "ATIVO" ? (
+                      <>
+                        <PowerOff /> Inativar
+                      </>
+                    ) : (
+                      <>
+                        <Power /> Ativar
+                      </>
+                    )}
+                  </DropdownMenuItem>
+                )}
+                {canExcluir && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      className="text-destructive focus:text-destructive"
+                      onClick={() => setConfirmDelete(p.id)}
+                    >
+                      <Trash2 /> Excluir
+                    </DropdownMenuItem>
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
         ),
       },
     ],
-    [navigate],
+    // Mesma nota de `_app.produtos.index.tsx`: as ações da linha dependem da
+    // permissão, então a permissão precisa estar nas dependências.
+    [navigate, canAlterar, canExcluir],
   );
 
   const { orderedColumns, handleColumnReorder } = useColumnOrder("pessoas:col-order:v1", columns);
+
+  if (!has("cadastros.pessoas.visualizar"))
+    return <PermissionGuard permission="cadastros.pessoas.visualizar">{null}</PermissionGuard>;
 
   if (isLoading) {
     return (
@@ -240,9 +259,11 @@ function PessoasListPage() {
             onSave={saveView}
             onDelete={deleteView}
           />
-          <Button size="sm" onClick={() => navigate({ to: "/cadastros/pessoas/novo" })}>
-            <Plus /> Novo
-          </Button>
+          {canIncluir && (
+            <Button size="sm" onClick={() => navigate({ to: "/cadastros/pessoas/novo" })}>
+              <Plus /> Novo
+            </Button>
+          )}
         </div>
       </div>
 

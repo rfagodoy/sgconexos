@@ -81,7 +81,11 @@ try {
   for (const [rota, nome] of TELAS) {
     erros.length = 0;
     try {
-      await page.goto(`${BASE}${rota}`, { waitUntil: "networkidle", timeout: 90_000 });
+      // `load`, e não `networkidle`: depois do login a página mantém o canal de
+      // eventos (`/api/eventos`, SSE) aberto de propósito, e uma requisição que
+      // nunca termina faz `networkidle` esperar para sempre. Quem dá o tempo de
+      // assentar aqui é o `waitForTimeout` logo abaixo, como sempre foi.
+      await page.goto(`${BASE}${rota}`, { waitUntil: "load", timeout: 90_000 });
       await page.waitForTimeout(2500);
       const corpo = await page.locator("body").innerText();
       const titulo = await page.title();

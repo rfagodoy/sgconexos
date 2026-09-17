@@ -3,6 +3,8 @@ import { ArrowLeft, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { usePermissions } from "@/lib/auth/permissions";
+import { PermissionGuard } from "@/components/ui/permission-guard";
 import { useContrato } from "@/lib/contratos/store";
 import { TIPO_CONTRATO_LABEL, PAPEL_LABEL, fmtMoney, fmtPct } from "@/lib/contratos/types";
 import { usePessoas } from "@/lib/pessoas/store";
@@ -22,11 +24,16 @@ function fmtDate(d?: string) {
 
 function ContratoDetailPage() {
   const { id } = Route.useParams();
+  const { has } = usePermissions();
+  const canAlterar = has("contratos.alterar");
   const contrato = useContrato(id);
   const pessoas = usePessoas();
   const moedas = moedasStore.use();
   const paises = paisesStore.use();
   const indices = indicesReajusteStore.use();
+
+  if (!has("contratos.visualizar"))
+    return <PermissionGuard permission="contratos.visualizar">{null}</PermissionGuard>;
 
   if (!contrato) {
     return (
@@ -85,11 +92,13 @@ function ContratoDetailPage() {
             )}
           </div>
         </div>
-        <Button asChild>
-          <Link to="/contratos/$id/editar" params={{ id: contrato.id }}>
-            <Pencil /> Editar
-          </Link>
-        </Button>
+        {canAlterar && (
+          <Button asChild>
+            <Link to="/contratos/$id/editar" params={{ id: contrato.id }}>
+              <Pencil /> Editar
+            </Link>
+          </Button>
+        )}
       </div>
 
       <div className={`h-1 rounded-full ${isServicos ? "bg-indigo-500" : "bg-amber-500"}`} />

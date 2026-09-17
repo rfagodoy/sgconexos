@@ -40,6 +40,7 @@ import { focarPrimeiroErro } from "@/lib/focar-erro";
 import { upsertProduto } from "@/lib/produtos/actions";
 import { gerarConexosVenda, gerarConexosReexibicao } from "@/lib/conexos/store";
 import { useAuth } from "@/lib/auth";
+import { usePermissions } from "@/lib/auth/permissions";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -75,6 +76,9 @@ const optNum = (s: string): number | undefined => {
 export function ProdutoForm({ initial, mode }: Props) {
   const navigate = useNavigate();
   const { user } = useAuth();
+  // Gerar conexos GRAVA em conexos, não em produtos — a permissão que o servidor
+  // cobra em `substituirConexos` é `conexos.editar`, não `produtos.alterar`.
+  const canGerarConexos = usePermissions().has("conexos.editar");
   // Carrega "Origem da despesa" para preencher a coluna Origem ao gerar conexos.
   origemDespesaStore.use();
 
@@ -463,32 +467,34 @@ export function ProdutoForm({ initial, mode }: Props) {
                 </CardDescription>
               </div>
               <div className="flex gap-2">
-                <GerarConexosButton
-                  disabled={mode === "create" || elenco.length === 0}
-                  reason={
-                    mode === "create"
-                      ? "Salve o produto antes de gerar conexos."
-                      : elenco.length === 0
-                        ? "Adicione integrantes ao elenco primeiro."
-                        : undefined
-                  }
-                  onConfirm={async () => {
-                    if (!initial) return;
-                    const produto = {
-                      ...initial,
-                      titulo,
-                      elenco,
-                      licenciamentos,
-                    };
-                    // Persiste estado atual antes de gerar para evitar perda de dados não salvos
-                    updateProduto(initial.id, { titulo, elenco, licenciamentos });
-                    const res = await gerarConexosVenda(produto, {
-                      usuario: user?.username,
-                      usuarioNome: user?.displayName,
-                    });
-                    toast.success(`${res.criados} conexo(s) de venda gerado(s) para o elenco.`);
-                  }}
-                />
+                {canGerarConexos && (
+                  <GerarConexosButton
+                    disabled={mode === "create" || elenco.length === 0}
+                    reason={
+                      mode === "create"
+                        ? "Salve o produto antes de gerar conexos."
+                        : elenco.length === 0
+                          ? "Adicione integrantes ao elenco primeiro."
+                          : undefined
+                    }
+                    onConfirm={async () => {
+                      if (!initial) return;
+                      const produto = {
+                        ...initial,
+                        titulo,
+                        elenco,
+                        licenciamentos,
+                      };
+                      // Persiste estado atual antes de gerar para evitar perda de dados não salvos
+                      updateProduto(initial.id, { titulo, elenco, licenciamentos });
+                      const res = await gerarConexosVenda(produto, {
+                        usuario: user?.username,
+                        usuarioNome: user?.displayName,
+                      });
+                      toast.success(`${res.criados} conexo(s) de venda gerado(s) para o elenco.`);
+                    }}
+                  />
+                )}
                 <Button
                   type="button"
                   size="sm"
@@ -536,39 +542,41 @@ export function ProdutoForm({ initial, mode }: Props) {
                 </CardDescription>
               </div>
               <div className="flex gap-2">
-                <GerarConexosReexibicaoButton
-                  disabled={mode === "create" || elenco.length === 0 || reexibicoes.length === 0}
-                  reason={
-                    mode === "create"
-                      ? "Salve o produto antes de gerar conexos."
-                      : elenco.length === 0
-                        ? "Adicione integrantes ao elenco primeiro."
-                        : reexibicoes.length === 0
-                          ? "Adicione ao menos uma reexibição."
-                          : undefined
-                  }
-                  onConfirm={async () => {
-                    if (!initial) return;
-                    const now = new Date().toISOString();
-                    const produto = {
-                      ...initial,
-                      titulo,
-                      elenco,
-                      reexibicoes,
-                      atualizadoEm: now,
-                    };
-                    // Atualiza em memória imediatamente
-                    updateProduto(initial.id, { titulo, elenco, reexibicoes });
-                    // Aguarda o produto + reexibições chegarem ao banco antes de
-                    // gerar os conexos (FK: conexos.reexibicao_id → reexibicoes.id)
-                    await upsertProduto({ data: produto }).catch(() => {});
-                    const res = await gerarConexosReexibicao(produto, undefined, {
-                      usuario: user?.username,
-                      usuarioNome: user?.displayName,
-                    });
-                    toast.success(`${res.criados} conexo(s) de reexibição gerado(s).`);
-                  }}
-                />
+                {canGerarConexos && (
+                  <GerarConexosReexibicaoButton
+                    disabled={mode === "create" || elenco.length === 0 || reexibicoes.length === 0}
+                    reason={
+                      mode === "create"
+                        ? "Salve o produto antes de gerar conexos."
+                        : elenco.length === 0
+                          ? "Adicione integrantes ao elenco primeiro."
+                          : reexibicoes.length === 0
+                            ? "Adicione ao menos uma reexibição."
+                            : undefined
+                    }
+                    onConfirm={async () => {
+                      if (!initial) return;
+                      const now = new Date().toISOString();
+                      const produto = {
+                        ...initial,
+                        titulo,
+                        elenco,
+                        reexibicoes,
+                        atualizadoEm: now,
+                      };
+                      // Atualiza em memória imediatamente
+                      updateProduto(initial.id, { titulo, elenco, reexibicoes });
+                      // Aguarda o produto + reexibições chegarem ao banco antes de
+                      // gerar os conexos (FK: conexos.reexibicao_id → reexibicoes.id)
+                      await upsertProduto({ data: produto }).catch(() => {});
+                      const res = await gerarConexosReexibicao(produto, undefined, {
+                        usuario: user?.username,
+                        usuarioNome: user?.displayName,
+                      });
+                      toast.success(`${res.criados} conexo(s) de reexibição gerado(s).`);
+                    }}
+                  />
+                )}
                 <Button
                   type="button"
                   size="sm"

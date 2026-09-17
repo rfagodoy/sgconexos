@@ -2,10 +2,15 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ContratoForm } from "@/components/contratos/contrato-form";
+import { PermissionGuard } from "@/components/ui/permission-guard";
 
 export const Route = createFileRoute("/_app/contratos/novo")({
   head: () => ({ meta: [{ title: "Novo contrato — Gestão de Conexos" }] }),
-  component: NovoContratoPage,
+  component: () => (
+    <PermissionGuard permission="contratos.incluir">
+      <NovoContratoPage />
+    </PermissionGuard>
+  ),
 });
 
 function NovoContratoPage() {
