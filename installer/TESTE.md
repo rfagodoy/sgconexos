@@ -13,7 +13,7 @@ numa base limpa e pode descartar/restaurar depois.
 - **SQL Server:** instale o **SQL Server Express** (grátis) na VM, ou aponte para
   um SQL de teste. Ao instalar o Express:
   - habilite a **Autenticação SQL Server** (modo misto) e defina a senha do `sa`;
-  - no *SQL Server Configuration Manager*, habilite o protocolo **TCP/IP** e
+  - no _SQL Server Configuration Manager_, habilite o protocolo **TCP/IP** e
     confirme a **porta** (1433 na instância padrão; instância nomeada usa porta
     dinâmica — fixe uma porta ou anote a instância);
   - reinicie o serviço do SQL.
@@ -23,7 +23,7 @@ numa base limpa e pode descartar/restaurar depois.
 
 1. Copie `sgconexos-setup-<versão>.exe` para a VM.
 2. Rode como **Administrador**. (Sem certificado, o SmartScreen avisa "editor
-   desconhecido" → *Mais informações* → *Executar assim mesmo*. Isso some quando
+   desconhecido" → _Mais informações_ → _Executar assim mesmo_. Isso some quando
    o instalador for assinado.)
 3. No assistente, informe:
    - **SQL Server:** host (ex.: `localhost`), porta, nome do banco (ex.:
@@ -70,9 +70,97 @@ tela de login carregando, regra de firewall, `.env`, `node.exe`, logs e os
 
 ## 6. Atualização de versão
 
-- [ ] Rode um `setup.exe` de versão maior por cima → atualiza os arquivos, o
-      `db-setup.mjs` aplica só as migrations que faltam, e o serviço reinicia.
-      Os dados no banco continuam lá. (Faça backup do banco antes.)
+O caminho mais arriscado do instalador, e o que já quebrou em campo: a 1.0.3 saiu
+com uma aspa a mais no `cmd /c` que impedia o `db-setup` de rodar na atualização
+— e o instalador ainda dizia "concluído".
+
+### ⚠️ Escolha o par de versões com intenção
+
+**Um par sem migration pendente NÃO exercita o banco.** O `db-setup` dispensa o
+backup quando não há migration a aplicar ("· nenhuma migration pendente — backup
+dispensado"), então metade do que importa passa batido. Antes de testar, confira
+o que separa as duas versões:
+
+```bash
+git log --oneline <ref-antiga>..<ref-nova> -- src/db/migrations/
+```
+
+Saída vazia = nenhuma migration pendente = o teste **não** cobrirá backup,
+aplicação de migration nem o galho de "backup falhou, continuar assim mesmo?".
+
+| Par           | Migrations pendentes | Para que serve                                                                                          |
+| ------------- | -------------------- | ------------------------------------------------------------------------------------------------------- |
+| 1.0.4 → 1.0.5 | **nenhuma**          | O cenário real do cliente hoje. Cobre detecção, troca de arquivos, serviço, `.env` e a guarda de versão |
+| 1.0.1 → 1.0.5 | **2** (012, 013)     | Cobre o banco: backup, migrations e rollback. É o teste que vale                                        |
+
+Faça **os dois**. O primeiro é o que o cliente vai viver; o segundo é o que pode
+estragar o dia dele.
+
+### 6.1 Preparar o estado "instalação anterior"
+
+1. [ ] Restaure o snapshot limpo da VM (seção 1).
+2. [ ] Instale a versão ANTIGA (`sgconexos-setup-1.0.4.exe` ou
+       `sgconexos-setup-1.0.1.exe`, ambos na pasta `installer\Output\`) e
+       conclua normalmente.
+3. [ ] Entre no sistema e **crie dado reconhecível**: uma pessoa chamada
+       `ANTES DA ATUALIZACAO`, e anote o total de registros de algum cadastro.
+       Sem isso, "os dados continuam lá" é impressão, não verificação.
+4. [ ] Anote a pasta de instalação e o conteúdo do `.env` (menos a senha).
+5. [ ] **Tire um snapshot da VM aqui.** É o que permite repetir a atualização sem
+       reinstalar tudo de novo.
+
+### 6.2 Atualizar
+
+- [ ] Rode o `sgconexos-setup-1.0.5.exe` como Administrador.
+- [ ] Na primeira tela ele deve **detectar a instalação anterior** e mostrar a
+      versão encontrada, oferecendo _atualizar_. Escolha atualizar.
+- [ ] Ele **não** deve pedir a pasta de instalação — a atualização acontece na
+      pasta encontrada. Instalar em outra criaria uma segunda cópia com o serviço
+      apontando para a antiga.
+- [ ] A senha do banco é pedida de novo, de propósito. O resto vem pré-preenchido
+      do `.env` encontrado.
+
+### 6.3 Conferir depois
+
+- [ ] `verificar-instalacao.ps1` dá **TUDO OK** (seção 3).
+- [ ] O rodapé do sistema mostra **1.0.5**, e "Adicionar ou remover programas"
+      também.
+- [ ] **A pessoa `ANTES DA ATUALIZACAO` continua lá**, e os totais batem com o
+      que você anotou.
+- [ ] O `.env` sobreviveu com os mesmos valores. O instalador **não** o
+      reescreve na atualização: ele só acrescenta, no fim do arquivo, um bloco
+      `# --- acrescentado pela atualização ... ---` com as variáveis que nasceram
+      depois. Com o par 1.0.1 → 1.0.5 esse bloco **tem de aparecer** (a lista sai
+      gerada de `src/config/variaveis-ambiente.ts`); com 1.0.4 → 1.0.5 ele pode
+      não aparecer, e tudo bem — não nasceu variável entre as duas.
+- [ ] Leia o `instalacao-banco.log` inteiro, na pasta `logs` da instalação. **É
+      aqui que a falha da 1.0.3 teria aparecido.** Com o par 1.0.1 → 1.0.5 tem de
+      aparecer o backup e as duas migrations; com 1.0.4 → 1.0.5, a linha "nenhuma
+      migration pendente".
+- [ ] Com o par que tem migration: o **arquivo de backup do banco** existe onde o
+      log diz que ele foi gravado.
+- [ ] O serviço reiniciou e está com **auto-start** (`Get-Service SGConexos`).
+
+### 6.4 Específico da 1.0.5 — o canal de eventos
+
+A 1.0.5 corrigiu um defeito que **só aparece em produção**: o `start-server.mjs`
+acumulava a resposta inteira antes de escrever o primeiro byte, o que mataria
+qualquer resposta contínua. Vale conferir na VM justamente porque em
+desenvolvimento isso funciona mesmo estando quebrado.
+
+- [ ] Entre no sistema, abra as ferramentas do desenvolvedor (F12) → aba **Rede**
+      e confirme uma requisição a **`/api/eventos`** que fica **pendente**
+      (aberta), sem completar. É o canal vivo. Se ela completar na hora, ou nem
+      aparecer, o canal está morto.
+- [ ] Teste de verdade: em **Administração → Perfis**, altere o perfil de um
+      usuário que esteja logado em OUTRO navegador da VM. A tela dele tem de se
+      ajustar sozinha em segundos, sem F5.
+
+### 6.5 A guarda de downgrade
+
+- [ ] Com a 1.0.5 instalada, rode o `sgconexos-setup-1.0.4.exe`. Ele tem de
+      **recusar**, dizendo que a versão instalada é mais nova. Se deixar passar,
+      a comparação de versão do `.iss` está olhando o número errado.
 
 ## 7. Desinstalar
 
@@ -101,9 +189,9 @@ powershell -ExecutionPolicy Bypass -File scripts-verificar.ps1 -Url https://<en
 
 ## Problemas comuns
 
-| Sintoma | Causa provável |
-|---|---|
-| Assistente conclui mas serviço não sobe | conexão do SQL errada — veja `logs\servico-err.log` e o `.env` |
-| "Falha ao conectar ao SQL Server" | TCP/IP desabilitado, porta errada, ou firewall do SQL; autenticação SQL não habilitada |
-| Login não abre de outra máquina | porta 3000 bloqueada no firewall (ou antivírus) |
-| SmartScreen bloqueia o setup | instalador não assinado — assine com certificado (ver LEIA-ME.md) |
+| Sintoma                                 | Causa provável                                                                         |
+| --------------------------------------- | -------------------------------------------------------------------------------------- |
+| Assistente conclui mas serviço não sobe | conexão do SQL errada — veja `logs\servico-err.log` e o `.env`                         |
+| "Falha ao conectar ao SQL Server"       | TCP/IP desabilitado, porta errada, ou firewall do SQL; autenticação SQL não habilitada |
+| Login não abre de outra máquina         | porta 3000 bloqueada no firewall (ou antivírus)                                        |
+| SmartScreen bloqueia o setup            | instalador não assinado — assine com certificado (ver LEIA-ME.md)                      |
