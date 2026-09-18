@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Plus, Eye, Pencil, Trash2, Power, PowerOff, MoreHorizontal } from "lucide-react";
+import { Plus, Pencil, Trash2, Power, PowerOff, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -134,62 +134,63 @@ function PessoasListPage() {
         type: "text",
         accessor: () => "",
         width: 44,
-        render: (p) => (
-          <div onClick={(e) => e.stopPropagation()}>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
-                  <MoreHorizontal className="h-3.5 w-3.5" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  onClick={() => navigate({ to: "/cadastros/pessoas/$id", params: { id: p.id } })}
-                >
-                  <Eye /> Visualizar
-                </DropdownMenuItem>
-                {canAlterar && (
-                  <DropdownMenuItem
-                    onClick={() =>
-                      navigate({ to: "/cadastros/pessoas/$id/editar", params: { id: p.id } })
-                    }
-                  >
-                    <Pencil /> Editar
-                  </DropdownMenuItem>
-                )}
-                {canAlterar && (
-                  <DropdownMenuItem
-                    onClick={() => {
-                      toggleStatus(p.id);
-                      toast.success(p.status === "ATIVO" ? "Pessoa inativada." : "Pessoa ativada.");
-                    }}
-                  >
-                    {p.status === "ATIVO" ? (
-                      <>
-                        <PowerOff /> Inativar
-                      </>
-                    ) : (
-                      <>
-                        <Power /> Ativar
-                      </>
-                    )}
-                  </DropdownMenuItem>
-                )}
-                {canExcluir && (
-                  <>
-                    <DropdownMenuSeparator />
+        // Sem "Visualizar", um perfil que só enxerga não tem ação nenhuma aqui —
+        // e um menu que abre vazio é pior do que menu nenhum. O detalhe continua
+        // a um clique de distância: pelo nome da linha e pela própria linha.
+        render: (p) =>
+          canAlterar || canExcluir ? (
+            <div onClick={(e) => e.stopPropagation()}>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
+                    <MoreHorizontal className="h-3.5 w-3.5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {canAlterar && (
                     <DropdownMenuItem
-                      className="text-destructive focus:text-destructive"
-                      onClick={() => setConfirmDelete(p.id)}
+                      onClick={() =>
+                        navigate({ to: "/cadastros/pessoas/$id/editar", params: { id: p.id } })
+                      }
                     >
-                      <Trash2 /> Excluir
+                      <Pencil /> Editar
                     </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        ),
+                  )}
+                  {canAlterar && (
+                    <DropdownMenuItem
+                      onClick={() => {
+                        toggleStatus(p.id);
+                        toast.success(
+                          p.status === "ATIVO" ? "Pessoa inativada." : "Pessoa ativada.",
+                        );
+                      }}
+                    >
+                      {p.status === "ATIVO" ? (
+                        <>
+                          <PowerOff /> Inativar
+                        </>
+                      ) : (
+                        <>
+                          <Power /> Ativar
+                        </>
+                      )}
+                    </DropdownMenuItem>
+                  )}
+                  {canExcluir && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        className="text-destructive focus:text-destructive"
+                        onClick={() => setConfirmDelete(p.id)}
+                      >
+                        <Trash2 /> Excluir
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          ) : null,
       },
     ],
     // Mesma nota de `_app.produtos.index.tsx`: as ações da linha dependem da

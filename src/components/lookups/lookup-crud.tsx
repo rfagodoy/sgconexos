@@ -77,6 +77,9 @@ export function LookupCrud({
   const { has } = usePermissions();
   const perm = (action: "visualizar" | "incluir" | "alterar" | "excluir") =>
     permissionPrefix ? has(`${permissionPrefix}.${action}` as Permissao) : true;
+  const canIncluir = perm("incluir");
+  const canAlterar = perm("alterar");
+  const canExcluir = perm("excluir");
   const [busca, setBusca] = useState("");
   const [pageSize, setPageSize] = useState(PAGE_SIZE_ALL);
   const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
@@ -132,58 +135,64 @@ export function LookupCrud({
         type: "text",
         accessor: () => "",
         width: 44,
-        render: (i) => (
-          <div onClick={(e) => e.stopPropagation()}>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
-                  <MoreHorizontal className="h-3.5 w-3.5" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {perm("alterar") && (
-                  <DropdownMenuItem onClick={() => setEditing(i)}>
-                    <Pencil /> Editar
-                  </DropdownMenuItem>
-                )}
-                {perm("alterar") && (
-                  <DropdownMenuItem
-                    onClick={() => {
-                      store.toggleStatus(i.id);
-                      toast.success(
-                        i.status === "ATIVO" ? "Registro inativado." : "Registro ativado.",
-                      );
-                    }}
-                  >
-                    {i.status === "ATIVO" ? (
-                      <>
-                        <PowerOff /> Inativar
-                      </>
-                    ) : (
-                      <>
-                        <Power /> Ativar
-                      </>
-                    )}
-                  </DropdownMenuItem>
-                )}
-                {perm("excluir") && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      className="text-destructive focus:text-destructive"
-                      onClick={() => setConfirmDelete(i)}
-                    >
-                      <Trash2 /> Excluir
+        // Idem `_app.cadastros.pessoas.index.tsx`: menu que abre vazio é pior
+        // do que menu nenhum.
+        render: (i) =>
+          canAlterar || canExcluir ? (
+            <div onClick={(e) => e.stopPropagation()}>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
+                    <MoreHorizontal className="h-3.5 w-3.5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {canAlterar && (
+                    <DropdownMenuItem onClick={() => setEditing(i)}>
+                      <Pencil /> Editar
                     </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        ),
+                  )}
+                  {canAlterar && (
+                    <DropdownMenuItem
+                      onClick={() => {
+                        store.toggleStatus(i.id);
+                        toast.success(
+                          i.status === "ATIVO" ? "Registro inativado." : "Registro ativado.",
+                        );
+                      }}
+                    >
+                      {i.status === "ATIVO" ? (
+                        <>
+                          <PowerOff /> Inativar
+                        </>
+                      ) : (
+                        <>
+                          <Power /> Ativar
+                        </>
+                      )}
+                    </DropdownMenuItem>
+                  )}
+                  {canExcluir && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        className="text-destructive focus:text-destructive"
+                        onClick={() => setConfirmDelete(i)}
+                      >
+                        <Trash2 /> Excluir
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          ) : null,
       },
     ],
-    [codeLabel, nomeLabel, extraFields, store],
+    // As permissões entram nas dependências: as ações da linha dependem delas, e
+    // desde que a alteração de perfil passou a valer ao vivo, elas mudam sem
+    // recarregar a página.
+    [codeLabel, nomeLabel, extraFields, store, canAlterar, canExcluir],
   );
 
   const { orderedColumns, handleColumnReorder } = useColumnOrder(
@@ -236,7 +245,7 @@ export function LookupCrud({
             onSave={saveView}
             onDelete={deleteView}
           />
-          {perm("incluir") && (
+          {canIncluir && (
             <Button size="sm" onClick={() => setCreating(true)}>
               <Plus /> Novo
             </Button>
