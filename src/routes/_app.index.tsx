@@ -63,12 +63,6 @@ function InicioPage() {
 
   const hora = new Date().getHours();
   const saudacao = hora < 12 ? "Bom dia" : hora < 18 ? "Boa tarde" : "Boa noite";
-  const hoje = new Date().toLocaleDateString("pt-BR", {
-    weekday: "long",
-    day: "2-digit",
-    month: "long",
-    year: "numeric",
-  });
 
   return (
     <div className="space-y-4">
@@ -79,13 +73,15 @@ function InicioPage() {
         dez vezes por dia e usa para conferir número. O cabeçalho flutuante logo
         acima já diz "Início", então o ícone e o título repetiam o que estava a
         30px de distância. O que sobrou é o que só existe aqui: o nome de quem
-        entrou e a data.
+        entrou.
+        A data saiu daqui quando o relógio entrou no cabeçalho (`Relogio`): ela
+        passou a aparecer em TODA tela, e repeti-la por extenso logo abaixo era
+        dizer duas vezes a mesma coisa em duas grafias diferentes.
       */}
       <header className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
         <h1 className="text-base font-semibold tracking-tight text-foreground">
           {saudacao}, {user?.displayName?.split(" ")[0] ?? "bem-vindo"} 👋
         </h1>
-        <p className="text-xs capitalize text-muted-foreground">{hoje}</p>
       </header>
 
       {erro && (
