@@ -6,6 +6,7 @@ import {
   Upload,
   Table as TableIcon,
   Bookmark,
+  Check,
   Save,
   Trash2,
   Search,
@@ -50,6 +51,9 @@ import {
   updateConexoFields,
   getInsumosCalculo,
 } from "@/lib/conexos/actions";
+import { lerConflito } from "@/lib/conexos/conflito";
+import { usePresenca } from "@/lib/conexos/use-presenca";
+import { corDaPessoa, iniciais } from "@/lib/conexos/presenca-tipos";
 import {
   patchProdutoFields,
   patchLicenciamentoFields,
@@ -278,6 +282,22 @@ interface VisaoNoMenu extends SavedView {
 // ─── UTILITÁRIOS ─────────────────────────────────────────────────────────────
 
 /**
+ * Retrato do que uma visão define: filtros + colunas visíveis, em texto.
+ *
+ * Serve só para comparar — "a tela ainda é a visão que foi aplicada?". Por isso
+ * um `JSON.stringify` basta: as duas pontas montam o objeto na mesma ordem de
+ * chaves (a mesma visão, o mesmo caminho), e o que importa é detectar MUDANÇA,
+ * não provar igualdade estrutural.
+ *
+ * Fora do componente porque é pura, e porque quem a usa primeiro é o efeito da
+ * visão inicial — uns novecentos linhas antes de onde as visões do usuário são
+ * tratadas.
+ */
+function retrato(f: Record<string, FilterValue | undefined>, c: Record<string, boolean>): string {
+  return JSON.stringify({ f, c });
+}
+
+/**
  * Duração legível a partir de milissegundos. Importação vai de menos de um
  * segundo (planilha de gabarito) a dezenas de minutos (200 mil linhas), então a
  * unidade acompanha a grandeza em vez de despejar milissegundos crus.
@@ -434,6 +454,15 @@ function ConexosPage() {
   const { has } = usePermissions();
   const { user } = useAuth();
   const canEditar = has("conexos.editar");
+
+  /**
+   * Edição colaborativa: quem está na grade e em que célula.
+   *
+   * Ligada só para quem pode EDITAR. Quem só consulta não reserva célula
+   * nenhuma, então aparecer na lista de presentes seria ruído — e manteria um
+   * `EventSource` e um sinal de vida abertos para nada.
+   */
+  const presenca = usePresenca(canEditar);
   const canExportar = has("conexos.exportar");
   const canImportar = has("conexos.importar");
   const canGerenciarColunas = has("conexos.gerenciar_colunas");
@@ -1619,6 +1648,20 @@ function ConexosPage() {
     if (!prefsReady || usuarioConfigurouColunas || !visaoPadraoSistema) return;
     const filtrosDaVisao = visaoPadraoSistema.filters as Record<string, FilterValue | undefined>;
     filtrosPadraoAplicadosRef.current = true;
+    // A visão inicial do sistema está valendo de fato — então ela é a visão
+    // ATUAL, e o botão precisa dizer o nome dela. Sem esta linha a grade abria
+    // já filtrada por uma visão e anunciando "nenhuma", que é a mesma tela
+    // enganosa por outro caminho.
+    setVisaoAtual({ nome: visaoPadraoSistema.nome, id: visaoPadraoSistema.id });
+    // O retrato sai da DEFINIÇÃO da visão, e não do estado da tela: aqui os
+    // filtros ainda estão sendo semeados e as colunas vêm por derivação, então
+    // ler a tela neste instante pegaria um estado a meio caminho. `visibleCols`
+    // passa pela mesma migração de chaves que `visibleColsBase` aplica a esta
+    // visão — senão o retrato nasceria diferente do estado e a grade abriria
+    // dizendo "(alterada)" sem ninguém ter tocado em nada.
+    setAplicadaComo(
+      retrato(filtrosDaVisao, migrarChavesUnificadas(visaoPadraoSistema.visibleCols)),
+    );
     if (Object.keys(filtrosDaVisao).length === 0) return;
     // Não sobrescreve filtro que o usuário já tenha aplicado nesta sessão.
     setFilters((atuais) => (Object.keys(atuais).length > 0 ? atuais : filtrosDaVisao));
@@ -1915,8 +1958,28 @@ function ConexosPage() {
     // linha, então a consulta chegava primeiro e a grade repintava com o valor
     // ANTERIOR. O sintoma é editar, ver a célula voltar ao que era, e o valor
     // novo só aparecer na recarga seguinte.
+    //
+    // `versao` é a marca de `atualizado_em` que ESTA linha trouxe quando a
+    // página foi carregada (ver `pagina.ts`). O servidor só grava se a linha
+    // ainda estiver nela; se outra pessoa gravou nesse meio-tempo, a resposta é
+    // 409 e nada é escrito — em vez de a segunda gravação apagar a primeira sem
+    // ninguém notar, que era o comportamento até a migração 014.
     const saveConexo = (patch: Record<string, unknown>) =>
-      updateConexoFields({ data: { id: raw.id, patch } }).catch((e) => {
+      updateConexoFields({
+        data: { id: raw.id, patch, versao: row.versao ?? undefined, celula: colId },
+      }).catch((e: unknown) => {
+        // `lerConflito`, e não o status do erro: o `statusCode` do
+        // `ErroHttp` NÃO sobrevive à volta do server function — aqui chega um
+        // `Error` cru, com a `message` e mais nada. Ver `conflito.ts`.
+        const conflito = lerConflito(e);
+        if (conflito) {
+          // Mensagem do servidor, não uma genérica: ela diz se o conexo mudou
+          // ou se sumiu, e o refetch logo a seguir traz o valor de quem
+          // chegou primeiro. Dura mais na tela porque o usuário precisa
+          // reagir — conferir o valor novo e decidir se reaplica o dele.
+          toast.error(conflito, { duration: 12000 });
+          return;
+        }
         console.error("[conexos] falha ao salvar conexo", raw.id, e);
         toast.error("Não foi possível salvar a alteração. O valor anterior foi mantido.");
       });
@@ -2499,9 +2562,16 @@ function ConexosPage() {
   };
 
   // ── VISÕES SALVAS ─────────────────────────────────────────────────────────
+  /** Estado do menu de visões — controlado, para `carregarVisao` poder fechá-lo. */
+  const [menuVisoesAberto, setMenuVisoesAberto] = useState(false);
+
   const salvarVisao = () => {
     setSaveViewName("");
     setSaveViewOpen(true);
+    // O menu também sai da frente aqui: o diálogo de salvar abriria por cima
+    // dele, e ao fechar o diálogo a lista reapareceria como se nada tivesse
+    // sido salvo.
+    setMenuVisoesAberto(false);
   };
 
   const handleSaveView = () => {
@@ -2510,20 +2580,63 @@ function ConexosPage() {
     // `visibleColsBase`, não `visibleCols`: com a visão inicial do sistema
     // valendo, o mapa do usuário está vazio e a visão salva nasceria com "todas
     // as colunas" — diferente do que a pessoa vê na tela na hora de salvar.
-    persistViews([
-      ...views,
-      { id: `v-${Date.now().toString(36)}`, nome, filters, visibleCols: visibleColsBase },
-    ]);
+    const id = `v-${Date.now().toString(36)}`;
+    persistViews([...views, { id, nome, filters, visibleCols: visibleColsBase }]);
+    // Salvar passa a visão nova a valer: é o que a pessoa está vendo. Sem isto
+    // a tela continuaria anunciando a visão anterior (ou nenhuma) logo depois
+    // de a pessoa batizar exatamente o que está na frente dela.
+    setVisaoAtual({ nome, id });
+    setAplicadaComo(retrato(filters, visibleColsBase));
     setSaveViewOpen(false);
     setSaveViewName("");
     toast.success("Visão salva.");
   };
 
+  /**
+   * Qual visão está valendo agora, e como ela estava quando foi aplicada.
+   *
+   * O retrato (`aplicadaComo`) existe porque o nome sozinho MENTIRIA: quem
+   * aplica "Elenco 2026" e depois mexe num filtro não está mais vendo aquela
+   * visão, e continuar anunciando o nome dela é o mesmo tipo de tela enganosa
+   * que o menu que não fechava. Com o retrato dá para dizer "· alterada".
+   */
+  const [visaoAtual, setVisaoAtual] = useState<{ nome: string; id: string } | null>(null);
+  const [aplicadaComo, setAplicadaComo] = useState<string | null>(null);
+
   const carregarVisao = (v: SavedView) => {
     setFilters(v.filters);
     setVisibleCols(v.visibleCols);
+    setVisaoAtual({ nome: v.nome, id: v.id });
+    setAplicadaComo(retrato(v.filters, v.visibleCols));
+    // Fecha o menu. Os itens são `<button>` cru e não `DropdownMenuItem` (cada
+    // linha tem DOIS alvos: o nome e a lixeira), e o Radix só fecha sozinho no
+    // segundo caso. Sem isto a lista ficava aberta por cima da grade recém
+    // filtrada — a tela mudava atrás do menu e parecia que nada acontecera.
+    setMenuVisoesAberto(false);
   };
-  const removerVisao = (id: string) => persistViews(views.filter((v) => v.id !== id));
+
+  const removerVisao = (id: string) => {
+    persistViews(views.filter((v) => v.id !== id));
+    // Apagar a visão que está valendo não desfaz o que está na tela — os
+    // filtros continuam —, mas o nome deixa de existir e anunciá-lo seria
+    // apontar para algo que não está mais em lugar nenhum.
+    if (visaoAtual?.id === id) {
+      setVisaoAtual(null);
+      setAplicadaComo(null);
+    }
+  };
+
+  /**
+   * A tela divergiu da visão aplicada?
+   *
+   * Compara o retrato do momento da aplicação com o estado atual. `visibleCols`
+   * entra como `visibleColsBase` pelo mesmo motivo que em `handleSaveView`: é
+   * essa a forma que a visão guarda.
+   */
+  const visaoAlterada = useMemo(
+    () => aplicadaComo !== null && retrato(filters, visibleColsBase) !== aplicadaComo,
+    [aplicadaComo, filters, visibleColsBase],
+  );
 
   /**
    * Menu de visões: as NATIVAS do sistema primeiro, depois as do usuário.
@@ -2638,6 +2751,38 @@ function ConexosPage() {
               </SelectContent>
             </Select>
 
+            {/*
+              Quem mais está com esta grade aberta.
+              Só aparece quando HÁ outra pessoa: sozinho, um avatar solitário
+              não informa nada e ainda sugere que há companhia. As cores são as
+              mesmas que marcam as células, e é isso que liga uma coisa à outra
+              sem precisar de legenda.
+            */}
+            {canEditar && presenca.pessoas.length > 1 && (
+              <div
+                className="flex items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1"
+                title={`Nesta tela agora: ${presenca.pessoas.map((p) => p.nome).join(", ")}`}
+              >
+                <div className="flex">
+                  {presenca.pessoas.slice(0, 5).map((p, i) => (
+                    <span
+                      key={p.userId}
+                      className="flex h-5 w-5 items-center justify-center rounded-full text-[9px] font-bold text-white ring-2 ring-background"
+                      style={{
+                        backgroundColor: corDaPessoa(p.userId),
+                        marginLeft: i === 0 ? 0 : -6,
+                      }}
+                    >
+                      {iniciais(p.nome)}
+                    </span>
+                  ))}
+                </div>
+                <span className="text-muted-foreground text-xs">
+                  {presenca.pessoas.length} nesta tela
+                </span>
+              </div>
+            )}
+
             {(canExportar || canImportar) && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -2724,10 +2869,35 @@ function ConexosPage() {
             )}
 
             {/* Visões salvas */}
-            <DropdownMenu>
+            <DropdownMenu open={menuVisoesAberto} onOpenChange={setMenuVisoesAberto}>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm">
-                  <Bookmark className="mr-1 h-4 w-4" /> Visões
+                {/*
+                  A visão que está valendo é anunciada NO PRÓPRIO BOTÃO.
+                  Foi o lugar escolhido por dois motivos: é o mesmo controle que
+                  a troca, então quem lê o nome já sabe onde mudá-lo; e a barra
+                  não tem folga para mais um elemento fixo ao lado dos sete que
+                  já disputam espaço nela.
+                  `max-w` + `truncate` seguram nome comprido: sem isso, uma
+                  visão chamada "Elenco artístico — novelas 2026 revisão final"
+                  empurraria o resto da barra para fora da tela.
+                */}
+                <Button variant="outline" size="sm" className="max-w-[18rem]">
+                  <Bookmark className="mr-1 h-4 w-4 shrink-0" />
+                  <span className="shrink-0">Visões</span>
+                  {visaoAtual && (
+                    <>
+                      <span className="mx-1 shrink-0 text-muted-foreground">·</span>
+                      <span className="truncate font-medium">{visaoAtual.nome}</span>
+                      {visaoAlterada && (
+                        <span
+                          className="ml-1 shrink-0 text-muted-foreground"
+                          title="Os filtros ou as colunas mudaram depois que esta visão foi aplicada. Salve-a de novo para guardar o estado atual."
+                        >
+                          (alterada)
+                        </span>
+                      )}
+                    </>
+                  )}
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-72">
@@ -2743,8 +2913,20 @@ function ConexosPage() {
                     <button
                       type="button"
                       onClick={() => carregarVisao(v)}
-                      className="flex-1 truncate rounded px-2 py-1 text-left text-xs hover:bg-muted"
+                      className="flex flex-1 items-center gap-1.5 truncate rounded px-2 py-1 text-left text-xs hover:bg-muted"
                     >
+                      {/*
+                        A marca ocupa lugar mesmo quando invisível: sem isso os
+                        nomes das visões não-ativas ficariam desalinhados em
+                        relação à ativa, e a lista inteira tremeria a cada troca.
+                      */}
+                      <Check
+                        className={cn(
+                          "h-3 w-3 shrink-0",
+                          visaoAtual?.id === v.id ? "opacity-100" : "opacity-0",
+                        )}
+                        aria-hidden={visaoAtual?.id !== v.id}
+                      />
                       <span className="truncate">{v.nome}</span>
                       {v.sistema && (
                         <span
@@ -2879,6 +3061,16 @@ function ConexosPage() {
             selected={selected}
             onSelectedChange={setSelected}
             onCellEdit={canEditar ? onCellEdit : undefined}
+            presenca={
+              canEditar
+                ? {
+                    donoDaCelula: presenca.donoDaCelula,
+                    entrar: presenca.entrar,
+                    sair: presenca.sair,
+                    corDe: corDaPessoa,
+                  }
+                : undefined
+            }
             onExplicarCelula={abrirMemoriaCalculo}
             onColumnReorder={handleColumnReorder}
             fill
