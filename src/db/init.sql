@@ -270,6 +270,10 @@ CREATE TABLE conexos (
   licenciamento_id      NVARCHAR(150)  NULL,
   reexibicao_id         NVARCHAR(150)  NULL,
   criado_em             DATETIMEOFFSET NOT NULL CONSTRAINT df_conexos_criado DEFAULT SYSDATETIMEOFFSET(),
+  -- Versão da linha, para a gravação condicional de célula (migração 014).
+  -- NÃO se atualiza sozinha: quem grava é quem atualiza. Sem trigger de
+  -- propósito — a importação toca 200 mil linhas em lote.
+  atualizado_em         DATETIMEOFFSET(3) NOT NULL CONSTRAINT df_conexos_atualizado DEFAULT SYSDATETIMEOFFSET(),
   bloqueado             BIT            NULL CONSTRAINT df_conexos_bloqueado DEFAULT 0,
   complemento_de_id     NVARCHAR(150)  NULL,  -- self-ref sem FK (referência circular)
   motivo_complemento    NVARCHAR(MAX)  NULL,
