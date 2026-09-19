@@ -20,3 +20,25 @@ export const CAMINHO_EVENTOS = "/api/eventos";
  * acesso — no pior caso ele faz o cliente reler o que já era verdade.
  */
 export const EVENTO_PERMISSOES = "permissoes-alteradas";
+
+/**
+ * "Quem está editando o quê, na grade de Conexos."
+ *
+ * ⚠️ ESTE EVENTO TEM CARGA, e é o primeiro a ter. O `EVENTO_PERMISSOES` acima é
+ * vazio de propósito, para o canal nunca virar via de concessão de acesso. A
+ * regra não muda; ela só precisa ser dita com mais precisão:
+ *
+ *   o canal pode CARREGAR o que é de exibição, e nunca o que é de AUTORIZAÇÃO.
+ *
+ * A carga daqui é nome de pessoa e endereço de célula — serve para desenhar
+ * borda e etiqueta. Ela não autoriza nada e não é acreditada por ninguém: a
+ * trava que de fato recusa uma gravação é conferida NO SERVIDOR, contra o
+ * registro em memória, dentro do `updateConexoFields`. Um evento forjado pinta
+ * uma borda errada na tela de alguém; não escreve uma linha no banco.
+ *
+ * A carga é o mapa INTEIRO, não um diff. São poucas entradas (uma por pessoa
+ * editando agora, não por célula da grade), e mandar o estado completo faz o
+ * cliente se curar sozinho de qualquer evento perdido — com diff, uma queda de
+ * conexão deixaria bordas fantasmas até o próximo F5.
+ */
+export const EVENTO_PRESENCA = "presenca-conexos";

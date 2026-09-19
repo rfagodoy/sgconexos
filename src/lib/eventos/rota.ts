@@ -76,8 +76,22 @@ export async function responderEventos(request: Request): Promise<Response | nul
         }
       };
 
-      const desinscrever = inscrever(sessao.userId, (evento) =>
-        escrever(`event: ${evento}\ndata: 1\n\n`),
+      const desinscrever = inscrever(sessao.userId, (evento, dados) =>
+        // Uma linha `data:` por linha do texto. O SSE separa campos por `\n`:
+        // um JSON com quebra dentro viraria dois eventos truncados. Quem
+        // publica manda JSON sem formatação, mas a defesa fica aqui, que é
+        // onde o formato do protocolo é responsabilidade.
+        //
+        // Sem `dados` continua saindo `data: 1`, que é o aviso vazio de
+        // `EVENTO_PERMISSOES` — ele não carrega nada de propósito.
+        escrever(
+          `event: ${evento}\n` +
+            (dados ?? "1")
+              .split("\n")
+              .map((linha) => `data: ${linha}`)
+              .join("\n") +
+            `\n\n`,
+        ),
       );
       const ping = setInterval(() => {
         if (!escrever(`: ping\n\n`)) encerrar();

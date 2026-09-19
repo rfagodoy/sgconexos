@@ -1,0 +1,71 @@
+/**
+ * A porta da presença para o navegador.
+ *
+ * O canal de eventos (`/api/eventos`) é de via ÚNICA — servidor para cliente.
+ * Para dizer "entrei nesta célula" o navegador precisa de uma via de volta, e
+ * é esta. Uma chamada só faz chegada, troca de célula, saída e sinal de vida:
+ * ver o comentário de `sincronizar` em `presenca-registro.ts`.
+ */
+import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import { exigirAutenticado } from "@/lib/auth/sessao";
+import { sincronizar, sair, INTERVALO_SINAL_MS } from "./presenca-registro";
+import type { EstadoPresenca } from "./presenca-tipos";
+
+/**
+ * O nome que aparece na etiqueta da célula.
+ *
+ * Vem da SESSÃO, nunca do cliente. Deixar o navegador informar quem ele é
+ * permitiria a qualquer um pintar a grade dos colegas com o nome que quisesse —
+ * e, pior, travar células em nome de outra pessoa.
+ */
+async function eu() {
+  // `exigirAutenticado` e não `exigirPermissao("conexos.editar")`: a grade é
+  // visível a quem está autenticado, e quem só CONSULTA também vê os avatares e
+  // as bordas — saber que alguém está mexendo na planilha não é editar nada.
+  // Quem não pode editar nunca chega a pedir uma célula: a tela só anuncia
+  // célula quando abre o editor, que já é guardado por `conexos.editar`.
+  const sessao = await exigirAutenticado();
+  return { userId: sessao.userId, nome: sessao.nome || sessao.login || "Alguém" };
+}
+
+const celulaSchema = z
+  .object({ conexoId: z.string().min(1).max(150), colId: z.string().min(1).max(200) })
+  .nullable();
+
+/**
+ * "Estou na grade, nesta célula (ou em nenhuma)."
+ *
+ * A tela chama isto ao abrir a grade, ao entrar e sair de uma célula, e a cada
+ * `intervaloSinalMs` enquanto estiver lá.
+ *
+ * `recusada: true` quer dizer que a célula pedida já era de outra pessoa — a
+ * tela não abre o editor e mostra de quem é. A resposta traz o estado inteiro,
+ * então a tela se acerta mesmo tendo perdido eventos.
+ */
+export const sincronizarPresenca = createServerFn({ method: "POST" })
+  .validator(z.object({ celula: celulaSchema }))
+  .handler(
+    async ({
+      data,
+    }): Promise<{ estado: EstadoPresenca; recusada: boolean; intervaloSinalMs: number }> => {
+      const { userId, nome } = await eu();
+      const r = sincronizar(userId, nome, data.celula);
+      // O intervalo vai junto para o cliente não ter uma cópia do número: se o
+      // prazo mudar aqui, a tela acompanha sem ninguém lembrar de mexer nos dois.
+      return { ...r, intervaloSinalMs: INTERVALO_SINAL_MS };
+    },
+  );
+
+/**
+ * "Fechei a grade."
+ *
+ * Chamado na saída da tela. É otimização, não garantia: quem fecha o navegador
+ * na marra não chama nada, e quem cobre esse caso é o prazo do registro.
+ */
+export const sairDaPresenca = createServerFn({ method: "POST" })
+  .validator(z.object({}).optional())
+  .handler(async () => {
+    const { userId } = await eu();
+    sair(userId);
+  });

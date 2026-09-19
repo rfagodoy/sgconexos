@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -251,6 +252,23 @@ export interface DataTableProps<T> {
    * quando o valor novo já estiver na tela, não quando o UPDATE voltar.
    */
   onCellEdit?: (rowId: string, colId: string, value: string) => void | Promise<void>;
+  /**
+   * Edição colaborativa: quem está em cada célula, e a reserva da minha.
+   *
+   * Opcional — sem ela a grade se comporta exatamente como antes. É o que
+   * mantém a tabela utilizável fora da tela de Conexos (e nos testes) sem
+   * arrastar canal de eventos junto.
+   */
+  presenca?: {
+    /** Quem está nesta célula, quando for OUTRA pessoa. */
+    donoDaCelula: (rowId: string, colId: string) => { nome: string; userId: string } | null;
+    /** Reserva a célula para mim. `false` = alguém chegou antes; não abra o editor. */
+    entrar: (rowId: string, colId: string) => Promise<boolean>;
+    /** Larguei a célula. */
+    sair: () => void;
+    /** Cor estável de cada pessoa, para a borda e a etiqueta combinarem. */
+    corDe: (userId: string) => string;
+  };
   /**
    * Clique numa célula de coluna calculada. A tabela só avisa QUEM foi clicado;
    * buscar os insumos e montar a memória de cálculo é de quem a usa — é uma ida
@@ -944,6 +962,7 @@ export function DataTable<T>({
   selected,
   onSelectedChange,
   onCellEdit,
+  presenca,
   onExplicarCelula,
   onColumnReorder,
   containerHeight = "calc(100vh - 15rem)",
@@ -1782,6 +1801,9 @@ export function DataTable<T>({
                     const isEditing = editingCell?.rowId === rid && editingCell?.colId === col.id;
                     const isFocused = focusedCell?.rowId === rid && focusedCell?.colId === col.id;
                     const isSalvando = salvando.has(chaveCelula(rid, col.id));
+                    // Quem está nesta célula, quando é outra pessoa.
+                    const ocupante =
+                      col.editable && presenca ? presenca.donoDaCelula(rid, col.id) : null;
                     const content = col.render
                       ? col.render(row)
                       : defaultFormatter(col.type, v, col.decimals);
@@ -1797,7 +1819,12 @@ export function DataTable<T>({
                           col.sticky && "sticky z-[1] bg-card",
                           col.editable &&
                             !isEditing &&
+                            !ocupante &&
                             "cursor-text hover:ring-1 hover:ring-inset hover:ring-primary/40",
+                          // Ocupada por outra pessoa: o cursor já diz que não
+                          // vai abrir, antes do clique. A cor vem do `style`
+                          // abaixo, porque é a cor DELA, não uma do tema.
+                          ocupante && "cursor-not-allowed",
                           col.computed &&
                             onExplicarCelula &&
                             "cursor-help hover:ring-1 hover:ring-inset hover:ring-blue-500/50",
@@ -1808,6 +1835,7 @@ export function DataTable<T>({
                           // pior que não dizer nada.
                           isSalvando && "bg-primary/5 ring-1 ring-inset ring-primary/30",
                         )}
+                        title={ocupante ? `${ocupante.nome} está editando esta célula` : undefined}
                         style={{
                           minWidth: larguraDe(col),
                           width: temLarguraManual(col)
@@ -1817,10 +1845,32 @@ export function DataTable<T>({
                               : undefined,
                           maxWidth: temLarguraManual(col) ? larguraDe(col) : undefined,
                           left: stickyLeft(left),
+                          // A cor de quem ocupa entra por `style`, e não por
+                          // classe: são cores de PESSOA (um índice estável por
+                          // userId), não tokens do tema — não há classe do
+                          // Tailwind que as cubra sem uma lista fixa que sairia
+                          // de sincronia com a paleta.
+                          ...(ocupante
+                            ? {
+                                boxShadow: `inset 0 0 0 2px ${presenca!.corDe(ocupante.userId)}`,
+                                backgroundColor: `${presenca!.corDe(ocupante.userId)}14`,
+                              }
+                            : null),
                         }}
                         onClick={(e) => {
                           // Always set focused cell on click
                           setFocusedCell({ rowId: rid, colId: col.id });
+                          // Ocupada por outra pessoa: o editor não abre. O
+                          // clique ainda FOCA a célula, para copiar o valor e
+                          // navegar com o teclado continuarem funcionando —
+                          // travar a edição não é travar a leitura.
+                          if (ocupante) {
+                            e.stopPropagation();
+                            toast.info(
+                              `${ocupante.nome} está editando esta célula. Você poderá editá-la assim que ela sair.`,
+                            );
+                            return;
+                          }
                           // Coluna calculada não é editável: o clique fica livre
                           // para abrir a memória de cálculo daquela linha.
                           if (col.computed && onExplicarCelula) {
@@ -1839,8 +1889,35 @@ export function DataTable<T>({
                           } else {
                             init = v == null ? "" : String(v === "—" ? "" : v);
                           }
-                          setEditValue(init);
-                          setEditingCell({ rowId: rid, colId: col.id });
+                          // Sem presença ligada, abre na hora — é o
+                          // comportamento de sempre.
+                          if (!presenca) {
+                            setEditValue(init);
+                            setEditingCell({ rowId: rid, colId: col.id });
+                            return;
+                          }
+                          // Com presença, RESERVA antes de abrir.
+                          //
+                          // Custa uma ida ao servidor (~ms na rede interna)
+                          // antes do editor aparecer. Abrir otimista e fechar
+                          // depois seria mais rápido, e foi descartado: durante
+                          // essa janela duas pessoas teriam o editor aberto na
+                          // mesma célula, que é exatamente o que este recurso
+                          // existe para impedir. Prometer exclusividade e
+                          // entregá-la com atraso é pior do que esperar.
+                          void presenca.entrar(rid, col.id).then((livre) => {
+                            if (!livre) {
+                              const quem = presenca.donoDaCelula(rid, col.id);
+                              toast.info(
+                                quem
+                                  ? `${quem.nome} está editando esta célula. Você poderá editá-la assim que ela sair.`
+                                  : "Esta célula está sendo editada por outra pessoa.",
+                              );
+                              return;
+                            }
+                            setEditValue(init);
+                            setEditingCell({ rowId: rid, colId: col.id });
+                          });
                         }}
                       >
                         {isEditing ? (
@@ -1852,8 +1929,17 @@ export function DataTable<T>({
                             onSave={() => {
                               void gravarCelula(rid, col.id, editValue);
                               setEditingCell(null);
+                              // Larga a célula logo, sem esperar a gravação: o
+                              // que protege o valor durante o UPDATE é a versão
+                              // da linha, não a trava. Segurá-la até o fim
+                              // deixaria a célula presa por segundos depois de
+                              // a pessoa já ter saído dela.
+                              presenca?.sair();
                             }}
-                            onCancel={() => setEditingCell(null)}
+                            onCancel={() => {
+                              setEditingCell(null);
+                              presenca?.sair();
+                            }}
                           />
                         ) : (
                           <div
@@ -1863,6 +1949,25 @@ export function DataTable<T>({
                               isNumeric && "justify-end",
                             )}
                           >
+                            {/*
+                              O nome de quem ocupa, DENTRO da célula e à
+                              esquerda do valor.
+                              Não é uma etiqueta flutuante por cima da borda:
+                              a grade é virtualizada e tem `overflow: hidden`
+                              em cada célula, então algo posicionado para fora
+                              seria simplesmente cortado — e, se não fosse,
+                              mudaria a altura da linha e faria o virtualizador
+                              reposicionar tudo abaixo.
+                            */}
+                            {ocupante && (
+                              <span
+                                className="mr-1.5 shrink-0 rounded px-1 py-px text-[9px] font-semibold leading-none text-white"
+                                style={{ backgroundColor: presenca!.corDe(ocupante.userId) }}
+                                title={`${ocupante.nome} está editando esta célula`}
+                              >
+                                {ocupante.nome.split(/\s+/)[0]}
+                              </span>
+                            )}
                             {isSalvando && (
                               <Loader2
                                 className="mr-1.5 h-3 w-3 shrink-0 animate-spin text-primary"
