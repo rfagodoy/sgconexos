@@ -25,6 +25,14 @@ export interface DeriveDeps {
 /** Linha achatada usada pela tabela de conexos. */
 export interface ConexoRow {
   id: string;
+  /**
+   * Versão da linha (`conexos.atualizado_em`), como texto ISO.
+   *
+   * Volta ao servidor a cada gravação de célula, que só grava se a linha ainda
+   * estiver nela — ver a migração 014. `null` quando a linha não veio da grade
+   * (a derivação em memória não tem essa marca), e aí a gravação não arbitra.
+   */
+  versao?: string | null;
   origem: OrigemConexo;
   origemLabel: string;
   origemUnificada: string;

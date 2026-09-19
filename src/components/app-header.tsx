@@ -11,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Relogio } from "@/components/relogio";
 import { useAuth } from "@/lib/auth";
 import { useTheme } from "@/lib/theme";
 
@@ -101,6 +102,13 @@ export function AppHeader() {
       </nav>
 
       <div className="ml-auto flex items-center gap-2">
+        <Relogio />
+
+        {/* Separa informação de ação: à esquerda o que se lê, à direita o que
+            se clica. Sem ele o relógio, a lua e o avatar leem como uma fileira
+            frouxa de coisas sem relação entre si. */}
+        <div aria-hidden className="hidden h-5 w-px bg-[oklch(1_0_0_/_0.18)] sm:block" />
+
         <Button
           variant="ghost"
           size="icon"

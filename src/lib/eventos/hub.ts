@@ -22,14 +22,20 @@
  * 60 s no cliente é a rede que segura esse caso: ele não depende deste módulo.
  */
 
-/** Manda um evento por uma conexão aberta. Devolve `false` se ela já morreu. */
-export type Enviar = (evento: string) => boolean;
+/**
+ * Manda um evento por uma conexão aberta. Devolve `false` se ela já morreu.
+ *
+ * `dados` é o corpo do evento SSE. Fica opcional porque o primeiro evento deste
+ * canal (`EVENTO_PERMISSOES`) é deliberadamente vazio; quem não manda nada
+ * continua produzindo o mesmo `data: 1` de sempre.
+ */
+export type Enviar = (evento: string, dados?: string) => boolean;
 
 /** userId → conexões daquele usuário (uma por aba aberta). */
 const assinantes = new Map<string, Set<Enviar>>();
 
 // Reexportado para quem publica não precisar conhecer dois módulos.
-export { EVENTO_PERMISSOES } from "./protocolo";
+export { EVENTO_PERMISSOES, EVENTO_PRESENCA } from "./protocolo";
 
 /**
  * Registra uma conexão e devolve a função que a remove.
@@ -55,14 +61,18 @@ export function inscrever(userId: string, enviar: Enviar): () => void {
 }
 
 /** Manda o evento para todos os `userIds` conectados. Devolve quantos receberam. */
-export function publicarParaUsuarios(userIds: Iterable<string>, evento: string): number {
+export function publicarParaUsuarios(
+  userIds: Iterable<string>,
+  evento: string,
+  dados?: string,
+): number {
   let entregues = 0;
   for (const userId of userIds) {
     const conexoes = assinantes.get(userId);
     if (!conexoes) continue;
     // Cópia: `enviar` pode falhar e remover a própria conexão do Set.
     for (const enviar of [...conexoes]) {
-      if (enviar(evento)) entregues++;
+      if (enviar(evento, dados)) entregues++;
       else conexoes.delete(enviar);
     }
     if (conexoes.size === 0) assinantes.delete(userId);

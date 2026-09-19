@@ -23,7 +23,8 @@ import {
 } from "./columns-sql";
 import { buildColumnFilter, escapeLike, ParamBag, type FilterValue } from "./filter-sql";
 import { LEAN_RAW, LEAN_EXPR, ordemDaLinha, codificarLinha, type PaginaConexos } from "./pagina";
-import { exigirAutenticado, exigirPermissao } from "@/lib/auth/sessao";
+import { exigirAutenticado, exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
+import { mensagemDeConflito } from "./conflito";
 
 // ─── Schemas Zod ─────────────────────────────────────────────────────────────
 
@@ -1067,9 +1068,56 @@ export const getConexoById = createServerFn({ method: "GET" })
  * UPDATE/DELETE quando `coalesce(bloqueado,0)=1`, isentando o próprio toggle.
  */
 export const updateConexoFields = createServerFn({ method: "POST" })
-  .validator(z.object({ id: z.string(), patch: conexoSchema.partial() }))
+  .validator(
+    z.object({
+      id: z.string(),
+      patch: conexoSchema.partial(),
+      /**
+       * A versão (`atualizado_em`) que quem editou tinha na tela.
+       *
+       * Opcional porque nem todo chamador edita "o que estava vendo": a
+       * duplicação, o rateio e o estorno montam a linha a partir de dados que
+       * acabaram de ler no mesmo passo. Quem NÃO manda abre mão da arbitragem
+       * e volta ao comportamento antigo — por isso a edição de célula, que é
+       * onde duas pessoas se encontram, manda sempre.
+       */
+      versao: z.string().optional(),
+      /**
+       * Qual CÉLULA da grade está sendo gravada (`totalPagoElenco`, `papel`…).
+       *
+       * Serve só para a trava de presença. Opcional porque quem grava fora da
+       * grade — formulário, rateio, estorno — não tem célula nenhuma.
+       */
+      celula: z.string().max(200).optional(),
+    }),
+  )
   .handler(async ({ data }) => {
-    await exigirPermissao("conexos.editar");
+    const sessao = await exigirPermissao("conexos.editar");
+
+    /**
+     * A trava de presença, conferida no SERVIDOR.
+     *
+     * A borda colorida na tela é aviso; ela não impede nada sozinha — o
+     * navegador do outro lado pode simplesmente não desenhá-la. Quem recusa de
+     * fato é isto aqui.
+     *
+     * ⚠️ E mesmo isto é CONFORTO, não garantia: `celula` vem do cliente, então
+     * um cliente que a omita passa por cima da trava. Quem garante que ninguém
+     * perde trabalho é a versão da linha, logo abaixo — ela não depende de o
+     * cliente colaborar. Endurecer a trava (deduzir a célula do `patch`) daria
+     * uma segurança que ela não precisa ter e um acoplamento que ela não
+     * precisa ter: são dois mecanismos, com dois papéis.
+     */
+    if (data.celula) {
+      const { donoDaCelula } = await import("./presenca-registro");
+      const dono = donoDaCelula(data.id, data.celula, sessao.userId);
+      if (dono) {
+        throw new ErroHttp(
+          409,
+          mensagemDeConflito(`${dono.nome} está editando esta célula. Nada foi gravado.`),
+        );
+      }
+    }
     const bag = new ParamBag();
     const sets: string[] = [];
     for (const [k, v] of Object.entries(data.patch)) {
@@ -1079,14 +1127,62 @@ export const updateConexoFields = createServerFn({ method: "POST" })
       const val = k === "customFields" ? (v == null ? null : JSON.stringify(v)) : v;
       sets.push(`${db} = ${bag.add(val)}`);
     }
-    if (sets.length) {
-      const pId = bag.add(data.id);
-      await execute(`update conexos set ${sets.join(", ")} where id = ${pId}`, bag.params);
-      // As colunas `calc_*` são materializadas: sem isto a grade mostraria o
-      // valor de antes da edição. Uma linha só — sai em milissegundos.
-      const { recalcularConexos } = await import("./recalculo");
-      await recalcularConexos({ tipo: "conexos", ids: [data.id] });
+    if (!sets.length) return { versao: data.versao ?? null };
+
+    // A coluna não tem trigger (migração 014 explica por quê): quem grava é
+    // quem a atualiza. Vai no mesmo UPDATE para não abrir uma janela entre a
+    // gravação e a nova versão.
+    sets.push(`atualizado_em = sysdatetimeoffset()`);
+
+    const pId = bag.add(data.id);
+    let where = `id = ${pId}`;
+    if (data.versao !== undefined) {
+      // Comparar DATETIMEOFFSET com o texto ISO que voltou do cliente. O
+      // `convert` com estilo 127 é o que lê o ISO 8601 com fuso sem depender do
+      // idioma da sessão do SQL Server — sem ele, um servidor em português
+      // recusaria a string e o UPDATE nunca casaria.
+      where += ` and atualizado_em = convert(datetimeoffset(3), ${bag.add(data.versao)}, 127)`;
     }
+
+    const afetadas = await execute(
+      `update conexos set ${sets.join(", ")} where ${where}`,
+      bag.params,
+    );
+
+    if (afetadas === 0) {
+      // Nenhuma linha casou. Ou a versão envelheceu (alguém gravou antes), ou
+      // o conexo sumiu — a mensagem é diferente em cada caso, e vale distinguir.
+      //
+      // 409 e não 500: o `src/start.ts` repassa erro que tem `statusCode` em
+      // vez de trocá-lo pela página de erro genérica, então a frase chega à
+      // tela. É a mesma mecânica que `colunas-usuario-actions` já usa.
+      const ainda = await queryOne<{ v: string }>(
+        `select convert(varchar(33), atualizado_em, 127) as v from conexos where id = @p0`,
+        [data.id],
+      );
+      throw new ErroHttp(
+        409,
+        mensagemDeConflito(
+          ainda
+            ? "Outra pessoa alterou este conexo enquanto você editava. Nada foi gravado."
+            : "Este conexo não existe mais.",
+        ),
+      );
+    }
+
+    // As colunas `calc_*` são materializadas: sem isto a grade mostraria o
+    // valor de antes da edição. Uma linha só — sai em milissegundos.
+    const { recalcularConexos } = await import("./recalculo");
+    await recalcularConexos({ tipo: "conexos", ids: [data.id] });
+
+    // A versão nova volta para a tela poder gravar de novo sem recarregar.
+    // Mesma conversão de `LEAN_EXPR._versao`: a versão é string opaca em todo o
+    // caminho, nunca um `Date`.
+    const novo = await queryOne<{ v: string }>(
+      `select convert(varchar(33), atualizado_em, 127) as v from conexos where id = @p0`,
+      [data.id],
+    );
+    return { versao: novo?.v ?? null };
   });
 
 /** Há outro conexo (≠ excludingId) usando este elenco_item? (poda no delete) */

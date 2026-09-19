@@ -70,12 +70,30 @@ try {
   const erros: string[] = [];
   page.on("pageerror", (e) => erros.push(String(e.message)));
 
-  await page.goto(`${BASE}/login`, { waitUntil: "networkidle", timeout: 120_000 });
-  await page.fill("#username", LOGIN, { timeout: 60_000 });
-  await page.fill("#password", SENHA);
-  await page.getByRole("button", { name: "Entrar" }).click();
-  await page.waitForTimeout(15_000);
-  diga(!!(await ctx.cookies()).find((c) => c.name === "sg_sessao"), "login");
+  /**
+   * ⚠️ O clique em "Entrar" pode chegar ANTES de o React hidratar.
+   *
+   * A tela vem renderizada do servidor, então `#username` já existe no HTML
+   * enquanto o JavaScript ainda está sendo avaliado. Clicar nessa janela
+   * dispara o submit NATIVO do formulário: a página navega para `/login?` e
+   * não acontece login nenhum — e como todas as verificações abaixo dependem
+   * da sessão, o script inteiro fica vermelho por uma corrida do próprio
+   * teste, não por defeito do sistema.
+   *
+   * Por isso a segunda tentativa: na próxima o React já hidratou. Esperar o
+   * COOKIE, em vez de um tempo fixo, tira o script da dependência da
+   * velocidade da máquina.
+   */
+  const temSessao = async () => (await ctx.cookies()).some((c) => c.name === "sg_sessao");
+  for (let tentativa = 1; tentativa <= 3 && !(await temSessao()); tentativa++) {
+    await page.goto(`${BASE}/login`, { waitUntil: "networkidle", timeout: 120_000 });
+    await page.waitForTimeout(2000); // hidratação
+    await page.fill("#username", LOGIN, { timeout: 60_000 });
+    await page.fill("#password", SENHA);
+    await page.getByRole("button", { name: "Entrar", exact: true }).click();
+    for (let i = 0; i < 20 && !(await temSessao()); i++) await page.waitForTimeout(1000);
+  }
+  diga(await temSessao(), "login");
 
   console.log("");
   for (const [rota, nome] of TELAS) {

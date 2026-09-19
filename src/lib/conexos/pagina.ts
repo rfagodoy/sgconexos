@@ -49,6 +49,24 @@ export const LEAN_EXPR: Record<string, string> = {
   // dica da célula mostra como "valor herdado". Não dá para tirar da própria
   // coluna, que exibe o COALESCE — nela o valor do produto já sumiu.
   _tpElencoProduto: "p.total_pago_elenco",
+
+  /**
+   * Versão da linha (migração 014). A edição de célula devolve esta marca ao
+   * servidor, que só grava se a linha ainda estiver nela — é o que impede a
+   * segunda pessoa de apagar o valor da primeira sem ninguém notar.
+   *
+   * ⚠️ Vai CONVERTIDA PARA TEXTO no SQL, e é por isso que está aqui e não em
+   * `LEAN_RAW`. Como coluna crua, o driver a entregaria como `Date`, e um
+   * `Date` no meio do caminho é uma aposta: quem serializa a resposta decide
+   * se ele vira ISO ou o formato local ("Fri Sep 18 2026 …"). O segundo não
+   * volta a ser data no SQL, e a comparação silenciosamente nunca casaria —
+   * toda gravação viraria "conflito".
+   *
+   * O estilo 127 é ISO 8601 em UTC (`2026-09-18T23:23:34.432Z`), e a ida e
+   * volta com `convert(datetimeoffset(3), …, 127)` é exata. Assim a versão é
+   * uma STRING opaca do começo ao fim: ninguém no caminho precisa entendê-la.
+   */
+  _versao: "convert(varchar(33), c.atualizado_em, 127)",
 };
 
 const LEAN_RAW_IDS = Object.keys(LEAN_RAW);
@@ -139,6 +157,10 @@ export function decodificarLinha(
     origemUnificada: "",
     bloqueado: bloqueado === true || bloqueado === 1,
     totalPagoElencoProduto: (bruto._tpElencoProduto as number | null) ?? null,
+    // Fica FORA do `_raw` de propósito: `_raw` é o conexo como o formulário o
+    // conhece, e a versão não é campo do domínio — é marca de transporte, lida
+    // só na hora de gravar uma célula.
+    versao: bruto._versao == null ? null : String(bruto._versao),
     _raw: raw,
   };
   for (let c = 0; c < colIds.length; c++) {
