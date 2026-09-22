@@ -8,9 +8,10 @@
  * feita ao usuário é que isso é um ponto de partida, não um teto. A promessa se
  * apoia em dois fatos que precisam ser verificados, não assumidos:
  *
- *   1. a aba do modelo NÃO é protegida, então dá para escrever abaixo da linha
- *      1.002 (numa planilha protegida, toda célula sem estilo próprio herda um
- *      `xf` travado e a área de baixo fica intocável);
+ *   1. a aba do modelo é protegida (as calculadas ficam BLOQUEADAS), mas a trava
+ *      é ESTILO DA COLUNA: o Excel o aplica a toda célula da coluna sem estilo
+ *      próprio, então abaixo da linha 1.002 a editável segue aberta e a
+ *      calculada segue fechada. Conferido lendo o arquivo gravado de volta;
  *   2. o importador mapeia colunas pela linha 2 técnica e lê o VALOR da célula,
  *      sem olhar formatação — então linha colada sem estilo entra igual.
  *
@@ -94,6 +95,41 @@ async function main() {
   preencher(LINHA_COLADA, "Obra colada abaixo", "Reexibição");
 
   writeFileSync(ARQUIVO, Buffer.from(await escreverWorkbook(wb)));
+
+  // ── Bloqueio das calculadas, lido do ARQUIVO gravado ──────────────────────
+  const ExcelJS = (await import("exceljs")).default;
+  const lido = new ExcelJS.Workbook();
+  await lido.xlsx.readFile(ARQUIVO);
+  const wl = lido.getWorksheet("Conexos")!;
+  const prot = (wl as unknown as { sheetProtection?: Record<string, unknown> }).sheetProtection;
+  diga(!!prot?.sheet, "a aba do modelo é protegida", JSON.stringify(prot));
+  diga(
+    prot?.insertRows === true && prot?.formatCells === true,
+    "…liberando inserir linhas e colar com formatação",
+    JSON.stringify(prot),
+  );
+  const travada = (c: { protection?: { locked?: boolean } }) => c.protection?.locked !== false;
+  const colCalc = coluna("dcOriginal");
+  const colEdit = coluna("produto");
+  diga(travada(wl.getRow(3).getCell(colCalc)), "célula da coluna calculada: BLOQUEADA");
+  diga(!travada(wl.getRow(3).getCell(colEdit)), "célula de coluna editável: liberada");
+  diga(
+    !travada(wl.getRow(3).getCell(coluna("id"))),
+    "coluna ID do modelo: liberada (vazio = inclusão)",
+  );
+  // Abaixo da faixa formatada vale o estilo da COLUNA — é ele que o Excel usa.
+  diga(
+    travada(wl.getColumn(colCalc).style) && !travada(wl.getColumn(colEdit).style),
+    "abaixo das 1.000 linhas: calculada segue bloqueada, editável segue aberta",
+    JSON.stringify([
+      wl.getColumn(colCalc).style?.protection,
+      wl.getColumn(colEdit).style?.protection,
+    ]),
+  );
+  diga(
+    travada(wl.getRow(1).getCell(colEdit)) && travada(wl.getRow(2).getCell(colEdit)),
+    "cabeçalho e linha 2 técnica: bloqueados",
+  );
 
   await limpar();
   await execute(`insert into conexos_import (id) values (@p0)`, [IMPORT_ID]);
