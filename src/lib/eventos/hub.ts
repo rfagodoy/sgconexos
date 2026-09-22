@@ -35,7 +35,7 @@ export type Enviar = (evento: string, dados?: string) => boolean;
 const assinantes = new Map<string, Set<Enviar>>();
 
 // Reexportado para quem publica não precisar conhecer dois módulos.
-export { EVENTO_PERMISSOES, EVENTO_PRESENCA } from "./protocolo";
+export { EVENTO_PERMISSOES, EVENTO_PRESENCA, EVENTO_COLUNAS } from "./protocolo";
 
 /**
  * Registra uma conexão e devolve a função que a remove.
@@ -78,6 +78,12 @@ export function publicarParaUsuarios(
     if (conexoes.size === 0) assinantes.delete(userId);
   }
   return entregues;
+}
+
+/** Manda o evento para TODAS as conexões abertas. Devolve quantas receberam. */
+export function publicarParaTodos(evento: string, dados?: string): number {
+  // Cópia das chaves: `publicarParaUsuarios` remove quem já caiu do `Map`.
+  return publicarParaUsuarios([...assinantes.keys()], evento, dados);
 }
 
 /**

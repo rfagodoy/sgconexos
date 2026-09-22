@@ -86,6 +86,19 @@ function mapear(l: Linha): ColunaUsuario {
   };
 }
 
+/**
+ * Avisa todos os navegadores abertos que as colunas mudaram, para a grade de
+ * cada um reler sem F5. Falhar aqui não desfaz a gravação, que já aconteceu.
+ */
+async function avisarColunasAlteradas() {
+  try {
+    const { publicarParaTodos, EVENTO_COLUNAS } = await import("@/lib/eventos/hub");
+    publicarParaTodos(EVENTO_COLUNAS);
+  } catch (e) {
+    console.error("aviso de colunas alteradas não publicado:", e);
+  }
+}
+
 const COLS = `id, nome_tecnico, rotulo, tipo, tamanho_max, entidade, opcoes,
               criado_em, criado_por, atualizado_em, atualizado_por`;
 
@@ -146,6 +159,7 @@ export const criarColunaUsuario = createServerFn({ method: "POST" })
     const l = await queryOne<Linha>(`select ${COLS} from conexos_colunas_usuario where id = @p0`, [
       id,
     ]);
+    await avisarColunasAlteradas();
     return mapear(l!);
   });
 
@@ -202,6 +216,7 @@ export const atualizarColunaUsuario = createServerFn({ method: "POST" })
     const l = await queryOne<Linha>(`select ${COLS} from conexos_colunas_usuario where id = @p0`, [
       data.id,
     ]);
+    await avisarColunasAlteradas();
     return mapear(l!);
   });
 
@@ -235,5 +250,6 @@ export const removerColunaUsuario = createServerFn({ method: "POST" })
           and json_value(custom_fields, '$.${atual.nome_tecnico}') is not null`,
     );
     await execute(`delete from conexos_colunas_usuario where id = @p0`, [data.id]);
+    await avisarColunasAlteradas();
     return { ok: true, conexosComValor: c?.n ?? 0 };
   });

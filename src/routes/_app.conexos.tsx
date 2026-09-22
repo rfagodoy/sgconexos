@@ -53,7 +53,7 @@ import {
 } from "@/lib/conexos/actions";
 import { lerConflito } from "@/lib/conexos/conflito";
 import { usePresenca } from "@/lib/conexos/use-presenca";
-import { corDaPessoa, iniciais } from "@/lib/conexos/presenca-tipos";
+import { PresencaCabecalho } from "@/components/conexos/presenca-cabecalho";
 import {
   patchProdutoFields,
   patchLicenciamentoFields,
@@ -114,6 +114,8 @@ import { decodificarLinha, type PaginaConexos } from "@/lib/conexos/pagina";
 import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
 import { usePreferencesReady } from "@/lib/preferences/store";
 import { GRID_CONEXOS, type VisaoSistema } from "@/lib/admin/visoes-actions";
+import { EVENTO_JANELA_COLUNAS } from "@/lib/eventos/protocolo";
+import type { JsonValue } from "@/db/schema";
 
 // ─── COMPONENTES ─────────────────────────────────────────────────────────────
 import {
@@ -205,7 +207,6 @@ import { parseNumberBR, parseDateISO } from "@/lib/conexos/import";
 import {
   useColumnsConfig,
   effectiveLabel,
-  effectiveVisible,
   tipoToColumnType,
   ENTIDADE_LABEL,
   type CampoTipo,
@@ -219,10 +220,23 @@ import { sourceOf } from "@/lib/conexos/field-sources";
 const PAGE_SIZES = [50, 100, 250, 500];
 // "Todos": limite alto e concreto (validável no servidor; cabe 200k+ com folga).
 const PAGE_SIZE_ALL = 1_000_000;
+// ── Layout das colunas: é da VISÃO ──────────────────────────────────────────
+// Visibilidade, ordem, fixação e largura eram preferências de CADA usuário nas
+// chaves abaixo. Passaram a pertencer à visão (`VisaoSistema`).
+// As chaves antigas só são LIDAS uma vez, para virar a "Minha visão" de quem
+// já tinha configurado algo (ver `LAYOUT_MIGRADO`); depois ficam inertes.
+// `conexos:cols:order:v1` (a ordem antiga) foi descartada por decisão — não
+// entra na migração.
 const STORAGE_COLS = "conexos:cols:v1";
-const STORAGE_ORDER = "conexos:cols:order:v1";
 const STORAGE_PINNED = "conexos:cols:pinned:v1";
-const STORAGE_VIEWS = "conexos:views:v1";
+/** As preferências da DataTable; só `larguras` interessa à migração. */
+const STORAGE_GRID = "grid:conexos:v1";
+/** Marca que a configuração antiga deste usuário já virou visão. */
+const LAYOUT_MIGRADO = "conexos:layout-na-visao:v1";
+/** Marca que as visões pessoais deste usuário já viraram compartilhadas. */
+const VISOES_COMPARTILHADAS = "conexos:visoes-compartilhadas:v1";
+/** A última visão aplicada — é onde a grade reabre depois de recarregar. */
+const STORAGE_VISAO_ATUAL = "conexos:visao-atual:v1";
 
 // Colunas calculadas (RF007) — recebem o ícone de calculadora no cabeçalho
 // (mesmo indicador das colunas "Valor bruto"/"Valor líquido" do contrato).
@@ -257,32 +271,51 @@ export const Route = createFileRoute("/_app/conexos")({
 
 // ─── TIPOS LOCAIS ────────────────────────────────────────────────────────────
 
-interface SavedView {
-  id: string;
-  nome: string;
-  filters: Record<string, FilterValue | undefined>;
+/**
+ * Tudo o que a visão decide sobre as COLUNAS. O nome (rótulo) fica de fora de
+ * propósito: é da coluna e vale para todos (`conexos_colunas_rotulo`), não do
+ * layout de uma visão.
+ */
+interface LayoutColunas {
   visibleCols: Record<string, boolean>;
+  colOrder: Record<string, number>;
+  colPinned: Record<string, boolean>;
+  larguras: Record<string, number>;
+}
+
+const LAYOUT_VAZIO: LayoutColunas = { visibleCols: {}, colOrder: {}, colPinned: {}, larguras: {} };
+
+/**
+ * O layout que uma visão define, com as chaves das colunas unificadas já
+ * migradas — a MESMA leitura em todo lugar, senão o retrato de uma visão recém
+ * aplicada nasceria diferente da tela e ela abriria "(alterada)".
+ */
+function layoutDaVisao(v: {
+  visibleCols?: Record<string, boolean>;
+  colOrder?: Record<string, number>;
+  colPinned?: Record<string, boolean>;
+  larguras?: Record<string, number>;
+}): LayoutColunas {
+  return {
+    visibleCols: migrarChavesUnificadas(v.visibleCols ?? {}),
+    colOrder: migrarChavesUnificadas(v.colOrder ?? {}),
+    colPinned: migrarChavesUnificadas(v.colPinned ?? {}),
+    larguras: migrarChavesUnificadas(v.larguras ?? {}),
+  };
 }
 
 /**
- * Uma linha do menu "Visões": a visão pessoal do usuário ou uma NATIVA do
- * sistema, que vale para todo mundo (ver `admin/visoes-actions.ts`).
- *
- * As duas moram no mesmo tipo de propósito — o JSON gravado é o mesmo — então
- * aplicar uma nativa passa exatamente pelo caminho que já aplicava uma pessoal.
- * Só `sistema` muda o que a tela desenha: nativa não ganha lixeira, porque
- * apagá-la é decisão da Administração e não de quem está olhando a grade.
+ * Uma linha do menu "Visões". Toda visão é de todos (ver
+ * `admin/visoes-actions.ts`); `podeAlterar` diz se ESTA pessoa pode salvar
+ * alterações nela ou apagá-la — quem criou, ou um administrador. É o que decide
+ * se a linha ganha lixeira.
  */
-interface VisaoNoMenu extends SavedView {
-  sistema: boolean;
-  /** Nativa aplicada a quem ainda não configurou colunas. */
-  padrao: boolean;
-}
+type VisaoNoMenu = VisaoSistema & { podeAlterar: boolean };
 
 // ─── UTILITÁRIOS ─────────────────────────────────────────────────────────────
 
 /**
- * Retrato do que uma visão define: filtros + colunas visíveis, em texto.
+ * Retrato do que uma visão define: filtros + colunas visíveis + ordem, em texto.
  *
  * Serve só para comparar — "a tela ainda é a visão que foi aplicada?". Por isso
  * um `JSON.stringify` basta: as duas pontas montam o objeto na mesma ordem de
@@ -293,8 +326,11 @@ interface VisaoNoMenu extends SavedView {
  * visão inicial — uns novecentos linhas antes de onde as visões do usuário são
  * tratadas.
  */
-function retrato(f: Record<string, FilterValue | undefined>, c: Record<string, boolean>): string {
-  return JSON.stringify({ f, c });
+function retrato(f: Record<string, FilterValue | undefined>, l: LayoutColunas): string {
+  // Campos em ordem FIXA: o layout pode ter sido montado por caminhos
+  // diferentes (visão aplicada x edição na tela) e a ordem das chaves do objeto
+  // de fora não pode decidir se "mudou".
+  return JSON.stringify({ f, c: l.visibleCols, o: l.colOrder, p: l.colPinned, w: l.larguras });
 }
 
 /**
@@ -514,32 +550,41 @@ function ConexosPage() {
   // store de módulo. Sem isto ele fica vazio.
   useSincronizarColumnsConfig();
 
-  // Visões, colunas visíveis, ordem e fixação vivem no BANCO por usuário (ver
-  // preferences/persistido.ts). Ficavam em localStorage, que é isolado por
-  // ORIGEM — a visão salva por `localhost` não existia ao abrir pelo IP da
-  // rede, e sumia ao limpar cache ou trocar de máquina.
-  const [views, persistViews] = usePreferenciaPersistida<SavedView[]>(STORAGE_VIEWS, []);
-
-  // Visões NATIVAS do sistema — as mesmas para todo mundo. Vêm do banco, não da
-  // preferência: quem entra pela primeira vez não tem preferência nenhuma, e é
-  // exatamente quem mais precisa de um recorte pronto das 131 colunas.
+  // Visões — TODAS compartilhadas (tabela `visoes_sistema`, com o autor). A
+  // visão pessoal, que ficava na preferência de cada um, deixou de existir: as
+  // que havia foram publicadas pela migração (`migrarVisoesDoUsuario`).
   const [visoesSistema, setVisoesSistema] = useState<VisaoSistema[]>([]);
+  /** Separa "não há visão" de "ainda não chegou". */
+  const [visoesCarregadas, setVisoesCarregadas] = useState(false);
+  const recarregarVisoes = useCallback(async (): Promise<VisaoSistema[]> => {
+    try {
+      const { listVisoesSistema } = await import("@/lib/admin/visoes-actions");
+      const vs = (await listVisoesSistema({ data: { gridId: GRID_CONEXOS } })) as VisaoSistema[];
+      setVisoesSistema(vs);
+      return vs;
+    } catch {
+      // Sem visões a grade abre no layout do sistema. Não é motivo para
+      // derrubar a tela inteira.
+      return [];
+    }
+  }, []);
   useEffect(() => {
     let vivo = true;
-    void (async () => {
-      try {
-        const { listVisoesSistema } = await import("@/lib/admin/visoes-actions");
-        const vs = (await listVisoesSistema({ data: { gridId: GRID_CONEXOS } })) as VisaoSistema[];
-        if (vivo) setVisoesSistema(vs);
-      } catch {
-        // Sem visão nativa a grade abre com o padrão de colunas de sempre. Não é
-        // motivo para derrubar a tela inteira.
-      }
-    })();
+    void recarregarVisoes().finally(() => {
+      if (vivo) setVisoesCarregadas(true);
+    });
     return () => {
       vivo = false;
     };
-  }, []);
+  }, [recarregarVisoes]);
+  // Ao vivo: alguém criou, alterou ou apagou uma visão — o servidor avisa pelo
+  // canal de eventos (o mesmo das colunas) e o menu relê sem F5.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const reler = () => void recarregarVisoes();
+    window.addEventListener(EVENTO_JANELA_COLUNAS, reler);
+    return () => window.removeEventListener(EVENTO_JANELA_COLUNAS, reler);
+  }, [recarregarVisoes]);
 
   // Filtros e estado da grade (paginada no servidor)
   const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
@@ -1507,26 +1552,26 @@ function ConexosPage() {
     // `field-sources.ts`, mantida em dia por `verificar-origens-colunas.ts`.
     const withOverrides = cols.map((c) => ({
       ...c,
-      header: effectiveLabel(c.id, c.header, columnsCfg.overrides),
+      header: effectiveLabel(c.id, c.header, columnsCfg.rotulos),
+      headerPadrao: c.header,
       computed: c.computed || RF007_CALC_IDS.has(c.id),
       explicacao: formulaDe(c.id),
       origem: sourceOf(c.id) || undefined,
     }));
 
-    // Colunas customizadas criadas pelo usuário
-    const customCols: ColumnDef<ConexoRow>[] = columnsCfg.custom
-      .filter((cc) => cc.visible)
-      .map((cc) => ({
-        id: `cf:${cc.technicalName}`,
-        header: cc.label,
-        type: tipoToColumnType(cc.type),
-        accessor: (r: ConexoRow) => r._raw.customFields?.[cc.technicalName],
-        width: 160,
-        enumOptions:
-          cc.type === "lista" ? cc.opcoes : cc.type === "checkbox" ? ["Sim", "Não"] : undefined,
-        tooltip: `Campo customizado (${cc.entidade}) — ${cc.technicalName}`,
-        origem: `Coluna criada no gerenciador de colunas (${ENTIDADE_LABEL[cc.entidade] ?? cc.entidade}). Nome técnico: ${cc.technicalName}.`,
-      }));
+    // Colunas customizadas criadas pelo usuário. TODAS entram aqui — mostrar ou
+    // esconder é decisão da visão (`isVisible`), como nas nativas.
+    const customCols: ColumnDef<ConexoRow>[] = columnsCfg.custom.map((cc) => ({
+      id: `cf:${cc.technicalName}`,
+      header: cc.label,
+      type: tipoToColumnType(cc.type),
+      accessor: (r: ConexoRow) => r._raw.customFields?.[cc.technicalName],
+      width: 160,
+      enumOptions:
+        cc.type === "lista" ? cc.opcoes : cc.type === "checkbox" ? ["Sim", "Não"] : undefined,
+      tooltip: `Campo customizado (${cc.entidade}) — ${cc.technicalName}`,
+      origem: `Coluna criada no gerenciador de colunas (${ENTIDADE_LABEL[cc.entidade] ?? cc.entidade}). Nome técnico: ${cc.technicalName}.`,
+    }));
 
     return [...withOverrides, ...customCols];
   }, [columnsCfg, tiposObra, funcoes, orcamentos, moedas, paises, indices, situacoes, tiposSol]);
@@ -1571,7 +1616,9 @@ function ConexosPage() {
         return {
           id: c.id,
           technicalName: c.id,
-          defaultLabel: c.header,
+          // O nome ORIGINAL, e não o renomeado: é o que o gerenciador mostra
+          // como "voltar ao nome original" e o que decide se o rótulo mudou.
+          defaultLabel: c.headerPadrao ?? c.header,
           type,
           entidade,
           defaultMaxLength:
@@ -1581,116 +1628,241 @@ function ConexosPage() {
       });
   }, [allColumns]);
 
-  // ── VISIBILIDADE E ORDENAÇÃO DAS COLUNAS ──────────────────────────────────
+  // ── LAYOUT DAS COLUNAS: é da VISÃO ────────────────────────────────────────
+  //
+  // Visibilidade, ordem, fixação e largura eram preferências de cada usuário:
+  // o admin arrumava a grade para si e os outros continuavam vendo outra coisa
+  // — a mesma coluna fora do lugar, ou sumida, conforme quem olhava. Agora o
+  // layout é o da VISÃO em uso:
+  //
+  //   • visão do SISTEMA (a Padrão, para quem não aplicou outra): igual para
+  //     todos e NÃO muda pela grade. Qualquer alteração de coluna fica pendente
+  //     e o diálogo pede o nome de uma visão nova, que nasce com ela.
+  //   • visão PESSOAL: a alteração vale na hora e a visão fica "(alterada)" até
+  //     "Salvar alterações".
+  //
+  // O NOME da coluna fica fora disto: é da coluna, vale para todos.
 
-  const [visibleCols, setVisibleCols] = usePreferenciaPersistida<Record<string, boolean>>(
-    STORAGE_COLS,
-    {},
+  /** A última visão aplicada (id). Sobrevive ao F5: é onde a grade reabre. */
+  const [visaoAtualId, setVisaoAtualId] = usePreferenciaPersistida<string | null>(
+    STORAGE_VISAO_ATUAL,
+    null,
   );
-  const [colOrderBruto, setColOrderState] = usePreferenciaPersistida<Record<string, number>>(
-    STORAGE_ORDER,
-    {},
-  );
+  /**
+   * Como a visão estava quando foi aplicada — o nome sozinho MENTIRIA: quem
+   * aplica "Elenco 2026" e depois mexe num filtro não está mais vendo aquela
+   * visão. Com o retrato dá para dizer "· alterada".
+   */
+  const [aplicadaComo, setAplicadaComo] = useState<string | null>(null);
+  /** Alterações de coluna ainda não salvas, na visão que a pessoa pode alterar. */
+  const [edicao, setEdicao] = useState<LayoutColunas | null>(null);
+  /** Alteração numa visão que a pessoa NÃO pode alterar, esperando virar visão nova. */
+  const [pendente, setPendente] = useState<LayoutColunas | null>(null);
+  /** Gerenciador de colunas aberto — controlado daqui para poder fechá-lo. */
+  const [gerenciadorAberto, setGerenciadorAberto] = useState(false);
 
-  // As quatro colunas unificadas herdam a posição/visibilidade que a coluna do
-  // lado da VENDA tinha. Sem isto, a preferência gravada continuaria apontando
-  // para ids que não existem mais e as colunas novas apareceriam no fim da
-  // grade — o usuário teria que reordenar quatro colunas à mão.
-  //
-  // O lado da venda vence porque as duas descreviam o mesmo conceito e uma
-  // posição só sobra; as chaves da reexibição são descartadas.
-  const colOrder = useMemo(() => migrarChavesUnificadas(colOrderBruto), [colOrderBruto]);
-  const visibleColsMigrado = useMemo(() => migrarChavesUnificadas(visibleCols), [visibleCols]);
-
-  // ── VISÃO INICIAL DO SISTEMA ──────────────────────────────────────────────
-  //
-  // A nativa marcada como `padrao` é o ponto de partida de quem AINDA NÃO
-  // configurou coluna nenhuma. Sem ela, a primeira abertura despeja as 131
-  // colunas e cada pessoa monta o recorte do zero.
-  //
-  // ⚠️ É uma BASE, não uma escrita: nada é gravado na preferência do usuário.
-  // Duas consequências, as duas desejadas — mexer numa coluna já basta para a
-  // configuração da pessoa passar a valer (o mapa deixa de ser vazio e vence
-  // daqui em diante), e enquanto ninguém mexeu, ajustar a visão nativa na
-  // Administração chega a todo mundo que ainda não configurou. Gravar aqui
-  // congelaria uma cópia por usuário no primeiro acesso e a atualização nunca
-  // mais alcançaria ninguém.
   const visaoPadraoSistema = useMemo(
     () => visoesSistema.find((v) => v.padrao) ?? null,
     [visoesSistema],
   );
-  // `prefsReady` separa "não configurou" de "ainda não carregou": as duas
-  // situações têm o mapa vazio. Sem essa distinção, quem TEM configuração
-  // própria veria a visão do sistema piscar na tela — e pagaria uma busca das
-  // 99 colunas dela — antes da preferência chegar do banco.
-  const prefsReady = usePreferencesReady();
-  const usuarioConfigurouColunas = Object.keys(visibleCols).length > 0;
-  const visibleColsBase = useMemo(() => {
-    if (!prefsReady || usuarioConfigurouColunas || !visaoPadraoSistema) return visibleColsMigrado;
-    return migrarChavesUnificadas(visaoPadraoSistema.visibleCols);
-  }, [prefsReady, usuarioConfigurouColunas, visaoPadraoSistema, visibleColsMigrado]);
 
-  /**
-   * Filtros da visão inicial do sistema, aplicados uma única vez.
-   *
-   * As COLUNAS entram como base derivada (acima) porque são estado de layout: dá
-   * para recalcular a cada render sem efeito colateral. Filtro não — ele é
-   * estado editável da tela, o usuário mexe nele o tempo todo, e recalculá-lo a
-   * cada render desfaria o que a pessoa acabou de digitar.
-   *
-   * Por isso aqui é efeito com trava (`filtrosPadraoAplicadosRef`): semeia e sai
-   * do caminho. Hoje a visão "Padrão" não tem filtro nenhum, e este bloco é um
-   * no-op; ele existe para uma visão inicial que venha a ter.
-   */
-  const filtrosPadraoAplicadosRef = useRef(false);
-  useEffect(() => {
-    if (filtrosPadraoAplicadosRef.current) return;
-    if (!prefsReady || usuarioConfigurouColunas || !visaoPadraoSistema) return;
-    const filtrosDaVisao = visaoPadraoSistema.filters as Record<string, FilterValue | undefined>;
-    filtrosPadraoAplicadosRef.current = true;
-    // A visão inicial do sistema está valendo de fato — então ela é a visão
-    // ATUAL, e o botão precisa dizer o nome dela. Sem esta linha a grade abria
-    // já filtrada por uma visão e anunciando "nenhuma", que é a mesma tela
-    // enganosa por outro caminho.
-    setVisaoAtual({ nome: visaoPadraoSistema.nome, id: visaoPadraoSistema.id });
-    // O retrato sai da DEFINIÇÃO da visão, e não do estado da tela: aqui os
-    // filtros ainda estão sendo semeados e as colunas vêm por derivação, então
-    // ler a tela neste instante pegaria um estado a meio caminho. `visibleCols`
-    // passa pela mesma migração de chaves que `visibleColsBase` aplica a esta
-    // visão — senão o retrato nasceria diferente do estado e a grade abriria
-    // dizendo "(alterada)" sem ninguém ter tocado em nada.
-    setAplicadaComo(
-      retrato(filtrosDaVisao, migrarChavesUnificadas(visaoPadraoSistema.visibleCols)),
-    );
-    if (Object.keys(filtrosDaVisao).length === 0) return;
-    // Não sobrescreve filtro que o usuário já tenha aplicado nesta sessão.
-    setFilters((atuais) => (Object.keys(atuais).length > 0 ? atuais : filtrosDaVisao));
-  }, [prefsReady, usuarioConfigurouColunas, visaoPadraoSistema]);
-  const [colPinned, setColPinnedState] = usePreferenciaPersistida<Record<string, boolean>>(
-    STORAGE_PINNED,
-    {},
+  // ── Quem pode o quê (espelho da regra do servidor, `visoes-actions.ts`) ────
+  // Criar: quem gerencia colunas. Alterar/apagar: quem criou, ou administrador.
+  // O servidor confere de novo; aqui é só para a tela não oferecer o que ele
+  // vai recusar.
+  const podeCriarVisao = canGerenciarColunas;
+  const ehAdministrador = has("administracao.acessar");
+  const podeAlterarVisao = useCallback(
+    (v: { criadoPor: string | null }) =>
+      ehAdministrador || (!!user?.username && v.criadoPor === user.username),
+    [ehAdministrador, user?.username],
   );
 
-  // Parte da BASE, e não do mapa gravado: enquanto a visão inicial do sistema
-  // está valendo, o mapa do usuário é `{}`. Espalhar `{}` aqui gravaria só a
-  // coluna clicada e traria de volta as outras 32 que a visão escondia — o
-  // sintoma seria "escondi uma coluna e apareceram trinta".
+  /** A visão em uso, se ela ainda existir. Sem nenhuma, vale a inicial. */
+  const visaoEmUso = useMemo(() => {
+    if (!visaoAtualId) return null;
+    const v = visoesSistema.find((x) => x.id === visaoAtualId);
+    return v ? { ...v, layout: layoutDaVisao(v) } : null;
+  }, [visaoAtualId, visoesSistema]);
+
+  /** O que o botão "Visões" anuncia: a visão em uso, ou a inicial. */
+  const visaoAtual = useMemo(
+    () =>
+      visaoEmUso
+        ? { id: visaoEmUso.id, nome: visaoEmUso.nome }
+        : visaoPadraoSistema
+          ? { id: visaoPadraoSistema.id, nome: visaoPadraoSistema.nome }
+          : null,
+    [visaoEmUso, visaoPadraoSistema],
+  );
+
+  /**
+   * A visão na tela está TRAVADA para esta pessoa? Travada = não há visão
+   * aplicada (vale a inicial ou o layout do sistema), ou é de outra pessoa e
+   * ela não é administradora. Mexer nas colunas de uma visão travada não a
+   * altera: pede para salvar como visão nova.
+   */
+  const visaoTravada = !visaoEmUso || !podeAlterarVisao(visaoEmUso);
+
+  /**
+   * O layout de quem não tem visão NENHUMA: só a coluna ID. É o ponto de
+   * partida do sistema — cada um monta a sua visão a partir dele.
+   *
+   * ⚠️ O mapa marca TODAS as colunas, explicitamente. Numa visão, coluna sem
+   * registro no mapa conta como VISÍVEL (é o que faz coluna nova aparecer nas
+   * visões que já existem); se este padrão fosse só `{ id: true }`, a primeira
+   * visão criada a partir dele nasceria com todas as colunas à mostra.
+   */
+  const layoutSemVisao = useMemo<LayoutColunas>(
+    () => ({
+      ...LAYOUT_VAZIO,
+      visibleCols: Object.fromEntries(allColumns.map((c) => [c.id, c.id === "id"])),
+    }),
+    [allColumns],
+  );
+
+  const layoutDaVisaoAtual = useMemo(
+    () =>
+      visaoEmUso?.layout ??
+      (visaoPadraoSistema ? layoutDaVisao(visaoPadraoSistema) : layoutSemVisao),
+    [visaoEmUso, visaoPadraoSistema, layoutSemVisao],
+  );
+  /** O layout na tela: a edição não salva, se houver; senão o da visão. */
+  const layout = edicao ?? layoutDaVisaoAtual;
+  const visibleColsBase = layout.visibleCols;
+  const colOrder = layout.colOrder;
+  const colPinned = layout.colPinned;
+
+  /**
+   * TODA alteração de coluna passa por aqui — visibilidade, ordem, fixação e
+   * largura, pelo gerenciador, pelo cabeçalho ou pelo "Todas/Nenhuma".
+   *
+   * Visão travada + quem pode criar: pede o nome de uma visão nova. Visão
+   * travada + quem NÃO pode criar: a mudança vale só na tela dele, como ajuste
+   * temporário ("(alterada)"), e some ao trocar de visão — ele não tem onde
+   * gravá-la, e bloquear até o arrastar de uma largura seria só atrapalhar.
+   */
+  const alterarLayout = (patch: Partial<LayoutColunas>) => {
+    const proximo = { ...layout, ...patch };
+    if (visaoTravada && podeCriarVisao) {
+      setPendente(proximo);
+      setSaveViewName("");
+      setSaveViewOpen(true);
+      return;
+    }
+    setEdicao(proximo);
+  };
+
+  // ── ABERTURA: migração + reabrir a última visão ───────────────────────────
+  //
+  // Roda UMA vez, quando as preferências e as visões já chegaram (antes disso
+  // não dá para distinguir "não tem" de "ainda não carregou").
+  //
+  // Migração (uma vez por usuário, no servidor — `migrarVisoesDoUsuario`): as
+  // visões PESSOAIS que existiam viram compartilhadas. E a configuração antiga
+  // de colunas (visíveis, fixadas, larguras, escondidas pelo gerenciador) vira a
+  // "Minha visão", já aplicada — ninguém perde o que montou. Esta tela só monta
+  // o layout dessa "Minha visão", porque é a única que conhece todas as colunas.
+  const prefsReady = usePreferencesReady();
+  const [visibleColsAntigo] = usePreferenciaPersistida<Record<string, boolean>>(STORAGE_COLS, {});
+  const [colPinnedAntigo] = usePreferenciaPersistida<Record<string, boolean>>(STORAGE_PINNED, {});
+  const [gridAntigo] = usePreferenciaPersistida<{ larguras?: Record<string, number> }>(
+    STORAGE_GRID,
+    {},
+  );
+  const [layoutMigrado] = usePreferenciaPersistida<boolean>(LAYOUT_MIGRADO, false);
+  const [visoesMigradas, setVisoesMigradas] = usePreferenciaPersistida<boolean>(
+    VISOES_COMPARTILHADAS,
+    false,
+  );
+  const aberturaFeitaRef = useRef(false);
+  useEffect(() => {
+    if (aberturaFeitaRef.current || !prefsReady || !visoesCarregadas) return;
+    aberturaFeitaRef.current = true;
+
+    void (async () => {
+      let idInicial = visaoAtualId;
+      let lista = visoesSistema;
+
+      if (!visoesMigradas) {
+        let minhaVisao: (LayoutColunas & { filters: Record<string, never> }) | null = null;
+        if (!layoutMigrado) {
+          // Colunas escondidas pelo gerenciador (o override por usuário) somam às
+          // do mapa de visibilidade — eram duas fontes, e as duas escondiam.
+          const escondidasNoGerenciador = Object.fromEntries(
+            Object.entries(columnsCfg.overrides)
+              .filter(([, o]) => o.visible === false)
+              .map(([k]) => [k, false]),
+          );
+          const temVisibilidade =
+            Object.keys(visibleColsAntigo).length > 0 ||
+            Object.keys(escondidasNoGerenciador).length > 0;
+          const temFixacao = Object.keys(colPinnedAntigo).length > 0;
+          const temLargura = Object.keys(gridAntigo.larguras ?? {}).length > 0;
+          if (temVisibilidade || temFixacao || temLargura) {
+            const base = visaoPadraoSistema ? layoutDaVisao(visaoPadraoSistema) : layoutSemVisao;
+            minhaVisao = {
+              filters: {},
+              visibleCols: migrarChavesUnificadas({
+                ...(Object.keys(visibleColsAntigo).length > 0
+                  ? visibleColsAntigo
+                  : base.visibleCols),
+                ...escondidasNoGerenciador,
+              }),
+              colOrder: base.colOrder,
+              colPinned: temFixacao ? colPinnedAntigo : base.colPinned,
+              larguras: temLargura ? (gridAntigo.larguras ?? {}) : base.larguras,
+            };
+          }
+        }
+        try {
+          const { migrarVisoesDoUsuario } = await import("@/lib/admin/visoes-actions");
+          const r = await migrarVisoesDoUsuario({ data: { gridId: GRID_CONEXOS, minhaVisao } });
+          // O servidor já gravou as marcas e a visão em uso; o espelho local
+          // acompanha para esta aba não repetir a migração.
+          setVisoesMigradas(true);
+          idInicial = r.visaoAtual;
+          setVisaoAtualId(r.visaoAtual);
+          lista = await recarregarVisoes();
+        } catch {
+          // Falhou? Tenta de novo na próxima abertura; a grade segue no layout
+          // do sistema enquanto isso.
+        }
+      }
+
+      // Reabre na última visão aplicada (ou na inicial), com os filtros dela.
+      const inicial = (idInicial && lista.find((v) => v.id === idInicial)) || visaoPadraoSistema;
+      if (idInicial && inicial?.id !== idInicial) setVisaoAtualId(null); // foi apagada
+      if (!inicial) return;
+      const filtrosDaVisao = inicial.filters as Record<string, FilterValue | undefined>;
+      setAplicadaComo(retrato(filtrosDaVisao, layoutDaVisao(inicial)));
+      if (Object.keys(filtrosDaVisao).length === 0) return;
+      // Não sobrescreve filtro que o usuário já tenha aplicado nesta sessão.
+      setFilters((atuais) => (Object.keys(atuais).length > 0 ? atuais : filtrosDaVisao));
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefsReady, visoesCarregadas]);
+
   const toggleCol = (id: string, v: boolean) =>
-    setVisibleCols((p) => ({
-      ...(Object.keys(p).length > 0 ? p : visibleColsBase),
-      [id]: v,
-    }));
+    alterarLayout({ visibleCols: { ...layout.visibleCols, [id]: v } });
+
+  // Várias de uma vez ("Todas"/"Nenhuma" do gerenciador): uma alteração só —
+  // senão a Padrão pediria uma visão nova por coluna.
+  const toggleCols = (ids: string[], v: boolean) => {
+    const next = { ...layout.visibleCols };
+    for (const id of ids) next[id] = v;
+    alterarLayout({ visibleCols: next });
+  };
 
   // Reordena colunas a partir de uma lista densa de ids (1..N) vinda do
-  // gerenciador de colunas (botões mover acima/abaixo). "id" fica sempre
-  // primeiro e não entra na lista — a ordem é calculada pelo sistema, sem
-  // o usuário precisar digitar números.
+  // gerenciador de colunas ou do arraste no cabeçalho. "id" fica sempre
+  // primeiro e não entra na lista.
   const reorderColumns = (orderedNonIdKeys: string[]) => {
     const next: Record<string, number> = {};
     orderedNonIdKeys.forEach((id, idx) => {
       next[id] = idx + 1;
     });
-    setColOrderState(next);
+    alterarLayout({ colOrder: next });
   };
 
   // Lista completa de chaves de coluna (nativas + custom, incl. ocultas) na
@@ -1719,32 +1891,27 @@ function ConexosPage() {
   }, [nativeMeta, columnsCfg.custom, colOrder]);
 
   const toggleColPin = (id: string, pinned: boolean) =>
-    setColPinnedState((p) => ({ ...p, [id]: pinned }));
+    alterarLayout({ colPinned: { ...layout.colPinned, [id]: pinned } });
 
+  // Arrastar no cabeçalho. Parte da MESMA lista ordenada que o gerenciador usa
+  // (`managedColumnKeys`, com a regra da "Origem" logo após o ID), para as duas
+  // formas de reordenar concordarem sobre onde cada coluna está.
   const handleColumnReorder = (fromId: string, toId: string) => {
-    setColOrderState((prev) => {
-      // Build ordered list of all visible column ids (excluding "id" which is always first)
-      const allIds = allColumns.map((c) => c.id).filter((id) => id !== "id");
-      const sorted = [...allIds].sort((a, b) => {
-        const oa = prev[a] ?? Infinity;
-        const ob = prev[b] ?? Infinity;
-        return oa - ob;
-      });
-      const fromIdx = sorted.indexOf(fromId);
-      const toIdx = sorted.indexOf(toId);
-      if (fromIdx === -1 || toIdx === -1) return prev;
-      sorted.splice(fromIdx, 1);
-      sorted.splice(toIdx, 0, fromId);
-      const next: Record<string, number> = {};
-      sorted.forEach((id, idx) => {
-        next[id] = idx + 1;
-      });
-      return next;
-    });
+    const sorted = managedColumnKeys.filter((id) => id !== "id");
+    const fromIdx = sorted.indexOf(fromId);
+    const toIdx = sorted.indexOf(toId);
+    if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
+    sorted.splice(fromIdx, 1);
+    sorted.splice(toIdx, 0, fromId);
+    reorderColumns(sorted);
   };
 
-  const isVisible = (id: string) =>
-    visibleColsBase[id] !== false && effectiveVisible(id, true, columnsCfg.overrides);
+  /** Rótulo atual de uma coluna, para o "editando Papel" da presença. */
+  const rotuloDaColuna = (colId: string) => allColumns.find((c) => c.id === colId)?.header ?? colId;
+
+  // Uma fonte só: o layout da visão. O override por usuário (`visible` do
+  // gerenciador) deixou de valer — escondia colunas por fora da visão.
+  const isVisible = (id: string) => visibleColsBase[id] !== false;
 
   const columns = useMemo(
     () =>
@@ -1768,7 +1935,7 @@ function ConexosPage() {
           return rank(a) - rank(b);
         }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [allColumns, visibleColsBase, columnsCfg.overrides, colOrder, colPinned],
+    [allColumns, visibleColsBase, colOrder, colPinned],
   );
 
   const visibleColIds = useMemo(() => columns.map((c) => c.id), [columns]);
@@ -2577,37 +2744,74 @@ function ConexosPage() {
   const handleSaveView = () => {
     const nome = saveViewName.trim();
     if (!nome) return;
-    // `visibleColsBase`, não `visibleCols`: com a visão inicial do sistema
-    // valendo, o mapa do usuário está vazio e a visão salva nasceria com "todas
-    // as colunas" — diferente do que a pessoa vê na tela na hora de salvar.
-    const id = `v-${Date.now().toString(36)}`;
-    persistViews([...views, { id, nome, filters, visibleCols: visibleColsBase }]);
-    // Salvar passa a visão nova a valer: é o que a pessoa está vendo. Sem isto
-    // a tela continuaria anunciando a visão anterior (ou nenhuma) logo depois
-    // de a pessoa batizar exatamente o que está na frente dela.
-    setVisaoAtual({ nome, id });
-    setAplicadaComo(retrato(filters, visibleColsBase));
-    setSaveViewOpen(false);
-    setSaveViewName("");
-    toast.success("Visão salva.");
+    // O layout que vai para a visão: o PENDENTE, quando foi uma alteração de
+    // coluna numa visão travada que abriu este diálogo; senão, o da tela.
+    const l = pendente ?? layout;
+    const veioDoPendente = pendente !== null;
+    void (async () => {
+      try {
+        const { criarVisao } = await import("@/lib/admin/visoes-actions");
+        const nova = await criarVisao({
+          data: {
+            gridId: GRID_CONEXOS,
+            nome,
+            filters: filters as Record<string, JsonValue>,
+            ...l,
+          },
+        });
+        await recarregarVisoes();
+        // Salvar passa a visão nova a valer: é o que a pessoa está vendo.
+        setVisaoAtualId(nova.id);
+        setEdicao(null);
+        // Se foi uma alteração no gerenciador que pediu esta visão, a tarefa
+        // acabou: fecha o gerenciador para a pessoa ver a grade já com a
+        // mudança. (Cancelar NÃO passa por aqui.)
+        if (veioDoPendente) setGerenciadorAberto(false);
+        setPendente(null);
+        setAplicadaComo(retrato(filters, l));
+        setSaveViewOpen(false);
+        setSaveViewName("");
+        toast.success(`Visão "${nova.nome}" salva — disponível para todos os usuários.`);
+      } catch (e) {
+        // Nome repetido, sem permissão, servidor fora: o diálogo fica aberto
+        // com o nome digitado, para a pessoa corrigir e tentar de novo.
+        toast.error(e instanceof Error ? e.message : "Não foi possível salvar a visão.");
+      }
+    })();
   };
 
   /**
-   * Qual visão está valendo agora, e como ela estava quando foi aplicada.
-   *
-   * O retrato (`aplicadaComo`) existe porque o nome sozinho MENTIRIA: quem
-   * aplica "Elenco 2026" e depois mexe num filtro não está mais vendo aquela
-   * visão, e continuar anunciando o nome dela é o mesmo tipo de tela enganosa
-   * que o menu que não fechava. Com o retrato dá para dizer "· alterada".
+   * Grava o estado da tela na visão em uso — o "salvar" do "(alterada)". Só
+   * quem criou a visão (ou um administrador) chega aqui; o servidor confere.
    */
-  const [visaoAtual, setVisaoAtual] = useState<{ nome: string; id: string } | null>(null);
-  const [aplicadaComo, setAplicadaComo] = useState<string | null>(null);
+  const salvarAlteracoesDaVisao = () => {
+    if (!visaoEmUso || visaoTravada) return;
+    const alvo = visaoEmUso;
+    void (async () => {
+      try {
+        const { atualizarVisao } = await import("@/lib/admin/visoes-actions");
+        await atualizarVisao({
+          data: { id: alvo.id, filters: filters as Record<string, JsonValue>, ...layout },
+        });
+        await recarregarVisoes();
+        setEdicao(null);
+        setAplicadaComo(retrato(filters, layout));
+        setMenuVisoesAberto(false);
+        toast.success(`Visão "${alvo.nome}" atualizada para todos os usuários.`);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Não foi possível salvar a visão.");
+      }
+    })();
+  };
 
-  const carregarVisao = (v: SavedView) => {
-    setFilters(v.filters);
-    setVisibleCols(v.visibleCols);
-    setVisaoAtual({ nome: v.nome, id: v.id });
-    setAplicadaComo(retrato(v.filters, v.visibleCols));
+  const carregarVisao = (v: VisaoSistema) => {
+    const filtros = v.filters as Record<string, FilterValue | undefined>;
+    setFilters(filtros);
+    setVisaoAtualId(v.id);
+    // O layout passa a ser o da visão aplicada; o que estava mexido e não salvo
+    // na visão anterior fica para trás, como os filtros.
+    setEdicao(null);
+    setAplicadaComo(retrato(filtros, layoutDaVisao(v)));
     // Fecha o menu. Os itens são `<button>` cru e não `DropdownMenuItem` (cada
     // linha tem DOIS alvos: o nome e a lixeira), e o Radix só fecha sozinho no
     // segundo caso. Sem isto a lista ficava aberta por cima da grade recém
@@ -2615,49 +2819,48 @@ function ConexosPage() {
     setMenuVisoesAberto(false);
   };
 
-  const removerVisao = (id: string) => {
-    persistViews(views.filter((v) => v.id !== id));
-    // Apagar a visão que está valendo não desfaz o que está na tela — os
-    // filtros continuam —, mas o nome deixa de existir e anunciá-lo seria
-    // apontar para algo que não está mais em lugar nenhum.
-    if (visaoAtual?.id === id) {
-      setVisaoAtual(null);
-      setAplicadaComo(null);
-    }
+  const removerVisao = (v: VisaoSistema) => {
+    if (!window.confirm(`Apagar a visão "${v.nome}"? Ela some para TODOS os usuários.`)) return;
+    void (async () => {
+      try {
+        const { removerVisao: remover } = await import("@/lib/admin/visoes-actions");
+        await remover({ data: { id: v.id } });
+        await recarregarVisoes();
+        // Apagar a visão que está valendo volta a grade para a inicial (ou o
+        // layout do sistema). Os filtros continuam na tela; o retrato é refeito
+        // com eles para não abrir "(alterada)" só porque a outra foi apagada.
+        if (visaoAtualId === v.id) {
+          setVisaoAtualId(null);
+          setEdicao(null);
+          setAplicadaComo(
+            visaoPadraoSistema && visaoPadraoSistema.id !== v.id
+              ? retrato(filters, layoutDaVisao(visaoPadraoSistema))
+              : null,
+          );
+        }
+        toast.success(`Visão "${v.nome}" apagada.`);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Não foi possível apagar a visão.");
+      }
+    })();
   };
 
-  /**
-   * A tela divergiu da visão aplicada?
-   *
-   * Compara o retrato do momento da aplicação com o estado atual. `visibleCols`
-   * entra como `visibleColsBase` pelo mesmo motivo que em `handleSaveView`: é
-   * essa a forma que a visão guarda.
-   */
+  /** A tela divergiu da visão aplicada? Compara o retrato com o estado atual. */
   const visaoAlterada = useMemo(
-    () => aplicadaComo !== null && retrato(filters, visibleColsBase) !== aplicadaComo,
-    [aplicadaComo, filters, visibleColsBase],
+    () => aplicadaComo !== null && retrato(filters, layout) !== aplicadaComo,
+    [aplicadaComo, filters, layout],
   );
 
   /**
-   * Menu de visões: as NATIVAS do sistema primeiro, depois as do usuário.
-   *
-   * Nativa vem antes porque é a que existe para todo mundo — inclusive para
-   * quem acabou de entrar e não tem nenhuma própria, que é justamente quem
-   * abre este menu procurando por onde começar.
+   * Menu de visões: todas são de todos. A inicial vem primeiro (é por onde
+   * quem acabou de entrar começa); as demais na ordem da tabela.
    */
   const visoesDoMenu = useMemo<VisaoNoMenu[]>(
-    () => [
-      ...visoesSistema.map((v) => ({
-        id: v.id,
-        nome: v.nome,
-        filters: v.filters as Record<string, FilterValue | undefined>,
-        visibleCols: v.visibleCols,
-        sistema: true,
-        padrao: v.padrao,
-      })),
-      ...views.map((v) => ({ ...v, sistema: false, padrao: false })),
-    ],
-    [visoesSistema, views],
+    () =>
+      [...visoesSistema]
+        .sort((a, b) => Number(b.padrao) - Number(a.padrao))
+        .map((v) => ({ ...v, podeAlterar: podeAlterarVisao(v) })),
+    [visoesSistema, podeAlterarVisao],
   );
 
   // ── AÇÕES EM LOTE ─────────────────────────────────────────────────────────
@@ -2754,33 +2957,15 @@ function ConexosPage() {
             {/*
               Quem mais está com esta grade aberta.
               Só aparece quando HÁ outra pessoa: sozinho, um avatar solitário
-              não informa nada e ainda sugere que há companhia. As cores são as
-              mesmas que marcam as células, e é isso que liga uma coisa à outra
-              sem precisar de legenda.
+              não informa nada e ainda sugere que há companhia.
             */}
             {canEditar && presenca.pessoas.length > 1 && (
-              <div
-                className="flex items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1"
-                title={`Nesta tela agora: ${presenca.pessoas.map((p) => p.nome).join(", ")}`}
-              >
-                <div className="flex">
-                  {presenca.pessoas.slice(0, 5).map((p, i) => (
-                    <span
-                      key={p.userId}
-                      className="flex h-5 w-5 items-center justify-center rounded-full text-[9px] font-bold text-white ring-2 ring-background"
-                      style={{
-                        backgroundColor: corDaPessoa(p.userId),
-                        marginLeft: i === 0 ? 0 : -6,
-                      }}
-                    >
-                      {iniciais(p.nome)}
-                    </span>
-                  ))}
-                </div>
-                <span className="text-muted-foreground text-xs">
-                  {presenca.pessoas.length} nesta tela
-                </span>
-              </div>
+              <PresencaCabecalho
+                pessoas={presenca.pessoas}
+                corDe={presenca.corDe}
+                celulaDe={presenca.celulaDe}
+                rotuloDaColuna={rotuloDaColuna}
+              />
             )}
 
             {(canExportar || canImportar) && (
@@ -2860,11 +3045,14 @@ function ConexosPage() {
                 orderedKeys={managedColumnKeys}
                 colPinned={colPinned}
                 onToggleVisible={toggleCol}
+                onToggleVisibleEmLote={toggleCols}
                 onReorderColumns={reorderColumns}
                 onTogglePin={toggleColPin}
                 // Mesma função que a grade usa para decidir o que desenhar —
                 // é o que garante que a numeração do gerenciador bata com a tela.
                 colunaVisivel={isVisible}
+                aberto={gerenciadorAberto}
+                onAbertoChange={setGerenciadorAberto}
               />
             )}
 
@@ -2891,7 +3079,7 @@ function ConexosPage() {
                       {visaoAlterada && (
                         <span
                           className="ml-1 shrink-0 text-muted-foreground"
-                          title="Os filtros ou as colunas mudaram depois que esta visão foi aplicada. Salve-a de novo para guardar o estado atual."
+                          title="Os filtros, as colunas ou a ordem mudaram depois que esta visão foi aplicada. Use “Salvar alterações” no menu para guardar o estado atual."
                         >
                           (alterada)
                         </span>
@@ -2928,27 +3116,32 @@ function ConexosPage() {
                         aria-hidden={visaoAtual?.id !== v.id}
                       />
                       <span className="truncate">{v.nome}</span>
-                      {v.sistema && (
-                        <span
-                          className="ml-1.5 text-[10px] text-muted-foreground"
-                          title={
-                            v.padrao
-                              ? "Visão do sistema — abre por padrão para quem não configurou colunas"
-                              : "Visão do sistema — disponível para todos os usuários"
-                          }
-                        >
-                          {v.padrao ? "· do sistema (inicial)" : "· do sistema"}
-                        </span>
-                      )}
+                      {/* De quem é a visão: todas valem para todos, e o autor é
+                          quem pode alterá-la — dizer isso evita a surpresa do
+                          "salve como visão nova" ao mexer na de outra pessoa. */}
+                      <span
+                        className="ml-1.5 shrink-0 text-[10px] text-muted-foreground"
+                        title={
+                          v.padrao
+                            ? "Visão inicial — abre para quem ainda não escolheu uma visão"
+                            : `Criada por ${v.criadoPorNome ?? v.criadoPor ?? "—"}`
+                        }
+                      >
+                        {v.padrao
+                          ? "· inicial"
+                          : v.criadoPor === user?.username
+                            ? "· sua"
+                            : `· ${(v.criadoPorNome ?? v.criadoPor ?? "").split(/s+/)[0]}`}
+                      </span>
                     </button>
-                    {/* Visão do sistema não ganha lixeira: removê-la é decisão da
-                        Administração, não de quem está olhando a grade. */}
-                    {!v.sistema && (
+                    {/* Lixeira só para quem pode apagar: quem criou, ou um
+                        administrador. Apagar tira a visão de TODOS. */}
+                    {v.podeAlterar && (
                       <button
                         type="button"
-                        onClick={() => removerVisao(v.id)}
+                        onClick={() => removerVisao(v)}
                         className="rounded p-1 text-muted-foreground hover:text-destructive"
-                        title="Remover"
+                        title="Apagar (para todos os usuários)"
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>
@@ -2956,13 +3149,27 @@ function ConexosPage() {
                   </div>
                 ))}
                 <DropdownMenuSeparator />
-                <button
-                  type="button"
-                  onClick={salvarVisao}
-                  className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-muted"
-                >
-                  <Save className="h-3 w-3" /> Salvar visão atual…
-                </button>
+                {visaoAtual && !visaoTravada && visaoAlterada && (
+                  <button
+                    type="button"
+                    onClick={salvarAlteracoesDaVisao}
+                    className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-muted"
+                  >
+                    <Save className="h-3 w-3" />
+                    <span className="truncate">Salvar alterações em “{visaoAtual.nome}”</span>
+                  </button>
+                )}
+                {/* Criar visão é para quem gerencia colunas: ela passa a valer
+                    para todos. */}
+                {podeCriarVisao && (
+                  <button
+                    type="button"
+                    onClick={salvarVisao}
+                    className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-muted"
+                  >
+                    <Save className="h-3 w-3" /> Salvar como nova visão…
+                  </button>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -3067,12 +3274,16 @@ function ConexosPage() {
                     donoDaCelula: presenca.donoDaCelula,
                     entrar: presenca.entrar,
                     sair: presenca.sair,
-                    corDe: corDaPessoa,
+                    corDe: presenca.corDe,
                   }
                 : undefined
             }
             onExplicarCelula={abrirMemoriaCalculo}
             onColumnReorder={handleColumnReorder}
+            // A largura também é da visão: mexer nela passa pela mesma porta
+            // que visibilidade, ordem e fixação.
+            larguras={layout.larguras}
+            onLargurasChange={(l) => alterarLayout({ larguras: l })}
             fill
           />
         </TabsContent>
@@ -3112,12 +3323,28 @@ function ConexosPage() {
       </AlertDialog>
 
       {/* Salvar visão */}
-      <Dialog open={saveViewOpen} onOpenChange={setSaveViewOpen}>
+      <Dialog
+        open={saveViewOpen}
+        onOpenChange={(o) => {
+          setSaveViewOpen(o);
+          // Fechar sem salvar DESCARTA a alteração pendente: a visão do sistema
+          // segue como estava.
+          if (!o) setPendente(null);
+        }}
+      >
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>Salvar visão</DialogTitle>
+            <DialogTitle>{pendente ? "Salvar como nova visão" : "Salvar visão"}</DialogTitle>
             <DialogDescription>
-              A visão salva preserva os filtros e colunas visíveis atuais.
+              {pendente
+                ? // Sem visão nenhuma não há nome a citar: a grade está no layout
+                  // de definição das colunas.
+                  `${
+                    visaoAtual
+                      ? `Só quem criou a visão “${visaoAtual.nome}” (ou um administrador) pode alterar as colunas dela.`
+                      : "Sem uma visão aplicada, a grade mostra as colunas no layout do sistema, que não pode ser alterado aqui."
+                  } Dê um nome para salvar a sua alteração como uma visão nova — ela fica disponível para todos os usuários —, ou cancele para manter como está.`
+                : "A visão guarda os filtros e as colunas atuais (quais aparecem, a ordem, as fixadas e as larguras) e fica disponível para todos os usuários."}
             </DialogDescription>
           </DialogHeader>
           <Input
@@ -3128,7 +3355,13 @@ function ConexosPage() {
             autoFocus
           />
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setSaveViewOpen(false)}>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setSaveViewOpen(false);
+                setPendente(null);
+              }}
+            >
               Cancelar
             </Button>
             <Button onClick={handleSaveView} disabled={!saveViewName.trim()}>

@@ -34,7 +34,12 @@
  * o modo clássico de uma trava colaborativa virar suporte por telefone.
  */
 import { publicarParaUsuarios, EVENTO_PRESENCA } from "@/lib/eventos/hub";
-import { chaveDaCelula, type CelulaOcupada, type EstadoPresenca } from "./presenca-tipos";
+import {
+  chaveDaCelula,
+  TOTAL_CORES_PRESENCA,
+  type CelulaOcupada,
+  type EstadoPresenca,
+} from "./presenca-tipos";
 
 /**
  * Quanto tempo uma entrada vale sem notícias. O cliente renova a cada
@@ -56,8 +61,27 @@ interface Entrada {
   expiraEm: number;
 }
 
-/** Quem está com a grade aberta. userId → nome + prazo. */
-const assistindo = new Map<string, { nome: string; expiraEm: number }>();
+/**
+ * Quem está com a grade aberta. userId → nome + cor + prazo.
+ *
+ * A ordem do `Map` é a ordem de chegada (renovar com `set` numa chave que já
+ * existe não a move), e é nessa ordem que os avatares aparecem.
+ */
+const assistindo = new Map<string, { nome: string; cor: number; expiraEm: number }>();
+
+/**
+ * A primeira cor da paleta que ninguém presente está usando.
+ *
+ * Decidida AQUI, e não no navegador, porque todas as telas precisam concordar:
+ * se cada uma derivasse a cor da própria lista, uma pessoa podia ser violeta
+ * para um e âmbar para outro. Com mais gente do que cores, repete a partir da
+ * primeira — é o único caso em que duas pessoas dividem cor.
+ */
+function corLivre(): number {
+  const usadas = new Set([...assistindo.values()].map((p) => p.cor));
+  for (let i = 0; i < TOTAL_CORES_PRESENCA; i++) if (!usadas.has(i)) return i;
+  return assistindo.size % TOTAL_CORES_PRESENCA;
+}
 
 /** Célula ocupada. `chaveDaCelula(conexoId, colId)` → quem. */
 const ocupadas = new Map<string, Entrada & { conexoId: string; colId: string }>();
@@ -98,7 +122,7 @@ function estado(): EstadoPresenca {
         desde,
       }),
     ),
-    pessoas: [...assistindo].map(([userId, p]) => ({ userId, nome: p.nome })),
+    pessoas: [...assistindo].map(([userId, p]) => ({ userId, nome: p.nome, cor: p.cor })),
   };
 }
 
@@ -134,7 +158,10 @@ export function sincronizar(
   const agora = Date.now();
   podar(agora);
 
-  assistindo.set(userId, { nome, expiraEm: agora + VALIDADE_MS });
+  // A cor fica com a pessoa enquanto ela estiver na tela; só quem CHEGA agora
+  // recebe uma nova.
+  const cor = assistindo.get(userId)?.cor ?? corLivre();
+  assistindo.set(userId, { nome, cor, expiraEm: agora + VALIDADE_MS });
 
   const anterior = ondeEstou.get(userId);
   let recusada = false;

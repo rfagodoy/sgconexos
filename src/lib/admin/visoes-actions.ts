@@ -1,23 +1,23 @@
 /**
- * Visões NATIVAS do sistema — as que valem para todo mundo.
+ * Visões da grade — TODAS valem para todos os usuários.
  *
- * Visão salva sempre foi pessoal (`user_preferences`, chave
- * `conexos:views:v1`): quem montava um bom recorte da grade não tinha como
- * oferecê-lo ao resto da equipe, e cada pessoa nova encarava as 131 colunas e
- * montava a sua do zero. Ver `migrations/013-visoes-sistema.sql`.
+ * Começou como "visões nativas do sistema", promovidas pela Administração a
+ * partir das visões pessoais (`user_preferences`, `conexos:views:v1`). Desde
+ * 21/09 não existe mais visão pessoal: toda visão criada na grade já nasce
+ * aqui, compartilhada, com o autor em `criado_por`. As pessoais que existiam
+ * são publicadas por `migrarVisoesDoUsuario`. Ver `migrations/013`.
  *
- * O `config` guardado é o MESMO JSON da visão pessoal (`{ filters, visibleCols }`)
- * de propósito: promover é copiar, e aplicar passa pelo mesmo caminho de código
- * que já aplica uma visão pessoal. Sem um segundo formato para manter em dia.
+ * `config` = `{ filters, visibleCols, colOrder, colPinned, larguras }`.
  *
- * ⚠️ Leitura é para QUALQUER sessão — a grade de Conexos precisa das visões para
- * desenhar o menu. Escrita exige `administracao.acessar`.
+ * ⚠️ Leitura é para QUALQUER sessão — a grade precisa das visões para desenhar
+ * o menu. Criar exige `conexos.gerenciar_colunas`; alterar e apagar, ser o
+ * autor ou ter `administracao.acessar`; marcar a inicial, `administracao.acessar`.
  */
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, execute, withTransaction } from "@/db/client";
 import type { JsonValue } from "@/db/schema";
-import { exigirPermissao, exigirSessao } from "@/lib/auth/sessao";
+import { exigirPermissao, exigirSessao, ErroHttp, type Sessao } from "@/lib/auth/sessao";
 
 /** Grade cujas visões nativas existem hoje. */
 export const GRID_CONEXOS = "conexos";
@@ -30,9 +30,23 @@ export type VisaoSistema = {
    *  fronteira do server function, onde `unknown` não passa. */
   filters: Record<string, JsonValue>;
   visibleCols: Record<string, boolean>;
+  /**
+   * Ordem das colunas (id → posição). A ORDEM É DA VISÃO: quem está numa visão
+   * do sistema vê a ordem dela, e não pode mudá-la da grade — reordenar ali
+   * pede uma visão nova. Vazio = a ordem de definição das colunas.
+   */
+  colOrder: Record<string, number>;
+  /** Colunas fixadas à esquerda (id → fixa?). Também é da visão. */
+  colPinned: Record<string, boolean>;
+  /** Larguras ajustadas no cabeçalho (id → px). Também é da visão. */
+  larguras: Record<string, number>;
   /** Aplicada a quem ainda não configurou colunas. No máximo uma por grade. */
   padrao: boolean;
   ordem: number;
+  /** Login de quem criou. É quem pode alterar e apagar (além dos administradores). */
+  criadoPor: string | null;
+  /** Nome de quem criou, para o menu dizer de quem é a visão. */
+  criadoPorNome: string | null;
   atualizadoEm: string | null;
   atualizadoPor: string | null;
 };
@@ -44,6 +58,8 @@ type LinhaVisao = {
   config: string;
   padrao: boolean;
   ordem: number;
+  criadoPor: string | null;
+  criadoPorNome: string | null;
   atualizadoEm: Date | null;
   atualizadoPor: string | null;
 };
@@ -54,6 +70,9 @@ const COLUNAS = `id,
                  config,
                  padrao,
                  ordem,
+                 criado_por     AS criadoPor,
+                 (SELECT TOP (1) mu.name FROM managed_users mu
+                   WHERE mu.login = visoes_sistema.criado_por) AS criadoPorNome,
                  atualizado_em  AS atualizadoEm,
                  atualizado_por AS atualizadoPor`;
 
@@ -61,7 +80,13 @@ function paraVisao(r: LinhaVisao): VisaoSistema {
   // `config` é JSON gravado por nós, mas a linha pode ter sido editada à mão no
   // banco. Um JSON quebrado aqui derrubaria a grade INTEIRA na hora de montar o
   // menu — então a visão degrada para "vazia" em vez de estourar.
-  let cfg: { filters?: Record<string, JsonValue>; visibleCols?: Record<string, boolean> } = {};
+  let cfg: {
+    filters?: Record<string, JsonValue>;
+    visibleCols?: Record<string, boolean>;
+    colOrder?: Record<string, number>;
+    colPinned?: Record<string, boolean>;
+    larguras?: Record<string, number>;
+  } = {};
   try {
     cfg = JSON.parse(r.config) as typeof cfg;
   } catch {
@@ -73,8 +98,13 @@ function paraVisao(r: LinhaVisao): VisaoSistema {
     nome: r.nome,
     filters: cfg.filters ?? {},
     visibleCols: cfg.visibleCols ?? {},
+    colOrder: cfg.colOrder ?? {},
+    colPinned: cfg.colPinned ?? {},
+    larguras: cfg.larguras ?? {},
     padrao: r.padrao,
     ordem: r.ordem,
+    criadoPor: r.criadoPor,
+    criadoPorNome: r.criadoPorNome,
     atualizadoEm: r.atualizadoEm ? new Date(r.atualizadoEm).toISOString() : null,
     atualizadoPor: r.atualizadoPor,
   };
@@ -97,81 +127,6 @@ export const listVisoesSistema = createServerFn({ method: "GET" })
       [data.gridId],
     );
     return rows.map(paraVisao);
-  });
-
-const salvarSchema = z.object({
-  /** Ausente = criar. Presente = sobrescrever o conteúdo daquela visão. */
-  id: z.string().optional(),
-  gridId: z.string().min(1),
-  nome: z.string().min(1).max(200),
-  filters: z.record(z.custom<JsonValue>()),
-  visibleCols: z.record(z.boolean()),
-});
-
-/**
- * Cria ou sobrescreve uma visão nativa.
- *
- * O caso de uso é promover: o administrador monta o recorte na própria grade,
- * salva como visão dele, e promove aqui. Editar 131 colunas dentro da tela de
- * Administração seria uma segunda interface para o mesmo trabalho — e a que
- * ninguém usaria.
- */
-export const salvarVisaoSistema = createServerFn({ method: "POST" })
-  .validator(salvarSchema)
-  .handler(async ({ data }): Promise<VisaoSistema> => {
-    const s = await exigirPermissao("administracao.acessar");
-    const nome = data.nome.trim();
-    const config = JSON.stringify({ filters: data.filters, visibleCols: data.visibleCols });
-    const agora = new Date();
-
-    // O nome é único por grade (é a identidade visível no menu). Conferido aqui
-    // para o usuário receber a explicação em vez do erro cru do índice.
-    const conflito = await query<{ id: string }>(
-      `SELECT TOP (1) id FROM visoes_sistema WHERE grid_id = @p0 AND nome = @p1`,
-      [data.gridId, nome],
-    );
-    const idExistente = data.id ?? conflito[0]?.id;
-    if (!data.id && conflito.length > 0) {
-      throw new Error(`Já existe uma visão do sistema chamada "${nome}".`);
-    }
-    if (data.id && conflito.length > 0 && conflito[0].id !== data.id) {
-      throw new Error(`Já existe outra visão do sistema chamada "${nome}".`);
-    }
-
-    if (idExistente) {
-      await execute(
-        `UPDATE visoes_sistema
-            SET nome = @p1, config = @p2, atualizado_em = @p3, atualizado_por = @p4
-          WHERE id = @p0`,
-        [idExistente, nome, config, agora, s.login],
-      );
-    } else {
-      const { nanoid } = await import("nanoid");
-      await execute(
-        `INSERT INTO visoes_sistema (id, grid_id, nome, config, padrao, ordem, criado_por)
-         VALUES (@p0, @p1, @p2, @p3, 0, @p4, @p5)`,
-        [
-          `vs-${nanoid(12)}`,
-          data.gridId,
-          nome,
-          config,
-          // Entra no fim do menu; a ordem é ajustável depois.
-          (
-            await query<{ proxima: number }>(
-              `SELECT ISNULL(MAX(ordem), -1) + 1 AS proxima FROM visoes_sistema WHERE grid_id = @p0`,
-              [data.gridId],
-            )
-          )[0].proxima,
-          s.login,
-        ],
-      );
-    }
-
-    const rows = await query<LinhaVisao>(
-      `SELECT ${COLUNAS} FROM visoes_sistema WHERE grid_id = @p0 AND nome = @p1`,
-      [data.gridId, nome],
-    );
-    return paraVisao(rows[0]);
   });
 
 /**
@@ -217,4 +172,250 @@ export const removerVisaoSistema = createServerFn({ method: "POST" })
     await exigirPermissao("administracao.acessar");
     await execute(`DELETE FROM visoes_sistema WHERE id = @p0`, [data.id]);
     return { ok: true };
+  });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Visões COMPARTILHADAS, criadas pela própria grade
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// Toda visão criada na grade vale para TODOS os usuários (pedido do Rafael,
+// 21/09). Não existe mais visão pessoal: a tabela `visoes_sistema` guarda todas,
+// com o autor em `criado_por`. As regras:
+//
+//   criar ........... quem pode gerenciar colunas (`conexos.gerenciar_colunas`);
+//   alterar/apagar .. quem criou, ou um administrador (`administracao.acessar`).
+//                     Os demais usam a visão e, se mexerem nas colunas, a grade
+//                     pede para salvar como visão nova — ninguém estraga a visão
+//                     de outro sem querer.
+//
+// Cada escrita avisa os navegadores abertos (o mesmo aviso das colunas), para o
+// menu de visões de todo mundo se atualizar sem F5.
+
+const layoutSchema = {
+  filters: z.record(z.custom<JsonValue>()),
+  visibleCols: z.record(z.boolean()),
+  colOrder: z.record(z.number()).optional(),
+  colPinned: z.record(z.boolean()).optional(),
+  larguras: z.record(z.number()).optional(),
+};
+type LayoutEntrada = {
+  filters: Record<string, JsonValue>;
+  visibleCols: Record<string, boolean>;
+  colOrder?: Record<string, number>;
+  colPinned?: Record<string, boolean>;
+  larguras?: Record<string, number>;
+};
+
+function configDe(d: LayoutEntrada): string {
+  return JSON.stringify({
+    filters: d.filters,
+    visibleCols: d.visibleCols,
+    colOrder: d.colOrder ?? {},
+    colPinned: d.colPinned ?? {},
+    larguras: d.larguras ?? {},
+  });
+}
+
+/** Quem criou, ou um administrador. */
+function podeMexer(s: Sessao, criadoPor: string | null): boolean {
+  return criadoPor === s.login || s.permissoes.has("administracao.acessar");
+}
+
+async function avisarVisoesAlteradas() {
+  try {
+    const { publicarParaTodos, EVENTO_COLUNAS } = await import("@/lib/eventos/hub");
+    publicarParaTodos(EVENTO_COLUNAS);
+  } catch (e) {
+    console.error("aviso de visões alteradas não publicado:", e);
+  }
+}
+
+async function proximaOrdem(gridId: string): Promise<number> {
+  const [r] = await query<{ proxima: number }>(
+    `SELECT ISNULL(MAX(ordem), -1) + 1 AS proxima FROM visoes_sistema WHERE grid_id = @p0`,
+    [gridId],
+  );
+  return r.proxima;
+}
+
+async function buscarVisao(id: string): Promise<VisaoSistema | null> {
+  const rows = await query<LinhaVisao>(`SELECT ${COLUNAS} FROM visoes_sistema WHERE id = @p0`, [
+    id,
+  ]);
+  return rows[0] ? paraVisao(rows[0]) : null;
+}
+
+/** Cria uma visão — que já nasce valendo para todos. */
+export const criarVisao = createServerFn({ method: "POST" })
+  .validator(
+    z.object({ gridId: z.string().min(1), nome: z.string().min(1).max(200), ...layoutSchema }),
+  )
+  .handler(async ({ data }): Promise<VisaoSistema> => {
+    const s = await exigirPermissao("conexos.gerenciar_colunas");
+    const nome = data.nome.trim();
+    const conflito = await query<{ id: string }>(
+      `SELECT TOP (1) id FROM visoes_sistema WHERE grid_id = @p0 AND nome = @p1`,
+      [data.gridId, nome],
+    );
+    if (conflito.length > 0) {
+      throw new ErroHttp(409, `Já existe uma visão chamada "${nome}". Escolha outro nome.`);
+    }
+    const { nanoid } = await import("nanoid");
+    const id = `vs-${nanoid(12)}`;
+    await execute(
+      `INSERT INTO visoes_sistema (id, grid_id, nome, config, padrao, ordem, criado_por)
+       VALUES (@p0, @p1, @p2, @p3, 0, @p4, @p5)`,
+      [id, data.gridId, nome, configDe(data), await proximaOrdem(data.gridId), s.login],
+    );
+    await avisarVisoesAlteradas();
+    return (await buscarVisao(id))!;
+  });
+
+/** Grava o estado da tela numa visão existente ("Salvar alterações"). */
+export const atualizarVisao = createServerFn({ method: "POST" })
+  .validator(z.object({ id: z.string().min(1), ...layoutSchema }))
+  .handler(async ({ data }): Promise<VisaoSistema> => {
+    const s = await exigirSessao();
+    const atual = await buscarVisao(data.id);
+    if (!atual) throw new ErroHttp(404, "Esta visão não existe mais.");
+    if (!podeMexer(s, atual.criadoPor)) {
+      throw new ErroHttp(
+        403,
+        `Só quem criou a visão "${atual.nome}" (ou um administrador) pode alterá-la. Salve como uma visão nova.`,
+      );
+    }
+    await execute(
+      `UPDATE visoes_sistema SET config = @p1, atualizado_em = @p2, atualizado_por = @p3 WHERE id = @p0`,
+      [data.id, configDe(data), new Date(), s.login],
+    );
+    await avisarVisoesAlteradas();
+    return (await buscarVisao(data.id))!;
+  });
+
+/** Apaga uma visão. Quem a estava usando volta ao layout sem visão. */
+export const removerVisao = createServerFn({ method: "POST" })
+  .validator(z.object({ id: z.string().min(1) }))
+  .handler(async ({ data }) => {
+    const s = await exigirSessao();
+    const atual = await buscarVisao(data.id);
+    if (!atual) return { ok: true };
+    if (!podeMexer(s, atual.criadoPor)) {
+      throw new ErroHttp(
+        403,
+        `Só quem criou a visão "${atual.nome}" (ou um administrador) pode apagá-la.`,
+      );
+    }
+    await execute(`DELETE FROM visoes_sistema WHERE id = @p0`, [data.id]);
+    await avisarVisoesAlteradas();
+    return { ok: true };
+  });
+
+// ── Migração: visões PESSOAIS viram compartilhadas ─────────────────────────
+//
+// Roda uma vez por usuário, na primeira abertura da grade depois desta versão.
+// Lê as visões pessoais DO BANCO (preferência `conexos:views:v1` de quem está
+// logado) — não aceita lista vinda do navegador, senão isto viraria uma porta
+// para criar visão sem a permissão de gerenciar colunas.
+//
+// A única coisa que o navegador manda é a "Minha visão": o layout montado a
+// partir da configuração ANTIGA de colunas (visíveis, fixadas, larguras), que
+// só a tela sabe completar. Ela só é aceita se aquela configuração ainda não
+// tiver sido migrada (marca `conexos:layout-na-visao:v1`).
+//
+// Nome repetido ganha o login do autor entre parênteses: "Minha visão (rfgodoy)".
+
+const PREF_VISOES = "conexos:views:v1";
+const PREF_VISAO_ATUAL = "conexos:visao-atual:v1";
+const PREF_LAYOUT_MIGRADO = "conexos:layout-na-visao:v1";
+const PREF_VISOES_COMPARTILHADAS = "conexos:visoes-compartilhadas:v1";
+
+async function lerPref<T>(login: string, chave: string): Promise<T | undefined> {
+  const [r] = await query<{ value: string }>(
+    `SELECT value FROM user_preferences WHERE user_id = @p0 AND [key] = @p1`,
+    [login, chave],
+  );
+  if (!r) return undefined;
+  try {
+    return JSON.parse(r.value) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+async function gravarPref(login: string, chave: string, valor: unknown) {
+  await execute(
+    `UPDATE user_preferences SET value = @p1, updated_at = @p2 WHERE id = @p0;
+     IF @@ROWCOUNT = 0
+       INSERT INTO user_preferences (id, user_id, [key], value, updated_at)
+       VALUES (@p0, @p3, @p4, @p1, @p2);`,
+    [`${login}:${chave}`, JSON.stringify(valor), new Date(), login, chave],
+  );
+}
+
+/** "Minha visão" → "Minha visão (rfgodoy)" → "Minha visão (rfgodoy) 2"… */
+async function nomeLivre(gridId: string, nome: string, login: string): Promise<string> {
+  const usados = new Set(
+    (
+      await query<{ nome: string }>(`SELECT nome FROM visoes_sistema WHERE grid_id = @p0`, [gridId])
+    ).map((r) => r.nome),
+  );
+  if (!usados.has(nome)) return nome;
+  const base = `${nome} (${login})`;
+  if (!usados.has(base)) return base;
+  for (let i = 2; ; i++) if (!usados.has(`${base} ${i}`)) return `${base} ${i}`;
+}
+
+export const migrarVisoesDoUsuario = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      gridId: z.string().min(1),
+      minhaVisao: z.object(layoutSchema).nullable(),
+    }),
+  )
+  .handler(async ({ data }): Promise<{ visaoAtual: string | null }> => {
+    const s = await exigirSessao();
+    const atualAntes = (await lerPref<string | null>(s.login, PREF_VISAO_ATUAL)) ?? null;
+    if (await lerPref<boolean>(s.login, PREF_VISOES_COMPARTILHADAS)) {
+      return { visaoAtual: atualAntes };
+    }
+
+    type Pessoal = LayoutEntrada & { id: string; nome: string };
+    const pessoais = (await lerPref<Pessoal[]>(s.login, PREF_VISOES)) ?? [];
+    const aMigrar: Pessoal[] = [...pessoais];
+    const layoutJaMigrado = (await lerPref<boolean>(s.login, PREF_LAYOUT_MIGRADO)) === true;
+    const idMinha = "__minha_visao__";
+    if (data.minhaVisao && !layoutJaMigrado) {
+      aMigrar.push({ id: idMinha, nome: "Minha visão", ...data.minhaVisao });
+    }
+
+    const novoId = new Map<string, string>();
+    const { nanoid } = await import("nanoid");
+    for (const v of aMigrar) {
+      const id = `vs-${nanoid(12)}`;
+      const nome = await nomeLivre(data.gridId, (v.nome ?? "").trim() || "Visão", s.login);
+      await execute(
+        `INSERT INTO visoes_sistema (id, grid_id, nome, config, padrao, ordem, criado_por)
+         VALUES (@p0, @p1, @p2, @p3, 0, @p4, @p5)`,
+        [
+          id,
+          data.gridId,
+          nome,
+          configDe({ ...v, filters: v.filters ?? {}, visibleCols: v.visibleCols ?? {} }),
+          await proximaOrdem(data.gridId),
+          s.login,
+        ],
+      );
+      novoId.set(v.id, id);
+    }
+
+    // A visão em uso passa a apontar para a cópia compartilhada; a "Minha
+    // visão" recém-criada é aplicada, como já era antes.
+    const visaoAtual =
+      novoId.get(idMinha) ?? (atualAntes ? novoId.get(atualAntes) : undefined) ?? atualAntes;
+    await gravarPref(s.login, PREF_VISAO_ATUAL, visaoAtual);
+    await gravarPref(s.login, PREF_VISOES, []);
+    await gravarPref(s.login, PREF_LAYOUT_MIGRADO, true);
+    await gravarPref(s.login, PREF_VISOES_COMPARTILHADAS, true);
+    if (aMigrar.length > 0) await avisarVisoesAlteradas();
+    return { visaoAtual };
   });

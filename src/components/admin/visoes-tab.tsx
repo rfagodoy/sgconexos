@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Bookmark, BookmarkCheck, Trash2, Upload, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Bookmark, BookmarkCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -15,47 +15,22 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { GRID_CONEXOS, type VisaoSistema } from "@/lib/admin/visoes-actions";
-import { usePreference } from "@/lib/preferences/store";
-import type { JsonValue } from "@/db/schema";
-
-/** Mesma chave que a grade de Conexos usa para as visões PESSOAIS. */
-const CHAVE_VISOES_PESSOAIS = "conexos:views:v1";
-
-type VisaoPessoal = {
-  id: string;
-  nome: string;
-  filters?: Record<string, JsonValue>;
-  visibleCols?: Record<string, boolean>;
-};
 
 /**
- * Visões nativas do sistema — as que valem para todo mundo.
+ * Visões da grade de Conexos — todas valem para todos os usuários.
  *
- * O fluxo é PROMOVER, não editar aqui: o administrador monta o recorte na
- * própria grade de Conexos (onde vê o resultado), salva como visão dele, e
- * promove nesta tela. Reconstruir um seletor de 131 colunas dentro da
- * Administração seria uma segunda interface para o mesmo trabalho — e a pior
- * das duas, porque não mostra o resultado.
+ * Elas são criadas NA GRADE, por quem pode gerenciar colunas, e já nascem
+ * disponíveis para todo mundo (não existe mais visão pessoal nem "publicar").
+ * Aqui a Administração faz o que só ela faz: escolher a visão INICIAL — a que
+ * abre para quem ainda não escolheu nenhuma — e apagar qualquer visão.
  */
 export function VisoesTab() {
   const [visoes, setVisoes] = useState<VisaoSistema[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [removendo, setRemovendo] = useState<VisaoSistema | undefined>();
-
-  // As visões pessoais de quem está logado saem do store de preferências, que
-  // já as tem carregadas — é o mesmo dado que a grade de Conexos lê.
-  const pessoais = usePreference<VisaoPessoal[]>(CHAVE_VISOES_PESSOAIS) ?? [];
 
   const reload = useCallback(async () => {
     setCarregando(true);
@@ -71,39 +46,6 @@ export function VisoesTab() {
     reload();
   }, [reload]);
 
-  const nomesNativos = useMemo(() => new Set(visoes.map((v) => v.nome)), [visoes]);
-
-  /**
-   * Promove uma visão pessoal a nativa — ou atualiza o conteúdo da nativa de
-   * mesmo nome, que é como "republicar" depois de ajustar o recorte na grade.
-   */
-  async function promover(p: VisaoPessoal) {
-    setSalvando(true);
-    try {
-      const { salvarVisaoSistema } = await import("@/lib/admin/visoes-actions");
-      const existente = visoes.find((v) => v.nome === p.nome);
-      await salvarVisaoSistema({
-        data: {
-          id: existente?.id,
-          gridId: GRID_CONEXOS,
-          nome: p.nome,
-          filters: p.filters ?? {},
-          visibleCols: p.visibleCols ?? {},
-        },
-      });
-      toast.success(
-        existente
-          ? `Visão "${p.nome}" atualizada para todos os usuários.`
-          : `Visão "${p.nome}" publicada para todos os usuários.`,
-      );
-      await reload();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Falha ao publicar a visão.");
-    } finally {
-      setSalvando(false);
-    }
-  }
-
   async function alternarPadrao(v: VisaoSistema, padrao: boolean) {
     setSalvando(true);
     try {
@@ -111,7 +53,7 @@ export function VisoesTab() {
       await definirVisaoPadrao({ data: { id: v.id, padrao } });
       toast.success(
         padrao
-          ? `"${v.nome}" passa a abrir para quem ainda não configurou colunas.`
+          ? `"${v.nome}" passa a abrir para quem ainda não escolheu uma visão.`
           : `"${v.nome}" deixou de ser a visão inicial.`,
       );
       await reload();
@@ -127,11 +69,11 @@ export function VisoesTab() {
     try {
       const { removerVisaoSistema } = await import("@/lib/admin/visoes-actions");
       await removerVisaoSistema({ data: { id: removendo.id } });
-      toast.success(`Visão "${removendo.nome}" removida.`);
+      toast.success(`Visão "${removendo.nome}" apagada.`);
       setRemovendo(undefined);
       await reload();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Falha ao remover a visão.");
+      toast.error(err instanceof Error ? err.message : "Falha ao apagar a visão.");
     }
   }
 
@@ -144,56 +86,17 @@ export function VisoesTab() {
   return (
     <>
       <Card>
-        <CardHeader className="flex flex-row items-start justify-between gap-4">
-          <div>
-            <CardTitle className="text-base flex items-center gap-2">
-              <Bookmark className="h-4 w-4" />
-              Visões do sistema — Conexos
-            </CardTitle>
-            <CardDescription className="mt-1">
-              Visões nativas aparecem no menu <strong>Visões</strong> da grade de Conexos para{" "}
-              <strong>todos os usuários</strong> e não podem ser apagadas por eles. A visão marcada
-              como inicial abre automaticamente para quem ainda não configurou as próprias colunas.
-            </CardDescription>
-          </div>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="sm" className="shrink-0" disabled={salvando}>
-                <Upload className="h-4 w-4 mr-1.5" />
-                Publicar uma visão minha
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-72">
-              <DropdownMenuLabel>Suas visões salvas em Conexos</DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              {pessoais.length === 0 && (
-                <p className="px-2 py-2 text-xs text-muted-foreground">
-                  Você ainda não salvou nenhuma visão. Monte o recorte na tela de Conexos e use
-                  “Salvar visão atual…”.
-                </p>
-              )}
-              {pessoais.map((p) => (
-                <DropdownMenuItem key={p.id} className="cursor-pointer" onClick={() => promover(p)}>
-                  <div className="flex w-full items-center gap-2">
-                    <span className="flex-1 truncate">{p.nome}</span>
-                    {nomesNativos.has(p.nome) && (
-                      <RefreshCw className="h-3 w-3 shrink-0 text-muted-foreground" />
-                    )}
-                  </div>
-                </DropdownMenuItem>
-              ))}
-              {pessoais.some((p) => nomesNativos.has(p.nome)) && (
-                <>
-                  <DropdownMenuSeparator />
-                  <p className="px-2 py-1.5 text-[11px] leading-snug text-muted-foreground">
-                    <RefreshCw className="mr-1 inline h-3 w-3" />
-                    já existe como visão do sistema — publicar de novo substitui o conteúdo dela.
-                  </p>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+        <CardHeader>
+          <CardTitle className="text-base flex items-center gap-2">
+            <Bookmark className="h-4 w-4" />
+            Visões — Conexos
+          </CardTitle>
+          <CardDescription className="mt-1">
+            Toda visão criada na grade de Conexos aparece no menu <strong>Visões</strong> para{" "}
+            <strong>todos os usuários</strong>. Quem a criou (ou um administrador) pode alterá-la e
+            apagá-la; os demais a usam e, se mexerem nas colunas, salvam como uma visão nova. A
+            visão marcada como <strong>inicial</strong> abre para quem ainda não escolheu nenhuma.
+          </CardDescription>
         </CardHeader>
 
         <CardContent>
@@ -201,7 +104,7 @@ export function VisoesTab() {
             <p className="py-6 text-center text-sm text-muted-foreground">Carregando…</p>
           ) : visoes.length === 0 ? (
             <p className="py-6 text-center text-sm text-muted-foreground">
-              Nenhuma visão do sistema. Publique uma das suas para que ela apareça para todos.
+              Nenhuma visão ainda. Elas são criadas na grade de Conexos, pelo menu Visões.
             </p>
           ) : (
             <ul className="divide-y divide-border rounded-md border">
@@ -223,6 +126,8 @@ export function VisoesTab() {
                       {contarColunas(v)}
                       {Object.keys(v.filters).length > 0 &&
                         ` · ${Object.keys(v.filters).length} filtro(s)`}
+                      {(v.criadoPorNome || v.criadoPor) &&
+                        ` · criada por ${v.criadoPorNome ?? v.criadoPor}`}
                       {v.atualizadoPor && ` · atualizada por ${v.atualizadoPor}`}
                     </p>
                   </div>
@@ -240,7 +145,7 @@ export function VisoesTab() {
                         </div>
                       </TooltipTrigger>
                       <TooltipContent>
-                        Abrir esta visão para quem ainda não configurou colunas
+                        Abrir esta visão para quem ainda não escolheu uma visão
                       </TooltipContent>
                     </Tooltip>
                     <Tooltip>
@@ -254,7 +159,7 @@ export function VisoesTab() {
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>
                       </TooltipTrigger>
-                      <TooltipContent>Remover visão do sistema</TooltipContent>
+                      <TooltipContent>Apagar a visão (para todos os usuários)</TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
                 </li>
@@ -267,15 +172,15 @@ export function VisoesTab() {
       <AlertDialog open={!!removendo} onOpenChange={(o) => !o && setRemovendo(undefined)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Remover visão do sistema?</AlertDialogTitle>
+            <AlertDialogTitle>Apagar a visão?</AlertDialogTitle>
             <AlertDialogDescription>
-              A visão <strong>"{removendo?.nome}"</strong> deixará de aparecer para os usuários. As
-              visões pessoais de cada um não são afetadas.
+              A visão <strong>"{removendo?.nome}"</strong> deixará de aparecer para todos os
+              usuários. Quem estiver usando volta para a visão inicial.
               {removendo?.padrao && (
                 <>
                   {" "}
-                  Como ela é a <strong>visão inicial</strong>, quem ainda não configurou colunas
-                  passará a ver a grade com todas as colunas.
+                  Como ela é a <strong>visão inicial</strong>, quem ainda não escolheu uma visão
+                  passará a ver a grade só com a coluna ID.
                 </>
               )}
             </AlertDialogDescription>
@@ -286,7 +191,7 @@ export function VisoesTab() {
               onClick={confirmarRemocao}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
-              Remover
+              Apagar
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

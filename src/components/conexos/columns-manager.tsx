@@ -50,8 +50,10 @@ import {
   ENTIDADE_LABEL,
   addCustomColumn,
   defaultMaxLengthForType,
+  effectiveLabel,
   removeCustomColumn,
   setNativeOverride,
+  setRotuloNativo,
   updateCustomColumn,
   useColumnsConfig,
   type CampoTipo,
@@ -76,16 +78,24 @@ interface Props {
   orderedKeys?: string[];
   colPinned?: Record<string, boolean>;
   onToggleVisible?: (id: string, visible: boolean) => void;
+  /** Igual a `onToggleVisible`, para várias colunas com uma gravação só. */
+  onToggleVisibleEmLote?: (ids: string[], visible: boolean) => void;
   /** Persiste a nova ordem das colunas como lista densa de ids (sem "id"). */
   onReorderColumns?: (orderedNonIdKeys: string[]) => void;
   onTogglePin?: (id: string, pinned: boolean) => void;
   /**
-   * Se a coluna aparece na grade. Vem da ROTA, que é quem decide a visibilidade
-   * de fato (preferência do usuário + override de configuração) — se este
-   * gerenciador tentasse deduzir só pelos overrides, os dois poderiam divergir e
-   * a numeração voltaria a não bater com a tela. Ausente = tudo visível.
+   * Se a coluna aparece na grade. Vem da ROTA, que decide pela VISÃO em uso — é
+   * a mesma função que a grade usa, e é o que faz a numeração bater com a tela.
+   * Ausente = tudo visível.
    */
   colunaVisivel?: (id: string) => boolean;
+  /**
+   * Controle opcional de aberto/fechado. A rota usa para FECHAR o gerenciador
+   * quando uma alteração de coluna vira visão nova: a tarefa terminou e o resultado
+   * está na grade, atrás da janela. Ausente = o botão cuida sozinho.
+   */
+  aberto?: boolean;
+  onAbertoChange?: (aberto: boolean) => void;
 }
 
 const TIPOS: CampoTipo[] = [
@@ -108,8 +118,13 @@ const ENTIDADES: EntidadeVinculada[] = [
   "REEXIBICAO",
 ];
 
-export function ColumnsManagerButton(props: Props) {
-  const [open, setOpen] = useState(false);
+export function ColumnsManagerButton({ aberto, onAbertoChange, ...props }: Props) {
+  const [abertoLocal, setAbertoLocal] = useState(false);
+  const open = aberto ?? abertoLocal;
+  const setOpen = (o: boolean) => {
+    setAbertoLocal(o);
+    onAbertoChange?.(o);
+  };
   const { has } = usePermissions();
   const podeGerenciar = has("conexos.gerenciar_colunas") || has("conexos.editar");
 
@@ -130,9 +145,12 @@ export function ColumnsManagerButton(props: Props) {
             reordenar, digite o número da posição desejada na coluna "Ordem" e tecle Enter (as
             demais colunas são renumeradas automaticamente) — ou use as setas para mover de uma em
             uma. A numeração conta apenas as colunas VISÍVEIS, na mesma contagem da grade; colunas
-            ocultas aparecem com "—" e guardam sua posição para quando forem reexibidas. Renomear
-            uma coluna não altera fórmulas nem regras internas — o sistema sempre usa o nome técnico
-            estável.
+            ocultas aparecem com "—" e guardam sua posição para quando forem reexibidas. As colunas
+            (quais aparecem, a ordem, as fixadas e as larguras) pertencem à visão em uso: numa visão
+            do sistema (como a Padrão) elas são as mesmas para todos, e qualquer alteração pede para
+            salvar uma visão sua; numa visão sua, a alteração a deixa “(alterada)” até você salvar.
+            Renomear uma coluna vale para todos os usuários e não altera fórmulas nem regras
+            internas — o sistema sempre usa o nome técnico estável.
           </DialogDescription>
         </DialogHeader>
         <ColumnsManager {...props} />
@@ -146,11 +164,17 @@ function ColumnsManager({
   orderedKeys,
   colPinned,
   onToggleVisible,
+  onToggleVisibleEmLote,
   onReorderColumns,
   onTogglePin,
   colunaVisivel,
 }: Props) {
   const cfg = useColumnsConfig();
+  const { has } = usePermissions();
+  // Renomear vale para TODOS os usuários, então é o que o servidor cobra em
+  // `definirRotuloColuna`. Quem abre o gerenciador só com `conexos.editar`
+  // continua podendo mostrar, esconder, ordenar e fixar — isso é só dele.
+  const podeRenomear = has("conexos.gerenciar_colunas");
   // O autor da coluna passou a ser lido da SESSÃO, no servidor — identidade
   // vinda do cliente não é mais aceita.
 
@@ -252,16 +276,27 @@ function ColumnsManager({
     [keys, cfg.custom],
   );
 
-  const allNativeVisible = sortedNativeColumns.every((c) => cfg.overrides[c.id]?.visible !== false);
-  const anyNativeVisible = sortedNativeColumns.some((c) => cfg.overrides[c.id]?.visible !== false);
-
-  function toggleAllNative(visible: boolean) {
-    for (const c of nativeColumns) {
-      if (c.id === "id") continue;
-      setNativeOverride(c.id, { visible });
-      onToggleVisible?.(c.id, visible);
-    }
+  // ── VISIBILIDADE: um caminho só, para as duas abas ─────────────────────────
+  //
+  // Quem decide é a VISÃO em uso, na rota: este gerenciador só avisa, e cada
+  // interruptor LÊ de `visivel()` — a mesma função da grade. (Houve um segundo
+  // registro, o override por usuário deste store, e as duas fontes divergiam: o
+  // interruptor da aba de colunas do usuário não se movia e as trocas
+  // represadas apareciam todas juntas. Hoje ele não entra na visibilidade.)
+  function alternarVisivel(key: string, v: boolean) {
+    onToggleVisible?.(key, v);
   }
+
+  // Várias colunas numa alteração só: numa visão do sistema, uma por coluna
+  // pediria uma visão nova por coluna.
+  function alternarTodas(chaves: string[], v: boolean) {
+    const alvo = chaves.filter((k) => k !== "id");
+    if (onToggleVisibleEmLote) onToggleVisibleEmLote(alvo, v);
+    else for (const k of alvo) onToggleVisible?.(k, v);
+  }
+
+  const chavesNativas = sortedNativeColumns.map((c) => c.id).filter((k) => k !== "id");
+  const chavesCustom = sortedCustomColumns.map((c) => `cf:${c.technicalName}`);
 
   return (
     <Tabs defaultValue="nativas" className="mt-2">
@@ -285,37 +320,19 @@ function ColumnsManager({
               <TableHead className="w-44">Entidade</TableHead>
               <TableHead className="w-20 text-center">Ordem</TableHead>
               <TableHead className="w-16 text-center">Fixar</TableHead>
-              <TableHead className="w-20 text-center">
-                <div className="flex flex-col items-center gap-1">
-                  <span>Visível</span>
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      className="rounded px-1 py-0.5 text-[9px] font-medium bg-primary/10 hover:bg-primary/20 text-primary transition-colors"
-                      onClick={() => toggleAllNative(true)}
-                      title="Mostrar todas as colunas"
-                    >
-                      Todas
-                    </button>
-                    <button
-                      type="button"
-                      className="rounded px-1 py-0.5 text-[9px] font-medium bg-muted hover:bg-muted/80 text-muted-foreground transition-colors"
-                      onClick={() => toggleAllNative(false)}
-                      title="Ocultar todas as colunas"
-                    >
-                      Nenhuma
-                    </button>
-                  </div>
-                </div>
-              </TableHead>
+              <VisivelHead
+                todasVisiveis={chavesNativas.every(visivel)}
+                nenhumaVisivel={!chavesNativas.some(visivel)}
+                onTodas={() => alternarTodas(chavesNativas, true)}
+                onNenhuma={() => alternarTodas(chavesNativas, false)}
+              />
               <TableHead className="w-10" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {sortedNativeColumns.map((c) => {
-              const ov: NativeOverride = cfg.overrides[c.id] ?? {};
-              const label = ov.label?.trim() || c.defaultLabel;
-              const visible = ov.visible !== false;
+              const label = effectiveLabel(c.id, c.defaultLabel, cfg.rotulos);
+              const visible = visivel(c.id);
               const isIdCol = c.id === "id";
               const nativePos = tabPosition(c.id);
               const pinned =
@@ -360,13 +377,7 @@ function ColumnsManager({
                     </Button>
                   </TableCell>
                   <TableCell className="text-center">
-                    <Switch
-                      checked={visible}
-                      onCheckedChange={(v) => {
-                        setNativeOverride(c.id, { visible: v });
-                        onToggleVisible?.(c.id, v);
-                      }}
-                    />
+                    <Switch checked={visible} onCheckedChange={(v) => alternarVisivel(c.id, v)} />
                   </TableCell>
                   <TableCell>
                     <Button
@@ -399,7 +410,12 @@ function ColumnsManager({
                 <TableHead className="w-44">Entidade</TableHead>
                 <TableHead className="w-20 text-center">Ordem</TableHead>
                 <TableHead className="w-16 text-center">Fixar</TableHead>
-                <TableHead className="w-20 text-center">Visível</TableHead>
+                <VisivelHead
+                  todasVisiveis={chavesCustom.every(visivel)}
+                  nenhumaVisivel={!chavesCustom.some(visivel)}
+                  onTodas={() => alternarTodas(chavesCustom, true)}
+                  onNenhuma={() => alternarTodas(chavesCustom, false)}
+                />
                 <TableHead className="w-20" />
               </TableRow>
             </TableHeader>
@@ -457,8 +473,8 @@ function ColumnsManager({
                     </TableCell>
                     <TableCell className="text-center">
                       <Switch
-                        checked={c.visible}
-                        onCheckedChange={(v) => void updateCustomColumn(c.id, { visible: v })}
+                        checked={visivel(customKey)}
+                        onCheckedChange={(v) => alternarVisivel(customKey, v)}
                       />
                     </TableCell>
                     <TableCell>
@@ -513,21 +529,37 @@ function ColumnsManager({
         <NativeEditor
           column={nativeColumns.find((c) => c.id === editingNativeId)!}
           override={cfg.overrides[editingNativeId] ?? {}}
+          rotulo={cfg.rotulos[editingNativeId]}
+          visivel={visivel(editingNativeId)}
+          podeRenomear={podeRenomear}
           onClose={() => setEditingNativeId(null)}
-          onToggleVisible={onToggleVisible}
+          onVisivel={(v) => alternarVisivel(editingNativeId, v)}
         />
       )}
 
       {/* Editor coluna custom */}
-      {editingCustomId && (
+      {editingCustomId &&
+        (() => {
+          const col = cfg.custom.find((c) => c.id === editingCustomId)!;
+          return (
+            <CustomEditor
+              column={col}
+              mode="edit"
+              visivel={visivel(`cf:${col.technicalName}`)}
+              onVisivel={alternarVisivel}
+              onClose={() => setEditingCustomId(null)}
+            />
+          );
+        })()}
+
+      {creating && (
         <CustomEditor
-          column={cfg.custom.find((c) => c.id === editingCustomId)!}
-          mode="edit"
-          onClose={() => setEditingCustomId(null)}
+          mode="create"
+          visivel
+          onVisivel={alternarVisivel}
+          onClose={() => setCreating(false)}
         />
       )}
-
-      {creating && <CustomEditor mode="create" onClose={() => setCreating(false)} />}
     </Tabs>
   );
 }
@@ -535,33 +567,50 @@ function ColumnsManager({
 function NativeEditor({
   column,
   override,
+  rotulo,
+  visivel,
+  podeRenomear,
   onClose,
-  onToggleVisible,
+  onVisivel,
 }: {
   column: NativeColumnMeta;
   override: NativeOverride;
+  /** Rótulo compartilhado atual, se a coluna já foi renomeada. */
+  rotulo?: string;
+  visivel: boolean;
+  podeRenomear: boolean;
   onClose: () => void;
-  onToggleVisible?: (id: string, visible: boolean) => void;
+  onVisivel: (visible: boolean) => void;
 }) {
-  const [label, setLabel] = useState(override.label ?? column.defaultLabel);
-  const [visible, setVisible] = useState(override.visible !== false);
+  const rotuloAtual = rotulo?.trim() || column.defaultLabel;
+  const [label, setLabel] = useState(rotuloAtual);
+  const [visible, setVisible] = useState(visivel);
+  const [salvando, setSalvando] = useState(false);
   const minMax = Math.max(column.defaultMaxLength ?? 0, override.maxLength ?? 0);
   const [maxLength, setMaxLength] = useState<number | undefined>(
     override.maxLength ?? column.defaultMaxLength,
   );
 
   const save = () => {
-    setNativeOverride(
-      column.id,
-      {
-        label: label.trim() || undefined,
-        visible,
-        maxLength,
-      },
-      column.defaultMaxLength,
-    );
-    onToggleVisible?.(column.id, visible);
-    onClose();
+    // O rótulo vai ao SERVIDOR (vale para todos) e pode ser recusado; o resto é
+    // preferência de quem está editando. Só fecha depois de o rótulo gravar —
+    // fechar antes deixaria a pessoa achando que renomeou.
+    void (async () => {
+      const novo = label.trim();
+      if (podeRenomear && novo !== rotuloAtual) {
+        setSalvando(true);
+        try {
+          await setRotuloNativo(column.id, novo === column.defaultLabel ? null : novo);
+        } catch (e) {
+          toast.error(e instanceof Error ? e.message : "Não foi possível renomear a coluna.");
+          setSalvando(false);
+          return;
+        }
+      }
+      setNativeOverride(column.id, { maxLength }, column.defaultMaxLength);
+      if (visible !== visivel) onVisivel(visible);
+      onClose();
+    })();
   };
 
   return (
@@ -580,7 +629,17 @@ function NativeEditor({
 
           <div>
             <Label className="text-xs">Descrição / rótulo</Label>
-            <Input value={label} onChange={(e) => setLabel(e.target.value)} />
+            <Input
+              value={label}
+              disabled={!podeRenomear}
+              placeholder={column.defaultLabel}
+              onChange={(e) => setLabel(e.target.value)}
+            />
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              {podeRenomear
+                ? `Vale para todos os usuários. Deixe em branco para voltar ao nome original ("${column.defaultLabel}").`
+                : "O rótulo vale para todos os usuários; só quem tem a permissão de gerenciar colunas pode alterá-lo."}
+            </p>
           </div>
 
           {column.defaultMaxLength != null && (
@@ -617,7 +676,9 @@ function NativeEditor({
           <Button variant="outline" onClick={onClose}>
             Cancelar
           </Button>
-          <Button onClick={save}>Salvar</Button>
+          <Button onClick={save} disabled={salvando}>
+            Salvar
+          </Button>
         </div>
       </DialogContent>
     </Dialog>
@@ -627,10 +688,16 @@ function NativeEditor({
 function CustomEditor({
   column,
   mode,
+  visivel,
+  onVisivel,
   onClose,
 }: {
   column?: CustomColumn;
   mode: "create" | "edit";
+  /** Se a coluna aparece hoje na grade (a mesma leitura dos interruptores). */
+  visivel: boolean;
+  /** Troca a visibilidade pelo mesmo caminho do interruptor da lista. */
+  onVisivel: (key: string, visible: boolean) => void;
   onClose: () => void;
 }) {
   const [label, setLabel] = useState(column?.label ?? "");
@@ -639,7 +706,7 @@ function CustomEditor({
   const [entidade, setEntidade] = useState<EntidadeVinculada>(
     column?.entidade ?? "MANUTENCAO_CONEXOS",
   );
-  const [visible, setVisible] = useState(column?.visible ?? true);
+  const [visible, setVisible] = useState(visivel);
   const [opcoes, setOpcoes] = useState<string>((column?.opcoes ?? []).join("\n"));
   const minMax = column?.maxLength ?? 0;
   const [maxLength, setMaxLength] = useState<number | undefined>(
@@ -689,16 +756,18 @@ function CustomEditor({
             opcoes: opcoesArr,
           });
           // Visibilidade é de cada usuário; entra depois de a coluna existir.
-          if (!visible) await updateCustomColumn(criada.id, { visible: false });
+          if (!visible) onVisivel(`cf:${criada.technicalName}`, false);
           toast.success(`Coluna "${criada.label}" criada.`);
         } else if (column) {
+          // Rótulo, entidade, tamanho e opções: schema, vale para todos.
           await updateCustomColumn(column.id, {
             label: label.trim(),
-            visible,
             entidade,
             maxLength,
             opcoes: opcoesArr,
           });
+          // Visibilidade: só desta pessoa, e SÓ desta coluna.
+          if (visible !== visivel) onVisivel(`cf:${column.technicalName}`, visible);
           toast.success("Coluna atualizada.");
         }
         onClose();
@@ -721,6 +790,7 @@ function CustomEditor({
           <div>
             <Label className="text-xs">Descrição / rótulo *</Label>
             <Input value={label} onChange={(e) => setLabel(e.target.value)} />
+            <p className="mt-1 text-[11px] text-muted-foreground">Vale para todos os usuários.</p>
           </div>
 
           {mode === "create" ? (
@@ -827,6 +897,47 @@ function CustomEditor({
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Cabeçalho "Visível" com os atalhos Todas/Nenhuma — o mesmo nas duas abas. */
+function VisivelHead({
+  todasVisiveis,
+  nenhumaVisivel,
+  onTodas,
+  onNenhuma,
+}: {
+  todasVisiveis: boolean;
+  nenhumaVisivel: boolean;
+  onTodas: () => void;
+  onNenhuma: () => void;
+}) {
+  return (
+    <TableHead className="w-20 text-center">
+      <div className="flex flex-col items-center gap-1">
+        <span>Visível</span>
+        <div className="flex gap-1">
+          <button
+            type="button"
+            className="rounded px-1 py-0.5 text-[9px] font-medium bg-primary/10 hover:bg-primary/20 text-primary transition-colors disabled:pointer-events-none disabled:opacity-40"
+            onClick={onTodas}
+            disabled={todasVisiveis}
+            title="Mostrar todas as colunas desta aba"
+          >
+            Todas
+          </button>
+          <button
+            type="button"
+            className="rounded px-1 py-0.5 text-[9px] font-medium bg-muted hover:bg-muted/80 text-muted-foreground transition-colors disabled:pointer-events-none disabled:opacity-40"
+            onClick={onNenhuma}
+            disabled={nenhumaVisivel}
+            title="Ocultar todas as colunas desta aba"
+          >
+            Nenhuma
+          </button>
+        </div>
+      </div>
+    </TableHead>
   );
 }
 
