@@ -158,18 +158,18 @@ try {
   );
   diga(!perfis2?.some((x) => x.id === perf.id), "excluir perfil");
 
-  // FIX 3 desta sessão: "Padrão" é visão do SISTEMA, para todo mundo.
-  const visoes = await chamar<{ nome: string }[]>(V, "listVisoesSistema", {
-    gridId: "conexos",
-  });
-  diga(
-    Array.isArray(visoes) && visoes.length > 0,
-    "visões de sistema existem",
-    JSON.stringify(visoes)?.slice(0, 160),
+  // Visões são todas compartilhadas (1.0.8), e nenhuma é obrigatória: sem
+  // visão, a grade abre só com o ID. O que se cobra é a listagem responder e
+  // cada visão dizer de quem é — é o autor que pode alterá-la.
+  const visoes = await chamar<{ nome: string; criadoPor?: string | null }[]>(
+    V,
+    "listVisoesSistema",
+    { gridId: "conexos" },
   );
+  diga(Array.isArray(visoes), "a lista de visões responde", JSON.stringify(visoes)?.slice(0, 160));
   diga(
-    Array.isArray(visoes) && visoes.some((v) => /padr[ãa]o/i.test(v.nome ?? "")),
-    'a visão "Padrão" é nativa do sistema',
+    Array.isArray(visoes) && visoes.every((v) => "criadoPor" in v),
+    "cada visão informa o autor",
     JSON.stringify(visoes?.map((v) => v.nome)),
   );
 

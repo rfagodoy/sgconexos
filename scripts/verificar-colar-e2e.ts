@@ -27,6 +27,7 @@ import { lerDataFlexivel } from "../src/lib/data-hora";
 
 const BASE = process.argv[2] ?? "http://localhost:3100";
 const LOGIN = "e2e-colar";
+const VISAO_TESTE = "vs-e2e-colar";
 const SENHA = "Colar!2026#e2e";
 
 let falhas = 0;
@@ -48,6 +49,25 @@ async function semear() {
     `insert into managed_users (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
      values (@p0, @p1, @p2, @p3, @p4, @p5, 1, 0, 0, @p6, @p6)`,
     [nanoid(), "E2E Colar", "colar@local", LOGIN, hash, perfil.id, new Date()],
+  );
+  // Sem visão aplicada a grade mostra só o ID; o teste precisa de uma coluna de
+  // DATA para abrir o filtro. Uma visão temporária com ela, já aplicada.
+  await execute(`delete from visoes_sistema where id = @p0`, [VISAO_TESTE]);
+  await execute(
+    `insert into visoes_sistema (id, grid_id, nome, config, padrao, ordem, criado_por)
+     values (@p0, 'conexos', @p1, @p2, 0, 9999, @p3)`,
+    [
+      VISAO_TESTE,
+      "e2e colar (temporária)",
+      JSON.stringify({ filters: {}, visibleCols: { id: true, dataInicioGravacao: true } }),
+      LOGIN,
+    ],
+  );
+  await execute(`delete from user_preferences where user_id = @p0`, [LOGIN]);
+  await execute(
+    `insert into user_preferences (id, user_id, [key], value, updated_at)
+     values (@p0, @p1, 'conexos:visao-atual:v1', @p2, sysdatetimeoffset())`,
+    [`${LOGIN}:conexos:visao-atual:v1`, LOGIN, JSON.stringify(VISAO_TESTE)],
   );
 }
 
@@ -412,11 +432,13 @@ try {
   if (await busca.count()) {
     diga((await colarEm(page, busca, "TEXTO-COLADO")) === "TEXTO-COLADO", "busca da grade");
   }
-  const colData = page.getByRole("button", { name: "Início da gravação" }).first();
+  // Pelo id técnico, não pelo rótulo: o nome da coluna é editável (e vale para
+  // todos), o id não muda.
+  const colData = page.locator('th[data-col-id="dataInicioGravacao"]').first();
   if (await colData.count()) {
     await colData.hover();
     await page.waitForTimeout(400);
-    const gatilho = colData.locator("xpath=ancestor::th[1]").getByLabel("Filtrar").first();
+    const gatilho = colData.getByLabel("Filtrar").first();
     await gatilho.click({ force: true, timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(1200);
     const campo = page.locator('input[type="date"]:visible').first();
@@ -435,6 +457,8 @@ try {
 } finally {
   await browser.close();
   await execute(`delete from managed_users where login = @p0`, [LOGIN]).catch(() => {});
+  await execute(`delete from user_preferences where user_id = @p0`, [LOGIN]).catch(() => {});
+  await execute(`delete from visoes_sistema where id = @p0`, [VISAO_TESTE]).catch(() => {});
   await getPool().then((p) => p.close());
 }
 
