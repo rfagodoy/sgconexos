@@ -42,3 +42,21 @@ export const EVENTO_PERMISSOES = "permissoes-alteradas";
  * conexão deixaria bordas fantasmas até o próximo F5.
  */
 export const EVENTO_PRESENCA = "presenca-conexos";
+
+/**
+ * "As colunas da grade de Conexos mudaram — releia."
+ *
+ * Rótulo de coluna nativa, e definição de coluna de usuário, são de TODOS: quem
+ * renomeia "Produto" para "Obra" espera que a equipe veja "Obra" já, não no
+ * próximo F5. Vazio, como o `EVENTO_PERMISSOES`: quem responde o que mudou são
+ * `listarRotulosColunas` e `listarColunasUsuario`, contra o banco.
+ */
+export const EVENTO_COLUNAS = "colunas-alteradas";
+
+/**
+ * Nome do evento de JANELA pelo qual `auth.tsx` repassa avisos do canal para o
+ * resto do cliente. Serve para não abrir um `EventSource` a mais por aba: o
+ * navegador aceita só 6 conexões HTTP/1.1 por endereço, e cada canal SSE ocupa
+ * uma o tempo todo — com três por aba, duas abas abertas já travariam o sistema.
+ */
+export const EVENTO_JANELA_COLUNAS = "sg:colunas-alteradas";

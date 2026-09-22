@@ -34,8 +34,9 @@ export interface ExportCol {
 export type ModoExport = "dados" | "modelo";
 
 /**
- * Linhas em branco formatadas no modelo. É ponto de partida, NÃO teto: a aba do
- * modelo não é protegida, então colar mais linhas por baixo funciona.
+ * Linhas em branco formatadas no modelo. É ponto de partida, NÃO teto: a aba é
+ * protegida, mas a trava de cada coluna é ESTILO DA COLUNA (ver `modelo` em
+ * `buildConexosWorkbook`), então colar mais linhas por baixo continua valendo.
  *
  * Não adianta subir muito este número. Cada célula carrega borda, cor, formato e
  * alinhamento, e a montagem acontece no NAVEGADOR. Medido com ~64 colunas:
@@ -84,12 +85,9 @@ const AVISOS_MODELO: Record<string, string> = {
  * na aba "Dicionário". Elas mostram o que o sistema vai produzir a partir do que
  * for preenchido, e o arquivo passa a ser o retrato completo do registro.
  *
- * "Não editável" aqui não vem da proteção da planilha, e sim do importador:
- * nenhum id de `FORMULAS` existe em `CAMPOS` (import-atualizacao.ts), então o
- * que for digitado nelas é descartado na leitura — `if (!campo) continue`. A
- * aba do modelo é DESPROTEGIDA de propósito (ver o `ws.protect` mais abaixo), e
- * travá-las de verdade exigiria proteger a planilha, o que devolveria o teto de
- * 1.000 linhas que a falta de proteção resolve.
+ * São BLOQUEADAS no Excel (a aba do modelo é protegida). O importador também
+ * as ignora — nenhum id de `FORMULAS` existe em `CAMPOS` (import-atualizacao.ts)
+ * —, então mesmo quem desproteger a aba não consegue gravar nelas.
  */
 export function colunasDoModelo(visiveis: ExportCol[], todas: ExportCol[]): ExportCol[] {
   const presentes = new Set(visiveis.map((c) => c.id));
@@ -380,16 +378,14 @@ function styleHeaderRow(ws: ExcelJS.Worksheet, cols: ExportCol[], modo: ModoExpo
     // `escreverWorkbook`): o aviso de preenchimento quando houver, senão a
     // explicação da fórmula.
     //
-    // Na coluna calculada do MODELO o texto ganha uma linha a mais. A planilha
-    // é desprotegida, então o Excel deixa digitar ali — quem impede é o
-    // importador, que descarta a coluna. Dizer isso evita que alguém preencha
-    // o campo e conclua que o sistema "perdeu" o valor.
+    // Na coluna calculada do MODELO o texto ganha uma linha a mais, dizendo por
+    // que a célula não aceita digitação — sem isso o bloqueio parece defeito.
     const calculadaNoModelo = modo === "modelo" && col.computed === true;
     const base = (modo === "modelo" ? AVISOS_MODELO[col.id] : undefined) ?? notaPlanilha(col.id);
     // `filter(Boolean)`: nem toda coluna calculada tem fórmula em FORMULAS, e
     // sem isso a nota dessas nasceria só com as quebras de linha.
     const nota = calculadaNoModelo
-      ? [base, "Preenchida pelo sistema. O que for digitado aqui é IGNORADO na importação."]
+      ? [base, "BLOQUEADA: calculada pelo sistema a partir das outras colunas."]
           .filter(Boolean)
           .join("\n\n")
       : base;
@@ -646,15 +642,55 @@ export async function buildConexosWorkbook(
   );
   ws.views = [{ state: "frozen", ySplit: 1 }];
 
-  // O MODELO não é protegido — de propósito.
+  // ── MODELO: as calculadas BLOQUEADAS, sem virar teto de 1.000 linhas ──────
   //
-  // A proteção existe para impedir que alguém edite coluna calculada; o modelo
-  // não tem nenhuma, então não sobra o que proteger. E protegê-lo seria pior que
-  // inútil: numa planilha protegida toda célula SEM estilo próprio herda o
-  // `xf[0]`, que é travado, de modo que a área abaixo da última linha formatada
-  // fica intocável. As 1.000 linhas viraram um TETO em vez de um começo, e
-  // colar formatação também cairia (isso exige `formatCells`, que não é
-  // concedido). Sem proteção, estender o modelo é operação comum de Excel.
+  // Por um tempo o modelo saiu desprotegido, e as calculadas eram só pintadas:
+  // numa planilha protegida, toda célula SEM estilo próprio herda o `xf[0]`,
+  // que é travado, e a área abaixo das 1.000 linhas formatadas ficava
+  // intocável — o ponto de partida virava teto.
+  //
+  // A saída é a trava ser ESTILO DA COLUNA (`<col style=…>`). O Excel aplica o
+  // estilo da coluna a toda célula dela que não tenha estilo próprio — inclusive
+  // na linha 5.000 —, então a coluna editável fica aberta até o fim e a
+  // calculada, fechada até o fim. Colar linhas por baixo continua funcionando.
+  if (modo === "modelo") {
+    cols.forEach((col, i) => {
+      // `protection` na coluna propaga para as células que já existem — é o
+      // que queremos nas linhas de dados; o cabeçalho é travado de novo abaixo.
+      ws.getColumn(i + 1).protection = { locked: col.computed === true };
+    });
+    // Cabeçalho e a linha 2 técnica (é por ela que o importador mapeia as
+    // colunas): travados em TODAS as colunas. Apagar um id técnico ali faria a
+    // coluna inteira ser ignorada na importação sem aviso nenhum.
+    for (const n of [1, 2]) {
+      cols.forEach((_c, i) => {
+        ws.getRow(n).getCell(i + 1).protection = { locked: true };
+      });
+    }
+    // Sem senha, como no modo "dados": o bloqueio evita o erro de quem preenche,
+    // não é controle de acesso — e quem desproteger ainda esbarra no importador,
+    // que ignora as calculadas.
+    //
+    // O que continua liberado, e por quê:
+    //   formatCells .... colar dado copiado de outra planilha traz formatação;
+    //                    sem isso o Excel recusa o colar inteiro;
+    //   formatColumns/formatRows .. alargar coluna para ler o que foi digitado;
+    //   insertRows/deleteRows ..... o modelo é para CRESCER (linha nova herda o
+    //                    estilo de coluna: aberta na editável, fechada na calculada);
+    //   sort/autoFilter ........... organizar o que se está preenchendo.
+    ws.protect("", {
+      formatCells: true,
+      formatColumns: true,
+      formatRows: true,
+      insertRows: true,
+      deleteRows: true,
+      sort: true,
+      autoFilter: true,
+      selectLockedCells: true,
+      selectUnlockedCells: true,
+    });
+  }
+
   if (modo === "dados") {
     // `formatColumns`/`formatRows` não são detalhe cosmético: no OOXML esses
     // travamentos vêm LIGADOS por padrão numa planilha protegida, então omiti-los

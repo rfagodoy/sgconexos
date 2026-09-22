@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { setPreference } from "@/lib/preferences/store";
 import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
+import { EVENTO_JANELA_COLUNAS } from "@/lib/eventos/protocolo";
 import { migrarChavesUnificadas } from "./colunas-unificadas";
 
 /**
@@ -64,11 +65,18 @@ export const ENTIDADE_LABEL: Record<EntidadeVinculada, string> = {
 
 /** Override que o usuário pode aplicar a uma coluna NATIVA. */
 export interface NativeOverride {
-  /** Rótulo apresentado ao usuário (não afeta regras). */
+  /**
+   * INERTE — não é mais lido. O rótulo virou de todos (`conexos_colunas_rotulo`,
+   * migração 015) e vive em `ColumnsConfigState.rotulos`. Segue no tipo porque
+   * as preferências antigas ainda o carregam.
+   */
   label?: string;
   /** Tamanho máximo de caracteres — só pode AUMENTAR em relação ao default. */
   maxLength?: number;
-  /** Visibilidade. (A tela mantém um mapa próprio de visibleCols por compat.) */
+  /**
+   * INERTE para a grade: a visibilidade passou a ser da VISÃO. Só é lido uma
+   * vez, para a configuração antiga do usuário virar a "Minha visão".
+   */
   visible?: boolean;
 }
 
@@ -81,9 +89,8 @@ export interface NativeOverride {
  * `user_preferences`, o que deixava o significado do dado com uma pessoa
  * enquanto o dado (em `conexos.custom_fields`) era de todos.
  *
- * `visible` é a exceção: continua sendo de CADA usuário, e é resolvido a partir
- * de `overrides["cf:<nome>"]`, o mesmo mecanismo das colunas nativas. O campo
- * segue aqui, já preenchido, para os consumidores não precisarem saber disso.
+ * `visible` é o override ANTIGO por usuário e não decide mais nada na grade: a
+ * visibilidade passou a ser da visão (ver `_app.conexos.tsx`).
  */
 export interface CustomColumn {
   id: string; // id estável, gerado uma vez (não renomeia)
@@ -107,6 +114,8 @@ export interface CustomColumn {
 export interface ColumnsConfigState {
   overrides: Record<string, NativeOverride>;
   custom: CustomColumn[];
+  /** Rótulo das colunas NATIVAS renomeadas — compartilhado, vem do servidor. */
+  rotulos: Record<string, string>;
 }
 
 /**
@@ -117,15 +126,26 @@ export interface ColumnsConfigState {
  */
 const STORAGE_KEY = "conexos:columns-config:v1";
 
-const VAZIO: ColumnsConfigState = { overrides: {}, custom: [] };
+/** O que vai para a preferência: só o que é de cada pessoa. */
+type Gravado = { overrides: Record<string, NativeOverride> };
+
+const VAZIO: ColumnsConfigState = { overrides: {}, custom: [], rotulos: {} };
+const VAZIO_GRAVADO: Gravado = { overrides: {} };
 
 const listeners = new Set<() => void>();
 // Nasce vazio: o conteúdo chega do banco em `useSincronizarColumnsConfig`, que
 // roda quando as preferências do usuário terminam de carregar.
 let state: ColumnsConfigState = VAZIO;
 
+/**
+ * Último objeto gravado na preferência. O efeito de sincronização compara a
+ * IDENTIDADE com ele para reconhecer o eco da própria escrita e não reaplicá-la.
+ */
+let ultimoGravado: Gravado | null = null;
+
 function persist() {
-  void setPreference(STORAGE_KEY, state);
+  ultimoGravado = { overrides: state.overrides };
+  void setPreference(STORAGE_KEY, ultimoGravado);
 }
 
 /** Definições vindas da tabela (schema compartilhado). */
@@ -152,10 +172,31 @@ export async function recarregarColunasUsuario(): Promise<void> {
   aplicar();
 }
 
-/** Junta o schema (compartilhado) com a visibilidade (de cada usuário). */
+/** Recarrega os rótulos compartilhados das colunas nativas e reemite. */
+export async function recarregarRotulosColunas(): Promise<void> {
+  const { listarRotulosColunas } = await import("./colunas-rotulo-actions");
+  // O `await` fica FORA do literal: `{ ...state, rotulos: await x }` copia o
+  // `state` ANTES de esperar, e a lista de colunas de usuário que chegasse
+  // nesse meio-tempo seria sobrescrita pela antiga (vazia) — elas sumiam da
+  // tela, uma vez sim, outra não.
+  const rotulos = await listarRotulosColunas();
+  state = { ...state, rotulos };
+  emit();
+}
+
+/**
+ * Junta o schema (compartilhado) com a visibilidade (de cada usuário).
+ *
+ * ⚠️ Tem de rodar a CADA mudança de `overrides`, não só quando o schema chega.
+ * `CustomColumn.visible` é uma cópia resolvida; se ninguém a recalcula, o
+ * interruptor da coluna de usuário não se move e a grade não obedece — e todas
+ * as trocas represadas aparecem de uma vez na próxima vez que o schema recarrega
+ * (ao salvar a edição de uma coluna, por exemplo). Era esse o defeito do
+ * "salvei uma e apareceram todas".
+ */
 function aplicar() {
   state = {
-    overrides: state.overrides,
+    ...state,
     custom: definicoes.map((d) => ({
       ...d,
       visible: effectiveVisible(`${CF}${d.technicalName}`, true, state.overrides),
@@ -172,17 +213,31 @@ const CF = "cf:";
  * chamado UMA vez, na tela que usa a configuração de colunas (a de Conexos).
  */
 export function useSincronizarColumnsConfig() {
-  const [doBanco] = usePreferenciaPersistida<ColumnsConfigState>(STORAGE_KEY, VAZIO);
+  const [doBanco] = usePreferenciaPersistida<Gravado>(STORAGE_KEY, VAZIO_GRAVADO);
 
-  // As definições vêm da tabela, não da preferência. Uma vez por montagem.
+  // As definições e os rótulos vêm de tabelas, não da preferência. Uma vez por
+  // montagem.
   useEffect(() => {
     void recarregarColunasUsuario();
+    void recarregarRotulosColunas();
+  }, []);
+
+  // Ao vivo: alguém renomeou, criou ou removeu uma coluna — o servidor avisa
+  // pelo canal de eventos e a grade relê sem precisar de F5.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const reler = () => {
+      void recarregarColunasUsuario();
+      void recarregarRotulosColunas();
+    };
+    window.addEventListener(EVENTO_JANELA_COLUNAS, reler);
+    return () => window.removeEventListener(EVENTO_JANELA_COLUNAS, reler);
   }, []);
 
   useEffect(() => {
     // Identidade igual = foi este store que acabou de gravar; reaplicar
     // dispararia um emit em laço.
-    if (doBanco === state) return;
+    if (doBanco === ultimoGravado) return;
 
     // Rótulos renomeados, visibilidade e tamanho das colunas que viraram uma só
     // seguem indexados pelos ids antigos. Migra na entrada, que é o único ponto
@@ -199,10 +254,11 @@ export function useSincronizarColumnsConfig() {
     // migrado).
     //
     // `doBanco.custom` é IGNORADO: a lista de colunas passou a vir da tabela
-    // (migration 011). O que sobrou da preferência é `overrides` — rótulo,
-    // visibilidade e tamanho, que continuam sendo de cada pessoa. Configurações
+    // (migration 011). O que sobrou da preferência é `overrides` — visibilidade
+    // e tamanho, que continuam sendo de cada pessoa. O `label` que ainda estiver
+    // lá é ignorado: o rótulo virou de todos (migration 015). Configurações
     // antigas seguem com o `custom` gravado, inerte, até a próxima escrita.
-    state = { overrides: migrarChavesUnificadas(doBanco.overrides ?? {}), custom: state.custom };
+    state = { ...state, overrides: migrarChavesUnificadas(doBanco.overrides ?? {}) };
     aplicar();
   }, [doBanco]);
 }
@@ -220,7 +276,7 @@ export function useColumnsConfig(): ColumnsConfigState {
   return useSyncExternalStore(
     subscribe,
     () => state,
-    () => ({ overrides: {}, custom: [] }),
+    () => VAZIO,
   );
 }
 
@@ -236,8 +292,18 @@ export function setNativeOverride(id: string, patch: NativeOverride, defaultMaxL
   }
 
   state = { ...state, overrides: { ...state.overrides, [id]: next } };
+  aplicar();
   persist();
-  emit();
+}
+
+/**
+ * Renomeia uma coluna NATIVA para TODOS os usuários. Exige
+ * `conexos.gerenciar_colunas` no servidor. Rótulo vazio volta ao padrão.
+ */
+export async function setRotuloNativo(id: string, rotulo: string | null): Promise<void> {
+  const { definirRotuloColuna } = await import("./colunas-rotulo-actions");
+  await definirRotuloColuna({ data: { colunaId: id, rotulo } });
+  await recarregarRotulosColunas();
 }
 
 /**
@@ -309,10 +375,10 @@ export async function removeCustomColumn(id: string): Promise<{ conexosComValor:
   return { conexosComValor: r.conexosComValor ?? 0 };
 }
 
-/** Util para a UI: rótulo efetivo (override > default). */
-export function effectiveLabel(id: string, fallback: string, overrides = state.overrides): string {
-  const ov = overrides[id]?.label?.trim();
-  return ov && ov.length > 0 ? ov : fallback;
+/** Util para a UI: rótulo efetivo (renomeado para todos > padrão). */
+export function effectiveLabel(id: string, fallback: string, rotulos = state.rotulos): string {
+  const r = rotulos[id]?.trim();
+  return r && r.length > 0 ? r : fallback;
 }
 
 /** Util para a UI: visibilidade efetiva. */

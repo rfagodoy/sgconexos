@@ -9,7 +9,12 @@ import {
 } from "react";
 import { toast } from "sonner";
 import type { Permissao } from "@/lib/auth/permission-types";
-import { CAMINHO_EVENTOS, EVENTO_PERMISSOES } from "@/lib/eventos/protocolo";
+import {
+  CAMINHO_EVENTOS,
+  EVENTO_COLUNAS,
+  EVENTO_JANELA_COLUNAS,
+  EVENTO_PERMISSOES,
+} from "@/lib/eventos/protocolo";
 
 /**
  * Identidade no CLIENTE — para desenhar a tela, e só.
@@ -158,6 +163,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const fonte = new EventSource(CAMINHO_EVENTOS);
     fonte.addEventListener(EVENTO_PERMISSOES, () => void revalidar());
+    // Repassado pela JANELA a quem se interessar (o store de colunas), em vez de
+    // cada interessado abrir o seu canal — ver `EVENTO_JANELA_COLUNAS`.
+    fonte.addEventListener(EVENTO_COLUNAS, () =>
+      window.dispatchEvent(new Event(EVENTO_JANELA_COLUNAS)),
+    );
     fonte.onerror = () => {
       // Queda é esperada (suspensão, troca de rede, reinício do servidor). O
       // próprio EventSource tenta de novo; o intervalo abaixo cobre a espera.

@@ -474,7 +474,7 @@ CREATE TABLE managed_users (
    é schema COMPARTILHADO, porque o dado que elas descrevem (conexos.custom_fields)
    é global. Vivia em `user_preferences`, o que deixava o significado do dado com
    uma pessoa só. O que continua sendo de cada usuário (visibilidade, ordem,
-   largura, rótulo sobrescrito) segue na preferência, igual às colunas nativas.
+   largura) segue na preferência, igual às colunas nativas.
    Ver migrations/011-colunas-usuario.sql. */
 
 CREATE TABLE conexos_colunas_usuario (
@@ -490,6 +490,17 @@ CREATE TABLE conexos_colunas_usuario (
   criado_em      DATETIMEOFFSET NOT NULL CONSTRAINT df_colunas_usuario_criado DEFAULT SYSDATETIMEOFFSET(),
   criado_por     NVARCHAR(200)  NULL,
   atualizado_em  DATETIMEOFFSET NULL,
+  atualizado_por NVARCHAR(200)  NULL
+);
+
+/* Rótulo das colunas NATIVAS renomeadas no gerenciador. É o nome da coluna
+   para a equipe inteira — ficava na preferência de quem renomeou, e cada pessoa
+   via a coluna com um nome. Ver migrations/015-colunas-rotulo.sql. */
+
+CREATE TABLE conexos_colunas_rotulo (
+  coluna_id      NVARCHAR(150)  NOT NULL CONSTRAINT pk_conexos_colunas_rotulo PRIMARY KEY,
+  rotulo         NVARCHAR(450)  NOT NULL,
+  atualizado_em  DATETIMEOFFSET NOT NULL CONSTRAINT df_colunas_rotulo_atualizado DEFAULT SYSDATETIMEOFFSET(),
   atualizado_por NVARCHAR(200)  NULL
 );
 

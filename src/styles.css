@@ -136,9 +136,25 @@
   --mesh-1: oklch(0.70 0.14 252 / 0.52);
   --mesh-2: oklch(0.80 0.10 214 / 0.44);
   --mesh-3: oklch(0.86 0.08 62 / 0.44);
+
+  /* Presença na grade de Conexos: uma cor por pessoa, pela ordem de chegada
+     (ver `corDaPresenca`). Dessaturadas de propósito — marcam quem está onde
+     sem disputar atenção com os dados. */
+  --presenca-1: #7a70a6;
+  --presenca-2: #a2855b;
+  --presenca-3: #5b8a84;
+  --presenca-4: #a56c86;
+  --presenca-5: #6479a6;
+  --presenca-6: #7b8a5c;
 }
 
 .dark {
+  --presenca-1: #9a91c8;
+  --presenca-2: #c2a57a;
+  --presenca-3: #7fb0a9;
+  --presenca-4: #c58ea7;
+  --presenca-5: #8a9cc8;
+  --presenca-6: #a0ae80;
   --background: oklch(0.129 0.042 264.695);
   --foreground: oklch(0.984 0.003 247.858);
   --card: oklch(0.208 0.042 265.755);

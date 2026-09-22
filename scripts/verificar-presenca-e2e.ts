@@ -157,10 +157,23 @@ try {
   // ── 1. Os dois chegam na grade ─────────────────────────────────────────────
   await chamarA<Resp<EstadoResp>>(PRES, "sincronizarPresenca", { celula: null });
   const chegadaB = await chamarB<Resp<EstadoResp>>(PRES, "sincronizarPresenca", { celula: null });
+  // Confere os DOIS pelo nome, e não "exatamente 2": quem estiver com a grade
+  // aberta de verdade no mesmo servidor (o desenvolvedor, por exemplo) também
+  // aparece na lista, e o teste não pode depender de ninguém mais estar lá.
+  const presentes = (chegadaB.valor?.estado.pessoas ?? []) as {
+    nome: string;
+    cor?: number;
+  }[];
+  const ana = presentes.find((p) => p.nome === USUARIOS[0].nome);
+  const bruno = presentes.find((p) => p.nome === USUARIOS[1].nome);
+  diga(!!ana && !!bruno, "os dois aparecem como presentes", JSON.stringify(presentes));
+  // A cor sai do servidor pela ordem de chegada — a primeira livre. Antes era um
+  // hash do id sobre 6 cores, e duas pessoas caíam na mesma com frequência.
+  const cores = presentes.map((p) => p.cor);
   diga(
-    (chegadaB.valor?.estado.pessoas.length ?? 0) === 2,
-    "os dois aparecem como presentes",
-    JSON.stringify(chegadaB.valor?.estado.pessoas),
+    presentes.length <= 6 && new Set(cores).size === cores.length,
+    "cada presente tem uma cor diferente",
+    JSON.stringify(cores),
   );
 
   // ── 2. Ana entra numa célula ───────────────────────────────────────────────

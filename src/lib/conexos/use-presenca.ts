@@ -12,7 +12,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CAMINHO_EVENTOS, EVENTO_PRESENCA } from "@/lib/eventos/protocolo";
 import { sincronizarPresenca, sairDaPresenca } from "./presenca-actions";
-import { chaveDaCelula, type CelulaOcupada, type EstadoPresenca } from "./presenca-tipos";
+import {
+  chaveDaCelula,
+  corDaPresenca,
+  type CelulaOcupada,
+  type EstadoPresenca,
+  type PessoaNaTela,
+} from "./presenca-tipos";
 
 const VAZIO: EstadoPresenca = { celulas: [], pessoas: [] };
 
@@ -36,15 +42,24 @@ function lerEstado(cru: string): EstadoPresenca | null {
     if (!v || typeof v !== "object") return null;
     const o = v as Partial<EstadoPresenca>;
     if (!Array.isArray(o.celulas) || !Array.isArray(o.pessoas)) return null;
-    return { celulas: o.celulas, pessoas: o.pessoas };
+    // `cor` fora do formato vira 0 em vez de derrubar o evento: é enfeite.
+    const pessoas = o.pessoas.map((p) => ({
+      ...p,
+      cor: Number.isInteger(p?.cor) ? p.cor : 0,
+    }));
+    return { celulas: o.celulas, pessoas };
   } catch {
     return null;
   }
 }
 
 export interface Presenca {
-  /** Quem está com a grade aberta, EU incluído — alimenta os avatares. */
-  pessoas: { userId: string; nome: string }[];
+  /** Quem está com a grade aberta, EU incluído, na ordem de chegada. */
+  pessoas: PessoaNaTela[];
+  /** A cor (valor CSS) de uma pessoa — a mesma no avatar e na borda da célula. */
+  corDe: (userId: string) => string;
+  /** A célula em que a pessoa está agora, se estiver em alguma. */
+  celulaDe: (userId: string) => CelulaOcupada | null;
   /** Quem está nesta célula, se for OUTRA pessoa. `null` quando está livre. */
   donoDaCelula: (conexoId: string, colId: string) => CelulaOcupada | null;
   /** Entrei numa célula. Devolve `false` se ela já era de outra pessoa. */
@@ -202,5 +217,24 @@ export function usePresenca(ativo: boolean): Presenca {
     void subir(null);
   }, [subir]);
 
-  return { pessoas: estado.pessoas, donoDaCelula, entrar, sair, meuId, ligado };
+  const corDe = useCallback(
+    (userId: string) => corDaPresenca(estado.pessoas.find((p) => p.userId === userId)?.cor ?? 0),
+    [estado.pessoas],
+  );
+
+  const celulaDe = useCallback(
+    (userId: string) => estado.celulas.find((c) => c.userId === userId) ?? null,
+    [estado.celulas],
+  );
+
+  return {
+    pessoas: estado.pessoas,
+    corDe,
+    celulaDe,
+    donoDaCelula,
+    entrar,
+    sair,
+    meuId,
+    ligado,
+  };
 }

@@ -161,6 +161,12 @@ function lerTotalizadas(v: GridPrefs["totalizadas"]): Record<string, Agregado> |
 export interface ColumnDef<T> {
   id: string;
   header: string;
+  /**
+   * O nome ORIGINAL da coluna, quando `header` traz um rótulo renomeado no
+   * gerenciador. É o "voltar ao nome original" — sem ele, o gerenciador
+   * tomaria o nome renomeado pelo original.
+   */
+  headerPadrao?: string;
   type: ColumnType;
   accessor: (row: T) => unknown;
   width?: number;
@@ -261,7 +267,10 @@ export interface DataTableProps<T> {
    */
   presenca?: {
     /** Quem está nesta célula, quando for OUTRA pessoa. */
-    donoDaCelula: (rowId: string, colId: string) => { nome: string; userId: string } | null;
+    donoDaCelula: (
+      rowId: string,
+      colId: string,
+    ) => { nome: string; userId: string; desde?: number } | null;
     /** Reserva a célula para mim. `false` = alguém chegou antes; não abra o editor. */
     entrar: (rowId: string, colId: string) => Promise<boolean>;
     /** Larguei a célula. */
@@ -331,6 +340,14 @@ export interface DataTableProps<T> {
    * filtrado inteiro só o backend pode dar.
    */
   onTotalizadasChange?: (porColuna: Record<string, Agregado>) => void;
+  /**
+   * Larguras CONTROLADAS por quem usa a tabela (id → px). Com `onLargurasChange`
+   * presente, a tabela deixa de guardar a largura na preferência dela e passa a
+   * obedecer estas — é como a grade de Conexos faz a largura pertencer à VISÃO.
+   * Sem ele, vale a preferência por `gridId`, como sempre.
+   */
+  larguras?: Record<string, number>;
+  onLargurasChange?: (larguras: Record<string, number>) => void;
 }
 
 // ─── FORMATADORES ────────────────────────────────────────────────────────────
@@ -370,6 +387,16 @@ const fmtDate = (s: unknown) => {
 };
 
 const fmtText = (s: unknown) => (s == null || s === "" ? "—" : String(s));
+
+/** "Rafael Godoy está editando desde 14:32" — o tooltip da célula ocupada. */
+function textoOcupante(o: { nome: string; desde?: number }): string {
+  if (!o.desde) return `${o.nome} está editando esta célula`;
+  const hora = new Date(o.desde).toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return `${o.nome} está editando desde ${hora}`;
+}
 
 export function defaultFormatter(type: ColumnType, v: unknown, decimals?: number): string {
   switch (type) {
@@ -976,6 +1003,8 @@ export function DataTable<T>({
   onVisibleRangeChange,
   onServerChange,
   gridId,
+  larguras: largurasControladas,
+  onLargurasChange,
   onTotalizadasChange,
 }: DataTableProps<T>) {
   const selectionEnabled = !!onSelectedChange;
@@ -1000,6 +1029,10 @@ export function DataTable<T>({
   );
 
   const densidade = prefs.densidade ?? "media";
+
+  const larguras = onLargurasChange ? (largurasControladas ?? {}) : prefs.larguras;
+  const gravarLarguras = (l: Record<string, number>) =>
+    onLargurasChange ? onLargurasChange(l) : setPrefs({ larguras: l });
   const alturaLinha = DENSIDADES[densidade].linha;
 
   // Largura: a preferência do usuário vence a da definição da coluna. Durante o
@@ -1012,14 +1045,14 @@ export function DataTable<T>({
     // colunas fixas de quem nunca arrastou nada.
     (col: ColumnDef<T>, padrao = 140) =>
       (arrastando?.colId === col.id ? arrastando.largura : undefined) ??
-      prefs.larguras?.[col.id] ??
+      larguras?.[col.id] ??
       col.width ??
       padrao,
-    [arrastando, prefs.larguras],
+    [arrastando, larguras],
   );
   /** Largura definida pelo usuário: a coluna passa a ser EXATAMENTE isto. */
   const temLarguraManual = (col: ColumnDef<T>) =>
-    arrastando?.colId === col.id || prefs.larguras?.[col.id] != null;
+    arrastando?.colId === col.id || larguras?.[col.id] != null;
 
   // Totalizadores escolhidos pelo usuário: colId → agregado. Sem escolha
   // gravada valem os padrões da definição das colunas (`col.totalizer`, soma).
@@ -1707,7 +1740,7 @@ export function DataTable<T>({
                         // Só grava se de fato mudou: um clique seco na alça não
                         // deve criar preferência para a coluna.
                         if (w !== inicioW) {
-                          setPrefs({ larguras: { ...(prefs.larguras ?? {}), [col.id]: w } });
+                          gravarLarguras({ ...(larguras ?? {}), [col.id]: w });
                         }
                       };
                       alvo.addEventListener("pointermove", mover);
@@ -1717,9 +1750,12 @@ export function DataTable<T>({
                     onDoubleClick={(e) => {
                       // Duplo clique devolve a largura original da coluna.
                       e.stopPropagation();
-                      const { [col.id]: _removida, ...resto } = prefs.larguras ?? {};
+                      // Sem largura ajustada não há o que devolver — e gravar
+                      // "nada mudou" pediria visão nova numa visão do sistema.
+                      if (larguras?.[col.id] == null) return;
+                      const { [col.id]: _removida, ...resto } = larguras ?? {};
                       void _removida;
-                      setPrefs({ larguras: resto });
+                      gravarLarguras(resto);
                     }}
                   />
                 </th>
@@ -1835,7 +1871,9 @@ export function DataTable<T>({
                           // pior que não dizer nada.
                           isSalvando && "bg-primary/5 ring-1 ring-inset ring-primary/30",
                         )}
-                        title={ocupante ? `${ocupante.nome} está editando esta célula` : undefined}
+                        // O nome só aparece quando se PERGUNTA (passar o
+                        // mouse): na célula fica apenas a borda fina.
+                        title={ocupante ? textoOcupante(ocupante) : undefined}
                         style={{
                           minWidth: larguraDe(col),
                           width: temLarguraManual(col)
@@ -1850,11 +1888,11 @@ export function DataTable<T>({
                           // userId), não tokens do tema — não há classe do
                           // Tailwind que as cubra sem uma lista fixa que sairia
                           // de sincronia com a paleta.
+                          // Só a borda de 1 px, sem fundo nem etiqueta: a
+                          // presença marca o lugar sem disputar atenção com o
+                          // valor da célula.
                           ...(ocupante
-                            ? {
-                                boxShadow: `inset 0 0 0 2px ${presenca!.corDe(ocupante.userId)}`,
-                                backgroundColor: `${presenca!.corDe(ocupante.userId)}14`,
-                              }
+                            ? { boxShadow: `inset 0 0 0 1px ${presenca!.corDe(ocupante.userId)}` }
                             : null),
                         }}
                         onClick={(e) => {
@@ -1949,25 +1987,6 @@ export function DataTable<T>({
                               isNumeric && "justify-end",
                             )}
                           >
-                            {/*
-                              O nome de quem ocupa, DENTRO da célula e à
-                              esquerda do valor.
-                              Não é uma etiqueta flutuante por cima da borda:
-                              a grade é virtualizada e tem `overflow: hidden`
-                              em cada célula, então algo posicionado para fora
-                              seria simplesmente cortado — e, se não fosse,
-                              mudaria a altura da linha e faria o virtualizador
-                              reposicionar tudo abaixo.
-                            */}
-                            {ocupante && (
-                              <span
-                                className="mr-1.5 shrink-0 rounded px-1 py-px text-[9px] font-semibold leading-none text-white"
-                                style={{ backgroundColor: presenca!.corDe(ocupante.userId) }}
-                                title={`${ocupante.nome} está editando esta célula`}
-                              >
-                                {ocupante.nome.split(/\s+/)[0]}
-                              </span>
-                            )}
                             {isSalvando && (
                               <Loader2
                                 className="mr-1.5 h-3 w-3 shrink-0 animate-spin text-primary"

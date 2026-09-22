@@ -5,8 +5,9 @@
  *   "dados"  — atualizar registros existentes: toda linha com ID, nenhuma linha
  *              em branco, calculadas presentes e bloqueadas, planilha protegida.
  *   "modelo" — incluir registros novos: nenhuma linha de dados, nenhuma coluna
- *              calculada, as obrigatórias presentes e destacadas, e — o ponto
- *              mais importante — SEM proteção, para o usuário poder estender.
+ *              calculada, as obrigatórias presentes e destacadas, as calculadas
+ *              BLOQUEADAS — e, o ponto delicado, a proteção NÃO pode virar teto:
+ *              colar formatação e inserir linhas continuam liberados.
  *
  * Rode com:  npx tsx scripts/verificar-planilha-export.ts
  *
@@ -183,10 +184,14 @@ console.log('\nMODO "modelo" — arquivo para INCLUIR\n');
   diga(!/<v>/.test(linha3), "nenhuma linha de dados, mesmo recebendo linhas", linha3.slice(0, 80));
   diga(rows.length === 2 + 1000, "1.000 linhas em branco formatadas", `${rows.length - 2} linhas`);
 
+  // Protegida (as calculadas bloqueiam), mas SEM virar teto: no OOXML o
+  // atributo em "0" LIBERA a ação. Colar com formatação exige `formatCells`, e
+  // estender o modelo exige `insertRows`.
+  const p = protecao(a.sheet);
   diga(
-    protecao(a.sheet) === "",
-    "SEM proteção — dá para colar formatação e estender abaixo da última linha",
-    protecao(a.sheet),
+    /sheet="1"/.test(p) && /formatCells="0"/.test(p) && /insertRows="0"/.test(p),
+    "protegida, mas dá para colar formatação e inserir linhas",
+    p,
   );
   diga(a.dicionario.length > 0, "aba Dicionário presente (explica as calculadas)");
 
@@ -196,12 +201,12 @@ console.log('\nMODO "modelo" — arquivo para INCLUIR\n');
     "notas de preenchimento presentes (obrigatórias e coluna ID)",
   );
   diga(
-    a.comentarios.includes("IGNORADO na importação"),
-    "coluna calculada avisa que o que for digitado é descartado",
+    a.comentarios.includes("BLOQUEADA"),
+    "coluna calculada avisa, no cabeçalho, que está bloqueada",
   );
 
-  // A garantia REAL de "não editável" não vem do Excel — a aba é desprotegida
-  // de propósito. Vem daqui: nenhuma coluna calculada existe no mapa de escrita
+  // O bloqueio do Excel se desfaz com "Desproteger planilha". A garantia de
+  // que nada é gravado vem daqui: nenhuma coluna calculada existe no mapa de escrita
   // da importação, então o valor digitado nelas não tem para onde ir.
   const graváveis = Object.keys(FORMULAS).filter((id) => id in CAMPOS);
   diga(
