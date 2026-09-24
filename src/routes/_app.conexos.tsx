@@ -364,14 +364,6 @@ function fmtBytes(n?: number): string {
 // evita estourar o corpo do POST e inchar o banco. Ajuste conforme necessário.
 const CARGA_ARQUIVO_CAP_BYTES = 25 * 1024 * 1024;
 
-/** SHA-256 (hex) de um ArrayBuffer via Web Crypto — impressão digital da carga. */
-async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", buffer);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
 /** ArrayBuffer → base64 (em blocos, p/ não estourar a pilha em arquivos grandes). */
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -2568,18 +2560,42 @@ function ConexosPage() {
   // Cronômetro (diagnóstico): tempo de leitura da planilha e de listConexos,
   // exibidos junto do tempo de aplicar no toast final.
   const importTimingRef = useRef({ readMs: 0, listMs: 0 });
-  // Arquivo da carga capturado na leitura (nome, tamanho, hash e bytes) — usado
-  // ao gravar o log de auditoria e guardar a planilha para download posterior.
+  // Arquivo da carga capturado na leitura (nome, tamanho e bytes) — usado ao
+  // gravar o log de auditoria e guardar a planilha para download posterior.
+  //
+  // ⚠️ NÃO calcule o hash aqui. Havia um `sha256Hex` por `crypto.subtle`, que só
+  // existe em CONTEXTO SEGURO (HTTPS ou localhost). Na instalação do cliente,
+  // acessada por `http://servidor:3000`, `crypto.subtle` é `undefined` e a
+  // chamada estourava ANTES do upload — derrubando toda a importação com a
+  // mensagem genérica de "falha ao enviar". Em dev nunca aparecia, porque
+  // `http://localhost` é contexto seguro. E o hash nem era usado: quem grava a
+  // impressão digital da carga é o servidor, em `enviarPlanilhaImportacao`.
   const importFileRef = useRef<{
     name: string;
     size: number;
-    hashHex: string;
     buffer: ArrayBuffer;
   } | null>(null);
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     e.target.value = "";
+
+    // Recusa AQUI, antes de subir megabytes para o servidor só para ele falhar
+    // na abertura. O caso real é o .xls antigo: o usuário exporta do sistema
+    // legado, escolhe o arquivo, espera o envio e recebe um erro que não
+    // menciona o formato. Esta mensagem diz o que fazer.
+    if (!/\.xlsx$/i.test(file.name)) {
+      const ext = file.name.includes(".") ? (file.name.split(".").pop() ?? "").toLowerCase() : "";
+      toast.error(
+        `"${file.name}" não é um arquivo .xlsx` +
+          (ext ? ` (é .${ext})` : "") +
+          ". A importação lê apenas planilhas do Excel no formato .xlsx — abra o " +
+          "arquivo no Excel e use Salvar como → Pasta de Trabalho do Excel (.xlsx).",
+        { duration: 15000 },
+      );
+      return;
+    }
+
     const mb = (file.size / 1024 / 1024).toFixed(1);
     const tid = toast.loading(`Enviando planilha "${file.name}" (${mb} MB) para o servidor…`);
     try {
@@ -2593,7 +2609,6 @@ function ConexosPage() {
       importFileRef.current = {
         name: file.name,
         size: file.size,
-        hashHex: await sha256Hex(buffer),
         buffer,
       };
 
@@ -2633,8 +2648,15 @@ function ConexosPage() {
     } catch (err) {
       toast.dismiss(tid);
       console.error("[import] falha ao processar planilha:", err);
+      // O detalhe VAI para a tela de propósito. Sem ele, qualquer falha aqui —
+      // arquivo, rede, permissão, banco — vira a mesma frase, e quem está na
+      // instalação do cliente não tem como saber qual das quatro aconteceu sem
+      // abrir o log do servidor.
+      const detalhe = err instanceof Error ? err.message : String(err ?? "");
       toast.error(
-        "Falha ao enviar a planilha para o servidor. Verifique o arquivo e tente novamente.",
+        "Falha ao enviar a planilha para o servidor. Verifique o arquivo e tente novamente." +
+          (detalhe ? ` (detalhe: ${detalhe})` : ""),
+        { duration: 15000 },
       );
     }
   };
@@ -3031,10 +3053,18 @@ function ConexosPage() {
               </TooltipProvider>
             )}
 
+            {/*
+              Só .xlsx. O leitor do servidor é `ExcelJS.stream.xlsx`, que abre um
+              zip — o .xls antigo (OLE2) estoura com "invalid signature:
+              0xe011cfd0". Oferecê-lo aqui era convidar o usuário a um erro que
+              a tela não sabia explicar. O `accept` é só uma DICA do navegador
+              (dá para escolher "todos os arquivos"), por isso `handleImportFile`
+              confere a extensão de novo antes de enviar.
+            */}
             <input
               ref={fileInputRef}
               type="file"
-              accept=".xlsx,.xls"
+              accept=".xlsx"
               className="hidden"
               onChange={handleImportFile}
             />
