@@ -2826,6 +2826,33 @@ function ConexosPage() {
     })();
   };
 
+  /**
+   * Volta a tela ao estado SALVO da visão, jogando fora o que foi mexido e não
+   * gravado — o "cancelar" do "(alterada)".
+   *
+   * Não precisa de servidor nem de banco: o estado salvo já está em memória, em
+   * `visaoEmUso` (derivado de `visoesSistema`, que o evento ao vivo recarrega).
+   * Por isso o descarte volta para a versão MAIS RECENTE da visão, e não para
+   * como ela estava quando a pessoa a aplicou — que é o comportamento certo se
+   * outra pessoa a alterou nesse meio-tempo.
+   *
+   * Vale para QUALQUER pessoa, inclusive quem não pode alterar a visão:
+   * descartar joga fora apenas o rascunho de quem está na tela.
+   *
+   * ⚠️ Não restaura totalizadores, densidade nem ordenação — esses três não
+   * fazem parte da visão, ficam na preferência de grade de cada usuário.
+   */
+  const descartarAlteracoesDaVisao = () => {
+    const base = visaoEmUso ?? visaoPadraoSistema;
+    const l = base ? layoutDaVisao(base) : layoutSemVisao;
+    const f = (base?.filters ?? {}) as Record<string, FilterValue | undefined>;
+    setEdicao(null);
+    setPendente(null);
+    setFilters(f);
+    setAplicadaComo(base ? retrato(f, l) : null);
+    setMenuVisoesAberto(false);
+  };
+
   const carregarVisao = (v: VisaoSistema) => {
     const filtros = v.filters as Record<string, FilterValue | undefined>;
     setFilters(filtros);
@@ -2872,6 +2899,22 @@ function ConexosPage() {
     () => aplicadaComo !== null && retrato(filters, layout) !== aplicadaComo,
     [aplicadaComo, filters, layout],
   );
+
+  /**
+   * Nome de quem criou a visão na tela, para dizer de quem ela é quando não dá
+   * para gravar por cima. `null` quando é a própria pessoa ou quando não há
+   * nome a exibir.
+   *
+   * `criadoPorNome` vem de um join com os usuários, então a visão "Padrão" —
+   * cujo `criado_por` é a marca da migração 013, e não o login de ninguém — cai
+   * naturalmente em `null`. É o que evita a tela anunciar "esta visão é de
+   * migração 013".
+   */
+  const donoDaVisaoEmUso = useMemo(() => {
+    if (!visaoEmUso) return null;
+    if (user?.username && visaoEmUso.criadoPor === user.username) return null;
+    return visaoEmUso.criadoPorNome ?? null;
+  }, [visaoEmUso, user?.username]);
 
   /**
    * Menu de visões: todas são de todos. A inicial vem primeiro (é por onde
@@ -3109,7 +3152,7 @@ function ConexosPage() {
                       {visaoAlterada && (
                         <span
                           className="ml-1 shrink-0 text-muted-foreground"
-                          title="Os filtros, as colunas ou a ordem mudaram depois que esta visão foi aplicada. Use “Salvar alterações” no menu para guardar o estado atual."
+                          title="Os filtros, as colunas ou a ordem mudaram depois que esta visão foi aplicada. No menu, use “Salvar alterações” para guardar o estado atual, ou “Descartar alterações” para voltar ao que estava salvo."
                         >
                           (alterada)
                         </span>
@@ -3161,7 +3204,7 @@ function ConexosPage() {
                           ? "· inicial"
                           : v.criadoPor === user?.username
                             ? "· sua"
-                            : `· ${(v.criadoPorNome ?? v.criadoPor ?? "").split(/s+/)[0]}`}
+                            : `· ${(v.criadoPorNome ?? v.criadoPor ?? "").split(/\s+/)[0]}`}
                       </span>
                     </button>
                     {/* Lixeira só para quem pode apagar: quem criou, ou um
@@ -3179,6 +3222,33 @@ function ConexosPage() {
                   </div>
                 ))}
                 <DropdownMenuSeparator />
+                {/*
+                  Visão de outra pessoa: o "Salvar alterações" não aparece — e
+                  sumir CALADO parecia defeito ("mexi e agora não tenho onde
+                  salvar"). A tarja diz de quem é a visão e qual é a saída.
+                  Também cobre quem não pode criar visão: para essa pessoa o
+                  ajuste é mesmo temporário, e é melhor dizer isso do que
+                  deixá-la procurar um botão que não existe.
+
+                  A regra aqui é o espelho da que o SERVIDOR cobra em
+                  `atualizarVisao` (403 para quem não é o autor nem
+                  administrador) — as duas têm de andar juntas.
+                */}
+                {visaoAtual && visaoTravada && visaoAlterada && (
+                  <div className="mx-1 mb-1 rounded-md border border-amber-300/60 bg-amber-50 px-2 py-1.5 text-[11px] leading-relaxed text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
+                    {donoDaVisaoEmUso ? (
+                      <>
+                        Esta visão é de <span className="font-medium">{donoDaVisaoEmUso}</span>.
+                        Você pode usá-la e ajustá-la na tela, mas não gravar por cima.
+                      </>
+                    ) : (
+                      <>Esta visão não é sua, então não dá para gravar por cima.</>
+                    )}{" "}
+                    {podeCriarVisao
+                      ? "Para guardar seus ajustes, salve como uma visão nova."
+                      : "Seus ajustes valem só nesta tela e somem ao trocar de visão."}
+                  </div>
+                )}
                 {visaoAtual && !visaoTravada && visaoAlterada && (
                   <button
                     type="button"
@@ -3187,6 +3257,19 @@ function ConexosPage() {
                   >
                     <Save className="h-3 w-3" />
                     <span className="truncate">Salvar alterações em “{visaoAtual.nome}”</span>
+                  </button>
+                )}
+                {/* Descartar não depende de permissão NENHUMA: joga fora só o
+                    rascunho de quem está na tela, e é justamente quem não pode
+                    salvar que mais precisa dele. */}
+                {visaoAtual && visaoAlterada && (
+                  <button
+                    type="button"
+                    onClick={descartarAlteracoesDaVisao}
+                    className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-muted"
+                  >
+                    <Undo2 className="h-3 w-3" />
+                    <span className="truncate">Descartar alterações</span>
                   </button>
                 )}
                 {/* Criar visão é para quem gerencia colunas: ela passa a valer
