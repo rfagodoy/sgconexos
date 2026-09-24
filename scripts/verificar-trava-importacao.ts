@@ -107,10 +107,10 @@ console.log("TRAVA DE IMPORTAÇÃO\n");
 {
   await limpar();
   await tomar(`${PREFIXO}aplicando`, "Quem aplica");
-  await execute(
-    `update conexos_import set status = 'APLICANDO', trava_ate = @p1 where id = @p0`,
-    [`${PREFIXO}aplicando`, TRAVA_SEM_FIM],
-  );
+  await execute(`update conexos_import set status = 'APLICANDO', trava_ate = @p1 where id = @p0`, [
+    `${PREFIXO}aplicando`,
+    TRAVA_SEM_FIM,
+  ]);
   const passou = await tomar(`${PREFIXO}durante-aplicacao`, "Intruso");
   diga(!passou, "ninguém importa durante uma aplicação");
 
@@ -132,10 +132,9 @@ console.log("TRAVA DE IMPORTAÇÃO\n");
 {
   await limpar();
   await tomar(`${PREFIXO}antiga`, "Antiga");
-  await execute(
-    `update conexos_import set status = 'APLICADA', trava_ate = null where id = @p0`,
-    [`${PREFIXO}antiga`],
-  );
+  await execute(`update conexos_import set status = 'APLICADA', trava_ate = null where id = @p0`, [
+    `${PREFIXO}antiga`,
+  ]);
   const passou = await tomar(`${PREFIXO}nova`, "Nova");
   diga(passou, "carga já aplicada fica no histórico e não trava");
 }
