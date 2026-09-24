@@ -40,7 +40,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { toast } from "sonner";
@@ -144,13 +143,15 @@ export function ColumnsManagerButton({ aberto, onAbertoChange, ...props }: Props
             Inclua, altere ou oculte colunas exibidas na tela de Manutenção de Conexos. Para
             reordenar, digite o número da posição desejada na coluna "Ordem" e tecle Enter (as
             demais colunas são renumeradas automaticamente) — ou use as setas para mover de uma em
-            uma. A numeração conta apenas as colunas VISÍVEIS, na mesma contagem da grade; colunas
-            ocultas aparecem com "—" e guardam sua posição para quando forem reexibidas. As colunas
-            (quais aparecem, a ordem, as fixadas e as larguras) pertencem à visão em uso: numa visão
-            do sistema (como a Padrão) elas são as mesmas para todos, e qualquer alteração pede para
-            salvar uma visão sua; numa visão sua, a alteração a deixa “(alterada)” até você salvar.
-            Renomear uma coluna vale para todos os usuários e não altera fórmulas nem regras
-            internas — o sistema sempre usa o nome técnico estável.
+            uma. A ordenação é ÚNICA: as colunas criadas por usuários entram no meio das nativas, e
+            as colunas ocultas também ocupam posição — assim elas já ficam no lugar certo para
+            quando forem exibidas. Por isso a numeração conta TODAS as colunas, e não só as
+            visíveis: havendo uma oculta antes dela, a coluna de número 5 não é a quinta da grade.
+            As colunas (quais aparecem, a ordem, as fixadas e as larguras) pertencem à visão em uso:
+            numa visão do sistema (como a Padrão) elas são as mesmas para todos, e qualquer
+            alteração pede para salvar uma visão sua; numa visão sua, a alteração a deixa
+            “(alterada)” até você salvar. Renomear uma coluna vale para todos os usuários e não
+            altera fórmulas nem regras internas — o sistema sempre usa o nome técnico estável.
           </DialogDescription>
         </DialogHeader>
         <ColumnsManager {...props} />
@@ -189,55 +190,56 @@ function ColumnsManager({
   const isCustomKey = (key: string) => key.startsWith("cf:");
   const visivel = useCallback((k: string) => colunaVisivel?.(k) ?? true, [colunaVisivel]);
 
-  // ── NUMERAÇÃO: conta só o que aparece na grade ────────────────────────────
+  // ── NUMERAÇÃO: uma ordem só, cobrindo TODAS as colunas ────────────────────
   //
-  // Antes a posição era o índice em TODAS as colunas, ocultas inclusive. Como a
-  // grade só desenha as visíveis, o número digitado aqui não correspondia à
-  // posição na tela — pedir "73" numa base com 32 colunas ocultas antes dela
-  // colocava a coluna em outro lugar, e o usuário via o sistema desobedecendo.
-  // Agora a numeração é a mesma que se conta na tela.
+  // A posição conta todas as colunas: nativas, do usuário e também as OCULTAS.
   //
-  // A ORDEM persistida continua cobrindo todas as colunas: as ocultas mantêm
-  // sua posição relativa e voltam ao lugar certo quando reexibidas. Só a
-  // NUMERAÇÃO mudou de referência.
-  const visiveisNonId = useMemo(
-    () => keys.filter((k) => k !== "id" && visivel(k)),
-    [keys, visivel],
-  );
+  // Isto é uma troca consciente. Antes a numeração contava só as visíveis, para
+  // bater com o que se enxerga na grade; o preço era a coluna oculta não ter
+  // número nenhum (aparecia "—") nem poder ser posicionada. Como posicionar a
+  // oculta é justamente o que permite deixá-la pronta para o dia em que for
+  // exibida, a referência passou a ser a ordem completa. O efeito colateral,
+  // aceito: havendo uma coluna oculta antes dela, a coluna de número 5 não é a
+  // quinta da grade.
+  const nonId = useMemo(() => keys.filter((k) => k !== "id"), [keys]);
 
-  /** Posição exibida: 1 = "id"; 0 = coluna oculta (não tem lugar na grade). */
+  /** Posição exibida: 1 = "id" (fixa); as demais seguem a ordem completa. */
   const positionOf = (key: string) => {
     if (key === "id") return 1;
-    if (!visivel(key)) return 0;
-    return visiveisNonId.indexOf(key) + 2;
+    const i = nonId.indexOf(key);
+    return i === -1 ? 0 : i + 2;
   };
-
-  /** Lista sobre a qual a coluna se move: mesma aba E mesma visibilidade. */
-  const listaDe = (key: string) =>
-    keys.filter(
-      (k) => k !== "id" && isCustomKey(k) === isCustomKey(key) && visivel(k) === visivel(key),
-    );
 
   /**
-   * Reinsere `key` de modo que ela passe a ocupar `alvo` na lista de irmãs
-   * (mesma aba e visibilidade), preservando a posição relativa de todo o resto
-   * — inclusive das ocultas, que não aparecem em nenhuma dessas listas.
+   * Lista sobre a qual a coluna se move: TODAS as colunas, menos o "id".
+   *
+   * Já foi restrita às "irmãs" — mesma aba e mesma visibilidade —, e era essa
+   * única condição que impedia as duas coisas ao mesmo tempo: intercalar uma
+   * coluna do usuário no meio das nativas e posicionar uma coluna oculta. A
+   * ordem GRAVADA (`colOrder`) sempre foi um mapa único cobrindo as duas
+   * famílias, e o arraste no cabeçalho da grade já as intercalava — só este
+   * diálogo proibia. Por isso nada mudou no banco nem no servidor.
+   */
+  const listaDe = (key: string) => (key === "id" ? [] : nonId);
+
+  /**
+   * Reinsere `key` na posição `alvo` (0-based, sobre a lista sem o "id"),
+   * preservando a ordem relativa de todo o resto.
    */
   const reinserir = (key: string, alvo: number) => {
-    const irmas = listaDe(key);
-    const atual = irmas.indexOf(key);
-    const destino = Math.min(Math.max(alvo, 0), irmas.length - 1);
-    if (atual === -1 || destino === atual) return;
-    const ancora = irmas[destino];
-    const semChave = keys.filter((k) => k !== "id" && k !== key);
-    const iAncora = semChave.indexOf(ancora);
-    // Descendo, a coluna entra DEPOIS da âncora; subindo, ANTES dela.
-    semChave.splice(destino > atual ? iAncora + 1 : iAncora, 0, key);
-    onReorderColumns?.(semChave);
+    const todas = listaDe(key);
+    const atual = todas.indexOf(key);
+    if (atual === -1) return;
+    const destino = Math.min(Math.max(alvo, 0), todas.length - 1);
+    if (destino === atual) return;
+    const sem = todas.filter((k) => k !== key);
+    sem.splice(destino, 0, key);
+    onReorderColumns?.(sem);
   };
 
-  // Move uma posição acima/abaixo entre as irmãs — pular uma coluna oculta não
-  // produziria mudança nenhuma na tela e pareceria um botão quebrado.
+  // Move uma posição acima/abaixo. Com a lista única, a seta atravessa a
+  // fronteira entre nativas e colunas do usuário e também para sobre uma
+  // coluna oculta — que agora ocupa lugar na contagem.
   const moveColumn = (key: string, dir: "up" | "down") => {
     if (key === "id") return;
     const atual = listaDe(key).indexOf(key);
@@ -245,35 +247,41 @@ function ColumnsManager({
     reinserir(key, dir === "up" ? atual - 1 : atual + 1);
   };
 
-  // Move para uma POSIÇÃO ABSOLUTA da grade (1 = "id", fixa). O número digitado
-  // é contado sobre as colunas VISÍVEIS, igual ao que se enxerga na tela.
+  // Move para uma POSIÇÃO ABSOLUTA (1 = "id", fixa). Vale inclusive para coluna
+  // oculta: era exatamente o que faltava.
   const moveToPosition = (key: string, globalPos: number) => {
-    if (key === "id" || Number.isNaN(globalPos) || !visivel(key)) return;
+    if (key === "id" || Number.isNaN(globalPos)) return;
     reinserir(key, globalPos - 2);
   };
 
-  // Helpers de borda para desabilitar os botões nas pontas de cada lista.
-  const tabPosition = (key: string) => {
-    const irmas = listaDe(key);
-    return { index: irmas.indexOf(key), last: irmas.length - 1 };
+  /** Bordas da lista, para desabilitar as setas nas pontas. */
+  const limitesDe = (key: string) => {
+    const todas = listaDe(key);
+    return { index: todas.indexOf(key), last: todas.length - 1 };
   };
 
-  const sortedNativeColumns = useMemo(
-    () =>
-      keys
-        .filter((k) => !isCustomKey(k))
-        .map((k) => nativeColumns.find((c) => c.id === k))
-        .filter((c): c is NativeColumnMeta => c !== undefined),
-    [keys, nativeColumns],
-  );
+  /**
+   * As linhas da tabela, numa lista só e na ordem do grid. Nativas e colunas do
+   * usuário convivem aqui: o que muda entre elas é o que cada linha OFERECE
+   * (remover só existe na do usuário), não o lugar delas na ordenação.
+   */
+  type LinhaColuna =
+    | { key: string; tipo: "nativa"; nat: NativeColumnMeta }
+    | { key: string; tipo: "usuario"; cus: CustomColumn };
 
-  const sortedCustomColumns = useMemo(
+  const linhas = useMemo<LinhaColuna[]>(
     () =>
       keys
-        .filter((k) => isCustomKey(k))
-        .map((k) => cfg.custom.find((c) => `cf:${c.technicalName}` === k))
-        .filter((c): c is CustomColumn => c !== undefined),
-    [keys, cfg.custom],
+        .map((k): LinhaColuna | null => {
+          if (isCustomKey(k)) {
+            const c = cfg.custom.find((x) => `cf:${x.technicalName}` === k);
+            return c ? { key: k, tipo: "usuario", cus: c } : null;
+          }
+          const n = nativeColumns.find((x) => x.id === k);
+          return n ? { key: k, tipo: "nativa", nat: n } : null;
+        })
+        .filter((l): l is LinhaColuna => l !== null),
+    [keys, nativeColumns, cfg.custom],
   );
 
   // ── VISIBILIDADE: um caminho só, para as duas abas ─────────────────────────
@@ -295,70 +303,104 @@ function ColumnsManager({
     else for (const k of alvo) onToggleVisible?.(k, v);
   }
 
-  const chavesNativas = sortedNativeColumns.map((c) => c.id).filter((k) => k !== "id");
-  const chavesCustom = sortedCustomColumns.map((c) => `cf:${c.technicalName}`);
+  const chavesTodas = linhas.map((l) => l.key).filter((k) => k !== "id");
 
   return (
-    <Tabs defaultValue="nativas" className="mt-2">
-      <div className="flex items-center justify-between">
-        <TabsList>
-          <TabsTrigger value="nativas">Colunas nativas ({nativeColumns.length})</TabsTrigger>
-          <TabsTrigger value="custom">Colunas do usuário ({cfg.custom.length})</TabsTrigger>
-        </TabsList>
+    <div className="mt-2">
+      <div className="flex items-center justify-between gap-4">
+        <div className="text-xs text-muted-foreground">
+          {linhas.length} coluna(s), {cfg.custom.length} criada(s) por usuários — numa ordenação só:
+          uma coluna do usuário pode ficar no meio das nativas.
+        </div>
         <Button size="sm" onClick={() => setCreating(true)}>
           <Plus className="mr-1 h-4 w-4" /> Nova coluna
         </Button>
       </div>
 
-      <TabsContent value="nativas" className="mt-3 max-h-[60vh] overflow-y-auto">
+      <div className="mt-3 max-h-[60vh] overflow-y-auto">
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-8" />
               <TableHead>Rótulo</TableHead>
-              <TableHead className="w-32">Tipo</TableHead>
-              <TableHead className="w-44">Entidade</TableHead>
-              <TableHead className="w-20 text-center">Ordem</TableHead>
+              <TableHead className="w-28">Tipo</TableHead>
+              <TableHead className="w-40">Entidade</TableHead>
+              <TableHead className="w-24">Origem</TableHead>
+              <TableHead className="w-24 text-center">Ordem</TableHead>
               <TableHead className="w-16 text-center">Fixar</TableHead>
               <VisivelHead
-                todasVisiveis={chavesNativas.every(visivel)}
-                nenhumaVisivel={!chavesNativas.some(visivel)}
-                onTodas={() => alternarTodas(chavesNativas, true)}
-                onNenhuma={() => alternarTodas(chavesNativas, false)}
+                todasVisiveis={chavesTodas.every(visivel)}
+                nenhumaVisivel={!chavesTodas.some(visivel)}
+                onTodas={() => alternarTodas(chavesTodas, true)}
+                onNenhuma={() => alternarTodas(chavesTodas, false)}
               />
-              <TableHead className="w-10" />
+              <TableHead className="w-20" />
             </TableRow>
           </TableHeader>
           <TableBody>
-            {sortedNativeColumns.map((c) => {
-              const label = effectiveLabel(c.id, c.defaultLabel, cfg.rotulos);
-              const visible = visivel(c.id);
-              const isIdCol = c.id === "id";
-              const nativePos = tabPosition(c.id);
+            {linhas.map((l) => {
+              const isIdCol = l.key === "id";
+              const borda = limitesDe(l.key);
+              const oculta = !visivel(l.key);
+              const label =
+                l.tipo === "nativa"
+                  ? effectiveLabel(l.nat.id, l.nat.defaultLabel, cfg.rotulos)
+                  : l.cus.label;
+              const technicalName = l.tipo === "nativa" ? l.nat.technicalName : l.cus.technicalName;
+              const tipoCampo = l.tipo === "nativa" ? l.nat.type : l.cus.type;
+              const entidade = l.tipo === "nativa" ? l.nat.entidade : l.cus.entidade;
+              // Só a nativa tem padrão de fábrica para a fixação.
               const pinned =
-                colPinned?.[c.id] !== undefined ? colPinned[c.id] : (c.defaultSticky ?? false);
+                colPinned?.[l.key] !== undefined
+                  ? colPinned[l.key]
+                  : l.tipo === "nativa"
+                    ? (l.nat.defaultSticky ?? false)
+                    : false;
               return (
-                <TableRow key={c.id}>
+                <TableRow key={l.key} className={oculta ? "opacity-60" : undefined}>
                   <TableCell>
-                    <Lock className="h-3 w-3 text-muted-foreground" aria-label="Nativa" />
-                  </TableCell>
-                  <TableCell>
-                    <div className="font-medium">{label}</div>
+                    <div className="flex items-center gap-2 font-medium">
+                      {label}
+                      {l.tipo === "usuario" && (
+                        <Badge variant="secondary" className="text-[10px]">
+                          usuário
+                        </Badge>
+                      )}
+                    </div>
                     <div className="font-mono text-[10px] text-muted-foreground">
-                      {c.technicalName}
+                      {technicalName}
                     </div>
                   </TableCell>
-                  <TableCell className="text-xs">{CAMPO_TIPO_LABEL[c.type]}</TableCell>
-                  <TableCell className="text-xs">{ENTIDADE_LABEL[c.entidade]}</TableCell>
+                  <TableCell className="text-xs">
+                    {CAMPO_TIPO_LABEL[tipoCampo]}
+                    {l.tipo === "usuario" && l.cus.type === "lista" && l.cus.opcoes?.length ? (
+                      <div className="text-[10px] text-muted-foreground">
+                        {l.cus.opcoes.length} opção(ões)
+                      </div>
+                    ) : null}
+                  </TableCell>
+                  <TableCell className="text-xs">{ENTIDADE_LABEL[entidade]}</TableCell>
+                  <TableCell>
+                    {l.tipo === "nativa" ? (
+                      <span
+                        className="flex items-center gap-1 text-xs text-muted-foreground"
+                        title="Coluna do sistema"
+                      >
+                        <Lock className="h-3 w-3" aria-hidden="true" /> Sistema
+                      </span>
+                    ) : (
+                      <span className="text-xs text-primary">Usuário</span>
+                    )}
+                  </TableCell>
                   <TableCell>
                     <OrderCell
-                      position={positionOf(c.id)}
+                      position={positionOf(l.key)}
                       locked={isIdCol}
-                      canUp={!isIdCol && nativePos.index > 0}
-                      canDown={!isIdCol && nativePos.index < nativePos.last}
-                      onUp={() => moveColumn(c.id, "up")}
-                      onDown={() => moveColumn(c.id, "down")}
-                      onSetPosition={(p) => moveToPosition(c.id, p)}
+                      oculta={oculta}
+                      canUp={!isIdCol && borda.index > 0}
+                      canDown={!isIdCol && borda.index < borda.last}
+                      onUp={() => moveColumn(l.key, "up")}
+                      onDown={() => moveColumn(l.key, "down")}
+                      onSetPosition={(p) => moveToPosition(l.key, p)}
                     />
                   </TableCell>
                   <TableCell className="text-center">
@@ -366,7 +408,7 @@ function ColumnsManager({
                       size="sm"
                       variant={pinned ? "secondary" : "ghost"}
                       className="h-7 w-7 p-0"
-                      onClick={() => onTogglePin?.(c.id, !pinned)}
+                      onClick={() => onTogglePin?.(l.key, !pinned)}
                       title={pinned ? "Desafixar coluna" : "Fixar coluna"}
                     >
                       {pinned ? (
@@ -377,125 +419,36 @@ function ColumnsManager({
                     </Button>
                   </TableCell>
                   <TableCell className="text-center">
-                    <Switch checked={visible} onCheckedChange={(v) => alternarVisivel(c.id, v)} />
+                    <Switch
+                      checked={visivel(l.key)}
+                      onCheckedChange={(v) => alternarVisivel(l.key, v)}
+                    />
                   </TableCell>
                   <TableCell>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 w-7 p-0"
-                      onClick={() => setEditingNativeId(c.id)}
-                    >
-                      <Pencil className="h-3 w-3" />
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      </TabsContent>
-
-      <TabsContent value="custom" className="mt-3 max-h-[60vh] overflow-y-auto">
-        {cfg.custom.length === 0 ? (
-          <div className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
-            Nenhuma coluna criada pelo usuário. Use “Nova coluna” para incluir.
-          </div>
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Rótulo</TableHead>
-                <TableHead className="w-32">Tipo</TableHead>
-                <TableHead className="w-44">Entidade</TableHead>
-                <TableHead className="w-20 text-center">Ordem</TableHead>
-                <TableHead className="w-16 text-center">Fixar</TableHead>
-                <VisivelHead
-                  todasVisiveis={chavesCustom.every(visivel)}
-                  nenhumaVisivel={!chavesCustom.some(visivel)}
-                  onTodas={() => alternarTodas(chavesCustom, true)}
-                  onNenhuma={() => alternarTodas(chavesCustom, false)}
-                />
-                <TableHead className="w-20" />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {sortedCustomColumns.map((c) => {
-                const customKey = `cf:${c.technicalName}`;
-                const customPos = tabPosition(customKey);
-                const pinned = colPinned?.[customKey] ?? false;
-                return (
-                  <TableRow key={c.id}>
-                    <TableCell>
-                      <div className="flex items-center gap-2 font-medium">
-                        {c.label}
-                        <Badge variant="secondary" className="text-[10px]">
-                          usuário
-                        </Badge>
-                      </div>
-                      <div className="font-mono text-[10px] text-muted-foreground">
-                        {c.technicalName}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      {CAMPO_TIPO_LABEL[c.type]}
-                      {c.type === "lista" && c.opcoes?.length ? (
-                        <div className="text-[10px] text-muted-foreground">
-                          {c.opcoes.length} opção(ões)
-                        </div>
-                      ) : null}
-                    </TableCell>
-                    <TableCell className="text-xs">{ENTIDADE_LABEL[c.entidade]}</TableCell>
-                    <TableCell>
-                      <OrderCell
-                        position={positionOf(customKey)}
-                        canUp={customPos.index > 0}
-                        canDown={customPos.index < customPos.last}
-                        onUp={() => moveColumn(customKey, "up")}
-                        onDown={() => moveColumn(customKey, "down")}
-                        onSetPosition={(p) => moveToPosition(customKey, p)}
-                      />
-                    </TableCell>
-                    <TableCell className="text-center">
+                    <div className="flex items-center gap-1">
                       <Button
                         size="sm"
-                        variant={pinned ? "secondary" : "ghost"}
+                        variant="ghost"
                         className="h-7 w-7 p-0"
-                        onClick={() => onTogglePin?.(`cf:${c.technicalName}`, !pinned)}
-                        title={pinned ? "Desafixar coluna" : "Fixar coluna"}
+                        onClick={() =>
+                          l.tipo === "nativa"
+                            ? setEditingNativeId(l.nat.id)
+                            : setEditingCustomId(l.cus.id)
+                        }
                       >
-                        {pinned ? (
-                          <Pin className="h-3.5 w-3.5 text-primary" />
-                        ) : (
-                          <PinOff className="h-3.5 w-3.5 text-muted-foreground" />
-                        )}
+                        <Pencil className="h-3 w-3" />
                       </Button>
-                    </TableCell>
-                    <TableCell className="text-center">
-                      <Switch
-                        checked={visivel(customKey)}
-                        onCheckedChange={(v) => alternarVisivel(customKey, v)}
-                      />
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-1">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 w-7 p-0"
-                          onClick={() => setEditingCustomId(c.id)}
-                        >
-                          <Pencil className="h-3 w-3" />
-                        </Button>
+                      {l.tipo === "usuario" && (
                         <Button
                           size="sm"
                           variant="ghost"
                           className="h-7 w-7 p-0"
                           onClick={() => {
-                            if (!window.confirm(`Remover a coluna "${c.label}"?`)) return;
+                            const alvo = l.cus;
+                            if (!window.confirm(`Remover a coluna "${alvo.label}"?`)) return;
                             void (async () => {
                               try {
-                                const { conexosComValor } = await removeCustomColumn(c.id);
+                                const { conexosComValor } = await removeCustomColumn(alvo.id);
                                 // O DADO não é apagado junto — dizer isso importa:
                                 // recriar a coluna com o mesmo nome técnico o traz
                                 // de volta, e ninguém precisa temer o clique.
@@ -514,15 +467,15 @@ function ColumnsManager({
                         >
                           <Trash2 className="h-3 w-3 text-destructive" />
                         </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        )}
-      </TabsContent>
+                      )}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </div>
 
       {/* Editor coluna nativa */}
       {editingNativeId && (
@@ -560,7 +513,7 @@ function ColumnsManager({
           onClose={() => setCreating(false)}
         />
       )}
-    </Tabs>
+    </div>
   );
 }
 
@@ -900,7 +853,7 @@ function CustomEditor({
   );
 }
 
-/** Cabeçalho "Visível" com os atalhos Todas/Nenhuma — o mesmo nas duas abas. */
+/** Cabeçalho "Visível" com os atalhos Todas/Nenhuma, para a lista inteira. */
 function VisivelHead({
   todasVisiveis,
   nenhumaVisivel,
@@ -922,7 +875,7 @@ function VisivelHead({
             className="rounded px-1 py-0.5 text-[9px] font-medium bg-primary/10 hover:bg-primary/20 text-primary transition-colors disabled:pointer-events-none disabled:opacity-40"
             onClick={onTodas}
             disabled={todasVisiveis}
-            title="Mostrar todas as colunas desta aba"
+            title="Mostrar todas as colunas"
           >
             Todas
           </button>
@@ -931,7 +884,7 @@ function VisivelHead({
             className="rounded px-1 py-0.5 text-[9px] font-medium bg-muted hover:bg-muted/80 text-muted-foreground transition-colors disabled:pointer-events-none disabled:opacity-40"
             onClick={onNenhuma}
             disabled={nenhumaVisivel}
-            title="Ocultar todas as colunas desta aba"
+            title="Ocultar todas as colunas"
           >
             Nenhuma
           </button>
@@ -950,6 +903,7 @@ function OrderCell({
   onDown,
   onSetPosition,
   locked,
+  oculta,
 }: {
   position: number;
   canUp: boolean;
@@ -958,16 +912,13 @@ function OrderCell({
   onDown: () => void;
   onSetPosition?: (pos: number) => void;
   locked?: boolean;
+  /** Só muda a explicação do campo — a coluna oculta é ordenável como as demais. */
+  oculta?: boolean;
 }) {
   // Valor digitado no campo; ressincroniza sempre que a posição muda (após
   // qualquer reordenação, seta ou edição de outra linha).
   const [val, setVal] = useState(String(position));
   useEffect(() => setVal(String(position)), [position]);
-
-  // position 0 = coluna oculta: ela não ocupa lugar na grade, então não há
-  // número honesto a exibir. Mostrar um número aqui foi justamente o que fazia
-  // a numeração não bater com a tela.
-  const oculta = position === 0;
 
   const commit = () => {
     const n = parseInt(val, 10);
@@ -977,14 +928,7 @@ function OrderCell({
 
   return (
     <div className="flex items-center justify-center gap-1.5">
-      {oculta ? (
-        <span
-          className="w-8 text-center text-xs text-muted-foreground"
-          title="Coluna oculta: não ocupa posição na grade. Exiba-a para poder numerá-la; as setas continuam ordenando entre as ocultas."
-        >
-          —
-        </span>
-      ) : locked ? (
+      {locked ? (
         <span className="w-8 text-center text-xs tabular-nums text-muted-foreground">
           {position}
         </span>
@@ -1002,7 +946,11 @@ function OrderCell({
             }
           }}
           className="h-7 w-12 rounded border bg-background text-center text-xs tabular-nums focus:ring-1 focus:ring-primary"
-          title="Digite a posição de destino e tecle Enter"
+          title={
+            oculta
+              ? "Digite a posição de destino e tecle Enter. Esta coluna está oculta: a posição fica guardada e vale a partir do momento em que você a exibir."
+              : "Digite a posição de destino e tecle Enter"
+          }
         />
       )}
       {!locked && (
