@@ -111,6 +111,8 @@ async function abrir(cols: ExportCol[], modo: ModoExport, rows: ConexoRow[]) {
 }
 
 const protecao = (xml: string) => xml.match(/<sheetProtection[^>]*\/>/)?.[0] ?? "";
+/** O filtro existe e cobre o cabeçalho (linha 1)? */
+const temAutoFilter = (xml: string) => /<autoFilter ref="A1:[A-Z]+\d+"/.test(xml);
 const linhasDe = (xml: string) => [...xml.matchAll(/<row r="(\d+)"/g)].map((m) => Number(m[1]));
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -130,6 +132,23 @@ console.log('MODO "dados" — arquivo para ATUALIZAR\n');
   diga(
     !protecao(a.sheet).includes('insertRows="0"'),
     "NÃO permite inserir linha (linha nova viraria inclusão)",
+    protecao(a.sheet),
+  );
+  // O filtro só serve se a proteção liberar. Lembrando a inversão do OOXML:
+  // autoFilter="0" LIBERA; a ausência do atributo PROÍBE.
+  diga(
+    temAutoFilter(a.sheet),
+    "tem AutoFilter no cabeçalho",
+    a.sheet.match(/<autoFilter[^>]*>/)?.[0],
+  );
+  diga(
+    protecao(a.sheet).includes('autoFilter="0"'),
+    "permite USAR o filtro (sem isto as setas aparecem e não abrem)",
+    protecao(a.sheet),
+  );
+  diga(
+    !protecao(a.sheet).includes('sort="0"'),
+    "NÃO permite ordenar (ordenar moveria a linha 2 dos ids técnicos)",
     protecao(a.sheet),
   );
   diga(a.dicionario.length > 0, "aba Dicionário presente (há colunas calculadas)");
@@ -193,6 +212,13 @@ console.log('\nMODO "modelo" — arquivo para INCLUIR\n');
     "protegida, mas dá para colar formatação e inserir linhas",
     p,
   );
+  diga(
+    temAutoFilter(a.sheet),
+    "tem AutoFilter no cabeçalho",
+    a.sheet.match(/<autoFilter[^>]*>/)?.[0],
+  );
+  diga(/autoFilter="0"/.test(p), "permite USAR o filtro", p);
+  diga(!/sort="0"/.test(p), "NÃO permite ordenar (ordenar moveria a linha 2 dos ids técnicos)", p);
   diga(a.dicionario.length > 0, "aba Dicionário presente (explica as calculadas)");
 
   // Os avisos de preenchimento têm de chegar ao arquivo.
