@@ -43,6 +43,11 @@ async function desfazer(importId: string) {
   linha("pessoas", r.pessoas);
   linha("lookups", r.lookups);
   linha("recalculo", r.recalculados);
+  // Desfazer devolve o sistema ao estado anterior, então a trava global também
+  // tem de sair. Sem isto, uma carga recusada no meio deixaria a trava do
+  // prazo infinito para trás e o próximo a importar — pela tela ou por aqui —
+  // esbarraria numa importação que já não existe.
+  await execute(`update conexos_import set trava_ate = null where id = @p0`, [importId]);
   console.log("Desfeito.");
 }
 
@@ -65,10 +70,35 @@ if (!arquivo) {
 const importId = `imp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 console.log(`importId: ${importId}   (desfazer: --desfazer ${importId})\n`);
 
-await execute(`insert into conexos_import (id, arquivo_nome, status) values (@p0, @p1, 'LENDO')`, [
-  importId,
-  arquivo.split(/[\\/]/).pop() ?? "carga.xlsx",
-]);
+// A MESMA trava global da tela (migração 016). Sem ela a garantia seria de
+// fachada: a carga histórica roda por aqui, leva dezenas de minutos e gravaria
+// junto com quem estivesse importando pela tela. O INSERT é condicional — em
+// uma instrução só, como no servidor — e zero linhas significa que alguém já
+// está importando.
+const tomou = await execute(
+  `insert into conexos_import (id, arquivo_nome, status, usuario, usuario_nome, trava_ate)
+   select @p0, @p1, 'LENDO', 'cli', 'Importação pela linha de comando',
+          dateadd(minute, 15, sysdatetimeoffset())
+    where not exists (
+          select 1 from conexos_import with (updlock, holdlock)
+           where trava_ate is not null and trava_ate > sysdatetimeoffset())`,
+  [importId, arquivo.split(/[\\/]/).pop() ?? "carga.xlsx"],
+);
+if (tomou === 0) {
+  const [t] = await query<{ usuario_nome: string | null; status: string; criado_em: Date }>(
+    `select top (1) usuario_nome, status, criado_em from conexos_import
+      where trava_ate is not null and trava_ate > sysdatetimeoffset()
+      order by criado_em desc`,
+  );
+  console.error(
+    `\nERRO: já há uma importação em andamento` +
+      (t
+        ? ` (${t.usuario_nome ?? "?"}, status ${t.status}, desde ${new Date(t.criado_em).toLocaleString("pt-BR")})`
+        : "") +
+      `.\nEspere terminar, ou libere pela Administração se ela estiver presa.`,
+  );
+  process.exit(1);
+}
 
 let pico = 0;
 const amostra = setInterval(() => {
@@ -90,10 +120,11 @@ const t0 = Date.now();
 const leitura = await etapa("leitura → staging", () => lerPlanilhaParaStaging(arquivo, importId));
 if (leitura.erro) {
   console.error(`\nERRO: ${leitura.erro}`);
-  await execute(`update conexos_import set status='ERRO', mensagem=@p1 where id=@p0`, [
-    importId,
-    leitura.erro.slice(0, 400),
-  ]);
+  // Solta a trava: a leitura falhou e nada foi gravado.
+  await execute(
+    `update conexos_import set status='ERRO', mensagem=@p1, trava_ate=null where id=@p0`,
+    [importId, leitura.erro.slice(0, 400)],
+  );
   process.exit(1);
 }
 
@@ -103,12 +134,22 @@ for (const a of pf.avisos) console.warn(`    ⚠ ${a}`);
 if (pf.bloqueios.length) {
   console.error(`\nIMPORTAÇÃO RECUSADA antes de gravar qualquer cadastro:`);
   for (const b of pf.bloqueios) console.error(`  • ${b}`);
-  await execute(`update conexos_import set status='ERRO', mensagem=@p1 where id=@p0`, [
-    importId,
-    pf.bloqueios.join(" ").slice(0, 400),
-  ]);
+  await execute(
+    `update conexos_import set status='ERRO', mensagem=@p1, trava_ate=null where id=@p0`,
+    [importId, pf.bloqueios.join(" ").slice(0, 400)],
+  );
   process.exit(1);
 }
+
+// Daqui para baixo comeca a GRAVACAO. A trava passa ao prazo que nao expira,
+// pelo mesmo motivo do servidor (migracao 016) e por um a mais, proprio daqui:
+// o CLI nao renova nada, e uma carga historica leva dezenas de minutos — com o
+// prazo renovavel de 15 min ele perderia a trava no meio do proprio trabalho.
+await execute(
+  `update conexos_import set status='APLICANDO', trava_ate='9999-12-31T00:00:00.000Z'
+    where id=@p0`,
+  [importId],
+);
 
 const rl = await etapa("lookups", () => aplicarLookups(importId));
 if (rl.funcoesSemConsiderar.length) {
@@ -131,7 +172,9 @@ const ra = await etapa("atualizações", () => aplicarAtualizacoes(importId));
 await etapa("recálculo (calc_*)", () => recalcularPorImportacao(importId));
 clearInterval(amostra);
 
-await execute(`update conexos_import set status = 'APLICADA' where id = @p0`, [importId]);
+await execute(`update conexos_import set status = 'APLICADA', trava_ate = null where id = @p0`, [
+  importId,
+]);
 
 console.log(
   `\n${leitura.totalLinhas.toLocaleString("pt-BR")} linhas em ${((Date.now() - t0) / 1000 / 60).toFixed(1)} min   pico ${(pico / 1024 / 1024).toFixed(0)} MB\n`,

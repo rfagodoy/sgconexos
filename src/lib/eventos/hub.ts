@@ -35,7 +35,7 @@ export type Enviar = (evento: string, dados?: string) => boolean;
 const assinantes = new Map<string, Set<Enviar>>();
 
 // Reexportado para quem publica não precisar conhecer dois módulos.
-export { EVENTO_PERMISSOES, EVENTO_PRESENCA, EVENTO_COLUNAS } from "./protocolo";
+export { EVENTO_PERMISSOES, EVENTO_PRESENCA, EVENTO_COLUNAS, EVENTO_IMPORTACAO } from "./protocolo";
 
 /**
  * Registra uma conexão e devolve a função que a remove.

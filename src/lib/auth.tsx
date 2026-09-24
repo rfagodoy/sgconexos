@@ -12,7 +12,9 @@ import type { Permissao } from "@/lib/auth/permission-types";
 import {
   CAMINHO_EVENTOS,
   EVENTO_COLUNAS,
+  EVENTO_IMPORTACAO,
   EVENTO_JANELA_COLUNAS,
+  EVENTO_JANELA_IMPORTACAO,
   EVENTO_PERMISSOES,
 } from "@/lib/eventos/protocolo";
 
@@ -167,6 +169,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // cada interessado abrir o seu canal — ver `EVENTO_JANELA_COLUNAS`.
     fonte.addEventListener(EVENTO_COLUNAS, () =>
       window.dispatchEvent(new Event(EVENTO_JANELA_COLUNAS)),
+    );
+    fonte.addEventListener(EVENTO_IMPORTACAO, () =>
+      window.dispatchEvent(new Event(EVENTO_JANELA_IMPORTACAO)),
     );
     fonte.onerror = () => {
       // Queda é esperada (suspensão, troca de rede, reinício do servidor). O

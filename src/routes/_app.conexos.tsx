@@ -114,7 +114,7 @@ import { decodificarLinha, type PaginaConexos } from "@/lib/conexos/pagina";
 import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
 import { usePreferencesReady } from "@/lib/preferences/store";
 import { GRID_CONEXOS, type VisaoSistema } from "@/lib/admin/visoes-actions";
-import { EVENTO_JANELA_COLUNAS } from "@/lib/eventos/protocolo";
+import { EVENTO_JANELA_COLUNAS, EVENTO_JANELA_IMPORTACAO } from "@/lib/eventos/protocolo";
 import type { JsonValue } from "@/db/schema";
 
 // ─── COMPONENTES ─────────────────────────────────────────────────────────────
@@ -578,6 +578,43 @@ function ConexosPage() {
     return () => window.removeEventListener(EVENTO_JANELA_COLUNAS, reler);
   }, [recarregarVisoes]);
 
+  // ── TRAVA DE IMPORTAÇÃO: uma de cada vez, no sistema inteiro ──────────────
+  //
+  // Só o SERVIDOR impede de fato (o INSERT condicional em
+  // `enviarPlanilhaImportacao`); isto aqui é conforto, e existe para a pessoa
+  // não escolher um arquivo, esperar o envio e só então descobrir que não podia.
+  // A recusa do servidor continua tratada no `catch`, para a corrida de
+  // milissegundos que nenhum botão desabilitado cobre.
+  const [travaImport, setTravaImport] = useState<{
+    travada: boolean;
+    texto: string;
+    porQuem?: string;
+  } | null>(null);
+  const recarregarTrava = useCallback(async () => {
+    try {
+      const { estadoImportacao } = await import("@/lib/conexos/import-actions");
+      const e = await estadoImportacao();
+      setTravaImport({ travada: e.travada, texto: e.texto, porQuem: e.porQuem });
+    } catch {
+      // Sem resposta, não atrapalha: o botão fica habilitado e quem recusa é o
+      // servidor. Travar a tela por causa de uma consulta que falhou seria
+      // transformar um problema de rede em impedimento de trabalho.
+      setTravaImport(null);
+    }
+  }, []);
+  useEffect(() => {
+    if (!canImportar) return;
+    void recarregarTrava();
+  }, [canImportar, recarregarTrava]);
+  // Ao vivo: o servidor avisa quando a trava muda de mão, e o botão dos outros
+  // reabilita sozinho assim que a carga termina.
+  useEffect(() => {
+    if (typeof window === "undefined" || !canImportar) return;
+    const reler = () => void recarregarTrava();
+    window.addEventListener(EVENTO_JANELA_IMPORTACAO, reler);
+    return () => window.removeEventListener(EVENTO_JANELA_IMPORTACAO, reler);
+  }, [canImportar, recarregarTrava]);
+
   // Filtros e estado da grade (paginada no servidor)
   const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
   const [sort, setSort] = useState<{ id: string; dir: "asc" | "desc" } | null>(null);
@@ -616,6 +653,34 @@ function ConexosPage() {
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(
     null,
   );
+
+  /**
+   * Renova a trava enquanto o diálogo de conferência está aberto.
+   *
+   * A trava dura 15 minutos justamente para cair sozinha quando a aba morre.
+   * Quem está conferindo de verdade uma carga grande passa disso com folga, e
+   * sem esta renovação perderia a trava no meio da conferência — e descobriria
+   * só ao confirmar. O intervalo é bem menor que o prazo para uma falha de rede
+   * isolada não derrubar nada.
+   *
+   * Para de renovar assim que a aplicação começa: dali em diante o prazo já é o
+   * que não expira, e quem manda é o servidor.
+   */
+  useEffect(() => {
+    const id = importResumo?.importId;
+    if (!importDialogOpen || !id || importApplying) return;
+    const renovar = async () => {
+      try {
+        const { renovarImportacao } = await import("@/lib/conexos/import-actions");
+        await renovarImportacao({ data: { importId: id } });
+      } catch {
+        // Uma renovação perdida não é problema: a próxima chega bem antes do
+        // prazo. Insistir com aviso na tela só assustaria quem está conferindo.
+      }
+    };
+    const t = setInterval(() => void renovar(), 3 * 60 * 1000);
+    return () => clearInterval(t);
+  }, [importDialogOpen, importResumo?.importId, importApplying]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Página atual de linhas (vinda do servidor).
@@ -2623,8 +2688,12 @@ function ConexosPage() {
       toast.dismiss(tid);
 
       if (resumo.erro) {
-        toast.error(resumo.erro);
-        await cancelarImportacao({ data: { importId: resumo.importId } });
+        toast.error(resumo.erro, { duration: 15000 });
+        // `importId` vazio = a trava estava tomada e NENHUMA carga chegou a ser
+        // criada. Não há staging para descartar, e pedir o cancelamento de um id
+        // vazio só produziria uma chamada inútil.
+        if (resumo.importId) await cancelarImportacao({ data: { importId: resumo.importId } });
+        else void recarregarTrava();
         return;
       }
       // ID informado que não existe no banco deixou de ser erro: a linha é
@@ -3078,22 +3147,54 @@ function ConexosPage() {
               <TooltipProvider>
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      <Upload className="mr-1 h-4 w-4" /> Importar XLS
-                    </Button>
+                    {/*
+                      O `span` existe para o Tooltip continuar funcionando com o
+                      botão DESABILITADO: um `<button disabled>` não dispara
+                      eventos de mouse, então o motivo — que é o que interessa
+                      quando o botão está apagado — nunca apareceria.
+                    */}
+                    <span className="inline-flex">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={travaImport?.travada === true}
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        <Upload className="mr-1 h-4 w-4" /> Importar XLS
+                      </Button>
+                    </span>
                   </TooltipTrigger>
                   <TooltipContent>
-                    <p>
-                      Reimporta planilha exportada. ID vazio cria novo registro; ID existente
-                      atualiza. Apenas células brancas são aplicadas.
-                    </p>
+                    {travaImport?.travada ? (
+                      <p className="max-w-xs">{travaImport.texto}</p>
+                    ) : (
+                      <p>
+                        Reimporta planilha exportada. ID vazio cria novo registro; ID existente
+                        atualiza. Apenas células brancas são aplicadas.
+                      </p>
+                    )}
                   </TooltipContent>
                 </Tooltip>
               </TooltipProvider>
+            )}
+
+            {/*
+              O motivo, VISÍVEL. Um botão apagado com a explicação só no hover
+              continua sendo um botão que sumiu sem dizer por quê — foi
+              exatamente a queixa do menu de Visões. O texto completo (quem,
+              desde quando, o que fazer) fica na dica; aqui vai a versão curta,
+              que é o que cabe na barra.
+            */}
+            {canImportar && travaImport?.travada && (
+              <span
+                className="flex shrink-0 items-center gap-1.5 rounded-md border border-amber-300/60 bg-amber-50 px-2 py-1 text-[11px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200"
+                title={travaImport.texto}
+              >
+                <Upload className="h-3 w-3 shrink-0" aria-hidden="true" />
+                {travaImport.porQuem
+                  ? `Importação em andamento — ${travaImport.porQuem}`
+                  : "Importação em andamento"}
+              </span>
             )}
 
             {/*

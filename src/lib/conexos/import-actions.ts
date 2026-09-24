@@ -12,8 +12,110 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, queryOne, execute } from "@/db/client";
-import { exigirPermissao } from "@/lib/auth/sessao";
+import { exigirPermissao, exigirSessao } from "@/lib/auth/sessao";
 import { verificarAntesDeAplicar } from "./import-preflight";
+
+// ── TRAVA GLOBAL: uma importação de cada vez ────────────────────────────────
+//
+// A trava mora em `conexos_import.trava_ate` (migração 016, que explica o
+// desenho inteiro). Aqui ficam só as duas constantes e a leitura de quem a
+// está segurando; a AQUISIÇÃO é o INSERT condicional de
+// `enviarPlanilhaImportacao`, que precisa ser uma instrução só.
+
+/** Quanto vale uma trava renovável — o tempo que a pausa humana pode durar. */
+export const TRAVA_MINUTOS = 15;
+
+/**
+ * Prazo que não expira, para os estados de risco (APLICANDO em diante).
+ * É uma data em vez de um NULL com significado especial para que a condição de
+ * "está travado" continue sendo uma só, sem exceção por status.
+ */
+const TRAVA_SEM_FIM = "9999-12-31T00:00:00.000Z";
+
+/** A condição de trava viva. Uma só, e usada em todos os lugares. */
+const TRAVA_VIVA = `trava_ate is not null and trava_ate > sysdatetimeoffset()`;
+
+export interface EstadoImportacao {
+  /** Há uma importação em andamento agora? */
+  travada: boolean;
+  /** Nome de quem a está fazendo (ou o login, se o nome não foi gravado). */
+  porQuem?: string;
+  /** Quando ela começou — o que a tela mostra como "iniciada às 14:32". */
+  desde?: string;
+  /** Status da carga que segura a trava, para a tela da Administração. */
+  status?: string;
+  /** Id da carga, necessário para o administrador liberá-la. */
+  importId?: string;
+  /**
+   * `true` quando a trava não expira sozinha (APLICANDO / ERRO_APLICACAO): só
+   * sai quando a aplicação terminar ou um administrador liberar.
+   */
+  semFim?: boolean;
+}
+
+/** Quem está segurando a trava agora — `{ travada: false }` se ninguém. */
+async function lerTrava(): Promise<EstadoImportacao> {
+  const r = await queryOne<{
+    id: string;
+    usuario: string | null;
+    usuario_nome: string | null;
+    status: string;
+    criado_em: Date;
+    trava_ate: Date;
+  }>(
+    `select top (1) id, usuario, usuario_nome, status, criado_em, trava_ate
+       from conexos_import
+      where ${TRAVA_VIVA}
+      order by criado_em desc`,
+  );
+  if (!r) return { travada: false };
+  return {
+    travada: true,
+    porQuem: r.usuario_nome ?? r.usuario ?? "outro usuário",
+    desde: new Date(r.criado_em).toISOString(),
+    status: r.status,
+    importId: r.id,
+    // Um ano à frente já é, com folga, "não expira": o prazo renovável é de
+    // minutos.
+    semFim: new Date(r.trava_ate).getTime() > Date.now() + 365 * 24 * 3600 * 1000,
+  };
+}
+
+/** Avisa as telas abertas que a trava mudou de mão (ou foi solta). */
+async function avisarImportacaoMudou() {
+  try {
+    const { publicarParaTodos, EVENTO_IMPORTACAO } = await import("@/lib/eventos/hub");
+    publicarParaTodos(EVENTO_IMPORTACAO);
+  } catch (e) {
+    console.error("aviso de importação não publicado:", e);
+  }
+}
+
+/**
+ * Frase pronta para a tela, a partir de quem segura a trava.
+ *
+ * Fica aqui, e não no cliente, porque ela é usada nos DOIS lugares: no aviso
+ * preventivo (botão desabilitado) e na recusa de quem perdeu a corrida por
+ * milissegundos e chegou até o servidor.
+ */
+export function textoDaTrava(t: EstadoImportacao): string {
+  if (!t.travada) return "";
+  const hora = t.desde
+    ? new Date(t.desde).toLocaleString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+    : "";
+  const quando = hora ? `, iniciada às ${hora}` : "";
+  if (t.status === "APLICANDO") {
+    return `${t.porQuem} está aplicando uma importação agora${quando}. Aguarde a conclusão.`;
+  }
+  if (t.status === "ERRO_APLICACAO") {
+    return (
+      `Uma importação de ${t.porQuem} falhou no meio da aplicação${quando} e deixou dados ` +
+      `parciais. Enquanto isso não for resolvido (Desfazer na Auditoria) e liberado por um ` +
+      `administrador, novas importações ficam bloqueadas.`
+    );
+  }
+  return `Importação em andamento por ${t.porQuem}${quando}. Aguarde a conclusão para importar.`;
+}
 
 /**
  * Remove a máscara de um documento. Os cadastros guardam CPF/CNPJ FORMATADOS
@@ -80,6 +182,23 @@ export interface ResumoImportacao {
   erro?: string;
 }
 
+/** Resumo sem nada dentro, base das respostas que só carregam um `erro`. */
+const RESUMO_VAZIO: ResumoImportacao = {
+  importId: "",
+  totalLinhas: 0,
+  inclusoes: 0,
+  atualizacoes: 0,
+  inclusoesComId: 0,
+  produtosNovos: 0,
+  pessoasNovas: 0,
+  pendencias: [],
+  totalPendencias: 0,
+  atualizacoesPedidas: 0,
+  previa: [],
+  bloqueios: [],
+  avisos: [],
+};
+
 /**
  * Recebe a planilha, lê para o staging e devolve o resumo.
  *
@@ -93,7 +212,7 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
     return data;
   })
   .handler(async ({ data }): Promise<ResumoImportacao> => {
-    await exigirPermissao("conexos.importar");
+    const s = await exigirPermissao("conexos.importar");
     const { writeFile, unlink, mkdtemp } = await import("node:fs/promises");
     const { join } = await import("node:path");
     const { tmpdir } = await import("node:os");
@@ -109,11 +228,35 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
     const hash = createHash("sha256").update(bytes).digest("hex");
 
     const importId = novoImportId();
-    await execute(
-      `insert into conexos_import (id, arquivo_nome, arquivo_tamanho, arquivo_hash, status)
-       values (@p0, @p1, @p2, @p3, 'LENDO')`,
-      [importId, nome.slice(0, 400), bytes.length, hash],
+
+    // ── AQUISIÇÃO DA TRAVA ────────────────────────────────────────────────
+    //
+    // Numa instrução só, e não "consultar e depois inserir": dois envios
+    // simultâneos passariam juntos pelo SELECT e ambos inseririam. O
+    // `NOT EXISTS` com `UPDLOCK, HOLDLOCK` faz o SQL Server segurar a faixa
+    // conferida até o fim da instrução, então o segundo espera o primeiro e
+    // encontra a trava já tomada. Zero linhas inseridas = perdeu a corrida.
+    //
+    // `usuario`/`usuario_nome` saem da SESSÃO, não do cliente: é o nome que a
+    // tela dos outros vai exibir, e identidade vinda do navegador não serve
+    // para isso.
+    const tomou = await execute(
+      `insert into conexos_import
+         (id, arquivo_nome, arquivo_tamanho, arquivo_hash, status, usuario, usuario_nome, trava_ate)
+       select @p0, @p1, @p2, @p3, 'LENDO', @p4, @p5,
+              dateadd(minute, ${TRAVA_MINUTOS}, sysdatetimeoffset())
+        where not exists (
+              select 1 from conexos_import with (updlock, holdlock)
+               where ${TRAVA_VIVA})`,
+      [importId, nome.slice(0, 400), bytes.length, hash, s.login, s.nome],
     );
+    if (tomou === 0) {
+      // Perdeu a corrida. Devolve a recusa como `erro` — o mesmo campo que a
+      // tela já sabe mostrar — com `importId` vazio, porque nenhuma carga
+      // chegou a existir e não há staging para cancelar.
+      return { ...RESUMO_VAZIO, importId: "", erro: textoDaTrava(await lerTrava()) };
+    }
+    await avisarImportacaoMudou();
 
     // O ExcelJS em streaming lê de um caminho no disco; gravar o temporário
     // evita manter o arquivo inteiro em memória durante toda a leitura.
@@ -125,10 +268,14 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
     try {
       const r = await lerPlanilhaParaStaging(caminho, importId);
       if (r.erro) {
-        await execute(`update conexos_import set status = 'ERRO', mensagem = @p1 where id = @p0`, [
-          importId,
-          r.erro.slice(0, 400),
-        ]);
+        // Solta a trava: a leitura nem chegou ao staging, nada foi gravado, e
+        // segurar o sistema por causa de uma planilha fora do formato seria
+        // castigo sem motivo.
+        await execute(
+          `update conexos_import set status = 'ERRO', mensagem = @p1, trava_ate = null where id = @p0`,
+          [importId, r.erro.slice(0, 400)],
+        );
+        await avisarImportacaoMudou();
         return {
           importId,
           totalLinhas: 0,
@@ -156,10 +303,12 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
       );
       return await montarResumo(importId);
     } catch (err) {
-      await execute(`update conexos_import set status = 'ERRO', mensagem = @p1 where id = @p0`, [
-        importId,
-        String((err as Error).message ?? err).slice(0, 400),
-      ]);
+      // Idem: a leitura estourou, nada foi gravado, a trava sai junto.
+      await execute(
+        `update conexos_import set status = 'ERRO', mensagem = @p1, trava_ate = null where id = @p0`,
+        [importId, String((err as Error).message ?? err).slice(0, 400)],
+      );
+      await avisarImportacaoMudou();
       throw err;
     } finally {
       await unlink(caminho).catch(() => {});
@@ -360,9 +509,17 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     // status ≠ 'PRONTA' e é recusada. Se a aplicação cair no meio, o status fica
     // 'ERRO_APLICACAO' (ou 'APLICANDO'), o que BARRA a reaplicação cega — quem
     // recupera é o "Desfazer" da carga parcial, não repetir a importação.
+    //
+    // A mesma instrucao PROMOVE a trava global para o prazo que nao expira: da
+    // aplicacao em diante, uma queda no meio nao pode liberar o sistema para
+    // outra carga gravar por cima de dado parcial. Como o prazo e gravado aqui
+    // e nunca mais mexido, a aplicacao tambem nao precisa renovar nada enquanto
+    // roda — o que importa numa carga de 200 mil linhas, que leva ~27 minutos.
     const travou = await execute(
-      `update conexos_import set status = 'APLICANDO' where id = @p0 and status = 'PRONTA'`,
-      [data.importId],
+      `update conexos_import
+          set status = 'APLICANDO', trava_ate = @p1
+        where id = @p0 and status = 'PRONTA'`,
+      [data.importId, TRAVA_SEM_FIM],
     );
     if (travou === 0) {
       const cur = await queryOne<{ status: string }>(
@@ -388,9 +545,16 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
       if (lookups.funcoesSemConsiderar.length) {
         // Recusa após travar e após aplicar lookups: destrava para o usuário
         // corrigir e repetir.
-        await execute(`update conexos_import set status = 'PRONTA' where id = @p0`, [
-          data.importId,
-        ]);
+        // Volta a PRONTA para o usuario corrigir — e a trava volta a ser
+        // RENOVAVEL, senao a carga devolvida ao diálogo seguraria o sistema
+        // para sempre.
+        await execute(
+          `update conexos_import
+              set status = 'PRONTA',
+                  trava_ate = dateadd(minute, ${TRAVA_MINUTOS}, sysdatetimeoffset())
+            where id = @p0`,
+          [data.importId],
+        );
         return {
           ...vazio,
           recusa:
@@ -468,9 +632,13 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
         );
       }
 
-      await execute(`update conexos_import set status = 'APLICADA' where id = @p0`, [
-        data.importId,
-      ]);
+      // Terminou bem: solta a trava e avisa as telas, que reabilitam o botao
+      // na hora, sem ninguem precisar de F5.
+      await execute(
+        `update conexos_import set status = 'APLICADA', trava_ate = null where id = @p0`,
+        [data.importId],
+      );
+      await avisarImportacaoMudou();
 
       return {
         ok: true,
@@ -571,6 +739,64 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
     };
   });
 
+/**
+ * Quem está importando agora — é o que desabilita o botão na tela dos outros.
+ *
+ * Só exige sessão: saber que "alguém está importando" não é dado sensível, e a
+ * tela de quem não pode importar nem chega a perguntar.
+ */
+export const estadoImportacao = createServerFn({ method: "GET" }).handler(
+  async (): Promise<EstadoImportacao & { texto: string }> => {
+    await exigirSessao();
+    const t = await lerTrava();
+    return { ...t, texto: textoDaTrava(t) };
+  },
+);
+
+/**
+ * Renova a trava enquanto o diálogo de conferência está aberto.
+ *
+ * É o que faz o prazo de 15 minutos não atrapalhar quem está realmente
+ * conferindo uma carga grande, e ainda assim liberar o sistema quando a aba
+ * morre: quem não renova, perde.
+ *
+ * Só renova a PRÓPRIA carga e só nos estados renováveis. Depois de APLICANDO o
+ * prazo já é o que não expira, e mexer nele aqui seria justamente desfazer a
+ * proteção contra a aplicação que caiu no meio.
+ */
+export const renovarImportacao = createServerFn({ method: "POST" })
+  .validator(z.object({ importId: z.string().min(1) }))
+  .handler(async ({ data }): Promise<{ ok: boolean }> => {
+    const s = await exigirPermissao("conexos.importar");
+    const n = await execute(
+      `update conexos_import
+          set trava_ate = dateadd(minute, ${TRAVA_MINUTOS}, sysdatetimeoffset())
+        where id = @p0 and usuario = @p1 and status in ('LENDO', 'PRONTA')`,
+      [data.importId, s.login],
+    );
+    return { ok: n > 0 };
+  });
+
+/**
+ * Libera uma importação presa, sem esperar o prazo.
+ *
+ * Existe para os dois casos que a trava NÃO solta sozinha: a aplicação que caiu
+ * no meio (ERRO_APLICACAO) e o APLICANDO de um servidor que morreu. Nos dois a
+ * carga pode ter gravado dado PARCIAL — liberar não conserta isso, só devolve o
+ * sistema a quem precisa importar. O conserto é o "Desfazer" na Auditoria, e é
+ * por isso que esta ação é de administrador.
+ */
+export const liberarImportacao = createServerFn({ method: "POST" })
+  .validator(z.object({ importId: z.string().min(1) }))
+  .handler(async ({ data }): Promise<{ ok: boolean }> => {
+    await exigirPermissao("administracao.acessar");
+    const n = await execute(`update conexos_import set trava_ate = null where id = @p0`, [
+      data.importId,
+    ]);
+    await avisarImportacaoMudou();
+    return { ok: n > 0 };
+  });
+
 /** Descarta o staging de uma importação não aplicada. */
 export const cancelarImportacao = createServerFn({ method: "POST" })
   .validator(z.object({ importId: z.string() }))
@@ -580,5 +806,7 @@ export const cancelarImportacao = createServerFn({ method: "POST" })
     await execute(`delete from conexos_import where id = @p0 and status <> 'APLICADA'`, [
       data.importId,
     ]);
+    // A linha sumiu, e com ela a trava. Avisa quem estava esperando.
+    await avisarImportacaoMudou();
     return { ok: true };
   });

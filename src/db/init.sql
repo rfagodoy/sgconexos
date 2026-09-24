@@ -599,8 +599,16 @@ CREATE TABLE conexos_import (
   /* Quanto levou a leitura da planilha para o staging. A aplicação soma este
      valor ao próprio tempo para compor `conexos_audit.duracao_ms`. */
   leitura_ms      INT            NULL,
-  criado_em       DATETIMEOFFSET NOT NULL CONSTRAINT df_conexos_import_criado DEFAULT SYSDATETIMEOFFSET()
+  criado_em       DATETIMEOFFSET NOT NULL CONSTRAINT df_conexos_import_criado DEFAULT SYSDATETIMEOFFSET(),
+  /* Trava GLOBAL de importação: só uma carga por vez no sistema inteiro.
+     NULL = não trava; uma data futura = trava até lá (renovada pela tela
+     durante a conferência); 9999-12-31 = trava que não expira, usada de
+     APLICANDO em diante, porque a aplicação não é transacional e uma queda no
+     meio não pode liberar o sistema para gravar por cima. Ver migração 016. */
+  trava_ate       DATETIMEOFFSET NULL
 );
+
+CREATE INDEX ix_conexos_import_trava ON conexos_import (trava_ate) WHERE trava_ate IS NOT NULL;
 
 CREATE TABLE conexos_import_linhas (
   import_id          NVARCHAR(40)  NOT NULL,
