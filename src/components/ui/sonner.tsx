@@ -51,8 +51,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
       {fechaveis >= 2 && (
         <button
           type="button"
+          data-avisos
           onClick={() => toast.dismiss()}
-          className="fixed right-6 bottom-[64px] z-[999999999] rounded-full border border-border bg-background px-3 py-1 text-xs text-muted-foreground shadow-lg transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="pointer-events-auto fixed right-6 bottom-[64px] z-[999999999] rounded-full border border-border bg-background px-3 py-1 text-xs text-muted-foreground shadow-lg transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           Fechar todas
         </button>
