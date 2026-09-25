@@ -360,6 +360,16 @@
  * Comportamento em `src/components/ui/sonner.tsx` e `src/lib/toast.ts`.
  */
 
+/* Clicável mesmo com uma janela modal aberta. O Radix põe
+   `pointer-events: none` no <body> enquanto a janela está aberta, e o Sonner
+   não declara o seu — o aviso herdava, o X aparecia e o clique não chegava.
+   Aconteceu com o aviso de "IDs que ainda não existem", que sai junto com a
+   conferência da importação (1.1.3). O `[data-visible=false]` do Sonner, mais
+   específico, continua desligando o aviso escondido na pilha. */
+[data-sonner-toaster] {
+  pointer-events: auto;
+}
+
 /* X dentro do cartão, no canto de cima à direita — o padrão do Sonner é um
    selo redondo pendurado FORA do canto esquerdo, que parece enfeite. */
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-close-button] {
