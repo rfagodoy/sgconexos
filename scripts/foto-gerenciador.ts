@@ -68,7 +68,11 @@ try {
   const dialogo = page.getByRole("dialog").filter({ hasText: "Manutenção de colunas" });
   const disponiveis = dialogo.locator('[data-painel="disponiveis"]');
   const trazerPrimeira = async () =>
-    disponiveis.locator("[data-col-key]").first().getByRole("button", { name: /^Trazer/ }).click();
+    disponiveis
+      .locator("[data-col-key]")
+      .first()
+      .getByRole("button", { name: /^Trazer/ })
+      .click();
 
   await trazerPrimeira();
   const novaVisao = page.getByRole("dialog").filter({ hasText: "Salvar como nova visão" });
