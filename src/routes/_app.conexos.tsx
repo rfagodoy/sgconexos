@@ -281,9 +281,25 @@ interface LayoutColunas {
   colOrder: Record<string, number>;
   colPinned: Record<string, boolean>;
   larguras: Record<string, number>;
+  /**
+   * Totalizadores do rodapé (coluna → agregado). Entrou na visão porque é
+   * escolha DA CONFERÊNCIA, não de quem olha: quem monta "Conferência do mês"
+   * soma o valor porque é disso que a conferência trata, e quem aplica a visão
+   * precisa do mesmo rodapé. Antes ficava na preferência de grade de cada um,
+   * e por isso "Descartar alterações" não o devolvia.
+   *
+   * A densidade ficou de fora, de propósito: essa sim é conforto de quem olha.
+   */
+  totalizadores: Record<string, Agregado>;
 }
 
-const LAYOUT_VAZIO: LayoutColunas = { visibleCols: {}, colOrder: {}, colPinned: {}, larguras: {} };
+const LAYOUT_VAZIO: LayoutColunas = {
+  visibleCols: {},
+  colOrder: {},
+  colPinned: {},
+  larguras: {},
+  totalizadores: {},
+};
 
 /**
  * O layout que uma visão define, com as chaves das colunas unificadas já
@@ -295,12 +311,14 @@ function layoutDaVisao(v: {
   colOrder?: Record<string, number>;
   colPinned?: Record<string, boolean>;
   larguras?: Record<string, number>;
+  totalizadores?: Record<string, string>;
 }): LayoutColunas {
   return {
     visibleCols: migrarChavesUnificadas(v.visibleCols ?? {}),
     colOrder: migrarChavesUnificadas(v.colOrder ?? {}),
     colPinned: migrarChavesUnificadas(v.colPinned ?? {}),
     larguras: migrarChavesUnificadas(v.larguras ?? {}),
+    totalizadores: migrarChavesUnificadas((v.totalizadores ?? {}) as Record<string, Agregado>),
   };
 }
 
@@ -330,7 +348,14 @@ function retrato(f: Record<string, FilterValue | undefined>, l: LayoutColunas): 
   // Campos em ordem FIXA: o layout pode ter sido montado por caminhos
   // diferentes (visão aplicada x edição na tela) e a ordem das chaves do objeto
   // de fora não pode decidir se "mudou".
-  return JSON.stringify({ f, c: l.visibleCols, o: l.colOrder, p: l.colPinned, w: l.larguras });
+  return JSON.stringify({
+    f,
+    c: l.visibleCols,
+    o: l.colOrder,
+    p: l.colPinned,
+    w: l.larguras,
+    t: l.totalizadores,
+  });
 }
 
 /**
@@ -1727,7 +1752,7 @@ function ConexosPage() {
   // Criar: quem gerencia colunas. Alterar/apagar: quem criou, ou administrador.
   // O servidor confere de novo; aqui é só para a tela não oferecer o que ele
   // vai recusar.
-  const podeCriarVisao = canGerenciarColunas;
+  const podeCriarVisao = has("conexos.salvar_visao");
   const ehAdministrador = has("administracao.acessar");
   const podeAlterarVisao = useCallback(
     (v: { criadoPor: string | null }) =>
@@ -1823,10 +1848,11 @@ function ConexosPage() {
   const prefsReady = usePreferencesReady();
   const [visibleColsAntigo] = usePreferenciaPersistida<Record<string, boolean>>(STORAGE_COLS, {});
   const [colPinnedAntigo] = usePreferenciaPersistida<Record<string, boolean>>(STORAGE_PINNED, {});
-  const [gridAntigo] = usePreferenciaPersistida<{ larguras?: Record<string, number> }>(
-    STORAGE_GRID,
-    {},
-  );
+  const [gridAntigo] = usePreferenciaPersistida<{
+    larguras?: Record<string, number>;
+    // Formato antigo: lista de ids = soma. Ver `lerTotalizadas` na DataTable.
+    totalizadas?: Record<string, Agregado> | string[];
+  }>(STORAGE_GRID, {});
   const [layoutMigrado] = usePreferenciaPersistida<boolean>(LAYOUT_MIGRADO, false);
   const [visoesMigradas, setVisoesMigradas] = usePreferenciaPersistida<boolean>(
     VISOES_COMPARTILHADAS,
@@ -1856,7 +1882,12 @@ function ConexosPage() {
             Object.keys(escondidasNoGerenciador).length > 0;
           const temFixacao = Object.keys(colPinnedAntigo).length > 0;
           const temLargura = Object.keys(gridAntigo.larguras ?? {}).length > 0;
-          if (temVisibilidade || temFixacao || temLargura) {
+          // O formato antigo aceitava uma LISTA de ids, que valia como soma.
+          const totaisAntigos: Record<string, Agregado> = Array.isArray(gridAntigo.totalizadas)
+            ? Object.fromEntries(gridAntigo.totalizadas.map((id) => [id, "soma" as Agregado]))
+            : (gridAntigo.totalizadas ?? {});
+          const temTotais = Object.keys(totaisAntigos).length > 0;
+          if (temVisibilidade || temFixacao || temLargura || temTotais) {
             const base = visaoPadraoSistema ? layoutDaVisao(visaoPadraoSistema) : layoutSemVisao;
             minhaVisao = {
               filters: {},
@@ -1869,6 +1900,10 @@ function ConexosPage() {
               colOrder: base.colOrder,
               colPinned: temFixacao ? colPinnedAntigo : base.colPinned,
               larguras: temLargura ? (gridAntigo.larguras ?? {}) : base.larguras,
+              // Os totalizadores que a pessoa já tinha entram na visão dela.
+              // Sem isto, migrar apagaria o rodapé que ela montou — calado, que
+              // é o pior jeito de perder configuração.
+              totalizadores: temTotais ? totaisAntigos : base.totalizadores,
             };
           }
         }
@@ -2908,8 +2943,11 @@ function ConexosPage() {
    * Vale para QUALQUER pessoa, inclusive quem não pode alterar a visão:
    * descartar joga fora apenas o rascunho de quem está na tela.
    *
-   * ⚠️ Não restaura totalizadores, densidade nem ordenação — esses três não
-   * fazem parte da visão, ficam na preferência de grade de cada usuário.
+   * ⚠️ Não restaura densidade nem ordenação — esses dois não fazem parte da
+   * visão. Os TOTALIZADORES passaram a fazer, e são restaurados: eram a queixa
+   * concreta ("descartei e o rodapé continuou errado"). A densidade ficou de
+   * fora de propósito: é conforto de quem olha, e na visão a escolha de um
+   * apertaria a tela dos outros.
    */
   const descartarAlteracoesDaVisao = () => {
     const base = visaoEmUso ?? visaoPadraoSistema;
@@ -3498,6 +3536,8 @@ function ConexosPage() {
             // que visibilidade, ordem e fixação.
             larguras={layout.larguras}
             onLargurasChange={(l) => alterarLayout({ larguras: l })}
+            totalizadas={layout.totalizadores}
+            onTotalizadasSalvar={(t) => alterarLayout({ totalizadores: t })}
             fill
           />
         </TabsContent>

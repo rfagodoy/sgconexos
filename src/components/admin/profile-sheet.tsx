@@ -181,6 +181,14 @@ const CONEXOS_PERMS: { perm: Permissao; label: string; description: string }[] =
     description: "Carregar lotes de registros via arquivo",
   },
   {
+    // Separada de "Gerenciar colunas" de propósito: guardar um arranjo de
+    // colunas para si é rotina; renomear uma coluna muda o rótulo na tela de
+    // TODO MUNDO. Riscos de tamanhos diferentes merecem caixinhas diferentes.
+    perm: "conexos.salvar_visao",
+    label: "Salvar visões",
+    description: "Guardar o arranjo de colunas e filtros como visão — que vale para todos",
+  },
+  {
     perm: "conexos.gerenciar_colunas",
     label: "Gerenciar colunas",
     description: "Adicionar, remover e reordenar colunas da tabela",

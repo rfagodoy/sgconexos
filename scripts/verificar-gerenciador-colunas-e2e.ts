@@ -30,6 +30,10 @@ import { query, queryOne, execute, getPool } from "../src/db/client";
 const BASE = process.argv[2] ?? "http://localhost:3100";
 const COLUNA_RENOMEADA = "produto";
 const PERFIL = "e2e-perfil-colunas";
+// Mesmo perfil, MENOS `conexos.salvar_visao`: é quem prova que a permissão
+// nova (migração 017) é o que separa quem publica visão de quem só ajusta a
+// própria tela.
+const PERFIL_SEM_VISAO = "e2e-perfil-sem-visao";
 const COLUNAS_TESTE = ["e2e_col_1", "e2e_col_2", "e2e_col_3"];
 const rotuloDe = (t: string) => `E2E Coluna ${t.slice(-1)}`;
 
@@ -40,6 +44,14 @@ const USUARIOS = [
   // Chega com configuração ANTIGA (pessoal): tem de virar visão compartilhada.
   { login: "e2e-colunas-c", nome: "Carla Colunas", senha: "ColC!2026#e2e", admin: false },
   { login: "e2e-colunas-d", nome: "Davi Colunas", senha: "ColD!2026#e2e", admin: true },
+  // E: gerencia colunas, mas NÃO pode salvar visão.
+  {
+    login: "e2e-colunas-e",
+    nome: "Elena Colunas",
+    senha: "ColE!2026#e2e",
+    admin: false,
+    semVisao: true,
+  },
 ];
 
 let falhas = 0;
@@ -65,6 +77,7 @@ async function desmontar() {
   );
   for (const u of USUARIOS) await limparUsuario(u.login);
   await execute(`delete from access_profiles where id = @p0`, [PERFIL]);
+  await execute(`delete from access_profiles where id = @p0`, [PERFIL_SEM_VISAO]);
   for (const t of COLUNAS_TESTE)
     await execute(`delete from conexos_colunas_usuario where nome_tecnico = @p0`, [t]);
 }
@@ -79,7 +92,23 @@ async function montar() {
   await execute(
     `insert into access_profiles (id, name, description, permissions, is_system, created_at, updated_at)
      values (@p0, @p1, 'e2e', @p2, 0, sysdatetimeoffset(), sysdatetimeoffset())`,
-    [PERFIL, PERFIL, JSON.stringify(["conexos.editar", "conexos.gerenciar_colunas"])],
+    [
+      PERFIL,
+      PERFIL,
+      // `salvar_visao` saiu de dentro de `gerenciar_colunas` (migração 017) e
+      // agora é uma permissão própria. Sem ela aqui, A e B não conseguiriam
+      // criar a visão que metade deste teste exercita.
+      JSON.stringify(["conexos.editar", "conexos.gerenciar_colunas", "conexos.salvar_visao"]),
+    ],
+  );
+  await execute(
+    `insert into access_profiles (id, name, description, permissions, is_system, created_at, updated_at)
+     values (@p0, @p1, 'e2e', @p2, 0, sysdatetimeoffset(), sysdatetimeoffset())`,
+    [
+      PERFIL_SEM_VISAO,
+      PERFIL_SEM_VISAO,
+      JSON.stringify(["conexos.editar", "conexos.gerenciar_colunas"]),
+    ],
   );
   for (const u of USUARIOS)
     await execute(
@@ -91,7 +120,7 @@ async function montar() {
         `${u.login}@local`,
         u.login,
         await bcrypt.hash(u.senha, 12),
-        u.admin ? admin.id : PERFIL,
+        u.admin ? admin.id : u.semVisao ? PERFIL_SEM_VISAO : PERFIL,
         new Date(),
       ],
     );
@@ -465,6 +494,46 @@ async function main() {
       `${await A.botaoVisoes.innerText()} — ${deTeste(await cabecalhosDaGrade(a))}`,
     );
 
+    // ── 3b. O TOTALIZADOR é da visão, não de quem olha ──────────────────────
+    //
+    // Antes ele morava na preferência de grade de cada usuário: quem aplicasse
+    // "Conferência do mês" via a grade certa com o rodapé errado, e "Descartar
+    // alterações" não o devolvia. A conferência decisiva é a última: o valor
+    // tem de estar na CONFIG DA VISÃO, no banco — é isso que prova que saiu do
+    // canto pessoal.
+    console.log("\nO totalizador do rodapé entra na visão");
+    await fecharDialogos(a);
+    const cabecalhoAlvo = a.locator("table thead th").filter({ hasText: rotulosTeste[0] }).first();
+    await cabecalhoAlvo.getByRole("button", { name: "Filtrar" }).click();
+    const popover = a.locator('[role="dialog"], [data-radix-popper-content-wrapper]').last();
+    await popover.getByText("Totalizar no rodapé").waitFor({ timeout: 30_000 });
+    // Sem âncoras no padrão: cada opção é um <button> com uma caixa de seleção
+    // ao lado do texto, então o conteúdo não é exatamente o rótulo.
+    const opcao = popover.getByRole("button", { name: /Registros preenchidos/ }).first();
+    const nomeAgregado = (await opcao.innerText()).trim();
+    await opcao.click();
+    await a.waitForTimeout(900);
+    await a.keyboard.press("Escape");
+    await a.waitForTimeout(600);
+    diga(
+      (await A.botaoVisoes.innerText()).includes("(alterada)"),
+      `mudar o totalizador ("${nomeAgregado}") marca a visão como alterada`,
+      await A.botaoVisoes.innerText(),
+    );
+    await A.botaoVisoes.click();
+    await a.getByRole("button", { name: /Salvar alterações em/ }).click();
+    await a.waitForTimeout(1600);
+    const cfgVisao = await queryOne<{ config: string }>(
+      `select config from visoes_sistema where nome = @p0`,
+      [VISAO_A],
+    );
+    const totaisGravados = JSON.parse(cfgVisao?.config ?? "{}").totalizadores ?? {};
+    diga(
+      Object.keys(totaisGravados).length > 0,
+      "e ele foi GRAVADO na config da visão (não na preferência do usuário)",
+      JSON.stringify(totaisGravados),
+    );
+
     // ── 4. Quem NÃO criou usa, mas não altera nem apaga ─────────────────────
     console.log("\nQuem não criou usa a visão, mas não a altera");
     await B.aplicarVisao(VISAO_A);
@@ -490,6 +559,48 @@ async function main() {
     );
     await B.cancelarVisaoNova();
     await fecharDialogos(b);
+
+    // ── 4b. Sem `conexos.salvar_visao`: ajusta a tela, mas não publica ──────
+    //
+    // É o beco sem saída que a migração 017 desfez pela metade: a Elena pode
+    // mexer nas colunas — isso é dela —, mas não pode publicar uma visão para a
+    // equipe. O que mudou é que a tela agora DIZ isso, em vez de só esconder o
+    // botão e deixá-la procurando.
+    console.log("\nQuem não pode salvar visão é avisado, e não fica procurando botão");
+    const e = await nova(4);
+    const E = atalhos(e);
+    await E.aplicarVisao(VISAO_A);
+    await E.abrirGerenciador();
+    await E.grade
+      .locator("[data-col-key]")
+      .first()
+      .getByRole("button", { name: /^(Fixar|Desafixar)/ })
+      .click();
+    await e.waitForTimeout(1200);
+    diga(
+      !(await E.dialogoNovaVisao.isVisible()),
+      "não abre o diálogo de salvar visão (ela não poderia salvar)",
+    );
+    await fecharDialogos(e);
+    await E.botaoVisoes.click();
+    await E.menu.waitFor();
+    const textoMenuE = await E.menu.innerText();
+    diga(
+      !/Salvar como nova visão/.test(textoMenuE),
+      'o menu dela NÃO oferece "Salvar como nova visão"',
+      textoMenuE.replace(/\s+/g, " ").slice(0, 160),
+    );
+    diga(
+      /valem só nesta tela/.test(textoMenuE),
+      "e AVISA que o ajuste é temporário, em vez de calar",
+      textoMenuE.replace(/\s+/g, " ").slice(0, 200),
+    );
+    diga(
+      /Descartar alterações/.test(textoMenuE),
+      "mas ela pode descartar o que mexeu",
+      textoMenuE.replace(/\s+/g, " ").slice(0, 160),
+    );
+    await fecharDialogos(e);
 
     // ── 5. O administrador altera a de qualquer um ──────────────────────────
     console.log("\nO administrador altera a visão de qualquer um");

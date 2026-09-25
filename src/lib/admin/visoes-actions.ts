@@ -7,10 +7,10 @@
  * aqui, compartilhada, com o autor em `criado_por`. As pessoais que existiam
  * são publicadas por `migrarVisoesDoUsuario`. Ver `migrations/013`.
  *
- * `config` = `{ filters, visibleCols, colOrder, colPinned, larguras }`.
+ * `config` = `{ filters, visibleCols, colOrder, colPinned, larguras, totalizadores }`.
  *
  * ⚠️ Leitura é para QUALQUER sessão — a grade precisa das visões para desenhar
- * o menu. Criar exige `conexos.gerenciar_colunas`; alterar e apagar, ser o
+ * o menu. Criar exige `conexos.salvar_visao`; alterar e apagar, ser o
  * autor ou ter `administracao.acessar`; marcar a inicial, `administracao.acessar`.
  */
 import { createServerFn } from "@tanstack/react-start";
@@ -40,6 +40,15 @@ export type VisaoSistema = {
   colPinned: Record<string, boolean>;
   /** Larguras ajustadas no cabeçalho (id → px). Também é da visão. */
   larguras: Record<string, number>;
+  /**
+   * Totalizadores do rodapé (id da coluna → agregado). Também é da visão:
+   * quem monta "Conferência do mês" escolhe somar o valor porque ESSA é a
+   * conferência, e quem aplica a visão tem de ver o mesmo rodapé.
+   *
+   * A DENSIDADE não veio junto, de propósito — é conforto de quem olha, e na
+   * visão a escolha de um apertaria a tela dos outros. Continua por usuário.
+   */
+  totalizadores: Record<string, string>;
   /** Aplicada a quem ainda não configurou colunas. No máximo uma por grade. */
   padrao: boolean;
   ordem: number;
@@ -86,6 +95,7 @@ function paraVisao(r: LinhaVisao): VisaoSistema {
     colOrder?: Record<string, number>;
     colPinned?: Record<string, boolean>;
     larguras?: Record<string, number>;
+    totalizadores?: Record<string, string>;
   } = {};
   try {
     cfg = JSON.parse(r.config) as typeof cfg;
@@ -101,6 +111,9 @@ function paraVisao(r: LinhaVisao): VisaoSistema {
     colOrder: cfg.colOrder ?? {},
     colPinned: cfg.colPinned ?? {},
     larguras: cfg.larguras ?? {},
+    // Visão anterior à 1.1.1 não tem o campo: `{}` deixa a grade cair nos
+    // totalizadores padrão das colunas, que é o que ela mostrava antes.
+    totalizadores: cfg.totalizadores ?? {},
     padrao: r.padrao,
     ordem: r.ordem,
     criadoPor: r.criadoPor,
@@ -182,7 +195,9 @@ export const removerVisaoSistema = createServerFn({ method: "POST" })
 // 21/09). Não existe mais visão pessoal: a tabela `visoes_sistema` guarda todas,
 // com o autor em `criado_por`. As regras:
 //
-//   criar ........... quem pode gerenciar colunas (`conexos.gerenciar_colunas`);
+//   criar ........... quem tem `conexos.salvar_visao` (migração 017: saiu de
+//                     dentro de `gerenciar_colunas`, que juntava riscos muito
+//                     diferentes — guardar um arranjo x renomear para todos);
 //   alterar/apagar .. quem criou, ou um administrador (`administracao.acessar`).
 //                     Os demais usam a visão e, se mexerem nas colunas, a grade
 //                     pede para salvar como visão nova — ninguém estraga a visão
@@ -197,6 +212,7 @@ const layoutSchema = {
   colOrder: z.record(z.number()).optional(),
   colPinned: z.record(z.boolean()).optional(),
   larguras: z.record(z.number()).optional(),
+  totalizadores: z.record(z.string()).optional(),
 };
 type LayoutEntrada = {
   filters: Record<string, JsonValue>;
@@ -204,6 +220,7 @@ type LayoutEntrada = {
   colOrder?: Record<string, number>;
   colPinned?: Record<string, boolean>;
   larguras?: Record<string, number>;
+  totalizadores?: Record<string, string>;
 };
 
 function configDe(d: LayoutEntrada): string {
@@ -213,6 +230,7 @@ function configDe(d: LayoutEntrada): string {
     colOrder: d.colOrder ?? {},
     colPinned: d.colPinned ?? {},
     larguras: d.larguras ?? {},
+    totalizadores: d.totalizadores ?? {},
   });
 }
 
@@ -251,7 +269,13 @@ export const criarVisao = createServerFn({ method: "POST" })
     z.object({ gridId: z.string().min(1), nome: z.string().min(1).max(200), ...layoutSchema }),
   )
   .handler(async ({ data }): Promise<VisaoSistema> => {
-    const s = await exigirPermissao("conexos.gerenciar_colunas");
+    // Permissão PRÓPRIA, e não mais a de gerenciar colunas. As duas viviam
+    // juntas, e isso deixava sem saída quem podia ajustar a tela mas não
+    // renomear coluna: o ajuste dele morria ao trocar de visão. São riscos
+    // diferentes — guardar um arranjo é rotina; renomear muda o rótulo para
+    // todos —, então são caixinhas diferentes no perfil. A migração 017 dá a
+    // nova a quem já tinha a antiga, para ninguém perder o que já fazia.
+    const s = await exigirPermissao("conexos.salvar_visao");
     const nome = data.nome.trim();
     const conflito = await query<{ id: string }>(
       `SELECT TOP (1) id FROM visoes_sistema WHERE grid_id = @p0 AND nome = @p1`,

@@ -56,6 +56,7 @@ export const TODAS_PERMISSOES: Permissao[] = [
   "conexos.editar",
   "conexos.exportar",
   "conexos.importar",
+  "conexos.salvar_visao",
   "conexos.gerenciar_colunas",
 ];
 

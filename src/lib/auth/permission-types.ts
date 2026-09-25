@@ -56,4 +56,5 @@ export type Permissao =
   | "conexos.editar"
   | "conexos.exportar"
   | "conexos.importar"
+  | "conexos.salvar_visao"
   | "conexos.gerenciar_colunas";
