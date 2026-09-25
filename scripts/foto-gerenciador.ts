@@ -40,7 +40,17 @@ await execute(
 
 const navegador = await chromium.launch();
 try {
-  const ctx = await navegador.newContext({ viewport: { width: 1440, height: 940 } });
+  // A tela do cliente é um notebook 1366×768 com zoom de 125% — o que sobra
+  // são ~1093×614 px de CSS. Foi ali que o gerenciador vazou para fora do
+  // diálogo, e numa tela 1440×940 isso nunca aparece. Para reproduzir:
+  //   FOTO_LARGURA=1093 FOTO_ALTURA=614 FOTO_ESCALA=1.25
+  const ctx = await navegador.newContext({
+    viewport: {
+      width: Number(process.env.FOTO_LARGURA ?? 1440),
+      height: Number(process.env.FOTO_ALTURA ?? 940),
+    },
+    deviceScaleFactor: Number(process.env.FOTO_ESCALA ?? 1),
+  });
   const page = await ctx.newPage();
   page.on("dialog", (d) => void d.accept());
 
@@ -84,13 +94,22 @@ try {
     await page.getByRole("button", { name: /Gerenciar colunas/ }).click();
     await dialogo.waitFor({ timeout: 30_000 });
   }
-  for (let i = 0; i < 7; i++) {
+  // FOTO_TRAZER: quantas colunas trazer. O cliente abriu com ~75 na grade, e
+  // os rótulos longos (os de contrato) só entram na lista da direita assim.
+  for (let i = 0; i < Number(process.env.FOTO_TRAZER ?? 7); i++) {
     await trazerPrimeira();
     await page.waitForTimeout(350);
   }
   await page.waitForTimeout(900);
   await page.screenshot({ path: SAIDA });
   console.log(`foto: ${SAIDA}`);
+
+  // Com o mouse sobre uma linha de cada lado: as ações das linhas só acendem
+  // no hover, e é isso que a foto em repouso não mostra.
+  await dialogo.locator('[data-painel="grade"] [data-col-key]').nth(2).hover();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: SAIDA.replace(/\.png$/, "-hover.png") });
+  console.log(`foto: ${SAIDA.replace(/\.png$/, "-hover.png")}`);
 
   // Com a ajuda aberta, para conferir o texto que saiu do topo.
   await page.getByRole("button", { name: /Como funciona/ }).click();
