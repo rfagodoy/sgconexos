@@ -135,6 +135,8 @@ export async function lerPlanilhaParaStaging(
   });
 
   let campos: string[] = [];
+  /** Guardada até a linha 2, quando se decide qual das duas tem os ids. */
+  let primeiraLinha: string[] = [];
   let idxDe: Map<string, number> = new Map();
   let totalLinhas = 0;
   let lote: unknown[][] = [];
@@ -150,13 +152,35 @@ export async function lerPlanilhaParaStaging(
       const valores = row.values as unknown[]; // array 1-based
       const n = row.number;
 
-      // Linha 1 = rótulos visíveis. Ignorada: o que importa são os ids técnicos.
-      if (n === 1) continue;
+      // ── LINHAS 1 E 2: uma tem os rótulos, a outra os ids técnicos ─────────
+      //
+      // Qual é qual depende da versão que gerou o arquivo. Até a 1.1.0 os ids
+      // vinham na linha 2; a partir da 1.1.1 vêm na 1, para ficarem FORA do
+      // intervalo do filtro do Excel (ver `export-xlsx.ts`). O importador não
+      // escolhe: ele PROCURA, e aceita as duas.
+      //
+      // Isso não é gentileza — é o que impede que toda planilha já exportada e
+      // guardada pelo cliente passasse a ser recusada com "coluna id não
+      // encontrada" no dia da atualização.
+      //
+      // O critério é a própria âncora que o importador sempre exigiu: a linha
+      // de metadados é a que contém uma célula `id`. Um rótulo visível nunca é
+      // exatamente "id" — na planilha ele sai como "ID", e a comparação abaixo
+      // é sensível a maiúsculas de propósito, porque `celulas` é indexado pelos
+      // ids técnicos, que são minúsculos.
+      if (n === 1) {
+        primeiraLinha = [];
+        for (let i = 1; i < valores.length; i++)
+          primeiraLinha[i - 1] = celulaParaTexto(valores[i]).trim();
+        continue;
+      }
 
-      // Linha 2 = ids técnicos emitidos pelo exportador.
       if (n === 2) {
-        campos = [];
-        for (let i = 1; i < valores.length; i++) campos[i - 1] = celulaParaTexto(valores[i]).trim();
+        const segundaLinha: string[] = [];
+        for (let i = 1; i < valores.length; i++)
+          segundaLinha[i - 1] = celulaParaTexto(valores[i]).trim();
+
+        campos = primeiraLinha.includes("id") ? primeiraLinha : segundaLinha;
         idxDe = new Map(campos.map((f, i) => [f, i] as const));
         await avisarPessoaSemNome(importId, campos);
         if (!idxDe.has("id")) {
@@ -164,7 +188,7 @@ export async function lerPlanilhaParaStaging(
             totalLinhas: 0,
             campos,
             erro:
-              'Coluna "id" não encontrada na linha de metadados. ' +
+              'Coluna "id" não encontrada nas duas primeiras linhas. ' +
               'Use "Exportar XLS" para gerar o arquivo de importação.',
           };
         }

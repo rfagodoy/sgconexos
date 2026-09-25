@@ -111,8 +111,13 @@ async function abrir(cols: ExportCol[], modo: ModoExport, rows: ConexoRow[]) {
 }
 
 const protecao = (xml: string) => xml.match(/<sheetProtection[^>]*\/>/)?.[0] ?? "";
-/** O filtro existe e cobre o cabeçalho (linha 1)? */
-const temAutoFilter = (xml: string) => /<autoFilter ref="A1:[A-Z]+\d+"/.test(xml);
+/** A linha 1 está oculta? É onde moram os ids técnicos desde a 1.1.1. */
+const linha1Oculta = (xml: string) =>
+  /<row r="1"[^>]*hidden="1"/.test(xml) || /<row r="1"[^>]*hidden="true"/.test(xml);
+/** O filtro começa na linha 2? Se começasse na 1, ordenar moveria os ids. */
+const filtroComecaNa2 = (xml: string) => /<autoFilter ref="A2:/.test(xml);
+/** O filtro existe e cobre o cabeçalho (linha 2, desde a 1.1.1)? */
+const temAutoFilter = (xml: string) => /<autoFilter ref="A2:[A-Z]+\d+"/.test(xml);
 const linhasDe = (xml: string) => [...xml.matchAll(/<row r="(\d+)"/g)].map((m) => Number(m[1]));
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -146,9 +151,15 @@ console.log('MODO "dados" — arquivo para ATUALIZAR\n');
     "permite USAR o filtro (sem isto as setas aparecem e não abrem)",
     protecao(a.sheet),
   );
+  diga(linha1Oculta(a.sheet), "os ids técnicos estão na linha 1, OCULTA");
   diga(
-    !protecao(a.sheet).includes('sort="0"'),
-    "NÃO permite ordenar (ordenar moveria a linha 2 dos ids técnicos)",
+    filtroComecaNa2(a.sheet),
+    "o filtro começa na linha 2 — os ids ficam fora do alcance dele",
+    a.sheet.match(/<autoFilter[^>]*>/)?.[0],
+  );
+  diga(
+    protecao(a.sheet).includes('sort="0"'),
+    "permite ORDENAR (seguro agora que os ids estão fora do filtro)",
     protecao(a.sheet),
   );
   diga(a.dicionario.length > 0, "aba Dicionário presente (há colunas calculadas)");
@@ -218,7 +229,13 @@ console.log('\nMODO "modelo" — arquivo para INCLUIR\n');
     a.sheet.match(/<autoFilter[^>]*>/)?.[0],
   );
   diga(/autoFilter="0"/.test(p), "permite USAR o filtro", p);
-  diga(!/sort="0"/.test(p), "NÃO permite ordenar (ordenar moveria a linha 2 dos ids técnicos)", p);
+  diga(linha1Oculta(a.sheet), "os ids técnicos estão na linha 1, OCULTA");
+  diga(
+    filtroComecaNa2(a.sheet),
+    "o filtro começa na linha 2",
+    a.sheet.match(/<autoFilter[^>]*>/)?.[0],
+  );
+  diga(/sort="0"/.test(p), "permite ORDENAR (os ids estão fora do intervalo do filtro)", p);
   diga(a.dicionario.length > 0, "aba Dicionário presente (explica as calculadas)");
 
   // Os avisos de preenchimento têm de chegar ao arquivo.
@@ -242,8 +259,8 @@ console.log('\nMODO "modelo" — arquivo para INCLUIR\n');
   );
   diga(
     (a.sheet + a.styles).length > 0 &&
-      [...a.sheet.matchAll(/<row r="1"[\s\S]*?<\/row>/g)].length === 1,
-    "cabeçalho único na linha 1",
+      [...a.sheet.matchAll(/<row r="2"[\s\S]*?<\/row>/g)].length === 1,
+    "cabeçalho único na linha 2 (a 1 guarda os ids técnicos)",
   );
 }
 

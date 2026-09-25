@@ -28,8 +28,7 @@ const md = readFileSync(join(raiz, mdPath), "utf8");
 const logo = readFileSync(join(raiz, "public", "logo.png")).toString("base64");
 
 // ── Conversão Markdown → HTML (subconjunto usado no manual) ──────────────────
-const esc = (s) =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const inline = (s) =>
   esc(s)
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
@@ -70,10 +69,15 @@ function converter(texto) {
         bloco.push(linhas[i]);
         i++;
       }
-      const linha = (s) => s.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const linha = (s) =>
+        s
+          .trim()
+          .replace(/^\||\|$/g, "")
+          .split("|")
+          .map((c) => c.trim());
       const head = linha(bloco[0]);
       const corpo = bloco.slice(2); // pula o separador |---|
-      out.push('<table><thead><tr>');
+      out.push("<table><thead><tr>");
       for (const c of head) out.push(`<th>${inline(c)}</th>`);
       out.push("</tr></thead><tbody>");
       for (const r of corpo) {
@@ -197,14 +201,14 @@ await page.pdf({
   printBackground: true,
   displayHeaderFooter: true,
   headerTemplate: "<span></span>",
-  footerTemplate:
-    `<div style="width:100%;font-size:8pt;color:#8a96a8;padding:0 16mm;display:flex;justify-content:space-between;">
+  footerTemplate: `<div style="width:100%;font-size:8pt;color:#8a96a8;padding:0 16mm;display:flex;justify-content:space-between;">
        <span>Sistema de Gestão de Conexos — ${subtitulo}</span>
        <span>Página <span class="pageNumber"></span> de <span class="totalPages"></span></span>
      </div>`,
   margin: { top: "22mm", bottom: "18mm", left: "16mm", right: "16mm" },
 });
-if (process.env.PREVIEW_PNG) await page.screenshot({ path: process.env.PREVIEW_PNG, fullPage: true });
+if (process.env.PREVIEW_PNG)
+  await page.screenshot({ path: process.env.PREVIEW_PNG, fullPage: true });
 await browser.close();
 console.log(`PDF gerado: ${pdfPath}`);
 process.exit(0);

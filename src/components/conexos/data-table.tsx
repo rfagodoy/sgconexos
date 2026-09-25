@@ -348,6 +348,26 @@ export interface DataTableProps<T> {
    */
   larguras?: Record<string, number>;
   onLargurasChange?: (larguras: Record<string, number>) => void;
+  /**
+   * Totalizadores CONTROLADOS por quem usa a tabela (colId → agregado). Mesmo
+   * molde das larguras: com `onTotalizadasSalvar`, quem manda é quem controla e
+   * a preferência por usuário fica de fora. É o que põe os totalizadores dentro
+   * da VISÃO, em vez de deixá-los pessoais — quem monta "Conferência do mês"
+   * escolhe somar o valor porque essa é a conferência, e quem aplica a visão
+   * deve ver o mesmo rodapé.
+   *
+   * ⚠️ A densidade NÃO seguiu por aqui, de propósito: linha compacta ou folgada
+   * é conforto de quem olha, como tamanho de fonte. Na visão, a escolha de um
+   * apertaria a tela dos outros.
+   */
+  totalizadas?: Record<string, Agregado>;
+  /**
+   * Avisa que o usuário MUDOU um totalizador — só na ação dele, nunca por
+   * efeito. É diferente de `onTotalizadasChange`, que dispara também na
+   * montagem: gravar por lá faria abrir a tela numa visão travada disparar
+   * sozinho o diálogo de "salvar visão nova".
+   */
+  onTotalizadasSalvar?: (porColuna: Record<string, Agregado>) => void;
 }
 
 // ─── FORMATADORES ────────────────────────────────────────────────────────────
@@ -1005,6 +1025,8 @@ export function DataTable<T>({
   gridId,
   larguras: largurasControladas,
   onLargurasChange,
+  totalizadas: totalizadasControladas,
+  onTotalizadasSalvar,
   onTotalizadasChange,
 }: DataTableProps<T>) {
   const selectionEnabled = !!onSelectedChange;
@@ -1057,21 +1079,26 @@ export function DataTable<T>({
   // Totalizadores escolhidos pelo usuário: colId → agregado. Sem escolha
   // gravada valem os padrões da definição das colunas (`col.totalizer`, soma).
   const totalizadas = useMemo<Record<string, Agregado>>(() => {
+    // Controlado (a visão) vence a preferência do usuário — mesma precedência
+    // das larguras, logo acima.
+    if (onTotalizadasSalvar) return totalizadasControladas ?? {};
     const gravado = lerTotalizadas(prefs.totalizadas);
     if (gravado) return gravado;
     return Object.fromEntries(
       columns.filter((c) => c.totalizer).map((c) => [c.id, "soma" as Agregado]),
     );
-  }, [prefs.totalizadas, columns]);
+  }, [prefs.totalizadas, columns, totalizadasControladas, onTotalizadasSalvar]);
 
   /** `null` desliga a totalização da coluna. */
   const definirAgregado = useCallback(
     (colId: string, agregado: Agregado | null) => {
       const { [colId]: _fora, ...resto } = totalizadas;
       void _fora;
-      setPrefs({ totalizadas: agregado ? { ...resto, [colId]: agregado } : resto });
+      const proximo = agregado ? { ...resto, [colId]: agregado } : resto;
+      if (onTotalizadasSalvar) onTotalizadasSalvar(proximo);
+      else setPrefs({ totalizadas: proximo });
     },
-    [totalizadas, setPrefs],
+    [totalizadas, setPrefs, onTotalizadasSalvar],
   );
 
   // O pai só é avisado quando o CONTEÚDO muda — `totalizadas` ganha identidade
