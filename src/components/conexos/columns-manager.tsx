@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -152,19 +153,18 @@ export function ColumnsManagerButton({ aberto, onAbertoChange, ...props }: Props
           <Settings2 className="mr-1 h-4 w-4" /> Gerenciar colunas
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-4xl">
-        <DialogHeader>
-          <DialogTitle>Manutenção de colunas — Conexos</DialogTitle>
-          {/*
-            Uma linha, e só. Isto já foram treze: a explicação inteira ficava
-            aqui, no topo, relida à força por quem abria o diálogo pela
-            quinquagésima vez só para esconder uma coluna. Ela mudou-se para
-            trás do “Como funciona”, dentro do gerenciador.
-          */}
-          <DialogDescription>
-            A lista da direita é a grade: o que estiver nela aparece na tela, nessa ordem.
-          </DialogDescription>
-        </DialogHeader>
+      {/*
+        ⚠️ `flex` no lugar do `grid` do DialogContent, e `min-w-0` em toda a
+        descida. Com `grid`, a trilha é `auto` e o item tem `min-width: auto`:
+        um rótulo longo na lista da direita (os de contrato passam de 60
+        caracteres) empurrava a largura mínima para cima e o gerenciador vazava
+        para FORA do diálogo. Só aparece com a grade cheia numa tela estreita —
+        foi como o cliente viu (1366×768 com zoom de 125%).
+
+        Altura FIXA (limitada à janela), e não pelo conteúdo: o diálogo não
+        pula de tamanho quando a busca esvazia a lista da esquerda.
+      */}
+      <DialogContent className="flex h-[min(760px,calc(100dvh-2rem))] w-[calc(100vw-2rem)] max-w-5xl flex-col gap-0 overflow-hidden p-0">
         <ColumnsManager {...props} />
       </DialogContent>
     </Dialog>
@@ -360,23 +360,38 @@ function ColumnsManager({
     l.tipo === "nativa" ? setEditingNativeId(l.nat.id) : setEditingCustomId(l.cus.id);
 
   return (
-    <div className="mt-1 flex flex-col gap-3">
-      {/* Barra: ajuda + criar */}
-      <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-8 gap-1.5 px-2 text-xs text-muted-foreground"
-          onClick={() => setAjudaAberta((a) => !a)}
-          aria-expanded={ajudaAberta}
-        >
-          <HelpCircle className="h-4 w-4" />
-          Como funciona
-        </Button>
-        <div className="flex-1" />
-        <Button size="sm" className="h-8" onClick={() => setCreating(true)}>
-          <Plus className="mr-1 h-4 w-4" /> Nova coluna
-        </Button>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {/*
+        Cabeçalho: título à esquerda, as duas ações da tela à direita. A ajuda e
+        o "Nova coluna" ocupavam uma faixa só deles entre o título e as listas.
+        O `pr-12` deixa o X do diálogo respirar.
+      */}
+      <div className="flex items-start gap-4 border-b px-6 pb-4 pt-5 pr-12">
+        <DialogHeader className="min-w-0 flex-1 space-y-1">
+          <DialogTitle>Manutenção de colunas — Conexos</DialogTitle>
+          {/*
+            Uma linha, e só. Isto já foram treze: a explicação inteira ficava
+            aqui, no topo, relida à força por quem abria o diálogo pela
+            quinquagésima vez só para esconder uma coluna. Ela mudou-se para
+            trás do “Como funciona”.
+          */}
+          <DialogDescription>Escolha o que aparece na grade e em que ordem.</DialogDescription>
+        </DialogHeader>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button
+            variant={ajudaAberta ? "secondary" : "ghost"}
+            size="sm"
+            className="h-8 gap-1.5 px-2.5 text-xs text-muted-foreground"
+            onClick={() => setAjudaAberta((a) => !a)}
+            aria-expanded={ajudaAberta}
+          >
+            <HelpCircle className="h-4 w-4" />
+            Como funciona
+          </Button>
+          <Button size="sm" className="h-8 gap-1 px-3 text-xs" onClick={() => setCreating(true)}>
+            <Plus className="h-4 w-4" /> Nova coluna
+          </Button>
+        </div>
       </div>
 
       {/*
@@ -385,7 +400,7 @@ function ColumnsManager({
         só queria mexer numa coluna.
       */}
       {ajudaAberta && (
-        <div className="rounded-lg border border-primary/25 bg-primary/5 p-3 text-xs leading-relaxed text-foreground/80">
+        <div className="mx-6 mt-4 rounded-lg border border-primary/20 bg-primary/5 px-4 py-3 text-xs leading-relaxed text-foreground/80">
           <p className="mb-1.5">
             <strong className="text-foreground">À direita está a grade.</strong> O que estiver na
             lista da direita é o que aparece na tela de Conexos, nessa mesma ordem — arraste pela
@@ -407,16 +422,27 @@ function ColumnsManager({
         </div>
       )}
 
-      <div className="flex h-[54vh] overflow-hidden rounded-lg border">
+      {/*
+        Os dois painéis são cartões lado a lado, com `minmax(0, …)` nas trilhas:
+        sem o zero, a largura mínima de um rótulo longo vence a fração e o
+        painel empurra o vizinho (e o diálogo) para fora. Numa tela estreita
+        eles empilham.
+      */}
+      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-2 gap-3 px-6 py-4 md:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] md:grid-rows-1">
         {/* ── DISPONÍVEIS ─────────────────────────────────────────────── */}
         {/* `data-painel` é ponto de apoio do e2e: sem ele o teste teria de
             distinguir os dois lados por posição, e qualquer ajuste de layout o
             quebraria de novo. */}
-        <div data-painel="disponiveis" className="flex w-[44%] flex-col border-r">
-          <div className="flex flex-col gap-2 px-3 pb-2 pt-3">
-            <div className="flex items-baseline gap-2">
-              <span className="text-xs font-semibold">Disponíveis</span>
-              <span className="text-[11px] text-muted-foreground">· {totalFora} fora da grade</span>
+        <section
+          data-painel="disponiveis"
+          aria-label="Colunas disponíveis"
+          className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-card"
+        >
+          <div className="flex flex-col gap-2.5 border-b px-4 pb-3 pt-3.5">
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-semibold">Disponíveis</h3>
+              <Contagem n={totalFora} />
+              <span className="ml-auto text-[11px] text-muted-foreground">fora da grade</span>
             </div>
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -429,9 +455,10 @@ function ColumnsManager({
               />
             </div>
           </div>
-          <div className="flex-1 overflow-y-auto px-2 pb-2">
+          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
             {disponiveis.length === 0 ? (
-              <div className="px-2 py-6 text-center text-xs text-muted-foreground">
+              <div className="flex h-full flex-col items-center justify-center gap-1 px-6 py-8 text-center text-xs text-muted-foreground">
+                <Search className="mb-1 h-5 w-5 opacity-40" />
                 {busca.trim()
                   ? "Nenhuma coluna fora da grade com esse termo."
                   : "Todas as colunas já estão na grade."}
@@ -439,13 +466,18 @@ function ColumnsManager({
             ) : (
               disponiveis.map(([entidade, itens]) => (
                 <div key={entidade}>
-                  <div className="flex items-center justify-between px-2 pb-1 pt-2">
-                    <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  {/* Cabeçalho do grupo gruda no topo ao rolar: com 100 colunas,
+                      é ele que diz de qual cadastro é a linha que se está vendo. */}
+                  <div className="sticky top-0 z-10 flex items-center gap-2 bg-card px-2 pb-1 pt-3">
+                    <span className="truncate text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                       {ENTIDADE_LABEL[entidade]}
+                    </span>
+                    <span className="text-[10px] tabular-nums text-muted-foreground/70">
+                      {itens.length}
                     </span>
                     <button
                       type="button"
-                      className="rounded px-1 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/10"
+                      className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/10"
                       onClick={() =>
                         alternarTodas(
                           itens.map((l) => l.key),
@@ -457,46 +489,58 @@ function ColumnsManager({
                     </button>
                   </div>
                   {itens.map((l) => (
+                    // A linha inteira traz a coluna — o "+" é o alvo de
+                    // teclado e de leitor de tela; o clique no resto da linha
+                    // é atalho de mouse.
                     <div
                       key={l.key}
                       data-col-key={l.key}
-                      className="group flex h-10 items-center gap-2 rounded-md px-2 hover:bg-muted/60"
+                      onClick={() => alternarVisivel(l.key, true)}
+                      className="group flex h-11 cursor-pointer items-center gap-2.5 rounded-lg px-2 transition-colors hover:bg-primary/5"
                     >
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-6 w-6 shrink-0 border-primary/30 bg-primary/5 p-0 text-primary"
-                        onClick={() => alternarVisivel(l.key, true)}
+                      {/* `button` puro, não o `Button` outline: o hover próprio
+                          da variante vencia o `group-hover` e o "+" não
+                          acendia junto com a linha. */}
+                      <button
+                        type="button"
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-dashed border-muted-foreground/40 text-muted-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:border-solid group-hover:border-primary group-hover:bg-primary group-hover:text-primary-foreground"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          alternarVisivel(l.key, true);
+                        }}
                         title="Trazer para a grade"
                         aria-label={`Trazer ${rotuloDe(l)} para a grade`}
                       >
                         <Plus className="h-3.5 w-3.5" />
-                      </Button>
+                      </button>
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 truncate text-xs">
-                          <span className="truncate">{rotuloDe(l)}</span>
+                        <div className="flex min-w-0 items-center gap-1.5 text-xs">
+                          <span className="truncate" title={rotuloDe(l)}>
+                            {rotuloDe(l)}
+                          </span>
                           {l.tipo === "usuario" && (
-                            <Badge variant="secondary" className="shrink-0 text-[9px]">
+                            <Badge variant="secondary" className="shrink-0 px-1.5 py-0 text-[9px]">
                               usuário
                             </Badge>
                           )}
                         </div>
-                        <div className="truncate font-mono text-[9.5px] text-muted-foreground">
+                        <div className="truncate font-mono text-[9.5px] text-muted-foreground/80">
                           {tecnicoDe(l)}
                         </div>
                       </div>
-                      <span className="shrink-0 text-[10px] text-muted-foreground">
-                        {CAMPO_TIPO_LABEL[tipoDe(l)]}
-                      </span>
+                      <TipoChip tipo={tipoDe(l)} />
                       <Button
                         size="sm"
                         variant="ghost"
-                        className="h-6 w-6 shrink-0 p-0 opacity-0 group-hover:opacity-100"
-                        onClick={() => editar(l)}
+                        className="h-7 w-7 shrink-0 p-0 text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          editar(l);
+                        }}
                         title="Editar coluna"
                         aria-label={`Editar ${rotuloDe(l)}`}
                       >
-                        <Pencil className="h-3 w-3" />
+                        <Pencil className="h-3.5 w-3.5" />
                       </Button>
                     </div>
                   ))}
@@ -504,19 +548,21 @@ function ColumnsManager({
               ))
             )}
           </div>
-        </div>
+        </section>
 
         {/* ── NA GRADE ────────────────────────────────────────────────── */}
-        <div data-painel="grade" className="flex flex-1 flex-col bg-muted/20">
-          <div className="flex items-center gap-2 px-3 pb-2 pt-3">
-            <span className="text-xs font-semibold">Na grade</span>
-            <span className="text-[11px] text-muted-foreground">
-              · {naGrade.length + 1} {naGrade.length === 0 ? "coluna" : "colunas"}, nesta ordem
-            </span>
-            <div className="flex-1" />
+        <section
+          data-painel="grade"
+          aria-label="Colunas na grade"
+          className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-muted/40"
+        >
+          <div className="flex items-center gap-2 border-b bg-card px-4 py-3.5">
+            <h3 className="text-sm font-semibold">Na grade</h3>
+            <Contagem n={naGrade.length + 1} destaque />
+            <span className="truncate text-[11px] text-muted-foreground">nesta ordem</span>
             <button
               type="button"
-              className="rounded px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:bg-muted disabled:pointer-events-none disabled:opacity-40"
+              className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:pointer-events-none disabled:opacity-40"
               onClick={() =>
                 alternarTodas(
                   naGrade.map((l) => l.key),
@@ -531,16 +577,16 @@ function ColumnsManager({
 
           <div
             ref={listaRef}
-            className="flex-1 space-y-1 overflow-y-auto px-2 pb-2"
+            className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2"
             onPointerMove={aoMover}
             onPointerUp={aoSoltar}
           >
             {/* A coluna ID é sempre a primeira e não sai da grade. */}
-            <div className="flex h-10 items-center gap-2 rounded-md border bg-background/60 px-2">
-              <span className="w-4" />
-              <span className="w-5 text-right text-[10px] text-muted-foreground">1</span>
-              <span className="flex-1 truncate text-xs text-muted-foreground">ID</span>
-              <Lock className="h-3 w-3 text-muted-foreground" aria-label="Sempre a primeira" />
+            <div className="flex h-10 items-center gap-2 rounded-lg border border-dashed px-2 text-muted-foreground">
+              <Lock className="h-3.5 w-4 shrink-0 opacity-60" aria-hidden="true" />
+              <span className="w-5 shrink-0 text-right text-[10px] tabular-nums">1</span>
+              <span className="min-w-0 flex-1 truncate text-xs font-medium">ID</span>
+              <span className="shrink-0 pr-1 text-[10px]">sempre a primeira</span>
             </div>
 
             {naGrade.map((l, i) => (
@@ -548,16 +594,23 @@ function ColumnsManager({
                 {alvo === l.key && arrastado && (
                   <div className="mx-1 mb-1 h-0.5 rounded-full bg-primary" aria-hidden="true" />
                 )}
+                {/*
+                  As ações ficam discretas até o mouse (ou o foco) chegar à
+                  linha: com 70 colunas, cinco ícones acesos em cada uma viravam
+                  um paredão. O alfinete de uma coluna FIXADA fica sempre à
+                  vista — é estado, não só ação.
+                */}
                 <div
                   data-col-key={l.key}
                   className={cn(
-                    "flex h-10 items-center gap-2 rounded-md border bg-background px-2",
-                    arrastado === l.key && "border-primary opacity-60 shadow-sm",
+                    "group flex h-10 items-center gap-2 rounded-lg border bg-card pl-1 pr-1.5 shadow-[0_1px_0_0_rgb(0_0_0/0.03)] transition-colors hover:border-primary/30",
+                    fixada(l) && "border-l-2 border-l-primary",
+                    arrastado === l.key && "border-primary opacity-60 shadow-md",
                   )}
                 >
                   <button
                     type="button"
-                    className="w-4 shrink-0 cursor-grab text-muted-foreground/60 hover:text-foreground"
+                    className="flex h-7 w-5 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/50 hover:bg-muted hover:text-foreground active:cursor-grabbing"
                     onPointerDown={(e) => aoArrastar(e, l.key)}
                     title="Arraste para reordenar"
                     aria-label={`Arrastar ${rotuloDe(l)}`}
@@ -567,46 +620,52 @@ function ColumnsManager({
                   <span className="w-5 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground">
                     {i + 2}
                   </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 truncate text-xs">
-                      <span className="truncate">{rotuloDe(l)}</span>
-                      {l.tipo === "usuario" && (
-                        <Badge variant="secondary" className="shrink-0 text-[9px]">
-                          usuário
-                        </Badge>
-                      )}
-                    </div>
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
+                    <span className="truncate" title={rotuloDe(l)}>
+                      {rotuloDe(l)}
+                    </span>
+                    {l.tipo === "usuario" && (
+                      <Badge variant="secondary" className="shrink-0 px-1.5 py-0 text-[9px]">
+                        usuário
+                      </Badge>
+                    )}
                   </div>
-                  {/* Setas: o caminho de teclado, e a saída de quem não quer arrastar. */}
-                  <div className="flex shrink-0 flex-col">
-                    <button
-                      type="button"
+                  <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                    {/* Setas: o caminho de teclado, e a saída de quem não quer arrastar. */}
+                    <AcaoLinha
                       onClick={() => moverUmaCasa(l.key, "up")}
                       disabled={i === 0}
                       title="Mover para cima"
                       aria-label={`Subir ${rotuloDe(l)}`}
-                      className="flex h-3.5 w-5 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
                     >
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
+                      <ChevronUp className="h-4 w-4" />
+                    </AcaoLinha>
+                    <AcaoLinha
                       onClick={() => moverUmaCasa(l.key, "down")}
                       disabled={i === naGrade.length - 1}
                       title="Mover para baixo"
                       aria-label={`Descer ${rotuloDe(l)}`}
-                      className="flex h-3.5 w-5 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30"
                     >
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    </button>
+                      <ChevronDown className="h-4 w-4" />
+                    </AcaoLinha>
+                    <AcaoLinha
+                      onClick={() => editar(l)}
+                      title="Editar coluna"
+                      aria-label={`Editar ${rotuloDe(l)}`}
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </AcaoLinha>
                   </div>
-                  <Button
-                    size="sm"
-                    variant={fixada(l) ? "secondary" : "ghost"}
-                    className="h-6 w-6 shrink-0 p-0"
+                  <AcaoLinha
                     onClick={() => onTogglePin?.(l.key, !fixada(l))}
                     title={fixada(l) ? "Desafixar coluna" : "Fixar coluna à esquerda"}
                     aria-label={`${fixada(l) ? "Desafixar" : "Fixar"} ${rotuloDe(l)}`}
+                    aria-pressed={fixada(l)}
+                    className={cn(
+                      fixada(l)
+                        ? "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary"
+                        : "opacity-0 focus-visible:opacity-100 group-hover:opacity-100",
+                    )}
                   >
                     {/*
                       Alfinete simples nos dois estados, mudando só a cor e o
@@ -614,33 +673,16 @@ function ColumnsManager({
                       para fixar", e não "não está fixada" — era o ícone errado
                       para o estado de repouso.
                     */}
-                    <Pin
-                      className={cn(
-                        "h-3 w-3",
-                        fixada(l) ? "fill-primary text-primary" : "text-muted-foreground/60",
-                      )}
-                    />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 w-6 shrink-0 p-0"
-                    onClick={() => editar(l)}
-                    title="Editar coluna"
-                    aria-label={`Editar ${rotuloDe(l)}`}
-                  >
-                    <Pencil className="h-3 w-3" />
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 w-6 shrink-0 p-0 text-muted-foreground hover:text-foreground"
+                    <Pin className={cn("h-3.5 w-3.5", fixada(l) && "fill-current")} />
+                  </AcaoLinha>
+                  <AcaoLinha
                     onClick={() => alternarVisivel(l.key, false)}
                     title="Tirar da grade"
                     aria-label={`Tirar ${rotuloDe(l)} da grade`}
+                    className="hover:bg-destructive/10 hover:text-destructive"
                   >
-                    <Minus className="h-3.5 w-3.5" />
-                  </Button>
+                    <Minus className="h-4 w-4" />
+                  </AcaoLinha>
                 </div>
               </div>
             ))}
@@ -663,13 +705,27 @@ function ColumnsManager({
               </div>
             )}
           </div>
-        </div>
+        </section>
       </div>
 
-      <div className="flex items-center gap-3">
+      {/*
+        Rodapé: o placar e a saída. A frase que morava aqui repetia palavra por
+        palavra a descrição do topo. Não há "Salvar": cada alteração já vale na
+        hora — o "Concluir" só fecha, e diz isso.
+      */}
+      <div className="flex items-center gap-3 border-t px-6 py-3">
         <span className="text-xs text-muted-foreground">
-          O que está à direita é o que aparece na grade, nesta ordem.
+          <strong className="font-semibold tabular-nums text-foreground">
+            {naGrade.length + 1}
+          </strong>{" "}
+          de <span className="tabular-nums">{nonId.length + 1}</span> colunas na grade · as
+          alterações valem na hora
         </span>
+        <DialogClose asChild>
+          <Button size="sm" variant="outline" className="ml-auto h-8 px-4 text-xs">
+            Concluir
+          </Button>
+        </DialogClose>
       </div>
       {/* Editor coluna nativa */}
       {editingNativeId && (
@@ -1044,6 +1100,43 @@ function CustomEditor({
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Pílula de contagem ao lado do título de cada painel. */
+function Contagem({ n, destaque }: { n: number; destaque?: boolean }) {
+  return (
+    <span
+      className={cn(
+        "rounded-full px-2 py-px text-[10px] font-semibold tabular-nums",
+        destaque ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
+      )}
+    >
+      {n}
+    </span>
+  );
+}
+
+/** O tipo da coluna como etiqueta — lê-se de relance, sem competir com o rótulo. */
+function TipoChip({ tipo }: { tipo: CampoTipo }) {
+  return (
+    <span className="shrink-0 rounded-md border border-border/70 bg-muted/50 px-1.5 py-px text-[9.5px] text-muted-foreground">
+      {CAMPO_TIPO_LABEL[tipo]}
+    </span>
+  );
+}
+
+/** Botão de ícone das linhas da grade: mesmo tamanho e mesmo retorno em todos. */
+function AcaoLinha({ className, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      type="button"
+      className={cn(
+        "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-30",
+        className,
+      )}
+      {...props}
+    />
   );
 }
 
