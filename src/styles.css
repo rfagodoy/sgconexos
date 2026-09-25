@@ -121,9 +121,9 @@
   --vidro-topo: oklch(0.22 0.075 262 / 0.55);
   --vidro-cartao: oklch(1 0 0 / 0.58);
   --vidro-controle: oklch(1 0 0 / 0.40);
-  --vidro-cabecalho: oklch(1 0 0 / 0.42);
-  /* Versão OPACA do cabeçalho, para as colunas FIXAS.
-     Elas deslizam por cima das demais na rolagem horizontal: translúcidas,
+  /* Cabeçalho da grade — OPACO (as linhas rolam por baixo dele; ver regra 3
+     do vidro). Nasceu para as colunas FIXAS:
+     elas deslizam por cima das demais na rolagem horizontal: translúcidas,
      deixam ver o rótulo da coluna que passa por baixo, e os dois textos se
      sobrepõem. É o mesmo motivo pelo qual a célula fixa do corpo é `bg-card`. */
   --vidro-cabecalho-fixo: oklch(0.962 0.008 250);
@@ -199,7 +199,6 @@
   --vidro-topo: oklch(0.208 0.042 265.755 / 0.55);
   --vidro-cartao: oklch(0.24 0.04 264 / 0.52);
   --vidro-controle: oklch(0.30 0.04 264 / 0.42);
-  --vidro-cabecalho: oklch(0.27 0.04 264 / 0.40);
   --vidro-cabecalho-fixo: oklch(0.262 0.04 264);
   --vidro-zebra: oklch(1 0 0 / 0.05);
 
@@ -292,9 +291,9 @@
    *   2. A superfície GRANDE não precisa de desfoque. A caixa da grade usa só
    *      a cor translúcida; o desfoque fica no cabeçalho e no rodapé, que são
    *      faixas. Borrar a área inteira da tabela custaria caro e mudaria pouco.
-   *   3. O que rola é o caro. O cabeçalho fixo da grade é a única superfície
-   *      borrada com conteúdo passando por baixo — é o primeiro lugar a olhar
-   *      se a rolagem engasgar em máquina fraca.
+   *   3. Nada de vidro com conteúdo ROLANDO por baixo. O cabeçalho fixo da
+   *      grade já foi vidro: onde o desfoque falhava (Edge do cliente, 1.1.2),
+   *      o texto das linhas aparecia nítido através do título. Virou opaco.
    */
   .vidro {
     backdrop-filter: blur(var(--vidro-desfoque)) saturate(var(--vidro-satura));

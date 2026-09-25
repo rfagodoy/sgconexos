@@ -21,6 +21,7 @@
     "gen:env": "tsx scripts/gerar-env.ts",
     "check:env": "tsx scripts/verificar-env.ts",
     "versao": "tsx scripts/versao.ts",
+    "check:sobreposicao": "tsx scripts/verificar-sobreposicao.ts",
     "check:versao": "tsx scripts/versao.ts --check"
   },
   "engines": {
