@@ -13,7 +13,11 @@
  * MESMAS constantes exportadas por `import-actions`.
  */
 import { execute, query, getPool } from "../src/db/client";
-import { TRAVA_MINUTOS } from "../src/lib/conexos/import-actions";
+import {
+  TRAVA_MINUTOS,
+  SQL_RETOMAR_TRAVA,
+  SQL_CANCELAR_CARGA,
+} from "../src/lib/conexos/import-actions";
 
 const TRAVA_SEM_FIM = "9999-12-31T00:00:00.000Z";
 const PREFIXO = "imp-teste-trava-";
@@ -137,6 +141,79 @@ console.log("TRAVA DE IMPORTAÇÃO\n");
   ]);
   const passou = await tomar(`${PREFIXO}nova`, "Nova");
   diga(passou, "carga já aplicada fica no histórico e não trava");
+}
+
+// ── 7. Cancelar: só a própria carga, e só antes de aplicar ─────────────────
+// Antes, fechar a conferência não cancelava nada e o sistema ficava preso por
+// até 15 minutos (homologação da 1.1.2). Agora fechar CANCELA — e por isso o
+// cancelamento não pode apagar carga alheia nem soltar trava de aplicação.
+{
+  const pronta = async (id: string, quem: string) => {
+    await tomar(id, quem);
+    await execute(`update conexos_import set status = 'PRONTA' where id = @p0`, [id]);
+  };
+  await limpar();
+  await pronta(`${PREFIXO}alheia`, "Ana");
+  const n1 = await execute(SQL_CANCELAR_CARGA, [`${PREFIXO}alheia`, "Bruno"]);
+  diga(n1 === 0, "ninguém cancela a carga de outra pessoa", `${n1} apagada(s)`);
+  const n2 = await execute(SQL_CANCELAR_CARGA, [`${PREFIXO}alheia`, "Ana"]);
+  diga(n2 === 1 && !(await quemTrava()), "a dona cancela, e a trava sai junto", `${n2}`);
+
+  await tomar(`${PREFIXO}aplicando2`, "Ana");
+  await execute(`update conexos_import set status = 'APLICANDO', trava_ate = @p1 where id = @p0`, [
+    `${PREFIXO}aplicando2`,
+    TRAVA_SEM_FIM,
+  ]);
+  const n3 = await execute(SQL_CANCELAR_CARGA, [`${PREFIXO}aplicando2`, "Ana"]);
+  diga(n3 === 0 && !!(await quemTrava()), "cancelar não solta a trava de uma aplicação", `${n3}`);
+}
+
+// ── 8. Retomar a conferência ───────────────────────────────────────────────
+{
+  const pronta = async (id: string, quem: string, minutos = TRAVA_MINUTOS) => {
+    await tomar(id, quem, minutos);
+    await execute(`update conexos_import set status = 'PRONTA' where id = @p0`, [id]);
+  };
+  await limpar();
+  await pronta(`${PREFIXO}minha`, "Ana");
+  diga(
+    (await execute(SQL_RETOMAR_TRAVA, [`${PREFIXO}minha`, "Bruno"])) === 0,
+    "ninguém retoma a conferência de outra pessoa",
+  );
+  diga(
+    (await execute(SQL_RETOMAR_TRAVA, [`${PREFIXO}minha`, "Ana"])) === 1,
+    "a dona retoma com a trava ainda viva",
+  );
+
+  // Prazo vencido e sistema livre: a dona retoma e a trava volta a valer.
+  await limpar();
+  await pronta(`${PREFIXO}vencida2`, "Ana", -1);
+  const n = await execute(SQL_RETOMAR_TRAVA, [`${PREFIXO}vencida2`, "Ana"]);
+  diga(
+    n === 1 && (await quemTrava())?.id === `${PREFIXO}vencida2`,
+    "retoma depois do prazo, se o sistema está livre",
+    `${n}`,
+  );
+
+  // Prazo vencido e OUTRA pessoa já tomou o sistema: não pode retomar.
+  await limpar();
+  await pronta(`${PREFIXO}vencida3`, "Ana", -1);
+  await tomar(`${PREFIXO}outra`, "Bruno");
+  diga(
+    (await execute(SQL_RETOMAR_TRAVA, [`${PREFIXO}vencida3`, "Ana"])) === 0,
+    "não retoma se outra pessoa já está importando (seriam duas cargas)",
+  );
+
+  // Carga que já passou de PRONTA não volta para a conferência.
+  await limpar();
+  await pronta(`${PREFIXO}aplicada`, "Ana");
+  await execute(`update conexos_import set status = 'APLICADA', trava_ate = null where id = @p0`, [
+    `${PREFIXO}aplicada`,
+  ]);
+  diga(
+    (await execute(SQL_RETOMAR_TRAVA, [`${PREFIXO}aplicada`, "Ana"])) === 0,
+    "carga já aplicada não é retomada",
+  );
 }
 
 await limpar();
