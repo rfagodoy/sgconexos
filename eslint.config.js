@@ -29,6 +29,12 @@ export default tseslint.config(
               message:
                 "TanStack Start does not use the Next.js `server-only` package. Rename the module to `*.server.ts` or mark it with `@tanstack/react-start/server-only`.",
             },
+            {
+              name: "sonner",
+              importNames: ["toast"],
+              message:
+                'Use `import { toast } from "@/lib/toast"`: erro fica até fechar e o aviso ganha a faixa de tempo.',
+            },
           ],
         },
       ],

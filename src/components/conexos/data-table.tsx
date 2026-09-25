@@ -1,4 +1,4 @@
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -1386,6 +1386,15 @@ export function DataTable<T>({
   const stickyLeft = (left: number | undefined) =>
     left !== undefined ? left + (selectionEnabled ? LARGURA_SELECAO : 0) : undefined;
 
+  // Fundo das células FIXAS (e do cabeçalho), sempre OPACO e sempre por
+  // `style`. Por `style` porque classe perde a disputa: um `bg-primary/5` de
+  // "linha selecionada" ou "gravando", somado depois pelo `cn`, trocava o fundo
+  // opaco por um de 5% e o texto que rola por baixo aparecia através da célula
+  // (1.1.2: rótulos e totais embaralhados). O tom de estado entra misturado ao
+  // fundo, nunca por cima dele. `npm run check:sobreposicao` vigia a regra.
+  const fundoFixo = (base: string, tom?: string | false) =>
+    tom ? `color-mix(in oklch, ${tom}, ${base})` : base;
+
   // Qual coluna está sob a coordenada X da tela (usado durante o arrasto para
   // saber o alvo do reorder). Percorre os <th> do cabeçalho pelos seus rects.
   const colIdAtX = (x: number): string | null => {
@@ -1456,15 +1465,24 @@ export function DataTable<T>({
           )}
         >
           {/* CABEÇALHO */}
-          {/* CABEÇALHO — vidro. Ele é `sticky`, então o desfoque é recomposto a
-              cada quadro da rolagem vertical; é a superfície mais cara da tela
-              e o primeiro lugar a olhar se a grade engasgar em máquina fraca. */}
-          <thead className="vidro-interno sticky top-0 z-20 bg-[var(--vidro-cabecalho)]">
+          {/* CABEÇALHO — OPACO, de propósito. Já foi vidro (branco a 42% +
+              desfoque), mas as linhas rolam por baixo dele: onde o desfoque
+              não é aplicado (visto no Edge do cliente, 1.1.2), o valor da
+              linha aparecia nítido através do título e os dois textos se
+              embaralhavam. Mesmo motivo das colunas fixas. */}
+          <thead
+            className="sticky top-0 z-20"
+            style={{ background: fundoFixo("var(--vidro-cabecalho-fixo)") }}
+          >
             <tr ref={headRowRef}>
               {selectionEnabled && (
                 <th
-                  className="sticky left-0 z-10 border-b bg-[var(--vidro-cabecalho-fixo)] px-[5px] py-1"
-                  style={{ width: LARGURA_SELECAO, minWidth: LARGURA_SELECAO }}
+                  className="sticky left-0 z-10 border-b px-[5px] py-1"
+                  style={{
+                    width: LARGURA_SELECAO,
+                    minWidth: LARGURA_SELECAO,
+                    background: fundoFixo("var(--vidro-cabecalho-fixo)"),
+                  }}
                 >
                   <Checkbox
                     checked={paged.length > 0 && paged.every((r) => selected?.has(getRowId(r)))}
@@ -1483,7 +1501,7 @@ export function DataTable<T>({
                   key={col.id}
                   className={cn(
                     "relative border-b px-[5px] py-1 text-left font-medium text-muted-foreground select-none transition-colors",
-                    col.sticky && "sticky z-10 bg-[var(--vidro-cabecalho-fixo)]",
+                    col.sticky && "sticky z-10",
                     onColumnReorder && !col.sticky && "cursor-grab active:cursor-grabbing",
                     dragOverCol === col.id && dragColRef.current !== col.id && "bg-primary/10",
                   )}
@@ -1496,6 +1514,14 @@ export function DataTable<T>({
                     width: temLarguraManual(col) ? larguraDe(col) : col.grow ? "100%" : undefined,
                     maxWidth: temLarguraManual(col) ? larguraDe(col) : undefined,
                     left: stickyLeft(left),
+                    background: col.sticky
+                      ? fundoFixo(
+                          "var(--vidro-cabecalho-fixo)",
+                          dragOverCol === col.id &&
+                            dragColRef.current !== col.id &&
+                            "var(--primary) 10%",
+                        )
+                      : undefined,
                   }}
                   onPointerDown={(e) => {
                     // Só arrasta colunas não-fixas, com botão esquerdo e quando o
@@ -1840,11 +1866,12 @@ export function DataTable<T>({
                 >
                   {selectionEnabled && (
                     <td
-                      className={cn(
-                        "sticky left-0 z-[1] bg-card px-[5px] py-0 align-middle",
-                        isSelected && "bg-primary/5",
-                      )}
-                      style={{ width: LARGURA_SELECAO, minWidth: LARGURA_SELECAO }}
+                      className={cn("sticky left-0 z-[1] px-[5px] py-0 align-middle")}
+                      style={{
+                        width: LARGURA_SELECAO,
+                        minWidth: LARGURA_SELECAO,
+                        background: fundoFixo("var(--card)", isSelected && "var(--primary) 5%"),
+                      }}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <Checkbox
@@ -1879,7 +1906,7 @@ export function DataTable<T>({
                           "px-[5px] align-middle",
                           DENSIDADES[densidade].padding,
                           !isEditing && isNumeric && "text-right tabular-nums",
-                          col.sticky && "sticky z-[1] bg-card",
+                          col.sticky && "sticky z-[1]",
                           col.editable &&
                             !isEditing &&
                             !ocupante &&
@@ -1910,6 +1937,12 @@ export function DataTable<T>({
                               : undefined,
                           maxWidth: temLarguraManual(col) ? larguraDe(col) : undefined,
                           left: stickyLeft(left),
+                          background: col.sticky
+                            ? fundoFixo(
+                                "var(--card)",
+                                (isSalvando || isSelected) && "var(--primary) 5%",
+                              )
+                            : undefined,
                           // A cor de quem ocupa entra por `style`, e não por
                           // classe: são cores de PESSOA (um índice estável por
                           // userId), não tokens do tema — não há classe do
@@ -2059,7 +2092,7 @@ export function DataTable<T>({
         <div
           ref={totalsRef}
           aria-hidden="true"
-          className="shrink-0 overflow-x-hidden rounded-md border bg-muted/95 font-medium"
+          className="shrink-0 overflow-x-hidden rounded-md border bg-muted font-medium"
         >
           <table
             className="caption-bottom text-xs"
@@ -2074,8 +2107,12 @@ export function DataTable<T>({
               <tr>
                 {selectionEnabled && (
                   <td
-                    className="sticky left-0 z-[1] bg-muted/95 px-[5px] py-1"
-                    style={{ width: LARGURA_SELECAO, minWidth: LARGURA_SELECAO }}
+                    className="sticky left-0 z-[1] px-[5px] py-1"
+                    style={{
+                      width: LARGURA_SELECAO,
+                      minWidth: LARGURA_SELECAO,
+                      background: fundoFixo("var(--muted)"),
+                    }}
                   />
                 )}
                 {colsWithSticky.map(({ col, left }, i) => (
@@ -2085,9 +2122,12 @@ export function DataTable<T>({
                       "overflow-hidden px-2 py-1.5",
                       (col.type === "money" || col.type === "number" || col.type === "percent") &&
                         "text-right tabular-nums",
-                      col.sticky && "sticky z-[1] bg-muted/95",
+                      col.sticky && "sticky z-[1]",
                     )}
-                    style={{ left: stickyLeft(left) }}
+                    style={{
+                      left: stickyLeft(left),
+                      background: col.sticky ? fundoFixo("var(--muted)") : undefined,
+                    }}
                   >
                     {i === 0 ? (
                       <span className="text-xs text-muted-foreground">Totais</span>

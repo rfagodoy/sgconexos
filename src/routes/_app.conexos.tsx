@@ -25,7 +25,7 @@ import {
   CheckCircle2,
   Calculator,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { usePermissions } from "@/lib/auth/permissions";
 import { useAuth } from "@/lib/auth";
@@ -195,6 +195,7 @@ import {
   enviarPlanilhaImportacao,
   aplicarImportacao,
   cancelarImportacao,
+  retomarImportacao,
   desfazerImportacao,
   type ResumoImportacao,
 } from "@/lib/conexos/import-actions";
@@ -614,12 +615,23 @@ function ConexosPage() {
     travada: boolean;
     texto: string;
     porQuem?: string;
+    importId?: string;
+    status?: string;
+    /** A trava é minha — então dá para retomar ou descartar. */
+    minha?: boolean;
   } | null>(null);
   const recarregarTrava = useCallback(async () => {
     try {
       const { estadoImportacao } = await import("@/lib/conexos/import-actions");
       const e = await estadoImportacao();
-      setTravaImport({ travada: e.travada, texto: e.texto, porQuem: e.porQuem });
+      setTravaImport({
+        travada: e.travada,
+        texto: e.texto,
+        porQuem: e.porQuem,
+        importId: e.importId,
+        status: e.status,
+        minha: e.minha,
+      });
     } catch {
       // Sem resposta, não atrapalha: o botão fica habilitado e quem recusa é o
       // servidor. Travar a tela por causa de uma consulta que falhou seria
@@ -2234,9 +2246,9 @@ function ConexosPage() {
         if (conflito) {
           // Mensagem do servidor, não uma genérica: ela diz se o conexo mudou
           // ou se sumiu, e o refetch logo a seguir traz o valor de quem
-          // chegou primeiro. Dura mais na tela porque o usuário precisa
-          // reagir — conferir o valor novo e decidir se reaplica o dele.
-          toast.error(conflito, { duration: 12000 });
+          // chegou primeiro. Como todo erro, fica até ser fechada: o usuário
+          // precisa reagir — conferir o valor novo e decidir se reaplica o dele.
+          toast.error(conflito);
           return;
         }
         console.error("[conexos] falha ao salvar conexo", raw.id, e);
@@ -2674,6 +2686,8 @@ function ConexosPage() {
     name: string;
     size: number;
     buffer: ArrayBuffer;
+    /** De qual carga é este arquivo — preenchido quando o resumo chega. */
+    importId?: string;
   } | null>(null);
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -2723,7 +2737,7 @@ function ConexosPage() {
       toast.dismiss(tid);
 
       if (resumo.erro) {
-        toast.error(resumo.erro, { duration: 15000 });
+        toast.error(resumo.erro);
         // `importId` vazio = a trava estava tomada e NENHUMA carga chegou a ser
         // criada. Não há staging para descartar, e pedir o cancelamento de um id
         // vazio só produziria uma chamada inútil.
@@ -2747,6 +2761,7 @@ function ConexosPage() {
         await cancelarImportacao({ data: { importId: resumo.importId } });
         return;
       }
+      importFileRef.current.importId = resumo.importId;
       setImportResumo(resumo);
       setImportDialogOpen(true);
     } catch (err) {
@@ -2760,7 +2775,79 @@ function ConexosPage() {
       toast.error(
         "Falha ao enviar a planilha para o servidor. Verifique o arquivo e tente novamente." +
           (detalhe ? ` (detalhe: ${detalhe})` : ""),
-        { duration: 15000 },
+      );
+    }
+  };
+
+  /**
+   * Descarta uma carga (a própria, ainda não aplicada) e solta a trava.
+   * O servidor recusa o resto — `ok: false` é "não havia o que cancelar", e
+   * aí não há o que anunciar.
+   */
+  const descartarCarga = async (importId: string) => {
+    try {
+      const r = await cancelarImportacao({ data: { importId } });
+      if (r.ok) toast.info("Importação cancelada. Nenhum dado foi alterado.");
+    } catch (err) {
+      console.error("[import] falha ao cancelar:", err);
+      toast.error(
+        "Não foi possível cancelar a importação. Ela será liberada sozinha em até " +
+          "15 minutos, ou por um administrador em Administração → Importação.",
+      );
+    } finally {
+      void recarregarTrava();
+    }
+  };
+
+  /**
+   * Toda saída da conferência passa por aqui: X, "Cancelar" e o
+   * `onOpenChange` do diálogo. Antes fechar só ESCONDIA a tela — a carga e a
+   * trava ficavam no servidor, sem caminho de volta, e o sistema inteiro
+   * ficava sem importar por até 15 minutos (homologação da 1.1.2).
+   */
+  const encerrarConferencia = async () => {
+    if (importApplying) return;
+    const id = importResumo?.importId;
+    setImportDialogOpen(false);
+    setImportResumo(null);
+    importFileRef.current = null;
+    if (id) await descartarCarga(id);
+  };
+
+  /**
+   * Reabre a conferência da PRÓPRIA carga que ficou pendente (F5, aba que
+   * caiu, navegador fechado). O resumo é remontado no servidor a partir do
+   * staging; a planilha não é reenviada.
+   */
+  const retomarConferencia = async () => {
+    const id = travaImport?.importId;
+    if (!id) return;
+    const tid = toast.loading("Retomando a conferência…");
+    try {
+      const resumo = await retomarImportacao({ data: { importId: id } });
+      toast.dismiss(tid);
+      if (resumo.erro) {
+        toast.error(resumo.erro);
+        void recarregarTrava();
+        return;
+      }
+      // O arquivo em memória só vale se for DESTA carga. Depois de um F5 ele
+      // não existe: a carga segue, só não leva a planilha anexada.
+      if (importFileRef.current?.importId !== id) {
+        importFileRef.current = null;
+        toast.info(
+          "Conferência retomada. Como a página foi recarregada, a planilha não será " +
+            "anexada à Auditoria — o nome e a impressão digital do arquivo continuam registrados.",
+        );
+      }
+      setImportResumo(resumo);
+      setImportDialogOpen(true);
+    } catch (err) {
+      toast.dismiss(tid);
+      console.error("[import] falha ao retomar:", err);
+      const detalhe = err instanceof Error ? err.message : String(err ?? "");
+      toast.error(
+        "Não foi possível retomar a conferência." + (detalhe ? ` (detalhe: ${detalhe})` : ""),
       );
     }
   };
@@ -2784,7 +2871,7 @@ function ConexosPage() {
 
       if (!r.ok) {
         setImportApplying(false);
-        toast.error(r.recusa ?? "Não foi possível aplicar a importação.", { duration: 15000 });
+        toast.error(r.recusa ?? "Não foi possível aplicar a importação.");
         return;
       }
 
@@ -2849,7 +2936,6 @@ function ConexosPage() {
       setImportApplying(false);
       toast.error(
         "Falha ao aplicar a importação. A carga pode ter sido aplicada PARCIALMENTE — não repita a importação: verifique na Auditoria e, se necessário, use o Desfazer da carga antes de tentar de novo.",
-        { duration: 20000 },
       );
     }
   };
@@ -3223,17 +3309,51 @@ function ConexosPage() {
               desde quando, o que fazer) fica na dica; aqui vai a versão curta,
               que é o que cabe na barra.
             */}
-            {canImportar && travaImport?.travada && (
-              <span
-                className="flex shrink-0 items-center gap-1.5 rounded-md border border-amber-300/60 bg-amber-50 px-2 py-1 text-[11px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200"
-                title={travaImport.texto}
-              >
-                <Upload className="h-3 w-3 shrink-0" aria-hidden="true" />
-                {travaImport.porQuem
-                  ? `Importação em andamento — ${travaImport.porQuem}`
-                  : "Importação em andamento"}
-              </span>
-            )}
+            {/*
+              A trava é MINHA e a carga está pronta, mas a conferência não está
+              aberta: fechei a aba, dei F5 ou a conexão caiu. Sem isto a carga
+              ficava presa, sem caminho de volta, até o prazo vencer.
+            */}
+            {canImportar &&
+              travaImport?.travada &&
+              travaImport.minha &&
+              travaImport.status === "PRONTA" &&
+              !importDialogOpen && (
+                <span className="flex shrink-0 items-center gap-1 rounded-md border border-amber-300/60 bg-amber-50 py-0.5 pr-0.5 pl-2 text-[11px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
+                  <Upload className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  Sua importação aguarda conferência
+                  <Button
+                    size="sm"
+                    className="ml-1 h-6 px-2 text-[11px]"
+                    onClick={() => void retomarConferencia()}
+                  >
+                    Retomar
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 px-2 text-[11px]"
+                    onClick={() => {
+                      if (travaImport.importId) void descartarCarga(travaImport.importId);
+                    }}
+                  >
+                    Descartar
+                  </Button>
+                </span>
+              )}
+            {canImportar &&
+              travaImport?.travada &&
+              !(travaImport.minha && travaImport.status === "PRONTA") && (
+                <span
+                  className="flex shrink-0 items-center gap-1.5 rounded-md border border-amber-300/60 bg-amber-50 px-2 py-1 text-[11px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200"
+                  title={travaImport.texto}
+                >
+                  <Upload className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  {travaImport.porQuem
+                    ? `Importação em andamento — ${travaImport.porQuem}`
+                    : "Importação em andamento"}
+                </span>
+              )}
 
             {/*
               Só .xlsx. O leitor do servidor é `ExcelJS.stream.xlsx`, que abre um
@@ -3629,10 +3749,18 @@ function ConexosPage() {
       <Dialog
         open={importDialogOpen}
         onOpenChange={(o) => {
-          if (!importApplying) setImportDialogOpen(o);
+          if (!o) void encerrarConferencia();
         }}
       >
-        <DialogContent className="flex h-[90vh] max-h-[920px] w-[96vw] max-w-5xl flex-col gap-0 overflow-hidden p-0">
+        <DialogContent
+          className="flex h-[90vh] max-h-[920px] w-[96vw] max-w-5xl flex-col gap-0 overflow-hidden p-0"
+          // Clique fora e Esc NÃO fecham: esta tela segura a trava de
+          // importação do sistema inteiro, e fechar agora cancela a carga.
+          // Um clique sem querer custaria o reenvio da planilha. Sair é pelo
+          // X ou pelo "Cancelar", que são explícitos.
+          onInteractOutside={(e) => e.preventDefault()}
+          onEscapeKeyDown={(e) => e.preventDefault()}
+        >
           {/* Cabeçalho com faixa */}
           <div className="shrink-0 border-b bg-gradient-to-br from-primary/[0.07] via-primary/[0.03] to-transparent px-6 py-5">
             <DialogHeader>
@@ -3876,7 +4004,7 @@ function ConexosPage() {
               <div className="flex gap-2">
                 <Button
                   variant="ghost"
-                  onClick={() => setImportDialogOpen(false)}
+                  onClick={() => void encerrarConferencia()}
                   disabled={importApplying}
                 >
                   Cancelar

@@ -20,7 +20,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { PessoaSelect } from "@/components/ui/entity-select";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { createPessoa } from "@/lib/pessoas/store";
 import { pessoaCardsByIds } from "@/lib/pessoas/actions";
 import { TIPO_CADASTRO_BADGE, type TipoCadastro, type Pessoa } from "@/lib/pessoas/types";

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import type { Pessoa } from "./types";
 import { listPessoas, upsertPessoa, deletePessoaById } from "./actions";
 

@@ -35,7 +35,7 @@ import { ViewsButton, useTableViews } from "@/components/ui/table-views";
 import { useColumnOrder } from "@/hooks/use-column-order";
 import { usePermissions } from "@/lib/auth/permissions";
 import { PermissionGuard } from "@/components/ui/permission-guard";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { usePessoas, usePessoasLoading, deletePessoa, toggleStatus } from "@/lib/pessoas/store";
 import type { Pessoa } from "@/lib/pessoas/types";
 import { TIPO_CADASTRO_BADGE, getDocumento } from "@/lib/pessoas/types";

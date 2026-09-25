@@ -35,6 +35,27 @@ const TRAVA_SEM_FIM = "9999-12-31T00:00:00.000Z";
 /** A condição de trava viva. Uma só, e usada em todos os lugares. */
 const TRAVA_VIVA = `trava_ate is not null and trava_ate > sysdatetimeoffset()`;
 
+/**
+ * Retomar a conferência (@p0 = carga, @p1 = login): renova a trava da PRÓPRIA
+ * carga PRONTA. Se o prazo já tinha vencido, só retoma se ninguém mais tomou o
+ * sistema — mesma aquisição atômica do envio. Exportado para
+ * `verificar-trava-importacao` testar o SQL de verdade.
+ */
+export const SQL_RETOMAR_TRAVA = `update conexos_import
+    set trava_ate = dateadd(minute, ${TRAVA_MINUTOS}, sysdatetimeoffset())
+  where id = @p0 and usuario = @p1 and status = 'PRONTA'
+    and not exists (
+        select 1 from conexos_import with (updlock, holdlock)
+         where id <> @p0 and ${TRAVA_VIVA})`;
+
+/**
+ * Cancelar (@p0 = carga, @p1 = login): só a PRÓPRIA carga, e só antes de
+ * aplicar. APLICANDO/ERRO_APLICACAO ficam de fora: apagar a linha soltaria a
+ * trava que protege dado possivelmente parcial.
+ */
+export const SQL_CANCELAR_CARGA = `delete from conexos_import
+  where id = @p0 and usuario = @p1 and status in ('LENDO', 'PRONTA', 'ERRO')`;
+
 export interface EstadoImportacao {
   /** Há uma importação em andamento agora? */
   travada: boolean;
@@ -51,10 +72,19 @@ export interface EstadoImportacao {
    * sai quando a aplicação terminar ou um administrador liberar.
    */
   semFim?: boolean;
+  /**
+   * A trava é de QUEM PERGUNTOU. É o que oferece "Retomar conferência" e
+   * "Descartar" a quem fechou a tela, deu F5 ou perdeu a aba no meio.
+   * Só vem preenchido em `estadoImportacao`, que sabe quem é a sessão.
+   */
+  minha?: boolean;
 }
 
-/** Quem está segurando a trava agora — `{ travada: false }` se ninguém. */
-async function lerTrava(): Promise<EstadoImportacao> {
+/**
+ * Quem está segurando a trava agora — `{ travada: false }` se ninguém.
+ * Com `login`, diz também se a trava é dessa pessoa (`minha`).
+ */
+async function lerTrava(login?: string): Promise<EstadoImportacao> {
   const r = await queryOne<{
     id: string;
     usuario: string | null;
@@ -78,6 +108,7 @@ async function lerTrava(): Promise<EstadoImportacao> {
     // Um ano à frente já é, com folga, "não expira": o prazo renovável é de
     // minutos.
     semFim: new Date(r.trava_ate).getTime() > Date.now() + 365 * 24 * 3600 * 1000,
+    minha: login !== undefined && r.usuario === login,
   };
 }
 
@@ -747,8 +778,8 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
  */
 export const estadoImportacao = createServerFn({ method: "GET" }).handler(
   async (): Promise<EstadoImportacao & { texto: string }> => {
-    await exigirSessao();
-    const t = await lerTrava();
+    const s = await exigirSessao();
+    const t = await lerTrava(s.login);
     return { ...t, texto: textoDaTrava(t) };
   },
 );
@@ -797,16 +828,51 @@ export const liberarImportacao = createServerFn({ method: "POST" })
     return { ok: n > 0 };
   });
 
-/** Descarta o staging de uma importação não aplicada. */
+/**
+ * Retoma a conferência de uma carga já lida — a PRÓPRIA, e ainda PRONTA.
+ *
+ * Existe porque fechar a tela (ou dar F5, ou a aba cair) não pode deixar o
+ * sistema preso a uma carga que ninguém consegue mais confirmar: foi o que
+ * aconteceu na homologação da 1.1.2. O staging continua no banco, então o
+ * resumo é remontado dele, sem reenviar a planilha.
+ *
+ * A trava é renovada na mesma instrução. Se o prazo já tinha vencido, só
+ * retoma se ninguém mais tomou o sistema nesse meio-tempo — mesma aquisição
+ * atômica do envio (`updlock, holdlock`), senão duas cargas conviveriam.
+ */
+export const retomarImportacao = createServerFn({ method: "POST" })
+  .validator(z.object({ importId: z.string().min(1) }))
+  .handler(async ({ data }): Promise<ResumoImportacao> => {
+    const s = await exigirPermissao("conexos.importar");
+    const n = await execute(SQL_RETOMAR_TRAVA, [data.importId, s.login]);
+    if (n === 0) {
+      const t = await lerTrava(s.login);
+      const erro =
+        t.travada && !t.minha
+          ? textoDaTrava(t)
+          : "Esta conferência não pode mais ser retomada: a carga foi cancelada, aplicada " +
+            "ou liberada por um administrador. Envie a planilha de novo.";
+      return { ...RESUMO_VAZIO, erro };
+    }
+    await avisarImportacaoMudou();
+    return await montarResumo(data.importId);
+  });
+
+/**
+ * Descarta o staging de uma importação não aplicada, e com ele a trava.
+ *
+ * Só a PRÓPRIA carga, e só antes de aplicar. APLICANDO e ERRO_APLICACAO ficam
+ * de fora de propósito: apagar a linha soltaria a trava que protege um dado
+ * possivelmente parcial — esse caminho é o Desfazer e a liberação do
+ * administrador. `ok: false` = não havia o que cancelar.
+ */
 export const cancelarImportacao = createServerFn({ method: "POST" })
   .validator(z.object({ importId: z.string() }))
-  .handler(async ({ data }) => {
-    await exigirPermissao("conexos.importar");
+  .handler(async ({ data }): Promise<{ ok: boolean }> => {
+    const s = await exigirPermissao("conexos.importar");
     // As linhas e pendências saem por ON DELETE CASCADE.
-    await execute(`delete from conexos_import where id = @p0 and status <> 'APLICADA'`, [
-      data.importId,
-    ]);
+    const n = await execute(SQL_CANCELAR_CARGA, [data.importId, s.login]);
     // A linha sumiu, e com ela a trava. Avisa quem estava esperando.
-    await avisarImportacaoMudou();
-    return { ok: true };
+    if (n > 0) await avisarImportacaoMudou();
+    return { ok: n > 0 };
   });
