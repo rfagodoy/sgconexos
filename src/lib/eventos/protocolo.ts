@@ -54,9 +54,28 @@ export const EVENTO_PRESENCA = "presenca-conexos";
 export const EVENTO_COLUNAS = "colunas-alteradas";
 
 /**
+ * "A trava de importação mudou de mão — releia."
+ *
+ * Só uma importação roda por vez no sistema inteiro (migração 016). Sem este
+ * aviso, quem estivesse com a tela de Conexos aberta veria o botão "Importar
+ * XLS" desabilitado até dar F5, mesmo depois de o colega ter terminado — e,
+ * pior, quem abriu a tela ANTES de o colega começar veria o botão habilitado e
+ * só descobriria a trava ao escolher o arquivo e esperar o envio.
+ *
+ * Vazio, como o `EVENTO_PERMISSOES`: quem responde "travada por quem, desde
+ * quando" é o `estadoImportacao`, contra o banco. A trava que de fato recusa um
+ * envio é o INSERT condicional no servidor; um evento forjado, no máximo,
+ * desabilita um botão na tela de alguém.
+ */
+export const EVENTO_IMPORTACAO = "importacao-alterada";
+
+/**
  * Nome do evento de JANELA pelo qual `auth.tsx` repassa avisos do canal para o
  * resto do cliente. Serve para não abrir um `EventSource` a mais por aba: o
  * navegador aceita só 6 conexões HTTP/1.1 por endereço, e cada canal SSE ocupa
  * uma o tempo todo — com três por aba, duas abas abertas já travariam o sistema.
  */
 export const EVENTO_JANELA_COLUNAS = "sg:colunas-alteradas";
+
+/** Idem, para a trava de importação. Ver `EVENTO_JANELA_COLUNAS`. */
+export const EVENTO_JANELA_IMPORTACAO = "sg:importacao-alterada";

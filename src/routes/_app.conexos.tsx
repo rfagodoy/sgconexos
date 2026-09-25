@@ -114,7 +114,7 @@ import { decodificarLinha, type PaginaConexos } from "@/lib/conexos/pagina";
 import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
 import { usePreferencesReady } from "@/lib/preferences/store";
 import { GRID_CONEXOS, type VisaoSistema } from "@/lib/admin/visoes-actions";
-import { EVENTO_JANELA_COLUNAS } from "@/lib/eventos/protocolo";
+import { EVENTO_JANELA_COLUNAS, EVENTO_JANELA_IMPORTACAO } from "@/lib/eventos/protocolo";
 import type { JsonValue } from "@/db/schema";
 
 // ─── COMPONENTES ─────────────────────────────────────────────────────────────
@@ -364,14 +364,6 @@ function fmtBytes(n?: number): string {
 // evita estourar o corpo do POST e inchar o banco. Ajuste conforme necessário.
 const CARGA_ARQUIVO_CAP_BYTES = 25 * 1024 * 1024;
 
-/** SHA-256 (hex) de um ArrayBuffer via Web Crypto — impressão digital da carga. */
-async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", buffer);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
 /** ArrayBuffer → base64 (em blocos, p/ não estourar a pilha em arquivos grandes). */
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -586,6 +578,43 @@ function ConexosPage() {
     return () => window.removeEventListener(EVENTO_JANELA_COLUNAS, reler);
   }, [recarregarVisoes]);
 
+  // ── TRAVA DE IMPORTAÇÃO: uma de cada vez, no sistema inteiro ──────────────
+  //
+  // Só o SERVIDOR impede de fato (o INSERT condicional em
+  // `enviarPlanilhaImportacao`); isto aqui é conforto, e existe para a pessoa
+  // não escolher um arquivo, esperar o envio e só então descobrir que não podia.
+  // A recusa do servidor continua tratada no `catch`, para a corrida de
+  // milissegundos que nenhum botão desabilitado cobre.
+  const [travaImport, setTravaImport] = useState<{
+    travada: boolean;
+    texto: string;
+    porQuem?: string;
+  } | null>(null);
+  const recarregarTrava = useCallback(async () => {
+    try {
+      const { estadoImportacao } = await import("@/lib/conexos/import-actions");
+      const e = await estadoImportacao();
+      setTravaImport({ travada: e.travada, texto: e.texto, porQuem: e.porQuem });
+    } catch {
+      // Sem resposta, não atrapalha: o botão fica habilitado e quem recusa é o
+      // servidor. Travar a tela por causa de uma consulta que falhou seria
+      // transformar um problema de rede em impedimento de trabalho.
+      setTravaImport(null);
+    }
+  }, []);
+  useEffect(() => {
+    if (!canImportar) return;
+    void recarregarTrava();
+  }, [canImportar, recarregarTrava]);
+  // Ao vivo: o servidor avisa quando a trava muda de mão, e o botão dos outros
+  // reabilita sozinho assim que a carga termina.
+  useEffect(() => {
+    if (typeof window === "undefined" || !canImportar) return;
+    const reler = () => void recarregarTrava();
+    window.addEventListener(EVENTO_JANELA_IMPORTACAO, reler);
+    return () => window.removeEventListener(EVENTO_JANELA_IMPORTACAO, reler);
+  }, [canImportar, recarregarTrava]);
+
   // Filtros e estado da grade (paginada no servidor)
   const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
   const [sort, setSort] = useState<{ id: string; dir: "asc" | "desc" } | null>(null);
@@ -624,6 +653,34 @@ function ConexosPage() {
   const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(
     null,
   );
+
+  /**
+   * Renova a trava enquanto o diálogo de conferência está aberto.
+   *
+   * A trava dura 15 minutos justamente para cair sozinha quando a aba morre.
+   * Quem está conferindo de verdade uma carga grande passa disso com folga, e
+   * sem esta renovação perderia a trava no meio da conferência — e descobriria
+   * só ao confirmar. O intervalo é bem menor que o prazo para uma falha de rede
+   * isolada não derrubar nada.
+   *
+   * Para de renovar assim que a aplicação começa: dali em diante o prazo já é o
+   * que não expira, e quem manda é o servidor.
+   */
+  useEffect(() => {
+    const id = importResumo?.importId;
+    if (!importDialogOpen || !id || importApplying) return;
+    const renovar = async () => {
+      try {
+        const { renovarImportacao } = await import("@/lib/conexos/import-actions");
+        await renovarImportacao({ data: { importId: id } });
+      } catch {
+        // Uma renovação perdida não é problema: a próxima chega bem antes do
+        // prazo. Insistir com aviso na tela só assustaria quem está conferindo.
+      }
+    };
+    const t = setInterval(() => void renovar(), 3 * 60 * 1000);
+    return () => clearInterval(t);
+  }, [importDialogOpen, importResumo?.importId, importApplying]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Página atual de linhas (vinda do servidor).
@@ -2568,18 +2625,42 @@ function ConexosPage() {
   // Cronômetro (diagnóstico): tempo de leitura da planilha e de listConexos,
   // exibidos junto do tempo de aplicar no toast final.
   const importTimingRef = useRef({ readMs: 0, listMs: 0 });
-  // Arquivo da carga capturado na leitura (nome, tamanho, hash e bytes) — usado
-  // ao gravar o log de auditoria e guardar a planilha para download posterior.
+  // Arquivo da carga capturado na leitura (nome, tamanho e bytes) — usado ao
+  // gravar o log de auditoria e guardar a planilha para download posterior.
+  //
+  // ⚠️ NÃO calcule o hash aqui. Havia um `sha256Hex` por `crypto.subtle`, que só
+  // existe em CONTEXTO SEGURO (HTTPS ou localhost). Na instalação do cliente,
+  // acessada por `http://servidor:3000`, `crypto.subtle` é `undefined` e a
+  // chamada estourava ANTES do upload — derrubando toda a importação com a
+  // mensagem genérica de "falha ao enviar". Em dev nunca aparecia, porque
+  // `http://localhost` é contexto seguro. E o hash nem era usado: quem grava a
+  // impressão digital da carga é o servidor, em `enviarPlanilhaImportacao`.
   const importFileRef = useRef<{
     name: string;
     size: number;
-    hashHex: string;
     buffer: ArrayBuffer;
   } | null>(null);
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     e.target.value = "";
+
+    // Recusa AQUI, antes de subir megabytes para o servidor só para ele falhar
+    // na abertura. O caso real é o .xls antigo: o usuário exporta do sistema
+    // legado, escolhe o arquivo, espera o envio e recebe um erro que não
+    // menciona o formato. Esta mensagem diz o que fazer.
+    if (!/\.xlsx$/i.test(file.name)) {
+      const ext = file.name.includes(".") ? (file.name.split(".").pop() ?? "").toLowerCase() : "";
+      toast.error(
+        `"${file.name}" não é um arquivo .xlsx` +
+          (ext ? ` (é .${ext})` : "") +
+          ". A importação lê apenas planilhas do Excel no formato .xlsx — abra o " +
+          "arquivo no Excel e use Salvar como → Pasta de Trabalho do Excel (.xlsx).",
+        { duration: 15000 },
+      );
+      return;
+    }
+
     const mb = (file.size / 1024 / 1024).toFixed(1);
     const tid = toast.loading(`Enviando planilha "${file.name}" (${mb} MB) para o servidor…`);
     try {
@@ -2593,7 +2674,6 @@ function ConexosPage() {
       importFileRef.current = {
         name: file.name,
         size: file.size,
-        hashHex: await sha256Hex(buffer),
         buffer,
       };
 
@@ -2608,8 +2688,12 @@ function ConexosPage() {
       toast.dismiss(tid);
 
       if (resumo.erro) {
-        toast.error(resumo.erro);
-        await cancelarImportacao({ data: { importId: resumo.importId } });
+        toast.error(resumo.erro, { duration: 15000 });
+        // `importId` vazio = a trava estava tomada e NENHUMA carga chegou a ser
+        // criada. Não há staging para descartar, e pedir o cancelamento de um id
+        // vazio só produziria uma chamada inútil.
+        if (resumo.importId) await cancelarImportacao({ data: { importId: resumo.importId } });
+        else void recarregarTrava();
         return;
       }
       // ID informado que não existe no banco deixou de ser erro: a linha é
@@ -2633,8 +2717,15 @@ function ConexosPage() {
     } catch (err) {
       toast.dismiss(tid);
       console.error("[import] falha ao processar planilha:", err);
+      // O detalhe VAI para a tela de propósito. Sem ele, qualquer falha aqui —
+      // arquivo, rede, permissão, banco — vira a mesma frase, e quem está na
+      // instalação do cliente não tem como saber qual das quatro aconteceu sem
+      // abrir o log do servidor.
+      const detalhe = err instanceof Error ? err.message : String(err ?? "");
       toast.error(
-        "Falha ao enviar a planilha para o servidor. Verifique o arquivo e tente novamente.",
+        "Falha ao enviar a planilha para o servidor. Verifique o arquivo e tente novamente." +
+          (detalhe ? ` (detalhe: ${detalhe})` : ""),
+        { duration: 15000 },
       );
     }
   };
@@ -2804,6 +2895,33 @@ function ConexosPage() {
     })();
   };
 
+  /**
+   * Volta a tela ao estado SALVO da visão, jogando fora o que foi mexido e não
+   * gravado — o "cancelar" do "(alterada)".
+   *
+   * Não precisa de servidor nem de banco: o estado salvo já está em memória, em
+   * `visaoEmUso` (derivado de `visoesSistema`, que o evento ao vivo recarrega).
+   * Por isso o descarte volta para a versão MAIS RECENTE da visão, e não para
+   * como ela estava quando a pessoa a aplicou — que é o comportamento certo se
+   * outra pessoa a alterou nesse meio-tempo.
+   *
+   * Vale para QUALQUER pessoa, inclusive quem não pode alterar a visão:
+   * descartar joga fora apenas o rascunho de quem está na tela.
+   *
+   * ⚠️ Não restaura totalizadores, densidade nem ordenação — esses três não
+   * fazem parte da visão, ficam na preferência de grade de cada usuário.
+   */
+  const descartarAlteracoesDaVisao = () => {
+    const base = visaoEmUso ?? visaoPadraoSistema;
+    const l = base ? layoutDaVisao(base) : layoutSemVisao;
+    const f = (base?.filters ?? {}) as Record<string, FilterValue | undefined>;
+    setEdicao(null);
+    setPendente(null);
+    setFilters(f);
+    setAplicadaComo(base ? retrato(f, l) : null);
+    setMenuVisoesAberto(false);
+  };
+
   const carregarVisao = (v: VisaoSistema) => {
     const filtros = v.filters as Record<string, FilterValue | undefined>;
     setFilters(filtros);
@@ -2850,6 +2968,22 @@ function ConexosPage() {
     () => aplicadaComo !== null && retrato(filters, layout) !== aplicadaComo,
     [aplicadaComo, filters, layout],
   );
+
+  /**
+   * Nome de quem criou a visão na tela, para dizer de quem ela é quando não dá
+   * para gravar por cima. `null` quando é a própria pessoa ou quando não há
+   * nome a exibir.
+   *
+   * `criadoPorNome` vem de um join com os usuários, então a visão "Padrão" —
+   * cujo `criado_por` é a marca da migração 013, e não o login de ninguém — cai
+   * naturalmente em `null`. É o que evita a tela anunciar "esta visão é de
+   * migração 013".
+   */
+  const donoDaVisaoEmUso = useMemo(() => {
+    if (!visaoEmUso) return null;
+    if (user?.username && visaoEmUso.criadoPor === user.username) return null;
+    return visaoEmUso.criadoPorNome ?? null;
+  }, [visaoEmUso, user?.username]);
 
   /**
    * Menu de visões: todas são de todos. A inicial vem primeiro (é por onde
@@ -3013,28 +3147,68 @@ function ConexosPage() {
               <TooltipProvider>
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      <Upload className="mr-1 h-4 w-4" /> Importar XLS
-                    </Button>
+                    {/*
+                      O `span` existe para o Tooltip continuar funcionando com o
+                      botão DESABILITADO: um `<button disabled>` não dispara
+                      eventos de mouse, então o motivo — que é o que interessa
+                      quando o botão está apagado — nunca apareceria.
+                    */}
+                    <span className="inline-flex">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={travaImport?.travada === true}
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        <Upload className="mr-1 h-4 w-4" /> Importar XLS
+                      </Button>
+                    </span>
                   </TooltipTrigger>
                   <TooltipContent>
-                    <p>
-                      Reimporta planilha exportada. ID vazio cria novo registro; ID existente
-                      atualiza. Apenas células brancas são aplicadas.
-                    </p>
+                    {travaImport?.travada ? (
+                      <p className="max-w-xs">{travaImport.texto}</p>
+                    ) : (
+                      <p>
+                        Reimporta planilha exportada. ID vazio cria novo registro; ID existente
+                        atualiza. Apenas células brancas são aplicadas.
+                      </p>
+                    )}
                   </TooltipContent>
                 </Tooltip>
               </TooltipProvider>
             )}
 
+            {/*
+              O motivo, VISÍVEL. Um botão apagado com a explicação só no hover
+              continua sendo um botão que sumiu sem dizer por quê — foi
+              exatamente a queixa do menu de Visões. O texto completo (quem,
+              desde quando, o que fazer) fica na dica; aqui vai a versão curta,
+              que é o que cabe na barra.
+            */}
+            {canImportar && travaImport?.travada && (
+              <span
+                className="flex shrink-0 items-center gap-1.5 rounded-md border border-amber-300/60 bg-amber-50 px-2 py-1 text-[11px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200"
+                title={travaImport.texto}
+              >
+                <Upload className="h-3 w-3 shrink-0" aria-hidden="true" />
+                {travaImport.porQuem
+                  ? `Importação em andamento — ${travaImport.porQuem}`
+                  : "Importação em andamento"}
+              </span>
+            )}
+
+            {/*
+              Só .xlsx. O leitor do servidor é `ExcelJS.stream.xlsx`, que abre um
+              zip — o .xls antigo (OLE2) estoura com "invalid signature:
+              0xe011cfd0". Oferecê-lo aqui era convidar o usuário a um erro que
+              a tela não sabia explicar. O `accept` é só uma DICA do navegador
+              (dá para escolher "todos os arquivos"), por isso `handleImportFile`
+              confere a extensão de novo antes de enviar.
+            */}
             <input
               ref={fileInputRef}
               type="file"
-              accept=".xlsx,.xls"
+              accept=".xlsx"
               className="hidden"
               onChange={handleImportFile}
             />
@@ -3079,7 +3253,7 @@ function ConexosPage() {
                       {visaoAlterada && (
                         <span
                           className="ml-1 shrink-0 text-muted-foreground"
-                          title="Os filtros, as colunas ou a ordem mudaram depois que esta visão foi aplicada. Use “Salvar alterações” no menu para guardar o estado atual."
+                          title="Os filtros, as colunas ou a ordem mudaram depois que esta visão foi aplicada. No menu, use “Salvar alterações” para guardar o estado atual, ou “Descartar alterações” para voltar ao que estava salvo."
                         >
                           (alterada)
                         </span>
@@ -3131,7 +3305,7 @@ function ConexosPage() {
                           ? "· inicial"
                           : v.criadoPor === user?.username
                             ? "· sua"
-                            : `· ${(v.criadoPorNome ?? v.criadoPor ?? "").split(/s+/)[0]}`}
+                            : `· ${(v.criadoPorNome ?? v.criadoPor ?? "").split(/\s+/)[0]}`}
                       </span>
                     </button>
                     {/* Lixeira só para quem pode apagar: quem criou, ou um
@@ -3149,6 +3323,33 @@ function ConexosPage() {
                   </div>
                 ))}
                 <DropdownMenuSeparator />
+                {/*
+                  Visão de outra pessoa: o "Salvar alterações" não aparece — e
+                  sumir CALADO parecia defeito ("mexi e agora não tenho onde
+                  salvar"). A tarja diz de quem é a visão e qual é a saída.
+                  Também cobre quem não pode criar visão: para essa pessoa o
+                  ajuste é mesmo temporário, e é melhor dizer isso do que
+                  deixá-la procurar um botão que não existe.
+
+                  A regra aqui é o espelho da que o SERVIDOR cobra em
+                  `atualizarVisao` (403 para quem não é o autor nem
+                  administrador) — as duas têm de andar juntas.
+                */}
+                {visaoAtual && visaoTravada && visaoAlterada && (
+                  <div className="mx-1 mb-1 rounded-md border border-amber-300/60 bg-amber-50 px-2 py-1.5 text-[11px] leading-relaxed text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
+                    {donoDaVisaoEmUso ? (
+                      <>
+                        Esta visão é de <span className="font-medium">{donoDaVisaoEmUso}</span>.
+                        Você pode usá-la e ajustá-la na tela, mas não gravar por cima.
+                      </>
+                    ) : (
+                      <>Esta visão não é sua, então não dá para gravar por cima.</>
+                    )}{" "}
+                    {podeCriarVisao
+                      ? "Para guardar seus ajustes, salve como uma visão nova."
+                      : "Seus ajustes valem só nesta tela e somem ao trocar de visão."}
+                  </div>
+                )}
                 {visaoAtual && !visaoTravada && visaoAlterada && (
                   <button
                     type="button"
@@ -3157,6 +3358,19 @@ function ConexosPage() {
                   >
                     <Save className="h-3 w-3" />
                     <span className="truncate">Salvar alterações em “{visaoAtual.nome}”</span>
+                  </button>
+                )}
+                {/* Descartar não depende de permissão NENHUMA: joga fora só o
+                    rascunho de quem está na tela, e é justamente quem não pode
+                    salvar que mais precisa dele. */}
+                {visaoAtual && visaoAlterada && (
+                  <button
+                    type="button"
+                    onClick={descartarAlteracoesDaVisao}
+                    className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-muted"
+                  >
+                    <Undo2 className="h-3 w-3" />
+                    <span className="truncate">Descartar alterações</span>
                   </button>
                 )}
                 {/* Criar visão é para quem gerencia colunas: ela passa a valer

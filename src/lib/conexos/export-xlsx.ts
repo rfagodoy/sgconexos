@@ -642,6 +642,24 @@ export async function buildConexosWorkbook(
   );
   ws.views = [{ state: "frozen", ySplit: 1 }];
 
+  // ── FILTRO (AutoFilter) nas duas planilhas ────────────────────────────────
+  //
+  // Definido ANTES de qualquer `ws.protect()`: numa planilha protegida o Excel
+  // não deixa CRIAR nem remover um filtro, só operar um que já exista. A ordem
+  // aqui deixa essa intenção explícita.
+  //
+  // ⚠️ O intervalo começa na linha 1, então a linha 2 — os ids técnicos, oculta
+  // — é vista pelo Excel como a PRIMEIRA LINHA DE DADOS. Filtrar não a move,
+  // mas ORDENAR pelo menu do filtro moveria: ela deixaria de ser a segunda
+  // linha e o importador, que mapeia as colunas exatamente por ela, passaria a
+  // recusar o arquivo com "coluna id não encontrada". É por isso que a
+  // ordenação fica PROIBIDA nos dois modos, logo abaixo — e a razão de `sort`
+  // ter saído do modo "modelo", onde estava liberado.
+  ws.autoFilter = {
+    from: { row: 1, column: 1 },
+    to: { row: ws.rowCount, column: cols.length },
+  };
+
   // ── MODELO: as calculadas BLOQUEADAS, sem virar teto de 1.000 linhas ──────
   //
   // Por um tempo o modelo saiu desprotegido, e as calculadas eram só pintadas:
@@ -677,14 +695,19 @@ export async function buildConexosWorkbook(
     //   formatColumns/formatRows .. alargar coluna para ler o que foi digitado;
     //   insertRows/deleteRows ..... o modelo é para CRESCER (linha nova herda o
     //                    estilo de coluna: aberta na editável, fechada na calculada);
-    //   sort/autoFilter ........... organizar o que se está preenchendo.
+    //   autoFilter ................ achar o que se está preenchendo.
+    //
+    // `sort` SAIU (estava liberado). Ordenar pelo menu do filtro arrastaria a
+    // linha 2 dos ids técnicos para o meio dos dados e tornaria o arquivo
+    // irreimportável — um caminho fácil para um estrago silencioso. E, na
+    // prática, ordenar nem funcionaria: o Excel exige que TODAS as células do
+    // intervalo estejam destravadas, e as colunas calculadas não estão.
     ws.protect("", {
       formatCells: true,
       formatColumns: true,
       formatRows: true,
       insertRows: true,
       deleteRows: true,
-      sort: true,
       autoFilter: true,
       selectLockedCells: true,
       selectUnlockedCells: true,
@@ -699,9 +722,18 @@ export async function buildConexosWorkbook(
     //
     // `insertRows` fica de FORA: linha inserida nasce sem ID e viraria inclusão
     // na reimportação, que é justamente o que este modo deixou de fazer.
+    //
+    // `autoFilter` PRECISA estar aqui. Os atributos de `sheetProtection` são
+    // invertidos no OOXML (ver `scripts/verificar-planilha-export.ts`): ausente
+    // = PROIBIDO. Sem esta linha o Excel desenharia as setas do filtro e não
+    // deixaria abrir nenhuma delas.
+    //
+    // `sort` continua de fora, pelo mesmo motivo do modo "modelo": ordenar
+    // moveria a linha 2 dos ids técnicos.
     ws.protect("", {
       formatColumns: true,
       formatRows: true,
+      autoFilter: true,
       selectLockedCells: true,
       selectUnlockedCells: true,
     });

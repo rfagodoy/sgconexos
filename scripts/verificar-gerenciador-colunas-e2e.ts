@@ -171,22 +171,23 @@ async function fecharDialogos(page: Page) {
 
 /** Cada página ganha os seus atalhos. */
 function atalhos(page: Page) {
-  const aba = page.locator('[role="dialog"] [role="tabpanel"][data-state="active"]');
+  // O gerenciador não tem mais ABAS: nativas e colunas do usuário convivem numa
+  // tabela só, porque a ordenação passou a ser única (uma coluna do usuário pode
+  // ficar no meio das nativas). Por isso o alvo deixou de ser o painel da aba
+  // ativa e passou a ser o próprio diálogo — identificado pelo título, para não
+  // pegar o diálogo de "salvar visão nova" que abre por cima.
+  const aba = page.getByRole("dialog").filter({ hasText: "Manutenção de colunas" });
   const dialogoNovaVisao = page.getByRole("dialog").filter({ hasText: "Salvar como nova visão" });
   const botaoVisoes = page.getByRole("button", { name: /^Visões/ });
   const menu = page.locator('[role="menu"]');
 
-  const abrirGerenciador = async (abaNome: "nativas" | "usuário" = "nativas") => {
+  const abrirGerenciador = async () => {
     if (!(await aba.isVisible()))
       await page.getByRole("button", { name: /Gerenciar colunas/ }).click();
-    const tab = page
-      .locator('[role="dialog"]')
-      .getByRole("tab", { name: abaNome === "nativas" ? /Colunas nativas/ : /Colunas do usuário/ });
-    await tab.click({ timeout: 60_000 });
     await aba.locator("tbody tr").first().waitFor({ timeout: 60_000 });
   };
 
-  /** Linhas da aba aberta: rótulo + estado do interruptor. */
+  /** Linhas da lista: rótulo + estado do interruptor. */
   const linhas = () =>
     aba.locator("tbody tr").evaluateAll((trs) =>
       trs.map((tr) => ({
@@ -290,7 +291,7 @@ async function main() {
     console.log("\nSem visão própria, qualquer alteração de coluna pede uma visão nova");
     const gradeInicial = await cabecalhosDaGrade(a);
 
-    await A.abrirGerenciador("usuário");
+    await A.abrirGerenciador();
     await A.aba
       .locator("tbody tr")
       .filter({ hasText: rotulosTeste[0] })
@@ -300,7 +301,7 @@ async function main() {
     await A.cancelarVisaoNova();
     diga(await A.aba.isVisible(), "cancelar devolve ao gerenciador, que continua aberto");
 
-    await A.abrirGerenciador("nativas");
+    await A.abrirGerenciador();
     await A.aba.locator("tbody tr").nth(2).getByRole("switch").click();
     diga(await A.pediuVisaoNova(), "mostrar/esconder uma coluna nativa pede visão nova");
     await A.cancelarVisaoNova();
@@ -329,8 +330,10 @@ async function main() {
       "depois dos cancelamentos a grade segue igual",
     );
 
-    // Aceitando: "Todas" nas colunas do usuário vira a visão da Ana.
-    await A.abrirGerenciador("usuário");
+    // Aceitando: "Todas" (que agora vale para a lista INTEIRA, e não mais por
+    // aba) vira a visão da Ana. A conferência continua olhando só as colunas
+    // de teste, então o alargamento do botão não a afeta.
+    await A.abrirGerenciador();
     await A.aba.getByRole("button", { name: "Todas" }).click();
     await A.pediuVisaoNova();
     await A.salvarVisaoNova(VISAO_A);
@@ -371,7 +374,7 @@ async function main() {
 
     // ── 3. Na visão que CRIOU, a alteração vale na hora ─────────────────────
     console.log("\nNa visão que criou, a alteração vale na hora");
-    await A.abrirGerenciador("usuário");
+    await A.abrirGerenciador();
     await A.aba.getByRole("button", { name: "Nenhuma" }).click();
     await a.waitForTimeout(800);
     const alvo = rotulosTeste[0];
@@ -436,7 +439,7 @@ async function main() {
     );
     diga(!(await B.temLixeira(VISAO_A)), "no menu dele a visão da Ana NÃO tem lixeira");
     await fecharDialogos(b);
-    await B.abrirGerenciador("usuário");
+    await B.abrirGerenciador();
     await B.aba
       .locator("tbody tr")
       .filter({ hasText: rotulosTeste[2] })
@@ -459,7 +462,7 @@ async function main() {
     await D.aplicarVisao(VISAO_A);
     diga(await D.temLixeira(VISAO_A), "no menu do administrador a visão da Ana tem lixeira");
     await fecharDialogos(d);
-    await D.abrirGerenciador("usuário");
+    await D.abrirGerenciador();
     await D.aba
       .locator("tbody tr")
       .filter({ hasText: rotulosTeste[2] })
@@ -477,7 +480,7 @@ async function main() {
     console.log("\nRenomear vale para todos, AO VIVO, e não pede visão nova");
     await a.evaluate(() => ((window as unknown as { __semRecarga: boolean }).__semRecarga = true));
     const novoRotulo = `Obra e2e ${Date.now() % 100000}`;
-    await B.abrirGerenciador("nativas");
+    await B.abrirGerenciador();
     await B.aba
       .locator("tbody tr")
       .filter({ has: b.locator(".font-mono", { hasText: new RegExp(`^${COLUNA_RENOMEADA}$`) }) })
@@ -496,7 +499,7 @@ async function main() {
       await a.waitForTimeout(1000);
       viu = await a.evaluate((r) => document.body.innerText.includes(r), novoRotulo);
       if (!viu) {
-        await A.abrirGerenciador("nativas");
+        await A.abrirGerenciador();
         viu = (await A.aba.innerText()).includes(novoRotulo);
         await fecharDialogos(a);
       }
