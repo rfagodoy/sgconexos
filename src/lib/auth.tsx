@@ -7,7 +7,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import type { Permissao } from "@/lib/auth/permission-types";
 import {
   CAMINHO_EVENTOS,

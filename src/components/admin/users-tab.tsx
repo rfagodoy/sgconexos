@@ -17,7 +17,7 @@ import {
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ManagedUser } from "@/lib/admin/types";
 import type { AccessProfile } from "@/lib/admin/types";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import { UserSheet } from "./user-sheet";
 
 const SHOW_ALL = Number.MAX_SAFE_INTEGER;

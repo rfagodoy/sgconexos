@@ -42,7 +42,7 @@ import {
 import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
 import { ViewsButton, useTableViews } from "@/components/ui/table-views";
 import { useColumnOrder } from "@/hooks/use-column-order";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import type { LookupStore } from "@/lib/lookups/store";
 import type { ExtraField, LookupItem } from "@/lib/lookups/types";
 

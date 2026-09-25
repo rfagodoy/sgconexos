@@ -33,7 +33,7 @@ import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
 import { ViewsButton, useTableViews } from "@/components/ui/table-views";
 import { useColumnOrder } from "@/hooks/use-column-order";
-import { toast } from "sonner";
+import { toast } from "@/lib/toast";
 import {
   useContratos,
   useContratosLoading,

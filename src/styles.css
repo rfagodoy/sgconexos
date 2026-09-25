@@ -351,3 +351,90 @@
     background-clip: text;
   }
 }
+
+/*
+ * ── Avisos (Sonner) ─────────────────────────────────────────────────────────
+ * Fora de @layer DE PROPÓSITO: o CSS do Sonner é injetado sem camada, e CSS sem
+ * camada vence qualquer classe do Tailwind. Os seletores começam por
+ * `[data-sonner-toaster]` para ganhar dele também na especificidade.
+ * Comportamento em `src/components/ui/sonner.tsx` e `src/lib/toast.ts`.
+ */
+
+/* X dentro do cartão, no canto de cima à direita — o padrão do Sonner é um
+   selo redondo pendurado FORA do canto esquerdo, que parece enfeite. */
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-close-button] {
+  left: auto;
+  right: 8px;
+  top: 8px;
+  width: 28px;
+  height: 28px;
+  transform: none;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.55;
+  transition:
+    opacity 0.12s,
+    background 0.12s;
+}
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-close-button]:hover,
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-close-button]:focus-visible {
+  opacity: 1;
+  background: color-mix(in oklch, currentColor 9%, transparent);
+  border: 0;
+}
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-close-button] svg {
+  width: 14px;
+  height: 14px;
+}
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"]:has([data-close-button]) {
+  padding-right: 44px;
+}
+
+/* Faixa de tempo restante. Desenhada como camada de fundo do próprio cartão
+   porque os dois pseudo-elementos já são do Sonner (área de arraste e ponte de
+   hover). Só existe quando `lib/toast` repassou `--aviso-duracao`. */
+/* Fora do arraste para fechar: lá o Sonner usa `animation-name` próprio, e
+   esta regra, mais específica, o anularia. */
+[data-sonner-toaster]
+  [data-sonner-toast][data-styled="true"][style*="--aviso-duracao"]:not([data-swipe-out="true"]) {
+  background-image: linear-gradient(
+    color-mix(in oklch, var(--aviso-cor, var(--primary)) 55%, transparent),
+    color-mix(in oklch, var(--aviso-cor, var(--primary)) 55%, transparent)
+  );
+  background-repeat: no-repeat;
+  background-position: left bottom;
+  background-size: 100% 3px;
+  animation: aviso-tempo var(--aviso-duracao) linear forwards;
+}
+[data-sonner-toaster] [data-sonner-toast][data-type="success"] {
+  --aviso-cor: oklch(0.6 0.14 155);
+}
+[data-sonner-toaster] [data-sonner-toast][data-type="warning"] {
+  --aviso-cor: oklch(0.72 0.15 70);
+}
+/* Pausa junto com o Sonner: mouse sobre a pilha, ou aba escondida. O seletor
+   repete o da faixa inteiro: mais curto, perderia para o `animation` dela, que
+   volta o estado para "running". */
+[data-sonner-toaster]
+  [data-sonner-toast][data-styled="true"][style*="--aviso-duracao"][data-expanded="true"]:not(
+    [data-swipe-out="true"]
+  ),
+:root[data-aba-oculta]
+  [data-sonner-toaster]
+  [data-sonner-toast][data-styled="true"][style*="--aviso-duracao"]:not([data-swipe-out="true"]) {
+  animation-play-state: paused;
+}
+@keyframes aviso-tempo {
+  to {
+    background-size: 0% 3px;
+  }
+}
+/* O Sonner desliga as animações com movimento reduzido; uma faixa parada e
+   cheia mentiria sobre o tempo, então ela some. */
+@media (prefers-reduced-motion: reduce) {
+  [data-sonner-toaster] [data-sonner-toast][data-styled="true"][style*="--aviso-duracao"] {
+    background-image: none;
+  }
+}
