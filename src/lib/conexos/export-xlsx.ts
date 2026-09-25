@@ -60,6 +60,16 @@ const LINHAS_MODELO = 1000;
  *   tipoObra ....... sem ela a obra criada nasce com tipo NULL.
  *   funcao ......... é o que deixa o RF007 distinguir elenco de direção/criação.
  */
+/**
+ * As duas primeiras linhas da planilha.
+ *
+ * LINHA_META guarda os ids técnicos e fica OCULTA; LINHA_CABECALHO tem os
+ * rótulos que a pessoa lê e é o cabeçalho do filtro. Até a 1.1.0 a ordem era a
+ * inversa — ver o comentário em `buildConexosWorkbook`.
+ */
+const LINHA_META = 1;
+const LINHA_CABECALHO = 2;
+
 export const COLUNAS_OBRIGATORIAS_MODELO = ["origemDespesa", "tipoObra", "funcao"] as const;
 
 /** Explicação na nota do cabeçalho das colunas que merecem aviso no modelo. */
@@ -203,7 +213,11 @@ function dimensionarCaixa(texto: string) {
 /** Texto da nota de cada cabeçalho, indexado pela coluna (0-based, como no VML). */
 function notasDoCabecalho(ws: ExcelJS.Worksheet): Map<number, string> {
   const notas = new Map<number, string>();
-  ws.getRow(1).eachCell({ includeEmpty: false }, (cell, coluna1) => {
+  // LINHA_CABECALHO, e não 1: as notas moram no cabeçalho VISÍVEL, que desde a
+  // 1.1.1 é a linha 2 — a 1 guarda os ids técnicos e não tem nota nenhuma. Lendo
+  // a linha errada, este mapa voltava VAZIO e todas as caixas de comentário
+  // ficavam no tamanho padrão, cortando o texto.
+  ws.getRow(LINHA_CABECALHO).eachCell({ includeEmpty: false }, (cell, coluna1) => {
     const nota = cell.note as ExcelJS.Comment | string | undefined;
     if (!nota) return;
     const texto = typeof nota === "string" ? nota : (nota.texts ?? []).map((t) => t.text).join("");
@@ -358,7 +372,8 @@ async function triggerDownload(wb: ExcelJS.Workbook, filename: string) {
 
 function styleHeaderRow(ws: ExcelJS.Worksheet, cols: ExportCol[], modo: ModoExport) {
   const obrigatorias = new Set<string>(COLUNAS_OBRIGATORIAS_MODELO);
-  const row = ws.getRow(1);
+  // Linha 2: o cabeçalho VISÍVEL. A 1 guarda os ids técnicos e fica oculta.
+  const row = ws.getRow(LINHA_CABECALHO);
   cols.forEach((col, i) => {
     const cell = row.getCell(i + 1);
     // No modelo, a coluna que o importador exige ganha cor própria e asterisco:
@@ -511,7 +526,7 @@ function autoFitColumns(ws: ExcelJS.Worksheet, headers: string[]) {
   ws.columns.forEach((col, i) => {
     let maxLen = headers[i]?.length ?? 0;
     col.eachCell?.({ includeEmpty: false }, (cell, rowNum) => {
-      if (rowNum === 2) return; // pula linha de metadados
+      if (rowNum === LINHA_META) return; // pula a linha dos ids técnicos
       const len = String(cell.value ?? "").length;
       if (len > maxLen) maxLen = len;
     });
@@ -566,13 +581,24 @@ export async function buildConexosWorkbook(
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Conexos");
 
-  // Linha 1: rótulos
-  ws.addRow(cols.map((c) => c.header));
-  styleHeaderRow(ws, cols, modo);
-
-  // Linha 2: IDs técnicos (oculta — usada pelo importador)
+  // ── LINHA 1: ids técnicos (OCULTA). LINHA 2: rótulos. ────────────────────
+  //
+  // Era o contrário até a 1.1.0, e a troca existe por causa do FILTRO. O
+  // intervalo do AutoFilter começa no cabeçalho e desce; a linha logo abaixo
+  // dele é, para o Excel, a primeira linha de dados. Com os ids técnicos ali,
+  // classificar pelo menu do filtro os arrastava para o meio dos dados e o
+  // arquivo deixava de ser importável — por isso a ordenação vinha proibida.
+  //
+  // Subindo os ids para a linha 1, eles ficam ACIMA do cabeçalho do filtro,
+  // fora do intervalo, e nenhuma ordenação os alcança.
+  //
+  // O importador aceita as DUAS disposições (ver `import-streaming.ts`): as
+  // planilhas exportadas pelas versões anteriores continuam sendo lidas.
   const metaRow = ws.addRow(cols.map((c) => c.id));
   metaRow.hidden = true;
+
+  ws.addRow(cols.map((c) => c.header));
+  styleHeaderRow(ws, cols, modo);
 
   // Linhas 3..N+2: dados
   for (const row of linhas) {
@@ -640,7 +666,9 @@ export async function buildConexosWorkbook(
     ws,
     cols.map((c) => c.header),
   );
-  ws.views = [{ state: "frozen", ySplit: 1 }];
+  // Congela as duas primeiras: a 1 é a oculta dos ids, a 2 é o cabeçalho que
+  // precisa acompanhar a rolagem.
+  ws.views = [{ state: "frozen", ySplit: LINHA_CABECALHO }];
 
   // ── FILTRO (AutoFilter) nas duas planilhas ────────────────────────────────
   //
@@ -648,15 +676,12 @@ export async function buildConexosWorkbook(
   // não deixa CRIAR nem remover um filtro, só operar um que já exista. A ordem
   // aqui deixa essa intenção explícita.
   //
-  // ⚠️ O intervalo começa na linha 1, então a linha 2 — os ids técnicos, oculta
-  // — é vista pelo Excel como a PRIMEIRA LINHA DE DADOS. Filtrar não a move,
-  // mas ORDENAR pelo menu do filtro moveria: ela deixaria de ser a segunda
-  // linha e o importador, que mapeia as colunas exatamente por ela, passaria a
-  // recusar o arquivo com "coluna id não encontrada". É por isso que a
-  // ordenação fica PROIBIDA nos dois modos, logo abaixo — e a razão de `sort`
-  // ter saído do modo "modelo", onde estava liberado.
+  // O intervalo começa no CABEÇALHO (linha 2). A linha 1, com os ids técnicos,
+  // fica acima dele e fora do alcance de qualquer ordenação — foi para isso que
+  // as duas trocaram de lugar. Com a linha frágil protegida, `sort` volta a ser
+  // liberado nos dois modos, logo abaixo.
   ws.autoFilter = {
-    from: { row: 1, column: 1 },
+    from: { row: LINHA_CABECALHO, column: 1 },
     to: { row: ws.rowCount, column: cols.length },
   };
 
@@ -695,14 +720,15 @@ export async function buildConexosWorkbook(
     //   formatColumns/formatRows .. alargar coluna para ler o que foi digitado;
     //   insertRows/deleteRows ..... o modelo é para CRESCER (linha nova herda o
     //                    estilo de coluna: aberta na editável, fechada na calculada);
-    //   autoFilter ................ achar o que se está preenchendo.
+    //   sort/autoFilter ........... organizar o que se está preenchendo.
     //
-    // `sort` SAIU (estava liberado). Ordenar pelo menu do filtro arrastaria a
-    // linha 2 dos ids técnicos para o meio dos dados e tornaria o arquivo
-    // irreimportável — um caminho fácil para um estrago silencioso. E, na
-    // prática, ordenar nem funcionaria: o Excel exige que TODAS as células do
-    // intervalo estejam destravadas, e as colunas calculadas não estão.
+    // `sort` VOLTOU (tinha saído na 1.1.0). Ele só era perigoso enquanto os ids
+    // técnicos ficavam DENTRO do intervalo do filtro; agora estão na linha 1,
+    // acima dele. Ressalva honesta: o Excel só ordena um intervalo com todas as
+    // células destravadas, então nas colunas calculadas ele ainda vai recusar —
+    // o flag deixa de ser o impedimento, mas não promete que sempre funcione.
     ws.protect("", {
+      sort: true,
       formatCells: true,
       formatColumns: true,
       formatRows: true,
@@ -728,12 +754,13 @@ export async function buildConexosWorkbook(
     // = PROIBIDO. Sem esta linha o Excel desenharia as setas do filtro e não
     // deixaria abrir nenhuma delas.
     //
-    // `sort` continua de fora, pelo mesmo motivo do modo "modelo": ordenar
-    // moveria a linha 2 dos ids técnicos.
+    // `sort` entrou junto: com os ids técnicos na linha 1, fora do intervalo do
+    // filtro, ordenar deixou de poder quebrar o arquivo.
     ws.protect("", {
       formatColumns: true,
       formatRows: true,
       autoFilter: true,
+      sort: true,
       selectLockedCells: true,
       selectUnlockedCells: true,
     });

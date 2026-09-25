@@ -19,6 +19,7 @@
  *
  * Usa o banco (o staging é uma tabela) e limpa o que criou.
  */
+import type ExcelJS from "exceljs";
 import { writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -220,6 +221,61 @@ async function main() {
   );
   await execute(`delete from conexos_import_linhas where import_id = @p0`, [IMPORT_2]);
   await execute(`delete from conexos_import where id = @p0`, [IMPORT_2]);
+
+  // ── COMPATIBILIDADE: a planilha do FORMATO ANTIGO ainda entra ──────────────
+  //
+  // Esta é a conferência que protege o cliente. Até a 1.1.0 os ids técnicos
+  // saíam na linha 2 e os rótulos na 1; da 1.1.1 em diante é o contrário, para
+  // tirar os ids do alcance do filtro do Excel. Toda planilha que o cliente
+  // exportou e guardou está no formato antigo — se o importador passasse a
+  // exigir o novo, todas seriam recusadas no dia da atualização.
+  //
+  // Aqui o arquivo antigo é montado À MÃO, invertendo as duas primeiras linhas
+  // de um export atual. Não dá para gerá-lo pelo exportador: ele só sabe
+  // escrever o formato novo.
+  const wbVelho = await buildConexosWorkbook([], cols, "dados");
+  const wsVelho = wbVelho.getWorksheet("Conexos")!;
+  const idsAgora = (wsVelho.getRow(1).values as ExcelJS.CellValue[]).slice(1);
+  const rotulosAgora = (wsVelho.getRow(2).values as ExcelJS.CellValue[]).slice(1);
+  // ⚠️ `row.values` LÊ com índice 1 (o 0 vem vazio) e ESCREVE com índice 0.
+  // Passar o array do getter de volta ao setter desloca tudo uma coluna — e o
+  // teste passava a medir um arquivo torto em vez do formato antigo.
+  wsVelho.getRow(1).values = rotulosAgora;
+  wsVelho.getRow(2).values = idsAgora;
+  wsVelho.getRow(1).commit();
+  wsVelho.getRow(2).commit();
+  const lVelho = wsVelho.getRow(3);
+  lVelho.getCell(coluna("produto")).value = "Obra em planilha do formato antigo";
+  lVelho.getCell(coluna("origemDespesa")).value = "Venda";
+  lVelho.commit();
+  writeFileSync(ARQUIVO, Buffer.from(await escreverWorkbook(wbVelho)));
+
+  const IMPORT_3 = `${IMPORT_ID}-formato-antigo`;
+  await execute(`delete from conexos_import_linhas where import_id = @p0`, [IMPORT_3]);
+  await execute(`delete from conexos_import where id = @p0`, [IMPORT_3]);
+  await execute(`insert into conexos_import (id) values (@p0)`, [IMPORT_3]);
+  let erro3: string | undefined;
+  let campos3: string[] = [];
+  try {
+    const r3 = await lerPlanilhaParaStaging(ARQUIVO, IMPORT_3);
+    erro3 = r3.erro;
+    campos3 = r3.campos;
+  } catch (e) {
+    erro3 = (e as Error).message;
+  }
+  diga(!erro3, "planilha do FORMATO ANTIGO (ids na linha 2) continua sendo lida", erro3 ?? "");
+  diga(campos3.includes("id"), "e o importador achou os ids onde eles estavam");
+  const lidasVelho = await query<{ produto: string | null }>(
+    `select produto from conexos_import_linhas where import_id = @p0`,
+    [IMPORT_3],
+  );
+  diga(
+    lidasVelho.length === 1 && lidasVelho[0].produto === "Obra em planilha do formato antigo",
+    "e a linha dela chegou ao staging",
+    JSON.stringify(lidasVelho),
+  );
+  await execute(`delete from conexos_import_linhas where import_id = @p0`, [IMPORT_3]);
+  await execute(`delete from conexos_import where id = @p0`, [IMPORT_3]);
 }
 
 try {
