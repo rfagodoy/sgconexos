@@ -171,12 +171,14 @@ async function fecharDialogos(page: Page) {
 
 /** Cada página ganha os seus atalhos. */
 function atalhos(page: Page) {
-  // O gerenciador não tem mais ABAS: nativas e colunas do usuário convivem numa
-  // tabela só, porque a ordenação passou a ser única (uma coluna do usuário pode
-  // ficar no meio das nativas). Por isso o alvo deixou de ser o painel da aba
-  // ativa e passou a ser o próprio diálogo — identificado pelo título, para não
-  // pegar o diálogo de "salvar visão nova" que abre por cima.
+  // O gerenciador são DUAS LISTAS: "Disponíveis" (fora da grade) à esquerda e
+  // "Na grade" à direita, nesta ordem. Não há mais tabela, nem interruptor por
+  // linha: mostrar uma coluna é o "+" da esquerda, esconder é o "−" da direita.
+  // Os dois painéis têm `data-painel` e cada linha tem `data-col-key`, para o
+  // teste não depender de posição nem de classe de estilo.
   const aba = page.getByRole("dialog").filter({ hasText: "Manutenção de colunas" });
+  const disponiveis = aba.locator('[data-painel="disponiveis"]');
+  const grade = aba.locator('[data-painel="grade"]');
   const dialogoNovaVisao = page.getByRole("dialog").filter({ hasText: "Salvar como nova visão" });
   const botaoVisoes = page.getByRole("button", { name: /^Visões/ });
   const menu = page.locator('[role="menu"]');
@@ -184,17 +186,44 @@ function atalhos(page: Page) {
   const abrirGerenciador = async () => {
     if (!(await aba.isVisible()))
       await page.getByRole("button", { name: /Gerenciar colunas/ }).click();
-    await aba.locator("tbody tr").first().waitFor({ timeout: 60_000 });
+    await grade.waitFor({ timeout: 60_000 });
   };
 
-  /** Linhas da lista: rótulo + estado do interruptor. */
-  const linhas = () =>
-    aba.locator("tbody tr").evaluateAll((trs) =>
-      trs.map((tr) => ({
-        rotulo: (tr.querySelector("td .font-medium")?.firstChild?.textContent ?? "").trim(),
-        ligado: tr.querySelector('[role="switch"]')?.getAttribute("aria-checked") === "true",
-      })),
-    );
+  // `span.truncate`, e não `.truncate`: o primeiro `.truncate` da linha é o DIV
+  // que embrulha rótulo e etiqueta, e o texto dele sairia "E2E Coluna 1usuário".
+  // O rótulo limpo está no `span` de dentro.
+  const rotulosDe = (raiz: ReturnType<Page["locator"]>) =>
+    raiz
+      .locator("[data-col-key]")
+      .evaluateAll((els) =>
+        els.map((el) => (el.querySelector("span.truncate")?.textContent ?? "").trim()),
+      );
+
+  /** Rótulos que estão NA GRADE, na ordem em que aparecem. */
+  const naGrade = () => rotulosDe(grade);
+
+  /** Rótulos DISPONÍVEIS (fora da grade), na ordem em que aparecem. */
+  const foraDaGrade = () => rotulosDe(disponiveis);
+
+  /** Traz uma coluna para a grade pelo "+" da esquerda. */
+  const trazer = async (rotulo: string) => {
+    await disponiveis
+      .locator("[data-col-key]")
+      .filter({ hasText: rotulo })
+      .first()
+      .getByRole("button", { name: /^Trazer/ })
+      .click();
+  };
+
+  /** Tira uma coluna da grade pelo "−" da direita. */
+  const tirar = async (rotulo: string) => {
+    await grade
+      .locator("[data-col-key]")
+      .filter({ hasText: rotulo })
+      .first()
+      .getByRole("button", { name: /^Tirar/ })
+      .click();
+  };
 
   /** Espera o diálogo de visão nova; devolve se apareceu. */
   const pediuVisaoNova = async (ms = 8_000) => {
@@ -246,11 +275,16 @@ function atalhos(page: Page) {
 
   return {
     aba,
+    disponiveis,
+    grade,
     dialogoNovaVisao,
     botaoVisoes,
     menu,
     abrirGerenciador,
-    linhas,
+    naGrade,
+    foraDaGrade,
+    trazer,
+    tirar,
     pediuVisaoNova,
     cancelarVisaoNova,
     salvarVisaoNova,
@@ -292,28 +326,22 @@ async function main() {
     const gradeInicial = await cabecalhosDaGrade(a);
 
     await A.abrirGerenciador();
-    await A.aba
-      .locator("tbody tr")
-      .filter({ hasText: rotulosTeste[0] })
-      .getByRole("switch")
-      .click();
-    diga(await A.pediuVisaoNova(), "o interruptor de uma coluna do usuário pede visão nova");
+    await A.trazer(rotulosTeste[0]);
+    diga(await A.pediuVisaoNova(), "trazer uma coluna do usuário para a grade pede visão nova");
     await A.cancelarVisaoNova();
     diga(await A.aba.isVisible(), "cancelar devolve ao gerenciador, que continua aberto");
 
+    // Uma NATIVA, pelo mesmo caminho: a primeira disponível que não é de teste.
     await A.abrirGerenciador();
-    await A.aba.locator("tbody tr").nth(2).getByRole("switch").click();
-    diga(await A.pediuVisaoNova(), "mostrar/esconder uma coluna nativa pede visão nova");
-    await A.cancelarVisaoNova();
-
-    await A.aba
-      .locator("tbody tr")
-      .nth(2)
-      .getByTitle(/Fixar coluna|Desafixar coluna/)
-      .click();
-    diga(await A.pediuVisaoNova(), "fixar uma coluna pede visão nova");
+    const nativaFora = (await A.foraDaGrade()).find((r) => !rotulosTeste.includes(r)) ?? "";
+    await A.trazer(nativaFora);
+    diga(await A.pediuVisaoNova(), `trazer a coluna nativa "${nativaFora}" pede visão nova`);
     await A.cancelarVisaoNova();
     await fecharDialogos(a);
+
+    // FIXAR também pede visão nova — mas isso só dá para exercitar com alguma
+    // coluna JÁ na grade, e aqui ela ainda só tem o ID. A conferência mudou-se
+    // para a seção 4, onde o Bruno usa a visão da Ana e o alfinete existe.
 
     const alca = a.locator('[aria-label^="Ajustar largura da coluna"]').first();
     const caixa = await alca.boundingBox();
@@ -330,17 +358,23 @@ async function main() {
       "depois dos cancelamentos a grade segue igual",
     );
 
-    // Aceitando: "Todas" (que agora vale para a lista INTEIRA, e não mais por
-    // aba) vira a visão da Ana. A conferência continua olhando só as colunas
-    // de teste, então o alargamento do botão não a afeta.
+    // Aceitando: a PRIMEIRA coluna trazida é o que vira a visão da Ana — com a
+    // visão do sistema travada, o "+" abre o diálogo em vez de aplicar.
     await A.abrirGerenciador();
-    await A.aba.getByRole("button", { name: "Todas" }).click();
+    await A.trazer(rotulosTeste[0]);
     await A.pediuVisaoNova();
     await A.salvarVisaoNova(VISAO_A);
     diga(
       (await a.locator('[role="dialog"]').count()) === 0,
       "salvar a visão nova fecha o gerenciador",
     );
+    // Agora a visão é dela: as outras duas entram na hora, sem diálogo.
+    await A.abrirGerenciador();
+    await A.trazer(rotulosTeste[1]);
+    await a.waitForTimeout(500);
+    await A.trazer(rotulosTeste[2]);
+    await a.waitForTimeout(900);
+    await fecharDialogos(a);
     diga(
       (await A.botaoVisoes.innerText()).includes(VISAO_A) &&
         deTeste(await cabecalhosDaGrade(a)) === 3,
@@ -375,25 +409,27 @@ async function main() {
     // ── 3. Na visão que CRIOU, a alteração vale na hora ─────────────────────
     console.log("\nNa visão que criou, a alteração vale na hora");
     await A.abrirGerenciador();
-    await A.aba.getByRole("button", { name: "Nenhuma" }).click();
-    await a.waitForTimeout(800);
+    for (const r of rotulosTeste) {
+      await A.tirar(r);
+      await a.waitForTimeout(350);
+    }
     const alvo = rotulosTeste[0];
-    await A.aba.locator("tbody tr").filter({ hasText: alvo }).getByRole("switch").click();
-    await a.waitForTimeout(800);
-    let ls = (await A.linhas()).filter((l) => rotulosTeste.includes(l.rotulo));
+    await A.trazer(alvo);
+    await a.waitForTimeout(900);
+    let naG = (await A.naGrade()).filter((r) => rotulosTeste.includes(r));
     diga(
-      !(await A.dialogoNovaVisao.isVisible()) &&
-        ls
-          .filter((l) => l.ligado)
-          .map((l) => l.rotulo)
-          .join() === alvo,
-      `sem pedir visão nova, o interruptor liga SÓ "${alvo}"`,
-      JSON.stringify(ls),
+      !(await A.dialogoNovaVisao.isVisible()) && naG.join() === alvo,
+      `sem pedir visão nova, o "+" traz SÓ "${alvo}"`,
+      JSON.stringify(naG),
     );
-    // Uma segunda, pela EDIÇÃO — o caminho que mostrava todas.
-    await A.aba
-      .locator("tbody tr")
+    // Uma segunda, pela EDIÇÃO — o caminho que mostrava todas. O lápis da lista
+    // de disponíveis só aparece com o ponteiro em cima, daí o `hover`.
+    const linhaEdicao = A.disponiveis
+      .locator("[data-col-key]")
       .filter({ hasText: rotulosTeste[1] })
+      .first();
+    await linhaEdicao.hover();
+    await linhaEdicao
       .locator("button")
       .filter({ has: a.locator("svg.lucide-pencil") })
       .click();
@@ -402,11 +438,11 @@ async function main() {
     await editor.getByRole("button", { name: "Salvar" }).click();
     await editor.waitFor({ state: "detached", timeout: 30_000 });
     await a.waitForTimeout(1500);
-    ls = (await A.linhas()).filter((l) => rotulosTeste.includes(l.rotulo));
+    naG = (await A.naGrade()).filter((r) => rotulosTeste.includes(r));
     diga(
-      ls.filter((l) => l.ligado).length === 2 && deTeste(await cabecalhosDaGrade(a)) === 2,
-      "editar uma coluna e marcá-la visível liga SÓ ela (não todas)",
-      JSON.stringify(ls),
+      naG.length === 2 && deTeste(await cabecalhosDaGrade(a)) === 2,
+      "editar uma coluna e marcá-la visível traz SÓ ela (não todas)",
+      JSON.stringify(naG),
     );
     await fecharDialogos(a);
     diga(
@@ -440,10 +476,10 @@ async function main() {
     diga(!(await B.temLixeira(VISAO_A)), "no menu dele a visão da Ana NÃO tem lixeira");
     await fecharDialogos(b);
     await B.abrirGerenciador();
-    await B.aba
-      .locator("tbody tr")
-      .filter({ hasText: rotulosTeste[2] })
-      .getByRole("switch")
+    await B.grade
+      .locator("[data-col-key]")
+      .first()
+      .getByRole("button", { name: /^(Fixar|Desafixar)/ })
       .click();
     const bPediu = await B.pediuVisaoNova();
     const textoB = bPediu ? await B.dialogoNovaVisao.innerText() : "";
@@ -463,10 +499,10 @@ async function main() {
     diga(await D.temLixeira(VISAO_A), "no menu do administrador a visão da Ana tem lixeira");
     await fecharDialogos(d);
     await D.abrirGerenciador();
-    await D.aba
-      .locator("tbody tr")
-      .filter({ hasText: rotulosTeste[2] })
-      .getByRole("switch")
+    await D.grade
+      .locator("[data-col-key]")
+      .first()
+      .getByRole("button", { name: /^(Fixar|Desafixar)/ })
       .click();
     const dPediu = await D.pediuVisaoNova(3_000);
     await fecharDialogos(d);
@@ -481,9 +517,12 @@ async function main() {
     await a.evaluate(() => ((window as unknown as { __semRecarga: boolean }).__semRecarga = true));
     const novoRotulo = `Obra e2e ${Date.now() % 100000}`;
     await B.abrirGerenciador();
-    await B.aba
-      .locator("tbody tr")
+    const linhaRenomear = B.disponiveis
+      .locator("[data-col-key]")
       .filter({ has: b.locator(".font-mono", { hasText: new RegExp(`^${COLUNA_RENOMEADA}$`) }) })
+      .first();
+    await linhaRenomear.hover();
+    await linhaRenomear
       .locator("button")
       .filter({ has: b.locator("svg.lucide-pencil") })
       .click();
