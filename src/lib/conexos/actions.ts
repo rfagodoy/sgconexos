@@ -18,15 +18,31 @@ import {
   BLOQUEADO_EXPR,
   COLUNA_BUSCA,
   buildApplies,
+  PCT_REEX_EFETIVO,
+  PCT_REEX_PARCIAL_EFETIVO,
+  PCT_VENDA_EFETIVO,
   resolveColMeta,
   type ColType,
 } from "./columns-sql";
 import { buildColumnFilter, escapeLike, ParamBag, type FilterValue } from "./filter-sql";
+import { decimalDoBanco } from "@/lib/decimal";
+import { atribuirDecimal, COLUNAS_DECIMAL, lerDecimal, paramDecimal } from "@/lib/decimal-sql";
 import { LEAN_RAW, LEAN_EXPR, ordemDaLinha, codificarLinha, type PaginaConexos } from "./pagina";
 import { exigirAutenticado, exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
 import { mensagemDeConflito } from "./conflito";
 
 // ─── Schemas Zod ─────────────────────────────────────────────────────────────
+
+/**
+ * Campo numérico: `number` (o que se leu do banco e volta sem mudar, ou uma
+ * conta) ou TEXTO decimal exato (o que a pessoa digitou na grade). As colunas
+ * são DECIMAL(28,10) e o texto é o único caminho que chega inteiro — ver
+ * `@/lib/decimal` e `atribuirDecimal`.
+ */
+const zDecimal = z.union([
+  z.number(),
+  z.string().refine((s) => decimalDoBanco(s) !== null, "Valor não é um número."),
+]);
 
 const conexoSchema = z.object({
   id: z.string(),
@@ -59,36 +75,36 @@ const conexoSchema = z.object({
   formaParticipacao: z.string().optional().nullable(),
   ordem: z.string().optional().nullable(),
   baseCalculoTipo: z.string().optional().nullable(),
-  baseCalculo: z.number().optional().nullable(),
-  mediaCriacaoDirecao: z.number().optional().nullable(),
-  percSobreVenda: z.number().optional().nullable(),
-  percSobreReexibicao: z.number().optional().nullable(),
-  percSobreReexibicaoParcial: z.number().optional().nullable(),
-  percCalculado: z.number().optional().nullable(),
-  mediaUltimas12: z.number().optional().nullable(),
-  valorRetribuicaoMensal: z.number().optional().nullable(),
-  totalPagoAplicacao: z.number().optional().nullable(),
-  totalPagoAplicacaoElenco: z.number().optional().nullable(),
-  totalMediaAplicacaoPeriodo: z.number().optional().nullable(),
+  baseCalculo: zDecimal.optional().nullable(),
+  mediaCriacaoDirecao: zDecimal.optional().nullable(),
+  percSobreVenda: zDecimal.optional().nullable(),
+  percSobreReexibicao: zDecimal.optional().nullable(),
+  percSobreReexibicaoParcial: zDecimal.optional().nullable(),
+  percCalculado: zDecimal.optional().nullable(),
+  mediaUltimas12: zDecimal.optional().nullable(),
+  valorRetribuicaoMensal: zDecimal.optional().nullable(),
+  totalPagoAplicacao: zDecimal.optional().nullable(),
+  totalPagoAplicacaoElenco: zDecimal.optional().nullable(),
+  totalMediaAplicacaoPeriodo: zDecimal.optional().nullable(),
   aplicacaoInicio: z.string().optional().nullable(),
   aplicacaoTermino: z.string().optional().nullable(),
-  totalPagarReexibicao: z.number().optional().nullable(),
-  totalPagarVenda: z.number().optional().nullable(),
-  valorPagarReexibicaoDirCriacao: z.number().optional().nullable(),
-  valorPagarReexibicaoElenco: z.number().optional().nullable(),
-  valorPagarVendaDirCriacao: z.number().optional().nullable(),
-  valorPagarVendaElenco: z.number().optional().nullable(),
-  valorPago: z.number().optional().nullable(),
-  valorAtualizadoReexibicao: z.number().optional().nullable(),
-  valorAtualizadoReexibicaoMesCorrente: z.number().optional().nullable(),
-  valorAtualizadoVenda: z.number().optional().nullable(),
-  valorVariacaoReexibicao: z.number().optional().nullable(),
-  valorVariacaoVenda: z.number().optional().nullable(),
-  variacao: z.number().optional().nullable(),
-  dcBruto: z.number().optional().nullable(),
+  totalPagarReexibicao: zDecimal.optional().nullable(),
+  totalPagarVenda: zDecimal.optional().nullable(),
+  valorPagarReexibicaoDirCriacao: zDecimal.optional().nullable(),
+  valorPagarReexibicaoElenco: zDecimal.optional().nullable(),
+  valorPagarVendaDirCriacao: zDecimal.optional().nullable(),
+  valorPagarVendaElenco: zDecimal.optional().nullable(),
+  valorPago: zDecimal.optional().nullable(),
+  valorAtualizadoReexibicao: zDecimal.optional().nullable(),
+  valorAtualizadoReexibicaoMesCorrente: zDecimal.optional().nullable(),
+  valorAtualizadoVenda: zDecimal.optional().nullable(),
+  valorVariacaoReexibicao: zDecimal.optional().nullable(),
+  valorVariacaoVenda: zDecimal.optional().nullable(),
+  variacao: zDecimal.optional().nullable(),
+  dcBruto: zDecimal.optional().nullable(),
   dcAbertoAte: z.string().optional().nullable(),
-  dcAberto: z.number().optional().nullable(),
-  dcPagos: z.number().optional().nullable(),
+  dcAberto: zDecimal.optional().nullable(),
+  dcPagos: zDecimal.optional().nullable(),
   customFields: z
     .record(z.union([z.string(), z.number(), z.boolean(), z.null()]))
     .optional()
@@ -182,6 +198,12 @@ const CONEXO_COLS = [
 
 const CONEXO_DB_BY_CAMEL: Record<string, string> = Object.fromEntries(CONEXO_COLS);
 const CONEXO_SELECT_ALL = CONEXO_COLS.map(([camel, db]) => `${db} as [${camel}]`).join(", ");
+
+/** As colunas numéricas (DECIMAL) de `conexos`, e o SELECT delas em texto exato. */
+const CONEXO_COLS_DECIMAL = CONEXO_COLS.filter(([, db]) => COLUNAS_DECIMAL.has(db));
+const CONEXO_SELECT_EXATOS = CONEXO_COLS_DECIMAL.map(
+  ([camel, db]) => `${lerDecimal(db)} as [_x_${camel}]`,
+).join(", ");
 
 const AUDIT_COLS = [
   ["id", "id"],
@@ -525,6 +547,7 @@ function conexoToRow(c: z.infer<typeof conexoSchema>): Record<string, unknown> {
 function conexoBindValue(camel: string, row: Record<string, unknown>): unknown {
   const v = row[camel];
   if (camel === "customFields") return v == null ? null : JSON.stringify(v);
+  if (CONEXO_FLOAT_DB.has(CONEXO_DB_BY_CAMEL[camel] ?? "")) return paramDecimal(v);
   return v ?? null;
 }
 
@@ -570,7 +593,11 @@ function buildConexoUpsert(row: Record<string, unknown>): { text: string; params
   const updatable = CONEXO_COLS.filter(([c]) => c !== "id" && c !== "criadoEm");
   const ph = updatable.map(([camel]) => bag.add(conexoBindValue(camel, row)));
   const pCriado = bag.add(conexoBindValue("criadoEm", row));
-  const setClause = updatable.map(([, db], i) => `${db} = ${ph[i]}`).join(", ");
+  const setClause = updatable
+    .map(([camel, db], i) =>
+      CONEXO_FLOAT_DB.has(db) ? atribuirDecimal(db, ph[i], row[camel]) : `${db} = ${ph[i]}`,
+    )
+    .join(", ");
   const insertCols = ["id", ...updatable.map(([, db]) => db), "criado_em"];
   const insertVals = [pId, ...ph, pCriado];
   const text =
@@ -663,11 +690,32 @@ function resolveCols(cols?: readonly string[]): string[] {
   return [...set];
 }
 
+/**
+ * Coluna numérica sai como TEXTO exato (`lerDecimal`). As colunas são
+ * DECIMAL(28,10) desde a migração 019, e o driver as entregaria como `number`,
+ * que perde a partir do 16º dígito — a barra de valor mostraria
+ * 1.234.567,1234567892 para um 1.234.567,1234567891 gravado. Só o SELECT muda:
+ * ordenação, filtro e totalizadores continuam sobre `CONEXO_COLUMNS[id].expr`,
+ * numérica.
+ */
+const ehNumerica = (id: string) => {
+  const t = CONEXO_COLUMNS[id]?.type;
+  return t === "money" || t === "number" || t === "percent";
+};
+
 function selectListFor(colIds: readonly string[]): string {
   return [
-    ...Object.entries(LEAN_RAW).map(([alias, col]) => `c.${col} as [${alias}]`),
+    ...Object.entries(LEAN_RAW).map(([alias, col]) =>
+      COLUNAS_DECIMAL.has(col)
+        ? `${lerDecimal(`c.${col}`)} as [${alias}]`
+        : `c.${col} as [${alias}]`,
+    ),
     ...Object.entries(LEAN_EXPR).map(([alias, expr]) => `${expr} as [${alias}]`),
-    ...colIds.map((id) => `${CONEXO_COLUMNS[id].expr} as [${id}]`),
+    ...colIds.map((id) =>
+      ehNumerica(id)
+        ? `${lerDecimal(CONEXO_COLUMNS[id].expr)} as [${id}]`
+        : `${CONEXO_COLUMNS[id].expr} as [${id}]`,
+    ),
     `${BLOQUEADO_EXPR} as [_bloqueado]`,
   ].join(", ");
 }
@@ -830,6 +878,12 @@ function sqlDoAgregado(ag: Agregado, ce: { sql: string; type: ColType }): string
       return `sum(case when ${temValor} then 0 else 1 end)`;
   }
 }
+
+/** O agregado desta coluna volta do banco como texto decimal exato? */
+const totalEmTexto = (id: string, ag: Agregado) =>
+  !id.startsWith("cf:") &&
+  ehNumerica(id) &&
+  (ag === "soma" || ag === "media" || ag === "min" || ag === "max");
 
 /** Devolve o valor como veio (texto de data ou número), nunca `undefined`. */
 function mantemTipo(v: unknown): number | string {
@@ -1000,7 +1054,13 @@ export const listConexosPage = createServerFn({ method: "POST" })
         const exprs = pedidos.map(([id, ag]) => {
           const ce = colExprFor(id, types)!;
           // `id` é chave livre do cliente: dobra o `]` para não escapar do alias.
-          return `${sqlDoAgregado(ag, ce)} as [${id.replace(/]/g, "]]")}]`;
+          const alias = `[${id.replace(/]/g, "]]")}]`;
+          // Soma/média/mín/máx de coluna nativa numérica sai em TEXTO exato,
+          // como a própria coluna (ver `selectListFor`). A de usuário (`cf:*`)
+          // é FLOAT (`TRY_CAST … AS FLOAT`) e em texto viraria "1.23457e+006".
+          return totalEmTexto(id, ag)
+            ? `${lerDecimal(sqlDoAgregado(ag, ce))} as ${alias}`
+            : `${sqlDoAgregado(ag, ce)} as ${alias}`;
         });
         const srow = await queryOne<Record<string, unknown>>(
           `select ${exprs.join(", ")} ` +
@@ -1011,7 +1071,15 @@ export const listConexosPage = createServerFn({ method: "POST" })
           const v = srow?.[id];
           // Mín/máx de DATA volta como texto e é assim que segue para a tela;
           // o resto é número. Converter a data para Number daria NaN.
-          totals[id] = ag === "min" || ag === "max" ? mantemTipo(v) : Number(v ?? 0);
+          totals[id] = totalEmTexto(id, ag)
+            ? v == null
+              ? ag === "soma"
+                ? "0"
+                : "" // média/mín/máx sem valor: a tela mostra "—"
+              : String(v)
+            : ag === "min" || ag === "max"
+              ? mantemTipo(v)
+              : Number(v ?? 0);
         }
       }
     }
@@ -1050,11 +1118,19 @@ export const getConexoById = createServerFn({ method: "GET" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data }) => {
     await exigirAutenticado();
-    const row = await queryOne<ConexoSelectRow>(
-      `select ${CONEXO_SELECT_ALL} from conexos where id = @p0`,
+    const row = await queryOne<ConexoSelectRow & Record<string, unknown>>(
+      `select ${CONEXO_SELECT_ALL}, ${CONEXO_SELECT_EXATOS} from conexos where id = @p0`,
       [data.id],
     );
-    return row ? mapConexo(row) : null;
+    if (!row) return null;
+    const conexo = mapConexo(row);
+    const exatos: Record<string, string> = {};
+    for (const [camel] of CONEXO_COLS_DECIMAL) {
+      const v = row[`_x_${camel}`];
+      if (typeof v === "string") exatos[camel] = decimalDoBanco(v) ?? v;
+    }
+    const comExatos: Conexo = { ...conexo, _exatos: exatos };
+    return comExatos;
   });
 
 /**
@@ -1124,6 +1200,10 @@ export const updateConexoFields = createServerFn({ method: "POST" })
       if (k === "id" || v === undefined) continue;
       const db = CONEXO_DB_BY_CAMEL[k];
       if (!db) continue;
+      if (CONEXO_FLOAT_DB.has(db)) {
+        sets.push(atribuirDecimal(db, bag.add(paramDecimal(v)), v));
+        continue;
+      }
       const val = k === "customFields" ? (v == null ? null : JSON.stringify(v)) : v;
       sets.push(`${db} = ${bag.add(val)}`);
     }
@@ -1407,9 +1487,9 @@ export const getInsumosCalculo = createServerFn({ method: "GET" })
          cv.venda_bruta                         as vendaBruta,
          cv.taxa_conversao                      as taxaConversao,
          cv.deducoes                            as deducoes,
-         cv.percentual_sobre_venda              as percSobreVenda,
-         csa.percentual_sobre_reexibicao        as percSobreReexibicao,
-         csa.percentual_sobre_reexibicao_parcial as percSobreReexibicaoParcial,
+         ${PCT_VENDA_EFETIVO}                   as percSobreVenda,
+         ${PCT_REEX_EFETIVO}                    as percSobreReexibicao,
+         ${PCT_REEX_PARCIAL_EFETIVO}            as percSobreReexibicaoParcial,
          c.total_media_aplicacao_periodo        as totalMediaAplicacaoPeriodo,
          COALESCE(c.total_pago_aplicacao_elenco, p.total_pago_elenco) as totalPagoElenco,
          c.media_ultimas_12                     as mediaUltimas12,

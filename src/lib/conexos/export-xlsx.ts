@@ -1,3 +1,10 @@
+import {
+  CASAS_DECIMAIS_MAX,
+  decimalDoBanco,
+  DIGITOS_EXCEL,
+  digitosSignificativos,
+  formatarDecimalBR,
+} from "@/lib/decimal";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import type { ConexoRow } from "./derive";
@@ -141,18 +148,37 @@ export function comNomeDePessoa(cols: ExportCol[], todas: ExportCol[]): ExportCo
 const CELL_BORDER = { style: "thin" as const, color: { argb: "FFD9D9D9" } };
 /**
  * Formato BR de número/moeda/percentual no Excel: milhar com ponto e de 2 a 10
- * casas decimais.
+ * casas decimais — as 10 de `CASAS_DECIMAIS_MAX`, o que o sistema guarda.
  *
  * Os dois zeros são obrigatórios (1500 continua aparecendo como "1.500,00") e
  * os oito `#` seguintes só aparecem quando o valor realmente os tem. Com os
  * "2 casas fixas" de antes, um percentual de 0,0833333333 era exibido como
  * "0,08" e quem conferia a planilha lia um número que não era o do sistema.
  *
- * Vale lembrar que isso muda o que se VÊ, nunca o que se grava: os campos são
- * FLOAT no banco e o leitor da importação pega o número bruto da célula
- * (`String(v)` em `import-streaming.ts`), não o texto formatado.
+ * Vale lembrar que isso muda o que se VÊ, nunca o que se grava: o leitor da
+ * importação pega o número bruto da célula (`numeroDaPlanilhaParaTexto` em
+ * `import-streaming.ts`), não o texto formatado.
  */
 const NUM_FMT = "#,##0.00########";
+
+/**
+ * Valor de uma célula NUMÉRICA na planilha.
+ *
+ * A grade de Conexos entrega o número em TEXTO exato (DECIMAL(28,10), migração
+ * 019). Ele vai para o Excel como NÚMERO — para somar, filtrar e ordenar — e só
+ * fica como TEXTO quando tem mais de 15 dígitos significativos, que é o que uma
+ * célula numérica do Excel guarda: 1.234.567,1234567891 como número voltaria
+ * cortado na próxima importação. Como texto ele volta inteiro (o importador lê
+ * texto no formato brasileiro).
+ */
+function valorNumericoDaCelula(v: unknown): unknown {
+  if (typeof v !== "string") return v;
+  const d = decimalDoBanco(v);
+  if (d === null) return v;
+  return digitosSignificativos(d) <= DIGITOS_EXCEL
+    ? Number(d)
+    : formatarDecimalBR(d, 0, CASAS_DECIMAIS_MAX, false);
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Caixa dos comentários do cabeçalho
@@ -605,7 +631,10 @@ export async function buildConexosWorkbook(
     ws.addRow(
       cols.map((c) => {
         const v = c.getValue(row);
-        return v == null ? "" : v;
+        if (v == null) return "";
+        return c.type === "money" || c.type === "number" || c.type === "percent"
+          ? valorNumericoDaCelula(v)
+          : v;
       }),
     );
   }

@@ -17,17 +17,90 @@
  * O `parseCSV` também saiu, na limpeza da auditoria: seu último consumidor era
  * `bulk-update.ts`, que não era chamado por ninguém. O sistema lê XLSX, não CSV.
  */
+import {
+  arredondarDecimal,
+  cabeNoBanco,
+  CASAS_DECIMAIS_MAX,
+  decimalDeNumero,
+  decimalDeTextoBR,
+  type Decimal,
+} from "@/lib/decimal";
+
+/**
+ * Casas decimais que o sistema aceita num número informado — na planilha ou na
+ * edição da grade. A partir daqui o valor é arredondado. São as 10 casas do
+ * `DECIMAL(28,10)` do banco (migração 019); a regra vive em `@/lib/decimal`.
+ */
+export { CASAS_DECIMAIS_MAX };
+
+/**
+ * Arredonda a `CASAS_DECIMAIS_MAX` casas, meio para longe do zero. Pelo TEXTO:
+ * com 10 casas, `n * 1e10` passa de 2^53 já a partir de ~900 mil e a conta em
+ * `number` erraria o arredondamento.
+ */
+export function arredondarCasas(n: number): number {
+  if (!Number.isFinite(n)) return n;
+  const d = decimalDeNumero(n);
+  return d === null ? n : Number(arredondarDecimal(d, CASAS_DECIMAIS_MAX));
+}
+
+/**
+ * `true` quando arredondar a `CASAS_DECIMAIS_MAX` casas muda o valor de
+ * verdade — não por ruído binário. `0,1 + 0,2` vale 0,30000000000000004 no
+ * Excel e no JavaScript, e avisar "arredondado" por isso seria alarme falso.
+ */
+export function temMaisCasasQueOLimite(n: number): boolean {
+  if (!Number.isFinite(n)) return false;
+  return Math.abs(arredondarCasas(n) - n) > 1e-12 * Math.max(1, Math.abs(n));
+}
+
+/**
+ * Texto de uma célula NUMÉRICA da planilha, no formato que `parseNumberBR` lê.
+ *
+ * ── Por que não `String(v)` ────────────────────────────────────────────────
+ * Era o que se fazia, e multiplicava valores por 1.000: `String(2.125)` é
+ * "2.125", e no formato brasileiro ponto seguido de três dígitos é separador de
+ * milhar — `parseNumberBR` devolvia 2125. Pegava todo número cuja parte
+ * decimal tinha exatamente 3 casas (0,015 → 15). O texto sai com VÍRGULA
+ * decimal e sem separador de milhar, que é o que o Excel em português mostra, e
+ * a leitura brasileira passa a acertar.
+ *
+ * Já sai arredondado a `CASAS_DECIMAIS_MAX` casas: o staging guarda o valor que
+ * vai para o banco, e a conferência avisa quantas células foram arredondadas.
+ */
+export function numeroDaPlanilhaParaTexto(n: number): string {
+  const d = decimalDeNumero(n);
+  if (d === null) return String(n);
+  return arredondarDecimal(d, CASAS_DECIMAIS_MAX).replace(".", ",");
+}
+
+/**
+ * Número EXATO de um texto brasileiro ("1.234.567,1234567891"), já arredondado
+ * às casas do banco. `null` quando não é número ou não cabe no DECIMAL(28,10)
+ * (mais de 18 dígitos antes da vírgula).
+ *
+ * É o que se GRAVA. `parseNumberBR`, abaixo, é a mesma leitura como `number`,
+ * para as contas — e perde a partir do 16º dígito.
+ */
+export function decimalDaPlanilha(v: string): Decimal | null {
+  const d = decimalDeTextoBR(v);
+  if (d === null) return null;
+  const r = arredondarDecimal(d, CASAS_DECIMAIS_MAX);
+  return cabeNoBanco(r) ? r : null;
+}
 
 export function parseNumberBR(v: string): number {
-  if (!v) return NaN;
-  const cleaned = v
-    .replace(/\s/g, "")
-    .replace(/R\$/i, "")
-    .replace(/%/g, "")
-    .replace(/\.(?=\d{3}(\D|$))/g, "")
-    .replace(",", ".");
-  const n = Number(cleaned);
-  return n;
+  const d = decimalDaPlanilha(v);
+  return d === null ? NaN : Number(d);
+}
+
+/**
+ * `true` quando o TEXTO traz um número brasileiro com mais casas que o limite
+ * (`0,12345678901`). É o caso da célula de texto na planilha; a numérica é
+ * contada pelo próprio valor, em `temMaisCasasQueOLimite`.
+ */
+export function textoTemMaisCasasQueOLimite(v: string): boolean {
+  return new RegExp(`^[-+]?[\\d.]*,\\d{${CASAS_DECIMAIS_MAX + 1},}\\s*%?$`).test(v.trim());
 }
 
 export function parseDateISO(v: string): string | null {

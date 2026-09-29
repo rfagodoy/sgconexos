@@ -143,6 +143,14 @@ export interface Conexo {
   dcAbertoAte?: string;
   dcAberto?: number;
   dcPagos?: number;
+  /**
+   * Texto EXATO de cada campo numérico, como o banco guarda (DECIMAL(28,10),
+   * migração 019): chave camelCase → "1234.1234567891". Só `getConexoById`
+   * preenche. O campo numérico ao lado é `number` e perde a partir do 16º
+   * dígito; quem copia o conexo (duplicar, estorno) usa este texto para a
+   * cópia sair idêntica. Ver `comValoresExatos` em `store.ts`.
+   */
+  _exatos?: Record<string, string>;
 }
 
 export interface ConexoAudit {

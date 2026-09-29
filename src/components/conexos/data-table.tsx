@@ -20,6 +20,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { digitsToRaw, formatAmount } from "@/lib/money";
+import { decimalDaPlanilha } from "@/lib/conexos/import";
+import {
+  CASAS_DECIMAIS_MAX,
+  decimalDeNumero,
+  decimalDoBanco,
+  formatarDecimalBR,
+} from "@/lib/decimal";
 import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
 
 // ─── TIPOS EXPORTADOS ────────────────────────────────────────────────────────
@@ -368,32 +375,54 @@ export interface DataTableProps<T> {
    * sozinho o diálogo de "salvar visão nova".
    */
   onTotalizadasSalvar?: (porColuna: Record<string, Agregado>) => void;
+  /**
+   * MODO PLANILHA (tela de Conexos): a grade passa a se comportar como o Excel.
+   *
+   *   - o clique SELECIONA a célula; as setas, Tab, Enter, Home/End e
+   *     PageUp/PageDown andam pela grade;
+   *   - a edição abre por duplo clique, F2 ou pela BARRA DE VALOR, que fica
+   *     acima da grade e mostra a célula selecionada com todas as casas;
+   *   - numa coluna calculada, o duplo clique abre a memória de cálculo.
+   *
+   * Sem ele, a grade continua como sempre: o clique abre o editor. É opcional
+   * porque o mesmo componente serve a nove telas, e só a de Conexos pediu isto.
+   *
+   * `descreverLinha` dá o "endereço" da barra — no Excel é "B7"; aqui é o que
+   * identifica a linha para quem lê ("Conexo 104.233", "Novela · Pessoa").
+   */
+  modoPlanilha?: { descreverLinha: (row: T) => { titulo: string; detalhe?: string } };
 }
 
 // ─── FORMATADORES ────────────────────────────────────────────────────────────
 
-const fmtMoney = (n: unknown, decimals = 2) =>
-  typeof n === "number" && Number.isFinite(n)
-    ? n.toLocaleString("pt-BR", {
-        minimumFractionDigits: decimals,
-        maximumFractionDigits: decimals,
-      })
-    : "—";
+/**
+ * Número da célula como decimal canônico, venha ele como `number` (as demais
+ * grades) ou como TEXTO exato (a de Conexos, desde a migração 019 — ver
+ * `selectListFor`). `null` para vazio ou lixo, que a célula mostra como "—".
+ *
+ * A formatação é feita sobre o TEXTO (`formatarDecimalBR`), não com
+ * `toLocaleString`: com 10 casas o `number` já não representa um
+ * 1.234.567,1234567891, e a barra de valor mostraria outro número.
+ */
+const comoDecimal = (n: unknown) =>
+  typeof n === "number" ? (Number.isFinite(n) ? decimalDeNumero(n) : null) : decimalDoBanco(n);
 
-const fmtNumber = (n: unknown, decimals?: number) =>
-  typeof n === "number" && Number.isFinite(n)
-    ? n.toLocaleString(
-        "pt-BR",
-        decimals != null
-          ? { minimumFractionDigits: decimals, maximumFractionDigits: decimals }
-          : undefined,
-      )
-    : "—";
+const fmtMoney = (n: unknown, decimals = 2) => {
+  const d = comoDecimal(n);
+  return d === null ? "—" : formatarDecimalBR(d, decimals, decimals);
+};
 
-const fmtPercent = (n: unknown, decimals = 2) =>
-  typeof n === "number" && Number.isFinite(n)
-    ? `${n.toLocaleString("pt-BR", { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}%`
-    : "—";
+/** Sem `decimals`, até 3 casas — o mesmo padrão do `toLocaleString` de antes. */
+const fmtNumber = (n: unknown, decimals?: number) => {
+  const d = comoDecimal(n);
+  if (d === null) return "—";
+  return decimals != null ? formatarDecimalBR(d, decimals, decimals) : formatarDecimalBR(d, 0, 3);
+};
+
+const fmtPercent = (n: unknown, decimals = 2) => {
+  const d = comoDecimal(n);
+  return d === null ? "—" : `${formatarDecimalBR(d, decimals, decimals)}%`;
+};
 
 const fmtDate = (s: unknown) => {
   if (typeof s !== "string" || !s) return "—";
@@ -431,6 +460,29 @@ export function defaultFormatter(type: ColumnType, v: unknown, decimals?: number
     default:
       return fmtText(v);
   }
+}
+
+const ehNumerica = (t: ColumnType) => t === "money" || t === "number" || t === "percent";
+
+/**
+ * O valor com TODAS as casas guardadas (até `CASAS_DECIMAIS_MAX`), sem zeros
+ * sobrando no fim. É o que a barra de valor e a dica do mouse mostram; a
+ * célula continua arredondada pela `decimals` da coluna.
+ */
+function valorCompleto(type: ColumnType, v: unknown): string {
+  const d = ehNumerica(type) ? comoDecimal(v) : null;
+  if (d !== null) {
+    const s = formatarDecimalBR(d, type === "number" ? 0 : 2, CASAS_DECIMAIS_MAX);
+    return type === "percent" ? `${s}%` : s;
+  }
+  const f = defaultFormatter(type, v);
+  return f === "—" ? "" : f;
+}
+
+/** Número como o editor o abre: vírgula decimal, sem separador de milhar. */
+function numeroParaEdicao(v: unknown): string {
+  const d = comoDecimal(v);
+  return d === null ? "" : formatarDecimalBR(d, 0, CASAS_DECIMAIS_MAX, false);
 }
 
 // ─── LÓGICA DE FILTRO ────────────────────────────────────────────────────────
@@ -896,6 +948,8 @@ function InlineCellEditor({
   onChange,
   onSave,
   onCancel,
+  onSalvarEMover,
+  numeroLivre,
 }: {
   col: ColumnDef<unknown>;
   value: string;
@@ -917,12 +971,28 @@ function InlineCellEditor({
   onChange: (v: string) => void;
   onSave: () => void;
   onCancel: () => void;
+  /**
+   * Modo planilha: Enter/Tab gravam E andam, como no Excel (Shift inverte o
+   * sentido). Sem ele, Enter só grava — o comportamento das demais telas.
+   */
+  onSalvarEMover?: (dLinha: number, dColuna: number) => void;
+  /**
+   * Número como TEXTO livre no formato brasileiro ("1234,12345678"), sem a
+   * máscara de centavos. A máscara só deixa digitar 2 casas, e o modo planilha
+   * aceita até `CASAS_DECIMAIS_MAX`.
+   */
+  numeroLivre?: boolean;
 }) {
   const alturaEditor = DENSIDADES[densidade].celula;
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") {
       e.preventDefault();
-      onSave();
+      if (onSalvarEMover) onSalvarEMover(e.shiftKey ? -1 : 1, 0);
+      else onSave();
+    }
+    if (e.key === "Tab" && onSalvarEMover) {
+      e.preventDefault();
+      onSalvarEMover(0, e.shiftKey ? -1 : 1);
     }
     if (e.key === "Escape") {
       e.preventDefault();
@@ -952,6 +1022,22 @@ function InlineCellEditor({
           </option>
         ))}
       </select>
+    );
+  }
+
+  if (numeroLivre && ehNumerica(col.type)) {
+    return (
+      <Input
+        autoFocus
+        inputMode="decimal"
+        className={cn(alturaEditor, "min-w-0 py-0 text-right text-[11px] leading-none")}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={onSave}
+        onKeyDown={handleKeyDown}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+      />
     );
   }
 
@@ -994,6 +1080,173 @@ function InlineCellEditor({
   );
 }
 
+// ─── BARRA DE VALOR (modo planilha) ─────────────────────────────────────────
+
+/**
+ * A "barra de fórmulas" da grade de Conexos — sem fórmulas: mostra a célula
+ * selecionada com TODAS as casas guardadas e é um dos caminhos para editá-la.
+ *
+ * Três partes, como no Excel: o endereço (qual conexo, qual coluna), o valor, e
+ * uma etiqueta que diz quando a célula não aceita edição e por quê.
+ *
+ * O rascunho é o MESMO da edição na célula (`editValue` da tabela): digitar
+ * aqui aparece lá e vice-versa, e fechar por qualquer um dos dois lados grava
+ * uma vez só (ver `fecharEdicao`).
+ */
+function BarraDeValor<T>({
+  celula,
+  descreverLinha,
+  podeEditar,
+  ocupante,
+  editando,
+  editandoNaBarra,
+  rascunho,
+  onRascunho,
+  onAbrir,
+  onFechar,
+  onExplicar,
+}: {
+  celula: { col: ColumnDef<T>; row: T; rid: string } | null;
+  descreverLinha: (row: T) => { titulo: string; detalhe?: string };
+  podeEditar: boolean;
+  ocupante: { nome: string } | null;
+  editando: boolean;
+  editandoNaBarra: boolean;
+  rascunho: string;
+  onRascunho: (v: string) => void;
+  onAbrir: () => void;
+  onFechar: (gravar: boolean, mover?: [number, number], devolverFoco?: boolean) => void;
+  onExplicar?: () => void;
+}) {
+  const col = celula?.col;
+  const endereco = celula ? descreverLinha(celula.row) : null;
+
+  let valor = "";
+  if (celula && col) {
+    if (editando) {
+      // Rascunho da edição aberta. Data e lista editam na célula (seletor de
+      // data, lista de opções); aqui o rascunho aparece como se lê.
+      valor = col.editOptions
+        ? (col.editOptions.find((o) => o.value === rascunho)?.label ?? "")
+        : col.type === "date"
+          ? valorCompleto("date", rascunho)
+          : rascunho;
+    } else {
+      valor = valorCompleto(col.type, col.accessor(celula.row));
+    }
+  }
+
+  const estado: "vazia" | "calculada" | "ocupada" | "leitura" | "editavel" = !col
+    ? "vazia"
+    : col.computed
+      ? "calculada"
+      : ocupante
+        ? "ocupada"
+        : !col.editable || !podeEditar
+          ? "leitura"
+          : "editavel";
+
+  return (
+    <div
+      data-barra-valor
+      className="flex min-h-9 shrink-0 items-stretch overflow-hidden rounded-xl border border-[var(--vidro-borda)] bg-[var(--vidro-cartao)] text-xs"
+    >
+      <div className="flex w-56 min-w-0 shrink-0 flex-col justify-center border-r border-[var(--vidro-borda)] px-3 py-1 leading-tight max-sm:w-36">
+        {col && endereco ? (
+          <>
+            <span className="truncate font-medium" data-barra-endereco>
+              {endereco.titulo} · {col.header}
+            </span>
+            {endereco.detalhe && (
+              <span className="truncate text-[10.5px] text-muted-foreground">
+                {endereco.detalhe}
+              </span>
+            )}
+          </>
+        ) : (
+          <span className="text-muted-foreground">Selecione uma célula</span>
+        )}
+      </div>
+      <div
+        aria-hidden="true"
+        className="flex w-8 shrink-0 items-center justify-center border-r border-[var(--vidro-borda)] font-mono text-[11px] text-muted-foreground"
+      >
+        =
+      </div>
+      <div
+        className={cn(
+          "flex min-w-0 flex-1 items-center gap-2 px-2",
+          editando && editandoNaBarra && "bg-background ring-2 ring-inset ring-primary",
+        )}
+      >
+        <input
+          data-barra-campo
+          aria-label={col ? `Valor de ${col.header}` : "Valor da célula selecionada"}
+          className="h-full min-w-0 flex-1 bg-transparent py-1.5 font-mono text-xs tabular-nums outline-none read-only:text-foreground"
+          value={valor}
+          readOnly={!(editando && editandoNaBarra)}
+          onFocus={() => {
+            // Entrar no campo É começar a editar — como clicar na barra do
+            // Excel. Data e lista abrem o editor da própria célula.
+            if (estado === "editavel" && !editando) onAbrir();
+          }}
+          onChange={(e) => onRascunho(e.target.value)}
+          onKeyDown={(e) => {
+            if (!editando || !editandoNaBarra) return;
+            if (e.key === "Enter") {
+              e.preventDefault();
+              onFechar(true, [e.shiftKey ? -1 : 1, 0]);
+            } else if (e.key === "Tab") {
+              e.preventDefault();
+              onFechar(true, [0, e.shiftKey ? -1 : 1]);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              onFechar(false, undefined, true);
+            }
+          }}
+          onBlur={() => {
+            if (editando && editandoNaBarra) onFechar(true);
+          }}
+        />
+        {estado === "calculada" && (
+          <>
+            <span className="shrink-0 rounded-full bg-blue-500/10 px-2 py-0.5 text-[10.5px] text-blue-700 dark:text-blue-300">
+              calculada
+            </span>
+            {onExplicar && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-6 shrink-0 gap-1 px-2 text-[11px]"
+                onClick={onExplicar}
+              >
+                <Calculator className="h-3 w-3" />
+                Memória de cálculo
+              </Button>
+            )}
+          </>
+        )}
+        {estado === "ocupada" && ocupante && (
+          <span className="shrink-0 rounded-full bg-destructive/10 px-2 py-0.5 text-[10.5px] text-destructive">
+            {ocupante.nome} está editando
+          </span>
+        )}
+        {estado === "leitura" && (
+          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10.5px] text-muted-foreground">
+            somente leitura
+          </span>
+        )}
+        {editando && (
+          <span className="shrink-0 text-[10.5px] text-muted-foreground max-sm:hidden">
+            Enter grava · Esc desiste
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ─── COMPONENTE PRINCIPAL ────────────────────────────────────────────────────
 
 export function DataTable<T>({
@@ -1028,6 +1281,7 @@ export function DataTable<T>({
   totalizadas: totalizadasControladas,
   onTotalizadasSalvar,
   onTotalizadasChange,
+  modoPlanilha,
 }: DataTableProps<T>) {
   const selectionEnabled = !!onSelectedChange;
 
@@ -1409,7 +1663,278 @@ export function DataTable<T>({
     return null;
   };
 
+  // ── EDIÇÃO: abrir e fechar ─────────────────────────────────────────────────
+  //
+  // Uma sessão de edição por vez, e ela pode fechar por QUATRO caminhos que
+  // correm juntos: Enter/Tab, Esc, perder o foco e — no modo planilha — a
+  // devolução do foco à grade, que por sua vez faz o editor perder o foco. Sem
+  // a guarda do `edicaoRef` o mesmo valor seria gravado duas vezes. O ref é
+  // síncrono; o estado `editingCell` só muda no próximo render.
+  const edicaoRef = useRef<{
+    rowId: string;
+    colId: string;
+    inicial: string;
+    numero: boolean;
+  } | null>(null);
+  const editValueRef = useRef(editValue);
+  editValueRef.current = editValue;
+  /** De onde a edição foi aberta: na própria célula ou pela barra de valor. */
+  const [editOnde, setEditOnde] = useState<"celula" | "barra">("celula");
+
+  /** A barra edita texto e número; data e lista abrem o editor da célula. */
+  const editaNaBarra = (col: ColumnDef<T>) => !col.editOptions && col.type !== "date";
+
+  const avisarOcupada = (rowId: string, colId: string) => {
+    const quem = presenca?.donoDaCelula(rowId, colId);
+    toast.info(
+      quem
+        ? `${quem.nome} está editando esta célula. Você poderá editá-la assim que ela sair.`
+        : "Esta célula está sendo editada por outra pessoa.",
+    );
+  };
+
+  const abrirEdicao = (rid: string, col: ColumnDef<T>, v: unknown, onde: "celula" | "barra") => {
+    if (!col.editable || !onCellEdit) return;
+    const numero = !!modoPlanilha && ehNumerica(col.type) && !col.editOptions;
+    let init = "";
+    if (col.editOptions) {
+      init = col.editOptions.find((o) => o.label === String(v ?? ""))?.value ?? "";
+    } else if (col.type === "date") {
+      init = typeof v === "string" ? v.slice(0, 10) : "";
+    } else if (numero) {
+      init = numeroParaEdicao(v);
+    } else {
+      init = v == null ? "" : String(v === "—" ? "" : v);
+    }
+    const abrir = () => {
+      edicaoRef.current = { rowId: rid, colId: col.id, inicial: init, numero };
+      setEditValue(init);
+      setEditOnde(onde === "barra" && editaNaBarra(col) ? "barra" : "celula");
+      setEditingCell({ rowId: rid, colId: col.id });
+    };
+    // Sem presença ligada, abre na hora — é o comportamento de sempre.
+    if (!presenca) {
+      abrir();
+      return;
+    }
+    // Com presença, RESERVA antes de abrir.
+    //
+    // Custa uma ida ao servidor (~ms na rede interna) antes do editor aparecer.
+    // Abrir otimista e fechar depois seria mais rápido, e foi descartado:
+    // durante essa janela duas pessoas teriam o editor aberto na mesma célula,
+    // que é exatamente o que este recurso existe para impedir. Prometer
+    // exclusividade e entregá-la com atraso é pior do que esperar.
+    void presenca.entrar(rid, col.id).then((livre) => {
+      if (!livre) {
+        avisarOcupada(rid, col.id);
+        return;
+      }
+      abrir();
+    });
+  };
+
+  /**
+   * Fecha a edição, gravando ou não, e — no modo planilha — anda `mover` células
+   * e devolve o foco à grade, para as setas continuarem valendo.
+   *
+   * O foco só volta à grade quando o fechamento veio do TECLADO (Enter, Tab,
+   * Esc). Quando veio de perder o foco, ele já está indo para outro lugar — a
+   * barra de valor, um filtro — e puxá-lo de volta roubaria o clique.
+   */
+  const fecharEdicao = (gravar: boolean, mover?: [number, number], devolverFoco = !!mover) => {
+    const sessao = edicaoRef.current;
+    if (!sessao) return;
+    edicaoRef.current = null;
+    const texto = editValueRef.current;
+    // Nada mudou: não grava. Sair de uma célula sem mexer nela custaria uma
+    // gravação e a recarga da página (segundos de célula marcada) por nada.
+    if (gravar && texto !== sessao.inicial) {
+      let valor = texto;
+      let valido = true;
+      if (sessao.numero) {
+        // O editor fala brasileiro ("1234,5"); quem grava recebe o decimal
+        // com ponto ("1234.5") — em TEXTO, exato, já arredondado às 10 casas
+        // do banco. `String(Number(…))` perderia a partir do 16º dígito.
+        const limpo = texto.trim();
+        const d = decimalDaPlanilha(limpo);
+        if (limpo === "") valor = "";
+        else if (d !== null) valor = d;
+        else {
+          valido = false;
+          toast.error(`"${texto}" não é um número. O valor da célula não foi alterado.`);
+        }
+      }
+      if (valido) void gravarCelula(sessao.rowId, sessao.colId, valor);
+    }
+    setEditingCell(null);
+    // Larga a célula logo, sem esperar a gravação: o que protege o valor
+    // durante o UPDATE é a versão da linha, não a trava. Segurá-la até o fim
+    // deixaria a célula presa por segundos depois de a pessoa já ter saído dela.
+    presenca?.sair();
+    if (modoPlanilha) {
+      if (mover) moverDe(sessao.rowId, sessao.colId, mover[0], mover[1]);
+      if (devolverFoco) scrollRef.current?.focus({ preventScroll: true });
+    }
+  };
+
+  // ── MODO PLANILHA: seleção, navegação e rolagem ───────────────────────────
+
+  /** Índice da linha na página. `paged` pode ser ESPARSO no modo "Todos". */
+  const indiceDaLinha = (rowId: string) => paged.findIndex((r) => r && getRowId(r) === rowId);
+
+  /**
+   * Rola o mínimo para a célula aparecer INTEIRA — nem por baixo do cabeçalho
+   * fixo nem por baixo das colunas fixas da esquerda. `scrollIntoView` não
+   * serve: ele não sabe que há superfícies fixas cobrindo a área rolável.
+   */
+  const garantirVisivel = (ri: number, colId: string) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const ajustar = () => {
+      const td = el.querySelector<HTMLElement>(
+        `td[data-cel-linha="${ri}"][data-cel-col="${CSS.escape(colId)}"]`,
+      );
+      if (!td) return false;
+      const caixa = el.getBoundingClientRect();
+      const r = td.getBoundingClientRect();
+      const topo = caixa.top + el.clientTop + (headRowRef.current?.offsetHeight ?? 0);
+      const base = caixa.top + el.clientTop + el.clientHeight;
+      if (r.top < topo) el.scrollTop -= topo - r.top;
+      else if (r.bottom > base) el.scrollTop += r.bottom - base;
+      if (!td.dataset.fixa) {
+        let esquerda = caixa.left + el.clientLeft;
+        td.parentElement?.querySelectorAll<HTMLElement>("[data-fixa]").forEach((f) => {
+          esquerda = Math.max(esquerda, f.getBoundingClientRect().right);
+        });
+        const direita = caixa.left + el.clientLeft + el.clientWidth;
+        if (r.left < esquerda) el.scrollLeft -= esquerda - r.left;
+        else if (r.right > direita) el.scrollLeft += r.right - direita;
+      }
+      return true;
+    };
+    // Fora da janela virtualizada a linha nem existe no DOM: o virtualizador
+    // a traz primeiro, e o ajuste fino roda depois que ela for desenhada.
+    if (!ajustar()) {
+      rowVirtualizer.scrollToIndex(ri, { align: "auto" });
+      requestAnimationFrame(() => requestAnimationFrame(() => ajustar()));
+    }
+  };
+
+  /**
+   * Seleciona a célula (linha `ri`, coluna `ci`), limitada às bordas da
+   * página: a seta não passa para a página seguinte, como o fim de uma
+   * planilha. Carregar a próxima página no meio da navegação recarregaria a
+   * grade embaixo do cursor.
+   */
+  const selecionar = (ri: number, ci: number) => {
+    if (!paged.length || !columns.length) return;
+    const r = Math.max(0, Math.min(paged.length - 1, ri));
+    const c = Math.max(0, Math.min(columns.length - 1, ci));
+    const row = paged[r];
+    // Linha do modo "Todos" cujo bloco ainda não chegou: rola até ela, e o
+    // bloco chega pela janela deslizante. Selecionar exige o id da linha.
+    if (!row) {
+      rowVirtualizer.scrollToIndex(r, { align: "auto" });
+      return;
+    }
+    setFocusedCell({ rowId: getRowId(row), colId: columns[c].id });
+    garantirVisivel(r, columns[c].id);
+  };
+
+  function moverDe(rowId: string, colId: string, dLinha: number, dColuna: number) {
+    const ri = indiceDaLinha(rowId);
+    const ci = columns.findIndex((c) => c.id === colId);
+    if (ri < 0 || ci < 0) return;
+    selecionar(ri + dLinha, ci + dColuna);
+  }
+
+  /** Quantas linhas cabem numa tela — o passo do PageUp/PageDown. */
+  const linhasPorTela = () => {
+    const el = scrollRef.current;
+    const util = (el?.clientHeight ?? 0) - (headRowRef.current?.offsetHeight ?? 0);
+    return Math.max(1, Math.floor(util / alturaLinha) - 1);
+  };
+
+  /** A célula selecionada, resolvida — `null` quando saiu da página. */
+  const celulaSelecionada = useMemo(() => {
+    if (!modoPlanilha || !focusedCell) return null;
+    const col = columns.find((c) => c.id === focusedCell.colId);
+    const row = paged.find((r) => r && getRowId(r) === focusedCell.rowId);
+    if (!col || !row) return null;
+    return { col, row, rid: focusedCell.rowId };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modoPlanilha, focusedCell, columns, paged]);
+
+  /** Duplo clique ou F2 numa célula, no modo planilha. */
+  const acionarCelula = (rid: string, col: ColumnDef<T>, v: unknown) => {
+    if (col.computed && onExplicarCelula) onExplicarCelula(rid, col.id);
+    else if (col.editable && onCellEdit && presenca?.donoDaCelula(rid, col.id))
+      avisarOcupada(rid, col.id);
+    else abrirEdicao(rid, col, v, "celula");
+  };
+
+  /** Teclas do modo planilha. Devolve `true` quando tratou a tecla. */
+  function teclaDePlanilha(e: React.KeyboardEvent): boolean {
+    if (!modoPlanilha || !focusedCell || edicaoRef.current) return false;
+    // Tecla vinda de um campo dentro da área rolável (o filtro do cabeçalho,
+    // por exemplo) é daquele campo, não da grade.
+    const alvo = e.target as HTMLElement;
+    if (alvo !== e.currentTarget && alvo.closest("input, textarea, select, [contenteditable]"))
+      return false;
+    const ri = indiceDaLinha(focusedCell.rowId);
+    const ci = columns.findIndex((c) => c.id === focusedCell.colId);
+    if (ri < 0 || ci < 0) return false;
+    const ultimaLinha = paged.length - 1;
+    const ultimaCol = columns.length - 1;
+    const ctrl = e.ctrlKey || e.metaKey;
+    let destino: [number, number];
+    switch (e.key) {
+      case "ArrowUp":
+        destino = [ctrl ? 0 : ri - 1, ci];
+        break;
+      case "ArrowDown":
+        destino = [ctrl ? ultimaLinha : ri + 1, ci];
+        break;
+      case "ArrowLeft":
+        destino = [ri, ctrl ? 0 : ci - 1];
+        break;
+      case "ArrowRight":
+        destino = [ri, ctrl ? ultimaCol : ci + 1];
+        break;
+      case "Tab":
+        destino = [ri, ci + (e.shiftKey ? -1 : 1)];
+        break;
+      case "Enter":
+        destino = [ri + (e.shiftKey ? -1 : 1), ci];
+        break;
+      case "Home":
+        destino = ctrl ? [0, 0] : [ri, 0];
+        break;
+      case "End":
+        destino = ctrl ? [ultimaLinha, ultimaCol] : [ri, ultimaCol];
+        break;
+      case "PageUp":
+        destino = [ri - linhasPorTela(), ci];
+        break;
+      case "PageDown":
+        destino = [ri + linhasPorTela(), ci];
+        break;
+      case "F2": {
+        e.preventDefault();
+        const row = paged[ri];
+        if (row) acionarCelula(focusedCell.rowId, columns[ci], columns[ci].accessor(row));
+        return true;
+      }
+      default:
+        return false;
+    }
+    e.preventDefault();
+    selecionar(destino[0], destino[1]);
+    return true;
+  }
+
   function handleTableKeyDown(e: React.KeyboardEvent) {
+    if (teclaDePlanilha(e)) return;
     if (!focusedCell) return;
     const col = columns.find((c) => c.id === focusedCell.colId);
     if (!col) return;
@@ -1420,7 +1945,11 @@ export function DataTable<T>({
       if (!row) return;
       const raw = col.accessor(row);
       clipRef.current = { rawValue: raw, colType: col.type };
-      const formatted = defaultFormatter(col.type, raw, col.decimals);
+      // No modo planilha copia o valor INTEIRO, o mesmo da barra: colar no
+      // Excel um 12.345,68 que no sistema é 12.345,67891234 perderia as casas.
+      const formatted = modoPlanilha
+        ? valorCompleto(col.type, raw)
+        : defaultFormatter(col.type, raw, col.decimals);
       navigator.clipboard.writeText(formatted === "—" ? "" : formatted).catch(() => {});
       e.preventDefault();
     }
@@ -1438,6 +1967,37 @@ export function DataTable<T>({
 
   return (
     <div className={fill ? "flex min-h-0 flex-1 flex-col gap-2" : "space-y-2"}>
+      {modoPlanilha && (
+        <BarraDeValor
+          celula={celulaSelecionada}
+          descreverLinha={modoPlanilha.descreverLinha}
+          podeEditar={!!onCellEdit}
+          ocupante={
+            celulaSelecionada && presenca && celulaSelecionada.col.editable
+              ? presenca.donoDaCelula(celulaSelecionada.rid, celulaSelecionada.col.id)
+              : null
+          }
+          editando={
+            !!celulaSelecionada &&
+            editingCell?.rowId === celulaSelecionada.rid &&
+            editingCell?.colId === celulaSelecionada.col.id
+          }
+          editandoNaBarra={editOnde === "barra"}
+          rascunho={editValue}
+          onRascunho={setEditValue}
+          onAbrir={() => {
+            if (!celulaSelecionada) return;
+            const { rid, col, row } = celulaSelecionada;
+            abrirEdicao(rid, col, col.accessor(row), "barra");
+          }}
+          onFechar={fecharEdicao}
+          onExplicar={
+            celulaSelecionada?.col.computed && onExplicarCelula
+              ? () => onExplicarCelula(celulaSelecionada.rid, celulaSelecionada.col.id)
+              : undefined
+          }
+        />
+      )}
       <div
         ref={scrollRef}
         className={cn(
@@ -1867,6 +2427,7 @@ export function DataTable<T>({
                   {selectionEnabled && (
                     <td
                       className={cn("sticky left-0 z-[1] px-[5px] py-0 align-middle")}
+                      data-fixa="1"
                       style={{
                         width: LARGURA_SELECAO,
                         minWidth: LARGURA_SELECAO,
@@ -1910,15 +2471,23 @@ export function DataTable<T>({
                           col.editable &&
                             !isEditing &&
                             !ocupante &&
-                            "cursor-text hover:ring-1 hover:ring-inset hover:ring-primary/40",
+                            (modoPlanilha
+                              ? "cursor-cell hover:ring-1 hover:ring-inset hover:ring-primary/40"
+                              : "cursor-text hover:ring-1 hover:ring-inset hover:ring-primary/40"),
                           // Ocupada por outra pessoa: o cursor já diz que não
                           // vai abrir, antes do clique. A cor vem do `style`
                           // abaixo, porque é a cor DELA, não uma do tema.
                           ocupante && "cursor-not-allowed",
                           col.computed &&
                             onExplicarCelula &&
-                            "cursor-help hover:ring-1 hover:ring-inset hover:ring-blue-500/50",
+                            (modoPlanilha
+                              ? "cursor-cell hover:ring-1 hover:ring-inset hover:ring-blue-500/50"
+                              : "cursor-help hover:ring-1 hover:ring-inset hover:ring-blue-500/50"),
+                          modoPlanilha && !col.editable && !col.computed && "cursor-cell",
                           isFocused && !isEditing && "ring-2 ring-inset ring-primary/60",
+                          // Editando pela barra: a célula mostra o rascunho e
+                          // fica marcada como a que está sendo editada.
+                          isEditing && editOnde === "barra" && "ring-2 ring-inset ring-primary",
                           // Gravando: a célula fica marcada até o valor NOVO
                           // aparecer. Sem cor de erro nem de sucesso — é estado
                           // em andamento, e prometer "salvo" antes da hora seria
@@ -1926,8 +2495,20 @@ export function DataTable<T>({
                           isSalvando && "bg-primary/5 ring-1 ring-inset ring-primary/30",
                         )}
                         // O nome só aparece quando se PERGUNTA (passar o
-                        // mouse): na célula fica apenas a borda fina.
-                        title={ocupante ? textoOcupante(ocupante) : undefined}
+                        // mouse): na célula fica apenas a borda fina. No modo
+                        // planilha a dica traz também o valor com todas as
+                        // casas — a célula mostra o arredondado.
+                        title={
+                          [
+                            modoPlanilha && isNumeric ? valorCompleto(col.type, v) : "",
+                            ocupante ? textoOcupante(ocupante) : "",
+                          ]
+                            .filter(Boolean)
+                            .join("\n") || undefined
+                        }
+                        data-cel-linha={idx}
+                        data-cel-col={col.id}
+                        data-fixa={col.sticky ? "1" : undefined}
                         style={{
                           minWidth: larguraDe(col),
                           width: temLarguraManual(col)
@@ -1958,15 +2539,19 @@ export function DataTable<T>({
                         onClick={(e) => {
                           // Always set focused cell on click
                           setFocusedCell({ rowId: rid, colId: col.id });
+                          // Modo planilha: o clique só SELECIONA. Editar é
+                          // duplo clique, F2 ou a barra de valor.
+                          if (modoPlanilha) {
+                            e.stopPropagation();
+                            return;
+                          }
                           // Ocupada por outra pessoa: o editor não abre. O
                           // clique ainda FOCA a célula, para copiar o valor e
                           // navegar com o teclado continuarem funcionando —
                           // travar a edição não é travar a leitura.
                           if (ocupante) {
                             e.stopPropagation();
-                            toast.info(
-                              `${ocupante.nome} está editando esta célula. Você poderá editá-la assim que ela sair.`,
-                            );
+                            avisarOcupada(rid, col.id);
                             return;
                           }
                           // Coluna calculada não é editável: o clique fica livre
@@ -1978,66 +2563,40 @@ export function DataTable<T>({
                           }
                           if (!col.editable || !onCellEdit || isEditing) return;
                           e.stopPropagation();
-                          let init = "";
-                          if (col.editOptions) {
-                            init =
-                              col.editOptions.find((o) => o.label === String(v ?? ""))?.value ?? "";
-                          } else if (col.type === "date") {
-                            init = typeof v === "string" ? v.slice(0, 10) : "";
-                          } else {
-                            init = v == null ? "" : String(v === "—" ? "" : v);
-                          }
-                          // Sem presença ligada, abre na hora — é o
-                          // comportamento de sempre.
-                          if (!presenca) {
-                            setEditValue(init);
-                            setEditingCell({ rowId: rid, colId: col.id });
-                            return;
-                          }
-                          // Com presença, RESERVA antes de abrir.
-                          //
-                          // Custa uma ida ao servidor (~ms na rede interna)
-                          // antes do editor aparecer. Abrir otimista e fechar
-                          // depois seria mais rápido, e foi descartado: durante
-                          // essa janela duas pessoas teriam o editor aberto na
-                          // mesma célula, que é exatamente o que este recurso
-                          // existe para impedir. Prometer exclusividade e
-                          // entregá-la com atraso é pior do que esperar.
-                          void presenca.entrar(rid, col.id).then((livre) => {
-                            if (!livre) {
-                              const quem = presenca.donoDaCelula(rid, col.id);
-                              toast.info(
-                                quem
-                                  ? `${quem.nome} está editando esta célula. Você poderá editá-la assim que ela sair.`
-                                  : "Esta célula está sendo editada por outra pessoa.",
-                              );
-                              return;
-                            }
-                            setEditValue(init);
-                            setEditingCell({ rowId: rid, colId: col.id });
-                          });
+                          abrirEdicao(rid, col, v, "celula");
                         }}
+                        onDoubleClick={
+                          modoPlanilha
+                            ? (e) => {
+                                e.stopPropagation();
+                                if (isEditing) return;
+                                acionarCelula(rid, col, v);
+                              }
+                            : undefined
+                        }
                       >
-                        {isEditing ? (
+                        {isEditing && editOnde === "barra" ? (
+                          <div
+                            className={cn(
+                              "flex items-center overflow-hidden",
+                              DENSIDADES[densidade].celula,
+                              isNumeric && "justify-end",
+                            )}
+                          >
+                            <div className="truncate min-w-0">{editValue}</div>
+                          </div>
+                        ) : isEditing ? (
                           <InlineCellEditor
                             col={col as ColumnDef<unknown>}
                             value={editValue}
                             densidade={densidade}
                             onChange={setEditValue}
-                            onSave={() => {
-                              void gravarCelula(rid, col.id, editValue);
-                              setEditingCell(null);
-                              // Larga a célula logo, sem esperar a gravação: o
-                              // que protege o valor durante o UPDATE é a versão
-                              // da linha, não a trava. Segurá-la até o fim
-                              // deixaria a célula presa por segundos depois de
-                              // a pessoa já ter saído dela.
-                              presenca?.sair();
-                            }}
-                            onCancel={() => {
-                              setEditingCell(null);
-                              presenca?.sair();
-                            }}
+                            onSave={() => fecharEdicao(true)}
+                            onCancel={() => fecharEdicao(false, undefined, true)}
+                            onSalvarEMover={
+                              modoPlanilha ? (dl, dc) => fecharEdicao(true, [dl, dc]) : undefined
+                            }
+                            numeroLivre={!!modoPlanilha}
                           />
                         ) : (
                           <div

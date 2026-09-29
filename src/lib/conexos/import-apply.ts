@@ -244,12 +244,15 @@ const LOOKUPS: EspecLookup[] = [
     criar: true,
     codigoAuto: false,
   },
-  // Território de exibição: casa país já cadastrado, nunca cria.
+  // Território de exibição: mesmo cadastro de países. CRIA desde a 1.1.5, como
+  // moeda, país e índice: antes só casava o que já existia, e um território
+  // novo ("Record Internacional (EUROPA)", 352 linhas na carga do cliente)
+  // deixava o conexo sem território e sem uma linha de aviso.
   {
     tipo: "territorio",
     tabela: "paises",
     campos: ["territorioExibicao"],
-    criar: false,
+    criar: true,
     codigoAuto: false,
   },
 ];

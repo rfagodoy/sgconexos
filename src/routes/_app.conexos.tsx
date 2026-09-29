@@ -1,3 +1,4 @@
+import { decimalDoBanco, dividirPor100 } from "@/lib/decimal";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -264,6 +265,33 @@ const RF007_CALC_IDS = new Set([
 ]);
 
 // ─── ROTA ────────────────────────────────────────────────────────────────────
+
+/**
+ * Célula de percentual com EXCEÇÃO do conexo: o valor efetivo com a mesma
+ * marca âmbar do "Total pago ao elenco", e a dica dizendo o que o contrato tem
+ * e como voltar a seguir o contrato. Sem exceção, só o valor.
+ */
+function marcaExcecaoPct(
+  efetivo: unknown,
+  excecao: unknown,
+  doContrato: string | null | undefined,
+) {
+  const texto = defaultFormatter("percent", efetivo);
+  if (excecao == null) return texto;
+  const contrato = doContrato == null ? "nenhum %" : defaultFormatter("percent", doContrato);
+  return (
+    <span
+      className="inline-flex items-center gap-1.5"
+      title={`Exceção deste conexo. O contrato tem ${contrato}. Apague a célula para voltar a seguir o contrato.`}
+    >
+      <span
+        aria-hidden
+        className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500 dark:bg-amber-400"
+      />
+      {texto}
+    </span>
+  );
+}
 
 export const Route = createFileRoute("/_app/conexos")({
   head: () => ({ meta: [{ title: "Conexos — Gestão de Conexos" }] }),
@@ -1185,6 +1213,14 @@ function ConexosPage() {
         accessor: (r) => r.contratoSaPercReexibicao,
         width: 180,
         editable: true,
+        // Efetivo: exceção do conexo, senão o do contrato. A marca e a dica
+        // seguem o "Total pago ao elenco".
+        render: (r) =>
+          marcaExcecaoPct(
+            r.contratoSaPercReexibicao,
+            r._raw.percSobreReexibicao,
+            r.percDoContrato?.reexibicao,
+          ),
       },
       {
         id: "contratoSaPercReexibicaoParcial",
@@ -1193,6 +1229,14 @@ function ConexosPage() {
         accessor: (r) => r.contratoSaPercReexibicaoParcial,
         width: 210,
         editable: true,
+        // Efetivo: exceção do conexo, senão o do contrato. A marca e a dica
+        // seguem o "Total pago ao elenco".
+        render: (r) =>
+          marcaExcecaoPct(
+            r.contratoSaPercReexibicaoParcial,
+            r._raw.percSobreReexibicaoParcial,
+            r.percDoContrato?.reexibicaoParcial,
+          ),
       },
       {
         id: "contratoSaObservacoes",
@@ -1341,6 +1385,10 @@ function ConexosPage() {
         accessor: (r) => r.contratoVendaPercVenda,
         width: 150,
         editable: true,
+        // Efetivo: exceção do conexo, senão o do contrato. A marca e a dica
+        // seguem o "Total pago ao elenco".
+        render: (r) =>
+          marcaExcecaoPct(r.contratoVendaPercVenda, r._raw.percSobreVenda, r.percDoContrato?.venda),
       },
       {
         id: "contratoVendaPercVendaParcial",
@@ -2071,6 +2119,13 @@ function ConexosPage() {
     if (!row) return;
     const raw = row._raw;
     const num = (v: string) => (v === "" ? undefined : Number(v));
+    /**
+     * Número EXATO, em texto ("1234.1234567891"). As colunas são DECIMAL(28,10)
+     * (migração 019) e o servidor grava texto sem perda; `Number(v)` perderia
+     * a partir do 16º dígito. `num`, acima, fica para o que é inteiro ou conta.
+     */
+    const dec = (v: string): string | undefined =>
+      v === "" ? undefined : (decimalDoBanco(v) ?? undefined);
     const str = (v: string) => v || undefined;
 
     // Resolve o id do contrato de VENDA do conexo (via licenciamento), no mesmo
@@ -2083,19 +2138,6 @@ function ConexosPage() {
       const produto = await getProdutoById({ data: { id: raw.produtoId } });
       return produto?.licenciamentos.find((l) => l.id === raw.licenciamentoId)?.contratoId;
     };
-    // Financeiro de Serviços Artísticos (% reexibição).
-    //
-    // As colunas do financeiro são PLANAS na tabela; só o domínio as aninha. A
-    // atualização por campos grava direto, sem precisar do objeto inteiro — e
-    // portanto sem o `listContratos()` que a tela carregava só para achar um
-    // contrato por id. Ver F7.1 da auditoria.
-    const patchFinServicos = async (
-      cid: string,
-      key: "percentualSobreReexibicao" | "percentualSobreReexibicaoParcial",
-      n: number | undefined,
-    ) => {
-      await patchContrato(cid, { [key]: key === "percentualSobreReexibicao" ? (n ?? 0) : n });
-    };
     // Financeiro de Venda. Aqui o contrato ATUAL é necessário: valor bruto e
     // valor líquido são derivados dos três outros campos e da moeda, então não
     // dá para gravar um sem reler os demais.
@@ -2107,8 +2149,9 @@ function ConexosPage() {
         | "deducoes"
         | "percentualSobreVenda"
         | "percentualSobreVendaParcial",
-      n: number | undefined,
+      exato: string | undefined,
     ) => {
+      const n = exato === undefined ? undefined : Number(exato);
       const c = await getContratoById({ data: { id: cid } });
       const fv = {
         vendaBruta: 0,
@@ -2122,12 +2165,18 @@ function ConexosPage() {
       const moeda = c ? moedas.find((m) => m.id === c.moedaId) : undefined;
       const isBRL = (moeda?.codigo ?? "").toUpperCase() === "BRL";
       const valorBrutoContrato = calcValorBruto(fv.vendaBruta, fv.taxaConversao, isBRL);
+      // Os sete valores voltam juntos, como sempre. Os que a pessoa NÃO
+      // editou vão como número (lido do banco) e a guarda do servidor mantém
+      // o valor exato gravado; o editado vai em TEXTO exato. Bruto e líquido
+      // são conta, arredondada ao centavo.
+      const exatoOuZero = key === "percentualSobreVendaParcial" ? exato : (exato ?? "0");
       await patchContrato(cid, {
         vendaBruta: fv.vendaBruta,
         taxaConversao: fv.taxaConversao,
         deducoes: fv.deducoes,
         percentualSobreVenda: fv.percentualSobreVenda,
         percentualSobreVendaParcial: fv.percentualSobreVendaParcial,
+        [key]: exatoOuZero,
         valorBrutoContrato,
         valorLiquidoRepasse: calcValorLiquido(valorBrutoContrato, fv.deducoes),
       });
@@ -2202,14 +2251,6 @@ function ConexosPage() {
       await patchContrato(raw.contratoId, { observacoes: str(value) });
       return;
     }
-    if (colId === "contratoSaPercReexibicao") {
-      patchFinServicos(raw.contratoId, "percentualSobreReexibicao", num(value));
-      return;
-    }
-    if (colId === "contratoSaPercReexibicaoParcial") {
-      patchFinServicos(raw.contratoId, "percentualSobreReexibicaoParcial", num(value));
-      return;
-    }
 
     // ── PESSOA ────────────────────────────────────────────────────────────────
     if (colId === "participante") {
@@ -2254,6 +2295,21 @@ function ConexosPage() {
         console.error("[conexos] falha ao salvar conexo", raw.id, e);
         toast.error("Não foi possível salvar a alteração. O valor anterior foi mantido.");
       });
+
+    // ── PERCENTUAIS: exceção do CONEXO sobre o do contrato (1.1.5) ─────────
+    // Editar a célula muda só esta linha, como o "Total pago ao elenco";
+    // apagar volta a valer o do contrato. Antes a edição ia para o CONTRATO e
+    // mudava o % de todos os conexos dele. O % do contrato continua editável
+    // no cadastro do contrato.
+    if (colId === "contratoVendaPercVenda") {
+      return saveConexo({ percSobreVenda: dec(value) ?? null });
+    }
+    if (colId === "contratoSaPercReexibicao") {
+      return saveConexo({ percSobreReexibicao: dec(value) ?? null });
+    }
+    if (colId === "contratoSaPercReexibicaoParcial") {
+      return saveConexo({ percSobreReexibicaoParcial: dec(value) ?? null });
+    }
     if (colId === "papel") {
       return saveConexo({ papel: str(value) ?? "" });
     }
@@ -2277,7 +2333,7 @@ function ConexosPage() {
       return saveConexo({ tipoSolicitacaoId: (value as string) || null });
     }
     if (colId === "totalMediaAplicacaoPeriodo") {
-      return saveConexo({ totalMediaAplicacaoPeriodo: value === "" ? null : Number(value) });
+      return saveConexo({ totalMediaAplicacaoPeriodo: dec(value) ?? null });
     }
     // "Total pago ao elenco" é atributo do PRODUTO, mas editá-lo aqui grava uma
     // EXCEÇÃO deste conexo — antes ia para `patchProdutoFields` e alterava, de
@@ -2291,7 +2347,7 @@ function ConexosPage() {
     // participa do RF007 (percCalculado = total/média ÷ total pago ao elenco),
     // e sem o recálculo a grade mostraria o percentual de antes.
     if (colId === "totalPagoElenco") {
-      return saveConexo({ totalPagoAplicacaoElenco: value === "" ? null : Number(value) });
+      return saveConexo({ totalPagoAplicacaoElenco: dec(value) ?? null });
     }
     if (colId === "territorioExibicao") {
       return saveConexo({ territorioExibicaoId: (value as string) || null });
@@ -2307,13 +2363,13 @@ function ConexosPage() {
     }
     if (colId === "variacao") {
       // Exibida como % (× 100); grava como fração (÷ 100). Ex.: 20,71 → 0,2071.
-      return saveConexo({ variacao: value === "" ? null : Number(value) / 100 });
+      return saveConexo({ variacao: value === "" ? null : dividirPor100(dec(value) ?? "0") });
     }
     if (colId === "mediaUltimas12") {
-      return saveConexo({ mediaUltimas12: value === "" ? null : Number(value) });
+      return saveConexo({ mediaUltimas12: dec(value) ?? null });
     }
     if (colId === "valorRetribuicaoMensal") {
-      return saveConexo({ valorRetribuicaoMensal: value === "" ? null : Number(value) });
+      return saveConexo({ valorRetribuicaoMensal: dec(value) ?? null });
     }
 
     // ── CONTRATO VENDA ────────────────────────────────────────────────────────
@@ -2338,7 +2394,6 @@ function ConexosPage() {
         "contratoVendaVendaBruta",
         "contratoVendaTaxaConversao",
         "contratoVendaDeducoes",
-        "contratoVendaPercVenda",
         "contratoVendaPercVendaParcial",
       ].includes(colId)
     ) {
@@ -2358,19 +2413,16 @@ function ConexosPage() {
           await patchContrato(cid, { observacoes: str(value) });
           return;
         case "contratoVendaVendaBruta":
-          patchFinVenda(cid, "vendaBruta", num(value));
+          patchFinVenda(cid, "vendaBruta", dec(value));
           return;
         case "contratoVendaTaxaConversao":
-          patchFinVenda(cid, "taxaConversao", num(value));
+          patchFinVenda(cid, "taxaConversao", dec(value));
           return;
         case "contratoVendaDeducoes":
-          patchFinVenda(cid, "deducoes", num(value));
-          return;
-        case "contratoVendaPercVenda":
-          patchFinVenda(cid, "percentualSobreVenda", num(value));
+          patchFinVenda(cid, "deducoes", dec(value));
           return;
         case "contratoVendaPercVendaParcial":
-          patchFinVenda(cid, "percentualSobreVendaParcial", num(value));
+          patchFinVenda(cid, "percentualSobreVendaParcial", dec(value));
           return;
       }
       return;
@@ -2551,8 +2603,22 @@ function ConexosPage() {
     applyEdit(rowId, colId, value, rowsSource);
   };
 
+  // Endereço da célula na barra de valor — o "B7" do Excel. `produto` e
+  // `participante` podem faltar quando a coluna está oculta (a página só traz
+  // as colunas visíveis), e aí o detalhe mostra o que houver.
+  const modoPlanilha = useMemo(
+    () => ({
+      descreverLinha: (r: ConexoRow) => ({
+        titulo: /^\d+$/.test(r.id) ? `Conexo ${Number(r.id).toLocaleString("pt-BR")}` : "Conexo",
+        detalhe: [r.produto, r.participante].filter(Boolean).join(" · ") || undefined,
+      }),
+    }),
+    [],
+  );
+
   // ── MEMÓRIA DE CÁLCULO (RF007) ────────────────────────────────────────────
-  // Clicar numa célula calculada abre a conta daquela linha, com os números
+  // Duplo clique numa célula calculada (ou o botão da barra de valor) abre a
+  // conta daquela linha, com os números
   // reais. Os insumos vêm do servidor porque a grade só carrega as colunas
   // visíveis — os operandos podem não estar em tela.
   const [memoria, setMemoria] = useState<{
@@ -2609,7 +2675,17 @@ function ConexosPage() {
   const paraExportCol = (c: ColumnDef<ConexoRow>): ExportCol => ({
     id: c.id,
     header: c.header,
-    getValue: c.accessor,
+    // Variação vai para a planilha como FRAÇÃO (0,49015 = 49,015%), que é o
+    // que o banco guarda e o que as duas importações leem. A grade mostra o
+    // percentual (×100) e a planilha escrevia esse número — a importação de
+    // conexo novo o lia como fração e gravava 100 vezes o valor.
+    getValue:
+      c.id === "variacao"
+        ? (r) => {
+            const d = decimalDoBanco(c.accessor(r));
+            return d === null ? null : dividirPor100(d);
+          }
+        : c.accessor,
     editable: c.editable === true,
     computed: c.computed === true,
     type: c.type,
@@ -3651,6 +3727,9 @@ function ConexosPage() {
                 : undefined
             }
             onExplicarCelula={abrirMemoriaCalculo}
+            // Grade como planilha: clique seleciona, setas navegam, edição por
+            // duplo clique, F2 ou pela barra de valor acima da grade.
+            modoPlanilha={modoPlanilha}
             onColumnReorder={handleColumnReorder}
             // A largura também é da visão: mexer nela passa pela mesma porta
             // que visibilidade, ordem e fixação.

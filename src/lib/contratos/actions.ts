@@ -1,3 +1,4 @@
+import { atribuirDecimal, paramDecimal } from "@/lib/decimal-sql";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import {
@@ -469,6 +470,11 @@ export const updateContratoFields = createServerFn({ method: "POST" })
       // Chave desconhecida é ignorada em silêncio de propósito: o mapa é a
       // whitelist que impede a coluna vir do cliente.
       if (!col || valor === undefined) continue;
+      if (CONTRATO_FLOAT.has(col)) {
+        params.push(paramDecimal(valor));
+        sets.push(atribuirDecimal(col, `@p${params.length - 1}`, valor));
+        continue;
+      }
       params.push(valor);
       sets.push(`${col} = @p${params.length - 1}`);
     }
@@ -478,6 +484,29 @@ export const updateContratoFields = createServerFn({ method: "POST" })
     await execute(`UPDATE contratos SET ${sets.join(", ")} WHERE id = @p0`, params);
     return { ok: true, campos: sets.length - 1 };
   });
+
+/**
+ * O financeiro no UPDATE do upsert (@p14..@p22, na ordem de `contratoParams`).
+ *
+ * O formulário manda TODOS os campos, inclusive os que a pessoa não tocou — e
+ * manda como `number`, lido do banco. `atribuirDecimal` mantém o valor exato
+ * gravado quando o número é o mesmo na precisão do `number`; sem isso, abrir e
+ * salvar o contrato arredondaria no 16º dígito (DECIMAL(28,10), migração 019).
+ * Os parâmetros são números aqui, então a guarda vale para todos.
+ */
+const FINANCEIRO_SET = [
+  "venda_bruta",
+  "taxa_conversao",
+  "deducoes",
+  "valor_bruto_contrato",
+  "valor_liquido_repasse",
+  "percentual_sobre_venda",
+  "percentual_sobre_venda_parcial",
+  "percentual_sobre_reexibicao",
+  "percentual_sobre_reexibicao_parcial",
+]
+  .map((col, i) => atribuirDecimal(col, `@p${14 + i}`, 0))
+  .join(", ");
 
 export const upsertContrato = createServerFn({ method: "POST" })
   .validator(contratoSchema)
@@ -495,12 +524,7 @@ export const upsertContrato = createServerFn({ method: "POST" })
                 numero_contrato_suse = @p5, inicio_vigencia = @p6,
                 termino_vigencia = @p7, indice_reajuste_id = @p8, moeda_id = @p9,
                 pais_origem_id = @p10, data_assinatura = @p11, observacoes = @p12,
-                status = @p13, venda_bruta = @p14, taxa_conversao = @p15,
-                deducoes = @p16, valor_bruto_contrato = @p17,
-                valor_liquido_repasse = @p18, percentual_sobre_venda = @p19,
-                percentual_sobre_venda_parcial = @p20,
-                percentual_sobre_reexibicao = @p21,
-                percentual_sobre_reexibicao_parcial = @p22,
+                status = @p13, ${FINANCEIRO_SET},
                 atualizado_em = @p24
           WHERE id = @p0;
          IF @@ROWCOUNT = 0

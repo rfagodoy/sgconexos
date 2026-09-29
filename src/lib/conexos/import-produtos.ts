@@ -11,7 +11,7 @@
  * elenco) vêm da PRIMEIRA linha em que a obra aparece.
  */
 import { bulkInsertRows, query, execute, type BulkColumn } from "@/db/client";
-import { parseNumberBR, parseDateISO } from "./import";
+import { decimalDaPlanilha, parseNumberBR, parseDateISO } from "./import";
 import { gravarMapa, aplicarMapa, titulosDeProduto } from "./import-resolver";
 import { novoId } from "./import-apply";
 import { origemBaseDeRotulo } from "./import-xlsx";
@@ -128,7 +128,8 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
       dataISO(c.dataFimGravacao) ?? "",
       dataISO(c.dataInicioExibicao) ?? "",
       dataISO(c.dataFimExibicao) ?? "",
-      num(c.totalPagoElenco) ?? null,
+      // Texto EXATO para o DECIMAL(28,10): `num` passaria pelo `number`.
+      (c.totalPagoElenco ? decimalDaPlanilha(c.totalPagoElenco.trim()) : null) ?? null,
       "ATIVO",
       agora,
       agora,
@@ -250,7 +251,11 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
         const rxOrdem = c.ordem || undefined;
         const rxDataBase = c.dataBase ? dataISO(c.dataBase) : undefined;
         const rxCap = num(c.capitulosReexibidos);
-        const chave = `${produtoId}|${[rxData, rxOrdem, rxOrc, rxDataBase, rxCap].join("|")}`;
+        // As observações entram na chave, como no licenciamento acima. Sem
+        // elas, linhas da mesma reexibição com observações diferentes
+        // dividiam um registro só e ficava a observação da PRIMEIRA — 219
+        // conexos da carga do cliente mostravam a observação de outra pessoa.
+        const chave = `${produtoId}|${[rxData, rxOrdem, rxOrc, rxDataBase, rxCap, c.observacoes || ""].join("|")}`;
         let rid = reexPorChave.get(chave);
         if (!rid) {
           rid = novoId("rx");

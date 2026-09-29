@@ -12,7 +12,8 @@
  */
 import { bulkInsertRows, execute, query, queryOne, type BulkColumn } from "@/db/client";
 import { calcValorBruto, calcValorLiquido } from "@/lib/contratos/types";
-import { parseNumberBR, parseDateISO } from "./import";
+import { decimalDaPlanilha, parseDateISO } from "./import";
+import type { Decimal } from "@/lib/decimal";
 import { gravarMapa, valoresDistintosDeLookup } from "./import-resolver";
 import { novoId, COLS_PESSOA } from "./import-apply";
 
@@ -57,6 +58,16 @@ type Papel = "CONTRATANTE" | "CONTRATADA" | "INTERVENIENTE";
 type TipoContrato = "SERVICOS_ARTISTICOS" | "VENDA";
 
 /** Contrato em construção — campos achatados como as colunas da tabela. */
+/**
+ * Número do financeiro: TEXTO decimal exato quando veio da planilha (é o que
+ * vai para o DECIMAL(28,10) sem perder dígito), `number` quando é conta (bruto
+ * e líquido) ou o zero de partida.
+ */
+type Numero = number | Decimal;
+
+/** `true` para valor presente e diferente de zero — em texto ou número. */
+const naoZero = (x: Numero | undefined): x is Numero => x != null && Number(x) !== 0;
+
 interface ContratoNovo {
   id: string;
   tipo: TipoContrato;
@@ -72,17 +83,19 @@ interface ContratoNovo {
   moedaId: string;
   paisId?: string;
   temFinanceiroVenda: boolean;
-  vendaBruta?: number;
-  taxaConversao?: number;
-  deducoes?: number;
-  valorBruto?: number;
-  valorLiquido?: number;
-  percVenda?: number;
-  percVendaParcial?: number;
+  vendaBruta?: Numero;
+  taxaConversao?: Numero;
+  deducoes?: Numero;
+  valorBruto?: Numero;
+  valorLiquido?: Numero;
+  percVenda?: Numero;
+  percVendaParcial?: Numero;
   temFinanceiroServicos: boolean;
-  percReex?: number;
-  percReexParcial?: number;
+  percReex?: Numero;
+  percReexParcial?: Numero;
   partes: Array<{ pessoaId: string; papel: Papel }>;
+  /** Papéis que as linhas trouxeram com pessoas diferentes (só contrato de venda). */
+  partesEmConflito?: Set<Papel>;
 }
 
 interface Comuns {
@@ -105,11 +118,11 @@ function ehPlaceholder(n: string): boolean {
   return /^s\s*\/?\s*n\.?(º|o)?$/i.test(n) || n.toLowerCase() === "sn" || n === "-";
 }
 
-const num = (s?: string): number | undefined => {
+/** Número EXATO da célula (texto decimal), ou `undefined` se vazio/inválido. */
+const num = (s?: string): Decimal | undefined => {
   const v = (s ?? "").trim();
   if (!v) return undefined;
-  const n = parseNumberBR(v);
-  return Number.isFinite(n) ? n : undefined;
+  return decimalDaPlanilha(v) ?? undefined;
 };
 const dataISO = (s?: string): string | undefined => parseDateISO((s ?? "").trim()) ?? undefined;
 
@@ -240,7 +253,11 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
   const mesclar = (alvo: ContratoNovo, ex: Comuns, extra: Partial<ContratoNovo>) => {
     if (extra.temFinanceiroServicos) {
       // `||` (e não `??`) reproduz o original: um 0 cede lugar a um valor real.
-      alvo.percReex = alvo.percReex || extra.percReex || 0;
+      alvo.percReex = naoZero(alvo.percReex)
+        ? alvo.percReex
+        : naoZero(extra.percReex)
+          ? extra.percReex
+          : 0;
       alvo.percReexParcial = alvo.percReexParcial ?? extra.percReexParcial;
       alvo.temFinanceiroServicos = true;
     }
@@ -263,14 +280,51 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
     // Moeda nasce com o padrão; só troca se ainda for o padrão.
     if (ex.moedaId && (!alvo.moedaId || alvo.moedaId === moedaPadraoId)) alvo.moedaId = ex.moedaId;
     // Partes: preenche apenas quando o contrato ainda não tinha nenhuma.
-    if (ex.partes.length && !alvo.partes.length) alvo.partes = ex.partes;
+    if (ex.partes.length && !alvo.partes.length && !alvo.partesEmConflito?.size) {
+      alvo.partes = ex.partes;
+    }
+    // Contrato de VENDA dividido por linhas com CONTRATADA (ou interveniente)
+    // diferente: a parte não é do contrato, é de cada participante. O "187 V 5"
+    // da carga do cliente tinha 344 participantes de empresas diferentes, e
+    // ficava com a contratada da primeira linha — que a grade mostrava em
+    // todas (a parte unificada dá precedência ao contrato de venda). Sem a
+    // parte no contrato de venda, a grade mostra a do contrato de serviços
+    // artísticos de cada linha.
+    if (alvo.tipo === "VENDA") {
+      for (const papel of ["CONTRATADA", "INTERVENIENTE"] as const) {
+        const atual = alvo.partes.find((p) => p.papel === papel)?.pessoaId;
+        const nova = ex.partes.find((p) => p.papel === papel)?.pessoaId;
+        if (atual && nova && atual !== nova) {
+          alvo.partes = alvo.partes.filter((p) => p.papel !== papel);
+          (alvo.partesEmConflito ??= new Set()).add(papel);
+        }
+      }
+    }
   };
+
+  /**
+   * Contratada do contrato: entra na chave do de SERVIÇOS ARTÍSTICOS.
+   *
+   * O número sozinho não identificava o contrato: na planilha do cliente,
+   * "RPCI" aparece em 721 linhas de 661 participantes e "Termo de participação
+   * PJ" em 73 de 67 — são rótulos de TIPO de documento, não números. Juntar
+   * pelo número fazia um contrato só, com a contratada, o sUse e os % da
+   * PRIMEIRA linha, e os das outras 660 pessoas sumiam em silêncio. Contrato
+   * de serviços artísticos é de UMA contratada: mesmo número com contratada
+   * diferente é outro contrato. O de VENDA (licenciamento) continua pelo
+   * instrumento — ele é, de fato, um contrato só para todos os participantes.
+   */
+  const contratadaDe = (tipo: TipoContrato, ex: Comuns) =>
+    tipo === "SERVICOS_ARTISTICOS"
+      ? (ex.partes.find((p) => p.papel === "CONTRATADA")?.pessoaId ?? "")
+      : "";
 
   /** Número real identifica o contrato; placeholder deduplica por conteúdo. */
   const chaveDe = (tipo: TipoContrato, numero: string, ex: Comuns, extra: Partial<ContratoNovo>) =>
     ehPlaceholder(numero)
       ? `${tipo}|@conteudo|` +
         JSON.stringify({
+          ct: contratadaDe(tipo, ex),
           i: extra.instrumento ?? "",
           s: extra.suseLicenciamento ?? "",
           iv: ex.inicioVigencia ?? "",
@@ -290,15 +344,27 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
             : null,
           fs: extra.temFinanceiroServicos ? [extra.percReex, extra.percReexParcial] : null,
         })
-      : `${tipo}|${numero.toLowerCase()}`;
+      : `${tipo}|${numero.toLowerCase()}|${contratadaDe(tipo, ex)}`;
 
   // Contratos JÁ cadastrados, por tipo+número. Só casam com número REAL: um
   // placeholder não identifica um contrato específico.
+  // O de serviços artísticos casa por número + contratada (ver `contratadaDe`).
   const existentes = new Map<string, string>();
-  for (const c of await query<{ id: string; tipo_contrato: string; numero_contrato: string }>(
-    `select id, tipo_contrato, numero_contrato from contratos`,
+  for (const c of await query<{
+    id: string;
+    tipo_contrato: string;
+    numero_contrato: string;
+    contratada: string | null;
+  }>(
+    `select c.id, c.tipo_contrato, c.numero_contrato,
+            case when c.tipo_contrato = 'SERVICOS_ARTISTICOS'
+                 then (select top 1 cp.pessoa_id from contrato_partes cp
+                        where cp.contrato_id = c.id and cp.papel = 'CONTRATADA'
+                        order by cp.id)
+            end as contratada
+       from contratos c`,
   )) {
-    const k = `${c.tipo_contrato}|${(c.numero_contrato ?? "").toLowerCase()}`;
+    const k = `${c.tipo_contrato}|${(c.numero_contrato ?? "").toLowerCase()}|${c.contratada ?? ""}`;
     if (!existentes.has(k)) existentes.set(k, c.id);
   }
 
@@ -311,7 +377,7 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
     const n = (numero ?? "").trim();
     if (!n) return undefined;
     if (!ehPlaceholder(n)) {
-      const jaExiste = existentes.get(`${tipo}|${n.toLowerCase()}`);
+      const jaExiste = existentes.get(`${tipo}|${n.toLowerCase()}|${contratadaDe(tipo, ex)}`);
       if (jaExiste) return jaExiste;
     }
     const chave = chaveDe(tipo, n, ex, extra);
@@ -391,7 +457,7 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
       if ([vb, tc, ded, pv, pvp].some((x) => x != null)) {
         const nomeMoeda = (c.moeda ?? "").trim().toLowerCase();
         const isBRL = nomeMoeda === "brl" || nomeMoeda.includes("real");
-        const bruto = calcValorBruto(vb ?? 0, tc ?? 0, isBRL);
+        const bruto = calcValorBruto(Number(vb ?? 0), Number(tc ?? 0), isBRL);
         extraVenda = {
           ...extraVenda,
           temFinanceiroVenda: true,
@@ -399,7 +465,7 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
           taxaConversao: tc ?? 0,
           deducoes: ded ?? 0,
           valorBruto: bruto,
-          valorLiquido: calcValorLiquido(bruto, ded ?? 0),
+          valorLiquido: calcValorLiquido(bruto, Number(ded ?? 0)),
           percVenda: pv ?? 0,
           percVendaParcial: pvp,
         };

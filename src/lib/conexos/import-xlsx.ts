@@ -18,7 +18,12 @@ import ExcelJS from "exceljs";
 import type { Conexo, OrigemConexo } from "./types";
 import type { LookupItem } from "@/lib/lookups/types";
 import type { TipoCadastro } from "@/lib/pessoas/types";
-import { parseDateISO, parseNumberBR } from "./import";
+import {
+  decimalDaPlanilha,
+  numeroDaPlanilhaParaTexto,
+  parseDateISO,
+  parseNumberBR,
+} from "./import";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Mapeamento de ID técnico de coluna → campo Conexo + tipo de dado
@@ -169,6 +174,20 @@ export interface PessoaResolution {
 
 const onlyDigits = (s: string) => s.replace(/\D/g, "");
 
+/**
+ * Documento (CPF/CNPJ) que identifica alguém — ou `undefined`.
+ *
+ * A planilha do cliente usa "0" para dizer "sem documento". Gravado como está,
+ * o "0" virava CPF da pessoa, e as linhas seguintes da MESMA pessoa, que traziam
+ * o CPF verdadeiro, não o substituíam. Pior: na chave de deduplicação, todos os
+ * "0" de mesmo tipo seriam a mesma pessoa. Só zeros (ou nenhum dígito) = vazio.
+ */
+export const documentoValido = (s: string | undefined): string | undefined =>
+  s && /[1-9]/.test(onlyDigits(s)) ? s : undefined;
+
+/** E-mail sem o "mailto:" que a célula com hiperlink do Excel traz no texto. */
+const emailLimpo = (s: string) => s.replace(/mailto:/gi, "").trim();
+
 function normLabel(s: string): string {
   return Array.from(s.normalize("NFD"))
     .filter((ch) => {
@@ -210,9 +229,16 @@ function splitTelefones(s: string): string[] {
 /** Chave de deduplicação por documento conforme o tipo (CNPJ/CPF só dígitos;
  *  Nº de identificação por texto). Sem tipo → fallback por nome. */
 function importDedupKey(p: PessoaImport): string {
-  if (p.tipoCadastro === "PJ_BRASILEIRA") return `PJ_BRASILEIRA:${onlyDigits(p.cnpj ?? "")}`;
-  if (p.tipoCadastro === "PF_BRASILEIRA") return `PF_BRASILEIRA:${onlyDigits(p.cpf ?? "")}`;
-  if (p.tipoCadastro === "PF_ESTRANGEIRA" || p.tipoCadastro === "PJ_ESTRANGEIRA")
+  // Sem documento válido a chave é o NOME: "PF_BRASILEIRA:" vazio juntaria
+  // todas as pessoas físicas sem CPF numa só.
+  const cnpj = documentoValido(p.cnpj);
+  const cpf = documentoValido(p.cpf);
+  if (p.tipoCadastro === "PJ_BRASILEIRA" && cnpj) return `PJ_BRASILEIRA:${onlyDigits(cnpj)}`;
+  if (p.tipoCadastro === "PF_BRASILEIRA" && cpf) return `PF_BRASILEIRA:${onlyDigits(cpf)}`;
+  if (
+    (p.tipoCadastro === "PF_ESTRANGEIRA" || p.tipoCadastro === "PJ_ESTRANGEIRA") &&
+    (p.numeroIdentificacao ?? "").trim()
+  )
     return `${p.tipoCadastro}:${(p.numeroIdentificacao ?? "").trim().toLowerCase()}`;
   return `nome:${p.nome.trim().toLowerCase()}`;
 }
@@ -237,12 +263,14 @@ export function camposEscalaresDeCelulas(celulas: Record<string, string>): {
     const valor = (celulas[fieldId] ?? "").trim();
     if (!valor) continue;
     if (meta.type === "number") {
-      const n = parseNumberBR(valor);
-      if (Number.isNaN(n)) {
+      // Texto EXATO: as colunas são DECIMAL(28,10) e o bulk grava texto sem
+      // perda; o `number` perderia a partir do 16º dígito.
+      const d = decimalDaPlanilha(valor);
+      if (d === null) {
         problemas.push({ campo: fieldId, mensagem: `Valor não numérico: "${valor}".` });
         continue;
       }
-      campos[meta.conexoKey] = n;
+      campos[meta.conexoKey] = d;
     } else if (meta.type === "date") {
       const iso = parseDateISO(valor);
       if (!iso) {
@@ -275,8 +303,8 @@ export function dadosPessoaDeCelulas(
   const get = (sufixo: string) => (celulas[`${prefixo}${sufixo}`] ?? "").trim();
   const u = (s: string) => (s ? s : undefined);
   const tel = (s: string) => (s ? splitTelefones(s) : undefined);
-  const cnpj = u(get("Cnpj"));
-  const cpf = u(get("Cpf"));
+  const cnpj = documentoValido(u(get("Cnpj")));
+  const cpf = documentoValido(u(get("Cpf")));
   const numeroIdentificacao = u(get("NumeroIdentificacao"));
   return {
     nome,
@@ -292,7 +320,7 @@ export function dadosPessoaDeCelulas(
     cpf,
     numeroIdentificacao,
     codigoSap: u(get("CodigoSap")),
-    email: u(get("Email")),
+    email: u(emailLimpo(get("Email"))),
     dataNascimento: u(parseDateISO(get("DataNascimento")) ?? ""),
     participanteFalecido: u(get("Falecido")),
     telefonesCelular: tel(get("TelefoneCelular")),
@@ -314,8 +342,8 @@ export function dedupKeyDeCelulas(
   return importDedupKey({
     nome,
     tipoCadastro: parseTipoCadastro(get("TipoCadastro")),
-    cnpj: get("Cnpj") || undefined,
-    cpf: get("Cpf") || undefined,
+    cnpj: documentoValido(get("Cnpj")),
+    cpf: documentoValido(get("Cpf")),
     numeroIdentificacao: get("NumeroIdentificacao") || undefined,
   });
 }
@@ -477,8 +505,12 @@ export interface ImportResult {
 function cellToString(cell: ExcelJS.Cell): string {
   const v = cell.value;
   if (v === null || v === undefined) return "";
-  if (typeof v === "object" && "result" in v)
-    return String((v as ExcelJS.CellFormulaValue).result ?? "");
+  // Número vira texto com vírgula decimal — ver `numeroDaPlanilhaParaTexto`.
+  if (typeof v === "number") return numeroDaPlanilhaParaTexto(v);
+  if (typeof v === "object" && "result" in v) {
+    const r = (v as ExcelJS.CellFormulaValue).result;
+    return typeof r === "number" ? numeroDaPlanilhaParaTexto(r) : String(r ?? "");
+  }
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   if (typeof v === "object" && "richText" in v)
     return (v as ExcelJS.CellRichTextValue).richText.map((r) => r.text).join("");

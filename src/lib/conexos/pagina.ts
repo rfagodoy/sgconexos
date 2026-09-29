@@ -38,6 +38,11 @@ export const LEAN_RAW: Record<string, string> = {
   // linhas; é o que distingue "valor próprio" de "herdado do produto" — sem
   // ela a grade não teria como marcar a célula nem saber o que limpar.
   _tpaElenco: "total_pago_aplicacao_elenco",
+  // Exceções de percentual do conexo (1.1.5): nulas quando vale o do contrato.
+  // Mesmo papel da `_tpaElenco` — marcar a célula e saber o que limpar.
+  _pctVenda: "perc_sobre_venda",
+  _pctReex: "perc_sobre_reexibicao",
+  _pctReexParcial: "perc_sobre_reexibicao_parcial",
 };
 
 /**
@@ -48,7 +53,12 @@ export const LEAN_EXPR: Record<string, string> = {
   // Valor do PRODUTO, sempre, mesmo quando o conexo tem exceção: é o que a
   // dica da célula mostra como "valor herdado". Não dá para tirar da própria
   // coluna, que exibe o COALESCE — nela o valor do produto já sumiu.
-  _tpElencoProduto: "p.total_pago_elenco",
+  // Em TEXTO, como toda coluna numérica da página (ver `selectListFor`).
+  _tpElencoProduto: "convert(varchar(50), p.total_pago_elenco)",
+  // Os percentuais do CONTRATO, para a dica da célula que tem exceção.
+  _pctVendaContrato: "convert(varchar(50), cv.percentual_sobre_venda)",
+  _pctReexContrato: "convert(varchar(50), csa.percentual_sobre_reexibicao)",
+  _pctReexParcialContrato: "convert(varchar(50), csa.percentual_sobre_reexibicao_parcial)",
 
   /**
    * Versão da linha (migração 014). A edição de célula devolve esta marca ao
@@ -149,6 +159,9 @@ export function decodificarLinha(
     criadoEm: "",
     customFields: parseCustomFields(bruto._customFields),
     totalPagoAplicacaoElenco: (bruto._tpaElenco as number | null) ?? undefined,
+    percSobreVenda: (bruto._pctVenda as number | null) ?? undefined,
+    percSobreReexibicao: (bruto._pctReex as number | null) ?? undefined,
+    percSobreReexibicaoParcial: (bruto._pctReexParcial as number | null) ?? undefined,
   } as unknown as Conexo;
 
   const out: Record<string, unknown> = {
@@ -157,6 +170,11 @@ export function decodificarLinha(
     origemUnificada: "",
     bloqueado: bloqueado === true || bloqueado === 1,
     totalPagoElencoProduto: (bruto._tpElencoProduto as number | null) ?? null,
+    percDoContrato: {
+      venda: (bruto._pctVendaContrato as string | null) ?? null,
+      reexibicao: (bruto._pctReexContrato as string | null) ?? null,
+      reexibicaoParcial: (bruto._pctReexParcialContrato as string | null) ?? null,
+    },
     // Fica FORA do `_raw` de propósito: `_raw` é o conexo como o formulário o
     // conhece, e a versão não é campo do domínio — é marca de transporte, lida
     // só na hora de gravar uma célula.

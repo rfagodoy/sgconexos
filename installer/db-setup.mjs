@@ -76,7 +76,11 @@ function conexao(database) {
     password: process.env.SQLSERVER_PASSWORD,
     database,
     options: opcoesBase(),
-    requestTimeout: 300000,
+    // 1 hora por comando. A migração 019 (FLOAT -> DECIMAL) reescreve 44
+    // colunas de `conexos` num lote só: 100 s para 200 mil conexos na maquina
+    // de desenvolvimento, e o servidor do cliente pode ser bem mais lento. Os
+    // 5 min de antes cortariam a migração no meio da atualização.
+    requestTimeout: 3600000,
   };
 }
 

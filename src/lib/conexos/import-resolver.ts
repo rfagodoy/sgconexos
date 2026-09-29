@@ -29,9 +29,10 @@ const SO_DIGITOS = (col: string) =>
  */
 const CHAVES_PESSOA = [
   `'nome:' + lower(ltrim(rtrim(pe.nome)))`,
-  `case when pe.tipo_cadastro = 'PJ_BRASILEIRA' and pe.cnpj is not null
+  // Documento só de zeros ("0") não identifica ninguém — ver `documentoValido`.
+  `case when pe.tipo_cadastro = 'PJ_BRASILEIRA' and ${SO_DIGITOS("pe.cnpj")} like '%[1-9]%'
         then 'PJ_BRASILEIRA:' + ${SO_DIGITOS("pe.cnpj")} end`,
-  `case when pe.tipo_cadastro = 'PF_BRASILEIRA' and pe.cpf is not null
+  `case when pe.tipo_cadastro = 'PF_BRASILEIRA' and ${SO_DIGITOS("pe.cpf")} like '%[1-9]%'
         then 'PF_BRASILEIRA:' + ${SO_DIGITOS("pe.cpf")} end`,
   `case when pe.tipo_cadastro in ('PF_ESTRANGEIRA', 'PJ_ESTRANGEIRA')
              and pe.numero_identificacao is not null
@@ -101,6 +102,20 @@ export interface PessoaChave {
  * linha de cada chave, que é a mesma regra do `resolveImportPessoa` original
  * (o primeiro a chegar define o cadastro).
  */
+/** Sufixos das colunas de cadastro de pessoa (`participanteCpf`, `contratadaCpf`…). */
+const CAMPOS_DE_PESSOA = [
+  "TipoCadastro",
+  "Cnpj",
+  "Cpf",
+  "NumeroIdentificacao",
+  "CodigoSap",
+  "Email",
+  "DataNascimento",
+  "Falecido",
+  "TelefoneCelular",
+  "TelefoneFixo",
+] as const;
+
 export async function chavesDePessoa(importId: string): Promise<PessoaChave[]> {
   const linhas = await query<{
     chave: string;
@@ -108,21 +123,53 @@ export async function chavesDePessoa(importId: string): Promise<PessoaChave[]> {
     nome: string;
     celulas: string;
     existente_id: string | null;
+    [campo: `m_${string}`]: string | null;
   }>(
     `with chaves as (
        select l.participante_chave as chave, 'participante' as prefixo,
-              l.participante as nome, l.celulas, l.linha
+              l.participante as nome, l.celulas, l.linha,
+              JSON_VALUE(l.celulas, '$.participanteTipoCadastro') as f_TipoCadastro,
+              JSON_VALUE(l.celulas, '$.participanteCnpj') as f_Cnpj,
+              JSON_VALUE(l.celulas, '$.participanteCpf') as f_Cpf,
+              JSON_VALUE(l.celulas, '$.participanteNumeroIdentificacao') as f_NumeroIdentificacao,
+              JSON_VALUE(l.celulas, '$.participanteCodigoSap') as f_CodigoSap,
+              JSON_VALUE(l.celulas, '$.participanteEmail') as f_Email,
+              JSON_VALUE(l.celulas, '$.participanteDataNascimento') as f_DataNascimento,
+              JSON_VALUE(l.celulas, '$.participanteFalecido') as f_Falecido,
+              JSON_VALUE(l.celulas, '$.participanteTelefoneCelular') as f_TelefoneCelular,
+              JSON_VALUE(l.celulas, '$.participanteTelefoneFixo') as f_TelefoneFixo
          from conexos_import_linhas l
         where l.import_id = @p0 and l.participante_chave is not null
        union all
-       select l.empresa_chave, 'contratada', l.empresa_contratada, l.celulas, l.linha
+       select l.empresa_chave, 'contratada', l.empresa_contratada, l.celulas, l.linha,
+              JSON_VALUE(l.celulas, '$.contratadaTipoCadastro') as f_TipoCadastro,
+              JSON_VALUE(l.celulas, '$.contratadaCnpj') as f_Cnpj,
+              JSON_VALUE(l.celulas, '$.contratadaCpf') as f_Cpf,
+              JSON_VALUE(l.celulas, '$.contratadaNumeroIdentificacao') as f_NumeroIdentificacao,
+              JSON_VALUE(l.celulas, '$.contratadaCodigoSap') as f_CodigoSap,
+              JSON_VALUE(l.celulas, '$.contratadaEmail') as f_Email,
+              JSON_VALUE(l.celulas, '$.contratadaDataNascimento') as f_DataNascimento,
+              JSON_VALUE(l.celulas, '$.contratadaFalecido') as f_Falecido,
+              JSON_VALUE(l.celulas, '$.contratadaTelefoneCelular') as f_TelefoneCelular,
+              JSON_VALUE(l.celulas, '$.contratadaTelefoneFixo') as f_TelefoneFixo
          from conexos_import_linhas l
         where l.import_id = @p0 and l.empresa_chave is not null
      ),
      primeira as (
-       select *, row_number() over (partition by chave order by linha) as rn from chaves
+       select *, row_number() over (partition by chave order by linha) as rn,
+            first_value(f_TipoCadastro) over (partition by chave order by case when nullif(ltrim(rtrim(f_TipoCadastro)), '') is not null then 0 else 1 end, linha) as m_TipoCadastro,
+            first_value(f_Cnpj) over (partition by chave order by case when nullif(ltrim(rtrim(f_Cnpj)), '') is not null and ${SO_DIGITOS("f_Cnpj")} like '%[1-9]%' then 0 else 1 end, linha) as m_Cnpj,
+            first_value(f_Cpf) over (partition by chave order by case when nullif(ltrim(rtrim(f_Cpf)), '') is not null and ${SO_DIGITOS("f_Cpf")} like '%[1-9]%' then 0 else 1 end, linha) as m_Cpf,
+            first_value(f_NumeroIdentificacao) over (partition by chave order by case when nullif(ltrim(rtrim(f_NumeroIdentificacao)), '') is not null then 0 else 1 end, linha) as m_NumeroIdentificacao,
+            first_value(f_CodigoSap) over (partition by chave order by case when nullif(ltrim(rtrim(f_CodigoSap)), '') is not null then 0 else 1 end, linha) as m_CodigoSap,
+            first_value(f_Email) over (partition by chave order by case when nullif(ltrim(rtrim(f_Email)), '') is not null then 0 else 1 end, linha) as m_Email,
+            first_value(f_DataNascimento) over (partition by chave order by case when nullif(ltrim(rtrim(f_DataNascimento)), '') is not null then 0 else 1 end, linha) as m_DataNascimento,
+            first_value(f_Falecido) over (partition by chave order by case when nullif(ltrim(rtrim(f_Falecido)), '') is not null then 0 else 1 end, linha) as m_Falecido,
+            first_value(f_TelefoneCelular) over (partition by chave order by case when nullif(ltrim(rtrim(f_TelefoneCelular)), '') is not null then 0 else 1 end, linha) as m_TelefoneCelular,
+            first_value(f_TelefoneFixo) over (partition by chave order by case when nullif(ltrim(rtrim(f_TelefoneFixo)), '') is not null then 0 else 1 end, linha) as m_TelefoneFixo
+         from chaves
      )
-     select p.chave, p.prefixo, p.nome, p.celulas,
+     select p.*,
             (select top 1 pe.id from pessoas pe
               where p.chave in (${CHAVES_PESSOA.join(", ")})
               order by pe.id) as existente_id
@@ -131,13 +178,25 @@ export async function chavesDePessoa(importId: string): Promise<PessoaChave[]> {
     [importId],
   );
 
-  return linhas.map((l) => ({
-    chave: l.chave,
-    existenteId: l.existente_id ?? undefined,
-    celulas: JSON.parse(l.celulas) as Record<string, string>,
-    prefixo: l.prefixo as "participante" | "contratada",
-    nome: l.nome ?? "",
-  }));
+  return linhas.map((l) => {
+    const prefixo = l.prefixo as "participante" | "contratada";
+    const celulas = JSON.parse(l.celulas) as Record<string, string>;
+    // Cada campo do cadastro vem da PRIMEIRA linha em que ele aparece
+    // preenchido (e, no documento, diferente de "0") — não só da primeira linha
+    // da pessoa. Antes a primeira linha decidia tudo: se ela trazia CPF "0" e
+    // a décima o CPF certo, ficava o "0".
+    for (const suf of CAMPOS_DE_PESSOA) {
+      const v = l[`m_${suf}`];
+      if (typeof v === "string" && v.trim()) celulas[`${prefixo}${suf}`] = v;
+    }
+    return {
+      chave: l.chave,
+      existenteId: l.existente_id ?? undefined,
+      celulas,
+      prefixo,
+      nome: l.nome ?? "",
+    };
+  });
 }
 
 /** Títulos DISTINTOS de produto, já com o id existente quando casou. */
