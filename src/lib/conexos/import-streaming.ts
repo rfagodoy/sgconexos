@@ -23,6 +23,12 @@
 import ExcelJS from "exceljs";
 import { bulkInsertRows, execute, type BulkColumn } from "@/db/client";
 import { dedupKeyDeCelulas } from "./import-xlsx";
+import {
+  numeroDaPlanilhaParaTexto,
+  parseNumberBR,
+  temMaisCasasQueOLimite,
+  textoTemMaisCasasQueOLimite,
+} from "./import";
 
 /**
  * Linhas acumuladas antes de cada bulk copy. É o botão que troca memória por
@@ -54,10 +60,14 @@ const COLS_LINHA: BulkColumn[] = [
  */
 function celulaParaTexto(v: unknown): string {
   if (v === null || v === undefined) return "";
+  if (typeof v === "number") return numeroDaPlanilhaParaTexto(v);
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   if (typeof v === "object") {
     const o = v as Record<string, unknown>;
-    if ("result" in o) return String(o.result ?? "");
+    if ("result" in o)
+      return typeof o.result === "number"
+        ? numeroDaPlanilhaParaTexto(o.result)
+        : String(o.result ?? "");
     if ("richText" in o)
       return ((o.richText as Array<{ text: string }>) ?? []).map((r) => r.text).join("");
     if ("text" in o) return String(o.text ?? "");
@@ -78,6 +88,16 @@ const GRUPOS_PESSOA = [
   // segunda coluna para a mesma empresa; ver `UNIFICADAS_ANTIGAS`.
   { nome: "contratada", rotulo: "Contratada" },
 ] as const;
+
+/** O número por trás da célula, quando ela é numérica (valor ou fórmula). */
+function numeroDaCelula(v: unknown): number | null {
+  if (typeof v === "number") return v;
+  if (v && typeof v === "object" && "result" in v) {
+    const r = (v as { result?: unknown }).result;
+    return typeof r === "number" ? r : null;
+  }
+  return null;
+}
 
 /**
  * Avisa quando a planilha traz documentos de uma pessoa SEM a coluna do nome
@@ -135,11 +155,17 @@ export async function lerPlanilhaParaStaging(
   });
 
   let campos: string[] = [];
+  /** Os rótulos visíveis (a outra das duas linhas) — para os avisos. */
+  let rotulos: string[] = [];
   /** Guardada até a linha 2, quando se decide qual das duas tem os ids. */
   let primeiraLinha: string[] = [];
   let idxDe: Map<string, number> = new Map();
   let totalLinhas = 0;
   let lote: unknown[][] = [];
+  // Células com mais casas do que o sistema guarda. Viram aviso na conferência
+  // (ver `import-preflight.ts`), com a primeira como exemplo.
+  let arredondadas = 0;
+  let exemploArredondada: string | null = null;
 
   const despejar = async () => {
     if (!lote.length) return;
@@ -181,6 +207,7 @@ export async function lerPlanilhaParaStaging(
           segundaLinha[i - 1] = celulaParaTexto(valores[i]).trim();
 
         campos = primeiraLinha.includes("id") ? primeiraLinha : segundaLinha;
+        rotulos = campos === primeiraLinha ? segundaLinha : primeiraLinha;
         idxDe = new Map(campos.map((f, i) => [f, i] as const));
         await avisarPessoaSemNome(importId, campos);
         if (!idxDe.has("id")) {
@@ -203,6 +230,16 @@ export async function lerPlanilhaParaStaging(
         if (!campo) continue; // coluna sem id técnico → ignorada
         const texto = celulaParaTexto(valores[i]).trim();
         if (!texto) continue;
+        const numero = numeroDaCelula(valores[i]);
+        if (numero !== null ? temMaisCasasQueOLimite(numero) : textoTemMaisCasasQueOLimite(texto)) {
+          arredondadas++;
+          exemploArredondada ??=
+            numero !== null
+              ? `linha ${n}, coluna "${rotulos[i - 1] || campo}": ` +
+                `${String(numero).replace(".", ",")} vira ${texto}`
+              : `linha ${n}, coluna "${rotulos[i - 1] || campo}": ${texto} vira ` +
+                String(parseNumberBR(texto)).replace(".", ",");
+        }
         celulas[campo] = texto;
         vazia = false;
       }
@@ -241,10 +278,12 @@ export async function lerPlanilhaParaStaging(
     return { totalLinhas: 0, campos: [], erro: "Arquivo sem dados ou fora do formato esperado." };
   }
 
-  await execute(`update conexos_import set total_linhas = @p1 where id = @p0`, [
-    importId,
-    totalLinhas,
-  ]);
+  await execute(
+    `update conexos_import
+        set total_linhas = @p1, casas_arredondadas = @p2, casas_arredondadas_exemplo = @p3
+      where id = @p0`,
+    [importId, totalLinhas, arredondadas, exemploArredondada?.slice(0, 400) ?? null],
+  );
 
   return { totalLinhas, campos };
 }

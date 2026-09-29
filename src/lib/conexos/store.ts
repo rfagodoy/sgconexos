@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { Conexo, ConexoAudit, OrigemConexo } from "./types";
+import { negarDecimal } from "@/lib/decimal";
 import type { Produto } from "@/lib/produtos/types";
 import { getProduto, updateProduto } from "@/lib/produtos/store";
 import { origemDespesaStore } from "@/lib/lookups/stores";
@@ -97,6 +98,24 @@ const uid = (p: string) =>
 
 // ─── Mutações (server-first: recebem os dados por parâmetro e persistem) ───────
 
+/**
+ * Troca cada campo numérico pelo seu TEXTO exato (`_exatos`), quando o número
+ * ainda é o que veio do banco. As colunas são DECIMAL(28,10) e a linha NOVA
+ * gravada a partir de `number` sairia arredondada no 16º dígito — a cópia de
+ * 1.234.567,1234567891 viraria 1.234.567,1234567892. Campo que foi mudado
+ * (estorno, rateio) já não bate com o texto e segue como número: é conta.
+ */
+function comValoresExatos(c: Conexo): Conexo {
+  const exatos = c._exatos;
+  if (!exatos) return c;
+  const out: Record<string, unknown> = { ...c };
+  delete out._exatos;
+  for (const [campo, texto] of Object.entries(exatos)) {
+    if (typeof out[campo] === "number" && Number(texto) === out[campo]) out[campo] = texto;
+  }
+  return out as unknown as Conexo;
+}
+
 export async function duplicarConexos(originais: Conexo[]): Promise<Conexo[]> {
   if (!originais.length) return [];
   const now = new Date().toISOString();
@@ -113,7 +132,7 @@ export async function duplicarConexos(originais: Conexo[]): Promise<Conexo[]> {
     numeroAP: undefined,
     dataSolicitacao: undefined,
   }));
-  await upsertConexosBatch({ data: novos });
+  await upsertConexosBatch({ data: novos.map(comValoresExatos) });
   pushAudit({
     id: uid("au"),
     produtoId: novos[0].produtoId,
@@ -127,7 +146,9 @@ export async function duplicarConexos(originais: Conexo[]): Promise<Conexo[]> {
 }
 
 export async function gerarEstorno(original: Conexo, motivo?: string): Promise<Conexo> {
+  // Estorno troca o SINAL — sem conta, sobre o texto exato quando há.
   const inv = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) ? -n : n);
+  const exatosEstorno: Record<string, string> = { ...(original._exatos ?? {}) };
   const [id] = await reserveIds(1);
   const now = new Date().toISOString();
   const estorno: Conexo = {
@@ -162,7 +183,16 @@ export async function gerarEstorno(original: Conexo, motivo?: string): Promise<C
     dcBruto: inv(original.dcBruto),
     dcPagos: inv(original.dcPagos),
   };
-  await upsertConexo({ data: estorno });
+  // Os campos invertidos acima levam o texto exato invertido; os copiados
+  // levam o texto exato como está.
+  for (const campo of Object.keys(exatosEstorno)) {
+    const orig = (original as unknown as Record<string, unknown>)[campo];
+    const agora = (estorno as unknown as Record<string, unknown>)[campo];
+    if (typeof orig === "number" && typeof agora === "number" && agora === -orig && orig !== 0) {
+      exatosEstorno[campo] = negarDecimal(exatosEstorno[campo]);
+    }
+  }
+  await upsertConexo({ data: comValoresExatos({ ...estorno, _exatos: exatosEstorno }) });
   pushAudit({
     id: uid("au"),
     produtoId: original.produtoId,
@@ -211,7 +241,7 @@ export async function gerarRateioHerdeiros(
       valorPagarVendaElenco: ap(original.valorPagarVendaElenco),
     } as Conexo;
   });
-  await upsertConexosBatch({ data: novos });
+  await upsertConexosBatch({ data: novos.map(comValoresExatos) });
   pushAudit({
     id: uid("au"),
     produtoId: original.produtoId,

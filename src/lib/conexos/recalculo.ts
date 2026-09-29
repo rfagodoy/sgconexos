@@ -60,6 +60,7 @@ export type EscopoRecalculo =
   | { tipo: "todos" }
   | { tipo: "conexos"; ids: readonly string[] }
   | { tipo: "importacao"; importId: string }
+  | { tipo: "importacaoCompleta"; importId: string }
   | { tipo: "produto"; produtoId: string }
   | { tipo: "contrato"; contratoId: string }
   | { tipo: "reexibicao"; reexibicaoId: string }
@@ -85,6 +86,51 @@ function condicaoDoEscopo(e: EscopoRecalculo): { cond: string; params: unknown[]
       return {
         cond: `z.id in (select valor from conexos_import_mapa
                          where import_id = @p0 and tipo = 'conexoNovo')`,
+        params: [e.importId],
+      };
+    case "importacaoCompleta":
+      // O que a carga CRIOU mais tudo o que usa um registro que ela ALTEROU,
+      // numa consulta só. Um contrato alterado vale pelos dois caminhos
+      // (serviços artísticos direto, venda pelo licenciamento), como no
+      // escopo "contrato"; pessoa entra pela busca (migration 006).
+      return {
+        cond: `z.id in (
+          select valor from conexos_import_mapa where import_id = @p0 and tipo = 'conexoNovo'
+          union
+          select c.id from conexos c
+            join conexos_import_alteracoes a on a.import_id = @p0 and a.registro_id = c.id
+                                            and a.entidade = 'conexo'
+          union
+          select c.id from conexos c
+            join conexos_import_alteracoes a on a.import_id = @p0 and a.registro_id = c.produto_id
+                                            and a.entidade = 'produto'
+          union
+          select c.id from conexos c
+            join conexos_import_alteracoes a on a.import_id = @p0 and a.registro_id = c.contrato_id
+                                            and a.entidade in ('contratoSa', 'contratoVenda')
+          union
+          select c.id from conexos c
+            join licenciamentos l on l.id = c.licenciamento_id
+            join conexos_import_alteracoes a on a.import_id = @p0 and a.registro_id = l.contrato_id
+                                            and a.entidade in ('contratoSa', 'contratoVenda')
+          union
+          select c.id from conexos c
+            join conexos_import_alteracoes a on a.import_id = @p0
+                                            and a.registro_id = c.licenciamento_id
+                                            and a.entidade = 'licenciamento'
+          union
+          select c.id from conexos c
+            join conexos_import_alteracoes a on a.import_id = @p0
+                                            and a.registro_id = c.reexibicao_id
+                                            and a.entidade = 'reexibicao'
+          union
+          select c.id from conexos c
+            join conexos_import_alteracoes a on a.import_id = @p0 and a.registro_id = c.funcao_id
+                                            and a.entidade = 'funcao'
+          union
+          select c.id from conexos c
+            join conexos_import_alteracoes a on a.import_id = @p0 and a.registro_id = c.pessoa_id
+                                            and a.entidade = 'pessoa')`,
         params: [e.importId],
       };
     case "produto":
@@ -206,49 +252,9 @@ export async function recalcularConexos(
  * que já registra exatamente qual registro de qual entidade foi tocado.
  */
 export async function recalcularPorImportacao(importId: string): Promise<number> {
-  let total = await recalcularConexos({ tipo: "importacao", importId });
-
-  const tocados = await query<{ entidade: string; registro_id: string }>(
-    `select distinct entidade, registro_id from conexos_import_alteracoes where import_id = @p0`,
-    [importId],
-  );
-  if (!tocados.length) return total;
-
-  const porEntidade: Record<string, EscopoRecalculo["tipo"]> = {
-    conexo: "conexos",
-    produto: "produto",
-    contratoSa: "contrato",
-    contratoVenda: "contrato",
-    licenciamento: "licenciamento",
-    reexibicao: "reexibicao",
-    funcao: "funcao",
-    // `pessoa` entra desde a migration 006: o nome do participante não afeta
-    // nenhuma fórmula do RF007, mas compõe o texto de BUSCA.
-    pessoa: "pessoa",
-  };
-
-  const conexosIds: string[] = [];
-  for (const t of tocados) {
-    const tipo = porEntidade[t.entidade];
-    if (!tipo) continue;
-    if (tipo === "conexos") {
-      conexosIds.push(t.registro_id);
-      continue;
-    }
-    total += await recalcularConexos(
-      tipo === "produto"
-        ? { tipo, produtoId: t.registro_id }
-        : tipo === "contrato"
-          ? { tipo, contratoId: t.registro_id }
-          : tipo === "licenciamento"
-            ? { tipo, licenciamentoId: t.registro_id }
-            : tipo === "reexibicao"
-              ? { tipo, reexibicaoId: t.registro_id }
-              : tipo === "pessoa"
-                ? { tipo, pessoaId: t.registro_id }
-                : { tipo: "funcao", funcaoId: t.registro_id },
-    );
-  }
-  if (conexosIds.length) total += await recalcularConexos({ tipo: "conexos", ids: conexosIds });
-  return total;
+  // UMA passada sobre a união de tudo o que a carga tocou. Era uma chamada por
+  // registro alterado — numa atualização de 1.683 linhas, milhares de chamadas
+  // e 235 s (medido); o conexo que usa três registros alterados era
+  // recalculado três vezes.
+  return recalcularConexos({ tipo: "importacaoCompleta", importId });
 }

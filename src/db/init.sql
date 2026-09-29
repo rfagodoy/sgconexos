@@ -6,7 +6,7 @@
                          texto livre/JSON/XML → NVARCHAR(MAX))
      - jsonb           → NVARCHAR(MAX) (JSON serializado em app; query via JSON_VALUE)
      - text[]          → NVARCHAR(MAX) (JSON serializado; SQL Server não tem array)
-     - doublePrecision → FLOAT
+     - doublePrecision → DECIMAL(28,10) (era FLOAT até a migração 019)
      - boolean         → BIT
      - timestamptz     → DATETIMEOFFSET (default SYSDATETIMEOFFSET())
    Ids gerados pela aplicação (nanoid). FKs e índices preservam os nomes do Drizzle.
@@ -152,15 +152,15 @@ CREATE TABLE contratos (
   indice_reajuste_id                  NVARCHAR(150)  NULL,
   moeda_id                            NVARCHAR(150)  NOT NULL,
   pais_origem_id                      NVARCHAR(150)  NULL,
-  venda_bruta                         FLOAT NULL,
-  taxa_conversao                      FLOAT NULL,
-  deducoes                            FLOAT NULL,
-  valor_bruto_contrato                FLOAT NULL,
-  valor_liquido_repasse               FLOAT NULL,
-  percentual_sobre_venda              FLOAT NULL,
-  percentual_sobre_venda_parcial      FLOAT NULL,
-  percentual_sobre_reexibicao         FLOAT NULL,
-  percentual_sobre_reexibicao_parcial FLOAT NULL,
+  venda_bruta                         DECIMAL(28,10) NULL,
+  taxa_conversao                      DECIMAL(28,10) NULL,
+  deducoes                            DECIMAL(28,10) NULL,
+  valor_bruto_contrato                DECIMAL(28,10) NULL,
+  valor_liquido_repasse               DECIMAL(28,10) NULL,
+  percentual_sobre_venda              DECIMAL(28,10) NULL,
+  percentual_sobre_venda_parcial      DECIMAL(28,10) NULL,
+  percentual_sobre_reexibicao         DECIMAL(28,10) NULL,
+  percentual_sobre_reexibicao_parcial DECIMAL(28,10) NULL,
   criado_em                           DATETIMEOFFSET NOT NULL CONSTRAINT df_contratos_criado  DEFAULT SYSDATETIMEOFFSET(),
   atualizado_em                       DATETIMEOFFSET NOT NULL CONSTRAINT df_contratos_atualiz DEFAULT SYSDATETIMEOFFSET(),
   CONSTRAINT fk_contratos_indice FOREIGN KEY (indice_reajuste_id) REFERENCES indices_reajuste (id),
@@ -195,7 +195,7 @@ CREATE TABLE produtos (
   data_fim_gravacao    NVARCHAR(100)  NOT NULL,
   data_inicio_exibicao NVARCHAR(100)  NOT NULL,
   data_fim_exibicao    NVARCHAR(100)  NOT NULL,
-  total_pago_elenco    FLOAT          NULL,
+  total_pago_elenco    DECIMAL(28,10)          NULL,
   status               NVARCHAR(150)  NOT NULL CONSTRAINT df_produtos_status DEFAULT 'RASCUNHO',
   criado_em            DATETIMEOFFSET NOT NULL CONSTRAINT df_produtos_criado  DEFAULT SYSDATETIMEOFFSET(),
   atualizado_em        DATETIMEOFFSET NOT NULL CONSTRAINT df_produtos_atualiz DEFAULT SYSDATETIMEOFFSET(),
@@ -293,36 +293,36 @@ CREATE TABLE conexos (
   forma_participacao    NVARCHAR(450)  NULL,
   ordem                 NVARCHAR(150)  NULL,
   base_calculo_tipo     NVARCHAR(150)  NULL,
-  base_calculo                              FLOAT NULL,
-  media_criacao_direcao                     FLOAT NULL,
-  perc_sobre_venda                          FLOAT NULL,
-  perc_sobre_reexibicao                     FLOAT NULL,
-  perc_sobre_reexibicao_parcial             FLOAT NULL,
-  perc_calculado                            FLOAT NULL,
-  media_ultimas_12                          FLOAT NULL,
-  valor_retribuicao_mensal                  FLOAT NULL,
-  total_pago_aplicacao                      FLOAT NULL,
-  total_pago_aplicacao_elenco               FLOAT NULL,
-  total_media_aplicacao_periodo             FLOAT NULL,
+  base_calculo                              DECIMAL(28,10) NULL,
+  media_criacao_direcao                     DECIMAL(28,10) NULL,
+  perc_sobre_venda                          DECIMAL(28,10) NULL,
+  perc_sobre_reexibicao                     DECIMAL(28,10) NULL,
+  perc_sobre_reexibicao_parcial             DECIMAL(28,10) NULL,
+  perc_calculado                            DECIMAL(28,10) NULL,
+  media_ultimas_12                          DECIMAL(28,10) NULL,
+  valor_retribuicao_mensal                  DECIMAL(28,10) NULL,
+  total_pago_aplicacao                      DECIMAL(28,10) NULL,
+  total_pago_aplicacao_elenco               DECIMAL(28,10) NULL,
+  total_media_aplicacao_periodo             DECIMAL(28,10) NULL,
   aplicacao_inicio                          NVARCHAR(100) NULL,
   aplicacao_termino                         NVARCHAR(100) NULL,
-  total_pagar_reexibicao                    FLOAT NULL,
-  total_pagar_venda                         FLOAT NULL,
-  valor_pagar_reexibicao_dir_criacao        FLOAT NULL,
-  valor_pagar_reexibicao_elenco             FLOAT NULL,
-  valor_pagar_venda_dir_criacao             FLOAT NULL,
-  valor_pagar_venda_elenco                  FLOAT NULL,
-  valor_pago                                FLOAT NULL,
-  valor_atualizado_reexibicao               FLOAT NULL,
-  valor_atualizado_reexibicao_mes_corrente  FLOAT NULL,
-  valor_atualizado_venda                    FLOAT NULL,
-  valor_variacao_reexibicao                 FLOAT NULL,
-  valor_variacao_venda                      FLOAT NULL,
-  variacao                                  FLOAT NULL,
-  dc_bruto                                  FLOAT NULL,
+  total_pagar_reexibicao                    DECIMAL(28,10) NULL,
+  total_pagar_venda                         DECIMAL(28,10) NULL,
+  valor_pagar_reexibicao_dir_criacao        DECIMAL(28,10) NULL,
+  valor_pagar_reexibicao_elenco             DECIMAL(28,10) NULL,
+  valor_pagar_venda_dir_criacao             DECIMAL(28,10) NULL,
+  valor_pagar_venda_elenco                  DECIMAL(28,10) NULL,
+  valor_pago                                DECIMAL(28,10) NULL,
+  valor_atualizado_reexibicao               DECIMAL(28,10) NULL,
+  valor_atualizado_reexibicao_mes_corrente  DECIMAL(28,10) NULL,
+  valor_atualizado_venda                    DECIMAL(28,10) NULL,
+  valor_variacao_reexibicao                 DECIMAL(28,10) NULL,
+  valor_variacao_venda                      DECIMAL(28,10) NULL,
+  variacao                                  DECIMAL(28,10) NULL,
+  dc_bruto                                  DECIMAL(28,10) NULL,
   dc_aberto_ate                             NVARCHAR(100) NULL,
-  dc_aberto                                 FLOAT NULL,
-  dc_pagos                                  FLOAT NULL,
+  dc_aberto                                 DECIMAL(28,10) NULL,
+  dc_pagos                                  DECIMAL(28,10) NULL,
   custom_fields         NVARCHAR(MAX)  NULL CONSTRAINT df_conexos_custom DEFAULT '{}',  -- JSON
   /* Ordenação padrão da grade: os ids legados são numéricos em texto, então a
      ordem é (comprimento, id) — sem isso "10" viria antes de "2". `LEN(id)` é
@@ -337,23 +337,23 @@ CREATE TABLE conexos (
      ⚠️ Só `src/lib/conexos/recalculo.ts` escreve aqui, e quem altera INSUMO tem
      de chamá-lo. `npm run check:rf007` compara estas colunas com o cálculo em
      TypeScript — valor velho reprova. Ver migrations/005. */
-  calc_valor_bruto      FLOAT NULL,  -- valorBrutoReais
-  calc_valor_liquido    FLOAT NULL,  -- valorLiquidoRepasse
-  calc_perc_calculado   FLOAT NULL,  -- percCalculado (razão, não monetário)
-  calc_venda_elenco     FLOAT NULL,  -- valorPagarVendaElenco
-  calc_venda_dir        FLOAT NULL,  -- valorPagarVendaDirCriacao
-  calc_reex             FLOAT NULL,  -- valorPagarReexibicao
-  calc_reex_media       FLOAT NULL,  -- valorPagarReexibicaoMedia
-  calc_reex_parcial     FLOAT NULL,  -- valorPagarReexibicaoParcial
-  calc_total_reex       FLOAT NULL,  -- totalPagarReexibicao
-  calc_total_venda      FLOAT NULL,  -- totalPagarVenda
-  calc_var_reex         FLOAT NULL,  -- valorVariacaoReexibicao
-  calc_var_venda        FLOAT NULL,  -- valorVariacaoVenda
-  calc_atu_reex         FLOAT NULL,  -- valorAtualizadoReexibicao
-  calc_atu_venda        FLOAT NULL,  -- valorAtualizadoVenda
-  calc_dc_original      FLOAT NULL,  -- dcOriginal
-  calc_dc_aberto        FLOAT NULL,  -- dcEmAberto
-  calc_dc_pagos         FLOAT NULL,  -- dcPagos
+  calc_valor_bruto      DECIMAL(28,10) NULL,  -- valorBrutoReais
+  calc_valor_liquido    DECIMAL(28,10) NULL,  -- valorLiquidoRepasse
+  calc_perc_calculado   DECIMAL(28,10) NULL,  -- percCalculado (razão, não monetário)
+  calc_venda_elenco     DECIMAL(28,10) NULL,  -- valorPagarVendaElenco
+  calc_venda_dir        DECIMAL(28,10) NULL,  -- valorPagarVendaDirCriacao
+  calc_reex             DECIMAL(28,10) NULL,  -- valorPagarReexibicao
+  calc_reex_media       DECIMAL(28,10) NULL,  -- valorPagarReexibicaoMedia
+  calc_reex_parcial     DECIMAL(28,10) NULL,  -- valorPagarReexibicaoParcial
+  calc_total_reex       DECIMAL(28,10) NULL,  -- totalPagarReexibicao
+  calc_total_venda      DECIMAL(28,10) NULL,  -- totalPagarVenda
+  calc_var_reex         DECIMAL(28,10) NULL,  -- valorVariacaoReexibicao
+  calc_var_venda        DECIMAL(28,10) NULL,  -- valorVariacaoVenda
+  calc_atu_reex         DECIMAL(28,10) NULL,  -- valorAtualizadoReexibicao
+  calc_atu_venda        DECIMAL(28,10) NULL,  -- valorAtualizadoVenda
+  calc_dc_original      DECIMAL(28,10) NULL,  -- dcOriginal
+  calc_dc_aberto        DECIMAL(28,10) NULL,  -- dcEmAberto
+  calc_dc_pagos         DECIMAL(28,10) NULL,  -- dcPagos
   CONSTRAINT fk_conexos_produto       FOREIGN KEY (produto_id)            REFERENCES produtos (id),
   CONSTRAINT fk_conexos_contrato      FOREIGN KEY (contrato_id)           REFERENCES contratos (id),
   CONSTRAINT fk_conexos_elenco        FOREIGN KEY (elenco_item_id)        REFERENCES elenco_items (id),
@@ -605,7 +605,11 @@ CREATE TABLE conexos_import (
      durante a conferência); 9999-12-31 = trava que não expira, usada de
      APLICANDO em diante, porque a aplicação não é transacional e uma queda no
      meio não pode liberar o sistema para gravar por cima. Ver migração 016. */
-  trava_ate       DATETIMEOFFSET NULL
+  trava_ate       DATETIMEOFFSET NULL,
+  /* Células com mais de 8 casas decimais, arredondadas na leitura, e a
+     primeira delas como exemplo. Viram aviso na conferência. Ver migração 018. */
+  casas_arredondadas         INT           NULL,
+  casas_arredondadas_exemplo NVARCHAR(400) NULL
 );
 
 CREATE INDEX ix_conexos_import_trava ON conexos_import (trava_ate) WHERE trava_ate IS NOT NULL;

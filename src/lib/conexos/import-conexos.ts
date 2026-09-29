@@ -9,7 +9,9 @@
 import { bulkInsertRows, query, queryOne, execute, type BulkColumn } from "@/db/client";
 import { camposEscalaresDeCelulas, origemBaseDeRotulo } from "./import-xlsx";
 import { gravarMapa } from "./import-resolver";
-import { parseDateISO, parseNumberBR } from "./import";
+import { decimalDaPlanilha, parseDateISO, parseNumberBR } from "./import";
+import { decimalDoBanco } from "@/lib/decimal";
+import { lerDecimal } from "@/lib/decimal-sql";
 
 /**
  * camelCase (Conexo) → coluna física, só dos campos que a importação preenche.
@@ -38,6 +40,11 @@ const CAMPO_PARA_COLUNA: Record<string, string> = {
   aplicacaoInicio: "aplicacao_inicio",
   aplicacaoTermino: "aplicacao_termino",
   totalPagoAplicacaoElenco: "total_pago_aplicacao_elenco",
+  // Exceção do conexo sobre o % do contrato (1.1.5). A coluna da planilha que
+  // de fato traz o % por linha é a do contrato — ver `excecaoDePercentual`.
+  percSobreVenda: "perc_sobre_venda",
+  percSobreReexibicao: "perc_sobre_reexibicao",
+  percSobreReexibicaoParcial: "perc_sobre_reexibicao_parcial",
   totalMediaAplicacaoPeriodo: "total_media_aplicacao_periodo",
   valorRetribuicaoMensal: "valor_retribuicao_mensal",
   mediaUltimas12: "media_ultimas_12",
@@ -70,10 +77,10 @@ const CAMPOS_RECUSADOS: Record<string, string> = {
   valorVariacaoReexibicao: "é calculado pelo sistema (RF007)",
   valorVariacaoVenda: "é calculado pelo sistema (RF007)",
   dcPagos: "é calculado pelo sistema (RF007)",
-  // Insumos que o cálculo lê do CONTRATO, não do conexo.
-  percSobreVenda: "vem do cadastro do Contrato (Financeiro de venda)",
-  percSobreReexibicao: "vem do cadastro do Contrato (Financeiro de serviços)",
-  percSobreReexibicaoParcial: "vem do cadastro do Contrato (Financeiro de serviços)",
+  // `percSobreVenda`, `percSobreReexibicao` e `percSobreReexibicaoParcial`
+  // SAÍRAM daqui na 1.1.5: viraram a exceção do conexo sobre o % do contrato
+  // (PCT_*_EFETIVO em columns-sql.ts) e agora são lidos pela grade e pelo
+  // cálculo. Ver `excecaoDePercentual`, abaixo.
   // Colunas sem nenhuma leitura no sistema.
   baseCalculo: "não é exibido nem usado pelo sistema",
   mediaCriacaoDirecao: "não é exibido nem usado pelo sistema",
@@ -380,6 +387,61 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
   const indices = await mapaDe("indice");
   const territorios = await mapaDe("territorio");
 
+  // ── Percentuais: exceção do conexo sobre o do contrato ────────────────────
+  //
+  // "% sobre venda", "% sobre reexibição" e "(Parcial)" são do CONTRATO, mas a
+  // planilha traz um por LINHA — e várias linhas dividem o mesmo contrato com
+  // percentuais diferentes (o contrato de venda "187 V 5" tinha 344
+  // participantes com 2%, 5%, 1%, 0,7%…). O contrato fica com o da primeira
+  // linha (`aplicarContratos`); aqui cada linha cujo percentual DIFERE do que
+  // ficou no contrato grava o seu no conexo. Linha sem contrato (Reexibição
+  // não tem contrato de venda) também grava: antes o valor sumia sem aviso.
+  const pctDoContrato = new Map<
+    string,
+    { pv: string | null; pr: string | null; prp: string | null }
+  >();
+  for (const r of await query<{
+    id: string;
+    pv: string | null;
+    pr: string | null;
+    prp: string | null;
+  }>(
+    `select id, ${lerDecimal("percentual_sobre_venda")} as pv,
+            ${lerDecimal("percentual_sobre_reexibicao")} as pr,
+            ${lerDecimal("percentual_sobre_reexibicao_parcial")} as prp
+       from contratos
+      where id in (select l.r_contrato_sa_id from conexos_import_linhas l
+                    where l.import_id = @p0 and l.r_contrato_sa_id is not null
+                   union
+                   select lic.contrato_id from conexos_import_linhas l
+                     join licenciamentos lic on lic.id = l.r_licenciamento_id
+                    where l.import_id = @p0)`,
+    [importId],
+  )) {
+    pctDoContrato.set(r.id, { pv: r.pv, pr: r.pr, prp: r.prp });
+  }
+  const contratoDoLicenciamento = new Map(
+    (
+      await query<{ chave: string; valor: string }>(
+        `select distinct l.r_licenciamento_id as chave, lic.contrato_id as valor
+           from conexos_import_linhas l
+           join licenciamentos lic on lic.id = l.r_licenciamento_id
+          where l.import_id = @p0 and lic.contrato_id is not null`,
+        [importId],
+      )
+    ).map((r) => [r.chave, r.valor] as const),
+  );
+  /** O % da linha, quando ele difere do contrato; `undefined` = vale o do contrato. */
+  const excecaoDePercentual = (
+    celula: string | undefined,
+    doContrato: string | null | undefined,
+  ): string | undefined => {
+    const d = decimalDaPlanilha((celula ?? "").trim());
+    if (d === null) return undefined;
+    const c = doContrato == null ? null : decimalDoBanco(doContrato);
+    return c !== null && c === d ? undefined : d;
+  };
+
   const pendencias: unknown[][] = [];
   let criados = 0;
   let ignorados = 0;
@@ -505,7 +567,7 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
         tipo_solicitacao_id:
           tiposSolicitacao.get((c.tipoSolicitacao ?? "").trim().toLowerCase()) ?? null,
         indice_reajuste_id: indices.get((c.indiceReajuste ?? "").trim().toLowerCase()) ?? null,
-        // Território só casa país já cadastrado; sem correspondência fica nulo.
+        // Território: o cadastro é criado na etapa de lookups quando não existe.
         territorio_exibicao_id:
           territorios.get((c.territorioExibicao ?? "").trim().toLowerCase()) ?? null,
         custom_fields: (() => {
@@ -518,6 +580,18 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
         const col = CAMPO_PARA_COLUNA[campo];
         if (col) valores[col] = valor;
       }
+
+      const ctSa = l.r_contrato_sa_id ? pctDoContrato.get(l.r_contrato_sa_id) : undefined;
+      const idVenda = l.r_licenciamento_id
+        ? contratoDoLicenciamento.get(l.r_licenciamento_id)
+        : undefined;
+      const ctVenda = idVenda ? pctDoContrato.get(idVenda) : undefined;
+      const pv = excecaoDePercentual(c.contratoVendaPercVenda, ctVenda?.pv);
+      const pr = excecaoDePercentual(c.contratoSaPercReexibicao, ctSa?.pr);
+      const prp = excecaoDePercentual(c.contratoSaPercReexibicaoParcial, ctSa?.prp);
+      if (pv !== undefined) valores.perc_sobre_venda = pv;
+      if (pr !== undefined) valores.perc_sobre_reexibicao = pr;
+      if (prp !== undefined) valores.perc_sobre_reexibicao_parcial = prp;
 
       bloco.push(ORDEM_COLUNAS.map((col) => valores[col] ?? null));
       paresDoLote.push([String(l.linha), String(valores.id)]);

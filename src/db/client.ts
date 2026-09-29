@@ -7,6 +7,7 @@
 // usuário no texto SQL — todo operando vai por parâmetro.
 
 import sql from "mssql";
+import { arredondarDecimal, CASAS_DECIMAIS_MAX, decimalDoBanco } from "@/lib/decimal";
 
 declare global {
   var __mssqlPool: sql.ConnectionPool | undefined;
@@ -203,10 +204,15 @@ function resolveBulkType(t: BulkColumnType) {
       return sql.NVarChar(sql.MAX);
     case "nvarchar":
       return sql.NVarChar(450);
+    // Número vai como TEXTO, e o SQL Server converte para a coluna DECIMAL sem
+    // perda. Os tipos numéricos do driver arredondam no caminho: `sql.Decimal`
+    // monta o valor com aritmética de ponto flutuante e gravou
+    // 1234567.12345678 como 1234567.1234567802 (medido); `sql.Float` não guarda
+    // mais que ~15 dígitos. "float" ficou como nome da tag por compatibilidade
+    // — as colunas são DECIMAL(28,10) desde a migração 019.
     case "float":
-      return sql.Float;
     case "decimal":
-      return sql.Decimal(18, 9);
+      return sql.VarChar(60);
     case "bit":
       return sql.Bit;
     case "int":
@@ -214,6 +220,20 @@ function resolveBulkType(t: BulkColumnType) {
     case "datetimeoffset":
       return sql.DateTimeOffset;
   }
+}
+
+/**
+ * Valor de uma célula do bulk. Número vira texto decimal canônico, arredondado
+ * às casas que o banco guarda; texto numérico é validado e normalizado.
+ */
+function valorBulk(c: BulkColumn, v: unknown): string | number | boolean | Date | null {
+  if (v === undefined || v === null) return null;
+  if (c.type !== "float" && c.type !== "decimal") return v as string | number | boolean | Date;
+  const d = decimalDoBanco(v);
+  if (d === null) {
+    throw new Error(`Valor "${String(v)}" não é número (coluna ${c.name}).`);
+  }
+  return arredondarDecimal(d, CASAS_DECIMAIS_MAX);
 }
 
 function buildBulkTable(
@@ -227,9 +247,7 @@ function buildBulkTable(
     table.columns.add(c.name, resolveBulkType(c.type), { nullable: c.nullable ?? true });
   }
   for (const r of rows) {
-    table.rows.add(
-      ...columns.map((c) => (r[c.name] ?? null) as string | number | boolean | Date | null),
-    );
+    table.rows.add(...columns.map((c) => valorBulk(c, r[c.name])));
   }
   return table;
 }
@@ -265,15 +283,7 @@ export async function bulkInsertRows(
     table.columns.add(c.name, resolveBulkType(c.type), { nullable: c.nullable ?? true });
   }
   for (const r of rows) {
-    table.rows.add(
-      ...(columns.map((_, i) => (r[i] === undefined ? null : r[i])) as (
-        | string
-        | number
-        | boolean
-        | Date
-        | null
-      )[]),
-    );
+    table.rows.add(...columns.map((c, i) => valorBulk(c, r[i])));
   }
   const request = req ?? (await getPool()).request();
   await request.bulk(table);

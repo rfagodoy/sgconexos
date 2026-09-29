@@ -17,6 +17,7 @@
  * para ver que toda célula sem estilo próprio herda um `xf` travado, que foi o
  * que transformaria as linhas do modelo num teto.
  */
+import { CASAS_DECIMAIS_MAX } from "../src/lib/conexos/import";
 import JSZip from "jszip";
 import {
   buildConexosWorkbook,
@@ -170,9 +171,11 @@ console.log('MODO "dados" — arquivo para ATUALIZAR\n');
 
   const fmt = [...a.styles.matchAll(/<numFmt[^>]*formatCode="([^"]+)"/g)].map((m) => m[1]);
   const numerico = fmt.find((f) => f.startsWith("#,##0.0")) ?? "";
+  // Mostra as casas que o sistema GUARDA — nem menos (o usuário leria um
+  // número que não é o do sistema), nem mais (sugeriria que a 9ª casa entra).
   diga(
-    (numerico.split(".")[1] ?? "").length === 10,
-    `formato numérico comporta 10 casas decimais (${numerico})`,
+    (numerico.split(".")[1] ?? "").length === CASAS_DECIMAIS_MAX,
+    `formato numérico comporta ${CASAS_DECIMAIS_MAX} casas decimais (${numerico})`,
   );
 
   // Caixa das notas dimensionada ao texto (regressão da correção anterior).

@@ -12,8 +12,15 @@
  * Saída: quantidade de divergências por coluna (exatas e acima da tolerância de
  * arredondamento) e as primeiras ocorrências, com o id do conexo.
  */
+import { arredondarDecimal, CASAS_DECIMAIS_MAX, decimalDeNumero } from "../src/lib/decimal";
 import { query, getPool } from "../src/db/client";
-import { CONEXO_COLUMNS, buildApplies } from "../src/lib/conexos/columns-sql";
+import {
+  CONEXO_COLUMNS,
+  buildApplies,
+  PCT_REEX_EFETIVO,
+  PCT_REEX_PARCIAL_EFETIVO,
+  PCT_VENDA_EFETIVO,
+} from "../src/lib/conexos/columns-sql";
 import { computeCalculados, type CalculadosInput } from "../src/lib/conexos/calculados";
 
 // As 19 colunas do RF007, no id usado pela grade.
@@ -51,9 +58,10 @@ const INSUMOS: Record<keyof CalculadosInput, string> = {
   vendaBruta: `cv.venda_bruta`,
   taxaConversao: `cv.taxa_conversao`,
   deducoes: `cv.deducoes`,
-  percSobreVenda: `cv.percentual_sobre_venda`,
-  percSobreReexibicao: `csa.percentual_sobre_reexibicao`,
-  percSobreReexibicaoParcial: `csa.percentual_sobre_reexibicao_parcial`,
+  // Efetivos: exceção do conexo, senão o do contrato — os mesmos da grade.
+  percSobreVenda: PCT_VENDA_EFETIVO,
+  percSobreReexibicao: PCT_REEX_EFETIVO,
+  percSobreReexibicaoParcial: PCT_REEX_PARCIAL_EFETIVO,
   totalMediaAplicacaoPeriodo: `c.total_media_aplicacao_periodo`,
   totalPagoElenco: `COALESCE(c.total_pago_aplicacao_elenco, p.total_pago_elenco)`,
   mediaUltimas12: `c.media_ultimas_12`,
@@ -99,6 +107,12 @@ const FROM = `
 // qualquer tamanho, reprova: qualquer uma delas é um centavo que a tela mostra
 // diferente do que o cálculo em memória produz.
 const TOLERANCIA = 0.005;
+
+/** O valor como o banco o grava: arredondado às 10 casas do DECIMAL(28,10). */
+const em10Casas = (n: number): number => {
+  const d = decimalDeNumero(n);
+  return d === null ? n : Number(arredondarDecimal(d, CASAS_DECIMAIS_MAX));
+};
 const LOTE = 20_000;
 
 async function main() {
@@ -143,7 +157,10 @@ async function main() {
         let igual: boolean;
         if (typeof a === "number") {
           const nb = b == null ? 0 : Number(b);
-          igual = a === nb;
+          // O banco GRAVA o resultado em DECIMAL(28,10) (migração 019): a conta
+          // é em FLOAT dos dois lados, mas o gravado para na 10ª casa. Só o
+          // `perc_calculado` tem casas além disso — os monetários já saem com 2.
+          igual = em10Casas(a) === nb;
           if (!igual) {
             if (Math.abs(a - nb) > TOLERANCIA) foraTolerancia[id] = (foraTolerancia[id] ?? 0) + 1;
             // Exemplo para QUALQUER diferença, inclusive sub-centavo: com a

@@ -1,3 +1,4 @@
+import { atribuirDecimal } from "@/lib/decimal-sql";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, execute, withTransaction, bulkInsertRows, type BulkColumn } from "@/db/client";
@@ -261,7 +262,7 @@ export const upsertProduto = createServerFn({ method: "POST" })
             SET tipo_obra_id = @p1, titulo = @p2, numero_capitulos = @p3,
                 data_inicio_gravacao = @p4, data_fim_gravacao = @p5,
                 data_inicio_exibicao = @p6, data_fim_exibicao = @p7,
-                total_pago_elenco = @p8, status = @p9, atualizado_em = @p11
+                ${atribuirDecimal("total_pago_elenco", "@p8", 0)}, status = @p9, atualizado_em = @p11
           WHERE id = @p0;
          IF @@ROWCOUNT = 0
            INSERT INTO produtos (id, tipo_obra_id, titulo, numero_capitulos,
@@ -503,8 +504,14 @@ export const updateProdutoFields = createServerFn({ method: "POST" })
     if (cols.length === 0) return;
     cols.push("atualizado_em");
     vals.push(new Date());
-    // @p0 = id; demais valores começam em @p1.
-    const assignments = cols.map((c, i) => `${c} = @p${i + 1}`).join(", ");
+    // @p0 = id; demais valores começam em @p1. `total_pago_elenco` é
+    // DECIMAL(28,10): número lido e devolvido sem mudar não arredonda o valor
+    // gravado (ver `atribuirDecimal`).
+    const assignments = cols
+      .map((c, i) =>
+        c === "total_pago_elenco" ? atribuirDecimal(c, `@p${i + 1}`, vals[i]) : `${c} = @p${i + 1}`,
+      )
+      .join(", ");
     await execute(`UPDATE produtos SET ${assignments} WHERE id = @p0`, [data.id, ...vals]);
     // Insumo do RF007: os conexos que dependem deste registro precisam ter as
     // colunas `calc_*` regravadas, senão a grade mostra o valor de antes.

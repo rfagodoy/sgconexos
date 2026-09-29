@@ -1,0 +1,192 @@
+/**
+ * Número DECIMAL exato, carregado como TEXTO.
+ *
+ * Os valores do sistema são `DECIMAL(28,10)` no banco (migração 019): 18
+ * dígitos antes da vírgula e 10 depois. O `number` do JavaScript guarda ~15
+ * dígitos significativos no total, e com 10 casas isso só cobre valores abaixo
+ * de 100 mil — 1.234.567,1234567891 viraria 1.234.567,1234567892. Por isso o
+ * valor viaja como texto do banco até a tela e da tela até o banco, e as
+ * funções daqui fazem sobre o texto o que o sistema precisa: ler, arredondar,
+ * comparar casas e formatar em português.
+ *
+ * ── O que NÃO passa por aqui: as contas ─────────────────────────────────────
+ * O RF007 continua calculando em ponto flutuante (`Number(texto)`), no banco e
+ * no navegador, como o Excel de onde ele veio. Ver a migração 019.
+ *
+ * ── Forma canônica ────────────────────────────────────────────────────────────
+ * `"-1234.5"`: ponto decimal, sem separador de milhar, sem expoente, sem zeros
+ * sobrando (nem à esquerda, nem no fim das casas), sem "-0". É o que o banco
+ * recebe (`CAST(@p AS DECIMAL(28,10))`) e o que as funções daqui devolvem.
+ */
+
+/** Casas decimais que o sistema guarda (a escala do `DECIMAL(28,10)`). */
+export const CASAS_DECIMAIS_MAX = 10;
+
+/** Dígitos antes da vírgula que cabem no `DECIMAL(28,10)`. */
+export const DIGITOS_INTEIROS_MAX = 18;
+
+/** Dígitos significativos que uma célula NUMÉRICA do Excel guarda. */
+export const DIGITOS_EXCEL = 15;
+
+/** Texto decimal canônico (ver o topo do arquivo). */
+export type Decimal = string;
+
+interface Partes {
+  negativo: boolean;
+  /** Só dígitos, sem zeros à esquerda ("" = zero). */
+  inteiro: string;
+  /** Só dígitos, sem zeros à direita ("" = sem casas). */
+  casas: string;
+}
+
+function montar({ negativo, inteiro, casas }: Partes): Decimal {
+  const i = inteiro.replace(/^0+/, "") || "0";
+  const c = casas.replace(/0+$/, "");
+  const s = c ? `${i}.${c}` : i;
+  return negativo && s !== "0" ? `-${s}` : s;
+}
+
+/**
+ * Lê texto com PONTO decimal, com ou sem expoente ("1234.5", "-0.015",
+ * "1.5e-7", "1E+21"). É o formato do `String(numero)` do JavaScript e do
+ * `CONVERT(VARCHAR, decimal)` do SQL Server. `null` quando não é número.
+ */
+function partesDeTextoComPonto(texto: string): Partes | null {
+  const m = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(texto.trim());
+  if (!m || (!m[2] && !m[3])) return null;
+  const negativo = m[1] === "-";
+  let digitos = (m[2] ?? "") + (m[3] ?? "");
+  let ponto = (m[2] ?? "").length;
+  const exp = m[4] ? Number(m[4]) : 0;
+  ponto += exp;
+  if (ponto < 0) {
+    digitos = "0".repeat(-ponto) + digitos;
+    ponto = 0;
+  } else if (ponto > digitos.length) {
+    digitos = digitos + "0".repeat(ponto - digitos.length);
+  }
+  return { negativo, inteiro: digitos.slice(0, ponto), casas: digitos.slice(ponto) };
+}
+
+/** Texto canônico, ou `null` se não for número. Aceita expoente. */
+export function decimalDeTexto(texto: string): Decimal | null {
+  const p = partesDeTextoComPonto(texto);
+  return p ? montar(p) : null;
+}
+
+/**
+ * Número do JavaScript → texto canônico, pela representação mais curta que o
+ * JavaScript dá (`String(n)`): 0,1 + 0,2 sai "0.30000000000000004", 2,125 sai
+ * "2.125". É o número de uma célula numérica do Excel, que já chega limitado a
+ * 15 dígitos pelo próprio Excel.
+ */
+export function decimalDeNumero(n: number): Decimal | null {
+  return Number.isFinite(n) ? decimalDeTexto(String(n)) : null;
+}
+
+/** Valor que veio do banco (`CONVERT(VARCHAR, …)`), de um número ou nulo. */
+export function decimalDoBanco(v: unknown): Decimal | null {
+  if (v == null || v === "") return null;
+  if (typeof v === "number") return decimalDeNumero(v);
+  return decimalDeTexto(String(v));
+}
+
+/** Quantas casas decimais o valor tem, sem contar zeros no fim. */
+export function casasDe(d: Decimal): number {
+  const i = d.indexOf(".");
+  return i < 0 ? 0 : d.length - i - 1;
+}
+
+/** Dígitos significativos (sem sinal, sem zeros à esquerda nem à direita). */
+export function digitosSignificativos(d: Decimal): number {
+  const s = d.replace("-", "").replace(".", "").replace(/^0+/, "").replace(/0+$/, "");
+  return s.length;
+}
+
+/** Dígitos antes da vírgula (0 para "0.5"). */
+export function digitosInteiros(d: Decimal): number {
+  const i = d.replace("-", "").split(".")[0].replace(/^0+/, "");
+  return i.length;
+}
+
+/**
+ * Arredonda a `casas` casas, meio para LONGE DO ZERO (1,005 → 1,01 e
+ * −1,005 → −1,01) — a convenção de moeda e a do Excel, a mesma de
+ * `arredondar2` (`@/lib/arredondar`). Exato: opera sobre os dígitos.
+ */
+export function arredondarDecimal(d: Decimal, casas: number): Decimal {
+  const p = partesDeTextoComPonto(d);
+  if (!p) return d;
+  if (p.casas.length <= casas) return montar(p);
+  const mantidas = p.inteiro + p.casas.slice(0, casas);
+  const sobe = p.casas.charCodeAt(casas) >= 53; // "5"
+  let n = BigInt(mantidas || "0");
+  if (sobe) n += 1n;
+  const s = n.toString().padStart(casas + 1, "0");
+  const inteiro = s.slice(0, s.length - casas);
+  const decimais = casas ? s.slice(s.length - casas) : "";
+  return montar({ negativo: p.negativo, inteiro, casas: decimais });
+}
+
+/**
+ * Texto no formato BRASILEIRO → canônico: "1.234,56", "R$ 1.234,56",
+ * "12,5%", "-0,015". A mesma leitura de `parseNumberBR`: ponto seguido de
+ * três dígitos é separador de milhar ("1.234" = mil duzentos e trinta e
+ * quatro), vírgula é a decimal.
+ */
+export function decimalDeTextoBR(texto: string): Decimal | null {
+  if (!texto) return null;
+  const limpo = texto
+    .replace(/\s/g, "")
+    .replace(/R\$/i, "")
+    .replace(/%/g, "")
+    .replace(/\.(?=\d{3}(\D|$))/g, "")
+    .replace(",", ".");
+  return decimalDeTexto(limpo);
+}
+
+/**
+ * Formata em português: "1.234.567,1234567891". Arredonda a `maxCasas` e
+ * completa com zeros até `minCasas` (1500 com 2..10 → "1.500,00").
+ */
+export function formatarDecimalBR(
+  d: Decimal,
+  minCasas: number,
+  maxCasas: number,
+  agrupar = true,
+): string {
+  const p = partesDeTextoComPonto(arredondarDecimal(d, maxCasas));
+  if (!p) return d;
+  const inteiro = p.inteiro.replace(/^0+/, "") || "0";
+  const casas = p.casas.replace(/0+$/, "").padEnd(minCasas, "0");
+  const agrupado = agrupar ? inteiro.replace(/\B(?=(\d{3})+(?!\d))/g, ".") : inteiro;
+  const s = casas ? `${agrupado},${casas}` : agrupado;
+  const zero = /^[0.,]+$/.test(s);
+  return p.negativo && !zero ? `-${s}` : s;
+}
+
+/** `true` quando o valor cabe no `DECIMAL(28,10)` (18 dígitos inteiros). */
+export function cabeNoBanco(d: Decimal): boolean {
+  return digitosInteiros(d) <= DIGITOS_INTEIROS_MAX;
+}
+
+/**
+ * Divide por 100 sem conta: desloca a vírgula ("12.5" → "0.125"). É o
+ * percentual digitado ("12,5%") virando a fração que o banco guarda.
+ */
+export function dividirPor100(d: Decimal): Decimal {
+  const p = partesDeTextoComPonto(d);
+  if (!p) return d;
+  const inteiro = p.inteiro.padStart(2, "0");
+  return montar({
+    negativo: p.negativo,
+    inteiro: inteiro.slice(0, -2),
+    casas: inteiro.slice(-2) + p.casas,
+  });
+}
+
+/** Troca o sinal sem conta ("12.5" → "-12.5"). É o que o estorno faz. */
+export function negarDecimal(d: Decimal): Decimal {
+  const p = partesDeTextoComPonto(d);
+  return p ? montar({ ...p, negativo: !p.negativo }) : d;
+}

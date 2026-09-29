@@ -32,7 +32,9 @@
  */
 import { bulkInsertRows, query, execute } from "@/db/client";
 import type { BulkColumn } from "@/db/client";
-import { parseNumberBR, parseDateISO } from "./import";
+import { decimalDaPlanilha, parseNumberBR, parseDateISO } from "./import";
+import { dividirPor100 } from "@/lib/decimal";
+import { atribuirDecimal, COLUNAS_DECIMAL, lerDecimal, paramDecimal } from "@/lib/decimal-sql";
 import { mapConsiderar } from "./import-apply";
 import { customFieldsPatchDeCelulas, tiposDeColunasDeUsuario } from "./import-conexos";
 import { calcValorBruto, calcValorLiquido } from "@/lib/contratos/types";
@@ -107,7 +109,11 @@ export const CAMPOS: Record<string, Campo> = {
   },
   mediaUltimas12: { alvo: "conexo", coluna: "media_ultimas_12", tipo: "numero" },
   valorRetribuicaoMensal: { alvo: "conexo", coluna: "valor_retribuicao_mensal", tipo: "numero" },
-  variacao: { alvo: "conexo", coluna: "variacao", tipo: "numero", fracao: true },
+  // Variação vem da planilha como FRAÇÃO (0,49015 = 49,015%), a mesma
+  // convenção da inclusão e da exportação. Até a 1.1.4 esta etapa dividia por
+  // 100, e a mesma planilha gravava 49% como conexo novo e 0,49% como
+  // atualização.
+  variacao: { alvo: "conexo", coluna: "variacao", tipo: "numero" },
   funcao: { alvo: "conexo", coluna: "funcao_id", tipo: "lookup", mapa: "funcao" },
   origemDespesa: {
     alvo: "conexo",
@@ -202,17 +208,36 @@ export const CAMPOS: Record<string, Campo> = {
  * dependem dos ATUAIS (o cadastro monta o objeto inteiro e reescreve todas as
  * colunas do bloco) e, na venda, de um recálculo. Ficam fora de `CAMPOS`.
  */
-const FIN_SA = {
-  contratoSaPercReexibicao: "percReex",
-  contratoSaPercReexibicaoParcial: "percReexParcial",
-} as const;
-
 const FIN_VENDA = {
   contratoVendaVendaBruta: "vendaBruta",
   contratoVendaTaxaConversao: "taxaConversao",
   contratoVendaDeducoes: "deducoes",
-  contratoVendaPercVenda: "percVenda",
   contratoVendaPercVendaParcial: "percVendaParcial",
+} as const;
+
+/**
+ * Percentuais que viraram EXCEÇÃO DO CONEXO na 1.1.5 (ver PCT_*_EFETIVO em
+ * columns-sql.ts). Antes a atualização os gravava no CONTRATO — e mudar o %
+ * de uma linha mudava o de todos os conexos daquele contrato. Agora a linha
+ * grava no próprio conexo; se o valor for igual ao do contrato, a exceção é
+ * limpa e o conexo volta a seguir o contrato.
+ */
+const PCT_DO_CONEXO = {
+  contratoSaPercReexibicao: {
+    coluna: "perc_sobre_reexibicao",
+    contrato: "contratoSa",
+    doContrato: "percReex",
+  },
+  contratoSaPercReexibicaoParcial: {
+    coluna: "perc_sobre_reexibicao_parcial",
+    contrato: "contratoSa",
+    doContrato: "percReexParcial",
+  },
+  contratoVendaPercVenda: {
+    coluna: "perc_sobre_venda",
+    contrato: "contratoVenda",
+    doContrato: "percVenda",
+  },
 } as const;
 
 /** "Considerar função" não é campo do conexo: reclassifica o CADASTRO da função. */
@@ -351,6 +376,8 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
   const funcoesTocadas = new Set<string>();
   let linhas = 0;
   let camposAplicados = 0;
+  /** Campos de cadastro compartilhado já gravados nesta carga (vale a primeira linha). */
+  const jaGravado = new Set<string>();
   let camposSemAlvo = 0;
   let camposInvalidos = 0;
   let idsDesconhecidos = 0;
@@ -468,7 +495,7 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
         // Célula vazia NUNCA sobrescreve — mesma regra da tela.
         if (!texto) continue;
         // Financeiro e "Considerar função" têm tratamento próprio, adiante.
-        if (coluna in FIN_SA || coluna in FIN_VENDA || coluna === COL_CONSIDERAR) continue;
+        if (coluna in PCT_DO_CONEXO || coluna in FIN_VENDA || coluna === COL_CONSIDERAR) continue;
 
         const campo = CAMPOS[coluna];
         if (!campo) continue; // coluna calculada/desconhecida: ignorada, como na tela
@@ -499,13 +526,16 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
           }
           gravar(alvo, campo.coluna, id);
         } else if (campo.tipo === "numero") {
-          const n = parseNumberBR(texto);
-          if (!Number.isFinite(n)) {
+          // O TEXTO exato vai para o banco (DECIMAL(28,10), migração 019); o
+          // `number` perderia a partir do 16º dígito.
+          const d = decimalDaPlanilha(texto);
+          if (d === null) {
             camposInvalidos++;
             pendencia(coluna, `Valor não numérico: "${texto}".`.slice(0, 400));
             continue;
           }
-          gravar(alvo, campo.coluna, campo.fracao ? n / 100 : n);
+          const valor = campo.fracao ? dividirPor100(d) : d;
+          gravar(alvo, campo.coluna, COLUNAS_DECIMAL.has(campo.coluna) ? valor : Number(valor));
         } else if (campo.tipo === "data") {
           const iso = parseDateISO(texto);
           if (!iso) {
@@ -536,35 +566,23 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
         return n;
       };
 
-      // Serviços artísticos: % sobre reexibição (total e parcial).
-      const editSa: Partial<Record<(typeof FIN_SA)[keyof typeof FIN_SA], number>> = {};
-      let temEditSa = false;
-      for (const [coluna, chave] of Object.entries(FIN_SA)) {
-        if (!(celulas[coluna] ?? "").trim()) continue;
-        if (!idDoAlvo.contratoSa) {
-          semAlvo(coluna, "contratoSa");
+      /** Texto exato de cada campo financeiro que a planilha trouxe. */
+      const exato: Record<string, string | number> = {};
+
+      // Percentuais: exceção do CONEXO sobre o do contrato (PCT_DO_CONEXO).
+      for (const [coluna, def] of Object.entries(PCT_DO_CONEXO)) {
+        const texto = (celulas[coluna] ?? "").trim();
+        if (!texto) continue;
+        const d = decimalDaPlanilha(texto);
+        if (d === null) {
+          camposInvalidos++;
+          pendencia(coluna, `Valor não numérico: "${texto}".`.slice(0, 400));
           continue;
         }
-        const n = numeroDaCelula(coluna);
-        if (n === undefined) continue;
-        editSa[chave] = n;
-        temEditSa = true;
-      }
-      if (temEditSa && idDoAlvo.contratoSa) {
-        const est = await estadoContrato(idDoAlvo.contratoSa);
-        if (est) {
-          // Sem bloco financeiro no contrato, o cadastro parte de
-          // `{ percentualSobreReexibicao: 0 }` — daí o total virar 0, e não
-          // nulo, quando só a parcial é informada.
-          const base = est.percReex != null ? est.percReex : 0;
-          const percReex = editSa.percReex ?? base;
-          const percReexParcial =
-            editSa.percReexParcial ?? (est.percReex != null ? est.percReexParcial : null);
-          gravar("contratoSa", "percentual_sobre_reexibicao", percReex);
-          gravar("contratoSa", "percentual_sobre_reexibicao_parcial", percReexParcial ?? null);
-          est.percReex = percReex;
-          est.percReexParcial = percReexParcial ?? null;
-        }
+        const idContrato = idDoAlvo[def.contrato];
+        const est = idContrato ? await estadoContrato(idContrato) : null;
+        const doContrato = est?.[def.doContrato];
+        gravar("conexo", def.coluna, doContrato != null && doContrato === Number(d) ? null : d);
       }
 
       // Venda: os cinco campos exigem RECALCULAR bruto e líquido.
@@ -579,6 +597,7 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
         const n = numeroDaCelula(coluna);
         if (n === undefined) continue;
         editVenda[chave] = n;
+        exato[chave] = decimalDaPlanilha(celulas[coluna] ?? "") ?? n;
         temEditVenda = true;
       }
       if (temEditVenda && idDoAlvo.contratoVenda) {
@@ -590,7 +609,9 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
           const vendaBruta = editVenda.vendaBruta ?? (tinha ? (est.vendaBruta ?? 0) : 0);
           const taxaConversao = editVenda.taxaConversao ?? (tinha ? (est.taxaConversao ?? 0) : 0);
           const deducoes = editVenda.deducoes ?? (tinha ? (est.deducoes ?? 0) : 0);
-          const percVenda = editVenda.percVenda ?? (tinha ? (est.percVenda ?? 0) : 0);
+          // O % sobre venda NÃO é mais editado aqui (virou exceção do conexo):
+          // o contrato segue com o dele.
+          const percVenda = tinha ? (est.percVenda ?? 0) : 0;
           const percVendaParcial =
             editVenda.percVendaParcial ?? (tinha ? est.percVendaParcial : null);
 
@@ -604,13 +625,20 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
           const bruto = calcValorBruto(vendaBruta, taxaConversao, await ehBRL(moedaId));
           const liquido = calcValorLiquido(bruto, deducoes);
 
-          gravar("contratoVenda", "venda_bruta", vendaBruta);
-          gravar("contratoVenda", "taxa_conversao", taxaConversao);
-          gravar("contratoVenda", "deducoes", deducoes);
+          // O que a planilha trouxe vai EXATO (texto); o que veio do estado
+          // atual vai como número e a guarda de `atribuirDecimal` mantém o
+          // valor gravado. Bruto e líquido são conta, arredondada ao centavo.
+          gravar("contratoVenda", "venda_bruta", exato.vendaBruta ?? vendaBruta);
+          gravar("contratoVenda", "taxa_conversao", exato.taxaConversao ?? taxaConversao);
+          gravar("contratoVenda", "deducoes", exato.deducoes ?? deducoes);
           gravar("contratoVenda", "valor_bruto_contrato", bruto);
           gravar("contratoVenda", "valor_liquido_repasse", liquido);
           gravar("contratoVenda", "percentual_sobre_venda", percVenda);
-          gravar("contratoVenda", "percentual_sobre_venda_parcial", percVendaParcial ?? null);
+          gravar(
+            "contratoVenda",
+            "percentual_sobre_venda_parcial",
+            exato.percVendaParcial ?? percVendaParcial ?? null,
+          );
 
           est.moedaId = moedaId;
           est.vendaBruta = vendaBruta;
@@ -655,9 +683,24 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
       }
 
       // ── Gravação: um UPDATE por entidade tocada nesta linha ───────────────
-      for (const [alvo, sets] of porAlvo) {
-        if (!sets.length) continue;
+      for (const [alvo, todos] of porAlvo) {
         const alvoId = idDoAlvo[alvo]!;
+        // Cadastro COMPARTILHADO (produto, contrato, pessoa…): vale a PRIMEIRA
+        // linha da planilha que grava o campo, como na inclusão
+        // (`aplicarContratos`, `aplicarProdutos`). Antes cada linha regravava
+        // e ficava a ÚLTIMA — 596 linhas trocando o número de capítulos do
+        // mesmo produto, e o resultado dependia da ordem da planilha, ao
+        // contrário da inclusão. A conferência já avisou das divergências.
+        const sets =
+          alvo === "conexo"
+            ? todos
+            : todos.filter(([coluna]) => {
+                const k = `${alvo} ${alvoId} ${coluna}`;
+                if (jaGravado.has(k)) return false;
+                jaGravado.add(k);
+                return true;
+              });
+        if (!sets.length) continue;
         const destino = DESTINOS[alvo];
 
         const params: unknown[] = [alvoId];
@@ -676,6 +719,10 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
             }
             return `custom_fields = ${expr}`;
           }
+          if (COLUNAS_DECIMAL.has(coluna)) {
+            params.push(paramDecimal(valor));
+            return atribuirDecimal(coluna, `@p${params.length - 1}`, valor);
+          }
           params.push(valor);
           return `${coluna} = @p${params.length - 1}`;
         });
@@ -691,7 +738,13 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
         // viram uma operação só, sem janela entre as duas.
         const [antes] = await query<Record<string, unknown>>(
           `update ${destino.tabela} set ${atribuicoes.join(", ")}
-              output ${sets.map(([c]) => `deleted.${c}`).join(", ")}
+              output ${sets
+                .map(([c]) =>
+                  // DECIMAL sai como TEXTO: é o valor que o desfazer devolve, e
+                  // como `number` ele voltaria arredondado no 16º dígito.
+                  COLUNAS_DECIMAL.has(c) ? `${lerDecimal(`deleted.${c}`)} as ${c}` : `deleted.${c}`,
+                )
+                .join(", ")}
             where id = @p0`,
           params,
         );
@@ -815,6 +868,12 @@ export async function desfazerAtualizacoes(
   for (const alvo of porRegistro.values()) {
     const params: unknown[] = [alvo.id];
     const atribuicoes = alvo.campos.map(([coluna, valor]) => {
+      // Rastro gravado a partir da 1.1.5 traz o DECIMAL como texto exato;
+      // o de antes, como número — e aí a guarda evita arredondar à toa.
+      if (COLUNAS_DECIMAL.has(coluna)) {
+        params.push(paramDecimal(valor));
+        return atribuirDecimal(coluna, `@p${params.length - 1}`, valor);
+      }
       params.push(valor);
       return `${coluna} = @p${params.length - 1}`;
     });

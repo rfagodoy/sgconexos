@@ -47,6 +47,15 @@ export interface ConexoRow {
   totalPagoElenco: number | null;
   /** Valor do produto, sempre — o "herdado" exibido na dica da célula. */
   totalPagoElencoProduto: number | null;
+  /**
+   * Percentuais do CONTRATO (texto decimal), para a dica da célula quando o
+   * conexo tem exceção própria. Só a grade (`decodificarLinha`) preenche.
+   */
+  percDoContrato?: {
+    venda: string | null;
+    reexibicao: string | null;
+    reexibicaoParcial: string | null;
+  };
   dataInicioGravacao: string | null;
   dataFimGravacao: string | null;
   dataInicioExibicao: string | null;

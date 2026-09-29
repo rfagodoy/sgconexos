@@ -246,7 +246,33 @@ function partePessoaCols(papel: Papel, prefix: string): Record<string, ColMeta> 
 // Qualquer mudança aqui deve casar com computeCalculados() — rode
 // `npm run check:rf007` (scripts/verificar-paridade-rf007.ts), que compara as
 // duas implementações sobre TODAS as linhas do banco.
-const NZ = (e: string) => `COALESCE(${e}, 0)`;
+/**
+ * Entrada da fórmula, com nulo valendo 0 — e em FLOAT.
+ *
+ * O CAST é o que mantém o RF007 como era depois da migração 019: as colunas
+ * viraram DECIMAL(28,10), e aritmética em DECIMAL no SQL Server corta a escala
+ * do resultado quando a precisão estoura (DECIMAL(28,10) × DECIMAL(28,10) sai
+ * com 6 casas — medido). Em FLOAT a conta é a mesma de sempre, a do Excel de
+ * onde o RF007 veio e a de `computeCalculados` no TS. Só o GRAVADO é DECIMAL.
+ */
+const NZ = (e: string) => `COALESCE(CAST(${e} AS FLOAT), 0)`;
+
+/**
+ * Percentuais EFETIVOS do conexo: a exceção gravada no próprio conexo, senão o
+ * do contrato. Mesmo desenho do "Total pago ao elenco" (`k0.tpe`).
+ *
+ * Os três percentuais são do CONTRATO, mas a planilha do cliente traz um por
+ * LINHA: o contrato de venda "187 V 5" tinha 344 participantes com 2%, 5%, 1%,
+ * 0,7%… — e o contrato guarda um só. A importação ficava com o da primeira
+ * linha e descartava os outros em silêncio. Agora a linha que difere do
+ * contrato grava o seu no conexo (`perc_sobre_*`, colunas que existiam e
+ * ninguém lia), e grade, cálculo e memória de cálculo leem esta expressão.
+ */
+export const PCT_VENDA_EFETIVO = "COALESCE(c.perc_sobre_venda, cv.percentual_sobre_venda)";
+export const PCT_REEX_EFETIVO =
+  "COALESCE(c.perc_sobre_reexibicao, csa.percentual_sobre_reexibicao)";
+export const PCT_REEX_PARCIAL_EFETIVO =
+  "COALESCE(c.perc_sobre_reexibicao_parcial, csa.percentual_sobre_reexibicao_parcial)";
 const PCT = (e: string) => `(${NZ(e)} / 100.0)`; // 15 → 0,15
 /**
  * Arredonda valor monetário a 2 casas, MEIO PARA LONGE DO ZERO.
@@ -301,9 +327,9 @@ const CALC_LEVELS: readonly { id: string; cols: Record<string, string> }[] = [
       tpe: `COALESCE(c.total_pago_aplicacao_elenco, p.total_pago_elenco)`,
       considerar: `JSON_VALUE(fn.extra, '$.considerar')`,
       is_pago: `CASE WHEN UPPER(COALESCE(sp.nome, '')) = UPPER(N'Pago') THEN 1 ELSE 0 END`,
-      psv: PCT("cv.percentual_sobre_venda"),
-      psr: PCT("csa.percentual_sobre_reexibicao"),
-      psrp: PCT("csa.percentual_sobre_reexibicao_parcial"),
+      psv: PCT(PCT_VENDA_EFETIVO),
+      psr: PCT(PCT_REEX_EFETIVO),
+      psrp: PCT(PCT_REEX_PARCIAL_EFETIVO),
       tmap: NZ("c.total_media_aplicacao_periodo"),
       variacao: NZ("c.variacao"),
       v_bruto: R2(`(${NZ("cv.venda_bruta")} * ${NZ("cv.taxa_conversao")})`),
@@ -502,8 +528,9 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   contratoSaTerminoVigencia: DATE("csa.termino_vigencia"),
   contratoSaIndice: ENUM("isa.nome"),
   contratoSaPais: ENUM("psa.nome"),
-  contratoSaPercReexibicao: PERCENT("csa.percentual_sobre_reexibicao"),
-  contratoSaPercReexibicaoParcial: PERCENT("csa.percentual_sobre_reexibicao_parcial"),
+  // Efetivos: exceção do conexo, senão o do contrato (ver PCT_*_EFETIVO).
+  contratoSaPercReexibicao: PERCENT(PCT_REEX_EFETIVO),
+  contratoSaPercReexibicaoParcial: PERCENT(PCT_REEX_PARCIAL_EFETIVO),
   contratoSaObservacoes: T("csa.observacoes"),
 
   // Pessoa / elenco (PARTICIPANTE = pessoas via c.pessoa_id, alias pe)
@@ -530,7 +557,7 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   contratoVendaDeducoes: MONEY("cv.deducoes", true),
   contratoVendaValorBruto: MONEY("cv.valor_bruto_contrato", true),
   contratoVendaValorLiquido: MONEY("cv.valor_liquido_repasse", true),
-  contratoVendaPercVenda: PERCENT("cv.percentual_sobre_venda"),
+  contratoVendaPercVenda: PERCENT(PCT_VENDA_EFETIVO),
   contratoVendaPercVendaParcial: PERCENT("cv.percentual_sobre_venda_parcial"),
   contratoVendaObservacoes: T("cv.observacoes"),
 
