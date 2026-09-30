@@ -43,6 +43,10 @@ import type { Produto } from "@/lib/produtos/types";
 import { tiposObraStore } from "@/lib/lookups/stores";
 import { usePermissions } from "@/lib/auth/permissions";
 import { PermissionGuard } from "@/components/ui/permission-guard";
+import { IrmaosBadge } from "@/components/ui/irmaos-badge";
+import { agruparIrmaos } from "@/lib/irmaos";
+
+const fmtData = (iso: string) => iso.slice(0, 10).split("-").reverse().join("/");
 
 const PAGE_SIZE_ALL = Number.MAX_SAFE_INTEGER;
 const PAGE_SIZES = [25, 50, 100, 250];
@@ -67,6 +71,12 @@ function ProdutosListPage() {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const { views, saveView, deleteView } = useTableViews("produtos:views:v1");
 
+  // Obras com o mesmo título — a importação separa quando os valores diferem.
+  const irmaos = useMemo(
+    () => agruparIrmaos(produtos, (p) => p.titulo.trim().toLowerCase() || null),
+    [produtos],
+  );
+
   const columns = useMemo<ColumnDef<Produto>[]>(
     () => [
       {
@@ -78,9 +88,26 @@ function ProdutosListPage() {
         sticky: true,
         grow: true,
         render: (p) => (
-          <Link to="/produtos/$id" params={{ id: p.id }} className="hover:underline font-medium">
-            {p.titulo}
-          </Link>
+          <span className="inline-flex items-center">
+            <Link to="/produtos/$id" params={{ id: p.id }} className="hover:underline font-medium">
+              {p.titulo}
+            </Link>
+            <IrmaosBadge
+              atual={p}
+              irmaos={irmaos.get(p.id)}
+              rota="/produtos/$id"
+              singular="obra"
+              descrever={(x) =>
+                [
+                  `${x.numeroCapitulos ?? 0} capítulos`,
+                  tiposObra.find((t) => t.id === x.tipoObraId)?.nome,
+                  x.dataInicioGravacao && `gravação ${fmtData(x.dataInicioGravacao)}`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              }
+            />
+          </span>
         ),
       },
       {
@@ -204,7 +231,7 @@ function ProdutosListPage() {
     ],
     // Ver a nota em `_app.contratos.index.tsx`: as ações dependem da permissão,
     // então a permissão precisa estar nas dependências.
-    [tiposObra, navigate, canAlterar, canExcluir],
+    [tiposObra, navigate, canAlterar, canExcluir, irmaos],
   );
 
   const { orderedColumns, handleColumnReorder } = useColumnOrder("produtos:col-order:v1", columns);

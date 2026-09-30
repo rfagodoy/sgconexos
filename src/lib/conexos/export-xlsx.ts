@@ -383,7 +383,7 @@ async function reordenarParaLeituraEmStreaming(zip: JSZip): Promise<ArrayBuffer>
   return saida.generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
 }
 
-async function triggerDownload(wb: ExcelJS.Workbook, filename: string) {
+export async function triggerDownload(wb: ExcelJS.Workbook, filename: string) {
   const buffer = await escreverWorkbook(wb);
   const blob = new Blob([buffer], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

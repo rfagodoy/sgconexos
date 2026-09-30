@@ -112,7 +112,12 @@ diga(
   `${semLinha} incompleta(s)`,
 );
 
-// ── Caso 2: obra JÁ cadastrada não ganha elenco/licenciamento/reexibição ───
+// ── Caso 2: obra JÁ cadastrada não ganha elenco, mas ganha a reexibição ────
+//
+// Até a 1.1.5 a linha que caía numa obra já cadastrada entrava SEM
+// reexibição, e a grade mostrava vazias a data da reexibição, a ordem e as
+// observações. Desde a 1.1.6 a reexibição da linha é registrada. A data usa o
+// sufixo da execução para não casar com uma reexibição que já exista.
 console.log("\nCaso 2 — obra que já existe no cadastro:");
 const [{ tituloExistente }] = await query<{ tituloExistente: string }>(
   `select top 1 titulo as tituloExistente from produtos order by criado_em`,
@@ -123,7 +128,7 @@ const c2 = await rodar("2", [
     participante: `Ator Tres ${SUF}`,
     funcao: "Ator",
     numeroContrato: `SA2-${SUF}`,
-    ordem: "999",
+    ordem: `999-${SUF}`,
     origemDespesa: "Reexibição",
     dataReexibicao: "2024-03-01",
   },
@@ -134,8 +139,12 @@ diga(
   `${c2.r.criados} criado(s)`,
 );
 diga(c2.r.elenco === 0, "NÃO criou item de elenco", `${c2.r.elenco}`);
-diga(c2.r.licenciamentos === 0, "NÃO criou licenciamento", `${c2.r.licenciamentos}`);
-diga(c2.r.reexibicoes === 0, "NÃO criou reexibição", `${c2.r.reexibicoes}`);
+diga(
+  c2.r.licenciamentos === 0,
+  "linha de reexibição não criou licenciamento",
+  `${c2.r.licenciamentos}`,
+);
+diga(c2.r.reexibicoes === 1, "registrou a reexibição da linha (1.1.6)", `${c2.r.reexibicoes}`);
 diga(
   c2.r.linhasComProduto === 1,
   "mas a linha ficou apontando para a obra",
@@ -168,6 +177,28 @@ const c4 = await rodar("4", [
 ]);
 diga(c4.r.reexibicoes === 2, "viraram 2 reexibições separadas", `${c4.r.reexibicoes}`);
 
+// ── Caso 5: mesmo título com capítulos diferentes vira DUAS obras (1.1.6) ──
+console.log("\nCaso 5 — mesmo título, capítulos diferentes:");
+const b5 = { produto: `Obra Capitulos ${SUF}`, funcao: "Ator", tipoObra: "Novela" };
+const c5 = await rodar("5", [
+  { ...b5, participante: `Ator Sete ${SUF}`, numeroCapitulos: "66" },
+  { ...b5, participante: `Ator Oito ${SUF}`, numeroCapitulos: "220" },
+  { ...b5, participante: `Ator Nove ${SUF}`, numeroCapitulos: "66" },
+  { ...b5, participante: `Ator Dez ${SUF}` },
+]);
+diga(c5.r.criados === 2, "criou 2 obras com o mesmo título", `${c5.r.criados}`);
+const l5 = await query<{ linha: number; cap: number }>(
+  `select l.linha, p.numero_capitulos as cap
+     from conexos_import_linhas l join produtos p on p.id = l.r_produto_id
+    where l.import_id = @p0 order by l.linha`,
+  [c5.importId],
+);
+diga(
+  l5.map((x) => Number(x.cap)).join(",") === "66,220,66,66",
+  "cada linha ficou na obra com os SEUS capítulos (a vazia, na primeira)",
+  l5.map((x) => x.cap).join(","),
+);
+
 // ── Desfaz ────────────────────────────────────────────────────────────────
 // Usa APENAS os mapas de "novo": os mapas de resolução (`pessoa`, `funcao`,
 // `produto`…) apontam também para registros que JÁ existiam, e apagar por eles
@@ -181,6 +212,10 @@ for (const id of criados) {
 
   for (const t of ["elenco_items", "licenciamentos", "reexibicoes"])
     await execute(`delete from ${t} where produto_id in (${novos("produtoNovo")})`);
+  // Licenciamento/reexibição registrados em obra que JÁ existia (1.1.6) não
+  // saem pelo produto — saem pelo próprio mapa.
+  await execute(`delete from licenciamentos where id in (${novos("licNovo")})`);
+  await execute(`delete from reexibicoes where id in (${novos("reexNovo")})`);
   await execute(`delete from produtos where id in (${novos("produtoNovo")})`);
   await execute(`delete from contrato_partes where contrato_id in (${novos("contratoNovo")})`);
   await execute(`delete from contratos where id in (${novos("contratoNovo")})`);

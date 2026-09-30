@@ -81,7 +81,11 @@ export async function conflitoDesfazer(importId: string): Promise<string | null>
            or exists (select 1 from conexos_import_mapa m
                        where m.import_id = @p0 and m.tipo = 'contratoNovo' and m.valor = c.contrato_id)
            or exists (select 1 from conexos_import_mapa m
-                       where m.import_id = @p0 and m.tipo = 'pessoaNova' and m.valor = c.pessoa_id) )`,
+                       where m.import_id = @p0 and m.tipo = 'pessoaNova' and m.valor = c.pessoa_id)
+           or exists (select 1 from conexos_import_mapa m
+                       where m.import_id = @p0 and m.tipo = 'licNovo' and m.valor = c.licenciamento_id)
+           or exists (select 1 from conexos_import_mapa m
+                       where m.import_id = @p0 and m.tipo = 'reexNovo' and m.valor = c.reexibicao_id) )`,
     [importId],
   );
   if (Number(r?.n ?? 0) > 0) {
@@ -107,6 +111,10 @@ export async function desfazerImportacaoCompleta(importId: string): Promise<Resu
   for (const t of ["elenco_items", "licenciamentos", "reexibicoes"]) {
     await apagar(`delete from ${t} where produto_id in (${novos("produtoNovo")})`);
   }
+  // Desde a 1.1.6 a carga também registra licenciamento e reexibição em obra
+  // que JÁ existia — esses não saem pelo produto, saem pelo próprio mapa.
+  await apagar(`delete from licenciamentos where id in (${novos("licNovo")})`);
+  await apagar(`delete from reexibicoes where id in (${novos("reexNovo")})`);
   const produtos = await apagar(`delete from produtos where id in (${novos("produtoNovo")})`);
   await apagar(`delete from contrato_partes where contrato_id in (${novos("contratoNovo")})`);
   const contratos = await apagar(`delete from contratos where id in (${novos("contratoNovo")})`);

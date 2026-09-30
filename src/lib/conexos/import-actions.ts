@@ -14,6 +14,7 @@ import { z } from "zod";
 import { query, queryOne, execute } from "@/db/client";
 import { exigirPermissao, exigirSessao } from "@/lib/auth/sessao";
 import { verificarAntesDeAplicar } from "./import-preflight";
+import type { Inconsistencia } from "./import-inconsistencias";
 
 // ── TRAVA GLOBAL: uma importação de cada vez ────────────────────────────────
 //
@@ -210,6 +211,11 @@ export interface ResumoImportacao {
    */
   bloqueios: string[];
   avisos: string[];
+  /**
+   * Inconsistências estruturadas (1.1.6): o que difere, o que acontece ao
+   * confirmar e em quais linhas. Ver `import-inconsistencias.ts`.
+   */
+  inconsistencias: Inconsistencia[];
   erro?: string;
 }
 
@@ -228,6 +234,7 @@ const RESUMO_VAZIO: ResumoImportacao = {
   previa: [],
   bloqueios: [],
   avisos: [],
+  inconsistencias: [],
 };
 
 /**
@@ -323,6 +330,7 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
           // acima já é a mensagem que a tela mostra.
           bloqueios: [],
           avisos: [],
+          inconsistencias: [],
           erro: r.erro,
         };
       }
@@ -430,7 +438,9 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
     atualizacoes: Number(cont?.atualizacoes ?? 0),
     atualizacoesPedidas: Number(cont?.atualizacoes ?? 0),
     inclusoesComId: Number(cont?.inclusoes_com_id ?? 0),
-    produtosNovos: Number(novos?.produtos_novos ?? 0),
+    // Com a análise, a contagem já inclui as obras DESDOBRADAS (mesmo título,
+    // valores diferentes); a consulta por título fica de reserva.
+    produtosNovos: pf.novos?.produto ?? Number(novos?.produtos_novos ?? 0),
     pessoasNovas: Number(novos?.pessoas_novas ?? 0),
     pendencias: pend.map((p) => ({
       linha: p.linha,
@@ -446,6 +456,7 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
     })),
     bloqueios: pf.bloqueios,
     avisos: pf.avisos,
+    inconsistencias: pf.inconsistencias,
   };
 }
 
@@ -531,7 +542,7 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     // tela já mostra isto no diálogo e desabilita o botão, mas a checagem vive
     // aqui também: a decisão de gravar é do servidor, e o cliente não é a última
     // palavra sobre nada.
-    const pf = await verificarAntesDeAplicar(data.importId);
+    const pf = await verificarAntesDeAplicar(data.importId, { inconsistencias: false });
     if (pf.bloqueios.length) return { ...vazio, recusa: pf.bloqueios.join(" ") };
 
     // Trava atômica PRONTA → APLICANDO. Sem ela, duas aplicações simultâneas da
@@ -876,3 +887,102 @@ export const cancelarImportacao = createServerFn({ method: "POST" })
     if (n > 0) await avisarImportacaoMudou();
     return { ok: n > 0 };
   });
+
+export interface PlanilhaDeInconsistencias {
+  arquivo: string;
+  /** Layout do arquivo enviado: colunas na ordem, com o rótulo e o tipo. */
+  colunas: Array<{ id: string; rotulo: string; tipo: string }>;
+  /** Só as linhas marcadas, na ordem da planilha original. */
+  linhas: Array<{
+    linha: number;
+    celulas: Record<string, string>;
+    destacar: string[];
+    motivo: string;
+  }>;
+  itens: Inconsistencia[];
+}
+
+/**
+ * Dados da planilha de inconsistências (1.1.6): as linhas da carga que algum
+ * item da conferência marcou, com as células exatamente como vieram e o layout
+ * do arquivo enviado (migração 020). A pasta de trabalho é montada no
+ * navegador, como a exportação da grade (`export-xlsx.ts`).
+ *
+ * Só leitura: não mexe na trava nem no staging.
+ */
+export const dadosPlanilhaInconsistencias = createServerFn({ method: "POST" })
+  .validator(z.object({ importId: z.string().min(1) }))
+  .handler(async ({ data }): Promise<PlanilhaDeInconsistencias> => {
+    await exigirPermissao("conexos.importar");
+    return montarDadosInconsistencias(data.importId);
+  });
+
+/** O corpo de `dadosPlanilhaInconsistencias`, sem a sessão — para scripts. */
+export async function montarDadosInconsistencias(
+  importId: string,
+): Promise<PlanilhaDeInconsistencias> {
+  const { analisarInconsistencias } = await import("./import-inconsistencias");
+  const { CONEXO_COLUMNS } = await import("./columns-sql");
+
+  const cab = await queryOne<{
+    arquivo_nome: string | null;
+    colunas: string | null;
+    casas_arredondadas: number | null;
+    casas_arredondadas_exemplo: string | null;
+  }>(
+    `select arquivo_nome, colunas, casas_arredondadas, casas_arredondadas_exemplo
+       from conexos_import where id = @p0`,
+    [importId],
+  );
+  if (!cab) throw new Error("Importação não encontrada.");
+
+  const pf = await verificarAntesDeAplicar(importId, { inconsistencias: false });
+  const analise = await analisarInconsistencias(importId, pf, {
+    comLinhas: true,
+    casasArredondadas: Number(cab.casas_arredondadas ?? 0),
+    casasExemplo: cab.casas_arredondadas_exemplo,
+  });
+
+  const marcadas = [...analise.marcadas.keys()].sort((a, b) => a - b);
+  const linhas: PlanilhaDeInconsistencias["linhas"] = [];
+  const vistos = new Set<string>();
+  for (let i = 0; i < marcadas.length; i += 5_000) {
+    const lote = marcadas.slice(i, i + 5_000);
+    for (const r of await query<{ linha: number; celulas: string }>(
+      `select linha, celulas from conexos_import_linhas
+        where import_id = @p0 and linha in (select cast(value as int) from openjson(@p1))
+        order by linha`,
+      [importId, JSON.stringify(lote)],
+    )) {
+      const m = analise.marcadas.get(r.linha)!;
+      const celulas = JSON.parse(r.celulas) as Record<string, string>;
+      for (const k of Object.keys(celulas)) vistos.add(k);
+      linhas.push({
+        linha: r.linha,
+        celulas,
+        destacar: [...m.campos],
+        motivo: m.motivos.join("\n"),
+      });
+    }
+  }
+
+  // Sem o layout gravado (carga anterior à migração 020), as colunas saem na
+  // ordem em que aparecem nas células, com o id técnico como rótulo.
+  let layout: Array<{ id: string; rotulo: string }> = [];
+  try {
+    layout = cab.colunas ? (JSON.parse(cab.colunas) as typeof layout) : [];
+  } catch {
+    layout = [];
+  }
+  // Coluna sem id técnico não tem dado no staging — sai da planilha.
+  layout = layout.filter((c) => c.id);
+  if (!layout.length) layout = [...vistos].map((id) => ({ id, rotulo: id }));
+
+  const cols = CONEXO_COLUMNS as Record<string, { type?: string } | undefined>;
+  return {
+    arquivo: cab.arquivo_nome ?? "planilha.xlsx",
+    colunas: layout.map((c) => ({ ...c, tipo: cols[c.id]?.type ?? "text" })),
+    linhas,
+    itens: analise.itens,
+  };
+}

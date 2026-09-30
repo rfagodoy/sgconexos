@@ -5,13 +5,15 @@
  *
  * Data de assinatura é atributo do CONTRATO — o cadastro tem um campo só — mas
  * um conexo pode enxergar dois contratos: o de Serviços Artísticos (sempre, pelo
- * item de elenco) e o de Venda (via licenciamento). A coluna resolve isso com
- * precedência do contrato de VENDA, caindo no de SA, igual à Moeda.
+ * item de elenco) e o de Venda (via licenciamento). Desde a 1.1.6 a coluna
+ * resolve isso com precedência do contrato de SERVIÇOS ARTÍSTICOS, caindo no
+ * de venda — o contrário da Moeda. A planilha traz a data do contrato de cada
+ * participante, e é nele que a importação a grava quando a linha tem um.
  *
  * O que este script prova, com um cenário controlado:
  *   1. a expressão SQL é válida nos aliases do FROM real da grade;
- *   2. conexo COM contrato de venda mostra a data DELE;
- *   3. conexo SEM contrato de venda cai na data do contrato de SA;
+ *   2. conexo COM contrato de SA mostra a data DELE, mesmo tendo venda;
+ *   3. conexo com contrato de SA SEM data cai na data do contrato de venda;
  *   4. `derive.ts` (o espelho em TypeScript) decide igual ao T-SQL.
  *
  * Os dados de teste levam o prefixo ZZTEST- e são removidos no fim, inclusive
@@ -61,6 +63,8 @@ async function semear() {
     );
 
   await contrato(`${P}-csa`, "SERVICOS_ARTISTICOS", DATA_SA);
+  // Contrato de SA sem data: o campo é NOT NULL e "vazio" é string vazia.
+  await contrato(`${P}-csa0`, "SERVICOS_ARTISTICOS", "");
   await contrato(`${P}-cv`, "LICENCIAMENTO", DATA_VENDA);
 
   await execute(`insert into licenciamentos (id, produto_id, contrato_id) values (@p0, @p1, @p2)`, [
@@ -69,17 +73,17 @@ async function semear() {
     `${P}-cv`,
   ]);
 
-  // A: enxerga os DOIS contratos → deve mostrar o da venda.
+  // A: enxerga os DOIS contratos → deve mostrar o de SA.
   await execute(
     `insert into conexos (id, produto_id, origem, contrato_id, licenciamento_id)
      values (@p0, @p1, 'VENDA', @p2, @p3)`,
     [`${P}-A`, `${P}-prod`, `${P}-csa`, `${P}-lic`],
   );
-  // B: só o de SA → deve cair na data do SA.
+  // B: SA sem data + venda → cai na data da venda.
   await execute(
-    `insert into conexos (id, produto_id, origem, contrato_id)
-     values (@p0, @p1, 'REEXIBICAO', @p2)`,
-    [`${P}-B`, `${P}-prod`, `${P}-csa`],
+    `insert into conexos (id, produto_id, origem, contrato_id, licenciamento_id)
+     values (@p0, @p1, 'VENDA', @p2, @p3)`,
+    [`${P}-B`, `${P}-prod`, `${P}-csa0`, `${P}-lic`],
   );
 }
 
@@ -114,20 +118,20 @@ async function main() {
     `${linhas.length} linhas`,
   );
   diga(
-    valorDe("A") === DATA_VENDA,
-    `conexo COM contrato de venda mostra a data dele (${DATA_VENDA})`,
+    valorDe("A") === DATA_SA,
+    `conexo com os dois contratos mostra a data do de SA (${DATA_SA})`,
     `veio ${valorDe("A")}`,
   );
   diga(
-    valorDe("B") === DATA_SA,
-    `conexo SEM contrato de venda cai na data do SA (${DATA_SA})`,
+    valorDe("B") === DATA_VENDA,
+    `conexo com SA SEM data cai na data da venda (${DATA_VENDA})`,
     `veio ${valorDe("B")}`,
   );
 
   // Espelho em TypeScript: mesma precedência que o COALESCE do T-SQL.
-  const deriveDe = (venda: string | null, sa: string | null) => venda || sa || null;
+  const deriveDe = (sa: string | null, venda: string | null) => sa || venda || null;
   diga(
-    deriveDe(DATA_VENDA, DATA_SA) === valorDe("A") && deriveDe(null, DATA_SA) === valorDe("B"),
+    deriveDe(DATA_SA, DATA_VENDA) === valorDe("A") && deriveDe("", DATA_VENDA) === valorDe("B"),
     "derive.ts decide igual ao T-SQL nos dois casos",
   );
 
