@@ -278,11 +278,22 @@ export async function lerPlanilhaParaStaging(
     return { totalLinhas: 0, campos: [], erro: "Arquivo sem dados ou fora do formato esperado." };
   }
 
+  // O layout do arquivo, para a planilha de inconsistências sair igual a ele
+  // (migração 020). Coluna sem id técnico é guardada também: ela é ignorada na
+  // leitura, mas faz parte da planilha que o usuário conhece.
+  const colunas = campos.map((id, i) => ({ id, rotulo: rotulos[i] ?? "" }));
   await execute(
     `update conexos_import
-        set total_linhas = @p1, casas_arredondadas = @p2, casas_arredondadas_exemplo = @p3
+        set total_linhas = @p1, casas_arredondadas = @p2, casas_arredondadas_exemplo = @p3,
+            colunas = @p4
       where id = @p0`,
-    [importId, totalLinhas, arredondadas, exemploArredondada?.slice(0, 400) ?? null],
+    [
+      importId,
+      totalLinhas,
+      arredondadas,
+      exemploArredondada?.slice(0, 400) ?? null,
+      JSON.stringify(colunas),
+    ],
   );
 
   return { totalLinhas, campos };

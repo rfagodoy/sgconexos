@@ -406,11 +406,12 @@ export function buildRow(
       contratoVenda?.financeiroVenda?.percentualSobreVendaParcial ?? null,
     contratoVendaObservacoes: contratoVenda?.observacoes ?? "",
 
-    // Moeda e Data de assinatura são do CONTRATO: precedência do de Venda,
-    // caindo no de SA — mesma regra de contratante/contratada. Espelham os
-    // COALESCE de columns-sql.ts.
+    // Moeda e Data de assinatura são do CONTRATO. Moeda: precedência do de
+    // Venda, caindo no de SA — mesma regra de contratante/contratada. Data de
+    // assinatura: o contrário, SA primeiro (1.1.6). Espelham os COALESCE de
+    // columns-sql.ts.
     moeda: nameOf(deps.moedas, contratoVenda?.moedaId ?? contrato?.moedaId),
-    dataAssinatura: contratoVenda?.dataAssinatura || contrato?.dataAssinatura || null,
+    dataAssinatura: contrato?.dataAssinatura || contratoVenda?.dataAssinatura || null,
 
     // Unificados: o lado é escolhido pela origem, nunca pelo que está
     // preenchido — um conexo de venda com reexibição pendurada por engano

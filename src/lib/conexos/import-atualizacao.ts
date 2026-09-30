@@ -507,9 +507,15 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
               ? "licenciamento"
               : "reexibicao"
             : campo.alvo === "contrato"
-              ? idDoAlvo.contratoVenda
-                ? "contratoVenda"
-                : "contratoSa"
+              ? // A data de assinatura é do contrato de serviços artísticos
+                // quando o conexo tem um (1.1.6); a moeda segue a venda.
+                coluna === "dataAssinatura"
+                ? idDoAlvo.contratoSa
+                  ? "contratoSa"
+                  : "contratoVenda"
+                : idDoAlvo.contratoVenda
+                  ? "contratoVenda"
+                  : "contratoSa"
               : campo.alvo;
 
         if (!idDoAlvo[alvo]) {

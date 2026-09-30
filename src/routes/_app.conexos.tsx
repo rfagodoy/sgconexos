@@ -55,6 +55,7 @@ import {
 import { lerConflito } from "@/lib/conexos/conflito";
 import { usePresenca } from "@/lib/conexos/use-presenca";
 import { PresencaCabecalho } from "@/components/conexos/presenca-cabecalho";
+import { ConferenciaInconsistencias } from "@/components/conexos/conferencia-inconsistencias";
 import {
   patchProdutoFields,
   patchLicenciamentoFields,
@@ -2224,11 +2225,11 @@ function ConexosPage() {
       return;
     }
     // Data de assinatura e Moeda são do CONTRATO. Gravam no MESMO contrato de
-    // onde a coluna lê: o de venda quando existe, senão o de serviços
-    // artísticos. Ler de um e gravar no outro faria a célula "não obedecer" à
-    // própria edição.
+    // onde a coluna lê — a data, no de serviços artísticos quando existe (1.1.6);
+    // a moeda, no de venda quando existe. Ler de um e gravar no outro faria a
+    // célula "não obedecer" à própria edição.
     if (colId === "dataAssinatura") {
-      const alvo = (await vendaContratoId()) ?? raw.contratoId;
+      const alvo = raw.contratoId || (await vendaContratoId());
       if (alvo) await patchContrato(alvo, { dataAssinatura: value });
       return;
     }
@@ -3862,7 +3863,7 @@ function ConexosPage() {
               {/* O resumo vem PRONTO do servidor: contagens por agregação em SQL,
                   não listas. Antes esta tela recebia todas as linhas da planilha
                   — 0,44 GB de JSON para uma carga de 200 mil. */}
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {[
                   // Criar é criar, com id da sequence ou com o id que a planilha
                   // trouxe. Somar os dois aqui evita o "0 a criar" que travava o
@@ -3878,6 +3879,11 @@ function ConexosPage() {
                     importResumo.atualizacoes > 0 ? "text-amber-600" : "",
                   ],
                   ["Obras novas", importResumo.produtosNovos, ""],
+                  [
+                    "Inconsistências",
+                    importResumo.inconsistencias.length,
+                    importResumo.inconsistencias.length > 0 ? "text-amber-600" : "",
+                  ],
                   ["Pessoas novas", importResumo.pessoasNovas, ""],
                   [
                     "Pendências",
@@ -3949,19 +3955,15 @@ function ConexosPage() {
                 </div>
               )}
 
-              {importResumo.avisos.length > 0 && importResumo.bloqueios.length === 0 && (
-                <div className="mt-4 rounded-lg border border-amber-300/60 bg-amber-50/50 p-3 dark:bg-amber-950/20">
-                  <div className="mb-1 text-xs font-semibold text-amber-700 dark:text-amber-400">
-                    Confira antes de aplicar
-                  </div>
-                  <ul className="space-y-1">
-                    {importResumo.avisos.map((a) => (
-                      <li key={a} className="text-xs leading-snug text-muted-foreground">
-                        • {a}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+              {/* Inconsistências (1.1.6): cada uma diz o que difere, o que
+                  acontece ao confirmar e em quais linhas — e a planilha com as
+                  linhas marcadas sai pelo botão. */}
+              {importResumo.inconsistencias.length > 0 && importResumo.bloqueios.length === 0 && (
+                <ConferenciaInconsistencias
+                  key={importResumo.importId}
+                  importId={importResumo.importId}
+                  itens={importResumo.inconsistencias}
+                />
               )}
 
               {/* F7.5 — a importação NÃO é atômica, e quem confirma precisa

@@ -150,8 +150,13 @@ diga(Number(semPessoa) === 0, "todo participante existe em pessoas", `${semPesso
 // A planilha legitimamente traz células vazias, e exigir valor em todas as
 // linhas testaria o dado, não o código.
 const [{ naPlanilha }] = await query<{ naPlanilha: number }>(
+  // Linhas que VIRARAM conexo novo — com ou sem ID informado. Contar só as de
+  // `conexo_id is null` deixava de fora a inclusão com ID (carga histórica),
+  // e numa planilha com ID em toda linha o lado da planilha dava zero.
   `select count(*) as naPlanilha from conexos_import_linhas
-    where import_id = @p0 and conexo_id is null
+    where import_id = @p0
+      and cast(linha as nvarchar(350)) in (
+            select chave from conexos_import_mapa where import_id = @p0 and tipo = 'conexoNovo')
       and JSON_VALUE(celulas, '$.totalMediaAplicacaoPeriodo') is not null`,
   [importId],
 );

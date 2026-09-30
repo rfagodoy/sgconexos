@@ -16,6 +16,16 @@ import { decimalDaPlanilha, parseDateISO } from "./import";
 import type { Decimal } from "@/lib/decimal";
 import { gravarMapa, valoresDistintosDeLookup } from "./import-resolver";
 import { novoId, COLS_PESSOA } from "./import-apply";
+import {
+  CONTRATO_SA,
+  CONTRATO_VENDA,
+  SQL_LINHA_DE_INCLUSAO,
+  camposDaLinha,
+  contratosDaLinha,
+  ehPlaceholder,
+  existentesDe,
+} from "./import-cadastros";
+import { varianteDaLinha, type Variante } from "./import-variantes";
 
 const COLS_CONTRATO: BulkColumn[] = [
   { name: "id", type: "nvarchar", nullable: false },
@@ -107,15 +117,6 @@ interface Comuns {
   paisId?: string;
   observacoes?: string;
   partes: Array<{ pessoaId: string; papel: Papel }>;
-}
-
-/**
- * "s/n" e variações NÃO identificam um contrato — vários contratos distintos
- * usam esse mesmo placeholder, então nesses casos a deduplicação passa a ser
- * por CONTEÚDO.
- */
-function ehPlaceholder(n: string): boolean {
-  return /^s\s*\/?\s*n\.?(º|o)?$/i.test(n) || n.toLowerCase() === "sn" || n === "-";
 }
 
 /** Número EXATO da célula (texto decimal), ou `undefined` se vazio/inválido. */
@@ -232,10 +233,17 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
       inicioVigencia: dataISO(g("InicioVigencia")),
       terminoVigencia: dataISO(g("TerminoVigencia")),
       // Data de assinatura e Moeda são atributos do CONTRATO e a planilha traz
-      // uma coluna só de cada — os dois contratos que a linha possa criar (SA e
-      // Venda) recebem o mesmo valor. Por isso nenhum dos dois usa `g()`, que
-      // prefixaria com o grupo e procuraria uma coluna que não existe.
-      dataAssinatura: dataISO(c.dataAssinatura),
+      // uma coluna só de cada. Nenhum dos dois usa `g()`, que prefixaria com o
+      // grupo e procuraria uma coluna que não existe.
+      //
+      // A DATA é do contrato de serviços artísticos quando a linha tem um; o de
+      // licenciamento só a recebe quando a linha não tem contrato de serviços
+      // artísticos. Até a 1.1.5 ia para os dois — e as 352 linhas do "187 V 5"
+      // da carga do cliente, cada uma com a data do contrato do participante,
+      // davam ao licenciamento a data da primeira, que a grade mostrava em
+      // todas. Decisão da 1.1.6 (ver `import-cadastros.ts`).
+      dataAssinatura:
+        grp === "contratoSa" || !contratosDaLinha(c).sa ? dataISO(c.dataAssinatura) : undefined,
       moedaId: moedas.get((c.moeda ?? "").trim().toLowerCase()),
       // Índice de reajuste pertence SÓ ao contrato de Serviços Artísticos —
       // contrato de Venda não reajusta por índice. Mesma lógica do CONTRATANTE
@@ -346,83 +354,109 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
         })
       : `${tipo}|${numero.toLowerCase()}|${contratadaDe(tipo, ex)}`;
 
-  // Contratos JÁ cadastrados, por tipo+número. Só casam com número REAL: um
-  // placeholder não identifica um contrato específico.
-  // O de serviços artísticos casa por número + contratada (ver `contratadaDe`).
-  const existentes = new Map<string, string>();
-  for (const c of await query<{
-    id: string;
-    tipo_contrato: string;
-    numero_contrato: string;
-    contratada: string | null;
-  }>(
-    `select c.id, c.tipo_contrato, c.numero_contrato,
-            case when c.tipo_contrato = 'SERVICOS_ARTISTICOS'
-                 then (select top 1 cp.pessoa_id from contrato_partes cp
-                        where cp.contrato_id = c.id and cp.papel = 'CONTRATADA'
-                        order by cp.id)
-            end as contratada
-       from contratos c`,
-  )) {
-    const k = `${c.tipo_contrato}|${(c.numero_contrato ?? "").toLowerCase()}|${c.contratada ?? ""}`;
-    if (!existentes.has(k)) existentes.set(k, c.id);
-  }
+  // ── Qual contrato serve a esta linha ──────────────────────────────────────
+  //
+  // Mesmo número (e, no de serviços artísticos, mesma contratada) já não basta
+  // desde a 1.1.6: a linha só reaproveita um contrato — do lote ou do banco —
+  // quando nenhum campo discorda. O "7573 B" da Rickli vinha com a data de
+  // 2021 numa linha e a de 2017 em outra, e virava um contrato só, com 2021.
+  // Agora são dois. Ver `import-variantes.ts`.
+  type Dado = { id: string; novo?: ContratoNovo };
+  const variantes = new Map<string, Variante<Dado>[]>();
+  const semear = (
+    tipo: TipoContrato,
+    lista: Array<{ id: string; chave: string; campos: Record<string, string> }>,
+  ) => {
+    for (const e of lista) {
+      const k = `${tipo}|${e.chave}`;
+      const vs = variantes.get(k) ?? [];
+      vs.push({ campos: e.campos, existente: true, dado: { id: e.id } });
+      variantes.set(k, vs);
+    }
+  };
+  semear("SERVICOS_ARTISTICOS", await existentesDe(importId, CONTRATO_SA, true));
+  semear("VENDA", await existentesDe(importId, CONTRATO_VENDA));
+  const novos: ContratoNovo[] = [];
 
   const resolver = (
     tipo: TipoContrato,
     numero: string | undefined,
     ex: Comuns,
     extra: Partial<ContratoNovo>,
+    c: Record<string, string>,
   ): string | undefined => {
     const n = (numero ?? "").trim();
     if (!n) return undefined;
-    if (!ehPlaceholder(n)) {
-      const jaExiste = existentes.get(`${tipo}|${n.toLowerCase()}|${contratadaDe(tipo, ex)}`);
-      if (jaExiste) return jaExiste;
+
+    const criar = (): ContratoNovo => {
+      const novo: ContratoNovo = {
+        id: novoId("c"),
+        tipo,
+        numero: n,
+        instrumento: extra.instrumento,
+        suseLicenciamento: extra.suseLicenciamento,
+        suse: extra.suse,
+        inicioVigencia: ex.inicioVigencia ?? "",
+        terminoVigencia: ex.terminoVigencia ?? "",
+        dataAssinatura: ex.dataAssinatura ?? "",
+        observacoes: ex.observacoes,
+        indiceId: ex.indiceId,
+        moedaId: ex.moedaId ?? moedaPadraoId,
+        paisId: ex.paisId,
+        temFinanceiroVenda: extra.temFinanceiroVenda ?? false,
+        vendaBruta: extra.vendaBruta,
+        taxaConversao: extra.taxaConversao,
+        deducoes: extra.deducoes,
+        valorBruto: extra.valorBruto,
+        valorLiquido: extra.valorLiquido,
+        percVenda: extra.percVenda,
+        percVendaParcial: extra.percVendaParcial,
+        temFinanceiroServicos: extra.temFinanceiroServicos ?? false,
+        percReex: extra.percReex,
+        percReexParcial: extra.percReexParcial,
+        partes: ex.partes,
+      };
+      novos.push(novo);
+      return novo;
+    };
+
+    // Marcador ("s/n") não identifica contrato: junta por conteúdo completo.
+    if (ehPlaceholder(n)) {
+      const chave = chaveDe(tipo, n, ex, extra);
+      const emLote = contratos.get(chave);
+      if (emLote) {
+        mesclar(emLote, ex, extra);
+        return emLote.id;
+      }
+      const novo = criar();
+      contratos.set(chave, novo);
+      return novo.id;
     }
-    const chave = chaveDe(tipo, n, ex, extra);
-    const emLote = contratos.get(chave);
-    if (emLote) {
-      mesclar(emLote, ex, extra);
-      return emLote.id;
+
+    const k = `${tipo}|${n.toLowerCase()}${tipo === "SERVICOS_ARTISTICOS" ? `|${contratadaDe(tipo, ex)}` : ""}`;
+    const vs = variantes.get(k) ?? [];
+    variantes.set(k, vs);
+    const campos = camposDaLinha(tipo === "VENDA" ? CONTRATO_VENDA : CONTRATO_SA, c);
+    const v = varianteDaLinha(vs, campos);
+    if (v) {
+      if (v.dado.novo) mesclar(v.dado.novo, ex, extra);
+      return v.dado.id;
     }
-    const id = novoId("c");
-    contratos.set(chave, {
-      id,
-      tipo,
-      numero: n,
-      instrumento: extra.instrumento,
-      suseLicenciamento: extra.suseLicenciamento,
-      suse: extra.suse,
-      inicioVigencia: ex.inicioVigencia ?? "",
-      terminoVigencia: ex.terminoVigencia ?? "",
-      dataAssinatura: ex.dataAssinatura ?? "",
-      observacoes: ex.observacoes,
-      indiceId: ex.indiceId,
-      moedaId: ex.moedaId ?? moedaPadraoId,
-      paisId: ex.paisId,
-      temFinanceiroVenda: extra.temFinanceiroVenda ?? false,
-      vendaBruta: extra.vendaBruta,
-      taxaConversao: extra.taxaConversao,
-      deducoes: extra.deducoes,
-      valorBruto: extra.valorBruto,
-      valorLiquido: extra.valorLiquido,
-      percVenda: extra.percVenda,
-      percVendaParcial: extra.percVendaParcial,
-      temFinanceiroServicos: extra.temFinanceiroServicos ?? false,
-      percReex: extra.percReex,
-      percReexParcial: extra.percReexParcial,
-      partes: ex.partes,
-    });
-    return id;
+    const novo = criar();
+    vs.push({ campos: { ...campos }, existente: false, dado: { id: novo.id, novo } });
+    return novo.id;
   };
 
   // ── Passe pelas linhas, EM ORDEM ──────────────────────────────────────────
   const LOTE_LEITURA = 20_000;
   for (let offset = 0; ; offset += LOTE_LEITURA) {
+    // Só as linhas de INCLUSÃO: a de atualização (ID que já existe) não cria
+    // contrato — ela altera o do conexo, em `import-atualizacao.ts`. Antes
+    // passava por aqui também e podia deixar contrato criado sem conexo.
     const linhas = await query<{ linha: number; celulas: string; r_empresa_id: string | null }>(
-      `select linha, celulas, r_empresa_id from conexos_import_linhas where import_id = @p0
-        order by linha offset ${offset} rows fetch next ${LOTE_LEITURA} rows only`,
+      `select l.linha, l.celulas, l.r_empresa_id from conexos_import_linhas l
+        where l.import_id = @p0 and ${SQL_LINHA_DE_INCLUSAO}
+        order by l.linha offset ${offset} rows fetch next ${LOTE_LEITURA} rows only`,
       [importId],
     );
     if (!linhas.length) break;
@@ -435,12 +469,18 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
       const exSa = comuns(c, "contratoSa", contratadaId);
       const pReex = num(c.contratoSaPercReexibicao);
       const pReexP = num(c.contratoSaPercReexibicaoParcial);
-      const saId = resolver("SERVICOS_ARTISTICOS", c.numeroContrato, exSa, {
-        suse: c.numeroContratoSUse,
-        temFinanceiroServicos: pReex != null || pReexP != null,
-        percReex: pReex ?? 0,
-        percReexParcial: pReexP,
-      });
+      const saId = resolver(
+        "SERVICOS_ARTISTICOS",
+        c.numeroContrato,
+        exSa,
+        {
+          suse: c.numeroContratoSUse,
+          temFinanceiroServicos: pReex != null || pReexP != null,
+          percReex: pReex ?? 0,
+          percReexParcial: pReexP,
+        },
+        c,
+      );
       if (saId) porLinhaSa.push([String(l.linha), saId]);
 
       // Venda
@@ -470,13 +510,12 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
           percVendaParcial: pvp,
         };
       }
-      const vendaId = resolver("VENDA", c.contratoVendaInstrumento, exV, extraVenda);
+      const vendaId = resolver("VENDA", c.contratoVendaInstrumento, exV, extraVenda, c);
       if (vendaId) porLinhaVenda.push([String(l.linha), vendaId]);
     }
   }
 
   // ── Persistência ──────────────────────────────────────────────────────────
-  const novos = [...contratos.values()];
   const linhasContrato = novos.map((c) => [
     c.id,
     c.tipo,

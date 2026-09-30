@@ -609,7 +609,11 @@ CREATE TABLE conexos_import (
   /* Células com mais de 8 casas decimais, arredondadas na leitura, e a
      primeira delas como exemplo. Viram aviso na conferência. Ver migração 018. */
   casas_arredondadas         INT           NULL,
-  casas_arredondadas_exemplo NVARCHAR(400) NULL
+  casas_arredondadas_exemplo NVARCHAR(400) NULL,
+  /* Colunas da planilha enviada, na ordem, com o rótulo de cada uma: JSON
+     [{ id, rotulo }]. A planilha de inconsistências sai com este layout. Ver
+     migração 020. */
+  colunas                    NVARCHAR(MAX) NULL
 );
 
 CREATE INDEX ix_conexos_import_trava ON conexos_import (trava_ate) WHERE trava_ate IS NOT NULL;

@@ -594,7 +594,11 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
    * origem: um conexo de venda cujo licenciamento ainda não tem contrato de
    * venda mostra a data do contrato que ele de fato tem.
    */
-  dataAssinatura: DATE("COALESCE(cv.data_assinatura, csa.data_assinatura)"),
+  // Serviços artísticos PRIMEIRO desde a 1.1.6: a coluna da planilha traz a
+  // data do contrato de cada participante, e é nele que a importação a grava
+  // quando a linha tem um (ver `import-cadastros.ts`). Com a venda na frente,
+  // as 352 linhas do licenciamento "187 V 5" mostravam todas a mesma data.
+  dataAssinatura: DATE("COALESCE(NULLIF(csa.data_assinatura, ''), cv.data_assinatura)"),
 
   orcamento: ENUM(LADO("ocl.nome", "ocr.nome")),
   ordem: T(LADO("lic.ordem", "rx.ordem")),

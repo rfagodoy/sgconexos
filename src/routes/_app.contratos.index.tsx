@@ -47,6 +47,10 @@ import { moedasStore, paisesStore } from "@/lib/lookups/stores";
 import { cn } from "@/lib/utils";
 import { usePermissions } from "@/lib/auth/permissions";
 import { PermissionGuard } from "@/components/ui/permission-guard";
+import { IrmaosBadge } from "@/components/ui/irmaos-badge";
+import { agruparIrmaos } from "@/lib/irmaos";
+
+const fmtData = (iso: string) => iso.slice(0, 10).split("-").reverse().join("/");
 
 const PAGE_SIZE_ALL = Number.MAX_SAFE_INTEGER;
 const PAGE_SIZES = [25, 50, 100, 250];
@@ -84,6 +88,24 @@ function ContratosListPage() {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const { views, saveView, deleteView } = useTableViews("contratos:views:v1");
 
+  // Contratos com o mesmo número — e, no de serviços artísticos, a mesma
+  // contratada: é a identidade que a importação usa, e ela os separa quando os
+  // valores das linhas diferem. "RPCI" de 661 pessoas diferentes não são irmãos.
+  const irmaos = useMemo(
+    () =>
+      agruparIrmaos(contratos, (c) => {
+        const n = c.numeroContrato.trim().toLowerCase();
+        // "s/n" não é número: vários contratos diferentes o usam.
+        if (!n || /^s\s*\/?\s*n\.?(º|o)?$/.test(n) || n === "sn" || n === "-") return null;
+        const contratada =
+          c.tipoContrato === "SERVICOS_ARTISTICOS"
+            ? (c.partes.find((p) => p.papel === "CONTRATADA")?.pessoaId ?? "")
+            : "";
+        return `${c.tipoContrato}|${n}|${contratada}`;
+      }),
+    [contratos],
+  );
+
   const columns = useMemo<ColumnDef<Contrato>[]>(
     () => [
       {
@@ -94,13 +116,31 @@ function ContratosListPage() {
         width: 160,
         sticky: true,
         render: (c) => (
-          <Link
-            to="/contratos/$id"
-            params={{ id: c.id }}
-            className="font-medium font-mono hover:underline"
-          >
-            {c.numeroContrato || <span className="text-muted-foreground font-sans">s/n</span>}
-          </Link>
+          <span className="inline-flex items-center">
+            <Link
+              to="/contratos/$id"
+              params={{ id: c.id }}
+              className="font-medium font-mono hover:underline"
+            >
+              {c.numeroContrato || <span className="text-muted-foreground font-sans">s/n</span>}
+            </Link>
+            <IrmaosBadge
+              atual={c}
+              irmaos={irmaos.get(c.id)}
+              rota="/contratos/$id"
+              singular="contrato"
+              descrever={(x) =>
+                [
+                  x.dataAssinatura ? `assinado em ${fmtData(x.dataAssinatura)}` : "sem data",
+                  x.numeroContratoSUse || x.numeroContratoSUseLicenciamento,
+                  pessoaById.get(x.partes.find((p) => p.papel === "CONTRATADA")?.pessoaId ?? "")
+                    ?.nome,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              }
+            />
+          </span>
         ),
       },
       {
@@ -259,7 +299,7 @@ function ContratosListPage() {
     // desenhadas conforme a permissão, e sem elas a coluna não recalcularia se a
     // permissão mudasse dentro da sessão — o que passou a ser possível, já que
     // as permissões agora são relidas do banco a cada requisição.
-    [pessoaById, moedaById, paisById, moedas, paises, navigate, canAlterar, canExcluir],
+    [pessoaById, moedaById, paisById, moedas, paises, navigate, canAlterar, canExcluir, irmaos],
   );
 
   const { orderedColumns, handleColumnReorder } = useColumnOrder("contratos:col-order:v1", columns);

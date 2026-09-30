@@ -147,22 +147,61 @@ const [c3] = await query<{ n: number }>(
 );
 diga(Number(c3.n) === 1, "conteúdo igual deduplicou em UM contrato", `${c3.n} contrato(s)`);
 
-// ── Caso 4: contrato JÁ cadastrado é reaproveitado, não duplicado ──────────
+// ── Caso 4: contrato JÁ cadastrado é reaproveitado só quando os campos batem ─
+//
+// Desde a 1.1.6 o número (e a contratada) não bastam: a linha que traz outra
+// data de assinatura ganha um contrato próprio, e o cadastrado não é alterado.
+// O contrato de teste é criado aqui, sem contratada, para o caso não depender
+// do que houver no banco — a versão anterior pegava um contrato qualquer, e com
+// a chave número + contratada da 1.1.5 ele deixou de casar.
 console.log("\nCaso 4 — número que já existe no cadastro:");
-const [{ numExistente }] = await query<{ numExistente: string }>(
-  `select top 1 numero_contrato as numExistente from contratos
-    where criado_em < @p0 and tipo_contrato = 'SERVICOS_ARTISTICOS' order by id`,
-  [marcoTempo],
+const numExistente = `EXIST-${SUF}`;
+const [moeda4] = await query<{ id: string }>(`select top 1 id from moedas order by id`);
+await execute(
+  `insert into contratos (id, tipo_contrato, numero_contrato, inicio_vigencia, termino_vigencia,
+     data_assinatura, moeda_id, criado_em, atualizado_em)
+   values (@p0, 'SERVICOS_ARTISTICOS', @p1, '', '', '2020-05-01', @p2, sysdatetimeoffset(), sysdatetimeoffset())`,
+  [`c-${numExistente}`, numExistente, moeda4.id],
 );
 const id4 = `imp-c4-${Date.now().toString(36)}`;
-await montar(id4, [{ produto: "Obra D", participante: "P3", numeroContrato: numExistente }]);
+await montar(id4, [
+  {
+    produto: "Obra D",
+    participante: "P3",
+    numeroContrato: numExistente,
+    dataAssinatura: "2020-05-01",
+  },
+  { produto: "Obra D", participante: "P3b", numeroContrato: numExistente },
+  {
+    produto: "Obra D",
+    participante: "P3c",
+    numeroContrato: numExistente,
+    dataAssinatura: "2021-07-01",
+  },
+]);
 const r4 = await aplicarContratos(id4);
-diga(
-  r4.criados === 0,
-  `reaproveitou o contrato "${numExistente}" sem duplicar`,
-  `${r4.criados} criado(s)`,
+const [usos4] = await query<{ existente: number; novo: number }>(
+  `select sum(case when m.valor = @p1 then 1 else 0 end) as existente,
+          sum(case when m.valor <> @p1 then 1 else 0 end) as novo
+     from conexos_import_mapa m where m.import_id = @p0 and m.tipo = 'contratoSaPorLinha'`,
+  [id4, `c-${numExistente}`],
 );
-diga(r4.linhasComContratoSa === 1, "a linha ficou apontando para ele", `${r4.linhasComContratoSa}`);
+diga(
+  Number(usos4.existente) === 2,
+  `mesma data (e a linha sem data) reaproveitaram "${numExistente}"`,
+  `${usos4.existente} linha(s)`,
+);
+diga(
+  r4.criados === 1 && Number(usos4.novo) === 1,
+  "a linha com OUTRA data ganhou um contrato próprio",
+  `${r4.criados} criado(s), ${usos4.novo} linha(s)`,
+);
+const [ex4] = await query<{ d: string }>(
+  `select data_assinatura as d from contratos where id = @p0`,
+  [`c-${numExistente}`],
+);
+diga(ex4.d === "2020-05-01", "o contrato cadastrado não foi alterado", ex4.d);
+await execute(`delete from contratos where id = @p0`, [`c-${numExistente}`]);
 
 // ── Caso 5: partes do contrato ─────────────────────────────────────────────
 console.log("\nCaso 5 — partes (contratante só na Venda):");

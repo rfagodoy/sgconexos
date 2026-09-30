@@ -75,10 +75,8 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   numeroContratoSUse: "Cadastro do Contrato › Nº do contrato (sUse).",
   dataAssinatura:
     "Cadastro do Contrato › Data de assinatura. É atributo do contrato, não do tipo: o de " +
-    "Venda tem precedência; sem contrato de venda, vem o de Serviços Artísticos.",
-  moeda:
-    "Cadastro do Contrato › Moeda. Mesma precedência da data de assinatura: Venda primeiro, " +
-    "depois Serviços Artísticos.",
+    "Serviços Artísticos tem precedência; sem ele, vem o de Venda (licenciamento).",
+  moeda: "Cadastro do Contrato › Moeda. Venda primeiro, depois Serviços Artísticos.",
 
   // ── Partes do contrato (Venda tem precedência sobre Serviços Artísticos) ──
   contratante: "Partes do Contrato com papel CONTRATANTE — Cadastro de Pessoas.",
