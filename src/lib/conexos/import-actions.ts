@@ -584,6 +584,9 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
 
     try {
       const lookups = await aplicarLookups(data.importId);
+      // Rede de segurança: desde a 1.1.7 a conferência (`verificarAntesDeAplicar`,
+      // acima) já barra a função nova sem "Considerar" e a lista inteira na tela.
+      // Isto só dispara se algo mudar entre a conferência e a aplicação.
       if (lookups.funcoesSemConsiderar.length) {
         // Recusa após travar e após aplicar lookups: destrava para o usuário
         // corrigir e repetir.
@@ -601,7 +604,7 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
           ...vazio,
           recusa:
             `Informe "Considerar função" (Elenco artístico / Direção-criação / Direção-criação – Base elenco) ` +
-            `para a(s) função(ões) nova(s): ${lookups.funcoesSemConsiderar.slice(0, 10).join(", ")}.`,
+            `para a(s) função(ões) nova(s): ${lookups.funcoesSemConsiderar.join(", ")}.`,
         };
       }
 

@@ -16,6 +16,7 @@
  */
 import { query } from "@/db/client";
 import { origemBaseDeRotulo } from "./import-xlsx";
+import { funcoesNovasSemConsiderar } from "./import-apply";
 import {
   analisarInconsistencias,
   type Analise,
@@ -30,7 +31,14 @@ export interface Preflight {
   origensInvalidas: Array<{ rotulo: string; linhas: number }>;
   semProduto: number;
   idsRepetidos: number;
+  /** Linhas que trazem o ID de um conexo EXCLUÍDO — número que não volta (1.1.7). */
+  idsExcluidos: number;
   idsNaoNumericos: number;
+  /**
+   * Funções novas sem "Considerar função" — TODAS. Impedem a carga (1.1.7: antes
+   * só o Aplicar as descobria, e devolvia as 10 primeiras).
+   */
+  funcoesSemConsiderar: string[];
   /** Impede a aplicação. Vazio = pode seguir. */
   bloqueios: string[];
   /** Os itens abaixo, em frase corrida — para o terminal. */
@@ -101,6 +109,15 @@ export async function verificarAntesDeAplicar(
   );
   const idsNaoNumericos = Number(naoNum?.n ?? 0);
 
+  // ID de conexo EXCLUÍDO: o número não volta, nem trazido pela planilha
+  // (`sequencia-ids.ts`). A aplicação recusa a linha; a conferência avisa antes.
+  const [excl] = await query<{ n: number }>(
+    `select count(*) as n from conexos_import_linhas l
+      where l.import_id = @p0 and l.conexo_id is not null and l.conexo_id <> '' and exists (select 1 from conexos_excluidos x where x.id = l.conexo_id) and not exists (select 1 from conexos c where c.id = l.conexo_id)`,
+    [importId],
+  );
+  const idsExcluidos = Number(excl?.n ?? 0);
+
   // Linhas aptas: produto preenchido E origem reconhecida.
   const invalidos = origensInvalidas.map((o) => (o.rotulo === "(vazio)" ? "" : o.rotulo));
   const params: unknown[] = [importId];
@@ -120,6 +137,11 @@ export async function verificarAntesDeAplicar(
   );
   const aptas = Number(ap?.n ?? 0);
 
+  // A mesma regra de `aplicarLookups`, só que antes de gravar qualquer coisa.
+  // Roda também na aplicação (`inconsistencias: false`): é o que recusa a
+  // carga ANTES de travar, em vez de depois de criar lookups.
+  const funcoesSemConsiderar = await funcoesNovasSemConsiderar(importId);
+
   const bloqueios: string[] = [];
   const avisos: string[] = [];
 
@@ -134,6 +156,17 @@ export async function verificarAntesDeAplicar(
     );
   }
 
+  // Bloqueio, mas não estrutural: as linhas e o resto das inconsistências
+  // continuam sendo apuradas abaixo, para tudo aparecer numa passada só.
+  if (funcoesSemConsiderar.length) {
+    bloqueios.push(
+      `${funcoesSemConsiderar.length.toLocaleString("pt-BR")} função(ões) nova(s) sem ` +
+        `"Considerar função" (Elenco artístico / Direção-criação / Direção-criação – Base ` +
+        `elenco): ${funcoesSemConsiderar.join(", ")}. Informe a classificação na planilha ` +
+        `e importe de novo.`,
+    );
+  }
+
   // Tudo o que não bloqueia vira ITEM de inconsistência, com o que acontece
   // ao confirmar e as linhas envolvidas (ver `import-inconsistencias.ts`).
   const analise =
@@ -141,7 +174,16 @@ export async function verificarAntesDeAplicar(
       ? null
       : await analisarInconsistencias(
           importId,
-          { linhas, aptas, origensInvalidas, semProduto, idsRepetidos, idsNaoNumericos },
+          {
+            linhas,
+            aptas,
+            origensInvalidas,
+            semProduto,
+            idsRepetidos,
+            idsExcluidos,
+            idsNaoNumericos,
+            funcoesSemConsiderar,
+          },
           {
             comLinhas: false,
             casasArredondadas,
@@ -158,7 +200,9 @@ export async function verificarAntesDeAplicar(
     origensInvalidas,
     semProduto,
     idsRepetidos,
+    idsExcluidos,
     idsNaoNumericos,
+    funcoesSemConsiderar,
     bloqueios,
     avisos,
     inconsistencias,

@@ -26,6 +26,7 @@ const AMBAR_CLARO = "FFFFF4E0";
 const BORDA = { style: "thin" as const, color: { argb: "FFD9D9D9" } };
 
 export const GRAVIDADE_ROTULO: Record<Gravidade, string> = {
+  impede: "Impede a carga",
   desdobra: "Vira cadastro separado",
   confira: "Confira",
   ajuste: "Ajuste automático",

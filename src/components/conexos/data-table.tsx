@@ -12,6 +12,13 @@ import {
   Rows3,
   Info,
   Loader2,
+  ArrowUpDown,
+  EyeOff,
+  Eye,
+  Copy,
+  Search,
+  ChevronRight,
+  ChevronDown,
 } from "lucide-react";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Button } from "@/components/ui/button";
@@ -28,6 +35,27 @@ import {
   formatarDecimalBR,
 } from "@/lib/decimal";
 import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  converterColado,
+  escreverTsv,
+  LIMITE_DESFAZER,
+  lerTsv,
+  mesmoValor,
+  textoParaCopiar,
+  valorDeGravacao,
+  type AcaoDesfazivel,
+  type CelulaAlterada,
+} from "./grade-planilha";
 
 // ─── TIPOS EXPORTADOS ────────────────────────────────────────────────────────
 
@@ -190,6 +218,12 @@ export interface ColumnDef<T> {
   decimals?: number;
   tooltip?: string;
   editable?: boolean;
+  /**
+   * Aviso mostrado na barra de valor ANTES de editar, para coluna cuja edição
+   * vai além da linha ("Altera o cadastro da pessoa — vale para todos os
+   * conexos dela"). Quem edita precisa saber o alcance antes, não depois.
+   */
+  avisoEdicao?: string;
   editOptions?: { value: string; label: string }[];
   editOptionsRequired?: boolean;
   computed?: boolean;
@@ -241,7 +275,13 @@ export type FilterExpression =
   | { kind: "text"; op: TextOp; value: string }
   | { kind: "number"; op: NumberOp; a: string; b: string }
   | { kind: "date"; op: DateOp; a: string; b: string }
-  | { kind: "enum"; selected: string[] };
+  | { kind: "enum"; selected: string[] }
+  /**
+   * Lista de valores marcados, como o filtro do Excel (1.1.7). `valores` são as
+   * CHAVES (texto como está, número como decimal com ponto, data AAAA-MM-DD);
+   * `vazias` é a linha "(Vazias)".
+   */
+  | { kind: "valores"; valores: string[]; vazias: boolean };
 
 export type FilterValue =
   | FilterExpression
@@ -391,6 +431,26 @@ export interface DataTableProps<T> {
    * identifica a linha para quem lê ("Conexo 104.233", "Novela · Pessoa").
    */
   modoPlanilha?: { descreverLinha: (row: T) => { titulo: string; detalhe?: string } };
+  /**
+   * Lista de valores do filtro, como a do Excel (1.1.7). Sem ela, o filtro
+   * da coluna só tem as expressões (Contém, Entre…).
+   */
+  carregarValores?: CarregarValores;
+  /**
+   * Grava VÁRIAS células de uma vez — colar um bloco, colar uma coluna,
+   * desfazer uma colagem (1.1.7). Sem ela, a tabela grava uma a uma por
+   * `onCellEdit`. Devolve quantas ficaram de fora por conflito, para o aviso.
+   */
+  onCellsEdit?: (
+    edits: { rowId: string; colId: string; value: string }[],
+  ) => Promise<{ conflitos: number } | void>;
+  /**
+   * Colunas que o USUÁRIO escondeu por cima da visão (1.1.7). Não são as
+   * ocultas da visão — essas nem chegam em `columns`. Estas chegam e a tabela
+   * as tira, deixando a marca de "há colunas aqui" e o Reexibir.
+   */
+  ocultas?: string[];
+  onOcultasChange?: (ids: string[]) => void;
 }
 
 // ─── FORMATADORES ────────────────────────────────────────────────────────────
@@ -567,7 +627,101 @@ function evalExpression(type: ColumnType, value: unknown, f: FilterExpression): 
     if (!f.selected.length) return true;
     return f.selected.includes(String(value ?? ""));
   }
+  if (f.kind === "valores") {
+    const k = chaveDoValor(type, value);
+    return k === null ? f.vazias : f.valores.includes(k);
+  }
   return true;
+}
+
+/**
+ * Chave de um valor para a lista do filtro — a mesma de `chaveDeValor` no
+ * servidor (filter-sql.ts): texto como está, número como decimal canônico,
+ * data AAAA-MM-DD; vazio é `null`.
+ */
+function chaveDoValor(type: ColumnType, value: unknown): string | null {
+  if (value == null || value === "" || value === "—") return null;
+  if (ehNumerica(type)) return comoDecimal(value);
+  if (type === "date") return String(value).slice(0, 10) || null;
+  return String(value);
+}
+
+/** Como a lista do filtro escreve uma chave. */
+function rotuloDaChave(type: ColumnType, k: string | null): string {
+  if (k === null) return "(Vazias)";
+  if (ehNumerica(type)) return valorCompleto(type, k) || k;
+  if (type === "date") return fmtDate(k);
+  return k;
+}
+
+/**
+ * Resumo legível de um filtro, para a etiqueta acima da grade (1.1.7):
+ * "Tipo de obra: Novela, Série", "Venda bruta > 1.000".
+ */
+function resumoDoFiltro(col: { type: ColumnType; header: string }, f: FilterValue): string {
+  const um = (e: FilterExpression): string => {
+    switch (e.kind) {
+      case "valores": {
+        const nomes = [
+          ...(e.vazias ? ["(Vazias)"] : []),
+          ...e.valores.map((v) => rotuloDaChave(col.type, v)),
+        ];
+        if (!nomes.length) return "nenhum valor";
+        return nomes.length > 3
+          ? `${nomes.slice(0, 3).join(", ")} +${nomes.length - 3}`
+          : nomes.join(", ");
+      }
+      case "enum":
+        return e.selected.length > 3
+          ? `${e.selected.slice(0, 3).join(", ")} +${e.selected.length - 3}`
+          : e.selected.join(", ") || "todos";
+      case "text": {
+        const ops: Record<TextOp, string> = {
+          contains: "contém",
+          notContains: "não contém",
+          equals: "=",
+          notEquals: "≠",
+          starts: "começa com",
+          notStarts: "não começa com",
+          ends: "termina com",
+          notEnds: "não termina com",
+          empty: "vazio",
+        };
+        return e.op === "empty" ? "vazio" : `${ops[e.op]} "${e.value}"`;
+      }
+      case "number":
+      case "date": {
+        const fmt = (x: string) =>
+          e.kind === "date" ? fmtDate(x) : valorCompleto(col.type, x) || x;
+        const ops: Record<string, string> = {
+          eq: "=",
+          neq: "≠",
+          gt: ">",
+          gte: "≥",
+          lt: "<",
+          lte: "≤",
+          before: "<",
+          beforeEq: "≤",
+          after: ">",
+          afterEq: "≥",
+        };
+        if (e.op === "empty") return "vazio";
+        if (e.op === "between") return `entre ${fmt(e.a)} e ${fmt(e.b)}`;
+        return `${ops[e.op]} ${fmt(e.a)}`;
+      }
+    }
+  };
+  const texto =
+    f.kind === "compound" ? f.exprs.map(um).join(f.logic === "OR" ? " ou " : " e ") : um(f);
+  return `${col.header}: ${texto}`;
+}
+
+/** Quantas condições/valores o filtro tem — o número na marca do cabeçalho. */
+function tamanhoDoFiltro(f: FilterValue): number {
+  if (f.kind === "compound") return f.exprs.length;
+  if (f.kind === "valores") return f.valores.length + (f.vazias ? 1 : 0);
+  if (f.kind === "enum") return f.selected.length;
+  return 1;
 }
 
 function matchFilter(type: ColumnType, value: unknown, f: FilterValue | undefined): boolean {
@@ -697,6 +851,9 @@ function ExpressionEditor({
     );
   }
 
+  // A lista de valores tem editor próprio (`ListaDeValores`), fora daqui.
+  if (expr.kind === "valores") return null;
+
   return (
     <div className="space-y-2">
       <select
@@ -733,6 +890,258 @@ function ExpressionEditor({
   );
 }
 
+/** Um valor da lista do filtro, com quantas linhas o têm. `v: null` = vazias. */
+export interface ValorDeColuna {
+  v: string | null;
+  n: number;
+}
+
+/**
+ * Busca os valores distintos de uma coluna (para a lista do filtro). No modo
+ * servidor quem responde é o backend; nas demais grades a tabela conta sobre o
+ * que tem em mãos.
+ */
+export type CarregarValores = (
+  colId: string,
+  busca: string,
+) => Promise<{ itens: ValorDeColuna[]; truncado: boolean }>;
+
+/**
+ * Lista de valores para marcar — o filtro do Excel (1.1.7).
+ *
+ * A pesquisa filtra a LISTA, não a grade: a grade só muda no "Aplicar". Foi a
+ * escolha do cliente, e é também o que evita uma consulta sobre 200 mil linhas
+ * a cada tecla.
+ *
+ * Marcar é sobre o que está NA LISTA: com pesquisa, "Selecionar tudo" marca os
+ * resultados dela, e aplicar filtra por eles — de novo como o Excel.
+ */
+function ListaDeValores({
+  type,
+  carregar,
+  inicial,
+  onMudou,
+}: {
+  type: ColumnType;
+  carregar: (busca: string) => Promise<{ itens: ValorDeColuna[]; truncado: boolean }>;
+  /** O filtro de valores já aplicado, ou `null` (= tudo marcado). */
+  inicial: { valores: string[]; vazias: boolean } | null;
+  /**
+   * Avisa o que o "Aplicar" deve gravar: `undefined` = sem filtro (tudo
+   * marcado, sem pesquisa); `"nada"` = nada marcado; senão a lista marcada.
+   */
+  onMudou: (f: { valores: string[]; vazias: boolean } | undefined | "nada") => void;
+}) {
+  const [busca, setBusca] = useState("");
+  const [lista, setLista] = useState<{ itens: ValorDeColuna[]; truncado: boolean } | null>(null);
+  const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState(false);
+  // Marcação por chave. O que nunca foi tocado segue o padrão: tudo marcado
+  // sem filtro aplicado; só o que estava no filtro, quando havia um.
+  const [marcas, setMarcas] = useState<Map<string, boolean>>(() => new Map());
+  const [anosAbertos, setAnosAbertos] = useState<Set<string>>(() => new Set());
+  const chave = (k: string | null) => (k === null ? "\u0000vazias" : k);
+  const padrao = (k: string | null) =>
+    !inicial ? true : k === null ? inicial.vazias : inicial.valores.includes(k);
+  const marcado = (k: string | null) => marcas.get(chave(k)) ?? padrao(k);
+
+  useEffect(() => {
+    let vivo = true;
+    setCarregando(true);
+    const t = setTimeout(
+      () => {
+        carregar(busca)
+          .then((r) => {
+            if (!vivo) return;
+            setLista(r);
+            setErro(false);
+          })
+          .catch(() => {
+            if (vivo) setErro(true);
+          })
+          .finally(() => {
+            if (vivo) setCarregando(false);
+          });
+      },
+      busca ? 250 : 0,
+    );
+    return () => {
+      vivo = false;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busca]);
+
+  const itens = lista?.itens ?? [];
+
+  // Avisa o painel do que o "Aplicar" deve gravar, a cada mudança.
+  useEffect(() => {
+    if (!lista) return;
+    const todos = itens.every((i) => marcado(i.v));
+    if (!busca && todos && !lista.truncado) {
+      onMudou(undefined);
+      return;
+    }
+    const sel = itens.filter((i) => marcado(i.v));
+    if (!sel.length) {
+      onMudou("nada");
+      return;
+    }
+    onMudou({
+      valores: sel.filter((i) => i.v !== null).map((i) => i.v as string),
+      vazias: sel.some((i) => i.v === null),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lista, marcas, busca]);
+
+  const alternar = (ks: (string | null)[], valor: boolean) =>
+    setMarcas((m) => {
+      const prox = new Map(m);
+      for (const k of ks) prox.set(chave(k), valor);
+      return prox;
+    });
+
+  const todosMarcados = itens.length > 0 && itens.every((i) => marcado(i.v));
+  const algumMarcado = itens.some((i) => marcado(i.v));
+
+  // Datas agrupadas por ano, como o Excel: o ano marca/desmarca as datas dele.
+  const grupos =
+    type === "date"
+      ? itens.reduce<Map<string, ValorDeColuna[]>>((g, i) => {
+          const ano = i.v === null ? "" : i.v.slice(0, 4);
+          g.set(ano, [...(g.get(ano) ?? []), i]);
+          return g;
+        }, new Map())
+      : null;
+
+  const linha = (i: ValorDeColuna, recuo = false) => (
+    <label
+      key={chave(i.v)}
+      className={cn(
+        "flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs hover:bg-muted/60",
+        recuo && "pl-6",
+      )}
+    >
+      <Checkbox checked={marcado(i.v)} onCheckedChange={(c) => alternar([i.v], !!c)} />
+      <span className={cn("min-w-0 flex-1 truncate", i.v === null && "italic")}>
+        {rotuloDaChave(type, i.v)}
+      </span>
+      <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
+        {i.n.toLocaleString("pt-BR")}
+      </span>
+    </label>
+  );
+
+  return (
+    <div className="space-y-2">
+      <div className="relative">
+        <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          autoFocus
+          value={busca}
+          onChange={(e) => setBusca(e.target.value)}
+          placeholder="Pesquisar valores…"
+          aria-label="Pesquisar valores"
+          className="h-8 pl-7 text-xs"
+        />
+      </div>
+      <div
+        className="max-h-56 min-h-16 overflow-y-auto rounded border p-1"
+        aria-busy={carregando}
+        data-lista-valores
+      >
+        {erro ? (
+          <p className="p-2 text-xs text-destructive">Não foi possível carregar os valores.</p>
+        ) : !lista ? (
+          <p className="flex items-center gap-2 p-2 text-xs text-muted-foreground">
+            <Loader2 className="h-3 w-3 animate-spin" /> Carregando valores…
+          </p>
+        ) : itens.length === 0 ? (
+          <p className="p-2 text-xs text-muted-foreground">
+            {busca ? `Nenhum valor contém “${busca}”.` : "A coluna não tem valores."}
+          </p>
+        ) : (
+          <>
+            {/* Um <div>, e não um <label>: o Checkbox do Radix é um <button>,
+                e o <label> não repassa o clique para ele. */}
+            <div
+              role="presentation"
+              className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs font-medium hover:bg-muted/60"
+              onClick={() =>
+                alternar(
+                  itens.map((i) => i.v),
+                  !todosMarcados,
+                )
+              }
+            >
+              <Checkbox
+                checked={todosMarcados ? true : algumMarcado ? "indeterminate" : false}
+                aria-label="Selecionar tudo"
+                className="pointer-events-none"
+                tabIndex={-1}
+              />
+              {busca ? "(Selecionar todos os resultados)" : "(Selecionar tudo)"}
+            </div>
+            {grupos
+              ? [...grupos.entries()].map(([ano, doAno]) => {
+                  if (!ano) return doAno.map((i) => linha(i));
+                  const aberto = anosAbertos.has(ano) || !!busca;
+                  const todos = doAno.every((i) => marcado(i.v));
+                  const algum = doAno.some((i) => marcado(i.v));
+                  return (
+                    <div key={ano}>
+                      <div className="flex items-center gap-1 rounded px-1.5 py-1 text-xs hover:bg-muted/60">
+                        <button
+                          type="button"
+                          className="text-muted-foreground"
+                          aria-label={aberto ? `Recolher ${ano}` : `Expandir ${ano}`}
+                          onClick={() =>
+                            setAnosAbertos((s) => {
+                              const p = new Set(s);
+                              if (p.has(ano)) p.delete(ano);
+                              else p.add(ano);
+                              return p;
+                            })
+                          }
+                        >
+                          {aberto ? (
+                            <ChevronDown className="h-3 w-3" />
+                          ) : (
+                            <ChevronRight className="h-3 w-3" />
+                          )}
+                        </button>
+                        <Checkbox
+                          checked={todos ? true : algum ? "indeterminate" : false}
+                          aria-label={`Marcar ${ano}`}
+                          onCheckedChange={() =>
+                            alternar(
+                              doAno.map((i) => i.v),
+                              !todos,
+                            )
+                          }
+                        />
+                        <span className="flex-1 font-medium">{ano}</span>
+                        <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                          {doAno.reduce((a, i) => a + i.n, 0).toLocaleString("pt-BR")}
+                        </span>
+                      </div>
+                      {aberto && doAno.map((i) => linha(i, true))}
+                    </div>
+                  );
+                })
+              : itens.map((i) => linha(i))}
+          </>
+        )}
+      </div>
+      {lista?.truncado && (
+        <p className="text-[10.5px] leading-snug text-muted-foreground">
+          A lista mostra os primeiros 1.000 valores. Use a pesquisa para encontrar os demais.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function ColumnFilter<T>({
   column,
   value,
@@ -741,6 +1150,9 @@ function ColumnFilter<T>({
   currentSort,
   agregado,
   onAgregadoChange,
+  carregarValores,
+  aberto,
+  onAbertoChange,
 }: {
   column: ColumnDef<T>;
   value?: FilterValue;
@@ -749,187 +1161,289 @@ function ColumnFilter<T>({
   currentSort: SortDir;
   agregado?: Agregado;
   onAgregadoChange?: (a: Agregado | null) => void;
+  carregarValores?: (busca: string) => Promise<{ itens: ValorDeColuna[]; truncado: boolean }>;
+  /** Aberto é CONTROLADO pela tabela: a etiqueta do filtro, acima da grade, o abre. */
+  aberto: boolean;
+  onAbertoChange: (o: boolean) => void;
 }) {
   const active = !!value;
   const isEnum = column.type === "enum";
+  // A lista de valores é o modo padrão sempre que há de onde tirá-la; as
+  // expressões (Contém, Entre…) ficam em "Filtros de texto/número/data".
+  const temLista = !!carregarValores;
+  const modoInicial = (): "lista" | "expressoes" =>
+    !temLista
+      ? "expressoes"
+      : !value || value.kind === "valores" || value.kind === "enum"
+        ? "lista"
+        : "expressoes";
+  const [modo, setModo] = useState<"lista" | "expressoes">(modoInicial);
   const [draft, setDraft] = useState(() => toCompound(value, column.type));
+  const [selecao, setSelecao] = useState<
+    { valores: string[]; vazias: boolean } | undefined | "nada"
+  >(undefined);
   const opcoes = onAgregadoChange ? agregadosDe(column.type) : [];
-  // Controlado para poder FECHAR ao escolher o totalizador — ver o onClick das
-  // opções abaixo.
-  const [aberto, setAberto] = useState(false);
+  // O totalizador começa recolhido: é decisão de leitura, não de recorte, e
+  // aberto ele empurrava as condições para fora da tela (1.1.7).
+  const [totalAberto, setTotalAberto] = useState(false);
+
+  const nomeExpressoes =
+    column.type === "date"
+      ? "Filtros de data"
+      : ehNumerica(column.type)
+        ? "Filtros de número"
+        : "Filtros de texto";
+
+  const aplicar = () => {
+    if (modo === "lista" && temLista) {
+      if (selecao === "nada") return;
+      onAbertoChange(false);
+      onChange(selecao ? { kind: "valores", ...selecao } : undefined);
+      return;
+    }
+    onAbertoChange(false);
+    if (!draft.exprs.length) {
+      onChange(undefined);
+      return;
+    }
+    onChange(
+      draft.exprs.length === 1
+        ? draft.exprs[0]
+        : { kind: "compound", logic: draft.logic, exprs: draft.exprs },
+    );
+  };
+
+  const valoresIniciais =
+    value?.kind === "valores" ? { valores: value.valores, vazias: value.vazias } : null;
 
   return (
     <Popover
       open={aberto}
       onOpenChange={(o) => {
-        setAberto(o);
-        if (o) setDraft(toCompound(value, column.type));
+        onAbertoChange(o);
+        if (o) {
+          setDraft(toCompound(value, column.type));
+          setModo(modoInicial());
+          setSelecao(undefined);
+          setTotalAberto(false);
+        }
       }}
     >
       <PopoverTrigger asChild>
         <button
           type="button"
           className={cn(
-            "inline-flex h-5 w-5 items-center justify-center rounded hover:bg-muted",
-            active && "text-primary",
+            "inline-flex h-5 shrink-0 items-center justify-center gap-0.5 rounded px-0.5",
+            active
+              ? "bg-primary text-primary-foreground hover:bg-primary/90"
+              : "w-5 hover:bg-muted",
           )}
-          aria-label="Filtrar"
+          aria-label={active ? `Filtro ativo em ${column.header}` : `Filtrar ${column.header}`}
+          data-filtro-coluna={column.id}
         >
-          <Filter className="h-3 w-3" />
+          <Filter className={cn("h-3 w-3", active && "fill-current")} />
+          {active && value && (
+            <span className="text-[9.5px] leading-none font-bold tabular-nums">
+              {tamanhoDoFiltro(value)}
+            </span>
+          )}
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-72 p-3" align="start">
-        <div className="mb-2 flex items-center justify-between">
-          <span className="text-xs font-medium">{column.header}</span>
-          <div className="flex items-center gap-1">
+      {/* O painel cabe SEMPRE na tela (1.1.7): altura limitada ao espaço que o
+          Radix calcula entre o gatilho e a borda, só o miolo rola, e Limpar /
+          Aplicar ficam fixos embaixo. Antes ele crescia com as condições e a
+          segunda saía da tela sem rolagem — não havia como preenchê-la. */}
+      <PopoverContent
+        className="flex w-80 flex-col overflow-hidden p-0"
+        align="start"
+        collisionPadding={8}
+        style={{ maxHeight: "min(36rem, var(--radix-popover-content-available-height))" }}
+        data-painel-filtro
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2">
+          <span className="truncate text-xs font-medium">{column.header}</span>
+          <div className="flex shrink-0 items-center gap-1">
             <Button
               variant={currentSort === "asc" ? "secondary" : "ghost"}
               size="sm"
-              className="h-6 px-2"
+              className="h-6 gap-1 px-2 text-[11px]"
               onClick={() => onSort("asc")}
               title="Ordenar ascendente"
             >
-              <ArrowUp className="h-3 w-3" />
+              <ArrowUp className="h-3 w-3" /> A→Z
             </Button>
             <Button
               variant={currentSort === "desc" ? "secondary" : "ghost"}
               size="sm"
-              className="h-6 px-2"
+              className="h-6 gap-1 px-2 text-[11px]"
               onClick={() => onSort("desc")}
               title="Ordenar descendente"
             >
-              <ArrowDown className="h-3 w-3" />
+              <ArrowDown className="h-3 w-3" /> Z→A
             </Button>
           </div>
         </div>
 
-        {/* TOTALIZAR — some no rodapé o que esta coluna soma. Fica acima do
-            filtro porque é decisão de LEITURA da coluna, não um critério de
-            recorte, e é aplicada na hora (sem passar pelo "Aplicar"). */}
-        {/* TOTALIZAR — qual conta esta coluna mostra no rodapé. As opções
-            dependem do TIPO: texto e lista só contam registros; número, valor,
-            percentual e data ganham as contas cabíveis (ver AGREGADOS). Fica
-            acima do filtro porque é decisão de LEITURA da coluna, não um
-            critério de recorte, e vale na hora (sem passar pelo "Aplicar").
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-2" data-miolo-filtro>
+          {/* TOTALIZAR — qual conta esta coluna mostra no rodapé. As opções
+              dependem do TIPO (ver AGREGADOS) e valem na hora, sem passar pelo
+              "Aplicar". Recolhido: aberto, empurrava as condições para baixo.
 
-            Cada opção é um <button> de linha inteira, e NÃO um <label> em volta
-            do Checkbox: o Checkbox do Radix é um <button>, que não é elemento
-            "rotulável" — o <label> não repassa o clique e o texto ficava
-            morto. */}
-        {opcoes.length > 0 && (
-          <div className="mb-2 rounded border">
-            <p className="border-b px-2 py-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
-              Totalizar no rodapé
-            </p>
-            {opcoes.map((a) => (
+              Cada opção é um <button> de linha inteira, e NÃO um <label> em
+              volta do Checkbox: o Checkbox do Radix é um <button>, que não é
+              elemento "rotulável" — o <label> não repassa o clique. */}
+          {opcoes.length > 0 && (
+            <div className="rounded border">
               <button
-                key={a}
                 type="button"
-                className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs hover:bg-muted/60"
-                onClick={() => {
-                  // Vale na hora E fecha. O totalizador não passa pelo
-                  // "Aplicar" — deixar o painel aberto com esse botão à vista
-                  // convida a clicar nele, e um clique em "Aplicar" com a
-                  // expressão em branco cria um FILTRO ativo (acende o funil,
-                  // liga o "Limpar filtros" e força uma recarga) sem o usuário
-                  // ter pedido filtro nenhum.
-                  onAgregadoChange?.(agregado === a ? null : a);
-                  setAberto(false);
-                }}
+                className="flex w-full items-center gap-1 px-2 py-1 text-left text-[10px] font-medium tracking-wide text-muted-foreground uppercase hover:bg-muted/60"
+                onClick={() => setTotalAberto((v) => !v)}
+                aria-expanded={totalAberto}
               >
-                <Checkbox checked={agregado === a} tabIndex={-1} className="pointer-events-none" />
-                <span className="flex-1">{AGREGADOS[a].rotulo}</span>
-                <span className="text-muted-foreground/70">{AGREGADOS[a].prefixo}</span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {!isEnum && draft.exprs.length > 1 && (
-          <div className="mb-2 flex items-center gap-2 text-xs">
-            <span className="text-muted-foreground">Combinar com:</span>
-            <select
-              className="h-7 rounded border bg-background px-2 text-xs"
-              value={draft.logic}
-              onChange={(e) => setDraft({ ...draft, logic: e.target.value as "AND" | "OR" })}
-            >
-              <option value="AND">E (todos)</option>
-              <option value="OR">OU (qualquer)</option>
-            </select>
-          </div>
-        )}
-
-        <div className="space-y-2">
-          {draft.exprs.map((expr, idx) => (
-            <div key={idx} className="rounded border p-2">
-              <div className="mb-1 flex items-center justify-between">
-                <span className="text-[10px] uppercase text-muted-foreground">
-                  Expressão {idx + 1}
-                </span>
-                {!isEnum && draft.exprs.length > 1 && (
-                  <button
-                    type="button"
-                    className="text-muted-foreground hover:text-destructive"
-                    onClick={() =>
-                      setDraft({ ...draft, exprs: draft.exprs.filter((_, i) => i !== idx) })
-                    }
-                    aria-label="Remover expressão"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
+                {totalAberto ? (
+                  <ChevronDown className="h-3 w-3" />
+                ) : (
+                  <ChevronRight className="h-3 w-3" />
                 )}
-              </div>
-              <ExpressionEditor
-                type={column.type}
-                expr={expr}
-                enumOptions={column.enumOptions}
-                onChange={(e) =>
-                  setDraft({ ...draft, exprs: draft.exprs.map((x, i) => (i === idx ? e : x)) })
-                }
-              />
+                <span className="flex-1">Totalizar no rodapé</span>
+                {agregado && (
+                  <span className="normal-case">{AGREGADOS[agregado].rotulo.toLowerCase()}</span>
+                )}
+              </button>
+              {totalAberto &&
+                opcoes.map((a) => (
+                  <button
+                    key={a}
+                    type="button"
+                    className="flex w-full items-center gap-2 border-t px-2 py-1.5 text-left text-xs hover:bg-muted/60"
+                    onClick={() => {
+                      // Vale na hora E fecha: um "Aplicar" com a expressão em
+                      // branco criaria um FILTRO ativo sem o usuário ter pedido.
+                      onAgregadoChange?.(agregado === a ? null : a);
+                      onAbertoChange(false);
+                    }}
+                  >
+                    <Checkbox
+                      checked={agregado === a}
+                      tabIndex={-1}
+                      className="pointer-events-none"
+                    />
+                    <span className="flex-1">{AGREGADOS[a].rotulo}</span>
+                    <span className="text-muted-foreground/70">{AGREGADOS[a].prefixo}</span>
+                  </button>
+                ))}
             </div>
-          ))}
+          )}
+
+          {temLista && (
+            <button
+              type="button"
+              className="flex w-full items-center gap-1 text-left text-xs font-medium text-primary hover:underline"
+              onClick={() => setModo((m) => (m === "lista" ? "expressoes" : "lista"))}
+            >
+              {modo === "lista" ? (
+                <>
+                  <ChevronRight className="h-3 w-3" /> {nomeExpressoes}
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-3 w-3" /> Voltar para a lista de valores
+                </>
+              )}
+            </button>
+          )}
+
+          {modo === "lista" && carregarValores ? (
+            <ListaDeValores
+              type={column.type}
+              carregar={carregarValores}
+              inicial={valoresIniciais}
+              onMudou={setSelecao}
+            />
+          ) : (
+            <>
+              {!isEnum && draft.exprs.length > 1 && (
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="text-muted-foreground">Combinar com:</span>
+                  <select
+                    className="h-7 rounded border bg-background px-2 text-xs"
+                    value={draft.logic}
+                    onChange={(e) => setDraft({ ...draft, logic: e.target.value as "AND" | "OR" })}
+                  >
+                    <option value="AND">E (todos)</option>
+                    <option value="OR">OU (qualquer)</option>
+                  </select>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                {draft.exprs.map((expr, idx) => (
+                  <div key={idx} className="rounded border p-2" data-expressao={idx + 1}>
+                    <div className="mb-1 flex items-center justify-between">
+                      <span className="text-[10px] text-muted-foreground uppercase">
+                        Expressão {idx + 1}
+                      </span>
+                      {!isEnum && draft.exprs.length > 1 && (
+                        <button
+                          type="button"
+                          className="text-muted-foreground hover:text-destructive"
+                          onClick={() =>
+                            setDraft({ ...draft, exprs: draft.exprs.filter((_, i) => i !== idx) })
+                          }
+                          aria-label="Remover expressão"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                    <ExpressionEditor
+                      type={column.type}
+                      expr={expr}
+                      enumOptions={column.enumOptions}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          exprs: draft.exprs.map((x, i) => (i === idx ? e : x)),
+                        })
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+
+              {!isEnum && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 w-full text-xs"
+                  onClick={() =>
+                    setDraft({ ...draft, exprs: [...draft.exprs, defaultExpression(column.type)] })
+                  }
+                >
+                  <Plus className="mr-1 h-3 w-3" /> Adicionar expressão
+                </Button>
+              )}
+            </>
+          )}
         </div>
 
-        {!isEnum && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="mt-2 h-7 w-full text-xs"
-            onClick={() =>
-              setDraft({ ...draft, exprs: [...draft.exprs, defaultExpression(column.type)] })
-            }
-          >
-            <Plus className="mr-1 h-3 w-3" /> Adicionar expressão
-          </Button>
-        )}
-
-        <div className="mt-3 flex justify-between gap-2">
+        <div className="flex shrink-0 justify-between gap-2 border-t bg-popover px-3 py-2">
           <Button
             variant="ghost"
             size="sm"
             onClick={() => {
               setDraft({ logic: "AND", exprs: [defaultExpression(column.type)] });
               onChange(undefined);
-              setAberto(false);
+              onAbertoChange(false);
             }}
           >
             Limpar
           </Button>
           <Button
             size="sm"
-            onClick={() => {
-              setAberto(false);
-              if (!draft.exprs.length) {
-                onChange(undefined);
-                return;
-              }
-              onChange(
-                draft.exprs.length === 1
-                  ? draft.exprs[0]
-                  : { kind: "compound", logic: draft.logic, exprs: draft.exprs },
-              );
-            }}
+            onClick={aplicar}
+            disabled={modo === "lista" && temLista && selecao === "nada"}
+            title={modo === "lista" && selecao === "nada" ? "Marque ao menos um valor" : undefined}
           >
             Aplicar
           </Button>
@@ -1000,6 +1514,24 @@ function InlineCellEditor({
     }
     e.stopPropagation();
   };
+
+  // Lista LONGA (as ~2 mil pessoas de Cliente/Contratada): um <select> com
+  // milhares de opções não deixa procurar. Vira campo com sugestões
+  // (`datalist`), que filtra enquanto se digita. Texto que não casa com nenhuma
+  // opção não é gravado — ver `TEXTO_FORA_DA_LISTA`.
+  if (col.editOptions && col.editOptions.length > LIMITE_SELECT) {
+    return (
+      <EditorComBusca
+        opcoes={col.editOptions}
+        value={value}
+        obrigatorio={!!col.editOptionsRequired}
+        alturaEditor={alturaEditor}
+        onChange={onChange}
+        onSave={onSave}
+        onKeyDown={handleKeyDown}
+      />
+    );
+  }
 
   if (col.editOptions) {
     return (
@@ -1077,6 +1609,63 @@ function InlineCellEditor({
       onKeyDown={handleKeyDown}
       onClick={(e) => e.stopPropagation()}
     />
+  );
+}
+
+/** Acima disto, a lista da célula vira campo com sugestões. */
+const LIMITE_SELECT = 60;
+
+/**
+ * Prefixo do rascunho quando o texto digitado não é nenhuma opção da lista.
+ * `fecharEdicao` reconhece e recusa, em vez de gravar vazio — gravar vazio
+ * tiraria a parte do contrato por causa de um nome digitado pela metade.
+ */
+const TEXTO_FORA_DA_LISTA = "\u0000";
+
+function EditorComBusca({
+  opcoes,
+  value,
+  obrigatorio,
+  alturaEditor,
+  onChange,
+  onSave,
+  onKeyDown,
+}: {
+  opcoes: { value: string; label: string }[];
+  value: string;
+  obrigatorio: boolean;
+  alturaEditor: string;
+  onChange: (v: string) => void;
+  onSave: () => void;
+  onKeyDown: (e: React.KeyboardEvent) => void;
+}) {
+  const id = useRef(`opcoes-${Math.random().toString(36).slice(2)}`).current;
+  const [texto, setTexto] = useState(() => opcoes.find((o) => o.value === value)?.label ?? "");
+  return (
+    <>
+      <Input
+        autoFocus
+        list={id}
+        className={cn(alturaEditor, "min-w-0 py-0 text-[11px] leading-none")}
+        value={texto}
+        placeholder={obrigatorio ? "Escolha na lista" : "Escolha na lista (vazio tira)"}
+        onChange={(e) => {
+          const t = e.target.value;
+          setTexto(t);
+          const op = opcoes.find((o) => o.label.toLowerCase() === t.trim().toLowerCase());
+          onChange(op ? op.value : t.trim() === "" ? "" : `${TEXTO_FORA_DA_LISTA}${t}`);
+        }}
+        onBlur={onSave}
+        onKeyDown={onKeyDown}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+      />
+      <datalist id={id}>
+        {opcoes.map((o) => (
+          <option key={o.value} value={o.label} />
+        ))}
+      </datalist>
+    </>
   );
 }
 
@@ -1237,6 +1826,15 @@ function BarraDeValor<T>({
             somente leitura
           </span>
         )}
+        {estado === "editavel" && col?.avisoEdicao && (
+          <span
+            className="max-w-[45%] shrink truncate rounded-full bg-amber-500/15 px-2 py-0.5 text-[10.5px] text-amber-800 dark:text-amber-300"
+            title={col.avisoEdicao}
+            data-aviso-edicao
+          >
+            {col.avisoEdicao}
+          </span>
+        )}
         {editando && (
           <span className="shrink-0 text-[10.5px] text-muted-foreground max-sm:hidden">
             Enter grava · Esc desiste
@@ -1251,7 +1849,7 @@ function BarraDeValor<T>({
 
 export function DataTable<T>({
   rows,
-  columns,
+  columns: todasColunas,
   search,
   pageSize,
   onRowClick,
@@ -1282,8 +1880,40 @@ export function DataTable<T>({
   onTotalizadasSalvar,
   onTotalizadasChange,
   modoPlanilha,
+  carregarValores,
+  onCellsEdit,
+  ocultas,
+  onOcultasChange,
 }: DataTableProps<T>) {
   const selectionEnabled = !!onSelectedChange;
+
+  // ── COLUNAS OCULTAS PELO USUÁRIO (1.1.7) ───────────────────────────────────
+  // Saem da grade, mas deixam a marca de onde estavam — é ela que diz "há
+  // colunas aqui" e que as traz de volta, como a linha dupla do Excel.
+  const ocultasSet = useMemo(() => new Set(ocultas ?? []), [ocultas]);
+  const columns = useMemo(
+    () => (ocultasSet.size ? todasColunas.filter((c) => !ocultasSet.has(c.id)) : todasColunas),
+    [todasColunas, ocultasSet],
+  );
+  /** Para cada coluna visível, as ocultas logo antes dela; e as do fim. */
+  const marcasOcultas = useMemo(() => {
+    const antes = new Map<string, string[]>();
+    let pendentes: string[] = [];
+    for (const c of todasColunas) {
+      if (ocultasSet.has(c.id)) pendentes.push(c.id);
+      else {
+        if (pendentes.length) antes.set(c.id, pendentes);
+        pendentes = [];
+      }
+    }
+    return { antes, fim: pendentes };
+  }, [todasColunas, ocultasSet]);
+  const nomeDaColuna = (id: string) => todasColunas.find((c) => c.id === id)?.header ?? id;
+  const reexibir = (ids: string[]) => {
+    if (!onOcultasChange || !ids.length) return;
+    const fora = new Set(ids);
+    onOcultasChange((ocultas ?? []).filter((id) => !fora.has(id)));
+  };
 
   // ── PREFERÊNCIAS DA TABELA (largura / densidade / totalizadores) ───────────
   //
@@ -1449,6 +2079,11 @@ export function DataTable<T>({
     if (onFiltersChange) onFiltersChange(next);
     else setFiltersState(next);
   };
+
+  /** Filtros aplicados, na ordem das colunas — as etiquetas acima da grade. */
+  const filtrosAtivos = todasColunas
+    .filter((c) => !!filters[c.id])
+    .map((c) => ({ col: c, f: filters[c.id]!, visivel: !ocultasSet.has(c.id) }));
 
   // Filtragem (busca global + filtros por coluna). No modo servidor `rows` já é
   // a página pronta — não há filtragem no cliente.
@@ -1675,6 +2310,8 @@ export function DataTable<T>({
     colId: string;
     inicial: string;
     numero: boolean;
+    /** O valor ANTES da edição, no formato de gravação — é o que o Ctrl+Z regrava. */
+    antes: string;
   } | null>(null);
   const editValueRef = useRef(editValue);
   editValueRef.current = editValue;
@@ -1707,7 +2344,13 @@ export function DataTable<T>({
       init = v == null ? "" : String(v === "—" ? "" : v);
     }
     const abrir = () => {
-      edicaoRef.current = { rowId: rid, colId: col.id, inicial: init, numero };
+      edicaoRef.current = {
+        rowId: rid,
+        colId: col.id,
+        inicial: init,
+        numero,
+        antes: valorDeGravacao(col, v),
+      };
       setEditValue(init);
       setEditOnde(onde === "barra" && editaNaBarra(col) ? "barra" : "celula");
       setEditingCell({ rowId: rid, colId: col.id });
@@ -1751,7 +2394,12 @@ export function DataTable<T>({
     if (gravar && texto !== sessao.inicial) {
       let valor = texto;
       let valido = true;
-      if (sessao.numero) {
+      if (texto.startsWith(TEXTO_FORA_DA_LISTA)) {
+        valido = false;
+        toast.error(
+          `"${texto.slice(TEXTO_FORA_DA_LISTA.length)}" não está na lista. O valor da célula não foi alterado.`,
+        );
+      } else if (sessao.numero) {
         // O editor fala brasileiro ("1234,5"); quem grava recebe o decimal
         // com ponto ("1234.5") — em TEXTO, exato, já arredondado às 10 casas
         // do banco. `String(Number(…))` perderia a partir do 16º dígito.
@@ -1764,7 +2412,19 @@ export function DataTable<T>({
           toast.error(`"${texto}" não é um número. O valor da célula não foi alterado.`);
         }
       }
-      if (valido) void gravarCelula(sessao.rowId, sessao.colId, valor);
+      if (valido) {
+        void gravarCelula(sessao.rowId, sessao.colId, valor);
+        if (modoPlanilha) {
+          const col = todasColunas.find((c) => c.id === sessao.colId);
+          const row = paged.find((r) => r && getRowId(r) === sessao.rowId);
+          registrarAcao({
+            rotulo: `${col?.header ?? sessao.colId}${row ? ` em ${modoPlanilha.descreverLinha(row).titulo}` : ""}`,
+            celulas: [
+              { rowId: sessao.rowId, colId: sessao.colId, antes: sessao.antes, depois: valor },
+            ],
+          });
+        }
+      }
     }
     setEditingCell(null);
     // Larga a célula logo, sem esperar a gravação: o que protege o valor
@@ -1838,6 +2498,22 @@ export function DataTable<T>({
       return;
     }
     setFocusedCell({ rowId: getRowId(row), colId: columns[c].id });
+    setExtremo(null);
+    setColsSel(null);
+    garantirVisivel(r, columns[c].id);
+  };
+
+  /** Shift+seta: o canto ATIVO fica, e o outro canto da seleção anda. */
+  const estender = (ri: number, ci: number) => {
+    const r = Math.max(0, Math.min(paged.length - 1, ri));
+    const c = Math.max(0, Math.min(columns.length - 1, ci));
+    const row = paged[r];
+    if (!row) {
+      rowVirtualizer.scrollToIndex(r, { align: "auto" });
+      return;
+    }
+    setColsSel(null);
+    setExtremo({ rowId: getRowId(row), colId: columns[c].id });
     garantirVisivel(r, columns[c].id);
   };
 
@@ -1865,6 +2541,546 @@ export function DataTable<T>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modoPlanilha, focusedCell, columns, paged]);
 
+  // ── MODO PLANILHA: seleção de intervalo, copiar/colar e desfazer (1.1.7) ───
+  //
+  // A célula ativa continua sendo `focusedCell` — é o canto onde a seleção
+  // começou, como no Excel. O outro canto é `extremo`; sem ele, a seleção é a
+  // própria célula ativa. `colsSel` é a seleção de COLUNAS INTEIRAS (clique no
+  // cabeçalho), que vale para todas as linhas carregadas na tela — decisão do
+  // cliente: não alcança linhas de outras páginas.
+  //
+  // Os cantos são guardados por ID, não por índice: a página é recarregada a
+  // cada gravação, e um índice guardado apontaria para outra linha se a ordem
+  // mudasse.
+  const [extremo, setExtremo] = useState<{ rowId: string; colId: string } | null>(null);
+  const [colsSel, setColsSel] = useState<string[] | null>(null);
+  /** O bloco copiado, para a moldura — índices das pontas e colunas. */
+  const [copiado, setCopiado] = useState<{
+    rowIds: [string, string];
+    colIds: string[];
+  } | null>(null);
+  const arrastandoSelRef = useRef(false);
+
+  useEffect(() => {
+    const soltar = () => {
+      arrastandoSelRef.current = false;
+    };
+    window.addEventListener("pointerup", soltar);
+    return () => window.removeEventListener("pointerup", soltar);
+  }, []);
+
+  /** A seleção resolvida em índices: linhas r0..r1 e as colunas `cols`. */
+  const faixa = useMemo(() => {
+    if (!modoPlanilha || !focusedCell) return null;
+    const ci0 = columns.findIndex((c) => c.id === focusedCell.colId);
+    if (colsSel?.length) {
+      const cols = colsSel
+        .map((id) => columns.findIndex((c) => c.id === id))
+        .filter((i) => i >= 0)
+        .sort((a, b) => a - b);
+      if (!cols.length || !paged.length) return null;
+      return { r0: 0, r1: paged.length - 1, cols, colunaInteira: true };
+    }
+    const ri0 = indiceDaLinha(focusedCell.rowId);
+    if (ri0 < 0 || ci0 < 0) return null;
+    let ri1 = ri0;
+    let ci1 = ci0;
+    if (extremo) {
+      const r = indiceDaLinha(extremo.rowId);
+      const c = columns.findIndex((x) => x.id === extremo.colId);
+      if (r >= 0 && c >= 0) {
+        ri1 = r;
+        ci1 = c;
+      }
+    }
+    const cols: number[] = [];
+    for (let c = Math.min(ci0, ci1); c <= Math.max(ci0, ci1); c++) cols.push(c);
+    return { r0: Math.min(ri0, ri1), r1: Math.max(ri0, ri1), cols, colunaInteira: false };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modoPlanilha, focusedCell, extremo, colsSel, columns, paged]);
+
+  const colsDaFaixa = useMemo(() => new Set(faixa?.cols ?? []), [faixa]);
+  const totalNaFaixa = faixa ? (faixa.r1 - faixa.r0 + 1) * faixa.cols.length : 0;
+  const naFaixa = (ri: number, ci: number) =>
+    !!faixa && totalNaFaixa > 1 && ri >= faixa.r0 && ri <= faixa.r1 && colsDaFaixa.has(ci);
+
+  /** Moldura do bloco copiado: só as bordas de fora, como no Excel. */
+  const molduraCopiada = useMemo(() => {
+    if (!copiado) return null;
+    const a = indiceDaLinha(copiado.rowIds[0]);
+    const b = indiceDaLinha(copiado.rowIds[1]);
+    const cols = copiado.colIds
+      .map((id) => columns.findIndex((c) => c.id === id))
+      .filter((i) => i >= 0);
+    if (a < 0 || b < 0 || !cols.length) return null;
+    return { r0: Math.min(a, b), r1: Math.max(a, b), c0: Math.min(...cols), c1: Math.max(...cols) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [copiado, columns, paged]);
+
+  const sombraDaMoldura = (ri: number, ci: number): string | null => {
+    const m = molduraCopiada;
+    if (!m || ri < m.r0 || ri > m.r1 || ci < m.c0 || ci > m.c1) return null;
+    const cor = "color-mix(in oklch, var(--primary) 75%, transparent)";
+    const partes: string[] = [];
+    if (ri === m.r0) partes.push(`inset 0 2px 0 0 ${cor}`);
+    if (ri === m.r1) partes.push(`inset 0 -2px 0 0 ${cor}`);
+    if (ci === m.c0) partes.push(`inset 2px 0 0 0 ${cor}`);
+    if (ci === m.c1) partes.push(`inset -2px 0 0 0 ${cor}`);
+    return partes.join(", ");
+  };
+
+  /** Contagem, soma e média da seleção — a barra de status do Excel. */
+  const estatisticas = useMemo(() => {
+    if (!faixa || totalNaFaixa < 2) return null;
+    let contagem = 0;
+    let numeros = 0;
+    let soma = 0;
+    for (let r = faixa.r0; r <= faixa.r1; r++) {
+      const row = paged[r];
+      if (!row) continue;
+      for (const ci of faixa.cols) {
+        const col = columns[ci];
+        const v = col.accessor(row);
+        if (v == null || v === "" || v === "—") continue;
+        contagem++;
+        if (ehNumerica(col.type)) {
+          const d = comoDecimal(v);
+          if (d !== null) {
+            numeros++;
+            soma += Number(d);
+          }
+        }
+      }
+    }
+    return { contagem, numeros, soma, media: numeros ? soma / numeros : 0 };
+  }, [faixa, totalNaFaixa, paged, columns]);
+
+  /** Seleciona colunas inteiras pelo cabeçalho: clique, Ctrl+clique, Shift+clique. */
+  const selecionarColuna = (
+    colId: string,
+    e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
+  ) => {
+    const atual = colsSel ?? (focusedCell ? [focusedCell.colId] : []);
+    let proxima: string[];
+    if (e.ctrlKey || e.metaKey) {
+      proxima = atual.includes(colId) ? atual.filter((x) => x !== colId) : [...atual, colId];
+      if (!proxima.length) proxima = [colId];
+    } else if (e.shiftKey && atual.length) {
+      const a = columns.findIndex((c) => c.id === atual[atual.length - 1]);
+      const b = columns.findIndex((c) => c.id === colId);
+      proxima = columns.slice(Math.min(a, b), Math.max(a, b) + 1).map((c) => c.id);
+    } else {
+      proxima = [colId];
+    }
+    setColsSel(proxima);
+    setExtremo(null);
+    const primeira = paged.find(Boolean);
+    if (primeira) setFocusedCell({ rowId: getRowId(primeira), colId });
+    scrollRef.current?.focus({ preventScroll: true });
+  };
+
+  // ── Gravação em lote e desfazer ──
+
+  /** Gravações em andamento — o Ctrl+Z espera por elas antes de conferir. */
+  const pendentesRef = useRef(new Set<Promise<unknown>>());
+  const pagedRef = useRef(paged);
+  pagedRef.current = paged;
+
+  /**
+   * Grava várias células. Marca todas como "salvando" até a grade recarregar
+   * e devolve quantas ficaram de fora por conflito (outra pessoa gravou antes).
+   */
+  const gravarLote = async (cels: { rowId: string; colId: string; valor: string }[]) => {
+    if (!cels.length) return 0;
+    const chaves = cels.map((c) => chaveCelula(c.rowId, c.colId));
+    setSalvando((s) => {
+      const p = new Set(s);
+      for (const k of chaves) p.add(k);
+      return p;
+    });
+    const tarefa = (async () => {
+      if (onCellsEdit) {
+        const r = await onCellsEdit(
+          cels.map((c) => ({ rowId: c.rowId, colId: c.colId, value: c.valor })),
+        );
+        return r?.conflitos ?? 0;
+      }
+      for (const c of cels) await onCellEdit?.(c.rowId, c.colId, c.valor);
+      return 0;
+    })();
+    pendentesRef.current.add(tarefa);
+    try {
+      return await tarefa;
+    } finally {
+      pendentesRef.current.delete(tarefa);
+      setSalvando((s) => {
+        const p = new Set(s);
+        for (const k of chaves) p.delete(k);
+        return p;
+      });
+    }
+  };
+
+  const desfazerRef = useRef<AcaoDesfazivel[]>([]);
+  const refazerRef = useRef<AcaoDesfazivel[]>([]);
+  function registrarAcao(acao: AcaoDesfazivel) {
+    if (!acao.celulas.length) return;
+    desfazerRef.current.push(acao);
+    if (desfazerRef.current.length > LIMITE_DESFAZER) desfazerRef.current.shift();
+    // Ação nova apaga o que havia para refazer — como no Excel.
+    refazerRef.current = [];
+  }
+
+  /**
+   * Ctrl+Z / Ctrl+Y. Antes de regravar, confere célula a célula se ela ainda
+   * tem o valor que a ação deixou: se outra pessoa (ou outra ação) mudou depois,
+   * aquela célula é PULADA e o aviso diz quantas. Desfazer por cima do trabalho
+   * de outra pessoa seria perder o trabalho dela em silêncio.
+   */
+  const voltarAcao = async (sentido: "desfazer" | "refazer") => {
+    const de = sentido === "desfazer" ? desfazerRef : refazerRef;
+    const para = sentido === "desfazer" ? refazerRef : desfazerRef;
+    const acao = de.current.pop();
+    if (!acao) {
+      toast.info(sentido === "desfazer" ? "Não há o que desfazer." : "Não há o que refazer.");
+      return;
+    }
+    // A gravação que o Ctrl+Z quer desfazer pode ainda estar a caminho.
+    if (pendentesRef.current.size) await Promise.allSettled([...pendentesRef.current]);
+    const linhas = pagedRef.current;
+    const gravar: { rowId: string; colId: string; valor: string }[] = [];
+    let mudaram = 0;
+    for (const c of acao.celulas) {
+      const col = todasColunas.find((x) => x.id === c.colId);
+      const row = linhas.find((r) => r && getRowId(r) === c.rowId);
+      const esperado = sentido === "desfazer" ? c.depois : c.antes;
+      const alvo = sentido === "desfazer" ? c.antes : c.depois;
+      // Linha fora da tela (outra página): não há como conferir; a versão da
+      // linha, no servidor, ainda recusa se alguém tiver gravado nela.
+      if (col && row && !mesmoValor(col, valorDeGravacao(col, col.accessor(row)), esperado)) {
+        mudaram++;
+        continue;
+      }
+      gravar.push({ rowId: c.rowId, colId: c.colId, valor: alvo });
+    }
+    para.current.push(acao);
+    const primeira = acao.celulas[0];
+    if (primeira) {
+      setFocusedCell({ rowId: primeira.rowId, colId: primeira.colId });
+      setExtremo(null);
+      setColsSel(null);
+    }
+    const verbo = sentido === "desfazer" ? "Desfeito" : "Refeito";
+    toast(`${verbo}: ${acao.rotulo}`, {
+      action: {
+        label: sentido === "desfazer" ? "Refazer" : "Desfazer",
+        onClick: () => void voltarAcao(sentido === "desfazer" ? "refazer" : "desfazer"),
+      },
+    });
+    const conflitos = gravar.length ? await gravarLote(gravar) : 0;
+    const fora = mudaram + conflitos;
+    if (fora) {
+      toast.warning(
+        `${fora.toLocaleString("pt-BR")} de ${acao.celulas.length.toLocaleString("pt-BR")} ` +
+          `célula(s) não foram ${sentido === "desfazer" ? "desfeitas" : "refeitas"}: ` +
+          `foram alteradas depois por outra pessoa ou por outra ação.`,
+      );
+    }
+  };
+
+  // ── Copiar e colar ──
+
+  /** Matriz da seleção, para a área de transferência. */
+  const copiarSelecao = (): string | null => {
+    if (!faixa) return null;
+    const matriz: string[][] = [];
+    let semDados = 0;
+    for (let r = faixa.r0; r <= faixa.r1; r++) {
+      const row = paged[r];
+      if (!row) {
+        semDados++;
+        matriz.push(faixa.cols.map(() => ""));
+        continue;
+      }
+      matriz.push(
+        faixa.cols.map((ci) => textoParaCopiar(columns[ci].type, columns[ci].accessor(row))),
+      );
+    }
+    const primeira = paged[faixa.r0];
+    const ultima = paged[faixa.r1];
+    if (primeira && ultima) {
+      setCopiado({
+        rowIds: [getRowId(primeira), getRowId(ultima)],
+        colIds: faixa.cols.map((ci) => columns[ci].id),
+      });
+    }
+    const n = matriz.length * faixa.cols.length;
+    if (n > 1) toast.success(`${n.toLocaleString("pt-BR")} células copiadas.`);
+    if (semDados) {
+      toast.warning(
+        `${semDados.toLocaleString("pt-BR")} linha(s) ainda não tinham carregado e foram copiadas em branco.`,
+      );
+    }
+    return escreverTsv(matriz);
+  };
+
+  /** Pede confirmação dentro da página (o `confirm` do navegador trava a grade). */
+  const [confirmacao, setConfirmacao] = useState<{
+    titulo: string;
+    texto: string;
+    acao: string;
+    onOk: () => void;
+  } | null>(null);
+
+  /**
+   * Cola o texto da área de transferência a partir da seleção.
+   *
+   *  - um valor só, com várias células selecionadas: preenche a seleção toda;
+   *  - colunas inteiras selecionadas: cola de cima para baixo, a partir da
+   *    primeira linha da tela;
+   *  - um bloco: a partir do canto de cima à esquerda da seleção.
+   *
+   * Célula calculada, só de leitura ou ocupada por outra pessoa é PULADA, e o
+   * resumo diz quantas. Valor que não serve à coluna ("abc" num número) também.
+   */
+  const colarTexto = (texto: string) => {
+    if (!faixa || !onCellEdit) return;
+    const matriz = lerTsv(texto);
+    if (!matriz.length) return;
+    const alvos: { ri: number; ci: number; texto: string }[] = [];
+    const umValor = matriz.length === 1 && matriz[0].length === 1;
+    if (umValor) {
+      for (let r = faixa.r0; r <= faixa.r1; r++)
+        for (const ci of faixa.cols) alvos.push({ ri: r, ci, texto: matriz[0][0] });
+    } else {
+      const r0 = faixa.colunaInteira ? 0 : faixa.r0;
+      matriz.forEach((linha, i) =>
+        linha.forEach((t, j) => {
+          const ci =
+            faixa.colunaInteira && j < faixa.cols.length ? faixa.cols[j] : faixa.cols[0] + j;
+          alvos.push({ ri: r0 + i, ci, texto: t });
+        }),
+      );
+    }
+
+    const celulas: CelulaAlterada[] = [];
+    let leitura = 0;
+    let ocupadas = 0;
+    let foraDaTela = 0;
+    const invalidas: string[] = [];
+    for (const a of alvos) {
+      const row = paged[a.ri];
+      const col = columns[a.ci];
+      if (!row || !col) {
+        foraDaTela++;
+        continue;
+      }
+      if (!col.editable || col.computed) {
+        leitura++;
+        continue;
+      }
+      const rid = getRowId(row);
+      if (presenca?.donoDaCelula(rid, col.id)) {
+        ocupadas++;
+        continue;
+      }
+      const conv = converterColado(col, a.texto);
+      if (!conv.ok) {
+        invalidas.push(`${col.header}: ${conv.motivo}`);
+        continue;
+      }
+      const antes = valorDeGravacao(col, col.accessor(row));
+      if (mesmoValor(col, antes, conv.valor)) continue;
+      celulas.push({ rowId: rid, colId: col.id, antes, depois: conv.valor });
+    }
+
+    const avisos = [
+      leitura && `${leitura.toLocaleString("pt-BR")} em coluna calculada ou só de leitura`,
+      ocupadas && `${ocupadas.toLocaleString("pt-BR")} sendo editada(s) por outra pessoa`,
+      foraDaTela && `${foraDaTela.toLocaleString("pt-BR")} fora da grade`,
+      invalidas.length &&
+        `${invalidas.length.toLocaleString("pt-BR")} com valor que não serve à coluna (${invalidas[0]})`,
+    ].filter(Boolean) as string[];
+
+    if (!celulas.length) {
+      toast.info(
+        avisos.length
+          ? `Nada foi colado: ${avisos.join("; ")}.`
+          : "Nada foi colado: as células já tinham esses valores.",
+      );
+      return;
+    }
+
+    const colunas = new Set(celulas.map((c) => c.colId));
+    const rotulo =
+      celulas.length === 1
+        ? `colagem em ${nomeDaColuna(celulas[0].colId)}`
+        : `colagem de ${celulas.length.toLocaleString("pt-BR")} células em ${
+            colunas.size === 1 ? nomeDaColuna([...colunas][0]) : `${colunas.size} colunas`
+          }`;
+
+    const executar = () => {
+      registrarAcao({ rotulo, celulas });
+      void gravarLote(
+        celulas.map((c) => ({ rowId: c.rowId, colId: c.colId, valor: c.depois })),
+      ).then((conflitos) => {
+        if (conflitos) {
+          toast.warning(
+            `${conflitos.toLocaleString("pt-BR")} célula(s) não foram gravadas: outra pessoa alterou a linha antes.`,
+          );
+        }
+      });
+      if (avisos.length) toast.info(`Ficaram de fora: ${avisos.join("; ")}.`);
+    };
+
+    // Acima de 100 células, confirma: um Ctrl+V na coluna errada não pode
+    // reescrever mil linhas sem a pessoa ver o tamanho do que vai acontecer.
+    if (celulas.length > 100) {
+      setConfirmacao({
+        titulo: `Colar em ${celulas.length.toLocaleString("pt-BR")} células?`,
+        texto:
+          `Vai gravar ${celulas.length.toLocaleString("pt-BR")} célula(s) em ` +
+          `${[...colunas].map(nomeDaColuna).join(", ")}.` +
+          (avisos.length ? ` Ficam de fora: ${avisos.join("; ")}.` : "") +
+          " Colunas que pertencem a um cadastro (obra, contrato, pessoa) alteram o cadastro, e com ele todos os conexos que o usam. O Ctrl+Z desfaz a colagem inteira.",
+        acao: "Colar",
+        onOk: executar,
+      });
+      return;
+    }
+    executar();
+  };
+
+  // A área de transferência pelos EVENTOS do navegador, não pela API
+  // `navigator.clipboard`: no cliente o sistema roda em http://servidor:3000,
+  // fora de contexto seguro, onde a API não existe (a mesma armadilha do
+  // `crypto.subtle`). Os eventos `copy` e `paste` funcionam em qualquer
+  // endereço — e o `paste` é o único jeito de LER o que veio do Excel.
+  const copiaForcadaRef = useRef(false);
+  const copiarRef = useRef(copiarSelecao);
+  copiarRef.current = copiarSelecao;
+  const colarRef = useRef(colarTexto);
+  colarRef.current = colarTexto;
+  useEffect(() => {
+    if (!modoPlanilha) return;
+    const naGrade = () => {
+      const a = document.activeElement as HTMLElement | null;
+      if (!a || !scrollRef.current?.contains(a)) return false;
+      return !a.closest("input, textarea, select, [contenteditable]");
+    };
+    const aoCopiar = (e: ClipboardEvent) => {
+      const forcada = copiaForcadaRef.current;
+      copiaForcadaRef.current = false;
+      if (!forcada && (!naGrade() || edicaoRef.current)) return;
+      const tsv = copiarRef.current();
+      if (tsv == null || !e.clipboardData) return;
+      e.clipboardData.setData("text/plain", tsv);
+      e.preventDefault();
+    };
+    const aoColar = (e: ClipboardEvent) => {
+      if (!naGrade() || edicaoRef.current) return;
+      const t = e.clipboardData?.getData("text/plain");
+      if (t == null) return;
+      e.preventDefault();
+      colarRef.current(t);
+    };
+    document.addEventListener("copy", aoCopiar);
+    document.addEventListener("paste", aoColar);
+    return () => {
+      document.removeEventListener("copy", aoCopiar);
+      document.removeEventListener("paste", aoColar);
+    };
+  }, [modoPlanilha]);
+
+  /** Copiar pelo menu do botão direito: dispara o mesmo evento `copy`. */
+  const copiarPeloMenu = () => {
+    copiaForcadaRef.current = true;
+    try {
+      if (!document.execCommand("copy")) copiaForcadaRef.current = false;
+    } catch {
+      copiaForcadaRef.current = false;
+    }
+  };
+
+  // ── Menu do botão direito ──
+  const [menu, setMenu] = useState<{ x: number; y: number; tipo: "coluna" | "celula" } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!menu) return;
+    const fechar = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key !== "Escape") return;
+      if (e.type === "pointerdown" && (e.target as HTMLElement).closest("[data-menu-grade]"))
+        return;
+      setMenu(null);
+    };
+    window.addEventListener("pointerdown", fechar, true);
+    window.addEventListener("keydown", fechar, true);
+    window.addEventListener("resize", fechar);
+    // A RODA do mouse, e não o evento `scroll`: a grade rola sozinha logo
+    // depois do botão direito (o cartão de origem da coluna, o ajuste da
+    // célula selecionada), e o `scroll` fechava o menu no mesmo instante.
+    scrollRef.current?.addEventListener("wheel", fechar, { passive: true });
+    const el = scrollRef.current;
+    return () => {
+      window.removeEventListener("pointerdown", fechar, true);
+      window.removeEventListener("keydown", fechar, true);
+      window.removeEventListener("resize", fechar);
+      el?.removeEventListener("wheel", fechar);
+    };
+  }, [menu]);
+
+  /** Colunas selecionadas no cabeçalho (ou a da célula ativa). */
+  const colunasDoMenu = (): string[] =>
+    colsSel?.length ? colsSel : focusedCell ? [focusedCell.colId] : [];
+
+  /**
+   * Ocultas que o "Reexibir" do menu traz de volta: as que estão ENTRE as
+   * colunas selecionadas, ou logo ao lado delas — o gesto do Excel de
+   * selecionar as vizinhas e reexibir.
+   */
+  const ocultasDoMenu = (): string[] => {
+    const sel = colunasDoMenu();
+    if (!sel.length || !ocultasSet.size) return [];
+    const idx = sel.map((id) => todasColunas.findIndex((c) => c.id === id)).filter((i) => i >= 0);
+    if (!idx.length) return [];
+    const min = Math.min(...idx);
+    const max = Math.max(...idx);
+    const entre = todasColunas.slice(min, max + 1).filter((c) => ocultasSet.has(c.id));
+    if (entre.length) return entre.map((c) => c.id);
+    const vizinhas: string[] = [];
+    for (let i = min - 1; i >= 0 && ocultasSet.has(todasColunas[i].id); i--)
+      vizinhas.push(todasColunas[i].id);
+    for (let i = max + 1; i < todasColunas.length && ocultasSet.has(todasColunas[i].id); i++)
+      vizinhas.push(todasColunas[i].id);
+    return vizinhas;
+  };
+
+  const ocultarSelecionadas = () => {
+    if (!onOcultasChange) return;
+    const sel = colunasDoMenu();
+    // Esconder TODAS deixaria a grade sem coluna para clicar e reexibir.
+    if (sel.length >= columns.length) {
+      toast.info("Deixe ao menos uma coluna visível.");
+      return;
+    }
+    onOcultasChange([...new Set([...(ocultas ?? []), ...sel])]);
+    setColsSel(null);
+    setExtremo(null);
+  };
+
+  /** Abre o filtro de uma coluna (pela etiqueta acima da grade ou pelo menu). */
+  const [filtroAberto, setFiltroAberto] = useState<string | null>(null);
+  const abrirFiltro = (colId: string) => {
+    const th = headRowRef.current?.querySelector<HTMLElement>(
+      `th[data-col-id="${CSS.escape(colId)}"]`,
+    );
+    if (!th) return;
+    th.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // Um quadro para a rolagem assentar antes de o painel se ancorar no funil.
+    requestAnimationFrame(() => setFiltroAberto(colId));
+  };
+
   /** Duplo clique ou F2 numa célula, no modo planilha. */
   const acionarCelula = (rid: string, col: ColumnDef<T>, v: unknown) => {
     if (col.computed && onExplicarCelula) onExplicarCelula(rid, col.id);
@@ -1881,25 +3097,71 @@ export function DataTable<T>({
     const alvo = e.target as HTMLElement;
     if (alvo !== e.currentTarget && alvo.closest("input, textarea, select, [contenteditable]"))
       return false;
+    const ctrl = e.ctrlKey || e.metaKey;
+    const tecla = e.key.toLowerCase();
+    // Desfazer / refazer (1.1.7). Ctrl+Y e Ctrl+Shift+Z, como no Excel.
+    if (ctrl && tecla === "z") {
+      e.preventDefault();
+      void voltarAcao(e.shiftKey ? "refazer" : "desfazer");
+      return true;
+    }
+    if (ctrl && tecla === "y") {
+      e.preventDefault();
+      void voltarAcao("refazer");
+      return true;
+    }
+    // Ctrl+A: a grade inteira carregada.
+    if (ctrl && tecla === "a") {
+      e.preventDefault();
+      setColsSel(columns.map((c) => c.id));
+      setExtremo(null);
+      return true;
+    }
+    if (e.key === "Escape") {
+      setCopiado(null);
+      setExtremo(null);
+      setColsSel(null);
+      return true;
+    }
     const ri = indiceDaLinha(focusedCell.rowId);
     const ci = columns.findIndex((c) => c.id === focusedCell.colId);
     if (ri < 0 || ci < 0) return false;
     const ultimaLinha = paged.length - 1;
     const ultimaCol = columns.length - 1;
-    const ctrl = e.ctrlKey || e.metaKey;
+    // Shift + seta/Home/End/PageUp/PageDown estende a seleção a partir do
+    // canto que já andou (o `extremo`), não da célula ativa.
+    const estende =
+      e.shiftKey &&
+      [
+        "ArrowUp",
+        "ArrowDown",
+        "ArrowLeft",
+        "ArrowRight",
+        "Home",
+        "End",
+        "PageUp",
+        "PageDown",
+      ].includes(e.key);
+    const base: [number, number] = (() => {
+      if (!estende || !extremo) return [ri, ci];
+      const r = indiceDaLinha(extremo.rowId);
+      const c = columns.findIndex((x) => x.id === extremo.colId);
+      return r >= 0 && c >= 0 ? [r, c] : [ri, ci];
+    })();
     let destino: [number, number];
+    const [br, bc] = base;
     switch (e.key) {
       case "ArrowUp":
-        destino = [ctrl ? 0 : ri - 1, ci];
+        destino = [ctrl ? 0 : br - 1, bc];
         break;
       case "ArrowDown":
-        destino = [ctrl ? ultimaLinha : ri + 1, ci];
+        destino = [ctrl ? ultimaLinha : br + 1, bc];
         break;
       case "ArrowLeft":
-        destino = [ri, ctrl ? 0 : ci - 1];
+        destino = [br, ctrl ? 0 : bc - 1];
         break;
       case "ArrowRight":
-        destino = [ri, ctrl ? ultimaCol : ci + 1];
+        destino = [br, ctrl ? ultimaCol : bc + 1];
         break;
       case "Tab":
         destino = [ri, ci + (e.shiftKey ? -1 : 1)];
@@ -1908,16 +3170,16 @@ export function DataTable<T>({
         destino = [ri + (e.shiftKey ? -1 : 1), ci];
         break;
       case "Home":
-        destino = ctrl ? [0, 0] : [ri, 0];
+        destino = ctrl ? [0, 0] : [br, 0];
         break;
       case "End":
-        destino = ctrl ? [ultimaLinha, ultimaCol] : [ri, ultimaCol];
+        destino = ctrl ? [ultimaLinha, ultimaCol] : [br, ultimaCol];
         break;
       case "PageUp":
-        destino = [ri - linhasPorTela(), ci];
+        destino = [br - linhasPorTela(), bc];
         break;
       case "PageDown":
-        destino = [ri + linhasPorTela(), ci];
+        destino = [br + linhasPorTela(), bc];
         break;
       case "F2": {
         e.preventDefault();
@@ -1929,12 +3191,16 @@ export function DataTable<T>({
         return false;
     }
     e.preventDefault();
-    selecionar(destino[0], destino[1]);
+    if (estende) estender(destino[0], destino[1]);
+    else selecionar(destino[0], destino[1]);
     return true;
   }
 
   function handleTableKeyDown(e: React.KeyboardEvent) {
     if (teclaDePlanilha(e)) return;
+    // No modo planilha, Ctrl+C / Ctrl+V seguem para os eventos `copy` e
+    // `paste` do navegador (ver acima). Um `preventDefault` aqui os cancelaria.
+    if (modoPlanilha) return;
     if (!focusedCell) return;
     const col = columns.find((c) => c.id === focusedCell.colId);
     if (!col) return;
@@ -1998,6 +3264,80 @@ export function DataTable<T>({
           }
         />
       )}
+      {/* FILTROS E OCULTAS (1.1.7): cada filtro vira uma etiqueta que diz O
+          QUE está filtrado — o funil no cabeçalho diz ONDE. Clicar na etiqueta
+          abre o filtro da coluna; o ✕ tira só aquele filtro. */}
+      {(filtrosAtivos.length > 0 || (ocultas?.length ?? 0) > 0) && (
+        <div
+          className="flex shrink-0 flex-wrap items-center gap-1.5 rounded-xl border border-[var(--vidro-borda)] bg-[var(--vidro-cartao)] px-2 py-1.5 text-[11px]"
+          data-barra-filtros
+        >
+          {filtrosAtivos.map(({ col, f, visivel }) => (
+            <span
+              key={col.id}
+              className="inline-flex max-w-[28rem] items-center gap-1 rounded-full bg-primary/10 py-0.5 pr-0.5 pl-2 font-medium text-primary"
+              data-etiqueta-filtro={col.id}
+            >
+              <Filter className="h-3 w-3 shrink-0 fill-current" />
+              <button
+                type="button"
+                className="min-w-0 truncate hover:underline disabled:no-underline"
+                title={
+                  visivel
+                    ? `${resumoDoFiltro(col, f)} — clique para alterar`
+                    : `${resumoDoFiltro(col, f)} — a coluna está oculta`
+                }
+                disabled={!visivel}
+                onClick={() => abrirFiltro(col.id)}
+              >
+                {resumoDoFiltro(col, f)}
+              </button>
+              <button
+                type="button"
+                className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-background/80 text-muted-foreground hover:text-foreground"
+                aria-label={`Tirar o filtro de ${col.header}`}
+                onClick={() => {
+                  setFilters((p) => ({ ...p, [col.id]: undefined }));
+                  setPage(0);
+                }}
+              >
+                <X className="h-2.5 w-2.5" />
+              </button>
+            </span>
+          ))}
+          {(ocultas?.length ?? 0) > 0 && (
+            <span
+              className="inline-flex items-center gap-1 rounded-full bg-muted py-0.5 pr-1 pl-2 text-muted-foreground"
+              title={(ocultas ?? []).map(nomeDaColuna).join(", ")}
+              data-etiqueta-ocultas
+            >
+              <EyeOff className="h-3 w-3" />
+              {ocultas!.length === 1
+                ? "1 coluna oculta por você"
+                : `${ocultas!.length} colunas ocultas por você`}
+              <button
+                type="button"
+                className="ml-1 rounded-full px-1.5 font-medium text-primary hover:underline"
+                onClick={() => onOcultasChange?.([])}
+              >
+                Reexibir todas
+              </button>
+            </span>
+          )}
+          {filtrosAtivos.length > 1 && (
+            <button
+              type="button"
+              className="ml-auto rounded-full px-2 py-0.5 font-medium text-muted-foreground hover:text-foreground"
+              onClick={() => {
+                setFilters({});
+                setPage(0);
+              }}
+            >
+              Limpar todos os filtros
+            </button>
+          )}
+        </div>
+      )}
       <div
         ref={scrollRef}
         className={cn(
@@ -2022,6 +3362,8 @@ export function DataTable<T>({
             // (1,55) somaria 17px e a célula de 20px da densidade "Compacta"
             // passaria a cortar o texto.
             "caption-bottom text-[11px] leading-4",
+            // Arrastar para selecionar não pode virar seleção de TEXTO.
+            modoPlanilha && "select-none",
           )}
         >
           {/* CABEÇALHO */}
@@ -2056,323 +3398,450 @@ export function DataTable<T>({
                   />
                 </th>
               )}
-              {colsWithSticky.map(({ col, left }) => (
-                <th
-                  key={col.id}
-                  className={cn(
-                    "relative border-b px-[5px] py-1 text-left font-medium text-muted-foreground select-none transition-colors",
-                    col.sticky && "sticky z-10",
-                    onColumnReorder && !col.sticky && "cursor-grab active:cursor-grabbing",
-                    dragOverCol === col.id && dragColRef.current !== col.id && "bg-primary/10",
-                  )}
-                  data-col-id={col.id}
-                  style={{
-                    // Largura arrastada pelo usuário vira medida EXATA (min =
-                    // width = max): só assim a coluna para de crescer com o
-                    // conteúdo e obedece ao que foi arrastado.
-                    minWidth: larguraDe(col),
-                    width: temLarguraManual(col) ? larguraDe(col) : col.grow ? "100%" : undefined,
-                    maxWidth: temLarguraManual(col) ? larguraDe(col) : undefined,
-                    left: stickyLeft(left),
-                    background: col.sticky
-                      ? fundoFixo(
-                          "var(--vidro-cabecalho-fixo)",
-                          dragOverCol === col.id &&
-                            dragColRef.current !== col.id &&
-                            "var(--primary) 10%",
-                        )
-                      : undefined,
-                  }}
-                  onPointerDown={(e) => {
-                    // Só arrasta colunas não-fixas, com botão esquerdo e quando o
-                    // gesto NÃO começa sobre um botão (ex.: filtro/ordenar fica em
-                    // <span>, não em <button>). Captura o ponteiro p/ continuar
-                    // recebendo move/up mesmo fora da célula.
-                    if (!onColumnReorder || col.sticky || e.button !== 0) return;
-                    if ((e.target as HTMLElement).closest("button")) return;
-                    dragColRef.current = col.id;
-                    dragStartXRef.current = e.clientX;
-                    draggingRef.current = false;
-                    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                  }}
-                  onPointerMove={(e) => {
-                    if (!onColumnReorder || dragColRef.current == null) return;
-                    if (!draggingRef.current) {
-                      if (Math.abs(e.clientX - dragStartXRef.current) < 5) return;
-                      draggingRef.current = true; // virou arrasto
+              {colsWithSticky.map(({ col, left }, ci) => {
+                // Coluna com filtro (1.1.7): fundo, sublinhado e funil cheio
+                // com o número de condições — antes só o funil de 12px mudava
+                // de cor, e passava despercebido.
+                const filtrada = !!filters[col.id];
+                // Coluna inteira selecionada (clique no cabeçalho), ou coluna
+                // que a seleção de células atravessa — o Excel acende as duas.
+                const inteira = !!colsSel?.includes(col.id);
+                const cruzada = !inteira && totalNaFaixa > 1 && colsDaFaixa.has(ci);
+                const tom = inteira
+                  ? "var(--primary) 22%"
+                  : filtrada
+                    ? "var(--primary) 12%"
+                    : cruzada
+                      ? "var(--primary) 7%"
+                      : dragOverCol === col.id && dragColRef.current !== col.id
+                        ? "var(--primary) 10%"
+                        : false;
+                const ocultasAqui = marcasOcultas.antes.get(col.id);
+                const ocultasNoFim =
+                  ci === columns.length - 1 && marcasOcultas.fim.length ? marcasOcultas.fim : null;
+                return (
+                  <th
+                    key={col.id}
+                    className={cn(
+                      "group/cab relative border-b px-[5px] py-1 text-left font-medium text-muted-foreground select-none transition-colors",
+                      col.sticky && "sticky z-10",
+                      onColumnReorder && !col.sticky && "cursor-grab active:cursor-grabbing",
+                      filtrada && "text-primary shadow-[inset_0_-2px_0_var(--primary)]",
+                      inteira && "text-foreground",
+                    )}
+                    data-col-id={col.id}
+                    data-coluna-filtrada={filtrada ? "1" : undefined}
+                    data-coluna-selecionada={inteira ? "1" : undefined}
+                    onContextMenu={
+                      modoPlanilha
+                        ? (e) => {
+                            e.preventDefault();
+                            if (!colsSel?.includes(col.id))
+                              selecionarColuna(col.id, {
+                                ctrlKey: false,
+                                metaKey: false,
+                                shiftKey: false,
+                              });
+                            setMenu({ x: e.clientX, y: e.clientY, tipo: "coluna" });
+                          }
+                        : undefined
                     }
-                    const target = colIdAtX(e.clientX);
-                    setDragOverCol(target && target !== dragColRef.current ? target : null);
-                  }}
-                  onPointerUp={(e) => {
-                    const from = dragColRef.current;
-                    (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
-                    if (onColumnReorder && draggingRef.current && from) {
-                      const target = colIdAtX(e.clientX);
-                      if (target && target !== from) {
-                        onColumnReorder(from, target);
-                        didDragRef.current = true; // não deixa o clique ordenar
+                    style={{
+                      // Largura arrastada pelo usuário vira medida EXATA (min =
+                      // width = max): só assim a coluna para de crescer com o
+                      // conteúdo e obedece ao que foi arrastado.
+                      minWidth: larguraDe(col),
+                      width: temLarguraManual(col) ? larguraDe(col) : col.grow ? "100%" : undefined,
+                      maxWidth: temLarguraManual(col) ? larguraDe(col) : undefined,
+                      left: stickyLeft(left),
+                      // Sempre OPACO e por `style` (ver `fundoFixo`): o cabeçalho é
+                      // fixo e as linhas rolam por baixo dele.
+                      background:
+                        col.sticky || tom
+                          ? fundoFixo("var(--vidro-cabecalho-fixo)", tom)
+                          : undefined,
+                    }}
+                    onPointerDown={(e) => {
+                      // Só arrasta colunas não-fixas, com botão esquerdo e quando o
+                      // gesto NÃO começa sobre um botão (ex.: filtro/ordenar fica em
+                      // <span>, não em <button>).
+                      if (!onColumnReorder || col.sticky || e.button !== 0) return;
+                      if ((e.target as HTMLElement).closest("button")) return;
+                      dragColRef.current = col.id;
+                      dragStartXRef.current = e.clientX;
+                      draggingRef.current = false;
+                      // A captura do ponteiro só começa quando o gesto VIRA
+                      // arrasto (ver `onPointerMove`). Capturar já aqui fazia o
+                      // clique cair no <th>, e não no rótulo — e o clique que
+                      // seleciona a coluna (1.1.7) nunca chegava a ele.
+                    }}
+                    onPointerMove={(e) => {
+                      if (!onColumnReorder || dragColRef.current == null) return;
+                      if (!draggingRef.current) {
+                        if (Math.abs(e.clientX - dragStartXRef.current) < 5) return;
+                        draggingRef.current = true; // virou arrasto
+                        // Daqui em diante, move/up chegam mesmo fora da célula.
+                        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
                       }
-                    }
-                    dragColRef.current = null;
-                    draggingRef.current = false;
-                    setDragOverCol(null);
-                  }}
-                  onPointerCancel={() => {
-                    dragColRef.current = null;
-                    draggingRef.current = false;
-                    setDragOverCol(null);
-                  }}
-                >
-                  <div className="flex items-center gap-1">
-                    {/* Disparo da ordenação é um <span role="button"> em vez de
+                      const target = colIdAtX(e.clientX);
+                      setDragOverCol(target && target !== dragColRef.current ? target : null);
+                    }}
+                    onPointerUp={(e) => {
+                      const from = dragColRef.current;
+                      (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+                      if (onColumnReorder && draggingRef.current && from) {
+                        const target = colIdAtX(e.clientX);
+                        if (target && target !== from) {
+                          onColumnReorder(from, target);
+                          didDragRef.current = true; // não deixa o clique ordenar
+                        }
+                      }
+                      dragColRef.current = null;
+                      draggingRef.current = false;
+                      setDragOverCol(null);
+                    }}
+                    onPointerCancel={() => {
+                      dragColRef.current = null;
+                      draggingRef.current = false;
+                      setDragOverCol(null);
+                    }}
+                  >
+                    <div className="flex items-center gap-1">
+                      {/* Disparo da ordenação é um <span role="button"> em vez de
                         <button>: o Chrome NÃO inicia o drag nativo do <th> quando
                         o gesto começa sobre um controle de formulário (button/
                         input). Como este elemento ocupa a célula inteira (flex-1),
                         usar <button> matava o arrastar-para-reordenar colunas. O
                         span preserva clicar-para-ordenar e acessibilidade por
                         teclado sem engolir o drag. */}
-                    <span
-                      role="button"
-                      tabIndex={0}
-                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 truncate text-left hover:text-foreground"
-                      onClick={() => {
-                        // Suprime o clique-ordenar que o navegador dispara logo
-                        // após concluir um arrasto de reordenação.
-                        if (didDragRef.current) {
-                          didDragRef.current = false;
-                          return;
-                        }
-                        setSort((prev) => {
-                          if (prev.id !== col.id) return { id: col.id, dir: "asc" };
-                          if (prev.dir === "asc") return { id: col.id, dir: "desc" };
-                          return { id: "", dir: null };
-                        });
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key !== "Enter" && e.key !== " ") return;
-                        e.preventDefault();
-                        setSort((prev) => {
-                          if (prev.id !== col.id) return { id: col.id, dir: "asc" };
-                          if (prev.dir === "asc") return { id: col.id, dir: "desc" };
-                          return { id: "", dir: null };
-                        });
-                      }}
-                      title={col.tooltip ?? col.header}
-                    >
-                      <span className="truncate">{col.header}</span>
-                      {col.computed &&
-                        (col.explicacao ? (
-                          <HoverCard openDelay={150} closeDelay={80}>
-                            <HoverCardTrigger asChild>
-                              {/* O clique no ícone NÃO propaga: o <span> que o
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 truncate text-left hover:text-foreground"
+                        onClick={(e) => {
+                          // Suprime o clique que o navegador dispara logo após
+                          // concluir um arrasto de reordenação.
+                          if (didDragRef.current) {
+                            didDragRef.current = false;
+                            return;
+                          }
+                          // Modo planilha (1.1.7): o clique SELECIONA a coluna,
+                          // como no Excel. Ordenar foi para a setinha ao lado.
+                          if (modoPlanilha) {
+                            selecionarColuna(col.id, e);
+                            return;
+                          }
+                          setSort((prev) => {
+                            if (prev.id !== col.id) return { id: col.id, dir: "asc" };
+                            if (prev.dir === "asc") return { id: col.id, dir: "desc" };
+                            return { id: "", dir: null };
+                          });
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key !== "Enter" && e.key !== " ") return;
+                          e.preventDefault();
+                          if (modoPlanilha) {
+                            selecionarColuna(col.id, e);
+                            return;
+                          }
+                          setSort((prev) => {
+                            if (prev.id !== col.id) return { id: col.id, dir: "asc" };
+                            if (prev.dir === "asc") return { id: col.id, dir: "desc" };
+                            return { id: "", dir: null };
+                          });
+                        }}
+                        title={col.tooltip ?? col.header}
+                      >
+                        <span className="truncate">{col.header}</span>
+                        {col.computed &&
+                          (col.explicacao ? (
+                            <HoverCard openDelay={150} closeDelay={80}>
+                              <HoverCardTrigger asChild>
+                                {/* O clique no ícone NÃO propaga: o <span> que o
                                   envolve ordena a coluna, e quem só quer ler a
                                   fórmula não espera reordenar a grade. */}
+                                <span
+                                  className="inline-flex shrink-0 cursor-help"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <Calculator
+                                    className="h-3 w-3 text-blue-600 dark:text-blue-400"
+                                    aria-label={`Como se calcula: ${col.explicacao.titulo}`}
+                                  />
+                                </span>
+                              </HoverCardTrigger>
+                              <HoverCardContent
+                                align="start"
+                                sideOffset={8}
+                                collisionPadding={16}
+                                // Largura fluida com teto: nunca ultrapassa a
+                                // janela, então o cartão não é cortado pela borda
+                                // da tela nas colunas mais à direita da grade.
+                                className="w-[min(30rem,calc(100vw-2rem))] p-0 text-xs font-normal"
+                              >
+                                <div className="flex items-start gap-2 border-b bg-muted/40 px-3.5 py-2.5">
+                                  <Calculator className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                                  <div className="min-w-0">
+                                    <p className="text-sm leading-tight font-semibold">
+                                      {col.explicacao.titulo}
+                                    </p>
+                                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                      Calculado pelo sistema · somente leitura
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="space-y-3 px-3.5 py-3">
+                                  <div>
+                                    <p className="mb-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+                                      Cálculo
+                                    </p>
+                                    <div className="rounded-md border-l-2 border-l-blue-500/60 bg-muted/60 px-2.5 py-2 font-mono text-[11px] leading-[1.6]">
+                                      {col.explicacao.formula}
+                                    </div>
+                                  </div>
+
+                                  {!!col.explicacao.condicoes?.length && (
+                                    <div>
+                                      <p className="mb-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+                                        Condições
+                                      </p>
+                                      <ul className="space-y-1">
+                                        {col.explicacao.condicoes.map((c) => (
+                                          <li key={c} className="flex gap-2 leading-snug">
+                                            <span
+                                              aria-hidden
+                                              className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-muted-foreground/60"
+                                            />
+                                            <span className="min-w-0">{c}</span>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+
+                                  {col.explicacao.nota && (
+                                    <p className="leading-snug text-muted-foreground italic">
+                                      {col.explicacao.nota}
+                                    </p>
+                                  )}
+                                </div>
+
+                                {onExplicarCelula && (
+                                  <p className="border-t bg-muted/30 px-3.5 py-2 text-[11px] leading-snug text-muted-foreground">
+                                    Clique numa célula desta coluna para ver o cálculo com os
+                                    números da linha.
+                                  </p>
+                                )}
+                              </HoverCardContent>
+                            </HoverCard>
+                          ) : (
+                            <Calculator
+                              className="shrink-0 h-3 w-3 text-blue-600 dark:text-blue-400"
+                              aria-label="Campo calculado pelo sistema"
+                            />
+                          ))}
+                        {/* De ONDE vem o dado. A coluna calculada já explica a
+                          fórmula no ícone azul; esta é a procedência das demais
+                          — que é o que o usuário pergunta diante de uma grade
+                          com quase cem colunas. */}
+                        {!col.computed && col.origem && (
+                          <HoverCard openDelay={150} closeDelay={80}>
+                            <HoverCardTrigger asChild>
                               <span
                                 className="inline-flex shrink-0 cursor-help"
                                 onClick={(e) => e.stopPropagation()}
                               >
-                                <Calculator
-                                  className="h-3 w-3 text-blue-600 dark:text-blue-400"
-                                  aria-label={`Como se calcula: ${col.explicacao.titulo}`}
+                                <Info
+                                  className="h-3 w-3 text-muted-foreground/70"
+                                  aria-label={`De onde vem: ${col.header}`}
                                 />
                               </span>
                             </HoverCardTrigger>
                             <HoverCardContent
                               align="start"
                               sideOffset={8}
-                              collisionPadding={16}
-                              // Largura fluida com teto: nunca ultrapassa a
-                              // janela, então o cartão não é cortado pela borda
-                              // da tela nas colunas mais à direita da grade.
-                              className="w-[min(30rem,calc(100vw-2rem))] p-0 text-xs font-normal"
+                              className="w-[min(24rem,calc(100vw-2rem))] p-0 text-xs font-normal"
                             >
                               <div className="flex items-start gap-2 border-b bg-muted/40 px-3.5 py-2.5">
-                                <Calculator className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                                 <div className="min-w-0">
                                   <p className="text-sm leading-tight font-semibold">
-                                    {col.explicacao.titulo}
+                                    {col.header}
                                   </p>
                                   <p className="mt-0.5 text-[11px] text-muted-foreground">
-                                    Calculado pelo sistema · somente leitura
+                                    Origem do dado
                                   </p>
                                 </div>
                               </div>
-
-                              <div className="space-y-3 px-3.5 py-3">
-                                <div>
-                                  <p className="mb-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
-                                    Cálculo
-                                  </p>
-                                  <div className="rounded-md border-l-2 border-l-blue-500/60 bg-muted/60 px-2.5 py-2 font-mono text-[11px] leading-[1.6]">
-                                    {col.explicacao.formula}
-                                  </div>
-                                </div>
-
-                                {!!col.explicacao.condicoes?.length && (
-                                  <div>
-                                    <p className="mb-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
-                                      Condições
-                                    </p>
-                                    <ul className="space-y-1">
-                                      {col.explicacao.condicoes.map((c) => (
-                                        <li key={c} className="flex gap-2 leading-snug">
-                                          <span
-                                            aria-hidden
-                                            className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-muted-foreground/60"
-                                          />
-                                          <span className="min-w-0">{c}</span>
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  </div>
-                                )}
-
-                                {col.explicacao.nota && (
-                                  <p className="leading-snug text-muted-foreground italic">
-                                    {col.explicacao.nota}
-                                  </p>
-                                )}
-                              </div>
-
-                              {onExplicarCelula && (
-                                <p className="border-t bg-muted/30 px-3.5 py-2 text-[11px] leading-snug text-muted-foreground">
-                                  Clique numa célula desta coluna para ver o cálculo com os números
-                                  da linha.
-                                </p>
-                              )}
+                              <p className="px-3.5 py-2.5 leading-snug">{col.origem}</p>
                             </HoverCardContent>
                           </HoverCard>
-                        ) : (
-                          <Calculator
-                            className="shrink-0 h-3 w-3 text-blue-600 dark:text-blue-400"
-                            aria-label="Campo calculado pelo sistema"
-                          />
-                        ))}
-                      {/* De ONDE vem o dado. A coluna calculada já explica a
-                          fórmula no ícone azul; esta é a procedência das demais
-                          — que é o que o usuário pergunta diante de uma grade
-                          com quase cem colunas. */}
-                      {!col.computed && col.origem && (
-                        <HoverCard openDelay={150} closeDelay={80}>
-                          <HoverCardTrigger asChild>
-                            <span
-                              className="inline-flex shrink-0 cursor-help"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <Info
-                                className="h-3 w-3 text-muted-foreground/70"
-                                aria-label={`De onde vem: ${col.header}`}
-                              />
-                            </span>
-                          </HoverCardTrigger>
-                          <HoverCardContent
-                            align="start"
-                            sideOffset={8}
-                            className="w-[min(24rem,calc(100vw-2rem))] p-0 text-xs font-normal"
-                          >
-                            <div className="flex items-start gap-2 border-b bg-muted/40 px-3.5 py-2.5">
-                              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                              <div className="min-w-0">
-                                <p className="text-sm leading-tight font-semibold">{col.header}</p>
-                                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                                  Origem do dado
-                                </p>
-                              </div>
-                            </div>
-                            <p className="px-3.5 py-2.5 leading-snug">{col.origem}</p>
-                          </HoverCardContent>
-                        </HoverCard>
+                        )}
+                        {!modoPlanilha && sort.id === col.id && sort.dir === "asc" && (
+                          <ArrowUp className="shrink-0 h-3 w-3" />
+                        )}
+                        {!modoPlanilha && sort.id === col.id && sort.dir === "desc" && (
+                          <ArrowDown className="shrink-0 h-3 w-3" />
+                        )}
+                      </span>
+                      {modoPlanilha && (
+                        // ORDENAR no modo planilha: setinha que aparece ao
+                        // passar o mouse e fica fixa com a coluna ordenada.
+                        // Mesmo ciclo do clique de antes: crescente → decrescente
+                        // → sem ordem.
+                        <button
+                          type="button"
+                          className={cn(
+                            "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-muted",
+                            sort.id === col.id && sort.dir
+                              ? "text-primary"
+                              : "opacity-0 group-hover/cab:opacity-100 focus-visible:opacity-100",
+                          )}
+                          aria-label={
+                            sort.id === col.id && sort.dir === "asc"
+                              ? `${col.header}: ordenado crescente. Clique para decrescente`
+                              : sort.id === col.id && sort.dir === "desc"
+                                ? `${col.header}: ordenado decrescente. Clique para tirar a ordem`
+                                : `Ordenar por ${col.header}`
+                          }
+                          title="Ordenar"
+                          data-ordenar-coluna={col.id}
+                          onClick={() =>
+                            setSort((prev) => {
+                              if (prev.id !== col.id) return { id: col.id, dir: "asc" };
+                              if (prev.dir === "asc") return { id: col.id, dir: "desc" };
+                              return { id: "", dir: null };
+                            })
+                          }
+                        >
+                          {sort.id === col.id && sort.dir === "asc" ? (
+                            <ArrowUp className="h-3 w-3" />
+                          ) : sort.id === col.id && sort.dir === "desc" ? (
+                            <ArrowDown className="h-3 w-3" />
+                          ) : (
+                            <ArrowUpDown className="h-3 w-3" />
+                          )}
+                        </button>
                       )}
-                      {sort.id === col.id && sort.dir === "asc" && (
-                        <ArrowUp className="shrink-0 h-3 w-3" />
-                      )}
-                      {sort.id === col.id && sort.dir === "desc" && (
-                        <ArrowDown className="shrink-0 h-3 w-3" />
-                      )}
-                    </span>
-                    <ColumnFilter
-                      column={col}
-                      value={filters[col.id]}
-                      currentSort={sort.id === col.id ? sort.dir : null}
-                      onSort={(dir) => setSort({ id: col.id, dir })}
-                      onChange={(v) => {
-                        setFilters((p) => ({ ...p, [col.id]: v }));
-                        setPage(0);
-                      }}
-                      agregado={totalizadas[col.id]}
-                      onAgregadoChange={(a) => definirAgregado(col.id, a)}
-                    />
-                  </div>
+                      <ColumnFilter
+                        column={col}
+                        value={filters[col.id]}
+                        currentSort={sort.id === col.id ? sort.dir : null}
+                        onSort={(dir) => setSort({ id: col.id, dir })}
+                        onChange={(v) => {
+                          setFilters((p) => ({ ...p, [col.id]: v }));
+                          setPage(0);
+                        }}
+                        agregado={totalizadas[col.id]}
+                        onAgregadoChange={(a) => definirAgregado(col.id, a)}
+                        carregarValores={
+                          carregarValores ? (busca) => carregarValores(col.id, busca) : undefined
+                        }
+                        aberto={filtroAberto === col.id}
+                        onAbertoChange={(o) => setFiltroAberto(o ? col.id : null)}
+                      />
+                    </div>
 
-                  {/* ALÇA DE REDIMENSIONAMENTO — borda direita do cabeçalho.
+                    {/* COLUNAS OCULTAS POR VOCÊ (1.1.7): a faixa dupla na borda
+                      esquerda diz que há colunas escondidas ali, e o clique as
+                      traz de volta — como a linha dupla do Excel. */}
+                    {ocultasAqui && (
+                      <button
+                        type="button"
+                        className="absolute top-0 -left-[3px] z-30 h-full w-[6px] cursor-pointer bg-[repeating-linear-gradient(90deg,var(--primary)_0_1.5px,transparent_1.5px_3.5px)] opacity-70 hover:opacity-100"
+                        title={`${ocultasAqui.length} coluna(s) oculta(s) aqui: ${ocultasAqui.map(nomeDaColuna).join(", ")}. Clique para reexibir.`}
+                        aria-label={`Reexibir ${ocultasAqui.length} coluna(s) oculta(s)`}
+                        data-marca-ocultas
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          reexibir(ocultasAqui);
+                        }}
+                      />
+                    )}
+                    {ocultasNoFim && (
+                      <button
+                        type="button"
+                        className="absolute top-0 right-1.5 z-30 h-full w-[6px] cursor-pointer bg-[repeating-linear-gradient(90deg,var(--primary)_0_1.5px,transparent_1.5px_3.5px)] opacity-70 hover:opacity-100"
+                        title={`${ocultasNoFim.length} coluna(s) oculta(s) depois desta: ${ocultasNoFim.map(nomeDaColuna).join(", ")}. Clique para reexibir.`}
+                        aria-label={`Reexibir ${ocultasNoFim.length} coluna(s) oculta(s)`}
+                        data-marca-ocultas
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          reexibir(ocultasNoFim);
+                        }}
+                      />
+                    )}
+
+                    {/* ALÇA DE REDIMENSIONAMENTO — borda direita do cabeçalho.
                       `stopPropagation` no pointerdown é o que impede o gesto de
                       virar um arrasto de REORDENAÇÃO de coluna, que escuta no
                       mesmo <th>. */}
-                  <span
-                    role="separator"
-                    aria-orientation="vertical"
-                    aria-label={`Ajustar largura da coluna ${col.header}`}
-                    className={cn(
-                      "absolute top-0 right-0 z-20 h-full w-1.5 cursor-col-resize touch-none",
-                      "hover:bg-primary/40 active:bg-primary/60",
-                      arrastando?.colId === col.id && "bg-primary/60",
-                    )}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      e.preventDefault();
-                      const inicioX = e.clientX;
-                      const alvo = e.currentTarget;
-                      // Parte da largura RENDERIZADA, não da declarada: sem
-                      // largura manual a coluna costuma estar mais larga que o
-                      // `col.width` (o `minWidth` é um piso, e a tabela estica
-                      // com o conteúdo). Partir da declarada faria a coluna
-                      // saltar para trás no primeiro pixel de arraste.
-                      const th = alvo.closest("th");
-                      const inicioW = th
-                        ? Math.round(th.getBoundingClientRect().width)
-                        : larguraDe(col);
-                      alvo.setPointerCapture(e.pointerId);
-                      const mover = (ev: PointerEvent) => {
-                        const w = Math.min(
-                          LARGURA_MAX,
-                          Math.max(LARGURA_MIN, inicioW + (ev.clientX - inicioX)),
-                        );
-                        setArrastando({ colId: col.id, largura: w });
-                      };
-                      const soltar = (ev: PointerEvent) => {
-                        alvo.releasePointerCapture?.(ev.pointerId);
-                        alvo.removeEventListener("pointermove", mover);
-                        alvo.removeEventListener("pointerup", soltar);
-                        alvo.removeEventListener("pointercancel", soltar);
-                        const w = Math.min(
-                          LARGURA_MAX,
-                          Math.max(LARGURA_MIN, inicioW + (ev.clientX - inicioX)),
-                        );
-                        setArrastando(null);
-                        // Só grava se de fato mudou: um clique seco na alça não
-                        // deve criar preferência para a coluna.
-                        if (w !== inicioW) {
-                          gravarLarguras({ ...(larguras ?? {}), [col.id]: w });
-                        }
-                      };
-                      alvo.addEventListener("pointermove", mover);
-                      alvo.addEventListener("pointerup", soltar);
-                      alvo.addEventListener("pointercancel", soltar);
-                    }}
-                    onDoubleClick={(e) => {
-                      // Duplo clique devolve a largura original da coluna.
-                      e.stopPropagation();
-                      // Sem largura ajustada não há o que devolver — e gravar
-                      // "nada mudou" pediria visão nova numa visão do sistema.
-                      if (larguras?.[col.id] == null) return;
-                      const { [col.id]: _removida, ...resto } = larguras ?? {};
-                      void _removida;
-                      gravarLarguras(resto);
-                    }}
-                  />
-                </th>
-              ))}
+                    <span
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label={`Ajustar largura da coluna ${col.header}`}
+                      className={cn(
+                        "absolute top-0 right-0 z-20 h-full w-1.5 cursor-col-resize touch-none",
+                        "hover:bg-primary/40 active:bg-primary/60",
+                        arrastando?.colId === col.id && "bg-primary/60",
+                      )}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        const inicioX = e.clientX;
+                        const alvo = e.currentTarget;
+                        // Parte da largura RENDERIZADA, não da declarada: sem
+                        // largura manual a coluna costuma estar mais larga que o
+                        // `col.width` (o `minWidth` é um piso, e a tabela estica
+                        // com o conteúdo). Partir da declarada faria a coluna
+                        // saltar para trás no primeiro pixel de arraste.
+                        const th = alvo.closest("th");
+                        const inicioW = th
+                          ? Math.round(th.getBoundingClientRect().width)
+                          : larguraDe(col);
+                        alvo.setPointerCapture(e.pointerId);
+                        const mover = (ev: PointerEvent) => {
+                          const w = Math.min(
+                            LARGURA_MAX,
+                            Math.max(LARGURA_MIN, inicioW + (ev.clientX - inicioX)),
+                          );
+                          setArrastando({ colId: col.id, largura: w });
+                        };
+                        const soltar = (ev: PointerEvent) => {
+                          alvo.releasePointerCapture?.(ev.pointerId);
+                          alvo.removeEventListener("pointermove", mover);
+                          alvo.removeEventListener("pointerup", soltar);
+                          alvo.removeEventListener("pointercancel", soltar);
+                          const w = Math.min(
+                            LARGURA_MAX,
+                            Math.max(LARGURA_MIN, inicioW + (ev.clientX - inicioX)),
+                          );
+                          setArrastando(null);
+                          // Só grava se de fato mudou: um clique seco na alça não
+                          // deve criar preferência para a coluna.
+                          if (w !== inicioW) {
+                            gravarLarguras({ ...(larguras ?? {}), [col.id]: w });
+                          }
+                        };
+                        alvo.addEventListener("pointermove", mover);
+                        alvo.addEventListener("pointerup", soltar);
+                        alvo.addEventListener("pointercancel", soltar);
+                      }}
+                      onDoubleClick={(e) => {
+                        // Duplo clique devolve a largura original da coluna.
+                        e.stopPropagation();
+                        // Sem largura ajustada não há o que devolver — e gravar
+                        // "nada mudou" pediria visão nova numa visão do sistema.
+                        if (larguras?.[col.id] == null) return;
+                        const { [col.id]: _removida, ...resto } = larguras ?? {};
+                        void _removida;
+                        gravarLarguras(resto);
+                      }}
+                    />
+                  </th>
+                );
+              })}
             </tr>
           </thead>
 
@@ -2447,8 +3916,12 @@ export function DataTable<T>({
                       />
                     </td>
                   )}
-                  {colsWithSticky.map(({ col, left }) => {
+                  {colsWithSticky.map(({ col, left }, ci) => {
                     const v = col.accessor(row);
+                    // Na seleção de intervalo (1.1.7) — a célula ativa fica de
+                    // fora do tom, como no Excel: ela tem o anel.
+                    const naSelecao = naFaixa(idx, ci);
+                    const moldura = sombraDaMoldura(idx, ci);
                     const isEditing = editingCell?.rowId === rid && editingCell?.colId === col.id;
                     const isFocused = focusedCell?.rowId === rid && focusedCell?.colId === col.id;
                     const isSalvando = salvando.has(chaveCelula(rid, col.id));
@@ -2493,7 +3966,9 @@ export function DataTable<T>({
                           // em andamento, e prometer "salvo" antes da hora seria
                           // pior que não dizer nada.
                           isSalvando && "bg-primary/5 ring-1 ring-inset ring-primary/30",
+                          naSelecao && !isFocused && !col.sticky && "bg-primary/10",
                         )}
+                        data-na-selecao={naSelecao ? "1" : undefined}
                         // O nome só aparece quando se PERGUNTA (passar o
                         // mouse): na célula fica apenas a borda fina. No modo
                         // planilha a dica traz também o valor com todas as
@@ -2521,7 +3996,9 @@ export function DataTable<T>({
                           background: col.sticky
                             ? fundoFixo(
                                 "var(--card)",
-                                (isSalvando || isSelected) && "var(--primary) 5%",
+                                naSelecao && !isFocused
+                                  ? "var(--primary) 10%"
+                                  : (isSalvando || isSelected) && "var(--primary) 5%",
                               )
                             : undefined,
                           // A cor de quem ocupa entra por `style`, e não por
@@ -2532,19 +4009,73 @@ export function DataTable<T>({
                           // Só a borda de 1 px, sem fundo nem etiqueta: a
                           // presença marca o lugar sem disputar atenção com o
                           // valor da célula.
-                          ...(ocupante
-                            ? { boxShadow: `inset 0 0 0 1px ${presenca!.corDe(ocupante.userId)}` }
+                          // A moldura do bloco copiado também é sombra por
+                          // dentro, e soma com a de quem ocupa a célula.
+                          ...(ocupante || moldura
+                            ? {
+                                boxShadow: [
+                                  ocupante
+                                    ? `inset 0 0 0 1px ${presenca!.corDe(ocupante.userId)}`
+                                    : "",
+                                  moldura ?? "",
+                                ]
+                                  .filter(Boolean)
+                                  .join(", "),
+                              }
                             : null),
                         }}
+                        onPointerDown={
+                          modoPlanilha
+                            ? (e) => {
+                                if (e.button !== 0 || isEditing) return;
+                                // Shift+clique estende a seleção a partir da
+                                // célula ativa; o clique simples começa outra
+                                // e, arrastando, ela cresce até onde o mouse for.
+                                if (e.shiftKey && focusedCell) {
+                                  setColsSel(null);
+                                  setExtremo({ rowId: rid, colId: col.id });
+                                  return;
+                                }
+                                setFocusedCell({ rowId: rid, colId: col.id });
+                                setExtremo(null);
+                                setColsSel(null);
+                                arrastandoSelRef.current = true;
+                              }
+                            : undefined
+                        }
+                        onPointerEnter={
+                          modoPlanilha
+                            ? (e) => {
+                                if (!arrastandoSelRef.current || e.buttons !== 1) return;
+                                setExtremo({ rowId: rid, colId: col.id });
+                              }
+                            : undefined
+                        }
+                        onContextMenu={
+                          modoPlanilha
+                            ? (e) => {
+                                e.preventDefault();
+                                // Botão direito FORA da seleção seleciona a
+                                // célula; dentro, mantém a seleção para copiar.
+                                if (!naSelecao && !isFocused) {
+                                  setFocusedCell({ rowId: rid, colId: col.id });
+                                  setExtremo(null);
+                                  setColsSel(null);
+                                }
+                                scrollRef.current?.focus({ preventScroll: true });
+                                setMenu({ x: e.clientX, y: e.clientY, tipo: "celula" });
+                              }
+                            : undefined
+                        }
                         onClick={(e) => {
-                          // Always set focused cell on click
-                          setFocusedCell({ rowId: rid, colId: col.id });
-                          // Modo planilha: o clique só SELECIONA. Editar é
+                          // Modo planilha: o clique só SELECIONA (quem selecionou
+                          // foi o `pointerdown`, que conhece o Shift). Editar é
                           // duplo clique, F2 ou a barra de valor.
                           if (modoPlanilha) {
                             e.stopPropagation();
                             return;
                           }
+                          setFocusedCell({ rowId: rid, colId: col.id });
                           // Ocupada por outra pessoa: o editor não abre. O
                           // clique ainda FOCA a célula, para copiar o valor e
                           // navegar com o teclado continuarem funcionando —
@@ -2771,6 +4302,26 @@ export function DataTable<T>({
               ))}
             </PopoverContent>
           </Popover>
+
+          {/* Barra de status da seleção, como a do Excel (1.1.7). */}
+          {estatisticas && (
+            <span className="tabular-nums text-muted-foreground" data-status-selecao>
+              Contagem:{" "}
+              <b className="text-foreground">{estatisticas.contagem.toLocaleString("pt-BR")}</b>
+              {estatisticas.numeros > 0 && (
+                <>
+                  {" · "}Soma:{" "}
+                  <b className="text-foreground">
+                    {estatisticas.soma.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}
+                  </b>
+                  {" · "}Média:{" "}
+                  <b className="text-foreground">
+                    {estatisticas.media.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}
+                  </b>
+                </>
+              )}
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2">
           {Object.values(filters).some(Boolean) && (
@@ -2806,6 +4357,149 @@ export function DataTable<T>({
           </Button>
         </div>
       </div>
+
+      {/* MENU DO BOTÃO DIREITO (1.1.7). Fixo na posição do clique e preso
+          dentro da janela. */}
+      {menu && (
+        <div
+          role="menu"
+          data-menu-grade
+          className="fixed z-50 w-60 rounded-lg border bg-popover p-1 text-xs text-popover-foreground shadow-lg"
+          style={{
+            left: Math.min(menu.x, window.innerWidth - 248),
+            top: Math.min(menu.y, window.innerHeight - 320),
+          }}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          {(() => {
+            const item = (
+              rotulo: React.ReactNode,
+              acao: (() => void) | null,
+              atalho?: string,
+              icone?: React.ReactNode,
+            ) => (
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!acao}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-muted disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent"
+                onClick={() => {
+                  setMenu(null);
+                  acao?.();
+                }}
+              >
+                <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center text-muted-foreground">
+                  {icone}
+                </span>
+                <span className="flex-1">{rotulo}</span>
+                {atalho && (
+                  <span className="font-mono text-[10px] text-muted-foreground">{atalho}</span>
+                )}
+              </button>
+            );
+            const sep = <div className="my-1 border-t" />;
+            const sel = colunasDoMenu();
+            const voltar = ocultasDoMenu();
+            const colUnica = sel.length === 1 ? sel[0] : null;
+            return (
+              <>
+                {item("Copiar", copiarPeloMenu, "Ctrl+C", <Copy className="h-3 w-3" />)}
+                {item(
+                  <span>
+                    Colar <span className="text-muted-foreground">(use o teclado)</span>
+                  </span>,
+                  null,
+                  "Ctrl+V",
+                )}
+                {sep}
+                {item(
+                  "Desfazer",
+                  desfazerRef.current.length ? () => void voltarAcao("desfazer") : null,
+                  "Ctrl+Z",
+                )}
+                {item(
+                  "Refazer",
+                  refazerRef.current.length ? () => void voltarAcao("refazer") : null,
+                  "Ctrl+Y",
+                )}
+                {menu.tipo === "coluna" && onOcultasChange && (
+                  <>
+                    {sep}
+                    {item(
+                      sel.length > 1 ? `Ocultar ${sel.length} colunas` : "Ocultar coluna",
+                      ocultarSelecionadas,
+                      undefined,
+                      <EyeOff className="h-3 w-3" />,
+                    )}
+                    {item(
+                      voltar.length
+                        ? `Reexibir ${voltar.length === 1 ? "1 coluna" : `${voltar.length} colunas`}`
+                        : "Reexibir",
+                      voltar.length ? () => reexibir(voltar) : null,
+                      undefined,
+                      <Eye className="h-3 w-3" />,
+                    )}
+                    {(ocultas?.length ?? 0) > 0 &&
+                      item(`Reexibir todas as ocultas (${ocultas!.length})`, () =>
+                        onOcultasChange([]),
+                      )}
+                  </>
+                )}
+                {menu.tipo === "coluna" && colUnica && (
+                  <>
+                    {sep}
+                    {item(
+                      "Ordenar crescente",
+                      () => setSort({ id: colUnica, dir: "asc" }),
+                      undefined,
+                      <ArrowUp className="h-3 w-3" />,
+                    )}
+                    {item(
+                      "Ordenar decrescente",
+                      () => setSort({ id: colUnica, dir: "desc" }),
+                      undefined,
+                      <ArrowDown className="h-3 w-3" />,
+                    )}
+                    {item(
+                      "Filtrar…",
+                      () => abrirFiltro(colUnica),
+                      undefined,
+                      <Filter className="h-3 w-3" />,
+                    )}
+                    {filters[colUnica] &&
+                      item("Tirar o filtro desta coluna", () => {
+                        setFilters((p) => ({ ...p, [colUnica]: undefined }));
+                        setPage(0);
+                      })}
+                  </>
+                )}
+              </>
+            );
+          })()}
+        </div>
+      )}
+
+      <AlertDialog open={!!confirmacao} onOpenChange={(o) => !o && setConfirmacao(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{confirmacao?.titulo}</AlertDialogTitle>
+            <AlertDialogDescription>{confirmacao?.texto}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const ok = confirmacao?.onOk;
+                setConfirmacao(null);
+                ok?.();
+                scrollRef.current?.focus({ preventScroll: true });
+              }}
+            >
+              {confirmacao?.acao ?? "Confirmar"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

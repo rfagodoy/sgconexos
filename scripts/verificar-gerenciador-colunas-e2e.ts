@@ -507,6 +507,9 @@ async function main() {
     await cabecalhoAlvo.getByRole("button", { name: "Filtrar" }).click();
     const popover = a.locator('[role="dialog"], [data-radix-popper-content-wrapper]').last();
     await popover.getByText("Totalizar no rodapé").waitFor({ timeout: 30_000 });
+    // Desde a 1.1.7 o bloco começa RECOLHIDO (aberto, empurrava as condições
+    // do filtro para fora da tela): abre antes de escolher.
+    await popover.getByText("Totalizar no rodapé").click();
     // Sem âncoras no padrão: cada opção é um <button> com uma caixa de seleção
     // ao lado do texto, então o conteúdo não é exatamente o rótulo.
     const opcao = popover.getByRole("button", { name: /Registros preenchidos/ }).first();

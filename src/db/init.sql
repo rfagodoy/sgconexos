@@ -19,7 +19,7 @@ BEGIN TRANSACTION;
 /* ─── SEQUENCE de ids de conexos ─────────────────────────────────────────────
    Os ids de `conexos` são inteiros sequenciais (em texto), reservados pelo
    servidor (reserveConexoIds). Substitui o `conexos_id_seq` do Postgres. */
-CREATE SEQUENCE conexos_id_seq AS BIGINT START WITH 1 INCREMENT BY 1;
+CREATE SEQUENCE conexos_id_seq AS BIGINT START WITH 1 INCREMENT BY 1 NO CACHE;
 
 /* ─── LOOKUPS (sem FKs) ──────────────────────────────────────────────────── */
 
@@ -391,6 +391,19 @@ CREATE INDEX ix_conexos_reexibicao         ON conexos (reexibicao_id);
 CREATE INDEX ix_conexos_empresa_contratada ON conexos (empresa_contratada_id);
 CREATE INDEX ix_conexos_funcao             ON conexos (funcao_id);
 CREATE INDEX ix_conexos_orcamento          ON conexos (orcamento_id);
+
+/* IDs de conexos EXCLUÍDOS — o número não volta a ser usado. A numeração da
+   importação conta estes como ocupados (src/lib/conexos/sequencia-ids.ts).
+   Ver migrations/021-conexos-excluidos.sql. */
+CREATE TABLE conexos_excluidos (
+  id           NVARCHAR(150)  NOT NULL,
+  id_numerico  BIGINT         NULL,
+  excluido_em  DATETIMEOFFSET NOT NULL CONSTRAINT df_conexos_excluidos_em DEFAULT SYSDATETIMEOFFSET(),
+  usuario      NVARCHAR(200)  NULL,
+  motivo       NVARCHAR(30)   NOT NULL
+);
+CREATE INDEX ix_conexos_excluidos_id ON conexos_excluidos (id);
+CREATE INDEX ix_conexos_excluidos_num ON conexos_excluidos (id_numerico);
 
 /* ─── AUDITORIA ──────────────────────────────────────────────────────────── */
 

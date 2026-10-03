@@ -12,6 +12,7 @@ import { gravarMapa } from "./import-resolver";
 import { decimalDaPlanilha, parseDateISO, parseNumberBR } from "./import";
 import { decimalDoBanco } from "@/lib/decimal";
 import { lerDecimal } from "@/lib/decimal-sql";
+import { alinharSequenceDeConexos } from "./sequencia-ids";
 
 /**
  * camelCase (Conexo) → coluna física, só dos campos que a importação preenche.
@@ -68,7 +69,7 @@ const CAMPO_PARA_COLUNA: Record<string, string> = {
  *   • SEM EXIBIÇÃO — existe coluna no banco, mas nenhuma tela mostra e nenhuma
  *     conta usa. É resto do desenho antigo.
  */
-const CAMPOS_RECUSADOS: Record<string, string> = {
+export const CAMPOS_RECUSADOS: Record<string, string> = {
   // Saídas do RF007 (ver CALC_PERSISTIDAS em columns-sql.ts).
   totalPagarReexibicao: "é calculado pelo sistema (RF007)",
   totalPagarVenda: "é calculado pelo sistema (RF007)",
@@ -270,20 +271,6 @@ async function reservarIds(quantidade: number): Promise<number> {
 const SO_DIGITOS = /^\d+$/;
 
 /**
- * Maior id NUMÉRICO já gravado em `conexos`.
- *
- * `TRY_CONVERT` porque a coluna é NVARCHAR: um id não numérico (que a validação
- * de hoje recusa, mas que pode existir de carga antiga) viraria NULL em vez de
- * derrubar a consulta inteira.
- */
-async function maiorIdNaTabela(): Promise<number> {
-  const row = await queryOne<{ maior: number | string | null }>(
-    `select max(try_convert(bigint, id)) as maior from conexos`,
-  );
-  return Number(row?.maior ?? 0);
-}
-
-/**
  * Garante que a sequence esteja ADIANTE de `piso`.
  *
  * ⚠️ Isto não é higiene, é o que impede uma falha adiada. Entrando o id 187593
@@ -344,12 +331,29 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
   // A guarda que existia (ver `garantirSequenceAdiante`, chamada no fim) olhava
   // só o maior id vindo da PLANILHA. Planilha sem id informado a deixava com
   // zero, e ela não fazia nada — exatamente o caso que quebrou.
-  const sequenceSincronizada = await garantirSequenceAdiante(await maiorIdNaTabela());
-  if (sequenceSincronizada) {
-    console.log(
-      `[import] sequence de conexos estava atrás da tabela; empurrada para ${sequenceSincronizada}`,
-    );
+  //
+  // 1.1.7: e não basta estar ADIANTE — tem de estar EXATAMENTE no último ID + 1
+  // (a regra do Rafael). Só empurrar para a frente deixava gasto todo número
+  // de carga desfeita, e a carga seguinte pulava a faixa. O piso conta também
+  // os IDs de conexos EXCLUÍDOS, que não podem voltar, e os informados nesta
+  // planilha. Ver `sequencia-ids.ts`.
+  const alinhada = await alinharSequenceDeConexos(importId);
+  if (alinhada.de !== alinhada.para) {
+    console.log(`[import] numeração de conexos alinhada: ${alinhada.de} → ${alinhada.para}`);
   }
+
+  // IDs informados que pertenceram a um conexo EXCLUÍDO: o número não pode
+  // voltar, nem trazido pela planilha. Viram pendência da linha, como o ID
+  // repetido.
+  const excluidosInformados = new Set(
+    (
+      await query<{ id: string }>(
+        `select distinct x.id from conexos_excluidos x
+          where x.id in (select l.conexo_id ${alvo} and l.conexo_id is not null)`,
+        [importId],
+      )
+    ).map((r) => r.id),
+  );
 
   // A sequence só cobre as linhas SEM id informado. Reservar para todas gastaria
   // faixa à toa e abriria buraco na numeração.
@@ -517,7 +521,9 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
             ? `ID "${informado}" é grande demais para ser tratado com segurança.`
             : idsInformados.has(informado)
               ? `ID "${informado}" aparece em mais de uma linha desta planilha. Cada conexo novo precisa de um ID único.`
-              : null;
+              : excluidosInformados.has(informado)
+                ? `ID "${informado}" era de um conexo excluído, e o número de um conexo excluído não é reaproveitado. Deixe o ID em branco para o sistema numerar.`
+                : null;
         if (recusa) {
           ignorados++;
           pendencias.push([importId, l.linha, null, "id", recusa]);

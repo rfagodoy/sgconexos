@@ -208,7 +208,7 @@ export const CAMPOS: Record<string, Campo> = {
  * dependem dos ATUAIS (o cadastro monta o objeto inteiro e reescreve todas as
  * colunas do bloco) e, na venda, de um recálculo. Ficam fora de `CAMPOS`.
  */
-const FIN_VENDA = {
+export const FIN_VENDA = {
   contratoVendaVendaBruta: "vendaBruta",
   contratoVendaTaxaConversao: "taxaConversao",
   contratoVendaDeducoes: "deducoes",
@@ -222,7 +222,7 @@ const FIN_VENDA = {
  * grava no próprio conexo; se o valor for igual ao do contrato, a exceção é
  * limpa e o conexo volta a seguir o contrato.
  */
-const PCT_DO_CONEXO = {
+export const PCT_DO_CONEXO = {
   contratoSaPercReexibicao: {
     coluna: "perc_sobre_reexibicao",
     contrato: "contratoSa",
