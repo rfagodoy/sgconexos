@@ -441,6 +441,13 @@ try {
     const gatilho = colData.getByLabel("Filtrar").first();
     await gatilho.click({ force: true, timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(1200);
+    // Desde a 1.1.7 o filtro abre na LISTA de valores; o campo de data fica
+    // em "Filtros de data".
+    const expressoes = page.getByText("Filtros de data");
+    if (await expressoes.count()) {
+      await expressoes.first().click();
+      await page.waitForTimeout(400);
+    }
     const campo = page.locator('input[type="date"]:visible').first();
     if (await campo.count()) {
       diga((await colarEm(page, campo, "15/01/2026")) === "2026-01-15", "filtro de data da coluna");

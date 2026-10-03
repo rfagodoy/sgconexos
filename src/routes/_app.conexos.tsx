@@ -50,8 +50,16 @@ import {
   reserveConexoIds,
   getConexoById,
   updateConexoFields,
+  updateConexoFieldsLote,
+  listarValoresColuna,
   getInsumosCalculo,
 } from "@/lib/conexos/actions";
+import {
+  alterarTipoContratoDoConexo,
+  editarCampoPessoaDoConexo,
+  listarPessoasParaEscolha,
+  trocarParteDoConexo,
+} from "@/lib/conexos/edicao-cadastros-actions";
 import { lerConflito } from "@/lib/conexos/conflito";
 import { usePresenca } from "@/lib/conexos/use-presenca";
 import { PresencaCabecalho } from "@/components/conexos/presenca-cabecalho";
@@ -240,6 +248,8 @@ const LAYOUT_MIGRADO = "conexos:layout-na-visao:v1";
 const VISOES_COMPARTILHADAS = "conexos:visoes-compartilhadas:v1";
 /** A última visão aplicada — é onde a grade reabre depois de recarregar. */
 const STORAGE_VISAO_ATUAL = "conexos:visao-atual:v1";
+/** Lista vazia ESTÁVEL: uma `[]` nova a cada render refaria as colunas da grade. */
+const SEM_OCULTAS: string[] = [];
 
 // Colunas calculadas (RF007) — recebem o ícone de calculadora no cabeçalho
 // (mesmo indicador das colunas "Valor bruto"/"Valor líquido" do contrato).
@@ -450,20 +460,57 @@ function mapConsiderar(s?: string): string | undefined {
   return undefined;
 }
 
+/** Tipos de cadastro de pessoa: o código gravado e o rótulo que a grade mostra. */
+const TIPOS_CADASTRO = [
+  { value: "PF_BRASILEIRA", label: "PF Brasileira" },
+  { value: "PJ_BRASILEIRA", label: "PJ Brasileira" },
+  { value: "PF_ESTRANGEIRA", label: "PF Estrangeira" },
+  { value: "PJ_ESTRANGEIRA", label: "PJ Estrangeira" },
+];
+
 /**
- * Colunas (somente leitura) dos campos do cadastro de uma pessoa (participante
- * ou empresa contratada). Os valores vêm do JOIN com `pessoas` na grade.
+ * Sufixo da coluna de pessoa → campo do cadastro, para a gravação
+ * (`editarCampoPessoaDoConexo`). As colunas são `<prefixo><Sufixo>`.
  */
-function pessoaColumnDefs(prefix: string, label: string): ColumnDef<ConexoRow>[] {
+const CAMPO_PESSOA_DO_SUFIXO = {
+  TipoCadastro: "tipoCadastro",
+  Cnpj: "cnpj",
+  Cpf: "cpf",
+  NumeroIdentificacao: "numeroIdentificacao",
+  CodigoSap: "codigoSap",
+  Email: "email",
+  DataNascimento: "dataNascimento",
+  Falecido: "participanteFalecido",
+  TelefoneCelular: "telefonesCelular",
+  TelefoneFixo: "telefonesFixo",
+} as const;
+
+/**
+ * Colunas dos campos do cadastro de uma pessoa (participante ou empresa
+ * contratada). Os valores vêm do JOIN com `pessoas` na grade.
+ *
+ * Eram só de leitura; desde a 1.1.7 são editáveis para quem pode alterar o
+ * cadastro de pessoas — a mesma permissão que o servidor cobra. A edição grava
+ * no CADASTRO, e por isso vale para todos os conexos da pessoa; a barra de
+ * valor diz isso antes de a pessoa editar (`avisoEdicao`).
+ */
+function pessoaColumnDefs(
+  prefix: string,
+  label: string,
+  editavel: boolean,
+): ColumnDef<ConexoRow>[] {
   const get = (suffix: string) => (r: ConexoRow) =>
     (r as unknown as Record<string, string>)[`${prefix}${suffix}`] ?? "";
-  return [
+  const aviso = `Altera o cadastro da pessoa (${label.toLowerCase()}) — vale para todos os conexos dela.`;
+  const cols: ColumnDef<ConexoRow>[] = [
     {
       id: `${prefix}TipoCadastro`,
       header: `Tipo de cadastro (${label})`,
       type: "enum",
       accessor: get("TipoCadastro"),
       width: 160,
+      editOptions: TIPOS_CADASTRO,
+      editOptionsRequired: true,
     },
     {
       id: `${prefix}Cnpj`,
@@ -529,6 +576,7 @@ function pessoaColumnDefs(prefix: string, label: string): ColumnDef<ConexoRow>[]
       width: 170,
     },
   ];
+  return editavel ? cols.map((c) => ({ ...c, editable: true, avisoEdicao: aviso })) : cols;
 }
 
 // ─── COMPONENTE PRINCIPAL ────────────────────────────────────────────────────
@@ -537,6 +585,40 @@ function ConexosPage() {
   const { has } = usePermissions();
   const { user } = useAuth();
   const canEditar = has("conexos.editar");
+  // Editar o cadastro da pessoa e as partes/tipo do contrato pela grade (1.1.7)
+  // exige, além de editar conexos, a permissão que o SERVIDOR cobra em cada um.
+  const podeEditarPessoa = canEditar && has("cadastros.pessoas.alterar");
+  const podeEditarContrato = canEditar && has("contratos.alterar");
+  // Pessoas para escolher Cliente / Contratada / Interveniente na célula.
+  // Carregada só para quem pode trocar a parte — são ~2 mil nomes.
+  const [pessoasEscolha, setPessoasEscolha] = useState<
+    { id: string; nome: string; documento: string }[]
+  >([]);
+  useEffect(() => {
+    if (!podeEditarContrato) return;
+    let vivo = true;
+    listarPessoasParaEscolha()
+      .then((l) => {
+        if (vivo) setPessoasEscolha(l);
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, [podeEditarContrato]);
+  /**
+   * Opções de pessoa para a lista da célula. O rótulo é o NOME, que é o que a
+   * célula mostra; só quando dois cadastros têm o mesmo nome o documento entra
+   * no rótulo, para a escolha não ser às cegas.
+   */
+  const opcoesPessoa = useMemo(() => {
+    const vezes = new Map<string, number>();
+    for (const p of pessoasEscolha) vezes.set(p.nome, (vezes.get(p.nome) ?? 0) + 1);
+    return pessoasEscolha.map((p) => ({
+      value: p.id,
+      label: (vezes.get(p.nome) ?? 0) > 1 ? `${p.nome} · ${p.documento || p.id}` : p.nome,
+    }));
+  }, [pessoasEscolha]);
 
   /**
    * Edição colaborativa: quem está na grade e em que célula.
@@ -994,6 +1076,26 @@ function ConexosPage() {
   // validamos, e só então avançamos para a próxima entidade.
   //
   const allColumns = useMemo<ColumnDef<ConexoRow>[]>(() => {
+    // Partes e tipo do contrato (1.1.7): editáveis para quem pode alterar
+    // contrato. A troca vale para o CONTRATO — todos os conexos dele.
+    const edicaoParte: Partial<ColumnDef<ConexoRow>> = podeEditarContrato
+      ? {
+          editable: true,
+          editOptions: opcoesPessoa,
+          avisoEdicao: "Troca a pessoa no contrato — vale para todos os conexos do contrato.",
+        }
+      : {};
+    const edicaoTipoContrato: Partial<ColumnDef<ConexoRow>> = podeEditarContrato
+      ? {
+          editable: true,
+          editOptions: [
+            { value: "VENDA", label: "Venda" },
+            { value: "SERVICOS_ARTISTICOS", label: "Serviços artísticos" },
+          ],
+          editOptionsRequired: true,
+          avisoEdicao: "Altera o tipo do contrato — vale para todos os conexos do contrato.",
+        }
+      : {};
     const cols: ColumnDef<ConexoRow>[] = [
       // ── CONEXO ───────────────────────────────────────────────────────────
       { id: "id", header: "ID", type: "text", accessor: (r) => r.id, width: 110, sticky: true },
@@ -1119,6 +1221,7 @@ function ConexosPage() {
         type: "enum",
         accessor: (r) => r.contratoSaTipo,
         width: 160,
+        ...edicaoTipoContrato,
       },
       {
         // Cliente = contratante (parte CONTRATANTE) do contrato — prioriza o
@@ -1129,6 +1232,7 @@ function ConexosPage() {
         type: "text",
         accessor: (r) => r.contratante,
         width: 200,
+        ...edicaoParte,
       },
       {
         id: "contratada",
@@ -1136,18 +1240,20 @@ function ConexosPage() {
         type: "text",
         accessor: (r) => r.contratada,
         width: 200,
+        ...edicaoParte,
       },
       // O cadastro da contratada vem pendurado nela. Existia uma segunda
       // coluna, "Empresa contratada", que carregava esses mesmos documentos por
       // um caminho próprio (`conexos.empresa_contratada_id`) — nunca divergiu
       // desta e estava preenchida em 8 conexos de 125.008.
-      ...pessoaColumnDefs("contratada", "Contratada"),
+      ...pessoaColumnDefs("contratada", "Contratada", podeEditarPessoa),
       {
         id: "interveniente",
         header: "Interveniente",
         type: "text",
         accessor: (r) => r.interveniente,
         width: 200,
+        ...edicaoParte,
       },
       {
         id: "contratoSaInicioVigencia",
@@ -1286,7 +1392,7 @@ function ConexosPage() {
         width: 160,
         editable: true,
       },
-      ...pessoaColumnDefs("participante", "Participante"),
+      ...pessoaColumnDefs("participante", "Participante", podeEditarPessoa),
 
       // ── CONTRATO VENDA ────────────────────────────────────────────────────
       {
@@ -1311,6 +1417,7 @@ function ConexosPage() {
         type: "enum",
         accessor: (r) => r.contratoVendaTipo,
         width: 170,
+        ...edicaoTipoContrato,
       },
       {
         id: "contratoVendaInicioVigencia",
@@ -1712,12 +1819,37 @@ function ConexosPage() {
       width: 160,
       enumOptions:
         cc.type === "lista" ? cc.opcoes : cc.type === "checkbox" ? ["Sim", "Não"] : undefined,
+      // Editáveis na grade desde a 1.1.7 — antes não eram, sem motivo: o valor
+      // é do próprio conexo (`custom_fields`), como os demais campos dele.
+      editable: true,
+      editOptions:
+        cc.type === "lista"
+          ? (cc.opcoes ?? []).map((o) => ({ value: o, label: o }))
+          : cc.type === "checkbox"
+            ? [
+                { value: "Sim", label: "Sim" },
+                { value: "Não", label: "Não" },
+              ]
+            : undefined,
       tooltip: `Campo customizado (${cc.entidade}) — ${cc.technicalName}`,
       origem: `Coluna criada no gerenciador de colunas (${ENTIDADE_LABEL[cc.entidade] ?? cc.entidade}). Nome técnico: ${cc.technicalName}.`,
     }));
 
     return [...withOverrides, ...customCols];
-  }, [columnsCfg, tiposObra, funcoes, orcamentos, moedas, paises, indices, situacoes, tiposSol]);
+  }, [
+    columnsCfg,
+    tiposObra,
+    funcoes,
+    orcamentos,
+    moedas,
+    paises,
+    indices,
+    situacoes,
+    tiposSol,
+    podeEditarPessoa,
+    podeEditarContrato,
+    opcoesPessoa,
+  ]);
 
   // ── METADADOS PARA O GERENCIADOR DE COLUNAS ───────────────────────────────
   //
@@ -2066,6 +2198,19 @@ function ConexosPage() {
   // gerenciador) deixou de valer — escondia colunas por fora da visão.
   const isVisible = (id: string) => visibleColsBase[id] !== false;
 
+  // ── COLUNAS OCULTAS POR MIM (1.1.7) ───────────────────────────────────────
+  // Uma camada POR CIMA da visão: esconder pelo botão direito não altera a
+  // visão, não a marca como "(alterada)" e não pede para salvar uma nova.
+  // Lembrada por usuário e por visão — trocar de visão traz as ocultas dela.
+  const [ocultasPorVisao, setOcultasPorVisao] = usePreferenciaPersistida<Record<string, string[]>>(
+    "conexos:ocultas:v1",
+    {},
+  );
+  const chaveOcultas = visaoAtualId ?? "__sem-visao__";
+  const ocultasAtuais = ocultasPorVisao[chaveOcultas] ?? SEM_OCULTAS;
+  const definirOcultas = (ids: string[]) =>
+    setOcultasPorVisao((p) => ({ ...p, [chaveOcultas]: ids }));
+
   const columns = useMemo(
     () =>
       allColumns
@@ -2115,6 +2260,15 @@ function ConexosPage() {
     colId: string,
     value: string,
     rowsSource: ConexoRow[] = rows,
+    /**
+     * Gravação em LOTE (colar, desfazer — 1.1.7): os campos do próprio conexo
+     * não vão um a um; entram no `coletor`, por linha, e saem numa chamada só
+     * (`updateConexoFieldsLote`). Os demais (obra, contrato, pessoa) continuam
+     * indo um a um — cada um é um cadastro diferente.
+     */
+    lote?: {
+      coletor: Map<string, { patch: Record<string, unknown>; versao?: string; celulas: string[] }>;
+    },
   ) => {
     const row = rowsSource.find((r) => r.id === rowId);
     if (!row) return;
@@ -2253,6 +2407,54 @@ function ConexosPage() {
       return;
     }
 
+    // ── CADASTRO DA PESSOA (1.1.7) ──────────────────────────────────────────
+    // Participante e contratada. O servidor descobre QUAL pessoa (a contratada
+    // segue a mesma regra da coluna: a do contrato de venda, senão a do SA),
+    // confere CPF/CNPJ e recusa documento que já é de outro cadastro.
+    const campoPessoa = /^(participante|contratada)(.+)$/.exec(colId);
+    if (campoPessoa && campoPessoa[2] in CAMPO_PESSOA_DO_SUFIXO) {
+      const r = await editarCampoPessoaDoConexo({
+        data: {
+          conexoId: raw.id,
+          alvo: campoPessoa[1] as "participante" | "contratada",
+          campo: CAMPO_PESSOA_DO_SUFIXO[campoPessoa[2] as keyof typeof CAMPO_PESSOA_DO_SUFIXO],
+          valor: value,
+        },
+      });
+      if (!lote && r.conexosAfetados > 1) {
+        toast.success(
+          `Cadastro de ${r.pessoaNome} atualizado — vale para ${r.conexosAfetados.toLocaleString("pt-BR")} conexos.`,
+        );
+      }
+      return;
+    }
+
+    // ── PARTES E TIPO DO CONTRATO (1.1.7) ────────────────────────────────────
+    if (colId === "contratante" || colId === "contratada" || colId === "interveniente") {
+      const papel =
+        colId === "contratante"
+          ? "CONTRATANTE"
+          : colId === "contratada"
+            ? "CONTRATADA"
+            : "INTERVENIENTE";
+      const r = await trocarParteDoConexo({
+        data: { conexoId: raw.id, papel, pessoaId: value || null },
+      });
+      if (!lote && r.conexosAfetados > 1) {
+        toast.success(
+          `Contrato atualizado — vale para ${r.conexosAfetados.toLocaleString("pt-BR")} conexos.`,
+        );
+      }
+      return;
+    }
+    if (colId === "contratoSaTipo" || colId === "contratoVendaTipo") {
+      if (value !== "VENDA" && value !== "SERVICOS_ARTISTICOS") return;
+      await alterarTipoContratoDoConexo({
+        data: { conexoId: raw.id, lado: colId === "contratoSaTipo" ? "sa" : "venda", tipo: value },
+      });
+      return;
+    }
+
     // ── PESSOA ────────────────────────────────────────────────────────────────
     if (colId === "participante") {
       // Grava direto por campos: `updatePessoa` do store dependia do cache em
@@ -2277,8 +2479,32 @@ function ConexosPage() {
     // ainda estiver nela; se outra pessoa gravou nesse meio-tempo, a resposta é
     // 409 e nada é escrito — em vez de a segunda gravação apagar a primeira sem
     // ninguém notar, que era o comportamento até a migração 014.
-    const saveConexo = (patch: Record<string, unknown>) =>
-      updateConexoFields({
+    const saveConexo = (patch: Record<string, unknown>): Promise<unknown> => {
+      if (lote) {
+        const atual = lote.coletor.get(raw.id);
+        if (!atual) {
+          lote.coletor.set(raw.id, {
+            patch: { ...patch },
+            versao: row.versao ?? undefined,
+            celulas: [colId],
+          });
+        } else {
+          // Duas colunas de usuário na mesma linha: o JSON é um só, e o
+          // segundo patch não pode apagar o primeiro.
+          const cf =
+            atual.patch.customFields && patch.customFields
+              ? {
+                  ...(atual.patch.customFields as Record<string, unknown>),
+                  ...(patch.customFields as Record<string, unknown>),
+                }
+              : undefined;
+          Object.assign(atual.patch, patch);
+          if (cf) atual.patch.customFields = cf;
+          atual.celulas.push(colId);
+        }
+        return Promise.resolve();
+      }
+      return updateConexoFields({
         data: { id: raw.id, patch, versao: row.versao ?? undefined, celula: colId },
       }).catch((e: unknown) => {
         // `lerConflito`, e não o status do erro: o `statusCode` do
@@ -2296,6 +2522,19 @@ function ConexosPage() {
         console.error("[conexos] falha ao salvar conexo", raw.id, e);
         toast.error("Não foi possível salvar a alteração. O valor anterior foi mantido.");
       });
+    };
+
+    // ── COLUNAS DE USUÁRIO (1.1.7) ───────────────────────────────────────────
+    // Gravam no `custom_fields` do conexo, no mesmo formato da importação:
+    // número como número, data ISO, o resto como texto. Vazio tira a chave.
+    if (colId.startsWith("cf:")) {
+      const nome = colId.slice(3);
+      const tipo = columnsCfg.custom.find((c) => c.technicalName === nome)?.type;
+      const atuais = { ...(raw.customFields ?? {}) } as Record<string, unknown>;
+      if (value === "") delete atuais[nome];
+      else atuais[nome] = tipo === "numero" || tipo === "valor" ? Number(value) : value;
+      return saveConexo({ customFields: lote ? { [nome]: atuais[nome] } : atuais });
+    }
 
     // ── PERCENTUAIS: exceção do CONEXO sobre o do contrato (1.1.5) ─────────
     // Editar a célula muda só esta linha, como o "Total pago ao elenco";
@@ -2414,16 +2653,16 @@ function ConexosPage() {
           await patchContrato(cid, { observacoes: str(value) });
           return;
         case "contratoVendaVendaBruta":
-          patchFinVenda(cid, "vendaBruta", dec(value));
+          await patchFinVenda(cid, "vendaBruta", dec(value));
           return;
         case "contratoVendaTaxaConversao":
-          patchFinVenda(cid, "taxaConversao", dec(value));
+          await patchFinVenda(cid, "taxaConversao", dec(value));
           return;
         case "contratoVendaDeducoes":
-          patchFinVenda(cid, "deducoes", dec(value));
+          await patchFinVenda(cid, "deducoes", dec(value));
           return;
         case "contratoVendaPercVendaParcial":
-          patchFinVenda(cid, "percentualSobreVendaParcial", dec(value));
+          await patchFinVenda(cid, "percentualSobreVendaParcial", dec(value));
           return;
       }
       return;
@@ -2487,9 +2726,99 @@ function ConexosPage() {
   // antes, a marca sumiria no fim do UPDATE e a grade seguiria mostrando o valor
   // antigo por segundos.
   const onCellEdit = async (rowId: string, colId: string, value: string) => {
-    await applyEdit(rowId, colId, value);
+    try {
+      await applyEdit(rowId, colId, value);
+    } catch (e) {
+      // Recusa do servidor (CPF inválido, documento de outra pessoa…): a
+      // frase dele vai para a tela; a recarga logo abaixo devolve o valor.
+      toast.error(lerConflito(e) ?? "Não foi possível salvar a alteração.");
+    }
     await scheduleRefetch();
   };
+
+  /**
+   * Várias células de uma vez — colar, desfazer (1.1.7). Os campos do próprio
+   * conexo saem numa chamada só; os de cadastro, um a um. Uma recarga só no fim.
+   * Devolve quantas ficaram de fora por conflito de versão.
+   */
+  const onCellsEdit = async (edits: { rowId: string; colId: string; value: string }[]) => {
+    const coletor = new Map<
+      string,
+      { patch: Record<string, unknown>; versao?: string; celulas: string[] }
+    >();
+    const erros: string[] = [];
+    for (const e of edits) {
+      try {
+        await applyEdit(e.rowId, e.colId, e.value, rows, { coletor });
+      } catch (err) {
+        erros.push(lerConflito(err) ?? (err instanceof Error ? err.message : String(err)));
+      }
+    }
+    let conflitos = 0;
+    const itens = [...coletor.entries()].map(([id, c]) => {
+      // Colunas de usuário: o lote juntou só as chaves mexidas; aqui elas
+      // voltam para o JSON inteiro da linha, senão as outras seriam apagadas.
+      const raw = rows.find((r) => r.id === id)?._raw;
+      const patch = c.patch.customFields
+        ? {
+            ...c.patch,
+            customFields: Object.fromEntries(
+              Object.entries({
+                ...(raw?.customFields ?? {}),
+                ...(c.patch.customFields as Record<string, unknown>),
+              }).filter(([, v]) => v !== undefined),
+            ),
+          }
+        : c.patch;
+      // A trava de presença é por célula; com várias células numa linha não há
+      // uma só para mandar — as ocupadas já foram puladas na tela.
+      return {
+        id,
+        patch,
+        versao: c.versao,
+        celula: c.celulas.length === 1 ? c.celulas[0] : undefined,
+      };
+    });
+    for (let i = 0; i < itens.length; i += 2000) {
+      try {
+        const r = await updateConexoFieldsLote({ data: { itens: itens.slice(i, i + 2000) } });
+        conflitos += r.conflitos.length;
+      } catch (err) {
+        erros.push(lerConflito(err) ?? "Falha ao gravar parte das células.");
+      }
+    }
+    if (erros.length) {
+      toast.error(
+        `${erros.length.toLocaleString("pt-BR")} célula(s) não foram gravadas. Primeira: ${erros[0]}`,
+      );
+    }
+    await scheduleRefetch();
+    return { conflitos };
+  };
+
+  /**
+   * Valores da coluna para a lista do filtro (1.1.7), com a busca e os filtros
+   * das OUTRAS colunas que estão valendo na grade.
+   */
+  const carregarValores = useCallback(
+    (colId: string, busca: string) => {
+      const q = lastQueryRef.current;
+      const filtros = Object.fromEntries(
+        Object.entries(q?.filters ?? {}).filter(([, v]) => !!v),
+      ) as Record<string, FilterValue>;
+      return listarValoresColuna({
+        data: {
+          colId,
+          busca,
+          search: q?.search ?? "",
+          sort: null,
+          filters: filtros,
+          customColTypes,
+        },
+      });
+    },
+    [customColTypes],
+  );
 
   // ── APLICAÇÃO DE CÉLULA IMPORTADA ─────────────────────────────────────────
   //
@@ -3717,6 +4046,10 @@ function ConexosPage() {
             selected={selected}
             onSelectedChange={setSelected}
             onCellEdit={canEditar ? onCellEdit : undefined}
+            onCellsEdit={canEditar ? onCellsEdit : undefined}
+            carregarValores={carregarValores}
+            ocultas={ocultasAtuais}
+            onOcultasChange={definirOcultas}
             presenca={
               canEditar
                 ? {
@@ -3952,13 +4285,21 @@ function ConexosPage() {
                       {b}
                     </p>
                   ))}
+                  {importResumo.inconsistencias.length > 0 && (
+                    <p className="mt-1.5 text-xs text-muted-foreground">
+                      Abaixo estão todas as inconsistências desta planilha: corrija o que for
+                      preciso de uma vez e importe de novo.
+                    </p>
+                  )}
                 </div>
               )}
 
               {/* Inconsistências (1.1.6): cada uma diz o que difere, o que
                   acontece ao confirmar e em quais linhas — e a planilha com as
-                  linhas marcadas sai pelo botão. */}
-              {importResumo.inconsistencias.length > 0 && importResumo.bloqueios.length === 0 && (
+                  linhas marcadas sai pelo botão. Aparecem MESMO com bloqueio
+                  (1.1.7): escondê-las fazia o usuário corrigir um problema por
+                  importação, e descobrir o seguinte só na próxima. */}
+              {importResumo.inconsistencias.length > 0 && (
                 <ConferenciaInconsistencias
                   key={importResumo.importId}
                   importId={importResumo.importId}

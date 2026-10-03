@@ -30,7 +30,9 @@ export type FilterExpression =
   | { kind: "text"; op: TextOp; value: string }
   | { kind: "number"; op: NumberOp; a: string; b: string }
   | { kind: "date"; op: DateOp; a: string; b: string }
-  | { kind: "enum"; selected: string[] };
+  | { kind: "enum"; selected: string[] }
+  /** Lista de valores marcados (1.1.7) — ver `valoresCondition`. */
+  | { kind: "valores"; valores: string[]; vazias: boolean };
 
 export type FilterValue =
   | FilterExpression
@@ -164,6 +166,55 @@ function enumCondition(colSql: string, selected: string[], bag: ParamBag): strin
   return `coalesce(${colSql}, '') in (${list})`;
 }
 
+/**
+ * CHAVE de uma coluna para a lista de valores do filtro (1.1.7): o que a lista
+ * mostra e o que o filtro compara têm de ser A MESMA expressão, senão marcar
+ * um valor da lista não casaria com a linha de onde ele veio.
+ *
+ *  - texto e lista: o próprio texto, com o vazio virando NULL — '' e NULL se
+ *    desenham igual ("—") e a lista os junta em "(Vazias)";
+ *  - número: DECIMAL(38,10), para um FLOAT de coluna de usuário e um DECIMAL
+ *    nativo compararem pelo valor, não pelo texto;
+ *  - data: os 10 primeiros caracteres (AAAA-MM-DD), como `dateCondition`.
+ */
+export function chaveDeValor(colSql: string, type: ColType): string {
+  if (type === "number" || type === "money" || type === "percent")
+    return `cast(${colSql} as decimal(38,10))`;
+  if (type === "date") return `nullif(left(${colSql}, 10), '')`;
+  return `nullif(${colSql}, '')`;
+}
+
+/**
+ * Valores marcados na lista. A lista vai num parâmetro só, como JSON, e é
+ * aberta por OPENJSON: um parâmetro por valor esbarraria no teto de 2.100
+ * parâmetros do SQL Server quando alguém marcasse "Selecionar tudo" numa coluna
+ * com milhares de valores.
+ */
+function valoresCondition(
+  colSql: string,
+  type: ColType,
+  valores: string[],
+  vazias: boolean,
+  bag: ParamBag,
+): string | undefined {
+  const k = chaveDeValor(colSql, type);
+  const partes: string[] = [];
+  if (valores.length) {
+    const lista = bag.add(JSON.stringify(valores));
+    const numerica = type === "number" || type === "money" || type === "percent";
+    partes.push(
+      numerica
+        ? `${k} in (select try_cast(value as decimal(38,10)) from openjson(${lista}))`
+        : `${k} in (select value from openjson(${lista}))`,
+    );
+  }
+  if (vazias) partes.push(`${k} is null`);
+  // Nada marcado = nenhuma linha. É o que o Excel faz ao desmarcar tudo, e a
+  // tela não deixa aplicar assim — mas, se chegar, a resposta certa é vazio.
+  if (!partes.length) return "1 = 0";
+  return partes.length === 1 ? partes[0] : `(${partes.join(" or ")})`;
+}
+
 function exprCondition(
   colSql: string,
   type: ColType,
@@ -174,6 +225,8 @@ function exprCondition(
   if (expr.kind === "number") return numberCondition(colSql, expr.op, expr.a, expr.b, bag);
   if (expr.kind === "date") return dateCondition(colSql, expr.op, expr.a, expr.b, bag);
   if (expr.kind === "enum") return enumCondition(colSql, expr.selected, bag);
+  if (expr.kind === "valores")
+    return valoresCondition(colSql, type, expr.valores, expr.vazias, bag);
   return undefined;
 }
 

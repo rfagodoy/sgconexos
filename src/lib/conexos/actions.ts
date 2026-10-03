@@ -24,7 +24,13 @@ import {
   resolveColMeta,
   type ColType,
 } from "./columns-sql";
-import { buildColumnFilter, escapeLike, ParamBag, type FilterValue } from "./filter-sql";
+import {
+  buildColumnFilter,
+  chaveDeValor,
+  escapeLike,
+  ParamBag,
+  type FilterValue,
+} from "./filter-sql";
 import { decimalDoBanco } from "@/lib/decimal";
 import { atribuirDecimal, COLUNAS_DECIMAL, lerDecimal, paramDecimal } from "@/lib/decimal-sql";
 import { LEAN_RAW, LEAN_EXPR, ordemDaLinha, codificarLinha, type PaginaConexos } from "./pagina";
@@ -959,6 +965,13 @@ const filterExprSchema = z.union([
   z.object({ kind: z.literal("number"), op: z.string(), a: z.string(), b: z.string() }),
   z.object({ kind: z.literal("date"), op: z.string(), a: z.string(), b: z.string() }),
   z.object({ kind: z.literal("enum"), selected: z.array(z.string()) }),
+  // Lista de valores do filtro (1.1.7). Teto alto de propósito: "Selecionar
+  // tudo" numa coluna de mil valores manda mil chaves, num parâmetro só.
+  z.object({
+    kind: z.literal("valores"),
+    valores: z.array(z.string()).max(20_000),
+    vazias: z.boolean(),
+  }),
 ]);
 const filterValueSchema = z.union([
   filterExprSchema,
@@ -1095,6 +1108,85 @@ export const listConexosPage = createServerFn({ method: "POST" })
     } satisfies PaginaConexos;
   });
 
+/** Teto da lista de valores do filtro. Acima disso o usuário refina pela busca. */
+const LIMITE_VALORES = 1000;
+
+/**
+ * Valores DISTINTOS de uma coluna, com quantas linhas têm cada um — a lista de
+ * marcar do filtro, como a do Excel (1.1.7).
+ *
+ * Respeita a busca e os filtros das OUTRAS colunas, mas não o da própria: é o
+ * que deixa reabrir o filtro e marcar de novo um valor que se tinha tirado. O
+ * Excel faz igual.
+ *
+ * `busca` filtra a LISTA, não a grade: é o campo de pesquisa do painel. Chega
+ * como o usuário digita — "1.234,5" num número, "05/2024" numa data — e é
+ * comparada com o valor ESCRITO do jeito que a lista o mostra.
+ */
+export const listarValoresColuna = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      colId: z.string(),
+      busca: z.string().max(200).default(""),
+      ...queryBaseSchema,
+    }),
+  )
+  .handler(async ({ data }) => {
+    await exigirAutenticado();
+    const types = data.customColTypes as Record<string, ColType>;
+    const ce = colExprFor(data.colId, types);
+    if (!ce) return { itens: [] as { v: string | null; n: number }[], truncado: false };
+
+    const outros = { ...(data.filters as Record<string, FilterValue>) };
+    delete outros[data.colId];
+    const bag = new ParamBag();
+    const conds: string[] = [];
+    const where = buildWhere(data.search, outros, bag, types);
+    if (where) conds.push(where);
+
+    const k = chaveDeValor(ce.sql, ce.type);
+    const numerica = ce.type === "number" || ce.type === "money" || ce.type === "percent";
+    const b = data.busca.trim();
+    if (b) {
+      if (numerica) {
+        // "1.234,5" → "1234.5": compara com o decimal escrito com ponto.
+        const q = b.replace(/\./g, "").replace(",", ".");
+        conds.push(`${lerDecimal(k)} like ${bag.add(`%${escapeLike(q)}%`)} escape '\\'`);
+      } else if (ce.type === "date") {
+        // A lista mostra DD/MM/AAAA; a chave é AAAA-MM-DD.
+        const dmy = `substring(${k}, 9, 2) + '/' + substring(${k}, 6, 2) + '/' + left(${k}, 4)`;
+        conds.push(`${dmy} like ${bag.add(`%${escapeLike(b)}%`)} escape '\\'`);
+      } else {
+        conds.push(`lower(${k}) like ${bag.add(`%${escapeLike(b.toLowerCase())}%`)} escape '\\'`);
+      }
+    }
+
+    const whereCols = Object.keys(outros);
+    const linhas = await query<{ v: unknown; n: number }>(
+      `select top ${LIMITE_VALORES + 1} ${numerica ? lerDecimal(k) : k} as v, count(*) as n ` +
+        `${fromFor([data.colId, ...whereCols])}` +
+        `${conds.length ? ` where ${conds.join(" and ")}` : ""} ` +
+        // Vazias primeiro, como o "(Vazias)" no topo da lista do Excel.
+        `group by ${k} order by case when ${k} is null then 0 else 1 end, ${k}`,
+      bag.params,
+    );
+    const truncado = linhas.length > LIMITE_VALORES;
+    return {
+      itens: linhas.slice(0, LIMITE_VALORES).map((r) => ({
+        v:
+          r.v == null
+            ? null
+            : numerica
+              ? (decimalDoBanco(r.v) ?? String(r.v))
+              : r.v instanceof Date
+                ? r.v.toISOString().slice(0, 10)
+                : String(r.v),
+        n: Number(r.n),
+      })),
+      truncado,
+    };
+  });
+
 // Reserva um intervalo contíguo de ids via SEQUENCE conexos_id_seq (substitui o
 // nextConexoId baseado em array). sp_sequence_get_range aloca o range numa só ida.
 export const reserveConexoIds = createServerFn({ method: "POST" })
@@ -1133,6 +1225,135 @@ export const getConexoById = createServerFn({ method: "GET" })
     return comExatos;
   });
 
+const gravacaoConexoSchema = z.object({
+  id: z.string(),
+  patch: conexoSchema.partial(),
+  /**
+   * A versão (`atualizado_em`) que quem editou tinha na tela.
+   *
+   * Opcional porque nem todo chamador edita "o que estava vendo": a
+   * duplicação, o rateio e o estorno montam a linha a partir de dados que
+   * acabaram de ler no mesmo passo. Quem NÃO manda abre mão da arbitragem
+   * e volta ao comportamento antigo — por isso a edição de célula, que é
+   * onde duas pessoas se encontram, manda sempre.
+   */
+  versao: z.string().optional(),
+  /**
+   * Qual CÉLULA da grade está sendo gravada (`totalPagoElenco`, `papel`…).
+   *
+   * Serve só para a trava de presença. Opcional porque quem grava fora da
+   * grade — formulário, rateio, estorno — não tem célula nenhuma.
+   */
+  celula: z.string().max(200).optional(),
+});
+
+/**
+ * O UPDATE condicional de UM conexo, com a trava de presença e a versão. Vive
+ * fora do server function porque a gravação em LOTE (colar, desfazer) faz o
+ * mesmo por linha e recalcula as `calc_*` uma vez só no fim — `recalcular`
+ * desligado devolve `versao: null`, e quem chamou relê as versões depois.
+ */
+async function gravarCamposConexo(
+  userId: string,
+  data: z.infer<typeof gravacaoConexoSchema>,
+  recalcular = true,
+): Promise<{ versao: string | null }> {
+  /**
+   * A trava de presença, conferida no SERVIDOR.
+   *
+   * A borda colorida na tela é aviso; ela não impede nada sozinha — o
+   * navegador do outro lado pode simplesmente não desenhá-la. Quem recusa de
+   * fato é isto aqui.
+   *
+   * ⚠️ E mesmo isto é CONFORTO, não garantia: `celula` vem do cliente, então
+   * um cliente que a omita passa por cima da trava. Quem garante que ninguém
+   * perde trabalho é a versão da linha, logo abaixo — ela não depende de o
+   * cliente colaborar. Endurecer a trava (deduzir a célula do `patch`) daria
+   * uma segurança que ela não precisa ter e um acoplamento que ela não
+   * precisa ter: são dois mecanismos, com dois papéis.
+   */
+  if (data.celula) {
+    const { donoDaCelula } = await import("./presenca-registro");
+    const dono = donoDaCelula(data.id, data.celula, userId);
+    if (dono) {
+      throw new ErroHttp(
+        409,
+        mensagemDeConflito(`${dono.nome} está editando esta célula. Nada foi gravado.`),
+      );
+    }
+  }
+  const bag = new ParamBag();
+  const sets: string[] = [];
+  for (const [k, v] of Object.entries(data.patch)) {
+    if (k === "id" || v === undefined) continue;
+    const db = CONEXO_DB_BY_CAMEL[k];
+    if (!db) continue;
+    if (CONEXO_FLOAT_DB.has(db)) {
+      sets.push(atribuirDecimal(db, bag.add(paramDecimal(v)), v));
+      continue;
+    }
+    const val = k === "customFields" ? (v == null ? null : JSON.stringify(v)) : v;
+    sets.push(`${db} = ${bag.add(val)}`);
+  }
+  if (!sets.length) return { versao: data.versao ?? null };
+
+  // A coluna não tem trigger (migração 014 explica por quê): quem grava é
+  // quem a atualiza. Vai no mesmo UPDATE para não abrir uma janela entre a
+  // gravação e a nova versão.
+  sets.push(`atualizado_em = sysdatetimeoffset()`);
+
+  const pId = bag.add(data.id);
+  let where = `id = ${pId}`;
+  if (data.versao !== undefined) {
+    // Comparar DATETIMEOFFSET com o texto ISO que voltou do cliente. O
+    // `convert` com estilo 127 é o que lê o ISO 8601 com fuso sem depender do
+    // idioma da sessão do SQL Server — sem ele, um servidor em português
+    // recusaria a string e o UPDATE nunca casaria.
+    where += ` and atualizado_em = convert(datetimeoffset(3), ${bag.add(data.versao)}, 127)`;
+  }
+
+  const afetadas = await execute(
+    `update conexos set ${sets.join(", ")} where ${where}`,
+    bag.params,
+  );
+
+  if (afetadas === 0) {
+    // Nenhuma linha casou. Ou a versão envelheceu (alguém gravou antes), ou
+    // o conexo sumiu — a mensagem é diferente em cada caso, e vale distinguir.
+    //
+    // 409 e não 500: o `src/start.ts` repassa erro que tem `statusCode` em
+    // vez de trocá-lo pela página de erro genérica, então a frase chega à
+    // tela. É a mesma mecânica que `colunas-usuario-actions` já usa.
+    const ainda = await queryOne<{ v: string }>(
+      `select convert(varchar(33), atualizado_em, 127) as v from conexos where id = @p0`,
+      [data.id],
+    );
+    throw new ErroHttp(
+      409,
+      mensagemDeConflito(
+        ainda
+          ? "Outra pessoa alterou este conexo enquanto você editava. Nada foi gravado."
+          : "Este conexo não existe mais.",
+      ),
+    );
+  }
+
+  // As colunas `calc_*` são materializadas: sem isto a grade mostraria o
+  // valor de antes da edição. Uma linha só — sai em milissegundos.
+  if (!recalcular) return { versao: null };
+  const { recalcularConexos } = await import("./recalculo");
+  await recalcularConexos({ tipo: "conexos", ids: [data.id] });
+
+  // A versão nova volta para a tela poder gravar de novo sem recarregar.
+  // Mesma conversão de `LEAN_EXPR._versao`: a versão é string opaca em todo o
+  // caminho, nunca um `Date`.
+  const novo = await queryOne<{ v: string }>(
+    `select convert(varchar(33), atualizado_em, 127) as v from conexos where id = @p0`,
+    [data.id],
+  );
+  return { versao: novo?.v ?? null };
+}
+
 /**
  * Atualização PARCIAL de um conexo (só os campos informados). `undefined` é
  * ignorado; `null` limpa o campo.
@@ -1144,125 +1365,54 @@ export const getConexoById = createServerFn({ method: "GET" })
  * UPDATE/DELETE quando `coalesce(bloqueado,0)=1`, isentando o próprio toggle.
  */
 export const updateConexoFields = createServerFn({ method: "POST" })
-  .validator(
-    z.object({
-      id: z.string(),
-      patch: conexoSchema.partial(),
-      /**
-       * A versão (`atualizado_em`) que quem editou tinha na tela.
-       *
-       * Opcional porque nem todo chamador edita "o que estava vendo": a
-       * duplicação, o rateio e o estorno montam a linha a partir de dados que
-       * acabaram de ler no mesmo passo. Quem NÃO manda abre mão da arbitragem
-       * e volta ao comportamento antigo — por isso a edição de célula, que é
-       * onde duas pessoas se encontram, manda sempre.
-       */
-      versao: z.string().optional(),
-      /**
-       * Qual CÉLULA da grade está sendo gravada (`totalPagoElenco`, `papel`…).
-       *
-       * Serve só para a trava de presença. Opcional porque quem grava fora da
-       * grade — formulário, rateio, estorno — não tem célula nenhuma.
-       */
-      celula: z.string().max(200).optional(),
-    }),
-  )
+  .validator(gravacaoConexoSchema)
   .handler(async ({ data }) => {
     const sessao = await exigirPermissao("conexos.editar");
+    return gravarCamposConexo(sessao.userId, data);
+  });
 
-    /**
-     * A trava de presença, conferida no SERVIDOR.
-     *
-     * A borda colorida na tela é aviso; ela não impede nada sozinha — o
-     * navegador do outro lado pode simplesmente não desenhá-la. Quem recusa de
-     * fato é isto aqui.
-     *
-     * ⚠️ E mesmo isto é CONFORTO, não garantia: `celula` vem do cliente, então
-     * um cliente que a omita passa por cima da trava. Quem garante que ninguém
-     * perde trabalho é a versão da linha, logo abaixo — ela não depende de o
-     * cliente colaborar. Endurecer a trava (deduzir a célula do `patch`) daria
-     * uma segurança que ela não precisa ter e um acoplamento que ela não
-     * precisa ter: são dois mecanismos, com dois papéis.
-     */
-    if (data.celula) {
-      const { donoDaCelula } = await import("./presenca-registro");
-      const dono = donoDaCelula(data.id, data.celula, sessao.userId);
-      if (dono) {
-        throw new ErroHttp(
-          409,
-          mensagemDeConflito(`${dono.nome} está editando esta célula. Nada foi gravado.`),
+/**
+ * Várias células de vários conexos numa ida só (1.1.7): colar um bloco, colar
+ * uma coluna inteira, desfazer uma colagem.
+ *
+ * Cada linha continua com a SUA versão e a sua trava, como na edição de uma
+ * célula: um conflito numa linha não derruba as outras — volta na lista de
+ * conflitos, e a tela diz quais ficaram de fora. O recálculo das `calc_*` é
+ * um só, sobre todas as linhas gravadas: recalcular linha a linha custaria
+ * uma ida ao banco por célula colada.
+ */
+export const updateConexoFieldsLote = createServerFn({ method: "POST" })
+  .validator(z.object({ itens: z.array(gravacaoConexoSchema).min(1).max(20_000) }))
+  .handler(async ({ data }) => {
+    const sessao = await exigirPermissao("conexos.editar");
+    const gravados: string[] = [];
+    const conflitos: { id: string; mensagem: string }[] = [];
+    for (const item of data.itens) {
+      try {
+        await gravarCamposConexo(sessao.userId, item, false);
+        gravados.push(item.id);
+      } catch (e) {
+        if (e instanceof ErroHttp && e.statusCode === 409) {
+          conflitos.push({ id: item.id, mensagem: e.message });
+          continue;
+        }
+        throw e;
+      }
+    }
+    const versoes: Record<string, string> = {};
+    if (gravados.length) {
+      const { recalcularConexos } = await import("./recalculo");
+      await recalcularConexos({ tipo: "conexos", ids: gravados });
+      for (const lote of chunks(gravados, 1000)) {
+        const rows = await query<{ id: string; v: string }>(
+          `select id, convert(varchar(33), atualizado_em, 127) as v from conexos ` +
+            `where id in (select value from openjson(@p0))`,
+          [JSON.stringify(lote)],
         );
+        for (const r of rows) versoes[r.id] = r.v;
       }
     }
-    const bag = new ParamBag();
-    const sets: string[] = [];
-    for (const [k, v] of Object.entries(data.patch)) {
-      if (k === "id" || v === undefined) continue;
-      const db = CONEXO_DB_BY_CAMEL[k];
-      if (!db) continue;
-      if (CONEXO_FLOAT_DB.has(db)) {
-        sets.push(atribuirDecimal(db, bag.add(paramDecimal(v)), v));
-        continue;
-      }
-      const val = k === "customFields" ? (v == null ? null : JSON.stringify(v)) : v;
-      sets.push(`${db} = ${bag.add(val)}`);
-    }
-    if (!sets.length) return { versao: data.versao ?? null };
-
-    // A coluna não tem trigger (migração 014 explica por quê): quem grava é
-    // quem a atualiza. Vai no mesmo UPDATE para não abrir uma janela entre a
-    // gravação e a nova versão.
-    sets.push(`atualizado_em = sysdatetimeoffset()`);
-
-    const pId = bag.add(data.id);
-    let where = `id = ${pId}`;
-    if (data.versao !== undefined) {
-      // Comparar DATETIMEOFFSET com o texto ISO que voltou do cliente. O
-      // `convert` com estilo 127 é o que lê o ISO 8601 com fuso sem depender do
-      // idioma da sessão do SQL Server — sem ele, um servidor em português
-      // recusaria a string e o UPDATE nunca casaria.
-      where += ` and atualizado_em = convert(datetimeoffset(3), ${bag.add(data.versao)}, 127)`;
-    }
-
-    const afetadas = await execute(
-      `update conexos set ${sets.join(", ")} where ${where}`,
-      bag.params,
-    );
-
-    if (afetadas === 0) {
-      // Nenhuma linha casou. Ou a versão envelheceu (alguém gravou antes), ou
-      // o conexo sumiu — a mensagem é diferente em cada caso, e vale distinguir.
-      //
-      // 409 e não 500: o `src/start.ts` repassa erro que tem `statusCode` em
-      // vez de trocá-lo pela página de erro genérica, então a frase chega à
-      // tela. É a mesma mecânica que `colunas-usuario-actions` já usa.
-      const ainda = await queryOne<{ v: string }>(
-        `select convert(varchar(33), atualizado_em, 127) as v from conexos where id = @p0`,
-        [data.id],
-      );
-      throw new ErroHttp(
-        409,
-        mensagemDeConflito(
-          ainda
-            ? "Outra pessoa alterou este conexo enquanto você editava. Nada foi gravado."
-            : "Este conexo não existe mais.",
-        ),
-      );
-    }
-
-    // As colunas `calc_*` são materializadas: sem isto a grade mostraria o
-    // valor de antes da edição. Uma linha só — sai em milissegundos.
-    const { recalcularConexos } = await import("./recalculo");
-    await recalcularConexos({ tipo: "conexos", ids: [data.id] });
-
-    // A versão nova volta para a tela poder gravar de novo sem recarregar.
-    // Mesma conversão de `LEAN_EXPR._versao`: a versão é string opaca em todo o
-    // caminho, nunca um `Date`.
-    const novo = await queryOne<{ v: string }>(
-      `select convert(varchar(33), atualizado_em, 127) as v from conexos where id = @p0`,
-      [data.id],
-    );
-    return { versao: novo?.v ?? null };
+    return { versoes, conflitos };
   });
 
 /** Há outro conexo (≠ excludingId) usando este elenco_item? (poda no delete) */
@@ -1385,12 +1535,17 @@ export const bulkInsertAudit = createServerFn({ method: "POST" })
 export const deleteConexosByIds = createServerFn({ method: "POST" })
   .validator(z.object({ ids: z.array(z.string()) }))
   .handler(async ({ data }) => {
-    await exigirPermissao("conexos.editar");
+    const sessao = await exigirPermissao("conexos.editar");
     if (data.ids.length === 0) return;
+    // O id de um conexo EXCLUÍDO não volta a ser usado (regra da 1.1.7): ele
+    // fica em `conexos_excluidos`, gravado pelo próprio DELETE (`OUTPUT INTO`),
+    // e a numeração da importação o conta como ocupado. Ver `sequencia-ids.ts`.
+    const { registrarExcluidos } = await import("./sequencia-ids");
     for (const chunk of chunks(data.ids, 500)) {
       const bag = new ParamBag();
       const ph = chunk.map((id) => bag.add(id)).join(", ");
-      await execute(`delete from conexos where id in (${ph})`, bag.params);
+      const saida = registrarExcluidos(bag.add(sessao.userId), bag.add("EXCLUSAO"));
+      await execute(`delete from conexos ${saida} where id in (${ph})`, bag.params);
     }
   });
 
@@ -1409,12 +1564,16 @@ export const substituirConexos = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }) => {
-    await exigirPermissao("conexos.editar");
+    const sessao = await exigirPermissao("conexos.editar");
+    const { registrarExcluidos } = await import("./sequencia-ids");
     await withTransaction(async (tx) => {
       const delBag = new ParamBag();
       let cond = `produto_id = ${delBag.add(data.produtoId)} and origem = ${delBag.add(data.origem)}`;
       if (data.reexibicaoId) cond += ` and reexibicao_id = ${delBag.add(data.reexibicaoId)}`;
-      await tx.execute(`delete from conexos where ${cond}`, delBag.params);
+      // Os conexos antigos SAEM e os novos nascem com outros ids: os antigos
+      // contam como excluídos e o número deles não volta (ver `sequencia-ids.ts`).
+      const saida = registrarExcluidos(delBag.add(sessao.userId), delBag.add("REGERACAO"));
+      await tx.execute(`delete from conexos ${saida} where ${cond}`, delBag.params);
 
       if (data.novos.length > 0) {
         await insertConexosChunked(data.novos.map(conexoToRow), tx.execute);

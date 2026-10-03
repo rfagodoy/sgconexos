@@ -17,8 +17,10 @@
  * Nada aqui grava. Tudo é leitura do staging e dos cadastros.
  */
 import { getPool, query } from "@/db/client";
-import { parseDateISO } from "./import";
-import { origemBaseDeRotulo } from "./import-xlsx";
+import { decimalDaPlanilha, parseDateISO } from "./import";
+import { colunasEscalaresConvertidas, origemBaseDeRotulo } from "./import-xlsx";
+import { CAMPOS, FIN_VENDA, PCT_DO_CONEXO } from "./import-atualizacao";
+import { CAMPOS_RECUSADOS, tiposDeColunasDeUsuario } from "./import-conexos";
 import {
   COMPARTILHADOS,
   FROM_LINHAS,
@@ -35,7 +37,12 @@ import {
 } from "./import-cadastros";
 import { varianteDaLinha, type Campos, type Variante } from "./import-variantes";
 
-export type Gravidade = "desdobra" | "confira" | "ajuste" | "recusa";
+/**
+ * `impede` (1.1.7) não é sobre uma linha: enquanto o item existir, a carga
+ * INTEIRA não pode ser aplicada — e ele vem também em `bloqueios`. Fica na
+ * lista para o usuário ver as linhas junto com todo o resto, numa passada só.
+ */
+export type Gravidade = "impede" | "desdobra" | "confira" | "ajuste" | "recusa";
 
 export interface ValorDoItem {
   valor: string;
@@ -587,6 +594,337 @@ async function pessoasDivergentes(importId: string, marcador: Marcador): Promise
   return itens;
 }
 
+// ── Rótulos das colunas ───────────────────────────────────────────────────
+
+/**
+ * Id técnico → rótulo da coluna, do layout gravado na leitura (migração 020).
+ * Vazio numa carga anterior à 020: aí as frases usam o padrão de quem chama.
+ */
+async function rotulosDaCarga(importId: string): Promise<Map<string, string>> {
+  const [r] = await query<{ colunas: string | null }>(
+    `select colunas from conexos_import where id = @p0`,
+    [importId],
+  );
+  const m = new Map<string, string>();
+  try {
+    for (const c of JSON.parse(r?.colunas ?? "[]") as Array<{ id: string; rotulo: string }>) {
+      if (c.id && !m.has(c.id)) m.set(c.id, (c.rotulo ?? "").trim() || c.id);
+    }
+  } catch {
+    // Layout ilegível: fica como a carga antiga, sem rótulos.
+  }
+  return m;
+}
+
+// ── Funções novas sem "Considerar função" ─────────────────────────────────
+
+/**
+ * O item das funções que IMPEDEM a carga. A lista vem pronta da conferência
+ * (`funcoesNovasSemConsiderar`, a mesma regra de `aplicarLookups`); aqui ela
+ * ganha as linhas de cada função — todas, não as 10 primeiras da recusa que o
+ * Aplicar devolvia até a 1.1.6.
+ */
+async function funcoesSemConsiderar(
+  importId: string,
+  funcoes: string[],
+  rotulos: Map<string, string>,
+  marcador: Marcador,
+): Promise<Inconsistencia> {
+  const porFuncao = new Map<string, number[]>();
+  for (const r of await query<{ f: string; linha: number }>(
+    `select lower(ltrim(rtrim(l.funcao))) as f, l.linha
+       from conexos_import_linhas l
+      where l.import_id = @p0
+        and lower(ltrim(rtrim(l.funcao))) in (select lower(value) from openjson(@p1))
+      order by l.linha`,
+    [importId, JSON.stringify(funcoes)],
+  )) {
+    (porFuncao.get(r.f) ?? porFuncao.set(r.f, []).get(r.f)!).push(r.linha);
+  }
+
+  const rf = rotulos.get("funcao") ?? "Função";
+  const rc = rotulos.get("considerarFuncao") ?? "Considerar função";
+  const todas = new Set<number>();
+  const valores: ValorDoItem[] = funcoes.map((f) => {
+    const ls = porFuncao.get(f.toLowerCase()) ?? [];
+    const motivo = `A função "${f}" é nova e veio sem "${rc}". Enquanto isso, a carga não pode ser aplicada.`;
+    for (const l of ls) {
+      todas.add(l);
+      marcador.marcar(l, ["funcao", "considerarFuncao"], motivo);
+    }
+    return { valor: f, linhas: ls.length, exemplos: ls.slice(0, EXEMPLOS) };
+  });
+  return {
+    id: "funcao-sem-considerar",
+    gravidade: "impede",
+    titulo: `${fmt(funcoes.length)} função(ões) nova(s) sem "${rc}"`,
+    consequencia:
+      `A carga NÃO pode ser aplicada enquanto houver função nova sem essa classificação: sem ela ` +
+      `o cálculo (RF007) não sabe se a linha é de elenco ou de direção/criação. Preencha ` +
+      `"${rc}" (Elenco artístico / Direção-criação / Direção-criação – Base elenco) em ao menos ` +
+      `uma linha de cada função e importe de novo.`,
+    campos: [rf, rc],
+    linhas: todas.size,
+    colunaValor: rf,
+    valores,
+  };
+}
+
+// ── Valor ilegível e coluna calculada preenchida ──────────────────────────
+
+type TipoConvertido = "numero" | "data";
+
+/**
+ * Toda coluna que alguma etapa da aplicação CONVERTE, com o tipo da conversão.
+ * Sai das mesmas tabelas que as etapas leem — nada é redeclarado aqui:
+ *
+ *   - a inclusão do conexo (`camposEscalaresDeCelulas`);
+ *   - a atualização (`CAMPOS`, o financeiro da venda e os percentuais);
+ *   - obra e contratos (`COMPARTILHADOS`), a data de nascimento da pessoa;
+ *   - as colunas de usuário, pelo tipo declarado no gerenciador.
+ */
+async function colunasConvertidas(): Promise<Map<string, TipoConvertido>> {
+  const m = new Map<string, TipoConvertido>();
+  const por = (id: string, t: TipoConvertido) => {
+    if (!m.has(id)) m.set(id, t);
+  };
+  for (const [id, t] of Object.entries(colunasEscalaresConvertidas())) por(id, t);
+  for (const [id, c] of Object.entries(CAMPOS)) {
+    if (c.tipo === "numero" || c.tipo === "data") por(id, c.tipo);
+  }
+  for (const id of [...Object.keys(FIN_VENDA), ...Object.keys(PCT_DO_CONEXO)]) por(id, "numero");
+  for (const cad of COMPARTILHADOS) {
+    for (const f of cad.campos) {
+      if (f.tipo === "data") por(f.id, "data");
+      else if (f.tipo === "decimal" || f.tipo === "inteiro") por(f.id, "numero");
+    }
+  }
+  por("participanteDataNascimento", "data");
+  por("contratadaDataNascimento", "data");
+  for (const [nome, tipo] of Object.entries(await tiposDeColunasDeUsuario())) {
+    if (tipo === "data" || tipo === "datahora") por(`cf:${nome}`, "data");
+    else if (tipo === "numero" || tipo === "valor") por(`cf:${nome}`, "numero");
+  }
+  return m;
+}
+
+/**
+ * Filtro BARATO, em T-SQL, das células que certamente convertem — o formato
+ * em que a leitura em streaming grava número ("-1234,5") e data (o serial do
+ * Excel, "42290"). Ele não decide nada: quem fica de fora dele vai para a
+ * MESMA função da aplicação (`decimalDaPlanilha`/`parseDateISO`), em JS. Por
+ * isso ele só pode errar para o lado de mandar célula boa para o JS, nunca o
+ * contrário — `scripts/verificar-conferencia-completa.ts` confere isso contra
+ * as funções. Comparado em BIN2: num collation comum `[0-9]` aceita "²" e "½".
+ */
+const NUMERO_CERTO = (v: string) =>
+  // O hífen fica FORA do colchete: `[^0-9,-]` deixava passar "/" e "." — o
+  // T-SQL lê ali uma faixa, e "31/12/2020" passava por número certo.
+  `(replace(${v}, N'-', N'') not like N'%[^0-9,]%' and ${v} not like N'%,%,%' and ${v} not like N'_%-%'
+    and ${v} like N'%[0-9]%' and ${v} not like N'%,' and ${v} not like N',%'
+    and ${v} not like N'-,%' and charindex(N',', ${v} + N',') <= 19)`;
+const DATA_CERTA = (v: string) =>
+  `((${v} not like N'%[^0-9,]%' and ${v} not like N'%,%,%' and ${v} like N'[1-9]%'
+     and ${v} not like N'%,' and charindex(N',', ${v} + N',') between 2 and 7)
+    or (${v} like N'[12][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]'
+        and substring(${v}, 6, 2) between N'01' and N'12'
+        and substring(${v}, 9, 2) between N'01' and N'28'))`;
+
+/** Exportados só para o script de verificação conferir o filtro contra o JS. */
+export const SQL_FILTROS_CERTOS = { numero: NUMERO_CERTO, data: DATA_CERTA };
+
+/**
+ * Os valores que a aplicação não consegue converter (não é número, data
+ * inválida) e as colunas calculadas preenchidas (`CAMPOS_RECUSADOS`). Até a
+ * 1.1.6 eles só apareciam depois de aplicar, como pendência.
+ *
+ * Uma leitura do staging, como `combinacoesDosCadastros`: o `OPENJSON … WITH`
+ * lê cada linha uma vez, e para a temporária só vão as células que o filtro
+ * barato não garante — mais as calculadas das linhas de inclusão, que são as
+ * únicas em que a aplicação as recusa com aviso (a atualização as ignora).
+ */
+async function celulasIlegiveis(
+  importId: string,
+  rotulos: Map<string, string>,
+  marcador: Marcador,
+): Promise<Inconsistencia[]> {
+  const tipos = await colunasConvertidas();
+  const recusadas = new Set(Object.keys(CAMPOS_RECUSADOS));
+  // Só as colunas que a planilha TEM (quando o layout foi gravado), e só id
+  // que pode entrar no texto do SQL.
+  const alvo = [...tipos].filter(
+    ([id]) => (!rotulos.size || rotulos.has(id)) && /^[A-Za-z0-9_:]+$/.test(id),
+  );
+  if (!alvo.length) return [];
+
+  const v = "x.valor";
+  const pool = await getPool();
+  const req = pool.request();
+  req.input("p0", importId);
+  const r = await req.query(`
+    set nocount on;
+    if object_id('tempdb..#cel') is not null drop table #cel;
+    select l.linha, x.campo, x.valor, x.calc, i.inclusao, f.ok
+      into #cel
+      from conexos_import_linhas l
+      cross apply openjson(l.celulas) with (${alvo
+        .map(([id], k) => `[c${k}] nvarchar(4000) '$."${id}"'`)
+        .join(", ")}) j
+      cross apply (select case when exists (select 1 from conexos cx where cx.id = l.conexo_id)
+                               then 0 else 1 end as inclusao) i
+      cross apply (values ${alvo
+        .map(
+          ([id, t], k) =>
+            `(N'${id}', '${t === "numero" ? "n" : "d"}', ${recusadas.has(id) ? 1 : 0}, ` +
+            `ltrim(rtrim(j.[c${k}])) collate Latin1_General_BIN2)`,
+        )
+        .join(", ")}) x(campo, tipo, calc, valor)
+      cross apply (select case when x.tipo = 'n' then case when ${NUMERO_CERTO(v)} then 1 else 0 end
+                               else case when ${DATA_CERTA(v)} then 1 else 0 end end as ok) f
+     where l.import_id = @p0 and x.valor <> N''
+       and (x.calc = 0 or i.inclusao = 1)
+       and (f.ok = 0 or x.calc = 1);
+    select linha, campo, valor, calc from #cel where ok = 0 order by linha;
+    ${
+      marcador.ativo
+        ? `select campo, linha, 0 as n from #cel where ok = 1 order by linha;`
+        : `select campo, linha, n from (
+             select campo, linha, count(*) over (partition by campo) as n,
+                    row_number() over (partition by campo order by linha) as rn
+               from #cel where ok = 1) v
+            where rn <= ${EXEMPLOS} order by linha;`
+    }
+    select count(distinct linha) as n from #cel where ok = 1;
+    select distinct linha from #cel
+     where ok = 1 and linha in (select linha from #cel where ok = 0 and calc = 1);
+    drop table #cel;`);
+  const [candidatas, certas, [total], sobrepostas] = r.recordsets as unknown as [
+    Array<{ linha: number; campo: string; valor: string; calc: number }>,
+    Array<{ campo: string; linha: number; n: number }>,
+    Array<{ n: number }>,
+    Array<{ linha: number }>,
+  ];
+
+  // As candidatas passam pela MESMA conversão da aplicação.
+  const ilegiveis = new Map<string, Map<string, number[]>>(); // campo → valor → linhas
+  const calculadas = new Map<string, { n: number; linhas: number[] }>(); // campo → linhas
+  const linhasCalculadasJs = new Set<number>();
+  for (const c of candidatas) {
+    const texto = (c.valor ?? "").trim();
+    if (!texto) continue;
+    const tipo = tipos.get(c.campo);
+    const converte =
+      tipo === "numero" ? decimalDaPlanilha(texto) !== null : parseDateISO(texto) !== null;
+    if (!converte) {
+      const porValor = ilegiveis.get(c.campo) ?? ilegiveis.set(c.campo, new Map()).get(c.campo)!;
+      (porValor.get(texto) ?? porValor.set(texto, []).get(texto)!).push(c.linha);
+    } else if (c.calc) {
+      const g =
+        calculadas.get(c.campo) ?? calculadas.set(c.campo, { n: 0, linhas: [] }).get(c.campo)!;
+      g.n++;
+      g.linhas.push(c.linha);
+      linhasCalculadasJs.add(c.linha);
+    }
+  }
+  for (const c of certas) {
+    const g =
+      calculadas.get(c.campo) ?? calculadas.set(c.campo, { n: 0, linhas: [] }).get(c.campo)!;
+    // Com a planilha, `certas` traz todas as linhas e a conta é feita aqui;
+    // sem ela, só as primeiras de cada coluna, com o total ao lado.
+    g.n += marcador.ativo ? 1 : 0;
+    g.linhas.push(c.linha);
+  }
+  if (!marcador.ativo) {
+    const nCertas = new Map<string, number>();
+    for (const c of certas) nCertas.set(c.campo, Number(c.n));
+    for (const [campo, n] of nCertas) calculadas.get(campo)!.n += n;
+  }
+
+  const itens: Inconsistencia[] = [];
+  const rotulo = (id: string) => rotulos.get(id) ?? id;
+
+  for (const [campo, porValor] of ilegiveis) {
+    const tipo = tipos.get(campo)!;
+    const linhasDoCampo = [...new Set([...porValor.values()].flat())].sort((a, b) => a - b);
+    const nome = rotulo(campo);
+    const titulo =
+      tipo === "numero"
+        ? `${fmt(linhasDoCampo.length)} linha(s) com valor que não é número em "${nome}"`
+        : `${fmt(linhasDoCampo.length)} linha(s) com data inválida em "${nome}"`;
+    const ordenados = [...porValor].sort((a, b) => b[1].length - a[1].length);
+    const LIMITE = 100;
+    const valores: ValorDoItem[] = ordenados.slice(0, LIMITE).map(([valor, ls]) => ({
+      valor,
+      linhas: ls.length,
+      exemplos: ls.slice(0, EXEMPLOS),
+    }));
+    if (ordenados.length > LIMITE) {
+      const resto = ordenados.slice(LIMITE);
+      valores.push({
+        valor: `(+${fmt(resto.length)} outros valores)`,
+        linhas: resto.reduce((s, [, ls]) => s + ls.length, 0),
+        exemplos: [],
+        nota: "a planilha de inconsistências traz todos",
+      });
+    }
+    itens.push({
+      id: `ilegivel:${campo}`,
+      gravidade: "confira",
+      titulo,
+      consequencia:
+        `O valor dessa célula não é gravado: a linha entra normalmente, com o campo em branco ` +
+        `(ou, num conexo que já existe, com o valor que ele já tinha). ` +
+        (tipo === "numero"
+          ? `Use só o número, com vírgula decimal (ex.: 1.234,56).`
+          : `Use uma data válida, no formato dd/mm/aaaa ou como data do Excel.`),
+      campos: [nome],
+      linhas: linhasDoCampo.length,
+      colunaValor: "Valor na planilha",
+      valores,
+    });
+    for (const [valor, ls] of porValor) {
+      for (const l of ls) marcador.marcar(l, [campo], `${titulo}: "${valor}" não é gravado.`);
+    }
+  }
+
+  if (calculadas.size) {
+    // Linhas distintas: as certas (contadas no banco) mais as que só o JS
+    // viu, sem contar duas vezes a linha que aparece nos dois lados.
+    const sobre = new Set(sobrepostas.map((s) => s.linha));
+    const linhasCalc = marcador.ativo
+      ? new Set([...calculadas.values()].flatMap((g) => g.linhas)).size
+      : Number(total?.n ?? 0) + [...linhasCalculadasJs].filter((l) => !sobre.has(l)).length;
+    const colunas = [...calculadas.keys()];
+    const titulo = `${fmt(linhasCalc)} linha(s) de inclusão com valor em coluna calculada pelo sistema`;
+    itens.push({
+      id: "calculadas",
+      gravidade: "ajuste",
+      titulo,
+      consequencia:
+        "Essas colunas não são lidas da planilha: o sistema calcula o valor (RF007) ou não usa o " +
+        "campo. O valor é ignorado e o resto da linha entra normalmente. Nas linhas de " +
+        "atualização (ID de conexo existente) elas já são ignoradas sem aviso.",
+      campos: colunas.map(rotulo),
+      linhas: linhasCalc,
+      colunaValor: "Coluna",
+      valores: colunas.map((campo) => {
+        const g = calculadas.get(campo)!;
+        return {
+          valor: rotulo(campo),
+          linhas: g.n,
+          exemplos: [...g.linhas].sort((a, b) => a - b).slice(0, EXEMPLOS),
+          nota: CAMPOS_RECUSADOS[campo],
+        };
+      }),
+    });
+    for (const [campo, g] of calculadas) {
+      const motivo = `"${rotulo(campo)}" ${CAMPOS_RECUSADOS[campo]}: o valor da planilha é ignorado.`;
+      for (const l of g.linhas) marcador.marcar(l, [campo], motivo);
+    }
+  }
+  return itens;
+}
+
 // ── Linhas recusadas e ajustes ────────────────────────────────────────────
 
 async function linhasDe(
@@ -628,7 +966,11 @@ export interface ContagensDeLinha {
   origensInvalidas: Array<{ rotulo: string; linhas: number }>;
   semProduto: number;
   idsRepetidos: number;
+  /** Linhas com o ID de um conexo excluído (1.1.7). */
+  idsExcluidos: number;
   idsNaoNumericos: number;
+  /** Funções novas sem "Considerar função" — ver `funcoesNovasSemConsiderar`. */
+  funcoesSemConsiderar: string[];
 }
 
 /**
@@ -653,6 +995,17 @@ export async function analisarInconsistencias(
   }
 
   itens.push(...(await pessoasDivergentes(importId, marcador)));
+
+  // 1.1.7: o que só aparecia no Aplicar (função sem "Considerar") ou só depois
+  // dele, como pendência (valor ilegível, coluna calculada preenchida). Tudo
+  // na mesma passada, para a planilha ser corrigida de uma vez.
+  const rotulos = await rotulosDaCarga(importId);
+  if (contagens.funcoesSemConsiderar.length) {
+    itens.push(
+      await funcoesSemConsiderar(importId, contagens.funcoesSemConsiderar, rotulos, marcador),
+    );
+  }
+  itens.push(...(await celulasIlegiveis(importId, rotulos, marcador)));
 
   // Variação é FRAÇÃO na planilha desde a 1.1.5 (0,49015 = 49,015%). Uma
   // planilha exportada pela 1.1.4 traz o percentual (49,015), que seria lido
@@ -689,9 +1042,11 @@ export async function analisarInconsistencias(
   }
 
   // Linhas recusadas. Os números vêm da conferência de sempre
-  // (`import-preflight.ts`); aqui eles ganham as linhas.
+  // (`import-preflight.ts`); aqui eles ganham as linhas. Saem também quando
+  // NENHUMA linha é apta (o bloqueio): até a 1.1.6 o item sumia nesse caso, e
+  // o usuário via "nenhuma linha pode virar conexo" sem saber quais corrigir.
   const invalidas = contagens.origensInvalidas;
-  if (invalidas.length && contagens.aptas > 0) {
+  if (invalidas.length) {
     const rotulos = invalidas.map((o) => (o.rotulo === "(vazio)" ? "" : o.rotulo));
     const ls = await linhasDe(
       importId,
@@ -713,7 +1068,7 @@ export async function analisarInconsistencias(
     itens.push(it);
     for (const l of ls) marcador.marcar(l, ["origemDespesa"], it.titulo + ". A linha não entra.");
   }
-  if (contagens.semProduto > 0 && contagens.aptas > 0) {
+  if (contagens.semProduto > 0) {
     const ls = await linhasDe(importId, `l.produto is null or ltrim(rtrim(l.produto)) = ''`);
     const it = itemDeLinhas(
       "sem-obra",
@@ -744,6 +1099,22 @@ export async function analisarInconsistencias(
     itens.push(it);
     for (const l of ls) marcador.marcar(l, ["id"], it.titulo + ". A linha não entra.");
   }
+  if (contagens.idsExcluidos > 0) {
+    const ls = await linhasDe(
+      importId,
+      `l.conexo_id is not null and l.conexo_id <> '' and exists (select 1 from conexos_excluidos x where x.id = l.conexo_id) and not exists (select 1 from conexos c where c.id = l.conexo_id)`,
+    );
+    const it = itemDeLinhas(
+      "id-excluido",
+      "recusa",
+      `${fmt(ls.length)} linha(s) trazem o ID de um conexo excluído`,
+      "O número de um conexo excluído não é reaproveitado: essas linhas são recusadas. Deixe o ID em branco para o sistema numerar.",
+      ["ID"],
+      ls,
+    );
+    itens.push(it);
+    for (const l of ls) marcador.marcar(l, ["id"], it.titulo + ". A linha não entra.");
+  }
   if (contagens.idsNaoNumericos > 0) {
     const ls = await linhasDe(
       importId,
@@ -761,7 +1132,13 @@ export async function analisarInconsistencias(
     for (const l of ls) marcador.marcar(l, ["id"], it.titulo + ". A linha não entra.");
   }
 
-  const ordem: Record<Gravidade, number> = { desdobra: 0, confira: 1, ajuste: 2, recusa: 3 };
+  const ordem: Record<Gravidade, number> = {
+    impede: -1,
+    desdobra: 0,
+    confira: 1,
+    ajuste: 2,
+    recusa: 3,
+  };
   itens.sort((a, b) => ordem[a.gravidade] - ordem[b.gravidade]);
   return { itens, marcadas: marcador.porLinha, novos };
 }

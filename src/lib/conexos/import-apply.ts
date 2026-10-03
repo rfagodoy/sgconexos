@@ -270,6 +270,40 @@ export function mapConsiderar(s?: string): string | undefined {
   return undefined;
 }
 
+/**
+ * "Considerar função" de uma função NOVA, já normalizado; `undefined` = a
+ * planilha não classificou a função (ou escreveu algo irreconhecível), e ela
+ * impede a carga. É a regra única: `aplicarLookups` decide por ela, e a
+ * conferência (`funcoesNovasSemConsiderar`) também — as duas não podem
+ * divergir, senão a tela liberaria uma carga que a aplicação recusa.
+ */
+export function considerarDaFuncaoNova(
+  considerar: Map<string, string>,
+  valor: string,
+): string | undefined {
+  return mapConsiderar(considerar.get(valor.toLowerCase()));
+}
+
+const LOOKUP_FUNCAO = LOOKUPS.find((l) => l.tipo === "funcao")!;
+
+/**
+ * As funções da planilha que NÃO existem no cadastro e vieram sem "Considerar
+ * função" — TODAS, na ordem em que o banco as devolve. Só leitura: é o que a
+ * conferência mostra antes de aplicar (1.1.7). Até a 1.1.6 isso só aparecia
+ * no Aplicar, uma recusa com até 10 nomes, e o usuário descobria o resto da
+ * planilha uma importação por vez.
+ */
+export async function funcoesNovasSemConsiderar(importId: string): Promise<string[]> {
+  const novas = (
+    await valoresDistintosDeLookup(importId, LOOKUP_FUNCAO.campos, LOOKUP_FUNCAO.tabela)
+  ).filter((v) => !v.existenteId);
+  // O "Considerar" lê o JSON de cada linha (segundos em 50 mil linhas); sem
+  // função nova, não há o que classificar — que é o caso comum.
+  if (!novas.length) return [];
+  const considerar = await considerarPorFuncao(importId);
+  return novas.filter((v) => !considerarDaFuncaoNova(considerar, v.valor)).map((v) => v.valor);
+}
+
 export interface ResultadoLookups {
   criados: Record<string, number>;
   /** Funções novas sem "Considerar função" — impedem a importação. */
@@ -314,7 +348,7 @@ export async function aplicarLookups(importId: string): Promise<ResultadoLookups
 
       let extra: string | null = null;
       if (esp.tipo === "funcao") {
-        const cons = mapConsiderar(considerar.get(chave));
+        const cons = considerarDaFuncaoNova(considerar, v.valor);
         if (!cons) {
           funcoesSemConsiderar.push(v.valor);
           continue; // não cria; a importação será recusada

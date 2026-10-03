@@ -1,0 +1,74 @@
+/**
+ * Server functions da edição de cadastros pela grade de Conexos (1.1.7). Só a
+ * guarda de permissão e a validação; a lógica — e o porquê de cada regra —
+ * está em `edicao-cadastros.ts`.
+ *
+ * Os dois ficam separados porque este arquivo vai também para o navegador (é
+ * daqui que a tela importa as chamadas). O compilador tira o corpo dos
+ * handlers do pacote do navegador, e com ele o import da lógica; o que fica no
+ * nível do módulo — os esquemas do `.validator` — precisa ser puro, por isso
+ * mora em `edicao-cadastros-entradas.ts`.
+ */
+import { createServerFn } from "@tanstack/react-start";
+import { exigirAutenticado, exigirPermissao } from "@/lib/auth/sessao";
+import {
+  alterarTipoSchema,
+  editarCampoPessoaSchema,
+  trocarParteSchema,
+} from "./edicao-cadastros-entradas";
+import {
+  alterarTipoContrato,
+  editarCampoPessoa,
+  listarPessoas,
+  trocarParte,
+} from "./edicao-cadastros";
+
+/**
+ * Grava um campo do cadastro da pessoa que a célula mostra — o participante do
+ * conexo ou a contratada (unificada) do contrato.
+ *
+ * A permissão é a do cadastro de Pessoas, e não `conexos.editar`: o que muda é
+ * a PESSOA, para todos os conexos dela. Quem não pode alterar Pessoas na tela
+ * de Pessoas não passa a poder pela grade.
+ */
+export const editarCampoPessoaDoConexo = createServerFn({ method: "POST" })
+  .validator(editarCampoPessoaSchema)
+  .handler(async ({ data }) => {
+    await exigirPermissao("cadastros.pessoas.alterar");
+    return editarCampoPessoa(data);
+  });
+
+/**
+ * Troca (ou remove, com `pessoaId: null`) a Contratante, Contratada ou
+ * Interveniente que a grade mostra para o conexo. Muda o CONTRATO — vale para
+ * todos os conexos dele.
+ */
+export const trocarParteDoConexo = createServerFn({ method: "POST" })
+  .validator(trocarParteSchema)
+  .handler(async ({ data }) => {
+    await exigirPermissao("contratos.alterar");
+    return trocarParte(data);
+  });
+
+/**
+ * Pessoas para o seletor de parte/participante na grade.
+ *
+ * Basta estar autenticado (a regra de `exigirAutenticado`: LER uma lista para
+ * desenhar um seletor não exige a permissão do cadastro). Quem grava é
+ * `trocarParteDoConexo`, que cobra a sua.
+ */
+export const listarPessoasParaEscolha = createServerFn({ method: "GET" }).handler(async () => {
+  await exigirAutenticado();
+  return listarPessoas();
+});
+
+/**
+ * Altera o tipo (Venda / Serviços artísticos) do contrato de um dos lados do
+ * conexo. Muda o CONTRATO — vale para todos os conexos dele.
+ */
+export const alterarTipoContratoDoConexo = createServerFn({ method: "POST" })
+  .validator(alterarTipoSchema)
+  .handler(async ({ data }) => {
+    await exigirPermissao("contratos.alterar");
+    return alterarTipoContrato(data);
+  });

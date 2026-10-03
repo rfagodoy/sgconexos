@@ -15,6 +15,13 @@ import type { Gravidade, Inconsistencia } from "@/lib/conexos/import-inconsisten
 import { dadosPlanilhaInconsistencias } from "@/lib/conexos/import-actions";
 
 const ESTILO: Record<Gravidade, { rotulo: string; faixa: string; chip: string }> = {
+  // Não é uma linha que fica de fora: é a carga INTEIRA que não pode ser
+  // aplicada enquanto o item existir (1.1.7). Vem antes de tudo na lista.
+  impede: {
+    rotulo: "Impede a carga",
+    faixa: "bg-destructive",
+    chip: "bg-destructive text-destructive-foreground",
+  },
   desdobra: {
     rotulo: "Vira cadastro separado",
     faixa: "bg-sky-600",

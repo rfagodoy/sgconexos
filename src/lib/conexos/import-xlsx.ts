@@ -285,6 +285,20 @@ export function camposEscalaresDeCelulas(celulas: Record<string, string>): {
   return { campos, problemas };
 }
 
+/**
+ * Colunas que `camposEscalaresDeCelulas` CONVERTE, com o tipo da conversão —
+ * para a conferência apontar o valor ilegível antes de aplicar (1.1.7), lendo
+ * a mesma tabela que a aplicação lê.
+ */
+export function colunasEscalaresConvertidas(): Record<string, "numero" | "data"> {
+  const out: Record<string, "numero" | "data"> = {};
+  for (const [fieldId, meta] of Object.entries(DIRECT_FIELDS)) {
+    if (meta.type === "number") out[fieldId] = "numero";
+    else if (meta.type === "date") out[fieldId] = "data";
+  }
+  return out;
+}
+
 /** Rótulo da coluna "Origem" → origem base do conexo. */
 export function origemBaseDeRotulo(label: string): OrigemConexo | undefined {
   return resolveOrigemBase(label);
