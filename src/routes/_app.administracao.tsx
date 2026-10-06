@@ -1,11 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Bookmark, Settings2, Shield, Upload } from "lucide-react";
+import { Bookmark, Hash, Settings2, Shield, Upload } from "lucide-react";
 import { PermissionGuard } from "@/components/ui/permission-guard";
 import { ProfilesTab } from "@/components/admin/profiles-tab";
 import { UsersTab } from "@/components/admin/users-tab";
 import { ConfigTab } from "@/components/admin/config-tab";
 import { VisoesTab } from "@/components/admin/visoes-tab";
 import { ImportacaoTab } from "@/components/admin/importacao-tab";
+import { NumeracaoTab } from "@/components/admin/numeracao-tab";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/lib/auth";
@@ -49,6 +50,9 @@ function AdministracaoPage() {
             <TabsTrigger value="importacao" className="flex items-center gap-1.5">
               <Upload className="h-3.5 w-3.5" /> Importação
             </TabsTrigger>
+            <TabsTrigger value="numeracao" className="flex items-center gap-1.5">
+              <Hash className="h-3.5 w-3.5" /> Numeração
+            </TabsTrigger>
             {canSettings && (
               <TabsTrigger value="configuracoes" className="flex items-center gap-1.5">
                 <Settings2 className="h-3.5 w-3.5" /> Configurações
@@ -70,6 +74,10 @@ function AdministracaoPage() {
 
           <TabsContent value="importacao">
             <ImportacaoTab />
+          </TabsContent>
+
+          <TabsContent value="numeracao">
+            <NumeracaoTab />
           </TabsContent>
 
           {canSettings && (
