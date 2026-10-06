@@ -2270,7 +2270,7 @@ function ConexosPage() {
       coletor: Map<string, { patch: Record<string, unknown>; versao?: string; celulas: string[] }>;
     },
   ) => {
-    const row = rowsSource.find((r) => r.id === rowId);
+    const row = rowsSource.find((r) => r?.id === rowId);
     if (!row) return;
     const raw = row._raw;
     const num = (v: string) => (v === "" ? undefined : Number(v));
@@ -2725,9 +2725,43 @@ function ConexosPage() {
   // manter a célula marcada como "salvando" até o valor novo aparecer de fato —
   // antes, a marca sumiria no fim do UPDATE e a grade seguiria mostrando o valor
   // antigo por segundos.
+  /**
+   * As linhas da página MAIS as que a edição precisa e já não estão nela (1.1.8).
+   *
+   * Uma linha some da página quando a edição a tira do filtro. O Ctrl+Z dessa
+   * edição precisa dela (é dela que `applyEdit` tira o cadastro de origem e a
+   * versão), e sem ela a gravação era descartada em silêncio — o desfazer não
+   * desfazia nada. As que faltam vêm do servidor pelo ID, ignorando o filtro.
+   */
+  const linhasParaGravar = async (ids: string[]): Promise<ConexoRow[]> => {
+    const naPagina = new Set(rows.filter(Boolean).map((r) => r.id));
+    const faltam = [...new Set(ids)].filter((id) => !naPagina.has(id));
+    if (!faltam.length) return rows;
+    const extras: ConexoRow[] = [];
+    for (let i = 0; i < faltam.length; i += 2000) {
+      const lote = faltam.slice(i, i + 2000);
+      const res = (await listConexosPage({
+        data: {
+          page: 0,
+          pageSize: lote.length,
+          withMeta: false,
+          ids: lote,
+          search: "",
+          sort: null,
+          filters: {},
+          customColTypes,
+          totalizadores: {},
+          cols: visibleColsRef.current,
+        },
+      })) as PageRes;
+      extras.push(...decodificar(res));
+    }
+    return [...rows, ...extras];
+  };
+
   const onCellEdit = async (rowId: string, colId: string, value: string) => {
     try {
-      await applyEdit(rowId, colId, value);
+      await applyEdit(rowId, colId, value, await linhasParaGravar([rowId]));
     } catch (e) {
       // Recusa do servidor (CPF inválido, documento de outra pessoa…): a
       // frase dele vai para a tela; a recarga logo abaixo devolve o valor.
@@ -2747,9 +2781,10 @@ function ConexosPage() {
       { patch: Record<string, unknown>; versao?: string; celulas: string[] }
     >();
     const erros: string[] = [];
+    const fonte = await linhasParaGravar(edits.map((e) => e.rowId));
     for (const e of edits) {
       try {
-        await applyEdit(e.rowId, e.colId, e.value, rows, { coletor });
+        await applyEdit(e.rowId, e.colId, e.value, fonte, { coletor });
       } catch (err) {
         erros.push(lerConflito(err) ?? (err instanceof Error ? err.message : String(err)));
       }
@@ -2758,7 +2793,7 @@ function ConexosPage() {
     const itens = [...coletor.entries()].map(([id, c]) => {
       // Colunas de usuário: o lote juntou só as chaves mexidas; aqui elas
       // voltam para o JSON inteiro da linha, senão as outras seriam apagadas.
-      const raw = rows.find((r) => r.id === id)?._raw;
+      const raw = fonte.find((r) => r && r.id === id)?._raw;
       const patch = c.patch.customFields
         ? {
             ...c.patch,
@@ -2801,7 +2836,7 @@ function ConexosPage() {
    * das OUTRAS colunas que estão valendo na grade.
    */
   const carregarValores = useCallback(
-    (colId: string, busca: string) => {
+    (colId: string, busca: string, previa?: FilterValue) => {
       const q = lastQueryRef.current;
       const filtros = Object.fromEntries(
         Object.entries(q?.filters ?? {}).filter(([, v]) => !!v),
@@ -2810,6 +2845,7 @@ function ConexosPage() {
         data: {
           colId,
           busca,
+          previa,
           search: q?.search ?? "",
           sort: null,
           filters: filtros,

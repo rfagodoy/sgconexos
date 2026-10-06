@@ -8,7 +8,7 @@ A ordem abaixo segue a dependência entre os cálculos (campos usados como insum
 
 - **Percentuais:** são digitados como número inteiro (ex.: `15` = 15%). Ao aplicar, o sistema divide por 100.
 - **Valores ausentes:** qualquer operando vazio ou inválido é tratado como **0**.
-- **Arredondamento:** valores monetários são arredondados para **2 casas decimais**.
+- **Arredondamento:** nenhuma etapa é arredondada. Cada valor é guardado **cheio**, com todas as casas decimais, e a grade só **exibe** 2 casas. Os totais somam os valores cheios, como a planilha de conferência (a partir da versão 1.1.8).
 - **Classificação da função:** usa o campo **"Considerar função"** (Elenco artístico / Direção/criação / Direção/criação – Base elenco), e não o nome da função.
 - **Comparações de texto:** usam os nomes cadastrados nas tabelas (Origem da despesa: "Venda", "Reexibição", "Reexibição Parcial - Cláusula"; Situação: "Pago"), de forma insensível a maiúsculas/minúsculas.
 

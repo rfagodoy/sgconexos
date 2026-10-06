@@ -42,7 +42,7 @@ export interface FormulaDidatica {
 export const CONVENCOES: string[] = [
   "Percentuais são digitados como número inteiro (15 = 15%); o sistema divide por 100 ao aplicar.",
   "Qualquer operando vazio ou inválido é tratado como 0.",
-  "Valores monetários são arredondados para 2 casas, com o empate indo para longe do zero.",
+  "Nenhuma etapa é arredondada: cada valor é guardado cheio, com todas as casas, e a grade só exibe 2 casas. Os totais somam os valores cheios.",
   'A classificação usa o campo "Considerar função" (Elenco artístico / Direção-criação / Direção-criação – Base elenco), não o nome da função.',
   'Comparações de texto usam os nomes cadastrados (Origem da despesa: "Venda", "Reexibição Parcial - Cláusula"; Situação: "Pago"), sem diferenciar maiúsculas de minúsculas.',
 ];
@@ -78,7 +78,7 @@ export const FORMULAS: Record<string, FormulaDidatica> = {
   percCalculado: {
     titulo: "Perc. Calculado",
     formula: "Total/Média – Aplicação/Período contratual ÷ Total Pago - Elenco",
-    nota: "Se o Total Pago - Elenco for 0, o resultado é 0. Não é arredondado: é uma razão, não um valor monetário.",
+    nota: "Se o Total Pago - Elenco for 0, o resultado é 0. É uma razão, não um valor monetário.",
   },
   valorPagarVendaElenco: {
     titulo: "Valor a Pagar - Venda (Elenco)",

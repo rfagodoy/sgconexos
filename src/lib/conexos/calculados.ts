@@ -8,13 +8,16 @@
  *
  * Semântica travada (decisões do RF007):
  * - Percentuais são digitados como `15` para 15% → divididos por 100 ao aplicar.
- * - Operando ausente/inválido conta como 0; colunas monetárias arredondam a 2.
+ * - Operando ausente/inválido conta como 0.
+ * - NENHUMA etapa é arredondada: cada coluna guarda o valor cheio, como a
+ *   planilha do cliente (decisão de 06/10/2026). Quem mostra arredonda — a grade
+ *   exibe 2 casas, a barra de valor mostra todas. Arredondar cada etapa
+ *   acumulava centavos: 70 conexos de uma venda somavam R$ 0,03 a menos que a
+ *   planilha de conferência do cliente.
  * - Classificação de função vem do flag "Considerar função" (não de nomes).
  * - Comparações de Origem da Despesa / Situação usam os NOMES de cadastro,
  *   normalizados (caixa/limpeza de espaços).
  */
-import { arredondar2 } from "@/lib/arredondar";
-
 export type ConsiderarFuncao =
   | "ELENCO_ARTISTICO"
   | "DIRECAO_CRIACAO"
@@ -73,13 +76,6 @@ const n = (v: number | null | undefined): number =>
   typeof v === "number" && Number.isFinite(v) ? v : 0;
 /** Percentual digitado como inteiro (15 = 15%) → razão. */
 const pct = (v: number | null | undefined): number => n(v) / 100;
-/**
- * Arredonda valor monetário a 2 casas. A implementação (e o porquê de não ser
- * um `Math.round` simples) está em `@/lib/arredondar`, que é a mesma usada pelo
- * cadastro de contratos — e espelhada em T-SQL por `R2` em columns-sql.ts.
- * Qualquer mudança lá exige rodar `npm run check:rf007`.
- */
-const r2 = arredondar2;
 /** Comparação de texto normalizada (caixa/espacos), preservando acentos. */
 const eq = (a: string | null | undefined, b: string): boolean =>
   (a ?? "").trim().toUpperCase() === b.trim().toUpperCase();
@@ -105,58 +101,53 @@ export function computeCalculados(i: CalculadosInput): Calculados {
   const tipoParticipacao = isElenco ? "Elenco" : "Direção";
 
   // 2-4. Bases monetárias do repasse.
-  const valorBrutoReais = r2(n(i.vendaBruta) * n(i.taxaConversao));
-  const valorLiquidoRepasse = r2(valorBrutoReais - n(i.deducoes));
+  const valorBrutoReais = n(i.vendaBruta) * n(i.taxaConversao);
+  const valorLiquidoRepasse = valorBrutoReais - n(i.deducoes);
   const percCalculado =
     n(i.totalPagoElenco) === 0 ? 0 : n(i.totalMediaAplicacaoPeriodo) / n(i.totalPagoElenco);
 
   // 5-6. Venda.
   const valorPagarVendaElenco = isElenco
-    ? r2(pct(i.percSobreVenda) * percCalculado * valorLiquidoRepasse)
+    ? pct(i.percSobreVenda) * percCalculado * valorLiquidoRepasse
     : 0;
   const valorPagarVendaDirCriacao = isBaseElenco
-    ? r2(pct(i.percSobreVenda) * percCalculado * valorLiquidoRepasse)
+    ? pct(i.percSobreVenda) * percCalculado * valorLiquidoRepasse
     : isElenco
       ? 0
-      : r2(pct(i.percSobreVenda) * valorLiquidoRepasse);
+      : pct(i.percSobreVenda) * valorLiquidoRepasse;
 
   // 7-9. Reexibição (zera quando origem = Venda).
   const valorPagarReexibicao = isVenda
     ? 0
-    : r2(pct(i.percSobreReexibicao) * n(i.totalMediaAplicacaoPeriodo));
-  const valorPagarReexibicaoMedia = isVenda
-    ? 0
-    : r2(pct(i.percSobreReexibicao) * n(i.mediaUltimas12));
+    : pct(i.percSobreReexibicao) * n(i.totalMediaAplicacaoPeriodo);
+  const valorPagarReexibicaoMedia = isVenda ? 0 : pct(i.percSobreReexibicao) * n(i.mediaUltimas12);
   const valorPagarReexibicaoParcial = isParcialClausula
-    ? r2(pct(i.percSobreReexibicaoParcial) * n(i.valorRetribuicaoMensal))
+    ? pct(i.percSobreReexibicaoParcial) * n(i.valorRetribuicaoMensal)
     : n(i.numeroCapitulos) === 0
       ? 0
-      : r2(
-          (n(i.totalMediaAplicacaoPeriodo) / n(i.numeroCapitulos)) *
-            n(i.capitulosReexibidos) *
-            pct(i.percSobreReexibicaoParcial),
-        );
+      : (n(i.totalMediaAplicacaoPeriodo) / n(i.numeroCapitulos)) *
+        n(i.capitulosReexibidos) *
+        pct(i.percSobreReexibicaoParcial);
 
   // 10-11. Totais.
-  const totalPagarReexibicao = r2(
-    valorPagarReexibicaoMedia + valorPagarReexibicaoParcial + valorPagarReexibicao,
-  );
-  const totalPagarVenda = r2(valorPagarVendaDirCriacao + valorPagarVendaElenco);
+  const totalPagarReexibicao =
+    valorPagarReexibicaoMedia + valorPagarReexibicaoParcial + valorPagarReexibicao;
+  const totalPagarVenda = valorPagarVendaDirCriacao + valorPagarVendaElenco;
 
   // 12-13. Variação. `variacao` é armazenada como FATOR/FRAÇÃO (ex.: 0,20711189
   // = 20,71%), aplicado direto ao total — mesma convenção do cliente
   // (=[@Variação]*[@[Total...]]). Espelhado em columns-sql.ts (VAR_REEX/VAR_VENDA).
-  const valorVariacaoReexibicao = r2(n(i.variacao) * totalPagarReexibicao);
-  const valorVariacaoVenda = r2(n(i.variacao) * totalPagarVenda);
+  const valorVariacaoReexibicao = n(i.variacao) * totalPagarReexibicao;
+  const valorVariacaoVenda = n(i.variacao) * totalPagarVenda;
 
   // 14-16. Atualizados / D.C. original.
-  const valorAtualizadoReexibicao = r2(totalPagarReexibicao + valorVariacaoReexibicao);
-  const valorAtualizadoVenda = r2(totalPagarVenda + valorVariacaoVenda);
-  const dcOriginal = r2(totalPagarReexibicao + totalPagarVenda);
+  const valorAtualizadoReexibicao = totalPagarReexibicao + valorVariacaoReexibicao;
+  const valorAtualizadoVenda = totalPagarVenda + valorVariacaoVenda;
+  const dcOriginal = totalPagarReexibicao + totalPagarVenda;
 
   // 17-18. D.C. em aberto / pagos (condicional por Situação).
-  const dcEmAberto = isPago ? 0 : r2(totalPagarReexibicao + totalPagarVenda);
-  const dcPagos = isPago ? r2(valorAtualizadoReexibicao + valorAtualizadoVenda) : 0;
+  const dcEmAberto = isPago ? 0 : totalPagarReexibicao + totalPagarVenda;
+  const dcPagos = isPago ? valorAtualizadoReexibicao + valorAtualizadoVenda : 0;
 
   // 19. Origem Unificada.
   const obra = i.obra || "—";

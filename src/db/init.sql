@@ -405,6 +405,14 @@ CREATE TABLE conexos_excluidos (
 CREATE INDEX ix_conexos_excluidos_id ON conexos_excluidos (id);
 CREATE INDEX ix_conexos_excluidos_num ON conexos_excluidos (id_numerico);
 
+/* Pedidos de recálculo das colunas `calc_*` deixados por migração quando a
+   fórmula do RF007 muda; o servidor atende e apaga
+   (src/lib/conexos/recalculo-pendente.ts). Ver migrations/022-recalculo-pendente.sql. */
+CREATE TABLE recalculos_pendentes (
+  motivo     NVARCHAR(200)  NOT NULL CONSTRAINT pk_recalculos_pendentes PRIMARY KEY,
+  pedido_em  DATETIMEOFFSET NOT NULL CONSTRAINT df_recalculos_pendentes_pedido DEFAULT SYSDATETIMEOFFSET()
+);
+
 /* ─── AUDITORIA ──────────────────────────────────────────────────────────── */
 
 CREATE TABLE conexos_audit (

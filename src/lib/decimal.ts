@@ -111,8 +111,8 @@ export function digitosInteiros(d: Decimal): number {
 
 /**
  * Arredonda a `casas` casas, meio para LONGE DO ZERO (1,005 → 1,01 e
- * −1,005 → −1,01) — a convenção de moeda e a do Excel, a mesma de
- * `arredondar2` (`@/lib/arredondar`). Exato: opera sobre os dígitos.
+ * −1,005 → −1,01) — a convenção de moeda e a do Excel. Exato: opera sobre
+ * os dígitos.
  */
 export function arredondarDecimal(d: Decimal, casas: number): Decimal {
   const p = partesDeTextoComPonto(d);

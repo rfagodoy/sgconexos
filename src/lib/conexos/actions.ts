@@ -1002,18 +1002,26 @@ export const listConexosPage = createServerFn({ method: "POST" })
       withMeta: z.boolean().default(true),
       /** Colunas visíveis na grade. Vazio = todas (compatibilidade). */
       cols: z.array(z.string()).default([]),
+      /**
+       * Linhas pedidas pelo ID, IGNORANDO busca e filtros (1.1.8). É como a
+       * grade alcança uma linha que saiu do filtro depois de editada — o Ctrl+Z
+       * precisa dela para regravar, e ela já não está na página.
+       */
+      ids: z.array(z.string()).max(2000).optional(),
       ...queryBaseSchema,
     }),
   )
   .handler(async ({ data }) => {
     await exigirAutenticado();
     const types = data.customColTypes as Record<string, ColType>;
-    const filters = data.filters as Record<string, FilterValue>;
+    const filters = (data.ids?.length ? {} : data.filters) as Record<string, FilterValue>;
     const colIds = resolveCols(data.cols);
 
     // WHERE construído uma vez; seus params são reusados por página/contagem/totais.
     const bag = new ParamBag();
-    const whereText = buildWhere(data.search, filters, bag, types);
+    const whereText = data.ids?.length
+      ? `c.id in (${data.ids.map((id) => bag.add(id)).join(", ")})`
+      : buildWhere(data.search, filters, bag, types);
     const whereParams = bag.params.slice();
     const whereFrag = whereText ? ` where ${whereText}` : "";
     const orderFrag = buildOrder(data.sort, types);
@@ -1128,6 +1136,12 @@ export const listarValoresColuna = createServerFn({ method: "POST" })
     z.object({
       colId: z.string(),
       busca: z.string().max(200).default(""),
+      /**
+       * PRÉVIA das expressões ainda não aplicadas (1.1.8): em "Filtros de
+       * texto", o painel mostra os valores que atendem enquanto se digita. Com
+       * ela, `busca` é ignorada e a resposta traz também o total de linhas.
+       */
+      previa: filterValueSchema.optional(),
       ...queryBaseSchema,
     }),
   )
@@ -1135,7 +1149,7 @@ export const listarValoresColuna = createServerFn({ method: "POST" })
     await exigirAutenticado();
     const types = data.customColTypes as Record<string, ColType>;
     const ce = colExprFor(data.colId, types);
-    if (!ce) return { itens: [] as { v: string | null; n: number }[], truncado: false };
+    if (!ce) return { itens: [] as { v: string | null; n: number }[], truncado: false, linhas: 0 };
 
     const outros = { ...(data.filters as Record<string, FilterValue>) };
     delete outros[data.colId];
@@ -1143,10 +1157,16 @@ export const listarValoresColuna = createServerFn({ method: "POST" })
     const conds: string[] = [];
     const where = buildWhere(data.search, outros, bag, types);
     if (where) conds.push(where);
+    if (data.previa) {
+      // A MESMA tradução que o Aplicar vai usar — a prévia não pode prometer
+      // um resultado diferente do que a grade vai mostrar.
+      const p = buildWhere("", { [data.colId]: data.previa as FilterValue }, bag, types);
+      if (p) conds.push(p);
+    }
 
     const k = chaveDeValor(ce.sql, ce.type);
     const numerica = ce.type === "number" || ce.type === "money" || ce.type === "percent";
-    const b = data.busca.trim();
+    const b = data.previa ? "" : data.busca.trim();
     if (b) {
       if (numerica) {
         // "1.234,5" → "1234.5": compara com o decimal escrito com ponto.
@@ -1171,7 +1191,18 @@ export const listarValoresColuna = createServerFn({ method: "POST" })
       bag.params,
     );
     const truncado = linhas.length > LIMITE_VALORES;
+    // Total de linhas da prévia: somar `n` da lista erra quando ela é cortada.
+    let totalLinhas: number | undefined;
+    if (data.previa) {
+      const t = await queryOne<{ n: number }>(
+        `select count(*) as n ${fromFor([data.colId, ...whereCols])}` +
+          `${conds.length ? ` where ${conds.join(" and ")}` : ""}`,
+        bag.params,
+      );
+      totalLinhas = Number(t?.n ?? 0);
+    }
     return {
+      linhas: totalLinhas,
       itens: linhas.slice(0, LIMITE_VALORES).map((r) => ({
         v:
           r.v == null

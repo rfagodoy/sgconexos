@@ -31,9 +31,11 @@ import { decimalDaPlanilha } from "@/lib/conexos/import";
 import {
   CASAS_DECIMAIS_MAX,
   decimalDeNumero,
+  decimalDeTextoBR,
   decimalDoBanco,
   formatarDecimalBR,
 } from "@/lib/decimal";
+import { casasDigitadas, cortarDecimal, operandoDecimal } from "@/lib/filtro-casas";
 import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
 import {
   AlertDialog,
@@ -111,6 +113,11 @@ export const DENSIDADES: Record<
  * 8px à direita do lugar, sobrepondo o rótulo da coluna vizinha no cabeçalho.
  */
 const LARGURA_SELECAO = 28;
+/**
+ * Faixa de números das linhas (1.1.8), no modo planilha: clicar no número
+ * seleciona a linha inteira, como no Excel.
+ */
+const LARGURA_NUMERO = 40;
 
 /** Limites do arraste de largura, em pixels. */
 const LARGURA_MIN = 60;
@@ -574,13 +581,18 @@ function evalExpression(type: ColumnType, value: unknown, f: FilterExpression): 
   }
   if (f.kind === "number") {
     if (f.op === "empty") return value == null || value === "";
-    const n =
+    // Corta o valor nas casas DIGITADAS de cada operando antes de comparar — a
+    // mesma regra de `numberCondition` no servidor (ver `@/lib/filtro-casas`).
+    const d =
       typeof value === "number"
-        ? value
-        : Number(String(value).replace(/\./g, "").replace(",", "."));
-    const a = Number(f.a);
-    const b = Number(f.b);
-    if (!Number.isFinite(n)) return false;
+        ? decimalDeNumero(value)
+        : String(value ?? "").includes(",")
+          ? decimalDeTextoBR(String(value))
+          : decimalDoBanco(value);
+    const da = operandoDecimal(f.a);
+    if (d === null || da === null) return false;
+    const n = Number(cortarDecimal(d, casasDigitadas(f.a)));
+    const a = Number(da);
     switch (f.op) {
       case "eq":
         return n === a;
@@ -594,8 +606,11 @@ function evalExpression(type: ColumnType, value: unknown, f: FilterExpression): 
         return n < a;
       case "lte":
         return n <= a;
-      case "between":
-        return n >= a && n <= b;
+      case "between": {
+        const db = operandoDecimal(f.b);
+        if (db === null) return false;
+        return n >= a && Number(cortarDecimal(d, casasDigitadas(f.b))) <= Number(db);
+      }
     }
   }
   if (f.kind === "date") {
@@ -904,7 +919,142 @@ export interface ValorDeColuna {
 export type CarregarValores = (
   colId: string,
   busca: string,
-) => Promise<{ itens: ValorDeColuna[]; truncado: boolean }>;
+  /** Expressões ainda não aplicadas, para a prévia de "Filtros de texto" (1.1.8). */
+  previa?: FilterValue,
+) => Promise<{ itens: ValorDeColuna[]; truncado: boolean; linhas?: number }>;
+
+/**
+ * Prévia de "Filtros de texto" (1.1.8): enquanto se digita, os valores da
+ * coluna que atendem às expressões, com quantas linhas cada um tem. A grade só
+ * muda no Aplicar — a mesma regra da pesquisa da lista de valores (1.1.7), e o
+ * que evita refazer a grade inteira a cada tecla.
+ *
+ * A consulta sai 0,3 s depois da última mudança e usa a MESMA tradução de
+ * filtro que o Aplicar (`buildWhere` no servidor).
+ */
+function PreviaDoFiltro({
+  draft,
+  carregar,
+}: {
+  draft: { logic: "AND" | "OR"; exprs: FilterExpression[] };
+  carregar: (
+    busca: string,
+    previa?: FilterValue,
+  ) => Promise<{ itens: ValorDeColuna[]; truncado: boolean; linhas?: number }>;
+}) {
+  // Só as expressões que já dizem algo: "Vazio" vale sozinho; as outras
+  // precisam de texto.
+  const validas = draft.exprs.filter(
+    (e) => e.kind === "text" && (e.op === "empty" || e.value.trim() !== ""),
+  );
+  const previa: FilterValue | undefined = !validas.length
+    ? undefined
+    : validas.length === 1
+      ? validas[0]
+      : { kind: "compound", logic: draft.logic, exprs: validas };
+  const chave = previa ? JSON.stringify(previa) : "";
+  const [estado, setEstado] = useState<
+    | { tipo: "vazio" }
+    | { tipo: "carregando" }
+    | { tipo: "erro" }
+    | { tipo: "ok"; itens: ValorDeColuna[]; truncado: boolean; linhas: number }
+  >({ tipo: "vazio" });
+
+  useEffect(() => {
+    if (!previa) {
+      setEstado({ tipo: "vazio" });
+      return;
+    }
+    let vivo = true;
+    setEstado({ tipo: "carregando" });
+    const t = setTimeout(() => {
+      carregar("", previa)
+        .then((r) => {
+          if (!vivo) return;
+          setEstado({
+            tipo: "ok",
+            itens: r.itens,
+            truncado: r.truncado,
+            linhas: r.linhas ?? r.itens.reduce((s, i) => s + i.n, 0),
+          });
+        })
+        .catch(() => {
+          if (vivo) setEstado({ tipo: "erro" });
+        });
+    }, 300);
+    return () => {
+      vivo = false;
+      clearTimeout(t);
+    };
+    // `chave` resume `previa`; o objeto muda a cada render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chave]);
+
+  // O trecho digitado em "Contém", para destacar na lista.
+  const destaque = validas.find((e) => e.kind === "text" && e.op === "contains");
+  const termo = destaque && destaque.kind === "text" ? destaque.value.trim() : "";
+  const marcar = (texto: string) => {
+    if (!termo) return texto;
+    const i = texto.toLowerCase().indexOf(termo.toLowerCase());
+    if (i < 0) return texto;
+    return (
+      <>
+        {texto.slice(0, i)}
+        <mark className="rounded-sm bg-yellow-200 px-px text-foreground dark:bg-yellow-500/40">
+          {texto.slice(i, i + termo.length)}
+        </mark>
+        {texto.slice(i + termo.length)}
+      </>
+    );
+  };
+
+  return (
+    <div
+      className="rounded border border-dashed border-primary/50 bg-primary/5 px-2 py-1.5 text-xs"
+      data-previa-filtro
+      aria-live="polite"
+    >
+      {estado.tipo === "vazio" && (
+        <span className="text-muted-foreground">
+          Digite para ver os valores que atendem ao filtro.
+        </span>
+      )}
+      {estado.tipo === "carregando" && (
+        <span className="inline-flex items-center gap-1 text-muted-foreground">
+          <Loader2 className="h-3 w-3 animate-spin" /> Procurando…
+        </span>
+      )}
+      {estado.tipo === "erro" && (
+        <span className="text-destructive">Não foi possível montar a prévia.</span>
+      )}
+      {estado.tipo === "ok" && (
+        <>
+          <div className="mb-1 font-semibold text-primary" data-previa-resumo>
+            {estado.itens.length === 0
+              ? "Nenhuma linha atende"
+              : `${estado.truncado ? "Mais de " : ""}${estado.itens.length.toLocaleString("pt-BR")} ${
+                  estado.itens.length === 1 ? "valor" : "valores"
+                } · ${estado.linhas.toLocaleString("pt-BR")} ${
+                  estado.linhas === 1 ? "linha atende" : "linhas atendem"
+                }`}
+          </div>
+          {estado.itens.length > 0 && (
+            <ul className="max-h-36 space-y-0.5 overflow-y-auto">
+              {estado.itens.slice(0, 200).map((i) => (
+                <li key={i.v ?? "(vazias)"} className="flex justify-between gap-2">
+                  <span className="truncate">{i.v === null ? "(Vazias)" : marcar(i.v)}</span>
+                  <span className="shrink-0 text-muted-foreground tabular-nums">
+                    {i.n.toLocaleString("pt-BR")}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 
 /**
  * Lista de valores para marcar — o filtro do Excel (1.1.7).
@@ -1161,7 +1311,10 @@ function ColumnFilter<T>({
   currentSort: SortDir;
   agregado?: Agregado;
   onAgregadoChange?: (a: Agregado | null) => void;
-  carregarValores?: (busca: string) => Promise<{ itens: ValorDeColuna[]; truncado: boolean }>;
+  carregarValores?: (
+    busca: string,
+    previa?: FilterValue,
+  ) => Promise<{ itens: ValorDeColuna[]; truncado: boolean; linhas?: number }>;
   /** Aberto é CONTROLADO pela tabela: a etiqueta do filtro, acima da grade, o abre. */
   aberto: boolean;
   onAbertoChange: (o: boolean) => void;
@@ -1410,6 +1563,10 @@ function ColumnFilter<T>({
                   </div>
                 ))}
               </div>
+
+              {column.type === "text" && carregarValores && (
+                <PreviaDoFiltro draft={draft} carregar={carregarValores} />
+              )}
 
               {!isEnum && (
                 <Button
@@ -1886,6 +2043,10 @@ export function DataTable<T>({
   onOcultasChange,
 }: DataTableProps<T>) {
   const selectionEnabled = !!onSelectedChange;
+  const comNumeracao = !!modoPlanilha;
+  /** Quanto as colunas fixas andam para a direita por causa das faixas da esquerda. */
+  const larguraFaixas =
+    (comNumeracao ? LARGURA_NUMERO : 0) + (selectionEnabled ? LARGURA_SELECAO : 0);
 
   // ── COLUNAS OCULTAS PELO USUÁRIO (1.1.7) ───────────────────────────────────
   // Saem da grade, mas deixam a marca de onde estavam — é ela que diz "há
@@ -2194,7 +2355,7 @@ export function DataTable<T>({
   const padTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
   const padBottom =
     virtualRows.length > 0 ? totalSize - virtualRows[virtualRows.length - 1].end : 0;
-  const totalCols = columns.length + (selectionEnabled ? 1 : 0);
+  const totalCols = columns.length + (selectionEnabled ? 1 : 0) + (comNumeracao ? 1 : 0);
 
   // Faixa visível → o pai carrega os blocos que faltam. Só os índices das
   // pontas entram nas dependências: o array de itens virtuais muda de
@@ -2258,7 +2419,7 @@ export function DataTable<T>({
     if (headRowRef.current) ro.observe(headRowRef.current);
     if (scrollRef.current) ro.observe(scrollRef.current);
     return () => ro.disconnect();
-  }, [hasTotals, columns, selectionEnabled]);
+  }, [hasTotals, columns, selectionEnabled, comNumeracao]);
 
   // Offset de colunas sticky. Usa a largura EFETIVA (a do usuário, quando
   // existe): redimensionar uma coluna fixa e continuar somando a largura antiga
@@ -2273,7 +2434,7 @@ export function DataTable<T>({
   }, [columns, larguraDe]);
 
   const stickyLeft = (left: number | undefined) =>
-    left !== undefined ? left + (selectionEnabled ? LARGURA_SELECAO : 0) : undefined;
+    left !== undefined ? left + larguraFaixas : undefined;
 
   // Fundo das células FIXAS (e do cabeçalho), sempre OPACO e sempre por
   // `style`. Por `style` porque classe perde a disputa: um `bg-primary/5` de
@@ -2413,16 +2574,18 @@ export function DataTable<T>({
         }
       }
       if (valido) {
-        void gravarCelula(sessao.rowId, sessao.colId, valor);
+        const gravacao = gravarCelula(sessao.rowId, sessao.colId, valor);
         if (modoPlanilha) {
           const col = todasColunas.find((c) => c.id === sessao.colId);
           const row = paged.find((r) => r && getRowId(r) === sessao.rowId);
-          registrarAcao({
+          const acao: AcaoDesfazivel = {
             rotulo: `${col?.header ?? sessao.colId}${row ? ` em ${modoPlanilha.descreverLinha(row).titulo}` : ""}`,
             celulas: [
               { rowId: sessao.rowId, colId: sessao.colId, antes: sessao.antes, depois: valor },
             ],
-          });
+          };
+          registrarAcao(acao);
+          if (filtrosAtivos.length) void avisarSeSaiuDoFiltro(gravacao, sessao.rowId, acao);
         }
       }
     }
@@ -2500,6 +2663,7 @@ export function DataTable<T>({
     setFocusedCell({ rowId: getRowId(row), colId: columns[c].id });
     setExtremo(null);
     setColsSel(null);
+    setLinhasSel(null);
     garantirVisivel(r, columns[c].id);
   };
 
@@ -2513,6 +2677,7 @@ export function DataTable<T>({
       return;
     }
     setColsSel(null);
+    setLinhasSel(null);
     setExtremo({ rowId: getRowId(row), colId: columns[c].id });
     garantirVisivel(r, columns[c].id);
   };
@@ -2554,6 +2719,15 @@ export function DataTable<T>({
   // mudasse.
   const [extremo, setExtremo] = useState<{ rowId: string; colId: string } | null>(null);
   const [colsSel, setColsSel] = useState<string[] | null>(null);
+  /**
+   * Seleção de LINHAS INTEIRAS (1.1.8), pela faixa de números: todas as colunas
+   * visíveis das linhas marcadas. Por id, como os cantos, e na ordem da tela.
+   * Vale só para as linhas carregadas — como a seleção de colunas.
+   */
+  const [linhasSel, setLinhasSel] = useState<string[] | null>(null);
+  const arrastandoLinhasRef = useRef(false);
+  /** Onde o último clique na faixa de números caiu: a âncora do Shift+clique. */
+  const ancoraLinhaRef = useRef<string | null>(null);
   /** O bloco copiado, para a moldura — índices das pontas e colunas. */
   const [copiado, setCopiado] = useState<{
     rowIds: [string, string];
@@ -2565,8 +2739,15 @@ export function DataTable<T>({
     const soltar = () => {
       arrastandoSelRef.current = false;
     };
+    const soltarLinhas = () => {
+      arrastandoLinhasRef.current = false;
+    };
+    window.addEventListener("pointerup", soltarLinhas);
     window.addEventListener("pointerup", soltar);
-    return () => window.removeEventListener("pointerup", soltar);
+    return () => {
+      window.removeEventListener("pointerup", soltar);
+      window.removeEventListener("pointerup", soltarLinhas);
+    };
   }, []);
 
   /** A seleção resolvida em índices: linhas r0..r1 e as colunas `cols`. */
@@ -2580,6 +2761,21 @@ export function DataTable<T>({
         .sort((a, b) => a - b);
       if (!cols.length || !paged.length) return null;
       return { r0: 0, r1: paged.length - 1, cols, colunaInteira: true };
+    }
+    if (linhasSel?.length) {
+      const linhas = linhasSel
+        .map((id) => indiceDaLinha(id))
+        .filter((i) => i >= 0)
+        .sort((a, b) => a - b);
+      if (!linhas.length || !columns.length) return null;
+      return {
+        r0: linhas[0],
+        r1: linhas[linhas.length - 1],
+        cols: columns.map((_, i) => i),
+        colunaInteira: false,
+        linhaInteira: true,
+        linhas,
+      };
     }
     const ri0 = indiceDaLinha(focusedCell.rowId);
     if (ri0 < 0 || ci0 < 0) return null;
@@ -2597,12 +2793,24 @@ export function DataTable<T>({
     for (let c = Math.min(ci0, ci1); c <= Math.max(ci0, ci1); c++) cols.push(c);
     return { r0: Math.min(ri0, ri1), r1: Math.max(ri0, ri1), cols, colunaInteira: false };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modoPlanilha, focusedCell, extremo, colsSel, columns, paged]);
+  }, [modoPlanilha, focusedCell, extremo, colsSel, linhasSel, columns, paged]);
 
   const colsDaFaixa = useMemo(() => new Set(faixa?.cols ?? []), [faixa]);
-  const totalNaFaixa = faixa ? (faixa.r1 - faixa.r0 + 1) * faixa.cols.length : 0;
+  /**
+   * As linhas da seleção, em ordem. Com linhas inteiras pode haver buracos
+   * (Ctrl+clique); nos outros casos é o intervalo r0..r1.
+   */
+  const linhasDaLista = useMemo(() => {
+    if (!faixa) return [] as number[];
+    if (faixa.linhas) return faixa.linhas;
+    const out: number[] = [];
+    for (let r = faixa.r0; r <= faixa.r1; r++) out.push(r);
+    return out;
+  }, [faixa]);
+  const linhasDaFaixa = useMemo(() => new Set(linhasDaLista), [linhasDaLista]);
+  const totalNaFaixa = faixa ? linhasDaLista.length * faixa.cols.length : 0;
   const naFaixa = (ri: number, ci: number) =>
-    !!faixa && totalNaFaixa > 1 && ri >= faixa.r0 && ri <= faixa.r1 && colsDaFaixa.has(ci);
+    !!faixa && totalNaFaixa > 1 && linhasDaFaixa.has(ri) && colsDaFaixa.has(ci);
 
   /** Moldura do bloco copiado: só as bordas de fora, como no Excel. */
   const molduraCopiada = useMemo(() => {
@@ -2635,7 +2843,7 @@ export function DataTable<T>({
     let contagem = 0;
     let numeros = 0;
     let soma = 0;
-    for (let r = faixa.r0; r <= faixa.r1; r++) {
+    for (const r of linhasDaLista) {
       const row = paged[r];
       if (!row) continue;
       for (const ci of faixa.cols) {
@@ -2653,7 +2861,7 @@ export function DataTable<T>({
       }
     }
     return { contagem, numeros, soma, media: numeros ? soma / numeros : 0 };
-  }, [faixa, totalNaFaixa, paged, columns]);
+  }, [faixa, linhasDaLista, totalNaFaixa, paged, columns]);
 
   /** Seleciona colunas inteiras pelo cabeçalho: clique, Ctrl+clique, Shift+clique. */
   const selecionarColuna = (
@@ -2673,9 +2881,70 @@ export function DataTable<T>({
       proxima = [colId];
     }
     setColsSel(proxima);
+    setLinhasSel(null);
     setExtremo(null);
     const primeira = paged.find(Boolean);
     if (primeira) setFocusedCell({ rowId: getRowId(primeira), colId });
+    scrollRef.current?.focus({ preventScroll: true });
+  };
+
+  /**
+   * Clique na faixa de números (1.1.8): seleciona a linha inteira. Shift+clique
+   * vai da âncora até ela; Ctrl+clique soma ou tira a linha da seleção. A
+   * célula ativa vai para a primeira coluna da linha — é dela que o Ctrl+V cola.
+   */
+  const selecionarLinha = (
+    rowId: string,
+    e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
+  ) => {
+    const atual = linhasSel ?? [];
+    let proxima: string[];
+    if ((e.ctrlKey || e.metaKey) && atual.length) {
+      proxima = atual.includes(rowId) ? atual.filter((x) => x !== rowId) : [...atual, rowId];
+      if (!proxima.length) proxima = [rowId];
+    } else if (e.shiftKey && ancoraLinhaRef.current) {
+      proxima = idsEntre(ancoraLinhaRef.current, rowId);
+    } else {
+      proxima = [rowId];
+      arrastandoLinhasRef.current = true;
+    }
+    if (!e.shiftKey) ancoraLinhaRef.current = rowId;
+    setLinhasSel(proxima);
+    setColsSel(null);
+    setExtremo(null);
+    const primeiraCol = columns[0];
+    if (primeiraCol) setFocusedCell({ rowId, colId: focusedCell?.colId ?? primeiraCol.id });
+    scrollRef.current?.focus({ preventScroll: true });
+  };
+
+  /** Arrastar na faixa de números: da âncora até a linha sob o mouse. */
+  const estenderLinhasAte = (rowId: string) => {
+    if (!ancoraLinhaRef.current) return;
+    setLinhasSel(idsEntre(ancoraLinhaRef.current, rowId));
+  };
+
+  /** Ids das linhas da tela entre duas (inclusive), na ordem da tela. */
+  const idsEntre = (a: string, b: string): string[] => {
+    const ia = indiceDaLinha(a);
+    const ib = indiceDaLinha(b);
+    if (ia < 0 || ib < 0) return [b];
+    const out: string[] = [];
+    for (let i = Math.min(ia, ib); i <= Math.max(ia, ib); i++) {
+      const r = paged[i];
+      if (r) out.push(getRowId(r));
+    }
+    return out;
+  };
+
+  /** O "#" do canto: todas as linhas carregadas, todas as colunas. */
+  const selecionarTodasAsLinhas = () => {
+    const ids = paged.filter(Boolean).map((r) => getRowId(r));
+    if (!ids.length) return;
+    setLinhasSel(ids);
+    setColsSel(null);
+    setExtremo(null);
+    ancoraLinhaRef.current = ids[0];
+    if (!focusedCell && columns[0]) setFocusedCell({ rowId: ids[0], colId: columns[0].id });
     scrollRef.current?.focus({ preventScroll: true });
   };
 
@@ -2769,6 +3038,7 @@ export function DataTable<T>({
       setFocusedCell({ rowId: primeira.rowId, colId: primeira.colId });
       setExtremo(null);
       setColsSel(null);
+      setLinhasSel(null);
     }
     const verbo = sentido === "desfazer" ? "Desfeito" : "Refeito";
     toast(`${verbo}: ${acao.rotulo}`, {
@@ -2788,6 +3058,44 @@ export function DataTable<T>({
     }
   };
 
+  /**
+   * Avisa quando a edição tirou a linha do filtro (1.1.8): ela some da grade, e
+   * sem o aviso parece que a alteração "apagou" o conexo. O botão desfaz ESTA
+   * edição — só se ela ainda for a última da pilha; se outra veio depois, o
+   * Ctrl+Z normal é que decide a ordem.
+   */
+  const avisarSeSaiuDoFiltro = async (
+    gravacao: Promise<unknown>,
+    rowId: string,
+    acao: AcaoDesfazivel,
+  ) => {
+    const antes = pagedRef.current;
+    await gravacao.catch(() => {});
+    // A gravação termina com a recarga, mas a página nova só chega à tela num
+    // render seguinte — e é nela que se vê se a linha continua. Espera a página
+    // TROCAR (até 5 s); uma espera fixa perdia a corrida às vezes.
+    for (let i = 0; i < 50 && pagedRef.current === antes; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (pagedRef.current === antes) return;
+    if (pagedRef.current.some((r) => r && getRowId(r) === rowId)) return;
+    toast.info(`O conexo ${rowId} não atende mais ao filtro e saiu da lista.`, {
+      // Mais tempo que o padrão: é o tempo de a pessoa ler e decidir desfazer.
+      duration: 10_000,
+      action: {
+        label: "Desfazer",
+        onClick: () => {
+          const pilha = desfazerRef.current;
+          if (pilha[pilha.length - 1] !== acao) {
+            toast.info("Houve outra alteração depois desta. Use Ctrl+Z para desfazer na ordem.");
+            return;
+          }
+          void voltarAcao("desfazer");
+        },
+      },
+    });
+  };
+
   // ── Copiar e colar ──
 
   /** Matriz da seleção, para a área de transferência. */
@@ -2795,7 +3103,7 @@ export function DataTable<T>({
     if (!faixa) return null;
     const matriz: string[][] = [];
     let semDados = 0;
-    for (let r = faixa.r0; r <= faixa.r1; r++) {
+    for (const r of linhasDaLista) {
       const row = paged[r];
       if (!row) {
         semDados++;
@@ -2850,14 +3158,18 @@ export function DataTable<T>({
     const alvos: { ri: number; ci: number; texto: string }[] = [];
     const umValor = matriz.length === 1 && matriz[0].length === 1;
     if (umValor) {
-      for (let r = faixa.r0; r <= faixa.r1; r++)
+      for (const r of linhasDaLista)
         for (const ci of faixa.cols) alvos.push({ ri: r, ci, texto: matriz[0][0] });
     } else {
+      // Linhas inteiras (1.1.8): cola a partir da PRIMEIRA linha selecionada,
+      // uma linha copiada por linha da grade, coluna a coluna da esquerda.
       const r0 = faixa.colunaInteira ? 0 : faixa.r0;
       matriz.forEach((linha, i) =>
         linha.forEach((t, j) => {
           const ci =
-            faixa.colunaInteira && j < faixa.cols.length ? faixa.cols[j] : faixa.cols[0] + j;
+            (faixa.colunaInteira || faixa.linhaInteira) && j < faixa.cols.length
+              ? faixa.cols[j]
+              : faixa.cols[0] + j;
           alvos.push({ ri: r0 + i, ci, texto: t });
         }),
       );
@@ -3066,6 +3378,7 @@ export function DataTable<T>({
     }
     onOcultasChange([...new Set([...(ocultas ?? []), ...sel])]);
     setColsSel(null);
+    setLinhasSel(null);
     setExtremo(null);
   };
 
@@ -3114,6 +3427,7 @@ export function DataTable<T>({
     if (ctrl && tecla === "a") {
       e.preventDefault();
       setColsSel(columns.map((c) => c.id));
+      setLinhasSel(null);
       setExtremo(null);
       return true;
     }
@@ -3121,6 +3435,14 @@ export function DataTable<T>({
       setCopiado(null);
       setExtremo(null);
       setColsSel(null);
+      setLinhasSel(null);
+      return true;
+    }
+    // Shift+Espaço: a linha inteira da célula ativa, como no Excel (1.1.8).
+    if (e.shiftKey && !ctrl && e.key === " ") {
+      e.preventDefault();
+      selecionarLinha(focusedCell.rowId, { ctrlKey: false, metaKey: false, shiftKey: false });
+      arrastandoLinhasRef.current = false;
       return true;
     }
     const ri = indiceDaLinha(focusedCell.rowId);
@@ -3377,10 +3699,29 @@ export function DataTable<T>({
             style={{ background: fundoFixo("var(--vidro-cabecalho-fixo)") }}
           >
             <tr ref={headRowRef}>
+              {comNumeracao && (
+                <th
+                  className="sticky left-0 z-10 cursor-pointer border-b px-1 py-1 text-center text-[10px] font-normal text-muted-foreground select-none"
+                  style={{
+                    width: LARGURA_NUMERO,
+                    minWidth: LARGURA_NUMERO,
+                    background: fundoFixo("var(--vidro-cabecalho-fixo)"),
+                  }}
+                  title="Selecionar todas as linhas da tela (Ctrl+A)"
+                  data-canto-numeracao
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return;
+                    selecionarTodasAsLinhas();
+                  }}
+                >
+                  #
+                </th>
+              )}
               {selectionEnabled && (
                 <th
-                  className="sticky left-0 z-10 border-b px-[5px] py-1"
+                  className="sticky z-10 border-b px-[5px] py-1"
                   style={{
+                    left: comNumeracao ? LARGURA_NUMERO : 0,
                     width: LARGURA_SELECAO,
                     minWidth: LARGURA_SELECAO,
                     background: fundoFixo("var(--vidro-cabecalho-fixo)"),
@@ -3736,7 +4077,9 @@ export function DataTable<T>({
                         agregado={totalizadas[col.id]}
                         onAgregadoChange={(a) => definirAgregado(col.id, a)}
                         carregarValores={
-                          carregarValores ? (busca) => carregarValores(col.id, busca) : undefined
+                          carregarValores
+                            ? (busca, previa) => carregarValores(col.id, busca, previa)
+                            : undefined
                         }
                         aberto={filtroAberto === col.id}
                         onAbertoChange={(o) => setFiltroAberto(o ? col.id : null)}
@@ -3880,6 +4223,10 @@ export function DataTable<T>({
               const idx = vi.index;
               const rid = getRowId(row);
               const isSelected = selected?.has(rid);
+              // Linha inteira selecionada pela faixa de números (1.1.8), ou
+              // linha que a seleção atravessa — o Excel acende o número das duas.
+              const linhaInteira = !!faixa?.linhaInteira && linhasDaFaixa.has(idx);
+              const naLinhaDaFaixa = !linhaInteira && totalNaFaixa > 1 && linhasDaFaixa.has(idx);
               return (
                 <tr
                   key={rid}
@@ -3893,11 +4240,44 @@ export function DataTable<T>({
                   )}
                   onClick={() => onRowClick?.(row)}
                 >
+                  {comNumeracao && (
+                    <td
+                      className={cn(
+                        "sticky left-0 z-[1] cursor-pointer px-1 py-0 text-center align-middle font-mono text-[10px] tabular-nums select-none",
+                        linhaInteira
+                          ? "font-semibold text-primary-foreground"
+                          : "text-muted-foreground",
+                      )}
+                      data-fixa="1"
+                      data-numero-linha={rid}
+                      title="Selecionar a linha (Shift: um bloco; Ctrl: somar linhas)"
+                      style={{
+                        left: 0,
+                        width: LARGURA_NUMERO,
+                        minWidth: LARGURA_NUMERO,
+                        background: linhaInteira
+                          ? "var(--primary)"
+                          : fundoFixo("var(--muted)", naLinhaDaFaixa && "var(--primary) 18%"),
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => {
+                        if (e.button !== 0) return;
+                        selecionarLinha(rid, e);
+                      }}
+                      onPointerEnter={(e) => {
+                        if (!arrastandoLinhasRef.current || e.buttons !== 1) return;
+                        estenderLinhasAte(rid);
+                      }}
+                    >
+                      {(safePage * pageSize + idx + 1).toLocaleString("pt-BR")}
+                    </td>
+                  )}
                   {selectionEnabled && (
                     <td
-                      className={cn("sticky left-0 z-[1] px-[5px] py-0 align-middle")}
+                      className={cn("sticky z-[1] px-[5px] py-0 align-middle")}
                       data-fixa="1"
                       style={{
+                        left: comNumeracao ? LARGURA_NUMERO : 0,
                         width: LARGURA_SELECAO,
                         minWidth: LARGURA_SELECAO,
                         background: fundoFixo("var(--card)", isSelected && "var(--primary) 5%"),
@@ -4033,12 +4413,14 @@ export function DataTable<T>({
                                 // e, arrastando, ela cresce até onde o mouse for.
                                 if (e.shiftKey && focusedCell) {
                                   setColsSel(null);
+                                  setLinhasSel(null);
                                   setExtremo({ rowId: rid, colId: col.id });
                                   return;
                                 }
                                 setFocusedCell({ rowId: rid, colId: col.id });
                                 setExtremo(null);
                                 setColsSel(null);
+                                setLinhasSel(null);
                                 arrastandoSelRef.current = true;
                               }
                             : undefined
@@ -4061,6 +4443,7 @@ export function DataTable<T>({
                                   setFocusedCell({ rowId: rid, colId: col.id });
                                   setExtremo(null);
                                   setColsSel(null);
+                                  setLinhasSel(null);
                                 }
                                 scrollRef.current?.focus({ preventScroll: true });
                                 setMenu({ x: e.clientX, y: e.clientY, tipo: "celula" });
@@ -4195,10 +4578,22 @@ export function DataTable<T>({
             </colgroup>
             <tbody>
               <tr>
+                {comNumeracao && (
+                  <td
+                    className="sticky left-0 z-[1] px-1 py-1"
+                    style={{
+                      left: 0,
+                      width: LARGURA_NUMERO,
+                      minWidth: LARGURA_NUMERO,
+                      background: fundoFixo("var(--muted)"),
+                    }}
+                  />
+                )}
                 {selectionEnabled && (
                   <td
-                    className="sticky left-0 z-[1] px-[5px] py-1"
+                    className="sticky z-[1] px-[5px] py-1"
                     style={{
+                      left: comNumeracao ? LARGURA_NUMERO : 0,
                       width: LARGURA_SELECAO,
                       minWidth: LARGURA_SELECAO,
                       background: fundoFixo("var(--muted)"),

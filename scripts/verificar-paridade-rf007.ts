@@ -12,7 +12,7 @@
  * Saída: quantidade de divergências por coluna (exatas e acima da tolerância de
  * arredondamento) e as primeiras ocorrências, com o id do conexo.
  */
-import { arredondarDecimal, CASAS_DECIMAIS_MAX, decimalDeNumero } from "../src/lib/decimal";
+import { CASAS_DECIMAIS_MAX } from "../src/lib/decimal";
 import { query, getPool } from "../src/db/client";
 import {
   CONEXO_COLUMNS,
@@ -98,21 +98,28 @@ const FROM = `
   left join indices_reajuste icv on icv.id = cv.indice_reajuste_id
 `;
 
-// As duas implementações arredondam pela MESMA regra (normalizam o ruído
-// binário em `CASAS_NORMALIZACAO` casas e então arredondam meio para longe do
-// zero), então o esperado é igualdade EXATA — não "perto o suficiente".
+// Nenhuma das duas implementações arredonda as etapas (1.1.8): as duas fazem a
+// MESMA conta em FLOAT, na MESMA ordem, e o banco grava o resultado em
+// DECIMAL(28,10). Então o esperado é igualdade EXATA na 10ª casa — não "perto o
+// suficiente".
 //
 // A tolerância continua aqui só para separar, no relatório, o que seria ruído
-// de arredondamento de uma divergência de fórmula. Qualquer diferença, de
-// qualquer tamanho, reprova: qualquer uma delas é um centavo que a tela mostra
-// diferente do que o cálculo em memória produz.
+// de uma divergência de fórmula. Qualquer diferença, de qualquer tamanho,
+// reprova.
 const TOLERANCIA = 0.005;
 
-/** O valor como o banco o grava: arredondado às 10 casas do DECIMAL(28,10). */
-const em10Casas = (n: number): number => {
-  const d = decimalDeNumero(n);
-  return d === null ? n : Number(arredondarDecimal(d, CASAS_DECIMAIS_MAX));
-};
+/**
+ * O valor como o banco o grava: o FLOAT convertido às 10 casas do
+ * DECIMAL(28,10).
+ *
+ * `toFixed` arredonda o valor BINÁRIO exato, que é o que o SQL Server faz na
+ * conversão. Arredondar o texto curto do número (`String(n)`) erra no empate
+ * aparente: 44404.40366147955 é, em binário, 44404.4036614795499…, e o banco
+ * grava …795 — o texto, lido como empate, subiria para …796. Enquanto as etapas
+ * eram arredondadas a 2 casas isso nunca aparecia; com o valor cheio (1.1.8),
+ * aparecia em 8 de 1.707 conexos, todos na 11ª casa.
+ */
+const em10Casas = (n: number): number => Number(n.toFixed(CASAS_DECIMAIS_MAX));
 const LOTE = 20_000;
 
 async function main() {
@@ -158,14 +165,13 @@ async function main() {
         if (typeof a === "number") {
           const nb = b == null ? 0 : Number(b);
           // O banco GRAVA o resultado em DECIMAL(28,10) (migração 019): a conta
-          // é em FLOAT dos dois lados, mas o gravado para na 10ª casa. Só o
-          // `perc_calculado` tem casas além disso — os monetários já saem com 2.
+          // é em FLOAT dos dois lados, mas o gravado para na 10ª casa.
           igual = em10Casas(a) === nb;
           if (!igual) {
             if (Math.abs(a - nb) > TOLERANCIA) foraTolerancia[id] = (foraTolerancia[id] ?? 0) + 1;
             // Exemplo para QUALQUER diferença, inclusive sub-centavo: com a
-            // mesma regra de arredondamento dos dois lados, ela não deveria
-            // acontecer, e é o exemplo que mostra por onde começar a olhar.
+            // mesma conta dos dois lados, ela não deveria acontecer, e é o
+            // exemplo que mostra por onde começar a olhar.
             if (exemplos.length < 15)
               exemplos.push(`  id=${row._id} ${id}: ts=${a} sql=${nb} (Δ ${(a - nb).toFixed(6)})`);
           }

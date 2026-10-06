@@ -13,6 +13,8 @@ import { CONVENCOES, FORMULAS, NOTA_COLUNAS, notaPlanilha } from "./formulas-did
 const HEADER_BG = "FF1F4E79";
 const HEADER_FG = "FFFFFFFF";
 const READONLY_BG = "FFF2F2F2";
+/** Listras da coluna calculada: aceita colar, mas a importação ignora. */
+const CALCULADA_LISTRA = "FFD6D9DE";
 const EDITABLE_BG = "FFFFFFFF";
 /** Cabeçalho das colunas que o importador EXIGE — destacado do azul padrão. */
 const HEADER_BG_OBRIGATORIA = "FFB45309";
@@ -419,14 +421,20 @@ function styleHeaderRow(ws: ExcelJS.Worksheet, cols: ExportCol[], modo: ModoExpo
     // `escreverWorkbook`): o aviso de preenchimento quando houver, senão a
     // explicação da fórmula.
     //
-    // Na coluna calculada do MODELO o texto ganha uma linha a mais, dizendo por
-    // que a célula não aceita digitação — sem isso o bloqueio parece defeito.
-    const calculadaNoModelo = modo === "modelo" && col.computed === true;
+    // Na coluna calculada o texto ganha uma linha a mais, dizendo o que acontece
+    // com o que for colado nela. Desde a 1.1.8 ela não é mais travada na área de
+    // dados (ver o preenchimento das linhas), para um bloco colado de outra
+    // planilha não ser recusado inteiro.
+    const calculada = col.computed === true;
     const base = (modo === "modelo" ? AVISOS_MODELO[col.id] : undefined) ?? notaPlanilha(col.id);
     // `filter(Boolean)`: nem toda coluna calculada tem fórmula em FORMULAS, e
     // sem isso a nota dessas nasceria só com as quebras de linha.
-    const nota = calculadaNoModelo
-      ? [base, "BLOQUEADA: calculada pelo sistema a partir das outras colunas."]
+    const nota = calculada
+      ? [
+          base,
+          "CALCULADA pelo sistema a partir das outras colunas. Pode colar aqui junto com " +
+            "as demais, mas o valor desta coluna é ignorado na importação.",
+        ]
           .filter(Boolean)
           .join("\n\n")
       : base;
@@ -676,12 +684,26 @@ export async function buildConexosWorkbook(
         (col.id !== "id" || modo === "modelo") &&
         col.computed !== true &&
         (isBlankRow || col.editable === true);
-      cell.fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: editable ? EDITABLE_BG : READONLY_BG },
-      };
-      if (editable) cell.protection = { locked: false };
+      // Calculada (1.1.8): DESTRAVADA, com listras em vez do cinza liso. Travada,
+      // ela fazia o Excel recusar INTEIRO qualquer bloco colado que passasse por
+      // ela ("A célula … está em uma planilha protegida") — e a planilha de
+      // conferência do cliente tem as calculadas no meio, na mesma ordem. O que
+      // for colado nela é ignorado pela importação (`CAMPOS_RECUSADOS`), com um
+      // aviso por coluna na conferência. Cabeçalho e ID continuam travados.
+      const calculada = col.computed === true;
+      cell.fill = calculada
+        ? {
+            type: "pattern",
+            pattern: "lightUp",
+            fgColor: { argb: CALCULADA_LISTRA },
+            bgColor: { argb: READONLY_BG },
+          }
+        : {
+            type: "pattern",
+            pattern: "solid",
+            fgColor: { argb: editable ? EDITABLE_BG : READONLY_BG },
+          };
+      if (editable || calculada) cell.protection = { locked: false };
       if (col.type === "money" || col.type === "number" || col.type === "percent") {
         cell.numFmt = NUM_FMT;
         cell.alignment = { horizontal: "right", vertical: "middle" };
@@ -714,22 +736,25 @@ export async function buildConexosWorkbook(
     to: { row: ws.rowCount, column: cols.length },
   };
 
-  // ── MODELO: as calculadas BLOQUEADAS, sem virar teto de 1.000 linhas ──────
+  // ── MODELO: área de dados aberta, sem virar teto de 1.000 linhas ─────────
   //
-  // Por um tempo o modelo saiu desprotegido, e as calculadas eram só pintadas:
-  // numa planilha protegida, toda célula SEM estilo próprio herda o `xf[0]`,
-  // que é travado, e a área abaixo das 1.000 linhas formatadas ficava
-  // intocável — o ponto de partida virava teto.
+  // Numa planilha protegida, toda célula SEM estilo próprio herda o `xf[0]`,
+  // que é travado, e a área abaixo das 1.000 linhas formatadas ficaria
+  // intocável — o ponto de partida viraria teto.
   //
   // A saída é a trava ser ESTILO DA COLUNA (`<col style=…>`). O Excel aplica o
   // estilo da coluna a toda célula dela que não tenha estilo próprio — inclusive
-  // na linha 5.000 —, então a coluna editável fica aberta até o fim e a
-  // calculada, fechada até o fim. Colar linhas por baixo continua funcionando.
+  // na linha 5.000 —, então a coluna fica aberta até o fim. Até a 1.1.7 as
+  // calculadas ficavam FECHADAS até o fim; desde a 1.1.8 ficam abertas também
+  // (o que se cola nelas é ignorado na importação). Só o cabeçalho é travado.
   if (modo === "modelo") {
     cols.forEach((col, i) => {
       // `protection` na coluna propaga para as células que já existem — é o
       // que queremos nas linhas de dados; o cabeçalho é travado de novo abaixo.
-      ws.getColumn(i + 1).protection = { locked: col.computed === true };
+      // Todas abertas, inclusive as calculadas (1.1.8, ver o preenchimento das
+      // linhas): linha colada abaixo das 1.000 formatadas também não pode
+      // esbarrar numa calculada travada.
+      ws.getColumn(i + 1).protection = { locked: false };
     });
     // Cabeçalho e a linha 2 técnica (é por ela que o importador mapeia as
     // colunas): travados em TODAS as colunas. Apagar um id técnico ali faria a
@@ -739,23 +764,22 @@ export async function buildConexosWorkbook(
         ws.getRow(n).getCell(i + 1).protection = { locked: true };
       });
     }
-    // Sem senha, como no modo "dados": o bloqueio evita o erro de quem preenche,
-    // não é controle de acesso — e quem desproteger ainda esbarra no importador,
-    // que ignora as calculadas.
+    // Sem senha, como no modo "dados": o bloqueio protege o cabeçalho de quem
+    // preenche, não é controle de acesso — e o importador ignora as calculadas
+    // de qualquer jeito.
     //
     // O que continua liberado, e por quê:
     //   formatCells .... colar dado copiado de outra planilha traz formatação;
     //                    sem isso o Excel recusa o colar inteiro;
     //   formatColumns/formatRows .. alargar coluna para ler o que foi digitado;
     //   insertRows/deleteRows ..... o modelo é para CRESCER (linha nova herda o
-    //                    estilo de coluna: aberta na editável, fechada na calculada);
+    //                    estilo de coluna, que é aberto);
     //   sort/autoFilter ........... organizar o que se está preenchendo.
     //
     // `sort` VOLTOU (tinha saído na 1.1.0). Ele só era perigoso enquanto os ids
     // técnicos ficavam DENTRO do intervalo do filtro; agora estão na linha 1,
-    // acima dele. Ressalva honesta: o Excel só ordena um intervalo com todas as
-    // células destravadas, então nas colunas calculadas ele ainda vai recusar —
-    // o flag deixa de ser o impedimento, mas não promete que sempre funcione.
+    // acima dele. O Excel só ordena um intervalo com todas as células
+    // destravadas; com as calculadas abertas (1.1.8), a área de dados inteira é.
     ws.protect("", {
       sort: true,
       formatCells: true,

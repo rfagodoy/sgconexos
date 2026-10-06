@@ -1,5 +1,3 @@
-import { arredondar2 } from "@/lib/arredondar";
-
 export type TipoContrato = "VENDA" | "SERVICOS_ARTISTICOS";
 
 export const TIPO_CONTRATO_LABEL: Record<TipoContrato, string> = {
@@ -66,23 +64,21 @@ export interface Contrato {
   atualizadoEm: string;
 }
 
+/*
+ * Valor bruto e valor líquido do contrato guardam o valor CHEIO, sem arredondar
+ * a 2 casas — a mesma regra das colunas calculadas dos conexos desde a 1.1.8.
+ * A tela exibe 2 casas. A migração 023 refez os valores gravados até a 1.1.7.
+ */
 export function calcValorBruto(vendaBruta: number, taxaConversao: number, isBRL: boolean): number {
   const v = Number.isFinite(vendaBruta) ? vendaBruta : 0;
   const t = Number.isFinite(taxaConversao) ? taxaConversao : 0;
-  return round2(v * (isBRL ? 1 : t));
+  return v * (isBRL ? 1 : t);
 }
 
 export function calcValorLiquido(valorBruto: number, deducoes: number): number {
   const d = Number.isFinite(deducoes) ? deducoes : 0;
-  return round2(valorBruto - d);
+  return valorBruto - d;
 }
-
-/**
- * Arredondamento do sistema. Era `Math.round(n * 100) / 100` aqui, que erra o
- * empate de meio centavo e o sinal — e estes dois valores são GRAVADOS
- * (`valor_bruto_contrato`, `valor_liquido_repasse`). Ver `@/lib/arredondar`.
- */
-const round2 = arredondar2;
 
 export const fmtMoney = (n: number | undefined, codigo?: string) =>
   n == null || !Number.isFinite(n)
