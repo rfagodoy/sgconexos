@@ -3,6 +3,7 @@
 // Todo operando do usuário vai por bind param (@pN, acumulados num ParamBag); a
 // expressão da coluna (`colSql`) é construída pelo chamador a partir de
 // constantes (columns-sql.ts) — nunca contém entrada do usuário.
+import { casasDigitadas, operandoDecimal } from "@/lib/filtro-casas";
 import type { ColType } from "./columns-sql";
 
 export type TextOp =
@@ -95,6 +96,17 @@ function textCondition(
   }
 }
 
+/**
+ * Condição numérica pelas casas DIGITADAS: o valor gravado é cortado (ROUND com
+ * o terceiro argumento 1 trunca, não arredonda) na quantidade de casas de cada
+ * operando antes de comparar. Ver `@/lib/filtro-casas`, que tem a mesma regra
+ * para o filtro em memória da tela.
+ *
+ * O operando vai como TEXTO e vira DECIMAL no banco: "2315.40" como `number`
+ * já chegaria sem o zero, e como FLOAT a comparação de igualdade com um DECIMAL
+ * cortado dependeria do binário. `casas` é um inteiro calculado aqui (0 a 10),
+ * nunca o texto do usuário.
+ */
 function numberCondition(
   numSql: string,
   op: NumberOp,
@@ -103,26 +115,31 @@ function numberCondition(
   bag: ParamBag,
 ): string | undefined {
   if (op === "empty") return `${numSql} is null`;
-  const na = Number(a);
-  if (!Number.isFinite(na)) return undefined;
+  const da = operandoDecimal(a);
+  if (da === null) return undefined;
+  const cortado = (texto: string) =>
+    `round(cast(${numSql} as decimal(38,10)), ${casasDigitadas(texto)}, 1)`;
+  const valor = (d: string) => `cast(${bag.add(d)} as decimal(38,10))`;
   const notNull = `${numSql} is not null`;
+  const ca = cortado(a);
   switch (op) {
     case "eq":
-      return `(${notNull} and ${numSql} = ${bag.add(na)})`;
+      return `(${notNull} and ${ca} = ${valor(da)})`;
     case "neq":
-      return `(${notNull} and ${numSql} <> ${bag.add(na)})`;
+      return `(${notNull} and ${ca} <> ${valor(da)})`;
     case "gt":
-      return `(${notNull} and ${numSql} > ${bag.add(na)})`;
+      return `(${notNull} and ${ca} > ${valor(da)})`;
     case "gte":
-      return `(${notNull} and ${numSql} >= ${bag.add(na)})`;
+      return `(${notNull} and ${ca} >= ${valor(da)})`;
     case "lt":
-      return `(${notNull} and ${numSql} < ${bag.add(na)})`;
+      return `(${notNull} and ${ca} < ${valor(da)})`;
     case "lte":
-      return `(${notNull} and ${numSql} <= ${bag.add(na)})`;
+      return `(${notNull} and ${ca} <= ${valor(da)})`;
     case "between": {
-      const nb = Number(b);
-      if (!Number.isFinite(nb)) return undefined;
-      return `(${notNull} and ${numSql} >= ${bag.add(na)} and ${numSql} <= ${bag.add(nb)})`;
+      const db = operandoDecimal(b);
+      if (db === null) return undefined;
+      // Cada limite corta pelas SUAS casas: "entre 100 e 2315,04".
+      return `(${notNull} and ${ca} >= ${valor(da)} and ${cortado(b)} <= ${valor(db)})`;
     }
   }
 }

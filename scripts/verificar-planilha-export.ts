@@ -3,11 +3,14 @@
  * objetos do ExcelJS), o que cada MODO da exportação promete:
  *
  *   "dados"  — atualizar registros existentes: toda linha com ID, nenhuma linha
- *              em branco, calculadas presentes e bloqueadas, planilha protegida.
- *   "modelo" — incluir registros novos: nenhuma linha de dados, nenhuma coluna
- *              calculada, as obrigatórias presentes e destacadas, as calculadas
- *              BLOQUEADAS — e, o ponto delicado, a proteção NÃO pode virar teto:
- *              colar formatação e inserir linhas continuam liberados.
+ *              em branco, calculadas presentes, planilha protegida.
+ *   "modelo" — incluir registros novos: nenhuma linha de dados, as obrigatórias
+ *              presentes e destacadas — e, o ponto delicado, a proteção NÃO pode
+ *              virar teto: colar formatação e inserir linhas continuam liberados.
+ *
+ *   Nos dois (1.1.8): as calculadas ficam DESTRAVADAS na área de dados — um
+ *   bloco colado de outra planilha que passasse por uma delas era recusado
+ *   inteiro pelo Excel — e o cabeçalho continua travado.
  *
  * Rode com:  npx tsx scripts/verificar-planilha-export.ts
  *
@@ -106,6 +109,7 @@ async function abrir(cols: ExportCol[], modo: ModoExport, rows: ConexoRow[]) {
     sheet: await ler("xl/worksheets/sheet1.xml"),
     dicionario: await ler("xl/worksheets/sheet2.xml"),
     styles: await ler("xl/styles.xml"),
+    compartilhadas: await ler("xl/sharedStrings.xml"),
     vml: await ler("xl/drawings/vmlDrawing1.vml"),
     comentarios: await ler("xl/comments1.xml"),
   };
@@ -120,6 +124,46 @@ const filtroComecaNa2 = (xml: string) => /<autoFilter ref="A2:/.test(xml);
 /** O filtro existe e cobre o cabeçalho (linha 2, desde a 1.1.1)? */
 const temAutoFilter = (xml: string) => /<autoFilter ref="A2:[A-Z]+\d+"/.test(xml);
 const linhasDe = (xml: string) => [...xml.matchAll(/<row r="(\d+)"/g)].map((m) => Number(m[1]));
+
+/**
+ * A célula está TRAVADA? Lê o `s` da célula no XML da planilha e o `xf`
+ * correspondente em `cellXfs`: sem `<protection locked="0"/>`, vale o padrão do
+ * Excel, que é travado. Célula ausente do XML herda o estilo da coluna.
+ */
+function travada(a: { sheet: string; styles: string }, ref: string): boolean {
+  const xfs = [
+    ...(a.styles.match(/<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/)?.[1] ?? "").matchAll(
+      /<xf\b[^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g,
+    ),
+  ].map((m) => m[0]);
+  const cel = a.sheet.match(new RegExp(`<c r="${ref}"[^>]*>`))?.[0];
+  let s = Number(cel?.match(/ s="(\d+)"/)?.[1] ?? NaN);
+  if (!cel) {
+    const col = ref.replace(/\d+$/, "");
+    const n = col.split("").reduce((acc, ch) => acc * 26 + ch.charCodeAt(0) - 64, 0);
+    const def = [...a.sheet.matchAll(/<col\b[^>]*\/>/g)]
+      .map((m) => m[0])
+      .find(
+        (c) => Number(c.match(/min="(\d+)"/)?.[1]) <= n && Number(c.match(/max="(\d+)"/)?.[1]) >= n,
+      );
+    s = Number(def?.match(/style="(\d+)"/)?.[1] ?? 0);
+  }
+  return !/locked="0"/.test(xfs[s] ?? "");
+}
+
+/** Letra da coluna cujo id técnico (linha 1) é `id`. */
+function letraDe(a: { sheet: string; compartilhadas: string }, id: string): string {
+  const textos = [...a.compartilhadas.matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) =>
+    m[1].replace(/<[^>]+>/g, ""),
+  );
+  const linha1 = a.sheet.match(/<row r="1"[\s\S]*?<\/row>/)?.[0] ?? "";
+  for (const m of linha1.matchAll(/<c r="([A-Z]+)1"([^>]*)>([\s\S]*?)<\/c>/g)) {
+    const v = m[3].match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? m[3].replace(/<[^>]+>/g, "");
+    const texto = /t="s"/.test(m[2]) ? textos[Number(v)] : v;
+    if (texto === id) return m[1];
+  }
+  return "";
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 console.log('MODO "dados" — arquivo para ATUALIZAR\n');
@@ -164,6 +208,17 @@ console.log('MODO "dados" — arquivo para ATUALIZAR\n');
     protecao(a.sheet),
   );
   diga(a.dicionario.length > 0, "aba Dicionário presente (há colunas calculadas)");
+
+  const calcD = letraDe(a, calculadas[0].id);
+  const edD = letraDe(a, "produto");
+  diga(
+    !!calcD && !travada(a, `${calcD}3`),
+    "calculada DESTRAVADA na área de dados (aceita colar)",
+    calcD,
+  );
+  diga(!!edD && !travada(a, `${edD}3`), "editável destravada", edD);
+  diga(travada(a, `${letraDe(a, "id")}3`), "ID continua travado (é a chave da atualização)");
+  diga(!!calcD && travada(a, `${calcD}2`), "cabeçalho da calculada continua travado");
 
   const linha3 = a.sheet.match(/<row r="3"[\s\S]*?<\/row>/)?.[0] ?? "";
   diga(linha3.includes(String(VALOR_LONGO)), "valor gravado mantém a precisão total");
@@ -217,7 +272,7 @@ console.log('\nMODO "modelo" — arquivo para INCLUIR\n');
   diga(!/<v>/.test(linha3), "nenhuma linha de dados, mesmo recebendo linhas", linha3.slice(0, 80));
   diga(rows.length === 2 + 1000, "1.000 linhas em branco formatadas", `${rows.length - 2} linhas`);
 
-  // Protegida (as calculadas bloqueiam), mas SEM virar teto: no OOXML o
+  // Protegida (o cabeçalho trava), mas SEM virar teto: no OOXML o
   // atributo em "0" LIBERA a ação. Colar com formatação exige `formatCells`, e
   // estender o modelo exige `insertRows`.
   const p = protecao(a.sheet);
@@ -247,9 +302,22 @@ console.log('\nMODO "modelo" — arquivo para INCLUIR\n');
     "notas de preenchimento presentes (obrigatórias e coluna ID)",
   );
   diga(
-    a.comentarios.includes("BLOQUEADA"),
-    "coluna calculada avisa, no cabeçalho, que está bloqueada",
+    a.comentarios.includes("ignorado na importação"),
+    "coluna calculada avisa, no cabeçalho, que o colado nela é ignorado",
   );
+  const calcM = letraDe(a, calculadas[0].id);
+  diga(
+    !!calcM && !travada(a, `${calcM}3`),
+    "calculada DESTRAVADA na área de dados (aceita colar)",
+    calcM,
+  );
+  diga(
+    !!calcM && !travada(a, `${calcM}5000`),
+    "calculada aberta também abaixo das 1.000 linhas",
+    calcM,
+  );
+  diga(!!calcM && travada(a, `${calcM}2`), "cabeçalho da calculada continua travado");
+  diga(!!calcM && travada(a, `${calcM}1`), "id técnico da calculada (linha 1) continua travado");
 
   // O bloqueio do Excel se desfaz com "Desproteger planilha". A garantia de
   // que nada é gravado vem daqui: nenhuma coluna calculada existe no mapa de escrita

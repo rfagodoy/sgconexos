@@ -447,6 +447,8 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
   };
 
   const pendencias: unknown[][] = [];
+  /** Colunas calculadas preenchidas: campo → primeira linha e quantas. */
+  const calculadasPreenchidas = new Map<string, { primeira: number; n: number }>();
   let criados = 0;
   let ignorados = 0;
 
@@ -544,16 +546,16 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
       // Campo que o sistema não honra vira PENDÊNCIA VISÍVEL, não descarte
       // silencioso. Só reclama do que veio PREENCHIDO: a planilha exportada
       // traz a coluna, e reclamar de célula vazia encheria a carga de ruído.
-      for (const [campo, motivo] of Object.entries(CAMPOS_RECUSADOS)) {
+      //
+      // UMA pendência por coluna, não por linha (1.1.8): a planilha passou a
+      // aceitar colar nas calculadas, e um bloco colado de outra planilha traz
+      // todas preenchidas — 70 linhas × 6 colunas eram 420 pendências iguais.
+      for (const campo of Object.keys(CAMPOS_RECUSADOS)) {
         const valor = campos[campo];
         if (valor === undefined || valor === null || valor === "") continue;
-        pendencias.push([
-          importId,
-          l.linha,
-          null,
-          campo,
-          `"${campo}" ${motivo}. O valor da planilha foi ignorado.`,
-        ]);
+        const g = calculadasPreenchidas.get(campo);
+        if (g) g.n++;
+        else calculadasPreenchidas.set(campo, { primeira: l.linha, n: 1 });
       }
 
       const valores: Record<string, unknown> = {
@@ -612,6 +614,16 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
     }
   }
 
+  for (const [campo, g] of calculadasPreenchidas) {
+    pendencias.push([
+      importId,
+      g.primeira,
+      null,
+      campo,
+      `"${campo}" ${CAMPOS_RECUSADOS[campo]}. O valor da planilha foi ignorado em ` +
+        `${g.n.toLocaleString("pt-BR")} linha(s), a partir desta.`,
+    ]);
+  }
   if (pendencias.length) {
     for (let i = 0; i < pendencias.length; i += 20_000) {
       await bulkInsertRows(

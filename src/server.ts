@@ -129,6 +129,11 @@ function comprimir(request: Request, response: Response): Response {
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    // Recálculo deixado por migração (fórmula do RF007 mudou). Roda uma vez por
+    // processo, em segundo plano; esta requisição não espera por ele.
+    void import("./lib/conexos/recalculo-pendente")
+      .then((m) => m.atenderRecalculoPendente())
+      .catch((e) => console.error("[recalculo-pendente]", e));
     try {
       // O canal de eventos é atendido ANTES do roteador: a resposta fica aberta
       // por horas e não pode passar pela compressão abaixo. Devolve `null`

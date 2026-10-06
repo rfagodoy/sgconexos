@@ -14,8 +14,6 @@
 //   msa/psa/isa=moeda/pais/indice do contrato SA (csa)
 //   mcv/pcv=moeda/pais do contrato de venda (cv) — venda não tem índice
 
-import { CASAS_NORMALIZACAO } from "@/lib/arredondar";
-
 export type ColType = "text" | "number" | "money" | "percent" | "date" | "enum";
 
 export interface ColMeta {
@@ -113,7 +111,9 @@ type Papel = "CONTRATANTE" | "CONTRATADA" | "INTERVENIENTE";
  * Só a CONTRATADA os emite (ver `PARTE_APPLIES`): é a única parte cujos
  * documentos aparecem na grade. Emiti-los nas seis partes seria pagar por
  * expressão que ninguém lê — e este arquivo já esbarrou no limite do
- * otimizador uma vez (ver `R2`).
+ * otimizador uma vez ("An expression services limit has been reached", quando
+ * o arredondamento das etapas citava a expressão duas vezes e a duplicação
+ * compunha pelos 7 níveis de CROSS APPLY).
  *
  * Não custam JOIN nem linha extra: a pessoa já está junta no bloco, é só
  * trazer mais colunas da MESMA linha.
@@ -274,34 +274,15 @@ export const PCT_REEX_EFETIVO =
 export const PCT_REEX_PARCIAL_EFETIVO =
   "COALESCE(c.perc_sobre_reexibicao_parcial, csa.percentual_sobre_reexibicao_parcial)";
 const PCT = (e: string) => `(${NZ(e)} / 100.0)`; // 15 → 0,15
-/**
- * Arredonda valor monetário a 2 casas, MEIO PARA LONGE DO ZERO.
- *
- * `ROUND(float, 2)` puro NÃO serve: ele arredonda o BINÁRIO, e 0,015 × 893.495
- * — 13.402,425 em decimal — é guardado como 13.402,42499999999927, virando
- * 13.402,42, um centavo abaixo do que o usuário vê. O mesmo vale para
- * 0,15 × 58.104.403,30 = 8.715.660,495, guardado como ...4949999991804.
- *
- * O CAST para DECIMAL normaliza esse ruído primeiro; só então o ROUND decimal
- * — que já arredonda meio para longe do zero, como `r2` — decide o centavo. O
- * CAST de volta para FLOAT mantém o resto da cadeia no tipo de antes: só o passo
- * de arredondar mudou. As casas da normalização vêm de `CASAS_NORMALIZACAO`, a
- * MESMA constante que o TS usa.
- *
- * ⚠️ Já tentado e DESCARTADO: `ROUND(e + SIGN(e) * 5e-7, 2)`, que faria o mesmo
- * sem sair do float e sem custo. Ele cita `e` DUAS vezes, e como o otimizador
- * inlineia os CROSS APPLY, a duplicação compõe pelos 7 níveis (2^7) e derruba a
- * consulta com "An expression services limit has been reached". Qualquer forma
- * nova aqui precisa avaliar `e` uma única vez.
- *
- * Custo medido (SUM das 16 colunas monetárias sobre 200 mil conexos, cache
- * quente): 29,8s → 34,6s, +16%. DECIMAL(18,6) não é mais rápido que (38,6), então
- * fica o mais largo, que tem margem maior contra estouro.
- *
- * Mudou aqui, rode `npm run check:rf007`.
+/*
+ * Nenhuma etapa da cadeia é arredondada: cada coluna guarda o valor cheio, como
+ * a planilha do cliente, e quem mostra arredonda (a grade exibe 2 casas). Até a
+ * 1.1.7 cada etapa passava por um R2 (ROUND a 2 casas), e os centavos de cada
+ * etapa se acumulavam: 70 conexos de uma venda somavam R$ 0,03 a menos que a
+ * conferência do cliente. Espelha `calculados.ts`, que também não arredonda —
+ * inclusive na ORDEM das somas, para o FLOAT dar o mesmo resultado dos dois
+ * lados. Mudou aqui, rode `npm run check:rf007`.
  */
-const R2 = (e: string) =>
-  `CAST(ROUND(CAST(${e} AS DECIMAL(38,${CASAS_NORMALIZACAO})), 2) AS FLOAT)`;
 
 // Origem Unificada (concatenação conforme RF007).
 const OBRA = `COALESCE(NULLIF(p.titulo, ''), N'—')`;
@@ -332,7 +313,7 @@ const CALC_LEVELS: readonly { id: string; cols: Record<string, string> }[] = [
       psrp: PCT(PCT_REEX_PARCIAL_EFETIVO),
       tmap: NZ("c.total_media_aplicacao_periodo"),
       variacao: NZ("c.variacao"),
-      v_bruto: R2(`(${NZ("cv.venda_bruta")} * ${NZ("cv.taxa_conversao")})`),
+      v_bruto: `(${NZ("cv.venda_bruta")} * ${NZ("cv.taxa_conversao")})`,
     },
   },
   {
@@ -343,7 +324,7 @@ const CALC_LEVELS: readonly { id: string; cols: Record<string, string> }[] = [
       is_parcial: `CASE WHEN UPPER(k0.od_nome) = UPPER(N'Reexibição Parcial - Cláusula') THEN 1 ELSE 0 END`,
       is_elenco: `CASE WHEN k0.considerar = 'ELENCO_ARTISTICO' THEN 1 ELSE 0 END`,
       is_base_elenco: `CASE WHEN k0.considerar = 'DIRECAO_CRIACAO_BASE_ELENCO' THEN 1 ELSE 0 END`,
-      v_liquido: R2(`(k0.v_bruto - ${NZ("cv.deducoes")})`),
+      v_liquido: `(k0.v_bruto - ${NZ("cv.deducoes")})`,
       perc_calc: `(CASE WHEN ${NZ("k0.tpe")} = 0 THEN 0 ELSE k0.tmap / ${NZ("k0.tpe")} END)`,
     },
   },
@@ -351,31 +332,25 @@ const CALC_LEVELS: readonly { id: string; cols: Record<string, string> }[] = [
     // Nível 2 — parcelas de venda e de reexibição.
     id: "k2",
     cols: {
-      venda_elenco: R2(
-        `CASE WHEN k1.is_elenco = 1 THEN k0.psv * k1.perc_calc * k1.v_liquido ELSE 0 END`,
-      ),
-      venda_dir: R2(
+      venda_elenco: `CASE WHEN k1.is_elenco = 1 THEN k0.psv * k1.perc_calc * k1.v_liquido ELSE 0 END`,
+      venda_dir:
         `CASE WHEN k1.is_base_elenco = 1 THEN k0.psv * k1.perc_calc * k1.v_liquido ` +
-          `WHEN k1.is_elenco = 1 THEN 0 ELSE k0.psv * k1.v_liquido END`,
-      ),
+        `WHEN k1.is_elenco = 1 THEN 0 ELSE k0.psv * k1.v_liquido END`,
       // Reexibição zera quando a origem é Venda.
-      reex: R2(`CASE WHEN k1.is_venda = 1 THEN 0 ELSE k0.psr * k0.tmap END`),
-      reex_media: R2(
-        `CASE WHEN k1.is_venda = 1 THEN 0 ELSE k0.psr * ${NZ("c.media_ultimas_12")} END`,
-      ),
-      reex_parcial: R2(
+      reex: `CASE WHEN k1.is_venda = 1 THEN 0 ELSE k0.psr * k0.tmap END`,
+      reex_media: `CASE WHEN k1.is_venda = 1 THEN 0 ELSE k0.psr * ${NZ("c.media_ultimas_12")} END`,
+      reex_parcial:
         `CASE WHEN k1.is_parcial = 1 THEN k0.psrp * ${NZ("c.valor_retribuicao_mensal")} ` +
-          `ELSE (CASE WHEN ${NZ("p.numero_capitulos")} = 0 THEN 0 ELSE ` +
-          `(k0.tmap / ${NZ("p.numero_capitulos")}) * ${NZ("rx.capitulos_reexibidos")} * k0.psrp END) END`,
-      ),
+        `ELSE (CASE WHEN ${NZ("p.numero_capitulos")} = 0 THEN 0 ELSE ` +
+        `(k0.tmap / ${NZ("p.numero_capitulos")}) * ${NZ("rx.capitulos_reexibidos")} * k0.psrp END) END`,
     },
   },
   {
     // Nível 3 — totais.
     id: "k3",
     cols: {
-      total_reex: R2(`k2.reex_media + k2.reex_parcial + k2.reex`),
-      total_venda: R2(`k2.venda_dir + k2.venda_elenco`),
+      total_reex: `k2.reex_media + k2.reex_parcial + k2.reex`,
+      total_venda: `k2.venda_dir + k2.venda_elenco`,
     },
   },
   {
@@ -384,17 +359,17 @@ const CALC_LEVELS: readonly { id: string; cols: Record<string, string> }[] = [
     // do cliente. Espelha calculados.ts (valorVariacao*).
     id: "k4",
     cols: {
-      var_reex: R2(`k0.variacao * k3.total_reex`),
-      var_venda: R2(`k0.variacao * k3.total_venda`),
-      dc_original: R2(`k3.total_reex + k3.total_venda`),
+      var_reex: `k0.variacao * k3.total_reex`,
+      var_venda: `k0.variacao * k3.total_venda`,
+      dc_original: `k3.total_reex + k3.total_venda`,
     },
   },
   {
     // Nível 5 — valores atualizados.
     id: "k5",
     cols: {
-      atu_reex: R2(`k3.total_reex + k4.var_reex`),
-      atu_venda: R2(`k3.total_venda + k4.var_venda`),
+      atu_reex: `k3.total_reex + k4.var_reex`,
+      atu_venda: `k3.total_venda + k4.var_venda`,
     },
   },
   {
@@ -403,7 +378,7 @@ const CALC_LEVELS: readonly { id: string; cols: Record<string, string> }[] = [
     id: "k6",
     cols: {
       dc_aberto: `(CASE WHEN k0.is_pago = 1 THEN 0 ELSE k4.dc_original END)`,
-      dc_pagos: `(CASE WHEN k0.is_pago = 1 THEN ${R2("k5.atu_reex + k5.atu_venda")} ELSE 0 END)`,
+      dc_pagos: `(CASE WHEN k0.is_pago = 1 THEN k5.atu_reex + k5.atu_venda ELSE 0 END)`,
     },
   },
 ];
