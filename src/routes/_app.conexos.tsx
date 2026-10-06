@@ -4680,7 +4680,7 @@ function AuditoriaTab() {
         type: "enum",
         accessor: (a) => a.tipo ?? "",
         width: 130,
-        enumOptions: ["GERACAO", "IMPORTACAO", "COMPLEMENTO", "ATUALIZACAO"],
+        enumOptions: ["GERACAO", "IMPORTACAO", "COMPLEMENTO", "ATUALIZACAO", "NUMERACAO"],
       },
       {
         id: "duracao",

@@ -122,13 +122,16 @@ const auditSchema = z.object({
   produtoId: z.string(),
   // Vocabulário da AUDITORIA (ver OrigemAuditoria): o lote de importação afeta
   // conexos dos dois lados e não tem origem de conexo.
-  origem: z.enum(["VENDA", "REEXIBICAO", "IMPORTACAO"]),
+  origem: z.enum(["VENDA", "REEXIBICAO", "IMPORTACAO", "ADMINISTRACAO"]),
   quantidade: z.number().int(),
   detalhes: z.string().optional().nullable(),
   criadoEm: z.string(),
   usuario: z.string().optional().nullable(),
   usuarioNome: z.string().optional().nullable(),
-  tipo: z.enum(["GERACAO", "IMPORTACAO", "COMPLEMENTO", "ATUALIZACAO"]).optional().nullable(),
+  tipo: z
+    .enum(["GERACAO", "IMPORTACAO", "COMPLEMENTO", "ATUALIZACAO", "NUMERACAO"])
+    .optional()
+    .nullable(),
   arquivoNome: z.string().optional().nullable(),
   arquivoTamanho: z.number().int().optional().nullable(),
   arquivoHash: z.string().optional().nullable(),

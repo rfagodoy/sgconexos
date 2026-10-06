@@ -42,8 +42,10 @@ export const ORIGEM_CONEXO_LABEL: Record<OrigemConexo, string> = {
  * dois lados de uma vez: o registro de lote não tem origem de conexo, e usa
  * `IMPORTACAO` para dizer "veio de planilha". Não é exibido na grade de
  * auditoria (que mostra Quando/Quem/Tipo/Duração); serve de rastro.
+ * `ADMINISTRACAO` (1.1.9): ação feita pela Administração, sem conexo de
+ * origem — hoje, realinhar ou reiniciar a numeração.
  */
-export type OrigemAuditoria = OrigemConexo | "IMPORTACAO";
+export type OrigemAuditoria = OrigemConexo | "IMPORTACAO" | "ADMINISTRACAO";
 
 export interface Conexo {
   id: string;
@@ -164,8 +166,11 @@ export interface ConexoAudit {
   usuario?: string;
   /** Nome exibido do usuário (quando disponível). */
   usuarioNome?: string;
-  /** Tipo de ação para facilitar filtros: GERACAO | IMPORTACAO | COMPLEMENTO. */
-  tipo?: "GERACAO" | "IMPORTACAO" | "COMPLEMENTO" | "ATUALIZACAO";
+  /**
+   * Tipo de ação para facilitar filtros. NUMERACAO (1.1.9): realinhar ou
+   * reiniciar a numeração dos conexos, pela Administração.
+   */
+  tipo?: "GERACAO" | "IMPORTACAO" | "COMPLEMENTO" | "ATUALIZACAO" | "NUMERACAO";
   /** Nome do arquivo da importação histórica, quando aplicável. */
   arquivoNome?: string;
   /** Tamanho do arquivo importado, em bytes. */
