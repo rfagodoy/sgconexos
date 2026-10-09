@@ -172,12 +172,18 @@ const NUM_FMT = "#,##0.00########";
  * célula numérica do Excel guarda: 1.234.567,1234567891 como número voltaria
  * cortado na próxima importação. Como texto ele volta inteiro (o importador lê
  * texto no formato brasileiro).
+ *
+ * `calculada`: coluna calculada (RF007) vai SEMPRE como número. A importação a
+ * ignora, então não há volta a proteger — e como texto ela sumia da SOMA do
+ * Excel: na base do cliente, 5 valores como 101.212,6892701891 tiravam
+ * R$ 538.579,04 do total de D.C. Pagos (diagnóstico de 09/10/2026). O que se
+ * perde é a 16ª casa significativa, abaixo de 1e-9 nesses valores.
  */
-function valorNumericoDaCelula(v: unknown): unknown {
+function valorNumericoDaCelula(v: unknown, calculada: boolean): unknown {
   if (typeof v !== "string") return v;
   const d = decimalDoBanco(v);
   if (d === null) return v;
-  return digitosSignificativos(d) <= DIGITOS_EXCEL
+  return calculada || digitosSignificativos(d) <= DIGITOS_EXCEL
     ? Number(d)
     : formatarDecimalBR(d, 0, CASAS_DECIMAIS_MAX, false);
 }
@@ -641,7 +647,7 @@ export async function buildConexosWorkbook(
         const v = c.getValue(row);
         if (v == null) return "";
         return c.type === "money" || c.type === "number" || c.type === "percent"
-          ? valorNumericoDaCelula(v)
+          ? valorNumericoDaCelula(v, c.computed === true)
           : v;
       }),
     );

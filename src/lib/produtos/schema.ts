@@ -46,8 +46,9 @@ export const produtoSchema = z
     titulo: z.string().min(1, "Título obrigatório").max(100),
     numeroCapitulos: z
       .number({ invalid_type_error: "Número obrigatório" })
-      .int()
-      .min(1, "Mínimo 1")
+      // Fracionado é válido (migração 024): filme medido em capítulos
+      // equivalentes, ex.: 2,2863.
+      .gt(0, "Maior que zero")
       .max(999, "Máximo 999"),
     dataInicioGravacao: dateStr,
     dataFimGravacao: dateStr,

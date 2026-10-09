@@ -39,7 +39,7 @@ import {
   deleteProduto,
   toggleStatusProduto,
 } from "@/lib/produtos/store";
-import type { Produto } from "@/lib/produtos/types";
+import { fmtCapitulos, type Produto } from "@/lib/produtos/types";
 import { tiposObraStore } from "@/lib/lookups/stores";
 import { usePermissions } from "@/lib/auth/permissions";
 import { PermissionGuard } from "@/components/ui/permission-guard";
@@ -99,7 +99,7 @@ function ProdutosListPage() {
               singular="obra"
               descrever={(x) =>
                 [
-                  `${x.numeroCapitulos ?? 0} capítulos`,
+                  `${fmtCapitulos(x.numeroCapitulos)} capítulos`,
                   tiposObra.find((t) => t.id === x.tipoObraId)?.nome,
                   x.dataInicioGravacao && `gravação ${fmtData(x.dataInicioGravacao)}`,
                 ]

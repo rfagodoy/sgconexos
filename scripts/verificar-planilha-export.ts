@@ -335,5 +335,38 @@ console.log('\nMODO "modelo" — arquivo para INCLUIR\n');
   );
 }
 
+// ── Mais de 15 dígitos: calculada vai como NÚMERO, editável como TEXTO ───────
+// Texto preserva a volta na importação (só faz sentido no que se importa). Na
+// calculada ele só tirava o valor da SOMA do Excel: 5 valores assim sumiam
+// R$ 538.579,04 do D.C. Pagos do cliente (diagnóstico de 09/10/2026).
+{
+  console.log("\n=== mais de 15 dígitos significativos ===");
+  const LONGO = "101212.6892701891";
+  const cols: ExportCol[] = [
+    {
+      id: "contratoVendaVendaBruta",
+      header: "Venda bruta",
+      getValue: () => LONGO,
+      type: "money",
+      editable: true,
+    },
+    { id: "dcPagos", header: "D.C. Pagos", getValue: () => LONGO, type: "money", computed: true },
+  ];
+  const wb = await buildConexosWorkbook([linha], cols, "dados");
+  const ws = wb.getWorksheet("Conexos")!;
+  const ed = ws.getRow(3).getCell(2).value;
+  const calc = ws.getRow(3).getCell(3).value;
+  diga(
+    typeof calc === "number" && Math.abs(calc - 101212.6892701891) < 1e-9,
+    "calculada saiu como NÚMERO (entra na SOMA)",
+    `${typeof calc} ${String(calc)}`,
+  );
+  diga(
+    ed === "101212,6892701891",
+    "editável continua TEXTO exato (volta inteira na importação)",
+    `${typeof ed} ${String(ed)}`,
+  );
+}
+
 console.log(falhas === 0 ? "\nTudo certo." : `\n${falhas} verificação(ões) falharam.`);
 process.exit(falhas === 0 ? 0 : 1);

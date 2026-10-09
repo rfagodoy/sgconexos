@@ -62,12 +62,14 @@ export function atribuirDecimal(coluna: string, param: string, valor: unknown): 
 }
 
 /**
- * As colunas DECIMAL(28,10) — as 54 que eram FLOAT até a migração 019. Os
+ * As colunas DECIMAL(28,10) — as 54 que eram FLOAT até a migração 019, mais o
+ * número de capítulos, que era INT até a 024. Os
  * nomes não se repetem entre as três tabelas, então o nome basta.
  */
 export const COLUNAS_DECIMAL: ReadonlySet<string> = new Set([
   // produtos
   "total_pago_elenco",
+  "numero_capitulos", // migração 024 (era INT)
   // contratos
   "venda_bruta",
   "taxa_conversao",

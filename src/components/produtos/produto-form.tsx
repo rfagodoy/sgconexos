@@ -332,15 +332,16 @@ export function ProdutoForm({ initial, mode }: Props) {
                 label="Número de capítulos"
                 required
                 error={errors.numeroCapitulos}
-                hint="Numérico, até 3 dígitos"
+                hint="Até 999; aceita fração (ex.: 2,2863)"
               >
                 <Input
                   type="number"
-                  inputMode="numeric"
-                  min={1}
+                  inputMode="decimal"
+                  step="any"
+                  min={0}
                   max={999}
                   value={numeroCapitulos}
-                  onChange={(e) => setNumeroCapitulos(e.target.value.slice(0, 3))}
+                  onChange={(e) => setNumeroCapitulos(e.target.value)}
                 />
               </Field>
               <Field label="Total pago ao elenco" error={errors.totalPagoElenco}>

@@ -21,7 +21,7 @@ import { decimalDoBanco, formatarDecimalBR } from "@/lib/decimal";
 import { decimalDaPlanilha, parseDateISO } from "./import";
 import { soPreenchidos, type Campos } from "./import-variantes";
 
-type Tipo = "texto" | "nome" | "data" | "decimal" | "inteiro";
+type Tipo = "texto" | "nome" | "data" | "decimal";
 
 /**
  * Em qual situação da LINHA o campo vale para este cadastro.
@@ -61,7 +61,7 @@ export const PRODUTO: CadastroCompartilhado = {
   colunaNome: "produto",
   campos: [
     { id: "tipoObra", rotulo: "Tipo de obra", tipo: "nome" },
-    { id: "numeroCapitulos", rotulo: "Número de capítulos", tipo: "inteiro" },
+    { id: "numeroCapitulos", rotulo: "Número de capítulos", tipo: "decimal" },
     { id: "dataInicioGravacao", rotulo: "Gravação - Início", tipo: "data" },
     { id: "dataFimGravacao", rotulo: "Gravação - Término", tipo: "data" },
     { id: "dataInicioExibicao", rotulo: "Exibição Original - Início", tipo: "data" },
@@ -136,11 +136,6 @@ export function normalizar(tipo: Tipo, bruto: string | null | undefined): string
       return parseDateISO(v);
     case "decimal":
       return decimalDaPlanilha(v);
-    case "inteiro": {
-      // A obra guarda capítulos em INT: é o número que vai para o banco.
-      const d = decimalDaPlanilha(v);
-      return d === null ? null : String(Math.round(Number(d)));
-    }
   }
 }
 
@@ -270,13 +265,7 @@ export interface Existente {
 }
 
 const n = (tipo: Tipo, v: unknown) =>
-  v == null
-    ? null
-    : tipo === "decimal"
-      ? decimalDoBanco(v)
-      : tipo === "inteiro"
-        ? String(v)
-        : normalizar(tipo, String(v));
+  v == null ? null : tipo === "decimal" ? decimalDoBanco(v) : normalizar(tipo, String(v));
 
 /**
  * Os cadastros do banco com o mesmo NOME dos que a planilha traz, já com os
@@ -294,7 +283,7 @@ export async function existentesDe(
   if (cad.nome === "produto") {
     const linhas = await query<Record<string, unknown>>(
       `select pr.id, lower(ltrim(rtrim(pr.titulo))) as chave, tob.nome as tipoObra,
-              pr.numero_capitulos as numeroCapitulos,
+              ${lerDecimal("pr.numero_capitulos")} as numeroCapitulos,
               pr.data_inicio_gravacao as dataInicioGravacao, pr.data_fim_gravacao as dataFimGravacao,
               pr.data_inicio_exibicao as dataInicioExibicao, pr.data_fim_exibicao as dataFimExibicao,
               ${lerDecimal("pr.total_pago_elenco")} as totalPagoElenco
