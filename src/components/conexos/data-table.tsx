@@ -19,6 +19,7 @@ import {
   Search,
   ChevronRight,
   ChevronDown,
+  ClipboardPaste,
 } from "lucide-react";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Button } from "@/components/ui/button";
@@ -55,8 +56,11 @@ import {
   mesmoValor,
   textoParaCopiar,
   valorDeGravacao,
+  type AcaoDeLinhas,
   type AcaoDesfazivel,
   type CelulaAlterada,
+  type ControleDesfazer,
+  type EstadoDaPilha,
 } from "./grade-planilha";
 
 // ─── TIPOS EXPORTADOS ────────────────────────────────────────────────────────
@@ -458,6 +462,37 @@ export interface DataTableProps<T> {
    */
   ocultas?: string[];
   onOcultasChange?: (ids: string[]) => void;
+  /**
+   * O que a célula vai MOSTRAR depois de gravar `valor`, quando quem grava o
+   * transforma (1.1.11): o CPF ganha máscara, "s" vira "Sim". O Ctrl+Z confere
+   * se a célula ainda tem o valor que a edição deixou — comparando com o
+   * DIGITADO, achava que outra pessoa tinha mexido e pulava a célula. `null`
+   * (ou sem a função) = grava como veio.
+   */
+  textoGravado?: (colId: string, valor: string) => string | null;
+  /**
+   * A pilha do Ctrl+Z vista de FORA (1.1.11). A tela registra nela o que ela
+   * mesma faz com linhas inteiras (excluir, colar como novas), mostra o
+   * histórico na barra e desfaz pelo botão. `linhas` desfaz/refaz uma ação de
+   * linhas — só a tela sabe gravar linhas; `feito: false` = não aconteceu (a
+   * pessoa cancelou a pergunta), e a ação fica onde estava na pilha.
+   */
+  desfazer?: {
+    controle: React.MutableRefObject<ControleDesfazer | null>;
+    onPilhaChange?: (p: EstadoDaPilha) => void;
+    linhas: (
+      acao: AcaoDeLinhas,
+      sentido: "desfazer" | "refazer",
+    ) => Promise<{ feito: boolean; aviso?: string }>;
+  };
+  /**
+   * Colar como NOVAS linhas (1.1.11): Ctrl+Shift+V, o menu do botão direito e a
+   * barra que aparece depois de copiar linhas inteiras. Recebe as linhas
+   * copiadas e a ÚLTIMA delas, abaixo da qual as novas aparecem.
+   */
+  onColarComoNovas?: (rowIds: string[], aposRowId: string) => void | Promise<void>;
+  /** Linha recém-criada ou recém-restaurada, para a cor e o selo (1.1.11). */
+  marcaDaLinha?: (rowId: string) => "novo" | "restaurado" | null;
 }
 
 // ─── FORMATADORES ────────────────────────────────────────────────────────────
@@ -954,34 +989,43 @@ function PreviaDoFiltro({
       : { kind: "compound", logic: draft.logic, exprs: validas };
   const chave = previa ? JSON.stringify(previa) : "";
   const [estado, setEstado] = useState<
-    | { tipo: "vazio" }
     | { tipo: "carregando" }
     | { tipo: "erro" }
-    | { tipo: "ok"; itens: ValorDeColuna[]; truncado: boolean; linhas: number }
-  >({ tipo: "vazio" });
+    | {
+        tipo: "ok";
+        itens: ValorDeColuna[];
+        truncado: boolean;
+        linhas: number;
+        /** Sem expressão: é a lista COMPLETA da coluna (1.1.11). */
+        completa: boolean;
+      }
+  >({ tipo: "carregando" });
 
   useEffect(() => {
-    if (!previa) {
-      setEstado({ tipo: "vazio" });
-      return;
-    }
     let vivo = true;
     setEstado({ tipo: "carregando" });
-    const t = setTimeout(() => {
-      carregar("", previa)
-        .then((r) => {
-          if (!vivo) return;
-          setEstado({
-            tipo: "ok",
-            itens: r.itens,
-            truncado: r.truncado,
-            linhas: r.linhas ?? r.itens.reduce((s, i) => s + i.n, 0),
+    // Sem nada digitado, a prévia mostra a coluna inteira na hora (1.1.11) —
+    // antes mostrava "Digite para ver…" e a pessoa não sabia o que havia ali.
+    // Com expressão, espera a digitação assentar.
+    const t = setTimeout(
+      () => {
+        carregar("", previa)
+          .then((r) => {
+            if (!vivo) return;
+            setEstado({
+              tipo: "ok",
+              itens: r.itens,
+              truncado: r.truncado,
+              linhas: r.linhas ?? r.itens.reduce((s, i) => s + i.n, 0),
+              completa: !previa,
+            });
+          })
+          .catch(() => {
+            if (vivo) setEstado({ tipo: "erro" });
           });
-        })
-        .catch(() => {
-          if (vivo) setEstado({ tipo: "erro" });
-        });
-    }, 300);
+      },
+      previa ? 300 : 0,
+    );
     return () => {
       vivo = false;
       clearTimeout(t);
@@ -1014,11 +1058,6 @@ function PreviaDoFiltro({
       data-previa-filtro
       aria-live="polite"
     >
-      {estado.tipo === "vazio" && (
-        <span className="text-muted-foreground">
-          Digite para ver os valores que atendem ao filtro.
-        </span>
-      )}
       {estado.tipo === "carregando" && (
         <span className="inline-flex items-center gap-1 text-muted-foreground">
           <Loader2 className="h-3 w-3 animate-spin" /> Procurando…
@@ -1031,16 +1070,22 @@ function PreviaDoFiltro({
         <>
           <div className="mb-1 font-semibold text-primary" data-previa-resumo>
             {estado.itens.length === 0
-              ? "Nenhuma linha atende"
-              : `${estado.truncado ? "Mais de " : ""}${estado.itens.length.toLocaleString("pt-BR")} ${
-                  estado.itens.length === 1 ? "valor" : "valores"
-                } · ${estado.linhas.toLocaleString("pt-BR")} ${
-                  estado.linhas === 1 ? "linha atende" : "linhas atendem"
-                }`}
+              ? estado.completa
+                ? "A coluna não tem valores"
+                : "Nenhuma linha atende"
+              : estado.completa
+                ? `${estado.truncado ? "Os primeiros" : "Todos os"} ${estado.itens.length.toLocaleString("pt-BR")} ${
+                    estado.itens.length === 1 ? "valor" : "valores"
+                  } · digite para estreitar`
+                : `${estado.truncado ? "Mais de " : ""}${estado.itens.length.toLocaleString("pt-BR")} ${
+                    estado.itens.length === 1 ? "valor" : "valores"
+                  } · ${estado.linhas.toLocaleString("pt-BR")} ${
+                    estado.linhas === 1 ? "linha atende" : "linhas atendem"
+                  }`}
           </div>
           {estado.itens.length > 0 && (
             <ul className="max-h-36 space-y-0.5 overflow-y-auto">
-              {estado.itens.slice(0, 200).map((i) => (
+              {estado.itens.map((i) => (
                 <li key={i.v ?? "(vazias)"} className="flex justify-between gap-2">
                   <span className="truncate">{i.v === null ? "(Vazias)" : marcar(i.v)}</span>
                   <span className="shrink-0 text-muted-foreground tabular-nums">
@@ -2041,6 +2086,10 @@ export function DataTable<T>({
   onCellsEdit,
   ocultas,
   onOcultasChange,
+  textoGravado,
+  desfazer,
+  onColarComoNovas,
+  marcaDaLinha,
 }: DataTableProps<T>) {
   const selectionEnabled = !!onSelectedChange;
   const comNumeracao = !!modoPlanilha;
@@ -2445,6 +2494,24 @@ export function DataTable<T>({
   const fundoFixo = (base: string, tom?: string | false) =>
     tom ? `color-mix(in oklch, ${tom}, ${base})` : base;
 
+  /**
+   * Tom da linha recém-incluída (verde) ou recém-restaurada (âmbar) — 1.1.11.
+   * Entra no fundo das células FIXAS também, pelo `fundoFixo`, senão a faixa
+   * colorida pararia na primeira coluna rolável.
+   */
+  const TOM_DA_MARCA = {
+    novo: "oklch(0.70 0.17 155)",
+    restaurado: "oklch(0.83 0.17 80)",
+  } as const;
+  /**
+   * A marca sobre o fundo de uma célula fixa. Em sRGB, e não em oklch como o
+   * `fundoFixo`: em oklch a mistura INTERPOLA O MATIZ com o do fundo, e o verde
+   * sobre o cartão (tom quente) saía pêssego; o âmbar sobre o cinza-azulado,
+   * verde-água.
+   */
+  const fundoMarcado = (base: string, tom: string, pct: number) =>
+    `color-mix(in srgb, ${tom} ${pct}%, ${base})`;
+
   // Qual coluna está sob a coordenada X da tela (usado durante o arrasto para
   // saber o alvo do reorder). Percorre os <th> do cabeçalho pelos seus rects.
   const colIdAtX = (x: number): string | null => {
@@ -2579,9 +2646,15 @@ export function DataTable<T>({
           const col = todasColunas.find((c) => c.id === sessao.colId);
           const row = paged.find((r) => r && getRowId(r) === sessao.rowId);
           const acao: AcaoDesfazivel = {
+            tipo: "edicao",
             rotulo: `${col?.header ?? sessao.colId}${row ? ` em ${modoPlanilha.descreverLinha(row).titulo}` : ""}`,
             celulas: [
-              { rowId: sessao.rowId, colId: sessao.colId, antes: sessao.antes, depois: valor },
+              {
+                rowId: sessao.rowId,
+                colId: sessao.colId,
+                antes: sessao.antes,
+                depois: textoGravado?.(sessao.colId, valor) ?? valor,
+              },
             ],
           };
           registrarAcao(acao);
@@ -2732,6 +2805,8 @@ export function DataTable<T>({
   const [copiado, setCopiado] = useState<{
     rowIds: [string, string];
     colIds: string[];
+    /** Linhas INTEIRAS copiadas, em ordem — o que o "colar como novas" duplica (1.1.11). */
+    linhas?: string[];
   } | null>(null);
   const arrastandoSelRef = useRef(false);
 
@@ -2992,12 +3067,27 @@ export function DataTable<T>({
 
   const desfazerRef = useRef<AcaoDesfazivel[]>([]);
   const refazerRef = useRef<AcaoDesfazivel[]>([]);
+  /** Avisa a tela que a pilha mudou — é o que o histórico da barra mostra. */
+  const avisarPilha = () => {
+    const resumo = (a: AcaoDesfazivel) => ({
+      rotulo: a.rotulo,
+      tipo: a.tipo ?? (a.celulas.length > 1 ? "colagem" : "edicao"),
+      quando: a.quando ?? 0,
+    });
+    desfazer?.onPilhaChange?.({
+      desfazer: [...desfazerRef.current].reverse().map(resumo),
+      refazer: [...refazerRef.current].reverse().map(resumo),
+    });
+  };
   function registrarAcao(acao: AcaoDesfazivel) {
-    if (!acao.celulas.length) return;
+    if (!acao.celulas.length && !acao.linhas) return;
+    acao.quando ??= Date.now();
+    // O MESMO objeto, não uma cópia: é por ele que `eUltima` reconhece a ação.
     desfazerRef.current.push(acao);
     if (desfazerRef.current.length > LIMITE_DESFAZER) desfazerRef.current.shift();
     // Ação nova apaga o que havia para refazer — como no Excel.
     refazerRef.current = [];
+    avisarPilha();
   }
 
   /**
@@ -3006,16 +3096,53 @@ export function DataTable<T>({
    * aquela célula é PULADA e o aviso diz quantas. Desfazer por cima do trabalho
    * de outra pessoa seria perder o trabalho dela em silêncio.
    */
-  const voltarAcao = async (sentido: "desfazer" | "refazer") => {
+  /** Um Ctrl+Z por vez: o segundo, apertado durante o primeiro, espera a vez. */
+  const filaVoltarRef = useRef<Promise<unknown>>(Promise.resolve());
+  const voltarAcao = (sentido: "desfazer" | "refazer"): Promise<boolean> => {
+    const vez = filaVoltarRef.current.then(() => voltarAcaoAgora(sentido));
+    filaVoltarRef.current = vez.catch(() => {});
+    return vez;
+  };
+  const voltarAcaoAgora = async (sentido: "desfazer" | "refazer"): Promise<boolean> => {
     const de = sentido === "desfazer" ? desfazerRef : refazerRef;
     const para = sentido === "desfazer" ? refazerRef : desfazerRef;
     const acao = de.current.pop();
     if (!acao) {
       toast.info(sentido === "desfazer" ? "Não há o que desfazer." : "Não há o que refazer.");
-      return;
+      return false;
     }
     // A gravação que o Ctrl+Z quer desfazer pode ainda estar a caminho.
     if (pendentesRef.current.size) await Promise.allSettled([...pendentesRef.current]);
+    const verbo = sentido === "desfazer" ? "Desfeito" : "Refeito";
+    const desfazerDeNovo = {
+      label: sentido === "desfazer" ? "Refazer" : "Desfazer",
+      onClick: () => void voltarAcao(sentido === "desfazer" ? "refazer" : "desfazer"),
+    };
+
+    // Linhas inteiras (1.1.11): quem grava é a tela.
+    if (acao.linhas) {
+      let r: { feito: boolean; aviso?: string };
+      try {
+        r = desfazer ? await desfazer.linhas(acao.linhas, sentido) : { feito: false };
+      } catch (e) {
+        console.error("[grade] falha ao voltar ação de linhas", e);
+        toast.error(
+          `Não foi possível ${sentido === "desfazer" ? "desfazer" : "refazer"}: ${acao.rotulo}.`,
+        );
+        r = { feito: false };
+      }
+      (r.feito ? para : de).current.push(acao);
+      avisarPilha();
+      if (r.feito) {
+        toast(`${verbo}: ${acao.rotulo}`, {
+          description: r.aviso,
+          duration: r.aviso ? 8000 : undefined,
+          action: desfazerDeNovo,
+        });
+      }
+      return r.feito;
+    }
+
     const linhas = pagedRef.current;
     const gravar: { rowId: string; colId: string; valor: string }[] = [];
     let mudaram = 0;
@@ -3033,6 +3160,7 @@ export function DataTable<T>({
       gravar.push({ rowId: c.rowId, colId: c.colId, valor: alvo });
     }
     para.current.push(acao);
+    avisarPilha();
     const primeira = acao.celulas[0];
     if (primeira) {
       setFocusedCell({ rowId: primeira.rowId, colId: primeira.colId });
@@ -3040,13 +3168,7 @@ export function DataTable<T>({
       setColsSel(null);
       setLinhasSel(null);
     }
-    const verbo = sentido === "desfazer" ? "Desfeito" : "Refeito";
-    toast(`${verbo}: ${acao.rotulo}`, {
-      action: {
-        label: sentido === "desfazer" ? "Refazer" : "Desfazer",
-        onClick: () => void voltarAcao(sentido === "desfazer" ? "refazer" : "desfazer"),
-      },
-    });
+    toast(`${verbo}: ${acao.rotulo}`, { action: desfazerDeNovo });
     const conflitos = gravar.length ? await gravarLote(gravar) : 0;
     const fora = mudaram + conflitos;
     if (fora) {
@@ -3056,7 +3178,22 @@ export function DataTable<T>({
           `foram alteradas depois por outra pessoa ou por outra ação.`,
       );
     }
+    return true;
   };
+
+  // A pilha vista de fora (1.1.11) — ver `desfazer` nas props. Atribuída a cada
+  // render, como os outros refs de função daqui: as funções leem o estado atual.
+  if (desfazer) {
+    desfazer.controle.current = {
+      registrar: registrarAcao,
+      voltar: voltarAcao,
+      desfazerAte: async (i: number) => {
+        for (let k = 0; k <= i; k++) if (!(await voltarAcao("desfazer"))) break;
+      },
+      focar: () => scrollRef.current?.focus({ preventScroll: true }),
+      eUltima: (acao) => desfazerRef.current[desfazerRef.current.length - 1] === acao,
+    };
+  }
 
   /**
    * Avisa quando a edição tirou a linha do filtro (1.1.8): ela some da grade, e
@@ -3120,6 +3257,9 @@ export function DataTable<T>({
       setCopiado({
         rowIds: [getRowId(primeira), getRowId(ultima)],
         colIds: faixa.cols.map((ci) => columns[ci].id),
+        linhas: faixa.linhaInteira
+          ? linhasDaLista.flatMap((r) => (paged[r] ? [getRowId(paged[r] as T)] : []))
+          : undefined,
       });
     }
     const n = matriz.length * faixa.cols.length;
@@ -3202,8 +3342,11 @@ export function DataTable<T>({
         continue;
       }
       const antes = valorDeGravacao(col, col.accessor(row));
-      if (mesmoValor(col, antes, conv.valor)) continue;
-      celulas.push({ rowId: rid, colId: col.id, antes, depois: conv.valor });
+      // O que a célula vai mostrar (a máscara do CPF…): colar o mesmo CPF sem
+      // pontos não é mudança, e é contra isto que o Ctrl+Z confere.
+      const depois = textoGravado?.(col.id, conv.valor) ?? conv.valor;
+      if (mesmoValor(col, antes, depois)) continue;
+      celulas.push({ rowId: rid, colId: col.id, antes, depois });
     }
 
     const avisos = [
@@ -3232,7 +3375,7 @@ export function DataTable<T>({
           }`;
 
     const executar = () => {
-      registrarAcao({ rotulo, celulas });
+      registrarAcao({ tipo: "colagem", rotulo, celulas });
       void gravarLote(
         celulas.map((c) => ({ rowId: c.rowId, colId: c.colId, valor: c.depois })),
       ).then((conflitos) => {
@@ -3303,6 +3446,23 @@ export function DataTable<T>({
       document.removeEventListener("paste", aoColar);
     };
   }, [modoPlanilha]);
+
+  /**
+   * Colar as linhas copiadas como conexos NOVOS (1.1.11). Só linhas INTEIRAS
+   * copiadas da própria grade: a cópia leva todos os campos do conexo, até os
+   * das colunas ocultas, e um pedaço de linha não diria qual conexo duplicar.
+   */
+  const colarComoNovas = () => {
+    if (!onColarComoNovas) return;
+    const ids = copiado?.linhas;
+    if (!ids?.length) {
+      toast.info(
+        "Para colar como novas linhas, copie linhas inteiras: clique no número da linha (Shift+clique para várias) e use Ctrl+C.",
+      );
+      return;
+    }
+    void onColarComoNovas(ids, ids[ids.length - 1]);
+  };
 
   /** Copiar pelo menu do botão direito: dispara o mesmo evento `copy`. */
   const copiarPeloMenu = () => {
@@ -3421,6 +3581,13 @@ export function DataTable<T>({
     if (ctrl && tecla === "y") {
       e.preventDefault();
       void voltarAcao("refazer");
+      return true;
+    }
+    // Ctrl+Shift+V: as linhas copiadas viram conexos NOVOS (1.1.11). Cancelar
+    // a tecla impede o `paste` do navegador — que colaria por cima.
+    if (ctrl && e.shiftKey && tecla === "v" && onColarComoNovas) {
+      e.preventDefault();
+      colarComoNovas();
       return true;
     }
     // Ctrl+A: a grade inteira carregada.
@@ -4227,17 +4394,32 @@ export function DataTable<T>({
               // linha que a seleção atravessa — o Excel acende o número das duas.
               const linhaInteira = !!faixa?.linhaInteira && linhasDaFaixa.has(idx);
               const naLinhaDaFaixa = !linhaInteira && totalNaFaixa > 1 && linhasDaFaixa.has(idx);
+              const marca = marcaDaLinha?.(rid) ?? null;
+              const tomMarca = marca ? TOM_DA_MARCA[marca] : null;
               return (
                 <tr
                   key={rid}
                   data-index={vi.index}
+                  data-marca-linha={marca ?? undefined}
                   ref={rowVirtualizer.measureElement}
                   className={cn(
-                    "border-b border-[color-mix(in_oklch,var(--border)_45%,transparent)] hover:bg-muted/40",
+                    "border-b border-[color-mix(in_oklch,var(--border)_45%,transparent)] transition-colors duration-700 hover:bg-muted/40",
                     idx % 2 === 1 && "bg-[var(--vidro-zebra)]",
                     onRowClick && "cursor-pointer",
                     isSelected && "bg-primary/5",
                   )}
+                  style={
+                    tomMarca
+                      ? { background: `color-mix(in srgb, ${tomMarca} 16%, transparent)` }
+                      : undefined
+                  }
+                  title={
+                    marca === "novo"
+                      ? "Conexo incluído agora (Ctrl+Z desfaz)"
+                      : marca === "restaurado"
+                        ? "Conexo restaurado agora"
+                        : undefined
+                  }
                   onClick={() => onRowClick?.(row)}
                 >
                   {comNumeracao && (
@@ -4257,7 +4439,12 @@ export function DataTable<T>({
                         minWidth: LARGURA_NUMERO,
                         background: linhaInteira
                           ? "var(--primary)"
-                          : fundoFixo("var(--muted)", naLinhaDaFaixa && "var(--primary) 18%"),
+                          : naLinhaDaFaixa || !tomMarca
+                            ? fundoFixo("var(--muted)", naLinhaDaFaixa && "var(--primary) 18%")
+                            : fundoMarcado("var(--muted)", tomMarca, 45),
+                        // A faixa de 3 px à esquerda diz "esta é nova" mesmo
+                        // com a linha selecionada por cima.
+                        boxShadow: tomMarca ? `inset 3px 0 0 ${tomMarca}` : undefined,
                       }}
                       onClick={(e) => e.stopPropagation()}
                       onPointerDown={(e) => {
@@ -4280,7 +4467,10 @@ export function DataTable<T>({
                         left: comNumeracao ? LARGURA_NUMERO : 0,
                         width: LARGURA_SELECAO,
                         minWidth: LARGURA_SELECAO,
-                        background: fundoFixo("var(--card)", isSelected && "var(--primary) 5%"),
+                        background:
+                          tomMarca && !isSelected
+                            ? fundoMarcado("var(--card)", tomMarca, 16)
+                            : fundoFixo("var(--card)", isSelected && "var(--primary) 5%"),
                       }}
                       onClick={(e) => e.stopPropagation()}
                     >
@@ -4374,12 +4564,14 @@ export function DataTable<T>({
                           maxWidth: temLarguraManual(col) ? larguraDe(col) : undefined,
                           left: stickyLeft(left),
                           background: col.sticky
-                            ? fundoFixo(
-                                "var(--card)",
-                                naSelecao && !isFocused
-                                  ? "var(--primary) 10%"
-                                  : (isSalvando || isSelected) && "var(--primary) 5%",
-                              )
+                            ? tomMarca && !(naSelecao && !isFocused) && !isSalvando && !isSelected
+                              ? fundoMarcado("var(--card)", tomMarca, 16)
+                              : fundoFixo(
+                                  "var(--card)",
+                                  naSelecao && !isFocused
+                                    ? "var(--primary) 10%"
+                                    : (isSalvando || isSelected) && "var(--primary) 5%",
+                                )
                             : undefined,
                           // A cor de quem ocupa entra por `style`, e não por
                           // classe: são cores de PESSOA (um índice estável por
@@ -4806,6 +4998,15 @@ export function DataTable<T>({
                   null,
                   "Ctrl+V",
                 )}
+                {onColarComoNovas &&
+                  item(
+                    copiado?.linhas?.length
+                      ? `Inserir ${copiado.linhas.length === 1 ? "1 linha copiada" : `${copiado.linhas.length} linhas copiadas`}`
+                      : "Inserir linhas copiadas",
+                    copiado?.linhas?.length ? colarComoNovas : null,
+                    "Ctrl+Shift+V",
+                    <ClipboardPaste className="h-3 w-3" />,
+                  )}
                 {sep}
                 {item(
                   "Desfazer",
@@ -4871,6 +5072,45 @@ export function DataTable<T>({
               </>
             );
           })()}
+        </div>
+      )}
+
+      {/* Linhas inteiras copiadas (1.1.11): o atalho de colar como novas, à
+          vista. Some no Esc, como a moldura do que foi copiado. */}
+      {onColarComoNovas && !!copiado?.linhas?.length && (
+        <div
+          data-barra-copiadas
+          role="status"
+          className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full border bg-popover py-1.5 pr-1.5 pl-4 text-xs shadow-lg animate-in fade-in slide-in-from-bottom-2 duration-200"
+        >
+          <ClipboardPaste className="h-3.5 w-3.5 text-muted-foreground" />
+          <span>
+            <b className="font-semibold">
+              {copiado.linhas.length === 1
+                ? "1 linha copiada"
+                : `${copiado.linhas.length.toLocaleString("pt-BR")} linhas copiadas`}
+            </b>
+            {copiado.linhas.length <= 3 && (
+              <span className="text-muted-foreground"> · {copiado.linhas.join(", ")}</span>
+            )}
+          </span>
+          <Button
+            size="sm"
+            className="h-7 rounded-full px-3 text-xs"
+            onClick={colarComoNovas}
+            data-colar-como-novas
+          >
+            Colar como novas
+            <span className="ml-2 font-mono text-[10px] opacity-80">Ctrl+Shift+V</span>
+          </Button>
+          <button
+            type="button"
+            aria-label="Esquecer o que foi copiado"
+            className="flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted"
+            onClick={() => setCopiado(null)}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 

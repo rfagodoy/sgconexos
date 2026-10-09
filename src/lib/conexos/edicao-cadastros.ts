@@ -36,15 +36,8 @@
 import { z } from "zod";
 import { execute, query, queryOne } from "@/db/client";
 import { ErroHttp } from "@/lib/auth/sessao";
-import {
-  chaveCnpj,
-  cnpjValido,
-  cpfValido,
-  formatarCnpj,
-  formatarCpf,
-  soDigitos,
-} from "@/lib/documentos";
-import { maskCelular, maskFixo } from "@/lib/pessoas/validators";
+import { chaveCnpj, soDigitos } from "@/lib/documentos";
+import { converterCampoPessoa } from "./campo-pessoa-valor";
 import { mensagemDeConflito } from "./conflito";
 import {
   CAMPOS_PESSOA_EDITAVEIS,
@@ -217,116 +210,16 @@ const COLUNA: Record<CampoPessoaEditavel, string> = {
   telefonesFixo: "telefones_fixo",
 };
 
-/** Código gravado ↔ rótulo da grade (o mesmo `TIPO_CADASTRO` de columns-sql.ts). */
-const TIPOS_CADASTRO: Record<string, string> = {
-  PF_BRASILEIRA: "PF Brasileira",
-  PJ_BRASILEIRA: "PJ Brasileira",
-  PF_ESTRANGEIRA: "PF Estrangeira",
-  PJ_ESTRANGEIRA: "PJ Estrangeira",
-};
-
-/** Minúsculas, sem acento e sem espaço/sublinhado — para casar rótulo com código. */
-function normalizar(s: string): string {
-  return s
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[\s_-]+/g, "");
-}
-
 /**
- * Converte o texto da célula no valor da coluna. `null` = gravar NULL.
- *
- * Os limites vêm do formulário de Pessoas quando ele é mais restrito que a
- * coluna e a base não o contradiz; quando a base já tem valores fora da regra do
- * formulário (código SAP com letra: 9 cadastros), vale só o tamanho da coluna —
- * recusar aqui travaria a edição de quem já está assim.
+ * Converte o texto da célula no valor da coluna. `null` = gravar NULL. A regra
+ * mora em `campo-pessoa-valor.ts`, PURA, porque a grade precisa da mesma para
+ * saber o que a célula vai mostrar depois de gravar (o Ctrl+Z confere contra
+ * isso — 1.1.11).
  */
 function converterCampo(campo: CampoPessoaEditavel, bruto: string): string | null {
-  const v = bruto.trim();
-  switch (campo) {
-    case "tipoCadastro": {
-      // A grade MOSTRA o rótulo ("PF Brasileira") e a planilha pode trazer o
-      // código; os dois são aceitos.
-      const chave = normalizar(v);
-      for (const [codigo, rotulo] of Object.entries(TIPOS_CADASTRO)) {
-        if (normalizar(codigo) === chave || normalizar(rotulo) === chave) return codigo;
-      }
-      return invalido(
-        `Tipo de cadastro inválido: "${v}". Use ${Object.values(TIPOS_CADASTRO).join(", ")}.`,
-      );
-    }
-    case "cpf":
-      if (!v) return null;
-      if (!cpfValido(v)) return invalido(`CPF inválido: "${v}". Confira os dígitos.`);
-      return formatarCpf(v);
-    case "cnpj":
-      if (!v) return null;
-      if (!cnpjValido(v)) return invalido(`CNPJ inválido: "${v}". Confira os dígitos.`);
-      return formatarCnpj(v);
-    case "numeroIdentificacao":
-      if (v.length > 450) return invalido("Número de identificação muito longo.");
-      return v || null;
-    case "codigoSap":
-      // Coluna NOT NULL: vazio é ''.
-      if (v.length > 150) return invalido("Código SAP muito longo.");
-      return v;
-    case "email":
-      // NOT NULL também. A validação é a do formulário (tem `@`), um pouco mais
-      // firme: algo antes e um domínio com ponto depois. Validar e-mail "de
-      // verdade" por regex é uma causa perdida; isto pega o erro de digitação.
-      if (!v) return "";
-      if (v.length > 450 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) {
-        return invalido(`E-mail inválido: "${v}".`);
-      }
-      return v;
-    case "dataNascimento":
-      return converterData(v);
-    case "participanteFalecido": {
-      // A coluna é TEXTO LIVRE, não booleano: a base tem "Titular falecido em
-      // 2025", "Falecido em 2024"… e a grade mostra o texto como está. Então:
-      // sim/true vira "Sim"; não/false/vazio LIMPA (é o que o formulário grava
-      // para quem não faleceu); qualquer outro texto é gravado como veio, no
-      // limite de 50 caracteres do formulário.
-      const n = normalizar(v);
-      if (n === "" || n === "nao" || n === "false" || n === "n") return null;
-      if (n === "sim" || n === "true" || n === "s") return "Sim";
-      if (v.length > 50) return invalido("Participante falecido: máximo de 50 caracteres.");
-      return v;
-    }
-    case "telefonesCelular":
-    case "telefonesFixo": {
-      // Mesmo formato de `updatePessoaFields`: array JSON em NVARCHAR(MAX).
-      // Número com a quantidade certa de dígitos ganha a máscara do formulário;
-      // o resto (telefone do exterior, ramal) vai como foi digitado, em vez de
-      // ser recusado — a pessoa pode ser estrangeira.
-      const [mascara, digitos] = campo === "telefonesCelular" ? [maskCelular, 11] : [maskFixo, 10];
-      const lista = v
-        .split(/[,;]/)
-        .map((t) => t.trim())
-        .filter(Boolean)
-        .map((t) => (soDigitos(t).length === digitos ? mascara(t) : t));
-      return JSON.stringify(lista);
-    }
-  }
-}
-
-/** yyyy-mm-dd ou dd/mm/aaaa → yyyy-mm-dd; vazio → NULL. Recusa data impossível ou futura. */
-function converterData(v: string): string | null {
-  if (!v) return null;
-  let iso: string | null = null;
-  const m1 = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
-  const m2 = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v);
-  if (m1) iso = `${m1[1]}-${m1[2]}-${m1[3]}`;
-  else if (m2) iso = `${m2[3]}-${m2[2]}-${m2[1]}`;
-  // Date.UTC normaliza 31/02 para 03/03; comparar de volta é o que pega a data
-  // que não existe.
-  const d = iso ? new Date(`${iso}T00:00:00Z`) : null;
-  if (!iso || !d || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== iso) {
-    return invalido(`Data de nascimento inválida: "${v}". Use dd/mm/aaaa.`);
-  }
-  if (d.getTime() > Date.now()) return invalido("Data de nascimento não pode ser futura.");
-  return iso;
+  const r = converterCampoPessoa(campo, bruto);
+  if (!r.ok) return invalido(r.motivo);
+  return r.valor;
 }
 
 /**

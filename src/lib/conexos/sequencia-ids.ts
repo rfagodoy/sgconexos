@@ -35,7 +35,9 @@ export async function pisoDaNumeracao(importId?: string): Promise<number> {
     `select max(v) as piso from (
        select max(try_convert(bigint, id)) as v from conexos
        union all
-       select max(id_numerico) from conexos_excluidos
+       -- A inclusão DESFEITA pelo Ctrl+Z (1.1.11) não ocupa o número: desfazer
+       -- não é excluir. Ver exclusao-conexos.ts.
+       select max(id_numerico) from conexos_excluidos where motivo <> 'INCLUSAO_DESFEITA'
        ${
          importId
            ? `union all
@@ -73,7 +75,7 @@ export async function alinharSequenceDeConexos(
 }
 
 /** Motivos registrados em `conexos_excluidos`. */
-export type MotivoExclusao = "EXCLUSAO" | "REGERACAO";
+export type MotivoExclusao = "EXCLUSAO" | "REGERACAO" | "INCLUSAO_DESFEITA";
 
 /**
  * Trecho `OUTPUT … INTO conexos_excluidos` para um `DELETE FROM conexos`: grava
