@@ -858,7 +858,7 @@ export async function parseAndImportXLSX(
             produtoToCreate = {
               titulo: produtoName,
               tipoObraNome,
-              numeroCapitulos: Number.isFinite(numCap) ? Math.round(numCap) : 0,
+              numeroCapitulos: Number.isFinite(numCap) ? numCap : 0,
               dataInicioGravacao: dataCol(dataInicioGravacaoColIdx),
               dataFimGravacao: dataCol(dataFimGravacaoColIdx),
               dataInicioExibicao: dataCol(dataInicioExibicaoColIdx),

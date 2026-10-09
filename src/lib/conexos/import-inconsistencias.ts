@@ -696,7 +696,7 @@ async function colunasConvertidas(): Promise<Map<string, TipoConvertido>> {
   for (const cad of COMPARTILHADOS) {
     for (const f of cad.campos) {
       if (f.tipo === "data") por(f.id, "data");
-      else if (f.tipo === "decimal" || f.tipo === "inteiro") por(f.id, "numero");
+      else if (f.tipo === "decimal") por(f.id, "numero");
     }
   }
   por("participanteDataNascimento", "data");

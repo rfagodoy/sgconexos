@@ -1,4 +1,4 @@
-import { atribuirDecimal } from "@/lib/decimal-sql";
+import { atribuirDecimal, COLUNAS_DECIMAL } from "@/lib/decimal-sql";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, execute, withTransaction, bulkInsertRows, type BulkColumn } from "@/db/client";
@@ -259,7 +259,7 @@ export const upsertProduto = createServerFn({ method: "POST" })
       // ── PRODUTO (upsert por id; preserva criado_em) ──
       await tx.execute(
         `UPDATE produtos
-            SET tipo_obra_id = @p1, titulo = @p2, numero_capitulos = @p3,
+            SET tipo_obra_id = @p1, titulo = @p2, ${atribuirDecimal("numero_capitulos", "@p3", 0)},
                 data_inicio_gravacao = @p4, data_fim_gravacao = @p5,
                 data_inicio_exibicao = @p6, data_fim_exibicao = @p7,
                 ${atribuirDecimal("total_pago_elenco", "@p8", 0)}, status = @p9, atualizado_em = @p11
@@ -504,12 +504,12 @@ export const updateProdutoFields = createServerFn({ method: "POST" })
     if (cols.length === 0) return;
     cols.push("atualizado_em");
     vals.push(new Date());
-    // @p0 = id; demais valores começam em @p1. `total_pago_elenco` é
-    // DECIMAL(28,10): número lido e devolvido sem mudar não arredonda o valor
-    // gravado (ver `atribuirDecimal`).
+    // @p0 = id; demais valores começam em @p1. `total_pago_elenco` e
+    // `numero_capitulos` são DECIMAL(28,10): número lido e devolvido sem mudar
+    // não arredonda o valor gravado (ver `atribuirDecimal`).
     const assignments = cols
       .map((c, i) =>
-        c === "total_pago_elenco" ? atribuirDecimal(c, `@p${i + 1}`, vals[i]) : `${c} = @p${i + 1}`,
+        COLUNAS_DECIMAL.has(c) ? atribuirDecimal(c, `@p${i + 1}`, vals[i]) : `${c} = @p${i + 1}`,
       )
       .join(", ");
     await execute(`UPDATE produtos SET ${assignments} WHERE id = @p0`, [data.id, ...vals]);
@@ -708,7 +708,7 @@ const PRODUTO_BULK: BulkColumn[] = [
   { name: "id", type: "nvarchar", nullable: false },
   { name: "tipo_obra_id", type: "nvarchar", nullable: true },
   { name: "titulo", type: "nvarchar", nullable: false },
-  { name: "numero_capitulos", type: "int", nullable: false },
+  { name: "numero_capitulos", type: "float", nullable: false },
   { name: "data_inicio_gravacao", type: "nvarchar", nullable: false },
   { name: "data_fim_gravacao", type: "nvarchar", nullable: false },
   { name: "data_inicio_exibicao", type: "nvarchar", nullable: false },

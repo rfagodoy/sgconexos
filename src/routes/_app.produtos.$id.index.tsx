@@ -22,7 +22,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { useProduto, deleteProduto, toggleStatusProduto } from "@/lib/produtos/store";
-import { fmtBRL } from "@/lib/produtos/types";
+import { fmtBRL, fmtCapitulos } from "@/lib/produtos/types";
 import {
   tiposObraStore,
   funcoesStore,
@@ -363,7 +363,7 @@ function ProdutoDetalhePage() {
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-2">
               <Info label="Tipo de obra" value={tipoObra?.nome ?? "—"} />
-              <Info label="Número de capítulos" value={produto.numeroCapitulos.toString()} />
+              <Info label="Número de capítulos" value={fmtCapitulos(produto.numeroCapitulos)} />
               <Info
                 label="Gravação"
                 value={`${fmtDate(produto.dataInicioGravacao)} → ${fmtDate(produto.dataFimGravacao)}`}

@@ -34,7 +34,7 @@ const COLS_PRODUTO: BulkColumn[] = [
   { name: "id", type: "nvarchar", nullable: false },
   { name: "tipo_obra_id", type: "nvarchar" },
   { name: "titulo", type: "nvarchar", nullable: false },
-  { name: "numero_capitulos", type: "int", nullable: false },
+  { name: "numero_capitulos", type: "float", nullable: false },
   { name: "data_inicio_gravacao", type: "nvarchar", nullable: false },
   { name: "data_fim_gravacao", type: "nvarchar", nullable: false },
   { name: "data_inicio_exibicao", type: "nvarchar", nullable: false },
@@ -170,7 +170,8 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
     // Tipo de obra é OPCIONAL: sem ele o produto nasce sem tipo (NULL).
     (c.tipoObra ? mapaTipoObra.get(c.tipoObra) : undefined) ?? null,
     titulo,
-    c.numeroCapitulos ? Number(c.numeroCapitulos) : 0,
+    // Texto EXATO para o DECIMAL(28,10) (migração 024: capítulos fracionados).
+    c.numeroCapitulos ?? "0",
     c.dataInicioGravacao ?? "",
     c.dataFimGravacao ?? "",
     c.dataInicioExibicao ?? "",

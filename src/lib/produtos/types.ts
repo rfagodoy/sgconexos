@@ -66,6 +66,11 @@ export interface Produto {
   atualizadoEm: string;
 }
 
+/** Número de capítulos em pt-BR, com as casas que tiver (2,2863; 120). */
+export function fmtCapitulos(n: number | undefined | null): string {
+  return (n ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 10 });
+}
+
 export function fmtBRL(n: number | undefined): string {
   if (n == null || !Number.isFinite(n)) return "—";
   return new Intl.NumberFormat("pt-BR", {

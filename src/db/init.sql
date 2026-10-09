@@ -190,7 +190,7 @@ CREATE TABLE produtos (
   id                   NVARCHAR(150)  NOT NULL CONSTRAINT pk_produtos PRIMARY KEY,
   tipo_obra_id         NVARCHAR(150)  NULL,  -- opcional: import pode criar produto sem tipo de obra
   titulo               NVARCHAR(450)  NOT NULL,
-  numero_capitulos     INT            NOT NULL,
+  numero_capitulos     DECIMAL(28,10) NOT NULL,
   data_inicio_gravacao NVARCHAR(100)  NOT NULL,
   data_fim_gravacao    NVARCHAR(100)  NOT NULL,
   data_inicio_exibicao NVARCHAR(100)  NOT NULL,

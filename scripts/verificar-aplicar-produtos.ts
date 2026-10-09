@@ -199,6 +199,38 @@ diga(
   l5.map((x) => x.cap).join(","),
 );
 
+// ── Caso 6: capítulos FRACIONADOS (migração 024) ───────────────────────────
+// Era INT e arredondava: 2,2863 virava 2 e mudava o valor da Reexibição
+// Parcial – Obra (diagnóstico de 09/10/2026, "José do Egito – O Filme").
+console.log("\nCaso 6 — capítulos fracionados:");
+const b6 = { produto: `Obra Fracao ${SUF}`, funcao: "Ator", tipoObra: "Novela" };
+const c6 = await rodar("6", [
+  { ...b6, participante: `Ator Onze ${SUF}`, numeroCapitulos: "2,28633333333333" },
+  { ...b6, participante: `Ator Doze ${SUF}`, numeroCapitulos: "2,7" },
+]);
+diga(c6.r.criados === 2, "2,2863… e 2,7 viraram 2 obras (não se juntaram)", `${c6.r.criados}`);
+const l6 = await query<{ cap: string }>(
+  `select convert(varchar(50), p.numero_capitulos) as cap
+     from conexos_import_linhas l join produtos p on p.id = l.r_produto_id
+    where l.import_id = @p0 order by l.linha`,
+  [c6.importId],
+);
+diga(
+  l6.map((x) => x.cap).join(",") === "2.2863333333,2.7000000000",
+  "gravou com as casas (até 10), sem arredondar para inteiro",
+  l6.map((x) => x.cap).join(","),
+);
+// Reimportar a MESMA obra encontra a existente — a leitura do banco e a da
+// planilha normalizam o decimal do mesmo jeito.
+const c6b = await rodar("6b", [
+  { ...b6, participante: `Ator Treze ${SUF}`, numeroCapitulos: "2,28633333333333" },
+]);
+diga(
+  c6b.r.criados === 0,
+  "a mesma obra fracionada, reimportada, não é criada de novo",
+  `${c6b.r.criados}`,
+);
+
 // ── Desfaz ────────────────────────────────────────────────────────────────
 // Usa APENAS os mapas de "novo": os mapas de resolução (`pessoa`, `funcao`,
 // `produto`…) apontam também para registros que JÁ existiam, e apagar por eles
