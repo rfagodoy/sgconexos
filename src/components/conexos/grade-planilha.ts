@@ -223,10 +223,67 @@ export interface CelulaAlterada {
   depois: string;
 }
 
-/** Uma AÇÃO do usuário — uma edição, uma colagem — é UM Ctrl+Z. */
+/**
+ * Uma ação sobre LINHAS inteiras (1.1.11): incluir (colar como novas linhas) ou
+ * excluir conexos. A tabela não sabe gravar linhas — quem desfaz e refaz é a
+ * tela, pelo `desfazer.linhas` da DataTable. `dados` é dela (o lote da exclusão,
+ * as assinaturas da inclusão), e muda a cada ida e volta.
+ */
+export interface AcaoDeLinhas {
+  tipo: "inclusao" | "exclusao";
+  ids: string[];
+  dados: unknown;
+}
+
+/** Uma AÇÃO do usuário — uma edição, uma colagem, uma exclusão — é UM Ctrl+Z. */
 export interface AcaoDesfazivel {
   rotulo: string;
   celulas: CelulaAlterada[];
+  linhas?: AcaoDeLinhas;
+  /** Para o ícone do histórico (1.1.11). */
+  tipo?: TipoDeAcao;
+  /** Quando aconteceu (ms) — o "há 2 min" do histórico. */
+  quando?: number;
+}
+
+export type TipoDeAcao = "edicao" | "colagem" | "inclusao" | "exclusao";
+
+/** O que o histórico do Desfazer mostra de cada ação (1.1.11). */
+export interface ResumoDeAcao {
+  rotulo: string;
+  tipo: TipoDeAcao;
+  quando: number;
+}
+
+/** As duas pilhas, do mais recente para o mais antigo. */
+export interface EstadoDaPilha {
+  desfazer: ResumoDeAcao[];
+  refazer: ResumoDeAcao[];
+}
+
+/**
+ * O que a tela pode pedir à pilha do Ctrl+Z da DataTable (1.1.11): registrar
+ * uma ação que ela mesma fez (excluir, colar como novas), desfazer/refazer
+ * pelo botão da barra, e devolver o foco à grade — o Ctrl+Z só vale com a
+ * grade em foco, e depois de um clique na barra ele está no botão.
+ */
+export interface ControleDesfazer {
+  registrar(acao: AcaoDesfazivel): void;
+  voltar(sentido: "desfazer" | "refazer"): Promise<boolean>;
+  /** Desfaz da mais recente até a de índice `i` (0 = a mais recente), inclusive. */
+  desfazerAte(i: number): Promise<void>;
+  focar(): void;
+  /** A ação é a próxima do Ctrl+Z? (o "Desfazer" de um aviso só vale para ela) */
+  eUltima(acao: AcaoDesfazivel): boolean;
+}
+
+/** "agora", "há 2 min", "há 1 h" — para o histórico. */
+export function haQuanto(quando: number, agora: number = Date.now()): string {
+  const s = Math.max(0, Math.round((agora - quando) / 1000));
+  if (s < 45) return "agora";
+  const m = Math.round(s / 60);
+  if (m < 60) return `há ${m} min`;
+  return `há ${Math.round(m / 60)} h`;
 }
 
 /** Quantas ações o desfazer guarda. Ninguém volta 500 passos; é só um teto de memória. */

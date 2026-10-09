@@ -38,7 +38,16 @@ import {
   deleteConexos,
   gerarEstorno,
   reloadAudit,
+  auditarLinhas,
 } from "@/lib/conexos/store";
+import { textoGravadoDoCampoPessoa } from "@/lib/conexos/campo-pessoa-valor";
+import { BotaoDesfazer } from "@/components/conexos/botao-desfazer";
+import type {
+  AcaoDeLinhas,
+  AcaoDesfazivel,
+  ControleDesfazer,
+  EstadoDaPilha,
+} from "@/components/conexos/grade-planilha";
 import { ORIGEM_CONEXO_LABEL } from "@/lib/conexos/types";
 import type { Conexo, ConexoAudit } from "@/lib/conexos/types";
 import {
@@ -53,6 +62,10 @@ import {
   updateConexoFieldsLote,
   listarValoresColuna,
   getInsumosCalculo,
+  assinaturaConexos,
+  deleteConexosByIds,
+  desfazerInclusaoConexos,
+  restaurarConexosExcluidos,
 } from "@/lib/conexos/actions";
 import {
   alterarTipoContratoDoConexo,
@@ -486,6 +499,20 @@ const CAMPO_PESSOA_DO_SUFIXO = {
 } as const;
 
 /**
+ * O que a célula de um campo do cadastro da pessoa mostra depois de gravar
+ * (1.1.11) — o servidor formata CPF, CNPJ e telefones. É contra isso que o
+ * Ctrl+Z confere; as demais colunas gravam como foram digitadas.
+ */
+function textoGravado(colId: string, valor: string): string | null {
+  const m = /^(participante|contratada)(.+)$/.exec(colId);
+  if (!m || !(m[2] in CAMPO_PESSOA_DO_SUFIXO)) return null;
+  return textoGravadoDoCampoPessoa(
+    CAMPO_PESSOA_DO_SUFIXO[m[2] as keyof typeof CAMPO_PESSOA_DO_SUFIXO],
+    valor,
+  );
+}
+
+/**
  * Colunas dos campos do cadastro de uma pessoa (participante ou empresa
  * contratada). Os valores vêm do JOIN com `pessoas` na grade.
  *
@@ -773,6 +800,20 @@ function ConexosPage() {
   }>({ rows: [], total: 0, totals: {} });
   const [loadingPage, setLoadingPage] = useState(false);
   /**
+   * Conexos recém-incluídos por "colar como novas" (1.1.11), mostrados logo
+   * abaixo da última linha copiada — e não onde a ordenação os poria (o fim
+   * da lista, pelo ID). Valem até a consulta mudar (outra página, filtro,
+   * ordem): aí as linhas voltam ao lugar natural. `chave` é a consulta em que
+   * foram criados; a recarga depois de uma edição é a MESMA consulta e os
+   * mantém.
+   */
+  const [recemCriadas, setRecemCriadas] = useState<
+    { aposId: string; ids: string[]; linhas: ConexoRow[] }[]
+  >([]);
+  const recemChaveRef = useRef<string | null>(null);
+  /** Cor e selo das linhas novas (verde) e restauradas (âmbar, alguns segundos). */
+  const [marcas, setMarcas] = useState<Map<string, "novo" | "restaurado">>(() => new Map());
+  /**
    * Progresso do carregamento "Todos", que vem em blocos. Uma página comum
    * chega numa consulta só (~60 ms) e não tem progresso a mostrar — por isso
    * isto é `null` fora do modo "Todos", em vez de derivar de `rows.length`, que
@@ -907,6 +948,13 @@ function ConexosPage() {
     res.rows.map((v) => decodificarLinha(v, res.cols));
   const fetchPage = async (q: Query) => {
     lastQueryRef.current = q;
+    // Consulta nova (página, filtro, ordem): as linhas recém-incluídas voltam
+    // ao lugar natural, e as marcas saem.
+    if (recemChaveRef.current !== null && recemChaveRef.current !== JSON.stringify(q)) {
+      recemChaveRef.current = null;
+      setRecemCriadas([]);
+      setMarcas(new Map());
+    }
     setSort(q.sort);
     const myReq = ++reqIdRef.current;
     setLoadingPage(true);
@@ -2737,9 +2785,14 @@ function ConexosPage() {
     const naPagina = new Set(rows.filter(Boolean).map((r) => r.id));
     const faltam = [...new Set(ids)].filter((id) => !naPagina.has(id));
     if (!faltam.length) return rows;
+    return [...rows, ...(await buscarLinhasPorId(faltam))];
+  };
+
+  /** Linhas da grade pelo ID, ignorando filtro e página — com as colunas visíveis. */
+  const buscarLinhasPorId = async (ids: string[]): Promise<ConexoRow[]> => {
     const extras: ConexoRow[] = [];
-    for (let i = 0; i < faltam.length; i += 2000) {
-      const lote = faltam.slice(i, i + 2000);
+    for (let i = 0; i < ids.length; i += 2000) {
+      const lote = ids.slice(i, i + 2000);
       const res = (await listConexosPage({
         data: {
           page: 0,
@@ -2756,7 +2809,7 @@ function ConexosPage() {
       })) as PageRes;
       extras.push(...decodificar(res));
     }
-    return [...rows, ...extras];
+    return extras;
   };
 
   const onCellEdit = async (rowId: string, colId: string, value: string) => {
@@ -3563,9 +3616,304 @@ function ConexosPage() {
     [visoesSistema, podeAlterarVisao],
   );
 
+  // ── LINHAS INTEIRAS: COLAR COMO NOVAS, EXCLUIR E O CTRL+Z DELAS (1.1.11) ──
+  //
+  // A pilha do Ctrl+Z mora na DataTable (edições e colagens de célula); a tela
+  // registra nela o que faz com linhas inteiras e é quem as desfaz e refaz,
+  // pelo `voltarLinhas`. O lado do banco está em `exclusao-conexos.ts`.
+  const desfazerControle = useRef<ControleDesfazer | null>(null);
+  const [pilha, setPilha] = useState<EstadoDaPilha>({ desfazer: [], refazer: [] });
+  /** A pergunta de quando outra pessoa mexeu numa linha incluída. */
+  const [perguntaInclusao, setPerguntaInclusao] = useState<{
+    alterados: string[];
+    total: number;
+    responder: (r: "manter" | "todos" | "naoAlterados") => void;
+  } | null>(null);
+
+  type DadosInclusao = {
+    aposId: string;
+    assinaturas: Record<string, string>;
+    /** Onde a inclusão desfeita guardou as linhas — o Ctrl+Y as recria dali. */
+    lote: string;
+    produtoId: string;
+    origem: Conexo["origem"];
+  };
+  type DadosExclusao = {
+    lote: string;
+    produtoId: string;
+    origem: Conexo["origem"];
+    /**
+     * Linhas recém-incluídas que foram excluídas: a linha de onde vieram. O
+     * Ctrl+Z as devolve ao MESMO lugar — no lugar natural elas cairiam no fim
+     * da lista, em outra página, e a pessoa não veria a restauração.
+     */
+    voltarApos: Record<string, string[]>;
+  };
+
+  const marcar = (ids: string[], marca: "novo" | "restaurado" | null) =>
+    setMarcas((m) => {
+      const n = new Map(m);
+      for (const id of ids) {
+        if (marca) n.set(id, marca);
+        else n.delete(id);
+      }
+      return n;
+    });
+  /** O âmbar das restauradas dura o bastante para achar onde voltaram, e sai. */
+  const marcarRestauradas = (ids: string[]) => {
+    marcar(ids, "restaurado");
+    setTimeout(
+      () =>
+        setMarcas((m) => {
+          const n = new Map(m);
+          for (const id of ids) if (n.get(id) === "restaurado") n.delete(id);
+          return n;
+        }),
+      6000,
+    );
+  };
+
+  /** Põe as linhas novas logo abaixo de `aposId` (ver `recemCriadas`). */
+  const mostrarNovas = async (aposId: string, ids: string[]) => {
+    if (!ids.length) return;
+    const linhas = await buscarLinhasPorId(ids);
+    const ordem = new Map(ids.map((id, i) => [id, i]));
+    linhas.sort((a, b) => (ordem.get(a.id) ?? 0) - (ordem.get(b.id) ?? 0));
+    recemChaveRef.current = lastQueryRef.current ? JSON.stringify(lastQueryRef.current) : null;
+    setRecemCriadas((gs) => [
+      ...gs.filter((g) => !g.ids.some((id) => ordem.has(id))),
+      { aposId, ids, linhas },
+    ]);
+    marcar(ids, "novo");
+  };
+  const esconderNovas = (ids: string[]) => {
+    const fora = new Set(ids);
+    setRecemCriadas((gs) =>
+      gs
+        .map((g) => ({
+          ...g,
+          ids: g.ids.filter((id) => !fora.has(id)),
+          linhas: g.linhas.filter((l) => !fora.has(l.id)),
+        }))
+        .filter((g) => g.ids.length),
+    );
+    marcar(ids, null);
+  };
+
+  // As linhas novas não vêm na página (estão no fim da lista): a cada recarga —
+  // depois de uma edição nelas, por exemplo — são buscadas de novo pelo ID.
+  const recemCriadasRef = useRef(recemCriadas);
+  recemCriadasRef.current = recemCriadas;
+  useEffect(() => {
+    const ids = recemCriadasRef.current.flatMap((g) => g.ids);
+    if (!ids.length) return;
+    let vivo = true;
+    void buscarLinhasPorId(ids)
+      .then((linhas) => {
+        if (!vivo) return;
+        const por = new Map(linhas.map((l) => [l.id, l]));
+        setRecemCriadas((gs) =>
+          gs
+            .map((g) => ({
+              ...g,
+              ids: g.ids.filter((id) => por.has(id)),
+              linhas: g.ids.flatMap((id) => {
+                const l = por.get(id);
+                return l ? [l] : [];
+              }),
+            }))
+            .filter((g) => g.ids.length),
+        );
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+    // Só a página nova dispara; `buscarLinhasPorId` lê o estado atual.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageData]);
+
+  /**
+   * As linhas que a grade mostra: a página, com as recém-incluídas logo abaixo
+   * da linha de onde foram copiadas. No modo "Todos" a lista é ESPARSA e
+   * indexada pela posição no servidor — inserir linhas ali deslocaria a
+   * rolagem; as novas ficam no lugar natural, só com a cor.
+   */
+  const rowsExibidas = useMemo(() => {
+    if (!recemCriadas.length || pageSize === PAGE_SIZE_ALL) return rows;
+    const naPagina = new Set(rows.map((r) => r.id));
+    const grupos = recemCriadas.filter((g) => naPagina.has(g.aposId));
+    if (!grupos.length) return rows;
+    const fora = new Set(grupos.flatMap((g) => g.ids));
+    let out = rows.filter((r) => !fora.has(r.id));
+    for (const g of grupos) {
+      const i = out.findIndex((r) => r.id === g.aposId);
+      if (i >= 0) out = [...out.slice(0, i + 1), ...g.linhas, ...out.slice(i + 1)];
+    }
+    return out;
+  }, [rows, recemCriadas, pageSize]);
+
+  /** "41238, 41239 e 41240" — e "e mais N" acima de 3. */
+  const listaIds = (ids: string[]) =>
+    ids.length <= 3
+      ? ids.join(", ").replace(/, ([^,]*)$/, " e $1")
+      : `${ids.slice(0, 3).join(", ")} e mais ${(ids.length - 3).toLocaleString("pt-BR")}`;
+  const nConexos = (n: number) => (n === 1 ? "1 conexo" : `${n.toLocaleString("pt-BR")} conexos`);
+
+  /** O "Desfazer" de um aviso: só vale enquanto a ação é a próxima do Ctrl+Z. */
+  const desfazerSeUltima = (acao: AcaoDesfazivel) => {
+    const c = desfazerControle.current;
+    if (!c) return;
+    if (!c.eUltima(acao)) {
+      toast.info("Houve outra alteração depois desta. Use Ctrl+Z para desfazer na ordem.");
+      return;
+    }
+    void c.voltar("desfazer");
+  };
+
+  /** Teto do colar como novas: cada linha copiada é uma leitura do conexo inteiro. */
+  const MAX_COLAR_NOVAS = 500;
+
+  /** Colar como novas linhas (1.1.11): duplica os conexos copiados, todos os campos. */
+  const inserirCopias = async (ids: string[], aposId: string) => {
+    if (!canEditar || !ids.length) return;
+    if (ids.length > MAX_COLAR_NOVAS) {
+      toast.info(
+        `Cole no máximo ${MAX_COLAR_NOVAS} linhas de uma vez. Para mais, use a importação da planilha.`,
+      );
+      return;
+    }
+    const carregando = toast.loading(`Incluindo ${nConexos(ids.length)}…`);
+    try {
+      const fulls = (await Promise.all(ids.map((id) => getConexoById({ data: { id } })))).filter(
+        (c): c is Conexo => c !== null,
+      );
+      if (!fulls.length) {
+        toast.dismiss(carregando);
+        toast.error("As linhas copiadas não existem mais — foram excluídas depois da cópia.");
+        return;
+      }
+      const novos = await duplicarConexos(fulls);
+      const novosIds = novos.map((n) => n.id);
+      const assinaturas = await assinaturaConexos({ data: { ids: novosIds } });
+      const acao: AcaoDesfazivel = {
+        tipo: "inclusao",
+        rotulo: `inclusão de ${nConexos(novosIds.length)} (${listaIds(novosIds)})`,
+        celulas: [],
+        linhas: {
+          tipo: "inclusao",
+          ids: novosIds,
+          dados: {
+            aposId,
+            assinaturas,
+            lote: "",
+            produtoId: fulls[0].produtoId,
+            origem: fulls[0].origem,
+          } satisfies DadosInclusao,
+        },
+      };
+      desfazerControle.current?.registrar(acao);
+      await mostrarNovas(aposId, novosIds);
+      await refetchPage();
+      toast.dismiss(carregando);
+      toast.success(
+        novosIds.length === 1 ? "1 conexo criado" : `${nConexos(novosIds.length)} criados`,
+        {
+          description: `${novosIds.length === 1 ? "ID" : "IDs"} ${listaIds(novosIds)} — ${
+            fulls.length === 1 ? "cópia" : "cópias"
+          } de ${listaIds(fulls.map((f) => f.id))}.`,
+          duration: 8000,
+          action: { label: "Desfazer", onClick: () => desfazerSeUltima(acao) },
+        },
+      );
+      desfazerControle.current?.focar();
+    } catch (e) {
+      console.error("[conexos] falha ao colar como novas", e);
+      toast.dismiss(carregando);
+      toast.error(lerConflito(e) ?? "Não foi possível incluir as linhas copiadas.");
+    }
+  };
+
+  /** Desfaz/refaz uma ação de linhas — o `desfazer.linhas` da DataTable. */
+  const voltarLinhas = async (
+    a: AcaoDeLinhas,
+    sentido: "desfazer" | "refazer",
+  ): Promise<{ feito: boolean; aviso?: string }> => {
+    if (a.tipo === "exclusao") {
+      const d = a.dados as DadosExclusao;
+      if (sentido === "desfazer") {
+        const r = await restaurarConexosExcluidos({ data: { lote: d.lote } });
+        auditarLinhas(d.produtoId, d.origem, r.restaurados, "Exclusão desfeita (Ctrl+Z)");
+        const voltaram = new Set(r.restaurados);
+        for (const [aposId, ids] of Object.entries(d.voltarApos)) {
+          await mostrarNovas(
+            aposId,
+            ids.filter((id) => voltaram.has(id)),
+          );
+        }
+        marcarRestauradas(r.restaurados);
+        await refetchPage();
+        return {
+          feito: true,
+          aviso: r.jaExistiam.length
+            ? `${nConexos(r.jaExistiam.length)} não voltaram: o número já é de outro conexo (${listaIds(r.jaExistiam)}).`
+            : undefined,
+        };
+      }
+      const r = await deleteConexosByIds({ data: { ids: a.ids } });
+      d.lote = r.lote;
+      auditarLinhas(d.produtoId, d.origem, r.excluidos, "Exclusão refeita (Ctrl+Y)");
+      esconderNovas(r.excluidos);
+      await refetchPage();
+      return { feito: true };
+    }
+
+    const d = a.dados as DadosInclusao;
+    if (sentido === "desfazer") {
+      const itens = a.ids.map((id) => ({ id, assinatura: d.assinaturas[id] ?? "" }));
+      let r = await desfazerInclusaoConexos({ data: { itens, modo: "conferir" } });
+      if (r.alterados.length && !r.lote) {
+        const alterados = r.alterados;
+        const escolha = await new Promise<"manter" | "todos" | "naoAlterados">((responder) =>
+          setPerguntaInclusao({ alterados, total: a.ids.length, responder }),
+        );
+        if (escolha === "manter") return { feito: false };
+        r = await desfazerInclusaoConexos({ data: { itens, modo: escolha } });
+      }
+      d.lote = r.lote;
+      esconderNovas(a.ids);
+      auditarLinhas(d.produtoId, d.origem, r.desfeitos, "Inclusão desfeita (Ctrl+Z)");
+      await refetchPage();
+      const mantidos = a.ids.length - r.desfeitos.length;
+      return {
+        feito: true,
+        aviso: mantidos
+          ? `${nConexos(mantidos)} ${mantidos === 1 ? "ficou" : "ficaram"}: alterado${
+              mantidos === 1 ? "" : "s"
+            } depois da inclusão, ou já excluído${mantidos === 1 ? "" : "s"}.`
+          : undefined,
+      };
+    }
+    if (!d.lote) return { feito: true };
+    const r = await restaurarConexosExcluidos({ data: { lote: d.lote } });
+    d.assinaturas = {
+      ...d.assinaturas,
+      ...(await assinaturaConexos({ data: { ids: r.restaurados } })),
+    };
+    auditarLinhas(d.produtoId, d.origem, r.restaurados, "Inclusão refeita (Ctrl+Y)");
+    await mostrarNovas(d.aposId, r.restaurados);
+    await refetchPage();
+    return {
+      feito: true,
+      aviso: r.jaExistiam.length
+        ? `${nConexos(r.jaExistiam.length)} não voltaram: o número já foi usado por outro conexo (${listaIds(r.jaExistiam)}).`
+        : undefined,
+    };
+  };
+
   // ── AÇÕES EM LOTE ─────────────────────────────────────────────────────────
   // A seleção é sempre da página atual → o _raw das linhas está em pageData.
-  const selectedRaws = () => rows.filter((r) => selected.has(r.id)).map((r) => r._raw);
+  const selectedRaws = () => rowsExibidas.filter((r) => selected.has(r.id)).map((r) => r._raw);
 
   const handleDelete = async () => {
     const targets = selectedRaws();
@@ -3573,10 +3921,40 @@ function ConexosPage() {
     const r = await deleteConexos(targets);
     setSelected(new Set());
     setConfirmDeleteOpen(false);
+    const excluidos = new Set(r.excluidos);
+    const voltarApos: Record<string, string[]> = {};
+    for (const g of recemCriadas) {
+      const ids = g.ids.filter((id) => excluidos.has(id));
+      if (ids.length) voltarApos[g.aposId] = ids;
+    }
+    esconderNovas(r.excluidos);
+    // Excluir entra na pilha do Ctrl+Z (1.1.11): o servidor guardou as linhas.
+    const acao: AcaoDesfazivel = {
+      tipo: "exclusao",
+      rotulo: `exclusão de ${nConexos(r.excluidos.length)} (${listaIds(r.excluidos)})`,
+      celulas: [],
+      linhas: {
+        tipo: "exclusao",
+        ids: r.excluidos,
+        dados: {
+          lote: r.lote,
+          produtoId: targets[0].produtoId,
+          origem: targets[0].origem,
+          voltarApos,
+        } satisfies DadosExclusao,
+      },
+    };
+    desfazerControle.current?.registrar(acao);
     toast.success(
-      `${r.excluidos} conexo(s) excluído(s).${r.elencoRemovidos ? ` ${r.elencoRemovidos} item(ns) de elenco removido(s).` : ""}`,
+      r.excluidos.length === 1 ? "1 conexo excluído" : `${nConexos(r.excluidos.length)} excluídos`,
+      {
+        description: `${listaIds(r.excluidos)}. Ctrl+Z traz de volta.`,
+        duration: 8000,
+        action: { label: "Desfazer", onClick: () => desfazerSeUltima(acao) },
+      },
     );
-    refetchPage();
+    await refetchPage();
+    desfazerControle.current?.focar();
   };
 
   const handleEstorno = async () => {
@@ -3665,6 +4043,15 @@ function ConexosPage() {
                 corDe={presenca.corDe}
                 celulaDe={presenca.celulaDe}
                 rotuloDaColuna={rotuloDaColuna}
+              />
+            )}
+
+            {canEditar && (
+              <BotaoDesfazer
+                pilha={pilha}
+                onDesfazer={() => void desfazerControle.current?.voltar("desfazer")}
+                onRefazer={() => void desfazerControle.current?.voltar("refazer")}
+                onDesfazerAte={(i) => void desfazerControle.current?.desfazerAte(i)}
               />
             )}
 
@@ -4010,17 +4397,14 @@ function ConexosPage() {
                 size="sm"
                 variant="outline"
                 disabled={clipboard.length === 0}
-                onClick={async () => {
-                  // Duplicar copia TODOS os campos → busca o conexo completo por
-                  // id (o clipboard guarda só o _raw enxuto).
-                  const fulls = (
-                    await Promise.all(clipboard.map((c) => getConexoById({ data: { id: c.id } })))
-                  ).filter((c): c is Conexo => c !== null);
-                  if (!fulls.length) return;
-                  const novos = await duplicarConexos(fulls);
-                  toast.success(`${novos.length} linha(s) coladas como novos registros.`);
+                onClick={() => {
+                  // O mesmo caminho do Ctrl+Shift+V (1.1.11): cópia completa,
+                  // logo abaixo da última copiada, e o Ctrl+Z desfaz.
                   setSelected(new Set());
-                  refetchPage();
+                  void inserirCopias(
+                    clipboard.map((c) => c.id),
+                    clipboard[clipboard.length - 1].id,
+                  );
                 }}
                 title="Colar como novas linhas"
               >
@@ -4064,7 +4448,7 @@ function ConexosPage() {
           {/* Tabela principal */}
           <DataTable<ConexoRow>
             gridId="conexos"
-            rows={rows}
+            rows={rowsExibidas}
             columns={columns}
             search={busca}
             pageSize={pageSize}
@@ -4083,6 +4467,14 @@ function ConexosPage() {
             onSelectedChange={setSelected}
             onCellEdit={canEditar ? onCellEdit : undefined}
             onCellsEdit={canEditar ? onCellsEdit : undefined}
+            textoGravado={textoGravado}
+            desfazer={
+              canEditar
+                ? { controle: desfazerControle, onPilhaChange: setPilha, linhas: voltarLinhas }
+                : undefined
+            }
+            onColarComoNovas={canEditar ? inserirCopias : undefined}
+            marcaDaLinha={marcas.size ? (id) => marcas.get(id) ?? null : undefined}
             carregarValores={carregarValores}
             ocultas={ocultasAtuais}
             onOcultasChange={definirOcultas}
@@ -4129,8 +4521,8 @@ function ConexosPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Excluir {selected.size} conexo(s)?</AlertDialogTitle>
             <AlertDialogDescription>
-              Os IDs não poderão ser reutilizados. Participantes correspondentes serão removidos do
-              elenco do produto quando aplicável. Esta ação é permanente.
+              Os conexos saem da grade e os IDs não serão usados por outros conexos. Se mudar de
+              ideia, o Ctrl+Z (ou o botão Desfazer) traz os conexos de volta, com todos os campos.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -4140,6 +4532,57 @@ function ConexosPage() {
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               Excluir
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Desfazer uma inclusão em que outra pessoa já mexeu (1.1.11) */}
+      <AlertDialog
+        open={!!perguntaInclusao}
+        onOpenChange={(o) => {
+          if (o || !perguntaInclusao) return;
+          perguntaInclusao.responder("manter");
+          setPerguntaInclusao(null);
+        }}
+      >
+        <AlertDialogContent data-pergunta-inclusao>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Desfazer a inclusão de{" "}
+              {perguntaInclusao?.total === 1
+                ? "1 conexo"
+                : `${perguntaInclusao?.total ?? 0} conexos`}
+              ?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {perguntaInclusao?.alterados.length === 1
+                ? `O conexo ${perguntaInclusao.alterados[0]} foi alterado depois que você o incluiu — por outra pessoa ou fora do Desfazer.`
+                : `Os conexos ${perguntaInclusao?.alterados.join(", ")} foram alterados depois que você os incluiu — por outra pessoa ou fora do Desfazer.`}{" "}
+              Desfazer todos apaga essas alterações junto.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Manter</AlertDialogCancel>
+            {perguntaInclusao && perguntaInclusao.alterados.length < perguntaInclusao.total && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  perguntaInclusao.responder("naoAlterados");
+                  setPerguntaInclusao(null);
+                }}
+              >
+                Desfazer só os não alterados
+              </Button>
+            )}
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => {
+                perguntaInclusao?.responder("todos");
+                setPerguntaInclusao(null);
+              }}
+            >
+              Desfazer todos
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -1570,17 +1570,94 @@ export const deleteConexosByIds = createServerFn({ method: "POST" })
   .validator(z.object({ ids: z.array(z.string()) }))
   .handler(async ({ data }) => {
     const sessao = await exigirPermissao("conexos.editar");
-    if (data.ids.length === 0) return;
+    if (data.ids.length === 0) return { lote: "", excluidos: [] as string[] };
     // O id de um conexo EXCLUÍDO não volta a ser usado (regra da 1.1.7): ele
-    // fica em `conexos_excluidos`, gravado pelo próprio DELETE (`OUTPUT INTO`),
-    // e a numeração da importação o conta como ocupado. Ver `sequencia-ids.ts`.
-    const { registrarExcluidos } = await import("./sequencia-ids");
-    for (const chunk of chunks(data.ids, 500)) {
-      const bag = new ParamBag();
-      const ph = chunk.map((id) => bag.add(id)).join(", ");
-      const saida = registrarExcluidos(bag.add(sessao.userId), bag.add("EXCLUSAO"));
-      await execute(`delete from conexos ${saida} where id in (${ph})`, bag.params);
+    // fica em `conexos_excluidos`, e a numeração da importação o conta como
+    // ocupado. Desde a 1.1.11 a linha vai junto, INTEIRA, para o Ctrl+Z poder
+    // restaurá-la (`restaurarConexosExcluidos`). Ver `exclusao-conexos.ts`.
+    const { excluirComCopia } = await import("./exclusao-conexos");
+    return excluirComCopia(data.ids, sessao.userId, "EXCLUSAO");
+  });
+
+/**
+ * Ctrl+Z de uma exclusão, e Ctrl+Y de uma inclusão desfeita (1.1.11): põe de
+ * volta, com os mesmos IDs e todos os campos, os conexos que um lote apagou.
+ */
+export const restaurarConexosExcluidos = createServerFn({ method: "POST" })
+  .validator(z.object({ lote: z.string().min(1).max(40) }))
+  .handler(async ({ data }) => {
+    await exigirPermissao("conexos.editar");
+    const { restaurarLote } = await import("./exclusao-conexos");
+    const r = await restaurarLote(data.lote);
+    // As `calc_*` voltaram como estavam no dia da exclusão; um cadastro
+    // (contrato, produto) pode ter mudado desde então.
+    if (r.restaurados.length) {
+      const { recalcularConexos } = await import("./recalculo");
+      await recalcularConexos({ tipo: "conexos", ids: r.restaurados });
     }
+    return r;
+  });
+
+/** Impressão digital do conteúdo dos conexos — ver `assinaturas` em `exclusao-conexos.ts`. */
+export const assinaturaConexos = createServerFn({ method: "POST" })
+  .validator(z.object({ ids: z.array(z.string()).max(20_000) }))
+  .handler(async ({ data }) => {
+    await exigirPermissao("conexos.editar");
+    const { assinaturas } = await import("./exclusao-conexos");
+    return assinaturas(data.ids);
+  });
+
+/**
+ * Ctrl+Z de uma inclusão (colar como novas linhas, 1.1.11).
+ *
+ * `modo`:
+ *  - "conferir": se alguma linha nova mudou depois da inclusão (a assinatura
+ *    não bate — foi outra pessoa, ou outra ação fora da pilha), NÃO apaga
+ *    nada e devolve quais mudaram, para a tela perguntar;
+ *  - "todos": apaga todas, mudadas ou não;
+ *  - "naoAlterados": apaga só as que continuam como foram incluídas.
+ *
+ * Os números voltam a ficar livres (desfazer não é excluir); a cópia fica para
+ * o Ctrl+Y recriar as linhas.
+ */
+export const desfazerInclusaoConexos = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      itens: z.array(z.object({ id: z.string(), assinatura: z.string() })).max(20_000),
+      modo: z.enum(["conferir", "todos", "naoAlterados"]),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const sessao = await exigirPermissao("conexos.editar");
+    const { assinaturas, excluirComCopia } = await import("./exclusao-conexos");
+    const atuais = await assinaturas(data.itens.map((i) => i.id));
+    const alterados = data.itens
+      .filter((i) => atuais[i.id] !== undefined && atuais[i.id] !== i.assinatura)
+      .map((i) => i.id);
+    if (alterados.length && data.modo === "conferir") {
+      return { alterados, lote: "", desfeitos: [] as string[] };
+    }
+    const fora = new Set(data.modo === "naoAlterados" ? alterados : []);
+    const alvo = data.itens
+      .map((i) => i.id)
+      .filter((id) => atuais[id] !== undefined && !fora.has(id));
+    if (!alvo.length) return { alterados, lote: "", desfeitos: [] as string[] };
+    const r = await excluirComCopia(alvo, sessao.userId, "INCLUSAO_DESFEITA");
+    // Devolve os números: se ninguém reservou outro depois destes, a próxima
+    // inclusão continua do último ID que existe + 1, como se a inclusão não
+    // tivesse acontecido. Se reservou (outra inclusão, uma carga), a sequence
+    // fica onde está — recuá-la daria a dois o mesmo número.
+    const maior = Math.max(...r.excluidos.map(Number).filter(Number.isSafeInteger));
+    if (Number.isFinite(maior)) {
+      const atual = await queryOne<{ v: number | string | null }>(
+        `select convert(bigint, current_value) as v from sys.sequences where name = 'conexos_id_seq'`,
+      );
+      if (Number(atual?.v) === maior) {
+        const { alinharSequenceDeConexos } = await import("./sequencia-ids");
+        await alinharSequenceDeConexos();
+      }
+    }
+    return { alterados, lote: r.lote, desfeitos: r.excluidos };
   });
 
 /**

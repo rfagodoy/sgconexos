@@ -400,10 +400,15 @@ CREATE TABLE conexos_excluidos (
   id_numerico  BIGINT         NULL,
   excluido_em  DATETIMEOFFSET NOT NULL CONSTRAINT df_conexos_excluidos_em DEFAULT SYSDATETIMEOFFSET(),
   usuario      NVARCHAR(200)  NULL,
-  motivo       NVARCHAR(30)   NOT NULL
+  motivo       NVARCHAR(30)   NOT NULL,
+  -- O conexo inteiro em JSON e o clique que o apagou: é o que o Ctrl+Z
+  -- restaura (migração 025, 1.1.11).
+  dados        NVARCHAR(MAX)  NULL,
+  lote         NVARCHAR(40)   NULL
 );
 CREATE INDEX ix_conexos_excluidos_id ON conexos_excluidos (id);
 CREATE INDEX ix_conexos_excluidos_num ON conexos_excluidos (id_numerico);
+CREATE INDEX ix_conexos_excluidos_lote ON conexos_excluidos (lote) WHERE lote IS NOT NULL;
 
 /* Pedidos de recálculo das colunas `calc_*` deixados por migração quando a
    fórmula do RF007 muda; o servidor atende e apaga

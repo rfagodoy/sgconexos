@@ -12,7 +12,6 @@ import {
   substituirConexos,
   upsertConexoAudit,
   reserveConexoIds,
-  isElencoItemStillUsed,
 } from "./actions";
 
 /**
@@ -259,40 +258,50 @@ export async function gerarRateioHerdeiros(
  * ser referenciado por qualquer conexo, remove-o do produto (poda — checada no
  * servidor, sem o array completo em memória).
  */
+/**
+ * Exclui conexos de um jeito que o Ctrl+Z desfaz (1.1.11): o servidor guarda a
+ * linha inteira (`conexos_excluidos.dados`) e devolve o `lote` que a restaura.
+ *
+ * Até a 1.1.10 a exclusão também tirava do produto o item de ELENCO que ficava
+ * sem conexo. Saiu: dependia do cadastro de produtos estar carregado na memória
+ * da aba (na tela de Conexos quase nunca estava, e o item ficava), e a remoção
+ * não tinha volta — o conexo restaurado apontaria para um elenco apagado.
+ */
 export async function deleteConexos(
   targets: Conexo[],
-): Promise<{ excluidos: number; elencoRemovidos: number }> {
-  if (!targets.length) return { excluidos: 0, elencoRemovidos: 0 };
+): Promise<{ lote: string; excluidos: string[] }> {
+  if (!targets.length) return { lote: "", excluidos: [] };
   const ids = targets.map((t) => t.id);
-  await deleteConexosByIds({ data: { ids } });
-
-  let elencoRemovidos = 0;
-  for (const target of targets) {
-    if (!target.elencoItemId || !target.produtoId) continue;
-    const aindaUsado = await isElencoItemStillUsed({
-      data: { elencoItemId: target.elencoItemId, excludingId: undefined },
-    }).catch(() => true);
-    if (!aindaUsado) {
-      const prod = getProduto(target.produtoId);
-      if (prod) {
-        updateProduto(target.produtoId, {
-          elenco: prod.elenco.filter((e) => e.id !== target.elencoItemId),
-        });
-        elencoRemovidos++;
-      }
-    }
-  }
-
+  const r = await deleteConexosByIds({ data: { ids } });
   pushAudit({
     id: uid("au"),
     produtoId: targets[0].produtoId,
     origem: targets[0].origem,
-    quantidade: targets.length,
-    detalhes: `${targets.length} conexo(s) excluído(s)${elencoRemovidos ? ` e ${elencoRemovidos} item(ns) de elenco removido(s)` : ""}. IDs: ${ids.join(", ")}`,
+    quantidade: r.excluidos.length,
+    detalhes: `${r.excluidos.length} conexo(s) excluído(s). IDs: ${r.excluidos.join(", ")}`,
     criadoEm: new Date().toISOString(),
     tipo: "ATUALIZACAO",
   });
-  return { excluidos: targets.length, elencoRemovidos };
+  return r;
+}
+
+/** Registra na Auditoria o que o Ctrl+Z/Ctrl+Y fez com linhas inteiras (1.1.11). */
+export function auditarLinhas(
+  produtoId: string,
+  origem: OrigemConexo,
+  ids: string[],
+  o_que: string,
+) {
+  if (!ids.length) return;
+  pushAudit({
+    id: uid("au"),
+    produtoId,
+    origem,
+    quantidade: ids.length,
+    detalhes: `${o_que} — ${ids.length} conexo(s). IDs: ${ids.join(", ")}`,
+    criadoEm: new Date().toISOString(),
+    tipo: "ATUALIZACAO",
+  });
 }
 
 export async function gerarConexosVenda(

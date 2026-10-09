@@ -16,7 +16,9 @@ import {
   textoParaCopiar,
   valorDeGravacao,
   type ColunaPlanilha,
+  haQuanto,
 } from "../src/components/conexos/grade-planilha";
+import { textoGravadoDoCampoPessoa } from "../src/lib/conexos/campo-pessoa-valor";
 
 let falhas = 0;
 const igual = (obtido: unknown, esperado: unknown, txt: string) => {
@@ -93,6 +95,39 @@ igual(valorDeGravacao(lista, "Série"), "t2", "lista volta ao value pelo rótulo
 igual(valorDeGravacao(num, 12.5), "12.5", "número da grade em decimal canônico");
 igual(mesmoValor(num, "12.50", "12.5"), true, "12,50 e 12,5 são o mesmo número");
 igual(mesmoValor(num, "", "0"), false, "vazio não é zero");
+
+// 1.1.11: o Ctrl+Z confere contra o que a célula MOSTRA depois de gravar — e o
+// servidor formata os campos de pessoa. Sem isto, o desfazer achava que outra
+// pessoa tinha mexido no CPF e pulava a célula.
+console.log("\nO que a célula de pessoa mostra depois de gravar (Ctrl+Z)");
+igual(textoGravadoDoCampoPessoa("cpf", "52998224725"), "529.982.247-25", "CPF ganha a máscara");
+igual(textoGravadoDoCampoPessoa("cpf", "529.982.247-25"), "529.982.247-25", "CPF já mascarado");
+igual(textoGravadoDoCampoPessoa("cpf", ""), "", "CPF vazio limpa");
+igual(textoGravadoDoCampoPessoa("cpf", "11111111112"), null, "CPF inválido: o servidor recusa");
+igual(
+  textoGravadoDoCampoPessoa("cnpj", "11222333000181"),
+  "11.222.333/0001-81",
+  "CNPJ ganha a máscara",
+);
+igual(
+  textoGravadoDoCampoPessoa("telefonesCelular", "11987654321; +1 555 0100"),
+  "(11) 98765-4321, +1 555 0100",
+  "celulares: máscara no brasileiro, o resto como veio, separados como a coluna mostra",
+);
+igual(textoGravadoDoCampoPessoa("telefonesFixo", ""), "", "sem telefone");
+igual(textoGravadoDoCampoPessoa("participanteFalecido", "s"), "Sim", '"s" vira "Sim"');
+igual(textoGravadoDoCampoPessoa("participanteFalecido", "não"), "", '"não" limpa');
+igual(textoGravadoDoCampoPessoa("codigoSap", " 123 "), "123", "espaços das pontas saem");
+igual(
+  textoGravadoDoCampoPessoa("tipoCadastro", "pf brasileira"),
+  "PF_BRASILEIRA",
+  "tipo pelo código",
+);
+
+console.log("\nHistórico do Desfazer");
+igual(haQuanto(1_000_000, 1_000_000 + 10_000), "agora", "10 s = agora");
+igual(haQuanto(0, 125_000), "há 2 min", "2 min");
+igual(haQuanto(0, 2 * 3600_000), "há 2 h", "2 h");
 
 console.log(falhas ? `\n${falhas} falha(s).` : "\nTudo certo.");
 process.exit(falhas ? 1 : 0);
