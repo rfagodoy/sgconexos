@@ -47,6 +47,8 @@ export interface Preflight {
   inconsistencias: Inconsistencia[];
   /** Cadastros que a carga vai criar, já com os desdobramentos. */
   novos: Analise["novos"] | null;
+  /** Linhas que ficam de fora (só com a análise completa). */
+  linhasRecusadas: number[];
 }
 
 /**
@@ -207,5 +209,6 @@ export async function verificarAntesDeAplicar(
     avisos,
     inconsistencias,
     novos: analise?.novos ?? null,
+    linhasRecusadas: analise?.linhasRecusadas ?? [],
   };
 }

@@ -20,6 +20,7 @@ import type { LookupItem } from "@/lib/lookups/types";
 import type { TipoCadastro } from "@/lib/pessoas/types";
 import {
   decimalDaPlanilha,
+  fracaoDePercentual,
   numeroDaPlanilhaParaTexto,
   parseDateISO,
   parseNumberBR,
@@ -32,6 +33,11 @@ import {
 interface DirectFieldMeta {
   conexoKey: keyof Conexo;
   type: "string" | "number" | "date";
+  /**
+   * A planilha traz o PERCENTUAL (2,32 = 2,32%) e o banco guarda a fração
+   * (0,0232): divide por 100 ao ler. Só a Variação (1.1.12).
+   */
+  percentual?: true;
 }
 
 const DIRECT_FIELDS: Record<string, DirectFieldMeta> = {
@@ -67,7 +73,9 @@ const DIRECT_FIELDS: Record<string, DirectFieldMeta> = {
   valorAtualizadoVenda: { conexoKey: "valorAtualizadoVenda", type: "number" },
   valorVariacaoReexibicao: { conexoKey: "valorVariacaoReexibicao", type: "number" },
   valorVariacaoVenda: { conexoKey: "valorVariacaoVenda", type: "number" },
-  variacao: { conexoKey: "variacao", type: "number" },
+  // PERCENTUAL na planilha desde a 1.1.12 (2,32 = 2,32%); até a 1.1.11 era a
+  // fração (0,0232). O banco continua guardando a fração.
+  variacao: { conexoKey: "variacao", type: "number", percentual: true },
   dcBruto: { conexoKey: "dcBruto", type: "number" },
   dcPagos: { conexoKey: "dcPagos", type: "number" },
   valorPago: { conexoKey: "valorPago", type: "number" },
@@ -270,7 +278,7 @@ export function camposEscalaresDeCelulas(celulas: Record<string, string>): {
         problemas.push({ campo: fieldId, mensagem: `Valor não numérico: "${valor}".` });
         continue;
       }
-      campos[meta.conexoKey] = d;
+      campos[meta.conexoKey] = meta.percentual ? fracaoDePercentual(d) : d;
     } else if (meta.type === "date") {
       const iso = parseDateISO(valor);
       if (!iso) {
@@ -561,7 +569,9 @@ function parseEditableFields(
           });
           return;
         }
-        (result as Record<string, unknown>)[direct.conexoKey] = n;
+        (result as Record<string, unknown>)[direct.conexoKey] = direct.percentual
+          ? Number(fracaoDePercentual(decimalDaPlanilha(value)!))
+          : n;
       } else if (direct.type === "date") {
         const iso = parseDateISO(value);
         if (!iso) {

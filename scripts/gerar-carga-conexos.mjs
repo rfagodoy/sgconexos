@@ -394,7 +394,8 @@ for (let i = 0; i < N; i++) {
   set(linha, "totalMediaAplicacaoPeriodo", dinheiro(1_000, 900_000));
   set(linha, "mediaUltimas12", dinheiro(0, 60_000));
   set(linha, "valorRetribuicaoMensal", dinheiro(0, 40_000));
-  set(linha, "variacao", Math.round(entre(-0.1, 0.6) * 1e8) / 1e8);
+  // Variação em PERCENTUAL (1.1.12): 20,71 = 20,71%.
+  set(linha, "variacao", Math.round(entre(-10, 60) * 1e6) / 1e6);
   set(linha, "situacao", escolhe(SITUACOES, i));
   set(linha, "tipoSolicitacao", i % 2 === 0 ? "PJ" : "PF");
   set(linha, "aplicacaoInicio", iso(2019 + (i % 6), 1 + (i % 12), 1 + (i % 28)));

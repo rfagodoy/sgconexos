@@ -129,12 +129,12 @@ export const FORMULAS: Record<string, FormulaDidatica> = {
   valorVariacaoReexibicao: {
     titulo: "Valor da Variação - Reexibição",
     formula: "Variação × Total a Pagar - Reexibição",
-    nota: "A Variação é guardada como fração (0,20711189 = 20,71%) e entra direto na multiplicação, sem dividir por 100.",
+    nota: "A Variação é digitada em percentual, como os outros percentuais (20,71 = 20,71%); o sistema divide por 100 ao aplicar.",
   },
   valorVariacaoVenda: {
     titulo: "Valor da Variação - Venda",
     formula: "Variação × Total a Pagar - Venda",
-    nota: "A Variação é guardada como fração (0,20711189 = 20,71%) e entra direto na multiplicação, sem dividir por 100.",
+    nota: "A Variação é digitada em percentual, como os outros percentuais (20,71 = 20,71%); o sistema divide por 100 ao aplicar.",
   },
   valorAtualizadoReexibicao: {
     titulo: "Valor Atualizado - Reexibição",

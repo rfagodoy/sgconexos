@@ -3094,17 +3094,12 @@ function ConexosPage() {
   const paraExportCol = (c: ColumnDef<ConexoRow>): ExportCol => ({
     id: c.id,
     header: c.header,
-    // Variação vai para a planilha como FRAÇÃO (0,49015 = 49,015%), que é o
-    // que o banco guarda e o que as duas importações leem. A grade mostra o
-    // percentual (×100) e a planilha escrevia esse número — a importação de
-    // conexo novo o lia como fração e gravava 100 vezes o valor.
-    getValue:
-      c.id === "variacao"
-        ? (r) => {
-            const d = decimalDoBanco(c.accessor(r));
-            return d === null ? null : dividirPor100(d);
-          }
-        : c.accessor,
+    // Variação vai para a planilha como PERCENTUAL (2,32 = 2,32%) desde a
+    // 1.1.12 — o mesmo número que a grade mostra e que as duas importações
+    // leem (e dividem por 100 para gravar a fração). Da 1.1.5 à 1.1.11 ia a
+    // fração. O valor da grade já é o percentual exato (`c.variacao * 100` em
+    // DECIMAL, no servidor).
+    getValue: c.accessor,
     editable: c.editable === true,
     computed: c.computed === true,
     type: c.type,
@@ -3359,8 +3354,6 @@ function ConexosPage() {
       const r = await aplicarImportacao({
         data: {
           importId: importResumo.importId,
-          usuario: user?.username,
-          usuarioNome: user?.displayName,
         },
       });
 
@@ -4674,131 +4667,117 @@ function ConexosPage() {
             <div className="flex-1 overflow-auto px-6 py-4">
               {/* O resumo vem PRONTO do servidor: contagens por agregação em SQL,
                   não listas. Antes esta tela recebia todas as linhas da planilha
-                  — 0,44 GB de JSON para uma carga de 200 mil. */}
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                {[
-                  // Criar é criar, com id da sequence ou com o id que a planilha
-                  // trouxe. Somar os dois aqui evita o "0 a criar" que travava o
-                  // botão numa carga histórica, em que TODA linha traz id.
-                  [
-                    "Conexos a criar",
-                    importResumo.inclusoes + importResumo.inclusoesComId,
-                    "text-primary",
-                  ],
-                  [
-                    "Conexos a ATUALIZAR",
-                    importResumo.atualizacoes,
-                    importResumo.atualizacoes > 0 ? "text-amber-600" : "",
-                  ],
-                  ["Obras novas", importResumo.produtosNovos, ""],
-                  [
-                    "Inconsistências",
-                    importResumo.inconsistencias.length,
-                    importResumo.inconsistencias.length > 0 ? "text-amber-600" : "",
-                  ],
-                  ["Pessoas novas", importResumo.pessoasNovas, ""],
-                  [
-                    "Pendências",
-                    importResumo.totalPendencias,
-                    importResumo.totalPendencias > 0 ? "text-amber-600" : "",
-                  ],
-                ].map(([rotulo, valor, cor]) => (
-                  <div
-                    key={String(rotulo)}
-                    className="rounded-lg border bg-muted/20 px-3 py-3 text-center"
-                  >
-                    <div className={cn("text-2xl font-bold tabular-nums", String(cor))}>
-                      {Number(valor).toLocaleString("pt-BR")}
+                  — 0,44 GB de JSON para uma carga de 200 mil.
+
+                  Painel com filtros (1.1.12): o resumo fica fixo à esquerda e os
+                  pontos de atenção, filtráveis por tipo, à direita. Os textos
+                  técnicos (etapas, numeração) foram para "Como a importação
+                  funciona", fechado. */}
+              {(importResumo.bloqueios.length > 0 || importResumo.atualizacoes > 0) && (
+                <div className="mb-4 space-y-3">
+                  {/* Conferência prévia (F6.2). Bloqueio para antes de gravar
+                      qualquer cadastro. */}
+                  {importResumo.bloqueios.length > 0 && (
+                    <div className="rounded-lg border border-destructive/60 bg-destructive/5 p-3">
+                      <div className="mb-1 text-sm font-semibold text-destructive">
+                        Esta importação não pode ser feita
+                      </div>
+                      {importResumo.bloqueios.map((b) => (
+                        <p key={b} className="text-xs text-muted-foreground">
+                          {b}
+                        </p>
+                      ))}
+                      {importResumo.inconsistencias.length > 0 && (
+                        <p className="mt-1.5 text-xs text-muted-foreground">
+                          Corrija na planilha tudo o que aparece abaixo, de uma vez, e importe de
+                          novo.
+                        </p>
+                      )}
                     </div>
-                    <div className="mt-0.5 text-xs text-muted-foreground">{String(rotulo)}</div>
-                  </div>
-                ))}
-              </div>
-
-              <p className="mt-3 text-center text-xs text-muted-foreground">
-                {importResumo.totalLinhas.toLocaleString("pt-BR")} linha(s) lida(s) da planilha
-              </p>
-
-              {/* Único ponto da importação que SOBRESCREVE cadastro existente:
-                  o aviso precisa estar na frente de quem confirma. */}
-              {importResumo.atualizacoes > 0 && (
-                <div className="mt-4 rounded-lg border border-amber-300/60 bg-amber-50/50 p-3 dark:bg-amber-950/20">
-                  <div className="text-xs font-semibold text-amber-700 dark:text-amber-400">
-                    {importResumo.atualizacoes.toLocaleString("pt-BR")} linha(s) têm ID preenchido e
-                    vão ALTERAR dados já cadastrados
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Célula preenchida sobrescreve o valor atual; célula vazia não mexe em nada.
-                    Colunas de obra, contrato, pessoa e função valem para{" "}
-                    <strong>todos os conexos</strong> que compartilham esse cadastro, não só para as
-                    linhas da planilha. Dá para reverter depois pelo rastro da carga.
-                  </p>
-                </div>
-              )}
-
-              {/* Inclusão com ID informado: não sobrescreve nada, então é
-                  informativa e fica separada do aviso de alteração acima. */}
-              {importResumo.inclusoesComId > 0 && (
-                <div className="mt-4 rounded-lg border border-sky-300/60 bg-sky-50/50 p-3 dark:bg-sky-950/20">
-                  <div className="text-xs font-semibold text-sky-700 dark:text-sky-400">
-                    {importResumo.inclusoesComId.toLocaleString("pt-BR")} linha(s) trazem ID que
-                    ainda não existe e serão INCLUÍDAS com esse mesmo ID
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    É o que preserva a numeração de origem numa carga histórica. A numeração
-                    automática é reposicionada depois do maior ID informado, para as próximas
-                    inclusões não caírem sobre esses números.
-                  </p>
-                </div>
-              )}
-
-              {/* Conferência prévia (F6.2). Bloqueio para antes de gravar
-                  qualquer cadastro; aviso deixa seguir, mas informado. */}
-              {importResumo.bloqueios.length > 0 && (
-                <div className="mt-4 rounded-lg border border-destructive/60 bg-destructive/5 p-3">
-                  <div className="mb-1 text-xs font-semibold text-destructive">
-                    Esta carga não pode ser aplicada
-                  </div>
-                  {importResumo.bloqueios.map((b) => (
-                    <p key={b} className="text-xs text-muted-foreground">
-                      {b}
-                    </p>
-                  ))}
-                  {importResumo.inconsistencias.length > 0 && (
-                    <p className="mt-1.5 text-xs text-muted-foreground">
-                      Abaixo estão todas as inconsistências desta planilha: corrija o que for
-                      preciso de uma vez e importe de novo.
-                    </p>
+                  )}
+                  {/* Único ponto da importação que SOBRESCREVE cadastro existente:
+                      o aviso precisa estar na frente de quem confirma. */}
+                  {importResumo.atualizacoes > 0 && (
+                    <div className="rounded-lg border border-amber-300/60 bg-amber-50/50 p-3 dark:bg-amber-950/20">
+                      <div className="text-sm font-semibold text-amber-700 dark:text-amber-400">
+                        {importResumo.atualizacoes.toLocaleString("pt-BR")}{" "}
+                        {importResumo.atualizacoes === 1
+                          ? "conexo que já existe será alterado"
+                          : "conexos que já existem serão alterados"}
+                      </div>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        São as linhas com o ID de um conexo do sistema. Célula preenchida troca o
+                        valor atual; célula vazia não mexe em nada. Colunas de obra, contrato,
+                        pessoa e função valem para <strong>todos os conexos</strong> que usam esse
+                        cadastro, não só para as linhas da planilha. Dá para desfazer depois, na aba
+                        Auditoria.
+                      </p>
+                    </div>
                   )}
                 </div>
               )}
 
-              {/* Inconsistências (1.1.6): cada uma diz o que difere, o que
-                  acontece ao confirmar e em quais linhas — e a planilha com as
-                  linhas marcadas sai pelo botão. Aparecem MESMO com bloqueio
-                  (1.1.7): escondê-las fazia o usuário corrigir um problema por
-                  importação, e descobrir o seguinte só na próxima. */}
-              {importResumo.inconsistencias.length > 0 && (
+              <div className="grid gap-4 md:grid-cols-[210px_minmax(0,1fr)]">
+                <div className="space-y-1.5" data-resumo-importacao>
+                  <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    O que vai acontecer
+                  </div>
+                  {(
+                    [
+                      // Criar é criar, com id da sequence ou com o id que a planilha
+                      // trouxe. Somar os dois aqui evita o "0 a criar" que travava o
+                      // botão numa carga histórica, em que TODA linha traz id. As
+                      // linhas que ficam de fora já vêm descontadas (1.1.12).
+                      [
+                        "Incluir",
+                        importResumo.inclusoes + importResumo.inclusoesComId,
+                        "",
+                        importResumo.inclusoesComId > 0
+                          ? `${importResumo.inclusoesComId.toLocaleString("pt-BR")} com o ID da planilha`
+                          : "",
+                      ],
+                      [
+                        "Alterar",
+                        importResumo.atualizacoes,
+                        importResumo.atualizacoes > 0 ? "text-amber-600" : "",
+                        "",
+                      ],
+                      [
+                        "Fica de fora",
+                        importResumo.ficaDeFora,
+                        importResumo.ficaDeFora > 0 ? "text-destructive" : "",
+                        "",
+                      ],
+                      ["Obras novas", importResumo.produtosNovos, "", ""],
+                      ["Pessoas novas", importResumo.pessoasNovas, "", ""],
+                    ] as Array<[string, number, string, string]>
+                  ).map(([rotulo, valor, cor, nota]) => (
+                    <div key={rotulo} className="rounded-lg border bg-muted/20 px-3 py-2">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-xs text-muted-foreground">{rotulo}</span>
+                        <span className={cn("text-base font-bold tabular-nums", cor)}>
+                          {valor.toLocaleString("pt-BR")}
+                        </span>
+                      </div>
+                      {nota && <div className="text-[11px] text-muted-foreground">{nota}</div>}
+                    </div>
+                  ))}
+                  <p className="pt-1 text-[11px] text-muted-foreground">
+                    {importResumo.totalLinhas.toLocaleString("pt-BR")} linha(s) lida(s) da planilha.
+                    Nada é gravado até você clicar em Importar.
+                  </p>
+                </div>
+
+                {/* Inconsistências (1.1.6): cada uma diz o que difere, o que
+                    acontece ao confirmar, o que fazer e em quais linhas — e a
+                    planilha com as linhas marcadas sai pelo botão. Aparecem
+                    MESMO com bloqueio (1.1.7): escondê-las fazia o usuário
+                    corrigir um problema por importação. */}
                 <ConferenciaInconsistencias
                   key={importResumo.importId}
                   importId={importResumo.importId}
                   itens={importResumo.inconsistencias}
                 />
-              )}
-
-              {/* F7.5 — a importação NÃO é atômica, e quem confirma precisa
-                  saber. As fases commitam uma a uma de propósito (transação
-                  única seguraria lock por dezenas de minutos), então um erro no
-                  meio deixa gravado o que já entrou. */}
-              <div className="mt-4 rounded-lg border border-border bg-muted/40 p-3">
-                <div className="mb-1 text-xs font-semibold">A carga é aplicada por etapas</div>
-                <p className="text-xs leading-snug text-muted-foreground">
-                  Pessoas, contratos, obras e conexos entram em etapas separadas, e cada uma é
-                  gravada assim que termina — é o que permite carregar centenas de milhares de
-                  linhas sem travar o banco. Se algo falhar no meio,{" "}
-                  <strong>o que já entrou permanece</strong>: use o botão Desfazer na aba Auditoria
-                  para reverter a carga inteira.
-                </p>
               </div>
 
               {importResumo.totalPendencias > 0 && (
@@ -4827,12 +4806,43 @@ function ConexosPage() {
                 </div>
               )}
 
+              {/* F7.5 — a importação NÃO é atômica, e quem confirma precisa
+                  poder saber. As fases commitam uma a uma de propósito
+                  (transação única seguraria lock por dezenas de minutos), então
+                  um erro no meio deixa gravado o que já entrou. */}
+              <details className="group mt-4 rounded-lg border bg-muted/20 px-3 py-2">
+                <summary className="cursor-pointer select-none text-xs font-semibold">
+                  Como a importação funciona
+                </summary>
+                <div className="mt-2 space-y-2 text-xs leading-snug text-muted-foreground">
+                  <p>
+                    Pessoas, contratos, obras e conexos entram em etapas separadas, e cada uma é
+                    gravada assim que termina. É o que permite carregar centenas de milhares de
+                    linhas sem travar o banco. Se algo falhar no meio,{" "}
+                    <strong>o que já entrou permanece</strong>: use o botão Desfazer na aba
+                    Auditoria para reverter a carga inteira.
+                  </p>
+                  {importResumo.inclusoesComId > 0 && (
+                    <p>
+                      Linhas com um ID que ainda não existe no sistema são incluídas com esse mesmo
+                      ID, o que preserva a numeração de origem numa carga histórica. A numeração
+                      automática continua depois do maior ID informado, para as próximas inclusões
+                      não caírem sobre esses números.
+                    </p>
+                  )}
+                  <p>
+                    Linhas sem ID viram conexos novos, com a numeração do sistema. Linhas com o ID
+                    de um conexo que existe alteram esse conexo.
+                  </p>
+                </div>
+              </details>
+
               {importResumo.previa.length > 0 && (
-                <div className="mt-4">
-                  <div className="mb-2 text-xs font-semibold text-muted-foreground">
+                <details className="mt-2 rounded-lg border bg-muted/20 px-3 py-2">
+                  <summary className="cursor-pointer select-none text-xs font-semibold">
                     Prévia das primeiras linhas
-                  </div>
-                  <div className="max-h-48 overflow-auto rounded-lg border">
+                  </summary>
+                  <div className="mt-2 max-h-48 overflow-auto rounded-lg border bg-background">
                     {importResumo.previa.map((l) => (
                       <div
                         key={l.linha}
@@ -4849,7 +4859,7 @@ function ConexosPage() {
                       </div>
                     ))}
                   </div>
-                </div>
+                </details>
               )}
             </div>
           )}
@@ -4888,17 +4898,21 @@ function ConexosPage() {
                   const criar =
                     (importResumo?.inclusoes ?? 0) + (importResumo?.inclusoesComId ?? 0);
                   const atualizar = importResumo?.atualizacoes ?? 0;
+                  const fora = importResumo?.ficaDeFora ?? 0;
                   return (
                     [
                       criar
                         ? `${criar.toLocaleString("pt-BR")} ${criar === 1 ? "inclusão" : "inclusões"}`
                         : null,
                       atualizar
-                        ? `${atualizar.toLocaleString("pt-BR")} ${atualizar === 1 ? "atualização" : "atualizações"}`
+                        ? `${atualizar.toLocaleString("pt-BR")} ${atualizar === 1 ? "alteração" : "alterações"}`
+                        : null,
+                      fora
+                        ? `${fora.toLocaleString("pt-BR")} ${fora === 1 ? "linha fica" : "linhas ficam"} de fora`
                         : null,
                     ]
                       .filter(Boolean)
-                      .join(" + ") || "nada a aplicar"
+                      .join(" · ") || "nada a aplicar"
                   );
                 })()}
               </p>
@@ -4935,12 +4949,20 @@ function ConexosPage() {
                     </>
                   ) : (
                     <>
-                      <CheckCircle2 className="mr-1 h-4 w-4" /> Confirmar
-                      {importResumo && importResumo.inclusoes + importResumo.atualizacoes > 0
-                        ? ` (${(importResumo.inclusoes + importResumo.atualizacoes).toLocaleString(
-                            "pt-BR",
-                          )})`
-                        : ""}
+                      <CheckCircle2 className="mr-1 h-4 w-4" />
+                      {(() => {
+                        // O botão diz o que faz (1.1.12): quantos conexos entram
+                        // ou mudam. Antes era "Confirmar (n)", e o n não contava
+                        // as inclusões com ID da planilha.
+                        const n = importResumo
+                          ? importResumo.inclusoes +
+                            importResumo.inclusoesComId +
+                            importResumo.atualizacoes
+                          : 0;
+                        return n > 0
+                          ? `Importar ${n.toLocaleString("pt-BR")} ${n === 1 ? "conexo" : "conexos"}`
+                          : "Importar";
+                      })()}
                     </>
                   )}
                 </Button>
@@ -5067,9 +5089,57 @@ function motivoParaNaoDesfazer(a: ConexoAudit): string | null {
   return null;
 }
 
+/** Nome de cada tipo de registro para o filtro e a coluna (1.1.12). */
+const TIPO_AUDITORIA: Record<NonNullable<ConexoAudit["tipo"]>, string> = {
+  GERACAO: "Geração",
+  IMPORTACAO: "Importação",
+  COMPLEMENTO: "Estorno / rateio",
+  ATUALIZACAO: "Alteração / exclusão",
+  NUMERACAO: "Numeração",
+};
+
+/** O login que a migração 026 deu aos registros sem usuário. */
+const SEM_REGISTRO = "(sem registro)";
+
+const PERIODOS_AUDITORIA: Array<{ valor: string; rotulo: string; dias: number | null }> = [
+  { valor: "todos", rotulo: "Todo o período", dias: null },
+  { valor: "1", rotulo: "Hoje", dias: 1 },
+  { valor: "7", rotulo: "Últimos 7 dias", dias: 7 },
+  { valor: "30", rotulo: "Últimos 30 dias", dias: 30 },
+  { valor: "90", rotulo: "Últimos 90 dias", dias: 90 },
+];
+
 function AuditoriaTab() {
   const audit = useConexosAudit();
   const [auditBusca, setAuditBusca] = useState("");
+  // Filtros por quem, tipo e período (1.1.12). Aplicados aqui, antes da
+  // grade: a lista já está inteira na memória (as 1.000 mais recentes).
+  const [filtroQuem, setFiltroQuem] = useState("todos");
+  const [filtroTipo, setFiltroTipo] = useState("todos");
+  const [filtroPeriodo, setFiltroPeriodo] = useState("todos");
+  const pessoasDaAuditoria = useMemo(
+    () =>
+      [...new Set(audit.map((a) => a.usuarioNome ?? a.usuario ?? "").filter(Boolean))].sort(
+        (a, b) => a.localeCompare(b, "pt-BR"),
+      ),
+    [audit],
+  );
+  const auditFiltrada = useMemo(() => {
+    const dias = PERIODOS_AUDITORIA.find((p) => p.valor === filtroPeriodo)?.dias ?? null;
+    let desde = 0;
+    if (dias !== null) {
+      const d = new Date();
+      d.setHours(0, 0, 0, 0);
+      d.setDate(d.getDate() - (dias - 1));
+      desde = d.getTime();
+    }
+    return audit.filter(
+      (a) =>
+        (filtroQuem === "todos" || (a.usuarioNome ?? a.usuario ?? "") === filtroQuem) &&
+        (filtroTipo === "todos" || a.tipo === filtroTipo) &&
+        (dias === null || new Date(a.criadoEm).getTime() >= desde),
+    );
+  }, [audit, filtroQuem, filtroTipo, filtroPeriodo]);
   const [auditPageSize, setAuditPageSize] = useState(50);
   const { has } = usePermissions();
   const canImportar = has("conexos.importar");
@@ -5115,7 +5185,19 @@ function AuditoriaTab() {
         header: "Quem",
         type: "text",
         accessor: (a) => a.usuarioNome ?? a.usuario ?? "",
-        width: 180,
+        width: 200,
+        // Registro anterior à 1.1.12: o nome não foi gravado e não volta.
+        render: (a) =>
+          a.usuario === SEM_REGISTRO ? (
+            <span
+              className="italic text-muted-foreground"
+              title="Registro anterior à versão 1.1.12, quando quem fez a operação não era gravado."
+            >
+              {a.usuarioNome}
+            </span>
+          ) : (
+            <span>{a.usuarioNome ?? a.usuario}</span>
+          ),
       },
       {
         id: "tipo",
@@ -5124,6 +5206,7 @@ function AuditoriaTab() {
         accessor: (a) => a.tipo ?? "",
         width: 130,
         enumOptions: ["GERACAO", "IMPORTACAO", "COMPLEMENTO", "ATUALIZACAO", "NUMERACAO"],
+        render: (a) => <span>{a.tipo ? TIPO_AUDITORIA[a.tipo] : ""}</span>,
       },
       {
         id: "duracao",
@@ -5199,13 +5282,16 @@ function AuditoriaTab() {
         header: "Desfazer",
         type: "text",
         accessor: (a) => (a.desfeitoEm ? "desfeita" : a.importId ? "disponível" : ""),
-        width: 150,
+        width: 210,
         render: (a) => {
           const motivo = motivoParaNaoDesfazer(a);
           if (a.desfeitoEm) {
             return (
               <span className="text-xs text-muted-foreground">
                 Desfeita em {fmtDateTime(a.desfeitoEm)}
+                {a.desfeitoPor && a.desfeitoPor !== SEM_REGISTRO
+                  ? ` por ${a.desfeitoPorNome ?? a.desfeitoPor}`
+                  : ""}
               </span>
             );
           }
@@ -5266,6 +5352,44 @@ function AuditoriaTab() {
               </SelectItem>
             ))}
             <SelectItem value="all">Todos</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={filtroQuem} onValueChange={setFiltroQuem}>
+          <SelectTrigger className="h-8 w-52 text-sm" aria-label="Filtrar por quem fez">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="todos">Quem: todos</SelectItem>
+            {pessoasDaAuditoria.map((p) => (
+              <SelectItem key={p} value={p}>
+                {p}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={filtroTipo} onValueChange={setFiltroTipo}>
+          <SelectTrigger className="h-8 w-48 text-sm" aria-label="Filtrar por tipo">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="todos">Tipo: todos</SelectItem>
+            {(Object.keys(TIPO_AUDITORIA) as Array<keyof typeof TIPO_AUDITORIA>).map((t) => (
+              <SelectItem key={t} value={t}>
+                {TIPO_AUDITORIA[t]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={filtroPeriodo} onValueChange={setFiltroPeriodo}>
+          <SelectTrigger className="h-8 w-40 text-sm" aria-label="Filtrar por período">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {PERIODOS_AUDITORIA.map((p) => (
+              <SelectItem key={p.valor} value={p.valor}>
+                {p.rotulo}
+              </SelectItem>
+            ))}
           </SelectContent>
         </Select>
         <span className="ml-auto text-xs text-muted-foreground">
@@ -5381,7 +5505,7 @@ function AuditoriaTab() {
       ) : (
         <DataTable<ConexoAudit>
           gridId="conexos-auditoria"
-          rows={audit}
+          rows={auditFiltrada}
           columns={auditColumns}
           search={auditBusca}
           pageSize={auditPageSize}

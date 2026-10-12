@@ -66,8 +66,12 @@ Concatenação descritiva da origem do conexo.
 ### 13. Valor da Variação - Reexibição
 `Variação × Total a Pagar - Reexibição`
 
+A Variação é digitada em percentual, como os outros percentuais (`20,71` = 20,71%); o sistema divide por 100 ao aplicar.
+
 ### 14. Valor da Variação - Venda
 `Variação × Total a Pagar - Venda`
+
+A Variação é digitada em percentual, como os outros percentuais (`20,71` = 20,71%); o sistema divide por 100 ao aplicar.
 
 ### 15. Valor Atualizado - Reexibição
 `Total a Pagar - Reexibição + Valor da Variação - Reexibição`

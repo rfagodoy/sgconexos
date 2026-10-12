@@ -2224,14 +2224,29 @@ export function DataTable<T>({
   const chaveCelula = (rowId: string, colId: string) => `${rowId}\u0000${colId}`;
 
   /** Grava e mantém a marca até a promessa de quem grava resolver. */
+  /**
+   * Gravações em andamento — a de uma célula (`gravarCelula`) e a de várias
+   * (`gravarLote`). O Ctrl+Z espera por elas antes de conferir a célula.
+   *
+   * Até a 1.1.11 só o lote entrava aqui. Um Ctrl+Z logo depois de editar UMA
+   * célula conferia contra a linha de antes da gravação (a recarga ainda não
+   * tinha chegado), achava que "outra pessoa alterou" e não desfazia — com o
+   * servidor lento, sempre. Foi o que o teste do CPF pegou.
+   */
+  const pendentesRef = useRef(new Set<Promise<unknown>>());
   const gravarCelula = useCallback(
     async (rowId: string, colId: string, valor: string) => {
       if (!onCellEdit) return;
       const chave = chaveCelula(rowId, colId);
       setSalvando((s) => new Set(s).add(chave));
+      // `onCellEdit` só termina depois da recarga da linha: esperar por ele é
+      // esperar a tela mostrar o valor gravado.
+      const tarefa = Promise.resolve(onCellEdit(rowId, colId, valor));
+      pendentesRef.current.add(tarefa);
       try {
-        await onCellEdit(rowId, colId, valor);
+        await tarefa;
       } finally {
+        pendentesRef.current.delete(tarefa);
         setSalvando((s) => {
           const proximo = new Set(s);
           proximo.delete(chave);
@@ -3025,8 +3040,6 @@ export function DataTable<T>({
 
   // ── Gravação em lote e desfazer ──
 
-  /** Gravações em andamento — o Ctrl+Z espera por elas antes de conferir. */
-  const pendentesRef = useRef(new Set<Promise<unknown>>());
   const pagedRef = useRef(paged);
   pagedRef.current = paged;
 
@@ -3112,7 +3125,18 @@ export function DataTable<T>({
       return false;
     }
     // A gravação que o Ctrl+Z quer desfazer pode ainda estar a caminho.
-    if (pendentesRef.current.size) await Promise.allSettled([...pendentesRef.current]);
+    if (pendentesRef.current.size) {
+      await Promise.allSettled([...pendentesRef.current]);
+      // A gravação termina com a recarga da linha, mas o React ainda precisa
+      // REDESENHAR para `pagedRef` ter o valor novo — sem isto, a conferência
+      // abaixo via a linha de antes e dizia "alterada por outra pessoa".
+      // Dois quadros garantem o desenho; o limite cobre a aba em segundo
+      // plano, onde o navegador não desenha.
+      await Promise.race([
+        new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+        new Promise<void>((r) => setTimeout(r, 500)),
+      ]);
+    }
     const verbo = sentido === "desfazer" ? "Desfeito" : "Refeito";
     const desfazerDeNovo = {
       label: sentido === "desfazer" ? "Refazer" : "Desfazer",

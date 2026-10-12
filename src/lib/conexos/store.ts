@@ -74,13 +74,22 @@ export function useConexosAudit(): ConexoAudit[] {
   );
 }
 
-/** Registra uma entrada de auditoria (memória + banco). */
+/**
+ * Registra uma entrada de auditoria (memória + banco).
+ *
+ * Quem fez é carimbado pelo SERVIDOR, da sessão (1.1.12): a entrada daqui não
+ * leva usuário. Por isso, depois de gravar, a lista é relida — senão a linha
+ * que acabou de aparecer na aba Auditoria ficaria com "Quem" vazio até a
+ * próxima recarga.
+ */
 function pushAudit(entry: ConexoAudit) {
   audit = [entry, ...audit];
   emit();
-  upsertConexoAudit({ data: entry }).catch(() => {
-    /* log only */
-  });
+  upsertConexoAudit({ data: entry })
+    .then(() => (auditInitialized ? reloadAudit() : undefined))
+    .catch((err) => {
+      console.error("[conexos] falha ao gravar auditoria:", err);
+    });
 }
 
 // ─── IDs (via SEQUENCE no banco — substitui o nextConexoId em memória) ─────────
