@@ -32,8 +32,7 @@
  */
 import { bulkInsertRows, query, execute } from "@/db/client";
 import type { BulkColumn } from "@/db/client";
-import { decimalDaPlanilha, parseNumberBR, parseDateISO } from "./import";
-import { dividirPor100 } from "@/lib/decimal";
+import { decimalDaPlanilha, fracaoDePercentual, parseNumberBR, parseDateISO } from "./import";
 import { atribuirDecimal, COLUNAS_DECIMAL, lerDecimal, paramDecimal } from "@/lib/decimal-sql";
 import { mapConsiderar } from "./import-apply";
 import { customFieldsPatchDeCelulas, tiposDeColunasDeUsuario } from "./import-conexos";
@@ -85,7 +84,7 @@ interface Campo {
   tipo: "texto" | "numero" | "data" | "lookup";
   /** Mapa de lookup já resolvido pela etapa `aplicarLookups` (só tipo "lookup"). */
   mapa?: string;
-  /** Exibida como % e gravada como fração (÷ 100). */
+  /** Vem da planilha como % e é gravada como fração (÷ 100). */
   fracao?: boolean;
 }
 
@@ -109,11 +108,10 @@ export const CAMPOS: Record<string, Campo> = {
   },
   mediaUltimas12: { alvo: "conexo", coluna: "media_ultimas_12", tipo: "numero" },
   valorRetribuicaoMensal: { alvo: "conexo", coluna: "valor_retribuicao_mensal", tipo: "numero" },
-  // Variação vem da planilha como FRAÇÃO (0,49015 = 49,015%), a mesma
-  // convenção da inclusão e da exportação. Até a 1.1.4 esta etapa dividia por
-  // 100, e a mesma planilha gravava 49% como conexo novo e 0,49% como
-  // atualização.
-  variacao: { alvo: "conexo", coluna: "variacao", tipo: "numero" },
+  // Variação vem da planilha como PERCENTUAL (2,32 = 2,32%) desde a 1.1.12, a
+  // mesma convenção da inclusão (`import-xlsx.ts`), da exportação e da grade;
+  // o banco guarda a fração. Da 1.1.5 à 1.1.11 a planilha trazia a fração.
+  variacao: { alvo: "conexo", coluna: "variacao", tipo: "numero", fracao: true },
   funcao: { alvo: "conexo", coluna: "funcao_id", tipo: "lookup", mapa: "funcao" },
   origemDespesa: {
     alvo: "conexo",
@@ -540,7 +538,7 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
             pendencia(coluna, `Valor não numérico: "${texto}".`.slice(0, 400));
             continue;
           }
-          const valor = campo.fracao ? dividirPor100(d) : d;
+          const valor = campo.fracao ? fracaoDePercentual(d) : d;
           gravar(alvo, campo.coluna, COLUNAS_DECIMAL.has(campo.coluna) ? valor : Number(valor));
         } else if (campo.tipo === "data") {
           const iso = parseDateISO(texto);

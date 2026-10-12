@@ -188,6 +188,12 @@ export interface ResumoImportacao {
   atualizacoes: number;
   /** Linhas com ID que NÃO existe → inclusão preservando o id informado. */
   inclusoesComId: number;
+  /**
+   * Linhas que ficam de fora (ID de conexo excluído, Origem desconhecida…).
+   * JÁ descontadas das três contagens acima (1.1.12): até a 1.1.11 a tela
+   * dizia "19.128 inclusões" com uma linha recusada.
+   */
+  ficaDeFora: number;
   /** Entidades que a carga vai criar (contagens distintas). */
   produtosNovos: number;
   pessoasNovas: number;
@@ -226,6 +232,7 @@ const RESUMO_VAZIO: ResumoImportacao = {
   inclusoes: 0,
   atualizacoes: 0,
   inclusoesComId: 0,
+  ficaDeFora: 0,
   produtosNovos: 0,
   pessoasNovas: 0,
   pendencias: [],
@@ -320,6 +327,7 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
           inclusoes: 0,
           atualizacoes: 0,
           inclusoesComId: 0,
+          ficaDeFora: 0,
           produtosNovos: 0,
           pessoasNovas: 0,
           pendencias: [],
@@ -364,9 +372,15 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
     [importId],
   );
 
+  // Conferência prévia: é o que permite a tela avisar (ou barrar) ANTES de a
+  // carga começar a gravar cadastro. Ver `import-preflight.ts` e F6.2. Vem
+  // primeiro porque as contagens abaixo descontam as linhas que ficam de fora.
+  const pf = await verificarAntesDeAplicar(importId);
+
   // Três destinos, não dois. Id preenchido que não existe no banco deixou de ser
   // erro: vira inclusão COM aquele id (carga histórica preserva a numeração do
-  // sistema legado). Ver `aplicarConexos`.
+  // sistema legado). Ver `aplicarConexos`. As linhas que ficam de fora não
+  // entram em nenhum dos três.
   const cont = await queryOne<{
     inclusoes: number;
     atualizacoes: number;
@@ -378,8 +392,9 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
        sum(case when l.conexo_id is not null and c.id is null then 1 else 0 end) as inclusoes_com_id
      from conexos_import_linhas l
      left join conexos c on c.id = l.conexo_id
-     where l.import_id = @p0`,
-    [importId],
+     where l.import_id = @p0
+       and l.linha not in (select cast(value as int) from openjson(@p1))`,
+    [importId, JSON.stringify(pf.linhasRecusadas)],
   );
 
   // Produtos e pessoas que ainda não existem — casamento por nome/chave, os
@@ -427,10 +442,6 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
     [importId],
   );
 
-  // Conferência prévia: é o que permite a tela avisar (ou barrar) ANTES de a
-  // carga começar a gravar cadastro. Ver `import-preflight.ts` e F6.2.
-  const pf = await verificarAntesDeAplicar(importId);
-
   return {
     importId,
     totalLinhas: Number(cab?.total_linhas ?? 0),
@@ -438,6 +449,7 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
     atualizacoes: Number(cont?.atualizacoes ?? 0),
     atualizacoesPedidas: Number(cont?.atualizacoes ?? 0),
     inclusoesComId: Number(cont?.inclusoes_com_id ?? 0),
+    ficaDeFora: pf.linhasRecusadas.length,
     // Com a análise, a contagem já inclui as obras DESDOBRADAS (mesmo título,
     // valores diferentes); a consulta por título fica de reserva.
     produtosNovos: pf.novos?.produto ?? Number(novos?.produtos_novos ?? 0),
@@ -496,12 +508,11 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
   .validator(
     z.object({
       importId: z.string(),
-      usuario: z.string().optional(),
-      usuarioNome: z.string().optional(),
     }),
   )
   .handler(async ({ data }): Promise<ResultadoAplicacao> => {
-    await exigirPermissao("conexos.importar");
+    // Quem importou sai da SESSÃO (1.1.12). Até a 1.1.11 vinha do navegador.
+    const sessao = await exigirPermissao("conexos.importar");
     const tAplicacao = Date.now();
     const { aplicarPessoas, aplicarLookups } = await import("./import-apply");
     const { aplicarContratos } = await import("./import-contratos");
@@ -658,8 +669,8 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
             conexos.criados + atualizacao.linhas,
             `Importação em massa: ${partes.join("; ")}` +
               (cab.arquivo_nome ? ` — planilha "${cab.arquivo_nome}"` : ""),
-            data.usuario ?? null,
-            data.usuarioNome ?? null,
+            sessao.login,
+            sessao.nome || sessao.login,
             conexos.criados > 0 ? "IMPORTACAO" : "ATUALIZACAO",
             cab.arquivo_nome,
             cab.arquivo_tamanho,
@@ -736,7 +747,7 @@ export interface ResultadoDesfazerImportacao {
 export const desfazerImportacao = createServerFn({ method: "POST" })
   .validator(z.object({ auditId: z.string().min(1) }))
   .handler(async ({ data }): Promise<ResultadoDesfazerImportacao> => {
-    await exigirPermissao("conexos.importar");
+    const sessao = await exigirPermissao("conexos.importar");
     const vazio = { conexos: 0, produtos: 0, contratos: 0, pessoas: 0, camposRestaurados: 0 };
 
     const log = await queryOne<{ import_id: string | null; desfeito_em: Date | null }>(
@@ -770,9 +781,12 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
     if (conflito) return { ...vazio, ok: false, recusa: conflito };
 
     const r = await desfazerImportacaoCompleta(log.import_id);
-    await execute(`update conexos_audit set desfeito_em = sysdatetimeoffset() where id = @p0`, [
-      data.auditId,
-    ]);
+    await execute(
+      `update conexos_audit
+          set desfeito_em = sysdatetimeoffset(), desfeito_por = @p1, desfeito_por_nome = @p2
+        where id = @p0`,
+      [data.auditId, sessao.login, sessao.nome || sessao.login],
+    );
 
     return {
       ok: true,
@@ -900,7 +914,10 @@ export interface PlanilhaDeInconsistencias {
     linha: number;
     celulas: Record<string, string>;
     destacar: string[];
-    motivo: string;
+    /** O que está errado na linha, um por item (1.1.12). */
+    problemas: string[];
+    /** O que fazer, na mesma ordem de `problemas`. */
+    fazer: string[];
   }>;
   itens: Inconsistencia[];
 }
@@ -964,7 +981,8 @@ export async function montarDadosInconsistencias(
         linha: r.linha,
         celulas,
         destacar: [...m.campos],
-        motivo: m.motivos.join("\n"),
+        problemas: m.problemas.map((p) => p.problema),
+        fazer: m.problemas.map((p) => p.fazer),
       });
     }
   }

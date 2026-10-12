@@ -23,6 +23,7 @@ import {
   CASAS_DECIMAIS_MAX,
   decimalDeNumero,
   decimalDeTextoBR,
+  dividirPor100,
   type Decimal,
 } from "@/lib/decimal";
 
@@ -87,6 +88,15 @@ export function decimalDaPlanilha(v: string): Decimal | null {
   if (d === null) return null;
   const r = arredondarDecimal(d, CASAS_DECIMAIS_MAX);
   return cabeNoBanco(r) ? r : null;
+}
+
+/**
+ * Percentual da planilha → fração que o banco guarda, já nas casas do banco
+ * ("2.32" → "0.0232"). É a Variação (1.1.12). A conta é no TEXTO
+ * (`dividirPor100` só anda a vírgula), sem erro binário.
+ */
+export function fracaoDePercentual(d: Decimal): Decimal {
+  return arredondarDecimal(dividirPor100(d), CASAS_DECIMAIS_MAX);
 }
 
 export function parseNumberBR(v: string): number {

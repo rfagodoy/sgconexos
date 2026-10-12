@@ -185,6 +185,21 @@ export function dividirPor100(d: Decimal): Decimal {
   });
 }
 
+/**
+ * Multiplica por 100 sem conta: desloca a vírgula ("0.0232" → "2.32"). É a
+ * fração virando o percentual que a pessoa digita.
+ */
+export function multiplicarPor100(d: Decimal): Decimal {
+  const p = partesDeTextoComPonto(d);
+  if (!p) return d;
+  const casas = p.casas.padEnd(2, "0");
+  return montar({
+    negativo: p.negativo,
+    inteiro: p.inteiro + casas.slice(0, 2),
+    casas: casas.slice(2),
+  });
+}
+
 /** Troca o sinal sem conta ("12.5" → "-12.5"). É o que o estorno faz. */
 export function negarDecimal(d: Decimal): Decimal {
   const p = partesDeTextoComPonto(d);

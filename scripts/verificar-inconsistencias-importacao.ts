@@ -89,7 +89,7 @@ try {
     "as linhas vêm na ordem da planilha original",
   );
   diga(
-    dados.linhas.every((l) => l.motivo.length > 0),
+    dados.linhas.every((l) => l.problemas.length > 0 && l.fazer.length === l.problemas.length),
     "toda linha diz por que está na planilha",
   );
 

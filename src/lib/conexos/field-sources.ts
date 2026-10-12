@@ -37,7 +37,8 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   totalMediaAplicacaoPeriodo: "Informado na própria célula. É insumo do cálculo do RF007.",
   mediaUltimas12: "Informado na própria célula. É insumo do cálculo do RF007.",
   valorRetribuicaoMensal: "Informado na própria célula. É insumo do cálculo do RF007.",
-  variacao: "Informado na própria célula. É insumo do cálculo do RF007.",
+  variacao:
+    "Informado na própria célula, em percentual (2,32 = 2,32%), também na planilha. É insumo do cálculo do RF007.",
 
   // ── Produto ───────────────────────────────────────────────────────────────
   produto: "Cadastro do Produto › Título.",

@@ -119,9 +119,12 @@ const norm = (t: string, tipo: string, id = "", lado = "planilha"): string => {
   if (id === "considerarFuncao") return "";
   if (/Cpf$|Cnpj$/.test(id) && !/[1-9]/.test(t)) return "";
   if (/Email$/.test(id)) t = t.replace(/mailto:/gi, "").trim();
+  // Variação: a planilha traz o PERCENTUAL desde a 1.1.12 (até a 1.1.11, a
+  // fração), e o banco é lido pela expressão da grade (× 100) — os dois lados
+  // já estão em percentual.
   if (id === "variacao" && lado === "planilha") {
     const d = decimalDaPlanilha(t);
-    if (d !== null) return arredondarDecimal(String(Number(d) * 100), 8);
+    if (d !== null) return arredondarDecimal(d, 8);
   }
   if (id === "variacao") {
     const d = decimalDoBanco(t);

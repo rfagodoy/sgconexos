@@ -146,8 +146,10 @@ async function main() {
 
   // O log, como `aplicarImportacao` o grava (com o vínculo da migration 008).
   await execute(
-    `insert into conexos_audit (id, produto_id, origem, quantidade, tipo, criado_em, import_id)
-     values (@p0, '', 'IMPORTACAO', 3, 'IMPORTACAO', sysdatetimeoffset(), @p1)`,
+    `insert into conexos_audit (id, produto_id, origem, quantidade, tipo, criado_em, import_id,
+                                usuario, usuario_nome)
+     values (@p0, '', 'IMPORTACAO', 3, 'IMPORTACAO', sysdatetimeoffset(), @p1,
+             'verificacao', 'verificar-desfazer-auditoria')`,
     [AUDIT_ID, IMPORT_ID],
   );
 
@@ -180,9 +182,13 @@ async function main() {
 
   // ── Desfazer ───────────────────────────────────────────────────────────────
   const r = await desfazerImportacaoCompleta(IMPORT_ID);
-  await execute(`update conexos_audit set desfeito_em = sysdatetimeoffset() where id = @p0`, [
-    AUDIT_ID,
-  ]);
+  await execute(
+    `update conexos_audit
+        set desfeito_em = sysdatetimeoffset(), desfeito_por = 'verificacao',
+            desfeito_por_nome = 'verificar-desfazer-auditoria'
+      where id = @p0`,
+    [AUDIT_ID],
+  );
 
   const depois = {
     conexos: await conta(`select count(*) as n from conexos`),

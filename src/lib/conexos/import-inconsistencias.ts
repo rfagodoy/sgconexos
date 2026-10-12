@@ -17,6 +17,7 @@
  * Nada aqui grava. Tudo é leitura do staging e dos cadastros.
  */
 import { getPool, query } from "@/db/client";
+import { formatarDecimalBR, multiplicarPor100 } from "@/lib/decimal";
 import { decimalDaPlanilha, parseDateISO } from "./import";
 import { colunasEscalaresConvertidas, origemBaseDeRotulo } from "./import-xlsx";
 import { CAMPOS, FIN_VENDA, PCT_DO_CONEXO } from "./import-atualizacao";
@@ -57,8 +58,17 @@ export interface Inconsistencia {
   gravidade: Gravidade;
   /** A frase principal: o que está diferente. */
   titulo: string;
+  /**
+   * Do que se trata, curto, para a primeira coluna da lista (1.1.12):
+   * `Obra "Prova de Amor"`, `ID de conexo excluído`.
+   */
+  assunto: string;
+  /** O que muda, curto, para a segunda coluna da lista (1.1.12). */
+  efeito: string;
   /** O que acontece se a carga for confirmada. */
   consequencia: string;
+  /** O que a pessoa faz na planilha, em linguagem simples (1.1.12). */
+  fazer: string;
   /** Colunas da planilha envolvidas, pelo rótulo. */
   campos: string[];
   /** Quantas linhas da planilha o item envolve. */
@@ -70,12 +80,18 @@ export interface Inconsistencia {
   valores?: ValorDoItem[];
 }
 
+/** O que está errado numa linha e o que fazer — um par por item (1.1.12). */
+export interface ProblemaDaLinha {
+  problema: string;
+  fazer: string;
+}
+
 /** Uma linha da planilha marcada por um ou mais itens — para a exportação. */
 export interface LinhaMarcada {
   /** Ids técnicos das células a destacar. */
   campos: Set<string>;
-  /** Uma frase por item que marcou a linha. */
-  motivos: string[];
+  /** Um par por item que marcou a linha, na ordem em que foram marcados. */
+  problemas: ProblemaDaLinha[];
 }
 
 export interface Analise {
@@ -84,6 +100,12 @@ export interface Analise {
   marcadas: Map<number, LinhaMarcada>;
   /** Cadastros que a carga vai CRIAR, já contando os desdobramentos. */
   novos: { produto: number; contratoSa: number; contratoVenda: number };
+  /**
+   * Linhas que ficam de fora (os itens `recusa`), sem repetir. É o que a tela
+   * desconta das inclusões e atualizações (1.1.12): até a 1.1.11 o rodapé
+   * dizia "19.128 inclusões" com uma linha recusada.
+   */
+  linhasRecusadas: number[];
 }
 
 const EXEMPLOS = 8;
@@ -99,15 +121,15 @@ function mostrarBruto(tipo: string, v: string): string {
 class Marcador {
   readonly porLinha = new Map<number, LinhaMarcada>();
   constructor(readonly ativo: boolean) {}
-  marcar(linha: number, campos: string[], motivo: string) {
+  marcar(linha: number, campos: string[], problema: string, fazer: string) {
     if (!this.ativo) return;
     let m = this.porLinha.get(linha);
     if (!m) {
-      m = { campos: new Set(), motivos: [] };
+      m = { campos: new Set(), problemas: [] };
       this.porLinha.set(linha, m);
     }
     for (const c of campos) m.campos.add(c);
-    if (!m.motivos.includes(motivo)) m.motivos.push(motivo);
+    if (!m.problemas.some((p) => p.problema === problema)) m.problemas.push({ problema, fazer });
   }
 }
 
@@ -322,25 +344,53 @@ async function desdobramentos(
         })
         .join(" · ");
 
+    const fem = cad.artigo === "a";
+    const Singular = cad.singular[0].toUpperCase() + cad.singular.slice(1);
+    const assunto = `${Singular} "${nome}"`;
+    // Quantas linhas da carga ficam com cada cadastro, para a frase da linha.
+    const linhasDaVariante = (v: Variante<Dado>) =>
+      r.combos.filter((c) => destino.get(c.hh) === v).reduce((s, c) => s + c.n, 0);
     let titulo: string;
+    let efeito: string;
     let consequencia: string;
+    let fazer: string;
+    let problemaBase: string;
     if (r.usadas.length > 1) {
       const qtd = r.usadas.length;
       titulo =
         diferentes.length === 1
           ? `${Art} ${cad.singular} "${nome}" aparece com ${qtd} valores diferentes de ${lista}`
           : `${Art} ${cad.singular} "${nome}" aparece com valores diferentes em ${lista}`;
+      efeito = `${diferentes.length === 1 ? `${qtd} valores de ${lista}` : `valores diferentes em ${lista}`} → ${qtd} ${cad.plural} com o mesmo nome`;
       const existentesUsadas = r.usadas.filter((v) => v.existente).length;
-      const fem = cad.artigo === "a";
       consequencia =
         `Serão ${qtd} ${cad.plural} com esse mesmo nome, ${fem ? "uma" : "um"} para cada combinação de valores` +
         (existentesUsadas
           ? ` (${existentesUsadas} já cadastrad${cad.artigo}${existentesUsadas > 1 ? "s" : ""} e ${novasAqui} ${novasAqui === 1 ? artigoNovo.slice(0, -1) : artigoNovo} agora)`
-          : ` — ${fem ? "todas" : "todos"} ${artigoNovo} agora`) +
+          : `, ${fem ? "todas" : "todos"} ${artigoNovo} agora`) +
         `. Cada conexo fica ligado ${fem ? "à" : "ao"} ${cad.singular} com os valores da sua própria linha.`;
+      fazer =
+        `Se é ${fem ? "a mesma" : "o mesmo"} ${cad.singular}, use o mesmo valor em todas as linhas. ` +
+        `Se são ${cad.plural} diferentes, não precisa mudar nada: o sistema cria ${qtd}.`;
+      problemaBase =
+        `${Art} ${cad.singular} "${nome}" aparece com ${qtd} valores diferentes de ${lista}: ` +
+        r.usadas
+          .map((v) => {
+            const n = linhasDaVariante(v);
+            return `${descricao(v)} (${fmt(n)} ${n === 1 ? "linha" : "linhas"})`;
+          })
+          .join(", ")
+          .replace(/, ([^,]*)$/, " e $1") +
+        ".";
     } else {
       titulo = `${Art} ${cad.singular} "${nome}" já está cadastrad${cad.artigo} com outro valor de ${lista}`;
-      consequencia = `O cadastro existente não é alterado. Será ${cad.artigo === "a" ? "criada outra" : "criado outro"} ${cad.singular} "${nome}" com os valores da planilha, e os conexos desta carga ficam ligados a ${ele}.`;
+      efeito = `já existe com outro valor de ${lista} → ${fem ? "nova" : "novo"} ${cad.singular} com o mesmo nome`;
+      consequencia = `O cadastro existente não é alterado. Será ${fem ? "criada outra" : "criado outro"} ${cad.singular} "${nome}" com os valores da planilha, e os conexos desta carga ficam ligados a ${ele}.`;
+      const doSistema = r.existentes.map(descricao).join(" / ");
+      fazer =
+        `Se o valor da planilha é o certo, corrija primeiro no cadastro d${cad.artigo} ${cad.singular}. ` +
+        `Se deixar assim, o sistema cria ${fem ? "outra" : "outro"} ${cad.singular} "${nome}".`;
+      problemaBase = `${Art} ${cad.singular} "${nome}" já existe no sistema com outro valor de ${lista}: no sistema está ${doSistema}.`;
     }
 
     // Uma linha da tabela por cadastro resultante; as linhas com a célula
@@ -383,11 +433,16 @@ async function desdobramentos(
           nota: `herda "${descricao(v)}" — ${posicao}`,
         });
       }
-      // Planilha de inconsistências: toda linha envolvida, com a sua posição.
+      // Planilha de inconsistências: toda linha envolvida, com o valor dela.
       for (const c of combos) {
         const campos = diferentes.map((f) => f.id);
-        const motivo = `${titulo}. Esta linha fica n${cad.artigo === "a" ? "a" : "o"} ${posicao}${vazias.includes(c) ? ` (célula vazia: herda "${descricao(v)}")` : ""}.`;
-        for (const linha of linhasPorHh.get(c.hh) ?? []) marcador.marcar(linha, campos, motivo);
+        const problema =
+          `${problemaBase} ` +
+          (vazias.includes(c)
+            ? `Esta linha está com a célula vazia e fica com ${descricao(v)}.`
+            : `Esta linha está com ${descricao(v)}.`);
+        for (const linha of linhasPorHh.get(c.hh) ?? [])
+          marcador.marcar(linha, campos, problema, fazer);
       }
     });
 
@@ -395,7 +450,10 @@ async function desdobramentos(
       id: `${cad.nome}:${r.k}`,
       gravidade: "desdobra",
       titulo,
+      assunto,
+      efeito,
       consequencia,
+      fazer,
       campos: rotulos,
       linhas: linhasDoNome,
       colunaValor: diferentes.length === 1 ? rotulos[0] : "Valores",
@@ -510,8 +568,8 @@ async function pessoasDivergentes(importId: string, marcador: Marcador): Promise
     return `documento ${doc}`;
   };
   const linhasDe = (ocs: Ocorrencia[]) => [...new Set(ocs.map((o) => o.linha))];
-  const marcarTodas = (suf: string, ocs: Ocorrencia[], motivo: string) => {
-    for (const o of ocs) marcador.marcar(o.linha, [`${o.prefixo}${suf}`], motivo);
+  const marcarTodas = (suf: string, ocs: Ocorrencia[], problema: string, fazer: string) => {
+    for (const o of ocs) marcador.marcar(o.linha, [`${o.prefixo}${suf}`], problema, fazer);
   };
 
   const itens: Inconsistencia[] = [];
@@ -529,7 +587,8 @@ async function pessoasDivergentes(importId: string, marcador: Marcador): Promise
         "",
         todas,
         `O nome "${valores[0][0]}" aparece escrito com maiúsculas e minúsculas diferentes. ` +
-          `Fica a grafia que aparece mais vezes.`,
+          `É a mesma pessoa, e fica a grafia que aparece mais vezes.`,
+        "Nada a fazer. Se quiser, padronize a grafia.",
       );
       continue;
     }
@@ -538,6 +597,7 @@ async function pessoasDivergentes(importId: string, marcador: Marcador): Promise
     const quem = nome ? `"${nome}"${doc ? ` (${doc})` : ""}` : `O ${doc}`;
     const titulo = `${quem} aparece com ${valores.length} valores diferentes de "${f.rotulo}"`;
     const escolhido = mostrarBruto(f.tipo, valores[0][0]);
+    const fazer = `Se ${valores.length > 2 ? "outro valor" : "o outro valor"} é o certo, corrija em todas as linhas dessa pessoa.`;
     const empate = !!valores[1] && valores[1][1].length === valores[0][1].length;
     const consequencia =
       (doc
@@ -559,7 +619,10 @@ async function pessoasDivergentes(importId: string, marcador: Marcador): Promise
       id: `pessoa:${g.chave}:${g.suf}`,
       gravidade: "confira",
       titulo,
+      assunto: nome ? `"${nome}"` : doc,
+      efeito: `${valores.length} valores de ${f.rotulo} → fica "${escolhido}"`,
       consequencia,
+      fazer,
       campos: [f.rotulo],
       linhas: linhasDe(todas).length,
       colunaValor: f.rotulo,
@@ -570,7 +633,20 @@ async function pessoasDivergentes(importId: string, marcador: Marcador): Promise
         nota: (i === 0 ? "fica este" : "descartado") + onde(ocs),
       })),
     });
-    marcarTodas(g.suf, todas, `${titulo}. Fica "${escolhido}".`);
+    const ocorrencias = valores
+      .map(([v, ocs]) => {
+        const n = linhasDe(ocs).length;
+        return `${mostrarBruto(f.tipo, v)} (${fmt(n)} ${n === 1 ? "linha" : "linhas"})`;
+      })
+      .join(", ")
+      .replace(/, ([^,]*)$/, " e $1");
+    marcarTodas(
+      g.suf,
+      todas,
+      `${quem} aparece com ${valores.length} valores diferentes de ${f.rotulo}: ${ocorrencias}. ` +
+        `Fica "${escolhido}".`,
+      fazer,
+    );
   }
   if (grafia.length) {
     const linhasG = [...new Set(grafia.flatMap((g) => g.linhas))];
@@ -578,9 +654,12 @@ async function pessoasDivergentes(importId: string, marcador: Marcador): Promise
       id: "pessoa:grafia",
       gravidade: "confira",
       titulo: `${fmt(grafia.length)} pessoa(s) aparecem com o nome escrito com maiúsculas e minúsculas diferentes`,
+      assunto: `${fmt(grafia.length)} ${grafia.length === 1 ? "nome" : "nomes"} com maiúsculas diferentes`,
+      efeito: "nada muda: fica a grafia que aparece mais vezes",
       consequencia:
         "Nada muda no resultado: é a mesma pessoa, e fica a grafia que aparece mais vezes. " +
         "O item aparece só para você saber.",
+      fazer: "Nada a fazer. Se quiser, padronize a grafia.",
       campos: ["Nome"],
       linhas: linhasG.length,
       colunaValor: "Nome",
@@ -645,12 +724,17 @@ async function funcoesSemConsiderar(
   const rf = rotulos.get("funcao") ?? "Função";
   const rc = rotulos.get("considerarFuncao") ?? "Considerar função";
   const todas = new Set<number>();
+  const fazer =
+    `Preencha "${rc}" (Elenco artístico, Direção-criação ou Direção-criação – Base elenco) ` +
+    `em pelo menos uma linha dessa função.`;
   const valores: ValorDoItem[] = funcoes.map((f) => {
     const ls = porFuncao.get(f.toLowerCase()) ?? [];
-    const motivo = `A função "${f}" é nova e veio sem "${rc}". Enquanto isso, a carga não pode ser aplicada.`;
+    const problema =
+      `A função "${f}" é nova e não diz se é elenco ou direção. ` +
+      `Sem isso, a importação não pode ser feita.`;
     for (const l of ls) {
       todas.add(l);
-      marcador.marcar(l, ["funcao", "considerarFuncao"], motivo);
+      marcador.marcar(l, ["funcao", "considerarFuncao"], problema, fazer);
     }
     return { valor: f, linhas: ls.length, exemplos: ls.slice(0, EXEMPLOS) };
   });
@@ -658,6 +742,9 @@ async function funcoesSemConsiderar(
     id: "funcao-sem-considerar",
     gravidade: "impede",
     titulo: `${fmt(funcoes.length)} função(ões) nova(s) sem "${rc}"`,
+    assunto: `${fmt(funcoes.length)} ${funcoes.length === 1 ? "função nova" : "funções novas"} sem classificação`,
+    efeito: "a importação não pode ser feita",
+    fazer,
     consequencia:
       `A carga NÃO pode ser aplicada enquanto houver função nova sem essa classificação: sem ela ` +
       `o cálculo (RF007) não sabe se a linha é de elenco ou de direção/criação. Preencha ` +
@@ -867,23 +954,32 @@ async function celulasIlegiveis(
         nota: "a planilha de inconsistências traz todos",
       });
     }
+    const fazer =
+      tipo === "numero"
+        ? "Escreva só o número, com vírgula nos centavos (ex.: 1.234,56)."
+        : "Corrija a data (dd/mm/aaaa).";
     itens.push({
       id: `ilegivel:${campo}`,
       gravidade: "confira",
       titulo,
+      assunto:
+        tipo === "numero" ? `Valor que não é número em "${nome}"` : `Data inválida em "${nome}"`,
+      efeito: "a linha entra com esse campo vazio",
+      fazer,
       consequencia:
         `O valor dessa célula não é gravado: a linha entra normalmente, com o campo em branco ` +
-        `(ou, num conexo que já existe, com o valor que ele já tinha). ` +
-        (tipo === "numero"
-          ? `Use só o número, com vírgula decimal (ex.: 1.234,56).`
-          : `Use uma data válida, no formato dd/mm/aaaa ou como data do Excel.`),
+        `(ou, num conexo que já existe, com o valor que ele já tinha).`,
       campos: [nome],
       linhas: linhasDoCampo.length,
       colunaValor: "Valor na planilha",
       valores,
     });
     for (const [valor, ls] of porValor) {
-      for (const l of ls) marcador.marcar(l, [campo], `${titulo}: "${valor}" não é gravado.`);
+      const problema =
+        tipo === "numero"
+          ? `${nome} "${valor}" não é um número. A linha entra com esse campo vazio.`
+          : `A data "${valor}" em ${nome} não é válida. A linha entra com esse campo vazio.`;
+      for (const l of ls) marcador.marcar(l, [campo], problema, fazer);
     }
   }
 
@@ -900,6 +996,9 @@ async function celulasIlegiveis(
       id: "calculadas",
       gravidade: "ajuste",
       titulo,
+      assunto: `${colunas.length === 1 ? "Coluna calculada preenchida" : "Colunas calculadas preenchidas"}`,
+      efeito: "o valor da planilha é ignorado",
+      fazer: "Nada a fazer. Se quiser, apague essas colunas antes de importar.",
       consequencia:
         "Essas colunas não são lidas da planilha: o sistema calcula o valor (RF007) ou não usa o " +
         "campo. O valor é ignorado e o resto da linha entra normalmente. Nas linhas de " +
@@ -918,8 +1017,14 @@ async function celulasIlegiveis(
       }),
     });
     for (const [campo, g] of calculadas) {
-      const motivo = `"${rotulo(campo)}" ${CAMPOS_RECUSADOS[campo]}: o valor da planilha é ignorado.`;
-      for (const l of g.linhas) marcador.marcar(l, [campo], motivo);
+      const problema = `"${rotulo(campo)}" ${CAMPOS_RECUSADOS[campo]}. O valor da planilha é ignorado.`;
+      for (const l of g.linhas)
+        marcador.marcar(
+          l,
+          [campo],
+          problema,
+          "Nada a fazer. Se quiser, apague a coluna antes de importar.",
+        );
     }
   }
   return itens;
@@ -927,32 +1032,41 @@ async function celulasIlegiveis(
 
 // ── Linhas recusadas e ajustes ────────────────────────────────────────────
 
-async function linhasDe(
+/** As linhas, com o valor de uma expressão de cada uma (o ID, a Origem…). */
+async function linhasComValor(
   importId: string,
   where: string,
+  valor: string,
   params: unknown[] = [],
-): Promise<number[]> {
+): Promise<Array<{ linha: number; valor: string }>> {
   return (
-    await query<{ linha: number }>(
-      `select l.linha from conexos_import_linhas l where l.import_id = @p0 and (${where}) order by l.linha`,
+    await query<{ linha: number; valor: string | null }>(
+      `select l.linha, ${valor} as valor from conexos_import_linhas l
+        where l.import_id = @p0 and (${where}) order by l.linha`,
       [importId, ...params],
     )
-  ).map((r) => r.linha);
+  ).map((r) => ({ linha: r.linha, valor: r.valor ?? "" }));
+}
+
+interface TextosDoItem {
+  titulo: string;
+  assunto: string;
+  efeito: string;
+  consequencia: string;
+  fazer: string;
 }
 
 function itemDeLinhas(
   id: string,
   gravidade: Gravidade,
-  titulo: string,
-  consequencia: string,
+  textos: TextosDoItem,
   campos: string[],
   linhas: number[],
 ): Inconsistencia {
   return {
     id,
     gravidade,
-    titulo,
-    consequencia,
+    ...textos,
     campos,
     linhas: linhas.length,
     colunaValor: "Linhas",
@@ -974,9 +1088,8 @@ export interface ContagensDeLinha {
 }
 
 /**
- * Tudo o que a conferência mostra, na ordem da tela: o que se desdobra
- * primeiro (é o que muda o resultado), depois o que pede conferência, os
- * ajustes automáticos e as linhas recusadas.
+ * Tudo o que a conferência mostra, na ordem da tela: o mais grave primeiro
+ * (ver `ordem`, no fim).
  */
 export async function analisarInconsistencias(
   importId: string,
@@ -1007,24 +1120,53 @@ export async function analisarInconsistencias(
   }
   itens.push(...(await celulasIlegiveis(importId, rotulos, marcador)));
 
-  // Variação é FRAÇÃO na planilha desde a 1.1.5 (0,49015 = 49,015%). Uma
-  // planilha exportada pela 1.1.4 traz o percentual (49,015), que seria lido
-  // como 4.901,5%. Acima de 1.000% (fração > 10) é quase certamente isso.
-  const variacao = await linhasDe(
+  // Variação é PERCENTUAL na planilha desde a 1.1.12 (2,32 = 2,32%). Uma
+  // planilha exportada da 1.1.5 à 1.1.11, ou copiada do SharePoint, traz a
+  // FRAÇÃO (0,0232), que seria lida como 0,0232% — 100 vezes menor. Variação
+  // real abaixo de 1% é rara (40 em 17.717 na base do cliente), então quando a
+  // MAIORIA das variações preenchidas fica abaixo de 1% a coluna quase
+  // certamente está em fração. Uma linha isolada não dá para distinguir.
+  const valorVariacao = `try_cast(replace(replace(json_value(l.celulas, '$.variacao'), '.', ''), ',', '.') as float)`;
+  const variacaoPequena = await linhasComValor(
     importId,
-    `abs(try_cast(replace(replace(json_value(l.celulas, '$.variacao'), '.', ''), ',', '.') as float)) > 10`,
+    `abs(${valorVariacao}) < 1 and ${valorVariacao} <> 0`,
+    `json_value(l.celulas, '$.variacao')`,
   );
-  if (variacao.length) {
-    const it = itemDeLinhas(
-      "variacao",
-      "confira",
-      `${fmt(variacao.length)} linha(s) com "Variação" acima de 1.000%`,
-      `A coluna é FRAÇÃO: 0,49 quer dizer 49%. Se a planilha foi exportada por uma versão anterior à 1.1.5, ela traz o percentual (49), e o valor entra 100 vezes maior. Divida a coluna por 100 antes de importar.`,
-      ["Variação"],
-      variacao,
+  if (variacaoPequena.length) {
+    const [preenchidas] = await query<{ n: number }>(
+      `select count(*) as n from conexos_import_linhas l
+        where l.import_id = @p0 and ${valorVariacao} <> 0`,
+      [importId],
     );
-    itens.push(it);
-    for (const l of variacao) marcador.marcar(l, ["variacao"], it.titulo + ".");
+    if (variacaoPequena.length * 2 >= Number(preenchidas?.n ?? 0)) {
+      const fazer = "Escreva a Variação em percentual: 2,32 para 2,32%.";
+      itens.push(
+        itemDeLinhas(
+          "variacao",
+          "confira",
+          {
+            titulo: `${fmt(variacaoPequena.length)} linha(s) com "Variação" abaixo de 1% — a coluna parece estar em fração`,
+            assunto: "Variação parece estar em fração",
+            efeito: "seria lida 100 vezes menor",
+            consequencia:
+              "A coluna é PERCENTUAL: 2,32 quer dizer 2,32%. Uma planilha exportada por versão anterior à 1.1.12, ou copiada do SharePoint, traz a fração (0,0232), e o valor entra 100 vezes menor.",
+            fazer: "Multiplique a coluna Variação por 100 antes de importar: 0,0232 vira 2,32.",
+          },
+          ["Variação"],
+          variacaoPequena.map((v) => v.linha),
+        ),
+      );
+      for (const v of variacaoPequena) {
+        const d = decimalDaPlanilha(v.valor);
+        const pct = d === null ? null : formatarDecimalBR(multiplicarPor100(d), 0, 10, false);
+        marcador.marcar(
+          v.linha,
+          ["variacao"],
+          `A Variação ${v.valor} parece estar em fração. O sistema vai ler ${v.valor}%.`,
+          pct ? `Escreva a Variação em percentual: ${pct} para ${pct}%.` : fazer,
+        );
+      }
+    }
   }
 
   if (opcoes.casasArredondadas > 0) {
@@ -1032,115 +1174,194 @@ export async function analisarInconsistencias(
       id: "casas",
       gravidade: "ajuste",
       titulo: `${fmt(opcoes.casasArredondadas)} célula(s) com mais de 10 casas decimais serão arredondadas`,
+      assunto: "Valores com mais de 10 casas decimais",
+      efeito: "arredondados a 10 casas",
       consequencia:
         "O valor é gravado com 10 casas decimais; a diferença fica abaixo de 0,0000000001." +
         (opcoes.casasExemplo ? ` Exemplo: ${opcoes.casasExemplo}.` : ""),
+      fazer: "Nada a fazer. A diferença é menor que 0,0000000001.",
       campos: [],
       linhas: opcoes.casasArredondadas,
       unidade: "células",
     });
   }
 
-  // Linhas recusadas. Os números vêm da conferência de sempre
+  // Linhas que ficam de fora. Os números vêm da conferência de sempre
   // (`import-preflight.ts`); aqui eles ganham as linhas. Saem também quando
   // NENHUMA linha é apta (o bloqueio): até a 1.1.6 o item sumia nesse caso, e
   // o usuário via "nenhuma linha pode virar conexo" sem saber quais corrigir.
+  // As linhas são buscadas mesmo sem a planilha: a tela desconta as recusadas
+  // das inclusões e atualizações (`linhasRecusadas`).
+  const recusadas = new Set<number>();
+  const recusar = (
+    id: string,
+    textos: TextosDoItem,
+    campos: string[],
+    campoId: string,
+    ls: Array<{ linha: number; valor: string }>,
+    problemaDe: (valor: string) => string,
+  ) => {
+    itens.push(
+      itemDeLinhas(
+        id,
+        "recusa",
+        textos,
+        campos,
+        ls.map((l) => l.linha),
+      ),
+    );
+    for (const l of ls) {
+      recusadas.add(l.linha);
+      marcador.marcar(
+        l.linha,
+        [campoId],
+        `${problemaDe(l.valor)} A linha fica de fora.`,
+        textos.fazer,
+      );
+    }
+  };
+
   const invalidas = contagens.origensInvalidas;
   if (invalidas.length) {
-    const rotulos = invalidas.map((o) => (o.rotulo === "(vazio)" ? "" : o.rotulo));
-    const ls = await linhasDe(
+    const rotulosOrigem = invalidas.map((o) => (o.rotulo === "(vazio)" ? "" : o.rotulo));
+    const ls = await linhasComValor(
       importId,
       `isnull(ltrim(rtrim(l.origem_despesa)), '') in (select value from openjson(@p1))`,
-      [JSON.stringify(rotulos)],
+      `ltrim(rtrim(l.origem_despesa))`,
+      [JSON.stringify(rotulosOrigem)],
     );
     const amostra = invalidas
       .slice(0, 3)
       .map((o) => `"${o.rotulo}"`)
       .join(", ");
-    const it = itemDeLinhas(
+    recusar(
       "origem",
-      "recusa",
-      `${fmt(ls.length)} linha(s) com "Origem da Despesa" que o sistema não reconhece (${amostra})`,
-      "Essas linhas NÃO viram conexo. A Origem decide se o conexo é de Venda ou de Reexibição; use um dos valores da lista do sistema.",
+      {
+        titulo: `${fmt(ls.length)} linha(s) com "Origem da Despesa" que o sistema não reconhece (${amostra})`,
+        assunto: `Origem da Despesa desconhecida (${amostra})`,
+        efeito: "a linha fica de fora",
+        consequencia:
+          "Essas linhas NÃO viram conexo. A Origem decide se o conexo é de Venda ou de Reexibição.",
+        fazer:
+          "Use um destes: Venda, Reexibição, Reexibição Parcial - Obra, Reexibição Parcial - Cláusula.",
+      },
       ["Origem da Despesa"],
+      "origemDespesa",
       ls,
+      (v) =>
+        v ? `A Origem da Despesa "${v}" não existe no sistema.` : "A Origem da Despesa está vazia.",
     );
-    itens.push(it);
-    for (const l of ls) marcador.marcar(l, ["origemDespesa"], it.titulo + ". A linha não entra.");
   }
   if (contagens.semProduto > 0) {
-    const ls = await linhasDe(importId, `l.produto is null or ltrim(rtrim(l.produto)) = ''`);
-    const it = itemDeLinhas(
-      "sem-obra",
-      "recusa",
-      `${fmt(ls.length)} linha(s) sem a Obra`,
-      "Essas linhas NÃO viram conexo: todo conexo pertence a uma obra.",
-      ["Obra"],
-      ls,
+    const ls = await linhasComValor(
+      importId,
+      `l.produto is null or ltrim(rtrim(l.produto)) = ''`,
+      `null`,
     );
-    itens.push(it);
-    for (const l of ls) marcador.marcar(l, ["produto"], it.titulo + ". A linha não entra.");
+    recusar(
+      "sem-obra",
+      {
+        titulo: `${fmt(ls.length)} linha(s) sem a Obra`,
+        assunto: "Linhas sem Obra",
+        efeito: "a linha fica de fora",
+        consequencia: "Essas linhas NÃO viram conexo: todo conexo pertence a uma obra.",
+        fazer: "Preencha o nome da obra.",
+      },
+      ["Obra"],
+      "produto",
+      ls,
+      () => "A coluna Obra está vazia. Todo conexo precisa de uma obra.",
+    );
   }
   if (contagens.idsRepetidos > 0) {
-    const ls = await linhasDe(
+    const primeira = `(select min(o.linha) from conexos_import_linhas o
+          where o.import_id = l.import_id and o.conexo_id = l.conexo_id)`;
+    const ls = await linhasComValor(
       importId,
-      `l.conexo_id is not null and l.conexo_id <> '' and l.linha > (
-         select min(o.linha) from conexos_import_linhas o
-          where o.import_id = l.import_id and o.conexo_id = l.conexo_id)`,
+      `l.conexo_id is not null and l.conexo_id <> '' and l.linha > ${primeira}`,
+      `l.conexo_id + N'|' + cast(${primeira} as nvarchar(20))`,
     );
-    const it = itemDeLinhas(
+    recusar(
       "id-repetido",
-      "recusa",
-      `${fmt(ls.length)} linha(s) repetem um ID que já apareceu antes na planilha`,
-      "Só a primeira linha de cada ID entra; as repetidas são ignoradas.",
+      {
+        titulo: `${fmt(ls.length)} linha(s) repetem um ID que já apareceu antes na planilha`,
+        assunto: "ID repetido na planilha",
+        efeito: "só a primeira linha com o ID entra",
+        consequencia: "Só a primeira linha de cada ID entra; as repetidas ficam de fora.",
+        fazer:
+          "Se são conexos diferentes, apague o ID das linhas repetidas. Se é o mesmo conexo, apague a linha repetida.",
+      },
       ["ID"],
+      "id",
       ls,
+      (v) => {
+        const [id, linha] = v.split("|");
+        return `O ID ${id} já aparece na linha ${linha}. Só a primeira linha com esse ID entra.`;
+      },
     );
-    itens.push(it);
-    for (const l of ls) marcador.marcar(l, ["id"], it.titulo + ". A linha não entra.");
   }
   if (contagens.idsExcluidos > 0) {
-    const ls = await linhasDe(
+    const ls = await linhasComValor(
       importId,
       `l.conexo_id is not null and l.conexo_id <> '' and exists (select 1 from conexos_excluidos x where x.id = l.conexo_id) and not exists (select 1 from conexos c where c.id = l.conexo_id)`,
+      `l.conexo_id`,
     );
-    const it = itemDeLinhas(
+    recusar(
       "id-excluido",
-      "recusa",
-      `${fmt(ls.length)} linha(s) trazem o ID de um conexo excluído`,
-      "O número de um conexo excluído não é reaproveitado: essas linhas são recusadas. Deixe o ID em branco para o sistema numerar.",
+      {
+        titulo: `${fmt(ls.length)} linha(s) trazem o ID de um conexo excluído`,
+        assunto: "ID de conexo excluído",
+        efeito: "a linha fica de fora",
+        consequencia:
+          "O número de um conexo excluído não é usado de novo: essas linhas ficam de fora.",
+        fazer:
+          "Apague o ID dessas linhas (deixe a célula vazia). Ao importar, o sistema dá um número novo ao conexo.",
+      },
       ["ID"],
+      "id",
       ls,
+      (v) =>
+        `O ID ${v} é de um conexo que já foi excluído do sistema. Um número excluído não é usado de novo.`,
     );
-    itens.push(it);
-    for (const l of ls) marcador.marcar(l, ["id"], it.titulo + ". A linha não entra.");
   }
   if (contagens.idsNaoNumericos > 0) {
-    const ls = await linhasDe(
+    const ls = await linhasComValor(
       importId,
       `l.conexo_id is not null and l.conexo_id <> '' and l.conexo_id like '%[^0-9]%'`,
+      `l.conexo_id`,
     );
-    const it = itemDeLinhas(
+    recusar(
       "id-texto",
-      "recusa",
-      `${fmt(ls.length)} linha(s) com ID que não é número`,
-      "Essas linhas são recusadas. Deixe o ID vazio para incluir, ou use o número de um conexo que já existe.",
+      {
+        titulo: `${fmt(ls.length)} linha(s) com ID que não é número`,
+        assunto: "ID com letras",
+        efeito: "a linha fica de fora",
+        consequencia: "Essas linhas ficam de fora.",
+        fazer: "Use só números, ou deixe o ID vazio para incluir um conexo novo.",
+      },
       ["ID"],
+      "id",
       ls,
+      (v) => `O ID "${v}" não é um número.`,
     );
-    itens.push(it);
-    for (const l of ls) marcador.marcar(l, ["id"], it.titulo + ". A linha não entra.");
   }
 
+  // O mais grave primeiro (1.1.12): o que impede a carga, o que fica de fora,
+  // o que muda o resultado, o que pede conferência e o que o sistema ajusta.
   const ordem: Record<Gravidade, number> = {
-    impede: -1,
-    desdobra: 0,
-    confira: 1,
-    ajuste: 2,
-    recusa: 3,
+    impede: 0,
+    recusa: 1,
+    desdobra: 2,
+    confira: 3,
+    ajuste: 4,
   };
   itens.sort((a, b) => ordem[a.gravidade] - ordem[b.gravidade]);
-  return { itens, marcadas: marcador.porLinha, novos };
+  return {
+    itens,
+    marcadas: marcador.porLinha,
+    novos,
+    linhasRecusadas: [...recusadas].sort((a, b) => a - b),
+  };
 }
 
 /** Rótulos das origens que a importação não reconhece — mesma função dela. */

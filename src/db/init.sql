@@ -427,8 +427,10 @@ CREATE TABLE conexos_audit (
   quantidade   INT            NOT NULL,
   detalhes     NVARCHAR(MAX)  NULL,
   criado_em    DATETIMEOFFSET NOT NULL CONSTRAINT df_conexos_audit_criado DEFAULT SYSDATETIMEOFFSET(),
-  usuario      NVARCHAR(150)  NULL,
-  usuario_nome NVARCHAR(450)  NULL,
+  /* Quem fez: carimbado pelo SERVIDOR, da sessão, e obrigatório (migração
+     026). Os registros anteriores à 1.1.12 têm um texto fixo no lugar. */
+  usuario      NVARCHAR(150)  NOT NULL,
+  usuario_nome NVARCHAR(450)  NOT NULL,
   tipo            NVARCHAR(150)  NULL,
   arquivo_nome    NVARCHAR(450)  NULL,
   arquivo_tamanho INT            NULL,   -- bytes da planilha da carga
@@ -446,7 +448,14 @@ CREATE TABLE conexos_audit (
   import_id       NVARCHAR(40)   NULL,
   /* Quando a carga foi revertida. O log NÃO é apagado no desfazer: um log que
      se apaga deixa de ser log, e é este carimbo que barra um segundo desfazer. */
-  desfeito_em     DATETIMEOFFSET NULL
+  desfeito_em     DATETIMEOFFSET NULL,
+  /* Quem desfez (migração 026). */
+  desfeito_por      NVARCHAR(150) NULL,
+  desfeito_por_nome NVARCHAR(450) NULL,
+  CONSTRAINT ck_conexos_audit_usuario
+    CHECK (LEN(LTRIM(RTRIM(usuario))) > 0 AND LEN(LTRIM(RTRIM(usuario_nome))) > 0),
+  CONSTRAINT ck_conexos_audit_desfeito_por
+    CHECK (desfeito_em IS NULL OR (desfeito_por IS NOT NULL AND desfeito_por_nome IS NOT NULL))
 );
 CREATE INDEX conexos_audit_criado_em_idx ON conexos_audit (criado_em);
 CREATE INDEX conexos_audit_produto_idx   ON conexos_audit (produto_id);

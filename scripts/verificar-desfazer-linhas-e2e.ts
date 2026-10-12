@@ -202,6 +202,32 @@ async function main() {
         !(await page.getByText(/não foram desfeitas/).count()),
         "sem o aviso de 'alterada por outra pessoa'",
       );
+
+      // 1.1.12: Ctrl+Z LOGO depois do Enter, com a gravação ainda a caminho.
+      // Até a 1.1.11 o desfazer conferia contra a linha de antes da gravação,
+      // dizia "alterada por outra pessoa" e não desfazia.
+      for (let i = 0; i < 3 && !(await editor.count()); i++) {
+        await celula(page, 0, "participanteCpf").dblclick();
+        await editor.waitFor({ timeout: 5000 }).catch(() => {});
+      }
+      await editor.fill(cpfAleatorio());
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(150);
+      await page.keyboard.press("Control+z");
+      await esperar(page, 6000);
+      const voltouRapido = await queryOne<{ cpf: string | null }>(
+        `select cpf from pessoas where id = @p0`,
+        [p.pessoaId],
+      );
+      diga(
+        (voltouRapido?.cpf ?? "") === (p.cpf ?? ""),
+        "Ctrl+Z logo depois do Enter também desfaz",
+        `${voltouRapido?.cpf} ≠ ${p.cpf}`,
+      );
+      diga(
+        !(await page.getByText(/não foram desfeitas/).count()),
+        "e sem o aviso de 'alterada por outra pessoa'",
+      );
     }
 
     // ── Item 1: colar como nova linha ───────────────────────────────────────

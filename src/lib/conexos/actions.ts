@@ -34,7 +34,7 @@ import {
 import { decimalDoBanco } from "@/lib/decimal";
 import { atribuirDecimal, COLUNAS_DECIMAL, lerDecimal, paramDecimal } from "@/lib/decimal-sql";
 import { LEAN_RAW, LEAN_EXPR, ordemDaLinha, codificarLinha, type PaginaConexos } from "./pagina";
-import { exigirAutenticado, exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
+import { exigirAutenticado, exigirPermissao, ErroHttp, type Sessao } from "@/lib/auth/sessao";
 import { mensagemDeConflito } from "./conflito";
 
 // ─── Schemas Zod ─────────────────────────────────────────────────────────────
@@ -234,6 +234,9 @@ const AUDIT_COLS = [
   // Vínculo com a carga e carimbo do desfazer. Ver migration 008.
   ["importId", "import_id"],
   ["desfeitoEm", "desfeito_em"],
+  // Quem desfez. Ver migration 026.
+  ["desfeitoPor", "desfeito_por"],
+  ["desfeitoPorNome", "desfeito_por_nome"],
 ] as const satisfies ReadonlyArray<readonly [string, string]>;
 
 const AUDIT_SELECT_ALL = AUDIT_COLS.map(([camel, db]) => `${db} as [${camel}]`).join(", ");
@@ -366,6 +369,8 @@ interface AuditSelectRow {
   duracaoMs: number | null;
   importId: string | null;
   desfeitoEm: Date | string | null;
+  desfeitoPor: string | null;
+  desfeitoPorNome: string | null;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -482,6 +487,8 @@ function mapAudit(row: AuditSelectRow): ConexoAudit {
     duracaoMs: row.duracaoMs ?? undefined,
     importId: row.importId ?? undefined,
     desfeitoEm: row.desfeitoEm ? toIso(row.desfeitoEm) : undefined,
+    desfeitoPor: row.desfeitoPor ?? undefined,
+    desfeitoPorNome: row.desfeitoPorNome ?? undefined,
   } satisfies Record<CampoAudit, unknown> & ConexoAudit;
 }
 
@@ -567,7 +574,16 @@ function conexoToBulkRow(row: Record<string, unknown>): Record<string, unknown> 
   return out;
 }
 
-function auditToRow(a: z.infer<typeof auditSchema>): Record<string, unknown> {
+/**
+ * Registro de auditoria para gravar, com QUEM FEZ tirado da sessão (1.1.12).
+ *
+ * O registro é montado no navegador (`store.ts`), e até a 1.1.11 o usuário
+ * vinha de lá — ou não vinha: cópia, estorno, rateio, exclusão e o Ctrl+Z /
+ * Ctrl+Y da grade gravavam sem ninguém. Agora o que o navegador manda em
+ * `usuario`/`usuarioNome` é ignorado, e a migração 026 faz o banco recusar
+ * registro sem usuário.
+ */
+function auditToRow(a: z.infer<typeof auditSchema>, sessao: Sessao): Record<string, unknown> {
   return {
     id: a.id,
     produtoId: a.produtoId,
@@ -575,8 +591,8 @@ function auditToRow(a: z.infer<typeof auditSchema>): Record<string, unknown> {
     quantidade: a.quantidade,
     detalhes: a.detalhes ?? null,
     criadoEm: new Date(a.criadoEm),
-    usuario: a.usuario ?? null,
-    usuarioNome: a.usuarioNome ?? null,
+    usuario: sessao.login,
+    usuarioNome: sessao.nome || sessao.login,
     tipo: a.tipo ?? null,
     arquivoNome: a.arquivoNome ?? null,
     arquivoTamanho: a.arquivoTamanho ?? null,
@@ -1561,9 +1577,12 @@ export const bulkInsertConexos = createServerFn({ method: "POST" })
 export const bulkInsertAudit = createServerFn({ method: "POST" })
   .validator(z.array(auditSchema))
   .handler(async ({ data }) => {
-    await exigirPermissao("conexos.importar");
+    const sessao = await exigirPermissao("conexos.importar");
     if (data.length === 0) return;
-    await insertAuditIgnore(data.map(auditToRow), execute);
+    await insertAuditIgnore(
+      data.map((a) => auditToRow(a, sessao)),
+      execute,
+    );
   });
 
 export const deleteConexosByIds = createServerFn({ method: "POST" })
@@ -1690,7 +1709,7 @@ export const substituirConexos = createServerFn({ method: "POST" })
         await insertConexosChunked(data.novos.map(conexoToRow), tx.execute);
       }
 
-      await insertAuditIgnore([auditToRow(data.auditEntry)], tx.execute);
+      await insertAuditIgnore([auditToRow(data.auditEntry, sessao)], tx.execute);
     });
 
     // Colunas `calc_*` (e `calc_busca`) são materializadas: o conexo recém-gerado
@@ -1705,8 +1724,8 @@ export const substituirConexos = createServerFn({ method: "POST" })
 export const upsertConexoAudit = createServerFn({ method: "POST" })
   .validator(auditSchema)
   .handler(async ({ data }) => {
-    await exigirPermissao("conexos.editar");
-    await insertAuditIgnore([auditToRow(data)], execute);
+    const sessao = await exigirPermissao("conexos.editar");
+    await insertAuditIgnore([auditToRow(data, sessao)], execute);
   });
 
 // ─── Memória de cálculo (RF007) ───────────────────────────────────────────────

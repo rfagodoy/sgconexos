@@ -298,7 +298,8 @@ for (let i = 0; i < N; i++) {
   linha[col.totalMediaAplicacaoPeriodo] = dinheiro(1_000, 900_000);
   linha[col.mediaUltimas12] = dinheiro(0, 60_000);
   linha[col.valorRetribuicaoMensal] = dinheiro(0, 40_000);
-  linha[col.variacao] = Math.round(entre(-0.1, 0.6) * 1e8) / 1e8;
+  // Variação em PERCENTUAL (1.1.12): 20,71 = 20,71%.
+  linha[col.variacao] = Math.round(entre(-10, 60) * 1e6) / 1e6;
   linha[col.situacao] = escolhe(SITUACOES, i);
   linha[col.tipoSolicitacao] = i % 2 === 0 ? "PJ" : "PF";
   if (linha[col.capitulosReexibidos] != null && linha[col.capitulosReexibidos] !== "")

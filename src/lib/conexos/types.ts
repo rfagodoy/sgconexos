@@ -193,4 +193,7 @@ export interface ConexoAudit {
   importId?: string;
   /** Quando a carga foi revertida. Preenchido = o log continua, a carga não. */
   desfeitoEm?: string;
+  /** Quem desfez (login e nome). Ver migração 026. */
+  desfeitoPor?: string;
+  desfeitoPorNome?: string;
 }
