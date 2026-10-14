@@ -7,3 +7,6 @@ pnpm-lock.yaml
 package-lock.json
 bun.lock
 routeTree.gen.ts
+installer/payload
+installer/**/Output
+scratch_tmp

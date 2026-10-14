@@ -22,7 +22,8 @@
     "check:env": "tsx scripts/verificar-env.ts",
     "versao": "tsx scripts/versao.ts",
     "check:sobreposicao": "tsx scripts/verificar-sobreposicao.ts",
-    "check:versao": "tsx scripts/versao.ts --check"
+    "check:versao": "tsx scripts/versao.ts --check",
+    "check:autorizacao": "tsx scripts/verificar-autorizacao.ts"
   },
   "engines": {
     "node": ">=20"

@@ -70,7 +70,9 @@ for (const [tabela, minimo] of Object.entries(ESPERADO)) {
   const n = r.recordset[0].n;
   const ok = n >= minimo;
   if (!ok) falhas++;
-  console.log(`  [${ok ? "OK" : "FALHA"}] ${tabela.padEnd(20)} ${String(n).padStart(3)} (mínimo ${minimo})`);
+  console.log(
+    `  [${ok ? "OK" : "FALHA"}] ${tabela.padEnd(20)} ${String(n).padStart(3)} (mínimo ${minimo})`,
+  );
 }
 
 // A checagem que realmente importa: função sem classificação de cálculo.
@@ -81,7 +83,9 @@ const semClass = await pool.request().query(
 );
 if (semClass.recordset.length) {
   falhas++;
-  console.log(`\n  [FALHA] ${semClass.recordset.length} função(ões) ATIVA(s) sem classificação de cálculo:`);
+  console.log(
+    `\n  [FALHA] ${semClass.recordset.length} função(ões) ATIVA(s) sem classificação de cálculo:`,
+  );
   for (const f of semClass.recordset) console.log(`            - ${f.nome}`);
   console.log("          Isso faz o RF007 calcular errado sem exibir erro.");
   console.log("          Corrija em Cadastros → Funções, definindo a classificação.");
@@ -91,8 +95,6 @@ if (semClass.recordset.length) {
 
 await pool.close();
 console.log(
-  falhas === 0
-    ? "\n=== Cadastros OK ===\n"
-    : `\n=== ${falhas} problema(s) — ver acima ===\n`,
+  falhas === 0 ? "\n=== Cadastros OK ===\n" : `\n=== ${falhas} problema(s) — ver acima ===\n`,
 );
 process.exit(falhas === 0 ? 0 : 1);
