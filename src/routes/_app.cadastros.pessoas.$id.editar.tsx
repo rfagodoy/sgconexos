@@ -3,7 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PessoaForm } from "@/components/pessoas/pessoa-form";
 import { PermissionGuard } from "@/components/ui/permission-guard";
-import { usePessoa } from "@/lib/pessoas/store";
+import { usePessoa, usePessoaCarregando } from "@/lib/pessoas/store";
 
 export const Route = createFileRoute("/_app/cadastros/pessoas/$id/editar")({
   head: () => ({ meta: [{ title: "Editar cadastro — Gestão de Conexos" }] }),
@@ -17,6 +17,11 @@ export const Route = createFileRoute("/_app/cadastros/pessoas/$id/editar")({
 function EditarPessoaPage() {
   const { id } = Route.useParams();
   const pessoa = usePessoa(id);
+  const carregando = usePessoaCarregando(id);
+
+  if (!pessoa && carregando) {
+    return <p className="text-sm text-muted-foreground">Carregando…</p>;
+  }
 
   if (!pessoa) {
     return (

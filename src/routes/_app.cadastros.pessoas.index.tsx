@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Plus, Pencil, Trash2, Power, PowerOff, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -29,16 +29,18 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { RecordStatus } from "@/components/ui/status-badge";
-import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
 import { ViewsButton, useTableViews } from "@/components/ui/table-views";
 import { useColumnOrder } from "@/hooks/use-column-order";
 import { usePermissions } from "@/lib/auth/permissions";
 import { PermissionGuard } from "@/components/ui/permission-guard";
 import { toast } from "@/lib/toast";
-import { usePessoas, usePessoasLoading, deletePessoa, toggleStatus } from "@/lib/pessoas/store";
+import { useVersaoListaPessoas, deletePessoa, toggleStatus } from "@/lib/pessoas/store";
+import { listPessoasPagina } from "@/lib/pessoas/actions";
+import { usePaginaServidor } from "@/hooks/use-pagina-servidor";
 import type { Pessoa } from "@/lib/pessoas/types";
 import { TIPO_CADASTRO_BADGE, getDocumento } from "@/lib/pessoas/types";
+import type { ConsultaPagina } from "@/lib/cadastros/pagina";
 
 const PAGE_SIZE_ALL = Number.MAX_SAFE_INTEGER;
 const PAGE_SIZES = [25, 50, 100, 250];
@@ -53,8 +55,11 @@ function PessoasListPage() {
   const canIncluir = has("cadastros.pessoas.incluir");
   const canAlterar = has("cadastros.pessoas.alterar");
   const canExcluir = has("cadastros.pessoas.excluir");
-  const pessoas = usePessoas();
-  const isLoading = usePessoasLoading();
+  // (1.1.13) A lista é paginada no servidor: a tabela manda página, busca,
+  // ordenação e filtros, e recebe só a página. Antes vinha a tabela inteira.
+  const versaoLista = useVersaoListaPessoas();
+  const buscarPagina = useCallback((q: ConsultaPagina) => listPessoasPagina({ data: q }), []);
+  const pagina = usePaginaServidor(buscarPagina, versaoLista);
   const navigate = useNavigate();
   const [busca, setBusca] = useState("");
   const [pageSize, setPageSize] = useState(50);
@@ -159,7 +164,7 @@ function PessoasListPage() {
                   {canAlterar && (
                     <DropdownMenuItem
                       onClick={() => {
-                        toggleStatus(p.id);
+                        toggleStatus(p.id, p.status);
                         toast.success(
                           p.status === "ATIVO" ? "Pessoa inativada." : "Pessoa ativada.",
                         );
@@ -202,22 +207,6 @@ function PessoasListPage() {
 
   if (!has("cadastros.pessoas.visualizar"))
     return <PermissionGuard permission="cadastros.pessoas.visualizar">{null}</PermissionGuard>;
-
-  if (isLoading) {
-    return (
-      <div className="space-y-4">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight title-gradient">
-            Pessoas / Clientes / Fornecedores
-          </h1>
-          <p className="text-xs text-muted-foreground">
-            Cadastro unificado de pessoas físicas e jurídicas.
-          </p>
-        </div>
-        <TableSkeleton columns={8} rows={6} />
-      </div>
-    );
-  }
 
   return (
     <div className="flex h-full flex-col gap-4">
@@ -270,7 +259,13 @@ function PessoasListPage() {
 
       <DataTable<Pessoa>
         gridId="pessoas"
-        rows={pessoas}
+        rows={pagina.resultado?.rows ?? []}
+        serverMode
+        serverTotal={pagina.resultado?.total ?? 0}
+        serverTotals={pagina.resultado?.totals}
+        serverLoading={pagina.carregando}
+        onServerChange={pagina.onServerChange}
+        onTotalizadasChange={pagina.onTotalizadasChange}
         columns={orderedColumns}
         search={busca}
         pageSize={pageSize}

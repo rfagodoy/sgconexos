@@ -3,7 +3,7 @@ import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ContratoForm } from "@/components/contratos/contrato-form";
 import { PermissionGuard } from "@/components/ui/permission-guard";
-import { useContrato } from "@/lib/contratos/store";
+import { useContrato, useContratoCarregando } from "@/lib/contratos/store";
 
 export const Route = createFileRoute("/_app/contratos/$id/editar")({
   head: () => ({ meta: [{ title: "Editar contrato — Gestão de Conexos" }] }),
@@ -17,6 +17,11 @@ export const Route = createFileRoute("/_app/contratos/$id/editar")({
 function EditarContratoPage() {
   const { id } = Route.useParams();
   const contrato = useContrato(id);
+  const carregando = useContratoCarregando(id);
+
+  if (!contrato && carregando) {
+    return <p className="text-sm text-muted-foreground">Carregando…</p>;
+  }
 
   if (!contrato) {
     return (

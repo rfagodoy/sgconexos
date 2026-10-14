@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { createFileRoute, useParams, useNavigate, Link } from "@tanstack/react-router";
 import { ArrowLeft, Pencil, Trash2, Power, PowerOff } from "lucide-react";
 import { useAuth } from "@/lib/auth";
@@ -21,7 +21,12 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { useProduto, deleteProduto, toggleStatusProduto } from "@/lib/produtos/store";
+import {
+  useProduto,
+  useProdutoCarregando,
+  deleteProduto,
+  toggleStatusProduto,
+} from "@/lib/produtos/store";
 import { fmtBRL, fmtCapitulos } from "@/lib/produtos/types";
 import {
   tiposObraStore,
@@ -29,8 +34,9 @@ import {
   orcamentoStore,
   origemDespesaStore,
 } from "@/lib/lookups/stores";
-import { usePessoas } from "@/lib/pessoas/store";
-import { useContratos } from "@/lib/contratos/store";
+import { pessoasByIds } from "@/lib/pessoas/actions";
+import { contratosByIds } from "@/lib/contratos/actions";
+import { useRegistrosPorIds } from "@/hooks/use-registros-por-ids";
 import { gerarConexosVenda } from "@/lib/conexos/store";
 import { Sparkles } from "lucide-react";
 
@@ -56,23 +62,35 @@ function ProdutoDetalhePage() {
   // que o servidor cobra em `substituirConexos`.
   const canGerarConexos = has("conexos.editar");
   const produto = useProduto(id);
+  const carregandoProduto = useProdutoCarregando(id);
   const navigate = useNavigate();
   const tiposObra = tiposObraStore.use();
   const funcoes = funcoesStore.use();
   const orcamentos = orcamentoStore.use();
   // Carrega "Origem da despesa" para preencher a coluna Origem ao gerar conexos.
   origemDespesaStore.use();
-  const pessoas = usePessoas();
-  const contratos = useContratos();
   const { user } = useAuth();
 
-  // Índices por id — evitam .find() linear sobre as listas inteiras (milhares
-  // de registros) a cada linha/render das tabelas de elenco/licenciamento.
-  const contratosById = useMemo(
-    () => new Map(contratos.map((c) => [c.id, c] as const)),
-    [contratos],
+  // (1.1.13) Só os contratos e as pessoas que ESTE produto cita. Antes a tela
+  // baixava todos os contratos e todas as pessoas para escrever meia dúzia de
+  // números e nomes.
+  const buscarContratos = useCallback((ids: string[]) => contratosByIds({ data: { ids } }), []);
+  const buscarPessoas = useCallback((ids: string[]) => pessoasByIds({ data: { ids } }), []);
+  const contratos = useRegistrosPorIds(
+    [
+      ...(produto?.elenco.map((e) => e.contratoId) ?? []),
+      ...(produto?.licenciamentos.map((l) => l.contratoId) ?? []),
+    ],
+    buscarContratos,
+    (c) => c.value,
   );
-  const pessoasById = useMemo(() => new Map(pessoas.map((p) => [p.id, p] as const)), [pessoas]);
+  const pessoas = useRegistrosPorIds(
+    produto?.elenco.map((e) => e.pessoaId) ?? [],
+    buscarPessoas,
+    (p) => p.value,
+  );
+  const numeroContrato = (id: string | undefined) =>
+    id ? contratos.porId.get(id)?.label : undefined;
   const funcoesById = useMemo(() => new Map(funcoes.map((f) => [f.id, f] as const)), [funcoes]);
   const orcamentosById = useMemo(
     () => new Map(orcamentos.map((o) => [o.id, o] as const)),
@@ -81,6 +99,10 @@ function ProdutoDetalhePage() {
 
   if (!has("produtos.visualizar"))
     return <PermissionGuard permission="produtos.visualizar">{null}</PermissionGuard>;
+
+  if (!produto && carregandoProduto) {
+    return <p className="text-sm text-muted-foreground">Carregando…</p>;
+  }
 
   if (!produto) {
     return (
@@ -100,19 +122,17 @@ function ProdutoDetalhePage() {
       id: "contrato",
       header: "Contrato",
       type: "text",
-      accessor: (e) => contratosById.get(e.contratoId)?.numeroContrato ?? "",
+      accessor: (e) => numeroContrato(e.contratoId) ?? "",
       width: 140,
       render: (e) => (
-        <span className="font-mono text-xs">
-          {contratosById.get(e.contratoId)?.numeroContrato ?? "—"}
-        </span>
+        <span className="font-mono text-xs">{numeroContrato(e.contratoId) ?? "—"}</span>
       ),
     },
     {
       id: "pessoa",
       header: "Pessoa",
       type: "text",
-      accessor: (e) => pessoasById.get(e.pessoaId)?.nome ?? "",
+      accessor: (e) => pessoas.porId.get(e.pessoaId)?.label ?? "",
       width: 220,
       grow: true,
     },
@@ -159,12 +179,10 @@ function ProdutoDetalhePage() {
       id: "contrato",
       header: "Contrato (Venda)",
       type: "text",
-      accessor: (l) => contratosById.get(l.contratoId ?? "")?.numeroContrato ?? "",
+      accessor: (l) => numeroContrato(l.contratoId) ?? "",
       width: 150,
       render: (l) => (
-        <span className="font-mono text-xs">
-          {contratosById.get(l.contratoId ?? "")?.numeroContrato ?? "—"}
-        </span>
+        <span className="font-mono text-xs">{numeroContrato(l.contratoId) ?? "—"}</span>
       ),
     },
     {
@@ -304,7 +322,7 @@ function ProdutoDetalhePage() {
             <Button
               variant="outline"
               onClick={() => {
-                toggleStatusProduto(produto.id);
+                toggleStatusProduto(produto.id, produto.status);
                 toast.success(
                   produto.status === "ATIVO" ? "Produto inativado." : "Produto ativado.",
                 );

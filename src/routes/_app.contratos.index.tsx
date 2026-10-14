@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Plus, Eye, Pencil, Trash2, Power, PowerOff, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -29,26 +29,25 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { RecordStatus } from "@/components/ui/status-badge";
-import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
 import { ViewsButton, useTableViews } from "@/components/ui/table-views";
 import { useColumnOrder } from "@/hooks/use-column-order";
 import { toast } from "@/lib/toast";
 import {
-  useContratos,
-  useContratosLoading,
+  useVersaoListaContratos,
   deleteContrato,
   toggleStatusContrato,
 } from "@/lib/contratos/store";
-import type { Contrato } from "@/lib/contratos/types";
+import { listContratosPagina } from "@/lib/contratos/actions";
+import type { ContratoLinha } from "@/lib/contratos/types";
 import { TIPO_CONTRATO_LABEL } from "@/lib/contratos/types";
-import { usePessoas } from "@/lib/pessoas/store";
+import type { ConsultaPagina } from "@/lib/cadastros/pagina";
+import { usePaginaServidor } from "@/hooks/use-pagina-servidor";
 import { moedasStore, paisesStore } from "@/lib/lookups/stores";
 import { cn } from "@/lib/utils";
 import { usePermissions } from "@/lib/auth/permissions";
 import { PermissionGuard } from "@/components/ui/permission-guard";
 import { IrmaosBadge } from "@/components/ui/irmaos-badge";
-import { agruparIrmaos } from "@/lib/irmaos";
 
 const fmtData = (iso: string) => iso.slice(0, 10).split("-").reverse().join("/");
 
@@ -71,17 +70,17 @@ function ContratosListPage() {
   const canIncluir = has("contratos.incluir");
   const canAlterar = has("contratos.alterar");
   const canExcluir = has("contratos.excluir");
-  const contratos = useContratos();
-  const isLoading = useContratosLoading();
-  const pessoas = usePessoas();
+  // (1.1.13) A lista é paginada no servidor, e os nomes dos envolvidos, a
+  // moeda e o país chegam resolvidos — antes esta tela baixava TODAS as
+  // pessoas só para escrever a coluna "Envolvidos".
+  const versaoLista = useVersaoListaContratos();
+  const buscarPagina = useCallback((q: ConsultaPagina) => listContratosPagina({ data: q }), []);
+  const pagina = usePaginaServidor(buscarPagina, versaoLista);
+  // As opções dos filtros de Moeda e País continuam vindo dos cadastros
+  // auxiliares (listas pequenas).
   const moedas = moedasStore.use();
   const paises = paisesStore.use();
   const navigate = useNavigate();
-
-  // Índices por id — evitam .find() linear por linha (roda a cada tecla da busca).
-  const pessoaById = useMemo(() => new Map(pessoas.map((p) => [p.id, p])), [pessoas]);
-  const moedaById = useMemo(() => new Map(moedas.map((m) => [m.id, m])), [moedas]);
-  const paisById = useMemo(() => new Map(paises.map((p) => [p.id, p])), [paises]);
   const [busca, setBusca] = useState("");
   const [pageSize, setPageSize] = useState(50);
   const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
@@ -89,24 +88,11 @@ function ContratosListPage() {
   const { views, saveView, deleteView } = useTableViews("contratos:views:v1");
 
   // Contratos com o mesmo número — e, no de serviços artísticos, a mesma
-  // contratada: é a identidade que a importação usa, e ela os separa quando os
-  // valores das linhas diferem. "RPCI" de 661 pessoas diferentes não são irmãos.
-  const irmaos = useMemo(
-    () =>
-      agruparIrmaos(contratos, (c) => {
-        const n = c.numeroContrato.trim().toLowerCase();
-        // "s/n" não é número: vários contratos diferentes o usam.
-        if (!n || /^s\s*\/?\s*n\.?(º|o)?$/.test(n) || n === "sn" || n === "-") return null;
-        const contratada =
-          c.tipoContrato === "SERVICOS_ARTISTICOS"
-            ? (c.partes.find((p) => p.papel === "CONTRATADA")?.pessoaId ?? "")
-            : "";
-        return `${c.tipoContrato}|${n}|${contratada}`;
-      }),
-    [contratos],
-  );
+  // contratada. O servidor manda os irmãos de cada contrato da página, com a
+  // mesma regra que antes rodava aqui sobre a tabela inteira.
+  const irmaos = pagina.resultado?.irmaos;
 
-  const columns = useMemo<ColumnDef<Contrato>[]>(
+  const columns = useMemo<ColumnDef<ContratoLinha>[]>(
     () => [
       {
         id: "numeroContrato",
@@ -126,15 +112,14 @@ function ContratosListPage() {
             </Link>
             <IrmaosBadge
               atual={c}
-              irmaos={irmaos.get(c.id)}
+              irmaos={irmaos?.[c.id]}
               rota="/contratos/$id"
               singular="contrato"
               descrever={(x) =>
                 [
                   x.dataAssinatura ? `assinado em ${fmtData(x.dataAssinatura)}` : "sem data",
                   x.numeroContratoSUse || x.numeroContratoSUseLicenciamento,
-                  pessoaById.get(x.partes.find((p) => p.papel === "CONTRATADA")?.pessoaId ?? "")
-                    ?.nome,
+                  x.contratadaNome,
                 ]
                   .filter(Boolean)
                   .join(" · ")
@@ -177,11 +162,7 @@ function ContratosListPage() {
         id: "envolvidos",
         header: "Envolvidos",
         type: "text",
-        accessor: (c) =>
-          c.partes
-            .map((p) => pessoaById.get(p.pessoaId)?.nome ?? "")
-            .filter(Boolean)
-            .join(", "),
+        accessor: (c) => c.envolvidos,
         width: 240,
         grow: true,
       },
@@ -210,7 +191,7 @@ function ContratosListPage() {
         id: "moeda",
         header: "Moeda",
         type: "enum",
-        accessor: (c) => moedaById.get(c.moedaId)?.codigo ?? "",
+        accessor: (c) => c.moedaCodigo,
         enumOptions: moedas.map((m) => m.codigo),
         width: 80,
       },
@@ -218,7 +199,7 @@ function ContratosListPage() {
         id: "paisOrigem",
         header: "País",
         type: "enum",
-        accessor: (c) => paisById.get(c.paisOrigemId ?? "")?.nome ?? "",
+        accessor: (c) => c.paisNome,
         enumOptions: paises.map((p) => p.nome),
         width: 120,
       },
@@ -261,7 +242,7 @@ function ContratosListPage() {
                 {canAlterar && (
                   <DropdownMenuItem
                     onClick={() => {
-                      toggleStatusContrato(c.id);
+                      toggleStatusContrato(c.id, c.status);
                       toast.success(
                         c.status === "ATIVO" ? "Contrato inativado." : "Contrato ativado.",
                       );
@@ -299,27 +280,13 @@ function ContratosListPage() {
     // desenhadas conforme a permissão, e sem elas a coluna não recalcularia se a
     // permissão mudasse dentro da sessão — o que passou a ser possível, já que
     // as permissões agora são relidas do banco a cada requisição.
-    [pessoaById, moedaById, paisById, moedas, paises, navigate, canAlterar, canExcluir, irmaos],
+    [moedas, paises, navigate, canAlterar, canExcluir, irmaos],
   );
 
   const { orderedColumns, handleColumnReorder } = useColumnOrder("contratos:col-order:v1", columns);
 
   if (!has("contratos.visualizar"))
     return <PermissionGuard permission="contratos.visualizar">{null}</PermissionGuard>;
-
-  if (isLoading) {
-    return (
-      <div className="space-y-4">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight title-gradient">Contratos</h1>
-          <p className="text-xs text-muted-foreground">
-            Gestão de contratos de venda e de serviços artísticos.
-          </p>
-        </div>
-        <TableSkeleton columns={10} rows={6} />
-      </div>
-    );
-  }
 
   return (
     <div className="flex h-full flex-col gap-4">
@@ -368,9 +335,15 @@ function ContratosListPage() {
         </div>
       </div>
 
-      <DataTable<Contrato>
+      <DataTable<ContratoLinha>
         gridId="contratos"
-        rows={contratos}
+        rows={pagina.resultado?.rows ?? []}
+        serverMode
+        serverTotal={pagina.resultado?.total ?? 0}
+        serverTotals={pagina.resultado?.totals}
+        serverLoading={pagina.carregando}
+        onServerChange={pagina.onServerChange}
+        onTotalizadasChange={pagina.onTotalizadasChange}
         columns={orderedColumns}
         search={busca}
         pageSize={pageSize}
