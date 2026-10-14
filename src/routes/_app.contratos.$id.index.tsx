@@ -5,9 +5,10 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { usePermissions } from "@/lib/auth/permissions";
 import { PermissionGuard } from "@/components/ui/permission-guard";
-import { useContrato } from "@/lib/contratos/store";
+import { useContrato, useContratoCarregando } from "@/lib/contratos/store";
 import { TIPO_CONTRATO_LABEL, PAPEL_LABEL, fmtMoney, fmtPct } from "@/lib/contratos/types";
-import { usePessoas } from "@/lib/pessoas/store";
+import { pessoaCardsByIds } from "@/lib/pessoas/actions";
+import { useRegistrosPorIds } from "@/hooks/use-registros-por-ids";
 import { TIPO_CADASTRO_BADGE } from "@/lib/pessoas/types";
 import { moedasStore, paisesStore, indicesReajusteStore } from "@/lib/lookups/stores";
 
@@ -15,6 +16,8 @@ export const Route = createFileRoute("/_app/contratos/$id/")({
   head: () => ({ meta: [{ title: "Contrato — Gestão de Conexos" }] }),
   component: ContratoDetailPage,
 });
+
+const buscarCartoesPessoa = (ids: string[]) => pessoaCardsByIds({ data: { ids } });
 
 function fmtDate(d?: string) {
   if (!d) return "—";
@@ -27,13 +30,23 @@ function ContratoDetailPage() {
   const { has } = usePermissions();
   const canAlterar = has("contratos.alterar");
   const contrato = useContrato(id);
-  const pessoas = usePessoas();
+  const carregandoContrato = useContratoCarregando(id);
+  // (1.1.13) Só as pessoas que são partes deste contrato — antes vinham todas.
+  const pessoas = useRegistrosPorIds(
+    contrato?.partes.map((p) => p.pessoaId) ?? [],
+    buscarCartoesPessoa,
+    (p) => p.id,
+  );
   const moedas = moedasStore.use();
   const paises = paisesStore.use();
   const indices = indicesReajusteStore.use();
 
   if (!has("contratos.visualizar"))
     return <PermissionGuard permission="contratos.visualizar">{null}</PermissionGuard>;
+
+  if (!contrato && carregandoContrato) {
+    return <p className="text-sm text-muted-foreground">Carregando…</p>;
+  }
 
   if (!contrato) {
     return (
@@ -142,14 +155,16 @@ function ContratoDetailPage() {
             <p className="text-sm text-muted-foreground">Nenhum envolvido.</p>
           )}
           {contrato.partes.map((p, i) => {
-            const pessoa = pessoas.find((x) => x.id === p.pessoaId);
+            const pessoa = pessoas.porId.get(p.pessoaId);
             return (
               <div
                 key={`${p.pessoaId}-${i}`}
                 className="flex items-center justify-between gap-3 rounded-md border bg-background p-3"
               >
                 <div className="min-w-0">
-                  <p className="font-medium truncate">{pessoa?.nome ?? "(pessoa removida)"}</p>
+                  <p className="font-medium truncate">
+                    {pessoa?.nome ?? (pessoas.carregando ? "…" : "(pessoa removida)")}
+                  </p>
                   {pessoa && (
                     <p className="text-xs text-muted-foreground">
                       <Badge variant="outline" className="mr-2">

@@ -31,7 +31,7 @@ import {
 import { toast } from "@/lib/toast";
 import { usePermissions } from "@/lib/auth/permissions";
 import { PermissionGuard } from "@/components/ui/permission-guard";
-import { usePessoa, deletePessoa, toggleStatus } from "@/lib/pessoas/store";
+import { usePessoa, usePessoaCarregando, deletePessoa, toggleStatus } from "@/lib/pessoas/store";
 import { TIPO_CADASTRO_LABEL, getDocumento } from "@/lib/pessoas/types";
 
 export const Route = createFileRoute("/_app/cadastros/pessoas/$id/")({
@@ -45,11 +45,16 @@ function PessoaDetailPage() {
   const canAlterar = has("cadastros.pessoas.alterar");
   const canExcluir = has("cadastros.pessoas.excluir");
   const pessoa = usePessoa(id);
+  const carregando = usePessoaCarregando(id);
   const navigate = useNavigate();
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   if (!has("cadastros.pessoas.visualizar"))
     return <PermissionGuard permission="cadastros.pessoas.visualizar">{null}</PermissionGuard>;
+
+  if (!pessoa && carregando) {
+    return <p className="text-sm text-muted-foreground">Carregando…</p>;
+  }
 
   if (!pessoa) {
     return (
@@ -95,7 +100,7 @@ function PessoaDetailPage() {
             <Button
               variant="outline"
               onClick={() => {
-                toggleStatus(pessoa.id);
+                toggleStatus(pessoa.id, pessoa.status);
                 toast.success(pessoa.status === "ATIVO" ? "Pessoa inativada." : "Pessoa ativada.");
               }}
             >

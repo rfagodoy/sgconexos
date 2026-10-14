@@ -9,8 +9,26 @@ import {
   bulkInsertRows,
   type BulkColumn,
 } from "@/db/client";
-import type { Contrato, ParteContratoPapel, TipoContrato, StatusContrato } from "./types";
+import {
+  TIPO_CONTRATO_LABEL,
+  type Contrato,
+  type ContratoLinha,
+  type IrmaoContrato,
+  type ParteContratoPapel,
+  type TipoContrato,
+  type StatusContrato,
+} from "./types";
 import { exigirPermissao } from "@/lib/auth/sessao";
+import { consultaPaginaSchema, type PaginaCadastro } from "@/lib/cadastros/pagina";
+import {
+  consultarPagina,
+  dataComoTela,
+  listaJson,
+  rotuloDeCodigo,
+  type DefinicaoLista,
+} from "@/lib/cadastros/pagina-sql";
+import { ParamBag } from "@/lib/conexos/filter-sql";
+import { agruparIrmaos } from "@/lib/irmaos";
 
 /** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
 function escapeLike(s: string): string {
@@ -313,23 +331,187 @@ const PARTE_BULK: BulkColumn[] = PARTE_INSERT_COLS.map((name) => ({
 
 // ─── Server functions ─────────────────────────────────────────────────────────
 
-export const listContratos = createServerFn({ method: "GET" }).handler(async () => {
-  await exigirPermissao("contratos.visualizar");
-  const [contratoRows, partesRows] = await Promise.all([
-    query<ContratoRow>(`SELECT ${CONTRATO_COLS} FROM contratos ORDER BY numero_contrato`),
-    query<ParteRow & { contratoId: string }>(
-      `SELECT contrato_id AS contratoId, pessoa_id AS pessoaId, papel FROM contrato_partes`,
-    ),
-  ]);
-  // Agrupa partes por contratoId uma vez (O(n)), evitando .filter() por contrato.
-  const partesByContrato = new Map<string, ParteRow[]>();
-  for (const p of partesRows) {
-    const arr = partesByContrato.get(p.contratoId);
-    if (arr) arr.push(p);
-    else partesByContrato.set(p.contratoId, [p]);
-  }
-  return contratoRows.map((c) => mapContrato(c, partesByContrato.get(c.id) ?? []));
-});
+// ─── Lista paginada no servidor (1.1.13) ─────────────────────────────────────
+//
+// Substitui `listContratos`, que devolvia todos os contratos com todas as
+// partes — e obrigava a tela a baixar TODAS as pessoas só para escrever os
+// nomes da coluna "Envolvidos". Os nomes, a moeda e o país vêm resolvidos aqui.
+
+/**
+ * Nomes das partes separados por vírgula. FOR XML PATH, e não STRING_AGG: o
+ * sistema exige SQL Server 2016, e STRING_AGG só existe a partir do 2017. O
+ * `.value(...)` desfaz o escape de XML (um "&" no nome voltaria "&amp;").
+ */
+const ENVOLVIDOS_SQL = `stuff((SELECT N', ' + pe.nome
+      FROM contrato_partes cp JOIN pessoas pe ON pe.id = cp.pessoa_id
+     WHERE cp.contrato_id = c.id
+     ORDER BY cp.id
+       FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, N'')`;
+
+const LISTA_CONTRATOS: DefinicaoLista = {
+  from: `contratos c
+    LEFT JOIN moedas m ON m.id = c.moeda_id
+    LEFT JOIN paises pa ON pa.id = c.pais_origem_id`,
+  colunas: {
+    numeroContrato: { sql: "c.numero_contrato", tipo: "text" },
+    numeroSUse: {
+      sql: "coalesce(nullif(c.numero_contrato_suse, ''), nullif(c.numero_contrato_suse_licenciamento, ''))",
+      tipo: "text",
+    },
+    tipoContrato: { sql: rotuloDeCodigo("c.tipo_contrato", TIPO_CONTRATO_LABEL), tipo: "enum" },
+    envolvidos: { sql: ENVOLVIDOS_SQL, tipo: "text" },
+    inicioVigencia: { sql: "c.inicio_vigencia", tipo: "date" },
+    terminoVigencia: { sql: "c.termino_vigencia", tipo: "date" },
+    dataAssinatura: { sql: "c.data_assinatura", tipo: "date" },
+    moeda: { sql: "m.codigo", tipo: "enum" },
+    paisOrigem: { sql: "pa.nome", tipo: "enum" },
+    status: { sql: "c.status", tipo: "enum" },
+  },
+  busca: [
+    "c.numero_contrato",
+    "c.numero_contrato_suse",
+    "c.numero_contrato_suse_licenciamento",
+    rotuloDeCodigo("c.tipo_contrato", TIPO_CONTRATO_LABEL),
+    "m.codigo",
+    "pa.nome",
+    "c.status",
+    dataComoTela("c.inicio_vigencia"),
+    dataComoTela("c.termino_vigencia"),
+    dataComoTela("c.data_assinatura"),
+  ],
+  // Os envolvidos entram na busca por EXISTS, não pela lista montada: montar a
+  // string de cada contrato só para testar um LIKE custaria uma subconsulta
+  // com FOR XML por linha da tabela.
+  buscaCondicoes: [
+    (p) => `exists (SELECT 1 FROM contrato_partes cp JOIN pessoas pe ON pe.id = cp.pessoa_id
+                     WHERE cp.contrato_id = c.id AND lower(pe.nome) like ${p} escape '\\')`,
+  ],
+  ordemPadrao: "c.numero_contrato",
+  desempate: "c.id",
+};
+
+const CONTRATADA_SQL = `(SELECT TOP (1) cp.pessoa_id FROM contrato_partes cp
+                          WHERE cp.contrato_id = c.id AND cp.papel = 'CONTRATADA')`;
+
+const CONTRATO_LINHA_COLS = `c.id, c.tipo_contrato AS tipoContrato, c.numero_contrato AS numeroContrato,
+       c.numero_contrato_suse AS numeroContratoSUse,
+       c.numero_contrato_suse_licenciamento AS numeroContratoSUseLicenciamento,
+       ${ENVOLVIDOS_SQL} AS envolvidos,
+       c.inicio_vigencia AS inicioVigencia, c.termino_vigencia AS terminoVigencia,
+       c.data_assinatura AS dataAssinatura, m.codigo AS moedaCodigo, pa.nome AS paisNome,
+       c.status, c.criado_em AS criadoEm, ${CONTRATADA_SQL} AS contratadaId`;
+
+/**
+ * Chave dos "irmãos" — a MESMA da lista antiga: número aparado e, no de
+ * serviços artísticos, a contratada. "RPCI" de 661 pessoas diferentes não são
+ * irmãos, e "s/n" não é número (vários contratos diferentes o usam).
+ */
+function chaveIrmaoContrato(c: {
+  tipoContrato: string;
+  numeroContrato: string;
+  contratadaId: string | null;
+}): string | null {
+  const n = c.numeroContrato.trim().toLowerCase();
+  if (!n || /^s\s*\/?\s*n\.?(º|o)?$/.test(n) || n === "sn" || n === "-") return null;
+  const contratada = c.tipoContrato === "SERVICOS_ARTISTICOS" ? (c.contratadaId ?? "") : "";
+  return `${c.tipoContrato}|${n}|${contratada}`;
+}
+
+export const listContratosPagina = createServerFn({ method: "POST" })
+  .validator(consultaPaginaSchema)
+  .handler(
+    async ({
+      data,
+    }): Promise<PaginaCadastro<ContratoLinha> & { irmaos: Record<string, IrmaoContrato[]> }> => {
+      await exigirPermissao("contratos.visualizar");
+      type Linha = {
+        id: string;
+        tipoContrato: TipoContrato;
+        numeroContrato: string;
+        numeroContratoSUse: string | null;
+        numeroContratoSUseLicenciamento: string | null;
+        envolvidos: string | null;
+        inicioVigencia: string;
+        terminoVigencia: string;
+        dataAssinatura: string;
+        moedaCodigo: string | null;
+        paisNome: string | null;
+        status: StatusContrato;
+        criadoEm: Date;
+        contratadaId: string | null;
+      };
+      const pagina = await consultarPagina<Linha>(LISTA_CONTRATOS, CONTRATO_LINHA_COLS, data);
+      const rows: ContratoLinha[] = pagina.rows.map((r) => ({
+        id: r.id,
+        tipoContrato: r.tipoContrato,
+        numeroContrato: r.numeroContrato,
+        numeroContratoSUse: r.numeroContratoSUse ?? undefined,
+        numeroContratoSUseLicenciamento: r.numeroContratoSUseLicenciamento ?? undefined,
+        envolvidos: r.envolvidos ?? "",
+        inicioVigencia: r.inicioVigencia,
+        terminoVigencia: r.terminoVigencia,
+        dataAssinatura: r.dataAssinatura,
+        moedaCodigo: r.moedaCodigo ?? "",
+        paisNome: r.paisNome ?? "",
+        status: r.status,
+        criadoEm: r.criadoEm.toISOString(),
+      }));
+
+      // Irmãos: só os números da página são procurados; o agrupamento final é
+      // o de sempre, em TS, com a chave exata.
+      const numeros = [
+        ...new Set(
+          pagina.rows
+            .filter((r) => chaveIrmaoContrato(r))
+            .map((r) => r.numeroContrato.trim().toLowerCase()),
+        ),
+      ];
+      const irmaos: Record<string, IrmaoContrato[]> = {};
+      if (numeros.length) {
+        const bag = new ParamBag();
+        const candidatos = await query<{
+          id: string;
+          tipoContrato: string;
+          numeroContrato: string;
+          criadoEm: Date;
+          dataAssinatura: string;
+          numeroContratoSUse: string | null;
+          numeroContratoSUseLicenciamento: string | null;
+          contratadaId: string | null;
+          contratadaNome: string | null;
+        }>(
+          `SELECT c.id, c.tipo_contrato AS tipoContrato, c.numero_contrato AS numeroContrato,
+                  c.criado_em AS criadoEm, c.data_assinatura AS dataAssinatura,
+                  c.numero_contrato_suse AS numeroContratoSUse,
+                  c.numero_contrato_suse_licenciamento AS numeroContratoSUseLicenciamento,
+                  ct.pessoa_id AS contratadaId, pe.nome AS contratadaNome
+             FROM contratos c
+             OUTER APPLY (SELECT TOP (1) cp.pessoa_id FROM contrato_partes cp
+                           WHERE cp.contrato_id = c.id AND cp.papel = 'CONTRATADA') ct
+             LEFT JOIN pessoas pe ON pe.id = ct.pessoa_id
+            WHERE lower(ltrim(rtrim(c.numero_contrato))) IN ${listaJson(bag, numeros)}`,
+          bag.params,
+        );
+        const grupos = agruparIrmaos(
+          candidatos.map((c) => ({ ...c, criadoEm: c.criadoEm.toISOString() })),
+          chaveIrmaoContrato,
+        );
+        for (const r of rows) {
+          const g = grupos.get(r.id);
+          if (g)
+            irmaos[r.id] = g.map((c) => ({
+              id: c.id,
+              criadoEm: c.criadoEm,
+              dataAssinatura: c.dataAssinatura,
+              numeroContratoSUse: c.numeroContratoSUse ?? undefined,
+              numeroContratoSUseLicenciamento: c.numeroContratoSUseLicenciamento ?? undefined,
+              contratadaNome: c.contratadaNome ?? undefined,
+            }));
+        }
+      }
+      return { ...pagina, rows, irmaos };
+    },
+  );
 
 export const getContratoById = createServerFn({ method: "GET" })
   .validator(idSchema)

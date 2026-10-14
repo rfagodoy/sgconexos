@@ -1,68 +1,33 @@
-import { useSyncExternalStore } from "react";
 import { toast } from "@/lib/toast";
 import type { Contrato } from "./types";
-import { listContratos, upsertContrato, deleteContratoById } from "./actions";
+import {
+  getContratoById,
+  upsertContrato,
+  deleteContratoById,
+  updateContratoFields,
+} from "./actions";
+import { criarCacheRegistros } from "@/lib/cadastros/cache-registros";
 
-let items: Contrato[] = [];
-let initialized = false;
-let loading = true;
-const listeners = new Set<() => void>();
-
-function notify() {
-  listeners.forEach((l) => l());
-}
-
-function subscribe(cb: () => void) {
-  listeners.add(cb);
-  return () => listeners.delete(cb);
-}
+// (1.1.13) O store deixou de ser a tabela inteira: guarda só os contratos que
+// alguém abriu, cada um buscado pelo id. A lista é paginada no servidor
+// (`listContratosPagina`). Ver `@/lib/cadastros/cache-registros`.
+const cache = criarCacheRegistros<Contrato>("contratos", (id) => getContratoById({ data: { id } }));
 
 /** Marca o cache como velho sem recarregar. Ver `invalidarProdutos`. */
 export function invalidarContratos(): void {
-  initialized = false;
-  loading = true;
+  cache.invalidar();
 }
 
-async function initFromDB() {
-  if (initialized) return;
-  initialized = true;
-  try {
-    const dbItems = await listContratos();
-    items = dbItems;
-  } catch (err) {
-    console.error("[contratos] failed to load from DB:", err);
-    initialized = false;
-  } finally {
-    loading = false;
-    notify();
-  }
-}
-
-export function useContratos(): Contrato[] {
-  if (typeof window !== "undefined") {
-    initFromDB();
-  }
-  return useSyncExternalStore(
-    subscribe,
-    () => items,
-    () => [],
-  );
-}
-
-export function useContratosLoading(): boolean {
-  if (typeof window !== "undefined") {
-    initFromDB();
-  }
-  return useSyncExternalStore(
-    subscribe,
-    () => loading,
-    () => true,
-  );
-}
+/** Muda a cada gravação feita por aqui — a lista paginada recarrega com ela. */
+export const useVersaoListaContratos = cache.useVersaoLista;
 
 export function useContrato(id: string | undefined): Contrato | undefined {
-  const list = useContratos();
-  return id ? list.find((c) => c.id === id) : undefined;
+  return cache.useRegistro(id);
+}
+
+/** `true` enquanto o contrato ainda não chegou do servidor (evita o "não encontrado" piscando). */
+export function useContratoCarregando(id: string | undefined): boolean {
+  return cache.useCarregando(id);
 }
 
 export function createContrato(
@@ -75,54 +40,61 @@ export function createContrato(
     criadoEm: now,
     atualizadoEm: now,
   };
-  items = [c, ...items];
-  notify();
-  upsertContrato({ data: c }).catch(() => {
-    items = items.filter((x) => x.id !== c.id);
-    notify();
-  });
+  cache.gravarLocal(c);
+  upsertContrato({ data: c })
+    .catch(() => cache.removerLocal(c.id))
+    .finally(cache.listaMudou);
   return c;
 }
 
 export function updateContrato(id: string, patch: Partial<Contrato>): Contrato | undefined {
-  const original = items.find((c) => c.id === id);
-  let updated: Contrato | undefined;
-  items = items.map((c) => {
-    if (c.id !== id) return c;
-    updated = { ...c, ...patch, id: c.id, atualizadoEm: new Date().toISOString() };
-    return updated;
-  });
-  notify();
-  if (updated) {
-    upsertContrato({ data: updated }).catch((e) => {
+  const original = cache.obter(id);
+  if (!original) {
+    // O upsert precisa do objeto inteiro (com as partes). Sem o registro em
+    // cache, gravar só o patch apagaria o resto — melhor avisar do que perder.
+    console.error(`[contratos] ${id} não está carregado; alteração não enviada`);
+    toast.error("Não foi possível salvar: recarregue a página e tente de novo.");
+    return undefined;
+  }
+  const updated: Contrato = { ...original, ...patch, id, atualizadoEm: new Date().toISOString() };
+  cache.gravarLocal(updated);
+  upsertContrato({ data: updated })
+    .catch((e) => {
       console.error(`[contratos] falha ao gravar ${id}`, e);
       // Reverte o otimismo: sem isto o usuário via o dado "salvo" que não gravou.
-      if (original) {
-        items = items.map((c) => (c.id === id ? original : c));
-        notify();
-      }
+      cache.gravarLocal(original);
       toast.error("Não foi possível salvar o contrato. A alteração foi revertida.");
-    });
-  }
+    })
+    .finally(cache.listaMudou);
   return updated;
 }
 
 export function deleteContrato(id: string): void {
-  const backup = items.find((c) => c.id === id);
-  items = items.filter((c) => c.id !== id);
-  notify();
-  deleteContratoById({ data: { id } }).catch((e) => {
-    console.error(`[contratos] falha ao excluir ${id}`, e);
-    if (backup) {
-      items = [...items, backup];
-      notify();
-    }
-    toast.error("Não foi possível excluir o contrato. Ele foi mantido.");
-  });
+  const backup = cache.obter(id);
+  cache.removerLocal(id);
+  deleteContratoById({ data: { id } })
+    .catch((e) => {
+      console.error(`[contratos] falha ao excluir ${id}`, e);
+      if (backup) cache.gravarLocal(backup);
+      toast.error("Não foi possível excluir o contrato. Ele foi mantido.");
+    })
+    .finally(cache.listaMudou);
 }
 
-export function toggleStatusContrato(id: string): void {
-  const c = items.find((x) => x.id === id);
-  if (!c) return;
-  updateContrato(id, { status: c.status === "ATIVO" ? "INATIVO" : "ATIVO" });
+/**
+ * Ativa/inativa. Recebe o status ATUAL porque, na lista paginada, a linha não
+ * está no cache — e grava só o campo (`updateContratoFields`), sem reescrever
+ * as partes. Mesma permissão do botão: `contratos.alterar`.
+ */
+export function toggleStatusContrato(id: string, statusAtual: Contrato["status"]): void {
+  const status: Contrato["status"] = statusAtual === "ATIVO" ? "INATIVO" : "ATIVO";
+  const original = cache.obter(id);
+  if (original) cache.gravarLocal({ ...original, status, atualizadoEm: new Date().toISOString() });
+  updateContratoFields({ data: { id, patch: { status } } })
+    .catch((e) => {
+      console.error(`[contratos] falha ao alterar o status de ${id}`, e);
+      if (original) cache.gravarLocal(original);
+      toast.error("Não foi possível alterar o status do contrato.");
+    })
+    .finally(cache.listaMudou);
 }

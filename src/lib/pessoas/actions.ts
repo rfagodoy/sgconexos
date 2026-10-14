@@ -1,8 +1,15 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, queryOne, execute, bulkInsertRows, type BulkColumn } from "@/db/client";
-import type { Pessoa } from "./types";
+import { TIPO_CADASTRO_BADGE, type Pessoa } from "./types";
 import { exigirPermissao } from "@/lib/auth/sessao";
+import { consultaPaginaSchema, type PaginaCadastro } from "@/lib/cadastros/pagina";
+import {
+  consultarPagina,
+  dataComoTela,
+  rotuloDeCodigo,
+  type DefinicaoLista,
+} from "@/lib/cadastros/pagina-sql";
 
 /** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
 function escapeLike(s: string): string {
@@ -175,11 +182,57 @@ const PESSOA_BULK: BulkColumn[] = PESSOA_INSERT_COLS.map((name) => ({
 
 // ─── Server functions ─────────────────────────────────────────────────────────
 
-export const listPessoas = createServerFn({ method: "GET" }).handler(async () => {
-  await exigirPermissao("cadastros.pessoas.visualizar");
-  const rows = await query<PessoaRow>(`SELECT ${PESSOA_COLS} FROM pessoas ORDER BY nome`);
-  return rows.map(mapRow);
-});
+// Lista paginada no servidor (1.1.13). Substitui `listPessoas`, que devolvia a
+// tabela inteira — 5,9 MB com 200 mil conexos importados, a cada visita à tela.
+const LISTA_PESSOAS: DefinicaoLista = (() => {
+  const documento = `(case p.tipo_cadastro
+      when 'PF_BRASILEIRA' then 'CPF ' + nullif(p.cpf, '')
+      when 'PJ_BRASILEIRA' then 'CNPJ ' + nullif(p.cnpj, '')
+      else 'ID ' + nullif(p.numero_identificacao, '') end)`;
+  const tipo = rotuloDeCodigo("p.tipo_cadastro", TIPO_CADASTRO_BADGE);
+  return {
+    from: "pessoas p",
+    colunas: {
+      nome: { sql: "p.nome", tipo: "text" },
+      tipoCadastro: { sql: tipo, tipo: "enum" },
+      documento: { sql: documento, tipo: "text" },
+      codigoSap: { sql: "p.codigo_sap", tipo: "text" },
+      email: { sql: "p.email", tipo: "text" },
+      dataNascimento: { sql: "p.data_nascimento", tipo: "date" },
+      status: { sql: "p.status", tipo: "enum" },
+    },
+    busca: [
+      "p.nome",
+      documento,
+      "p.codigo_sap",
+      "p.email",
+      tipo,
+      "p.status",
+      dataComoTela("p.data_nascimento"),
+    ],
+    ordemPadrao: "p.nome",
+    desempate: "p.id",
+  };
+})();
+
+export const listPessoasPagina = createServerFn({ method: "POST" })
+  .validator(consultaPaginaSchema)
+  .handler(async ({ data }): Promise<PaginaCadastro<Pessoa>> => {
+    await exigirPermissao("cadastros.pessoas.visualizar");
+    const pagina = await consultarPagina<PessoaRow>(LISTA_PESSOAS, PESSOA_COLS, data);
+    return { ...pagina, rows: pagina.rows.map(mapRow) };
+  });
+
+/** Uma pessoa por id — o detalhe e o formulário não precisam da tabela inteira. */
+export const getPessoaById = createServerFn({ method: "GET" })
+  .validator(idSchema)
+  .handler(async ({ data }) => {
+    await exigirPermissao("cadastros.pessoas.visualizar");
+    const row = await queryOne<PessoaRow>(`SELECT ${PESSOA_COLS} FROM pessoas WHERE id = @p0`, [
+      data.id,
+    ]);
+    return row ? mapRow(row) : null;
+  });
 
 // ─── Busca server-side para comboboxes (não carrega a base inteira) ────────────
 
