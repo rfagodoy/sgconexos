@@ -1068,23 +1068,3 @@ export interface PlanilhaDeInconsistencias {
   }>;
   itens: Inconsistencia[];
 }
-
-/**
- * Dados da planilha de inconsistências, inteiros em memória — SÓ para os
- * scripts de verificação, que conferem linha a linha em cargas pequenas.
- *
- * A tela não passa por aqui desde a 1.1.13: a planilha é gerada no servidor,
- * em lotes, por `gravarPlanilhaInconsistencias` (rota em
- * `rota-inconsistencias.ts`). Devolver tudo de uma vez foi o que estourou com
- * a carga de 148.784 linhas do cliente ("Invalid string length").
- */
-export async function montarDadosInconsistencias(
-  importId: string,
-): Promise<PlanilhaDeInconsistencias> {
-  const { prepararInconsistencias, lotesDeLinhasMarcadas } =
-    await import("./planilha-inconsistencias");
-  const p = await prepararInconsistencias(importId);
-  const linhas: PlanilhaDeInconsistencias["linhas"] = [];
-  for await (const lote of lotesDeLinhasMarcadas(importId, p)) linhas.push(...lote);
-  return { arquivo: p.arquivo, colunas: p.colunas, linhas, itens: p.itens };
-}

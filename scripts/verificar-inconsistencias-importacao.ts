@@ -21,7 +21,7 @@ import { tmpdir } from "node:os";
 import { execute, getPool, query } from "../src/db/client";
 import { lerPlanilhaParaStaging } from "../src/lib/conexos/import-streaming";
 import { verificarAntesDeAplicar } from "../src/lib/conexos/import-preflight";
-import { montarDadosInconsistencias } from "../src/lib/conexos/import-actions";
+import { montarDadosInconsistencias } from "../src/lib/conexos/planilha-inconsistencias";
 import { gravarPlanilhaInconsistencias } from "../src/lib/conexos/planilha-inconsistencias";
 import { unlink } from "node:fs/promises";
 

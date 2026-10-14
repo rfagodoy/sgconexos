@@ -155,6 +155,25 @@ export async function* lotesDeLinhasMarcadas(
 }
 
 /**
+ * Dados da planilha de inconsistências, inteiros em memória — SÓ para os
+ * scripts de verificação, que conferem linha a linha em cargas pequenas.
+ *
+ * A tela não passa por aqui: a planilha é gerada em lotes por
+ * `gravarPlanilhaInconsistencias` (rota em `rota-inconsistencias.ts`).
+ * Devolver tudo de uma vez foi o que estourou com a carga de 148.784 linhas
+ * do cliente ("Invalid string length"). Mora aqui, e não em
+ * `import-actions.ts`, porque aquele arquivo também vai para o navegador.
+ */
+export async function montarDadosInconsistencias(
+  importId: string,
+): Promise<PlanilhaDeInconsistencias> {
+  const p = await prepararInconsistencias(importId);
+  const linhas: Linha[] = [];
+  for await (const lote of lotesDeLinhasMarcadas(importId, p)) linhas.push(...lote);
+  return { arquivo: p.arquivo, colunas: p.colunas, linhas, itens: p.itens };
+}
+
+/**
  * O valor da célula como ele era no arquivo: o staging guarda TEXTO, e a
  * célula numérica ou de data do Excel precisa voltar a ser número ou data —
  * senão a planilha "idêntica" teria números alinhados como texto.

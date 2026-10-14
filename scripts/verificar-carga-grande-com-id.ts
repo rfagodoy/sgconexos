@@ -64,10 +64,10 @@ async function limpar() {
         or produto_id in (select id from produtos where titulo like '${PREFIXO}%')`,
     [BASE_ID, BASE_ID + N + 10],
   );
-  await execute(
-    `delete from conexos_excluidos where id_numerico between @p0 and @p1`,
-    [BASE_ID, BASE_ID + N + 10],
-  ).catch(() => {});
+  await execute(`delete from conexos_excluidos where id_numerico between @p0 and @p1`, [
+    BASE_ID,
+    BASE_ID + N + 10,
+  ]).catch(() => {});
   await execute(
     `delete from elenco_items where produto_id in (select id from produtos where titulo like '${PREFIXO}%')`,
   );
@@ -133,7 +133,11 @@ async function main() {
   console.log(`  aplicada (${s()}); andamento por lote: ${lotes.join(", ")}`);
 
   console.log("\nResultado:");
-  diga(conexos.criados === N - 1, "cria TODAS as linhas menos a do ID repetido", `${conexos.criados}`);
+  diga(
+    conexos.criados === N - 1,
+    "cria TODAS as linhas menos a do ID repetido",
+    `${conexos.criados}`,
+  );
   diga(conexos.ignorados === 1, "recusa a linha do ID repetido", `${conexos.ignorados}`);
   const [{ n }] = [
     (await queryOne<{ n: number }>(

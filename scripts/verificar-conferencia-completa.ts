@@ -28,7 +28,7 @@ import { tmpdir } from "node:os";
 import { execute, getPool, query } from "../src/db/client";
 import { lerPlanilhaParaStaging } from "../src/lib/conexos/import-streaming";
 import { verificarAntesDeAplicar } from "../src/lib/conexos/import-preflight";
-import { montarDadosInconsistencias } from "../src/lib/conexos/import-actions";
+import { montarDadosInconsistencias } from "../src/lib/conexos/planilha-inconsistencias";
 import { SQL_FILTROS_CERTOS } from "../src/lib/conexos/import-inconsistencias";
 import { decimalDaPlanilha, parseDateISO } from "../src/lib/conexos/import";
 import { escreverWorkbook } from "../src/lib/conexos/export-xlsx";
