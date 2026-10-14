@@ -68,6 +68,15 @@ export function rotuloDeCodigo(e: string, rotulos: Record<string, string>): stri
   return `(case ${e} ${ramos} else ${e} end)`;
 }
 
+/**
+ * A coluna pelo id que veio da tela — só as PRÓPRIAS do mapa. Um id como
+ * "constructor" acharia a propriedade herdada do objeto e a consulta montaria
+ * `undefined` no lugar da expressão.
+ */
+function colunaDe(def: DefinicaoLista, id: string): ColunaCadastro | undefined {
+  return Object.hasOwn(def.colunas, id) ? def.colunas[id] : undefined;
+}
+
 const EH_TEXTO = (t: ColType) => t === "text" || t === "enum";
 const EH_NUMERO = (t: ColType) => t === "number" || t === "money" || t === "percent";
 
@@ -127,7 +136,7 @@ export async function consultarPagina<R>(
     if (ou.length) conds.push(`(${ou.join(" or ")})`);
   }
   for (const [colId, fv] of Object.entries(q.filters)) {
-    const col = def.colunas[colId];
+    const col = colunaDe(def, colId);
     if (!fv || !col) continue;
     const cond = buildColumnFilter(col.sql, col.tipo, fv as FilterValue, bag);
     if (cond) conds.push(cond);
@@ -137,7 +146,7 @@ export async function consultarPagina<R>(
 
   // ORDER BY com "vazios por último", como a ordenação da tela antiga (e a de
   // Conexos). T-SQL não tem NULLS LAST.
-  const col = q.sort ? def.colunas[q.sort.id] : undefined;
+  const col = q.sort ? colunaDe(def, q.sort.id) : undefined;
   const ordem = col
     ? `case when (${col.sql}) is null then 1 else 0 end, ${col.sql} ${q.sort!.dir === "desc" ? "desc" : "asc"}, ${def.desempate}`
     : `${def.ordemPadrao}, ${def.desempate}`;
@@ -146,7 +155,7 @@ export async function consultarPagina<R>(
   const pFetch = `@p${whereParams.length + 1}`;
 
   const pedidos = Object.entries(q.totalizadores).filter(([id, ag]) => {
-    const c = def.colunas[id];
+    const c = colunaDe(def, id);
     return c && agregadoCabe(ag, c.tipo);
   });
 
