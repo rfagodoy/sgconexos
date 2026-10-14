@@ -66,6 +66,35 @@ export interface Produto {
   atualizadoEm: string;
 }
 
+/**
+ * Linha da LISTA de produtos (1.1.13): só o que a tabela mostra, sem elenco,
+ * licenciamentos e reexibições. A lista antiga trazia os filhos de todos os
+ * produtos — 4 consultas sem WHERE, 46 MB com 200 mil conexos.
+ */
+export interface ProdutoLinha {
+  id: string;
+  titulo: string;
+  tipoObraId?: string;
+  /** Nome do tipo de obra, já resolvido no servidor (é por ele que se filtra e ordena). */
+  tipoObraNome: string;
+  numeroCapitulos: number;
+  dataInicioGravacao: string;
+  dataFimGravacao: string;
+  dataInicioExibicao: string;
+  dataFimExibicao: string;
+  status: StatusProduto;
+  criadoEm: string;
+}
+
+/** Obra de mesmo título que uma da página — o que o indicador "1 de N" descreve. */
+export interface IrmaoProduto {
+  id: string;
+  criadoEm: string;
+  numeroCapitulos: number;
+  tipoObraId?: string;
+  dataInicioGravacao: string;
+}
+
 /** Número de capítulos em pt-BR, com as casas que tiver (2,2863; 120). */
 export function fmtCapitulos(n: number | undefined | null): string {
   return (n ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 10 });

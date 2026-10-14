@@ -17,7 +17,8 @@ export function IrmaosBadge<T extends { id: string }>({
   singular,
   descrever,
 }: {
-  atual: T;
+  /** Só o id importa. Desde a 1.1.13 a linha da lista e o irmão têm tipos diferentes. */
+  atual: { id: string };
   irmaos: T[] | undefined;
   rota: "/produtos/$id" | "/contratos/$id";
   /** "obra", "contrato"… */

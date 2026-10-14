@@ -1,68 +1,28 @@
-import { useSyncExternalStore } from "react";
 import { toast } from "@/lib/toast";
 import type { Pessoa } from "./types";
-import { listPessoas, upsertPessoa, deletePessoaById } from "./actions";
+import { getPessoaById, upsertPessoa, deletePessoaById, updatePessoaFields } from "./actions";
+import { criarCacheRegistros } from "@/lib/cadastros/cache-registros";
 
-let pessoas: Pessoa[] = [];
-let initialized = false;
-let loading = true;
-const listeners = new Set<() => void>();
-
-function notify() {
-  listeners.forEach((l) => l());
-}
-
-function subscribe(cb: () => void) {
-  listeners.add(cb);
-  return () => listeners.delete(cb);
-}
+// (1.1.13) O store deixou de ser a tabela inteira: guarda só as pessoas que
+// alguém abriu, cada uma buscada pelo id. A lista é paginada no servidor
+// (`listPessoasPagina`). Ver `@/lib/cadastros/cache-registros`.
+const cache = criarCacheRegistros<Pessoa>("pessoas", (id) => getPessoaById({ data: { id } }));
 
 /** Marca o cache como velho sem recarregar. Ver `invalidarProdutos`. */
 export function invalidarPessoas(): void {
-  initialized = false;
-  loading = true;
+  cache.invalidar();
 }
 
-async function initFromDB() {
-  if (initialized) return;
-  initialized = true;
-  try {
-    const dbItems = await listPessoas();
-    pessoas = dbItems;
-  } catch (err) {
-    console.error("[pessoas] failed to load from DB:", err);
-    initialized = false;
-  } finally {
-    loading = false;
-    notify();
-  }
-}
-
-export function usePessoas(): Pessoa[] {
-  if (typeof window !== "undefined") {
-    initFromDB();
-  }
-  return useSyncExternalStore(
-    subscribe,
-    () => pessoas,
-    () => [],
-  );
-}
-
-export function usePessoasLoading(): boolean {
-  if (typeof window !== "undefined") {
-    initFromDB();
-  }
-  return useSyncExternalStore(
-    subscribe,
-    () => loading,
-    () => true,
-  );
-}
+/** Muda a cada gravação feita por aqui — a lista paginada recarrega com ela. */
+export const useVersaoListaPessoas = cache.useVersaoLista;
 
 export function usePessoa(id: string | undefined): Pessoa | undefined {
-  const list = usePessoas();
-  return id ? list.find((p) => p.id === id) : undefined;
+  return cache.useRegistro(id);
+}
+
+/** `true` enquanto a pessoa ainda não chegou do servidor (evita o "não encontrado" piscando). */
+export function usePessoaCarregando(id: string | undefined): boolean {
+  return cache.useCarregando(id);
 }
 
 export function createPessoa(input: Omit<Pessoa, "id" | "criadoEm" | "atualizadoEm">): Pessoa {
@@ -73,55 +33,64 @@ export function createPessoa(input: Omit<Pessoa, "id" | "criadoEm" | "atualizado
     criadoEm: now,
     atualizadoEm: now,
   };
-  pessoas = [pessoa, ...pessoas];
-  notify();
-  upsertPessoa({ data: pessoa }).catch((e) => {
-    console.error(`[pessoas] falha ao criar ${pessoa.id}`, e);
-    pessoas = pessoas.filter((p) => p.id !== pessoa.id);
-    notify();
-    toast.error("Não foi possível criar a pessoa. O cadastro foi desfeito.");
-  });
+  cache.gravarLocal(pessoa);
+  upsertPessoa({ data: pessoa })
+    .catch((e) => {
+      console.error(`[pessoas] falha ao criar ${pessoa.id}`, e);
+      cache.removerLocal(pessoa.id);
+      toast.error("Não foi possível criar a pessoa. O cadastro foi desfeito.");
+    })
+    .finally(cache.listaMudou);
   return pessoa;
 }
 
 export function updatePessoa(id: string, patch: Partial<Pessoa>): Pessoa | undefined {
-  const original = pessoas.find((p) => p.id === id);
-  let updated: Pessoa | undefined;
-  pessoas = pessoas.map((p) => {
-    if (p.id !== id) return p;
-    updated = { ...p, ...patch, id: p.id, atualizadoEm: new Date().toISOString() };
-    return updated;
-  });
-  notify();
-  if (updated) {
-    upsertPessoa({ data: updated }).catch((e) => {
-      console.error(`[pessoas] falha ao gravar ${id}`, e);
-      if (original) {
-        pessoas = pessoas.map((p) => (p.id === id ? original : p));
-        notify();
-      }
-      toast.error("Não foi possível salvar a pessoa. A alteração foi revertida.");
-    });
+  const original = cache.obter(id);
+  if (!original) {
+    // O upsert precisa do objeto inteiro. Sem o registro em cache, gravar só o
+    // patch apagaria os outros campos — melhor avisar do que perder dado.
+    console.error(`[pessoas] ${id} não está carregada; alteração não enviada`);
+    toast.error("Não foi possível salvar: recarregue a página e tente de novo.");
+    return undefined;
   }
+  const updated: Pessoa = { ...original, ...patch, id, atualizadoEm: new Date().toISOString() };
+  cache.gravarLocal(updated);
+  upsertPessoa({ data: updated })
+    .catch((e) => {
+      console.error(`[pessoas] falha ao gravar ${id}`, e);
+      cache.gravarLocal(original);
+      toast.error("Não foi possível salvar a pessoa. A alteração foi revertida.");
+    })
+    .finally(cache.listaMudou);
   return updated;
 }
 
 export function deletePessoa(id: string): void {
-  const backup = pessoas.find((p) => p.id === id);
-  pessoas = pessoas.filter((p) => p.id !== id);
-  notify();
-  deletePessoaById({ data: { id } }).catch((e) => {
-    console.error(`[pessoas] falha ao excluir ${id}`, e);
-    if (backup) {
-      pessoas = [...pessoas, backup];
-      notify();
-    }
-    toast.error("Não foi possível excluir a pessoa. Ela foi mantida.");
-  });
+  const backup = cache.obter(id);
+  cache.removerLocal(id);
+  deletePessoaById({ data: { id } })
+    .catch((e) => {
+      console.error(`[pessoas] falha ao excluir ${id}`, e);
+      if (backup) cache.gravarLocal(backup);
+      toast.error("Não foi possível excluir a pessoa. Ela foi mantida.");
+    })
+    .finally(cache.listaMudou);
 }
 
-export function toggleStatus(id: string): void {
-  const p = pessoas.find((x) => x.id === id);
-  if (!p) return;
-  updatePessoa(id, { status: p.status === "ATIVO" ? "INATIVO" : "ATIVO" });
+/**
+ * Ativa/inativa. Recebe o status ATUAL porque, na lista paginada, a linha não
+ * está no cache — e grava só o campo (`updatePessoaFields`), sem precisar do
+ * objeto inteiro. Mesma permissão do botão: `cadastros.pessoas.alterar`.
+ */
+export function toggleStatus(id: string, statusAtual: Pessoa["status"]): void {
+  const status: Pessoa["status"] = statusAtual === "ATIVO" ? "INATIVO" : "ATIVO";
+  const original = cache.obter(id);
+  if (original) cache.gravarLocal({ ...original, status, atualizadoEm: new Date().toISOString() });
+  updatePessoaFields({ data: { id, patch: { status } } })
+    .catch((e) => {
+      console.error(`[pessoas] falha ao alterar o status de ${id}`, e);
+      if (original) cache.gravarLocal(original);
+      toast.error("Não foi possível alterar o status da pessoa.");
+    })
+    .finally(cache.listaMudou);
 }

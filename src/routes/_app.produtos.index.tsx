@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Plus, Eye, Pencil, Trash2, Power, PowerOff, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -28,23 +28,19 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { RecordStatus } from "@/components/ui/status-badge";
-import { TableSkeleton } from "@/components/ui/table-skeleton";
 import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
 import { ViewsButton, useTableViews } from "@/components/ui/table-views";
 import { useColumnOrder } from "@/hooks/use-column-order";
 import { toast } from "@/lib/toast";
-import {
-  useProdutos,
-  useProdutosLoading,
-  deleteProduto,
-  toggleStatusProduto,
-} from "@/lib/produtos/store";
-import { fmtCapitulos, type Produto } from "@/lib/produtos/types";
+import { useVersaoListaProdutos, deleteProduto, toggleStatusProduto } from "@/lib/produtos/store";
+import { listProdutosPagina } from "@/lib/produtos/actions";
+import { fmtCapitulos, type ProdutoLinha } from "@/lib/produtos/types";
+import type { ConsultaPagina } from "@/lib/cadastros/pagina";
+import { usePaginaServidor } from "@/hooks/use-pagina-servidor";
 import { tiposObraStore } from "@/lib/lookups/stores";
 import { usePermissions } from "@/lib/auth/permissions";
 import { PermissionGuard } from "@/components/ui/permission-guard";
 import { IrmaosBadge } from "@/components/ui/irmaos-badge";
-import { agruparIrmaos } from "@/lib/irmaos";
 
 const fmtData = (iso: string) => iso.slice(0, 10).split("-").reverse().join("/");
 
@@ -61,8 +57,12 @@ function ProdutosListPage() {
   const canIncluir = has("produtos.incluir");
   const canAlterar = has("produtos.alterar");
   const canExcluir = has("produtos.excluir");
-  const produtos = useProdutos();
-  const isLoading = useProdutosLoading();
+  // (1.1.13) A lista é paginada no servidor e não traz mais os filhos (elenco,
+  // licenciamentos, reexibições) de todas as obras — eram 46 MB com 200 mil
+  // conexos importados.
+  const versaoLista = useVersaoListaProdutos();
+  const buscarPagina = useCallback((q: ConsultaPagina) => listProdutosPagina({ data: q }), []);
+  const pagina = usePaginaServidor(buscarPagina, versaoLista);
   const tiposObra = tiposObraStore.use();
   const navigate = useNavigate();
   const [busca, setBusca] = useState("");
@@ -72,12 +72,11 @@ function ProdutosListPage() {
   const { views, saveView, deleteView } = useTableViews("produtos:views:v1");
 
   // Obras com o mesmo título — a importação separa quando os valores diferem.
-  const irmaos = useMemo(
-    () => agruparIrmaos(produtos, (p) => p.titulo.trim().toLowerCase() || null),
-    [produtos],
-  );
+  // O servidor manda os irmãos de cada obra da página (antes saíam de agrupar a
+  // tabela inteira aqui).
+  const irmaos = pagina.resultado?.irmaos;
 
-  const columns = useMemo<ColumnDef<Produto>[]>(
+  const columns = useMemo<ColumnDef<ProdutoLinha>[]>(
     () => [
       {
         id: "titulo",
@@ -94,7 +93,7 @@ function ProdutosListPage() {
             </Link>
             <IrmaosBadge
               atual={p}
-              irmaos={irmaos.get(p.id)}
+              irmaos={irmaos?.[p.id]}
               rota="/produtos/$id"
               singular="obra"
               descrever={(x) =>
@@ -114,10 +113,7 @@ function ProdutosListPage() {
         id: "tipoObra",
         header: "Tipo de obra",
         type: "enum",
-        accessor: (p) => {
-          const t = tiposObra.find((x) => x.id === p.tipoObraId);
-          return t?.nome ?? "";
-        },
+        accessor: (p) => p.tipoObraNome,
         enumOptions: tiposObra.map((t) => t.nome),
         width: 160,
       },
@@ -195,7 +191,7 @@ function ProdutosListPage() {
                 {canAlterar && p.status !== "RASCUNHO" && (
                   <DropdownMenuItem
                     onClick={() => {
-                      toggleStatusProduto(p.id);
+                      toggleStatusProduto(p.id, p.status);
                       toast.success(
                         p.status === "ATIVO" ? "Produto inativado." : "Produto ativado.",
                       );
@@ -238,18 +234,6 @@ function ProdutosListPage() {
 
   if (!has("produtos.visualizar"))
     return <PermissionGuard permission="produtos.visualizar">{null}</PermissionGuard>;
-
-  if (isLoading) {
-    return (
-      <div className="space-y-4">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight title-gradient">Produtos</h1>
-          <p className="text-xs text-muted-foreground">Obras controladas pelo sistema.</p>
-        </div>
-        <TableSkeleton columns={9} rows={6} />
-      </div>
-    );
-  }
 
   return (
     <div className="flex h-full flex-col gap-4">
@@ -298,9 +282,15 @@ function ProdutosListPage() {
         </div>
       </div>
 
-      <DataTable<Produto>
+      <DataTable<ProdutoLinha>
         gridId="produtos"
-        rows={produtos}
+        rows={pagina.resultado?.rows ?? []}
+        serverMode
+        serverTotal={pagina.resultado?.total ?? 0}
+        serverTotals={pagina.resultado?.totals}
+        serverLoading={pagina.carregando}
+        onServerChange={pagina.onServerChange}
+        onTotalizadasChange={pagina.onTotalizadasChange}
         columns={orderedColumns}
         search={busca}
         pageSize={pageSize}

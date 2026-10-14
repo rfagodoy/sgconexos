@@ -28,7 +28,7 @@ import { tmpdir } from "node:os";
 import { execute, getPool, query } from "../src/db/client";
 import { lerPlanilhaParaStaging } from "../src/lib/conexos/import-streaming";
 import { verificarAntesDeAplicar } from "../src/lib/conexos/import-preflight";
-import { montarDadosInconsistencias } from "../src/lib/conexos/import-actions";
+import { montarDadosInconsistencias } from "../src/lib/conexos/planilha-inconsistencias";
 import { SQL_FILTROS_CERTOS } from "../src/lib/conexos/import-inconsistencias";
 import { decimalDaPlanilha, parseDateISO } from "../src/lib/conexos/import";
 import { escreverWorkbook } from "../src/lib/conexos/export-xlsx";
@@ -264,10 +264,19 @@ try {
   diga(
     !!porLinha.get(3)?.destacar.includes("funcao") &&
       !!porLinha.get(3)?.destacar.includes("totalMediaAplicacaoPeriodo") &&
-      !!porLinha.get(4)?.destacar.includes("dataBaseAtualizacao") &&
-      !!porLinha.get(4)?.destacar.includes("totalPagarVenda") &&
-      !!porLinha.get(6)?.destacar.includes("totalPagarVenda"),
+      !!porLinha.get(4)?.destacar.includes("dataBaseAtualizacao"),
     "destaca as células de cada problema",
+  );
+  // 1.1.13: coluna calculada preenchida é "Nada a fazer" — fica só no Resumo.
+  diga(
+    !porLinha.get(4)?.destacar.includes("totalPagarVenda") &&
+      !porLinha.get(6)?.destacar.includes("totalPagarVenda"),
+    "não destaca a coluna calculada (nada a corrigir)",
+  );
+  diga(
+    porLinha.get(3)?.problemas.every((t) => / \(item \d+ do Resumo\)$/.test(t)) === true,
+    "cada problema diz o item do Resumo",
+    porLinha.get(3)?.problemas.join(" | "),
   );
   diga(
     dados.itens.some((i) => i.id === "funcao-sem-considerar") &&

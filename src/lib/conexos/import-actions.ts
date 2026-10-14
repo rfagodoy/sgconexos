@@ -493,6 +493,11 @@ export interface ResultadoAplicacao {
   idsDesconhecidos: number;
   /** Preenchido quando a carga é recusada; nada foi gravado. */
   recusa?: string;
+  /**
+   * A carga foi aceita e está sendo aplicada em segundo plano (1.1.13): os
+   * números chegam por `andamentoImportacao`, não nesta resposta.
+   */
+  emAndamento?: boolean;
 }
 
 /**
@@ -514,11 +519,6 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     // Quem importou sai da SESSÃO (1.1.12). Até a 1.1.11 vinha do navegador.
     const sessao = await exigirPermissao("conexos.importar");
     const tAplicacao = Date.now();
-    const { aplicarPessoas, aplicarLookups } = await import("./import-apply");
-    const { aplicarContratos } = await import("./import-contratos");
-    const { aplicarProdutos } = await import("./import-produtos");
-    const { aplicarConexos } = await import("./import-conexos");
-    const { aplicarAtualizacoes } = await import("./import-atualizacao");
 
     const vazio = {
       ok: false,
@@ -593,137 +593,270 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
       return { ...vazio, recusa };
     }
 
-    try {
-      const lookups = await aplicarLookups(data.importId);
-      // Rede de segurança: desde a 1.1.7 a conferência (`verificarAntesDeAplicar`,
-      // acima) já barra a função nova sem "Considerar" e a lista inteira na tela.
-      // Isto só dispara se algo mudar entre a conferência e a aplicação.
-      if (lookups.funcoesSemConsiderar.length) {
-        // Recusa após travar e após aplicar lookups: destrava para o usuário
-        // corrigir e repetir.
-        // Volta a PRONTA para o usuario corrigir — e a trava volta a ser
-        // RENOVAVEL, senao a carga devolvida ao diálogo seguraria o sistema
-        // para sempre.
-        await execute(
-          `update conexos_import
-              set status = 'PRONTA',
-                  trava_ate = dateadd(minute, ${TRAVA_MINUTOS}, sysdatetimeoffset())
-            where id = @p0`,
-          [data.importId],
-        );
-        return {
-          ...vazio,
-          recusa:
-            `Informe "Considerar função" (Elenco artístico / Direção-criação / Direção-criação – Base elenco) ` +
-            `para a(s) função(ões) nova(s): ${lookups.funcoesSemConsiderar.join(", ")}.`,
-        };
-      }
-
-      const pessoas = await aplicarPessoas(data.importId);
-      const contratos = await aplicarContratos(data.importId);
-      const produtos = await aplicarProdutos(data.importId);
-      const conexos = await aplicarConexos(data.importId);
-      const atualizacao = await aplicarAtualizacoes(data.importId);
-
-      // As colunas `calc_*` são materializadas: o que a carga criou nasce com elas
-      // vazias, e o que ela ATUALIZOU pode ter mudado insumo de conexos que nem
-      // estavam na planilha (um contrato, um produto, uma função). O escopo sai do
-      // rastro da própria carga — ver `recalcularPorImportacao`.
-      const { recalcularPorImportacao } = await import("./recalculo");
-      await recalcularPorImportacao(data.importId);
-
-      // Auditoria: uma linha por carga. Registra também a carga que SÓ atualiza —
-      // antes o log só existia quando havia conexo criado, e uma planilha inteira
-      // de atualizações passava sem deixar rastro na auditoria.
-      let auditId: string | undefined;
-      if (conexos.criados > 0 || atualizacao.linhas > 0) {
-        const cc = atualizacao.cadastrosCompartilhados;
-        const partes: string[] = [];
-        if (conexos.criados > 0) partes.push(`${conexos.criados} conexo(s) criado(s)`);
-        if (atualizacao.linhas > 0)
-          partes.push(
-            `${atualizacao.linhas} conexo(s) atualizado(s) em ${atualizacao.camposAplicados} campo(s)`,
-          );
-        if (cc.produtos || cc.pessoas || cc.funcoes)
-          partes.push(
-            `cadastro compartilhado alterado: ${cc.produtos} produto(s), ` +
-              `${cc.pessoas} pessoa(s), ${cc.funcoes} função(ões)`,
-          );
-        if (atualizacao.idsDesconhecidos > 0)
-          partes.push(
-            `${atualizacao.idsDesconhecidos} linha(s) com ID inexistente que não puderam ser criadas`,
-          );
-
-        auditId = `au-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-        await execute(
-          `insert into conexos_audit
-           (id, produto_id, origem, quantidade, detalhes, criado_em, usuario, usuario_nome,
-            tipo, arquivo_nome, arquivo_tamanho, arquivo_hash, erros, avisos, duracao_ms,
-            import_id)
-         values (@p0, '', 'IMPORTACAO', @p1, @p2, sysdatetimeoffset(), @p3, @p4,
-                 @p5, @p6, @p7, @p8, 0, @p9, @p10, @p11)`,
-          [
-            auditId,
-            // Conexos AFETADOS (criados + atualizados) — senão uma carga só de
-            // atualização apareceria como zero na grade de auditoria.
-            conexos.criados + atualizacao.linhas,
-            `Importação em massa: ${partes.join("; ")}` +
-              (cab.arquivo_nome ? ` — planilha "${cab.arquivo_nome}"` : ""),
-            sessao.login,
-            sessao.nome || sessao.login,
-            conexos.criados > 0 ? "IMPORTACAO" : "ATUALIZACAO",
-            cab.arquivo_nome,
-            cab.arquivo_tamanho,
-            cab.arquivo_hash,
-            conexos.problemas + atualizacao.camposSemAlvo + atualizacao.camposInvalidos,
-            // Leitura + aplicação. O intervalo entre as duas (usuário revisando o
-            // diálogo) fica de fora: incluí-lo faria o número medir a hesitação
-            // do usuário, não o sistema. Ver migration 007.
-            (cab.leitura_ms ?? 0) + (Date.now() - tAplicacao),
-            // Vínculo com a carga: é por ele que o botão "Desfazer" da Auditoria
-            // encontra o rastro. Casar por hash do arquivo seria ambíguo — a mesma
-            // planilha importada duas vezes gera duas cargas com o mesmo hash.
-            data.importId,
-          ],
-        );
-      }
-
-      // Terminou bem: solta a trava e avisa as telas, que reabilitam o botao
-      // na hora, sem ninguem precisar de F5.
-      await execute(
-        `update conexos_import set status = 'APLICADA', trava_ate = null where id = @p0`,
-        [data.importId],
-      );
-      await avisarImportacaoMudou();
-
-      return {
-        ok: true,
+    // A linha da Auditoria nasce AGORA (1.1.13), antes de gravar qualquer
+    // coisa: até a 1.1.12 ela só era gravada no fim, e uma carga que caía no
+    // meio deixava dado parcial sem linha na Auditoria — e sem o "Desfazer"
+    // que a tela de Administração manda usar. O desfazer é recusado enquanto
+    // a carga está APLICANDO (`desfazerImportacao`).
+    const auditId = `au-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    await execute(
+      `insert into conexos_audit
+       (id, produto_id, origem, quantidade, detalhes, criado_em, usuario, usuario_nome,
+        tipo, arquivo_nome, arquivo_tamanho, arquivo_hash, erros, avisos, duracao_ms,
+        import_id)
+     values (@p0, '', 'IMPORTACAO', 0, @p1, sysdatetimeoffset(), @p2, @p3,
+             'IMPORTACAO', @p4, @p5, @p6, 0, 0, null, @p7)`,
+      [
         auditId,
-        conexos: conexos.criados,
-        pessoas: pessoas.criadas,
-        contratos: contratos.criados,
-        produtos: produtos.criados,
-        ignorados: conexos.ignorados,
-        pendencias: conexos.problemas + atualizacao.camposSemAlvo + atualizacao.camposInvalidos,
-        atualizados: atualizacao.linhas,
-        camposAtualizados: atualizacao.camposAplicados,
-        produtosAlterados: atualizacao.cadastrosCompartilhados.produtos,
-        pessoasAlteradas: atualizacao.cadastrosCompartilhados.pessoas,
-        funcoesAlteradas: atualizacao.cadastrosCompartilhados.funcoes,
-        idsDesconhecidos: atualizacao.idsDesconhecidos,
-      };
+        `Importação em andamento` + (cab.arquivo_nome ? ` — planilha "${cab.arquivo_nome}"` : ""),
+        sessao.login,
+        sessao.nome || sessao.login,
+        cab.arquivo_nome,
+        cab.arquivo_tamanho,
+        cab.arquivo_hash,
+        data.importId,
+      ],
+    );
+
+    // Em SEGUNDO PLANO (1.1.13): o botão só dispara, e a tela acompanha por
+    // `andamentoImportacao`. Até a 1.1.12 a aplicação inteira cabia nesta
+    // requisição — 150 mil linhas são ~20 min com a tela parada, e uma carga
+    // de atualização desse tamanho passava do `proxy_read_timeout` de 1 h do
+    // nginx: a gravação seguia, mas a tela recebia 504 e dizia que falhou.
+    // `executarAplicacao` nunca rejeita: o erro vira ERRO_APLICACAO no banco.
+    void executarAplicacao(data.importId, auditId, cab, tAplicacao);
+    return { ...vazio, ok: true, emAndamento: true, auditId };
+  });
+
+/** O andamento gravado em `conexos_import.andamento` (JSON). */
+export interface AndamentoAplicacao {
+  fase: string;
+  feitas?: number;
+  total?: number;
+}
+
+async function gravarAndamento(importId: string, a: AndamentoAplicacao) {
+  await execute(`update conexos_import set andamento = @p1 where id = @p0`, [
+    importId,
+    JSON.stringify(a),
+  ]);
+}
+
+/**
+ * O corpo da aplicação: primeiro as INCLUSÕES, depois as ATUALIZAÇÕES (linhas
+ * com ID de conexo preenchido).
+ *
+ * As atualizações vão por último de propósito — as inclusões já criaram
+ * produtos, contratos e lookups que uma linha de atualização pode citar. Cada
+ * campo alterado deixa rastro em `conexos_import_alteracoes`, que é o que
+ * permite reverter depois.
+ */
+async function executarAplicacao(
+  importId: string,
+  auditId: string,
+  cab: { arquivo_nome: string | null; leitura_ms: number | null },
+  tAplicacao: number,
+): Promise<void> {
+  const planilha = cab.arquivo_nome ? ` — planilha "${cab.arquivo_nome}"` : "";
+  let fase = "Preparando";
+  const etapa = async (a: AndamentoAplicacao) => {
+    fase = a.fase;
+    await gravarAndamento(importId, a);
+  };
+  try {
+    const { aplicarPessoas, aplicarLookups } = await import("./import-apply");
+    const { aplicarContratos } = await import("./import-contratos");
+    const { aplicarProdutos } = await import("./import-produtos");
+    const { aplicarConexos } = await import("./import-conexos");
+    const { aplicarAtualizacoes } = await import("./import-atualizacao");
+
+    await etapa({ fase: "Cadastros auxiliares (funções, situações, índices…)" });
+    const lookups = await aplicarLookups(importId);
+    // Rede de segurança: desde a 1.1.7 a conferência (`verificarAntesDeAplicar`)
+    // já barra a função nova sem "Considerar" e a lista inteira na tela. Isto
+    // só dispara se algo mudar entre a conferência e a aplicação.
+    if (lookups.funcoesSemConsiderar.length) {
+      throw new Error(
+        `Informe "Considerar função" (Elenco artístico / Direção-criação / Direção-criação – Base elenco) ` +
+          `para a(s) função(ões) nova(s): ${lookups.funcoesSemConsiderar.join(", ")}.`,
+      );
+    }
+
+    await etapa({ fase: "Pessoas" });
+    const pessoas = await aplicarPessoas(importId);
+    await etapa({ fase: "Contratos" });
+    const contratos = await aplicarContratos(importId);
+    await etapa({ fase: "Obras (elenco, licenciamentos, reexibições)" });
+    const produtos = await aplicarProdutos(importId);
+    await etapa({ fase: "Criando conexos", feitas: 0 });
+    const conexos = await aplicarConexos(importId, (feitas, total) =>
+      etapa({ fase: "Criando conexos", feitas, total }),
+    );
+    await etapa({ fase: "Atualizando conexos existentes", feitas: 0 });
+    const atualizacao = await aplicarAtualizacoes(importId, (feitas) =>
+      etapa({ fase: "Atualizando conexos existentes", feitas }),
+    );
+
+    // As colunas `calc_*` são materializadas: o que a carga criou nasce com elas
+    // vazias, e o que ela ATUALIZOU pode ter mudado insumo de conexos que nem
+    // estavam na planilha (um contrato, um produto, uma função). O escopo sai do
+    // rastro da própria carga — ver `recalcularPorImportacao`.
+    await etapa({ fase: "Recalculando as colunas calculadas" });
+    const { recalcularPorImportacao } = await import("./recalculo");
+    await recalcularPorImportacao(importId);
+
+    await etapa({ fase: "Concluindo" });
+    // Auditoria: uma linha por carga. Registra também a carga que SÓ atualiza —
+    // antes o log só existia quando havia conexo criado, e uma planilha inteira
+    // de atualizações passava sem deixar rastro na auditoria. Carga que não
+    // aplicou nada não deixa linha (a criada no início sai).
+    const aplicou = conexos.criados > 0 || atualizacao.linhas > 0;
+    if (aplicou) {
+      const cc = atualizacao.cadastrosCompartilhados;
+      const partes: string[] = [];
+      if (conexos.criados > 0) partes.push(`${conexos.criados} conexo(s) criado(s)`);
+      if (atualizacao.linhas > 0)
+        partes.push(
+          `${atualizacao.linhas} conexo(s) atualizado(s) em ${atualizacao.camposAplicados} campo(s)`,
+        );
+      if (cc.produtos || cc.pessoas || cc.funcoes)
+        partes.push(
+          `cadastro compartilhado alterado: ${cc.produtos} produto(s), ` +
+            `${cc.pessoas} pessoa(s), ${cc.funcoes} função(ões)`,
+        );
+      if (atualizacao.idsDesconhecidos > 0)
+        partes.push(
+          `${atualizacao.idsDesconhecidos} linha(s) com ID novo ficaram de fora (motivo nas pendências)`,
+        );
+      await execute(
+        `update conexos_audit
+            set quantidade = @p1, detalhes = @p2, tipo = @p3, erros = @p4, duracao_ms = @p5
+          where id = @p0`,
+        [
+          auditId,
+          // Conexos AFETADOS (criados + atualizados) — senão uma carga só de
+          // atualização apareceria como zero na grade de auditoria.
+          conexos.criados + atualizacao.linhas,
+          `Importação em massa: ${partes.join("; ")}` + planilha,
+          conexos.criados > 0 ? "IMPORTACAO" : "ATUALIZACAO",
+          conexos.problemas + atualizacao.camposSemAlvo + atualizacao.camposInvalidos,
+          // Leitura + aplicação. O intervalo entre as duas (usuário revisando o
+          // diálogo) fica de fora: incluí-lo faria o número medir a hesitação
+          // do usuário, não o sistema. Ver migration 007.
+          (cab.leitura_ms ?? 0) + (Date.now() - tAplicacao),
+        ],
+      );
+    } else {
+      await execute(`delete from conexos_audit where id = @p0`, [auditId]);
+    }
+
+    const resultado: ResultadoAplicacao = {
+      ok: true,
+      auditId: aplicou ? auditId : undefined,
+      conexos: conexos.criados,
+      pessoas: pessoas.criadas,
+      contratos: contratos.criados,
+      produtos: produtos.criados,
+      ignorados: conexos.ignorados,
+      pendencias: conexos.problemas + atualizacao.camposSemAlvo + atualizacao.camposInvalidos,
+      atualizados: atualizacao.linhas,
+      camposAtualizados: atualizacao.camposAplicados,
+      produtosAlterados: atualizacao.cadastrosCompartilhados.produtos,
+      pessoasAlteradas: atualizacao.cadastrosCompartilhados.pessoas,
+      funcoesAlteradas: atualizacao.cadastrosCompartilhados.funcoes,
+      idsDesconhecidos: atualizacao.idsDesconhecidos,
+    };
+
+    // Terminou bem: solta a trava e avisa as telas, que reabilitam o botao
+    // na hora, sem ninguem precisar de F5.
+    await execute(
+      `update conexos_import
+          set status = 'APLICADA', trava_ate = null, andamento = null, resultado = @p1
+        where id = @p0`,
+      [importId, JSON.stringify(resultado)],
+    );
+    await avisarImportacaoMudou();
+
+    // O staging (a planilha inteira, em JSON) não serve mais: o Desfazer usa
+    // só o mapa e o rastro de alterações. Ficava para sempre — ~15 MB a cada
+    // 10 mil linhas, carga após carga (1.1.13; a migração 027 limpa o que já
+    // estava lá). Em blocos, para não inchar o log de transações. Falhar aqui
+    // não desfaz o sucesso: a carga já está APLICADA.
+    try {
+      while (
+        (await execute(`delete top (20000) from conexos_import_linhas where import_id = @p0`, [
+          importId,
+        ])) > 0
+      );
     } catch (e) {
-      // A aplicação NÃO é atômica (fases commitam em separado). Uma queda no
-      // meio deixa dado parcial; marcamos 'ERRO_APLICACAO' para barrar a
-      // reaplicação cega e sinalizar à tela que o caminho de recuperação é o
-      // "Desfazer" da carga, não repetir.
+      console.error(`[import] staging de ${importId} não foi limpo:`, e);
+    }
+  } catch (e) {
+    // A aplicação NÃO é atômica (fases commitam em separado). Uma queda no
+    // meio deixa dado parcial; marcamos 'ERRO_APLICACAO' para barrar a
+    // reaplicação cega e sinalizar à tela que o caminho de recuperação é o
+    // "Desfazer" da carga, não repetir.
+    console.error(`[import] falha ao aplicar ${importId} (fase: ${fase}):`, e);
+    const msg = String((e as Error)?.message ?? e).slice(0, 500);
+    try {
       await execute(
         `update conexos_import set status = 'ERRO_APLICACAO', mensagem = @p1 where id = @p0`,
-        [data.importId, String((e as Error)?.message ?? e).slice(0, 500)],
+        [importId, `Fase "${fase}": ${msg}`],
       );
-      throw e;
+      await execute(`update conexos_audit set detalhes = @p1 where id = @p0`, [
+        auditId,
+        `Importação INTERROMPIDA na fase "${fase}": ${msg} ` +
+          `Use Desfazer para reverter o que entrou.` +
+          planilha,
+      ]);
+      await avisarImportacaoMudou();
+    } catch (e2) {
+      console.error(`[import] falha ao registrar o erro de ${importId}:`, e2);
     }
-  });
+  }
+}
+
+/**
+ * Em que pé está a aplicação de uma carga (1.1.13). A tela consulta a cada
+ * poucos segundos depois de clicar em Importar; quando o status deixa de ser
+ * APLICANDO, `resultado` (APLICADA) ou `mensagem` (ERRO_APLICACAO) dizem como
+ * terminou.
+ */
+export const andamentoImportacao = createServerFn({ method: "POST" })
+  .validator(z.object({ importId: z.string().min(1) }))
+  .handler(
+    async ({
+      data,
+    }): Promise<{
+      status: string | null;
+      andamento: AndamentoAplicacao | null;
+      resultado: ResultadoAplicacao | null;
+      mensagem: string | null;
+    }> => {
+      await exigirPermissao("conexos.importar");
+      const r = await queryOne<{
+        status: string;
+        andamento: string | null;
+        resultado: string | null;
+        mensagem: string | null;
+      }>(`select status, andamento, resultado, mensagem from conexos_import where id = @p0`, [
+        data.importId,
+      ]);
+      function ler<T>(t: string | null | undefined): T | null {
+        try {
+          return t ? (JSON.parse(t) as T) : null;
+        } catch {
+          return null;
+        }
+      }
+      return {
+        status: r?.status ?? null,
+        andamento: ler<AndamentoAplicacao>(r?.andamento),
+        resultado: ler<ResultadoAplicacao>(r?.resultado),
+        mensagem: r?.mensagem ?? null,
+      };
+    },
+  );
 
 export interface ResultadoDesfazerImportacao {
   ok: boolean;
@@ -762,6 +895,20 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
         ok: false,
         recusa:
           "Esta carga é anterior ao registro do vínculo com a importação e não pode ser desfeita pela tela.",
+      };
+
+    // A linha da Auditoria existe desde o INÍCIO da aplicação (1.1.13).
+    // Desfazer uma carga que ainda está gravando apagaria lotes enquanto
+    // outros entram.
+    const st = await queryOne<{ status: string }>(
+      `select status from conexos_import where id = @p0`,
+      [log.import_id],
+    );
+    if (st?.status === "APLICANDO")
+      return {
+        ...vazio,
+        ok: false,
+        recusa: "Esta carga ainda está sendo aplicada. Aguarde terminar para desfazer.",
       };
 
     const { podeDesfazer, conflitoDesfazer, desfazerImportacaoCompleta } =
@@ -920,90 +1067,4 @@ export interface PlanilhaDeInconsistencias {
     fazer: string[];
   }>;
   itens: Inconsistencia[];
-}
-
-/**
- * Dados da planilha de inconsistências (1.1.6): as linhas da carga que algum
- * item da conferência marcou, com as células exatamente como vieram e o layout
- * do arquivo enviado (migração 020). A pasta de trabalho é montada no
- * navegador, como a exportação da grade (`export-xlsx.ts`).
- *
- * Só leitura: não mexe na trava nem no staging.
- */
-export const dadosPlanilhaInconsistencias = createServerFn({ method: "POST" })
-  .validator(z.object({ importId: z.string().min(1) }))
-  .handler(async ({ data }): Promise<PlanilhaDeInconsistencias> => {
-    await exigirPermissao("conexos.importar");
-    return montarDadosInconsistencias(data.importId);
-  });
-
-/** O corpo de `dadosPlanilhaInconsistencias`, sem a sessão — para scripts. */
-export async function montarDadosInconsistencias(
-  importId: string,
-): Promise<PlanilhaDeInconsistencias> {
-  const { analisarInconsistencias } = await import("./import-inconsistencias");
-  const { CONEXO_COLUMNS } = await import("./columns-sql");
-
-  const cab = await queryOne<{
-    arquivo_nome: string | null;
-    colunas: string | null;
-    casas_arredondadas: number | null;
-    casas_arredondadas_exemplo: string | null;
-  }>(
-    `select arquivo_nome, colunas, casas_arredondadas, casas_arredondadas_exemplo
-       from conexos_import where id = @p0`,
-    [importId],
-  );
-  if (!cab) throw new Error("Importação não encontrada.");
-
-  const pf = await verificarAntesDeAplicar(importId, { inconsistencias: false });
-  const analise = await analisarInconsistencias(importId, pf, {
-    comLinhas: true,
-    casasArredondadas: Number(cab.casas_arredondadas ?? 0),
-    casasExemplo: cab.casas_arredondadas_exemplo,
-  });
-
-  const marcadas = [...analise.marcadas.keys()].sort((a, b) => a - b);
-  const linhas: PlanilhaDeInconsistencias["linhas"] = [];
-  const vistos = new Set<string>();
-  for (let i = 0; i < marcadas.length; i += 5_000) {
-    const lote = marcadas.slice(i, i + 5_000);
-    for (const r of await query<{ linha: number; celulas: string }>(
-      `select linha, celulas from conexos_import_linhas
-        where import_id = @p0 and linha in (select cast(value as int) from openjson(@p1))
-        order by linha`,
-      [importId, JSON.stringify(lote)],
-    )) {
-      const m = analise.marcadas.get(r.linha)!;
-      const celulas = JSON.parse(r.celulas) as Record<string, string>;
-      for (const k of Object.keys(celulas)) vistos.add(k);
-      linhas.push({
-        linha: r.linha,
-        celulas,
-        destacar: [...m.campos],
-        problemas: m.problemas.map((p) => p.problema),
-        fazer: m.problemas.map((p) => p.fazer),
-      });
-    }
-  }
-
-  // Sem o layout gravado (carga anterior à migração 020), as colunas saem na
-  // ordem em que aparecem nas células, com o id técnico como rótulo.
-  let layout: Array<{ id: string; rotulo: string }> = [];
-  try {
-    layout = cab.colunas ? (JSON.parse(cab.colunas) as typeof layout) : [];
-  } catch {
-    layout = [];
-  }
-  // Coluna sem id técnico não tem dado no staging — sai da planilha.
-  layout = layout.filter((c) => c.id);
-  if (!layout.length) layout = [...vistos].map((id) => ({ id, rotulo: id }));
-
-  const cols = CONEXO_COLUMNS as Record<string, { type?: string } | undefined>;
-  return {
-    arquivo: cab.arquivo_nome ?? "planilha.xlsx",
-    colunas: layout.map((c) => ({ ...c, tipo: cols[c.id]?.type ?? "text" })),
-    linhas,
-    itens: analise.itens,
-  };
 }

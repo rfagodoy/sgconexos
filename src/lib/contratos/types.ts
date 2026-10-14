@@ -69,6 +69,38 @@ export interface Contrato {
  * a 2 casas — a mesma regra das colunas calculadas dos conexos desde a 1.1.8.
  * A tela exibe 2 casas. A migração 023 refez os valores gravados até a 1.1.7.
  */
+/**
+ * Linha da LISTA de contratos (1.1.13): os nomes dos envolvidos, a moeda e o
+ * país chegam resolvidos do servidor, em vez de a tela baixar todas as pessoas
+ * para montar a coluna "Envolvidos".
+ */
+export interface ContratoLinha {
+  id: string;
+  tipoContrato: TipoContrato;
+  numeroContrato: string;
+  numeroContratoSUse?: string;
+  numeroContratoSUseLicenciamento?: string;
+  /** Nomes das partes, separados por vírgula. */
+  envolvidos: string;
+  inicioVigencia: string;
+  terminoVigencia: string;
+  dataAssinatura: string;
+  moedaCodigo: string;
+  paisNome: string;
+  status: StatusContrato;
+  criadoEm: string;
+}
+
+/** Contrato "irmão" (mesmo número e, no de serviços artísticos, mesma contratada). */
+export interface IrmaoContrato {
+  id: string;
+  criadoEm: string;
+  dataAssinatura: string;
+  numeroContratoSUse?: string;
+  numeroContratoSUseLicenciamento?: string;
+  contratadaNome?: string;
+}
+
 export function calcValorBruto(vendaBruta: number, taxaConversao: number, isBRL: boolean): number {
   const v = Number.isFinite(vendaBruta) ? vendaBruta : 0;
   const t = Number.isFinite(taxaConversao) ? taxaConversao : 0;

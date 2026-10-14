@@ -5,11 +5,22 @@ import { query, execute, withTransaction, bulkInsertRows, type BulkColumn } from
 import { exigirPermissao } from "@/lib/auth/sessao";
 import type {
   Produto,
+  ProdutoLinha,
+  IrmaoProduto,
   ElencoItem,
   LicenciamentoItem,
   ReexibicaoItem,
   StatusProduto,
 } from "./types";
+import { consultaPaginaSchema, type PaginaCadastro } from "@/lib/cadastros/pagina";
+import {
+  consultarPagina,
+  dataComoTela,
+  listaJson,
+  type DefinicaoLista,
+} from "@/lib/cadastros/pagina-sql";
+import { ParamBag } from "@/lib/conexos/filter-sql";
+import { agruparIrmaos } from "@/lib/irmaos";
 
 /** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
 function escapeLike(s: string): string {
@@ -205,37 +216,112 @@ function mapProduto(
 
 // ─── Server functions ─────────────────────────────────────────────────────────
 
-// Agrupa filhos por produtoId em O(n) — evita .filter() por produto (O(n×m)).
-function groupByProduto<T extends { produtoId: string }>(rows: T[]): Map<string, T[]> {
-  const m = new Map<string, T[]>();
-  for (const r of rows) {
-    const arr = m.get(r.produtoId);
-    if (arr) arr.push(r);
-    else m.set(r.produtoId, [r]);
-  }
-  return m;
-}
+// ─── Lista paginada no servidor (1.1.13) ─────────────────────────────────────
+//
+// Substitui `listProdutos`, que trazia TODOS os produtos com TODOS os filhos —
+// 4 consultas sem WHERE, 11,35 s e 46,4 MB com 200 mil conexos importados. A
+// lista não mostra elenco, licenciamentos nem reexibições: quem precisa deles é
+// o detalhe, que lê um produto só (`getProdutoById`).
 
-export const listProdutos = createServerFn({ method: "GET" }).handler(async () => {
-  await exigirPermissao("produtos.visualizar");
-  const [produtoRows, elencoRows, licRows, reexRows] = await Promise.all([
-    query<ProdutoRow>(`SELECT ${PRODUTO_COLS} FROM produtos ORDER BY titulo`),
-    query<ElencoRow>(`SELECT ${ELENCO_COLS} FROM elenco_items`),
-    query<LicRow>(`SELECT ${LIC_COLS} FROM licenciamentos`),
-    query<ReexRow>(`SELECT ${REEX_COLS} FROM reexibicoes`),
-  ]);
-  const elencoByProduto = groupByProduto(elencoRows);
-  const licByProduto = groupByProduto(licRows);
-  const reexByProduto = groupByProduto(reexRows);
-  return produtoRows.map((p) =>
-    mapProduto(
-      p,
-      elencoByProduto.get(p.id) ?? [],
-      licByProduto.get(p.id) ?? [],
-      reexByProduto.get(p.id) ?? [],
-    ),
+const LISTA_PRODUTOS: DefinicaoLista = {
+  from: "produtos pr LEFT JOIN tipos_obra t ON t.id = pr.tipo_obra_id",
+  colunas: {
+    titulo: { sql: "pr.titulo", tipo: "text" },
+    tipoObra: { sql: "t.nome", tipo: "enum" },
+    numeroCapitulos: { sql: "pr.numero_capitulos", tipo: "number" },
+    dataInicioGravacao: { sql: "pr.data_inicio_gravacao", tipo: "date" },
+    dataFimGravacao: { sql: "pr.data_fim_gravacao", tipo: "date" },
+    dataInicioExibicao: { sql: "pr.data_inicio_exibicao", tipo: "date" },
+    dataFimExibicao: { sql: "pr.data_fim_exibicao", tipo: "date" },
+    status: { sql: "pr.status", tipo: "enum" },
+  },
+  busca: [
+    "pr.titulo",
+    "t.nome",
+    "pr.status",
+    // "120" acha a obra de 120 capítulos, como na busca antiga (sobre o texto).
+    "convert(nvarchar(60), cast(pr.numero_capitulos as float))",
+    dataComoTela("pr.data_inicio_gravacao"),
+    dataComoTela("pr.data_fim_gravacao"),
+    dataComoTela("pr.data_inicio_exibicao"),
+    dataComoTela("pr.data_fim_exibicao"),
+  ],
+  ordemPadrao: "pr.titulo",
+  desempate: "pr.id",
+};
+
+const PRODUTO_LINHA_COLS = `pr.id, pr.titulo, pr.tipo_obra_id AS tipoObraId, t.nome AS tipoObraNome,
+       pr.numero_capitulos AS numeroCapitulos,
+       pr.data_inicio_gravacao AS dataInicioGravacao, pr.data_fim_gravacao AS dataFimGravacao,
+       pr.data_inicio_exibicao AS dataInicioExibicao, pr.data_fim_exibicao AS dataFimExibicao,
+       pr.status, pr.criado_em AS criadoEm`;
+
+/** Chave dos "irmãos": a MESMA da lista antiga (título aparado, em minúsculas). */
+const chaveIrmaoProduto = (titulo: string) => titulo.trim().toLowerCase() || null;
+
+export const listProdutosPagina = createServerFn({ method: "POST" })
+  .validator(consultaPaginaSchema)
+  .handler(
+    async ({
+      data,
+    }): Promise<PaginaCadastro<ProdutoLinha> & { irmaos: Record<string, IrmaoProduto[]> }> => {
+      await exigirPermissao("produtos.visualizar");
+      type Linha = Omit<ProdutoLinha, "criadoEm" | "tipoObraId" | "tipoObraNome"> & {
+        tipoObraId: string | null;
+        tipoObraNome: string | null;
+        criadoEm: Date;
+      };
+      const pagina = await consultarPagina<Linha>(LISTA_PRODUTOS, PRODUTO_LINHA_COLS, data);
+      const rows: ProdutoLinha[] = pagina.rows.map((r) => ({
+        ...r,
+        tipoObraId: r.tipoObraId ?? undefined,
+        tipoObraNome: r.tipoObraNome ?? "",
+        criadoEm: r.criadoEm.toISOString(),
+      }));
+
+      // Irmãos (obras de mesmo título): antes saíam de agrupar a tabela inteira
+      // no navegador. Agora só se buscam os títulos da página.
+      const chaves = [
+        ...new Set(rows.map((r) => chaveIrmaoProduto(r.titulo)).filter((k): k is string => !!k)),
+      ];
+      const irmaos: Record<string, IrmaoProduto[]> = {};
+      if (chaves.length) {
+        const bag = new ParamBag();
+        const candidatos = await query<{
+          id: string;
+          titulo: string;
+          criadoEm: Date;
+          numeroCapitulos: number;
+          tipoObraId: string | null;
+          dataInicioGravacao: string;
+        }>(
+          `SELECT id, titulo, criado_em AS criadoEm, numero_capitulos AS numeroCapitulos,
+                  tipo_obra_id AS tipoObraId, data_inicio_gravacao AS dataInicioGravacao
+             FROM produtos
+            WHERE lower(ltrim(rtrim(titulo))) IN ${listaJson(bag, chaves)}`,
+          bag.params,
+        );
+        // O agrupamento final é o de sempre, em TS, com a chave exata: o SQL só
+        // trouxe os candidatos.
+        const grupos = agruparIrmaos(
+          candidatos.map((c) => ({ ...c, criadoEm: c.criadoEm.toISOString() })),
+          (c) => chaveIrmaoProduto(c.titulo),
+        );
+        for (const r of rows) {
+          const g = grupos.get(r.id);
+          if (g)
+            irmaos[r.id] = g.map((c) => ({
+              id: c.id,
+              criadoEm: c.criadoEm,
+              numeroCapitulos: c.numeroCapitulos,
+              tipoObraId: c.tipoObraId ?? undefined,
+              dataInicioGravacao: c.dataInicioGravacao,
+            }));
+        }
+      }
+      return { ...pagina, rows, irmaos };
+    },
   );
-});
 
 export const getProdutoById = createServerFn({ method: "GET" })
   .validator(idSchema)

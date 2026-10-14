@@ -57,7 +57,11 @@ function buildConfig(): sql.config {
     // SQLSERVER_REQUEST_TIMEOUT (ms) quando o servidor do cliente exigir outro
     // teto.
     requestTimeout: SQLSERVER_REQUEST_TIMEOUT ? Number(SQLSERVER_REQUEST_TIMEOUT) : 300_000,
-    pool: { max: 10, min: 0, idleTimeoutMillis: 30000 },
+    // 25 conexões (1.1.13; eram 10). Uma importação em segundo plano segura
+    // uma conexão por vários minutos, a grade de Conexos abre blocos em
+    // paralelo e os totais rodam junto: com 10, qualquer outra tela entrava na
+    // fila atrás delas — o "ficou lento em tudo" depois de uma carga grande.
+    pool: { max: 25, min: 0, idleTimeoutMillis: 30000 },
   };
 }
 

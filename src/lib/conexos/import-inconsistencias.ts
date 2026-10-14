@@ -82,11 +82,21 @@ export interface Inconsistencia {
 
 /** O que está errado numa linha e o que fazer — um par por item (1.1.12). */
 export interface ProblemaDaLinha {
+  /** O `id` do item que marcou a linha — a planilha o numera pelo Resumo (1.1.13). */
+  item: string;
   problema: string;
   fazer: string;
 }
 
-/** Uma linha da planilha marcada por um ou mais itens — para a exportação. */
+/**
+ * Uma linha da planilha marcada por um ou mais itens — para a exportação.
+ *
+ * Só entra o que pede correção na linha (1.1.13). Os itens "Nada a fazer"
+ * (grafia do nome, coluna calculada preenchida) ficam só no Resumo, e o
+ * conflito de dado da pessoa marca só as linhas com o valor DESCARTADO: com
+ * isso a carga de 148.784 linhas do cliente vinha com TODAS marcadas, e a
+ * planilha "das linhas a corrigir" era o arquivo inteiro.
+ */
 export interface LinhaMarcada {
   /** Ids técnicos das células a destacar. */
   campos: Set<string>;
@@ -121,7 +131,7 @@ function mostrarBruto(tipo: string, v: string): string {
 class Marcador {
   readonly porLinha = new Map<number, LinhaMarcada>();
   constructor(readonly ativo: boolean) {}
-  marcar(linha: number, campos: string[], problema: string, fazer: string) {
+  marcar(linha: number, campos: string[], item: string, problema: string, fazer: string) {
     if (!this.ativo) return;
     let m = this.porLinha.get(linha);
     if (!m) {
@@ -129,7 +139,8 @@ class Marcador {
       this.porLinha.set(linha, m);
     }
     for (const c of campos) m.campos.add(c);
-    if (!m.problemas.some((p) => p.problema === problema)) m.problemas.push({ problema, fazer });
+    if (!m.problemas.some((p) => p.problema === problema))
+      m.problemas.push({ item, problema, fazer });
   }
 }
 
@@ -442,7 +453,7 @@ async function desdobramentos(
             ? `Esta linha está com a célula vazia e fica com ${descricao(v)}.`
             : `Esta linha está com ${descricao(v)}.`);
         for (const linha of linhasPorHh.get(c.hh) ?? [])
-          marcador.marcar(linha, campos, problema, fazer);
+          marcador.marcar(linha, campos, `${cad.nome}:${r.k}`, problema, fazer);
       }
     });
 
@@ -568,9 +579,6 @@ async function pessoasDivergentes(importId: string, marcador: Marcador): Promise
     return `documento ${doc}`;
   };
   const linhasDe = (ocs: Ocorrencia[]) => [...new Set(ocs.map((o) => o.linha))];
-  const marcarTodas = (suf: string, ocs: Ocorrencia[], problema: string, fazer: string) => {
-    for (const o of ocs) marcador.marcar(o.linha, [`${o.prefixo}${suf}`], problema, fazer);
-  };
 
   const itens: Inconsistencia[] = [];
   const grafia: Array<{ nome: string; linhas: number[] }> = [];
@@ -582,14 +590,8 @@ async function pessoasDivergentes(importId: string, marcador: Marcador): Promise
     const todas = valores.flatMap(([, ocs]) => ocs);
     const soCaixa = new Set(valores.map(([v]) => v.toLowerCase())).size === 1;
     if (!g.suf && soCaixa) {
+      // Sem marca na planilha das linhas a corrigir (1.1.13): nada muda.
       grafia.push({ nome: valores[0][0], linhas: linhasDe(todas) });
-      marcarTodas(
-        "",
-        todas,
-        `O nome "${valores[0][0]}" aparece escrito com maiúsculas e minúsculas diferentes. ` +
-          `É a mesma pessoa, e fica a grafia que aparece mais vezes.`,
-        "Nada a fazer. Se quiser, padronize a grafia.",
-      );
       continue;
     }
     const nome = nomeDe.get(g.chave);
@@ -633,20 +635,26 @@ async function pessoasDivergentes(importId: string, marcador: Marcador): Promise
         nota: (i === 0 ? "fica este" : "descartado") + onde(ocs),
       })),
     });
-    const ocorrencias = valores
-      .map(([v, ocs]) => {
-        const n = linhasDe(ocs).length;
-        return `${mostrarBruto(f.tipo, v)} (${fmt(n)} ${n === 1 ? "linha" : "linhas"})`;
-      })
-      .join(", ")
-      .replace(/, ([^,]*)$/, " e $1");
-    marcarTodas(
-      g.suf,
-      todas,
-      `${quem} aparece com ${valores.length} valores diferentes de ${f.rotulo}: ${ocorrencias}. ` +
-        `Fica "${escolhido}".`,
-      fazer,
-    );
+    // Na planilha, só as linhas com o valor DESCARTADO (1.1.13): a linha que
+    // já traz o valor que fica não tem o que corrigir. Até a 1.1.12 eram todas
+    // as linhas da pessoa — 162 da mesma atriz por um e-mail diferente.
+    for (const [v, ocs] of valores.slice(1)) {
+      const descartado = mostrarBruto(f.tipo, v);
+      const problema =
+        `${quem}: nesta linha ${f.rotulo} é "${descartado}", mas fica "${escolhido}", ` +
+        (empate ? `que aparece primeiro.` : `que aparece em mais linhas.`);
+      const fazerNaLinha =
+        `Se "${escolhido}" é o certo, troque por ele. Se o certo é "${descartado}", ` +
+        `corrija as linhas dessa pessoa que estão com "${escolhido}".`;
+      for (const o of ocs)
+        marcador.marcar(
+          o.linha,
+          [`${o.prefixo}${g.suf}`],
+          `pessoa:${g.chave}:${g.suf}`,
+          problema,
+          fazerNaLinha,
+        );
+    }
   }
   if (grafia.length) {
     const linhasG = [...new Set(grafia.flatMap((g) => g.linhas))];
@@ -734,7 +742,7 @@ async function funcoesSemConsiderar(
       `Sem isso, a importação não pode ser feita.`;
     for (const l of ls) {
       todas.add(l);
-      marcador.marcar(l, ["funcao", "considerarFuncao"], problema, fazer);
+      marcador.marcar(l, ["funcao", "considerarFuncao"], "funcao-sem-considerar", problema, fazer);
     }
     return { valor: f, linhas: ls.length, exemplos: ls.slice(0, EXEMPLOS) };
   });
@@ -979,7 +987,7 @@ async function celulasIlegiveis(
         tipo === "numero"
           ? `${nome} "${valor}" não é um número. A linha entra com esse campo vazio.`
           : `A data "${valor}" em ${nome} não é válida. A linha entra com esse campo vazio.`;
-      for (const l of ls) marcador.marcar(l, [campo], problema, fazer);
+      for (const l of ls) marcador.marcar(l, [campo], `ilegivel:${campo}`, problema, fazer);
     }
   }
 
@@ -1016,16 +1024,8 @@ async function celulasIlegiveis(
         };
       }),
     });
-    for (const [campo, g] of calculadas) {
-      const problema = `"${rotulo(campo)}" ${CAMPOS_RECUSADOS[campo]}. O valor da planilha é ignorado.`;
-      for (const l of g.linhas)
-        marcador.marcar(
-          l,
-          [campo],
-          problema,
-          "Nada a fazer. Se quiser, apague a coluna antes de importar.",
-        );
-    }
+    // Sem marca na planilha das linhas a corrigir (1.1.13): não há o que
+    // corrigir — o item fica só no Resumo.
   }
   return itens;
 }
@@ -1162,6 +1162,7 @@ export async function analisarInconsistencias(
         marcador.marcar(
           v.linha,
           ["variacao"],
+          "variacao",
           `A Variação ${v.valor} parece estar em fração. O sistema vai ler ${v.valor}%.`,
           pct ? `Escreva a Variação em percentual: ${pct} para ${pct}%.` : fazer,
         );
@@ -1215,6 +1216,7 @@ export async function analisarInconsistencias(
       marcador.marcar(
         l.linha,
         [campoId],
+        id,
         `${problemaDe(l.valor)} A linha fica de fora.`,
         textos.fazer,
       );

@@ -287,7 +287,11 @@ export interface ResultadoAtualizacao {
   cadastrosCompartilhados: { produtos: number; pessoas: number; funcoes: number };
 }
 
-export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAtualizacao> {
+export async function aplicarAtualizacoes(
+  importId: string,
+  /** Chamado a cada lote com as linhas já vistas (1.1.13: andamento na tela). */
+  aoProgredir?: (feitas: number) => Promise<void>,
+): Promise<ResultadoAtualizacao> {
   const agora = new Date();
 
   const mapaDe = async (tipo: string) =>
@@ -424,6 +428,7 @@ export async function aplicarAtualizacoes(importId: string): Promise<ResultadoAt
       [importId],
     );
     if (!linhasLote.length) break;
+    await aoProgredir?.(offset + linhasLote.length);
 
     for (const l of linhasLote) {
       if (!l.existe) {

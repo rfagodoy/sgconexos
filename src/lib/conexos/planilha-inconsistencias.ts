@@ -1,5 +1,6 @@
 /**
- * Planilha de inconsistências da importação (1.1.6).
+ * Planilha de inconsistências da importação (1.1.6; gerada no servidor desde a
+ * 1.1.13).
  *
  * É a planilha que o usuário ENVIOU — mesmas colunas, mesma ordem, mesmos
  * cabeçalhos, a linha 1 oculta com os ids técnicos —, só com as linhas que a
@@ -8,18 +9,31 @@
  *   - três colunas no COMEÇO (1.1.12; até a 1.1.11 eram duas, no fim):
  *     "O que está errado nesta linha", "O que fazer" e "Linha na planilha
  *     original". Quando a linha tem mais de um problema, eles vêm numerados, e
- *     o número do problema é o mesmo do que fazer. Não têm id técnico na linha
- *     1, então a importação as ignora — o arquivo pode ser corrigido e
- *     importado de novo;
+ *     o número do problema é o mesmo do que fazer. Cada problema diz o número
+ *     do item no Resumo (1.1.13). Não têm id técnico na linha 1, então a
+ *     importação as ignora — o arquivo pode ser corrigido e importado de novo;
  *   - a célula em conflito vem em AMARELO, com um comentário que a explica;
- *   - a aba "Resumo", com a mesma lista da tela.
+ *   - a aba "Resumo", com a mesma lista da tela, numerada.
  *
- * Montada no navegador, como a exportação da grade: os dados vêm prontos de
- * `dadosPlanilhaInconsistencias`.
+ * ⚠️ Por que no servidor e em streaming: até a 1.1.12 os dados iam inteiros ao
+ * navegador e a pasta era montada lá. Na carga de 148.784 linhas do cliente
+ * TODAS vieram marcadas, a resposta passou de 510 MB num texto só (o teto de
+ * string do V8 é ~512 MB) e a tela mostrou "Invalid string length"; mesmo com
+ * a resposta passando, o ExcelJS em memória estourou 8 GB montando o arquivo.
+ * Aqui as linhas saem do staging em lotes e vão direto para o disco: a memória
+ * não depende do tamanho da carga.
  */
 import ExcelJS from "exceljs";
-import { triggerDownload } from "./export-xlsx";
+import JSZip from "jszip";
+import { createWriteStream } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { pipeline } from "node:stream/promises";
+import { query, queryOne } from "@/db/client";
+import { verificarAntesDeAplicar } from "./import-preflight";
+import { analisarInconsistencias, type LinhaMarcada } from "./import-inconsistencias";
+import type { Inconsistencia } from "./import-inconsistencias";
 import type { PlanilhaDeInconsistencias } from "./import-actions";
+import { CONEXO_COLUMNS } from "./columns-sql";
 import { GRAVIDADE_ROTULO } from "./gravidade";
 
 const AZUL = "FF1F4E79";
@@ -35,8 +49,129 @@ const BORDA = { style: "thin" as const, color: { argb: "FFD9D9D9" } };
 /** As colunas que a planilha acrescenta no começo, antes das do arquivo. */
 const EXTRAS = 3;
 
+/** Linhas do staging lidas por consulta. */
+const LOTE = 5_000;
+
 /** Número da planilha (texto do staging, com ponto) de volta a número. */
 const NUMERO = /^-?\d+(\.\d+)?([eE][-+]?\d+)?$/;
+
+type Linha = PlanilhaDeInconsistencias["linhas"][number];
+type Coluna = PlanilhaDeInconsistencias["colunas"][number];
+
+/** O que a planilha precisa antes da primeira linha. */
+export interface PreparoInconsistencias {
+  arquivo: string;
+  colunas: Coluna[];
+  itens: Inconsistencia[];
+  marcadas: Map<number, LinhaMarcada>;
+  /** `id` do item → número dele no Resumo (a ordem da tela, a partir de 1). */
+  numeroDoItem: Map<string, number>;
+}
+
+/**
+ * Roda a conferência com as linhas e lê o layout do arquivo enviado
+ * (migração 020). Só leitura: não mexe na trava nem no staging.
+ */
+export async function prepararInconsistencias(importId: string): Promise<PreparoInconsistencias> {
+  const cab = await queryOne<{
+    arquivo_nome: string | null;
+    colunas: string | null;
+    casas_arredondadas: number | null;
+    casas_arredondadas_exemplo: string | null;
+  }>(
+    `select arquivo_nome, colunas, casas_arredondadas, casas_arredondadas_exemplo
+       from conexos_import where id = @p0`,
+    [importId],
+  );
+  if (!cab) throw new Error("Importação não encontrada.");
+
+  const pf = await verificarAntesDeAplicar(importId, { inconsistencias: false });
+  const analise = await analisarInconsistencias(importId, pf, {
+    comLinhas: true,
+    casasArredondadas: Number(cab.casas_arredondadas ?? 0),
+    casasExemplo: cab.casas_arredondadas_exemplo,
+  });
+
+  let layout: Array<{ id: string; rotulo: string }> = [];
+  try {
+    layout = cab.colunas ? (JSON.parse(cab.colunas) as typeof layout) : [];
+  } catch {
+    layout = [];
+  }
+  // Coluna sem id técnico não tem dado no staging — sai da planilha.
+  layout = layout.filter((c) => c.id);
+  // Sem o layout gravado (carga anterior à migração 020), as colunas saem na
+  // ordem em que aparecem nas células, com o id técnico como rótulo.
+  if (!layout.length) {
+    const vistos = new Set<string>();
+    const primeira = [...analise.marcadas.keys()].sort((a, b) => a - b).slice(0, LOTE);
+    for (const r of await celulasDasLinhas(importId, primeira))
+      for (const k of Object.keys(JSON.parse(r.celulas) as object)) vistos.add(k);
+    layout = [...vistos].map((id) => ({ id, rotulo: id }));
+  }
+
+  const cols = CONEXO_COLUMNS as Record<string, { type?: string } | undefined>;
+  return {
+    arquivo: cab.arquivo_nome ?? "planilha.xlsx",
+    colunas: layout.map((c) => ({ ...c, tipo: cols[c.id]?.type ?? "text" })),
+    itens: analise.itens,
+    marcadas: analise.marcadas,
+    numeroDoItem: new Map(analise.itens.map((it, i) => [it.id, i + 1])),
+  };
+}
+
+function celulasDasLinhas(importId: string, linhas: number[]) {
+  return query<{ linha: number; celulas: string }>(
+    `select linha, celulas from conexos_import_linhas
+      where import_id = @p0 and linha in (select cast(value as int) from openjson(@p1))
+      order by linha`,
+    [importId, JSON.stringify(linhas)],
+  );
+}
+
+/** As linhas marcadas, na ordem da planilha original, em lotes. */
+export async function* lotesDeLinhasMarcadas(
+  importId: string,
+  p: PreparoInconsistencias,
+): AsyncGenerator<Linha[]> {
+  const marcadas = [...p.marcadas.keys()].sort((a, b) => a - b);
+  for (let i = 0; i < marcadas.length; i += LOTE) {
+    const lote: Linha[] = [];
+    for (const r of await celulasDasLinhas(importId, marcadas.slice(i, i + LOTE))) {
+      const m = p.marcadas.get(r.linha)!;
+      lote.push({
+        linha: r.linha,
+        celulas: JSON.parse(r.celulas) as Record<string, string>,
+        destacar: [...m.campos],
+        problemas: m.problemas.map((x) => {
+          const n = p.numeroDoItem.get(x.item);
+          return n ? `${x.problema} (item ${n} do Resumo)` : x.problema;
+        }),
+        fazer: m.problemas.map((x) => x.fazer),
+      });
+    }
+    yield lote;
+  }
+}
+
+/**
+ * Dados da planilha de inconsistências, inteiros em memória — SÓ para os
+ * scripts de verificação, que conferem linha a linha em cargas pequenas.
+ *
+ * A tela não passa por aqui: a planilha é gerada em lotes por
+ * `gravarPlanilhaInconsistencias` (rota em `rota-inconsistencias.ts`).
+ * Devolver tudo de uma vez foi o que estourou com a carga de 148.784 linhas
+ * do cliente ("Invalid string length"). Mora aqui, e não em
+ * `import-actions.ts`, porque aquele arquivo também vai para o navegador.
+ */
+export async function montarDadosInconsistencias(
+  importId: string,
+): Promise<PlanilhaDeInconsistencias> {
+  const p = await prepararInconsistencias(importId);
+  const linhas: Linha[] = [];
+  for await (const lote of lotesDeLinhasMarcadas(importId, p)) linhas.push(...lote);
+  return { arquivo: p.arquivo, colunas: p.colunas, linhas, itens: p.itens };
+}
 
 /**
  * O valor da célula como ele era no arquivo: o staging guarda TEXTO, e a
@@ -66,25 +201,54 @@ function numerados(textos: string[]): string {
   return textos.length === 1 ? textos[0] : textos.map((t, i) => `${i + 1}) ${t}`).join("\n");
 }
 
-export async function baixarPlanilhaInconsistencias(d: PlanilhaDeInconsistencias) {
-  const base = d.arquivo.replace(/\.xlsx$/i, "");
-  await triggerDownload(montarPlanilhaInconsistencias(d), `inconsistencias - ${base}.xlsx`);
-}
+/**
+ * Grava a planilha em `destino`. `temporario` recebe o arquivo do ExcelJS
+ * antes da reordenação (ver `reordenarZip`); quem chama apaga os dois.
+ */
+export async function gravarPlanilhaInconsistencias(
+  importId: string,
+  destino: string,
+  temporario: string,
+): Promise<{ linhas: number; arquivo: string }> {
+  const p = await prepararInconsistencias(importId);
+  const lotes = lotesDeLinhasMarcadas(importId, p);
+  const primeiro: Linha[] = (await lotes.next()).value ?? [];
 
-/** A pasta de trabalho, sem baixar — separada para ser conferida por script. */
-export function montarPlanilhaInconsistencias(d: PlanilhaDeInconsistencias): ExcelJS.Workbook {
-  const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet("Conexos");
+  // Strings em linha, não compartilhadas: a tabela de strings compartilhadas
+  // fica INTEIRA em memória até o fim, que é justamente o que se quer evitar.
+  // O texto repetido (o "o que fazer" de mil linhas iguais) quem encolhe é o
+  // deflate do zip.
+  const wb = new ExcelJS.stream.xlsx.WorkbookWriter({
+    filename: temporario,
+    useStyles: true,
+    useSharedStrings: false,
+  });
+  const ws = wb.addWorksheet("Conexos", { views: [{ state: "frozen", ySplit: 2 }] });
+  // A largura sai das primeiras linhas: no streaming, as colunas são gravadas
+  // antes da primeira linha.
+  ws.columns = [
+    { width: 60 },
+    { width: 55 },
+    { width: 14 },
+    ...p.colunas.map((c) => {
+      const maior = Math.max(
+        (c.rotulo || c.id).length,
+        ...primeiro.slice(0, 200).map((l) => (l.celulas[c.id] ?? "").length),
+      );
+      return { width: Math.min(Math.max(maior + 2, 10), 45) };
+    }),
+  ];
 
   // Linha 1: ids técnicos (oculta). As colunas extras ficam sem id: é o que
   // faz a importação ignorá-las.
-  const meta = ws.addRow([...Array(EXTRAS).fill(""), ...d.colunas.map((c) => c.id)]);
+  const meta = ws.addRow([...Array(EXTRAS).fill(""), ...p.colunas.map((c) => c.id)]);
   meta.hidden = true;
+  meta.commit();
   const cab = ws.addRow([
     "O que está errado nesta linha",
     "O que fazer",
     "Linha na planilha original",
-    ...d.colunas.map((c) => c.rotulo || c.id),
+    ...p.colunas.map((c) => c.rotulo || c.id),
   ]);
   cab.height = 20;
   const corDoCabecalho = [VERMELHO, VERDE, CINZA];
@@ -97,13 +261,15 @@ export function montarPlanilhaInconsistencias(d: PlanilhaDeInconsistencias): Exc
     };
     cell.alignment = { vertical: "middle", horizontal: "center" };
   });
+  cab.commit();
 
-  for (const l of d.linhas) {
+  let total = 0;
+  const escrever = (l: Linha) => {
     const row = ws.addRow([
       numerados(l.problemas),
       numerados(l.fazer),
       l.linha,
-      ...d.colunas.map((c) => {
+      ...p.colunas.map((c) => {
         const t = l.celulas[c.id];
         return t == null || t === "" ? null : valorDaCelula(c.tipo, c.id, t);
       }),
@@ -117,7 +283,7 @@ export function montarPlanilhaInconsistencias(d: PlanilhaDeInconsistencias): Exc
     row.getCell(3).alignment = { horizontal: "center", vertical: "top" };
 
     const destacar = new Set(l.destacar);
-    d.colunas.forEach((c, i) => {
+    p.colunas.forEach((c, i) => {
       const cell = row.getCell(EXTRAS + i + 1);
       cell.border = { top: BORDA, bottom: BORDA, left: BORDA, right: BORDA };
       cell.alignment = { vertical: "top" };
@@ -132,27 +298,23 @@ export function montarPlanilhaInconsistencias(d: PlanilhaDeInconsistencias): Exc
         };
       }
     });
-  }
+    row.commit();
+    total++;
+  };
+  for (const l of primeiro) escrever(l);
+  for await (const lote of lotes) for (const l of lote) escrever(l);
 
-  ws.getColumn(1).width = 60;
-  ws.getColumn(2).width = 55;
-  ws.getColumn(3).width = 14;
-  d.colunas.forEach((c, i) => {
-    const maior = Math.max(
-      (c.rotulo || c.id).length,
-      ...d.linhas.slice(0, 200).map((l) => (l.celulas[c.id] ?? "").length),
-    );
-    ws.getColumn(EXTRAS + i + 1).width = Math.min(Math.max(maior + 2, 10), 45);
-  });
-  ws.views = [{ state: "frozen", ySplit: 2 }];
   ws.autoFilter = {
     from: { row: 2, column: 1 },
-    to: { row: ws.rowCount, column: EXTRAS + d.colunas.length },
+    to: { row: total + 2, column: EXTRAS + p.colunas.length },
   };
+  ws.commit();
 
-  // ── Resumo: a mesma lista da tela ────────────────────────────────────────
-  const rs = wb.addWorksheet("Resumo");
-  rs.addRow([
+  // ── Resumo: a mesma lista da tela, numerada ──────────────────────────────
+  const rs = wb.addWorksheet("Resumo", { views: [{ state: "frozen", ySplit: 1 }] });
+  rs.columns = [10, 22, 34, 55, 60, 55, 10, 70].map((width) => ({ width }));
+  const rcab = rs.addRow([
+    "Item",
     "Tipo",
     "Do que se trata",
     "O que está errado",
@@ -161,11 +323,12 @@ export function montarPlanilhaInconsistencias(d: PlanilhaDeInconsistencias): Exc
     "Linhas",
     "Valores encontrados",
   ]);
-  rs.getRow(1).eachCell((cell) => {
+  rcab.eachCell((cell) => {
     cell.font = { bold: true, color: { argb: BRANCO } };
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: AZUL } };
   });
-  for (const it of d.itens) {
+  rcab.commit();
+  p.itens.forEach((it, i) => {
     const valores = (it.valores ?? [])
       .map((v) => {
         const onde = v.exemplos.length
@@ -181,6 +344,7 @@ export function montarPlanilhaInconsistencias(d: PlanilhaDeInconsistencias): Exc
       })
       .join("\n");
     const r = rs.addRow([
+      i + 1,
       GRAVIDADE_ROTULO[it.gravidade],
       it.assunto,
       it.titulo,
@@ -190,14 +354,45 @@ export function montarPlanilhaInconsistencias(d: PlanilhaDeInconsistencias): Exc
       valores,
     ]);
     r.alignment = { wrapText: true, vertical: "top" };
-  }
-  rs.getColumn(1).width = 22;
-  rs.getColumn(2).width = 34;
-  rs.getColumn(3).width = 55;
-  rs.getColumn(4).width = 60;
-  rs.getColumn(5).width = 55;
-  rs.getColumn(6).width = 10;
-  rs.getColumn(7).width = 70;
-  rs.views = [{ state: "frozen", ySplit: 1 }];
-  return wb;
+    r.getCell(1).alignment = { horizontal: "center", vertical: "top" };
+    r.commit();
+  });
+  rs.commit();
+  await wb.commit();
+
+  await reordenarZip(temporario, destino);
+  return { linhas: total, arquivo: p.arquivo };
+}
+
+/** Entradas que precisam vir ANTES das abas no zip — ver `export-xlsx.ts`. */
+const CABECA_DO_ZIP = [
+  "[Content_Types].xml",
+  "_rels/.rels",
+  "xl/workbook.xml",
+  "xl/_rels/workbook.xml.rels",
+  "xl/styles.xml",
+];
+
+/**
+ * Regrava o zip com `xl/workbook.xml` na frente das abas.
+ *
+ * O `WorkbookWriter` grava o workbook.xml por ÚLTIMO, como o ExcelJS em
+ * memória, e o leitor em streaming da importação morre com isso ("Cannot read
+ * properties of undefined (reading 'sheets')") — a planilha não poderia ser
+ * corrigida e importada de novo. É a mesma reordenação de
+ * `reordenarParaLeituraEmStreaming`, só que entrada por entrada em fluxo: a
+ * aba de uma carga grande descomprimida não caberia num buffer.
+ */
+async function reordenarZip(origem: string, destino: string): Promise<void> {
+  const zip = await JSZip.loadAsync(await readFile(origem));
+  const saida = new JSZip();
+  const nomes = [
+    ...CABECA_DO_ZIP.filter((n) => zip.file(n)),
+    ...Object.keys(zip.files).filter((n) => !zip.files[n].dir && !CABECA_DO_ZIP.includes(n)),
+  ];
+  for (const nome of nomes) saida.file(nome, zip.file(nome)!.nodeStream("nodebuffer"));
+  await pipeline(
+    saida.generateNodeStream({ type: "nodebuffer", streamFiles: true, compression: "DEFLATE" }),
+    createWriteStream(destino),
+  );
 }

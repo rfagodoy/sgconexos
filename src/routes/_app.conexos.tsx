@@ -217,6 +217,7 @@ import { migrarChavesUnificadas } from "@/lib/conexos/colunas-unificadas";
 import {
   enviarPlanilhaImportacao,
   aplicarImportacao,
+  andamentoImportacao,
   cancelarImportacao,
   retomarImportacao,
   desfazerImportacao,
@@ -839,9 +840,15 @@ function ConexosPage() {
   const [importResumo, setImportResumo] = useState<ResumoImportacao | null>(null);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [importApplying, setImportApplying] = useState(false);
-  const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(
-    null,
-  );
+  /**
+   * Andamento da aplicação, que roda em segundo plano no servidor (1.1.13):
+   * a fase e, quando ela conta linhas, quantas já foram.
+   */
+  const [importProgress, setImportProgress] = useState<{
+    fase: string;
+    done: number;
+    total: number;
+  } | null>(null);
 
   /**
    * Renova a trava enquanto o diálogo de conferência está aberto.
@@ -3351,17 +3358,58 @@ function ConexosPage() {
       // lookups, contratos, produtos (com elenco/licenciamentos/reexibições) e
       // conexos. Antes isto eram ~790 linhas que montavam tudo em memória aqui
       // — inviável no volume que a carga real tem.
-      const r = await aplicarImportacao({
-        data: {
-          importId: importResumo.importId,
-        },
-      });
+      const importId = importResumo.importId;
+      const disparo = await aplicarImportacao({ data: { importId } });
 
-      if (!r.ok) {
+      if (!disparo.ok) {
         setImportApplying(false);
-        toast.error(r.recusa ?? "Não foi possível aplicar a importação.");
+        toast.error(disparo.recusa ?? "Não foi possível aplicar a importação.");
         return;
       }
+
+      // A aplicação roda em SEGUNDO PLANO no servidor (1.1.13): aqui só se
+      // acompanha. Uma falha de rede numa consulta não decide nada — a
+      // próxima tenta de novo; quem decide é o status gravado no banco.
+      setImportProgress({ fase: "Iniciando", done: 0, total: 0 });
+      let r: typeof disparo = disparo;
+      for (;;) {
+        if (!disparo.emAndamento) break;
+        await new Promise((ok) => setTimeout(ok, 2000));
+        let a: Awaited<ReturnType<typeof andamentoImportacao>>;
+        try {
+          a = await andamentoImportacao({ data: { importId } });
+        } catch {
+          continue;
+        }
+        if (a.status === "APLICANDO") {
+          if (a.andamento)
+            setImportProgress({
+              fase: a.andamento.fase,
+              done: a.andamento.feitas ?? 0,
+              total: a.andamento.total ?? 0,
+            });
+          continue;
+        }
+        if (a.status === "APLICADA" && a.resultado) {
+          r = a.resultado;
+          break;
+        }
+        setImportApplying(false);
+        setImportProgress(null);
+        setImportDialogOpen(false);
+        setImportResumo(null);
+        importFileRef.current = null;
+        void reloadAudit();
+        refetchPage();
+        toast.error(
+          `A importação foi interrompida${a.mensagem ? `: ${a.mensagem}` : "."} ` +
+            "A carga pode ter sido aplicada PARCIALMENTE — não repita a importação: use o " +
+            "Desfazer dela na Auditoria antes de tentar de novo.",
+          { duration: Infinity },
+        );
+        return;
+      }
+      setImportProgress(null);
 
       // Planilha anexada ao log de auditoria (o servidor já gravou nome,
       // tamanho e hash; o conteúdo sobe daqui, como antes).
@@ -3406,7 +3454,7 @@ function ConexosPage() {
       // Resíduo: ID inexistente que também não pôde virar inclusão (linha sem
       // produto resolvido, sem origem decidível ou com ID recusado).
       if (r.idsDesconhecidos > 0)
-        msg += ` — ${r.idsDesconhecidos} linha(s) com ID inexistente que não puderam ser criadas`;
+        msg += ` — ${r.idsDesconhecidos.toLocaleString("pt-BR")} linha(s) com ID novo ficaram de fora (o motivo está nas pendências da carga)`;
       toast.success(`${msg}. Aplicar levou ${seg}s.`, { duration: 15000 });
 
       // Alterar cadastro compartilhado reflete em conexos que não estavam na
@@ -3422,6 +3470,7 @@ function ConexosPage() {
     } catch (err) {
       console.error("[import] falha ao aplicar:", err);
       setImportApplying(false);
+      setImportProgress(null);
       toast.error(
         "Falha ao aplicar a importação. A carga pode ter sido aplicada PARCIALMENTE — não repita a importação: verifique na Auditoria e, se necessário, use o Desfazer da carga antes de tentar de novo.",
       );
@@ -4870,14 +4919,17 @@ function ConexosPage() {
               <div className="shrink-0 border-t px-6 py-3">
                 <div className="mb-1.5 flex items-center justify-between text-xs">
                   <span className="flex items-center gap-1.5 font-medium text-foreground">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" /> Gravando no banco…
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />{" "}
+                    {importProgress.fase}…
                   </span>
                   <span className="tabular-nums text-muted-foreground">
-                    {importProgress.done.toLocaleString("pt-BR")} /{" "}
-                    {importProgress.total.toLocaleString("pt-BR")}
                     {importProgress.total > 0
-                      ? ` (${Math.round((importProgress.done / importProgress.total) * 100)}%)`
-                      : ""}
+                      ? `${importProgress.done.toLocaleString("pt-BR")} / ` +
+                        `${importProgress.total.toLocaleString("pt-BR")} ` +
+                        `(${Math.round((importProgress.done / importProgress.total) * 100)}%)`
+                      : importProgress.done > 0
+                        ? `${importProgress.done.toLocaleString("pt-BR")} linha(s)`
+                        : ""}
                   </span>
                 </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
