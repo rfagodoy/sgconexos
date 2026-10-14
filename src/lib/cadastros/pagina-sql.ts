@@ -88,8 +88,14 @@ function agregadoCabe(ag: Agregado, tipo: ColType): boolean {
   return EH_NUMERO(tipo) || tipo === "date";
 }
 
-function sqlDoAgregado(ag: Agregado, c: ColunaCadastro): string {
-  const e = c.sql;
+/**
+ * O agregado sobre `e`, que é a coluna JÁ CALCULADA de uma tabela derivada
+ * (ver `consultarPagina`), não a expressão da coluna: o SQL Server recusa
+ * agregar sobre subconsulta ("Cannot perform an aggregate function on an
+ * expression containing an aggregate or a subquery") — e "Envolvidos", de
+ * Contratos, é uma.
+ */
+function sqlDoAgregado(ag: Agregado, c: ColunaCadastro, e: string): string {
   // Texto em branco e NULL se desenham iguais ("—"): os dois contam como vazio.
   const temValor =
     EH_TEXTO(c.tipo) || c.tipo === "date"
@@ -169,8 +175,10 @@ export async function consultarPagina<R>(
     pedidos.length
       ? queryOne<Record<string, unknown>>(
           `select ${pedidos
-            .map(([id, ag], i) => `${sqlDoAgregado(ag, def.colunas[id])} as t${i}`)
-            .join(", ")} from ${def.from}${where}`,
+            .map(([id, ag], i) => `${sqlDoAgregado(ag, def.colunas[id], `v${i}`)} as t${i}`)
+            .join(", ")} from (select ${pedidos
+            .map(([id], i) => `${def.colunas[id].sql} as v${i}`)
+            .join(", ")} from ${def.from}${where}) t`,
           whereParams,
         )
       : Promise.resolve(null),
