@@ -22,9 +22,8 @@ import { execute, getPool, query } from "../src/db/client";
 import { lerPlanilhaParaStaging } from "../src/lib/conexos/import-streaming";
 import { verificarAntesDeAplicar } from "../src/lib/conexos/import-preflight";
 import { montarDadosInconsistencias } from "../src/lib/conexos/import-actions";
-import { montarPlanilhaInconsistencias } from "../src/lib/conexos/planilha-inconsistencias";
-import { escreverWorkbook } from "../src/lib/conexos/export-xlsx";
-import { writeFile } from "node:fs/promises";
+import { gravarPlanilhaInconsistencias } from "../src/lib/conexos/planilha-inconsistencias";
+import { unlink } from "node:fs/promises";
 
 const ARQ = process.argv[2];
 if (!ARQ) {
@@ -77,11 +76,11 @@ try {
 
   console.log("\nPlanilha de inconsistências:");
   const dados = await montarDadosInconsistencias(id);
+  // A mesma geração da tela (1.1.13: no servidor, em lotes).
   const caminho = join(tmpdir(), `inconsistencias-verif-${Date.now()}.xlsx`);
-  await writeFile(
-    caminho,
-    Buffer.from(await escreverWorkbook(montarPlanilhaInconsistencias(dados))),
-  );
+  const bruto = join(tmpdir(), `inconsistencias-verif-${Date.now()}-bruto.xlsx`);
+  await gravarPlanilhaInconsistencias(id, caminho, bruto);
+  await unlink(bruto).catch(() => {});
   console.log(`  ${dados.linhas.length} linha(s) → ${caminho}`);
   diga(dados.linhas.length > 0, "a planilha traz linhas");
   diga(

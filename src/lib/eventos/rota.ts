@@ -33,7 +33,7 @@ import { CAMINHO_EVENTOS } from "./protocolo";
 const PING_MS = 25_000;
 
 /** Lê um cookie do cabeçalho cru. Aqui não existe o `getCookie` do framework. */
-function lerCookie(cabecalho: string | null, nome: string): string | undefined {
+export function lerCookie(cabecalho: string | null, nome: string): string | undefined {
   if (!cabecalho) return undefined;
   for (const parte of cabecalho.split(";")) {
     const sep = parte.indexOf("=");

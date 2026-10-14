@@ -7,7 +7,8 @@
  * Clicar no caso abre o que acontece se importar assim, o que fazer na
  * planilha e cada valor com as linhas em que aparece. Os itens vêm prontos do
  * servidor (`import-inconsistencias.ts`), já do mais grave para o menos; aqui
- * é só apresentação, e o botão que baixa a planilha com as linhas.
+ * é só apresentação, e o botão que baixa a planilha com as linhas (gerada no
+ * servidor desde a 1.1.13 — `rota-inconsistencias.ts`).
  */
 import { useState } from "react";
 import { CheckCircle2, ChevronRight, Download, Loader2 } from "lucide-react";
@@ -15,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 import type { Gravidade, Inconsistencia } from "@/lib/conexos/import-inconsistencias";
-import { dadosPlanilhaInconsistencias } from "@/lib/conexos/import-actions";
+import { CAMINHO_PLANILHA_INCONSISTENCIAS } from "@/lib/conexos/protocolo-inconsistencias";
 import { GRAVIDADE_ROTULO, ORDEM_GRAVIDADE as ORDEM } from "@/lib/conexos/gravidade";
 
 const ESTILO: Record<Gravidade, { faixa: string; chip: string }> = {
@@ -62,14 +63,26 @@ export function ConferenciaInconsistencias({
   const porGravidade = (g: Gravidade) => itens.filter((i) => i.gravidade === g).length;
   const visiveis = filtro === "tudo" ? itens : itens.filter((i) => i.gravidade === filtro);
 
+  // A planilha é gerada no servidor e chega pronta (1.1.13): numa carga
+  // grande, montar no navegador estourava ("Invalid string length").
   const baixar = async () => {
     setBaixando(true);
     try {
-      const dados = await dadosPlanilhaInconsistencias({ data: { importId } });
-      const { baixarPlanilhaInconsistencias } =
-        await import("@/lib/conexos/planilha-inconsistencias");
-      await baixarPlanilhaInconsistencias(dados);
-      toast.success(`Planilha gerada com ${fmt(dados.linhas.length)} linha(s).`);
+      const r = await fetch(
+        `${CAMINHO_PLANILHA_INCONSISTENCIAS}?id=${encodeURIComponent(importId)}`,
+        { credentials: "same-origin" },
+      );
+      if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+      const nome =
+        /filename\*=UTF-8''([^;]+)/.exec(r.headers.get("content-disposition") ?? "")?.[1] ??
+        "inconsistencias.xlsx";
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = decodeURIComponent(nome);
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success(`Planilha gerada com ${fmt(Number(r.headers.get("x-linhas") ?? 0))} linha(s).`);
     } catch (e) {
       toast.error(`Não foi possível gerar a planilha: ${(e as Error).message}`);
     } finally {

@@ -296,7 +296,11 @@ async function garantirSequenceAdiante(piso: number): Promise<number | null> {
   return novo;
 }
 
-export async function aplicarConexos(importId: string): Promise<ResultadoConexos> {
+export async function aplicarConexos(
+  importId: string,
+  /** Chamado a cada lote gravado (1.1.13: andamento na tela). */
+  aoProgredir?: (feitas: number, total: number) => Promise<void>,
+): Promise<ResultadoConexos> {
   const agora = new Date();
 
   // Entram as linhas de INCLUSÃO que chegaram com produto resolvido — sem
@@ -452,8 +456,27 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
   let criados = 0;
   let ignorados = 0;
 
+  // As linhas-alvo são CONGELADAS antes do laço (1.1.13).
+  //
+  // ⚠️ Até a 1.1.12 o laço paginava o próprio `alvo` com OFFSET — e o `alvo`
+  // ENCOLHE a cada lote: a linha com ID informado deixa de casar com "conexo
+  // não existe" assim que o lote a grava. O offset avançava 20 mil sobre um
+  // conjunto que já tinha perdido 20 mil, então cada lote gravado pulava o
+  // seguinte. Uma carga de 145 mil linhas, todas com ID, criou exatamente
+  // 80.000 conexos e terminou como SUCESSO, com as outras 65 mil contadas como
+  // "ID inexistente que não pôde ser criado". Não aparecia nos testes porque a
+  // medição de 200 mil era sem ID e as cargas com ID tinham um lote só.
+  //
+  // Paginar por chave (`linha > última`) não bastaria: a linha que REPETE um
+  // ID já gravado num lote anterior também sairia do `alvo` em silêncio, em
+  // vez de ser recusada como duplicada. Com a lista fixa, toda linha-alvo passa
+  // pelo laço exatamente uma vez — e a conta no fim confere isso.
+  const alvos = (
+    await query<{ linha: number }>(`select l.linha ${alvo} order by l.linha`, [importId])
+  ).map((r) => r.linha);
+
   const LOTE = 20_000;
-  for (let offset = 0; ; offset += LOTE) {
+  for (let inicio = 0; inicio < alvos.length; inicio += LOTE) {
     const linhas = await query<{
       linha: number;
       conexo_id: string | null;
@@ -471,11 +494,12 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
       `select l.linha, l.conexo_id, l.celulas, l.origem_despesa, l.r_produto_id, l.r_pessoa_id,
               l.r_empresa_id, l.r_funcao_id, l.r_contrato_sa_id, l.r_elenco_item_id,
               l.r_licenciamento_id, l.r_reexibicao_id
-         ${alvo}
-        order by l.linha offset ${offset} rows fetch next ${LOTE} rows only`,
-      [importId],
+         from conexos_import_linhas l
+        where l.import_id = @p0
+          and l.linha in (select cast(value as int) from openjson(@p1))
+        order by l.linha`,
+      [importId, JSON.stringify(alvos.slice(inicio, inicio + LOTE))],
     );
-    if (!linhas.length) break;
 
     const bloco: unknown[][] = [];
     // Par linha→id DESTE lote. Antes era um acumulador único, gravado depois do
@@ -612,6 +636,18 @@ export async function aplicarConexos(importId: string): Promise<ResultadoConexos
       // no lote seguinte, o desfazer ainda encontra tudo o que já entrou.
       await gravarMapa(importId, "conexoNovo", paresDoLote);
     }
+    await aoProgredir?.(Math.min(inicio + LOTE, alvos.length), alvos.length);
+  }
+
+  // Toda linha-alvo ou virou conexo ou foi recusada com motivo. Se a conta não
+  // fecha, a carga termina em ERRO (com o desfazer disponível pelo mapa), nunca
+  // num "sucesso" que perdeu linhas em silêncio — como até a 1.1.12.
+  if (criados + ignorados !== alvos.length) {
+    throw new Error(
+      `A inclusão processou ${(criados + ignorados).toLocaleString("pt-BR")} de ` +
+        `${alvos.length.toLocaleString("pt-BR")} linhas. A carga foi interrompida para não ` +
+        `ficar incompleta sem aviso; desfaça-a pela Auditoria e importe de novo.`,
+    );
   }
 
   for (const [campo, g] of calculadasPreenchidas) {

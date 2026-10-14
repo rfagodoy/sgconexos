@@ -3,6 +3,7 @@ import "./lib/error-capture";
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
 import { responderEventos } from "./lib/eventos/rota";
+import { responderPlanilhaInconsistencias } from "./lib/conexos/rota-inconsistencias";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -140,6 +141,11 @@ export default {
       // quando a requisição é qualquer outra coisa, que é o caso normal.
       const eventos = await responderEventos(request);
       if (eventos) return eventos;
+
+      // A planilha de inconsistências (1.1.13) sai do disco, em fluxo, e já
+      // vem zipada: passar pelo roteador a faria um valor serializado inteiro.
+      const planilha = await responderPlanilhaInconsistencias(request);
+      if (planilha) return planilha;
 
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
