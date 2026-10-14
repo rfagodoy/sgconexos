@@ -5,7 +5,7 @@
 | Item | Valor |
 |---|---|
 | Versão | 1.1.13 |
-| Data | {{DATA}} |
+| Data | 14 de outubro de 2026 |
 | Substitui | 1.1.12 |
 | Instalador | sgconexos-setup-1.1.13.exe |
 | Migração de banco | Sim: 027, 028 e 029. A 027 apaga a área temporária de importações já aplicadas (pode levar alguns minutos numa base com muitas cargas); a 028 muda o modo de leitura do banco; a 029 cria índices. O instalador faz backup do banco antes. |
@@ -121,4 +121,17 @@ Quem ainda estiver na 1.1.11 ou anterior recebe, nesta mesma atualização, as m
 
 ## Verificação feita antes da entrega
 
-{{VERIFICACAO}}
+| Verificação | Resultado |
+|---|---|
+| Carga de 45.000 linhas, todas com ID, em três lotes, com um ID repetido entre o primeiro e o terceiro lote: 44.999 criadas, a repetida recusada com o motivo, nenhuma como "ID inexistente" | Aprovado |
+| Planilha de inconsistências da carga real do cliente (148.784 linhas): gerada no servidor (cerca de 80 MB, pico de 1,2 GB de memória) e relida pelo importador com as 148.784 linhas | Aprovado |
+| Teste de navegador da importação de 25.000 linhas com ID, no servidor de desenvolvimento e no build de produção: conferência, planilha com as linhas a corrigir (50 linhas, com o item do Resumo), importação em segundo plano com as etapas e a contagem na tela, todas as linhas gravadas, área temporária apagada, carga na Auditoria e Desfazer | Aprovado |
+| Teste de navegador das listas de Pessoas, Produtos e Contratos, no servidor de desenvolvimento e no build de produção: cada coluna ordenada, filtrada e totalizada; busca, inativar, ativar e excluir pela tela, conferidos no banco | Aprovado |
+| Conferência da importação, planilha de inconsistências, ID informado, Variação em percentual e Desfazer pela Auditoria (testes das versões anteriores) | Aprovado |
+| Testes de navegador das telas, da grade, da grade em modo planilha, da administração, do login, de permissões, da numeração, do desfazer, do colar, da concorrência, da presença e dos capítulos | Aprovado |
+| Paridade do cálculo (RF007) entre banco e tela: 1.707 conexos | Aprovado, zero diferenças |
+| Migrações 027, 028 e 029 aplicadas nas bases de desenvolvimento e de teste | Aprovado |
+
+O teste de navegador do gerenciador de colunas falha da mesma forma na 1.1.12; não é efeito desta versão e será revisto à parte.
+
+Também foram executados: conferência de versão, variáveis de ambiente, cadastros básicos, superfícies fixas, checagem de tipos, lint dos arquivos alterados e compilação de produção.

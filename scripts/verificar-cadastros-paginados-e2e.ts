@@ -172,7 +172,18 @@ async function main() {
     await page.goto(`${BASE}/cadastros/pessoas`, { waitUntil: "load", timeout: 120_000 });
 
     console.log("\n1. Varredura das colunas pelo servidor");
-    for (const l of LISTAS) {
+    // Importar `/src/...` pelo navegador só funciona no servidor de
+    // desenvolvimento (Vite); no build de produção a parte 1 é pulada.
+    const emDev = await page.evaluate(async (m) => {
+      try {
+        await import(/* @vite-ignore */ m);
+        return true;
+      } catch {
+        return false;
+      }
+    }, LISTAS[0].modulo);
+    if (!emDev) console.log("  · pulada: só roda no servidor de desenvolvimento");
+    for (const l of emDev ? LISTAS : []) {
       const cols = colunasDe(l.fonte, l.bloco);
       const consultas = cols.flatMap((c) => [
         { page: 0, pageSize: 25, sort: { id: c.id, dir: "asc" } },

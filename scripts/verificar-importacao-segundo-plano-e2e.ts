@@ -229,6 +229,20 @@ async function main() {
 
     console.log("\n5. Desfazer pela Auditoria");
     const modulo = "/src/lib/conexos/import-actions.ts";
+    // Importar `/src/...` pelo navegador só funciona no servidor de
+    // desenvolvimento (Vite); no build de produção esta parte é pulada.
+    const emDev = await page.evaluate(async (m) => {
+      try {
+        await import(/* @vite-ignore */ m);
+        return true;
+      } catch {
+        return false;
+      }
+    }, modulo);
+    if (!emDev) {
+      console.log("  · pulado: só roda no servidor de desenvolvimento");
+      return;
+    }
     const r = await page.evaluate(
       async ([m, auditId]) => {
         const { desfazerImportacao } = await import(/* @vite-ignore */ m);
