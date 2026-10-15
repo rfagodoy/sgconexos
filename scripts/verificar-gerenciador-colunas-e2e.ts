@@ -429,12 +429,12 @@ async function main() {
     await A.trazer(rotulosTeste[0]);
     await A.pediuVisaoNova();
     await A.salvarVisaoNova(VISAO_A);
-    // Espera a animação de saída: contar no mesmo instante pega o diálogo
-    // ainda saindo.
+    // Espera a gravação e a animação de saída: contar no mesmo instante pega o
+    // diálogo ainda aberto (no servidor de desenvolvimento, frio, passa de 5 s).
     const fechou = await a
       .locator('[role="dialog"]')
       .first()
-      .waitFor({ state: "detached", timeout: 5_000 })
+      .waitFor({ state: "detached", timeout: 15_000 })
       .then(() => true)
       .catch(() => false);
     diga(fechou, "salvar a visão nova fecha o gerenciador");
@@ -724,17 +724,28 @@ async function main() {
     console.log("\nAs visões pessoais antigas viram compartilhadas");
     const c = await nova(2);
     const C = atalhos(c);
-    const daCarla = await query<{ nome: string }>(
-      `select nome from visoes_sistema where criado_por = @p0 order by nome`,
-      [USUARIOS[2].login],
-    );
-    const nomesCarla = daCarla.map((v) => v.nome);
+    // A conversão roda na tela, DEPOIS de as preferências e as visões
+    // chegarem — consultar logo ao abrir pega o banco antes dela.
+    let nomesCarla: string[] = [];
+    for (let i = 0; i < 30 && nomesCarla.length < 2; i++) {
+      nomesCarla = (
+        await query<{ nome: string }>(
+          `select nome from visoes_sistema where criado_por = @p0 order by nome`,
+          [USUARIOS[2].login],
+        )
+      ).map((v) => v.nome);
+      if (nomesCarla.length < 2) await c.waitForTimeout(1000);
+    }
     diga(
       nomesCarla.some((n) => n.startsWith("Minha visão")) &&
         nomesCarla.includes("Visão antiga da Carla"),
       'a "Minha visão" e a visão pessoal antiga foram publicadas',
       JSON.stringify(nomesCarla),
     );
+    await C.botaoVisoes
+      .filter({ hasText: "Minha visão" })
+      .waitFor({ timeout: 20_000 })
+      .catch(() => {});
     diga(
       (await C.botaoVisoes.innerText()).includes("Minha visão") &&
         !(await cabecalhosDaGrade(c)).includes("Tipo de obra"),
