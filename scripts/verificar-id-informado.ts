@@ -297,7 +297,11 @@ try {
   } catch {
     /* pode não ter chegado a existir */
   }
-  await execute(`alter sequence conexos_id_seq restart with 1`).catch(() => {});
+  // Devolve a numeração ao lugar CERTO (último ID + 1), e não ao 1: deixá-la
+  // no 1 fazia a próxima inclusão da base de teste pegar o número 1, e o
+  // `verificar-desfazer-linhas-e2e` seguinte falhava sem defeito nenhum.
+  const { alinharSequenceDeConexos } = await import("../src/lib/conexos/sequencia-ids");
+  await alinharSequenceDeConexos().catch(() => {});
   await getPool().then((p) => p.close());
 }
 
