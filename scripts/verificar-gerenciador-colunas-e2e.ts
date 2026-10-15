@@ -69,6 +69,40 @@ async function limparUsuario(login: string) {
   if (u) await execute(`delete from managed_users where id = @p0`, [u.id]);
 }
 
+/**
+ * O teste parte de "as colunas de teste estão FORA da grade". Coluna ausente do
+ * mapa da visão aparece (`visibleCols[id] !== false`), então numa base com a
+ * visão Padrão da migração 013 elas nasciam NA grade e o teste quebrava — ele
+ * tinha sido escrito numa base sem Padrão. Aqui as visões existentes recebem
+ * `false` para as colunas de teste, e `desmontar` tira as chaves de novo: sem
+ * guardar cópia, para funcionar mesmo depois de um teste interrompido.
+ */
+async function marcarColunasDeTesteNasVisoes(ocultar: boolean) {
+  const visoes = await query<{ id: string; config: string }>(
+    `select id, config from visoes_sistema`,
+  );
+  for (const v of visoes) {
+    let cfg: { visibleCols?: Record<string, boolean> };
+    try {
+      cfg = JSON.parse(v.config);
+    } catch {
+      continue;
+    }
+    const mapa = cfg.visibleCols;
+    if (!mapa) continue;
+    const chaves = COLUNAS_TESTE.map((t) => `cf:${t}`);
+    if (!ocultar && !chaves.some((k) => k in mapa)) continue;
+    for (const k of chaves) {
+      if (ocultar) mapa[k] = false;
+      else delete mapa[k];
+    }
+    await execute(`update visoes_sistema set config = @p1 where id = @p0`, [
+      v.id,
+      JSON.stringify(cfg),
+    ]);
+  }
+}
+
 async function desmontar() {
   const logins = USUARIOS.map((u) => u.login);
   await execute(
@@ -80,10 +114,12 @@ async function desmontar() {
   await execute(`delete from access_profiles where id = @p0`, [PERFIL_SEM_VISAO]);
   for (const t of COLUNAS_TESTE)
     await execute(`delete from conexos_colunas_usuario where nome_tecnico = @p0`, [t]);
+  await marcarColunasDeTesteNasVisoes(false);
 }
 
 async function montar() {
   await desmontar();
+  await marcarColunasDeTesteNasVisoes(true);
   const bcrypt = await import("bcryptjs");
   const { nanoid } = await import("nanoid");
   const [admin] = await query<{ id: string }>(
@@ -393,10 +429,15 @@ async function main() {
     await A.trazer(rotulosTeste[0]);
     await A.pediuVisaoNova();
     await A.salvarVisaoNova(VISAO_A);
-    diga(
-      (await a.locator('[role="dialog"]').count()) === 0,
-      "salvar a visão nova fecha o gerenciador",
-    );
+    // Espera a animação de saída: contar no mesmo instante pega o diálogo
+    // ainda saindo.
+    const fechou = await a
+      .locator('[role="dialog"]')
+      .first()
+      .waitFor({ state: "detached", timeout: 5_000 })
+      .then(() => true)
+      .catch(() => false);
+    diga(fechou, "salvar a visão nova fecha o gerenciador");
     // Agora a visão é dela: as outras duas entram na hora, sem diálogo.
     await A.abrirGerenciador();
     await A.trazer(rotulosTeste[1]);
@@ -631,10 +672,9 @@ async function main() {
     await a.evaluate(() => ((window as unknown as { __semRecarga: boolean }).__semRecarga = true));
     const novoRotulo = `Obra e2e ${Date.now() % 100000}`;
     await B.abrirGerenciador();
-    const linhaRenomear = B.disponiveis
-      .locator("[data-col-key]")
-      .filter({ has: b.locator(".font-mono", { hasText: new RegExp(`^${COLUNA_RENOMEADA}$`) }) })
-      .first();
+    // Pela chave, em qualquer das duas listas: se a coluna está na grade ou
+    // fora depende da visão em uso, e renomear vale igual nos dois lados.
+    const linhaRenomear = B.aba.locator(`[data-col-key="${COLUNA_RENOMEADA}"]`).first();
     await linhaRenomear.hover();
     await linhaRenomear
       .locator("button")

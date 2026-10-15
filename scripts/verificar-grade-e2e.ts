@@ -49,6 +49,23 @@ if (NA_BASE < 30) {
   process.exit(2);
 }
 
+// A ordenação e o filtro de texto usam o Papel. Bases recentes (as cargas do
+// cliente) não têm Papel em nenhum conexo, e o teste quebrava por falta de
+// dado, não por defeito: sem nenhum, dois conexos recebem Papéis temporários,
+// devolvidos no fim. Dois e diferentes, porque a grade põe os vazios por último
+// nos dois sentidos — com um só, asc e desc começam pela mesma linha.
+const [comPapel] = await query<{ n: number }>(
+  `select count(*) as n from conexos where papel is not null and papel <> ''`,
+);
+const cobaiasPapel =
+  Number(comPapel.n) > 0
+    ? []
+    : await query<{ id: string; papel: string | null }>(
+        `select top 2 id, papel from conexos order by len(id) desc, id desc`,
+      );
+for (const [i, c] of cobaiasPapel.entries())
+  await execute(`update conexos set papel = @p1 where id = @p0`, [c.id, `ZZTEST papel ${"AB"[i]}`]);
+
 const browser = await chromium.launch();
 try {
   await semear();
@@ -243,6 +260,8 @@ try {
 } finally {
   await browser.close();
   await execute(`delete from conexos where id = 'e2e-del-1'`).catch(() => {});
+  for (const c of cobaiasPapel)
+    await execute(`update conexos set papel = @p1 where id = @p0`, [c.id, c.papel]);
   await execute(`delete from managed_users where login = @p0`, [LOGIN]);
   await getPool().then((p) => p.close());
 }
