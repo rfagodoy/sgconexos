@@ -75,6 +75,8 @@ import {
 } from "@/lib/conexos/edicao-cadastros-actions";
 import { lerConflito } from "@/lib/conexos/conflito";
 import { usePresenca } from "@/lib/conexos/use-presenca";
+import { CartaoImportacao } from "@/components/conexos/cartao-importacao";
+import { EtapaLayout, PassosImportacao, temEtapaLayout } from "@/components/conexos/etapa-layout";
 import { PresencaCabecalho } from "@/components/conexos/presenca-cabecalho";
 import { ConferenciaInconsistencias } from "@/components/conexos/conferencia-inconsistencias";
 import {
@@ -756,6 +758,8 @@ function ConexosPage() {
     porQuem?: string;
     importId?: string;
     status?: string;
+    /** Quando a carga começou, para o "Começou às 21:14" do cartão. */
+    desde?: string;
     /** A trava é minha — então dá para retomar ou descartar. */
     minha?: boolean;
   } | null>(null);
@@ -769,6 +773,7 @@ function ConexosPage() {
         porQuem: e.porQuem,
         importId: e.importId,
         status: e.status,
+        desde: e.desde,
         minha: e.minha,
       });
     } catch {
@@ -840,6 +845,11 @@ function ConexosPage() {
   const [importResumo, setImportResumo] = useState<ResumoImportacao | null>(null);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [importApplying, setImportApplying] = useState(false);
+  /**
+   * Em que passo do diálogo a carga está (1.1.14). "layout" só existe quando o
+   * assistente achou coluna fora do lugar ou com conteúdo estranho.
+   */
+  const [etapaImport, setEtapaImport] = useState<"layout" | "conferencia">("conferencia");
   /**
    * Andamento da aplicação, que roda em segundo plano no servidor (1.1.13):
    * a fase e, quando ela conta linhas, quantas já foram.
@@ -3260,6 +3270,7 @@ function ConexosPage() {
       }
       importFileRef.current.importId = resumo.importId;
       setImportResumo(resumo);
+      setEtapaImport(temEtapaLayout(resumo.layout) ? "layout" : "conferencia");
       setImportDialogOpen(true);
     } catch (err) {
       toast.dismiss(tid);
@@ -3338,6 +3349,7 @@ function ConexosPage() {
         );
       }
       setImportResumo(resumo);
+      setEtapaImport(temEtapaLayout(resumo.layout) ? "layout" : "conferencia");
       setImportDialogOpen(true);
     } catch (err) {
       toast.dismiss(tid);
@@ -4016,6 +4028,16 @@ function ConexosPage() {
   // ── JSX ───────────────────────────────────────────────────────────────────
   return (
     <div className="flex h-full flex-col">
+      {canImportar && (
+        <CartaoImportacao
+          trava={travaImport}
+          oculto={importDialogOpen}
+          onRetomar={() => void retomarConferencia()}
+          onDescartar={() => {
+            if (travaImport?.importId) void descartarCarga(travaImport.importId);
+          }}
+        />
+      )}
       <Tabs defaultValue="consulta" className="flex h-full min-h-0 flex-col gap-3">
         {/*
           O título e a descrição da tela saíram: com o cabeçalho flutuante logo
@@ -4174,58 +4196,12 @@ function ConexosPage() {
             )}
 
             {/*
-              O motivo, VISÍVEL. Um botão apagado com a explicação só no hover
-              continua sendo um botão que sumiu sem dizer por quê — foi
-              exatamente a queixa do menu de Visões. O texto completo (quem,
-              desde quando, o que fazer) fica na dica; aqui vai a versão curta,
-              que é o que cabe na barra.
+              Os avisos de importação ("em andamento", "aguarda conferência")
+              ficavam AQUI, dentro da pílula, e a faziam crescer e quebrar de
+              linha. Desde a 1.1.14 eles são o `CartaoImportacao`, fora do
+              fluxo da página. O motivo de o botão estar apagado continua na
+              dica dele.
             */}
-            {/*
-              A trava é MINHA e a carga está pronta, mas a conferência não está
-              aberta: fechei a aba, dei F5 ou a conexão caiu. Sem isto a carga
-              ficava presa, sem caminho de volta, até o prazo vencer.
-            */}
-            {canImportar &&
-              travaImport?.travada &&
-              travaImport.minha &&
-              travaImport.status === "PRONTA" &&
-              !importDialogOpen && (
-                <span className="flex shrink-0 items-center gap-1 rounded-md border border-amber-300/60 bg-amber-50 py-0.5 pr-0.5 pl-2 text-[11px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
-                  <Upload className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  Sua importação aguarda conferência
-                  <Button
-                    size="sm"
-                    className="ml-1 h-6 px-2 text-[11px]"
-                    onClick={() => void retomarConferencia()}
-                  >
-                    Retomar
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 px-2 text-[11px]"
-                    onClick={() => {
-                      if (travaImport.importId) void descartarCarga(travaImport.importId);
-                    }}
-                  >
-                    Descartar
-                  </Button>
-                </span>
-              )}
-            {canImportar &&
-              travaImport?.travada &&
-              !(travaImport.minha && travaImport.status === "PRONTA") && (
-                <span
-                  className="flex shrink-0 items-center gap-1.5 rounded-md border border-amber-300/60 bg-amber-50 px-2 py-1 text-[11px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200"
-                  title={travaImport.texto}
-                >
-                  <Upload className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  {travaImport.porQuem
-                    ? `Importação em andamento — ${travaImport.porQuem}`
-                    : "Importação em andamento"}
-                </span>
-              )}
-
             {/*
               Só .xlsx. O leitor do servidor é `ExcelJS.stream.xlsx`, que abre um
               zip — o .xls antigo (OLE2) estoura com "invalid signature:
@@ -4703,16 +4679,35 @@ function ConexosPage() {
                   <FileSpreadsheet className="h-5 w-5" />
                 </div>
                 <div className="space-y-0.5">
-                  <DialogTitle className="text-lg">Confirmar importação</DialogTitle>
+                  <DialogTitle className="text-lg">
+                    {etapaImport === "layout"
+                      ? "Conferir o layout da planilha"
+                      : "Confirmar importação"}
+                  </DialogTitle>
                   <DialogDescription>
-                    Revise o que será aplicado. Nada é gravado até você confirmar.
+                    {etapaImport === "layout"
+                      ? "Cada coluna tem o conteúdo que deveria? Nada é gravado até você confirmar."
+                      : "Revise o que será aplicado. Nada é gravado até você confirmar."}
                   </DialogDescription>
                 </div>
+                {importResumo && temEtapaLayout(importResumo.layout) && (
+                  <div className="ml-auto hidden sm:block">
+                    <PassosImportacao atual={etapaImport} />
+                  </div>
+                )}
               </div>
             </DialogHeader>
           </div>
 
-          {importResumo && (
+          {importResumo && etapaImport === "layout" && importResumo.layout && (
+            <EtapaLayout
+              layout={importResumo.layout}
+              onContinuar={() => setEtapaImport("conferencia")}
+              onCancelar={() => void encerrarConferencia()}
+            />
+          )}
+
+          {importResumo && etapaImport === "conferencia" && (
             <div className="flex-1 overflow-auto px-6 py-4">
               {/* O resumo vem PRONTO do servidor: contagens por agregação em SQL,
                   não listas. Antes esta tela recebia todas as linhas da planilha
@@ -4943,83 +4938,85 @@ function ConexosPage() {
               </div>
             )}
 
-            {/* Rodapé */}
-            <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-6 py-4">
-              <p className="text-xs text-muted-foreground">
-                {(() => {
-                  const criar =
-                    (importResumo?.inclusoes ?? 0) + (importResumo?.inclusoesComId ?? 0);
-                  const atualizar = importResumo?.atualizacoes ?? 0;
-                  const fora = importResumo?.ficaDeFora ?? 0;
-                  return (
-                    [
-                      criar
-                        ? `${criar.toLocaleString("pt-BR")} ${criar === 1 ? "inclusão" : "inclusões"}`
-                        : null,
-                      atualizar
-                        ? `${atualizar.toLocaleString("pt-BR")} ${atualizar === 1 ? "alteração" : "alterações"}`
-                        : null,
-                      fora
-                        ? `${fora.toLocaleString("pt-BR")} ${fora === 1 ? "linha fica" : "linhas ficam"} de fora`
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ") || "nada a aplicar"
-                  );
-                })()}
-              </p>
-              <div className="flex gap-2">
-                <Button
-                  variant="ghost"
-                  onClick={() => void encerrarConferencia()}
-                  disabled={importApplying}
-                >
-                  Cancelar
-                </Button>
-                {/* O botão libera com QUALQUER linha aplicável. São três formas,
+            {/* Rodapé (a etapa de layout tem o seu) */}
+            {etapaImport === "conferencia" && (
+              <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-6 py-4">
+                <p className="text-xs text-muted-foreground">
+                  {(() => {
+                    const criar =
+                      (importResumo?.inclusoes ?? 0) + (importResumo?.inclusoesComId ?? 0);
+                    const atualizar = importResumo?.atualizacoes ?? 0;
+                    const fora = importResumo?.ficaDeFora ?? 0;
+                    return (
+                      [
+                        criar
+                          ? `${criar.toLocaleString("pt-BR")} ${criar === 1 ? "inclusão" : "inclusões"}`
+                          : null,
+                        atualizar
+                          ? `${atualizar.toLocaleString("pt-BR")} ${atualizar === 1 ? "alteração" : "alterações"}`
+                          : null,
+                        fora
+                          ? `${fora.toLocaleString("pt-BR")} ${fora === 1 ? "linha fica" : "linhas ficam"} de fora`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || "nada a aplicar"
+                    );
+                  })()}
+                </p>
+                <div className="flex gap-2">
+                  <Button
+                    variant="ghost"
+                    onClick={() => void encerrarConferencia()}
+                    disabled={importApplying}
+                  >
+                    Cancelar
+                  </Button>
+                  {/* O botão libera com QUALQUER linha aplicável. São três formas,
                     e esquecer uma delas trava a importação inteira: planilha só
                     de atualizações tem `inclusoes === 0`, e carga histórica tem
                     `inclusoes === 0` E `atualizacoes === 0`, porque toda linha
                     traz um id que ainda não existe. */}
-                <Button
-                  onClick={handleImportConfirm}
-                  disabled={
-                    importApplying ||
-                    !importResumo ||
-                    // Conferência prévia reprovou: nem oferece o botão.
-                    importResumo.bloqueios.length > 0 ||
-                    importResumo.inclusoes +
-                      importResumo.inclusoesComId +
-                      importResumo.atualizacoes ===
-                      0
-                  }
-                  className="min-w-[170px]"
-                >
-                  {importApplying ? (
-                    <>
-                      <Loader2 className="mr-1 h-4 w-4 animate-spin" /> Aplicando…
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="mr-1 h-4 w-4" />
-                      {(() => {
-                        // O botão diz o que faz (1.1.12): quantos conexos entram
-                        // ou mudam. Antes era "Confirmar (n)", e o n não contava
-                        // as inclusões com ID da planilha.
-                        const n = importResumo
-                          ? importResumo.inclusoes +
-                            importResumo.inclusoesComId +
-                            importResumo.atualizacoes
-                          : 0;
-                        return n > 0
-                          ? `Importar ${n.toLocaleString("pt-BR")} ${n === 1 ? "conexo" : "conexos"}`
-                          : "Importar";
-                      })()}
-                    </>
-                  )}
-                </Button>
+                  <Button
+                    onClick={handleImportConfirm}
+                    disabled={
+                      importApplying ||
+                      !importResumo ||
+                      // Conferência prévia reprovou: nem oferece o botão.
+                      importResumo.bloqueios.length > 0 ||
+                      importResumo.inclusoes +
+                        importResumo.inclusoesComId +
+                        importResumo.atualizacoes ===
+                        0
+                    }
+                    className="min-w-[170px]"
+                  >
+                    {importApplying ? (
+                      <>
+                        <Loader2 className="mr-1 h-4 w-4 animate-spin" /> Aplicando…
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="mr-1 h-4 w-4" />
+                        {(() => {
+                          // O botão diz o que faz (1.1.12): quantos conexos entram
+                          // ou mudam. Antes era "Confirmar (n)", e o n não contava
+                          // as inclusões com ID da planilha.
+                          const n = importResumo
+                            ? importResumo.inclusoes +
+                              importResumo.inclusoesComId +
+                              importResumo.atualizacoes
+                            : 0;
+                          return n > 0
+                            ? `Importar ${n.toLocaleString("pt-BR")} ${n === 1 ? "conexo" : "conexos"}`
+                            : "Importar";
+                        })()}
+                      </>
+                    )}
+                  </Button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </DialogContent>
       </Dialog>

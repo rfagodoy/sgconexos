@@ -14,6 +14,8 @@ import { z } from "zod";
 import { query, queryOne, execute } from "@/db/client";
 import { exigirPermissao, exigirSessao } from "@/lib/auth/sessao";
 import { verificarAntesDeAplicar } from "./import-preflight";
+import { ETAPAS_APLICACAO } from "./etapas-importacao";
+import type { AnaliseLayout } from "./layout-planilha";
 import type { Inconsistencia } from "./import-inconsistencias";
 
 // ── TRAVA GLOBAL: uma importação de cada vez ────────────────────────────────
@@ -217,6 +219,8 @@ export interface ResumoImportacao {
    */
   bloqueios: string[];
   avisos: string[];
+  /** O assistente de layout (1.1.14), para a etapa "Layout da planilha". */
+  layout: AnaliseLayout | null;
   /**
    * Inconsistências estruturadas (1.1.6): o que difere, o que acontece ao
    * confirmar e em quais linhas. Ver `import-inconsistencias.ts`.
@@ -239,6 +243,7 @@ const RESUMO_VAZIO: ResumoImportacao = {
   totalPendencias: 0,
   atualizacoesPedidas: 0,
   previa: [],
+  layout: null,
   bloqueios: [],
   avisos: [],
   inconsistencias: [],
@@ -334,6 +339,7 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
           totalPendencias: 0,
           atualizacoesPedidas: 0,
           previa: [],
+          layout: null,
           // A leitura nem chegou ao staging: não há o que conferir, e o `erro`
           // acima já é a mensagem que a tela mostra.
           bloqueios: [],
@@ -468,6 +474,7 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
     })),
     bloqueios: pf.bloqueios,
     avisos: pf.avisos,
+    layout: pf.layout,
     inconsistencias: pf.inconsistencias,
   };
 }
@@ -670,7 +677,7 @@ async function executarAplicacao(
     const { aplicarConexos } = await import("./import-conexos");
     const { aplicarAtualizacoes } = await import("./import-atualizacao");
 
-    await etapa({ fase: "Cadastros auxiliares (funções, situações, índices…)" });
+    await etapa({ fase: ETAPAS_APLICACAO.cadastrosAuxiliares });
     const lookups = await aplicarLookups(importId);
     // Rede de segurança: desde a 1.1.7 a conferência (`verificarAntesDeAplicar`)
     // já barra a função nova sem "Considerar" e a lista inteira na tela. Isto
@@ -682,30 +689,30 @@ async function executarAplicacao(
       );
     }
 
-    await etapa({ fase: "Pessoas" });
+    await etapa({ fase: ETAPAS_APLICACAO.pessoas });
     const pessoas = await aplicarPessoas(importId);
-    await etapa({ fase: "Contratos" });
+    await etapa({ fase: ETAPAS_APLICACAO.contratos });
     const contratos = await aplicarContratos(importId);
-    await etapa({ fase: "Obras (elenco, licenciamentos, reexibições)" });
+    await etapa({ fase: ETAPAS_APLICACAO.obras });
     const produtos = await aplicarProdutos(importId);
-    await etapa({ fase: "Criando conexos", feitas: 0 });
+    await etapa({ fase: ETAPAS_APLICACAO.criandoConexos, feitas: 0 });
     const conexos = await aplicarConexos(importId, (feitas, total) =>
-      etapa({ fase: "Criando conexos", feitas, total }),
+      etapa({ fase: ETAPAS_APLICACAO.criandoConexos, feitas, total }),
     );
-    await etapa({ fase: "Atualizando conexos existentes", feitas: 0 });
+    await etapa({ fase: ETAPAS_APLICACAO.atualizandoConexos, feitas: 0 });
     const atualizacao = await aplicarAtualizacoes(importId, (feitas) =>
-      etapa({ fase: "Atualizando conexos existentes", feitas }),
+      etapa({ fase: ETAPAS_APLICACAO.atualizandoConexos, feitas }),
     );
 
     // As colunas `calc_*` são materializadas: o que a carga criou nasce com elas
     // vazias, e o que ela ATUALIZOU pode ter mudado insumo de conexos que nem
     // estavam na planilha (um contrato, um produto, uma função). O escopo sai do
     // rastro da própria carga — ver `recalcularPorImportacao`.
-    await etapa({ fase: "Recalculando as colunas calculadas" });
+    await etapa({ fase: ETAPAS_APLICACAO.recalculando });
     const { recalcularPorImportacao } = await import("./recalculo");
     await recalcularPorImportacao(importId);
 
-    await etapa({ fase: "Concluindo" });
+    await etapa({ fase: ETAPAS_APLICACAO.concluindo });
     // Auditoria: uma linha por carga. Registra também a carga que SÓ atualiza —
     // antes o log só existia quando havia conexo criado, e uma planilha inteira
     // de atualizações passava sem deixar rastro na auditoria. Carga que não

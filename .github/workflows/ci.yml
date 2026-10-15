@@ -52,5 +52,8 @@ jobs:
       - name: Superfícies fixas opacas
         run: npm run check:sobreposicao
 
+      - name: Assistente de layout da importação
+        run: npm run check:layout-planilha
+
       - name: Build de produção
         run: npm run build
