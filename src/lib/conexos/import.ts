@@ -113,18 +113,25 @@ export function textoTemMaisCasasQueOLimite(v: string): boolean {
   return new RegExp(`^[-+]?[\\d.]*,\\d{${CASAS_DECIMAIS_MAX + 1},}\\s*%?$`).test(v.trim());
 }
 
+/**
+ * A data existe no calendário? `new Date("2024-02-31")` NÃO falha: rola para
+ * 2 de março. Como as colunas de data são texto no banco, "31/02/2024" era
+ * gravada como "2024-02-31" sem aviso nenhum (achado pelo teste unitário, #29).
+ */
+function dataExiste(ano: number, mes: number, dia: number): boolean {
+  const d = new Date(Date.UTC(ano, mes - 1, dia));
+  return d.getUTCFullYear() === ano && d.getUTCMonth() === mes - 1 && d.getUTCDate() === dia;
+}
+
 export function parseDateISO(v: string): string | null {
   if (!v) return null;
   // aceita YYYY-MM-DD ou DD/MM/YYYY
-  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
-    const d = new Date(v);
-    return Number.isNaN(d.getTime()) ? null : v;
-  }
+  const iso = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) return dataExiste(+iso[1], +iso[2], +iso[3]) ? v : null;
   const m = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
   if (m) {
-    const iso = `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? null : iso;
+    if (!dataExiste(+m[3], +m[2], +m[1])) return null;
+    return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
   }
   // Serial do Excel: célula numérica NÃO formatada como data chega como número
   // puro (ex.: "42290" ou "41938,95833"). Converte contando dias a partir de
