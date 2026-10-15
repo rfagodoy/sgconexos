@@ -6,7 +6,7 @@
  */
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { exigirPermissao, rotaPublica, criarSessao } from "@/lib/auth/sessao";
+import { exigirPermissao, rotaPublica, criarSessao, ErroHttp } from "@/lib/auth/sessao";
 import {
   SSO_PADRAO,
   LOGIN_EMERGENCIA,
@@ -72,7 +72,7 @@ export const saveSsoConfig = createServerFn({ method: "POST" })
     // O servidor valida de novo: a tela avisa enquanto se digita, mas quem
     // decide é aqui.
     const erros = validarSso(cfg, clientSecret.length > 0);
-    if (erros.length) throw new Error(erros.join(" "));
+    if (erros.length) throw new ErroHttp(400, erros.join(" "));
 
     const id = `${SYSTEM_ID}:${SSO_KEY}`;
     await execute(
@@ -159,14 +159,15 @@ export const concluirLoginSso = createServerFn({ method: "POST" })
     );
 
     if (!usuario) {
-      throw new Error(
+      throw new ErroHttp(
+        403,
         `A conta "${identidade.login}" foi autenticada pelo provedor, mas não está ` +
           `cadastrada neste sistema. Peça ao administrador para cadastrá-la em ` +
           `Administração › Usuários.`,
       );
     }
     if (!usuario.active) {
-      throw new Error(`A conta "${identidade.login}" está inativa neste sistema.`);
+      throw new ErroHttp(403, `A conta "${identidade.login}" está inativa neste sistema.`);
     }
 
     // Grupo → perfil. O primeiro mapeamento que casar vence; a ordem da lista é

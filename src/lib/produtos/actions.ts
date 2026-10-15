@@ -2,7 +2,7 @@ import { atribuirDecimal, COLUNAS_DECIMAL } from "@/lib/decimal-sql";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, execute, withTransaction, bulkInsertRows, type BulkColumn } from "@/db/client";
-import { exigirPermissao } from "@/lib/auth/sessao";
+import { exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
 import type {
   Produto,
   ProdutoLinha,
@@ -396,7 +396,8 @@ export const upsertProduto = createServerFn({ method: "POST" })
           removedElenco,
         );
         if (used.length > 0) {
-          throw new Error(
+          throw new ErroHttp(
+            409,
             "Não é possível remover um integrante do elenco que já possui conexos vinculados. Estorne ou exclua os conexos correspondentes antes.",
           );
         }
@@ -438,7 +439,8 @@ export const upsertProduto = createServerFn({ method: "POST" })
           removedLic,
         );
         if (used.length > 0) {
-          throw new Error(
+          throw new ErroHttp(
+            409,
             "Não é possível remover um licenciamento que já possui conexos vinculados. Estorne ou exclua os conexos correspondentes antes.",
           );
         }
@@ -480,7 +482,8 @@ export const upsertProduto = createServerFn({ method: "POST" })
           removedReex,
         );
         if (used.length > 0) {
-          throw new Error(
+          throw new ErroHttp(
+            409,
             "Não é possível remover uma reexibição que já possui conexos vinculados. Estorne ou exclua os conexos correspondentes antes.",
           );
         }

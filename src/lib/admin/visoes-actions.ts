@@ -159,7 +159,7 @@ export const definirVisaoPadrao = createServerFn({ method: "POST" })
         `SELECT grid_id AS gridId FROM visoes_sistema WHERE id = @p0`,
         [data.id],
       );
-      if (alvo.length === 0) throw new Error("Visão não encontrada.");
+      if (alvo.length === 0) throw new ErroHttp(404, "Visão não encontrada.");
       if (data.padrao) {
         await tx.execute(`UPDATE visoes_sistema SET padrao = 0 WHERE grid_id = @p0`, [
           alvo[0].gridId,

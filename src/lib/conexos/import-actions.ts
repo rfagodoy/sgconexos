@@ -13,7 +13,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, queryOne, execute } from "@/db/client";
 import { registrar, registrarErro } from "@/lib/log";
-import { exigirPermissao, exigirSessao } from "@/lib/auth/sessao";
+import { exigirPermissao, exigirSessao, ErroHttp } from "@/lib/auth/sessao";
 import { verificarAntesDeAplicar } from "./import-preflight";
 import { ETAPAS_APLICACAO } from "./etapas-importacao";
 import type { AnaliseLayout } from "./layout-planilha";
@@ -259,7 +259,7 @@ const RESUMO_VAZIO: ResumoImportacao = {
  */
 export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
   .validator((data: FormData) => {
-    if (!(data instanceof FormData)) throw new Error("Envio inválido: esperado FormData.");
+    if (!(data instanceof FormData)) throw new ErroHttp(400, "Envio inválido: esperado FormData.");
     return data;
   })
   .handler(async ({ data }): Promise<ResumoImportacao> => {
@@ -272,7 +272,7 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
 
     const arquivo = data.get("arquivo");
     if (!arquivo || typeof arquivo === "string") {
-      throw new Error("Arquivo não recebido.");
+      throw new ErroHttp(400, "Arquivo não recebido.");
     }
     const bytes = Buffer.from(await arquivo.arrayBuffer());
     const nome = (arquivo as File).name || "carga.xlsx";
@@ -684,7 +684,8 @@ async function executarAplicacao(
     // já barra a função nova sem "Considerar" e a lista inteira na tela. Isto
     // só dispara se algo mudar entre a conferência e a aplicação.
     if (lookups.funcoesSemConsiderar.length) {
-      throw new Error(
+      throw new ErroHttp(
+        409,
         `Informe "Considerar função" (Elenco artístico / Direção-criação / Direção-criação – Base elenco) ` +
           `para a(s) função(ões) nova(s): ${lookups.funcoesSemConsiderar.join(", ")}.`,
       );

@@ -194,7 +194,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // `recusar`), mas sem isto a falha só virava tela vazia / toast solto. Um
   // interceptor de fetch detecta qualquer 401 e manda para o login uma vez —
   // é o único ponto por onde toda chamada de server function passa. Falha de
-  // LOGIN não cai aqui: `loginAction` lança Error comum (não 401).
+  // LOGIN não cai aqui: `loginAction` recusa com 403 ou 429, nunca 401.
   useEffect(() => {
     if (typeof window === "undefined") return;
     const original = window.fetch;

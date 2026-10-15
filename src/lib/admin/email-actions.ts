@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { exigirPermissao } from "@/lib/auth/sessao";
+import { exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
 
 // ─── Geração de senha ─────────────────────────────────────────────────────────
 
@@ -83,7 +83,8 @@ export const sendWelcomeEmail = createServerFn({ method: "POST" })
     const from = dbCfg?.from ?? process.env.SMTP_FROM ?? user;
 
     if (!host || !user || !pass) {
-      throw new Error(
+      throw new ErroHttp(
+        409,
         "SMTP não configurado. Acesse Administração → Configurações para preencher os dados do servidor de e-mail.",
       );
     }

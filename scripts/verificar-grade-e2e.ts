@@ -217,15 +217,19 @@ try {
   ]);
   diga(depois?.papel === NOVO, "edição de célula gravou no banco", String(depois?.papel));
 
+  // O formato é o de `auditSchema`. Até a 1.2 ia `{ entry: … }`, que o
+  // validador recusava, e o `.catch` engolia; a recusa só apareceu quando os
+  // erros passaram a ser registrados (Administração › Erros).
+  const idAudit = "e2e-audit-" + Date.now();
   await chamar<void>(ACT, "upsertConexoAudit", {
-    entry: {
-      id: "e2e-audit-" + Date.now(),
-      tipo: "edicao",
-      usuario: LOGIN,
-      criadoEm: new Date().toISOString(),
-      registros: 1,
-    },
-  }).catch(() => {});
+    id: idAudit,
+    produtoId: "e2e-grade",
+    origem: "ADMINISTRACAO",
+    quantidade: 1,
+    detalhes: "verificar-grade-e2e",
+    criadoEm: new Date().toISOString(),
+  });
+  await execute(`delete from conexos_audit where id = @p0`, [idAudit]);
   const aud = await chamar<unknown[]>(ACT, "listConexosAudit", { limit: 5 }).catch((e) => [
     { erro: String(e) },
   ]);

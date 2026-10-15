@@ -30,9 +30,35 @@ export function registrar(nivel: Nivel, evento: string, dados: Record<string, un
  */
 export function erroEsperado(erro: unknown): boolean {
   if (erro == null || typeof erro !== "object") return false;
-  const o = erro as { statusCode?: unknown; name?: unknown };
+  const o = erro as { statusCode?: unknown; name?: unknown; message?: unknown };
   if (typeof o.statusCode === "number" && o.statusCode < 500) return true;
-  return o.name === "ZodError" || o.name === "RecusaNumeracao";
+  if (o.name === "ZodError" || o.name === "RecusaNumeracao") return true;
+  return falhaDeValidacao(o.message);
+}
+
+/**
+ * O `.validator()` dos server functions não lança o ZodError: lança um `Error`
+ * comum com a lista de problemas em JSON na mensagem. É entrada errada de quem
+ * chamou, resposta normal do servidor.
+ */
+function falhaDeValidacao(mensagem: unknown): boolean {
+  if (typeof mensagem !== "string" || !mensagem.trimStart().startsWith("[")) return false;
+  try {
+    const lista: unknown = JSON.parse(mensagem);
+    return (
+      Array.isArray(lista) &&
+      lista.length > 0 &&
+      lista.every(
+        (i) =>
+          i != null &&
+          typeof i === "object" &&
+          "code" in i &&
+          Array.isArray((i as { path?: unknown }).path),
+      )
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** Quanto tempo um erro fica guardado. */
