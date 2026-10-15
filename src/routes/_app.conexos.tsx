@@ -75,6 +75,7 @@ import {
 } from "@/lib/conexos/edicao-cadastros-actions";
 import { lerConflito } from "@/lib/conexos/conflito";
 import { usePresenca } from "@/lib/conexos/use-presenca";
+import { CartaoImportacao } from "@/components/conexos/cartao-importacao";
 import { PresencaCabecalho } from "@/components/conexos/presenca-cabecalho";
 import { ConferenciaInconsistencias } from "@/components/conexos/conferencia-inconsistencias";
 import {
@@ -756,6 +757,8 @@ function ConexosPage() {
     porQuem?: string;
     importId?: string;
     status?: string;
+    /** Quando a carga começou, para o "Começou às 21:14" do cartão. */
+    desde?: string;
     /** A trava é minha — então dá para retomar ou descartar. */
     minha?: boolean;
   } | null>(null);
@@ -769,6 +772,7 @@ function ConexosPage() {
         porQuem: e.porQuem,
         importId: e.importId,
         status: e.status,
+        desde: e.desde,
         minha: e.minha,
       });
     } catch {
@@ -4016,6 +4020,16 @@ function ConexosPage() {
   // ── JSX ───────────────────────────────────────────────────────────────────
   return (
     <div className="flex h-full flex-col">
+      {canImportar && (
+        <CartaoImportacao
+          trava={travaImport}
+          oculto={importDialogOpen}
+          onRetomar={() => void retomarConferencia()}
+          onDescartar={() => {
+            if (travaImport?.importId) void descartarCarga(travaImport.importId);
+          }}
+        />
+      )}
       <Tabs defaultValue="consulta" className="flex h-full min-h-0 flex-col gap-3">
         {/*
           O título e a descrição da tela saíram: com o cabeçalho flutuante logo
@@ -4174,58 +4188,12 @@ function ConexosPage() {
             )}
 
             {/*
-              O motivo, VISÍVEL. Um botão apagado com a explicação só no hover
-              continua sendo um botão que sumiu sem dizer por quê — foi
-              exatamente a queixa do menu de Visões. O texto completo (quem,
-              desde quando, o que fazer) fica na dica; aqui vai a versão curta,
-              que é o que cabe na barra.
+              Os avisos de importação ("em andamento", "aguarda conferência")
+              ficavam AQUI, dentro da pílula, e a faziam crescer e quebrar de
+              linha. Desde a 1.1.14 eles são o `CartaoImportacao`, fora do
+              fluxo da página. O motivo de o botão estar apagado continua na
+              dica dele.
             */}
-            {/*
-              A trava é MINHA e a carga está pronta, mas a conferência não está
-              aberta: fechei a aba, dei F5 ou a conexão caiu. Sem isto a carga
-              ficava presa, sem caminho de volta, até o prazo vencer.
-            */}
-            {canImportar &&
-              travaImport?.travada &&
-              travaImport.minha &&
-              travaImport.status === "PRONTA" &&
-              !importDialogOpen && (
-                <span className="flex shrink-0 items-center gap-1 rounded-md border border-amber-300/60 bg-amber-50 py-0.5 pr-0.5 pl-2 text-[11px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
-                  <Upload className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  Sua importação aguarda conferência
-                  <Button
-                    size="sm"
-                    className="ml-1 h-6 px-2 text-[11px]"
-                    onClick={() => void retomarConferencia()}
-                  >
-                    Retomar
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 px-2 text-[11px]"
-                    onClick={() => {
-                      if (travaImport.importId) void descartarCarga(travaImport.importId);
-                    }}
-                  >
-                    Descartar
-                  </Button>
-                </span>
-              )}
-            {canImportar &&
-              travaImport?.travada &&
-              !(travaImport.minha && travaImport.status === "PRONTA") && (
-                <span
-                  className="flex shrink-0 items-center gap-1.5 rounded-md border border-amber-300/60 bg-amber-50 px-2 py-1 text-[11px] text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200"
-                  title={travaImport.texto}
-                >
-                  <Upload className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  {travaImport.porQuem
-                    ? `Importação em andamento — ${travaImport.porQuem}`
-                    : "Importação em andamento"}
-                </span>
-              )}
-
             {/*
               Só .xlsx. O leitor do servidor é `ExcelJS.stream.xlsx`, que abre um
               zip — o .xls antigo (OLE2) estoura com "invalid signature:
