@@ -427,10 +427,7 @@ diga(
   "% sobre venda — exceção no CONEXO",
   String(cv.perc_sobre_venda),
 );
-diga(
-  alvo.contrato_id !== alvoVenda.venda_id,
-  "contrato SA e de venda são registros distintos",
-);
+diga(alvo.contrato_id !== alvoVenda.venda_id, "contrato SA e de venda são registros distintos");
 
 console.log("\nLICENCIAMENTO");
 const lc = await ler("licenciamento");
@@ -474,7 +471,8 @@ for (const p of pend) console.log(`    linha ${p.linha} · ${p.campo}: ${p.mensa
 if (semReex)
   diga(
     pend.some(
-      (p) => p.linha === 4 && p.campo === "capitulosReexibidos" && /sem reexibição/i.test(p.mensagem),
+      (p) =>
+        p.linha === 4 && p.campo === "capitulosReexibidos" && /sem reexibição/i.test(p.mensagem),
     ),
     "conexo sem reexibição → pendência, não gravação",
   );
