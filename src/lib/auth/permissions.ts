@@ -58,6 +58,7 @@ export const TODAS_PERMISSOES: Permissao[] = [
   "conexos.importar",
   "conexos.salvar_visao",
   "conexos.gerenciar_colunas",
+  "conexos.conferir_sharepoint",
 ];
 
 // `PERFIL_LABEL` e `PERFIS_ORDEM` viviam aqui, com os quatro perfis fixos do

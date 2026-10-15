@@ -448,3 +448,28 @@
     background-image: none;
   }
 }
+
+/* ── Conferência com o SharePoint: "Gerar PDF" (1.1.15) ─────────────────────
+   O botão copia o relatório para `#impressao-conferencia`, direto no body, e
+   abre a impressão do navegador. Na impressão só a cópia aparece; o resto da
+   tela (menu, abas, histórico) some. Fora da impressão a cópia nem existe. */
+#impressao-conferencia {
+  display: none;
+}
+@media print {
+  body.imprimindo-conferencia {
+    background: #fff !important;
+  }
+  body.imprimindo-conferencia > *:not(#impressao-conferencia) {
+    display: none !important;
+  }
+  body.imprimindo-conferencia #impressao-conferencia {
+    display: block;
+  }
+  body.imprimindo-conferencia #impressao-conferencia .relatorio-conferencia {
+    max-width: none;
+    border: 0;
+    box-shadow: none;
+    padding: 0;
+  }
+}

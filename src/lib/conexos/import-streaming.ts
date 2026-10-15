@@ -23,6 +23,7 @@
 import ExcelJS from "exceljs";
 import { bulkInsertRows, execute, type BulkColumn } from "@/db/client";
 import { dedupKeyDeCelulas } from "./import-xlsx";
+import { FASE_LEITURA } from "./etapas-importacao";
 import {
   numeroDaPlanilhaParaTexto,
   parseNumberBR,
@@ -37,6 +38,9 @@ import {
  * ~140 MB de pico — desprezível perto do teto e menos de um terço do tempo.
  */
 const LOTE = Number(process.env.SG_IMPORT_LOTE || 50_000);
+
+/** De quantas em quantas linhas lidas o andamento da leitura é gravado. */
+const LEITURA_AVISO = 5_000;
 
 /** Colunas de `conexos_import_linhas`, na ordem posicional do bulk copy. */
 const COLS_LINHA: BulkColumn[] = [
@@ -268,6 +272,14 @@ export async function lerPlanilhaParaStaging(
       ]);
 
       if (lote.length >= LOTE) await despejar();
+      // Quantas linhas já foram lidas, para o cartão de importação (1.1.15):
+      // a leitura de uma planilha grande leva minutos, e até aqui a tela só
+      // dizia "enviando". Uma gravação a cada 5 mil linhas não pesa.
+      if (totalLinhas % LEITURA_AVISO === 0)
+        await execute(`update conexos_import set andamento = @p1 where id = @p0`, [
+          importId,
+          JSON.stringify({ fase: FASE_LEITURA, feitas: totalLinhas }),
+        ]);
     }
     break; // só a primeira aba
   }

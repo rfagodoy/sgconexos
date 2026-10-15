@@ -97,6 +97,7 @@ export function usePresenca(ativo: boolean): Presenca {
       try {
         const r = await sincronizarPresenca({ data: { celula } });
         setEstado(r.estado);
+        setMeuId(r.voce);
         intervaloMs.current = r.intervaloSinalMs;
         if (r.recusada) minhaCelula.current = null;
         return !r.recusada;
@@ -170,20 +171,9 @@ export function usePresenca(ativo: boolean): Presenca {
 
   // ── Quem sou eu ────────────────────────────────────────────────────────────
   //
-  // Sai da PRÓPRIA presença: o servidor me inclui em `pessoas`, e a minha
-  // célula é a única cujo `userId` bate com um id que eu também tenho. Em vez
-  // de pedir a identidade por outro caminho, deduzo do que já chega — menos
-  // uma chamada e menos uma fonte da verdade.
-  useEffect(() => {
-    if (meuId) return;
-    const minha = estado.celulas.find(
-      (c) =>
-        minhaCelula.current &&
-        c.conexoId === minhaCelula.current.conexoId &&
-        c.colId === minhaCelula.current.colId,
-    );
-    if (minha) setMeuId(minha.userId);
-  }, [estado, meuId]);
+  // Vem na resposta de `sincronizarPresenca` (`voce`), já na chegada. Até a
+  // 1.1.14 era deduzido da própria célula, e por isso só se sabia depois de
+  // entrar numa — tarde para marcar o próprio avatar na barra.
 
   const porChave = useMemo(() => {
     const m = new Map<string, CelulaOcupada>();

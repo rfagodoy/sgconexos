@@ -2,6 +2,7 @@ import { decimalDoBanco, dividirPor100 } from "@/lib/decimal";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
+  Scale,
   ScrollText,
   Download,
   Upload,
@@ -53,8 +54,6 @@ import type { Conexo, ConexoAudit } from "@/lib/conexos/types";
 import {
   bulkInsertConexos,
   bulkInsertAudit,
-  saveConexoAuditArquivo,
-  getConexoAuditArquivo,
   listConexosPage,
   reserveConexoIds,
   getConexoById,
@@ -79,6 +78,7 @@ import { CartaoImportacao } from "@/components/conexos/cartao-importacao";
 import { EtapaLayout, PassosImportacao, temEtapaLayout } from "@/components/conexos/etapa-layout";
 import { PresencaCabecalho } from "@/components/conexos/presenca-cabecalho";
 import { ConferenciaInconsistencias } from "@/components/conexos/conferencia-inconsistencias";
+import { AbaConferencias } from "@/components/conexos/conferencias/aba-conferencias";
 import {
   patchProdutoFields,
   patchLicenciamentoFields,
@@ -217,7 +217,6 @@ import {
 } from "@/lib/conexos/formulas-didaticas";
 import { migrarChavesUnificadas } from "@/lib/conexos/colunas-unificadas";
 import {
-  enviarPlanilhaImportacao,
   aplicarImportacao,
   andamentoImportacao,
   cancelarImportacao,
@@ -226,8 +225,12 @@ import {
   type ResumoImportacao,
 } from "@/lib/conexos/import-actions";
 
-/** Acima disto a planilha não é anexada ao log de auditoria (só os metadados). */
-const LIMITE_ARQUIVO_AUDITORIA = 25 * 1024 * 1024;
+import {
+  CABECALHO_NOME_ARQUIVO,
+  CAMINHO_ENVIO_PLANILHA,
+  CAMINHO_PLANILHA_AUDITORIA,
+} from "@/lib/conexos/protocolo-planilha";
+import type { ConclusaoParaCartao, EnvioParaCartao } from "@/components/conexos/cartao-importacao";
 import { parseNumberBR, parseDateISO } from "@/lib/conexos/import";
 
 // ─── GERENCIADOR DE COLUNAS CUSTOMIZADAS ─────────────────────────────────────
@@ -441,27 +444,35 @@ function fmtBytes(n?: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
-// Acima deste tamanho o conteúdo da planilha NÃO é guardado (só nome+hash) —
-// evita estourar o corpo do POST e inchar o banco. Ajuste conforme necessário.
-const CARGA_ARQUIVO_CAP_BYTES = 25 * 1024 * 1024;
-
-/** ArrayBuffer → base64 (em blocos, p/ não estourar a pilha em arquivos grandes). */
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
-
-/** base64 → Blob para disparar o download do arquivo guardado na auditoria. */
-function base64ToBlob(b64: string, type: string): Blob {
-  const binary = atob(b64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return new Blob([bytes], { type });
+/**
+ * Envia a planilha pela rota própria (1.1.15) com `XMLHttpRequest`, que é o que
+ * informa quanto do arquivo já subiu — `fetch` e o server function não dão
+ * isso. O corpo é o arquivo cru; o nome vai num cabeçalho.
+ */
+function enviarPlanilhaComProgresso(
+  file: File,
+  aoAvancar: (enviados: number) => void,
+): Promise<ResumoImportacao> {
+  return new Promise((ok, falha) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", CAMINHO_ENVIO_PLANILHA);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader(CABECALHO_NOME_ARQUIVO, encodeURIComponent(file.name));
+    xhr.setRequestHeader("content-type", "application/octet-stream");
+    xhr.upload.onprogress = (ev) => aoAvancar(ev.lengthComputable ? ev.loaded : 0);
+    xhr.upload.onload = () => aoAvancar(file.size);
+    xhr.onerror = () => falha(new Error("a conexão com o servidor caiu durante o envio"));
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          ok(JSON.parse(xhr.responseText) as ResumoImportacao);
+        } catch {
+          falha(new Error("resposta inválida do servidor"));
+        }
+      } else falha(new Error(xhr.responseText || `HTTP ${xhr.status}`));
+    };
+    xhr.send(file);
+  });
 }
 
 /** Normaliza "Considerar função" (aceita rótulo ou código) → valor canônico. */
@@ -661,6 +672,7 @@ function ConexosPage() {
   const canExportar = has("conexos.exportar");
   const canImportar = has("conexos.importar");
   const canGerenciarColunas = has("conexos.gerenciar_colunas");
+  const canConferir = has("conexos.conferir_sharepoint");
 
   // ── Dados dos stores ──────────────────────────────────────────────────────
   // ⚠️ Esta tela NÃO carrega mais nenhum cadastro inteiro.
@@ -846,19 +858,19 @@ function ConexosPage() {
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [importApplying, setImportApplying] = useState(false);
   /**
+   * A MINHA planilha subindo (1.1.15): só o navegador sabe quanto já foi. O
+   * cartão de importação mostra o % enquanto isto existe.
+   */
+  const [envioImport, setEnvioImport] = useState<EnvioParaCartao | null>(null);
+  /** O resultado da MINHA carga, no cartão, até a pessoa fechar (1.1.15). */
+  const [conclusaoImport, setConclusaoImport] = useState<ConclusaoParaCartao | null>(null);
+  /** Aba da tela — controlada para o "Ver na Auditoria" do cartão (1.1.15). */
+  const [aba, setAba] = useState("consulta");
+  /**
    * Em que passo do diálogo a carga está (1.1.14). "layout" só existe quando o
    * assistente achou coluna fora do lugar ou com conteúdo estranho.
    */
   const [etapaImport, setEtapaImport] = useState<"layout" | "conferencia">("conferencia");
-  /**
-   * Andamento da aplicação, que roda em segundo plano no servidor (1.1.13):
-   * a fase e, quando ela conta linhas, quantas já foram.
-   */
-  const [importProgress, setImportProgress] = useState<{
-    fase: string;
-    done: number;
-    total: number;
-  } | null>(null);
 
   /**
    * Renova a trava enquanto o diálogo de conferência está aberto.
@@ -1163,7 +1175,18 @@ function ConexosPage() {
       : {};
     const cols: ColumnDef<ConexoRow>[] = [
       // ── CONEXO ───────────────────────────────────────────────────────────
-      { id: "id", header: "ID", type: "text", accessor: (r) => r.id, width: 110, sticky: true },
+      {
+        id: "id",
+        header: "ID",
+        type: "text",
+        accessor: (r) => r.id,
+        width: 110,
+        sticky: true,
+        // Do ID só se conta quantos registros há no filtro (1.1.15): somar
+        // números de ID não quer dizer nada, e "em branco" seria sempre zero.
+        agregados: ["preenchidos"],
+        rotuloAgregado: { preenchidos: "Quantidade de registros" },
+      },
       {
         id: "origemDespesa",
         header: "Origem",
@@ -3179,8 +3202,9 @@ function ConexosPage() {
   // Cronômetro (diagnóstico): tempo de leitura da planilha e de listConexos,
   // exibidos junto do tempo de aplicar no toast final.
   const importTimingRef = useRef({ readMs: 0, listMs: 0 });
-  // Arquivo da carga capturado na leitura (nome, tamanho e bytes) — usado ao
-  // gravar o log de auditoria e guardar a planilha para download posterior.
+  // Arquivo da carga (nome e tamanho) e de qual carga ele é. Até a 1.1.14
+  // guardava também os BYTES, que o navegador reenviava no fim para a
+  // Auditoria; desde a 1.1.15 quem guarda a planilha é o servidor, no envio.
   //
   // ⚠️ NÃO calcule o hash aqui. Havia um `sha256Hex` por `crypto.subtle`, que só
   // existe em CONTEXTO SEGURO (HTTPS ou localhost). Na instalação do cliente,
@@ -3192,7 +3216,6 @@ function ConexosPage() {
   const importFileRef = useRef<{
     name: string;
     size: number;
-    buffer: ArrayBuffer;
     /** De qual carga é este arquivo — preenchido quando o resumo chega. */
     importId?: string;
   } | null>(null);
@@ -3217,8 +3240,10 @@ function ConexosPage() {
       return;
     }
 
-    const mb = (file.size / 1024 / 1024).toFixed(1);
-    const tid = toast.loading(`Enviando planilha "${file.name}" (${mb} MB) para o servidor…`);
+    // O andamento do envio e da leitura aparece no cartão de importação
+    // (1.1.15); antes era um aviso "Enviando…" parado durante minutos.
+    setConclusaoImport(null);
+    setEnvioImport({ nome: file.name, tamanho: file.size, enviados: 0 });
     try {
       // A planilha vai INTEIRA para o servidor, que a lê em streaming direto
       // para uma área de staging no banco. Antes ela era aberta aqui no
@@ -3226,22 +3251,23 @@ function ConexosPage() {
       // linha: 200 mil linhas pediam ~5,9 GB e derrubavam a aba (teto ~4 GB).
       // Agora o pico do servidor fica em ~460 MB, independentemente do volume,
       // e o que volta é só um resumo de alguns kilobytes.
-      const buffer = await file.arrayBuffer();
-      importFileRef.current = {
-        name: file.name,
-        size: file.size,
-        buffer,
-      };
+      importFileRef.current = { name: file.name, size: file.size };
 
-      const form = new FormData();
-      form.append("arquivo", file);
       const t0 = performance.now();
-      const resumo = await enviarPlanilhaImportacao({ data: form });
+      // A barra só anda de 1 em 1%: o `onprogress` dispara a cada pedaço, e
+      // um re-render da tela inteira por pedaço pesaria à toa.
+      let ultimoPct = -1;
+      const resumo = await enviarPlanilhaComProgresso(file, (enviados) => {
+        const pct = file.size ? Math.floor((enviados / file.size) * 100) : 100;
+        if (pct === ultimoPct) return;
+        ultimoPct = pct;
+        setEnvioImport((e) => (e ? { ...e, enviados } : e));
+      });
       const readMs = performance.now() - t0;
       importTimingRef.current = { readMs, listMs: 0 };
-      console.log(`[import] leitura no servidor: ${(readMs / 1000).toFixed(1)}s`);
+      console.log(`[import] envio + leitura no servidor: ${(readMs / 1000).toFixed(1)}s`);
 
-      toast.dismiss(tid);
+      setEnvioImport(null);
 
       if (resumo.erro) {
         toast.error(resumo.erro);
@@ -3273,7 +3299,8 @@ function ConexosPage() {
       setEtapaImport(temEtapaLayout(resumo.layout) ? "layout" : "conferencia");
       setImportDialogOpen(true);
     } catch (err) {
-      toast.dismiss(tid);
+      setEnvioImport(null);
+      void recarregarTrava();
       console.error("[import] falha ao processar planilha:", err);
       // O detalhe VAI para a tela de propósito. Sem ele, qualquer falha aqui —
       // arquivo, rede, permissão, banco — vira a mesma frase, e quem está na
@@ -3382,7 +3409,15 @@ function ConexosPage() {
       // A aplicação roda em SEGUNDO PLANO no servidor (1.1.13): aqui só se
       // acompanha. Uma falha de rede numa consulta não decide nada — a
       // próxima tenta de novo; quem decide é o status gravado no banco.
-      setImportProgress({ fase: "Iniciando", done: 0, total: 0 });
+      //
+      // O diálogo FECHA aqui (1.1.15): quem importou acompanha pelo mesmo
+      // cartão flutuante que os outros veem, e a tela fica livre durante os
+      // vinte minutos de uma carga grande. Antes ficava presa no diálogo, com
+      // uma barra fina no rodapé.
+      setImportDialogOpen(false);
+      void recarregarTrava();
+      // A linha da Auditoria já existe, com a planilha para baixar.
+      void reloadAudit();
       let r: typeof disparo = disparo;
       for (;;) {
         if (!disparo.emAndamento) break;
@@ -3393,22 +3428,12 @@ function ConexosPage() {
         } catch {
           continue;
         }
-        if (a.status === "APLICANDO") {
-          if (a.andamento)
-            setImportProgress({
-              fase: a.andamento.fase,
-              done: a.andamento.feitas ?? 0,
-              total: a.andamento.total ?? 0,
-            });
-          continue;
-        }
+        if (a.status === "APLICANDO") continue;
         if (a.status === "APLICADA" && a.resultado) {
           r = a.resultado;
           break;
         }
         setImportApplying(false);
-        setImportProgress(null);
-        setImportDialogOpen(false);
         setImportResumo(null);
         importFileRef.current = null;
         void reloadAudit();
@@ -3421,22 +3446,6 @@ function ConexosPage() {
         );
         return;
       }
-      setImportProgress(null);
-
-      // Planilha anexada ao log de auditoria (o servidor já gravou nome,
-      // tamanho e hash; o conteúdo sobe daqui, como antes).
-      const arq = importFileRef.current;
-      if (r.auditId && arq && arq.size <= LIMITE_ARQUIVO_AUDITORIA) {
-        try {
-          await saveConexoAuditArquivo({
-            data: { auditId: r.auditId, conteudoBase64: arrayBufferToBase64(arq.buffer) },
-          });
-        } catch (err) {
-          console.error("[import] falha ao guardar a planilha na auditoria:", err);
-          toast.warning("Conexos importados, mas não foi possível anexar a planilha à auditoria.");
-        }
-      }
-      importFileRef.current = null;
 
       // A carga criou/alterou produtos, pessoas e contratos. Esta tela não os
       // carrega mais (F7.1), mas as telas DELES leem um cache de módulo que
@@ -3450,24 +3459,22 @@ function ConexosPage() {
       await reloadAudit();
       refetchPage();
 
+      importFileRef.current = null;
       setImportApplying(false);
-      setImportDialogOpen(false);
       setImportResumo(null);
 
-      const seg = ((performance.now() - t0) / 1000).toFixed(0);
-      let msg = `Importação concluída: ${r.conexos.toLocaleString("pt-BR")} conexo(s) criado(s)`;
-      if (r.atualizados > 0)
-        msg +=
-          `, ${r.atualizados.toLocaleString("pt-BR")} atualizado(s) ` +
-          `(${r.camposAtualizados.toLocaleString("pt-BR")} campo(s))`;
-      if (r.produtos > 0) msg += `, ${r.produtos.toLocaleString("pt-BR")} produto(s) novo(s)`;
-      if (r.pessoas > 0) msg += `, ${r.pessoas.toLocaleString("pt-BR")} pessoa(s) nova(s)`;
-      if (r.ignorados > 0) msg += ` — ${r.ignorados} linha(s) ignorada(s)`;
-      // Resíduo: ID inexistente que também não pôde virar inclusão (linha sem
-      // produto resolvido, sem origem decidível ou com ID recusado).
-      if (r.idsDesconhecidos > 0)
-        msg += ` — ${r.idsDesconhecidos.toLocaleString("pt-BR")} linha(s) com ID novo ficaram de fora (o motivo está nas pendências da carga)`;
-      toast.success(`${msg}. Aplicar levou ${seg}s.`, { duration: 15000 });
+      // O resultado vai para o cartão, que fica até a pessoa fechar (1.1.15):
+      // um aviso de 15 s some enquanto ela está olhando outra coisa.
+      setConclusaoImport({
+        conexos: r.conexos,
+        atualizados: r.atualizados,
+        camposAtualizados: r.camposAtualizados,
+        produtos: r.produtos,
+        pessoas: r.pessoas,
+        ignorados: r.ignorados,
+        idsDesconhecidos: r.idsDesconhecidos,
+        segundos: Math.round((performance.now() - t0) / 1000),
+      });
 
       // Alterar cadastro compartilhado reflete em conexos que não estavam na
       // planilha — merece aviso separado, não uma linha no meio do sucesso.
@@ -3482,7 +3489,6 @@ function ConexosPage() {
     } catch (err) {
       console.error("[import] falha ao aplicar:", err);
       setImportApplying(false);
-      setImportProgress(null);
       toast.error(
         "Falha ao aplicar a importação. A carga pode ter sido aplicada PARCIALMENTE — não repita a importação: verifique na Auditoria e, se necessário, use o Desfazer da carga antes de tentar de novo.",
       );
@@ -4032,13 +4038,20 @@ function ConexosPage() {
         <CartaoImportacao
           trava={travaImport}
           oculto={importDialogOpen}
+          envio={envioImport}
+          conclusao={conclusaoImport}
+          onVerAuditoria={() => {
+            setConclusaoImport(null);
+            setAba("auditoria");
+          }}
+          onFecharConclusao={() => setConclusaoImport(null)}
           onRetomar={() => void retomarConferencia()}
           onDescartar={() => {
             if (travaImport?.importId) void descartarCarga(travaImport.importId);
           }}
         />
       )}
-      <Tabs defaultValue="consulta" className="flex h-full min-h-0 flex-col gap-3">
+      <Tabs value={aba} onValueChange={setAba} className="flex h-full min-h-0 flex-col gap-3">
         {/*
           O título e a descrição da tela saíram: com o cabeçalho flutuante logo
           acima já dizendo "Início › Conexos", eles repetiam a mesma informação
@@ -4055,6 +4068,11 @@ function ConexosPage() {
             <TabsTrigger value="auditoria">
               <ScrollText className="mr-2 h-4 w-4" /> Auditoria
             </TabsTrigger>
+            {canConferir && (
+              <TabsTrigger value="conferencias">
+                <Scale className="mr-2 h-4 w-4" /> Conferências
+              </TabsTrigger>
+            )}
           </TabsList>
         </div>
 
@@ -4097,12 +4115,13 @@ function ConexosPage() {
             </Select>
 
             {/*
-              Quem mais está com esta grade aberta.
-              Só aparece quando HÁ outra pessoa: sozinho, um avatar solitário
-              não informa nada e ainda sugere que há companhia.
+              Quem está com esta grade aberta, eu incluído (1.1.15): até a
+              1.1.14 só aparecia com duas pessoas ou mais. O próprio avatar
+              vem marcado, para não sugerir companhia quando se está sozinho.
             */}
-            {canEditar && presenca.pessoas.length > 1 && (
+            {canEditar && presenca.pessoas.length > 0 && (
               <PresencaCabecalho
+                meuId={presenca.meuId}
                 pessoas={presenca.pessoas}
                 corDe={presenca.corDe}
                 celulaDe={presenca.celulaDe}
@@ -4174,7 +4193,7 @@ function ConexosPage() {
                       <Button
                         variant="outline"
                         size="sm"
-                        disabled={travaImport?.travada === true}
+                        disabled={travaImport?.travada === true || !!envioImport}
                         onClick={() => fileInputRef.current?.click()}
                       >
                         <Upload className="mr-1 h-4 w-4" /> Importar XLS
@@ -4527,6 +4546,15 @@ function ConexosPage() {
               banco quando esta aba é aberta (o Radix desmonta abas inativas). */}
           <AuditoriaTab />
         </TabsContent>
+
+        {/* ── ABA CONFERÊNCIAS (1.1.15) ─────────────────────────────────────
+            A conferência com o SharePoint. Só com a permissão própria, que nasce
+            só no Administrador (migração 031). */}
+        {canConferir && (
+          <TabsContent value="conferencias" className="mt-0 flex min-h-0 flex-1 flex-col gap-3">
+            <AbaConferencias />
+          </TabsContent>
+        )}
       </Tabs>
 
       {/* ── PAINÉIS E DIÁLOGOS ──────────────────────────────────────────────── */}
@@ -4909,35 +4937,6 @@ function ConexosPage() {
           )}
 
           <div>
-            {/* Barra de progresso (durante a gravação em massa) */}
-            {importApplying && importProgress && (
-              <div className="shrink-0 border-t px-6 py-3">
-                <div className="mb-1.5 flex items-center justify-between text-xs">
-                  <span className="flex items-center gap-1.5 font-medium text-foreground">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />{" "}
-                    {importProgress.fase}…
-                  </span>
-                  <span className="tabular-nums text-muted-foreground">
-                    {importProgress.total > 0
-                      ? `${importProgress.done.toLocaleString("pt-BR")} / ` +
-                        `${importProgress.total.toLocaleString("pt-BR")} ` +
-                        `(${Math.round((importProgress.done / importProgress.total) * 100)}%)`
-                      : importProgress.done > 0
-                        ? `${importProgress.done.toLocaleString("pt-BR")} linha(s)`
-                        : ""}
-                  </span>
-                </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                  <div
-                    className="h-full rounded-full bg-primary transition-all duration-300"
-                    style={{
-                      width: `${importProgress.total > 0 ? Math.round((importProgress.done / importProgress.total) * 100) : 0}%`,
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-
             {/* Rodapé (a etapa de layout tem o seu) */}
             {etapaImport === "conferencia" && (
               <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-6 py-4">
@@ -5195,27 +5194,24 @@ function AuditoriaTab() {
   const [desfazerAlvo, setDesfazerAlvo] = useState<ConexoAudit | null>(null);
   const [desfazendo, setDesfazendo] = useState(false);
 
-  // Baixa a planilha guardada de uma carga (blob no banco → download local).
+  // Baixa a planilha guardada de uma carga. Desde a 1.1.15 vem como ARQUIVO
+  // pela rota `CAMINHO_PLANILHA_AUDITORIA`; antes vinha em base64 dentro de um
+  // JSON, ~33% maior e montado inteiro na memória dos dois lados.
   const baixarArquivo = useCallback(async (a: ConexoAudit) => {
     try {
-      const res = await getConexoAuditArquivo({ data: { auditId: a.id } });
-      if (!res) {
-        toast.error("Planilha não encontrada para este registro.");
-        return;
-      }
-      const blob = base64ToBlob(
-        res.conteudoBase64,
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      );
-      const url = URL.createObjectURL(blob);
+      const r = await fetch(`${CAMINHO_PLANILHA_AUDITORIA}?id=${encodeURIComponent(a.id)}`, {
+        credentials: "same-origin",
+      });
+      if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+      const url = URL.createObjectURL(await r.blob());
       const link = document.createElement("a");
       link.href = url;
-      link.download = res.nome || a.arquivoNome || "carga.xlsx";
+      link.download = a.arquivoNome || "carga.xlsx";
       link.click();
       URL.revokeObjectURL(url);
     } catch (err) {
       console.error("[auditoria] falha ao baixar planilha:", err);
-      toast.error("Falha ao baixar a planilha.");
+      toast.error(`Falha ao baixar a planilha: ${(err as Error).message}`);
     }
   }, []);
 
@@ -5288,8 +5284,9 @@ function AuditoriaTab() {
         width: 240,
         render: (a) => {
           if (!a.arquivoNome) return <span className="text-muted-foreground">—</span>;
-          const temBlob =
-            !!a.arquivoHash && (a.arquivoTamanho ?? Infinity) <= CARGA_ARQUIVO_CAP_BYTES;
+          // O servidor diz se a planilha está guardada (1.1.15). Antes a tela
+          // deduzia pelo tamanho, e toda carga acima de 25 MB ficava sem link.
+          const temBlob = !!a.temArquivo;
           return (
             <span className="flex items-center gap-1.5">
               {temBlob ? (
