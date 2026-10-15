@@ -12,6 +12,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, queryOne, execute } from "@/db/client";
+import { registrar, registrarErro } from "@/lib/log";
 import { exigirPermissao, exigirSessao } from "@/lib/auth/sessao";
 import { verificarAntesDeAplicar } from "./import-preflight";
 import { ETAPAS_APLICACAO } from "./etapas-importacao";
@@ -796,14 +797,15 @@ async function executarAplicacao(
         ])) > 0
       );
     } catch (e) {
-      console.error(`[import] staging de ${importId} não foi limpo:`, e);
+      registrar("aviso", "importacao.staging_nao_limpo", { importId, mensagem: String(e) });
     }
   } catch (e) {
     // A aplicação NÃO é atômica (fases commitam em separado). Uma queda no
     // meio deixa dado parcial; marcamos 'ERRO_APLICACAO' para barrar a
     // reaplicação cega e sinalizar à tela que o caminho de recuperação é o
     // "Desfazer" da carga, não repetir.
-    console.error(`[import] falha ao aplicar ${importId} (fase: ${fase}):`, e);
+    // Vai para Administração › Erros: é a falha que deixa dado PARCIAL.
+    await registrarErro("Importação › aplicar", e, { contexto: { importId, fase } });
     const msg = String((e as Error)?.message ?? e).slice(0, 500);
     try {
       await execute(
@@ -818,7 +820,7 @@ async function executarAplicacao(
       ]);
       await avisarImportacaoMudou();
     } catch (e2) {
-      console.error(`[import] falha ao registrar o erro de ${importId}:`, e2);
+      await registrarErro("Importação › registrar a falha", e2, { contexto: { importId } });
     }
   }
 }
