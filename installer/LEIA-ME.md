@@ -185,9 +185,31 @@ são conferidos pelo `check:env`, que falha apontando qual falta onde.
 ## Assinatura de código (evita o aviso do SmartScreen)
 
 Sem assinar, o Windows mostra "editor desconhecido". Com um **certificado de
-assinatura de código** (`.pfx`), gere um instalador assinado (setup **e**
-desinstalador) passando `/DSIGN` e o sign tool ao compilar — ver o comentário no
-topo de `sgconexos.iss`. Sem `/DSIGN`, compila normal, sem assinar.
+assinatura de código** (`.pfx`), compile com:
+
+```powershell
+pwsh installer\compilar-assinado.ps1 -Pfx C:\caminho\certificado.pfx
+```
+
+no lugar do `ISCC.exe` (depois do `montar-payload.ps1`, como sempre). O script:
+
+- confere que o certificado abre com a senha (pedida na hora), é de assinatura
+  de código e não venceu;
+- acha o `signtool.exe` (Windows SDK) e o `ISCC.exe`;
+- assina o setup **e** o desinstalador (bloco `#ifdef SIGN` do `.iss`), com
+  carimbo de tempo, para a assinatura continuar válida depois que o certificado
+  vencer;
+- confere a assinatura **no arquivo gerado** e mostra o SHA-256.
+
+Sem certificado, `ISCC.exe installer\sgconexos.iss` compila normal, sem assinar.
+
+**Qual certificado comprar.** "Code signing" de uma autoridade reconhecida
+(DigiCert, Sectigo, GlobalSign…), em nome da empresa que publica o sistema.
+Desde 2023 a chave privada vem num token USB ou num serviço de nuvem, não mais
+num `.pfx` solto; com token, o `signtool` usa o certificado instalado no
+Windows, e o script precisa de um ajuste pequeno (`/sha1 <impressão>` no lugar de
+`/f`). O de validação estendida (EV) tira o aviso do SmartScreen desde o primeiro
+download; o comum passa a não avisar depois que o arquivo ganha reputação.
 
 ## Testar antes do cliente
 

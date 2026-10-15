@@ -56,6 +56,8 @@ DirExistsWarning=no
 ;     installer\sgconexos.iss
 ;
 ; (signtool.exe vem do Windows SDK.) Sem /DSIGN, compila normal, sem assinar.
+; Atalho: installer\compilar-assinado.ps1 -Pfx <arquivo> monta esta linha,
+; acha o signtool e confere a assinatura no exe gerado (1.2, issue #33).
 #ifdef SIGN
 SignTool=sgconexos
 SignedUninstaller=yes
