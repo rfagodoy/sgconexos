@@ -1753,8 +1753,14 @@ end;
   (ver ProtegerEnv).
 
   Instalação nova: segue a caixa da página Aplicação. Atualização: as páginas
-  não aparecem, então a tarefa é RECRIADA só se já existia (o caminho do
-  node.exe pode ter mudado) — quem desligou o backup continua sem ele. }
+  não aparecem, então a tarefa é RECRIADA se já existia (o caminho do
+  node.exe pode ter mudado) — quem desligou o backup continua sem ele.
+
+  A exceção é a PRIMEIRA atualização para a 1.2: quem vem da 1.1.x nunca viu a
+  caixa e não tem a tarefa, e sem esta regra ficaria sem backup sem ter
+  escolhido isso. O sinal é o .env de ANTES da atualização (EnvAnterior, lido
+  no início) não ter SG_BACKUP_DIAS: toda instalação 1.2 grava essa chave,
+  com a caixa marcada ou não. }
 const
   TAREFA_BACKUP = 'SGConexos\Backup diario';
 
@@ -1773,7 +1779,7 @@ var
   Acao: String;
 begin
   if EhAtualizar then
-    Criar := TarefaBackupExiste()
+    Criar := TarefaBackupExiste() or not EnvTemChave('SG_BACKUP_DIAS')
   else
     Criar := ChkBackup.Checked;
 
