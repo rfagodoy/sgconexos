@@ -8,10 +8,13 @@
  * feita ao usuário é que isso é um ponto de partida, não um teto. A promessa se
  * apoia em dois fatos que precisam ser verificados, não assumidos:
  *
- *   1. a aba do modelo é protegida (as calculadas ficam BLOQUEADAS), mas a trava
- *      é ESTILO DA COLUNA: o Excel o aplica a toda célula da coluna sem estilo
- *      próprio, então abaixo da linha 1.002 a editável segue aberta e a
- *      calculada segue fechada. Conferido lendo o arquivo gravado de volta;
+ *   1. a aba do modelo é protegida (só o cabeçalho e a linha técnica ficam
+ *      BLOQUEADOS), e a abertura das linhas de dados é ESTILO DA COLUNA: o
+ *      Excel o aplica a toda célula da coluna sem estilo próprio, então abaixo
+ *      da linha 1.002 a coluna segue aberta. Desde a 1.1.8 as calculadas
+ *      também ficam abertas, para colar a planilha de conferência do cliente
+ *      (que as tem no meio) sem o Excel recusar; o que se cola nelas é
+ *      ignorado na importação. Conferido lendo o arquivo gravado de volta;
  *   2. o importador mapeia colunas pela linha 2 técnica e lê o VALOR da célula,
  *      sem olhar formatação — então linha colada sem estilo entra igual.
  *
@@ -112,7 +115,10 @@ async function main() {
   const travada = (c: { protection?: { locked?: boolean } }) => c.protection?.locked !== false;
   const colCalc = coluna("dcOriginal");
   const colEdit = coluna("produto");
-  diga(travada(wl.getRow(3).getCell(colCalc)), "célula da coluna calculada: BLOQUEADA");
+  diga(
+    !travada(wl.getRow(3).getCell(colCalc)),
+    "célula da coluna calculada: liberada (1.1.8: colar não esbarra nela)",
+  );
   diga(!travada(wl.getRow(3).getCell(colEdit)), "célula de coluna editável: liberada");
   diga(
     !travada(wl.getRow(3).getCell(coluna("id"))),
@@ -120,8 +126,8 @@ async function main() {
   );
   // Abaixo da faixa formatada vale o estilo da COLUNA — é ele que o Excel usa.
   diga(
-    travada(wl.getColumn(colCalc).style) && !travada(wl.getColumn(colEdit).style),
-    "abaixo das 1.000 linhas: calculada segue bloqueada, editável segue aberta",
+    !travada(wl.getColumn(colCalc).style) && !travada(wl.getColumn(colEdit).style),
+    "abaixo das 1.000 linhas: calculada e editável seguem abertas",
     JSON.stringify([
       wl.getColumn(colCalc).style?.protection,
       wl.getColumn(colEdit).style?.protection,

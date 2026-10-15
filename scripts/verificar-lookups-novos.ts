@@ -46,7 +46,25 @@ async function montarStaging(importId: string, linhas: Array<Record<string, stri
   }
 }
 
-const marcoTempo = new Date();
+// Arredondado para baixo, ao segundo: `criado_em` é gravado sem os
+// milissegundos, e um cadastro criado no mesmo segundo do marco ficava ANTES
+// dele. A limpeza do fim não o achava, e ele sobrava na base para fazer a
+// próxima rodada falhar ("criou 0 funções", porque já existia).
+const marcoTempo = new Date(Math.floor(Date.now() / 1000) * 1000 - 1000);
+
+// Restos de uma rodada interrompida: com eles na base, os lookups "novos"
+// casam com os existentes e nada é criado.
+const NOMES_DE_TESTE: Record<string, string[]> = {
+  funcoes: ["Contrarregra-Chefe", "Sonoplasta-Mor"],
+  tipos_obra: ["Documentário Especial", "Minissérie XY"],
+  orcamento: ["Orçamento Teste 9000"],
+  moedas: ["Dólar Canadense"],
+  paises: ["Nárnia"],
+  indices_reajuste: ["IGP-Teste"],
+};
+for (const [t, nomes] of Object.entries(NOMES_DE_TESTE))
+  for (const n of nomes) await execute(`delete from ${t} where nome = @p0`, [n]);
+await execute(`delete from conexos_import where arquivo_nome = 'teste' and id like 'imp-t%'`);
 const antes = await contar();
 let ok = true;
 const diga = (passou: boolean, texto: string, detalhe = "") => {
