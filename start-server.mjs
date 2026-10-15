@@ -168,7 +168,9 @@ function cabecalhosDeSeguranca(req, res) {
   res.setHeader("Referrer-Policy", "same-origin");
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
-  const proto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim();
+  const proto = String(req.headers["x-forwarded-proto"] || "")
+    .split(",")[0]
+    .trim();
   if (proto === "https" || req.socket.encrypted)
     res.setHeader("Strict-Transport-Security", "max-age=31536000");
 }
