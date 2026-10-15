@@ -1,0 +1,145 @@
+/**
+ * Leitura da planilha do SharePoint, em fluxo (1.1.15). Só do servidor.
+ *
+ * A planilha real tem 165 mil linhas e ~48 MB: o arquivo nunca é aberto
+ * inteiro na memória (o modelo de objetos do ExcelJS custa ~25 KB por linha,
+ * ver a importação). O cabeçalho não está na linha 1 — no arquivo do cliente
+ * está na 5, com os SUBTOTAIS na 4 —, então ele é PROCURADO: é a linha, entre
+ * as primeiras, que mais reconhece colunas.
+ *
+ * `styles: "cache"`, ao contrário da importação: sem os estilos o ExcelJS não
+ * sabe que uma célula é data e entrega o número de série.
+ */
+import ExcelJS from "exceljs";
+import { COLUNA_DO_CAMPO, pontuarCabecalho, type Campo } from "./colunas";
+import { lerValor, valorDaCelula } from "./valores";
+
+/** Até onde se procura o cabeçalho. */
+const LINHAS_DE_PROCURA = 20;
+/** Abaixo disto a linha não é cabeçalho: é título, total ou dado. */
+const MINIMO_RECONHECIDAS = 5;
+
+function abrir(caminho: string) {
+  return new ExcelJS.stream.xlsx.WorkbookReader(caminho, {
+    entries: "emit",
+    sharedStrings: "cache",
+    hyperlinks: "ignore",
+    styles: "cache",
+    worksheets: "emit",
+  });
+}
+
+/** Os valores de uma linha do ExcelJS, 0-based (A = 0). */
+function valoresDaLinha(row: ExcelJS.Row): unknown[] {
+  const v = row.values as unknown[];
+  return Array.isArray(v) ? v.slice(1) : [];
+}
+
+const textoDoCabecalho = (v: unknown) => {
+  const x = valorDaCelula(v);
+  return x === null || x === undefined ? "" : String(x).trim();
+};
+
+export interface CabecalhoSp {
+  /** Número da linha do cabeçalho na planilha (1-based). */
+  linha: number;
+  cabecalho: string[];
+  /** Até 3 valores de cada coluna, das primeiras linhas de dados — para a tela de escolha. */
+  exemplos: string[][];
+}
+
+/** Acha a linha do cabeçalho. `null` quando nenhuma das primeiras é. */
+export async function lerCabecalhoSp(caminho: string): Promise<CabecalhoSp | null> {
+  let melhor: { linha: number; cabecalho: string[]; pontos: number } | null = null;
+  const exemplos: string[][] = [];
+  let lidasDepois = 0;
+  for await (const ws of abrir(caminho)) {
+    for await (const row of ws) {
+      if (melhor && row.number > melhor.linha) {
+        valoresDaLinha(row).forEach((v, i) => {
+          const t = textoDoCabecalho(v);
+          if (!t) return;
+          const lista = (exemplos[i] ??= []);
+          if (lista.length < 3) lista.push(t.slice(0, 60));
+        });
+        if (++lidasDepois >= 6) break;
+        continue;
+      }
+      if (row.number > LINHAS_DE_PROCURA) break;
+      const cab = valoresDaLinha(row).map(textoDoCabecalho);
+      const pontos = pontuarCabecalho(cab);
+      if (pontos >= MINIMO_RECONHECIDAS && (!melhor || pontos > melhor.pontos))
+        melhor = { linha: row.number, cabecalho: cab, pontos };
+    }
+    break; // só a primeira aba
+  }
+  if (!melhor) return null;
+  return {
+    linha: melhor.linha,
+    cabecalho: melhor.cabecalho,
+    exemplos: melhor.cabecalho.map((_, i) => exemplos[i] ?? []),
+  };
+}
+
+export interface LinhaSp {
+  id: string;
+  valores: Partial<Record<Campo, number | string | null>>;
+}
+
+/** O ID de conexo de uma célula: inteiro, sem casa decimal. */
+function idDaCelula(v: unknown): string | null {
+  const x = valorDaCelula(v);
+  if (typeof x === "number") return Number.isInteger(x) && x > 0 ? String(x) : null;
+  if (typeof x === "string") {
+    const t = x.trim();
+    return /^\d+$/.test(t) && Number(t) > 0 ? String(Number(t)) : null;
+  }
+  return null;
+}
+
+/**
+ * Lê as linhas de dados (as que têm ID numérico — o SUBTOTAL e linhas soltas
+ * ficam de fora) e entrega em lotes. `filtro` decide se a linha entra no
+ * recorte, já com os valores lidos.
+ */
+export async function lerLinhasSp(
+  caminho: string,
+  linhaCabecalho: number,
+  indices: Partial<Record<Campo, number>>,
+  filtro: (l: LinhaSp) => boolean,
+  aoLote: (linhas: LinhaSp[], lidas: number) => Promise<void>,
+  tamanhoLote = 5_000,
+): Promise<{ lidas: number; noRecorte: number }> {
+  const campos = Object.entries(indices) as [Campo, number][];
+  const iId = indices.id;
+  if (iId === undefined) throw new Error("A planilha não tem a coluna do ID.");
+  let lote: LinhaSp[] = [];
+  let lidas = 0;
+  let noRecorte = 0;
+  for await (const ws of abrir(caminho)) {
+    for await (const row of ws) {
+      if (row.number <= linhaCabecalho) continue;
+      const vals = valoresDaLinha(row);
+      const id = idDaCelula(vals[iId]);
+      if (!id) continue;
+      lidas++;
+      const valores: LinhaSp["valores"] = {};
+      for (const [campo, i] of campos) {
+        if (campo === "id") continue;
+        const col = COLUNA_DO_CAMPO.get(campo);
+        if (col) valores[campo] = lerValor(col.tipo, vals[i]);
+      }
+      const linha = { id, valores };
+      if (!filtro(linha)) continue;
+      noRecorte++;
+      lote.push(linha);
+      if (lote.length >= tamanhoLote) {
+        await aoLote(lote, lidas);
+        lote = [];
+      }
+    }
+    break;
+  }
+  if (lote.length) await aoLote(lote, lidas);
+  return { lidas, noRecorte };
+}

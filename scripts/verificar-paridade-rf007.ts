@@ -14,89 +14,18 @@
  */
 import { CASAS_DECIMAIS_MAX } from "../src/lib/decimal";
 import { query, getPool } from "../src/db/client";
+import { buildApplies } from "../src/lib/conexos/columns-sql";
+import { computeCalculados } from "../src/lib/conexos/calculados";
+// Os insumos e o FROM moram em `insumos-rf007.ts` desde a 1.1.15: a Conferência
+// com o SharePoint recalcula conexos com os MESMOS insumos, e este script é
+// quem prova que eles, passados por `computeCalculados()`, dão o mesmo que o SQL.
 import {
-  CONEXO_COLUMNS,
-  buildApplies,
-  PCT_REEX_EFETIVO,
-  PCT_REEX_PARCIAL_EFETIVO,
-  PCT_VENDA_EFETIVO,
-} from "../src/lib/conexos/columns-sql";
-import { computeCalculados, type CalculadosInput } from "../src/lib/conexos/calculados";
-
-// As 19 colunas do RF007, no id usado pela grade.
-const CALC_IDS = [
-  "origemUnificada",
-  "tipoParticipacao",
-  "valorBrutoReais",
-  "valorLiquidoRepasse",
-  "percCalculado",
-  "valorPagarVendaElenco",
-  "valorPagarVendaDirCriacao",
-  "valorPagarReexibicao",
-  "valorPagarReexibicaoMedia",
-  "valorPagarReexibicaoParcial",
-  "totalPagarReexibicao",
-  "totalPagarVenda",
-  "valorVariacaoReexibicao",
-  "valorVariacaoVenda",
-  "valorAtualizadoReexibicao",
-  "valorAtualizadoVenda",
-  "dcOriginal",
-  "dcEmAberto",
-  "dcPagos",
-] as const;
-
-// Insumos de computeCalculados(), lidos com os MESMOS joins da grade.
-const INSUMOS: Record<keyof CalculadosInput, string> = {
-  origemDespesaNome: `COALESCE(od.nome, CASE c.origem WHEN 'VENDA' THEN N'Venda' WHEN 'REEXIBICAO' THEN N'Reexibição' ELSE N'Importação' END)`,
-  situacaoNome: `COALESCE(sp.nome, '')`,
-  considerar: `JSON_VALUE(fn.extra, '$.considerar')`,
-  obra: `COALESCE(p.titulo, '')`,
-  cliente: `COALESCE(pv_ctt.nome, ps_ctt.nome)`,
-  instrumentoLicenciamento: `COALESCE(cv.instrumento_licenciamento, '')`,
-  dataReexibicao: `CONVERT(varchar(10), TRY_CONVERT(date, rx.data), 23)`,
-  vendaBruta: `cv.venda_bruta`,
-  taxaConversao: `cv.taxa_conversao`,
-  deducoes: `cv.deducoes`,
-  // Efetivos: exceção do conexo, senão o do contrato — os mesmos da grade.
-  percSobreVenda: PCT_VENDA_EFETIVO,
-  percSobreReexibicao: PCT_REEX_EFETIVO,
-  percSobreReexibicaoParcial: PCT_REEX_PARCIAL_EFETIVO,
-  totalMediaAplicacaoPeriodo: `c.total_media_aplicacao_periodo`,
-  totalPagoElenco: `COALESCE(c.total_pago_aplicacao_elenco, p.total_pago_elenco)`,
-  mediaUltimas12: `c.media_ultimas_12`,
-  valorRetribuicaoMensal: `c.valor_retribuicao_mensal`,
-  numeroCapitulos: `p.numero_capitulos`,
-  capitulosReexibidos: `rx.capitulos_reexibidos`,
-  variacao: `c.variacao`,
-};
-
-// Mesmo FROM da grade (actions.ts). Mantido aqui para o script não depender de
-// server functions (que arrastariam o runtime do TanStack).
-const FROM = `
-  from conexos c
-  join produtos p on p.id = c.produto_id
-  left join tipos_obra tob on tob.id = p.tipo_obra_id
-  left join contratos csa on csa.id = c.contrato_id
-  left join pessoas pe on pe.id = c.pessoa_id
-  left join pessoas ec on ec.id = c.empresa_contratada_id
-  left join funcoes fn on fn.id = c.funcao_id
-  left join reexibicoes rx on rx.id = c.reexibicao_id
-  left join licenciamentos lic on lic.id = c.licenciamento_id
-  left join contratos cv on cv.id = lic.contrato_id
-  left join orcamento ocl on ocl.id = lic.orcamento_id
-  left join orcamento ocr on ocr.id = rx.orcamento_id
-  left join situacoes_pagamento sp on sp.id = c.situacao_pagamento_id
-  left join tipos_solicitacao ts on ts.id = c.tipo_solicitacao_id
-  left join origem_despesa od on od.id = c.origem_despesa_id
-  left join paises ptr on ptr.id = c.territorio_exibicao_id
-  left join moedas msa on msa.id = csa.moeda_id
-  left join paises psa on psa.id = csa.pais_origem_id
-  left join indices_reajuste isa on isa.id = csa.indice_reajuste_id
-  left join moedas mcv on mcv.id = cv.moeda_id
-  left join paises pcv on pcv.id = cv.pais_origem_id
-  left join indices_reajuste icv on icv.id = cv.indice_reajuste_id
-`;
+  CALC_IDS,
+  FROM_INSUMOS as FROM,
+  SELECT_CALCULADAS,
+  SELECT_INSUMOS,
+  insumosDaLinha,
+} from "../src/lib/conexos/insumos-rf007";
 
 // Nenhuma das duas implementações arredonda as etapas (1.1.8): as duas fazem a
 // MESMA conta em FLOAT, na MESMA ordem, e o banco grava o resultado em
@@ -123,10 +52,8 @@ const em10Casas = (n: number): number => Number(n.toFixed(CASAS_DECIMAIS_MAX));
 const LOTE = 20_000;
 
 async function main() {
-  const insumoSel = Object.entries(INSUMOS)
-    .map(([k, expr]) => `${expr} as [in_${k}]`)
-    .join(", ");
-  const calcSel = CALC_IDS.map((id) => `${CONEXO_COLUMNS[id].expr} as [sql_${id}]`).join(", ");
+  const insumoSel = SELECT_INSUMOS;
+  const calcSel = SELECT_CALCULADAS;
   // O FROM precisa dos APPLYs das colunas calculadas e do contratante (insumo
   // `cliente` e coluna `origemUnificada`).
   const applies = buildApplies([...CALC_IDS, "contratante"]);
@@ -150,13 +77,7 @@ async function main() {
     if (!rows.length) break;
 
     for (const row of rows) {
-      const entrada = {} as CalculadosInput;
-      for (const k of Object.keys(INSUMOS) as (keyof CalculadosInput)[]) {
-        const v = row[`in_${k}`];
-        (entrada as unknown as Record<string, unknown>)[k] =
-          typeof v === "number" || v === null || v === undefined ? (v ?? null) : v;
-      }
-      const ts = computeCalculados(entrada);
+      const ts = computeCalculados(insumosDaLinha(row));
 
       for (const id of CALC_IDS) {
         const a = ts[id as keyof typeof ts];

@@ -222,6 +222,14 @@ export interface ColumnDef<T> {
    *  principal de texto (nome, descrição, título) em tabelas de poucas colunas. */
   grow?: boolean;
   totalizer?: boolean;
+  /**
+   * Restringe os totalizadores oferecidos no menu, quando os do TIPO não fazem
+   * sentido para esta coluna (1.1.15). O ID é o caso: número em texto, em que
+   * soma e média não significam nada e "em branco" daria sempre zero — dele só
+   * interessa contar os registros. `rotuloAgregado` troca o nome no menu.
+   */
+  agregados?: Agregado[];
+  rotuloAgregado?: Partial<Record<Agregado, string>>;
   enumOptions?: string[];
   render?: (row: T) => React.ReactNode;
   /** Número fixo de casas decimais na exibição (money/number/percent).
@@ -1380,7 +1388,10 @@ function ColumnFilter<T>({
   const [selecao, setSelecao] = useState<
     { valores: string[]; vazias: boolean } | undefined | "nada"
   >(undefined);
-  const opcoes = onAgregadoChange ? agregadosDe(column.type) : [];
+  const opcoes = onAgregadoChange
+    ? agregadosDe(column.type).filter((a) => !column.agregados || column.agregados.includes(a))
+    : [];
+  const rotuloDe = (a: Agregado) => column.rotuloAgregado?.[a] ?? AGREGADOS[a].rotulo;
   // O totalizador começa recolhido: é decisão de leitura, não de recorte, e
   // aberto ele empurrava as condições para fora da tela (1.1.7).
   const [totalAberto, setTotalAberto] = useState(false);
@@ -1505,7 +1516,7 @@ function ColumnFilter<T>({
                 )}
                 <span className="flex-1">Totalizar no rodapé</span>
                 {agregado && (
-                  <span className="normal-case">{AGREGADOS[agregado].rotulo.toLowerCase()}</span>
+                  <span className="normal-case">{rotuloDe(agregado).toLowerCase()}</span>
                 )}
               </button>
               {totalAberto &&
@@ -1526,7 +1537,7 @@ function ColumnFilter<T>({
                       tabIndex={-1}
                       className="pointer-events-none"
                     />
-                    <span className="flex-1">{AGREGADOS[a].rotulo}</span>
+                    <span className="flex-1">{rotuloDe(a)}</span>
                     <span className="text-muted-foreground/70">{AGREGADOS[a].prefixo}</span>
                   </button>
                 ))}
@@ -2469,6 +2480,8 @@ export function DataTable<T>({
   }, [sorted, columns, serverMode, serverTotals, totalizadas]);
 
   const hasTotals = Object.keys(totals).length > 0;
+  /** As faixas da esquerda comportam a palavra "Totais"? Só a seleção (28 px), não. */
+  const rotuloNasFaixas = larguraFaixas >= 56;
 
   // Mede as larguras reais das colunas (a partir do cabeçalho) para alinhar a
   // barra de totais fixa. Um ResizeObserver reage a mudanças de conteúdo/tamanho.
@@ -4794,27 +4807,25 @@ export function DataTable<T>({
             </colgroup>
             <tbody>
               <tr>
-                {comNumeracao && (
+                {/* "Totais" mora nas faixas da esquerda (# e seleção) quando há
+                    espaço nelas. Até a 1.1.14 ele ocupava SEMPRE a primeira
+                    coluna — na grade de Conexos, o ID —, e o total que se
+                    pedisse para ela era calculado e nunca aparecia (1.1.15). */}
+                {larguraFaixas > 0 && (
                   <td
-                    className="sticky left-0 z-[1] px-1 py-1"
+                    colSpan={(comNumeracao ? 1 : 0) + (selectionEnabled ? 1 : 0)}
+                    className="sticky left-0 z-[1] overflow-hidden px-2 py-1.5"
                     style={{
                       left: 0,
-                      width: LARGURA_NUMERO,
-                      minWidth: LARGURA_NUMERO,
+                      width: larguraFaixas,
+                      minWidth: larguraFaixas,
                       background: fundoFixo("var(--muted)"),
                     }}
-                  />
-                )}
-                {selectionEnabled && (
-                  <td
-                    className="sticky z-[1] px-[5px] py-1"
-                    style={{
-                      left: comNumeracao ? LARGURA_NUMERO : 0,
-                      width: LARGURA_SELECAO,
-                      minWidth: LARGURA_SELECAO,
-                      background: fundoFixo("var(--muted)"),
-                    }}
-                  />
+                  >
+                    {rotuloNasFaixas && (
+                      <span className="text-xs text-muted-foreground">Totais</span>
+                    )}
+                  </td>
                 )}
                 {colsWithSticky.map(({ col, left }, i) => (
                   <td
@@ -4830,7 +4841,7 @@ export function DataTable<T>({
                       background: col.sticky ? fundoFixo("var(--muted)") : undefined,
                     }}
                   >
-                    {i === 0 ? (
+                    {i === 0 && !rotuloNasFaixas && !totalizadas[col.id] ? (
                       <span className="text-xs text-muted-foreground">Totais</span>
                     ) : totalizadas[col.id] ? (
                       // O prefixo é o que impede ler contagem como soma: numa

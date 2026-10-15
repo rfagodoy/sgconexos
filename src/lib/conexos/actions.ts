@@ -371,6 +371,8 @@ interface AuditSelectRow {
   desfeitoEm: Date | string | null;
   desfeitoPor: string | null;
   desfeitoPorNome: string | null;
+  /** Só na listagem (1.1.15): 1 quando há planilha em `conexos_audit_arquivo`. */
+  temArquivo?: number | boolean | null;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -489,6 +491,7 @@ function mapAudit(row: AuditSelectRow): ConexoAudit {
     desfeitoEm: row.desfeitoEm ? toIso(row.desfeitoEm) : undefined,
     desfeitoPor: row.desfeitoPor ?? undefined,
     desfeitoPorNome: row.desfeitoPorNome ?? undefined,
+    temArquivo: row.temArquivo == null ? undefined : !!row.temArquivo,
   } satisfies Record<CampoAudit, unknown> & ConexoAudit;
 }
 
@@ -1482,51 +1485,19 @@ export const listConexosAudit = createServerFn({ method: "GET" })
   .handler(async ({ data }) => {
     await exigirAutenticado();
     const rows = await query<AuditSelectRow>(
-      `select top (@p0) ${AUDIT_SELECT_ALL} from conexos_audit order by criado_em desc`,
+      `select top (@p0) ${AUDIT_SELECT_ALL},
+              case when exists (select 1 from conexos_audit_arquivo f where f.audit_id = conexos_audit.id)
+                   then 1 else 0 end as [temArquivo]
+         from conexos_audit order by criado_em desc`,
       [data.limit ?? 1000],
     );
     return rows.map(mapAudit);
   });
 
-// Guarda o conteúdo binário da planilha de uma carga, ligado ao log de
-// auditoria (audit_id). Recebe o arquivo em base64; grava como VARBINARY(MAX).
-// Insert-ignore: reenvio do mesmo audit_id não duplica nem sobrescreve.
-export const saveConexoAuditArquivo = createServerFn({ method: "POST" })
-  .validator(z.object({ auditId: z.string().min(1), conteudoBase64: z.string() }))
-  .handler(async ({ data }) => {
-    await exigirPermissao("conexos.importar");
-    const buf = Buffer.from(data.conteudoBase64, "base64");
-    const pool = await getPool();
-    await pool
-      .request()
-      .input("id", sql.NVarChar(150), data.auditId)
-      .input("conteudo", sql.VarBinary(sql.MAX), buf)
-      .query(
-        `insert into conexos_audit_arquivo (audit_id, conteudo)
-         select @id, @conteudo
-         where not exists (select 1 from conexos_audit_arquivo where audit_id = @id)`,
-      );
-  });
-
-// Devolve a planilha guardada de uma carga (para download na tela de
-// auditoria). Retorna null quando não há arquivo associado ao log.
-export const getConexoAuditArquivo = createServerFn({ method: "GET" })
-  .validator(z.object({ auditId: z.string().min(1) }))
-  .handler(async ({ data }) => {
-    await exigirAutenticado();
-    const row = await queryOne<{ conteudo: Buffer; nome: string | null }>(
-      `select af.conteudo, a.arquivo_nome as nome
-         from conexos_audit_arquivo af
-         join conexos_audit a on a.id = af.audit_id
-        where af.audit_id = @p0`,
-      [data.auditId],
-    );
-    if (!row) return null;
-    return {
-      nome: row.nome ?? "carga.xlsx",
-      conteudoBase64: Buffer.from(row.conteudo).toString("base64"),
-    };
-  });
+// A planilha guardada de cada carga entra pelo SERVIDOR, no envio, e sai pela
+// rota `CAMINHO_PLANILHA_AUDITORIA` (`rota-planilha.ts`, 1.1.15). Os dois
+// server functions que havia aqui — o navegador reenviando o arquivo em base64
+// no fim da carga, e o download em base64 dentro de JSON — saíram.
 
 export const upsertConexo = createServerFn({ method: "POST" })
   .validator(conexoSchema)

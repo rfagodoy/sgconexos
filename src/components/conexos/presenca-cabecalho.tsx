@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
 import {
   iniciais,
   nomesCurtos,
@@ -11,7 +12,11 @@ import {
 const MAX_AVATARES = 3;
 
 /**
- * Quem mais está com a grade de Conexos aberta — a versão DISCRETA.
+ * Quem está com a grade de Conexos aberta — a versão DISCRETA.
+ *
+ * Desde a 1.1.15 aparece também com UMA pessoa só: o próprio avatar vem
+ * sempre, primeiro e com um contorno da cor primária, para que a pessoa se
+ * reconheça sem ler nada — e sozinha, para que o avatar não sugira companhia.
  *
  * Avatares pequenos LADO A LADO (antes eram sobrepostos e as iniciais se
  * cobriam), no máximo três e um "+N". Os nomes aparecem só quando se pergunta:
@@ -27,8 +32,11 @@ export function PresencaCabecalho({
   corDe,
   celulaDe,
   rotuloDaColuna,
+  meuId,
 }: {
   pessoas: PessoaNaTela[];
+  /** Quem sou eu entre `pessoas`; `null` enquanto o servidor não respondeu. */
+  meuId: string | null;
   corDe: (userId: string) => string;
   celulaDe: (userId: string) => CelulaOcupada | null;
   rotuloDaColuna: (colId: string) => string;
@@ -36,6 +44,12 @@ export function PresencaCabecalho({
   const [aberto, setAberto] = useState(false);
   const fechar = useRef<ReturnType<typeof setTimeout> | null>(null);
   const curtos = useMemo(() => nomesCurtos(pessoas), [pessoas]);
+  // Eu primeiro: a minha posição na barra não muda quando alguém chega ou sai.
+  const ordenadas = useMemo(
+    () => [...pessoas].sort((a, b) => Number(b.userId === meuId) - Number(a.userId === meuId)),
+    [pessoas, meuId],
+  );
+  const sozinho = pessoas.length === 1 && pessoas[0].userId === meuId;
 
   // Abre ao passar o mouse e fecha com um respiro, para dar tempo de o cursor
   // atravessar do botão até a lista sem ela sumir no caminho.
@@ -48,7 +62,7 @@ export function PresencaCabecalho({
     fechar.current = setTimeout(() => setAberto(false), 150);
   };
 
-  const visiveis = pessoas.slice(0, MAX_AVATARES);
+  const visiveis = ordenadas.slice(0, MAX_AVATARES);
   const resto = pessoas.length - visiveis.length;
 
   return (
@@ -57,14 +71,17 @@ export function PresencaCabecalho({
         <button
           type="button"
           className="flex items-center gap-[3px] rounded-md px-1 py-[3px] transition-colors hover:bg-primary/5 focus-visible:outline-2 focus-visible:outline-primary"
-          aria-label={`${pessoas.length} pessoas nesta tela`}
+          aria-label={sozinho ? "Só você nesta tela" : `${pessoas.length} pessoas nesta tela`}
           onMouseEnter={entrar}
           onMouseLeave={sair}
         >
           {visiveis.map((p) => (
             <span
               key={p.userId}
-              className="flex h-[19px] w-[19px] shrink-0 items-center justify-center rounded-full text-[8.5px] font-bold tracking-wide text-white"
+              className={cn(
+                "flex h-[19px] w-[19px] shrink-0 items-center justify-center rounded-full text-[8.5px] font-bold tracking-wide text-white",
+                p.userId === meuId && "ring-[1.5px] ring-primary ring-offset-1 ring-offset-card",
+              )}
               style={{ backgroundColor: corDe(p.userId) }}
             >
               {iniciais(p.nome)}
@@ -86,8 +103,9 @@ export function PresencaCabecalho({
         <div className="px-1.5 pb-1.5 pt-1 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
           Nesta tela agora
         </div>
-        {pessoas.map((p) => {
+        {ordenadas.map((p) => {
           const celula = celulaDe(p.userId);
+          const eu = p.userId === meuId;
           return (
             <div
               key={p.userId}
@@ -95,12 +113,22 @@ export function PresencaCabecalho({
               title={p.nome}
             >
               <span
-                className="row-span-2 flex h-[19px] w-[19px] items-center justify-center rounded-full text-[8.5px] font-bold text-white"
+                className={cn(
+                  "row-span-2 flex h-[19px] w-[19px] items-center justify-center rounded-full text-[8.5px] font-bold text-white",
+                  eu && "ring-[1.5px] ring-primary ring-offset-1 ring-offset-popover",
+                )}
                 style={{ backgroundColor: corDe(p.userId) }}
               >
                 {iniciais(p.nome)}
               </span>
-              <span className="truncate text-[13px] font-semibold">{curtos.get(p.userId)}</span>
+              <span className="flex min-w-0 items-baseline gap-1.5">
+                <span className="truncate text-[13px] font-semibold">{curtos.get(p.userId)}</span>
+                {eu && (
+                  <span className="shrink-0 text-[10px] font-bold tracking-wide text-primary uppercase">
+                    Você
+                  </span>
+                )}
+              </span>
               {/* Quebra em vez de cortar: com rótulo de coluna longo, cortar
                   escondia justamente o número do conexo. */}
               <span className="text-[11.5px] leading-snug text-muted-foreground break-words">
@@ -109,6 +137,8 @@ export function PresencaCabecalho({
                     editando {rotuloDaColuna(celula.colId)} ·{" "}
                     <span className="font-mono">#{celula.conexoId}</span>
                   </>
+                ) : eu && sozinho ? (
+                  "Só você nesta tela"
                 ) : (
                   "só olhando"
                 )}

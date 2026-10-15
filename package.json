@@ -1,7 +1,7 @@
 {
   "name": "sgconexos",
   "private": true,
-  "version": "1.1.14",
+  "version": "1.1.15",
   "sideEffects": false,
   "type": "module",
   "scripts": {
@@ -24,7 +24,8 @@
     "check:sobreposicao": "tsx scripts/verificar-sobreposicao.ts",
     "check:versao": "tsx scripts/versao.ts --check",
     "check:autorizacao": "tsx scripts/verificar-autorizacao.ts",
-    "check:layout-planilha": "tsx scripts/verificar-layout-planilha.ts"
+    "check:layout-planilha": "tsx scripts/verificar-layout-planilha.ts",
+    "check:conferencia": "tsx scripts/verificar-conferencia.ts"
   },
   "engines": {
     "node": ">=20"

@@ -57,4 +57,5 @@ export type Permissao =
   | "conexos.exportar"
   | "conexos.importar"
   | "conexos.salvar_visao"
-  | "conexos.gerenciar_colunas";
+  | "conexos.gerenciar_colunas"
+  | "conexos.conferir_sharepoint";
