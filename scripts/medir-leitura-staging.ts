@@ -3,7 +3,7 @@
  *
  *   npx tsx --env-file=.env scripts/medir-leitura-staging.ts <arquivo.xlsx>
  *
- * Compare com `scripts/medir-importacao.ts`, que mede o caminho antigo (modelo
+ * Até a 1.1.14 havia `scripts/medir-importacao.ts`, que media o caminho antigo (modelo
  * de objetos do ExcelJS no navegador).
  */
 import { execute, query, getPool } from "../src/db/client";

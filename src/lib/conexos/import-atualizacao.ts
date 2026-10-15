@@ -31,6 +31,7 @@
  * correspondência viram PENDÊNCIA com o motivo.
  */
 import { bulkInsertRows, query, execute } from "@/db/client";
+import { identificadorSql } from "@/db/identificador";
 import type { BulkColumn } from "@/db/client";
 import { decimalDaPlanilha, fracaoDePercentual, parseNumberBR, parseDateISO } from "./import";
 import { atribuirDecimal, COLUNAS_DECIMAL, lerDecimal, paramDecimal } from "@/lib/decimal-sql";
@@ -77,6 +78,9 @@ const DESTINOS: Record<Alvo, Destino> = {
   pessoa: { tabela: "pessoas", temAtualizadoEm: true, rotulo: "pessoa" },
   funcao: { tabela: "funcoes", temAtualizadoEm: true, rotulo: "cadastro de funções" },
 };
+
+/** As tabelas que a atualização (e o desfazer dela) pode tocar — a lista branca do SQL. */
+const TABELAS_ATUALIZAVEIS = Object.values(DESTINOS).map((d) => d.tabela);
 
 interface Campo {
   alvo: AlvoDeclarado;
@@ -733,7 +737,7 @@ export async function aplicarAtualizacoes(
             return atribuirDecimal(coluna, `@p${params.length - 1}`, valor);
           }
           params.push(valor);
-          return `${coluna} = @p${params.length - 1}`;
+          return `${identificadorSql(coluna)} = @p${params.length - 1}`;
         });
         if (destino.temAtualizadoEm) {
           params.push(agora);
@@ -746,7 +750,7 @@ export async function aplicarAtualizacoes(
         // entidades: 212s → 117s). De quebra, ler o valor antigo e gravar o novo
         // viram uma operação só, sem janela entre as duas.
         const [antes] = await query<Record<string, unknown>>(
-          `update ${destino.tabela} set ${atribuicoes.join(", ")}
+          `update ${identificadorSql(destino.tabela, TABELAS_ATUALIZAVEIS)} set ${atribuicoes.join(", ")}
               output ${sets
                 .map(([c]) =>
                   // DECIMAL sai como TEXTO: é o valor que o desfazer devolve, e
@@ -876,7 +880,11 @@ export async function desfazerAtualizacoes(
   let campos = 0;
   for (const alvo of porRegistro.values()) {
     const params: unknown[] = [alvo.id];
-    const atribuicoes = alvo.campos.map(([coluna, valor]) => {
+    // Tabela e coluna vêm do RASTRO gravado no banco, não de constante do
+    // código: passam pela lista branca antes de entrar no SQL (issue #34).
+    const tabela = identificadorSql(alvo.tabela, TABELAS_ATUALIZAVEIS);
+    const atribuicoes = alvo.campos.map(([nomeColuna, valor]) => {
+      const coluna = identificadorSql(nomeColuna);
       // Rastro gravado a partir da 1.1.5 traz o DECIMAL como texto exato;
       // o de antes, como número — e aí a guarda evita arredondar à toa.
       if (COLUNAS_DECIMAL.has(coluna)) {
@@ -886,7 +894,7 @@ export async function desfazerAtualizacoes(
       params.push(valor);
       return `${coluna} = @p${params.length - 1}`;
     });
-    await execute(`update ${alvo.tabela} set ${atribuicoes.join(", ")} where id = @p0`, params);
+    await execute(`update ${tabela} set ${atribuicoes.join(", ")} where id = @p0`, params);
     campos += alvo.campos.length;
   }
 

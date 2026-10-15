@@ -211,8 +211,7 @@ export function ProdutoForm({ initial, mode }: Props) {
   }
 
   function persist(payload: ReturnType<typeof buildPayload>, msg: string) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const input = payload as any;
+    const input: Parameters<typeof createProduto>[0] = payload;
     if (mode === "create") {
       const p = createProduto(input);
       toast.success(msg);
