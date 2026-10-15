@@ -23,7 +23,8 @@
     "versao": "tsx scripts/versao.ts",
     "check:sobreposicao": "tsx scripts/verificar-sobreposicao.ts",
     "check:versao": "tsx scripts/versao.ts --check",
-    "check:autorizacao": "tsx scripts/verificar-autorizacao.ts"
+    "check:autorizacao": "tsx scripts/verificar-autorizacao.ts",
+    "check:layout-planilha": "tsx scripts/verificar-layout-planilha.ts"
   },
   "engines": {
     "node": ">=20"

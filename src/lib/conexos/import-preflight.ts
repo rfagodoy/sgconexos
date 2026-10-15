@@ -17,6 +17,8 @@
 import { query } from "@/db/client";
 import { origemBaseDeRotulo } from "./import-xlsx";
 import { funcoesNovasSemConsiderar } from "./import-apply";
+import { tiposDeColunasDeUsuario } from "./import-conexos";
+import { analisarLayout, type AnaliseLayout } from "./layout-planilha";
 import {
   analisarInconsistencias,
   type Analise,
@@ -49,6 +51,11 @@ export interface Preflight {
   novos: Analise["novos"] | null;
   /** Linhas que ficam de fora (só com a análise completa). */
   linhasRecusadas: number[];
+  /**
+   * O assistente de layout (1.1.14): cada coluna tem o conteúdo que deveria?
+   * Bloco deslocado entra também em `bloqueios`.
+   */
+  layout: AnaliseLayout | null;
 }
 
 /**
@@ -147,6 +154,15 @@ export async function verificarAntesDeAplicar(
   const bloqueios: string[] = [];
   const avisos: string[] = [];
 
+  // Vem PRIMEIRO de propósito: coluna fora do lugar é a causa de boa parte do
+  // que a conferência acusaria depois, e é o que o usuário precisa ler antes.
+  const layout = await conferirLayout(importId, linhas);
+  for (const b of layout?.blocos ?? []) {
+    bloqueios.push(
+      `Layout da planilha: ${b.texto} Corrija a planilha (mova as colunas para o lugar) e importe de novo.`,
+    );
+  }
+
   if (linhas === 0) bloqueios.push("A planilha não tem nenhuma linha de dados.");
 
   // O bloqueio é este: aplicar criaria pessoas, contratos e produtos e NENHUM
@@ -210,5 +226,46 @@ export async function verificarAntesDeAplicar(
     inconsistencias,
     novos: analise?.novos ?? null,
     linhasRecusadas: analise?.linhasRecusadas ?? [],
+    layout,
   };
+}
+
+/** Quantas linhas o assistente de layout olha. Sobra para formato; é rápido. */
+const AMOSTRA_LAYOUT = 2000;
+
+/**
+ * Amostra espalhada pela planilha inteira (uma linha a cada `passo`), e não as
+ * primeiras: uma carga montada colando blocos de origens diferentes pode estar
+ * certa no começo e torta no fim.
+ */
+async function conferirLayout(importId: string, linhas: number): Promise<AnaliseLayout | null> {
+  if (linhas === 0) return null;
+  const [cab] = await query<{ colunas: string | null }>(
+    `select colunas from conexos_import where id = @p0`,
+    [importId],
+  );
+  let colunas: { id: string; rotulo: string }[] = [];
+  try {
+    colunas = JSON.parse(cab?.colunas ?? "[]");
+  } catch {
+    return null;
+  }
+  if (!colunas.length) return null;
+  const passo = Math.max(1, Math.floor(linhas / AMOSTRA_LAYOUT));
+  const amostra = await query<{ celulas: string }>(
+    `select top (${AMOSTRA_LAYOUT}) celulas from (
+       select celulas, row_number() over (order by linha) as n
+         from conexos_import_linhas where import_id = @p0) t
+      where (n - 1) % @p1 = 0
+      order by n`,
+    [importId, passo],
+  );
+  const linhasAmostra = amostra.map((a) => {
+    try {
+      return JSON.parse(a.celulas) as Record<string, string>;
+    } catch {
+      return {};
+    }
+  });
+  return analisarLayout(colunas, linhasAmostra, await tiposDeColunasDeUsuario());
 }

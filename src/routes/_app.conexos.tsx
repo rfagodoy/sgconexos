@@ -76,6 +76,7 @@ import {
 import { lerConflito } from "@/lib/conexos/conflito";
 import { usePresenca } from "@/lib/conexos/use-presenca";
 import { CartaoImportacao } from "@/components/conexos/cartao-importacao";
+import { EtapaLayout, PassosImportacao, temEtapaLayout } from "@/components/conexos/etapa-layout";
 import { PresencaCabecalho } from "@/components/conexos/presenca-cabecalho";
 import { ConferenciaInconsistencias } from "@/components/conexos/conferencia-inconsistencias";
 import {
@@ -844,6 +845,11 @@ function ConexosPage() {
   const [importResumo, setImportResumo] = useState<ResumoImportacao | null>(null);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [importApplying, setImportApplying] = useState(false);
+  /**
+   * Em que passo do diálogo a carga está (1.1.14). "layout" só existe quando o
+   * assistente achou coluna fora do lugar ou com conteúdo estranho.
+   */
+  const [etapaImport, setEtapaImport] = useState<"layout" | "conferencia">("conferencia");
   /**
    * Andamento da aplicação, que roda em segundo plano no servidor (1.1.13):
    * a fase e, quando ela conta linhas, quantas já foram.
@@ -3264,6 +3270,7 @@ function ConexosPage() {
       }
       importFileRef.current.importId = resumo.importId;
       setImportResumo(resumo);
+      setEtapaImport(temEtapaLayout(resumo.layout) ? "layout" : "conferencia");
       setImportDialogOpen(true);
     } catch (err) {
       toast.dismiss(tid);
@@ -3342,6 +3349,7 @@ function ConexosPage() {
         );
       }
       setImportResumo(resumo);
+      setEtapaImport(temEtapaLayout(resumo.layout) ? "layout" : "conferencia");
       setImportDialogOpen(true);
     } catch (err) {
       toast.dismiss(tid);
@@ -4671,16 +4679,35 @@ function ConexosPage() {
                   <FileSpreadsheet className="h-5 w-5" />
                 </div>
                 <div className="space-y-0.5">
-                  <DialogTitle className="text-lg">Confirmar importação</DialogTitle>
+                  <DialogTitle className="text-lg">
+                    {etapaImport === "layout"
+                      ? "Conferir o layout da planilha"
+                      : "Confirmar importação"}
+                  </DialogTitle>
                   <DialogDescription>
-                    Revise o que será aplicado. Nada é gravado até você confirmar.
+                    {etapaImport === "layout"
+                      ? "Cada coluna tem o conteúdo que deveria? Nada é gravado até você confirmar."
+                      : "Revise o que será aplicado. Nada é gravado até você confirmar."}
                   </DialogDescription>
                 </div>
+                {importResumo && temEtapaLayout(importResumo.layout) && (
+                  <div className="ml-auto hidden sm:block">
+                    <PassosImportacao atual={etapaImport} />
+                  </div>
+                )}
               </div>
             </DialogHeader>
           </div>
 
-          {importResumo && (
+          {importResumo && etapaImport === "layout" && importResumo.layout && (
+            <EtapaLayout
+              layout={importResumo.layout}
+              onContinuar={() => setEtapaImport("conferencia")}
+              onCancelar={() => void encerrarConferencia()}
+            />
+          )}
+
+          {importResumo && etapaImport === "conferencia" && (
             <div className="flex-1 overflow-auto px-6 py-4">
               {/* O resumo vem PRONTO do servidor: contagens por agregação em SQL,
                   não listas. Antes esta tela recebia todas as linhas da planilha
@@ -4911,83 +4938,85 @@ function ConexosPage() {
               </div>
             )}
 
-            {/* Rodapé */}
-            <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-6 py-4">
-              <p className="text-xs text-muted-foreground">
-                {(() => {
-                  const criar =
-                    (importResumo?.inclusoes ?? 0) + (importResumo?.inclusoesComId ?? 0);
-                  const atualizar = importResumo?.atualizacoes ?? 0;
-                  const fora = importResumo?.ficaDeFora ?? 0;
-                  return (
-                    [
-                      criar
-                        ? `${criar.toLocaleString("pt-BR")} ${criar === 1 ? "inclusão" : "inclusões"}`
-                        : null,
-                      atualizar
-                        ? `${atualizar.toLocaleString("pt-BR")} ${atualizar === 1 ? "alteração" : "alterações"}`
-                        : null,
-                      fora
-                        ? `${fora.toLocaleString("pt-BR")} ${fora === 1 ? "linha fica" : "linhas ficam"} de fora`
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ") || "nada a aplicar"
-                  );
-                })()}
-              </p>
-              <div className="flex gap-2">
-                <Button
-                  variant="ghost"
-                  onClick={() => void encerrarConferencia()}
-                  disabled={importApplying}
-                >
-                  Cancelar
-                </Button>
-                {/* O botão libera com QUALQUER linha aplicável. São três formas,
+            {/* Rodapé (a etapa de layout tem o seu) */}
+            {etapaImport === "conferencia" && (
+              <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-6 py-4">
+                <p className="text-xs text-muted-foreground">
+                  {(() => {
+                    const criar =
+                      (importResumo?.inclusoes ?? 0) + (importResumo?.inclusoesComId ?? 0);
+                    const atualizar = importResumo?.atualizacoes ?? 0;
+                    const fora = importResumo?.ficaDeFora ?? 0;
+                    return (
+                      [
+                        criar
+                          ? `${criar.toLocaleString("pt-BR")} ${criar === 1 ? "inclusão" : "inclusões"}`
+                          : null,
+                        atualizar
+                          ? `${atualizar.toLocaleString("pt-BR")} ${atualizar === 1 ? "alteração" : "alterações"}`
+                          : null,
+                        fora
+                          ? `${fora.toLocaleString("pt-BR")} ${fora === 1 ? "linha fica" : "linhas ficam"} de fora`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || "nada a aplicar"
+                    );
+                  })()}
+                </p>
+                <div className="flex gap-2">
+                  <Button
+                    variant="ghost"
+                    onClick={() => void encerrarConferencia()}
+                    disabled={importApplying}
+                  >
+                    Cancelar
+                  </Button>
+                  {/* O botão libera com QUALQUER linha aplicável. São três formas,
                     e esquecer uma delas trava a importação inteira: planilha só
                     de atualizações tem `inclusoes === 0`, e carga histórica tem
                     `inclusoes === 0` E `atualizacoes === 0`, porque toda linha
                     traz um id que ainda não existe. */}
-                <Button
-                  onClick={handleImportConfirm}
-                  disabled={
-                    importApplying ||
-                    !importResumo ||
-                    // Conferência prévia reprovou: nem oferece o botão.
-                    importResumo.bloqueios.length > 0 ||
-                    importResumo.inclusoes +
-                      importResumo.inclusoesComId +
-                      importResumo.atualizacoes ===
-                      0
-                  }
-                  className="min-w-[170px]"
-                >
-                  {importApplying ? (
-                    <>
-                      <Loader2 className="mr-1 h-4 w-4 animate-spin" /> Aplicando…
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="mr-1 h-4 w-4" />
-                      {(() => {
-                        // O botão diz o que faz (1.1.12): quantos conexos entram
-                        // ou mudam. Antes era "Confirmar (n)", e o n não contava
-                        // as inclusões com ID da planilha.
-                        const n = importResumo
-                          ? importResumo.inclusoes +
-                            importResumo.inclusoesComId +
-                            importResumo.atualizacoes
-                          : 0;
-                        return n > 0
-                          ? `Importar ${n.toLocaleString("pt-BR")} ${n === 1 ? "conexo" : "conexos"}`
-                          : "Importar";
-                      })()}
-                    </>
-                  )}
-                </Button>
+                  <Button
+                    onClick={handleImportConfirm}
+                    disabled={
+                      importApplying ||
+                      !importResumo ||
+                      // Conferência prévia reprovou: nem oferece o botão.
+                      importResumo.bloqueios.length > 0 ||
+                      importResumo.inclusoes +
+                        importResumo.inclusoesComId +
+                        importResumo.atualizacoes ===
+                        0
+                    }
+                    className="min-w-[170px]"
+                  >
+                    {importApplying ? (
+                      <>
+                        <Loader2 className="mr-1 h-4 w-4 animate-spin" /> Aplicando…
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="mr-1 h-4 w-4" />
+                        {(() => {
+                          // O botão diz o que faz (1.1.12): quantos conexos entram
+                          // ou mudam. Antes era "Confirmar (n)", e o n não contava
+                          // as inclusões com ID da planilha.
+                          const n = importResumo
+                            ? importResumo.inclusoes +
+                              importResumo.inclusoesComId +
+                              importResumo.atualizacoes
+                            : 0;
+                          return n > 0
+                            ? `Importar ${n.toLocaleString("pt-BR")} ${n === 1 ? "conexo" : "conexos"}`
+                            : "Importar";
+                        })()}
+                      </>
+                    )}
+                  </Button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </DialogContent>
       </Dialog>

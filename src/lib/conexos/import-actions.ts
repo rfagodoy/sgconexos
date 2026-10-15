@@ -15,6 +15,7 @@ import { query, queryOne, execute } from "@/db/client";
 import { exigirPermissao, exigirSessao } from "@/lib/auth/sessao";
 import { verificarAntesDeAplicar } from "./import-preflight";
 import { ETAPAS_APLICACAO } from "./etapas-importacao";
+import type { AnaliseLayout } from "./layout-planilha";
 import type { Inconsistencia } from "./import-inconsistencias";
 
 // ── TRAVA GLOBAL: uma importação de cada vez ────────────────────────────────
@@ -218,6 +219,8 @@ export interface ResumoImportacao {
    */
   bloqueios: string[];
   avisos: string[];
+  /** O assistente de layout (1.1.14), para a etapa "Layout da planilha". */
+  layout: AnaliseLayout | null;
   /**
    * Inconsistências estruturadas (1.1.6): o que difere, o que acontece ao
    * confirmar e em quais linhas. Ver `import-inconsistencias.ts`.
@@ -240,6 +243,7 @@ const RESUMO_VAZIO: ResumoImportacao = {
   totalPendencias: 0,
   atualizacoesPedidas: 0,
   previa: [],
+  layout: null,
   bloqueios: [],
   avisos: [],
   inconsistencias: [],
@@ -335,6 +339,7 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
           totalPendencias: 0,
           atualizacoesPedidas: 0,
           previa: [],
+          layout: null,
           // A leitura nem chegou ao staging: não há o que conferir, e o `erro`
           // acima já é a mensagem que a tela mostra.
           bloqueios: [],
@@ -469,6 +474,7 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
     })),
     bloqueios: pf.bloqueios,
     avisos: pf.avisos,
+    layout: pf.layout,
     inconsistencias: pf.inconsistencias,
   };
 }
