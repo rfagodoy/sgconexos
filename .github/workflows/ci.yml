@@ -55,5 +55,8 @@ jobs:
       - name: Assistente de layout da importação
         run: npm run check:layout-planilha
 
+      - name: Motor da Conferência com o SharePoint
+        run: npm run check:conferencia
+
       - name: Build de produção
         run: npm run build
