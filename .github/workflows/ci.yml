@@ -1,0 +1,56 @@
+# Checagens automáticas a cada PR e a cada push na main.
+#
+# Antes disto, a qualidade dependia de quem fechava a versão lembrar de rodar
+# tudo — e a checagem de autorização ficou vermelha na main sem ninguém ver.
+#
+# Só entra o que roda SEM banco: o `check:rf007` e os `verificar-*` precisam do
+# SQL Server com dados e continuam manuais, no fechamento de cada versão.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checagens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      # A mesma versão maior que o instalador leva para o cliente (installer/sgconexos.iss).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Tipos
+        run: npx tsc --noEmit
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Autorização dos server functions
+        run: npm run check:autorizacao
+
+      - name: Versão igual nos três lugares
+        run: npm run check:versao
+
+      - name: Variáveis de ambiente
+        run: npm run check:env
+
+      - name: Cadastros padrão da instalação
+        run: npm run check:seed-config
+
+      - name: Superfícies fixas opacas
+        run: npm run check:sobreposicao
+
+      - name: Build de produção
+        run: npm run build

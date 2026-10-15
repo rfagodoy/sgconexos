@@ -7,26 +7,39 @@
  * custa tudo o que já entrou. A fase de produtos (a mais cara) rodava inteira
  * antes de a de conexos descobrir que nenhuma linha podia virar conexo.
  *
- * O teste monta uma planilha a partir do Gabarito com a coluna Origem
+ * O teste monta uma planilha a partir do modelo em branco com a coluna Origem
  * inutilizada — nenhuma linha pode virar conexo — e confere que a importação
  * recusa sem ter criado pessoa, contrato ou produto nenhum.
  */
-import ExcelJS from "exceljs";
-import { writeFile } from "node:fs/promises";
+import { writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { query, execute, getPool } from "../src/db/client";
 import { lerPlanilhaParaStaging } from "../src/lib/conexos/import-streaming";
 import { verificarAntesDeAplicar } from "../src/lib/conexos/import-preflight";
-import { escreverWorkbook } from "../src/lib/conexos/export-xlsx";
+import {
+  buildConexosWorkbook,
+  escreverWorkbook,
+  type ExportCol,
+} from "../src/lib/conexos/export-xlsx";
 
-const ORIGEM = join(
-  process.env.USERPROFILE ?? "",
-  "OneDrive",
-  "Área de Trabalho",
-  "SGConexos",
-  "Importação do Gabarito - Final.xlsx",
-);
-const DESTINO = join(process.cwd(), "teste-preflight.xlsx");
+/**
+ * A planilha é montada aqui, a partir do modelo em branco do próprio sistema.
+ * Até a 1.1.13 ela vinha de um Gabarito no OneDrive do Rafael, e o teste
+ * deixou de rodar quando o arquivo mudou de lugar.
+ */
+const DESTINO = join(tmpdir(), "zztest-preflight.xlsx");
+const PREFIXO = "ZZTEST-preflight";
+const LINHAS = 30;
+
+const COLUNAS: ExportCol[] = [
+  ["id", "ID"],
+  ["produto", "Obra"],
+  ["tipoObra", "Tipo de obra"],
+  ["participante", "Participante"],
+  ["funcao", "Função"],
+  ["origemDespesa", "Origem da Despesa"],
+].map(([id, header]) => ({ id, header, getValue: () => "", type: "text", editable: true }));
 
 let ok = true;
 const diga = (passou: boolean, texto: string, detalhe = "") => {
@@ -49,29 +62,27 @@ async function contagens() {
   return r;
 }
 
-async function montar(quebrarOrigem: boolean) {
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.readFile(ORIGEM);
-  const ws = wb.worksheets[0];
-  const idx = new Map<string, number>();
-  ws.getRow(1).eachCell((cell, col) => {
-    const t = String(cell.value ?? "").trim();
-    if (t) idx.set(t, col);
-  });
-  const colId = idx.get("ID");
-  if (colId) ws.eachRow((row, n) => n > 2 && (row.getCell(colId).value = null));
-  if (quebrarOrigem) {
-    // O rótulo é "Origem da Despesa *" (o asterisco marca obrigatória), não
-    // "Origem" — casar por prefixo evita depender da grafia exata.
-    const entrada = [...idx.entries()].find(([nome]) => /^origem da despesa/i.test(nome));
-    if (!entrada) throw new Error("coluna de Origem da Despesa não encontrada no Gabarito");
-    ws.eachRow((row, n) => n > 2 && (row.getCell(entrada[1]).value = "Coisa Nenhuma"));
+/** O staging não cai em cascata com a carga. */
+async function apagarCarga(id: string) {
+  for (const t of ["conexos_import_linhas", "conexos_import_mapa", "conexos_import_pendencias"]) {
+    await execute(`delete from ${t} where import_id = @p0`, [id]);
   }
-  // ⚠️ `wb.xlsx.writeFile` grava `xl/workbook.xml` por ÚLTIMO, e o leitor em
-  // streaming do sistema morre com isso ("Cannot read properties of undefined
-  // (reading 'sheets')") quando o arquivo tem mais de uma aba. `escreverWorkbook`
-  // reordena o zip — é o mesmo escritor que a exportação usa, justamente para a
-  // planilha poder voltar para dentro do sistema.
+  await execute(`delete from conexos_import where id = @p0`, [id]);
+}
+
+async function montar(quebrarOrigem: boolean) {
+  const wb = await buildConexosWorkbook([], COLUNAS, "modelo");
+  const ws = wb.getWorksheet("Conexos")!;
+  for (let i = 0; i < LINHAS; i++) {
+    ws.getRow(3 + i).values = [
+      "",
+      `${PREFIXO} Obra ${i % 3}`,
+      "Novela",
+      `${PREFIXO} Pessoa ${i % 7}`,
+      "Ator",
+      quebrarOrigem ? "Coisa Nenhuma" : i % 2 ? "Venda" : "Reexibição",
+    ];
+  }
   await writeFile(DESTINO, Buffer.from(await escreverWorkbook(wb)));
 }
 
@@ -82,7 +93,8 @@ async function main() {
   const antes = await contagens();
   const importId = `imp-teste-${Date.now().toString(36)}`;
   await execute(
-    `insert into conexos_import (id, arquivo_nome, status) values (@p0, 'teste-preflight.xlsx', 'LENDO')`,
+    `insert into conexos_import (id, arquivo_nome, status, usuario, usuario_nome)
+     values (@p0, 'zztest-preflight.xlsx', 'LENDO', 'verificacao', 'verificar-preflight-importacao')`,
     [importId],
   );
 
@@ -108,20 +120,21 @@ async function main() {
     `pessoas ${antes.pessoas}→${depois.pessoas}, contratos ${antes.contratos}→${depois.contratos}, produtos ${antes.produtos}→${depois.produtos}`,
   );
 
-  await execute(`delete from conexos_import where id = @p0`, [importId]);
+  await apagarCarga(importId);
 
   console.log("\n=== a mesma carga, com Origem válida, NÃO é bloqueada ===\n");
   await montar(false);
   const id2 = `imp-teste-${Date.now().toString(36)}b`;
   await execute(
-    `insert into conexos_import (id, arquivo_nome, status) values (@p0, 'teste-preflight.xlsx', 'LENDO')`,
+    `insert into conexos_import (id, arquivo_nome, status, usuario, usuario_nome)
+     values (@p0, 'zztest-preflight.xlsx', 'LENDO', 'verificacao', 'verificar-preflight-importacao')`,
     [id2],
   );
   await lerPlanilhaParaStaging(DESTINO, id2);
   const pf2 = await verificarAntesDeAplicar(id2);
   console.log(`  linhas: ${pf2.linhas}   aptas: ${pf2.aptas}`);
   diga(pf2.bloqueios.length === 0, "carga boa passa sem bloqueio", pf2.bloqueios.join(" "));
-  await execute(`delete from conexos_import where id = @p0`, [id2]);
+  await apagarCarga(id2);
 
   console.log(ok ? "\n✓ TUDO CERTO" : "\n✗ FALHOU");
   await getPool().then((p) => p.close());

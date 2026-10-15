@@ -92,7 +92,9 @@ async function main() {
 
   // 1. Cria o banco se não existir (conectando no master).
   if (process.env.SQLSERVER_CRIAR_BANCO === "false") {
-    console.log(`· criação do banco desativada (SQLSERVER_CRIAR_BANCO=false) — "${dbName}" deve existir`);
+    console.log(
+      `· criação do banco desativada (SQLSERVER_CRIAR_BANCO=false) — "${dbName}" deve existir`,
+    );
   } else {
     const master = await new sql.ConnectionPool(conexao("master")).connect();
     await master.request().query(`if db_id('${dbName}') is null create database [${dbName}]`);
@@ -103,9 +105,7 @@ async function main() {
   const pool = await new sql.ConnectionPool(conexao(dbName)).connect();
 
   // 2. Schema completo — só numa base nova (init.sql não é idempotente).
-  const jaTemSchema = await pool
-    .request()
-    .query(`select object_id('dbo.managed_users','U') as id`);
+  const jaTemSchema = await pool.request().query(`select object_id('dbo.managed_users','U') as id`);
   if (!jaTemSchema.recordset[0].id) {
     await pool.request().batch(readFileSync(join(dir, "init.sql"), "utf8"));
     console.log("✓ schema criado (init.sql)");
@@ -141,10 +141,7 @@ async function main() {
     }
 
     const versao = process.env.SG_VERSAO || "nova";
-    const carimbo = new Date()
-      .toISOString()
-      .replace(/[-:T]/g, "")
-      .slice(0, 14);
+    const carimbo = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
     const arquivo = `${dbName}_antes_de_${versao}_${carimbo}.bak`;
 
     try {
@@ -208,7 +205,10 @@ async function main() {
       .map((s) => s.trim())
       .filter(Boolean);
     for (const lote of lotes) await pool.request().batch(lote);
-    await pool.request().input("nome", nome).query(`insert into schema_migrations (nome) values (@nome)`);
+    await pool
+      .request()
+      .input("nome", nome)
+      .query(`insert into schema_migrations (nome) values (@nome)`);
     console.log(`✓ migration ${nome}`);
     aplicou++;
   }
@@ -264,7 +264,9 @@ async function diagnostico(e) {
   const txt = `${e?.message || ""} ${e?.originalError?.message || ""}`;
   const banco = process.env.SQLSERVER_DATABASE;
   const alvo = `${process.env.SQLSERVER_HOST || "localhost"}${
-    process.env.SQLSERVER_INSTANCE ? "\\" + process.env.SQLSERVER_INSTANCE : ":" + (process.env.SQLSERVER_PORT || 1433)
+    process.env.SQLSERVER_INSTANCE
+      ? "\\" + process.env.SQLSERVER_INSTANCE
+      : ":" + (process.env.SQLSERVER_PORT || 1433)
   }`;
 
   if (cod === "ESOCKET" || cod === "ETIMEOUT" || /getaddrinfo|ENOTFOUND/i.test(txt))

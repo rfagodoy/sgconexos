@@ -1,6 +1,7 @@
 /**
- * Confere a etapa de ATUALIZAÇÃO sobre registros REAIS do banco: monta uma
- * linha de planilha que toca as OITO entidades roteadas, aplica, verifica e
+ * Confere a etapa de ATUALIZAÇÃO sobre registros REAIS do banco: monta duas
+ * linhas de planilha (um conexo de reexibição e um de venda) que juntas tocam
+ * as OITO entidades roteadas, aplica, verifica e
  * RESTAURA tudo ao estado original.
  *
  *   npx tsx --env-file=.env scripts/verificar-atualizacao.ts
@@ -27,43 +28,63 @@ const diga = (passou: boolean, texto: string, detalhe = "") => {
 const perto = (a: unknown, b: number) => Math.abs(Number(a) - b) < 1e-6;
 
 // ── 1. Cobaias ──────────────────────────────────────────────────────────────
-// Conexo com TODOS os vínculos: é o único que exercita os oito grupos.
+// Desde a 1.1.6 um conexo é de VENDA (licenciamento + contrato de venda) OU de
+// REEXIBIÇÃO (reexibição) — nunca os dois. São duas cobaias, uma por origem, e
+// juntas exercitam os oito grupos. Antes havia uma só, com tudo, e o teste
+// deixou de rodar quando essa combinação sumiu dos dados.
 const [alvo] = await query<{
   id: string;
   produto_id: string;
   contrato_id: string;
   pessoa_id: string;
   funcao_id: string;
-  licenciamento_id: string;
   reexibicao_id: string;
-  venda_id: string;
 }>(
-  `select top 1 c.id, c.produto_id, c.contrato_id, c.pessoa_id, c.funcao_id,
-          c.licenciamento_id, c.reexibicao_id, lic.contrato_id as venda_id
+  `select top 1 c.id, c.produto_id, c.contrato_id, c.pessoa_id, c.funcao_id, c.reexibicao_id
      from conexos c
-     join licenciamentos lic on lic.id = c.licenciamento_id
-    where c.contrato_id is not null and c.pessoa_id is not null
+    where c.origem <> 'VENDA' and c.contrato_id is not null and c.pessoa_id is not null
       and c.funcao_id is not null and c.reexibicao_id is not null
-      and lic.contrato_id is not null and lic.contrato_id <> c.contrato_id
     order by len(c.id), c.id`,
 );
-if (!alvo) {
-  console.error("Sem conexo com todos os vínculos (produto/contrato/licenciamento/reexibição).");
+// O contrato de venda vem de licenciamentos.contrato_id, não do conexo — e tem
+// de ser outro registro, para provar que o financeiro não cai no contrato errado.
+const [alvoVenda] = await query<{
+  id: string;
+  contrato_id: string | null;
+  licenciamento_id: string;
+  venda_id: string;
+}>(
+  `select top 1 c.id, c.contrato_id, c.licenciamento_id, lic.contrato_id as venda_id
+     from conexos c
+     join licenciamentos lic on lic.id = c.licenciamento_id
+    where c.origem = 'VENDA' and lic.contrato_id is not null
+      and (c.contrato_id is null or lic.contrato_id <> c.contrato_id)
+      and lic.contrato_id <> @p0
+    order by len(c.id), c.id`,
+  [alvo?.contrato_id ?? ""],
+);
+if (!alvo || !alvoVenda) {
+  console.error(
+    "Faltam cobaias: um conexo de Reexibição com contrato/pessoa/função e um de Venda com contrato no licenciamento.",
+  );
   process.exit(1);
 }
 
 // Cobaias das PENDÊNCIAS: células cujo alvo não existe no conexo.
 const [semReex] = await query<{ id: string }>(
-  `select top 1 id from conexos where reexibicao_id is null order by len(id), id`,
+  `select top 1 id from conexos where reexibicao_id is null and id not in (@p0, @p1) order by len(id), id`,
+  [alvo.id, alvoVenda.id],
 );
 const [semLic] = await query<{ id: string }>(
-  `select top 1 id from conexos where licenciamento_id is null order by len(id), id`,
+  `select top 1 id from conexos where licenciamento_id is null and id not in (@p0, @p1) order by len(id), id`,
+  [alvo.id, alvoVenda.id],
 );
 
-console.log(`conexo cobaia: ${alvo.id}`);
+console.log(`conexo cobaia (reexibição): ${alvo.id}`);
 console.log(`  produto ${alvo.produto_id} | contrato SA ${alvo.contrato_id}`);
-console.log(`  licenciamento ${alvo.licenciamento_id} → contrato venda ${alvo.venda_id}`);
 console.log(`  reexibição ${alvo.reexibicao_id} | pessoa ${alvo.pessoa_id}`);
+console.log(`conexo cobaia (venda): ${alvoVenda.id}`);
+console.log(`  licenciamento ${alvoVenda.licenciamento_id} → contrato venda ${alvoVenda.venda_id}`);
 console.log(`  função ${alvo.funcao_id}`);
 console.log(`  sem reexibição: ${semReex?.id ?? "—"} | sem licenciamento: ${semLic?.id ?? "—"}\n`);
 
@@ -123,8 +144,18 @@ const COLUNAS: Record<string, { tabela: string; id: string; cols: string[] }> = 
   conexo: {
     tabela: "conexos",
     id: alvo.id,
-    cols: ["papel", "media_ultimas_12", "variacao", "situacao_pagamento_id", "funcao_id"],
+    cols: [
+      "papel",
+      "media_ultimas_12",
+      "variacao",
+      "situacao_pagamento_id",
+      "funcao_id",
+      "perc_sobre_reexibicao",
+      "perc_sobre_reexibicao_parcial",
+    ],
   },
+  // Os % por linha são exceção do CONEXO desde a 1.1.5 (PCT_DO_CONEXO), não do contrato.
+  conexoVenda: { tabela: "conexos", id: alvoVenda.id, cols: ["perc_sobre_venda"] },
   produto: {
     tabela: "produtos",
     id: alvo.produto_id,
@@ -155,7 +186,7 @@ const COLUNAS: Record<string, { tabela: string; id: string; cols: string[] }> = 
   },
   contratoVenda: {
     tabela: "contratos",
-    id: alvo.venda_id,
+    id: alvoVenda.venda_id,
     cols: [
       "instrumento_licenciamento",
       "numero_contrato_suse_licenciamento",
@@ -172,7 +203,7 @@ const COLUNAS: Record<string, { tabela: string; id: string; cols: string[] }> = 
   },
   licenciamento: {
     tabela: "licenciamentos",
-    id: alvo.licenciamento_id,
+    id: alvoVenda.licenciamento_id,
     cols: ["ordem", "data_base", "observacoes", "orcamento_id"],
   },
   reexibicao: {
@@ -197,7 +228,8 @@ for (const [nome, e] of Object.entries(COLUNAS)) {
 // ── 4. Planilha de teste ────────────────────────────────────────────────────
 const importId = `imp-upd-${Date.now().toString(36)}`;
 await execute(
-  `insert into conexos_import (id, arquivo_nome, status) values (@p0,'teste','PRONTA')`,
+  `insert into conexos_import (id, arquivo_nome, status, usuario, usuario_nome)
+   values (@p0, 'teste', 'PRONTA', 'verificacao', 'verificar-atualizacao')`,
   [importId],
 );
 
@@ -224,22 +256,8 @@ const celulas: Record<string, string> = {
   contratoSaIndice: indice.nome,
   contratoSaPercReexibicao: "7,5",
   contratoSaPercReexibicaoParcial: "2,5",
-  // contrato de venda (via licenciamento)
-  contratoVendaInstrumento: "INSTR-VENDA-TESTE",
-  contratoVendaNumeroSUse: "SUSE-VENDA-TESTE",
-  moeda: moedaUSD.nome,
-  contratoVendaVendaBruta: "1.000,00",
-  contratoVendaTaxaConversao: "5",
-  contratoVendaDeducoes: "500",
-  contratoVendaPercVenda: "10",
-  // licenciamento
-  // `ordem`/`orcamento` são colunas UNIFICADAS por origem (uma coluna cada,
-  // resolvida pela origem do conexo-alvo) — não há `ordem` de licenciamento E de
-  // reexibição na mesma linha. Ficam sob a reexibição abaixo; aqui vão só os
-  // campos próprios do licenciamento.
-  dataBase: "10/01/2024",
-  observacoes: "OBS-LIC-TESTE",
-  // reexibição
+  // reexibição — `ordem`/`orcamento` são colunas UNIFICADAS: valem para a
+  // reexibição porque este conexo é de reexibição.
   dataReexibicao: "20/06/2024",
   ordem: "ORD-REX-TESTE",
   capitulosReexibidos: "12,5",
@@ -258,6 +276,28 @@ await execute(
   [importId, alvo.id, funcaoDestino.nome, JSON.stringify(celulas)],
 );
 
+// A linha do conexo de VENDA: as mesmas colunas unificadas caem no
+// licenciamento, e o financeiro no contrato do licenciamento.
+const celulasVenda: Record<string, string> = {
+  id: alvoVenda.id,
+  contratoVendaInstrumento: "INSTR-VENDA-TESTE",
+  contratoVendaNumeroSUse: "SUSE-VENDA-TESTE",
+  moeda: moedaUSD.nome,
+  contratoVendaVendaBruta: "1.000,00",
+  contratoVendaTaxaConversao: "5",
+  contratoVendaDeducoes: "500",
+  contratoVendaPercVenda: "10",
+  ordem: "ORD-LIC-TESTE",
+  dataBase: "10/01/2024",
+  observacoes: "OBS-LIC-TESTE",
+  orcamento: orcamento.nome,
+};
+await execute(
+  `insert into conexos_import_linhas (import_id, linha, conexo_id, produto, funcao, celulas)
+   values (@p0, 7, @p1, null, null, @p2)`,
+  [importId, alvoVenda.id, JSON.stringify(celulasVenda)],
+);
+
 // Linhas de PENDÊNCIA: alvo inexistente no conexo.
 if (semReex)
   await execute(
@@ -266,7 +306,9 @@ if (semReex)
     [
       importId,
       semReex.id,
-      JSON.stringify({ id: semReex.id, ordem: "X", capitulosReexibidos: "3" }),
+      // Só campo sem destino possível: `ordem` é unificada e, num conexo de
+      // venda, vai legitimamente para o licenciamento.
+      JSON.stringify({ id: semReex.id, capitulosReexibidos: "3" }),
     ],
   );
 if (semLic)
@@ -278,7 +320,6 @@ if (semLic)
       semLic.id,
       JSON.stringify({
         id: semLic.id,
-        ordem: "X",
         contratoVendaInstrumento: "Y",
         contratoVendaVendaBruta: "10",
       }),
@@ -344,14 +385,14 @@ diga(sa.observacoes === "OBS-SA-TESTE", "observações", String(sa.observacoes))
 diga(sa.pais_origem_id === pais.id, "país por nome", String(sa.pais_origem_id));
 diga(sa.indice_reajuste_id === indice.id, "índice por nome", String(sa.indice_reajuste_id));
 diga(
-  perto(sa.percentual_sobre_reexibicao, 7.5),
-  "% reexibição",
-  String(sa.percentual_sobre_reexibicao),
+  perto(cx.perc_sobre_reexibicao, 7.5),
+  "% reexibição — exceção no CONEXO",
+  String(cx.perc_sobre_reexibicao),
 );
 diga(
-  perto(sa.percentual_sobre_reexibicao_parcial, 2.5),
-  "% reexibição parcial",
-  String(sa.percentual_sobre_reexibicao_parcial),
+  perto(cx.perc_sobre_reexibicao_parcial, 2.5),
+  "% reexibição parcial — exceção no CONEXO",
+  String(cx.perc_sobre_reexibicao_parcial),
 );
 
 console.log("\nCONTRATO DE VENDA (via licenciamento)");
@@ -380,11 +421,13 @@ diga(
   "valor líquido RECALCULADO (5000 − 500)",
   String(vd.valor_liquido_repasse),
 );
-diga(perto(vd.percentual_sobre_venda, 10), "% sobre venda", String(vd.percentual_sobre_venda));
+const cv = await ler("conexoVenda");
 diga(
-  antes.contratoSa.venda_bruta === undefined || alvo.contrato_id !== alvo.venda_id,
-  "contrato SA e de venda são registros distintos",
+  perto(cv.perc_sobre_venda, 10),
+  "% sobre venda — exceção no CONEXO",
+  String(cv.perc_sobre_venda),
 );
+diga(alvo.contrato_id !== alvoVenda.venda_id, "contrato SA e de venda são registros distintos");
 
 console.log("\nLICENCIAMENTO");
 const lc = await ler("licenciamento");
@@ -427,12 +470,15 @@ const pend = await query<{ linha: number; campo: string; mensagem: string }>(
 for (const p of pend) console.log(`    linha ${p.linha} · ${p.campo}: ${p.mensagem}`);
 if (semReex)
   diga(
-    pend.some((p) => p.linha === 4 && p.campo === "ordem" && /sem reexibição/i.test(p.mensagem)),
+    pend.some(
+      (p) =>
+        p.linha === 4 && p.campo === "capitulosReexibidos" && /sem reexibição/i.test(p.mensagem),
+    ),
     "conexo sem reexibição → pendência, não gravação",
   );
 if (semLic) {
   diga(
-    pend.some((p) => p.linha === 5 && p.campo === "ordem"),
+    pend.some((p) => p.linha === 5 && p.campo === "contratoVendaInstrumento"),
     "conexo sem licenciamento → pendência",
   );
   diga(
@@ -444,12 +490,13 @@ diga(r.idsDesconhecidos === 1, "id inexistente contabilizado", String(r.idsDesco
 diga(r.camposSemAlvo === pend.filter((p) => p.campo !== "id").length, "sem alvo = pendências");
 
 // Quebra por entidade: o financeiro reescreve o BLOCO inteiro, então o contrato
-// de venda recebe 10 colunas (3 diretas + 7 do bloco) para 7 células, e o de
-// serviços artísticos 8 (6 diretas + 2 do bloco) para 8 células.
+// de venda recebe 10 colunas para 6 células. Os três % vão para os conexos
+// (5 + 2 na cobaia de reexibição, 1 na de venda), e o contrato de serviços
+// artísticos fica com as 6 colunas diretas.
 const ESPERADO: Record<string, number> = {
-  conexo: 5,
+  conexo: 8,
   produto: 5,
-  contratoSa: 8,
+  contratoSa: 6,
   contratoVenda: 10,
   licenciamento: 4,
   reexibicao: 4,
@@ -524,6 +571,8 @@ const sobrou = await query<{ n: number }>(
 diga(Number(sobrou[0].n) === 0, "rastro consumido pelo desfazer", String(sobrou[0].n));
 
 // O rastro NÃO pode cair junto com o staging: é o motivo de ele viver fora.
+for (const t of ["conexos_import_linhas", "conexos_import_pendencias", "conexos_import_mapa"])
+  await execute(`delete from ${t} where import_id = @p0`, [importId]);
 await execute(`delete from conexos_import where id = @p0`, [importId]);
 
 // Devolve o carimbo, para o banco ficar exatamente como estava.
