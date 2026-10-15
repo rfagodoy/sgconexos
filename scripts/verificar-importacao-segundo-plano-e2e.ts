@@ -171,8 +171,16 @@ async function main() {
       if (await page.getByText(/importação foi interrompida/).count()) break;
       if (Date.now() - t0 > 30 * 60_000) throw new Error("a importação não terminou em 30 min");
       const barra = page.locator("div.border-t span", { hasText: "…" }).first();
+      // A barra some quando a importação termina, e pode sumir ENTRE o count()
+      // e a leitura: sem o prazo curto, o innerText esperava 30 s por ela e
+      // derrubava o teste no exato momento em que a carga dava certo.
       const texto = (await barra.count())
-        ? (await barra.locator("xpath=..").innerText()).replace(/\s+/g, " ")
+        ? (
+            await barra
+              .locator("xpath=..")
+              .innerText({ timeout: 2000 })
+              .catch(() => "")
+          ).replace(/\s+/g, " ")
         : "";
       if (texto) {
         fases.add(texto.split("…")[0].trim());

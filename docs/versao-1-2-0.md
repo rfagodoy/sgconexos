@@ -28,7 +28,7 @@ Esta versão não muda o uso das telas. Ela traz o registro de erros na Administ
 
 - Nova aba **Administração › Erros**, para quem tem acesso à Administração.
 - Toda falha inesperada do servidor aparece lá, com a data, quem estava usando, a operação e o detalhe técnico para o suporte.
-- Recusa de permissão não aparece, porque é uma resposta normal do sistema, não um erro.
+- Respostas normais do sistema não aparecem, porque não são erros. Por exemplo: senha errada, falta de permissão, um login que já existe, dois usuários alterando o mesmo conexo.
 - O registro guarda os últimos 90 dias.
 
 ### Backup diário do banco
@@ -58,7 +58,7 @@ Esta versão não muda o uso das telas. Ela traz o registro de erros na Administ
 
 ### Qualidade
 
-- **Testes automáticos.** 53 testes rodam a cada mudança no código, além das checagens que já existiam. O primeiro defeito que eles acharam foi o da data acima.
+- **Testes automáticos.** 58 testes rodam a cada mudança no código, além das checagens que já existiam. O primeiro defeito que eles acharam foi o da data acima.
 - **Tela de Conexos.** A tela foi dividida em partes menores: a aba Auditoria, o diálogo da importação e a trava de importação viraram partes próprias. Não muda nada no uso.
 - **Código sem uso.** Saíram cerca de 800 linhas que nada mais chamava.
 
@@ -94,8 +94,8 @@ Quem ainda estiver na 1.1.13 ou anterior recebe, nesta mesma atualização, as m
 
 | Verificação | Resultado |
 |---|---|
-| Testes automáticos (53), checagem de tipos, lint, autorização de cada função do servidor, versão, variáveis de ambiente, cadastros básicos, superfícies fixas, assistente de layout e compilação de produção | Aprovado |
-| Registro de erros: falha provocada de propósito pelo navegador aparece em Administração › Erros, com o usuário e a tela; recusa de permissão não aparece | Aprovado |
+| Testes automáticos (58), checagem de tipos, lint, autorização de cada função do servidor, versão, variáveis de ambiente, cadastros básicos, superfícies fixas, assistente de layout e compilação de produção | Aprovado |
+| Registro de erros: falha provocada de propósito pelo navegador aparece em Administração › Erros, com o usuário e a tela; recusa de permissão, senha errada, login com a conta da empresa e dados recusados pela validação não aparecem | Aprovado |
 | Backup diário na base de teste: backup gravado e conferido em 15 segundos; com uma pasta sem permissão, a falha aparece em Administração › Erros com a causa | Aprovado |
 | Instalador com a caixa do backup e a tarefa agendada | Compilado. A execução da tarefa às 02:00 numa instalação real fica para o primeiro dia depois da atualização (ver "O que conferir") |
 | Instalador assinado com um certificado de teste: setup e desinstalador assinados, com carimbo de tempo | Aprovado (falta o certificado de verdade) |
