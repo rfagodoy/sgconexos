@@ -1951,9 +1951,9 @@ function BarraDeValor<T>({
   return (
     <div
       data-barra-valor
-      className="flex min-h-9 shrink-0 items-stretch overflow-hidden rounded-xl border border-[var(--vidro-borda)] bg-[var(--vidro-cartao)] text-xs"
+      className="flex min-h-7 shrink-0 items-stretch overflow-hidden rounded-[10px] border border-[var(--vidro-borda)] bg-[var(--vidro-cartao)] text-xs"
     >
-      <div className="flex w-56 min-w-0 shrink-0 flex-col justify-center border-r border-[var(--vidro-borda)] px-3 py-1 leading-tight max-sm:w-36">
+      <div className="flex w-56 min-w-0 shrink-0 flex-col justify-center border-r border-[var(--vidro-borda)] px-2.5 py-0.5 leading-tight max-sm:w-36">
         {col && endereco ? (
           <>
             <span className="truncate font-medium" data-barra-endereco>
@@ -2155,7 +2155,9 @@ export function DataTable<T>({
     [gridId, gravarPrefs],
   );
 
-  const densidade = prefs.densidade ?? "media";
+  // "Compacta" (20 px) é o padrão desde a 1.2.1 (escala aprovada em 16/10).
+  // Quem escolheu outra no seletor continua com a sua.
+  const densidade = prefs.densidade ?? "compacta";
 
   const larguras = onLargurasChange ? (largurasControladas ?? {}) : prefs.larguras;
   const gravarLarguras = (l: Record<string, number>) =>
@@ -3795,7 +3797,7 @@ export function DataTable<T>({
           abre o filtro da coluna; o ✕ tira só aquele filtro. */}
       {(filtrosAtivos.length > 0 || (ocultas?.length ?? 0) > 0) && (
         <div
-          className="flex shrink-0 flex-wrap items-center gap-1.5 rounded-xl border border-[var(--vidro-borda)] bg-[var(--vidro-cartao)] px-2 py-1.5 text-[11px]"
+          className="flex shrink-0 flex-wrap items-center gap-1.5 rounded-[10px] border border-[var(--vidro-borda)] bg-[var(--vidro-cartao)] px-2 py-1 text-[11px]"
           data-barra-filtros
         >
           {filtrosAtivos.map(({ col, f, visivel }) => (
@@ -4864,7 +4866,7 @@ export function DataTable<T>({
       {/* PAGINAÇÃO — camada de vidro própria. Sem ela a paginação ficava
           "solta" sobre o degradê, sem superfície embaixo: parecia texto
           esquecido no fundo da tela, não o rodapé da grade. */}
-      <div className="vidro flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-full bg-[var(--vidro-controle)] px-3 py-1.5 text-xs">
+      <div className="vidro flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-[14px] bg-[var(--vidro-controle)] px-2 py-[3px] text-xs">
         <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
           {/* Total de registros — sempre reflete o filtro aplicado */}
           <span className="rounded-full bg-[oklch(0.55_0.05_258_/_0.12)] px-2.5 py-0.5 font-medium text-foreground">
@@ -4900,7 +4902,7 @@ export function DataTable<T>({
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-7 px-2 text-xs"
+                className="h-6 px-2 text-xs"
                 title="Altura das linhas"
               >
                 <Rows3 className="mr-1 h-3 w-3" />
@@ -4951,7 +4953,7 @@ export function DataTable<T>({
               variant="ghost"
               size="sm"
               onClick={() => setFilters({})}
-              className="h-7 px-2 text-xs"
+              className="h-6 px-2 text-xs"
             >
               <X className="mr-1 h-3 w-3" /> Limpar filtros
             </Button>
@@ -4959,7 +4961,7 @@ export function DataTable<T>({
           <Button
             variant="outline"
             size="sm"
-            className="h-7"
+            className="h-6"
             disabled={safePage === 0}
             onClick={() => setPage(safePage - 1)}
           >
@@ -4971,7 +4973,7 @@ export function DataTable<T>({
           <Button
             variant="outline"
             size="sm"
-            className="h-7"
+            className="h-6"
             disabled={safePage >= totalPages - 1}
             onClick={() => setPage(safePage + 1)}
           >

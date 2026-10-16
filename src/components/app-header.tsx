@@ -11,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { ID_ABAS_NO_TOPO } from "@/components/abas-no-topo";
 import { Relogio } from "@/components/relogio";
 import { useAuth } from "@/lib/auth";
 import { useTheme } from "@/lib/theme";
@@ -76,10 +77,10 @@ export function AppHeader() {
     // era o topo da página.
     // sobreposicao-ok: é fixo, mas nada rola POR BAIXO dele — o <main> que rola
     // é irmão, não filho (ver _app.tsx). Só o degradê parado fica atrás.
-    <header className="sticky top-0 z-30 m-2.5 flex h-[52px] items-center gap-3 rounded-2xl bg-[var(--vidro-topo)] px-4 text-sidebar-foreground vidro">
+    <header className="sticky top-0 z-30 m-1.5 flex h-10 items-center gap-2.5 rounded-xl bg-[var(--vidro-topo)] px-3 text-sidebar-foreground vidro">
       <SidebarTrigger className="-ml-1 text-sidebar-foreground hover:bg-[oklch(1_0_0_/_0.12)] hover:text-sidebar-foreground" />
 
-      <nav className="hidden items-center gap-1 text-sm text-sidebar-foreground/60 md:flex">
+      <nav className="hidden shrink-0 items-center gap-1 text-[12.5px] text-sidebar-foreground/60 md:flex">
         <Link
           to="/"
           className="flex items-center gap-1 hover:text-sidebar-foreground transition-colors"
@@ -103,7 +104,11 @@ export function AppHeader() {
         ))}
       </nav>
 
-      <div className="ml-auto flex items-center gap-2">
+      {/* As abas da tela, quando ela tem (ver `abas-no-topo.tsx`). Vazio, o
+          ponto só empurra o relógio e o avatar para a direita. */}
+      <div id={ID_ABAS_NO_TOPO} className="flex min-w-0 flex-1 justify-center" />
+
+      <div className="flex shrink-0 items-center gap-1.5">
         <Relogio />
 
         {/* Separa informação de ação: à esquerda o que se lê, à direita o que
@@ -124,7 +129,7 @@ export function AppHeader() {
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" className="rounded-full">
-              <Avatar className="h-8 w-8">
+              <Avatar className="h-7 w-7">
                 <AvatarFallback className="bg-primary text-primary-foreground text-xs">
                   {initials}
                 </AvatarFallback>

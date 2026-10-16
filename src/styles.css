@@ -473,3 +473,30 @@
     padding: 0;
   }
 }
+
+/*
+ * Abas da tela no cabeçalho escuro (1.2.1, ver `abas-no-topo.tsx`). Fora de
+ * @layer de propósito: regra sem camada vence as utilidades do Tailwind, e o
+ * `TabsList` não precisa saber onde foi parar.
+ */
+#abas-no-topo [role="tablist"] {
+  height: 26px;
+  padding: 2px;
+  background: oklch(1 0 0 / 0.12);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: oklch(0.93 0.012 260 / 0.85);
+}
+#abas-no-topo [role="tab"] {
+  padding: 2px 10px;
+  color: inherit;
+}
+#abas-no-topo [role="tab"]:hover {
+  background: oklch(1 0 0 / 0.10);
+}
+#abas-no-topo [role="tab"][data-state="active"] {
+  background: oklch(1 0 0 / 0.96);
+  color: oklch(0.129 0.042 264.695);
+  box-shadow: 0 1px 3px oklch(0 0 0 / 0.18);
+}

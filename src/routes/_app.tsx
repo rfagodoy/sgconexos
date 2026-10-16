@@ -42,7 +42,7 @@ function AppLayout() {
         <AppSidebar />
         <SidebarInset className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <AppHeader />
-          <main className="flex flex-1 flex-col overflow-y-auto p-2.5 pt-0">
+          <main className="flex flex-1 flex-col overflow-y-auto p-1.5 pt-0">
             <Outlet />
           </main>
         </SidebarInset>

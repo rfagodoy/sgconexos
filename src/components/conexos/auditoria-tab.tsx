@@ -6,7 +6,7 @@
  * grade: tudo vem de `useConexosAudit()`.
  */
 import { useCallback, useMemo, useState } from "react";
-import { Download, History, Loader2, Search, Undo2 } from "lucide-react";
+import { Download, History, Loader2, Undo2 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { usePermissions } from "@/lib/auth/permissions";
 import { useConexosAudit, reloadAudit } from "@/lib/conexos/store";
@@ -19,7 +19,7 @@ import { invalidarContratos } from "@/lib/contratos/store";
 import { DataTable, type ColumnDef } from "@/components/conexos/data-table";
 import { PAGE_SIZES, PAGE_SIZE_ALL } from "@/lib/conexos/tamanhos-pagina";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Input } from "@/components/ui/input";
+import { BarraAcoes } from "@/components/ui/barra-acoes";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog,
@@ -322,21 +322,17 @@ export function AuditoriaTab() {
 
   return (
     <>
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Busca na auditoria..."
-            value={auditBusca}
-            onChange={(e) => setAuditBusca(e.target.value)}
-            className="h-8 w-56 pl-7 text-sm"
-          />
-        </div>
+      <BarraAcoes>
+        <BarraAcoes.Busca
+          placeholder="Busca na auditoria..."
+          value={auditBusca}
+          onChange={(e) => setAuditBusca(e.target.value)}
+        />
         <Select
           value={auditPageSize === PAGE_SIZE_ALL ? "all" : String(auditPageSize)}
           onValueChange={(v) => setAuditPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
         >
-          <SelectTrigger className="h-8 w-28 text-sm">
+          <SelectTrigger className="w-[108px] rounded-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -349,7 +345,7 @@ export function AuditoriaTab() {
           </SelectContent>
         </Select>
         <Select value={filtroQuem} onValueChange={setFiltroQuem}>
-          <SelectTrigger className="h-8 w-52 text-sm" aria-label="Filtrar por quem fez">
+          <SelectTrigger className="w-48 rounded-full" aria-label="Filtrar por quem fez">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -362,7 +358,7 @@ export function AuditoriaTab() {
           </SelectContent>
         </Select>
         <Select value={filtroTipo} onValueChange={setFiltroTipo}>
-          <SelectTrigger className="h-8 w-48 text-sm" aria-label="Filtrar por tipo">
+          <SelectTrigger className="w-44 rounded-full" aria-label="Filtrar por tipo">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -375,7 +371,7 @@ export function AuditoriaTab() {
           </SelectContent>
         </Select>
         <Select value={filtroPeriodo} onValueChange={setFiltroPeriodo}>
-          <SelectTrigger className="h-8 w-40 text-sm" aria-label="Filtrar por período">
+          <SelectTrigger className="w-36 rounded-full" aria-label="Filtrar por período">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -386,10 +382,14 @@ export function AuditoriaTab() {
             ))}
           </SelectContent>
         </Select>
-        <span className="ml-auto text-xs text-muted-foreground">
-          Histórico de gerações, importações e alterações de conexos (1.000 mais recentes).
+        <BarraAcoes.Espaco />
+        <span
+          className="px-2 text-[11px] text-muted-foreground"
+          title="Histórico de gerações, importações e alterações de conexos."
+        >
+          os 1.000 mais recentes
         </span>
-      </div>
+      </BarraAcoes>
 
       <AlertDialog
         open={!!desfazerAlvo}
