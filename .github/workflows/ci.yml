@@ -27,7 +27,7 @@ jobs:
       # A mesma versão maior que o instalador leva para o cliente (installer/sgconexos.iss).
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - run: npm ci
@@ -61,6 +61,9 @@ jobs:
 
       - name: Motor da Conferência com o SharePoint
         run: npm run check:conferencia
+
+      - name: Node do instalador atende às dependências
+        run: npm run check:node
 
       - name: Build de produção
         run: npm run build

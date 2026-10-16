@@ -26,10 +26,11 @@
     "check:autorizacao": "tsx scripts/verificar-autorizacao.ts",
     "check:layout-planilha": "tsx scripts/verificar-layout-planilha.ts",
     "check:conferencia": "tsx scripts/verificar-conferencia.ts",
+    "check:node": "tsx scripts/verificar-node-dependencias.ts",
     "test": "vitest run"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   },
   "dependencies": {
     "@radix-ui/react-alert-dialog": "^1.1.15",
@@ -79,6 +80,7 @@
     "@types/nodemailer": "^8.0.1",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "@types/semver": "^7.8.0",
     "@vitejs/plugin-react": "^5.0.4",
     "cross-env": "^10.1.0",
     "eslint": "^9.32.0",
@@ -89,6 +91,7 @@
     "globals": "^15.15.0",
     "playwright": "^1.60.0",
     "prettier": "^3.7.3",
+    "semver": "^7.8.5",
     "tsx": "^4.22.4",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.56.1",
