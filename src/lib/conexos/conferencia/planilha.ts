@@ -19,6 +19,15 @@ import type { DadosLinha } from "./execucao";
 import { CORRIGIVEIS_PELA_PLANILHA, formatarInsumo, rotuloDoInsumo } from "./motivos";
 import { CALCULADAS_TEXTO, type CalcId, type Motivo, type ResumoConferencia } from "./tipos";
 
+/**
+ * Recusa normal (conferência ou motivo que não existe): o `statusCode` faz a
+ * rota devolver 4xx e deixa o caso fora de Administração › Erros. Não usa o
+ * `ErroHttp` porque este arquivo entra também no pacote da tela, e a sessão
+ * é só do servidor.
+ */
+const recusa = (statusCode: number, mensagem: string) =>
+  Object.assign(new Error(mensagem), { statusCode });
+
 const ONDE: Record<string, string> = {
   planilha: "Corrigir na planilha",
   sistema: "Corrigir no sistema",
@@ -84,10 +93,10 @@ export async function gravarPlanilhaAjustes(
     `select arquivo_nome, criado_em, resumo from conferencias where id = @p0 and status = 'PRONTA'`,
     [id],
   );
-  if (!cab) throw new Error("Conferência não encontrada ou ainda não terminou.");
+  if (!cab) throw recusa(404, "Conferência não encontrada ou ainda não terminou.");
   const resumo = cab.resumo ? (JSON.parse(cab.resumo) as ResumoConferencia) : null;
   const motivos = await motivosDe(id, chave);
-  if (chave && !motivos.length) throw new Error("Motivo não encontrado nesta conferência.");
+  if (chave && !motivos.length) throw recusa(404, "Motivo não encontrado nesta conferência.");
 
   const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ filename: destino, useStyles: true });
   const abas = new Set<string>();
@@ -219,8 +228,8 @@ export async function gravarPlanilhaCorrigida(
   destino: string,
 ): Promise<{ nome: string; linhas: number }> {
   const [m] = await motivosDe(id, chave);
-  if (!m) throw new Error("Motivo não encontrado nesta conferência.");
-  if (!m.corrigivel) throw new Error("Este motivo não tem planilha já corrigida.");
+  if (!m) throw recusa(404, "Motivo não encontrado nesta conferência.");
+  if (!m.corrigivel) throw recusa(400, "Este motivo não tem planilha já corrigida.");
   const insumos = (m.insumos ?? []) as (keyof CalculadosInput)[];
   const campos = insumos.map((k) => CORRIGIVEIS_PELA_PLANILHA[k]!);
   const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ filename: destino, useStyles: true });

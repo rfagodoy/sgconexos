@@ -24,6 +24,7 @@ import {
   CAMINHO_ENVIO_CONFERENCIA,
   CAMINHO_PLANILHA_CONFERENCIA,
 } from "./protocolo";
+import { naoEXlsx, pareceXlsx } from "../protocolo-planilha";
 
 const texto = (status: number, mensagem: string) =>
   new Response(mensagem, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
@@ -76,33 +77,44 @@ export async function responderConferencia(request: Request): Promise<Response |
       if (!Number(ok?.n))
         return texto(400, "A importação escolhida não existe mais ou foi desfeita.");
     }
-    const bytes = Buffer.from(await request.arrayBuffer());
-    if (!bytes.length) return texto(400, "Arquivo não recebido.");
-    const pasta = await mkdtemp(join(tmpdir(), "sgconexos-conferencia-"));
-    const caminho = join(pasta, "sharepoint.xlsx");
-    await writeFile(caminho, bytes);
-    const id = `conf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-    await execute(
-      `insert into conferencias
-         (id, usuario, usuario_nome, arquivo_nome, arquivo_tamanho, arquivo_hash, alcance, import_id, status, arquivo_tmp)
-       values (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, 'LENDO', @p8)`,
-      [
-        id,
+    try {
+      const bytes = Buffer.from(await request.arrayBuffer());
+      if (!bytes.length) return texto(400, "Arquivo não recebido.");
+      if (!pareceXlsx(bytes)) return texto(400, naoEXlsx(nome));
+      const pasta = await mkdtemp(join(tmpdir(), "sgconexos-conferencia-"));
+      const caminho = join(pasta, "sharepoint.xlsx");
+      await writeFile(caminho, bytes);
+      const id = `conf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      await execute(
+        `insert into conferencias
+           (id, usuario, usuario_nome, arquivo_nome, arquivo_tamanho, arquivo_hash, alcance, import_id, status, arquivo_tmp)
+         values (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, 'LENDO', @p8)`,
+        [
+          id,
+          sessao.login,
+          sessao.nome || sessao.login,
+          nome.slice(0, 400),
+          bytes.length,
+          createHash("sha256").update(bytes).digest("hex"),
+          importId ? "CARGA" : "BASE",
+          importId,
+          caminho,
+        ],
+      );
+      const { executarConferencia } = await import("./execucao");
+      void executarConferencia(id);
+      return new Response(JSON.stringify({ id }), {
+        headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+      });
+    } catch (e) {
+      const { respostaDeFalha } = await import("@/lib/log");
+      return respostaDeFalha(
+        "Envio da conferência",
+        e,
         sessao.login,
-        sessao.nome || sessao.login,
-        nome.slice(0, 400),
-        bytes.length,
-        createHash("sha256").update(bytes).digest("hex"),
-        importId ? "CARGA" : "BASE",
-        importId,
-        caminho,
-      ],
-    );
-    const { executarConferencia } = await import("./execucao");
-    void executarConferencia(id);
-    return new Response(JSON.stringify({ id }), {
-      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
-    });
+        "Erro ao receber a planilha.",
+      );
+    }
   }
 
   // ── Planilha ──────────────────────────────────────────────────────────────
@@ -134,7 +146,7 @@ export async function responderConferencia(request: Request): Promise<Response |
     });
   } catch (e) {
     await apagar();
-    console.error("[planilha-conferencia]", e);
-    return texto(500, (e as Error).message || "Erro ao gerar a planilha.");
+    const { respostaDeFalha } = await import("@/lib/log");
+    return respostaDeFalha("Planilha da conferência", e, sessao.login, "Erro ao gerar a planilha.");
   }
 }

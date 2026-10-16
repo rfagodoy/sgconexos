@@ -61,6 +61,28 @@ function falhaDeValidacao(mensagem: unknown): boolean {
   }
 }
 
+/**
+ * Resposta de falha das rotas próprias (fora dos server functions, onde o
+ * middleware de `src/start.ts` não alcança): o envio e os downloads de
+ * planilha da 1.1.15. Recusa normal (`ErroHttp` 4xx) volta com o próprio
+ * status e não entra no registro; o inesperado entra, com quem estava usando,
+ * e volta como 500.
+ */
+export async function respostaDeFalha(
+  origem: string,
+  erro: unknown,
+  usuario: string | null,
+  padrao: string,
+): Promise<Response> {
+  const esperado = erroEsperado(erro);
+  if (!esperado) await registrarErro(origem, erro, { usuario });
+  const status = esperado ? Number((erro as { statusCode?: number }).statusCode) || 400 : 500;
+  return new Response((erro as Error)?.message || padrao, {
+    status,
+    headers: { "content-type": "text/plain; charset=utf-8" },
+  });
+}
+
 /** Quanto tempo um erro fica guardado. */
 const DIAS_DE_RETENCAO = 90;
 let gravacoes = 0;
