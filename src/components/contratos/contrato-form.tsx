@@ -241,13 +241,13 @@ export function ContratoForm({ initial, mode }: Props) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
+    <form onSubmit={handleSubmit} className="space-y-1.5">
       {/* ===== Tipo de contrato ===== */}
       <Card className={accent}>
         <CardHeader>
           <div className="flex items-center justify-between gap-3">
             <div>
-              <CardTitle className="text-base">Tipo de contrato</CardTitle>
+              <CardTitle>Tipo de contrato</CardTitle>
               <CardDescription>
                 A escolha define os papéis de envolvidos e regras aplicáveis.
               </CardDescription>
@@ -290,9 +290,9 @@ export function ContratoForm({ initial, mode }: Props) {
       {/* ===== Identificação ===== */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Identificação</CardTitle>
+          <CardTitle>Identificação</CardTitle>
         </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-2">
+        <CardContent className="grid gap-x-2.5 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-4">
           {/* Serviços Artísticos: campo de número do contrato */}
           {isServicos && (
             <Field
@@ -360,7 +360,7 @@ export function ContratoForm({ initial, mode }: Props) {
       {/* ===== Envolvidos ===== */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">
+          <CardTitle>
             Envolvidos {isServicos && <span className="text-destructive">*</span>}
           </CardTitle>
           <CardDescription>
@@ -382,9 +382,9 @@ export function ContratoForm({ initial, mode }: Props) {
       {/* ===== Vigência e assinatura ===== */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Vigência e assinatura</CardTitle>
+          <CardTitle>Vigência e assinatura</CardTitle>
         </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-3">
+        <CardContent className="grid gap-x-2.5 gap-y-1.5 sm:grid-cols-3 lg:grid-cols-4">
           <Field label="Início da vigência" required error={errors.inicioVigencia}>
             <Input type="date" value={inicio} onChange={(e) => setInicio(e.target.value)} />
           </Field>
@@ -409,9 +409,9 @@ export function ContratoForm({ initial, mode }: Props) {
       {/* ===== Financeiro e origem ===== */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Financeiro e origem</CardTitle>
+          <CardTitle>Financeiro e origem</CardTitle>
         </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-3">
+        <CardContent className="grid gap-x-2.5 gap-y-1.5 sm:grid-cols-3 lg:grid-cols-4">
           <LookupSelect
             label="Moeda"
             required
@@ -452,7 +452,7 @@ export function ContratoForm({ initial, mode }: Props) {
           <CardHeader>
             <div className="flex items-center gap-2">
               <Calculator className="h-4 w-4 text-amber-600" />
-              <CardTitle className="text-base">Valores e percentuais (Venda)</CardTitle>
+              <CardTitle>Valores e percentuais (Venda)</CardTitle>
             </div>
             <CardDescription>
               {isBRL
@@ -462,7 +462,7 @@ export function ContratoForm({ initial, mode }: Props) {
                   : "Selecione a moeda para habilitar o cálculo."}
             </CardDescription>
           </CardHeader>
-          <CardContent className="grid gap-4 sm:grid-cols-3">
+          <CardContent className="grid gap-x-2.5 gap-y-1.5 sm:grid-cols-3 lg:grid-cols-4">
             <Field
               label="Venda bruta"
               required
@@ -565,11 +565,11 @@ export function ContratoForm({ initial, mode }: Props) {
           <CardHeader>
             <div className="flex items-center gap-2">
               <Calculator className="h-4 w-4 text-indigo-600" />
-              <CardTitle className="text-base">Percentuais (Serviços artísticos)</CardTitle>
+              <CardTitle>Percentuais (Serviços artísticos)</CardTitle>
             </div>
             <CardDescription>Defina os percentuais aplicáveis à reexibição.</CardDescription>
           </CardHeader>
-          <CardContent className="grid gap-4 sm:grid-cols-2">
+          <CardContent className="grid gap-x-2.5 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-4">
             <Field
               label="% sobre reexibição"
               required
@@ -612,7 +612,7 @@ export function ContratoForm({ initial, mode }: Props) {
       {/* ===== Observações ===== */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Observações</CardTitle>
+          <CardTitle>Observações</CardTitle>
         </CardHeader>
         <CardContent>
           <Textarea
@@ -670,7 +670,7 @@ function Field({
 }) {
   return (
     <div className={className}>
-      <Label className="mb-1.5 block">
+      <Label className="mb-0.5 block">
         {label}
         {required && <span className="ml-0.5 text-destructive">*</span>}
       </Label>

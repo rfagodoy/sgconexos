@@ -101,12 +101,12 @@ function ProdutoDetalhePage() {
     return <PermissionGuard permission="produtos.visualizar">{null}</PermissionGuard>;
 
   if (!produto && carregandoProduto) {
-    return <p className="text-sm text-muted-foreground">Carregando…</p>;
+    return <p className="text-xs text-muted-foreground">Carregando…</p>;
   }
 
   if (!produto) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-1.5">
         <h1 className="text-2xl font-semibold">Produto não encontrado</h1>
         <Button asChild>
           <Link to="/produtos">Voltar à listagem</Link>
@@ -252,7 +252,7 @@ function ProdutoDetalhePage() {
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-1.5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <Button variant="ghost" size="sm" asChild className="-ml-2">
@@ -260,7 +260,7 @@ function ProdutoDetalhePage() {
               <ArrowLeft /> Voltar
             </Link>
           </Button>
-          <h1 className="text-2xl font-semibold tracking-tight">{produto.titulo}</h1>
+          <h1 className="text-[15px] font-semibold leading-tight">{produto.titulo}</h1>
           <div className="flex items-center gap-2">
             {tipoObra && (
               <Badge variant="outline">
@@ -335,7 +335,10 @@ function ProdutoDetalhePage() {
           {canExcluir && (
             <AlertDialog>
               <AlertDialogTrigger asChild>
-                <Button variant="destructive">
+                <Button
+                  variant="outline"
+                  className="border-destructive/40 text-destructive hover:text-destructive"
+                >
                   <Trash2 /> Excluir
                 </Button>
               </AlertDialogTrigger>
@@ -363,8 +366,8 @@ function ProdutoDetalhePage() {
         </div>
       </div>
 
-      <Tabs defaultValue="produto" className="space-y-4">
-        <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4">
+      <Tabs defaultValue="produto" className="space-y-1.5">
+        <TabsList>
           <TabsTrigger value="produto">Produto</TabsTrigger>
           <TabsTrigger value="elenco">Elenco ({produto.elenco.length})</TabsTrigger>
           <TabsTrigger value="licenciamento">
@@ -376,10 +379,10 @@ function ProdutoDetalhePage() {
         <TabsContent value="produto">
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Dados da obra</CardTitle>
+              <CardTitle>Dados da obra</CardTitle>
               <CardDescription>Informações principais e janelas.</CardDescription>
             </CardHeader>
-            <CardContent className="grid gap-4 sm:grid-cols-2">
+            <CardContent className="grid gap-x-2.5 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-4">
               <Info label="Tipo de obra" value={tipoObra?.nome ?? "—"} />
               <Info label="Número de capítulos" value={fmtCapitulos(produto.numeroCapitulos)} />
               <Info
@@ -411,7 +414,7 @@ function ProdutoDetalhePage() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="licenciamento" className="space-y-4">
+        <TabsContent value="licenciamento" className="space-y-1.5">
           <Card>
             <CardContent className="p-3">
               <DataTable
@@ -450,8 +453,8 @@ function ProdutoDetalhePage() {
 function Info({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <p className="text-xs uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className="text-sm font-medium">{value}</p>
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <p className="text-[12.5px] font-medium">{value}</p>
     </div>
   );
 }

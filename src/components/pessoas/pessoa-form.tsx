@@ -141,10 +141,10 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
+    <form onSubmit={handleSubmit} className="space-y-1.5">
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Tipo de cadastro</CardTitle>
+          <CardTitle>Tipo de cadastro</CardTitle>
           <CardDescription>A escolha define quais documentos serão exigidos.</CardDescription>
         </CardHeader>
         <CardContent>
@@ -169,9 +169,9 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Identificação</CardTitle>
+          <CardTitle>Identificação</CardTitle>
         </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-2">
+        <CardContent className="grid gap-x-2.5 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-4">
           <Field label="Nome / Razão Social" required error={errors.nome} className="sm:col-span-2">
             <Input
               value={nome}
@@ -277,12 +277,12 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Contatos</CardTitle>
+          <CardTitle>Contatos</CardTitle>
           <CardDescription>
             Telefones são opcionais. Você pode adicionar quantos forem necessários.
           </CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-6 lg:grid-cols-2">
+        <CardContent className="grid gap-2.5 lg:grid-cols-2">
           <PhoneList
             label="Telefone celular"
             placeholder="(XX) XXXXX-XXXX"
@@ -353,7 +353,7 @@ function Field({
 }) {
   return (
     <div className={className}>
-      <Label className="mb-1.5 block">
+      <Label className="mb-0.5 block">
         {label}
         {required && <span className="ml-0.5 text-destructive">*</span>}
       </Label>

@@ -3600,7 +3600,12 @@ function ConexosPage() {
               >
                 <Users className="mr-1 h-4 w-4" /> Rateio herdeiros
               </Button>
-              <Button size="sm" variant="destructive" onClick={() => setConfirmDeleteOpen(true)}>
+              <Button
+                size="sm"
+                variant="outline"
+                className="border-destructive/40 text-destructive hover:text-destructive"
+                onClick={() => setConfirmDeleteOpen(true)}
+              >
                 <Trash2 className="mr-1 h-4 w-4" /> Excluir
               </Button>
               <button
