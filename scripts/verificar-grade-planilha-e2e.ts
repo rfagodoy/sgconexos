@@ -151,9 +151,23 @@ async function main() {
     );
     diga(rotulos.length > 0, "a lista trouxe valores", "lista vazia");
     const alvo = rotulos[0];
+    // A pesquisa vai ao servidor: espera a lista refletir o texto, e não um
+    // tempo fixo. Com 900 ms fixos, numa máquina carregada a lista ainda era
+    // a de antes — e o Aplicar logo abaixo filtrava pelos valores errados.
+    const listaReflete = async (texto: string) => {
+      const t = texto.toLowerCase();
+      for (let i = 0; i < 40; i++) {
+        const v = await lista.locator("label span.truncate").allInnerTexts();
+        if (v.length && v.every((x) => x === "(Selecionar tudo)" || x.toLowerCase().includes(t)))
+          return v;
+        await page.waitForTimeout(250);
+      }
+      return lista.locator("label span.truncate").allInnerTexts();
+    };
     await painel(page).getByPlaceholder("Pesquisar valores…").fill(alvo.slice(0, 4));
-    await page.waitForTimeout(900);
-    const filtrados = await lista.locator("label span.truncate").allInnerTexts();
+    const filtrados = (await listaReflete(alvo.slice(0, 4))).filter(
+      (t) => t !== "(Selecionar tudo)",
+    );
     diga(
       filtrados.length > 0 &&
         filtrados.every((t) => t.toLowerCase().includes(alvo.slice(0, 4).toLowerCase())),
@@ -161,7 +175,7 @@ async function main() {
       filtrados.join(" | "),
     );
     await painel(page).getByPlaceholder("Pesquisar valores…").fill(alvo);
-    await page.waitForTimeout(900);
+    await listaReflete(alvo);
     await painel(page).getByRole("button", { name: "Aplicar" }).click();
     await page.waitForTimeout(2500);
     await esperarGrade(page);
