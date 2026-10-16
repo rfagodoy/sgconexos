@@ -161,6 +161,8 @@ As iniciais aparecem também quando só uma pessoa está com a tela de Conexos a
 
 **Janela recomendada:** fora do horário de uso, porque o serviço fica indisponível durante a troca.
 
+**Antes de atualizar:** peça à TI um backup do banco, além do que o instalador faz, e deixe à mão o instalador da 1.1.14 (página da versão 1.1.14), caso seja preciso voltar.
+
 Quem ainda estiver na 1.1.13 ou anterior recebe, nesta mesma atualização, as mudanças das versões intermediárias, descritas nas notas de cada uma.
 
 ---
@@ -192,4 +194,5 @@ Quem ainda estiver na 1.1.13 ou anterior recebe, nesta mesma atualização, as m
 | Importação de 25 mil linhas em segundo plano, acompanhada pelo cartão: todas as linhas viraram conexo e a carga ficou na Auditoria | Aprovado |
 | Bateria de 21 testes de navegador depois da divisão da tela de Conexos: telas, grade, edição de célula, colar, Ctrl+Z, edição simultânea, presença, gerenciador de colunas, numeração, cadastros, login, permissões, Administração, importação, conferência e os pedidos da 1.1.15 | Aprovado |
 | Proteções do navegador no build de produção: todas as telas, inclusive a exportação de planilha, sem nenhum bloqueio | Aprovado |
-| Instalador: atualização a partir da 1.1.14 numa máquina de teste, com as migrações 030, 031 e 032, o backup diário ligado e a tarefa rodando como SYSTEM | PENDENTE |
+| Instalador compilado: versão 1.2.0 e as migrações 030, 031 e 032 conferidas dentro do pacote | Aprovado |
+| Atualização numa máquina de teste | Não feita: não havia máquina de teste disponível. A primeira atualização real é a do cliente. O instalador faz o backup do banco antes, para sem mexer no banco se o backup falhar, e oferece voltar à versão anterior se o serviço não subir. Se não conseguir agendar o backup diário, avisa e segue. Por isso, confira a tarefa do backup logo depois de atualizar (ver "O que conferir") |
