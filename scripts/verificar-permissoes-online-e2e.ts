@@ -161,7 +161,8 @@ try {
   // foi o primeiro a tropeçar nisso — os outros `verificar-*-e2e` foram
   // ajustados junto, pelo mesmo motivo.
   await paginaVitima.goto(`${BASE}/cadastros/pessoas`, { waitUntil: "load" });
-  const botaoNovo = paginaVitima.getByRole("button", { name: "Novo" });
+  // "Nova pessoa" desde a 1.2.1 (antes, "Novo").
+  const botaoNovo = paginaVitima.getByRole("button", { name: /^Nov[oa]( |$)/ });
   await paginaVitima.waitForTimeout(2_000);
   diga(
     !(await botaoNovo.isVisible().catch(() => false)),

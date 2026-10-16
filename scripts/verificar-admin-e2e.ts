@@ -47,11 +47,19 @@ try {
   perfilId = await semear();
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
-  await page.goto(`${BASE}/login`, { waitUntil: "networkidle", timeout: 120_000 });
-  await page.fill("#username", LOGIN, { timeout: 60_000 });
-  await page.fill("#password", SENHA);
-  await page.getByRole("button", { name: "Entrar" }).click();
-  await page.waitForTimeout(15_000);
+  // Até 3 tentativas: clicar "Entrar" antes de a página hidratar dispara o
+  // envio nativo do formulário e não entra (ver verificar-concorrencia-e2e).
+  // O sintoma era o teste inteiro cair em "Sessão expirada ou inexistente".
+  const temSessao = async () => (await ctx.cookies()).some((c) => c.name === "sg_sessao");
+  for (let tentativa = 1; tentativa <= 3 && !(await temSessao()); tentativa++) {
+    await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 120_000 });
+    await page.locator("#username").waitFor({ state: "visible", timeout: 90_000 });
+    await page.waitForTimeout(3000); // hidratação
+    await page.fill("#username", LOGIN, { timeout: 60_000 });
+    await page.fill("#password", SENHA);
+    await page.getByRole("button", { name: "Entrar" }).click();
+    for (let i = 0; i < 20 && !(await temSessao()); i++) await page.waitForTimeout(1000);
+  }
   // `load`, e não `networkidle`: depois do login a página mantém o canal de
   // eventos (`/api/eventos`, SSE) aberto de propósito, e uma requisição que
   // nunca termina faz `networkidle` esperar para sempre. Quem dá o tempo de

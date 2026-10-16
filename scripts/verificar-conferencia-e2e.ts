@@ -271,7 +271,10 @@ async function main() {
       (await page.getByText(/Não encontramos a coluna/).count()) === 0,
       "não pergunta a coluna de novo",
     );
-    const itens = await page.locator("aside button", { hasText: /motivo/ }).count();
+    // O histórico é um seletor na barra desde a 1.2.1 (antes, uma coluna).
+    await page.getByRole("combobox", { name: "Conferências feitas" }).click();
+    const itens = await page.getByRole("option", { name: /motivo/ }).count();
+    await page.keyboard.press("Escape");
     diga(itens >= 2, "as duas aparecem no histórico", String(itens));
     await foto("4-segunda");
 
