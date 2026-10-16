@@ -10,6 +10,7 @@
  * Espelha a semântica do `handleImportConfirm` que rodava na tela.
  */
 import { bulkInsertRows, execute, queryOne, type BulkColumn } from "@/db/client";
+import { identificadorSql } from "@/db/identificador";
 import { dadosPessoaDeCelulas } from "./import-xlsx";
 import {
   chavesDePessoa,
@@ -333,7 +334,7 @@ export async function aplicarLookups(importId: string): Promise<ResultadoLookups
     let proximo = 0;
     if (esp.codigoAuto && valores.some((v) => !v.existenteId)) {
       const r = await queryOne<{ maximo: number }>(
-        `select max(try_cast(codigo as int)) as maximo from ${esp.tabela}`,
+        `select max(try_cast(codigo as int)) as maximo from ${identificadorSql(esp.tabela)}`,
       );
       proximo = Number(r?.maximo ?? 0);
     }

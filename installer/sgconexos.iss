@@ -18,7 +18,7 @@
 
 #define AppName "SGConexos"
 #define AppNomeLongo "Sistema de Gestao de Conexos"
-#define AppVersion "1.1.15"
+#define AppVersion "1.2.0"
 #define AppPublisher "Record"
 #define ServiceName "SGConexos"
 
@@ -56,6 +56,8 @@ DirExistsWarning=no
 ;     installer\sgconexos.iss
 ;
 ; (signtool.exe vem do Windows SDK.) Sem /DSIGN, compila normal, sem assinar.
+; Atalho: installer\compilar-assinado.ps1 -Pfx <arquivo> monta esta linha,
+; acha o signtool e confere a assinatura no exe gerado (1.2, issue #33).
 #ifdef SIGN
 SignTool=sgconexos
 SignedUninstaller=yes
@@ -90,6 +92,7 @@ Filename: "{code:GetUrl}"; Description: "Abrir o {#AppName} no navegador"; \
 Filename: "{app}\nssm.exe"; Parameters: "stop {#ServiceName}"; Flags: runhidden waituntilterminated; RunOnceId: "StopSvc"
 Filename: "{app}\nssm.exe"; Parameters: "remove {#ServiceName} confirm"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveSvc"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#AppNomeLongo}"""; Flags: runhidden waituntilterminated; RunOnceId: "DelFw"
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""SGConexos\Backup diario"" /F"; Flags: runhidden waituntilterminated; RunOnceId: "DelBackup"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\logs"
@@ -167,6 +170,7 @@ var
   PagApp: TWizardPage;
   EdPortaApp: TNewEdit;
   RbDireto, RbNginx: TNewRadioButton;
+  ChkBackup: TNewCheckBox;
 
   PagSmtp: TInputQueryWizardPage;
 
@@ -998,6 +1002,18 @@ begin
     'isso é possível contornar o proxy e, com ele, o HTTPS e os registros de acesso. ' +
     'A configuração do nginx é feita à parte, pelo kit manual.', 118, 60);
   RbDireto.Checked := True;
+  { Backup diário (1.2, issue #32). Marcado por padrão: o cliente que não quer
+    desmarca; o que quer e não sabia que precisava fica protegido. }
+  ChkBackup := TNewCheckBox.Create(WizardForm);
+  ChkBackup.Parent := PagApp.Surface;
+  ChkBackup.Left := 0;
+  ChkBackup.Top := ScaleY(190);
+  ChkBackup.Width := PagApp.SurfaceWidth;
+  ChkBackup.Caption := 'Fazer backup diário do banco às 02:00, guardando os últimos 14 dias';
+  ChkBackup.Checked := True;
+  Rotulo(PagApp,
+    'O arquivo fica na pasta de backup do SQL Server. Os dias mudam no .env (SG_BACKUP_DIAS).',
+    210, 16);
 
   { --- SMTP --------------------------------------------------------------- }
   PagSmtp := CreateInputQueryPage(PagApp.ID,
@@ -1345,6 +1361,10 @@ begin
     S := S + Space + 'acesso direto pela rede' + NewLine;
     S := S + Space + 'a porta será liberada no firewall do Windows' + NewLine;
   end;
+  if ChkBackup.Checked then
+    S := S + Space + 'backup diário do banco às 02:00, guardando 14 dias' + NewLine
+  else
+    S := S + Space + 'backup diário: não agendado' + NewLine;
   S := S + NewLine;
 
   S := S + 'E-mail (SMTP):' + NewLine;
@@ -1476,6 +1496,8 @@ begin
              '# contornar o proxy pela porta ' + PortaApp + '.' + #13#10 +
              'HOST=127.0.0.1' + #13#10;
   S := S + 'HEAP_MB=8192' + #13#10;
+  S := S + '# Dias de backup diario guardados (tarefa "SGConexos\Backup diario").' + #13#10 +
+           'SG_BACKUP_DIAS=14' + #13#10;
   if Trim(PagSmtp.Values[0]) <> '' then
     S := S + #13#10 +
          'SMTP_HOST=' + Trim(PagSmtp.Values[0]) + #13#10 +
@@ -1726,6 +1748,65 @@ begin
     Novas, True);
 end;
 
+{ Backup diário (1.2, issue #32): tarefa agendada do Windows que roda o
+  backup-rotina.mjs às 02:00, como SYSTEM — a conta que já pode ler o .env
+  (ver ProtegerEnv).
+
+  Instalação nova: segue a caixa da página Aplicação. Atualização: as páginas
+  não aparecem, então a tarefa é RECRIADA se já existia (o caminho do
+  node.exe pode ter mudado) — quem desligou o backup continua sem ele.
+
+  A exceção é a PRIMEIRA atualização para a 1.2: quem vem da 1.1.x nunca viu a
+  caixa e não tem a tarefa, e sem esta regra ficaria sem backup sem ter
+  escolhido isso. O sinal é o .env de ANTES da atualização (EnvAnterior, lido
+  no início) não ter SG_BACKUP_DIAS: toda instalação 1.2 grava essa chave,
+  com a caixa marcada ou não. }
+const
+  TAREFA_BACKUP = 'SGConexos\Backup diario';
+
+function TarefaBackupExiste(): Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\schtasks.exe'), '/Query /TN "' + TAREFA_BACKUP + '"',
+                 '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
+procedure ConfigurarBackup();
+var
+  Code: Integer;
+  Criar: Boolean;
+  Acao: String;
+begin
+  if EhAtualizar then
+    Criar := TarefaBackupExiste() or not EnvTemChave('SG_BACKUP_DIAS')
+  else
+    Criar := ChkBackup.Checked;
+
+  if not Criar then begin
+    { Reinstalação sem backup: tira a tarefa que tenha ficado de antes. }
+    if not EhAtualizar then
+      Exec(ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN "' + TAREFA_BACKUP + '" /F',
+           '', SW_HIDE, ewWaitUntilTerminated, Code);
+    exit;
+  end;
+
+  Status('Agendando o backup diário do banco...');
+  { /TR com aspas internas escapadas por \" — é a regra do schtasks, não do Inno. }
+  Acao := '\"' + ExpandConstant('{app}\node.exe') + '\" \"' +
+          ExpandConstant('{app}\backup-rotina.mjs') + '\"';
+  Exec(ExpandConstant('{sys}\schtasks.exe'),
+       '/Create /F /TN "' + TAREFA_BACKUP + '" /SC DAILY /ST 02:00 /RU SYSTEM /RL HIGHEST ' +
+       '/TR "' + Acao + '"',
+       '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if Code <> 0 then
+    SuppressibleMsgBox('Não foi possível agendar o backup diário do banco (código ' +
+                       IntToStr(Code) + ').' + #13#10 + #13#10 +
+                       'O sistema foi instalado normalmente. O backup pode ser agendado depois ' +
+                       'pelo Agendador de Tarefas, rodando "node.exe backup-rotina.mjs" na ' +
+                       'pasta da instalação.', mbError, MB_OK, IDOK);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then begin
@@ -1740,6 +1821,7 @@ begin
     ConfigurarBanco;
     ConfigurarFirewall;
     ConfigurarServico;
+    ConfigurarBackup;
   end;
 end;
 

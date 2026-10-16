@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, queryOne, execute } from "@/db/client";
+import { identificadorSql } from "@/db/identificador";
 import type { LookupItem, StatusLookup } from "./types";
 import { exigirAutenticado, exigirPermissao } from "@/lib/auth/sessao";
 import type { Permissao } from "@/lib/auth/permission-types";
@@ -79,18 +80,24 @@ function permissoesDe(table: string, ...acoes: Array<"incluir" | "alterar" | "ex
   return acoes.map((a) => `${prefixo}.${a}` as Permissao);
 }
 
+/** A tabela, conferida contra a lista acima antes de entrar no SQL (issue #34). */
+const tabelaSql = (table: string) => identificadorSql(table, Object.keys(PERMISSAO_POR_TABELA));
+
 // ─── Helpers de acesso (T-SQL) ───────────────────────────────────────────────
 //
 // `table`/`orderCol` são identificadores CONSTANTES internos (nunca entrada do
-// usuário) — seguros para interpolar. Todo operando vai por bind param @pN.
+// usuário), e mesmo assim passam por `identificadorSql` antes de entrar no
+// texto. Todo operando vai por bind param @pN.
 
 async function lookupList(table: string, orderCol: string): Promise<LookupItem[]> {
   await exigirAutenticado();
+  const t = tabelaSql(table);
+  const ordem = identificadorSql(orderCol);
   const rows = await query<LookupRow>(
     `SELECT id, codigo, nome, status, extra,
             criado_em AS criadoEm, atualizado_em AS atualizadoEm
-       FROM ${table}
-      ORDER BY ${orderCol}`,
+       FROM ${t}
+      ORDER BY ${ordem}`,
   );
   return rows.map(mapRow);
 }
@@ -115,6 +122,7 @@ function escopoRecalculoLookup(
 async function lookupUpsert(table: string, data: z.infer<typeof itemSchema>): Promise<void> {
   // Upsert cobre inclusão e alteração; qualquer uma das duas permissões serve.
   await exigirPermissao(...permissoesDe(table, "incluir", "alterar"));
+  const t = tabelaSql(table);
   const extra = data.extra ? JSON.stringify(data.extra) : null;
 
   // Estado anterior: se `nome`/`extra` mudou num lookup que alimenta o cálculo,
@@ -122,17 +130,17 @@ async function lookupUpsert(table: string, data: z.infer<typeof itemSchema>): Pr
   const escopo = escopoRecalculoLookup(table, data.id);
   const antes = escopo
     ? await queryOne<{ nome: string; extra: string | null }>(
-        `SELECT nome, extra FROM ${table} WHERE id = @p0`,
+        `SELECT nome, extra FROM ${t} WHERE id = @p0`,
         [data.id],
       )
     : null;
 
   await execute(
-    `UPDATE ${table}
+    `UPDATE ${t}
         SET codigo = @p1, nome = @p2, status = @p3, extra = @p4, atualizado_em = @p6
       WHERE id = @p0;
      IF @@ROWCOUNT = 0
-       INSERT INTO ${table} (id, codigo, nome, status, extra, criado_em, atualizado_em)
+       INSERT INTO ${t} (id, codigo, nome, status, extra, criado_em, atualizado_em)
        VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6);`,
     [
       data.id,
@@ -155,7 +163,7 @@ async function lookupUpsert(table: string, data: z.infer<typeof itemSchema>): Pr
 
 async function lookupDelete(table: string, id: string): Promise<void> {
   await exigirPermissao(...permissoesDe(table, "excluir"));
-  await execute(`DELETE FROM ${table} WHERE id = @p0`, [id]);
+  await execute(`DELETE FROM ${tabelaSql(table)} WHERE id = @p0`, [id]);
 }
 
 // ─── tipos_solicitacao ────────────────────────────────────────────────────────

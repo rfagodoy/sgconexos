@@ -17,6 +17,7 @@
  * coleção proporcional ao volume ficar em memória.
  */
 import { query, execute, bulkInsertRows, type BulkColumn } from "@/db/client";
+import { identificadorSql } from "@/db/identificador";
 import type { TipoCadastro } from "@/lib/pessoas/types";
 
 /** Só dígitos — os cadastros guardam CPF/CNPJ mascarados. */
@@ -274,7 +275,7 @@ export async function valoresDistintosDeLookup(
     if (!/^[A-Za-z0-9_]+$/.test(c)) throw new Error(`Campo inválido para lookup: ${c}`);
     return `JSON_VALUE(l.celulas, '$.${c}')`;
   });
-  if (!/^[a-z_]+$/.test(tabela)) throw new Error(`Tabela inválida: ${tabela}`);
+  identificadorSql(tabela);
 
   const uniao = fontes
     .map((f) => `select ${f} as v from conexos_import_linhas l where l.import_id = @p0`)

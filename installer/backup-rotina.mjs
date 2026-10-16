@@ -1,0 +1,220 @@
+/**
+ * Backup DIÁRIO do banco (1.2, issue #32) — roda pela tarefa agendada que o
+ * instalador cria ("SGConexos\Backup diario", 02:00).
+ *
+ *   node backup-rotina.mjs
+ *
+ * Até a 1.1.14 o instalador só fazia backup na ATUALIZAÇÃO, e o diário ficava
+ * documentado para o cliente configurar por conta própria. Na prática, ninguém
+ * configura até o dia em que precisa.
+ *
+ * Faz, na ordem:
+ *   1. BACKUP DATABASE com CHECKSUM e COMPRESSION. O SQL Server Express não
+ *      comprime, e aí repete sem COMPRESSION;
+ *   2. RESTORE VERIFYONLY: um backup que não se lê não é backup;
+ *   3. apaga os backups DIÁRIOS com mais de SG_BACKUP_DIAS dias (padrão 14).
+ *      Só os deste script, pelo prefixo do nome: o backup "antes da versão" do
+ *      instalador e os do DBA nunca são tocados.
+ *
+ * O arquivo fica no SERVIDOR do SQL Server (é ele que grava), na pasta padrão
+ * de backup da instância ou em SG_BACKUP_DIR. A limpeza só acontece quando
+ * essa pasta também é acessível desta máquina, que é o caso comum, com app e
+ * banco no mesmo servidor. Senão, ela é pulada com aviso no log.
+ *
+ * Falha vai para o log (`logs/backup-AAAA-MM.log`) e para Administração › Erros
+ * (`erros_sistema`, migração 030), para o administrador ficar sabendo sem
+ * precisar abrir o servidor. Sai com código 1, que o Agendador do Windows
+ * mostra como "último resultado".
+ */
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+} from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
+
+const aqui = dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+
+// ── .env ao lado do script (mesma leitura do db-setup.mjs) ───────────────────
+// Repetida, e não importada, de propósito: os dois rodam soltos no pacote de
+// produção (e no kit manual), e um módulo compartilhado seria mais um arquivo
+// para lembrar em cada lista de cópia.
+function carregarEnv() {
+  for (const cand of [join(aqui, ".env"), join(aqui, "..", ".env")]) {
+    if (!existsSync(cand)) continue;
+    for (const linha of readFileSync(cand, "utf8").split("\n")) {
+      const t = linha.trim();
+      if (!t || t.startsWith("#")) continue;
+      const i = t.indexOf("=");
+      if (i === -1) continue;
+      const k = t.slice(0, i).trim();
+      let v = t.slice(i + 1).trim();
+      if (v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1);
+      if (!(k in process.env)) process.env[k] = v;
+    }
+    break;
+  }
+}
+
+function conexao() {
+  const e = process.env;
+  return {
+    server: e.SQLSERVER_HOST || "localhost",
+    port: e.SQLSERVER_PORT ? Number(e.SQLSERVER_PORT) : 1433,
+    user: e.SQLSERVER_USER,
+    password: e.SQLSERVER_PASSWORD,
+    database: e.SQLSERVER_DATABASE,
+    options: {
+      encrypt: e.SQLSERVER_ENCRYPT ? e.SQLSERVER_ENCRYPT !== "false" : true,
+      trustServerCertificate: e.SQLSERVER_TRUST_CERT ? e.SQLSERVER_TRUST_CERT !== "false" : true,
+      ...(e.SQLSERVER_INSTANCE ? { instanceName: e.SQLSERVER_INSTANCE } : {}),
+      enableArithAbort: true,
+    },
+    // Um banco grande leva minutos para copiar e verificar.
+    requestTimeout: 4 * 3600 * 1000,
+  };
+}
+
+const dois = (n) => String(n).padStart(2, "0");
+
+function log(nivel, evento, dados = {}) {
+  const linha = JSON.stringify({ ts: new Date().toISOString(), nivel, evento, ...dados });
+  (nivel === "erro" ? console.error : console.log)(linha);
+  try {
+    const dir = join(aqui, "logs");
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+    const d = new Date();
+    appendFileSync(
+      join(dir, `backup-${d.getFullYear()}-${dois(d.getMonth() + 1)}.log`),
+      linha + "\n",
+    );
+  } catch {
+    // Sem onde escrever o log, o console (e o código de saída) ainda contam.
+  }
+}
+
+/** Prefixo dos arquivos deste script. A limpeza só apaga o que tem ele. */
+export const prefixoDiario = (banco) => `${banco}_diario_`;
+
+/**
+ * Os backups diários que passaram da retenção. Pura, para poder ser testada
+ * sem banco: recebe a lista de arquivos com a data de modificação.
+ */
+export function vencidos(arquivos, banco, dias, agora = Date.now()) {
+  const limite = agora - dias * 24 * 3600 * 1000;
+  const prefixo = prefixoDiario(banco).toLowerCase();
+  return arquivos.filter(
+    (a) =>
+      a.nome.toLowerCase().startsWith(prefixo) &&
+      a.nome.toLowerCase().endsWith(".bak") &&
+      a.modificado < limite,
+  );
+}
+
+/**
+ * A causa de verdade. O SQL Server termina com "BACKUP DATABASE is terminating
+ * abnormally", e o motivo (pasta que não existe, sem permissão, disco cheio)
+ * vem nas mensagens ANTERIORES, que o driver guarda em `precedingErrors`.
+ */
+function motivo(e) {
+  const antes = (e?.precedingErrors ?? []).map((x) => x.message);
+  return [...antes, e?.message ?? String(e)].join(" ");
+}
+
+async function registrarFalha(pool, mensagem, pilha) {
+  try {
+    await pool
+      .request()
+      .input("m", mensagem.slice(0, 2000))
+      .input("d", pilha ?? null)
+      .query(
+        `if object_id('dbo.erros_sistema','U') is not null
+           insert into erros_sistema (origem, mensagem, detalhe, usuario)
+           values (N'Backup diário', @m, @d, N'(tarefa agendada)')`,
+      );
+  } catch {
+    // Banco fora do ar é justamente um motivo de o backup falhar.
+  }
+}
+
+async function main() {
+  carregarEnv();
+  const sql = require("mssql");
+  const banco = process.env.SQLSERVER_DATABASE;
+  if (!banco) throw new Error("SQLSERVER_DATABASE não definida (verifique o .env).");
+  const dias = Math.max(1, Number(process.env.SG_BACKUP_DIAS) || 14);
+
+  const pool = await new sql.ConnectionPool(conexao()).connect();
+  try {
+    let pasta = process.env.SG_BACKUP_DIR || "";
+    if (!pasta) {
+      const r = await pool
+        .request()
+        .query(`select cast(serverproperty('InstanceDefaultBackupPath') as nvarchar(4000)) as p`);
+      pasta = r.recordset[0].p || "";
+    }
+    const sep = pasta.includes("/") ? "/" : "\\";
+    if (pasta && !pasta.endsWith(sep)) pasta += sep;
+
+    const d = new Date();
+    const carimbo = `${d.getFullYear()}${dois(d.getMonth() + 1)}${dois(d.getDate())}_${dois(d.getHours())}${dois(d.getMinutes())}`;
+    const destino = `${pasta}${prefixoDiario(banco)}${carimbo}.bak`;
+    const alvo = destino.replace(/'/g, "''");
+    const nomeBanco = banco.replace(/]/g, "]]");
+
+    log("info", "backup.inicio", { banco, destino, retencaoDias: dias });
+    const t0 = Date.now();
+    const comando = (comprimir) =>
+      `backup database [${nomeBanco}] to disk = N'${alvo}' ` +
+      `with init, checksum${comprimir ? ", compression" : ""}, name = N'SGConexos - backup diario'`;
+    try {
+      await pool.request().query(comando(true));
+    } catch (e) {
+      // 1844: "BACKUP DATABASE WITH COMPRESSION is not supported on Express Edition".
+      if (!/compression/i.test(String(e?.message))) throw e;
+      log("aviso", "backup.sem_compressao", { motivo: e.message });
+      await pool.request().query(comando(false));
+    }
+    await pool.request().query(`restore verifyonly from disk = N'${alvo}' with checksum`);
+    log("info", "backup.ok", { destino, segundos: Math.round((Date.now() - t0) / 1000) });
+
+    // Retenção — só quando a pasta do SQL Server também é visível daqui.
+    if (pasta && existsSync(pasta)) {
+      const arquivos = readdirSync(pasta).map((nome) => ({
+        nome,
+        modificado: statSync(join(pasta, nome)).mtimeMs,
+      }));
+      for (const a of vencidos(arquivos, banco, dias)) {
+        unlinkSync(join(pasta, a.nome));
+        log("info", "backup.apagado", { arquivo: a.nome });
+      }
+    } else {
+      log("aviso", "backup.retencao_pulada", {
+        motivo:
+          "a pasta de backup fica em outra máquina (a do SQL Server); apague os antigos por lá",
+        pasta,
+      });
+    }
+  } catch (e) {
+    log("erro", "backup.falhou", { mensagem: motivo(e) });
+    await registrarFalha(pool, `O backup diário falhou: ${motivo(e)}`, e?.stack);
+    process.exitCode = 1;
+  } finally {
+    await pool.close();
+  }
+}
+
+// Só roda quando chamado direto: o teste importa `vencidos` sem disparar backup.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((e) => {
+    log("erro", "backup.falhou", { mensagem: e?.message ?? String(e) });
+    process.exitCode = 1;
+  });
+}

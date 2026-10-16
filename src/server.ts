@@ -66,7 +66,11 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
     return response;
   }
 
-  console.error(consumeLastCapturedError() ?? new Error(`h3 swallowed SSR error: ${body}`));
+  const { registrarErro } = await import("./lib/log");
+  await registrarErro(
+    "Página (SSR)",
+    consumeLastCapturedError() ?? new Error(`h3 swallowed SSR error: ${body}`),
+  );
   return brandedErrorResponse();
 }
 
@@ -163,7 +167,8 @@ export default {
       const response = await handler.fetch(request, env, ctx);
       return comprimir(request, await normalizeCatastrophicSsrResponse(response));
     } catch (error) {
-      console.error(error);
+      const { registrarErro } = await import("./lib/log");
+      await registrarErro("Servidor", error);
       return brandedErrorResponse();
     }
   },

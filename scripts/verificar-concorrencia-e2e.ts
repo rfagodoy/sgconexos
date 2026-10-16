@@ -120,6 +120,11 @@ try {
   }
   console.log("");
   diga(!!(await ctx.cookies()).find((c) => c.name === "sg_sessao"), "login");
+  // O login ainda navega sozinho depois de o cookie chegar: um `evaluate`
+  // nesse meio-tempo morre com "Execution context was destroyed". As chamadas
+  // abaixo precisam de uma página parada.
+  await page.goto(`${BASE}/`, { waitUntil: "load", timeout: 120_000 });
+  await page.waitForTimeout(3000);
 
   /**
    * Chama um server function de verdade pela aba aberta. O caminho do módulo vai

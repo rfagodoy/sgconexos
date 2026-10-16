@@ -22,6 +22,7 @@
  * cadastro alheio.
  */
 import { execute, queryOne } from "@/db/client";
+import { identificadorSql } from "@/db/identificador";
 import { desfazerAtualizacoes } from "./import-atualizacao";
 import { recalcularConexos } from "./recalculo";
 
@@ -123,7 +124,7 @@ export async function desfazerImportacaoCompleta(importId: string): Promise<Resu
   let lookups = 0;
   for (const t of LOOKUPS) {
     lookups += await apagar(
-      `delete from ${t} where id in (select chave from conexos_import_mapa
+      `delete from ${identificadorSql(t)} where id in (select chave from conexos_import_mapa
          where import_id = @p0 and tipo = 'lookupNovo' and valor = '${t}')`,
     );
   }

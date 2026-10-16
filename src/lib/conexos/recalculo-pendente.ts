@@ -19,8 +19,10 @@ let iniciado = false;
 export function atenderRecalculoPendente(): void {
   if (iniciado) return;
   iniciado = true;
-  void atender().catch((e) => {
-    console.error("[recalculo-pendente] falhou; será tentado de novo no próximo início:", e);
+  void atender().catch(async (e) => {
+    // Será tentado de novo no próximo início do serviço.
+    const { registrarErro } = await import("@/lib/log");
+    await registrarErro("Recálculo pendente", e);
   });
 }
 

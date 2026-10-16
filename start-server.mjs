@@ -134,8 +134,50 @@ const PORT = process.env.PORT || 3000;
 // para contornar o proxy — e com ele o HTTPS, as regras de acesso e os logs.
 const HOST = process.env.HOST || "";
 
+// ─── Cabeçalhos de segurança (1.2, issue #26) ────────────────────────────────
+//
+// Valem para TODA resposta: página, arquivo estático, server function, /health.
+//
+// A CSP permite `'unsafe-inline'` em script e estilo porque o TanStack Start
+// injeta os scripts de hidratação inline, e o tema (claro/escuro) também é um
+// script inline no <head> (`__root.tsx`), para a página não piscar. Trocar por
+// nonce exigiria mexer no SSR do framework. O ganho que importa aqui é o resto:
+// nada de fora entra (script, estilo, fonte, conexão), a página não abre dentro
+// de outra (clickjacking) e formulário só envia para o próprio sistema.
+//
+// HSTS só quando a requisição chegou por HTTPS (o nginx avisa em
+// X-Forwarded-Proto). Em HTTP puro o navegador ignora o cabeçalho, e mandá-lo
+// por engano a quem ainda não tem certificado seria inofensivo, mas enganoso.
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+function cabecalhosDeSeguranca(req, res) {
+  res.setHeader("Content-Security-Policy", CSP);
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "same-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  const proto = String(req.headers["x-forwarded-proto"] || "")
+    .split(",")[0]
+    .trim();
+  if (proto === "https" || req.socket.encrypted)
+    res.setHeader("Strict-Transport-Security", "max-age=31536000");
+}
+
 const servidorHttp = http
   .createServer(async (req, res) => {
+    cabecalhosDeSeguranca(req, res);
     const urlPath = req.url.split("?")[0];
 
     // Health check: liveness sem autenticação e sem dado sensível, para a TI do

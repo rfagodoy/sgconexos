@@ -62,6 +62,7 @@ Copy-Item (Join-Path $raiz "start-server.mjs") $payload
 Copy-Item (Join-Path $raiz "package.json")     $payload
 Copy-Item (Join-Path $inst "db-setup.mjs")     $payload
 Copy-Item (Join-Path $inst "conferir-cadastros.mjs") $payload
+Copy-Item (Join-Path $inst "backup-rotina.mjs") $payload
 Copy-Item $nodeExe $payload
 Copy-Item $nssmExe $payload
 # Banco: init.sql + migrations (db-setup.mjs procura em db\)

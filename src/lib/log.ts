@@ -1,0 +1,131 @@
+/**
+ * Log estruturado e registro de erros do servidor (1.2, issue #31).
+ *
+ * Duas saídas:
+ *   • uma linha JSON por evento no console. O `start-server.mjs` já espelha o
+ *     console em `logs/sgconexos-AAAA-MM-DD.log`, então o arquivo do cliente
+ *     passa a ter nível, evento e contexto em vez de texto solto;
+ *   • os ERROS inesperados também vão para a tabela `erros_sistema`, que o
+ *     administrador consulta na tela (Administração › Erros), sem precisar
+ *     entrar no servidor do cliente para abrir arquivo.
+ *
+ * Só servidor. A tela não importa este módulo.
+ */
+import { execute } from "@/db/client";
+
+export type Nivel = "info" | "aviso" | "erro";
+
+/** Uma linha JSON no console — e, pelo `start-server.mjs`, no arquivo do dia. */
+export function registrar(nivel: Nivel, evento: string, dados: Record<string, unknown> = {}) {
+  const linha = JSON.stringify({ ts: new Date().toISOString(), nivel, evento, ...dados });
+  if (nivel === "erro") console.error(linha);
+  else if (nivel === "aviso") console.warn(linha);
+  else console.log(linha);
+}
+
+/**
+ * Erro que é RESPOSTA normal do sistema, não defeito: recusa de permissão,
+ * sessão vencida, conflito de gravação, validação. Não vai para o registro —
+ * encheria a tela do administrador de "erros" que não são.
+ */
+export function erroEsperado(erro: unknown): boolean {
+  if (erro == null || typeof erro !== "object") return false;
+  const o = erro as { statusCode?: unknown; name?: unknown; message?: unknown };
+  if (typeof o.statusCode === "number" && o.statusCode < 500) return true;
+  if (o.name === "ZodError" || o.name === "RecusaNumeracao") return true;
+  return falhaDeValidacao(o.message);
+}
+
+/**
+ * O `.validator()` dos server functions não lança o ZodError: lança um `Error`
+ * comum com a lista de problemas em JSON na mensagem. É entrada errada de quem
+ * chamou, resposta normal do servidor.
+ */
+function falhaDeValidacao(mensagem: unknown): boolean {
+  if (typeof mensagem !== "string" || !mensagem.trimStart().startsWith("[")) return false;
+  try {
+    const lista: unknown = JSON.parse(mensagem);
+    return (
+      Array.isArray(lista) &&
+      lista.length > 0 &&
+      lista.every(
+        (i) =>
+          i != null &&
+          typeof i === "object" &&
+          "code" in i &&
+          Array.isArray((i as { path?: unknown }).path),
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resposta de falha das rotas próprias (fora dos server functions, onde o
+ * middleware de `src/start.ts` não alcança): o envio e os downloads de
+ * planilha da 1.1.15. Recusa normal (`ErroHttp` 4xx) volta com o próprio
+ * status e não entra no registro; o inesperado entra, com quem estava usando,
+ * e volta como 500.
+ */
+export async function respostaDeFalha(
+  origem: string,
+  erro: unknown,
+  usuario: string | null,
+  padrao: string,
+): Promise<Response> {
+  const esperado = erroEsperado(erro);
+  if (!esperado) await registrarErro(origem, erro, { usuario });
+  const status = esperado ? Number((erro as { statusCode?: number }).statusCode) || 400 : 500;
+  return new Response((erro as Error)?.message || padrao, {
+    status,
+    headers: { "content-type": "text/plain; charset=utf-8" },
+  });
+}
+
+/** Quanto tempo um erro fica guardado. */
+const DIAS_DE_RETENCAO = 90;
+let gravacoes = 0;
+
+/**
+ * Registra um erro inesperado: no log e na tabela `erros_sistema`.
+ *
+ * NUNCA lança. Quem chama já está tratando uma falha; falhar ao registrá-la
+ * (banco fora do ar, por exemplo) não pode virar uma segunda.
+ */
+export async function registrarErro(
+  origem: string,
+  erro: unknown,
+  extra: { usuario?: string | null; contexto?: Record<string, unknown> } = {},
+): Promise<void> {
+  const e = erro instanceof Error ? erro : new Error(String(erro));
+  registrar("erro", origem, {
+    mensagem: e.message,
+    usuario: extra.usuario ?? undefined,
+    contexto: extra.contexto,
+    pilha: e.stack,
+  });
+  try {
+    await execute(
+      `insert into erros_sistema (origem, mensagem, detalhe, usuario, contexto)
+       values (@p0, @p1, @p2, @p3, @p4)`,
+      [
+        origem.slice(0, 200),
+        (e.message || e.name || "Erro sem mensagem").slice(0, 2000),
+        e.stack ?? null,
+        extra.usuario ?? null,
+        extra.contexto ? JSON.stringify(extra.contexto) : null,
+      ],
+    );
+    // Limpeza de vez em quando, e não numa tarefa agendada: o volume é pequeno
+    // e assim não há mais uma peça para instalar e esquecer.
+    if (++gravacoes % 50 === 1)
+      await execute(
+        `delete from erros_sistema where quando < dateadd(day, -${DIAS_DE_RETENCAO}, sysdatetimeoffset())`,
+      );
+  } catch (falha) {
+    registrar("aviso", "log.registro_indisponivel", {
+      mensagem: falha instanceof Error ? falha.message : String(falha),
+    });
+  }
+}

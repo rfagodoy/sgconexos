@@ -2,7 +2,7 @@ import { atribuirDecimal, COLUNAS_DECIMAL } from "@/lib/decimal-sql";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, execute, withTransaction, bulkInsertRows, type BulkColumn } from "@/db/client";
-import { exigirPermissao } from "@/lib/auth/sessao";
+import { exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
 import type {
   Produto,
   ProdutoLinha,
@@ -396,7 +396,8 @@ export const upsertProduto = createServerFn({ method: "POST" })
           removedElenco,
         );
         if (used.length > 0) {
-          throw new Error(
+          throw new ErroHttp(
+            409,
             "Não é possível remover um integrante do elenco que já possui conexos vinculados. Estorne ou exclua os conexos correspondentes antes.",
           );
         }
@@ -438,7 +439,8 @@ export const upsertProduto = createServerFn({ method: "POST" })
           removedLic,
         );
         if (used.length > 0) {
-          throw new Error(
+          throw new ErroHttp(
+            409,
             "Não é possível remover um licenciamento que já possui conexos vinculados. Estorne ou exclua os conexos correspondentes antes.",
           );
         }
@@ -480,7 +482,8 @@ export const upsertProduto = createServerFn({ method: "POST" })
           removedReex,
         );
         if (used.length > 0) {
-          throw new Error(
+          throw new ErroHttp(
+            409,
             "Não é possível remover uma reexibição que já possui conexos vinculados. Estorne ou exclua os conexos correspondentes antes.",
           );
         }
@@ -751,41 +754,6 @@ export const produtosByIds = createServerFn({ method: "POST" })
     );
     return rows.map((r) => ({ value: r.id, label: r.titulo }));
   });
-
-/**
- * Inserção em massa (importação): produtos + elenco + licenciamentos + reexibições.
- *
- * Importante: o SQL Server aceita no máximo 2.100 parâmetros por statement e até
- * 1.000 linhas por VALUES. Por isso cada tabela é inserida em sub-blocos
- * limitados por (linhas × colunas), bem abaixo do teto. Itens de elenco com FKs
- * incompletas são descartados (mesma regra do upsert individual). Ignora ids já
- * existentes via NOT EXISTS (insert-ignore).
- */
-async function bulkInsertIgnore(
-  table: string,
-  columns: string[],
-  rows: unknown[][],
-  perChunk: number,
-): Promise<void> {
-  const ncol = columns.length;
-  for (let i = 0; i < rows.length; i += perChunk) {
-    const chunk = rows.slice(i, i + perChunk);
-    if (chunk.length === 0) continue;
-    const valuesSql = chunk
-      .map((_, r) => `(${columns.map((_, c) => `@p${r * ncol + c}`).join(", ")})`)
-      .join(", ");
-    const params = chunk.flat();
-    // columns[0] é sempre `id` — a 1ª coluna física de cada tabela. Linhas cujo
-    // id já existe são ignoradas (não reinsere/atualiza).
-    await execute(
-      `INSERT INTO ${table} (${columns.join(", ")})
-       SELECT ${columns.map((c) => `v.${c}`).join(", ")}
-         FROM (VALUES ${valuesSql}) AS v (${columns.join(", ")})
-        WHERE NOT EXISTS (SELECT 1 FROM ${table} t WHERE t.id = v.${columns[0]});`,
-      params,
-    );
-  }
-}
 
 // Specs de tipo para o bulk copy TDS (mesma ordem das colunas de cada tabela).
 // `nullable` PRECISA bater com a coluna real (o bulk copy rejeita NOT NULL

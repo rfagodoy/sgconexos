@@ -16,6 +16,8 @@ import {
   CABECALHO_NOME_ARQUIVO,
   CAMINHO_ENVIO_PLANILHA,
   CAMINHO_PLANILHA_AUDITORIA,
+  naoEXlsx,
+  pareceXlsx,
 } from "./protocolo-planilha";
 
 const texto = (status: number, mensagem: string) =>
@@ -46,14 +48,22 @@ export async function responderPlanilha(request: Request): Promise<Response | nu
     try {
       const bytes = Buffer.from(await request.arrayBuffer());
       if (!bytes.length) return texto(400, "Arquivo não recebido.");
+      // Antes da trava: arquivo que nem é .xlsx não segura o sistema, e não é
+      // defeito para Administração › Erros.
+      if (!pareceXlsx(bytes)) return texto(400, naoEXlsx(nome));
       const { receberPlanilha } = await import("./import-actions");
       const resumo = await receberPlanilha(sessao, nome, bytes);
       return new Response(JSON.stringify(resumo), {
         headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
       });
     } catch (e) {
-      console.error("[envio-planilha]", e);
-      return texto(500, (e as Error).message || "Erro ao ler a planilha.");
+      const { respostaDeFalha } = await import("@/lib/log");
+      return respostaDeFalha(
+        "Envio da planilha da importação",
+        e,
+        sessao.login,
+        "Erro ao ler a planilha.",
+      );
     }
   }
 
@@ -82,7 +92,7 @@ export async function responderPlanilha(request: Request): Promise<Response | nu
       },
     });
   } catch (e) {
-    console.error("[planilha-auditoria]", e);
-    return texto(500, (e as Error).message || "Erro ao ler a planilha.");
+    const { respostaDeFalha } = await import("@/lib/log");
+    return respostaDeFalha("Planilha da Auditoria", e, sessao.login, "Erro ao ler a planilha.");
   }
 }

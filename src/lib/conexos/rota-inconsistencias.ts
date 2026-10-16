@@ -62,7 +62,8 @@ export async function responderPlanilhaInconsistencias(request: Request): Promis
     });
   } catch (e) {
     await apagar();
-    console.error("[planilha-inconsistencias]", e);
+    const { registrarErro } = await import("@/lib/log");
+    await registrarErro("Planilha de inconsistências", e);
     return texto(500, (e as Error).message || "Erro ao gerar a planilha.");
   }
 }

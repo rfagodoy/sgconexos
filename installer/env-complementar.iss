@@ -14,4 +14,7 @@ begin
   { HEAP_MB — desde a versão 1.0.1. Limite de memória do Node, em MB. }
   if not EnvTemChave('HEAP_MB') then
     Novas := Novas + 'HEAP_MB=8192' + #13#10;
+  { SG_BACKUP_DIAS — desde a versão 1.2.0. Quantos dias guardar os backups diários do banco. }
+  if not EnvTemChave('SG_BACKUP_DIAS') then
+    Novas := Novas + 'SG_BACKUP_DIAS=14' + #13#10;
 end;

@@ -12,6 +12,7 @@ import {
   revogarSessoesDoUsuario,
   rotaPublica,
   sessaoAtual,
+  ErroHttp,
 } from "@/lib/auth/sessao";
 import {
   bloqueioEmMinutos,
@@ -135,7 +136,8 @@ export const loginAction = createServerFn({ method: "POST" })
      */
     const bloqueio = await bloqueioEmMinutos(login);
     if (bloqueio !== null) {
-      throw new Error(
+      throw new ErroHttp(
+        429,
         `Muitas tentativas de acesso. Tente novamente em ${bloqueio} min ou contate o administrador.`,
       );
     }
@@ -186,9 +188,9 @@ export const loginAction = createServerFn({ method: "POST" })
     const senhaConfere = await bcrypt.compare(data.password, user?.passwordHash ?? HASH_DUMMY);
     if (!user || !senhaConfere) {
       await registrarFalhaLogin(login);
-      throw new Error("Usuário ou senha inválidos.");
+      throw new ErroHttp(403, "Usuário ou senha inválidos.");
     }
-    if (!user.active) throw new Error("Usuário inativo. Contate o administrador.");
+    if (!user.active) throw new ErroHttp(403, "Usuário inativo. Contate o administrador.");
 
     // ─── SSO LIGADO: senha local só vale para a conta de emergência ─────────
     //
@@ -207,7 +209,8 @@ export const loginAction = createServerFn({ method: "POST" })
       // admin — e comparar com ele trancaria para fora justamente a conta que
       // existe para destrancar o sistema.
       if (sso.habilitado && user.login !== LOGIN_EMERGENCIA) {
-        throw new Error(
+        throw new ErroHttp(
+          403,
           "Este sistema entra pela conta da empresa. Use o botão de login da " +
             "empresa na tela de entrada.",
         );
@@ -337,7 +340,7 @@ export const unlockUserAction = createServerFn({ method: "POST" })
       `SELECT login FROM managed_users WHERE id = @p0`,
       [data.id],
     );
-    if (!alvo) throw new Error("Usuário não encontrado.");
+    if (!alvo) throw new ErroHttp(404, "Usuário não encontrado.");
     await desbloquearLogin(alvo.login, s.login);
     return { ok: true };
   });
@@ -364,7 +367,7 @@ export const createUserAction = createServerFn({ method: "POST" })
       `SELECT TOP (1) id FROM managed_users WHERE login = @p0`,
       [data.login.trim().toLowerCase()],
     );
-    if (existing) throw new Error(`Login "${data.login}" já está em uso.`);
+    if (existing) throw new ErroHttp(409, `Login "${data.login}" já está em uso.`);
 
     const hash = await bcrypt.hash(data.password, 12);
     const now = new Date();

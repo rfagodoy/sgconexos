@@ -637,7 +637,17 @@ export async function executarConferencia(id: string): Promise<void> {
       [id, JSON.stringify(resumo)],
     );
   } catch (e) {
-    console.error(`[conferencia] ${id} falhou:`, e);
+    // Roda em segundo plano, sem ninguém olhando o console: o erro vai para
+    // Administração › Erros (1.2), com quem enviou a planilha.
+    const { registrarErro } = await import("@/lib/log");
+    const dono = await queryOne<{ usuario: string | null }>(
+      `select usuario from conferencias where id = @p0`,
+      [id],
+    ).catch(() => null);
+    await registrarErro("Conferência com o SharePoint", e, {
+      usuario: dono?.usuario ?? null,
+      contexto: { conferencia: id },
+    });
     await falhar(id, `A conferência parou com um erro: ${(e as Error).message ?? e}`).catch(
       () => {},
     );

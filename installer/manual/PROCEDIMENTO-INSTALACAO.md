@@ -385,17 +385,25 @@ Invoke-WebRequest https://conexos.empresa.com.br/health -UseBasicParsing  # 200
 O sistema guarda **tudo** no banco SQL Server. A pasta da aplicação não tem
 dado de negócio — pode ser reinstalada a qualquer momento.
 
-- Agende **backup diário** do banco (SQL Server Agent ou Tarefa Agendada com
-  `sqlcmd`), com `CHECKSUM`, e **teste a restauração** periodicamente. Backup
-  que nunca foi restaurado não é backup.
+- Agende o **backup diário** com o script que vem no kit (desde a 1.2). Ele faz
+  `BACKUP DATABASE` com `CHECKSUM`, confere o arquivo com `RESTORE VERIFYONLY`
+  e apaga os backups diários com mais de `SG_BACKUP_DIAS` dias (padrão 14).
+  Falhas aparecem em **Administração › Erros** e em `logs\backup-AAAA-MM.log`.
+  Num PowerShell **como Administrador**:
+
+  ```powershell
+  schtasks /Create /F /TN "SGConexos\Backup diario" /SC DAILY /ST 02:00 /RU SYSTEM /RL HIGHEST `
+    /TR "\"C:\SGConexos\node.exe\" \"C:\SGConexos\backup-rotina.mjs\""
+  schtasks /Run /TN "SGConexos\Backup diario"    # roda uma vez agora, para conferir
+  ```
+
+  O arquivo fica na pasta de backup do SQL Server (ou em `SG_BACKUP_DIR`, no
+  `.env`). A limpeza dos antigos só acontece quando essa pasta é acessível da
+  máquina da aplicação; com o banco em outro servidor, apague os antigos por lá.
+- **Teste a restauração** periodicamente. Backup que nunca foi restaurado não é
+  backup.
 - Faça backup **antes de cada atualização de versão** e **antes de cada
   importação em massa**.
-
-```sql
-BACKUP DATABASE [sgconexos]
-  TO DISK = 'C:\Backups\sgconexos_diario.bak'
-  WITH INIT, CHECKSUM, COMPRESSION;
-```
 
 Guarde também uma cópia do arquivo `C:\SGConexos\.env` em local seguro — é a
 única coisa da instalação que não se reconstrói a partir do kit.

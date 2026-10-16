@@ -97,7 +97,7 @@ $obrigatorios = @(
   "app\start-server.mjs", "app\db-setup.mjs", "app\node.exe", "app\nssm.exe",
   "app\package.json", "app\dist\server\server.js", "app\db\init.sql",
   "app\db\seed-config.sql",
-  "app\conferir-cadastros.mjs",
+  "app\conferir-cadastros.mjs", "app\backup-rotina.mjs",
   "nginx\sgconexos-comum.conf", "nginx\sgconexos-http.conf", "nginx\sgconexos-https.conf",
   "nginx\nginx.conf.exemplo", "env.modelo",
   "scripts\1-instalar-app.ps1", "scripts\2-configurar-nginx.ps1", "scripts\3-verificar.ps1",

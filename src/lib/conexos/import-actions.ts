@@ -12,7 +12,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, queryOne, execute } from "@/db/client";
-import { exigirPermissao, exigirSessao } from "@/lib/auth/sessao";
+import { registrar, registrarErro } from "@/lib/log";
+import { exigirPermissao, exigirSessao, ErroHttp } from "@/lib/auth/sessao";
 import { verificarAntesDeAplicar } from "./import-preflight";
 import { ETAPAS_APLICACAO } from "./etapas-importacao";
 import type { AnaliseLayout } from "./layout-planilha";
@@ -258,14 +259,14 @@ const RESUMO_VAZIO: ResumoImportacao = {
  */
 export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
   .validator((data: FormData) => {
-    if (!(data instanceof FormData)) throw new Error("Envio inválido: esperado FormData.");
+    if (!(data instanceof FormData)) throw new ErroHttp(400, "Envio inválido: esperado FormData.");
     return data;
   })
   .handler(async ({ data }): Promise<ResumoImportacao> => {
     const s = await exigirPermissao("conexos.importar");
     const arquivo = data.get("arquivo");
     if (!arquivo || typeof arquivo === "string") {
-      throw new Error("Arquivo não recebido.");
+      throw new ErroHttp(400, "Arquivo não recebido.");
     }
     const bytes = Buffer.from(await arquivo.arrayBuffer());
     return receberPlanilha(s, (arquivo as File).name || "carga.xlsx", bytes);
@@ -744,7 +745,8 @@ async function executarAplicacao(
     // já barra a função nova sem "Considerar" e a lista inteira na tela. Isto
     // só dispara se algo mudar entre a conferência e a aplicação.
     if (lookups.funcoesSemConsiderar.length) {
-      throw new Error(
+      throw new ErroHttp(
+        409,
         `Informe "Considerar função" (Elenco artístico / Direção-criação / Direção-criação – Base elenco) ` +
           `para a(s) função(ões) nova(s): ${lookups.funcoesSemConsiderar.join(", ")}.`,
       );
@@ -857,14 +859,15 @@ async function executarAplicacao(
         ])) > 0
       );
     } catch (e) {
-      console.error(`[import] staging de ${importId} não foi limpo:`, e);
+      registrar("aviso", "importacao.staging_nao_limpo", { importId, mensagem: String(e) });
     }
   } catch (e) {
     // A aplicação NÃO é atômica (fases commitam em separado). Uma queda no
     // meio deixa dado parcial; marcamos 'ERRO_APLICACAO' para barrar a
     // reaplicação cega e sinalizar à tela que o caminho de recuperação é o
     // "Desfazer" da carga, não repetir.
-    console.error(`[import] falha ao aplicar ${importId} (fase: ${fase}):`, e);
+    // Vai para Administração › Erros: é a falha que deixa dado PARCIAL.
+    await registrarErro("Importação › aplicar", e, { contexto: { importId, fase } });
     const msg = String((e as Error)?.message ?? e).slice(0, 500);
     try {
       await execute(
@@ -879,7 +882,7 @@ async function executarAplicacao(
       ]);
       await avisarImportacaoMudou();
     } catch (e2) {
-      console.error(`[import] falha ao registrar o erro de ${importId}:`, e2);
+      await registrarErro("Importação › registrar a falha", e2, { contexto: { importId } });
     }
   }
 }

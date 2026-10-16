@@ -3,8 +3,9 @@
 # Antes disto, a qualidade dependia de quem fechava a versão lembrar de rodar
 # tudo — e a checagem de autorização ficou vermelha na main sem ninguém ver.
 #
-# Só entra o que roda SEM banco: o `check:rf007` e os `verificar-*` precisam do
-# SQL Server com dados e continuam manuais, no fechamento de cada versão.
+# Só entra o que roda SEM banco: os testes unitários (`npm test`, Vitest) e as
+# checagens de texto. O `check:rf007` e os `verificar-*` precisam do SQL Server
+# com dados e continuam manuais, no fechamento de cada versão.
 name: CI
 
 on:
@@ -36,6 +37,9 @@ jobs:
 
       - name: Lint
         run: npm run lint
+
+      - name: Testes unitários
+        run: npm test
 
       - name: Autorização dos server functions
         run: npm run check:autorizacao

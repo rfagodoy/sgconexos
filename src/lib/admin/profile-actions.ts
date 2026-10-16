@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { AccessProfile } from "./types";
 import type { Permissao } from "@/lib/auth/permission-types";
 import { TODAS_PERMISSOES } from "@/lib/auth/permissions";
-import { exigirPermissao } from "@/lib/auth/sessao";
+import { exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
 
@@ -153,7 +153,10 @@ export const deleteProfileAction = createServerFn({ method: "POST" })
       [data.id],
     );
     if ((inUse?.n ?? 0) > 0) {
-      throw new Error(`Não é possível excluir: há ${inUse!.n} usuário(s) usando este perfil.`);
+      throw new ErroHttp(
+        409,
+        `Não é possível excluir: há ${inUse!.n} usuário(s) usando este perfil.`,
+      );
     }
     await execute(`DELETE FROM access_profiles WHERE id = @p0`, [data.id]);
     return { ok: true };

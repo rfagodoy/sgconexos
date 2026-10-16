@@ -1,4 +1,3 @@
-import { decimalDoBanco, dividirPor100 } from "@/lib/decimal";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -12,19 +11,10 @@ import {
   Save,
   Trash2,
   Search,
-  History,
   Copy,
   Undo2,
   Users,
   X,
-  FileSpreadsheet,
-  Loader2,
-  PlusCircle,
-  Plus,
-  PencilLine,
-  PackagePlus,
-  UserPlus,
-  CheckCircle2,
   Calculator,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
@@ -34,14 +24,12 @@ import { useAuth } from "@/lib/auth";
 
 // ─── STORES E TIPOS ──────────────────────────────────────────────────────────
 import {
-  useConexosAudit,
   duplicarConexos,
   deleteConexos,
   gerarEstorno,
   reloadAudit,
   auditarLinhas,
 } from "@/lib/conexos/store";
-import { textoGravadoDoCampoPessoa } from "@/lib/conexos/campo-pessoa-valor";
 import { BotaoDesfazer } from "@/components/conexos/botao-desfazer";
 import type {
   AcaoDeLinhas,
@@ -49,16 +37,10 @@ import type {
   ControleDesfazer,
   EstadoDaPilha,
 } from "@/components/conexos/grade-planilha";
-import { ORIGEM_CONEXO_LABEL } from "@/lib/conexos/types";
-import type { Conexo, ConexoAudit } from "@/lib/conexos/types";
+import type { Conexo } from "@/lib/conexos/types";
 import {
-  bulkInsertConexos,
-  bulkInsertAudit,
   listConexosPage,
-  reserveConexoIds,
   getConexoById,
-  updateConexoFields,
-  updateConexoFieldsLote,
   listarValoresColuna,
   getInsumosCalculo,
   assinaturaConexos,
@@ -66,62 +48,23 @@ import {
   desfazerInclusaoConexos,
   restaurarConexosExcluidos,
 } from "@/lib/conexos/actions";
-import {
-  alterarTipoContratoDoConexo,
-  editarCampoPessoaDoConexo,
-  listarPessoasParaEscolha,
-  trocarParteDoConexo,
-} from "@/lib/conexos/edicao-cadastros-actions";
+import { listarPessoasParaEscolha } from "@/lib/conexos/edicao-cadastros-actions";
 import { lerConflito } from "@/lib/conexos/conflito";
 import { usePresenca } from "@/lib/conexos/use-presenca";
 import { CartaoImportacao } from "@/components/conexos/cartao-importacao";
-import { EtapaLayout, PassosImportacao, temEtapaLayout } from "@/components/conexos/etapa-layout";
+import { temEtapaLayout } from "@/components/conexos/etapa-layout";
 import { PresencaCabecalho } from "@/components/conexos/presenca-cabecalho";
-import { ConferenciaInconsistencias } from "@/components/conexos/conferencia-inconsistencias";
+import { AuditoriaTab } from "@/components/conexos/auditoria-tab";
 import { AbaConferencias } from "@/components/conexos/conferencias/aba-conferencias";
-import {
-  patchProdutoFields,
-  patchLicenciamentoFields,
-  patchReexibicaoFields,
-  invalidarProdutos,
-} from "@/lib/produtos/store";
-import {
-  bulkInsertProdutos,
-  criarLicenciamentoParaConexo,
-  getProdutoById,
-} from "@/lib/produtos/actions";
-import type { ElencoItem, LicenciamentoItem, ReexibicaoItem, Produto } from "@/lib/produtos/types";
+import { DialogoImportacao } from "@/components/conexos/dialogo-importacao";
+import { useTravaImportacao } from "@/hooks/use-trava-importacao";
+import { useEdicaoCelula } from "@/hooks/use-edicao-celula";
+import { textoGravado } from "@/lib/conexos/gravar-celula";
+import { PAGE_SIZES, PAGE_SIZE_ALL } from "@/lib/conexos/tamanhos-pagina";
+import { invalidarProdutos } from "@/lib/produtos/store";
 import { invalidarPessoas } from "@/lib/pessoas/store";
-import { bulkInsertPessoas, updatePessoaFields } from "@/lib/pessoas/actions";
-import type { Pessoa } from "@/lib/pessoas/types";
 import { invalidarContratos } from "@/lib/contratos/store";
-import type { Contrato, ParteContrato } from "@/lib/contratos/types";
-import { calcValorBruto, calcValorLiquido } from "@/lib/contratos/types";
-import {
-  bulkInsertContratos,
-  getContratoById,
-  updateContratoFields,
-} from "@/lib/contratos/actions";
 
-/**
- * Grava campos de um contrato direto no servidor.
- *
- * Substitui `updateContrato` do store, que fazia merge sobre o cache em memória
- * e SÓ persistia se o contrato estivesse lá — sem o cache carregado, a gravação
- * sumia em silêncio. Ver `updateContratoFields` e F7.1 da auditoria.
- */
-async function patchContrato(id: string, patch: Record<string, unknown>): Promise<void> {
-  await updateContratoFields({ data: { id, patch } });
-}
-import {
-  upsertMoeda,
-  upsertFuncao,
-  upsertTipoObra,
-  upsertPais,
-  upsertIndiceReajuste,
-  upsertOrcamento,
-} from "@/lib/lookups/actions";
-import type { LookupItem } from "@/lib/lookups/types";
 import {
   funcoesStore,
   moedasStore,
@@ -134,12 +77,12 @@ import {
   tiposObraStore,
   CONSIDERAR_FUNCAO_OPTIONS,
 } from "@/lib/lookups/stores";
-import { buildRows, type ConexoRow } from "@/lib/conexos/derive";
+import { type ConexoRow } from "@/lib/conexos/derive";
 import { decodificarLinha, type PaginaConexos } from "@/lib/conexos/pagina";
 import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
 import { usePreferencesReady } from "@/lib/preferences/store";
 import { GRID_CONEXOS, type VisaoSistema } from "@/lib/admin/visoes-actions";
-import { EVENTO_JANELA_COLUNAS, EVENTO_JANELA_IMPORTACAO } from "@/lib/eventos/protocolo";
+import { EVENTO_JANELA_COLUNAS } from "@/lib/eventos/protocolo";
 import type { JsonValue } from "@/db/schema";
 
 // ─── COMPONENTES ─────────────────────────────────────────────────────────────
@@ -152,16 +95,6 @@ import {
 } from "@/components/conexos/data-table";
 import { RateioHerdeirosDialog } from "@/components/conexos/manual-actions";
 import { ColumnsManagerButton, type NativeColumnMeta } from "@/components/conexos/columns-manager";
-import { EmptyState } from "@/components/ui/empty-state";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -221,17 +154,11 @@ import {
   andamentoImportacao,
   cancelarImportacao,
   retomarImportacao,
-  desfazerImportacao,
   type ResumoImportacao,
 } from "@/lib/conexos/import-actions";
 
-import {
-  CABECALHO_NOME_ARQUIVO,
-  CAMINHO_ENVIO_PLANILHA,
-  CAMINHO_PLANILHA_AUDITORIA,
-} from "@/lib/conexos/protocolo-planilha";
+import { CABECALHO_NOME_ARQUIVO, CAMINHO_ENVIO_PLANILHA } from "@/lib/conexos/protocolo-planilha";
 import type { ConclusaoParaCartao, EnvioParaCartao } from "@/components/conexos/cartao-importacao";
-import { parseNumberBR, parseDateISO } from "@/lib/conexos/import";
 
 // ─── GERENCIADOR DE COLUNAS CUSTOMIZADAS ─────────────────────────────────────
 import {
@@ -247,9 +174,6 @@ import { sourceOf } from "@/lib/conexos/field-sources";
 
 // ─── CONSTANTES ──────────────────────────────────────────────────────────────
 
-const PAGE_SIZES = [50, 100, 250, 500];
-// "Todos": limite alto e concreto (validável no servidor; cabe 200k+ com folga).
-const PAGE_SIZE_ALL = 1_000_000;
 // ── Layout das colunas: é da VISÃO ──────────────────────────────────────────
 // Visibilidade, ordem, fixação e largura eram preferências de CADA usuário nas
 // chaves abaixo. Passaram a pertencer à visão (`VisaoSistema`).
@@ -418,33 +342,6 @@ function retrato(f: Record<string, FilterValue | undefined>, l: LayoutColunas): 
 }
 
 /**
- * Duração legível a partir de milissegundos. Importação vai de menos de um
- * segundo (planilha de gabarito) a dezenas de minutos (200 mil linhas), então a
- * unidade acompanha a grandeza em vez de despejar milissegundos crus.
- */
-function fmtDuracao(ms: number): string {
-  if (ms < 1000) return `${ms} ms`;
-  const seg = ms / 1000;
-  if (seg < 60) return `${seg.toFixed(1)}s`;
-  const min = Math.floor(seg / 60);
-  const resto = Math.round(seg % 60);
-  if (min < 60) return `${min}min ${String(resto).padStart(2, "0")}s`;
-  return `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, "0")}min`;
-}
-
-function fmtDateTime(iso: string) {
-  return new Date(iso).toLocaleString("pt-BR");
-}
-
-/** Tamanho legível (B/KB/MB) para exibir o arquivo da carga na auditoria. */
-function fmtBytes(n?: number): string {
-  if (!n || n <= 0) return "";
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
-}
-
-/**
  * Envia a planilha pela rota própria (1.1.15) com `XMLHttpRequest`, que é o que
  * informa quanto do arquivo já subiu — `fetch` e o server function não dão
  * isso. O corpo é o arquivo cru; o nome vai num cabeçalho.
@@ -475,18 +372,6 @@ function enviarPlanilhaComProgresso(
   });
 }
 
-/** Normaliza "Considerar função" (aceita rótulo ou código) → valor canônico. */
-function mapConsiderar(s?: string): string | undefined {
-  const v = (s ?? "").trim().toLowerCase();
-  if (!v) return undefined;
-  // "Direção/criação – Base elenco" contém "elenco" E "dire": testar primeiro.
-  if (v === "direcao_criacao_base_elenco" || (v.includes("base") && v.includes("elenco")))
-    return "DIRECAO_CRIACAO_BASE_ELENCO";
-  if (v === "elenco_artistico" || v.includes("elenco")) return "ELENCO_ARTISTICO";
-  if (v === "direcao_criacao" || v.includes("dire") || v.includes("cria")) return "DIRECAO_CRIACAO";
-  return undefined;
-}
-
 /** Tipos de cadastro de pessoa: o código gravado e o rótulo que a grade mostra. */
 const TIPOS_CADASTRO = [
   { value: "PF_BRASILEIRA", label: "PF Brasileira" },
@@ -494,37 +379,6 @@ const TIPOS_CADASTRO = [
   { value: "PF_ESTRANGEIRA", label: "PF Estrangeira" },
   { value: "PJ_ESTRANGEIRA", label: "PJ Estrangeira" },
 ];
-
-/**
- * Sufixo da coluna de pessoa → campo do cadastro, para a gravação
- * (`editarCampoPessoaDoConexo`). As colunas são `<prefixo><Sufixo>`.
- */
-const CAMPO_PESSOA_DO_SUFIXO = {
-  TipoCadastro: "tipoCadastro",
-  Cnpj: "cnpj",
-  Cpf: "cpf",
-  NumeroIdentificacao: "numeroIdentificacao",
-  CodigoSap: "codigoSap",
-  Email: "email",
-  DataNascimento: "dataNascimento",
-  Falecido: "participanteFalecido",
-  TelefoneCelular: "telefonesCelular",
-  TelefoneFixo: "telefonesFixo",
-} as const;
-
-/**
- * O que a célula de um campo do cadastro da pessoa mostra depois de gravar
- * (1.1.11) — o servidor formata CPF, CNPJ e telefones. É contra isso que o
- * Ctrl+Z confere; as demais colunas gravam como foram digitadas.
- */
-function textoGravado(colId: string, valor: string): string | null {
-  const m = /^(participante|contratada)(.+)$/.exec(colId);
-  if (!m || !(m[2] in CAMPO_PESSOA_DO_SUFIXO)) return null;
-  return textoGravadoDoCampoPessoa(
-    CAMPO_PESSOA_DO_SUFIXO[m[2] as keyof typeof CAMPO_PESSOA_DO_SUFIXO],
-    valor,
-  );
-}
 
 /**
  * Colunas dos campos do cadastro de uma pessoa (participante ou empresa
@@ -757,56 +611,8 @@ function ConexosPage() {
     return () => window.removeEventListener(EVENTO_JANELA_COLUNAS, reler);
   }, [recarregarVisoes]);
 
-  // ── TRAVA DE IMPORTAÇÃO: uma de cada vez, no sistema inteiro ──────────────
-  //
-  // Só o SERVIDOR impede de fato (o INSERT condicional em
-  // `enviarPlanilhaImportacao`); isto aqui é conforto, e existe para a pessoa
-  // não escolher um arquivo, esperar o envio e só então descobrir que não podia.
-  // A recusa do servidor continua tratada no `catch`, para a corrida de
-  // milissegundos que nenhum botão desabilitado cobre.
-  const [travaImport, setTravaImport] = useState<{
-    travada: boolean;
-    texto: string;
-    porQuem?: string;
-    importId?: string;
-    status?: string;
-    /** Quando a carga começou, para o "Começou às 21:14" do cartão. */
-    desde?: string;
-    /** A trava é minha — então dá para retomar ou descartar. */
-    minha?: boolean;
-  } | null>(null);
-  const recarregarTrava = useCallback(async () => {
-    try {
-      const { estadoImportacao } = await import("@/lib/conexos/import-actions");
-      const e = await estadoImportacao();
-      setTravaImport({
-        travada: e.travada,
-        texto: e.texto,
-        porQuem: e.porQuem,
-        importId: e.importId,
-        status: e.status,
-        desde: e.desde,
-        minha: e.minha,
-      });
-    } catch {
-      // Sem resposta, não atrapalha: o botão fica habilitado e quem recusa é o
-      // servidor. Travar a tela por causa de uma consulta que falhou seria
-      // transformar um problema de rede em impedimento de trabalho.
-      setTravaImport(null);
-    }
-  }, []);
-  useEffect(() => {
-    if (!canImportar) return;
-    void recarregarTrava();
-  }, [canImportar, recarregarTrava]);
-  // Ao vivo: o servidor avisa quando a trava muda de mão, e o botão dos outros
-  // reabilita sozinho assim que a carga termina.
-  useEffect(() => {
-    if (typeof window === "undefined" || !canImportar) return;
-    const reler = () => void recarregarTrava();
-    window.addEventListener(EVENTO_JANELA_IMPORTACAO, reler);
-    return () => window.removeEventListener(EVENTO_JANELA_IMPORTACAO, reler);
-  }, [canImportar, recarregarTrava]);
+  // Trava de importação: uma de cada vez, no sistema inteiro (ver o hook).
+  const { travaImport, recarregarTrava } = useTravaImportacao(canImportar);
 
   // Filtros e estado da grade (paginada no servidor)
   const [filters, setFilters] = useState<Record<string, FilterValue | undefined>>({});
@@ -941,11 +747,6 @@ function ConexosPage() {
   // (string + parse transitórios): 50k chegou a derrubar a aba em 220k; 20k é
   // o equilíbrio validado. A otimização real de escala é enxugar as linhas.
   const LOAD_ALL_CHUNK = 20000;
-  // Blocos do "Todos" buscados em paralelo. O gargalo é o servidor calculando as
-  // colunas; enquanto um bloco é montado no SQL Server, os outros já estão a
-  // caminho. Acima de ~4 a fila do pool de conexões passa a ser o limite e o
-  // pico de memória do navegador cresce sem ganho de tempo.
-  const LOAD_ALL_PARALELO = 4;
 
   // ── JANELA DESLIZANTE ("Todos") ───────────────────────────────────────────
   // Linhas por bloco. Medido com as 107 colunas: 200 linhas custam 0,28s, 500
@@ -2338,496 +2139,6 @@ function ConexosPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visibleColIds]);
 
-  // ── EDIÇÃO INLINE ─────────────────────────────────────────────────────────
-  // Aplica uma edição de célula. `rowsSource` permite à importação aplicar
-  // edições sobre um conjunto de linhas buscado sob demanda (não só a página).
-  // `async` por causa da coluna unificada: quando o conexo de venda ainda não
-  // tem licenciamento, a edição precisa criá-lo no servidor antes de seguir.
-  const applyEdit = async (
-    rowId: string,
-    colId: string,
-    value: string,
-    rowsSource: ConexoRow[] = rows,
-    /**
-     * Gravação em LOTE (colar, desfazer — 1.1.7): os campos do próprio conexo
-     * não vão um a um; entram no `coletor`, por linha, e saem numa chamada só
-     * (`updateConexoFieldsLote`). Os demais (obra, contrato, pessoa) continuam
-     * indo um a um — cada um é um cadastro diferente.
-     */
-    lote?: {
-      coletor: Map<string, { patch: Record<string, unknown>; versao?: string; celulas: string[] }>;
-    },
-  ) => {
-    const row = rowsSource.find((r) => r?.id === rowId);
-    if (!row) return;
-    const raw = row._raw;
-    const num = (v: string) => (v === "" ? undefined : Number(v));
-    /**
-     * Número EXATO, em texto ("1234.1234567891"). As colunas são DECIMAL(28,10)
-     * (migração 019) e o servidor grava texto sem perda; `Number(v)` perderia
-     * a partir do 16º dígito. `num`, acima, fica para o que é inteiro ou conta.
-     */
-    const dec = (v: string): string | undefined =>
-      v === "" ? undefined : (decimalDoBanco(v) ?? undefined);
-    const str = (v: string) => v || undefined;
-
-    // Resolve o id do contrato de VENDA do conexo (via licenciamento), no mesmo
-    // caminho usado pelas colunas de instrumento/sUse de venda.
-    //
-    // Busca UM produto no servidor em vez de procurar no cache do store. O cache
-    // custava `listProdutos()` — 4 consultas sem WHERE, 11,35s e 46,4 MB — na
-    // abertura da tela, para atender a estas duas buscas por id.
-    const vendaContratoId = async (): Promise<string | undefined> => {
-      const produto = await getProdutoById({ data: { id: raw.produtoId } });
-      return produto?.licenciamentos.find((l) => l.id === raw.licenciamentoId)?.contratoId;
-    };
-    // Financeiro de Venda. Aqui o contrato ATUAL é necessário: valor bruto e
-    // valor líquido são derivados dos três outros campos e da moeda, então não
-    // dá para gravar um sem reler os demais.
-    const patchFinVenda = async (
-      cid: string,
-      key:
-        | "vendaBruta"
-        | "taxaConversao"
-        | "deducoes"
-        | "percentualSobreVenda"
-        | "percentualSobreVendaParcial",
-      exato: string | undefined,
-    ) => {
-      const n = exato === undefined ? undefined : Number(exato);
-      const c = await getContratoById({ data: { id: cid } });
-      const fv = {
-        vendaBruta: 0,
-        taxaConversao: 0,
-        deducoes: 0,
-        percentualSobreVenda: 0,
-        ...(c?.financeiroVenda ?? {}),
-      };
-      if (key === "percentualSobreVendaParcial") fv.percentualSobreVendaParcial = n;
-      else fv[key] = n ?? 0;
-      const moeda = c ? moedas.find((m) => m.id === c.moedaId) : undefined;
-      const isBRL = (moeda?.codigo ?? "").toUpperCase() === "BRL";
-      const valorBrutoContrato = calcValorBruto(fv.vendaBruta, fv.taxaConversao, isBRL);
-      // Os sete valores voltam juntos, como sempre. Os que a pessoa NÃO
-      // editou vão como número (lido do banco) e a guarda do servidor mantém
-      // o valor exato gravado; o editado vai em TEXTO exato. Bruto e líquido
-      // são conta, arredondada ao centavo.
-      const exatoOuZero = key === "percentualSobreVendaParcial" ? exato : (exato ?? "0");
-      await patchContrato(cid, {
-        vendaBruta: fv.vendaBruta,
-        taxaConversao: fv.taxaConversao,
-        deducoes: fv.deducoes,
-        percentualSobreVenda: fv.percentualSobreVenda,
-        percentualSobreVendaParcial: fv.percentualSobreVendaParcial,
-        [key]: exatoOuZero,
-        valorBrutoContrato,
-        valorLiquidoRepasse: calcValorLiquido(valorBrutoContrato, fv.deducoes),
-      });
-    };
-
-    // ── PRODUTO ───────────────────────────────────────────────────────────────
-    if (colId === "produto") {
-      return patchProdutoFields(raw.produtoId, { titulo: value });
-    }
-    if (colId === "numeroCapitulos") {
-      return patchProdutoFields(raw.produtoId, { numeroCapitulos: num(value) ?? 0 });
-    }
-    if (colId === "dataInicioGravacao") {
-      return patchProdutoFields(raw.produtoId, { dataInicioGravacao: value });
-    }
-    if (colId === "dataFimGravacao") {
-      return patchProdutoFields(raw.produtoId, { dataFimGravacao: value });
-    }
-    if (colId === "dataInicioExibicao") {
-      return patchProdutoFields(raw.produtoId, { dataInicioExibicao: value });
-    }
-    if (colId === "dataFimExibicao") {
-      return patchProdutoFields(raw.produtoId, { dataFimExibicao: value });
-    }
-    if (colId === "tipoObra") {
-      if (value) return patchProdutoFields(raw.produtoId, { tipoObraId: value });
-      return;
-    }
-
-    // ── CONTRATO SA ───────────────────────────────────────────────────────────
-    if (colId === "numeroContrato") {
-      await patchContrato(raw.contratoId, { numeroContrato: value });
-      return;
-    }
-    if (colId === "numeroContratoSUse") {
-      await patchContrato(raw.contratoId, { numeroContratoSUse: str(value) });
-      return;
-    }
-    if (colId === "contratoSaInicioVigencia") {
-      await patchContrato(raw.contratoId, { inicioVigencia: value });
-      return;
-    }
-    if (colId === "contratoSaTerminoVigencia") {
-      await patchContrato(raw.contratoId, { terminoVigencia: value });
-      return;
-    }
-    // Data de assinatura e Moeda são do CONTRATO. Gravam no MESMO contrato de
-    // onde a coluna lê — a data, no de serviços artísticos quando existe (1.1.6);
-    // a moeda, no de venda quando existe. Ler de um e gravar no outro faria a
-    // célula "não obedecer" à própria edição.
-    if (colId === "dataAssinatura") {
-      const alvo = raw.contratoId || (await vendaContratoId());
-      if (alvo) await patchContrato(alvo, { dataAssinatura: value });
-      return;
-    }
-    if (colId === "moeda") {
-      if (!value) return;
-      const cidVenda = await vendaContratoId();
-      const alvo = cidVenda ?? raw.contratoId;
-      if (alvo) await patchContrato(alvo, { moedaId: value });
-      return;
-    }
-    if (colId === "contratoSaIndice") {
-      await patchContrato(raw.contratoId, { indiceReajusteId: (value as string) || undefined });
-      return;
-    }
-    if (colId === "contratoSaPais") {
-      await patchContrato(raw.contratoId, { paisOrigemId: (value as string) || undefined });
-      return;
-    }
-    if (colId === "contratoSaObservacoes") {
-      await patchContrato(raw.contratoId, { observacoes: str(value) });
-      return;
-    }
-
-    // ── CADASTRO DA PESSOA (1.1.7) ──────────────────────────────────────────
-    // Participante e contratada. O servidor descobre QUAL pessoa (a contratada
-    // segue a mesma regra da coluna: a do contrato de venda, senão a do SA),
-    // confere CPF/CNPJ e recusa documento que já é de outro cadastro.
-    const campoPessoa = /^(participante|contratada)(.+)$/.exec(colId);
-    if (campoPessoa && campoPessoa[2] in CAMPO_PESSOA_DO_SUFIXO) {
-      const r = await editarCampoPessoaDoConexo({
-        data: {
-          conexoId: raw.id,
-          alvo: campoPessoa[1] as "participante" | "contratada",
-          campo: CAMPO_PESSOA_DO_SUFIXO[campoPessoa[2] as keyof typeof CAMPO_PESSOA_DO_SUFIXO],
-          valor: value,
-        },
-      });
-      if (!lote && r.conexosAfetados > 1) {
-        toast.success(
-          `Cadastro de ${r.pessoaNome} atualizado — vale para ${r.conexosAfetados.toLocaleString("pt-BR")} conexos.`,
-        );
-      }
-      return;
-    }
-
-    // ── PARTES E TIPO DO CONTRATO (1.1.7) ────────────────────────────────────
-    if (colId === "contratante" || colId === "contratada" || colId === "interveniente") {
-      const papel =
-        colId === "contratante"
-          ? "CONTRATANTE"
-          : colId === "contratada"
-            ? "CONTRATADA"
-            : "INTERVENIENTE";
-      const r = await trocarParteDoConexo({
-        data: { conexoId: raw.id, papel, pessoaId: value || null },
-      });
-      if (!lote && r.conexosAfetados > 1) {
-        toast.success(
-          `Contrato atualizado — vale para ${r.conexosAfetados.toLocaleString("pt-BR")} conexos.`,
-        );
-      }
-      return;
-    }
-    if (colId === "contratoSaTipo" || colId === "contratoVendaTipo") {
-      if (value !== "VENDA" && value !== "SERVICOS_ARTISTICOS") return;
-      await alterarTipoContratoDoConexo({
-        data: { conexoId: raw.id, lado: colId === "contratoSaTipo" ? "sa" : "venda", tipo: value },
-      });
-      return;
-    }
-
-    // ── PESSOA ────────────────────────────────────────────────────────────────
-    if (colId === "participante") {
-      // Grava direto por campos: `updatePessoa` do store dependia do cache em
-      // memória e não persistiria nada sem ele.
-      await updatePessoaFields({ data: { id: raw.pessoaId, patch: { nome: value } } });
-      return;
-    }
-
-    // ── ELENCO / CONEXO (campos do próprio conexo) ────────────────────────────
-    // Update parcial por id — não exige o conexo completo (linhas enxutas).
-    //
-    // ⚠️ Todo `saveConexo` é RETORNADO, nunca disparado e esquecido: quem chama
-    // `applyEdit` é o `onCellEdit`, que aguarda a gravação antes de recarregar a
-    // página. Sem o `return`, a promessa não era aguardada e o refetch corria
-    // contra o UPDATE — o `updateConexoFields` ainda recalcula as `calc_*` da
-    // linha, então a consulta chegava primeiro e a grade repintava com o valor
-    // ANTERIOR. O sintoma é editar, ver a célula voltar ao que era, e o valor
-    // novo só aparecer na recarga seguinte.
-    //
-    // `versao` é a marca de `atualizado_em` que ESTA linha trouxe quando a
-    // página foi carregada (ver `pagina.ts`). O servidor só grava se a linha
-    // ainda estiver nela; se outra pessoa gravou nesse meio-tempo, a resposta é
-    // 409 e nada é escrito — em vez de a segunda gravação apagar a primeira sem
-    // ninguém notar, que era o comportamento até a migração 014.
-    const saveConexo = (patch: Record<string, unknown>): Promise<unknown> => {
-      if (lote) {
-        const atual = lote.coletor.get(raw.id);
-        if (!atual) {
-          lote.coletor.set(raw.id, {
-            patch: { ...patch },
-            versao: row.versao ?? undefined,
-            celulas: [colId],
-          });
-        } else {
-          // Duas colunas de usuário na mesma linha: o JSON é um só, e o
-          // segundo patch não pode apagar o primeiro.
-          const cf =
-            atual.patch.customFields && patch.customFields
-              ? {
-                  ...(atual.patch.customFields as Record<string, unknown>),
-                  ...(patch.customFields as Record<string, unknown>),
-                }
-              : undefined;
-          Object.assign(atual.patch, patch);
-          if (cf) atual.patch.customFields = cf;
-          atual.celulas.push(colId);
-        }
-        return Promise.resolve();
-      }
-      return updateConexoFields({
-        data: { id: raw.id, patch, versao: row.versao ?? undefined, celula: colId },
-      }).catch((e: unknown) => {
-        // `lerConflito`, e não o status do erro: o `statusCode` do
-        // `ErroHttp` NÃO sobrevive à volta do server function — aqui chega um
-        // `Error` cru, com a `message` e mais nada. Ver `conflito.ts`.
-        const conflito = lerConflito(e);
-        if (conflito) {
-          // Mensagem do servidor, não uma genérica: ela diz se o conexo mudou
-          // ou se sumiu, e o refetch logo a seguir traz o valor de quem
-          // chegou primeiro. Como todo erro, fica até ser fechada: o usuário
-          // precisa reagir — conferir o valor novo e decidir se reaplica o dele.
-          toast.error(conflito);
-          return;
-        }
-        console.error("[conexos] falha ao salvar conexo", raw.id, e);
-        toast.error("Não foi possível salvar a alteração. O valor anterior foi mantido.");
-      });
-    };
-
-    // ── COLUNAS DE USUÁRIO (1.1.7) ───────────────────────────────────────────
-    // Gravam no `custom_fields` do conexo, no mesmo formato da importação:
-    // número como número, data ISO, o resto como texto. Vazio tira a chave.
-    if (colId.startsWith("cf:")) {
-      const nome = colId.slice(3);
-      const tipo = columnsCfg.custom.find((c) => c.technicalName === nome)?.type;
-      const atuais = { ...(raw.customFields ?? {}) } as Record<string, unknown>;
-      if (value === "") delete atuais[nome];
-      else atuais[nome] = tipo === "numero" || tipo === "valor" ? Number(value) : value;
-      return saveConexo({ customFields: lote ? { [nome]: atuais[nome] } : atuais });
-    }
-
-    // ── PERCENTUAIS: exceção do CONEXO sobre o do contrato (1.1.5) ─────────
-    // Editar a célula muda só esta linha, como o "Total pago ao elenco";
-    // apagar volta a valer o do contrato. Antes a edição ia para o CONTRATO e
-    // mudava o % de todos os conexos dele. O % do contrato continua editável
-    // no cadastro do contrato.
-    if (colId === "contratoVendaPercVenda") {
-      return saveConexo({ percSobreVenda: dec(value) ?? null });
-    }
-    if (colId === "contratoSaPercReexibicao") {
-      return saveConexo({ percSobreReexibicao: dec(value) ?? null });
-    }
-    if (colId === "contratoSaPercReexibicaoParcial") {
-      return saveConexo({ percSobreReexibicaoParcial: dec(value) ?? null });
-    }
-    if (colId === "papel") {
-      return saveConexo({ papel: str(value) ?? "" });
-    }
-    if (colId === "funcao") {
-      return saveConexo({ funcaoId: (value as string) || null });
-    }
-    // "Considerar função" é atributo da própria função (lookup); a edição
-    // atualiza o cadastro de Funções, refletindo em todos os conexos da função.
-    if (colId === "considerarFuncao") {
-      if (raw.funcaoId && value)
-        funcoesStore.update(raw.funcaoId, { extra: { considerar: value } });
-      return;
-    }
-    if (colId === "origemDespesa") {
-      return saveConexo({ origemDespesaId: (value as string) || null });
-    }
-    if (colId === "situacao") {
-      return saveConexo({ situacaoPagamentoId: (value as string) || null });
-    }
-    if (colId === "tipoSolicitacao") {
-      return saveConexo({ tipoSolicitacaoId: (value as string) || null });
-    }
-    if (colId === "totalMediaAplicacaoPeriodo") {
-      return saveConexo({ totalMediaAplicacaoPeriodo: dec(value) ?? null });
-    }
-    // "Total pago ao elenco" é atributo do PRODUTO, mas editá-lo aqui grava uma
-    // EXCEÇÃO deste conexo — antes ia para `patchProdutoFields` e alterava, de
-    // uma vez, todos os conexos do mesmo produto. O cadastro do produto e a
-    // importação continuam sendo o caminho do valor oficial.
-    //
-    // Célula vazia grava NULL e a linha volta a herdar do produto: é o único
-    // jeito de desfazer a exceção sem um comando à parte.
-    //
-    // `updateConexoFields` recalcula as colunas `calc_*` desta linha — o valor
-    // participa do RF007 (percCalculado = total/média ÷ total pago ao elenco),
-    // e sem o recálculo a grade mostraria o percentual de antes.
-    if (colId === "totalPagoElenco") {
-      return saveConexo({ totalPagoAplicacaoElenco: dec(value) ?? null });
-    }
-    if (colId === "territorioExibicao") {
-      return saveConexo({ territorioExibicaoId: (value as string) || null });
-    }
-    if (colId === "dataBaseAtualizacao") {
-      return saveConexo({ dataBaseAtualizacao: str(value) ?? null });
-    }
-    if (colId === "aplicacaoInicio") {
-      return saveConexo({ aplicacaoInicio: str(value) ?? null });
-    }
-    if (colId === "aplicacaoTermino") {
-      return saveConexo({ aplicacaoTermino: str(value) ?? null });
-    }
-    if (colId === "variacao") {
-      // Exibida como % (× 100); grava como fração (÷ 100). Ex.: 20,71 → 0,2071.
-      return saveConexo({ variacao: value === "" ? null : dividirPor100(dec(value) ?? "0") });
-    }
-    if (colId === "mediaUltimas12") {
-      return saveConexo({ mediaUltimas12: dec(value) ?? null });
-    }
-    if (colId === "valorRetribuicaoMensal") {
-      return saveConexo({ valorRetribuicaoMensal: dec(value) ?? null });
-    }
-
-    // ── CONTRATO VENDA ────────────────────────────────────────────────────────
-    if (colId === "contratoVendaInstrumento" || colId === "contratoVendaNumeroSUse") {
-      const produto = await getProdutoById({ data: { id: raw.produtoId } });
-      const lic = produto?.licenciamentos.find((l) => l.id === raw.licenciamentoId);
-      if (lic?.contratoId) {
-        const patch =
-          colId === "contratoVendaInstrumento"
-            ? { instrumentoLicenciamento: str(value) }
-            : { numeroContratoSUseLicenciamento: str(value) };
-        await patchContrato(lic.contratoId, patch);
-      }
-      return;
-    }
-    if (
-      [
-        "contratoVendaInicioVigencia",
-        "contratoVendaTerminoVigencia",
-        "contratoVendaPais",
-        "contratoVendaObservacoes",
-        "contratoVendaVendaBruta",
-        "contratoVendaTaxaConversao",
-        "contratoVendaDeducoes",
-        "contratoVendaPercVendaParcial",
-      ].includes(colId)
-    ) {
-      const cid = await vendaContratoId();
-      if (!cid) return;
-      switch (colId) {
-        case "contratoVendaInicioVigencia":
-          await patchContrato(cid, { inicioVigencia: value });
-          return;
-        case "contratoVendaTerminoVigencia":
-          await patchContrato(cid, { terminoVigencia: value });
-          return;
-        case "contratoVendaPais":
-          await patchContrato(cid, { paisOrigemId: (value as string) || undefined });
-          return;
-        case "contratoVendaObservacoes":
-          await patchContrato(cid, { observacoes: str(value) });
-          return;
-        case "contratoVendaVendaBruta":
-          await patchFinVenda(cid, "vendaBruta", dec(value));
-          return;
-        case "contratoVendaTaxaConversao":
-          await patchFinVenda(cid, "taxaConversao", dec(value));
-          return;
-        case "contratoVendaDeducoes":
-          await patchFinVenda(cid, "deducoes", dec(value));
-          return;
-        case "contratoVendaPercVendaParcial":
-          await patchFinVenda(cid, "percentualSobreVendaParcial", dec(value));
-          return;
-      }
-      return;
-    }
-
-    // ── COLUNAS UNIFICADAS (licenciamento / reexibição) ──────────────────────
-    // A origem do conexo escolhe o destino: venda grava no licenciamento,
-    // reexibição grava na reexibição. É a mesma escolha que a leitura faz em
-    // `LADO` (columns-sql.ts) e em buildRow (derive.ts).
-    if (["orcamento", "ordem", "dataBase", "observacoes"].includes(colId)) {
-      const patch =
-        colId === "ordem"
-          ? { ordem: str(value) }
-          : colId === "dataBase"
-            ? { dataBase: str(value) }
-            : colId === "observacoes"
-              ? { observacoes: str(value) }
-              : { orcamentoId: (value as string) || undefined };
-
-      if (raw.origem === "VENDA") {
-        if (raw.licenciamentoId) {
-          return patchLicenciamentoFields(raw.produtoId, raw.licenciamentoId, patch);
-        }
-        // Sem licenciamento ainda: cria um já com o campo editado e vincula o
-        // conexo, em vez de descartar a digitação em silêncio.
-        await criarLicenciamentoParaConexo({
-          data: { conexoId: raw.id, produtoId: raw.produtoId, patch },
-        });
-        toast.success("Licenciamento criado no produto e vinculado a este conexo.");
-        return;
-      }
-
-      if (!raw.reexibicaoId) {
-        // Reexibição exige Data da reexibição (coluna NOT NULL), que a edição de
-        // célula não tem como informar — daí a assimetria com o lado da venda.
-        toast.error(
-          "Este conexo de reexibição ainda não tem reexibição vinculada. " +
-            "Cadastre-a no produto (a Data da reexibição é obrigatória) e edite depois.",
-        );
-        return;
-      }
-      return patchReexibicaoFields(raw.produtoId, raw.reexibicaoId, patch);
-    }
-
-    // ── REEXIBIÇÃO (campos sem par do lado da venda) ─────────────────────────
-    if (["dataReexibicao", "capitulosReexibidos"].includes(colId)) {
-      if (!raw.reexibicaoId) return;
-      const patch =
-        colId === "dataReexibicao"
-          ? { data: value }
-          : { capitulosReexibidos: num(value) ?? undefined };
-      return patchReexibicaoFields(raw.produtoId, raw.reexibicaoId, patch);
-    }
-  };
-
-  // Edição interativa na grade: persiste no cadastro correspondente e recarrega
-  // a página (campos derivados/relacionados podem mudar em várias linhas).
-  // Aguarda a gravação antes do refetch (debounced) para a alteração refletir.
-  // Aguarda a gravação E o recarregamento. A DataTable usa esta promessa para
-  // manter a célula marcada como "salvando" até o valor novo aparecer de fato —
-  // antes, a marca sumiria no fim do UPDATE e a grade seguiria mostrando o valor
-  // antigo por segundos.
-  /**
-   * As linhas da página MAIS as que a edição precisa e já não estão nela (1.1.8).
-   *
-   * Uma linha some da página quando a edição a tira do filtro. O Ctrl+Z dessa
-   * edição precisa dela (é dela que `applyEdit` tira o cadastro de origem e a
-   * versão), e sem ela a gravação era descartada em silêncio — o desfazer não
-   * desfazia nada. As que faltam vêm do servidor pelo ID, ignorando o filtro.
-   */
-  const linhasParaGravar = async (ids: string[]): Promise<ConexoRow[]> => {
-    const naPagina = new Set(rows.filter(Boolean).map((r) => r.id));
-    const faltam = [...new Set(ids)].filter((id) => !naPagina.has(id));
-    if (!faltam.length) return rows;
-    return [...rows, ...(await buscarLinhasPorId(faltam))];
-  };
-
   /** Linhas da grade pelo ID, ignorando filtro e página — com as colunas visíveis. */
   const buscarLinhasPorId = async (ids: string[]): Promise<ConexoRow[]> => {
     const extras: ConexoRow[] = [];
@@ -2852,77 +2163,14 @@ function ConexosPage() {
     return extras;
   };
 
-  const onCellEdit = async (rowId: string, colId: string, value: string) => {
-    try {
-      await applyEdit(rowId, colId, value, await linhasParaGravar([rowId]));
-    } catch (e) {
-      // Recusa do servidor (CPF inválido, documento de outra pessoa…): a
-      // frase dele vai para a tela; a recarga logo abaixo devolve o valor.
-      toast.error(lerConflito(e) ?? "Não foi possível salvar a alteração.");
-    }
-    await scheduleRefetch();
-  };
-
-  /**
-   * Várias células de uma vez — colar, desfazer (1.1.7). Os campos do próprio
-   * conexo saem numa chamada só; os de cadastro, um a um. Uma recarga só no fim.
-   * Devolve quantas ficaram de fora por conflito de versão.
-   */
-  const onCellsEdit = async (edits: { rowId: string; colId: string; value: string }[]) => {
-    const coletor = new Map<
-      string,
-      { patch: Record<string, unknown>; versao?: string; celulas: string[] }
-    >();
-    const erros: string[] = [];
-    const fonte = await linhasParaGravar(edits.map((e) => e.rowId));
-    for (const e of edits) {
-      try {
-        await applyEdit(e.rowId, e.colId, e.value, fonte, { coletor });
-      } catch (err) {
-        erros.push(lerConflito(err) ?? (err instanceof Error ? err.message : String(err)));
-      }
-    }
-    let conflitos = 0;
-    const itens = [...coletor.entries()].map(([id, c]) => {
-      // Colunas de usuário: o lote juntou só as chaves mexidas; aqui elas
-      // voltam para o JSON inteiro da linha, senão as outras seriam apagadas.
-      const raw = fonte.find((r) => r && r.id === id)?._raw;
-      const patch = c.patch.customFields
-        ? {
-            ...c.patch,
-            customFields: Object.fromEntries(
-              Object.entries({
-                ...(raw?.customFields ?? {}),
-                ...(c.patch.customFields as Record<string, unknown>),
-              }).filter(([, v]) => v !== undefined),
-            ),
-          }
-        : c.patch;
-      // A trava de presença é por célula; com várias células numa linha não há
-      // uma só para mandar — as ocupadas já foram puladas na tela.
-      return {
-        id,
-        patch,
-        versao: c.versao,
-        celula: c.celulas.length === 1 ? c.celulas[0] : undefined,
-      };
-    });
-    for (let i = 0; i < itens.length; i += 2000) {
-      try {
-        const r = await updateConexoFieldsLote({ data: { itens: itens.slice(i, i + 2000) } });
-        conflitos += r.conflitos.length;
-      } catch (err) {
-        erros.push(lerConflito(err) ?? "Falha ao gravar parte das células.");
-      }
-    }
-    if (erros.length) {
-      toast.error(
-        `${erros.length.toLocaleString("pt-BR")} célula(s) não foram gravadas. Primeira: ${erros[0]}`,
-      );
-    }
-    await scheduleRefetch();
-    return { conflitos };
-  };
+  // Gravação de célula: `gravar-celula.ts` (o quê vai para onde) e
+  // `use-edicao-celula.ts` (uma ou várias células, conflito, recarga) — 1.2, #30.
+  const { onCellEdit, onCellsEdit } = useEdicaoCelula({
+    rows,
+    contexto: { moedas, colunasUsuario: columnsCfg.custom },
+    buscarLinhasPorId,
+    scheduleRefetch,
+  });
 
   /**
    * Valores da coluna para a lista do filtro (1.1.7), com a busca e os filtros
@@ -2948,119 +2196,6 @@ function ConexosPage() {
     },
     [customColTypes],
   );
-
-  // ── APLICAÇÃO DE CÉLULA IMPORTADA ─────────────────────────────────────────
-  //
-  // Reaproveita onCellEdit (mesma rota de gravação da edição em tela), mas:
-  //  - colunas de lista chegam como NOME na planilha → resolve para id;
-  //  - números e datas são validados/normalizados antes de aplicar;
-  //  - células vazias são ignoradas (não limpam o valor atual).
-  const NUMBER_IMPORT_COLS = new Set([
-    "numeroCapitulos",
-    "totalPagoElenco",
-    "capitulosReexibidos",
-    "contratoSaPercReexibicao",
-    "contratoSaPercReexibicaoParcial",
-    "contratoVendaVendaBruta",
-    "contratoVendaTaxaConversao",
-    "contratoVendaDeducoes",
-    "contratoVendaPercVenda",
-    "contratoVendaPercVendaParcial",
-  ]);
-  const DATE_IMPORT_COLS = new Set([
-    "dataInicioGravacao",
-    "dataFimGravacao",
-    "dataInicioExibicao",
-    "dataFimExibicao",
-    "dataBase",
-    "dataReexibicao",
-    "contratoSaInicioVigencia",
-    "contratoSaTerminoVigencia",
-    "contratoVendaInicioVigencia",
-    "contratoVendaTerminoVigencia",
-    "dataAssinatura",
-  ]);
-
-  const applyImportedCell = (
-    rowId: string,
-    colId: string,
-    rawValue: string,
-    rowsSource: ConexoRow[],
-  ) => {
-    const value = (rawValue ?? "").trim();
-    if (!value) return;
-    // Resolve por descrição (case-insensitive) ou CRIA o lookup (retroalimentação).
-    // Usa store.list() — reflete itens recém-criados de forma síncrona, dedupando
-    // dentro do mesmo lote sem duplicar descrição.
-    const resolveOrCreate = (store: {
-      list: () => Array<{ id: string; nome: string }>;
-      create: (i: { nome: string }) => { id: string };
-    }): string => {
-      const ex = store.list().find((x) => x.nome.toLowerCase() === value.toLowerCase());
-      return ex ? ex.id : store.create({ nome: value }).id;
-    };
-
-    // Colunas de lista (a planilha traz o nome → resolve/cria e converte para id)
-    if (colId === "tipoObra") {
-      applyEdit(rowId, "tipoObra", resolveOrCreate(tiposObraStore), rowsSource);
-      return;
-    }
-    if (colId === "funcao") {
-      // Função NOVA exige "Considerar função" (classificação) — só disponível no
-      // fluxo de criação. Na atualização, resolve apenas funções já existentes.
-      const id = funcoes.find((x) => x.nome.toLowerCase() === value.toLowerCase())?.id;
-      if (id) applyEdit(rowId, "funcao", id, rowsSource);
-      return;
-    }
-    if (colId === "considerarFuncao") {
-      const v = mapConsiderar(value);
-      if (v) applyEdit(rowId, "considerarFuncao", v, rowsSource);
-      return;
-    }
-    if (colId === "orcamento") {
-      applyEdit(rowId, colId, resolveOrCreate(orcamentoStore), rowsSource);
-      return;
-    }
-    if (colId === "origemDespesa") {
-      applyEdit(rowId, "origemDespesa", resolveOrCreate(origemDespesaStore), rowsSource);
-      return;
-    }
-    if (colId === "situacao") {
-      applyEdit(rowId, "situacao", resolveOrCreate(situacoesPagamentoStore), rowsSource);
-      return;
-    }
-    if (colId === "tipoSolicitacao") {
-      applyEdit(rowId, "tipoSolicitacao", resolveOrCreate(tiposSolicitacaoStore), rowsSource);
-      return;
-    }
-    if (colId === "moeda") {
-      applyEdit(rowId, colId, resolveOrCreate(moedasStore), rowsSource);
-      return;
-    }
-    if (colId === "contratoSaIndice") {
-      applyEdit(rowId, colId, resolveOrCreate(indicesReajusteStore), rowsSource);
-      return;
-    }
-    if (colId === "contratoSaPais" || colId === "contratoVendaPais") {
-      applyEdit(rowId, colId, resolveOrCreate(paisesStore), rowsSource);
-      return;
-    }
-
-    // Números (valida e normaliza)
-    if (NUMBER_IMPORT_COLS.has(colId)) {
-      const n = parseNumberBR(value);
-      if (Number.isFinite(n)) applyEdit(rowId, colId, String(n), rowsSource);
-      return;
-    }
-    // Datas (normaliza para ISO)
-    if (DATE_IMPORT_COLS.has(colId)) {
-      const iso = parseDateISO(value);
-      if (iso) applyEdit(rowId, colId, iso, rowsSource);
-      return;
-    }
-    // Texto: aplica direto
-    applyEdit(rowId, colId, value, rowsSource);
-  };
 
   // Endereço da célula na barra de valor — o "B7" do Excel. `produto` e
   // `participante` podem faltar quando a coluna está oculta (a página só traz
@@ -4684,341 +3819,15 @@ function ConexosPage() {
       </Dialog>
 
       {/* Preview de importação */}
-      <Dialog
-        open={importDialogOpen}
-        onOpenChange={(o) => {
-          if (!o) void encerrarConferencia();
-        }}
-      >
-        <DialogContent
-          className="flex h-[90vh] max-h-[920px] w-[96vw] max-w-5xl flex-col gap-0 overflow-hidden p-0"
-          // Clique fora e Esc NÃO fecham: esta tela segura a trava de
-          // importação do sistema inteiro, e fechar agora cancela a carga.
-          // Um clique sem querer custaria o reenvio da planilha. Sair é pelo
-          // X ou pelo "Cancelar", que são explícitos.
-          onInteractOutside={(e) => e.preventDefault()}
-          onEscapeKeyDown={(e) => e.preventDefault()}
-        >
-          {/* Cabeçalho com faixa */}
-          <div className="shrink-0 border-b bg-gradient-to-br from-primary/[0.07] via-primary/[0.03] to-transparent px-6 py-5">
-            <DialogHeader>
-              <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/20">
-                  <FileSpreadsheet className="h-5 w-5" />
-                </div>
-                <div className="space-y-0.5">
-                  <DialogTitle className="text-lg">
-                    {etapaImport === "layout"
-                      ? "Conferir o layout da planilha"
-                      : "Confirmar importação"}
-                  </DialogTitle>
-                  <DialogDescription>
-                    {etapaImport === "layout"
-                      ? "Cada coluna tem o conteúdo que deveria? Nada é gravado até você confirmar."
-                      : "Revise o que será aplicado. Nada é gravado até você confirmar."}
-                  </DialogDescription>
-                </div>
-                {importResumo && temEtapaLayout(importResumo.layout) && (
-                  <div className="ml-auto hidden sm:block">
-                    <PassosImportacao atual={etapaImport} />
-                  </div>
-                )}
-              </div>
-            </DialogHeader>
-          </div>
-
-          {importResumo && etapaImport === "layout" && importResumo.layout && (
-            <EtapaLayout
-              layout={importResumo.layout}
-              onContinuar={() => setEtapaImport("conferencia")}
-              onCancelar={() => void encerrarConferencia()}
-            />
-          )}
-
-          {importResumo && etapaImport === "conferencia" && (
-            <div className="flex-1 overflow-auto px-6 py-4">
-              {/* O resumo vem PRONTO do servidor: contagens por agregação em SQL,
-                  não listas. Antes esta tela recebia todas as linhas da planilha
-                  — 0,44 GB de JSON para uma carga de 200 mil.
-
-                  Painel com filtros (1.1.12): o resumo fica fixo à esquerda e os
-                  pontos de atenção, filtráveis por tipo, à direita. Os textos
-                  técnicos (etapas, numeração) foram para "Como a importação
-                  funciona", fechado. */}
-              {(importResumo.bloqueios.length > 0 || importResumo.atualizacoes > 0) && (
-                <div className="mb-4 space-y-3">
-                  {/* Conferência prévia (F6.2). Bloqueio para antes de gravar
-                      qualquer cadastro. */}
-                  {importResumo.bloqueios.length > 0 && (
-                    <div className="rounded-lg border border-destructive/60 bg-destructive/5 p-3">
-                      <div className="mb-1 text-sm font-semibold text-destructive">
-                        Esta importação não pode ser feita
-                      </div>
-                      {importResumo.bloqueios.map((b) => (
-                        <p key={b} className="text-xs text-muted-foreground">
-                          {b}
-                        </p>
-                      ))}
-                      {importResumo.inconsistencias.length > 0 && (
-                        <p className="mt-1.5 text-xs text-muted-foreground">
-                          Corrija na planilha tudo o que aparece abaixo, de uma vez, e importe de
-                          novo.
-                        </p>
-                      )}
-                    </div>
-                  )}
-                  {/* Único ponto da importação que SOBRESCREVE cadastro existente:
-                      o aviso precisa estar na frente de quem confirma. */}
-                  {importResumo.atualizacoes > 0 && (
-                    <div className="rounded-lg border border-amber-300/60 bg-amber-50/50 p-3 dark:bg-amber-950/20">
-                      <div className="text-sm font-semibold text-amber-700 dark:text-amber-400">
-                        {importResumo.atualizacoes.toLocaleString("pt-BR")}{" "}
-                        {importResumo.atualizacoes === 1
-                          ? "conexo que já existe será alterado"
-                          : "conexos que já existem serão alterados"}
-                      </div>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        São as linhas com o ID de um conexo do sistema. Célula preenchida troca o
-                        valor atual; célula vazia não mexe em nada. Colunas de obra, contrato,
-                        pessoa e função valem para <strong>todos os conexos</strong> que usam esse
-                        cadastro, não só para as linhas da planilha. Dá para desfazer depois, na aba
-                        Auditoria.
-                      </p>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="grid gap-4 md:grid-cols-[210px_minmax(0,1fr)]">
-                <div className="space-y-1.5" data-resumo-importacao>
-                  <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    O que vai acontecer
-                  </div>
-                  {(
-                    [
-                      // Criar é criar, com id da sequence ou com o id que a planilha
-                      // trouxe. Somar os dois aqui evita o "0 a criar" que travava o
-                      // botão numa carga histórica, em que TODA linha traz id. As
-                      // linhas que ficam de fora já vêm descontadas (1.1.12).
-                      [
-                        "Incluir",
-                        importResumo.inclusoes + importResumo.inclusoesComId,
-                        "",
-                        importResumo.inclusoesComId > 0
-                          ? `${importResumo.inclusoesComId.toLocaleString("pt-BR")} com o ID da planilha`
-                          : "",
-                      ],
-                      [
-                        "Alterar",
-                        importResumo.atualizacoes,
-                        importResumo.atualizacoes > 0 ? "text-amber-600" : "",
-                        "",
-                      ],
-                      [
-                        "Fica de fora",
-                        importResumo.ficaDeFora,
-                        importResumo.ficaDeFora > 0 ? "text-destructive" : "",
-                        "",
-                      ],
-                      ["Obras novas", importResumo.produtosNovos, "", ""],
-                      ["Pessoas novas", importResumo.pessoasNovas, "", ""],
-                    ] as Array<[string, number, string, string]>
-                  ).map(([rotulo, valor, cor, nota]) => (
-                    <div key={rotulo} className="rounded-lg border bg-muted/20 px-3 py-2">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-xs text-muted-foreground">{rotulo}</span>
-                        <span className={cn("text-base font-bold tabular-nums", cor)}>
-                          {valor.toLocaleString("pt-BR")}
-                        </span>
-                      </div>
-                      {nota && <div className="text-[11px] text-muted-foreground">{nota}</div>}
-                    </div>
-                  ))}
-                  <p className="pt-1 text-[11px] text-muted-foreground">
-                    {importResumo.totalLinhas.toLocaleString("pt-BR")} linha(s) lida(s) da planilha.
-                    Nada é gravado até você clicar em Importar.
-                  </p>
-                </div>
-
-                {/* Inconsistências (1.1.6): cada uma diz o que difere, o que
-                    acontece ao confirmar, o que fazer e em quais linhas — e a
-                    planilha com as linhas marcadas sai pelo botão. Aparecem
-                    MESMO com bloqueio (1.1.7): escondê-las fazia o usuário
-                    corrigir um problema por importação. */}
-                <ConferenciaInconsistencias
-                  key={importResumo.importId}
-                  importId={importResumo.importId}
-                  itens={importResumo.inconsistencias}
-                />
-              </div>
-
-              {importResumo.totalPendencias > 0 && (
-                <div className="mt-4 rounded-lg border border-amber-300/60 bg-amber-50/50 p-3 dark:bg-amber-950/20">
-                  <div className="mb-2 text-xs font-semibold text-amber-700 dark:text-amber-400">
-                    Pendências ({importResumo.totalPendencias.toLocaleString("pt-BR")}) — as linhas
-                    afetadas entram sem esses campos
-                  </div>
-                  <div className="max-h-40 space-y-1 overflow-auto">
-                    {importResumo.pendencias.map((p, i) => (
-                      <div key={i} className="text-xs text-muted-foreground">
-                        Linha {p.linha}
-                        {p.campo ? ` · ${p.campo}` : ""}: {p.mensagem}
-                      </div>
-                    ))}
-                    {importResumo.totalPendencias > importResumo.pendencias.length && (
-                      <div className="text-xs italic text-muted-foreground">
-                        +{" "}
-                        {(
-                          importResumo.totalPendencias - importResumo.pendencias.length
-                        ).toLocaleString("pt-BR")}{" "}
-                        outra(s)…
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* F7.5 — a importação NÃO é atômica, e quem confirma precisa
-                  poder saber. As fases commitam uma a uma de propósito
-                  (transação única seguraria lock por dezenas de minutos), então
-                  um erro no meio deixa gravado o que já entrou. */}
-              <details className="group mt-4 rounded-lg border bg-muted/20 px-3 py-2">
-                <summary className="cursor-pointer select-none text-xs font-semibold">
-                  Como a importação funciona
-                </summary>
-                <div className="mt-2 space-y-2 text-xs leading-snug text-muted-foreground">
-                  <p>
-                    Pessoas, contratos, obras e conexos entram em etapas separadas, e cada uma é
-                    gravada assim que termina. É o que permite carregar centenas de milhares de
-                    linhas sem travar o banco. Se algo falhar no meio,{" "}
-                    <strong>o que já entrou permanece</strong>: use o botão Desfazer na aba
-                    Auditoria para reverter a carga inteira.
-                  </p>
-                  {importResumo.inclusoesComId > 0 && (
-                    <p>
-                      Linhas com um ID que ainda não existe no sistema são incluídas com esse mesmo
-                      ID, o que preserva a numeração de origem numa carga histórica. A numeração
-                      automática continua depois do maior ID informado, para as próximas inclusões
-                      não caírem sobre esses números.
-                    </p>
-                  )}
-                  <p>
-                    Linhas sem ID viram conexos novos, com a numeração do sistema. Linhas com o ID
-                    de um conexo que existe alteram esse conexo.
-                  </p>
-                </div>
-              </details>
-
-              {importResumo.previa.length > 0 && (
-                <details className="mt-2 rounded-lg border bg-muted/20 px-3 py-2">
-                  <summary className="cursor-pointer select-none text-xs font-semibold">
-                    Prévia das primeiras linhas
-                  </summary>
-                  <div className="mt-2 max-h-48 overflow-auto rounded-lg border bg-background">
-                    {importResumo.previa.map((l) => (
-                      <div
-                        key={l.linha}
-                        className="flex gap-3 border-b px-3 py-1.5 text-xs last:border-0"
-                      >
-                        <span className="w-12 shrink-0 tabular-nums text-muted-foreground">
-                          L{l.linha}
-                        </span>
-                        <span className="w-20 shrink-0 text-muted-foreground">{l.origem}</span>
-                        <span className="flex-1 truncate font-medium">{l.produto}</span>
-                        <span className="flex-1 truncate text-muted-foreground">
-                          {l.participante}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </details>
-              )}
-            </div>
-          )}
-
-          <div>
-            {/* Rodapé (a etapa de layout tem o seu) */}
-            {etapaImport === "conferencia" && (
-              <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-6 py-4">
-                <p className="text-xs text-muted-foreground">
-                  {(() => {
-                    const criar =
-                      (importResumo?.inclusoes ?? 0) + (importResumo?.inclusoesComId ?? 0);
-                    const atualizar = importResumo?.atualizacoes ?? 0;
-                    const fora = importResumo?.ficaDeFora ?? 0;
-                    return (
-                      [
-                        criar
-                          ? `${criar.toLocaleString("pt-BR")} ${criar === 1 ? "inclusão" : "inclusões"}`
-                          : null,
-                        atualizar
-                          ? `${atualizar.toLocaleString("pt-BR")} ${atualizar === 1 ? "alteração" : "alterações"}`
-                          : null,
-                        fora
-                          ? `${fora.toLocaleString("pt-BR")} ${fora === 1 ? "linha fica" : "linhas ficam"} de fora`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ") || "nada a aplicar"
-                    );
-                  })()}
-                </p>
-                <div className="flex gap-2">
-                  <Button
-                    variant="ghost"
-                    onClick={() => void encerrarConferencia()}
-                    disabled={importApplying}
-                  >
-                    Cancelar
-                  </Button>
-                  {/* O botão libera com QUALQUER linha aplicável. São três formas,
-                    e esquecer uma delas trava a importação inteira: planilha só
-                    de atualizações tem `inclusoes === 0`, e carga histórica tem
-                    `inclusoes === 0` E `atualizacoes === 0`, porque toda linha
-                    traz um id que ainda não existe. */}
-                  <Button
-                    onClick={handleImportConfirm}
-                    disabled={
-                      importApplying ||
-                      !importResumo ||
-                      // Conferência prévia reprovou: nem oferece o botão.
-                      importResumo.bloqueios.length > 0 ||
-                      importResumo.inclusoes +
-                        importResumo.inclusoesComId +
-                        importResumo.atualizacoes ===
-                        0
-                    }
-                    className="min-w-[170px]"
-                  >
-                    {importApplying ? (
-                      <>
-                        <Loader2 className="mr-1 h-4 w-4 animate-spin" /> Aplicando…
-                      </>
-                    ) : (
-                      <>
-                        <CheckCircle2 className="mr-1 h-4 w-4" />
-                        {(() => {
-                          // O botão diz o que faz (1.1.12): quantos conexos entram
-                          // ou mudam. Antes era "Confirmar (n)", e o n não contava
-                          // as inclusões com ID da planilha.
-                          const n = importResumo
-                            ? importResumo.inclusoes +
-                              importResumo.inclusoesComId +
-                              importResumo.atualizacoes
-                            : 0;
-                          return n > 0
-                            ? `Importar ${n.toLocaleString("pt-BR")} ${n === 1 ? "conexo" : "conexos"}`
-                            : "Importar";
-                        })()}
-                      </>
-                    )}
-                  </Button>
-                </div>
-              </div>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
+      <DialogoImportacao
+        aberto={importDialogOpen}
+        resumo={importResumo}
+        etapa={etapaImport}
+        onEtapa={setEtapaImport}
+        aplicando={importApplying}
+        onEncerrar={() => void encerrarConferencia()}
+        onConfirmar={handleImportConfirm}
+      />
 
       {/* Motivo do estorno */}
       <Dialog open={estornoDialogOpen} onOpenChange={setEstornoDialogOpen}>
@@ -5116,449 +3925,5 @@ function ConexosPage() {
         </DialogContent>
       </Dialog>
     </div>
-  );
-}
-
-// ── ABA AUDITORIA ────────────────────────────────────────────────────────────
-// Componente próprio para que `useConexosAudit()` (e portanto o fetch da
-// auditoria) só rode quando a aba é aberta — o Radix desmonta abas inativas.
-/**
- * Por que uma carga não pode ser desfeita pela tela. `null` = pode.
- *
- * O servidor refaz estas checagens antes de agir — a tela pode estar com dado
- * velho, e desfazer é destrutivo e sem volta. Aqui elas existem para não
- * oferecer um botão que vai recusar.
- */
-function motivoParaNaoDesfazer(a: ConexoAudit): string | null {
-  if (a.tipo !== "IMPORTACAO" && a.tipo !== "ATUALIZACAO")
-    return "Só cargas de importação deixam rastro para desfazer.";
-  if (!a.importId)
-    return "Carga anterior ao registro do vínculo com a importação — não há rastro para desfazer.";
-  return null;
-}
-
-/** Nome de cada tipo de registro para o filtro e a coluna (1.1.12). */
-const TIPO_AUDITORIA: Record<NonNullable<ConexoAudit["tipo"]>, string> = {
-  GERACAO: "Geração",
-  IMPORTACAO: "Importação",
-  COMPLEMENTO: "Estorno / rateio",
-  ATUALIZACAO: "Alteração / exclusão",
-  NUMERACAO: "Numeração",
-};
-
-/** O login que a migração 026 deu aos registros sem usuário. */
-const SEM_REGISTRO = "(sem registro)";
-
-const PERIODOS_AUDITORIA: Array<{ valor: string; rotulo: string; dias: number | null }> = [
-  { valor: "todos", rotulo: "Todo o período", dias: null },
-  { valor: "1", rotulo: "Hoje", dias: 1 },
-  { valor: "7", rotulo: "Últimos 7 dias", dias: 7 },
-  { valor: "30", rotulo: "Últimos 30 dias", dias: 30 },
-  { valor: "90", rotulo: "Últimos 90 dias", dias: 90 },
-];
-
-function AuditoriaTab() {
-  const audit = useConexosAudit();
-  const [auditBusca, setAuditBusca] = useState("");
-  // Filtros por quem, tipo e período (1.1.12). Aplicados aqui, antes da
-  // grade: a lista já está inteira na memória (as 1.000 mais recentes).
-  const [filtroQuem, setFiltroQuem] = useState("todos");
-  const [filtroTipo, setFiltroTipo] = useState("todos");
-  const [filtroPeriodo, setFiltroPeriodo] = useState("todos");
-  const pessoasDaAuditoria = useMemo(
-    () =>
-      [...new Set(audit.map((a) => a.usuarioNome ?? a.usuario ?? "").filter(Boolean))].sort(
-        (a, b) => a.localeCompare(b, "pt-BR"),
-      ),
-    [audit],
-  );
-  const auditFiltrada = useMemo(() => {
-    const dias = PERIODOS_AUDITORIA.find((p) => p.valor === filtroPeriodo)?.dias ?? null;
-    let desde = 0;
-    if (dias !== null) {
-      const d = new Date();
-      d.setHours(0, 0, 0, 0);
-      d.setDate(d.getDate() - (dias - 1));
-      desde = d.getTime();
-    }
-    return audit.filter(
-      (a) =>
-        (filtroQuem === "todos" || (a.usuarioNome ?? a.usuario ?? "") === filtroQuem) &&
-        (filtroTipo === "todos" || a.tipo === filtroTipo) &&
-        (dias === null || new Date(a.criadoEm).getTime() >= desde),
-    );
-  }, [audit, filtroQuem, filtroTipo, filtroPeriodo]);
-  const [auditPageSize, setAuditPageSize] = useState(50);
-  const { has } = usePermissions();
-  const canImportar = has("conexos.importar");
-  const [desfazerAlvo, setDesfazerAlvo] = useState<ConexoAudit | null>(null);
-  const [desfazendo, setDesfazendo] = useState(false);
-
-  // Baixa a planilha guardada de uma carga. Desde a 1.1.15 vem como ARQUIVO
-  // pela rota `CAMINHO_PLANILHA_AUDITORIA`; antes vinha em base64 dentro de um
-  // JSON, ~33% maior e montado inteiro na memória dos dois lados.
-  const baixarArquivo = useCallback(async (a: ConexoAudit) => {
-    try {
-      const r = await fetch(`${CAMINHO_PLANILHA_AUDITORIA}?id=${encodeURIComponent(a.id)}`, {
-        credentials: "same-origin",
-      });
-      if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
-      const url = URL.createObjectURL(await r.blob());
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = a.arquivoNome || "carga.xlsx";
-      link.click();
-      URL.revokeObjectURL(url);
-    } catch (err) {
-      console.error("[auditoria] falha ao baixar planilha:", err);
-      toast.error(`Falha ao baixar a planilha: ${(err as Error).message}`);
-    }
-  }, []);
-
-  const auditColumns = useMemo<ColumnDef<ConexoAudit>[]>(
-    () => [
-      {
-        id: "quando",
-        header: "Quando",
-        type: "text",
-        accessor: (a) => a.criadoEm,
-        width: 160,
-        render: (a) => <span className="tabular-nums">{fmtDateTime(a.criadoEm)}</span>,
-      },
-      {
-        id: "quem",
-        header: "Quem",
-        type: "text",
-        accessor: (a) => a.usuarioNome ?? a.usuario ?? "",
-        width: 200,
-        // Registro anterior à 1.1.12: o nome não foi gravado e não volta.
-        render: (a) =>
-          a.usuario === SEM_REGISTRO ? (
-            <span
-              className="italic text-muted-foreground"
-              title="Registro anterior à versão 1.1.12, quando quem fez a operação não era gravado."
-            >
-              {a.usuarioNome}
-            </span>
-          ) : (
-            <span>{a.usuarioNome ?? a.usuario}</span>
-          ),
-      },
-      {
-        id: "tipo",
-        header: "Tipo",
-        type: "enum",
-        accessor: (a) => a.tipo ?? "",
-        width: 130,
-        enumOptions: ["GERACAO", "IMPORTACAO", "COMPLEMENTO", "ATUALIZACAO", "NUMERACAO"],
-        render: (a) => <span>{a.tipo ? TIPO_AUDITORIA[a.tipo] : ""}</span>,
-      },
-      {
-        id: "duracao",
-        header: "Duração",
-        type: "text",
-        accessor: (a) => a.duracaoMs ?? "",
-        width: 110,
-        render: (a) =>
-          a.duracaoMs == null ? (
-            // Carga anterior à migration 007, ou ação que não é importação
-            // (geração/complemento): não há tempo a mostrar, e exibir "0s"
-            // faria parecer instantâneo.
-            <span className="text-muted-foreground">—</span>
-          ) : (
-            <span className="tabular-nums">{fmtDuracao(a.duracaoMs)}</span>
-          ),
-      },
-      {
-        id: "quantidade",
-        header: "Qtd.",
-        type: "number",
-        accessor: (a) => a.quantidade,
-        width: 90,
-      },
-      {
-        id: "arquivo",
-        header: "Arquivo",
-        type: "text",
-        accessor: (a) => a.arquivoNome ?? "",
-        width: 240,
-        render: (a) => {
-          if (!a.arquivoNome) return <span className="text-muted-foreground">—</span>;
-          // O servidor diz se a planilha está guardada (1.1.15). Antes a tela
-          // deduzia pelo tamanho, e toda carga acima de 25 MB ficava sem link.
-          const temBlob = !!a.temArquivo;
-          return (
-            <span className="flex items-center gap-1.5">
-              {temBlob ? (
-                <button
-                  type="button"
-                  onClick={() => baixarArquivo(a)}
-                  title={`Baixar planilha da carga${a.arquivoHash ? `\nSHA-256: ${a.arquivoHash}` : ""}`}
-                  className="inline-flex items-center gap-1 text-primary hover:underline"
-                >
-                  <Download className="h-3.5 w-3.5 shrink-0" />
-                  <span className="max-w-[150px] truncate">{a.arquivoNome}</span>
-                </button>
-              ) : (
-                <span
-                  className="max-w-[150px] truncate"
-                  title={a.arquivoHash ? `SHA-256: ${a.arquivoHash}` : undefined}
-                >
-                  {a.arquivoNome}
-                </span>
-              )}
-              {a.arquivoTamanho ? (
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {fmtBytes(a.arquivoTamanho)}
-                </span>
-              ) : null}
-            </span>
-          );
-        },
-      },
-      {
-        id: "detalhes",
-        header: "Detalhes",
-        type: "text",
-        accessor: (a) => a.detalhes ?? "",
-        width: 460,
-      },
-      {
-        id: "desfazer",
-        header: "Desfazer",
-        type: "text",
-        accessor: (a) => (a.desfeitoEm ? "desfeita" : a.importId ? "disponível" : ""),
-        width: 210,
-        render: (a) => {
-          const motivo = motivoParaNaoDesfazer(a);
-          if (a.desfeitoEm) {
-            return (
-              <span className="text-xs text-muted-foreground">
-                Desfeita em {fmtDateTime(a.desfeitoEm)}
-                {a.desfeitoPor && a.desfeitoPor !== SEM_REGISTRO
-                  ? ` por ${a.desfeitoPorNome ?? a.desfeitoPor}`
-                  : ""}
-              </span>
-            );
-          }
-          if (!canImportar) return null;
-          if (motivo) {
-            return (
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span className="text-xs text-muted-foreground">indisponível</span>
-                  </TooltipTrigger>
-                  <TooltipContent className="max-w-xs">
-                    <p>{motivo}</p>
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
-            );
-          }
-          return (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 text-xs text-amber-700 hover:text-amber-800 dark:text-amber-400"
-              onClick={() => setDesfazerAlvo(a)}
-            >
-              <Undo2 className="mr-1 h-3.5 w-3.5" /> Desfazer
-            </Button>
-          );
-        },
-      },
-    ],
-    [baixarArquivo, canImportar],
-  );
-
-  return (
-    <>
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Busca na auditoria..."
-            value={auditBusca}
-            onChange={(e) => setAuditBusca(e.target.value)}
-            className="h-8 w-56 pl-7 text-sm"
-          />
-        </div>
-        <Select
-          value={auditPageSize === PAGE_SIZE_ALL ? "all" : String(auditPageSize)}
-          onValueChange={(v) => setAuditPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
-        >
-          <SelectTrigger className="h-8 w-28 text-sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {PAGE_SIZES.map((n) => (
-              <SelectItem key={n} value={String(n)}>
-                {n} / página
-              </SelectItem>
-            ))}
-            <SelectItem value="all">Todos</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select value={filtroQuem} onValueChange={setFiltroQuem}>
-          <SelectTrigger className="h-8 w-52 text-sm" aria-label="Filtrar por quem fez">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="todos">Quem: todos</SelectItem>
-            {pessoasDaAuditoria.map((p) => (
-              <SelectItem key={p} value={p}>
-                {p}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={filtroTipo} onValueChange={setFiltroTipo}>
-          <SelectTrigger className="h-8 w-48 text-sm" aria-label="Filtrar por tipo">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="todos">Tipo: todos</SelectItem>
-            {(Object.keys(TIPO_AUDITORIA) as Array<keyof typeof TIPO_AUDITORIA>).map((t) => (
-              <SelectItem key={t} value={t}>
-                {TIPO_AUDITORIA[t]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={filtroPeriodo} onValueChange={setFiltroPeriodo}>
-          <SelectTrigger className="h-8 w-40 text-sm" aria-label="Filtrar por período">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {PERIODOS_AUDITORIA.map((p) => (
-              <SelectItem key={p.valor} value={p.valor}>
-                {p.rotulo}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <span className="ml-auto text-xs text-muted-foreground">
-          Histórico de gerações, importações e alterações de conexos (1.000 mais recentes).
-        </span>
-      </div>
-
-      <AlertDialog
-        open={!!desfazerAlvo}
-        onOpenChange={(aberto) => {
-          if (!aberto && !desfazendo) setDesfazerAlvo(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Desfazer esta importação?</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-2 text-sm">
-                <p>
-                  A carga de{" "}
-                  <strong>{desfazerAlvo ? fmtDateTime(desfazerAlvo.criadoEm) : ""}</strong>
-                  {desfazerAlvo?.arquivoNome ? (
-                    <>
-                      , do arquivo <strong>{desfazerAlvo.arquivoNome}</strong>
-                    </>
-                  ) : null}
-                  , afetou{" "}
-                  <strong>
-                    {(desfazerAlvo?.quantidade ?? 0).toLocaleString("pt-BR")} conexo(s)
-                  </strong>
-                  .
-                </p>
-                <p>
-                  Serão <strong>apagados</strong> os registros que ela criou — conexos, obras,
-                  contratos, pessoas e tabelas auxiliares — e <strong>restaurados</strong> os
-                  valores anteriores dos campos que ela alterou.
-                </p>
-                {/* Alterar cadastro compartilhado alcança conexos que nunca
-                    estiveram na planilha; desfazer também. */}
-                <p className="text-amber-700 dark:text-amber-400">
-                  Se a carga alterou obra, contrato, pessoa ou função, o valor anterior volta para{" "}
-                  <strong>todos</strong> os conexos que compartilham esse cadastro, não só os da
-                  planilha. Não há como desfazer o desfazer.
-                </p>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={desfazendo}>Cancelar</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={desfazendo}
-              onClick={async (e) => {
-                e.preventDefault();
-                if (!desfazerAlvo) return;
-                setDesfazendo(true);
-                const tid = toast.loading("Desfazendo a importação…");
-                try {
-                  const r = await desfazerImportacao({ data: { auditId: desfazerAlvo.id } });
-                  toast.dismiss(tid);
-                  if (!r.ok) {
-                    toast.error(r.recusa ?? "Não foi possível desfazer esta carga.");
-                    return;
-                  }
-                  const partes = [
-                    r.conexos ? `${r.conexos.toLocaleString("pt-BR")} conexo(s)` : null,
-                    r.produtos ? `${r.produtos} obra(s)` : null,
-                    r.contratos ? `${r.contratos} contrato(s)` : null,
-                    r.pessoas ? `${r.pessoas} pessoa(s)` : null,
-                  ].filter(Boolean);
-                  toast.success(
-                    `Importação desfeita: ${partes.join(", ") || "nada a remover"}` +
-                      (r.camposRestaurados
-                        ? ` — ${r.camposRestaurados} campo(s) restaurado(s)`
-                        : ""),
-                    { duration: 12000 },
-                  );
-                  setDesfazerAlvo(null);
-                  // O desfazer removeu cadastros: o cache das telas deles fica
-                  // velho. Ver a mesma invalidação depois da importação.
-                  invalidarProdutos();
-                  invalidarPessoas();
-                  invalidarContratos();
-                  await reloadAudit();
-                } catch (err) {
-                  toast.dismiss(tid);
-                  console.error("[auditoria] falha ao desfazer:", err);
-                  toast.error("Falha ao desfazer a importação.");
-                } finally {
-                  setDesfazendo(false);
-                }
-              }}
-            >
-              {desfazendo ? (
-                <>
-                  <Loader2 className="mr-1 h-4 w-4 animate-spin" /> Desfazendo…
-                </>
-              ) : (
-                "Desfazer importação"
-              )}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {audit.length === 0 ? (
-        <div className="rounded-md border">
-          <EmptyState
-            icon={History}
-            title="Sem registros de auditoria"
-            description="Quando você gerar ou importar conexos, o histórico será exibido aqui."
-          />
-        </div>
-      ) : (
-        <DataTable<ConexoAudit>
-          gridId="conexos-auditoria"
-          rows={auditFiltrada}
-          columns={auditColumns}
-          search={auditBusca}
-          pageSize={auditPageSize}
-          getRowId={(a) => a.id}
-          fill
-        />
-      )}
-    </>
   );
 }

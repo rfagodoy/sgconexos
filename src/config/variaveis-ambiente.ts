@@ -220,6 +220,31 @@ export const VARIAVEIS: VariavelAmbiente[] = [
     grupo: "servidor",
     desdeVersao: "1.0.1",
   },
+  {
+    nome: "SG_BACKUP_DIAS",
+    obrigatoria: false,
+    padrao: "14",
+    descricao: "Quantos dias guardar os backups diários do banco.",
+    detalhe: [
+      'Usado pela tarefa agendada "SGConexos\\Backup diario" (02:00). Só apaga os',
+      "backups dela; o de antes de cada atualização e os do DBA ficam.",
+    ],
+    destinos: ["modelo-manual", "assistente", "complementar"],
+    grupo: "servidor",
+    desdeVersao: "1.2.0",
+  },
+  {
+    nome: "SG_BACKUP_DIR",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "D:\\Backups\\SGConexos",
+    comentada: true,
+    descricao: "Pasta do backup diário NO SERVIDOR DO SQL SERVER (padrão: a da instância).",
+    detalhe: ["A conta do serviço do SQL Server precisa poder gravar nela."],
+    destinos: ["modelo-manual"],
+    grupo: "servidor",
+    desdeVersao: "1.2.0",
+  },
 
   // ─── SMTP ─────────────────────────────────────────────────────────────────
   {

@@ -9,7 +9,7 @@
  */
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { exigirPermissao } from "@/lib/auth/sessao";
+import { exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
 
 export const obterNumeracao = createServerFn({ method: "GET" }).handler(async () => {
   await exigirPermissao("administracao.acessar");
@@ -23,7 +23,7 @@ export const realinharNumeracao = createServerFn({ method: "POST" }).handler(asy
   try {
     return await realinharContador({ login: s.login, nome: s.nome });
   } catch (e) {
-    if (e instanceof RecusaNumeracao) throw new Error(e.message);
+    if (e instanceof RecusaNumeracao) throw new ErroHttp(409, e.message);
     throw e;
   }
 });
@@ -38,7 +38,7 @@ export const reiniciarNumeracaoConexos = createServerFn({ method: "POST" })
     try {
       return await reiniciarNumeracao({ login: s.login, nome: s.nome });
     } catch (e) {
-      if (e instanceof RecusaNumeracao) throw new Error(e.message);
+      if (e instanceof RecusaNumeracao) throw new ErroHttp(409, e.message);
       throw e;
     }
   });
