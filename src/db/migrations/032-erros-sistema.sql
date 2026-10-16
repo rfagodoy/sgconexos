@@ -1,5 +1,5 @@
 /* ============================================================================
-   Migração 030 — Registro de erros do sistema (1.2, issue #31)
+   Migração 032 — Registro de erros do sistema (1.2, issue #31)
    ----------------------------------------------------------------------------
    Até a 1.1.14 um erro inesperado no servidor ia só para o arquivo de log do
    serviço (`logs/sgconexos-AAAA-MM-DD.log`), na máquina do cliente. Descobrir

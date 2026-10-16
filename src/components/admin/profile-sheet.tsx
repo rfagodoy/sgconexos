@@ -193,6 +193,14 @@ const CONEXOS_PERMS: { perm: Permissao; label: string; description: string }[] =
     label: "Gerenciar colunas",
     description: "Adicionar, remover e reordenar colunas da tabela",
   },
+  {
+    // 1.1.15. Só lê, mas mostra os valores da base inteira lado a lado com o
+    // SharePoint — por isso nasce só no Administrador (migração 031).
+    perm: "conexos.conferir_sharepoint",
+    label: "Conferir com o SharePoint",
+    description:
+      "Comparar a planilha do SharePoint com os conexos e ver o motivo de cada diferença",
+  },
 ];
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────

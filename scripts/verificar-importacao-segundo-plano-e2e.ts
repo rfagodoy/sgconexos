@@ -166,25 +166,24 @@ async function main() {
     await page.getByRole("button", { name: /^Importar .* conexos?$/ }).click();
     const fases = new Set<string>();
     let viuContagem = false;
+    // Desde a 1.1.15 o diálogo fecha ao aplicar e o andamento aparece no
+    // cartão flutuante: a etapa em curso é a linha em destaque da lista, com a
+    // contagem "· 12.000 de 25.000" quando a etapa conta linhas.
+    const cartao = page.locator('section[role="status"]');
+    const fim = (t: RegExp) => cartao.filter({ hasText: t }).count();
     for (;;) {
-      if (await page.getByText(/Importação concluída/).count()) break;
-      if (await page.getByText(/importação foi interrompida/).count()) break;
+      if (await fim(/Importação concluída/)) break;
+      if (await fim(/Importação interrompida/)) break;
       if (Date.now() - t0 > 30 * 60_000) throw new Error("a importação não terminou em 30 min");
-      const barra = page.locator("div.border-t span", { hasText: "…" }).first();
-      // A barra some quando a importação termina, e pode sumir ENTRE o count()
-      // e a leitura: sem o prazo curto, o innerText esperava 30 s por ela e
-      // derrubava o teste no exato momento em que a carga dava certo.
-      const texto = (await barra.count())
-        ? (
-            await barra
-              .locator("xpath=..")
-              .innerText({ timeout: 2000 })
-              .catch(() => "")
-          ).replace(/\s+/g, " ")
+      const atual = cartao.locator("li.font-medium").first();
+      // A lista some quando a importação termina, e pode sumir ENTRE o count()
+      // e a leitura: o prazo curto evita esperar 30 s por ela.
+      const texto = (await atual.count())
+        ? (await atual.innerText({ timeout: 2000 }).catch(() => "")).replace(/\s+/g, " ")
         : "";
       if (texto) {
-        fases.add(texto.split("…")[0].trim());
-        if (/\d+ \/ \d+/.test(texto) && /Criando conexos/.test(texto)) {
+        fases.add(texto.split("·")[0].trim());
+        if (/\d de \d/.test(texto) && /Criando conexos/.test(texto)) {
           if (!viuContagem)
             await page.screenshot({ path: `${process.env.TEMP ?? "."}/e2e-1-1-13-andamento.png` });
           viuContagem = true;
@@ -193,7 +192,7 @@ async function main() {
       await page.waitForTimeout(1000);
     }
     const seg = ((Date.now() - t0) / 1000).toFixed(0);
-    const ok = (await page.getByText(/Importação concluída/).count()) > 0;
+    const ok = (await fim(/Importação concluída/)) > 0;
     diga(ok, "terminou com sucesso", `${seg} s`);
     diga(fases.size >= 3, "a tela mostrou as fases", [...fases].join(" → "));
     diga(viuContagem, "e a contagem de linhas na criação dos conexos");

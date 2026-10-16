@@ -264,110 +264,154 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }): Promise<ResumoImportacao> => {
     const s = await exigirPermissao("conexos.importar");
-    const { writeFile, unlink, mkdtemp } = await import("node:fs/promises");
-    const { join } = await import("node:path");
-    const { tmpdir } = await import("node:os");
-    const { createHash } = await import("node:crypto");
-    const { lerPlanilhaParaStaging } = await import("./import-streaming");
-
     const arquivo = data.get("arquivo");
     if (!arquivo || typeof arquivo === "string") {
       throw new ErroHttp(400, "Arquivo não recebido.");
     }
     const bytes = Buffer.from(await arquivo.arrayBuffer());
-    const nome = (arquivo as File).name || "carga.xlsx";
-    const hash = createHash("sha256").update(bytes).digest("hex");
+    return receberPlanilha(s, (arquivo as File).name || "carga.xlsx", bytes);
+  });
 
-    const importId = novoImportId();
+/**
+ * O corpo do envio, comum ao server function acima e à rota
+ * `CAMINHO_ENVIO_PLANILHA` (1.1.15), que é por onde a tela envia desde então:
+ * um server function não deixa o navegador medir quanto do arquivo já subiu, e
+ * 35 MB levam tempo suficiente para a pessoa achar que travou.
+ */
+export async function receberPlanilha(
+  s: { login: string; nome?: string | null },
+  nome: string,
+  bytes: Buffer,
+): Promise<ResumoImportacao> {
+  const { writeFile, unlink, mkdtemp } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { createHash } = await import("node:crypto");
+  const { lerPlanilhaParaStaging } = await import("./import-streaming");
 
-    // ── AQUISIÇÃO DA TRAVA ────────────────────────────────────────────────
-    //
-    // Numa instrução só, e não "consultar e depois inserir": dois envios
-    // simultâneos passariam juntos pelo SELECT e ambos inseririam. O
-    // `NOT EXISTS` com `UPDLOCK, HOLDLOCK` faz o SQL Server segurar a faixa
-    // conferida até o fim da instrução, então o segundo espera o primeiro e
-    // encontra a trava já tomada. Zero linhas inseridas = perdeu a corrida.
-    //
-    // `usuario`/`usuario_nome` saem da SESSÃO, não do cliente: é o nome que a
-    // tela dos outros vai exibir, e identidade vinda do navegador não serve
-    // para isso.
-    const tomou = await execute(
-      `insert into conexos_import
+  const hash = createHash("sha256").update(bytes).digest("hex");
+
+  const importId = novoImportId();
+
+  // ── AQUISIÇÃO DA TRAVA ────────────────────────────────────────────────
+  //
+  // Numa instrução só, e não "consultar e depois inserir": dois envios
+  // simultâneos passariam juntos pelo SELECT e ambos inseririam. O
+  // `NOT EXISTS` com `UPDLOCK, HOLDLOCK` faz o SQL Server segurar a faixa
+  // conferida até o fim da instrução, então o segundo espera o primeiro e
+  // encontra a trava já tomada. Zero linhas inseridas = perdeu a corrida.
+  //
+  // `usuario`/`usuario_nome` saem da SESSÃO, não do cliente: é o nome que a
+  // tela dos outros vai exibir, e identidade vinda do navegador não serve
+  // para isso.
+  const tomou = await execute(
+    `insert into conexos_import
          (id, arquivo_nome, arquivo_tamanho, arquivo_hash, status, usuario, usuario_nome, trava_ate)
        select @p0, @p1, @p2, @p3, 'LENDO', @p4, @p5,
               dateadd(minute, ${TRAVA_MINUTOS}, sysdatetimeoffset())
         where not exists (
               select 1 from conexos_import with (updlock, holdlock)
                where ${TRAVA_VIVA})`,
-      [importId, nome.slice(0, 400), bytes.length, hash, s.login, s.nome],
-    );
-    if (tomou === 0) {
-      // Perdeu a corrida. Devolve a recusa como `erro` — o mesmo campo que a
-      // tela já sabe mostrar — com `importId` vazio, porque nenhuma carga
-      // chegou a existir e não há staging para cancelar.
-      return { ...RESUMO_VAZIO, importId: "", erro: textoDaTrava(await lerTrava()) };
-    }
-    await avisarImportacaoMudou();
+    [importId, nome.slice(0, 400), bytes.length, hash, s.login, s.nome],
+  );
+  if (tomou === 0) {
+    // Perdeu a corrida. Devolve a recusa como `erro` — o mesmo campo que a
+    // tela já sabe mostrar — com `importId` vazio, porque nenhuma carga
+    // chegou a existir e não há staging para cancelar.
+    return { ...RESUMO_VAZIO, importId: "", erro: textoDaTrava(await lerTrava()) };
+  }
+  await avisarImportacaoMudou();
 
-    // O ExcelJS em streaming lê de um caminho no disco; gravar o temporário
-    // evita manter o arquivo inteiro em memória durante toda a leitura.
-    const dir = await mkdtemp(join(tmpdir(), "sgconexos-import-"));
-    const caminho = join(dir, "carga.xlsx");
-    await writeFile(caminho, bytes);
+  // Quem toma a trava sabe que nenhuma outra carga está viva: as que não
+  // passaram da conferência foram abandonadas, e a planilha guardada delas
+  // (migração 030, dezenas de MB cada) não vai para Auditoria nenhuma.
+  await execute(
+    `delete a from conexos_import_arquivo a
+       join conexos_import i on i.id = a.import_id
+      where i.id <> @p0 and i.status in ('LENDO', 'PRONTA', 'ERRO')`,
+    [importId],
+  ).catch((e) => console.error("[import] limpeza de planilhas abandonadas:", e));
 
-    const tLeitura = Date.now();
-    try {
-      const r = await lerPlanilhaParaStaging(caminho, importId);
-      if (r.erro) {
-        // Solta a trava: a leitura nem chegou ao staging, nada foi gravado, e
-        // segurar o sistema por causa de uma planilha fora do formato seria
-        // castigo sem motivo.
-        await execute(
-          `update conexos_import set status = 'ERRO', mensagem = @p1, trava_ate = null where id = @p0`,
-          [importId, r.erro.slice(0, 400)],
-        );
-        await avisarImportacaoMudou();
-        return {
-          importId,
-          totalLinhas: 0,
-          inclusoes: 0,
-          atualizacoes: 0,
-          inclusoesComId: 0,
-          ficaDeFora: 0,
-          produtosNovos: 0,
-          pessoasNovas: 0,
-          pendencias: [],
-          totalPendencias: 0,
-          atualizacoesPedidas: 0,
-          previa: [],
-          layout: null,
-          // A leitura nem chegou ao staging: não há o que conferir, e o `erro`
-          // acima já é a mensagem que a tela mostra.
-          bloqueios: [],
-          avisos: [],
-          inconsistencias: [],
-          erro: r.erro,
-        };
-      }
-      // A duração da LEITURA fica guardada para a aplicação somá-la depois. O
-      // tempo entre as duas fases é do usuário revisando o diálogo e não entra.
-      await execute(
-        `update conexos_import set status = 'PRONTA', leitura_ms = @p1 where id = @p0`,
-        [importId, Date.now() - tLeitura],
-      );
-      return await montarResumo(importId);
-    } catch (err) {
-      // Idem: a leitura estourou, nada foi gravado, a trava sai junto.
+  // O ExcelJS em streaming lê de um caminho no disco; gravar o temporário
+  // evita manter o arquivo inteiro em memória durante toda a leitura.
+  const dir = await mkdtemp(join(tmpdir(), "sgconexos-import-"));
+  const caminho = join(dir, "carga.xlsx");
+  await writeFile(caminho, bytes);
+
+  const tLeitura = Date.now();
+  try {
+    const r = await lerPlanilhaParaStaging(caminho, importId);
+    if (r.erro) {
+      // Solta a trava: a leitura nem chegou ao staging, nada foi gravado, e
+      // segurar o sistema por causa de uma planilha fora do formato seria
+      // castigo sem motivo.
       await execute(
         `update conexos_import set status = 'ERRO', mensagem = @p1, trava_ate = null where id = @p0`,
-        [importId, String((err as Error).message ?? err).slice(0, 400)],
+        [importId, r.erro.slice(0, 400)],
       );
       await avisarImportacaoMudou();
-      throw err;
-    } finally {
-      await unlink(caminho).catch(() => {});
+      return {
+        importId,
+        totalLinhas: 0,
+        inclusoes: 0,
+        atualizacoes: 0,
+        inclusoesComId: 0,
+        ficaDeFora: 0,
+        produtosNovos: 0,
+        pessoasNovas: 0,
+        pendencias: [],
+        totalPendencias: 0,
+        atualizacoesPedidas: 0,
+        previa: [],
+        layout: null,
+        // A leitura nem chegou ao staging: não há o que conferir, e o `erro`
+        // acima já é a mensagem que a tela mostra.
+        bloqueios: [],
+        avisos: [],
+        inconsistencias: [],
+        erro: r.erro,
+      };
     }
-  });
+    // A duração da LEITURA fica guardada para a aplicação somá-la depois. O
+    // tempo entre as duas fases é do usuário revisando o diálogo e não entra.
+    // A planilha fica guardada pelo SERVIDOR (1.1.15, migração 030), com os
+    // bytes que já chegaram: até a 1.1.14 o navegador a reenviava no fim da
+    // aplicação, só até 25 MB e só se a aba continuasse aberta. Ela passa
+    // para a Auditoria quando a aplicação começa (`aplicarImportacao`).
+    await guardarPlanilhaDaCarga(importId, bytes);
+    await execute(
+      `update conexos_import set status = 'PRONTA', leitura_ms = @p1, andamento = null
+          where id = @p0`,
+      [importId, Date.now() - tLeitura],
+    );
+    return await montarResumo(importId);
+  } catch (err) {
+    // Idem: a leitura estourou, nada foi gravado, a trava sai junto.
+    await execute(
+      `update conexos_import set status = 'ERRO', mensagem = @p1, trava_ate = null where id = @p0`,
+      [importId, String((err as Error).message ?? err).slice(0, 400)],
+    );
+    await avisarImportacaoMudou();
+    throw err;
+  } finally {
+    await unlink(caminho).catch(() => {});
+  }
+}
+
+/** Grava os bytes da planilha ligados à carga (ver migração 030). */
+async function guardarPlanilhaDaCarga(importId: string, bytes: Buffer): Promise<void> {
+  const { getPool, sql } = await import("@/db/client");
+  const pool = await getPool();
+  await pool
+    .request()
+    .input("id", sql.NVarChar(40), importId)
+    .input("conteudo", sql.VarBinary(sql.MAX), bytes)
+    .query(
+      `insert into conexos_import_arquivo (import_id, conteudo)
+       select @id, @conteudo
+        where not exists (select 1 from conexos_import_arquivo where import_id = @id)`,
+    );
+}
 
 /**
  * Monta o resumo a partir do staging — tudo por agregação em SQL, sem trazer
@@ -482,7 +526,7 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
 
 export interface ResultadoAplicacao {
   ok: boolean;
-  /** Id do log de auditoria criado (para anexar a planilha depois). */
+  /** Id do log de auditoria criado (a planilha já vai junto, desde a 1.1.15). */
   auditId?: string;
   conexos: number;
   pessoas: number;
@@ -625,6 +669,23 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
         data.importId,
       ],
     );
+
+    // A planilha guardada no envio passa para a Auditoria AGORA (1.1.15), e
+    // o link de download existe enquanto a carga ainda roda — e continua lá se
+    // ela cair no meio. Falhar aqui não impede a carga: perde-se o anexo, não
+    // o dado.
+    try {
+      await execute(
+        `insert into conexos_audit_arquivo (audit_id, conteudo)
+         select @p0, conteudo from conexos_import_arquivo
+          where import_id = @p1
+            and not exists (select 1 from conexos_audit_arquivo where audit_id = @p0);
+         delete from conexos_import_arquivo where import_id = @p1;`,
+        [auditId, data.importId],
+      );
+    } catch (e) {
+      console.error(`[import] planilha de ${data.importId} não foi anexada à auditoria:`, e);
+    }
 
     // Em SEGUNDO PLANO (1.1.13): o botão só dispara, e a tela acompanha por
     // `andamentoImportacao`. Até a 1.1.12 a aplicação inteira cabia nesta

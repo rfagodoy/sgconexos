@@ -1,6 +1,7 @@
 /**
  * Diálogo da importação: a etapa "Layout da planilha" (1.1.14), a
- * conferência e o andamento da aplicação.
+ * conferência e o botão de aplicar. O andamento da aplicação saiu daqui na
+ * 1.1.15: o diálogo fecha ao aplicar e quem importou acompanha pelo cartão.
  *
  * Saiu de `_app.conexos.tsx` na 1.2 (issue #30). Só desenha: o estado (o
  * resumo, a etapa, a trava) e as ações (aplicar, cancelar) continuam na tela,
@@ -28,7 +29,6 @@ export function DialogoImportacao({
   etapa,
   onEtapa,
   aplicando,
-  andamento,
   onEncerrar,
   onConfirmar,
 }: {
@@ -37,8 +37,6 @@ export function DialogoImportacao({
   etapa: EtapaImportacao;
   onEtapa: (e: EtapaImportacao) => void;
   aplicando: boolean;
-  /** Fase e linhas gravadas, enquanto a aplicação roda no servidor. */
-  andamento: { fase: string; done: number; total: number } | null;
   /** Toda saída (X, Cancelar): cancela a carga e solta a trava. */
   onEncerrar: () => void;
   onConfirmar: () => void;
@@ -292,34 +290,6 @@ export function DialogoImportacao({
         )}
 
         <div>
-          {/* Barra de progresso (durante a gravação em massa) */}
-          {aplicando && andamento && (
-            <div className="shrink-0 border-t px-6 py-3">
-              <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="flex items-center gap-1.5 font-medium text-foreground">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" /> {andamento.fase}…
-                </span>
-                <span className="tabular-nums text-muted-foreground">
-                  {andamento.total > 0
-                    ? `${andamento.done.toLocaleString("pt-BR")} / ` +
-                      `${andamento.total.toLocaleString("pt-BR")} ` +
-                      `(${Math.round((andamento.done / andamento.total) * 100)}%)`
-                    : andamento.done > 0
-                      ? `${andamento.done.toLocaleString("pt-BR")} linha(s)`
-                      : ""}
-                </span>
-              </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                <div
-                  className="h-full rounded-full bg-primary transition-all duration-300"
-                  style={{
-                    width: `${andamento.total > 0 ? Math.round((andamento.done / andamento.total) * 100) : 0}%`,
-                  }}
-                />
-              </div>
-            </div>
-          )}
-
           {/* Rodapé (a etapa de layout tem o seu) */}
           {etapa === "conferencia" && (
             <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-6 py-4">

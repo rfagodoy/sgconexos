@@ -4,6 +4,8 @@ import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
 import { responderEventos } from "./lib/eventos/rota";
 import { responderPlanilhaInconsistencias } from "./lib/conexos/rota-inconsistencias";
+import { responderPlanilha } from "./lib/conexos/rota-planilha";
+import { responderConferencia } from "./lib/conexos/conferencia/rota";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -150,6 +152,16 @@ export default {
       // vem zipada: passar pelo roteador a faria um valor serializado inteiro.
       const planilha = await responderPlanilhaInconsistencias(request);
       if (planilha) return planilha;
+
+      // Envio da planilha da importação e download da planilha guardada na
+      // Auditoria (1.1.15): o arquivo cru nos dois sentidos, sem passar por
+      // um valor serializado.
+      const arquivo = await responderPlanilha(request);
+      if (arquivo) return arquivo;
+
+      // Conferência com o SharePoint (1.1.15): envio da planilha e downloads.
+      const conferencia = await responderConferencia(request);
+      if (conferencia) return conferencia;
 
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);

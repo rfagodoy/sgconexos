@@ -11,7 +11,7 @@ import { toast } from "@/lib/toast";
 import { usePermissions } from "@/lib/auth/permissions";
 import { useConexosAudit, reloadAudit } from "@/lib/conexos/store";
 import type { ConexoAudit } from "@/lib/conexos/types";
-import { getConexoAuditArquivo } from "@/lib/conexos/actions";
+import { CAMINHO_PLANILHA_AUDITORIA } from "@/lib/conexos/protocolo-planilha";
 import { desfazerImportacao } from "@/lib/conexos/import-actions";
 import { invalidarProdutos } from "@/lib/produtos/store";
 import { invalidarPessoas } from "@/lib/pessoas/store";
@@ -65,18 +65,6 @@ function fmtBytes(n?: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
-}
-
-// Acima deste tamanho o conteúdo da planilha NÃO é guardado (só nome+hash) —
-// evita estourar o corpo do POST e inchar o banco. Ajuste conforme necessário.
-const CARGA_ARQUIVO_CAP_BYTES = 25 * 1024 * 1024;
-
-/** base64 → Blob para disparar o download do arquivo guardado na auditoria. */
-function base64ToBlob(b64: string, type: string): Blob {
-  const binary = atob(b64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return new Blob([bytes], { type });
 }
 
 // ── ABA AUDITORIA ────────────────────────────────────────────────────────────
@@ -154,27 +142,24 @@ export function AuditoriaTab() {
   const [desfazerAlvo, setDesfazerAlvo] = useState<ConexoAudit | null>(null);
   const [desfazendo, setDesfazendo] = useState(false);
 
-  // Baixa a planilha guardada de uma carga (blob no banco → download local).
+  // Baixa a planilha guardada de uma carga. Desde a 1.1.15 vem como ARQUIVO
+  // pela rota `CAMINHO_PLANILHA_AUDITORIA`; antes vinha em base64 dentro de um
+  // JSON, ~33% maior e montado inteiro na memória dos dois lados.
   const baixarArquivo = useCallback(async (a: ConexoAudit) => {
     try {
-      const res = await getConexoAuditArquivo({ data: { auditId: a.id } });
-      if (!res) {
-        toast.error("Planilha não encontrada para este registro.");
-        return;
-      }
-      const blob = base64ToBlob(
-        res.conteudoBase64,
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      );
-      const url = URL.createObjectURL(blob);
+      const r = await fetch(`${CAMINHO_PLANILHA_AUDITORIA}?id=${encodeURIComponent(a.id)}`, {
+        credentials: "same-origin",
+      });
+      if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+      const url = URL.createObjectURL(await r.blob());
       const link = document.createElement("a");
       link.href = url;
-      link.download = res.nome || a.arquivoNome || "carga.xlsx";
+      link.download = a.arquivoNome || "carga.xlsx";
       link.click();
       URL.revokeObjectURL(url);
     } catch (err) {
       console.error("[auditoria] falha ao baixar planilha:", err);
-      toast.error("Falha ao baixar a planilha.");
+      toast.error(`Falha ao baixar a planilha: ${(err as Error).message}`);
     }
   }, []);
 
@@ -247,8 +232,9 @@ export function AuditoriaTab() {
         width: 240,
         render: (a) => {
           if (!a.arquivoNome) return <span className="text-muted-foreground">—</span>;
-          const temBlob =
-            !!a.arquivoHash && (a.arquivoTamanho ?? Infinity) <= CARGA_ARQUIVO_CAP_BYTES;
+          // O servidor diz se a planilha está guardada (1.1.15). Antes a tela
+          // deduzia pelo tamanho, e toda carga acima de 25 MB ficava sem link.
+          const temBlob = !!a.temArquivo;
           return (
             <span className="flex items-center gap-1.5">
               {temBlob ? (

@@ -743,7 +743,7 @@ CREATE INDEX ix_cia_registro ON conexos_import_alteracoes (tabela, registro_id, 
 
 
 /* Registro de erros inesperados do servidor, consultado em Administração ›
-   Erros. Ver migrations/030-erros-sistema.sql. */
+   Erros. Ver migrations/032-erros-sistema.sql. */
 CREATE TABLE erros_sistema (
   id        BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT pk_erros_sistema PRIMARY KEY,
   quando    DATETIMEOFFSET NOT NULL CONSTRAINT df_erros_sistema_quando DEFAULT SYSDATETIMEOFFSET(),

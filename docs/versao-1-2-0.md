@@ -6,9 +6,9 @@
 |---|---|
 | Versão | 1.2.0 |
 | Data | 15 de outubro de 2026 |
-| Substitui | 1.1.14 |
+| Substitui | 1.1.15 |
 | Instalador | sgconexos-setup-1.2.0.exe |
-| Migração de banco | Sim: 030. Cria a tabela do registro de erros. É rápida e não mexe nos dados. O instalador faz backup do banco antes. |
+| Migração de banco | Sim: 032. Cria a tabela do registro de erros. É rápida e não mexe nos dados. O instalador faz backup do banco antes. |
 | Recálculo depois da atualização | Não. |
 | Assinatura digital | Não. O Windows exibirá o aviso do SmartScreen. O instalador já está pronto para ser assinado quando houver um certificado. |
 
@@ -67,16 +67,16 @@ Esta versão não muda o uso das telas. Ela traz o registro de erros na Administ
 ## Como atualizar
 
 1. Copie o arquivo sgconexos-setup-1.2.0.exe para o servidor.
-2. Confirme que a versão instalada é a 1.1.14 (ou anterior).
+2. Confirme que a versão instalada é a 1.1.15 (ou anterior).
 3. Confirme que ninguém está com uma importação em conferência ou sendo aplicada.
 4. Execute o instalador. O Windows exibirá o aviso do SmartScreen, porque o arquivo não é assinado. Escolha "Mais informações" e depois "Executar assim mesmo".
 5. Siga o assistente. São três cliques.
-6. O instalador para o serviço, faz o backup do banco, substitui os arquivos, aplica a migração 030, agenda o backup diário e sobe o serviço novamente.
+6. O instalador para o serviço, faz o backup do banco, substitui os arquivos, aplica a migração 032, agenda o backup diário e sobe o serviço novamente.
 7. Confirme, ao final, que o rodapé do sistema exibe "Versão 1.2.0".
 
 **Janela recomendada:** fora do horário de uso, porque o serviço fica indisponível durante a troca.
 
-Quem ainda estiver na 1.1.13 ou anterior recebe, nesta mesma atualização, as mudanças das versões intermediárias, descritas nas notas de cada uma.
+Quem ainda estiver na 1.1.14 ou anterior recebe, nesta mesma atualização, as mudanças das versões intermediárias, descritas nas notas de cada uma. Vindo da 1.1.14, o instalador aplica também as migrações 030 e 031, da 1.1.15.
 
 ---
 

@@ -1,0 +1,140 @@
+/**
+ * As rotas da Conferência com o SharePoint (1.1.15), fora do roteador do
+ * framework como `rota-planilha.ts` e `rota-inconsistencias.ts`:
+ *
+ *   - ENVIO: o corpo é a planilha crua (a tela mede o envio pelo
+ *     `XMLHttpRequest`). O arquivo vai para um temporário, a conferência nasce
+ *     e roda em segundo plano; a resposta é só o id.
+ *   - PLANILHA: a de ajustes (inteira ou de um motivo) ou a já corrigida.
+ *
+ * A planilha do SharePoint NÃO é guardada no banco (decisão de 15/10): fica no
+ * temporário só enquanto a conferência roda.
+ */
+import { createReadStream } from "node:fs";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { createHash } from "node:crypto";
+import { COOKIE_SESSAO, sessaoPorToken } from "@/lib/auth/sessao";
+import { lerCookie } from "@/lib/eventos/rota";
+import {
+  CAB_IMPORT,
+  CAB_NOME,
+  CAMINHO_ENVIO_CONFERENCIA,
+  CAMINHO_PLANILHA_CONFERENCIA,
+} from "./protocolo";
+
+const texto = (status: number, mensagem: string) =>
+  new Response(mensagem, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
+
+const PERMISSAO = "conexos.conferir_sharepoint";
+
+/** Uma conferência parada há mais que isto não segura as outras. */
+const PRAZO_EM_ANDAMENTO_HORAS = 6;
+
+export async function responderConferencia(request: Request): Promise<Response | null> {
+  const url = new URL(request.url);
+  if (url.pathname !== CAMINHO_ENVIO_CONFERENCIA && url.pathname !== CAMINHO_PLANILHA_CONFERENCIA)
+    return null;
+  const sessao = await sessaoPorToken(lerCookie(request.headers.get("cookie"), COOKIE_SESSAO));
+  if (!sessao) return texto(401, "Sessão expirada ou inexistente. Entre novamente.");
+  if (!sessao.permissoes.has(PERMISSAO))
+    return texto(403, "Sem permissão para esta operação (requer conferir com o SharePoint).");
+  const { execute, queryOne } = await import("@/db/client");
+
+  if (url.pathname === CAMINHO_ENVIO_CONFERENCIA) {
+    if (request.method !== "POST") return texto(405, "Método não permitido.");
+    // Uma por vez: são 165 mil linhas lidas e milhares de conexos recalculados.
+    const rodando = await queryOne<{ usuario_nome: string | null }>(
+      `select top 1 coalesce(usuario_nome, usuario) as usuario_nome from conferencias
+        where status in ('LENDO', 'COMPARANDO')
+          and criado_em > dateadd(hour, -${PRAZO_EM_ANDAMENTO_HORAS}, sysdatetimeoffset())`,
+    );
+    if (rodando)
+      return texto(
+        409,
+        `Já há uma conferência em andamento (${rodando.usuario_nome ?? "outro usuário"}). Aguarde ela terminar.`,
+      );
+    let nome = "sharepoint.xlsx";
+    try {
+      nome = decodeURIComponent(request.headers.get(CAB_NOME) ?? "") || nome;
+    } catch {
+      // nome malformado: fica o padrão
+    }
+    if (!/\.xlsx$/i.test(nome))
+      return texto(
+        400,
+        `"${nome}" não é um arquivo .xlsx. Abra a planilha no Excel e use Salvar como → Pasta de Trabalho do Excel (.xlsx).`,
+      );
+    const importId = request.headers.get(CAB_IMPORT) || null;
+    if (importId) {
+      const ok = await queryOne<{ n: number }>(
+        `select count(*) as n from conexos_audit where import_id = @p0 and desfeito_em is null`,
+        [importId],
+      );
+      if (!Number(ok?.n))
+        return texto(400, "A importação escolhida não existe mais ou foi desfeita.");
+    }
+    const bytes = Buffer.from(await request.arrayBuffer());
+    if (!bytes.length) return texto(400, "Arquivo não recebido.");
+    const pasta = await mkdtemp(join(tmpdir(), "sgconexos-conferencia-"));
+    const caminho = join(pasta, "sharepoint.xlsx");
+    await writeFile(caminho, bytes);
+    const id = `conf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    await execute(
+      `insert into conferencias
+         (id, usuario, usuario_nome, arquivo_nome, arquivo_tamanho, arquivo_hash, alcance, import_id, status, arquivo_tmp)
+       values (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, 'LENDO', @p8)`,
+      [
+        id,
+        sessao.login,
+        sessao.nome || sessao.login,
+        nome.slice(0, 400),
+        bytes.length,
+        createHash("sha256").update(bytes).digest("hex"),
+        importId ? "CARGA" : "BASE",
+        importId,
+        caminho,
+      ],
+    );
+    const { executarConferencia } = await import("./execucao");
+    void executarConferencia(id);
+    return new Response(JSON.stringify({ id }), {
+      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+    });
+  }
+
+  // ── Planilha ──────────────────────────────────────────────────────────────
+  if (request.method !== "GET") return texto(405, "Método não permitido.");
+  const id = url.searchParams.get("id") ?? "";
+  const motivo = url.searchParams.get("motivo") || undefined;
+  const corrigida = url.searchParams.get("modo") === "corrigida";
+  if (!id) return texto(400, "Conferência não informada.");
+  if (corrigida && !motivo) return texto(400, "Motivo não informado.");
+  const pasta = await mkdtemp(join(tmpdir(), "sgconexos-conferencia-xlsx-"));
+  const apagar = () => rm(pasta, { recursive: true, force: true }).catch(() => {});
+  try {
+    const { gravarPlanilhaAjustes, gravarPlanilhaCorrigida } = await import("./planilha");
+    const destino = join(pasta, "planilha.xlsx");
+    const r = corrigida
+      ? await gravarPlanilhaCorrigida(id, motivo!, destino)
+      : await gravarPlanilhaAjustes(id, destino, motivo);
+    const leitura = createReadStream(destino);
+    leitura.on("close", apagar);
+    request.signal.addEventListener("abort", () => leitura.destroy());
+    return new Response(Readable.toWeb(leitura) as ReadableStream<Uint8Array>, {
+      headers: {
+        "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "content-length": String((await stat(destino)).size),
+        "content-disposition": `attachment; filename="conferencia.xlsx"; filename*=UTF-8''${encodeURIComponent(r.nome)}`,
+        "x-linhas": String(r.linhas),
+        "cache-control": "no-store",
+      },
+    });
+  } catch (e) {
+    await apagar();
+    console.error("[planilha-conferencia]", e);
+    return texto(500, (e as Error).message || "Erro ao gerar a planilha.");
+  }
+}

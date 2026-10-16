@@ -196,4 +196,9 @@ export interface ConexoAudit {
   /** Quem desfez (login e nome). Ver migração 026. */
   desfeitoPor?: string;
   desfeitoPorNome?: string;
+  /**
+   * A planilha da carga está guardada e pode ser baixada (1.1.15). Antes a tela
+   * deduzia isto do hash e do tamanho — e errava com toda carga acima de 25 MB.
+   */
+  temArquivo?: boolean;
 }

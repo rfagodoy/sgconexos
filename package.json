@@ -25,6 +25,7 @@
     "check:versao": "tsx scripts/versao.ts --check",
     "check:autorizacao": "tsx scripts/verificar-autorizacao.ts",
     "check:layout-planilha": "tsx scripts/verificar-layout-planilha.ts",
+    "check:conferencia": "tsx scripts/verificar-conferencia.ts",
     "test": "vitest run"
   },
   "engines": {

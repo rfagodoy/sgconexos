@@ -21,6 +21,12 @@ export const ETAPAS_APLICACAO = {
 export const ORDEM_ETAPAS: readonly string[] = Object.values(ETAPAS_APLICACAO);
 
 /**
+ * A fase da LEITURA da planilha (1.1.15), gravada no mesmo `andamento` enquanto
+ * a carga está LENDO. Não é etapa da aplicação e não entra em `ORDEM_ETAPAS`.
+ */
+export const FASE_LEITURA = "Lendo a planilha";
+
+/**
  * Quanto da aplicação já foi, de 0 a 1.
  *
  * Cada etapa vale o mesmo pedaço. Dentro de uma etapa que conta linhas, o
