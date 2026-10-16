@@ -7,7 +7,7 @@
  * resumo, a etapa, a trava) e as ações (aplicar, cancelar) continuam na tela,
  * que é quem conversa com o servidor.
  */
-import { CheckCircle2, FileSpreadsheet, Loader2 } from "lucide-react";
+import { CheckCircle2, ChevronRight, FileSpreadsheet, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { ResumoImportacao } from "@/lib/conexos/import-actions";
 import { EtapaLayout, PassosImportacao, temEtapaLayout } from "@/components/conexos/etapa-layout";
@@ -58,14 +58,14 @@ export function DialogoImportacao({
         onEscapeKeyDown={(e) => e.preventDefault()}
       >
         {/* Cabeçalho com faixa */}
-        <div className="shrink-0 border-b bg-gradient-to-br from-primary/[0.07] via-primary/[0.03] to-transparent px-6 py-5">
+        <div className="shrink-0 border-b bg-gradient-to-br from-primary/[0.07] via-primary/[0.03] to-transparent px-4 py-2.5">
           <DialogHeader>
             <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/20">
-                <FileSpreadsheet className="h-5 w-5" />
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/20">
+                <FileSpreadsheet className="h-4 w-4" />
               </div>
               <div className="space-y-0.5">
-                <DialogTitle className="text-lg">
+                <DialogTitle>
                   {etapa === "layout" ? "Conferir o layout da planilha" : "Confirmar importação"}
                 </DialogTitle>
                 <DialogDescription>
@@ -92,7 +92,7 @@ export function DialogoImportacao({
         )}
 
         {resumo && etapa === "conferencia" && (
-          <div className="flex-1 overflow-auto px-6 py-4">
+          <div className="flex-1 overflow-auto px-4 py-2.5">
             {/* O resumo vem PRONTO do servidor: contagens por agregação em SQL,
                 não listas. Antes esta tela recebia todas as linhas da planilha
                 — 0,44 GB de JSON para uma carga de 200 mil.
@@ -102,7 +102,7 @@ export function DialogoImportacao({
                 técnicos (etapas, numeração) foram para "Como a importação
                 funciona", fechado. */}
             {(resumo.bloqueios.length > 0 || resumo.atualizacoes > 0) && (
-              <div className="mb-4 space-y-3">
+              <div className="mb-2 space-y-1.5">
                 {/* Conferência prévia (F6.2). Bloqueio para antes de gravar
                     qualquer cadastro. */}
                 {resumo.bloqueios.length > 0 && (
@@ -144,11 +144,10 @@ export function DialogoImportacao({
               </div>
             )}
 
-            <div className="grid gap-4 md:grid-cols-[210px_minmax(0,1fr)]">
-              <div className="space-y-1.5" data-resumo-importacao>
-                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  O que vai acontecer
-                </div>
+            {/* Os números numa faixa (1.2.1): em coluna eles tomavam 210 px de
+                largura e deixavam meia tela vazia embaixo da lista. */}
+            <div className="grid gap-2">
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5" data-resumo-importacao>
                 {(
                   [
                     // Criar é criar, com id da sequence ou com o id que a planilha
@@ -179,17 +178,17 @@ export function DialogoImportacao({
                     ["Pessoas novas", resumo.pessoasNovas, "", ""],
                   ] as Array<[string, number, string, string]>
                 ).map(([rotulo, valor, cor, nota]) => (
-                  <div key={rotulo} className="rounded-lg border bg-muted/20 px-3 py-2">
+                  <div key={rotulo} className="rounded-lg border bg-muted/20 px-2.5 py-1">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="text-xs text-muted-foreground">{rotulo}</span>
-                      <span className={cn("text-base font-bold tabular-nums", cor)}>
+                      <span className={cn("text-[15px] font-bold tabular-nums", cor)}>
                         {valor.toLocaleString("pt-BR")}
                       </span>
                     </div>
                     {nota && <div className="text-[11px] text-muted-foreground">{nota}</div>}
                   </div>
                 ))}
-                <p className="pt-1 text-[11px] text-muted-foreground">
+                <p className="col-span-full text-[11px] text-muted-foreground">
                   {resumo.totalLinhas.toLocaleString("pt-BR")} linha(s) lida(s) da planilha. Nada é
                   gravado até você clicar em Importar.
                 </p>
@@ -208,7 +207,7 @@ export function DialogoImportacao({
             </div>
 
             {resumo.totalPendencias > 0 && (
-              <div className="mt-4 rounded-lg border border-amber-300/60 bg-amber-50/50 p-3 dark:bg-amber-950/20">
+              <div className="mt-2 rounded-lg border border-amber-300/60 bg-amber-50/50 p-2 dark:bg-amber-950/20">
                 <div className="mb-2 text-xs font-semibold text-amber-700 dark:text-amber-400">
                   Pendências ({resumo.totalPendencias.toLocaleString("pt-BR")}) — as linhas afetadas
                   entram sem esses campos
@@ -235,8 +234,9 @@ export function DialogoImportacao({
                 poder saber. As fases commitam uma a uma de propósito
                 (transação única seguraria lock por dezenas de minutos), então
                 um erro no meio deixa gravado o que já entrou. */}
-            <details className="group mt-4 rounded-lg border bg-muted/20 px-3 py-2">
-              <summary className="cursor-pointer select-none text-xs font-semibold">
+            <details className="group mt-2 rounded-lg border bg-muted/20 px-2.5 py-1">
+              <summary className="flex cursor-pointer list-none items-center gap-1 select-none text-xs font-semibold [&::-webkit-details-marker]:hidden">
+                <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
                 Como a importação funciona
               </summary>
               <div className="mt-2 space-y-2 text-xs leading-snug text-muted-foreground">
@@ -263,15 +263,16 @@ export function DialogoImportacao({
             </details>
 
             {resumo.previa.length > 0 && (
-              <details className="mt-2 rounded-lg border bg-muted/20 px-3 py-2">
-                <summary className="cursor-pointer select-none text-xs font-semibold">
+              <details className="group mt-1.5 rounded-lg border bg-muted/20 px-2.5 py-1">
+                <summary className="flex cursor-pointer list-none items-center gap-1 select-none text-xs font-semibold [&::-webkit-details-marker]:hidden">
+                  <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
                   Prévia das primeiras linhas
                 </summary>
                 <div className="mt-2 max-h-48 overflow-auto rounded-lg border bg-background">
                   {resumo.previa.map((l) => (
                     <div
                       key={l.linha}
-                      className="flex gap-3 border-b px-3 py-1.5 text-xs last:border-0"
+                      className="flex gap-3 border-b px-2.5 py-0.5 text-xs last:border-0"
                     >
                       <span className="w-12 shrink-0 tabular-nums text-muted-foreground">
                         L{l.linha}
@@ -292,7 +293,7 @@ export function DialogoImportacao({
         <div>
           {/* Rodapé (a etapa de layout tem o seu) */}
           {etapa === "conferencia" && (
-            <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-6 py-4">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-4 py-2">
               <p className="text-xs text-muted-foreground">
                 {(() => {
                   const criar = (resumo?.inclusoes ?? 0) + (resumo?.inclusoesComId ?? 0);
@@ -337,11 +338,11 @@ export function DialogoImportacao({
                 >
                   {aplicando ? (
                     <>
-                      <Loader2 className="mr-1 h-4 w-4 animate-spin" /> Aplicando…
+                      <Loader2 className="animate-spin" /> Aplicando…
                     </>
                   ) : (
                     <>
-                      <CheckCircle2 className="mr-1 h-4 w-4" />
+                      <CheckCircle2 />
                       {(() => {
                         // O botão diz o que faz (1.1.12): quantos conexos entram
                         // ou mudam. Antes era "Confirmar (n)", e o n não contava

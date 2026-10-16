@@ -98,10 +98,10 @@ export function NovaConferencia({
   const pct = arquivo && enviados !== null ? Math.round((enviados / arquivo.size) * 100) : 0;
 
   return (
-    <section className="mx-auto grid max-w-3xl gap-5 rounded-2xl border bg-card p-6 shadow-sm">
+    <section className="grid gap-2.5 rounded-xl border border-[var(--vidro-borda)] bg-[var(--vidro-cartao)] p-3">
       <div className="grid gap-1.5">
-        <h3 className="text-xl font-semibold">Conferir com o SharePoint</h3>
-        <p className="max-w-prose text-sm text-muted-foreground">
+        <h3 className="text-[13.5px] font-semibold">Conferir com o SharePoint</h3>
+        <p className="max-w-prose text-xs text-muted-foreground">
           Envie a planilha do SharePoint. O sistema compara conexo por conexo, mostra o que está
           diferente e explica o porquê. Nenhum dado do sistema é alterado.
         </p>
@@ -122,18 +122,18 @@ export function NovaConferencia({
         }}
         disabled={enviando}
         className={cn(
-          "flex items-center gap-4 rounded-xl border-2 border-dashed bg-muted/40 p-5 text-left transition-colors hover:border-primary/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+          "flex items-center gap-3 rounded-lg border-2 border-dashed bg-muted/40 p-2.5 text-left text-[12.5px] transition-colors hover:border-primary/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
           arrastando && "border-primary bg-primary/5",
         )}
       >
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border bg-card text-primary">
-          <Upload className="h-5 w-5" />
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border bg-card text-primary">
+          <Upload className="h-4 w-4" />
         </span>
         <span className="min-w-0">
           <span className="block truncate font-semibold">
             {arquivo ? arquivo.name : "Arraste a planilha aqui ou clique para escolher"}
           </span>
-          <span className="block text-sm text-muted-foreground">
+          <span className="block text-xs text-muted-foreground">
             {arquivo
               ? `${mb(arquivo.size)} MB · clique para trocar`
               : "A planilha exportada do SharePoint, em .xlsx. Pode ser grande: 165 mil linhas levam uns minutos."}
@@ -152,7 +152,7 @@ export function NovaConferencia({
       />
 
       <div className="grid gap-2">
-        <p className="text-sm font-semibold">Comparar com</p>
+        <p className="text-xs font-semibold">Comparar com</p>
         <div className="grid grid-cols-2 gap-2.5 max-sm:grid-cols-1">
           {(
             [
@@ -175,11 +175,11 @@ export function NovaConferencia({
               disabled={enviando || (v === "CARGA" && cargas?.length === 0)}
               aria-pressed={alcance === v}
               className={cn(
-                "grid gap-0.5 rounded-xl border bg-card px-3.5 py-3 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50",
+                "grid gap-0 rounded-lg border bg-card px-2.5 py-1.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50",
                 alcance === v && "border-primary bg-primary/5 ring-1 ring-primary",
               )}
             >
-              <span className="text-sm font-semibold">{t}</span>
+              <span className="text-[12.5px] font-semibold">{t}</span>
               <span className="text-xs text-muted-foreground">
                 {v === "CARGA" && cargas?.length === 0 ? "Nenhuma importação aplicada ainda." : d}
               </span>
@@ -187,13 +187,13 @@ export function NovaConferencia({
           ))}
         </div>
         {alcance === "CARGA" && cargas && cargas.length > 0 && (
-          <label className="grid gap-1 text-sm">
+          <label className="grid gap-0.5 text-xs">
             <span className="text-muted-foreground">Qual importação</span>
             <select
               value={carga}
               onChange={(e) => setCarga(e.target.value)}
               disabled={enviando}
-              className="h-9 rounded-lg border bg-card px-2.5 text-sm"
+              className="h-[26px] rounded-[7px] border bg-card px-2 text-[12.5px]"
             >
               {cargas.map((c) => (
                 <option key={c.importId} value={c.importId}>

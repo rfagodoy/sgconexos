@@ -271,7 +271,7 @@ export function EtapaLayout({
 
   return (
     <>
-      <div className="flex-1 space-y-3 overflow-auto px-6 py-4">
+      <div className="flex-1 space-y-2 overflow-auto px-4 py-2.5">
         {/* A frase-resumo: quantos problemas, e se bloqueiam. */}
         <div className="flex items-start gap-3">
           <span
@@ -418,7 +418,7 @@ export function EtapaLayout({
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-6 py-4">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-muted/30 px-4 py-2">
         <p className="text-xs text-muted-foreground">
           {layout.bloqueia
             ? "Continuar fica bloqueado enquanto houver trecho fora do lugar."
