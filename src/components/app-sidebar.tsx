@@ -179,7 +179,7 @@ export function AppSidebar() {
   return (
     <Sidebar collapsible="icon" variant="floating" className="border-r-0">
       <SidebarHeader className="p-0">
-        <div className="flex h-[46px] items-center justify-center overflow-hidden px-2.5">
+        <div className="flex h-10 items-center justify-center overflow-hidden px-2.5">
           <img
             src="/logo.png"
             alt="Conexos — Gestão de Direitos Conexos"

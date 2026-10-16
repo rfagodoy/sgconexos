@@ -20,9 +20,9 @@ export function AndamentoConferencia({ conferencia }: { conferencia: Conferencia
       ? 0
       : (atual + (a?.total ? Math.min(1, (a.feitas ?? 0) / a.total) : 0)) / FASES.length;
   return (
-    <section className="mx-auto grid max-w-3xl gap-4 rounded-2xl border bg-card p-6 shadow-sm">
+    <section className="grid gap-2.5 rounded-xl border border-[var(--vidro-borda)] bg-[var(--vidro-cartao)] p-3">
       <div className="grid gap-1">
-        <h3 className="text-xl font-semibold">Conferindo…</h3>
+        <h3 className="text-[13.5px] font-semibold">Conferindo…</h3>
         <p className="text-sm text-muted-foreground">
           Pode continuar usando o sistema. O resultado aparece aqui quando terminar.
         </p>

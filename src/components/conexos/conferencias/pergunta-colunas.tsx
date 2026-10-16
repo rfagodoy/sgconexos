@@ -70,8 +70,8 @@ export function PerguntaColunas({
   };
 
   return (
-    <section className="mx-auto grid max-w-3xl gap-4 rounded-2xl border bg-card p-6 shadow-sm">
-      <div className="grid gap-2 rounded-xl border border-amber-300/70 bg-amber-50/60 p-4 dark:border-amber-500/30 dark:bg-amber-950/20">
+    <section className="grid gap-2.5 rounded-xl border border-[var(--vidro-borda)] bg-[var(--vidro-cartao)] p-3">
+      <div className="grid gap-2 rounded-xl border border-amber-300/70 bg-amber-50/60 p-2.5 dark:border-amber-500/30 dark:bg-amber-950/20">
         <p className="flex items-center gap-2 font-semibold">
           <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
           {p.faltando.length === 1

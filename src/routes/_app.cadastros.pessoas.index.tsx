@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Plus, Pencil, Trash2, Power, PowerOff, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { BarraAcoes } from "@/components/ui/barra-acoes";
 import { Badge } from "@/components/ui/badge";
 import {
   Select,
@@ -209,53 +209,47 @@ function PessoasListPage() {
     return <PermissionGuard permission="cadastros.pessoas.visualizar">{null}</PermissionGuard>;
 
   return (
-    <div className="flex h-full flex-col gap-4">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight title-gradient">
-            Pessoas / Clientes / Fornecedores
-          </h1>
-          <p className="text-xs text-muted-foreground">
-            Cadastro unificado de pessoas físicas e jurídicas envolvidas em conexos.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            value={busca}
-            onChange={(e) => setBusca(e.target.value)}
-            placeholder="Busca global..."
-            className="h-8 w-48 text-sm"
-          />
-          <Select
-            value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
-            onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
-          >
-            <SelectTrigger className="h-8 text-sm w-28">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {PAGE_SIZES.map((n) => (
-                <SelectItem key={n} value={String(n)}>
-                  {n} / página
-                </SelectItem>
-              ))}
-              <SelectItem value="all">Todos</SelectItem>
-            </SelectContent>
-          </Select>
-          <ViewsButton
-            views={views}
-            currentFilters={filters}
-            onApply={setFilters}
-            onSave={saveView}
-            onDelete={deleteView}
-          />
-          {canIncluir && (
-            <Button size="sm" onClick={() => navigate({ to: "/cadastros/pessoas/novo" })}>
-              <Plus /> Novo
-            </Button>
-          )}
-        </div>
-      </div>
+    <div className="flex h-full flex-col gap-1.5">
+      {/* Sem título de página (1.2.1): o caminho no cabeçalho já diz onde se
+          está, como na Consulta de Conexos. A descrição virou a dica da busca. */}
+      <BarraAcoes>
+        <BarraAcoes.Busca
+          value={busca}
+          onChange={(e) => setBusca(e.target.value)}
+          placeholder="Buscar pessoas: nome, CPF, CNPJ…"
+          title="Cadastro unificado de pessoas físicas e jurídicas envolvidas em conexos."
+          largura="w-64"
+        />
+        <Select
+          value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
+          onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
+        >
+          <SelectTrigger className="w-[108px] rounded-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {PAGE_SIZES.map((n) => (
+              <SelectItem key={n} value={String(n)}>
+                {n} / página
+              </SelectItem>
+            ))}
+            <SelectItem value="all">Todos</SelectItem>
+          </SelectContent>
+        </Select>
+        <ViewsButton
+          views={views}
+          currentFilters={filters}
+          onApply={setFilters}
+          onSave={saveView}
+          onDelete={deleteView}
+        />
+        <BarraAcoes.Espaco />
+        {canIncluir && (
+          <Button size="sm" onClick={() => navigate({ to: "/cadastros/pessoas/novo" })}>
+            <Plus /> Nova pessoa
+          </Button>
+        )}
+      </BarraAcoes>
 
       <DataTable<Pessoa>
         gridId="pessoas"

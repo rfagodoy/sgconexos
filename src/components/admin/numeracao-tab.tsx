@@ -109,7 +109,7 @@ export function NumeracaoTab() {
         </Button>
       </CardHeader>
 
-      <CardContent className="space-y-5" data-painel-numeracao>
+      <CardContent className="space-y-2.5" data-painel-numeracao>
         {erro && (
           <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
             {erro}
@@ -448,13 +448,13 @@ function Quadro({
     >
       <span
         className={cn(
-          "text-[11px] tracking-wide text-muted-foreground uppercase",
+          "text-[11px] text-muted-foreground",
           destaque && "font-semibold text-primary",
         )}
       >
         {rotulo}
       </span>
-      <span className="font-mono text-2xl font-semibold tabular-nums">{valor}</span>
+      <span className="text-lg font-semibold tabular-nums">{valor}</span>
       {nota && <span className="text-xs text-muted-foreground">{nota}</span>}
     </div>
   );

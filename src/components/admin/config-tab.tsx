@@ -211,7 +211,7 @@ function ConfigTabInner() {
   }
 
   return (
-    <div className="max-w-xl space-y-8">
+    <div className="max-w-3xl space-y-3 rounded-xl border border-[var(--vidro-borda)] bg-[var(--vidro-cartao)] p-3">
       {/* Header da seção */}
       <div className="flex items-center gap-3">
         <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primary/10 text-primary">
@@ -228,10 +228,10 @@ function ConfigTabInner() {
       <Separator />
 
       {/* Servidor */}
-      <section className="space-y-4">
+      <section className="space-y-1.5">
         <SectionLabel>Servidor</SectionLabel>
         <div className="grid grid-cols-3 gap-3">
-          <div className="col-span-2 space-y-1.5">
+          <div className="col-span-2 space-y-0.5">
             <Label
               htmlFor="smtp-host"
               className="flex items-center gap-1.5 text-xs text-muted-foreground"
@@ -248,7 +248,7 @@ function ConfigTabInner() {
             />
             <FieldError msg={errors.host} />
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-0.5">
             <Label htmlFor="smtp-port" className="text-xs text-muted-foreground">
               Porta
             </Label>
@@ -278,10 +278,10 @@ function ConfigTabInner() {
       </section>
 
       {/* Autenticação */}
-      <section className="space-y-4">
+      <section className="space-y-1.5">
         <SectionLabel>Autenticação</SectionLabel>
         <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1.5">
+          <div className="space-y-0.5">
             <Label
               htmlFor="smtp-user"
               className="flex items-center gap-1.5 text-xs text-muted-foreground"
@@ -298,7 +298,7 @@ function ConfigTabInner() {
             />
             <FieldError msg={errors.smtpUser} />
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-0.5">
             <Label
               htmlFor="smtp-pass"
               className="flex items-center gap-1.5 text-xs text-muted-foreground"
@@ -323,9 +323,9 @@ function ConfigTabInner() {
       </section>
 
       {/* Remetente */}
-      <section className="space-y-4">
+      <section className="space-y-1.5">
         <SectionLabel>Remetente</SectionLabel>
-        <div className="space-y-1.5">
+        <div className="space-y-0.5">
           <Label
             htmlFor="smtp-from"
             className="flex items-center gap-1.5 text-xs text-muted-foreground"
@@ -415,7 +415,7 @@ function ConfigTabInner() {
           </DialogHeader>
 
           <div className="space-y-3 py-2">
-            <div className="space-y-1.5">
+            <div className="space-y-0.5">
               <Label htmlFor="test-email" className="text-xs text-muted-foreground">
                 E-mail de destino
               </Label>

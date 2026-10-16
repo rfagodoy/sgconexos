@@ -45,13 +45,13 @@ function ContratoDetailPage() {
     return <PermissionGuard permission="contratos.visualizar">{null}</PermissionGuard>;
 
   if (!contrato && carregandoContrato) {
-    return <p className="text-sm text-muted-foreground">Carregando…</p>;
+    return <p className="text-xs text-muted-foreground">Carregando…</p>;
   }
 
   if (!contrato) {
     return (
-      <div className="space-y-4">
-        <p className="text-sm text-muted-foreground">Contrato não encontrado.</p>
+      <div className="space-y-1.5">
+        <p className="text-xs text-muted-foreground">Contrato não encontrado.</p>
         <Button asChild variant="outline">
           <Link to="/contratos">Voltar à lista</Link>
         </Button>
@@ -65,7 +65,7 @@ function ContratoDetailPage() {
   const indice = indices.find((i) => i.id === contrato.indiceReajusteId);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <Button asChild size="icon" variant="ghost">
@@ -75,7 +75,7 @@ function ContratoDetailPage() {
           </Button>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-semibold tracking-tight font-mono">
+              <h1 className="text-[15px] font-semibold leading-tight font-mono">
                 {contrato.numeroContrato}
               </h1>
               <Badge
@@ -92,14 +92,14 @@ function ContratoDetailPage() {
 
             {/* sUse — Serviços artísticos */}
             {contrato.numeroContratoSUse && (
-              <p className="text-sm text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 sUse / SAP: {contrato.numeroContratoSUse}
               </p>
             )}
 
             {/* sUse Licenciamento — Venda */}
             {contrato.numeroContratoSUseLicenciamento && (
-              <p className="text-sm text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 sUse Licenciamento: {contrato.numeroContratoSUseLicenciamento}
               </p>
             )}
@@ -116,12 +116,12 @@ function ContratoDetailPage() {
 
       <div className={`h-1 rounded-full ${isServicos ? "bg-indigo-500" : "bg-amber-500"}`} />
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid gap-1.5 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Vigência e assinatura</CardTitle>
+            <CardTitle>Vigência e assinatura</CardTitle>
           </CardHeader>
-          <CardContent className="grid gap-3 sm:grid-cols-3 text-sm">
+          <CardContent className="grid gap-x-2.5 gap-y-1.5 sm:grid-cols-3">
             <Info label="Início" value={fmtDate(contrato.inicioVigencia)} />
             <Info label="Término" value={fmtDate(contrato.terminoVigencia)} />
             <Info label="Assinatura" value={fmtDate(contrato.dataAssinatura)} />
@@ -130,9 +130,9 @@ function ContratoDetailPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Financeiro e origem</CardTitle>
+            <CardTitle>Financeiro e origem</CardTitle>
           </CardHeader>
-          <CardContent className="grid gap-3 sm:grid-cols-3 text-sm">
+          <CardContent className="grid gap-x-2.5 gap-y-1.5 sm:grid-cols-3">
             <Info label="Moeda" value={moeda ? `${moeda.codigo} — ${moeda.nome}` : "—"} />
             {/* Índice de reajuste só existe em Serviços Artísticos. */}
             {isServicos && (
@@ -148,11 +148,11 @@ function ContratoDetailPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Envolvidos</CardTitle>
+          <CardTitle>Envolvidos</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
           {contrato.partes.length === 0 && (
-            <p className="text-sm text-muted-foreground">Nenhum envolvido.</p>
+            <p className="text-xs text-muted-foreground">Nenhum envolvido.</p>
           )}
           {contrato.partes.map((p, i) => {
             const pessoa = pessoas.porId.get(p.pessoaId);
@@ -184,9 +184,9 @@ function ContratoDetailPage() {
       {contrato.financeiroVenda && (
         <Card className="border-l-4 border-l-amber-500">
           <CardHeader>
-            <CardTitle className="text-base">Valores e percentuais (Venda)</CardTitle>
+            <CardTitle>Valores e percentuais (Venda)</CardTitle>
           </CardHeader>
-          <CardContent className="grid gap-3 sm:grid-cols-3 text-sm">
+          <CardContent className="grid gap-x-2.5 gap-y-1.5 sm:grid-cols-3">
             {contrato.numeroContratoSUseLicenciamento && (
               <Info
                 label="Cadastro sUse — Contrato licenciamento"
@@ -232,7 +232,7 @@ function ContratoDetailPage() {
       {contrato.financeiroServicos && (
         <Card className="border-l-4 border-l-indigo-500">
           <CardHeader>
-            <CardTitle className="text-base">Percentuais (Serviços artísticos)</CardTitle>
+            <CardTitle>Percentuais (Serviços artísticos)</CardTitle>
           </CardHeader>
           <CardContent className="grid gap-3 sm:grid-cols-2 text-sm">
             <Info
@@ -250,7 +250,7 @@ function ContratoDetailPage() {
       {contrato.observacoes && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Observações</CardTitle>
+            <CardTitle>Observações</CardTitle>
           </CardHeader>
           <CardContent>
             <p className="whitespace-pre-wrap text-sm">{contrato.observacoes}</p>
@@ -260,7 +260,7 @@ function ContratoDetailPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Auditoria</CardTitle>
+          <CardTitle>Auditoria</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-2 text-xs text-muted-foreground">
           <Info label="Criado em" value={new Date(contrato.criadoEm).toLocaleString("pt-BR")} />
@@ -277,8 +277,8 @@ function ContratoDetailPage() {
 function Info({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div>
-      <p className="text-xs uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className="font-medium text-foreground">{value}</p>
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <p className="text-[12.5px] font-medium text-foreground">{value}</p>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { usePermissions } from "@/lib/auth/permissions";
 import { PermissionGuard } from "@/components/ui/permission-guard";
 import type { Permissao } from "@/lib/auth/permission-types";
 import { Button } from "@/components/ui/button";
+import { BarraAcoes } from "@/components/ui/barra-acoes";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RecordStatus } from "@/components/ui/status-badge";
@@ -209,49 +210,47 @@ export function LookupCrud({
   }
 
   return (
-    <div className="flex h-full flex-col gap-4">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight title-gradient">{title}</h1>
-          <p className="text-xs text-muted-foreground">{description}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            value={busca}
-            onChange={(e) => setBusca(e.target.value)}
-            placeholder="Busca global..."
-            className="h-8 w-48 text-sm"
-          />
-          <Select
-            value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
-            onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
-          >
-            <SelectTrigger className="h-8 text-sm w-28">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {PAGE_SIZES.map((n) => (
-                <SelectItem key={n} value={String(n)}>
-                  {n} / página
-                </SelectItem>
-              ))}
-              <SelectItem value="all">Todos</SelectItem>
-            </SelectContent>
-          </Select>
-          <ViewsButton
-            views={views}
-            currentFilters={filters}
-            onApply={setFilters}
-            onSave={saveView}
-            onDelete={deleteView}
-          />
-          {canIncluir && (
-            <Button size="sm" onClick={() => setCreating(true)}>
-              <Plus /> Novo
-            </Button>
-          )}
-        </div>
-      </div>
+    <div className="flex h-full flex-col gap-1.5">
+      {/* Sem título de página (1.2.1): o caminho no cabeçalho já diz onde se
+          está, como na Consulta de Conexos. A descrição virou a dica da busca. */}
+      <BarraAcoes>
+        <BarraAcoes.Busca
+          value={busca}
+          onChange={(e) => setBusca(e.target.value)}
+          placeholder="Busca global..."
+          title={description}
+          largura="w-64"
+        />
+        <Select
+          value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
+          onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
+        >
+          <SelectTrigger className="w-[108px] rounded-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {PAGE_SIZES.map((n) => (
+              <SelectItem key={n} value={String(n)}>
+                {n} / página
+              </SelectItem>
+            ))}
+            <SelectItem value="all">Todos</SelectItem>
+          </SelectContent>
+        </Select>
+        <ViewsButton
+          views={views}
+          currentFilters={filters}
+          onApply={setFilters}
+          onSave={saveView}
+          onDelete={deleteView}
+        />
+        <BarraAcoes.Espaco />
+        {canIncluir && (
+          <Button size="sm" onClick={() => setCreating(true)}>
+            <Plus /> Novo
+          </Button>
+        )}
+      </BarraAcoes>
 
       <DataTable<LookupItem>
         // Mesma convenção de `useTableViews` acima: a chave da preferência sai

@@ -3,6 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { toast } from "@/lib/toast";
 import { Save, FileText, Users, Globe2, Repeat2, Plus, Trash2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { BarraAcoes } from "@/components/ui/barra-acoes";
 import { Input } from "@/components/ui/input";
 import { MoneyInput } from "@/components/ui/money-input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -259,17 +260,32 @@ export function ProdutoForm({ initial, mode }: Props) {
   }
 
   return (
-    <form onSubmit={handleSalvarFinal} className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
+    <form onSubmit={handleSalvarFinal} className="space-y-1.5">
+      {/*
+        Uma barra só (1.2.1): as seções à esquerda, as ações à direita. O título
+        ("Novo produto") está no caminho do cabeçalho; aqui ele repetiria.
+      */}
+      <Tabs value={aba} onValueChange={setAba} className="space-y-1.5">
+        <BarraAcoes>
+          <span className="px-1.5 text-[13px] font-semibold">
             {mode === "create" ? "Novo produto" : "Editar produto"}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Estrutura em 4 seções: Produto, Elenco, Licenciamento e Reexibições.
-          </p>
-        </div>
-        <div className="flex gap-2">
+          </span>
+          <TabsList className="bg-[oklch(0.45_0.06_258_/_0.08)] shadow-none">
+            <TabsTrigger value="produto">
+              <FileText /> Produto
+            </TabsTrigger>
+            <TabsTrigger value="elenco">
+              <Users /> Elenco ({elenco.length})
+            </TabsTrigger>
+            <TabsTrigger value="licenciamento">
+              <Globe2 /> Licenciamento ({licenciamentos.length})
+            </TabsTrigger>
+            <TabsTrigger value="reexibicoes">
+              <Repeat2 /> Reexibições ({reexibicoes.length})
+            </TabsTrigger>
+          </TabsList>
+          <BarraAcoes.Espaco />
+          <span className="px-1 text-[11px] text-muted-foreground">* obrigatório</span>
           <Button
             type="button"
             variant="outline"
@@ -281,41 +297,24 @@ export function ProdutoForm({ initial, mode }: Props) {
           >
             Cancelar
           </Button>
-          <Button type="button" variant="secondary" onClick={handleSalvarRascunho}>
+          <Button type="button" variant="outline" onClick={handleSalvarRascunho}>
             <FileText /> Salvar rascunho
           </Button>
           <Button type="submit" disabled={submitting}>
             <Save /> Salvar
           </Button>
-        </div>
-      </div>
-
-      <Tabs value={aba} onValueChange={setAba} className="space-y-4">
-        <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4">
-          <TabsTrigger value="produto">
-            <FileText className="mr-1 h-4 w-4" /> Produto
-          </TabsTrigger>
-          <TabsTrigger value="elenco">
-            <Users className="mr-1 h-4 w-4" /> Elenco ({elenco.length})
-          </TabsTrigger>
-          <TabsTrigger value="licenciamento">
-            <Globe2 className="mr-1 h-4 w-4" /> Licenciamento ({licenciamentos.length})
-          </TabsTrigger>
-          <TabsTrigger value="reexibicoes">
-            <Repeat2 className="mr-1 h-4 w-4" /> Reexibições ({reexibicoes.length})
-          </TabsTrigger>
-        </TabsList>
+        </BarraAcoes>
 
         {/* ===== Produto ===== */}
-        <TabsContent value="produto" className="space-y-4">
+        <TabsContent value="produto" className="space-y-1.5">
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Dados da obra</CardTitle>
+              <CardTitle>Dados da obra</CardTitle>
               <CardDescription>
                 Informações principais da obra e janelas de gravação/exibição.
               </CardDescription>
             </CardHeader>
-            <CardContent className="grid gap-4 sm:grid-cols-2">
+            <CardContent className="grid gap-x-2.5 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-4">
               <Field label="Tipo de obra" required error={errors.tipoObraId}>
                 <TipoObraSelect value={tipoObraId} onChange={setTipoObraId} />
               </Field>
@@ -355,9 +354,9 @@ export function ProdutoForm({ initial, mode }: Props) {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Período de gravação</CardTitle>
+              <CardTitle>Período de gravação</CardTitle>
             </CardHeader>
-            <CardContent className="grid gap-4 sm:grid-cols-2">
+            <CardContent className="grid gap-x-2.5 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-4">
               <Field label="Início da gravação" required error={errors.dataInicioGravacao}>
                 <Input
                   type="date"
@@ -378,9 +377,9 @@ export function ProdutoForm({ initial, mode }: Props) {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Período de exibição</CardTitle>
+              <CardTitle>Período de exibição</CardTitle>
             </CardHeader>
-            <CardContent className="grid gap-4 sm:grid-cols-2">
+            <CardContent className="grid gap-x-2.5 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-4">
               <Field label="Início da exibição" required error={errors.dataInicioExibicao}>
                 <Input
                   type="date"
@@ -405,7 +404,7 @@ export function ProdutoForm({ initial, mode }: Props) {
           <Card>
             <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
               <div>
-                <CardTitle className="text-base">Elenco</CardTitle>
+                <CardTitle>Elenco</CardTitle>
                 <CardDescription>
                   Selecione o contrato de Serviços Artísticos e, a partir dele, a pessoa física
                   vinculada. Um mesmo contrato pode ser usado mais de uma vez.
@@ -460,7 +459,7 @@ export function ProdutoForm({ initial, mode }: Props) {
           <Card>
             <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
               <div>
-                <CardTitle className="text-base">Licenciamento</CardTitle>
+                <CardTitle>Licenciamento</CardTitle>
                 <CardDescription>
                   Vincule um ou mais contratos do tipo <strong>Venda</strong> ao produto e
                   complemente orçamento, ordem, data base e observações.
@@ -535,7 +534,7 @@ export function ProdutoForm({ initial, mode }: Props) {
           <Card>
             <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
               <div>
-                <CardTitle className="text-base">Reexibições</CardTitle>
+                <CardTitle>Reexibições</CardTitle>
                 <CardDescription>
                   Registro das reprises da obra. Cada reexibição pode gerar conexos para todo o
                   elenco.
@@ -663,8 +662,8 @@ function Field({
   children: React.ReactNode;
 }) {
   return (
-    <div className="space-y-1.5">
-      <Label className="text-sm">
+    <div className="space-y-0.5">
+      <Label>
         {label} {required && <span className="text-destructive">*</span>}
       </Label>
       {children}
@@ -768,7 +767,7 @@ const ElencoRow = memo(function ElencoRow({
           <Trash2 className="text-destructive" />
         </Button>
       </div>
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid gap-x-2.5 gap-y-1.5 md:grid-cols-2 lg:grid-cols-4">
         <div>
           <Label className="text-xs">
             Contrato (Serviços artísticos) <span className="text-destructive">*</span>
@@ -931,7 +930,7 @@ function LicenciamentoRow({
           <Trash2 className="text-destructive" />
         </Button>
       </div>
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid gap-x-2.5 gap-y-1.5 md:grid-cols-2 lg:grid-cols-4">
         <div>
           <Label className="text-xs">
             Contrato (Venda) <span className="text-destructive">*</span>
@@ -991,7 +990,7 @@ function LicenciamentoRow({
           />
           {err("dataBase") && <p className="mt-1 text-xs text-destructive">{err("dataBase")}</p>}
         </div>
-        <div className="md:col-span-2">
+        <div className="md:col-span-2 lg:col-span-4">
           <Label className="text-xs">Observações</Label>
           <Textarea
             value={item.observacoes ?? ""}
@@ -1093,7 +1092,7 @@ function ReexibicaoRow({
           <Trash2 className="text-destructive" />
         </Button>
       </div>
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid gap-x-2.5 gap-y-1.5 md:grid-cols-2 lg:grid-cols-4">
         <div>
           <Label className="text-xs">
             Data da reexibição <span className="text-destructive">*</span>
@@ -1174,7 +1173,7 @@ function ReexibicaoRow({
           )}
         </div>
         {/* ✅ Campo "Canal / Programa" removido */}
-        <div className="md:col-span-2">
+        <div className="md:col-span-2 lg:col-span-4">
           <Label className="text-xs">Observações</Label>
           <Textarea
             value={item.observacoes ?? ""}

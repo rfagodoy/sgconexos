@@ -71,7 +71,7 @@ export function SearchableSelect({
           type="button"
           disabled={disabled}
           className={cn(
-            "flex h-9 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-1 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50",
+            "flex h-[26px] w-full items-center justify-between rounded-[7px] border border-input bg-background/85 px-2 py-0.5 text-[12.5px] ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50",
             className,
           )}
         >
@@ -89,7 +89,7 @@ export function SearchableSelect({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Buscar..."
-            className="h-9 border-0 shadow-none focus-visible:ring-0"
+            className="h-[26px] border-0 shadow-none focus-visible:ring-0"
           />
         </div>
         <div className="max-h-64 overflow-auto p-1">

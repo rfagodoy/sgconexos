@@ -15,16 +15,16 @@ export const Route = createFileRoute("/_app/cadastros/pessoas/novo")({
 
 function NovaPessoaPage() {
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-3">
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-2">
         <Button asChild size="icon" variant="ghost">
           <Link to="/cadastros/pessoas">
             <ArrowLeft />
           </Link>
         </Button>
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Novo cadastro</h1>
-          <p className="text-sm text-muted-foreground">
+          <h1 className="text-[15px] font-semibold leading-tight">Novo cadastro</h1>
+          <p className="text-xs text-muted-foreground">
             Preencha os campos para registrar uma pessoa, cliente ou fornecedor.
           </p>
         </div>

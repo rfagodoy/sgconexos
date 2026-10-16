@@ -1,6 +1,6 @@
 ﻿<#
   Monta a pasta installer\payload\ com tudo que o instalador empacota:
-  app buildado, node_modules de producao, Node 20 (node.exe), nssm.exe, e os
+  app buildado, node_modules de producao, Node 24 (node.exe), nssm.exe, e os
   arquivos de banco (init.sql + migrations). Rode a partir da raiz do projeto:
 
       pwsh installer\montar-payload.ps1
@@ -8,7 +8,7 @@
   Depois compile o instalador:
       & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\sgconexos.iss
 
-  Requer internet no PC de build (baixa Node 20 e NSSM uma vez, guarda em
+  Requer internet no PC de build (baixa o Node e o NSSM uma vez, guarda em
   installer\bin\).
 #>
 $ErrorActionPreference = "Stop"
@@ -16,7 +16,10 @@ $raiz     = Split-Path -Parent $PSScriptRoot
 $inst     = $PSScriptRoot
 $payload  = Join-Path $inst "payload"
 $bin      = Join-Path $inst "bin"
-$nodeVer  = "v20.18.1"   # Node 20 LTS embutido
+# Node 24 LTS, o mesmo do desenvolvimento. Ate a 1.2.0 era o 20, e as
+# dependencias atualizadas na 1.2 (tedious 20, TanStack Start) exigem 22 ou
+# mais: o instalador parou no cliente. `npm run check:node` confere.
+$nodeVer  = "v24.15.0"
 $nodeUrl  = "https://nodejs.org/dist/$nodeVer/win-x64/node.exe"
 $nssmUrl  = "https://nssm.cc/release/nssm-2.24.zip"
 
@@ -35,9 +38,11 @@ Push-Location $prod
 npm ci --omit=dev --ignore-scripts
 Pop-Location
 
-Write-Host "== 3/5  Baixar Node 20 e NSSM (cache em bin\) ==" -ForegroundColor Cyan
+Write-Host "== 3/5  Baixar Node $nodeVer e NSSM (cache em bin\) ==" -ForegroundColor Cyan
 New-Item -ItemType Directory -Path $bin -Force | Out-Null
-$nodeExe = Join-Path $bin "node.exe"
+# O cache leva a versao no nome: com "node.exe" fixo, trocar $nodeVer nao
+# baixava nada e o pacote seguia com o Node antigo do cache.
+$nodeExe = Join-Path $bin "node-$nodeVer.exe"
 if (-not (Test-Path $nodeExe)) {
   Write-Host "  baixando $nodeUrl"
   Invoke-WebRequest -Uri $nodeUrl -OutFile $nodeExe
@@ -63,7 +68,7 @@ Copy-Item (Join-Path $raiz "package.json")     $payload
 Copy-Item (Join-Path $inst "db-setup.mjs")     $payload
 Copy-Item (Join-Path $inst "conferir-cadastros.mjs") $payload
 Copy-Item (Join-Path $inst "backup-rotina.mjs") $payload
-Copy-Item $nodeExe $payload
+Copy-Item $nodeExe (Join-Path $payload "node.exe")
 Copy-Item $nssmExe $payload
 # Banco: init.sql + migrations (db-setup.mjs procura em db\)
 $dbDst = Join-Path $payload "db"
@@ -95,6 +100,16 @@ foreach ($p in $buildOnly) {
 
 Remove-Item $prod -Recurse -Force
 
-$mb = "{0:N0}" -f ((Get-ChildItem $payload -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
+# Fumaca com o Node DO PACOTE, nao o da maquina de build: carrega o driver do
+# banco e o servidor compilado. Foi o que faltou na 1.2.0 — a maquina de build
+# tinha Node 24 e o pacote, Node 20; nada acusou ate o cliente.
+Write-Host "     conferindo o pacote com o proprio node.exe..."
+Push-Location $payload
+& (Join-Path $payload "node.exe") -e "if (typeof Promise.withResolvers !== 'function') throw new Error('Node sem Promise.withResolvers'); require('tedious'); require('mssql'); import('./dist/server/server.js').then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });"
+$fumaca = $LASTEXITCODE
+Pop-Location
+if ($fumaca -ne 0) { throw "o pacote nao carrega com o proprio node.exe (codigo $fumaca)" }
+
+$mb ="{0:N0}" -f ((Get-ChildItem $payload -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
 Write-Host "== 5/5  Pronto: payload\ montado (~$mb MB) ==" -ForegroundColor Green
 Write-Host "Compile:  ISCC.exe installer\sgconexos.iss" -ForegroundColor Green

@@ -41,7 +41,7 @@ const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
  * ⚠️ É este rótulo que dita a largura. Encurtá-lo (para "Pessoas", por exemplo)
  * devolve o menu a 200px de imediato — os outros nove itens cabem folgados lá.
  */
-const SIDEBAR_WIDTH = "15.75rem";
+const SIDEBAR_WIDTH = "12.25rem"; // 196 px (escala compacta, 1.2.1)
 const SIDEBAR_WIDTH_MOBILE = "18rem";
 const SIDEBAR_WIDTH_ICON = "3rem";
 const SIDEBAR_KEYBOARD_SHORTCUT = "b";

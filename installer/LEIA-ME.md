@@ -9,7 +9,7 @@ precisa instalar nada além do SQL Server.
 
 - Node.js + npm (para o build e o `npm ci`).
 - **Inno Setup 6** — https://jrsoftware.org/isdl.php (grátis). É ele que compila o `.iss`.
-- Internet (baixa o Node 20 e o NSSM uma vez, guardados em `installer\bin\`).
+- Internet (baixa o Node 24 e o NSSM uma vez, guardados em `installer\bin\`).
 
 ## Subir a versão antes de gerar
 
@@ -221,7 +221,7 @@ Ver **`TESTE.md`** (roteiro ponta a ponta numa VM) e **`verificar-instalacao.ps1
 | Arquivo | Papel |
 |---|---|
 | `sgconexos.iss` | Script Inno Setup (assistente, serviço, firewall, assinatura opcional). **UTF-8 com BOM** — sem o BOM o Inno lê como ANSI e todo texto acentuado das telas sai embaralhado |
-| `montar-payload.ps1` | Monta `payload\` (app + node_modules prod **podado** + Node 20 + NSSM + db) |
+| `montar-payload.ps1` | Monta `payload\` (app + node_modules prod **podado** + Node 24 + NSSM + db) |
 | `db-setup.mjs` | Setup do banco em Node puro (schema + migrations), testado |
 | `verificar-instalacao.ps1` | Confere a instalação no servidor (serviço/health/firewall/logs) |
 | `TESTE.md` | Roteiro de teste ponta a ponta numa VM |

@@ -58,7 +58,7 @@ export function ErrosTab() {
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
         <div>
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex items-center gap-2">
             <AlertOctagon className="h-4 w-4 text-destructive" /> Erros do sistema
           </CardTitle>
           <CardDescription>
@@ -67,12 +67,16 @@ export function ErrosTab() {
           </CardDescription>
         </div>
         <Button variant="outline" size="sm" onClick={() => void carregar()} disabled={carregando}>
-          <RefreshCw className={cn("mr-1 h-4 w-4", carregando && "animate-spin")} /> Atualizar
+          <RefreshCw className={cn(carregando && "animate-spin")} /> Atualizar
         </Button>
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className="space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-md border p-0.5" role="group" aria-label="Período">
+          <div
+            className="inline-flex rounded-full bg-[oklch(0.45_0.06_258_/_0.08)] p-[2px]"
+            role="group"
+            aria-label="Período"
+          >
             {PERIODOS.map(([d, rotulo]) => (
               <button
                 key={d}
@@ -80,9 +84,9 @@ export function ErrosTab() {
                 onClick={() => setDias(d)}
                 aria-pressed={dias === d}
                 className={cn(
-                  "rounded px-2.5 py-1 text-xs",
+                  "h-[22px] rounded-full px-2.5 text-xs",
                   dias === d
-                    ? "bg-primary text-primary-foreground"
+                    ? "bg-background font-semibold text-foreground shadow-sm"
                     : "text-muted-foreground hover:bg-muted",
                 )}
               >
@@ -96,7 +100,7 @@ export function ErrosTab() {
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
               placeholder="Buscar por mensagem, origem ou usuário"
-              className="h-8 w-80 pl-7 text-sm"
+              className="w-80 rounded-full pl-7"
               aria-label="Buscar erros"
             />
           </div>
@@ -139,24 +143,24 @@ export function ErrosTab() {
                         className="cursor-pointer border-t hover:bg-muted/30"
                         onClick={() => setAberto(abrir ? null : e.id)}
                       >
-                        <td className="px-2 py-1.5 text-muted-foreground">
+                        <td className="px-2 py-0.5 text-muted-foreground">
                           {abrir ? (
                             <ChevronDown className="h-3.5 w-3.5" />
                           ) : (
                             <ChevronRight className="h-3.5 w-3.5" />
                           )}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-1.5 tabular-nums">
+                        <td className="whitespace-nowrap px-2 py-0.5 tabular-nums">
                           {fmt(e.quando)}
                         </td>
-                        <td className="whitespace-nowrap px-3 py-1.5">{e.usuario ?? "—"}</td>
+                        <td className="whitespace-nowrap px-2 py-0.5">{e.usuario ?? "—"}</td>
                         <td
-                          className="max-w-[16rem] truncate px-3 py-1.5 font-mono text-[11px]"
+                          className="max-w-[16rem] truncate px-2 py-0.5 font-mono text-[11px]"
                           title={e.origem}
                         >
                           {e.origem}
                         </td>
-                        <td className="max-w-[28rem] truncate px-3 py-1.5" title={e.mensagem}>
+                        <td className="max-w-[28rem] truncate px-2 py-0.5" title={e.mensagem}>
                           {e.mensagem}
                         </td>
                       </tr>

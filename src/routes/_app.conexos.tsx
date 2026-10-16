@@ -3,8 +3,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
   Scale,
   ScrollText,
-  Download,
   Upload,
+  FileSpreadsheet,
+  ChevronDown,
   Table as TableIcon,
   Bookmark,
   Check,
@@ -55,6 +56,7 @@ import { CartaoImportacao } from "@/components/conexos/cartao-importacao";
 import { temEtapaLayout } from "@/components/conexos/etapa-layout";
 import { PresencaCabecalho } from "@/components/conexos/presenca-cabecalho";
 import { AuditoriaTab } from "@/components/conexos/auditoria-tab";
+import { AbasNoTopo } from "@/components/abas-no-topo";
 import { AbaConferencias } from "@/components/conexos/conferencias/aba-conferencias";
 import { DialogoImportacao } from "@/components/conexos/dialogo-importacao";
 import { useTravaImportacao } from "@/hooks/use-trava-importacao";
@@ -132,7 +134,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 // ─── EXPORT / IMPORT XLS ─────────────────────────────────────────────────────
 import {
@@ -3186,7 +3187,7 @@ function ConexosPage() {
           }}
         />
       )}
-      <Tabs value={aba} onValueChange={setAba} className="flex h-full min-h-0 flex-col gap-3">
+      <Tabs value={aba} onValueChange={setAba} className="flex h-full min-h-0 flex-col gap-1.5">
         {/*
           O título e a descrição da tela saíram: com o cabeçalho flutuante logo
           acima já dizendo "Início › Conexos", eles repetiam a mesma informação
@@ -3195,40 +3196,41 @@ function ConexosPage() {
           ⚠️ A trilha do topo passa a ser a ÚNICA indicação de onde a pessoa
           está nesta tela. Se a trilha sumir do cabeçalho, isto aqui volta.
         */}
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-3">
+        {/* As abas sobem para o cabeçalho escuro (1.2.1): a faixa de ~40 px
+            que elas ocupavam sozinhas vira grade. */}
+        <AbasNoTopo>
           <TabsList>
             <TabsTrigger value="consulta">
-              <TableIcon className="mr-2 h-4 w-4" /> Consulta
+              <TableIcon /> Consulta
             </TabsTrigger>
             <TabsTrigger value="auditoria">
-              <ScrollText className="mr-2 h-4 w-4" /> Auditoria
+              <ScrollText /> Auditoria
             </TabsTrigger>
             {canConferir && (
               <TabsTrigger value="conferencias">
-                <Scale className="mr-2 h-4 w-4" /> Conferências
+                <Scale /> Conferências
               </TabsTrigger>
             )}
           </TabsList>
-        </div>
+        </AbasNoTopo>
 
         {/* ── ABA CONSULTA ────────────────────────────────────────────────── */}
-        <TabsContent value="consulta" className="mt-0 flex min-h-0 flex-1 flex-col gap-3">
+        <TabsContent value="consulta" className="mt-0 flex min-h-0 flex-1 flex-col gap-1.5">
           {/*
-            Barra de ferramentas como PÍLULA flutuante: ela deixa de dividir a
-            tela e passa a pousar sobre o degradê, ao lado das abas.
-
-            `self-start` mantém a pílula do tamanho do conteúdo — esticada de
-            ponta a ponta ela voltaria a ser uma faixa, que é justamente o que
-            saiu daqui.
+            Barra de ações (1.2.1): na largura toda, 34 px, com a busca e o que
+            mexe na grade à esquerda e a planilha, as colunas e as visões à
+            direita. É o mesmo componente visual das outras telas
+            (`BarraAcoes`), escrito aqui por extenso porque esta barra tem
+            peças que só ela usa.
           */}
-          <div className="vidro flex shrink-0 flex-wrap items-center gap-2 self-start rounded-full bg-[var(--vidro-controle)] p-1.5">
+          <div className="vidro flex shrink-0 flex-wrap items-center gap-[5px] rounded-[14px] bg-[var(--vidro-controle)] p-[3px]">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 placeholder="Busca global..."
                 value={busca}
                 onChange={(e) => setBusca(e.target.value)}
-                className="h-8 w-56 pl-7 text-sm"
+                className="h-[26px] w-52 rounded-full pl-7"
               />
             </div>
 
@@ -3236,7 +3238,7 @@ function ConexosPage() {
               value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
               onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
             >
-              <SelectTrigger className="h-8 w-28 text-sm">
+              <SelectTrigger className="w-[108px] rounded-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -3273,16 +3275,23 @@ function ConexosPage() {
               />
             )}
 
+            <span className="flex-1" />
+
+            {/*
+              Exportar e Importar viraram um botão só (1.2.1): os dois são "a
+              planilha", e separados empurravam a barra para duas linhas em
+              telas de 1.440 px.
+            */}
             {(canExportar || canImportar) && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm">
-                    <Download className="mr-1 h-4 w-4" /> Exportar XLS
+                  <Button variant="outline" size="sm" data-acao="planilha">
+                    <FileSpreadsheet /> Planilha
+                    <ChevronDown className="opacity-60" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-80">
-                  <DropdownMenuLabel>O que você vai fazer com a planilha?</DropdownMenuLabel>
-                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel>Exportar</DropdownMenuLabel>
                   {/* Exportar DADOS é ver o conteúdo da base: exige permissão de
                       exportação. O modelo em branco não carrega dado nenhum —
                       é insumo de importação, e quem importa precisa dele. */}
@@ -3310,43 +3319,31 @@ function ConexosPage() {
                       </span>
                     </DropdownMenuItem>
                   )}
+                  {canImportar && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuLabel>Importar</DropdownMenuLabel>
+                      {/* Desabilitado, o item diz POR QUÊ — era a dica do botão
+                          "Importar XLS" antigo, que só aparecia passando o mouse. */}
+                      <DropdownMenuItem
+                        className="flex-col items-start gap-0.5"
+                        data-acao="importar"
+                        disabled={travaImport?.travada === true || !!envioImport}
+                        onSelect={() => fileInputRef.current?.click()}
+                      >
+                        <span className="flex items-center gap-1.5 font-medium">
+                          <Upload className="h-3.5 w-3.5" /> Importar planilha…
+                        </span>
+                        <span className="text-muted-foreground text-xs">
+                          {travaImport?.travada
+                            ? travaImport.texto
+                            : "ID vazio cria um conexo; ID existente atualiza. Só as células brancas são aplicadas."}
+                        </span>
+                      </DropdownMenuItem>
+                    </>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
-            )}
-
-            {canImportar && (
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    {/*
-                      O `span` existe para o Tooltip continuar funcionando com o
-                      botão DESABILITADO: um `<button disabled>` não dispara
-                      eventos de mouse, então o motivo — que é o que interessa
-                      quando o botão está apagado — nunca apareceria.
-                    */}
-                    <span className="inline-flex">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={travaImport?.travada === true || !!envioImport}
-                        onClick={() => fileInputRef.current?.click()}
-                      >
-                        <Upload className="mr-1 h-4 w-4" /> Importar XLS
-                      </Button>
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    {travaImport?.travada ? (
-                      <p className="max-w-xs">{travaImport.texto}</p>
-                    ) : (
-                      <p>
-                        Reimporta planilha exportada. ID vazio cria novo registro; ID existente
-                        atualiza. Apenas células brancas são aplicadas.
-                      </p>
-                    )}
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
             )}
 
             {/*
@@ -3603,7 +3600,12 @@ function ConexosPage() {
               >
                 <Users className="mr-1 h-4 w-4" /> Rateio herdeiros
               </Button>
-              <Button size="sm" variant="destructive" onClick={() => setConfirmDeleteOpen(true)}>
+              <Button
+                size="sm"
+                variant="outline"
+                className="border-destructive/40 text-destructive hover:text-destructive"
+                onClick={() => setConfirmDeleteOpen(true)}
+              >
                 <Trash2 className="mr-1 h-4 w-4" /> Excluir
               </Button>
               <button
@@ -3676,7 +3678,7 @@ function ConexosPage() {
         </TabsContent>
 
         {/* ── ABA AUDITORIA ────────────────────────────────────────────────── */}
-        <TabsContent value="auditoria" className="mt-0 flex min-h-0 flex-1 flex-col gap-3">
+        <TabsContent value="auditoria" className="mt-0 flex min-h-0 flex-1 flex-col gap-1.5">
           {/* Conteúdo num componente próprio: a auditoria só é carregada do
               banco quando esta aba é aberta (o Radix desmonta abas inativas). */}
           <AuditoriaTab />
@@ -3686,7 +3688,7 @@ function ConexosPage() {
             A conferência com o SharePoint. Só com a permissão própria, que nasce
             só no Administrador (migração 031). */}
         {canConferir && (
-          <TabsContent value="conferencias" className="mt-0 flex min-h-0 flex-1 flex-col gap-3">
+          <TabsContent value="conferencias" className="mt-0 flex min-h-0 flex-1 flex-col gap-1.5">
             <AbaConferencias />
           </TabsContent>
         )}

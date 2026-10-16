@@ -53,13 +53,13 @@ function PessoaDetailPage() {
     return <PermissionGuard permission="cadastros.pessoas.visualizar">{null}</PermissionGuard>;
 
   if (!pessoa && carregando) {
-    return <p className="text-sm text-muted-foreground">Carregando…</p>;
+    return <p className="text-xs text-muted-foreground">Carregando…</p>;
   }
 
   if (!pessoa) {
     return (
-      <div className="space-y-4">
-        <p className="text-sm text-muted-foreground">Cadastro não encontrado.</p>
+      <div className="space-y-1.5">
+        <p className="text-xs text-muted-foreground">Cadastro não encontrado.</p>
         <Button asChild variant="outline">
           <Link to="/cadastros/pessoas">Voltar à lista</Link>
         </Button>
@@ -71,7 +71,7 @@ function PessoaDetailPage() {
   const isPF = pessoa.tipoCadastro === "PF_BRASILEIRA" || pessoa.tipoCadastro === "PF_ESTRANGEIRA";
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-1.5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3">
           <Button asChild size="icon" variant="ghost">
@@ -81,7 +81,7 @@ function PessoaDetailPage() {
           </Button>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-semibold tracking-tight">{pessoa.nome}</h1>
+              <h1 className="text-[15px] font-semibold leading-tight">{pessoa.nome}</h1>
               {pessoa.status === "ATIVO" ? (
                 <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">
                   Ativo
@@ -90,7 +90,7 @@ function PessoaDetailPage() {
                 <Badge variant="secondary">Inativo</Badge>
               )}
             </div>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {TIPO_CADASTRO_LABEL[pessoa.tipoCadastro]} · {getDocumento(pessoa)}
             </p>
           </div>
@@ -129,19 +129,23 @@ function PessoaDetailPage() {
             </Button>
           )}
           {canExcluir && (
-            <Button variant="destructive" onClick={() => setConfirmDelete(true)}>
+            <Button
+              variant="outline"
+              className="border-destructive/40 text-destructive hover:text-destructive"
+              onClick={() => setConfirmDelete(true)}
+            >
               <Trash2 /> Excluir
             </Button>
           )}
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid gap-1.5 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader>
-            <CardTitle className="text-base">Informações cadastrais</CardTitle>
+            <CardTitle>Informações cadastrais</CardTitle>
           </CardHeader>
-          <CardContent className="grid gap-4 sm:grid-cols-2">
+          <CardContent className="grid gap-x-2.5 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-4">
             <Info
               icon={IdCard}
               label="Tipo de cadastro"
@@ -182,7 +186,7 @@ function PessoaDetailPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Contatos</CardTitle>
+            <CardTitle>Contatos</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 text-sm">
             <ContactList icon={Smartphone} label="Celulares" values={pessoa.telefonesCelular} />
@@ -193,7 +197,7 @@ function PessoaDetailPage() {
 
         <Card className="lg:col-span-3">
           <CardHeader>
-            <CardTitle className="text-base">Auditoria</CardTitle>
+            <CardTitle>Auditoria</CardTitle>
           </CardHeader>
           <CardContent className="grid gap-4 text-sm sm:grid-cols-2">
             <div>
@@ -275,7 +279,7 @@ function ContactList({
         {label}
       </div>
       {values.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Nenhum cadastrado.</p>
+        <p className="text-xs text-muted-foreground">Nenhum cadastrado.</p>
       ) : (
         <ul className="space-y-1">
           {values.map((v, i) => (

@@ -101,7 +101,7 @@ export function ConferenciaInconsistencias({
   if (!itens.length) {
     return (
       <div
-        className="flex items-start gap-3 rounded-lg border border-emerald-300/60 bg-emerald-50/50 p-4 dark:bg-emerald-950/20"
+        className="flex items-start gap-3 rounded-lg border border-emerald-300/60 bg-emerald-50/50 p-2.5 dark:bg-emerald-950/20"
         data-conferencia-inconsistencias
       >
         <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
@@ -164,7 +164,7 @@ export function ConferenciaInconsistencias({
       </div>
 
       <div className="overflow-hidden rounded-lg border">
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_88px] gap-3 border-b bg-muted/30 px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_88px] gap-3 border-b bg-muted/30 px-2.5 py-1 text-[11px] font-semibold text-muted-foreground">
           <span>Do que se trata</span>
           <span>O que muda</span>
           <span className="text-right">Linhas</span>
@@ -179,14 +179,14 @@ export function ConferenciaInconsistencias({
                 onClick={() => alternar(it.id)}
                 aria-expanded={aberto}
                 className={cn(
-                  "grid w-full grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_88px] items-start gap-3 px-3 py-2.5 text-left transition-colors hover:bg-muted/40",
+                  "grid w-full grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_88px] items-start gap-3 px-2.5 py-1 text-left transition-colors hover:bg-muted/40",
                   aberto && "bg-muted/30",
                 )}
               >
                 <span className="flex min-w-0 items-start gap-2">
                   <span className={cn("mt-1 h-3.5 w-1 shrink-0 rounded-full", e.faixa)} />
                   <span className="min-w-0">
-                    <span className="block text-[13px] font-semibold leading-snug">
+                    <span className="block text-[12.5px] font-semibold leading-snug">
                       {it.assunto}
                     </span>
                     {filtro === "tudo" && (
@@ -210,17 +210,17 @@ export function ConferenciaInconsistencias({
                 </span>
               </button>
               {aberto && (
-                <div className="space-y-2.5 border-t bg-muted/10 px-4 py-3 text-[13px]">
+                <div className="space-y-1.5 border-t bg-muted/10 px-3 py-2 text-xs">
                   <p className="font-medium leading-snug">{it.titulo}</p>
                   <div className="grid gap-2 sm:grid-cols-2">
-                    <div className="rounded-md bg-muted/50 px-3 py-2">
-                      <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    <div className="rounded-md bg-muted/50 px-2.5 py-1">
+                      <div className="text-[11px] font-semibold text-muted-foreground">
                         Se importar assim
                       </div>
                       <p className="mt-0.5 leading-snug">{it.consequencia}</p>
                     </div>
-                    <div className="rounded-md bg-emerald-50 px-3 py-2 dark:bg-emerald-950/30">
-                      <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+                    <div className="rounded-md bg-emerald-50 px-2.5 py-1 dark:bg-emerald-950/30">
+                      <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                         O que fazer
                       </div>
                       <p className="mt-0.5 leading-snug">{it.fazer}</p>

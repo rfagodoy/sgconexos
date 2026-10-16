@@ -25,7 +25,7 @@ function EditarPessoaPage() {
 
   if (!pessoa) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-1.5">
         <p className="text-sm text-muted-foreground">Cadastro não encontrado.</p>
         <Button asChild variant="outline">
           <Link to="/cadastros/pessoas">Voltar à lista</Link>
@@ -35,16 +35,16 @@ function EditarPessoaPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-3">
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-2">
         <Button asChild size="icon" variant="ghost">
           <Link to="/cadastros/pessoas/$id" params={{ id: pessoa.id }}>
             <ArrowLeft />
           </Link>
         </Button>
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Editar cadastro</h1>
-          <p className="text-sm text-muted-foreground">{pessoa.nome}</p>
+          <h1 className="text-[15px] font-semibold leading-tight">Editar cadastro</h1>
+          <p className="text-xs text-muted-foreground">{pessoa.nome}</p>
         </div>
       </div>
       <PessoaForm mode="edit" initial={pessoa} />

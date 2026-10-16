@@ -128,7 +128,8 @@ async function main() {
     await page.waitForTimeout(15_000);
     if (!(await ctx.cookies()).find((c) => c.name === "sg_sessao")) throw new Error("login falhou");
     await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
-    await page.getByRole("button", { name: "Importar XLS" }).waitFor({ timeout: 90_000 });
+    // "Importar XLS" virou um item do botão "Planilha" (1.2.1).
+    await page.locator(`[data-acao="planilha"]`).waitFor({ timeout: 90_000 });
 
     // ── Confirmar importação ────────────────────────────────────────────────
     console.log("\nConfirmar importação (painel com filtros)");
