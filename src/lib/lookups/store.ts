@@ -9,10 +9,15 @@ export interface LookupStore {
   codeMode: "auto" | "manual";
   codeLength: number;
   create: (input: { nome: string; codigo?: string; extra?: Record<string, string> }) => LookupItem;
+  /**
+   * Atualiza na hora na tela e grava no banco. A promessa resolve quando o
+   * banco respondeu (`false` se falhou; nunca rejeita): quem precisa do dado
+   * gravado antes de seguir, como a grade de Conexos, espera por ela.
+   */
   update: (
     id: string,
     patch: { nome?: string; codigo?: string; extra?: Record<string, string> },
-  ) => void;
+  ) => Promise<boolean>;
   remove: (id: string) => void;
   toggleStatus: (id: string) => void;
   isCodigoTaken: (codigo: string, ignoreId?: string) => boolean;
@@ -147,11 +152,14 @@ export function createLookupStore(opts: {
         return updated;
       });
       notify();
-      if (updated) {
-        actions.upsert({ data: updated }).catch(() => {
+      if (!updated) return Promise.resolve(false);
+      return actions.upsert({ data: updated }).then(
+        () => true,
+        () => {
           console.error(`[${storageKey}] failed to update ${id} in DB`);
-        });
-      }
+          return false;
+        },
+      );
     },
     remove(id) {
       const backup = items.find((i) => i.id === id);

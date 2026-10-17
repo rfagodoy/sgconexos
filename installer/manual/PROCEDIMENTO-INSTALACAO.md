@@ -389,6 +389,9 @@ dado de negócio — pode ser reinstalada a qualquer momento.
   `BACKUP DATABASE` com `CHECKSUM`, confere o arquivo com `RESTORE VERIFYONLY`
   e apaga os backups diários com mais de `SG_BACKUP_DIAS` dias (padrão 14).
   Falhas aparecem em **Administração › Erros** e em `logs\backup-AAAA-MM.log`.
+  A conferência exige o papel **dbcreator**. Com o login recomendado (só
+  `db_owner` do banco), o backup é gravado normalmente e a falta da conferência
+  aparece como **alerta**, não como erro (desde a 1.2.2).
   Num PowerShell **como Administrador**:
 
   ```powershell

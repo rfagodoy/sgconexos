@@ -53,6 +53,25 @@ export const INSUMOS: Record<keyof CalculadosInput, string> = {
 };
 
 /**
+ * As colunas da tabela `contratos` que entram no cálculo, pelo contrato de
+ * venda (`cv`) ou pelo de serviços artísticos (`csa`): venda bruta, taxa de
+ * conversão, deduções, percentuais, instrumento de licenciamento.
+ *
+ * Tiradas dos próprios INSUMOS, e não listadas à mão: um insumo novo do
+ * contrato passa a disparar o recálculo sem ninguém lembrar de vir aqui. Quem
+ * usa é `updateContratoFields` (a edição de célula na grade), que até a 1.2.1
+ * gravava a Taxa de conversão sem recalcular — o Valor bruto em R$ e tudo o
+ * que vem dele ficavam com a taxa antiga.
+ */
+export const COLUNAS_DE_CONTRATO_NO_CALCULO: ReadonlySet<string> = new Set(
+  [
+    ...Object.values(INSUMOS)
+      .join(" ")
+      .matchAll(/\b(?:cv|csa)\.(\w+)/g),
+  ].map((m) => m[1]),
+);
+
+/**
  * Mesmo FROM da grade (actions.ts). Mantido aqui, e não importado de lá, para
  * os scripts não dependerem de server functions (que arrastariam o runtime do
  * TanStack). Os APPLYs das colunas calculadas e do contratante entram por

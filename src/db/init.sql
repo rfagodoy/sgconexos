@@ -742,8 +742,8 @@ CREATE INDEX ix_cia_import   ON conexos_import_alteracoes (import_id, id);
 CREATE INDEX ix_cia_registro ON conexos_import_alteracoes (tabela, registro_id, campo);
 
 
-/* Registro de erros inesperados do servidor, consultado em Administração ›
-   Erros. Ver migrations/032-erros-sistema.sql. */
+/* Registro de erros inesperados do servidor (e alertas), consultado em
+   Administração › Erros. Ver migrations/032-erros-sistema.sql e 033. */
 CREATE TABLE erros_sistema (
   id        BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT pk_erros_sistema PRIMARY KEY,
   quando    DATETIMEOFFSET NOT NULL CONSTRAINT df_erros_sistema_quando DEFAULT SYSDATETIMEOFFSET(),
@@ -751,8 +751,31 @@ CREATE TABLE erros_sistema (
   mensagem  NVARCHAR(2000) NOT NULL,
   detalhe   NVARCHAR(MAX)  NULL,
   usuario   NVARCHAR(200)  NULL,
-  contexto  NVARCHAR(MAX)  NULL
+  contexto  NVARCHAR(MAX)  NULL,
+  -- 'alerta': aconteceu, mas com ressalva (ex.: backup gravado e não conferido). Migração 033.
+  nivel     VARCHAR(10)    NOT NULL CONSTRAINT df_erros_sistema_nivel DEFAULT 'erro'
+            CONSTRAINT ck_erros_sistema_nivel CHECK (nivel IN ('erro', 'alerta'))
 );
 CREATE INDEX ix_erros_sistema_quando ON erros_sistema (quando DESC);
+CREATE INDEX ix_erros_sistema_grupo ON erros_sistema (nivel, origem, quando DESC);
+
+
+/* Histórico de inativação e reativação de usuários, cada uma com o motivo.
+   Usuário não é excluído: é inativado. Ver migrations/035. */
+CREATE TABLE usuarios_historico_status (
+  id             BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT pk_usuarios_historico_status PRIMARY KEY,
+  usuario_id     NVARCHAR(150)  NOT NULL,
+  acao           VARCHAR(12)    NOT NULL
+                   CONSTRAINT ck_usuarios_historico_status_acao CHECK (acao IN ('inativacao', 'reativacao')),
+  motivo         NVARCHAR(1000) NOT NULL,
+  feito_por_id   NVARCHAR(150)  NULL,
+  feito_por_nome NVARCHAR(450)  NOT NULL,
+  feito_em       DATETIMEOFFSET NOT NULL
+                   CONSTRAINT df_usuarios_historico_status_em DEFAULT SYSDATETIMEOFFSET(),
+  CONSTRAINT fk_usuarios_historico_status_usuario FOREIGN KEY (usuario_id)
+    REFERENCES managed_users (id) ON DELETE CASCADE
+);
+CREATE INDEX ix_usuarios_historico_status_usuario
+  ON usuarios_historico_status (usuario_id, feito_em DESC);
 
 COMMIT TRANSACTION;

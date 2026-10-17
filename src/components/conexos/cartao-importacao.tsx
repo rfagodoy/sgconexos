@@ -52,6 +52,8 @@ export interface EnvioParaCartao {
 export interface ConclusaoParaCartao {
   conexos: number;
   atualizados: number;
+  /** Linhas com ID iguais ao banco: nada a gravar nem a registrar (1.2.2). */
+  semMudanca: number;
   camposAtualizados: number;
   produtos: number;
   pessoas: number;
@@ -414,6 +416,7 @@ export function CartaoImportacao({
               [
                 ["Conexos criados", conclusao.conexos],
                 ["Conexos atualizados", conclusao.atualizados],
+                ["Conexos sem mudança", conclusao.semMudanca],
                 ["Obras novas", conclusao.produtos],
                 ["Pessoas novas", conclusao.pessoas],
                 ["Linhas ignoradas", conclusao.ignorados],

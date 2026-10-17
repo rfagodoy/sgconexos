@@ -1,19 +1,9 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { Plus, Pencil, Trash2, UserCheck, UserX, Users, Lock, LockOpen } from "lucide-react";
+import { Plus, Pencil, UserCheck, UserX, Users, Lock, LockOpen } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { DataTable, type ColumnDef } from "@/components/conexos/data-table";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ManagedUser } from "@/lib/admin/types";
 import type { AccessProfile } from "@/lib/admin/types";
@@ -27,7 +17,6 @@ export function UsersTab() {
   const [profiles, setProfiles] = useState<AccessProfile[]>([]);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState<ManagedUser | undefined>();
-  const [deleting, setDeleting] = useState<ManagedUser | undefined>();
   const [desbloqueando, setDesbloqueando] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
@@ -51,14 +40,6 @@ export function UsersTab() {
   function openEdit(u: ManagedUser) {
     setEditing(u);
     setSheetOpen(true);
-  }
-
-  async function confirmDelete() {
-    if (!deleting) return;
-    const { deleteUserAction } = await import("@/lib/admin/user-actions");
-    await deleteUserAction({ data: { id: deleting.id } });
-    setDeleting(undefined);
-    reload();
   }
 
   /**
@@ -183,7 +164,7 @@ export function UsersTab() {
         header: "",
         type: "text",
         accessor: () => "",
-        width: 124,
+        width: 96,
         render: (u) => (
           <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
             <TooltipProvider>
@@ -218,20 +199,7 @@ export function UsersTab() {
                     <Pencil className="h-3.5 w-3.5" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>Editar usuário</TooltipContent>
-              </Tooltip>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-7 text-destructive hover:text-destructive"
-                    onClick={() => setDeleting(u)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Excluir usuário</TooltipContent>
+                <TooltipContent>Editar usuário (inativar e reativar, com motivo)</TooltipContent>
               </Tooltip>
             </TooltipProvider>
           </div>
@@ -284,27 +252,6 @@ export function UsersTab() {
         profiles={profiles}
         onSaved={reload}
       />
-
-      <AlertDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(undefined)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Excluir usuário?</AlertDialogTitle>
-            <AlertDialogDescription>
-              O usuário <strong>"{deleting?.name}"</strong> ({deleting?.login}) será removido
-              permanentemente. Esta ação não pode ser desfeita.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={confirmDelete}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              Excluir
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </>
   );
 }

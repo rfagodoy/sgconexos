@@ -38,6 +38,7 @@ import { atribuirDecimal, COLUNAS_DECIMAL, lerDecimal, paramDecimal } from "@/li
 import { mapConsiderar } from "./import-apply";
 import { customFieldsPatchDeCelulas, tiposDeColunasDeUsuario } from "./import-conexos";
 import { calcValorBruto, calcValorLiquido } from "@/lib/contratos/types";
+import { mesmoValorImportado } from "./import-mesmo-valor";
 
 type Alvo =
   | "conexo"
@@ -278,7 +279,10 @@ const COLS_ALTERACAO: BulkColumn[] = [
 ];
 
 export interface ResultadoAtualizacao {
+  /** Linhas com ID de conexo existente: as que a etapa leu e gravou. */
   linhas: number;
+  /** Delas, as que mudaram ao menos um campo (1.2.2). */
+  linhasAlteradas: number;
   camposAplicados: number;
   /** Célula cujo alvo não existe no conexo (sem licenciamento, sem reexibição…). */
   camposSemAlvo: number;
@@ -297,6 +301,16 @@ export async function aplicarAtualizacoes(
   aoProgredir?: (feitas: number) => Promise<void>,
 ): Promise<ResultadoAtualizacao> {
   const agora = new Date();
+  /**
+   * Carimbo ANTERIOR dos registros que a planilha trouxe sem nenhuma mudança
+   * (1.2.2), por tabela: o UPDATE carimba `atualizado_em` de qualquer jeito, e
+   * no fim da etapa estes voltam ao que eram. O carimbo é a VERSÃO que a grade
+   * usa na gravação condicional (migração 014): carimbar sem mudar nada faria
+   * quem está com a tela aberta esbarrar num conflito que não existe.
+   */
+  const carimboAntes = new Map<string, Map<string, { antes: string; depois: string }>>();
+  /** Registros que mudaram nesta carga: nunca voltam o carimbo. */
+  const mudaramDeVerdade = new Set<string>();
 
   const mapaDe = async (tipo: string) =>
     new Map(
@@ -381,6 +395,7 @@ export async function aplicarAtualizacoes(
   const pessoasTocadas = new Set<string>();
   const funcoesTocadas = new Set<string>();
   let linhas = 0;
+  let linhasAlteradas = 0;
   let camposAplicados = 0;
   /** Campos de cadastro compartilhado já gravados nesta carga (vale a primeira linha). */
   const jaGravado = new Set<string>();
@@ -696,6 +711,7 @@ export async function aplicarAtualizacoes(
       }
 
       // ── Gravação: um UPDATE por entidade tocada nesta linha ───────────────
+      let linhaMudou = false;
       for (const [alvo, todos] of porAlvo) {
         const alvoId = idDoAlvo[alvo]!;
         // Cadastro COMPARTILHADO (produto, contrato, pessoa…): vale a PRIMEIRA
@@ -757,13 +773,26 @@ export async function aplicarAtualizacoes(
                   // como `number` ele voltaria arredondado no 16º dígito.
                   COLUNAS_DECIMAL.has(c) ? `${lerDecimal(`deleted.${c}`)} as ${c}` : `deleted.${c}`,
                 )
-                .join(", ")}
+                .join(", ")}${
+                // Texto, e não `Date`: o JavaScript guarda só milissegundos, e
+                // devolver o carimbo truncado já mudaria a versão do registro.
+                destino.temAtualizadoEm
+                  ? `, cast(deleted.atualizado_em as varchar(40)) as __carimbo_antes` +
+                    `, cast(inserted.atualizado_em as varchar(40)) as __carimbo_depois`
+                  : ""
+              }
             where id = @p0`,
           params,
         );
-        // Um registro de rastro por campo, com o valor em JSON para
-        // número/texto/nulo voltarem intactos no desfazer.
+        // Um registro de rastro por campo QUE MUDOU (1.2.2), com o valor em
+        // JSON para número/texto/nulo voltarem intactos no desfazer. O campo
+        // que a planilha trouxe igual ao do banco fica fora do rastro e da
+        // contagem: era ruído na Auditoria ("30000.0000000000 → 30000").
+        let mudaram = 0;
         for (const [coluna, valorNovo] of sets) {
+          if (mesmoValorImportado(coluna, antes?.[coluna], valorNovo, COLUNAS_DECIMAL.has(coluna)))
+            continue;
+          mudaram++;
           alteracoes.push([
             importId,
             l.linha,
@@ -776,13 +805,52 @@ export async function aplicarAtualizacoes(
           ]);
         }
 
-        camposAplicados += sets.length;
-        porEntidade[alvo] = (porEntidade[alvo] ?? 0) + sets.length;
+        const chave = `${destino.tabela} ${alvoId}`;
+        if (!mudaram) {
+          if (destino.temAtualizadoEm && !mudaramDeVerdade.has(chave)) {
+            const porTabela =
+              carimboAntes.get(destino.tabela) ??
+              new Map<string, { antes: string; depois: string }>();
+            carimboAntes.set(destino.tabela, porTabela);
+            // Só o PRIMEIRO: um segundo UPDATE do mesmo registro já leria o
+            // carimbo desta carga.
+            if (!porTabela.has(alvoId) && antes?.__carimbo_antes != null)
+              porTabela.set(alvoId, {
+                antes: String(antes.__carimbo_antes),
+                depois: String(antes.__carimbo_depois),
+              });
+          }
+          continue;
+        }
+        mudaramDeVerdade.add(chave);
+        carimboAntes.get(destino.tabela)?.delete(alvoId);
+        linhaMudou = true;
+        camposAplicados += mudaram;
+        porEntidade[alvo] = (porEntidade[alvo] ?? 0) + mudaram;
         if (alvo === "produto") produtosTocados.add(alvoId);
         if (alvo === "pessoa") pessoasTocadas.add(alvoId);
         if (alvo === "funcao") funcoesTocadas.add(alvoId);
       }
+      if (linhaMudou) linhasAlteradas++;
     }
+  }
+
+  // Devolve o carimbo de quem veio sem mudança, em lotes, um UPDATE por
+  // tabela. A guarda compara com o carimbo que ESTA carga gravou (como texto,
+  // o mesmo do OUTPUT): uma edição feita pela tela depois do UPDATE não é
+  // desfeita. Comparar com `agora` não serve: o parâmetro vai como DATETIME e
+  // não bate, na igualdade, com o DATETIMEOFFSET que ele gerou.
+  for (const [tabela, porId] of carimboAntes) {
+    const itens = [...porId].map(([id, c]) => ({ id, ...c }));
+    for (let i = 0; i < itens.length; i += 5_000)
+      await execute(
+        `update t set atualizado_em = cast(j.antes as datetimeoffset)
+           from ${identificadorSql(tabela, TABELAS_ATUALIZAVEIS)} t
+           join openjson(@p0) with (id nvarchar(150), antes varchar(40), depois varchar(40)) j
+             on j.id = t.id
+          where cast(t.atualizado_em as varchar(40)) = j.depois`,
+        [JSON.stringify(itens.slice(i, i + 5_000))],
+      );
   }
 
   if (pendencias.length) {
@@ -802,6 +870,7 @@ export async function aplicarAtualizacoes(
 
   return {
     linhas,
+    linhasAlteradas,
     camposAplicados,
     camposSemAlvo,
     camposInvalidos,

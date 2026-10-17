@@ -179,7 +179,14 @@ async function main() {
     await painel(page).getByRole("button", { name: "Aplicar" }).click();
     await page.waitForTimeout(2500);
     await esperarGrade(page);
-    const tipos = await page.locator('td[data-cel-col="tipoObra"]').allInnerTexts();
+    // A grade troca as linhas quando a consulta filtrada volta: numa máquina
+    // carregada, 2,5 s ainda mostravam as de antes. Espera refletir (até 30 s).
+    let tipos: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      tipos = await page.locator('td[data-cel-col="tipoObra"]').allInnerTexts();
+      if (tipos.length && tipos.every((t) => t.trim() === alvo)) break;
+      await page.waitForTimeout(500);
+    }
     diga(
       tipos.length > 0 && tipos.every((t) => t.trim() === alvo),
       `a grade mostra só "${alvo}"`,
@@ -233,7 +240,13 @@ async function main() {
       await painel(page).getByRole("button", { name: "Aplicar" }).click();
       await page.waitForTimeout(2500);
       await esperarGrade(page);
-      const vistos = await page.locator(`td[data-cel-col="${col}"]`).allInnerTexts();
+      // Mesma espera do filtro de Tipo de obra: até 30 s para a grade refletir.
+      let vistos: string[] = [];
+      for (let i = 0; i < 60; i++) {
+        vistos = await page.locator(`td[data-cel-col="${col}"]`).allInnerTexts();
+        if (vistos.length && vistos.every((t) => t.trim() === escolhido)) break;
+        await page.waitForTimeout(500);
+      }
       diga(
         vistos.length > 0 && vistos.every((t) => t.trim() === escolhido),
         `lista de ${nome}: a grade mostra só "${escolhido}"`,
@@ -287,24 +300,39 @@ async function main() {
     // …e cola no Papel das linhas 1 e 2.
     await celula(page, 1, "papel").click();
     await page.keyboard.press("Control+v");
-    await page.waitForTimeout(4000);
-    const depois = await query<{ id: string; papel: string | null }>(
-      `select id, papel from conexos where id in (@p0, @p1)`,
-      [id1, id2],
-    );
+    // Espera o banco (até 30 s), e não 4 s fixos: numa máquina carregada a
+    // colagem ainda não tinha gravado, e o Ctrl+Z logo abaixo chegava antes de
+    // ela entrar na pilha do desfazer.
+    let depois: { id: string; papel: string | null }[] = [];
     const papelDe = (id: string) => depois.find((d) => d.id === id)?.papel;
+    for (let i = 0; i < 60; i++) {
+      depois = await query<{ id: string; papel: string | null }>(
+        `select id, papel from conexos where id in (@p0, @p1)`,
+        [id1, id2],
+      );
+      if (papelDe(id1) === id0 && papelDe(id2) === id1) break;
+      await page.waitForTimeout(500);
+    }
+    // A pilha recebe a colagem quando a gravação volta à tela.
+    await page.waitForTimeout(1500);
     diga(
       papelDe(id1) === id0 && papelDe(id2) === id1,
       "Ctrl+V gravou o bloco no banco",
       JSON.stringify(depois),
     );
     await page.keyboard.press("Control+z");
-    await page.waitForTimeout(4000);
-    const desfeito = await query<{ id: string; papel: string | null }>(
-      `select id, papel from conexos where id in (@p0, @p1)`,
-      [id1, id2],
-    );
+    // O desfazer grava célula a célula: numa máquina carregada, 4 s fixos
+    // pegavam a 1ª já devolvida e a 2ª ainda não. Espera o banco (até 30 s).
     const original = (id: string) => guardados.find((g) => g.id === id)?.papel ?? "";
+    let desfeito: { id: string; papel: string | null }[] = [];
+    for (let i = 0; i < 60; i++) {
+      desfeito = await query<{ id: string; papel: string | null }>(
+        `select id, papel from conexos where id in (@p0, @p1)`,
+        [id1, id2],
+      );
+      if (desfeito.every((d) => (d.papel ?? "") === original(d.id))) break;
+      await page.waitForTimeout(500);
+    }
     diga(
       desfeito.every((d) => (d.papel ?? "") === original(d.id)),
       "Ctrl+Z devolveu o valor anterior das duas células",

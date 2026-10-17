@@ -383,14 +383,30 @@ const CABECA_DO_ZIP = [
  * `reordenarParaLeituraEmStreaming`, só que entrada por entrada em fluxo: a
  * aba de uma carga grande descomprimida não caberia num buffer.
  */
-async function reordenarZip(origem: string, destino: string): Promise<void> {
+export async function reordenarZip(
+  origem: string,
+  destino: string,
+  /**
+   * Ajuste de texto em entradas do zip, pelo nome (1.2.2: a planilha de
+   * correção da Conferência acerta a rolagem do cabeçalho congelado, que o
+   * ExcelJS não grava). A entrada ajustada é lida inteira em memória; as
+   * demais seguem em fluxo.
+   */
+  ajustar: Record<string, (xml: string) => string> = {},
+): Promise<void> {
   const zip = await JSZip.loadAsync(await readFile(origem));
   const saida = new JSZip();
   const nomes = [
     ...CABECA_DO_ZIP.filter((n) => zip.file(n)),
     ...Object.keys(zip.files).filter((n) => !zip.files[n].dir && !CABECA_DO_ZIP.includes(n)),
   ];
-  for (const nome of nomes) saida.file(nome, zip.file(nome)!.nodeStream("nodebuffer"));
+  for (const nome of nomes)
+    saida.file(
+      nome,
+      ajustar[nome]
+        ? ajustar[nome](await zip.file(nome)!.async("string"))
+        : zip.file(nome)!.nodeStream("nodebuffer"),
+    );
   await pipeline(
     saida.generateNodeStream({ type: "nodebuffer", streamFiles: true, compression: "DEFLATE" }),
     createWriteStream(destino),

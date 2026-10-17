@@ -192,7 +192,12 @@ async function main() {
     // ── 2. Iniciais com uma pessoa só ─────────────────────────────────────────
     console.log("\n2. Iniciais com uma pessoa só na tela");
     const sozinho = page.getByRole("button", { name: "Só você nesta tela" });
-    diga(await sozinho.isVisible(), "o próprio avatar aparece, e se diz sozinho");
+    // A presença chega pelo canal ao vivo, depois da grade: espera, não olha uma vez só.
+    const apareceu = await sozinho
+      .waitFor({ timeout: 30_000 })
+      .then(() => true)
+      .catch(() => false);
+    diga(apareceu, "o próprio avatar aparece, e se diz sozinho");
     await sozinho.hover();
     await page.waitForTimeout(600);
     const lista = await page.getByText("Nesta tela agora").locator("..").innerText();

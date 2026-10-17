@@ -4,9 +4,8 @@
  *   - AJUSTES: um resumo (totais e motivos) e uma aba por motivo, com cada
  *     conexo, o valor de cada lado e a diferença. Ou só a aba de um motivo,
  *     quando o pedido vem do botão do cartão.
- *   - JÁ CORRIGIDA: os conexos de um motivo "corrigir na planilha" no FORMATO
- *     DA IMPORTAÇÃO (ids técnicos na linha 1, rótulos na 2), com o valor do
- *     SharePoint já colocado. A pessoa confere e importa como atualização.
+ *   - A PLANILHA DE CORREÇÃO (já corrigida com o SharePoint, no layout da
+ *     importação) mora em `planilha-correcao.ts` desde a 1.2.2.
  *
  * Escritas em fluxo direto no disco: um motivo de 17 mil conexos não passa
  * pela memória inteira.
@@ -16,7 +15,7 @@ import { query, queryOne } from "@/db/client";
 import type { CalculadosInput } from "../calculados";
 import { COLUNA_DO_CAMPO } from "./colunas";
 import type { DadosLinha } from "./execucao";
-import { CORRIGIVEIS_PELA_PLANILHA, formatarInsumo, rotuloDoInsumo } from "./motivos";
+import { formatarInsumo, rotuloDoInsumo } from "./motivos";
 import { CALCULADAS_TEXTO, type CalcId, type Motivo, type ResumoConferencia } from "./tipos";
 
 /**
@@ -62,7 +61,7 @@ async function motivosDe(id: string, chave?: string): Promise<Motivo[]> {
 }
 
 /** As linhas de um motivo, em blocos — sem carregar todas de uma vez. */
-async function* linhasDoMotivo(id: string, chave: string) {
+export async function* linhasDoMotivo(id: string, chave: string) {
   let depois = "";
   for (;;) {
     const rows = await query<{ conexo_id: string; dados: string }>(
@@ -213,42 +212,4 @@ export async function gravarPlanilhaAjustes(
     nome: chave ? `ajustes - ${motivos[0].titulo.slice(0, 60)}.xlsx` : `ajustes - ${base}.xlsx`,
     linhas: total,
   };
-}
-
-/** Valor do insumo na escala da GRADE, que é a que a importação lê. */
-function valorParaImportar(k: keyof CalculadosInput, v: unknown): unknown {
-  if (v === null || v === undefined || v === "") return null;
-  if (k === "variacao") return Number(v) * 100; // a grade mostra (e a importação lê) a Variação em %
-  return v;
-}
-
-export async function gravarPlanilhaCorrigida(
-  id: string,
-  chave: string,
-  destino: string,
-): Promise<{ nome: string; linhas: number }> {
-  const [m] = await motivosDe(id, chave);
-  if (!m) throw recusa(404, "Motivo não encontrado nesta conferência.");
-  if (!m.corrigivel) throw recusa(400, "Este motivo não tem planilha já corrigida.");
-  const insumos = (m.insumos ?? []) as (keyof CalculadosInput)[];
-  const campos = insumos.map((k) => CORRIGIVEIS_PELA_PLANILHA[k]!);
-  const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ filename: destino, useStyles: true });
-  const ws = wb.addWorksheet("Conexos");
-  // O formato da exportação: ids técnicos na linha 1 (o importador procura a
-  // linha que tem "id"), rótulos na 2, dados da 3 em diante.
-  ws.addRow(["id", ...campos]).commit();
-  const rot = ws.addRow(["ID", ...insumos.map(rotuloDoInsumo)]);
-  rot.font = { bold: true };
-  rot.commit();
-  let total = 0;
-  for await (const l of linhasDoMotivo(id, chave)) {
-    ws.addRow([
-      numerico(l.conexoId),
-      ...insumos.map((k) => valorParaImportar(k, l.dados.i[k]?.[1])),
-    ]).commit();
-    total++;
-  }
-  ws.commit();
-  await wb.commit();
-  return { nome: `corrigida com o SharePoint - ${m.titulo.slice(0, 60)}.xlsx`, linhas: total };
 }

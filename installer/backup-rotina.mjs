@@ -11,7 +11,11 @@
  * Faz, na ordem:
  *   1. BACKUP DATABASE com CHECKSUM e COMPRESSION. O SQL Server Express não
  *      comprime, e aí repete sem COMPRESSION;
- *   2. RESTORE VERIFYONLY: um backup que não se lê não é backup;
+ *   2. RESTORE VERIFYONLY: um backup que não se lê não é backup. O SQL Server
+ *      exige permissão de CRIAR BANCOS para isso (dbcreator), que o login
+ *      recomendado (db_owner só deste banco) não tem. Aí o backup está gravado
+ *      e protegido pelo CHECKSUM da gravação, mas não foi relido: vira ALERTA,
+ *      e não erro (1.2.2; o primeiro backup no cliente, 17/10, caiu nisso);
  *   3. apaga os backups DIÁRIOS com mais de SG_BACKUP_DIAS dias (padrão 14).
  *      Só os deste script, pelo prefixo do nome: o backup "antes da versão" do
  *      instalador e os do DBA nunca são tocados.
@@ -22,9 +26,11 @@
  * banco no mesmo servidor. Senão, ela é pulada com aviso no log.
  *
  * Falha vai para o log (`logs/backup-AAAA-MM.log`) e para Administração › Erros
- * (`erros_sistema`, migração 030), para o administrador ficar sabendo sem
- * precisar abrir o servidor. Sai com código 1, que o Agendador do Windows
- * mostra como "último resultado".
+ * (`erros_sistema`, migração 032) como ERRO, para o administrador ficar
+ * sabendo sem precisar abrir o servidor. Sai com código 1, que o Agendador do
+ * Windows mostra como "último resultado". O backup sem conferência entra lá
+ * como ALERTA (migração 033) a cada noite, com o mesmo texto, para a tela
+ * agrupar as ocorrências; e sai com 0, porque o backup existe.
  */
 import {
   appendFileSync,
@@ -128,16 +134,47 @@ function motivo(e) {
   return [...antes, e?.message ?? String(e)].join(" ");
 }
 
-async function registrarFalha(pool, mensagem, pilha) {
+/**
+ * A conferência foi recusada por falta de permissão? É o erro 262 ("CREATE
+ * DATABASE permission denied in database 'master'"), que vem antes do
+ * "VERIFY DATABASE is terminating abnormally".
+ */
+export function semPermissaoDeConferir(e) {
+  return [e, ...(e?.precedingErrors ?? [])].some(
+    (x) => x?.number === 262 || /CREATE DATABASE permission denied/i.test(String(x?.message)),
+  );
+}
+
+/**
+ * O texto do alerta é FIXO de propósito: a tela agrupa as ocorrências pela
+ * mensagem, e o arquivo de cada noite vai no contexto.
+ */
+export const ALERTA_SEM_CONFERENCIA =
+  "Backup feito, mas não conferido. O arquivo foi gravado com CHECKSUM, que já confere " +
+  "cada página do banco durante a gravação, mas o login do sistema não tem permissão para " +
+  "relê-lo depois (o RESTORE VERIFYONLY do SQL Server exige o papel dbcreator). Para a " +
+  "conferência completa, peça ao administrador do SQL Server para dar o papel dbcreator ao " +
+  "login do sistema; sem isso, este alerta se repete a cada backup.";
+
+async function registrar(pool, nivel, mensagem, pilha, contexto) {
   try {
     await pool
       .request()
+      .input("n", nivel)
       .input("m", mensagem.slice(0, 2000))
       .input("d", pilha ?? null)
+      .input("c", contexto ? JSON.stringify(contexto) : null)
+      // Sem a coluna `nivel` (banco ainda sem a migração 033), grava como antes.
       .query(
         `if object_id('dbo.erros_sistema','U') is not null
-           insert into erros_sistema (origem, mensagem, detalhe, usuario)
-           values (N'Backup diário', @m, @d, N'(tarefa agendada)')`,
+         begin
+           if col_length('dbo.erros_sistema','nivel') is not null
+             insert into erros_sistema (origem, mensagem, detalhe, usuario, contexto, nivel)
+             values (N'Backup diário', @m, @d, N'(tarefa agendada)', @c, @n)
+           else
+             insert into erros_sistema (origem, mensagem, detalhe, usuario, contexto)
+             values (N'Backup diário', @m, @d, N'(tarefa agendada)', @c)
+         end`,
       );
   } catch {
     // Banco fora do ar é justamente um motivo de o backup falhar.
@@ -182,8 +219,23 @@ async function main() {
       log("aviso", "backup.sem_compressao", { motivo: e.message });
       await pool.request().query(comando(false));
     }
-    await pool.request().query(`restore verifyonly from disk = N'${alvo}' with checksum`);
-    log("info", "backup.ok", { destino, segundos: Math.round((Date.now() - t0) / 1000) });
+    let conferido = true;
+    try {
+      await pool.request().query(`restore verifyonly from disk = N'${alvo}' with checksum`);
+    } catch (e) {
+      if (!semPermissaoDeConferir(e)) throw e;
+      conferido = false;
+      log("aviso", "backup.sem_conferencia", { destino, motivo: motivo(e) });
+      await registrar(pool, "alerta", ALERTA_SEM_CONFERENCIA, null, {
+        arquivo: destino,
+        motivo: motivo(e),
+      });
+    }
+    log("info", "backup.ok", {
+      destino,
+      conferido,
+      segundos: Math.round((Date.now() - t0) / 1000),
+    });
 
     // Retenção — só quando a pasta do SQL Server também é visível daqui.
     if (pasta && existsSync(pasta)) {
@@ -204,7 +256,7 @@ async function main() {
     }
   } catch (e) {
     log("erro", "backup.falhou", { mensagem: motivo(e) });
-    await registrarFalha(pool, `O backup diário falhou: ${motivo(e)}`, e?.stack);
+    await registrar(pool, "erro", `O backup diário falhou: ${motivo(e)}`, e?.stack);
     process.exitCode = 1;
   } finally {
     await pool.close();

@@ -8,18 +8,24 @@
  *   - a primeira conferência usa uma planilha com o cabeçalho "D.C. PAGOS"
  *     renomeado: o sistema pergunta qual coluna é, a pessoa aponta, e segue;
  *   - o resultado: a resposta no topo, os cartões dos motivos plantados, o
- *     exemplo real, "Baixar os N conexos" e "Baixar já corrigida";
+ *     exemplo real, "Baixar a comparação" e a planilha de correção (1.2.2):
+ *     a de um cartão e "Baixar todas para corrigir", conferidas por dentro;
+ *   - a planilha de correção IMPORTADA DE VOLTA: só as células verdes mudam,
+ *     e a segunda conferência dá os dois motivos como resolvidos. A carga é
+ *     desfeita no fim;
  *   - a segunda conferência (planilha normal) lembra a escolha de coluna e
  *     compara com a anterior.
  *
  * O padrão é a porta do `npm start`; em desenvolvimento passe
  * `http://localhost:5173`. Capturas em `%TEMP%\conferencia-1-1-15-*.png`.
- * Cria e apaga os próprios usuários, perfil e conferências; nada nos conexos
- * é alterado.
+ * Cria e apaga os próprios usuários, perfil e conferências. Os conexos mudam
+ * só pela carga de correção, que é desfeita no fim.
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import JSZip from "jszip";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import ExcelJS from "exceljs";
 import { chromium, type Page } from "playwright";
 import { execute, getPool, query, queryOne } from "../src/db/client";
 import { montarPlanilhaSharepoint } from "./lib-sharepoint-teste";
@@ -31,6 +37,8 @@ const SENHA = "Conferencia!2026#e2e";
 const PERFIL_SEM = "e2e-perfil-sem-conferencia";
 
 let falhas = 0;
+/** A carga da planilha de correção, desfeita no fim. */
+let cargaImportada: string | null = null;
 const diga = (ok: boolean, txt: string, det = "") => {
   console.log(`  ${ok ? "✓" : "✗"} ${txt}${ok ? "" : "  → " + det}`);
   if (!ok) falhas++;
@@ -227,22 +235,71 @@ async function main() {
     });
     const [d1] = await Promise.all([
       page.waitForEvent("download", { timeout: 60_000 }),
-      cartaoVar.getByRole("button", { name: /Baixar os 5 conexos/ }).click(),
+      cartaoVar.getByRole("button", { name: "Baixar a comparação" }).click(),
     ]);
     diga(
       /ajustes - A Variação/.test(d1.suggestedFilename()),
-      "Baixar os 5 conexos",
+      "Baixar a comparação",
       d1.suggestedFilename(),
     );
+    // A planilha de correção (1.2.2): o layout do modelo de importação (é uma
+    // conferência da base inteira), a Variação do SharePoint em verde.
     const [d2] = await Promise.all([
       page.waitForEvent("download", { timeout: 60_000 }),
-      cartaoVar.getByRole("button", { name: "Baixar já corrigida com o SharePoint" }).click(),
+      cartaoVar.getByRole("button", { name: /Baixar os 5 conexos já corrigidos/ }).click(),
     ]);
     diga(
-      /corrigida com o SharePoint/.test(d2.suggestedFilename()),
-      "Baixar já corrigida",
+      /^corrigida - A Variação/.test(d2.suggestedFilename()),
+      "Baixar os 5 conexos já corrigidos",
       d2.suggestedFilename(),
     );
+    {
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.readFile((await d2.path())!);
+      const aba = wb.worksheets[0];
+      const ids = (aba.getRow(1).values as unknown[]).slice(1).map((v) => String(v ?? ""));
+      const cVar = ids.indexOf("variacao") + 1;
+      const cel = aba.getRow(3).getCell(cVar);
+      diga(
+        aba.name === "Conexos" &&
+          ids.slice(0, 3).every((v) => !v) &&
+          ids[3] === "id" &&
+          ids.includes("produto") &&
+          ids.includes("origemDespesa") &&
+          !ids.includes("valorBrutoReais"),
+        "no layout do modelo de importação: ID, obra, origem… e nenhuma calculada",
+        ids.slice(0, 12).join(","),
+      );
+      const idConexo = String(aba.getRow(3).getCell(4).value);
+      diga(
+        plantado.variar.has(idConexo) &&
+          (cel.fill as ExcelJS.FillPattern | undefined)?.fgColor?.argb === "FFC6EFCE" &&
+          /Antes:/.test(JSON.stringify(cel.note ?? "")),
+        "a Variação vem em verde, com o valor antigo no comentário",
+        `${idConexo}: ${cel.value}`,
+      );
+      diga(
+        aba.views?.[0]?.activeCell === cel.address,
+        "abre com o cursor na célula a corrigir",
+        `${aba.views?.[0]?.activeCell} × ${cel.address}`,
+      );
+      // A célula fica à vista: o painel de dados e o cabeçalho congelado rolam
+      // juntos até ela (o ExcelJS só grava a rolagem do painel de baixo).
+      const xml = await (await JSZip.loadAsync(await readFile((await d2.path())!)))
+        .file("xl/worksheets/sheet1.xml")!
+        .async("string");
+      const coluna = cel.address.replace(/\d+$/, "");
+      const topo = /<sheetView [^>]*topLeftCell="([A-Z]+)1"/.exec(xml)?.[1];
+      const painel = /<pane [^>]*topLeftCell="([A-Z]+)3"/.exec(xml)?.[1];
+      diga(
+        !!topo &&
+          topo === painel &&
+          topo.length <= coluna.length &&
+          topo <= coluna.padStart(topo.length),
+        "e à vista: cabeçalho e dados rolados juntos até a coluna dela",
+        `cabeçalho ${topo}, dados ${painel}, célula ${cel.address}`,
+      );
+    }
     const [d3] = await Promise.all([
       page.waitForEvent("download", { timeout: 60_000 }),
       page.getByRole("button", { name: "Baixar todas as diferenças" }).click(),
@@ -255,18 +312,113 @@ async function main() {
     diga(
       (await page
         .locator("article", { hasText: "Pagamento não compensado" })
-        .getByRole("button", { name: "Baixar já corrigida com o SharePoint" })
+        .locator('[data-acao="baixar-corrigida"]')
         .count()) === 0,
-      "regra do SharePoint não oferece planilha corrigida",
+      "regra do SharePoint não oferece planilha de correção",
+    );
+    const [d4] = await Promise.all([
+      page.waitForEvent("download", { timeout: 60_000 }),
+      page.getByRole("button", { name: "Baixar todas para corrigir" }).click(),
+    ]);
+    // Com o nome de verdade: a tela confere a extensão .xlsx antes de enviar,
+    // e o arquivo temporário do download não tem extensão.
+    const todasPath = join(pasta, d4.suggestedFilename());
+    await d4.saveAs(todasPath);
+    {
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.readFile(todasPath);
+      let conexos = 0;
+      let grupos = 0;
+      wb.worksheets[0].eachRow((r, n) => {
+        if (n <= 2) return;
+        if (r.outlineLevel === 1) conexos++;
+        else if (/^\d+ · /.test(String(r.getCell(1).value ?? ""))) grupos++;
+      });
+      diga(
+        conexos === 8 && grupos === 2 && wb.worksheets[1]?.name === "Resumo",
+        "Baixar todas para corrigir: 8 conexos em 2 grupos, e o Resumo",
+        `${conexos} conexo(s), ${grupos} grupo(s), ${d4.suggestedFilename()}`,
+      );
+    }
+
+    // ── E volta para o sistema: importar a planilha corrigida ──────────────
+    console.log("\nImportar a planilha de correção");
+    const antesDaCarga = new Date();
+    await page.getByRole("tab", { name: "Consulta" }).click();
+    // O campo da importação é o da aba Consulta (o da conferência também é .xlsx).
+    await page.locator('[data-acao="planilha"]').waitFor({ timeout: 60_000 });
+    await page.waitForTimeout(2000);
+    await page.locator('[data-acao="arquivo-importacao"]').setInputFiles(todasPath);
+    const dialogo = page.getByRole("dialog");
+    await dialogo
+      .getByText(/Confirmar importação|Conferir o layout da planilha/)
+      .first()
+      .waitFor({ timeout: 120_000 })
+      .catch(async (e) => {
+        await foto("falha-importar");
+        console.log("  na tela:", (await page.locator("body").innerText()).slice(0, 1500));
+        throw e;
+      });
+    if (await dialogo.getByText("Conferir o layout da planilha").count()) {
+      diga(false, "o assistente de layout não deveria parar a planilha do próprio sistema");
+      await dialogo.getByRole("button", { name: /Continuar para a conferência/ }).click();
+    }
+    await dialogo.getByText("Confirmar importação").waitFor({ timeout: 300_000 });
+    const faixa = await dialogo.locator("[data-resumo-importacao]").innerText();
+    const numero = (r: string) => Number(new RegExp(`${r}\\s*([\\d.]+)`).exec(faixa)?.[1] ?? -1);
+    diga(
+      numero("Incluir") === 0 && numero("Alterar") === 8 && numero("Fica de fora") === 0,
+      "a importação reconhece 8 conexos a alterar, nada a incluir",
+      faixa.replace(/\s+/g, " "),
+    );
+    await foto("6-importar-correcao");
+    await dialogo.getByRole("button", { name: /^Importar \d+ conexos?$/ }).click();
+    await page
+      .locator('section[role="status"]', { hasText: /Importação concluída/ })
+      .waitFor({ timeout: 300_000 });
+    const carga = await queryOne<{ id: string }>(
+      `select top 1 id from conexos_import where usuario = @p0 and criado_em >= @p1 order by criado_em desc`,
+      [LOGIN, antesDaCarga],
+    );
+    cargaImportada = carga?.id ?? null;
+    const alteracoes = await query<{
+      registro_id: string;
+      campo: string;
+      valor_anterior: string | null;
+      valor_novo: string | null;
+    }>(
+      `select registro_id, campo, valor_anterior, valor_novo from conexos_import_alteracoes
+        where import_id = @p0`,
+      [cargaImportada ?? ""],
+    );
+    // Desde a 1.2.2 a importação só registra o campo que MUDOU de valor: a
+    // planilha traz todas as colunas do layout, mas o rastro tem de ter só as
+    // 8 células verdes, sem "30000.0000000000 → 30000".
+    const mudou = alteracoes;
+    const porCampo = (c: string) => mudou.filter((a) => a.campo === c);
+    diga(
+      mudou.length === 8 &&
+        porCampo("variacao").length === 5 &&
+        porCampo("variacao").every((a) => plantado.variar.has(String(a.registro_id))) &&
+        porCampo("total_media_aplicacao_periodo").length === 3,
+      "o rastro da carga tem só as células verdes: Variação em 5, Total/Média em 3",
+      JSON.stringify(
+        mudou.map((a) => `${a.registro_id}:${a.campo} ${a.valor_anterior} → ${a.valor_novo}`),
+      ),
     );
 
     // ── 2ª conferência: lembra a coluna e compara com a anterior ────────────
     console.log("\nSegunda conferência");
+    await page.getByRole("tab", { name: "Conferências" }).click();
     await page.getByRole("button", { name: "Nova conferência" }).click();
     await page.locator('input[type="file"][accept=".xlsx"]').last().setInputFiles(normal);
     await page.getByRole("button", { name: "Conferir", exact: true }).click();
     await page.getByText(/Na conferência de .* eram/).waitFor({ timeout: 180_000 });
     diga(true, "compara com a conferência anterior");
+    diga(
+      (await page.getByText(/2 foram resolvidos/).count()) > 0,
+      "a correção importada resolveu a Variação e o Total/Média",
+    );
     diga(
       (await page.getByText(/Não encontramos a coluna/).count()) === 0,
       "não pergunta a coluna de novo",
@@ -290,6 +442,12 @@ async function main() {
     void plantado;
   } finally {
     await browser.close();
+    if (cargaImportada) {
+      const { desfazerImportacaoCompleta } = await import("../src/lib/conexos/import-desfazer");
+      await desfazerImportacaoCompleta(cargaImportada).catch((e) =>
+        console.log("  (não consegui desfazer a carga de teste)", e),
+      );
+    }
     await limpar();
     await rm(pasta, { recursive: true, force: true }).catch(() => {});
     await (await getPool()).close();

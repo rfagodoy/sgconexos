@@ -1741,6 +1741,18 @@ function ConexosPage() {
     opcoesPessoa,
   ]);
 
+  // O modelo de importação para a planilha de correção da Conferência (1.2.2),
+  // quando ela é da base inteira e não há o layout de uma carga: o ID e todas
+  // as colunas que não são calculadas, na ordem da grade, com o título que a
+  // tela mostra. Não depende da visão nem do perfil de quem baixa.
+  const layoutModelo = useMemo(
+    () =>
+      allColumns
+        .filter((c) => c.id === "id" || !c.computed)
+        .map((c) => ({ id: c.id, rotulo: c.header })),
+    [allColumns],
+  );
+
   // ── METADADOS PARA O GERENCIADOR DE COLUNAS ───────────────────────────────
   //
   // A regex de cada entidade deve incluir todos os ids de colunas daquela entidade.
@@ -2604,6 +2616,7 @@ function ConexosPage() {
       setConclusaoImport({
         conexos: r.conexos,
         atualizados: r.atualizados,
+        semMudanca: r.semMudanca,
         camposAtualizados: r.camposAtualizados,
         produtos: r.produtos,
         pessoas: r.pessoas,
@@ -3366,6 +3379,7 @@ function ConexosPage() {
               type="file"
               accept=".xlsx"
               className="hidden"
+              data-acao="arquivo-importacao"
               onChange={handleImportFile}
             />
 
@@ -3689,7 +3703,7 @@ function ConexosPage() {
             só no Administrador (migração 031). */}
         {canConferir && (
           <TabsContent value="conferencias" className="mt-0 flex min-h-0 flex-1 flex-col gap-1.5">
-            <AbaConferencias />
+            <AbaConferencias layoutModelo={layoutModelo} />
           </TabsContent>
         )}
       </Tabs>

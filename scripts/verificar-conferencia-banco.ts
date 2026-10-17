@@ -126,8 +126,9 @@ ${sistema.length.toLocaleString("pt-BR")} conexos na base`);
   );
 
   console.log("\nPlanilhas de saída");
-  const { gravarPlanilhaAjustes, gravarPlanilhaCorrigida } =
-    await import("../src/lib/conexos/conferencia/planilha");
+  const { gravarPlanilhaAjustes } = await import("../src/lib/conexos/conferencia/planilha");
+  const { gravarPlanilhaCorrecao } =
+    await import("../src/lib/conexos/conferencia/planilha-correcao");
   const aj = await gravarPlanilhaAjustes(ID, join(pasta, "ajustes.xlsx"));
   diga(
     aj.linhas === motivos.reduce((s, m) => s + m.linhas, 0),
@@ -141,29 +142,124 @@ ${sistema.length.toLocaleString("pt-BR")} conexos na base`);
     "Resumo + uma aba por motivo",
     lida.worksheets.map((w) => w.name).join(" | "),
   );
-  const co = await gravarPlanilhaCorrigida(
+  // A planilha de correção (1.2.2). Conferência da base inteira: o layout é o
+  // do modelo de importação, que a tela manda; aqui, um modelo pequeno.
+  const modelo = [
+    { id: "id", rotulo: "ID" },
+    { id: "produto", rotulo: "Obra" },
+    { id: "participante", rotulo: "Participante" },
+  ];
+  const co = await gravarPlanilhaCorrecao(
     ID,
     "insumo:variacao:diferente",
     join(pasta, "corrigida.xlsx"),
+    join(pasta, "corrigida-bruta.xlsx"),
+    modelo,
   );
   const cw = new ExcelJS.Workbook();
   await cw.xlsx.readFile(join(pasta, "corrigida.xlsx"));
   const s0 = cw.worksheets[0];
+  const ids1 = (s0.getRow(1).values as unknown[]).slice(1).map((v) => String(v ?? ""));
   diga(
     co.linhas === 5 &&
-      s0.getRow(1).getCell(1).value === "id" &&
-      s0.getRow(1).getCell(2).value === "variacao",
-    "a planilha corrigida está no formato da importação",
+      s0.name === "Conexos" &&
+      ids1.slice(0, 3).every((v) => v === "") &&
+      ids1.slice(3).join(",") === "id,produto,participante,variacao",
+    "a planilha de correção: 3 colunas de apoio, o modelo e a Variação no fim",
+    `${co.linhas} linha(s); ${ids1.join(",")}`,
   );
-  const id1 = String(s0.getRow(3).getCell(1).value);
+  const cVar = ids1.indexOf("variacao") + 1;
+  const id1 = String(s0.getRow(3).getCell(4).value);
   const orig = sistema.find((r) => String(r._id) === id1);
+  const cel = s0.getRow(3).getCell(cVar);
   diga(
-    Math.abs(
-      Number(s0.getRow(3).getCell(2).value) - (Number(orig?.in_variacao ?? 0) + 0.01) * 100,
-    ) < 1e-9,
+    Math.abs(Number(cel.value) - (Number(orig?.in_variacao ?? 0) + 0.01) * 100) < 1e-9,
     "com a Variação do SharePoint, em % (como a grade)",
-    `${s0.getRow(3).getCell(2).value}`,
+    `${cel.value}`,
   );
+  diga(
+    (cel.fill as ExcelJS.FillPattern | undefined)?.fgColor?.argb === "FFC6EFCE" &&
+      /Trocado pelo valor do SharePoint/.test(JSON.stringify(cel.note ?? "")),
+    "a célula trocada vem em verde, com o valor antigo no comentário",
+  );
+  diga(
+    String(s0.getRow(3).getCell(5).value ?? "") === String(orig?.in_obra ?? ""),
+    "as outras colunas trazem o valor atual do sistema",
+    `${s0.getRow(3).getCell(5).value} × ${orig?.in_obra}`,
+  );
+  const todas = await gravarPlanilhaCorrecao(
+    ID,
+    undefined,
+    join(pasta, "todas.xlsx"),
+    join(pasta, "todas-bruta.xlsx"),
+    modelo,
+  );
+  const tw = new ExcelJS.Workbook();
+  await tw.xlsx.readFile(join(pasta, "todas.xlsx"));
+  const abaT = tw.worksheets[0];
+  // Os títulos dos grupos: na ordem dos cartões (o de maior efeito primeiro).
+  const titulos: string[] = [];
+  abaT.eachRow((r, n) => {
+    const t = String(r.getCell(1).value ?? "");
+    if (n > 2 && /^\d+ · /.test(t)) titulos.push(t);
+  });
+  diga(
+    todas.linhas === 8 &&
+      tw.worksheets.map((w) => w.name).join("|") === "Conexos|Resumo" &&
+      titulos.length === 2 &&
+      titulos.some((t) => /Variação.*\(5\)/.test(t)) &&
+      titulos.some((t) => /Total\/Média.*\(3\)/.test(t)),
+    "todas para corrigir: Variação (5) e Total/Média (3), agrupadas, sem a regra do SharePoint",
+    `${todas.linhas} linha(s); ${titulos.join(" | ")}`,
+  );
+  diga(
+    abaT.getRow(4).outlineLevel === 1 && !abaT.getRow(3).outlineLevel,
+    "os conexos ficam no agrupamento do Excel, o título fora dele",
+  );
+  const link = tw.worksheets[1].getRow(5).getCell(6).value as { formula?: string } | null;
+  diga(
+    /HYPERLINK\("#'Conexos'!/.test(link?.formula ?? ""),
+    "o Resumo leva à primeira célula de cada divergência",
+    JSON.stringify(link),
+  );
+
+  // Conferência de uma CARGA: o layout é o da planilha importada, guardado na
+  // carga (migração 020), e não o modelo que a tela manda.
+  const carga = await queryOne<{ id: string; colunas: string }>(
+    `select top 1 id, colunas from conexos_import where colunas is not null order by criado_em desc`,
+  );
+  if (!carga) console.log("  · (sem carga com layout gravado na base: caso da carga não testado)");
+  else {
+    await execute(`update conferencias set alcance = 'CARGA', import_id = @p1 where id = @p0`, [
+      ID,
+      carga.id,
+    ]);
+    await gravarPlanilhaCorrecao(
+      ID,
+      "insumo:variacao:diferente",
+      join(pasta, "carga.xlsx"),
+      join(pasta, "carga-bruta.xlsx"),
+      modelo,
+    );
+    const kw = new ExcelJS.Workbook();
+    await kw.xlsx.readFile(join(pasta, "carga.xlsx"));
+    const idsCarga = (kw.worksheets[0].getRow(1).values as unknown[])
+      .slice(1)
+      .map((v) => String(v ?? ""))
+      .filter(Boolean);
+    const daCarga = (JSON.parse(carga.colunas) as { id: string }[])
+      .map((c) => c.id)
+      .filter(Boolean);
+    diga(
+      daCarga.every((c, i) => idsCarga[i] === c) &&
+        idsCarga.slice(daCarga.length).every((c) => c === "variacao"),
+      "conferência de uma carga: o layout é o da planilha importada",
+      `${idsCarga.length} coluna(s); carga: ${daCarga.length}`,
+    );
+    await execute(`update conferencias set alcance = 'BASE', import_id = null where id = @p0`, [
+      ID,
+    ]);
+  }
 
   console.log("\nNada foi alterado");
   const depois = await queryOne<{ n: number; m: Date }>(

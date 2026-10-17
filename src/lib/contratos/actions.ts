@@ -635,11 +635,12 @@ export const contratosByIds = createServerFn({ method: "POST" })
  * completo — e por isso a tela de Conexos carregava `listContratos()` inteiro só
  * para achar um por id. Ver F7.1 da auditoria.
  *
- * ⚠️ Vários destes campos são INSUMO do RF007 (`percentual_sobre_venda`,
- * `percentual_sobre_reexibicao`, `venda_bruta`, `taxa_conversao`, `deducoes`).
- * Quem chama tem de disparar o recálculo dos conexos afetados — é o mesmo
- * contrato de `upsertContrato`, e a rede de segurança segue sendo
- * `npm run check:rf007`.
+ * Vários destes campos são INSUMO do RF007 (venda bruta, taxa de conversão,
+ * deduções, percentuais, instrumento). Quando um deles muda, os conexos do
+ * contrato são recalculados aqui mesmo, como em `upsertContrato`. Até a 1.2.1
+ * isso ficava "a cargo de quem chama", e a grade, que é quem chama, não
+ * recalculava: a Taxa de conversão mudava na célula e o Valor bruto em R$
+ * (e tudo o que vem dele) seguia com a taxa antiga.
  */
 export const updateContratoFields = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string().min(1), patch: z.record(z.unknown()) }))
@@ -647,11 +648,13 @@ export const updateContratoFields = createServerFn({ method: "POST" })
     await exigirPermissao("contratos.alterar");
     const sets: string[] = [];
     const params: unknown[] = [data.id];
+    const colunas: string[] = [];
     for (const [chave, valor] of Object.entries(data.patch)) {
       const col = CONTRATO_DB_COL[chave];
       // Chave desconhecida é ignorada em silêncio de propósito: o mapa é a
       // whitelist que impede a coluna vir do cliente.
       if (!col || valor === undefined) continue;
+      colunas.push(col);
       if (CONTRATO_FLOAT.has(col)) {
         params.push(paramDecimal(valor));
         sets.push(atribuirDecimal(col, `@p${params.length - 1}`, valor));
@@ -664,6 +667,13 @@ export const updateContratoFields = createServerFn({ method: "POST" })
     params.push(new Date());
     sets.push(`atualizado_em = @p${params.length - 1}`);
     await execute(`UPDATE contratos SET ${sets.join(", ")} WHERE id = @p0`, params);
+    // Só quando o campo entra no cálculo: trocar a vigência ou o status não
+    // custa um recálculo de todos os conexos do contrato.
+    const { COLUNAS_DE_CONTRATO_NO_CALCULO } = await import("@/lib/conexos/insumos-rf007");
+    if (colunas.some((c) => COLUNAS_DE_CONTRATO_NO_CALCULO.has(c))) {
+      const { recalcularConexos } = await import("@/lib/conexos/recalculo");
+      await recalcularConexos({ tipo: "contrato", contratoId: data.id });
+    }
     return { ok: true, campos: sets.length - 1 };
   });
 

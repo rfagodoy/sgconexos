@@ -129,12 +129,163 @@ try {
   const depois = await bloqueioEmMinutos(ALVO);
   diga(depois === null, "desbloqueio manual libera na hora, sem esperar o tempo", String(depois));
 
-  await chamar<unknown>(U, "deleteUserAction", { id: criado.id });
+  // ── Inativar e reativar com motivo; sem exclusão (1.2.2) ───────────────────
+  const dadosAlvo = (active: boolean, motivoStatus?: string) => ({
+    id: criado.id,
+    name: "E2E Alvo",
+    email: "alvo@exemplo.com",
+    login: ALVO,
+    profileId: perfilId,
+    active,
+    adSync: false,
+    ...(motivoStatus !== undefined ? { motivoStatus } : {}),
+  });
+  const recusa = (p: Promise<unknown>) =>
+    p.then(
+      () => "",
+      (e: unknown) => (e instanceof Error ? e.message : String(e)),
+    );
+  const ativoNoBanco = async () =>
+    (
+      await query<{ a: boolean }>(`select active as a from managed_users where id = @p0`, [
+        criado.id,
+      ])
+    )[0]?.a;
+  const historicoNoBanco = () =>
+    query<{ acao: string; motivo: string; quem: string }>(
+      `select acao, motivo, feito_por_nome as quem from usuarios_historico_status
+        where usuario_id = @p0 order by id`,
+      [criado.id],
+    );
+
+  const semMotivo = await recusa(chamar(U, "updateUserAction", dadosAlvo(false)));
+  diga(
+    /motivo da inativa/i.test(semMotivo) && (await ativoNoBanco()) === true,
+    "inativar sem motivo é recusado e o usuário continua ativo",
+    semMotivo,
+  );
+  const emBranco = await recusa(chamar(U, "updateUserAction", dadosAlvo(false, "   ")));
+  diga(/motivo/i.test(emBranco), "motivo só com espaços também é recusado", emBranco);
+
+  await chamar(U, "updateUserAction", dadosAlvo(false, "Desligamento (teste e2e)"));
+  diga((await ativoNoBanco()) === false, "inativar com motivo grava o status");
+
+  const semMotivoVolta = await recusa(chamar(U, "updateUserAction", dadosAlvo(true)));
+  diga(
+    /motivo da reativa/i.test(semMotivoVolta) && (await ativoNoBanco()) === false,
+    "reativar sem motivo é recusado e o usuário continua inativo",
+    semMotivoVolta,
+  );
+  await chamar(U, "updateUserAction", dadosAlvo(true, "Retorno (teste e2e)"));
+  await chamar(U, "updateUserAction", dadosAlvo(false, "Segunda inativação (teste e2e)"));
+  await chamar(U, "updateUserAction", dadosAlvo(true, "Segunda reativação (teste e2e)"));
+  // Salvar sem trocar o status não pede motivo nem entra no histórico.
+  await chamar(U, "updateUserAction", dadosAlvo(true));
+  const hist = await historicoNoBanco();
+  diga(
+    hist.map((h) => h.acao).join(",") === "inativacao,reativacao,inativacao,reativacao",
+    "histórico guarda cada inativação e reativação, inclusive repetidas",
+    JSON.stringify(hist),
+  );
+  diga(
+    hist[0]?.motivo === "Desligamento (teste e2e)" && hist[0]?.quem === "E2E Admin",
+    "o histórico guarda o motivo e quem fez",
+    JSON.stringify(hist[0]),
+  );
+  const pelaAcao = await chamar<{ acao: string }[]>(U, "listarHistoricoStatusUsuario", {
+    id: criado.id,
+  });
+  diga(
+    pelaAcao?.length === 4 && pelaAcao[0].acao === "reativacao",
+    "a tela lê o histórico do mais recente para o mais antigo",
+    JSON.stringify(pelaAcao)?.slice(0, 160),
+  );
+
+  const nasceInativo = await recusa(
+    chamar(U, "createUserAction", {
+      name: "E2E Inativo",
+      email: "inativo@exemplo.com",
+      login: `${ALVO}-inativo`,
+      password: "Senha!Inicial#1",
+      profileId: perfilId,
+      active: false,
+      adSync: false,
+    }),
+  );
+  diga(/motivo da inativa/i.test(nasceInativo), "criar já inativo pede o motivo", nasceInativo);
+
+  const excluir = await recusa(chamar(U, "deleteUserAction", { id: criado.id }));
   const [{ n }] = await query<{ n: number }>(
     `select count(*) as n from managed_users where login = @p0`,
     [ALVO],
   );
-  diga(n === 0, "excluir usuário", String(n));
+  diga(
+    n === 1 && excluir !== "",
+    "não existe mais a ação de excluir usuário",
+    excluir || String(n),
+  );
+
+  // Pela TELA: sem botão de excluir; o switch pede o motivo e mostra o histórico.
+  await page.reload({ waitUntil: "load" });
+  await page.waitForTimeout(5000);
+  await page.getByRole("tab", { name: "Usuários" }).click();
+  const linha = page.locator("tr", { hasText: ALVO }).first();
+  await linha.waitFor({ timeout: 60_000 });
+  diga(
+    (await page.locator("button .lucide-trash2, button .lucide-trash-2").count()) === 0,
+    "a lista de usuários não tem botão de excluir",
+  );
+  await linha.locator("button").first().click();
+  const sheet = page.locator("[role=dialog]");
+  await sheet.locator("[data-historico-status] li").first().waitFor({ timeout: 30_000 });
+  diga(
+    (await sheet.locator("[data-historico-status] li").count()) === 4,
+    "o formulário mostra o histórico (4 trocas)",
+  );
+  diga(
+    (await sheet.locator('[data-campo="motivo-status"]').count()) === 0,
+    "sem trocar o status, o campo Motivo não aparece",
+  );
+  await sheet.locator('[data-campo="ativo"]').click();
+  const motivo = sheet.locator('[data-campo="motivo-status"]');
+  diga(await motivo.isVisible(), 'desligar "Usuário ativo" mostra o campo Motivo');
+  diga(
+    (await sheet.getByText("Motivo da inativação").count()) > 0,
+    'o campo se chama "Motivo da inativação"',
+  );
+  await sheet.getByRole("button", { name: "Salvar alterações" }).click();
+  await page.waitForTimeout(800);
+  diga(
+    (await sheet.getByText("Informe o motivo da inativação.").count()) > 0 &&
+      (await ativoNoBanco()) === true,
+    "salvar sem motivo mostra o aviso e não inativa",
+  );
+  await motivo.fill("Inativado pela tela (teste e2e)");
+  await sheet.getByRole("button", { name: "Salvar alterações" }).click();
+  for (let i = 0; i < 20 && (await ativoNoBanco()) !== false; i++) await page.waitForTimeout(500);
+  const ultimo = (await historicoNoBanco()).at(-1);
+  diga(
+    (await ativoNoBanco()) === false &&
+      ultimo?.acao === "inativacao" &&
+      ultimo?.motivo === "Inativado pela tela (teste e2e)",
+    "com o motivo, a tela inativa e o histórico registra",
+    JSON.stringify(ultimo),
+  );
+  await page.waitForTimeout(1500);
+  await linha.locator("button").first().click();
+  await sheet.locator("[data-historico-status] li").first().waitFor({ timeout: 30_000 });
+  await sheet.locator('[data-campo="ativo"]').click();
+  diga(
+    (await sheet.getByText("Motivo da reativação").count()) > 0,
+    'religar mostra "Motivo da reativação"',
+  );
+  await sheet.locator('[data-campo="motivo-status"]').fill("Reativado pela tela (teste e2e)");
+  await sheet.getByRole("button", { name: "Salvar alterações" }).click();
+  for (let i = 0; i < 20 && (await ativoNoBanco()) !== true; i++) await page.waitForTimeout(500);
+  diga(
+    (await ativoNoBanco()) === true && (await historicoNoBanco()).length === 6,
+    "a tela reativa com o motivo, e o histórico chega a 6 trocas",
+  );
 
   // ── Perfis ─────────────────────────────────────────────────────────────────
   const perf = await chamar<{ id: string }>(P, "createProfileAction", {
@@ -197,7 +348,7 @@ try {
   );
 } finally {
   await browser.close();
-  for (const l of [LOGIN, ALVO])
+  for (const l of [LOGIN, ALVO, `${ALVO}-inativo`])
     await execute(`delete from managed_users where login = @p0`, [l]).catch(() => {});
   await execute(`delete from access_profiles where name like 'E2E Perfil%'`).catch(() => {});
   await getPool().then((p) => p.close());
