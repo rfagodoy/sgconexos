@@ -97,6 +97,7 @@ Os demais campos editáveis da grade foram conferidos: conexo, produto, licencia
 
 - O cartão de conclusão mostra "Conexos atualizados" só com os que mudaram algo, e uma linha nova, **"Conexos sem mudança"**, com os que vieram iguais.
 - A descrição da carga na Auditoria segue a mesma conta.
+- A **data de última alteração** de uma obra, pessoa, contrato ou função também só muda quando algo mudou. Antes, a carga carimbava todos os cadastros que a planilha trazia, e quem estava com a grade aberta podia receber um aviso de conflito ao editar um cadastro que, na prática, ninguém tinha mexido.
 - O **desfazer** continua devolvendo tudo ao estado anterior à carga: um campo que não mudou não tem o que desfazer.
 
 ### Usuários: inativar e reativar com motivo, sem exclusão
@@ -154,6 +155,7 @@ Os demais campos editáveis da grade foram conferidos: conexo, produto, licencia
 | Registro de erros das telas e das rotas da 1.1.15, e a Administração | Aprovado |
 | Importação, pela tela: a planilha de correção importada de volta deixa no registro da carga só os 8 campos que mudaram, sem as outras colunas do layout | Aprovado |
 | Importação no banco: as oito entidades atualizadas, só os campos que mudaram no registro, e o desfazer devolve todos os valores originais | Aprovado |
+| Importação no banco: a obra e a pessoa que vêm iguais mantêm a data de última alteração, com a precisão inteira; a que muda leva a data da carga | Aprovado |
 | Usuários, no servidor: inativar e reativar sem motivo (ou só com espaços) é recusado e o status não muda; com motivo, cada troca entra no histórico com quem fez, inclusive repetidas; criar já inativo pede o motivo; a exclusão não existe mais | Aprovado |
 | Usuários, pela tela: sem botão de excluir; desligar e religar "Usuário ativo" mostra o campo de motivo certo; salvar sem motivo mostra o aviso e não muda nada; o histórico aparece no cadastro | Aprovado |
 | Bateria completa de testes pelo navegador (22 testes, no build de produção e no servidor de desenvolvimento), antes da importação e dos usuários; depois deles, de novo os de administração, conferência e importação | Aprovado |
