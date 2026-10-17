@@ -759,4 +759,23 @@ CREATE TABLE erros_sistema (
 CREATE INDEX ix_erros_sistema_quando ON erros_sistema (quando DESC);
 CREATE INDEX ix_erros_sistema_grupo ON erros_sistema (nivel, origem, quando DESC);
 
+
+/* Histórico de inativação e reativação de usuários, cada uma com o motivo.
+   Usuário não é excluído: é inativado. Ver migrations/035. */
+CREATE TABLE usuarios_historico_status (
+  id             BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT pk_usuarios_historico_status PRIMARY KEY,
+  usuario_id     NVARCHAR(150)  NOT NULL,
+  acao           VARCHAR(12)    NOT NULL
+                   CONSTRAINT ck_usuarios_historico_status_acao CHECK (acao IN ('inativacao', 'reativacao')),
+  motivo         NVARCHAR(1000) NOT NULL,
+  feito_por_id   NVARCHAR(150)  NULL,
+  feito_por_nome NVARCHAR(450)  NOT NULL,
+  feito_em       DATETIMEOFFSET NOT NULL
+                   CONSTRAINT df_usuarios_historico_status_em DEFAULT SYSDATETIMEOFFSET(),
+  CONSTRAINT fk_usuarios_historico_status_usuario FOREIGN KEY (usuario_id)
+    REFERENCES managed_users (id) ON DELETE CASCADE
+);
+CREATE INDEX ix_usuarios_historico_status_usuario
+  ON usuarios_historico_status (usuario_id, feito_em DESC);
+
 COMMIT TRANSACTION;

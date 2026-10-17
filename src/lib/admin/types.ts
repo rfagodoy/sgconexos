@@ -32,6 +32,19 @@ export type ManagedUser = {
  * inteira para o cliente. `falhas` aparece mesmo sem bloqueio vigente porque é
  * o sinal de que alguém está errando a senha — útil antes de virar bloqueio.
  */
+/**
+ * Uma inativação ou reativação do usuário, com o motivo (1.2.2, migração 035).
+ * O usuário pode passar por várias; a tela mostra da mais recente para a mais
+ * antiga.
+ */
+export type HistoricoStatusUsuario = {
+  id: string;
+  acao: "inativacao" | "reativacao";
+  motivo: string;
+  feitoPorNome: string;
+  feitoEm: string;
+};
+
 export type BloqueioUsuario = {
   bloqueado: boolean;
   /** Minutos que faltam para liberar sozinho. `null` quando não há bloqueio. */

@@ -12,7 +12,11 @@ import {
   Send,
   Copy,
   Check,
+  History,
+  UserCheck,
+  UserX,
 } from "lucide-react";
+import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetFooter } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,7 +32,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
-import type { ManagedUser } from "@/lib/admin/types";
+import type { HistoricoStatusUsuario, ManagedUser } from "@/lib/admin/types";
 import type { AccessProfile } from "@/lib/admin/types";
 import { generatePassword, sendWelcomeEmail } from "@/lib/admin/email-actions";
 
@@ -120,6 +124,9 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
   const [copiedPass, setCopiedPass] = useState(false);
   const [fallbackPass, setFallbackPass] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  /** Motivo da inativação/reativação (1.2.2): pedido quando o status muda. */
+  const [motivoStatus, setMotivoStatus] = useState("");
+  const [historico, setHistorico] = useState<HistoricoStatusUsuario[] | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -135,8 +142,32 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
       setEmailError(null);
       setFallbackPass(null);
       setCopiedPass(false);
+      setMotivoStatus("");
+      setHistorico(null);
     }
   }, [open, user]);
+
+  // O histórico de status do usuário aberto, da troca mais recente para a mais antiga.
+  useEffect(() => {
+    if (!open || !user) return;
+    let vivo = true;
+    import("@/lib/admin/user-actions")
+      .then(({ listarHistoricoStatusUsuario }) =>
+        listarHistoricoStatusUsuario({ data: { id: user.id } }),
+      )
+      .then((h) => vivo && setHistorico(h))
+      .catch(() => vivo && setHistorico([]));
+    return () => {
+      vivo = false;
+    };
+  }, [open, user]);
+
+  /**
+   * O status vai mudar ao salvar? Na edição, é o switch diferente do gravado;
+   * na criação, nascer inativo também conta como inativação.
+   */
+  const statusMuda = isEdit ? active !== user!.active : !active;
+  const rotuloMotivo = active ? "Motivo da reativação" : "Motivo da inativação";
 
   const selectedProfile = profiles.find((p) => p.id === profileId);
 
@@ -155,6 +186,10 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
     if (!email.trim()) e.email = "E-mail é obrigatório.";
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) e.email = "E-mail inválido.";
     if (!profileId) e.profileId = "Selecione um perfil de acesso.";
+    if (statusMuda && !motivoStatus.trim())
+      e.motivoStatus = active
+        ? "Informe o motivo da reativação."
+        : "Informe o motivo da inativação.";
     if (conferirSenhaManual && isEdit && newPass) {
       if (newPass.length < 4) e.newPass = "Mínimo de 4 caracteres.";
       if (newPass !== confirm) e.confirm = "As senhas não coincidem.";
@@ -182,6 +217,7 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
           profileId,
           active,
           adSync: false,
+          ...(statusMuda ? { motivoStatus: motivoStatus.trim() } : {}),
         },
       });
 
@@ -226,10 +262,15 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
           active,
           adSync: false,
           ...(newPass ? { newPassword: newPass } : {}),
+          ...(statusMuda ? { motivoStatus: motivoStatus.trim() } : {}),
         },
       });
       onSaved?.();
       onOpenChange(false);
+    } catch (err) {
+      // A recusa do servidor (motivo vazio, usuário que não existe) aparece no
+      // formulário, que continua aberto com o que foi digitado.
+      setErrors({ geral: err instanceof Error ? err.message : "Não foi possível salvar." });
     } finally {
       setSaving(false);
     }
@@ -253,6 +294,7 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
           active,
           adSync: false,
           newPassword: password,
+          ...(statusMuda ? { motivoStatus: motivoStatus.trim() } : {}),
         },
       });
       await sendWelcomeEmail({
@@ -482,9 +524,98 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
                   Usuários inativos não conseguem fazer login.
                 </p>
               </div>
-              <Switch checked={active} onCheckedChange={setActive} disabled={saving} />
+              <Switch
+                checked={active}
+                onCheckedChange={setActive}
+                disabled={saving}
+                data-campo="ativo"
+              />
             </div>
+
+            {/* Inativar e reativar exigem o motivo (1.2.2); vai para o histórico. */}
+            {statusMuda && (
+              <div className="space-y-1.5">
+                <Label
+                  htmlFor="u-motivo-status"
+                  className="flex items-center gap-1.5 text-xs text-muted-foreground"
+                >
+                  {active ? (
+                    <UserCheck className="h-3.5 w-3.5" />
+                  ) : (
+                    <UserX className="h-3.5 w-3.5" />
+                  )}
+                  {rotuloMotivo} <span className="text-destructive">*</span>
+                </Label>
+                <Textarea
+                  id="u-motivo-status"
+                  data-campo="motivo-status"
+                  rows={3}
+                  maxLength={1000}
+                  placeholder={
+                    active
+                      ? "Ex.: retorno das férias, novo contrato…"
+                      : "Ex.: desligamento, fim do contrato, afastamento…"
+                  }
+                  value={motivoStatus}
+                  onChange={(e) => setMotivoStatus(e.target.value)}
+                  disabled={saving}
+                  className={errors.motivoStatus ? "border-destructive" : ""}
+                />
+                <FieldError msg={errors.motivoStatus} />
+              </div>
+            )}
+
+            {isEdit && (
+              <div className="space-y-1.5" data-historico-status>
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <History className="h-3.5 w-3.5" /> Histórico de inativação e reativação
+                </p>
+                {historico === null ? (
+                  <p className="text-xs text-muted-foreground">Carregando…</p>
+                ) : historico.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    Nenhuma inativação ou reativação registrada.
+                  </p>
+                ) : (
+                  <ol className="space-y-1.5">
+                    {historico.map((h) => (
+                      <li
+                        key={h.id}
+                        data-acao-status={h.acao}
+                        className="rounded-md border bg-muted/20 px-3 py-2 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={
+                              h.acao === "inativacao"
+                                ? "font-medium text-slate-600 dark:text-slate-300"
+                                : "font-medium text-emerald-700 dark:text-emerald-400"
+                            }
+                          >
+                            {h.acao === "inativacao" ? "Inativado" : "Reativado"}
+                          </span>
+                          <span className="tabular-nums text-muted-foreground">
+                            {new Date(h.feitoEm).toLocaleString("pt-BR", {
+                              dateStyle: "short",
+                              timeStyle: "short",
+                            })}{" "}
+                            · {h.feitoPorNome}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 whitespace-pre-wrap break-words">{h.motivo}</p>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            )}
           </section>
+
+          {errors.geral && (
+            <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-xs text-destructive">
+              {errors.geral}
+            </p>
+          )}
 
           {emailStatus === "sent" && (
             <div className="flex items-center gap-3 rounded-lg border border-green-200 bg-green-50 dark:border-green-900 dark:bg-green-950/30 px-4 py-3">

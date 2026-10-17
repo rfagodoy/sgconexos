@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import type { BloqueioUsuario, ManagedUser } from "./types";
+import type { BloqueioUsuario, HistoricoStatusUsuario, ManagedUser } from "./types";
 import type { Permissao } from "@/lib/auth/permission-types";
 import type { ADUser } from "@/lib/auth";
 import {
@@ -345,6 +345,65 @@ export const unlockUserAction = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
+// ─── Inativar e reativar, com motivo (1.2.2) ─────────────────────────────────
+//
+// Trocar o status do usuário exige um MOTIVO, e cada troca vira uma linha em
+// `usuarios_historico_status` (migração 035): o mesmo usuário pode ser
+// inativado e reativado várias vezes. A exigência vale AQUI, no servidor, e não
+// só no formulário: é o servidor que decide o que é gravado.
+
+/** Motivo da troca de status: opcional no esquema, exigido quando o status muda. */
+const motivoStatusSchema = z.string().max(1000).optional();
+
+function exigirMotivo(motivo: string | undefined, ativo: boolean): string {
+  const m = (motivo ?? "").trim();
+  if (!m)
+    throw new ErroHttp(
+      400,
+      ativo ? "Informe o motivo da reativação." : "Informe o motivo da inativação.",
+    );
+  return m;
+}
+
+type Executor = { execute: (text: string, params?: readonly unknown[]) => Promise<number> };
+
+async function registrarTrocaDeStatus(
+  tx: Executor,
+  usuarioId: string,
+  ativo: boolean,
+  motivo: string,
+  quem: { userId: string; nome: string; login: string },
+) {
+  await tx.execute(
+    `INSERT INTO usuarios_historico_status (usuario_id, acao, motivo, feito_por_id, feito_por_nome)
+     VALUES (@p0, @p1, @p2, @p3, @p4)`,
+    [usuarioId, ativo ? "reativacao" : "inativacao", motivo, quem.userId, quem.nome || quem.login],
+  );
+}
+
+/** As inativações e reativações do usuário, da mais recente para a mais antiga. */
+export const listarHistoricoStatusUsuario = createServerFn({ method: "GET" })
+  .validator(z.object({ id: z.string() }))
+  .handler(async ({ data }): Promise<HistoricoStatusUsuario[]> => {
+    await exigirPermissao("administracao.acessar");
+    const { query } = await import("@/db/client");
+    const rows = await query<{
+      id: string;
+      acao: "inativacao" | "reativacao";
+      motivo: string;
+      feitoPorNome: string;
+      feitoEm: Date;
+    }>(
+      `SELECT CAST(id AS VARCHAR(20)) AS id, acao, motivo,
+              feito_por_nome AS feitoPorNome, feito_em AS feitoEm
+         FROM usuarios_historico_status
+        WHERE usuario_id = @p0
+        ORDER BY feito_em DESC, id DESC`,
+      [data.id],
+    );
+    return rows.map((r) => ({ ...r, feitoEm: new Date(r.feitoEm).toISOString() }));
+  });
+
 const createUserSchema = z.object({
   name: z.string().min(1),
   email: z.string().email(),
@@ -353,15 +412,19 @@ const createUserSchema = z.object({
   profileId: z.string().min(1),
   active: z.boolean(),
   adSync: z.boolean(),
+  /** Obrigatório quando o usuário já nasce inativo. */
+  motivoStatus: motivoStatusSchema,
 });
 
 export const createUserAction = createServerFn({ method: "POST" })
   .validator(createUserSchema)
   .handler(async ({ data }): Promise<ManagedUser> => {
-    await exigirPermissao("administracao.acessar");
-    const { queryOne, execute } = await import("@/db/client");
+    const s = await exigirPermissao("administracao.acessar");
+    const { queryOne, withTransaction } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
     const { nanoid } = await import("nanoid");
+    // Nascer inativo também é uma inativação, e entra no histórico com o motivo.
+    const motivo = data.active ? null : exigirMotivo(data.motivoStatus, false);
 
     const existing = await queryOne<{ id: string }>(
       `SELECT TOP (1) id FROM managed_users WHERE login = @p0`,
@@ -372,24 +435,27 @@ export const createUserAction = createServerFn({ method: "POST" })
     const hash = await bcrypt.hash(data.password, 12);
     const now = new Date();
     const id = nanoid();
-    await execute(
-      `INSERT INTO managed_users
-         (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
-       VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10)`,
-      [
-        id,
-        data.name.trim(),
-        data.email.trim(),
-        data.login.trim().toLowerCase(),
-        hash,
-        data.profileId,
-        data.active,
-        data.adSync,
-        true,
-        now,
-        now,
-      ],
-    );
+    await withTransaction(async (tx) => {
+      await tx.execute(
+        `INSERT INTO managed_users
+           (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
+         VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10)`,
+        [
+          id,
+          data.name.trim(),
+          data.email.trim(),
+          data.login.trim().toLowerCase(),
+          hash,
+          data.profileId,
+          data.active,
+          data.adSync,
+          true,
+          now,
+          now,
+        ],
+      );
+      if (motivo) await registrarTrocaDeStatus(tx, id, false, motivo, s);
+    });
     return toUser({
       id,
       name: data.name.trim(),
@@ -413,14 +479,24 @@ const updateUserSchema = z.object({
   active: z.boolean(),
   adSync: z.boolean(),
   newPassword: z.string().optional(),
+  /** Obrigatório quando `active` muda: o motivo da inativação ou da reativação. */
+  motivoStatus: motivoStatusSchema,
 });
 
 export const updateUserAction = createServerFn({ method: "POST" })
   .validator(updateUserSchema)
   .handler(async ({ data }): Promise<ManagedUser> => {
-    await exigirPermissao("administracao.acessar");
-    const { query, execute } = await import("@/db/client");
+    const s = await exigirPermissao("administracao.acessar");
+    const { query, queryOne, withTransaction } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
+
+    const atual = await queryOne<{ active: boolean }>(
+      `SELECT active FROM managed_users WHERE id = @p0`,
+      [data.id],
+    );
+    if (!atual) throw new ErroHttp(404, "Usuário não encontrado.");
+    const trocouStatus = !!atual.active !== data.active;
+    const motivo = trocouStatus ? exigirMotivo(data.motivoStatus, data.active) : null;
 
     // Colunas mutáveis sempre atualizadas; a senha entra só quando informada.
     const cols = [
@@ -459,7 +535,12 @@ export const updateUserAction = createServerFn({ method: "POST" })
       params.push(await bcrypt.hash(data.newPassword, 12));
     }
 
-    await execute(`UPDATE managed_users SET ${cols.join(", ")} WHERE id = @p0`, params);
+    // O UPDATE e o histórico vão juntos: status trocado sem o motivo gravado
+    // seria exatamente o que a exigência existe para impedir.
+    await withTransaction(async (tx) => {
+      await tx.execute(`UPDATE managed_users SET ${cols.join(", ")} WHERE id = @p0`, params);
+      if (motivo) await registrarTrocaDeStatus(tx, data.id, data.active, motivo, s);
+    });
 
     // Desativar a conta, trocar o perfil ou a senha tem de valer AGORA. Sem
     // isto, quem já estava logado seguiria com a autorização antiga até a sessão
@@ -489,15 +570,9 @@ export const updateUserAction = createServerFn({ method: "POST" })
     return toUser(rows[0]);
   });
 
-export const deleteUserAction = createServerFn({ method: "POST" })
-  .validator(z.object({ id: z.string() }))
-  .handler(async ({ data }) => {
-    await exigirPermissao("administracao.acessar");
-    const { execute } = await import("@/db/client");
-    // As sessões caem por `ON DELETE CASCADE` (migration 010).
-    await execute(`DELETE FROM managed_users WHERE id = @p0`, [data.id]);
-    return { ok: true };
-  });
+// Não existe ação de EXCLUIR usuário (1.2.2): o usuário é inativado, com
+// motivo, e o cadastro e o histórico dele ficam. A ação saiu do servidor, e não
+// só o botão da tela, para que nenhuma chamada consiga apagar.
 
 /**
  * Troca a senha do PRÓPRIO usuário da sessão.

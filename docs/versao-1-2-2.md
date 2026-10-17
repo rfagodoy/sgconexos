@@ -8,13 +8,13 @@
 | Data | 17 de outubro de 2026 |
 | Substitui | 1.2.1 |
 | Instalador | sgconexos-setup-1.2.2.exe |
-| Migração de banco | Sim: 033 (alerta e erro no registro) e 034 (pedido de recálculo). As duas são instantâneas. O instalador faz o backup do banco antes. |
+| Migração de banco | Sim: 033 (alerta e erro no registro), 034 (pedido de recálculo) e 035 (histórico de inativação e reativação de usuários). As três são instantâneas. O instalador faz o backup do banco antes. |
 | Recálculo depois da atualização | Sim, automático: no primeiro acesso, o sistema recalcula as colunas calculadas de todos os conexos, em segundo plano. |
 | Assinatura digital | Não. O Windows exibirá o aviso do SmartScreen. |
 
 A soma de verificação SHA-256 do instalador está publicada na página da versão, junto com o arquivo.
 
-Esta versão traz a **planilha de correção da Conferência com o SharePoint**: os conexos divergentes no layout da importação, já com o valor do SharePoint, para conferir e importar de volta. Também corrige o **aviso falso do backup diário**, separa em Administração › Erros o que é **erro** do que é **alerta**, e faz as **colunas calculadas acompanharem a edição dos campos do contrato** na grade de Conexos.
+Esta versão traz a **planilha de correção da Conferência com o SharePoint**: os conexos divergentes no layout da importação, já com o valor do SharePoint, para conferir e importar de volta. Também corrige o **aviso falso do backup diário**, separa em Administração › Erros o que é **erro** do que é **alerta**, e faz as **colunas calculadas acompanharem a edição dos campos do contrato** na grade de Conexos. A **importação** deixa de registrar campos que não mudaram, e no **cadastro de usuários** inativar e reativar passam a exigir um motivo, com histórico, e a exclusão de usuários deixa de existir.
 
 ---
 
@@ -89,6 +89,25 @@ Os demais campos editáveis da grade foram conferidos: conexo, produto, licencia
 
 **Conexos que ficaram com o cálculo antigo.** Os conexos de contratos editados pela grade até a 1.2.1 têm as colunas calculadas gravadas com o valor da época. A atualização acerta todos: no primeiro acesso depois de instalar, o sistema recalcula as colunas calculadas de todos os conexos, em segundo plano. A tela funciona normalmente durante o recálculo. Até ele terminar, os conexos ainda não recalculados continuam com o valor antigo.
 
+### Importação: só o que mudou entra no registro de alterações
+
+**Antes.** A importação registrava, em cada carga, todos os campos que a planilha trazia, mesmo os que já estavam iguais no sistema. Reimportar a planilha "Dados atuais", por exemplo, enchia a lista de alterações da carga com linhas como "30000,0000000000 → 30000", sem nenhuma mudança real.
+
+**Agora.** A importação compara o valor anterior de cada campo com o novo e só registra o que mudou de fato. Números iguais escritos de jeitos diferentes (30000 e 30000,00), datas iguais e células vazias dos dois lados contam como sem mudança.
+
+- O cartão de conclusão mostra "Conexos atualizados" só com os que mudaram algo, e uma linha nova, **"Conexos sem mudança"**, com os que vieram iguais.
+- A descrição da carga na Auditoria segue a mesma conta.
+- O **desfazer** continua devolvendo tudo ao estado anterior à carga: um campo que não mudou não tem o que desfazer.
+
+### Usuários: inativar e reativar com motivo, sem exclusão
+
+- **Inativar pede um motivo.** Ao desligar "Usuário ativo" no cadastro do usuário, aparece o campo **"Motivo da inativação"**, obrigatório. Sem ele, o sistema não salva.
+- **Reativar também.** Ao religar, o campo é **"Motivo da reativação"**, também obrigatório.
+- **Histórico.** Cada inativação e cada reativação fica registrada com o motivo, a data e hora e quem fez. O mesmo usuário pode ser inativado e reativado quantas vezes for preciso, e o histórico mostra todas as trocas, da mais recente para a mais antiga, no próprio cadastro do usuário.
+- **Criar já inativo** também conta como inativação e pede o motivo.
+- **Usuário não é mais excluído.** O botão de excluir saiu da lista de usuários, e o sistema não aceita mais o pedido de exclusão. Para tirar o acesso de alguém, inative o usuário: o cadastro e o histórico dele permanecem.
+- A regra vale no servidor, e não só na tela: nenhuma chamada consegue trocar o status sem motivo nem apagar um usuário.
+
 ---
 
 ## Como atualizar
@@ -97,7 +116,7 @@ Os demais campos editáveis da grade foram conferidos: conexo, produto, licencia
 2. Confirme que ninguém está com uma importação em conferência ou sendo aplicada.
 3. Execute o instalador. O Windows exibirá o aviso do SmartScreen, porque o arquivo não é assinado. Escolha "Mais informações" e depois "Executar assim mesmo".
 4. Siga o assistente.
-5. O instalador para o serviço, faz o backup do banco, substitui os arquivos, aplica as migrações 033 e 034 e sobe o serviço novamente. A tarefa do backup diário continua como está.
+5. O instalador para o serviço, faz o backup do banco, substitui os arquivos, aplica as migrações 033, 034 e 035 e sobe o serviço novamente. A tarefa do backup diário continua como está.
 6. Abra o sistema. No primeiro acesso começa o recálculo das colunas calculadas, em segundo plano (ver "Grade de Conexos" acima).
 7. Confirme, ao final, que o rodapé do sistema exibe "Versão 1.2.2".
 
@@ -111,6 +130,7 @@ Os demais campos editáveis da grade foram conferidos: conexo, produto, licencia
 - [ ] Na aba Conferências, abrir a conferência mais recente e baixar os conexos já corrigidos de um cartão. A planilha abre na célula a corrigir, em verde, com o valor antigo no comentário.
 - [ ] Na grade de Conexos, editar a Taxa de conversão de um conexo de venda e conferir que o "Valor Bruto - R$" muda junto. Depois, voltar a taxa ao valor anterior.
 - [ ] Em Administração › Erros, o registro de 17/10 aparece com o ícone amarelo de alerta.
+- [ ] Em Administração › Usuários, não há botão de excluir. Abrir um usuário de teste, desligar "Usuário ativo" e tentar salvar sem motivo: o sistema pede o motivo. Preencher, salvar e abrir de novo: o histórico mostra a inativação. Religar com um motivo e conferir a segunda linha do histórico.
 - [ ] No Agendador de Tarefas do Windows, clicar com o botão direito na tarefa "SGConexos\Backup diario" e em "Executar". Depois:
   - "Último resultado" mostra 0x0;
   - em Administração › Erros, o alerta "Backup feito, mas não conferido" aparece com "2×";
@@ -132,4 +152,9 @@ Os demais campos editáveis da grade foram conferidos: conexo, produto, licencia
 | Conferência de uma carga: a planilha de correção sai no layout da planilha importada | Aprovado |
 | Grade: editar Taxa de conversão, Venda bruta e Deduções atualiza o Valor bruto em R$ e o Valor líquido na hora (antes do conserto, o teste mostrava o valor antigo) | Aprovado |
 | Registro de erros das telas e das rotas da 1.1.15, e a Administração | Aprovado |
+| Importação, pela tela: a planilha de correção importada de volta deixa no registro da carga só os 8 campos que mudaram, sem as outras colunas do layout | Aprovado |
+| Importação no banco: as oito entidades atualizadas, só os campos que mudaram no registro, e o desfazer devolve todos os valores originais | Aprovado |
+| Usuários, no servidor: inativar e reativar sem motivo (ou só com espaços) é recusado e o status não muda; com motivo, cada troca entra no histórico com quem fez, inclusive repetidas; criar já inativo pede o motivo; a exclusão não existe mais | Aprovado |
+| Usuários, pela tela: sem botão de excluir; desligar e religar "Usuário ativo" mostra o campo de motivo certo; salvar sem motivo mostra o aviso e não muda nada; o histórico aparece no cadastro | Aprovado |
+| Bateria completa de testes pelo navegador (22 testes, no build de produção e no servidor de desenvolvimento), antes da importação e dos usuários; depois deles, de novo os de administração, conferência e importação | Aprovado |
 | Instalador: o Node do pacote carrega o driver do banco e o servidor compilado antes de compilar | Aprovado |
