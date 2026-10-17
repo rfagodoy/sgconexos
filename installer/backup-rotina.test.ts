@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 // @ts-expect-error — módulo .mjs do instalador, sem declaração de tipos.
-import { vencidos } from "./backup-rotina.mjs";
+import { semPermissaoDeConferir, vencidos } from "./backup-rotina.mjs";
 
 const DIA = 24 * 3600 * 1000;
 const agora = Date.UTC(2026, 9, 15, 2, 0);
@@ -42,5 +42,34 @@ describe("retenção do backup diário", () => {
   it("o nome do banco é comparado sem caixa (o Windows não distingue)", () => {
     const r = vencidos([arq("SGConexos_diario_20260901_0200.BAK", 44)], "sgconexos", 14, agora);
     expect(r).toHaveLength(1);
+  });
+});
+
+describe("semPermissaoDeConferir (1.2.2)", () => {
+  // Como o mssql entrega a recusa do cliente em 17/10: a causa (262) vem antes.
+  const recusa = Object.assign(new Error("VERIFY DATABASE is terminating abnormally."), {
+    number: 3013,
+    precedingErrors: [
+      Object.assign(new Error("CREATE DATABASE permission denied in database 'master'."), {
+        number: 262,
+      }),
+    ],
+  });
+
+  it("reconhece a falta de permissão para conferir", () => {
+    expect(semPermissaoDeConferir(recusa)).toBe(true);
+  });
+
+  it("um backup corrompido continua sendo erro", () => {
+    const corrompido = Object.assign(new Error("VERIFY DATABASE is terminating abnormally."), {
+      number: 3013,
+      precedingErrors: [
+        Object.assign(new Error("The backup set on file 1 is not valid."), { number: 3241 }),
+      ],
+    });
+    expect(semPermissaoDeConferir(corrompido)).toBe(false);
+    expect(semPermissaoDeConferir(new Error("Operating system error 112 (disco cheio)."))).toBe(
+      false,
+    );
   });
 });
