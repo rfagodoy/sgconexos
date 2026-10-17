@@ -534,8 +534,10 @@ export interface ResultadoAplicacao {
   produtos: number;
   ignorados: number;
   pendencias: number;
-  /** Conexos ATUALIZADOS (linhas com ID preenchido) e campos gravados. */
+  /** Conexos ATUALIZADOS (linhas com ID que mudaram algo) e campos alterados. */
   atualizados: number;
+  /** Linhas com ID que a planilha trouxe iguais ao banco (1.2.2). */
+  semMudanca: number;
   camposAtualizados: number;
   /** Registros de cadastro COMPARTILHADO alterados por atualização. */
   produtosAlterados: number;
@@ -581,6 +583,7 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
       ignorados: 0,
       pendencias: 0,
       atualizados: 0,
+      semMudanca: 0,
       camposAtualizados: 0,
       produtosAlterados: 0,
       pessoasAlteradas: 0,
@@ -785,10 +788,14 @@ async function executarAplicacao(
       const cc = atualizacao.cadastrosCompartilhados;
       const partes: string[] = [];
       if (conexos.criados > 0) partes.push(`${conexos.criados} conexo(s) criado(s)`);
-      if (atualizacao.linhas > 0)
+      if (atualizacao.linhasAlteradas > 0)
         partes.push(
-          `${atualizacao.linhas} conexo(s) atualizado(s) em ${atualizacao.camposAplicados} campo(s)`,
+          `${atualizacao.linhasAlteradas} conexo(s) atualizado(s) em ${atualizacao.camposAplicados} campo(s)`,
         );
+      // Linha com ID que a planilha trouxe igual ao banco (1.2.2): não entra
+      // no rastro, mas a carga diz quantas foram, para não parecer que sumiram.
+      const iguais = atualizacao.linhas - atualizacao.linhasAlteradas;
+      if (iguais > 0) partes.push(`${iguais} conexo(s) sem mudança`);
       if (cc.produtos || cc.pessoas || cc.funcoes)
         partes.push(
           `cadastro compartilhado alterado: ${cc.produtos} produto(s), ` +
@@ -806,7 +813,7 @@ async function executarAplicacao(
           auditId,
           // Conexos AFETADOS (criados + atualizados) — senão uma carga só de
           // atualização apareceria como zero na grade de auditoria.
-          conexos.criados + atualizacao.linhas,
+          conexos.criados + atualizacao.linhasAlteradas,
           `Importação em massa: ${partes.join("; ")}` + planilha,
           conexos.criados > 0 ? "IMPORTACAO" : "ATUALIZACAO",
           conexos.problemas + atualizacao.camposSemAlvo + atualizacao.camposInvalidos,
@@ -829,7 +836,8 @@ async function executarAplicacao(
       produtos: produtos.criados,
       ignorados: conexos.ignorados,
       pendencias: conexos.problemas + atualizacao.camposSemAlvo + atualizacao.camposInvalidos,
-      atualizados: atualizacao.linhas,
+      atualizados: atualizacao.linhasAlteradas,
+      semMudanca: atualizacao.linhas - atualizacao.linhasAlteradas,
       camposAtualizados: atualizacao.camposAplicados,
       produtosAlterados: atualizacao.cadastrosCompartilhados.produtos,
       pessoasAlteradas: atualizacao.cadastrosCompartilhados.pessoas,

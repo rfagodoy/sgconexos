@@ -493,13 +493,18 @@ diga(r.camposSemAlvo === pend.filter((p) => p.campo !== "id").length, "sem alvo 
 // de venda recebe 10 colunas para 6 células. Os três % vão para os conexos
 // (5 + 2 na cobaia de reexibição, 1 na de venda), e o contrato de serviços
 // artísticos fica com as 6 colunas diretas.
+//
+// Desde a 1.2.2 só conta (e só entra no rastro) o campo que MUDOU: das 10
+// colunas do bloco de venda, o % sobre venda e o % parcial são regravados com o
+// próprio valor do contrato, então ficam 8. Na reexibição, o orçamento só conta
+// se o escolhido não for o que ela já tinha.
 const ESPERADO: Record<string, number> = {
   conexo: 8,
   produto: 5,
   contratoSa: 6,
-  contratoVenda: 10,
+  contratoVenda: 8,
   licenciamento: 4,
-  reexibicao: 4,
+  reexibicao: antes.reexibicao.orcamento_id === orcamento.id ? 3 : 4,
   pessoa: 1,
   funcao: 1,
 };

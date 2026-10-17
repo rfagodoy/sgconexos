@@ -38,6 +38,7 @@ import { atribuirDecimal, COLUNAS_DECIMAL, lerDecimal, paramDecimal } from "@/li
 import { mapConsiderar } from "./import-apply";
 import { customFieldsPatchDeCelulas, tiposDeColunasDeUsuario } from "./import-conexos";
 import { calcValorBruto, calcValorLiquido } from "@/lib/contratos/types";
+import { mesmoValorImportado } from "./import-mesmo-valor";
 
 type Alvo =
   | "conexo"
@@ -278,7 +279,10 @@ const COLS_ALTERACAO: BulkColumn[] = [
 ];
 
 export interface ResultadoAtualizacao {
+  /** Linhas com ID de conexo existente: as que a etapa leu e gravou. */
   linhas: number;
+  /** Delas, as que mudaram ao menos um campo (1.2.2). */
+  linhasAlteradas: number;
   camposAplicados: number;
   /** Célula cujo alvo não existe no conexo (sem licenciamento, sem reexibição…). */
   camposSemAlvo: number;
@@ -381,6 +385,7 @@ export async function aplicarAtualizacoes(
   const pessoasTocadas = new Set<string>();
   const funcoesTocadas = new Set<string>();
   let linhas = 0;
+  let linhasAlteradas = 0;
   let camposAplicados = 0;
   /** Campos de cadastro compartilhado já gravados nesta carga (vale a primeira linha). */
   const jaGravado = new Set<string>();
@@ -696,6 +701,7 @@ export async function aplicarAtualizacoes(
       }
 
       // ── Gravação: um UPDATE por entidade tocada nesta linha ───────────────
+      let linhaMudou = false;
       for (const [alvo, todos] of porAlvo) {
         const alvoId = idDoAlvo[alvo]!;
         // Cadastro COMPARTILHADO (produto, contrato, pessoa…): vale a PRIMEIRA
@@ -761,9 +767,15 @@ export async function aplicarAtualizacoes(
             where id = @p0`,
           params,
         );
-        // Um registro de rastro por campo, com o valor em JSON para
-        // número/texto/nulo voltarem intactos no desfazer.
+        // Um registro de rastro por campo QUE MUDOU (1.2.2), com o valor em
+        // JSON para número/texto/nulo voltarem intactos no desfazer. O campo
+        // que a planilha trouxe igual ao do banco fica fora do rastro e da
+        // contagem: era ruído na Auditoria ("30000.0000000000 → 30000").
+        let mudaram = 0;
         for (const [coluna, valorNovo] of sets) {
+          if (mesmoValorImportado(coluna, antes?.[coluna], valorNovo, COLUNAS_DECIMAL.has(coluna)))
+            continue;
+          mudaram++;
           alteracoes.push([
             importId,
             l.linha,
@@ -776,12 +788,15 @@ export async function aplicarAtualizacoes(
           ]);
         }
 
-        camposAplicados += sets.length;
-        porEntidade[alvo] = (porEntidade[alvo] ?? 0) + sets.length;
+        if (!mudaram) continue;
+        linhaMudou = true;
+        camposAplicados += mudaram;
+        porEntidade[alvo] = (porEntidade[alvo] ?? 0) + mudaram;
         if (alvo === "produto") produtosTocados.add(alvoId);
         if (alvo === "pessoa") pessoasTocadas.add(alvoId);
         if (alvo === "funcao") funcoesTocadas.add(alvoId);
       }
+      if (linhaMudou) linhasAlteradas++;
     }
   }
 
@@ -802,6 +817,7 @@ export async function aplicarAtualizacoes(
 
   return {
     linhas,
+    linhasAlteradas,
     camposAplicados,
     camposSemAlvo,
     camposInvalidos,

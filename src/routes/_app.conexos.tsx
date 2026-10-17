@@ -2616,6 +2616,7 @@ function ConexosPage() {
       setConclusaoImport({
         conexos: r.conexos,
         atualizados: r.atualizados,
+        semMudanca: r.semMudanca,
         camposAtualizados: r.camposAtualizados,
         produtos: r.produtos,
         pessoas: r.pessoas,

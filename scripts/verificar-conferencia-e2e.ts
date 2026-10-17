@@ -388,23 +388,20 @@ async function main() {
       valor_novo: string | null;
     }>(
       `select registro_id, campo, valor_anterior, valor_novo from conexos_import_alteracoes
-        where import_id = @p0 and isnull(valor_anterior, '') <> isnull(valor_novo, '')`,
+        where import_id = @p0`,
       [cargaImportada ?? ""],
     );
-    // A importação registra todo campo que recebe, mesmo igual ("30000.0000000000"
-    // → "30000"): conta só o que mudou de VALOR.
-    const valor = (v: string | null) => {
-      const x = v == null ? null : (JSON.parse(v) as unknown);
-      return x != null && x !== "" && Number.isFinite(Number(x)) ? Number(x) : x;
-    };
-    const mudou = alteracoes.filter((a) => valor(a.valor_anterior) !== valor(a.valor_novo));
+    // Desde a 1.2.2 a importação só registra o campo que MUDOU de valor: a
+    // planilha traz todas as colunas do layout, mas o rastro tem de ter só as
+    // 8 células verdes, sem "30000.0000000000 → 30000".
+    const mudou = alteracoes;
     const porCampo = (c: string) => mudou.filter((a) => a.campo === c);
     diga(
       mudou.length === 8 &&
         porCampo("variacao").length === 5 &&
         porCampo("variacao").every((a) => plantado.variar.has(String(a.registro_id))) &&
         porCampo("total_media_aplicacao_periodo").length === 3,
-      "só as células verdes mudaram: Variação em 5, Total/Média em 3",
+      "o rastro da carga tem só as células verdes: Variação em 5, Total/Média em 3",
       JSON.stringify(
         mudou.map((a) => `${a.registro_id}:${a.campo} ${a.valor_anterior} → ${a.valor_novo}`),
       ),
