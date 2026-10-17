@@ -270,12 +270,19 @@ async function main() {
       .waitFor({ timeout: 15_000 })
       .then(() => true)
       .catch(() => false);
-    await page.waitForTimeout(4000);
-    const colados = await query<{ id: string; papel: string | null }>(
-      `select id, papel from conexos where id in (@p0, @p1)`,
-      [quatro[2], quatro[3]],
-    );
+    // Espera o banco (até 30 s), e não 4 s fixos: numa máquina carregada o
+    // Ctrl+Z abaixo chegava antes de a colagem entrar na pilha do desfazer.
+    let colados: { id: string; papel: string | null }[] = [];
     const papelDe = (id: string) => colados.find((c) => c.id === id)?.papel;
+    for (let i = 0; i < 60; i++) {
+      colados = await query<{ id: string; papel: string | null }>(
+        `select id, papel from conexos where id in (@p0, @p1)`,
+        [quatro[2], quatro[3]],
+      );
+      if (papelDe(quatro[2]) === "E2E-L1" && papelDe(quatro[3]) === "E2E-L2") break;
+      await page.waitForTimeout(500);
+    }
+    await page.waitForTimeout(1500);
     diga(
       papelDe(quatro[2]) === "E2E-L1" && papelDe(quatro[3]) === "E2E-L2",
       "Ctrl+V na 3ª linha gravou as 2 linhas a partir dela",
@@ -283,11 +290,15 @@ async function main() {
     );
     diga(avisoFora, "o aviso diz que ID e calculadas ficaram de fora");
     await page.keyboard.press("Control+z");
-    await page.waitForTimeout(5000);
-    const desfeitos = await query<{ id: string; papel: string | null }>(
-      `select id, papel from conexos where id in (@p0, @p1)`,
-      [quatro[2], quatro[3]],
-    );
+    let desfeitos: { id: string; papel: string | null }[] = [];
+    for (let i = 0; i < 60; i++) {
+      desfeitos = await query<{ id: string; papel: string | null }>(
+        `select id, papel from conexos where id in (@p0, @p1)`,
+        [quatro[2], quatro[3]],
+      );
+      if (desfeitos.every((d) => (d.papel ?? "") === "")) break;
+      await page.waitForTimeout(500);
+    }
     diga(
       desfeitos.every((d) => (d.papel ?? "") === ""),
       "um Ctrl+Z desfaz a colagem das linhas inteira",
