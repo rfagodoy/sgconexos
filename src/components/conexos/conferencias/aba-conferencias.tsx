@@ -25,6 +25,7 @@ import { NovaConferencia } from "./nova-conferencia";
 import { PerguntaColunas } from "./pergunta-colunas";
 import { AndamentoConferencia } from "./andamento-conferencia";
 import { ResultadoConferencia } from "./resultado-conferencia";
+import type { ColunaDoModelo } from "@/lib/conexos/conferencia/protocolo";
 
 const EM_ANDAMENTO = new Set(["LENDO", "COMPARANDO"]);
 
@@ -49,7 +50,12 @@ const situacao = (c: ItemHistorico) =>
         ? "Aguarda as colunas"
         : "Conferindo…";
 
-export function AbaConferencias() {
+/**
+ * `layoutModelo`: as colunas do modelo de importação (id técnico e título),
+ * para a planilha de correção de uma conferência da base inteira (1.2.2).
+ * Os títulos só existem na tela; a de uma carga usa o layout da carga.
+ */
+export function AbaConferencias({ layoutModelo }: { layoutModelo: ColunaDoModelo[] }) {
   const [lista, setLista] = useState<ItemHistorico[] | null>(null);
   const [selecionada, setSelecionada] = useState<string | null>(null);
   const [conf, setConf] = useState<Conferencia | null>(null);
@@ -182,7 +188,7 @@ export function AbaConferencias() {
             </Button>
           </div>
         ) : (
-          <ResultadoConferencia conferencia={conf} onAbrir={abrir} />
+          <ResultadoConferencia conferencia={conf} onAbrir={abrir} layoutModelo={layoutModelo} />
         )}
       </main>
     </div>

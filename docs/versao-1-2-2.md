@@ -14,7 +14,7 @@
 
 A soma de verificação SHA-256 do instalador está publicada na página da versão, junto com o arquivo.
 
-Esta versão corrige o **aviso falso do backup diário**, separa em Administração › Erros o que é **erro** do que é **alerta**, e faz as **colunas calculadas acompanharem a edição dos campos do contrato** na grade de Conexos.
+Esta versão traz a **planilha de correção da Conferência com o SharePoint**: os conexos divergentes no layout da importação, já com o valor do SharePoint, para conferir e importar de volta. Também corrige o **aviso falso do backup diário**, separa em Administração › Erros o que é **erro** do que é **alerta**, e faz as **colunas calculadas acompanharem a edição dos campos do contrato** na grade de Conexos.
 
 ---
 
@@ -31,6 +31,29 @@ Na 1.2.0, esse teste foi feito com o login `sa`, que pode tudo, e por isso o pro
 ---
 
 ## O que muda
+
+### Conferência: a planilha de correção
+
+**Antes.** O cartão de cada divergência oferecia a lista dos conexos (a comparação, com o valor de cada lado) e, em alguns casos, "Baixar já corrigida com o SharePoint": uma planilha só com o ID e a coluna corrigida. Para corrigir, era preciso achar cada conexo e cada célula.
+
+**Agora.** Nos cartões que se corrigem pela planilha, o botão principal é **"Baixar os N conexos já corrigidos"**:
+
+- **No layout da importação.** As colunas, a ordem e os títulos são os da planilha da carga conferida. Na conferência da base inteira, que não vem de uma carga, é o modelo de importação: todas as colunas da grade que não são calculadas. Os valores são os atuais do sistema.
+- **A célula a corrigir vem marcada.**
+  - **Verde:** já trocada pelo valor do SharePoint. O comentário da célula mostra o valor antigo e o novo.
+  - **Amarelo:** o SharePoint está em branco. A célula fica com o valor do sistema, para você decidir. Se o sistema estiver certo, a correção é no SharePoint.
+- **Abre no lugar certo.** O cursor já está na primeira célula a corrigir, e a planilha abre rolada até ela.
+- **Colunas de apoio no começo:** "O que mudou", "Valor antigo" e "O que fazer". A importação as ignora.
+- **Importável de volta.** Confira as células e importe como atualização. A importação muda só o que foi trocado, e a próxima conferência mostra a divergência como resolvida.
+
+O botão **"Baixar a comparação"** continua ao lado, com a planilha de antes (sistema × SharePoint × diferença).
+
+**Baixar todas para corrigir.** No rodapé do resultado, um botão novo junta numa planilha só os conexos de todas as divergências que se corrigem pela planilha:
+- agrupados por divergência, com o agrupamento do Excel (os botões + e − na margem), para recolher o que já foi conferido;
+- cada conexo aparece uma vez só;
+- a aba **Resumo** lista as divergências, com quantas células foram trocadas, quantas estão a decidir e um link "Ir para" a primeira célula de cada uma.
+
+**Quais divergências têm planilha de correção.** As de dados do próprio conexo: Variação, Total/Média, Média das últimas 12, Valor de retribuição mensal e Situação. As que mudam um cadastro compartilhado por vários conexos (capítulos do produto, percentuais e valores do contrato) continuam só com a comparação, de propósito: corrigir pela planilha mudaria todos os conexos daquele cadastro. Também ficam só com a comparação as regras que só o SharePoint tem e as diferenças abaixo de um centavo.
 
 ### Backup diário: alerta em vez de erro
 
@@ -85,6 +108,7 @@ Os demais campos editáveis da grade foram conferidos: conexo, produto, licencia
 ## O que conferir depois de atualizar
 
 - [ ] O rodapé mostra "Versão 1.2.2".
+- [ ] Na aba Conferências, abrir a conferência mais recente e baixar os conexos já corrigidos de um cartão. A planilha abre na célula a corrigir, em verde, com o valor antigo no comentário.
 - [ ] Na grade de Conexos, editar a Taxa de conversão de um conexo de venda e conferir que o "Valor Bruto - R$" muda junto. Depois, voltar a taxa ao valor anterior.
 - [ ] Em Administração › Erros, o registro de 17/10 aparece com o ícone amarelo de alerta.
 - [ ] No Agendador de Tarefas do Windows, clicar com o botão direito na tarefa "SGConexos\Backup diario" e em "Executar". Depois:
@@ -103,6 +127,9 @@ Os demais campos editáveis da grade foram conferidos: conexo, produto, licencia
 | Backup com um login que pode conferir: o arquivo é relido e nada é registrado | Aprovado |
 | Backup numa pasta que não existe: a tarefa termina com 1 e grava erro, com a causa | Aprovado |
 | Tela: os dois alertas viram uma linha "2×", abrir a linha lista as duas datas, e o filtro separa erros de alertas | Aprovado |
+| Conferência, pela tela: a planilha de correção de um cartão sai no layout do modelo de importação, com a Variação do SharePoint em verde, o valor antigo no comentário e o cursor na célula; "Baixar todas para corrigir" junta 8 conexos em 2 grupos, com o Resumo | Aprovado |
+| Conferência: a planilha de correção importada de volta muda só as células verdes (Variação em 5 conexos, Total/Média em 3), e a conferência seguinte dá as duas divergências como resolvidas | Aprovado |
+| Conferência de uma carga: a planilha de correção sai no layout da planilha importada | Aprovado |
 | Grade: editar Taxa de conversão, Venda bruta e Deduções atualiza o Valor bruto em R$ e o Valor líquido na hora (antes do conserto, o teste mostrava o valor antigo) | Aprovado |
 | Registro de erros das telas e das rotas da 1.1.15, e a Administração | Aprovado |
 | Instalador: o Node do pacote carrega o driver do banco e o servidor compilado antes de compilar | Aprovado |

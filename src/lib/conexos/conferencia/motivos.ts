@@ -22,7 +22,15 @@
 import { computeCalculados, type Calculados, type CalculadosInput } from "../calculados";
 import { COLUNA_DO_CAMPO, type InsumoSp } from "./colunas";
 import { REGRAS_CONHECIDAS } from "./regras";
-import { CALCULADAS_TEXTO, type CalcId, type OndeCorrigir } from "./tipos";
+import {
+  CALCULADAS_TEXTO,
+  CORRIGIVEIS_PELA_PLANILHA,
+  temPlanilhaDeCorrecao,
+  type CalcId,
+  type OndeCorrigir,
+} from "./tipos";
+
+export { CORRIGIVEIS_PELA_PLANILHA };
 import { comoNumero, excel15, igualNumero, igualTexto, normalizarTexto } from "./valores";
 
 /** Os insumos que a conferência pode trocar, na ordem em que são tentados. */
@@ -393,6 +401,18 @@ const ONDE_PASSOS: Record<
   ],
 };
 
+/**
+ * Os passos do motivo que tem planilha de correção (1.2.2): ela já vem com o
+ * valor do SharePoint, então a pessoa confere em vez de digitar.
+ */
+const PASSOS_CORRECAO = (n: number, vazioNoSharepoint: boolean): string[] => [
+  `Baixe ${n === 1 ? "o conexo já corrigido" : `os ${n.toLocaleString("pt-BR")} conexos já corrigidos`}: as células em verde já vêm com o valor do SharePoint.`,
+  vazioNoSharepoint
+    ? "As células em amarelo estão em branco no SharePoint: confira cada uma. Se o valor do sistema estiver certo, a correção é no SharePoint."
+    : "Confira as células em verde (o comentário de cada uma mostra o valor antigo).",
+  "Importe a planilha como atualização e confira de novo.",
+];
+
 export interface TextoMotivo {
   titulo: string;
   explicacao: string;
@@ -441,7 +461,9 @@ export function descreverMotivo(m: MotivoDoConexo, linhas: number): TextoMotivo 
     return {
       titulo: `${lista} estão diferentes do SharePoint`,
       explicacao: `${qtd}. Nenhum dos dois sozinho explica a diferença; juntos, explicam.`,
-      comoCorrigir: ONDE_PASSOS[onde](lista, linhas),
+      comoCorrigir: temCorrecaoPelaPlanilha(m)
+        ? PASSOS_CORRECAO(linhas, false)
+        : ONDE_PASSOS[onde](lista, linhas),
     };
   }
   const k = m.insumos[0];
@@ -468,8 +490,9 @@ export function descreverMotivo(m: MotivoDoConexo, linhas: number): TextoMotivo 
     mais_casas: `Em ${qtd}. O sistema guarda ${a} com 10 casas decimais e o SharePoint com todas. A diferença é menor que um centavo por conexo.`,
     diferente: `Em ${qtd}. Corrigindo ${a}, a diferença desaparece.`,
   };
-  const passos =
-    m.padrao === "mais_casas"
+  const passos = temCorrecaoPelaPlanilha(m)
+    ? PASSOS_CORRECAO(linhas, m.padrao === "vazio_no_sharepoint")
+    : m.padrao === "mais_casas"
       ? [
           "Não há dado errado: é a precisão com que cada um guarda o número.",
           `Para bater até a última casa, use no SharePoint ${a} com 10 casas decimais.`,
@@ -490,19 +513,18 @@ export function descreverMotivo(m: MotivoDoConexo, linhas: number): TextoMotivo 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
- * Insumos que a "planilha já corrigida com o SharePoint" sabe preencher: os do
- * próprio conexo, que a importação grava como atualização. Os de produto e de
- * contrato (capítulos, percentuais do contrato, venda) mudam o cadastro
- * compartilhado e ficam de fora de propósito.
+ * O motivo tem planilha de correção: a mesma regra de `temPlanilhaDeCorrecao`
+ * (que decide pela chave, para valer também nas conferências já gravadas),
+ * sobre o motivo ainda em memória.
  */
-export const CORRIGIVEIS_PELA_PLANILHA: Partial<Record<keyof CalculadosInput, string>> = {
-  variacao: "variacao",
-  totalMediaAplicacaoPeriodo: "totalMediaAplicacaoPeriodo",
-  mediaUltimas12: "mediaUltimas12",
-  valorRetribuicaoMensal: "valorRetribuicaoMensal",
-  situacaoNome: "situacao",
-};
+export function temCorrecaoPelaPlanilha(m: MotivoDoConexo): boolean {
+  return temPlanilhaDeCorrecao({ chave: m.chave, insumos: m.insumos });
+}
 
+/**
+ * A "planilha já corrigida" da 1.1.15 (só ID e colunas corrigidas). Fica para o
+ * campo `corrigivel` gravado no motivo; a tela usa `temPlanilhaDeCorrecao`.
+ */
 export function ehCorrigivel(m: MotivoDoConexo): boolean {
   return (
     (m.tipo === "insumo" || m.tipo === "combinacao") &&

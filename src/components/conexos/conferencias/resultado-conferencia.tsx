@@ -6,7 +6,9 @@
  *      numa lista curta, as que batem numa linha recolhida.
  *   3. Um cartão por motivo: o que é, as colunas que ele afeta e quanto, um
  *      conexo real de exemplo, como corrigir e o botão para baixar só aqueles
- *      conexos (ou já corrigidos com o SharePoint, quando dá).
+ *      conexos. Quando o motivo se corrige pela planilha (1.2.2), o botão
+ *      principal baixa a PLANILHA DE CORREÇÃO: os conexos no layout da
+ *      importação, já com o valor do SharePoint; a comparação fica ao lado.
  *
  * "Gerar PDF" abre a impressão do navegador ("Salvar como PDF"), com só o
  * relatório na página — decisão de 15/10: nada para instalar no servidor.
@@ -26,8 +28,16 @@ import { cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 import type { Conferencia } from "@/lib/conexos/conferencia/acoes";
 import { COLUNA_DO_CAMPO } from "@/lib/conexos/conferencia/colunas";
-import { CAMINHO_PLANILHA_CONFERENCIA } from "@/lib/conexos/conferencia/protocolo";
-import type { CalcId, Motivo, OndeCorrigir } from "@/lib/conexos/conferencia/tipos";
+import {
+  CAMINHO_PLANILHA_CONFERENCIA,
+  type ColunaDoModelo,
+} from "@/lib/conexos/conferencia/protocolo";
+import {
+  temPlanilhaDeCorrecao,
+  type CalcId,
+  type Motivo,
+  type OndeCorrigir,
+} from "@/lib/conexos/conferencia/tipos";
 
 const moeda = (n: number) =>
   n.toLocaleString("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: 2 });
@@ -67,10 +77,21 @@ const ONDE: Record<OndeCorrigir, { texto: string; classe: string }> = {
 /** Se o valor é "zero" na precisão em que a tela mostra: centavos. */
 const zeroCentavos = (v: number) => Math.abs(v) < 0.005;
 
-async function baixar(url: string) {
+/** `corpo`: a planilha de correção vai por POST, com o layout do modelo. */
+async function baixar(url: string, corpo?: { colunas: ColunaDoModelo[] }) {
   const id = toast.loading("Gerando a planilha…");
   try {
-    const r = await fetch(url, { credentials: "same-origin" });
+    const r = await fetch(
+      url,
+      corpo
+        ? {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(corpo),
+          }
+        : { credentials: "same-origin" },
+    );
     if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
     const nome =
       /filename\*=UTF-8''([^;]+)/.exec(r.headers.get("content-disposition") ?? "")?.[1] ??
@@ -111,7 +132,18 @@ function imprimir() {
   window.print();
 }
 
-function CartaoMotivo({ m, n, conf }: { m: Motivo; n: number; conf: Conferencia }) {
+function CartaoMotivo({
+  m,
+  n,
+  conf,
+  layoutModelo,
+}: {
+  m: Motivo;
+  n: number;
+  conf: Conferencia;
+  layoutModelo: ColunaDoModelo[];
+}) {
+  const correcao = temPlanilhaDeCorrecao(m);
   // Os de um lado só e os de precisão aparecem discretos, com um "i" no lugar do número.
   const unico = m.chave.startsWith("so_") || m.onde === "precisao";
   // A razão (Perc. Calculado) não tem efeito que se some: fica de fora.
@@ -223,18 +255,29 @@ function CartaoMotivo({ m, n, conf }: { m: Motivo; n: number; conf: Conferencia 
       )}
 
       <div className="flex flex-wrap gap-2 print:hidden">
-        <Button size="sm" variant="outline" onClick={() => void baixar(urlBase)}>
-          <Download />
-          Baixar {m.linhas === 1 ? "o conexo" : `os ${qtd(m.linhas)} conexos`}
-        </Button>
-        {m.corrigivel && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => void baixar(`${urlBase}&modo=corrigida`)}
-          >
+        {correcao ? (
+          <>
+            <Button
+              size="sm"
+              data-acao="baixar-corrigida"
+              title="No layout da importação, com o valor do SharePoint nas células em verde. Confira e importe como atualização."
+              onClick={() => void baixar(`${urlBase}&modo=correcao`, { colunas: layoutModelo })}
+            >
+              <Download />
+              Baixar{" "}
+              {m.linhas === 1
+                ? "o conexo já corrigido"
+                : `os ${qtd(m.linhas)} conexos já corrigidos`}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => void baixar(urlBase)}>
+              <Download />
+              Baixar a comparação
+            </Button>
+          </>
+        ) : (
+          <Button size="sm" variant="outline" onClick={() => void baixar(urlBase)}>
             <Download />
-            Baixar já corrigida com o SharePoint
+            Baixar {m.linhas === 1 ? "o conexo" : `os ${qtd(m.linhas)} conexos`}
           </Button>
         )}
       </div>
@@ -245,9 +288,11 @@ function CartaoMotivo({ m, n, conf }: { m: Motivo; n: number; conf: Conferencia 
 export function ResultadoConferencia({
   conferencia: conf,
   onAbrir,
+  layoutModelo,
 }: {
   conferencia: Conferencia;
   onAbrir: (id: string) => void;
+  layoutModelo: ColunaDoModelo[];
 }) {
   const [verBatem, setVerBatem] = useState(false);
   const r = conf.resumo;
@@ -277,6 +322,7 @@ export function ResultadoConferencia({
   const comMotivo = motivos.filter((m) => m.chave !== "nao_explicado").length;
   const deUmLado = lados.reduce((s, m) => s + m.linhas, 0);
   const tudoBate = conf.motivosLista.length === 0;
+  const corrigiveis = conf.motivosLista.filter(temPlanilhaDeCorrecao);
   const [principal, ...outras] = diferem;
 
   return (
@@ -450,7 +496,7 @@ export function ResultadoConferencia({
       {/* 3. Os motivos — dois por linha em tela larga (1.2.1). */}
       <div className="grid gap-2 xl:grid-cols-2 print:grid-cols-1">
         {motivos.map((m, i) => (
-          <CartaoMotivo key={m.chave} m={m} n={i + 1} conf={conf} />
+          <CartaoMotivo key={m.chave} m={m} n={i + 1} conf={conf} layoutModelo={layoutModelo} />
         ))}
       </div>
       {precisao.length > 0 && (
@@ -461,10 +507,10 @@ export function ResultadoConferencia({
       {(precisao.length > 0 || lados.length > 0) && (
         <div className="grid gap-2 xl:grid-cols-2 print:grid-cols-1">
           {precisao.map((m) => (
-            <CartaoMotivo key={m.chave} m={m} n={0} conf={conf} />
+            <CartaoMotivo key={m.chave} m={m} n={0} conf={conf} layoutModelo={layoutModelo} />
           ))}
           {lados.map((m) => (
-            <CartaoMotivo key={m.chave} m={m} n={0} conf={conf} />
+            <CartaoMotivo key={m.chave} m={m} n={0} conf={conf} layoutModelo={layoutModelo} />
           ))}
         </div>
       )}
@@ -492,11 +538,27 @@ export function ResultadoConferencia({
           {!tudoBate && (
             <Button
               size="sm"
+              variant={corrigiveis.length ? "outline" : "default"}
               onClick={() =>
                 void baixar(`${CAMINHO_PLANILHA_CONFERENCIA}?id=${encodeURIComponent(conf.id)}`)
               }
             >
               <Download /> Baixar todas as diferenças
+            </Button>
+          )}
+          {corrigiveis.length > 0 && (
+            <Button
+              size="sm"
+              data-acao="baixar-todas-corrigidas"
+              title={`Os ${qtd(corrigiveis.reduce((s, m) => s + m.linhas, 0))} conexos das ${corrigiveis.length} divergências que se corrigem pela planilha, agrupados, já com o valor do SharePoint.`}
+              onClick={() =>
+                void baixar(
+                  `${CAMINHO_PLANILHA_CONFERENCIA}?id=${encodeURIComponent(conf.id)}&modo=correcao`,
+                  { colunas: layoutModelo },
+                )
+              }
+            >
+              <Download /> Baixar todas para corrigir
             </Button>
           )}
         </div>

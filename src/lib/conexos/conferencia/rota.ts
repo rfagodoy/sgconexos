@@ -118,20 +118,36 @@ export async function responderConferencia(request: Request): Promise<Response |
   }
 
   // ── Planilha ──────────────────────────────────────────────────────────────
-  if (request.method !== "GET") return texto(405, "Método não permitido.");
+  // A de CORREÇÃO (1.2.2) vem por POST: o corpo leva o layout do modelo de
+  // importação, que só a tela conhece (os títulos das colunas). "corrigida" é
+  // o nome da 1.1.15 e cai na mesma planilha.
+  if (request.method !== "GET" && request.method !== "POST")
+    return texto(405, "Método não permitido.");
   const id = url.searchParams.get("id") ?? "";
   const motivo = url.searchParams.get("motivo") || undefined;
-  const corrigida = url.searchParams.get("modo") === "corrigida";
+  const modo = url.searchParams.get("modo");
+  const correcao = modo === "correcao" || modo === "corrigida";
   if (!id) return texto(400, "Conferência não informada.");
-  if (corrigida && !motivo) return texto(400, "Motivo não informado.");
   const pasta = await mkdtemp(join(tmpdir(), "sgconexos-conferencia-xlsx-"));
   const apagar = () => rm(pasta, { recursive: true, force: true }).catch(() => {});
   try {
-    const { gravarPlanilhaAjustes, gravarPlanilhaCorrigida } = await import("./planilha");
     const destino = join(pasta, "planilha.xlsx");
-    const r = corrigida
-      ? await gravarPlanilhaCorrigida(id, motivo!, destino)
-      : await gravarPlanilhaAjustes(id, destino, motivo);
+    let r: { nome: string; linhas: number };
+    if (correcao) {
+      const { gravarPlanilhaCorrecao, layoutValido } = await import("./planilha-correcao");
+      let corpo: { colunas?: unknown } = {};
+      if (request.method === "POST") corpo = await request.json().catch(() => ({}));
+      r = await gravarPlanilhaCorrecao(
+        id,
+        motivo,
+        destino,
+        join(pasta, "bruta.xlsx"),
+        layoutValido(corpo.colunas),
+      );
+    } else {
+      const { gravarPlanilhaAjustes } = await import("./planilha");
+      r = await gravarPlanilhaAjustes(id, destino, motivo);
+    }
     const leitura = createReadStream(destino);
     leitura.on("close", apagar);
     request.signal.addEventListener("abort", () => leitura.destroy());

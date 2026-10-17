@@ -1,0 +1,73 @@
+/**
+ * Regras da PLANILHA DE CORREÇÃO da conferência (1.2.2, "Proposta 2"),
+ * separadas do arquivo que a grava para poderem ser testadas sem banco.
+ *
+ * Cada célula que a conferência aponta vira uma de três coisas:
+ *
+ *   - TROCAR (verde): o valor do SharePoint entra no lugar do valor do sistema;
+ *     o comentário guarda o antigo;
+ *   - DECIDIR (amarelo): o SharePoint está em branco. O sistema não adivinha
+ *     se o certo é apagar ou se é o SharePoint que está errado: a célula fica
+ *     com o valor do sistema, para a pessoa decidir. (Na importação, célula
+ *     vazia NÃO apaga nada: para apagar, o caminho é a grade);
+ *   - MANTER: a diferença está só além da 10ª casa, que o sistema não guarda.
+ *     Trocar não mudaria nada.
+ */
+import type { CalculadosInput } from "../calculados";
+import {
+  arredondarDecimal,
+  CASAS_DECIMAIS_MAX,
+  decimalDoBanco,
+  DIGITOS_EXCEL,
+  digitosSignificativos,
+  formatarDecimalBR,
+  multiplicarPor100,
+} from "@/lib/decimal";
+import { classificarInsumo } from "./motivos";
+
+export type DecisaoCelula = "trocar" | "decidir" | "manter";
+
+const TEXTO: ReadonlySet<string> = new Set(["situacaoNome"]);
+
+export function decidirCelula(
+  k: keyof CalculadosInput,
+  sistema: unknown,
+  sharepoint: unknown,
+): DecisaoCelula {
+  const padrao = classificarInsumo(k, sistema, sharepoint);
+  if (padrao === "vazio_no_sharepoint") return "decidir";
+  if (padrao === "mais_casas") return "manter";
+  return "trocar";
+}
+
+/**
+ * Número para uma célula que a importação vai ler de volta, como faz a
+ * exportação "Dados atuais" (`valorNumericoDaCelula` em `export-xlsx.ts`):
+ * NÚMERO do Excel quando cabe nos 15 dígitos dele; senão TEXTO no formato
+ * brasileiro, que a importação lê inteiro.
+ */
+export function numeroParaCelula(d: string): number | string {
+  return digitosSignificativos(d) <= DIGITOS_EXCEL
+    ? Number(d)
+    : formatarDecimalBR(d, 0, CASAS_DECIMAIS_MAX, false);
+}
+
+/**
+ * O valor do SharePoint na escala da GRADE, que é a que a importação lê: a
+ * Variação é fração no cálculo e percentual na planilha (2,32 = 2,32%). Vai
+ * arredondado às 10 casas que o sistema guarda: o SharePoint tem mais (a
+ * Variação de 09/10 tinha 16), e a importação avisaria "casas arredondadas"
+ * em cada linha.
+ */
+export function valorDoSharepointParaPlanilha(
+  k: keyof CalculadosInput,
+  v: unknown,
+): number | string | null {
+  if (v === null || v === undefined || v === "") return null;
+  if (TEXTO.has(k)) return String(v);
+  const d = decimalDoBanco(v);
+  if (d === null) return String(v);
+  return numeroParaCelula(
+    arredondarDecimal(k === "variacao" ? multiplicarPor100(d) : d, CASAS_DECIMAIS_MAX),
+  );
+}
