@@ -158,5 +158,5 @@ Os demais campos editáveis da grade foram conferidos: conexo, produto, licencia
 | Importação no banco: a obra e a pessoa que vêm iguais mantêm a data de última alteração, com a precisão inteira; a que muda leva a data da carga | Aprovado |
 | Usuários, no servidor: inativar e reativar sem motivo (ou só com espaços) é recusado e o status não muda; com motivo, cada troca entra no histórico com quem fez, inclusive repetidas; criar já inativo pede o motivo; a exclusão não existe mais | Aprovado |
 | Usuários, pela tela: sem botão de excluir; desligar e religar "Usuário ativo" mostra o campo de motivo certo; salvar sem motivo mostra o aviso e não muda nada; o histórico aparece no cadastro | Aprovado |
-| Bateria completa de testes pelo navegador (22 testes, no build de produção e no servidor de desenvolvimento), antes da importação e dos usuários; depois deles, de novo os de administração, conferência e importação | Aprovado |
+| Bateria completa de testes pelo navegador no código final: 22 testes, 17 no build de produção e 5 no servidor de desenvolvimento | Aprovado |
 | Instalador: o Node do pacote carrega o driver do banco e o servidor compilado antes de compilar | Aprovado |
