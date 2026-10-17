@@ -396,7 +396,12 @@ export async function gravarCelula(
   // "Considerar função" é atributo da própria função (lookup); a edição
   // atualiza o cadastro de Funções, refletindo em todos os conexos da função.
   if (colId === "considerarFuncao") {
-    if (raw.funcaoId && value) funcoesStore.update(raw.funcaoId, { extra: { considerar: value } });
+    // ESPERA a gravação (e o recálculo que ela faz no servidor): até a 1.2.1
+    // isto não era esperado, e a recarga da grade, 350 ms depois, ainda lia o
+    // valor antigo, na coluna e nas calculadas.
+    if (!raw.funcaoId || !value) return;
+    const ok = await funcoesStore.update(raw.funcaoId, { extra: { considerar: value } });
+    if (!ok) throw new Error("Não foi possível gravar o Considerar da função.");
     return;
   }
   if (colId === "origemDespesa") {
