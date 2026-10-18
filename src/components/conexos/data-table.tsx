@@ -74,7 +74,8 @@ export type ColumnType = "text" | "number" | "money" | "percent" | "date" | "enu
  * mil linhas isso é um salto visível a cada quadro. Com três alturas fixas o
  * `estimateSize` acerta de primeira.
  */
-export type Densidade = "compacta" | "media" | "alta";
+import type { Densidade } from "@/lib/densidade";
+export type { Densidade };
 
 export const DENSIDADES: Record<
   Densidade,

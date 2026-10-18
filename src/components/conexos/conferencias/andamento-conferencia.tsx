@@ -1,7 +1,12 @@
-/** "Conferindo…" (1.1.15): as fases e quanto de cada uma já foi. */
-import { Check, Circle, Loader2 } from "lucide-react";
+/**
+ * "Conferindo…" (1.1.15; 1.2.3 no padrão da opção C): uma linha com o que está
+ * sendo conferido, a barra com o percentual, as quatro fases lado a lado (cada
+ * uma com o seu contador) e, embaixo, o esboço de onde o resultado vai entrar.
+ */
+import { Check, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Conferencia } from "@/lib/conexos/conferencia/acoes";
+import type { Densidade } from "@/lib/densidade";
 
 const FASES = [
   "Lendo a planilha",
@@ -12,59 +17,129 @@ const FASES = [
 
 const fmt = (n: number) => n.toLocaleString("pt-BR");
 
-export function AndamentoConferencia({ conferencia }: { conferencia: Conferencia }) {
+export function AndamentoConferencia({
+  conferencia,
+  densidade,
+}: {
+  conferencia: Conferencia;
+  densidade: Densidade;
+}) {
   const a = conferencia.andamento;
-  const atual = a ? FASES.indexOf(a.fase as (typeof FASES)[number]) : 0;
-  const fracao =
-    atual < 0
-      ? 0
-      : (atual + (a?.total ? Math.min(1, (a.feitas ?? 0) / a.total) : 0)) / FASES.length;
+  const atual = Math.max(0, a ? FASES.indexOf(a.fase as (typeof FASES)[number]) : 0);
+  const fracao = (atual + (a?.total ? Math.min(1, (a.feitas ?? 0) / a.total) : 0)) / FASES.length;
+  const pct = Math.round(fracao * 100);
+  const inicio = new Date(conferencia.criadoEm).toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
   return (
-    <section className="grid gap-2.5 rounded-xl border border-[var(--vidro-borda)] bg-[var(--vidro-cartao)] p-3">
-      <div className="grid gap-1">
-        <h3 className="text-[13.5px] font-semibold">Conferindo…</h3>
-        <p className="text-sm text-muted-foreground">
-          Pode continuar usando o sistema. O resultado aparece aqui quando terminar.
-        </p>
-      </div>
-      <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+    <div
+      data-densidade={densidade}
+      className="grid gap-[var(--d-gap)] text-[length:var(--d-texto)]"
+    >
+      <section
+        data-andamento-conferencia
+        className="grid gap-[var(--d-gap)] rounded-xl border border-[var(--vidro-borda)] bg-[var(--vidro-cartao)] p-[var(--d-pad)]"
+      >
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+          <h3 className="font-semibold">Conferindo com o SharePoint</h3>
+          <span className="text-muted-foreground">
+            {[
+              conferencia.arquivoNome,
+              conferencia.alcance === "CARGA"
+                ? `Importação: ${conferencia.cargaNome ?? "—"}`
+                : "Os conexos do sistema",
+              `iniciada às ${inicio} por ${conferencia.usuarioNome}`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+          <span aria-hidden className="flex-1" />
+          <span className="text-muted-foreground">
+            Pode continuar usando o sistema. O resultado aparece aqui quando terminar.
+          </span>
+          <b className="min-w-10 text-right tabular-nums">{pct}%</b>
+        </div>
         <div
-          className="h-full rounded-full bg-primary transition-[width] duration-500"
-          style={{ width: `${Math.round(fracao * 100)}%` }}
-        />
-      </div>
-      <ol className="grid gap-2 text-sm">
-        {FASES.map((f, i) => {
-          const estado = i < atual ? "feita" : i === atual ? "atual" : "falta";
-          return (
-            <li
-              key={f}
-              className={cn(
-                "flex items-center gap-2.5",
-                estado === "falta" && "text-muted-foreground",
-                estado === "atual" && "font-semibold",
-              )}
-            >
-              {estado === "feita" ? (
-                <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-              ) : estado === "atual" ? (
-                <Loader2 className="h-4 w-4 animate-spin text-primary" />
-              ) : (
-                <Circle className="h-4 w-4" />
-              )}
-              <span>
-                {f}
-                {estado === "atual" && a?.feitas ? (
-                  <span className="ml-1 font-normal text-muted-foreground tabular-nums">
-                    · {fmt(a.feitas)}
-                    {a.total ? ` de ${fmt(a.total)}` : " linhas"}
+          className="h-1.5 overflow-hidden rounded-full bg-muted"
+          role="progressbar"
+          aria-label="Andamento da conferência"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={pct}
+        >
+          <div
+            className="h-full rounded-full bg-primary transition-[width] duration-500"
+            style={{ width: `${Math.max(2, pct)}%` }}
+          />
+        </div>
+        <ol className="grid gap-[var(--d-gap)] sm:grid-cols-2 lg:grid-cols-4">
+          {FASES.map((f, i) => {
+            const estado = i < atual ? "feita" : i === atual ? "atual" : "falta";
+            return (
+              <li
+                key={f}
+                data-fase={estado}
+                className={cn(
+                  "flex min-h-[var(--d-passo)] items-center gap-2 rounded-lg px-[var(--d-pad)]",
+                  estado === "atual" ? "bg-primary/10 ring-1 ring-primary/25" : "bg-muted/50",
+                )}
+              >
+                <span
+                  className={cn(
+                    "flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full text-[10.5px] font-bold",
+                    estado === "feita" && "bg-emerald-600 text-white",
+                    estado === "atual" && "bg-primary text-primary-foreground",
+                    estado === "falta" &&
+                      "text-muted-foreground ring-[1.5px] ring-border ring-inset",
+                  )}
+                  aria-hidden="true"
+                >
+                  {estado === "feita" ? <Check className="h-3 w-3" /> : i + 1}
+                </span>
+                <span className="grid min-w-0 leading-snug">
+                  <span
+                    className={cn(estado === "falta" ? "text-muted-foreground" : "font-semibold")}
+                  >
+                    {f}
                   </span>
-                ) : null}
-              </span>
-            </li>
-          );
-        })}
-      </ol>
-    </section>
+                  <span className="text-[length:var(--d-rotulo)] text-muted-foreground tabular-nums">
+                    {estado === "feita"
+                      ? "Pronto"
+                      : estado === "falta"
+                        ? "A seguir"
+                        : a?.feitas
+                          ? `${fmt(a.feitas)}${a.total ? ` de ${fmt(a.total)}` : ""} linhas`
+                          : "Começando…"}
+                  </span>
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+
+      {/* O esboço do resultado: a tela não fica vazia enquanto espera. */}
+      <div
+        aria-hidden="true"
+        className="grid animate-pulse gap-[var(--d-gap)] lg:grid-cols-[minmax(0,1fr)_22rem]"
+      >
+        <div className="overflow-hidden rounded-xl border border-dashed bg-[var(--vidro-cartao)]/60">
+          {[62, 48, 55, 40, 58, 44, 51, 36].map((w) => (
+            <div
+              key={w}
+              className="grid h-[var(--d-linha)] grid-cols-[minmax(0,1fr)_9rem_9rem_11rem] items-center gap-3 border-t px-[var(--d-pad)] first:border-t-0"
+            >
+              <span className="h-2 rounded bg-muted" style={{ width: `${w}%` }} />
+              <span className="h-2 rounded bg-muted" />
+              <span className="h-2 rounded bg-muted" />
+              <span className="h-2 rounded bg-muted" />
+            </div>
+          ))}
+        </div>
+        <div className="h-24 rounded-xl border border-dashed bg-[var(--vidro-cartao)]/60" />
+      </div>
+    </div>
   );
 }
