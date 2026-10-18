@@ -38,6 +38,8 @@ import {
   type ColunaDoModelo,
 } from "@/lib/conexos/conferencia/protocolo";
 import {
+  COMPARTILHADOS_PELA_PLANILHA,
+  insumosCompartilhados,
   temPlanilhaDeCorrecao,
   type CalcId,
   type Motivo,
@@ -152,6 +154,8 @@ function CartaoMotivo({
   const [verComo, setVerComo] = useState(false);
   const [verColunas, setVerColunas] = useState(false);
   const correcao = temPlanilhaDeCorrecao(m);
+  // Capítulos reexibidos (1.2.3): a correção muda a reexibição, de todo o elenco.
+  const compartilhados = correcao ? insumosCompartilhados(m) : [];
   // Os de um lado só e os de precisão aparecem discretos, com um "i" no lugar do número.
   const unico = m.chave.startsWith("so_") || m.onde === "precisao";
   // A razão (Perc. Calculado) não tem efeito que se some: fica de fora.
@@ -242,6 +246,25 @@ function CartaoMotivo({
             </div>
           ))}
         </dl>
+      )}
+
+      {compartilhados.length > 0 && (
+        <p
+          data-aviso-compartilhado
+          className="flex items-start gap-1 leading-snug text-amber-800 dark:text-amber-300"
+        >
+          <Info className="mt-0.5 h-3 w-3 shrink-0" />
+          <span>
+            {compartilhados
+              .map(
+                (k) =>
+                  `${COMPARTILHADOS_PELA_PLANILHA[k].rotulo} é da ${COMPARTILHADOS_PELA_PLANILHA[k].cadastro}`,
+              )
+              .join("; ")}
+            : a correção vale para todos os conexos dela. Se o SharePoint não for unânime, a célula
+            vem em amarelo.
+          </span>
+        </p>
       )}
 
       {m.exemplo && (
