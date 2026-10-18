@@ -24,7 +24,10 @@ import type { Conferencia, ItemHistorico } from "@/lib/conexos/conferencia/acoes
 import { NovaConferencia } from "./nova-conferencia";
 import { PerguntaColunas } from "./pergunta-colunas";
 import { AndamentoConferencia } from "./andamento-conferencia";
-import { ResultadoConferencia } from "./resultado-conferencia";
+import { AcoesDaConferencia, ResultadoConferencia } from "./resultado-conferencia";
+import { SeletorDensidade } from "@/components/ui/seletor-densidade";
+import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
+import { densidadeValida, type Densidade } from "@/lib/densidade";
 import type { ColunaDoModelo } from "@/lib/conexos/conferencia/protocolo";
 
 const EM_ANDAMENTO = new Set(["LENDO", "COMPARANDO"]);
@@ -63,6 +66,13 @@ export function AbaConferencias({ layoutModelo }: { layoutModelo: ColunaDoModelo
   /** Muda para recarregar a escolhida (depois de responder as colunas). */
   const [versao, setVersao] = useState(0);
   const pedido = useRef(0);
+  /** Compacta, Média ou Alta (1.2.3): do usuário, como a da grade. */
+  const [densidadeGuardada, setDensidade] = usePreferenciaPersistida<Densidade>(
+    "conferencias.densidade",
+    "compacta",
+  );
+  const densidade = densidadeValida(densidadeGuardada);
+  const pronta = !nova && conf?.status === "PRONTA" && !!conf.resumo;
 
   const recarregarLista = useCallback(async () => {
     const { listarConferencias } = await import("@/lib/conexos/conferencia/acoes");
@@ -126,7 +136,7 @@ export function AbaConferencias({ layoutModelo }: { layoutModelo: ColunaDoModelo
           disabled={!lista?.length}
         >
           <SelectTrigger
-            className="w-[26rem] max-w-full justify-start rounded-full [&>svg:last-child]:ml-auto"
+            className="w-[22rem] min-w-56 shrink justify-start rounded-full [&>span]:truncate [&>svg:last-child]:ml-auto"
             aria-label="Conferências feitas"
           >
             <History className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -152,6 +162,14 @@ export function AbaConferencias({ layoutModelo }: { layoutModelo: ColunaDoModelo
             ))}
           </SelectContent>
         </Select>
+        <BarraAcoes.Espaco />
+        <SeletorDensidade valor={densidade} onChange={setDensidade} />
+        {pronta && conf && (
+          <>
+            <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
+            <AcoesDaConferencia conferencia={conf} layoutModelo={layoutModelo} />
+          </>
+        )}
       </BarraAcoes>
 
       <main className="min-h-0 overflow-auto">
@@ -176,7 +194,7 @@ export function AbaConferencias({ layoutModelo }: { layoutModelo: ColunaDoModelo
             }}
           />
         ) : EM_ANDAMENTO.has(conf.status) || conf.status === "COLUNAS" ? (
-          <AndamentoConferencia conferencia={conf} />
+          <AndamentoConferencia conferencia={conf} densidade={densidade} />
         ) : conf.status === "ERRO" ? (
           <div className="rounded-xl border border-destructive/40 bg-[var(--vidro-cartao)] p-3">
             <h3 className="flex items-center gap-2 text-[13.5px] font-semibold">
@@ -188,7 +206,12 @@ export function AbaConferencias({ layoutModelo }: { layoutModelo: ColunaDoModelo
             </Button>
           </div>
         ) : (
-          <ResultadoConferencia conferencia={conf} onAbrir={abrir} layoutModelo={layoutModelo} />
+          <ResultadoConferencia
+            conferencia={conf}
+            onAbrir={abrir}
+            layoutModelo={layoutModelo}
+            densidade={densidade}
+          />
         )}
       </main>
     </div>

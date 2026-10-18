@@ -71,3 +71,33 @@ export function valorDoSharepointParaPlanilha(
     arredondarDecimal(k === "variacao" ? multiplicarPor100(d) : d, CASAS_DECIMAIS_MAX),
   );
 }
+
+/**
+ * Insumo de cadastro compartilhado (1.2.3, a reexibição): o valor do SharePoint
+ * pode entrar em verde?
+ *
+ *   - "trocar": todos os conexos do cadastro estão entre os que diferem, e o
+ *     SharePoint dá o mesmo valor para todos;
+ *   - "divergente": o SharePoint dá valores diferentes para conexos do mesmo
+ *     cadastro. Não há um valor certo para gravar;
+ *   - "outros": o cadastro tem conexos fora da lista dos que diferem (batem com
+ *     o valor de hoje, ou não estão no SharePoint). Trocar mudaria esses também.
+ *
+ * `valores`: o do SharePoint em cada conexo do cadastro que difere;
+ * `noCadastro`: quantos conexos o cadastro tem no sistema.
+ */
+export type DecisaoCompartilhado = "trocar" | "divergente" | "outros";
+
+export function decidirCompartilhado(
+  valores: readonly unknown[],
+  noCadastro: number,
+): DecisaoCompartilhado {
+  const canonico = (v: unknown) => {
+    if (v === null || v === undefined || v === "") return "";
+    const d = decimalDoBanco(v);
+    return d === null ? String(v).trim() : arredondarDecimal(d, CASAS_DECIMAIS_MAX);
+  };
+  if (new Set(valores.map(canonico)).size > 1) return "divergente";
+  if (noCadastro > valores.length) return "outros";
+  return "trocar";
+}

@@ -32,14 +32,22 @@ export interface PlanilhaSharepointTeste {
   fora: string;
   /** O ID que só existe na planilha. */
   fantasma: number;
+  /**
+   * Capítulos reexibidos (1.2.3, `opcoes.capitulos`): a reexibição em que TODO o
+   * elenco ganhou +1 no SharePoint, e aquela em que só UM conexo ganhou.
+   */
+  capitulos?: {
+    unanime: { reexibicao: string; conexos: string[] };
+    parcial: { reexibicao: string; conexo: string; total: number };
+  };
 }
 
 export async function montarPlanilhaSharepoint(
   arquivo: string,
-  opcoes: { renomear?: Record<string, string> } = {},
+  opcoes: { renomear?: Record<string, string>; capitulos?: boolean } = {},
 ): Promise<PlanilhaSharepointTeste> {
   const sistema = await query<Record<string, unknown>>(
-    `select c.id as [_id], fn.nome as [_funcao], ${SELECT_INSUMOS}, ${SELECT_CALCULADAS}
+    `select c.id as [_id], fn.nome as [_funcao], c.reexibicao_id as [_reex], ${SELECT_INSUMOS}, ${SELECT_CALCULADAS}
        ${FROM_INSUMOS}${buildApplies([...CALC_IDS, "contratante"])} order by len(c.id), c.id`,
   );
   const pagos = sistema.filter(
@@ -59,6 +67,38 @@ export async function montarPlanilhaSharepoint(
       .map((r) => String(r._id)),
   );
   const fora = String(sistema[sistema.length - 1]._id);
+
+  // Capítulos reexibidos: duas reexibições com 2+ conexos, todos com valor de
+  // reexibição a mudar (capítulos do produto e da reexibição preenchidos).
+  const capMais = new Set<string>();
+  let capitulos: PlanilhaSharepointTeste["capitulos"];
+  if (opcoes.capitulos) {
+    const ocupados = new Set([...variar, ...media, ...naoCompensado, fora]);
+    const porReex = new Map<string, Record<string, unknown>[]>();
+    for (const r of sistema)
+      if (r._reex) porReex.set(String(r._reex), [...(porReex.get(String(r._reex)) ?? []), r]);
+    const boas = [...porReex.entries()].filter(
+      ([, rs]) =>
+        rs.length >= 2 &&
+        rs.length <= 30 &&
+        rs.every(
+          (r) =>
+            !ocupados.has(String(r._id)) &&
+            Number(r.in_capitulosReexibidos) > 0 &&
+            Number(r.in_numeroCapitulos) > 0 &&
+            Number(r.sql_dcOriginal) > 0,
+        ),
+    );
+    if (boas.length < 2)
+      throw new Error("A base não tem duas reexibições boas para o teste de capítulos.");
+    const [[r1, rs1], [r2, rs2]] = boas;
+    for (const r of rs1) capMais.add(String(r._id));
+    capMais.add(String(rs2[0]._id));
+    capitulos = {
+      unanime: { reexibicao: r1, conexos: rs1.map((r) => String(r._id)) },
+      parcial: { reexibicao: r2, conexo: String(rs2[0]._id), total: rs2.length },
+    };
+  }
   const fantasma = 99_999_999;
 
   const cabecalho = COLUNAS_SP.map((c) => opcoes.renomear?.[c.aceitos[0]] ?? c.aceitos[0]);
@@ -89,6 +129,7 @@ export async function montarPlanilhaSharepoint(
     if (id === fora) continue;
     const ins = insumosDaLinha(r);
     if (variar.has(id)) ins.variacao = Number(ins.variacao ?? 0) + 0.01;
+    if (capMais.has(id)) ins.capitulosReexibidos = Number(ins.capitulosReexibidos) + 1;
     if (media.has(id))
       ins.totalMediaAplicacaoPeriodo = Number(ins.totalMediaAplicacaoPeriodo) + 1000;
     const l = linha(ins, { id: Number(id), funcao: r._funcao });
@@ -101,5 +142,5 @@ export async function montarPlanilhaSharepoint(
   }
   ws.addRow(linha(insumosDaLinha(sistema[0]), { id: fantasma, funcao: sistema[0]._funcao }));
   await wb.xlsx.writeFile(arquivo);
-  return { arquivo, sistema, variar, media, naoCompensado, fora, fantasma };
+  return { arquivo, sistema, variar, media, naoCompensado, fora, fantasma, capitulos };
 }

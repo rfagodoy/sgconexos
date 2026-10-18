@@ -25,6 +25,7 @@ import { REGRAS_CONHECIDAS } from "./regras";
 import {
   CALCULADAS_TEXTO,
   CORRIGIVEIS_PELA_PLANILHA,
+  insumosCompartilhados,
   temPlanilhaDeCorrecao,
   type CalcId,
   type OndeCorrigir,
@@ -405,11 +406,20 @@ const ONDE_PASSOS: Record<
  * Os passos do motivo que tem planilha de correção (1.2.2): ela já vem com o
  * valor do SharePoint, então a pessoa confere em vez de digitar.
  */
-const PASSOS_CORRECAO = (n: number, vazioNoSharepoint: boolean): string[] => [
+const PASSOS_CORRECAO = (
+  n: number,
+  vazioNoSharepoint: boolean,
+  compartilhado = false,
+): string[] => [
   `Baixe ${n === 1 ? "o conexo já corrigido" : `os ${n.toLocaleString("pt-BR")} conexos já corrigidos`}: as células em verde já vêm com o valor do SharePoint.`,
   vazioNoSharepoint
     ? "As células em amarelo estão em branco no SharePoint: confira cada uma. Se o valor do sistema estiver certo, a correção é no SharePoint."
     : "Confira as células em verde (o comentário de cada uma mostra o valor antigo).",
+  ...(compartilhado
+    ? [
+        "Capítulos reexibidos é da reexibição: o valor importado vale para todos os conexos dela. Vem em amarelo quando a reexibição tem outros conexos ou valores diferentes no SharePoint; decida antes de importar.",
+      ]
+    : []),
   "Importe a planilha como atualização e confira de novo.",
 ];
 
@@ -462,7 +472,7 @@ export function descreverMotivo(m: MotivoDoConexo, linhas: number): TextoMotivo 
       titulo: `${lista} estão diferentes do SharePoint`,
       explicacao: `${qtd}. Nenhum dos dois sozinho explica a diferença; juntos, explicam.`,
       comoCorrigir: temCorrecaoPelaPlanilha(m)
-        ? PASSOS_CORRECAO(linhas, false)
+        ? PASSOS_CORRECAO(linhas, false, insumosCompartilhados(m).length > 0)
         : ONDE_PASSOS[onde](lista, linhas),
     };
   }
@@ -491,7 +501,11 @@ export function descreverMotivo(m: MotivoDoConexo, linhas: number): TextoMotivo 
     diferente: `Em ${qtd}. Corrigindo ${a}, a diferença desaparece.`,
   };
   const passos = temCorrecaoPelaPlanilha(m)
-    ? PASSOS_CORRECAO(linhas, m.padrao === "vazio_no_sharepoint")
+    ? PASSOS_CORRECAO(
+        linhas,
+        m.padrao === "vazio_no_sharepoint",
+        insumosCompartilhados(m).length > 0,
+      )
     : m.padrao === "mais_casas"
       ? [
           "Não há dado errado: é a precisão com que cada um guarda o número.",

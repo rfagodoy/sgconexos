@@ -170,6 +170,15 @@ async function main() {
       .getAttribute("value");
     await select.selectOption(opcao ?? "Valor DC original");
     await page.getByRole("button", { name: "Continuar" }).click();
+    // A espera (1.2.3): fases lado a lado. Pode passar rápido; só fotografa.
+    if (
+      await page
+        .locator("[data-andamento-conferencia]")
+        .waitFor({ timeout: 15_000 })
+        .then(() => true)
+        .catch(() => false)
+    )
+      await foto("2-conferindo");
 
     const resposta = page.getByText(/Os números não batem em \d+ de 19 colunas/);
     await resposta.waitFor({ timeout: 180_000 }).catch(async (e) => {
@@ -206,6 +215,38 @@ async function main() {
       String(escolha?.cabecalho),
     );
     await foto("3-resultado");
+
+    console.log("\nDensidade");
+    // Compacta, Média, Alta (1.2.3): a linha da tabela de colunas segue, e a
+    // escolha fica nas preferências do usuário.
+    const alturaLinha = () =>
+      page
+        .locator("[data-colunas-conferencia] tbody tr")
+        .first()
+        .evaluate((tr) => Math.round(tr.getBoundingClientRect().height));
+    diga((await alturaLinha()) === 20, "Compacta: linha de 20 px", String(await alturaLinha()));
+    await page.locator('[data-densidade-opcao="alta"]').click();
+    await page
+      .locator('.relatorio-conferencia[data-densidade="alta"]')
+      .waitFor({ timeout: 10_000 });
+    diga((await alturaLinha()) === 32, "Alta: linha de 32 px", String(await alturaLinha()));
+    await foto("3-resultado-alta");
+    let guardada: string | undefined;
+    for (let i = 0; i < 20 && guardada !== '"alta"'; i++) {
+      await page.waitForTimeout(500);
+      guardada = (
+        await queryOne<{ value: string }>(
+          // user_id guarda o LOGIN (ver preferences/actions.ts).
+          `select value from user_preferences where user_id = @p0 and [key] = 'conferencias.densidade'`,
+          [LOGIN],
+        )
+      )?.value;
+    }
+    diga(guardada === '"alta"', "a escolha fica nas preferências", String(guardada));
+    await page.locator('[data-densidade-opcao="compacta"]').click();
+    await page
+      .locator('.relatorio-conferencia[data-densidade="compacta"]')
+      .waitFor({ timeout: 10_000 });
 
     console.log("\nPDF");
     // O que "Gerar PDF" imprime: a classe que o botão põe, na mídia de impressão.

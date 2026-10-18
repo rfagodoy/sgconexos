@@ -4,7 +4,7 @@
  * sistema, então cada regra tem o seu caso.
  */
 import { describe, expect, it } from "vitest";
-import { decidirCelula, valorDoSharepointParaPlanilha } from "./correcao";
+import { decidirCelula, decidirCompartilhado, valorDoSharepointParaPlanilha } from "./correcao";
 import { temPlanilhaDeCorrecao } from "./tipos";
 
 describe("temPlanilhaDeCorrecao", () => {
@@ -22,6 +22,21 @@ describe("temPlanilhaDeCorrecao", () => {
       temPlanilhaDeCorrecao({
         chave: "combinacao:mediaUltimas12+variacao",
         insumos: ["mediaUltimas12", "variacao"],
+      }),
+    ).toBe(true);
+  });
+
+  it("Capítulos reexibidos (da reexibição, 1.2.3): tem, sozinho ou combinado", () => {
+    expect(
+      temPlanilhaDeCorrecao({
+        chave: "insumo:capitulosReexibidos:diferente",
+        insumos: ["capitulosReexibidos"],
+      }),
+    ).toBe(true);
+    expect(
+      temPlanilhaDeCorrecao({
+        chave: "combinacao:capitulosReexibidos+variacao",
+        insumos: ["capitulosReexibidos", "variacao"],
       }),
     ).toBe(true);
   });
@@ -61,6 +76,20 @@ describe("decidirCelula", () => {
   });
   it("só além da 10ª casa: mantém", () => {
     expect(decidirCelula("variacao", 0.0231966667, 0.0231966666666668)).toBe("manter");
+  });
+});
+
+describe("decidirCompartilhado", () => {
+  it("todos os conexos da reexibição diferem, com o mesmo valor: troca", () => {
+    expect(decidirCompartilhado([3, "3", 3.0], 3)).toBe("trocar");
+    expect(decidirCompartilhado(["3.000000000"], 1)).toBe("trocar");
+  });
+  it("o SharePoint dá valores diferentes na mesma reexibição: a pessoa decide", () => {
+    expect(decidirCompartilhado([3, 4], 2)).toBe("divergente");
+    expect(decidirCompartilhado([3, null], 2)).toBe("divergente");
+  });
+  it("a reexibição tem conexos fora da lista: a pessoa decide", () => {
+    expect(decidirCompartilhado([3, 3], 5)).toBe("outros");
   });
 });
 

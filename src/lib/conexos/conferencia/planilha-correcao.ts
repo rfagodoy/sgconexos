@@ -26,6 +26,10 @@
  *
  * Um conexo aparece uma vez só: cada conexo diferente tem UM motivo na
  * conferência, e a importação, com ID repetido, só leva a primeira linha.
+ *
+ * Capítulos reexibidos (1.2.3) é da REEXIBIÇÃO, compartilhada pelo elenco: o
+ * valor importado vale para todos os conexos dela. Só vem em verde quando o
+ * SharePoint é unânime para a reexibição inteira (`decidirCompartilhado`).
  */
 import ExcelJS from "exceljs";
 import { query, queryOne } from "@/db/client";
@@ -36,10 +40,22 @@ import type { DadosLinha } from "./execucao";
 import { buildApplies, CONEXO_COLUMNS } from "../columns-sql";
 import { FROM_INSUMOS } from "../insumos-rf007";
 import { reordenarZip } from "../planilha-inconsistencias";
-import { decidirCelula, numeroParaCelula, valorDoSharepointParaPlanilha } from "./correcao";
+import {
+  decidirCelula,
+  decidirCompartilhado,
+  numeroParaCelula,
+  valorDoSharepointParaPlanilha,
+  type DecisaoCompartilhado,
+} from "./correcao";
 import { formatarInsumo, rotuloDoInsumo } from "./motivos";
 import { linhasDoMotivo } from "./planilha";
-import { CORRIGIVEIS_PELA_PLANILHA, temPlanilhaDeCorrecao, type Motivo } from "./tipos";
+import {
+  COMPARTILHADOS_PELA_PLANILHA,
+  CORRIGIVEIS_PELA_PLANILHA,
+  insumosCompartilhados,
+  temPlanilhaDeCorrecao,
+  type Motivo,
+} from "./tipos";
 
 export interface ColunaLayout {
   id: string;
@@ -119,6 +135,68 @@ function celulaDoSistema(tipo: Tipo, id: string, v: unknown): ExcelJS.CellValue 
   return String(v);
 }
 
+interface AnaliseCompartilhado {
+  decisao: DecisaoCompartilhado;
+  /** Conexos do cadastro no sistema. */
+  noCadastro: number;
+  /** O valor do SharePoint em cada conexo do cadastro que difere. */
+  valores: unknown[];
+}
+
+/**
+ * Para cada insumo de cadastro compartilhado, como fica a célula de cada
+ * conexo: olha TODOS os conexos da conferência que diferem nesse insumo (de
+ * qualquer motivo), agrupados pelo cadastro, e quantos conexos o cadastro tem.
+ */
+async function analisarCompartilhados(
+  id: string,
+  insumos: string[],
+): Promise<Map<string, Map<string, AnaliseCompartilhado>>> {
+  const out = new Map<string, Map<string, AnaliseCompartilhado>>();
+  for (const k of insumos) {
+    const { ligacao } = COMPARTILHADOS_PELA_PLANILHA[k];
+    const caminho = `'$.i.${k}'`;
+    const linhas = await query<{ conexo_id: string; cadastro: string; par: string }>(
+      `select l.conexo_id, c.${ligacao} as cadastro, json_query(l.dados, ${caminho}) as par
+         from conferencias_linhas l join conexos c on c.id = l.conexo_id
+        where l.conferencia_id = @p0 and json_query(l.dados, ${caminho}) is not null
+          and c.${ligacao} is not null`,
+      [id],
+    );
+    const porCadastro = new Map<string, { conexo: string; sp: unknown }[]>();
+    for (const r of linhas) {
+      let sp: unknown = null;
+      try {
+        sp = (JSON.parse(r.par) as [unknown, unknown])[1];
+      } catch {
+        /* par ilegível: conta como vazio, e o vazio diverge dos outros */
+      }
+      const lista = porCadastro.get(r.cadastro) ?? [];
+      lista.push({ conexo: r.conexo_id, sp });
+      porCadastro.set(r.cadastro, lista);
+    }
+    const contagem = new Map<string, number>();
+    const cadastros = [...porCadastro.keys()];
+    for (let i = 0; i < cadastros.length; i += LOTE) {
+      const rows = await query<{ cadastro: string; n: number }>(
+        `select ${ligacao} as cadastro, count(*) as n from conexos
+          where ${ligacao} in (select value from openjson(@p0)) group by ${ligacao}`,
+        [JSON.stringify(cadastros.slice(i, i + LOTE))],
+      );
+      for (const r of rows) contagem.set(r.cadastro, Number(r.n));
+    }
+    const porConexo = new Map<string, AnaliseCompartilhado>();
+    for (const [cadastro, lista] of porCadastro) {
+      const valores = lista.map((x) => x.sp);
+      const noCadastro = contagem.get(cadastro) ?? lista.length;
+      const analise = { decisao: decidirCompartilhado(valores, noCadastro), noCadastro, valores };
+      for (const x of lista) porConexo.set(x.conexo, analise);
+    }
+    out.set(k, porConexo);
+  }
+  return out;
+}
+
 /** O valor de cada coluna do layout, para um lote de conexos. */
 async function valoresAtuais(
   ids: string[],
@@ -190,6 +268,9 @@ export async function gravarPlanilhaCorrecao(
         : "Nenhum motivo desta conferência se corrige pela planilha.",
     );
   const todas = !chave;
+  const compartilhados = await analisarCompartilhados(id, [
+    ...new Set(motivos.flatMap(insumosCompartilhados)),
+  ]);
 
   // ── Layout ───────────────────────────────────────────────────────────────
   let layout: ColunaLayout[] = [];
@@ -327,7 +408,34 @@ export async function gravarPlanilhaCorrecao(
         }
         const decisoes = insumos.map((k) => {
           const [sis, sp] = l.dados.i[k] ?? [null, null];
-          return { k, sis, sp, d: decidirCelula(k, sis, sp) };
+          let d = decidirCelula(k, sis, sp);
+          let porque = d === "decidir" ? "em branco no SharePoint" : "";
+          /** Linha a mais no comentário da célula (cadastro compartilhado). */
+          let nota = "";
+          const comp = COMPARTILHADOS_PELA_PLANILHA[k];
+          if (comp && d === "trocar") {
+            const a = compartilhados.get(k)?.get(l.conexoId);
+            const n = a?.noCadastro ?? 0;
+            if (!a || a.decisao !== "trocar") {
+              d = "decidir";
+              if (!a) {
+                porque = `sem ${comp.cadastro}`;
+                nota = `O conexo não está ligado a uma ${comp.cadastro}.`;
+              } else if (a.decisao === "divergente") {
+                const lista = [...new Set(a.valores.map((v) => formatarInsumo(k, v)))].join(", ");
+                porque = `valores diferentes no SharePoint para a mesma ${comp.cadastro}`;
+                nota =
+                  `O SharePoint tem valores diferentes para os conexos desta ${comp.cadastro}: ${lista}. ` +
+                  `O valor importado vale para os ${n} conexos dela: decida qual é o certo.`;
+              } else {
+                porque = `a ${comp.cadastro} tem outros conexos`;
+                nota =
+                  `A ${comp.cadastro} tem ${n} conexos e ${a.valores.length} ${a.valores.length === 1 ? "está nesta lista, com" : "estão nesta lista, todos com"} ${formatarInsumo(k, sp)} no SharePoint. ` +
+                  `O valor importado vale para os ${n}: confira os outros antes de trocar.`;
+              }
+            } else nota = `Vale para os ${n} conexos desta ${comp.cadastro}.`;
+          }
+          return { k, sis, sp, d, porque, nota };
         });
         const trocadas = decisoes.filter((x) => x.d === "trocar");
         const decidir = decisoes.filter((x) => x.d === "decidir");
@@ -335,7 +443,9 @@ export async function gravarPlanilhaCorrecao(
         const mudou =
           [
             trocadas.length ? `Trocado pelo SharePoint: ${nomes(trocadas)}` : "",
-            decidir.length ? `Decidir: ${nomes(decidir)} em branco no SharePoint` : "",
+            decidir.length
+              ? `Decidir: ${decidir.map((x) => `${rotuloDoInsumo(x.k)} (${x.porque})`).join(", ")}`
+              : "",
           ]
             .filter(Boolean)
             .join(" · ") || "Sem troca: só casas além da 10ª";
@@ -386,8 +496,10 @@ export async function gravarPlanilhaCorrecao(
               {
                 font: { size: 8, name: "Calibri" },
                 text: troca
-                  ? `Trocado pelo valor do SharePoint.\nAntes: ${formatarInsumo(x.k, x.sis)}\nAgora: ${formatarInsumo(x.k, x.sp)}`
-                  : `Em branco no SharePoint.\nNo sistema: ${formatarInsumo(x.k, x.sis)}\nSe o sistema está certo, corrija o SharePoint.`,
+                  ? `Trocado pelo valor do SharePoint.\nAntes: ${formatarInsumo(x.k, x.sis)}\nAgora: ${formatarInsumo(x.k, x.sp)}${x.nota ? `\n${x.nota}` : ""}`
+                  : x.nota
+                    ? `${x.nota}\nNo sistema: ${formatarInsumo(x.k, x.sis)}\nNo SharePoint: ${formatarInsumo(x.k, x.sp)}`
+                    : `Em branco no SharePoint.\nNo sistema: ${formatarInsumo(x.k, x.sis)}\nSe o sistema está certo, corrija o SharePoint.`,
               },
             ],
             margins: { insetmode: "custom", inset: [0.05, 0.05, 0.05, 0.05] },
@@ -424,7 +536,7 @@ export async function gravarPlanilhaCorrecao(
   titulo.commit();
   const legenda = rs.addRow([
     "",
-    "Verde: já trocado pelo valor do SharePoint (o comentário mostra o antigo). Amarelo: em branco no SharePoint, decida. Importe a aba Conexos como atualização.",
+    "Verde: já trocado pelo valor do SharePoint (o comentário mostra o antigo). Amarelo: decida (em branco no SharePoint, ou Capítulos reexibidos de uma reexibição em que o SharePoint não é unânime; o comentário diz qual). Importe a aba Conexos como atualização.",
   ]);
   legenda.getCell(2).alignment = { wrapText: true, vertical: "top" };
   legenda.height = 30;

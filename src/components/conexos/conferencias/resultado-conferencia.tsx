@@ -4,11 +4,16 @@
  *   1. A resposta: os números batem ou não, e quantos motivos explicam.
  *   2. Os números: a coluna mais diferente em destaque, as outras que diferem
  *      numa lista curta, as que batem numa linha recolhida.
- *   3. Um cartão por motivo: o que é, as colunas que ele afeta e quanto, um
+ *   3. Um cartão por motivo (1.2.3: três por linha, compactos; o "como
+ *      corrigir" recolhido): o que é, as colunas que ele afeta e quanto, um
  *      conexo real de exemplo, como corrigir e o botão para baixar só aqueles
  *      conexos. Quando o motivo se corrige pela planilha (1.2.2), o botão
  *      principal baixa a PLANILHA DE CORREÇÃO: os conexos no layout da
  *      importação, já com o valor do SharePoint; a comparação fica ao lado.
+ *
+ * Desde a 1.2.3 (opção C) a tela segue a densidade escolhida na barra
+ * (Compacta, Média, Alta: `data-densidade` e as variáveis `--d-*`), e as ações
+ * da conferência inteira ficam na barra de ações (`AcoesDaConferencia`).
  *
  * "Gerar PDF" abre a impressão do navegador ("Salvar como PDF"), com só o
  * relatório na página — decisão de 15/10: nada para instalar no servidor.
@@ -33,11 +38,14 @@ import {
   type ColunaDoModelo,
 } from "@/lib/conexos/conferencia/protocolo";
 import {
+  COMPARTILHADOS_PELA_PLANILHA,
+  insumosCompartilhados,
   temPlanilhaDeCorrecao,
   type CalcId,
   type Motivo,
   type OndeCorrigir,
 } from "@/lib/conexos/conferencia/tipos";
+import type { Densidade } from "@/lib/densidade";
 
 const moeda = (n: number) =>
   n.toLocaleString("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: 2 });
@@ -143,7 +151,11 @@ function CartaoMotivo({
   conf: Conferencia;
   layoutModelo: ColunaDoModelo[];
 }) {
+  const [verComo, setVerComo] = useState(false);
+  const [verColunas, setVerColunas] = useState(false);
   const correcao = temPlanilhaDeCorrecao(m);
+  // Capítulos reexibidos (1.2.3): a correção muda a reexibição, de todo o elenco.
+  const compartilhados = correcao ? insumosCompartilhados(m) : [];
   // Os de um lado só e os de precisão aparecem discretos, com um "i" no lugar do número.
   const unico = m.chave.startsWith("so_") || m.onde === "precisao";
   // A razão (Perc. Calculado) não tem efeito que se some: fica de fora.
@@ -154,99 +166,146 @@ function CartaoMotivo({
   const urlBase = `${CAMINHO_PLANILHA_CONFERENCIA}?id=${encodeURIComponent(conf.id)}&motivo=${encodeURIComponent(m.chave)}`;
   return (
     <article
+      data-motivo={m.chave}
       className={cn(
-        "grid content-start gap-1.5 rounded-xl border bg-card/80 p-2.5 break-inside-avoid",
+        "flex flex-col gap-1 rounded-xl border bg-card/80 p-[var(--d-pad)] break-inside-avoid",
         unico && "bg-muted/40",
       )}
     >
-      <header className="flex items-start gap-2">
+      <header className="flex items-start gap-1.5">
         <span
           className={cn(
-            "flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-primary-foreground",
+            "mt-px flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-primary-foreground",
             unico ? "bg-muted-foreground" : "bg-primary",
           )}
           aria-hidden="true"
         >
-          {unico ? <Info className="h-3 w-3" /> : n}
+          {unico ? <Info className="h-2.5 w-2.5" /> : n}
         </span>
-        <div className="min-w-0 flex-1">
-          <h4 className="text-[13px] leading-snug font-semibold">{m.titulo}</h4>
-          <p className="mt-0.5 text-xs text-muted-foreground">{m.explicacao}</p>
-        </div>
+        <h4 className="min-w-0 flex-1 leading-snug font-semibold">{m.titulo}</h4>
         {maior && (
-          <div className="shrink-0 text-right">
-            <p className="text-[13px] font-bold tabular-nums">
-              {valor(maior[0], Math.abs(maior[1]))}
-            </p>
-            <p className="text-[11px] text-muted-foreground">
-              {maior[1] < 0 ? "a menos" : "a mais"} em {rotulo(maior[0])}
-            </p>
-          </div>
+          <b className="shrink-0 leading-snug tabular-nums">
+            {valor(maior[0], Math.abs(maior[1]))}
+          </b>
         )}
       </header>
 
+      <p
+        className="line-clamp-2 leading-snug text-muted-foreground print:line-clamp-none"
+        title={m.explicacao}
+      >
+        {m.explicacao}
+      </p>
+
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-muted-foreground">
+        {!unico && (
+          <span
+            className={cn(
+              "rounded-full px-1.5 text-[length:var(--d-rotulo)] leading-[18px] font-semibold",
+              ONDE[m.onde].classe,
+            )}
+          >
+            {ONDE[m.onde].texto}
+          </span>
+        )}
+        {/* A explicação já diz quantos conexos; aqui vai onde o valor pesa. */}
+        {maior && (
+          <span>
+            {maior[1] < 0 ? "a menos" : "a mais"} em {rotulo(maior[0])}
+          </span>
+        )}
+        {efeitos.length > 1 && (
+          <button
+            type="button"
+            aria-expanded={verColunas}
+            onClick={() => setVerColunas((v) => !v)}
+            className="flex items-center font-medium text-primary hover:underline print:hidden"
+          >
+            afeta {efeitos.length} colunas
+            <ChevronRight
+              className={cn("h-3.5 w-3.5 transition-transform", verColunas && "rotate-90")}
+            />
+          </button>
+        )}
+      </div>
+
       {efeitos.length > 1 && (
-        <div className="rounded-lg border px-2.5 py-1">
-          <p className="mb-0.5 text-[11px] font-semibold text-muted-foreground">
+        <dl
+          className={cn(
+            "grid grid-cols-[1fr_auto] gap-x-3 leading-[var(--d-linha)] tabular-nums",
+            !verColunas && "hidden print:grid",
+          )}
+        >
+          <dt className="col-span-full hidden text-[length:var(--d-rotulo)] font-semibold text-muted-foreground print:block">
             Afeta {efeitos.length} colunas
-          </p>
-          <dl className="grid grid-cols-[1fr_auto] gap-x-4 text-xs">
-            {efeitos.map(([c, v]) => (
-              <div key={c} className="contents">
-                <dt className="text-muted-foreground">{rotulo(c)}</dt>
-                <dd className="text-right tabular-nums">{diferenca(c, v)}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
+          </dt>
+          {efeitos.map(([c, v]) => (
+            <div key={c} className="contents">
+              <dt className="truncate border-t text-muted-foreground">{rotulo(c)}</dt>
+              <dd className="border-t text-right">{diferenca(c, v)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+
+      {compartilhados.length > 0 && (
+        <p
+          data-aviso-compartilhado
+          className="flex items-start gap-1 leading-snug text-amber-800 dark:text-amber-300"
+        >
+          <Info className="mt-0.5 h-3 w-3 shrink-0" />
+          <span>
+            {compartilhados
+              .map(
+                (k) =>
+                  `${COMPARTILHADOS_PELA_PLANILHA[k].rotulo} é da ${COMPARTILHADOS_PELA_PLANILHA[k].cadastro}`,
+              )
+              .join("; ")}
+            : a correção vale para todos os conexos dela. Se o SharePoint não for unânime, a célula
+            vem em amarelo.
+          </span>
+        </p>
       )}
 
       {m.exemplo && (
-        <div className="grid grid-cols-[auto_1fr_1fr] items-center gap-x-4 gap-y-0.5 rounded-lg bg-muted/60 px-2.5 py-1.5 text-xs max-sm:grid-cols-1">
-          <p className="col-span-full text-[11px] font-semibold text-muted-foreground">
+        <div className="rounded-md bg-muted/60 px-1.5 py-0.5 leading-snug tabular-nums">
+          <p className="text-[length:var(--d-rotulo)] font-semibold text-muted-foreground">
             Exemplo · Conexo {m.exemplo.conexoId}
             {m.exemplo.obra ? ` · ${m.exemplo.obra}` : ""}
           </p>
           {m.exemplo.insumo ? (
-            <>
-              <span className="text-muted-foreground">{m.exemplo.insumo}</span>
-              <span className="grid">
-                <small className="text-[11px] text-muted-foreground">
+            <p className="flex flex-wrap gap-x-3">
+              <span>{m.exemplo.insumo}</span>
+              <span>
+                <span className="text-muted-foreground">
                   {m.onde === "planilha" ? "Na planilha importada" : "No sistema"}
-                </small>
-                <b className="text-destructive tabular-nums">{m.exemplo.sistema}</b>
+                </span>{" "}
+                <b className="text-destructive">{m.exemplo.sistema}</b>
               </span>
-              <span className="grid">
-                <small className="text-[11px] text-muted-foreground">No SharePoint</small>
-                <b className="tabular-nums">{m.exemplo.sharepoint}</b>
+              <span>
+                <span className="text-muted-foreground">No SharePoint</span>{" "}
+                <b>{m.exemplo.sharepoint}</b>
               </span>
-            </>
+            </p>
           ) : (
-            <span className="col-span-full text-muted-foreground">
+            <p className="text-muted-foreground">
               {m.chave === "so_sistema"
                 ? "Está no sistema e não está no SharePoint."
                 : "Está no SharePoint e não está no sistema."}
-            </span>
+            </p>
           )}
         </div>
       )}
 
       {m.comoCorrigir.length > 0 && (
-        <div className="grid gap-0.5 border-l-[3px] border-primary py-0.5 pl-2.5 text-xs">
-          <p className="flex flex-wrap items-center gap-2 font-semibold">
-            Como corrigir
-            {!unico && (
-              <span
-                className={cn(
-                  "rounded-full px-2 py-0.5 text-[11px] font-bold",
-                  ONDE[m.onde].classe,
-                )}
-              >
-                {ONDE[m.onde].texto}
-              </span>
-            )}
-          </p>
-          <ol className="list-decimal space-y-0.5 pl-5">
+        <div
+          className={cn(
+            "border-l-[3px] border-primary py-0.5 pl-2",
+            !verComo && "hidden print:block",
+          )}
+        >
+          <p className="hidden font-semibold print:block">Como corrigir</p>
+          <ol className="list-decimal space-y-0.5 pl-4">
             {m.comoCorrigir.map((p) => (
               <li key={p}>{p}</li>
             ))}
@@ -254,28 +313,47 @@ function CartaoMotivo({
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2 print:hidden">
+      <div className="mt-auto flex flex-wrap items-center gap-1 pt-0.5 print:hidden">
+        {m.comoCorrigir.length > 0 && (
+          <button
+            type="button"
+            aria-expanded={verComo}
+            onClick={() => setVerComo((v) => !v)}
+            className="flex items-center gap-0.5 font-medium text-primary hover:underline"
+          >
+            Como corrigir
+            <ChevronRight
+              className={cn("h-3.5 w-3.5 transition-transform", verComo && "rotate-90")}
+            />
+          </button>
+        )}
+        <span aria-hidden className="flex-1" />
         {correcao ? (
           <>
             <Button
-              size="sm"
+              size="xs"
+              variant="ghost"
+              aria-label="Baixar a comparação"
+              title="A planilha com o valor do sistema e o do SharePoint, lado a lado."
+              onClick={() => void baixar(urlBase)}
+            >
+              <Download />
+              Comparação
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
               data-acao="baixar-corrigida"
+              aria-label={`Baixar ${m.linhas === 1 ? "o conexo já corrigido" : `os ${qtd(m.linhas)} conexos já corrigidos`}`}
               title="No layout da importação, com o valor do SharePoint nas células em verde. Confira e importe como atualização."
               onClick={() => void baixar(`${urlBase}&modo=correcao`, { colunas: layoutModelo })}
             >
               <Download />
-              Baixar{" "}
-              {m.linhas === 1
-                ? "o conexo já corrigido"
-                : `os ${qtd(m.linhas)} conexos já corrigidos`}
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => void baixar(urlBase)}>
-              <Download />
-              Baixar a comparação
+              {m.linhas === 1 ? "1 já corrigido" : `${qtd(m.linhas)} já corrigidos`}
             </Button>
           </>
         ) : (
-          <Button size="sm" variant="outline" onClick={() => void baixar(urlBase)}>
+          <Button size="xs" variant="outline" onClick={() => void baixar(urlBase)}>
             <Download />
             Baixar {m.linhas === 1 ? "o conexo" : `os ${qtd(m.linhas)} conexos`}
           </Button>
@@ -285,14 +363,71 @@ function CartaoMotivo({
   );
 }
 
+/** O que a tela e a barra de ações precisam saber da conferência pronta. */
+function analisar(conf: Conferencia) {
+  const tudoBate = conf.motivosLista.length === 0;
+  const corrigiveis = conf.motivosLista.filter(temPlanilhaDeCorrecao);
+  return { tudoBate, corrigiveis };
+}
+
+/**
+ * As ações da conferência inteira (1.2.3): moram na barra de ações da aba, ao
+ * lado do histórico, e não mais no rodapé do relatório. "Baixar todas para
+ * corrigir" é a ação azul da tela, quando existe.
+ */
+export function AcoesDaConferencia({
+  conferencia: conf,
+  layoutModelo,
+}: {
+  conferencia: Conferencia;
+  layoutModelo: ColunaDoModelo[];
+}) {
+  const { tudoBate, corrigiveis } = analisar(conf);
+  return (
+    <>
+      <Button size="sm" variant="outline" onClick={imprimir}>
+        <FileDown /> Gerar PDF
+      </Button>
+      {!tudoBate && (
+        <Button
+          size="sm"
+          variant={corrigiveis.length ? "outline" : "default"}
+          onClick={() =>
+            void baixar(`${CAMINHO_PLANILHA_CONFERENCIA}?id=${encodeURIComponent(conf.id)}`)
+          }
+        >
+          <Download /> Baixar todas as diferenças
+        </Button>
+      )}
+      {corrigiveis.length > 0 && (
+        <Button
+          size="sm"
+          data-acao="baixar-todas-corrigidas"
+          title={`Os ${qtd(corrigiveis.reduce((s, m) => s + m.linhas, 0))} conexos das ${corrigiveis.length} divergências que se corrigem pela planilha, agrupados, já com o valor do SharePoint.`}
+          onClick={() =>
+            void baixar(
+              `${CAMINHO_PLANILHA_CONFERENCIA}?id=${encodeURIComponent(conf.id)}&modo=correcao`,
+              { colunas: layoutModelo },
+            )
+          }
+        >
+          <Download /> Baixar todas para corrigir
+        </Button>
+      )}
+    </>
+  );
+}
+
 export function ResultadoConferencia({
   conferencia: conf,
   onAbrir,
   layoutModelo,
+  densidade,
 }: {
   conferencia: Conferencia;
   onAbrir: (id: string) => void;
   layoutModelo: ColunaDoModelo[];
+  densidade: Densidade;
 }) {
   const [verBatem, setVerBatem] = useState(false);
   const r = conf.resumo;
@@ -310,8 +445,8 @@ export function ResultadoConferencia({
         Math.abs(b.diferenca) - Math.abs(a.diferenca),
     );
   const batem = r.colunas.filter((c) => !diferem.some((d) => d.c === c));
-  // A precisão (menos de um centavo) fica num grupo à parte, depois do que
-  // pede correção: é informação, não problema.
+  // A precisão (menos de um centavo) fica depois do que pede correção: é
+  // informação, não problema.
   const precisao = conf.motivosLista.filter((m) => m.onde === "precisao");
   const motivos = conf.motivosLista.filter(
     (m) => !m.chave.startsWith("so_") && m.onde !== "precisao",
@@ -321,248 +456,242 @@ export function ResultadoConferencia({
   const semMotivo = motivos.find((m) => m.chave === "nao_explicado");
   const comMotivo = motivos.filter((m) => m.chave !== "nao_explicado").length;
   const deUmLado = lados.reduce((s, m) => s + m.linhas, 0);
-  const tudoBate = conf.motivosLista.length === 0;
-  const corrigiveis = conf.motivosLista.filter(temPlanilhaDeCorrecao);
-  const [principal, ...outras] = diferem;
+  const { tudoBate } = analisar(conf);
+  const cartoes = motivos.length + precisao.length + lados.length;
 
   return (
-    <section className="relatorio-conferencia grid gap-2 rounded-xl border border-[var(--vidro-borda)] bg-[var(--vidro-cartao)] p-2.5">
+    <section
+      data-densidade={densidade}
+      className="relatorio-conferencia grid gap-[var(--d-gap)] text-[length:var(--d-texto)]"
+    >
       <p className="hidden text-lg font-semibold print:block">Conferência com o SharePoint</p>
 
-      {/* 1. A resposta */}
+      {/*
+        1.2.3, opção C: os números à esquerda (a coluna mais diferente é a
+        primeira linha, em destaque) e a resposta à direita. Os motivos vêm
+        embaixo, em cartões de três por linha.
+      */}
       <div
         className={cn(
-          "flex items-start gap-2.5 rounded-lg border px-2.5 py-2",
-          tudoBate
-            ? "border-emerald-500/40 bg-emerald-500/10"
-            : "border-destructive/40 bg-destructive/[0.06]",
+          "grid items-start gap-[var(--d-gap)] print:grid-cols-1",
+          diferem.length > 0 && "lg:grid-cols-[minmax(0,1fr)_22rem]",
         )}
       >
-        <span
-          className={cn(
-            "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white",
-            tudoBate ? "bg-emerald-600" : "bg-destructive",
+        {diferem.length > 0 && (
+          <div className="overflow-x-auto rounded-xl border border-[var(--vidro-borda)] bg-[var(--vidro-cartao)]">
+            <table className="w-full tabular-nums" data-colunas-conferencia>
+              <thead className="bg-muted/50 text-left text-[length:var(--d-rotulo)] text-muted-foreground">
+                <tr className="h-[var(--d-cab)]">
+                  <th className="px-[var(--d-pad)] font-semibold">
+                    {diferem.length} {diferem.length === 1 ? "coluna difere" : "colunas diferem"}
+                    {batem.length > 0 && (
+                      <>
+                        {" · "}
+                        <button
+                          type="button"
+                          onClick={() => setVerBatem((v) => !v)}
+                          aria-expanded={verBatem}
+                          className="inline-flex items-center font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+                        >
+                          {batem.length} {batem.length === 1 ? "bate" : "batem"}
+                          <ChevronRight
+                            className={cn(
+                              "h-3.5 w-3.5 transition-transform print:hidden",
+                              verBatem && "rotate-90",
+                            )}
+                          />
+                        </button>
+                      </>
+                    )}
+                  </th>
+                  <th className="w-36 px-[var(--d-pad)] text-right font-semibold">No sistema</th>
+                  <th className="w-36 px-[var(--d-pad)] text-right font-semibold">No SharePoint</th>
+                  <th className="w-44 px-[var(--d-pad)] text-right font-semibold">Diferença</th>
+                </tr>
+              </thead>
+              <tbody>
+                {diferem.map((l, i) => {
+                  const razao = RAZAO.has(l.c);
+                  const zero = !razao && zeroCentavos(l.diferenca);
+                  return (
+                    <tr
+                      key={l.c}
+                      className={cn(
+                        "h-[var(--d-linha)] border-t",
+                        i === 0 && !razao && "bg-destructive/[0.05] font-semibold",
+                      )}
+                    >
+                      <td className="px-[var(--d-pad)]">{rotulo(l.c)}</td>
+                      <td className="px-[var(--d-pad)] text-right">
+                        {razao ? "—" : valor(l.c, l.sistema)}
+                      </td>
+                      <td className="px-[var(--d-pad)] text-right">
+                        {razao ? "—" : valor(l.c, l.sharepoint)}
+                      </td>
+                      <td
+                        className={cn(
+                          "px-[var(--d-pad)] text-right",
+                          zero ? "text-muted-foreground" : "text-destructive",
+                        )}
+                        title={
+                          zero
+                            ? `${qtd(l.conexos)} ${l.conexos === 1 ? "conexo difere" : "conexos diferem"}, mas no total a diferença fica abaixo de um centavo.`
+                            : undefined
+                        }
+                      >
+                        {razao
+                          ? `difere em ${qtd(l.conexos)} ${l.conexos === 1 ? "conexo" : "conexos"}`
+                          : zero
+                            ? "menos de R$ 0,01"
+                            : diferenca(l.c, l.diferenca)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              {batem.length > 0 && (
+                <tfoot className={cn(!verBatem && "hidden print:table-footer-group")}>
+                  <tr className="border-t">
+                    <td colSpan={4} className="px-[var(--d-pad)] py-1 text-muted-foreground">
+                      Batem: {batem.map(rotulo).join(" · ")}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        )}
+
+        <aside className="grid gap-[var(--d-gap)]">
+          <div
+            className={cn(
+              "flex items-start gap-2 rounded-xl border p-[var(--d-pad)]",
+              tudoBate
+                ? "border-emerald-500/40 bg-emerald-500/10"
+                : "border-destructive/40 bg-destructive/[0.06]",
+            )}
+          >
+            <span
+              className={cn(
+                "mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white",
+                tudoBate ? "bg-emerald-600" : "bg-destructive",
+              )}
+            >
+              {tudoBate ? (
+                <CheckCircle2 className="h-3 w-3" />
+              ) : (
+                <AlertTriangle className="h-3 w-3" />
+              )}
+            </span>
+            <div className="grid gap-0.5">
+              <h3
+                className={cn(
+                  "text-[length:var(--d-destaque)] leading-snug font-semibold",
+                  !tudoBate && "text-destructive",
+                )}
+              >
+                {tudoBate
+                  ? "Os números batem com o SharePoint"
+                  : diferem.length
+                    ? `Os números não batem em ${diferem.length} de ${r.colunas.length} colunas`
+                    : "Há conexos diferentes entre o sistema e o SharePoint"}
+              </h3>
+              <p className="leading-snug text-muted-foreground">
+                {tudoBate
+                  ? `As ${r.colunas.length} colunas conferidas batem nos ${qtd(r.casadas)} conexos.`
+                  : [
+                      comMotivo || deUmLado
+                        ? [
+                            comMotivo
+                              ? `Encontramos ${comMotivo} ${comMotivo === 1 ? "motivo" : "motivos"}`
+                              : null,
+                            deUmLado
+                              ? `${comMotivo ? "e " : ""}${qtd(deUmLado)} ${deUmLado === 1 ? "conexo que só existe" : "conexos que só existem"} de um lado`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" ") +
+                          (semMotivo
+                            ? "."
+                            : `; ${comMotivo + (deUmLado ? 1 : 0) > 1 ? "juntos, explicam" : "isso explica"} toda a diferença.`)
+                        : null,
+                      semMotivo
+                        ? `${qtd(semMotivo.linhas)} ${semMotivo.linhas === 1 ? "conexo ficou" : "conexos ficaram"} sem motivo identificado.`
+                        : null,
+                      conexosPrecisao
+                        ? `${qtd(conexosPrecisao)} ${conexosPrecisao === 1 ? "conexo difere" : "conexos diferem"} só abaixo de um centavo, pela precisão de cada sistema.`
+                        : null,
+                      batem.length ? `As outras ${batem.length} colunas conferidas batem.` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+              </p>
+            </div>
+          </div>
+
+          {r.anterior && (
+            <div className="grid gap-0.5 rounded-xl border border-[var(--vidro-borda)] bg-[var(--vidro-cartao)] p-[var(--d-pad)] leading-snug print:hidden">
+              <p className="flex items-start gap-1.5">
+                <RefreshCw className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                <span>
+                  Na conferência de {new Date(r.anterior.criadoEm).toLocaleDateString("pt-BR")} eram{" "}
+                  <b>
+                    {r.anterior.motivos} {r.anterior.motivos === 1 ? "motivo" : "motivos"}
+                  </b>
+                  .{" "}
+                  {r.anterior.resolvidos.length
+                    ? `${r.anterior.resolvidos.length} ${r.anterior.resolvidos.length === 1 ? "foi resolvido" : "foram resolvidos"}`
+                    : "Nenhum foi resolvido"}
+                  {r.anterior.novos.length
+                    ? ` e ${r.anterior.novos.length} ${r.anterior.novos.length === 1 ? "é novo" : "são novos"}.`
+                    : "."}
+                </span>
+              </p>
+              <button
+                type="button"
+                onClick={() => onAbrir(r.anterior!.id)}
+                className="flex items-center gap-0.5 justify-self-start pl-5 font-semibold text-primary hover:underline"
+              >
+                Ver a anterior <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
           )}
-        >
-          {tudoBate ? (
-            <CheckCircle2 className="h-3.5 w-3.5" />
-          ) : (
-            <AlertTriangle className="h-3.5 w-3.5" />
-          )}
-        </span>
-        <div>
-          <h3 className="text-[13.5px] font-semibold">
-            {tudoBate
-              ? "Os números batem com o SharePoint"
-              : diferem.length
-                ? `Os números não batem em ${diferem.length} de ${r.colunas.length} colunas`
-                : "Há conexos diferentes entre o sistema e o SharePoint"}
-          </h3>
-          <p className="text-sm text-muted-foreground">
-            {tudoBate
-              ? `As ${r.colunas.length} colunas conferidas batem nos ${qtd(r.casadas)} conexos.`
-              : [
-                  comMotivo || deUmLado
-                    ? [
-                        comMotivo
-                          ? `Encontramos ${comMotivo} ${comMotivo === 1 ? "motivo" : "motivos"}`
-                          : null,
-                        deUmLado
-                          ? `${comMotivo ? "e " : ""}${qtd(deUmLado)} ${deUmLado === 1 ? "conexo que só existe" : "conexos que só existem"} de um lado`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" ") +
-                      (semMotivo
-                        ? "."
-                        : `; ${comMotivo + (deUmLado ? 1 : 0) > 1 ? "juntos, explicam" : "isso explica"} toda a diferença.`)
-                    : null,
-                  semMotivo
-                    ? `${qtd(semMotivo.linhas)} ${semMotivo.linhas === 1 ? "conexo ficou" : "conexos ficaram"} sem motivo identificado.`
-                    : null,
-                  conexosPrecisao
-                    ? `${qtd(conexosPrecisao)} ${conexosPrecisao === 1 ? "conexo difere" : "conexos diferem"} só abaixo de um centavo, pela precisão de cada sistema.`
-                    : null,
-                  batem.length ? `As outras ${batem.length} colunas conferidas batem.` : null,
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
+
+          <p className="px-1 text-[length:var(--d-rotulo)] leading-snug text-muted-foreground">
+            Conferido por {conf.usuarioNome} em{" "}
+            {new Date(conf.criadoEm).toLocaleString("pt-BR", {
+              day: "2-digit",
+              month: "2-digit",
+              year: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            })}{" "}
+            · {conf.arquivoNome}
+            {conf.alcance === "CARGA" && conf.cargaNome
+              ? ` × importação ${conf.cargaNome}`
+              : ""} · {qtd(r.casadas)} conexos comparados
+            {r.origens.length ? ` (${r.origens.join(", ")})` : ""}
           </p>
-        </div>
+        </aside>
       </div>
 
-      {r.anterior && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-1 text-xs print:hidden">
-          <RefreshCw className="h-3.5 w-3.5 text-primary" />
-          <span>
-            Na conferência de {new Date(r.anterior.criadoEm).toLocaleDateString("pt-BR")} eram{" "}
-            <b>
-              {r.anterior.motivos} {r.anterior.motivos === 1 ? "motivo" : "motivos"}
-            </b>
-            .{" "}
-            {r.anterior.resolvidos.length
-              ? `${r.anterior.resolvidos.length} ${r.anterior.resolvidos.length === 1 ? "foi resolvido" : "foram resolvidos"}`
-              : "Nenhum foi resolvido"}
-            {r.anterior.novos.length
-              ? ` e ${r.anterior.novos.length} ${r.anterior.novos.length === 1 ? "é novo" : "são novos"}.`
-              : "."}
-          </span>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="ml-auto"
-            onClick={() => onAbrir(r.anterior!.id)}
-          >
-            Ver a anterior
-          </Button>
-        </div>
+      {cartoes > 0 && (
+        <h3 className="px-1 pt-0.5 font-semibold">
+          Motivos <span className="font-normal text-muted-foreground">· {cartoes}</span>
+        </h3>
       )}
-
-      {/* 2. Os números */}
-      {principal && (
-        <div className="grid grid-cols-3 gap-2 max-sm:grid-cols-1">
-          <div className="rounded-lg border px-2.5 py-1">
-            <p className="text-xs text-muted-foreground">{rotulo(principal.c)} no sistema</p>
-            <p className="text-[15px] font-bold tabular-nums">
-              {valor(principal.c, principal.sistema)}
-            </p>
-          </div>
-          <div className="rounded-lg border px-2.5 py-1">
-            <p className="text-xs text-muted-foreground">No SharePoint</p>
-            <p className="text-[15px] font-bold tabular-nums">
-              {valor(principal.c, principal.sharepoint)}
-            </p>
-          </div>
-          <div className="rounded-lg border border-destructive/60 px-2.5 py-1">
-            <p className="text-xs text-muted-foreground">Diferença</p>
-            <p className="text-[15px] font-bold text-destructive tabular-nums">
-              {diferenca(principal.c, principal.diferenca)}
-            </p>
-          </div>
-        </div>
-      )}
-      {outras.length > 0 && (
-        <div className="overflow-x-auto rounded-lg border">
-          <table className="w-full text-xs">
-            <thead className="bg-muted/50 text-left text-[11.5px] text-muted-foreground">
-              <tr>
-                <th className="px-2.5 py-1 font-medium">Também diferem</th>
-                <th className="px-2.5 py-1 text-right font-medium">No sistema</th>
-                <th className="px-2.5 py-1 text-right font-medium">No SharePoint</th>
-                <th className="px-2.5 py-1 text-right font-medium">Diferença</th>
-              </tr>
-            </thead>
-            <tbody>
-              {outras.map((l) => (
-                <tr key={l.c} className="border-t">
-                  <td className="px-2.5 py-0.5">{rotulo(l.c)}</td>
-                  <td className="px-2.5 py-0.5 text-right tabular-nums">
-                    {RAZAO.has(l.c) ? "—" : valor(l.c, l.sistema)}
-                  </td>
-                  <td className="px-2.5 py-0.5 text-right tabular-nums">
-                    {RAZAO.has(l.c) ? "—" : valor(l.c, l.sharepoint)}
-                  </td>
-                  <td className="px-2.5 py-0.5 text-right text-destructive tabular-nums">
-                    {RAZAO.has(l.c)
-                      ? `difere em ${qtd(l.conexos)} ${l.conexos === 1 ? "conexo" : "conexos"}`
-                      : diferenca(l.c, l.diferenca)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {!tudoBate && batem.length > 0 && (
-        <div className="text-xs">
-          <button
-            type="button"
-            onClick={() => setVerBatem((v) => !v)}
-            aria-expanded={verBatem}
-            className="flex items-center gap-1 font-medium text-emerald-700 hover:underline dark:text-emerald-400"
-          >
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            {batem.length} {batem.length === 1 ? "coluna bate" : "colunas batem"}
-            <ChevronRight
-              className={cn("h-4 w-4 transition-transform print:hidden", verBatem && "rotate-90")}
-            />
-          </button>
-          <p className={cn("mt-1 text-muted-foreground", !verBatem && "hidden print:block")}>
-            {batem.map(rotulo).join(" · ")}
-          </p>
-        </div>
-      )}
-
-      {/* 3. Os motivos — dois por linha em tela larga (1.2.1). */}
-      <div className="grid gap-2 xl:grid-cols-2 print:grid-cols-1">
+      {/* 3. Os motivos: três por linha em tela larga (1.2.3). */}
+      <div className="grid gap-[var(--d-gap)] md:grid-cols-2 xl:grid-cols-3 print:grid-cols-1">
         {motivos.map((m, i) => (
           <CartaoMotivo key={m.chave} m={m} n={i + 1} conf={conf} layoutModelo={layoutModelo} />
         ))}
+        {precisao.map((m) => (
+          <CartaoMotivo key={m.chave} m={m} n={0} conf={conf} layoutModelo={layoutModelo} />
+        ))}
+        {lados.map((m) => (
+          <CartaoMotivo key={m.chave} m={m} n={0} conf={conf} layoutModelo={layoutModelo} />
+        ))}
       </div>
-      {precisao.length > 0 && (
-        <p className="mt-1 text-[11px] font-semibold text-muted-foreground">
-          Diferenças abaixo de um centavo
-        </p>
-      )}
-      {(precisao.length > 0 || lados.length > 0) && (
-        <div className="grid gap-2 xl:grid-cols-2 print:grid-cols-1">
-          {precisao.map((m) => (
-            <CartaoMotivo key={m.chave} m={m} n={0} conf={conf} layoutModelo={layoutModelo} />
-          ))}
-          {lados.map((m) => (
-            <CartaoMotivo key={m.chave} m={m} n={0} conf={conf} layoutModelo={layoutModelo} />
-          ))}
-        </div>
-      )}
-
-      <footer className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
-        <p className="text-xs text-muted-foreground">
-          Conferido por {conf.usuarioNome} em{" "}
-          {new Date(conf.criadoEm).toLocaleString("pt-BR", {
-            day: "2-digit",
-            month: "2-digit",
-            year: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-          })}{" "}
-          · {conf.arquivoNome}
-          {conf.alcance === "CARGA" && conf.cargaNome
-            ? ` × importação ${conf.cargaNome}`
-            : ""} · {qtd(r.casadas)} conexos comparados
-          {r.origens.length ? ` (${r.origens.join(", ")})` : ""}
-        </p>
-        <div className="flex flex-wrap gap-2 print:hidden">
-          <Button size="sm" variant="outline" onClick={imprimir}>
-            <FileDown /> Gerar PDF
-          </Button>
-          {!tudoBate && (
-            <Button
-              size="sm"
-              variant={corrigiveis.length ? "outline" : "default"}
-              onClick={() =>
-                void baixar(`${CAMINHO_PLANILHA_CONFERENCIA}?id=${encodeURIComponent(conf.id)}`)
-              }
-            >
-              <Download /> Baixar todas as diferenças
-            </Button>
-          )}
-          {corrigiveis.length > 0 && (
-            <Button
-              size="sm"
-              data-acao="baixar-todas-corrigidas"
-              title={`Os ${qtd(corrigiveis.reduce((s, m) => s + m.linhas, 0))} conexos das ${corrigiveis.length} divergências que se corrigem pela planilha, agrupados, já com o valor do SharePoint.`}
-              onClick={() =>
-                void baixar(
-                  `${CAMINHO_PLANILHA_CONFERENCIA}?id=${encodeURIComponent(conf.id)}&modo=correcao`,
-                  { colunas: layoutModelo },
-                )
-              }
-            >
-              <Download /> Baixar todas para corrigir
-            </Button>
-          )}
-        </div>
-      </footer>
     </section>
   );
 }

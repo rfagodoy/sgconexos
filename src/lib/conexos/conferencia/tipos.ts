@@ -93,9 +93,10 @@ export interface Motivo {
 /**
  * Insumos que a planilha de correção sabe preencher, e a coluna da grade (id
  * técnico da importação) de cada um: os do próprio conexo, que a importação
- * grava como atualização. Os de produto e de contrato (capítulos, percentuais
- * do contrato, venda) mudam o cadastro compartilhado por vários conexos e
- * ficam de fora de propósito (decisão da 1.1.15).
+ * grava como atualização, e (1.2.3) os Capítulos reexibidos, que são da
+ * REEXIBIÇÃO (ver `COMPARTILHADOS_PELA_PLANILHA`). Os de produto e de contrato
+ * (capítulos do produto, percentuais do contrato, venda) continuam de fora
+ * (decisão da 1.1.15).
  */
 export const CORRIGIVEIS_PELA_PLANILHA: Readonly<Record<string, string>> = {
   variacao: "variacao",
@@ -103,7 +104,31 @@ export const CORRIGIVEIS_PELA_PLANILHA: Readonly<Record<string, string>> = {
   mediaUltimas12: "mediaUltimas12",
   valorRetribuicaoMensal: "valorRetribuicaoMensal",
   situacaoNome: "situacao",
+  capitulosReexibidos: "capitulosReexibidos",
 };
+
+/**
+ * Insumos corrigíveis que moram num cadastro COMPARTILHADO (1.2.3), e a coluna
+ * de `conexos` que liga o conexo a ele. A importação grava o valor no cadastro,
+ * e ele vale para todos os conexos que o usam (a carga recalcula todos).
+ *
+ * Por isso a planilha só troca (verde) quando o SharePoint é unânime para o
+ * cadastro inteiro: todos os conexos dele estão entre os que diferem, todos
+ * com o mesmo valor. Senão a célula vem em amarelo, para a pessoa decidir.
+ */
+export const COMPARTILHADOS_PELA_PLANILHA: Readonly<
+  Record<string, { ligacao: "reexibicao_id"; cadastro: string; rotulo: string }>
+> = {
+  capitulosReexibidos: {
+    ligacao: "reexibicao_id",
+    cadastro: "reexibição",
+    rotulo: "Capítulos reexibidos",
+  },
+};
+
+/** Os insumos do motivo que mudam um cadastro compartilhado. */
+export const insumosCompartilhados = (m: { insumos?: readonly string[] }): string[] =>
+  (m.insumos ?? []).filter((k) => k in COMPARTILHADOS_PELA_PLANILHA);
 
 /**
  * O cartão oferece a PLANILHA DE CORREÇÃO (1.2.2): os conexos no layout da

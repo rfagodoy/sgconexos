@@ -90,12 +90,12 @@
   --chart-5: oklch(0.769 0.188 70.08);
   --sidebar: oklch(0.22 0.075 262);
   --sidebar-foreground: oklch(0.93 0.012 260);
-  --sidebar-primary: oklch(0.55 0.20 262);
+  --sidebar-primary: oklch(0.55 0.2 262);
   --sidebar-primary-foreground: oklch(0.98 0.003 247);
-  --sidebar-accent: oklch(0.30 0.075 262);
-  --sidebar-accent-foreground: oklch(0.96 0.010 260);
+  --sidebar-accent: oklch(0.3 0.075 262);
+  --sidebar-accent-foreground: oklch(0.96 0.01 260);
   --sidebar-border: oklch(0.22 0.075 262);
-  --sidebar-ring: oklch(0.60 0.18 262);
+  --sidebar-ring: oklch(0.6 0.18 262);
 
   /* ─── VIDRO ────────────────────────────────────────────────────────────────
      Material translúcido no estilo do iOS 26: a superfície deixa ver o que
@@ -112,15 +112,15 @@
      é a que menos pode ficar dúbia. */
   --vidro-desfoque: 28px;
   --vidro-satura: 195%;
-  --vidro-spec: oklch(1 0 0 / 0.55);          /* realce da borda superior */
-  --vidro-spec-baixo: oklch(0.30 0.06 262 / 0.10);
-  --vidro-borda: oklch(1 0 0 / 0.30);
+  --vidro-spec: oklch(1 0 0 / 0.55); /* realce da borda superior */
+  --vidro-spec-baixo: oklch(0.3 0.06 262 / 0.1);
+  --vidro-borda: oklch(1 0 0 / 0.3);
   --vidro-sombra: oklch(0.22 0.075 262 / 0.16);
 
   --vidro-lateral: oklch(0.22 0.075 262 / 0.62);
   --vidro-topo: oklch(0.22 0.075 262 / 0.55);
   --vidro-cartao: oklch(1 0 0 / 0.58);
-  --vidro-controle: oklch(1 0 0 / 0.40);
+  --vidro-controle: oklch(1 0 0 / 0.4);
   /* Cabeçalho da grade — OPACO (as linhas rolam por baixo dele; ver regra 3
      do vidro). Nasceu para as colunas FIXAS:
      elas deslizam por cima das demais na rolagem horizontal: translúcidas,
@@ -130,11 +130,11 @@
   /* Azul do sistema em alfa baixo, não branco: sobre o degradê claro o branco
      translúcido some, e a grade perde a alternância que orienta a leitura ao
      percorrer uma linha de 100 colunas. */
-  --vidro-zebra: oklch(0.45 0.06 258 / 0.10);
+  --vidro-zebra: oklch(0.45 0.06 258 / 0.1);
 
   /* Degradê do fundo. Substitui o `--background` liso como superfície do app. */
-  --mesh-1: oklch(0.70 0.14 252 / 0.52);
-  --mesh-2: oklch(0.80 0.10 214 / 0.44);
+  --mesh-1: oklch(0.7 0.14 252 / 0.52);
+  --mesh-2: oklch(0.8 0.1 214 / 0.44);
   --mesh-3: oklch(0.86 0.08 62 / 0.44);
 
   /* Presença na grade de Conexos: uma cor por pessoa, pela ordem de chegada
@@ -190,7 +190,7 @@
 
   /* No escuro o vidro é fumê, não branco esmaecido — e o degradê precisa de
      mais força, porque o mesmo alfa some contra fundo escuro. */
-  --vidro-spec: oklch(1 0 0 / 0.20);
+  --vidro-spec: oklch(1 0 0 / 0.2);
   --vidro-spec-baixo: oklch(0 0 0 / 0.22);
   --vidro-borda: oklch(1 0 0 / 0.13);
   --vidro-sombra: oklch(0 0 0 / 0.42);
@@ -198,12 +198,12 @@
   --vidro-lateral: oklch(0.208 0.042 265.755 / 0.62);
   --vidro-topo: oklch(0.208 0.042 265.755 / 0.55);
   --vidro-cartao: oklch(0.24 0.04 264 / 0.52);
-  --vidro-controle: oklch(0.30 0.04 264 / 0.42);
+  --vidro-controle: oklch(0.3 0.04 264 / 0.42);
   --vidro-cabecalho-fixo: oklch(0.262 0.04 264);
   --vidro-zebra: oklch(1 0 0 / 0.05);
 
-  --mesh-1: oklch(0.70 0.14 252 / 0.62);
-  --mesh-2: oklch(0.80 0.10 214 / 0.56);
+  --mesh-1: oklch(0.7 0.14 252 / 0.62);
+  --mesh-2: oklch(0.8 0.1 214 / 0.56);
   --mesh-3: oklch(0.86 0.08 62 / 0.46);
 }
 
@@ -253,7 +253,7 @@
   }
 
   body::after {
-    content: '';
+    content: "";
     position: fixed;
     inset: 0;
     pointer-events: none;
@@ -475,6 +475,45 @@
 }
 
 /*
+ * Densidade das telas (1.2.3, ver `src/lib/densidade.ts`): Compacta, Média e
+ * Alta, nos degraus da grade. O contêiner recebe `data-densidade` e as
+ * utilidades leem as variáveis: `h-[var(--d-linha)]`, `p-[var(--d-pad)]`…
+ * O padrão (Compacta) fica no :root, então quem estiver fora de um contêiner
+ * com o atributo (a cópia do "Gerar PDF", por exemplo) nunca fica sem valor.
+ */
+:root,
+[data-densidade="compacta"] {
+  --d-linha: 20px;
+  --d-cab: 22px;
+  --d-gap: 6px;
+  --d-pad: 8px;
+  --d-texto: 12px;
+  --d-rotulo: 11.5px;
+  --d-destaque: 14px;
+  --d-passo: 34px;
+}
+[data-densidade="media"] {
+  --d-linha: 24px;
+  --d-cab: 26px;
+  --d-gap: 8px;
+  --d-pad: 10px;
+  --d-texto: 12.5px;
+  --d-rotulo: 12px;
+  --d-destaque: 15px;
+  --d-passo: 40px;
+}
+[data-densidade="alta"] {
+  --d-linha: 32px;
+  --d-cab: 32px;
+  --d-gap: 12px;
+  --d-pad: 14px;
+  --d-texto: 13.5px;
+  --d-rotulo: 12.5px;
+  --d-destaque: 17px;
+  --d-passo: 50px;
+}
+
+/*
  * Abas da tela no cabeçalho escuro (1.2.1, ver `abas-no-topo.tsx`). Fora de
  * @layer de propósito: regra sem camada vence as utilidades do Tailwind, e o
  * `TabsList` não precisa saber onde foi parar.
@@ -493,7 +532,7 @@
   color: inherit;
 }
 #abas-no-topo [role="tab"]:hover {
-  background: oklch(1 0 0 / 0.10);
+  background: oklch(1 0 0 / 0.1);
 }
 #abas-no-topo [role="tab"][data-state="active"] {
   background: oklch(1 0 0 / 0.96);
