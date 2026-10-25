@@ -244,6 +244,13 @@ export interface ColumnDef<T> {
    * conexos dela"). Quem edita precisa saber o alcance antes, não depois.
    */
   avisoEdicao?: string;
+  /**
+   * A edição não entra na pilha do Ctrl+Z (1.3.0): quem grava abre um fluxo
+   * próprio (a troca de participante pede o motivo num diálogo e tem
+   * histórico) e a célula pode nem mudar — desfazer "pela célula" desfaria
+   * algo que não aconteceu.
+   */
+  foraDoDesfazer?: boolean;
   editOptions?: { value: string; label: string }[];
   editOptionsRequired?: boolean;
   computed?: boolean;
@@ -2673,8 +2680,8 @@ export function DataTable<T>({
       }
       if (valido) {
         const gravacao = gravarCelula(sessao.rowId, sessao.colId, valor);
-        if (modoPlanilha) {
-          const col = todasColunas.find((c) => c.id === sessao.colId);
+        const col = todasColunas.find((c) => c.id === sessao.colId);
+        if (modoPlanilha && !col?.foraDoDesfazer) {
           const row = paged.find((r) => r && getRowId(r) === sessao.rowId);
           const acao: AcaoDesfazivel = {
             tipo: "edicao",

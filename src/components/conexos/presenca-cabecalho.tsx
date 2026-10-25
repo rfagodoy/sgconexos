@@ -140,7 +140,7 @@ export function PresencaCabecalho({
                 ) : eu && sozinho ? (
                   "Só você nesta tela"
                 ) : (
-                  "só olhando"
+                  "consultando"
                 )}
               </span>
             </div>

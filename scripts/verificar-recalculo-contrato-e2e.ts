@@ -1,22 +1,26 @@
 /**
- * Editar um campo do CONTRATO na grade de Conexos recalcula as colunas
- * calculadas (1.2.2).
+ * Editar na grade de Conexos um insumo do RF007 recalcula as colunas
+ * calculadas — e só das linhas que o insumo alcança.
  *
  *   npx tsx --env-file=.env scripts/verificar-recalculo-contrato-e2e.ts [baseUrl]
  *
- * Até a 1.2.1 a Taxa de conversão (e a Venda bruta, as Deduções, os
- * percentuais do contrato) gravava e aparecia na própria coluna, mas o Valor
- * bruto em R$ e tudo o que vem dele seguiam calculados com o valor antigo:
- * `updateContratoFields` não recalculava os conexos. Aqui:
+ * Nasceu na 1.2.2: até a 1.2.1 a Taxa de conversão, então do CONTRATO, gravava
+ * e aparecia na própria coluna, mas o Valor bruto em R$ seguia com o valor
+ * antigo, porque `updateContratoFields` não recalculava os conexos.
  *
- *   1. Taxa de conversão → o Valor bruto em R$ da tela vira Venda bruta × taxa;
- *   2. Venda bruta → o Valor bruto em R$ vira a venda nova × taxa;
- *   3. Deduções → o Valor líquido do repasse muda.
+ * Desde a 1.3.0 (migração 036) Taxa de conversão e Deduções são de cada
+ * CONEXO, e a Venda bruta continua do contrato. Com dois conexos do mesmo
+ * contrato de venda na tela:
+ *
+ *   1. Taxa de conversão num conexo → o Valor bruto em R$ DELE vira Venda
+ *      bruta × taxa; o do vizinho não muda;
+ *   2. Deduções num conexo → o Valor líquido DELE muda; o do vizinho não;
+ *   3. Venda bruta (do contrato) → o Valor bruto em R$ dos DOIS muda.
  *
  * O padrão é a porta do `npm start`; em desenvolvimento passe
  * `http://localhost:5173`.
  *
- * ⚠️ Mexe em DADO REAL (um contrato de venda e o papel de um conexo) e devolve
+ * ⚠️ Mexe em DADO REAL (um contrato de venda e dois conexos dele) e devolve
  * tudo no `finally`, com o recálculo dos conexos do contrato.
  */
 import { chromium } from "playwright";
@@ -47,28 +51,42 @@ const diga = (ok: boolean, txt: string, det = "") => {
 const reais = (n: number) =>
   n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-// Contrato de venda em moeda estrangeira (a taxa vale) com um conexo de venda.
-const [alvo] = await query<{ id: string; papel: string | null; cid: string }>(
-  `select top (1) c.id, c.papel, l.contrato_id as cid
+// Dois conexos de venda do MESMO contrato (pelo licenciamento), com venda bruta.
+const conexos = await query<{ id: string; cid: string }>(
+  `select top (2) c.id, l.contrato_id as cid
      from conexos c
      join licenciamentos l on l.id = c.licenciamento_id
-     join contratos k on k.id = l.contrato_id
-     join moedas m on m.id = k.moeda_id
-    where c.origem = 'VENDA' and m.codigo <> 'BRL' and k.venda_bruta > 0
+    where c.origem = 'VENDA'
+      and l.contrato_id = (
+        select top (1) l2.contrato_id
+          from conexos c2
+          join licenciamentos l2 on l2.id = c2.licenciamento_id
+          join contratos k on k.id = l2.contrato_id
+         where c2.origem = 'VENDA' and k.venda_bruta > 0
+         group by l2.contrato_id
+        having count(*) >= 2
+         order by l2.contrato_id)
     order by c.id_ordem`,
 );
-if (!alvo)
-  throw new Error("a base precisa de um conexo de venda com contrato em moeda estrangeira");
+if (conexos.length < 2)
+  throw new Error("a base precisa de um contrato de venda com venda bruta e dois conexos");
+const cid = conexos[0].cid;
+const ids = conexos.map((c) => c.id);
+
 // Em TEXTO: as colunas são DECIMAL(28,10) e o número do driver perderia casas.
-const [guardado] = await query<Record<string, string | null>>(
+const [guardadoContrato] = await query<Record<string, string | null>>(
   `select convert(varchar(50), venda_bruta) as venda_bruta,
-          convert(varchar(50), taxa_conversao) as taxa_conversao,
-          convert(varchar(50), deducoes) as deducoes,
           convert(varchar(50), valor_bruto_contrato) as valor_bruto_contrato,
-          convert(varchar(50), valor_liquido_repasse) as valor_liquido_repasse,
           convert(varchar(40), atualizado_em, 127) as atualizado_em
      from contratos where id = @p0`,
-  [alvo.cid],
+  [cid],
+);
+const guardadoConexos = await query<Record<string, string | null>>(
+  `select id, papel, convert(varchar(50), taxa_conversao) as taxa_conversao,
+          convert(varchar(50), deducoes) as deducoes,
+          convert(varchar(40), atualizado_em, 127) as atualizado_em
+     from conexos where id in (@p0, @p1)`,
+  ids,
 );
 
 async function limpar() {
@@ -108,7 +126,12 @@ async function main() {
      values (@p0, @p1, 'conexos:visao-atual:v1', @p2, sysdatetimeoffset())`,
     [`${LOGIN}:conexos:visao-atual:v1`, LOGIN, JSON.stringify(VISAO)],
   );
-  await execute(`update conexos set papel = @p1 where id = @p0`, [alvo.id, MARCA]);
+  // Ponto de partida conhecido nos dois: taxa 1, sem deduções.
+  await execute(
+    `update conexos set papel = @p2, taxa_conversao = 1, deducoes = 0 where id in (@p0, @p1)`,
+    [...ids, MARCA],
+  );
+  await recalcularConexos({ tipo: "conexos", ids });
 
   const browser = await chromium.launch();
   try {
@@ -127,53 +150,82 @@ async function main() {
       if (t === 3) throw new Error("login falhou");
     }
     await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
-    const cel = (c: string) => page.locator(`td[data-cel-linha="0"][data-cel-col="${c}"]`);
-    await cel("contratoVendaTaxaConversao").waitFor({ timeout: 90_000 });
-    for (let i = 0; i < 30 && (await page.locator('td[data-cel-col="id"]').count()) !== 1; i++)
+    const cel = (linha: number, c: string) =>
+      page.locator(`td[data-cel-linha="${linha}"][data-cel-col="${c}"]`);
+    await cel(0, "contratoVendaTaxaConversao").waitFor({ timeout: 90_000 });
+    for (let i = 0; i < 30 && (await page.locator('td[data-cel-col="id"]').count()) !== 2; i++)
       await page.waitForTimeout(1000);
+    const texto = async (linha: number, c: string) => (await cel(linha, c).innerText()).trim();
 
-    /** Edita a célula e espera a coluna calculada `ver` chegar em `esperado`. */
+    /** Edita a célula da linha 0 e espera `ver` (linha 0) chegar em `esperado`. */
     const editar = async (col: string, valor: string, ver: string, esperado: string) => {
-      await cel(col).dblclick();
-      const inp = cel(col).locator("input");
+      await cel(0, col).dblclick();
+      const inp = cel(0, col).locator("input");
       await inp.waitFor({ timeout: 10_000 });
       await inp.fill(valor);
       await page.keyboard.press("Enter");
       let txt = "";
       for (let i = 0; i < 60; i++) {
         await page.waitForTimeout(500);
-        txt = (await cel(ver).innerText()).trim();
+        txt = await texto(0, ver);
         if (txt === esperado) break;
       }
       return txt;
     };
 
-    const venda = Number(guardado.venda_bruta);
-    console.log(`\nConexo ${alvo.id}, contrato ${alvo.cid}`);
+    const venda = Number(guardadoContrato.venda_bruta);
+    console.log(
+      `\nContrato ${cid}; conexo editado ${await texto(0, "id")}, vizinho ${await texto(1, "id")}`,
+    );
+    const brutoVizinhoAntes = await texto(1, "valorBrutoReais");
+    const liquidoVizinhoAntes = await texto(1, "valorLiquidoRepasse");
 
-    console.log("\n1. Taxa de conversão");
+    console.log("\n1. Taxa de conversão (do conexo)");
     let esperado = reais(venda * 2.5);
     let visto = await editar("contratoVendaTaxaConversao", "2,5", "valorBrutoReais", esperado);
-    diga(visto === esperado, `o Valor bruto em R$ vira Venda bruta × 2,5 (${esperado})`, visto);
+    diga(
+      visto === esperado,
+      `o Valor bruto em R$ dele vira Venda bruta × 2,5 (${esperado})`,
+      visto,
+    );
+    diga(
+      (await texto(1, "valorBrutoReais")) === brutoVizinhoAntes,
+      "o do vizinho não muda",
+      await texto(1, "valorBrutoReais"),
+    );
+    diga(
+      (await texto(1, "contratoVendaTaxaConversao")) !==
+        (await texto(0, "contratoVendaTaxaConversao")),
+      "e a taxa do vizinho continua a dele",
+      await texto(1, "contratoVendaTaxaConversao"),
+    );
 
-    console.log("\n2. Venda bruta");
+    console.log("\n2. Deduções (do conexo)");
+    esperado = reais(venda * 2.5 - 1234);
+    visto = await editar("contratoVendaDeducoes", "1234", "valorLiquidoRepasse", esperado);
+    diga(visto === esperado, `o Valor líquido dele vira bruto − 1.234 (${esperado})`, visto);
+    diga(
+      (await texto(1, "valorLiquidoRepasse")) === liquidoVizinhoAntes,
+      "o do vizinho não muda",
+      await texto(1, "valorLiquidoRepasse"),
+    );
+
+    console.log("\n3. Venda bruta (do contrato, vale para os dois)");
     esperado = reais(10000 * 2.5);
     visto = await editar("contratoVendaVendaBruta", "10000", "valorBrutoReais", esperado);
-    diga(visto === esperado, `o Valor bruto em R$ vira 10.000 × 2,5 (${esperado})`, visto);
-
-    console.log("\n3. Deduções");
-    const liquidoAntes = (await cel("valorLiquidoRepasse").innerText()).trim();
-    await cel("contratoVendaDeducoes").dblclick();
-    const inp = cel("contratoVendaDeducoes").locator("input");
-    await inp.waitFor({ timeout: 10_000 });
-    await inp.fill("1234");
-    await page.keyboard.press("Enter");
-    let liquido = liquidoAntes;
-    for (let i = 0; i < 60 && liquido === liquidoAntes; i++) {
+    diga(visto === esperado, `o Valor bruto em R$ dele vira 10.000 × 2,5 (${esperado})`, visto);
+    const esperadoVizinho = reais(10000 * 1);
+    let vizinho = "";
+    for (let i = 0; i < 30; i++) {
+      vizinho = await texto(1, "valorBrutoReais");
+      if (vizinho === esperadoVizinho) break;
       await page.waitForTimeout(500);
-      liquido = (await cel("valorLiquidoRepasse").innerText()).trim();
     }
-    diga(liquido !== liquidoAntes, "o Valor líquido do repasse acompanha", liquido);
+    diga(
+      vizinho === esperadoVizinho,
+      `o do vizinho também, com a taxa dele (${esperadoVizinho})`,
+      vizinho,
+    );
   } finally {
     await browser.close();
   }
@@ -184,22 +236,25 @@ try {
 } catch (e) {
   diga(false, "o teste quebrou", e instanceof Error ? (e.stack ?? e.message) : String(e));
 } finally {
-  await execute(`update conexos set papel = @p1 where id = @p0`, [alvo.id, alvo.papel]);
+  for (const g of guardadoConexos)
+    await execute(
+      `update conexos set papel = @p1, taxa_conversao = @p2, deducoes = @p3,
+              atualizado_em = convert(datetimeoffset(3), @p4, 127)
+        where id = @p0`,
+      [g.id, g.papel, g.taxa_conversao, g.deducoes, g.atualizado_em],
+    );
   await execute(
-    `update contratos set venda_bruta = @p1, taxa_conversao = @p2, deducoes = @p3,
-            valor_bruto_contrato = @p4, valor_liquido_repasse = @p5, atualizado_em = @p6
+    `update contratos set venda_bruta = @p1, valor_bruto_contrato = @p2,
+            atualizado_em = convert(datetimeoffset, @p3, 127)
       where id = @p0`,
     [
-      alvo.cid,
-      guardado.venda_bruta,
-      guardado.taxa_conversao,
-      guardado.deducoes,
-      guardado.valor_bruto_contrato,
-      guardado.valor_liquido_repasse,
-      guardado.atualizado_em,
+      cid,
+      guardadoContrato.venda_bruta,
+      guardadoContrato.valor_bruto_contrato,
+      guardadoContrato.atualizado_em,
     ],
   );
-  await recalcularConexos({ tipo: "contrato", contratoId: alvo.cid });
+  await recalcularConexos({ tipo: "contrato", contratoId: cid });
   await limpar();
   await (await getPool()).close();
 }

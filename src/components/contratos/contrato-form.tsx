@@ -19,7 +19,6 @@ import {
   type ParteContratoPapel,
   type TipoContrato,
   calcValorBruto,
-  calcValorLiquido,
   fmtMoney,
 } from "@/lib/contratos/types";
 import { contratoSchema } from "@/lib/contratos/schema";
@@ -76,12 +75,6 @@ export function ContratoForm({ initial, mode }: Props) {
   const [vendaBruta, setVendaBruta] = useState<NumStr>(
     initial?.financeiroVenda?.vendaBruta?.toString() ?? "",
   );
-  const [taxaConversao, setTaxaConversao] = useState<NumStr>(
-    initial?.financeiroVenda?.taxaConversao?.toString() ?? "",
-  );
-  const [deducoes, setDeducoes] = useState<NumStr>(
-    initial?.financeiroVenda?.deducoes?.toString() ?? "",
-  );
   const [pctVenda, setPctVenda] = useState<NumStr>(
     initial?.financeiroVenda?.percentualSobreVenda?.toString() ?? "",
   );
@@ -116,8 +109,6 @@ export function ContratoForm({ initial, mode }: Props) {
     setDataAssinatura("");
     setObservacoes("");
     setVendaBruta("");
-    setTaxaConversao("");
-    setDeducoes("");
     setPctVenda("");
     setPctVendaParcial("");
     setPctReex("");
@@ -132,21 +123,11 @@ export function ContratoForm({ initial, mode }: Props) {
   const moedaSelecionada = moedas.find((m) => m.id === moedaId);
   const isBRL = moedaSelecionada?.codigo === "BRL";
 
-  // Cálculos em tempo real
+  // Valor bruto em tempo real — só em Real. Taxa de conversão e Deduções são
+  // de cada conexo desde a 1.3.0, e sem taxa não há como converter as outras
+  // moedas (ver `calcValorBruto`).
   const vb = toNum(vendaBruta);
-  const tc = toNum(taxaConversao);
-  const dd = toNum(deducoes);
-  const valorBruto = calcValorBruto(
-    Number.isFinite(vb) ? vb : 0,
-    Number.isFinite(tc) ? tc : 0,
-    isBRL,
-  );
-  const valorLiquido = calcValorLiquido(valorBruto, Number.isFinite(dd) ? dd : 0);
-
-  // Se moeda passar a ser BRL, preenche taxa 1 visualmente
-  useEffect(() => {
-    if (isBRL && taxaConversao === "") setTaxaConversao("1");
-  }, [isBRL]); // eslint-disable-line react-hooks/exhaustive-deps
+  const valorBruto = calcValorBruto(Number.isFinite(vb) ? vb : 0, isBRL);
 
   // Tema visual: venda = âmbar, serviços = índigo
   const accent = isServicos ? "border-l-4 border-l-indigo-500" : "border-l-4 border-l-amber-500";
@@ -160,10 +141,7 @@ export function ContratoForm({ initial, mode }: Props) {
       tipoContrato === "VENDA"
         ? {
             vendaBruta: toNum(vendaBruta),
-            taxaConversao: isBRL ? 1 : toNum(taxaConversao),
-            deducoes: toNum(deducoes),
             valorBrutoContrato: valorBruto,
-            valorLiquidoRepasse: valorLiquido,
             percentualSobreVenda: toNum(pctVenda),
             percentualSobreVendaParcial: optNum(pctVendaParcial),
           }
@@ -455,11 +433,7 @@ export function ContratoForm({ initial, mode }: Props) {
               <CardTitle>Valores e percentuais (Venda)</CardTitle>
             </div>
             <CardDescription>
-              {isBRL
-                ? "Moeda BRL: taxa de conversão fixada em 1."
-                : moedaSelecionada
-                  ? `Moeda ${moedaSelecionada.codigo}: informe a taxa de conversão.`
-                  : "Selecione a moeda para habilitar o cálculo."}
+              Taxa de conversão e Deduções são informadas em cada conexo, na tela de Conexos.
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-x-2.5 gap-y-1.5 sm:grid-cols-3 lg:grid-cols-4">
@@ -476,54 +450,16 @@ export function ContratoForm({ initial, mode }: Props) {
                 placeholder="0,00"
               />
             </Field>
-            <Field
-              label="Taxa de conversão"
-              required={!isBRL}
-              error={errors["financeiroVenda.taxaConversao"]}
-              hint="10 dígitos · 4 decimais"
-            >
-              <Input
-                type="number"
-                inputMode="decimal"
-                step="0.0001"
-                min={0}
-                value={taxaConversao}
-                onChange={(e) => setTaxaConversao(e.target.value)}
-                disabled={isBRL}
-                placeholder={isBRL ? "1 (BRL)" : "0,0000"}
-              />
-            </Field>
-            <Field
-              label="Deduções"
-              required
-              error={errors["financeiroVenda.deducoes"]}
-              hint="10 dígitos · 2 decimais"
-            >
-              <MoneyInput
-                value={deducoes}
-                onChange={setDeducoes}
-                currency={moedaSelecionada?.codigo}
-                placeholder="0,00"
-              />
-            </Field>
-
-            <Field label="Valor bruto do contrato" hint="Calculado: Venda bruta × Taxa">
-              <Input
-                readOnly
-                tabIndex={-1}
-                value={fmtMoney(valorBruto, moedaSelecionada?.codigo)}
-                className="bg-muted font-mono"
-              />
-            </Field>
-            <Field label="Valor líquido (Repasse)" hint="Calculado: Valor bruto − Deduções">
-              <Input
-                readOnly
-                tabIndex={-1}
-                value={fmtMoney(valorLiquido, moedaSelecionada?.codigo)}
-                className="bg-muted font-mono"
-              />
-            </Field>
-            <div />
+            {isBRL && (
+              <Field label="Valor bruto do contrato" hint="Calculado: igual à Venda bruta (BRL)">
+                <Input
+                  readOnly
+                  tabIndex={-1}
+                  value={fmtMoney(valorBruto, moedaSelecionada?.codigo)}
+                  className="bg-muted font-mono"
+                />
+              </Field>
+            )}
 
             <Field
               label="% sobre venda"

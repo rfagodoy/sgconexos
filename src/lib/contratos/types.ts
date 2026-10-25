@@ -20,15 +20,19 @@ export interface ParteContrato {
   papel: ParteContratoPapel;
 }
 
-/** Campos financeiros aplicáveis a contratos de Venda. */
+/**
+ * Campos financeiros aplicáveis a contratos de Venda.
+ *
+ * Taxa de conversão e Deduções saíram daqui na 1.3.0 (migração 036): são de
+ * cada CONEXO, porque a planilha do cliente traz um valor por participante.
+ */
 export interface FinanceiroVenda {
   vendaBruta: number;
-  taxaConversao: number;
-  deducoes: number;
-  /** Calculado: vendaBruta * (moeda=BRL ? 1 : taxaConversao) */
-  valorBrutoContrato: number;
-  /** Calculado: valorBrutoContrato - deducoes */
-  valorLiquidoRepasse: number;
+  /**
+   * Calculado: só em contrato em Real, igual à venda bruta (`calcValorBruto`).
+   * Nas outras moedas não há taxa no contrato para converter, e fica vazio.
+   */
+  valorBrutoContrato?: number;
   percentualSobreVenda: number;
   percentualSobreVendaParcial?: number;
 }
@@ -64,11 +68,6 @@ export interface Contrato {
   atualizadoEm: string;
 }
 
-/*
- * Valor bruto e valor líquido do contrato guardam o valor CHEIO, sem arredondar
- * a 2 casas — a mesma regra das colunas calculadas dos conexos desde a 1.1.8.
- * A tela exibe 2 casas. A migração 023 refez os valores gravados até a 1.1.7.
- */
 /**
  * Linha da LISTA de contratos (1.1.13): os nomes dos envolvidos, a moeda e o
  * país chegam resolvidos do servidor, em vez de a tela baixar todas as pessoas
@@ -101,15 +100,18 @@ export interface IrmaoContrato {
   contratadaNome?: string;
 }
 
-export function calcValorBruto(vendaBruta: number, taxaConversao: number, isBRL: boolean): number {
-  const v = Number.isFinite(vendaBruta) ? vendaBruta : 0;
-  const t = Number.isFinite(taxaConversao) ? taxaConversao : 0;
-  return v * (isBRL ? 1 : t);
-}
-
-export function calcValorLiquido(valorBruto: number, deducoes: number): number {
-  const d = Number.isFinite(deducoes) ? deducoes : 0;
-  return valorBruto - d;
+/**
+ * Valor bruto do contrato: a venda bruta, em contrato em Real; `undefined` nas
+ * outras moedas.
+ *
+ * Até a 1.2.4 era venda bruta × taxa de conversão, e havia também o valor
+ * líquido (bruto − deduções). A taxa e as deduções passaram a ser de cada
+ * conexo (1.3.0), e o contrato em moeda estrangeira deixou de ter como
+ * converter — os valores em R$ de cada participante são as colunas do RF007.
+ */
+export function calcValorBruto(vendaBruta: number, isBRL: boolean): number | undefined {
+  if (!isBRL) return undefined;
+  return Number.isFinite(vendaBruta) ? vendaBruta : 0;
 }
 
 export const fmtMoney = (n: number | undefined, codigo?: string) =>

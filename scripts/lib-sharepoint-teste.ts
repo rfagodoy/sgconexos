@@ -34,7 +34,9 @@ export interface PlanilhaSharepointTeste {
   fantasma: number;
   /**
    * Capítulos reexibidos (1.2.3, `opcoes.capitulos`): a reexibição em que TODO o
-   * elenco ganhou +1 no SharePoint, e aquela em que só UM conexo ganhou.
+   * elenco ganhou +1 no SharePoint, e aquela em que só UM conexo ganhou. Desde
+   * a 1.3.0 o campo é de cada conexo, e as duas servem para provar que a
+   * correção é por linha.
    */
   capitulos?: {
     unanime: { reexibicao: string; conexos: string[] };
@@ -69,7 +71,9 @@ export async function montarPlanilhaSharepoint(
   const fora = String(sistema[sistema.length - 1]._id);
 
   // Capítulos reexibidos: duas reexibições com 2+ conexos, todos com valor de
-  // reexibição a mudar (capítulos do produto e da reexibição preenchidos).
+  // reexibição a mudar (capítulos do produto e da reexibição preenchidos, e
+  // Reexibição (Parcial) diferente de zero — com o % parcial zerado, mudar os
+  // capítulos não muda conta nenhuma, e a conferência não teria o que apontar).
   const capMais = new Set<string>();
   let capitulos: PlanilhaSharepointTeste["capitulos"];
   if (opcoes.capitulos) {
@@ -86,6 +90,7 @@ export async function montarPlanilhaSharepoint(
             !ocupados.has(String(r._id)) &&
             Number(r.in_capitulosReexibidos) > 0 &&
             Number(r.in_numeroCapitulos) > 0 &&
+            Number(r.sql_valorPagarReexibicaoParcial) !== 0 &&
             Number(r.sql_dcOriginal) > 0,
         ),
     );

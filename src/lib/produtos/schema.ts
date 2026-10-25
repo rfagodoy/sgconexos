@@ -31,10 +31,6 @@ const reexibicaoItem = z.object({
   orcamentoId: z.string().optional(),
   ordem: z.string().max(10).optional(),
   dataBase: z.string().min(1, "Data base obrigatória"),
-  capitulosReexibidos: z
-    .number({ invalid_type_error: "Informe os capítulos reexibidos" })
-    .min(1, "Mínimo 1")
-    .max(99999, "Máximo 99999"),
   canal: z.string().max(50).optional(),
   horario: z.string().max(10).optional(),
   observacoes: z.string().max(500).optional(),
@@ -54,7 +50,6 @@ export const produtoSchema = z
     dataFimGravacao: dateStr,
     dataInicioExibicao: dateStr,
     dataFimExibicao: dateStr,
-    totalPagoElenco: z.number().min(0).optional(),
     elenco: z.array(elencoItem),
     licenciamentos: z.array(licenciamentoItem),
     reexibicoes: z.array(reexibicaoItem),

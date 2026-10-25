@@ -39,6 +39,16 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   valorRetribuicaoMensal: "Informado na própria célula. É insumo do cálculo do RF007.",
   variacao:
     "Informado na própria célula, em percentual (2,32 = 2,32%), também na planilha. É insumo do cálculo do RF007.",
+  // Os quatro abaixo eram de cadastros (produto, contrato de venda, reexibição)
+  // até a 1.2.4; desde a 1.3.0 cada conexo tem o seu.
+  totalPagoElenco:
+    "Informado na própria célula (ou pela planilha); cada conexo tem o seu. É insumo do cálculo do RF007.",
+  contratoVendaTaxaConversao:
+    "Informado na própria célula (ou pela planilha); cada conexo tem a sua. É insumo do cálculo do RF007.",
+  contratoVendaDeducoes:
+    "Informado na própria célula (ou pela planilha); cada conexo tem as suas. É insumo do cálculo do RF007.",
+  capitulosReexibidos:
+    "Informado na própria célula (ou pela planilha); cada conexo tem o seu. É insumo do cálculo do RF007.",
 
   // ── Produto ───────────────────────────────────────────────────────────────
   produto: "Cadastro do Produto › Título.",
@@ -48,12 +58,13 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   dataFimGravacao: "Cadastro do Produto › Data final da gravação.",
   dataInicioExibicao: "Cadastro do Produto › Início da exibição.",
   dataFimExibicao: "Cadastro do Produto › Término da exibição.",
-  totalPagoElenco:
-    "Cadastro do Produto › Total pago elenco. Editar a célula grava uma EXCEÇÃO só deste " +
-    "conexo; apagar faz a linha voltar a herdar o valor do produto.",
 
   // ── Elenco ────────────────────────────────────────────────────────────────
-  participante: "Elenco do Produto › Pessoa (Cadastro de Pessoas).",
+  participante:
+    "Elenco do Produto › Pessoa (Cadastro de Pessoas). Pode ser trocado só neste conexo " +
+    "(cessão de direitos, herança, correção), sem alterar o cadastro de ninguém.",
+  participanteOriginal:
+    "Quem era o participante antes da primeira troca deste conexo. Vazio se nunca foi trocado.",
   funcao: "Elenco do Produto › Função (tabela auxiliar).",
   papel: "Elenco do Produto › Papel (texto livre).",
   considerarFuncao:
@@ -62,7 +73,6 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
 
   // ── Reexibição / Licenciamento (lado escolhido pela ORIGEM) ───────────────
   dataReexibicao: "Produto › Reexibições › Data da reexibição.",
-  capitulosReexibidos: "Produto › Reexibições › Capítulos reexibidos.",
   orcamento:
     "Venda: Produto › Licenciamento › Orçamento. Reexibição: Produto › Reexibição › Orçamento.",
   ordem: "Venda: Produto › Licenciamento › Ordem. Reexibição: Produto › Reexibição › Ordem.",
@@ -129,13 +139,8 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   contratoVendaPais: "Cadastro do Contrato (Venda) › País de origem (tabela auxiliar).",
   contratoVendaVendaBruta:
     "Cadastro do Contrato (Venda) › Financeiro de venda › Venda bruta. É insumo do RF007.",
-  contratoVendaTaxaConversao:
-    "Cadastro do Contrato (Venda) › Financeiro de venda › Taxa de conversão.",
-  contratoVendaDeducoes: "Cadastro do Contrato (Venda) › Financeiro de venda › Deduções.",
   contratoVendaValorBruto:
-    "Calculado no cadastro do Contrato: Venda bruta × (moeda BRL ? 1 : Taxa de conversão).",
-  contratoVendaValorLiquido:
-    "Calculado no cadastro do Contrato: Valor bruto do contrato − Deduções.",
+    "Calculado no cadastro do Contrato, só em contrato em Real: igual à Venda bruta.",
   contratoVendaPercVenda:
     "Cadastro do Contrato (Venda) › Financeiro de venda › % sobre venda. É insumo do RF007.",
   contratoVendaPercVendaParcial:
@@ -146,8 +151,8 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   // Estas já trazem fórmula e condições no ícone de calculadora; o texto aqui é
   // só a procedência, para quem passa o mouse no ícone de informação.
   tipoParticipacao: "Calculado: Elenco quando a função é de elenco artístico; senão Direção.",
-  valorBrutoReais: "Calculado: Venda bruta × Taxa de conversão.",
-  valorLiquidoRepasse: "Calculado: Valor bruto do contrato − Deduções.",
+  valorBrutoReais: "Calculado: Venda bruta do contrato × Taxa de conversão do conexo.",
+  valorLiquidoRepasse: "Calculado: Valor Bruto - R$ − Deduções do conexo.",
   percCalculado: "Calculado a partir de % sobre Venda / % sobre Reexibição.",
   valorPagarReexibicao: "Calculado (RF007): % sobre reexibição × Total/Média (zera em Venda).",
   valorPagarReexibicaoMedia: "Calculado (RF007): % sobre reexibição × Média 12 (zera em Venda).",

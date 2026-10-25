@@ -1,17 +1,15 @@
 /**
  * A edição de um campo do contrato na grade só recalcula os conexos quando o
  * campo entra no cálculo (1.2.2). Se esta lista perder um insumo, a grade volta
- * a mostrar o Valor bruto em R$ com o valor antigo depois de editar a Taxa.
+ * a mostrar o valor calculado antigo depois de editar o contrato.
  */
 import { describe, expect, it } from "vitest";
-import { COLUNAS_DE_CONTRATO_NO_CALCULO } from "./insumos-rf007";
+import { COLUNAS_DE_CONTRATO_NO_CALCULO, INSUMOS } from "./insumos-rf007";
 
 describe("COLUNAS_DE_CONTRATO_NO_CALCULO", () => {
   it("tem os insumos do contrato de venda e do de serviços artísticos", () => {
     for (const col of [
-      "taxa_conversao",
       "venda_bruta",
-      "deducoes",
       "percentual_sobre_venda",
       "percentual_sobre_reexibicao",
       "percentual_sobre_reexibicao_parcial",
@@ -23,5 +21,19 @@ describe("COLUNAS_DE_CONTRATO_NO_CALCULO", () => {
   it("não inclui o que não entra no cálculo", () => {
     for (const col of ["inicio_vigencia", "termino_vigencia", "status", "observacoes"])
       expect(COLUNAS_DE_CONTRATO_NO_CALCULO.has(col), col).toBe(false);
+  });
+
+  it("não inclui Taxa de conversão nem Deduções, que são do conexo desde a 1.3.0", () => {
+    for (const col of ["taxa_conversao", "deducoes"])
+      expect(COLUNAS_DE_CONTRATO_NO_CALCULO.has(col), col).toBe(false);
+  });
+});
+
+describe("INSUMOS", () => {
+  it("lê do próprio conexo os quatro insumos que eram de cadastro (1.3.0)", () => {
+    expect(INSUMOS.taxaConversao).toBe("c.taxa_conversao");
+    expect(INSUMOS.deducoes).toBe("c.deducoes");
+    expect(INSUMOS.totalPagoElenco).toBe("c.total_pago_aplicacao_elenco");
+    expect(INSUMOS.capitulosReexibidos).toBe("c.capitulos_reexibidos");
   });
 });

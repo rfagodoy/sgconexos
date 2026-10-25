@@ -15,13 +15,21 @@
    casas dessa conta — ou seja, quando foi o próprio sistema que o produziu.
    Qualquer outro valor (moeda reconhecida de outro jeito na importação, dado
    antigo, valor ajustado) fica como está.
+
+   ⚠️ 1.3.0: a migração 036 apagou `taxa_conversao`, `deducoes` e
+   `valor_liquido_repasse`, e o `init.sql` já nasce sem elas. Numa instalação
+   NOVA esta migração roda depois do `init.sql`; o SQL Server não compila
+   referência a coluna inexistente, por isso o texto vai em `EXEC` e só roda
+   quando a coluna existe.
    ============================================================================ */
 
+IF COL_LENGTH('dbo.contratos', 'taxa_conversao') IS NOT NULL
+  EXEC(N'
 ;WITH conta AS (
   SELECT c.id,
          c.valor_bruto_contrato AS gravado,
          CAST(ISNULL(CAST(c.venda_bruta AS FLOAT), 0) *
-              CASE WHEN m.codigo = 'BRL' THEN 1 ELSE ISNULL(CAST(c.taxa_conversao AS FLOAT), 0) END
+              CASE WHEN m.codigo = ''BRL'' THEN 1 ELSE ISNULL(CAST(c.taxa_conversao AS FLOAT), 0) END
               AS DECIMAL(28,10)) AS cheio
     FROM contratos c
     LEFT JOIN moedas m ON m.id = c.moeda_id
@@ -32,9 +40,11 @@ UPDATE c
   FROM contratos c
   JOIN conta ON conta.id = c.id
  WHERE conta.cheio <> conta.gravado
-   AND ROUND(conta.cheio, 2) = conta.gravado;
+   AND ROUND(conta.cheio, 2) = conta.gravado;');
 GO
 
+IF COL_LENGTH('dbo.contratos', 'valor_liquido_repasse') IS NOT NULL
+  EXEC(N'
 ;WITH conta AS (
   SELECT c.id,
          c.valor_liquido_repasse AS gravado,
@@ -49,5 +59,5 @@ UPDATE c
   FROM contratos c
   JOIN conta ON conta.id = c.id
  WHERE conta.cheio <> conta.gravado
-   AND ROUND(conta.cheio, 2) = conta.gravado;
+   AND ROUND(conta.cheio, 2) = conta.gravado;');
 GO

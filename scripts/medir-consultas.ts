@@ -15,14 +15,13 @@ import { query, getPool } from "../src/db/client";
 
 const PRODUTO_COLS = `id, tipo_obra_id AS tipoObraId, titulo, numero_capitulos AS numeroCapitulos,
        data_inicio_gravacao AS dataInicioGravacao, data_fim_gravacao AS dataFimGravacao,
-       data_inicio_exibicao AS dataInicioExibicao, data_fim_exibicao AS dataFimExibicao,
-       total_pago_elenco AS totalPagoElenco, status`;
+       data_inicio_exibicao AS dataInicioExibicao, data_fim_exibicao AS dataFimExibicao, status`;
 const ELENCO_COLS = `id, produto_id AS produtoId, contrato_id AS contratoId, pessoa_id AS pessoaId,
        funcao_id AS funcaoId, papel, fotos`;
 const LIC_COLS = `id, produto_id AS produtoId, contrato_id AS contratoId, orcamento_id AS orcamentoId,
        ordem, data_base AS [dataBase], observacoes`;
 const REEX_COLS = `id, produto_id AS produtoId, data, orcamento_id AS orcamentoId, ordem,
-       data_base AS [dataBase], capitulos_reexibidos AS capitulosReexibidos, canal, horario, observacoes`;
+       data_base AS [dataBase], canal, horario, observacoes`;
 
 const mb = (o: unknown) => (Buffer.byteLength(JSON.stringify(o)) / 1024 / 1024).toFixed(1) + " MB";
 

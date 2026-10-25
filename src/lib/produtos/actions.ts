@@ -53,7 +53,6 @@ const reexibicaoSchema = z.object({
   orcamentoId: z.string().optional().nullable(),
   ordem: z.string().optional().nullable(),
   dataBase: z.string().optional().nullable(),
-  capitulosReexibidos: z.number().optional().nullable(),
   canal: z.string().optional().nullable(),
   horario: z.string().optional().nullable(),
   observacoes: z.string().optional().nullable(),
@@ -69,7 +68,6 @@ const produtoSchema = z.object({
   dataFimGravacao: z.string(),
   dataInicioExibicao: z.string(),
   dataFimExibicao: z.string(),
-  totalPagoElenco: z.number().optional().nullable(),
   elenco: z.array(elencoItemSchema),
   licenciamentos: z.array(licenciamentoSchema),
   reexibicoes: z.array(reexibicaoSchema),
@@ -95,7 +93,6 @@ type ProdutoRow = {
   dataFimGravacao: string;
   dataInicioExibicao: string;
   dataFimExibicao: string;
-  totalPagoElenco: number | null;
   status: string;
   criadoEm: Date;
   atualizadoEm: Date;
@@ -128,7 +125,6 @@ type ReexRow = {
   orcamentoId: string | null;
   ordem: string | null;
   dataBase: string | null;
-  capitulosReexibidos: number | null;
   canal: string | null;
   horario: string | null;
   observacoes: string | null;
@@ -138,7 +134,7 @@ type ReexRow = {
 const PRODUTO_COLS = `id, tipo_obra_id AS tipoObraId, titulo, numero_capitulos AS numeroCapitulos,
        data_inicio_gravacao AS dataInicioGravacao, data_fim_gravacao AS dataFimGravacao,
        data_inicio_exibicao AS dataInicioExibicao, data_fim_exibicao AS dataFimExibicao,
-       total_pago_elenco AS totalPagoElenco, status,
+       status,
        criado_em AS criadoEm, atualizado_em AS atualizadoEm`;
 
 const ELENCO_COLS = `id, produto_id AS produtoId, contrato_id AS contratoId, pessoa_id AS pessoaId,
@@ -148,7 +144,7 @@ const LIC_COLS = `id, produto_id AS produtoId, contrato_id AS contratoId, orcame
        ordem, data_base AS [dataBase], observacoes`;
 
 const REEX_COLS = `id, produto_id AS produtoId, data, orcamento_id AS orcamentoId, ordem,
-       data_base AS [dataBase], capitulos_reexibidos AS capitulosReexibidos, canal, horario, observacoes`;
+       data_base AS [dataBase], canal, horario, observacoes`;
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -182,7 +178,6 @@ function mapReexibicao(row: ReexRow): ReexibicaoItem {
     orcamentoId: row.orcamentoId ?? undefined,
     ordem: row.ordem ?? undefined,
     dataBase: row.dataBase ?? undefined,
-    capitulosReexibidos: row.capitulosReexibidos ?? undefined,
     canal: row.canal ?? undefined,
     horario: row.horario ?? undefined,
     observacoes: row.observacoes ?? undefined,
@@ -204,7 +199,6 @@ function mapProduto(
     dataFimGravacao: row.dataFimGravacao,
     dataInicioExibicao: row.dataInicioExibicao,
     dataFimExibicao: row.dataFimExibicao,
-    totalPagoElenco: row.totalPagoElenco ?? undefined,
     elenco: elenco.map(mapElenco),
     licenciamentos: lics.map(mapLicenciamento),
     reexibicoes: reex.map(mapReexibicao),
@@ -348,14 +342,14 @@ export const upsertProduto = createServerFn({ method: "POST" })
             SET tipo_obra_id = @p1, titulo = @p2, ${atribuirDecimal("numero_capitulos", "@p3", 0)},
                 data_inicio_gravacao = @p4, data_fim_gravacao = @p5,
                 data_inicio_exibicao = @p6, data_fim_exibicao = @p7,
-                ${atribuirDecimal("total_pago_elenco", "@p8", 0)}, status = @p9, atualizado_em = @p11
+                status = @p8, atualizado_em = @p10
           WHERE id = @p0;
          IF @@ROWCOUNT = 0
            INSERT INTO produtos (id, tipo_obra_id, titulo, numero_capitulos,
                                  data_inicio_gravacao, data_fim_gravacao,
                                  data_inicio_exibicao, data_fim_exibicao,
-                                 total_pago_elenco, status, criado_em, atualizado_em)
-           VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11);`,
+                                 status, criado_em, atualizado_em)
+           VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10);`,
         [
           data.id,
           data.tipoObraId || null,
@@ -365,7 +359,6 @@ export const upsertProduto = createServerFn({ method: "POST" })
           data.dataFimGravacao,
           data.dataInicioExibicao,
           data.dataFimExibicao,
-          data.totalPagoElenco ?? null,
           data.status,
           new Date(data.criadoEm),
           new Date(data.atualizadoEm),
@@ -496,19 +489,18 @@ export const upsertProduto = createServerFn({ method: "POST" })
         await tx.execute(
           `UPDATE reexibicoes
               SET data = @p1, orcamento_id = @p2, ordem = @p3, data_base = @p4,
-                  capitulos_reexibidos = @p5, canal = @p6, horario = @p7, observacoes = @p8
+                  canal = @p5, horario = @p6, observacoes = @p7
             WHERE id = @p0;
            IF @@ROWCOUNT = 0
              INSERT INTO reexibicoes (id, produto_id, data, orcamento_id, ordem, data_base,
-                                      capitulos_reexibidos, canal, horario, observacoes)
-             VALUES (@p0, @p9, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8);`,
+                                      canal, horario, observacoes)
+             VALUES (@p0, @p8, @p1, @p2, @p3, @p4, @p5, @p6, @p7);`,
           [
             r.id,
             r.data,
             r.orcamentoId ?? null,
             r.ordem ?? null,
             r.dataBase ?? null,
-            r.capitulosReexibidos ?? null,
             r.canal ?? null,
             r.horario ?? null,
             r.observacoes ?? null,
@@ -541,7 +533,6 @@ const produtoFieldsSchema = z
     dataFimGravacao: z.string(),
     dataInicioExibicao: z.string(),
     dataFimExibicao: z.string(),
-    totalPagoElenco: z.number().nullable(),
     status: z.enum(["RASCUNHO", "ATIVO", "INATIVO"]),
   })
   .partial();
@@ -555,7 +546,6 @@ const PRODUTO_COL_MAP: Record<string, string> = {
   dataFimGravacao: "data_fim_gravacao",
   dataInicioExibicao: "data_inicio_exibicao",
   dataFimExibicao: "data_fim_exibicao",
-  totalPagoElenco: "total_pago_elenco",
   status: "status",
 };
 
@@ -572,7 +562,6 @@ const REEX_COL_MAP: Record<string, string> = {
   orcamentoId: "orcamento_id",
   ordem: "ordem",
   dataBase: "data_base",
-  capitulosReexibidos: "capitulos_reexibidos",
   observacoes: "observacoes",
   canal: "canal",
   horario: "horario",
@@ -593,9 +582,9 @@ export const updateProdutoFields = createServerFn({ method: "POST" })
     if (cols.length === 0) return;
     cols.push("atualizado_em");
     vals.push(new Date());
-    // @p0 = id; demais valores começam em @p1. `total_pago_elenco` e
-    // `numero_capitulos` são DECIMAL(28,10): número lido e devolvido sem mudar
-    // não arredonda o valor gravado (ver `atribuirDecimal`).
+    // @p0 = id; demais valores começam em @p1. `numero_capitulos` é
+    // DECIMAL(28,10): número lido e devolvido sem mudar não arredonda o valor
+    // gravado (ver `atribuirDecimal`).
     const assignments = cols
       .map((c, i) =>
         COLUNAS_DECIMAL.has(c) ? atribuirDecimal(c, `@p${i + 1}`, vals[i]) : `${c} = @p${i + 1}`,
@@ -692,7 +681,6 @@ export const updateReexibicaoFields = createServerFn({ method: "POST" })
       "orcamentoId",
       "ordem",
       "dataBase",
-      "capitulosReexibidos",
       "observacoes",
       "canal",
       "horario",
@@ -767,7 +755,6 @@ const PRODUTO_BULK: BulkColumn[] = [
   { name: "data_fim_gravacao", type: "nvarchar", nullable: false },
   { name: "data_inicio_exibicao", type: "nvarchar", nullable: false },
   { name: "data_fim_exibicao", type: "nvarchar", nullable: false },
-  { name: "total_pago_elenco", type: "float", nullable: true },
   { name: "status", type: "nvarchar", nullable: false },
   { name: "criado_em", type: "datetimeoffset", nullable: false },
   { name: "atualizado_em", type: "datetimeoffset", nullable: false },
@@ -797,7 +784,6 @@ const REEX_BULK: BulkColumn[] = [
   { name: "orcamento_id", type: "nvarchar", nullable: true },
   { name: "ordem", type: "nvarchar", nullable: true },
   { name: "data_base", type: "nvarchar", nullable: true },
-  { name: "capitulos_reexibidos", type: "decimal", nullable: true },
   { name: "canal", type: "nvarchar", nullable: true },
   { name: "horario", type: "nvarchar", nullable: true },
   { name: "observacoes", type: "nvarcharmax", nullable: true },
@@ -822,7 +808,6 @@ export const bulkInsertProdutos = createServerFn({ method: "POST" })
         d.dataFimGravacao,
         d.dataInicioExibicao,
         d.dataFimExibicao,
-        d.totalPagoElenco ?? null,
         d.status,
         new Date(d.criadoEm),
         new Date(d.atualizadoEm),
@@ -877,7 +862,6 @@ export const bulkInsertProdutos = createServerFn({ method: "POST" })
           r.orcamentoId ?? null,
           r.ordem ?? null,
           r.dataBase ?? null,
-          r.capitulosReexibidos ?? null,
           r.canal ?? null,
           r.horario ?? null,
           r.observacoes ?? null,

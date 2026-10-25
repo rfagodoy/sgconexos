@@ -42,12 +42,10 @@ const parteSchema = z.object({
   papel: z.enum(["CONTRATADA", "INTERVENIENTE", "CONTRATANTE"]),
 });
 
+// Taxa de conversão e Deduções são de cada conexo desde a 1.3.0 (migração 036).
 const financeiroVendaSchema = z.object({
   vendaBruta: z.number(),
-  taxaConversao: z.number(),
-  deducoes: z.number(),
-  valorBrutoContrato: z.number(),
-  valorLiquidoRepasse: z.number(),
+  valorBrutoContrato: z.number().optional().nullable(),
   percentualSobreVenda: z.number(),
   percentualSobreVendaParcial: z.number().optional().nullable(),
 });
@@ -102,10 +100,7 @@ type ContratoRow = {
   moedaId: string;
   paisOrigemId: string | null;
   vendaBruta: number | null;
-  taxaConversao: number | null;
-  deducoes: number | null;
   valorBrutoContrato: number | null;
-  valorLiquidoRepasse: number | null;
   percentualSobreVenda: number | null;
   percentualSobreVendaParcial: number | null;
   percentualSobreReexibicao: number | null;
@@ -132,11 +127,8 @@ const CONTRATO_COLS = `id,
        moeda_id                            AS moedaId,
        pais_origem_id                      AS paisOrigemId,
        venda_bruta                         AS vendaBruta,
-       taxa_conversao                      AS taxaConversao,
-       deducoes,
        valor_bruto_contrato                AS valorBrutoContrato,
-       valor_liquido_repasse               AS valorLiquidoRepasse,
-       percentual_sobre_venda              AS percentualSobreVenda,
+       percentual_sobre_venda             AS percentualSobreVenda,
        percentual_sobre_venda_parcial      AS percentualSobreVendaParcial,
        percentual_sobre_reexibicao         AS percentualSobreReexibicao,
        percentual_sobre_reexibicao_parcial AS percentualSobreReexibicaoParcial,
@@ -167,10 +159,7 @@ function mapContrato(row: ContratoRow, partes: ParteRow[]): Contrato {
       row.vendaBruta != null
         ? {
             vendaBruta: row.vendaBruta,
-            taxaConversao: row.taxaConversao ?? 0,
-            deducoes: row.deducoes ?? 0,
-            valorBrutoContrato: row.valorBrutoContrato ?? 0,
-            valorLiquidoRepasse: row.valorLiquidoRepasse ?? 0,
+            valorBrutoContrato: row.valorBrutoContrato ?? undefined,
             percentualSobreVenda: row.percentualSobreVenda ?? 0,
             percentualSobreVendaParcial: row.percentualSobreVendaParcial ?? undefined,
           }
@@ -209,16 +198,13 @@ function contratoParams(c: z.infer<typeof contratoSchema>): unknown[] {
     c.observacoes ?? null, //                           @p12 observacoes
     c.status, //                                        @p13 status
     c.financeiroVenda?.vendaBruta ?? null, //           @p14 venda_bruta
-    c.financeiroVenda?.taxaConversao ?? null, //        @p15 taxa_conversao
-    c.financeiroVenda?.deducoes ?? null, //             @p16 deducoes
-    c.financeiroVenda?.valorBrutoContrato ?? null, //   @p17 valor_bruto_contrato
-    c.financeiroVenda?.valorLiquidoRepasse ?? null, //  @p18 valor_liquido_repasse
-    c.financeiroVenda?.percentualSobreVenda ?? null, // @p19 percentual_sobre_venda
-    c.financeiroVenda?.percentualSobreVendaParcial ?? null, // @p20 percentual_sobre_venda_parcial
-    c.financeiroServicos?.percentualSobreReexibicao ?? null, // @p21 percentual_sobre_reexibicao
-    c.financeiroServicos?.percentualSobreReexibicaoParcial ?? null, // @p22 percentual_sobre_reexibicao_parcial
-    new Date(c.criadoEm), //                            @p23 criado_em
-    new Date(c.atualizadoEm), //                        @p24 atualizado_em
+    c.financeiroVenda?.valorBrutoContrato ?? null, //   @p15 valor_bruto_contrato
+    c.financeiroVenda?.percentualSobreVenda ?? null, // @p16 percentual_sobre_venda
+    c.financeiroVenda?.percentualSobreVendaParcial ?? null, // @p17 percentual_sobre_venda_parcial
+    c.financeiroServicos?.percentualSobreReexibicao ?? null, // @p18 percentual_sobre_reexibicao
+    c.financeiroServicos?.percentualSobreReexibicaoParcial ?? null, // @p19 percentual_sobre_reexibicao_parcial
+    new Date(c.criadoEm), //                            @p20 criado_em
+    new Date(c.atualizadoEm), //                        @p21 atualizado_em
   ];
 }
 
@@ -239,10 +225,7 @@ const CONTRATO_INSERT_COLS = [
   "observacoes",
   "status",
   "venda_bruta",
-  "taxa_conversao",
-  "deducoes",
   "valor_bruto_contrato",
-  "valor_liquido_repasse",
   "percentual_sobre_venda",
   "percentual_sobre_venda_parcial",
   "percentual_sobre_reexibicao",
@@ -275,10 +258,7 @@ const CONTRATO_DB_COL: Record<string, string> = {
   observacoes: "observacoes",
   status: "status",
   vendaBruta: "venda_bruta",
-  taxaConversao: "taxa_conversao",
-  deducoes: "deducoes",
   valorBrutoContrato: "valor_bruto_contrato",
-  valorLiquidoRepasse: "valor_liquido_repasse",
   percentualSobreVenda: "percentual_sobre_venda",
   percentualSobreVendaParcial: "percentual_sobre_venda_parcial",
   percentualSobreReexibicao: "percentual_sobre_reexibicao",
@@ -289,10 +269,7 @@ const CONTRATO_DB_COL: Record<string, string> = {
 // FLOAT/observacoes/timestamps tratadas à parte; demais NVARCHAR.
 const CONTRATO_FLOAT = new Set([
   "venda_bruta",
-  "taxa_conversao",
-  "deducoes",
   "valor_bruto_contrato",
-  "valor_liquido_repasse",
   "percentual_sobre_venda",
   "percentual_sobre_venda_parcial",
   "percentual_sobre_reexibicao",
@@ -635,12 +612,12 @@ export const contratosByIds = createServerFn({ method: "POST" })
  * completo — e por isso a tela de Conexos carregava `listContratos()` inteiro só
  * para achar um por id. Ver F7.1 da auditoria.
  *
- * Vários destes campos são INSUMO do RF007 (venda bruta, taxa de conversão,
- * deduções, percentuais, instrumento). Quando um deles muda, os conexos do
- * contrato são recalculados aqui mesmo, como em `upsertContrato`. Até a 1.2.1
- * isso ficava "a cargo de quem chama", e a grade, que é quem chama, não
- * recalculava: a Taxa de conversão mudava na célula e o Valor bruto em R$
- * (e tudo o que vem dele) seguia com a taxa antiga.
+ * Vários destes campos são INSUMO do RF007 (venda bruta, percentuais,
+ * instrumento). Quando um deles muda, os conexos do contrato são recalculados
+ * aqui mesmo, como em `upsertContrato`. Até a 1.2.1 isso ficava "a cargo de
+ * quem chama", e a grade, que é quem chama, não recalculava: a Taxa de
+ * conversão (então do contrato) mudava na célula e o Valor bruto em R$ (e tudo
+ * o que vem dele) seguia com a taxa antiga.
  */
 export const updateContratoFields = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string().min(1), patch: z.record(z.unknown()) }))
@@ -678,7 +655,7 @@ export const updateContratoFields = createServerFn({ method: "POST" })
   });
 
 /**
- * O financeiro no UPDATE do upsert (@p14..@p22, na ordem de `contratoParams`).
+ * O financeiro no UPDATE do upsert (@p14..@p19, na ordem de `contratoParams`).
  *
  * O formulário manda TODOS os campos, inclusive os que a pessoa não tocou — e
  * manda como `number`, lido do banco. `atribuirDecimal` mantém o valor exato
@@ -688,10 +665,7 @@ export const updateContratoFields = createServerFn({ method: "POST" })
  */
 const FINANCEIRO_SET = [
   "venda_bruta",
-  "taxa_conversao",
-  "deducoes",
   "valor_bruto_contrato",
-  "valor_liquido_repasse",
   "percentual_sobre_venda",
   "percentual_sobre_venda_parcial",
   "percentual_sobre_reexibicao",
@@ -717,7 +691,7 @@ export const upsertContrato = createServerFn({ method: "POST" })
                 termino_vigencia = @p7, indice_reajuste_id = @p8, moeda_id = @p9,
                 pais_origem_id = @p10, data_assinatura = @p11, observacoes = @p12,
                 status = @p13, ${FINANCEIRO_SET},
-                atualizado_em = @p24
+                atualizado_em = @p21
           WHERE id = @p0;
          IF @@ROWCOUNT = 0
            INSERT INTO contratos
@@ -725,13 +699,13 @@ export const upsertContrato = createServerFn({ method: "POST" })
               numero_contrato_suse_licenciamento, numero_contrato_suse,
               inicio_vigencia, termino_vigencia, indice_reajuste_id, moeda_id,
               pais_origem_id, data_assinatura, observacoes, status, venda_bruta,
-              taxa_conversao, deducoes, valor_bruto_contrato, valor_liquido_repasse,
+              valor_bruto_contrato,
               percentual_sobre_venda, percentual_sobre_venda_parcial,
               percentual_sobre_reexibicao, percentual_sobre_reexibicao_parcial,
               criado_em, atualizado_em)
            VALUES
              (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11, @p12,
-              @p13, @p14, @p15, @p16, @p17, @p18, @p19, @p20, @p21, @p22, @p23, @p24);`,
+              @p13, @p14, @p15, @p16, @p17, @p18, @p19, @p20, @p21);`,
         v,
       );
       // Substitui as partes do contrato (mesma lógica do original: apaga e reinsere).

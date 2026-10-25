@@ -37,8 +37,7 @@ export interface ReexibicaoItem {
   ordem?: string;
   /** Data base — último dia de gravação da obra. Obrigatória. */
   dataBase?: string;
-  /** Capítulos reexibidos (1..99999). Obrigatório. */
-  capitulosReexibidos?: number;
+  // Capítulos reexibidos saiu daqui na 1.3.0: é de cada CONEXO (migração 036).
   canal?: string;
   horario?: string;
   observacoes?: string;
@@ -56,7 +55,7 @@ export interface Produto {
   dataFimGravacao: string;
   dataInicioExibicao: string;
   dataFimExibicao: string;
-  totalPagoElenco?: number;
+  // Total pago ao elenco saiu daqui na 1.3.0: é de cada CONEXO (migração 036).
   // Relacionamentos
   elenco: ElencoItem[];
   licenciamentos: LicenciamentoItem[];

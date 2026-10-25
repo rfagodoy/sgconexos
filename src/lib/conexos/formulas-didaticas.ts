@@ -70,15 +70,17 @@ export const FORMULAS: Record<string, FormulaDidatica> = {
   valorBrutoReais: {
     titulo: "Valor Bruto - R$",
     formula: "Venda Bruta × Taxa de Conversão",
+    nota: "A Venda Bruta é do contrato de venda; a Taxa de Conversão é deste conexo.",
   },
   valorLiquidoRepasse: {
     titulo: "Valor Líquido - Repasse",
     formula: "Valor Bruto - R$ − Deduções",
+    nota: "As Deduções são deste conexo.",
   },
   percCalculado: {
     titulo: "Perc. Calculado",
     formula: "Total/Média – Aplicação/Período contratual ÷ Total Pago - Elenco",
-    nota: "Se o Total Pago - Elenco for 0, o resultado é 0. É uma razão, não um valor monetário.",
+    nota: "Se o Total Pago - Elenco for 0, o resultado é 0. É uma razão, não um valor monetário. O Total Pago - Elenco é deste conexo.",
   },
   valorPagarVendaElenco: {
     titulo: "Valor a Pagar - Venda (Elenco)",
@@ -115,7 +117,7 @@ export const FORMULAS: Record<string, FormulaDidatica> = {
       'Origem da Despesa = "Reexibição Parcial - Cláusula": (% sobre Reexibição Parcial) × Valor Retribuição Mensal.',
       "Caso contrário: aplica a fórmula por capítulos.",
     ],
-    nota: "Se o Número de Capítulos for 0, o resultado é 0.",
+    nota: "Se o Número de Capítulos for 0, o resultado é 0. O Número de Capítulos é da obra; os Capítulos Reexibidos são deste conexo.",
   },
   totalPagarReexibicao: {
     titulo: "Total a Pagar - Reexibição",
@@ -162,12 +164,8 @@ export const FORMULAS: Record<string, FormulaDidatica> = {
   // ── Contrato de venda: derivadas, mesma marca de calculadora ──────────────
   contratoVendaValorBruto: {
     titulo: "Valor bruto (Venda)",
-    formula: "Venda Bruta × Taxa de Conversão",
-    nota: "Contrato em BRL não converte: a taxa vale 1.",
-  },
-  contratoVendaValorLiquido: {
-    titulo: "Valor líquido (Venda)",
-    formula: "Valor bruto do contrato − Deduções",
+    formula: "Venda Bruta",
+    nota: "Só em contrato em Real (BRL); nas outras moedas fica vazio. A Taxa de Conversão é de cada conexo — o valor em R$ do conexo é a coluna Valor Bruto - R$.",
   },
 };
 

@@ -43,10 +43,8 @@ export interface ConexoRow {
   produto: string;
   tipoObra: string;
   numeroCapitulos: number | null;
-  /** Valor EFETIVO: exceção do conexo quando existe, senão o do produto. */
+  /** Do CONEXO desde a 1.3.0 (era do produto, com exceção por conexo). */
   totalPagoElenco: number | null;
-  /** Valor do produto, sempre — o "herdado" exibido na dica da célula. */
-  totalPagoElencoProduto: number | null;
   /**
    * Percentuais do CONTRATO (texto decimal), para a dica da célula quando o
    * conexo tem exceção própria. Só a grade (`decodificarLinha`) preenche.
@@ -90,6 +88,12 @@ export interface ConexoRow {
 
   // ── PESSOA / ELENCO (PARTICIPANTE) ────────────────────────────────────────
   participante: string;
+  /**
+   * Quem era o participante antes da primeira troca (1.3.0); vazio no conexo
+   * nunca trocado. Só a grade (servidor) preenche — o histórico das trocas não
+   * vem para a derivação em memória.
+   */
+  participanteOriginal: string;
   participanteTipoCadastro: string;
   participanteCnpj: string;
   participanteCpf: string;
@@ -112,10 +116,12 @@ export interface ConexoRow {
   contratoVendaTerminoVigencia: string | null;
   contratoVendaPais: string;
   contratoVendaVendaBruta: number | null;
+  /** Do CONEXO desde a 1.3.0; o id ficou o de quando era do contrato. */
   contratoVendaTaxaConversao: number | null;
+  /** Do CONEXO desde a 1.3.0; o id ficou o de quando era do contrato. */
   contratoVendaDeducoes: number | null;
+  /** Só em contrato em Real (= venda bruta). */
   contratoVendaValorBruto: number | null;
-  contratoVendaValorLiquido: number | null;
   contratoVendaPercVenda: number | null;
   contratoVendaPercVendaParcial: number | null;
   contratoVendaObservacoes: string;
@@ -136,6 +142,7 @@ export interface ConexoRow {
 
   // ── REEXIBIÇÃO (sem par do lado da venda) ─────────────────────────────────
   dataReexibicao: string | null;
+  /** Do CONEXO desde a 1.3.0 (era da reexibição). */
   capitulosReexibidos: number | null;
 
   // ── CONEXO / MANUTENÇÃO ────────────────────────────────────────────────────
@@ -303,18 +310,18 @@ export function buildRow(
     instrumentoLicenciamento: contratoVenda?.instrumentoLicenciamento ?? "",
     dataReexibicao: reexibicao?.data ?? null,
     vendaBruta: contratoVenda?.financeiroVenda?.vendaBruta ?? null,
-    taxaConversao: contratoVenda?.financeiroVenda?.taxaConversao ?? null,
-    deducoes: contratoVenda?.financeiroVenda?.deducoes ?? null,
+    taxaConversao: c.taxaConversao ?? null,
+    deducoes: c.deducoes ?? null,
     percSobreVenda: contratoVenda?.financeiroVenda?.percentualSobreVenda ?? null,
     percSobreReexibicao: contrato?.financeiroServicos?.percentualSobreReexibicao ?? null,
     percSobreReexibicaoParcial:
       contrato?.financeiroServicos?.percentualSobreReexibicaoParcial ?? null,
     totalMediaAplicacaoPeriodo: c.totalMediaAplicacaoPeriodo ?? null,
-    totalPagoElenco: c.totalPagoAplicacaoElenco ?? produto?.totalPagoElenco ?? null,
+    totalPagoElenco: c.totalPagoAplicacaoElenco ?? null,
     mediaUltimas12: c.mediaUltimas12 ?? null,
     valorRetribuicaoMensal: c.valorRetribuicaoMensal ?? null,
     numeroCapitulos: produto?.numeroCapitulos ?? null,
-    capitulosReexibidos: reexibicao?.capitulosReexibidos ?? null,
+    capitulosReexibidos: c.capitulosReexibidos ?? null,
     variacao: c.variacao ?? null,
   });
 
@@ -328,11 +335,7 @@ export function buildRow(
     produto: produto?.titulo ?? "",
     tipoObra: tipoObra?.nome ?? "",
     numeroCapitulos: produto?.numeroCapitulos ?? null,
-    // Mesma precedência do cálculo (ver `totalPagoElenco` passado a
-    // computeCalculados acima) e do COALESCE em columns-sql.ts. Antes esta
-    // linha lia só o produto, e a célula divergia da fórmula que a usava.
-    totalPagoElenco: c.totalPagoAplicacaoElenco ?? produto?.totalPagoElenco ?? null,
-    totalPagoElencoProduto: produto?.totalPagoElenco ?? null,
+    totalPagoElenco: c.totalPagoAplicacaoElenco ?? null,
     dataInicioGravacao: c.dataInicioGravacao ?? produto?.dataInicioGravacao ?? null,
     dataFimGravacao: produto?.dataFimGravacao ?? null,
     dataInicioExibicao: produto?.dataInicioExibicao ?? null,
@@ -369,6 +372,7 @@ export function buildRow(
     contratoSaObservacoes: contrato?.observacoes ?? "",
 
     participante: pessoa?.nome ?? "",
+    participanteOriginal: "",
     participanteTipoCadastro: pessoa ? TIPO_CADASTRO_BADGE[pessoa.tipoCadastro] : "",
     participanteCnpj: pessoa?.cnpj ?? "",
     participanteCpf: pessoa?.cpf ?? "",
@@ -397,10 +401,9 @@ export function buildRow(
     contratoVendaTerminoVigencia: contratoVenda?.terminoVigencia || null,
     contratoVendaPais: nameOf(deps.paises, contratoVenda?.paisOrigemId),
     contratoVendaVendaBruta: contratoVenda?.financeiroVenda?.vendaBruta ?? null,
-    contratoVendaTaxaConversao: contratoVenda?.financeiroVenda?.taxaConversao ?? null,
-    contratoVendaDeducoes: contratoVenda?.financeiroVenda?.deducoes ?? null,
+    contratoVendaTaxaConversao: c.taxaConversao ?? null,
+    contratoVendaDeducoes: c.deducoes ?? null,
     contratoVendaValorBruto: contratoVenda?.financeiroVenda?.valorBrutoContrato ?? null,
-    contratoVendaValorLiquido: contratoVenda?.financeiroVenda?.valorLiquidoRepasse ?? null,
     contratoVendaPercVenda: contratoVenda?.financeiroVenda?.percentualSobreVenda ?? null,
     contratoVendaPercVendaParcial:
       contratoVenda?.financeiroVenda?.percentualSobreVendaParcial ?? null,
@@ -425,7 +428,7 @@ export function buildRow(
     observacoes: (ehVenda ? licenciamento?.observacoes : reexibicao?.observacoes) ?? "",
 
     dataReexibicao: reexibicao?.data ?? null,
-    capitulosReexibidos: reexibicao?.capitulosReexibidos ?? null,
+    capitulosReexibidos: c.capitulosReexibidos ?? null,
 
     situacao: situacaoNome,
     tipoSolicitacao: nameOf(deps.tiposSolicitacao, c.tipoSolicitacaoId),

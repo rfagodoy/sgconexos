@@ -91,6 +91,9 @@ const conexoSchema = z.object({
   valorRetribuicaoMensal: zDecimal.optional().nullable(),
   totalPagoAplicacao: zDecimal.optional().nullable(),
   totalPagoAplicacaoElenco: zDecimal.optional().nullable(),
+  taxaConversao: zDecimal.optional().nullable(),
+  deducoes: zDecimal.optional().nullable(),
+  capitulosReexibidos: zDecimal.optional().nullable(),
   totalMediaAplicacaoPeriodo: zDecimal.optional().nullable(),
   aplicacaoInicio: z.string().optional().nullable(),
   aplicacaoTermino: z.string().optional().nullable(),
@@ -182,6 +185,10 @@ const CONEXO_COLS = [
   ["valorRetribuicaoMensal", "valor_retribuicao_mensal"],
   ["totalPagoAplicacao", "total_pago_aplicacao"],
   ["totalPagoAplicacaoElenco", "total_pago_aplicacao_elenco"],
+  // Insumos do RF007 que eram de contrato/reexibição até a 1.2.4 (migração 036).
+  ["taxaConversao", "taxa_conversao"],
+  ["deducoes", "deducoes"],
+  ["capitulosReexibidos", "capitulos_reexibidos"],
   ["totalMediaAplicacaoPeriodo", "total_media_aplicacao_periodo"],
   ["aplicacaoInicio", "aplicacao_inicio"],
   ["aplicacaoTermino", "aplicacao_termino"],
@@ -254,6 +261,9 @@ const CONEXO_FLOAT_DB = new Set([
   "total_media_aplicacao_periodo",
   "total_pago_aplicacao",
   "total_pago_aplicacao_elenco",
+  "taxa_conversao",
+  "deducoes",
+  "capitulos_reexibidos",
   "total_pagar_reexibicao",
   "total_pagar_venda",
   "valor_pagar_reexibicao_dir_criacao",
@@ -327,6 +337,9 @@ interface ConexoSelectRow {
   valorRetribuicaoMensal: number | null;
   totalPagoAplicacao: number | null;
   totalPagoAplicacaoElenco: number | null;
+  taxaConversao: number | null;
+  deducoes: number | null;
+  capitulosReexibidos: number | null;
   totalMediaAplicacaoPeriodo: number | null;
   aplicacaoInicio: string | null;
   aplicacaoTermino: string | null;
@@ -435,6 +448,9 @@ function mapConexo(row: ConexoSelectRow): Conexo {
     valorRetribuicaoMensal: row.valorRetribuicaoMensal ?? undefined,
     totalPagoAplicacao: row.totalPagoAplicacao ?? undefined,
     totalPagoAplicacaoElenco: row.totalPagoAplicacaoElenco ?? undefined,
+    taxaConversao: row.taxaConversao ?? undefined,
+    deducoes: row.deducoes ?? undefined,
+    capitulosReexibidos: row.capitulosReexibidos ?? undefined,
     totalMediaAplicacaoPeriodo: row.totalMediaAplicacaoPeriodo ?? undefined,
     aplicacaoInicio: row.aplicacaoInicio ?? undefined,
     aplicacaoTermino: row.aplicacaoTermino ?? undefined,
@@ -538,6 +554,9 @@ function conexoToRow(c: z.infer<typeof conexoSchema>): Record<string, unknown> {
     valorRetribuicaoMensal: c.valorRetribuicaoMensal ?? null,
     totalPagoAplicacao: c.totalPagoAplicacao ?? null,
     totalPagoAplicacaoElenco: c.totalPagoAplicacaoElenco ?? null,
+    taxaConversao: c.taxaConversao ?? null,
+    deducoes: c.deducoes ?? null,
+    capitulosReexibidos: c.capitulosReexibidos ?? null,
     totalMediaAplicacaoPeriodo: c.totalMediaAplicacaoPeriodo ?? null,
     aplicacaoInicio: c.aplicacaoInicio ?? null,
     aplicacaoTermino: c.aplicacaoTermino ?? null,
@@ -1667,7 +1686,17 @@ export const substituirConexos = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const sessao = await exigirPermissao("conexos.editar");
     const { registrarExcluidos } = await import("./sequencia-ids");
+    const { trocasEmVigor, reaplicarTrocas } = await import("./troca-participante");
     await withTransaction(async (tx) => {
+      // Participante trocado (1.3.0) no conexo que vai sair: o conexo novo
+      // equivalente recebe a troca de volta — e as regras de conexos futuros da
+      // obra valem para os demais. Lido ANTES do DELETE.
+      const antigas = await trocasEmVigor(
+        tx,
+        data.produtoId,
+        data.origem,
+        data.reexibicaoId ?? null,
+      );
       const delBag = new ParamBag();
       let cond = `produto_id = ${delBag.add(data.produtoId)} and origem = ${delBag.add(data.origem)}`;
       if (data.reexibicaoId) cond += ` and reexibicao_id = ${delBag.add(data.reexibicaoId)}`;
@@ -1681,6 +1710,11 @@ export const substituirConexos = createServerFn({ method: "POST" })
       }
 
       await insertAuditIgnore([auditToRow(data.auditEntry, sessao)], tx.execute);
+      // O recálculo logo abaixo cobre todos os novos, trocados inclusive.
+      await reaplicarTrocas(tx, data.produtoId, data.novos, antigas, {
+        login: sessao.login,
+        nome: sessao.nome || sessao.login,
+      });
     });
 
     // Colunas `calc_*` (e `calc_busca`) são materializadas: o conexo recém-gerado
@@ -1745,17 +1779,17 @@ export const getInsumosCalculo = createServerFn({ method: "GET" })
          cv.instrumento_licenciamento           as instrumentoLicenciamento,
          rx.data                                as dataReexibicao,
          cv.venda_bruta                         as vendaBruta,
-         cv.taxa_conversao                      as taxaConversao,
-         cv.deducoes                            as deducoes,
+         c.taxa_conversao                       as taxaConversao,
+         c.deducoes                             as deducoes,
          ${PCT_VENDA_EFETIVO}                   as percSobreVenda,
          ${PCT_REEX_EFETIVO}                    as percSobreReexibicao,
          ${PCT_REEX_PARCIAL_EFETIVO}            as percSobreReexibicaoParcial,
          c.total_media_aplicacao_periodo        as totalMediaAplicacaoPeriodo,
-         COALESCE(c.total_pago_aplicacao_elenco, p.total_pago_elenco) as totalPagoElenco,
+         c.total_pago_aplicacao_elenco          as totalPagoElenco,
          c.media_ultimas_12                     as mediaUltimas12,
          c.valor_retribuicao_mensal             as valorRetribuicaoMensal,
          p.numero_capitulos                     as numeroCapitulos,
-         rx.capitulos_reexibidos                as capitulosReexibidos,
+         c.capitulos_reexibidos                 as capitulosReexibidos,
          c.variacao                             as variacao,
          c.origem                               as origem
        from conexos c

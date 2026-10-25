@@ -65,17 +65,17 @@ export function atribuirDecimal(coluna: string, param: string, valor: unknown): 
  * As colunas DECIMAL(28,10) — as 54 que eram FLOAT até a migração 019, mais o
  * número de capítulos, que era INT até a 024. Os
  * nomes não se repetem entre as três tabelas, então o nome basta.
+ *
+ * 1.3.0 (migração 036): `taxa_conversao` e `deducoes` saíram do contrato e
+ * `capitulos_reexibidos` da reexibição — os três agora só existem no conexo,
+ * e o nome continua bastando.
  */
 export const COLUNAS_DECIMAL: ReadonlySet<string> = new Set([
   // produtos
-  "total_pago_elenco",
   "numero_capitulos", // migração 024 (era INT)
   // contratos
   "venda_bruta",
-  "taxa_conversao",
-  "deducoes",
   "valor_bruto_contrato",
-  "valor_liquido_repasse",
   "percentual_sobre_venda",
   "percentual_sobre_venda_parcial",
   "percentual_sobre_reexibicao",
@@ -91,6 +91,9 @@ export const COLUNAS_DECIMAL: ReadonlySet<string> = new Set([
   "valor_retribuicao_mensal",
   "total_pago_aplicacao",
   "total_pago_aplicacao_elenco",
+  "taxa_conversao", // migração 036 (era do contrato)
+  "deducoes", // migração 036 (era do contrato)
+  "capitulos_reexibidos", // migração 036 (era da reexibição)
   "total_media_aplicacao_periodo",
   "total_pagar_reexibicao",
   "total_pagar_venda",

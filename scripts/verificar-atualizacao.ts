@@ -152,21 +152,24 @@ const COLUNAS: Record<string, { tabela: string; id: string; cols: string[] }> = 
       "funcao_id",
       "perc_sobre_reexibicao",
       "perc_sobre_reexibicao_parcial",
+      // Do conexo desde a 1.3.0 (eram do produto e da reexibição).
+      "total_pago_aplicacao_elenco",
+      "capitulos_reexibidos",
+      // "Participante" troca a pessoa DO CONEXO desde a 1.3.0.
+      "pessoa_id",
     ],
   },
-  // Os % por linha são exceção do CONEXO desde a 1.1.5 (PCT_DO_CONEXO), não do contrato.
-  conexoVenda: { tabela: "conexos", id: alvoVenda.id, cols: ["perc_sobre_venda"] },
+  // Os % por linha são exceção do CONEXO desde a 1.1.5 (PCT_DO_CONEXO), não do
+  // contrato; Taxa de conversão e Deduções são do conexo desde a 1.3.0.
+  conexoVenda: {
+    tabela: "conexos",
+    id: alvoVenda.id,
+    cols: ["perc_sobre_venda", "taxa_conversao", "deducoes"],
+  },
   produto: {
     tabela: "produtos",
     id: alvo.produto_id,
-    cols: [
-      "titulo",
-      "numero_capitulos",
-      "total_pago_elenco",
-      "data_inicio_gravacao",
-      "tipo_obra_id",
-      "atualizado_em",
-    ],
+    cols: ["titulo", "numero_capitulos", "data_inicio_gravacao", "tipo_obra_id", "atualizado_em"],
   },
   contratoSa: {
     tabela: "contratos",
@@ -192,10 +195,7 @@ const COLUNAS: Record<string, { tabela: string; id: string; cols: string[] }> = 
       "numero_contrato_suse_licenciamento",
       "moeda_id",
       "venda_bruta",
-      "taxa_conversao",
-      "deducoes",
       "valor_bruto_contrato",
-      "valor_liquido_repasse",
       "percentual_sobre_venda",
       "percentual_sobre_venda_parcial",
       "atualizado_em",
@@ -209,7 +209,7 @@ const COLUNAS: Record<string, { tabela: string; id: string; cols: string[] }> = 
   reexibicao: {
     tabela: "reexibicoes",
     id: alvo.reexibicao_id,
-    cols: ["data", "data_base", "ordem", "observacoes", "capitulos_reexibidos", "orcamento_id"],
+    cols: ["data", "data_base", "ordem", "observacoes", "orcamento_id"],
   },
   pessoa: { tabela: "pessoas", id: alvo.pessoa_id, cols: ["nome", "atualizado_em"] },
   funcaoOrigem: { tabela: "funcoes", id: alvo.funcao_id, cols: ["extra", "atualizado_em"] },
@@ -241,10 +241,12 @@ const celulas: Record<string, string> = {
   variacao: "20,71",
   situacao: situacao.nome,
   funcao: funcaoDestino.nome,
+  // do conexo desde a 1.3.0 (os ids são os de quando eram de produto/reexibição)
+  totalPagoElenco: "12.345,67",
+  capitulosReexibidos: "12,5",
   // produto
   produto: "TITULO-TESTE-IMPORT",
   numeroCapitulos: "999",
-  totalPagoElenco: "12.345,67",
   dataInicioGravacao: "15/03/2024",
   tipoObra: tipoObra.nome,
   // contrato de serviços artísticos
@@ -260,7 +262,6 @@ const celulas: Record<string, string> = {
   // reexibição porque este conexo é de reexibição.
   dataReexibicao: "20/06/2024",
   ordem: "ORD-REX-TESTE",
-  capitulosReexibidos: "12,5",
   orcamento: orcamento.nome,
   // pessoa
   participante: "PESSOA-TESTE-IMPORT",
@@ -275,9 +276,17 @@ await execute(
    values (@p0, 3, @p1, null, @p2, @p3)`,
   [importId, alvo.id, funcaoDestino.nome, JSON.stringify(celulas)],
 );
+// A pessoa que a etapa de pessoas resolveria para "PESSOA-TESTE-IMPORT": aqui,
+// um cadastro que JÁ existe. A troca usa `r_pessoa_id` — e nunca renomeia.
+const pessoaDaPlanilha = await outro("pessoas", alvo.pessoa_id);
+await execute(
+  `update conexos_import_linhas set r_pessoa_id = @p1 where import_id = @p0 and linha = 3`,
+  [importId, pessoaDaPlanilha.id],
+);
 
 // A linha do conexo de VENDA: as mesmas colunas unificadas caem no
-// licenciamento, e o financeiro no contrato do licenciamento.
+// licenciamento, e o financeiro no contrato do licenciamento — menos Taxa de
+// conversão e Deduções, que são do próprio conexo desde a 1.3.0.
 const celulasVenda: Record<string, string> = {
   id: alvoVenda.id,
   contratoVendaInstrumento: "INSTR-VENDA-TESTE",
@@ -307,8 +316,9 @@ if (semReex)
       importId,
       semReex.id,
       // Só campo sem destino possível: `ordem` é unificada e, num conexo de
-      // venda, vai legitimamente para o licenciamento.
-      JSON.stringify({ id: semReex.id, capitulosReexibidos: "3" }),
+      // venda, vai legitimamente para o licenciamento. Até a 1.2.4 este era
+      // `capitulosReexibidos`, que hoje é do conexo e sempre tem destino.
+      JSON.stringify({ id: semReex.id, dataReexibicao: "01/01/2024" }),
     ],
   );
 if (semLic)
@@ -367,12 +377,21 @@ diga(
   String(cx.situacao_pagamento_id),
 );
 diga(cx.funcao_id === funcaoDestino.id, "função trocada", String(cx.funcao_id));
+diga(
+  perto(cx.total_pago_aplicacao_elenco, 12345.67),
+  "total pago ao elenco — no CONEXO (1.3.0)",
+  String(cx.total_pago_aplicacao_elenco),
+);
+diga(
+  perto(cx.capitulos_reexibidos, 12.5),
+  "capítulos reexibidos — no CONEXO (1.3.0)",
+  String(cx.capitulos_reexibidos),
+);
 
 console.log("\nPRODUTO");
 const pr = await ler("produto");
 diga(pr.titulo === "TITULO-TESTE-IMPORT", "título", String(pr.titulo));
 diga(Number(pr.numero_capitulos) === 999, "nº de capítulos", String(pr.numero_capitulos));
-diga(perto(pr.total_pago_elenco, 12345.67), "total pago elenco", String(pr.total_pago_elenco));
 diga(pr.data_inicio_gravacao === "2024-03-15", "data BR → ISO", String(pr.data_inicio_gravacao));
 diga(pr.tipo_obra_id === tipoObra.id, "tipo de obra por nome", String(pr.tipo_obra_id));
 
@@ -409,17 +428,10 @@ diga(
 );
 diga(vd.moeda_id === moedaUSD.id, `moeda trocada p/ ${moedaUSD.codigo}`, String(vd.moeda_id));
 diga(perto(vd.venda_bruta, 1000), "venda bruta", String(vd.venda_bruta));
-diga(perto(vd.taxa_conversao, 5), "taxa de conversão", String(vd.taxa_conversao));
-diga(perto(vd.deducoes, 500), "deduções", String(vd.deducoes));
 diga(
-  perto(vd.valor_bruto_contrato, 5000),
-  "valor bruto RECALCULADO (1000 × 5, moeda não-BRL)",
+  vd.valor_bruto_contrato == null,
+  "valor bruto VAZIO (moeda não-BRL: sem taxa no contrato desde a 1.3.0)",
   String(vd.valor_bruto_contrato),
-);
-diga(
-  perto(vd.valor_liquido_repasse, 4500),
-  "valor líquido RECALCULADO (5000 − 500)",
-  String(vd.valor_liquido_repasse),
 );
 const cv = await ler("conexoVenda");
 diga(
@@ -427,6 +439,12 @@ diga(
   "% sobre venda — exceção no CONEXO",
   String(cv.perc_sobre_venda),
 );
+diga(
+  perto(cv.taxa_conversao, 5),
+  "taxa de conversão — no CONEXO (1.3.0)",
+  String(cv.taxa_conversao),
+);
+diga(perto(cv.deducoes, 500), "deduções — no CONEXO (1.3.0)", String(cv.deducoes));
 diga(alvo.contrato_id !== alvoVenda.venda_id, "contrato SA e de venda são registros distintos");
 
 console.log("\nLICENCIAMENTO");
@@ -440,12 +458,25 @@ console.log("\nREEXIBIÇÃO");
 const rx = await ler("reexibicao");
 diga(rx.data === "2024-06-20", "data", String(rx.data));
 diga(rx.ordem === "ORD-REX-TESTE", "ordem", String(rx.ordem));
-diga(perto(rx.capitulos_reexibidos, 12.5), "capítulos reexibidos", String(rx.capitulos_reexibidos));
 diga(rx.orcamento_id === orcamento.id, "orçamento por nome", String(rx.orcamento_id));
 
-console.log("\nPESSOA");
+console.log("\nPARTICIPANTE (1.3.0: troca no conexo, não renomeia o cadastro)");
 const pe = await ler("pessoa");
-diga(pe.nome === "PESSOA-TESTE-IMPORT", "nome do participante", String(pe.nome));
+diga(pe.nome === antes.pessoa.nome, "o cadastro da pessoa NÃO foi renomeado", String(pe.nome));
+diga(
+  cx.pessoa_id === pessoaDaPlanilha.id,
+  "o conexo passou para a pessoa da planilha",
+  String(cx.pessoa_id),
+);
+const trocasDaCarga = await query<{ motivo: string; descricao: string | null }>(
+  `select motivo, descricao from conexos_trocas_participante where import_id = @p0 and conexo_id = @p1`,
+  [importId, alvo.id],
+);
+diga(
+  trocasDaCarga.length === 1 && trocasDaCarga[0].motivo === "IMPORTACAO",
+  "a troca ficou no histórico, com motivo importação",
+  JSON.stringify(trocasDaCarga),
+);
 
 console.log("\nCADASTRO DE FUNÇÕES (armadilha: vale a função ORIGINAL)");
 const fo = await ler("funcaoOrigem");
@@ -471,8 +502,7 @@ for (const p of pend) console.log(`    linha ${p.linha} · ${p.campo}: ${p.mensa
 if (semReex)
   diga(
     pend.some(
-      (p) =>
-        p.linha === 4 && p.campo === "capitulosReexibidos" && /sem reexibição/i.test(p.mensagem),
+      (p) => p.linha === 4 && p.campo === "dataReexibicao" && /sem reexibição/i.test(p.mensagem),
     ),
     "conexo sem reexibição → pendência, não gravação",
   );
@@ -490,22 +520,30 @@ diga(r.idsDesconhecidos === 1, "id inexistente contabilizado", String(r.idsDesco
 diga(r.camposSemAlvo === pend.filter((p) => p.campo !== "id").length, "sem alvo = pendências");
 
 // Quebra por entidade: o financeiro reescreve o BLOCO inteiro, então o contrato
-// de venda recebe 10 colunas para 6 células. Os três % vão para os conexos
+// de venda recebe 7 colunas para 4 células. Os três % vão para os conexos
 // (5 + 2 na cobaia de reexibição, 1 na de venda), e o contrato de serviços
 // artísticos fica com as 6 colunas diretas.
 //
-// Desde a 1.2.2 só conta (e só entra no rastro) o campo que MUDOU: das 10
+// 1.3.0: Total pago ao elenco e Capítulos reexibidos (cobaia de reexibição) e
+// Taxa de conversão e Deduções (cobaia de venda) são do conexo: +4 no conexo,
+// −1 no produto, −1 na reexibição, e o bloco de venda perdeu taxa, deduções e
+// valor líquido.
+//
+// Também da 1.3.0: "Participante" troca a pessoa do conexo (+1 no conexo) em
+// vez de renomear o cadastro — a pessoa sai da conta e do rastro.
+//
+// Desde a 1.2.2 só conta (e só entra no rastro) o campo que MUDOU: das 7
 // colunas do bloco de venda, o % sobre venda e o % parcial são regravados com o
-// próprio valor do contrato, então ficam 8. Na reexibição, o orçamento só conta
+// próprio valor do contrato, e o valor bruto só muda se o contrato era em Real
+// (a moeda vira USD e o bruto fica vazio). Na reexibição, o orçamento só conta
 // se o escolhido não for o que ela já tinha.
 const ESPERADO: Record<string, number> = {
-  conexo: 8,
-  produto: 5,
+  conexo: 13,
+  produto: 4,
   contratoSa: 6,
-  contratoVenda: 8,
+  contratoVenda: antes.contratoVenda.valor_bruto_contrato == null ? 4 : 5,
   licenciamento: 4,
-  reexibicao: antes.reexibicao.orcamento_id === orcamento.id ? 3 : 4,
-  pessoa: 1,
+  reexibicao: antes.reexibicao.orcamento_id === orcamento.id ? 2 : 3,
   funcao: 1,
 };
 for (const [entidade, n] of Object.entries(ESPERADO))
@@ -531,7 +569,7 @@ diga(
   "um registro de rastro por campo alterado",
   rastro.map((x) => `${x.entidade}=${x.n}`).join(" "),
 );
-diga(rastro.length === 8, "rastro cobre as 8 entidades", String(rastro.length));
+diga(rastro.length === 7, "rastro cobre as 7 entidades", String(rastro.length));
 
 // ── 7. Desfazer ─────────────────────────────────────────────────────────────
 // A restauração é feita pela FUNÇÃO DE PRODUÇÃO, não à mão: é o que prova que
@@ -539,6 +577,15 @@ diga(rastro.length === 8, "rastro cobre as 8 entidades", String(rastro.length));
 const rev = await desfazerAtualizacoes(importId);
 console.log(`\ndesfazer: ${rev.campos} campo(s) em ${rev.registros} registro(s)`);
 diga(rev.campos === r.camposAplicados, "desfez exatamente o que aplicou", String(rev.campos));
+const [{ trocasRestantes }] = await query<{ trocasRestantes: number }>(
+  `select count(*) as trocasRestantes from conexos_trocas_participante where import_id = @p0`,
+  [importId],
+);
+diga(
+  Number(trocasRestantes) === 0,
+  "o histórico da troca feita pela carga saiu junto",
+  String(trocasRestantes),
+);
 
 // `atualizado_em` NÃO volta de propósito — o registro foi mexido de fato.
 const CARIMBO = "atualizado_em";

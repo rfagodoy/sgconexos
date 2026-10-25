@@ -413,7 +413,7 @@ async function desdobramentos(
     ordenadas.forEach((v, idx) => {
       const combos = r.combos.filter((c) => destino.get(c.hh) === v);
       // "Herda" = a linha não trazia um valor que o cadastro tem. Se o cadastro
-      // também não tem (a Dedução vazia do licenciamento 2), não é herança.
+      // também não tem (o sUse vazio do licenciamento 2), não é herança.
       const herda = (c: Combinacao) =>
         diferentes.some(
           (f) => v.campos[f.id] !== undefined && camposDe.get(c.hh)![f.id] === undefined,

@@ -75,6 +75,11 @@ const DO_CONEXO: ReadonlySet<keyof CalculadosInput> = new Set([
   "valorRetribuicaoMensal",
   "considerar",
   "origemDespesaNome",
+  // Do conexo desde a 1.3.0 (migração 036).
+  "totalPagoElenco",
+  "taxaConversao",
+  "deducoes",
+  "capitulosReexibidos",
 ]);
 const DO_PRODUTO: ReadonlySet<keyof CalculadosInput> = new Set(["numeroCapitulos", "obra"]);
 const DO_CONTRATO: ReadonlySet<keyof CalculadosInput> = new Set([
@@ -82,8 +87,6 @@ const DO_CONTRATO: ReadonlySet<keyof CalculadosInput> = new Set([
   "percSobreReexibicaoParcial",
   "percSobreVenda",
   "vendaBruta",
-  "taxaConversao",
-  "deducoes",
   "instrumentoLicenciamento",
 ]);
 

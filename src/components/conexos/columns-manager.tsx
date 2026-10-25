@@ -164,7 +164,14 @@ export function ColumnsManagerButton({ aberto, onAbertoChange, ...props }: Props
         Altura FIXA (limitada à janela), e não pelo conteúdo: o diálogo não
         pula de tamanho quando a busca esvazia a lista da esquerda.
       */}
-      <DialogContent className="flex h-[min(760px,calc(100dvh-2rem))] w-[calc(100vw-2rem)] max-w-5xl flex-col gap-0 overflow-hidden p-0">
+      <DialogContent
+        className="flex h-[min(760px,calc(100dvh-2rem))] w-[calc(100vw-2rem)] max-w-5xl flex-col gap-0 overflow-hidden p-0"
+        onEscapeKeyDown={(e) => {
+          // Esc no número de ordem desiste da edição; não fecha a janela.
+          if ((e.target as HTMLElement | null)?.closest?.("[data-numero-ordem]"))
+            e.preventDefault();
+        }}
+      >
         <ColumnsManager {...props} />
       </DialogContent>
     </Dialog>
@@ -287,6 +294,16 @@ function ColumnsManager({
       if (i >= vis.length - 1) return;
       moverPara(key, vis[i + 2] ?? null);
     }
+  };
+
+  /**
+   * Leva a coluna à posição `n` da grade, como o número da lista mostra (o ID
+   * é a 1; a primeira movível é a 2). A coluna que estava ali, e as seguintes,
+   * descem uma casa.
+   */
+  const moverParaPosicao = (key: string, n: number) => {
+    const semEla = naGrade.map((l) => l.key).filter((k) => k !== key);
+    moverPara(key, semEla[n - 2] ?? null);
   };
 
   // ── ARRASTAR ──────────────────────────────────────────────────────────────
@@ -617,9 +634,12 @@ function ColumnsManager({
                   >
                     <GripVertical className="h-4 w-4" />
                   </button>
-                  <span className="w-5 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground">
-                    {i + 2}
-                  </span>
+                  <NumeroDeOrdem
+                    valor={i + 2}
+                    max={naGrade.length + 1}
+                    rotulo={rotuloDe(l)}
+                    onMudar={(n) => moverParaPosicao(l.key, n)}
+                  />
                   <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
                     <span className="truncate" title={rotuloDe(l)}>
                       {rotuloDe(l)}
@@ -1123,6 +1143,54 @@ function TipoChip({ tipo }: { tipo: CampoTipo }) {
     <span className="shrink-0 rounded-md border border-border/70 bg-muted/50 px-1.5 py-px text-[9.5px] text-muted-foreground">
       {CAMPO_TIPO_LABEL[tipo]}
     </span>
+  );
+}
+
+/**
+ * O número de ordem da coluna, editável no lugar. Parece o número de antes —
+ * mesmo tamanho, sem borda — e só mostra o campo no foco. Enter ou sair do
+ * campo aplica; Esc ou um valor inválido devolve o número atual.
+ */
+function NumeroDeOrdem({
+  valor,
+  max,
+  rotulo,
+  onMudar,
+}: {
+  valor: number;
+  max: number;
+  rotulo: string;
+  onMudar: (n: number) => void;
+}) {
+  const [texto, setTexto] = useState(String(valor));
+  useEffect(() => setTexto(String(valor)), [valor]);
+  const aplicar = () => {
+    const n = Number.parseInt(texto, 10);
+    if (!Number.isFinite(n)) return setTexto(String(valor));
+    const alvo = Math.min(Math.max(n, 2), max);
+    setTexto(String(valor));
+    if (alvo !== valor) onMudar(alvo);
+  };
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      data-numero-ordem=""
+      value={texto}
+      onChange={(e) => setTexto(e.target.value.replace(/\D/g, "").slice(0, 3))}
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={aplicar}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        else if (e.key === "Escape") {
+          setTexto(String(valor));
+          requestAnimationFrame(() => (e.target as HTMLInputElement).blur());
+        }
+      }}
+      title="Digite a posição da coluna na grade"
+      aria-label={`Posição de ${rotulo}`}
+      className="w-5 shrink-0 rounded-sm bg-transparent p-0 text-right text-[10px] tabular-nums text-muted-foreground outline-none hover:bg-muted focus:bg-background focus:text-foreground focus:ring-1 focus:ring-primary"
+    />
   );
 }
 

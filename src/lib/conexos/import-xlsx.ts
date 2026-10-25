@@ -41,6 +41,15 @@ const DIRECT_FIELDS: Record<string, DirectFieldMeta> = {
   // number
   totalPagoAplicacao: { conexoKey: "totalPagoAplicacao", type: "number" },
   totalPagoAplicacaoElenco: { conexoKey: "totalPagoAplicacaoElenco", type: "number" },
+  // Insumos do RF007 que são do CONEXO desde a 1.3.0 (migração 036). Os ids
+  // são os das colunas da grade, que as planilhas exportadas trazem na linha
+  // oculta de ids técnicos — eram do produto, do contrato de venda e da
+  // reexibição. `totalPagoElenco` vem DEPOIS de `totalPagoAplicacaoElenco`:
+  // planilha antiga com as duas colunas fica com a da grade.
+  totalPagoElenco: { conexoKey: "totalPagoAplicacaoElenco", type: "number" },
+  contratoVendaTaxaConversao: { conexoKey: "taxaConversao", type: "number" },
+  contratoVendaDeducoes: { conexoKey: "deducoes", type: "number" },
+  capitulosReexibidos: { conexoKey: "capitulosReexibidos", type: "number" },
   totalMediaAplicacaoPeriodo: { conexoKey: "totalMediaAplicacaoPeriodo", type: "number" },
   aplicacaoInicio: { conexoKey: "aplicacaoInicio", type: "date" },
   aplicacaoTermino: { conexoKey: "aplicacaoTermino", type: "date" },

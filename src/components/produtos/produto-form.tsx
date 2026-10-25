@@ -5,7 +5,6 @@ import { Save, FileText, Users, Globe2, Repeat2, Plus, Trash2, Sparkles } from "
 import { Button } from "@/components/ui/button";
 import { BarraAcoes } from "@/components/ui/barra-acoes";
 import { Input } from "@/components/ui/input";
-import { MoneyInput } from "@/components/ui/money-input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -68,12 +67,6 @@ const toNum = (s: string): number => {
   return Number.isFinite(n) ? n : NaN;
 };
 
-const optNum = (s: string): number | undefined => {
-  if (!s) return undefined;
-  const n = Number(s);
-  return Number.isFinite(n) ? n : undefined;
-};
-
 export function ProdutoForm({ initial, mode }: Props) {
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -95,9 +88,6 @@ export function ProdutoForm({ initial, mode }: Props) {
   const [dataFimGravacao, setDataFimGravacao] = useState(initial?.dataFimGravacao ?? "");
   const [dataInicioExibicao, setDataInicioExibicao] = useState(initial?.dataInicioExibicao ?? "");
   const [dataFimExibicao, setDataFimExibicao] = useState(initial?.dataFimExibicao ?? "");
-  const [totalPagoElenco, setTotalPagoElenco] = useState<string>(
-    initial?.totalPagoElenco?.toString() ?? "",
-  );
 
   // Relacionamentos
   const [elenco, setElenco] = useState<ElencoItem[]>(initial?.elenco ?? []);
@@ -203,7 +193,6 @@ export function ProdutoForm({ initial, mode }: Props) {
       dataFimGravacao,
       dataInicioExibicao,
       dataFimExibicao,
-      totalPagoElenco: optNum(totalPagoElenco),
       elenco,
       licenciamentos,
       reexibicoes,
@@ -342,13 +331,7 @@ export function ProdutoForm({ initial, mode }: Props) {
                   onChange={(e) => setNumeroCapitulos(e.target.value)}
                 />
               </Field>
-              <Field label="Total pago ao elenco" error={errors.totalPagoElenco}>
-                <MoneyInput
-                  value={totalPagoElenco}
-                  onChange={setTotalPagoElenco}
-                  placeholder="0,00"
-                />
-              </Field>
+              {/* Total pago ao elenco é de cada conexo desde a 1.3.0. */}
             </CardContent>
           </Card>
 
@@ -1151,27 +1134,7 @@ function ReexibicaoRow({
             }
           />
         </div>
-        <div>
-          <Label className="text-xs">
-            Capítulos reexibidos <span className="text-destructive">*</span>
-          </Label>
-          <Input
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={99999}
-            value={item.capitulosReexibidos ?? ""}
-            onChange={(e) => {
-              const v = e.target.value.slice(0, 5);
-              onChange({
-                capitulosReexibidos: v ? Number(v) : undefined,
-              });
-            }}
-          />
-          {err("capitulosReexibidos") && (
-            <p className="mt-1 text-xs text-destructive">{err("capitulosReexibidos")}</p>
-          )}
-        </div>
+        {/* Capítulos reexibidos é de cada conexo desde a 1.3.0. */}
         {/* ✅ Campo "Canal / Programa" removido */}
         <div className="md:col-span-2 lg:col-span-4">
           <Label className="text-xs">Observações</Label>

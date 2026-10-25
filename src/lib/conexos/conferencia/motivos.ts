@@ -23,6 +23,7 @@ import { computeCalculados, type Calculados, type CalculadosInput } from "../cal
 import { COLUNA_DO_CAMPO, type InsumoSp } from "./colunas";
 import { REGRAS_CONHECIDAS } from "./regras";
 import {
+  CALCULADAS_RAZAO,
   CALCULADAS_TEXTO,
   CORRIGIVEIS_PELA_PLANILHA,
   insumosCompartilhados,
@@ -32,7 +33,14 @@ import {
 } from "./tipos";
 
 export { CORRIGIVEIS_PELA_PLANILHA };
-import { comoNumero, excel15, igualNumero, igualTexto, normalizarTexto } from "./valores";
+import {
+  comoNumero,
+  excel15,
+  igualNumero,
+  igualReais,
+  igualTexto,
+  normalizarTexto,
+} from "./valores";
 
 /** Os insumos que a conferência pode trocar, na ordem em que são tentados. */
 export const INSUMOS_TROCAVEIS: readonly (keyof CalculadosInput)[] = [
@@ -116,8 +124,16 @@ export interface ResultadoConexo {
   motivo: MotivoDoConexo | null;
 }
 
+/**
+ * Uma coluna calculada bate? Texto como texto; o Perc. Calculado (razão) nas
+ * 10 casas; o resto é R$, com tolerância de meio centavo (1.3.0) — a diferença
+ * de precisão que fica abaixo disso não vira inconsistência, e o conexo conta
+ * como igual. Vale também para `fecha()`: o motivo é procurado com a mesma régua
+ * que decidiu que o conexo difere.
+ */
 function igualColuna(c: CalcId, a: unknown, b: unknown): boolean {
-  return CALCULADAS_TEXTO.has(c) ? igualTexto(a, b) : igualNumero(a, b);
+  if (CALCULADAS_TEXTO.has(c)) return igualTexto(a, b);
+  return CALCULADAS_RAZAO.has(c) ? igualNumero(a, b) : igualReais(a, b);
 }
 
 /**
@@ -312,8 +328,10 @@ export function analisarConexo(e: ConexoParaConferir): ResultadoConexo {
   }
 
   // 4. Só o arredondamento da última casa: os dados são os mesmos e a diferença
-  //    não chega a R$ 0,000001 (o cálculo do Excel e o do sistema empatam na 10ª
+  //    não chega a 0,000001 (o cálculo do Excel e o do sistema empatam na 10ª
   //    casa e cada um arredonda para um lado). Fica listado, com nome — não some.
+  //    Desde a 1.3.0 só o Perc. Calculado chega aqui: nas colunas em R$ essa
+  //    diferença fica abaixo do meio centavo e o conexo já conta como igual.
   const textoDifere = difere.some((c) => CALCULADAS_TEXTO.has(c));
   const maior = Math.max(
     0,
@@ -417,7 +435,9 @@ const PASSOS_CORRECAO = (
     : "Confira as células em verde (o comentário de cada uma mostra o valor antigo).",
   ...(compartilhado
     ? [
-        "Capítulos reexibidos é da reexibição: o valor importado vale para todos os conexos dela. Vem em amarelo quando a reexibição tem outros conexos ou valores diferentes no SharePoint; decida antes de importar.",
+        // Texto da 1.2.3, quando os Capítulos reexibidos eram da reexibição.
+        // Dormente desde a 1.3.0 (ver `COMPARTILHADOS_PELA_PLANILHA`).
+        "Este insumo é de um cadastro compartilhado: o valor importado vale para todos os conexos dele. Vem em amarelo quando o cadastro tem outros conexos ou valores diferentes no SharePoint; decida antes de importar.",
       ]
     : []),
   "Importe a planilha como atualização e confira de novo.",
@@ -444,7 +464,7 @@ export function descreverMotivo(m: MotivoDoConexo, linhas: number): TextoMotivo 
     return {
       titulo: "Arredondamento na última casa decimal",
       explicacao:
-        `${qtd}. Os dados são os mesmos nos dois lados e a diferença é menor que R$ 0,000001: ` +
+        `${qtd}. Os dados são os mesmos nos dois lados e a diferença é menor que 0,000001: ` +
         "o Excel e o sistema arredondam a 10ª casa decimal cada um para um lado.",
       comoCorrigir: ["Não há dado errado: é só o arredondamento da última casa decimal."],
     };

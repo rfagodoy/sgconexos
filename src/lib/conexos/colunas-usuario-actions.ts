@@ -99,6 +99,19 @@ async function avisarColunasAlteradas() {
   }
 }
 
+/**
+ * Refaz o texto da busca global dos conexos que têm valor nesta coluna (1.3.0).
+ * As colunas de texto e de lista entram na busca só enquanto têm definição:
+ * criar (ou recriar, o que traz o dado antigo de volta) e remover mudam o que a
+ * busca acha.
+ */
+async function refazerBusca(nomeTecnico: string, tipo: string) {
+  const { TIPOS_USUARIO_NA_BUSCA } = await import("./columns-sql");
+  if (!(TIPOS_USUARIO_NA_BUSCA as readonly string[]).includes(tipo)) return;
+  const { recalcularConexos } = await import("./recalculo");
+  await recalcularConexos({ tipo: "colunaUsuario", nomeTecnico });
+}
+
 const COLS = `id, nome_tecnico, rotulo, tipo, tamanho_max, entidade, opcoes,
               criado_em, criado_por, atualizado_em, atualizado_por`;
 
@@ -159,6 +172,7 @@ export const criarColunaUsuario = createServerFn({ method: "POST" })
     const l = await queryOne<Linha>(`select ${COLS} from conexos_colunas_usuario where id = @p0`, [
       id,
     ]);
+    await refazerBusca(nome, data.type);
     await avisarColunasAlteradas();
     return mapear(l!);
   });
@@ -236,8 +250,8 @@ export const removerColunaUsuario = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string().min(1) }))
   .handler(async ({ data }) => {
     await exigirPermissao("conexos.gerenciar_colunas");
-    const atual = await queryOne<{ nome_tecnico: string }>(
-      `select nome_tecnico from conexos_colunas_usuario where id = @p0`,
+    const atual = await queryOne<{ nome_tecnico: string; tipo: string }>(
+      `select nome_tecnico, tipo from conexos_colunas_usuario where id = @p0`,
       [data.id],
     );
     if (!atual) return { ok: true, conexosComValor: 0 };
@@ -250,6 +264,7 @@ export const removerColunaUsuario = createServerFn({ method: "POST" })
           and json_value(custom_fields, '$.${atual.nome_tecnico}') is not null`,
     );
     await execute(`delete from conexos_colunas_usuario where id = @p0`, [data.id]);
+    await refazerBusca(atual.nome_tecnico, atual.tipo);
     await avisarColunasAlteradas();
     return { ok: true, conexosComValor: c?.n ?? 0 };
   });
