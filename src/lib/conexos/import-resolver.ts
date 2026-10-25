@@ -310,12 +310,21 @@ export async function valoresDistintosDeLookup(
     .map((f) => `select ${f} as v from conexos_import_linhas l where l.import_id = @p0`)
     .join(" union ");
 
+  // 1.3.1: o nome casa também com hífen e travessão trocados ("Direção - Base
+  // Elenco" do SharePoint × "Direção – Base elenco" do cadastro padrão). Antes a
+  // linha ficava ligada a OUTRA função, com outro "Considerar", e o RF007
+  // calculava como direção simples (conferência de 25/10/2026, 36 conexos). O
+  // nome exato continua valendo primeiro.
+  const semTraco = (x: string) =>
+    `replace(replace(replace(lower(${x}), nchar(8211), N'-'), nchar(8212), N'-'), nchar(8208), N'-')`;
   return (
     await query<{ valor: string; existente_id: string | null }>(
       `with vals as (${uniao})
        select distinct ltrim(rtrim(v.v)) as valor,
               (select top 1 k.id from ${tabela} k
-                where lower(k.nome) = lower(ltrim(rtrim(v.v))) order by k.id) as existente_id
+                where ${semTraco("k.nome")} = ${semTraco("ltrim(rtrim(v.v))")}
+                order by case when lower(k.nome) = lower(ltrim(rtrim(v.v))) then 0 else 1 end,
+                         k.id) as existente_id
          from vals v
         where v.v is not null and ltrim(rtrim(v.v)) <> ''`,
       [importId],

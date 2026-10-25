@@ -385,6 +385,7 @@ export async function executarConferencia(id: string): Promise<void> {
             insumos: insumosSpConexo,
             calc: calcSp,
             situacaoGerencial: (valores.situacaoGerencial as string | null) ?? null,
+            funcao: temFuncao ? ((valores.funcao as string | null) ?? null) : null,
           },
           colunas,
           origemDoInsumo: fimDaCarga
