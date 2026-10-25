@@ -315,18 +315,38 @@ export async function valoresDistintosDeLookup(
   // linha ficava ligada a OUTRA função, com outro "Considerar", e o RF007
   // calculava como direção simples (conferência de 25/10/2026, 36 conexos). O
   // nome exato continua valendo primeiro.
+  //
+  // 1.3.2: a chave sem traço é calculada UMA vez de cada lado e casada por
+  // junção. Na 1.3.1 ela era recalculada numa subconsulta por valor — valores ×
+  // cadastro inteiro —, e com as partes de contrato contra `pessoas` a carga de
+  // 168 mil linhas passou dos 5 minutos de limite no servidor do cliente.
   const semTraco = (x: string) =>
     `replace(replace(replace(lower(${x}), nchar(8211), N'-'), nchar(8212), N'-'), nchar(8208), N'-')`;
   return (
     await query<{ valor: string; existente_id: string | null }>(
-      `with vals as (${uniao})
-       select distinct ltrim(rtrim(v.v)) as valor,
-              (select top 1 k.id from ${tabela} k
-                where ${semTraco("k.nome")} = ${semTraco("ltrim(rtrim(v.v))")}
-                order by case when lower(k.nome) = lower(ltrim(rtrim(v.v))) then 0 else 1 end,
-                         k.id) as existente_id
-         from vals v
-        where v.v is not null and ltrim(rtrim(v.v)) <> ''`,
+      `with vals as (${uniao}),
+       distintos as (
+         select distinct ltrim(rtrim(v.v)) as valor
+           from vals v
+          where v.v is not null and ltrim(rtrim(v.v)) <> ''
+       ),
+       cadastro as (
+         select k.id, lower(k.nome) as baixo, ${semTraco("k.nome")} as chave
+           from ${tabela} k
+          where k.nome is not null
+       ),
+       casados as (
+         select d.valor, c.id,
+                row_number() over (
+                  partition by d.valor
+                  order by case when c.baixo = lower(d.valor) then 0 else 1 end, c.id
+                ) as rn
+           from distintos d
+           join cadastro c on c.chave = ${semTraco("d.valor")}
+       )
+       select d.valor, c.id as existente_id
+         from distintos d
+         left join casados c on c.valor = d.valor and c.rn = 1`,
       [importId],
     )
   ).map((r) => ({ valor: r.valor, existenteId: r.existente_id ?? undefined }));
