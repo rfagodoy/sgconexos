@@ -86,6 +86,8 @@ export interface ConexoParaConferir {
     insumos: Partial<CalculadosInput>;
     calc: Partial<Record<CalcId, unknown>>;
     situacaoGerencial?: string | null;
+    /** A "Forma de Participação" escrita no SharePoint (1.3.0). */
+    funcao?: string | null;
   };
   /** As colunas que a planilha trouxe — só elas são comparadas. */
   colunas: readonly CalcId[];
@@ -111,12 +113,26 @@ export const LIMITE_ARREDONDAMENTO = 0.000001;
 
 export interface MotivoDoConexo {
   chave: string;
-  tipo: "insumo" | "combinacao" | "regra" | "arredondamento" | "nao_explicado";
+  tipo: "insumo" | "combinacao" | "regra" | "funcao" | "arredondamento" | "nao_explicado";
   insumos: (keyof CalculadosInput)[];
   padrao?: PadraoInsumo;
   regra?: string;
+  /** Tipo "funcao": a função e as duas classificações (1.3.0). */
+  funcao?: string;
+  considerarSistema?: string;
+  considerarSharepoint?: string;
   onde: OndeCorrigir;
 }
+
+/**
+ * O "Considerar função" que decide a conta (RF007), com o nome da tela de
+ * Funções. Repetido de `lookups/stores.ts` porque este módulo é puro.
+ */
+const CONSIDERAR_ROTULO: Record<string, string> = {
+  ELENCO_ARTISTICO: "Elenco artístico",
+  DIRECAO_CRIACAO: "Direção/criação",
+  DIRECAO_CRIACAO_BASE_ELENCO: "Direção/criação – Base elenco",
+};
 
 export interface ResultadoConexo {
   /** As colunas que diferem (vazio = o conexo bate). */
@@ -327,6 +343,33 @@ export function analisarConexo(e: ConexoParaConferir): ResultadoConexo {
     };
   }
 
+  // 3b. A CLASSIFICAÇÃO da função (1.3.0). O "Considerar" do SharePoint sai do
+  //     cadastro de Funções do próprio sistema, pelo nome: quando a função é a
+  //     mesma dos dois lados, ele é igual por construção, e o "Considerar"
+  //     errado no cadastro — ou uma linha que o SharePoint calcula como outra
+  //     classificação — caía em "sem motivo". Na conferência de 25/10: 36
+  //     conexos de "Direção - Base Elenco" com o Considerar de direção simples,
+  //     e 12 de "Diretor" que o SharePoint calcula como base elenco.
+  for (const alvo of Object.keys(CONSIDERAR_ROTULO)) {
+    if (alvo === base.considerar) continue;
+    const comAlvo = (t: CalculadosInput) =>
+      ({ ...t, considerar: alvo }) as unknown as CalculadosInput;
+    if (!tentativas.some((t) => fecha(comAlvo(t)))) continue;
+    const funcao = (e.sharepoint.funcao ?? "").trim() || "(sem função)";
+    return {
+      difere,
+      motivo: {
+        chave: `funcao:${alvo}:${funcao}`,
+        tipo: "funcao",
+        insumos: [],
+        funcao,
+        considerarSistema: base.considerar ?? undefined,
+        considerarSharepoint: alvo,
+        onde: "dados",
+      },
+    };
+  }
+
   // 4. Só o arredondamento da última casa: os dados são os mesmos e a diferença
   //    não chega a 0,000001 (o cálculo do Excel e o do sistema empatam na 10ª
   //    casa e cada um arredonda para um lado). Fica listado, com nome — não some.
@@ -458,6 +501,24 @@ export function descreverMotivo(m: MotivoDoConexo, linhas: number): TextoMotivo 
       titulo: r?.titulo ?? "Regra do SharePoint",
       explicacao: `${qtd}. ${r?.explicacao ?? ""}`.trim(),
       comoCorrigir: r?.comoCorrigir ?? [],
+    };
+  }
+  if (m.tipo === "funcao") {
+    const f = `“${m.funcao ?? ""}”`;
+    const sis = CONSIDERAR_ROTULO[m.considerarSistema ?? ""] ?? "em branco";
+    const sp = CONSIDERAR_ROTULO[m.considerarSharepoint ?? ""] ?? m.considerarSharepoint ?? "";
+    return {
+      titulo: `${f}: o SharePoint calcula como ${sp}`,
+      explicacao:
+        `${qtd}. No sistema, a função ${f} está com o Considerar “${sis}”. ` +
+        `Calculando como “${sp}”, a conta bate com o SharePoint.`,
+      comoCorrigir: [
+        LISTA(linhas),
+        `Se todos os conexos de ${f} devem ser calculados como “${sp}”, mude o Considerar ` +
+          "da função em Cadastros › Funções: o sistema recalcula os conexos dela.",
+        "Se só estes conexos são exceção, troque a função deles na grade de Conexos por uma " +
+          `com o Considerar “${sp}”, ou corrija o cálculo no SharePoint.`,
+      ],
     };
   }
   if (m.tipo === "arredondamento") {
