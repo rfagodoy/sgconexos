@@ -32,19 +32,22 @@ export interface CalculadosInput {
   cliente: string;
   instrumentoLicenciamento: string;
   dataReexibicao: string | null;
-  // Numéricos (contrato de venda / SA, produto, reexibição, manutenção)
+  // Numéricos (contrato de venda / SA, produto, manutenção do conexo)
   vendaBruta: number | null;
+  /** Do conexo desde a 1.3.0 (era do contrato de venda). */
   taxaConversao: number | null;
+  /** Do conexo desde a 1.3.0 (era do contrato de venda). */
   deducoes: number | null;
   percSobreVenda: number | null;
   percSobreReexibicao: number | null;
   percSobreReexibicaoParcial: number | null;
   totalMediaAplicacaoPeriodo: number | null;
-  /** "Total Pago - Elenco" = override do conexo, senão valor do produto. */
+  /** "Total Pago - Elenco": do conexo desde a 1.3.0 (era do produto). */
   totalPagoElenco: number | null;
   mediaUltimas12: number | null;
   valorRetribuicaoMensal: number | null;
   numeroCapitulos: number | null;
+  /** Do conexo desde a 1.3.0 (era da reexibição). */
   capitulosReexibidos: number | null;
   variacao: number | null;
 }

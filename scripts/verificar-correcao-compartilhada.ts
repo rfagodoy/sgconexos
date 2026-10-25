@@ -1,20 +1,23 @@
 /**
- * A planilha de correção com Capítulos reexibidos (1.2.3), sem navegador.
+ * A planilha de correção com Capítulos reexibidos, sem navegador.
  *
  *   npx tsx --env-file=.env scripts/verificar-correcao-compartilhada.ts
  *
- * Capítulos reexibidos é da REEXIBIÇÃO, de todo o elenco: o valor importado vale
- * para todos os conexos dela. O teste planta no "SharePoint" duas reexibições:
+ * Na 1.2.3 Capítulos reexibidos era da REEXIBIÇÃO, de todo o elenco, e este
+ * script provava a regra do cadastro compartilhado: verde só quando o
+ * SharePoint era unânime para a reexibição inteira, amarelo quando não era.
  *
- *   - numa, TODO o elenco com +1 capítulo: a célula vem em VERDE, já trocada;
- *   - noutra, só UM conexo com +1: a reexibição tem outros conexos que batem
- *     com o valor de hoje, então vem em AMARELO, com o valor do sistema e o
- *     comentário explicando.
+ * Desde a 1.3.0 (migração 036) o campo é de cada CONEXO, e o que este script
+ * prova é o contrário — que a correção é por linha. O "SharePoint" plantado
+ * continua com duas reexibições:
  *
- * Roda a conferência direto (`executarConferencia`), grava a planilha de
- * correção ("todas") e lê as cores de volta. Depois IMPORTA a planilha (o
- * importador da linha de comando), confere a reexibição e confere de novo: a
- * unânime some, a parcial continua. Desfaz a importação e apaga tudo no fim.
+ *   - numa, TODO o elenco com +1 capítulo;
+ *   - noutra, só UM conexo com +1.
+ *
+ * Nas duas, cada célula que difere vem em VERDE, já trocada, sem aviso de
+ * cadastro compartilhado. Importada a planilha, cada conexo corrigido fica com
+ * o seu valor e os VIZINHOS da reexibição parcial não mudam. Desfaz a
+ * importação e apaga tudo no fim.
  *
  * Use uma base de TESTE (`SQLSERVER_DATABASE=sgconexos_teste`).
  */
@@ -33,7 +36,6 @@ import { montarPlanilhaSharepoint } from "./lib-sharepoint-teste";
 
 const USUARIO = "e2e-correcao-compartilhada";
 const VERDE = "FFC6EFCE";
-const AMARELO = "FFFFE9A8";
 
 let falhas = 0;
 let importId: string | null = null;
@@ -77,14 +79,16 @@ async function conferir(original: string): Promise<string> {
   return id;
 }
 
+/** Capítulos reexibidos de cada conexo da reexibição (1.3.0: do conexo). */
 const capitulosDa = async (reexibicao: string) =>
-  Number(
+  new Map(
     (
-      await query<{ v: string }>(
-        `select cast(capitulos_reexibidos as varchar(40)) as v from reexibicoes where id = @p0`,
+      await query<{ id: string; v: string | null }>(
+        `select id, cast(capitulos_reexibidos as varchar(40)) as v
+           from conexos where reexibicao_id = @p0`,
         [reexibicao],
       )
-    )[0]?.v,
+    ).map((r) => [r.id, Number(r.v)] as const),
   );
 
 async function main() {
@@ -126,8 +130,11 @@ async function main() {
     doCap.map((m) => m.chave).join(", "),
   );
   diga(
-    doCap.every((m) => m.comoCorrigir.some((p) => /é da reexibição/.test(p))),
-    "o como corrigir avisa que vale para a reexibição inteira",
+    doCap.every(
+      (m) => !m.comoCorrigir.some((p) => /cadastro compartilhado|é da reexibição/.test(p)),
+    ),
+    "sem aviso de cadastro compartilhado (o campo é do conexo)",
+    doCap.flatMap((m) => m.comoCorrigir).join(" | "),
   );
 
   console.log("\nPlanilha de correção");
@@ -153,56 +160,43 @@ async function main() {
   });
   const cor = (c?: ExcelJS.Cell) =>
     (c?.fill as ExcelJS.FillPattern | undefined)?.fgColor?.argb ?? "";
-  const nota = (c?: ExcelJS.Cell) => {
-    const n = c?.note;
-    return typeof n === "string" ? n : (n?.texts ?? []).map((t) => t.text).join("");
-  };
+  const sistemaDe = (conexo: string) =>
+    Number(plantado.sistema.find((r) => String(r._id) === conexo)?.in_capitulosReexibidos);
 
-  const unanimes = cap.unanime.conexos.map((c) => celulas.get(c));
+  const corrigidos = [...cap.unanime.conexos, cap.parcial.conexo];
+  const cels = corrigidos.map((c) => celulas.get(c));
   diga(
-    unanimes.every((c) => cor(c) === VERDE),
-    `reexibição unânime: as ${unanimes.length} células em verde`,
-    unanimes.map(cor).join(","),
+    cels.every((c) => cor(c) === VERDE),
+    `as ${cels.length} células que diferem vêm em verde — unânime ou não`,
+    cels.map(cor).join(","),
   );
   diga(
-    unanimes.every((c) => /Vale para os \d+ conexos desta reexibição/.test(nota(c))),
-    "com o comentário de que vale para a reexibição inteira",
-    nota(unanimes[0]),
-  );
-  const sis = plantado.sistema.find((r) => String(r._id) === cap.unanime.conexos[0]);
-  diga(
-    Number(unanimes[0]?.value) === Number(sis?.in_capitulosReexibidos) + 1,
-    "já com o valor do SharePoint",
-    `${unanimes[0]?.value} × ${sis?.in_capitulosReexibidos}`,
-  );
-
-  const parcial = celulas.get(cap.parcial.conexo);
-  diga(cor(parcial) === AMARELO, "reexibição parcial: a célula em amarelo", cor(parcial));
-  const sisP = plantado.sistema.find((r) => String(r._id) === cap.parcial.conexo);
-  diga(
-    Number(parcial?.value) === Number(sisP?.in_capitulosReexibidos),
-    "com o valor do sistema, para a pessoa decidir",
-    `${parcial?.value} × ${sisP?.in_capitulosReexibidos}`,
-  );
-  diga(
-    new RegExp(`tem ${cap.parcial.total} conexos e 1 está nesta lista`).test(nota(parcial)),
-    "e o comentário diz quantos conexos a reexibição tem",
-    nota(parcial),
+    corrigidos.every((c) => Number(celulas.get(c)?.value) === sistemaDe(c) + 1),
+    "cada uma já com o valor do SharePoint",
+    corrigidos.map((c) => `${celulas.get(c)?.value}×${sistemaDe(c)}`).join(" "),
   );
 
   console.log("\nImportar a planilha de correção");
   const saida = importador(destino);
   importId = /importId: (\S+)/.exec(saida)?.[1] ?? null;
   diga(!!importId && /CONEXOS/.test(saida), "a importação rodou", saida.slice(-800));
+  const depoisUnanime = await capitulosDa(cap.unanime.reexibicao);
   diga(
-    (await capitulosDa(cap.unanime.reexibicao)) === antesUnanime + 1,
-    "a reexibição unânime ganhou o capítulo",
-    `${await capitulosDa(cap.unanime.reexibicao)} × ${antesUnanime}`,
+    cap.unanime.conexos.every((c) => depoisUnanime.get(c) === (antesUnanime.get(c) ?? 0) + 1),
+    "cada conexo da reexibição unânime ganhou o capítulo",
+    cap.unanime.conexos.map((c) => `${depoisUnanime.get(c)}×${antesUnanime.get(c)}`).join(" "),
   );
+  const depoisParcial = await capitulosDa(cap.parcial.reexibicao);
   diga(
-    (await capitulosDa(cap.parcial.reexibicao)) === antesParcial,
-    "a parcial (amarela) ficou como estava",
-    `${await capitulosDa(cap.parcial.reexibicao)} × ${antesParcial}`,
+    depoisParcial.get(cap.parcial.conexo) === (antesParcial.get(cap.parcial.conexo) ?? 0) + 1,
+    "o conexo corrigido da reexibição parcial ganhou o capítulo",
+    `${depoisParcial.get(cap.parcial.conexo)} × ${antesParcial.get(cap.parcial.conexo)}`,
+  );
+  const vizinhos = [...antesParcial.keys()].filter((c) => c !== cap.parcial.conexo);
+  diga(
+    vizinhos.every((c) => depoisParcial.get(c) === antesParcial.get(c)),
+    `os ${vizinhos.length} vizinhos na mesma reexibição ficaram como estavam`,
+    vizinhos.map((c) => `${depoisParcial.get(c)}×${antesParcial.get(c)}`).join(" "),
   );
   const segunda = await conferir(arquivo);
   const restantes = new Set(
@@ -214,11 +208,10 @@ async function main() {
     ).map((r) => r.conexo_id),
   );
   diga(
-    cap.unanime.conexos.every((c) => !restantes.has(c)),
-    "na conferência seguinte, o elenco da reexibição unânime bate",
-    cap.unanime.conexos.filter((c) => restantes.has(c)).join(","),
+    corrigidos.every((c) => !restantes.has(c)),
+    "na conferência seguinte, todos os corrigidos batem",
+    corrigidos.filter((c) => restantes.has(c)).join(","),
   );
-  diga(restantes.has(cap.parcial.conexo), "e o conexo da parcial continua diferente");
 }
 
 async function fim() {

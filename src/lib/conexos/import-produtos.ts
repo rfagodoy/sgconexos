@@ -11,9 +11,7 @@
  * linha (ver o comentário da etapa).
  */
 import { bulkInsertRows, query, execute, type BulkColumn } from "@/db/client";
-import { decimalDoBanco } from "@/lib/decimal";
-import { lerDecimal } from "@/lib/decimal-sql";
-import { parseNumberBR, parseDateISO } from "./import";
+import { parseDateISO } from "./import";
 import { gravarMapa } from "./import-resolver";
 import {
   FROM_LINHAS,
@@ -39,7 +37,6 @@ const COLS_PRODUTO: BulkColumn[] = [
   { name: "data_fim_gravacao", type: "nvarchar", nullable: false },
   { name: "data_inicio_exibicao", type: "nvarchar", nullable: false },
   { name: "data_fim_exibicao", type: "nvarchar", nullable: false },
-  { name: "total_pago_elenco", type: "float" },
   { name: "status", type: "nvarchar", nullable: false },
   { name: "criado_em", type: "datetimeoffset", nullable: false },
   { name: "atualizado_em", type: "datetimeoffset", nullable: false },
@@ -72,18 +69,11 @@ const COLS_REEX: BulkColumn[] = [
   { name: "orcamento_id", type: "nvarchar" },
   { name: "ordem", type: "nvarchar" },
   { name: "data_base", type: "nvarchar" },
-  { name: "capitulos_reexibidos", type: "decimal" },
   { name: "canal", type: "nvarchar" },
   { name: "horario", type: "nvarchar" },
   { name: "observacoes", type: "nvarcharmax" },
 ];
 
-const num = (s?: string): number | undefined => {
-  const v = (s ?? "").trim();
-  if (!v) return undefined;
-  const n = parseNumberBR(v);
-  return Number.isFinite(n) ? n : undefined;
-};
 const dataISO = (s?: string): string | undefined => parseDateISO((s ?? "").trim()) ?? undefined;
 
 export interface ResultadoProdutos {
@@ -176,8 +166,6 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
     c.dataFimGravacao ?? "",
     c.dataInicioExibicao ?? "",
     c.dataFimExibicao ?? "",
-    // Texto EXATO para o DECIMAL(28,10).
-    c.totalPagoElenco ?? null,
     "ATIVO",
     agora,
     agora,
@@ -210,7 +198,7 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
   //
   // LICENCIAMENTO e REEXIBIÇÃO valem para toda linha. Até a 1.1.5 também eram
   // só da obra nova, e a linha que caía numa obra já cadastrada entrava sem
-  // eles — sem data da reexibição, capítulos reexibidos, ordem, data base,
+  // eles — sem data da reexibição, ordem, data base,
   // orçamento e observações, que a grade lê daí. Na obra existente, o registro
   // igual que já estiver lá é reaproveitado; o diferente é criado.
   const produtosNovos = new Set(novos.map((p) => p.id));
@@ -254,16 +242,13 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
       ordem: string | null;
       orcamento_id: string | null;
       data_base: string | null;
-      cap: string | null;
       observacoes: string | null;
     }>(
-      `select id, produto_id, data, ordem, orcamento_id, data_base,
-              ${lerDecimal("capitulos_reexibidos")} as cap, observacoes
+      `select id, produto_id, data, ordem, orcamento_id, data_base, observacoes
          from reexibicoes where produto_id in (${marcadores}) order by id`,
       ids,
     )) {
-      const cap = decimalDoBanco(r.cap);
-      const chave = `${r.produto_id}|${[r.data, r.ordem, r.orcamento_id, r.data_base, cap == null ? null : Number(cap), r.observacoes ?? ""].map((x) => x ?? "").join("|")}`;
+      const chave = `${r.produto_id}|${[r.data, r.ordem, r.orcamento_id, r.data_base, r.observacoes ?? ""].map((x) => x ?? "").join("|")}`;
       if (!reexPorChave.has(chave)) reexPorChave.set(chave, r.id);
     }
   }
@@ -360,12 +345,13 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
         const rxOrc = mapaOrcamento.get((c.orcamento ?? "").trim().toLowerCase());
         const rxOrdem = c.ordem || undefined;
         const rxDataBase = c.dataBase ? dataISO(c.dataBase) : undefined;
-        const rxCap = num(c.capitulosReexibidos);
         // As observações entram na chave, como no licenciamento acima. Sem
         // elas, linhas da mesma reexibição com observações diferentes
         // dividiam um registro só e ficava a observação da PRIMEIRA — 219
         // conexos da carga do cliente mostravam a observação de outra pessoa.
-        const chave = `${produtoId}|${[rxData, rxOrdem, rxOrc, rxDataBase, rxCap, c.observacoes || ""].map((x) => x ?? "").join("|")}`;
+        // Os Capítulos reexibidos SAÍRAM da chave na 1.3.0: são do conexo
+        // (`import-conexos.ts`), e não desdobram mais a reexibição.
+        const chave = `${produtoId}|${[rxData, rxOrdem, rxOrc, rxDataBase, c.observacoes || ""].map((x) => x ?? "").join("|")}`;
         let rid = reexPorChave.get(chave);
         if (!rid) {
           rid = novoId("rx");
@@ -377,7 +363,6 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
             rxOrc ?? null,
             rxOrdem ?? null,
             rxDataBase ?? null,
-            rxCap ?? null,
             null,
             null,
             c.observacoes || null,

@@ -197,26 +197,13 @@ function ContratoDetailPage() {
               label="Venda bruta"
               value={fmtMoney(contrato.financeiroVenda.vendaBruta, moeda?.codigo)}
             />
-            <Info
-              label="Taxa de conversão"
-              value={contrato.financeiroVenda.taxaConversao.toLocaleString("pt-BR", {
-                minimumFractionDigits: 4,
-                maximumFractionDigits: 4,
-              })}
-            />
-            <Info
-              label="Deduções"
-              value={fmtMoney(contrato.financeiroVenda.deducoes, moeda?.codigo)}
-            />
-            <Info
-              label="Valor bruto do contrato"
-              value={fmtMoney(contrato.financeiroVenda.valorBrutoContrato, moeda?.codigo)}
-            />
-            <Info
-              label="Valor líquido (Repasse)"
-              value={fmtMoney(contrato.financeiroVenda.valorLiquidoRepasse, moeda?.codigo)}
-            />
-            <div />
+            {/* Só em Real; Taxa de conversão e Deduções são de cada conexo (1.3.0). */}
+            {contrato.financeiroVenda.valorBrutoContrato != null && (
+              <Info
+                label="Valor bruto do contrato"
+                value={fmtMoney(contrato.financeiroVenda.valorBrutoContrato, moeda?.codigo)}
+              />
+            )}
             <Info
               label="% sobre venda"
               value={fmtPct(contrato.financeiroVenda.percentualSobreVenda)}

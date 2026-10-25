@@ -123,11 +123,9 @@ async function seedContratos() {
       data_assinatura: "2024-12-15",
       observacoes: "Contrato de licenciamento internacional.",
       status: "ATIVO",
+      // EUR: sem valor bruto no contrato — Taxa de conversão e Deduções são
+      // de cada conexo desde a 1.3.0.
       venda_bruta: 100000,
-      taxa_conversao: 5.5,
-      deducoes: 5000,
-      valor_bruto_contrato: 550000,
-      valor_liquido_repasse: 545000,
       percentual_sobre_venda: 10,
       criado_em: new Date("2024-12-15T10:00:00Z"),
       atualizado_em: now,
@@ -172,7 +170,6 @@ async function seedProdutos() {
       data_fim_gravacao: "2024-11-15",
       data_inicio_exibicao: "2025-01-13",
       data_fim_exibicao: "2025-06-20",
-      total_pago_elenco: 5240000,
       status: "ATIVO",
       criado_em: new Date("2025-01-10T10:00:00Z"),
       atualizado_em: now,
@@ -186,7 +183,6 @@ async function seedProdutos() {
       data_fim_gravacao: "2025-09-30",
       data_inicio_exibicao: "2026-03-01",
       data_fim_exibicao: "2026-05-10",
-      total_pago_elenco: 1800000,
       status: "RASCUNHO",
       criado_em: new Date("2025-04-12T09:00:00Z"),
       atualizado_em: now,
@@ -221,7 +217,6 @@ async function seedProdutos() {
       produto_id: "pr-001",
       data: "2026-02-10",
       data_base: "2024-11-15",
-      capitulos_reexibidos: 120,
       canal: "Vale a Pena Ver de Novo",
     },
   ]);

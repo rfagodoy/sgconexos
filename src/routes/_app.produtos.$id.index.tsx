@@ -27,7 +27,7 @@ import {
   deleteProduto,
   toggleStatusProduto,
 } from "@/lib/produtos/store";
-import { fmtBRL, fmtCapitulos } from "@/lib/produtos/types";
+import { fmtCapitulos } from "@/lib/produtos/types";
 import {
   tiposObraStore,
   funcoesStore,
@@ -393,7 +393,6 @@ function ProdutoDetalhePage() {
                 label="Exibição"
                 value={`${fmtDate(produto.dataInicioExibicao)} → ${fmtDate(produto.dataFimExibicao)}`}
               />
-              <Info label="Total pago ao elenco" value={fmtBRL(produto.totalPagoElenco)} />
             </CardContent>
           </Card>
         </TabsContent>

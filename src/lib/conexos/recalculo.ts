@@ -12,11 +12,12 @@
  *
  *   conexo ......... total_media_aplicacao_periodo, media_ultimas_12,
  *                    valor_retribuicao_mensal, variacao, total_pago_aplicacao_elenco,
+ *                    taxa_conversao, deducoes, capitulos_reexibidos (1.3.0),
  *                    funcao_id, situacao_pagamento_id, origem_despesa_id
- *   produto ........ numero_capitulos, total_pago_elenco
+ *   produto ........ numero_capitulos
  *   contrato SA .... percentual_sobre_reexibicao (e parcial)
- *   contrato venda . venda_bruta, taxa_conversao, deducoes, percentual_sobre_venda
- *   reexibição ..... capitulos_reexibidos
+ *   contrato venda . venda_bruta, percentual_sobre_venda
+ *   reexibição ..... data (só a Origem Unificada, que não é materializada)
  *   licenciamento .. qual contrato de venda o conexo enxerga
  *   função ......... extra.considerar
  *   LOOKUPS ........ o NOME de origem_despesa e de situacoes_pagamento entra em
@@ -66,7 +67,9 @@ export type EscopoRecalculo =
   | { tipo: "reexibicao"; reexibicaoId: string }
   | { tipo: "licenciamento"; licenciamentoId: string }
   | { tipo: "funcao"; funcaoId: string }
-  | { tipo: "pessoa"; pessoaId: string };
+  | { tipo: "pessoa"; pessoaId: string }
+  /** Conexos com valor na coluna de usuário — a busca muda ao criá-la ou removê-la. */
+  | { tipo: "colunaUsuario"; nomeTecnico: string };
 
 /**
  * Condição que seleciona os conexos do escopo, sobre o alias `z` de uma
@@ -152,6 +155,15 @@ function condicaoDoEscopo(e: EscopoRecalculo): { cond: string; params: unknown[]
     case "pessoa":
       // Só a BUSCA depende do nome da pessoa; nenhuma fórmula do RF007 depende.
       return { cond: "z.pessoa_id = @p0", params: [e.pessoaId] };
+    case "colunaUsuario":
+      // Só a BUSCA depende das colunas de usuário. O caminho JSON tem de ser
+      // literal; o nome técnico só tem [a-z0-9_] (validado na criação), e é
+      // conferido de novo aqui.
+      if (!/^[A-Za-z0-9_]+$/.test(e.nomeTecnico)) return { cond: "1 = 0", params: [] };
+      return {
+        cond: `z.custom_fields is not null and json_value(z.custom_fields, '$.${e.nomeTecnico}') is not null`,
+        params: [],
+      };
   }
 }
 

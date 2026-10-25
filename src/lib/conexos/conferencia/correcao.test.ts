@@ -26,7 +26,7 @@ describe("temPlanilhaDeCorrecao", () => {
     ).toBe(true);
   });
 
-  it("Capítulos reexibidos (da reexibição, 1.2.3): tem, sozinho ou combinado", () => {
+  it("Capítulos reexibidos: tem, sozinho ou combinado", () => {
     expect(
       temPlanilhaDeCorrecao({
         chave: "insumo:capitulosReexibidos:diferente",
@@ -41,7 +41,25 @@ describe("temPlanilhaDeCorrecao", () => {
     ).toBe(true);
   });
 
-  it("precisão, regra, cadastro compartilhado e um lado só: não tem", () => {
+  it("Taxa, Deduções e Total pago ao elenco (do conexo desde a 1.3.0): tem", () => {
+    expect(
+      temPlanilhaDeCorrecao({
+        chave: "combinacao:taxaConversao+variacao",
+        insumos: ["taxaConversao", "variacao"],
+      }),
+    ).toBe(true);
+    expect(
+      temPlanilhaDeCorrecao({ chave: "insumo:deducoes:diferente", insumos: ["deducoes"] }),
+    ).toBe(true);
+    expect(
+      temPlanilhaDeCorrecao({
+        chave: "insumo:totalPagoElenco:diferente",
+        insumos: ["totalPagoElenco"],
+      }),
+    ).toBe(true);
+  });
+
+  it("precisão, regra, cadastro e um lado só: não tem", () => {
     expect(
       temPlanilhaDeCorrecao({ chave: "insumo:variacao:mais_casas", insumos: ["variacao"] }),
     ).toBe(false);
@@ -56,8 +74,8 @@ describe("temPlanilhaDeCorrecao", () => {
     ).toBe(false);
     expect(
       temPlanilhaDeCorrecao({
-        chave: "combinacao:taxaConversao+variacao",
-        insumos: ["taxaConversao", "variacao"],
+        chave: "combinacao:vendaBruta+variacao",
+        insumos: ["vendaBruta", "variacao"],
       }),
     ).toBe(false);
     expect(temPlanilhaDeCorrecao({ chave: "so_sistema" })).toBe(false);

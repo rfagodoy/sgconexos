@@ -92,13 +92,14 @@ diga(
   `${c1.r.linhasComProduto}`,
 );
 
-const [p1] = await query<{ cap: number; tipo: string | null; total: number | null }>(
-  `select p.numero_capitulos as cap, p.tipo_obra_id as tipo, p.total_pago_elenco as total
+// O "Total pago ao elenco" da linha (1.000.000) não vai para a obra desde a
+// 1.3.0 — é do conexo, gravado em `import-conexos.ts` (ver o Caso 7).
+const [p1] = await query<{ cap: number; tipo: string | null }>(
+  `select p.numero_capitulos as cap, p.tipo_obra_id as tipo
      from produtos p where ${doImport(c1.importId)}`,
 );
 diga(Number(p1.cap) === 120, "número de capítulos veio da 1ª linha", String(p1.cap));
 diga(!!p1.tipo, "tipo de obra foi vinculado", "ficou nulo");
-diga(Number(p1.total) === 1000000, "total pago ao elenco gravado", String(p1.total));
 
 const [{ semLinha }] = await query<{ semLinha: number }>(
   `select count(*) as semLinha from conexos_import_linhas
@@ -229,6 +230,36 @@ diga(
   c6b.r.criados === 0,
   "a mesma obra fracionada, reimportada, não é criada de novo",
   `${c6b.r.criados}`,
+);
+
+// ── Caso 7: insumos do CONEXO não desdobram cadastro (1.3.0) ──────────────
+// Total pago ao elenco era campo da obra e Capítulos reexibidos, da
+// reexibição: linhas com valores diferentes viravam obras e reexibições
+// diferentes. Desde a migração 036 são do conexo, e o cadastro é um só.
+console.log("\nCaso 7 — Total pago e Capítulos reexibidos diferentes por linha:");
+const b7 = {
+  produto: `Obra Insumos ${SUF}`,
+  funcao: "Ator",
+  tipoObra: "Novela",
+  numeroCapitulos: "40",
+  numeroContrato: `SA7-${SUF}`,
+  origemDespesa: "Reexibição",
+  dataReexibicao: "2024-03-15",
+};
+const c7 = await rodar("7", [
+  {
+    ...b7,
+    participante: `Ator Quatorze ${SUF}`,
+    totalPagoElenco: "1000",
+    capitulosReexibidos: "3",
+  },
+  { ...b7, participante: `Ator Quinze ${SUF}`, totalPagoElenco: "2000", capitulosReexibidos: "7" },
+]);
+diga(c7.r.criados === 1, "uma obra só, apesar do Total pago diferente", `${c7.r.criados}`);
+diga(
+  c7.r.reexibicoes === 1,
+  "uma reexibição só, apesar dos Capítulos diferentes",
+  `${c7.r.reexibicoes}`,
 );
 
 // ── Desfaz ────────────────────────────────────────────────────────────────

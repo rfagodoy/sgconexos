@@ -259,7 +259,7 @@ const NZ = (e: string) => `COALESCE(CAST(${e} AS FLOAT), 0)`;
 
 /**
  * Percentuais EFETIVOS do conexo: a exceção gravada no próprio conexo, senão o
- * do contrato. Mesmo desenho do "Total pago ao elenco" (`k0.tpe`).
+ * do contrato.
  *
  * Os três percentuais são do CONTRATO, mas a planilha do cliente traz um por
  * LINHA: o contrato de venda "187 V 5" tinha 344 participantes com 2%, 5%, 1%,
@@ -304,8 +304,8 @@ const CALC_LEVELS: readonly { id: string; cols: Record<string, string> }[] = [
     id: "k0",
     cols: {
       od_nome: `COALESCE(od.nome, CASE c.origem WHEN 'VENDA' THEN N'Venda' ELSE N'Reexibição' END)`,
-      // "Total Pago - Elenco": override do conexo, senão valor do produto.
-      tpe: `COALESCE(c.total_pago_aplicacao_elenco, p.total_pago_elenco)`,
+      // "Total Pago - Elenco": do conexo desde a 1.3.0 (era do produto).
+      tpe: `c.total_pago_aplicacao_elenco`,
       considerar: `JSON_VALUE(fn.extra, '$.considerar')`,
       is_pago: `CASE WHEN UPPER(COALESCE(sp.nome, '')) = UPPER(N'Pago') THEN 1 ELSE 0 END`,
       psv: PCT(PCT_VENDA_EFETIVO),
@@ -313,7 +313,8 @@ const CALC_LEVELS: readonly { id: string; cols: Record<string, string> }[] = [
       psrp: PCT(PCT_REEX_PARCIAL_EFETIVO),
       tmap: NZ("c.total_media_aplicacao_periodo"),
       variacao: NZ("c.variacao"),
-      v_bruto: `(${NZ("cv.venda_bruta")} * ${NZ("cv.taxa_conversao")})`,
+      // Taxa de conversão e Deduções são do conexo desde a 1.3.0.
+      v_bruto: `(${NZ("cv.venda_bruta")} * ${NZ("c.taxa_conversao")})`,
     },
   },
   {
@@ -324,7 +325,7 @@ const CALC_LEVELS: readonly { id: string; cols: Record<string, string> }[] = [
       is_parcial: `CASE WHEN UPPER(k0.od_nome) = UPPER(N'Reexibição Parcial - Cláusula') THEN 1 ELSE 0 END`,
       is_elenco: `CASE WHEN k0.considerar = 'ELENCO_ARTISTICO' THEN 1 ELSE 0 END`,
       is_base_elenco: `CASE WHEN k0.considerar = 'DIRECAO_CRIACAO_BASE_ELENCO' THEN 1 ELSE 0 END`,
-      v_liquido: `(k0.v_bruto - ${NZ("cv.deducoes")})`,
+      v_liquido: `(k0.v_bruto - ${NZ("c.deducoes")})`,
       perc_calc: `(CASE WHEN ${NZ("k0.tpe")} = 0 THEN 0 ELSE k0.tmap / ${NZ("k0.tpe")} END)`,
     },
   },
@@ -342,7 +343,7 @@ const CALC_LEVELS: readonly { id: string; cols: Record<string, string> }[] = [
       reex_parcial:
         `CASE WHEN k1.is_parcial = 1 THEN k0.psrp * ${NZ("c.valor_retribuicao_mensal")} ` +
         `ELSE (CASE WHEN ${NZ("p.numero_capitulos")} = 0 THEN 0 ELSE ` +
-        `(k0.tmap / ${NZ("p.numero_capitulos")}) * ${NZ("rx.capitulos_reexibidos")} * k0.psrp END) END`,
+        `(k0.tmap / ${NZ("p.numero_capitulos")}) * ${NZ("c.capitulos_reexibidos")} * k0.psrp END) END`,
     },
   },
   {
@@ -454,27 +455,14 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   produto: T("p.titulo"),
   numeroCapitulos: NUM("p.numero_capitulos"),
   /**
-   * "Total pago ao elenco": valor do PRODUTO, salvo quando este conexo tem
-   * exceção própria.
+   * "Total pago ao elenco": do CONEXO desde a 1.3.0.
    *
-   * O atributo continua sendo do produto — o cadastro é lá, e a importação
-   * grava lá. O que existe por conexo é uma EXCEÇÃO, criada na grade quando um
-   * participante específico precisa de outro valor. Antes esta coluna lia só
-   * `p.total_pago_elenco` enquanto o CÁLCULO já lia o COALESCE (`k0.tpe`): a
-   * célula mostrava um número e a fórmula usava outro.
-   *
-   * Mesma expressão de `k0.tpe`, repetida aqui de propósito: colunas da grade
-   * precisam ser expressões standalone (servem a sort, filtro e totalizador),
-   * e depender da cadeia de APPLY traria os sete níveis para consultas que não
-   * precisam deles.
-   *
-   * ⚠️ A planilha exportada leva o valor EFETIVO desta coluna, mas a importação
-   * a devolve ao PRODUTO (`CAMPOS.totalPagoElenco`). Reimportar "Dados atuais"
-   * de uma linha com exceção carimba esse valor no produto inteiro. Chegou a
-   * existir uma coluna separada só para a exceção, que tornava a ida e volta
-   * reversível; foi descartada por deixar a leitura da grade pior.
+   * Até a 1.2.4 era do PRODUTO, com uma exceção por conexo
+   * (`total_pago_aplicacao_elenco`) que a grade criava. O produto deixou de ter
+   * o campo (migração 036) e a "exceção" virou o valor. O id da coluna ficou o
+   * mesmo — as planilhas exportadas o trazem na linha oculta de ids técnicos.
    */
-  totalPagoElenco: MONEY("COALESCE(c.total_pago_aplicacao_elenco, p.total_pago_elenco)", true),
+  totalPagoElenco: MONEY("c.total_pago_aplicacao_elenco", true),
   dataInicioGravacao: DATE("COALESCE(c.data_inicio_gravacao, p.data_inicio_gravacao)"),
   dataFimGravacao: DATE("p.data_fim_gravacao"),
   dataInicioExibicao: DATE("p.data_inicio_exibicao"),
@@ -510,6 +498,16 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
 
   // Pessoa / elenco (PARTICIPANTE = pessoas via c.pessoa_id, alias pe)
   participante: T("pe.nome"),
+  /**
+   * Quem era o participante ANTES da primeira troca deste conexo (1.3.0,
+   * migração 037). Vazio no conexo nunca trocado — que é quase todos, e o
+   * índice `ix_trocas_conexo` faz da subconsulta uma busca direta.
+   */
+  participanteOriginal: T(
+    `(select top 1 po.nome from conexos_trocas_participante tp ` +
+      `join pessoas po on po.id = tp.pessoa_anterior_id ` +
+      `where tp.conexo_id = c.id order by tp.id)`,
+  ),
   ...pessoaCols("pe", "participante"),
   funcao: ENUM("fn.nome"),
   considerarFuncao: ENUM(
@@ -528,10 +526,16 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   contratoVendaTerminoVigencia: DATE("cv.termino_vigencia"),
   contratoVendaPais: ENUM("pcv.nome"),
   contratoVendaVendaBruta: MONEY("cv.venda_bruta", true),
-  contratoVendaTaxaConversao: NUM("cv.taxa_conversao"),
-  contratoVendaDeducoes: MONEY("cv.deducoes", true),
+  /**
+   * Taxa de conversão e Deduções: do CONEXO desde a 1.3.0 (migração 036). Eram
+   * do contrato de venda, um valor para todos os participantes, e a planilha do
+   * cliente traz um por linha. Os ids continuam os de antes porque as planilhas
+   * exportadas os trazem na linha oculta de ids técnicos.
+   */
+  contratoVendaTaxaConversao: NUM("c.taxa_conversao"),
+  contratoVendaDeducoes: MONEY("c.deducoes", true),
+  // Só em contrato em Real (= venda bruta); nas outras moedas fica vazio.
   contratoVendaValorBruto: MONEY("cv.valor_bruto_contrato", true),
-  contratoVendaValorLiquido: MONEY("cv.valor_liquido_repasse", true),
   contratoVendaPercVenda: PERCENT(PCT_VENDA_EFETIVO),
   contratoVendaPercVendaParcial: PERCENT("cv.percentual_sobre_venda_parcial"),
   contratoVendaObservacoes: T("cv.observacoes"),
@@ -582,7 +586,8 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
 
   // Reexibição — sem par do lado da venda, continuam próprias
   dataReexibicao: DATE("rx.data"),
-  capitulosReexibidos: NUM("rx.capitulos_reexibidos"),
+  // Do CONEXO desde a 1.3.0 (era da reexibição, igual para todos os conexos dela).
+  capitulosReexibidos: NUM("c.capitulos_reexibidos"),
 
   // Conexo / manutenção (lookups do próprio conexo)
   situacao: ENUM("sp.nome"),
@@ -674,10 +679,39 @@ export const COLUNA_BUSCA = "calc_busca";
  *
  * Truncado no tamanho da coluna: é texto de BUSCA, não de exibição, e um
  * NVARCHAR(MAX) aqui inviabilizaria o índice de cobertura.
+ *
+ * Desde a 1.3.0 entram também as colunas de USUÁRIO de texto e de lista
+ * (`buscaColunasUsuarioExpr`), depois das nativas.
  */
 export function buscaExpr(): string {
   const partes = COLUNAS_DE_BUSCA.map((id) => `COALESCE(${CONEXO_COLUMNS[id].expr}, '')`);
-  return `LEFT(LOWER(CONCAT(${partes.join(", ' ', ")})), 450)`;
+  return `LEFT(LOWER(CONCAT(${[...partes, buscaColunasUsuarioExpr()].join(", ' ', ")})), 450)`;
+}
+
+/**
+ * Tipos de coluna de usuário que a busca varre: os de TEXTO, como as nativas
+ * de `COLUNAS_DE_BUSCA`. Data, número e valor ficam de fora — também nas
+ * nativas eles se acham pelo filtro da coluna, não pela busca.
+ */
+export const TIPOS_USUARIO_NA_BUSCA = ["texto", "lista"] as const;
+
+/**
+ * Os valores das colunas de usuário de `TIPOS_USUARIO_NA_BUSCA`, separados por
+ * espaço. Só as que têm DEFINIÇÃO em `conexos_colunas_usuario`: o valor que
+ * sobra no JSON de uma coluna removida não aparece na grade e não pode fazer
+ * a busca achar a linha. `FOR XML PATH` em vez de `STRING_AGG` porque este é
+ * o mesmo SQL de instalações em SQL Server 2016; o `ISJSON` impede que um JSON
+ * torto derrube o recálculo inteiro.
+ */
+function buscaColunasUsuarioExpr(): string {
+  const tipos = TIPOS_USUARIO_NA_BUSCA.map((t) => `N'${t}'`).join(", ");
+  return `COALESCE((SELECT N' ' + j.[value]
+      FROM OPENJSON(CASE WHEN ISJSON(c.custom_fields) = 1 THEN c.custom_fields END) j
+      JOIN conexos_colunas_usuario u
+        ON u.nome_tecnico = j.[key] COLLATE DATABASE_DEFAULT AND u.tipo IN (${tipos})
+     WHERE j.[type] = 1
+     ORDER BY u.nome_tecnico
+       FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), '')`;
 }
 
 /**

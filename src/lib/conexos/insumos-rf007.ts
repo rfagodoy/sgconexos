@@ -37,25 +37,27 @@ export const INSUMOS: Record<keyof CalculadosInput, string> = {
   instrumentoLicenciamento: `COALESCE(cv.instrumento_licenciamento, '')`,
   dataReexibicao: `CONVERT(varchar(10), TRY_CONVERT(date, rx.data), 23)`,
   vendaBruta: `cv.venda_bruta`,
-  taxaConversao: `cv.taxa_conversao`,
-  deducoes: `cv.deducoes`,
+  // Do próprio conexo desde a 1.3.0 (migração 036): eram do contrato de
+  // venda, do produto e da reexibição.
+  taxaConversao: `c.taxa_conversao`,
+  deducoes: `c.deducoes`,
   // Efetivos: exceção do conexo, senão o do contrato — os mesmos da grade.
   percSobreVenda: PCT_VENDA_EFETIVO,
   percSobreReexibicao: PCT_REEX_EFETIVO,
   percSobreReexibicaoParcial: PCT_REEX_PARCIAL_EFETIVO,
   totalMediaAplicacaoPeriodo: `c.total_media_aplicacao_periodo`,
-  totalPagoElenco: `COALESCE(c.total_pago_aplicacao_elenco, p.total_pago_elenco)`,
+  totalPagoElenco: `c.total_pago_aplicacao_elenco`,
   mediaUltimas12: `c.media_ultimas_12`,
   valorRetribuicaoMensal: `c.valor_retribuicao_mensal`,
   numeroCapitulos: `p.numero_capitulos`,
-  capitulosReexibidos: `rx.capitulos_reexibidos`,
+  capitulosReexibidos: `c.capitulos_reexibidos`,
   variacao: `c.variacao`,
 };
 
 /**
  * As colunas da tabela `contratos` que entram no cálculo, pelo contrato de
- * venda (`cv`) ou pelo de serviços artísticos (`csa`): venda bruta, taxa de
- * conversão, deduções, percentuais, instrumento de licenciamento.
+ * venda (`cv`) ou pelo de serviços artísticos (`csa`): venda bruta,
+ * percentuais, instrumento de licenciamento.
  *
  * Tiradas dos próprios INSUMOS, e não listadas à mão: um insumo novo do
  * contrato passa a disparar o recálculo sem ninguém lembrar de vir aqui. Quem

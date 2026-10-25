@@ -116,7 +116,13 @@ export interface Conexo {
   valorRetribuicaoMensal?: number;
 
   totalPagoAplicacao?: number;
+  /** "Total pago ao elenco" do conexo (era do produto até a 1.2.4). */
   totalPagoAplicacaoElenco?: number;
+  /** Insumos do RF007 que eram do contrato de venda até a 1.2.4. */
+  taxaConversao?: number;
+  deducoes?: number;
+  /** Insumo do RF007 que era da reexibição até a 1.2.4. */
+  capitulosReexibidos?: number;
   /** RF007: base "Total/Média – Aplicação/Período contratual" informada na
    *  manutenção. Insumo de Perc. Calculado e Valor a Pagar - Reexibição
    *  (inclusive Parcial). */

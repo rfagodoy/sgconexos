@@ -17,6 +17,15 @@
  *     casas no SharePoint viraria "diferença sem motivo" (achado no teste de
  *     15/10, no Perc. Calculado de 1.046 conexos).
  * A menor diferença que ainda aparece é 0,0000000001.
+ *
+ * Decisão de 25/10/2026 (1.3.0), sobre a de 15/10: nas colunas em R$, menos de
+ * MEIO CENTAVO por conexo conta como igual (`igualReais`). As diferenças de
+ * precisão — o SharePoint com mais casas que as 10 do sistema, ou cada lado
+ * arredondando a 10ª casa para um lado — geravam cards de inconsistência de
+ * frações de centavo que não mudam nada que se paga. O que se acumula de linha
+ * em linha continua visível nos TOTAIS por coluna, que a tela compara no
+ * centavo. O Perc. Calculado, que é razão e não dinheiro, segue com a régua de
+ * 15/10 (`igualNumero`), por decisão do Rafael.
  */
 import { CASAS_DECIMAIS_MAX } from "@/lib/decimal";
 import type { TipoValor } from "./colunas";
@@ -137,6 +146,26 @@ export function precisaoComum(n: number): number {
 /** Dois números são iguais na precisão que os dois lados guardam? */
 export function igualNumero(a: unknown, b: unknown): boolean {
   return precisaoComum(comoNumero(a)) === precisaoComum(comoNumero(b));
+}
+
+/** Meio centavo nas 10 casas do sistema: 0,005 × 10¹⁰. */
+const MEIO_CENTAVO = 50_000_000n;
+
+/**
+ * O valor em unidades da 10ª casa, como inteiro EXATO. A diferença em `number`
+ * erraria justo na fronteira: 1,005 − 1 dá 0,00499999999999989, e meio centavo
+ * exato passaria por igual.
+ */
+const emDezCasas = (n: number): bigint => BigInt(n.toFixed(CASAS_DECIMAIS_MAX).replace(".", ""));
+
+/**
+ * Dois valores em R$ são iguais para a conferência? Iguais quando a diferença
+ * é MENOR que meio centavo, nas 10 casas que o sistema guarda — meio centavo
+ * exato já conta como diferente.
+ */
+export function igualReais(a: unknown, b: unknown): boolean {
+  const d = emDezCasas(comoNumero(a)) - emDezCasas(comoNumero(b));
+  return (d < 0n ? -d : d) < MEIO_CENTAVO;
 }
 
 export function igualTexto(a: unknown, b: unknown): boolean {

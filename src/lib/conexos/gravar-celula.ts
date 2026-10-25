@@ -25,7 +25,7 @@ import {
 } from "@/lib/produtos/store";
 import { criarLicenciamentoParaConexo, getProdutoById } from "@/lib/produtos/actions";
 import { updatePessoaFields } from "@/lib/pessoas/actions";
-import { calcValorBruto, calcValorLiquido } from "@/lib/contratos/types";
+import { calcValorBruto } from "@/lib/contratos/types";
 import { getContratoById, updateContratoFields } from "@/lib/contratos/actions";
 import { funcoesStore } from "@/lib/lookups/stores";
 
@@ -130,25 +130,19 @@ export async function gravarCelula(
     const produto = await getProdutoById({ data: { id: raw.produtoId } });
     return produto?.licenciamentos.find((l) => l.id === raw.licenciamentoId)?.contratoId;
   };
-  // Financeiro de Venda. Aqui o contrato ATUAL é necessário: valor bruto e
-  // valor líquido são derivados dos três outros campos e da moeda, então não
-  // dá para gravar um sem reler os demais.
+  // Financeiro de Venda. Aqui o contrato ATUAL é necessário: o valor bruto é
+  // derivado da venda bruta e da moeda, então não dá para gravar um campo sem
+  // reler os demais. Taxa de conversão e Deduções saíram daqui na 1.3.0 —
+  // são do conexo.
   const patchFinVenda = async (
     cid: string,
-    key:
-      | "vendaBruta"
-      | "taxaConversao"
-      | "deducoes"
-      | "percentualSobreVenda"
-      | "percentualSobreVendaParcial",
+    key: "vendaBruta" | "percentualSobreVenda" | "percentualSobreVendaParcial",
     exato: string | undefined,
   ) => {
     const n = exato === undefined ? undefined : Number(exato);
     const c = await getContratoById({ data: { id: cid } });
     const fv = {
       vendaBruta: 0,
-      taxaConversao: 0,
-      deducoes: 0,
       percentualSobreVenda: 0,
       ...(c?.financeiroVenda ?? {}),
     };
@@ -156,21 +150,16 @@ export async function gravarCelula(
     else fv[key] = n ?? 0;
     const moeda = c ? contexto.moedas.find((m) => m.id === c.moedaId) : undefined;
     const isBRL = (moeda?.codigo ?? "").toUpperCase() === "BRL";
-    const valorBrutoContrato = calcValorBruto(fv.vendaBruta, fv.taxaConversao, isBRL);
-    // Os sete valores voltam juntos, como sempre. Os que a pessoa NÃO
-    // editou vão como número (lido do banco) e a guarda do servidor mantém
-    // o valor exato gravado; o editado vai em TEXTO exato. Bruto e líquido
-    // são conta, arredondada ao centavo.
+    // Os valores voltam juntos, como sempre. Os que a pessoa NÃO editou vão
+    // como número (lido do banco) e a guarda do servidor mantém o valor exato
+    // gravado; o editado vai em TEXTO exato. O bruto é conta (só em Real).
     const exatoOuZero = key === "percentualSobreVendaParcial" ? exato : (exato ?? "0");
     await patchContrato(cid, {
       vendaBruta: fv.vendaBruta,
-      taxaConversao: fv.taxaConversao,
-      deducoes: fv.deducoes,
       percentualSobreVenda: fv.percentualSobreVenda,
       percentualSobreVendaParcial: fv.percentualSobreVendaParcial,
       [key]: exatoOuZero,
-      valorBrutoContrato,
-      valorLiquidoRepasse: calcValorLiquido(valorBrutoContrato, fv.deducoes),
+      valorBrutoContrato: calcValorBruto(fv.vendaBruta, isBRL) ?? null,
     });
   };
 
@@ -374,8 +363,7 @@ export async function gravarCelula(
   }
 
   // ── PERCENTUAIS: exceção do CONEXO sobre o do contrato (1.1.5) ─────────
-  // Editar a célula muda só esta linha, como o "Total pago ao elenco";
-  // apagar volta a valer o do contrato. Antes a edição ia para o CONTRATO e
+  // Editar a célula muda só esta linha; apagar volta a valer o do contrato. Antes a edição ia para o CONTRATO e
   // mudava o % de todos os conexos dele. O % do contrato continua editável
   // no cadastro do contrato.
   if (colId === "contratoVendaPercVenda") {
@@ -416,19 +404,24 @@ export async function gravarCelula(
   if (colId === "totalMediaAplicacaoPeriodo") {
     return saveConexo({ totalMediaAplicacaoPeriodo: dec(value) ?? null });
   }
-  // "Total pago ao elenco" é atributo do PRODUTO, mas editá-lo aqui grava uma
-  // EXCEÇÃO deste conexo — antes ia para `patchProdutoFields` e alterava, de
-  // uma vez, todos os conexos do mesmo produto. O cadastro do produto e a
-  // importação continuam sendo o caminho do valor oficial.
+  // ── Insumos do RF007 que são do CONEXO desde a 1.3.0 ─────────────────────
+  // Total pago ao elenco (era do produto), Taxa de conversão e Deduções (do
+  // contrato de venda) e Capítulos reexibidos (da reexibição). Editar a célula
+  // muda só esta linha; célula vazia grava NULL.
   //
-  // Célula vazia grava NULL e a linha volta a herdar do produto: é o único
-  // jeito de desfazer a exceção sem um comando à parte.
-  //
-  // `updateConexoFields` recalcula as colunas `calc_*` desta linha — o valor
-  // participa do RF007 (percCalculado = total/média ÷ total pago ao elenco),
-  // e sem o recálculo a grade mostraria o percentual de antes.
+  // `updateConexoFields` recalcula as colunas `calc_*` desta linha — os quatro
+  // participam do RF007, e sem o recálculo a grade mostraria o valor de antes.
   if (colId === "totalPagoElenco") {
     return saveConexo({ totalPagoAplicacaoElenco: dec(value) ?? null });
+  }
+  if (colId === "contratoVendaTaxaConversao") {
+    return saveConexo({ taxaConversao: dec(value) ?? null });
+  }
+  if (colId === "contratoVendaDeducoes") {
+    return saveConexo({ deducoes: dec(value) ?? null });
+  }
+  if (colId === "capitulosReexibidos") {
+    return saveConexo({ capitulosReexibidos: dec(value) ?? null });
   }
   if (colId === "territorioExibicao") {
     return saveConexo({ territorioExibicaoId: (value as string) || null });
@@ -473,8 +466,6 @@ export async function gravarCelula(
       "contratoVendaPais",
       "contratoVendaObservacoes",
       "contratoVendaVendaBruta",
-      "contratoVendaTaxaConversao",
-      "contratoVendaDeducoes",
       "contratoVendaPercVendaParcial",
     ].includes(colId)
   ) {
@@ -495,12 +486,6 @@ export async function gravarCelula(
         return;
       case "contratoVendaVendaBruta":
         await patchFinVenda(cid, "vendaBruta", dec(value));
-        return;
-      case "contratoVendaTaxaConversao":
-        await patchFinVenda(cid, "taxaConversao", dec(value));
-        return;
-      case "contratoVendaDeducoes":
-        await patchFinVenda(cid, "deducoes", dec(value));
         return;
       case "contratoVendaPercVendaParcial":
         await patchFinVenda(cid, "percentualSobreVendaParcial", dec(value));
@@ -548,13 +533,10 @@ export async function gravarCelula(
     return patchReexibicaoFields(raw.produtoId, raw.reexibicaoId, patch);
   }
 
-  // ── REEXIBIÇÃO (campos sem par do lado da venda) ─────────────────────────
-  if (["dataReexibicao", "capitulosReexibidos"].includes(colId)) {
+  // ── REEXIBIÇÃO (campo sem par do lado da venda) ──────────────────────────
+  // Capítulos reexibidos era daqui até a 1.2.4; é do conexo (acima).
+  if (colId === "dataReexibicao") {
     if (!raw.reexibicaoId) return;
-    const patch =
-      colId === "dataReexibicao"
-        ? { data: value }
-        : { capitulosReexibidos: num(value) ?? undefined };
-    return patchReexibicaoFields(raw.produtoId, raw.reexibicaoId, patch);
+    return patchReexibicaoFields(raw.produtoId, raw.reexibicaoId, { data: value });
   }
 }

@@ -37,8 +37,9 @@ import { decimalDaPlanilha, fracaoDePercentual, parseNumberBR, parseDateISO } fr
 import { atribuirDecimal, COLUNAS_DECIMAL, lerDecimal, paramDecimal } from "@/lib/decimal-sql";
 import { mapConsiderar } from "./import-apply";
 import { customFieldsPatchDeCelulas, tiposDeColunasDeUsuario } from "./import-conexos";
-import { calcValorBruto, calcValorLiquido } from "@/lib/contratos/types";
+import { calcValorBruto } from "@/lib/contratos/types";
 import { mesmoValorImportado } from "./import-mesmo-valor";
+import { COLS_TROCA } from "./troca-participante-entradas";
 
 type Alvo =
   | "conexo"
@@ -117,6 +118,13 @@ export const CAMPOS: Record<string, Campo> = {
   // mesma convenção da inclusão (`import-xlsx.ts`), da exportação e da grade;
   // o banco guarda a fração. Da 1.1.5 à 1.1.11 a planilha trazia a fração.
   variacao: { alvo: "conexo", coluna: "variacao", tipo: "numero", fracao: true },
+  // Do CONEXO desde a 1.3.0 (migração 036): eram do produto, do contrato de
+  // venda e da reexibição, e a linha mudava o valor de todos os conexos do
+  // cadastro. Agora muda só a sua.
+  totalPagoElenco: { alvo: "conexo", coluna: "total_pago_aplicacao_elenco", tipo: "numero" },
+  contratoVendaTaxaConversao: { alvo: "conexo", coluna: "taxa_conversao", tipo: "numero" },
+  contratoVendaDeducoes: { alvo: "conexo", coluna: "deducoes", tipo: "numero" },
+  capitulosReexibidos: { alvo: "conexo", coluna: "capitulos_reexibidos", tipo: "numero" },
   funcao: { alvo: "conexo", coluna: "funcao_id", tipo: "lookup", mapa: "funcao" },
   origemDespesa: {
     alvo: "conexo",
@@ -141,7 +149,6 @@ export const CAMPOS: Record<string, Campo> = {
   // ── PRODUTO ───────────────────────────────────────────────────────────────
   produto: { alvo: "produto", coluna: "titulo", tipo: "texto" },
   numeroCapitulos: { alvo: "produto", coluna: "numero_capitulos", tipo: "numero" },
-  totalPagoElenco: { alvo: "produto", coluna: "total_pago_elenco", tipo: "numero" },
   dataInicioGravacao: { alvo: "produto", coluna: "data_inicio_gravacao", tipo: "data" },
   dataFimGravacao: { alvo: "produto", coluna: "data_fim_gravacao", tipo: "data" },
   dataInicioExibicao: { alvo: "produto", coluna: "data_inicio_exibicao", tipo: "data" },
@@ -200,21 +207,25 @@ export const CAMPOS: Record<string, Campo> = {
 
   // ── REEXIBIÇÃO (sem par do lado da venda) ─────────────────────────────────
   dataReexibicao: { alvo: "reexibicao", coluna: "data", tipo: "data" },
-  capitulosReexibidos: { alvo: "reexibicao", coluna: "capitulos_reexibidos", tipo: "numero" },
 
   // ── PESSOA ────────────────────────────────────────────────────────────────
-  participante: { alvo: "pessoa", coluna: "nome", tipo: "texto" },
+  // `participante` SAIU daqui na 1.3.0. Era `pessoas.nome`: a linha RENOMEAVA a
+  // pessoa no cadastro, e a mudança valia para todos os conexos dela, em todas
+  // as obras. Agora é a TROCA do participante deste conexo — ver
+  // `trocaDoParticipante`, adiante. O alvo "pessoa" continua em `DESTINOS` para
+  // o desfazer de cargas antigas.
 };
 
 /**
  * O financeiro do contrato NÃO cabe em campo→coluna: os valores gravados
  * dependem dos ATUAIS (o cadastro monta o objeto inteiro e reescreve todas as
- * colunas do bloco) e, na venda, de um recálculo. Ficam fora de `CAMPOS`.
+ * colunas do bloco) e, na venda, do valor bruto. Ficam fora de `CAMPOS`.
+ *
+ * Taxa de conversão e Deduções saíram daqui na 1.3.0: são do conexo, em
+ * `CAMPOS`.
  */
 export const FIN_VENDA = {
   contratoVendaVendaBruta: "vendaBruta",
-  contratoVendaTaxaConversao: "taxaConversao",
-  contratoVendaDeducoes: "deducoes",
   contratoVendaPercVendaParcial: "percVendaParcial",
 } as const;
 
@@ -246,12 +257,23 @@ export const PCT_DO_CONEXO = {
 /** "Considerar função" não é campo do conexo: reclassifica o CADASTRO da função. */
 const COL_CONSIDERAR = "considerarFuncao";
 
+/**
+ * "Participante" (1.3.0) não é campo de cadastro: troca a PESSOA do conexo. A
+ * pessoa da linha já vem resolvida pela etapa de pessoas (`r_pessoa_id`, pelo
+ * documento ou pelo nome — e criada, se não existia).
+ *
+ * Decisão do Rafael (25/10/2026):
+ *   - conexo que já teve o participante trocado mantém o do sistema — a troca
+ *     registrada vale, e a linha vira só um aviso;
+ *   - conexo nunca trocado troca a pessoa só nele, com motivo "importação" e o
+ *     nome do arquivo. O cadastro de ninguém muda.
+ */
+const COL_PARTICIPANTE = "participante";
+
 /** Estado financeiro corrente de um contrato (base do merge, como no cadastro). */
 interface EstadoContrato {
   moedaId: string | null;
   vendaBruta: number | null;
-  taxaConversao: number | null;
-  deducoes: number | null;
   percVenda: number | null;
   percVendaParcial: number | null;
   percReex: number | null;
@@ -344,14 +366,12 @@ export async function aplicarAtualizacoes(
     const [r] = await query<{
       moeda_id: string | null;
       venda_bruta: number | null;
-      taxa_conversao: number | null;
-      deducoes: number | null;
       percentual_sobre_venda: number | null;
       percentual_sobre_venda_parcial: number | null;
       percentual_sobre_reexibicao: number | null;
       percentual_sobre_reexibicao_parcial: number | null;
     }>(
-      `select moeda_id, venda_bruta, taxa_conversao, deducoes,
+      `select moeda_id, venda_bruta,
               percentual_sobre_venda, percentual_sobre_venda_parcial,
               percentual_sobre_reexibicao, percentual_sobre_reexibicao_parcial
          from contratos where id = @p0`,
@@ -361,8 +381,6 @@ export async function aplicarAtualizacoes(
     const est: EstadoContrato = {
       moedaId: r.moeda_id,
       vendaBruta: r.venda_bruta,
-      taxaConversao: r.taxa_conversao,
-      deducoes: r.deducoes,
       percVenda: r.percentual_sobre_venda,
       percVendaParcial: r.percentual_sobre_venda_parcial,
       percReex: r.percentual_sobre_reexibicao,
@@ -387,6 +405,14 @@ export async function aplicarAtualizacoes(
     }
     return cod.toUpperCase() === "BRL";
   };
+
+  // Quem fez e de que arquivo: vão para o histórico das trocas de participante.
+  const [carga] = await query<{
+    arquivo_nome: string | null;
+    usuario: string | null;
+    usuario_nome: string | null;
+  }>(`select arquivo_nome, usuario, usuario_nome from conexos_import where id = @p0`, [importId]);
+  const trocas: unknown[][] = [];
 
   const pendencias: unknown[][] = [];
   const alteracoes: unknown[][] = [];
@@ -418,8 +444,9 @@ export async function aplicarAtualizacoes(
       reexibicao_id: string | null;
       contrato_venda_id: string | null;
       origem: string | null;
+      r_pessoa_id: string | null;
     }>(
-      `select l.linha, l.conexo_id, l.celulas,
+      `select l.linha, l.conexo_id, l.celulas, l.r_pessoa_id,
               case when c.id is null then 0 else 1 end as existe,
               c.produto_id, c.contrato_id, c.pessoa_id, c.funcao_id,
               c.licenciamento_id, c.reexibicao_id, c.origem,
@@ -448,6 +475,21 @@ export async function aplicarAtualizacoes(
     );
     if (!linhasLote.length) break;
     await aoProgredir?.(offset + linhasLote.length);
+
+    // A troca mais recente de cada conexo do lote que já teve o participante
+    // trocado — é o que decide entre trocar e só avisar.
+    const jaTrocados = new Map(
+      (
+        await query<{ conexo_id: string; quando: string; motivo: string; nome: string | null }>(
+          `select t.conexo_id, convert(varchar(10), t.criado_em, 103) as quando, t.motivo, pn.nome
+             from (select conexo_id, max(id) as id from conexos_trocas_participante
+                    where conexo_id in (select value from openjson(@p0)) group by conexo_id) u
+             join conexos_trocas_participante t on t.id = u.id
+             left join pessoas pn on pn.id = t.pessoa_nova_id`,
+          [JSON.stringify(linhasLote.map((l) => l.conexo_id))],
+        )
+      ).map((t) => [t.conexo_id, t] as const),
+    );
 
     for (const l of linhasLote) {
       if (!l.existe) {
@@ -613,7 +655,7 @@ export async function aplicarAtualizacoes(
         gravar("conexo", def.coluna, doContrato != null && doContrato === Number(d) ? null : d);
       }
 
-      // Venda: os cinco campos exigem RECALCULAR bruto e líquido.
+      // Venda: a venda bruta exige RECALCULAR o valor bruto (só em Real).
       const editVenda: Partial<Record<(typeof FIN_VENDA)[keyof typeof FIN_VENDA], number>> = {};
       let temEditVenda = false;
       for (const [coluna, chave] of Object.entries(FIN_VENDA)) {
@@ -635,8 +677,6 @@ export async function aplicarAtualizacoes(
           // bruta está preenchida; sem ela, o bloco parte de zeros.
           const tinha = est.vendaBruta != null;
           const vendaBruta = editVenda.vendaBruta ?? (tinha ? (est.vendaBruta ?? 0) : 0);
-          const taxaConversao = editVenda.taxaConversao ?? (tinha ? (est.taxaConversao ?? 0) : 0);
-          const deducoes = editVenda.deducoes ?? (tinha ? (est.deducoes ?? 0) : 0);
           // O % sobre venda NÃO é mais editado aqui (virou exceção do conexo):
           // o contrato segue com o dele.
           const percVenda = tinha ? (est.percVenda ?? 0) : 0;
@@ -650,17 +690,13 @@ export async function aplicarAtualizacoes(
             ([col]) => col === "moeda_id",
           )?.[1] as string | undefined;
           const moedaId = moedaNova ?? est.moedaId;
-          const bruto = calcValorBruto(vendaBruta, taxaConversao, await ehBRL(moedaId));
-          const liquido = calcValorLiquido(bruto, deducoes);
+          const bruto = calcValorBruto(vendaBruta, await ehBRL(moedaId));
 
           // O que a planilha trouxe vai EXATO (texto); o que veio do estado
           // atual vai como número e a guarda de `atribuirDecimal` mantém o
-          // valor gravado. Bruto e líquido são conta, arredondada ao centavo.
+          // valor gravado. O bruto é conta (só em Real; vazio nas outras).
           gravar("contratoVenda", "venda_bruta", exato.vendaBruta ?? vendaBruta);
-          gravar("contratoVenda", "taxa_conversao", exato.taxaConversao ?? taxaConversao);
-          gravar("contratoVenda", "deducoes", exato.deducoes ?? deducoes);
-          gravar("contratoVenda", "valor_bruto_contrato", bruto);
-          gravar("contratoVenda", "valor_liquido_repasse", liquido);
+          gravar("contratoVenda", "valor_bruto_contrato", bruto ?? null);
           gravar("contratoVenda", "percentual_sobre_venda", percVenda);
           gravar(
             "contratoVenda",
@@ -670,8 +706,6 @@ export async function aplicarAtualizacoes(
 
           est.moedaId = moedaId;
           est.vendaBruta = vendaBruta;
-          est.taxaConversao = taxaConversao;
-          est.deducoes = deducoes;
           est.percVenda = percVenda;
           est.percVendaParcial = percVendaParcial ?? null;
         }
@@ -707,6 +741,39 @@ export async function aplicarAtualizacoes(
           } else {
             gravar("funcao", "extra", JSON.stringify({ considerar: valor }));
           }
+        }
+      }
+
+      // ── "Participante": troca da pessoa do conexo (1.3.0) ────────────────
+      // Ver `COL_PARTICIPANTE`. Sem pessoa resolvida (célula vazia) ou com a
+      // mesma pessoa de hoje, não há o que fazer.
+      const trocaDoParticipante =
+        (celulas[COL_PARTICIPANTE] ?? "").trim() && l.r_pessoa_id && l.r_pessoa_id !== l.pessoa_id
+          ? l.r_pessoa_id
+          : null;
+      if (trocaDoParticipante) {
+        const anterior = jaTrocados.get(l.conexo_id);
+        if (anterior) {
+          pendencia(
+            COL_PARTICIPANTE,
+            `Participante mantido: este conexo teve o participante trocado em ${anterior.quando} ` +
+              `para ${anterior.nome ?? "outra pessoa"}, e a troca registrada vale. ` +
+              `A planilha traz "${(celulas[COL_PARTICIPANTE] ?? "").trim()}".`.slice(0, 400),
+          );
+        } else {
+          gravar("conexo", "pessoa_id", trocaDoParticipante);
+          trocas.push([
+            l.conexo_id,
+            l.pessoa_id,
+            trocaDoParticipante,
+            "IMPORTACAO",
+            (carga?.arquivo_nome ?? "").slice(0, 500) || null,
+            "IMPORTACAO",
+            null,
+            importId,
+            carga?.usuario ?? "importacao",
+            carga?.usuario_nome ?? null,
+          ]);
         }
       }
 
@@ -867,6 +934,10 @@ export async function aplicarAtualizacoes(
       COLS_ALTERACAO,
       alteracoes.slice(i, i + 20_000),
     );
+  // Histórico das trocas de participante, com o `import_id`: o desfazer da
+  // carga devolve a pessoa (pelo rastro acima) e apaga estas linhas.
+  for (let i = 0; i < trocas.length; i += 20_000)
+    await bulkInsertRows("conexos_trocas_participante", COLS_TROCA, trocas.slice(i, i + 20_000));
 
   return {
     linhas,
@@ -928,6 +999,9 @@ export async function desfazerAtualizacoes(
       order by tabela, registro_id`,
     [importId],
   );
+  // As trocas de participante que a carga fez (1.3.0): a pessoa volta pelo
+  // rastro, logo abaixo; a linha do histórico deixa de ter razão de existir.
+  await execute(`delete from conexos_trocas_participante where import_id = @p0`, [importId]);
   if (!rastro.length) return { registros: 0, campos: 0 };
 
   // Um UPDATE por registro, com todos os campos dele de uma vez.

@@ -11,7 +11,7 @@
  * Em memória fica só o mapa de contratos (milhares), nunca as linhas.
  */
 import { bulkInsertRows, execute, query, queryOne, type BulkColumn } from "@/db/client";
-import { calcValorBruto, calcValorLiquido } from "@/lib/contratos/types";
+import { calcValorBruto } from "@/lib/contratos/types";
 import { decimalDaPlanilha, parseDateISO } from "./import";
 import type { Decimal } from "@/lib/decimal";
 import { gravarMapa, valoresDistintosDeLookup } from "./import-resolver";
@@ -45,10 +45,7 @@ const COLS_CONTRATO: BulkColumn[] = [
   { name: "moeda_id", type: "nvarchar", nullable: false },
   { name: "pais_origem_id", type: "nvarchar" },
   { name: "venda_bruta", type: "float" },
-  { name: "taxa_conversao", type: "float" },
-  { name: "deducoes", type: "float" },
   { name: "valor_bruto_contrato", type: "float" },
-  { name: "valor_liquido_repasse", type: "float" },
   { name: "percentual_sobre_venda", type: "float" },
   { name: "percentual_sobre_venda_parcial", type: "float" },
   { name: "percentual_sobre_reexibicao", type: "float" },
@@ -70,8 +67,8 @@ type TipoContrato = "SERVICOS_ARTISTICOS" | "VENDA";
 /** Contrato em construção — campos achatados como as colunas da tabela. */
 /**
  * Número do financeiro: TEXTO decimal exato quando veio da planilha (é o que
- * vai para o DECIMAL(28,10) sem perder dígito), `number` quando é conta (bruto
- * e líquido) ou o zero de partida.
+ * vai para o DECIMAL(28,10) sem perder dígito), `number` quando é conta (o
+ * bruto) ou o zero de partida.
  */
 type Numero = number | Decimal;
 
@@ -94,10 +91,9 @@ interface ContratoNovo {
   paisId?: string;
   temFinanceiroVenda: boolean;
   vendaBruta?: Numero;
-  taxaConversao?: Numero;
-  deducoes?: Numero;
+  // Taxa de conversão e Deduções são de cada conexo desde a 1.3.0
+  // (`import-conexos.ts`); o contrato não as guarda mais.
   valorBruto?: Numero;
-  valorLiquido?: Numero;
   percVenda?: Numero;
   percVendaParcial?: Numero;
   temFinanceiroServicos: boolean;
@@ -272,10 +268,7 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
     if (extra.temFinanceiroVenda && !alvo.temFinanceiroVenda) {
       alvo.temFinanceiroVenda = true;
       alvo.vendaBruta = extra.vendaBruta;
-      alvo.taxaConversao = extra.taxaConversao;
-      alvo.deducoes = extra.deducoes;
       alvo.valorBruto = extra.valorBruto;
-      alvo.valorLiquido = extra.valorLiquido;
       alvo.percVenda = extra.percVenda;
       alvo.percVendaParcial = extra.percVendaParcial;
     }
@@ -342,13 +335,7 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
           p: ex.paisId ?? "",
           ir: ex.indiceId ?? "",
           fv: extra.temFinanceiroVenda
-            ? [
-                extra.vendaBruta,
-                extra.taxaConversao,
-                extra.deducoes,
-                extra.percVenda,
-                extra.percVendaParcial,
-              ]
+            ? [extra.vendaBruta, extra.percVenda, extra.percVendaParcial]
             : null,
           fs: extra.temFinanceiroServicos ? [extra.percReex, extra.percReexParcial] : null,
         })
@@ -405,10 +392,7 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
         paisId: ex.paisId,
         temFinanceiroVenda: extra.temFinanceiroVenda ?? false,
         vendaBruta: extra.vendaBruta,
-        taxaConversao: extra.taxaConversao,
-        deducoes: extra.deducoes,
         valorBruto: extra.valorBruto,
-        valorLiquido: extra.valorLiquido,
         percVenda: extra.percVenda,
         percVendaParcial: extra.percVendaParcial,
         temFinanceiroServicos: extra.temFinanceiroServicos ?? false,
@@ -485,27 +469,22 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
 
       // Venda
       const exV = comuns(c, "contratoVenda", contratadaId);
+      // Taxa de conversão e Deduções da linha vão para o CONEXO (1.3.0).
       const vb = num(c.contratoVendaVendaBruta);
-      const tc = num(c.contratoVendaTaxaConversao);
-      const ded = num(c.contratoVendaDeducoes);
       const pv = num(c.contratoVendaPercVenda);
       const pvp = num(c.contratoVendaPercVendaParcial);
       let extraVenda: Partial<ContratoNovo> = {
         instrumento: c.contratoVendaInstrumento,
         suseLicenciamento: c.contratoVendaNumeroSUse,
       };
-      if ([vb, tc, ded, pv, pvp].some((x) => x != null)) {
+      if ([vb, pv, pvp].some((x) => x != null)) {
         const nomeMoeda = (c.moeda ?? "").trim().toLowerCase();
         const isBRL = nomeMoeda === "brl" || nomeMoeda.includes("real");
-        const bruto = calcValorBruto(Number(vb ?? 0), Number(tc ?? 0), isBRL);
         extraVenda = {
           ...extraVenda,
           temFinanceiroVenda: true,
           vendaBruta: vb ?? 0,
-          taxaConversao: tc ?? 0,
-          deducoes: ded ?? 0,
-          valorBruto: bruto,
-          valorLiquido: calcValorLiquido(bruto, Number(ded ?? 0)),
+          valorBruto: calcValorBruto(Number(vb ?? 0), isBRL),
           percVenda: pv ?? 0,
           percVendaParcial: pvp,
         };
@@ -532,10 +511,7 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
     c.moedaId,
     c.paisId ?? null,
     c.vendaBruta ?? null,
-    c.taxaConversao ?? null,
-    c.deducoes ?? null,
     c.valorBruto ?? null,
-    c.valorLiquido ?? null,
     c.percVenda ?? null,
     c.percVendaParcial ?? null,
     c.percReex ?? null,

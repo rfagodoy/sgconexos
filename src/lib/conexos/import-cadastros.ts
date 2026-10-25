@@ -14,6 +14,8 @@
  *
  * Os PERCENTUAIS não estão aqui: desde a 1.1.5 cada linha guarda o seu como
  * exceção do conexo, e o contrato não precisa se desdobrar por causa deles.
+ * Total pago ao elenco (da obra) e Taxa de conversão e Deduções (do
+ * licenciamento) saíram na 1.3.0 pelo mesmo motivo: são do conexo.
  */
 import { query } from "@/db/client";
 import { lerDecimal } from "@/lib/decimal-sql";
@@ -66,7 +68,6 @@ export const PRODUTO: CadastroCompartilhado = {
     { id: "dataFimGravacao", rotulo: "Gravação - Término", tipo: "data" },
     { id: "dataInicioExibicao", rotulo: "Exibição Original - Início", tipo: "data" },
     { id: "dataFimExibicao", rotulo: "Exibição Original - Término", tipo: "data" },
-    { id: "totalPagoElenco", rotulo: "Total pago ao elenco", tipo: "decimal" },
   ],
 };
 
@@ -104,8 +105,6 @@ export const CONTRATO_VENDA: CadastroCompartilhado = {
     { id: "contratoVendaPais", rotulo: "País de origem", tipo: "nome" },
     { id: "contratoVendaObservacoes", rotulo: "Observações do contrato", tipo: "texto" },
     { id: "contratoVendaVendaBruta", rotulo: "Venda bruta", tipo: "decimal" },
-    { id: "contratoVendaTaxaConversao", rotulo: "Taxa de conversão", tipo: "decimal" },
-    { id: "contratoVendaDeducoes", rotulo: "Deduções", tipo: "decimal" },
     { id: "contratoVendaPercVendaParcial", rotulo: "% sobre venda parcial", tipo: "decimal" },
   ],
 };
@@ -285,8 +284,7 @@ export async function existentesDe(
       `select pr.id, lower(ltrim(rtrim(pr.titulo))) as chave, tob.nome as tipoObra,
               ${lerDecimal("pr.numero_capitulos")} as numeroCapitulos,
               pr.data_inicio_gravacao as dataInicioGravacao, pr.data_fim_gravacao as dataFimGravacao,
-              pr.data_inicio_exibicao as dataInicioExibicao, pr.data_fim_exibicao as dataFimExibicao,
-              ${lerDecimal("pr.total_pago_elenco")} as totalPagoElenco
+              pr.data_inicio_exibicao as dataInicioExibicao, pr.data_fim_exibicao as dataFimExibicao
          from produtos pr
          left join tipos_obra tob on tob.id = pr.tipo_obra_id
         where lower(ltrim(rtrim(pr.titulo))) in (
@@ -323,8 +321,6 @@ export async function existentesDe(
             mo.nome as moeda,
             ${parte("CONTRATANTE", "pe.nome")} as contratante,
             ${lerDecimal("c.venda_bruta")} as contratoVendaVendaBruta,
-            ${lerDecimal("c.taxa_conversao")} as contratoVendaTaxaConversao,
-            ${lerDecimal("c.deducoes")} as contratoVendaDeducoes,
             ${lerDecimal("c.percentual_sobre_venda_parcial")} as contratoVendaPercVendaParcial
        from contratos c
        left join indices_reajuste ir on ir.id = c.indice_reajuste_id

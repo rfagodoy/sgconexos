@@ -153,10 +153,9 @@ CREATE TABLE contratos (
   moeda_id                            NVARCHAR(150)  NOT NULL,
   pais_origem_id                      NVARCHAR(150)  NULL,
   venda_bruta                         DECIMAL(28,10) NULL,
-  taxa_conversao                      DECIMAL(28,10) NULL,
-  deducoes                            DECIMAL(28,10) NULL,
+  -- Só em contrato em Real (= venda bruta). Taxa de conversão e Deduções são
+  -- do CONEXO desde a 1.3.0 (migração 036).
   valor_bruto_contrato                DECIMAL(28,10) NULL,
-  valor_liquido_repasse               DECIMAL(28,10) NULL,
   percentual_sobre_venda              DECIMAL(28,10) NULL,
   percentual_sobre_venda_parcial      DECIMAL(28,10) NULL,
   percentual_sobre_reexibicao         DECIMAL(28,10) NULL,
@@ -195,8 +194,7 @@ CREATE TABLE produtos (
   data_fim_gravacao    NVARCHAR(100)  NOT NULL,
   data_inicio_exibicao NVARCHAR(100)  NOT NULL,
   data_fim_exibicao    NVARCHAR(100)  NOT NULL,
-  total_pago_elenco    DECIMAL(28,10)          NULL,
-  status               NVARCHAR(150)  NOT NULL CONSTRAINT df_produtos_status DEFAULT 'RASCUNHO',
+  status              NVARCHAR(150)  NOT NULL CONSTRAINT df_produtos_status DEFAULT 'RASCUNHO',
   criado_em            DATETIMEOFFSET NOT NULL CONSTRAINT df_produtos_criado  DEFAULT SYSDATETIMEOFFSET(),
   atualizado_em        DATETIMEOFFSET NOT NULL CONSTRAINT df_produtos_atualiz DEFAULT SYSDATETIMEOFFSET(),
   CONSTRAINT fk_produtos_tipo_obra FOREIGN KEY (tipo_obra_id) REFERENCES tipos_obra (id)
@@ -246,8 +244,7 @@ CREATE TABLE reexibicoes (
   orcamento_id         NVARCHAR(150) NULL,
   ordem                NVARCHAR(150) NULL,
   data_base            NVARCHAR(100) NULL,
-  capitulos_reexibidos DECIMAL(18,9) NULL,
-  canal                NVARCHAR(450) NULL,
+  canal               NVARCHAR(450) NULL,
   horario              NVARCHAR(100) NULL,
   observacoes          NVARCHAR(MAX) NULL,
   CONSTRAINT fk_reex_produto   FOREIGN KEY (produto_id)   REFERENCES produtos (id) ON DELETE CASCADE,
@@ -302,7 +299,12 @@ CREATE TABLE conexos (
   media_ultimas_12                          DECIMAL(28,10) NULL,
   valor_retribuicao_mensal                  DECIMAL(28,10) NULL,
   total_pago_aplicacao                      DECIMAL(28,10) NULL,
+  -- "Total pago ao elenco" do conexo (era do produto até a 1.2.4).
   total_pago_aplicacao_elenco               DECIMAL(28,10) NULL,
+  -- Insumos do RF007 que eram do contrato de venda / da reexibição até a 1.2.4.
+  taxa_conversao                            DECIMAL(28,10) NULL,
+  deducoes                                  DECIMAL(28,10) NULL,
+  capitulos_reexibidos                      DECIMAL(28,10) NULL,
   total_media_aplicacao_periodo             DECIMAL(28,10) NULL,
   aplicacao_inicio                          NVARCHAR(100) NULL,
   aplicacao_termino                         NVARCHAR(100) NULL,
@@ -777,5 +779,42 @@ CREATE TABLE usuarios_historico_status (
 );
 CREATE INDEX ix_usuarios_historico_status_usuario
   ON usuarios_historico_status (usuario_id, feito_em DESC);
+
+
+/* Troca do participante de UM conexo (cessão, herança, correção), sem mexer no
+   cadastro. Uma linha por conexo trocado; nunca editada. Ver migrations/037. */
+CREATE TABLE conexos_trocas_participante (
+  id                 BIGINT IDENTITY(1,1) NOT NULL CONSTRAINT pk_conexos_trocas_participante PRIMARY KEY,
+  conexo_id          NVARCHAR(150)  NOT NULL,
+  pessoa_anterior_id NVARCHAR(150)  NULL,
+  pessoa_nova_id     NVARCHAR(150)  NOT NULL,
+  motivo             NVARCHAR(30)   NOT NULL,  -- CESSAO | HERANCA | CORRECAO | OUTRO | IMPORTACAO
+  descricao          NVARCHAR(500)  NULL,
+  canal              NVARCHAR(20)   NOT NULL,  -- GRADE | IMPORTACAO | REGERACAO | REGRA
+  lote               NVARCHAR(60)   NULL,
+  import_id          NVARCHAR(150)  NULL,
+  usuario            NVARCHAR(150)  NOT NULL,
+  usuario_nome       NVARCHAR(300)  NULL,
+  criado_em          DATETIMEOFFSET NOT NULL CONSTRAINT df_conexos_trocas_criado DEFAULT SYSDATETIMEOFFSET()
+);
+CREATE INDEX ix_trocas_conexo ON conexos_trocas_participante (conexo_id, id);
+CREATE INDEX ix_trocas_import ON conexos_trocas_participante (import_id) WHERE import_id IS NOT NULL;
+
+/* "Vale também para os conexos futuros" de uma troca. Ver migrations/037. */
+CREATE TABLE regras_troca_participante (
+  id                 NVARCHAR(60)   NOT NULL CONSTRAINT pk_regras_troca_participante PRIMARY KEY,
+  produto_id         NVARCHAR(150)  NOT NULL,
+  pessoa_original_id NVARCHAR(150)  NOT NULL,
+  pessoa_nova_id     NVARCHAR(150)  NOT NULL,
+  motivo             NVARCHAR(30)   NOT NULL,
+  descricao          NVARCHAR(500)  NULL,
+  criado_por         NVARCHAR(150)  NOT NULL,
+  criado_por_nome    NVARCHAR(300)  NULL,
+  criado_em          DATETIMEOFFSET NOT NULL CONSTRAINT df_regras_troca_criado DEFAULT SYSDATETIMEOFFSET(),
+  encerrada_em       DATETIMEOFFSET NULL,
+  encerrada_por      NVARCHAR(150)  NULL
+);
+CREATE INDEX ix_regras_troca_produto ON regras_troca_participante (produto_id, pessoa_original_id)
+  WHERE encerrada_em IS NULL;
 
 COMMIT TRANSACTION;

@@ -41,6 +41,10 @@ const CAMPO_PARA_COLUNA: Record<string, string> = {
   aplicacaoInicio: "aplicacao_inicio",
   aplicacaoTermino: "aplicacao_termino",
   totalPagoAplicacaoElenco: "total_pago_aplicacao_elenco",
+  // Do conexo desde a 1.3.0 (eram do contrato de venda e da reexibição).
+  taxaConversao: "taxa_conversao",
+  deducoes: "deducoes",
+  capitulosReexibidos: "capitulos_reexibidos",
   // Exceção do conexo sobre o % do contrato (1.1.5). A coluna da planilha que
   // de fato traz o % por linha é a do contrato — ver `excecaoDePercentual`.
   percSobreVenda: "perc_sobre_venda",
@@ -123,6 +127,9 @@ const COLS_CONEXO: BulkColumn[] = [
   { name: "aplicacao_termino", type: "nvarchar" },
   { name: "total_pago_aplicacao", type: "float" },
   { name: "total_pago_aplicacao_elenco", type: "float" },
+  { name: "taxa_conversao", type: "float" },
+  { name: "deducoes", type: "float" },
+  { name: "capitulos_reexibidos", type: "float" },
   { name: "total_media_aplicacao_periodo", type: "float" },
   { name: "base_calculo", type: "float" },
   { name: "media_criacao_direcao", type: "float" },

@@ -17,6 +17,8 @@ import {
   Users,
   X,
   Calculator,
+  ArrowLeftRight,
+  History,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
@@ -96,6 +98,11 @@ import {
   type FilterValue,
 } from "@/components/conexos/data-table";
 import { RateioHerdeirosDialog } from "@/components/conexos/manual-actions";
+import {
+  HistoricoParticipanteDialog,
+  TrocarParticipanteDialog,
+  type PedidoTroca,
+} from "@/components/conexos/trocar-participante";
 import { ColumnsManagerButton, type NativeColumnMeta } from "@/components/conexos/columns-manager";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
@@ -196,7 +203,7 @@ const STORAGE_VISAO_ATUAL = "conexos:visao-atual:v1";
 const SEM_OCULTAS: string[] = [];
 
 // Colunas calculadas (RF007) — recebem o ícone de calculadora no cabeçalho
-// (mesmo indicador das colunas "Valor bruto"/"Valor líquido" do contrato).
+// (mesmo indicador da coluna "Valor bruto do contrato").
 const RF007_CALC_IDS = new Set([
   "origemUnificada",
   "tipoParticipacao",
@@ -222,9 +229,9 @@ const RF007_CALC_IDS = new Set([
 // ─── ROTA ────────────────────────────────────────────────────────────────────
 
 /**
- * Célula de percentual com EXCEÇÃO do conexo: o valor efetivo com a mesma
- * marca âmbar do "Total pago ao elenco", e a dica dizendo o que o contrato tem
- * e como voltar a seguir o contrato. Sem exceção, só o valor.
+ * Célula de percentual com EXCEÇÃO do conexo: o valor efetivo com uma marca
+ * âmbar, e a dica dizendo o que o contrato tem e como voltar a seguir o
+ * contrato. Sem exceção, só o valor.
  */
 function marcaExcecaoPct(
   efetivo: unknown,
@@ -397,7 +404,13 @@ function pessoaColumnDefs(
 ): ColumnDef<ConexoRow>[] {
   const get = (suffix: string) => (r: ConexoRow) =>
     (r as unknown as Record<string, string>)[`${prefix}${suffix}`] ?? "";
-  const aviso = `Altera o cadastro da pessoa (${label.toLowerCase()}) — vale para todos os conexos dela.`;
+  // 1.3.0: se quem recebe passou a ser OUTRA pessoa (cessão, herança), o
+  // caminho é trocar o participante do conexo, não corrigir este cadastro.
+  const aviso =
+    `Altera o cadastro da pessoa (${label.toLowerCase()}) — vale para todos os conexos dela.` +
+    (prefix === "participante"
+      ? ' Se outra pessoa passou a receber neste conexo, use "Trocar participante…".'
+      : "");
   const cols: ColumnDef<ConexoRow>[] = [
     {
       id: `${prefix}TipoCadastro`,
@@ -485,13 +498,14 @@ function ConexosPage() {
   // exige, além de editar conexos, a permissão que o SERVIDOR cobra em cada um.
   const podeEditarPessoa = canEditar && has("cadastros.pessoas.alterar");
   const podeEditarContrato = canEditar && has("contratos.alterar");
-  // Pessoas para escolher Cliente / Contratada / Interveniente na célula.
-  // Carregada só para quem pode trocar a parte — são ~2 mil nomes.
+  // Pessoas para escolher Cliente / Contratada / Interveniente — e, desde a
+  // 1.3.0, o Participante (troca só no conexo) — na célula. Carregada só para
+  // quem pode editar — são ~2 mil nomes.
   const [pessoasEscolha, setPessoasEscolha] = useState<
     { id: string; nome: string; documento: string }[]
   >([]);
   useEffect(() => {
-    if (!podeEditarContrato) return;
+    if (!canEditar) return;
     let vivo = true;
     listarPessoasParaEscolha()
       .then((l) => {
@@ -501,7 +515,7 @@ function ConexosPage() {
     return () => {
       vivo = false;
     };
-  }, [podeEditarContrato]);
+  }, [canEditar]);
   /**
    * Opções de pessoa para a lista da célula. O rótulo é o NOME, que é o que a
    * célula mostra; só quando dois cadastros têm o mesmo nome o documento entra
@@ -565,6 +579,9 @@ function ConexosPage() {
 
   // Diálogos
   const [rateioFor, setRateioFor] = useState<Conexo | null>(null);
+  // Troca do participante (1.3.0): pela célula ou pela seleção.
+  const [pedidoTroca, setPedidoTroca] = useState<PedidoTroca | null>(null);
+  const [historicoTrocaDe, setHistoricoTrocaDe] = useState<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [estornoDialogOpen, setEstornoDialogOpen] = useState(false);
   const [estornoMotivo, setEstornoMotivo] = useState("Estorno de pagamento a maior");
@@ -1031,29 +1048,9 @@ function ConexosPage() {
         type: "money",
         accessor: (r) => r.totalPagoElenco,
         width: 170,
+        // Do CONEXO desde a 1.3.0: cada linha tem o seu. Até a 1.2.4 era do
+        // produto, e a célula marcava quando a linha tinha uma exceção.
         editable: true,
-        // O atributo é do PRODUTO, mas o negócio precisa excepcionar um
-        // participante sem mexer nos demais. A célula mostra o valor efetivo e
-        // marca quando ele é próprio da linha, com a dica dizendo o que o
-        // produto tem e como voltar a herdar — sem a marca, duas linhas do
-        // mesmo produto com valores diferentes pareceriam erro do sistema.
-        render: (r) => {
-          const efetivo = defaultFormatter("money", r.totalPagoElenco);
-          if (r._raw.totalPagoAplicacaoElenco == null) return efetivo;
-          const doProduto = defaultFormatter("money", r.totalPagoElencoProduto);
-          return (
-            <span
-              className="inline-flex items-center gap-1.5"
-              title={`Exceção deste conexo. O produto tem ${doProduto}. Apague a célula para voltar a herdar.`}
-            >
-              <span
-                aria-hidden
-                className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500 dark:bg-amber-400"
-              />
-              {efetivo}
-            </span>
-          );
-        },
       },
       {
         id: "dataInicioGravacao",
@@ -1210,8 +1207,7 @@ function ConexosPage() {
         accessor: (r) => r.contratoSaPercReexibicao,
         width: 180,
         editable: true,
-        // Efetivo: exceção do conexo, senão o do contrato. A marca e a dica
-        // seguem o "Total pago ao elenco".
+        // Efetivo: exceção do conexo, senão o do contrato (ver `marcaExcecaoPct`).
         render: (r) =>
           marcaExcecaoPct(
             r.contratoSaPercReexibicao,
@@ -1226,8 +1222,7 @@ function ConexosPage() {
         accessor: (r) => r.contratoSaPercReexibicaoParcial,
         width: 210,
         editable: true,
-        // Efetivo: exceção do conexo, senão o do contrato. A marca e a dica
-        // seguem o "Total pago ao elenco".
+        // Efetivo: exceção do conexo, senão o do contrato (ver `marcaExcecaoPct`).
         render: (r) =>
           marcaExcecaoPct(
             r.contratoSaPercReexibicaoParcial,
@@ -1252,7 +1247,41 @@ function ConexosPage() {
         accessor: (r) => r.participante,
         width: 200,
         sticky: true,
-        editable: true,
+        // 1.3.0: escolher outra pessoa TROCA o participante só deste conexo
+        // (cessão, herança, correção) — `onCellEdit` abre o diálogo do motivo.
+        // Até a 1.2.4, digitar aqui renomeava a pessoa no cadastro, em todos
+        // os conexos dela.
+        ...(canEditar
+          ? {
+              editable: true,
+              editOptions: opcoesPessoa,
+              foraDoDesfazer: true,
+              avisoEdicao:
+                "Troca o participante só deste conexo — o sistema pede o motivo antes de gravar.",
+            }
+          : {}),
+        render: (r) =>
+          r.participanteOriginal && r.participanteOriginal !== r.participante ? (
+            <span
+              className="inline-flex items-center gap-1.5"
+              title={`Participante trocado. Original: ${r.participanteOriginal}.`}
+            >
+              {r.participante}
+              <span className="rounded-full bg-amber-100 px-1.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">
+                trocado
+              </span>
+            </span>
+          ) : (
+            r.participante
+          ),
+      },
+      {
+        id: "participanteOriginal",
+        header: "Participante original",
+        type: "text",
+        accessor: (r) => r.participanteOriginal,
+        width: 200,
+        tooltip: "Quem era o participante antes da primeira troca deste conexo.",
       },
       {
         id: "funcao",
@@ -1342,6 +1371,9 @@ function ConexosPage() {
         width: 150,
         editable: true,
       },
+      // Taxa de conversão e Deduções são do CONEXO desde a 1.3.0: cada linha
+      // tem a sua, e editar a célula muda só a linha. Ficaram aqui, junto da
+      // Venda bruta, porque é com ela que se leem; os ids são os de antes.
       {
         id: "contratoVendaTaxaConversao",
         header: "Taxa de conversão",
@@ -1365,16 +1397,9 @@ function ConexosPage() {
         accessor: (r) => r.contratoVendaValorBruto,
         width: 190,
         computed: true,
-        tooltip: "Campo calculado pelo sistema: Venda bruta × (BRL ? 1 : Taxa de conversão).",
-      },
-      {
-        id: "contratoVendaValorLiquido",
-        header: "Valor líquido (Repasse)",
-        type: "money",
-        accessor: (r) => r.contratoVendaValorLiquido,
-        width: 190,
-        computed: true,
-        tooltip: "Campo calculado pelo sistema: Valor bruto do contrato − Deduções.",
+        tooltip:
+          "Campo calculado pelo sistema, só em contrato em Real: igual à Venda bruta. " +
+          "Nas outras moedas fica vazio — a taxa de conversão é de cada conexo.",
       },
       {
         id: "contratoVendaPercVenda",
@@ -1383,8 +1408,7 @@ function ConexosPage() {
         accessor: (r) => r.contratoVendaPercVenda,
         width: 150,
         editable: true,
-        // Efetivo: exceção do conexo, senão o do contrato. A marca e a dica
-        // seguem o "Total pago ao elenco".
+        // Efetivo: exceção do conexo, senão o do contrato (ver `marcaExcecaoPct`).
         render: (r) =>
           marcaExcecaoPct(r.contratoVendaPercVenda, r._raw.percSobreVenda, r.percDoContrato?.venda),
       },
@@ -1452,6 +1476,8 @@ function ConexosPage() {
         editable: true,
       },
       {
+        // Do CONEXO desde a 1.3.0 (era da reexibição, igual para todos os
+        // conexos dela). Fica aqui, junto da Data da reexibição.
         id: "capitulosReexibidos",
         header: "Capítulos reexibidos",
         type: "number",
@@ -1738,6 +1764,7 @@ function ConexosPage() {
     tiposSol,
     podeEditarPessoa,
     podeEditarContrato,
+    canEditar,
     opcoesPessoa,
   ]);
 
@@ -1758,10 +1785,14 @@ function ConexosPage() {
   // A regex de cada entidade deve incluir todos os ids de colunas daquela entidade.
   // Atualizar aqui sempre que adicionar novas colunas.
   //
+  // Total pago ao elenco, Taxa de conversão, Deduções e Capítulos reexibidos
+  // são do próprio conexo desde a 1.3.0 e caem em MANUTENCAO_CONEXOS — os ids
+  // continuam os de quando eram de produto, contrato e reexibição.
+  //
   const nativeMeta = useMemo<NativeColumnMeta[]>(() => {
     const ENTIDADE_BY_PREFIX: Array<[RegExp, EntidadeVinculada]> = [
       [
-        /^(produto|tipoObra|numeroCapitulos|totalPagoElenco|dataInicioGravacao|dataFimGravacao|dataInicioExibicao|dataFimExibicao)$/,
+        /^(produto|tipoObra|numeroCapitulos|dataInicioGravacao|dataFimGravacao|dataInicioExibicao|dataFimExibicao)$/,
         "PRODUTO",
       ],
       [
@@ -1771,10 +1802,10 @@ function ConexosPage() {
       [/^(participante)$/, "PESSOA"],
       [/^(funcao|considerarFuncao|papel)$/, "ELENCO"],
       [
-        /^(contratoVendaInstrumento|contratoVendaNumeroSUse|contratoVendaTipo|contratoVendaInicioVigencia|contratoVendaTerminoVigencia|contratoVendaPais|moeda|contratoVendaVendaBruta|contratoVendaTaxaConversao|contratoVendaDeducoes|contratoVendaValorBruto|contratoVendaValorLiquido|contratoVendaPercVenda|contratoVendaPercVendaParcial|contratoVendaObservacoes|orcamento|ordem|dataBase|observacoes)$/,
+        /^(contratoVendaInstrumento|contratoVendaNumeroSUse|contratoVendaTipo|contratoVendaInicioVigencia|contratoVendaTerminoVigencia|contratoVendaPais|moeda|contratoVendaVendaBruta|contratoVendaValorBruto|contratoVendaPercVenda|contratoVendaPercVendaParcial|contratoVendaObservacoes|orcamento|ordem|dataBase|observacoes)$/,
         "LICENCIAMENTO",
       ],
-      [/^(dataReexibicao|capitulosReexibidos)$/, "REEXIBICAO"],
+      [/^(dataReexibicao)$/, "REEXIBICAO"],
     ];
     const TYPE_MAP: Record<string, CampoTipo> = {
       text: "texto",
@@ -2178,12 +2209,34 @@ function ConexosPage() {
 
   // Gravação de célula: `gravar-celula.ts` (o quê vai para onde) e
   // `use-edicao-celula.ts` (uma ou várias células, conflito, recarga) — 1.2, #30.
-  const { onCellEdit, onCellsEdit } = useEdicaoCelula({
+  const edicaoCelula = useEdicaoCelula({
     rows,
     contexto: { moedas, colunasUsuario: columnsCfg.custom },
     buscarLinhasPorId,
     scheduleRefetch,
   });
+  /**
+   * A célula "Participante" (1.3.0) não grava: abre a troca, que pede o motivo
+   * e vale só para o conexo. Colar ou desfazer nela não troca ninguém — a
+   * troca precisa do motivo, e por isso passa pelo diálogo.
+   */
+  const onCellEdit = async (rowId: string, colId: string, value: string) => {
+    if (colId !== "participante") return edicaoCelula.onCellEdit(rowId, colId, value);
+    if (!value) return;
+    setPedidoTroca({
+      conexoIds: [rowId],
+      pessoaId: value,
+      pessoaNome: pessoasEscolha.find((p) => p.id === value)?.nome,
+    });
+  };
+  const onCellsEdit = async (edits: { rowId: string; colId: string; value: string }[]) => {
+    const resto = edits.filter((e) => e.colId !== "participante");
+    if (resto.length < edits.length)
+      toast.info(
+        'O participante não é trocado por colar nem por desfazer: use "Trocar participante…".',
+      );
+    return resto.length ? edicaoCelula.onCellsEdit(resto) : { conflitos: 0 };
+  };
 
   /**
    * Valores da coluna para a lista do filtro (1.1.7), com a busca e os filtros
@@ -3614,6 +3667,25 @@ function ConexosPage() {
               >
                 <Users className="mr-1 h-4 w-4" /> Rateio herdeiros
               </Button>
+              {canEditar && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setPedidoTroca({ conexoIds: [...selected] })}
+                  title="Troca o participante só destes conexos (cessão, herança, correção)"
+                >
+                  <ArrowLeftRight className="mr-1 h-4 w-4" /> Trocar participante…
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={selected.size !== 1}
+                onClick={() => setHistoricoTrocaDe([...selected][0] ?? null)}
+                title="Trocas de participante deste conexo"
+              >
+                <History className="mr-1 h-4 w-4" /> Histórico do participante
+              </Button>
               <Button
                 size="sm"
                 variant="outline"
@@ -3711,6 +3783,17 @@ function ConexosPage() {
       {/* ── PAINÉIS E DIÁLOGOS ──────────────────────────────────────────────── */}
 
       <RateioHerdeirosDialog conexo={rateioFor} onClose={() => setRateioFor(null)} />
+
+      <TrocarParticipanteDialog
+        pedido={pedidoTroca}
+        onClose={() => setPedidoTroca(null)}
+        onTrocado={() => void scheduleRefetch()}
+      />
+      <HistoricoParticipanteDialog
+        conexoId={historicoTrocaDe}
+        podeEditar={canEditar}
+        onClose={() => setHistoricoTrocaDe(null)}
+      />
 
       {/* Confirmar exclusão */}
       <AlertDialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>

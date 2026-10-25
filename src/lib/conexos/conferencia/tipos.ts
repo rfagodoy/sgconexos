@@ -34,6 +34,13 @@ export const CALCULADAS_TEXTO: ReadonlySet<CalcId> = new Set([
   "tipoParticipacao",
 ]);
 
+/**
+ * As calculadas numéricas que NÃO são dinheiro. Comparadas nas 10 casas
+ * (`igualNumero`); as demais numéricas são R$, comparadas com tolerância de
+ * meio centavo (`igualReais`, 1.3.0).
+ */
+export const CALCULADAS_RAZAO: ReadonlySet<CalcId> = new Set(["percCalculado"]);
+
 /** Onde se corrige o motivo — vira o selo do cartão. */
 export type OndeCorrigir =
   /** O valor está assim desde a importação: corrigir na planilha e reimportar. */
@@ -93,10 +100,12 @@ export interface Motivo {
 /**
  * Insumos que a planilha de correção sabe preencher, e a coluna da grade (id
  * técnico da importação) de cada um: os do próprio conexo, que a importação
- * grava como atualização, e (1.2.3) os Capítulos reexibidos, que são da
- * REEXIBIÇÃO (ver `COMPARTILHADOS_PELA_PLANILHA`). Os de produto e de contrato
- * (capítulos do produto, percentuais do contrato, venda) continuam de fora
- * (decisão da 1.1.15).
+ * grava como atualização. Os de produto e de contrato (capítulos do produto,
+ * percentuais do contrato, venda bruta) continuam de fora (decisão da 1.1.15).
+ *
+ * 1.3.0: Total pago ao elenco, Taxa de conversão e Deduções entraram — passaram
+ * a ser do conexo (migração 036). Capítulos reexibidos já estava (1.2.3), mas
+ * como insumo da reexibição; agora é do conexo como os outros.
  */
 export const CORRIGIVEIS_PELA_PLANILHA: Readonly<Record<string, string>> = {
   variacao: "variacao",
@@ -105,6 +114,9 @@ export const CORRIGIVEIS_PELA_PLANILHA: Readonly<Record<string, string>> = {
   valorRetribuicaoMensal: "valorRetribuicaoMensal",
   situacaoNome: "situacao",
   capitulosReexibidos: "capitulosReexibidos",
+  totalPagoElenco: "totalPagoElenco",
+  taxaConversao: "contratoVendaTaxaConversao",
+  deducoes: "contratoVendaDeducoes",
 };
 
 /**
@@ -115,16 +127,15 @@ export const CORRIGIVEIS_PELA_PLANILHA: Readonly<Record<string, string>> = {
  * Por isso a planilha só troca (verde) quando o SharePoint é unânime para o
  * cadastro inteiro: todos os conexos dele estão entre os que diferem, todos
  * com o mesmo valor. Senão a célula vem em amarelo, para a pessoa decidir.
+ *
+ * ⚠️ VAZIO desde a 1.3.0: o único caso eram os Capítulos reexibidos, que
+ * passaram a ser do conexo (migração 036). O mecanismo continua — tela,
+ * planilha de correção e `decidirCompartilhado` — para o próximo insumo
+ * corrigível que for de um cadastro compartilhado.
  */
 export const COMPARTILHADOS_PELA_PLANILHA: Readonly<
   Record<string, { ligacao: "reexibicao_id"; cadastro: string; rotulo: string }>
-> = {
-  capitulosReexibidos: {
-    ligacao: "reexibicao_id",
-    cadastro: "reexibição",
-    rotulo: "Capítulos reexibidos",
-  },
-};
+> = {};
 
 /** Os insumos do motivo que mudam um cadastro compartilhado. */
 export const insumosCompartilhados = (m: { insumos?: readonly string[] }): string[] =>

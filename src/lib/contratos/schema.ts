@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { moedasStore } from "@/lib/lookups/stores";
 
 const dateString = z
   .string()
@@ -16,22 +15,15 @@ const valorMonetario = z
   .nonnegative("Valor não pode ser negativo")
   .max(9_999_999_999.99, "Valor excede o limite");
 
-const taxa = z
-  .number({ message: "Informe a taxa" })
-  .nonnegative("Taxa não pode ser negativa")
-  .max(999_999.9999, "Taxa excede o limite");
-
 const percentual = z
   .number({ message: "Informe o percentual" })
   .min(0, "Mínimo 0%")
   .max(100, "Máximo 100%");
 
+// Taxa de conversão e Deduções são de cada conexo desde a 1.3.0.
 const financeiroVendaSchema = z.object({
   vendaBruta: valorMonetario,
-  taxaConversao: taxa,
-  deducoes: valorMonetario,
-  valorBrutoContrato: z.number(),
-  valorLiquidoRepasse: z.number(),
+  valorBrutoContrato: z.number().optional(),
   percentualSobreVenda: percentual,
   percentualSobreVendaParcial: percentual.optional(),
 });
@@ -40,11 +32,6 @@ const financeiroServicosSchema = z.object({
   percentualSobreReexibicao: percentual,
   percentualSobreReexibicaoParcial: percentual.optional(),
 });
-
-function isBRLMoeda(moedaId: string): boolean {
-  const m = moedasStore.list().find((x) => x.id === moedaId);
-  return m?.codigo === "BRL";
-}
 
 export const contratoSchema = z
   .object({
@@ -110,17 +97,6 @@ export const contratoSchema = z
     path: ["financeiroVenda"],
     message: "Dados financeiros obrigatórios",
   })
-  // Taxa de conversão obrigatória > 0 quando moeda != BRL
-  .refine(
-    (d) =>
-      d.tipoContrato !== "VENDA" ||
-      isBRLMoeda(d.moedaId) ||
-      (d.financeiroVenda?.taxaConversao ?? 0) > 0,
-    {
-      path: ["financeiroVenda", "taxaConversao"],
-      message: "Taxa de conversão é obrigatória para moeda diferente de BRL",
-    },
-  )
   // Serviços artísticos exige bloco financeiro de serviços
   .refine((d) => d.tipoContrato !== "SERVICOS_ARTISTICOS" || !!d.financeiroServicos, {
     path: ["financeiroServicos"],
