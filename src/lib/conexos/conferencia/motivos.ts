@@ -113,7 +113,15 @@ export const LIMITE_ARREDONDAMENTO = 0.000001;
 
 export interface MotivoDoConexo {
   chave: string;
-  tipo: "insumo" | "combinacao" | "regra" | "funcao" | "arredondamento" | "nao_explicado";
+  tipo:
+    | "insumo"
+    | "combinacao"
+    | "regra"
+    | "funcao"
+    | "venda_sem_instrumento"
+    | "venda_bruta_sem_contrato"
+    | "arredondamento"
+    | "nao_explicado";
   insumos: (keyof CalculadosInput)[];
   padrao?: PadraoInsumo;
   regra?: string;
@@ -148,8 +156,20 @@ export interface ResultadoConexo {
  * que decidiu que o conexo difere.
  */
 function igualColuna(c: CalcId, a: unknown, b: unknown): boolean {
+  if (c === "origemUnificada") return igualTexto(contratoSemNumero(a), contratoSemNumero(b));
   if (CALCULADAS_TEXTO.has(c)) return igualTexto(a, b);
   return CALCULADAS_RAZAO.has(c) ? igualNumero(a, b) : igualReais(a, b);
+}
+
+/**
+ * A Origem Unificada de uma venda sem Instrumento de Licenciamento: o
+ * SharePoint escreve "…, Ctr. " (o instrumento em branco) e o sistema
+ * "…, Ctr. s/n" (`calculados.ts`). É a mesma coisa (1.4.0): sem isto os 62
+ * conexos de Sansão e Dalila da conferência de 25/10 continuariam diferentes
+ * mesmo depois de corrigidos, e caíam em "sem motivo".
+ */
+function contratoSemNumero(v: unknown): unknown {
+  return typeof v === "string" ? v.replace(/,\s*Ctr\.\s*$/i, ", Ctr. s/n") : v;
 }
 
 /**
@@ -235,6 +255,23 @@ function* gruposDe<T>(itens: readonly T[]): Generator<T[]> {
   if (ate < n) yield [...itens];
 }
 
+/** A chave do motivo "Venda sem Instrumento de Licenciamento" (1.4.0). */
+export const CHAVE_VENDA_SEM_INSTRUMENTO = "venda_sem_instrumento";
+
+/** A chave do motivo "Venda Bruta numa reexibição, sem contrato de venda" (1.4.0). */
+export const CHAVE_VENDA_BRUTA_SEM_CONTRATO = "venda_bruta_sem_contrato";
+
+/**
+ * O conexo é de venda, o SharePoint tem o cliente e a Venda Bruta, e o sistema
+ * não tem contrato de venda (nem instrumento, nem Venda Bruta).
+ */
+function vendaSemContrato(base: CalculadosInput, sp: Partial<CalculadosInput>): boolean {
+  if (normalizarTexto(base.origemDespesaNome) !== "VENDA") return false;
+  if (normalizarTexto(base.instrumentoLicenciamento) || comoNumero(base.vendaBruta) !== 0)
+    return false;
+  return comoNumero(sp.vendaBruta) !== 0 && !!normalizarTexto(sp.cliente);
+}
+
 /** Analisa um conexo: o que difere e por quê. */
 export function analisarConexo(e: ConexoParaConferir): ResultadoConexo {
   const difere = colunasQueDiferem(e.sistema.calc, e.sharepoint.calc, e.colunas);
@@ -280,6 +317,51 @@ export function analisarConexo(e: ConexoParaConferir): ResultadoConexo {
         insumos: ruido,
         padrao: "mais_casas",
         onde: "precisao",
+      },
+    };
+  }
+
+  // 0b. Venda SEM CONTRATO DE VENDA (1.4.0). O SharePoint tem a venda — o
+  //     cliente e a Venda Bruta — e o sistema não tem contrato nenhum: a linha
+  //     da carga veio sem Instrumento de Licenciamento, e sem ele a importação
+  //     não cria o contrato. Antes da troca de insumos de propósito: trocar a
+  //     Venda Bruta e o cliente às vezes fecha a conta, mas a correção é o
+  //     instrumento, não esses valores (na conferência de 25/10, 62 conexos de
+  //     Sansão e Dalila caíam em "sem motivo"). A Reexibição que traz Venda
+  //     Bruta sem cliente não entra aqui: não há contrato a criar.
+  if (vendaSemContrato(base, e.sharepoint.insumos)) {
+    return {
+      difere,
+      motivo: {
+        chave: CHAVE_VENDA_SEM_INSTRUMENTO,
+        tipo: "venda_sem_instrumento",
+        // O exemplo do cartão mostra a Venda Bruta: em branco no sistema.
+        insumos: ["vendaBruta"],
+        onde: "dados",
+      },
+    };
+  }
+
+  // 0c. REEXIBIÇÃO com Venda Bruta e sem contrato de venda (1.4.0). O
+  //     SharePoint calcula o Valor Bruto com ela; o sistema guarda a Venda
+  //     Bruta no contrato de venda, que a linha não tem. Só o Valor Bruto e o
+  //     Líquido mudam — o valor a pagar da reexibição é o mesmo. Antes caía em
+  //     "A Venda Bruta está em branco no sistema", com a orientação de
+  //     preenchê-la, o que não dá sem contrato (Reis, 194094 e 194095).
+  if (
+    normalizarTexto(base.origemDespesaNome) !== "VENDA" &&
+    !normalizarTexto(base.instrumentoLicenciamento) &&
+    comoNumero(base.vendaBruta) === 0 &&
+    comoNumero(e.sharepoint.insumos.vendaBruta) !== 0 &&
+    fecha(trocar(["vendaBruta", ...ruido]))
+  ) {
+    return {
+      difere,
+      motivo: {
+        chave: CHAVE_VENDA_BRUTA_SEM_CONTRATO,
+        tipo: "venda_bruta_sem_contrato",
+        insumos: ["vendaBruta"],
+        onde: "dados",
       },
     };
   }
@@ -394,7 +476,10 @@ export function analisarConexo(e: ConexoParaConferir): ResultadoConexo {
     motivo: {
       chave: "nao_explicado",
       tipo: "nao_explicado",
-      insumos: diferentes,
+      // Os que diferem de verdade primeiro: o exemplo do cartão mostra o
+      // primeiro, e um que só difere além da 10ª casa (a Variação, quase
+      // sempre) aparecia com os dois lados iguais na tela (1.4.0).
+      insumos: [...reais, ...ruido],
       onde: "analisar",
     },
   };
@@ -518,6 +603,38 @@ export function descreverMotivo(m: MotivoDoConexo, linhas: number): TextoMotivo 
           "da função em Cadastros › Funções: o sistema recalcula os conexos dela.",
         "Se só estes conexos são exceção, troque a função deles na grade de Conexos por uma " +
           `com o Considerar “${sp}”, ou corrija o cálculo no SharePoint.`,
+      ],
+    };
+  }
+  if (m.tipo === "venda_sem_instrumento") {
+    return {
+      titulo: "Venda sem Instrumento de Licenciamento",
+      explicacao:
+        `${qtd}. O SharePoint tem a venda (o cliente e a Venda Bruta), mas a linha da carga veio ` +
+        "sem Instrumento de Licenciamento: sem ele a importação não cria o contrato de venda, e o " +
+        "Valor Bruto fica zero.",
+      comoCorrigir: [
+        LISTA(linhas),
+        "Preencha o Instrumento de Licenciamento desses conexos (o número do contrato, ou “s/n”) " +
+          "na planilha da carga e importe de novo. A Carga corrigida faz isso.",
+        "Preencha também no SharePoint, para a próxima extração não trazer o mesmo erro.",
+      ],
+    };
+  }
+  if (m.tipo === "venda_bruta_sem_contrato") {
+    return {
+      titulo: "Venda Bruta numa reexibição, sem contrato de venda",
+      explicacao:
+        `${qtd}. São linhas de Reexibição em que o SharePoint tem Venda Bruta, mas não há contrato ` +
+        "de venda (a linha não tem Instrumento de Licenciamento). O sistema guarda a Venda Bruta no " +
+        "contrato de venda, então ela não entra. Só o Valor Bruto e o Valor Líquido mudam: o valor a " +
+        "pagar da reexibição é o mesmo nos dois lados.",
+      comoCorrigir: [
+        LISTA(linhas),
+        "Confira a Venda Bruta dessas linhas no SharePoint: numa reexibição ela normalmente fica em " +
+          "branco. Se está lá por engano, apague.",
+        "Se ela é mesmo de uma venda, preencha o Instrumento de Licenciamento na planilha da carga e " +
+          "no SharePoint, e importe de novo.",
       ],
     };
   }

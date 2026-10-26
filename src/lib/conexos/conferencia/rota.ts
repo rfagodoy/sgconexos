@@ -123,6 +123,26 @@ export async function responderConferencia(request: Request): Promise<Response |
   // o nome da 1.1.15 e cai na mesma planilha.
   if (request.method !== "GET" && request.method !== "POST")
     return texto(405, "Método não permitido.");
+  // A carga corrigida (1.4.0): já gerada e guardada; o download só a devolve.
+  const geracao = url.searchParams.get("geracao");
+  if (geracao) {
+    try {
+      const { arquivoDaGeracao } = await import("./carga-corrigida");
+      const a = await arquivoDaGeracao(geracao);
+      if (!a) return texto(404, "Planilha não encontrada, ou o teste dela não passou.");
+      return new Response(new Uint8Array(a.conteudo), {
+        headers: {
+          "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "content-length": String(a.conteudo.byteLength),
+          "content-disposition": `attachment; filename="carga-corrigida.xlsx"; filename*=UTF-8''${encodeURIComponent(a.nome)}`,
+          "cache-control": "no-store",
+        },
+      });
+    } catch (e) {
+      const { respostaDeFalha } = await import("@/lib/log");
+      return respostaDeFalha("Carga corrigida", e, sessao.login, "Erro ao baixar a planilha.");
+    }
+  }
   const id = url.searchParams.get("id") ?? "";
   const motivo = url.searchParams.get("motivo") || undefined;
   const modo = url.searchParams.get("modo");

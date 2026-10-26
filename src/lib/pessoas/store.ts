@@ -44,6 +44,33 @@ export function createPessoa(input: Omit<Pessoa, "id" | "criadoEm" | "atualizado
   return pessoa;
 }
 
+/**
+ * Cria e ESPERA o servidor gravar (1.4.0): a inclusão pela grade de Conexos
+ * usa a pessoa logo em seguida, na troca de participante, que precisa dela no
+ * banco. Falhou, a pessoa sai do cache e o erro sobe para quem chamou.
+ */
+export async function criarPessoaConfirmada(
+  input: Omit<Pessoa, "id" | "criadoEm" | "atualizadoEm">,
+): Promise<Pessoa> {
+  const now = new Date().toISOString();
+  const pessoa: Pessoa = {
+    ...input,
+    id: `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    criadoEm: now,
+    atualizadoEm: now,
+  };
+  cache.gravarLocal(pessoa);
+  try {
+    await upsertPessoa({ data: pessoa });
+    return pessoa;
+  } catch (e) {
+    cache.removerLocal(pessoa.id);
+    throw e;
+  } finally {
+    cache.listaMudou();
+  }
+}
+
 export function updatePessoa(id: string, patch: Partial<Pessoa>): Pessoa | undefined {
   const original = cache.obter(id);
   if (!original) {

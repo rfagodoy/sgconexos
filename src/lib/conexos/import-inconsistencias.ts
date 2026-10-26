@@ -1030,6 +1030,110 @@ async function celulasIlegiveis(
   return itens;
 }
 
+// ── Dados de contrato sem o contrato ──────────────────────────────────────
+
+/**
+ * Os campos que moram no CONTRATO, e a coluna que cria o contrato (1.4.0).
+ * Sem a chave a importação não cria o contrato, e esses valores da linha não
+ * têm onde ficar. Até a 1.3.2 eram descartados sem aviso: na carga de
+ * 21/10/2026, a Venda Bruta de 62 linhas de Sansão e Dalila (YSU TV) e de 2 de
+ * Reis. Os percentuais não entram: desde a 1.1.5 cada linha guarda o seu no
+ * conexo.
+ */
+const CONTRATO_SEM_CHAVE = [
+  {
+    id: "vendaSemInstrumento",
+    chave: "contratoVendaInstrumento",
+    contrato: "contrato de venda",
+    campos: [
+      "contratoVendaVendaBruta",
+      "contratante",
+      "contratoVendaNumeroSUse",
+      "contratoVendaPercVendaParcial",
+      "contratoVendaInicioVigencia",
+      "contratoVendaTerminoVigencia",
+      "contratoVendaPais",
+      "contratoVendaObservacoes",
+    ],
+    fazer:
+      "Se a linha é de uma venda, preencha o Instrumento de Licenciamento (o número do contrato, ou “s/n”). Se não é, apague esses valores.",
+  },
+  {
+    id: "saSemNumero",
+    chave: "numeroContrato",
+    contrato: "contrato de serviços artísticos",
+    campos: [
+      "numeroContratoSUse",
+      "contratoSaInicioVigencia",
+      "contratoSaTerminoVigencia",
+      "contratoSaIndice",
+      "contratoSaPais",
+      "contratoSaObservacoes",
+    ],
+    fazer:
+      "Preencha o número do contrato de serviços artísticos, ou apague esses valores se a linha não tem contrato.",
+  },
+] as const;
+
+async function dadosDeContratoSemChave(
+  importId: string,
+  rotulos: Map<string, string>,
+  marcador: Marcador,
+): Promise<Inconsistencia[]> {
+  const rotulo = (id: string) => rotulos.get(id) ?? id;
+  const cel = (c: string) => `ltrim(rtrim(isnull(json_value(l.celulas, '$.${c}'), '')))`;
+  const cheio = (c: string) => `(${cel(c)} <> '' and ${cel(c)} <> '0')`;
+  const itens: Inconsistencia[] = [];
+  for (const g of CONTRATO_SEM_CHAVE) {
+    const rows = await query<{ linha: number; campos: string }>(
+      // Sem `concat_ws`: o cliente pode estar no SQL Server 2016.
+      `select l.linha, ${g.campos.map((c) => `isnull(case when ${cheio(c)} then '${c},' end, '')`).join(" + ")} as campos
+         from conexos_import_linhas l
+        where l.import_id = @p0 and ${SQL_LINHA_DE_INCLUSAO} and ${cel(g.chave)} = ''
+          and (${g.campos.map(cheio).join(" or ")})
+        order by l.linha`,
+      [importId],
+    );
+    if (!rows.length) continue;
+    const porCampo = new Map<string, number[]>();
+    for (const r of rows)
+      for (const c of r.campos.split(",").filter(Boolean))
+        porCampo.set(c, [...(porCampo.get(c) ?? []), r.linha]);
+    const nomeChave = rotulo(g.chave);
+    itens.push({
+      id: g.id,
+      gravidade: "confira",
+      titulo: `${fmt(rows.length)} linha(s) com dados do ${g.contrato} sem “${nomeChave}”`,
+      assunto: `Dados do ${g.contrato} sem “${nomeChave}”`,
+      efeito: "esses valores não são gravados",
+      consequencia:
+        `Sem “${nomeChave}” a importação não cria o ${g.contrato}, e os valores dele que a linha ` +
+        `traz não têm onde ficar: o conexo entra sem eles. Na conferência com o SharePoint a ` +
+        `diferença aparece depois (a Venda Bruta, por exemplo, deixa o Valor Bruto zerado).`,
+      fazer: g.fazer,
+      campos: [nomeChave, ...[...porCampo.keys()].map(rotulo)],
+      linhas: rows.length,
+      colunaValor: "Coluna descartada",
+      valores: [...porCampo].map(([c, ls]) => ({
+        valor: rotulo(c),
+        linhas: ls.length,
+        exemplos: ls.slice(0, EXEMPLOS),
+      })),
+    });
+    for (const r of rows) {
+      const cs = r.campos.split(",").filter(Boolean);
+      marcador.marcar(
+        r.linha,
+        [g.chave, ...cs],
+        g.id,
+        `${cs.map(rotulo).join(", ")} sem “${nomeChave}”: o ${g.contrato} não é criado e esses valores não são gravados.`,
+        g.fazer,
+      );
+    }
+  }
+  return itens;
+}
+
 // ── Linhas recusadas e ajustes ────────────────────────────────────────────
 
 /** As linhas, com o valor de uma expressão de cada uma (o ID, a Origem…). */
@@ -1119,6 +1223,7 @@ export async function analisarInconsistencias(
     );
   }
   itens.push(...(await celulasIlegiveis(importId, rotulos, marcador)));
+  itens.push(...(await dadosDeContratoSemChave(importId, rotulos, marcador)));
 
   // Variação é PERCENTUAL na planilha desde a 1.1.12 (2,32 = 2,32%). Uma
   // planilha exportada da 1.1.5 à 1.1.11, ou copiada do SharePoint, traz a

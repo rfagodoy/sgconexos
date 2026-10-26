@@ -103,6 +103,10 @@ import {
   TrocarParticipanteDialog,
   type PedidoTroca,
 } from "@/components/conexos/trocar-participante";
+import {
+  IncluirPessoaDialog,
+  type PedidoInclusaoPessoa,
+} from "@/components/pessoas/incluir-pessoa-dialog";
 import { ColumnsManagerButton, type NativeColumnMeta } from "@/components/conexos/columns-manager";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
@@ -498,6 +502,11 @@ function ConexosPage() {
   // exige, além de editar conexos, a permissão que o SERVIDOR cobra em cada um.
   const podeEditarPessoa = canEditar && has("cadastros.pessoas.alterar");
   const podeEditarContrato = canEditar && has("contratos.alterar");
+  // Incluir pessoa sem sair da grade, para a troca de participante (1.4.0).
+  const podeIncluirPessoa = canEditar && has("cadastros.pessoas.incluir");
+  const [incluirPessoa, setIncluirPessoa] = useState<
+    (PedidoInclusaoPessoa & { conexoIds: string[] }) | null
+  >(null);
   // Pessoas para escolher Cliente / Contratada / Interveniente — e, desde a
   // 1.3.0, o Participante (troca só no conexo) — na célula. Carregada só para
   // quem pode editar — são ~2 mil nomes.
@@ -1258,6 +1267,21 @@ function ConexosPage() {
               foraDoDesfazer: true,
               avisoEdicao:
                 "Troca o participante só deste conexo — o sistema pede o motivo antes de gravar.",
+              // 1.4.0: quem recebe os direitos quase nunca está cadastrado.
+              ...(podeIncluirPessoa
+                ? {
+                    incluirOpcao: {
+                      rotulo: "Incluir nova pessoa",
+                      aoIncluir: (texto: string, rowId: string) =>
+                        setIncluirPessoa({
+                          nome: texto,
+                          conexoIds: [rowId],
+                          tipoInicial: "PF_BRASILEIRA",
+                          depois: "Ao salvar, a troca do participante abre já com ela.",
+                        }),
+                    },
+                  }
+                : {}),
             }
           : {}),
         render: (r) =>
@@ -1766,6 +1790,7 @@ function ConexosPage() {
     podeEditarContrato,
     canEditar,
     opcoesPessoa,
+    podeIncluirPessoa,
   ]);
 
   // O modelo de importação para a planilha de correção da Conferência (1.2.2),
@@ -3788,6 +3813,33 @@ function ConexosPage() {
         pedido={pedidoTroca}
         onClose={() => setPedidoTroca(null)}
         onTrocado={() => void scheduleRefetch()}
+        onIncluirPessoa={
+          podeIncluirPessoa
+            ? (conexoIds) => {
+                setPedidoTroca(null);
+                setIncluirPessoa({
+                  nome: "",
+                  conexoIds,
+                  tipoInicial: "PF_BRASILEIRA",
+                  depois: "Ao salvar, a troca do participante volta já com ela.",
+                });
+              }
+            : undefined
+        }
+      />
+      <IncluirPessoaDialog
+        pedido={incluirPessoa}
+        onClose={() => setIncluirPessoa(null)}
+        onIncluida={(p) => {
+          const conexoIds = incluirPessoa?.conexoIds ?? [];
+          setIncluirPessoa(null);
+          // A lista da célula ganha a pessoa nova, e a troca abre com ela.
+          setPessoasEscolha((l) => [
+            ...l,
+            { id: p.id, nome: p.nome, documento: p.cpf || p.cnpj || p.numeroIdentificacao || "" },
+          ]);
+          if (conexoIds.length) setPedidoTroca({ conexoIds, pessoaId: p.id, pessoaNome: p.nome });
+        }}
       />
       <HistoricoParticipanteDialog
         conexoId={historicoTrocaDe}

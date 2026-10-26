@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -59,10 +59,16 @@ export function TrocarParticipanteDialog({
   pedido,
   onClose,
   onTrocado,
+  onIncluirPessoa,
 }: {
   pedido: PedidoTroca | null;
   onClose: () => void;
   onTrocado: () => void;
+  /**
+   * "Incluir nova pessoa" (1.4.0): fecha esta janela, abre o cadastro e, ao
+   * salvar, a troca volta já com a pessoa nova. Sem a permissão, não aparece.
+   */
+  onIncluirPessoa?: (conexoIds: string[]) => void;
 }) {
   const [linhas, setLinhas] = useState<LinhaPrevia[] | null>(null);
   const [pessoaId, setPessoaId] = useState("");
@@ -170,6 +176,15 @@ export function TrocarParticipanteDialog({
                 onChange={setPessoaId}
                 placeholder="Escolha a pessoa"
               />
+              {onIncluirPessoa && pedido && (
+                <button
+                  type="button"
+                  className="flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                  onClick={() => onIncluirPessoa(pedido.conexoIds)}
+                >
+                  <Plus className="h-3.5 w-3.5" /> Não está na lista? Incluir nova pessoa
+                </button>
+              )}
             </div>
           </div>
 
