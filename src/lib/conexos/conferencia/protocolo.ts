@@ -15,6 +15,8 @@ export const CAB_IMPORT = "x-import-id";
  * correção (1.2.2) vai por POST, com `{ colunas: [{ id, rotulo }] }` no corpo:
  * o layout do modelo de importação, usado quando a conferência não é de uma
  * carga. `modo=corrigida` (1.1.15) cai na mesma.
+ *
+ * `?geracao=<id>` (1.4.0): a CARGA CORRIGIDA já gerada, guardada no banco.
  */
 export const CAMINHO_PLANILHA_CONFERENCIA = "/api/conferencia/planilha";
 

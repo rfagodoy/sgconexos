@@ -46,6 +46,7 @@ import {
   type OndeCorrigir,
 } from "@/lib/conexos/conferencia/tipos";
 import type { Densidade } from "@/lib/densidade";
+import { CargaCorrigida } from "./carga-corrigida";
 
 const moeda = (n: number) =>
   n.toLocaleString("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: 2 });
@@ -674,6 +675,9 @@ export function ResultadoConferencia({
           </p>
         </aside>
       </div>
+
+      {/* 1.4.0: a carga corrigida, na conferência de uma importação com diferença. */}
+      {conf.alcance === "CARGA" && !tudoBate && <CargaCorrigida conferencia={conf} />}
 
       {cartoes > 0 && (
         <h3 className="px-1 pt-0.5 font-semibold">

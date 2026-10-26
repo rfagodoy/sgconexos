@@ -20,11 +20,12 @@ import {
   ChevronRight,
   ChevronDown,
   ClipboardPaste,
+  Check,
 } from "lucide-react";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { digitsToRaw, formatAmount } from "@/lib/money";
@@ -253,6 +254,12 @@ export interface ColumnDef<T> {
   foraDoDesfazer?: boolean;
   editOptions?: { value: string; label: string }[];
   editOptionsRequired?: boolean;
+  /**
+   * Rodapé da lista longa (1.4.0): incluir um cadastro que não está nela. A
+   * edição da célula fecha sem gravar e quem monta a coluna abre o cadastro
+   * (o texto digitado vem para preencher o nome).
+   */
+  incluirOpcao?: { rotulo: string; aoIncluir: (texto: string, rowId: string) => void };
   computed?: boolean;
   /**
    * Explicação didática da coluna calculada, exibida ao passar o mouse sobre o
@@ -1685,9 +1692,12 @@ function InlineCellEditor({
   onCancel,
   onSalvarEMover,
   numeroLivre,
+  onIncluir,
 }: {
   col: ColumnDef<unknown>;
   value: string;
+  /** "Incluir" da lista longa (ver `ColumnDef.incluirOpcao`). */
+  onIncluir?: (texto: string) => void;
   /**
    * ⚠️ O editor PRECISA ter a altura da CÉLULA, não da linha.
    *
@@ -1750,6 +1760,11 @@ function InlineCellEditor({
         onChange={onChange}
         onSave={onSave}
         onKeyDown={handleKeyDown}
+        incluir={
+          col.incluirOpcao && onIncluir
+            ? { rotulo: col.incluirOpcao.rotulo, aoIncluir: onIncluir }
+            : undefined
+        }
       />
     );
   }
@@ -1843,6 +1858,25 @@ const LIMITE_SELECT = 60;
  */
 const TEXTO_FORA_DA_LISTA = "\u0000";
 
+/** Quantas sugestões a lista mostra de uma vez. */
+const SUGESTOES_MAX = 50;
+
+/** Texto para comparar: sem acento, minúsculo, espaços simples. */
+const paraBusca = (s: string) =>
+  s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+
+/**
+ * Campo com sugestões para a lista LONGA (as ~2 mil pessoas de Participante,
+ * Cliente, Contratada, Interveniente). Até a 1.3.2 era o `datalist` do
+ * navegador, que desenha a lista do jeito dele — fora do padrão das telas e
+ * diferente em cada navegador (1.4.0). Agora é a lista do sistema: filtra
+ * enquanto se digita (sem diferenciar acentos), setas e Enter escolhem, e,
+ * quando a coluna permite, o rodapé oferece incluir um cadastro novo.
+ *
+ * Só grava uma opção DA LISTA: texto que não é nenhuma vira
+ * `TEXTO_FORA_DA_LISTA` e é recusado ao fechar — gravar vazio tiraria a parte
+ * do contrato por causa de um nome digitado pela metade.
+ */
 function EditorComBusca({
   opcoes,
   value,
@@ -1851,6 +1885,7 @@ function EditorComBusca({
   onChange,
   onSave,
   onKeyDown,
+  incluir,
 }: {
   opcoes: { value: string; label: string }[];
   value: string;
@@ -1859,34 +1894,158 @@ function EditorComBusca({
   onChange: (v: string) => void;
   onSave: () => void;
   onKeyDown: (e: React.KeyboardEvent) => void;
+  /** "Incluir nova pessoa": fecha a edição e abre o cadastro com o texto digitado. */
+  incluir?: { rotulo: string; aoIncluir: (texto: string) => void };
 }) {
-  const id = useRef(`opcoes-${Math.random().toString(36).slice(2)}`).current;
   const [texto, setTexto] = useState(() => opcoes.find((o) => o.value === value)?.label ?? "");
+  const [destaque, setDestaque] = useState(-1);
+  const listaRef = useRef<HTMLDivElement>(null);
+  const busca = paraBusca(texto);
+  const atual = opcoes.find((o) => o.value === value);
+  // Mostra tudo enquanto o texto é o da opção atual; ao digitar, filtra. Os que
+  // começam com o texto vêm antes dos que só o contêm.
+  const filtradas = useMemo(() => {
+    if (!busca || (atual && paraBusca(atual.label) === busca))
+      return opcoes.slice(0, SUGESTOES_MAX);
+    const comeca: typeof opcoes = [];
+    const contem: typeof opcoes = [];
+    for (const o of opcoes) {
+      const l = paraBusca(o.label);
+      if (l.startsWith(busca)) comeca.push(o);
+      else if (l.includes(busca)) contem.push(o);
+      if (comeca.length >= SUGESTOES_MAX) break;
+    }
+    return [...comeca, ...contem].slice(0, SUGESTOES_MAX);
+  }, [opcoes, busca, atual]);
+  const exata = opcoes.some((o) => paraBusca(o.label) === busca);
+
+  useEffect(() => {
+    listaRef.current
+      ?.querySelector<HTMLElement>(`[data-indice="${destaque}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [destaque]);
+
+  const escolher = (o: { value: string; label: string }, depois: () => void) => {
+    setTexto(o.label);
+    onChange(o.value);
+    // Grava no quadro seguinte: o rascunho da tabela precisa já ter o valor.
+    requestAnimationFrame(depois);
+  };
+
+  const teclas = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!filtradas.length) return;
+      const n =
+        e.key === "ArrowDown"
+          ? Math.min(filtradas.length - 1, destaque + 1)
+          : Math.max(0, destaque - 1);
+      setDestaque(n);
+      return;
+    }
+    // Enter/Tab com uma sugestão destacada (ou a única que sobrou) escolhem
+    // ela e seguem o caminho de sempre (gravar, e no modo planilha andar).
+    const alvo =
+      destaque >= 0 ? filtradas[destaque] : !exata && filtradas.length === 1 ? filtradas[0] : null;
+    if ((e.key === "Enter" || e.key === "Tab") && alvo && alvo.value !== value) {
+      e.preventDefault();
+      e.stopPropagation();
+      const { key, shiftKey } = e;
+      escolher(alvo, () =>
+        onKeyDown({
+          key,
+          shiftKey,
+          preventDefault() {},
+          stopPropagation() {},
+        } as unknown as React.KeyboardEvent),
+      );
+      return;
+    }
+    onKeyDown(e);
+  };
+
   return (
-    <>
-      <Input
-        autoFocus
-        list={id}
-        className={cn(alturaEditor, "min-w-0 py-0 text-[11px] leading-none")}
-        value={texto}
-        placeholder={obrigatorio ? "Escolha na lista" : "Escolha na lista (vazio tira)"}
-        onChange={(e) => {
-          const t = e.target.value;
-          setTexto(t);
-          const op = opcoes.find((o) => o.label.toLowerCase() === t.trim().toLowerCase());
-          onChange(op ? op.value : t.trim() === "" ? "" : `${TEXTO_FORA_DA_LISTA}${t}`);
-        }}
-        onBlur={onSave}
-        onKeyDown={onKeyDown}
-        onClick={(e) => e.stopPropagation()}
-        onDoubleClick={(e) => e.stopPropagation()}
-      />
-      <datalist id={id}>
-        {opcoes.map((o) => (
-          <option key={o.value} value={o.label} />
-        ))}
-      </datalist>
-    </>
+    <Popover open>
+      <PopoverAnchor asChild>
+        <Input
+          autoFocus
+          role="combobox"
+          aria-expanded
+          aria-autocomplete="list"
+          className={cn(alturaEditor, "min-w-0 py-0 text-[11px] leading-none")}
+          value={texto}
+          placeholder={obrigatorio ? "Digite para procurar" : "Digite para procurar (vazio tira)"}
+          onChange={(e) => {
+            const t = e.target.value;
+            setTexto(t);
+            setDestaque(-1);
+            const op = opcoes.find((o) => paraBusca(o.label) === paraBusca(t));
+            onChange(op ? op.value : t.trim() === "" ? "" : `${TEXTO_FORA_DA_LISTA}${t}`);
+          }}
+          onBlur={onSave}
+          onKeyDown={teclas}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+        />
+      </PopoverAnchor>
+      <PopoverContent
+        align="start"
+        sideOffset={2}
+        className="w-96 p-0"
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        onCloseAutoFocus={(e) => e.preventDefault()}
+        // A lista não fecha sozinha: quem fecha é a edição (Enter, Esc, sair).
+        onInteractOutside={(e) => e.preventDefault()}
+        onEscapeKeyDown={(e) => e.preventDefault()}
+        // Clicar na lista não pode tirar o foco do campo (o blur gravaria).
+        onMouseDown={(e) => e.preventDefault()}
+      >
+        <div ref={listaRef} role="listbox" className="max-h-64 overflow-y-auto p-1">
+          {filtradas.length === 0 ? (
+            <p className="px-2 py-1.5 text-[12px] text-muted-foreground">
+              Nenhum cadastro com esse nome.
+            </p>
+          ) : (
+            filtradas.map((o, i) => (
+              <div
+                key={o.value}
+                role="option"
+                data-indice={i}
+                aria-selected={o.value === value}
+                onMouseEnter={() => setDestaque(i)}
+                onClick={() => escolher(o, onSave)}
+                className={cn(
+                  "relative flex w-full cursor-pointer select-none items-center rounded-sm py-1 pl-2 pr-7 text-[12.5px]",
+                  i === destaque && "bg-accent text-accent-foreground",
+                )}
+              >
+                <span className="truncate">{o.label}</span>
+                {o.value === value && <Check className="absolute right-2 h-3.5 w-3.5" />}
+              </div>
+            ))
+          )}
+        </div>
+        {(filtradas.length === SUGESTOES_MAX || incluir) && (
+          <div className="flex items-center justify-between gap-2 border-t px-2 py-1 text-[11px] text-muted-foreground">
+            <span>
+              {filtradas.length === SUGESTOES_MAX
+                ? `Mostrando ${SUGESTOES_MAX}: digite mais para filtrar`
+                : "↑ ↓ escolhem · Enter grava"}
+            </span>
+            {incluir && (
+              <button
+                type="button"
+                className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-medium text-primary hover:bg-accent"
+                onClick={() => incluir.aoIncluir(exata ? "" : texto.trim())}
+              >
+                <Plus className="h-3.5 w-3.5" /> {incluir.rotulo}
+              </button>
+            )}
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -4750,6 +4909,15 @@ export function DataTable<T>({
                               modoPlanilha ? (dl, dc) => fecharEdicao(true, [dl, dc]) : undefined
                             }
                             numeroLivre={!!modoPlanilha}
+                            onIncluir={
+                              col.incluirOpcao
+                                ? (texto) => {
+                                    const rid = edicaoRef.current?.rowId;
+                                    fecharEdicao(false);
+                                    if (rid) col.incluirOpcao!.aoIncluir(texto, rid);
+                                  }
+                                : undefined
+                            }
                           />
                         ) : (
                           <div

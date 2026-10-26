@@ -11,6 +11,7 @@ import { z } from "zod";
 import { execute, query, queryOne } from "@/db/client";
 import { exigirPermissao } from "@/lib/auth/sessao";
 import type { Campo } from "./colunas";
+import type { GeracaoCarga, PlanoCarga } from "./carga-corrigida-tipos";
 import type { Motivo, ResumoConferencia, StatusConferencia } from "./tipos";
 
 const PERMISSAO = "conexos.conferir_sharepoint" as const;
@@ -190,6 +191,44 @@ export const cancelarConferencia = createServerFn({ method: "POST" })
     }
     await execute(`delete from conferencias where id = @p0`, [data.id]);
     return { ok: true };
+  });
+
+// ── Carga corrigida (1.4.0) ─────────────────────────────────────────────────
+// O trabalho mora em `carga-corrigida.ts`, carregado só no servidor.
+
+/** O que dá para corrigir na planilha da carga, e o que fica pendente. */
+export const planoCargaCorrigida = createServerFn({ method: "POST" })
+  .validator(z.object({ id: z.string().min(1) }))
+  .handler(async ({ data }): Promise<PlanoCarga> => {
+    await exigirPermissao(PERMISSAO);
+    const { planoCargaCorrigida: plano } = await import("./carga-corrigida");
+    return plano(data.id);
+  });
+
+/** Dispara a geração em segundo plano; a tela acompanha pelo andamento. */
+export const gerarCargaCorrigida = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      id: z.string().min(1),
+      escolhas: z
+        .array(
+          z.object({ chave: z.string().min(1).max(200), valor: z.string().max(100).optional() }),
+        )
+        .max(500),
+    }),
+  )
+  .handler(async ({ data }): Promise<{ id: string }> => {
+    const s = await exigirPermissao(PERMISSAO);
+    const { iniciarGeracao } = await import("./carga-corrigida");
+    return iniciarGeracao(data.id, data.escolhas, s);
+  });
+
+export const andamentoCargaCorrigida = createServerFn({ method: "POST" })
+  .validator(z.object({ id: z.string().min(1) }))
+  .handler(async ({ data }): Promise<GeracaoCarga | null> => {
+    await exigirPermissao(PERMISSAO);
+    const { obterGeracao } = await import("./carga-corrigida");
+    return obterGeracao(data.id);
   });
 
 export interface CargaParaConferir {

@@ -498,18 +498,35 @@ export async function executarConferencia(id: string): Promise<void> {
 
     // ── 5. Só no sistema ───────────────────────────────────────────────────
     await andamento(id, { fase: FASES_CONFERENCIA.faltando });
-    const soSis = await query<Record<string, unknown>>(
-      `select c.id as [_id], p.titulo as [_obra], ${SELECT_CALCULADAS}
-         ${FROM_INSUMOS}${applies}
-        where ${
-          idsDaCarga
-            ? `c.id in (select valor from conexos_import_mapa where import_id = @p1 and tipo = 'conexoNovo'
-                        union select registro_id from conexos_import_alteracoes where import_id = @p1 and entidade = 'conexo')`
-            : `${INSUMOS.origemDespesaNome} in (select value from openjson(@p2))`
-        }
-          and not exists (select 1 from conferencias_sp s where s.conferencia_id = @p0 and s.conexo_id = c.id)`,
-      [id, cab.import_id ?? "", JSON.stringify(origens)],
-    );
+    // 1.4.0: primeiro os IDS que faltam (consulta leve), depois as calculadas
+    // só deles. Numa consulta só, o banco montava as 19 calculadas de todos os
+    // conexos da carga antes de filtrar os poucos que faltam, e numa carga de
+    // 168 mil linhas passava dos 5 minutos de limite.
+    const idsSoSis = (
+      await query<{ id: string }>(
+        idsDaCarga
+          ? `select x.id from (
+               select valor as id from conexos_import_mapa where import_id = @p1 and tipo = 'conexoNovo'
+               union select registro_id from conexos_import_alteracoes where import_id = @p1 and entidade = 'conexo'
+             ) x
+             where exists (select 1 from conexos c where c.id = x.id)
+               and not exists (select 1 from conferencias_sp s where s.conferencia_id = @p0 and s.conexo_id = x.id)`
+          : `select c.id ${FROM_INSUMOS}
+              where ${INSUMOS.origemDespesaNome} in (select value from openjson(@p2))
+                and not exists (select 1 from conferencias_sp s where s.conferencia_id = @p0 and s.conexo_id = c.id)`,
+        [id, cab.import_id ?? "", JSON.stringify(origens)],
+      )
+    ).map((r) => String(r.id));
+    const soSis: Record<string, unknown>[] = [];
+    for (let i = 0; i < idsSoSis.length; i += LOTE)
+      soSis.push(
+        ...(await query<Record<string, unknown>>(
+          `select c.id as [_id], p.titulo as [_obra], ${SELECT_CALCULADAS}
+             ${FROM_INSUMOS}${applies}
+            where c.id in (select value from openjson(@p0))`,
+          [JSON.stringify(idsSoSis.slice(i, i + LOTE))],
+        )),
+      );
     let soNoSistema = 0;
     const linhasSoSis: unknown[][] = [];
     for (const r of soSis) {

@@ -11,12 +11,22 @@ import { Separator } from "@/components/ui/separator";
 import { pessoaSchema } from "@/lib/pessoas/schema";
 import { maskCNPJ, maskCPF, maskCelular, maskFixo } from "@/lib/pessoas/validators";
 import { TIPO_CADASTRO_LABEL, type Pessoa, type TipoCadastro } from "@/lib/pessoas/types";
-import { createPessoa, updatePessoa } from "@/lib/pessoas/store";
+import { createPessoa, criarPessoaConfirmada, updatePessoa } from "@/lib/pessoas/store";
 import { focarPrimeiroErro } from "@/lib/focar-erro";
 
 interface PessoaFormProps {
   initial?: Pessoa;
   mode: "create" | "edit";
+  /**
+   * Em JANELA (1.4.0, inclusão pela grade de Conexos): grava esperando o
+   * servidor e devolve a pessoa, em vez de navegar para a lista.
+   */
+  janela?: {
+    nomeInicial?: string;
+    tipoInicial?: TipoCadastro;
+    onSalvo: (p: Pessoa) => void;
+    onCancelar: () => void;
+  };
 }
 
 const tipos: TipoCadastro[] = [
@@ -26,12 +36,12 @@ const tipos: TipoCadastro[] = [
   "PJ_ESTRANGEIRA",
 ];
 
-export function PessoaForm({ initial, mode }: PessoaFormProps) {
+export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
   const navigate = useNavigate();
   const [tipoCadastro, setTipoCadastro] = useState<TipoCadastro>(
-    initial?.tipoCadastro ?? "PJ_BRASILEIRA",
+    initial?.tipoCadastro ?? janela?.tipoInicial ?? "PJ_BRASILEIRA",
   );
-  const [nome, setNome] = useState(initial?.nome ?? "");
+  const [nome, setNome] = useState(initial?.nome ?? janela?.nomeInicial ?? "");
   const [cpf, setCpf] = useState(initial?.cpf ?? "");
   const [cnpj, setCnpj] = useState(initial?.cnpj ?? "");
   const [numeroIdentificacao, setNumeroIdentificacao] = useState(
@@ -122,6 +132,16 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
     }
 
     setErrors({});
+    if (mode === "create" && janela) {
+      criarPessoaConfirmada(result.data as Omit<Pessoa, "id" | "criadoEm" | "atualizadoEm">)
+        .then((p) => {
+          toast.success("Pessoa cadastrada.");
+          janela.onSalvo(p);
+        })
+        .catch((e) => toast.error(`Não foi possível cadastrar: ${(e as Error).message}`))
+        .finally(() => setSubmitting(false));
+      return;
+    }
     if (mode === "create") {
       createPessoa(result.data as Omit<Pessoa, "id" | "criadoEm" | "atualizadoEm">);
       if (saveAndNewRef.current) {
@@ -310,11 +330,11 @@ export function PessoaForm({ initial, mode }: PessoaFormProps) {
         <Button
           type="button"
           variant="outline"
-          onClick={() => navigate({ to: "/cadastros/pessoas" })}
+          onClick={() => (janela ? janela.onCancelar() : navigate({ to: "/cadastros/pessoas" }))}
         >
           <X /> Cancelar
         </Button>
-        {mode === "create" && (
+        {mode === "create" && !janela && (
           <Button
             type="submit"
             variant="outline"
