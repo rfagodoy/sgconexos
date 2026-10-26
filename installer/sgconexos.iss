@@ -1540,7 +1540,7 @@ begin
 end;
 
 { O aviso do modo de recuperacao (1.4.1) que o db-setup deixa no log: as linhas
-  entre o marcador e o "=== Banco pronto". Vazio quando nao ha aviso. }
+  entre o marcador e a linha "===" seguinte. Vazio quando nao ha aviso. }
 function AvisoDeLogDeTransacoes(const Arquivo: String): String;
 var
   Linhas: TArrayOfString;
@@ -1554,7 +1554,7 @@ begin
     if Pos('=== AVISO: LOG DE TRANSACOES ===', Linhas[i]) > 0 then
       Dentro := True
     else if Dentro then begin
-      if Pos('=== Banco pronto', Linhas[i]) > 0 then Break;
+      if Pos('===', Linhas[i]) = 1 then Break;
       if Trim(Linhas[i]) <> '' then Result := Result + Linhas[i] + #13#10 + #13#10;
     end;
   end;
@@ -1574,11 +1574,12 @@ end;
 
   Por isso o log e apagado antes: se o cmd nao chegar a cria-lo, a mensagem de
   erro mostra vazio em vez de mentir com o conteudo da instalacao anterior. }
-procedure RodarDbSetup(const ArqLog, Backup: String; var Code: Integer);
+procedure RodarDbSetup(const ArqLog, Backup, LogSimple: String; var Code: Integer);
 begin
   DeleteFile(ArqLog);
   Exec(ExpandConstant('{cmd}'),
-       '/c "set SG_VERSAO={#AppVersion}&& set SG_BACKUP_ANTES=' + Backup + '&& "' +
+       '/c "set SG_VERSAO={#AppVersion}&& set SG_BACKUP_ANTES=' + Backup +
+       '&& set SG_LOG_SIMPLE=' + LogSimple + '&& "' +
        ExpandConstant('{app}\node.exe') + '" "' + ExpandConstant('{app}\db-setup.mjs') +
        '" > "' + ArqLog + '" 2>&1"',
        ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code);
@@ -1587,14 +1588,41 @@ end;
 procedure ConfigurarBanco();
 var
   Code: Integer;
-  ArqLog: String;
+  ArqLog, LogSimple: String;
 begin
   Status('Configurando o banco de dados...');
   ArqLog := ExpandConstant('{app}\logs\instalacao-banco.log');
 
   { SG_VERSAO nomeia o arquivo de backup; SG_BACKUP_ANTES liga a copia de
     seguranca antes das migrations (so acontece se houver alguma pendente). }
-  RodarDbSetup(ArqLog, '1', Code);
+  LogSimple := 'perguntar';
+  RodarDbSetup(ArqLog, '1', LogSimple, Code);
+
+  { Codigo 4 (1.4.1) = banco no modo FULL sem backup do log. O db-setup PAROU
+    antes de gravar qualquer coisa: com o log cheio, nada grava, nem a
+    atualizacao. Foi o que parou a base do cliente em 26/10/2026, e o DBA nao
+    tinha como liberar. No modo SIMPLE o log se reaproveita sozinho; sem
+    backup do log, o FULL nao dava recuperacao nenhuma a mais, e o backup
+    completo diario continua igual. A decisao e de quem instala. Em modo
+    silencioso, a resposta e Nao: so avisa, como antes. }
+  if Code = 4 then begin
+    if SuppressibleMsgBox('O banco de dados está no modo de recuperação FULL, mas ninguém faz o ' +
+              'backup do log de transações.' + #13#10 + #13#10 +
+              'Nesse modo o log só libera espaço com esse backup. Sem ele, o log cresce até ' +
+              'encher, e o banco passa a recusar toda gravação: o SGConexos para (foi o que ' +
+              'aconteceu em 26/10/2026).' + #13#10 + #13#10 +
+              'Passar o banco para o modo SIMPLE e liberar o log agora? No modo SIMPLE o log ' +
+              'se reaproveita sozinho. O backup completo diário continua valendo; só deixa de ' +
+              'existir a recuperação ponto a ponto, que depende do backup do log e hoje não ' +
+              'acontece.' + #13#10 + #13#10 +
+              'Responda Não se o administrador do SQL Server for configurar o backup do log.',
+              mbConfirmation, MB_YESNO, IDNO) = IDYES then begin
+      Status('Liberando o log de transações do banco...');
+      LogSimple := '1';
+    end else
+      LogSimple := '0';
+    RodarDbSetup(ArqLog, '1', LogSimple, Code);
+  end;
 
   { Codigo 3 = o db-setup nao conseguiu o backup e PAROU antes de mexer no
     banco. E o unico caso em que vale perguntar: o banco esta intacto, e a
@@ -1613,7 +1641,7 @@ begin
               'e executar o instalador de novo.',
               mbError, MB_YESNO or MB_DEFBUTTON2) = IDYES then begin
       Status('Atualizando o banco sem backup...');
-      RodarDbSetup(ArqLog, '0', Code);
+      RodarDbSetup(ArqLog, '0', LogSimple, Code);
     end;
   end;
 

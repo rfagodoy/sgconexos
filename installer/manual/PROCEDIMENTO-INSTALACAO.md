@@ -416,9 +416,12 @@ log de transações tudo o que foi gravado e só libera esse espaço com um
 **backup do log**. Sem ele, o log cresce até encher e o banco passa a recusar
 **toda gravação**: importação, conferência, edição. Foi o que aconteceu numa
 base de cliente em 26/10/2026 (erro 9002, "the transaction log ... is full due
-to 'LOG_BACKUP'"). Desde a 1.4.1, o instalador avisa quando o banco está nesse
-modo sem backup do log, e o sistema mostra a explicação em vez do texto do SQL
-Server.
+to 'LOG_BACKUP'"). Desde a 1.4.1, o sistema mostra a explicação em vez do
+texto do SQL Server, e o **instalador** (`setup.exe`), quando encontra o banco
+nesse modo sem backup do log, **pergunta se pode passar para o modo SIMPLE**.
+Com Sim, ele muda o modo, libera o log e segue a atualização, mesmo com o log
+já cheio, usando o login do SGConexos (`db_owner`). A atualização pelo kit
+manual (`atualizar-versao.ps1`) não pergunta: só avisa.
 
 Para conferir o modo e o que o log está esperando:
 

@@ -16,18 +16,23 @@ A soma de verificação SHA-256 do instalador está publicada na página da vers
 
 Esta versão nasce da conferência de 26/10/2026, que **parou nos 55.000 registros** e deixou a tela congelada. A causa não foi a Conferência: **o log de transações do banco encheu**. O banco está no modo de recuperação FULL e ninguém fazia o backup do log. A partir daí, o SQL Server recusou toda gravação, inclusive a que marcaria a conferência como interrompida, e o envio de uma planilha de importação logo depois.
 
-A 1.4.1 não resolve o banco cheio, que é tarefa do administrador do SQL Server (veja "Antes de atualizar"). Ela faz o sistema **explicar** o que houve e **não travar** quando isso acontece. Também traz duas correções na grade de Conexos.
+A 1.4.1 **libera o banco durante a própria atualização**: o instalador oferece passar o banco para o modo de recuperação SIMPLE, que é o que destrava o log. Ela também faz o sistema **explicar** o que houve e **não travar** se o banco recusar gravações de novo. E traz duas correções na grade de Conexos.
 
 ---
 
-## Antes de atualizar: liberar o log do banco
+## O log cheio é resolvido pelo instalador
 
-Com o log cheio, o próprio instalador não consegue gravar no banco. **Peça ao administrador do SQL Server para liberar o log antes de executar o instalador.** Ele escolhe uma das duas saídas:
+Com o log cheio, nenhuma gravação passa, nem a da atualização. Por isso o instalador confere o banco **antes de gravar qualquer coisa**. Se ele estiver no modo FULL sem backup do log, aparece a pergunta:
 
-- **Mantém o modo FULL:** faz o backup do log agora (`BACKUP LOG`) e agenda esse backup com frequência, por exemplo de hora em hora.
-- **Passa para o modo SIMPLE**, se o backup completo diário do SGConexos basta. Depois reduz o arquivo de log uma vez (`DBCC SHRINKFILE`).
+> Passar o banco para o modo SIMPLE e liberar o log agora?
 
-Os comandos estão no manual de instalação, na seção nova **"Backup do log de transações"**.
+**Responda Sim.** O instalador passa o banco para o modo SIMPLE, libera o log, reduz o arquivo de log e segue a atualização normalmente. No modo SIMPLE o log se reaproveita sozinho e não enche mais.
+
+**O que se perde:** nada do que existe hoje. O backup completo diário do SGConexos continua igual. O modo FULL só serviria para voltar o banco a um ponto exato no tempo, e isso depende do backup do log, que nunca foi feito nesse banco.
+
+**Responda Não** apenas se o administrador do SQL Server for configurar o backup do log. Nesse caso, com o log cheio, a atualização do banco vai falhar até ele liberar o log.
+
+A mudança usa o mesmo login do SGConexos no banco (`db_owner`). Não precisa do administrador do SQL Server.
 
 ---
 
@@ -54,9 +59,9 @@ Os comandos estão no manual de instalação, na seção nova **"Backup do log d
 
 O disco ou o arquivo de dados cheio também têm mensagem própria. Em **Administração › Erros** continua o erro original, para o suporte.
 
-### O instalador avisa sobre o modo de recuperação
+### O instalador cuida do modo de recuperação
 
-Ao configurar o banco, o instalador confere se ele está no modo **FULL** sem backup do log nas últimas 24 horas. Se estiver, mostra um aviso ao final. A instalação segue normalmente, porque a escolha do modo é do administrador do banco.
+Ao configurar o banco, o instalador confere se ele está no modo **FULL** sem backup do log nas últimas 24 horas. Se estiver, pergunta se pode passar para o modo SIMPLE ("O log cheio é resolvido pelo instalador", acima). Se a resposta for Não, a instalação segue e mostra um aviso no final. Num banco em que o backup do log é feito, nada muda.
 
 ### Grade de Conexos: filtro e totais da coluna "Participante original"
 
@@ -74,12 +79,11 @@ Esse erro aparece no registro do serviço do cliente, mas é anterior à 1.1.13.
 
 ## Como atualizar
 
-1. Confirme com o administrador do SQL Server que o log foi liberado ("Antes de atualizar").
-2. Copie o arquivo sgconexos-setup-1.4.1.exe para o servidor.
-3. Confirme que ninguém está com uma importação em conferência ou sendo aplicada.
-4. Execute o instalador. O Windows exibirá o aviso do SmartScreen, porque o arquivo não é assinado. Escolha "Mais informações" e depois "Executar assim mesmo".
-5. Siga o assistente. Se aparecer o aviso do log de transações, repasse-o ao administrador do SQL Server.
-6. Confirme, ao final, que o rodapé do sistema exibe "Versão 1.4.1".
+1. Copie o arquivo sgconexos-setup-1.4.1.exe para o servidor.
+2. Confirme que ninguém está com uma importação em conferência ou sendo aplicada.
+3. Execute o instalador. O Windows exibirá o aviso do SmartScreen, porque o arquivo não é assinado. Escolha "Mais informações" e depois "Executar assim mesmo".
+4. Siga o assistente. Quando aparecer a pergunta sobre o modo SIMPLE, responda **Sim**.
+5. Confirme, ao final, que o rodapé do sistema exibe "Versão 1.4.1".
 
 **Janela recomendada:** fora do horário de uso, porque o serviço fica indisponível durante a troca, que leva poucos minutos.
 
@@ -95,6 +99,7 @@ Esse erro aparece no registro do serviço do cliente, mas é anterior à 1.1.13.
 ## O que conferir depois de atualizar
 
 - [ ] O rodapé mostra "Versão 1.4.1".
+- [ ] O registro do instalador (`logs\instalacao-banco.log`) diz que o banco passou para o modo SIMPLE.
 - [ ] A conferência de 26/10 aparece como interrompida, e uma conferência nova vai até o fim.
 - [ ] O filtro da coluna Participante original abre e lista os valores.
 - [ ] Administração › Erros não registra novo "transaction log … is full".
@@ -107,7 +112,9 @@ Esse erro aparece no registro do serviço do cliente, mas é anterior à 1.1.13.
 |---|---|
 | Conferência e carga corrigida presas há 2 horas: gravadas como interrompidas, área temporária apagada; a conferência de agora há pouco fica intacta (script novo, contra o banco) | Aprovado |
 | Erro 9002 do SQL Server (log cheio), com o texto real do cliente: vira a mensagem em português; conferência que nem gravou o erro aparece como interrompida com o motivo (testes automáticos) | Aprovado |
-| Instalador: banco no modo FULL mostra o aviso, no SIMPLE não (banco de testes) | Aprovado |
+| Log CHEIO reproduzido num banco de testes (modo FULL, erro 9002 por LOG_BACKUP, como no cliente): o instalador para sem gravar e pergunta; com Sim, usando um login só `db_owner`, passa para SIMPLE, conclui a atualização e o banco volta a gravar (script novo) | Aprovado |
+| Redução do arquivo de log: 1.200 MB para 1.051 MB | Aprovado |
+| Banco no modo SIMPLE: nenhuma pergunta nem aviso | Aprovado |
 | Filtro e totalizador da coluna Participante original: o SQL antigo reproduz o erro do cliente, o novo responde; pela aplicação, com login e as mesmas chamadas da tela | Aprovado |
 | Conferência de ponta a ponta no banco de testes, com divergências plantadas | Aprovado |
 | Testes automáticos, checagem de tipos, lint e compilação de produção | Aprovado |

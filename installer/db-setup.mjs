@@ -104,6 +104,22 @@ async function main() {
 
   const pool = await new sql.ConnectionPool(conexao(dbName)).connect();
 
+  // 1b. Log de transações (1.4.1) — ANTES de qualquer gravação: com o log
+  //     cheio, nem o init.sql nem as migrations conseguem gravar. Ver
+  //     `situacaoDoLog`. SG_LOG_SIMPLE vem do instalador:
+  //       perguntar  para com o código 4, sem mexer em nada, e o instalador
+  //                  pergunta se pode passar o banco para o modo SIMPLE;
+  //       1          passa para SIMPLE e libera o log, depois segue;
+  //       outro      (kit manual, ou "Não" na pergunta) só avisa no fim.
+  const log = await situacaoDoLog(pool, dbName);
+  const decisaoLog = process.env.SG_LOG_SIMPLE;
+  if (log && decisaoLog === "perguntar") {
+    descreverLog(dbName, log, "=== PERGUNTA: MODO SIMPLE ===");
+    await pool.close();
+    process.exit(4);
+  }
+  const passouParaSimple = log && decisaoLog === "1" && (await passarParaSimple(pool, dbName));
+
   // 2. Schema completo — só numa base nova (init.sql não é idempotente).
   const jaTemSchema = await pool.request().query(`select object_id('dbo.managed_users','U') as id`);
   if (!jaTemSchema.recordset[0].id) {
@@ -230,7 +246,7 @@ async function main() {
     console.log("· seed-config.sql ausente — cadastros NÃO foram populados");
   }
 
-  await avisarModoDeRecuperacao(pool, dbName);
+  if (log && !passouParaSimple) descreverLog(dbName, log, "=== AVISO: LOG DE TRANSACOES ===");
 
   await pool.close();
   console.log("\n=== Banco pronto para uso ===");
@@ -244,12 +260,13 @@ async function main() {
  * fazer `BACKUP LOG`. A rotina de backup do SGConexos faz só o backup
  * completo; sem a do log, o arquivo cresce até encher, e daí em diante o
  * banco recusa TODA gravação (erro 9002). Foi o que parou a base do cliente em
- * 26/10/2026. Só AVISA: a escolha do modo é do DBA. O marcador em ASCII é o
- * que o instalador procura no log para mostrar o aviso na tela.
+ * 26/10/2026.
  *
- * Nunca falha a instalação: sem permissão de ler o msdb, avisa só pelo modo.
+ * Devolve `null` quando está tudo bem: modo SIMPLE, ou backup do log nas
+ * últimas 24 horas (quem faz backup do log escolheu o FULL de propósito).
+ * Sem permissão de ler o msdb, decide só pelo modo.
  */
-async function avisarModoDeRecuperacao(pool, dbName) {
+async function situacaoDoLog(pool, dbName) {
   try {
     const r = await pool
       .request()
@@ -259,7 +276,7 @@ async function avisarModoDeRecuperacao(pool, dbName) {
          from sys.databases where name = @db`,
       );
     const { modo, espera } = r.recordset[0] ?? {};
-    if (modo !== "FULL" && modo !== "BULK_LOGGED") return;
+    if (modo !== "FULL" && modo !== "BULK_LOGGED") return null;
     let ultimo = null;
     try {
       const b = await pool
@@ -271,28 +288,86 @@ async function avisarModoDeRecuperacao(pool, dbName) {
         );
       ultimo = b.recordset[0]?.ultimo ?? null;
     } catch {
-      // sem acesso ao msdb: fica só o aviso pelo modo
+      // sem acesso ao msdb: decide só pelo modo
     }
-    if (ultimo && Date.now() - new Date(ultimo).getTime() < 24 * 3600 * 1000) return;
+    if (ultimo && Date.now() - new Date(ultimo).getTime() < 24 * 3600 * 1000) return null;
+    return { modo, espera, ultimo };
+  } catch (e) {
+    console.warn(`· não foi possível conferir o modo de recuperação: ${e?.message || e}`);
+    return null;
+  }
+}
+
+/**
+ * O bloco que o instalador lê do log e mostra na tela, entre o marcador (em
+ * ASCII) e a linha "=== ..." seguinte ou o fim.
+ */
+function descreverLog(dbName, { modo, espera, ultimo }, marcador) {
+  console.warn("");
+  console.warn(marcador);
+  console.warn(
+    `O banco "${dbName}" está no modo de recuperação ${modo}` +
+      (ultimo
+        ? `, e o último backup do log foi em ${new Date(ultimo).toLocaleString("pt-BR")}.`
+        : ", e não encontramos backup do log de transações."),
+  );
+  if (espera === "LOG_BACKUP")
+    console.warn("O log já está esperando um backup do log para liberar espaço.");
+  console.warn(
+    "Nesse modo o log só libera espaço com BACKUP LOG. Sem ele, o log enche e o banco " +
+      "recusa toda gravação (o SGConexos para). A rotina de backup do SGConexos faz só o " +
+      "backup completo, que continua valendo no modo SIMPLE.",
+  );
+  console.warn("=== fim ===");
+}
+
+/**
+ * Passa o banco para o modo SIMPLE e libera o log (1.4.1, a pedido de quem
+ * instala). No SIMPLE o log se reaproveita sozinho a cada CHECKPOINT. Sem
+ * backup do log, o FULL não dava recuperação ponto a ponto nenhuma; o backup
+ * completo diário continua igual. Pede ALTER no banco (o `db_owner` tem).
+ *
+ * Funciona com o log já cheio: é o remédio do próprio SQL Server para o erro
+ * 9002 por LOG_BACKUP. Se falhar (sem permissão, por exemplo), avisa e segue.
+ */
+async function passarParaSimple(pool, dbName) {
+  try {
+    await pool.request().batch(`ALTER DATABASE CURRENT SET RECOVERY SIMPLE`);
+    await pool.request().batch(`CHECKPOINT`);
+    console.log(`✓ banco "${dbName}" passou para o modo de recuperação SIMPLE`);
+  } catch (e) {
     console.warn("");
     console.warn("=== AVISO: LOG DE TRANSACOES ===");
     console.warn(
-      `O banco "${dbName}" está no modo de recuperação ${modo}` +
-        (ultimo
-          ? `, e o último backup do log foi em ${new Date(ultimo).toLocaleString("pt-BR")}.`
-          : ", e não encontramos backup do log de transações."),
+      `Não foi possível passar o banco "${dbName}" para o modo SIMPLE: ${e?.message || e}. ` +
+        "Peça ao administrador do SQL Server para fazer isso (veja o manual, " +
+        '"Backup do log de transações").',
     );
-    console.warn(
-      "Nesse modo o log só libera espaço com BACKUP LOG. Sem ele, o log enche e o banco " +
-        "recusa toda gravação (o SGConexos para). A rotina de backup do SGConexos faz só o " +
-        "backup completo. Peça ao administrador do SQL Server para agendar o backup do log " +
-        "ou mudar o banco para o modo SIMPLE.",
-    );
-    if (espera === "LOG_BACKUP")
-      console.warn("Neste momento o log já está esperando um backup do log para liberar espaço.");
-  } catch (e) {
-    console.warn(`· não foi possível conferir o modo de recuperação: ${e?.message || e}`);
+    console.warn("=== fim ===");
+    return true; // o aviso já saiu; não repetir no fim
   }
+  // Devolve ao disco o que o log cresceu. Uma vez só, e não é obrigatório:
+  // se não reduzir (parte ativa no fim do arquivo), o espaço já está livre
+  // DENTRO do log, que é o que destrava as gravações.
+  try {
+    const f = await pool
+      .request()
+      .query(`select file_id as id, size / 128 as mb from sys.database_files where type = 1`);
+    for (const { id, mb } of f.recordset) {
+      if (mb <= 1024) continue;
+      // `file_id` é inteiro vindo do próprio banco: entra direto no comando.
+      await pool.request().batch(`DBCC SHRINKFILE (${Number(id)}, 1024) WITH NO_INFOMSGS`);
+      const d = await pool
+        .request()
+        .query(`select size / 128 as mb from sys.database_files where file_id = ${Number(id)}`);
+      console.log(`✓ log reduzido de ${mb} MB para ${d.recordset[0]?.mb} MB`);
+    }
+  } catch (e) {
+    console.warn(
+      `· o log não foi reduzido (${e?.message || e}); o espaço dentro dele já está livre`,
+    );
+  }
+  return true;
 }
 
 /**
