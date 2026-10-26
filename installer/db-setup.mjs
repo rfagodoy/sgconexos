@@ -230,9 +230,69 @@ async function main() {
     console.log("· seed-config.sql ausente — cadastros NÃO foram populados");
   }
 
+  await avisarModoDeRecuperacao(pool, dbName);
+
   await pool.close();
   console.log("\n=== Banco pronto para uso ===");
   process.exit(0);
+}
+
+/**
+ * Banco no modo de recuperação FULL sem backup do log (1.4.1).
+ *
+ * No modo FULL o SQL Server guarda no log tudo o que foi gravado até alguém
+ * fazer `BACKUP LOG`. A rotina de backup do SGConexos faz só o backup
+ * completo; sem a do log, o arquivo cresce até encher, e daí em diante o
+ * banco recusa TODA gravação (erro 9002). Foi o que parou a base do cliente em
+ * 26/10/2026. Só AVISA: a escolha do modo é do DBA. O marcador em ASCII é o
+ * que o instalador procura no log para mostrar o aviso na tela.
+ *
+ * Nunca falha a instalação: sem permissão de ler o msdb, avisa só pelo modo.
+ */
+async function avisarModoDeRecuperacao(pool, dbName) {
+  try {
+    const r = await pool
+      .request()
+      .input("db", sql.NVarChar, dbName)
+      .query(
+        `select recovery_model_desc as modo, log_reuse_wait_desc as espera
+         from sys.databases where name = @db`,
+      );
+    const { modo, espera } = r.recordset[0] ?? {};
+    if (modo !== "FULL" && modo !== "BULK_LOGGED") return;
+    let ultimo = null;
+    try {
+      const b = await pool
+        .request()
+        .input("db", sql.NVarChar, dbName)
+        .query(
+          `select max(backup_finish_date) as ultimo from msdb.dbo.backupset
+          where database_name = @db and type = 'L'`,
+        );
+      ultimo = b.recordset[0]?.ultimo ?? null;
+    } catch {
+      // sem acesso ao msdb: fica só o aviso pelo modo
+    }
+    if (ultimo && Date.now() - new Date(ultimo).getTime() < 24 * 3600 * 1000) return;
+    console.warn("");
+    console.warn("=== AVISO: LOG DE TRANSACOES ===");
+    console.warn(
+      `O banco "${dbName}" está no modo de recuperação ${modo}` +
+        (ultimo
+          ? `, e o último backup do log foi em ${new Date(ultimo).toLocaleString("pt-BR")}.`
+          : ", e não encontramos backup do log de transações."),
+    );
+    console.warn(
+      "Nesse modo o log só libera espaço com BACKUP LOG. Sem ele, o log enche e o banco " +
+        "recusa toda gravação (o SGConexos para). A rotina de backup do SGConexos faz só o " +
+        "backup completo. Peça ao administrador do SQL Server para agendar o backup do log " +
+        "ou mudar o banco para o modo SIMPLE.",
+    );
+    if (espera === "LOG_BACKUP")
+      console.warn("Neste momento o log já está esperando um backup do log para liberar espaço.");
+  } catch (e) {
+    console.warn(`· não foi possível conferir o modo de recuperação: ${e?.message || e}`);
+  }
 }
 
 /**

@@ -408,6 +408,46 @@ dado de negócio — pode ser reinstalada a qualquer momento.
 - Faça backup **antes de cada atualização de versão** e **antes de cada
   importação em massa**.
 
+### Backup do log de transações
+
+A rotina acima faz só o **backup completo**. Se o banco estiver no modo de
+recuperação **FULL** (o padrão em muitos servidores), o SQL Server guarda no
+log de transações tudo o que foi gravado e só libera esse espaço com um
+**backup do log**. Sem ele, o log cresce até encher e o banco passa a recusar
+**toda gravação**: importação, conferência, edição. Foi o que aconteceu numa
+base de cliente em 26/10/2026 (erro 9002, "the transaction log ... is full due
+to 'LOG_BACKUP'"). Desde a 1.4.1, o instalador avisa quando o banco está nesse
+modo sem backup do log, e o sistema mostra a explicação em vez do texto do SQL
+Server.
+
+Para conferir o modo e o que o log está esperando:
+
+```sql
+select name, recovery_model_desc, log_reuse_wait_desc
+  from sys.databases where name = 'sgconexos';
+```
+
+O DBA escolhe uma das duas saídas:
+
+- **Precisa voltar o banco a um ponto exato no tempo:** mantenha o modo FULL e
+  agende o backup do log, por exemplo de hora em hora (job do SQL Server Agent):
+
+  ```sql
+  BACKUP LOG sgconexos TO DISK = 'D:\Backup\sgconexos-log.trn' WITH CHECKSUM;
+  ```
+
+- **O backup completo diário basta** (é como o SGConexos foi pensado): mude o
+  banco para o modo SIMPLE. O log passa a se reaproveitar sozinho.
+
+  ```sql
+  ALTER DATABASE sgconexos SET RECOVERY SIMPLE;
+  DBCC SHRINKFILE (2, 1024);  -- reduz o arquivo de log para ~1 GB, uma vez
+  ```
+
+Se o log **já encheu**, qualquer uma das duas libera o banco na hora. Depois,
+reinicie o serviço do SGConexos. As conferências e cargas corrigidas que
+estavam rodando aparecem como **interrompidas** e podem ser feitas de novo.
+
 Guarde também uma cópia do arquivo `C:\SGConexos\.env` em local seguro — é a
 única coisa da instalação que não se reconstrói a partir do kit.
 

@@ -9,10 +9,12 @@
  *
  * Como a importação, roda fora da requisição: o botão só dispara e a tela
  * acompanha pelo `andamento`. `executarConferencia` nunca rejeita — o erro vira
- * status ERRO com a mensagem.
+ * status ERRO com a mensagem. Se nem o ERRO puder ser gravado (banco sem
+ * espaço), o motivo fica em memória (`em-execucao.ts`) e a tela o mostra.
  */
 import { unlink } from "node:fs/promises";
 import { bulkInsertRows, execute, query, queryOne, type BulkColumn } from "@/db/client";
+import { mensagemDoErro } from "@/db/erros-banco";
 import type { CalculadosInput } from "../calculados";
 import { buildApplies } from "../columns-sql";
 import {
@@ -30,6 +32,7 @@ import {
   type Campo,
   type InsumoSp,
 } from "./colunas";
+import { comecou, registrarParada, terminou } from "./em-execucao";
 import { lerCabecalhoSp, lerLinhasSp, type LinhaSp } from "./leitura";
 import {
   analisarConexo,
@@ -161,6 +164,8 @@ export interface DadosLinha {
 }
 
 export async function executarConferencia(id: string): Promise<void> {
+  // Antes do primeiro await: quem disparou já vê a conferência como rodando.
+  comecou(id);
   let arquivo: string | null = null;
   try {
     const cab = await queryOne<{
@@ -669,10 +674,13 @@ export async function executarConferencia(id: string): Promise<void> {
       usuario: dono?.usuario ?? null,
       contexto: { conferencia: id },
     });
-    await falhar(id, `A conferência parou com um erro: ${(e as Error).message ?? e}`).catch(
-      () => {},
+    const prefixo = "A conferência parou com um erro: ";
+    await falhar(id, `${prefixo}${mensagemDoErro(e)}`).catch(() =>
+      // Nem o ERRO entrou (o banco recusa gravar): a tela lê o motivo daqui.
+      registrarParada(id, e, prefixo),
     );
   } finally {
+    terminou(id);
     const st = await queryOne<{ status: string }>(
       `select status from conferencias where id = @p0`,
       [id],

@@ -12,6 +12,7 @@ import { execute, query, queryOne } from "@/db/client";
 import { exigirPermissao } from "@/lib/auth/sessao";
 import type { Campo } from "./colunas";
 import type { GeracaoCarga, PlanoCarga } from "./carga-corrigida-tipos";
+import { estadoReal } from "./em-execucao";
 import type { Motivo, ResumoConferencia, StatusConferencia } from "./tipos";
 
 const PERMISSAO = "conexos.conferir_sharepoint" as const;
@@ -76,6 +77,10 @@ type LinhaCab = {
   motivos: number;
 };
 
+/** "Em andamento" só enquanto roda neste processo; parada, vira ERRO (1.4.1). */
+const EM_ANDAMENTO: readonly StatusConferencia[] = ["LENDO", "COMPARANDO"];
+const estado = (r: LinhaCab) => estadoReal(r.id, r.status, r.mensagem, EM_ANDAMENTO);
+
 function item(r: LinhaCab): ItemHistorico {
   const resumo = ler<ResumoConferencia>(r.resumo);
   return {
@@ -87,7 +92,7 @@ function item(r: LinhaCab): ItemHistorico {
     arquivoHash: r.arquivo_hash,
     alcance: r.alcance,
     cargaNome: r.carga_nome,
-    status: r.status,
+    status: estado(r).status,
     motivos: Number(r.motivos ?? 0),
     comDiferenca: resumo?.comDiferenca ?? 0,
   };
@@ -119,10 +124,11 @@ export const obterConferencia = createServerFn({ method: "POST" })
           ).map((m) => JSON.parse(m.dados) as Motivo)
         : [];
     const colunas = ler<ColunasPendentes>(r.colunas);
+    const e = estado(r);
     return {
       ...item(r),
-      mensagem: r.mensagem,
-      andamento: ler(r.andamento),
+      mensagem: e.mensagem,
+      andamento: e.parada ? null : ler(r.andamento),
       resumo: ler(r.resumo),
       motivosLista: motivos,
       colunasPendentes:

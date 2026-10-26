@@ -12,6 +12,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, queryOne, execute } from "@/db/client";
+import { mensagemDoErro } from "@/db/erros-banco";
 import { registrar, registrarErro } from "@/lib/log";
 import { exigirPermissao, exigirSessao, ErroHttp } from "@/lib/auth/sessao";
 import { verificarAntesDeAplicar } from "./import-preflight";
@@ -389,7 +390,7 @@ export async function receberPlanilha(
     // Idem: a leitura estourou, nada foi gravado, a trava sai junto.
     await execute(
       `update conexos_import set status = 'ERRO', mensagem = @p1, trava_ate = null where id = @p0`,
-      [importId, String((err as Error).message ?? err).slice(0, 400)],
+      [importId, mensagemDoErro(err).slice(0, 400)],
     );
     await avisarImportacaoMudou();
     throw err;
@@ -876,7 +877,7 @@ async function executarAplicacao(
     // "Desfazer" da carga, não repetir.
     // Vai para Administração › Erros: é a falha que deixa dado PARCIAL.
     await registrarErro("Importação › aplicar", e, { contexto: { importId, fase } });
-    const msg = String((e as Error)?.message ?? e).slice(0, 500);
+    const msg = mensagemDoErro(e).slice(0, 500);
     try {
       await execute(
         `update conexos_import set status = 'ERRO_APLICACAO', mensagem = @p1 where id = @p0`,

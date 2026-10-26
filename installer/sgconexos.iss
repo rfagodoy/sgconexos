@@ -1539,6 +1539,27 @@ begin
               'nao chegou a ser executado)' + #13#10;
 end;
 
+{ O aviso do modo de recuperacao (1.4.1) que o db-setup deixa no log: as linhas
+  entre o marcador e o "=== Banco pronto". Vazio quando nao ha aviso. }
+function AvisoDeLogDeTransacoes(const Arquivo: String): String;
+var
+  Linhas: TArrayOfString;
+  i: Integer;
+  Dentro: Boolean;
+begin
+  Result := '';
+  Dentro := False;
+  if not LoadStringsFromFile(Arquivo, Linhas) then Exit;
+  for i := 0 to GetArrayLength(Linhas) - 1 do begin
+    if Pos('=== AVISO: LOG DE TRANSACOES ===', Linhas[i]) > 0 then
+      Dentro := True
+    else if Dentro then begin
+      if Pos('=== Banco pronto', Linhas[i]) > 0 then Break;
+      if Trim(Linhas[i]) <> '' then Result := Result + Linhas[i] + #13#10 + #13#10;
+    end;
+  end;
+end;
+
 { Executa o db-setup com as variaveis de ambiente da atualizacao. `Backup` e
   '1' ou '0' — ver SG_BACKUP_ANTES no db-setup.mjs.
 
@@ -1602,7 +1623,13 @@ begin
            UltimasLinhas(ArqLog, 12) + #13#10 +
            'O sistema foi instalado, mas o serviço NÃO será iniciado enquanto isso não ' +
            'for resolvido. O registro completo está em:' + #13#10 + ArqLog,
-           mbError, MB_OK);
+           mbError, MB_OK)
+  else if AvisoDeLogDeTransacoes(ArqLog) <> '' then
+    { So avisa: a instalacao seguiu. A escolha do modo de recuperacao e do DBA. }
+    SuppressibleMsgBox('Atenção ao log de transações do banco de dados.' + #13#10 + #13#10 +
+           AvisoDeLogDeTransacoes(ArqLog) +
+           'Veja "Backup do log de transações" no manual de instalação.',
+           mbInformation, MB_OK, IDOK);
 end;
 
 procedure ConfigurarServico();

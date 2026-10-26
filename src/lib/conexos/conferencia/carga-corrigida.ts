@@ -34,6 +34,7 @@ import { pipeline } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
 import JSZip from "jszip";
 import { execute, getPool, query, queryOne, sql } from "@/db/client";
+import { mensagemDoErro } from "@/db/erros-banco";
 import type { CalculadosInput } from "../calculados";
 import { numeroDaPlanilhaParaTexto } from "../import";
 import { verificarAntesDeAplicar } from "../import-preflight";
@@ -69,6 +70,7 @@ import {
   type ResultadoCarga,
 } from "./carga-corrigida-tipos";
 import { decidirCelula, valorDoSharepointParaPlanilha } from "./correcao";
+import { comecou, estadoReal, estaRodando, registrarParada, terminou } from "./em-execucao";
 import {
   CHAVE_VENDA_BRUTA_SEM_CONTRATO,
   CHAVE_VENDA_SEM_INSTRUMENTO,
@@ -80,9 +82,6 @@ import { CORRIGIVEIS_PELA_PLANILHA, temPlanilhaDeCorrecao, type Motivo } from ".
 
 const recusa = (statusCode: number, mensagem: string) =>
   Object.assign(new Error(mensagem), { statusCode });
-
-/** Uma geração parada há mais que isto não segura as outras. */
-const PRAZO_GERANDO_HORAS = 2;
 
 const CONSIDERAR_ROTULO: Record<string, string> = {
   ELENCO_ARTISTICO: "Elenco artístico",
@@ -343,7 +342,13 @@ export async function obterGeracao(id: string): Promise<GeracaoCarga | null> {
   const r = await queryOne<Parameters<typeof linhaGeracao>[0]>(`${SELECT_GERACAO} where id = @p0`, [
     id,
   ]);
-  return r ? linhaGeracao(r) : null;
+  return r ? comEstadoReal(linhaGeracao(r)) : null;
+}
+
+/** "GERANDO" só enquanto roda neste processo; parada, vira ERRO (1.4.1). */
+function comEstadoReal(g: GeracaoCarga): GeracaoCarga {
+  const e = estadoReal(g.id, g.status, g.mensagem, ["GERANDO"] as const);
+  return e.parada ? { ...g, status: "ERRO", mensagem: e.mensagem, andamento: null } : g;
 }
 
 export async function planoCargaCorrigida(confId: string): Promise<PlanoCarga> {
@@ -352,7 +357,7 @@ export async function planoCargaCorrigida(confId: string): Promise<PlanoCarga> {
     `${SELECT_GERACAO} where conferencia_id = @p0 order by criado_em desc offset 0 rows fetch next 1 rows only`,
     [confId],
   );
-  return { ...montarPlano(ctx), ultima: ultima ? linhaGeracao(ultima) : null };
+  return { ...montarPlano(ctx), ultima: ultima ? comEstadoReal(linhaGeracao(ultima)) : null };
 }
 
 // ── Geração ─────────────────────────────────────────────────────────────────
@@ -368,10 +373,14 @@ export async function iniciarGeracao(
     throw recusa(400, plano.porqueNao ?? "Não dá para gerar a carga corrigida.");
   const validas = validarEscolhas(plano.itens, escolhas);
   if (!validas.length) throw recusa(400, "Marque ao menos uma correção.");
-  const rodando = await queryOne<{ usuario_nome: string | null }>(
-    `select top 1 coalesce(usuario_nome, usuario) as usuario_nome from conferencias_cargas
-      where status = 'GERANDO' and criado_em > dateadd(hour, -${PRAZO_GERANDO_HORAS}, sysdatetimeoffset())`,
-  );
+  // Só conta a que roda de fato neste processo (1.4.1): a que parou sem
+  // gravar o fim (serviço reiniciou, banco sem espaço) não segura as outras.
+  const rodando = (
+    await query<{ id: string; usuario_nome: string | null }>(
+      `select id, coalesce(usuario_nome, usuario) as usuario_nome from conferencias_cargas
+        where status = 'GERANDO'`,
+    )
+  ).find((r) => estaRodando(r.id));
   if (rodando)
     throw recusa(
       409,
@@ -447,6 +456,8 @@ interface LinhaCorrecao {
 }
 
 async function executarGeracao(jobId: string): Promise<void> {
+  // Antes do primeiro await: quem disparou já vê a geração como rodando.
+  comecou(jobId);
   const pasta = await mkdtemp(join(tmpdir(), "sgconexos-carga-corrigida-"));
   const tempos: Record<string, number> = {};
   const medir = async <T>(nome: string, fn: () => Promise<T>): Promise<T> => {
@@ -703,13 +714,18 @@ async function executarGeracao(jobId: string): Promise<void> {
         usuario: dono?.usuario ?? null,
         contexto: { geracao: jobId },
       }).catch(() => {});
+    const prefixo = "A geração parou com um erro: ";
     await execute(
       `update conferencias_cargas
           set status = 'ERRO', mensagem = @p1, andamento = null, concluida_em = sysdatetimeoffset()
         where id = @p0`,
-      [jobId, `A geração parou com um erro: ${(e as Error).message ?? e}`.slice(0, 1000)],
-    ).catch(() => {});
+      [jobId, `${prefixo}${mensagemDoErro(e)}`.slice(0, 1000)],
+    ).catch(() =>
+      // Nem o ERRO entrou (o banco recusa gravar): a tela lê o motivo daqui.
+      registrarParada(jobId, e, prefixo),
+    );
   } finally {
+    terminou(jobId);
     await limparTeste(testeId).catch(() => {});
     await rm(pasta, { recursive: true, force: true }).catch(() => {});
   }

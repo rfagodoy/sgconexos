@@ -98,6 +98,46 @@ O sistema guarda tudo no **banco de dados SQL Server**. Estabeleça uma rotina d
 `sqlcmd BACKUP DATABASE`), e **teste a restauração** periodicamente. Faça também um
 backup **antes de cada atualização de versão** e antes de importações em massa.
 
+### Backup do log de transações
+
+A rotina acima faz só o **backup completo**. Se o banco estiver no modo de
+recuperação **FULL** (o padrão em muitos servidores), o SQL Server guarda no
+log de transações tudo o que foi gravado e só libera esse espaço com um
+**backup do log**. Sem ele, o log cresce até encher e o banco passa a recusar
+**toda gravação**: importação, conferência, edição. Foi o que aconteceu numa
+base de cliente em 26/10/2026 (erro 9002, "the transaction log ... is full due
+to 'LOG_BACKUP'"). Desde a 1.4.1, o instalador avisa quando o banco está nesse
+modo sem backup do log, e o sistema mostra a explicação em vez do texto do SQL
+Server.
+
+Para conferir o modo e o que o log está esperando:
+
+```sql
+select name, recovery_model_desc, log_reuse_wait_desc
+  from sys.databases where name = 'sgconexos';
+```
+
+O DBA escolhe uma das duas saídas:
+
+- **Precisa voltar o banco a um ponto exato no tempo:** mantenha o modo FULL e
+  agende o backup do log, por exemplo de hora em hora (job do SQL Server Agent):
+
+  ```sql
+  BACKUP LOG sgconexos TO DISK = 'D:\Backup\sgconexos-log.trn' WITH CHECKSUM;
+  ```
+
+- **O backup completo diário basta** (é como o SGConexos foi pensado): mude o
+  banco para o modo SIMPLE. O log passa a se reaproveitar sozinho.
+
+  ```sql
+  ALTER DATABASE sgconexos SET RECOVERY SIMPLE;
+  DBCC SHRINKFILE (2, 1024);  -- reduz o arquivo de log para ~1 GB, uma vez
+  ```
+
+Se o log **já encheu**, qualquer uma das duas libera o banco na hora. Depois,
+reinicie o serviço do SGConexos. As conferências e cargas corrigidas que
+estavam rodando aparecem como **interrompidas** e podem ser feitas de novo.
+
 ---
 
 ## 7. Atualização de versão
@@ -125,6 +165,7 @@ apagado** — os dados permanecem no SQL Server.
 | "Falha ao conectar ao SQL Server" | TCP/IP habilitado no SQL, porta correta, autenticação SQL habilitada, firewall do SQL |
 | Estações não abrem o sistema | Porta (3000) liberada no firewall; endereço/porta corretos; servidor acessível na rede |
 | Esqueceram a senha do administrador | Contatar o suporte para redefinição |
+| "O banco de dados está sem espaço para gravar" | Log de transações cheio ou disco do SQL Server cheio: ver "Backup do log de transações" (seção 6) |
 | Aviso do SmartScreen ao instalar | Instalador ainda não assinado — "Mais informações → Executar assim mesmo" |
 
 ---
