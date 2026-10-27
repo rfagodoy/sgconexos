@@ -21,6 +21,7 @@ import {
   ChevronDown,
   ClipboardPaste,
   Check,
+  Pencil,
 } from "lucide-react";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Button } from "@/components/ui/button";
@@ -260,6 +261,12 @@ export interface ColumnDef<T> {
    * (o texto digitado vem para preencher o nome).
    */
   incluirOpcao?: { rotulo: string; aoIncluir: (texto: string, rowId: string) => void };
+  /**
+   * Rodapé da lista longa (1.4.1): corrigir o NOME do cadastro da linha, em vez
+   * de escolher outro. A edição fecha sem gravar e quem monta a coluna abre a
+   * confirmação; `texto` é o que foi digitado (vazio = ainda o nome atual).
+   */
+  corrigirOpcao?: { rotulo: string; aoCorrigir: (texto: string, rowId: string) => void };
   computed?: boolean;
   /**
    * Explicação didática da coluna calculada, exibida ao passar o mouse sobre o
@@ -1693,11 +1700,14 @@ function InlineCellEditor({
   onSalvarEMover,
   numeroLivre,
   onIncluir,
+  onCorrigir,
 }: {
   col: ColumnDef<unknown>;
   value: string;
   /** "Incluir" da lista longa (ver `ColumnDef.incluirOpcao`). */
   onIncluir?: (texto: string) => void;
+  /** "Corrigir o nome" da lista longa (ver `ColumnDef.corrigirOpcao`). */
+  onCorrigir?: (texto: string) => void;
   /**
    * ⚠️ O editor PRECISA ter a altura da CÉLULA, não da linha.
    *
@@ -1763,6 +1773,11 @@ function InlineCellEditor({
         incluir={
           col.incluirOpcao && onIncluir
             ? { rotulo: col.incluirOpcao.rotulo, aoIncluir: onIncluir }
+            : undefined
+        }
+        corrigir={
+          col.corrigirOpcao && onCorrigir
+            ? { rotulo: col.corrigirOpcao.rotulo, aoCorrigir: onCorrigir }
             : undefined
         }
       />
@@ -1886,6 +1901,7 @@ function EditorComBusca({
   onSave,
   onKeyDown,
   incluir,
+  corrigir,
 }: {
   opcoes: { value: string; label: string }[];
   value: string;
@@ -1896,6 +1912,8 @@ function EditorComBusca({
   onKeyDown: (e: React.KeyboardEvent) => void;
   /** "Incluir nova pessoa": fecha a edição e abre o cadastro com o texto digitado. */
   incluir?: { rotulo: string; aoIncluir: (texto: string) => void };
+  /** "Corrigir o nome": fecha a edição e abre a correção do cadastro da linha. */
+  corrigir?: { rotulo: string; aoCorrigir: (texto: string) => void };
 }) {
   const [texto, setTexto] = useState(() => opcoes.find((o) => o.value === value)?.label ?? "");
   const [destaque, setDestaque] = useState(-1);
@@ -2026,22 +2044,35 @@ function EditorComBusca({
             ))
           )}
         </div>
-        {(filtradas.length === SUGESTOES_MAX || incluir) && (
+        {(filtradas.length === SUGESTOES_MAX || incluir || corrigir) && (
           <div className="flex items-center justify-between gap-2 border-t px-2 py-1 text-[11px] text-muted-foreground">
             <span>
               {filtradas.length === SUGESTOES_MAX
                 ? `Mostrando ${SUGESTOES_MAX}: digite mais para filtrar`
                 : "↑ ↓ escolhem · Enter grava"}
             </span>
-            {incluir && (
-              <button
-                type="button"
-                className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-medium text-primary hover:bg-accent"
-                onClick={() => incluir.aoIncluir(exata ? "" : texto.trim())}
-              >
-                <Plus className="h-3.5 w-3.5" /> {incluir.rotulo}
-              </button>
-            )}
+            <span className="flex shrink-0 items-center gap-1">
+              {corrigir && (
+                <button
+                  type="button"
+                  className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-medium text-primary hover:bg-accent"
+                  // Texto de OUTRO cadastro não é correção de nome: vai vazio
+                  // e a confirmação começa com o nome atual.
+                  onClick={() => corrigir.aoCorrigir(exata ? "" : texto.trim())}
+                >
+                  <Pencil className="h-3 w-3" /> {corrigir.rotulo}
+                </button>
+              )}
+              {incluir && (
+                <button
+                  type="button"
+                  className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-medium text-primary hover:bg-accent"
+                  onClick={() => incluir.aoIncluir(exata ? "" : texto.trim())}
+                >
+                  <Plus className="h-3.5 w-3.5" /> {incluir.rotulo}
+                </button>
+              )}
+            </span>
           </div>
         )}
       </PopoverContent>
@@ -4915,6 +4946,15 @@ export function DataTable<T>({
                                     const rid = edicaoRef.current?.rowId;
                                     fecharEdicao(false);
                                     if (rid) col.incluirOpcao!.aoIncluir(texto, rid);
+                                  }
+                                : undefined
+                            }
+                            onCorrigir={
+                              col.corrigirOpcao
+                                ? (texto) => {
+                                    const rid = edicaoRef.current?.rowId;
+                                    fecharEdicao(false);
+                                    if (rid) col.corrigirOpcao!.aoCorrigir(texto, rid);
                                   }
                                 : undefined
                             }

@@ -76,6 +76,20 @@ A janela da troca foi redesenhada para deixar claro o que vai acontecer antes de
 
 As regras da troca não mudaram.
 
+### Corrigir o nome do participante no cadastro
+
+Na célula **Participante**, escolher outra pessoa da lista continua sendo **troca** só daquele conexo, com o motivo. Isso é o que acontece na cessão e na herança.
+
+Corrigir a **grafia** do nome agora é uma ação à parte: **Corrigir o nome**, no rodapé da lista da célula, ao lado de "Incluir nova pessoa". Ela abre uma confirmação:
+
+- com o nome atual e o campo do nome correto, já preenchido com o que foi digitado;
+- com o impacto, antes de gravar. Por exemplo: "Vale para 37 conexos em 4 obras e para 2 contratos em que a pessoa é parte". O nome muda no Cadastro de Pessoas, e com ele em todos esses lugares;
+- com um atalho **Trocar participante**, para quem percebe que na verdade é outra pessoa.
+
+Se o nome novo já é de **outro** cadastro, a correção é recusada com a explicação. Nesse caso o conexo provavelmente é dessa outra pessoa, e o caminho é a troca. A busca da grade passa a encontrar os conexos pelo nome novo.
+
+A correção pede a permissão de alterar Pessoas, a mesma dos outros campos do participante na grade (CPF, e-mail, telefones…). Esses campos continuam gravando só no cadastro, como antes.
+
 ### Grade de Conexos: filtro e totais da coluna "Participante original"
 
 **Antes.** Na coluna **Participante original** (1.3.0), abrir o filtro dava erro, e os totalizadores do rodapé também. Os erros de 21/10/2026 em Administração › Erros ("Cannot use an aggregate or a subquery…") são esse caso.
@@ -116,6 +130,7 @@ Esse erro aparece no registro do serviço do cliente, mas é anterior à 1.1.13.
 - [ ] A conferência de 26/10 aparece como interrompida, e uma conferência nova vai até o fim.
 - [ ] O filtro da coluna Participante original abre e lista os valores.
 - [ ] Trocar participante: com a grade em Compacta, a janela abre compacta, e o rodapé diz quantos conexos serão trocados.
+- [ ] Na célula Participante, "Corrigir o nome" aparece no rodapé da lista e mostra o impacto antes de gravar.
 - [ ] Administração › Erros não registra novo "transaction log … is full".
 
 ---
@@ -132,4 +147,5 @@ Esse erro aparece no registro do serviço do cliente, mas é anterior à 1.1.13.
 | Filtro e totalizador da coluna Participante original: o SQL antigo reproduz o erro do cliente, o novo responde; pela aplicação, com login e as mesmas chamadas da tela | Aprovado |
 | Conferência de ponta a ponta no banco de testes, com divergências plantadas | Aprovado |
 | Trocar participante no navegador: pela célula, em lote e o histórico; a janela abre na densidade da grade (Compacta < Média < Alta) e o rodapé descreve a troca | Aprovado |
+| Corrigir o nome no navegador: a célula abre a confirmação com o impacto, o cadastro e a grade mostram o nome novo, o participante do conexo não muda, e o nome de outro cadastro é recusado com a explicação | Aprovado |
 | Testes automáticos, checagem de tipos, lint e compilação de produção | Aprovado |

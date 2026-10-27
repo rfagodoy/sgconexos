@@ -11,7 +11,10 @@
  *      no diálogo — as duas linhas mudam;
  *   3. o HISTÓRICO do primeiro conexo mostra as duas trocas;
  *   4. o diálogo segue a DENSIDADE da grade (1.4.1): uma foto em cada uma
- *      (Compacta, Média, Alta), em `%TEMP%/troca-densidade-<d>.png`.
+ *      (Compacta, Média, Alta), em `%TEMP%/troca-densidade-<d>.png`;
+ *   5. CORRIGIR O NOME (1.4.1), pelo rodapé da lista da célula: a confirmação
+ *      mostra o impacto, grava no cadastro (a grade mostra o nome novo) e recusa
+ *      o nome que já é de outro cadastro. O nome original volta no fim.
  *
  * O padrão é a porta do `npm start`; em desenvolvimento passe
  * `http://localhost:5173`.
@@ -267,6 +270,64 @@ async function main() {
       "Compacta < Média < Alta na altura do diálogo",
       JSON.stringify(alturas),
     );
+
+    console.log(`\n5. Corrigir o nome — ${pessoaLote.nome}`);
+    await execute(`update user_preferences set value = @p1 where id = @p0`, [
+      `${LOGIN}:grid:conexos:v1`,
+      JSON.stringify({ densidade: "compacta" }),
+    ]);
+    await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
+    await cel(0, "participante").waitFor({ timeout: 90_000 });
+    await page.waitForTimeout(1500);
+    const abrirCorrecao = async () => {
+      await cel(l0, "participante").dblclick();
+      await cel(l0, "participante").locator("input").waitFor({ timeout: 10_000 });
+      await page.getByRole("button", { name: "Corrigir o nome", exact: true }).click();
+      const d = page.getByRole("dialog");
+      await d.waitFor({ timeout: 15_000 });
+      for (let i = 0; i < 20 && (await d.getByText("Contando onde").count()); i++)
+        await page.waitForTimeout(500);
+      return d;
+    };
+    const corr = await abrirCorrecao();
+    const txt = await corr.innerText();
+    diga(txt.includes("Corrigir o nome no cadastro"), "o rodapé da célula abre a correção");
+    diga(txt.includes(pessoaLote.nome), "com o nome atual", txt);
+    diga(/Vale para \d+ conexos? em \d+ obras?/.test(txt), "e o impacto (conexos e obras)", txt);
+    await corr.screenshot({ path: `${process.env.TEMP ?? "."}/corrigir-nome.png` });
+    const NOVO_NOME = `${pessoaLote.nome} E2E`;
+    await corr.locator("#nome-correto").fill(NOVO_NOME);
+    await corr.getByRole("button", { name: "Corrigir o nome", exact: true }).click();
+    await corr.waitFor({ state: "hidden", timeout: 15_000 });
+    const [noBanco] = await query<{ nome: string }>(`select nome from pessoas where id = @p0`, [
+      pessoaLote.id,
+    ]);
+    diga(noBanco?.nome === NOVO_NOME, "o cadastro de Pessoas tem o nome novo", noBanco?.nome);
+    const naGrade = await esperar(l0, "participante", (t) => t.includes(NOVO_NOME));
+    diga(naGrade.includes(NOVO_NOME), "a grade mostra o nome novo", naGrade);
+    const [mesmoParticipante] = await query<{ pessoa_id: string }>(
+      `select pessoa_id from conexos where id = @p0`,
+      [conexos[0].id],
+    );
+    diga(
+      mesmoParticipante?.pessoa_id === pessoaLote.id,
+      "o participante do conexo continua o mesmo",
+      mesmoParticipante?.pessoa_id,
+    );
+
+    const dup = await abrirCorrecao();
+    await dup.locator("#nome-correto").fill(pessoaCelula.nome);
+    await dup.getByRole("button", { name: "Corrigir o nome", exact: true }).click();
+    await page.waitForTimeout(1500);
+    const [aposDup] = await query<{ nome: string }>(`select nome from pessoas where id = @p0`, [
+      pessoaLote.id,
+    ]);
+    diga(aposDup?.nome === NOVO_NOME, "o nome de OUTRO cadastro é recusado", aposDup?.nome);
+    diga(
+      (await page.getByText("Já existe outro cadastro").count()) > 0,
+      "com a explicação na tela",
+    );
+    await page.keyboard.press("Escape");
   } finally {
     await browser.close();
   }
@@ -285,6 +346,9 @@ try {
       [c.id, c.papel, c.pessoa_id, c.atualizado_em],
     );
   await execute(`delete from conexos_trocas_participante where conexo_id in (@p0, @p1)`, ids);
+  // A etapa 5 corrige o nome de `pessoaLote`: volta o original e a busca.
+  await execute(`update pessoas set nome = @p1 where id = @p0`, [pessoaLote.id, pessoaLote.nome]);
+  await recalcularConexos({ tipo: "pessoa", pessoaId: pessoaLote.id });
   await execute(`delete from conexos_audit where usuario = @p0`, [LOGIN]);
   await recalcularConexos({ tipo: "conexos", ids });
   await limpar();

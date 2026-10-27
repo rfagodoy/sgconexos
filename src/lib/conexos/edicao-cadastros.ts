@@ -42,6 +42,7 @@ import { mensagemDeConflito } from "./conflito";
 import {
   CAMPOS_PESSOA_EDITAVEIS,
   alterarTipoSchema,
+  corrigirNomeParticipanteSchema,
   editarCampoPessoaSchema,
   trocarParteSchema,
   type CampoPessoaEditavel,
@@ -291,6 +292,87 @@ export async function editarCampoPessoa(
     pessoaNome: pessoa?.nome ?? "",
     conexosAfetados: await conexosDaPessoa(pessoaId, data.alvo),
   };
+}
+
+// ─── 1b. Nome do participante (1.4.1) ────────────────────────────────────────
+//
+// A célula "Participante" troca a pessoa SÓ do conexo (1.3.0). Corrigir a
+// grafia do nome é outra coisa: muda o cadastro, e com ele o nome em todos os
+// conexos e contratos da pessoa. Por isso é uma ação separada, com o impacto
+// mostrado antes (`impactoDoNomeDoParticipante`).
+
+export interface ImpactoNome {
+  pessoaId: string;
+  nome: string;
+  /** Conexos em que a pessoa é o participante. */
+  conexos: number;
+  /** Obras desses conexos. */
+  obras: number;
+  /** Contratos em que a pessoa é parte (contratante, contratada, interveniente). */
+  contratos: number;
+}
+
+/** Quem é o participante do conexo e onde o nome dele aparece. */
+export async function impactoDoNomeDoParticipante(conexoId: string): Promise<ImpactoNome> {
+  const pessoaId = await pessoaDoConexo(conexoId, "participante");
+  const r = await queryOne<{ nome: string; conexos: number; obras: number; contratos: number }>(
+    `select pe.nome,
+            (select count(*) from conexos where pessoa_id = pe.id) as conexos,
+            (select count(distinct produto_id) from conexos where pessoa_id = pe.id) as obras,
+            (select count(distinct contrato_id) from contrato_partes where pessoa_id = pe.id) as contratos
+       from pessoas pe where pe.id = @p0`,
+    [pessoaId],
+  );
+  return {
+    pessoaId,
+    nome: r?.nome ?? "",
+    conexos: Number(r?.conexos ?? 0),
+    obras: Number(r?.obras ?? 0),
+    contratos: Number(r?.contratos ?? 0),
+  };
+}
+
+export type CorrigirNomeEntrada = z.infer<typeof corrigirNomeParticipanteSchema>;
+
+/**
+ * Grava o nome novo no cadastro do participante do conexo.
+ *
+ * Recusa o nome que já é de OUTRO cadastro: quase sempre quer dizer que o
+ * conexo é dessa outra pessoa, e o caminho é trocar o participante, não deixar
+ * dois cadastros com o mesmo nome (o mesmo raciocínio do CPF duplicado).
+ */
+export async function corrigirNomeDoParticipante(
+  data: CorrigirNomeEntrada,
+): Promise<{ pessoaNome: string; conexosAfetados: number }> {
+  const pessoaId = await pessoaDoConexo(data.conexoId, "participante");
+  const nome = data.nome.trim().replace(/\s+/g, " ");
+  const atual = await queryOne<{ nome: string }>(`select nome from pessoas where id = @p0`, [
+    pessoaId,
+  ]);
+  if (atual?.nome === nome)
+    return { pessoaNome: nome, conexosAfetados: await conexosDaPessoa(pessoaId, "participante") };
+  const outro = await queryOne<{ nome: string }>(
+    `select top 1 nome from pessoas
+      where id <> @p0 and upper(ltrim(rtrim(nome))) = upper(@p1)`,
+    [pessoaId, nome],
+  );
+  if (outro)
+    conflito(
+      `Já existe outro cadastro chamado "${outro.nome}". Se este conexo é dessa pessoa, ` +
+        'use "Trocar participante" em vez de corrigir o nome.',
+    );
+
+  await execute(`update pessoas set nome = @p1, atualizado_em = @p2 where id = @p0`, [
+    pessoaId,
+    nome,
+    new Date(),
+  ]);
+  // O nome do participante é materializado em `calc_busca` dos conexos dele
+  // (o mesmo cuidado de `updatePessoaFields`); nenhuma fórmula do RF007 lê o
+  // nome, então o escopo "pessoa" basta.
+  const { recalcularConexos } = await import("./recalculo");
+  await recalcularConexos({ tipo: "pessoa", pessoaId });
+  return { pessoaNome: nome, conexosAfetados: await conexosDaPessoa(pessoaId, "participante") };
 }
 
 // ─── 2. Parte do contrato ─────────────────────────────────────────────────────
