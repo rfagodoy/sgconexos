@@ -20,6 +20,8 @@ interface Props {
   disabled?: boolean;
   className?: string;
   id?: string;
+  /** Avisa o rótulo da seleção atual — escolhida na lista ou resolvida pelo id. */
+  onLabelChange?: (label: string | undefined) => void;
 }
 
 /**
@@ -39,6 +41,7 @@ export function AsyncSearchableSelect({
   disabled,
   className,
   id,
+  onLabelChange,
 }: Props) {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
@@ -48,6 +51,11 @@ export function AsyncSearchableSelect({
   // Para qual `value` o `label` atual é válido (evita re-resolver no servidor).
   const labelFor = React.useRef<string>(value && initialLabel ? value : "");
   const reqRef = React.useRef(0);
+
+  // Pela ref: quem passa uma função nova a cada render não dispara o efeito.
+  const avisarRotulo = React.useRef(onLabelChange);
+  avisarRotulo.current = onLabelChange;
+  React.useEffect(() => avisarRotulo.current?.(label), [label]);
 
   // Mantém o rótulo do valor selecionado sincronizado (resolve no servidor se
   // ainda não conhecido — caso típico de formulário aberto com id já gravado).

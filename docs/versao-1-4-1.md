@@ -16,7 +16,7 @@ A soma de verificação SHA-256 do instalador está publicada na página da vers
 
 Esta versão nasce da conferência de 26/10/2026, que **parou nos 55.000 registros** e deixou a tela congelada. A causa não foi a Conferência: **o log de transações do banco encheu**. O banco está no modo de recuperação FULL e ninguém fazia o backup do log. A partir daí, o SQL Server recusou toda gravação, inclusive a que marcaria a conferência como interrompida, e o envio de uma planilha de importação logo depois.
 
-A 1.4.1 **libera o banco durante a própria atualização**: o instalador oferece passar o banco para o modo de recuperação SIMPLE, que é o que destrava o log. Ela também faz o sistema **explicar** o que houve e **não travar** se o banco recusar gravações de novo. E traz duas correções na grade de Conexos.
+A 1.4.1 **libera o banco durante a própria atualização**: o instalador oferece passar o banco para o modo de recuperação SIMPLE, que é o que destrava o log. Ela também faz o sistema **explicar** o que houve e **não travar** se o banco recusar gravações de novo. E traz duas correções na grade de Conexos e a tela nova de **Trocar participante**.
 
 ---
 
@@ -63,6 +63,19 @@ O disco ou o arquivo de dados cheio também têm mensagem própria. Em **Adminis
 
 Ao configurar o banco, o instalador confere se ele está no modo **FULL** sem backup do log nas últimas 24 horas. Se estiver, pergunta se pode passar para o modo SIMPLE ("O log cheio é resolvido pelo instalador", acima). Se a resposta for Não, a instalação segue e mostra um aviso no final. Num banco em que o backup do log é feito, nada muda.
 
+### Trocar participante: tela nova
+
+A janela da troca foi redesenhada para deixar claro o que vai acontecer antes de gravar:
+
+- **Sai → Entra** em dois cartões, com as iniciais de cada pessoa. A pessoa nova é escolhida no próprio cartão "Entra", e **Incluir nova pessoa** continua logo abaixo.
+- **Motivo** em pílula, no mesmo formato do seletor de densidade, no lugar dos quatro cartões grandes.
+- **Conexos** com a situação de cada um em selos: verde "Será trocado", âmbar "Pago · fica como está" e "Já é esta pessoa". Acima da lista aparecem as contagens. A chave **Trocar também o conexo já pago** fica dentro da lista, junto dos pagos.
+- **Conexos futuros** viram uma chave liga/desliga, e não mais o quadro amarelo, que parecia um alerta.
+- **O rodapé diz o que vai acontecer**, por exemplo "2 conexos passam de Vitor Hugo para Rafael, por cessão de direitos", ou por que ainda não dá ("Nenhum conexo será trocado: são todos pagos"). O botão mostra o número: **Trocar 2 conexos**.
+- **A tela segue a densidade da grade** (Compacta, Média ou Alta), como as Conferências. Antes ela tinha um tamanho próprio e destoava da grade atrás.
+
+As regras da troca não mudaram.
+
 ### Grade de Conexos: filtro e totais da coluna "Participante original"
 
 **Antes.** Na coluna **Participante original** (1.3.0), abrir o filtro dava erro, e os totalizadores do rodapé também. Os erros de 21/10/2026 em Administração › Erros ("Cannot use an aggregate or a subquery…") são esse caso.
@@ -102,6 +115,7 @@ Esse erro aparece no registro do serviço do cliente, mas é anterior à 1.1.13.
 - [ ] O registro do instalador (`logs\instalacao-banco.log`) diz que o banco passou para o modo SIMPLE.
 - [ ] A conferência de 26/10 aparece como interrompida, e uma conferência nova vai até o fim.
 - [ ] O filtro da coluna Participante original abre e lista os valores.
+- [ ] Trocar participante: com a grade em Compacta, a janela abre compacta, e o rodapé diz quantos conexos serão trocados.
 - [ ] Administração › Erros não registra novo "transaction log … is full".
 
 ---
@@ -117,4 +131,5 @@ Esse erro aparece no registro do serviço do cliente, mas é anterior à 1.1.13.
 | Banco no modo SIMPLE: nenhuma pergunta nem aviso | Aprovado |
 | Filtro e totalizador da coluna Participante original: o SQL antigo reproduz o erro do cliente, o novo responde; pela aplicação, com login e as mesmas chamadas da tela | Aprovado |
 | Conferência de ponta a ponta no banco de testes, com divergências plantadas | Aprovado |
+| Trocar participante no navegador: pela célula, em lote e o histórico; a janela abre na densidade da grade (Compacta < Média < Alta) e o rodapé descreve a troca | Aprovado |
 | Testes automáticos, checagem de tipos, lint e compilação de produção | Aprovado |

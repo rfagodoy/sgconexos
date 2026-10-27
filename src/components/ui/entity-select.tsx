@@ -13,6 +13,8 @@ interface BaseProps {
   disabled?: boolean;
   className?: string;
   id?: string;
+  /** Avisa o rótulo da seleção (ver `AsyncSearchableSelect`). */
+  onLabelChange?: (label: string | undefined) => void;
 }
 
 // Combobox de PESSOA com busca server-side (não carrega as ~20k pessoas).

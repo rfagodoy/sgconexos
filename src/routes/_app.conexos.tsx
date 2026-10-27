@@ -97,6 +97,7 @@ import {
   type ColumnDef,
   type FilterValue,
 } from "@/components/conexos/data-table";
+import { useDensidadeDaGrade } from "@/components/conexos/densidade-da-grade";
 import { RateioHerdeirosDialog } from "@/components/conexos/manual-actions";
 import {
   HistoricoParticipanteDialog,
@@ -590,6 +591,8 @@ function ConexosPage() {
   const [rateioFor, setRateioFor] = useState<Conexo | null>(null);
   // Troca do participante (1.3.0): pela célula ou pela seleção.
   const [pedidoTroca, setPedidoTroca] = useState<PedidoTroca | null>(null);
+  // O diálogo segue a densidade que o usuário escolheu na grade (1.4.1).
+  const densidadeDaGrade = useDensidadeDaGrade("conexos");
   const [historicoTrocaDe, setHistoricoTrocaDe] = useState<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [estornoDialogOpen, setEstornoDialogOpen] = useState(false);
@@ -3811,6 +3814,7 @@ function ConexosPage() {
 
       <TrocarParticipanteDialog
         pedido={pedidoTroca}
+        densidade={densidadeDaGrade}
         onClose={() => setPedidoTroca(null)}
         onTrocado={() => void scheduleRefetch()}
         onIncluirPessoa={
