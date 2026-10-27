@@ -9,7 +9,12 @@
  *      "Participante original";
  *   2. em LOTE: os dois selecionados, "Trocar participante…", escolher a pessoa
  *      no diálogo — as duas linhas mudam;
- *   3. o HISTÓRICO do primeiro conexo mostra as duas trocas.
+ *   3. o HISTÓRICO do primeiro conexo mostra as duas trocas;
+ *   4. o diálogo segue a DENSIDADE da grade (1.4.1): uma foto em cada uma
+ *      (Compacta, Média, Alta), em `%TEMP%/troca-densidade-<d>.png`;
+ *   5. CORRIGIR O NOME (1.4.1), pelo rodapé da lista da célula: a confirmação
+ *      mostra o impacto, grava no cadastro (a grade mostra o nome novo) e recusa
+ *      o nome que já é de outro cadastro. O nome original volta no fim.
  *
  * O padrão é a porta do `npm start`; em desenvolvimento passe
  * `http://localhost:5173`.
@@ -159,13 +164,13 @@ async function main() {
     const dialogo = page.getByRole("dialog");
     await dialogo.waitFor({ timeout: 15_000 });
     diga(
-      (await dialogo.innerText()).includes("Trocar participante do conexo"),
+      (await dialogo.innerText()).includes(`Conexo ${conexos[0].id}`),
       "a célula abriu o diálogo do motivo",
     );
-    await dialogo.getByText("Cessão de direitos").waitFor();
+    await dialogo.getByRole("radio", { name: "Cessão de direitos" }).waitFor();
     for (let i = 0; i < 20 && (await dialogo.getByText("Lendo os conexos").count()); i++)
       await page.waitForTimeout(500);
-    await dialogo.getByRole("button", { name: "Trocar participante" }).click();
+    await dialogo.getByRole("button", { name: "Trocar 1 conexo", exact: true }).click();
     const depois = await esperar(l0, "participante", (t) => t.includes(pessoaCelula.nome));
     diga(depois.includes(pessoaCelula.nome), "a linha mostra a pessoa nova", depois);
     diga(depois.includes("trocado"), 'com a marca "trocado"', depois);
@@ -185,14 +190,16 @@ async function main() {
     await page.getByRole("button", { name: /Trocar participante/ }).click();
     const lote = page.getByRole("dialog");
     await lote.waitFor({ timeout: 15_000 });
-    diga((await lote.innerText()).includes("de 2 conexos"), "o diálogo é dos 2 conexos");
+    for (let i = 0; i < 20 && (await lote.getByText("Lendo os conexos").count()); i++)
+      await page.waitForTimeout(500);
+    diga((await lote.innerText()).includes("2 conexos ·"), "o diálogo é dos 2 conexos");
     await lote.locator("#troca-pessoa").click();
     await page.getByPlaceholder("Buscar...").fill(pessoaLote.nome);
     await page.getByRole("button", { name: pessoaLote.nome, exact: true }).first().click();
-    await lote.getByText("Herança / espólio").click();
+    await lote.getByRole("radio", { name: "Herança / espólio" }).click();
     for (let i = 0; i < 20 && (await lote.getByText("Lendo os conexos").count()); i++)
       await page.waitForTimeout(500);
-    await lote.getByRole("button", { name: "Trocar participante" }).click();
+    await lote.getByRole("button", { name: "Trocar 2 conexos", exact: true }).click();
     const a = await esperar(l0, "participante", (t) => t.includes(pessoaLote.nome));
     const b = await esperar(l1, "participante", (t) => t.includes(pessoaLote.nome));
     diga(
@@ -221,6 +228,106 @@ async function main() {
     diga(conteudo.includes("Herança / espólio"), "a troca em lote, com o motivo", conteudo);
     diga(conteudo.includes("Cessão de direitos"), "e a troca pela célula", conteudo);
     diga(conteudo.includes("E2E Troca"), "com quem fez", conteudo);
+    await page.keyboard.press("Escape");
+
+    console.log("\n4. Densidade do diálogo — a mesma da grade");
+    const alturas: Record<string, number> = {};
+    for (const d of ["compacta", "media", "alta"] as const) {
+      await execute(
+        `merge user_preferences as t
+         using (select @p0 as id) as s on t.id = s.id
+         when matched then update set value = @p1, updated_at = sysdatetimeoffset()
+         when not matched then insert (id, user_id, [key], value, updated_at)
+           values (@p0, @p2, 'grid:conexos:v1', @p1, sysdatetimeoffset());`,
+        [`${LOGIN}:grid:conexos:v1`, JSON.stringify({ densidade: d }), LOGIN],
+      );
+      await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
+      await cel(0, "participante").waitFor({ timeout: 90_000 });
+      await page.waitForTimeout(1500);
+      await page.locator("thead [role=checkbox]").first().click();
+      await page.getByRole("button", { name: /Trocar participante/ }).click();
+      const dlg = page.getByRole("dialog");
+      await dlg.waitFor({ timeout: 15_000 });
+      await dlg.locator("#troca-pessoa").click();
+      await page.getByPlaceholder("Buscar...").fill(pessoaCelula.nome);
+      await page.getByRole("button", { name: pessoaCelula.nome, exact: true }).first().click();
+      for (let i = 0; i < 20 && (await dlg.getByText("Lendo os conexos").count()); i++)
+        await page.waitForTimeout(500);
+      await page.waitForTimeout(400);
+      const dens = await dlg.getAttribute("data-densidade");
+      diga(dens === d, `o diálogo abre em "${d}"`, String(dens));
+      diga(
+        (await dlg.innerText()).includes("2 conexos passam"),
+        "o rodapé diz o que vai acontecer",
+        await dlg.innerText(),
+      );
+      alturas[d] = (await dlg.boundingBox())?.height ?? 0;
+      await dlg.screenshot({ path: `${process.env.TEMP ?? "."}/troca-densidade-${d}.png` });
+      await page.keyboard.press("Escape");
+    }
+    diga(
+      alturas.compacta < alturas.media && alturas.media < alturas.alta,
+      "Compacta < Média < Alta na altura do diálogo",
+      JSON.stringify(alturas),
+    );
+
+    console.log(`\n5. Corrigir o nome — ${pessoaLote.nome}`);
+    await execute(`update user_preferences set value = @p1 where id = @p0`, [
+      `${LOGIN}:grid:conexos:v1`,
+      JSON.stringify({ densidade: "compacta" }),
+    ]);
+    await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
+    await cel(0, "participante").waitFor({ timeout: 90_000 });
+    await page.waitForTimeout(1500);
+    const abrirCorrecao = async () => {
+      await cel(l0, "participante").dblclick();
+      await cel(l0, "participante").locator("input").waitFor({ timeout: 10_000 });
+      await page.getByRole("button", { name: "Corrigir o nome", exact: true }).click();
+      const d = page.getByRole("dialog");
+      await d.waitFor({ timeout: 15_000 });
+      for (let i = 0; i < 20 && (await d.getByText("Contando onde").count()); i++)
+        await page.waitForTimeout(500);
+      return d;
+    };
+    const corr = await abrirCorrecao();
+    const txt = await corr.innerText();
+    diga(txt.includes("Corrigir o nome no cadastro"), "o rodapé da célula abre a correção");
+    diga(txt.includes(pessoaLote.nome), "com o nome atual", txt);
+    diga(/Vale para \d+ conexos? em \d+ obras?/.test(txt), "e o impacto (conexos e obras)", txt);
+    await corr.screenshot({ path: `${process.env.TEMP ?? "."}/corrigir-nome.png` });
+    const NOVO_NOME = `${pessoaLote.nome} E2E`;
+    await corr.locator("#nome-correto").fill(NOVO_NOME);
+    await corr.getByRole("button", { name: "Corrigir o nome", exact: true }).click();
+    await corr.waitFor({ state: "hidden", timeout: 15_000 });
+    const [noBanco] = await query<{ nome: string }>(`select nome from pessoas where id = @p0`, [
+      pessoaLote.id,
+    ]);
+    diga(noBanco?.nome === NOVO_NOME, "o cadastro de Pessoas tem o nome novo", noBanco?.nome);
+    const naGrade = await esperar(l0, "participante", (t) => t.includes(NOVO_NOME));
+    diga(naGrade.includes(NOVO_NOME), "a grade mostra o nome novo", naGrade);
+    const [mesmoParticipante] = await query<{ pessoa_id: string }>(
+      `select pessoa_id from conexos where id = @p0`,
+      [conexos[0].id],
+    );
+    diga(
+      mesmoParticipante?.pessoa_id === pessoaLote.id,
+      "o participante do conexo continua o mesmo",
+      mesmoParticipante?.pessoa_id,
+    );
+
+    const dup = await abrirCorrecao();
+    await dup.locator("#nome-correto").fill(pessoaCelula.nome);
+    await dup.getByRole("button", { name: "Corrigir o nome", exact: true }).click();
+    await page.waitForTimeout(1500);
+    const [aposDup] = await query<{ nome: string }>(`select nome from pessoas where id = @p0`, [
+      pessoaLote.id,
+    ]);
+    diga(aposDup?.nome === NOVO_NOME, "o nome de OUTRO cadastro é recusado", aposDup?.nome);
+    diga(
+      (await page.getByText("Já existe outro cadastro").count()) > 0,
+      "com a explicação na tela",
+    );
+    await page.keyboard.press("Escape");
   } finally {
     await browser.close();
   }
@@ -239,6 +346,9 @@ try {
       [c.id, c.papel, c.pessoa_id, c.atualizado_em],
     );
   await execute(`delete from conexos_trocas_participante where conexo_id in (@p0, @p1)`, ids);
+  // A etapa 5 corrige o nome de `pessoaLote`: volta o original e a busca.
+  await execute(`update pessoas set nome = @p1 where id = @p0`, [pessoaLote.id, pessoaLote.nome]);
+  await recalcularConexos({ tipo: "pessoa", pessoaId: pessoaLote.id });
   await execute(`delete from conexos_audit where usuario = @p0`, [LOGIN]);
   await recalcularConexos({ tipo: "conexos", ids });
   await limpar();

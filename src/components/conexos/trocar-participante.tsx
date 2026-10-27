@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, Plus } from "lucide-react";
+import * as RadioGroupPrimitive from "@radix-ui/react-radio-group";
+import { ArrowRight, Check, Lock, Plus } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Switch } from "@/components/ui/switch";
 import {
   Dialog,
   DialogContent,
@@ -14,7 +15,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { PessoaSelect } from "@/components/ui/entity-select";
+import type { Densidade } from "@/lib/densidade";
 import { toast } from "@/lib/toast";
+import { cn } from "@/lib/utils";
 import {
   encerrarRegraTroca,
   historicoTrocaParticipante,
@@ -48,6 +51,48 @@ const quandoBR = (iso: string) => {
 
 const mensagemDe = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/**
+ * "Vitor Hugo Azevedo Cardoso" → "VC": primeira e última inicial. Só das
+ * palavras com letra: "12460 - REDE RECORD … SA" → "RS", e não "1S".
+ */
+const iniciais = (nome: string | null | undefined) => {
+  const p = (nome ?? "")
+    .split(/\s+/)
+    .map((w) => w.replace(/[^\p{L}]/gu, ""))
+    .filter(Boolean);
+  if (!p.length) return "?";
+  return (p[0][0] + (p.length > 1 ? p[p.length - 1][0] : "")).toUpperCase();
+};
+
+const plural = (n: number, um: string, varios: string) =>
+  `${n.toLocaleString("pt-BR")} ${n === 1 ? um : varios}`;
+
+/** Selo verde/âmbar/neutro da situação de cada conexo e do resumo. */
+const SELO = {
+  troca:
+    "border-transparent bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300",
+  pago: "border-transparent bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300",
+  neutro: "border-transparent bg-muted text-muted-foreground",
+} as const;
+
+/** "SAI" / "ENTRA" sobre o nome. */
+const ROTULO_PESSOA = "text-[10.5px] font-bold uppercase tracking-[0.05em]";
+
+/** Avatar com as iniciais; acompanha a altura da linha da densidade. */
+function Avatar({ nome, destaque }: { nome: string | null | undefined; destaque?: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "flex size-[calc(var(--d-linha)+6px)] shrink-0 items-center justify-center rounded-full text-[length:var(--d-rotulo)] font-semibold",
+        destaque ? "bg-primary text-primary-foreground" : "bg-muted text-foreground/70",
+      )}
+    >
+      {iniciais(nome)}
+    </span>
+  );
+}
+
 export interface PedidoTroca {
   conexoIds: string[];
   /** Pessoa já escolhida (pela célula); ausente no lote, que escolhe aqui. */
@@ -60,6 +105,7 @@ export function TrocarParticipanteDialog({
   onClose,
   onTrocado,
   onIncluirPessoa,
+  densidade = "compacta",
 }: {
   pedido: PedidoTroca | null;
   onClose: () => void;
@@ -69,9 +115,15 @@ export function TrocarParticipanteDialog({
    * salvar, a troca volta já com a pessoa nova. Sem a permissão, não aparece.
    */
   onIncluirPessoa?: (conexoIds: string[]) => void;
+  /**
+   * A densidade da grade de onde a troca foi aberta (1.4.1): o diálogo segue a
+   * escala `--d-*` como as Conferências, em vez de um tamanho próprio.
+   */
+  densidade?: Densidade;
 }) {
   const [linhas, setLinhas] = useState<LinhaPrevia[] | null>(null);
   const [pessoaId, setPessoaId] = useState("");
+  const [pessoaNome, setPessoaNome] = useState<string | undefined>(undefined);
   const [motivo, setMotivo] = useState<(typeof MOTIVOS_DA_TELA)[number]>("CESSAO");
   const [descricao, setDescricao] = useState("");
   const [incluirPagos, setIncluirPagos] = useState(false);
@@ -82,6 +134,7 @@ export function TrocarParticipanteDialog({
     if (!pedido) return;
     setLinhas(null);
     setPessoaId(pedido.pessoaId ?? "");
+    setPessoaNome(pedido.pessoaNome);
     setMotivo("CESSAO");
     setDescricao("");
     setIncluirPagos(false);
@@ -104,6 +157,9 @@ export function TrocarParticipanteDialog({
     (l) => (incluirPagos || !l.pago) && l.pessoaId !== pessoaId,
   ).length;
   const atuais = [...new Set((linhas ?? []).map((l) => l.participante))];
+  const obras = [...new Set((linhas ?? []).map((l) => l.obra))];
+  const iguais = (linhas ?? []).filter((l) => !!pessoaId && l.pessoaId === pessoaId).length;
+  const pagosFora = incluirPagos ? 0 : pagos;
   const faltaDescricao = motivo === "OUTRO" && !descricao.trim();
   const podeGravar = !!linhas && !!pessoaId && alcancados > 0 && !faltaDescricao && !gravando;
 
@@ -139,129 +195,120 @@ export function TrocarParticipanteDialog({
   };
 
   const n = pedido?.conexoIds.length ?? 0;
+  const de = atuais.length === 1 ? atuais[0] || "—" : null;
+  const contexto =
+    n === 1 ? `Conexo ${pedido?.conexoIds[0] ?? ""}` : plural(n, "conexo", "conexos");
+  const daObra =
+    obras.length === 1 ? ` · ${obras[0]}` : obras.length > 1 ? ` · ${obras.length} obras` : "";
+
+  // A frase do rodapé diz o que vai acontecer — ou por que ainda não dá.
+  const resumo =
+    linhas === null ? (
+      "Lendo os conexos…"
+    ) : !pessoaId ? (
+      "Escolha quem entra no lugar."
+    ) : alcancados === 0 && pagosFora > 0 ? (
+      <>
+        Nenhum conexo será trocado:{" "}
+        {pagos === linhas.length ? "são todos pagos" : "os que sobram são pagos"}. Ligue “Trocar
+        também” para incluir.
+      </>
+    ) : alcancados === 0 ? (
+      "Todos já estão com esta pessoa."
+    ) : faltaDescricao ? (
+      "Descreva o motivo da troca."
+    ) : (
+      <>
+        <b className="text-foreground">{plural(alcancados, "conexo", "conexos")}</b>{" "}
+        {alcancados === 1 ? "passa" : "passam"} {de ? `de ${de} ` : ""}para{" "}
+        {pessoaNome ?? "a pessoa escolhida"}, por {MOTIVOS_TROCA[motivo].toLowerCase()}.
+      </>
+    );
+
   return (
     <Dialog open={!!pedido} onOpenChange={(o) => !o && !gravando && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="sm:max-w-2xl" data-densidade={densidade}>
         <DialogHeader>
-          <DialogTitle>
-            Trocar participante {n === 1 ? "do conexo" : `de ${n.toLocaleString("pt-BR")} conexos`}
-          </DialogTitle>
+          <DialogTitle>Trocar participante</DialogTitle>
           <DialogDescription>
-            A troca vale só para estes conexos. O cadastro das pessoas não é alterado, e nas outras
-            obras o participante continua o mesmo.
+            {contexto}
+            {daObra}. O cadastro das pessoas não muda.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4 text-sm">
-          <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-3">
-            <div className="space-y-1">
-              <Label className="text-xs text-muted-foreground">De</Label>
-              <div className="flex h-9 items-center rounded-md border bg-muted/40 px-3 font-medium">
-                {linhas === null
-                  ? "…"
-                  : atuais.length === 1
-                    ? atuais[0] || "—"
-                    : `${atuais.length} participantes diferentes`}
+        <div className="flex flex-col gap-[calc(var(--d-gap)*2)] text-[length:var(--d-texto)]">
+          {/* Sai → Entra */}
+          <div className="grid grid-cols-[minmax(0,1fr)_24px_minmax(0,1fr)] items-start gap-[var(--d-gap)]">
+            <div className="flex items-center gap-[var(--d-gap)] rounded-lg border bg-muted/60 p-[var(--d-pad)]">
+              <Avatar nome={de ?? String(atuais.length)} />
+              <div className="flex min-w-0 flex-col">
+                <span className={cn(ROTULO_PESSOA, "text-muted-foreground")}>Sai</span>
+                <span className="truncate text-[length:var(--d-destaque)] font-semibold">
+                  {linhas === null ? "…" : (de ?? `${atuais.length} participantes diferentes`)}
+                </span>
               </div>
             </div>
-            <ArrowRight className="mb-2 h-4 w-4 text-muted-foreground" aria-hidden />
-            <div className="space-y-1">
-              <Label htmlFor="troca-pessoa" className="text-xs">
-                Para (Cadastro de Pessoas)
-              </Label>
-              <PessoaSelect
-                id="troca-pessoa"
-                value={pessoaId}
-                initialLabel={pedido?.pessoaNome}
-                onChange={setPessoaId}
-                placeholder="Escolha a pessoa"
-              />
+            <ArrowRight
+              className="mt-[calc(var(--d-pad)+var(--d-linha)/2-6px)] size-[18px] justify-self-center text-primary"
+              aria-hidden
+            />
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-[var(--d-gap)] rounded-lg border-[1.5px] border-primary bg-background p-[var(--d-pad)] focus-within:ring-2 focus-within:ring-ring/60">
+                <Avatar nome={pessoaId ? pessoaNome : undefined} destaque={!!pessoaId} />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <Label htmlFor="troca-pessoa" className={cn(ROTULO_PESSOA, "text-primary")}>
+                    Entra
+                  </Label>
+                  <PessoaSelect
+                    id="troca-pessoa"
+                    value={pessoaId}
+                    initialLabel={pedido?.pessoaNome}
+                    onChange={setPessoaId}
+                    onLabelChange={setPessoaNome}
+                    placeholder="Escolha a pessoa"
+                    className="h-auto border-0 bg-transparent px-0 py-0 text-[length:var(--d-destaque)] font-semibold focus:ring-0 focus:ring-offset-0"
+                  />
+                </div>
+              </div>
               {onIncluirPessoa && pedido && (
                 <button
                   type="button"
-                  className="flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                  className="flex items-center gap-1 self-start text-[length:var(--d-rotulo)] font-medium text-primary hover:underline"
                   onClick={() => onIncluirPessoa(pedido.conexoIds)}
                 >
-                  <Plus className="h-3.5 w-3.5" /> Não está na lista? Incluir nova pessoa
+                  <Plus className="size-3" aria-hidden /> Incluir nova pessoa
                 </button>
               )}
             </div>
           </div>
 
-          {linhas && (
-            <div className="max-h-48 overflow-auto rounded-md border">
-              <table className="w-full text-xs">
-                <thead className="sticky top-0 bg-muted text-left">
-                  <tr>
-                    <th className="px-2 py-1.5 font-medium">Conexo</th>
-                    <th className="px-2 py-1.5 font-medium">Obra · origem</th>
-                    <th className="px-2 py-1.5 font-medium">Participante hoje</th>
-                    <th className="px-2 py-1.5 font-medium">Será trocado?</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {linhas.map((l) => {
-                    const fica = l.pago && !incluirPagos;
-                    const igual = l.pessoaId === pessoaId;
-                    return (
-                      <tr key={l.id} className="border-t">
-                        <td className="px-2 py-1.5">{l.id}</td>
-                        <td className="px-2 py-1.5">
-                          {l.obra} · {l.origem === "VENDA" ? "Venda" : "Reexibição"}
-                          {l.dataReexibicao ? ` ${dataBR(l.dataReexibicao)}` : ""}
-                        </td>
-                        <td className="px-2 py-1.5">{l.participante || "—"}</td>
-                        <td className={`px-2 py-1.5 ${fica ? "font-medium text-destructive" : ""}`}>
-                          {fica ? "Não — já pago" : igual ? "Já é esta pessoa" : "Sim"}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {pagos > 0 && (
-            <label className="flex items-start gap-2">
-              <Checkbox
-                checked={incluirPagos}
-                onCheckedChange={(v) => setIncluirPagos(v === true)}
-                className="mt-0.5"
-              />
-              <span>
-                Trocar também {pagos === 1 ? "o conexo já pago" : `os ${pagos} conexos já pagos`}{" "}
-                <span className="text-muted-foreground">
-                  (o pagamento feito continua registrado para quem recebeu)
-                </span>
-              </span>
-            </label>
-          )}
-
-          <fieldset className="space-y-2">
-            <legend className="mb-1 font-medium">
+          {/* Motivo: o mesmo controle em pílula do seletor de densidade */}
+          <div className="flex flex-col gap-[var(--d-gap)]">
+            <span id="troca-motivo" className="text-[length:var(--d-rotulo)] font-semibold">
               Motivo da troca <span className="text-destructive">*</span>
-            </legend>
-            <RadioGroup
+            </span>
+            <RadioGroupPrimitive.Root
+              aria-labelledby="troca-motivo"
               value={motivo}
               onValueChange={(v) => setMotivo(v as (typeof MOTIVOS_DA_TELA)[number])}
-              className="grid grid-cols-2 gap-2"
+              className="flex h-[26px] items-center gap-0.5 self-start rounded-full bg-muted p-0.5"
             >
               {MOTIVOS_DA_TELA.map((m) => (
-                <label
+                <RadioGroupPrimitive.Item
                   key={m}
-                  className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 ${
-                    motivo === m ? "border-primary bg-primary/5" : ""
-                  }`}
+                  value={m}
+                  className={cn(
+                    "h-[22px] cursor-pointer whitespace-nowrap rounded-full px-2.5 text-[length:var(--d-texto)] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                    motivo === m && "bg-background font-semibold text-primary shadow-sm",
+                  )}
                 >
-                  <RadioGroupItem value={m} />
                   {MOTIVOS_TROCA[m]}
-                </label>
+                </RadioGroupPrimitive.Item>
               ))}
-            </RadioGroup>
+            </RadioGroupPrimitive.Root>
             {motivo === "OUTRO" && (
-              <div className="space-y-1">
-                <Label htmlFor="troca-descricao" className="text-xs">
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="troca-descricao" className="text-[length:var(--d-rotulo)]">
                   Descrição do motivo <span className="text-destructive">*</span>
                 </Label>
                 <Input
@@ -273,36 +320,129 @@ export function TrocarParticipanteDialog({
                 />
               </div>
             )}
-          </fieldset>
+          </div>
 
-          <label className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-950/30">
-            <Checkbox
-              checked={conexosFuturos}
-              onCheckedChange={(v) => setConexosFuturos(v === true)}
-              className="mt-0.5"
-            />
-            <span>
-              <span className="font-medium">Vale também para os conexos futuros desta obra</span>
-              <span className="block text-muted-foreground">
-                Conexo novo da obra (uma reexibição nova, por exemplo) com o participante de hoje já
-                nasce com a pessoa escolhida.
+          {/* Conexos */}
+          {linhas && (
+            <div className="flex flex-col gap-[var(--d-gap)]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="flex-1 text-[length:var(--d-rotulo)] font-semibold">Conexos</span>
+                {!!pessoaId && (
+                  <Badge className={SELO.troca}>
+                    {plural(alcancados, "será trocado", "serão trocados")}
+                  </Badge>
+                )}
+                {pagosFora > 0 && (
+                  <Badge className={SELO.pago}>
+                    {plural(pagosFora, "pago fica", "pagos ficam")}
+                  </Badge>
+                )}
+                {iguais > 0 && (
+                  <Badge className={SELO.neutro}>
+                    {plural(iguais, "já é desta pessoa", "já são desta pessoa")}
+                  </Badge>
+                )}
+              </div>
+              <div className="overflow-hidden rounded-lg border bg-background">
+                <div className="max-h-[calc(var(--d-linha)*8+var(--d-cab))] overflow-auto">
+                  <table className="w-full border-collapse">
+                    <thead className="sticky top-0 bg-muted text-left text-[length:var(--d-rotulo)] text-muted-foreground">
+                      <tr className="h-[var(--d-cab)]">
+                        <th className="w-[70px] px-[var(--d-pad)] font-semibold">Conexo</th>
+                        <th className="px-[var(--d-pad)] font-semibold">Obra · origem</th>
+                        {!de && (
+                          <th className="px-[var(--d-pad)] font-semibold">Participante hoje</th>
+                        )}
+                        <th className="w-[170px] px-[var(--d-pad)] font-semibold">Situação</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {linhas.map((l) => {
+                        const fica = l.pago && !incluirPagos;
+                        const igual = !!pessoaId && l.pessoaId === pessoaId;
+                        return (
+                          <tr
+                            key={l.id}
+                            className={cn(
+                              "h-[var(--d-linha)] border-t",
+                              fica && "bg-amber-50/60 dark:bg-amber-950/20",
+                            )}
+                          >
+                            <td className="px-[var(--d-pad)] py-0.5">{l.id}</td>
+                            <td className="px-[var(--d-pad)] py-0.5">
+                              {l.obra} · {l.origem === "VENDA" ? "Venda" : "Reexibição"}
+                              {l.dataReexibicao ? ` ${dataBR(l.dataReexibicao)}` : ""}
+                            </td>
+                            {!de && (
+                              <td className="px-[var(--d-pad)] py-0.5">{l.participante || "—"}</td>
+                            )}
+                            <td className="px-[var(--d-pad)] py-0.5">
+                              {fica ? (
+                                <Badge className={cn(SELO.pago, "gap-1")}>
+                                  <Lock className="size-2.5" aria-hidden /> Pago · fica como está
+                                </Badge>
+                              ) : igual ? (
+                                <Badge className={SELO.neutro}>Já é esta pessoa</Badge>
+                              ) : pessoaId ? (
+                                <Badge className={cn(SELO.troca, "gap-1")}>
+                                  <Check className="size-2.5" aria-hidden /> Será trocado
+                                </Badge>
+                              ) : (
+                                <span className="text-muted-foreground">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {pagos > 0 && (
+                  <label className="flex cursor-pointer items-center gap-[var(--d-pad)] border-t bg-muted/60 p-[var(--d-pad)]">
+                    <Switch checked={incluirPagos} onCheckedChange={setIncluirPagos} />
+                    <span className="flex flex-col">
+                      <span className="font-medium">
+                        Trocar também{" "}
+                        {pagos === 1 ? "o conexo já pago" : `os ${pagos} conexos já pagos`}
+                      </span>
+                      <span className="text-[length:var(--d-rotulo)] text-muted-foreground">
+                        O pagamento feito continua registrado para quem recebeu.
+                      </span>
+                    </span>
+                  </label>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Conexos futuros: uma opção, não um alerta */}
+          <label className="flex cursor-pointer items-center gap-[var(--d-pad)] rounded-lg border bg-background p-[var(--d-pad)]">
+            <Switch checked={conexosFuturos} onCheckedChange={setConexosFuturos} />
+            <span className="flex flex-col">
+              <span className="font-medium">Valer também para os conexos futuros desta obra</span>
+              <span className="text-[length:var(--d-rotulo)] text-muted-foreground">
+                {de && de !== "—" && pessoaNome
+                  ? `Uma reexibição nova com ${de} já nasce com ${pessoaNome}.`
+                  : "Um conexo novo da obra com o participante de hoje já nasce com a pessoa escolhida."}
               </span>
             </span>
           </label>
         </div>
 
-        <DialogFooter className="items-center sm:justify-between">
-          <span className="text-xs text-muted-foreground">
-            {linhas === null
-              ? "Lendo os conexos…"
-              : `${alcancados.toLocaleString("pt-BR")} conexo(s) serão trocados`}
-          </span>
+        <DialogFooter className="items-center gap-2 border-t pt-3 sm:justify-between sm:space-x-0">
+          <p className="flex-1 text-[length:var(--d-texto)] text-foreground/80" aria-live="polite">
+            {resumo}
+          </p>
           <div className="flex gap-2">
             <Button variant="outline" onClick={onClose} disabled={gravando}>
               Cancelar
             </Button>
             <Button onClick={gravar} disabled={!podeGravar}>
-              {gravando ? "Trocando…" : "Trocar participante"}
+              {gravando
+                ? "Trocando…"
+                : alcancados > 0
+                  ? `Trocar ${plural(alcancados, "conexo", "conexos")}`
+                  : "Trocar participante"}
             </Button>
           </div>
         </DialogFooter>

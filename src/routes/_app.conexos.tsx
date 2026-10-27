@@ -97,6 +97,11 @@ import {
   type ColumnDef,
   type FilterValue,
 } from "@/components/conexos/data-table";
+import { useDensidadeDaGrade } from "@/components/conexos/densidade-da-grade";
+import {
+  CorrigirNomeParticipanteDialog,
+  type PedidoCorrecaoNome,
+} from "@/components/conexos/corrigir-nome-participante";
 import { RateioHerdeirosDialog } from "@/components/conexos/manual-actions";
 import {
   HistoricoParticipanteDialog,
@@ -590,6 +595,10 @@ function ConexosPage() {
   const [rateioFor, setRateioFor] = useState<Conexo | null>(null);
   // Troca do participante (1.3.0): pela célula ou pela seleção.
   const [pedidoTroca, setPedidoTroca] = useState<PedidoTroca | null>(null);
+  // O diálogo segue a densidade que o usuário escolheu na grade (1.4.1).
+  const densidadeDaGrade = useDensidadeDaGrade("conexos");
+  // Corrigir o NOME do participante no cadastro (1.4.1), pelo rodapé da célula.
+  const [correcaoNome, setCorrecaoNome] = useState<PedidoCorrecaoNome | null>(null);
   const [historicoTrocaDe, setHistoricoTrocaDe] = useState<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [estornoDialogOpen, setEstornoDialogOpen] = useState(false);
@@ -1266,7 +1275,22 @@ function ConexosPage() {
               editOptions: opcoesPessoa,
               foraDoDesfazer: true,
               avisoEdicao:
-                "Troca o participante só deste conexo — o sistema pede o motivo antes de gravar.",
+                "Escolher outra pessoa troca o participante só deste conexo (o sistema pede o motivo)." +
+                (podeEditarPessoa
+                  ? " Para corrigir a grafia do nome no cadastro, use “Corrigir o nome”, no rodapé da lista."
+                  : ""),
+              // 1.4.1: corrigir a grafia muda o CADASTRO (todos os conexos da
+              // pessoa) — uma ação à parte, com confirmação, e não o que
+              // acontece ao escolher na lista.
+              ...(podeEditarPessoa
+                ? {
+                    corrigirOpcao: {
+                      rotulo: "Corrigir o nome",
+                      aoCorrigir: (texto: string, rowId: string) =>
+                        setCorrecaoNome({ conexoId: rowId, texto }),
+                    },
+                  }
+                : {}),
               // 1.4.0: quem recebe os direitos quase nunca está cadastrado.
               ...(podeIncluirPessoa
                 ? {
@@ -3811,6 +3835,7 @@ function ConexosPage() {
 
       <TrocarParticipanteDialog
         pedido={pedidoTroca}
+        densidade={densidadeDaGrade}
         onClose={() => setPedidoTroca(null)}
         onTrocado={() => void scheduleRefetch()}
         onIncluirPessoa={
@@ -3839,6 +3864,22 @@ function ConexosPage() {
             { id: p.id, nome: p.nome, documento: p.cpf || p.cnpj || p.numeroIdentificacao || "" },
           ]);
           if (conexoIds.length) setPedidoTroca({ conexoIds, pessoaId: p.id, pessoaNome: p.nome });
+        }}
+      />
+      <CorrigirNomeParticipanteDialog
+        pedido={correcaoNome}
+        densidade={densidadeDaGrade}
+        onClose={() => setCorrecaoNome(null)}
+        onCorrigido={() => {
+          // A lista da célula também mostra o nome: recarrega com o novo.
+          void listarPessoasParaEscolha()
+            .then(setPessoasEscolha)
+            .catch(() => {});
+          void scheduleRefetch();
+        }}
+        onTrocar={(conexoId) => {
+          setCorrecaoNome(null);
+          setPedidoTroca({ conexoIds: [conexoId] });
         }}
       />
       <HistoricoParticipanteDialog

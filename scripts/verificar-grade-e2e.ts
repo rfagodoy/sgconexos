@@ -206,6 +206,31 @@ try {
     `tela=${daTela} banco=${soma}`,
   );
 
+  // Coluna que é SUBCONSULTA (Participante original, 1.3.0): a lista de
+  // valores do filtro e o totalizador quebravam no SQL Server — "Cannot use an
+  // aggregate or a subquery in an expression used for the group by list" (base
+  // do cliente, 21/10/2026). Corrigido na 1.4.1.
+  const valores = await chamar<{ itens: { v: string | null; n: number }[] }>(
+    ACT,
+    "listarValoresColuna",
+    { colId: "participanteOriginal", busca: "", search: "", sort: null, filters: {} },
+  ).catch((e) => ({ erro: String(e), itens: [] }) as { erro: string; itens: [] });
+  const somaValores = valores.itens.reduce((s, i) => s + Number(i.n), 0);
+  diga(
+    !("erro" in valores) && somaValores === NA_BASE,
+    "lista de valores do filtro numa coluna que é subconsulta",
+    "erro" in valores ? String(valores.erro) : `soma=${somaValores} base=${NA_BASE}`,
+  );
+  const totSub = await pagina({
+    cols: ["id", "participanteOriginal"],
+    totalizadores: { participanteOriginal: "vazios" },
+  });
+  diga(
+    !totSub?.erro && Number(totSub?.totals?.participanteOriginal) > 0,
+    "totalizador numa coluna que é subconsulta",
+    totSub?.erro ?? JSON.stringify(totSub?.totals),
+  );
+
   // ── 2. Edição de célula + rastro de auditoria ──────────────────────────────
   const [antes] = await query<{ id: string; papel: string }>(
     `select top 1 id, papel from conexos order by len(id), id`,

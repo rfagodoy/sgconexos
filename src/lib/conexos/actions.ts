@@ -1037,7 +1037,13 @@ export const listConexosPage = createServerFn({ method: "POST" })
   .validator(
     z.object({
       page: z.number().int().min(0),
-      pageSize: z.number().int().min(1).max(1_000_000),
+      /**
+       * Até 20 mil (1.4.1): é o maior bloco que a tela pede (`LOAD_ALL_CHUNK`
+       * na exportação; o "Todos" vem em janelas de 500). Antes o servidor
+       * aceitava 1 milhão, e as 218 mil linhas da base do cliente numa resposta
+       * só passariam do limite de texto do Node ("Invalid string length").
+       */
+      pageSize: z.number().int().min(1).max(20_000),
       /** colId → agregado exibido no rodapé. Ver `AGREGADOS` na DataTable. */
       totalizadores: z.record(z.string(), AGREGADO).default({}),
       withMeta: z.boolean().default(true),
@@ -1113,8 +1119,12 @@ export const listConexosPage = createServerFn({ method: "POST" })
         return ce && agregadoCabe(ag, ce.type);
       });
       if (pedidos.length) {
-        const exprs = pedidos.map(([id, ag]) => {
-          const ce = colExprFor(id, types)!;
+        // A expressão de cada coluna sai numa tabela derivada e o agregado é
+        // feito por fora (1.4.1): coluna que é subconsulta (Participante
+        // original) não pode ficar DENTRO de um sum/min/max.
+        const colunas = pedidos.map(([id], i) => `${colExprFor(id, types)!.sql} as [a${i}]`);
+        const exprs = pedidos.map(([id, ag], i) => {
+          const ce = { sql: `x.[a${i}]`, type: colExprFor(id, types)!.type };
           // `id` é chave livre do cliente: dobra o `]` para não escapar do alias.
           const alias = `[${id.replace(/]/g, "]]")}]`;
           // Soma/média/mín/máx de coluna nativa numérica sai em TEXTO exato,
@@ -1125,8 +1135,8 @@ export const listConexosPage = createServerFn({ method: "POST" })
             : `${sqlDoAgregado(ag, ce)} as ${alias}`;
         });
         const srow = await queryOne<Record<string, unknown>>(
-          `select ${exprs.join(", ")} ` +
-            `${fromFor([...pedidos.map(([id]) => id), ...whereCols])}${whereFrag}`,
+          `select ${exprs.join(", ")} from (select ${colunas.join(", ")} ` +
+            `${fromFor([...pedidos.map(([id]) => id), ...whereCols])}${whereFrag}) x`,
           whereParams,
         );
         for (const [id, ag] of pedidos) {
@@ -1223,12 +1233,16 @@ export const listarValoresColuna = createServerFn({ method: "POST" })
     }
 
     const whereCols = Object.keys(outros);
+    // Agrupa sobre a tabela derivada, e não sobre a expressão (1.4.1): coluna
+    // que é subconsulta (Participante original, 1.3.0) não pode ir no GROUP BY
+    // — "Cannot use an aggregate or a subquery in an expression used for the
+    // group by list", visto na base do cliente em 21/10/2026.
     const linhas = await query<{ v: unknown; n: number }>(
-      `select top ${LIMITE_VALORES + 1} ${numerica ? lerDecimal(k) : k} as v, count(*) as n ` +
-        `${fromFor([data.colId, ...whereCols])}` +
-        `${conds.length ? ` where ${conds.join(" and ")}` : ""} ` +
+      `select top ${LIMITE_VALORES + 1} ${numerica ? lerDecimal("x.k") : "x.k"} as v, count(*) as n ` +
+        `from (select ${k} as k ${fromFor([data.colId, ...whereCols])}` +
+        `${conds.length ? ` where ${conds.join(" and ")}` : ""}) x ` +
         // Vazias primeiro, como o "(Vazias)" no topo da lista do Excel.
-        `group by ${k} order by case when ${k} is null then 0 else 1 end, ${k}`,
+        `group by x.k order by case when x.k is null then 0 else 1 end, x.k`,
       bag.params,
     );
     const truncado = linhas.length > LIMITE_VALORES;

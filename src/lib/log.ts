@@ -12,6 +12,7 @@
  * Só servidor. A tela não importa este módulo.
  */
 import { execute } from "@/db/client";
+import { mensagemDoErro } from "@/db/erros-banco";
 
 export type Nivel = "info" | "aviso" | "erro";
 
@@ -77,7 +78,8 @@ export async function respostaDeFalha(
   const esperado = erroEsperado(erro);
   if (!esperado) await registrarErro(origem, erro, { usuario });
   const status = esperado ? Number((erro as { statusCode?: number }).statusCode) || 400 : 500;
-  return new Response((erro as Error)?.message || padrao, {
+  // `mensagemDoErro`: banco sem espaço vira a explicação em português (1.4.1).
+  return new Response((esperado ? (erro as Error)?.message : mensagemDoErro(erro)) || padrao, {
     status,
     headers: { "content-type": "text/plain; charset=utf-8" },
   });

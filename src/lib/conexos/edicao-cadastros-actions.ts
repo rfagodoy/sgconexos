@@ -13,12 +13,16 @@ import { createServerFn } from "@tanstack/react-start";
 import { exigirAutenticado, exigirPermissao } from "@/lib/auth/sessao";
 import {
   alterarTipoSchema,
+  corrigirNomeParticipanteSchema,
   editarCampoPessoaSchema,
+  impactoNomeParticipanteSchema,
   trocarParteSchema,
 } from "./edicao-cadastros-entradas";
 import {
   alterarTipoContrato,
+  corrigirNomeDoParticipante,
   editarCampoPessoa,
+  impactoDoNomeDoParticipante,
   listarPessoas,
   trocarParte,
 } from "./edicao-cadastros";
@@ -36,6 +40,28 @@ export const editarCampoPessoaDoConexo = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await exigirPermissao("cadastros.pessoas.alterar");
     return editarCampoPessoa(data);
+  });
+
+/**
+ * Onde o nome do participante do conexo aparece: para a confirmação da
+ * correção do nome (1.4.1). Mesma permissão de quem pode corrigir.
+ */
+export const impactoNomeDoParticipante = createServerFn({ method: "POST" })
+  .validator(impactoNomeParticipanteSchema)
+  .handler(async ({ data }) => {
+    await exigirPermissao("cadastros.pessoas.alterar");
+    return impactoDoNomeDoParticipante(data.conexoId);
+  });
+
+/**
+ * Corrige o nome do participante NO CADASTRO (1.4.1) — vale para todos os
+ * conexos e contratos da pessoa. Não troca o participante do conexo.
+ */
+export const corrigirNomeParticipanteDoConexo = createServerFn({ method: "POST" })
+  .validator(corrigirNomeParticipanteSchema)
+  .handler(async ({ data }) => {
+    await exigirPermissao("cadastros.pessoas.alterar");
+    return corrigirNomeDoParticipante(data);
   });
 
 /**

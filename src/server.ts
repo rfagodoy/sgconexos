@@ -141,6 +141,11 @@ export default {
     void import("./lib/conexos/recalculo-pendente")
       .then((m) => m.atenderRecalculoPendente())
       .catch((e) => console.error("[recalculo-pendente]", e));
+    // Conferência ou carga corrigida que um processo anterior deixou "em
+    // andamento" (1.4.1): grava como interrompida, uma vez por processo.
+    void import("./lib/conexos/conferencia/recuperacao")
+      .then((m) => m.recuperarInterrompidas())
+      .catch((e) => console.error("[conferencia-recuperacao]", e));
     try {
       // O canal de eventos é atendido ANTES do roteador: a resposta fica aberta
       // por horas e não pode passar pela compressão abaixo. Devolve `null`

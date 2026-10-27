@@ -41,6 +41,11 @@ const registroDeErros = createMiddleware({ type: "function" }).server(
           usuario: sessao?.login ?? null,
         });
       }
+      // Banco sem espaço (1.4.1): a tela recebe a explicação em português, e
+      // não o texto do SQL Server. O registro acima ficou com o original.
+      const { explicarErroDoBanco } = await import("./db/erros-banco");
+      const explicacao = explicarErroDoBanco(error);
+      if (explicacao) throw new Error(explicacao, { cause: error });
       throw error;
     }
   },

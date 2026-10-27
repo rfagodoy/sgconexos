@@ -30,6 +30,20 @@ export const editarCampoPessoaSchema = z.object({
   valor: z.string().max(4000),
 });
 
+/**
+ * Corrigir o NOME do participante no cadastro (1.4.1). Pela célula
+ * "Participante", escolher outra pessoa troca o participante do conexo; a
+ * correção do nome é uma ação à parte, com confirmação.
+ */
+export const corrigirNomeParticipanteSchema = z.object({
+  conexoId: z.string().min(1),
+  nome: z.string().trim().min(1, "Informe o nome.").max(400),
+});
+
+export const impactoNomeParticipanteSchema = z.object({
+  conexoId: z.string().min(1),
+});
+
 export const trocarParteSchema = z.object({
   conexoId: z.string().min(1),
   papel: z.enum(["CONTRATANTE", "CONTRATADA", "INTERVENIENTE"]),

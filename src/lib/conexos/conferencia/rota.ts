@@ -31,9 +31,6 @@ const texto = (status: number, mensagem: string) =>
 
 const PERMISSAO = "conexos.conferir_sharepoint";
 
-/** Uma conferência parada há mais que isto não segura as outras. */
-const PRAZO_EM_ANDAMENTO_HORAS = 6;
-
 export async function responderConferencia(request: Request): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname !== CAMINHO_ENVIO_CONFERENCIA && url.pathname !== CAMINHO_PLANILHA_CONFERENCIA)
@@ -42,16 +39,20 @@ export async function responderConferencia(request: Request): Promise<Response |
   if (!sessao) return texto(401, "Sessão expirada ou inexistente. Entre novamente.");
   if (!sessao.permissoes.has(PERMISSAO))
     return texto(403, "Sem permissão para esta operação (requer conferir com o SharePoint).");
-  const { execute, queryOne } = await import("@/db/client");
+  const { execute, query, queryOne } = await import("@/db/client");
 
   if (url.pathname === CAMINHO_ENVIO_CONFERENCIA) {
     if (request.method !== "POST") return texto(405, "Método não permitido.");
     // Uma por vez: são 165 mil linhas lidas e milhares de conexos recalculados.
-    const rodando = await queryOne<{ usuario_nome: string | null }>(
-      `select top 1 coalesce(usuario_nome, usuario) as usuario_nome from conferencias
-        where status in ('LENDO', 'COMPARANDO')
-          and criado_em > dateadd(hour, -${PRAZO_EM_ANDAMENTO_HORAS}, sysdatetimeoffset())`,
-    );
+    // Só conta a que roda de fato neste processo (1.4.1): a que parou sem
+    // gravar o fim (serviço reiniciou, banco sem espaço) não segura as outras.
+    const { estaRodando } = await import("./em-execucao");
+    const rodando = (
+      await query<{ id: string; usuario_nome: string | null }>(
+        `select id, coalesce(usuario_nome, usuario) as usuario_nome from conferencias
+          where status in ('LENDO', 'COMPARANDO')`,
+      )
+    ).find((r) => estaRodando(r.id));
     if (rodando)
       return texto(
         409,
