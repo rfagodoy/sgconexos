@@ -56,7 +56,6 @@ export function formatoEsperado(
   if (/Cpf$/.test(campo)) return "cpf";
   if (/Cnpj$/.test(campo)) return "cnpj";
   if (/Email$/.test(campo)) return "email";
-  if (/Falecido$/.test(campo)) return "simnao";
   if (/Telefone(Celular|Fixo)$/.test(campo)) return "telefone";
   if (campo.startsWith("cf:")) {
     const t = tiposUsuario[campo.slice(3)];
