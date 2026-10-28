@@ -38,7 +38,7 @@ Não havia saída pela tela.
 
 - a Auditoria troca "Importação em andamento" por "Importação INTERROMPIDA: o processo que aplicava esta carga parou antes de terminar… Use Desfazer para reverter o que entrou.";
 - o **Desfazer** funciona normalmente;
-- a importação continua **bloqueada** para todos até o Desfazer e a liberação pelo administrador. Nenhuma carga nova entra por cima de dado parcial.
+- a importação continua **bloqueada** para todos até o Desfazer, que solta a trava ao terminar. Nenhuma carga nova entra por cima de dado parcial.
 
 O reconhecimento acontece sozinho, na primeira vez em que alguém abre a tela de Conexos, a Administração ou clica em Desfazer. Uma carga que está de fato sendo aplicada não é afetada.
 
@@ -59,9 +59,10 @@ O reconhecimento acontece sozinho, na primeira vez em que alguém abre a tela de
 ## O que fazer depois de atualizar
 
 1. **Espaço no banco.** Antes de desfazer, confirme que o banco está gravando normalmente (o log de transações de 26/10 foi liberado). O Desfazer de uma carga grande grava bastante.
-2. **Carga de 26/10 às 23:02.** Em Conexos › Auditoria, clique em **Desfazer** na linha dessa carga. Ela já aparece como interrompida.
-3. **Liberar a importação.** Em Administração › Importação, clique em **Liberar importação**. O botão de importar volta para todos.
-4. **Importar de novo,** se a carga ainda for necessária.
+2. **Carga de 26/10 às 23:02.** Em Conexos › Auditoria, clique em **Desfazer** na linha dessa carga. Ela já aparece como interrompida. Ao terminar, o Desfazer solta a trava e o botão de importar volta para todos; não é preciso liberar em Administração.
+3. **Importar de novo,** se a carga ainda for necessária, com o banco no modo de recuperação SIMPLE (ou com o backup do log em dia). Uma carga de 167 mil linhas grava muito, e foi o log cheio que interrompeu esta.
+
+Se o Desfazer responder "existem conexos criados fora dela que dependem de produtos, contratos ou pessoas que ela criou", a carga caiu no instante entre gravar um lote de conexos e registrar esse lote no rastro. Nada é apagado nesse caso. Fale com o suporte.
 
 ---
 
@@ -70,7 +71,7 @@ O reconhecimento acontece sozinho, na primeira vez em que alguém abre a tela de
 - [ ] O rodapé mostra "Versão 1.4.2".
 - [ ] Na Auditoria, a carga de 26/10 às 23:02 aparece como "Importação INTERROMPIDA", e não mais "em andamento".
 - [ ] O Desfazer dessa carga conclui sem a mensagem "Esta carga ainda está sendo aplicada".
-- [ ] Em Administração › Importação, a carga aparece como ERRO_APLICACAO e a liberação funciona.
+- [ ] Antes do Desfazer, Administração › Importação mostra a carga como ERRO_APLICACAO; depois dele, "Nenhuma importação em andamento".
 - [ ] Uma importação nova, enquanto está sendo aplicada, continua com o Desfazer recusado ("ainda está sendo aplicada").
 
 ---
