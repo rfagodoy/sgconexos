@@ -1038,7 +1038,7 @@ async function celulasIlegiveis(
  * têm onde ficar. Até a 1.3.2 eram descartados sem aviso: na carga de
  * 21/10/2026, a Venda Bruta de 62 linhas de Sansão e Dalila (YSU TV) e de 2 de
  * Reis. Os percentuais não entram: desde a 1.1.5 cada linha guarda o seu no
- * conexo.
+ * conexo. A Venda Bruta também não, desde a 1.4.6: é do conexo.
  */
 const CONTRATO_SEM_CHAVE = [
   {
@@ -1046,7 +1046,6 @@ const CONTRATO_SEM_CHAVE = [
     chave: "contratoVendaInstrumento",
     contrato: "contrato de venda",
     campos: [
-      "contratoVendaVendaBruta",
       "contratante",
       "contratoVendaNumeroSUse",
       "contratoVendaPercVendaParcial",
@@ -1109,7 +1108,7 @@ async function dadosDeContratoSemChave(
       consequencia:
         `Sem “${nomeChave}” a importação não cria o ${g.contrato}, e os valores dele que a linha ` +
         `traz não têm onde ficar: o conexo entra sem eles. Na conferência com o SharePoint a ` +
-        `diferença aparece depois (a Venda Bruta, por exemplo, deixa o Valor Bruto zerado).`,
+        `diferença aparece depois (o Cliente, por exemplo, fica em branco).`,
       fazer: g.fazer,
       campos: [nomeChave, ...[...porCampo.keys()].map(rotulo)],
       linhas: rows.length,

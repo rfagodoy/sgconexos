@@ -96,14 +96,16 @@ A Variação é digitada em percentual, como os outros percentuais (`20,71` = 20
 
 | Insumo | Origem |
 |---|---|
-| Venda Bruta, % sobre Venda | Contrato de **Venda** (via Licenciamento) |
+| % sobre Venda | Contrato de **Venda** (via Licenciamento) |
 | % sobre Reexibição, % sobre Reexibição (Parcial) | Contrato de **Serviços Artísticos** |
 | Total/Média – Aplicação/Período contratual, Variação, Média Últimas 12, Valor Retribuição Mensal | Informados na **manutenção do conexo** |
-| Taxa de Conversão, Deduções, Total Pago - Elenco, Capítulos Reexibidos | Informados na **manutenção do conexo** — cada conexo tem o seu (desde a 1.3.0) |
+| Venda Bruta, Taxa de Conversão, Deduções, Total Pago - Elenco, Capítulos Reexibidos | Informados na **manutenção do conexo** — cada conexo tem o seu (desde a 1.3.0; a Venda Bruta, desde a 1.4.6) |
 | Número de Capítulos, Obra | Cadastro do **Produto** |
 | Data da Reexibição | **Reexibição** do Produto |
 
 > **1.3.0:** Taxa de Conversão e Deduções eram do contrato de venda, Total Pago - Elenco era do produto e Capítulos Reexibidos era da reexibição — um valor para todos os conexos daquele cadastro. Passaram a ser de cada conexo (migração 036), porque a planilha do cliente traz um valor por participante. Conexo sem esses valores preenchidos calcula com 0.
+
+> **1.4.6:** a Venda Bruta também passou a ser de cada conexo (migração 040). Era do contrato de venda, e conexo sem contrato de venda (uma reexibição sem Instrumento de Licenciamento) não tinha onde guardá-la. Na atualização, cada conexo recebeu a Venda Bruta do contrato que ele usava, e nenhum cálculo mudou.
 | Cliente | Parte CONTRATANTE do contrato (Venda tem precedência) |
 | Origem da Despesa, Situação, Considerar função | Tabelas de cadastro |
 

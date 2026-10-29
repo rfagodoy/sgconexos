@@ -4,7 +4,6 @@ import { toast } from "@/lib/toast";
 import { Save, X, Calculator, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { MoneyInput } from "@/components/ui/money-input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -18,8 +17,6 @@ import {
   type ParteContrato,
   type ParteContratoPapel,
   type TipoContrato,
-  calcValorBruto,
-  fmtMoney,
 } from "@/lib/contratos/types";
 import { contratoSchema } from "@/lib/contratos/schema";
 import { createContrato, updateContrato } from "@/lib/contratos/store";
@@ -72,9 +69,6 @@ export function ContratoForm({ initial, mode }: Props) {
   const [observacoes, setObservacoes] = useState(initial?.observacoes ?? "");
 
   // ----- Financeiro (Venda) -----
-  const [vendaBruta, setVendaBruta] = useState<NumStr>(
-    initial?.financeiroVenda?.vendaBruta?.toString() ?? "",
-  );
   const [pctVenda, setPctVenda] = useState<NumStr>(
     initial?.financeiroVenda?.percentualSobreVenda?.toString() ?? "",
   );
@@ -108,7 +102,6 @@ export function ContratoForm({ initial, mode }: Props) {
     setPaisId("");
     setDataAssinatura("");
     setObservacoes("");
-    setVendaBruta("");
     setPctVenda("");
     setPctVendaParcial("");
     setPctReex("");
@@ -119,15 +112,6 @@ export function ContratoForm({ initial, mode }: Props) {
   const isServicos = tipoContrato === "SERVICOS_ARTISTICOS";
   const isVenda = tipoContrato === "VENDA";
   const papeis = useMemo(() => (isServicos ? PAPEIS_SERVICOS : PAPEIS_VENDA), [isServicos]);
-
-  const moedaSelecionada = moedas.find((m) => m.id === moedaId);
-  const isBRL = moedaSelecionada?.codigo === "BRL";
-
-  // Valor bruto em tempo real — só em Real. Taxa de conversão e Deduções são
-  // de cada conexo desde a 1.3.0, e sem taxa não há como converter as outras
-  // moedas (ver `calcValorBruto`).
-  const vb = toNum(vendaBruta);
-  const valorBruto = calcValorBruto(Number.isFinite(vb) ? vb : 0, isBRL);
 
   // Tema visual: venda = âmbar, serviços = índigo
   const accent = isServicos ? "border-l-4 border-l-indigo-500" : "border-l-4 border-l-amber-500";
@@ -140,8 +124,6 @@ export function ContratoForm({ initial, mode }: Props) {
     const financeiroVenda =
       tipoContrato === "VENDA"
         ? {
-            vendaBruta: toNum(vendaBruta),
-            valorBrutoContrato: valorBruto,
             percentualSobreVenda: toNum(pctVenda),
             percentualSobreVendaParcial: optNum(pctVendaParcial),
           }
@@ -433,34 +415,11 @@ export function ContratoForm({ initial, mode }: Props) {
               <CardTitle>Valores e percentuais (Venda)</CardTitle>
             </div>
             <CardDescription>
-              Taxa de conversão e Deduções são informadas em cada conexo, na tela de Conexos.
+              Venda bruta, Taxa de conversão e Deduções são informadas em cada conexo, na tela de
+              Conexos.
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-x-2.5 gap-y-1.5 sm:grid-cols-3 lg:grid-cols-4">
-            <Field
-              label="Venda bruta"
-              required
-              error={errors["financeiroVenda.vendaBruta"] ?? errors.financeiroVenda}
-              hint="10 dígitos · 2 decimais"
-            >
-              <MoneyInput
-                value={vendaBruta}
-                onChange={setVendaBruta}
-                currency={moedaSelecionada?.codigo}
-                placeholder="0,00"
-              />
-            </Field>
-            {isBRL && (
-              <Field label="Valor bruto do contrato" hint="Calculado: igual à Venda bruta (BRL)">
-                <Input
-                  readOnly
-                  tabIndex={-1}
-                  value={fmtMoney(valorBruto, moedaSelecionada?.codigo)}
-                  className="bg-muted font-mono"
-                />
-              </Field>
-            )}
-
             <Field
               label="% sobre venda"
               required

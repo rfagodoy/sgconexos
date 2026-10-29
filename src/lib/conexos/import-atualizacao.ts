@@ -37,7 +37,6 @@ import { decimalDaPlanilha, fracaoDePercentual, parseNumberBR, parseDateISO } fr
 import { atribuirDecimal, COLUNAS_DECIMAL, lerDecimal, paramDecimal } from "@/lib/decimal-sql";
 import { mapConsiderar } from "./import-apply";
 import { customFieldsPatchDeCelulas, tiposDeColunasDeUsuario } from "./import-conexos";
-import { calcValorBruto } from "@/lib/contratos/types";
 import { mesmoValorImportado } from "./import-mesmo-valor";
 import { COLS_TROCA } from "./troca-participante-entradas";
 
@@ -122,6 +121,9 @@ export const CAMPOS: Record<string, Campo> = {
   // venda e da reexibição, e a linha mudava o valor de todos os conexos do
   // cadastro. Agora muda só a sua.
   totalPagoElenco: { alvo: "conexo", coluna: "total_pago_aplicacao_elenco", tipo: "numero" },
+  // A Venda bruta, desde a 1.4.6 (migração 040). Era do contrato de venda, e
+  // conexo sem contrato (reexibição) a perdia.
+  contratoVendaVendaBruta: { alvo: "conexo", coluna: "venda_bruta", tipo: "numero" },
   contratoVendaTaxaConversao: { alvo: "conexo", coluna: "taxa_conversao", tipo: "numero" },
   contratoVendaDeducoes: { alvo: "conexo", coluna: "deducoes", tipo: "numero" },
   capitulosReexibidos: { alvo: "conexo", coluna: "capitulos_reexibidos", tipo: "numero" },
@@ -219,13 +221,13 @@ export const CAMPOS: Record<string, Campo> = {
 /**
  * O financeiro do contrato NÃO cabe em campo→coluna: os valores gravados
  * dependem dos ATUAIS (o cadastro monta o objeto inteiro e reescreve todas as
- * colunas do bloco) e, na venda, do valor bruto. Ficam fora de `CAMPOS`.
+ * colunas do bloco). Fica fora de `CAMPOS`.
  *
- * Taxa de conversão e Deduções saíram daqui na 1.3.0: são do conexo, em
+ * Taxa de conversão e Deduções saíram daqui na 1.3.0, e a Venda bruta (com o
+ * valor bruto do contrato, que era ela em Real) na 1.4.6: são do conexo, em
  * `CAMPOS`.
  */
 export const FIN_VENDA = {
-  contratoVendaVendaBruta: "vendaBruta",
   contratoVendaPercVendaParcial: "percVendaParcial",
 } as const;
 
@@ -272,8 +274,6 @@ const COL_PARTICIPANTE = "participante";
 
 /** Estado financeiro corrente de um contrato (base do merge, como no cadastro). */
 interface EstadoContrato {
-  moedaId: string | null;
-  vendaBruta: number | null;
   percVenda: number | null;
   percVendaParcial: number | null;
   percReex: number | null;
@@ -364,23 +364,18 @@ export async function aplicarAtualizacoes(
     const emCache = estados.get(cid);
     if (emCache) return emCache;
     const [r] = await query<{
-      moeda_id: string | null;
-      venda_bruta: number | null;
       percentual_sobre_venda: number | null;
       percentual_sobre_venda_parcial: number | null;
       percentual_sobre_reexibicao: number | null;
       percentual_sobre_reexibicao_parcial: number | null;
     }>(
-      `select moeda_id, venda_bruta,
-              percentual_sobre_venda, percentual_sobre_venda_parcial,
+      `select percentual_sobre_venda, percentual_sobre_venda_parcial,
               percentual_sobre_reexibicao, percentual_sobre_reexibicao_parcial
          from contratos where id = @p0`,
       [cid],
     );
     if (!r) return null;
     const est: EstadoContrato = {
-      moedaId: r.moeda_id,
-      vendaBruta: r.venda_bruta,
       percVenda: r.percentual_sobre_venda,
       percVendaParcial: r.percentual_sobre_venda_parcial,
       percReex: r.percentual_sobre_reexibicao,
@@ -388,22 +383,6 @@ export async function aplicarAtualizacoes(
     };
     estados.set(cid, est);
     return est;
-  };
-
-  // A conversão do bruto usa o CÓDIGO da moeda do contrato (não o nome na
-  // planilha) — é o que `patchFinVenda` fazia na tela.
-  const codigos = new Map<string, string>();
-  const ehBRL = async (moedaId: string | null): Promise<boolean> => {
-    if (!moedaId) return false;
-    let cod = codigos.get(moedaId);
-    if (cod === undefined) {
-      const [m] = await query<{ codigo: string }>(`select codigo from moedas where id = @p0`, [
-        moedaId,
-      ]);
-      cod = m?.codigo ?? "";
-      codigos.set(moedaId, cod);
-    }
-    return cod.toUpperCase() === "BRL";
   };
 
   // Quem fez e de que arquivo: vão para o histórico das trocas de participante.
@@ -655,7 +634,7 @@ export async function aplicarAtualizacoes(
         gravar("conexo", def.coluna, doContrato != null && doContrato === Number(d) ? null : d);
       }
 
-      // Venda: a venda bruta exige RECALCULAR o valor bruto (só em Real).
+      // Venda: o % parcial reescreve o bloco financeiro do contrato.
       const editVenda: Partial<Record<(typeof FIN_VENDA)[keyof typeof FIN_VENDA], number>> = {};
       let temEditVenda = false;
       for (const [coluna, chave] of Object.entries(FIN_VENDA)) {
@@ -673,30 +652,18 @@ export async function aplicarAtualizacoes(
       if (temEditVenda && idDoAlvo.contratoVenda) {
         const est = await estadoContrato(idDoAlvo.contratoVenda);
         if (est) {
-          // O cadastro só considera que há financeiro de venda quando a venda
-          // bruta está preenchida; sem ela, o bloco parte de zeros.
-          const tinha = est.vendaBruta != null;
-          const vendaBruta = editVenda.vendaBruta ?? (tinha ? (est.vendaBruta ?? 0) : 0);
+          // Sem % sobre venda o contrato não tem financeiro de venda, e o
+          // bloco parte de zeros (até a 1.4.5 a guia era a venda bruta).
+          const tinha = est.percVenda != null;
           // O % sobre venda NÃO é mais editado aqui (virou exceção do conexo):
           // o contrato segue com o dele.
           const percVenda = tinha ? (est.percVenda ?? 0) : 0;
           const percVendaParcial =
             editVenda.percVendaParcial ?? (tinha ? est.percVendaParcial : null);
 
-          // A moeda vale a desta linha: se a planilha também troca a moeda do
-          // contrato, o recálculo já usa a NOVA (a tela aplicava as células em
-          // ordem de coluna, e a moeda vem antes do financeiro no gabarito).
-          const moedaNova = (porAlvo.get("contratoVenda") ?? []).find(
-            ([col]) => col === "moeda_id",
-          )?.[1] as string | undefined;
-          const moedaId = moedaNova ?? est.moedaId;
-          const bruto = calcValorBruto(vendaBruta, await ehBRL(moedaId));
-
           // O que a planilha trouxe vai EXATO (texto); o que veio do estado
           // atual vai como número e a guarda de `atribuirDecimal` mantém o
-          // valor gravado. O bruto é conta (só em Real; vazio nas outras).
-          gravar("contratoVenda", "venda_bruta", exato.vendaBruta ?? vendaBruta);
-          gravar("contratoVenda", "valor_bruto_contrato", bruto ?? null);
+          // valor gravado.
           gravar("contratoVenda", "percentual_sobre_venda", percVenda);
           gravar(
             "contratoVenda",
@@ -704,21 +671,9 @@ export async function aplicarAtualizacoes(
             exato.percVendaParcial ?? percVendaParcial ?? null,
           );
 
-          est.moedaId = moedaId;
-          est.vendaBruta = vendaBruta;
           est.percVenda = percVenda;
           est.percVendaParcial = percVendaParcial ?? null;
         }
-      }
-
-      // Moeda trocada sem mexer no financeiro: o cache precisa acompanhar para
-      // um recálculo numa linha posterior não usar a moeda antiga.
-      if (!temEditVenda && idDoAlvo.contratoVenda) {
-        const moedaNova = (porAlvo.get("contratoVenda") ?? []).find(
-          ([col]) => col === "moeda_id",
-        )?.[1] as string | undefined;
-        const est = moedaNova ? estados.get(idDoAlvo.contratoVenda) : undefined;
-        if (est && moedaNova) est.moedaId = moedaNova;
       }
 
       // ── "Considerar função" ───────────────────────────────────────────────

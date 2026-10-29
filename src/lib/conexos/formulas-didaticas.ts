@@ -160,13 +160,6 @@ export const FORMULAS: Record<string, FormulaDidatica> = {
     formula: "Valor Atualizado - Reexibição + Valor Atualizado - Venda",
     condicoes: ['Situação = "Pago": aplica a fórmula.', "Qualquer outra situação: 0."],
   },
-
-  // ── Contrato de venda: derivadas, mesma marca de calculadora ──────────────
-  contratoVendaValorBruto: {
-    titulo: "Valor bruto (Venda)",
-    formula: "Venda Bruta",
-    nota: "Só em contrato em Real (BRL); nas outras moedas fica vazio. A Taxa de Conversão é de cada conexo — o valor em R$ do conexo é a coluna Valor Bruto - R$.",
-  },
 };
 
 export function formulaDe(colId: string): FormulaDidatica | undefined {

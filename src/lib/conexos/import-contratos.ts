@@ -11,7 +11,6 @@
  * Em memória fica só o mapa de contratos (milhares), nunca as linhas.
  */
 import { bulkInsertRows, execute, query, queryOne, type BulkColumn } from "@/db/client";
-import { calcValorBruto } from "@/lib/contratos/types";
 import { decimalDaPlanilha, parseDateISO } from "./import";
 import type { Decimal } from "@/lib/decimal";
 import { gravarMapa, valoresDistintosDeLookup } from "./import-resolver";
@@ -44,8 +43,6 @@ const COLS_CONTRATO: BulkColumn[] = [
   { name: "indice_reajuste_id", type: "nvarchar" },
   { name: "moeda_id", type: "nvarchar", nullable: false },
   { name: "pais_origem_id", type: "nvarchar" },
-  { name: "venda_bruta", type: "float" },
-  { name: "valor_bruto_contrato", type: "float" },
   { name: "percentual_sobre_venda", type: "float" },
   { name: "percentual_sobre_venda_parcial", type: "float" },
   { name: "percentual_sobre_reexibicao", type: "float" },
@@ -90,10 +87,8 @@ interface ContratoNovo {
   moedaId: string;
   paisId?: string;
   temFinanceiroVenda: boolean;
-  vendaBruta?: Numero;
-  // Taxa de conversão e Deduções são de cada conexo desde a 1.3.0
-  // (`import-conexos.ts`); o contrato não as guarda mais.
-  valorBruto?: Numero;
+  // Venda bruta (1.4.6), Taxa de conversão e Deduções (1.3.0) são de cada
+  // conexo (`import-conexos.ts`); o contrato não as guarda mais.
   percVenda?: Numero;
   percVendaParcial?: Numero;
   temFinanceiroServicos: boolean;
@@ -267,8 +262,6 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
     }
     if (extra.temFinanceiroVenda && !alvo.temFinanceiroVenda) {
       alvo.temFinanceiroVenda = true;
-      alvo.vendaBruta = extra.vendaBruta;
-      alvo.valorBruto = extra.valorBruto;
       alvo.percVenda = extra.percVenda;
       alvo.percVendaParcial = extra.percVendaParcial;
     }
@@ -334,9 +327,7 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
           m: ex.moedaId ?? "",
           p: ex.paisId ?? "",
           ir: ex.indiceId ?? "",
-          fv: extra.temFinanceiroVenda
-            ? [extra.vendaBruta, extra.percVenda, extra.percVendaParcial]
-            : null,
+          fv: extra.temFinanceiroVenda ? [extra.percVenda, extra.percVendaParcial] : null,
           fs: extra.temFinanceiroServicos ? [extra.percReex, extra.percReexParcial] : null,
         })
       : `${tipo}|${numero.toLowerCase()}|${contratadaDe(tipo, ex)}`;
@@ -391,8 +382,6 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
         moedaId: ex.moedaId ?? moedaPadraoId,
         paisId: ex.paisId,
         temFinanceiroVenda: extra.temFinanceiroVenda ?? false,
-        vendaBruta: extra.vendaBruta,
-        valorBruto: extra.valorBruto,
         percVenda: extra.percVenda,
         percVendaParcial: extra.percVendaParcial,
         temFinanceiroServicos: extra.temFinanceiroServicos ?? false,
@@ -469,22 +458,18 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
 
       // Venda
       const exV = comuns(c, "contratoVenda", contratadaId);
-      // Taxa de conversão e Deduções da linha vão para o CONEXO (1.3.0).
-      const vb = num(c.contratoVendaVendaBruta);
+      // Venda bruta (1.4.6), Taxa de conversão e Deduções (1.3.0) da linha vão
+      // para o CONEXO.
       const pv = num(c.contratoVendaPercVenda);
       const pvp = num(c.contratoVendaPercVendaParcial);
       let extraVenda: Partial<ContratoNovo> = {
         instrumento: c.contratoVendaInstrumento,
         suseLicenciamento: c.contratoVendaNumeroSUse,
       };
-      if ([vb, pv, pvp].some((x) => x != null)) {
-        const nomeMoeda = (c.moeda ?? "").trim().toLowerCase();
-        const isBRL = nomeMoeda === "brl" || nomeMoeda.includes("real");
+      if ([pv, pvp].some((x) => x != null)) {
         extraVenda = {
           ...extraVenda,
           temFinanceiroVenda: true,
-          vendaBruta: vb ?? 0,
-          valorBruto: calcValorBruto(Number(vb ?? 0), isBRL),
           percVenda: pv ?? 0,
           percVendaParcial: pvp,
         };
@@ -510,8 +495,6 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
     c.indiceId ?? null,
     c.moedaId,
     c.paisId ?? null,
-    c.vendaBruta ?? null,
-    c.valorBruto ?? null,
     c.percVenda ?? null,
     c.percVendaParcial ?? null,
     c.percReex ?? null,

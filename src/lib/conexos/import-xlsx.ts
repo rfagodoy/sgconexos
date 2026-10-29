@@ -47,6 +47,9 @@ const DIRECT_FIELDS: Record<string, DirectFieldMeta> = {
   // reexibição. `totalPagoElenco` vem DEPOIS de `totalPagoAplicacaoElenco`:
   // planilha antiga com as duas colunas fica com a da grade.
   totalPagoElenco: { conexoKey: "totalPagoAplicacaoElenco", type: "number" },
+  // A Venda bruta é do conexo desde a 1.4.6 (migração 040): até a 1.4.5 ia
+  // para o contrato de venda, e linha sem Instrumento a perdia.
+  contratoVendaVendaBruta: { conexoKey: "vendaBruta", type: "number" },
   contratoVendaTaxaConversao: { conexoKey: "taxaConversao", type: "number" },
   contratoVendaDeducoes: { conexoKey: "deducoes", type: "number" },
   capitulosReexibidos: { conexoKey: "capitulosReexibidos", type: "number" },

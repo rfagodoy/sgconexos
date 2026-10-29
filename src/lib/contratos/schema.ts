@@ -10,20 +10,14 @@ const parte = z.object({
   papel: z.enum(["CONTRATADA", "INTERVENIENTE", "CONTRATANTE"]),
 });
 
-const valorMonetario = z
-  .number({ message: "Informe um valor" })
-  .nonnegative("Valor não pode ser negativo")
-  .max(9_999_999_999.99, "Valor excede o limite");
-
 const percentual = z
   .number({ message: "Informe o percentual" })
   .min(0, "Mínimo 0%")
   .max(100, "Máximo 100%");
 
-// Taxa de conversão e Deduções são de cada conexo desde a 1.3.0.
+// Taxa de conversão e Deduções são de cada conexo desde a 1.3.0; a Venda
+// bruta, desde a 1.4.6.
 const financeiroVendaSchema = z.object({
-  vendaBruta: valorMonetario,
-  valorBrutoContrato: z.number().optional(),
   percentualSobreVenda: percentual,
   percentualSobreVendaParcial: percentual.optional(),
 });

@@ -115,13 +115,12 @@ export interface ConexoRow {
   contratoVendaInicioVigencia: string | null;
   contratoVendaTerminoVigencia: string | null;
   contratoVendaPais: string;
+  /** Do CONEXO desde a 1.4.6; o id ficou o de quando era do contrato. */
   contratoVendaVendaBruta: number | null;
   /** Do CONEXO desde a 1.3.0; o id ficou o de quando era do contrato. */
   contratoVendaTaxaConversao: number | null;
   /** Do CONEXO desde a 1.3.0; o id ficou o de quando era do contrato. */
   contratoVendaDeducoes: number | null;
-  /** Só em contrato em Real (= venda bruta). */
-  contratoVendaValorBruto: number | null;
   contratoVendaPercVenda: number | null;
   contratoVendaPercVendaParcial: number | null;
   contratoVendaObservacoes: string;
@@ -309,7 +308,7 @@ export function buildRow(
     cliente,
     instrumentoLicenciamento: contratoVenda?.instrumentoLicenciamento ?? "",
     dataReexibicao: reexibicao?.data ?? null,
-    vendaBruta: contratoVenda?.financeiroVenda?.vendaBruta ?? null,
+    vendaBruta: c.vendaBruta ?? null,
     taxaConversao: c.taxaConversao ?? null,
     deducoes: c.deducoes ?? null,
     percSobreVenda: contratoVenda?.financeiroVenda?.percentualSobreVenda ?? null,
@@ -400,10 +399,9 @@ export function buildRow(
     contratoVendaInicioVigencia: contratoVenda?.inicioVigencia || null,
     contratoVendaTerminoVigencia: contratoVenda?.terminoVigencia || null,
     contratoVendaPais: nameOf(deps.paises, contratoVenda?.paisOrigemId),
-    contratoVendaVendaBruta: contratoVenda?.financeiroVenda?.vendaBruta ?? null,
+    contratoVendaVendaBruta: c.vendaBruta ?? null,
     contratoVendaTaxaConversao: c.taxaConversao ?? null,
     contratoVendaDeducoes: c.deducoes ?? null,
-    contratoVendaValorBruto: contratoVenda?.financeiroVenda?.valorBrutoContrato ?? null,
     contratoVendaPercVenda: contratoVenda?.financeiroVenda?.percentualSobreVenda ?? null,
     contratoVendaPercVendaParcial:
       contratoVenda?.financeiroVenda?.percentualSobreVendaParcial ?? null,

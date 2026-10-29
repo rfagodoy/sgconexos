@@ -43,6 +43,9 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   // até a 1.2.4; desde a 1.3.0 cada conexo tem o seu.
   totalPagoElenco:
     "Informado na própria célula (ou pela planilha); cada conexo tem o seu. É insumo do cálculo do RF007.",
+  // Do contrato de venda até a 1.4.5; desde a 1.4.6, de cada conexo.
+  contratoVendaVendaBruta:
+    "Informado na própria célula (ou pela planilha); cada conexo tem a sua, com ou sem contrato de venda. É insumo do cálculo do RF007.",
   contratoVendaTaxaConversao:
     "Informado na própria célula (ou pela planilha); cada conexo tem a sua. É insumo do cálculo do RF007.",
   contratoVendaDeducoes:
@@ -137,10 +140,6 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   contratoVendaInicioVigencia: "Cadastro do Contrato (Venda) › Início da vigência.",
   contratoVendaTerminoVigencia: "Cadastro do Contrato (Venda) › Término da vigência.",
   contratoVendaPais: "Cadastro do Contrato (Venda) › País de origem (tabela auxiliar).",
-  contratoVendaVendaBruta:
-    "Cadastro do Contrato (Venda) › Financeiro de venda › Venda bruta. É insumo do RF007.",
-  contratoVendaValorBruto:
-    "Calculado no cadastro do Contrato, só em contrato em Real: igual à Venda bruta.",
   contratoVendaPercVenda:
     "Cadastro do Contrato (Venda) › Financeiro de venda › % sobre venda. É insumo do RF007.",
   contratoVendaPercVendaParcial:

@@ -41,7 +41,9 @@ const CAMPO_PARA_COLUNA: Record<string, string> = {
   aplicacaoInicio: "aplicacao_inicio",
   aplicacaoTermino: "aplicacao_termino",
   totalPagoAplicacaoElenco: "total_pago_aplicacao_elenco",
-  // Do conexo desde a 1.3.0 (eram do contrato de venda e da reexibição).
+  // Do conexo desde a 1.3.0 (eram do contrato de venda e da reexibição); a
+  // venda bruta, desde a 1.4.6.
+  vendaBruta: "venda_bruta",
   taxaConversao: "taxa_conversao",
   deducoes: "deducoes",
   capitulosReexibidos: "capitulos_reexibidos",
@@ -127,6 +129,7 @@ const COLS_CONEXO: BulkColumn[] = [
   { name: "aplicacao_termino", type: "nvarchar" },
   { name: "total_pago_aplicacao", type: "float" },
   { name: "total_pago_aplicacao_elenco", type: "float" },
+  { name: "venda_bruta", type: "float" },
   { name: "taxa_conversao", type: "float" },
   { name: "deducoes", type: "float" },
   { name: "capitulos_reexibidos", type: "float" },

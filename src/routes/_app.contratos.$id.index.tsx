@@ -193,17 +193,7 @@ function ContratoDetailPage() {
                 value={contrato.numeroContratoSUseLicenciamento}
               />
             )}
-            <Info
-              label="Venda bruta"
-              value={fmtMoney(contrato.financeiroVenda.vendaBruta, moeda?.codigo)}
-            />
-            {/* Só em Real; Taxa de conversão e Deduções são de cada conexo (1.3.0). */}
-            {contrato.financeiroVenda.valorBrutoContrato != null && (
-              <Info
-                label="Valor bruto do contrato"
-                value={fmtMoney(contrato.financeiroVenda.valorBrutoContrato, moeda?.codigo)}
-              />
-            )}
+            {/* Venda bruta, Taxa de conversão e Deduções são de cada conexo (1.4.6 e 1.3.0). */}
             <Info
               label="% sobre venda"
               value={fmtPct(contrato.financeiroVenda.percentualSobreVenda)}
