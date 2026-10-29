@@ -15,7 +15,9 @@
  * Os PERCENTUAIS não estão aqui: desde a 1.1.5 cada linha guarda o seu como
  * exceção do conexo, e o contrato não precisa se desdobrar por causa deles.
  * Total pago ao elenco (da obra) e Taxa de conversão e Deduções (do
- * licenciamento) saíram na 1.3.0 pelo mesmo motivo: são do conexo.
+ * licenciamento) saíram na 1.3.0 pelo mesmo motivo: são do conexo. A Venda
+ * bruta saiu na 1.4.6 — linhas do mesmo licenciamento com Venda bruta
+ * diferente não desdobram mais o contrato.
  */
 import { query } from "@/db/client";
 import { lerDecimal } from "@/lib/decimal-sql";
@@ -104,7 +106,6 @@ export const CONTRATO_VENDA: CadastroCompartilhado = {
     { id: "contratoVendaTerminoVigencia", rotulo: "Término da vigência", tipo: "data" },
     { id: "contratoVendaPais", rotulo: "País de origem", tipo: "nome" },
     { id: "contratoVendaObservacoes", rotulo: "Observações do contrato", tipo: "texto" },
-    { id: "contratoVendaVendaBruta", rotulo: "Venda bruta", tipo: "decimal" },
     { id: "contratoVendaPercVendaParcial", rotulo: "% sobre venda parcial", tipo: "decimal" },
   ],
 };
@@ -320,7 +321,6 @@ export async function existentesDe(
             c.observacoes as ${sa ? "contratoSaObservacoes" : "contratoVendaObservacoes"},
             mo.nome as moeda,
             ${parte("CONTRATANTE", "pe.nome")} as contratante,
-            ${lerDecimal("c.venda_bruta")} as contratoVendaVendaBruta,
             ${lerDecimal("c.percentual_sobre_venda_parcial")} as contratoVendaPercVendaParcial
        from contratos c
        left join indices_reajuste ir on ir.id = c.indice_reajuste_id

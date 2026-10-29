@@ -13,10 +13,11 @@
  *   conexo ......... total_media_aplicacao_periodo, media_ultimas_12,
  *                    valor_retribuicao_mensal, variacao, total_pago_aplicacao_elenco,
  *                    taxa_conversao, deducoes, capitulos_reexibidos (1.3.0),
+ *                    venda_bruta (1.4.6),
  *                    funcao_id, situacao_pagamento_id, origem_despesa_id
  *   produto ........ numero_capitulos
  *   contrato SA .... percentual_sobre_reexibicao (e parcial)
- *   contrato venda . venda_bruta, percentual_sobre_venda
+ *   contrato venda . percentual_sobre_venda
  *   reexibição ..... data (só a Origem Unificada, que não é materializada)
  *   licenciamento .. qual contrato de venda o conexo enxerga
  *   função ......... extra.considerar

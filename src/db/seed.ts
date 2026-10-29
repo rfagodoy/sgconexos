@@ -123,9 +123,8 @@ async function seedContratos() {
       data_assinatura: "2024-12-15",
       observacoes: "Contrato de licenciamento internacional.",
       status: "ATIVO",
-      // EUR: sem valor bruto no contrato — Taxa de conversão e Deduções são
-      // de cada conexo desde a 1.3.0.
-      venda_bruta: 100000,
+      // Venda bruta, Taxa de conversão e Deduções são de cada conexo (1.4.6 e
+      // 1.3.0); o contrato de venda guarda só os percentuais.
       percentual_sobre_venda: 10,
       criado_em: new Date("2024-12-15T10:00:00Z"),
       atualizado_em: now,

@@ -106,6 +106,8 @@ export interface Motivo {
  * 1.3.0: Total pago ao elenco, Taxa de conversão e Deduções entraram — passaram
  * a ser do conexo (migração 036). Capítulos reexibidos já estava (1.2.3), mas
  * como insumo da reexibição; agora é do conexo como os outros.
+ *
+ * 1.4.6: a Venda bruta entrou — passou a ser do conexo (migração 040).
  */
 export const CORRIGIVEIS_PELA_PLANILHA: Readonly<Record<string, string>> = {
   variacao: "variacao",
@@ -115,6 +117,7 @@ export const CORRIGIVEIS_PELA_PLANILHA: Readonly<Record<string, string>> = {
   situacaoNome: "situacao",
   capitulosReexibidos: "capitulosReexibidos",
   totalPagoElenco: "totalPagoElenco",
+  vendaBruta: "contratoVendaVendaBruta",
   taxaConversao: "contratoVendaTaxaConversao",
   deducoes: "contratoVendaDeducoes",
 };

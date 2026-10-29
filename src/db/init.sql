@@ -152,11 +152,10 @@ CREATE TABLE contratos (
   indice_reajuste_id                  NVARCHAR(150)  NULL,
   moeda_id                            NVARCHAR(150)  NOT NULL,
   pais_origem_id                      NVARCHAR(150)  NULL,
-  venda_bruta                         DECIMAL(28,10) NULL,
-  -- Só em contrato em Real (= venda bruta). Taxa de conversão e Deduções são
-  -- do CONEXO desde a 1.3.0 (migração 036).
-  valor_bruto_contrato                DECIMAL(28,10) NULL,
-  percentual_sobre_venda              DECIMAL(28,10) NULL,
+  -- Venda bruta (e o valor bruto do contrato, que era ela em Real) são do
+  -- CONEXO desde a 1.4.6 (migração 040); Taxa de conversão e Deduções, desde a
+  -- 1.3.0 (036).
+  percentual_sobre_venda             DECIMAL(28,10) NULL,
   percentual_sobre_venda_parcial      DECIMAL(28,10) NULL,
   percentual_sobre_reexibicao         DECIMAL(28,10) NULL,
   percentual_sobre_reexibicao_parcial DECIMAL(28,10) NULL,
@@ -302,6 +301,8 @@ CREATE TABLE conexos (
   -- "Total pago ao elenco" do conexo (era do produto até a 1.2.4).
   total_pago_aplicacao_elenco               DECIMAL(28,10) NULL,
   -- Insumos do RF007 que eram do contrato de venda / da reexibição até a 1.2.4.
+  -- A venda bruta era do contrato de venda até a 1.4.5 (migração 040).
+  venda_bruta                               DECIMAL(28,10) NULL,
   taxa_conversao                            DECIMAL(28,10) NULL,
   deducoes                                  DECIMAL(28,10) NULL,
   capitulos_reexibidos                      DECIMAL(28,10) NULL,

@@ -44,8 +44,6 @@ const parteSchema = z.object({
 
 // Taxa de conversão e Deduções são de cada conexo desde a 1.3.0 (migração 036).
 const financeiroVendaSchema = z.object({
-  vendaBruta: z.number(),
-  valorBrutoContrato: z.number().optional().nullable(),
   percentualSobreVenda: z.number(),
   percentualSobreVendaParcial: z.number().optional().nullable(),
 });
@@ -99,8 +97,6 @@ type ContratoRow = {
   indiceReajusteId: string | null;
   moedaId: string;
   paisOrigemId: string | null;
-  vendaBruta: number | null;
-  valorBrutoContrato: number | null;
   percentualSobreVenda: number | null;
   percentualSobreVendaParcial: number | null;
   percentualSobreReexibicao: number | null;
@@ -126,8 +122,6 @@ const CONTRATO_COLS = `id,
        indice_reajuste_id                  AS indiceReajusteId,
        moeda_id                            AS moedaId,
        pais_origem_id                      AS paisOrigemId,
-       venda_bruta                         AS vendaBruta,
-       valor_bruto_contrato                AS valorBrutoContrato,
        percentual_sobre_venda             AS percentualSobreVenda,
        percentual_sobre_venda_parcial      AS percentualSobreVendaParcial,
        percentual_sobre_reexibicao         AS percentualSobreReexibicao,
@@ -155,11 +149,11 @@ function mapContrato(row: ContratoRow, partes: ParteRow[]): Contrato {
     dataAssinatura: row.dataAssinatura,
     observacoes: row.observacoes ?? undefined,
     status: row.status as StatusContrato,
+    // Até a 1.4.5 a presença era a da venda bruta, que foi para o conexo
+    // (1.4.6); o % sobre venda é o que sobrou do financeiro de venda.
     financeiroVenda:
-      row.vendaBruta != null
+      row.percentualSobreVenda != null || row.tipoContrato === "VENDA"
         ? {
-            vendaBruta: row.vendaBruta,
-            valorBrutoContrato: row.valorBrutoContrato ?? undefined,
             percentualSobreVenda: row.percentualSobreVenda ?? 0,
             percentualSobreVendaParcial: row.percentualSobreVendaParcial ?? undefined,
           }
@@ -197,14 +191,12 @@ function contratoParams(c: z.infer<typeof contratoSchema>): unknown[] {
     c.dataAssinatura, //                                @p11 data_assinatura
     c.observacoes ?? null, //                           @p12 observacoes
     c.status, //                                        @p13 status
-    c.financeiroVenda?.vendaBruta ?? null, //           @p14 venda_bruta
-    c.financeiroVenda?.valorBrutoContrato ?? null, //   @p15 valor_bruto_contrato
-    c.financeiroVenda?.percentualSobreVenda ?? null, // @p16 percentual_sobre_venda
-    c.financeiroVenda?.percentualSobreVendaParcial ?? null, // @p17 percentual_sobre_venda_parcial
-    c.financeiroServicos?.percentualSobreReexibicao ?? null, // @p18 percentual_sobre_reexibicao
-    c.financeiroServicos?.percentualSobreReexibicaoParcial ?? null, // @p19 percentual_sobre_reexibicao_parcial
-    new Date(c.criadoEm), //                            @p20 criado_em
-    new Date(c.atualizadoEm), //                        @p21 atualizado_em
+    c.financeiroVenda?.percentualSobreVenda ?? null, // @p14 percentual_sobre_venda
+    c.financeiroVenda?.percentualSobreVendaParcial ?? null, // @p15 percentual_sobre_venda_parcial
+    c.financeiroServicos?.percentualSobreReexibicao ?? null, // @p16 percentual_sobre_reexibicao
+    c.financeiroServicos?.percentualSobreReexibicaoParcial ?? null, // @p17 percentual_sobre_reexibicao_parcial
+    new Date(c.criadoEm), //                            @p18 criado_em
+    new Date(c.atualizadoEm), //                        @p19 atualizado_em
   ];
 }
 
@@ -224,8 +216,6 @@ const CONTRATO_INSERT_COLS = [
   "data_assinatura",
   "observacoes",
   "status",
-  "venda_bruta",
-  "valor_bruto_contrato",
   "percentual_sobre_venda",
   "percentual_sobre_venda_parcial",
   "percentual_sobre_reexibicao",
@@ -239,8 +229,8 @@ const PARTE_INSERT_COLS = ["id", "contrato_id", "pessoa_id", "papel"];
 /**
  * Campo de domínio → coluna física, para a atualização por CAMPOS.
  *
- * O financeiro é aninhado no domínio (`financeiroVenda.vendaBruta`) e PLANO na
- * tabela (`venda_bruta`); aqui só entram as chaves planas, que é o que a edição
+ * O financeiro é aninhado no domínio (`financeiroVenda.percentualSobreVenda`) e
+ * PLANO na tabela (`percentual_sobre_venda`); aqui só entram as chaves planas, que é o que a edição
  * pela grade mexe uma de cada vez.
  */
 const CONTRATO_DB_COL: Record<string, string> = {
@@ -257,8 +247,6 @@ const CONTRATO_DB_COL: Record<string, string> = {
   dataAssinatura: "data_assinatura",
   observacoes: "observacoes",
   status: "status",
-  vendaBruta: "venda_bruta",
-  valorBrutoContrato: "valor_bruto_contrato",
   percentualSobreVenda: "percentual_sobre_venda",
   percentualSobreVendaParcial: "percentual_sobre_venda_parcial",
   percentualSobreReexibicao: "percentual_sobre_reexibicao",
@@ -268,8 +256,6 @@ const CONTRATO_DB_COL: Record<string, string> = {
 // Tipos para o bulk copy (mesma ordem das listas *_INSERT_COLS). Colunas
 // FLOAT/observacoes/timestamps tratadas à parte; demais NVARCHAR.
 const CONTRATO_FLOAT = new Set([
-  "venda_bruta",
-  "valor_bruto_contrato",
   "percentual_sobre_venda",
   "percentual_sobre_venda_parcial",
   "percentual_sobre_reexibicao",
@@ -655,7 +641,7 @@ export const updateContratoFields = createServerFn({ method: "POST" })
   });
 
 /**
- * O financeiro no UPDATE do upsert (@p14..@p19, na ordem de `contratoParams`).
+ * O financeiro no UPDATE do upsert (@p14..@p17, na ordem de `contratoParams`).
  *
  * O formulário manda TODOS os campos, inclusive os que a pessoa não tocou — e
  * manda como `number`, lido do banco. `atribuirDecimal` mantém o valor exato
@@ -664,8 +650,6 @@ export const updateContratoFields = createServerFn({ method: "POST" })
  * Os parâmetros são números aqui, então a guarda vale para todos.
  */
 const FINANCEIRO_SET = [
-  "venda_bruta",
-  "valor_bruto_contrato",
   "percentual_sobre_venda",
   "percentual_sobre_venda_parcial",
   "percentual_sobre_reexibicao",
@@ -691,21 +675,20 @@ export const upsertContrato = createServerFn({ method: "POST" })
                 termino_vigencia = @p7, indice_reajuste_id = @p8, moeda_id = @p9,
                 pais_origem_id = @p10, data_assinatura = @p11, observacoes = @p12,
                 status = @p13, ${FINANCEIRO_SET},
-                atualizado_em = @p21
+                atualizado_em = @p19
           WHERE id = @p0;
          IF @@ROWCOUNT = 0
            INSERT INTO contratos
              (id, tipo_contrato, numero_contrato, instrumento_licenciamento,
               numero_contrato_suse_licenciamento, numero_contrato_suse,
               inicio_vigencia, termino_vigencia, indice_reajuste_id, moeda_id,
-              pais_origem_id, data_assinatura, observacoes, status, venda_bruta,
-              valor_bruto_contrato,
+              pais_origem_id, data_assinatura, observacoes, status,
               percentual_sobre_venda, percentual_sobre_venda_parcial,
               percentual_sobre_reexibicao, percentual_sobre_reexibicao_parcial,
               criado_em, atualizado_em)
            VALUES
              (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11, @p12,
-              @p13, @p14, @p15, @p16, @p17, @p18, @p19, @p20, @p21);`,
+              @p13, @p14, @p15, @p16, @p17, @p18, @p19);`,
         v,
       );
       // Substitui as partes do contrato (mesma lógica do original: apaga e reinsere).

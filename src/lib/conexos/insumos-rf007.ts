@@ -36,9 +36,9 @@ export const INSUMOS: Record<keyof CalculadosInput, string> = {
   cliente: `COALESCE(pv_ctt.nome, ps_ctt.nome)`,
   instrumentoLicenciamento: `COALESCE(cv.instrumento_licenciamento, '')`,
   dataReexibicao: `CONVERT(varchar(10), TRY_CONVERT(date, rx.data), 23)`,
-  vendaBruta: `cv.venda_bruta`,
   // Do próprio conexo desde a 1.3.0 (migração 036): eram do contrato de
-  // venda, do produto e da reexibição.
+  // venda, do produto e da reexibição. A venda bruta, desde a 1.4.6 (040).
+  vendaBruta: `c.venda_bruta`,
   taxaConversao: `c.taxa_conversao`,
   deducoes: `c.deducoes`,
   // Efetivos: exceção do conexo, senão o do contrato — os mesmos da grade.

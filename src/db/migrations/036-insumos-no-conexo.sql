@@ -40,12 +40,16 @@ IF COL_LENGTH('dbo.conexos', 'capitulos_reexibidos') IS NULL
 GO
 
 /* Valor bruto do contrato: só em Real. Roda ANTES de apagar a taxa, mas não
-   depende dela — em BRL o bruto é a própria venda bruta. */
+   depende dela — em BRL o bruto é a própria venda bruta.
+   Em `EXEC` desde a 1.4.6: a migração 040 apaga `venda_bruta` e
+   `valor_bruto_contrato`, e numa base nova (init.sql já sem elas) o lote
+   estático nem compilaria, mesmo com o IF falso. */
 IF COL_LENGTH('dbo.contratos', 'taxa_conversao') IS NOT NULL
+  EXEC(N'
   UPDATE c
-     SET valor_bruto_contrato = CASE WHEN m.codigo = 'BRL' THEN c.venda_bruta END
+     SET valor_bruto_contrato = CASE WHEN m.codigo = ''BRL'' THEN c.venda_bruta END
     FROM contratos c
-    LEFT JOIN moedas m ON m.id = c.moeda_id;
+    LEFT JOIN moedas m ON m.id = c.moeda_id;');
 GO
 
 /* O desfazer de uma importação antiga devolve o valor ANTERIOR coluna a

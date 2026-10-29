@@ -164,7 +164,7 @@ const COLUNAS: Record<string, { tabela: string; id: string; cols: string[] }> = 
   conexoVenda: {
     tabela: "conexos",
     id: alvoVenda.id,
-    cols: ["perc_sobre_venda", "taxa_conversao", "deducoes"],
+    cols: ["perc_sobre_venda", "venda_bruta", "taxa_conversao", "deducoes"],
   },
   produto: {
     tabela: "produtos",
@@ -194,8 +194,6 @@ const COLUNAS: Record<string, { tabela: string; id: string; cols: string[] }> = 
       "instrumento_licenciamento",
       "numero_contrato_suse_licenciamento",
       "moeda_id",
-      "venda_bruta",
-      "valor_bruto_contrato",
       "percentual_sobre_venda",
       "percentual_sobre_venda_parcial",
       "atualizado_em",
@@ -285,8 +283,9 @@ await execute(
 );
 
 // A linha do conexo de VENDA: as mesmas colunas unificadas caem no
-// licenciamento, e o financeiro no contrato do licenciamento — menos Taxa de
-// conversão e Deduções, que são do próprio conexo desde a 1.3.0.
+// licenciamento, e o financeiro no contrato do licenciamento — menos Venda
+// bruta, Taxa de conversão e Deduções, que são do próprio conexo (1.4.6 e
+// 1.3.0).
 const celulasVenda: Record<string, string> = {
   id: alvoVenda.id,
   contratoVendaInstrumento: "INSTR-VENDA-TESTE",
@@ -331,7 +330,9 @@ if (semLic)
       JSON.stringify({
         id: semLic.id,
         contratoVendaInstrumento: "Y",
-        contratoVendaVendaBruta: "10",
+        // Campo que continua no contrato de venda (a Venda bruta é do conexo
+        // desde a 1.4.6 e sempre tem destino).
+        contratoVendaPercVendaParcial: "10",
       }),
     ],
   );
@@ -427,13 +428,8 @@ diga(
   String(vd.numero_contrato_suse_licenciamento),
 );
 diga(vd.moeda_id === moedaUSD.id, `moeda trocada p/ ${moedaUSD.codigo}`, String(vd.moeda_id));
-diga(perto(vd.venda_bruta, 1000), "venda bruta", String(vd.venda_bruta));
-diga(
-  vd.valor_bruto_contrato == null,
-  "valor bruto VAZIO (moeda não-BRL: sem taxa no contrato desde a 1.3.0)",
-  String(vd.valor_bruto_contrato),
-);
 const cv = await ler("conexoVenda");
+diga(perto(cv.venda_bruta, 1000), "venda bruta — no CONEXO (1.4.6)", String(cv.venda_bruta));
 diga(
   perto(cv.perc_sobre_venda, 10),
   "% sobre venda — exceção no CONEXO",
@@ -512,7 +508,7 @@ if (semLic) {
     "conexo sem licenciamento → pendência",
   );
   diga(
-    pend.some((p) => p.linha === 5 && p.campo === "contratoVendaVendaBruta"),
+    pend.some((p) => p.linha === 5 && p.campo === "contratoVendaPercVendaParcial"),
     "financeiro de venda sem contrato → pendência",
   );
 }
@@ -537,11 +533,15 @@ diga(r.camposSemAlvo === pend.filter((p) => p.campo !== "id").length, "sem alvo 
 // próprio valor do contrato, e o valor bruto só muda se o contrato era em Real
 // (a moeda vira USD e o bruto fica vazio). Na reexibição, o orçamento só conta
 // se o escolhido não for o que ela já tinha.
+//
+// 1.4.6: a Venda bruta é do conexo (+1 no conexo, se mudou) e o contrato de
+// venda perdeu a venda bruta e o valor bruto: sem % parcial na linha, o bloco
+// financeiro nem é reescrito, e sobram instrumento, nº SUse e moeda.
 const ESPERADO: Record<string, number> = {
-  conexo: 13,
+  conexo: perto(antes.conexoVenda.venda_bruta, 1000) ? 13 : 14,
   produto: 4,
   contratoSa: 6,
-  contratoVenda: antes.contratoVenda.valor_bruto_contrato == null ? 4 : 5,
+  contratoVenda: 3,
   licenciamento: 4,
   reexibicao: antes.reexibicao.orcamento_id === orcamento.id ? 2 : 3,
   funcao: 1,

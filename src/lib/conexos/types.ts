@@ -118,7 +118,9 @@ export interface Conexo {
   totalPagoAplicacao?: number;
   /** "Total pago ao elenco" do conexo (era do produto até a 1.2.4). */
   totalPagoAplicacaoElenco?: number;
-  /** Insumos do RF007 que eram do contrato de venda até a 1.2.4. */
+  /** Insumos do RF007 que eram do contrato de venda: a venda bruta até a
+   *  1.4.5, a taxa e as deduções até a 1.2.4. */
+  vendaBruta?: number;
   taxaConversao?: number;
   deducoes?: number;
   /** Insumo do RF007 que era da reexibição até a 1.2.4. */

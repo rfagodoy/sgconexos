@@ -342,29 +342,12 @@ export function analisarConexo(e: ConexoParaConferir): ResultadoConexo {
     };
   }
 
-  // 0c. REEXIBIÇÃO com Venda Bruta e sem contrato de venda (1.4.0). O
-  //     SharePoint calcula o Valor Bruto com ela; o sistema guarda a Venda
-  //     Bruta no contrato de venda, que a linha não tem. Só o Valor Bruto e o
-  //     Líquido mudam — o valor a pagar da reexibição é o mesmo. Antes caía em
-  //     "A Venda Bruta está em branco no sistema", com a orientação de
-  //     preenchê-la, o que não dá sem contrato (Reis, 194094 e 194095).
-  if (
-    normalizarTexto(base.origemDespesaNome) !== "VENDA" &&
-    !normalizarTexto(base.instrumentoLicenciamento) &&
-    comoNumero(base.vendaBruta) === 0 &&
-    comoNumero(e.sharepoint.insumos.vendaBruta) !== 0 &&
-    fecha(trocar(["vendaBruta", ...ruido]))
-  ) {
-    return {
-      difere,
-      motivo: {
-        chave: CHAVE_VENDA_BRUTA_SEM_CONTRATO,
-        tipo: "venda_bruta_sem_contrato",
-        insumos: ["vendaBruta"],
-        onde: "dados",
-      },
-    };
-  }
+  // 0c. (1.4.0 a 1.4.5) REEXIBIÇÃO com Venda Bruta e sem contrato de venda
+  //     virava o motivo "venda_bruta_sem_contrato": o sistema guardava a
+  //     Venda Bruta no contrato de venda, que a linha não tinha, e não havia
+  //     como corrigir (Reis, 194094 e 194095). Desde a 1.4.6 ela é do conexo:
+  //     cai na troca de insumo abaixo, com planilha de correção. O texto do
+  //     motivo continua em `textoDoMotivo` para as conferências já gravadas.
 
   // 1. Um insumo de cada vez.
   for (const k of reais) {
@@ -612,7 +595,7 @@ export function descreverMotivo(m: MotivoDoConexo, linhas: number): TextoMotivo 
       explicacao:
         `${qtd}. O SharePoint tem a venda (o cliente e a Venda Bruta), mas a linha da carga veio ` +
         "sem Instrumento de Licenciamento: sem ele a importação não cria o contrato de venda, e o " +
-        "Valor Bruto fica zero.",
+        "conexo fica sem cliente.",
       comoCorrigir: [
         LISTA(linhas),
         "Preencha o Instrumento de Licenciamento desses conexos (o número do contrato, ou “s/n”) " +
@@ -631,10 +614,9 @@ export function descreverMotivo(m: MotivoDoConexo, linhas: number): TextoMotivo 
         "pagar da reexibição é o mesmo nos dois lados.",
       comoCorrigir: [
         LISTA(linhas),
-        "Confira a Venda Bruta dessas linhas no SharePoint: numa reexibição ela normalmente fica em " +
-          "branco. Se está lá por engano, apague.",
-        "Se ela é mesmo de uma venda, preencha o Instrumento de Licenciamento na planilha da carga e " +
-          "no SharePoint, e importe de novo.",
+        // Motivo de conferência gravada até a 1.4.5 (ver o passo 0c).
+        "Desde a versão 1.4.6 a Venda Bruta é de cada conexo, com ou sem contrato de venda. " +
+          "Faça a conferência de novo: a diferença passa a ter planilha de correção.",
       ],
     };
   }

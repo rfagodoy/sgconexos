@@ -4,13 +4,8 @@
  */
 import { describe, expect, it } from "vitest";
 import { computeCalculados, type CalculadosInput } from "../calculados";
-import {
-  analisarConexo,
-  CHAVE_VENDA_BRUTA_SEM_CONTRATO,
-  CHAVE_VENDA_SEM_INSTRUMENTO,
-  descreverMotivo,
-} from "./motivos";
-import type { CalcId } from "./tipos";
+import { analisarConexo, CHAVE_VENDA_SEM_INSTRUMENTO, descreverMotivo } from "./motivos";
+import { temPlanilhaDeCorrecao, type CalcId } from "./tipos";
 
 const COLUNAS: CalcId[] = [
   "valorBrutoReais",
@@ -74,7 +69,9 @@ describe("venda sem Instrumento de Licenciamento", () => {
     expect(t.explicacao).toContain("62 conexos");
   });
 
-  it("Reexibição com Venda Bruta e sem contrato tem motivo próprio (conexo 194095, Reis)", () => {
+  // Até a 1.4.5 virava o motivo "Venda Bruta numa reexibição, sem contrato de
+  // venda", sem correção possível. Desde a 1.4.6 a Venda Bruta é do conexo.
+  it("Reexibição com Venda Bruta e sem contrato: insumo corrigível (conexo 194095, Reis)", () => {
     const sis = insumos({
       origemDespesaNome: "Reexibição",
       obra: "Reis - 3ª Temporada - A Rejeição",
@@ -93,8 +90,9 @@ describe("venda sem Instrumento de Licenciamento", () => {
       },
       colunas: ["valorBrutoReais", "valorLiquidoRepasse"],
     });
-    expect(r.motivo?.chave).toBe(CHAVE_VENDA_BRUTA_SEM_CONTRATO);
-    expect(descreverMotivo(r.motivo!, 2).explicacao).toContain("valor a pagar da reexibição");
+    expect(r.motivo?.chave).toMatch(/^insumo:vendaBruta/);
+    expect(r.motivo?.insumos).toEqual(["vendaBruta"]);
+    expect(temPlanilhaDeCorrecao(r.motivo!)).toBe(true);
   });
 
   it("“Ctr. ” em branco no SharePoint é igual ao “Ctr. s/n” do sistema", () => {

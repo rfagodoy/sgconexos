@@ -69,13 +69,14 @@ export function atribuirDecimal(coluna: string, param: string, valor: unknown): 
  * 1.3.0 (migração 036): `taxa_conversao` e `deducoes` saíram do contrato e
  * `capitulos_reexibidos` da reexibição — os três agora só existem no conexo,
  * e o nome continua bastando.
+ *
+ * 1.4.6 (migração 040): `venda_bruta` saiu do contrato para o conexo, e
+ * `valor_bruto_contrato` foi apagada.
  */
 export const COLUNAS_DECIMAL: ReadonlySet<string> = new Set([
   // produtos
   "numero_capitulos", // migração 024 (era INT)
   // contratos
-  "venda_bruta",
-  "valor_bruto_contrato",
   "percentual_sobre_venda",
   "percentual_sobre_venda_parcial",
   "percentual_sobre_reexibicao",
@@ -91,6 +92,7 @@ export const COLUNAS_DECIMAL: ReadonlySet<string> = new Set([
   "valor_retribuicao_mensal",
   "total_pago_aplicacao",
   "total_pago_aplicacao_elenco",
+  "venda_bruta", // migração 040 (era do contrato)
   "taxa_conversao", // migração 036 (era do contrato)
   "deducoes", // migração 036 (era do contrato)
   "capitulos_reexibidos", // migração 036 (era da reexibição)

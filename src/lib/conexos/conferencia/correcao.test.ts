@@ -72,10 +72,11 @@ describe("temPlanilhaDeCorrecao", () => {
         insumos: ["numeroCapitulos"],
       }),
     ).toBe(false);
+    // Percentual do contrato numa combinação: o conjunto não é corrigível.
     expect(
       temPlanilhaDeCorrecao({
-        chave: "combinacao:vendaBruta+variacao",
-        insumos: ["vendaBruta", "variacao"],
+        chave: "combinacao:percSobreVenda+variacao",
+        insumos: ["percSobreVenda", "variacao"],
       }),
     ).toBe(false);
     expect(temPlanilhaDeCorrecao({ chave: "so_sistema" })).toBe(false);

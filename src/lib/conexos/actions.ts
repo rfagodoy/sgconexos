@@ -91,6 +91,7 @@ const conexoSchema = z.object({
   valorRetribuicaoMensal: zDecimal.optional().nullable(),
   totalPagoAplicacao: zDecimal.optional().nullable(),
   totalPagoAplicacaoElenco: zDecimal.optional().nullable(),
+  vendaBruta: zDecimal.optional().nullable(),
   taxaConversao: zDecimal.optional().nullable(),
   deducoes: zDecimal.optional().nullable(),
   capitulosReexibidos: zDecimal.optional().nullable(),
@@ -185,7 +186,9 @@ const CONEXO_COLS = [
   ["valorRetribuicaoMensal", "valor_retribuicao_mensal"],
   ["totalPagoAplicacao", "total_pago_aplicacao"],
   ["totalPagoAplicacaoElenco", "total_pago_aplicacao_elenco"],
-  // Insumos do RF007 que eram de contrato/reexibição até a 1.2.4 (migração 036).
+  // Insumos do RF007 que eram de contrato/reexibição até a 1.2.4 (migração 036)
+  // e, a venda bruta, do contrato de venda até a 1.4.5 (040).
+  ["vendaBruta", "venda_bruta"],
   ["taxaConversao", "taxa_conversao"],
   ["deducoes", "deducoes"],
   ["capitulosReexibidos", "capitulos_reexibidos"],
@@ -261,6 +264,7 @@ const CONEXO_FLOAT_DB = new Set([
   "total_media_aplicacao_periodo",
   "total_pago_aplicacao",
   "total_pago_aplicacao_elenco",
+  "venda_bruta",
   "taxa_conversao",
   "deducoes",
   "capitulos_reexibidos",
@@ -337,6 +341,7 @@ interface ConexoSelectRow {
   valorRetribuicaoMensal: number | null;
   totalPagoAplicacao: number | null;
   totalPagoAplicacaoElenco: number | null;
+  vendaBruta: number | null;
   taxaConversao: number | null;
   deducoes: number | null;
   capitulosReexibidos: number | null;
@@ -448,6 +453,7 @@ function mapConexo(row: ConexoSelectRow): Conexo {
     valorRetribuicaoMensal: row.valorRetribuicaoMensal ?? undefined,
     totalPagoAplicacao: row.totalPagoAplicacao ?? undefined,
     totalPagoAplicacaoElenco: row.totalPagoAplicacaoElenco ?? undefined,
+    vendaBruta: row.vendaBruta ?? undefined,
     taxaConversao: row.taxaConversao ?? undefined,
     deducoes: row.deducoes ?? undefined,
     capitulosReexibidos: row.capitulosReexibidos ?? undefined,
@@ -554,6 +560,7 @@ function conexoToRow(c: z.infer<typeof conexoSchema>): Record<string, unknown> {
     valorRetribuicaoMensal: c.valorRetribuicaoMensal ?? null,
     totalPagoAplicacao: c.totalPagoAplicacao ?? null,
     totalPagoAplicacaoElenco: c.totalPagoAplicacaoElenco ?? null,
+    vendaBruta: c.vendaBruta ?? null,
     taxaConversao: c.taxaConversao ?? null,
     deducoes: c.deducoes ?? null,
     capitulosReexibidos: c.capitulosReexibidos ?? null,
@@ -1796,7 +1803,7 @@ export const getInsumosCalculo = createServerFn({ method: "GET" })
          COALESCE(pv_ctt.nome, ps_ctt.nome)     as cliente,
          cv.instrumento_licenciamento           as instrumentoLicenciamento,
          rx.data                                as dataReexibicao,
-         cv.venda_bruta                         as vendaBruta,
+         c.venda_bruta                          as vendaBruta,
          c.taxa_conversao                       as taxaConversao,
          c.deducoes                             as deducoes,
          ${PCT_VENDA_EFETIVO}                   as percSobreVenda,

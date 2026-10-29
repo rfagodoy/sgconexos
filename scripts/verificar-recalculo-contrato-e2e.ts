@@ -20,8 +20,8 @@
  * O padrão é a porta do `npm start`; em desenvolvimento passe
  * `http://localhost:5173`.
  *
- * ⚠️ Mexe em DADO REAL (um contrato de venda e dois conexos dele) e devolve
- * tudo no `finally`, com o recálculo dos conexos do contrato.
+ * ⚠️ Mexe em DADO REAL (dois conexos de um contrato de venda) e devolve tudo
+ * no `finally`, com o recálculo dos dois.
  */
 import { chromium } from "playwright";
 import { query, execute, getPool } from "../src/db/client";
@@ -51,7 +51,7 @@ const diga = (ok: boolean, txt: string, det = "") => {
 const reais = (n: number) =>
   n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-// Dois conexos de venda do MESMO contrato (pelo licenciamento), com venda bruta.
+// Dois conexos de venda do MESMO contrato (pelo licenciamento).
 const conexos = await query<{ id: string; cid: string }>(
   `select top (2) c.id, l.contrato_id as cid
      from conexos c
@@ -61,28 +61,20 @@ const conexos = await query<{ id: string; cid: string }>(
         select top (1) l2.contrato_id
           from conexos c2
           join licenciamentos l2 on l2.id = c2.licenciamento_id
-          join contratos k on k.id = l2.contrato_id
-         where c2.origem = 'VENDA' and k.venda_bruta > 0
+         where c2.origem = 'VENDA'
          group by l2.contrato_id
         having count(*) >= 2
          order by l2.contrato_id)
     order by c.id_ordem`,
 );
-if (conexos.length < 2)
-  throw new Error("a base precisa de um contrato de venda com venda bruta e dois conexos");
+if (conexos.length < 2) throw new Error("a base precisa de um contrato de venda com dois conexos");
 const cid = conexos[0].cid;
 const ids = conexos.map((c) => c.id);
 
 // Em TEXTO: as colunas são DECIMAL(28,10) e o número do driver perderia casas.
-const [guardadoContrato] = await query<Record<string, string | null>>(
-  `select convert(varchar(50), venda_bruta) as venda_bruta,
-          convert(varchar(50), valor_bruto_contrato) as valor_bruto_contrato,
-          convert(varchar(40), atualizado_em, 127) as atualizado_em
-     from contratos where id = @p0`,
-  [cid],
-);
 const guardadoConexos = await query<Record<string, string | null>>(
-  `select id, papel, convert(varchar(50), taxa_conversao) as taxa_conversao,
+  `select id, papel, convert(varchar(50), venda_bruta) as venda_bruta,
+          convert(varchar(50), taxa_conversao) as taxa_conversao,
           convert(varchar(50), deducoes) as deducoes,
           convert(varchar(40), atualizado_em, 127) as atualizado_em
      from conexos where id in (@p0, @p1)`,
@@ -126,9 +118,10 @@ async function main() {
      values (@p0, @p1, 'conexos:visao-atual:v1', @p2, sysdatetimeoffset())`,
     [`${LOGIN}:conexos:visao-atual:v1`, LOGIN, JSON.stringify(VISAO)],
   );
-  // Ponto de partida conhecido nos dois: taxa 1, sem deduções.
+  // Ponto de partida conhecido nos dois: venda bruta 4.000, taxa 1, sem deduções.
   await execute(
-    `update conexos set papel = @p2, taxa_conversao = 1, deducoes = 0 where id in (@p0, @p1)`,
+    `update conexos set papel = @p2, venda_bruta = 4000, taxa_conversao = 1, deducoes = 0
+      where id in (@p0, @p1)`,
     [...ids, MARCA],
   );
   await recalcularConexos({ tipo: "conexos", ids });
@@ -173,7 +166,7 @@ async function main() {
       return txt;
     };
 
-    const venda = Number(guardadoContrato.venda_bruta);
+    const venda = 4000;
     console.log(
       `\nContrato ${cid}; conexo editado ${await texto(0, "id")}, vizinho ${await texto(1, "id")}`,
     );
@@ -210,21 +203,21 @@ async function main() {
       await texto(1, "valorLiquidoRepasse"),
     );
 
-    console.log("\n3. Venda bruta (do contrato, vale para os dois)");
+    console.log("\n3. Venda bruta (do conexo desde a 1.4.6)");
     esperado = reais(10000 * 2.5);
     visto = await editar("contratoVendaVendaBruta", "10000", "valorBrutoReais", esperado);
     diga(visto === esperado, `o Valor bruto em R$ dele vira 10.000 × 2,5 (${esperado})`, visto);
-    const esperadoVizinho = reais(10000 * 1);
-    let vizinho = "";
-    for (let i = 0; i < 30; i++) {
-      vizinho = await texto(1, "valorBrutoReais");
-      if (vizinho === esperadoVizinho) break;
-      await page.waitForTimeout(500);
-    }
+    // O tempo que a 1.4.5 levava para propagar ao vizinho.
+    await page.waitForTimeout(3000);
     diga(
-      vizinho === esperadoVizinho,
-      `o do vizinho também, com a taxa dele (${esperadoVizinho})`,
-      vizinho,
+      (await texto(1, "valorBrutoReais")) === brutoVizinhoAntes,
+      `o do vizinho, do mesmo contrato, não muda (${brutoVizinhoAntes})`,
+      await texto(1, "valorBrutoReais"),
+    );
+    diga(
+      (await texto(1, "contratoVendaVendaBruta")) === reais(venda),
+      "e a venda bruta do vizinho continua a dele",
+      await texto(1, "contratoVendaVendaBruta"),
     );
   } finally {
     await browser.close();
@@ -238,23 +231,12 @@ try {
 } finally {
   for (const g of guardadoConexos)
     await execute(
-      `update conexos set papel = @p1, taxa_conversao = @p2, deducoes = @p3,
-              atualizado_em = convert(datetimeoffset(3), @p4, 127)
+      `update conexos set papel = @p1, venda_bruta = @p2, taxa_conversao = @p3, deducoes = @p4,
+              atualizado_em = convert(datetimeoffset(3), @p5, 127)
         where id = @p0`,
-      [g.id, g.papel, g.taxa_conversao, g.deducoes, g.atualizado_em],
+      [g.id, g.papel, g.venda_bruta, g.taxa_conversao, g.deducoes, g.atualizado_em],
     );
-  await execute(
-    `update contratos set venda_bruta = @p1, valor_bruto_contrato = @p2,
-            atualizado_em = convert(datetimeoffset, @p3, 127)
-      where id = @p0`,
-    [
-      cid,
-      guardadoContrato.venda_bruta,
-      guardadoContrato.valor_bruto_contrato,
-      guardadoContrato.atualizado_em,
-    ],
-  );
-  await recalcularConexos({ tipo: "contrato", contratoId: cid });
+  await recalcularConexos({ tipo: "conexos", ids });
   await limpar();
   await (await getPool()).close();
 }

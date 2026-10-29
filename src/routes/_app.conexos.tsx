@@ -1419,9 +1419,10 @@ function ConexosPage() {
         width: 150,
         editable: true,
       },
-      // Taxa de conversão e Deduções são do CONEXO desde a 1.3.0: cada linha
-      // tem a sua, e editar a célula muda só a linha. Ficaram aqui, junto da
-      // Venda bruta, porque é com ela que se leem; os ids são os de antes.
+      // Venda bruta (1.4.6), Taxa de conversão e Deduções (1.3.0) são do
+      // CONEXO: cada linha tem a sua, e editar a célula muda só a linha.
+      // Ficaram aqui, junto do contrato de venda, porque é com ele que se leem;
+      // os ids são os de antes.
       {
         id: "contratoVendaTaxaConversao",
         header: "Taxa de conversão",
@@ -1437,17 +1438,6 @@ function ConexosPage() {
         accessor: (r) => r.contratoVendaDeducoes,
         width: 140,
         editable: true,
-      },
-      {
-        id: "contratoVendaValorBruto",
-        header: "Valor bruto do contrato",
-        type: "money",
-        accessor: (r) => r.contratoVendaValorBruto,
-        width: 190,
-        computed: true,
-        tooltip:
-          "Campo calculado pelo sistema, só em contrato em Real: igual à Venda bruta. " +
-          "Nas outras moedas fica vazio — a taxa de conversão é de cada conexo.",
       },
       {
         id: "contratoVendaPercVenda",
@@ -1851,7 +1841,7 @@ function ConexosPage() {
       [/^(participante)$/, "PESSOA"],
       [/^(funcao|considerarFuncao|papel)$/, "ELENCO"],
       [
-        /^(contratoVendaInstrumento|contratoVendaNumeroSUse|contratoVendaTipo|contratoVendaInicioVigencia|contratoVendaTerminoVigencia|contratoVendaPais|moeda|contratoVendaVendaBruta|contratoVendaValorBruto|contratoVendaPercVenda|contratoVendaPercVendaParcial|contratoVendaObservacoes|orcamento|ordem|dataBase|observacoes)$/,
+        /^(contratoVendaInstrumento|contratoVendaNumeroSUse|contratoVendaTipo|contratoVendaInicioVigencia|contratoVendaTerminoVigencia|contratoVendaPais|moeda|contratoVendaPercVenda|contratoVendaPercVendaParcial|contratoVendaObservacoes|orcamento|ordem|dataBase|observacoes)$/,
         "LICENCIAMENTO",
       ],
       [/^(dataReexibicao)$/, "REEXIBICAO"],

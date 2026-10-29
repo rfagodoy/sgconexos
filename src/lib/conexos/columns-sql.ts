@@ -313,8 +313,9 @@ const CALC_LEVELS: readonly { id: string; cols: Record<string, string> }[] = [
       psrp: PCT(PCT_REEX_PARCIAL_EFETIVO),
       tmap: NZ("c.total_media_aplicacao_periodo"),
       variacao: NZ("c.variacao"),
-      // Taxa de conversão e Deduções são do conexo desde a 1.3.0.
-      v_bruto: `(${NZ("cv.venda_bruta")} * ${NZ("c.taxa_conversao")})`,
+      // Taxa de conversão e Deduções são do conexo desde a 1.3.0; a Venda
+      // bruta, desde a 1.4.6.
+      v_bruto: `(${NZ("c.venda_bruta")} * ${NZ("c.taxa_conversao")})`,
     },
   },
   {
@@ -525,17 +526,20 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   contratoVendaInicioVigencia: DATE("cv.inicio_vigencia"),
   contratoVendaTerminoVigencia: DATE("cv.termino_vigencia"),
   contratoVendaPais: ENUM("pcv.nome"),
-  contratoVendaVendaBruta: MONEY("cv.venda_bruta", true),
   /**
-   * Taxa de conversão e Deduções: do CONEXO desde a 1.3.0 (migração 036). Eram
-   * do contrato de venda, um valor para todos os participantes, e a planilha do
-   * cliente traz um por linha. Os ids continuam os de antes porque as planilhas
-   * exportadas os trazem na linha oculta de ids técnicos.
+   * Venda bruta, Taxa de conversão e Deduções: do CONEXO — as duas últimas
+   * desde a 1.3.0 (migração 036), a Venda bruta desde a 1.4.6 (040). Eram do
+   * contrato de venda, um valor para todos os participantes, e a planilha do
+   * cliente traz um por linha; reexibição, sem contrato de venda, nem tinha
+   * onde guardar a Venda bruta. Os ids continuam os de antes porque as
+   * planilhas exportadas os trazem na linha oculta de ids técnicos.
+   *
+   * O "Valor bruto" do contrato (`contratoVendaValorBruto`) saiu na 1.4.6: era
+   * a própria venda bruta, só em contrato em Real.
    */
+  contratoVendaVendaBruta: MONEY("c.venda_bruta", true),
   contratoVendaTaxaConversao: NUM("c.taxa_conversao"),
   contratoVendaDeducoes: MONEY("c.deducoes", true),
-  // Só em contrato em Real (= venda bruta); nas outras moedas fica vazio.
-  contratoVendaValorBruto: MONEY("cv.valor_bruto_contrato", true),
   contratoVendaPercVenda: PERCENT(PCT_VENDA_EFETIVO),
   contratoVendaPercVendaParcial: PERCENT("cv.percentual_sobre_venda_parcial"),
   contratoVendaObservacoes: T("cv.observacoes"),
