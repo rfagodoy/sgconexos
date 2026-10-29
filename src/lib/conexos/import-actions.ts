@@ -17,6 +17,7 @@ import { registrar, registrarErro } from "@/lib/log";
 import { exigirPermissao, exigirSessao, ErroHttp } from "@/lib/auth/sessao";
 import { verificarAntesDeAplicar } from "./import-preflight";
 import { ETAPAS_APLICACAO } from "./etapas-importacao";
+import { aplicacoesEmCurso } from "./aplicacoes-em-curso";
 import type { AnaliseLayout } from "./layout-planilha";
 import type { Inconsistencia } from "./import-inconsistencias";
 
@@ -125,9 +126,10 @@ async function lerTrava(login?: string): Promise<EstadoImportacao> {
  * consegue gravar (log de transações cheio, 26/10/2026), a carga fica
  * APLICANDO para sempre: o Desfazer recusa, e o "Liberar" da Administração só
  * solta a trava. O servidor é UM processo (start-server.mjs), então uma carga
- * APLICANDO que não está aqui não está rodando em lugar nenhum.
+ * APLICANDO que não está em `aplicacoesEmCurso` não está rodando em lugar
+ * nenhum. O registro mora em `./aplicacoes-em-curso` (1.4.5): aqui ele era
+ * duplicado pelo build.
  */
-const aplicacoesEmCurso = new Set<string>();
 
 /**
  * Trava atômica PRONTA → APLICANDO, com a carga já registrada como deste
