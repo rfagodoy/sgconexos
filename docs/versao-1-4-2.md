@@ -18,7 +18,7 @@ Esta versão nasce do teste de 28/10/2026. Na Auditoria, o **Desfazer** da carga
 
 > Esta carga ainda está sendo aplicada. Aguarde terminar para desfazer.
 
-A carga não estava sendo aplicada. Ela parou no meio na noite em que o log de transações encheu, e o serviço foi reiniciado depois, na atualização para a 1.4.1. A 1.4.2 reconhece essa situação e libera o Desfazer. Ela também tira um aviso falso da importação, na coluna "Participante falecido".
+A carga não estava sendo aplicada. Ela parou no meio na noite em que o log de transações encheu, e o serviço foi reiniciado depois, na atualização para a 1.4.1. A 1.4.2 reconhece essa situação e libera o Desfazer. Ela também tira um aviso falso da importação, na coluna "Participante falecido", e corrige o erro "Maximum call stack size exceeded" ao gerar a planilha de carga corrigida.
 
 ---
 
@@ -47,6 +47,12 @@ O reconhecimento acontece sozinho, na primeira vez em que alguém abre a tela de
 **Antes.** No primeiro passo da importação, Conferir o layout da planilha, a coluna **Participante falecido** era acusada de conteúdo diferente do esperado: "deveria ter Sim ou Não, veio texto 'Falecida em 09/12/2016'".
 
 **Agora.** A coluna é texto livre, como no Cadastro de Pessoas e na grade ("Falecido em 2024", "Titular falecido em 2025"…), e o assistente não a acusa mais. O que é gravado não mudou: o texto já entrava como estava.
+
+### Planilha de carga corrigida com muitos pendentes
+
+**Antes.** Numa Conferência com a base inteira pendente (167.850 conexos "sem motivo identificado"), gerar a planilha de carga corrigida parava com "A geração parou com um erro: Maximum call stack size exceeded". A aba "Correções" lista um conexo por linha, e a montagem dessa aba não aguentava esse tamanho.
+
+**Agora.** A aba é montada com qualquer quantidade de linhas. A mesma correção vale para o desfazer de uma inclusão com milhares de conexos.
 
 ---
 
@@ -79,6 +85,7 @@ Se o Desfazer responder "existem conexos criados fora dela que dependem de produ
 - [ ] O Desfazer dessa carga conclui sem a mensagem "Esta carga ainda está sendo aplicada".
 - [ ] Antes do Desfazer, Administração › Importação mostra a carga como ERRO_APLICACAO; depois dele, "Nenhuma importação em andamento".
 - [ ] Uma planilha com texto em "Participante falecido" passa pelo Conferir o layout sem aviso nessa coluna.
+- [ ] Na Conferência, "Gerar planilha corrigida" conclui mesmo com muitos conexos pendentes.
 - [ ] Uma importação nova, enquanto está sendo aplicada, continua com o Desfazer recusado ("ainda está sendo aplicada").
 
 ---
@@ -90,4 +97,5 @@ Se o Desfazer responder "existem conexos criados fora dela que dependem de produ
 | Carga "em andamento" sem processo, como a do cliente: passa a interrompida, a Auditoria troca o texto e a trava continua sem fim (script novo, contra o banco) | Aprovado |
 | Carga que não está "em andamento" não é alterada (mesmo script) | Aprovado |
 | "Participante falecido" (do participante e da contratada) não é mais conferido como Sim/Não; CPF e campos Sim/Não do usuário continuam conferidos (teste novo) | Aprovado |
+| Aba "Correções" com 200.000 linhas: o código anterior reproduz o "Maximum call stack size exceeded" do cliente, o novo monta a aba (teste novo) | Aprovado |
 | Testes automáticos, checagem de tipos, lint e compilação de produção | Aprovado |
