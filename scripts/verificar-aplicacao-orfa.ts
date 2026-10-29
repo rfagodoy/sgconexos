@@ -51,7 +51,9 @@ async function main() {
       [AUDIT],
     );
     diga(
-      /^Importação INTERROMPIDA: .*Use Desfazer.* — planilha "orfa.xlsx"$/.test(au?.detalhes ?? ""),
+      /^Importação INTERROMPIDA: .*desfaz sozinho.* — planilha "orfa.xlsx"$/.test(
+        au?.detalhes ?? "",
+      ),
       "Auditoria deixa de dizer 'em andamento'",
       au?.detalhes,
     );

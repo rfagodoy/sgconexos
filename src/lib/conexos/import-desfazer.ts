@@ -99,6 +99,34 @@ export async function conflitoDesfazer(importId: string): Promise<string | null>
   return null;
 }
 
+/**
+ * As cargas que este processo está desfazendo agora (1.4.3).
+ *
+ * Em 29/10/2026 dois Desfazer da mesma carga rodaram juntos (o primeiro falhou
+ * na tela com o banco fora do ar e o usuário clicou de novo). Com o desfazer
+ * automático são três caminhos — o botão, o fim da aplicação que caiu e a
+ * varredura —, e só um pode rodar por carga. O servidor é um processo só.
+ */
+const desfazendo = new Set<string>();
+
+export function estaSendoDesfeita(importId: string): boolean {
+  return desfazendo.has(importId);
+}
+
+/** Roda `fn` se ninguém estiver desfazendo a carga; senão devolve `undefined`. */
+export async function seNinguemDesfaz<R>(
+  importId: string,
+  fn: () => Promise<R>,
+): Promise<R | undefined> {
+  if (desfazendo.has(importId)) return undefined;
+  desfazendo.add(importId);
+  try {
+    return await fn();
+  } finally {
+    desfazendo.delete(importId);
+  }
+}
+
 export async function desfazerImportacaoCompleta(importId: string): Promise<ResultadoDesfazer> {
   const novos = (tipo: string) =>
     `select valor from conexos_import_mapa where import_id = @p0 and tipo = '${tipo}'`;
