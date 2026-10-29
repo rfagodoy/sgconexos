@@ -1670,7 +1670,11 @@ export const desfazerInclusaoConexos = createServerFn({ method: "POST" })
     // inclusão continua do último ID que existe + 1, como se a inclusão não
     // tivesse acontecido. Se reservou (outra inclusão, uma carga), a sequence
     // fica onde está — recuá-la daria a dois o mesmo número.
-    const maior = Math.max(...r.excluidos.map(Number).filter(Number.isSafeInteger));
+    // `reduce`, não `Math.max(...)`: com milhares de excluídos o spread estoura a pilha.
+    const maior = r.excluidos
+      .map(Number)
+      .filter(Number.isSafeInteger)
+      .reduce((a, b) => Math.max(a, b), -Infinity);
     if (Number.isFinite(maior)) {
       const atual = await queryOne<{ v: number | string | null }>(
         `select convert(bigint, current_value) as v from sys.sequences where name = 'conexos_id_seq'`,

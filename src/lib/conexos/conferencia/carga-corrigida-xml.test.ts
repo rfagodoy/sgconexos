@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  abaXml,
   acrescentarComentarios,
   acrescentarVml,
   blocosVml,
@@ -138,5 +139,15 @@ describe("comentários", () => {
     expect(inserirLegacyDrawing("</sheetData></worksheet>", "rId9")).toBe(
       '</sheetData><legacyDrawing r:id="rId9"/></worksheet>',
     );
+  });
+});
+
+describe("abaXml", () => {
+  // A aba Correções lista um conexo por linha: 167.850 pendentes na carga de
+  // 28/10/2026 estouraram a pilha ("Maximum call stack size exceeded").
+  it("monta a aba com a base inteira de pendentes", () => {
+    const linhas = Array.from({ length: 200_000 }, (_, i) => [{ v: i }, { v: "pendente" }]);
+    const xml = abaXml(linhas, { larguras: [6, 9] });
+    expect(xml).toContain('<dimension ref="A1:B200000"/>');
   });
 });
