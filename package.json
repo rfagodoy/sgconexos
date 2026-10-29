@@ -27,6 +27,7 @@
     "check:layout-planilha": "tsx scripts/verificar-layout-planilha.ts",
     "check:conferencia": "tsx scripts/verificar-conferencia.ts",
     "check:node": "tsx scripts/verificar-node-dependencias.ts",
+    "check:registro-aplicacao": "tsx scripts/verificar-registro-aplicacao.ts",
     "test": "vitest run"
   },
   "engines": {
