@@ -130,6 +130,39 @@ async function lerTrava(login?: string): Promise<EstadoImportacao> {
 const aplicacoesEmCurso = new Set<string>();
 
 /**
+ * Trava atômica PRONTA → APLICANDO, com a carga já registrada como deste
+ * processo (1.4.4). O registro vem ANTES do UPDATE de propósito: na 1.4.3 ele
+ * vinha depois da Auditoria e da cópia da planilha, e uma requisição qualquer
+ * nesses segundos fazia a varredura (`import-recuperacao`) ver APLICANDO sem
+ * processo, marcar ERRO_APLICACAO e desfazer a carga antes de ela começar.
+ *
+ * `false` = a carga não estava PRONTA (ou já é deste processo); nada mudou.
+ * Quem recebe `true` chama `soltarAplicacao` quando a aplicação terminar.
+ */
+export async function tomarAplicacao(importId: string): Promise<boolean> {
+  if (aplicacoesEmCurso.has(importId)) return false;
+  aplicacoesEmCurso.add(importId);
+  try {
+    const n = await execute(
+      `update conexos_import
+          set status = 'APLICANDO', trava_ate = @p1
+        where id = @p0 and status = 'PRONTA'`,
+      [importId, TRAVA_SEM_FIM],
+    );
+    if (n === 0) aplicacoesEmCurso.delete(importId);
+    return n > 0;
+  } catch (e) {
+    aplicacoesEmCurso.delete(importId);
+    throw e;
+  }
+}
+
+/** A carga deixa de ser deste processo: terminou, ou caiu antes de começar. */
+export function soltarAplicacao(importId: string): void {
+  aplicacoesEmCurso.delete(importId);
+}
+
+/**
  * Se a carga está APLICANDO mas nenhum processo a está aplicando, marca-a como
  * interrompida (ERRO_APLICACAO) — exatamente o que o `catch` de
  * `executarAplicacao` teria feito — e devolve o status atual.
@@ -675,13 +708,7 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     // outra carga gravar por cima de dado parcial. Como o prazo e gravado aqui
     // e nunca mais mexido, a aplicacao tambem nao precisa renovar nada enquanto
     // roda — o que importa numa carga de 200 mil linhas, que leva ~27 minutos.
-    const travou = await execute(
-      `update conexos_import
-          set status = 'APLICANDO', trava_ate = @p1
-        where id = @p0 and status = 'PRONTA'`,
-      [data.importId, TRAVA_SEM_FIM],
-    );
-    if (travou === 0) {
+    if (!(await tomarAplicacao(data.importId))) {
       const cur = await queryOne<{ status: string }>(
         `select status from conexos_import where id = @p0`,
         [data.importId],
@@ -706,6 +733,8 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     // que a tela de Administração manda usar. O desfazer é recusado enquanto
     // a carga está APLICANDO (`desfazerImportacao`).
     const auditId = `au-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    // Se a Auditoria não grava, a carga não começa: solta, ela vira órfã e a
+    // varredura a desfaz (não há o que desfazer) e libera a importação.
     await execute(
       `insert into conexos_audit
        (id, produto_id, origem, quantidade, detalhes, criado_em, usuario, usuario_nome,
@@ -723,7 +752,10 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
         cab.arquivo_hash,
         data.importId,
       ],
-    );
+    ).catch((e) => {
+      soltarAplicacao(data.importId);
+      throw e;
+    });
 
     // A planilha guardada no envio passa para a Auditoria AGORA (1.1.15), e
     // o link de download existe enquanto a carga ainda roda — e continua lá se
@@ -751,11 +783,13 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     //
     // Com paciência de conexão (1.4.3): se o banco some por alguns minutos
     // entre duas instruções, a carga espera e segue, em vez de cair.
-    aplicacoesEmCurso.add(data.importId);
-    const { PACIENCIA_SEGUNDO_PLANO_MS } = await import("./import-recuperacao");
+    const { PACIENCIA_SEGUNDO_PLANO_MS } = await import("./import-recuperacao").catch((e) => {
+      soltarAplicacao(data.importId);
+      throw e;
+    });
     void comPacienciaDeConexao(PACIENCIA_SEGUNDO_PLANO_MS, () =>
       executarAplicacao(data.importId, auditId, cab, tAplicacao),
-    ).finally(() => aplicacoesEmCurso.delete(data.importId));
+    ).finally(() => soltarAplicacao(data.importId));
     return { ...vazio, ok: true, emAndamento: true, auditId };
   });
 
