@@ -25,12 +25,12 @@ import type { EstadoImportacao } from "@/lib/conexos/import-actions";
  * importação termina, é cancelada, ou quando a aba de quem estava conferindo
  * morre e o prazo de 15 minutos passa.
  *
- * Esta tela existe para os dois casos em que ela NÃO cai sozinha, ambos com
- * risco de dado parcial: a aplicação que falhou no meio (ERRO_APLICACAO) e o
- * APLICANDO deixado para trás por um servidor que morreu. Liberar aqui devolve
- * o sistema a quem precisa importar — mas NÃO conserta a carga parcial. O
- * conserto é o "Desfazer" na tela de Auditoria, e é por isso que o aviso abaixo
- * insiste nessa ordem.
+ * Desde a 1.4.3 também a carga que caiu no meio (ERRO_APLICACAO, ou o
+ * APLICANDO deixado por um servidor que morreu) se resolve sozinha: o sistema a
+ * desfaz e solta a trava (`import-recuperacao`). Esta tela fica para quando
+ * isso não acontece — o desfazer automático recusado ou o banco que não volta.
+ * Liberar aqui NÃO conserta a carga parcial, e é por isso que o aviso abaixo
+ * insiste no Desfazer antes.
  */
 export function ImportacaoTab() {
   const [estado, setEstado] = useState<(EstadoImportacao & { texto: string }) | null>(null);
@@ -120,10 +120,11 @@ export function ImportacaoTab() {
               <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
                 <div>
-                  Esta carga <strong>gravou dados pela metade</strong>. Liberar aqui devolve o
-                  sistema a quem precisa importar, mas não desfaz nada. Antes de liberar, use{" "}
-                  <strong>Desfazer</strong> na tela de Auditoria para reverter a carga parcial —
-                  senão a próxima importação vai entrar por cima de um estado inconsistente.
+                  Esta carga <strong>gravou dados pela metade</strong>. O sistema a desfaz sozinho e
+                  libera a importação ao terminar — acompanhe pela Auditoria. Liberar aqui não
+                  desfaz nada: só faça isso se o desfazer automático tiver sido recusado (o motivo
+                  aparece na Auditoria e em Erros), senão a próxima importação vai entrar por cima
+                  de um estado inconsistente.
                 </div>
               </div>
             )}
@@ -158,7 +159,7 @@ export function ImportacaoTab() {
               {estado?.status === "APLICANDO"
                 ? "Se a aplicação ainda estiver rodando, liberar agora permite que outra carga grave ao mesmo tempo. Só faça isso se tiver certeza de que o processo morreu."
                 : estado?.status === "ERRO_APLICACAO"
-                  ? "Os dados parciais desta carga continuam no banco. Liberar não os desfaz — confirme que já usou o Desfazer na Auditoria."
+                  ? "Os dados parciais desta carga continuam no banco. Liberar não os desfaz e tira a carga do desfazer automático — só faça isso se ele tiver sido recusado."
                   : "A pessoa que está com a carga aberta perderá a conferência em andamento e precisará enviar a planilha de novo."}
             </AlertDialogDescription>
           </AlertDialogHeader>

@@ -11,7 +11,7 @@
  */
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { query, queryOne, execute } from "@/db/client";
+import { query, queryOne, execute, comPacienciaDeConexao } from "@/db/client";
 import { mensagemDoErro } from "@/db/erros-banco";
 import { registrar, registrarErro } from "@/lib/log";
 import { exigirPermissao, exigirSessao, ErroHttp } from "@/lib/auth/sessao";
@@ -108,7 +108,7 @@ async function lerTrava(login?: string): Promise<EstadoImportacao> {
     travada: true,
     porQuem: r.usuario_nome ?? r.usuario ?? "outro usuário",
     desde: new Date(r.criado_em).toISOString(),
-    status: r.status,
+    status: await reconhecerInterrompida(r.id, r.status),
     importId: r.id,
     // Um ano à frente já é, com folga, "não expira": o prazo renovável é de
     // minutos.
@@ -117,8 +117,59 @@ async function lerTrava(login?: string): Promise<EstadoImportacao> {
   };
 }
 
+/**
+ * As cargas que ESTE processo está aplicando agora (1.4.2).
+ *
+ * O status APLICANDO só sai pelo fim de `executarAplicacao` — se o processo
+ * morre no meio (serviço reiniciado, máquina desligada) ou se nem o `catch`
+ * consegue gravar (log de transações cheio, 26/10/2026), a carga fica
+ * APLICANDO para sempre: o Desfazer recusa, e o "Liberar" da Administração só
+ * solta a trava. O servidor é UM processo (start-server.mjs), então uma carga
+ * APLICANDO que não está aqui não está rodando em lugar nenhum.
+ */
+const aplicacoesEmCurso = new Set<string>();
+
+/**
+ * Se a carga está APLICANDO mas nenhum processo a está aplicando, marca-a como
+ * interrompida (ERRO_APLICACAO) — exatamente o que o `catch` de
+ * `executarAplicacao` teria feito — e devolve o status atual.
+ *
+ * A trava continua sem fim: dado parcial segue protegido até o Desfazer e a
+ * liberação do administrador, como em qualquer ERRO_APLICACAO.
+ */
+export async function reconhecerInterrompida(importId: string, status: string): Promise<string> {
+  if (status !== "APLICANDO" || aplicacoesEmCurso.has(importId)) return status;
+  const msg =
+    "O processo que aplicava esta carga parou antes de terminar (servidor reiniciado ou " +
+    "falha ao registrar o erro).";
+  const n = await execute(
+    `update conexos_import set status = 'ERRO_APLICACAO', mensagem = @p1
+      where id = @p0 and status = 'APLICANDO'`,
+    [importId, msg],
+  );
+  if (n > 0) {
+    await execute(
+      `update conexos_audit
+          set detalhes = 'Importação INTERROMPIDA: ' + @p1 + ' ' + @p2
+                         + coalesce(' — planilha "' + arquivo_nome + '"', '')
+        where import_id = @p0 and desfeito_em is null and detalhes like 'Importação em andamento%'`,
+      [importId, msg, DESFAZ_SOZINHO],
+    );
+    registrar("aviso", "importacao.aplicacao_orfa", { importId });
+    await avisarImportacaoMudou();
+  }
+  return "ERRO_APLICACAO";
+}
+
+/**
+ * O que a Auditoria diz de uma carga interrompida desde a 1.4.3: quem desfaz é
+ * o sistema (`import-recuperacao`), não mais o usuário pelo botão.
+ */
+const DESFAZ_SOZINHO =
+  "O sistema desfaz sozinho o que entrou, assim que o banco responder, e libera a importação.";
+
 /** Avisa as telas abertas que a trava mudou de mão (ou foi solta). */
-async function avisarImportacaoMudou() {
+export async function avisarImportacaoMudou() {
   try {
     const { publicarParaTodos, EVENTO_IMPORTACAO } = await import("@/lib/eventos/hub");
     publicarParaTodos(EVENTO_IMPORTACAO);
@@ -145,9 +196,9 @@ export function textoDaTrava(t: EstadoImportacao): string {
   }
   if (t.status === "ERRO_APLICACAO") {
     return (
-      `Uma importação de ${t.porQuem} falhou no meio da aplicação${quando} e deixou dados ` +
-      `parciais. Enquanto isso não for resolvido (Desfazer na Auditoria) e liberado por um ` +
-      `administrador, novas importações ficam bloqueadas.`
+      `Uma importação de ${t.porQuem} falhou no meio da aplicação${quando}. O sistema está ` +
+      `desfazendo o que ela gravou e libera a importação sozinho ao terminar. Se a trava ` +
+      `continuar por muito tempo, veja a Auditoria e Administração › Erros.`
     );
   }
   return `Importação em andamento por ${t.porQuem}${quando}. Aguarde a conclusão para importar.`;
@@ -697,7 +748,14 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     // de atualização desse tamanho passava do `proxy_read_timeout` de 1 h do
     // nginx: a gravação seguia, mas a tela recebia 504 e dizia que falhou.
     // `executarAplicacao` nunca rejeita: o erro vira ERRO_APLICACAO no banco.
-    void executarAplicacao(data.importId, auditId, cab, tAplicacao);
+    //
+    // Com paciência de conexão (1.4.3): se o banco some por alguns minutos
+    // entre duas instruções, a carga espera e segue, em vez de cair.
+    aplicacoesEmCurso.add(data.importId);
+    const { PACIENCIA_SEGUNDO_PLANO_MS } = await import("./import-recuperacao");
+    void comPacienciaDeConexao(PACIENCIA_SEGUNDO_PLANO_MS, () =>
+      executarAplicacao(data.importId, auditId, cab, tAplicacao),
+    ).finally(() => aplicacoesEmCurso.delete(data.importId));
     return { ...vazio, ok: true, emAndamento: true, auditId };
   });
 
@@ -885,14 +943,16 @@ async function executarAplicacao(
       );
       await execute(`update conexos_audit set detalhes = @p1 where id = @p0`, [
         auditId,
-        `Importação INTERROMPIDA na fase "${fase}": ${msg} ` +
-          `Use Desfazer para reverter o que entrou.` +
-          planilha,
+        `Importação INTERROMPIDA na fase "${fase}": ${msg} ${DESFAZ_SOZINHO}` + planilha,
       ]);
       await avisarImportacaoMudou();
     } catch (e2) {
       await registrarErro("Importação › registrar a falha", e2, { contexto: { importId } });
     }
+    // Desfaz o que entrou pela metade e solta a trava (1.4.3). Se não der agora,
+    // a varredura do servidor tenta de novo.
+    const { desfazerCargaInterrompida } = await import("./import-recuperacao");
+    await desfazerCargaInterrompida(importId);
   }
 }
 
@@ -929,11 +989,20 @@ export const andamentoImportacao = createServerFn({ method: "POST" })
           return null;
         }
       }
+      if (!r) return { status: null, andamento: null, resultado: null, mensagem: null };
+      const status = await reconhecerInterrompida(data.importId, r.status);
+      if (status !== r.status) {
+        const r2 = await queryOne<{ mensagem: string | null }>(
+          `select mensagem from conexos_import where id = @p0`,
+          [data.importId],
+        );
+        r.mensagem = r2?.mensagem ?? null;
+      }
       return {
-        status: r?.status ?? null,
-        andamento: ler<AndamentoAplicacao>(r?.andamento),
-        resultado: ler<ResultadoAplicacao>(r?.resultado),
-        mensagem: r?.mensagem ?? null,
+        status,
+        andamento: ler<AndamentoAplicacao>(r.andamento),
+        resultado: ler<ResultadoAplicacao>(r.resultado),
+        mensagem: r.mensagem,
       };
     },
   );
@@ -979,20 +1048,35 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
 
     // A linha da Auditoria existe desde o INÍCIO da aplicação (1.1.13).
     // Desfazer uma carga que ainda está gravando apagaria lotes enquanto
-    // outros entram.
+    // outros entram. A que ficou APLICANDO sem processo vira interrompida aqui.
     const st = await queryOne<{ status: string }>(
       `select status from conexos_import where id = @p0`,
       [log.import_id],
     );
-    if (st?.status === "APLICANDO")
+    if (st && (await reconhecerInterrompida(log.import_id, st.status)) === "APLICANDO")
       return {
         ...vazio,
         ok: false,
         recusa: "Esta carga ainda está sendo aplicada. Aguarde terminar para desfazer.",
       };
 
-    const { podeDesfazer, conflitoDesfazer, desfazerImportacaoCompleta } =
-      await import("./import-desfazer");
+    const {
+      podeDesfazer,
+      conflitoDesfazer,
+      desfazerImportacaoCompleta,
+      estaSendoDesfeita,
+      seNinguemDesfaz,
+    } = await import("./import-desfazer");
+    // O sistema pode já estar desfazendo esta carga sozinho (1.4.3), ou outro
+    // clique no mesmo botão. Duas ao mesmo tempo, não.
+    const jaDesfazendo = {
+      ...vazio,
+      ok: false,
+      recusa:
+        "Esta carga já está sendo desfeita (pelo sistema, depois da queda, ou por outro " +
+        "clique). Aguarde: a Auditoria mostra quando terminar.",
+    };
+    if (estaSendoDesfeita(log.import_id)) return jaDesfazendo;
     if (!(await podeDesfazer(log.import_id)))
       return {
         ...vazio,
@@ -1007,7 +1091,9 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
     const conflito = await conflitoDesfazer(log.import_id);
     if (conflito) return { ...vazio, ok: false, recusa: conflito };
 
-    const r = await desfazerImportacaoCompleta(log.import_id);
+    const importId = log.import_id;
+    const r = await seNinguemDesfaz(importId, () => desfazerImportacaoCompleta(importId));
+    if (!r) return jaDesfazendo;
     await execute(
       `update conexos_audit
           set desfeito_em = sysdatetimeoffset(), desfeito_por = @p1, desfeito_por_nome = @p2

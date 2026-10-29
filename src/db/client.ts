@@ -6,6 +6,7 @@
 // recebem os operandos por array posicional. NUNCA concatene entrada do
 // usuário no texto SQL — todo operando vai por parâmetro.
 
+import asyncHooks, { type AsyncLocalStorage } from "node:async_hooks";
 import sql from "mssql";
 import { arredondarDecimal, CASAS_DECIMAIS_MAX, decimalDoBanco } from "@/lib/decimal";
 
@@ -93,6 +94,90 @@ export async function getPool(): Promise<sql.ConnectionPool> {
   return globalThis.__mssqlPoolConnecting;
 }
 
+// ─── Reconexão (1.4.3) ───────────────────────────────────────────────────────
+//
+// Na madrugada de 29/10/2026 o SQL Server do cliente parou de aceitar conexões
+// por alguns minutos no meio de uma carga ("Failed to connect to
+// RRDVHOA0301:1433"). A carga caiu, o registro da falha não foi gravado e o
+// Desfazer, tentado em seguida, também falhou.
+//
+// Só a falha de CONEXÃO é repetida: o driver devolve `ConnectionError` quando
+// não conseguiu abrir (ou emprestar do pool) a conexão — a instrução nunca
+// chegou ao banco, então repeti-la não grava nada em dobro. A queda NO MEIO de
+// uma instrução volta como `RequestError` e não é repetida: não há como saber
+// se ela foi gravada.
+
+/** Quanto uma requisição de tela espera o banco voltar. */
+const PACIENCIA_PADRAO_MS = 20_000;
+/** Teto da espera entre duas tentativas. */
+const ESPERA_MAXIMA_MS = 30_000;
+
+// Criado no primeiro uso, e pelo `default`: este módulo também entra no
+// bundle do navegador (que nunca o executa), onde `node:async_hooks` vira um
+// módulo vazio e um import nomeado quebra o build.
+let paciencia: AsyncLocalStorage<number> | undefined;
+const guardaDePaciencia = () => (paciencia ??= new asyncHooks.AsyncLocalStorage<number>());
+
+/**
+ * Roda `fn` esperando o banco voltar por até `ms` a cada instrução que não
+ * consegue conexão. É para o trabalho em segundo plano (aplicar e desfazer
+ * carga), que não tem ninguém olhando e vale mais esperar do que cair.
+ */
+export function comPacienciaDeConexao<R>(ms: number, fn: () => Promise<R>): Promise<R> {
+  return guardaDePaciencia().run(ms, fn);
+}
+
+/** A instrução não chegou ao banco: não conseguiu conexão. */
+export function falhaDeConexao(erro: unknown): boolean {
+  return (
+    erro != null &&
+    typeof erro === "object" &&
+    (erro as { name?: unknown }).name === "ConnectionError"
+  );
+}
+
+/**
+ * Repete `fn` enquanto ela falhar por falta de conexão, até `limiteMs` desde a
+ * primeira tentativa. Esperas de 1 s, 2 s, 4 s… até `ESPERA_MAXIMA_MS`.
+ * `dormir` é parâmetro só para o teste não esperar de verdade.
+ */
+export async function tentarComReconexao<R>(
+  fn: () => Promise<R>,
+  limiteMs: number,
+  dormir: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  agora: () => number = Date.now,
+): Promise<R> {
+  const fim = agora() + limiteMs;
+  let espera = 1000;
+  for (let tentativa = 1; ; tentativa++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (!falhaDeConexao(e) || agora() + espera > fim) throw e;
+      console.warn(
+        JSON.stringify({
+          ts: new Date().toISOString(),
+          nivel: "aviso",
+          evento: "banco.reconectando",
+          tentativa,
+          esperaMs: espera,
+          mensagem: (e as Error).message,
+        }),
+      );
+      await dormir(espera);
+      espera = Math.min(espera * 2, ESPERA_MAXIMA_MS);
+    }
+  }
+}
+
+/** `fn` com o pool, repetida se não houver conexão (ver acima). */
+function comReconexao<R>(fn: (pool: sql.ConnectionPool) => Promise<R>): Promise<R> {
+  return tentarComReconexao(
+    async () => fn(await getPool()),
+    guardaDePaciencia().getStore() ?? PACIENCIA_PADRAO_MS,
+  );
+}
+
 /** Aplica os parâmetros posicionais (@p0..@pN) a um request. */
 function bindParams(req: sql.Request, params: readonly unknown[]): void {
   params.forEach((value, i) => {
@@ -110,11 +195,12 @@ export async function query<T = Record<string, unknown>>(
   text: string,
   params: readonly unknown[] = [],
 ): Promise<T[]> {
-  const pool = await getPool();
-  const req = pool.request();
-  bindParams(req, params);
-  const result = await req.query<T>(text);
-  return result.recordset ?? [];
+  return comReconexao(async (pool) => {
+    const req = pool.request();
+    bindParams(req, params);
+    const result = await req.query<T>(text);
+    return result.recordset ?? [];
+  });
 }
 
 /** Versão de conveniência: primeira linha (ou null). */
@@ -131,11 +217,12 @@ export async function queryOne<T = Record<string, unknown>>(
  * linhas afetadas. Use a cláusula OUTPUT no texto quando precisar de retorno.
  */
 export async function execute(text: string, params: readonly unknown[] = []): Promise<number> {
-  const pool = await getPool();
-  const req = pool.request();
-  bindParams(req, params);
-  const result = await req.query(text);
-  return Array.isArray(result.rowsAffected) ? result.rowsAffected.reduce((a, b) => a + b, 0) : 0;
+  return comReconexao(async (pool) => {
+    const req = pool.request();
+    bindParams(req, params);
+    const result = await req.query(text);
+    return Array.isArray(result.rowsAffected) ? result.rowsAffected.reduce((a, b) => a + b, 0) : 0;
+  });
 }
 
 /**
@@ -149,9 +236,12 @@ export async function withTransaction<R>(
     execute: (text: string, params?: readonly unknown[]) => Promise<number>;
   }) => Promise<R>,
 ): Promise<R> {
-  const pool = await getPool();
-  const transaction = new sql.Transaction(pool);
-  await transaction.begin();
+  // Só o BEGIN é repetido: o corpo da transação, se cair, volta inteiro.
+  const transaction = await comReconexao(async (pool) => {
+    const t = new sql.Transaction(pool);
+    await t.begin();
+    return t;
+  });
   const txQuery = async <T = Record<string, unknown>>(
     text: string,
     params: readonly unknown[] = [],
@@ -264,8 +354,9 @@ export async function bulkInsert(
   req?: sql.Request,
 ): Promise<void> {
   if (rows.length === 0) return;
-  const request = req ?? (await getPool()).request();
-  await request.bulk(buildBulkTable(tableName, columns, rows));
+  const table = buildBulkTable(tableName, columns, rows);
+  if (req) await req.bulk(table);
+  else await comReconexao((pool) => pool.request().bulk(table));
 }
 
 /**
@@ -289,8 +380,8 @@ export async function bulkInsertRows(
   for (const r of rows) {
     table.rows.add(...columns.map((c, i) => valorBulk(c, r[i])));
   }
-  const request = req ?? (await getPool()).request();
-  await request.bulk(table);
+  if (req) await req.bulk(table);
+  else await comReconexao((pool) => pool.request().bulk(table));
 }
 
 export { sql };

@@ -483,7 +483,9 @@ export function abaXml(
   linhas: readonly (readonly CelulaAba[])[],
   opcoes: { larguras: readonly number[]; congelarLinhas?: number; filtroNaLinha?: number },
 ): string {
-  const ncol = Math.max(1, ...linhas.map((l) => l.length));
+  // `reduce`, não `Math.max(...)`: o spread passa um argumento por linha, e os
+  // 167.850 pendentes da aba Correções estouraram a pilha do V8 (28/10/2026).
+  const ncol = linhas.reduce((n, l) => Math.max(n, l.length), 1);
   const ultima = letraColuna(ncol);
   const views = opcoes.congelarLinhas
     ? `<sheetViews><sheetView workbookViewId="0"><pane ySplit="${opcoes.congelarLinhas}" topLeftCell="A${opcoes.congelarLinhas + 1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`

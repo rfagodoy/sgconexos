@@ -146,6 +146,11 @@ export default {
     void import("./lib/conexos/conferencia/recuperacao")
       .then((m) => m.recuperarInterrompidas())
       .catch((e) => console.error("[conferencia-recuperacao]", e));
+    // Carga que caiu no meio e ainda segura a trava (1.4.3): o sistema a
+    // desfaz e libera a importação. No máximo uma varredura por minuto.
+    void import("./lib/conexos/import-recuperacao")
+      .then((m) => m.varrerCargasPresas())
+      .catch((e) => console.error("[importacao-recuperacao]", e));
     try {
       // O canal de eventos é atendido ANTES do roteador: a resposta fica aberta
       // por horas e não pode passar pela compressão abaixo. Devolve `null`

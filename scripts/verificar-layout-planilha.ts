@@ -136,9 +136,11 @@ console.log("\nCNPJ com CPF e e-mail em 'falecido' (o que o cliente também tinh
   const r = analisarLayout(COLUNAS, linhas);
   diga(!r.bloqueia, "não bloqueia", resumo(r));
   const letras = r.confira.map((c) => c.campo);
+  // Desde a 1.4.2 "Participante falecido" é texto livre ("Falecida em
+  // 09/12/2016"): o que vier nela não é conferido.
   diga(
-    letras.includes("contratadaCnpj") && letras.includes("participanteFalecido"),
-    "as duas viram 'Confira'",
+    letras.includes("contratadaCnpj") && !letras.includes("participanteFalecido"),
+    "o CNPJ vira 'Confira'; 'falecido', texto livre, não",
     resumo(r),
   );
   const cnpj = r.confira.find((c) => c.campo === "contratadaCnpj");
