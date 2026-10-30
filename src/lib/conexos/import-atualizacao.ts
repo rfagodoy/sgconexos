@@ -34,6 +34,7 @@ import { bulkInsertRows, query, execute } from "@/db/client";
 import { identificadorSql } from "@/db/identificador";
 import type { BulkColumn } from "@/db/client";
 import { decimalDaPlanilha, fracaoDePercentual, parseNumberBR, parseDateISO } from "./import";
+import { casasDoCampo } from "@/lib/decimal";
 import { atribuirDecimal, COLUNAS_DECIMAL, lerDecimal, paramDecimal } from "@/lib/decimal-sql";
 import { mapConsiderar } from "./import-apply";
 import { customFieldsPatchDeCelulas, tiposDeColunasDeUsuario } from "./import-conexos";
@@ -575,9 +576,10 @@ export async function aplicarAtualizacoes(
           }
           gravar(alvo, campo.coluna, id);
         } else if (campo.tipo === "numero") {
-          // O TEXTO exato vai para o banco (DECIMAL(28,10), migração 019); o
-          // `number` perderia a partir do 16º dígito.
-          const d = decimalDaPlanilha(texto);
+          // O TEXTO exato vai para o banco (DECIMAL(28,10), migração 019; a
+          // Taxa de Conversão em DECIMAL(34,16), migração 043); o `number`
+          // perderia a partir do 16º dígito.
+          const d = decimalDaPlanilha(texto, casasDoCampo(campo.coluna));
           if (d === null) {
             camposInvalidos++;
             pendencia(coluna, `Valor não numérico: "${texto}".`.slice(0, 400));
@@ -771,7 +773,7 @@ export async function aplicarAtualizacoes(
             return `custom_fields = ${expr}`;
           }
           if (COLUNAS_DECIMAL.has(coluna)) {
-            params.push(paramDecimal(valor));
+            params.push(paramDecimal(valor, coluna));
             return atribuirDecimal(coluna, `@p${params.length - 1}`, valor);
           }
           params.push(valor);
@@ -986,7 +988,7 @@ export async function desfazerAtualizacoes(
       // Rastro gravado a partir da 1.1.5 traz o DECIMAL como texto exato;
       // o de antes, como número — e aí a guarda evita arredondar à toa.
       if (COLUNAS_DECIMAL.has(coluna)) {
-        params.push(paramDecimal(valor));
+        params.push(paramDecimal(valor, coluna));
         return atribuirDecimal(coluna, `@p${params.length - 1}`, valor);
       }
       params.push(valor);

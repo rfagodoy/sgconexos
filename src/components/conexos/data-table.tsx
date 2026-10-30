@@ -34,6 +34,7 @@ import { digitsToRaw, formatAmount } from "@/lib/money";
 import { decimalDaPlanilha } from "@/lib/conexos/import";
 import {
   CASAS_DECIMAIS_MAX,
+  casasDoCampo,
   decimalDeNumero,
   decimalDeTextoBR,
   decimalDoBanco,
@@ -599,14 +600,15 @@ export function defaultFormatter(type: ColumnType, v: unknown, decimals?: number
 const ehNumerica = (t: ColumnType) => t === "money" || t === "number" || t === "percent";
 
 /**
- * O valor com TODAS as casas guardadas (até `CASAS_DECIMAIS_MAX`), sem zeros
- * sobrando no fim. É o que a barra de valor e a dica do mouse mostram; a
- * célula continua arredondada pela `decimals` da coluna.
+ * O valor com TODAS as casas guardadas (até `casas` — 16 na Taxa de Conversão,
+ * 10 nas demais, ver `casasDoCampo`), sem zeros sobrando no fim. É o que a
+ * barra de valor e a dica do mouse mostram; a célula continua arredondada pela
+ * `decimals` da coluna.
  */
-function valorCompleto(type: ColumnType, v: unknown): string {
+function valorCompleto(type: ColumnType, v: unknown, casas = CASAS_DECIMAIS_MAX): string {
   const d = ehNumerica(type) ? comoDecimal(v) : null;
   if (d !== null) {
-    const s = formatarDecimalBR(d, type === "number" ? 0 : 2, CASAS_DECIMAIS_MAX);
+    const s = formatarDecimalBR(d, type === "number" ? 0 : 2, casas);
     return type === "percent" ? `${s}%` : s;
   }
   const f = defaultFormatter(type, v);
@@ -614,9 +616,9 @@ function valorCompleto(type: ColumnType, v: unknown): string {
 }
 
 /** Número como o editor o abre: vírgula decimal, sem separador de milhar. */
-function numeroParaEdicao(v: unknown): string {
+function numeroParaEdicao(v: unknown, casas = CASAS_DECIMAIS_MAX): string {
   const d = comoDecimal(v);
-  return d === null ? "" : formatarDecimalBR(d, 0, CASAS_DECIMAIS_MAX, false);
+  return d === null ? "" : formatarDecimalBR(d, 0, casas, false);
 }
 
 // ─── LÓGICA DE FILTRO ────────────────────────────────────────────────────────
@@ -741,7 +743,10 @@ function rotuloDaChave(type: ColumnType, k: string | null): string {
  * Resumo legível de um filtro, para a etiqueta acima da grade (1.1.7):
  * "Tipo de obra: Novela, Série", "Venda bruta > 1.000".
  */
-function resumoDoFiltro(col: { type: ColumnType; header: string }, f: FilterValue): string {
+function resumoDoFiltro(
+  col: { id?: string; type: ColumnType; header: string },
+  f: FilterValue,
+): string {
   const um = (e: FilterExpression): string => {
     switch (e.kind) {
       case "valores": {
@@ -778,7 +783,7 @@ function resumoDoFiltro(col: { type: ColumnType; header: string }, f: FilterValu
       case "number":
       case "date": {
         const fmt = (x: string) =>
-          e.kind === "date" ? fmtDate(x) : valorCompleto(col.type, x) || x;
+          e.kind === "date" ? fmtDate(x) : valorCompleto(col.type, x, casasDoCampo(col.id)) || x;
         const ops: Record<string, string> = {
           eq: "=",
           neq: "≠",
@@ -2217,7 +2222,7 @@ function BarraDeValor<T>({
           ? valorCompleto("date", rascunho)
           : rascunho;
     } else {
-      valor = valorCompleto(col.type, col.accessor(celula.row));
+      valor = valorCompleto(col.type, col.accessor(celula.row), casasDoCampo(col.id));
     }
   }
 
@@ -2880,7 +2885,7 @@ export function DataTable<T>({
     } else if (col.type === "date") {
       init = typeof v === "string" ? v.slice(0, 10) : "";
     } else if (numero) {
-      init = numeroParaEdicao(v);
+      init = numeroParaEdicao(v, casasDoCampo(col.id));
     } else {
       init = v == null ? "" : String(v === "—" ? "" : v);
     }
@@ -2942,10 +2947,11 @@ export function DataTable<T>({
         );
       } else if (sessao.numero) {
         // O editor fala brasileiro ("1234,5"); quem grava recebe o decimal
-        // com ponto ("1234.5") — em TEXTO, exato, já arredondado às 10 casas
-        // do banco. `String(Number(…))` perderia a partir do 16º dígito.
+        // com ponto ("1234.5") — em TEXTO, exato, já arredondado às casas
+        // do banco (10; 16 na Taxa de Conversão). `String(Number(…))`
+        // perderia a partir do 16º dígito.
         const limpo = texto.trim();
-        const d = decimalDaPlanilha(limpo);
+        const d = decimalDaPlanilha(limpo, casasDoCampo(sessao.colId));
         if (limpo === "") valor = "";
         else if (d !== null) valor = d;
         else {
@@ -3570,7 +3576,13 @@ export function DataTable<T>({
         continue;
       }
       matriz.push(
-        faixa.cols.map((ci) => textoParaCopiar(columns[ci].type, columns[ci].accessor(row))),
+        faixa.cols.map((ci) =>
+          textoParaCopiar(
+            columns[ci].type,
+            columns[ci].accessor(row),
+            casasDoCampo(columns[ci].id),
+          ),
+        ),
       );
     }
     const primeira = paged[faixa.r0];
@@ -4025,7 +4037,7 @@ export function DataTable<T>({
       // No modo planilha copia o valor INTEIRO, o mesmo da barra: colar no
       // Excel um 12.345,68 que no sistema é 12.345,67891234 perderia as casas.
       const formatted = modoPlanilha
-        ? valorCompleto(col.type, raw)
+        ? valorCompleto(col.type, raw, casasDoCampo(col.id))
         : defaultFormatter(col.type, raw, col.decimals);
       navigator.clipboard.writeText(formatted === "—" ? "" : formatted).catch(() => {});
       e.preventDefault();
@@ -4868,7 +4880,9 @@ export function DataTable<T>({
                         // casas — a célula mostra o arredondado.
                         title={
                           [
-                            modoPlanilha && isNumeric ? valorCompleto(col.type, v) : "",
+                            modoPlanilha && isNumeric
+                              ? valorCompleto(col.type, v, casasDoCampo(col.id))
+                              : "",
                             ocupante ? textoOcupante(ocupante) : "",
                           ]
                             .filter(Boolean)

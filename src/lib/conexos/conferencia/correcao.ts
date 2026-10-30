@@ -17,6 +17,8 @@ import type { CalculadosInput } from "../calculados";
 import {
   arredondarDecimal,
   CASAS_DECIMAIS_MAX,
+  CASAS_TAXA_CONVERSAO,
+  casasDoCampo,
   decimalDoBanco,
   DIGITOS_EXCEL,
   digitosSignificativos,
@@ -47,9 +49,10 @@ export function decidirCelula(
  * brasileiro, que a importação lê inteiro.
  */
 export function numeroParaCelula(d: string): number | string {
+  // Teto nas 16 casas da Taxa de Conversão: `d` já vem nas casas do campo.
   return digitosSignificativos(d) <= DIGITOS_EXCEL
     ? Number(d)
-    : formatarDecimalBR(d, 0, CASAS_DECIMAIS_MAX, false);
+    : formatarDecimalBR(d, 0, CASAS_TAXA_CONVERSAO, false);
 }
 
 /**
@@ -57,7 +60,7 @@ export function numeroParaCelula(d: string): number | string {
  * Variação é fração no cálculo e percentual na planilha (2,32 = 2,32%). Vai
  * arredondado às 10 casas que o sistema guarda: o SharePoint tem mais (a
  * Variação de 09/10 tinha 16), e a importação avisaria "casas arredondadas"
- * em cada linha.
+ * em cada linha. A Taxa de Conversão vai com 16 (1.4.9, `casasDoCampo`).
  */
 export function valorDoSharepointParaPlanilha(
   k: keyof CalculadosInput,
@@ -68,7 +71,7 @@ export function valorDoSharepointParaPlanilha(
   const d = decimalDoBanco(v);
   if (d === null) return String(v);
   return numeroParaCelula(
-    arredondarDecimal(k === "variacao" ? multiplicarPor100(d) : d, CASAS_DECIMAIS_MAX),
+    arredondarDecimal(k === "variacao" ? multiplicarPor100(d) : d, casasDoCampo(k)),
   );
 }
 

@@ -22,6 +22,34 @@
 /** Casas decimais que o sistema guarda (a escala do `DECIMAL(28,10)`). */
 export const CASAS_DECIMAIS_MAX = 10;
 
+/**
+ * Casas da Taxa de Conversão (1.4.9, migração 043: `DECIMAL(34,16)`). O
+ * SharePoint guarda a taxa com até 14 casas (4,17961224375275), e com 10 o
+ * Valor Bruto em R$ saía até R$ 0,0004 diferente por conexo — R$ 0,89 na soma
+ * da carga. 16 cobre os 15 dígitos do Excel numa taxa abaixo de 0,1.
+ */
+export const CASAS_TAXA_CONVERSAO = 16;
+
+/**
+ * Os nomes da Taxa de Conversão em cada camada: a coluna do banco, a chave do
+ * conexo e o id da coluna da grade/planilha.
+ */
+const CAMPOS_TAXA_CONVERSAO: ReadonlySet<string> = new Set([
+  "taxa_conversao",
+  "taxaConversao",
+  "contratoVendaTaxaConversao",
+]);
+
+/**
+ * Casas que o banco guarda para o campo — 16 na Taxa de Conversão, 10 nos
+ * demais. Aceita o nome em qualquer camada (ver `CAMPOS_TAXA_CONVERSAO`).
+ */
+export function casasDoCampo(campo: string | undefined): number {
+  return campo !== undefined && CAMPOS_TAXA_CONVERSAO.has(campo)
+    ? CASAS_TAXA_CONVERSAO
+    : CASAS_DECIMAIS_MAX;
+}
+
 /** Dígitos antes da vírgula que cabem no `DECIMAL(28,10)`. */
 export const DIGITOS_INTEIROS_MAX = 18;
 

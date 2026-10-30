@@ -1045,8 +1045,10 @@ const CONTRATO_SEM_CHAVE = [
     id: "vendaSemInstrumento",
     chave: "contratoVendaInstrumento",
     contrato: "contrato de venda",
+    // Sem o Cliente (1.4.9): linha de venda sem instrumento grava o Cliente
+    // num contrato de venda avulso (`import-contratos.ts`). Na de reexibição
+    // ele não é gravado, como em toda reexibição.
     campos: [
-      "contratante",
       "contratoVendaNumeroSUse",
       "contratoVendaPercVendaParcial",
       "contratoVendaInicioVigencia",
@@ -1108,7 +1110,7 @@ async function dadosDeContratoSemChave(
       consequencia:
         `Sem “${nomeChave}” a importação não cria o ${g.contrato}, e os valores dele que a linha ` +
         `traz não têm onde ficar: o conexo entra sem eles. Na conferência com o SharePoint a ` +
-        `diferença aparece depois (o Cliente, por exemplo, fica em branco).`,
+        `diferença aparece depois (o Nº sUse, por exemplo, fica em branco).`,
       fazer: g.fazer,
       campos: [nomeChave, ...[...porCampo.keys()].map(rotulo)],
       linhas: rows.length,

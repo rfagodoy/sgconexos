@@ -8,7 +8,7 @@
 
 import asyncHooks, { type AsyncLocalStorage } from "node:async_hooks";
 import sql from "mssql";
-import { arredondarDecimal, CASAS_DECIMAIS_MAX, decimalDoBanco } from "@/lib/decimal";
+import { arredondarDecimal, casasDoCampo, decimalDoBanco } from "@/lib/decimal";
 
 declare global {
   var __mssqlPool: sql.ConnectionPool | undefined;
@@ -327,7 +327,7 @@ function valorBulk(c: BulkColumn, v: unknown): string | number | boolean | Date 
   if (d === null) {
     throw new Error(`Valor "${String(v)}" não é número (coluna ${c.name}).`);
   }
-  return arredondarDecimal(d, CASAS_DECIMAIS_MAX);
+  return arredondarDecimal(d, casasDoCampo(c.name));
 }
 
 function buildBulkTable(

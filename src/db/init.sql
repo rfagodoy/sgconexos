@@ -303,7 +303,7 @@ CREATE TABLE conexos (
   -- Insumos do RF007 que eram do contrato de venda / da reexibição até a 1.2.4.
   -- A venda bruta era do contrato de venda até a 1.4.5 (migração 040).
   venda_bruta                               DECIMAL(28,10) NULL,
-  taxa_conversao                            DECIMAL(28,10) NULL,
+  taxa_conversao                            DECIMAL(34,16) NULL,  -- 16 casas (migração 043)
   deducoes                                  DECIMAL(28,10) NULL,
   capitulos_reexibidos                      DECIMAL(28,10) NULL,
   total_media_aplicacao_periodo             DECIMAL(28,10) NULL,

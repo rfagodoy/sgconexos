@@ -13,15 +13,15 @@
  *
  * Puro, sem banco: testado em `import-mesmo-valor.test.ts`.
  */
-import { arredondarDecimal, CASAS_DECIMAIS_MAX, decimalDoBanco } from "@/lib/decimal";
+import { arredondarDecimal, casasDoCampo, decimalDoBanco } from "@/lib/decimal";
 
 /** Vazio para a tela: nulo e texto em branco são a mesma célula vazia. */
 const vazio = (v: unknown) => v === undefined || v === null || (typeof v === "string" && !v.trim());
 
-function decimalCanonico(v: unknown): string | null {
+function decimalCanonico(v: unknown, casas: number): string | null {
   try {
     const d = decimalDoBanco(typeof v === "string" ? v.trim() : v);
-    return d === null ? null : arredondarDecimal(d, CASAS_DECIMAIS_MAX);
+    return d === null ? null : arredondarDecimal(d, casas);
   } catch {
     return null;
   }
@@ -89,8 +89,11 @@ export function mesmoValorImportado(
       const a = Number(antes);
       return Number.isFinite(a) && Math.abs(a - novo) <= Math.abs(novo) * 5e-16;
     }
-    const a = decimalCanonico(antes);
-    return a !== null && a === decimalCanonico(novo);
+    // Nas casas da coluna: a Taxa de Conversão tem 16 (1.4.9). Com 10, a taxa
+    // de 14 casas da recarga contaria como igual à de 10 já gravada.
+    const casas = casasDoCampo(coluna);
+    const a = decimalCanonico(antes, casas);
+    return a !== null && a === decimalCanonico(novo, casas);
   }
 
   if (typeof antes === "boolean" || typeof novo === "boolean") {
