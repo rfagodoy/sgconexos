@@ -11,6 +11,7 @@
 import type { Conexo, OrigemConexo } from "./types";
 import type { TipoCadastro } from "@/lib/pessoas/types";
 import { decimalDaPlanilha, fracaoDePercentual, parseDateISO } from "./import";
+import { casasDoCampo } from "@/lib/decimal";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Mapeamento de ID técnico de coluna → campo Conexo + tipo de dado
@@ -232,9 +233,10 @@ export function camposEscalaresDeCelulas(celulas: Record<string, string>): {
     const valor = (celulas[fieldId] ?? "").trim();
     if (!valor) continue;
     if (meta.type === "number") {
-      // Texto EXATO: as colunas são DECIMAL(28,10) e o bulk grava texto sem
-      // perda; o `number` perderia a partir do 16º dígito.
-      const d = decimalDaPlanilha(valor);
+      // Texto EXATO: as colunas são DECIMAL(28,10) — a Taxa de Conversão,
+      // DECIMAL(34,16) — e o bulk grava texto sem perda; o `number` perderia a
+      // partir do 16º dígito.
+      const d = decimalDaPlanilha(valor, casasDoCampo(fieldId));
       if (d === null) {
         problemas.push({ campo: fieldId, mensagem: `Valor não numérico: "${valor}".` });
         continue;

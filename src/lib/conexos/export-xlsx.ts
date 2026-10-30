@@ -1,5 +1,5 @@
 import {
-  CASAS_DECIMAIS_MAX,
+  CASAS_TAXA_CONVERSAO,
   decimalDoBanco,
   DIGITOS_EXCEL,
   digitosSignificativos,
@@ -150,7 +150,7 @@ export function comNomeDePessoa(cols: ExportCol[], todas: ExportCol[]): ExportCo
 const CELL_BORDER = { style: "thin" as const, color: { argb: "FFD9D9D9" } };
 /**
  * Formato BR de número/moeda/percentual no Excel: milhar com ponto e de 2 a 10
- * casas decimais — as 10 de `CASAS_DECIMAIS_MAX`, o que o sistema guarda.
+ * casas decimais — as 10 que o sistema guarda (16 na Taxa de Conversão).
  *
  * Os dois zeros são obrigatórios (1500 continua aparecendo como "1.500,00") e
  * os oito `#` seguintes só aparecem quando o valor realmente os tem. Com os
@@ -183,9 +183,10 @@ function valorNumericoDaCelula(v: unknown, calculada: boolean): unknown {
   if (typeof v !== "string") return v;
   const d = decimalDoBanco(v);
   if (d === null) return v;
+  // Teto nas 16 casas da Taxa de Conversão: o valor já vem nas casas da coluna.
   return calculada || digitosSignificativos(d) <= DIGITOS_EXCEL
     ? Number(d)
-    : formatarDecimalBR(d, 0, CASAS_DECIMAIS_MAX, false);
+    : formatarDecimalBR(d, 0, CASAS_TAXA_CONVERSAO, false);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

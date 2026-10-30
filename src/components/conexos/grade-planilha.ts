@@ -9,6 +9,7 @@
 import { decimalDaPlanilha } from "@/lib/conexos/import";
 import {
   CASAS_DECIMAIS_MAX,
+  casasDoCampo,
   decimalDeNumero,
   decimalDoBanco,
   formatarDecimalBR,
@@ -19,6 +20,8 @@ export type TipoColuna = "text" | "number" | "money" | "percent" | "date" | "enu
 
 /** O mínimo de uma coluna que estas funções precisam conhecer. */
 export interface ColunaPlanilha {
+  /** Id da coluna — decide as casas do número (`casasDoCampo`). */
+  id?: string;
   type: TipoColuna;
   editOptions?: { value: string; label: string }[];
   editOptionsRequired?: boolean;
@@ -111,11 +114,11 @@ export function escreverTsv(matriz: string[][]): string {
  * o Excel transforma "20,5%" em 0,205, e colar de volta no sistema daria 0,205%.
  * Data vai como DD/MM/AAAA.
  */
-export function textoParaCopiar(type: TipoColuna, v: unknown): string {
+export function textoParaCopiar(type: TipoColuna, v: unknown, casas = CASAS_DECIMAIS_MAX): string {
   if (v == null || v === "—") return "";
   if (ehTipoNumerico(type)) {
     const d = decimalDaCelula(v);
-    return d === null ? "" : formatarDecimalBR(d, 0, CASAS_DECIMAIS_MAX, false);
+    return d === null ? "" : formatarDecimalBR(d, 0, casas, false);
   }
   if (type === "date") {
     const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -174,7 +177,7 @@ export function converterColado(col: ColunaPlanilha, texto: string): Convertido 
   }
   if (!s) return { ok: true, valor: "" };
   if (ehTipoNumerico(col.type)) {
-    const d = decimalDaPlanilha(s);
+    const d = decimalDaPlanilha(s, casasDoCampo(col.id));
     return d === null ? { ok: false, motivo: `"${s}" não é número` } : { ok: true, valor: d };
   }
   if (col.type === "date") {

@@ -4,10 +4,13 @@
  * decidem o que entra, com quantas casas, e como aparece em português.
  */
 import { describe, expect, it } from "vitest";
+import { atribuirDecimal, paramDecimal } from "@/lib/decimal-sql";
+import { decimalDaPlanilha, numeroDaPlanilhaParaTexto } from "@/lib/conexos/import";
 import {
   arredondarDecimal,
   cabeNoBanco,
   casasDe,
+  casasDoCampo,
   decimalDeTextoBR,
   dividirPor100,
   formatarDecimalBR,
@@ -78,5 +81,30 @@ describe("exibição em português", () => {
   });
   it("zero negativo não aparece com sinal", () => {
     expect(formatarDecimalBR("-0.001", 2, 2)).toBe("0,00");
+  });
+});
+
+describe("Taxa de Conversão com 16 casas (1.4.9)", () => {
+  it("casasDoCampo: 16 na taxa, em qualquer camada; 10 nas demais", () => {
+    expect(casasDoCampo("taxa_conversao")).toBe(16);
+    expect(casasDoCampo("taxaConversao")).toBe(16);
+    expect(casasDoCampo("contratoVendaTaxaConversao")).toBe(16);
+    expect(casasDoCampo("venda_bruta")).toBe(10);
+    expect(casasDoCampo(undefined)).toBe(10);
+  });
+  it("a taxa do SharePoint (14 casas) chega inteira; as outras colunas seguem com 10", () => {
+    expect(numeroDaPlanilhaParaTexto(4.17961224375275, casasDoCampo("taxaConversao"))).toBe(
+      "4,17961224375275",
+    );
+    expect(decimalDaPlanilha("4,17961224375275", casasDoCampo("taxa_conversao"))).toBe(
+      "4.17961224375275",
+    );
+    expect(decimalDaPlanilha("4,17961224375275")).toBe("4.1796122438");
+    expect(paramDecimal("4.17961224375275", "taxa_conversao")).toBe("4.17961224375275");
+    expect(paramDecimal("4.17961224375275", "venda_bruta")).toBe("4.1796122438");
+  });
+  it("atribuirDecimal converte a taxa para DECIMAL(34,16)", () => {
+    expect(atribuirDecimal("taxa_conversao", "@p0", 4.1)).toContain("AS DECIMAL(34,16)");
+    expect(atribuirDecimal("venda_bruta", "@p0", 4.1)).toContain("AS DECIMAL(28,10)");
   });
 });

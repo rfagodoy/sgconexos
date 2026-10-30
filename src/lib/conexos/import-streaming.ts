@@ -24,6 +24,7 @@ import ExcelJS from "exceljs";
 import { bulkInsertRows, execute, type BulkColumn } from "@/db/client";
 import { dedupKeyDeCelulas } from "./import-xlsx";
 import { FASE_LEITURA } from "./etapas-importacao";
+import { casasDoCampo } from "@/lib/decimal";
 import {
   numeroDaPlanilhaParaTexto,
   parseNumberBR,
@@ -61,16 +62,18 @@ const COLS_LINHA: BulkColumn[] = [
  * Converte o valor de uma célula para texto. Espelha `cellToString` de
  * `import-xlsx.ts` — o staging precisa guardar exatamente o mesmo texto que a
  * leitura no navegador produzia, senão a interpretação de datas e decimais muda.
+ * `casas` é o que o banco guarda para a coluna (`casasDoCampo`): 16 na Taxa de
+ * Conversão, 10 nas demais.
  */
-function celulaParaTexto(v: unknown): string {
+function celulaParaTexto(v: unknown, casas?: number): string {
   if (v === null || v === undefined) return "";
-  if (typeof v === "number") return numeroDaPlanilhaParaTexto(v);
+  if (typeof v === "number") return numeroDaPlanilhaParaTexto(v, casas);
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   if (typeof v === "object") {
     const o = v as Record<string, unknown>;
     if ("result" in o)
       return typeof o.result === "number"
-        ? numeroDaPlanilhaParaTexto(o.result)
+        ? numeroDaPlanilhaParaTexto(o.result, casas)
         : String(o.result ?? "");
     if ("richText" in o)
       return ((o.richText as Array<{ text: string }>) ?? []).map((r) => r.text).join("");
@@ -232,17 +235,22 @@ export async function lerPlanilhaParaStaging(
       for (let i = 1; i < valores.length; i++) {
         const campo = campos[i - 1];
         if (!campo) continue; // coluna sem id técnico → ignorada
-        const texto = celulaParaTexto(valores[i]).trim();
+        const casas = casasDoCampo(campo);
+        const texto = celulaParaTexto(valores[i], casas).trim();
         if (!texto) continue;
         const numero = numeroDaCelula(valores[i]);
-        if (numero !== null ? temMaisCasasQueOLimite(numero) : textoTemMaisCasasQueOLimite(texto)) {
+        if (
+          numero !== null
+            ? temMaisCasasQueOLimite(numero, casas)
+            : textoTemMaisCasasQueOLimite(texto, casas)
+        ) {
           arredondadas++;
           exemploArredondada ??=
             numero !== null
               ? `linha ${n}, coluna "${rotulos[i - 1] || campo}": ` +
                 `${String(numero).replace(".", ",")} vira ${texto}`
               : `linha ${n}, coluna "${rotulos[i - 1] || campo}": ${texto} vira ` +
-                String(parseNumberBR(texto)).replace(".", ",");
+                String(parseNumberBR(texto, casas)).replace(".", ",");
         }
         celulas[campo] = texto;
         vazia = false;

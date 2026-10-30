@@ -592,7 +592,8 @@ function conexoToRow(c: z.infer<typeof conexoSchema>): Record<string, unknown> {
 function conexoBindValue(camel: string, row: Record<string, unknown>): unknown {
   const v = row[camel];
   if (camel === "customFields") return v == null ? null : JSON.stringify(v);
-  if (CONEXO_FLOAT_DB.has(CONEXO_DB_BY_CAMEL[camel] ?? "")) return paramDecimal(v);
+  if (CONEXO_FLOAT_DB.has(CONEXO_DB_BY_CAMEL[camel] ?? ""))
+    return paramDecimal(v, CONEXO_DB_BY_CAMEL[camel]);
   return v ?? null;
 }
 
@@ -1390,7 +1391,7 @@ async function gravarCamposConexo(
     const db = CONEXO_DB_BY_CAMEL[k];
     if (!db) continue;
     if (CONEXO_FLOAT_DB.has(db)) {
-      sets.push(atribuirDecimal(db, bag.add(paramDecimal(v)), v));
+      sets.push(atribuirDecimal(db, bag.add(paramDecimal(v, db)), v));
       continue;
     }
     const val = k === "customFields" ? (v == null ? null : JSON.stringify(v)) : v;

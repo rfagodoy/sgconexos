@@ -3,9 +3,22 @@
  * passar pelo `number` do JavaScript. Só texto: nada aqui toca o driver, e o
  * módulo pode ser importado de qualquer lugar.
  */
-import { arredondarDecimal, CASAS_DECIMAIS_MAX, decimalDoBanco } from "@/lib/decimal";
+import {
+  arredondarDecimal,
+  casasDoCampo,
+  CASAS_TAXA_CONVERSAO,
+  decimalDoBanco,
+} from "@/lib/decimal";
 
 export const TIPO_DECIMAL = "DECIMAL(28,10)";
+
+/** A Taxa de Conversão, com 16 casas (1.4.9, migração 043). */
+export const TIPO_DECIMAL_TAXA = `DECIMAL(34,${CASAS_TAXA_CONVERSAO})`;
+
+/** O tipo DECIMAL da coluna: `TIPO_DECIMAL_TAXA` na taxa, `TIPO_DECIMAL` nas demais. */
+export function tipoDecimalDaColuna(coluna: string): string {
+  return casasDoCampo(coluna) === CASAS_TAXA_CONVERSAO ? TIPO_DECIMAL_TAXA : TIPO_DECIMAL;
+}
 
 /**
  * Expressão de LEITURA exata. O driver devolve DECIMAL como `number` e perde a
@@ -17,18 +30,19 @@ export const lerDecimal = (expr: string) => `CONVERT(VARCHAR(50), ${expr})`;
 
 /**
  * Valor para um parâmetro de coluna DECIMAL:
- *  - texto → decimal canônico, arredondado às casas do banco (grava EXATO);
+ *  - texto → decimal canônico, arredondado às casas do banco (grava EXATO) —
+ *    as da `coluna` (`casasDoCampo`: 16 na Taxa de Conversão, 10 nas demais);
  *  - número → continua número (ver `atribuirDecimal`);
  *  - vazio → null.
  * Lança quando o texto não é número: gravar lixo numa coluna DECIMAL falharia
  * no banco com uma mensagem que não diz qual campo.
  */
-export function paramDecimal(v: unknown): string | number | null {
+export function paramDecimal(v: unknown, coluna?: string): string | number | null {
   if (v === undefined || v === null || v === "") return null;
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
   const d = decimalDoBanco(v);
   if (d === null) throw new Error(`"${String(v)}" não é um número.`);
-  return arredondarDecimal(d, CASAS_DECIMAIS_MAX);
+  return arredondarDecimal(d, casasDoCampo(coluna));
 }
 
 /**
@@ -57,7 +71,7 @@ export function atribuirDecimal(coluna: string, param: string, valor: unknown): 
     `${coluna} = CASE WHEN ${coluna} IS NOT NULL AND ${param} IS NOT NULL` +
     ` AND ABS(CAST(${coluna} AS FLOAT) - CAST(${param} AS FLOAT))` +
     ` <= ABS(CAST(${param} AS FLOAT)) * 5e-16` +
-    ` THEN ${coluna} ELSE CAST(${param} AS ${TIPO_DECIMAL}) END`
+    ` THEN ${coluna} ELSE CAST(${param} AS ${tipoDecimalDaColuna(coluna)}) END`
   );
 }
 

@@ -39,10 +39,10 @@ export { CASAS_DECIMAIS_MAX };
  * com 10 casas, `n * 1e10` passa de 2^53 já a partir de ~900 mil e a conta em
  * `number` erraria o arredondamento.
  */
-export function arredondarCasas(n: number): number {
+export function arredondarCasas(n: number, casas = CASAS_DECIMAIS_MAX): number {
   if (!Number.isFinite(n)) return n;
   const d = decimalDeNumero(n);
-  return d === null ? n : Number(arredondarDecimal(d, CASAS_DECIMAIS_MAX));
+  return d === null ? n : Number(arredondarDecimal(d, casas));
 }
 
 /**
@@ -50,9 +50,9 @@ export function arredondarCasas(n: number): number {
  * verdade — não por ruído binário. `0,1 + 0,2` vale 0,30000000000000004 no
  * Excel e no JavaScript, e avisar "arredondado" por isso seria alarme falso.
  */
-export function temMaisCasasQueOLimite(n: number): boolean {
+export function temMaisCasasQueOLimite(n: number, casas = CASAS_DECIMAIS_MAX): boolean {
   if (!Number.isFinite(n)) return false;
-  return Math.abs(arredondarCasas(n) - n) > 1e-12 * Math.max(1, Math.abs(n));
+  return Math.abs(arredondarCasas(n, casas) - n) > 1e-12 * Math.max(1, Math.abs(n));
 }
 
 /**
@@ -66,13 +66,13 @@ export function temMaisCasasQueOLimite(n: number): boolean {
  * decimal e sem separador de milhar, que é o que o Excel em português mostra, e
  * a leitura brasileira passa a acertar.
  *
- * Já sai arredondado a `CASAS_DECIMAIS_MAX` casas: o staging guarda o valor que
+ * Já sai arredondado a `casas` (10, ou 16 na Taxa de Conversão — `casasDoCampo`): o staging guarda o valor que
  * vai para o banco, e a conferência avisa quantas células foram arredondadas.
  */
-export function numeroDaPlanilhaParaTexto(n: number): string {
+export function numeroDaPlanilhaParaTexto(n: number, casas = CASAS_DECIMAIS_MAX): string {
   const d = decimalDeNumero(n);
   if (d === null) return String(n);
-  return arredondarDecimal(d, CASAS_DECIMAIS_MAX).replace(".", ",");
+  return arredondarDecimal(d, casas).replace(".", ",");
 }
 
 /**
@@ -83,10 +83,10 @@ export function numeroDaPlanilhaParaTexto(n: number): string {
  * É o que se GRAVA. `parseNumberBR`, abaixo, é a mesma leitura como `number`,
  * para as contas — e perde a partir do 16º dígito.
  */
-export function decimalDaPlanilha(v: string): Decimal | null {
+export function decimalDaPlanilha(v: string, casas = CASAS_DECIMAIS_MAX): Decimal | null {
   const d = decimalDeTextoBR(v);
   if (d === null) return null;
-  const r = arredondarDecimal(d, CASAS_DECIMAIS_MAX);
+  const r = arredondarDecimal(d, casas);
   return cabeNoBanco(r) ? r : null;
 }
 
@@ -99,8 +99,8 @@ export function fracaoDePercentual(d: Decimal): Decimal {
   return arredondarDecimal(dividirPor100(d), CASAS_DECIMAIS_MAX);
 }
 
-export function parseNumberBR(v: string): number {
-  const d = decimalDaPlanilha(v);
+export function parseNumberBR(v: string, casas = CASAS_DECIMAIS_MAX): number {
+  const d = decimalDaPlanilha(v, casas);
   return d === null ? NaN : Number(d);
 }
 
@@ -109,8 +109,8 @@ export function parseNumberBR(v: string): number {
  * (`0,12345678901`). É o caso da célula de texto na planilha; a numérica é
  * contada pelo próprio valor, em `temMaisCasasQueOLimite`.
  */
-export function textoTemMaisCasasQueOLimite(v: string): boolean {
-  return new RegExp(`^[-+]?[\\d.]*,\\d{${CASAS_DECIMAIS_MAX + 1},}\\s*%?$`).test(v.trim());
+export function textoTemMaisCasasQueOLimite(v: string, casas = CASAS_DECIMAIS_MAX): boolean {
+  return new RegExp(`^[-+]?[\\d.]*,\\d{${casas + 1},}\\s*%?$`).test(v.trim());
 }
 
 /**

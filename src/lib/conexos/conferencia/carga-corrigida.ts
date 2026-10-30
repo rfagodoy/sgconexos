@@ -36,6 +36,7 @@ import JSZip from "jszip";
 import { execute, getPool, query, queryOne, sql } from "@/db/client";
 import { mensagemDoErro } from "@/db/erros-banco";
 import type { CalculadosInput } from "../calculados";
+import { casasDoCampo } from "@/lib/decimal";
 import { numeroDaPlanilhaParaTexto } from "../import";
 import { verificarAntesDeAplicar } from "../import-preflight";
 import { lerPlanilhaParaStaging } from "../import-streaming";
@@ -996,7 +997,9 @@ async function gravarCargaCorrigida(
           linha: num,
           campo: e.campo,
           esperado:
-            typeof e.valor === "number" ? numeroDaPlanilhaParaTexto(e.valor) : e.valor.trim(),
+            typeof e.valor === "number"
+              ? numeroDaPlanilhaParaTexto(e.valor, casasDoCampo(e.campo))
+              : e.valor.trim(),
           chave: e.chave,
           numero: e.numero,
           titulo: e.titulo,

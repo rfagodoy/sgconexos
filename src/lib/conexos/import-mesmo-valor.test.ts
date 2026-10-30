@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { mesmoValorImportado as igual } from "./import-mesmo-valor";
 
 describe("mesmoValorImportado", () => {
+  it("DECIMAL: a taxa compara nas 16 casas — a de 14 casas da recarga não é a de 10 gravada", () => {
+    expect(igual("taxa_conversao", "4.1796122438000000", "4.17961224375275", true)).toBe(false);
+    expect(igual("taxa_conversao", "4.1796122437527500", "4.17961224375275", true)).toBe(true);
+  });
+
   it("DECIMAL: o texto do banco com zeros no fim é o mesmo número", () => {
     expect(igual("venda_bruta", "30000.0000000000", "30000", true)).toBe(true);
     expect(igual("venda_bruta", "1329273.0900000000", "1329273.09", true)).toBe(true);
