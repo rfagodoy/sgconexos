@@ -48,6 +48,7 @@ const insumos: CalculadosInput = {
   origemDespesaNome: "Reexibição",
   situacaoNome: "",
   considerar: "ELENCO_ARTISTICO",
+  funcao: "",
   obra: "Obra",
   cliente: "",
   instrumentoLicenciamento: "",

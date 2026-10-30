@@ -32,6 +32,7 @@ export const INSUMOS: Record<keyof CalculadosInput, string> = {
   origemDespesaNome: `COALESCE(od.nome, CASE c.origem WHEN 'VENDA' THEN N'Venda' WHEN 'REEXIBICAO' THEN N'Reexibição' ELSE N'Importação' END)`,
   situacaoNome: `COALESCE(sp.nome, '')`,
   considerar: `JSON_VALUE(fn.extra, '$.considerar')`,
+  funcao: `COALESCE(fn.nome, '')`,
   obra: `COALESCE(p.titulo, '')`,
   cliente: `COALESCE(pv_ctt.nome, ps_ctt.nome)`,
   instrumentoLicenciamento: `COALESCE(cv.instrumento_licenciamento, '')`,

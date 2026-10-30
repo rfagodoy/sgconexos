@@ -1,4 +1,6 @@
 import { useAuth } from "@/lib/auth";
+import { useSomenteConsulta } from "@/hooks/use-somente-consulta";
+import { ehPermissaoDeGravacao } from "./somente-consulta-regra";
 export type { Permissao, Perfil } from "./permission-types";
 import type { Permissao, Perfil } from "./permission-types";
 
@@ -68,11 +70,19 @@ export const TODAS_PERMISSOES: Permissao[] = [
 // serviria para divergir.
 
 // usePermissions lê as permissões diretamente do usuário logado (vindas do perfil cadastrado)
+//
+// Durante uma importação (1.4.7) `has` nega as permissões de GRAVAÇÃO: a grade
+// fica só leitura e os botões de incluir, alterar e excluir somem em todas as
+// telas de uma vez. `doPerfil` responde pelo perfil, sem a importação — é o que
+// as guardas de rota usam, para quem está no meio de um formulário não perder o
+// que digitou (a tela fica, e o Salvar é recusado com a frase do servidor).
 export function usePermissions() {
   const { user } = useAuth();
+  const importacao = useSomenteConsulta();
   const perms = new Set<Permissao>((user?.permissions ?? []) as Permissao[]);
   return {
-    has: (p: Permissao) => perms.has(p),
+    has: (p: Permissao) => perms.has(p) && !(importacao && ehPermissaoDeGravacao(p)),
+    doPerfil: (p: Permissao) => perms.has(p),
     all: perms,
   };
 }

@@ -8,6 +8,7 @@ import { VisoesTab } from "@/components/admin/visoes-tab";
 import { ImportacaoTab } from "@/components/admin/importacao-tab";
 import { NumeracaoTab } from "@/components/admin/numeracao-tab";
 import { ErrosTab } from "@/components/admin/erros-tab";
+import { ZerarCargaCard } from "@/components/admin/zerar-carga-card";
 import { AbasNoTopo } from "@/components/abas-no-topo";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { usePermissions } from "@/lib/auth/permissions";
@@ -67,6 +68,7 @@ function AdministracaoPage() {
 
         <TabsContent value="importacao">
           <ImportacaoTab />
+          <ZerarCargaCard />
         </TabsContent>
 
         <TabsContent value="numeracao">

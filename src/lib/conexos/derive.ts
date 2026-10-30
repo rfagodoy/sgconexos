@@ -304,6 +304,7 @@ export function buildRow(
     origemDespesaNome,
     situacaoNome,
     considerar: funcao?.extra?.considerar,
+    funcao: funcao?.nome ?? "",
     obra: produtoTitulo,
     cliente,
     instrumentoLicenciamento: contratoVenda?.instrumentoLicenciamento ?? "",

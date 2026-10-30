@@ -18,6 +18,7 @@ const insumos = (i: Partial<CalculadosInput>): CalculadosInput => ({
   origemDespesaNome: "Venda",
   situacaoNome: "Pago",
   considerar: "DIRECAO_CRIACAO",
+  funcao: "",
   obra: "Sansão e Dalila",
   cliente: "",
   instrumentoLicenciamento: "",

@@ -141,8 +141,10 @@ export function ColumnsManagerButton({ aberto, onAbertoChange, ...props }: Props
     setAbertoLocal(o);
     onAbertoChange?.(o);
   };
-  const { has } = usePermissions();
-  const podeGerenciar = has("conexos.gerenciar_colunas") || has("conexos.editar");
+  // Pelo perfil (1.4.7): mostrar, ocultar e ordenar colunas segue valendo
+  // durante uma importação; o que grava para todos (rótulo) usa `has`.
+  const { doPerfil } = usePermissions();
+  const podeGerenciar = doPerfil("conexos.gerenciar_colunas") || doPerfil("conexos.editar");
 
   if (!podeGerenciar) return null;
 

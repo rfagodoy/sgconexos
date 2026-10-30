@@ -19,7 +19,7 @@
  * que a tela explica é, por construção, o mesmo que a grade exibe.
  */
 import type { CalculadosInput } from "./calculados";
-import { computeCalculados } from "./calculados";
+import { DIRETOR_BASE_ELENCO, computeCalculados } from "./calculados";
 
 export interface FormulaDidatica {
   /** Rótulo da coluna, como aparece na grade e no cabeçalho da planilha. */
@@ -95,6 +95,7 @@ export const FORMULAS: Record<string, FormulaDidatica> = {
     formula: "(% sobre Venda) × Valor Líquido - Repasse",
     condicoes: [
       '"Considerar função" = Direção-criação – Base elenco: (% sobre Venda) × Perc. Calculado × Valor Líquido - Repasse.',
+      'Diretor ou Diretora de "Os Dez Mandamentos - Filme": a mesma conta do Base elenco, com o Perc. Calculado.',
       '"Considerar função" = Elenco artístico: 0.',
       "Direção-criação comum: (% sobre Venda) × Valor Líquido - Repasse.",
     ],
@@ -274,6 +275,9 @@ export function memoriaDe(colId: string, i: CalculadosInput): MemoriaCalculo {
     (a ?? "").trim().toUpperCase() === b.trim().toUpperCase();
   const isElenco = i.considerar === "ELENCO_ARTISTICO";
   const isBaseElenco = i.considerar === "DIRECAO_CRIACAO_BASE_ELENCO";
+  const isDiretorDaObra =
+    eq(i.obra, DIRETOR_BASE_ELENCO.obra) &&
+    DIRETOR_BASE_ELENCO.funcoes.some((f) => eq(i.funcao, f));
   const isVenda = eq(i.origemDespesaNome, "Venda");
   const isParcial = eq(i.origemDespesaNome, "Reexibição Parcial - Cláusula");
   const isPago = eq(i.situacaoNome, "Pago");
@@ -346,13 +350,15 @@ export function memoriaDe(colId: string, i: CalculadosInput): MemoriaCalculo {
           motivo: 'A função é "Elenco artístico", então esta coluna é 0 por regra.',
         };
       }
-      if (isBaseElenco) {
+      if (isBaseElenco || isDiretorDaObra) {
         return {
           passos: [
             `${pctTxt(i.percSobreVenda)} ÷ 100 × ${num(c.percCalculado, 9)} × ${num(c.valorLiquidoRepasse)} = ${num(c.valorPagarVendaDirCriacao)}`,
           ],
           resultado: num(c.valorPagarVendaDirCriacao),
-          motivo: '"Base elenco" entra com o Perc. Calculado, como o elenco.',
+          motivo: isBaseElenco
+            ? '"Base elenco" entra com o Perc. Calculado, como o elenco.'
+            : `${i.funcao.trim()} de "${DIRETOR_BASE_ELENCO.obra}" entra com o Perc. Calculado, como o elenco (regra da planilha do cliente).`,
         };
       }
       return {

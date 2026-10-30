@@ -500,7 +500,7 @@ function pessoaColumnDefs(
 // ─── COMPONENTE PRINCIPAL ────────────────────────────────────────────────────
 
 function ConexosPage() {
-  const { has } = usePermissions();
+  const { has, doPerfil } = usePermissions();
   const { user } = useAuth();
   const canEditar = has("conexos.editar");
   // Editar o cadastro da pessoa e as partes/tipo do contrato pela grade (1.1.7)
@@ -554,7 +554,9 @@ function ConexosPage() {
   const presenca = usePresenca(canEditar);
   const canExportar = has("conexos.exportar");
   const canImportar = has("conexos.importar");
-  const canGerenciarColunas = has("conexos.gerenciar_colunas");
+  // Pelo perfil: o gerenciador também mostra, oculta e ordena, o que segue
+  // valendo durante uma importação (1.4.7).
+  const canGerenciarColunas = doPerfil("conexos.gerenciar_colunas");
   const canConferir = has("conexos.conferir_sharepoint");
 
   // ── Dados dos stores ──────────────────────────────────────────────────────
@@ -2282,7 +2284,7 @@ function ConexosPage() {
    * das OUTRAS colunas que estão valendo na grade.
    */
   const carregarValores = useCallback(
-    (colId: string, busca: string, previa?: FilterValue) => {
+    (colId: string, busca: string, previa?: FilterValue, offset?: number) => {
       const q = lastQueryRef.current;
       const filtros = Object.fromEntries(
         Object.entries(q?.filters ?? {}).filter(([, v]) => !!v),
@@ -2292,6 +2294,7 @@ function ConexosPage() {
           colId,
           busca,
           previa,
+          offset,
           search: q?.search ?? "",
           sort: null,
           filters: filtros,

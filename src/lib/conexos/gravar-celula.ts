@@ -9,6 +9,7 @@
  */
 import { decimalDoBanco, dividirPor100 } from "@/lib/decimal";
 import { toast } from "@/lib/toast";
+import { lerRecusaSomenteConsulta } from "@/lib/auth/somente-consulta-regra";
 import { updateConexoFields } from "@/lib/conexos/actions";
 import {
   alterarTipoContratoDoConexo,
@@ -340,7 +341,10 @@ export async function gravarCelula(
         return;
       }
       console.error("[conexos] falha ao salvar conexo", raw.id, e);
-      toast.error("Não foi possível salvar a alteração. O valor anterior foi mantido.");
+      toast.error(
+        lerRecusaSomenteConsulta(e) ??
+          "Não foi possível salvar a alteração. O valor anterior foi mantido.",
+      );
     });
   };
 

@@ -398,10 +398,23 @@ export async function receberPlanilha(
               dateadd(minute, ${TRAVA_MINUTOS}, sysdatetimeoffset())
         where not exists (
               select 1 from conexos_import with (updlock, holdlock)
-               where ${TRAVA_VIVA})`,
+               where ${TRAVA_VIVA})
+          -- Zerar os dados da carga (1.4.7) também segura a importação.
+          and not exists (
+              select 1 from tarefas_avulsas with (updlock, holdlock)
+               where status = N'EXECUTANDO')`,
     [importId, nome.slice(0, 400), bytes.length, hash, s.login, s.nome],
   );
   if (tomou === 0) {
+    const zerando = await queryOne<{ n: number }>(
+      `select count(*) as n from tarefas_avulsas where status = N'EXECUTANDO'`,
+    );
+    if (Number(zerando?.n ?? 0) > 0)
+      return {
+        ...RESUMO_VAZIO,
+        importId: "",
+        erro: "Os dados da carga estão sendo zerados em Administração › Importação. Aguarde terminar.",
+      };
     // Perdeu a corrida. Devolve a recusa como `erro` — o mesmo campo que a
     // tela já sabe mostrar — com `importId` vazio, porque nenhuma carga
     // chegou a existir e não há staging para cancelar.

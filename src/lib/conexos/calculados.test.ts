@@ -13,6 +13,7 @@ const vazio: CalculadosInput = {
   origemDespesaNome: "Reexibição",
   situacaoNome: "Em aberto",
   considerar: undefined,
+  funcao: "",
   obra: "A História de Ester",
   cliente: "Rede Norte TV",
   instrumentoLicenciamento: "LIC-2024-031",
@@ -72,6 +73,30 @@ describe("venda", () => {
     const r = caso({ ...venda, considerar: "DIRECAO_CRIACAO_BASE_ELENCO" });
     expect(r.valorPagarVendaDirCriacao).toBeCloseTo(0.1 * 0.25 * 4500, 10);
     expect(r.valorPagarVendaElenco).toBe(0);
+  });
+
+  it('Diretor(a) de "Os Dez Mandamentos - Filme": usa o % calculado, como a planilha', () => {
+    for (const funcao of ["Diretor", "Diretora", " diretora "]) {
+      const r = caso({
+        ...venda,
+        considerar: "DIRECAO_CRIACAO",
+        funcao,
+        obra: "Os Dez Mandamentos - Filme",
+      });
+      expect(r.tipoParticipacao).toBe("Direção");
+      expect(r.valorPagarVendaDirCriacao).toBeCloseTo(0.1 * 0.25 * 4500, 10); // 112,50
+    }
+  });
+
+  it("a exceção dos Dez Mandamentos vale só para Diretor(a) e só no Filme", () => {
+    const dir = { ...venda, considerar: "DIRECAO_CRIACAO" };
+    const fora = [
+      caso({ ...dir, funcao: "Co-Diretor", obra: "Os Dez Mandamentos - Filme" }),
+      caso({ ...dir, funcao: "Roteirista", obra: "Os Dez Mandamentos - Filme" }),
+      caso({ ...dir, funcao: "Diretor", obra: "Os Dez Mandamentos" }),
+      caso({ ...dir, funcao: "Diretor", obra: "Jesus" }),
+    ];
+    for (const r of fora) expect(r.valorPagarVendaDirCriacao).toBeCloseTo(0.1 * 4500, 10);
   });
 
   it("origem Venda zera a reexibição, mesmo com % e médias preenchidos", () => {

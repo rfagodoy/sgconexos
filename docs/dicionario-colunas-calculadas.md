@@ -42,6 +42,7 @@ Concatenação descritiva da origem do conexo.
 
 ### 7. Valor a Pagar - Venda (Dir / Criação)
 - **Se "Considerar função" = Direção/criação – Base elenco:** `(% sobre Venda) × Perc. Calculado × Valor Líquido - Repasse`.
+- **Se a função é Diretor ou Diretora e a obra é "Os Dez Mandamentos - Filme":** a mesma conta do Base elenco, com o Perc. Calculado (regra da planilha do cliente, desde a 1.4.7).
 - **Se "Considerar função" = Elenco artístico:** `0`.
 - **Caso contrário (Direção/criação comum):** `(% sobre Venda) × Valor Líquido - Repasse`.
 

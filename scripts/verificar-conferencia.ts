@@ -32,6 +32,7 @@ const BASE: CalculadosInput = {
   origemDespesaNome: "Reexibição",
   situacaoNome: "Pago",
   considerar: "ELENCO_ARTISTICO",
+  funcao: "",
   obra: "A História de Ester",
   cliente: "",
   instrumentoLicenciamento: "",
