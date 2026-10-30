@@ -14,7 +14,9 @@
  *   exibe 2 casas, a barra de valor mostra todas. Arredondar cada etapa
  *   acumulava centavos: 70 conexos de uma venda somavam R$ 0,03 a menos que a
  *   planilha de conferência do cliente.
- * - Classificação de função vem do flag "Considerar função" (não de nomes).
+ * - Classificação de função vem do flag "Considerar função" (não de nomes),
+ *   com UMA exceção da planilha do cliente: Diretor/Diretora de "Os Dez
+ *   Mandamentos - Filme" entra com o Perc. Calculado (ver `DIRETOR_BASE_ELENCO`).
  * - Comparações de Origem da Despesa / Situação usam os NOMES de cadastro,
  *   normalizados (caixa/limpeza de espaços).
  */
@@ -28,6 +30,8 @@ export interface CalculadosInput {
   origemDespesaNome: string;
   situacaoNome: string;
   considerar?: string;
+  /** Nome da função no cadastro ("Forma de Participação" na planilha). */
+  funcao: string;
   obra: string;
   cliente: string;
   instrumentoLicenciamento: string;
@@ -83,6 +87,17 @@ const pct = (v: number | null | undefined): number => n(v) / 100;
 const eq = (a: string | null | undefined, b: string): boolean =>
   (a ?? "").trim().toUpperCase() === b.trim().toUpperCase();
 
+/**
+ * Exceção da planilha do cliente (1.4.7): Diretor/Diretora desta obra recebem a
+ * venda com o Perc. Calculado, como "Base elenco", embora a função seja de
+ * direção comum. Vale só para estas funções e esta obra, pelo NOME — é assim
+ * que a fórmula do SharePoint testa. Espelhado em columns-sql.ts (`is_dir_obra`).
+ */
+export const DIRETOR_BASE_ELENCO = {
+  funcoes: ["Diretor", "Diretora"],
+  obra: "Os Dez Mandamentos - Filme",
+} as const;
+
 /** Formata uma data ISO (YYYY-MM-DD) como DD/MM/AAAA (UTC; sem deslocamento). */
 function ddmmaaaa(iso: string | null): string {
   if (!iso) return "";
@@ -95,7 +110,10 @@ function ddmmaaaa(iso: string | null): string {
 
 export function computeCalculados(i: CalculadosInput): Calculados {
   const isElenco = i.considerar === "ELENCO_ARTISTICO";
-  const isBaseElenco = i.considerar === "DIRECAO_CRIACAO_BASE_ELENCO";
+  const isDiretorDaObra =
+    eq(i.obra, DIRETOR_BASE_ELENCO.obra) &&
+    DIRETOR_BASE_ELENCO.funcoes.some((f) => eq(i.funcao, f));
+  const isBaseElenco = i.considerar === "DIRECAO_CRIACAO_BASE_ELENCO" || isDiretorDaObra;
   const isVenda = eq(i.origemDespesaNome, "Venda");
   const isParcialClausula = eq(i.origemDespesaNome, "Reexibição Parcial - Cláusula");
   const isPago = eq(i.situacaoNome, "Pago");

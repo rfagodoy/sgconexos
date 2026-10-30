@@ -1019,6 +1019,7 @@ const filterExprSchema = z.union([
     kind: z.literal("valores"),
     valores: z.array(z.string()).max(20_000),
     vazias: z.boolean(),
+    exceto: z.boolean().optional(),
   }),
 ]);
 const filterValueSchema = z.union([
@@ -1174,7 +1175,10 @@ export const listConexosPage = createServerFn({ method: "POST" })
     } satisfies PaginaConexos;
   });
 
-/** Teto da lista de valores do filtro. Acima disso o usuário refina pela busca. */
+/**
+ * Valores por página da lista do filtro. Ao rolar até o fim, a tela pede a
+ * próxima (`offset`, 1.4.7); até a 1.4.6 a lista parava aqui.
+ */
 const LIMITE_VALORES = 1000;
 
 /**
@@ -1200,6 +1204,8 @@ export const listarValoresColuna = createServerFn({ method: "POST" })
        * ela, `busca` é ignorada e a resposta traz também o total de linhas.
        */
       previa: filterValueSchema.optional(),
+      /** Quantos valores a tela já tem: a resposta começa no seguinte (1.4.7). */
+      offset: z.number().int().min(0).max(10_000_000).default(0),
       ...queryBaseSchema,
     }),
   )
@@ -1245,11 +1251,13 @@ export const listarValoresColuna = createServerFn({ method: "POST" })
     // — "Cannot use an aggregate or a subquery in an expression used for the
     // group by list", visto na base do cliente em 21/10/2026.
     const linhas = await query<{ v: unknown; n: number }>(
-      `select top ${LIMITE_VALORES + 1} ${numerica ? lerDecimal("x.k") : "x.k"} as v, count(*) as n ` +
+      `select ${numerica ? lerDecimal("x.k") : "x.k"} as v, count(*) as n ` +
         `from (select ${k} as k ${fromFor([data.colId, ...whereCols])}` +
         `${conds.length ? ` where ${conds.join(" and ")}` : ""}) x ` +
         // Vazias primeiro, como o "(Vazias)" no topo da lista do Excel.
-        `group by x.k order by case when x.k is null then 0 else 1 end, x.k`,
+        `group by x.k order by case when x.k is null then 0 else 1 end, x.k ` +
+        // Um a mais que a página: é o que diz se há uma próxima.
+        `offset ${data.offset} rows fetch next ${LIMITE_VALORES + 1} rows only`,
       bag.params,
     );
     const truncado = linhas.length > LIMITE_VALORES;
@@ -1776,6 +1784,7 @@ export const getInsumosCalculo = createServerFn({ method: "GET" })
       origemDespesaNome: string | null;
       situacaoNome: string | null;
       considerar: string | null;
+      funcao: string | null;
       obra: string | null;
       cliente: string | null;
       instrumentoLicenciamento: string | null;
@@ -1799,6 +1808,7 @@ export const getInsumosCalculo = createServerFn({ method: "GET" })
          od.nome                                as origemDespesaNome,
          sp.nome                                as situacaoNome,
          JSON_VALUE(fn.extra, '$.considerar')   as considerar,
+         fn.nome                                as funcao,
          p.titulo                               as obra,
          COALESCE(pv_ctt.nome, ps_ctt.nome)     as cliente,
          cv.instrumento_licenciamento           as instrumentoLicenciamento,
@@ -1847,6 +1857,7 @@ export const getInsumosCalculo = createServerFn({ method: "GET" })
       origemDespesaNome: row.origemDespesaNome || fallback,
       situacaoNome: row.situacaoNome ?? "",
       considerar: row.considerar ?? undefined,
+      funcao: row.funcao ?? "",
       obra: row.obra ?? "",
       cliente: row.cliente ?? "",
       instrumentoLicenciamento: row.instrumentoLicenciamento ?? "",

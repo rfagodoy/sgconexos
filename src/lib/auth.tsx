@@ -201,6 +201,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let redirecionando = false;
     window.fetch = async (...args) => {
       const res = await original(...args);
+      // 423: a gravação foi recusada porque começou uma importação (1.4.7). A
+      // tela relê a trava na hora, em vez de esperar o aviso do canal.
+      if (res.status === 423) window.dispatchEvent(new Event(EVENTO_JANELA_IMPORTACAO));
       if (res.status === 401 && !redirecionando && !window.location.pathname.startsWith("/login")) {
         redirecionando = true;
         setUser(null);

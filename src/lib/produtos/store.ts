@@ -1,4 +1,5 @@
 import { toast } from "@/lib/toast";
+import { lerRecusaSomenteConsulta } from "@/lib/auth/somente-consulta-regra";
 import type { Produto, LicenciamentoItem, ReexibicaoItem } from "./types";
 import {
   getProdutoById,
@@ -58,7 +59,8 @@ export function createProduto(input: Omit<Produto, "id" | "criadoEm" | "atualiza
     .catch((err) => {
       console.error("[produtos] falha ao salvar no banco:", err);
       toast.error(
-        "Falha ao salvar o produto no banco de dados. Verifique se todos os campos obrigatórios do elenco estão preenchidos.",
+        lerRecusaSomenteConsulta(err) ??
+          "Falha ao salvar o produto no banco de dados. Verifique se todos os campos obrigatórios do elenco estão preenchidos.",
       );
       cache.removerLocal(p.id);
     })
@@ -81,7 +83,10 @@ export function updateProduto(id: string, patch: Partial<Produto>): Produto | un
     .catch((e) => {
       console.error(`[produtos] falha ao gravar ${id}`, e);
       cache.gravarLocal(original);
-      toast.error("Não foi possível salvar o produto. A alteração foi revertida.");
+      toast.error(
+        lerRecusaSomenteConsulta(e) ??
+          "Não foi possível salvar o produto. A alteração foi revertida.",
+      );
     })
     .finally(cache.listaMudou);
   return updated;
@@ -98,7 +103,9 @@ export function patchProdutoFields(id: string, patch: Partial<Produto>): Promise
   return updateProdutoFields({ data: { id, patch } })
     .catch((err) => {
       console.error(`[produtos] falha ao gravar campos de ${id}`, err);
-      toast.error("Não foi possível salvar a alteração no produto.");
+      toast.error(
+        lerRecusaSomenteConsulta(err) ?? "Não foi possível salvar a alteração no produto.",
+      );
     })
     .finally(cache.listaMudou);
 }
@@ -116,7 +123,9 @@ export function patchLicenciamentoFields(
     });
   return updateLicenciamentoFields({ data: { id: licId, patch } }).catch((err) => {
     console.error(`[produtos] falha ao gravar licenciamento ${licId}`, err);
-    toast.error("Não foi possível salvar a alteração no licenciamento.");
+    toast.error(
+      lerRecusaSomenteConsulta(err) ?? "Não foi possível salvar a alteração no licenciamento.",
+    );
   });
 }
 
@@ -133,7 +142,9 @@ export function patchReexibicaoFields(
     });
   return updateReexibicaoFields({ data: { id: rxId, patch } }).catch((err) => {
     console.error(`[produtos] falha ao gravar reexibição ${rxId}`, err);
-    toast.error("Não foi possível salvar a alteração na reexibição.");
+    toast.error(
+      lerRecusaSomenteConsulta(err) ?? "Não foi possível salvar a alteração na reexibição.",
+    );
   });
 }
 
@@ -144,7 +155,9 @@ export function deleteProduto(id: string): void {
     .catch((e) => {
       console.error(`[produtos] falha ao excluir ${id}`, e);
       if (backup) cache.gravarLocal(backup);
-      toast.error("Não foi possível excluir o produto. Ele foi mantido.");
+      toast.error(
+        lerRecusaSomenteConsulta(e) ?? "Não foi possível excluir o produto. Ele foi mantido.",
+      );
     })
     .finally(cache.listaMudou);
 }
@@ -163,7 +176,7 @@ export function toggleStatusProduto(id: string, statusAtual: Produto["status"]):
     .catch((e) => {
       console.error(`[produtos] falha ao alterar o status de ${id}`, e);
       if (original) cache.gravarLocal(original);
-      toast.error("Não foi possível alterar o status do produto.");
+      toast.error(lerRecusaSomenteConsulta(e) ?? "Não foi possível alterar o status do produto.");
     })
     .finally(cache.listaMudou);
 }

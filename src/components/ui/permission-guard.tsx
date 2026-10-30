@@ -5,8 +5,9 @@ import { usePermissions } from "@/lib/auth/permissions";
 type Props = { permission: Permissao; children: React.ReactNode };
 
 export function PermissionGuard({ permission, children }: Props) {
-  const { has } = usePermissions();
-  if (!has(permission)) return <AccessDenied />;
+  // Pelo perfil: uma importação que começa não tira ninguém do formulário.
+  const { doPerfil } = usePermissions();
+  if (!doPerfil(permission)) return <AccessDenied />;
   return <>{children}</>;
 }
 

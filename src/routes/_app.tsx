@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { AppHeader } from "@/components/app-header";
+import { FaixaSomenteConsulta } from "@/components/faixa-somente-consulta";
 import { useAuth } from "@/lib/auth";
 import { initPreferences, clearPreferences } from "@/lib/preferences/store";
 
@@ -42,6 +43,7 @@ function AppLayout() {
         <AppSidebar />
         <SidebarInset className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <AppHeader />
+          <FaixaSomenteConsulta />
           <main className="flex flex-1 flex-col overflow-y-auto p-1.5 pt-0">
             <Outlet />
           </main>

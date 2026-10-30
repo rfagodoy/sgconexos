@@ -1,4 +1,5 @@
 import { toast } from "@/lib/toast";
+import { lerRecusaSomenteConsulta } from "@/lib/auth/somente-consulta-regra";
 import type { Contrato } from "./types";
 import {
   getContratoById,
@@ -63,7 +64,10 @@ export function updateContrato(id: string, patch: Partial<Contrato>): Contrato |
       console.error(`[contratos] falha ao gravar ${id}`, e);
       // Reverte o otimismo: sem isto o usuário via o dado "salvo" que não gravou.
       cache.gravarLocal(original);
-      toast.error("Não foi possível salvar o contrato. A alteração foi revertida.");
+      toast.error(
+        lerRecusaSomenteConsulta(e) ??
+          "Não foi possível salvar o contrato. A alteração foi revertida.",
+      );
     })
     .finally(cache.listaMudou);
   return updated;
@@ -76,7 +80,9 @@ export function deleteContrato(id: string): void {
     .catch((e) => {
       console.error(`[contratos] falha ao excluir ${id}`, e);
       if (backup) cache.gravarLocal(backup);
-      toast.error("Não foi possível excluir o contrato. Ele foi mantido.");
+      toast.error(
+        lerRecusaSomenteConsulta(e) ?? "Não foi possível excluir o contrato. Ele foi mantido.",
+      );
     })
     .finally(cache.listaMudou);
 }
@@ -94,7 +100,7 @@ export function toggleStatusContrato(id: string, statusAtual: Contrato["status"]
     .catch((e) => {
       console.error(`[contratos] falha ao alterar o status de ${id}`, e);
       if (original) cache.gravarLocal(original);
-      toast.error("Não foi possível alterar o status do contrato.");
+      toast.error(lerRecusaSomenteConsulta(e) ?? "Não foi possível alterar o status do contrato.");
     })
     .finally(cache.listaMudou);
 }

@@ -32,8 +32,11 @@ export type FilterExpression =
   | { kind: "number"; op: NumberOp; a: string; b: string }
   | { kind: "date"; op: DateOp; a: string; b: string }
   | { kind: "enum"; selected: string[] }
-  /** Lista de valores marcados (1.1.7) — ver `valoresCondition`. */
-  | { kind: "valores"; valores: string[]; vazias: boolean };
+  /**
+   * Lista de valores marcados (1.1.7) — ver `valoresCondition`. Com `exceto`
+   * (1.4.7), `valores`/`vazias` são os DESMARCADOS.
+   */
+  | { kind: "valores"; valores: string[]; vazias: boolean; exceto?: boolean };
 
 export type FilterValue =
   | FilterExpression
@@ -213,18 +216,26 @@ function valoresCondition(
   valores: string[],
   vazias: boolean,
   bag: ParamBag,
+  exceto = false,
 ): string | undefined {
   const k = chaveDeValor(colSql, type);
-  const partes: string[] = [];
-  if (valores.length) {
-    const lista = bag.add(JSON.stringify(valores));
-    const numerica = type === "number" || type === "money" || type === "percent";
-    partes.push(
-      numerica
-        ? `${k} in (select try_cast(value as decimal(38,10)) from openjson(${lista}))`
-        : `${k} in (select value from openjson(${lista}))`,
-    );
+  const numerica = type === "number" || type === "money" || type === "percent";
+  const dentroDaLista = (lista: string) =>
+    numerica
+      ? `${k} in (select try_cast(value as decimal(38,10)) from openjson(${lista}))`
+      : `${k} in (select value from openjson(${lista}))`;
+  if (exceto) {
+    // "Tudo, exceto os desmarcados" (1.4.7): é como fica o filtro quando a
+    // lista do painel não trouxe todos os valores — os que a pessoa nem viu
+    // continuam valendo. O NULL fica de fora do NOT IN (daria UNKNOWN) e é
+    // decidido só por `vazias`.
+    const naoVazio = valores.length
+      ? `(${k} is not null and not ${dentroDaLista(bag.add(JSON.stringify(valores)))})`
+      : `${k} is not null`;
+    return vazias ? naoVazio : `(${k} is null or ${naoVazio})`;
   }
+  const partes: string[] = [];
+  if (valores.length) partes.push(dentroDaLista(bag.add(JSON.stringify(valores))));
   if (vazias) partes.push(`${k} is null`);
   // Nada marcado = nenhuma linha. É o que o Excel faz ao desmarcar tudo, e a
   // tela não deixa aplicar assim — mas, se chegar, a resposta certa é vazio.
@@ -243,7 +254,7 @@ function exprCondition(
   if (expr.kind === "date") return dateCondition(colSql, expr.op, expr.a, expr.b, bag);
   if (expr.kind === "enum") return enumCondition(colSql, expr.selected, bag);
   if (expr.kind === "valores")
-    return valoresCondition(colSql, type, expr.valores, expr.vazias, bag);
+    return valoresCondition(colSql, type, expr.valores, expr.vazias, bag, expr.exceto);
   return undefined;
 }
 

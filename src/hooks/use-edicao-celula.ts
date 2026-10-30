@@ -8,6 +8,7 @@
  * Ctrl+Z mora na DataTable, e a presença em `use-presenca.ts`.
  */
 import { toast } from "@/lib/toast";
+import { lerRecusaSomenteConsulta } from "@/lib/auth/somente-consulta-regra";
 import { updateConexoFieldsLote } from "@/lib/conexos/actions";
 import { lerConflito } from "@/lib/conexos/conflito";
 import type { ConexoRow } from "@/lib/conexos/derive";
@@ -55,7 +56,9 @@ export function useEdicaoCelula({
     } catch (e) {
       // Recusa do servidor (CPF inválido, documento de outra pessoa…): a
       // frase dele vai para a tela; a recarga logo abaixo devolve o valor.
-      toast.error(lerConflito(e) ?? "Não foi possível salvar a alteração.");
+      toast.error(
+        lerConflito(e) ?? lerRecusaSomenteConsulta(e) ?? "Não foi possível salvar a alteração.",
+      );
     }
     await scheduleRefetch();
   };

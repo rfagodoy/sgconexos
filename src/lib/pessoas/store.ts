@@ -1,4 +1,5 @@
 import { toast } from "@/lib/toast";
+import { lerRecusaSomenteConsulta } from "@/lib/auth/somente-consulta-regra";
 import type { Pessoa } from "./types";
 import { getPessoaById, upsertPessoa, deletePessoaById, updatePessoaFields } from "./actions";
 import { criarCacheRegistros } from "@/lib/cadastros/cache-registros";
@@ -38,7 +39,9 @@ export function createPessoa(input: Omit<Pessoa, "id" | "criadoEm" | "atualizado
     .catch((e) => {
       console.error(`[pessoas] falha ao criar ${pessoa.id}`, e);
       cache.removerLocal(pessoa.id);
-      toast.error("Não foi possível criar a pessoa. O cadastro foi desfeito.");
+      toast.error(
+        lerRecusaSomenteConsulta(e) ?? "Não foi possível criar a pessoa. O cadastro foi desfeito.",
+      );
     })
     .finally(cache.listaMudou);
   return pessoa;
@@ -86,7 +89,10 @@ export function updatePessoa(id: string, patch: Partial<Pessoa>): Pessoa | undef
     .catch((e) => {
       console.error(`[pessoas] falha ao gravar ${id}`, e);
       cache.gravarLocal(original);
-      toast.error("Não foi possível salvar a pessoa. A alteração foi revertida.");
+      toast.error(
+        lerRecusaSomenteConsulta(e) ??
+          "Não foi possível salvar a pessoa. A alteração foi revertida.",
+      );
     })
     .finally(cache.listaMudou);
   return updated;
@@ -99,7 +105,9 @@ export function deletePessoa(id: string): void {
     .catch((e) => {
       console.error(`[pessoas] falha ao excluir ${id}`, e);
       if (backup) cache.gravarLocal(backup);
-      toast.error("Não foi possível excluir a pessoa. Ela foi mantida.");
+      toast.error(
+        lerRecusaSomenteConsulta(e) ?? "Não foi possível excluir a pessoa. Ela foi mantida.",
+      );
     })
     .finally(cache.listaMudou);
 }
@@ -117,7 +125,7 @@ export function toggleStatus(id: string, statusAtual: Pessoa["status"]): void {
     .catch((e) => {
       console.error(`[pessoas] falha ao alterar o status de ${id}`, e);
       if (original) cache.gravarLocal(original);
-      toast.error("Não foi possível alterar o status da pessoa.");
+      toast.error(lerRecusaSomenteConsulta(e) ?? "Não foi possível alterar o status da pessoa.");
     })
     .finally(cache.listaMudou);
 }

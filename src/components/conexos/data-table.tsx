@@ -1,4 +1,5 @@
 import { toast } from "@/lib/toast";
+import { selecaoComValoresNaoVistos, type SelecaoDeValores } from "./selecao-valores";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -320,9 +321,10 @@ export type FilterExpression =
   /**
    * Lista de valores marcados, como o filtro do Excel (1.1.7). `valores` são as
    * CHAVES (texto como está, número como decimal com ponto, data AAAA-MM-DD);
-   * `vazias` é a linha "(Vazias)".
+   * `vazias` é a linha "(Vazias)". Com `exceto` (1.4.7) os dois dizem o que
+   * foi DESMARCADO: é o filtro de quando a lista não trouxe todos os valores.
    */
-  | { kind: "valores"; valores: string[]; vazias: boolean };
+  | { kind: "valores"; valores: string[]; vazias: boolean; exceto?: boolean };
 
 export type FilterValue =
   | FilterExpression
@@ -709,7 +711,8 @@ function evalExpression(type: ColumnType, value: unknown, f: FilterExpression): 
   }
   if (f.kind === "valores") {
     const k = chaveDoValor(type, value);
-    return k === null ? f.vazias : f.valores.includes(k);
+    const naLista = k === null ? f.vazias : f.valores.includes(k);
+    return f.exceto ? !naLista : naLista;
   }
   return true;
 }
@@ -746,10 +749,13 @@ function resumoDoFiltro(col: { type: ColumnType; header: string }, f: FilterValu
           ...(e.vazias ? ["(Vazias)"] : []),
           ...e.valores.map((v) => rotuloDaChave(col.type, v)),
         ];
+        const lista =
+          nomes.length > 3
+            ? `${nomes.slice(0, 3).join(", ")} +${nomes.length - 3}`
+            : nomes.join(", ");
+        if (e.exceto) return nomes.length ? `todos, exceto ${lista}` : "todos";
         if (!nomes.length) return "nenhum valor";
-        return nomes.length > 3
-          ? `${nomes.slice(0, 3).join(", ")} +${nomes.length - 3}`
-          : nomes.join(", ");
+        return lista;
       }
       case "enum":
         return e.selected.length > 3
@@ -986,6 +992,8 @@ export type CarregarValores = (
   busca: string,
   /** Expressões ainda não aplicadas, para a prévia de "Filtros de texto" (1.1.8). */
   previa?: FilterValue,
+  /** Quantos valores a lista já tem — a resposta é a página seguinte (1.4.7). */
+  offset?: number,
 ) => Promise<{ itens: ValorDeColuna[]; truncado: boolean; linhas?: number }>;
 
 /**
@@ -1148,26 +1156,42 @@ function ListaDeValores({
   onMudou,
 }: {
   type: ColumnType;
-  carregar: (busca: string) => Promise<{ itens: ValorDeColuna[]; truncado: boolean }>;
+  carregar: (
+    busca: string,
+    previa?: undefined,
+    offset?: number,
+  ) => Promise<{ itens: ValorDeColuna[]; truncado: boolean }>;
   /** O filtro de valores já aplicado, ou `null` (= tudo marcado). */
-  inicial: { valores: string[]; vazias: boolean } | null;
+  inicial: SelecaoDeValores | null;
   /**
    * Avisa o que o "Aplicar" deve gravar: `undefined` = sem filtro (tudo
-   * marcado, sem pesquisa); `"nada"` = nada marcado; senão a lista marcada.
+   * marcado, sem pesquisa); `"nada"` = nada marcado; senão a seleção.
    */
-  onMudou: (f: { valores: string[]; vazias: boolean } | undefined | "nada") => void;
+  onMudou: (f: SelecaoDeValores | undefined | "nada") => void;
 }) {
   const [busca, setBusca] = useState("");
+  // `truncado` = o servidor tem mais valores do que a lista já trouxe.
   const [lista, setLista] = useState<{ itens: ValorDeColuna[]; truncado: boolean } | null>(null);
   const [carregando, setCarregando] = useState(true);
+  const [carregandoMais, setCarregandoMais] = useState(false);
   const [erro, setErro] = useState(false);
+  // A pesquisa da resposta que está na lista: uma página que chega depois de
+  // a pesquisa mudar é de outra lista e é jogada fora.
+  const buscaDaLista = useRef("");
   // Marcação por chave. O que nunca foi tocado segue o padrão: tudo marcado
   // sem filtro aplicado; só o que estava no filtro, quando havia um.
   const [marcas, setMarcas] = useState<Map<string, boolean>>(() => new Map());
+  // "(Selecionar tudo)" sem pesquisa vale também para os valores que a lista
+  // ainda não trouxe (1.4.7): vira o padrão de todos, e as marcas recomeçam.
+  const [padraoGeral, setPadraoGeral] = useState<boolean | null>(null);
   const [anosAbertos, setAnosAbertos] = useState<Set<string>>(() => new Set());
   const chave = (k: string | null) => (k === null ? "\u0000vazias" : k);
-  const padrao = (k: string | null) =>
-    !inicial ? true : k === null ? inicial.vazias : inicial.valores.includes(k);
+  const padrao = (k: string | null) => {
+    if (padraoGeral !== null) return padraoGeral;
+    if (!inicial) return true;
+    const naLista = k === null ? inicial.vazias : inicial.valores.includes(k);
+    return inicial.exceto ? !naLista : naLista;
+  };
   const marcado = (k: string | null) => marcas.get(chave(k)) ?? padrao(k);
 
   useEffect(() => {
@@ -1178,6 +1202,7 @@ function ListaDeValores({
         carregar(busca)
           .then((r) => {
             if (!vivo) return;
+            buscaDaLista.current = busca;
             setLista(r);
             setErro(false);
           })
@@ -1199,11 +1224,42 @@ function ListaDeValores({
 
   const itens = lista?.itens ?? [];
 
+  /**
+   * Próxima página, quando a rolagem chega perto do fim (1.4.7). Até a 1.4.6
+   * a lista parava nos primeiros 1.000 valores.
+   */
+  const carregarMais = () => {
+    if (!lista?.truncado || carregandoMais || carregando) return;
+    const deBusca = buscaDaLista.current;
+    setCarregandoMais(true);
+    carregar(deBusca, undefined, lista.itens.length)
+      .then((r) => {
+        if (buscaDaLista.current !== deBusca) return;
+        setLista((l) => (l ? { itens: [...l.itens, ...r.itens], truncado: r.truncado } : l));
+      })
+      .catch(() => toast.error("Não foi possível carregar mais valores."))
+      .finally(() => setCarregandoMais(false));
+  };
+
   // Avisa o painel do que o "Aplicar" deve gravar, a cada mudança.
   useEffect(() => {
     if (!lista) return;
+    if (!busca && lista.truncado) {
+      // Os valores que a lista ainda não trouxe seguem o padrão (1.4.7).
+      const marcasPorValor = new Map<string | null, boolean>();
+      for (const [c, v] of marcas) marcasPorValor.set(c === chave(null) ? null : c, v);
+      onMudou(
+        selecaoComValoresNaoVistos({
+          carregadas: itens.map((i) => i.v),
+          marcas: marcasPorValor,
+          inicial,
+          padraoGeral,
+        }),
+      );
+      return;
+    }
     const todos = itens.every((i) => marcado(i.v));
-    if (!busca && todos && !lista.truncado) {
+    if (!busca && todos) {
       onMudou(undefined);
       return;
     }
@@ -1217,7 +1273,7 @@ function ListaDeValores({
       vazias: sel.some((i) => i.v === null),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lista, marcas, busca]);
+  }, [lista, marcas, busca, padraoGeral]);
 
   const alternar = (ks: (string | null)[], valor: boolean) =>
     setMarcas((m) => {
@@ -1225,6 +1281,18 @@ function ListaDeValores({
       for (const k of ks) prox.set(chave(k), valor);
       return prox;
     });
+
+  const selecionarTudo = (valor: boolean) => {
+    if (busca) {
+      alternar(
+        itens.map((i) => i.v),
+        valor,
+      );
+      return;
+    }
+    setPadraoGeral(valor);
+    setMarcas(new Map());
+  };
 
   const todosMarcados = itens.length > 0 && itens.every((i) => marcado(i.v));
   const algumMarcado = itens.some((i) => marcado(i.v));
@@ -1272,8 +1340,12 @@ function ListaDeValores({
       </div>
       <div
         className="max-h-56 min-h-16 overflow-y-auto rounded border p-1"
-        aria-busy={carregando}
+        aria-busy={carregando || carregandoMais}
         data-lista-valores
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          if (el.scrollTop + el.clientHeight >= el.scrollHeight - 120) carregarMais();
+        }}
       >
         {erro ? (
           <p className="p-2 text-xs text-destructive">Não foi possível carregar os valores.</p>
@@ -1292,12 +1364,7 @@ function ListaDeValores({
             <div
               role="presentation"
               className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs font-medium hover:bg-muted/60"
-              onClick={() =>
-                alternar(
-                  itens.map((i) => i.v),
-                  !todosMarcados,
-                )
-              }
+              onClick={() => selecionarTudo(!todosMarcados)}
             >
               <Checkbox
                 checked={todosMarcados ? true : algumMarcado ? "indeterminate" : false}
@@ -1355,12 +1422,29 @@ function ListaDeValores({
                   );
                 })
               : itens.map((i) => linha(i))}
+            {lista.truncado && (
+              <button
+                type="button"
+                className="flex w-full items-center justify-center gap-1.5 rounded px-1.5 py-1 text-[11px] text-muted-foreground hover:bg-muted/60"
+                onClick={carregarMais}
+                disabled={carregandoMais}
+              >
+                {carregandoMais ? (
+                  <>
+                    <Loader2 className="h-3 w-3 animate-spin" /> Carregando mais valores…
+                  </>
+                ) : (
+                  "Carregar mais valores"
+                )}
+              </button>
+            )}
           </>
         )}
       </div>
       {lista?.truncado && (
         <p className="text-[10.5px] leading-snug text-muted-foreground">
-          A lista mostra os primeiros 1.000 valores. Use a pesquisa para encontrar os demais.
+          {itens.length.toLocaleString("pt-BR")} valores carregados; role a lista para ver os
+          demais.{busca && " Só os valores carregados entram no filtro."}
         </p>
       )}
     </div>
@@ -1389,6 +1473,7 @@ function ColumnFilter<T>({
   carregarValores?: (
     busca: string,
     previa?: FilterValue,
+    offset?: number,
   ) => Promise<{ itens: ValorDeColuna[]; truncado: boolean; linhas?: number }>;
   /** Aberto é CONTROLADO pela tabela: a etiqueta do filtro, acima da grade, o abre. */
   aberto: boolean;
@@ -1407,9 +1492,7 @@ function ColumnFilter<T>({
         : "expressoes";
   const [modo, setModo] = useState<"lista" | "expressoes">(modoInicial);
   const [draft, setDraft] = useState(() => toCompound(value, column.type));
-  const [selecao, setSelecao] = useState<
-    { valores: string[]; vazias: boolean } | undefined | "nada"
-  >(undefined);
+  const [selecao, setSelecao] = useState<SelecaoDeValores | undefined | "nada">(undefined);
   const opcoes = onAgregadoChange
     ? agregadosDe(column.type).filter((a) => !column.agregados || column.agregados.includes(a))
     : [];
@@ -1444,8 +1527,10 @@ function ColumnFilter<T>({
     );
   };
 
-  const valoresIniciais =
-    value?.kind === "valores" ? { valores: value.valores, vazias: value.vazias } : null;
+  const valoresIniciais: SelecaoDeValores | null =
+    value?.kind === "valores"
+      ? { valores: value.valores, vazias: value.vazias, exceto: value.exceto }
+      : null;
 
   return (
     <Popover
@@ -4482,7 +4567,8 @@ export function DataTable<T>({
                         onAgregadoChange={(a) => definirAgregado(col.id, a)}
                         carregarValores={
                           carregarValores
-                            ? (busca, previa) => carregarValores(col.id, busca, previa)
+                            ? (busca, previa, offset) =>
+                                carregarValores(col.id, busca, previa, offset)
                             : undefined
                         }
                         aberto={filtroAberto === col.id}

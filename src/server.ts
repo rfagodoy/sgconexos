@@ -146,6 +146,11 @@ export default {
     void import("./lib/conexos/conferencia/recuperacao")
       .then((m) => m.recuperarInterrompidas())
       .catch((e) => console.error("[conferencia-recuperacao]", e));
+    // Zerar os dados da carga que um processo anterior deixou "executando"
+    // (1.4.7): vira FALHOU, para a importação destravar. Uma vez por processo.
+    void import("./lib/admin/zerar-carga")
+      .then((m) => m.recuperarZeragem())
+      .catch((e) => console.error("[zerar-carga]", e));
     // Carga que caiu no meio e ainda segura a trava (1.4.3): o sistema a
     // desfaz e libera a importação. No máximo uma varredura por minuto.
     void import("./lib/conexos/import-recuperacao")

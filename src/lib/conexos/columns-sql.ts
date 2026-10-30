@@ -14,6 +14,8 @@
 //   msa/psa/isa=moeda/pais/indice do contrato SA (csa)
 //   mcv/pcv=moeda/pais do contrato de venda (cv) — venda não tem índice
 
+import { DIRETOR_BASE_ELENCO } from "./calculados";
+
 export type ColType = "text" | "number" | "money" | "percent" | "date" | "enum";
 
 export interface ColMeta {
@@ -274,6 +276,10 @@ export const PCT_REEX_EFETIVO =
 export const PCT_REEX_PARCIAL_EFETIVO =
   "COALESCE(c.perc_sobre_reexibicao_parcial, csa.percentual_sobre_reexibicao_parcial)";
 const PCT = (e: string) => `(${NZ(e)} / 100.0)`; // 15 → 0,15
+/** Texto para comparar como `eq` de calculados.ts: caixa e espaços das pontas. */
+const TXT = (e: string) => `UPPER(LTRIM(RTRIM(COALESCE(${e}, N''))))`;
+/** Texto fixo do código já no formato de `TXT`. */
+const LIT = (s: string) => `N'${s.trim().toUpperCase().replace(/'/g, "''")}'`;
 /*
  * Nenhuma etapa da cadeia é arredondada: cada coluna guarda o valor cheio, como
  * a planilha do cliente, e quem mostra arredonda (a grade exibe 2 casas). Até a
@@ -325,7 +331,13 @@ const CALC_LEVELS: readonly { id: string; cols: Record<string, string> }[] = [
       is_venda: `CASE WHEN UPPER(k0.od_nome) = UPPER(N'Venda') THEN 1 ELSE 0 END`,
       is_parcial: `CASE WHEN UPPER(k0.od_nome) = UPPER(N'Reexibição Parcial - Cláusula') THEN 1 ELSE 0 END`,
       is_elenco: `CASE WHEN k0.considerar = 'ELENCO_ARTISTICO' THEN 1 ELSE 0 END`,
-      is_base_elenco: `CASE WHEN k0.considerar = 'DIRECAO_CRIACAO_BASE_ELENCO' THEN 1 ELSE 0 END`,
+      // "Base elenco" pelo cadastro, ou Diretor(a) de "Os Dez Mandamentos -
+      // Filme" (DIRETOR_BASE_ELENCO em calculados.ts).
+      is_base_elenco:
+        `CASE WHEN k0.considerar = 'DIRECAO_CRIACAO_BASE_ELENCO' THEN 1 ` +
+        `WHEN ${TXT("p.titulo")} = ${LIT(DIRETOR_BASE_ELENCO.obra)} ` +
+        `AND ${TXT("fn.nome")} IN (${DIRETOR_BASE_ELENCO.funcoes.map(LIT).join(", ")}) THEN 1 ` +
+        `ELSE 0 END`,
       v_liquido: `(k0.v_bruto - ${NZ("c.deducoes")})`,
       perc_calc: `(CASE WHEN ${NZ("k0.tpe")} = 0 THEN 0 ELSE k0.tmap / ${NZ("k0.tpe")} END)`,
     },

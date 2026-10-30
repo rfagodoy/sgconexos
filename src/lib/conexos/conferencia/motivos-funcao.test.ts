@@ -18,6 +18,7 @@ const venda = (i: Partial<CalculadosInput>): CalculadosInput => ({
   origemDespesaNome: "Venda",
   situacaoNome: "Pago",
   considerar: "DIRECAO_CRIACAO",
+  funcao: "",
   obra: "Obra",
   cliente: "",
   instrumentoLicenciamento: "",

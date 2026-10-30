@@ -25,6 +25,7 @@ import {
 import { randomBytes } from "node:crypto";
 import { query, queryOne, execute } from "@/db/client";
 import type { Permissao } from "./permission-types";
+import { ehPermissaoDeGravacao, textoRecusaSomenteConsulta } from "./somente-consulta-regra";
 
 /** Nome do cookie. Trocar isto desloga todo mundo — é o efeito esperado. */
 const COOKIE = "sg_sessao";
@@ -223,7 +224,39 @@ export async function exigirPermissao(...permissoes: Permissao[]): Promise<Sessa
   const s = await exigirSessao();
   const tem = permissoes.some((p) => s.permissoes.has(p));
   if (!tem) recusar(403, `Sem permissão para esta operação (requer ${permissoes.join(" ou ")}).`);
+  // Só consulta durante a importação (1.4.7, ver `somente-consulta-regra.ts`).
+  // Todas as permissões pedidas precisam ser de gravação: uma operação que
+  // também aceita uma permissão de leitura não está gravando.
+  if (permissoes.every(ehPermissaoDeGravacao)) {
+    const t = await importacaoEmAndamento();
+    if (t) recusar(423, textoRecusaSomenteConsulta(t));
+  }
   return s;
+}
+
+/**
+ * Quem segura a trava de importação agora, ou `null`. A mesma condição de
+ * trava viva de `conexos/import-actions.ts` (migração 016): APLICANDO e
+ * ERRO_APLICACAO não expiram; a revisão vale enquanto a tela a renova.
+ *
+ * Não trava nada: uma gravação que passou daqui um instante antes do envio da
+ * planilha termina antes de a análise ler o banco, segundos depois.
+ */
+async function importacaoEmAndamento(): Promise<{ porQuem: string; desde: string } | null> {
+  const r = await queryOne<{
+    usuario: string | null;
+    usuario_nome: string | null;
+    criado_em: Date;
+  }>(
+    `select top (1) usuario, usuario_nome, criado_em from conexos_import
+      where trava_ate is not null and trava_ate > sysdatetimeoffset()
+      order by criado_em desc`,
+  );
+  if (!r) return null;
+  return {
+    porQuem: r.usuario_nome ?? r.usuario ?? "outro usuário",
+    desde: new Date(r.criado_em).toISOString(),
+  };
 }
 
 /**

@@ -22,6 +22,7 @@ const filtroExprSchema = z.union([
     kind: z.literal("valores"),
     valores: z.array(z.string()).max(20_000),
     vazias: z.boolean(),
+    exceto: z.boolean().optional(),
   }),
 ]);
 
