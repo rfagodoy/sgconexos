@@ -134,7 +134,9 @@ export function ZerarCargaCard() {
             <div className="space-y-0.5">
               <div className="font-semibold">A última tentativa parou no meio.</div>
               <div>{e.erro}</div>
-              <div>Zerar de novo continua de onde parou. O detalhe está em Administração › Erros.</div>
+              <div>
+                Zerar de novo continua de onde parou. O detalhe está em Administração › Erros.
+              </div>
             </div>
           </div>
         )}
@@ -165,7 +167,9 @@ export function ZerarCargaCard() {
                 <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
                   <li>Antes de apagar, o sistema faz um backup completo do banco.</li>
                   <li>Não tem volta pela tela: o backup é o único caminho para desfazer.</li>
-                  <li>Cadastros feitos à mão (pessoas, contratos, produtos) também são apagados.</li>
+                  <li>
+                    Cadastros feitos à mão (pessoas, contratos, produtos) também são apagados.
+                  </li>
                   <li>Depois, refaça a carga inteira em Conexos › Importar.</li>
                 </ul>
                 <div className="max-w-sm space-y-1.5">
@@ -182,7 +186,9 @@ export function ZerarCargaCard() {
                 <Button
                   variant="destructive"
                   size="sm"
-                  disabled={texto !== CONFIRMACAO || e.importacaoEmAndamento || agindo || total === 0}
+                  disabled={
+                    texto !== CONFIRMACAO || e.importacaoEmAndamento || agindo || total === 0
+                  }
                   onClick={() => setConfirmando(true)}
                   data-botao-zerar
                 >

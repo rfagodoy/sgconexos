@@ -211,7 +211,11 @@ async function executar(login: string): Promise<void> {
     const msg = e instanceof Error ? e.message : String(e);
     await execute(
       `update tarefas_avulsas set status = N'FALHOU', erro = @p1, resultado = @p2 where chave = @p0`,
-      [CHAVE_ZERAR_CARGA, `${resultado.etapa ?? ""}: ${msg}`.slice(0, 2000), JSON.stringify(resultado)],
+      [
+        CHAVE_ZERAR_CARGA,
+        `${resultado.etapa ?? ""}: ${msg}`.slice(0, 2000),
+        JSON.stringify(resultado),
+      ],
     ).catch(() => {});
     const { registrarErro } = await import("@/lib/log");
     await registrarErro("Zerar dados da carga", e, { usuario: login, contexto: { ...resultado } });

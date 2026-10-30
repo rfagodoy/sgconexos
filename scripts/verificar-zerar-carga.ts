@@ -35,7 +35,10 @@ const apoioAntes = await Promise.all(apoio.map(contar));
 const u = { login: "verificacao", nome: "Verificação" };
 const antes = await estadoZeragem();
 diga(antes.status === "NUNCA", "começa sem registro de zeragem", antes.status);
-diga(antes.contagens.some((c) => c.linhas > 0), "há dados da carga para apagar");
+diga(
+  antes.contagens.some((c) => c.linhas > 0),
+  "há dados da carga para apagar",
+);
 
 await iniciarZeragem(u);
 let recusado = "";
@@ -56,7 +59,11 @@ while (e.status === "EXECUTANDO") {
   e = await estadoZeragem();
 }
 diga(e.status === "CONCLUIDA", "termina CONCLUIDA", `${e.status} ${e.erro ?? ""}`);
-diga(!!e.backup?.includes("_antes-de-zerar-carga_"), "registra o arquivo de backup", String(e.backup));
+diga(
+  !!e.backup?.includes("_antes-de-zerar-carga_"),
+  "registra o arquivo de backup",
+  String(e.backup),
+);
 const bak = await queryOne<{ n: number }>(
   `select count(*) as n from msdb.dbo.backupset
     where database_name = @p0 and is_copy_only = 1 and backup_start_date > dateadd(minute, -10, getdate())`,
@@ -93,7 +100,11 @@ while (r2.status === "EXECUTANDO") {
   await new Promise((r) => setTimeout(r, 300));
   r2 = await estadoZeragem();
 }
-diga(r2.status === "CONCLUIDA", "depois de FALHOU, zerar de novo conclui", `${r2.status} ${r2.erro ?? ""}`);
+diga(
+  r2.status === "CONCLUIDA",
+  "depois de FALHOU, zerar de novo conclui",
+  `${r2.status} ${r2.erro ?? ""}`,
+);
 
 await (await getPool()).close();
 console.log(falhas ? `\n✗ ${falhas} falha(s).` : "\n✓ zerar os dados da carga em dia.");
