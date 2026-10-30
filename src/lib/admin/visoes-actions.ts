@@ -207,12 +207,12 @@ export const removerVisaoSistema = createServerFn({ method: "POST" })
 // menu de visões de todo mundo se atualizar sem F5.
 
 const layoutSchema = {
-  filters: z.record(z.custom<JsonValue>()),
-  visibleCols: z.record(z.boolean()),
-  colOrder: z.record(z.number()).optional(),
-  colPinned: z.record(z.boolean()).optional(),
-  larguras: z.record(z.number()).optional(),
-  totalizadores: z.record(z.string()).optional(),
+  filters: z.record(z.string(), z.custom<JsonValue>()),
+  visibleCols: z.record(z.string(), z.boolean()),
+  colOrder: z.record(z.string(), z.number()).optional(),
+  colPinned: z.record(z.string(), z.boolean()).optional(),
+  larguras: z.record(z.string(), z.number()).optional(),
+  totalizadores: z.record(z.string(), z.string()).optional(),
 };
 type LayoutEntrada = {
   filters: Record<string, JsonValue>;

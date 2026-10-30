@@ -116,7 +116,7 @@ const conexoSchema = z.object({
   dcAberto: zDecimal.optional().nullable(),
   dcPagos: zDecimal.optional().nullable(),
   customFields: z
-    .record(z.union([z.string(), z.number(), z.boolean(), z.null()]))
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
     .optional()
     .nullable(),
 });
@@ -1037,8 +1037,8 @@ const queryBaseSchema = {
     .object({ id: z.string(), dir: z.enum(["asc", "desc"]) })
     .nullable()
     .default(null),
-  filters: z.record(filterValueSchema).default({}),
-  customColTypes: z.record(z.string()).default({}),
+  filters: z.record(z.string(), filterValueSchema).default({}),
+  customColTypes: z.record(z.string(), z.string()).default({}),
 };
 
 export const listConexosPage = createServerFn({ method: "POST" })

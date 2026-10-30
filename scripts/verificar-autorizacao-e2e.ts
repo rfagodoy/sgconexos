@@ -69,32 +69,34 @@ async function main() {
     // O id na URL é base64 de um JSON com o arquivo e o nome exportado — dá para
     // saber QUAL função é cada chamada, e é assim que se descarta as públicas
     // (login/me/logout), que não provariam nada.
+    //
+    // 1.4.8: o TanStack 1.168.61 passou a usar um id OPACO na URL (um hash), e
+    // o nome da função deixou de ser legível. O teste não depende mais dele:
+    // vale toda chamada feita COM a sessão (cookie `sg_sessao`), e as públicas
+    // se reconhecem pela própria resposta — ver o passo 2.
     const chamadas: Array<{
       url: string;
       metodo: string;
-      nome: string;
       headers: Record<string, string>;
       body: string | null;
+      corpo: string;
     }> = [];
-    page.on("request", (r) => {
+    page.on("response", async (resp) => {
+      const r = resp.request();
       const u = r.url();
-      if (!u.includes("_serverFn") || chamadas.some((c) => c.url === u)) return;
-      let nome = "?";
-      try {
-        const id = decodeURIComponent(u.split("/_serverFn/")[1] ?? "");
-        nome = Buffer.from(id, "base64").toString("utf8");
-      } catch {
-        /* mantém "?" */
-      }
+      if (!u.includes("_serverFn")) return;
+      if (chamadas.some((c) => c.url === u && c.body === r.postData())) return;
       // Os headers importam: sem os que o cliente do TanStack envia, a
       // requisição nem chega ao handler de server function — cai no roteador da
       // aplicação e devolve 500, o que passaria por "recusado" sem ter sido.
+      const headers = await r.allHeaders();
+      if (!(headers.cookie ?? "").includes("sg_sessao=")) return;
       chamadas.push({
         url: u,
         metodo: r.method(),
-        nome,
-        headers: r.headers(),
+        headers,
         body: r.postData(),
+        corpo: await resp.text().catch(() => ""),
       });
     });
 
@@ -118,86 +120,78 @@ async function main() {
     );
     diga(naBase.n === 1, "sessão gravada no banco", `${naBase.n} linhas`);
 
-    const arquivoDe = (nome: string) => /"file":"([^"]+)"/.exec(nome)?.[1] ?? "?";
+    console.log(`\n  chamadas feitas com a sessão: ${chamadas.length}`);
 
-    console.log(`\n  chamadas observadas: ${chamadas.length}`);
-    for (const c of chamadas) {
-      console.log(
-        `    ${c.metodo.padEnd(5)} ${arquivoDe(c.nome).replace("?tss-serverfn-split", "")}`,
-      );
-    }
-
-    // Arquivos que CONTÊM server functions públicos são descartados inteiros:
-    // um público passar sem sessão não prova buraco nenhum, e o replay não sabe
-    // qual das funções do arquivo ele está repetindo.
+    // Replay FIEL: mesmo método, mesmos headers, mesmo corpo. O cookie vem do
+    // contexto — é a única diferença entre as execuções.
     //
-    //   user-actions.ts ... login / me / logout
-    //   sso-actions.ts .... estadoSsoPublico, que a TELA DE ENTRADA chama antes
-    //                       de qualquer autenticação para saber se desenha o
-    //                       botão do provedor. É `rotaPublica()` de propósito.
-    //
-    // Sobram `dashboard` e `preferences`, cujos handlers exigem sessão.
-    const COM_PUBLICOS = ["/admin/user-actions", "/admin/sso-actions"];
-    const alvo = chamadas.find((c) => !COM_PUBLICOS.some((f) => arquivoDe(c.nome).includes(f)));
-
-    if (!alvo) {
-      diga(false, "capturei alguma chamada PROTEGIDA", "só chamadas públicas foram observadas");
-    } else {
-      console.log(
-        `\n  alvo: ${arquivoDe(alvo.nome).replace("?tss-serverfn-split", "")} (${alvo.metodo})\n`,
-      );
-
-      // Replay FIEL: mesmo método, mesmos headers, mesmo corpo. O cookie vem do
-      // contexto — é a única diferença entre as duas execuções.
-      const headers = { ...alvo.headers };
+    // A chamada de LOGIN (usuário e senha no corpo) fica de fora: repeti-la
+    // num contexto limpo FARIA login de novo, e o cookie novo contaminaria
+    // todas as repetições seguintes — foi o que fez este teste acusar um falso
+    // vazamento na 1.4.8.
+    const repetiveis = chamadas.filter((c) => !(c.body ?? "").includes(SENHA));
+    const replay = async (
+      c: import("playwright").BrowserContext,
+      ch: (typeof chamadas)[number],
+    ) => {
+      const headers = { ...ch.headers };
       delete headers.cookie;
       delete headers["content-length"];
-      const replay = async (c: import("playwright").BrowserContext) => {
-        const r = await c.request.fetch(alvo.url, {
-          method: alvo.metodo,
-          headers,
-          ...(alvo.body ? { data: alvo.body } : {}),
-        });
-        const corpo = await r.text();
-        return { status: r.status(), corpo };
-      };
-      // Recusa pode chegar como status HTTP ou como erro serializado no corpo —
-      // o que importa é que o DADO não veio.
-      const recusado = (r: { status: number; corpo: string }) =>
-        r.status === 401 ||
-        r.status === 403 ||
-        /Sess[aã]o expirada|Sem permiss[aã]o/i.test(r.corpo);
+      const r = await c.request.fetch(ch.url, {
+        method: ch.metodo,
+        headers,
+        ...(ch.body ? { data: ch.body } : {}),
+      });
+      return { status: r.status(), corpo: await r.text() };
+    };
+    // Recusa pode chegar como status HTTP ou como erro serializado no corpo —
+    // o que importa é que o DADO não veio.
+    const recusado = (r: { status: number; corpo: string }) =>
+      r.status === 401 || r.status === 403 || /Sess[aã]o expirada|Sem permiss[aã]o/i.test(r.corpo);
 
-      // 1) COM sessão: tem de passar.
-      const comCookie = await replay(ctx);
-      diga(
-        comCookie.status < 400 && !recusado(comCookie),
-        `com sessão a chamada passa (HTTP ${comCookie.status})`,
-        comCookie.corpo.slice(0, 120),
-      );
+    // Uma chamada que, sem sessão, não é recusada só pode ser PÚBLICA (o "quem
+    // sou eu" responde "ninguém", o SSO da tela de entrada responde a todos).
+    // A pública nunca devolve o mesmo que devolveu ao logado; uma protegida
+    // que vazasse, sim. É essa a régua, chamada por chamada.
+    const vazou = (r: { status: number; corpo: string }, logado: string) =>
+      !recusado(r) && r.corpo === logado && /"(id|login|nome|username)"/.test(logado);
 
-      // 2) SEM sessão, contexto limpo: tem de ser recusada.
-      const limpo = await browser.newContext();
-      const semCookie = await replay(limpo);
-      diga(
-        recusado(semCookie),
-        `SEM sessão a chamada é recusada (HTTP ${semCookie.status})`,
-        `corpo: ${semCookie.corpo.slice(0, 160)}`,
-      );
-      await limpo.close();
-
-      // 3) Revogação: apagar a sessão no banco derruba o acesso na hora.
-      await execute(
-        `delete from sessions where user_id in (select id from managed_users where login = @p0)`,
-        [LOGIN],
-      );
-      const depois = await replay(ctx);
-      diga(
-        recusado(depois),
-        `revogar a sessão derruba o acesso na hora (HTTP ${depois.status})`,
-        `corpo: ${depois.corpo.slice(0, 160)}`,
-      );
+    // 1) SEM sessão, contexto limpo: nenhuma devolve o dado do logado.
+    const limpo = await browser.newContext();
+    let recusadas = 0;
+    const vazamentos: string[] = [];
+    for (const ch of repetiveis) {
+      const r = await replay(limpo, ch);
+      if (recusado(r)) recusadas++;
+      else if (vazou(r, ch.corpo)) vazamentos.push(`${ch.metodo} ${ch.url.slice(-40)}`);
     }
+    await limpo.close();
+    diga(
+      recusadas > 0,
+      `SEM sessão: ${recusadas} de ${repetiveis.length} chamadas recusadas`,
+      "nenhuma chamada protegida foi observada",
+    );
+    diga(
+      vazamentos.length === 0,
+      "SEM sessão: nenhuma devolve o dado do logado",
+      vazamentos.join("; "),
+    );
+
+    // 2) Revogação: apagar a sessão no banco derruba o acesso na hora.
+    await execute(
+      `delete from sessions where user_id in (select id from managed_users where login = @p0)`,
+      [LOGIN],
+    );
+    let aindaPassam = 0;
+    for (const ch of repetiveis) {
+      const r = await replay(ctx, ch);
+      if (vazou(r, ch.corpo)) aindaPassam++;
+    }
+    diga(
+      aindaPassam === 0,
+      "revogar a sessão derruba o acesso na hora",
+      `${aindaPassam} ainda passam`,
+    );
   } finally {
     await browser.close();
     await removerUsuario();

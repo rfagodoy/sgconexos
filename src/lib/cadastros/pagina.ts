@@ -57,7 +57,7 @@ export const consultaPaginaSchema = z.object({
     .object({ id: z.string(), dir: z.enum(["asc", "desc"]) })
     .nullable()
     .default(null),
-  filters: z.record(filtroSchema.optional()).default({}),
+  filters: z.record(z.string(), filtroSchema.optional()).default({}),
   /** colId → agregado do rodapé. Ver `onTotalizadasChange` da DataTable. */
   totalizadores: z.record(z.string(), agregadoSchema).default({}),
 });

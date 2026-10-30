@@ -606,7 +606,7 @@ export const contratosByIds = createServerFn({ method: "POST" })
  * o que vem dele) seguia com a taxa antiga.
  */
 export const updateContratoFields = createServerFn({ method: "POST" })
-  .validator(z.object({ id: z.string().min(1), patch: z.record(z.unknown()) }))
+  .validator(z.object({ id: z.string().min(1), patch: z.record(z.string(), z.unknown()) }))
   .handler(async ({ data }) => {
     await exigirPermissao("contratos.alterar");
     const sets: string[] = [];
