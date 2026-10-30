@@ -13,7 +13,7 @@ const itemSchema = z.object({
   codigo: z.string(),
   nome: z.string(),
   status: z.enum(["ATIVO", "INATIVO"]),
-  extra: z.record(z.string()).optional().nullable(),
+  extra: z.record(z.string(), z.string()).optional().nullable(),
   criadoEm: z.string(),
   atualizadoEm: z.string(),
 });

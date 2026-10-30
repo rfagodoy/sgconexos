@@ -41,7 +41,7 @@ export const produtoSchema = z
     tipoObraId: z.string().min(1, "Tipo de obra obrigatório"),
     titulo: z.string().min(1, "Título obrigatório").max(100),
     numeroCapitulos: z
-      .number({ invalid_type_error: "Número obrigatório" })
+      .number({ error: "Número obrigatório" })
       // Fracionado é válido (migração 024): filme medido em capítulos
       // equivalentes, ex.: 2,2863.
       .gt(0, "Maior que zero")
