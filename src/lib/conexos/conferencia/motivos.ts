@@ -594,8 +594,9 @@ export function descreverMotivo(m: MotivoDoConexo, linhas: number): TextoMotivo 
       titulo: "Venda sem Instrumento de Licenciamento",
       explicacao:
         `${qtd}. O SharePoint tem a venda (o cliente e a Venda Bruta), mas a linha da carga veio ` +
-        "sem Instrumento de Licenciamento: sem ele a importação não cria o contrato de venda, e o " +
-        "conexo fica sem cliente.",
+        "sem Instrumento de Licenciamento: sem ele a importação (até a 1.4.8) não criava o contrato " +
+        "de venda, e o conexo ficava sem cliente. Desde a 1.4.9 a importação cria um contrato de " +
+        "venda sem instrumento para guardar o cliente.",
       comoCorrigir: [
         LISTA(linhas),
         "Preencha o Instrumento de Licenciamento desses conexos (o número do contrato, ou “s/n”) " +

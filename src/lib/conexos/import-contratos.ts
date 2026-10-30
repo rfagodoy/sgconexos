@@ -25,6 +25,7 @@ import {
   existentesDe,
 } from "./import-cadastros";
 import { varianteDaLinha, type Variante } from "./import-variantes";
+import { origemBaseDeRotulo } from "./import-xlsx";
 
 const COLS_CONTRATO: BulkColumn[] = [
   { name: "id", type: "nvarchar", nullable: false },
@@ -313,12 +314,19 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
       ? (ex.partes.find((p) => p.papel === "CONTRATADA")?.pessoaId ?? "")
       : "";
 
+  /** Cliente (CONTRATANTE) do contrato de VENDA — o de serviços não tem. */
+  const clienteDe = (tipo: TipoContrato, ex: Comuns) =>
+    tipo === "VENDA" ? (ex.partes.find((p) => p.papel === "CONTRATANTE")?.pessoaId ?? "") : "";
+
   /** Número real identifica o contrato; placeholder deduplica por conteúdo. */
   const chaveDe = (tipo: TipoContrato, numero: string, ex: Comuns, extra: Partial<ContratoNovo>) =>
     ehPlaceholder(numero)
       ? `${tipo}|@conteudo|` +
         JSON.stringify({
           ct: contratadaDe(tipo, ex),
+          // Cliente (1.4.9): duas vendas "s/n" para clientes diferentes são
+          // dois contratos — antes viravam um, com o Cliente da primeira linha.
+          cl: clienteDe(tipo, ex),
           i: extra.instrumento ?? "",
           s: extra.suseLicenciamento ?? "",
           iv: ex.inicioVigencia ?? "",
@@ -356,6 +364,38 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
   semear("VENDA", await existentesDe(importId, CONTRATO_VENDA));
   const novos: ContratoNovo[] = [];
 
+  const criarContrato = (
+    tipo: TipoContrato,
+    n: string,
+    ex: Comuns,
+    extra: Partial<ContratoNovo>,
+  ): ContratoNovo => {
+    const novo: ContratoNovo = {
+      id: novoId("c"),
+      tipo,
+      numero: n,
+      instrumento: extra.instrumento,
+      suseLicenciamento: extra.suseLicenciamento,
+      suse: extra.suse,
+      inicioVigencia: ex.inicioVigencia ?? "",
+      terminoVigencia: ex.terminoVigencia ?? "",
+      dataAssinatura: ex.dataAssinatura ?? "",
+      observacoes: ex.observacoes,
+      indiceId: ex.indiceId,
+      moedaId: ex.moedaId ?? moedaPadraoId,
+      paisId: ex.paisId,
+      temFinanceiroVenda: extra.temFinanceiroVenda ?? false,
+      percVenda: extra.percVenda,
+      percVendaParcial: extra.percVendaParcial,
+      temFinanceiroServicos: extra.temFinanceiroServicos ?? false,
+      percReex: extra.percReex,
+      percReexParcial: extra.percReexParcial,
+      partes: ex.partes,
+    };
+    novos.push(novo);
+    return novo;
+  };
+
   const resolver = (
     tipo: TipoContrato,
     numero: string | undefined,
@@ -365,33 +405,7 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
   ): string | undefined => {
     const n = (numero ?? "").trim();
     if (!n) return undefined;
-
-    const criar = (): ContratoNovo => {
-      const novo: ContratoNovo = {
-        id: novoId("c"),
-        tipo,
-        numero: n,
-        instrumento: extra.instrumento,
-        suseLicenciamento: extra.suseLicenciamento,
-        suse: extra.suse,
-        inicioVigencia: ex.inicioVigencia ?? "",
-        terminoVigencia: ex.terminoVigencia ?? "",
-        dataAssinatura: ex.dataAssinatura ?? "",
-        observacoes: ex.observacoes,
-        indiceId: ex.indiceId,
-        moedaId: ex.moedaId ?? moedaPadraoId,
-        paisId: ex.paisId,
-        temFinanceiroVenda: extra.temFinanceiroVenda ?? false,
-        percVenda: extra.percVenda,
-        percVendaParcial: extra.percVendaParcial,
-        temFinanceiroServicos: extra.temFinanceiroServicos ?? false,
-        percReex: extra.percReex,
-        percReexParcial: extra.percReexParcial,
-        partes: ex.partes,
-      };
-      novos.push(novo);
-      return novo;
-    };
+    const criar = () => criarContrato(tipo, n, ex, extra);
 
     // Marcador ("s/n") não identifica contrato: junta por conteúdo completo.
     if (ehPlaceholder(n)) {
@@ -420,14 +434,70 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
     return novo.id;
   };
 
+  /**
+   * Contrato de VENDA AVULSO (1.4.9): linha de venda SEM Instrumento de
+   * licenciamento, mas COM Cliente. Sem instrumento não havia contrato, e o
+   * Cliente — que é parte do contrato de venda (CONTRATANTE) — se perdia: na
+   * carga de 21/10/2026, 62 conexos de "13044 - YSU TV CANAL CUATRO". Decisão
+   * do Rafael (30/10/2026): criar um contrato de venda sem instrumento só para
+   * guardar o Cliente.
+   *
+   * Um por obra + Cliente + os demais campos da venda, e só dentro da carga
+   * (nunca reaproveita contrato do banco: o desfazer apaga exatamente o que a
+   * carga criou). Leva SÓ o Cliente como parte: com a contratada, a grade
+   * passaria a ler a contratada dele no lugar da do contrato de serviços.
+   * Número e instrumento ficam vazios — a grade mostra "Ctr. s/n", como o
+   * SharePoint.
+   *
+   * Linha de reexibição não entra: ela não tem licenciamento, e o contrato
+   * ficaria sem conexo (decisão do Rafael: a reexibição continua sem Cliente).
+   */
+  const avulsos = new Map<string, ContratoNovo>();
+  const avulso = (
+    produto: string | null,
+    ex: Comuns,
+    extra: Partial<ContratoNovo>,
+  ): string | undefined => {
+    const cliente = ex.partes.find((p) => p.papel === "CONTRATANTE");
+    if (!cliente) return undefined;
+    const exAvulso: Comuns = { ...ex, partes: [cliente] };
+    const extraAvulso: Partial<ContratoNovo> = { ...extra, instrumento: undefined };
+    const chave = JSON.stringify({
+      o: (produto ?? "").trim().toLowerCase(),
+      cl: cliente.pessoaId,
+      s: extra.suseLicenciamento ?? "",
+      iv: ex.inicioVigencia ?? "",
+      tv: ex.terminoVigencia ?? "",
+      da: ex.dataAssinatura ?? "",
+      m: ex.moedaId ?? "",
+      p: ex.paisId ?? "",
+      ir: ex.indiceId ?? "",
+      ob: ex.observacoes ?? "",
+      fv: extra.temFinanceiroVenda ? [extra.percVenda, extra.percVendaParcial] : null,
+    });
+    let novo = avulsos.get(chave);
+    if (!novo) {
+      novo = criarContrato("VENDA", "", exAvulso, extraAvulso);
+      avulsos.set(chave, novo);
+    }
+    return novo.id;
+  };
+
   // ── Passe pelas linhas, EM ORDEM ──────────────────────────────────────────
   const LOTE_LEITURA = 20_000;
   for (let offset = 0; ; offset += LOTE_LEITURA) {
     // Só as linhas de INCLUSÃO: a de atualização (ID que já existe) não cria
     // contrato — ela altera o do conexo, em `import-atualizacao.ts`. Antes
     // passava por aqui também e podia deixar contrato criado sem conexo.
-    const linhas = await query<{ linha: number; celulas: string; r_empresa_id: string | null }>(
-      `select l.linha, l.celulas, l.r_empresa_id from conexos_import_linhas l
+    const linhas = await query<{
+      linha: number;
+      celulas: string;
+      r_empresa_id: string | null;
+      produto: string | null;
+      origem_despesa: string | null;
+    }>(
+      `select l.linha, l.celulas, l.r_empresa_id, l.produto, l.origem_despesa
+         from conexos_import_linhas l
         where l.import_id = @p0 and ${SQL_LINHA_DE_INCLUSAO}
         order by l.linha offset ${offset} rows fetch next ${LOTE_LEITURA} rows only`,
       [importId],
@@ -474,7 +544,11 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
           percVendaParcial: pvp,
         };
       }
-      const vendaId = resolver("VENDA", c.contratoVendaInstrumento, exV, extraVenda, c);
+      const vendaId =
+        resolver("VENDA", c.contratoVendaInstrumento, exV, extraVenda, c) ??
+        (origemBaseDeRotulo((l.origem_despesa ?? "").trim()) === "VENDA"
+          ? avulso(l.produto, exV, extraVenda)
+          : undefined);
       if (vendaId) porLinhaVenda.push([String(l.linha), vendaId]);
     }
   }
