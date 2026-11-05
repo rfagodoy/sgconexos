@@ -36,6 +36,8 @@ o procedimento manda o cliente baixar de nginx.org.
 | `nginx\sgconexos-http.conf` | Cenário HTTP (rede interna sem certificado) |
 | `nginx\sgconexos-https.conf` | Cenário HTTPS (recomendado) |
 | `nginx\nginx.conf.exemplo` | `nginx.conf` completo, para instalação nova do nginx |
+| `iis\web.config` | Alternativa ao nginx: proxy pelo IIS (URL Rewrite + ARR). Seção 5.7 do procedimento |
+| `iis\configurar-iis.ps1` | Configura o IIS inteiro com o `web.config` acima, testa e fecha a porta 3000. Também vai no `setup.exe` (`<pasta>\iis\`); é a seção 5 do `docs/guia-instalacao.md` |
 | `scripts\*.ps1` | Instalar, configurar nginx, verificar, atualizar e remover |
 
 ## O que não pode ser esquecido ao mexer aqui
@@ -49,6 +51,14 @@ explica cada um ao cliente:
 4. `X-Forwarded-Proto` — sem ele o cookie de sessão perde a marca `Secure` em
    HTTPS (`src/lib/auth/sessao.ts` decide isso por `getRequestProtocol()`), e
    nada na tela denuncia.
+
+O `iis\web.config` cobre os mesmos quatro pontos com os nomes do IIS
+(`maxAllowedContentLength`, `timeout` e `responseBufferLimit` do ARR,
+`HTTP_X_FORWARDED_PROTO`) e mais um específico: a compressão dinâmica do IIS
+desligada, porque ela acumula o canal de avisos (`text/event-stream`). O
+timeout e o buffer do ARR são de nível de servidor e ficam nos comandos
+`appcmd` do cabeçalho do arquivo, não no `web.config`. Mexeu num lado, confira
+o outro.
 
 E `HOST=127.0.0.1` no `.env`: sem isso a porta da aplicação continua alcançável
 pela rede e dá para contornar o nginx. Quem lê essa variável é o

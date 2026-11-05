@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Loader2, Plus, Trash2, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,16 +11,14 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { ProdutoSelect, PessoaSelect } from "@/components/ui/entity-select";
+import { PessoaSelect } from "@/components/ui/entity-select";
+import { IncluirPessoaDialog } from "@/components/pessoas/incluir-pessoa-dialog";
 import { gerarRateioHerdeiros } from "@/lib/conexos/store";
-import type { Conexo, OrigemConexo } from "@/lib/conexos/types";
+import { validarRateio } from "@/lib/conexos/rateio";
+import { pessoasByIds } from "@/lib/pessoas/actions";
+import { situacoesPagamentoStore } from "@/lib/lookups/stores";
+import { toast } from "@/lib/toast";
+import type { Conexo } from "@/lib/conexos/types";
 
 /**
  * Ações manuais sobre conexos disparadas pela grade.
@@ -34,122 +32,200 @@ import type { Conexo, OrigemConexo } from "@/lib/conexos/types";
  */
 
 interface HerdeiroDraft {
-  nome: string;
   pessoaId?: string;
   percentual: number;
 }
 
-/** Diálogo para rateio entre herdeiros a partir de um conexo existente. */
+const LINHAS_INICIAIS: HerdeiroDraft[] = [{ percentual: 50 }, { percentual: 50 }];
+
+/**
+ * Rateio para herdeiros (1.4.11). Cada herdeiro é uma PESSOA do cadastro (ou
+ * cadastrada aqui mesmo) e vira o Participante da linha nova; os valores do
+ * conexo são divididos pelo percentual dele. As regras ficam em `rateio.ts` e
+ * o servidor confere de novo.
+ */
 export function RateioHerdeirosDialog({
   conexo,
   onClose,
+  onConcluido,
 }: {
   conexo: Conexo | null;
   onClose: () => void;
+  /** IDs criados, na ordem dos herdeiros. */
+  onConcluido: (original: Conexo, novosIds: string[]) => void | Promise<void>;
 }) {
-  const [linhas, setLinhas] = useState<HerdeiroDraft[]>([
-    { nome: "", percentual: 50 },
-    { nome: "", percentual: 50 },
-  ]);
+  const [linhas, setLinhas] = useState<HerdeiroDraft[]>(LINHAS_INICIAIS);
+  const [nomeOriginal, setNomeOriginal] = useState("");
+  const [incluirNa, setIncluirNa] = useState<number | null>(null);
+  const [gerando, setGerando] = useState(false);
+  const situacoes = situacoesPagamentoStore.use();
 
-  const total = linhas.reduce((acc, l) => acc + (Number(l.percentual) || 0), 0);
+  // Diálogo novo a cada conexo: nada do rateio anterior (ou cancelado) fica.
+  useEffect(() => {
+    setLinhas(LINHAS_INICIAIS);
+    setIncluirNa(null);
+    setNomeOriginal("");
+    const pid = conexo?.pessoaId;
+    if (!pid) return;
+    let vivo = true;
+    void pessoasByIds({ data: { ids: [pid] } }).then((r) => {
+      if (vivo) setNomeOriginal(r[0]?.label ?? "");
+    });
+    return () => {
+      vivo = false;
+    };
+  }, [conexo]);
+
+  const pago = useMemo(() => {
+    const nome = situacoes.find((s) => s.id === conexo?.situacaoPagamentoId)?.nome ?? "";
+    return nome.trim().toUpperCase() === "PAGO";
+  }, [situacoes, conexo]);
+
+  const erros = validarRateio(linhas, {
+    pessoaOriginalId: conexo?.pessoaId,
+    originalPago: pago,
+  });
+  const soma = linhas.reduce((acc, l) => acc + (Number(l.percentual) || 0), 0);
+
+  const mudar = (i: number, patch: Partial<HerdeiroDraft>) =>
+    setLinhas((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
 
   const submit = async () => {
-    if (!conexo) return;
-    if (Math.abs(total - 100) > 0.01) {
-      if (!window.confirm(`A soma dos percentuais é ${total}%. Deseja continuar mesmo assim?`))
-        return;
+    if (!conexo || erros.length || gerando) return;
+    setGerando(true);
+    try {
+      const ids = await gerarRateioHerdeiros(
+        conexo.id,
+        linhas.map((l) => ({ pessoaId: l.pessoaId!, percentual: l.percentual })),
+      );
+      await onConcluido(conexo, ids);
+    } catch (e) {
+      toast.error(e instanceof Error && e.message ? e.message : "Não foi possível gerar o rateio.");
+    } finally {
+      setGerando(false);
     }
-    const novos = await gerarRateioHerdeiros(
-      conexo,
-      linhas.filter((l) => l.percentual > 0),
-    );
-    window.alert(`${novos.length} linha(s) criada(s) para rateio.`);
-    onClose();
-    setLinhas([
-      { nome: "", percentual: 50 },
-      { nome: "", percentual: 50 },
-    ]);
   };
 
   return (
-    <Dialog open={!!conexo} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>Rateio para herdeiros</DialogTitle>
-          <DialogDescription>
-            Cada linha gera um novo conexo (novo ID sequencial), com os valores monetários rateados
-            conforme o percentual. Campos calculados continuam somente leitura.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-2">
-          {linhas.map((l, i) => (
-            <div key={i} className="grid grid-cols-12 items-end gap-2">
-              <div className="col-span-5">
-                <Label className="text-xs">Nome do herdeiro</Label>
-                <Input
-                  value={l.nome}
-                  onChange={(e) => {
-                    const next = [...linhas];
-                    next[i] = { ...next[i], nome: e.target.value };
-                    setLinhas(next);
-                  }}
-                />
-              </div>
-              <div className="col-span-4">
-                <Label className="text-xs">Pessoa cadastrada (opcional)</Label>
-                <PessoaSelect
-                  value={l.pessoaId ?? ""}
-                  onChange={(v) => {
-                    const next = [...linhas];
-                    next[i] = { ...next[i], pessoaId: v === "" ? undefined : v };
-                    setLinhas(next);
-                  }}
-                  placeholder="—"
-                />
-              </div>
-              <div className="col-span-2">
-                <Label className="text-xs">%</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  max={100}
-                  step="0.01"
-                  value={l.percentual}
-                  onChange={(e) => {
-                    const next = [...linhas];
-                    next[i] = { ...next[i], percentual: Number(e.target.value) || 0 };
-                    setLinhas(next);
-                  }}
-                />
-              </div>
-              <div className="col-span-1">
+    <>
+      <Dialog open={!!conexo} onOpenChange={(o) => !o && !gerando && onClose()}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Rateio para herdeiros</DialogTitle>
+            <DialogDescription>
+              Conexo {conexo?.id}
+              {nomeOriginal ? ` — ${nomeOriginal}` : ""}. Cada herdeiro gera um conexo novo, em nome
+              dele, com os valores divididos pelo percentual. O conexo original não muda.
+            </DialogDescription>
+          </DialogHeader>
+
+          {pago ? (
+            <p className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
+              Este conexo está com a Situação <strong>Pago</strong>. O rateio criaria um valor a
+              pagar novo sobre algo que já foi pago.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {linhas.map((l, i) => (
+                <div key={i} className="grid grid-cols-12 items-end gap-2">
+                  <div className="col-span-8">
+                    {i === 0 && <Label className="text-xs">Herdeiro</Label>}
+                    <div className="flex gap-1">
+                      <div className="min-w-0 flex-1">
+                        <PessoaSelect
+                          value={l.pessoaId ?? ""}
+                          onChange={(v) => mudar(i, { pessoaId: v === "" ? undefined : v })}
+                          placeholder="Buscar no cadastro"
+                        />
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        title="Cadastrar herdeiro"
+                        onClick={() => setIncluirNa(i)}
+                      >
+                        <UserPlus className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="col-span-3">
+                    {i === 0 && <Label className="text-xs">%</Label>}
+                    <Input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="0.01"
+                      value={l.percentual}
+                      onChange={(e) => mudar(i, { percentual: Number(e.target.value) || 0 })}
+                    />
+                  </div>
+                  <div className="col-span-1">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      disabled={linhas.length <= 1}
+                      onClick={() => setLinhas((ls) => ls.filter((_, j) => j !== i))}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+              ))}
+              <div className="flex items-center justify-between">
                 <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setLinhas(linhas.filter((_, j) => j !== i))}
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setLinhas((ls) => [...ls, { percentual: 0 }])}
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Plus className="mr-1 h-4 w-4" /> Adicionar herdeiro
                 </Button>
+                <span
+                  className={`text-xs ${
+                    Math.abs(soma - 100) < 1e-9 ? "text-muted-foreground" : "text-destructive"
+                  }`}
+                >
+                  Soma: {soma.toLocaleString("pt-BR", { maximumFractionDigits: 4 })}%
+                </span>
               </div>
+              {erros.length > 0 && (
+                <ul className="list-disc space-y-0.5 pl-5 text-xs text-destructive">
+                  {erros.map((e) => (
+                    <li key={e}>{e}</li>
+                  ))}
+                </ul>
+              )}
             </div>
-          ))}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setLinhas([...linhas, { nome: "", percentual: 0 }])}
-          >
-            <Plus className="mr-1 h-4 w-4" /> Adicionar herdeiro
-          </Button>
-          <div className="text-right text-xs text-muted-foreground">Soma: {total}%</div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button onClick={submit}>Gerar rateio</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          )}
+
+          <DialogFooter>
+            <Button variant="outline" onClick={onClose} disabled={gerando}>
+              Cancelar
+            </Button>
+            <Button onClick={submit} disabled={erros.length > 0 || gerando}>
+              {gerando && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
+              Gerar rateio
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <IncluirPessoaDialog
+        pedido={
+          incluirNa === null
+            ? null
+            : {
+                nome: "",
+                tipoInicial: "PF_BRASILEIRA",
+                falecidoInicial: nomeOriginal,
+                depois: "Depois, a pessoa entra como herdeira no rateio.",
+              }
+        }
+        onClose={() => setIncluirNa(null)}
+        onIncluida={(p) => {
+          if (incluirNa !== null) mudar(incluirNa, { pessoaId: p.id });
+          setIncluirNa(null);
+        }}
+      />
+    </>
   );
 }

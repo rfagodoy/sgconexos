@@ -1,8 +1,8 @@
 # Roteiro de deploy e operação — SGConexos
 
-Guia para instalar, atualizar e operar o SGConexos no servidor Windows do
-cliente. Complementa o `docs/guia-instalacao-requisitos.pdf` (pré-instalação);
-este cobre o **pós**: subir, atualizar, monitorar e diagnosticar.
+Roteiro **interno** (time de desenvolvimento): instalar a partir do código,
+atualizar, monitorar e diagnosticar. O documento entregue a quem instala no
+cliente é o `docs/guia-instalacao.md` (PDF anexado a cada release).
 
 > Versão do sistema: campo `version` do `package.json` e `src/lib/version.ts`
 > (exibida no login e no rodapé da barra lateral). Mantenha os dois iguais a cada
@@ -87,9 +87,9 @@ npx tsx --env-file=.env scripts/verificar-autorizacao.ts
 - Abrir `http://localhost:3000/health` → deve responder `{"status":"ok","version":"..."}`.
 - Login funciona e a **versão** aparece no rodapé da barra lateral.
 
-## 4.4 Instalação atrás de proxy reverso (nginx)
+## 4.4 Instalação atrás de proxy reverso (nginx ou IIS)
 
-Quando a TI do cliente publica o sistema por **nginx** (HTTPS, nome DNS,
+Quando a TI do cliente publica o sistema por **nginx** ou **IIS** (HTTPS, nome DNS,
 padronização com os demais sistemas da casa), o caminho é o **kit de instalação
 manual**, não o `setup.exe`:
 
@@ -105,7 +105,13 @@ Dois pontos que valem para qualquer proxy à frente deste sistema:
 - **Quatro ajustes obrigatórios no proxy** — `client_max_body_size`,
   `proxy_read_timeout`, `proxy_buffering off` e `X-Forwarded-Proto`. Os três
   primeiros quebram importação/exportação; o quarto faz o cookie de sessão
-  perder a marca `Secure` em silêncio. Detalhes na seção 5.6 do procedimento.
+  perder a marca `Secure` em silêncio. Detalhes na seção 5.6 do procedimento
+  (nginx) e, para IIS, na 5.7 e em `installer/manual/iis/web.config`.
+
+Para o IIS há o `installer/manual/iis/configurar-iis.ps1` (também instalado pelo
+`setup.exe` em `<pasta>\iis\`): faz URL Rewrite/ARR, `appcmd`, pool, site,
+bindings e certificado, testa pelo IIS e só então grava `HOST=127.0.0.1` e
+fecha a porta. É a seção 5 do `docs/guia-instalacao.md`.
 
 ## 5. Rodar como Serviço do Windows (NSSM)
 

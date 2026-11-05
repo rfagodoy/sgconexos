@@ -19,6 +19,8 @@ export interface PedidoInclusaoPessoa {
   /** Para que a pessoa nova serve, numa frase ("Depois, a troca do participante abre já com ela."). */
   depois?: string;
   tipoInicial?: TipoCadastro;
+  /** Pré-preenche "Participante falecido" (rateio entre herdeiros, 1.4.11). */
+  falecidoInicial?: string;
 }
 
 export function IncluirPessoaDialog({
@@ -45,6 +47,7 @@ export function IncluirPessoaDialog({
             janela={{
               nomeInicial: pedido.nome,
               tipoInicial: pedido.tipoInicial,
+              falecidoInicial: pedido.falecidoInicial,
               onSalvo: onIncluida,
               onCancelar: onClose,
             }}

@@ -3078,6 +3078,47 @@ function ConexosPage() {
   /** Teto do colar como novas: cada linha copiada é uma leitura do conexo inteiro. */
   const MAX_COLAR_NOVAS = 500;
 
+  /**
+   * Rateio entre herdeiros gravado (1.4.11): as linhas novas aparecem logo
+   * abaixo da original, sem recarregar a tela, e o Ctrl+Z desfaz — como no
+   * Colar como novas.
+   */
+  const concluirRateio = async (original: Conexo, novosIds: string[]) => {
+    setRateioFor(null);
+    const assinaturas = await assinaturaConexos({ data: { ids: novosIds } });
+    const acao: AcaoDesfazivel = {
+      tipo: "inclusao",
+      rotulo: `rateio do conexo ${original.id} (${listaIds(novosIds)})`,
+      celulas: [],
+      linhas: {
+        tipo: "inclusao",
+        ids: novosIds,
+        dados: {
+          aposId: original.id,
+          assinaturas,
+          lote: "",
+          produtoId: original.produtoId,
+          origem: original.origem,
+        } satisfies DadosInclusao,
+      },
+    };
+    desfazerControle.current?.registrar(acao);
+    await mostrarNovas(original.id, novosIds);
+    await refetchPage();
+    setSelected(new Set());
+    toast.success(
+      novosIds.length === 1
+        ? "1 conexo criado pelo rateio"
+        : `${nConexos(novosIds.length)} criados pelo rateio`,
+      {
+        description: `${novosIds.length === 1 ? "ID" : "IDs"} ${listaIds(novosIds)}, a partir do conexo ${original.id}.`,
+        duration: 8000,
+        action: { label: "Desfazer", onClick: () => desfazerSeUltima(acao) },
+      },
+    );
+    desfazerControle.current?.focar();
+  };
+
   /** Colar como novas linhas (1.1.11): duplica os conexos copiados, todos os campos. */
   const inserirCopias = async (ids: string[], aposId: string) => {
     if (!canEditar || !ids.length) return;
@@ -3697,18 +3738,23 @@ function ConexosPage() {
               >
                 <Undo2 className="mr-1 h-4 w-4" /> Estorno
               </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={selected.size !== 1}
-                onClick={async () => {
-                  // Rateio escala os valores → precisa do conexo completo.
-                  const id = [...selected][0];
-                  if (id) setRateioFor(await getConexoById({ data: { id } }));
-                }}
-              >
-                <Users className="mr-1 h-4 w-4" /> Rateio herdeiros
-              </Button>
+              {canEditar && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={selected.size !== 1}
+                  onClick={async () => {
+                    // O diálogo mostra o participante e a situação do conexo.
+                    const id = [...selected][0];
+                    if (!id) return;
+                    const c = await getConexoById({ data: { id } });
+                    if (c) setRateioFor(c);
+                    else toast.error(`O conexo ${id} não existe mais.`);
+                  }}
+                >
+                  <Users className="mr-1 h-4 w-4" /> Rateio herdeiros
+                </Button>
+              )}
               {canEditar && (
                 <Button
                   size="sm"
@@ -3824,7 +3870,11 @@ function ConexosPage() {
 
       {/* ── PAINÉIS E DIÁLOGOS ──────────────────────────────────────────────── */}
 
-      <RateioHerdeirosDialog conexo={rateioFor} onClose={() => setRateioFor(null)} />
+      <RateioHerdeirosDialog
+        conexo={rateioFor}
+        onClose={() => setRateioFor(null)}
+        onConcluido={concluirRateio}
+      />
 
       <TrocarParticipanteDialog
         pedido={pedidoTroca}
