@@ -64,6 +64,33 @@ export const consultaPaginaSchema = z.object({
 
 export type ConsultaPagina = z.input<typeof consultaPaginaSchema>;
 
+/** Linhas por pedido na exportação: um JSON só com a base inteira pesaria demais. */
+export const LOTE_EXPORTACAO = 5000;
+
+/**
+ * Todas as linhas de uma consulta, em blocos (exportação, 1.4.13): a mesma busca,
+ * os mesmos filtros e a mesma ordem da tela, sem a paginação dela e sem os
+ * totalizadores, que ninguém leria aqui.
+ */
+export async function buscarTodasAsLinhas<T>(
+  buscar: (consulta: ConsultaPagina) => Promise<{ rows: T[] }>,
+  consulta: ConsultaPagina,
+  tamanhoDoLote = LOTE_EXPORTACAO,
+): Promise<T[]> {
+  const todas: T[] = [];
+  for (let page = 0; ; page++) {
+    const { rows } = await buscar({
+      ...consulta,
+      page,
+      pageSize: tamanhoDoLote,
+      totalizadores: {},
+    });
+    // Laço, não spread: `push(...muitas)` pode estourar a pilha.
+    for (const linha of rows) todas.push(linha);
+    if (rows.length < tamanhoDoLote) return todas;
+  }
+}
+
 /** Resposta de uma lista paginada: a página, o total filtrado e o rodapé. */
 export interface PaginaCadastro<T> {
   rows: T[];

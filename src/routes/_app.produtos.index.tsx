@@ -3,6 +3,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Plus, Eye, Pencil, Trash2, Power, PowerOff, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BarraAcoes } from "@/components/ui/barra-acoes";
+import { BotaoExportar } from "@/components/ui/botao-exportar";
 import {
   Select,
   SelectContent,
@@ -271,6 +272,11 @@ function ProdutosListPage() {
           onDelete={deleteView}
         />
         <BarraAcoes.Espaco />
+        <BotaoExportar
+          titulo="Produtos"
+          colunas={orderedColumns}
+          obterLinhas={pagina.buscarTodas}
+        />
         {canIncluir && (
           <Button size="sm" onClick={() => navigate({ to: "/produtos/novo" })}>
             <Plus /> Novo produto

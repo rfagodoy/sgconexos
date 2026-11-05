@@ -3,6 +3,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Plus, Pencil, Trash2, Power, PowerOff, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BarraAcoes } from "@/components/ui/barra-acoes";
+import { BotaoExportar } from "@/components/ui/botao-exportar";
 import { Badge } from "@/components/ui/badge";
 import {
   Select,
@@ -244,6 +245,7 @@ function PessoasListPage() {
           onDelete={deleteView}
         />
         <BarraAcoes.Espaco />
+        <BotaoExportar titulo="Pessoas" colunas={orderedColumns} obterLinhas={pagina.buscarTodas} />
         {canIncluir && (
           <Button size="sm" onClick={() => navigate({ to: "/cadastros/pessoas/novo" })}>
             <Plus /> Nova pessoa

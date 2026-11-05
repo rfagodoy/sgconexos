@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "@/lib/toast";
 import type { Agregado, FilterValue } from "@/components/conexos/data-table";
-import type { ConsultaPagina, PaginaCadastro } from "@/lib/cadastros/pagina";
+import {
+  buscarTodasAsLinhas,
+  type ConsultaPagina,
+  type PaginaCadastro,
+} from "@/lib/cadastros/pagina";
 
 type ConsultaDaTabela = Omit<ConsultaPagina, "totalizadores">;
 
@@ -64,8 +68,15 @@ export function usePaginaServidor<R extends PaginaCadastro<unknown>>(
     setTotalizadores((atual) => (JSON.stringify(atual) === JSON.stringify(t) ? atual : t));
   }, []);
 
+  /** Exportação (1.4.13): todas as linhas da consulta que a tela está mostrando. */
+  const buscarTodas = useCallback(async (): Promise<R["rows"]> => {
+    if (!consulta) return [];
+    return buscarTodasAsLinhas((q) => buscarRef.current(q), consulta) as Promise<R["rows"]>;
+  }, [consulta]);
+
   return {
     resultado,
+    buscarTodas,
     /** `true` só até a PRIMEIRA página chegar — depois a tabela mostra o indicador sutil. */
     carregandoInicial: carregando && !resultado,
     carregando,
