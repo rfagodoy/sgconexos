@@ -1,6 +1,6 @@
 # Procedimento de Instalação Manual — Sistema de Gestão de Conexos
 
-**Servidor Windows + nginx como proxy reverso**
+**Servidor Windows + nginx (ou IIS) como proxy reverso**
 
 Este documento descreve a instalação **manual** do sistema, sem o assistente
 `setup.exe`. Todos os comandos estão explícitos e podem ser executados um a um.
@@ -37,6 +37,8 @@ Pontos que decorrem desse desenho e valem entender antes de começar:
   acesso e os logs do nginx.
 - **Dois serviços do Windows** serão criados: `SGConexos` (a aplicação) e
   `nginx` (o proxy). Ambos com início automático.
+- **Se a casa já publica sistemas pelo IIS**, ele pode ocupar o lugar do nginx:
+  siga a seção 4 normalmente e, no lugar da seção 5.1 a 5.5, a **seção 5.7**.
 
 ### Conteúdo do kit
 
@@ -46,6 +48,7 @@ Pontos que decorrem desse desenho e valem entender antes de começar:
 | `env.modelo` | Modelo do arquivo de configuração `.env` |
 | `nginx\` | Configurações do proxy reverso (HTTP e HTTPS) |
 | `nginx-bin\` | O nginx para Windows (zip oficial), para instalar sem internet |
+| `iis\` | `web.config` para publicar pelo **IIS** em vez do nginx (seção 5.7) |
 | `scripts\` | Scripts PowerShell de instalação, verificação, atualização e remoção |
 
 > **Nada aqui precisa de internet no servidor.** O Node.js e o nginx vêm
@@ -307,6 +310,84 @@ que a aplicação serve sem compressão. Não há risco de compressão dupla: as
 respostas dinâmicas já vêm comprimidas da aplicação, com `Content-Encoding`
 declarado, e o nginx não recomprime essas.
 
+### 5.7 Alternativa: publicar pelo IIS em vez do nginx
+
+Para quando a casa já padroniza a publicação de sistemas no **IIS**. O papel é o
+mesmo do nginx: atender as estações em 80/443, terminar o HTTPS e repassar para
+a aplicação em `127.0.0.1:3000`. **Use um ou outro, nunca os dois** na mesma
+porta. A seção 4 (aplicação e serviço) não muda.
+
+**1. Módulos do IIS** (uma vez por servidor, se ainda não houver):
+
+- **URL Rewrite 2.1**
+- **Application Request Routing (ARR) 3.0**
+
+Os dois são instaladores oficiais da Microsoft e não vêm no kit.
+
+**2. Configuração de nível de servidor** (prompt de Administrador). Estes
+ajustes não podem ficar no `web.config` do site:
+
+```bat
+REM Liga o proxy do ARR; timeout de 1 h; sem buffer de resposta; preserva o Host
+%windir%\system32\inetsrv\appcmd.exe set config -section:system.webServer/proxy /enabled:"True" /timeout:"01:00:00" /responseBufferLimit:"0" /preserveHostHeader:"True" /commit:apphost
+
+REM Autoriza o web.config a definir os cabeçalhos X-Forwarded-*
+%windir%\system32\inetsrv\appcmd.exe set config -section:system.webServer/rewrite/allowedServerVariables /+"[name='HTTP_X_FORWARDED_PROTO']" /commit:apphost
+%windir%\system32\inetsrv\appcmd.exe set config -section:system.webServer/rewrite/allowedServerVariables /+"[name='HTTP_X_FORWARDED_HOST']" /commit:apphost
+```
+
+> Se o ARR já é usado por outros sites, o `timeout` de 1 h e o
+> `responseBufferLimit` 0 passam a valer para eles também. Em geral não há
+> problema; se houver, a equipe pode restringir via `<proxy>` no
+> `applicationHost.config` com `<location path="<nome do site>">`.
+
+**3. Criar o site:**
+
+```powershell
+# Pasta própria e VAZIA para o site, só com o web.config do kit
+New-Item -ItemType Directory C:\inetpub\sgconexos -Force
+Copy-Item "$kit\iis\web.config" C:\inetpub\sgconexos\
+```
+
+No Gerenciador do IIS:
+
+- **Pool de aplicativos:** novo, com **Sem Código Gerenciado** (*No Managed Code*).
+- **Site:** pasta física `C:\inetpub\sgconexos`.
+- **Bindings:**
+  - `https`, porta `443`, host `conexos.empresa.com.br`, **Exigir SNI**
+    marcado, certificado do servidor;
+  - `http`, porta `80`, mesmo host (o `web.config` redireciona para HTTPS).
+
+> **Não aponte o site para a pasta da aplicação** (`C:\SGConexos`). Lá ficam o
+> `.env`, com a senha do banco, e os logs. Com a regra de proxy funcionando o
+> IIS não os entregaria, mas basta um módulo desinstalado ou uma regra
+> desligada para que passe a entregar.
+
+**4. Firewall:** a regra *World Wide Web Services (HTTP/HTTPS)* do Windows já
+cobre 80 e 443. A porta 3000 continua **sem** regra.
+
+**O que o `web.config` do kit faz,** em paralelo à tabela da seção 5.6:
+
+| Ajuste | Padrão do IIS | O que acontece sem o ajuste |
+|---|---|---|
+| `maxAllowedContentLength` 1 GB | ~28,6 MB | Importação grande cortada com **404.13** |
+| ARR `timeout` 1 h | 2 min | **502.3** no meio de importação, exportação ou consulta "Todos" |
+| ARR `responseBufferLimit` 0 e compressão dinâmica desligada | buffer de 4 MB, compressão ligada | O canal de avisos em tempo real (`text/event-stream`) fica retido no IIS e não chega ao navegador |
+| `HTTP_X_FORWARDED_PROTO` = `https` | não enviado | Cookie de sessão **sem `Secure`** em HTTPS — o mesmo risco da seção 5.6 |
+| `{UNENCODED_URL}` no repasse | URL decodificada | Caracteres como `%2F` e `+` chegam alterados à aplicação |
+| `httpErrors existingResponse="PassThrough"` | páginas do IIS | Mensagens de erro da aplicação trocadas por páginas genéricas do IIS |
+
+**Verificação:** o `scripts\3-verificar.ps1` foi escrito para o nginx e acusará
+falha no serviço e na configuração do nginx. Com IIS, confira à mão:
+
+```powershell
+Get-Service SGConexos                                            # Running / Automatic
+Invoke-WebRequest http://127.0.0.1:3000/health -UseBasicParsing  # 200 + versão
+Test-NetConnection <IP-do-servidor> -Port 3000                   # deve FALHAR
+Invoke-WebRequest https://conexos.empresa.com.br/health -UseBasicParsing   # 200
+Invoke-WebRequest http://conexos.empresa.com.br/ -UseBasicParsing -MaximumRedirection 0  # 301
+```
+
 ---
 
 ## 6. Verificação final
@@ -514,6 +595,10 @@ sistemas da casa); use `-RemoverNginx` para tirá-lo também.
 | `nginx -t` acusa erro no certificado | Caminho errado, barra invertida, ou arquivo sem a cadeia | Usar **barra normal** (`C:/nginx/conf/ssl/...`); conferir se o `.crt` traz certificado **e** cadeia (seção 5.2) |
 | `nginx` não inicia — porta 80 em uso | **IIS** ou outro serviço já ocupa a 80 (comum em Windows Server) | `netstat -ano \| findstr :80` para achar o processo. Parar o IIS (`iisreset /stop` + desabilitar o *World Wide Web Publishing Service*), ou usar outra porta no `listen` |
 | `nginx` não inicia depois de parar | Um `nginx.exe` órfão segurando a porta | `taskkill /F /IM nginx.exe` e iniciar o serviço de novo |
+| *(IIS)* **HTTP Error 404. The requested resource is not found**, com `Server: Microsoft-HTTPAPI/2.0` | Nenhum site do IIS tem binding para esse nome e porta: a requisição chega ao Windows, mas nenhum site a reclama | Conferir os bindings do site (seção 5.7): host exatamente igual ao DNS, `https` na 443 com SNI e certificado |
+| *(IIS)* Abre a página azul "IIS Windows Server" | O nome cai no *Default Web Site* | Falta o binding com host no site do SGConexos, ou o site está parado |
+| *(IIS)* **500.50** / "server variable not allowed" | `HTTP_X_FORWARDED_*` não autorizados | Rodar os comandos `allowedServerVariables` da seção 5.7 |
+| *(IIS)* **500.19** (seção `rewrite` desconhecida) ou **404.4** | URL Rewrite não instalado (500.19), ou ARR não instalado ou com o proxy desligado (404.4) | Instalar os módulos e rodar o `appcmd ... /proxy /enabled:"True"` da seção 5.7 |
 
 ### No uso
 
@@ -521,6 +606,8 @@ sistemas da casa); use `-RemoverNginx` para tirá-lo também.
 |---|---|---|
 | **413** ao importar planilha | `client_max_body_size` baixo no nginx | Confirmar `client_max_body_size 1024m;` no `conf\sgconexos.conf` e recarregar (`nginx -s reload`) |
 | **504** no meio de importação/exportação | Tempo limite do proxy baixo | Confirmar `proxy_read_timeout 3600s;` no `conf\sgconexos-comum.conf` |
+| *(IIS)* **404.13** ao importar planilha | `maxAllowedContentLength` baixo | Confirmar o `web.config` do kit na pasta do site |
+| *(IIS)* **502.3** no meio de importação/exportação | Timeout do ARR baixo | Rodar de novo o `appcmd ... /timeout:"01:00:00"` da seção 5.7 |
 | **502 Bad Gateway** | A aplicação está parada ou não escuta na porta esperada | `Get-Service SGConexos`; conferir `PORT` no `.env` **e** a porta do `upstream` no `sgconexos.conf` — têm de bater |
 | Sistema abre, mas o login não "gruda" | Cookie de sessão sendo descartado | Verificar se o nginx envia `X-Forwarded-Proto` (seção 5.6). Acessar sempre pelo mesmo endereço — trocar de nome DNS no meio invalida o cookie |
 | Navegador acusa certificado não confiável | Cadeia ausente no `.crt` | Concatenar certificado + cadeia num arquivo só (seção 5.2) |

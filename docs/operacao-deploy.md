@@ -87,9 +87,9 @@ npx tsx --env-file=.env scripts/verificar-autorizacao.ts
 - Abrir `http://localhost:3000/health` → deve responder `{"status":"ok","version":"..."}`.
 - Login funciona e a **versão** aparece no rodapé da barra lateral.
 
-## 4.4 Instalação atrás de proxy reverso (nginx)
+## 4.4 Instalação atrás de proxy reverso (nginx ou IIS)
 
-Quando a TI do cliente publica o sistema por **nginx** (HTTPS, nome DNS,
+Quando a TI do cliente publica o sistema por **nginx** ou **IIS** (HTTPS, nome DNS,
 padronização com os demais sistemas da casa), o caminho é o **kit de instalação
 manual**, não o `setup.exe`:
 
@@ -105,7 +105,8 @@ Dois pontos que valem para qualquer proxy à frente deste sistema:
 - **Quatro ajustes obrigatórios no proxy** — `client_max_body_size`,
   `proxy_read_timeout`, `proxy_buffering off` e `X-Forwarded-Proto`. Os três
   primeiros quebram importação/exportação; o quarto faz o cookie de sessão
-  perder a marca `Secure` em silêncio. Detalhes na seção 5.6 do procedimento.
+  perder a marca `Secure` em silêncio. Detalhes na seção 5.6 do procedimento
+  (nginx) e, para IIS, na 5.7 e em `installer/manual/iis/web.config`.
 
 ## 5. Rodar como Serviço do Windows (NSSM)
 

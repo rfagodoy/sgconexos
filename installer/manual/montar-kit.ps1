@@ -14,6 +14,7 @@
       app\        aplicacao buildada + node_modules + node.exe + nssm.exe + db\
       nginx\      configuracoes do proxy reverso
       nginx-bin\  nginx para Windows (zip oficial)
+      iis\        web.config, para quem publica pelo IIS em vez do nginx
       scripts\    1-instalar-app, 2-configurar-nginx, 3-verificar, atualizar, desinstalar
 #>
 param(
@@ -79,6 +80,7 @@ $envVazado = Join-Path $kit "app\.env"
 if (Test-Path $envVazado) { Remove-Item $envVazado -Force; Write-Host "  .env de teste removido do pacote" }
 
 Copy-Item (Join-Path $manual "nginx")   (Join-Path $kit "nginx")   -Recurse
+Copy-Item (Join-Path $manual "iis")     (Join-Path $kit "iis")     -Recurse
 Copy-Item (Join-Path $manual "scripts") (Join-Path $kit "scripts") -Recurse
 Copy-Item (Join-Path $manual "env.modelo") $kit
 foreach ($doc in @("PROCEDIMENTO-INSTALACAO.md", "PROCEDIMENTO-INSTALACAO.pdf")) {
@@ -99,7 +101,7 @@ $obrigatorios = @(
   "app\db\seed-config.sql",
   "app\conferir-cadastros.mjs", "app\backup-rotina.mjs",
   "nginx\sgconexos-comum.conf", "nginx\sgconexos-http.conf", "nginx\sgconexos-https.conf",
-  "nginx\nginx.conf.exemplo", "env.modelo",
+  "nginx\nginx.conf.exemplo", "iis\web.config", "env.modelo",
   "scripts\1-instalar-app.ps1", "scripts\2-configurar-nginx.ps1", "scripts\3-verificar.ps1",
   "scripts\atualizar-versao.ps1", "scripts\desinstalar.ps1",
   "PROCEDIMENTO-INSTALACAO.md"
