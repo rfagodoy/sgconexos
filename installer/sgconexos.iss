@@ -18,7 +18,7 @@
 
 #define AppName "SGConexos"
 #define AppNomeLongo "Sistema de Gestao de Conexos"
-#define AppVersion "1.4.10"
+#define AppVersion "1.4.11"
 #define AppPublisher "Record"
 #define ServiceName "SGConexos"
 
@@ -995,12 +995,12 @@ begin
   RbDireto := Radio(PagApp, 'Acesso direto pela rede, nesta porta', 56);
   Rotulo(PagApp,
     'O sistema atende a rede diretamente e a porta é liberada no firewall do Windows.', 74, 16);
-  RbNginx := Radio(PagApp, 'Atrás do nginx (proxy reverso)', 100);
+  RbNginx := Radio(PagApp, 'Atrás de proxy reverso já configurado (IIS ou nginx)', 100);
   Rotulo(PagApp,
-    'O usuário acessa pelo nginx (porta 80/443) e o nginx repassa para esta porta. Nesse ' +
-    'caso o sistema escuta somente em 127.0.0.1 e a porta NÃO é aberta no firewall — sem ' +
-    'isso é possível contornar o proxy e, com ele, o HTTPS e os registros de acesso. ' +
-    'A configuração do nginx é feita à parte, pelo kit manual.', 118, 60);
+    'O sistema escuta somente em 127.0.0.1 e a porta NÃO é aberta no firewall. ' +
+    'Para publicar pelo IIS com HTTPS, escolha "Acesso direto" agora e, depois de instalar, ' +
+    'rode iis\configurar-iis.ps1: ele configura o IIS, testa e só então fecha a porta ' +
+    '(Guia de Instalação, seção 5).', 118, 60);
   RbDireto.Checked := True;
   { Backup diário (1.2, issue #32). Marcado por padrão: o cliente que não quer
     desmarca; o que quer e não sabia que precisava fica protegido. }
@@ -1330,7 +1330,7 @@ begin
     S := S + 'Aplicação:' + NewLine;
     S := S + Space + 'porta HTTP: ' + PortaApp + ' (do .env atual)' + NewLine;
     if UsaNginx then
-      S := S + Space + 'atrás do nginx (escuta só em 127.0.0.1)' + NewLine
+      S := S + Space + 'atrás de proxy reverso (escuta só em 127.0.0.1)' + NewLine
     else
       S := S + Space + 'acesso direto pela rede' + NewLine;
     Result := S;
@@ -1355,7 +1355,7 @@ begin
   S := S + 'Aplicação:' + NewLine;
   S := S + Space + 'porta HTTP: ' + Trim(EdPortaApp.Text) + NewLine;
   if UsaNginx then begin
-    S := S + Space + 'atrás do nginx (escuta só em 127.0.0.1)' + NewLine;
+    S := S + Space + 'atrás de proxy reverso (escuta só em 127.0.0.1)' + NewLine;
     S := S + Space + 'a porta NÃO será aberta no firewall' + NewLine;
   end else begin
     S := S + Space + 'acesso direto pela rede' + NewLine;
