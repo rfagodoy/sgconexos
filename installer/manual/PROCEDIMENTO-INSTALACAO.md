@@ -85,7 +85,7 @@ importação de 200 mil linhas tem pico próximo de 460 MB.
 Toda a configuração do sistema vive num único arquivo. **Nada fica chumbado no
 código.**
 
-1. Copie o kit inteiro para o servidor, por exemplo em `C:\temp\sgconexos-manual-1.0.1\`.
+1. Copie o kit inteiro para o servidor, por exemplo em `C:\temp\sgconexos-manual-1.4.11\`.
 2. Copie `env.modelo` para `app\.env` (com o ponto na frente, **sem extensão**).
 3. Edite `app\.env` e preencha os dados do SQL Server.
 
@@ -118,7 +118,7 @@ Abra o **PowerShell como Administrador** e execute, ajustando os caminhos:
 
 ```powershell
 # 1. Copiar os arquivos para o destino definitivo
-$kit = "C:\temp\sgconexos-manual-1.0.1"
+$kit = "C:\temp\sgconexos-manual-1.4.11"
 $app = "C:\SGConexos"
 New-Item -ItemType Directory -Path $app -Force
 Copy-Item "$kit\app\*" $app -Recurse -Force
@@ -151,7 +151,7 @@ Invoke-WebRequest http://127.0.0.1:3000/health -UseBasicParsing
 ```
 
 O último comando deve responder algo como
-`{"status":"ok","version":"1.0.1","uptimeSeg":12,...}`.
+`{"status":"ok","version":"1.4.11","uptimeSeg":12,...}`.
 
 O passo 2 deixa o sistema **pronto para uso**, não apenas com as tabelas
 criadas. Ele popula os **cadastros básicos** — Funções, Situações de pagamento,
@@ -316,6 +316,19 @@ Para quando a casa já padroniza a publicação de sistemas no **IIS**. O papel 
 mesmo do nginx: atender as estações em 80/443, terminar o HTTPS e repassar para
 a aplicação em `127.0.0.1:3000`. **Use um ou outro, nunca os dois** na mesma
 porta. A seção 4 (aplicação e serviço) não muda.
+
+**Atalho equivalente (recomendado):** o script `iis\configurar-iis.ps1` faz
+os passos 1 a 4 abaixo, testa o acesso pelo IIS e só então confirma
+`HOST=127.0.0.1` e a porta 3000 fechada. PowerShell como Administrador:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File iis\configurar-iis.ps1 -Nome conexos.empresa.com.br
+```
+
+Com o certificado em arquivo, acrescente `-Pfx C:\temp\certificado.pfx` (o
+script pede a senha). `-Remover` desfaz. Os detalhes estão no *Guia de
+Instalação*, seção 5. Os passos manuais seguem abaixo para quem prefere
+fazer à mão.
 
 **1. Módulos do IIS** (uma vez por servidor, se ainda não houver):
 
@@ -633,7 +646,7 @@ Invoke-WebRequest https://<endereço>/health -UseBasicParsing
 
 ---
 
-## 13. Limitações conhecidas (versão 1.0)
+## 13. Limitações conhecidas
 
 Registradas aqui para não virarem surpresa em produção:
 
