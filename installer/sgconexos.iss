@@ -18,7 +18,7 @@
 
 #define AppName "SGConexos"
 #define AppNomeLongo "Sistema de Gestao de Conexos"
-#define AppVersion "1.4.11"
+#define AppVersion "1.4.12"
 #define AppPublisher "Record"
 #define ServiceName "SGConexos"
 
@@ -121,6 +121,9 @@ function GetDriveTypeW(lpRootPathName: String): Cardinal;
 var
   { --- instalação anterior detectada --- }
   AntAchou, AntServico, AntRodando, AntNginx: Boolean;
+  { A regra do firewall da porta do sistema existia antes desta instalação?
+    (1.4.12) Na atualização, ausente = a TI fechou a porta de propósito. }
+  AntRegraFw: Boolean;
   AntPasta, AntVersao, AntUninstall, AntTipo: String;
 
   { --- atualização --- }
@@ -511,6 +514,16 @@ end;
 {  Detecção da instalação anterior                                            }
 { ========================================================================== }
 
+{ "show rule" sai com 0 quando acha a regra e 1 quando não acha. }
+function RegraFirewallExiste(): Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\netsh.exe'),
+                 'advfirewall firewall show rule name="' + REGRA_FW + '"', '', SW_HIDE,
+                 ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
 procedure DetectarAnterior();
 var
   s: String;
@@ -519,6 +532,7 @@ begin
   AntServico := ServicoExiste(SERVICO);
   AntRodando := ServicoRodando(SERVICO);
   AntNginx := ServicoExiste('nginx');
+  AntRegraFw := RegraFirewallExiste;
 
   { 1. A pasta pelo próprio serviço — o NSSM guarda AppDirectory no registro.
        É a única pista que funciona para a instalação manual, que não cria
@@ -1331,8 +1345,11 @@ begin
     S := S + Space + 'porta HTTP: ' + PortaApp + ' (do .env atual)' + NewLine;
     if UsaNginx then
       S := S + Space + 'atrás de proxy reverso (escuta só em 127.0.0.1)' + NewLine
+    else if AntServico and not AntRegraFw then
+      S := S + Space + 'porta fechada no firewall pela TI (mantida fechada)' + NewLine
     else
       S := S + Space + 'acesso direto pela rede' + NewLine;
+    S := S + Space + 'confere o nginx deste servidor, se houver, ao final' + NewLine;
     Result := S;
     exit;
   end;
@@ -1754,6 +1771,13 @@ procedure ConfigurarFirewall();
 var
   Code: Integer;
 begin
+  { Atualização com a regra AUSENTE: a TI fechou a porta, em geral porque o
+    acesso passa por um proxy (nginx/IIS) e a porta direta contornaria o
+    HTTPS. Recriar a regra reabriria a porta em silêncio (1.4.12). }
+  if EhAtualizar and AntServico and (not AntRegraFw) and (not UsaNginx) then begin
+    Log('Firewall: a regra "' + REGRA_FW + '" não existia antes da atualização; a porta continua fechada.');
+    exit;
+  end;
   RemoverFirewall;
   { Atrás do nginx a porta do Node não é aberta de propósito: quem atende a
     rede é o proxy. }
@@ -1862,6 +1886,123 @@ begin
                        'pasta da instalação.', mbError, MB_OK, IDOK);
 end;
 
+{ ========================================================================== }
+{  Proxy (nginx) que publica o sistema - 1.4.12                               }
+{ ========================================================================== }
+
+{ Quem confere e ajusta é o proxy\nginx-sgconexos.ps1 (o mesmo que a TI pode
+  rodar à mão). Aqui só se chama, lê o resultado (CHAVE=VALOR) e pergunta. }
+
+function ValorDe(const Linhas: TArrayOfString; const Chave: String): String;
+var
+  i: Integer;
+begin
+  Result := '';
+  for i := 0 to GetArrayLength(Linhas) - 1 do
+    if Pos(Chave + '=', Linhas[i]) = 1 then begin
+      Result := Trim(Copy(Linhas[i], Length(Chave) + 2, MaxInt));
+      exit;
+    end;
+end;
+
+function RodarScriptNginx(const Modo: String; var Linhas: TArrayOfString): Boolean;
+var
+  Arq, Script: String;
+  Code: Integer;
+begin
+  Result := False;
+  SetArrayLength(Linhas, 0);
+  Script := ExpandConstant('{app}\proxy\nginx-sgconexos.ps1');
+  if not FileExists(Script) then exit;
+  Arq := ExpandConstant('{tmp}\nginx-' + Modo + '.txt');
+  DeleteFile(Arq);
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+              '-NoProfile -ExecutionPolicy Bypass -File "' + Script + '" -Modo ' + Modo +
+              ' -Saida "' + Arq + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then exit;
+  Result := LoadStringsFromFile(Arq, Linhas);
+end;
+
+function DescreverFaltas(const Codigos: String): String;
+var
+  c: String;
+begin
+  Result := '';
+  c := ',' + Codigos + ',';
+  if Pos(',CORPO,', c) > 0 then
+    Result := Result + '    • limite de envio (client_max_body_size 1024m): sem ele, a importação de ' +
+              'planilha acima de 1 MB é recusada (erro 413);' + #13#10;
+  if Pos(',TEMPO,', c) > 0 then
+    Result := Result + '    • tempo limite de 1 hora (proxy_read_timeout e proxy_send_timeout): sem ele, ' +
+              'importações e exportações longas são cortadas (erro 504);' + #13#10;
+  if Pos(',BUFFER,', c) > 0 then
+    Result := Result + '    • proxy_buffering off: sem ele, os avisos em tempo real ficam presos no nginx;' + #13#10;
+  if Pos(',PROTO,', c) > 0 then
+    Result := Result + '    • cabeçalho X-Forwarded-Proto: sem ele, o cookie de sessão sai sem a marca de ' +
+              'seguro em HTTPS;' + #13#10;
+  if Pos(',REDIR80,', c) > 0 then
+    Result := Result + '    • redirecionamento de http para https: hoje quem digita o endereço sem o "s" ' +
+              'não chega ao sistema.' + #13#10;
+end;
+
+procedure VerificarProxy();
+var
+  Linhas, Res: TArrayOfString;
+  Situacao, Faltas, Comando, Leia, Copias: String;
+begin
+  Comando := 'powershell -ExecutionPolicy Bypass -File "' +
+             ExpandConstant('{app}\proxy\nginx-sgconexos.ps1') + '"';
+  Leia := ExpandConstant('{app}\proxy\LEIA-ME-nginx.txt');
+  Status('Conferindo o nginx deste servidor...');
+  if not RodarScriptNginx('Verificar', Linhas) then begin
+    Log('nginx: a conferência não pôde ser feita.');
+    exit;
+  end;
+  Situacao := ValorDe(Linhas, 'STATUS');
+  Faltas := ValorDe(Linhas, 'FALTA');
+  Log('nginx: STATUS=' + Situacao + ' FALTA=' + Faltas);
+
+  if Situacao = 'FALTA' then begin
+    if ModoSilencioso then exit;  { sem ninguém para responder: não altera }
+    if MsgBox('O nginx deste servidor publica o sistema, mas a configuração dele não tem ' +
+              'ajustes que o sistema precisa:' + #13#10 + #13#10 +
+              DescreverFaltas(Faltas) + #13#10 +
+              'Arquivo: ' + ValorDe(Linhas, 'ARQUIVO') + #13#10 + #13#10 +
+              'Aplicar agora?' + #13#10 + #13#10 +
+              'O instalador guarda uma cópia de cada arquivo alterado, valida com "nginx -t" e ' +
+              'recarrega o nginx sem derrubar ninguém. Se algo falhar, os arquivos voltam como ' +
+              'estavam. Os outros sites do nginx não são alterados.',
+              mbConfirmation, MB_YESNO) = IDYES then begin
+      Status('Ajustando o nginx...');
+      if RodarScriptNginx('Aplicar', Res) and (ValorDe(Res, 'STATUS') = 'APLICADO') then begin
+        Copias := ValorDe(Res, 'BACKUP');
+        StringChangeEx(Copias, ';', #13#10, True);
+        MsgBox('Ajustes aplicados no nginx e recarregados.' + #13#10 + #13#10 +
+               'Cópia dos arquivos originais:' + #13#10 + Copias, mbInformation, MB_OK);
+      end else
+        MsgBox('Não foi possível ajustar o nginx automaticamente. Nada foi alterado.' + #13#10 + #13#10 +
+               ValorDe(Res, 'DETALHE') + #13#10 + #13#10 +
+               'Os ajustes estão descritos em:' + #13#10 + Leia, mbError, MB_OK);
+    end else
+      MsgBox('Nada foi alterado no nginx.' + #13#10 + #13#10 +
+             'Os ajustes estão descritos em:' + #13#10 + Leia + #13#10 + #13#10 +
+             'Para aplicá-los depois, num PowerShell como Administrador:' + #13#10 +
+             Comando + ' -Modo Aplicar', mbInformation, MB_OK);
+    exit;
+  end;
+
+  { Nenhum nginx local publica o sistema, mas a TI fechou a porta direta: o
+    acesso passa por um proxy em OUTRO servidor, que daqui não dá para ver. }
+  if ((Situacao = 'SEM_NGINX') or (Situacao = 'NAO_PUBLICA')) and EhAtualizar and AntServico and
+     (not AntRegraFw) and (not UsaNginx) then
+    SuppressibleMsgBox('O acesso a este sistema parece passar por um proxy (nginx ou IIS) em ' +
+                       'outro servidor, que o instalador não consegue conferir.' + #13#10 + #13#10 +
+                       'Peça à TI que confira os ajustes que o sistema precisa, descritos em:' + #13#10 +
+                       Leia + #13#10 + #13#10 +
+                       'Para testar pelo endereço, de qualquer computador:' + #13#10 +
+                       Comando + ' -Modo Testar -Url https://<endereço do sistema>',
+                       mbInformation, MB_OK, IDOK);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then begin
@@ -1877,6 +2018,7 @@ begin
     ConfigurarFirewall;
     ConfigurarServico;
     ConfigurarBackup;
+    if InstalacaoOk then VerificarProxy;
   end;
 end;
 

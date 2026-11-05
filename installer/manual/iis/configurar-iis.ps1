@@ -398,7 +398,18 @@ function TestarIIS([string]$esquema) {
     return @{ Codigo = [int]$linhas[-1]; Corpo = (($linhas | Select-Object -SkipLast 1) -join "`n") }
   }
   try {
-    [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+    # Regra compilada: no PowerShell 5.1 um scriptblock como callback roda numa
+    # thread sem runspace e derruba a conexao. O teste e no proprio servidor,
+    # logo apos instalar o certificado, que pode ainda nao ser confiavel aqui.
+    if (-not ("SgAceitaCertificado" -as [type])) {
+      Add-Type -TypeDefinition @"
+using System.Net;
+public static class SgAceitaCertificado {
+  public static void Ligar() { ServicePointManager.ServerCertificateValidationCallback = delegate { return true; }; }
+}
+"@
+    }
+    [SgAceitaCertificado]::Ligar()
     $r = Invoke-WebRequest "${esquema}://$Nome$caminho" -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 20 -ErrorAction Stop
     return @{ Codigo = [int]$r.StatusCode; Corpo = $r.Content }
   } catch {
