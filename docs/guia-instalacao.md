@@ -352,6 +352,7 @@ O serviço, a regra de firewall, a tarefa de backup e os arquivos são removidos
 
 | O que aparece | O que fazer |
 |---|---|
+| **AADSTS900971** (No reply address provided) | O registro do aplicativo no Entra ID está sem endereço de retorno. Em **Autenticação › Adicionar uma plataforma › Web**, cadastre `https://<nome>/auth/sso/callback` (seção 6.1). O botão Testar provedor não acusa este caso |
 | **AADSTS50011** (endereço de resposta não corresponde) | O URI de redirecionamento do registro no Entra ID precisa ser exatamente `https://<nome>/auth/sso/callback` |
 | **AADSTS7000215** (segredo inválido) | Foi colada a coluna "ID do segredo" no lugar de **Valor**, ou o segredo venceu. Gere outro (seção 6.1, passo 2) e cole em Configurações |
 | "A conta ... não está cadastrada neste sistema" | Cadastre a pessoa com o **Login de rede** igual à conta Microsoft completa (seção 6.2) |
