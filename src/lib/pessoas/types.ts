@@ -7,6 +7,9 @@ export const TIPO_CADASTRO_LABEL: Record<TipoCadastro, string> = {
   PJ_BRASILEIRA: "Pessoa Jurídica Brasileira",
 };
 
+/** Só pessoa física: participante e herdeiro (1.4.13). */
+export const TIPOS_PESSOA_FISICA: readonly TipoCadastro[] = ["PF_BRASILEIRA", "PF_ESTRANGEIRA"];
+
 export const TIPO_CADASTRO_BADGE: Record<TipoCadastro, string> = {
   PF_ESTRANGEIRA: "PF Estrangeira",
   PF_BRASILEIRA: "PF Brasileira",

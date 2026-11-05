@@ -52,6 +52,8 @@ import {
   restaurarConexosExcluidos,
 } from "@/lib/conexos/actions";
 import { listarPessoasParaEscolha } from "@/lib/conexos/edicao-cadastros-actions";
+import type { PessoaParaEscolha } from "@/lib/conexos/edicao-cadastros";
+import { TIPOS_PESSOA_FISICA } from "@/lib/pessoas/types";
 import { lerConflito } from "@/lib/conexos/conflito";
 import { usePresenca } from "@/lib/conexos/use-presenca";
 import { CartaoImportacao } from "@/components/conexos/cartao-importacao";
@@ -499,6 +501,20 @@ function pessoaColumnDefs(
 
 // ─── COMPONENTE PRINCIPAL ────────────────────────────────────────────────────
 
+/**
+ * Opções de pessoa para a lista da célula. O rótulo é o NOME, que é o que a
+ * célula mostra; só quando dois cadastros têm o mesmo nome o documento entra no
+ * rótulo, para a escolha não ser às cegas.
+ */
+function opcoesDePessoas(pessoas: readonly PessoaParaEscolha[]) {
+  const vezes = new Map<string, number>();
+  for (const p of pessoas) vezes.set(p.nome, (vezes.get(p.nome) ?? 0) + 1);
+  return pessoas.map((p) => ({
+    value: p.id,
+    label: (vezes.get(p.nome) ?? 0) > 1 ? `${p.nome} · ${p.documento || p.id}` : p.nome,
+  }));
+}
+
 function ConexosPage() {
   const { has, doPerfil } = usePermissions();
   const { user } = useAuth();
@@ -515,9 +531,7 @@ function ConexosPage() {
   // Pessoas para escolher Cliente / Contratada / Interveniente — e, desde a
   // 1.3.0, o Participante (troca só no conexo) — na célula. Carregada só para
   // quem pode editar — são ~2 mil nomes.
-  const [pessoasEscolha, setPessoasEscolha] = useState<
-    { id: string; nome: string; documento: string }[]
-  >([]);
+  const [pessoasEscolha, setPessoasEscolha] = useState<PessoaParaEscolha[]>([]);
   useEffect(() => {
     if (!canEditar) return;
     let vivo = true;
@@ -530,19 +544,14 @@ function ConexosPage() {
       vivo = false;
     };
   }, [canEditar]);
-  /**
-   * Opções de pessoa para a lista da célula. O rótulo é o NOME, que é o que a
-   * célula mostra; só quando dois cadastros têm o mesmo nome o documento entra
-   * no rótulo, para a escolha não ser às cegas.
-   */
-  const opcoesPessoa = useMemo(() => {
-    const vezes = new Map<string, number>();
-    for (const p of pessoasEscolha) vezes.set(p.nome, (vezes.get(p.nome) ?? 0) + 1);
-    return pessoasEscolha.map((p) => ({
-      value: p.id,
-      label: (vezes.get(p.nome) ?? 0) > 1 ? `${p.nome} · ${p.documento || p.id}` : p.nome,
-    }));
-  }, [pessoasEscolha]);
+  const opcoesPessoa = useMemo(() => opcoesDePessoas(pessoasEscolha), [pessoasEscolha]);
+  // A célula Participante só oferece pessoa física (1.4.13). As partes do
+  // contrato (Cliente, Contratada, Interveniente) continuam com a lista toda.
+  const opcoesParticipante = useMemo(
+    () =>
+      opcoesDePessoas(pessoasEscolha.filter((p) => TIPOS_PESSOA_FISICA.includes(p.tipoCadastro))),
+    [pessoasEscolha],
+  );
 
   /**
    * Edição colaborativa: quem está na grade e em que célula.
@@ -595,6 +604,8 @@ function ConexosPage() {
 
   // Diálogos
   const [rateioFor, setRateioFor] = useState<Conexo | null>(null);
+  /** Conexo que originou o rateio recém-gerado: é o aviso de excluí-lo. */
+  const [origemDoRateio, setOrigemDoRateio] = useState<string | null>(null);
   // Troca do participante (1.3.0): pela célula ou pela seleção.
   const [pedidoTroca, setPedidoTroca] = useState<PedidoTroca | null>(null);
   // O diálogo segue a densidade que o usuário escolheu na grade (1.4.1).
@@ -1148,6 +1159,13 @@ function ConexosPage() {
         accessor: (r) => r.contratada,
         width: 200,
         ...edicaoParte,
+        // O favorecido do rateio é da linha (1.4.13): trocá-lo não mexe no contrato.
+        ...(podeEditarContrato
+          ? {
+              avisoEdicao:
+                "Troca a pessoa no contrato — vale para todos os conexos do contrato. Em linha de rateio entre herdeiros, vale só para a linha.",
+            }
+          : {}),
       },
       // O cadastro da contratada vem pendurado nela. Existia uma segunda
       // coluna, "Empresa contratada", que carregava esses mesmos documentos por
@@ -1274,7 +1292,7 @@ function ConexosPage() {
         ...(canEditar
           ? {
               editable: true,
-              editOptions: opcoesPessoa,
+              editOptions: opcoesParticipante,
               foraDoDesfazer: true,
               avisoEdicao:
                 "Escolher outra pessoa troca o participante só deste conexo (o sistema pede o motivo)." +
@@ -1303,6 +1321,7 @@ function ConexosPage() {
                           nome: texto,
                           conexoIds: [rowId],
                           tipoInicial: "PF_BRASILEIRA",
+                          tiposPermitidos: TIPOS_PESSOA_FISICA,
                           depois: "Ao salvar, a troca do participante abre já com ela.",
                         }),
                     },
@@ -1806,6 +1825,7 @@ function ConexosPage() {
     podeEditarContrato,
     canEditar,
     opcoesPessoa,
+    opcoesParticipante,
     podeIncluirPessoa,
   ]);
 
@@ -3085,6 +3105,9 @@ function ConexosPage() {
    */
   const concluirRateio = async (original: Conexo, novosIds: string[]) => {
     setRateioFor(null);
+    // A linha de origem continua na grade e continuaria sendo paga: o aviso exige
+    // um OK (1.4.13). A exclusão é da pessoa, como decidido na 1.4.11.
+    setOrigemDoRateio(original.id);
     const assinaturas = await assinaturaConexos({ data: { ids: novosIds } });
     const acao: AcaoDesfazivel = {
       tipo: "inclusao",
@@ -3875,6 +3898,21 @@ function ConexosPage() {
         onClose={() => setRateioFor(null)}
         onConcluido={concluirRateio}
       />
+      <AlertDialog open={!!origemDoRateio} onOpenChange={(o) => !o && setOrigemDoRateio(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Rateio gerado</AlertDialogTitle>
+            <AlertDialogDescription>
+              Não esqueça de excluir o conexo <strong>{origemDoRateio}</strong>, a linha que
+              originou o rateio. Enquanto ele existir, o valor aparece em duplicidade: na linha
+              original e nas linhas dos herdeiros.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogAction>Entendi</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <TrocarParticipanteDialog
         pedido={pedidoTroca}
@@ -3889,6 +3927,7 @@ function ConexosPage() {
                   nome: "",
                   conexoIds,
                   tipoInicial: "PF_BRASILEIRA",
+                  tiposPermitidos: TIPOS_PESSOA_FISICA,
                   depois: "Ao salvar, a troca do participante volta já com ela.",
                 });
               }
@@ -3904,7 +3943,12 @@ function ConexosPage() {
           // A lista da célula ganha a pessoa nova, e a troca abre com ela.
           setPessoasEscolha((l) => [
             ...l,
-            { id: p.id, nome: p.nome, documento: p.cpf || p.cnpj || p.numeroIdentificacao || "" },
+            {
+              id: p.id,
+              nome: p.nome,
+              documento: p.cpf || p.cnpj || p.numeroIdentificacao || "",
+              tipoCadastro: p.tipoCadastro,
+            },
           ]);
           if (conexoIds.length) setPedidoTroca({ conexoIds, pessoaId: p.id, pessoaNome: p.nome });
         }}

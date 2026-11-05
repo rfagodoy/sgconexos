@@ -2,7 +2,16 @@ import { z } from "zod";
 import { cnpjStrip, cnpjIsValid } from "./cnpj";
 import { isValidCPF, isValidCelular, isValidFixo } from "./validators";
 
-const baseFields = {
+/**
+ * Campos que podem ficar vazios (1.4.13): na inclusão de herdeiro, e na edição
+ * de um cadastro em que já estão vazios. Preenchidos, valem as mesmas regras.
+ */
+export interface CamposOpcionais {
+  codigoSap?: boolean;
+  email?: boolean;
+}
+
+const baseFields = (opcionais: CamposOpcionais) => ({
   nome: z
     .string()
     .trim()
@@ -11,15 +20,15 @@ const baseFields = {
   codigoSap: z
     .string()
     .trim()
-    .min(1, "Código SAP é obrigatório")
-    .max(10, "Máximo 10 caracteres")
-    .regex(/^\d+$/, "Código SAP deve conter apenas números"),
+    .refine((v) => !!opcionais.codigoSap || v.length > 0, "Código SAP é obrigatório")
+    .refine((v) => v.length <= 10, "Máximo 10 caracteres")
+    .refine((v) => v === "" || /^\d+$/.test(v), "Código SAP deve conter apenas números"),
   email: z
     .string()
     .trim()
-    .min(1, "E-mail é obrigatório")
-    .max(75, "Máximo 75 caracteres")
-    .refine((v) => v.includes("@"), "E-mail deve conter @"),
+    .refine((v) => !!opcionais.email || v.length > 0, "E-mail é obrigatório")
+    .refine((v) => v.length <= 75, "Máximo 75 caracteres")
+    .refine((v) => v === "" || v.includes("@"), "E-mail deve conter @"),
   telefonesCelular: z
     .array(z.string())
     .transform((arr) => arr.map((s) => s.trim()).filter(Boolean))
@@ -29,7 +38,7 @@ const baseFields = {
     .transform((arr) => arr.map((s) => s.trim()).filter(Boolean))
     .refine((arr) => arr.every(isValidFixo), "Telefones fixos devem ter formato (XX) XXXX-XXXX"),
   status: z.enum(["ATIVO", "INATIVO"]),
-};
+});
 
 // ── campos exclusivos de Pessoa Física ───────────────────────────────────────
 const pfFields = {
@@ -46,47 +55,52 @@ const pfFields = {
 };
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const pessoaSchema = z.discriminatedUnion("tipoCadastro", [
-  // ── Pessoa Física Brasileira ──────────────────────────────────────────────
-  z.object({
-    tipoCadastro: z.literal("PF_BRASILEIRA"),
-    cpf: z.string().min(1, "CPF é obrigatório").refine(isValidCPF, "CPF inválido"),
-    ...pfFields,
-    ...baseFields,
-  }),
+export function criarPessoaSchema(opcionais: CamposOpcionais = {}) {
+  const base = baseFields(opcionais);
+  return z.discriminatedUnion("tipoCadastro", [
+    // ── Pessoa Física Brasileira ──────────────────────────────────────────────
+    z.object({
+      tipoCadastro: z.literal("PF_BRASILEIRA"),
+      cpf: z.string().min(1, "CPF é obrigatório").refine(isValidCPF, "CPF inválido"),
+      ...pfFields,
+      ...base,
+    }),
 
-  // ── Pessoa Jurídica Brasileira ────────────────────────────────────────────
-  z.object({
-    tipoCadastro: z.literal("PJ_BRASILEIRA"),
-    cnpj: z
-      .string()
-      .min(1, "CNPJ é obrigatório")
-      .transform((v) => cnpjStrip(v))
-      .refine((v) => v.length === 14, "CNPJ deve ter 14 caracteres")
-      .refine((v) => cnpjIsValid(v), "CNPJ inválido"),
-    ...baseFields,
-  }),
+    // ── Pessoa Jurídica Brasileira ────────────────────────────────────────────
+    z.object({
+      tipoCadastro: z.literal("PJ_BRASILEIRA"),
+      cnpj: z
+        .string()
+        .min(1, "CNPJ é obrigatório")
+        .transform((v) => cnpjStrip(v))
+        .refine((v) => v.length === 14, "CNPJ deve ter 14 caracteres")
+        .refine((v) => cnpjIsValid(v), "CNPJ inválido"),
+      ...base,
+    }),
 
-  // ── Pessoa Física Estrangeira ─────────────────────────────────────────────
-  z.object({
-    tipoCadastro: z.literal("PF_ESTRANGEIRA"),
-    numeroIdentificacao: z
-      .string()
-      .trim()
-      .min(1, "Número de identificação é obrigatório")
-      .max(15, "Máximo 15 caracteres"),
-    ...pfFields,
-    ...baseFields,
-  }),
+    // ── Pessoa Física Estrangeira ─────────────────────────────────────────────
+    z.object({
+      tipoCadastro: z.literal("PF_ESTRANGEIRA"),
+      numeroIdentificacao: z
+        .string()
+        .trim()
+        .min(1, "Número de identificação é obrigatório")
+        .max(15, "Máximo 15 caracteres"),
+      ...pfFields,
+      ...base,
+    }),
 
-  // ── Pessoa Jurídica Estrangeira ───────────────────────────────────────────
-  z.object({
-    tipoCadastro: z.literal("PJ_ESTRANGEIRA"),
-    numeroIdentificacao: z
-      .string()
-      .trim()
-      .min(1, "Número de identificação é obrigatório")
-      .max(15, "Máximo 15 caracteres"),
-    ...baseFields,
-  }),
-]);
+    // ── Pessoa Jurídica Estrangeira ───────────────────────────────────────────
+    z.object({
+      tipoCadastro: z.literal("PJ_ESTRANGEIRA"),
+      numeroIdentificacao: z
+        .string()
+        .trim()
+        .min(1, "Número de identificação é obrigatório")
+        .max(15, "Máximo 15 caracteres"),
+      ...base,
+    }),
+  ]);
+}
+
+export const pessoaSchema = criarPessoaSchema();

@@ -18,6 +18,7 @@ import { validarRateio } from "@/lib/conexos/rateio";
 import { pessoasByIds } from "@/lib/pessoas/actions";
 import { situacoesPagamentoStore } from "@/lib/lookups/stores";
 import { toast } from "@/lib/toast";
+import { TIPOS_PESSOA_FISICA } from "@/lib/pessoas/types";
 import type { Conexo } from "@/lib/conexos/types";
 
 /**
@@ -39,10 +40,10 @@ interface HerdeiroDraft {
 const LINHAS_INICIAIS: HerdeiroDraft[] = [{ percentual: 50 }, { percentual: 50 }];
 
 /**
- * Rateio para herdeiros (1.4.11). Cada herdeiro é uma PESSOA do cadastro (ou
- * cadastrada aqui mesmo) e vira o Participante da linha nova; os valores do
- * conexo são divididos pelo percentual dele. As regras ficam em `rateio.ts` e
- * o servidor confere de novo.
+ * Rateio para herdeiros (1.4.11). Cada herdeiro é uma PESSOA FÍSICA do cadastro
+ * (ou cadastrada aqui mesmo) e vira o favorecido da linha nova, que mantém o
+ * Participante (1.4.13); os valores do conexo são divididos pelo percentual
+ * dele. As regras ficam em `rateio.ts` e o servidor confere de novo.
  */
 export function RateioHerdeirosDialog({
   conexo,
@@ -114,8 +115,9 @@ export function RateioHerdeirosDialog({
             <DialogTitle>Rateio para herdeiros</DialogTitle>
             <DialogDescription>
               Conexo {conexo?.id}
-              {nomeOriginal ? ` — ${nomeOriginal}` : ""}. Cada herdeiro gera um conexo novo, em nome
-              dele, com os valores divididos pelo percentual. O conexo original não muda.
+              {nomeOriginal ? ` — ${nomeOriginal}` : ""}. Cada herdeiro gera um conexo novo, como
+              Contratado e/ou favorecido, com os valores divididos pelo percentual. O Participante
+              continua o mesmo. O conexo original não muda: exclua-o depois de gerar o rateio.
             </DialogDescription>
           </DialogHeader>
 
@@ -136,6 +138,7 @@ export function RateioHerdeirosDialog({
                           value={l.pessoaId ?? ""}
                           onChange={(v) => mudar(i, { pessoaId: v === "" ? undefined : v })}
                           placeholder="Buscar no cadastro"
+                          tipos={TIPOS_PESSOA_FISICA}
                         />
                       </div>
                       <Button
@@ -216,7 +219,8 @@ export function RateioHerdeirosDialog({
             : {
                 nome: "",
                 tipoInicial: "PF_BRASILEIRA",
-                falecidoInicial: nomeOriginal,
+                tiposPermitidos: TIPOS_PESSOA_FISICA,
+                sapEmailOpcionais: true,
                 depois: "Depois, a pessoa entra como herdeira no rateio.",
               }
         }
