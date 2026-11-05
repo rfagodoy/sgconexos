@@ -124,6 +124,26 @@ function comValoresExatos(c: Conexo): Conexo {
   return out as unknown as Conexo;
 }
 
+/**
+ * Campos de usuário (`custom_fields`) que a cópia NÃO leva — são do pagamento
+ * da linha original, como o Número AP e a Data de Solicitação nativos.
+ */
+const CAMPOS_USUARIO_NAO_COPIADOS = ["id_data_de_solicitacao", "id_numero_ap"];
+
+function semCamposNaoCopiados(cf: Conexo["customFields"]): Conexo["customFields"] {
+  if (!cf) return cf;
+  const out = { ...cf };
+  for (const k of CAMPOS_USUARIO_NAO_COPIADOS) delete out[k];
+  return out;
+}
+
+/**
+ * Colar como novas linhas. Copia o conexo, MENOS o que é do pagamento e da
+ * atualização da linha original (pedido do cliente): Situação (e com
+ * ela o D.C. Pagos, que é calculado), Data de Solicitação, Número AP, Data
+ * Base - Atualização, Variação, Venda Bruta, Deduções, Taxa de Conversão e os
+ * campos de usuário ID_:Data de Solicitação e ID_:Número AP.
+ */
 export async function duplicarConexos(originais: Conexo[]): Promise<Conexo[]> {
   if (!originais.length) return [];
   const now = new Date().toISOString();
@@ -139,6 +159,12 @@ export async function duplicarConexos(originais: Conexo[]): Promise<Conexo[]> {
     valorPago: undefined,
     numeroAP: undefined,
     dataSolicitacao: undefined,
+    dataBaseAtualizacao: undefined,
+    variacao: undefined,
+    vendaBruta: undefined,
+    deducoes: undefined,
+    taxaConversao: undefined,
+    customFields: semCamposNaoCopiados(original.customFields),
   }));
   await upsertConexosBatch({ data: novos.map(comValoresExatos) });
   pushAudit({
