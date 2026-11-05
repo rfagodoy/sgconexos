@@ -27,7 +27,7 @@ const RESUMO_ZERO: DashboardResumo = {
   dcAberto: 0,
   totalContratos: 0,
   totalProdutos: 0,
-  totalPessoas: 0,
+  totalParticipantes: 0,
 };
 
 export const Route = createFileRoute("/_app/")({
@@ -218,8 +218,8 @@ function InicioPage() {
           />
           <StatCard
             href="/cadastros/pessoas"
-            label="Pessoas"
-            value={loading ? "—" : data.totalPessoas.toLocaleString("pt-BR")}
+            label="Participantes"
+            value={loading ? "—" : data.totalParticipantes.toLocaleString("pt-BR")}
             icon={Users}
             accent="slate"
             loading={loading}
