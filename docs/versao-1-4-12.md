@@ -14,7 +14,7 @@
 
 A soma de verificação SHA-256 do instalador está publicada na página da versão, junto com o arquivo.
 
-Esta versão muda só o **instalador**, para os servidores em que o sistema é publicado por um proxy (nginx ou IIS). As telas e os cálculos do sistema não mudam: a 1.4.12 tem tudo o que a 1.4.11 trouxe.
+Esta versão muda só o **instalador**: ele passa a cuidar dos servidores em que o sistema é publicado por um proxy (nginx ou IIS) e ganha a opção de redefinir a senha do `admin`. As telas e os cálculos do sistema não mudam: a 1.4.12 tem tudo o que a 1.4.11 trouxe.
 
 ---
 
@@ -45,6 +45,19 @@ Ao final de cada instalação ou atualização, o instalador procura um **nginx 
 
 O mesmo script pode ser usado à mão pela TI, na pasta do sistema (proxy\nginx-sgconexos.ps1). Ele tem três modos: Verificar, Aplicar e Testar. O modo Testar confere, pelo endereço, um nginx em outro servidor. As instruções e um exemplo pronto estão em proxy\LEIA-ME-nginx.txt. O Guia de Instalação ganhou a seção 5.7 sobre isso.
 
+### Redefinir a senha do admin
+
+Na atualização, uma tela nova, **Conta de administração**, traz a opção **Redefinir a senha do admin para a inicial (admin123*)**, **desmarcada** por padrão. Ela serve para quando ninguém sabe mais a senha da conta `admin`. Com o login pela conta Microsoft ligado, essa é a única conta que entra por usuário e senha.
+
+Marcando a opção, o instalador:
+
+- volta a senha para `admin123*` e exige a troca no próximo acesso;
+- reativa a conta e devolve a ela o perfil Administrador do sistema;
+- levanta o bloqueio por tentativas erradas;
+- desconecta quem estiver usando a conta.
+
+Como a senha inicial é conhecida (está no Guia de Instalação), a opção nunca é aplicada sozinha. Depois da instalação, entre logo com o `admin` e defina a senha nova. Para quem instalou pelo kit manual, o mesmo pode ser feito na pasta da aplicação com `node.exe redefinir-senha-admin.mjs`.
+
 ### Correção no script do IIS
 
 No configurar-iis.ps1, o teste do acesso pelo IIS em servidores sem o curl.exe falhava sempre, por uma limitação do PowerShell 5.1. Ele foi corrigido.
@@ -56,6 +69,7 @@ No configurar-iis.ps1, o teste do acesso pelo IIS em servidores sem o curl.exe f
 - Nenhuma tabela muda e nenhum valor gravado é alterado.
 - A configuração da instalação (.env) é mantida como está.
 - O nginx só é alterado se quem estiver instalando responder **Sim** à pergunta do instalador.
+- A senha do `admin` só muda se a opção **Redefinir a senha do admin** for marcada.
 
 ---
 
@@ -64,7 +78,7 @@ No configurar-iis.ps1, o teste do acesso pelo IIS em servidores sem o curl.exe f
 1. Copie o arquivo sgconexos-setup-1.4.12.exe para o servidor.
 2. **Confirme que nenhuma importação está em andamento** (Administração › Importação: "Nenhuma importação em andamento").
 3. Execute o instalador como administrador. O Windows exibirá o aviso do SmartScreen, porque o arquivo não é assinado. Escolha "Mais informações" e depois "Executar assim mesmo".
-4. Deixe marcado "Atualizar a instalação existente" e siga o assistente.
+4. Deixe marcado "Atualizar a instalação existente" e siga o assistente. Na tela "Conta de administração", marque a opção só se ninguém souber a senha do `admin`.
 5. Se aparecer a pergunta sobre o nginx, leia o que falta e responda. Em caso de dúvida, responda **Não** e passe as instruções à TI.
 6. Confirme, ao final, que o rodapé do sistema exibe "Versão 1.4.12".
 
@@ -89,5 +103,6 @@ No configurar-iis.ps1, o teste do acesso pelo IIS em servidores sem o curl.exe f
     - com a recarga falhando: os arquivos voltaram idênticos aos originais.
 - O modo Testar foi conferido contra o ambiente de homologação. Ele apontou o limite de envio (413) e a falta do redirecionamento, os mesmos problemas encontrados à mão.
 - Rodar o ajuste uma segunda vez não altera nada.
-- O instalador foi gerado e a pasta proxy, com o script e as instruções, é instalada junto com o sistema.
-- A pergunta do instalador e a regra do firewall ainda não foram exercitadas num servidor real; a primeira atualização recomendada é a de homologação.
+- Redefinição da senha do admin, no banco de desenvolvimento: partindo de um `admin` desativado, bloqueado por tentativas e com uma sessão aberta, a senha passou a ser `admin123*`, com a troca exigida, a conta ficou ativa com o perfil Administrador do sistema, sem bloqueio e sem sessões abertas. O `admin` local foi devolvido ao estado anterior depois do teste.
+- O instalador foi gerado e a pasta proxy, com o script e as instruções, é instalada junto com o sistema, assim como o redefinir-senha-admin.mjs.
+- A pergunta sobre o nginx, a regra do firewall e a tela Conta de administração ainda não foram exercitadas num servidor real; a primeira atualização recomendada é a de homologação.

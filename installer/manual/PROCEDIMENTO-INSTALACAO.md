@@ -628,7 +628,7 @@ sistemas da casa); use `-RemoverNginx` para tirá-lo também.
 | "Muitas tentativas de acesso" | 5 senhas erradas seguidas no mesmo login | Aguardar 15 minutos, ou reiniciar o serviço (a contagem é em memória) |
 | Cálculo divergente depois de importar | Colunas materializadas desatualizadas | Acionar o suporte: há uma verificação (`check:rf007`) e um recálculo próprios |
 | Importação travada em "Aplicando" | Queda no meio da aplicação da carga | O status fica `ERRO_APLICACAO`. Usar o **"Desfazer"** da carga na tela de Auditoria — **não** reimportar |
-| Esqueceram a senha do administrador | — | Contatar o suporte para redefinição |
+| Esqueceram a senha do administrador | — | Na pasta da aplicação, como Administrador: `.\node.exe redefinir-senha-admin.mjs`. A senha do `admin` volta a `admin123*`, com troca exigida no próximo acesso |
 
 ### Diagnóstico rápido: de quem é o problema?
 

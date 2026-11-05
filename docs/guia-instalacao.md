@@ -91,6 +91,7 @@ Com o banco criado pelo DBA, no instalador você vai escolher **"Já existe — 
 |---|---|
 | Bem-vindo | **Avançar**. |
 | Instalação existente | Só aparece se o sistema já estiver instalado. Nesse caso, siga a seção 7. |
+| Conta de administração | Só aparece junto com a anterior. Deixe desmarcado (seção 7, passo 4). |
 | Pasta de destino | Deixe a pasta padrão, `C:\Program Files\SGConexos`. Precisa ser um disco local, não de rede. |
 | Banco de dados — Onde está | **Nesta mesma máquina** ou **Em outro servidor da rede**. |
 | Banco de dados — Endereço | Nome ou IP do servidor do SQL. Escolha **Instância padrão, na porta** `1433`, ou **Instância nomeada** e digite o nome (ex.: `SQLEXPRESS`). Deixe marcado **Aceitar o certificado do servidor sem validar**. |
@@ -290,7 +291,9 @@ A conta `admin` entra pelo link **Entrar com a conta de administração do siste
 
 1. Confirme que **ninguém está importando planilha** no momento.
 2. Copie o `setup.exe` da versão nova para o servidor e execute-o **como administrador**.
-3. Na tela **Instalação existente**, deixe marcado **Atualizar a instalação existente** e avance até **Instalar**.
+3. Na tela **Instalação existente**, deixe marcado **Atualizar a instalação existente** e avance.
+4. Na tela **Conta de administração**, deixe **desmarcado**, a menos que ninguém saiba mais a senha do `admin`. Marcando, a senha volta a `admin123*`: a conta é reativada, o bloqueio por tentativas é levantado e o sistema exige a troca no próximo acesso. Como essa senha é conhecida, entre logo com o `admin` depois da instalação e defina a nova.
+5. Avance até **Instalar**.
 
 O instalador não pergunta nada sobre o banco: ele reaproveita a configuração atual. Antes de alterar o banco, ele faz um **backup automático**, aplica as atualizações e reinicia o serviço. Se o serviço não subir na versão nova, ele oferece voltar à versão anterior.
 
@@ -393,7 +396,7 @@ O serviço, a regra de firewall, a tarefa de backup e os arquivos são removidos
 | Página em branco ou "Failed to fetch dynamically imported module" depois de atualizar | Recarregue com **Ctrl+F5** |
 | "Muitas tentativas de acesso" | 5 senhas erradas seguidas: aguarde 15 minutos |
 | "O banco de dados está sem espaço para gravar" | Seção 8, último parágrafo |
-| Esqueceram a senha do `admin` | Contate o suporte |
+| Esqueceram a senha do `admin` | Rode o instalador da versão instalada (ou de uma mais nova) e, na tela **Conta de administração**, marque **Redefinir a senha do admin**. A senha volta a `admin123*` e a troca é exigida no próximo acesso. Veja a seção 7 |
 
 ---
 
