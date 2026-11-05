@@ -2,7 +2,7 @@
 
 Este guia leva o sistema do zero até o uso, num servidor Windows. Siga as seções na ordem. Cada passo diz o que fazer e o que você deve ver ao final. Se o que aparecer for diferente, a seção 11 (Problemas comuns) diz o que fazer.
 
-> Válido a partir da versão 1.4.11. Público: equipe de TI, com acesso de Administrador ao servidor.
+> Válido a partir da versão 1.4.11 (seção 5.7: 1.4.12). Público: equipe de TI, com acesso de Administrador ao servidor.
 
 | Etapa | Seção | Obrigatória? | Tempo |
 |---|---|---|---|
@@ -82,7 +82,7 @@ Com o banco criado pelo DBA, no instalador você vai escolher **"Já existe — 
 
 ## 2. Instalar o sistema
 
-1. Copie o arquivo **`sgconexos-setup-1.4.11.exe`** para o servidor.
+1. Copie o arquivo **`sgconexos-setup-1.4.12.exe`** para o servidor.
 2. Clique nele com o botão direito e escolha **Executar como administrador**.
 3. Se aparecer o aviso azul do **Windows SmartScreen** ("O Windows protegeu o computador"), clique em **Mais informações** e depois em **Executar assim mesmo**. O aviso aparece porque o instalador não tem assinatura digital.
 4. Siga as telas do assistente:
@@ -91,6 +91,7 @@ Com o banco criado pelo DBA, no instalador você vai escolher **"Já existe — 
 |---|---|
 | Bem-vindo | **Avançar**. |
 | Instalação existente | Só aparece se o sistema já estiver instalado. Nesse caso, siga a seção 7. |
+| Conta de administração | Só aparece junto com a anterior. Deixe desmarcado (seção 7, passo 4). |
 | Pasta de destino | Deixe a pasta padrão, `C:\Program Files\SGConexos`. Precisa ser um disco local, não de rede. |
 | Banco de dados — Onde está | **Nesta mesma máquina** ou **Em outro servidor da rede**. |
 | Banco de dados — Endereço | Nome ou IP do servidor do SQL. Escolha **Instância padrão, na porta** `1433`, ou **Instância nomeada** e digite o nome (ex.: `SQLEXPRESS`). Deixe marcado **Aceitar o certificado do servidor sem validar**. |
@@ -108,7 +109,7 @@ Durante a instalação, o assistente cria as tabelas do banco, registra o servi�
 
 ## 3. Conferir e fazer o primeiro acesso
 
-1. No próprio servidor, abra `http://localhost:3000`. Deve aparecer a **tela de login**, com a versão **1.4.11** no rodapé.
+1. No próprio servidor, abra `http://localhost:3000`. Deve aparecer a **tela de login**, com a versão **1.4.12** no rodapé.
 2. Entre com o usuário inicial: usuário `admin`, senha `admin123*`.
 3. O sistema pede uma **senha nova**. Escolha uma senha forte e guarde-a em local seguro.
 
@@ -202,7 +203,21 @@ Depois rode o script acrescentando `-PastaInstaladores C:\temp\iis`.
 - **Nome novo:** rode de novo com o `-Nome` novo. O nome antigo deixa de funcionar.
 - **Desfazer:** rode com `-Remover` no lugar de `-Nome ...`. O site é removido e o sistema volta a ser acessado por `http://<servidor>:3000`.
 
-> Instalações com **nginx** em vez do IIS usam o kit manual (veja o Anexo).
+### 5.7 Quando a publicação é pelo nginx
+
+Se a TI já publica o sistema por um **nginx**, **não rode** o `configurar-iis.ps1`: as portas 80 e 443 já estão com o nginx. O nginx precisa dos mesmos ajustes que o script faz no IIS. Sem eles, a importação de planilha acima de 1 MB é recusada (erro 413) e operações longas são cortadas (erro 504).
+
+- **nginx no mesmo servidor do sistema:** o instalador confere a configuração dele ao final de cada instalação ou atualização. Se faltar algum ajuste, ele mostra o que falta e pergunta se deve aplicar. Com **Sim**, ele guarda uma cópia dos arquivos, aplica os ajustes, valida com `nginx -t` e recarrega o nginx sem derrubar ninguém. Se algo falhar, os arquivos voltam como estavam.
+- **nginx em outro servidor:** o instalador não tem acesso a ele. A TI confere de qualquer computador, pelo endereço:
+
+```powershell
+cd "C:\Program Files\SGConexos"
+powershell -ExecutionPolicy Bypass -File .\proxy\nginx-sgconexos.ps1 -Modo Testar -Url https://sgconexos.empresa.com.br
+```
+
+Os ajustes, com um exemplo pronto, estão em `C:\Program Files\SGConexos\proxy\LEIA-ME-nginx.txt`. Para conferir ou aplicar à mão no nginx do mesmo servidor, use o mesmo script com `-Modo Verificar` ou `-Modo Aplicar`.
+
+> Instalações sem o `setup.exe` usam o kit manual (veja o Anexo).
 
 ---
 
@@ -276,11 +291,16 @@ A conta `admin` entra pelo link **Entrar com a conta de administração do siste
 
 1. Confirme que **ninguém está importando planilha** no momento.
 2. Copie o `setup.exe` da versão nova para o servidor e execute-o **como administrador**.
-3. Na tela **Instalação existente**, deixe marcado **Atualizar a instalação existente** e avance até **Instalar**.
+3. Na tela **Instalação existente**, deixe marcado **Atualizar a instalação existente** e avance.
+4. Na tela **Conta de administração**, deixe **desmarcado**, a menos que ninguém saiba mais a senha do `admin`. Marcando, a senha volta a `admin123*`: a conta é reativada, o bloqueio por tentativas é levantado e o sistema exige a troca no próximo acesso. Como essa senha é conhecida, entre logo com o `admin` depois da instalação e defina a nova.
+5. Avance até **Instalar**.
 
 O instalador não pergunta nada sobre o banco: ele reaproveita a configuração atual. Antes de alterar o banco, ele faz um **backup automático**, aplica as atualizações e reinicia o serviço. Se o serviço não subir na versão nova, ele oferece voltar à versão anterior.
 
-A publicação pelo IIS (seção 5) e o login Microsoft (seção 6) **continuam como estavam**: não é preciso refazer.
+A publicação pelo IIS ou pelo nginx (seção 5) e o login Microsoft (seção 6) **continuam como estavam**: não é preciso refazer. Em particular:
+
+- **Porta 3000:** se a TI a fechou no firewall, a atualização a mantém fechada.
+- **nginx no mesmo servidor:** ao final, o instalador confere a configuração dele e, se faltar algum ajuste, pergunta se deve aplicar (seção 5.7).
 
 Depois de atualizar, peça aos usuários que recarreguem a página com **Ctrl+F5**.
 
@@ -348,6 +368,15 @@ O serviço, a regra de firewall, a tarefa de backup e os arquivos são removidos
 | Página azul "IIS Windows Server" | O acesso caiu no site padrão do IIS. Confira o nome digitado; rode o script de novo |
 | **404.13** ao importar planilha, ou **502.3** no meio de uma importação | Configuração do IIS alterada depois do script. Rode o script de novo |
 
+### No nginx (seção 5.7)
+
+| O que aparece | O que fazer |
+|---|---|
+| **413 Request Entity Too Large** ao importar planilha | Falta `client_max_body_size 1024m` no nginx. Rode `proxy\nginx-sgconexos.ps1 -Modo Aplicar` no servidor do nginx, ou peça à TI os ajustes de `proxy\LEIA-ME-nginx.txt` |
+| **504 Gateway Time-out** no meio de importação ou exportação | Falta o tempo limite de 1 hora (`proxy_read_timeout 3600s`). Mesma solução da linha acima |
+| Página "Welcome to nginx!" ao abrir o endereço sem o "s" | Falta o redirecionamento de http para https. Mesma solução |
+| "Não foi possível ajustar o nginx automaticamente" | O instalador não alterou nada. A mensagem diz o motivo: em geral, um bloco escrito numa linha só. A TI aplica à mão os ajustes de `proxy\LEIA-ME-nginx.txt` |
+
 ### No login Microsoft (seção 6)
 
 | O que aparece | O que fazer |
@@ -367,7 +396,7 @@ O serviço, a regra de firewall, a tarefa de backup e os arquivos são removidos
 | Página em branco ou "Failed to fetch dynamically imported module" depois de atualizar | Recarregue com **Ctrl+F5** |
 | "Muitas tentativas de acesso" | 5 senhas erradas seguidas: aguarde 15 minutos |
 | "O banco de dados está sem espaço para gravar" | Seção 8, último parágrafo |
-| Esqueceram a senha do `admin` | Contate o suporte |
+| Esqueceram a senha do `admin` | Rode o instalador da versão instalada (ou de uma mais nova) e, na tela **Conta de administração**, marque **Redefinir a senha do admin**. A senha volta a `admin123*` e a troca é exigida no próximo acesso. Veja a seção 7 |
 
 ---
 

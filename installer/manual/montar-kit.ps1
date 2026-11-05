@@ -101,7 +101,7 @@ $obrigatorios = @(
   "app\db\seed-config.sql",
   "app\conferir-cadastros.mjs", "app\backup-rotina.mjs",
   "nginx\sgconexos-comum.conf", "nginx\sgconexos-http.conf", "nginx\sgconexos-https.conf",
-  "nginx\nginx.conf.exemplo", "iis\web.config", "iis\configurar-iis.ps1", "env.modelo",
+  "nginx\nginx.conf.exemplo", "iis\web.config", "iis\configurar-iis.ps1", "app\proxy\nginx-sgconexos.ps1", "env.modelo",
   "scripts\1-instalar-app.ps1", "scripts\2-configurar-nginx.ps1", "scripts\3-verificar.ps1",
   "scripts\atualizar-versao.ps1", "scripts\desinstalar.ps1",
   "PROCEDIMENTO-INSTALACAO.md"

@@ -68,9 +68,13 @@ Copy-Item (Join-Path $raiz "package.json")     $payload
 Copy-Item (Join-Path $inst "db-setup.mjs")     $payload
 Copy-Item (Join-Path $inst "conferir-cadastros.mjs") $payload
 Copy-Item (Join-Path $inst "backup-rotina.mjs") $payload
+Copy-Item (Join-Path $inst "redefinir-senha-admin.mjs") $payload
 # Publicacao pelo IIS (1.4.11): web.config + configurar-iis.ps1. O setup.exe
 # instala em <pasta>\iis\ e o Guia de Instalacao manda rodar o script de la.
 Copy-Item (Join-Path $inst "manual\iis") (Join-Path $payload "iis") -Recurse
+# Conferencia/ajuste do nginx que publica o sistema (1.4.12). O setup.exe roda
+# proxy\nginx-sgconexos.ps1 ao final; a TI pode rodar a mao.
+Copy-Item (Join-Path $inst "proxy") (Join-Path $payload "proxy") -Recurse
 Copy-Item $nodeExe (Join-Path $payload "node.exe")
 Copy-Item $nssmExe $payload
 # Banco: init.sql + migrations (db-setup.mjs procura em db\)

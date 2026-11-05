@@ -1,0 +1,137 @@
+/**
+ * Volta a senha da conta "admin" para a inicial, admin123* (1.4.12).
+ *
+ *   node.exe redefinir-senha-admin.mjs
+ *
+ * Roda na pasta da instalação (lê o .env ao lado). Quem chama é o setup.exe,
+ * quando a pessoa marca "Redefinir a senha do admin" na atualização; nunca
+ * acontece sozinho, porque a senha inicial está no Guia de Instalação e no
+ * código — é pública.
+ *
+ * Numa transação:
+ *   - senha = admin123*, com a TROCA exigida no próximo acesso;
+ *   - conta reativada e com o perfil Administrador do sistema (é a conta de
+ *     emergência: com o login Microsoft ligado, a única que entra por senha);
+ *   - bloqueio por tentativas erradas levantado;
+ *   - sessões abertas da conta encerradas (quem estava dentro como admin sai).
+ * Se a conta "admin" não existir, ela é criada assim.
+ */
+import { readFileSync, existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
+
+const aqui = dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+const sql = require("mssql");
+const bcrypt = require("bcryptjs");
+
+const LOGIN = "admin";
+const SENHA_INICIAL = "admin123*";
+const PERFIL_ADMIN = "system-admin";
+
+function carregarEnv() {
+  for (const cand of [join(aqui, ".env"), join(aqui, "..", ".env")]) {
+    if (!existsSync(cand)) continue;
+    for (const linha of readFileSync(cand, "utf8").split("\n")) {
+      const t = linha.trim();
+      if (!t || t.startsWith("#")) continue;
+      const i = t.indexOf("=");
+      if (i === -1) continue;
+      const k = t.slice(0, i).trim();
+      let v = t.slice(i + 1).trim();
+      if (v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1);
+      if (!(k in process.env)) process.env[k] = v;
+    }
+    break;
+  }
+}
+
+async function main() {
+  carregarEnv();
+  const e = process.env;
+  if (!e.SQLSERVER_DATABASE) throw new Error("SQLSERVER_DATABASE não definida (verifique o .env).");
+  const pool = await new sql.ConnectionPool({
+    server: e.SQLSERVER_HOST || "localhost",
+    port: e.SQLSERVER_PORT ? Number(e.SQLSERVER_PORT) : 1433,
+    user: e.SQLSERVER_USER,
+    password: e.SQLSERVER_PASSWORD,
+    database: e.SQLSERVER_DATABASE,
+    options: {
+      encrypt: e.SQLSERVER_ENCRYPT ? e.SQLSERVER_ENCRYPT !== "false" : true,
+      trustServerCertificate: e.SQLSERVER_TRUST_CERT ? e.SQLSERVER_TRUST_CERT !== "false" : true,
+      ...(e.SQLSERVER_INSTANCE ? { instanceName: e.SQLSERVER_INSTANCE } : {}),
+      enableArithAbort: true,
+    },
+  }).connect();
+
+  try {
+    const hash = await bcrypt.hash(SENHA_INICIAL, 12);
+    const agora = new Date();
+    const tx = new sql.Transaction(pool);
+    await tx.begin();
+    try {
+      const req = () => new sql.Request(tx);
+      const perfil = await req()
+        .input("p", sql.NVarChar, PERFIL_ADMIN)
+        .query("select id from access_profiles where id = @p");
+      if (!perfil.recordset.length) {
+        throw new Error(`o perfil "${PERFIL_ADMIN}" não existe no banco.`);
+      }
+      const atual = await req()
+        .input("l", sql.NVarChar, LOGIN)
+        .query("select id from managed_users where login = @l");
+      let id;
+      if (atual.recordset.length) {
+        id = atual.recordset[0].id;
+        await req()
+          .input("id", sql.NVarChar, id)
+          .input("h", sql.NVarChar, hash)
+          .input("p", sql.NVarChar, PERFIL_ADMIN)
+          .input("a", sql.DateTimeOffset, agora)
+          .query(
+            `update managed_users
+                set password_hash = @h, must_change_password = 1, active = 1,
+                    profile_id = @p, updated_at = @a
+              where id = @id`,
+          );
+      } else {
+        id = randomUUID();
+        await req()
+          .input("id", sql.NVarChar, id)
+          .input("l", sql.NVarChar, LOGIN)
+          .input("h", sql.NVarChar, hash)
+          .input("p", sql.NVarChar, PERFIL_ADMIN)
+          .input("a", sql.DateTimeOffset, agora)
+          .query(
+            `insert into managed_users
+               (id, name, email, login, password_hash, profile_id, active, ad_sync,
+                must_change_password, created_at, updated_at)
+             values (@id, N'Administrador', N'', @l, @h, @p, 1, 0, 1, @a, @a)`,
+          );
+      }
+      await req()
+        .input("l", sql.NVarChar, LOGIN)
+        .query("delete from login_bloqueios where login = @l");
+      const sessoes = await req()
+        .input("id", sql.NVarChar, id)
+        .query("delete from sessions where user_id = @id");
+      await tx.commit();
+      console.log(
+        `OK: senha da conta "${LOGIN}" redefinida para a inicial; a troca será exigida no ` +
+          `próximo acesso. Sessões encerradas: ${sessoes.rowsAffected[0] ?? 0}.`,
+      );
+    } catch (err) {
+      await tx.rollback().catch(() => {});
+      throw err;
+    }
+  } finally {
+    await pool.close();
+  }
+}
+
+main().catch((err) => {
+  console.error(`ERRO: não foi possível redefinir a senha do admin: ${err.message ?? err}`);
+  process.exit(1);
+});

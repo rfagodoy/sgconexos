@@ -1,0 +1,62 @@
+﻿SGConexos atrás do nginx — ajustes obrigatórios
+================================================
+
+O nginx que publica o SGConexos precisa destes ajustes. Sem eles o sistema
+abre normalmente, mas falha em operações específicas, sem mensagem clara.
+
+  Ajuste                                     Sem ele
+  -----------------------------------------  ---------------------------------------------
+  client_max_body_size 1024m;                a importação de planilha acima de 1 MB é
+                                             recusada (erro 413)
+  proxy_read_timeout 3600s;                  importação, exportação e a consulta "Todos"
+  proxy_send_timeout 3600s;                  são cortadas no meio (erro 504)
+  proxy_buffering off;                       os avisos em tempo real ficam presos no nginx
+  proxy_request_buffering off;
+  proxy_set_header X-Forwarded-Proto $scheme;  o cookie de sessão sai sem a marca de seguro
+                                             em HTTPS (nada aparece na tela)
+  redirecionamento da porta 80 para https    quem digita o endereço sem o "s" não chega ao
+                                             sistema
+
+Exemplo, no bloco que publica o SGConexos (troque o nome e a porta, se for outra):
+
+    server {
+        listen 443 ssl;
+        server_name sgconexos.empresa.com.br;
+        # ... certificado ...
+
+        location / {
+            proxy_pass http://127.0.0.1:3000;
+            proxy_set_header Host              $host;
+            proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            client_max_body_size    1024m;
+            proxy_read_timeout      3600s;
+            proxy_send_timeout      3600s;
+            proxy_buffering         off;
+            proxy_request_buffering off;
+        }
+    }
+
+    server {
+        listen 80;
+        server_name sgconexos.empresa.com.br;
+        return 301 https://$host$request_uri;
+    }
+
+Atenção: proxy_set_header não soma entre níveis. Se a location definir algum,
+os do bloco server/http deixam de valer nela — por isso todos ficam juntos.
+
+Depois de alterar:  nginx -t   (valida)   e   nginx -s reload   (aplica sem derrubar).
+
+CONFERIR E AJUSTAR AUTOMATICAMENTE
+----------------------------------
+Na pasta do SGConexos, num PowerShell como Administrador:
+
+  nginx neste servidor — confere e mostra o que falta:
+    powershell -ExecutionPolicy Bypass -File proxy\nginx-sgconexos.ps1
+
+  nginx neste servidor — aplica o que falta (com cópia, nginx -t e volta atrás se falhar):
+    powershell -ExecutionPolicy Bypass -File proxy\nginx-sgconexos.ps1 -Modo Aplicar
+
+  nginx em outro servidor — testa pelo endereço, de qualquer computador:
+    powershell -ExecutionPolicy Bypass -File proxy\nginx-sgconexos.ps1 -Modo Testar -Url https://sgconexos.empresa.com.br
