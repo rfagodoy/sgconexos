@@ -58,13 +58,13 @@ Com o banco criado pelo DBA, no instalador você vai escolher **"Já existe — 
 ### 1.3 Para publicar com HTTPS (seção 5)
 
 - [ ] Um **nome** para o sistema no DNS interno, apontando para este servidor. Exemplo: `sgconexos.empresa.com.br`. Para conferir, numa estação, `ping sgconexos.empresa.com.br` deve responder com o IP do servidor.
-- [ ] Um **certificado** que sirva para esse nome. Pode ser um certificado coringa, como `*.empresa.com.br`. Tenha o arquivo **.pfx** e a senha dele, ou deixe o certificado já importado no servidor, em *Certificados (Computador local) › Pessoal*.
+- [ ] Um **certificado** que sirva para esse nome. Pode ser um certificado coringa, como `*.empresa.com.br`. Tenha o arquivo **.pfx** e a senha dele, ou deixe o certificado já importado no servidor, em **Certificados (Computador local) › Pessoal**.
 - [ ] **Internet** no servidor durante a configuração, para baixar dois complementos gratuitos do IIS. Sem internet, veja a seção 5.5.
 
 ### 1.4 Para o login com a conta Microsoft (seção 6)
 
 - [ ] A seção 5 concluída: a Microsoft só aceita o login com endereço **https**.
-- [ ] Alguém com permissão para **registrar aplicativos** no Microsoft Entra ID da empresa (por exemplo, o papel *Administrador de Aplicativos*).
+- [ ] Alguém com permissão para **registrar aplicativos** no Microsoft Entra ID da empresa (por exemplo, o papel **Administrador de Aplicativos**).
 
 ### 1.5 Resumo do que ter em mãos
 
@@ -109,12 +109,7 @@ Durante a instalação, o assistente cria as tabelas do banco, registra o servi�
 ## 3. Conferir e fazer o primeiro acesso
 
 1. No próprio servidor, abra `http://localhost:3000`. Deve aparecer a **tela de login**, com a versão **1.4.11** no rodapé.
-2. Entre com o usuário inicial:
-
-| Usuário | Senha |
-|---|---|
-| `admin` | `admin123*` |
-
+2. Entre com o usuário inicial: usuário `admin`, senha `admin123*`.
 3. O sistema pede uma **senha nova**. Escolha uma senha forte e guarde-a em local seguro.
 
 > A conta `admin` é a **conta de emergência**: mesmo com o login Microsoft ligado (seção 6), ela continua entrando com usuário e senha. Não a desative e não perca a senha.
@@ -151,7 +146,7 @@ Ao final desta seção, os usuários entram por `https://sgconexos.empresa.com.b
 
 ### 5.2 Rodar o script
 
-Abra o **PowerShell como Administrador** (menu Iniciar, digite *PowerShell*, botão direito, **Executar como administrador**) e rode os dois comandos abaixo, trocando o nome pelo do seu sistema.
+Abra o **PowerShell como Administrador** (menu Iniciar, digite PowerShell, botão direito, **Executar como administrador**) e rode os dois comandos abaixo, trocando o nome pelo do seu sistema.
 
 Se o certificado **já está importado** no servidor:
 
@@ -221,8 +216,7 @@ Nos exemplos abaixo, troque `sgconexos.empresa.com.br` pelo nome do seu sistema.
 
 Quem tem permissão no Entra ID da empresa faz estes passos em `https://portal.azure.com`:
 
-1. Abra **Microsoft Entra ID › Registros de aplicativo › Novo registro**.
-2. Preencha:
+Abra **Microsoft Entra ID › Registros de aplicativo › Novo registro** e preencha:
 
 | Campo | Valor |
 |---|---|
@@ -231,10 +225,12 @@ Quem tem permissão no Entra ID da empresa faz estes passos em `https://portal.a
 | URI de Redirecionamento — plataforma | **Web** |
 | URI de Redirecionamento — endereço | `https://sgconexos.empresa.com.br/auth/sso/callback` |
 
-3. Clique em **Registrar**. Na página que abre, anote o **ID do aplicativo (cliente)** e o **ID do diretório (locatário)**.
-4. Abra **Certificados e segredos › Novo segredo do cliente**, escolha a validade (por exemplo, 24 meses) e clique em **Adicionar**. Copie a coluna **Valor**, não a coluna "ID do segredo". O valor só aparece agora.
-5. Anote a **data de vencimento** do segredo. Quando ele vencer, ninguém entra pela conta Microsoft (só a conta `admin`) até um segredo novo ser gerado e colado no sistema (seção 6.3).
-6. *(Opcional, para definir o perfil pelo grupo da pessoa)* Abra **Configuração de token › Adicionar declaração de grupos**, marque **Grupos de segurança** e clique em **Adicionar**. Para cada grupo que vai usar, anote o **ID do objeto** dele, que fica em **Microsoft Entra ID › Grupos**.
+Depois:
+
+1. Clique em **Registrar**. Na página que abre, anote o **ID do aplicativo (cliente)** e o **ID do diretório (locatário)**.
+2. Abra **Certificados e segredos › Novo segredo do cliente**, escolha a validade (por exemplo, 24 meses) e clique em **Adicionar**. Copie a coluna **Valor**, não a coluna "ID do segredo". O valor só aparece agora.
+3. Anote a **data de vencimento** do segredo. Quando ele vencer, ninguém entra pela conta Microsoft (só a conta `admin`) até um segredo novo ser gerado e colado no sistema (seção 6.3).
+4. **Opcional, para definir o perfil pelo grupo da pessoa:** abra **Configuração de token › Adicionar declaração de grupos**, marque **Grupos de segurança** e clique em **Adicionar**. Para cada grupo que vai usar, anote o **ID do objeto** dele, que fica em **Microsoft Entra ID › Grupos**.
 
 As permissões de API que já vêm no registro (`User.Read`) bastam. Se a política da empresa pedir, clique em **Permissões de API › Conceder consentimento do administrador**.
 
@@ -357,10 +353,10 @@ O serviço, a regra de firewall, a tarefa de backup e os arquivos são removidos
 | O que aparece | O que fazer |
 |---|---|
 | **AADSTS50011** (endereço de resposta não corresponde) | O URI de redirecionamento do registro no Entra ID precisa ser exatamente `https://<nome>/auth/sso/callback` |
-| **AADSTS7000215** (segredo inválido) | Foi colada a coluna "ID do segredo" no lugar de **Valor**, ou o segredo venceu. Gere outro (seção 6.1, passo 4) e cole em Configurações |
+| **AADSTS7000215** (segredo inválido) | Foi colada a coluna "ID do segredo" no lugar de **Valor**, ou o segredo venceu. Gere outro (seção 6.1, passo 2) e cole em Configurações |
 | "A conta ... não está cadastrada neste sistema" | Cadastre a pessoa com o **Login de rede** igual à conta Microsoft completa (seção 6.2) |
 | "A conta ... está inativa neste sistema" | Reative o usuário em **Administração › Usuários** |
-| O perfil não é o do grupo | O claim de grupos não foi adicionado (seção 6.1, passo 6), ou o mapeamento usa o nome do grupo em vez do **ID do objeto** |
+| O perfil não é o do grupo | O claim de grupos não foi adicionado (seção 6.1, passo 4), ou o mapeamento usa o nome do grupo em vez do **ID do objeto** |
 | O provedor está fora ou ninguém consegue entrar | Entre com a conta `admin`, pelo link **Entrar com a conta de administração do sistema**, e corrija ou desligue o login da empresa em Configurações |
 
 ### No uso
