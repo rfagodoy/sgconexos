@@ -111,7 +111,9 @@ async function main() {
              values (@id, N'Administrador', N'', @l, @h, @p, 1, 0, 1, @a, @a)`,
           );
       }
-      await req().input("l", sql.NVarChar, LOGIN).query("delete from login_bloqueios where login = @l");
+      await req()
+        .input("l", sql.NVarChar, LOGIN)
+        .query("delete from login_bloqueios where login = @l");
       const sessoes = await req()
         .input("id", sql.NVarChar, id)
         .query("delete from sessions where user_id = @id");
