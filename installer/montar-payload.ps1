@@ -68,6 +68,7 @@ Copy-Item (Join-Path $raiz "package.json")     $payload
 Copy-Item (Join-Path $inst "db-setup.mjs")     $payload
 Copy-Item (Join-Path $inst "conferir-cadastros.mjs") $payload
 Copy-Item (Join-Path $inst "backup-rotina.mjs") $payload
+Copy-Item (Join-Path $inst "redefinir-senha-admin.mjs") $payload
 # Publicacao pelo IIS (1.4.11): web.config + configurar-iis.ps1. O setup.exe
 # instala em <pasta>\iis\ e o Guia de Instalacao manda rodar o script de la.
 Copy-Item (Join-Path $inst "manual\iis") (Join-Path $payload "iis") -Recurse

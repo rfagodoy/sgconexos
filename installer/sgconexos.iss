@@ -145,6 +145,11 @@ var
 
   { --- páginas --- }
   PagAnterior: TWizardPage;
+  { Redefinir a senha do admin na atualização (1.4.12). Desmarcada por padrão:
+    a senha inicial é pública (Guia de Instalação), então só volta a ela
+    quando alguém pede, no servidor, como administrador. }
+  PagAdmin: TWizardPage;
+  ChkSenhaAdmin: TNewCheckBox;
   RbAtualizar, RbLimpo: TNewRadioButton;
 
   LblDiscos: TNewStaticText;
@@ -883,6 +888,30 @@ begin
     'no SQL Server. O nginx, se existir, também é preservado.', 226, 32);
   RbAtualizar.Checked := True;
 
+  { --- Conta admin (1.4.12) ------------------------------------------------- }
+  PagAdmin := CreateCustomPage(PagAnterior.ID,
+    'Conta de administração',
+    'Senha da conta "admin"');
+  Rotulo(PagAdmin,
+    'Use esta opção se ninguém souber mais a senha da conta "admin", a conta de ' +
+    'administração do sistema. Com o login pela conta Microsoft ligado, ela é a única ' +
+    'que entra por usuário e senha.', 0, 44);
+  ChkSenhaAdmin := TNewCheckBox.Create(WizardForm);
+  ChkSenhaAdmin.Parent := PagAdmin.Surface;
+  ChkSenhaAdmin.Left := 0;
+  ChkSenhaAdmin.Top := ScaleY(56);
+  ChkSenhaAdmin.Width := PagAdmin.SurfaceWidth;
+  ChkSenhaAdmin.Caption := 'Redefinir a senha do admin para a inicial (admin123*)';
+  ChkSenhaAdmin.Checked := False;
+  Rotulo(PagAdmin,
+    'Marcando, a conta "admin" volta à senha admin123*, é reativada, perde o bloqueio por ' +
+    'tentativas erradas e quem estiver conectado com ela sai do sistema. No próximo acesso, ' +
+    'o sistema exige a troca da senha.', 84, 44);
+  Rotulo(PagAdmin,
+    'ATENÇÃO: a senha inicial é conhecida (está no Guia de Instalação). Depois de instalar, ' +
+    'entre logo com o admin e defina a senha nova. Deixe desmarcado se a senha atual é ' +
+    'conhecida.', 136, 44);
+
   { --- Pasta de instalação: lista de discos ------------------------------- }
   LblDiscos := TNewStaticText.Create(WizardForm);
   LblDiscos.Parent := WizardForm.SelectDirPage;
@@ -1082,6 +1111,11 @@ begin
   Result := False;
 
   if PageID = PagAnterior.ID then begin
+    Result := not AntAchou;
+    exit;
+  end;
+  { Instalação nova cria o admin com a senha inicial: nada a redefinir. }
+  if PageID = PagAdmin.ID then begin
     Result := not AntAchou;
     exit;
   end;
@@ -1323,7 +1357,10 @@ begin
       S := S + Space + 'REMOVER a instalação em ' + AntPasta + NewLine;
       S := S + Space + 'e instalar do zero' + NewLine;
     end;
-    S := S + Space + 'o banco de dados NÃO será apagado' + NewLine + NewLine;
+    S := S + Space + 'o banco de dados NÃO será apagado' + NewLine;
+    if ChkSenhaAdmin.Checked then
+      S := S + Space + 'senha do admin redefinida para admin123* (troca exigida no próximo acesso)' + NewLine;
+    S := S + NewLine;
   end;
 
   { --- ATUALIZAÇÃO: o resumo descreve o que muda, não o que foi digitado ---
@@ -1340,7 +1377,10 @@ begin
     S := S + Space + 'configuração (.env) mantida como está' + NewLine;
     S := S + Space + 'backup do banco antes de alterá-lo' + NewLine;
     S := S + Space + 'atualizações pendentes do banco aplicadas' + NewLine;
-    S := S + Space + 'serviço parado e reiniciado ao final' + NewLine + NewLine;
+    S := S + Space + 'serviço parado e reiniciado ao final' + NewLine;
+    if ChkSenhaAdmin.Checked then
+      S := S + Space + 'senha do admin redefinida para admin123* (troca exigida no próximo acesso)' + NewLine;
+    S := S + NewLine;
     S := S + 'Aplicação:' + NewLine;
     S := S + Space + 'porta HTTP: ' + PortaApp + ' (do .env atual)' + NewLine;
     if UsaNginx then
@@ -1600,6 +1640,28 @@ begin
        ExpandConstant('{app}\node.exe') + '" "' + ExpandConstant('{app}\db-setup.mjs') +
        '" > "' + ArqLog + '" 2>&1"',
        ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+{ Senha do admin de volta à inicial (1.4.12). Mesmo jeito de chamar o node
+  que o RodarDbSetup, com a saída num log próprio. }
+procedure RedefinirSenhaAdmin();
+var
+  Code: Integer;
+  ArqLog: String;
+begin
+  Status('Redefinindo a senha do admin...');
+  ArqLog := ExpandConstant('{app}\logs\redefinir-senha-admin.log');
+  DeleteFile(ArqLog);
+  Exec(ExpandConstant('{cmd}'),
+       '/c ""' + ExpandConstant('{app}\node.exe') + '" "' +
+       ExpandConstant('{app}\redefinir-senha-admin.mjs') + '" > "' + ArqLog + '" 2>&1"',
+       ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code);
+  if Code = 0 then
+    Log('Senha do admin redefinida para a inicial.')
+  else
+    MsgBox('Não foi possível redefinir a senha do admin (código ' + IntToStr(Code) + ').' + #13#10 + #13#10 +
+           'O sistema foi atualizado normalmente; só a senha não mudou. O motivo está em:' + #13#10 +
+           ArqLog, mbError, MB_OK);
 end;
 
 procedure ConfigurarBanco();
@@ -2015,6 +2077,7 @@ begin
     end;
     ProtegerEnv;
     ConfigurarBanco;
+    if AntAchou and ChkSenhaAdmin.Checked and not BancoFalhou then RedefinirSenhaAdmin;
     ConfigurarFirewall;
     ConfigurarServico;
     ConfigurarBackup;
