@@ -517,6 +517,8 @@ export interface DataTableProps<T> {
       acao: AcaoDeLinhas,
       sentido: "desfazer" | "refazer",
     ) => Promise<{ feito: boolean; aviso?: string }>;
+    /** Algo foi desfeito de verdade (1.4.13): a tela limpa o que tinha copiado. */
+    aoDesfazer?: () => void;
   };
   /**
    * Colar como NOVAS linhas (1.1.11): Ctrl+Shift+V, o menu do botão direito e a
@@ -2716,6 +2718,7 @@ export function DataTable<T>({
   }, [densidade]);
 
   const virtualRows = rowVirtualizer.getVirtualItems();
+  const chavesDaJanela = new Set<string>();
   const totalSize = rowVirtualizer.getTotalSize();
   const padTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
   const padBottom =
@@ -3432,6 +3435,14 @@ export function DataTable<T>({
     filaVoltarRef.current = vez.catch(() => {});
     return vez;
   };
+  /**
+   * Desfazer limpa o que estava copiado (1.4.13, decisão do cliente): a moldura,
+   * a barra de inserir e, pela tela, o botão Colar.
+   */
+  const limparCopia = () => {
+    setCopiado(null);
+    desfazer?.aoDesfazer?.();
+  };
   const voltarAcaoAgora = async (sentido: "desfazer" | "refazer"): Promise<boolean> => {
     const de = sentido === "desfazer" ? desfazerRef : refazerRef;
     const para = sentido === "desfazer" ? refazerRef : desfazerRef;
@@ -3473,6 +3484,7 @@ export function DataTable<T>({
       }
       (r.feito ? para : de).current.push(acao);
       avisarPilha();
+      if (r.feito && sentido === "desfazer") limparCopia();
       if (r.feito) {
         toast(`${verbo}: ${acao.rotulo}`, {
           description: r.aviso,
@@ -3501,6 +3513,7 @@ export function DataTable<T>({
     }
     para.current.push(acao);
     avisarPilha();
+    if (sentido === "desfazer") limparCopia();
     const primeira = acao.celulas[0];
     if (primeira) {
       setFocusedCell({ rowId: primeira.rowId, colId: primeira.colId });
@@ -4736,6 +4749,11 @@ export function DataTable<T>({
               }
               const idx = vi.index;
               const rid = getRowId(row);
+              // A mesma linha pode vir em dois blocos do modo "Todos" se a base
+              // mudar entre um pedido e outro. Chave repetida faz o React deixar
+              // linhas órfãs na tela, que ficam mesmo depois de um novo filtro.
+              const chaveDaLinha = chavesDaJanela.has(rid) ? `${rid}#${idx}` : rid;
+              chavesDaJanela.add(rid);
               const isSelected = selected?.has(rid);
               // Linha inteira selecionada pela faixa de números (1.1.8), ou
               // linha que a seleção atravessa — o Excel acende o número das duas.
@@ -4745,7 +4763,7 @@ export function DataTable<T>({
               const tomMarca = marca ? TOM_DA_MARCA[marca] : null;
               return (
                 <tr
-                  key={rid}
+                  key={chaveDaLinha}
                   data-index={vi.index}
                   data-marca-linha={marca ?? undefined}
                   ref={rowVirtualizer.measureElement}

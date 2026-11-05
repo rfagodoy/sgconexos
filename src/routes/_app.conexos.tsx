@@ -3841,7 +3841,12 @@ function ConexosPage() {
             textoGravado={textoGravado}
             desfazer={
               canEditar
-                ? { controle: desfazerControle, onPilhaChange: setPilha, linhas: voltarLinhas }
+                ? {
+                    controle: desfazerControle,
+                    onPilhaChange: setPilha,
+                    linhas: voltarLinhas,
+                    aoDesfazer: () => setClipboard([]),
+                  }
                 : undefined
             }
             onColarComoNovas={canEditar ? inserirCopias : undefined}

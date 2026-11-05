@@ -21,6 +21,7 @@ import {
   PCT_REEX_EFETIVO,
   PCT_REEX_PARCIAL_EFETIVO,
   PCT_VENDA_EFETIVO,
+  ordemDaColuna,
   resolveColMeta,
   type ColType,
 } from "./columns-sql";
@@ -995,10 +996,7 @@ function buildOrder(
         r.kind === "native"
           ? (r.meta.sortExpr ?? r.meta.expr)
           : colExprFor(sort.id, customColTypes)?.sql;
-      if (expr) {
-        const dir = sort.dir === "desc" ? "desc" : "asc";
-        return `order by case when (${expr}) is null then 1 else 0 end, ${expr} ${dir}`;
-      }
+      if (expr) return ordemDaColuna(expr, sort.dir);
     }
   }
   return ORDEM_PADRAO;

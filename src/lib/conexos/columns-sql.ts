@@ -772,6 +772,20 @@ export type ResolvedCol =
  * são lidas de conexos.custom_fields (JSON em NVARCHAR(MAX)) via JSON_VALUE; o
  * `tech` é validado por whitelist (ver colExprFor em actions.ts).
  */
+/**
+ * ORDER BY da grade por uma coluna: vazios por último (T-SQL não tem NULLS LAST)
+ * e o ID como desempate.
+ *
+ * ⚠️ O desempate é obrigatório. Sem ele o banco devolve os empatados em qualquer
+ * ordem a cada consulta, e a paginação por OFFSET traz o mesmo conexo em dois
+ * blocos e deixa outro de fora: na homologação, 32 repetidos em 2.500 linhas,
+ * ordenando por Participante. No modo "Todos", a linha repetida deixava linhas da
+ * consulta anterior na tela. A exportação, que baixa em blocos, sofria o mesmo.
+ */
+export function ordemDaColuna(expr: string, dir: "asc" | "desc"): string {
+  return `order by case when (${expr}) is null then 1 else 0 end, ${expr} ${dir === "desc" ? "desc" : "asc"}, c.id_ordem, c.id`;
+}
+
 export function resolveColMeta(colId: string, customType: ColType = "text"): ResolvedCol {
   if (colId.startsWith("cf:")) {
     return { kind: "custom", name: colId.slice(3), type: customType };
