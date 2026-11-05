@@ -72,6 +72,7 @@ const conexoSchema = z.object({
   situacaoPagamentoId: z.string().optional().nullable(),
   indiceReajusteId: z.string().optional().nullable(),
   empresaContratadaId: z.string().optional().nullable(),
+  favorecidoPessoaId: z.string().optional().nullable(),
   cnpjCpf: z.string().optional().nullable(),
   numeroAP: z.string().optional().nullable(),
   dataSolicitacao: z.string().optional().nullable(),
@@ -167,6 +168,7 @@ const CONEXO_COLS = [
   ["situacaoPagamentoId", "situacao_pagamento_id"],
   ["indiceReajusteId", "indice_reajuste_id"],
   ["empresaContratadaId", "empresa_contratada_id"],
+  ["favorecidoPessoaId", "favorecido_pessoa_id"],
   ["cnpjCpf", "cnpj_cpf"],
   ["numeroAP", "numero_ap"],
   ["dataSolicitacao", "data_solicitacao"],
@@ -322,6 +324,7 @@ interface ConexoSelectRow {
   situacaoPagamentoId: string | null;
   indiceReajusteId: string | null;
   empresaContratadaId: string | null;
+  favorecidoPessoaId: string | null;
   cnpjCpf: string | null;
   numeroAP: string | null;
   dataSolicitacao: string | null;
@@ -434,6 +437,7 @@ function mapConexo(row: ConexoSelectRow): Conexo {
     situacaoPagamentoId: row.situacaoPagamentoId ?? undefined,
     indiceReajusteId: row.indiceReajusteId ?? undefined,
     empresaContratadaId: row.empresaContratadaId ?? undefined,
+    favorecidoPessoaId: row.favorecidoPessoaId ?? undefined,
     cnpjCpf: row.cnpjCpf ?? undefined,
     numeroAP: row.numeroAP ?? undefined,
     dataSolicitacao: row.dataSolicitacao ?? undefined,
@@ -541,6 +545,7 @@ function conexoToRow(c: z.infer<typeof conexoSchema>): Record<string, unknown> {
     situacaoPagamentoId: c.situacaoPagamentoId ?? null,
     indiceReajusteId: c.indiceReajusteId ?? null,
     empresaContratadaId: c.empresaContratadaId ?? null,
+    favorecidoPessoaId: c.favorecidoPessoaId ?? null,
     cnpjCpf: c.cnpjCpf ?? null,
     numeroAP: c.numeroAP ?? null,
     dataSolicitacao: c.dataSolicitacao ?? null,
@@ -1380,14 +1385,19 @@ export const gerarRateioHerdeirosServidor = createServerFn({ method: "POST" })
     const pessoaIds = [
       ...new Set([original.pessoaId, ...data.herdeiros.map((h) => h.pessoaId)]),
     ].filter((x): x is string => !!x);
-    const pessoas = await query<{ id: string; nome: string }>(
-      `select id, nome from pessoas where id in (${pessoaIds.map((_, i) => `@p${i}`).join(", ")})`,
+    const pessoas = await query<{ id: string; nome: string; tipo: string }>(
+      `select id, nome, tipo_cadastro as tipo from pessoas where id in (${pessoaIds.map((_, i) => `@p${i}`).join(", ")})`,
       pessoaIds,
     );
     const nomeDe = new Map(pessoas.map((p) => [p.id, p.nome]));
     const faltando = data.herdeiros.filter((h) => !nomeDe.has(h.pessoaId));
     if (faltando.length) {
       throw new ErroHttp(400, "Um dos herdeiros não está mais no cadastro de pessoas.");
+    }
+    // A tela só oferece pessoa física (1.4.13); quem decide é o servidor.
+    const tipoDe = new Map(pessoas.map((p) => [p.id, p.tipo]));
+    if (data.herdeiros.some((h) => tipoDe.get(h.pessoaId)?.startsWith("PJ_"))) {
+      throw new ErroHttp(400, "Herdeiro precisa ser pessoa física.");
     }
 
     const ids = await reservarIds(data.herdeiros.length);

@@ -220,7 +220,13 @@ async function main() {
       .split(/^\s*GO\s*$/gim)
       .map((s) => s.trim())
       .filter(Boolean);
-    for (const lote of lotes) await pool.request().batch(lote);
+    for (const lote of lotes) {
+      const req = pool.request();
+      // O PRINT da migration vai para o log da atualização (044 lista os rateios
+      // que não conseguiu converter).
+      req.on("info", (i) => console.log(`  ${i.message}`));
+      await req.batch(lote);
+    }
     await pool
       .request()
       .input("nome", nome)

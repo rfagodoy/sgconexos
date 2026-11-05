@@ -94,7 +94,8 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
 
   // ── Partes do contrato (Venda tem precedência sobre Serviços Artísticos) ──
   contratante: "Partes do Contrato com papel CONTRATANTE — Cadastro de Pessoas.",
-  contratada: "Partes do Contrato com papel CONTRATADA — Cadastro de Pessoas.",
+  contratada:
+    "Partes do Contrato com papel CONTRATADA — Cadastro de Pessoas. Na linha de rateio entre herdeiros, o herdeiro.",
   interveniente: "Partes do Contrato com papel INTERVENIENTE — Cadastro de Pessoas.",
   contratadaTipoCadastro: "Cadastro de Pessoas da parte CONTRATADA › Tipo de cadastro.",
   contratadaCnpj: "Cadastro de Pessoas da parte CONTRATADA › CNPJ.",

@@ -3,7 +3,12 @@
  *
  * Cada herdeiro ganha uma linha nova, cópia do conexo original com os DADOS DE
  * ENTRADA do cálculo divididos pelo percentual dele. O original fica como
- * está (decisão do cliente, 1.4.11).
+ * está (decisão do cliente, 1.4.11); a tela lembra de excluí-lo (1.4.13).
+ *
+ * Desde a 1.4.13 o Participante da linha nova continua sendo o do original. O
+ * herdeiro vai para `favorecidoPessoaId`, que a grade mostra nas colunas da
+ * contratada ("Contratado e/ou favorecido", CPF, Fornecedor SAP). Não dá para
+ * gravá-lo na parte do contrato: ela vale para todos os conexos do contrato.
  *
  * ─── POR QUE ESTES CAMPOS ────────────────────────────────────────────────────
  *
@@ -190,7 +195,7 @@ export function montarRateio(
     const linha: Record<string, unknown> = {
       ...original,
       id: ids[i],
-      pessoaId: h.pessoaId,
+      favorecidoPessoaId: h.pessoaId,
       criadoEm: info.agora,
       bloqueado: false,
       complementoDeId: original.id,

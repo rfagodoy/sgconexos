@@ -84,6 +84,11 @@ export interface Conexo {
   situacaoPagamentoId?: string;
   indiceReajusteId?: string;
   empresaContratadaId?: string;
+  /**
+   * Favorecido da linha (rateio entre herdeiros, 1.4.13). Preenchido, tem
+   * precedência sobre a contratada do contrato, só nesta linha.
+   */
+  favorecidoPessoaId?: string;
   cnpjCpf?: string;
   numeroAP?: string;
   dataSolicitacao?: string;

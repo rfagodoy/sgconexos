@@ -37,6 +37,7 @@ import { z } from "zod";
 import { execute, query, queryOne } from "@/db/client";
 import { ErroHttp } from "@/lib/auth/sessao";
 import { chaveCnpj, soDigitos } from "@/lib/documentos";
+import type { TipoCadastro } from "@/lib/pessoas/types";
 import { converterCampoPessoa } from "./campo-pessoa-valor";
 import { mensagemDeConflito } from "./conflito";
 import {
@@ -111,6 +112,15 @@ async function parteExibida(conexoId: string, papel: Papel): Promise<ParteExibid
   return linha;
 }
 
+/** Favorecido da linha (rateio entre herdeiros, 1.4.13), se ela tiver. */
+async function favorecidoDoConexo(conexoId: string): Promise<string | null> {
+  const c = await queryOne<{ pessoaId: string | null }>(
+    `select favorecido_pessoa_id as pessoaId from conexos where id = @p0`,
+    [conexoId],
+  );
+  return c?.pessoaId ?? null;
+}
+
 /**
  * Pessoa que a célula está mostrando.
  *
@@ -136,6 +146,8 @@ async function pessoaDoConexo(
     }
     return c.pessoaId;
   }
+  const favorecido = await favorecidoDoConexo(conexoId);
+  if (favorecido) return favorecido;
   const p = await parteExibida(conexoId, "CONTRATADA");
   const pessoaId = p.vendaPessoaId ?? p.saPessoaId;
   if (!pessoaId) conflito("Este conexo não tem contratada. Escolha uma na coluna Contratada.");
@@ -184,7 +196,8 @@ async function conexosDaPessoa(
   }
   const r = await queryOne<{ n: number }>(
     `select count(*) as n from conexos c
-      where c.contrato_id in (select contrato_id from contrato_partes
+      where c.favorecido_pessoa_id = @p0
+         or c.contrato_id in (select contrato_id from contrato_partes
                                where pessoa_id = @p0 and papel = 'CONTRATADA')
          or c.licenciamento_id in (
               select l.id from licenciamentos l
@@ -393,7 +406,22 @@ function novoIdParte(contratoId: string): string {
 /** Lógica de `trocarParteDoConexo`, sem a guarda de permissão. */
 export async function trocarParte(
   data: TrocarParteEntrada,
-): Promise<{ contratoId: string; conexosAfetados: number }> {
+): Promise<{ contratoId: string | null; conexosAfetados: number }> {
+  // Linha de rateio (1.4.13): a contratada que a célula mostra é o favorecido
+  // da própria linha. Trocar aqui não pode mexer no contrato.
+  if (data.papel === "CONTRATADA" && (await favorecidoDoConexo(data.conexoId))) {
+    if (data.pessoaId) {
+      const existe = await queryOne(`select 1 as x from pessoas where id = @p0`, [data.pessoaId]);
+      if (!existe)
+        conflito("A pessoa escolhida não existe mais. Recarregue a lista e tente de novo.");
+    }
+    await execute(
+      `update conexos set favorecido_pessoa_id = @p1, atualizado_em = @p2 where id = @p0`,
+      [data.conexoId, data.pessoaId, new Date()],
+    );
+    return { contratoId: null, conexosAfetados: 1 };
+  }
+
   const p = await parteExibida(data.conexoId, data.papel);
 
   // O contrato alvo é o que a grade está MOSTRANDO para o papel: venda se ele
@@ -449,7 +477,12 @@ export async function trocarParte(
 
 // ─── 3. Lista para o seletor de pessoa ───────────────────────────────────────
 
-export type PessoaParaEscolha = { id: string; nome: string; documento: string };
+export type PessoaParaEscolha = {
+  id: string;
+  nome: string;
+  documento: string;
+  tipoCadastro: TipoCadastro;
+};
 
 /** Lógica de `listarPessoasParaEscolha`, sem a guarda. */
 export async function listarPessoas(): Promise<PessoaParaEscolha[]> {
@@ -459,7 +492,8 @@ export async function listarPessoas(): Promise<PessoaParaEscolha[]> {
   return query<PessoaParaEscolha>(
     `select id, nome,
             coalesce(nullif(cpf, ''), nullif(cnpj, ''), nullif(numero_identificacao, ''), '')
-              as documento
+              as documento,
+            tipo_cadastro as tipoCadastro
        from pessoas
       where status = 'ATIVO'
       order by nome`,

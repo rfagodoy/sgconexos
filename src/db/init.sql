@@ -280,6 +280,7 @@ CREATE TABLE conexos (
   situacao_pagamento_id NVARCHAR(150)  NULL,
   indice_reajuste_id    NVARCHAR(150)  NULL,
   empresa_contratada_id NVARCHAR(150)  NULL,
+  favorecido_pessoa_id  NVARCHAR(150)  NULL,  -- rateio entre herdeiros (1.4.13), migração 044
   cnpj_cpf              NVARCHAR(100)  NULL,
   numero_ap             NVARCHAR(150)  NULL,
   data_solicitacao      NVARCHAR(100)  NULL,
@@ -370,6 +371,7 @@ CREATE TABLE conexos (
   CONSTRAINT fk_conexos_situacao      FOREIGN KEY (situacao_pagamento_id) REFERENCES situacoes_pagamento (id),
   CONSTRAINT fk_conexos_indice        FOREIGN KEY (indice_reajuste_id)    REFERENCES indices_reajuste (id),
   CONSTRAINT fk_conexos_empresa       FOREIGN KEY (empresa_contratada_id) REFERENCES pessoas (id),
+  CONSTRAINT fk_conexos_favorecido    FOREIGN KEY (favorecido_pessoa_id)  REFERENCES pessoas (id),
   CONSTRAINT fk_conexos_territorio    FOREIGN KEY (territorio_exibicao_id) REFERENCES paises (id)
 );
 CREATE INDEX conexos_produto_origem_reex_idx ON conexos (produto_id, origem, reexibicao_id);
@@ -392,6 +394,7 @@ CREATE INDEX ix_conexos_elenco_item        ON conexos (elenco_item_id);
 CREATE INDEX ix_conexos_licenciamento      ON conexos (licenciamento_id);
 CREATE INDEX ix_conexos_reexibicao         ON conexos (reexibicao_id);
 CREATE INDEX ix_conexos_empresa_contratada ON conexos (empresa_contratada_id);
+CREATE INDEX ix_conexos_favorecido ON conexos (favorecido_pessoa_id);
 CREATE INDEX ix_conexos_funcao             ON conexos (funcao_id);
 CREATE INDEX ix_conexos_orcamento          ON conexos (orcamento_id);
 

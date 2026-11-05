@@ -63,7 +63,10 @@ async function main() {
     const t0 = performance.now();
     for (let i = 0; i < lotes.length; i++) {
       try {
-        await pool.request().batch(lotes[i]);
+        const req = pool.request();
+        // Igual ao db-setup.mjs: o PRINT da migration vai para o log.
+        req.on("info", (m: { message: string }) => console.log(`  ${m.message}`));
+        await req.batch(lotes[i]);
       } catch (e) {
         console.error(`\n✗ ${nome} falhou no lote ${i + 1}/${lotes.length}:`);
         console.error(lotes[i].slice(0, 300));

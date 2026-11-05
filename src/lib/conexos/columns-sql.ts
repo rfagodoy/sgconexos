@@ -155,7 +155,16 @@ const PARTE_APPLIES: Record<string, string> = {
   ps_cda: PARTE_APPLY("ps_cda", "csa", "CONTRATADA", true),
   pv_itv: PARTE_APPLY("pv_itv", "cv", "INTERVENIENTE"),
   ps_itv: PARTE_APPLY("ps_itv", "csa", "INTERVENIENTE"),
+  // Favorecido do rateio (1.4.13): a pessoa da própria linha, não do contrato.
+  fav:
+    `outer apply (select top 1 pe_fav.nome as nome` +
+    CAMPOS_PESSOA_PARTE.map((c) => `, pe_fav.${c} as ${c}`).join("") +
+    ` from pessoas pe_fav where pe_fav.id = c.favorecido_pessoa_id) fav`,
 };
+
+/** Blocos APPLY de que uma parte depende. A contratada lê também o favorecido. */
+const APPLIES_DA_PARTE = (papel: Papel): string[] =>
+  papel === "CONTRATADA" ? [...PARTE_IDS.CONTRATADA, "fav"] : PARTE_IDS[papel];
 
 /**
  * Campo de uma parte unificada: contrato de Venda (cv) tem precedência; se
@@ -169,7 +178,12 @@ const PARTE_APPLIES: Record<string, string> = {
  */
 const PARTE_CAMPO = (papel: Papel, campo: string) => {
   const [venda, sa] = PARTE_IDS[papel];
-  return `(CASE WHEN ${venda}.nome IS NOT NULL THEN ${venda}.${campo} ELSE ${sa}.${campo} END)`;
+  const doContrato = `CASE WHEN ${venda}.nome IS NOT NULL THEN ${venda}.${campo} ELSE ${sa}.${campo} END`;
+  // O favorecido do rateio (1.4.13) vem antes dos dois lados, pela mesma regra:
+  // o lado é escolhido uma vez, pelo nome, e vale para todos os campos.
+  return papel === "CONTRATADA"
+    ? `(CASE WHEN fav.nome IS NOT NULL THEN fav.${campo} ELSE ${doContrato} END)`
+    : `(${doContrato})`;
 };
 
 const PARTE_UNIFICADA = (papel: Papel) => PARTE_CAMPO(papel, "nome");
@@ -213,7 +227,7 @@ function pessoaCols(alias: string, prefix: string): Record<string, ColMeta> {
  */
 function partePessoaCols(papel: Papel, prefix: string): Record<string, ColMeta> {
   const f = (campo: string) => PARTE_CAMPO(papel, campo);
-  const d = (meta: ColMeta) => dep(meta, ...PARTE_IDS[papel]);
+  const d = (meta: ColMeta) => dep(meta, ...APPLIES_DA_PARTE(papel));
   return {
     [`${prefix}TipoCadastro`]: d(ENUM(TIPO_CADASTRO(f("tipo_cadastro")))),
     [`${prefix}Cnpj`]: d(T(f("cnpj"))),
@@ -496,7 +510,7 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
    * documentos inalcançáveis para o resto da base. Agora é uma coluna só, com
    * os documentos pendurados nela.
    */
-  contratada: dep(T(PARTE_UNIFICADA("CONTRATADA")), ...PARTE_IDS.CONTRATADA),
+  contratada: dep(T(PARTE_UNIFICADA("CONTRATADA")), ...APPLIES_DA_PARTE("CONTRATADA")),
   ...partePessoaCols("CONTRATADA", "contratada"),
   interveniente: dep(T(PARTE_UNIFICADA("INTERVENIENTE")), ...PARTE_IDS.INTERVENIENTE),
   contratoSaTipo: ENUM(TIPO_CONTRATO("csa")),

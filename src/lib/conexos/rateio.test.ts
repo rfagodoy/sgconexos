@@ -134,10 +134,13 @@ describe("montarRateio — partes exatas", () => {
     }
   });
 
-  it("herdeiro vira participante; papel mantido; pagamento não copiado", () => {
+  it("participante mantido; herdeiro vira o favorecido da linha; pagamento não copiado", () => {
     const [l] = montarRateio(conexoDe(ENTRADA_BASE), herdeiros([100]), ids(1), info);
     expect(l.id).toBe("200");
-    expect(l.pessoaId).toBe("h0");
+    // 1.4.13: quem morreu continua como Participante; o herdeiro vai para
+    // "Contratado e/ou favorecido", só nesta linha (sem mexer no contrato).
+    expect(l.pessoaId).toBe("falecido");
+    expect(l.favorecidoPessoaId).toBe("h0");
     expect(l.papel).toBe("Personagem");
     expect(l.complementoDeId).toBe("100");
     expect(l.motivoComplemento).toContain("Herdeiro 0 (100%)");

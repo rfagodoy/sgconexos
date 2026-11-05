@@ -290,6 +290,9 @@ export function buildRow(
   // Parte unificada: contrato de Venda tem precedência; senão, o de SA.
   const parteUnificada = (papel: ParteContratoPapel) =>
     parteNome(contratoVenda, papel) || parteNome(contrato, papel);
+  // Favorecido do rateio (1.4.13): nesta linha, vale mais que a contratada do
+  // contrato. Espelha `PARTE_CAMPO` em columns-sql.ts.
+  const favorecido = c.favorecidoPessoaId ? idx.pessoas.get(c.favorecidoPessoaId) : undefined;
 
   const produtoTitulo = produto?.titulo ?? "—";
 
@@ -344,9 +347,9 @@ export function buildRow(
     numeroContrato: contrato?.numeroContrato ?? "",
     numeroContratoSUse: contrato?.numeroContratoSUse ?? "",
     contratante: parteUnificada("CONTRATANTE"),
-    contratada: parteUnificada("CONTRATADA"),
+    contratada: favorecido?.nome ?? parteUnificada("CONTRATADA"),
     ...(() => {
-      const p = parteUnificadaPessoa("CONTRATADA");
+      const p = favorecido ?? parteUnificadaPessoa("CONTRATADA");
       return {
         contratadaTipoCadastro: p ? TIPO_CADASTRO_BADGE[p.tipoCadastro] : "",
         contratadaCnpj: p?.cnpj ?? "",
