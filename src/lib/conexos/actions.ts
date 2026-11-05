@@ -1291,40 +1291,125 @@ export const listarValoresColuna = createServerFn({ method: "POST" })
 
 // Reserva um intervalo contíguo de ids via SEQUENCE conexos_id_seq (substitui o
 // nextConexoId baseado em array). sp_sequence_get_range aloca o range numa só ida.
+async function reservarIds(count: number): Promise<string[]> {
+  const row = await queryOne<{ firstId: number | string }>(
+    `declare @first sql_variant;
+     exec sys.sp_sequence_get_range
+       @sequence_name = N'dbo.conexos_id_seq',
+       @range_size = @p0,
+       @range_first_value = @first output;
+     select convert(bigint, @first) as firstId;`,
+    [count],
+  );
+  const first = Number(row?.firstId ?? 0);
+  return Array.from({ length: count }, (_, i) => String(first + i));
+}
+
 export const reserveConexoIds = createServerFn({ method: "POST" })
   .validator(z.object({ count: z.number().int().min(1).max(1_000_000) }))
   .handler(async ({ data }) => {
     await exigirPermissao("conexos.editar");
-    const row = await queryOne<{ firstId: number | string }>(
-      `declare @first sql_variant;
-       exec sys.sp_sequence_get_range
-         @sequence_name = N'dbo.conexos_id_seq',
-         @range_size = @p0,
-         @range_first_value = @first output;
-       select convert(bigint, @first) as firstId;`,
-      [data.count],
-    );
-    const first = Number(row?.firstId ?? 0);
-    return Array.from({ length: data.count }, (_, i) => String(first + i));
+    return reservarIds(data.count);
   });
+
+/** O conexo inteiro, com o texto exato de cada DECIMAL em `_exatos`. */
+async function lerConexoCompleto(id: string): Promise<Conexo | null> {
+  const row = await queryOne<ConexoSelectRow & Record<string, unknown>>(
+    `select ${CONEXO_SELECT_ALL}, ${CONEXO_SELECT_EXATOS} from conexos where id = @p0`,
+    [id],
+  );
+  if (!row) return null;
+  const conexo = mapConexo(row);
+  const exatos: Record<string, string> = {};
+  for (const [camel] of CONEXO_COLS_DECIMAL) {
+    const v = row[`_x_${camel}`];
+    if (typeof v === "string") exatos[camel] = decimalDoBanco(v) ?? v;
+  }
+  return { ...conexo, _exatos: exatos };
+}
 
 export const getConexoById = createServerFn({ method: "GET" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data }) => {
     await exigirAutenticado();
-    const row = await queryOne<ConexoSelectRow & Record<string, unknown>>(
-      `select ${CONEXO_SELECT_ALL}, ${CONEXO_SELECT_EXATOS} from conexos where id = @p0`,
-      [data.id],
+    return lerConexoCompleto(data.id);
+  });
+
+/**
+ * Situação "Pago" do conexo, pelo mesmo critério do RF007 (`is_pago` em
+ * columns-sql.ts): o NOME cadastrado, sem diferenciar maiúsculas.
+ */
+async function conexoEstaPago(situacaoPagamentoId: string | undefined): Promise<boolean> {
+  if (!situacaoPagamentoId) return false;
+  const sp = await queryOne<{ pago: number }>(
+    `select case when upper(isnull(nome, N'')) = upper(N'Pago') then 1 else 0 end as pago
+       from situacoes_pagamento where id = @p0`,
+    [situacaoPagamentoId],
+  );
+  return sp?.pago === 1;
+}
+
+/**
+ * Rateio de um conexo entre herdeiros (1.4.11). As regras e a conta estão em
+ * `rateio.ts`; aqui só se lê, confere e grava — tudo no servidor, para que a
+ * trava de conexo pago e a soma de 100% não dependam da tela.
+ */
+export const gerarRateioHerdeirosServidor = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      conexoId: z.string(),
+      herdeiros: z
+        .array(z.object({ pessoaId: z.string().min(1), percentual: z.number() }))
+        .min(1)
+        .max(50),
+    }),
+  )
+  .handler(async ({ data }) => {
+    await exigirPermissao("conexos.editar");
+    const { validarRateio, montarRateio } = await import("./rateio");
+
+    const original = await lerConexoCompleto(data.conexoId);
+    if (!original) throw new ErroHttp(404, `O conexo ${data.conexoId} não existe mais.`);
+
+    const erros = validarRateio(data.herdeiros, {
+      pessoaOriginalId: original.pessoaId,
+      originalPago: await conexoEstaPago(original.situacaoPagamentoId),
+    });
+    if (erros.length) throw new ErroHttp(400, erros.join(" "));
+
+    const pessoaIds = [
+      ...new Set([original.pessoaId, ...data.herdeiros.map((h) => h.pessoaId)]),
+    ].filter((x): x is string => !!x);
+    const pessoas = await query<{ id: string; nome: string }>(
+      `select id, nome from pessoas where id in (${pessoaIds.map((_, i) => `@p${i}`).join(", ")})`,
+      pessoaIds,
     );
-    if (!row) return null;
-    const conexo = mapConexo(row);
-    const exatos: Record<string, string> = {};
-    for (const [camel] of CONEXO_COLS_DECIMAL) {
-      const v = row[`_x_${camel}`];
-      if (typeof v === "string") exatos[camel] = decimalDoBanco(v) ?? v;
+    const nomeDe = new Map(pessoas.map((p) => [p.id, p.nome]));
+    const faltando = data.herdeiros.filter((h) => !nomeDe.has(h.pessoaId));
+    if (faltando.length) {
+      throw new ErroHttp(400, "Um dos herdeiros não está mais no cadastro de pessoas.");
     }
-    const comExatos: Conexo = { ...conexo, _exatos: exatos };
-    return comExatos;
+
+    const ids = await reservarIds(data.herdeiros.length);
+    const linhas = montarRateio(
+      original,
+      data.herdeiros.map((h) => ({ ...h, nome: nomeDe.get(h.pessoaId) ?? "" })),
+      ids,
+      {
+        agora: new Date().toISOString(),
+        nomeOriginal: (original.pessoaId && nomeDe.get(original.pessoaId)) || "(sem participante)",
+      },
+    );
+    const rows = linhas.map((l) => conexoToRow(conexoSchema.parse(l)));
+    await withTransaction(async (tx) => {
+      for (const row of rows) {
+        const { text, params } = buildConexoUpsert(row);
+        await tx.execute(text, params);
+      }
+    });
+    const { recalcularConexos } = await import("./recalculo");
+    await recalcularConexos({ tipo: "conexos", ids });
+    return { ids, produtoId: original.produtoId, origem: original.origem };
   });
 
 const gravacaoConexoSchema = z.object({

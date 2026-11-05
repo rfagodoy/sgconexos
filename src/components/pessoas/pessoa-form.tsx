@@ -24,6 +24,7 @@ interface PessoaFormProps {
   janela?: {
     nomeInicial?: string;
     tipoInicial?: TipoCadastro;
+    falecidoInicial?: string;
     onSalvo: (p: Pessoa) => void;
     onCancelar: () => void;
   };
@@ -53,7 +54,7 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
   // ── novos campos ──────────────────────────────────────────────────────────
   const [dataNascimento, setDataNascimento] = useState(initial?.dataNascimento ?? "");
   const [participanteFalecido, setParticipanteFalecido] = useState(
-    initial?.participanteFalecido ?? "",
+    initial?.participanteFalecido ?? janela?.falecidoInicial?.slice(0, 50) ?? "",
   );
   // ─────────────────────────────────────────────────────────────────────────
 

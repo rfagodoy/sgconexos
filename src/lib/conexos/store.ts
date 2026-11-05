@@ -12,6 +12,7 @@ import {
   substituirConexos,
   upsertConexoAudit,
   reserveConexoIds,
+  gerarRateioHerdeirosServidor,
 } from "./actions";
 
 /**
@@ -239,53 +240,26 @@ export async function gerarEstorno(original: Conexo, motivo?: string): Promise<C
   return estorno;
 }
 
+/**
+ * Rateio entre herdeiros (1.4.11). A conta e as travas (conexo pago, soma de
+ * 100%, herdeiro em cada linha) ficam no servidor — ver `rateio.ts`. Devolve
+ * os IDs criados, na ordem dos herdeiros.
+ */
 export async function gerarRateioHerdeiros(
-  original: Conexo,
-  herdeiros: Array<{ pessoaId?: string; nome?: string; percentual: number }>,
-): Promise<Conexo[]> {
-  if (!herdeiros.length) return [];
-  const now = new Date().toISOString();
-  const ids = await reserveIds(herdeiros.length);
-  const novos: Conexo[] = herdeiros.map((h, i) => {
-    const f = (h.percentual ?? 0) / 100;
-    const ap = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) ? n * f : n);
-    return {
-      ...original,
-      id: ids[i],
-      pessoaId: h.pessoaId ?? original.pessoaId,
-      papel: h.nome ? `Herdeiro: ${h.nome}` : original.papel,
-      criadoEm: now,
-      bloqueado: false,
-      complementoDeId: original.id,
-      motivoComplemento: `Rateio para herdeiro (${h.percentual}%)`,
-      situacaoPagamentoId: undefined,
-      valorPago: undefined,
-      numeroAP: undefined,
-      dataSolicitacao: undefined,
-      baseCalculo: ap(original.baseCalculo),
-      mediaCriacaoDirecao: ap(original.mediaCriacaoDirecao),
-      valorRetribuicaoMensal: ap(original.valorRetribuicaoMensal),
-      totalPagoAplicacao: ap(original.totalPagoAplicacao),
-      totalPagoAplicacaoElenco: ap(original.totalPagoAplicacaoElenco),
-      totalPagarReexibicao: ap(original.totalPagarReexibicao),
-      totalPagarVenda: ap(original.totalPagarVenda),
-      valorPagarReexibicaoDirCriacao: ap(original.valorPagarReexibicaoDirCriacao),
-      valorPagarReexibicaoElenco: ap(original.valorPagarReexibicaoElenco),
-      valorPagarVendaDirCriacao: ap(original.valorPagarVendaDirCriacao),
-      valorPagarVendaElenco: ap(original.valorPagarVendaElenco),
-    } as Conexo;
-  });
-  await upsertConexosBatch({ data: novos.map(comValoresExatos) });
+  conexoId: string,
+  herdeiros: Array<{ pessoaId: string; percentual: number }>,
+): Promise<string[]> {
+  const r = await gerarRateioHerdeirosServidor({ data: { conexoId, herdeiros } });
   pushAudit({
     id: uid("au"),
-    produtoId: original.produtoId,
-    origem: original.origem,
-    quantidade: novos.length,
-    detalhes: `Rateio para ${novos.length} herdeiro(s) a partir de ${original.id}`,
-    criadoEm: now,
+    produtoId: r.produtoId,
+    origem: r.origem,
+    quantidade: r.ids.length,
+    detalhes: `Rateio do conexo ${conexoId} para ${r.ids.length} herdeiro(s) — novos IDs: ${r.ids.join(", ")}`,
+    criadoEm: new Date().toISOString(),
     tipo: "COMPLEMENTO",
   });
-  return novos;
+  return r.ids;
 }
 
 /**
