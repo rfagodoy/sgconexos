@@ -2788,6 +2788,18 @@ export function DataTable<T>({
     return () => ro.disconnect();
   }, [hasTotals, columns, selectionEnabled, comNumeracao]);
 
+  // A barra só copia a rolagem horizontal da grade no `onScroll` da grade. Se
+  // o totalizador é ligado com a grade JÁ rolada para a direita (o caso das
+  // colunas D.C., lá no fim), a barra nascia em 0 e o total ficava fora da
+  // tela até a próxima rolagem — o rodapé mostrava "Totais" vazio. Alinha ao
+  // aparecer e a cada nova medição (antes das larguras a barra não tem o que
+  // rolar e o navegador limitaria o `scrollLeft` a 0).
+  useEffect(() => {
+    if (!hasTotals) return;
+    if (totalsRef.current && scrollRef.current)
+      totalsRef.current.scrollLeft = scrollRef.current.scrollLeft;
+  }, [hasTotals, colWidths]);
+
   // Offset de colunas sticky. Usa a largura EFETIVA (a do usuário, quando
   // existe): redimensionar uma coluna fixa e continuar somando a largura antiga
   // deixaria as fixas seguintes desalinhadas do conteúdo.

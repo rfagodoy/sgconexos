@@ -43,8 +43,10 @@ export interface DashboardResumo {
   valorPago: number;
   dcAberto: number;
   totalContratos: number;
+  /** Obras distintas pelo título — as variantes (1/6, 2/6…) contam uma vez. */
   totalProdutos: number;
-  totalPessoas: number;
+  /** Pessoas que são participante de algum conexo (sem contratadas/clientes). */
+  totalParticipantes: number;
 }
 
 // Linhas devolvidas pelas agregações (snake_case do T-SQL).
@@ -77,8 +79,15 @@ export const getDashboardResumo = createServerFn({ method: "GET" }).handler(
         ${FINANCEIRO_FROM}
       `),
       query<ContagemRow>(`SELECT COUNT(*) AS n FROM contratos`),
-      query<ContagemRow>(`SELECT COUNT(*) AS n FROM produtos`),
-      query<ContagemRow>(`SELECT COUNT(*) AS n FROM pessoas`),
+      // Uma obra pode ter várias VARIANTES com o mesmo título (1/6, 2/6… — ver
+      // import-variantes.ts): para o usuário é uma obra só. Mesma regra de
+      // nome da importação: ignora maiúsculas e espaços nas pontas.
+      query<ContagemRow>(`SELECT COUNT(DISTINCT LOWER(LTRIM(RTRIM(titulo)))) AS n FROM produtos`),
+      // O cadastro de pessoas guarda também empresas contratadas e clientes
+      // dos contratos de venda; participante é quem aparece em algum conexo.
+      query<ContagemRow>(
+        `SELECT COUNT(DISTINCT pessoa_id) AS n FROM conexos WHERE pessoa_id IS NOT NULL`,
+      ),
     ]);
 
     const r = cx[0];
@@ -94,7 +103,7 @@ export const getDashboardResumo = createServerFn({ method: "GET" }).handler(
       dcAberto: Number(r?.dc_aberto ?? 0),
       totalContratos: n(ct),
       totalProdutos: n(pr),
-      totalPessoas: n(pe),
+      totalParticipantes: n(pe),
     };
   },
 );
