@@ -618,6 +618,60 @@ try {
     ),
     'a célula mostra o selo "trocado"',
   );
+  console.log("\nCorrigir o nome pela coluna do Contratado");
+  const ccNome = await celulaDe("contratada");
+  await page.mouse.dblclick(ccNome.x, ccNome.y);
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Corrigir o nome", exact: true }).click();
+  const tituloCorrecao = page.getByRole("heading", { name: "Corrigir o nome no cadastro" });
+  await tituloCorrecao.waitFor({ timeout: 15_000 });
+  const dialogoCorrecao = page.getByRole("dialog").filter({ has: tituloCorrecao });
+  for (let i = 0; i < 20 && (await dialogoCorrecao.getByText("Contando onde").count()); i++)
+    await page.waitForTimeout(500);
+  const textoCorrecao = await dialogoCorrecao.innerText();
+  diga(textoCorrecao.includes("E2E Rateio pj"), "abre com o nome do contratado", textoCorrecao);
+  diga(
+    textoCorrecao.includes("O contratado do conexo continua o mesmo"),
+    "o texto fala do contratado",
+    textoCorrecao,
+  );
+  diga(
+    /Vale para [1-9]\d* conexos? em [1-9]\d* obras?/.test(textoCorrecao),
+    "o impacto conta os conexos em que ele é o contratado",
+    textoCorrecao,
+  );
+  // Nome que já é de outro cadastro: o caminho é trocar, não corrigir.
+  await dialogoCorrecao.locator("#nome-correto").fill("E2E Rateio h2");
+  await dialogoCorrecao.getByRole("button", { name: "Corrigir o nome", exact: true }).click();
+  await page
+    .getByText(/Trocar contratado.*em vez de corrigir/)
+    .first()
+    .waitFor({ timeout: 15_000 });
+  diga(true, "nome de outro cadastro é recusado, indicando a troca do contratado");
+  await dialogoCorrecao.locator("#nome-correto").fill("E2E Rateio pj corrigido");
+  await dialogoCorrecao.getByRole("button", { name: "Corrigir o nome", exact: true }).click();
+  await tituloCorrecao.waitFor({ state: "hidden", timeout: 20_000 });
+  const corrigido = await queryOne<{ nome: string; f: string }>(
+    `select p.nome, c.favorecido_pessoa_id f from conexos c
+       join pessoas p on p.id = c.favorecido_pessoa_id where c.id = @p0`,
+    [ORIGEM],
+  );
+  diga(
+    corrigido?.nome === "E2E Rateio pj corrigido",
+    "o cadastro ficou com o nome novo",
+    corrigido,
+  );
+  diga(corrigido?.f === pessoaId("pj"), "o contratado do conexo continua o mesmo", corrigido);
+  diga(
+    JSON.stringify(await partesDoContrato(contratoId)) === JSON.stringify(partesAntesTela),
+    "o contrato continua sem mudar",
+  );
+  await page.waitForTimeout(2000);
+  diga(
+    (await page.locator("tbody tr", { hasText: "E2E Rateio pj corrigido" }).count()) > 0,
+    "a grade mostra o nome novo",
+  );
+
   const cc2 = await celulaDe("contratada");
   await page.mouse.dblclick(cc2.x, cc2.y);
   await page.waitForTimeout(600);

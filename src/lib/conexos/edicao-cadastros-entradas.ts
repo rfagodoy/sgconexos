@@ -35,13 +35,18 @@ export const editarCampoPessoaSchema = z.object({
  * "Participante", escolher outra pessoa troca o participante do conexo; a
  * correção do nome é uma ação à parte, com confirmação.
  */
+/** De qual coluna vem a correção do nome (Contratado: 1.4.13). */
+const alvoDoNome = z.enum(["participante", "contratada"]).default("participante");
+
 export const corrigirNomeParticipanteSchema = z.object({
   conexoId: z.string().min(1),
+  alvo: alvoDoNome,
   nome: z.string().trim().min(1, "Informe o nome.").max(400),
 });
 
 export const impactoNomeParticipanteSchema = z.object({
   conexoId: z.string().min(1),
+  alvo: alvoDoNome,
 });
 
 export const trocarParteSchema = z.object({

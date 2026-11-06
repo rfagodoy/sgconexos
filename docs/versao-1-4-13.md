@@ -65,6 +65,7 @@ A coluna Contratado e/ou favorecido passa a funcionar como a coluna Participante
 
 - o duplo clique abre a troca **só naquele conexo**, com motivo obrigatório; o contrato não muda;
 - a lista traz todas as pessoas, inclusive pessoas jurídicas, e "Incluir nova pessoa" mostra os quatro tipos de cadastro;
+- o rodapé da lista tem **Corrigir o nome**, que corrige a grafia no Cadastro de Pessoas, com a confirmação de onde o nome aparece. Vale para todos os conexos e contratos da pessoa, e o contratado do conexo continua o mesmo;
 - a célula mostra o selo "trocado", e a nova coluna **Contratado original** diz quem estava antes;
 - os botões **Trocar contratado…** e **Histórico do contratado** aparecem ao selecionar linhas;
 - conexo Pago fica de fora, salvo se marcado, e existe a opção de valer também para os conexos futuros da obra;
@@ -129,6 +130,7 @@ Quem pode visualizar a tela pode exportar: não há permissão nova. Essas plani
 - [ ] Em `logs\instalacao-banco.log`, a linha "Atributos copiados para os conexos" mostra o total de conexos.
 - [ ] Editar as Observações de um conexo: o outro conexo do mesmo licenciamento não muda.
 - [ ] Trocar o Contratado de um conexo: outro conexo do mesmo contrato não muda, e a tela de Contratos continua com a contratada de antes.
+- [ ] Na célula Contratado, usar "Corrigir o nome": o nome novo aparece no Cadastro de Pessoas e em todos os conexos da pessoa.
 - [ ] Em "Todos", filtrar, ordenar por Participante, rolar até perto da linha 1.000 e aplicar outro filtro: só aparecem as linhas do filtro.
 - [ ] Copiar, colar e desfazer: o botão Colar fica sem a quantidade.
 
@@ -140,6 +142,7 @@ Quem pode visualizar a tela pode exportar: não há permissão nova. Essas plani
 - Paridade do cálculo (RF007) entre o sistema e o banco: sem nenhuma diferença nas 1.707 linhas do ambiente de desenvolvimento.
 - A importação de atualização foi conferida com os quatro atributos e o Contratado: grava no conexo, não muda o licenciamento nem o contrato, e o desfazer da carga restaura tudo. Nesse teste, as linhas chegam com a pessoa já resolvida. A leitura da coluna a partir de uma planilha real não foi exercitada com o Contratado.
 - A troca do Contratado foi conferida na tela, no servidor, na importação e na regeração: não toca o contrato nem o participante, aceita pessoa jurídica, deixa o conexo Pago de fora, e o histórico não se mistura com o do Participante.
+- "Corrigir o nome" pela coluna do Contratado foi conferido na tela: mostra o impacto, recusa nome de outro cadastro, grava o nome novo e não muda o contratado do conexo nem o contrato.
 - Verificação de ponta a ponta no ambiente de desenvolvimento, com telas e banco de verdade (`scripts/verificar-rateio-herdeiros-e2e.ts`), toda aprovada:
     - rateio: Participante mantido, herdeiro nas colunas do Contratado, partes do contrato intactas, valores divididos e herdeiro pessoa jurídica recusado;
     - troca do Contratado na linha do rateio: vale para um conexo, e o contrato não muda;

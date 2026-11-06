@@ -1171,7 +1171,19 @@ function ConexosPage() {
               editOptions: opcoesPessoa,
               foraDoDesfazer: true,
               avisoEdicao:
-                "Escolher outra pessoa troca o contratado só deste conexo (o sistema pede o motivo). O contrato não muda.",
+                "Escolher outra pessoa troca o contratado só deste conexo (o sistema pede o motivo). O contrato não muda." +
+                (podeEditarPessoa
+                  ? " Para corrigir a grafia do nome no cadastro, use “Corrigir o nome”, no rodapé da lista."
+                  : ""),
+              ...(podeEditarPessoa
+                ? {
+                    corrigirOpcao: {
+                      rotulo: "Corrigir o nome",
+                      aoCorrigir: (texto: string, rowId: string) =>
+                        setCorrecaoNome({ conexoId: rowId, texto, alvo: "contratada" }),
+                    },
+                  }
+                : {}),
               ...(podeIncluirPessoa
                 ? {
                     incluirOpcao: {
@@ -4054,9 +4066,12 @@ function ConexosPage() {
             .catch(() => {});
           void scheduleRefetch();
         }}
-        onTrocar={(conexoId) => {
+        onTrocar={(conexoId, alvo) => {
           setCorrecaoNome(null);
-          setPedidoTroca({ conexoIds: [conexoId] });
+          setPedidoTroca({
+            conexoIds: [conexoId],
+            alvo: alvo === "participante" ? "PARTICIPANTE" : "CONTRATADO",
+          });
         }}
       />
       <HistoricoParticipanteDialog
