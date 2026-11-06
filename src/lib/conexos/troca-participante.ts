@@ -23,8 +23,8 @@
  *
  * O Contratado e/ou favorecido (1.4.13) passa pelo mesmo caminho, com `alvo`:
  * grava em `conexos.favorecido_pessoa_id`, que na grade vale mais que a
- * contratada do contrato. O contrato não muda. Nunca houve filtro de tipo aqui: a
- * restrição a pessoa física do Participante é da tela.
+ * contratada do contrato. O contrato não muda. O Contratado aceita qualquer tipo
+ * de cadastro; o Participante, escolhido pela tela, só pessoa física (1.4.15).
  *
  * Só do servidor.
  */
@@ -165,11 +165,15 @@ export interface ResultadoTroca {
 }
 
 export async function trocarParticipante(e: EntradaTroca, sessao: Sessao): Promise<ResultadoTroca> {
-  const [nova] = await query<{ id: string; nome: string }>(
-    `select id, nome from pessoas where id = @p0`,
+  const [nova] = await query<{ id: string; nome: string; tipo: string }>(
+    `select id, nome, tipo_cadastro as tipo from pessoas where id = @p0`,
     [e.pessoaId],
   );
   if (!nova) throw new ErroHttp(400, "A pessoa escolhida não existe no Cadastro de Pessoas.");
+  // A tela só oferece pessoa física; quem decide é o servidor, como no rateio.
+  if (e.alvo === "PARTICIPANTE" && nova.tipo.startsWith("PJ_")) {
+    throw new ErroHttp(400, "O participante precisa ser pessoa física.");
+  }
   const quem: Quem = { login: sessao.login, nome: sessao.nome || sessao.login };
   const alvo = e.alvo;
   const descricao = e.motivo === "OUTRO" ? (e.descricao ?? null) : null;

@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { PessoaSelect } from "@/components/ui/entity-select";
 import type { Densidade } from "@/lib/densidade";
+import { TIPOS_PESSOA_FISICA } from "@/lib/pessoas/types";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import {
@@ -280,6 +281,9 @@ export function TrocarParticipanteDialog({
                     onChange={setPessoaId}
                     onLabelChange={setPessoaNome}
                     placeholder="Escolha a pessoa"
+                    // Participante só pode ser pessoa física (1.4.15), por qualquer caminho que
+                    // abra esta janela. O Contratado aceita todos os tipos de cadastro.
+                    tipos={alvo === "PARTICIPANTE" ? TIPOS_PESSOA_FISICA : undefined}
                     className="h-auto border-0 bg-transparent px-0 py-0 text-[length:var(--d-destaque)] font-semibold focus:ring-0 focus:ring-offset-0"
                   />
                 </div>
