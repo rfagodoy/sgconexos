@@ -12,4 +12,4 @@
  * que uma versão antiga seja instalada por cima de uma nova, e comparar o número
  * errado deixaria passar exatamente o caso que a guarda existe para barrar.
  */
-export const APP_VERSION = "1.4.13";
+export const APP_VERSION = "1.4.14";
