@@ -76,13 +76,11 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
 
   // ── Reexibição / Licenciamento (lado escolhido pela ORIGEM) ───────────────
   dataReexibicao: "Produto › Reexibições › Data da reexibição.",
-  orcamento:
-    "Venda: Produto › Licenciamento › Orçamento. Reexibição: Produto › Reexibição › Orçamento.",
-  ordem: "Venda: Produto › Licenciamento › Ordem. Reexibição: Produto › Reexibição › Ordem.",
-  dataBase:
-    "Venda: Produto › Licenciamento › Data base. Reexibição: Produto › Reexibição › Data base.",
+  orcamento: "Informado na própria célula; o conexo nasce com o do licenciamento ou da reexibição.",
+  ordem: "Informada na própria célula; o conexo nasce com a do licenciamento ou da reexibição.",
+  dataBase: "Informada na própria célula; o conexo nasce com a do licenciamento ou da reexibição.",
   observacoes:
-    "Venda: Produto › Licenciamento › Observações. Reexibição: Produto › Reexibição › Observações.",
+    "Informadas na própria célula; o conexo nasce com as do licenciamento ou da reexibição.",
 
   // ── Contrato (atributos que valem para os dois tipos) ─────────────────────
   numeroContrato: "Cadastro do Contrato › Número do contrato.",

@@ -9,7 +9,7 @@
 //   c=conexos  p=produtos  tob=tipos_obra  csa=contratos(SA: c.contrato_id)
 //   pe=pessoas(participante)  fn=funcoes  rx=reexibicoes(c.reexibicao_id)
 //   lic=licenciamentos(c.licenciamento_id)  cv=contratos(venda: lic.contrato_id)
-//   ocl=orcamento(lic.orcamento_id)  ocr=orcamento(rx.orcamento_id)
+//   oc=orcamento(c.orcamento_id)
 //   sp=situacoes_pagamento  od=origem_despesa
 //   msa/psa/isa=moeda/pais/indice do contrato SA (csa)
 //   mcv/pcv=moeda/pais do contrato de venda (cv) — venda não tem índice
@@ -48,17 +48,6 @@ const ORIGEM_DESPESA_EXPR = `COALESCE(
     WHEN 'VENDA' THEN 'Venda'
     ELSE 'Reexibição' END
 )`;
-
-/**
- * Escolhe a expressão pelo LADO do conexo: venda lê do licenciamento, reexibição
- * lê da reexibição. Base das quatro colunas unificadas (Orçamento, Ordem, Data
- * base, Observações).
- *
- * Usa `c.origem`, que só tem dois valores — por isso o `ELSE` é a reexibição e
- * não existe terceiro ramo. Ver `OrigemConexo` em types.ts.
- */
-const LADO = (venda: string, reexibicao: string) =>
-  `CASE c.origem WHEN 'VENDA' THEN ${venda} ELSE ${reexibicao} END`;
 
 const T = (expr: string, totalizer = false): ColMeta => ({
   expr,
@@ -609,10 +598,12 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   // as 352 linhas do licenciamento "187 V 5" mostravam todas a mesma data.
   dataAssinatura: DATE("COALESCE(NULLIF(csa.data_assinatura, ''), cv.data_assinatura)"),
 
-  orcamento: ENUM(LADO("ocl.nome", "ocr.nome")),
-  ordem: T(LADO("lic.ordem", "rx.ordem")),
-  dataBase: DATE(LADO("lic.data_base", "rx.data_base")),
-  observacoes: T(LADO("lic.observacoes", "rx.observacoes")),
+  // Do CONEXO desde a 1.4.13 (migração 045). Eram do licenciamento/reexibição, e
+  // editar uma linha alterava todos os conexos dele.
+  orcamento: ENUM("oc.nome"),
+  ordem: T("c.ordem"),
+  dataBase: DATE("c.data_base"),
+  observacoes: T("c.observacoes"),
 
   // Reexibição — sem par do lado da venda, continuam próprias
   dataReexibicao: DATE("rx.data"),

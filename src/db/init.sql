@@ -281,6 +281,7 @@ CREATE TABLE conexos (
   indice_reajuste_id    NVARCHAR(150)  NULL,
   empresa_contratada_id NVARCHAR(150)  NULL,
   favorecido_pessoa_id  NVARCHAR(150)  NULL,  -- rateio entre herdeiros (1.4.13), migração 044
+  data_base             NVARCHAR(100)  NULL,  -- do conexo desde a 1.4.13, migração 045
   cnpj_cpf              NVARCHAR(100)  NULL,
   numero_ap             NVARCHAR(150)  NULL,
   data_solicitacao      NVARCHAR(100)  NULL,

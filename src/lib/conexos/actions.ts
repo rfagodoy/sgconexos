@@ -74,6 +74,7 @@ const conexoSchema = z.object({
   indiceReajusteId: z.string().optional().nullable(),
   empresaContratadaId: z.string().optional().nullable(),
   favorecidoPessoaId: z.string().optional().nullable(),
+  dataBase: z.string().optional().nullable(),
   cnpjCpf: z.string().optional().nullable(),
   numeroAP: z.string().optional().nullable(),
   dataSolicitacao: z.string().optional().nullable(),
@@ -170,6 +171,7 @@ const CONEXO_COLS = [
   ["indiceReajusteId", "indice_reajuste_id"],
   ["empresaContratadaId", "empresa_contratada_id"],
   ["favorecidoPessoaId", "favorecido_pessoa_id"],
+  ["dataBase", "data_base"],
   ["cnpjCpf", "cnpj_cpf"],
   ["numeroAP", "numero_ap"],
   ["dataSolicitacao", "data_solicitacao"],
@@ -326,6 +328,7 @@ interface ConexoSelectRow {
   indiceReajusteId: string | null;
   empresaContratadaId: string | null;
   favorecidoPessoaId: string | null;
+  dataBase: string | null;
   cnpjCpf: string | null;
   numeroAP: string | null;
   dataSolicitacao: string | null;
@@ -439,6 +442,7 @@ function mapConexo(row: ConexoSelectRow): Conexo {
     indiceReajusteId: row.indiceReajusteId ?? undefined,
     empresaContratadaId: row.empresaContratadaId ?? undefined,
     favorecidoPessoaId: row.favorecidoPessoaId ?? undefined,
+    dataBase: row.dataBase ?? undefined,
     cnpjCpf: row.cnpjCpf ?? undefined,
     numeroAP: row.numeroAP ?? undefined,
     dataSolicitacao: row.dataSolicitacao ?? undefined,
@@ -547,6 +551,7 @@ function conexoToRow(c: z.infer<typeof conexoSchema>): Record<string, unknown> {
     indiceReajusteId: c.indiceReajusteId ?? null,
     empresaContratadaId: c.empresaContratadaId ?? null,
     favorecidoPessoaId: c.favorecidoPessoaId ?? null,
+    dataBase: c.dataBase ?? null,
     cnpjCpf: c.cnpjCpf ?? null,
     numeroAP: c.numeroAP ?? null,
     dataSolicitacao: c.dataSolicitacao ?? null,
@@ -715,8 +720,7 @@ const CONEXO_FROM = `
   left join reexibicoes rx on rx.id = c.reexibicao_id
   left join licenciamentos lic on lic.id = c.licenciamento_id
   left join contratos cv on cv.id = lic.contrato_id
-  left join orcamento ocl on ocl.id = lic.orcamento_id
-  left join orcamento ocr on ocr.id = rx.orcamento_id
+  left join orcamento oc on oc.id = c.orcamento_id
   left join situacoes_pagamento sp on sp.id = c.situacao_pagamento_id
   left join tipos_solicitacao ts on ts.id = c.tipo_solicitacao_id
   left join origem_despesa od on od.id = c.origem_despesa_id
@@ -1813,7 +1817,8 @@ export const substituirConexos = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const sessao = await exigirPermissao("conexos.editar");
     const { registrarExcluidos } = await import("./sequencia-ids");
-    const { trocasEmVigor, reaplicarTrocas } = await import("./troca-participante");
+    const { atributosEmVigor, chaveRegeracao, trocasEmVigor, reaplicarTrocas } =
+      await import("./troca-participante");
     await withTransaction(async (tx) => {
       // Participante trocado (1.3.0) no conexo que vai sair: o conexo novo
       // equivalente recebe a troca de volta — e as regras de conexos futuros da
@@ -1824,6 +1829,20 @@ export const substituirConexos = createServerFn({ method: "POST" })
         data.origem,
         data.reexibicaoId ?? null,
       );
+      // Observações, Ordem, Data base e Orçamento são do conexo (1.4.13): o que
+      // foi editado no antigo volta no equivalente novo.
+      const atributos = await atributosEmVigor(
+        tx,
+        data.produtoId,
+        data.origem,
+        data.reexibicaoId ?? null,
+      );
+      const novos = data.novos.map((n) => {
+        const a = atributos.get(
+          chaveRegeracao(n.elencoItemId ?? null, n.origem, n.reexibicaoId ?? null),
+        );
+        return a ? { ...n, ...a } : n;
+      });
       const delBag = new ParamBag();
       let cond = `produto_id = ${delBag.add(data.produtoId)} and origem = ${delBag.add(data.origem)}`;
       if (data.reexibicaoId) cond += ` and reexibicao_id = ${delBag.add(data.reexibicaoId)}`;
@@ -1832,8 +1851,8 @@ export const substituirConexos = createServerFn({ method: "POST" })
       const saida = registrarExcluidos(delBag.add(sessao.userId), delBag.add("REGERACAO"));
       await tx.execute(`delete from conexos ${saida} where ${cond}`, delBag.params);
 
-      if (data.novos.length > 0) {
-        await insertConexosChunked(data.novos.map(conexoToRow), tx.execute);
+      if (novos.length > 0) {
+        await insertConexosChunked(novos.map(conexoToRow), tx.execute);
       }
 
       await insertAuditIgnore([auditToRow(data.auditEntry, sessao)], tx.execute);

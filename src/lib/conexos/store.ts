@@ -333,6 +333,11 @@ export async function gerarConexosVenda(
     origem: "VENDA",
     origemDespesaId: origemDespesaVendaId,
     licenciamentoId: primeiroLicVenda?.id,
+    // Ponto de partida: depois de criados, os quatro são de cada conexo (1.4.13).
+    observacoes: primeiroLicVenda?.observacoes,
+    ordem: primeiroLicVenda?.ordem,
+    dataBase: primeiroLicVenda?.dataBase,
+    orcamentoId: primeiroLicVenda?.orcamentoId,
     dataInicioGravacao: produto.dataInicioGravacao,
     criadoEm: now,
   }));
@@ -385,6 +390,11 @@ export async function gerarConexosReexibicao(
         origem: "REEXIBICAO",
         origemDespesaId: origemDespesaReexibicaoId,
         reexibicaoId: rx.id,
+        // Ponto de partida: depois de criados, os quatro são de cada conexo (1.4.13).
+        observacoes: rx.observacoes,
+        ordem: rx.ordem,
+        dataBase: rx.dataBase,
+        orcamentoId: rx.orcamentoId,
         dataInicioGravacao: produto.dataInicioGravacao,
         criadoEm: now,
       });
@@ -417,31 +427,4 @@ export async function gerarConexosReexibicao(
     },
   });
   return { criados: novos.length, audit: entry };
-}
-
-// ─── Sync interno ─────────────────────────────────────────────────────────────
-
-function syncCadastrosFromConexo(c: Conexo, patch: Partial<Conexo>) {
-  if (!c.produtoId) return;
-  const prod = getProduto(c.produtoId);
-  if (!prod) return;
-
-  if (patch.ordem !== undefined && c.ordem !== undefined) {
-    let changed = false;
-    const licenciamentos = prod.licenciamentos.map((l) => {
-      if (c.licenciamentoId && l.id === c.licenciamentoId && l.ordem !== c.ordem) {
-        changed = true;
-        return { ...l, ordem: c.ordem };
-      }
-      return l;
-    });
-    const reexibicoes = prod.reexibicoes.map((r) => {
-      if (c.reexibicaoId && r.id === c.reexibicaoId && r.ordem !== c.ordem) {
-        changed = true;
-        return { ...r, ordem: c.ordem };
-      }
-      return r;
-    });
-    if (changed) updateProduto(prod.id, { licenciamentos, reexibicoes });
-  }
 }

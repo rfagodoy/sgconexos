@@ -157,6 +157,9 @@ const COLUNAS: Record<string, { tabela: string; id: string; cols: string[] }> = 
       "capitulos_reexibidos",
       // "Participante" troca a pessoa DO CONEXO desde a 1.3.0.
       "pessoa_id",
+      // Do conexo desde a 1.4.13.
+      "ordem",
+      "orcamento_id",
     ],
   },
   // Os % por linha são exceção do CONEXO desde a 1.1.5 (PCT_DO_CONEXO), não do
@@ -164,7 +167,16 @@ const COLUNAS: Record<string, { tabela: string; id: string; cols: string[] }> = 
   conexoVenda: {
     tabela: "conexos",
     id: alvoVenda.id,
-    cols: ["perc_sobre_venda", "venda_bruta", "taxa_conversao", "deducoes"],
+    cols: [
+      "perc_sobre_venda",
+      "venda_bruta",
+      "taxa_conversao",
+      "deducoes",
+      "ordem",
+      "data_base",
+      "observacoes",
+      "orcamento_id",
+    ],
   },
   produto: {
     tabela: "produtos",
@@ -443,18 +455,22 @@ diga(
 diga(perto(cv.deducoes, 500), "deduções — no CONEXO (1.3.0)", String(cv.deducoes));
 diga(alvo.contrato_id !== alvoVenda.venda_id, "contrato SA e de venda são registros distintos");
 
-console.log("\nLICENCIAMENTO");
+console.log("\nATRIBUTOS DO CONEXO DE VENDA (1.4.13: não gravam no licenciamento)");
+const cvAttr = await ler("conexoVenda");
+diga(cvAttr.ordem === "ORD-LIC-TESTE", "ordem", String(cvAttr.ordem));
+diga(cvAttr.data_base === "2024-01-10", "data-base", String(cvAttr.data_base));
+diga(cvAttr.observacoes === "OBS-LIC-TESTE", "observações", String(cvAttr.observacoes));
+diga(cvAttr.orcamento_id === orcamento.id, "orçamento por nome", String(cvAttr.orcamento_id));
 const lc = await ler("licenciamento");
-diga(lc.ordem === "ORD-LIC-TESTE", "ordem", String(lc.ordem));
-diga(lc.data_base === "2024-01-10", "data-base", String(lc.data_base));
-diga(lc.observacoes === "OBS-LIC-TESTE", "observações", String(lc.observacoes));
-diga(lc.orcamento_id === orcamento.id, "orçamento por nome", String(lc.orcamento_id));
+diga(lc.observacoes !== "OBS-LIC-TESTE", "o licenciamento não mudou", String(lc.observacoes));
 
 console.log("\nREEXIBIÇÃO");
 const rx = await ler("reexibicao");
 diga(rx.data === "2024-06-20", "data", String(rx.data));
-diga(rx.ordem === "ORD-REX-TESTE", "ordem", String(rx.ordem));
-diga(rx.orcamento_id === orcamento.id, "orçamento por nome", String(rx.orcamento_id));
+diga(rx.ordem !== "ORD-REX-TESTE", "a ordem não grava mais na reexibição", String(rx.ordem));
+const cxAttr = await ler("conexo");
+diga(cxAttr.ordem === "ORD-REX-TESTE", "ordem, no conexo", String(cxAttr.ordem));
+diga(cxAttr.orcamento_id === orcamento.id, "orçamento, no conexo", String(cxAttr.orcamento_id));
 
 console.log("\nPARTICIPANTE (1.3.0: troca no conexo, não renomeia o cadastro)");
 const pe = await ler("pessoa");
@@ -538,12 +554,17 @@ diga(r.camposSemAlvo === pend.filter((p) => p.campo !== "id").length, "sem alvo 
 // venda perdeu a venda bruta e o valor bruto: sem % parcial na linha, o bloco
 // financeiro nem é reescrito, e sobram instrumento, nº SUse e moeda.
 const ESPERADO: Record<string, number> = {
-  conexo: perto(antes.conexoVenda.venda_bruta, 1000) ? 13 : 14,
+  // 1.4.13: Ordem, Data base, Observações e Orçamento são do conexo: 4 na cobaia
+  // de venda (o orçamento só se mudou) e 2 na de reexibição, que saem das colunas
+  // do licenciamento e da reexibição.
+  conexo:
+    (perto(antes.conexoVenda.venda_bruta, 1000) ? 13 : 14) +
+    (antes.conexoVenda.orcamento_id === orcamento.id ? 3 : 4) +
+    (antes.conexo.orcamento_id === orcamento.id ? 1 : 2),
   produto: 4,
   contratoSa: 6,
   contratoVenda: 3,
-  licenciamento: 4,
-  reexibicao: antes.reexibicao.orcamento_id === orcamento.id ? 2 : 3,
+  reexibicao: 1,
   funcao: 1,
 };
 for (const [entidade, n] of Object.entries(ESPERADO))
@@ -569,7 +590,7 @@ diga(
   "um registro de rastro por campo alterado",
   rastro.map((x) => `${x.entidade}=${x.n}`).join(" "),
 );
-diga(rastro.length === 7, "rastro cobre as 7 entidades", String(rastro.length));
+diga(rastro.length === 6, "rastro cobre as 6 entidades", String(rastro.length));
 
 // ── 7. Desfazer ─────────────────────────────────────────────────────────────
 // A restauração é feita pela FUNÇÃO DE PRODUÇÃO, não à mão: é o que prova que

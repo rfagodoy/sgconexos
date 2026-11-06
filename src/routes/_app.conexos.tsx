@@ -1863,7 +1863,7 @@ function ConexosPage() {
       [/^(participante)$/, "PESSOA"],
       [/^(funcao|considerarFuncao|papel)$/, "ELENCO"],
       [
-        /^(contratoVendaInstrumento|contratoVendaNumeroSUse|contratoVendaTipo|contratoVendaInicioVigencia|contratoVendaTerminoVigencia|contratoVendaPais|moeda|contratoVendaPercVenda|contratoVendaPercVendaParcial|contratoVendaObservacoes|orcamento|ordem|dataBase|observacoes)$/,
+        /^(contratoVendaInstrumento|contratoVendaNumeroSUse|contratoVendaTipo|contratoVendaInicioVigencia|contratoVendaTerminoVigencia|contratoVendaPais|moeda|contratoVendaPercVenda|contratoVendaPercVendaParcial|contratoVendaObservacoes)$/,
         "LICENCIAMENTO",
       ],
       [/^(dataReexibicao)$/, "REEXIBICAO"],

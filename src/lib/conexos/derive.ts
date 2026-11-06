@@ -421,13 +421,11 @@ export function buildRow(
     // Unificados: o lado é escolhido pela origem, nunca pelo que está
     // preenchido — um conexo de venda com reexibição pendurada por engano
     // continua lendo o licenciamento, que é o seu lado.
-    orcamento: nameOf(
-      deps.orcamentos,
-      ehVenda ? licenciamento?.orcamentoId : reexibicao?.orcamentoId,
-    ),
-    ordem: (ehVenda ? licenciamento?.ordem : reexibicao?.ordem) ?? "",
-    dataBase: (ehVenda ? licenciamento?.dataBase : reexibicao?.dataBase) ?? null,
-    observacoes: (ehVenda ? licenciamento?.observacoes : reexibicao?.observacoes) ?? "",
+    // Do conexo desde a 1.4.13 (migração 045).
+    orcamento: nameOf(deps.orcamentos, c.orcamentoId),
+    ordem: c.ordem ?? "",
+    dataBase: c.dataBase ?? null,
+    observacoes: c.observacoes ?? "",
 
     dataReexibicao: reexibicao?.data ?? null,
     capitulosReexibidos: c.capitulosReexibidos ?? null,

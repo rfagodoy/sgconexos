@@ -51,13 +51,8 @@ type Alvo =
   | "pessoa"
   | "funcao";
 
-/**
- * Alvo declarado em CAMPOS. "lado" é VIRTUAL: não é uma entidade, é "o lado do
- * conexo" — resolvido por linha para `licenciamento` (venda) ou `reexibicao`
- * (reexibição). Nasceu com as colunas unificadas, que existem uma vez só e
- * gravam num destino que só se sabe olhando a origem do conexo.
- */
-type AlvoDeclarado = Alvo | "lado" | "contrato";
+/** Alvo declarado em CAMPOS. "contrato" é resolvido por linha. */
+type AlvoDeclarado = Alvo | "contrato";
 
 interface Destino {
   tabela: string;
@@ -199,14 +194,13 @@ export const CAMPOS: Record<string, Campo> = {
   },
   contratoVendaObservacoes: { alvo: "contratoVenda", coluna: "observacoes", tipo: "texto" },
 
-  // ── LICENCIAMENTO / REEXIBIÇÃO (colunas unificadas) ───────────────────────
-  // Alvo "lado": resolvido por linha a partir da ORIGEM do conexo — venda grava
-  // no licenciamento, reexibição grava na reexibição. Mesma escolha que a
-  // leitura faz em `LADO` (columns-sql.ts) e em buildRow (derive.ts).
-  ordem: { alvo: "lado", coluna: "ordem", tipo: "texto" },
-  dataBase: { alvo: "lado", coluna: "data_base", tipo: "data" },
-  observacoes: { alvo: "lado", coluna: "observacoes", tipo: "texto" },
-  orcamento: { alvo: "lado", coluna: "orcamento_id", tipo: "lookup", mapa: "orcamento" },
+  // ── Do próprio conexo desde a 1.4.13 (migração 045) ───────────────────────
+  // Gravavam no licenciamento ou na reexibição: uma linha da planilha alterava
+  // todos os conexos dele.
+  ordem: { alvo: "conexo", coluna: "ordem", tipo: "texto" },
+  dataBase: { alvo: "conexo", coluna: "data_base", tipo: "data" },
+  observacoes: { alvo: "conexo", coluna: "observacoes", tipo: "texto" },
+  orcamento: { alvo: "conexo", coluna: "orcamento_id", tipo: "lookup", mapa: "orcamento" },
 
   // ── REEXIBIÇÃO (sem par do lado da venda) ─────────────────────────────────
   dataReexibicao: { alvo: "reexibicao", coluna: "data", tipo: "data" },
@@ -544,23 +538,18 @@ export async function aplicarAtualizacoes(
         const campo = CAMPOS[coluna];
         if (!campo) continue; // coluna calculada/desconhecida: ignorada, como na tela
 
-        // "lado" vira a entidade concreta conforme a origem DESTE conexo.
         const alvo: Alvo =
-          campo.alvo === "lado"
-            ? l.origem === "VENDA"
-              ? "licenciamento"
-              : "reexibicao"
-            : campo.alvo === "contrato"
-              ? // A data de assinatura é do contrato de serviços artísticos
-                // quando o conexo tem um (1.1.6); a moeda segue a venda.
-                coluna === "dataAssinatura"
-                ? idDoAlvo.contratoSa
-                  ? "contratoSa"
-                  : "contratoVenda"
-                : idDoAlvo.contratoVenda
-                  ? "contratoVenda"
-                  : "contratoSa"
-              : campo.alvo;
+          campo.alvo === "contrato"
+            ? // A data de assinatura é do contrato de serviços artísticos
+              // quando o conexo tem um (1.1.6); a moeda segue a venda.
+              coluna === "dataAssinatura"
+              ? idDoAlvo.contratoSa
+                ? "contratoSa"
+                : "contratoVenda"
+              : idDoAlvo.contratoVenda
+                ? "contratoVenda"
+                : "contratoSa"
+            : campo.alvo;
 
         if (!idDoAlvo[alvo]) {
           semAlvo(coluna, alvo);

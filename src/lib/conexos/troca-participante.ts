@@ -359,8 +359,53 @@ export async function encerrarRegra(regraId: string, sessao: Sessao): Promise<bo
 // do item de elenco. Sem isto, a troca se perderia em silêncio.
 
 /** A chave que liga o conexo antigo ao novo: o mesmo elenco, lado e reexibição. */
-const chaveRegeracao = (elencoItemId: string | null, origem: string, reexibicaoId: string | null) =>
-  `${elencoItemId ?? ""}\u0000${origem}\u0000${reexibicaoId ?? ""}`;
+export const chaveRegeracao = (
+  elencoItemId: string | null,
+  origem: string,
+  reexibicaoId: string | null,
+) => `${elencoItemId ?? ""}\u0000${origem}\u0000${reexibicaoId ?? ""}`;
+
+/** Os atributos próprios do conexo que a regeração não pode perder (1.4.13). */
+export interface AtributosDoConexo {
+  observacoes: string | null;
+  ordem: string | null;
+  dataBase: string | null;
+  orcamentoId: string | null;
+}
+
+/** ANTES de apagar: os atributos de cada conexo que a regeração substitui. */
+export async function atributosEmVigor(
+  tx: Tx,
+  produtoId: string,
+  origem: string,
+  reexibicaoId: string | null,
+): Promise<Map<string, AtributosDoConexo>> {
+  const linhas = await tx.query<
+    AtributosDoConexo & {
+      elenco_item_id: string | null;
+      origem: string;
+      reexibicao_id: string | null;
+    }
+  >(
+    `select c.elenco_item_id, c.origem, c.reexibicao_id, c.observacoes, c.ordem,
+            c.data_base as dataBase, c.orcamento_id as orcamentoId
+       from conexos c
+      where c.produto_id = @p0 and c.origem = @p1
+        and (@p2 is null or c.reexibicao_id = @p2)`,
+    [produtoId, origem, reexibicaoId],
+  );
+  return new Map(
+    linhas.map((l) => [
+      chaveRegeracao(l.elenco_item_id, l.origem, l.reexibicao_id),
+      {
+        observacoes: l.observacoes,
+        ordem: l.ordem,
+        dataBase: l.dataBase,
+        orcamentoId: l.orcamentoId,
+      },
+    ]),
+  );
+}
 
 export interface TrocaEmVigor {
   pessoaId: string;
