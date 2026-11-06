@@ -1829,6 +1829,13 @@ export const substituirConexos = createServerFn({ method: "POST" })
         data.origem,
         data.reexibicaoId ?? null,
       );
+      const antigasContratado = await trocasEmVigor(
+        tx,
+        data.produtoId,
+        data.origem,
+        data.reexibicaoId ?? null,
+        "CONTRATADO",
+      );
       // Observações, Ordem, Data base e Orçamento são do conexo (1.4.13): o que
       // foi editado no antigo volta no equivalente novo.
       const atributos = await atributosEmVigor(
@@ -1857,10 +1864,9 @@ export const substituirConexos = createServerFn({ method: "POST" })
 
       await insertAuditIgnore([auditToRow(data.auditEntry, sessao)], tx.execute);
       // O recálculo logo abaixo cobre todos os novos, trocados inclusive.
-      await reaplicarTrocas(tx, data.produtoId, data.novos, antigas, {
-        login: sessao.login,
-        nome: sessao.nome || sessao.login,
-      });
+      const quem = { login: sessao.login, nome: sessao.nome || sessao.login };
+      await reaplicarTrocas(tx, data.produtoId, data.novos, antigas, quem);
+      await reaplicarTrocas(tx, data.produtoId, data.novos, antigasContratado, quem, "CONTRATADO");
     });
 
     // Colunas `calc_*` (e `calc_busca`) são materializadas: o conexo recém-gerado

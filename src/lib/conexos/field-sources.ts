@@ -66,6 +66,8 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   participante:
     "Elenco do Produto › Pessoa (Cadastro de Pessoas). Pode ser trocado só neste conexo " +
     "(cessão de direitos, herança, correção), sem alterar o cadastro de ninguém.",
+  contratadaOriginal:
+    "Histórico de trocas: quem era o Contratado antes da primeira troca deste conexo.",
   participanteOriginal:
     "Quem era o participante antes da primeira troca deste conexo. Vazio se nunca foi trocado.",
   funcao: "Elenco do Produto › Função (tabela auxiliar).",

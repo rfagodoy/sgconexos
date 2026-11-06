@@ -21,6 +21,11 @@
  *     `import-inconsistencias.ts`, e este módulo importa a sessão, que é só
  *     do servidor).
  *
+ * O Contratado e/ou favorecido (1.4.13) passa pelo mesmo caminho, com `alvo`:
+ * grava em `conexos.favorecido_pessoa_id`, que na grade vale mais que a
+ * contratada do contrato. O contrato não muda. Nunca houve filtro de tipo aqui: a
+ * restrição a pessoa física do Participante é da tela.
+ *
  * Só do servidor.
  */
 import { execute, query, withTransaction } from "@/db/client";
@@ -28,6 +33,8 @@ import { ErroHttp, type Sessao } from "@/lib/auth/sessao";
 import { recalcularConexos } from "./recalculo";
 import {
   MOTIVOS_TROCA,
+  NOME_DO_ALVO,
+  type AlvoTroca,
   type CanalTroca,
   type EntradaTroca,
   type MotivoTroca,
@@ -39,6 +46,29 @@ type Quem = { login: string; nome: string };
 /** "Pago" decide do mesmo jeito que o RF007 (`is_pago` em columns-sql.ts). */
 const E_PAGO = `upper(isnull(sp.nome, N'')) = upper(N'Pago')`;
 
+/**
+ * A pessoa que a linha mostra hoje em cada alvo. No Contratado, é o favorecido e,
+ * sem ele, a contratada do contrato de venda ou, sem ela, a de serviços
+ * artísticos: a mesma precedência de `PARTE_CAMPO` em columns-sql.ts.
+ */
+const PESSOA_DO_ALVO: Record<AlvoTroca, string> = {
+  PARTICIPANTE: "c.pessoa_id",
+  CONTRATADO: `coalesce(c.favorecido_pessoa_id,
+    (select top 1 cpv.pessoa_id from licenciamentos lv
+       join contrato_partes cpv on cpv.contrato_id = lv.contrato_id and cpv.papel = 'CONTRATADA'
+       join pessoas pv on pv.id = cpv.pessoa_id
+      where lv.id = c.licenciamento_id order by cpv.id),
+    (select top 1 cps.pessoa_id from contrato_partes cps
+       join pessoas ps on ps.id = cps.pessoa_id
+      where cps.contrato_id = c.contrato_id and cps.papel = 'CONTRATADA' order by cps.id))`,
+};
+
+/** A coluna gravada em cada alvo. Constante: nunca vem do cliente. */
+const COLUNA_DO_ALVO: Record<AlvoTroca, string> = {
+  PARTICIPANTE: "pessoa_id",
+  CONTRATADO: "favorecido_pessoa_id",
+};
+
 const novoLote = () => `tp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 /**
@@ -48,6 +78,7 @@ const novoLote = () => `tp-${Date.now().toString(36)}-${Math.random().toString(3
  */
 async function gravarTroca(
   tx: Tx,
+  alvo: AlvoTroca,
   ids: readonly string[],
   pessoaNovaId: string,
   motivo: MotivoTroca,
@@ -60,14 +91,14 @@ async function gravarTroca(
     const lista = JSON.stringify(ids.slice(i, i + 5_000));
     await tx.execute(
       `insert into conexos_trocas_participante
-         (conexo_id, pessoa_anterior_id, pessoa_nova_id, motivo, descricao, canal, lote, usuario, usuario_nome)
-       select c.id, c.pessoa_id, @p1, @p2, @p3, @p4, @p5, @p6, @p7
+         (conexo_id, pessoa_anterior_id, pessoa_nova_id, motivo, descricao, canal, lote, usuario, usuario_nome, alvo)
+       select c.id, ${PESSOA_DO_ALVO[alvo]}, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8
          from conexos c
         where c.id in (select value from openjson(@p0))`,
-      [lista, pessoaNovaId, motivo, descricao, canal, lote, quem.login, quem.nome],
+      [lista, pessoaNovaId, motivo, descricao, canal, lote, quem.login, quem.nome, alvo],
     );
     await tx.execute(
-      `update conexos set pessoa_id = @p1, atualizado_em = sysdatetimeoffset()
+      `update conexos set ${COLUNA_DO_ALVO[alvo]} = @p1, atualizado_em = sysdatetimeoffset()
         where id in (select value from openjson(@p0))`,
       [lista, pessoaNovaId],
     );
@@ -87,7 +118,10 @@ export interface LinhaPrevia {
 }
 
 /** As linhas que uma troca alcançaria, para o diálogo mostrar antes de gravar. */
-export async function previaTroca(conexoIds: readonly string[]): Promise<LinhaPrevia[]> {
+export async function previaTroca(
+  conexoIds: readonly string[],
+  alvo: AlvoTroca = "PARTICIPANTE",
+): Promise<LinhaPrevia[]> {
   const linhas = await query<{
     id: string;
     obra: string | null;
@@ -98,12 +132,13 @@ export async function previaTroca(conexoIds: readonly string[]): Promise<LinhaPr
     pago: number;
   }>(
     `select c.id, p.titulo as obra, c.origem, rx.data as dataReexibicao,
-            pe.nome as participante, c.pessoa_id as pessoaId,
+            pe.nome as participante, a.pessoa_id as pessoaId,
             case when ${E_PAGO} then 1 else 0 end as pago
        from conexos c
+       cross apply (select ${PESSOA_DO_ALVO[alvo]} as pessoa_id) a
        join produtos p on p.id = c.produto_id
        left join reexibicoes rx on rx.id = c.reexibicao_id
-       left join pessoas pe on pe.id = c.pessoa_id
+       left join pessoas pe on pe.id = a.pessoa_id
        left join situacoes_pagamento sp on sp.id = c.situacao_pagamento_id
       where c.id in (select value from openjson(@p0))
       order by c.id_ordem, c.id`,
@@ -136,6 +171,7 @@ export async function trocarParticipante(e: EntradaTroca, sessao: Sessao): Promi
   );
   if (!nova) throw new ErroHttp(400, "A pessoa escolhida não existe no Cadastro de Pessoas.");
   const quem: Quem = { login: sessao.login, nome: sessao.nome || sessao.login };
+  const alvo = e.alvo;
   const descricao = e.motivo === "OUTRO" ? (e.descricao ?? null) : null;
   const lote = novoLote();
 
@@ -147,7 +183,7 @@ export async function trocarParticipante(e: EntradaTroca, sessao: Sessao): Promi
       origem: string;
       pago: number;
     }>(
-      `select c.id, c.pessoa_id, c.produto_id, c.origem,
+      `select c.id, ${PESSOA_DO_ALVO[alvo]} as pessoa_id, c.produto_id, c.origem,
               case when ${E_PAGO} then 1 else 0 end as pago
          from conexos c
          left join situacoes_pagamento sp on sp.id = c.situacao_pagamento_id
@@ -161,7 +197,7 @@ export async function trocarParticipante(e: EntradaTroca, sessao: Sessao): Promi
     if (!trocar.length) return { trocados: 0, pagosFora, jaEram, regras: 0, ids: [] as string[] };
 
     const ids = trocar.map((a) => a.id);
-    await gravarTroca(tx, ids, nova.id, e.motivo, descricao, "GRADE", lote, quem);
+    await gravarTroca(tx, alvo, ids, nova.id, e.motivo, descricao, "GRADE", lote, quem);
 
     // Conexos futuros: uma regra por obra e pessoa de antes. A regra que já
     // existia para o mesmo par é encerrada — vale a mais nova.
@@ -178,14 +214,25 @@ export async function trocarParticipante(e: EntradaTroca, sessao: Sessao): Promi
         await tx.execute(
           `update regras_troca_participante
               set encerrada_em = sysdatetimeoffset(), encerrada_por = @p2
-            where produto_id = @p0 and pessoa_original_id = @p1 and encerrada_em is null`,
-          [produto, original, quem.login],
+            where produto_id = @p0 and pessoa_original_id = @p1 and alvo = @p3
+              and encerrada_em is null`,
+          [produto, original, quem.login, alvo],
         );
         await tx.execute(
           `insert into regras_troca_participante
-             (id, produto_id, pessoa_original_id, pessoa_nova_id, motivo, descricao, criado_por, criado_por_nome)
-           values (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7)`,
-          [novoLote(), produto, original, nova.id, e.motivo, descricao, quem.login, quem.nome],
+             (id, produto_id, pessoa_original_id, pessoa_nova_id, motivo, descricao, criado_por, criado_por_nome, alvo)
+           values (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8)`,
+          [
+            novoLote(),
+            produto,
+            original,
+            nova.id,
+            e.motivo,
+            descricao,
+            quem.login,
+            quem.nome,
+            alvo,
+          ],
         );
         regras++;
       }
@@ -200,7 +247,7 @@ export async function trocarParticipante(e: EntradaTroca, sessao: Sessao): Promi
         trocar[0].produto_id,
         trocar[0].origem,
         ids.length,
-        `Participante trocado em ${ids.length} conexo(s) para ${nova.nome} — motivo: ` +
+        `${NOME_DO_ALVO[alvo]} trocado em ${ids.length} conexo(s) para ${nova.nome} — motivo: ` +
           `${MOTIVOS_TROCA[e.motivo]}${descricao ? ` (${descricao})` : ""}` +
           `${regras ? `; vale também para conexos futuros` : ""}. IDs: ${mostrados}`,
         quem.login,
@@ -210,8 +257,10 @@ export async function trocarParticipante(e: EntradaTroca, sessao: Sessao): Promi
     return { trocados: ids.length, pagosFora, jaEram, regras, ids };
   });
 
-  // A busca da grade leva o nome do participante.
-  if (r.ids.length) await recalcularConexos({ tipo: "conexos", ids: r.ids });
+  // A busca da grade leva o nome do participante; o do contratado, não.
+  if (r.ids.length && alvo === "PARTICIPANTE") {
+    await recalcularConexos({ tipo: "conexos", ids: r.ids });
+  }
   return { trocados: r.trocados, pagosFora: r.pagosFora, jaEram: r.jaEram, regras: r.regras };
 }
 
@@ -248,7 +297,10 @@ export interface HistoricoTroca {
 
 const rotuloMotivo = (m: string) => MOTIVOS_TROCA[m as MotivoTroca] ?? m;
 
-export async function historicoTroca(conexoId: string): Promise<HistoricoTroca | null> {
+export async function historicoTroca(
+  conexoId: string,
+  alvo: AlvoTroca = "PARTICIPANTE",
+): Promise<HistoricoTroca | null> {
   const [c] = await query<{
     produto_id: string;
     pessoa_id: string | null;
@@ -259,19 +311,23 @@ export async function historicoTroca(conexoId: string): Promise<HistoricoTroca |
   }>(
     // Original: a pessoa do item de elenco; sem elenco, a de antes da primeira
     // troca; sem troca nenhuma, a de hoje.
-    `select c.produto_id, c.pessoa_id, pe.nome as atual,
-            coalesce(ei.pessoa_id,
-                     (select top 1 t.pessoa_anterior_id from conexos_trocas_participante t
-                       where t.conexo_id = c.id order by t.id),
-                     c.pessoa_id) as original_id,
+    // No Contratado, o item de elenco não diz nada: vale a de antes da primeira
+    // troca e, sem troca, a de hoje.
+    `select c.produto_id, a.pessoa_id, pe.nome as atual, o.original_id,
             po.nome as original, p.titulo as obra
        from conexos c
+       cross apply (select ${PESSOA_DO_ALVO[alvo]} as pessoa_id) a
        join produtos p on p.id = c.produto_id
-       left join pessoas pe on pe.id = c.pessoa_id
+       left join pessoas pe on pe.id = a.pessoa_id
        left join elenco_items ei on ei.id = c.elenco_item_id
-       left join pessoas po on po.id = ei.pessoa_id
+       cross apply (select coalesce(
+                     case when @p1 = 'PARTICIPANTE' then ei.pessoa_id end,
+                     (select top 1 t.pessoa_anterior_id from conexos_trocas_participante t
+                       where t.conexo_id = c.id and t.alvo = @p1 order by t.id),
+                     a.pessoa_id) as original_id) o
+       left join pessoas po on po.id = o.original_id
       where c.id = @p0`,
-    [conexoId],
+    [conexoId, alvo],
   );
   if (!c) return null;
 
@@ -291,9 +347,9 @@ export async function historicoTroca(conexoId: string): Promise<HistoricoTroca |
        from conexos_trocas_participante t
        left join pessoas pa on pa.id = t.pessoa_anterior_id
        left join pessoas pn on pn.id = t.pessoa_nova_id
-      where t.conexo_id = @p0
+      where t.conexo_id = @p0 and t.alvo = @p1
       order by t.id desc`,
-    [conexoId],
+    [conexoId, alvo],
   );
 
   const regras = await query<{
@@ -311,10 +367,11 @@ export async function historicoTroca(conexoId: string): Promise<HistoricoTroca |
        left join pessoas po on po.id = r.pessoa_original_id
        left join pessoas pn on pn.id = r.pessoa_nova_id
       where r.produto_id = @p0 and r.encerrada_em is null and r.pessoa_original_id = @p1
+        and r.alvo = @p2
       order by r.criado_em desc`,
     // Só as regras do participante ORIGINAL deste conexo: a de outro
     // participante da mesma obra, trocado para a mesma pessoa, não é desta linha.
-    [c.produto_id, c.original_id ?? ""],
+    [c.produto_id, c.original_id ?? "", alvo],
   );
 
   return {
@@ -419,6 +476,7 @@ export async function trocasEmVigor(
   produtoId: string,
   origem: string,
   reexibicaoId: string | null,
+  alvo: AlvoTroca = "PARTICIPANTE",
 ): Promise<Map<string, TrocaEmVigor>> {
   const linhas = await tx.query<{
     elenco_item_id: string | null;
@@ -428,13 +486,14 @@ export async function trocasEmVigor(
     motivo: string;
     descricao: string | null;
   }>(
-    `select c.elenco_item_id, c.origem, c.reexibicao_id, c.pessoa_id, t.motivo, t.descricao
+    `select c.elenco_item_id, c.origem, c.reexibicao_id,
+            c.${COLUNA_DO_ALVO[alvo]} as pessoa_id, t.motivo, t.descricao
        from conexos c
       cross apply (select top 1 motivo, descricao from conexos_trocas_participante t
-                    where t.conexo_id = c.id order by t.id desc) t
+                    where t.conexo_id = c.id and t.alvo = @p3 order by t.id desc) t
       where c.produto_id = @p0 and c.origem = @p1
-        and (@p2 is null or c.reexibicao_id = @p2) and c.pessoa_id is not null`,
-    [produtoId, origem, reexibicaoId],
+        and (@p2 is null or c.reexibicao_id = @p2) and c.${COLUNA_DO_ALVO[alvo]} is not null`,
+    [produtoId, origem, reexibicaoId, alvo],
   );
   const out = new Map<string, TrocaEmVigor>();
   for (const l of linhas)
@@ -463,15 +522,29 @@ export async function reaplicarTrocas(
   }>,
   antigas: ReadonlyMap<string, TrocaEmVigor>,
   quem: Quem,
+  alvo: AlvoTroca = "PARTICIPANTE",
 ): Promise<string[]> {
   const lote = novoLote();
+  // A pessoa que cada conexo novo mostra: no Contratado, vem do contrato.
+  const pessoaDe = new Map<string, string | null>();
+  if (alvo === "PARTICIPANTE") for (const n of novos) pessoaDe.set(n.id, n.pessoaId ?? null);
+  else {
+    for (let i = 0; i < novos.length; i += 5_000) {
+      const atuais = await tx.query<{ id: string; pessoa_id: string | null }>(
+        `select c.id, ${PESSOA_DO_ALVO[alvo]} as pessoa_id from conexos c
+          where c.id in (select value from openjson(@p0))`,
+        [JSON.stringify(novos.slice(i, i + 5_000).map((n) => n.id))],
+      );
+      for (const a of atuais) pessoaDe.set(a.id, a.pessoa_id);
+    }
+  }
   const trocados: string[] = [];
   const restantes: Array<(typeof novos)[number]> = [];
   // Agrupa por (pessoa nova, motivo, descrição): um INSERT/UPDATE por grupo.
   const grupos = new Map<string, { t: TrocaEmVigor; ids: string[] }>();
   for (const n of novos) {
     const t = antigas.get(chaveRegeracao(n.elencoItemId ?? null, n.origem, n.reexibicaoId ?? null));
-    if (!t || t.pessoaId === n.pessoaId) {
+    if (!t || t.pessoaId === pessoaDe.get(n.id)) {
       if (!t) restantes.push(n);
       continue;
     }
@@ -481,7 +554,7 @@ export async function reaplicarTrocas(
     grupos.set(k, g);
   }
   for (const { t, ids } of grupos.values()) {
-    await gravarTroca(tx, ids, t.pessoaId, t.motivo, t.descricao, "REGERACAO", lote, quem);
+    await gravarTroca(tx, alvo, ids, t.pessoaId, t.motivo, t.descricao, "REGERACAO", lote, quem);
     trocados.push(...ids);
   }
 
@@ -493,14 +566,17 @@ export async function reaplicarTrocas(
   }>(
     `select pessoa_original_id, pessoa_nova_id, motivo, descricao
        from regras_troca_participante
-      where produto_id = @p0 and encerrada_em is null`,
-    [produtoId],
+      where produto_id = @p0 and encerrada_em is null and alvo = @p1`,
+    [produtoId, alvo],
   );
   for (const r of regras) {
-    const ids = restantes.filter((n) => n.pessoaId === r.pessoa_original_id).map((n) => n.id);
+    const ids = restantes
+      .filter((n) => pessoaDe.get(n.id) === r.pessoa_original_id)
+      .map((n) => n.id);
     if (!ids.length) continue;
     await gravarTroca(
       tx,
+      alvo,
       ids,
       r.pessoa_nova_id,
       r.motivo as MotivoTroca,

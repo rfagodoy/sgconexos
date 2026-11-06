@@ -800,7 +800,8 @@ CREATE TABLE conexos_trocas_participante (
   import_id          NVARCHAR(150)  NULL,
   usuario            NVARCHAR(150)  NOT NULL,
   usuario_nome       NVARCHAR(300)  NULL,
-  criado_em          DATETIMEOFFSET NOT NULL CONSTRAINT df_conexos_trocas_criado DEFAULT SYSDATETIMEOFFSET()
+  criado_em          DATETIMEOFFSET NOT NULL CONSTRAINT df_conexos_trocas_criado DEFAULT SYSDATETIMEOFFSET(),
+  alvo               NVARCHAR(20)   NOT NULL CONSTRAINT df_conexos_trocas_alvo DEFAULT 'PARTICIPANTE'
 );
 CREATE INDEX ix_trocas_conexo ON conexos_trocas_participante (conexo_id, id);
 CREATE INDEX ix_trocas_import ON conexos_trocas_participante (import_id) WHERE import_id IS NOT NULL;
@@ -817,7 +818,8 @@ CREATE TABLE regras_troca_participante (
   criado_por_nome    NVARCHAR(300)  NULL,
   criado_em          DATETIMEOFFSET NOT NULL CONSTRAINT df_regras_troca_criado DEFAULT SYSDATETIMEOFFSET(),
   encerrada_em       DATETIMEOFFSET NULL,
-  encerrada_por      NVARCHAR(150)  NULL
+  encerrada_por      NVARCHAR(150)  NULL,
+  alvo               NVARCHAR(20)   NOT NULL CONSTRAINT df_regras_troca_alvo DEFAULT 'PARTICIPANTE'
 );
 CREATE INDEX ix_regras_troca_produto ON regras_troca_participante (produto_id, pessoa_original_id)
   WHERE encerrada_em IS NULL;

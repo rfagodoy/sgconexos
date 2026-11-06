@@ -103,7 +103,7 @@ async function semear() {
       `${USUARIO.login}:conexos:cols:v1`,
       USUARIO.login,
       "conexos:cols:v1",
-      JSON.stringify({ id: true, participante: true, contratada: true }),
+      JSON.stringify({ id: true, participante: true, contratada: true, observacoes: true }),
     ],
   );
 
@@ -178,6 +178,7 @@ function chamador(page: Page) {
 
 const ACT_CONEXOS = "/src/lib/conexos/actions.ts";
 const ACT_EDICAO = "/src/lib/conexos/edicao-cadastros-actions.ts";
+const ACT_TROCA = "/src/lib/conexos/troca-participante-actions.ts";
 const ACT_PESSOAS = "/src/lib/pessoas/actions.ts";
 
 /** Os valores das colunas da grade para um conexo, pelo mesmo SQL da tela. */
@@ -303,12 +304,15 @@ try {
   );
 
   console.log("\nitem 4: troca do Contratado na linha do rateio");
-  const troca = await chamar<{ conexosAfetados: number }>(ACT_EDICAO, "trocarParteDoConexo", {
-    conexoId: idH1,
-    papel: "CONTRATADA",
+  const troca = await chamar<{ trocados: number }>(ACT_TROCA, "trocarParticipanteDosConexos", {
+    conexoIds: [idH1],
+    alvo: "CONTRATADO",
     pessoaId: pessoaId("h2"),
+    motivo: "CESSAO",
+    incluirPagos: false,
+    conexosFuturos: false,
   });
-  diga(troca.ok && troca.valor?.conexosAfetados === 1, "vale para 1 conexo", troca);
+  diga(troca.ok && troca.valor?.trocados === 1, "vale para 1 conexo", troca);
   diga(
     (await colunasDaGrade(chamar, idH1)).contratada === "E2E Rateio h2",
     "a linha mostra o novo favorecido",
@@ -510,6 +514,121 @@ try {
   diga(sugestoes.includes("E2E Rateio h2"), "item 1: célula oferece PF");
   diga(!sugestoes.includes("E2E Rateio pj"), "item 1: célula NÃO oferece PJ");
   await page.keyboard.press("Escape");
+
+  // ── 1.4.13, itens pedidos depois da primeira rodada ────────────────────────
+  // A posição do cabeçalho acha a célula: a grade não marca as células.
+  const celulaDe = async (colId: string) => {
+    const th = page.locator(`th[data-col-id="${colId}"]`);
+    await th.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    const caixaTh = (await th.boundingBox())!;
+    const linha = (await page
+      .locator('tr:has([aria-label="Selecionar linha"])')
+      .first()
+      .boundingBox())!;
+    return { x: caixaTh.x + 30, y: linha.y + linha.height / 2 };
+  };
+
+  console.log("\nObservações são do conexo");
+  await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
+  await page.waitForTimeout(3000);
+  const IRMAO = "999000133";
+  await inserir(IRMAO, pessoaId("h2"), null, null);
+  await execute(`update conexos set calc_busca = @p1 where id = @p0`, [ORIGEM, ORIGEM]);
+  await filtrarId(ORIGEM);
+  const obs = await celulaDe("observacoes");
+  await page.mouse.dblclick(obs.x, obs.y);
+  await page.waitForTimeout(600);
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type("OBS-E2E-CONEXO");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(2500);
+  const lerObs = (id: string) =>
+    queryOne<{ o: string | null; l: string | null }>(
+      `select c.observacoes o, lic.observacoes l from conexos c
+         left join licenciamentos lic on lic.id = c.licenciamento_id where c.id = @p0`,
+      [id],
+    );
+  const obsOrigem = await lerObs(ORIGEM);
+  const obsIrmao = await lerObs(IRMAO);
+  diga(obsOrigem?.o === "OBS-E2E-CONEXO", "a edição grava no conexo", obsOrigem);
+  diga(obsIrmao?.o !== "OBS-E2E-CONEXO", "o conexo do mesmo licenciamento não muda", obsIrmao);
+  diga(obsOrigem?.l !== "OBS-E2E-CONEXO", "o licenciamento não muda", obsOrigem);
+  await execute(`delete from conexos where id = @p0`, [IRMAO]);
+
+  console.log("\nCtrl+Z limpa o que foi copiado");
+  const botaoColar = page.getByRole("button", { name: /^Colar/ });
+  await page.locator('tr:has(td) [aria-label="Selecionar linha"]').first().click();
+  await page.getByRole("button", { name: "Copiar", exact: true }).click();
+  await page.waitForTimeout(500);
+  diga(
+    (await botaoColar.innerText()).includes("(1)"),
+    "depois de copiar, o botão mostra a quantidade",
+  );
+  await botaoColar.click();
+  await page.waitForTimeout(3500);
+  await page.locator("[data-desfazer]").click();
+  await page.waitForTimeout(3500);
+  await page.locator('tr:has(td) [aria-label="Selecionar linha"]').first().click();
+  await page.waitForTimeout(400);
+  const textoColar = await botaoColar.innerText();
+  diga(
+    !textoColar.includes("("),
+    "depois de desfazer, o botão não mostra mais a quantidade",
+    textoColar,
+  );
+  diga(await botaoColar.isDisabled(), "e fica desabilitado");
+  await page.locator('tr:has(td) [aria-label="Selecionar linha"]').first().click();
+
+  console.log("\nContratado e/ou favorecido na tela");
+  const partesAntesTela = await partesDoContrato(contratoId);
+  const cc = await celulaDe("contratada");
+  await page.mouse.dblclick(cc.x, cc.y);
+  await page.waitForTimeout(600);
+  await page.locator('input[role="combobox"]').last().fill("E2E Rateio p");
+  await page.waitForTimeout(700);
+  await page.getByText("E2E Rateio pj", { exact: true }).first().click();
+  await page.waitForTimeout(600);
+  const tituloTroca = page.getByRole("heading", { name: "Trocar contratado e/ou favorecido" });
+  await tituloTroca.waitFor({ timeout: 15_000 });
+  const dialogoTroca = page.getByRole("dialog").filter({ has: tituloTroca });
+  diga(true, "a célula oferece PJ e abre a troca com motivo");
+  diga(
+    (await dialogoTroca.innerText()).includes("O contrato e o cadastro das pessoas não mudam"),
+    "o diálogo diz o alcance",
+  );
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Trocar 1 conexo/ })
+    .click();
+  await tituloTroca.waitFor({ state: "hidden", timeout: 20_000 });
+  const favTela = await queryOne<{ f: string }>(
+    `select favorecido_pessoa_id f from conexos where id = @p0`,
+    [ORIGEM],
+  );
+  diga(favTela?.f === pessoaId("pj"), "gravou só no conexo", favTela);
+  diga(
+    JSON.stringify(await partesDoContrato(contratoId)) === JSON.stringify(partesAntesTela),
+    "o contrato não mudou",
+  );
+  await page.waitForTimeout(2000);
+  diga(
+    (await page.locator("tbody tr", { hasText: "E2E Rateio pj" }).first().innerText()).includes(
+      "trocado",
+    ),
+    'a célula mostra o selo "trocado"',
+  );
+  const cc2 = await celulaDe("contratada");
+  await page.mouse.dblclick(cc2.x, cc2.y);
+  await page.waitForTimeout(600);
+  await page.getByText("Incluir nova pessoa").first().click();
+  await page.getByRole("heading", { name: "Incluir nova pessoa" }).waitFor({ timeout: 10_000 });
+  diga((await page.getByRole("radio").count()) === 4, "o cadastro aberto daqui mostra os 4 cards");
+  await page.getByRole("button", { name: "Cancelar" }).last().click();
+  await execute(
+    `delete from conexos_trocas_participante where conexo_id in (select id from conexos where id = @p0 or complemento_de_id = @p0)`,
+    [ORIGEM],
+  );
 
   console.log("\nitem 2: exportação");
   const exportar = (p: Page) => p.locator('[data-acao="exportar"]').click();

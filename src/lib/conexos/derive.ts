@@ -94,6 +94,8 @@ export interface ConexoRow {
    * vem para a derivação em memória.
    */
   participanteOriginal: string;
+  /** Quem era o Contratado antes da primeira troca (1.4.13); vazio se nunca trocado. */
+  contratadaOriginal: string;
   participanteTipoCadastro: string;
   participanteCnpj: string;
   participanteCpf: string;
@@ -376,6 +378,7 @@ export function buildRow(
 
     participante: pessoa?.nome ?? "",
     participanteOriginal: "",
+    contratadaOriginal: "",
     participanteTipoCadastro: pessoa ? TIPO_CADASTRO_BADGE[pessoa.tipoCadastro] : "",
     participanteCnpj: pessoa?.cnpj ?? "",
     participanteCpf: pessoa?.cpf ?? "",

@@ -251,13 +251,10 @@ export async function gravarCelula(
   }
 
   // ── PARTES E TIPO DO CONTRATO (1.1.7) ────────────────────────────────────
-  if (colId === "contratante" || colId === "contratada" || colId === "interveniente") {
-    const papel =
-      colId === "contratante"
-        ? "CONTRATANTE"
-        : colId === "contratada"
-          ? "CONTRATADA"
-          : "INTERVENIENTE";
+  // A Contratada não passa por aqui desde a 1.4.13: a célula abre a troca no
+  // conexo, como a do Participante (`onCellEdit`, na tela).
+  if (colId === "contratante" || colId === "interveniente") {
+    const papel = colId === "contratante" ? "CONTRATANTE" : "INTERVENIENTE";
     const r = await trocarParteDoConexo({
       data: { conexoId: raw.id, papel, pessoaId: value || null },
     });

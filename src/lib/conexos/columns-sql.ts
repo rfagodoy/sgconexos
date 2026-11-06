@@ -522,7 +522,13 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   participanteOriginal: T(
     `(select top 1 po.nome from conexos_trocas_participante tp ` +
       `join pessoas po on po.id = tp.pessoa_anterior_id ` +
-      `where tp.conexo_id = c.id order by tp.id)`,
+      `where tp.conexo_id = c.id and tp.alvo = 'PARTICIPANTE' order by tp.id)`,
+  ),
+  /** Quem era o Contratado ANTES da primeira troca deste conexo (1.4.13). */
+  contratadaOriginal: T(
+    `(select top 1 po.nome from conexos_trocas_participante tp ` +
+      `join pessoas po on po.id = tp.pessoa_anterior_id ` +
+      `where tp.conexo_id = c.id and tp.alvo = 'CONTRATADO' order by tp.id)`,
   ),
   ...pessoaCols("pe", "participante"),
   funcao: ENUM("fn.nome"),

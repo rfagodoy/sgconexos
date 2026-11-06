@@ -29,7 +29,7 @@ export const previaTrocaParticipante = createServerFn({ method: "POST" })
   .validator(previaTrocaSchema)
   .handler(async ({ data }) => {
     await exigirAutenticado();
-    return previaTroca(data.conexoIds);
+    return previaTroca(data.conexoIds, data.alvo);
   });
 
 /** Troca o participante dos conexos, com o motivo, e registra o histórico. */
@@ -45,7 +45,7 @@ export const historicoTrocaParticipante = createServerFn({ method: "GET" })
   .validator(historicoTrocaSchema)
   .handler(async ({ data }) => {
     await exigirAutenticado();
-    return historicoTroca(data.conexoId);
+    return historicoTroca(data.conexoId, data.alvo);
   });
 
 /** Encerra uma regra de conexos futuros. As trocas já feitas continuam. */

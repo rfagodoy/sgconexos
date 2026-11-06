@@ -267,6 +267,13 @@ const COL_CONSIDERAR = "considerarFuncao";
  */
 const COL_PARTICIPANTE = "participante";
 
+/**
+ * "Contratado e/ou favorecido" (1.4.13): as mesmas regras do Participante, acima.
+ * Pessoa diferente troca só naquele conexo (`favorecido_pessoa_id`), com motivo
+ * "importação". O contrato não muda.
+ */
+const COL_CONTRATADO = "contratada";
+
 /** Estado financeiro corrente de um contrato (base do merge, como no cadastro). */
 interface EstadoContrato {
   percVenda: number | null;
@@ -419,12 +426,25 @@ export async function aplicarAtualizacoes(
       contrato_venda_id: string | null;
       origem: string | null;
       r_pessoa_id: string | null;
+      r_empresa_id: string | null;
+      contratado_id: string | null;
     }>(
-      `select l.linha, l.conexo_id, l.celulas, l.r_pessoa_id,
+      // `contratado_id`: a pessoa que a grade mostra hoje, na precedência de
+      // `PARTE_CAMPO` (columns-sql.ts): favorecido, venda, serviços artísticos.
+      `select l.linha, l.conexo_id, l.celulas, l.r_pessoa_id, l.r_empresa_id,
               case when c.id is null then 0 else 1 end as existe,
               c.produto_id, c.contrato_id, c.pessoa_id, c.funcao_id,
               c.licenciamento_id, c.reexibicao_id, c.origem,
-              lic.contrato_id as contrato_venda_id
+              lic.contrato_id as contrato_venda_id,
+              coalesce(c.favorecido_pessoa_id,
+                (select top 1 cpv.pessoa_id from contrato_partes cpv
+                   join pessoas pv on pv.id = cpv.pessoa_id
+                  where cpv.contrato_id = lic.contrato_id and cpv.papel = 'CONTRATADA'
+                  order by cpv.id),
+                (select top 1 cps.pessoa_id from contrato_partes cps
+                   join pessoas ps on ps.id = cps.pessoa_id
+                  where cps.contrato_id = c.contrato_id and cps.papel = 'CONTRATADA'
+                  order by cps.id)) as contratado_id
          from conexos_import_linhas l
          left join conexos c on c.id = l.conexo_id
          left join licenciamentos lic on lic.id = c.licenciamento_id
@@ -452,17 +472,27 @@ export async function aplicarAtualizacoes(
 
     // A troca mais recente de cada conexo do lote que já teve o participante
     // trocado — é o que decide entre trocar e só avisar.
+    const trocasAnteriores = await query<{
+      conexo_id: string;
+      alvo: string;
+      quando: string;
+      motivo: string;
+      nome: string | null;
+    }>(
+      `select t.conexo_id, t.alvo, convert(varchar(10), t.criado_em, 103) as quando, t.motivo, pn.nome
+         from (select conexo_id, alvo, max(id) as id from conexos_trocas_participante
+                where conexo_id in (select value from openjson(@p0)) group by conexo_id, alvo) u
+         join conexos_trocas_participante t on t.id = u.id
+         left join pessoas pn on pn.id = t.pessoa_nova_id`,
+      [JSON.stringify(linhasLote.map((l) => l.conexo_id))],
+    );
     const jaTrocados = new Map(
-      (
-        await query<{ conexo_id: string; quando: string; motivo: string; nome: string | null }>(
-          `select t.conexo_id, convert(varchar(10), t.criado_em, 103) as quando, t.motivo, pn.nome
-             from (select conexo_id, max(id) as id from conexos_trocas_participante
-                    where conexo_id in (select value from openjson(@p0)) group by conexo_id) u
-             join conexos_trocas_participante t on t.id = u.id
-             left join pessoas pn on pn.id = t.pessoa_nova_id`,
-          [JSON.stringify(linhasLote.map((l) => l.conexo_id))],
-        )
-      ).map((t) => [t.conexo_id, t] as const),
+      trocasAnteriores
+        .filter((t) => t.alvo === "PARTICIPANTE")
+        .map((t) => [t.conexo_id, t] as const),
+    );
+    const contratadoJaTrocado = new Map(
+      trocasAnteriores.filter((t) => t.alvo === "CONTRATADO").map((t) => [t.conexo_id, t] as const),
     );
 
     for (const l of linhasLote) {
@@ -719,6 +749,42 @@ export async function aplicarAtualizacoes(
             importId,
             carga?.usuario ?? "importacao",
             carga?.usuario_nome ?? null,
+            "PARTICIPANTE",
+          ]);
+        }
+      }
+
+      // ── "Contratado e/ou favorecido": troca só neste conexo (1.4.13) ─────
+      // Ver `COL_CONTRATADO`. Sem pessoa resolvida ou com a mesma de hoje, nada.
+      const trocaDoContratado =
+        (celulas[COL_CONTRATADO] ?? "").trim() &&
+        l.r_empresa_id &&
+        l.r_empresa_id !== l.contratado_id
+          ? l.r_empresa_id
+          : null;
+      if (trocaDoContratado) {
+        const anterior = contratadoJaTrocado.get(l.conexo_id);
+        if (anterior) {
+          pendencia(
+            COL_CONTRATADO,
+            `Contratado mantido: este conexo teve o contratado trocado em ${anterior.quando} ` +
+              `para ${anterior.nome ?? "outra pessoa"}, e a troca registrada vale. ` +
+              `A planilha traz "${(celulas[COL_CONTRATADO] ?? "").trim()}".`.slice(0, 400),
+          );
+        } else {
+          gravar("conexo", "favorecido_pessoa_id", trocaDoContratado);
+          trocas.push([
+            l.conexo_id,
+            l.contratado_id,
+            trocaDoContratado,
+            "IMPORTACAO",
+            (carga?.arquivo_nome ?? "").slice(0, 500) || null,
+            "IMPORTACAO",
+            null,
+            importId,
+            carga?.usuario ?? "importacao",
+            carga?.usuario_nome ?? null,
+            "CONTRATADO",
           ]);
         }
       }

@@ -160,6 +160,7 @@ const COLUNAS: Record<string, { tabela: string; id: string; cols: string[] }> = 
       // Do conexo desde a 1.4.13.
       "ordem",
       "orcamento_id",
+      "favorecido_pessoa_id",
     ],
   },
   // Os % por linha são exceção do CONEXO desde a 1.1.5 (PCT_DO_CONEXO), não do
@@ -275,6 +276,8 @@ const celulas: Record<string, string> = {
   orcamento: orcamento.nome,
   // pessoa
   participante: "PESSOA-TESTE-IMPORT",
+  // 1.4.13: troca o contratado só neste conexo; o contrato não muda.
+  contratada: "EMPRESA-TESTE-IMPORT",
   // cadastro de funções
   considerarFuncao: ROTULOS[considerarNovo],
 };
@@ -289,8 +292,9 @@ await execute(
 // A pessoa que a etapa de pessoas resolveria para "PESSOA-TESTE-IMPORT": aqui,
 // um cadastro que JÁ existe. A troca usa `r_pessoa_id` — e nunca renomeia.
 const pessoaDaPlanilha = await outro("pessoas", alvo.pessoa_id);
+// O mesmo vale para "EMPRESA-TESTE-IMPORT" (1.4.13): a troca usa `r_empresa_id`.
 await execute(
-  `update conexos_import_linhas set r_pessoa_id = @p1 where import_id = @p0 and linha = 3`,
+  `update conexos_import_linhas set r_pessoa_id = @p1, r_empresa_id = @p1 where import_id = @p0 and linha = 3`,
   [importId, pessoaDaPlanilha.id],
 );
 
@@ -472,6 +476,17 @@ const cxAttr = await ler("conexo");
 diga(cxAttr.ordem === "ORD-REX-TESTE", "ordem, no conexo", String(cxAttr.ordem));
 diga(cxAttr.orcamento_id === orcamento.id, "orçamento, no conexo", String(cxAttr.orcamento_id));
 
+console.log("\nCONTRATADO (1.4.13: troca no conexo, não muda o contrato)");
+const [favorecido] = await query<{ id: string }>(
+  `select c.favorecido_pessoa_id as id from conexos c where c.id = @p0`,
+  [alvo.id],
+);
+diga(
+  favorecido?.id === pessoaDaPlanilha.id,
+  "o conexo ganhou o favorecido",
+  String(favorecido?.id),
+);
+
 console.log("\nPARTICIPANTE (1.3.0: troca no conexo, não renomeia o cadastro)");
 const pe = await ler("pessoa");
 diga(pe.nome === antes.pessoa.nome, "o cadastro da pessoa NÃO foi renomeado", String(pe.nome));
@@ -560,7 +575,9 @@ const ESPERADO: Record<string, number> = {
   conexo:
     (perto(antes.conexoVenda.venda_bruta, 1000) ? 13 : 14) +
     (antes.conexoVenda.orcamento_id === orcamento.id ? 3 : 4) +
-    (antes.conexo.orcamento_id === orcamento.id ? 1 : 2),
+    (antes.conexo.orcamento_id === orcamento.id ? 1 : 2) +
+    // O favorecido.
+    1,
   produto: 4,
   contratoSa: 6,
   contratoVenda: 3,

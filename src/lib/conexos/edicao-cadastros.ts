@@ -406,22 +406,7 @@ function novoIdParte(contratoId: string): string {
 /** Lógica de `trocarParteDoConexo`, sem a guarda de permissão. */
 export async function trocarParte(
   data: TrocarParteEntrada,
-): Promise<{ contratoId: string | null; conexosAfetados: number }> {
-  // Linha de rateio (1.4.13): a contratada que a célula mostra é o favorecido
-  // da própria linha. Trocar aqui não pode mexer no contrato.
-  if (data.papel === "CONTRATADA" && (await favorecidoDoConexo(data.conexoId))) {
-    if (data.pessoaId) {
-      const existe = await queryOne(`select 1 as x from pessoas where id = @p0`, [data.pessoaId]);
-      if (!existe)
-        conflito("A pessoa escolhida não existe mais. Recarregue a lista e tente de novo.");
-    }
-    await execute(
-      `update conexos set favorecido_pessoa_id = @p1, atualizado_em = @p2 where id = @p0`,
-      [data.conexoId, data.pessoaId, new Date()],
-    );
-    return { contratoId: null, conexosAfetados: 1 };
-  }
-
+): Promise<{ contratoId: string; conexosAfetados: number }> {
   const p = await parteExibida(data.conexoId, data.papel);
 
   // O contrato alvo é o que a grade está MOSTRANDO para o papel: venda se ele
