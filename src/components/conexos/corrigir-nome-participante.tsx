@@ -20,11 +20,11 @@ import type { Densidade } from "@/lib/densidade";
 import { toast } from "@/lib/toast";
 
 /**
- * Corrigir o NOME do participante no cadastro (1.4.1).
+ * Corrigir o NOME do participante (1.4.1) ou do contratado (1.4.13) no cadastro.
  *
- * A célula "Participante" troca a pessoa só do conexo (1.3.0); corrigir a
- * grafia muda o cadastro, e com ele o nome em todos os conexos e contratos da
- * pessoa. Esta janela é a confirmação: mostra onde o nome aparece antes de
+ * As células "Participante" e "Contratado e/ou favorecido" trocam a pessoa só do
+ * conexo; corrigir a grafia muda o cadastro, e com ele o nome em todos os conexos
+ * e contratos da pessoa. Esta janela é a confirmação: mostra onde o nome aparece antes de
  * gravar, e oferece a troca para quem percebe que era outra pessoa.
  */
 
@@ -32,6 +32,8 @@ export interface PedidoCorrecaoNome {
   conexoId: string;
   /** O que foi digitado na célula; vazio = começa com o nome atual. */
   texto: string;
+  /** De qual coluna veio. Sem isto, é o Participante. */
+  alvo?: "participante" | "contratada";
 }
 
 const mensagemDe = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -49,9 +51,11 @@ export function CorrigirNomeParticipanteDialog({
   densidade?: Densidade;
   onClose: () => void;
   onCorrigido: () => void;
-  /** "Era outra pessoa": fecha esta janela e abre a troca do participante. */
-  onTrocar: (conexoId: string) => void;
+  /** "Era outra pessoa": fecha esta janela e abre a troca da mesma coluna. */
+  onTrocar: (conexoId: string, alvo: "participante" | "contratada") => void;
 }) {
+  const alvo = pedido?.alvo ?? "participante";
+  const nomeDoAlvo = alvo === "participante" ? "participante" : "contratado";
   const [impacto, setImpacto] = useState<ImpactoNome | null>(null);
   const [nome, setNome] = useState("");
   const [gravando, setGravando] = useState(false);
@@ -61,7 +65,7 @@ export function CorrigirNomeParticipanteDialog({
     setImpacto(null);
     setNome(pedido.texto);
     let vivo = true;
-    impactoNomeDoParticipante({ data: { conexoId: pedido.conexoId } })
+    impactoNomeDoParticipante({ data: { conexoId: pedido.conexoId, alvo } })
       .then((i) => {
         if (!vivo) return;
         setImpacto(i);
@@ -86,7 +90,7 @@ export function CorrigirNomeParticipanteDialog({
     setGravando(true);
     try {
       const r = await corrigirNomeParticipanteDoConexo({
-        data: { conexoId: pedido.conexoId, nome: novo },
+        data: { conexoId: pedido.conexoId, alvo, nome: novo },
       });
       toast.success(
         `Nome corrigido no cadastro: ${r.pessoaNome} — vale para ${n(r.conexosAfetados, "conexo", "conexos")}.`,
@@ -106,7 +110,7 @@ export function CorrigirNomeParticipanteDialog({
         <DialogHeader>
           <DialogTitle>Corrigir o nome no cadastro</DialogTitle>
           <DialogDescription>
-            Muda o nome da pessoa no Cadastro de Pessoas. O participante do conexo continua o mesmo.
+            Muda o nome da pessoa no Cadastro de Pessoas. O {nomeDoAlvo} do conexo continua o mesmo.
           </DialogDescription>
         </DialogHeader>
 
@@ -166,9 +170,9 @@ export function CorrigirNomeParticipanteDialog({
             <button
               type="button"
               className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-              onClick={() => pedido && onTrocar(pedido.conexoId)}
+              onClick={() => pedido && onTrocar(pedido.conexoId, alvo)}
             >
-              <ArrowLeftRight className="size-3" aria-hidden /> Trocar participante
+              <ArrowLeftRight className="size-3" aria-hidden /> Trocar {nomeDoAlvo}
             </button>
           </p>
 

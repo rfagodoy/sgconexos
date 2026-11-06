@@ -1,6 +1,7 @@
 import * as React from "react";
 import { AsyncSearchableSelect } from "./async-searchable-select";
 import { searchPessoas, pessoasByIds } from "@/lib/pessoas/actions";
+import type { TipoCadastro } from "@/lib/pessoas/types";
 import { searchContratos, contratosByIds } from "@/lib/contratos/actions";
 import { searchProdutos, produtosByIds } from "@/lib/produtos/actions";
 
@@ -18,10 +19,17 @@ interface BaseProps {
 }
 
 // Combobox de PESSOA com busca server-side (não carrega as ~20k pessoas).
-export function PessoaSelect(props: BaseProps) {
+export function PessoaSelect({
+  tipos,
+  ...props
+}: BaseProps & {
+  /** Só estes tipos de cadastro. Passe uma constante: a identidade é dependência. */
+  tipos?: readonly TipoCadastro[];
+}) {
   const loadOptions = React.useCallback(
-    (term: string) => searchPessoas({ data: { term, limit: 30 } }),
-    [],
+    (term: string) =>
+      searchPessoas({ data: { term, limit: 30, tipos: tipos ? [...tipos] : undefined } }),
+    [tipos],
   );
   const resolveLabel = React.useCallback(async (id: string) => {
     const r = await pessoasByIds({ data: { ids: [id] } });

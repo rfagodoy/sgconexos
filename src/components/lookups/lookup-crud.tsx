@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Pencil, Trash2, Power, PowerOff, MoreHorizontal } from "lucide-react";
 import { usePermissions } from "@/lib/auth/permissions";
 import { PermissionGuard } from "@/components/ui/permission-guard";
 import type { Permissao } from "@/lib/auth/permission-types";
 import { Button } from "@/components/ui/button";
 import { BarraAcoes } from "@/components/ui/barra-acoes";
+import { BotaoExportar } from "@/components/ui/botao-exportar";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RecordStatus } from "@/components/ui/status-badge";
@@ -88,6 +89,8 @@ export function LookupCrud({
   const [creating, setCreating] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<LookupItem | null>(null);
   const { views, saveView, deleteView } = useTableViews(`lookup:${title}:views:v1`);
+  // O que a tabela está mostrando (busca, filtros, ordem): é o que se exporta.
+  const linhasDaTela = useRef<LookupItem[]>([]);
 
   const columns = useMemo<ColumnDef<LookupItem>[]>(
     () => [
@@ -245,6 +248,11 @@ export function LookupCrud({
           onDelete={deleteView}
         />
         <BarraAcoes.Espaco />
+        <BotaoExportar
+          titulo={title}
+          colunas={orderedColumns}
+          obterLinhas={() => linhasDaTela.current}
+        />
         {canIncluir && (
           <Button size="sm" onClick={() => setCreating(true)}>
             <Plus /> Novo
@@ -264,6 +272,9 @@ export function LookupCrud({
         filters={filters}
         onFiltersChange={setFilters}
         onColumnReorder={handleColumnReorder}
+        onFilteredRowsChange={(linhas) => {
+          linhasDaTela.current = linhas;
+        }}
         defaultSort={defaultSort}
         fill
       />

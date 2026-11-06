@@ -28,14 +28,17 @@ import {
   CANAIS_TROCA,
   MOTIVOS_DA_TELA,
   MOTIVOS_TROCA,
+  NOME_DO_ALVO,
+  type AlvoTroca,
   type CanalTroca,
 } from "@/lib/conexos/troca-participante-entradas";
 import type { HistoricoTroca, LinhaPrevia } from "@/lib/conexos/troca-participante";
 
 /**
- * Troca do participante de um ou mais conexos (1.3.0): cessão de direitos,
- * herança, correção. Muda só os conexos — o cadastro das pessoas não é
- * tocado. Ver `troca-participante.ts`.
+ * Troca do participante (1.3.0) ou do contratado e/ou favorecido (1.4.13) de um
+ * ou mais conexos: cessão de direitos, herança, correção. Muda só os conexos — o
+ * cadastro das pessoas e os contratos não são tocados. Ver
+ * `troca-participante.ts`.
  */
 
 /** "2024-03-02" → "02/03/2024"; o resto, como veio. */
@@ -95,6 +98,8 @@ function Avatar({ nome, destaque }: { nome: string | null | undefined; destaque?
 
 export interface PedidoTroca {
   conexoIds: string[];
+  /** Sem isto, é o Participante. */
+  alvo?: AlvoTroca;
   /** Pessoa já escolhida (pela célula); ausente no lote, que escolhe aqui. */
   pessoaId?: string;
   pessoaNome?: string;
@@ -114,7 +119,7 @@ export function TrocarParticipanteDialog({
    * "Incluir nova pessoa" (1.4.0): fecha esta janela, abre o cadastro e, ao
    * salvar, a troca volta já com a pessoa nova. Sem a permissão, não aparece.
    */
-  onIncluirPessoa?: (conexoIds: string[]) => void;
+  onIncluirPessoa?: (conexoIds: string[], alvo: AlvoTroca) => void;
   /**
    * A densidade da grade de onde a troca foi aberta (1.4.1): o diálogo segue a
    * escala `--d-*` como as Conferências, em vez de um tamanho próprio.
@@ -129,6 +134,9 @@ export function TrocarParticipanteDialog({
   const [incluirPagos, setIncluirPagos] = useState(false);
   const [conexosFuturos, setConexosFuturos] = useState(false);
   const [gravando, setGravando] = useState(false);
+  const alvo: AlvoTroca = pedido?.alvo ?? "PARTICIPANTE";
+  const nomeDoAlvo = NOME_DO_ALVO[alvo];
+  const nomeMinusculo = alvo === "PARTICIPANTE" ? "participante" : "contratado";
 
   useEffect(() => {
     if (!pedido) return;
@@ -140,7 +148,7 @@ export function TrocarParticipanteDialog({
     setIncluirPagos(false);
     setConexosFuturos(false);
     let vivo = true;
-    previaTrocaParticipante({ data: { conexoIds: pedido.conexoIds } })
+    previaTrocaParticipante({ data: { conexoIds: pedido.conexoIds, alvo } })
       .then((l) => vivo && setLinhas(l))
       .catch((e) => {
         toast.error(`Não foi possível ler os conexos: ${mensagemDe(e)}`);
@@ -170,6 +178,7 @@ export function TrocarParticipanteDialog({
       const r = await trocarParticipanteDosConexos({
         data: {
           conexoIds: pedido.conexoIds,
+          alvo,
           pessoaId,
           motivo,
           descricao: motivo === "OUTRO" ? descricao.trim() : undefined,
@@ -182,7 +191,7 @@ export function TrocarParticipanteDialog({
         r.regras ? "vale também para conexos futuros" : "",
       ].filter(Boolean);
       toast.success(
-        `Participante trocado em ${r.trocados.toLocaleString("pt-BR")} conexo(s)` +
+        `${nomeDoAlvo} trocado em ${r.trocados.toLocaleString("pt-BR")} conexo(s)` +
           (extras.length ? ` — ${extras.join("; ")}.` : "."),
       );
       onTrocado();
@@ -229,10 +238,15 @@ export function TrocarParticipanteDialog({
     <Dialog open={!!pedido} onOpenChange={(o) => !o && !gravando && onClose()}>
       <DialogContent className="sm:max-w-2xl" data-densidade={densidade}>
         <DialogHeader>
-          <DialogTitle>Trocar participante</DialogTitle>
+          <DialogTitle>
+            {alvo === "PARTICIPANTE" ? "Trocar participante" : "Trocar contratado e/ou favorecido"}
+          </DialogTitle>
           <DialogDescription>
             {contexto}
-            {daObra}. O cadastro das pessoas não muda.
+            {daObra}.{" "}
+            {alvo === "PARTICIPANTE"
+              ? "O cadastro das pessoas não muda."
+              : "O contrato e o cadastro das pessoas não mudam."}
           </DialogDescription>
         </DialogHeader>
 
@@ -244,7 +258,7 @@ export function TrocarParticipanteDialog({
               <div className="flex min-w-0 flex-col">
                 <span className={cn(ROTULO_PESSOA, "text-muted-foreground")}>Sai</span>
                 <span className="truncate text-[length:var(--d-destaque)] font-semibold">
-                  {linhas === null ? "…" : (de ?? `${atuais.length} participantes diferentes`)}
+                  {linhas === null ? "…" : (de ?? `${atuais.length} ${nomeMinusculo}s diferentes`)}
                 </span>
               </div>
             </div>
@@ -274,7 +288,7 @@ export function TrocarParticipanteDialog({
                 <button
                   type="button"
                   className="flex items-center gap-1 self-start text-[length:var(--d-rotulo)] font-medium text-primary hover:underline"
-                  onClick={() => onIncluirPessoa(pedido.conexoIds)}
+                  onClick={() => onIncluirPessoa(pedido.conexoIds, alvo)}
                 >
                   <Plus className="size-3" aria-hidden /> Incluir nova pessoa
                 </button>
@@ -351,7 +365,9 @@ export function TrocarParticipanteDialog({
                         <th className="w-[70px] px-[var(--d-pad)] font-semibold">Conexo</th>
                         <th className="px-[var(--d-pad)] font-semibold">Obra · origem</th>
                         {!de && (
-                          <th className="px-[var(--d-pad)] font-semibold">Participante hoje</th>
+                          <th className="px-[var(--d-pad)] font-semibold">
+                            {alvo === "PARTICIPANTE" ? "Participante hoje" : "Contratado hoje"}
+                          </th>
                         )}
                         <th className="w-[170px] px-[var(--d-pad)] font-semibold">Situação</th>
                       </tr>
@@ -423,7 +439,7 @@ export function TrocarParticipanteDialog({
               <span className="text-[length:var(--d-rotulo)] text-muted-foreground">
                 {de && de !== "—" && pessoaNome
                   ? `Uma reexibição nova com ${de} já nasce com ${pessoaNome}.`
-                  : "Um conexo novo da obra com o participante de hoje já nasce com a pessoa escolhida."}
+                  : `Um conexo novo da obra com o ${nomeMinusculo} de hoje já nasce com a pessoa escolhida.`}
               </span>
             </span>
           </label>
@@ -442,7 +458,7 @@ export function TrocarParticipanteDialog({
                 ? "Trocando…"
                 : alcancados > 0
                   ? `Trocar ${plural(alcancados, "conexo", "conexos")}`
-                  : "Trocar participante"}
+                  : `Trocar ${nomeMinusculo}`}
             </Button>
           </div>
         </DialogFooter>
@@ -454,10 +470,12 @@ export function TrocarParticipanteDialog({
 /** O histórico das trocas de um conexo e as regras de conexos futuros da obra. */
 export function HistoricoParticipanteDialog({
   conexoId,
+  alvo = "PARTICIPANTE",
   podeEditar,
   onClose,
 }: {
   conexoId: string | null;
+  alvo?: AlvoTroca;
   podeEditar: boolean;
   onClose: () => void;
 }) {
@@ -468,13 +486,13 @@ export function HistoricoParticipanteDialog({
     if (!conexoId) return;
     setH(null);
     let vivo = true;
-    historicoTrocaParticipante({ data: { conexoId } })
+    historicoTrocaParticipante({ data: { conexoId, alvo } })
       .then((r) => vivo && setH(r))
       .catch((e) => toast.error(`Não foi possível ler o histórico: ${mensagemDe(e)}`));
     return () => {
       vivo = false;
     };
-  }, [conexoId, versao]);
+  }, [conexoId, alvo, versao]);
 
   const encerrar = async (regraId: string) => {
     try {
@@ -490,10 +508,13 @@ export function HistoricoParticipanteDialog({
     <Dialog open={!!conexoId} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>Histórico do participante · conexo {conexoId}</DialogTitle>
+          <DialogTitle>
+            Histórico do {alvo === "PARTICIPANTE" ? "participante" : "contratado"} · conexo{" "}
+            {conexoId}
+          </DialogTitle>
           <DialogDescription>
             {h
-              ? `${h.obra} · participante hoje: ${h.participante || "—"}` +
+              ? `${h.obra} · ${alvo === "PARTICIPANTE" ? "participante" : "contratado"} hoje: ${h.participante || "—"}` +
                 (h.original && h.original !== h.participante ? ` · original: ${h.original}` : "")
               : "Lendo…"}
           </DialogDescription>
@@ -503,7 +524,8 @@ export function HistoricoParticipanteDialog({
           <div className="space-y-4 text-sm">
             {h.trocas.length === 0 ? (
               <p className="text-muted-foreground">
-                Este conexo nunca teve o participante trocado.
+                Este conexo nunca teve o {alvo === "PARTICIPANTE" ? "participante" : "contratado"}{" "}
+                trocado.
               </p>
             ) : (
               <ol className="space-y-3">

@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, queryOne, execute, bulkInsertRows, type BulkColumn } from "@/db/client";
 import { TIPO_CADASTRO_BADGE, type Pessoa } from "./types";
-import { exigirPermissao } from "@/lib/auth/sessao";
+import { ErroHttp, exigirPermissao } from "@/lib/auth/sessao";
 import { consultaPaginaSchema, type PaginaCadastro } from "@/lib/cadastros/pagina";
 import {
   consultarPagina,
@@ -18,9 +18,16 @@ function escapeLike(s: string): string {
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
 
+const tipoCadastroSchema = z.enum([
+  "PF_BRASILEIRA",
+  "PF_ESTRANGEIRA",
+  "PJ_BRASILEIRA",
+  "PJ_ESTRANGEIRA",
+]);
+
 const pessoaSchema = z.object({
   id: z.string(),
-  tipoCadastro: z.enum(["PF_BRASILEIRA", "PF_ESTRANGEIRA", "PJ_BRASILEIRA", "PJ_ESTRANGEIRA"]),
+  tipoCadastro: tipoCadastroSchema,
   nome: z.string(),
   numeroIdentificacao: z.string().optional().nullable(),
   cnpj: z.string().optional().nullable(),
@@ -37,6 +44,9 @@ const pessoaSchema = z.object({
 });
 
 const idSchema = z.object({ id: z.string() });
+
+/** Início da recusa de Código SAP repetido. O formulário a mostra no campo. */
+const PREFIXO_SAP_DUPLICADO = "Já existe um cadastro com o Código SAP";
 
 // ─── Mapeamento de linha ─────────────────────────────────────────────────────
 //
@@ -238,23 +248,36 @@ export const getPessoaById = createServerFn({ method: "GET" })
 
 /** Busca pessoas por nome (limite pequeno) → opções {value,label} para combobox. */
 export const searchPessoas = createServerFn({ method: "GET" })
-  .validator(z.object({ term: z.string().optional(), limit: z.number().optional() }))
+  .validator(
+    z.object({
+      term: z.string().optional(),
+      limit: z.number().optional(),
+      /** Só estes tipos de cadastro (1.4.13: o herdeiro é pessoa física). */
+      tipos: z.array(tipoCadastroSchema).optional(),
+    }),
+  )
   .handler(async ({ data }) => {
     await exigirPermissao("cadastros.pessoas.visualizar");
     const term = (data.term ?? "").trim();
     const limit = Math.min(Math.max(Math.floor(data.limit ?? 30), 1), 100);
+    const params: unknown[] = [];
+    const conds: string[] = [];
+    if (term) {
+      params.push(`%${escapeLike(term)}%`);
+      conds.push(`nome LIKE @p0 ESCAPE '\\'`);
+    }
+    if (data.tipos?.length) {
+      const inicio = params.length;
+      params.push(...data.tipos);
+      conds.push(`tipo_cadastro IN (${data.tipos.map((_, i) => `@p${inicio + i}`).join(", ")})`);
+    }
     // TOP recebe um inteiro já validado/clampado (constante, nunca entrada crua).
-    const rows = term
-      ? await query<{ id: string; nome: string }>(
-          `SELECT TOP (${limit}) id, nome
-             FROM pessoas
-            WHERE nome LIKE @p0 ESCAPE '\\'
-            ORDER BY nome`,
-          [`%${escapeLike(term)}%`],
-        )
-      : await query<{ id: string; nome: string }>(
-          `SELECT TOP (${limit}) id, nome FROM pessoas ORDER BY nome`,
-        );
+    const rows = await query<{ id: string; nome: string }>(
+      `SELECT TOP (${limit}) id, nome FROM pessoas
+        ${conds.length ? `WHERE ${conds.join(" AND ")}` : ""}
+        ORDER BY nome`,
+      params,
+    );
     return rows.map((r) => ({ value: r.id, label: r.nome }));
   });
 
@@ -307,6 +330,18 @@ export const upsertPessoa = createServerFn({ method: "POST" })
     const antes = await queryOne<{ nome: string }>(`SELECT nome FROM pessoas WHERE id = @p0`, [
       data.id,
     ]);
+    // Inclusão com Código SAP que já é de outro cadastro (1.4.13). Só na
+    // inclusão: a base tem duplicados antigos, e eles não podem impedir a edição.
+    const codigoSap = data.codigoSap.trim();
+    if (!antes && codigoSap) {
+      const dono = await queryOne<{ nome: string }>(
+        `SELECT TOP (1) nome FROM pessoas WHERE codigo_sap = @p0 ORDER BY nome`,
+        [codigoSap],
+      );
+      if (dono) {
+        throw new ErroHttp(409, `${PREFIXO_SAP_DUPLICADO} ${codigoSap}: ${dono.nome}.`);
+      }
+    }
     // Upsert por id: atualiza colunas mutáveis (preserva criado_em); se nenhuma
     // linha foi afetada, insere.
     await execute(

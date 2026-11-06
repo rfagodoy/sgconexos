@@ -25,7 +25,21 @@ export const COLS_TROCA: BulkColumn[] = [
   { name: "import_id", type: "nvarchar" },
   { name: "usuario", type: "nvarchar", nullable: false },
   { name: "usuario_nome", type: "nvarchar" },
+  { name: "alvo", type: "nvarchar", nullable: false },
 ];
+
+/**
+ * O que está sendo trocado no conexo. O Contratado e/ou favorecido (1.4.13)
+ * segue as mesmas regras do Participante; o que muda é a coluna gravada.
+ */
+export const ALVOS_TROCA = ["PARTICIPANTE", "CONTRATADO"] as const;
+export type AlvoTroca = (typeof ALVOS_TROCA)[number];
+
+/** Como cada alvo é chamado na tela e nos registros. */
+export const NOME_DO_ALVO: Record<AlvoTroca, string> = {
+  PARTICIPANTE: "Participante",
+  CONTRATADO: "Contratado e/ou favorecido",
+};
 
 /**
  * Por que o participante mudou. Decisão do Rafael (25/10/2026): só o motivo,
@@ -58,11 +72,14 @@ export const MAX_CONEXOS_POR_TROCA = 20_000;
 
 const conexoIds = z.array(z.string().min(1).max(150)).min(1).max(MAX_CONEXOS_POR_TROCA);
 
-export const previaTrocaSchema = z.object({ conexoIds });
+const alvo = z.enum(ALVOS_TROCA).default("PARTICIPANTE");
+
+export const previaTrocaSchema = z.object({ conexoIds, alvo });
 
 export const trocarParticipanteSchema = z
   .object({
     conexoIds,
+    alvo,
     pessoaId: z.string().min(1).max(150),
     motivo: z.enum(MOTIVOS_DA_TELA),
     descricao: z.string().trim().max(500).optional(),
@@ -77,6 +94,6 @@ export const trocarParticipanteSchema = z
   });
 export type EntradaTroca = z.infer<typeof trocarParticipanteSchema>;
 
-export const historicoTrocaSchema = z.object({ conexoId: z.string().min(1).max(150) });
+export const historicoTrocaSchema = z.object({ conexoId: z.string().min(1).max(150), alvo });
 
 export const encerrarRegraSchema = z.object({ regraId: z.string().min(1).max(60) });

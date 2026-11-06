@@ -26,31 +26,11 @@ export function usePessoaCarregando(id: string | undefined): boolean {
   return cache.useCarregando(id);
 }
 
-export function createPessoa(input: Omit<Pessoa, "id" | "criadoEm" | "atualizadoEm">): Pessoa {
-  const now = new Date().toISOString();
-  const pessoa: Pessoa = {
-    ...input,
-    id: `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-    criadoEm: now,
-    atualizadoEm: now,
-  };
-  cache.gravarLocal(pessoa);
-  upsertPessoa({ data: pessoa })
-    .catch((e) => {
-      console.error(`[pessoas] falha ao criar ${pessoa.id}`, e);
-      cache.removerLocal(pessoa.id);
-      toast.error(
-        lerRecusaSomenteConsulta(e) ?? "Não foi possível criar a pessoa. O cadastro foi desfeito.",
-      );
-    })
-    .finally(cache.listaMudou);
-  return pessoa;
-}
-
 /**
- * Cria e ESPERA o servidor gravar (1.4.0): a inclusão pela grade de Conexos
- * usa a pessoa logo em seguida, na troca de participante, que precisa dela no
- * banco. Falhou, a pessoa sai do cache e o erro sobe para quem chamou.
+ * Cria e ESPERA o servidor gravar. Toda inclusão passa por aqui desde a 1.4.13:
+ * o servidor pode recusar (Código SAP repetido), e a recusa precisa aparecer
+ * antes de a tela seguir adiante. Falhou, a pessoa sai do cache e o erro sobe
+ * para quem chamou.
  */
 export async function criarPessoaConfirmada(
   input: Omit<Pessoa, "id" | "criadoEm" | "atualizadoEm">,

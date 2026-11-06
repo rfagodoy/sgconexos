@@ -37,6 +37,7 @@ import { z } from "zod";
 import { execute, query, queryOne } from "@/db/client";
 import { ErroHttp } from "@/lib/auth/sessao";
 import { chaveCnpj, soDigitos } from "@/lib/documentos";
+import type { TipoCadastro } from "@/lib/pessoas/types";
 import { converterCampoPessoa } from "./campo-pessoa-valor";
 import { mensagemDeConflito } from "./conflito";
 import {
@@ -111,6 +112,15 @@ async function parteExibida(conexoId: string, papel: Papel): Promise<ParteExibid
   return linha;
 }
 
+/** Favorecido da linha (rateio entre herdeiros, 1.4.13), se ela tiver. */
+async function favorecidoDoConexo(conexoId: string): Promise<string | null> {
+  const c = await queryOne<{ pessoaId: string | null }>(
+    `select favorecido_pessoa_id as pessoaId from conexos where id = @p0`,
+    [conexoId],
+  );
+  return c?.pessoaId ?? null;
+}
+
 /**
  * Pessoa que a célula está mostrando.
  *
@@ -136,6 +146,8 @@ async function pessoaDoConexo(
     }
     return c.pessoaId;
   }
+  const favorecido = await favorecidoDoConexo(conexoId);
+  if (favorecido) return favorecido;
   const p = await parteExibida(conexoId, "CONTRATADA");
   const pessoaId = p.vendaPessoaId ?? p.saPessoaId;
   if (!pessoaId) conflito("Este conexo não tem contratada. Escolha uma na coluna Contratada.");
@@ -184,7 +196,8 @@ async function conexosDaPessoa(
   }
   const r = await queryOne<{ n: number }>(
     `select count(*) as n from conexos c
-      where c.contrato_id in (select contrato_id from contrato_partes
+      where c.favorecido_pessoa_id = @p0
+         or c.contrato_id in (select contrato_id from contrato_partes
                                where pessoa_id = @p0 and papel = 'CONTRATADA')
          or c.licenciamento_id in (
               select l.id from licenciamentos l
@@ -312,13 +325,39 @@ export interface ImpactoNome {
   contratos: number;
 }
 
-/** Quem é o participante do conexo e onde o nome dele aparece. */
-export async function impactoDoNomeDoParticipante(conexoId: string): Promise<ImpactoNome> {
-  const pessoaId = await pessoaDoConexo(conexoId, "participante");
+/**
+ * Os conexos em que o nome da pessoa aparece como contratado. A pessoa corrigida
+ * pela coluna do Contratado costuma ser empresa e quase nunca é participante: a
+ * conta do Participante daria zero. Inclui o participante para não dizer menos do
+ * que a correção alcança: o cadastro é um só.
+ */
+const CONEXOS_COM_O_NOME = `(
+  select c.id, c.produto_id from conexos c
+   where c.pessoa_id = pe.id
+      or c.favorecido_pessoa_id = pe.id
+      or c.contrato_id in (select contrato_id from contrato_partes
+                            where pessoa_id = pe.id and papel = 'CONTRATADA')
+      or c.licenciamento_id in (
+           select l.id from licenciamentos l
+            where l.contrato_id in (select contrato_id from contrato_partes
+                                     where pessoa_id = pe.id and papel = 'CONTRATADA')))`;
+
+/** Quem é o participante ou o contratado do conexo e onde o nome aparece. */
+export async function impactoDoNomeDoParticipante(
+  conexoId: string,
+  alvo: "participante" | "contratada" = "participante",
+): Promise<ImpactoNome> {
+  const pessoaId = await pessoaDoConexo(conexoId, alvo);
   const r = await queryOne<{ nome: string; conexos: number; obras: number; contratos: number }>(
-    `select pe.nome,
+    alvo === "participante"
+      ? `select pe.nome,
             (select count(*) from conexos where pessoa_id = pe.id) as conexos,
             (select count(distinct produto_id) from conexos where pessoa_id = pe.id) as obras,
+            (select count(distinct contrato_id) from contrato_partes where pessoa_id = pe.id) as contratos
+       from pessoas pe where pe.id = @p0`
+      : `select pe.nome,
+            (select count(*) from ${CONEXOS_COM_O_NOME} x) as conexos,
+            (select count(distinct x.produto_id) from ${CONEXOS_COM_O_NOME} x) as obras,
             (select count(distinct contrato_id) from contrato_partes where pessoa_id = pe.id) as contratos
        from pessoas pe where pe.id = @p0`,
     [pessoaId],
@@ -335,7 +374,7 @@ export async function impactoDoNomeDoParticipante(conexoId: string): Promise<Imp
 export type CorrigirNomeEntrada = z.infer<typeof corrigirNomeParticipanteSchema>;
 
 /**
- * Grava o nome novo no cadastro do participante do conexo.
+ * Grava o nome novo no cadastro do participante ou do contratado do conexo.
  *
  * Recusa o nome que já é de OUTRO cadastro: quase sempre quer dizer que o
  * conexo é dessa outra pessoa, e o caminho é trocar o participante, não deixar
@@ -344,13 +383,16 @@ export type CorrigirNomeEntrada = z.infer<typeof corrigirNomeParticipanteSchema>
 export async function corrigirNomeDoParticipante(
   data: CorrigirNomeEntrada,
 ): Promise<{ pessoaNome: string; conexosAfetados: number }> {
-  const pessoaId = await pessoaDoConexo(data.conexoId, "participante");
+  const pessoaId = await pessoaDoConexo(data.conexoId, data.alvo);
   const nome = data.nome.trim().replace(/\s+/g, " ");
   const atual = await queryOne<{ nome: string }>(`select nome from pessoas where id = @p0`, [
     pessoaId,
   ]);
   if (atual?.nome === nome)
-    return { pessoaNome: nome, conexosAfetados: await conexosDaPessoa(pessoaId, "participante") };
+    return {
+      pessoaNome: nome,
+      conexosAfetados: (await impactoDoNomeDoParticipante(data.conexoId, data.alvo)).conexos,
+    };
   const outro = await queryOne<{ nome: string }>(
     `select top 1 nome from pessoas
       where id <> @p0 and upper(ltrim(rtrim(nome))) = upper(@p1)`,
@@ -359,7 +401,7 @@ export async function corrigirNomeDoParticipante(
   if (outro)
     conflito(
       `Já existe outro cadastro chamado "${outro.nome}". Se este conexo é dessa pessoa, ` +
-        'use "Trocar participante" em vez de corrigir o nome.',
+        `use "Trocar ${data.alvo === "participante" ? "participante" : "contratado"}" em vez de corrigir o nome.`,
     );
 
   await execute(`update pessoas set nome = @p1, atualizado_em = @p2 where id = @p0`, [
@@ -372,7 +414,10 @@ export async function corrigirNomeDoParticipante(
   // nome, então o escopo "pessoa" basta.
   const { recalcularConexos } = await import("./recalculo");
   await recalcularConexos({ tipo: "pessoa", pessoaId });
-  return { pessoaNome: nome, conexosAfetados: await conexosDaPessoa(pessoaId, "participante") };
+  return {
+    pessoaNome: nome,
+    conexosAfetados: (await impactoDoNomeDoParticipante(data.conexoId, data.alvo)).conexos,
+  };
 }
 
 // ─── 2. Parte do contrato ─────────────────────────────────────────────────────
@@ -449,7 +494,12 @@ export async function trocarParte(
 
 // ─── 3. Lista para o seletor de pessoa ───────────────────────────────────────
 
-export type PessoaParaEscolha = { id: string; nome: string; documento: string };
+export type PessoaParaEscolha = {
+  id: string;
+  nome: string;
+  documento: string;
+  tipoCadastro: TipoCadastro;
+};
 
 /** Lógica de `listarPessoasParaEscolha`, sem a guarda. */
 export async function listarPessoas(): Promise<PessoaParaEscolha[]> {
@@ -459,7 +509,8 @@ export async function listarPessoas(): Promise<PessoaParaEscolha[]> {
   return query<PessoaParaEscolha>(
     `select id, nome,
             coalesce(nullif(cpf, ''), nullif(cnpj, ''), nullif(numero_identificacao, ''), '')
-              as documento
+              as documento,
+            tipo_cadastro as tipoCadastro
        from pessoas
       where status = 'ATIVO'
       order by nome`,

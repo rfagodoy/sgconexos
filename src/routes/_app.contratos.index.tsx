@@ -3,6 +3,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Plus, Eye, Pencil, Trash2, Power, PowerOff, MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BarraAcoes } from "@/components/ui/barra-acoes";
+import { BotaoExportar } from "@/components/ui/botao-exportar";
 import { Badge } from "@/components/ui/badge";
 import {
   Select,
@@ -324,6 +325,11 @@ function ContratosListPage() {
           onDelete={deleteView}
         />
         <BarraAcoes.Espaco />
+        <BotaoExportar
+          titulo="Contratos"
+          colunas={orderedColumns}
+          obterLinhas={pagina.buscarTodas}
+        />
         {canIncluir && (
           <Button size="sm" onClick={() => navigate({ to: "/contratos/novo" })}>
             <Plus /> Novo contrato

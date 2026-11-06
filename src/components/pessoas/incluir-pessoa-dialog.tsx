@@ -19,8 +19,10 @@ export interface PedidoInclusaoPessoa {
   /** Para que a pessoa nova serve, numa frase ("Depois, a troca do participante abre já com ela."). */
   depois?: string;
   tipoInicial?: TipoCadastro;
-  /** Pré-preenche "Participante falecido" (rateio entre herdeiros, 1.4.11). */
-  falecidoInicial?: string;
+  /** Só estes cards de tipo de cadastro (1.4.13). Sem isto, os quatro. */
+  tiposPermitidos?: readonly TipoCadastro[];
+  /** Código SAP e E-mail podem ficar vazios (inclusão de herdeiro, 1.4.13). */
+  sapEmailOpcionais?: boolean;
 }
 
 export function IncluirPessoaDialog({
@@ -47,7 +49,8 @@ export function IncluirPessoaDialog({
             janela={{
               nomeInicial: pedido.nome,
               tipoInicial: pedido.tipoInicial,
-              falecidoInicial: pedido.falecidoInicial,
+              tiposPermitidos: pedido.tiposPermitidos,
+              sapEmailOpcionais: pedido.sapEmailOpcionais,
               onSalvo: onIncluida,
               onCancelar: onClose,
             }}

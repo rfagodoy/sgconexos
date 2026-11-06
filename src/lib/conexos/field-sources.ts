@@ -66,6 +66,8 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
   participante:
     "Elenco do Produto › Pessoa (Cadastro de Pessoas). Pode ser trocado só neste conexo " +
     "(cessão de direitos, herança, correção), sem alterar o cadastro de ninguém.",
+  contratadaOriginal:
+    "Histórico de trocas: quem era o Contratado antes da primeira troca deste conexo.",
   participanteOriginal:
     "Quem era o participante antes da primeira troca deste conexo. Vazio se nunca foi trocado.",
   funcao: "Elenco do Produto › Função (tabela auxiliar).",
@@ -76,13 +78,11 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
 
   // ── Reexibição / Licenciamento (lado escolhido pela ORIGEM) ───────────────
   dataReexibicao: "Produto › Reexibições › Data da reexibição.",
-  orcamento:
-    "Venda: Produto › Licenciamento › Orçamento. Reexibição: Produto › Reexibição › Orçamento.",
-  ordem: "Venda: Produto › Licenciamento › Ordem. Reexibição: Produto › Reexibição › Ordem.",
-  dataBase:
-    "Venda: Produto › Licenciamento › Data base. Reexibição: Produto › Reexibição › Data base.",
+  orcamento: "Informado na própria célula; o conexo nasce com o do licenciamento ou da reexibição.",
+  ordem: "Informada na própria célula; o conexo nasce com a do licenciamento ou da reexibição.",
+  dataBase: "Informada na própria célula; o conexo nasce com a do licenciamento ou da reexibição.",
   observacoes:
-    "Venda: Produto › Licenciamento › Observações. Reexibição: Produto › Reexibição › Observações.",
+    "Informadas na própria célula; o conexo nasce com as do licenciamento ou da reexibição.",
 
   // ── Contrato (atributos que valem para os dois tipos) ─────────────────────
   numeroContrato: "Cadastro do Contrato › Número do contrato.",
@@ -94,7 +94,8 @@ export const CONEXO_FIELD_SOURCES: Record<string, string> = {
 
   // ── Partes do contrato (Venda tem precedência sobre Serviços Artísticos) ──
   contratante: "Partes do Contrato com papel CONTRATANTE — Cadastro de Pessoas.",
-  contratada: "Partes do Contrato com papel CONTRATADA — Cadastro de Pessoas.",
+  contratada:
+    "Partes do Contrato com papel CONTRATADA — Cadastro de Pessoas. Na linha de rateio entre herdeiros, o herdeiro.",
   interveniente: "Partes do Contrato com papel INTERVENIENTE — Cadastro de Pessoas.",
   contratadaTipoCadastro: "Cadastro de Pessoas da parte CONTRATADA › Tipo de cadastro.",
   contratadaCnpj: "Cadastro de Pessoas da parte CONTRATADA › CNPJ.",

@@ -52,6 +52,9 @@ import {
   restaurarConexosExcluidos,
 } from "@/lib/conexos/actions";
 import { listarPessoasParaEscolha } from "@/lib/conexos/edicao-cadastros-actions";
+import type { PessoaParaEscolha } from "@/lib/conexos/edicao-cadastros";
+import type { AlvoTroca } from "@/lib/conexos/troca-participante-entradas";
+import { TIPOS_PESSOA_FISICA } from "@/lib/pessoas/types";
 import { lerConflito } from "@/lib/conexos/conflito";
 import { usePresenca } from "@/lib/conexos/use-presenca";
 import { CartaoImportacao } from "@/components/conexos/cartao-importacao";
@@ -499,6 +502,20 @@ function pessoaColumnDefs(
 
 // ─── COMPONENTE PRINCIPAL ────────────────────────────────────────────────────
 
+/**
+ * Opções de pessoa para a lista da célula. O rótulo é o NOME, que é o que a
+ * célula mostra; só quando dois cadastros têm o mesmo nome o documento entra no
+ * rótulo, para a escolha não ser às cegas.
+ */
+function opcoesDePessoas(pessoas: readonly PessoaParaEscolha[]) {
+  const vezes = new Map<string, number>();
+  for (const p of pessoas) vezes.set(p.nome, (vezes.get(p.nome) ?? 0) + 1);
+  return pessoas.map((p) => ({
+    value: p.id,
+    label: (vezes.get(p.nome) ?? 0) > 1 ? `${p.nome} · ${p.documento || p.id}` : p.nome,
+  }));
+}
+
 function ConexosPage() {
   const { has, doPerfil } = usePermissions();
   const { user } = useAuth();
@@ -510,14 +527,12 @@ function ConexosPage() {
   // Incluir pessoa sem sair da grade, para a troca de participante (1.4.0).
   const podeIncluirPessoa = canEditar && has("cadastros.pessoas.incluir");
   const [incluirPessoa, setIncluirPessoa] = useState<
-    (PedidoInclusaoPessoa & { conexoIds: string[] }) | null
+    (PedidoInclusaoPessoa & { conexoIds: string[]; alvo: AlvoTroca }) | null
   >(null);
   // Pessoas para escolher Cliente / Contratada / Interveniente — e, desde a
   // 1.3.0, o Participante (troca só no conexo) — na célula. Carregada só para
   // quem pode editar — são ~2 mil nomes.
-  const [pessoasEscolha, setPessoasEscolha] = useState<
-    { id: string; nome: string; documento: string }[]
-  >([]);
+  const [pessoasEscolha, setPessoasEscolha] = useState<PessoaParaEscolha[]>([]);
   useEffect(() => {
     if (!canEditar) return;
     let vivo = true;
@@ -530,19 +545,14 @@ function ConexosPage() {
       vivo = false;
     };
   }, [canEditar]);
-  /**
-   * Opções de pessoa para a lista da célula. O rótulo é o NOME, que é o que a
-   * célula mostra; só quando dois cadastros têm o mesmo nome o documento entra
-   * no rótulo, para a escolha não ser às cegas.
-   */
-  const opcoesPessoa = useMemo(() => {
-    const vezes = new Map<string, number>();
-    for (const p of pessoasEscolha) vezes.set(p.nome, (vezes.get(p.nome) ?? 0) + 1);
-    return pessoasEscolha.map((p) => ({
-      value: p.id,
-      label: (vezes.get(p.nome) ?? 0) > 1 ? `${p.nome} · ${p.documento || p.id}` : p.nome,
-    }));
-  }, [pessoasEscolha]);
+  const opcoesPessoa = useMemo(() => opcoesDePessoas(pessoasEscolha), [pessoasEscolha]);
+  // A célula Participante só oferece pessoa física (1.4.13). As partes do
+  // contrato (Cliente, Contratada, Interveniente) continuam com a lista toda.
+  const opcoesParticipante = useMemo(
+    () =>
+      opcoesDePessoas(pessoasEscolha.filter((p) => TIPOS_PESSOA_FISICA.includes(p.tipoCadastro))),
+    [pessoasEscolha],
+  );
 
   /**
    * Edição colaborativa: quem está na grade e em que célula.
@@ -595,13 +605,18 @@ function ConexosPage() {
 
   // Diálogos
   const [rateioFor, setRateioFor] = useState<Conexo | null>(null);
+  /** Conexo que originou o rateio recém-gerado: é o aviso de excluí-lo. */
+  const [origemDoRateio, setOrigemDoRateio] = useState<string | null>(null);
   // Troca do participante (1.3.0): pela célula ou pela seleção.
   const [pedidoTroca, setPedidoTroca] = useState<PedidoTroca | null>(null);
   // O diálogo segue a densidade que o usuário escolheu na grade (1.4.1).
   const densidadeDaGrade = useDensidadeDaGrade("conexos");
   // Corrigir o NOME do participante no cadastro (1.4.1), pelo rodapé da célula.
   const [correcaoNome, setCorrecaoNome] = useState<PedidoCorrecaoNome | null>(null);
-  const [historicoTrocaDe, setHistoricoTrocaDe] = useState<string | null>(null);
+  const [historicoTrocaDe, setHistoricoTrocaDe] = useState<{
+    conexoId: string;
+    alvo: AlvoTroca;
+  } | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [estornoDialogOpen, setEstornoDialogOpen] = useState(false);
   const [estornoMotivo, setEstornoMotivo] = useState("Estorno de pagamento a maior");
@@ -1147,7 +1162,66 @@ function ConexosPage() {
         type: "text",
         accessor: (r) => r.contratada,
         width: 200,
-        ...edicaoParte,
+        // 1.4.13: como o Participante, escolher outra pessoa troca só neste conexo
+        // (cessão de direitos), e `onCellEdit` abre o diálogo do motivo. O contrato
+        // não muda. Aceita qualquer tipo de cadastro, inclusive pessoa jurídica.
+        ...(canEditar
+          ? {
+              editable: true,
+              editOptions: opcoesPessoa,
+              foraDoDesfazer: true,
+              avisoEdicao:
+                "Escolher outra pessoa troca o contratado só deste conexo (o sistema pede o motivo). O contrato não muda." +
+                (podeEditarPessoa
+                  ? " Para corrigir a grafia do nome no cadastro, use “Corrigir o nome”, no rodapé da lista."
+                  : ""),
+              ...(podeEditarPessoa
+                ? {
+                    corrigirOpcao: {
+                      rotulo: "Corrigir o nome",
+                      aoCorrigir: (texto: string, rowId: string) =>
+                        setCorrecaoNome({ conexoId: rowId, texto, alvo: "contratada" }),
+                    },
+                  }
+                : {}),
+              ...(podeIncluirPessoa
+                ? {
+                    incluirOpcao: {
+                      rotulo: "Incluir nova pessoa",
+                      aoIncluir: (texto: string, rowId: string) =>
+                        setIncluirPessoa({
+                          nome: texto,
+                          conexoIds: [rowId],
+                          alvo: "CONTRATADO",
+                          depois: "Ao salvar, a troca do contratado abre já com ela.",
+                        }),
+                    },
+                  }
+                : {}),
+            }
+          : {}),
+        render: (r) =>
+          r.contratadaOriginal && r.contratadaOriginal !== r.contratada ? (
+            <span
+              className="inline-flex items-center gap-1.5"
+              title={`Contratado trocado. Original: ${r.contratadaOriginal}.`}
+            >
+              {r.contratada}
+              <span className="rounded-full bg-amber-100 px-1.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">
+                trocado
+              </span>
+            </span>
+          ) : (
+            r.contratada
+          ),
+      },
+      {
+        id: "contratadaOriginal",
+        header: "Contratado original",
+        type: "text",
+        accessor: (r) => r.contratadaOriginal,
+        width: 200,
+        tooltip: "Quem era o contratado antes da primeira troca deste conexo.",
       },
       // O cadastro da contratada vem pendurado nela. Existia uma segunda
       // coluna, "Empresa contratada", que carregava esses mesmos documentos por
@@ -1274,7 +1348,7 @@ function ConexosPage() {
         ...(canEditar
           ? {
               editable: true,
-              editOptions: opcoesPessoa,
+              editOptions: opcoesParticipante,
               foraDoDesfazer: true,
               avisoEdicao:
                 "Escolher outra pessoa troca o participante só deste conexo (o sistema pede o motivo)." +
@@ -1302,7 +1376,9 @@ function ConexosPage() {
                         setIncluirPessoa({
                           nome: texto,
                           conexoIds: [rowId],
+                          alvo: "PARTICIPANTE",
                           tipoInicial: "PF_BRASILEIRA",
+                          tiposPermitidos: TIPOS_PESSOA_FISICA,
                           depois: "Ao salvar, a troca do participante abre já com ela.",
                         }),
                     },
@@ -1806,6 +1882,7 @@ function ConexosPage() {
     podeEditarContrato,
     canEditar,
     opcoesPessoa,
+    opcoesParticipante,
     podeIncluirPessoa,
   ]);
 
@@ -1843,7 +1920,7 @@ function ConexosPage() {
       [/^(participante)$/, "PESSOA"],
       [/^(funcao|considerarFuncao|papel)$/, "ELENCO"],
       [
-        /^(contratoVendaInstrumento|contratoVendaNumeroSUse|contratoVendaTipo|contratoVendaInicioVigencia|contratoVendaTerminoVigencia|contratoVendaPais|moeda|contratoVendaPercVenda|contratoVendaPercVendaParcial|contratoVendaObservacoes|orcamento|ordem|dataBase|observacoes)$/,
+        /^(contratoVendaInstrumento|contratoVendaNumeroSUse|contratoVendaTipo|contratoVendaInicioVigencia|contratoVendaTerminoVigencia|contratoVendaPais|moeda|contratoVendaPercVenda|contratoVendaPercVendaParcial|contratoVendaObservacoes)$/,
         "LICENCIAMENTO",
       ],
       [/^(dataReexibicao)$/, "REEXIBICAO"],
@@ -2257,24 +2334,28 @@ function ConexosPage() {
     scheduleRefetch,
   });
   /**
-   * A célula "Participante" (1.3.0) não grava: abre a troca, que pede o motivo
-   * e vale só para o conexo. Colar ou desfazer nela não troca ninguém — a
-   * troca precisa do motivo, e por isso passa pelo diálogo.
+   * As células "Participante" (1.3.0) e "Contratado e/ou favorecido" (1.4.13) não
+   * gravam: abrem a troca, que pede o motivo e vale só para o conexo. Colar ou
+   * desfazer nelas não troca ninguém — a troca precisa do motivo, e por isso passa
+   * pelo diálogo.
    */
   const onCellEdit = async (rowId: string, colId: string, value: string) => {
-    if (colId !== "participante") return edicaoCelula.onCellEdit(rowId, colId, value);
+    if (colId !== "participante" && colId !== "contratada") {
+      return edicaoCelula.onCellEdit(rowId, colId, value);
+    }
     if (!value) return;
     setPedidoTroca({
       conexoIds: [rowId],
+      alvo: colId === "participante" ? "PARTICIPANTE" : "CONTRATADO",
       pessoaId: value,
       pessoaNome: pessoasEscolha.find((p) => p.id === value)?.nome,
     });
   };
   const onCellsEdit = async (edits: { rowId: string; colId: string; value: string }[]) => {
-    const resto = edits.filter((e) => e.colId !== "participante");
+    const resto = edits.filter((e) => e.colId !== "participante" && e.colId !== "contratada");
     if (resto.length < edits.length)
       toast.info(
-        'O participante não é trocado por colar nem por desfazer: use "Trocar participante…".',
+        'Participante e contratado não são trocados por colar nem por desfazer: use "Trocar participante…" ou "Trocar contratado…".',
       );
     return resto.length ? edicaoCelula.onCellsEdit(resto) : { conflitos: 0 };
   };
@@ -3085,6 +3166,9 @@ function ConexosPage() {
    */
   const concluirRateio = async (original: Conexo, novosIds: string[]) => {
     setRateioFor(null);
+    // A linha de origem continua na grade e continuaria sendo paga: o aviso exige
+    // um OK (1.4.13). A exclusão é da pessoa, como decidido na 1.4.11.
+    setOrigemDoRateio(original.id);
     const assinaturas = await assinaturaConexos({ data: { ids: novosIds } });
     const acao: AcaoDesfazivel = {
       tipo: "inclusao",
@@ -3765,14 +3849,37 @@ function ConexosPage() {
                   <ArrowLeftRight className="mr-1 h-4 w-4" /> Trocar participante…
                 </Button>
               )}
+              {canEditar && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setPedidoTroca({ conexoIds: [...selected], alvo: "CONTRATADO" })}
+                  title="Cessão de direitos: troca o contratado e/ou favorecido só nos conexos selecionados"
+                >
+                  <ArrowLeftRight className="mr-1 h-4 w-4" /> Trocar contratado…
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="outline"
                 disabled={selected.size !== 1}
-                onClick={() => setHistoricoTrocaDe([...selected][0] ?? null)}
+                onClick={() =>
+                  setHistoricoTrocaDe({ conexoId: [...selected][0], alvo: "PARTICIPANTE" })
+                }
                 title="Trocas de participante deste conexo"
               >
                 <History className="mr-1 h-4 w-4" /> Histórico do participante
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={selected.size !== 1}
+                onClick={() =>
+                  setHistoricoTrocaDe({ conexoId: [...selected][0], alvo: "CONTRATADO" })
+                }
+                title="Trocas de contratado deste conexo"
+              >
+                <History className="mr-1 h-4 w-4" /> Histórico do contratado
               </Button>
               <Button
                 size="sm"
@@ -3818,7 +3925,12 @@ function ConexosPage() {
             textoGravado={textoGravado}
             desfazer={
               canEditar
-                ? { controle: desfazerControle, onPilhaChange: setPilha, linhas: voltarLinhas }
+                ? {
+                    controle: desfazerControle,
+                    onPilhaChange: setPilha,
+                    linhas: voltarLinhas,
+                    aoDesfazer: () => setClipboard([]),
+                  }
                 : undefined
             }
             onColarComoNovas={canEditar ? inserirCopias : undefined}
@@ -3875,6 +3987,21 @@ function ConexosPage() {
         onClose={() => setRateioFor(null)}
         onConcluido={concluirRateio}
       />
+      <AlertDialog open={!!origemDoRateio} onOpenChange={(o) => !o && setOrigemDoRateio(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Rateio gerado</AlertDialogTitle>
+            <AlertDialogDescription>
+              Não esqueça de excluir o conexo <strong>{origemDoRateio}</strong>, a linha que
+              originou o rateio. Enquanto ele existir, o valor aparece em duplicidade: na linha
+              original e nas linhas dos herdeiros.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogAction>Entendi</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <TrocarParticipanteDialog
         pedido={pedidoTroca}
@@ -3883,14 +4010,25 @@ function ConexosPage() {
         onTrocado={() => void scheduleRefetch()}
         onIncluirPessoa={
           podeIncluirPessoa
-            ? (conexoIds) => {
+            ? (conexoIds, alvo) => {
                 setPedidoTroca(null);
-                setIncluirPessoa({
-                  nome: "",
-                  conexoIds,
-                  tipoInicial: "PF_BRASILEIRA",
-                  depois: "Ao salvar, a troca do participante volta já com ela.",
-                });
+                setIncluirPessoa(
+                  alvo === "PARTICIPANTE"
+                    ? {
+                        nome: "",
+                        conexoIds,
+                        alvo,
+                        tipoInicial: "PF_BRASILEIRA",
+                        tiposPermitidos: TIPOS_PESSOA_FISICA,
+                        depois: "Ao salvar, a troca do participante volta já com ela.",
+                      }
+                    : {
+                        nome: "",
+                        conexoIds,
+                        alvo,
+                        depois: "Ao salvar, a troca do contratado volta já com ela.",
+                      },
+                );
               }
             : undefined
         }
@@ -3900,13 +4038,21 @@ function ConexosPage() {
         onClose={() => setIncluirPessoa(null)}
         onIncluida={(p) => {
           const conexoIds = incluirPessoa?.conexoIds ?? [];
+          const alvo = incluirPessoa?.alvo;
           setIncluirPessoa(null);
           // A lista da célula ganha a pessoa nova, e a troca abre com ela.
           setPessoasEscolha((l) => [
             ...l,
-            { id: p.id, nome: p.nome, documento: p.cpf || p.cnpj || p.numeroIdentificacao || "" },
+            {
+              id: p.id,
+              nome: p.nome,
+              documento: p.cpf || p.cnpj || p.numeroIdentificacao || "",
+              tipoCadastro: p.tipoCadastro,
+            },
           ]);
-          if (conexoIds.length) setPedidoTroca({ conexoIds, pessoaId: p.id, pessoaNome: p.nome });
+          if (conexoIds.length) {
+            setPedidoTroca({ conexoIds, alvo, pessoaId: p.id, pessoaNome: p.nome });
+          }
         }}
       />
       <CorrigirNomeParticipanteDialog
@@ -3920,13 +4066,17 @@ function ConexosPage() {
             .catch(() => {});
           void scheduleRefetch();
         }}
-        onTrocar={(conexoId) => {
+        onTrocar={(conexoId, alvo) => {
           setCorrecaoNome(null);
-          setPedidoTroca({ conexoIds: [conexoId] });
+          setPedidoTroca({
+            conexoIds: [conexoId],
+            alvo: alvo === "participante" ? "PARTICIPANTE" : "CONTRATADO",
+          });
         }}
       />
       <HistoricoParticipanteDialog
-        conexoId={historicoTrocaDe}
+        conexoId={historicoTrocaDe?.conexoId ?? null}
+        alvo={historicoTrocaDe?.alvo}
         podeEditar={canEditar}
         onClose={() => setHistoricoTrocaDe(null)}
       />

@@ -24,7 +24,7 @@ import {
   patchLicenciamentoFields,
   patchReexibicaoFields,
 } from "@/lib/produtos/store";
-import { criarLicenciamentoParaConexo, getProdutoById } from "@/lib/produtos/actions";
+import { getProdutoById } from "@/lib/produtos/actions";
 import { updatePessoaFields } from "@/lib/pessoas/actions";
 import { getContratoById, updateContratoFields } from "@/lib/contratos/actions";
 import { funcoesStore } from "@/lib/lookups/stores";
@@ -251,13 +251,10 @@ export async function gravarCelula(
   }
 
   // ── PARTES E TIPO DO CONTRATO (1.1.7) ────────────────────────────────────
-  if (colId === "contratante" || colId === "contratada" || colId === "interveniente") {
-    const papel =
-      colId === "contratante"
-        ? "CONTRATANTE"
-        : colId === "contratada"
-          ? "CONTRATADA"
-          : "INTERVENIENTE";
+  // A Contratada não passa por aqui desde a 1.4.13: a célula abre a troca no
+  // conexo, como a do Participante (`onCellEdit`, na tela).
+  if (colId === "contratante" || colId === "interveniente") {
+    const papel = colId === "contratante" ? "CONTRATANTE" : "INTERVENIENTE";
     const r = await trocarParteDoConexo({
       data: { conexoId: raw.id, papel, pessoaId: value || null },
     });
@@ -431,6 +428,12 @@ export async function gravarCelula(
   if (colId === "dataBaseAtualizacao") {
     return saveConexo({ dataBaseAtualizacao: str(value) ?? null });
   }
+  // Do próprio conexo desde a 1.4.13. Gravavam no licenciamento ou na reexibição,
+  // e a edição de uma linha alterava todos os conexos dele.
+  if (colId === "observacoes") return saveConexo({ observacoes: str(value) ?? null });
+  if (colId === "ordem") return saveConexo({ ordem: str(value) ?? null });
+  if (colId === "dataBase") return saveConexo({ dataBase: str(value) ?? null });
+  if (colId === "orcamento") return saveConexo({ orcamentoId: (value as string) || null });
   if (colId === "aplicacaoInicio") {
     return saveConexo({ aplicacaoInicio: str(value) ?? null });
   }
@@ -497,45 +500,6 @@ export async function gravarCelula(
         return;
     }
     return;
-  }
-
-  // ── COLUNAS UNIFICADAS (licenciamento / reexibição) ──────────────────────
-  // A origem do conexo escolhe o destino: venda grava no licenciamento,
-  // reexibição grava na reexibição. É a mesma escolha que a leitura faz em
-  // `LADO` (columns-sql.ts) e em buildRow (derive.ts).
-  if (["orcamento", "ordem", "dataBase", "observacoes"].includes(colId)) {
-    const patch =
-      colId === "ordem"
-        ? { ordem: str(value) }
-        : colId === "dataBase"
-          ? { dataBase: str(value) }
-          : colId === "observacoes"
-            ? { observacoes: str(value) }
-            : { orcamentoId: (value as string) || undefined };
-
-    if (raw.origem === "VENDA") {
-      if (raw.licenciamentoId) {
-        return patchLicenciamentoFields(raw.produtoId, raw.licenciamentoId, patch);
-      }
-      // Sem licenciamento ainda: cria um já com o campo editado e vincula o
-      // conexo, em vez de descartar a digitação em silêncio.
-      await criarLicenciamentoParaConexo({
-        data: { conexoId: raw.id, produtoId: raw.produtoId, patch },
-      });
-      toast.success("Licenciamento criado no produto e vinculado a este conexo.");
-      return;
-    }
-
-    if (!raw.reexibicaoId) {
-      // Reexibição exige Data da reexibição (coluna NOT NULL), que a edição de
-      // célula não tem como informar — daí a assimetria com o lado da venda.
-      toast.error(
-        "Este conexo de reexibição ainda não tem reexibição vinculada. " +
-          "Cadastre-a no produto (a Data da reexibição é obrigatória) e edite depois.",
-      );
-      return;
-    }
-    return patchReexibicaoFields(raw.produtoId, raw.reexibicaoId, patch);
   }
 
   // ── REEXIBIÇÃO (campo sem par do lado da venda) ──────────────────────────

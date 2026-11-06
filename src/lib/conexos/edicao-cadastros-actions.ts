@@ -43,19 +43,19 @@ export const editarCampoPessoaDoConexo = createServerFn({ method: "POST" })
   });
 
 /**
- * Onde o nome do participante do conexo aparece: para a confirmação da
- * correção do nome (1.4.1). Mesma permissão de quem pode corrigir.
+ * Onde o nome do participante ou do contratado do conexo aparece: para a
+ * confirmação da correção do nome (1.4.1). Mesma permissão de quem pode corrigir.
  */
 export const impactoNomeDoParticipante = createServerFn({ method: "POST" })
   .validator(impactoNomeParticipanteSchema)
   .handler(async ({ data }) => {
     await exigirPermissao("cadastros.pessoas.alterar");
-    return impactoDoNomeDoParticipante(data.conexoId);
+    return impactoDoNomeDoParticipante(data.conexoId, data.alvo);
   });
 
 /**
- * Corrige o nome do participante NO CADASTRO (1.4.1) — vale para todos os
- * conexos e contratos da pessoa. Não troca o participante do conexo.
+ * Corrige o nome do participante ou do contratado NO CADASTRO (1.4.1) — vale para
+ * todos os conexos e contratos da pessoa. Não troca ninguém no conexo.
  */
 export const corrigirNomeParticipanteDoConexo = createServerFn({ method: "POST" })
   .validator(corrigirNomeParticipanteSchema)

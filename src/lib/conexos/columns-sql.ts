@@ -9,7 +9,7 @@
 //   c=conexos  p=produtos  tob=tipos_obra  csa=contratos(SA: c.contrato_id)
 //   pe=pessoas(participante)  fn=funcoes  rx=reexibicoes(c.reexibicao_id)
 //   lic=licenciamentos(c.licenciamento_id)  cv=contratos(venda: lic.contrato_id)
-//   ocl=orcamento(lic.orcamento_id)  ocr=orcamento(rx.orcamento_id)
+//   oc=orcamento(c.orcamento_id)
 //   sp=situacoes_pagamento  od=origem_despesa
 //   msa/psa/isa=moeda/pais/indice do contrato SA (csa)
 //   mcv/pcv=moeda/pais do contrato de venda (cv) — venda não tem índice
@@ -48,17 +48,6 @@ const ORIGEM_DESPESA_EXPR = `COALESCE(
     WHEN 'VENDA' THEN 'Venda'
     ELSE 'Reexibição' END
 )`;
-
-/**
- * Escolhe a expressão pelo LADO do conexo: venda lê do licenciamento, reexibição
- * lê da reexibição. Base das quatro colunas unificadas (Orçamento, Ordem, Data
- * base, Observações).
- *
- * Usa `c.origem`, que só tem dois valores — por isso o `ELSE` é a reexibição e
- * não existe terceiro ramo. Ver `OrigemConexo` em types.ts.
- */
-const LADO = (venda: string, reexibicao: string) =>
-  `CASE c.origem WHEN 'VENDA' THEN ${venda} ELSE ${reexibicao} END`;
 
 const T = (expr: string, totalizer = false): ColMeta => ({
   expr,
@@ -155,7 +144,16 @@ const PARTE_APPLIES: Record<string, string> = {
   ps_cda: PARTE_APPLY("ps_cda", "csa", "CONTRATADA", true),
   pv_itv: PARTE_APPLY("pv_itv", "cv", "INTERVENIENTE"),
   ps_itv: PARTE_APPLY("ps_itv", "csa", "INTERVENIENTE"),
+  // Favorecido do rateio (1.4.13): a pessoa da própria linha, não do contrato.
+  fav:
+    `outer apply (select top 1 pe_fav.nome as nome` +
+    CAMPOS_PESSOA_PARTE.map((c) => `, pe_fav.${c} as ${c}`).join("") +
+    ` from pessoas pe_fav where pe_fav.id = c.favorecido_pessoa_id) fav`,
 };
+
+/** Blocos APPLY de que uma parte depende. A contratada lê também o favorecido. */
+const APPLIES_DA_PARTE = (papel: Papel): string[] =>
+  papel === "CONTRATADA" ? [...PARTE_IDS.CONTRATADA, "fav"] : PARTE_IDS[papel];
 
 /**
  * Campo de uma parte unificada: contrato de Venda (cv) tem precedência; se
@@ -169,7 +167,12 @@ const PARTE_APPLIES: Record<string, string> = {
  */
 const PARTE_CAMPO = (papel: Papel, campo: string) => {
   const [venda, sa] = PARTE_IDS[papel];
-  return `(CASE WHEN ${venda}.nome IS NOT NULL THEN ${venda}.${campo} ELSE ${sa}.${campo} END)`;
+  const doContrato = `CASE WHEN ${venda}.nome IS NOT NULL THEN ${venda}.${campo} ELSE ${sa}.${campo} END`;
+  // O favorecido do rateio (1.4.13) vem antes dos dois lados, pela mesma regra:
+  // o lado é escolhido uma vez, pelo nome, e vale para todos os campos.
+  return papel === "CONTRATADA"
+    ? `(CASE WHEN fav.nome IS NOT NULL THEN fav.${campo} ELSE ${doContrato} END)`
+    : `(${doContrato})`;
 };
 
 const PARTE_UNIFICADA = (papel: Papel) => PARTE_CAMPO(papel, "nome");
@@ -213,7 +216,7 @@ function pessoaCols(alias: string, prefix: string): Record<string, ColMeta> {
  */
 function partePessoaCols(papel: Papel, prefix: string): Record<string, ColMeta> {
   const f = (campo: string) => PARTE_CAMPO(papel, campo);
-  const d = (meta: ColMeta) => dep(meta, ...PARTE_IDS[papel]);
+  const d = (meta: ColMeta) => dep(meta, ...APPLIES_DA_PARTE(papel));
   return {
     [`${prefix}TipoCadastro`]: d(ENUM(TIPO_CADASTRO(f("tipo_cadastro")))),
     [`${prefix}Cnpj`]: d(T(f("cnpj"))),
@@ -496,7 +499,7 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
    * documentos inalcançáveis para o resto da base. Agora é uma coluna só, com
    * os documentos pendurados nela.
    */
-  contratada: dep(T(PARTE_UNIFICADA("CONTRATADA")), ...PARTE_IDS.CONTRATADA),
+  contratada: dep(T(PARTE_UNIFICADA("CONTRATADA")), ...APPLIES_DA_PARTE("CONTRATADA")),
   ...partePessoaCols("CONTRATADA", "contratada"),
   interveniente: dep(T(PARTE_UNIFICADA("INTERVENIENTE")), ...PARTE_IDS.INTERVENIENTE),
   contratoSaTipo: ENUM(TIPO_CONTRATO("csa")),
@@ -519,7 +522,13 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   participanteOriginal: T(
     `(select top 1 po.nome from conexos_trocas_participante tp ` +
       `join pessoas po on po.id = tp.pessoa_anterior_id ` +
-      `where tp.conexo_id = c.id order by tp.id)`,
+      `where tp.conexo_id = c.id and tp.alvo = 'PARTICIPANTE' order by tp.id)`,
+  ),
+  /** Quem era o Contratado ANTES da primeira troca deste conexo (1.4.13). */
+  contratadaOriginal: T(
+    `(select top 1 po.nome from conexos_trocas_participante tp ` +
+      `join pessoas po on po.id = tp.pessoa_anterior_id ` +
+      `where tp.conexo_id = c.id and tp.alvo = 'CONTRATADO' order by tp.id)`,
   ),
   ...pessoaCols("pe", "participante"),
   funcao: ENUM("fn.nome"),
@@ -595,10 +604,12 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   // as 352 linhas do licenciamento "187 V 5" mostravam todas a mesma data.
   dataAssinatura: DATE("COALESCE(NULLIF(csa.data_assinatura, ''), cv.data_assinatura)"),
 
-  orcamento: ENUM(LADO("ocl.nome", "ocr.nome")),
-  ordem: T(LADO("lic.ordem", "rx.ordem")),
-  dataBase: DATE(LADO("lic.data_base", "rx.data_base")),
-  observacoes: T(LADO("lic.observacoes", "rx.observacoes")),
+  // Do CONEXO desde a 1.4.13 (migração 045). Eram do licenciamento/reexibição, e
+  // editar uma linha alterava todos os conexos dele.
+  orcamento: ENUM("oc.nome"),
+  ordem: T("c.ordem"),
+  dataBase: DATE("c.data_base"),
+  observacoes: T("c.observacoes"),
 
   // Reexibição — sem par do lado da venda, continuam próprias
   dataReexibicao: DATE("rx.data"),
@@ -758,6 +769,20 @@ export type ResolvedCol =
  * são lidas de conexos.custom_fields (JSON em NVARCHAR(MAX)) via JSON_VALUE; o
  * `tech` é validado por whitelist (ver colExprFor em actions.ts).
  */
+/**
+ * ORDER BY da grade por uma coluna: vazios por último (T-SQL não tem NULLS LAST)
+ * e o ID como desempate.
+ *
+ * ⚠️ O desempate é obrigatório. Sem ele o banco devolve os empatados em qualquer
+ * ordem a cada consulta, e a paginação por OFFSET traz o mesmo conexo em dois
+ * blocos e deixa outro de fora: na homologação, 32 repetidos em 2.500 linhas,
+ * ordenando por Participante. No modo "Todos", a linha repetida deixava linhas da
+ * consulta anterior na tela. A exportação, que baixa em blocos, sofria o mesmo.
+ */
+export function ordemDaColuna(expr: string, dir: "asc" | "desc"): string {
+  return `order by case when (${expr}) is null then 1 else 0 end, ${expr} ${dir === "desc" ? "desc" : "asc"}, c.id_ordem, c.id`;
+}
+
 export function resolveColMeta(colId: string, customType: ColType = "text"): ResolvedCol {
   if (colId.startsWith("cf:")) {
     return { kind: "custom", name: colId.slice(3), type: customType };

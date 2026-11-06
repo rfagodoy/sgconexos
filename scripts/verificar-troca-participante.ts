@@ -12,7 +12,10 @@
  *   3. a regeração devolve a troca ao conexo novo equivalente, e a regra vale
  *      para o conexo novo que não tinha troca (dentro de uma transação que é
  *      desfeita no fim);
- *   4. "Outro" sem descrição é recusado.
+ *   4. "Outro" sem descrição é recusado;
+ *   5. o Contratado e/ou favorecido (1.4.13) segue as mesmas regras: troca só no
+ *      conexo, aceita pessoa jurídica, não toca o contrato nem o participante, e
+ *      passa pela importação e pela regeração.
  */
 import { execute, getPool, query, withTransaction } from "../src/db/client";
 import type { Sessao } from "../src/lib/auth/sessao";
@@ -20,6 +23,7 @@ import { CALC_PERSISTIDAS } from "../src/lib/conexos/columns-sql";
 import { recalcularConexos } from "../src/lib/conexos/recalculo";
 import {
   historicoTroca,
+  previaTroca,
   reaplicarTrocas,
   trocarParticipante,
   trocasEmVigor,
@@ -101,6 +105,7 @@ try {
   const r = await trocarParticipante(
     {
       conexoIds: ids,
+      alvo: "PARTICIPANTE",
       pessoaId: nova.id,
       motivo: "CESSAO",
       incluirPagos: false,
@@ -241,13 +246,183 @@ try {
     conexosFuturos: false,
   });
   diga(!sem.success, '"Outro" sem descrição é recusado');
+
+  console.log("\n5. O Contratado e/ou favorecido");
+  const [pj] = await query<{ id: string }>(
+    `select top (1) id from pessoas where tipo_cadastro like 'PJ_%' and id <> @p0 order by id`,
+    [nova.id],
+  );
+  const [dadosA] = await query<{ contrato_id: string | null; licenciamento_id: string | null }>(
+    `select contrato_id, licenciamento_id from conexos where id = @p0`,
+    [a.id],
+  );
+  const partes = () =>
+    query(
+      `select cp.id, cp.pessoa_id from contrato_partes cp where cp.contrato_id = @p0 order by cp.id`,
+      [dadosA.contrato_id ?? ""],
+    );
+  const favorecidoDe = async (id: string) =>
+    (
+      await query<{ f: string | null }>(
+        `select favorecido_pessoa_id as f from conexos where id = @p0`,
+        [id],
+      )
+    )[0]?.f ?? null;
+  const partesAntes = JSON.stringify(await partes());
+  const participanteAntes = await pessoaDe(a.id);
+  const [contratadoAntes] = await previaTroca([a.id], "CONTRATADO");
+  const rc = await trocarParticipante(
+    {
+      conexoIds: [a.id, pago.id],
+      alvo: "CONTRATADO",
+      pessoaId: pj.id,
+      motivo: "CESSAO",
+      incluirPagos: false,
+      conexosFuturos: true,
+    },
+    sessao,
+  );
+  diga(
+    rc.trocados === 1 && rc.pagosFora === 1,
+    "troca o aberto e deixa o pago de fora",
+    JSON.stringify(rc),
+  );
+  diga((await favorecidoDe(a.id)) === pj.id, "aceita pessoa jurídica");
+  diga((await favorecidoDe(b.id)) === null, "o outro conexo não muda");
+  diga((await pessoaDe(a.id)) === participanteAntes, "o participante não muda");
+  diga(JSON.stringify(await partes()) === partesAntes, "o contrato não muda");
+  const hc = await historicoTroca(a.id, "CONTRATADO");
+  diga(
+    hc?.trocas.length === 1,
+    "o histórico do contratado registra a troca",
+    JSON.stringify(hc?.trocas),
+  );
+  const hp = await historicoTroca(a.id, "PARTICIPANTE");
+  diga(hp?.trocas.length === h?.trocas.length, "e não se mistura com o do participante");
+  diga(
+    (await previaTroca([a.id], "CONTRATADO"))[0]?.pessoaId === pj.id,
+    "a prévia lê o favorecido",
+  );
+
+  console.log("\n5b. Contratado pela importação");
+  const impC = `imp-trc-${Date.now().toString(36)}`;
+  await execute(
+    `insert into conexos_import (id, arquivo_nome, status, usuario, usuario_nome)
+     values (@p0, 'teste.xlsx', 'PRONTA', @p1, @p2)`,
+    [impC, sessao.login, sessao.nome],
+  );
+  for (const [linha, id] of [
+    [3, a.id],
+    [4, b.id],
+  ] as const)
+    await execute(
+      `insert into conexos_import_linhas (import_id, linha, conexo_id, celulas, r_empresa_id)
+       values (@p0, @p1, @p2, @p3, @p4)`,
+      [impC, linha, id, JSON.stringify({ id, contratada: "Outra empresa" }), nova.id],
+    );
+  const { aplicarAtualizacoes: aplicar } = await import("../src/lib/conexos/import-atualizacao");
+  await aplicar(impC);
+  diga((await favorecidoDe(a.id)) === pj.id, "conexo já trocado mantém a troca registrada");
+  const avisosC = await query<{ mensagem: string }>(
+    `select mensagem from conexos_import_pendencias where import_id = @p0 and campo = 'contratada'`,
+    [impC],
+  );
+  diga(
+    /Contratado mantido/.test(avisosC[0]?.mensagem ?? ""),
+    "e vira um aviso",
+    JSON.stringify(avisosC),
+  );
+  diga((await favorecidoDe(b.id)) === nova.id, "conexo nunca trocado troca só naquela linha");
+  const trocaImp = await query<{ alvo: string; motivo: string }>(
+    `select alvo, motivo from conexos_trocas_participante where import_id = @p0`,
+    [impC],
+  );
+  diga(
+    trocaImp.length === 1 &&
+      trocaImp[0].alvo === "CONTRATADO" &&
+      trocaImp[0].motivo === "IMPORTACAO",
+    "com motivo Importação no histórico",
+    JSON.stringify(trocaImp),
+  );
+  diga(JSON.stringify(await partes()) === partesAntes, "o contrato continua sem mudar");
+  for (const t of [
+    "conexos_import_pendencias",
+    "conexos_import_alteracoes",
+    "conexos_import_linhas",
+  ])
+    await execute(`delete from ${t} where import_id = @p0`, [impC]);
+  await execute(`delete from conexos_import where id = @p0`, [impC]);
+
+  console.log("\n5c. Contratado na regeração (numa transação desfeita no fim)");
+  await withTransaction(async (tx) => {
+    const antigas = await trocasEmVigor(
+      tx,
+      a.produto_id,
+      "REEXIBICAO",
+      a.reexibicao_id,
+      "CONTRATADO",
+    );
+    const novoId = `7${Date.now()}`;
+    await tx.execute(
+      `insert into conexos (id, produto_id, origem, criado_em, elenco_item_id, pessoa_id, reexibicao_id, contrato_id, licenciamento_id)
+       values (@p0, @p1, 'REEXIBICAO', sysdatetimeoffset(), @p2, @p3, @p4, @p5, @p6)`,
+      [
+        novoId,
+        a.produto_id,
+        a.elenco_item_id,
+        a.pessoa_id,
+        a.reexibicao_id,
+        dadosA.contrato_id,
+        dadosA.licenciamento_id,
+      ],
+    );
+    // Conexo novo, do mesmo contrato, sem troca anterior: quem o troca é a regra.
+    const novoSemTroca = `6${Date.now()}`;
+    await tx.execute(
+      `insert into conexos (id, produto_id, origem, criado_em, pessoa_id, contrato_id, licenciamento_id)
+       values (@p0, @p1, 'REEXIBICAO', sysdatetimeoffset(), @p2, @p3, @p4)`,
+      [novoSemTroca, a.produto_id, a.pessoa_id, dadosA.contrato_id, dadosA.licenciamento_id],
+    );
+    await reaplicarTrocas(
+      tx,
+      a.produto_id,
+      [
+        {
+          id: novoId,
+          elencoItemId: a.elenco_item_id,
+          origem: "REEXIBICAO",
+          reexibicaoId: a.reexibicao_id,
+        },
+        { id: novoSemTroca, elencoItemId: null, origem: "REEXIBICAO", reexibicaoId: null },
+      ],
+      antigas,
+      { login: sessao.login, nome: sessao.nome },
+      "CONTRATADO",
+    );
+    const lerFav = async (id: string) =>
+      (
+        await tx.query<{ f: string | null }>(
+          `select favorecido_pessoa_id as f from conexos where id = @p0`,
+          [id],
+        )
+      )[0]?.f;
+    diga((await lerFav(novoId)) === pj.id, "o conexo novo equivalente recebeu a troca de volta");
+    if (contratadoAntes?.pessoaId) {
+      diga((await lerFav(novoSemTroca)) === pj.id, "a regra valeu para o conexo novo sem troca");
+    } else {
+      console.log("  · cobaia sem contratada no contrato: a regra não tem de quem trocar");
+    }
+    throw new Error("__desfaz__");
+  }).catch((e) => {
+    if (!(e instanceof Error) || e.message !== "__desfaz__") throw e;
+  });
 } catch (e) {
   diga(false, "o teste quebrou", e instanceof Error ? (e.stack ?? e.message) : String(e));
 } finally {
   // Devolve tudo como estava.
   for (const c of cobaias)
     await execute(
-      `update conexos set pessoa_id = @p1, situacao_pagamento_id = @p2,
+      `update conexos set pessoa_id = @p1, situacao_pagamento_id = @p2, favorecido_pessoa_id = null,
               atualizado_em = convert(datetimeoffset(3), @p3, 127)
         where id = @p0`,
       [c.id, c.pessoa_id, c.situacao_pagamento_id, c.atualizado_em],

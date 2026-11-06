@@ -64,10 +64,11 @@ const conexos = await query<{
 );
 if (conexos.length < 2) throw new Error("a base precisa de uma obra com dois conexos em aberto");
 const ids = conexos.map((c) => c.id);
-// Duas pessoas de nome ÚNICO (a célula escolhe pelo nome), que não são as atuais.
+// Duas pessoas FÍSICAS (a célula só oferece PF desde a 1.4.13) de nome ÚNICO (a
+// célula escolhe pelo nome), que não são as atuais.
 const destinos = await query<{ id: string; nome: string }>(
   `select top 2 min(id) as id, nome from pessoas
-    where id not in (@p0, @p1) and len(nome) > 3
+    where id not in (@p0, @p1) and len(nome) > 3 and tipo_cadastro like 'PF_%'
     group by nome having count(*) = 1 order by nome`,
   [conexos[0].pessoa_id, conexos[1].pessoa_id],
 );
@@ -112,7 +113,7 @@ async function main() {
   );
   await execute(`update conexos set papel = @p2 where id in (@p0, @p1)`, [...ids, MARCA]);
 
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "msedge" });
   try {
     const page = await (
       await browser.newContext({ viewport: { width: 1500, height: 800 } })

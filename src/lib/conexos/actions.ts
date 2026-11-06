@@ -21,6 +21,7 @@ import {
   PCT_REEX_EFETIVO,
   PCT_REEX_PARCIAL_EFETIVO,
   PCT_VENDA_EFETIVO,
+  ordemDaColuna,
   resolveColMeta,
   type ColType,
 } from "./columns-sql";
@@ -72,6 +73,8 @@ const conexoSchema = z.object({
   situacaoPagamentoId: z.string().optional().nullable(),
   indiceReajusteId: z.string().optional().nullable(),
   empresaContratadaId: z.string().optional().nullable(),
+  favorecidoPessoaId: z.string().optional().nullable(),
+  dataBase: z.string().optional().nullable(),
   cnpjCpf: z.string().optional().nullable(),
   numeroAP: z.string().optional().nullable(),
   dataSolicitacao: z.string().optional().nullable(),
@@ -167,6 +170,8 @@ const CONEXO_COLS = [
   ["situacaoPagamentoId", "situacao_pagamento_id"],
   ["indiceReajusteId", "indice_reajuste_id"],
   ["empresaContratadaId", "empresa_contratada_id"],
+  ["favorecidoPessoaId", "favorecido_pessoa_id"],
+  ["dataBase", "data_base"],
   ["cnpjCpf", "cnpj_cpf"],
   ["numeroAP", "numero_ap"],
   ["dataSolicitacao", "data_solicitacao"],
@@ -322,6 +327,8 @@ interface ConexoSelectRow {
   situacaoPagamentoId: string | null;
   indiceReajusteId: string | null;
   empresaContratadaId: string | null;
+  favorecidoPessoaId: string | null;
+  dataBase: string | null;
   cnpjCpf: string | null;
   numeroAP: string | null;
   dataSolicitacao: string | null;
@@ -434,6 +441,8 @@ function mapConexo(row: ConexoSelectRow): Conexo {
     situacaoPagamentoId: row.situacaoPagamentoId ?? undefined,
     indiceReajusteId: row.indiceReajusteId ?? undefined,
     empresaContratadaId: row.empresaContratadaId ?? undefined,
+    favorecidoPessoaId: row.favorecidoPessoaId ?? undefined,
+    dataBase: row.dataBase ?? undefined,
     cnpjCpf: row.cnpjCpf ?? undefined,
     numeroAP: row.numeroAP ?? undefined,
     dataSolicitacao: row.dataSolicitacao ?? undefined,
@@ -541,6 +550,8 @@ function conexoToRow(c: z.infer<typeof conexoSchema>): Record<string, unknown> {
     situacaoPagamentoId: c.situacaoPagamentoId ?? null,
     indiceReajusteId: c.indiceReajusteId ?? null,
     empresaContratadaId: c.empresaContratadaId ?? null,
+    favorecidoPessoaId: c.favorecidoPessoaId ?? null,
+    dataBase: c.dataBase ?? null,
     cnpjCpf: c.cnpjCpf ?? null,
     numeroAP: c.numeroAP ?? null,
     dataSolicitacao: c.dataSolicitacao ?? null,
@@ -709,8 +720,7 @@ const CONEXO_FROM = `
   left join reexibicoes rx on rx.id = c.reexibicao_id
   left join licenciamentos lic on lic.id = c.licenciamento_id
   left join contratos cv on cv.id = lic.contrato_id
-  left join orcamento ocl on ocl.id = lic.orcamento_id
-  left join orcamento ocr on ocr.id = rx.orcamento_id
+  left join orcamento oc on oc.id = c.orcamento_id
   left join situacoes_pagamento sp on sp.id = c.situacao_pagamento_id
   left join tipos_solicitacao ts on ts.id = c.tipo_solicitacao_id
   left join origem_despesa od on od.id = c.origem_despesa_id
@@ -990,10 +1000,7 @@ function buildOrder(
         r.kind === "native"
           ? (r.meta.sortExpr ?? r.meta.expr)
           : colExprFor(sort.id, customColTypes)?.sql;
-      if (expr) {
-        const dir = sort.dir === "desc" ? "desc" : "asc";
-        return `order by case when (${expr}) is null then 1 else 0 end, ${expr} ${dir}`;
-      }
+      if (expr) return ordemDaColuna(expr, sort.dir);
     }
   }
   return ORDEM_PADRAO;
@@ -1380,14 +1387,19 @@ export const gerarRateioHerdeirosServidor = createServerFn({ method: "POST" })
     const pessoaIds = [
       ...new Set([original.pessoaId, ...data.herdeiros.map((h) => h.pessoaId)]),
     ].filter((x): x is string => !!x);
-    const pessoas = await query<{ id: string; nome: string }>(
-      `select id, nome from pessoas where id in (${pessoaIds.map((_, i) => `@p${i}`).join(", ")})`,
+    const pessoas = await query<{ id: string; nome: string; tipo: string }>(
+      `select id, nome, tipo_cadastro as tipo from pessoas where id in (${pessoaIds.map((_, i) => `@p${i}`).join(", ")})`,
       pessoaIds,
     );
     const nomeDe = new Map(pessoas.map((p) => [p.id, p.nome]));
     const faltando = data.herdeiros.filter((h) => !nomeDe.has(h.pessoaId));
     if (faltando.length) {
       throw new ErroHttp(400, "Um dos herdeiros não está mais no cadastro de pessoas.");
+    }
+    // A tela só oferece pessoa física (1.4.13); quem decide é o servidor.
+    const tipoDe = new Map(pessoas.map((p) => [p.id, p.tipo]));
+    if (data.herdeiros.some((h) => tipoDe.get(h.pessoaId)?.startsWith("PJ_"))) {
+      throw new ErroHttp(400, "Herdeiro precisa ser pessoa física.");
     }
 
     const ids = await reservarIds(data.herdeiros.length);
@@ -1805,7 +1817,8 @@ export const substituirConexos = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const sessao = await exigirPermissao("conexos.editar");
     const { registrarExcluidos } = await import("./sequencia-ids");
-    const { trocasEmVigor, reaplicarTrocas } = await import("./troca-participante");
+    const { atributosEmVigor, chaveRegeracao, trocasEmVigor, reaplicarTrocas } =
+      await import("./troca-participante");
     await withTransaction(async (tx) => {
       // Participante trocado (1.3.0) no conexo que vai sair: o conexo novo
       // equivalente recebe a troca de volta — e as regras de conexos futuros da
@@ -1816,6 +1829,27 @@ export const substituirConexos = createServerFn({ method: "POST" })
         data.origem,
         data.reexibicaoId ?? null,
       );
+      const antigasContratado = await trocasEmVigor(
+        tx,
+        data.produtoId,
+        data.origem,
+        data.reexibicaoId ?? null,
+        "CONTRATADO",
+      );
+      // Observações, Ordem, Data base e Orçamento são do conexo (1.4.13): o que
+      // foi editado no antigo volta no equivalente novo.
+      const atributos = await atributosEmVigor(
+        tx,
+        data.produtoId,
+        data.origem,
+        data.reexibicaoId ?? null,
+      );
+      const novos = data.novos.map((n) => {
+        const a = atributos.get(
+          chaveRegeracao(n.elencoItemId ?? null, n.origem, n.reexibicaoId ?? null),
+        );
+        return a ? { ...n, ...a } : n;
+      });
       const delBag = new ParamBag();
       let cond = `produto_id = ${delBag.add(data.produtoId)} and origem = ${delBag.add(data.origem)}`;
       if (data.reexibicaoId) cond += ` and reexibicao_id = ${delBag.add(data.reexibicaoId)}`;
@@ -1824,16 +1858,15 @@ export const substituirConexos = createServerFn({ method: "POST" })
       const saida = registrarExcluidos(delBag.add(sessao.userId), delBag.add("REGERACAO"));
       await tx.execute(`delete from conexos ${saida} where ${cond}`, delBag.params);
 
-      if (data.novos.length > 0) {
-        await insertConexosChunked(data.novos.map(conexoToRow), tx.execute);
+      if (novos.length > 0) {
+        await insertConexosChunked(novos.map(conexoToRow), tx.execute);
       }
 
       await insertAuditIgnore([auditToRow(data.auditEntry, sessao)], tx.execute);
       // O recálculo logo abaixo cobre todos os novos, trocados inclusive.
-      await reaplicarTrocas(tx, data.produtoId, data.novos, antigas, {
-        login: sessao.login,
-        nome: sessao.nome || sessao.login,
-      });
+      const quem = { login: sessao.login, nome: sessao.nome || sessao.login };
+      await reaplicarTrocas(tx, data.produtoId, data.novos, antigas, quem);
+      await reaplicarTrocas(tx, data.produtoId, data.novos, antigasContratado, quem, "CONTRATADO");
     });
 
     // Colunas `calc_*` (e `calc_busca`) são materializadas: o conexo recém-gerado

@@ -8,10 +8,10 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { pessoaSchema } from "@/lib/pessoas/schema";
+import { criarPessoaSchema, type CamposOpcionais } from "@/lib/pessoas/schema";
 import { maskCNPJ, maskCPF, maskCelular, maskFixo } from "@/lib/pessoas/validators";
 import { TIPO_CADASTRO_LABEL, type Pessoa, type TipoCadastro } from "@/lib/pessoas/types";
-import { createPessoa, criarPessoaConfirmada, updatePessoa } from "@/lib/pessoas/store";
+import { criarPessoaConfirmada, updatePessoa } from "@/lib/pessoas/store";
 import { focarPrimeiroErro } from "@/lib/focar-erro";
 
 interface PessoaFormProps {
@@ -24,7 +24,10 @@ interface PessoaFormProps {
   janela?: {
     nomeInicial?: string;
     tipoInicial?: TipoCadastro;
-    falecidoInicial?: string;
+    /** Só estes cards de tipo de cadastro (1.4.13). Sem isto, os quatro. */
+    tiposPermitidos?: readonly TipoCadastro[];
+    /** Código SAP e E-mail podem ficar vazios (inclusão de herdeiro, 1.4.13). */
+    sapEmailOpcionais?: boolean;
     onSalvo: (p: Pessoa) => void;
     onCancelar: () => void;
   };
@@ -54,7 +57,7 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
   // ── novos campos ──────────────────────────────────────────────────────────
   const [dataNascimento, setDataNascimento] = useState(initial?.dataNascimento ?? "");
   const [participanteFalecido, setParticipanteFalecido] = useState(
-    initial?.participanteFalecido ?? janela?.falecidoInicial?.slice(0, 50) ?? "",
+    initial?.participanteFalecido ?? "",
   );
   // ─────────────────────────────────────────────────────────────────────────
 
@@ -74,6 +77,15 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
 
   // true quando o tipo é qualquer Pessoa Física
   const isPF = isPFBR || tipoCadastro === "PF_ESTRANGEIRA";
+
+  // Código SAP e E-mail (1.4.13): opcionais na inclusão de herdeiro. Na edição,
+  // o campo que já está vazio pode continuar vazio, para um herdeiro sem SAP não
+  // ficar impedido de salvar outra alteração, como um telefone.
+  const opcionais: CamposOpcionais =
+    mode === "edit"
+      ? { codigoSap: !initial?.codigoSap, email: !initial?.email }
+      : { codigoSap: !!janela?.sapEmailOpcionais, email: !!janela?.sapEmailOpcionais };
+  const tiposOferecidos = janela?.tiposPermitidos ?? tipos;
 
   function resetForm() {
     setTipoCadastro("PJ_BRASILEIRA");
@@ -118,7 +130,7 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
         : {}),
     };
 
-    const result = pessoaSchema.safeParse(payload);
+    const result = criarPessoaSchema(opcionais).safeParse(payload);
     if (!result.success) {
       const fieldErrors: Record<string, string> = {};
       for (const issue of result.error.issues) {
@@ -133,27 +145,38 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
     }
 
     setErrors({});
-    if (mode === "create" && janela) {
+    if (mode === "create") {
       criarPessoaConfirmada(result.data as Omit<Pessoa, "id" | "criadoEm" | "atualizadoEm">)
         .then((p) => {
-          toast.success("Pessoa cadastrada.");
-          janela.onSalvo(p);
+          if (janela) {
+            toast.success("Pessoa cadastrada.");
+            janela.onSalvo(p);
+          } else if (saveAndNewRef.current) {
+            resetForm();
+            toast.success("Pessoa cadastrada. Formulário pronto para novo cadastro.");
+          } else {
+            toast.success("Pessoa cadastrada com sucesso.");
+            navigate({ to: "/cadastros/pessoas" });
+          }
         })
-        .catch((e) => toast.error(`Não foi possível cadastrar: ${(e as Error).message}`))
-        .finally(() => setSubmitting(false));
+        .catch((e) => {
+          const mensagem = (e as Error).message;
+          // Código SAP repetido: fica escrito no campo, e o toast é só o aviso.
+          if (mensagem.includes("Código SAP")) {
+            setErrors({ codigoSap: mensagem });
+            toast.error(mensagem);
+            focarPrimeiroErro(["codigoSap"]);
+          } else {
+            toast.error(`Não foi possível cadastrar: ${mensagem}`);
+          }
+        })
+        .finally(() => {
+          saveAndNewRef.current = false;
+          setSubmitting(false);
+        });
       return;
     }
-    if (mode === "create") {
-      createPessoa(result.data as Omit<Pessoa, "id" | "criadoEm" | "atualizadoEm">);
-      if (saveAndNewRef.current) {
-        saveAndNewRef.current = false;
-        resetForm();
-        toast.success("Pessoa cadastrada. Formulário pronto para novo cadastro.");
-      } else {
-        toast.success("Pessoa cadastrada com sucesso.");
-        navigate({ to: "/cadastros/pessoas" });
-      }
-    } else if (initial) {
+    if (initial) {
       updatePessoa(initial.id, result.data as Partial<Pessoa>);
       toast.success("Pessoa atualizada com sucesso.");
       navigate({ to: "/cadastros/pessoas/$id", params: { id: initial.id } });
@@ -174,7 +197,7 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
             onValueChange={(v) => setTipoCadastro(v as TipoCadastro)}
             className="grid gap-3 sm:grid-cols-2"
           >
-            {tipos.map((t) => (
+            {tiposOferecidos.map((t) => (
               <label
                 key={t}
                 htmlFor={`tipo-${t}`}
@@ -274,7 +297,7 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
           )}
           {/* ─────────────────────────────────────────────────────────────── */}
 
-          <Field label="Código SAP" required error={errors.codigoSap}>
+          <Field label="Código SAP" required={!opcionais.codigoSap} error={errors.codigoSap}>
             <Input
               value={codigoSap}
               maxLength={10}
@@ -284,7 +307,12 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
             />
           </Field>
 
-          <Field label="E-mail" required error={errors.email} className="sm:col-span-2">
+          <Field
+            label="E-mail"
+            required={!opcionais.email}
+            error={errors.email}
+            className="sm:col-span-2"
+          >
             <Input
               type="email"
               value={email}

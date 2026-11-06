@@ -25,11 +25,9 @@ import { alinharSequenceDeConexos } from "./sequencia-ids";
  * Eles saíram deste mapa e passaram por `CAMPOS_RECUSADOS`, que registra
  * pendência por linha. Ver o comentário lá.
  *
- * `ordem` e `observacoes` também saíram, por outro motivo: a grade lê o lado da
- * origem (`lic.ordem` / `rx.ordem`), e as etapas de licenciamento e reexibição
- * já gravam lá. Manter a cópia no conexo era escrever duas vezes o mesmo valor —
- * conferido: 0 divergência em 100.008 conexos — e criar um par que a primeira
- * edição pela grade separaria em silêncio, porque a edição só mexe num lado.
+ * Observações, Ordem, Data base e Orçamento são do conexo desde a 1.4.13 e não
+ * passam por este mapa: saem das células, logo adiante. As etapas de licenciamento
+ * e reexibição seguem gravando os próprios valores, para a tela de Produtos.
  */
 const CAMPO_PARA_COLUNA: Record<string, string> = {
   papel: "papel",
@@ -124,6 +122,8 @@ const COLS_CONEXO: BulkColumn[] = [
   { name: "observacoes", type: "nvarcharmax" },
   { name: "data_solicitacao", type: "nvarchar" },
   { name: "data_base_atualizacao", type: "nvarchar" },
+  { name: "data_base", type: "nvarchar" },
+  { name: "orcamento_id", type: "nvarchar" },
   { name: "dc_aberto_ate", type: "nvarchar" },
   { name: "aplicacao_inicio", type: "nvarchar" },
   { name: "aplicacao_termino", type: "nvarchar" },
@@ -404,6 +404,7 @@ export async function aplicarConexos(
   const origensDespesa = await mapaDe("origemDespesa");
   const indices = await mapaDe("indice");
   const territorios = await mapaDe("territorio");
+  const orcamentos = await mapaDe("orcamento");
 
   // ── Percentuais: exceção do conexo sobre o do contrato ────────────────────
   //
@@ -622,6 +623,11 @@ export async function aplicarConexos(
         const col = CAMPO_PARA_COLUNA[campo];
         if (col) valores[col] = valor;
       }
+      // Atributos do próprio conexo (1.4.13, migração 045).
+      valores.observacoes = c.observacoes || null;
+      valores.ordem = c.ordem || null;
+      valores.data_base = parseDateISO((c.dataBase ?? "").trim()) ?? null;
+      valores.orcamento_id = orcamentos.get((c.orcamento ?? "").trim().toLowerCase()) ?? null;
 
       const ctSa = l.r_contrato_sa_id ? pctDoContrato.get(l.r_contrato_sa_id) : undefined;
       const idVenda = l.r_licenciamento_id

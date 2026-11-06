@@ -280,6 +280,8 @@ CREATE TABLE conexos (
   situacao_pagamento_id NVARCHAR(150)  NULL,
   indice_reajuste_id    NVARCHAR(150)  NULL,
   empresa_contratada_id NVARCHAR(150)  NULL,
+  favorecido_pessoa_id  NVARCHAR(150)  NULL,  -- rateio entre herdeiros (1.4.13), migração 044
+  data_base             NVARCHAR(100)  NULL,  -- do conexo desde a 1.4.13, migração 045
   cnpj_cpf              NVARCHAR(100)  NULL,
   numero_ap             NVARCHAR(150)  NULL,
   data_solicitacao      NVARCHAR(100)  NULL,
@@ -370,6 +372,7 @@ CREATE TABLE conexos (
   CONSTRAINT fk_conexos_situacao      FOREIGN KEY (situacao_pagamento_id) REFERENCES situacoes_pagamento (id),
   CONSTRAINT fk_conexos_indice        FOREIGN KEY (indice_reajuste_id)    REFERENCES indices_reajuste (id),
   CONSTRAINT fk_conexos_empresa       FOREIGN KEY (empresa_contratada_id) REFERENCES pessoas (id),
+  CONSTRAINT fk_conexos_favorecido    FOREIGN KEY (favorecido_pessoa_id)  REFERENCES pessoas (id),
   CONSTRAINT fk_conexos_territorio    FOREIGN KEY (territorio_exibicao_id) REFERENCES paises (id)
 );
 CREATE INDEX conexos_produto_origem_reex_idx ON conexos (produto_id, origem, reexibicao_id);
@@ -392,6 +395,7 @@ CREATE INDEX ix_conexos_elenco_item        ON conexos (elenco_item_id);
 CREATE INDEX ix_conexos_licenciamento      ON conexos (licenciamento_id);
 CREATE INDEX ix_conexos_reexibicao         ON conexos (reexibicao_id);
 CREATE INDEX ix_conexos_empresa_contratada ON conexos (empresa_contratada_id);
+CREATE INDEX ix_conexos_favorecido ON conexos (favorecido_pessoa_id);
 CREATE INDEX ix_conexos_funcao             ON conexos (funcao_id);
 CREATE INDEX ix_conexos_orcamento          ON conexos (orcamento_id);
 
@@ -796,7 +800,8 @@ CREATE TABLE conexos_trocas_participante (
   import_id          NVARCHAR(150)  NULL,
   usuario            NVARCHAR(150)  NOT NULL,
   usuario_nome       NVARCHAR(300)  NULL,
-  criado_em          DATETIMEOFFSET NOT NULL CONSTRAINT df_conexos_trocas_criado DEFAULT SYSDATETIMEOFFSET()
+  criado_em          DATETIMEOFFSET NOT NULL CONSTRAINT df_conexos_trocas_criado DEFAULT SYSDATETIMEOFFSET(),
+  alvo               NVARCHAR(20)   NOT NULL CONSTRAINT df_conexos_trocas_alvo DEFAULT 'PARTICIPANTE'
 );
 CREATE INDEX ix_trocas_conexo ON conexos_trocas_participante (conexo_id, id);
 CREATE INDEX ix_trocas_import ON conexos_trocas_participante (import_id) WHERE import_id IS NOT NULL;
@@ -813,7 +818,8 @@ CREATE TABLE regras_troca_participante (
   criado_por_nome    NVARCHAR(300)  NULL,
   criado_em          DATETIMEOFFSET NOT NULL CONSTRAINT df_regras_troca_criado DEFAULT SYSDATETIMEOFFSET(),
   encerrada_em       DATETIMEOFFSET NULL,
-  encerrada_por      NVARCHAR(150)  NULL
+  encerrada_por      NVARCHAR(150)  NULL,
+  alvo               NVARCHAR(20)   NOT NULL CONSTRAINT df_regras_troca_alvo DEFAULT 'PARTICIPANTE'
 );
 CREATE INDEX ix_regras_troca_produto ON regras_troca_participante (produto_id, pessoa_original_id)
   WHERE encerrada_em IS NULL;

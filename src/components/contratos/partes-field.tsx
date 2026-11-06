@@ -21,7 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { PessoaSelect } from "@/components/ui/entity-select";
 import { toast } from "@/lib/toast";
-import { createPessoa } from "@/lib/pessoas/store";
+import { criarPessoaConfirmada } from "@/lib/pessoas/store";
 import { pessoaCardsByIds } from "@/lib/pessoas/actions";
 import { TIPO_CADASTRO_BADGE, type TipoCadastro, type Pessoa } from "@/lib/pessoas/types";
 import { type ParteContrato, type ParteContratoPapel, PAPEL_LABEL } from "@/lib/contratos/types";
@@ -216,7 +216,7 @@ function PessoaQuickCreateDialog({
     setErrs({});
   }
 
-  function handle(e: React.FormEvent) {
+  async function handle(e: React.FormEvent) {
     e.preventDefault();
     const e2: Record<string, string> = {};
     if (!nome.trim()) e2.nome = "Obrigatório";
@@ -230,21 +230,29 @@ function PessoaQuickCreateDialog({
     const isPF_BR = tipo === "PF_BRASILEIRA";
     const isPJ_BR = tipo === "PJ_BRASILEIRA";
     const isExt = tipo === "PF_ESTRANGEIRA" || tipo === "PJ_ESTRANGEIRA";
-    const created = createPessoa({
-      tipoCadastro: tipo,
-      nome: nome.trim(),
-      codigoSap: codigoSap.trim(),
-      email: email.trim(),
-      telefonesCelular: [],
-      telefonesFixo: [],
-      status: "ATIVO",
-      ...(isPF_BR ? { cpf: doc } : {}),
-      ...(isPJ_BR ? { cnpj: doc } : {}),
-      ...(isExt ? { numeroIdentificacao: doc } : {}),
-    });
-    toast.success("Pessoa criada.");
-    onCreated(created);
-    reset();
+    // Espera o servidor (1.4.13): a recusa de Código SAP repetido precisa chegar
+    // antes de a pessoa entrar nas partes do contrato.
+    try {
+      const created = await criarPessoaConfirmada({
+        tipoCadastro: tipo,
+        nome: nome.trim(),
+        codigoSap: codigoSap.trim(),
+        email: email.trim(),
+        telefonesCelular: [],
+        telefonesFixo: [],
+        status: "ATIVO",
+        ...(isPF_BR ? { cpf: doc } : {}),
+        ...(isPJ_BR ? { cnpj: doc } : {}),
+        ...(isExt ? { numeroIdentificacao: doc } : {}),
+      });
+      toast.success("Pessoa criada.");
+      onCreated(created);
+      reset();
+    } catch (err) {
+      const mensagem = (err as Error).message;
+      if (mensagem.includes("Código SAP")) setErrs({ codigoSap: mensagem });
+      toast.error(`Não foi possível criar a pessoa: ${mensagem}`);
+    }
   }
 
   return (
