@@ -422,7 +422,9 @@ export function TrocarParticipanteDialog({
                         {pagos === 1 ? "o conexo já pago" : `os ${pagos} conexos já pagos`}
                       </span>
                       <span className="text-[length:var(--d-rotulo)] text-muted-foreground">
-                        O pagamento feito continua registrado para quem recebeu.
+                        O conexo pago passa a mostrar a pessoa nova, com os dados do pagamento
+                        antigo. Quem era antes fica no histórico. Use para corrigir um lançamento na
+                        pessoa errada.
                       </span>
                     </span>
                   </label>

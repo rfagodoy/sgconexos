@@ -82,7 +82,7 @@ Com o banco criado pelo DBA, no instalador você vai escolher **"Já existe — 
 
 ## 2. Instalar o sistema
 
-1. Copie o arquivo **`sgconexos-setup-1.4.13.exe`** para o servidor.
+1. Copie o arquivo **`sgconexos-setup-1.4.14.exe`** para o servidor.
 2. Clique nele com o botão direito e escolha **Executar como administrador**.
 3. Se aparecer o aviso azul do **Windows SmartScreen** ("O Windows protegeu o computador"), clique em **Mais informações** e depois em **Executar assim mesmo**. O aviso aparece porque o instalador não tem assinatura digital.
 4. Siga as telas do assistente:
@@ -109,7 +109,7 @@ Durante a instalação, o assistente cria as tabelas do banco, registra o servi�
 
 ## 3. Conferir e fazer o primeiro acesso
 
-1. No próprio servidor, abra `http://localhost:3000`. Deve aparecer a **tela de login**, com a versão **1.4.13** no rodapé.
+1. No próprio servidor, abra `http://localhost:3000`. Deve aparecer a **tela de login**, com a versão **1.4.14** no rodapé.
 2. Entre com o usuário inicial: usuário `admin`, senha `admin123*`.
 3. O sistema pede uma **senha nova**. Escolha uma senha forte e guarde-a em local seguro.
 

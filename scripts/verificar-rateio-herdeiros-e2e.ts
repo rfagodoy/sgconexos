@@ -684,6 +684,44 @@ try {
     [ORIGEM],
   );
 
+  // 1.4.14: o aviso do conexo pago diz o que a troca faz, nas duas colunas.
+  console.log("\nTexto da troca de conexo pago");
+  const situacaoPago = await queryOne<{ id: string }>(
+    `select top (1) id from situacoes_pagamento where upper(nome) = upper(N'Pago')`,
+  );
+  if (!situacaoPago) throw new Error('a base não tem a situação "Pago"');
+  await execute(`update conexos set situacao_pagamento_id = @p1 where id = @p0`, [
+    ORIGEM,
+    situacaoPago.id,
+  ]);
+  await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
+  await page.waitForTimeout(3000);
+  await filtrarId(ORIGEM);
+  await page.locator('tr:has(td) [aria-label="Selecionar linha"]').first().click();
+  for (const [botao, titulo] of [
+    ["Trocar participante…", "Trocar participante"],
+    ["Trocar contratado…", "Trocar contratado e/ou favorecido"],
+  ] as const) {
+    await page.getByRole("button", { name: botao }).click();
+    const cabecalho = page.getByRole("heading", { name: titulo, exact: true });
+    await cabecalho.waitFor({ timeout: 15_000 });
+    const janela = page.getByRole("dialog").filter({ has: cabecalho });
+    await janela.getByText("Trocar também").waitFor({ timeout: 15_000 });
+    const texto = (await janela.innerText()).replace(/\s+/g, " ");
+    diga(
+      texto.includes(
+        "O conexo pago passa a mostrar a pessoa nova, com os dados do pagamento antigo. " +
+          "Quem era antes fica no histórico. Use para corrigir um lançamento na pessoa errada.",
+      ),
+      `${titulo}: o texto novo aparece`,
+      texto.slice(0, 300),
+    );
+    diga(!texto.includes("continua registrado"), `${titulo}: o texto antigo saiu`);
+    await janela.getByRole("button", { name: "Cancelar" }).click();
+    await cabecalho.waitFor({ state: "hidden", timeout: 10_000 });
+  }
+  await execute(`update conexos set situacao_pagamento_id = null where id = @p0`, [ORIGEM]);
+
   console.log("\nitem 2: exportação");
   const exportar = (p: Page) => p.locator('[data-acao="exportar"]').click();
   for (const [rota, nome, busca2] of [
