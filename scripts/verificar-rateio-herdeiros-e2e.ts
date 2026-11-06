@@ -684,6 +684,68 @@ try {
     [ORIGEM],
   );
 
+  // 1.4.15: a busca da janela de troca do Participante só traz pessoa física, por
+  // qualquer caminho que abra a janela. A do Contratado continua com todos.
+  console.log("\nBusca da janela de troca");
+  await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
+  await page.waitForTimeout(3000);
+  await filtrarId(ORIGEM);
+  const buscarNaJanela = async (titulo: string) => {
+    const cabecalho = page.getByRole("heading", { name: titulo, exact: true });
+    await cabecalho.waitFor({ timeout: 15_000 });
+    await page.locator("#troca-pessoa").click();
+    await page.getByPlaceholder("Buscar...").last().fill("E2E Rateio");
+    await page.waitForTimeout(1500);
+    const lista = await page.locator("[data-radix-popper-content-wrapper]").last().innerText();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
+    const janela = page.getByRole("dialog").filter({ has: cabecalho });
+    await janela.getByRole("button", { name: "Cancelar" }).click();
+    await cabecalho.waitFor({ state: "hidden", timeout: 10_000 });
+    return lista;
+  };
+
+  // O caminho do relato: célula › Corrigir o nome › link Trocar participante.
+  const cp = await celulaDe("participante");
+  await page.mouse.dblclick(cp.x, cp.y);
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Corrigir o nome", exact: true }).click();
+  const tituloNome = page.getByRole("heading", { name: "Corrigir o nome no cadastro" });
+  await tituloNome.waitFor({ timeout: 15_000 });
+  await page
+    .getByRole("dialog")
+    .filter({ has: tituloNome })
+    .getByRole("button", { name: "Trocar participante" })
+    .click();
+  const peloLink = await buscarNaJanela("Trocar participante");
+  diga(peloLink.includes("E2E Rateio h2"), "pelo link de Corrigir o nome: traz PF", peloLink);
+  diga(!peloLink.includes("E2E Rateio pj"), "pelo link de Corrigir o nome: não traz PJ", peloLink);
+
+  await page.locator('tr:has(td) [aria-label="Selecionar linha"]').first().click();
+  await page.getByRole("button", { name: "Trocar participante…" }).click();
+  const peloBotao = await buscarNaJanela("Trocar participante");
+  diga(peloBotao.includes("E2E Rateio h2"), "pelo botão da barra: traz PF", peloBotao);
+  diga(!peloBotao.includes("E2E Rateio pj"), "pelo botão da barra: não traz PJ", peloBotao);
+
+  await page.getByRole("button", { name: "Trocar contratado…" }).click();
+  const doContratado = await buscarNaJanela("Trocar contratado e/ou favorecido");
+  diga(doContratado.includes("E2E Rateio pj"), "na troca do Contratado, PJ continua", doContratado);
+  await page.locator('tr:has(td) [aria-label="Selecionar linha"]').first().click();
+
+  const recusa = await chamar(ACT_TROCA, "trocarParticipanteDosConexos", {
+    conexoIds: [ORIGEM],
+    alvo: "PARTICIPANTE",
+    pessoaId: pessoaId("pj"),
+    motivo: "CESSAO",
+    incluirPagos: false,
+    conexosFuturos: false,
+  });
+  diga(
+    !recusa.ok && /pessoa física/.test(recusa.mensagem ?? ""),
+    "o servidor recusa PJ como participante",
+    recusa,
+  );
+
   // 1.4.14: o aviso do conexo pago diz o que a troca faz, nas duas colunas.
   console.log("\nTexto da troca de conexo pago");
   const situacaoPago = await queryOne<{ id: string }>(

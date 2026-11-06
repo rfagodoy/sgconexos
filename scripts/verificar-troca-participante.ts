@@ -76,7 +76,7 @@ if (cobaias.length < 3) {
 const [a, b, pago] = cobaias;
 const [nova] = await query<{ id: string; nome: string; atualizado_em: string }>(
   `select top 1 id, nome, convert(varchar(40), atualizado_em, 127) as atualizado_em
-     from pessoas where id not in (@p0, @p1, @p2) order by id`,
+     from pessoas where id not in (@p0, @p1, @p2) and tipo_cadastro like 'PF_%' order by id`,
   [a.pessoa_id, b.pessoa_id, pago.pessoa_id],
 );
 const [situacaoPago] = await query<{ id: string }>(
