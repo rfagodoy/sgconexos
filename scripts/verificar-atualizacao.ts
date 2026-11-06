@@ -496,7 +496,7 @@ diga(
   String(cx.pessoa_id),
 );
 const trocasDaCarga = await query<{ motivo: string; descricao: string | null }>(
-  `select motivo, descricao from conexos_trocas_participante where import_id = @p0 and conexo_id = @p1`,
+  `select motivo, descricao from conexos_trocas_participante where import_id = @p0 and conexo_id = @p1 and alvo = 'PARTICIPANTE'`,
   [importId, alvo.id],
 );
 diga(
