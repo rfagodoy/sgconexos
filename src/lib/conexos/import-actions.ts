@@ -851,8 +851,11 @@ async function executarAplicacao(
     const { aplicarProdutos } = await import("./import-produtos");
     const { aplicarConexos } = await import("./import-conexos");
     const { aplicarAtualizacoes } = await import("./import-atualizacao");
+    const { atualizarEstatisticasDaCarga } = await import("./import-estatisticas");
 
     await etapa({ fase: ETAPAS_APLICACAO.cadastrosAuxiliares });
+    // O staging acabou de receber a planilha inteira (1.4.17).
+    await atualizarEstatisticasDaCarga("início da aplicação");
     const lookups = await aplicarLookups(importId);
     // Rede de segurança: desde a 1.1.7 a conferência (`verificarAntesDeAplicar`)
     // já barra a função nova sem "Considerar" e a lista inteira na tela. Isto
@@ -876,6 +879,9 @@ async function executarAplicacao(
       etapa({ fase: ETAPAS_APLICACAO.criandoConexos, feitas, total }),
     );
     await etapa({ fase: ETAPAS_APLICACAO.atualizandoConexos, feitas: 0 });
+    // O mapa ganhou um `conexoNovo` por linha incluída: é nele que a etapa
+    // seguinte separa inclusão de atualização (1.4.17).
+    await atualizarEstatisticasDaCarga("antes das atualizações");
     const atualizacao = await aplicarAtualizacoes(importId, (feitas) =>
       etapa({ fase: ETAPAS_APLICACAO.atualizandoConexos, feitas }),
     );
