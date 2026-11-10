@@ -20,6 +20,7 @@ import { aplicarContratos } from "../src/lib/conexos/import-contratos";
 import { aplicarProdutos } from "../src/lib/conexos/import-produtos";
 import { aplicarConexos } from "../src/lib/conexos/import-conexos";
 import { aplicarAtualizacoes } from "../src/lib/conexos/import-atualizacao";
+import { atualizarEstatisticasDaCarga } from "../src/lib/conexos/import-estatisticas";
 import { desfazerImportacaoCompleta } from "../src/lib/conexos/import-desfazer";
 import { verificarAntesDeAplicar } from "../src/lib/conexos/import-preflight";
 import { recalcularPorImportacao, recalcularConexos } from "../src/lib/conexos/recalculo";
@@ -151,6 +152,7 @@ await execute(
   [importId],
 );
 
+await atualizarEstatisticasDaCarga("início da aplicação");
 const rl = await etapa("lookups", () => aplicarLookups(importId));
 if (rl.funcoesSemConsiderar.length) {
   console.error(
@@ -166,6 +168,7 @@ const rpr = await etapa("produtos", () => aplicarProdutos(importId));
 const rx = await etapa("conexos", () => aplicarConexos(importId));
 // Atualizações por último, como no fluxo antigo da tela: as inclusões já
 // criaram produtos/contratos/lookups que uma linha de atualização pode citar.
+await atualizarEstatisticasDaCarga("antes das atualizações");
 const ra = await etapa("atualizações", () => aplicarAtualizacoes(importId));
 // As colunas calc_* são materializadas: sem isto a grade e o dashboard ficariam
 // com o valor de antes da carga.

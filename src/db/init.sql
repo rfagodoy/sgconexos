@@ -708,6 +708,8 @@ CREATE TABLE conexos_import_mapa (
   CONSTRAINT fk_conexos_import_mapa FOREIGN KEY (import_id)
     REFERENCES conexos_import (id) ON DELETE CASCADE
 );
+-- Busca pelo valor ("o conexo X foi criado por esta carga?"). Migração 047.
+CREATE INDEX ix_conexos_import_mapa_valor ON conexos_import_mapa (import_id, tipo, valor);
 
 CREATE TABLE conexos_import_pendencias (
   id        INT IDENTITY(1,1) NOT NULL CONSTRAINT pk_conexos_import_pendencias PRIMARY KEY,

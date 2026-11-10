@@ -411,8 +411,40 @@ export async function aplicarAtualizacoes(
   let camposInvalidos = 0;
   let idsDesconhecidos = 0;
 
+  // As linhas de atualização são apuradas UMA vez, antes do laço (1.4.17), como
+  // as da inclusão (`aplicarConexos`, 1.1.13). Até a 1.4.16 cada lote repetia
+  // a consulta inteira com OFFSET, inclusive o "não é conexo criado por esta
+  // carga" — que procura o ID no mapa pelo valor. Na carga de 167.912 linhas de
+  // 10/11/2026, todas incluídas, a primeira dessas consultas passou de 300 s no
+  // servidor do cliente. Agora o teste roda uma vez, com o índice da migração
+  // 047, e os lotes vêm pela lista de linhas. A lista não muda durante o laço:
+  // o mapa `conexoNovo` já está completo quando esta etapa começa.
+  const alvos = (
+    await query<{ linha: number }>(
+      `select l.linha from conexos_import_linhas l
+        where l.import_id = @p0 and l.conexo_id is not null
+          -- Conexo CRIADO por esta mesma carga não é atualização.
+          --
+          -- O casamento é pelo ID criado (m.valor), não pela linha que o criou,
+          -- e isso cobre dois casos:
+          --   1. a própria linha da inclusão, que chega aqui com o conexo já
+          --      gravado e passaria por "existe" — seria reaplicada sobre si
+          --      mesma, gravando rastro em conexos_import_alteracoes e sujando
+          --      o desfazer com um "valor anterior" que nunca existiu;
+          --   2. outra linha repetindo o MESMO id. Ela já foi recusada na
+          --      inclusão como duplicada, e o usuário viu a pendência; deixá-la
+          --      virar atualização silenciosa contrariaria o que foi avisado.
+          and not exists (
+            select 1 from conexos_import_mapa m
+             where m.import_id = l.import_id and m.tipo = 'conexoNovo'
+               and m.valor = l.conexo_id)
+        order by l.linha`,
+      [importId],
+    )
+  ).map((r) => r.linha);
+
   const LOTE = 5_000;
-  for (let offset = 0; ; offset += LOTE) {
+  for (let offset = 0; offset < alvos.length; offset += LOTE) {
     const linhasLote = await query<{
       linha: number;
       conexo_id: string;
@@ -455,24 +487,10 @@ export async function aplicarAtualizacoes(
          from conexos_import_linhas l
          left join conexos c on c.id = l.conexo_id
          left join licenciamentos lic on lic.id = c.licenciamento_id
-        where l.import_id = @p0 and l.conexo_id is not null
-          -- Conexo CRIADO por esta mesma carga não é atualização.
-          --
-          -- O casamento é pelo ID criado (m.valor), não pela linha que o criou,
-          -- e isso cobre dois casos:
-          --   1. a própria linha da inclusão, que chega aqui com o conexo já
-          --      gravado e passaria por "existe" — seria reaplicada sobre si
-          --      mesma, gravando rastro em conexos_import_alteracoes e sujando
-          --      o desfazer com um "valor anterior" que nunca existiu;
-          --   2. outra linha repetindo o MESMO id. Ela já foi recusada na
-          --      inclusão como duplicada, e o usuário viu a pendência; deixá-la
-          --      virar atualização silenciosa contrariaria o que foi avisado.
-          and not exists (
-            select 1 from conexos_import_mapa m
-             where m.import_id = l.import_id and m.tipo = 'conexoNovo'
-               and m.valor = l.conexo_id)
-        order by l.linha offset ${offset} rows fetch next ${LOTE} rows only`,
-      [importId],
+        where l.import_id = @p0
+          and l.linha in (select cast(value as int) from openjson(@p1))
+        order by l.linha`,
+      [importId, JSON.stringify(alvos.slice(offset, offset + LOTE))],
     );
     if (!linhasLote.length) break;
     await aoProgredir?.(offset + linhasLote.length);

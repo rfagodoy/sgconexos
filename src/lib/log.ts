@@ -101,6 +101,10 @@ export async function registrarErro(
   extra: { usuario?: string | null; contexto?: Record<string, unknown> } = {},
 ): Promise<void> {
   const e = erro instanceof Error ? erro : new Error(String(erro));
+  // Timeout do banco: qual instrução estourou (1.4.17, ver `comInstrucao`).
+  const instrucao = (erro as { instrucao?: unknown } | null)?.instrucao;
+  if (typeof instrucao === "string")
+    extra = { ...extra, contexto: { ...extra.contexto, instrucao } };
   registrar("erro", origem, {
     mensagem: e.message,
     usuario: extra.usuario ?? undefined,

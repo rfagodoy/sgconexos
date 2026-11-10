@@ -178,6 +178,28 @@ function comReconexao<R>(fn: (pool: sql.ConnectionPool) => Promise<R>): Promise<
   );
 }
 
+/**
+ * Até a 1.4.16 um timeout chegava a Administração › Erros só como "Request
+ * failed to complete in 300000ms", sem dizer QUAL instrução: na carga de
+ * 10/11/2026 ficou impossível saber o que travou a fase de atualização. Agora o
+ * erro leva o começo do SQL em `instrucao`, e `registrarErro` o grava no
+ * contexto. Só no timeout: os outros erros já dizem o que houve.
+ */
+export function comInstrucao(erro: unknown, texto: string): unknown {
+  if (erro && typeof erro === "object" && (erro as { code?: unknown }).code === "ETIMEOUT")
+    (erro as { instrucao?: string }).instrucao = texto.replace(/\s+/g, " ").trim().slice(0, 1500);
+  return erro;
+}
+
+/** `req.query` que marca a instrução no erro de timeout (ver `comInstrucao`). */
+async function rodar<T>(req: sql.Request, texto: string): Promise<sql.IResult<T>> {
+  try {
+    return await req.query<T>(texto);
+  } catch (e) {
+    throw comInstrucao(e, texto);
+  }
+}
+
 /** Aplica os parâmetros posicionais (@p0..@pN) a um request. */
 function bindParams(req: sql.Request, params: readonly unknown[]): void {
   params.forEach((value, i) => {
@@ -198,7 +220,7 @@ export async function query<T = Record<string, unknown>>(
   return comReconexao(async (pool) => {
     const req = pool.request();
     bindParams(req, params);
-    const result = await req.query<T>(text);
+    const result = await rodar<T>(req, text);
     return result.recordset ?? [];
   });
 }
@@ -220,7 +242,7 @@ export async function execute(text: string, params: readonly unknown[] = []): Pr
   return comReconexao(async (pool) => {
     const req = pool.request();
     bindParams(req, params);
-    const result = await req.query(text);
+    const result = await rodar(req, text);
     return Array.isArray(result.rowsAffected) ? result.rowsAffected.reduce((a, b) => a + b, 0) : 0;
   });
 }
@@ -248,13 +270,13 @@ export async function withTransaction<R>(
   ): Promise<T[]> => {
     const req = new sql.Request(transaction);
     bindParams(req, params);
-    const result = await req.query<T>(text);
+    const result = await rodar<T>(req, text);
     return result.recordset ?? [];
   };
   const txExecute = async (text: string, params: readonly unknown[] = []): Promise<number> => {
     const req = new sql.Request(transaction);
     bindParams(req, params);
-    const result = await req.query(text);
+    const result = await rodar(req, text);
     return Array.isArray(result.rowsAffected) ? result.rowsAffected.reduce((a, b) => a + b, 0) : 0;
   };
   try {
