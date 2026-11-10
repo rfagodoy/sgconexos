@@ -189,6 +189,43 @@ function parseTipoCadastro(s: string): TipoCadastro | undefined {
   return TIPO_CADASTRO_BY_LABEL[normLabel(s)];
 }
 
+/**
+ * O PARTICIPANTE é sempre pessoa física (1.4.15 na tela, 1.4.16 na planilha).
+ * A linha cujo participante a planilha descreve como PJ — pela coluna "Tipo de
+ * cadastro", ou, sem tipo reconhecido, por trazer CNPJ e nenhum CPF — fica de
+ * fora da inclusão e não troca o participante na atualização.
+ *
+ * Duas versões da MESMA regra: a de JS para os testes e quem já tem as células,
+ * a de SQL para a conferência e a gravação, que trabalham sobre o staging sem
+ * trazer as linhas para a memória. `normLabel` tira acento e caixa; no SQL quem
+ * faz isso é a collation CI_AI. Documento "válido" = algum dígito de 1 a 9,
+ * como em `documentoValido`.
+ */
+export function participantePJDeCelulas(celulas: Record<string, string>): boolean {
+  const get = (sufixo: string) => (celulas[`participante${sufixo}`] ?? "").trim();
+  if (!(celulas.participante ?? "").trim()) return false;
+  const tipo = parseTipoCadastro(get("TipoCadastro"));
+  if (tipo) return tipo.startsWith("PJ_");
+  return !!documentoValido(get("Cnpj")) && !documentoValido(get("Cpf"));
+}
+
+const rotulosSql = (filtro: (t: TipoCadastro) => boolean) =>
+  Object.entries(TIPO_CADASTRO_BY_LABEL)
+    .filter(([, t]) => filtro(t))
+    .map(([rotulo]) => `N'${rotulo}'`)
+    .join(", ");
+
+/** `participantePJDeCelulas` em SQL, sobre `conexos_import_linhas` com o alias dado. */
+export function sqlParticipantePJ(alias = "l"): string {
+  const cel = (c: string) => `isnull(ltrim(rtrim(json_value(${alias}.celulas, '$.${c}'))), N'')`;
+  const tipo = `${cel("participanteTipoCadastro")} collate Latin1_General_CI_AI`;
+  return `(${alias}.participante_chave is not null and (
+      ${tipo} in (${rotulosSql((t) => t.startsWith("PJ_"))})
+      or (${tipo} not in (${rotulosSql(() => true)})
+          and ${cel("participanteCnpj")} like N'%[1-9]%'
+          and ${cel("participanteCpf")} not like N'%[1-9]%')))`;
+}
+
 function splitTelefones(s: string): string[] {
   return s
     .split(/[;,\n]/)

@@ -9,6 +9,7 @@
 import { execute, query, getPool } from "../src/db/client";
 import { lerPlanilhaParaStaging } from "../src/lib/conexos/import-streaming";
 import { aplicarPessoas } from "../src/lib/conexos/import-apply";
+import { sqlParticipantePJ } from "../src/lib/conexos/import-xlsx";
 
 const arquivo = process.argv[2];
 if (!arquivo) {
@@ -63,11 +64,13 @@ checks.push([
 
 const [{ semPessoa }] = await query<{ semPessoa: number }>(
   `select count(*) as semPessoa from conexos_import_linhas
-    where import_id = @p0 and participante_chave is not null and r_pessoa_id is null`,
+    where import_id = @p0 and participante_chave is not null and r_pessoa_id is null
+      -- Participante PJ fica sem pessoa de propósito (1.4.16).
+      and not ${sqlParticipantePJ("conexos_import_linhas")}`,
   [importId],
 );
 checks.push([
-  "toda linha com participante ficou resolvida",
+  "toda linha com participante PF ficou resolvida",
   Number(semPessoa) === 0,
   `${semPessoa} sem`,
 ]);

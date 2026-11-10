@@ -7,7 +7,7 @@
  * `r_*` das etapas anteriores — aqui só resta converter os escalares e gravar.
  */
 import { bulkInsertRows, query, queryOne, execute, type BulkColumn } from "@/db/client";
-import { camposEscalaresDeCelulas, origemBaseDeRotulo } from "./import-xlsx";
+import { camposEscalaresDeCelulas, origemBaseDeRotulo, sqlParticipantePJ } from "./import-xlsx";
 import { gravarMapa } from "./import-resolver";
 import { decimalDaPlanilha, parseDateISO, parseNumberBR } from "./import";
 import { decimalDoBanco } from "@/lib/decimal";
@@ -501,10 +501,12 @@ export async function aplicarConexos(
       r_elenco_item_id: string | null;
       r_licenciamento_id: string | null;
       r_reexibicao_id: string | null;
+      participante_pj: number;
     }>(
       `select l.linha, l.conexo_id, l.celulas, l.origem_despesa, l.r_produto_id, l.r_pessoa_id,
               l.r_empresa_id, l.r_funcao_id, l.r_contrato_sa_id, l.r_elenco_item_id,
-              l.r_licenciamento_id, l.r_reexibicao_id
+              l.r_licenciamento_id, l.r_reexibicao_id,
+              case when ${sqlParticipantePJ("l")} then 1 else 0 end as participante_pj
          from conexos_import_linhas l
         where l.import_id = @p0
           and l.linha in (select cast(value as int) from openjson(@p1))
@@ -541,6 +543,25 @@ export async function aplicarConexos(
               `(ex.: "Venda", "Reexibição", "Reexibição Parcial - Cláusula").`
             : `Origem não informada. A coluna "Origem" é obrigatória e deve ser ` +
               `baseada em Venda ou em Reexibição.`,
+        ]);
+        continue;
+      }
+
+      // Participante é sempre pessoa física (1.4.16). A conferência já avisou
+      // (item "participante-pj"), e a etapa de pessoas não criou essa pessoa.
+      // Antes do id, pelo mesmo motivo da origem: linha recusada não reserva número.
+      if (l.participante_pj) {
+        ignorados++;
+        pendencias.push([
+          importId,
+          l.linha,
+          null,
+          "participante",
+          (
+            `Participante "${(c.participante ?? "").trim()}" está como pessoa jurídica (pelo Tipo ` +
+            `de cadastro, ou por trazer CNPJ sem CPF). Participante é sempre pessoa física: a ` +
+            `linha ficou de fora.`
+          ).slice(0, 400),
         ]);
         continue;
       }

@@ -16,6 +16,7 @@ import { mensagemDoErro } from "@/db/erros-banco";
 import { registrar, registrarErro } from "@/lib/log";
 import { exigirPermissao, exigirSessao, ErroHttp } from "@/lib/auth/sessao";
 import { verificarAntesDeAplicar } from "./import-preflight";
+import { sqlParticipantePJ } from "./import-xlsx";
 import { ETAPAS_APLICACAO } from "./etapas-importacao";
 import { aplicacoesEmCurso } from "./aplicacoes-em-curso";
 import type { AnaliseLayout } from "./layout-planilha";
@@ -561,6 +562,7 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
           select distinct k.chave from (
             select l.participante_chave as chave from conexos_import_linhas l
               where l.import_id = @p0 and l.participante_chave is not null
+                and not ${sqlParticipantePJ("l")}
             union
             select l.empresa_chave from conexos_import_linhas l
               where l.import_id = @p0 and l.empresa_chave is not null
