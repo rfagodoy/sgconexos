@@ -19,6 +19,7 @@
 import { query, execute, bulkInsertRows, type BulkColumn } from "@/db/client";
 import { identificadorSql } from "@/db/identificador";
 import type { TipoCadastro } from "@/lib/pessoas/types";
+import { sqlParticipantePJ } from "./import-xlsx";
 
 /** Só dígitos — os cadastros guardam CPF/CNPJ mascarados. */
 const SO_DIGITOS = (col: string) =>
@@ -94,6 +95,8 @@ export interface PessoaChave {
   celulas: Record<string, string>;
   /** Prefixo das colunas de pessoa nessa linha. */
   prefixo: "participante" | "contratada";
+  /** A chave aparece como Participante em alguma linha (1.4.16). */
+  participante: boolean;
   nome: string;
 }
 
@@ -128,6 +131,7 @@ export async function chavesDePessoa(importId: string): Promise<PessoaChave[]> {
     chave: string;
     prefixo: string;
     nome: string;
+    participa: number;
     celulas: string;
     existente_id: string | null;
     [campo: `m_${string}`]: string | null;
@@ -147,6 +151,9 @@ export async function chavesDePessoa(importId: string): Promise<PessoaChave[]> {
                 ${jsonDe("participante")}
            from conexos_import_linhas l
           where l.import_id = @p0 and l.participante_chave is not null
+            -- Participante PJ (1.4.16): a linha fica de fora, e a pessoa dela
+            -- não é criada nem tem o cadastro alterado por ela.
+            and not ${sqlParticipantePJ("l")}
          union all
          select l.empresa_chave, 'contratada', l.empresa_contratada, l.linha,
                 ltrim(rtrim(l.empresa_contratada)),
@@ -194,7 +201,8 @@ export async function chavesDePessoa(importId: string): Promise<PessoaChave[]> {
         group by e.chave
      ),
      primeira as (
-       select chave, prefixo, nome, ordem, row_number() over (partition by chave order by ordem) as rn
+       select chave, prefixo, nome, ordem, row_number() over (partition by chave order by ordem) as rn,
+              max(case when prefixo = 'participante' then 1 else 0 end) over (partition by chave) as participa
          from #pc
      ),
      -- Cada chave sob a qual uma pessoa já cadastrada pode ser achada, com o
@@ -208,7 +216,7 @@ export async function chavesDePessoa(importId: string): Promise<PessoaChave[]> {
         where v.chave is not null
         group by v.chave
      )
-     select p.chave, p.prefixo, p.nome, l.celulas, e.id as existente_id,
+     select p.chave, p.prefixo, p.nome, p.participa, l.celulas, e.id as existente_id,
             ${CAMPOS_MODA.map((s) => `m.m_${s}`).join(", ")}
        from primeira p
        join modas m on m.chave = p.chave
@@ -237,6 +245,7 @@ export async function chavesDePessoa(importId: string): Promise<PessoaChave[]> {
       existenteId: l.existente_id ?? undefined,
       celulas,
       prefixo,
+      participante: !!l.participa,
       nome: (l.m_Nome as string | null) ?? l.nome ?? "",
     };
   });

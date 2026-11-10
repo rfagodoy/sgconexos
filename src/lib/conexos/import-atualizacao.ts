@@ -40,6 +40,7 @@ import { mapConsiderar } from "./import-apply";
 import { customFieldsPatchDeCelulas, tiposDeColunasDeUsuario } from "./import-conexos";
 import { mesmoValorImportado } from "./import-mesmo-valor";
 import { COLS_TROCA } from "./troca-participante-entradas";
+import { sqlParticipantePJ } from "./import-xlsx";
 
 type Alvo =
   | "conexo"
@@ -428,11 +429,17 @@ export async function aplicarAtualizacoes(
       r_pessoa_id: string | null;
       r_empresa_id: string | null;
       contratado_id: string | null;
+      participante_pj: number;
+      r_pessoa_tipo: string | null;
+      pessoa_nome: string | null;
     }>(
       // `contratado_id`: a pessoa que a grade mostra hoje, na precedência de
       // `PARTE_CAMPO` (columns-sql.ts): favorecido, venda, serviços artísticos.
       `select l.linha, l.conexo_id, l.celulas, l.r_pessoa_id, l.r_empresa_id,
               case when c.id is null then 0 else 1 end as existe,
+              case when ${sqlParticipantePJ("l")} then 1 else 0 end as participante_pj,
+              (select rp.tipo_cadastro from pessoas rp where rp.id = l.r_pessoa_id) as r_pessoa_tipo,
+              (select pa.nome from pessoas pa where pa.id = c.pessoa_id) as pessoa_nome,
               c.produto_id, c.contrato_id, c.pessoa_id, c.funcao_id,
               c.licenciamento_id, c.reexibicao_id, c.origem,
               lic.contrato_id as contrato_venda_id,
@@ -723,10 +730,30 @@ export async function aplicarAtualizacoes(
       // ── "Participante": troca da pessoa do conexo (1.3.0) ────────────────
       // Ver `COL_PARTICIPANTE`. Sem pessoa resolvida (célula vazia) ou com a
       // mesma pessoa de hoje, não há o que fazer.
+      //
+      // Participante é sempre pessoa física (1.4.16), como na troca pela tela
+      // (`trocarParticipante`): a planilha que descreve o participante como PJ,
+      // ou cuja pessoa já está cadastrada como PJ, não troca — vira aviso.
+      const participantePJ = !!l.participante_pj || (l.r_pessoa_tipo ?? "").startsWith("PJ_");
+      const textoParticipante = (celulas[COL_PARTICIPANTE] ?? "").trim();
+      // A linha PJ não tem pessoa resolvida (a etapa de pessoas a deixa de
+      // fora); se ela repete o nome do participante de hoje, não pede troca.
+      const mesmoNome =
+        textoParticipante.toLowerCase() === (l.pessoa_nome ?? "").trim().toLowerCase();
+      const trocaPedida =
+        !!textoParticipante &&
+        (l.participante_pj ? !mesmoNome : !!l.r_pessoa_id && l.r_pessoa_id !== l.pessoa_id);
       const trocaDoParticipante =
-        (celulas[COL_PARTICIPANTE] ?? "").trim() && l.r_pessoa_id && l.r_pessoa_id !== l.pessoa_id
-          ? l.r_pessoa_id
-          : null;
+        trocaPedida && !participantePJ && l.r_pessoa_id ? l.r_pessoa_id : null;
+      if (trocaPedida && participantePJ) {
+        pendencia(
+          COL_PARTICIPANTE,
+          (
+            `Participante não trocado: "${textoParticipante}" está como pessoa jurídica, e ` +
+            `participante é sempre pessoa física. Os outros campos da linha foram atualizados.`
+          ).slice(0, 400),
+        );
+      }
       if (trocaDoParticipante) {
         const anterior = jaTrocados.get(l.conexo_id);
         if (anterior) {

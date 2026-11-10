@@ -94,8 +94,11 @@ export async function aplicarPessoas(importId: string): Promise<ResultadoPessoas
     mapa.push([k.chave, id]);
     novas.push([
       id,
-      // Sem tipo na planilha o cadastro nasce PJ brasileira — mesmo padrão da tela.
-      d.tipoCadastro ?? "PJ_BRASILEIRA",
+      // Sem tipo na planilha (nem documento de onde tirá-lo): quem aparece como
+      // Participante nasce pessoa física, porque participante é sempre PF
+      // (1.4.16). Até a 1.4.15 todos nasciam PJ brasileira, o padrão da tela,
+      // e o participante sem CPF virava pessoa jurídica. Só contratada mantém PJ.
+      d.tipoCadastro ?? (k.participante ? "PF_BRASILEIRA" : "PJ_BRASILEIRA"),
       d.nome,
       d.numeroIdentificacao ?? null,
       d.cnpj ?? null,

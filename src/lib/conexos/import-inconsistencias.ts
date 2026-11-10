@@ -19,7 +19,7 @@
 import { getPool, query } from "@/db/client";
 import { formatarDecimalBR, multiplicarPor100 } from "@/lib/decimal";
 import { decimalDaPlanilha, parseDateISO } from "./import";
-import { colunasEscalaresConvertidas, origemBaseDeRotulo } from "./import-xlsx";
+import { colunasEscalaresConvertidas, origemBaseDeRotulo, sqlParticipantePJ } from "./import-xlsx";
 import { CAMPOS, FIN_VENDA, PCT_DO_CONEXO } from "./import-atualizacao";
 import { CAMPOS_RECUSADOS, tiposDeColunasDeUsuario } from "./import-conexos";
 import {
@@ -1452,6 +1452,71 @@ export async function analisarInconsistencias(
       ls,
       (v) => `O ID "${v}" não é um número.`,
     );
+  }
+
+  // Participante PJ (1.4.16). Participante é sempre pessoa física: a linha
+  // NOVA fica de fora (a pessoa não é criada), e a linha de ATUALIZAÇÃO segue
+  // com os outros campos, sem trocar o participante. Mesma regra da gravação
+  // (`sqlParticipantePJ`), para a conferência não prometer outra coisa.
+  const fazerPJ =
+    "Participante é sempre pessoa física. Informe o CPF e o tipo PF, ou passe a empresa para a coluna Contratada.";
+  const participantePJ = await linhasComValor(
+    importId,
+    `${sqlParticipantePJ("l")} and ${SQL_LINHA_DE_INCLUSAO}`,
+    `l.participante`,
+  );
+  if (participantePJ.length) {
+    recusar(
+      "participante-pj",
+      {
+        titulo: `${fmt(participantePJ.length)} linha(s) com Participante pessoa jurídica`,
+        assunto: "Participante pessoa jurídica",
+        efeito: "a linha fica de fora",
+        consequencia:
+          "Essas linhas NÃO viram conexo e a pessoa não é cadastrada. A planilha diz que o participante é PJ: pelo Tipo de cadastro, ou por trazer CNPJ sem CPF.",
+        fazer: fazerPJ,
+      },
+      ["Participante", "Tipo de cadastro", "CNPJ"],
+      "participante",
+      participantePJ,
+      (v) => `O participante "${v}" está como pessoa jurídica.`,
+    );
+  }
+  const trocaPJ = await linhasComValor(
+    importId,
+    // A linha que só repete o participante de hoje não pede troca: nada a avisar.
+    `${sqlParticipantePJ("l")} and not (${SQL_LINHA_DE_INCLUSAO})
+       and not exists (select 1 from conexos cx join pessoas px on px.id = cx.pessoa_id
+                        where cx.id = l.conexo_id
+                          and lower(ltrim(rtrim(px.nome))) = lower(ltrim(rtrim(l.participante))))`,
+    `l.participante`,
+  );
+  if (trocaPJ.length) {
+    const textos: TextosDoItem = {
+      titulo: `${fmt(trocaPJ.length)} linha(s) de atualização com Participante pessoa jurídica`,
+      assunto: "Participante pessoa jurídica (atualização)",
+      efeito: "o participante não é trocado",
+      consequencia:
+        "Os outros campos da linha são atualizados, mas o participante do conexo continua o mesmo e o cadastro da pessoa não muda.",
+      fazer: fazerPJ,
+    };
+    itens.push(
+      itemDeLinhas(
+        "participante-pj-atualizacao",
+        "confira",
+        textos,
+        ["Participante", "Tipo de cadastro", "CNPJ"],
+        trocaPJ.map((l) => l.linha),
+      ),
+    );
+    for (const l of trocaPJ)
+      marcador.marcar(
+        l.linha,
+        ["participante"],
+        "participante-pj-atualizacao",
+        `O participante "${l.valor}" está como pessoa jurídica. O participante do conexo não é trocado.`,
+        fazerPJ,
+      );
   }
 
   // O mais grave primeiro (1.1.12): o que impede a carga, o que fica de fora,

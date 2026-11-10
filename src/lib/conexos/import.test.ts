@@ -10,7 +10,12 @@ import {
   temMaisCasasQueOLimite,
   textoTemMaisCasasQueOLimite,
 } from "./import";
-import { camposEscalaresDeCelulas, documentoValido, origemBaseDeRotulo } from "./import-xlsx";
+import {
+  camposEscalaresDeCelulas,
+  documentoValido,
+  origemBaseDeRotulo,
+  participantePJDeCelulas,
+} from "./import-xlsx";
 
 describe("número", () => {
   it("aceita o formato brasileiro e o com ponto decimal", () => {
@@ -121,4 +126,43 @@ describe("documento de pessoa", () => {
   it("descarta o que não é documento: vazio, letras e só zeros", () => {
     for (const d of ["", "abc", "00000000000"]) expect(documentoValido(d)).toBeUndefined();
   });
+});
+
+/** Os casos da regra "participante é sempre PF" (1.4.16), com o esperado. */
+const CASOS_PARTICIPANTE_PJ: Array<[string, Record<string, string>, boolean]> = [
+  ["sem tipo e sem documento", { participante: "Ana" }, false],
+  ["CPF", { participante: "Ana", participanteCpf: "123.456.789-09" }, false],
+  ["CNPJ sem CPF", { participante: "Ana", participanteCnpj: "12.345.678/0001-90" }, true],
+  ["CNPJ só de zeros", { participante: "Ana", participanteCnpj: "00.000.000/0000-00" }, false],
+  [
+    "CNPJ e CPF sem tipo",
+    { participante: "Ana", participanteCnpj: "12345678000190", participanteCpf: "12345678909" },
+    false,
+  ],
+  ["tipo PJ escrito", { participante: "Ana", participanteTipoCadastro: "PJ Brasileira" }, true],
+  [
+    "tipo com acento e caixa",
+    { participante: "Ana", participanteTipoCadastro: "PESSOA JURÍDICA ESTRANGEIRA" },
+    true,
+  ],
+  [
+    "tipo PF manda, mesmo com CNPJ",
+    {
+      participante: "Ana",
+      participanteTipoCadastro: "PF Brasileira",
+      participanteCnpj: "12345678000190",
+    },
+    false,
+  ],
+  [
+    "tipo desconhecido cai no documento",
+    { participante: "Ana", participanteTipoCadastro: "xyz", participanteCnpj: "12345678000190" },
+    true,
+  ],
+  ["sem participante", { participanteTipoCadastro: "PJ Brasileira" }, false],
+];
+
+describe("participante pessoa jurídica", () => {
+  for (const [nome, celulas, pj] of CASOS_PARTICIPANTE_PJ)
+    it(nome, () => expect(participantePJDeCelulas(celulas)).toBe(pj));
 });
