@@ -3031,12 +3031,23 @@ export function DataTable<T>({
       const base = caixa.top + el.clientTop + el.clientHeight;
       if (r.top < topo) el.scrollTop -= topo - r.top;
       else if (r.bottom > base) el.scrollTop += r.bottom - base;
-      if (!td.dataset.fixa) {
+      const direita = caixa.left + el.clientLeft + el.clientWidth;
+      if (td.dataset.fixa) {
+        // Fixa que ainda não grudou (o Participante, antes de a grade rolar até
+        // ele) está na posição natural e pode estar além da borda direita.
+        // Grudada, ela nunca sai pela esquerda: só a direita precisa de ajuste.
+        if (r.right > direita) el.scrollLeft += r.right - direita;
+      } else {
         let esquerda = caixa.left + el.clientLeft;
+        // Só as fixas que vêm ANTES da célula podem cobri-la. Uma fixa que vem
+        // depois (o Participante, para as colunas entre Obra e Participante)
+        // ainda está na posição natural, mais à direita, e não cobre nada. Até
+        // a 1.4.17 ela também contava: a borda esquerda ia para depois dela, e
+        // a seta rolava a grade de volta a cada passo até o cursor passar dela.
         td.parentElement?.querySelectorAll<HTMLElement>("[data-fixa]").forEach((f) => {
-          esquerda = Math.max(esquerda, f.getBoundingClientRect().right);
+          if (f.compareDocumentPosition(td) & Node.DOCUMENT_POSITION_FOLLOWING)
+            esquerda = Math.max(esquerda, f.getBoundingClientRect().right);
         });
-        const direita = caixa.left + el.clientLeft + el.clientWidth;
         if (r.left < esquerda) el.scrollLeft -= esquerda - r.left;
         else if (r.right > direita) el.scrollLeft += r.right - direita;
       }
