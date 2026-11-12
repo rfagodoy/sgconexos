@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { computeCalculados, type CalculadosInput } from "./calculados";
-import { montarRateio, validarRateio, CAMPOS_RATEADOS } from "./rateio";
+import { montarRateio, validarRateio, somaPercentuais, CAMPOS_RATEADOS } from "./rateio";
 import type { Conexo } from "./types";
 
 const ENTRADA_BASE: CalculadosInput = {
@@ -82,7 +82,11 @@ const herdeiros = (pcts: number[]) =>
   pcts.map((percentual, i) => ({ pessoaId: `h${i}`, nome: `Herdeiro ${i}`, percentual }));
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => String(200 + i));
-const info = { agora: "2026-11-05T12:00:00.000Z", nomeOriginal: "Falecido" };
+const info = {
+  agora: "2026-11-05T12:00:00.000Z",
+  nomeOriginal: "Falecido",
+  situacaoEmAbertoId: "sp-em-aberto",
+};
 
 describe("montarRateio — cada herdeiro recebe o seu percentual do D.C.", () => {
   for (const [nome, ajuste] of CENARIOS) {
@@ -145,7 +149,8 @@ describe("montarRateio — partes exatas", () => {
     expect(l.complementoDeId).toBe("100");
     expect(l.motivoComplemento).toContain("Herdeiro 0 (100%)");
     expect(l.motivoComplemento).toContain("participante Falecido");
-    expect(l.situacaoPagamentoId).toBeUndefined();
+    // 1.4.19: a linha do herdeiro nasce "Em aberto", não com a do original.
+    expect(l.situacaoPagamentoId).toBe("sp-em-aberto");
     expect(l.numeroAP).toBeUndefined();
     expect(l.valorPago).toBeUndefined();
     expect(l.customFields).toEqual({ outro: "x" });
@@ -182,8 +187,31 @@ describe("validarRateio", () => {
       /próprio participante/,
     );
   });
-  it("recusa percentual zero, negativo ou com mais de 4 casas", () => {
+  it("recusa percentual zero, negativo ou com mais de 10 casas", () => {
     expect(validarRateio(herdeiros([0, 100]), ok).join(" ")).toMatch(/maior que zero/);
-    expect(validarRateio(herdeiros([33.33333, 66.66667]), ok).join(" ")).toMatch(/4 casas/);
+    expect(validarRateio(herdeiros([-10, 110]), ok).join(" ")).toMatch(/maior que zero/);
+    expect(validarRateio(herdeiros([33.33333333333, 66.66666666667]), ok).join(" ")).toMatch(
+      /10 casas/,
+    );
+  });
+  it("aceita até 10 casas decimais (1.4.19), somando 100% exatos", () => {
+    expect(validarRateio(herdeiros([33.3333333333, 33.3333333333, 33.3333333334]), ok)).toEqual([]);
+    expect(validarRateio(herdeiros([12.3456789012, 87.6543210988]), ok)).toEqual([]);
+    expect(somaPercentuais(herdeiros([33.3333333333, 33.3333333333]))).toEqual({
+      texto: "66,6666666666",
+      cem: false,
+    });
+  });
+  it("divide pelo percentual de 10 casas, e a soma das partes é o original", () => {
+    const original = conexoDe({ ...ENTRADA_BASE });
+    const linhas = montarRateio(
+      original,
+      herdeiros([33.3333333333, 33.3333333333, 33.3333333334]),
+      ids(3),
+      info,
+    );
+    const soma = linhas.reduce((a, l) => a + Number(l.totalMediaAplicacaoPeriodo), 0);
+    expect(soma).toBeCloseTo(Number(original.totalMediaAplicacaoPeriodo), 8);
+    expect(linhas[0].motivoComplemento).toContain("(33,3333333333%)");
   });
 });
