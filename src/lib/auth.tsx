@@ -10,13 +10,13 @@ import {
 import { toast } from "@/lib/toast";
 import type { Permissao } from "@/lib/auth/permission-types";
 import {
-  CAMINHO_EVENTOS,
   EVENTO_COLUNAS,
   EVENTO_IMPORTACAO,
   EVENTO_JANELA_COLUNAS,
   EVENTO_JANELA_IMPORTACAO,
   EVENTO_PERMISSOES,
 } from "@/lib/eventos/protocolo";
+import { assinarEventos } from "@/lib/eventos/canal";
 
 /**
  * Identidade no CLIENTE — para desenhar a tela, e só.
@@ -163,26 +163,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (typeof window === "undefined" || !user) return;
 
-    const fonte = new EventSource(CAMINHO_EVENTOS);
-    fonte.addEventListener(EVENTO_PERMISSOES, () => void revalidar());
-    // Repassado pela JANELA a quem se interessar (o store de colunas), em vez de
-    // cada interessado abrir o seu canal — ver `EVENTO_JANELA_COLUNAS`.
-    fonte.addEventListener(EVENTO_COLUNAS, () =>
-      window.dispatchEvent(new Event(EVENTO_JANELA_COLUNAS)),
-    );
-    fonte.addEventListener(EVENTO_IMPORTACAO, () =>
-      window.dispatchEvent(new Event(EVENTO_JANELA_IMPORTACAO)),
-    );
-    fonte.onerror = () => {
-      // Queda é esperada (suspensão, troca de rede, reinício do servidor). O
-      // próprio EventSource tenta de novo; o intervalo abaixo cobre a espera.
-    };
+    // O canal é o compartilhado da janela (1.4.19, ver `eventos/canal.ts`):
+    // um só para a autenticação, a presença e as abas de trabalho.
+    const sair = assinarEventos({
+      eventos: {
+        [EVENTO_PERMISSOES]: () => void revalidar(),
+        // Repassado pela JANELA a quem se interessar (o store de colunas), em
+        // vez de cada interessado abrir o seu canal — ver `EVENTO_JANELA_COLUNAS`.
+        [EVENTO_COLUNAS]: () => window.dispatchEvent(new Event(EVENTO_JANELA_COLUNAS)),
+        [EVENTO_IMPORTACAO]: () => window.dispatchEvent(new Event(EVENTO_JANELA_IMPORTACAO)),
+      },
+    });
 
     const intervalo = setInterval(() => void revalidar(), REVALIDAR_MS);
 
     return () => {
       clearInterval(intervalo);
-      fonte.close();
+      sair();
     };
     // Só a PRESENÇA de usuário importa: reabrir o canal a cada troca de objeto
     // `user` (que a própria revalidação causa) derrubaria e refaria a conexão

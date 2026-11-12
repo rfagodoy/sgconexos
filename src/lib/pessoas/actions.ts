@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, queryOne, execute, bulkInsertRows, type BulkColumn } from "@/db/client";
 import { TIPO_CADASTRO_BADGE, type Pessoa } from "./types";
+import { cnpjMask } from "./cnpj";
 import { ErroHttp, exigirPermissao } from "@/lib/auth/sessao";
 import { consultaPaginaSchema, type PaginaCadastro } from "@/lib/cadastros/pagina";
 import {
@@ -47,6 +48,14 @@ const idSchema = z.object({ id: z.string() });
 
 /** Início da recusa de Código SAP repetido. O formulário a mostra no campo. */
 const PREFIXO_SAP_DUPLICADO = "Já existe um cadastro com o Código SAP";
+/** Início da recusa de CPF/CNPJ repetido (1.4.19). O formulário a mostra no campo. */
+const PREFIXO_CPF_DUPLICADO = "Já existe um cadastro com o CPF";
+const PREFIXO_CNPJ_DUPLICADO = "Já existe um cadastro com o CNPJ";
+
+/** Documento sem máscara, em maiúsculas (o CNPJ pode ser alfanumérico). */
+function soLetrasEDigitos(s: string): string {
+  return s.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+}
 
 // ─── Mapeamento de linha ─────────────────────────────────────────────────────
 //
@@ -330,6 +339,30 @@ export const upsertPessoa = createServerFn({ method: "POST" })
     const antes = await queryOne<{ nome: string }>(`SELECT nome FROM pessoas WHERE id = @p0`, [
       data.id,
     ]);
+    // Inclusão com CPF ou CNPJ que já é de outro cadastro (1.4.19). Compara só
+    // letras e dígitos: a base tem documentos com e sem máscara. Só na
+    // inclusão, pelo mesmo motivo do Código SAP abaixo.
+    if (!antes) {
+      const documentos: Array<[string, "cpf" | "cnpj", string | null | undefined]> = [
+        [PREFIXO_CPF_DUPLICADO, "cpf", data.tipoCadastro === "PF_BRASILEIRA" ? data.cpf : null],
+        [PREFIXO_CNPJ_DUPLICADO, "cnpj", data.tipoCadastro === "PJ_BRASILEIRA" ? data.cnpj : null],
+      ];
+      for (const [prefixo, coluna, valor] of documentos) {
+        const doc = soLetrasEDigitos(valor ?? "");
+        if (!doc) continue;
+        const dono = await queryOne<{ nome: string }>(
+          `SELECT TOP (1) nome FROM pessoas
+            WHERE ${coluna} IS NOT NULL
+              AND UPPER(REPLACE(REPLACE(REPLACE(REPLACE(${coluna}, N'.', N''), N'-', N''), N'/', N''), N' ', N'')) = @p0
+            ORDER BY nome`,
+          [doc],
+        );
+        if (dono) {
+          const exibido = coluna === "cnpj" ? cnpjMask(doc) : (valor ?? "");
+          throw new ErroHttp(409, `${prefixo} ${exibido}: ${dono.nome}.`);
+        }
+      }
+    }
     // Inclusão com Código SAP que já é de outro cadastro (1.4.13). Só na
     // inclusão: a base tem duplicados antigos, e eles não podem impedir a edição.
     const codigoSap = data.codigoSap.trim();

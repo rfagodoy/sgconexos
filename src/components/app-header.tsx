@@ -15,6 +15,8 @@ import { ID_ABAS_NO_TOPO } from "@/components/abas-no-topo";
 import { Relogio } from "@/components/relogio";
 import { useAuth } from "@/lib/auth";
 import { useTheme } from "@/lib/theme";
+import { ABA_PRINCIPAL, useAbas, useDentroDeAba } from "@/lib/abas";
+import { cn } from "@/lib/utils";
 
 const LABELS: Record<string, string> = {
   "": "Conexos",
@@ -49,12 +51,20 @@ export function AppHeader() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
+  // Abas de trabalho (1.4.19). Dentro de uma aba, o cabeçalho só carrega as
+  // abas da tela (e some sem elas); na janela principal, com outra aba à
+  // frente, o caminho é o dela e as abas da tela principal saem de vista.
+  const dentroDeAba = useDentroDeAba();
+  const { abas, ativa } = useAbas();
+  const abaAFrente = ativa === ABA_PRINCIPAL ? null : abas.find((a) => a.id === ativa);
 
-  const crumbs = pathname
-    .split("/")
-    .filter(Boolean)
-    .map((seg) => ({ seg, label: rotular(seg) }))
-    .filter((c): c is { seg: string; label: string } => c.label !== null);
+  const crumbs = abaAFrente
+    ? [{ seg: abaAFrente.id, label: abaAFrente.titulo }]
+    : pathname
+        .split("/")
+        .filter(Boolean)
+        .map((seg) => ({ seg, label: rotular(seg) }))
+        .filter((c): c is { seg: string; label: string } => c.label !== null);
 
   const initials = (user?.displayName ?? "US")
     .split(" ")
@@ -77,10 +87,22 @@ export function AppHeader() {
     // era o topo da página.
     // sobreposicao-ok: é fixo, mas nada rola POR BAIXO dele — o <main> que rola
     // é irmão, não filho (ver _app.tsx). Só o degradê parado fica atrás.
-    <header className="sticky top-0 z-30 m-1.5 flex h-10 items-center gap-2.5 rounded-xl bg-[var(--vidro-topo)] px-3 text-sidebar-foreground vidro">
-      <SidebarTrigger className="-ml-1 text-sidebar-foreground hover:bg-[oklch(1_0_0_/_0.12)] hover:text-sidebar-foreground" />
+    <header
+      className={cn(
+        "sticky top-0 z-30 m-1.5 flex h-10 items-center gap-2.5 rounded-xl bg-[var(--vidro-topo)] px-3 text-sidebar-foreground vidro",
+        dentroDeAba && "has-[#abas-no-topo:empty]:hidden",
+      )}
+    >
+      {!dentroDeAba && (
+        <SidebarTrigger className="-ml-1 text-sidebar-foreground hover:bg-[oklch(1_0_0_/_0.12)] hover:text-sidebar-foreground" />
+      )}
 
-      <nav className="hidden shrink-0 items-center gap-1 text-[12.5px] text-sidebar-foreground/60 md:flex">
+      <nav
+        className={cn(
+          "hidden shrink-0 items-center gap-1 text-[12.5px] text-sidebar-foreground/60",
+          !dentroDeAba && "md:flex",
+        )}
+      >
         <Link
           to="/"
           className="flex items-center gap-1 hover:text-sidebar-foreground transition-colors"
@@ -106,9 +128,12 @@ export function AppHeader() {
 
       {/* As abas da tela, quando ela tem (ver `abas-no-topo.tsx`). Vazio, o
           ponto só empurra o relógio e o avatar para a direita. */}
-      <div id={ID_ABAS_NO_TOPO} className="flex min-w-0 flex-1 justify-center" />
+      <div
+        id={ID_ABAS_NO_TOPO}
+        className={cn("flex min-w-0 flex-1 justify-center", abaAFrente && "invisible")}
+      />
 
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className={cn("flex shrink-0 items-center gap-1.5", dentroDeAba && "hidden")}>
         <Relogio />
 
         {/* Separa informação de ação: à esquerda o que se lê, à direita o que

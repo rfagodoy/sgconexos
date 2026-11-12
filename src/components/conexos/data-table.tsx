@@ -1,6 +1,6 @@
 import { toast } from "@/lib/toast";
 import { selecaoComValoresNaoVistos, type SelecaoDeValores } from "./selecao-valores";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Filter,
@@ -331,6 +331,13 @@ export type FilterValue =
   | FilterExpression
   | { kind: "compound"; logic: "AND" | "OR"; exprs: FilterExpression[] };
 
+/** Item extra do menu do botão direito de uma célula (ver `acoesDaCelula`). */
+export interface AcaoDaCelula {
+  rotulo: string;
+  acao: () => void;
+  icone?: React.ReactNode;
+}
+
 export interface DataTableProps<T> {
   rows: T[];
   columns: ColumnDef<T>[];
@@ -474,7 +481,14 @@ export interface DataTableProps<T> {
    * `descreverLinha` dá o "endereço" da barra — no Excel é "B7"; aqui é o que
    * identifica a linha para quem lê ("Conexo 104.233", "Novela · Pessoa").
    */
-  modoPlanilha?: { descreverLinha: (row: T) => { titulo: string; detalhe?: string } };
+  modoPlanilha?: {
+    descreverLinha: (row: T) => { titulo: string; detalhe?: string };
+    /**
+     * Itens a mais no menu do botão direito de uma CÉLULA (1.4.19): "Abrir o
+     * cadastro numa nova aba", por exemplo. Vazio, o menu fica como era.
+     */
+    acoesDaCelula?: (row: T, colId: string) => AcaoDaCelula[];
+  };
   /**
    * Lista de valores do filtro, como a do Excel (1.1.7). Sem ela, o filtro
    * da coluna só tem as expressões (Contém, Entre…).
@@ -3845,9 +3859,14 @@ export function DataTable<T>({
   };
 
   // ── Menu do botão direito ──
-  const [menu, setMenu] = useState<{ x: number; y: number; tipo: "coluna" | "celula" } | null>(
-    null,
-  );
+  const [menu, setMenu] = useState<{
+    x: number;
+    y: number;
+    tipo: "coluna" | "celula";
+    /** Célula do clique (só no tipo "celula"), para `acoesDaCelula`. */
+    rowId?: string;
+    colId?: string;
+  } | null>(null);
   useEffect(() => {
     if (!menu) return;
     const fechar = (e: Event) => {
@@ -5016,7 +5035,13 @@ export function DataTable<T>({
                                   setLinhasSel(null);
                                 }
                                 scrollRef.current?.focus({ preventScroll: true });
-                                setMenu({ x: e.clientX, y: e.clientY, tipo: "celula" });
+                                setMenu({
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  tipo: "celula",
+                                  rowId: rid,
+                                  colId: col.id,
+                                });
                               }
                             : undefined
                         }
@@ -5348,7 +5373,10 @@ export function DataTable<T>({
           className="fixed z-50 w-60 rounded-lg border bg-popover p-1 text-xs text-popover-foreground shadow-lg"
           style={{
             left: Math.min(menu.x, window.innerWidth - 248),
-            top: Math.min(menu.y, window.innerHeight - 320),
+            top: Math.max(
+              8,
+              Math.min(menu.y, window.innerHeight - (menu.tipo === "celula" ? 420 : 320)),
+            ),
           }}
           onContextMenu={(e) => e.preventDefault()}
         >
@@ -5382,8 +5410,24 @@ export function DataTable<T>({
             const sel = colunasDoMenu();
             const voltar = ocultasDoMenu();
             const colUnica = sel.length === 1 ? sel[0] : null;
+            const linhaDoMenu =
+              menu.tipo === "celula" && menu.rowId
+                ? paged.find((r) => r && getRowId(r) === menu.rowId)
+                : undefined;
+            const extras =
+              linhaDoMenu && menu.colId && modoPlanilha?.acoesDaCelula
+                ? modoPlanilha.acoesDaCelula(linhaDoMenu, menu.colId)
+                : [];
             return (
               <>
+                {extras.length > 0 && (
+                  <>
+                    {extras.map((a, i) => (
+                      <Fragment key={i}>{item(a.rotulo, a.acao, undefined, a.icone)}</Fragment>
+                    ))}
+                    {sep}
+                  </>
+                )}
                 {item("Copiar", copiarPeloMenu, "Ctrl+C", <Copy className="h-3 w-3" />)}
                 {item(
                   <span>

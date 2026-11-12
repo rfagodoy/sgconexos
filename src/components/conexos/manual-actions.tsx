@@ -14,7 +14,7 @@ import {
 import { PessoaSelect } from "@/components/ui/entity-select";
 import { IncluirPessoaDialog } from "@/components/pessoas/incluir-pessoa-dialog";
 import { gerarRateioHerdeiros } from "@/lib/conexos/store";
-import { validarRateio } from "@/lib/conexos/rateio";
+import { CASAS_PCT, somaPercentuais, validarRateio } from "@/lib/conexos/rateio";
 import { pessoasByIds } from "@/lib/pessoas/actions";
 import { situacoesPagamentoStore } from "@/lib/lookups/stores";
 import { toast } from "@/lib/toast";
@@ -35,9 +35,25 @@ import type { Conexo } from "@/lib/conexos/types";
 interface HerdeiroDraft {
   pessoaId?: string;
   percentual: number;
+  /** O que está escrito no campo ("33,3333333333"); `percentual` sai dele. */
+  texto: string;
 }
 
-const LINHAS_INICIAIS: HerdeiroDraft[] = [{ percentual: 50 }, { percentual: 50 }];
+const LINHAS_INICIAIS: HerdeiroDraft[] = [
+  { percentual: 50, texto: "50" },
+  { percentual: 50, texto: "50" },
+];
+
+/**
+ * Texto do campo → percentual. Vírgula decimal, como no resto do sistema; o
+ * ponto também vale como decimal aqui (um percentual nunca tem milhar).
+ * Inválido vira `NaN`, e `validarRateio` recusa.
+ */
+function lerPercentual(texto: string): number {
+  const limpo = texto.trim().replace(/%/g, "").replace(",", ".");
+  if (!/^-?\d*(\.\d*)?$/.test(limpo) || limpo === "" || limpo === ".") return NaN;
+  return Number(limpo);
+}
 
 /**
  * Rateio para herdeiros (1.4.11). Cada herdeiro é uma PESSOA FÍSICA do cadastro
@@ -86,7 +102,9 @@ export function RateioHerdeirosDialog({
     pessoaOriginalId: conexo?.pessoaId,
     originalPago: pago,
   });
-  const soma = linhas.reduce((acc, l) => acc + (Number(l.percentual) || 0), 0);
+  const soma = somaPercentuais(
+    linhas.map((l) => ({ percentual: Number.isFinite(l.percentual) ? l.percentual : 0 })),
+  );
 
   const mudar = (i: number, patch: Partial<HerdeiroDraft>) =>
     setLinhas((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
@@ -153,13 +171,22 @@ export function RateioHerdeirosDialog({
                   </div>
                   <div className="col-span-3">
                     {i === 0 && <Label className="text-xs">%</Label>}
+                    {/* Texto, não `type="number"`: o `step` do campo numérico
+                        limitava a 2 casas e não aceita vírgula. Até
+                        CASAS_PCT (10) casas, como os demais valores (1.4.19). */}
                     <Input
-                      type="number"
-                      min={0}
-                      max={100}
-                      step="0.01"
-                      value={l.percentual}
-                      onChange={(e) => mudar(i, { percentual: Number(e.target.value) || 0 })}
+                      type="text"
+                      inputMode="decimal"
+                      aria-label={`Percentual do herdeiro ${i + 1}`}
+                      title={`Até ${CASAS_PCT} casas decimais`}
+                      className="text-right tabular-nums"
+                      value={l.texto}
+                      onChange={(e) =>
+                        mudar(i, {
+                          texto: e.target.value,
+                          percentual: lerPercentual(e.target.value),
+                        })
+                      }
                     />
                   </div>
                   <div className="col-span-1">
@@ -178,16 +205,16 @@ export function RateioHerdeirosDialog({
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => setLinhas((ls) => [...ls, { percentual: 0 }])}
+                  onClick={() => setLinhas((ls) => [...ls, { percentual: 0, texto: "" }])}
                 >
                   <Plus className="mr-1 h-4 w-4" /> Adicionar herdeiro
                 </Button>
                 <span
-                  className={`text-xs ${
-                    Math.abs(soma - 100) < 1e-9 ? "text-muted-foreground" : "text-destructive"
+                  className={`text-xs tabular-nums ${
+                    soma.cem ? "text-muted-foreground" : "text-destructive"
                   }`}
                 >
-                  Soma: {soma.toLocaleString("pt-BR", { maximumFractionDigits: 4 })}%
+                  Soma: {soma.texto}%
                 </span>
               </div>
               {erros.length > 0 && (

@@ -33,7 +33,7 @@
  * inteiros (BigInt), e o ÚLTIMO herdeiro recebe o que sobrar — a soma das
  * linhas dos herdeiros é sempre igual ao original, casa por casa.
  */
-import { decimalDeNumero, decimalDeTexto, type Decimal } from "@/lib/decimal";
+import { decimalDeNumero, decimalDeTexto, formatarDecimalBR, type Decimal } from "@/lib/decimal";
 import type { Conexo } from "./types";
 
 /** Campos divididos pelo percentual de cada herdeiro. */
@@ -66,8 +66,12 @@ export const CAMPOS_RATEADOS = [
 const CAMPOS_USUARIO_DO_PAGAMENTO = ["id_data_de_solicitacao", "id_numero_ap"];
 
 const CASAS = 10;
-/** Percentual com até 4 casas: 100% = 1.000.000 unidades. */
-const UNID_PCT = 10_000n;
+/**
+ * Casas do percentual: as mesmas 10 dos demais campos do sistema (1.4.19; até
+ * a 1.4.18 eram 4, e a tela só deixava digitar 2). 100% = 10^12 unidades.
+ */
+export const CASAS_PCT = 10;
+const UNID_PCT = 10n ** BigInt(CASAS_PCT);
 const CEM_POR_CENTO = 100n * UNID_PCT;
 
 export interface HerdeiroRateio {
@@ -75,12 +79,30 @@ export interface HerdeiroRateio {
   percentual: number;
 }
 
-/** Percentual → unidades inteiras (33,3333% = 333.333). `null` se inválido. */
+/**
+ * Percentual → unidades inteiras de 10^-10 (33,3333% = 333.333.000.000).
+ * `null` se não for número ou tiver mais de `CASAS_PCT` casas. Lê o texto do
+ * número (`String(33.3333333333)` = "33.3333333333"), não `p × 10^10`, que em
+ * ponto flutuante erra na última casa.
+ */
 function unidadesPct(p: number): bigint | null {
-  if (!Number.isFinite(p)) return null;
-  const u = Math.round(p * Number(UNID_PCT));
-  if (Math.abs(p * Number(UNID_PCT) - u) > 1e-6) return null; // mais de 4 casas
-  return BigInt(u);
+  const d = decimalDeNumero(p);
+  if (d === null) return null;
+  const neg = d.startsWith("-");
+  const [i, c = ""] = d.replace("-", "").split(".");
+  if (c.length > CASAS_PCT) return null;
+  const u = BigInt(i + c.padEnd(CASAS_PCT, "0"));
+  return neg ? -u : u;
+}
+
+/** Soma dos percentuais, exata, já formatada ("99,9999999999"). */
+export function somaPercentuais(herdeiros: ReadonlyArray<{ percentual: number }>): {
+  texto: string;
+  cem: boolean;
+} {
+  let soma = 0n;
+  for (const h of herdeiros) soma += unidadesPct(h.percentual) ?? 0n;
+  return { texto: formatarPct(soma), cem: soma === CEM_POR_CENTO };
 }
 
 /**
@@ -116,7 +138,9 @@ export function validarRateio(
     else soma += u;
   }
   if (invalido) {
-    erros.push("Cada percentual precisa ser maior que zero, com no máximo 4 casas decimais.");
+    erros.push(
+      `Cada percentual precisa ser maior que zero, com no máximo ${CASAS_PCT} casas decimais.`,
+    );
   } else if (herdeiros.length && soma !== CEM_POR_CENTO) {
     erros.push(`A soma dos percentuais precisa ser 100% (está em ${formatarPct(soma)}%).`);
   }
@@ -124,8 +148,10 @@ export function validarRateio(
 }
 
 function formatarPct(u: bigint): string {
-  const n = Number(u) / Number(UNID_PCT);
-  return n.toLocaleString("pt-BR", { maximumFractionDigits: 4 });
+  const neg = u < 0n;
+  const s = (neg ? -u : u).toString().padStart(CASAS_PCT + 1, "0");
+  const texto = `${neg ? "-" : ""}${s.slice(0, -CASAS_PCT)}.${s.slice(-CASAS_PCT)}`;
+  return formatarDecimalBR(decimalDeTexto(texto) ?? "0", 0, CASAS_PCT);
 }
 
 // ── Decimal ⇄ inteiro em unidades de 10^-10 ──────────────────────────────────
@@ -169,7 +195,12 @@ export function montarRateio(
   original: Conexo,
   herdeiros: ReadonlyArray<HerdeiroRateio & { nome: string }>,
   ids: readonly string[],
-  info: { agora: string; nomeOriginal: string },
+  info: {
+    agora: string;
+    nomeOriginal: string;
+    /** Situação "Em aberto" (1.4.19): a de toda linha de herdeiro. */
+    situacaoEmAbertoId: string;
+  },
 ): Conexo[] {
   const pcts = herdeiros.map((h) => unidadesPct(h.percentual) ?? 0n);
 
@@ -202,8 +233,9 @@ export function montarRateio(
       motivoComplemento:
         `Rateio para herdeiro: ${h.nome} (${formatarPct(pcts[i])}%) — ` +
         `conexo ${original.id}, participante ${info.nomeOriginal}`,
-      // Do pagamento da linha original, como no Colar.
-      situacaoPagamentoId: undefined,
+      // Do pagamento da linha original, como no Colar. A linha do herdeiro
+      // nasce "Em aberto" (1.4.19): é um valor a pagar novo.
+      situacaoPagamentoId: info.situacaoEmAbertoId,
       valorPago: undefined,
       numeroAP: undefined,
       dataSolicitacao: undefined,

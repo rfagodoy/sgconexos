@@ -1402,6 +1402,21 @@ export const gerarRateioHerdeirosServidor = createServerFn({ method: "POST" })
       throw new ErroHttp(400, "Herdeiro precisa ser pessoa física.");
     }
 
+    // A linha do herdeiro nasce "Em aberto" (1.4.19). Pelo nome, como o "Pago"
+    // acima: o id é o de cada instalação.
+    const emAberto = await queryOne<{ id: string }>(
+      `select top (1) id from situacoes_pagamento
+        where upper(ltrim(rtrim(nome))) = upper(N'Em aberto')
+        order by case when status = 'ATIVO' then 0 else 1 end, id`,
+    );
+    if (!emAberto) {
+      throw new ErroHttp(
+        400,
+        'A Situação do pagamento "Em aberto" não está cadastrada. Cadastre-a em ' +
+          "Cadastros › Situações de pagamento antes de gerar o rateio.",
+      );
+    }
+
     const ids = await reservarIds(data.herdeiros.length);
     const linhas = montarRateio(
       original,
@@ -1410,6 +1425,7 @@ export const gerarRateioHerdeirosServidor = createServerFn({ method: "POST" })
       {
         agora: new Date().toISOString(),
         nomeOriginal: (original.pessoaId && nomeDe.get(original.pessoaId)) || "(sem participante)",
+        situacaoEmAbertoId: emAberto.id,
       },
     );
     const rows = linhas.map((l) => conexoToRow(conexoSchema.parse(l)));

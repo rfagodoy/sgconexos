@@ -15,7 +15,7 @@ Fora de HTTPS, o navegador também desliga recursos do sistema. Foi isso que que
 
 - **Cabeçalhos de segurança em toda resposta** (`start-server.mjs`):
   - **CSP:** script, estilo, fonte e conexão só do próprio sistema.
-  - **`frame-ancestors 'none'` e `X-Frame-Options: DENY`:** a página não abre dentro de outra.
+  - **`frame-ancestors 'self'` e `X-Frame-Options: SAMEORIGIN`:** a página só abre dentro do próprio sistema (abas de trabalho, 1.4.19; até a 1.4.18 era `'none'`/`DENY`).
   - `nosniff`, `Referrer-Policy` e `Permissions-Policy`.
 - **HSTS quando o acesso chega por HTTPS.** O nginx informa isso em `X-Forwarded-Proto`. Em HTTP puro o cabeçalho não sai.
 - **Cookie de sessão `Secure` quando o acesso é HTTPS.** Já era assim desde a auditoria de autorização.

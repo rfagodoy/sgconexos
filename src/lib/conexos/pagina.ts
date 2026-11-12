@@ -28,6 +28,9 @@ export const LEAN_RAW: Record<string, string> = {
   _produtoId: "produto_id",
   _contratoId: "contrato_id",
   _pessoaId: "pessoa_id",
+  // Favorecido do rateio (1.4.13). Na grade, só para "Abrir o cadastro numa
+  // nova aba" (1.4.19) saber de quem é o Contratado e/ou favorecido da linha.
+  _favorecidoPessoaId: "favorecido_pessoa_id",
   _funcaoId: "funcao_id",
   _elencoItemId: "elenco_item_id",
   _licenciamentoId: "licenciamento_id",
@@ -147,6 +150,7 @@ export function decodificarLinha(
     contratoId: (bruto._contratoId as string | null) ?? "",
     elencoItemId: (bruto._elencoItemId as string | null) ?? "",
     pessoaId: (bruto._pessoaId as string | null) ?? "",
+    favorecidoPessoaId: (bruto._favorecidoPessoaId as string | null) ?? undefined,
     funcaoId: (bruto._funcaoId as string | null) ?? "",
     papel: "",
     origem,

@@ -26,7 +26,7 @@ interface PessoaFormProps {
     tipoInicial?: TipoCadastro;
     /** Só estes cards de tipo de cadastro (1.4.13). Sem isto, os quatro. */
     tiposPermitidos?: readonly TipoCadastro[];
-    /** Código SAP e E-mail podem ficar vazios (inclusão de herdeiro, 1.4.13). */
+    /** Código SAP e E-mail podem ficar vazios (herdeiro, 1.4.13; contratado e/ou favorecido, 1.4.19). */
     sapEmailOpcionais?: boolean;
     onSalvo: (p: Pessoa) => void;
     onCancelar: () => void;
@@ -161,11 +161,19 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
         })
         .catch((e) => {
           const mensagem = (e as Error).message;
-          // Código SAP repetido: fica escrito no campo, e o toast é só o aviso.
-          if (mensagem.includes("Código SAP")) {
-            setErrors({ codigoSap: mensagem });
+          // Código SAP, CPF ou CNPJ repetido (1.4.13, 1.4.19): fica escrito no
+          // campo, e o toast é só o aviso.
+          const campo = mensagem.startsWith("Já existe um cadastro com o Código SAP")
+            ? "codigoSap"
+            : mensagem.startsWith("Já existe um cadastro com o CPF")
+              ? "cpf"
+              : mensagem.startsWith("Já existe um cadastro com o CNPJ")
+                ? "cnpj"
+                : null;
+          if (campo) {
+            setErrors({ [campo]: mensagem });
             toast.error(mensagem);
-            focarPrimeiroErro(["codigoSap"]);
+            focarPrimeiroErro([campo]);
           } else {
             toast.error(`Não foi possível cadastrar: ${mensagem}`);
           }
