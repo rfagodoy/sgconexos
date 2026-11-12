@@ -19,6 +19,7 @@ import {
   Calculator,
   ArrowLeftRight,
   History,
+  SquarePlus,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
@@ -99,7 +100,10 @@ import {
   type Agregado,
   type ColumnDef,
   type FilterValue,
+  type AcaoDaCelula,
 } from "@/components/conexos/data-table";
+import { abrirEmNovaAba } from "@/lib/abas";
+import { layoutPadraoConexos } from "@/lib/conexos/layout-padrao";
 import { useDensidadeDaGrade } from "@/components/conexos/densidade-da-grade";
 import {
   CorrigirNomeParticipanteDialog,
@@ -1193,6 +1197,8 @@ function ConexosPage() {
                           nome: texto,
                           conexoIds: [rowId],
                           alvo: "CONTRATADO",
+                          // 1.4.19: como no herdeiro, SAP e e-mail podem ficar vazios.
+                          sapEmailOpcionais: true,
                           depois: "Ao salvar, a troca do contratado abre já com ela.",
                         }),
                     },
@@ -2031,8 +2037,11 @@ function ConexosPage() {
   const visaoTravada = !visaoEmUso || !podeAlterarVisao(visaoEmUso);
 
   /**
-   * O layout de quem não tem visão NENHUMA: só a coluna ID. É o ponto de
-   * partida do sistema — cada um monta a sua visão a partir dele.
+   * O layout de quem não tem visão NENHUMA: o padrão do sistema, a visão
+   * "Todos os itens" da homologação (1.4.19, `layout-padrao.ts`). Até a 1.4.18
+   * era só a coluna ID. É o ponto de partida — cada um monta a sua visão a
+   * partir dele. Coluna que não está na lista padrão (uma coluna de usuário
+   * criada depois, por exemplo) começa oculta.
    *
    * ⚠️ O mapa marca TODAS as colunas, explicitamente. Numa visão, coluna sem
    * registro no mapa conta como VISÍVEL (é o que faz coluna nova aparecer nas
@@ -2042,7 +2051,16 @@ function ConexosPage() {
   const layoutSemVisao = useMemo<LayoutColunas>(
     () => ({
       ...LAYOUT_VAZIO,
-      visibleCols: Object.fromEntries(allColumns.map((c) => [c.id, c.id === "id"])),
+      ...(() => {
+        const padrao = layoutPadraoConexos();
+        return {
+          colOrder: padrao.colOrder,
+          colPinned: padrao.colPinned,
+          visibleCols: Object.fromEntries(
+            allColumns.map((c) => [c.id, c.id === "id" || padrao.visibleCols[c.id] === true]),
+          ),
+        };
+      })(),
     }),
     [allColumns],
   );
@@ -2395,6 +2413,7 @@ function ConexosPage() {
         titulo: /^\d+$/.test(r.id) ? `Conexo ${Number(r.id).toLocaleString("pt-BR")}` : "Conexo",
         detalhe: [r.produto, r.participante].filter(Boolean).join(" · ") || undefined,
       }),
+      acoesDaCelula: acoesDeAbaDaCelula,
     }),
     [],
   );
@@ -4026,6 +4045,7 @@ function ConexosPage() {
                         nome: "",
                         conexoIds,
                         alvo,
+                        sapEmailOpcionais: true,
                         depois: "Ao salvar, a troca do contratado volta já com ela.",
                       },
                 );
@@ -4311,4 +4331,99 @@ function ConexosPage() {
       </Dialog>
     </div>
   );
+}
+
+// ─── ABRIR CADASTROS NUMA NOVA ABA (1.4.19) ──────────────────────────────────
+
+/** Coluna de cadastro auxiliar → a tela dele. */
+const TELA_DO_CADASTRO: Record<string, [url: string, titulo: string]> = {
+  origemDespesa: ["/cadastros/origem-despesa", "Origem da despesa"],
+  tipoObra: ["/cadastros/tipos-obra", "Tipos de obra"],
+  moeda: ["/cadastros/moedas", "Moedas"],
+  contratoSaIndice: ["/cadastros/indices", "Índices de reajuste"],
+  contratoSaPais: ["/cadastros/paises", "Países"],
+  contratoVendaPais: ["/cadastros/paises", "Países"],
+  territorioExibicao: ["/cadastros/paises", "Países"],
+  funcao: ["/cadastros/funcoes", "Funções"],
+  considerarFuncao: ["/cadastros/funcoes", "Funções"],
+  orcamento: ["/cadastros/orcamento", "Orçamento"],
+  situacao: ["/cadastros/situacoes-pagamento", "Situações de pagamento"],
+  tipoSolicitacao: ["/cadastros/tipos-solicitacao", "Tipos de solicitação"],
+};
+
+/**
+ * Botão direito numa célula de Conexos: abrir, numa aba nova, os cadastros da
+ * linha — o da coluna clicada primeiro. A tela de Conexos fica como está.
+ */
+function acoesDeAbaDaCelula(r: ConexoRow, colId: string): AcaoDaCelula[] {
+  const raw = r._raw;
+  const icone = <SquarePlus className="h-3 w-3" />;
+  const com = (rotulo: string, nome: string | undefined) =>
+    nome ? `${rotulo} (${nome.length > 28 ? `${nome.slice(0, 27)}…` : nome})` : rotulo;
+  const acao = (rotulo: string, url: string, titulo: string): AcaoDaCelula => ({
+    rotulo,
+    acao: () => abrirEmNovaAba(url, titulo),
+    icone,
+  });
+  const comNome = (base: string, nome: string | undefined) => (nome ? `${base} · ${nome}` : base);
+
+  const participante = raw.pessoaId
+    ? acao(
+        com("Abrir o participante numa nova aba", r.participante),
+        `/cadastros/pessoas/${encodeURIComponent(raw.pessoaId)}`,
+        comNome("Pessoa", r.participante),
+      )
+    : null;
+  const favorecido = raw.favorecidoPessoaId
+    ? acao(
+        com("Abrir o favorecido numa nova aba", r.contratada),
+        `/cadastros/pessoas/${encodeURIComponent(raw.favorecidoPessoaId)}`,
+        comNome("Pessoa", r.contratada),
+      )
+    : null;
+  const contrato = raw.contratoId
+    ? acao(
+        com("Abrir o contrato numa nova aba", r.numeroContrato),
+        `/contratos/${encodeURIComponent(raw.contratoId)}`,
+        comNome("Contrato", r.numeroContrato),
+      )
+    : null;
+  const produto = raw.produtoId
+    ? acao(
+        com("Abrir o produto numa nova aba", r.produto),
+        `/produtos/${encodeURIComponent(raw.produtoId)}`,
+        comNome("Produto", r.produto),
+      )
+    : null;
+  const tela = TELA_DO_CADASTRO[colId];
+  const cadastro = tela ? acao(`Abrir ${tela[1]} numa nova aba`, tela[0], tela[1]) : null;
+
+  // A da coluna clicada vem primeiro; as demais seguem a ordem da linha.
+  const primeiro = colId.startsWith("participante")
+    ? participante
+    : colId.startsWith("contratada")
+      ? (favorecido ?? contrato)
+      : colId.startsWith("contrato") ||
+          [
+            "numeroContrato",
+            "numeroContratoSUse",
+            "contratante",
+            "interveniente",
+            "dataAssinatura",
+          ].includes(colId)
+        ? contrato
+        : [
+              "produto",
+              "numeroCapitulos",
+              "dataInicioGravacao",
+              "dataFimGravacao",
+              "dataInicioExibicao",
+              "dataFimExibicao",
+            ].includes(colId)
+          ? produto
+          : cadastro;
+  const lista = [primeiro, participante, favorecido, contrato, produto, cadastro].filter(
+    (a): a is AcaoDaCelula => !!a,
+  );
+  return [...new Set(lista)];
 }
