@@ -21,7 +21,7 @@ export interface PedidoInclusaoPessoa {
   tipoInicial?: TipoCadastro;
   /** Só estes cards de tipo de cadastro (1.4.13). Sem isto, os quatro. */
   tiposPermitidos?: readonly TipoCadastro[];
-  /** Código SAP e E-mail podem ficar vazios (inclusão de herdeiro, 1.4.13). */
+  /** Código SAP e E-mail podem ficar vazios (herdeiro, 1.4.13; contratado e/ou favorecido, 1.4.19). */
   sapEmailOpcionais?: boolean;
 }
 
