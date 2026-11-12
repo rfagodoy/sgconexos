@@ -10,7 +10,8 @@
  * vida. Ver `presenca-registro.ts`.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CAMINHO_EVENTOS, EVENTO_PRESENCA } from "@/lib/eventos/protocolo";
+import { EVENTO_PRESENCA } from "@/lib/eventos/protocolo";
+import { assinarEventos } from "@/lib/eventos/canal";
 import { sincronizarPresenca, sairDaPresenca } from "./presenca-actions";
 import {
   chaveDaCelula,
@@ -115,21 +116,22 @@ export function usePresenca(ativo: boolean): Presenca {
   useEffect(() => {
     if (!ativo || typeof window === "undefined") return;
 
-    // Um `EventSource` próprio, separado do que `auth.tsx` abre para as
-    // permissões. O hub guarda um conjunto de conexões por usuário ("uma por
-    // aba"), então duas na mesma aba são suportadas — e assim a presença não
-    // precisa atravessar o contexto de autenticação, que não tem nada a ver
-    // com ela e re-renderizaria a árvore inteira a cada evento.
-    const fonte = new EventSource(CAMINHO_EVENTOS);
-    fonte.addEventListener("open", () => setLigado(true));
-    fonte.addEventListener(EVENTO_PRESENCA, (ev) => {
-      const lido = lerEstado((ev as MessageEvent<string>).data);
-      if (lido) setEstado(lido);
+    // Assina o canal compartilhado da janela (1.4.19, ver `eventos/canal.ts`),
+    // em vez de abrir um `EventSource` só seu. Continua fora do contexto de
+    // autenticação, que re-renderizaria a árvore inteira a cada evento.
+    const sair = assinarEventos({
+      eventos: {
+        [EVENTO_PRESENCA]: (ev) => {
+          const lido = lerEstado(ev.data);
+          if (lido) setEstado(lido);
+        },
+      },
+      aoAbrir: () => setLigado(true),
+      aoCair: () => setLigado(false),
     });
-    fonte.addEventListener("error", () => setLigado(false));
 
     return () => {
-      fonte.close();
+      sair();
       setLigado(false);
     };
   }, [ativo]);

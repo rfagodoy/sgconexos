@@ -20,6 +20,7 @@ import {
   TrendingUp,
   Wallet,
   LayoutDashboard,
+  SquarePlus,
 } from "lucide-react";
 import {
   Sidebar,
@@ -42,6 +43,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { usePermissions } from "@/lib/auth/permissions";
 import type { Permissao } from "@/lib/auth/permission-types";
 import { APP_VERSION } from "@/lib/version";
+import { ABA_PRINCIPAL, abrirEmNovaAba, tratarCliqueDeMenu, useAbas } from "@/lib/abas";
 
 type NavItem = {
   title: string;
@@ -139,6 +141,68 @@ const adminItems: NavItem[] = [
 ];
 
 /**
+ * As telas do menu que o usuário pode abrir, na ordem do menu. A barra de
+ * abas (1.4.19) usa a mesma lista no "+".
+ */
+export function useTelasDoMenu(): NavItem[] {
+  const { has } = usePermissions();
+  const itens: NavItem[] = [
+    { title: "Início", url: "/", icon: LayoutDashboard },
+    ...cadastrosGroup.items,
+    ...operacionalItems,
+    ...adminItems,
+  ];
+  return itens.filter((i) => !i.permission || has(i.permission));
+}
+
+/**
+ * Comportamento de aba nos links do menu (1.4.19): Ctrl/⌘ + clique e botão do
+ * meio abrem a tela numa aba nova; com uma aba ativa, o clique normal troca a
+ * tela dentro dela. Sem abas, o link funciona como sempre.
+ */
+function linkDeAba(url: string) {
+  return {
+    onClick: (e: React.MouseEvent) => {
+      if (tratarCliqueDeMenu(e, url)) e.preventDefault();
+    },
+    // O botão do meio não dispara `click`; e sem o `mousedown` cancelado, o
+    // navegador liga a rolagem automática.
+    onMouseDown: (e: React.MouseEvent) => {
+      if (e.button === 1) e.preventDefault();
+    },
+    onAuxClick: (e: React.MouseEvent) => {
+      if (e.button !== 1) return;
+      e.preventDefault();
+      tratarCliqueDeMenu(e, url);
+    },
+  };
+}
+
+/** Botão que aparece ao passar o mouse: "Abrir numa nova aba". */
+function BotaoNovaAba({ item }: { item: NavItem }) {
+  return (
+    <button
+      type="button"
+      title={`Abrir ${item.title} numa nova aba (Ctrl + clique)`}
+      aria-label={`Abrir ${item.title} numa nova aba`}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        abrirEmNovaAba(item.url);
+      }}
+      className={
+        "absolute top-1/2 right-1 flex size-5 -translate-y-1/2 items-center justify-center rounded-md " +
+        "text-sidebar-foreground/70 opacity-0 transition-opacity hover:bg-sidebar-accent " +
+        "hover:text-sidebar-foreground focus-visible:opacity-100 group-hover/aba:opacity-100 " +
+        "group-data-[collapsible=icon]:hidden"
+      }
+    >
+      <SquarePlus className="size-3.5" />
+    </button>
+  );
+}
+
+/**
  * Rótulo do menu que revela o texto inteiro ao passar o mouse — mas só quando
  * ele está de fato cortado.
  *
@@ -165,7 +229,13 @@ function RotuloMenu({ texto }: { texto: string }) {
 export function AppSidebar() {
   const { state, setOpen } = useSidebar();
   const collapsed = state === "collapsed";
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const caminhoDaPrincipal = useRouterState({ select: (s) => s.location.pathname });
+  // Com uma aba ativa (1.4.19), o menu marca a tela DELA.
+  const { abas, ativa } = useAbas();
+  const pathname =
+    ativa === ABA_PRINCIPAL
+      ? caminhoDaPrincipal
+      : (abas.find((a) => a.id === ativa)?.href.split(/[?#]/)[0] ?? caminhoDaPrincipal);
   const isActive = (url: string) => pathname === url || pathname.startsWith(url + "/");
   const { has } = usePermissions();
 
@@ -192,13 +262,14 @@ export function AppSidebar() {
         <SidebarGroup>
           <SidebarGroupContent>
             <SidebarMenu>
-              <SidebarMenuItem>
+              <SidebarMenuItem className="group/aba">
                 <SidebarMenuButton asChild isActive={pathname === "/"} tooltip="Início">
-                  <Link to="/">
+                  <Link to="/" {...linkDeAba("/")}>
                     <LayoutDashboard className="h-4 w-4" />
                     <span>Início</span>
                   </Link>
                 </SidebarMenuButton>
+                <BotaoNovaAba item={{ title: "Início", url: "/", icon: LayoutDashboard }} />
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroupContent>
@@ -231,13 +302,18 @@ export function AppSidebar() {
                   <CollapsibleContent>
                     <SidebarMenuSub>
                       {visibleCadastros.map((sub) => (
-                        <SidebarMenuSubItem key={sub.url}>
-                          <SidebarMenuSubButton asChild isActive={isActive(sub.url)}>
-                            <Link to={sub.url}>
+                        <SidebarMenuSubItem key={sub.url} className="group/aba relative">
+                          <SidebarMenuSubButton
+                            asChild
+                            isActive={isActive(sub.url)}
+                            className="pr-7"
+                          >
+                            <Link to={sub.url} {...linkDeAba(sub.url)}>
                               <sub.icon className="h-3.5 w-3.5" />
                               <RotuloMenu texto={sub.title} />
                             </Link>
                           </SidebarMenuSubButton>
+                          <BotaoNovaAba item={sub} />
                         </SidebarMenuSubItem>
                       ))}
                     </SidebarMenuSub>
@@ -246,13 +322,14 @@ export function AppSidebar() {
               </Collapsible>
 
               {visibleOperacional.map((item) => (
-                <SidebarMenuItem key={item.url}>
+                <SidebarMenuItem key={item.url} className="group/aba">
                   <SidebarMenuButton asChild isActive={isActive(item.url)} tooltip={item.title}>
-                    <Link to={item.url}>
+                    <Link to={item.url} {...linkDeAba(item.url)}>
                       <item.icon className="h-4 w-4" />
                       <span>{item.title}</span>
                     </Link>
                   </SidebarMenuButton>
+                  <BotaoNovaAba item={item} />
                 </SidebarMenuItem>
               ))}
             </SidebarMenu>
@@ -264,13 +341,14 @@ export function AppSidebar() {
       <SidebarFooter>
         <SidebarMenu>
           {visibleAdmin.map((item) => (
-            <SidebarMenuItem key={item.url}>
+            <SidebarMenuItem key={item.url} className="group/aba">
               <SidebarMenuButton asChild isActive={isActive(item.url)} tooltip={item.title}>
-                <Link to={item.url}>
+                <Link to={item.url} {...linkDeAba(item.url)}>
                   <item.icon className="h-4 w-4" />
                   <span>{item.title}</span>
                 </Link>
               </SidebarMenuButton>
+              <BotaoNovaAba item={item} />
             </SidebarMenuItem>
           ))}
         </SidebarMenu>

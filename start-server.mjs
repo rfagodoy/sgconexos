@@ -145,6 +145,10 @@ const HOST = process.env.HOST || "";
 // nada de fora entra (script, estilo, fonte, conexão), a página não abre dentro
 // de outra (clickjacking) e formulário só envia para o próprio sistema.
 //
+// Dentro de outra página, só do PRÓPRIO sistema (1.4.19): as abas de trabalho
+// são o sistema aberto num <iframe> dele mesmo. Até a 1.4.18 era 'none'/DENY.
+// Um site de fora continua sem conseguir enquadrar o sistema.
+//
 // HSTS só quando a requisição chegou por HTTPS (o nginx avisa em
 // X-Forwarded-Proto). Em HTTP puro o navegador ignora o cabeçalho, e mandá-lo
 // por engano a quem ainda não tem certificado seria inofensivo, mas enganoso.
@@ -158,12 +162,12 @@ const CSP = [
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
-  "frame-ancestors 'none'",
+  "frame-ancestors 'self'",
 ].join("; ");
 
 function cabecalhosDeSeguranca(req, res) {
   res.setHeader("Content-Security-Policy", CSP);
-  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "same-origin");
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
