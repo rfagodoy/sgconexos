@@ -2,7 +2,7 @@
   SGConexos - conferir (e, se pedido, ajustar) o nginx que publica o sistema.
 
   O SGConexos atras de um nginx precisa de quatro ajustes que o padrao do
-  nginx nao tem (Guia de Instalacao, secao 5; PROCEDIMENTO-INSTALACAO 5.6):
+  nginx nao tem (Instalacao em Producao, Anexo C; PROCEDIMENTO-INSTALACAO 5.6):
 
     CORPO   client_max_body_size >= 1024m    (padrao 1m: importacao da 413)
     TEMPO   proxy_read/send_timeout >= 3600s (padrao 60s: importacao da 504)
@@ -466,7 +466,7 @@ try {
         # Recuo do bloco + 4, para as linhas novas ficarem alinhadas com as dele.
         $linhaLoc = ([IO.File]::ReadAllLines($loc.F, $latin1))[$loc.L - 1]
         $recuo = ([regex]::Match($linhaLoc, "^\s*").Value) + "    "
-        Inserir $loc.AbreF $loc.AbreL (@("$recuo$MARCA ajustes exigidos pelo SGConexos (Guia de Instalacao, secao 5)") + ($novas | ForEach-Object { "$recuo$_" }))
+        Inserir $loc.AbreF $loc.AbreL (@("$recuo$MARCA ajustes exigidos pelo SGConexos (Instalacao em Producao, Anexo C)") + ($novas | ForEach-Object { "$recuo$_" }))
         $feitas[$chave] = $true
       }
     }

@@ -5,7 +5,7 @@
  *
  * Roda na pasta da instalação (lê o .env ao lado). Quem chama é o setup.exe,
  * quando a pessoa marca "Redefinir a senha do admin" na atualização; nunca
- * acontece sozinho, porque a senha inicial está no Guia de Instalação e no
+ * acontece sozinho, porque a senha inicial está no documento de instalação e no
  * código — é pública.
  *
  * Numa transação:

@@ -83,5 +83,5 @@ Cada um explica no cabeçalho o que garante e por quê.
 
 ## Documentação
 
-`docs/` traz o dicionário das colunas calculadas, as fórmulas do RF007
-explicadas para a diretoria e o guia de instalação.
+`docs/` traz o documento de instalação em produção
+(`docs/instalacao-producao.md`) e as notas de cada versão.

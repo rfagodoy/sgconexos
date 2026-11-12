@@ -37,7 +37,7 @@ o procedimento manda o cliente baixar de nginx.org.
 | `nginx\sgconexos-https.conf` | Cenário HTTPS (recomendado) |
 | `nginx\nginx.conf.exemplo` | `nginx.conf` completo, para instalação nova do nginx |
 | `iis\web.config` | Alternativa ao nginx: proxy pelo IIS (URL Rewrite + ARR). Seção 5.7 do procedimento |
-| `iis\configurar-iis.ps1` | Configura o IIS inteiro com o `web.config` acima, testa e fecha a porta 3000. Também vai no `setup.exe` (`<pasta>\iis\`); é a seção 5 do `docs/guia-instalacao.md` |
+| `iis\configurar-iis.ps1` | Configura o IIS inteiro com o `web.config` acima, testa e fecha a porta 3000. Também vai no `setup.exe` (`<pasta>\iis\`); é o Anexo B do `docs/instalacao-producao.md` |
 | `scripts\*.ps1` | Instalar, configurar nginx, verificar, atualizar e remover |
 
 ## O que não pode ser esquecido ao mexer aqui

@@ -93,7 +93,7 @@ uma reinstalação futura já vem preenchida). **O banco de dados NÃO é apagad
 ## Requisitos no servidor do cliente
 
 - Windows Server 2016+ (ou Windows 10/11 Pro), 64-bit, acesso administrativo.
-- **SQL Server 2016+** já instalado e acessível (ver `docs/guia-instalacao.md`, seção 1).
+- **SQL Server 2016+** já instalado e acessível (ver `docs/instalacao-producao.md`, seção 1).
   Instalar o SQL Express pelo próprio instalador é um item futuro.
 
 ## Atualização de versão

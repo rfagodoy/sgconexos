@@ -436,7 +436,7 @@ if (-not (AppNoAr)) { Falhar "O servico '$Servico' nao responde em http://127.0.
 Ok "servico SGConexos no ar (127.0.0.1:$porta)"
 if (-not (TesteCompleto)) {
   Falhar ("O IIS nao entregou a aplicacao. Nada foi mudado no SGConexos (a porta $porta continua como estava).`n" +
-          "Veja a secao 'Problemas comuns' do Guia de Instalacao.")
+          "Veja a secao 'Problemas comuns' do documento Instalacao em Producao.")
 }
 
 # ── 6. Fechar a porta direta ─────────────────────────────────────────────────

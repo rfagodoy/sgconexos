@@ -1,9 +1,8 @@
 /**
  * RF007 — as 19 colunas calculadas, conferidas contra contas feitas à mão.
  *
- * Os valores esperados saem da regra (ver o cabeçalho de `calculados.ts` e o
- * dicionário em `docs/dicionario-colunas-calculadas.md`), não de uma execução
- * do código: um teste que só fotografa o resultado atual não pega erro nenhum.
+ * Os valores esperados saem da regra (ver o cabeçalho de `calculados.ts`),
+ * não de uma execução do código: um teste que só fotografa o resultado atual não pega erro nenhum.
  * A paridade com o T-SQL continua com o `check:rf007`, que precisa de banco.
  */
 import { describe, expect, it } from "vitest";
