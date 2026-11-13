@@ -146,7 +146,7 @@ var
   { --- páginas --- }
   PagAnterior: TWizardPage;
   { Redefinir a senha do admin na atualização (1.4.12). Desmarcada por padrão:
-    a senha inicial é pública (Guia de Instalação), então só volta a ela
+    a senha inicial é pública (documento de instalação), então só volta a ela
     quando alguém pede, no servidor, como administrador. }
   PagAdmin: TWizardPage;
   ChkSenhaAdmin: TNewCheckBox;
@@ -908,7 +908,7 @@ begin
     'tentativas erradas e quem estiver conectado com ela sai do sistema. No próximo acesso, ' +
     'o sistema exige a troca da senha.', 84, 44);
   Rotulo(PagAdmin,
-    'ATENÇÃO: a senha inicial é conhecida (está no Guia de Instalação). Depois de instalar, ' +
+    'ATENÇÃO: a senha inicial é conhecida (está no documento de instalação). Depois de instalar, ' +
     'entre logo com o admin e defina a senha nova. Deixe desmarcado se a senha atual é ' +
     'conhecida.', 136, 44);
 
@@ -1043,7 +1043,7 @@ begin
     'O sistema escuta somente em 127.0.0.1 e a porta NÃO é aberta no firewall. ' +
     'Para publicar pelo IIS com HTTPS, escolha "Acesso direto" agora e, depois de instalar, ' +
     'rode iis\configurar-iis.ps1: ele configura o IIS, testa e só então fecha a porta ' +
-    '(Guia de Instalação, seção 5).', 118, 60);
+    '(Instalação em Produção, Anexo B).', 118, 60);
   RbDireto.Checked := True;
   { Backup diário (1.2, issue #32). Marcado por padrão: o cliente que não quer
     desmarca; o que quer e não sabia que precisava fica protegido. }

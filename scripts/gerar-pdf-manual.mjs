@@ -6,7 +6,7 @@
  *   node scripts/gerar-pdf-manual.mjs
  *   node scripts/gerar-pdf-manual.mjs --md installer/manual/PROCEDIMENTO-INSTALACAO.md  *        --pdf installer/manual/PROCEDIMENTO-INSTALACAO.pdf --subtitulo "Instalação Manual"
  *
- * Sem argumentos, gera o Guia de Instalação (docs/guia-instalacao.md).
+ * Sem argumentos, gera a Instalação em Produção (docs/instalacao-producao.md).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,9 +20,9 @@ function arg(nome, padrao) {
   const i = process.argv.indexOf(`--${nome}`);
   return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : padrao;
 }
-const mdPath = arg("md", join("docs", "guia-instalacao.md"));
-const pdfPath = join(raiz, arg("pdf", join("docs", "guia-instalacao.pdf")));
-const subtitulo = arg("subtitulo", "Guia de Instalação");
+const mdPath = arg("md", join("docs", "instalacao-producao.md"));
+const pdfPath = join(raiz, arg("pdf", join("docs", "instalacao-producao.pdf")));
+const subtitulo = arg("subtitulo", "Instalação em Produção");
 
 const md = readFileSync(join(raiz, mdPath), "utf8");
 const logo = readFileSync(join(raiz, "public", "logo.png")).toString("base64");
