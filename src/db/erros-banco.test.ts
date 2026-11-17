@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explicarErroDoBanco, mensagemDoErro } from "./erros-banco";
+import { explicarErroDoBanco, explicarRecusaDoBanco, mensagemDoErro } from "./erros-banco";
 
 /** Como o mssql entrega um erro do SQL Server: número no erro e no `originalError`. */
 const doSqlServer = (number: number, message: string) =>
@@ -37,6 +37,44 @@ describe("explicarErroDoBanco", () => {
   it("número só no originalError", () => {
     const e = Object.assign(new Error("x"), { originalError: { info: { number: 9002 } } });
     expect(explicarErroDoBanco(e)).toMatch(/log de transações/);
+  });
+
+  it("recusas que a pessoa provoca têm frase própria para a tela (1.4.23)", () => {
+    const emUso = Object.assign(
+      new Error(
+        'The DELETE statement conflicted with the REFERENCE constraint "fk_conexos_funcao". The conflict occurred in database "sgconexos", table "dbo.conexos", column \'funcao_id\'.',
+      ),
+      { number: 547 },
+    );
+    expect(explicarRecusaDoBanco(emUso)).toMatch(/está em uso/);
+    expect(explicarRecusaDoBanco(emUso)).not.toMatch(/fk_conexos|dbo\./);
+
+    // 547 também é CHECK e FK na inclusão: esses não são "em uso".
+    const check = Object.assign(
+      new Error('The INSERT statement conflicted with the CHECK constraint "ck_x".'),
+      { number: 547 },
+    );
+    expect(explicarRecusaDoBanco(check)).toBeNull();
+
+    expect(explicarRecusaDoBanco(Object.assign(new Error("dup"), { number: 2627 }))).toMatch(
+      /Já existe/,
+    );
+    expect(explicarRecusaDoBanco(Object.assign(new Error("dup"), { number: 2601 }))).toMatch(
+      /Já existe/,
+    );
+    expect(explicarRecusaDoBanco(Object.assign(new Error("x"), { number: 1205 }))).toMatch(
+      /Tente de novo/,
+    );
+    expect(
+      explicarRecusaDoBanco(
+        Object.assign(new Error("Timeout: Request failed to complete in 60000ms"), {
+          code: "ETIMEOUT",
+        }),
+      ),
+    ).toMatch(/tempo máximo/);
+    expect(explicarRecusaDoBanco(new Error("qualquer outra coisa"))).toBeNull();
+    // Falta de espaço não é recusa da pessoa: continua em `explicarErroDoBanco`.
+    expect(explicarRecusaDoBanco(Object.assign(new Error("x"), { number: 9002 }))).toBeNull();
   });
 
   it("os outros erros ficam como estão", () => {

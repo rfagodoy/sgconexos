@@ -29,6 +29,7 @@ import { createWriteStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { query, queryOne } from "@/db/client";
+import { ErroHttp } from "@/lib/auth/sessao";
 import { verificarAntesDeAplicar } from "./import-preflight";
 import { analisarInconsistencias, type LinhaMarcada } from "./import-inconsistencias";
 import type { Inconsistencia } from "./import-inconsistencias";
@@ -83,7 +84,7 @@ export async function prepararInconsistencias(importId: string): Promise<Preparo
        from conexos_import where id = @p0`,
     [importId],
   );
-  if (!cab) throw new Error("Importação não encontrada.");
+  if (!cab) throw new ErroHttp(404, "Importação não encontrada.");
 
   const pf = await verificarAntesDeAplicar(importId, { inconsistencias: false });
   const analise = await analisarInconsistencias(importId, pf, {

@@ -48,6 +48,44 @@ export function explicarErroDoBanco(e: unknown): string | null {
   return null;
 }
 
+/**
+ * A frase, para a TELA, de uma recusa do banco que nasce do que a pessoa fez
+ * (1.4.23). `null` para qualquer outro erro.
+ *
+ * Desde a 1.4.23 o erro inesperado chega à tela como uma frase genérica, sem o
+ * texto do SQL Server. Estes quatro casos são os que a pessoa provoca usando o
+ * sistema normalmente, e para eles a frase genérica seria um retrocesso:
+ * excluir um cadastro em uso mostrava o texto do banco, feio mas compreensível.
+ *
+ *   547   DELETE barrado por chave estrangeira: o registro está em uso
+ *   2627  \
+ *   2601  / chave única repetida
+ *   1205  a transação foi escolhida como vítima de um impasse (deadlock)
+ *   ETIMEOUT  a instrução passou do tempo máximo
+ *
+ * Fica separada de `explicarErroDoBanco` de propósito: aquela também compõe as
+ * mensagens gravadas das cargas, onde o texto original é o diagnóstico.
+ */
+export function explicarRecusaDoBanco(e: unknown): string | null {
+  const n = numeroDoErro(e);
+  const msg = e instanceof Error ? e.message : typeof e === "string" ? e : "";
+  const codigo = (e as { code?: unknown } | null)?.code;
+  if (n === 547 && /DELETE statement conflicted with the REFERENCE/i.test(msg))
+    return (
+      "Não é possível excluir: este registro está em uso em outros cadastros ou em conexos. " +
+      "Nada foi alterado."
+    );
+  if (n === 2627 || n === 2601) return "Já existe um registro com esses dados. Nada foi gravado.";
+  if (n === 1205)
+    return "O banco de dados estava ocupado com outra operação e esta foi interrompida. Tente de novo.";
+  if (codigo === "ETIMEOUT" || /^Timeout: Request failed to complete/i.test(msg))
+    return (
+      "A operação passou do tempo máximo e foi interrompida. Tente de novo; " +
+      "se voltar a acontecer, avise o administrador do sistema."
+    );
+  return null;
+}
+
 /** A mensagem para a tela: a explicação, quando há, ou a do próprio erro. */
 export function mensagemDoErro(e: unknown): string {
   return explicarErroDoBanco(e) ?? String((e as Error)?.message ?? e);

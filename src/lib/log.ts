@@ -12,7 +12,7 @@
  * Só servidor. A tela não importa este módulo.
  */
 import { execute } from "@/db/client";
-import { mensagemDoErro } from "@/db/erros-banco";
+import { explicarErroDoBanco, explicarRecusaDoBanco } from "@/db/erros-banco";
 
 export type Nivel = "info" | "aviso" | "erro";
 
@@ -78,6 +78,29 @@ function falhaDeValidacao(mensagem: unknown): boolean {
 }
 
 /**
+ * O que a TELA recebe quando o erro é inesperado (1.4.23).
+ *
+ * Antes ia o texto do próprio erro: a mensagem do SQL Server, o nome de uma
+ * tabela, o caminho de um arquivo do servidor. Isso é informação para quem
+ * administra, não para quem está usando — e ajuda quem procura um ponto fraco.
+ * O texto completo continua no registro (Administração › Erros e arquivo de
+ * log); a referência liga a mensagem da tela à linha do registro.
+ */
+export const ERRO_GENERICO = "Erro inesperado no servidor.";
+
+export function mensagemGenerica(referencia: string): string {
+  return `${ERRO_GENERICO} O administrador encontra os detalhes em Administração › Erros (referência ${referencia}).`;
+}
+
+/** Referência curta de um erro registrado: 6 caracteres sem os que se confundem. */
+export function novaReferencia(): string {
+  const alfabeto = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let r = "";
+  for (let i = 0; i < 6; i++) r += alfabeto[Math.floor(Math.random() * alfabeto.length)];
+  return r;
+}
+
+/**
  * Resposta de falha das rotas próprias (fora dos server functions, onde o
  * middleware de `src/start.ts` não alcança): o envio e os downloads de
  * planilha da 1.1.15. Recusa normal (`ErroHttp` 4xx) volta com o próprio
@@ -91,10 +114,16 @@ export async function respostaDeFalha(
   padrao: string,
 ): Promise<Response> {
   const esperado = erroEsperado(erro);
-  if (!esperado) await registrarErro(origem, erro, { usuario });
+  const referencia = novaReferencia();
+  if (!esperado) await registrarErro(origem, erro, { usuario, contexto: { referencia } });
   const status = esperado ? Number((erro as { statusCode?: number }).statusCode) || 400 : 500;
-  // `mensagemDoErro`: banco sem espaço vira a explicação em português (1.4.1).
-  return new Response((esperado ? (erro as Error)?.message : mensagemDoErro(erro)) || padrao, {
+  // Banco sem espaço vira a explicação em português (1.4.1); o resto do
+  // inesperado, a frase da rota mais a referência do registro (1.4.23).
+  const inesperado =
+    explicarErroDoBanco(erro) ??
+    explicarRecusaDoBanco(erro) ??
+    `${padrao} O administrador encontra os detalhes em Administração › Erros (referência ${referencia}).`;
+  return new Response((esperado ? (erro as Error)?.message : inesperado) || padrao, {
     status,
     headers: { "content-type": "text/plain; charset=utf-8" },
   });

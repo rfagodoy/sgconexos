@@ -73,16 +73,32 @@ describe("respostaDeFalha: as rotas próprias da 1.1.15", () => {
   it("o inesperado volta 500 e vai para o registro, com o usuário", async () => {
     gravados.length = 0;
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const r = await respostaDeFalha("Teste", new Error("disco cheio"), "ana", "Erro padrão.");
+    const r = await respostaDeFalha(
+      "Teste",
+      new Error("Invalid object name 'dbo.tabela_interna'"),
+      "ana",
+      "Erro padrão.",
+    );
     expect(r.status).toBe(500);
-    expect(await r.text()).toBe("disco cheio");
     expect(gravados[0]?.[0]).toBe("Teste");
     expect(gravados[0]?.[3]).toBe("ana");
+
+    // 1.4.23: a tela recebe a frase da rota e a referência — nunca o texto do
+    // erro, que fica só no registro.
+    const texto = await r.text();
+    expect(texto).not.toContain("tabela_interna");
+    expect(texto).toMatch(/^Erro padrão\. .*Administração › Erros \(referência [A-Z2-9]{6}\)\.$/);
+    // A referência da tela é a que foi gravada no contexto do registro.
+    const referencia = /referência ([A-Z2-9]{6})/.exec(texto)?.[1];
+    expect(JSON.parse(String(gravados[0]?.[4]))).toEqual({ referencia });
+    // E o registro guarda a mensagem original.
+    expect(gravados[0]?.[1]).toBe("Invalid object name 'dbo.tabela_interna'");
   });
 
-  it("sem mensagem, usa a padrão", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const r = await respostaDeFalha("Teste", new Error(""), null, "Erro padrão.");
-    expect(await r.text()).toBe("Erro padrão.");
+  it("recusa normal continua chegando com o próprio texto, sem referência", async () => {
+    const erro = Object.assign(new Error("Sem permissão para esta operação."), { statusCode: 403 });
+    const r = await respostaDeFalha("Teste", erro, "ana", "Erro padrão.");
+    expect(r.status).toBe(403);
+    expect(await r.text()).toBe("Sem permissão para esta operação.");
   });
 });
