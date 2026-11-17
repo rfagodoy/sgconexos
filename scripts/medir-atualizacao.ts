@@ -8,9 +8,16 @@
  * quer medir é a aplicação, não a leitura) sobre conexos que já existem, aplica,
  * cronometra e DESFAZ pelo rastro — conferindo que a base voltou.
  *
- * Cada linha toca cinco entidades (conexo, produto, contrato SA, licenciamento e
- * reexibição), então o custo por linha aqui é próximo do pior caso.
+ * Cada linha toca o conexo, o produto, o contrato de serviços artísticos e a
+ * reexibição ou o licenciamento que o conexo tiver. (Até a 1.4.23 a seleção
+ * exigia reexibição E licenciamento no mesmo conexo, o que não existe.)
+ *
+ * Imprime duas IMPRESSÕES DIGITAIS (1.4.24), para comparar duas versões do
+ * código sobre a mesma base: a do rastro gravado (qual campo de qual registro
+ * mudou, de quanto para quanto) e a das tabelas antes de aplicar e depois de
+ * desfazer, que têm de ser iguais.
  */
+import { createHash } from "node:crypto";
 import { bulkInsertRows, execute, query, getPool, type BulkColumn } from "../src/db/client";
 import { aplicarAtualizacoes, desfazerAtualizacoes } from "../src/lib/conexos/import-atualizacao";
 
@@ -33,9 +40,7 @@ const COLS_LINHA: BulkColumn[] = [
 const alvos = await query<{ id: string }>(
   `select top ${N} c.id
      from conexos c
-     join licenciamentos lic on lic.id = c.licenciamento_id
-    where c.contrato_id is not null and c.reexibicao_id is not null
-      and lic.contrato_id is not null
+    where c.contrato_id is not null
     order by len(c.id), c.id`,
 );
 if (!alvos.length) {
@@ -43,6 +48,30 @@ if (!alvos.length) {
   process.exit(1);
 }
 console.log(`medindo ${alvos.length.toLocaleString("pt-BR")} linha(s) de atualização\n`);
+
+/**
+ * Impressão digital das tabelas que a atualização toca: SHA-256 de todas as
+ * linhas, em ordem. Fica de fora só `atualizado_em`, que o desfazer mantém de
+ * propósito (o registro foi mexido mesmo). Não usa `checksum_agg`: ele é um
+ * XOR, e a mesma mudança num número par de linhas se cancela.
+ *
+ * Lê as tabelas inteiras: acima de 50 mil conexos, é pulada.
+ */
+const TABELAS = ["conexos", "produtos", "contratos", "licenciamentos", "reexibicoes"];
+const impressaoDasTabelas = async () => {
+  const [{ n }] = await query<{ n: number }>(`select count(*) as n from conexos`);
+  if (Number(n) > 50_000) return "(base grande: comparação das tabelas pulada)";
+  const h = createHash("sha256");
+  for (const t of TABELAS) {
+    const linhasDaTabela = await query<Record<string, unknown>>(`select * from ${t} order by id`);
+    for (const l of linhasDaTabela) {
+      delete l.atualizado_em;
+      h.update(JSON.stringify(l));
+    }
+  }
+  return h.digest("hex").slice(0, 16);
+};
+const antesDeTudo = await impressaoDasTabelas();
 
 const importId = `imp-med-${Date.now().toString(36)}`;
 await execute(
@@ -102,6 +131,21 @@ const [{ nRastro }] = await query<{ nRastro: number }>(
   [importId],
 );
 console.log(`    rastro ......... ${Number(nRastro).toLocaleString("pt-BR")} registro(s)`);
+const [{ digital }] = await query<{ digital: number }>(
+  `select checksum_agg(binary_checksum(linha, entidade, tabela, registro_id, campo,
+            valor_anterior, valor_novo)) as digital
+     from conexos_import_alteracoes where import_id = @p0`,
+  [importId],
+);
+console.log(
+  `    impressão digital do rastro: ${digital} | resultado: ${JSON.stringify({
+    linhas: r.linhas,
+    alteradas: r.linhasAlteradas,
+    campos: r.camposAplicados,
+    semAlvo: r.camposSemAlvo,
+    invalidos: r.camposInvalidos,
+  })}`,
+);
 
 const t2 = Date.now();
 const rev = await desfazerAtualizacoes(importId);
@@ -117,7 +161,11 @@ const [{ sobrou }] = await query<{ sobrou: number }>(
   `select count(*) as sobrou from conexos where papel like 'MEDICAO-%'`,
 );
 console.log(`\nconexos ainda com papel de teste: ${sobrou} ${Number(sobrou) === 0 ? "✓" : "✗"}`);
+const depoisDeTudo = await impressaoDasTabelas();
+const voltou = depoisDeTudo === antesDeTudo;
+console.log(`tabelas iguais ao que eram antes (fora o carimbo): ${voltou ? "✓" : "✗"}`);
+if (!voltou) console.log(`  antes:  ${antesDeTudo}\n  depois: ${depoisDeTudo}`);
 
 await execute(`delete from conexos_import where id = @p0`, [importId]);
 await (await getPool()).close();
-process.exit(Number(sobrou) === 0 ? 0 : 1);
+process.exit(Number(sobrou) === 0 && voltou ? 0 : 1);

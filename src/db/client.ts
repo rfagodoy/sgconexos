@@ -225,6 +225,23 @@ export async function query<T = Record<string, unknown>>(
   });
 }
 
+/**
+ * Como `query`, mas devolve TODOS os conjuntos de resultado do lote, e não só
+ * o primeiro (1.4.24). Para mandar várias instruções numa ida ao banco só — a
+ * atualização em massa da importação (ver `import-atualizacao.ts`).
+ */
+export async function queryConjuntos<T = Record<string, unknown>>(
+  text: string,
+  params: readonly unknown[] = [],
+): Promise<T[][]> {
+  return comReconexao(async (pool) => {
+    const req = pool.request();
+    bindParams(req, params);
+    const result = await rodar<T>(req, text);
+    return (result.recordsets as unknown as T[][]) ?? [];
+  });
+}
+
 /** Versão de conveniência: primeira linha (ou null). */
 export async function queryOne<T = Record<string, unknown>>(
   text: string,
