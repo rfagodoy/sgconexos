@@ -115,6 +115,12 @@ function LoginPage() {
         }
       >
         <div className="w-full max-w-sm space-y-6">
+          <img
+            src="/logo-conexus-completo.png"
+            alt="Conexus — Gestão de Direitos Conexos"
+            className="mx-auto w-56 select-none"
+            draggable={false}
+          />
           <div>
             <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
               Acesso ao sistema

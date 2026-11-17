@@ -18,7 +18,7 @@
 
 #define AppName "SGConexos"
 #define AppNomeLongo "Sistema de Gestao de Conexos"
-#define AppVersion "1.4.19"
+#define AppVersion "1.4.20"
 #define AppPublisher "Record"
 #define ServiceName "SGConexos"
 
@@ -40,6 +40,10 @@ SolidCompression=yes
 PrivilegesRequired=admin
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
+; Logotipo Conexus: icone do setup.exe e imagens do assistente.
+SetupIconFile=sgconexos.ico
+WizardImageFile=assistente-grande.bmp
+WizardSmallImageFile=assistente-pequeno.bmp
 DisableWelcomePage=no
 UninstallDisplayName={#AppNomeLongo}
 ; A pasta escolhida pode já existir (atualização de uma instalação manual);

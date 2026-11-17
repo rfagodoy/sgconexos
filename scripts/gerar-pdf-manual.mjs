@@ -25,7 +25,7 @@ const pdfPath = join(raiz, arg("pdf", join("docs", "instalacao-producao.pdf")));
 const subtitulo = arg("subtitulo", "Instalação em Produção");
 
 const md = readFileSync(join(raiz, mdPath), "utf8");
-const logo = readFileSync(join(raiz, "public", "logo.png")).toString("base64");
+const logo = readFileSync(join(raiz, "public", "logo-conexus-branco.png")).toString("base64");
 
 // ── Conversão Markdown → HTML (subconjunto usado no manual) ──────────────────
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
