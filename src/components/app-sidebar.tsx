@@ -250,10 +250,12 @@ export function AppSidebar() {
     <Sidebar collapsible="icon" variant="floating" className="border-r-0">
       <SidebarHeader className="p-0">
         <div className="flex h-10 items-center justify-center overflow-hidden px-2.5">
+          {/* O menu é escuro nos dois temas: sempre a versão de texto branco.
+              Recolhido, só cabe o símbolo. */}
           <img
-            src="/logo.png"
-            alt="Conexos — Gestão de Direitos Conexos"
-            className="h-full w-full object-contain"
+            src={collapsed ? "/logo-simbolo.png" : "/logo-conexus-branco.png"}
+            alt="Conexus — Gestão de Direitos Conexos"
+            className={collapsed ? "h-7 w-7 object-contain" : "h-8 w-full object-contain"}
           />
         </div>
       </SidebarHeader>
