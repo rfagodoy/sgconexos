@@ -56,7 +56,7 @@ Se a TI já publica sistemas assim (como no ambiente de QA), basta pedir a ela o
 
 | Informação | Exemplo | ✓ |
 |---|---|---|
-| Instalador | `sgconexos-setup-1.4.19.exe` | ☐ |
+| Instalador | `sgconexos-setup-1.4.21.exe` | ☐ |
 | Servidor do SQL Server | `SRVSQL01` ou `SRVSQL01\SQLEXPRESS` | ☐ |
 | Porta do SQL Server | `1433` | ☐ |
 | Login e senha do SQL | `sgconexos_app` / (senha) | ☐ |
@@ -70,16 +70,16 @@ Se a TI já publica sistemas assim (como no ambiente de QA), basta pedir a ela o
 
 ### 2.1 Conferir o instalador
 
-Copie o **`sgconexos-setup-1.4.19.exe`** para o servidor e confira que ele chegou íntegro. No PowerShell:
+Copie o **`sgconexos-setup-1.4.21.exe`** para o servidor e confira que ele chegou íntegro. No PowerShell:
 
 ```powershell
-Get-FileHash .\sgconexos-setup-1.4.19.exe -Algorithm SHA256
+Get-FileHash .\sgconexos-setup-1.4.21.exe -Algorithm SHA256
 ```
 
 O resultado precisa ser exatamente:
 
 ```
-AE40B2D7989C7A55307B6B650E5976F022D4B3173376A8442C5586F3C719B7A0
+141230936073A888AAEDCFF5B8F47D1FEF1424A009EEB6D35A63DF1605B57137
 ```
 
 Se for diferente, não execute: baixe o arquivo de novo.
@@ -110,7 +110,7 @@ Se houver **nginx no mesmo servidor**, ao final o instalador confere a configura
 
 ## 3. Primeiro acesso
 
-1. No próprio servidor, abra `http://localhost:3000`. Deve aparecer a tela de login, com a versão **1.4.19** no rodapé.
+1. No próprio servidor, abra `http://localhost:3000`. Deve aparecer a tela de login, com a versão **1.4.21** no rodapé.
 2. Entre com o usuário `admin` e a senha `admin123*`.
 3. O sistema pede uma **senha nova**. Escolha uma senha forte e guarde-a no cofre de senhas da empresa.
 
