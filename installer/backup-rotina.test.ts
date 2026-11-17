@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 // @ts-expect-error — módulo .mjs do instalador, sem declaração de tipos.
-import { semPermissaoDeConferir, vencidos } from "./backup-rotina.mjs";
+import { antigosDeAtualizacao, semPermissaoDeConferir, vencidos } from "./backup-rotina.mjs";
 
 const DIA = 24 * 3600 * 1000;
 const agora = Date.UTC(2026, 9, 15, 2, 0);
@@ -42,6 +42,60 @@ describe("retenção do backup diário", () => {
   it("o nome do banco é comparado sem caixa (o Windows não distingue)", () => {
     const r = vencidos([arq("SGConexos_diario_20260901_0200.BAK", 44)], "sgconexos", 14, agora);
     expect(r).toHaveLength(1);
+  });
+});
+
+describe("backups de antes da atualização (1.4.21)", () => {
+  const nomes = (r: Array<{ nome: string }>) => r.map((a) => a.nome).sort();
+
+  it("mantém sempre os 3 mais recentes, por mais velhos que sejam", () => {
+    const pasta = [
+      arq("sgconexos_antes_de_1.4.1_a.bak", 400),
+      arq("sgconexos_antes_de_1.4.2_b.bak", 300),
+      arq("sgconexos_antes_de_1.4.3_c.bak", 200),
+    ];
+    expect(antigosDeAtualizacao(pasta, "sgconexos", agora)).toEqual([]);
+  });
+
+  it("além dos 3 mais recentes, só sai o que tem mais de 90 dias", () => {
+    const pasta = [
+      arq("sgconexos_antes_de_1.4.1_a.bak", 400),
+      arq("sgconexos_antes_de_1.4.2_b.bak", 120),
+      arq("sgconexos_antes_de_1.4.3_c.bak", 80),
+      arq("sgconexos_antes_de_1.4.4_d.bak", 30),
+      arq("sgconexos_antes_de_1.4.5_e.bak", 10),
+      arq("sgconexos_antes_de_1.4.6_f.bak", 1),
+    ];
+    // d, e, f ficam por serem os 3 mais recentes; c fica por ter menos de 90 dias.
+    expect(nomes(antigosDeAtualizacao(pasta, "sgconexos", agora))).toEqual([
+      "sgconexos_antes_de_1.4.1_a.bak",
+      "sgconexos_antes_de_1.4.2_b.bak",
+    ]);
+  });
+
+  it("não toca nos diários, nos de outro banco nem nos do DBA", () => {
+    const pasta = [
+      arq("sgconexos_diario_20250101_0200.bak", 500),
+      arq("outrobanco_antes_de_1.0.0_x.bak", 500),
+      arq("sgconexos_completo_dba.bak", 500),
+      arq("sgconexos_antes_de_1.0.0_x.log", 500),
+      arq("sgconexos_antes_de_1.4.4_d.bak", 30),
+      arq("sgconexos_antes_de_1.4.5_e.bak", 10),
+      arq("sgconexos_antes_de_1.4.6_f.bak", 1),
+    ];
+    expect(antigosDeAtualizacao(pasta, "sgconexos", agora)).toEqual([]);
+  });
+
+  it("o nome do banco é comparado sem caixa", () => {
+    const pasta = [
+      arq("SGConexos_antes_de_1.4.0_z.BAK", 500),
+      arq("sgconexos_antes_de_1.4.4_d.bak", 30),
+      arq("sgconexos_antes_de_1.4.5_e.bak", 10),
+      arq("sgconexos_antes_de_1.4.6_f.bak", 1),
+    ];
+    expect(nomes(antigosDeAtualizacao(pasta, "sgconexos", agora))).toEqual([
+      "SGConexos_antes_de_1.4.0_z.BAK",
+    ]);
   });
 });
 

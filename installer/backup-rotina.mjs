@@ -124,6 +124,36 @@ export function vencidos(arquivos, banco, dias, agora = Date.now()) {
   );
 }
 
+/** Prefixo dos backups que o instalador faz antes de atualizar o banco. */
+export const prefixoAntesDe = (banco) => `${banco}_antes_de_`;
+
+/** Quantos backups de "antes da atualização" ficam sempre, por mais velhos que sejam. */
+export const ANTES_DE_MANTER = 3;
+/** Idade mínima, em dias, para um backup de "antes da atualização" poder sair. */
+export const ANTES_DE_DIAS = 90;
+
+/**
+ * Os backups de "antes da atualização" que já podem sair (1.4.21).
+ *
+ * O instalador gera um a cada atualização com mudança no banco, e nada os
+ * apagava: cada um tem o tamanho do banco inteiro, e o disco do SQL Server
+ * enchia em silêncio. A regra é conservadora de propósito, porque é o backup
+ * de que se precisa quando uma atualização dá errado: os `ANTES_DE_MANTER`
+ * mais recentes ficam SEMPRE, e os demais só saem com mais de `ANTES_DE_DIAS`
+ * dias. Pura, como `vencidos`.
+ */
+export function antigosDeAtualizacao(arquivos, banco, agora = Date.now()) {
+  const limite = agora - ANTES_DE_DIAS * 24 * 3600 * 1000;
+  const prefixo = prefixoAntesDe(banco).toLowerCase();
+  return arquivos
+    .filter(
+      (a) => a.nome.toLowerCase().startsWith(prefixo) && a.nome.toLowerCase().endsWith(".bak"),
+    )
+    .sort((a, b) => b.modificado - a.modificado)
+    .slice(ANTES_DE_MANTER)
+    .filter((a) => a.modificado < limite);
+}
+
 /**
  * A causa de verdade. O SQL Server termina com "BACKUP DATABASE is terminating
  * abnormally", e o motivo (pasta que não existe, sem permissão, disco cheio)
@@ -246,6 +276,11 @@ async function main() {
       for (const a of vencidos(arquivos, banco, dias)) {
         unlinkSync(join(pasta, a.nome));
         log("info", "backup.apagado", { arquivo: a.nome });
+      }
+      // Os de "antes da atualização": ver `antigosDeAtualizacao`.
+      for (const a of antigosDeAtualizacao(arquivos, banco)) {
+        unlinkSync(join(pasta, a.nome));
+        log("info", "backup.apagado", { arquivo: a.nome, tipo: "antes da atualização" });
       }
     } else {
       log("aviso", "backup.retencao_pulada", {

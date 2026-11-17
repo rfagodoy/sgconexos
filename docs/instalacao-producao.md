@@ -1,6 +1,6 @@
 # Instalação em Produção — Sistema de Gestão de Conexos
 
-> Versão do sistema: **1.4.19**. Público: equipe de TI do cliente, com acesso de Administrador ao servidor.
+> Versão do sistema: **1.4.21**. Público: equipe de TI do cliente, com acesso de Administrador ao servidor.
 
 ## Resumo
 
@@ -14,7 +14,7 @@ Com os pré-requisitos da seção 1 prontos, são três passos:
 | 2 | Entrar com o `admin` e trocar a senha | 3 | 5 min |
 | 3 | Cadastrar os usuários e fazer a conferência final | 4 e 5 | 20 min |
 
-Os **anexos** só são necessários quando algo da seção 1 ainda não existe no ambiente: banco a preparar pelo DBA (Anexo A), HTTPS a publicar pelo IIS (Anexo B) ou pelo nginx (Anexo C), e login com a conta Microsoft (Anexo D).
+Os **anexos** só são necessários quando algo da seção 1 ainda não existe no ambiente: banco a preparar pelo DBA (Anexo A), HTTPS a publicar pelo IIS (Anexo B) ou pelo nginx (Anexo C), e login com a conta Microsoft (Anexo D). O Anexo E traz o roteiro de restauração de backup.
 
 ---
 
@@ -137,7 +137,7 @@ Libere o sistema para os usuários só com todos os itens marcados.
 - [ ] A tela **Conexos** abre, e uma nova aba de trabalho (Ctrl+clique num item do menu) **não** abre em branco.
 - [ ] Uma importação de planilha de teste conclui sem erro 413 ou 504.
 - [ ] O backup funciona: no Agendador de Tarefas, clique com o botão direito em **SGConexos › Backup diario › Executar** e confira `C:\Program Files\SGConexos\logs\backup-AAAA-MM.log`.
-- [ ] O DBA **restaurou um backup** num banco separado e conseguiu abri-lo. Backup que nunca foi restaurado não é garantia.
+- [ ] O DBA **restaurou um backup** num banco separado e conseguiu abri-lo (Anexo E.2). Backup que nunca foi restaurado não é garantia.
 
 ---
 
@@ -151,11 +151,11 @@ Libere o sistema para os usuários só com todos os itens marcados.
 | Parar / iniciar | `net stop SGConexos` / `net start SGConexos` (PowerShell como Administrador) |
 | Logs | `C:\Program Files\SGConexos\logs\`: comece pelo `sgconexos-AAAA-MM-DD.log` |
 | Erros vistos pelo sistema | **Administração › Erros** |
-| Backup | Diário às **02:00**, guarda os **14 últimos dias**, na pasta de backup do SQL Server. Para mudar os dias, altere `SG_BACKUP_DIAS` no `.env` |
+| Backup | Diário às **02:00**, guarda os **14 últimos dias**, na pasta de backup do SQL Server. Para mudar os dias, altere `SG_BACKUP_DIAS` no `.env`. Para restaurar, veja o Anexo E |
 
 - **Não pare o serviço durante uma importação.** Se uma importação for interrompida, use o **Desfazer** da carga na tela de Auditoria, em vez de importar de novo.
 - Faça um backup manual antes de importações muito grandes.
-- Acompanhe o espaço em disco do SQL Server (banco + 14 dias de backup).
+- Acompanhe o espaço em disco do SQL Server (banco + 14 dias de backup + os backups de antes das atualizações).
 - Renove o certificado e, se usar o login Microsoft, o segredo do Entra ID antes do vencimento.
 
 ### 6.2 Atualizar para uma nova versão
@@ -322,6 +322,81 @@ Com o `admin`, abra **Administração › Configurações**, quadro **Login pela
 | **AADSTS7000215** | Foi colado o "ID do segredo" no lugar do **Valor**, ou o segredo venceu |
 | "A conta ... não está cadastrada neste sistema" | Cadastre a pessoa com o Login de rede igual à conta Microsoft completa |
 | Ninguém consegue entrar pela conta Microsoft | Entre com o `admin`, pelo link **Entrar com a conta de administração do sistema**, e corrija ou desligue o login da empresa |
+
+---
+
+## Anexo E — Restaurar um backup (DBA)
+
+Use este roteiro para o teste de restauração da seção 5 e para uma restauração de verdade. Os comandos rodam no SQL Server Management Studio, com um login de administrador do SQL Server.
+
+### E.1 Onde estão os backups
+
+Na pasta de backup da instância do SQL Server, **no servidor do banco**:
+
+```sql
+SELECT SERVERPROPERTY('InstanceDefaultBackupPath');
+```
+
+| Arquivo | O que é | Quanto tempo fica |
+|---|---|---|
+| `<banco>_diario_AAAAMMDD_HHMM.bak` | Backup diário das 02:00 | 14 dias (`SG_BACKUP_DIAS`) |
+| `<banco>_antes_de_<versão>_<data>.bak` | Feito pelo instalador antes de uma atualização que altera o banco | Os 3 mais recentes ficam sempre; os demais saem com mais de 90 dias |
+
+A limpeza só acontece quando a pasta de backup é visível do servidor do sistema. Com o SQL Server em outra máquina, os arquivos antigos precisam ser apagados por lá.
+
+### E.2 Teste: restaurar num banco separado
+
+Não mexe no banco em uso. Primeiro veja os nomes lógicos dos arquivos dentro do backup:
+
+```sql
+RESTORE FILELISTONLY FROM DISK = N'D:\Backup\sgconexos_diario_20261117_0200.bak';
+```
+
+A coluna `LogicalName` traz dois nomes, o dos dados e o do log (em geral `sgconexos` e `sgconexos_log`). Use-os no comando seguinte, com caminhos novos para os arquivos:
+
+```sql
+RESTORE DATABASE sgconexos_teste
+   FROM DISK = N'D:\Backup\sgconexos_diario_20261117_0200.bak'
+   WITH MOVE N'sgconexos'     TO N'D:\Dados\sgconexos_teste.mdf',
+        MOVE N'sgconexos_log' TO N'D:\Dados\sgconexos_teste_log.ldf',
+        RECOVERY;
+
+SELECT COUNT(*) AS conexos FROM sgconexos_teste.dbo.conexos;
+SELECT MAX(nome) AS ultima_migracao FROM sgconexos_teste.dbo.schema_migrations;
+```
+
+Se as duas consultas respondem, o backup está bom. Apague o banco de teste:
+
+```sql
+DROP DATABASE sgconexos_teste;
+```
+
+### E.3 Restauração de verdade
+
+Tudo o que foi gravado depois do backup escolhido se perde. Avise os usuários antes.
+
+1. No servidor do sistema, pare o serviço: `net stop SGConexos`.
+2. No SQL Server:
+
+```sql
+ALTER DATABASE sgconexos SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+RESTORE DATABASE sgconexos
+   FROM DISK = N'D:\Backup\sgconexos_diario_20261117_0200.bak'
+   WITH REPLACE, RECOVERY;
+ALTER DATABASE sgconexos SET MULTI_USER;
+```
+
+3. Se o backup veio de **outro servidor** SQL, religue o usuário do banco ao login:
+
+```sql
+USE sgconexos;
+ALTER USER sgconexos_app WITH LOGIN = sgconexos_app;
+```
+
+4. Inicie o serviço: `net start SGConexos`.
+5. Abra `/health` no endereço do sistema, entre e abra a tela de Conexos.
+
+**Backup de versão mais antiga que o sistema instalado** (por exemplo, o `antes_de_`): depois do passo 3, execute de novo o instalador da versão atual em **Atualizar a instalação existente**. Ele aplica as atualizações de banco que faltam. O caminho contrário, um banco mais novo que o sistema instalado, não é suportado: instale a versão correspondente do sistema.
 
 ---
 
