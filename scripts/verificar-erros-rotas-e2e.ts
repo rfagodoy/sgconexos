@@ -58,7 +58,7 @@ async function main() {
   const inteiro = Buffer.from(await wb.xlsx.writeBuffer());
   const cortado = [...inteiro.subarray(0, Math.floor(inteiro.length / 2))];
 
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "msedge" });
   try {
     const page = await (await browser.newContext()).newPage();
     await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 120_000 });

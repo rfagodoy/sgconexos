@@ -61,7 +61,7 @@ async function semear() {
   );
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: "msedge" });
 try {
   await semear();
   const ctx = await browser.newContext();

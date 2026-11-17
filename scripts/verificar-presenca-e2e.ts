@@ -131,7 +131,7 @@ type EstadoResp = {
 const PRES = "/src/lib/conexos/presenca-actions.ts";
 const ACT = "/src/lib/conexos/actions.ts";
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: "msedge" });
 try {
   await semear();
 

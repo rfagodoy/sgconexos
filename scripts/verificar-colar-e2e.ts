@@ -258,7 +258,7 @@ async function varrer(page: Page, tela: string, pularBuscaGlobal = false) {
 
 conferirLeitorDeData();
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: "msedge" });
 try {
   await semear();
   // `locale` pt-BR porque é como o cliente roda, e o campo numérico decide pela

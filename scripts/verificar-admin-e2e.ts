@@ -41,7 +41,7 @@ async function semear() {
   return perfil.id;
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: "msedge" });
 let perfilId = "";
 try {
   perfilId = await semear();

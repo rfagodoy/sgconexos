@@ -371,7 +371,7 @@ async function main() {
   const deTeste = (g: string[]) => rotulosTeste.filter((r) => g.includes(r)).length;
   const VISAO_A = `e2e visão da Ana ${Date.now() % 100000}`;
 
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "msedge" });
   const nova = async (i: number) => {
     const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
     const p = await entrar(ctx, USUARIOS[i].login, USUARIOS[i].senha);

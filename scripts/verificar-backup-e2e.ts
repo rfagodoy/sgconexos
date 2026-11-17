@@ -140,7 +140,7 @@ async function main() {
      values (@p0, 'E2E Backup', @p1, @p2, @p3, 'system-admin', 1, 0, 0, @p4, @p4)`,
     [nanoid(), `${LOGIN}@local`, LOGIN, await bcrypt.hash(SENHA, 12), new Date()],
   );
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "msedge" });
   try {
     const page = await (await browser.newContext()).newPage();
     await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 120_000 });

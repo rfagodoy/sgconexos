@@ -18,7 +18,7 @@
 
 #define AppName "SGConexos"
 #define AppNomeLongo "Sistema de Gestao de Conexos"
-#define AppVersion "1.4.21"
+#define AppVersion "1.4.22"
 #define AppPublisher "Record"
 #define ServiceName "SGConexos"
 
@@ -1559,6 +1559,8 @@ begin
   S := S + 'HEAP_MB=8192' + #13#10;
   S := S + '# Dias de backup diario guardados (tarefa "SGConexos\Backup diario").' + #13#10 +
            'SG_BACKUP_DIAS=14' + #13#10;
+  S := S + '# Dias de log diario guardados em logs\ (0 = nao apagar).' + #13#10 +
+           'SG_LOG_DIAS=90' + #13#10;
   if Trim(PagSmtp.Values[0]) <> '' then
     S := S + #13#10 +
          'SMTP_HOST=' + Trim(PagSmtp.Values[0]) + #13#10 +

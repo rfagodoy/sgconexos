@@ -39,3 +39,8 @@ server-out.txt
 server-err.txt
 # Saída do servidor de PRD rodando destacado (start-server.mjs)
 prd-server.log*
+
+# PDFs gerados (notas de versão, instalação): saem de scripts/gerar-pdf-manual.mjs
+# e vão anexados à release no GitHub, não para o repositório (1.4.22).
+docs/*.pdf
+installer/manual/*.pdf

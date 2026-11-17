@@ -96,7 +96,7 @@ const esperar = (page: Page, ms: number) => page.waitForTimeout(ms);
 
 async function main() {
   await semear();
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "msedge" });
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 800 } });
   const page = await ctx.newPage();
   page.on("pageerror", (e) => console.log("  [erro na página]", e.message));

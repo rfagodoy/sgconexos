@@ -5,7 +5,7 @@ reexibições e o cálculo do RF007 sobre centenas de milhares de conexos.
 
 ## Como subir
 
-Requisitos: Node 20+ e Microsoft SQL Server 2016+.
+Requisitos: Node 22.12 ou mais novo (o instalador leva o 24 para o cliente) e Microsoft SQL Server 2016+.
 
 ```bash
 cp .env.example .env          # preencha a conexão com o SQL Server
@@ -84,4 +84,5 @@ Cada um explica no cabeçalho o que garante e por quê.
 ## Documentação
 
 `docs/` traz o documento de instalação em produção
-(`docs/instalacao-producao.md`) e as notas de cada versão.
+(`docs/instalacao-producao.md`) e as notas de cada versão. Os PDFs dos dois
+saem de `scripts/gerar-pdf-manual.mjs` e ficam anexados à release de cada versão.

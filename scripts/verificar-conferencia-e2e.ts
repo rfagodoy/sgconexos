@@ -118,7 +118,7 @@ async function main() {
   await montarPlanilhaSharepoint(renomeada, { renomear: { "D.C. Original": "Valor DC original" } });
   const plantado = await montarPlanilhaSharepoint(normal);
 
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "msedge" });
   try {
     // ── Sem a permissão ─────────────────────────────────────────────────────
     console.log("\nPermissão");

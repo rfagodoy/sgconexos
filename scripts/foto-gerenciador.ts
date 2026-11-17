@@ -38,7 +38,7 @@ await execute(
   ],
 );
 
-const navegador = await chromium.launch();
+const navegador = await chromium.launch({ channel: "msedge" });
 try {
   // A tela do cliente é um notebook 1366×768 com zoom de 125% — o que sobra
   // são ~1093×614 px de CSS. Foi ali que o gerenciador vazou para fora do

@@ -167,7 +167,7 @@ async function main() {
   const torta = await planilhaTorta();
   const boa = await planilhaBoa();
 
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "msedge" });
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
   page.on("pageerror", (e) => console.log("  [erro na página]", e.message));
