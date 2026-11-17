@@ -57,12 +57,69 @@ export const SQL_RETOMAR_TRAVA = `update conexos_import
          where id <> @p0 and ${TRAVA_VIVA})`;
 
 /**
- * Cancelar (@p0 = carga, @p1 = login): só a PRÓPRIA carga, e só antes de
- * aplicar. APLICANDO/ERRO_APLICACAO ficam de fora: apagar a linha soltaria a
- * trava que protege dado possivelmente parcial.
+ * Cancelar, passo 1 (@p0 = carga, @p1 = login): MARCA a carga como em
+ * cancelamento e solta a trava, numa instrução só. Só a PRÓPRIA carga, e só
+ * antes de aplicar. APLICANDO/ERRO_APLICACAO ficam de fora: soltar a trava
+ * deles desprotegeria dado possivelmente parcial.
+ *
+ * Até a 1.4.23 o cancelamento era um DELETE do cabeçalho, e a cascata apagava
+ * de uma vez as linhas de trabalho — centenas de milhares numa carga grande,
+ * num comando só, segurando as tabelas e inflando o log. Agora as linhas saem
+ * em lotes (`cancelarCarga`), e para isso a carga precisa de um estado em que
+ * ela JÁ não pode ser aplicada nem retomada mas AINDA existe: `CANCELANDO`.
+ * Aplicar e retomar exigem `PRONTA`, então quem chega aqui primeiro vence.
  */
-export const SQL_CANCELAR_CARGA = `delete from conexos_import
+export const SQL_MARCAR_CANCELAMENTO = `update conexos_import
+    set status = 'CANCELANDO', trava_ate = null
   where id = @p0 and usuario = @p1 and status in ('LENDO', 'PRONTA', 'ERRO')`;
+
+/** Cancelamentos que ESTE processo está terminando: a varredura não mexe neles. */
+const cancelando = new Set<string>();
+
+/** Passo 2: apaga as linhas de trabalho em lotes e, por fim, o cabeçalho. */
+export async function terminarCancelamento(importId: string): Promise<void> {
+  if (cancelando.has(importId)) return;
+  cancelando.add(importId);
+  try {
+    const { apagarStagingDaCarga } = await import("./import-desfazer");
+    await apagarStagingDaCarga(importId);
+    // Só o que continua marcado: é a mesma guarda do passo 1, vista de cá.
+    await execute(`delete from conexos_import where id = @p0 and status = 'CANCELANDO'`, [
+      importId,
+    ]);
+  } finally {
+    cancelando.delete(importId);
+  }
+}
+
+/**
+ * Cancela a carga de `login`. `false` = não havia o que cancelar (não é dele,
+ * já foi aplicada ou está aplicando).
+ */
+export async function cancelarCarga(importId: string, login: string): Promise<boolean> {
+  const marcou = await execute(SQL_MARCAR_CANCELAMENTO, [importId, login]);
+  if (!marcou) return false;
+  await terminarCancelamento(importId);
+  return true;
+}
+
+/**
+ * Cancelamentos que um processo anterior deixou pela metade (o serviço parou
+ * entre o passo 1 e o fim do passo 2): termina. A carga já estava sem trava e
+ * sem poder ser aplicada; sobravam as linhas de trabalho ocupando o banco.
+ */
+export async function terminarCancelamentosPendentes(): Promise<number> {
+  const pendentes = await query<{ id: string }>(
+    `select id from conexos_import where status = 'CANCELANDO'`,
+  );
+  let n = 0;
+  for (const p of pendentes) {
+    if (cancelando.has(p.id)) continue;
+    await terminarCancelamento(p.id);
+    n++;
+  }
+  return n;
+}
 
 export interface EstadoImportacao {
   /** Há uma importação em andamento agora? */
@@ -452,7 +509,8 @@ export async function receberPlanilha(
       // segurar o sistema por causa de uma planilha fora do formato seria
       // castigo sem motivo.
       await execute(
-        `update conexos_import set status = 'ERRO', mensagem = @p1, trava_ate = null where id = @p0`,
+        `update conexos_import set status = 'ERRO', mensagem = @p1, trava_ate = null
+          where id = @p0 and status <> 'CANCELANDO'`,
         [importId, r.erro.slice(0, 400)],
       );
       await avisarImportacaoMudou();
@@ -485,16 +543,21 @@ export async function receberPlanilha(
     // aplicação, só até 25 MB e só se a aba continuasse aberta. Ela passa
     // para a Auditoria quando a aplicação começa (`aplicarImportacao`).
     await guardarPlanilhaDaCarga(importId, bytes);
-    await execute(
+    // Só de LENDO (1.4.24): se a pessoa cancelou enquanto a leitura corria, a
+    // carga está em CANCELANDO, com as linhas saindo em lotes. Voltá-la a
+    // PRONTA deixaria uma carga pela metade pronta para aplicar.
+    const ficouPronta = await execute(
       `update conexos_import set status = 'PRONTA', leitura_ms = @p1, andamento = null
-          where id = @p0`,
+          where id = @p0 and status = 'LENDO'`,
       [importId, Date.now() - tLeitura],
     );
+    if (!ficouPronta) throw new ErroHttp(409, "A importação foi cancelada.");
     return await montarResumo(importId);
   } catch (err) {
     // Idem: a leitura estourou, nada foi gravado, a trava sai junto.
     await execute(
-      `update conexos_import set status = 'ERRO', mensagem = @p1, trava_ate = null where id = @p0`,
+      `update conexos_import set status = 'ERRO', mensagem = @p1, trava_ate = null
+        where id = @p0 and status <> 'CANCELANDO'`,
       [importId, mensagemDoErro(err).slice(0, 400)],
     );
     await avisarImportacaoMudou();
@@ -1273,11 +1336,13 @@ export const cancelarImportacao = createServerFn({ method: "POST" })
   .validator(z.object({ importId: z.string() }))
   .handler(async ({ data }): Promise<{ ok: boolean }> => {
     const s = await exigirPermissao("conexos.importar");
-    // As linhas e pendências saem por ON DELETE CASCADE.
-    const n = await execute(SQL_CANCELAR_CARGA, [data.importId, s.login]);
-    // A linha sumiu, e com ela a trava. Avisa quem estava esperando.
-    if (n > 0) await avisarImportacaoMudou();
-    return { ok: n > 0 };
+    // Marca e solta a trava; avisa quem estava esperando; e só então apaga as
+    // linhas de trabalho, em lotes (1.4.24, ver `SQL_MARCAR_CANCELAMENTO`).
+    const marcou = await execute(SQL_MARCAR_CANCELAMENTO, [data.importId, s.login]);
+    if (!marcou) return { ok: false };
+    await avisarImportacaoMudou();
+    await terminarCancelamento(data.importId);
+    return { ok: true };
   });
 
 export interface PlanilhaDeInconsistencias {

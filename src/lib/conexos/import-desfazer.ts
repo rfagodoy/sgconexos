@@ -140,7 +140,11 @@ const LOTE_APAGAR = 20_000;
  * tamanho de tudo. O laço roda no servidor e cada lote é autocommit. `tabela`
  * e `cond` são texto deste arquivo, nunca entrada de usuário.
  */
-async function apagarEmLotes(tabela: string, cond: string, importId: string): Promise<number> {
+export async function apagarEmLotes(
+  tabela: string,
+  cond: string,
+  importId: string,
+): Promise<number> {
   const [r] = await query<{ total: number }>(
     `declare @n int = 1, @total bigint = 0;
      while @n > 0
@@ -153,6 +157,18 @@ async function apagarEmLotes(tabela: string, cond: string, importId: string): Pr
     [importId],
   );
   return Number(r?.total ?? 0);
+}
+
+/**
+ * As linhas de trabalho de uma carga (staging), em lotes. O cabeçalho
+ * (`conexos_import`) fica para quem chama: a FK em cascata levaria tudo junto,
+ * mas num DELETE só. O mapa é o último porque o desfazer ainda o consulta
+ * enquanto apaga o que a carga criou. O que sobrar — a planilha guardada, uma
+ * linha que chegou no meio — sai com o cabeçalho, pela cascata.
+ */
+export async function apagarStagingDaCarga(importId: string): Promise<void> {
+  for (const t of ["conexos_import_linhas", "conexos_import_pendencias", "conexos_import_mapa"])
+    await apagarEmLotes(t, "import_id = @p0", importId);
 }
 
 export async function desfazerImportacaoCompleta(importId: string): Promise<ResultadoDesfazer> {
@@ -189,8 +205,7 @@ export async function desfazerImportacaoCompleta(importId: string): Promise<Resu
   // tudo junto, mas num DELETE só (ver `apagarEmLotes`). O mapa é o último dos
   // filhos porque os passos acima ainda o consultavam. O rastro de ALTERAÇÕES
   // não vai com o cabeçalho: `conexos_import_alteracoes` é sem FK de propósito.
-  for (const t of ["conexos_import_linhas", "conexos_import_pendencias", "conexos_import_mapa"])
-    await apagarEmLotes(t, "import_id = @p0", importId);
+  await apagarStagingDaCarga(importId);
   await execute(`delete from conexos_import where id = @p0`, [importId]);
 
   // 3. Recálculo, só do que usa um registro que acabou de ser restaurado. O
