@@ -8,7 +8,7 @@ import {
   mkdirSync,
   renameSync,
 } from "fs";
-import { join, extname } from "path";
+import { join, extname, resolve, sep } from "path";
 import { fileURLToPath } from "url";
 import { gzip } from "zlib";
 import { Readable } from "stream";
@@ -112,7 +112,7 @@ try {
 
 const { default: server } = await import("./dist/server/server.js");
 
-const STATIC_DIR = join(__dirname, "dist/client");
+const STATIC_DIR = resolve(__dirname, "dist/client");
 
 const MIME = {
   ".js": "application/javascript",
@@ -201,9 +201,14 @@ const servidorHttp = http
       return;
     }
 
-    // Serve arquivos estáticos de dist/client/
-    const filePath = join(STATIC_DIR, urlPath);
-    if (existsSync(filePath) && statSync(filePath).isFile()) {
+    // Serve arquivos estáticos de dist/client/ — e SÓ de lá (1.4.21). O caminho
+    // vem do navegador: com "/../../.env" (ou "\..\" no Windows) o `join`
+    // subia para a pasta da instalação e entregava o .env, com a senha do
+    // banco. `resolve` desfaz os ".." e a comparação recusa o que sair da pasta;
+    // o que é recusado segue para a aplicação, que responde 404.
+    const filePath = resolve(STATIC_DIR, "." + urlPath);
+    const dentroDaPasta = filePath.startsWith(STATIC_DIR + sep);
+    if (dentroDaPasta && existsSync(filePath) && statSync(filePath).isFile()) {
       const ext = extname(filePath);
       res.setHeader("Content-Type", MIME[ext] || "application/octet-stream");
       // Só os arquivos de /assets/ têm hash no nome (gerados pelo Vite): esses
