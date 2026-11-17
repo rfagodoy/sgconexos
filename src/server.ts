@@ -157,6 +157,11 @@ export default {
     void import("./db/versao-do-banco")
       .then((m) => m.avisarSeBancoMaisNovo())
       .catch((e) => avisar("banco.versao_nao_conferida", e));
+    // Segredos de SSO e de e-mail ainda em texto puro no banco (1.4.23): cifra,
+    // uma vez por processo, quando há chave no .env.
+    void import("./lib/segredos")
+      .then((m) => m.cifrarSegredosGravados())
+      .catch((e) => avisar("segredos.cifragem_falhou", e));
     // Carga que caiu no meio e ainda segura a trava (1.4.3): o sistema a
     // desfaz e libera a importação. No máximo uma varredura por minuto.
     void import("./lib/conexos/import-recuperacao")

@@ -77,7 +77,13 @@ export async function lerSsoConfig(): Promise<SsoConfig> {
     [SYSTEM_ID, SSO_KEY],
   );
   if (!row) return { ...SSO_PADRAO };
-  return { ...SSO_PADRAO, ...(JSON.parse(row.value) as Partial<SsoConfig>) };
+  const cfg = { ...SSO_PADRAO, ...(JSON.parse(row.value) as Partial<SsoConfig>) };
+  // O segredo fica cifrado no banco (1.4.23, ver `segredos.ts`).
+  const { revelar, avisarSegredoIlegivel } = await import("@/lib/segredos");
+  cfg.clientSecret = revelar(cfg.clientSecret, (motivo) =>
+    avisarSegredoIlegivel("o segredo do login pela conta da empresa", motivo),
+  );
+  return cfg;
 }
 
 /**

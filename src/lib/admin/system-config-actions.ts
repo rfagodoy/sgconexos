@@ -23,7 +23,14 @@ async function fetchSmtpConfigFromDb(): Promise<SmtpConfig | null> {
     `SELECT value FROM user_preferences WHERE user_id = @p0 AND [key] = @p1`,
     [SYSTEM_ID, SMTP_KEY],
   );
-  return row ? (JSON.parse(row.value) as SmtpConfig) : null;
+  if (!row) return null;
+  const cfg = JSON.parse(row.value) as SmtpConfig;
+  // A senha fica cifrada no banco (1.4.23, ver `segredos.ts`).
+  const { revelar, avisarSegredoIlegivel } = await import("@/lib/segredos");
+  cfg.pass = revelar(cfg.pass, (motivo) =>
+    avisarSegredoIlegivel("a senha do servidor de e-mail", motivo),
+  );
+  return cfg;
 }
 
 // ─── Server functions públicas ────────────────────────────────────────────────
@@ -67,7 +74,8 @@ export const saveSmtpConfig = createServerFn({ method: "POST" })
 
     // Upsert por id: atualiza; se nenhuma linha foi afetada, insere.
     // `value` é NVARCHAR(MAX) → JSON serializado da config SMTP.
-    const value = JSON.stringify(finalData);
+    const { proteger } = await import("@/lib/segredos");
+    const value = JSON.stringify({ ...finalData, pass: proteger(finalData.pass) });
     const updatedAt = new Date();
     await execute(
       `UPDATE user_preferences SET value = @p1, updated_at = @p2 WHERE id = @p0;

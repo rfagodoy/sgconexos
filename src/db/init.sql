@@ -561,7 +561,7 @@ CREATE TABLE conexos_colunas_rotulo (
    ou excluir um usuário derruba a sessão na hora. Ver migrations/010-sessoes.sql. */
 
 CREATE TABLE sessions (
-  token     NVARCHAR(88)   NOT NULL CONSTRAINT pk_sessions PRIMARY KEY,  -- 64 bytes base64url
+  token     NVARCHAR(88)   NOT NULL CONSTRAINT pk_sessions PRIMARY KEY,  -- SHA-256 do token, em hex (migrations/051)
   user_id   NVARCHAR(150)  NOT NULL,
   criado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_sessions_criado DEFAULT SYSDATETIMEOFFSET(),
   expira_em DATETIMEOFFSET NOT NULL,

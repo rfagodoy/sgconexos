@@ -22,7 +22,8 @@
  *
  * A conexão vem das variáveis SQLSERVER_* (do .env ao lado, ou já no ambiente).
  */
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, appendFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
@@ -46,6 +47,46 @@ function carregarEnv() {
       if (!(k in process.env)) process.env[k] = v;
     }
     break;
+  }
+}
+
+/**
+ * A chave que cifra os segredos de SSO e de e-mail gravados no banco (1.4.23).
+ *
+ * Gerada aqui, uma vez, e acrescentada ao `.env` DA INSTALACAO: o sistema a lê
+ * de `SG_CHAVE_SEGREDOS` (ver src/lib/segredos.ts). Só quando o `.env` está ao
+ * lado deste script, que e o arranjo da instalacao — rodando de dentro do
+ * repositorio, o `.env` de desenvolvimento nao e tocado.
+ *
+ * Nunca substitui uma chave que ja existe: os segredos gravados so abrem com
+ * a chave que os cifrou. Falhar aqui nao interrompe a instalacao: sem chave, o
+ * sistema continua gravando os segredos como antes.
+ */
+function garantirChaveDosSegredos(arquivoEnv = join(aqui, ".env")) {
+  try {
+    if (!existsSync(arquivoEnv)) return "sem-env";
+    const atual = readFileSync(arquivoEnv, "utf8");
+    if (/^\s*SG_CHAVE_SEGREDOS\s*=\s*\S/m.test(atual)) return "ja-existe";
+    const chave = randomBytes(32).toString("hex");
+    const quebra = atual.includes("\r\n") ? "\r\n" : "\n";
+    appendFileSync(
+      arquivoEnv,
+      (atual.endsWith("\n") ? "" : quebra) +
+        quebra +
+        "# Chave que cifra os segredos de SSO e de e-mail gravados no banco." +
+        quebra +
+        "# Gerada na instalacao. NAO altere nem apague: sem ela os segredos" +
+        quebra +
+        "# precisam ser informados de novo em Administracao > Configuracoes." +
+        quebra +
+        `SG_CHAVE_SEGREDOS=${chave}` +
+        quebra,
+    );
+    process.env.SG_CHAVE_SEGREDOS = chave;
+    return "gerada";
+  } catch (e) {
+    console.log(`· chave dos segredos NAO gerada (${e?.message || e}); o sistema segue sem cifrar`);
+    return "falhou";
   }
 }
 
@@ -86,6 +127,8 @@ function conexao(database) {
 
 async function main() {
   carregarEnv();
+  if (garantirChaveDosSegredos() === "gerada")
+    console.log("✓ chave dos segredos gerada no .env (SG_CHAVE_SEGREDOS)");
   const dbName = process.env.SQLSERVER_DATABASE;
   if (!dbName) throw new Error("SQLSERVER_DATABASE não definida (verifique o .env).");
   const dir = localBanco();

@@ -75,6 +75,13 @@ export const sendWelcomeEmail = createServerFn({ method: "POST" })
       ["system", "smtp"],
     );
     const dbCfg = row ? (JSON.parse(row.value) as SmtpCfg) : null;
+    if (dbCfg) {
+      // A senha fica cifrada no banco (1.4.23, ver `segredos.ts`).
+      const { revelar, avisarSegredoIlegivel } = await import("@/lib/segredos");
+      dbCfg.pass = revelar(dbCfg.pass, (motivo) =>
+        avisarSegredoIlegivel("a senha do servidor de e-mail", motivo),
+      );
+    }
     const host = dbCfg?.host ?? process.env.SMTP_HOST;
     const port = dbCfg?.port ?? Number(process.env.SMTP_PORT ?? 587);
     const secure = dbCfg?.secure ?? process.env.SMTP_SECURE === "true";

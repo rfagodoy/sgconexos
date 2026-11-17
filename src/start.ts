@@ -32,20 +32,27 @@ const registroDeErros = createMiddleware({ type: "function" }).server(
     try {
       return await next();
     } catch (error) {
-      const { erroEsperado, registrarErro } = await import("./lib/log");
-      if (!erroEsperado(error)) {
+      const { erroEsperado, registrarErro, mensagemGenerica, novaReferencia } =
+        await import("./lib/log");
+      const inesperado = !erroEsperado(error);
+      const referencia = novaReferencia();
+      if (inesperado) {
         const { sessaoAtual } = await import("./lib/auth/sessao");
         const sessao = await sessaoAtual().catch(() => null);
         const arquivo = serverFnMeta.filename.replace(/^src\//, "");
         await registrarErro(`${arquivo} › ${serverFnMeta.name}`, error, {
           usuario: sessao?.login ?? null,
+          contexto: { referencia },
         });
       }
       // Banco sem espaço (1.4.1): a tela recebe a explicação em português, e
       // não o texto do SQL Server. O registro acima ficou com o original.
-      const { explicarErroDoBanco } = await import("./db/erros-banco");
-      const explicacao = explicarErroDoBanco(error);
+      const { explicarErroDoBanco, explicarRecusaDoBanco } = await import("./db/erros-banco");
+      const explicacao = explicarErroDoBanco(error) ?? explicarRecusaDoBanco(error);
       if (explicacao) throw new Error(explicacao, { cause: error });
+      // O resto do inesperado (1.4.23): a tela recebe uma frase genérica com a
+      // referência do registro, e não o texto do erro — ver `ERRO_GENERICO`.
+      if (inesperado) throw new Error(mensagemGenerica(referencia));
       throw error;
     }
   },

@@ -22,7 +22,7 @@ import {
   getRequestProtocol,
   setResponseStatus,
 } from "@tanstack/react-start/server";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { query, queryOne, execute } from "@/db/client";
 import type { Permissao } from "./permission-types";
 import { ehPermissaoDeGravacao, textoRecusaSomenteConsulta } from "./somente-consulta-regra";
@@ -71,6 +71,19 @@ export class ErroHttp extends Error {
 }
 
 /**
+ * O que fica gravado em `sessions.token` (1.4.23): o SHA-256 do token, em
+ * hexadecimal. O token em si só existe no cookie do navegador. Antes ficava
+ * gravado como veio: quem lesse a tabela — num backup, por exemplo — podia
+ * usar qualquer sessão aberta como se fosse a pessoa. O token tem 64 bytes
+ * aleatórios, então um hash simples basta: não há o que adivinhar.
+ *
+ * A migração 051 converteu as sessões que estavam abertas com a mesma conta.
+ */
+export function hashDoToken(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+/**
  * Cria a sessão e devolve o cookie ao navegador.
  *
  * `Secure` só entra em HTTPS: o sistema roda on-premise e pode ser servido em
@@ -85,7 +98,7 @@ export async function criarSessao(userId: string): Promise<void> {
   const expira = new Date(Date.now() + DURACAO_MS);
 
   await execute(`insert into sessions (token, user_id, expira_em) values (@p0, @p1, @p2)`, [
-    token,
+    hashDoToken(token),
     userId,
     expira,
   ]);
@@ -142,7 +155,7 @@ export async function sessaoPorToken(token: string | undefined | null): Promise<
       where s.token = @p0
         and s.expira_em > sysdatetimeoffset()
         and u.active = 1`,
-    [token],
+    [hashDoToken(token)],
   );
   if (!row) return null;
 
@@ -167,7 +180,7 @@ export async function sessaoPorToken(token: string | undefined | null): Promise<
 /** Apaga a sessão desta requisição (logout). */
 export async function encerrarSessao(): Promise<void> {
   const token = getCookie(COOKIE);
-  if (token) await execute(`delete from sessions where token = @p0`, [token]);
+  if (token) await execute(`delete from sessions where token = @p0`, [hashDoToken(token)]);
   deleteCookie(COOKIE, { path: "/" });
 }
 

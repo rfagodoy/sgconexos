@@ -75,12 +75,15 @@ export const saveSsoConfig = createServerFn({ method: "POST" })
     if (erros.length) throw new ErroHttp(400, erros.join(" "));
 
     const id = `${SYSTEM_ID}:${SSO_KEY}`;
+    // O segredo vai cifrado para o banco (1.4.23, ver `segredos.ts`).
+    const { proteger } = await import("@/lib/segredos");
+    const gravavel: SsoConfig = { ...cfg, clientSecret: proteger(cfg.clientSecret) };
     await execute(
       `UPDATE user_preferences SET value = @p1, updated_at = @p2 WHERE id = @p0;
        IF @@ROWCOUNT = 0
          INSERT INTO user_preferences (id, user_id, [key], value, updated_at)
          VALUES (@p0, @p3, @p4, @p1, @p2);`,
-      [id, JSON.stringify(cfg), new Date(), SYSTEM_ID, SSO_KEY],
+      [id, JSON.stringify(gravavel), new Date(), SYSTEM_ID, SSO_KEY],
     );
     return { ok: true };
   });
@@ -118,6 +121,26 @@ export const estadoSsoPublico = createServerFn({ method: "GET" }).handler(async 
   };
 });
 
+/**
+ * A falha do login pelo provedor chega à tela COM o texto dela (1.4.23).
+ *
+ * Os demais erros inesperados viram uma frase genérica (ver `ERRO_GENERICO`),
+ * mas aqui o texto é o diagnóstico: "AADSTS7000215" é como o administrador
+ * descobre que colou o ID do segredo no lugar do valor, e a tela de entrada é
+ * o único lugar onde ele vê isso antes de conseguir entrar no sistema. O erro
+ * continua indo para Administração › Erros.
+ */
+async function comMensagemDoProvedor<T>(origem: string, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e != null && typeof e === "object" && "statusCode" in e) throw e;
+    const { registrarErro } = await import("@/lib/log");
+    await registrarErro(origem, e);
+    throw new ErroHttp(403, e instanceof Error ? e.message : String(e));
+  }
+}
+
 export const iniciarLoginSso = createServerFn({ method: "POST" })
   .validator(z.object({ destino: z.string().optional() }))
   .handler(async ({ data }): Promise<{ url: string }> => {
@@ -126,7 +149,9 @@ export const iniciarLoginSso = createServerFn({ method: "POST" })
     // Só caminho interno: aceitar destino absoluto viraria um redirecionador
     // aberto, útil para phishing com o domínio do cliente.
     const destino = data.destino && data.destino.startsWith("/") ? data.destino : "/";
-    return { url: await iniciar(destino) };
+    return {
+      url: await comMensagemDoProvedor("Login pela conta da empresa", () => iniciar(destino)),
+    };
   });
 
 /**
@@ -149,7 +174,9 @@ export const concluirLoginSso = createServerFn({ method: "POST" })
     const { concluir, lerSsoConfig } = await import("@/lib/auth/sso-servidor");
     const { queryOne, execute } = await import("@/db/client");
 
-    const { identidade, destino } = await concluir(data.url);
+    const { identidade, destino } = await comMensagemDoProvedor("Login pela conta da empresa", () =>
+      concluir(data.url),
+    );
     const cfg = await lerSsoConfig();
 
     const login = identidade.login.toLowerCase();

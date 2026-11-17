@@ -1,6 +1,6 @@
 # Instalação em Produção — Sistema de Gestão de Conexos
 
-> Versão do sistema: **1.4.22**. Público: equipe de TI do cliente, com acesso de Administrador ao servidor.
+> Versão do sistema: **1.4.23**. Público: equipe de TI do cliente, com acesso de Administrador ao servidor.
 
 ## Resumo
 
@@ -56,7 +56,7 @@ Se a TI já publica sistemas assim (como no ambiente de QA), basta pedir a ela o
 
 | Informação | Exemplo | ✓ |
 |---|---|---|
-| Instalador | `sgconexos-setup-1.4.22.exe` | ☐ |
+| Instalador | `sgconexos-setup-1.4.23.exe` | ☐ |
 | Servidor do SQL Server | `SRVSQL01` ou `SRVSQL01\SQLEXPRESS` | ☐ |
 | Porta do SQL Server | `1433` | ☐ |
 | Login e senha do SQL | `sgconexos_app` / (senha) | ☐ |
@@ -70,16 +70,16 @@ Se a TI já publica sistemas assim (como no ambiente de QA), basta pedir a ela o
 
 ### 2.1 Conferir o instalador
 
-Copie o **`sgconexos-setup-1.4.22.exe`** para o servidor e confira que ele chegou íntegro. No PowerShell:
+Copie o **`sgconexos-setup-1.4.23.exe`** para o servidor e confira que ele chegou íntegro. No PowerShell:
 
 ```powershell
-Get-FileHash .\sgconexos-setup-1.4.22.exe -Algorithm SHA256
+Get-FileHash .\sgconexos-setup-1.4.23.exe -Algorithm SHA256
 ```
 
 O resultado precisa ser exatamente:
 
 ```
-DE0815243954FEC12303E4F96C8F9B733800821D81EDBAB8AD3189DF287D44C0
+E92C02AE6BD2EAD6321DB80AC210A98A88B145DCB6F3923CCB25DF93D0B1632D
 ```
 
 Se for diferente, não execute: baixe o arquivo de novo.
@@ -110,7 +110,7 @@ Se houver **nginx no mesmo servidor**, ao final o instalador confere a configura
 
 ## 3. Primeiro acesso
 
-1. No próprio servidor, abra `http://localhost:3000`. Deve aparecer a tela de login, com a versão **1.4.22** no rodapé.
+1. No próprio servidor, abra `http://localhost:3000`. Deve aparecer a tela de login, com a versão **1.4.23** no rodapé.
 2. Entre com o usuário `admin` e a senha `admin123*`.
 3. O sistema pede uma **senha nova**. Escolha uma senha forte e guarde-a no cofre de senhas da empresa.
 
@@ -155,6 +155,7 @@ Libere o sistema para os usuários só com todos os itens marcados.
 
 - **Não pare o serviço durante uma importação.** Se uma importação for interrompida, use o **Desfazer** da carga na tela de Auditoria, em vez de importar de novo.
 - Faça um backup manual antes de importações muito grandes.
+- Guarde uma cópia do `.env` do servidor junto dos backups do banco: a linha `SG_CHAVE_SEGREDOS` é a chave que abre o segredo do login Microsoft e a senha do e-mail gravados no banco.
 - Acompanhe o espaço em disco do SQL Server (banco + 14 dias de backup + os backups de antes das atualizações).
 - Renove o certificado e, se usar o login Microsoft, o segredo do Entra ID antes do vencimento.
 
@@ -395,6 +396,8 @@ ALTER USER sgconexos_app WITH LOGIN = sgconexos_app;
 
 4. Inicie o serviço: `net start SGConexos`.
 5. Abra `/health` no endereço do sistema, entre e abra a tela de Conexos.
+
+**Restaurando em outro servidor**, copie também a linha `SG_CHAVE_SEGREDOS` do `.env` de origem para o `.env` do servidor novo, antes de iniciar o serviço. Sem ela, o login pela conta Microsoft e o envio de e-mail ficam como não configurados, e os dois segredos precisam ser informados de novo em Administração › Configurações.
 
 **Backup de versão mais antiga que o sistema instalado** (por exemplo, o `antes_de_`): depois do passo 3, execute de novo o instalador da versão atual em **Atualizar a instalação existente**. Ele aplica as atualizações de banco que faltam. O caminho contrário, um banco mais novo que o sistema instalado, não é suportado: instale a versão correspondente do sistema.
 
