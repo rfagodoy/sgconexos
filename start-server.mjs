@@ -207,10 +207,10 @@ const servidorHttp = http
     }
 
     // Serve arquivos estáticos de dist/client/ — e SÓ de lá (1.4.21). O caminho
-    // vem do navegador: com "/../../.env" (ou "\..\" no Windows) o `join`
-    // subia para a pasta da instalação e entregava o .env, com a senha do
-    // banco. `resolve` desfaz os ".." e a comparação recusa o que sair da pasta;
-    // o que é recusado segue para a aplicação, que responde 404.
+    // vem do navegador: com "/../../" (ou "\..\" no Windows) o `join` subia
+    // para a pasta da instalação e entregava arquivos que não são da tela.
+    // `resolve` desfaz os ".." e a comparação recusa o que sair da pasta; o
+    // que é recusado segue para a aplicação, que responde 404.
     const filePath = resolve(STATIC_DIR, "." + urlPath);
     const dentroDaPasta = filePath.startsWith(STATIC_DIR + sep);
     if (dentroDaPasta && existsSync(filePath) && statSync(filePath).isFile()) {

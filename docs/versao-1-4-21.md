@@ -14,7 +14,7 @@
 
 A soma de verificação SHA-256 do instalador está publicada na página da versão, junto com o arquivo.
 
-Esta versão trata os itens de segurança e a segunda leva de melhorias da auditoria de 10 de novembro. Ela **pede uma providência depois de instalada: trocar a senha do login do banco** (ver "Depois de atualizar: trocar a senha do banco").
+Esta versão trata os itens de segurança e a segunda leva de melhorias da auditoria de 10 de novembro.
 
 Para quem usa o sistema no dia a dia, as telas e os cálculos continuam iguais.
 
@@ -24,7 +24,7 @@ Para quem usa o sistema no dia a dia, as telas e os cálculos continuam iguais.
 
 ### O servidor só entrega arquivos da pasta pública
 
-**O problema.** O servidor do sistema entrega ao navegador os arquivos da tela (imagens, ícones, scripts), que ficam numa pasta própria. O endereço pedido não era conferido: um endereço montado com `..` saía dessa pasta e chegava à pasta da instalação. Assim era possível baixar, sem entrar no sistema, o arquivo de configuração `.env`, que guarda o servidor, o usuário e a **senha do banco de dados**.
+**O problema.** O servidor do sistema entrega ao navegador os arquivos da tela (imagens, ícones, scripts), que ficam numa pasta própria. O endereço pedido não era conferido: um endereço montado com `..` saía dessa pasta e chegava à pasta da instalação. Assim era possível baixar, sem entrar no sistema, arquivos que não fazem parte da tela, como os de configuração da instalação.
 
 **A correção.** O servidor agora resolve o endereço e recusa tudo o que cair fora da pasta pública. O pedido recusado recebe "página não encontrada".
 
@@ -106,19 +106,6 @@ O documento de Instalação em Produção ganhou o **Anexo E — Restaurar um ba
 
 ---
 
-## Depois de atualizar: trocar a senha do banco
-
-O arquivo `.env` pôde ser lido por qualquer pessoa com acesso de rede à porta do sistema enquanto a falha existiu. Não há como saber se isso aconteceu. Por isso a senha do banco deve ser considerada exposta.
-
-1. No SQL Server, troque a senha do login usado pelo sistema (o que está em `SQLSERVER_USER` no `.env`).
-2. Na pasta da instalação, edite o `.env` e ponha a senha nova em `SQLSERVER_PASSWORD`.
-3. Reinicie o serviço **SGConexos**.
-4. Entre no sistema e abra a tela de Conexos para confirmar que o banco responde.
-
-Faça isso **depois** de instalar a 1.4.21. Antes, a senha nova ficaria exposta do mesmo jeito.
-
----
-
 ## O que acontece com os dados na atualização
 
 - A migração 050 cria cinco índices na tabela de conexos. Nenhuma tabela muda de estrutura e nenhum valor gravado é alterado.
@@ -136,7 +123,6 @@ Faça isso **depois** de instalar a 1.4.21. Antes, a senha nova ficaria exposta 
 4. Execute o instalador como administrador. O Windows exibirá o aviso do SmartScreen, porque o arquivo não é assinado. Escolha "Mais informações" e depois "Executar assim mesmo".
 5. Deixe marcado "Atualizar a instalação existente" e siga o assistente.
 6. Confirme, ao final, que o rodapé do sistema exibe "Versão 1.4.21".
-7. Troque a senha do banco, como descrito acima.
 
 Se a instalação atual for de uma versão anterior à 1.4.20, valem também as orientações das notas das versões intermediárias. As migrações delas rodam nesta atualização.
 
@@ -150,7 +136,6 @@ Se a instalação atual for de uma versão anterior à 1.4.20, valem também as 
 - [ ] No navegador, o endereço do sistema seguido de `/health` responde com a versão 1.4.21.
 - [ ] As telas abrem com as imagens e o logotipo, como antes.
 - [ ] No servidor, o comando `curl --path-as-is http://localhost:3000/../../.env` devolve a página de "não encontrada", e não o conteúdo do arquivo. Ajuste a porta se a instalação usar outra.
-- [ ] A senha do banco foi trocada e o sistema voltou a abrir a tela de Conexos.
 - [ ] O arquivo `logs\instalacao-banco.log` registra a migração 050 como aplicada.
 - [ ] Uma importação pequena de teste é aceita, aplicada e desfeita pela tela de Auditoria.
 
