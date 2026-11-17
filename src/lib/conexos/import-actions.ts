@@ -21,6 +21,7 @@ import { ETAPAS_APLICACAO } from "./etapas-importacao";
 import { aplicacoesEmCurso } from "./aplicacoes-em-curso";
 import type { AnaliseLayout } from "./layout-planilha";
 import type { Inconsistencia } from "./import-inconsistencias";
+import { avisar } from "@/lib/aviso";
 
 // ── TRAVA GLOBAL: uma importação de cada vez ────────────────────────────────
 //
@@ -210,7 +211,7 @@ export async function avisarImportacaoMudou() {
     const { publicarParaTodos, EVENTO_IMPORTACAO } = await import("@/lib/eventos/hub");
     publicarParaTodos(EVENTO_IMPORTACAO);
   } catch (e) {
-    console.error("aviso de importação não publicado:", e);
+    avisar("eventos.aviso_nao_publicado", e, { aviso: "importação" });
   }
 }
 
@@ -435,7 +436,7 @@ export async function receberPlanilha(
        join conexos_import i on i.id = a.import_id
       where i.id <> @p0 and i.status in ('LENDO', 'PRONTA', 'ERRO')`,
     [importId],
-  ).catch((e) => console.error("[import] limpeza de planilhas abandonadas:", e));
+  ).catch((e) => avisar("importacao.limpeza_de_planilhas_falhou", e));
 
   // O ExcelJS em streaming lê de um caminho no disco; gravar o temporário
   // evita manter o arquivo inteiro em memória durante toda a leitura.
@@ -792,7 +793,7 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
         [auditId, data.importId],
       );
     } catch (e) {
-      console.error(`[import] planilha de ${data.importId} não foi anexada à auditoria:`, e);
+      avisar("importacao.planilha_nao_anexada", e, { importId: data.importId });
     }
 
     // Em SEGUNDO PLANO (1.1.13): o botão só dispara, e a tela acompanha por

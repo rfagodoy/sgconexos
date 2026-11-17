@@ -211,26 +211,77 @@ async function main() {
         .sort()
     : [];
   const pendentes = arquivos.filter((f) => !aplicadas.has(f));
+
+  // Banco MAIS NOVO que este pacote (1.4.22): há migration aplicada que este
+  // instalador não conhece. Acontece ao voltar para a versão anterior depois
+  // de uma atualização, ou ao restaurar o backup de um ambiente mais novo. O
+  // sistema pode pedir ao banco algo que mudou de forma; por isso o aviso, e
+  // não uma recusa — voltar à versão anterior é um caminho previsto.
+  const desconhecidas = [...aplicadas].filter((n) => !arquivos.includes(n)).sort();
+  if (arquivos.length && desconhecidas.length) {
+    console.log("");
+    console.log("=== AVISO: O BANCO ESTA NUMA VERSAO MAIS NOVA QUE ESTE INSTALADOR ===");
+    console.log(
+      `O banco tem ${desconhecidas.length} atualizacao(oes) que este pacote nao conhece: ` +
+        desconhecidas.join(", "),
+    );
+    console.log("Instale a versao do sistema que corresponde ao banco.");
+    console.log("");
+  }
+
   await backupAntesDeMigrar(pendentes);
 
   let aplicou = 0;
   for (const nome of arquivos) {
     if (aplicadas.has(nome)) continue;
-    const lotes = readFileSync(join(migDir, nome), "utf8")
+    const texto = readFileSync(join(migDir, nome), "utf8");
+    const lotes = texto
       .split(/^\s*GO\s*$/gim)
       .map((s) => s.trim())
       .filter(Boolean);
-    for (const lote of lotes) {
-      const req = pool.request();
-      // O PRINT da migration vai para o log da atualização (044 lista os rateios
-      // que não conseguiu converter).
-      req.on("info", (i) => console.log(`  ${i.message}`));
-      await req.batch(lote);
+    // Cada migration inteira numa TRANSACAO (1.4.22): se um lote falha, nada
+    // dela fica no banco, e a proxima tentativa recomeca do mesmo ponto. Antes,
+    // uma falha no meio deixava a migration aplicada pela metade e sem registro.
+    // A que traz o marcador `-- SEM-TRANSACAO` roda como antes: e para o
+    // comando que o SQL Server nao aceita dentro de transacao (ALTER DATABASE).
+    const tx = /^\s*--\s*SEM-TRANSACAO\b/im.test(texto) ? null : new sql.Transaction(pool);
+    const pedido = () => (tx ? new sql.Request(tx) : pool.request());
+    if (tx) {
+      await tx.begin();
+      await pedido().batch("set xact_abort on");
     }
-    await pool
-      .request()
-      .input("nome", nome)
-      .query(`insert into schema_migrations (nome) values (@nome)`);
+    try {
+      for (const lote of lotes) {
+        const req = pedido();
+        // O PRINT da migration vai para o log da atualização (044 lista os rateios
+        // que não conseguiu converter).
+        req.on("info", (i) => console.log(`  ${i.message}`));
+        await req.batch(lote);
+      }
+      await pedido()
+        .input("nome", nome)
+        .query(`insert into schema_migrations (nome) values (@nome)`);
+      if (tx) {
+        await pedido().batch("set xact_abort off");
+        await tx.commit();
+      }
+    } catch (e) {
+      if (tx) {
+        try {
+          await tx.rollback();
+        } catch {
+          // Com XACT_ABORT o proprio SQL Server ja desfez a transacao.
+        }
+        console.error(
+          `✗ migration ${nome} falhou e foi desfeita por inteiro: nada dela ficou no banco.`,
+        );
+      } else {
+        console.error(
+          `✗ migration ${nome} falhou (roda fora de transacao: pode ter ficado pela metade).`,
+        );
+      }
+      throw e;
+    }
     console.log(`✓ migration ${nome}`);
     aplicou++;
   }

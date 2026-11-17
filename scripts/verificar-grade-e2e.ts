@@ -66,7 +66,7 @@ const cobaiasPapel =
 for (const [i, c] of cobaiasPapel.entries())
   await execute(`update conexos set papel = @p1 where id = @p0`, [c.id, `ZZTEST papel ${"AB"[i]}`]);
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: "msedge" });
 try {
   await semear();
   const ctx = await browser.newContext();

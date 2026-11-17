@@ -125,7 +125,7 @@ async function main() {
   ]);
   await semear({ papel: { kind: "text", op: "equals", value: MARCA } });
 
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "msedge" });
   const ctx = await browser.newContext({
     viewport: { width: 1366, height: 700 },
     permissions: ["clipboard-read", "clipboard-write"],

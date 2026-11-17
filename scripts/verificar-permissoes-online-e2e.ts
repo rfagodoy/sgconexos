@@ -141,7 +141,7 @@ async function limpar() {
   }
 }
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: "msedge" });
 try {
   await criarPerfilEUsuario(PERFIL_ADM, ADM, [
     "administracao.acessar",

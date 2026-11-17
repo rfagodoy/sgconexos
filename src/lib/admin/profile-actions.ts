@@ -4,6 +4,7 @@ import type { AccessProfile } from "./types";
 import type { Permissao } from "@/lib/auth/permission-types";
 import { TODAS_PERMISSOES } from "@/lib/auth/permissions";
 import { exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
+import { avisar } from "@/lib/aviso";
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
 
@@ -135,7 +136,7 @@ export const updateProfileAction = createServerFn({ method: "POST" })
       const { publicarParaPerfil, EVENTO_PERMISSOES } = await import("@/lib/eventos/hub");
       await publicarParaPerfil(data.id, EVENTO_PERMISSOES);
     } catch (e) {
-      console.error("aviso de permissões não publicado:", e);
+      avisar("eventos.aviso_nao_publicado", e, { aviso: "permissões" });
     }
 
     return toProfile(rows[0]);

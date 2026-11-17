@@ -17,4 +17,7 @@ begin
   { SG_BACKUP_DIAS — desde a versão 1.2.0. Quantos dias guardar os backups diários do banco. }
   if not EnvTemChave('SG_BACKUP_DIAS') then
     Novas := Novas + 'SG_BACKUP_DIAS=14' + #13#10;
+  { SG_LOG_DIAS — desde a versão 1.4.22. Quantos dias guardar os arquivos de log diários (0 = não apagar). }
+  if not EnvTemChave('SG_LOG_DIAS') then
+    Novas := Novas + 'SG_LOG_DIAS=90' + #13#10;
 end;

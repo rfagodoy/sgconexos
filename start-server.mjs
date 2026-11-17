@@ -7,6 +7,8 @@ import {
   appendFileSync,
   mkdirSync,
   renameSync,
+  readdirSync,
+  unlinkSync,
 } from "fs";
 import { join, extname, resolve, sep } from "path";
 import { fileURLToPath } from "url";
@@ -89,6 +91,40 @@ console.error = (...a) => {
   _err(...a);
   escreverLog("ERRO", a);
 };
+// ─── Retenção dos logs (1.4.22) ──────────────────────────────────────────────
+// Os arquivos diários só cresciam: um por dia, mais os que a rotação por
+// tamanho abre. Na subida e uma vez por dia saem os que passaram de
+// SG_LOG_DIAS dias (padrão 90; 0 = não apagar). Só os arquivos DATADOS deste
+// servidor e da rotina de backup: `instalacao-banco.log`, o da redefinição de
+// senha e os do serviço (`servico-*.log`) não têm data no nome e ficam.
+const LOG_DATADO = /^(sgconexos-\d{4}-\d{2}-\d{2}(-\d+)?|backup-\d{4}-\d{2})\.log$/;
+function diasDeLog() {
+  const bruto = (process.env.SG_LOG_DIAS ?? "").trim();
+  const n = bruto === "" ? 90 : Number(bruto);
+  return Number.isInteger(n) && n >= 0 ? n : 90;
+}
+function apagarLogsVencidos() {
+  const dias = diasDeLog();
+  if (dias === 0) return;
+  const limite = Date.now() - dias * 24 * 3600 * 1000;
+  let apagados = 0;
+  try {
+    for (const nome of readdirSync(LOG_DIR)) {
+      if (!LOG_DATADO.test(nome)) continue;
+      const p = join(LOG_DIR, nome);
+      try {
+        if (statSync(p).mtimeMs < limite) {
+          unlinkSync(p);
+          apagados++;
+        }
+      } catch {}
+    }
+  } catch {}
+  if (apagados) console.log(`[logs] ${apagados} arquivo(s) com mais de ${dias} dias apagado(s)`);
+}
+apagarLogsVencidos();
+setInterval(apagarLogsVencidos, 24 * 3600 * 1000).unref();
+
 process.on("uncaughtException", (e) => console.error("[uncaughtException]", e));
 process.on("unhandledRejection", (e) => console.error("[unhandledRejection]", e));
 
@@ -109,6 +145,11 @@ let APP_VERSION = "";
 try {
   APP_VERSION = JSON.parse(readFileSync(join(__dirname, "package.json"), "utf8")).version ?? "";
 } catch {}
+
+// A pasta do sistema, para o que precisa achar arquivos do pacote (ver
+// src/db/versao-do-banco.ts): o serviço do Windows não garante que a pasta de
+// trabalho seja esta.
+process.env.__SG_APP_DIR = __dirname;
 
 const { default: server } = await import("./dist/server/server.js");
 

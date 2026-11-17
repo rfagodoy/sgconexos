@@ -89,7 +89,7 @@ const papelNoBanco = () =>
     (r) => r?.p ?? null,
   );
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: "msedge" });
 try {
   await semearUsuario();
   await semearConexo();

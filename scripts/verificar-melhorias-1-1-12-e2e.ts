@@ -112,7 +112,7 @@ async function main() {
   const arquivo = join(tmpdir(), `carga-e2e-${SUFIXO}.xlsx`);
   await writeFile(arquivo, Buffer.from(await escreverWorkbook(wb)));
 
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "msedge" });
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
   page.on("pageerror", (e) => console.log("  [erro na página]", e.message));

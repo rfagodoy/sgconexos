@@ -18,6 +18,7 @@ import { z } from "zod";
 import { query, execute, withTransaction } from "@/db/client";
 import type { JsonValue } from "@/db/schema";
 import { exigirPermissao, exigirSessao, ErroHttp, type Sessao } from "@/lib/auth/sessao";
+import { avisar } from "@/lib/aviso";
 
 /** Grade cujas visões nativas existem hoje. */
 export const GRID_CONEXOS = "conexos";
@@ -244,7 +245,7 @@ async function avisarVisoesAlteradas() {
     const { publicarParaTodos, EVENTO_COLUNAS } = await import("@/lib/eventos/hub");
     publicarParaTodos(EVENTO_COLUNAS);
   } catch (e) {
-    console.error("aviso de visões alteradas não publicado:", e);
+    avisar("eventos.aviso_nao_publicado", e, { aviso: "visões" });
   }
 }
 

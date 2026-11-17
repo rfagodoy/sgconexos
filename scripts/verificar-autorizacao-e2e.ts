@@ -59,7 +59,7 @@ async function main() {
   console.log(`base: ${BASE}\n`);
   await semearUsuario();
 
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "msedge" });
   try {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();

@@ -68,7 +68,7 @@ let ssoAntes: string | null = null;
 let adminHashAntes: string | null = null;
 let adminCriado = false;
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ channel: "msedge" });
 try {
   await criar(COMUM, EMAIL);
   const [linha] = await query<{ v: string }>(

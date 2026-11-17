@@ -88,7 +88,7 @@ async function main() {
     `select top 1 nome from pessoas where nome like N'%[áéíóúãõç]%' order by nome`,
   );
 
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "msedge" });
   const page = await (
     await browser.newContext({ viewport: { width: 1500, height: 850 } })
   ).newPage();

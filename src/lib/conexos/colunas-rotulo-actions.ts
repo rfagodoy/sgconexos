@@ -13,6 +13,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, execute } from "@/db/client";
 import { exigirAutenticado, exigirPermissao } from "@/lib/auth/sessao";
+import { avisar } from "@/lib/aviso";
 
 /** Mesmo alfabeto dos ids de coluna nativa da grade (`contratoSaIndice`, …). */
 const COLUNA_ID = /^[A-Za-z0-9_]+$/;
@@ -27,7 +28,7 @@ async function avisarColunasAlteradas() {
     const { publicarParaTodos, EVENTO_COLUNAS } = await import("@/lib/eventos/hub");
     publicarParaTodos(EVENTO_COLUNAS);
   } catch (e) {
-    console.error("aviso de colunas alteradas não publicado:", e);
+    avisar("eventos.aviso_nao_publicado", e, { aviso: "colunas" });
   }
 }
 

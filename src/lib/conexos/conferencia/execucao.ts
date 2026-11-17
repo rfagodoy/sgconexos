@@ -55,6 +55,7 @@ import {
   type TotalColuna,
 } from "./tipos";
 import { comoNumero, formatarColuna, normalizarTexto } from "./valores";
+import { avisar } from "@/lib/aviso";
 
 export const FASES_CONFERENCIA = {
   lendo: "Lendo a planilha",
@@ -124,7 +125,7 @@ async function limparTemporarios(id: string, arquivo: string | null) {
       0
     );
   } catch (e) {
-    console.error(`[conferencia] área temporária de ${id} não foi limpa:`, e);
+    avisar("conferencia.area_temporaria_nao_limpa", e, { id });
   }
   if (arquivo) await unlink(arquivo).catch(() => {});
   await execute(`update conferencias set arquivo_tmp = null where id = @p0`, [id]).catch(() => {});

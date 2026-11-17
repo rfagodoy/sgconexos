@@ -161,7 +161,7 @@ async function esperarStatus(tabela: string, id: string, esperado: string) {
 async function main() {
   await limpar();
   await semear();
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "msedge" });
   const page = await (
     await browser.newContext({ viewport: { width: 1366, height: 800 } })
   ).newPage();

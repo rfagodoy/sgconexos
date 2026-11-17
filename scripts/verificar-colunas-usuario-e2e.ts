@@ -151,7 +151,7 @@ async function main() {
   // A busca global lê a coluna materializada: o recálculo a refaz.
   await recalcularConexos({ tipo: "conexos", ids });
 
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "msedge" });
   const page = await (
     await browser.newContext({ viewport: { width: 1500, height: 800 } })
   ).newPage();

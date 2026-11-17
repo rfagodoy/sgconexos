@@ -94,7 +94,7 @@ const painel = (page: Page) => page.locator("[data-painel-filtro]");
 
 async function main() {
   await semear();
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "msedge" });
   const ctx = await browser.newContext({
     viewport: { width: 1366, height: 700 },
     permissions: ["clipboard-read", "clipboard-write"],

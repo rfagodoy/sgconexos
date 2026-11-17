@@ -126,7 +126,7 @@ async function main() {
   );
   await recalcularConexos({ tipo: "conexos", ids });
 
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "msedge" });
   try {
     const page = await (
       await browser.newContext({ viewport: { width: 1400, height: 700 } })

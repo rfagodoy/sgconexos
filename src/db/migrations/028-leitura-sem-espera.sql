@@ -1,3 +1,4 @@
+-- SEM-TRANSACAO: o ALTER DATABASE abaixo nao e aceito dentro de uma transacao (ver db-setup.mjs).
 /* ============================================================================
    Migração 028 — Leitura não espera gravação (READ_COMMITTED_SNAPSHOT)
    ----------------------------------------------------------------------------

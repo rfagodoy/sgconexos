@@ -13,6 +13,7 @@ import { decimalDaPlanilha, parseDateISO, parseNumberBR } from "./import";
 import { decimalDoBanco } from "@/lib/decimal";
 import { lerDecimal } from "@/lib/decimal-sql";
 import { alinharSequenceDeConexos } from "./sequencia-ids";
+import { informar } from "@/lib/aviso";
 
 /**
  * camelCase (Conexo) → coluna física, só dos campos que a importação preenche.
@@ -353,7 +354,7 @@ export async function aplicarConexos(
   // planilha. Ver `sequencia-ids.ts`.
   const alinhada = await alinharSequenceDeConexos(importId);
   if (alinhada.de !== alinhada.para) {
-    console.log(`[import] numeração de conexos alinhada: ${alinhada.de} → ${alinhada.para}`);
+    informar("importacao.numeracao_alinhada", { de: alinhada.de, para: alinhada.para });
   }
 
   // IDs informados que pertenceram a um conexo EXCLUÍDO: o número não pode
@@ -718,7 +719,7 @@ export async function aplicarConexos(
   // cima de um id já ocupado. Ver `garantirSequenceAdiante`.
   const sequenceEm = await garantirSequenceAdiante(maiorInformado);
   if (sequenceEm) {
-    console.log(`[import] sequence de conexos empurrada para ${sequenceEm}`);
+    informar("importacao.sequence_empurrada", { para: sequenceEm });
   }
 
   await execute(

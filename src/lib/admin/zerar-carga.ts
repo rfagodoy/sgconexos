@@ -28,6 +28,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { execute, getPool, query, queryOne } from "@/db/client";
+import { avisar, informar } from "@/lib/aviso";
 
 export const CHAVE_ZERAR_CARGA = "zerar-dados-da-carga";
 
@@ -206,7 +207,7 @@ async function executar(login: string): Promise<void> {
         where chave = @p0`,
       [CHAVE_ZERAR_CARGA, JSON.stringify(resultado)],
     );
-    console.log("[zerar-carga] concluída", JSON.stringify(resultado.apagadas));
+    informar("zerar_carga.concluida", { apagadas: resultado.apagadas });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await execute(
@@ -286,6 +287,6 @@ export async function recuperarZeragem(): Promise<void> {
       [PROCESSO],
     );
   } catch (e) {
-    console.error("[zerar-carga] recuperação", e);
+    avisar("zerar_carga.recuperacao_falhou", e);
   }
 }
