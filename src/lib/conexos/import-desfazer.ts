@@ -15,13 +15,15 @@
  *      produtos; partes → contratos), senão a chave estrangeira recusa.
  *   3. Recalcular no fim. O desfazer restaura VALORES DE INSUMO, e as colunas
  *      `calc_*` derivadas deles continuariam com o resultado da carga desfeita.
+ *      Só o que usa um registro restaurado é recalculado (1.4.21): o rastro
+ *      diz quais são, e por isso ele só é apagado depois.
  *
  * Só os mapas de "novo" são consultados (`conexoNovo`, `produtoNovo`,
  * `contratoNovo`, `pessoaNova`, `lookupNovo`). Os mapas de RESOLUÇÃO apontam
  * também para registros que já existiam antes da carga — usá-los aqui apagaria
  * cadastro alheio.
  */
-import { execute, queryOne } from "@/db/client";
+import { execute, query, queryOne } from "@/db/client";
 import { identificadorSql } from "@/db/identificador";
 import { desfazerAtualizacoes } from "./import-atualizacao";
 import { recalcularConexos } from "./recalculo";
@@ -127,16 +129,42 @@ export async function seNinguemDesfaz<R>(
   }
 }
 
+/** Linhas por DELETE nas tabelas grandes, para não segurar lock nem inflar o log. */
+const LOTE_APAGAR = 20_000;
+
+/**
+ * `delete from <tabela> where <cond>` em lotes de `LOTE_APAGAR` (1.4.21).
+ *
+ * Uma carga grande cria 168 mil conexos e outro tanto de linhas de staging: um
+ * DELETE só segurava o lock da tabela e fazia o log de transação crescer pelo
+ * tamanho de tudo. O laço roda no servidor e cada lote é autocommit. `tabela`
+ * e `cond` são texto deste arquivo, nunca entrada de usuário.
+ */
+async function apagarEmLotes(tabela: string, cond: string, importId: string): Promise<number> {
+  const [r] = await query<{ total: number }>(
+    `declare @n int = 1, @total bigint = 0;
+     while @n > 0
+     begin
+       delete top (${LOTE_APAGAR}) from ${tabela} where ${cond};
+       set @n = @@rowcount;
+       set @total = @total + @n;
+     end
+     select @total as total;`,
+    [importId],
+  );
+  return Number(r?.total ?? 0);
+}
+
 export async function desfazerImportacaoCompleta(importId: string): Promise<ResultadoDesfazer> {
   const novos = (tipo: string) =>
     `select valor from conexos_import_mapa where import_id = @p0 and tipo = '${tipo}'`;
   const apagar = (sql: string) => execute(sql, [importId]);
 
-  // 1. Atualizações primeiro — ver o cabeçalho.
-  const rev = await desfazerAtualizacoes(importId);
+  // 1. Atualizações primeiro — ver o cabeçalho. O rastro fica para o passo 3.
+  const rev = await desfazerAtualizacoes(importId, { manterRastro: true });
 
   // 2. O que a carga criou, de filho para pai.
-  const conexos = await apagar(`delete from conexos where id in (${novos("conexoNovo")})`);
+  const conexos = await apagarEmLotes("conexos", `id in (${novos("conexoNovo")})`, importId);
   for (const t of ["elenco_items", "licenciamentos", "reexibicoes"]) {
     await apagar(`delete from ${t} where produto_id in (${novos("produtoNovo")})`);
   }
@@ -157,14 +185,26 @@ export async function desfazerImportacaoCompleta(importId: string): Promise<Resu
     );
   }
 
-  // Apagar o cabeçalho leva o staging junto (FK em cascata). O rastro de
-  // ALTERAÇÕES não vai: `conexos_import_alteracoes` é sem FK de propósito, e
-  // `desfazerAtualizacoes` já o consumiu acima.
+  // O staging sai em lotes, e o cabeçalho por último: a FK em cascata levaria
+  // tudo junto, mas num DELETE só (ver `apagarEmLotes`). O mapa é o último dos
+  // filhos porque os passos acima ainda o consultavam. O rastro de ALTERAÇÕES
+  // não vai com o cabeçalho: `conexos_import_alteracoes` é sem FK de propósito.
+  for (const t of ["conexos_import_linhas", "conexos_import_pendencias", "conexos_import_mapa"])
+    await apagarEmLotes(t, "import_id = @p0", importId);
   await execute(`delete from conexos_import where id = @p0`, [importId]);
 
-  // 3. Recálculo. Escopo "todos" porque o insumo restaurado pode pertencer a um
-  //    contrato ou produto compartilhado com conexos que não estavam na carga.
-  const recalculados = await recalcularConexos({ tipo: "todos" });
+  // 3. Recálculo, só do que usa um registro que acabou de ser restaurado. O
+  //    insumo restaurado pode pertencer a um contrato ou produto compartilhado
+  //    com conexos que não estavam na carga: o escopo segue o rastro até eles.
+  //    Era "todos" — numa base de 200 mil conexos, minutos de recálculo para
+  //    desfazer uma carga que só tinha criado linhas e não alterado nenhuma.
+  //    O rastro sai no `finally`: com ou sem recálculo, não sobra para trás.
+  let recalculados = 0;
+  try {
+    recalculados = await recalcularConexos({ tipo: "alteradosPelaImportacao", importId });
+  } finally {
+    await apagarEmLotes("conexos_import_alteracoes", "import_id = @p0", importId);
+  }
 
   return {
     conexos,

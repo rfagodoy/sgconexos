@@ -398,6 +398,12 @@ CREATE INDEX ix_conexos_empresa_contratada ON conexos (empresa_contratada_id);
 CREATE INDEX ix_conexos_favorecido ON conexos (favorecido_pessoa_id);
 CREATE INDEX ix_conexos_funcao             ON conexos (funcao_id);
 CREATE INDEX ix_conexos_orcamento          ON conexos (orcamento_id);
+/* As cinco que a 009 deixou de fora (migrations/050-indices-fk-conexos.sql). */
+CREATE INDEX ix_conexos_indice_reajuste ON conexos (indice_reajuste_id);
+CREATE INDEX ix_conexos_origem_despesa ON conexos (origem_despesa_id);
+CREATE INDEX ix_conexos_situacao_pagamento ON conexos (situacao_pagamento_id);
+CREATE INDEX ix_conexos_territorio_exibicao ON conexos (territorio_exibicao_id);
+CREATE INDEX ix_conexos_tipo_solicitacao ON conexos (tipo_solicitacao_id);
 
 /* IDs de conexos EXCLUÍDOS — o número não volta a ser usado. A numeração da
    importação conta estes como ocupados (src/lib/conexos/sequencia-ids.ts).

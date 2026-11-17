@@ -253,8 +253,12 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
     }
   }
 
+  // Leitura por CHAVE (1.4.21): cada lote começa depois da última linha lida,
+  // pela chave primária (import_id, linha). Com OFFSET o banco relia e
+  // descartava tudo o que já tinha passado — o lote 8 de uma carga de 168 mil
+  // linhas percorria 140 mil para entregar 20 mil.
   const LOTE = 20_000;
-  for (let offset = 0; ; offset += LOTE) {
+  for (let ultimaLinha = 0; ; ) {
     const linhas = await query<{
       linha: number;
       celulas: string;
@@ -271,11 +275,13 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
          left join conexos_import_mapa mv
            on mv.import_id = l.import_id and mv.tipo = 'contratoVendaPorLinha'
           and mv.chave = cast(l.linha as nvarchar(350))
-        where l.import_id = @p0 and l.r_produto_id is not null and ${SQL_LINHA_DE_INCLUSAO}
-        order by l.linha offset ${offset} rows fetch next ${LOTE} rows only`,
-      [importId],
+        where l.import_id = @p0 and l.linha > @p1
+          and l.r_produto_id is not null and ${SQL_LINHA_DE_INCLUSAO}
+        order by l.linha offset 0 rows fetch next ${LOTE} rows only`,
+      [importId, ultimaLinha],
     );
     if (!linhas.length) break;
+    ultimaLinha = linhas[linhas.length - 1].linha;
 
     for (const l of linhas) {
       const c = JSON.parse(l.celulas) as Record<string, string>;

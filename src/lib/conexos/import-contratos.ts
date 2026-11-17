@@ -484,8 +484,9 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
   };
 
   // ── Passe pelas linhas, EM ORDEM ──────────────────────────────────────────
+  // Leitura por CHAVE (1.4.21), e não por OFFSET: ver `import-produtos.ts`.
   const LOTE_LEITURA = 20_000;
-  for (let offset = 0; ; offset += LOTE_LEITURA) {
+  for (let ultimaLinha = 0; ; ) {
     // Só as linhas de INCLUSÃO: a de atualização (ID que já existe) não cria
     // contrato — ela altera o do conexo, em `import-atualizacao.ts`. Antes
     // passava por aqui também e podia deixar contrato criado sem conexo.
@@ -498,11 +499,12 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
     }>(
       `select l.linha, l.celulas, l.r_empresa_id, l.produto, l.origem_despesa
          from conexos_import_linhas l
-        where l.import_id = @p0 and ${SQL_LINHA_DE_INCLUSAO}
-        order by l.linha offset ${offset} rows fetch next ${LOTE_LEITURA} rows only`,
-      [importId],
+        where l.import_id = @p0 and l.linha > @p1 and ${SQL_LINHA_DE_INCLUSAO}
+        order by l.linha offset 0 rows fetch next ${LOTE_LEITURA} rows only`,
+      [importId, ultimaLinha],
     );
     if (!linhas.length) break;
+    ultimaLinha = linhas[linhas.length - 1].linha;
 
     for (const l of linhas) {
       const c = JSON.parse(l.celulas) as Record<string, string>;
