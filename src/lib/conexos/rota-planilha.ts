@@ -18,6 +18,7 @@ import {
   CAMINHO_PLANILHA_AUDITORIA,
   naoEXlsx,
   pareceXlsx,
+  recusaPorTamanho,
 } from "./protocolo-planilha";
 
 const texto = (status: number, mensagem: string) =>
@@ -53,6 +54,8 @@ export async function responderPlanilha(request: Request): Promise<Response | nu
       // Antes da trava: arquivo que nem é .xlsx não segura o sistema, e não é
       // defeito para Administração › Erros.
       if (!pareceXlsx(bytes)) return texto(400, naoEXlsx(nome));
+      const grande = recusaPorTamanho(nome, bytes);
+      if (grande) return texto(grande.status, grande.mensagem);
       const { receberPlanilha } = await import("./import-actions");
       const resumo = await receberPlanilha(sessao, nome, bytes);
       return new Response(JSON.stringify(resumo), {

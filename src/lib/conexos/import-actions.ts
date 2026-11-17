@@ -356,8 +356,12 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
     if (!arquivo || typeof arquivo === "string") {
       throw new ErroHttp(400, "Arquivo não recebido.");
     }
+    const nome = (arquivo as File).name || "carga.xlsx";
     const bytes = Buffer.from(await arquivo.arrayBuffer());
-    return receberPlanilha(s, (arquivo as File).name || "carga.xlsx", bytes);
+    const { recusaPorTamanho } = await import("./protocolo-planilha");
+    const grande = recusaPorTamanho(nome, bytes);
+    if (grande) throw new ErroHttp(grande.status, grande.mensagem);
+    return receberPlanilha(s, nome, bytes);
   });
 
 /**

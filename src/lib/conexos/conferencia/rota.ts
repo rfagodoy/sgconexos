@@ -24,7 +24,7 @@ import {
   CAMINHO_ENVIO_CONFERENCIA,
   CAMINHO_PLANILHA_CONFERENCIA,
 } from "./protocolo";
-import { naoEXlsx, pareceXlsx } from "../protocolo-planilha";
+import { naoEXlsx, pareceXlsx, recusaPorTamanho } from "../protocolo-planilha";
 
 const texto = (status: number, mensagem: string) =>
   new Response(mensagem, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
@@ -84,6 +84,8 @@ export async function responderConferencia(request: Request): Promise<Response |
       const bytes = Buffer.from(await request.arrayBuffer());
       if (!bytes.length) return texto(400, "Arquivo não recebido.");
       if (!pareceXlsx(bytes)) return texto(400, naoEXlsx(nome));
+      const grande = recusaPorTamanho(nome, bytes);
+      if (grande) return texto(grande.status, grande.mensagem);
       const pasta = await mkdtemp(join(tmpdir(), "sgconexos-conferencia-"));
       const caminho = join(pasta, "sharepoint.xlsx");
       await writeFile(caminho, bytes);
