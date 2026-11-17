@@ -12,6 +12,7 @@
  */
 import { execute, query } from "@/db/client";
 import { recalcularConexos } from "./recalculo";
+import { informar } from "@/lib/aviso";
 
 let iniciado = false;
 
@@ -37,12 +38,10 @@ async function atender(): Promise<void> {
   if (!pedidos.length) return;
 
   const motivos = pedidos.map((p) => p.motivo);
-  console.log(`[recalculo-pendente] recalculando todos os conexos: ${motivos.join("; ")}`);
+  informar("recalculo_pendente.inicio", { motivos });
   const t = Date.now();
   const escritas = await recalcularConexos({ tipo: "todos" });
-  console.log(
-    `[recalculo-pendente] ${escritas} conexo(s) recalculado(s) em ${((Date.now() - t) / 1000).toFixed(1)}s`,
-  );
+  informar("recalculo_pendente.fim", { conexos: escritas, segundos: (Date.now() - t) / 1000 });
 
   // Apaga só o que foi atendido: um pedido que entrou durante o recálculo fica
   // para o próximo início.

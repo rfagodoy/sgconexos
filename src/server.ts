@@ -6,6 +6,7 @@ import { responderEventos } from "./lib/eventos/rota";
 import { responderPlanilhaInconsistencias } from "./lib/conexos/rota-inconsistencias";
 import { responderPlanilha } from "./lib/conexos/rota-planilha";
 import { responderConferencia } from "./lib/conexos/conferencia/rota";
+import { avisar } from "@/lib/aviso";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -140,22 +141,27 @@ export default {
     // processo, em segundo plano; esta requisição não espera por ele.
     void import("./lib/conexos/recalculo-pendente")
       .then((m) => m.atenderRecalculoPendente())
-      .catch((e) => console.error("[recalculo-pendente]", e));
+      .catch((e) => avisar("recalculo_pendente.falhou", e));
     // Conferência ou carga corrigida que um processo anterior deixou "em
     // andamento" (1.4.1): grava como interrompida, uma vez por processo.
     void import("./lib/conexos/conferencia/recuperacao")
       .then((m) => m.recuperarInterrompidas())
-      .catch((e) => console.error("[conferencia-recuperacao]", e));
+      .catch((e) => avisar("conferencia.recuperacao_falhou", e));
     // Zerar os dados da carga que um processo anterior deixou "executando"
     // (1.4.7): vira FALHOU, para a importação destravar. Uma vez por processo.
     void import("./lib/admin/zerar-carga")
       .then((m) => m.recuperarZeragem())
-      .catch((e) => console.error("[zerar-carga]", e));
+      .catch((e) => avisar("zerar_carga.recuperacao_falhou", e));
+    // Banco numa versão mais nova que o sistema instalado (1.4.22): avisa no
+    // log e em Administração › Erros. Uma vez por processo.
+    void import("./db/versao-do-banco")
+      .then((m) => m.avisarSeBancoMaisNovo())
+      .catch((e) => avisar("banco.versao_nao_conferida", e));
     // Carga que caiu no meio e ainda segura a trava (1.4.3): o sistema a
     // desfaz e libera a importação. No máximo uma varredura por minuto.
     void import("./lib/conexos/import-recuperacao")
       .then((m) => m.varrerCargasPresas())
-      .catch((e) => console.error("[importacao-recuperacao]", e));
+      .catch((e) => avisar("importacao.recuperacao_falhou", e));
     try {
       // O canal de eventos é atendido ANTES do roteador: a resposta fica aberta
       // por horas e não pode passar pela compressão abaixo. Devolve `null`

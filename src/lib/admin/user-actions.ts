@@ -22,6 +22,7 @@ import {
   limparFalhasLogin,
   registrarFalhaLogin,
 } from "@/lib/auth/bloqueio-login";
+import { avisar, informar } from "@/lib/aviso";
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
 
@@ -53,9 +54,7 @@ export async function ensureDefaultAdmin(): Promise<void> {
     [nanoid(), "Administrador", "", "admin", hash, "system-admin", true, false, true, now, now],
   );
 
-  console.log(
-    "Usuário padrão criado: login 'admin' / senha 'admin123*' — a troca é exigida no primeiro acesso.",
-  );
+  informar("usuarios.admin_padrao_criado", { login: "admin", trocaExigida: true });
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -557,7 +556,7 @@ export const updateUserAction = createServerFn({ method: "POST" })
         const { publicarParaUsuarios, EVENTO_PERMISSOES } = await import("@/lib/eventos/hub");
         publicarParaUsuarios([data.id], EVENTO_PERMISSOES);
       } catch (e) {
-        console.error("aviso de permissões não publicado:", e);
+        avisar("eventos.aviso_nao_publicado", e, { aviso: "permissões" });
       }
     }
 

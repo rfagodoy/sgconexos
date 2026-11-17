@@ -13,6 +13,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, queryOne, execute } from "@/db/client";
 import { exigirAutenticado, exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
+import { avisar } from "@/lib/aviso";
 
 /**
  * O nome técnico vira caminho JSON LITERAL em
@@ -95,7 +96,7 @@ async function avisarColunasAlteradas() {
     const { publicarParaTodos, EVENTO_COLUNAS } = await import("@/lib/eventos/hub");
     publicarParaTodos(EVENTO_COLUNAS);
   } catch (e) {
-    console.error("aviso de colunas alteradas não publicado:", e);
+    avisar("eventos.aviso_nao_publicado", e, { aviso: "colunas" });
   }
 }
 

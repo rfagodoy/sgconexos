@@ -25,6 +25,21 @@ export function registrar(nivel: Nivel, evento: string, dados: Record<string, un
 }
 
 /**
+ * Falha que NÃO interrompe a operação (um aviso que não foi publicado, uma
+ * limpeza que fica para depois): uma linha de aviso, com a mensagem e a pilha.
+ * Não vai para Administração › Erros.
+ */
+export function registrarAviso(
+  evento: string,
+  erro?: unknown,
+  dados: Record<string, unknown> = {},
+) {
+  if (erro === undefined) return registrar("aviso", evento, dados);
+  const e = erro instanceof Error ? erro : new Error(String(erro));
+  registrar("aviso", evento, { mensagem: e.message, ...dados, pilha: e.stack });
+}
+
+/**
  * Erro que é RESPOSTA normal do sistema, não defeito: recusa de permissão,
  * sessão vencida, conflito de gravação, validação. Não vai para o registro —
  * encheria a tela do administrador de "erros" que não são.
