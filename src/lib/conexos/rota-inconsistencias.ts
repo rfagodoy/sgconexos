@@ -15,7 +15,7 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { COOKIE_SESSAO, sessaoPorToken } from "@/lib/auth/sessao";
+import { COOKIE_SESSAO, RECUSA_TROCA_DE_SENHA, sessaoPorToken } from "@/lib/auth/sessao";
 import { lerCookie } from "@/lib/eventos/rota";
 import { CAMINHO_PLANILHA_INCONSISTENCIAS } from "./protocolo-inconsistencias";
 
@@ -31,6 +31,8 @@ export async function responderPlanilhaInconsistencias(request: Request): Promis
   // A mesma guarda do server function que esta rota substitui.
   const sessao = await sessaoPorToken(lerCookie(request.headers.get("cookie"), COOKIE_SESSAO));
   if (!sessao) return texto(401, "Sessão expirada ou inexistente. Entre novamente.");
+  // A mesma recusa de `exigirSessao` (1.4.21): senha inicial ainda não trocada.
+  if (sessao.mustChangePassword) return texto(403, RECUSA_TROCA_DE_SENHA);
   if (!sessao.permissoes.has("conexos.importar"))
     return texto(403, "Sem permissão para esta operação (requer conexos.importar).");
 

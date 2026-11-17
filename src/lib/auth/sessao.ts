@@ -206,10 +206,25 @@ function recusar(status: number, mensagem: string): never {
   throw new ErroHttp(status, mensagem);
 }
 
-/** Exige apenas estar autenticado. Devolve a sessão para o handler usar. */
-export async function exigirSessao(): Promise<Sessao> {
+/** O que ouve quem ainda não trocou a senha inicial e tenta usar o sistema. */
+export const RECUSA_TROCA_DE_SENHA = "Troque a senha inicial antes de usar o sistema.";
+
+/**
+ * Exige apenas estar autenticado. Devolve a sessão para o handler usar.
+ *
+ * Quem ainda deve trocar a senha inicial é recusado (1.4.21). Antes só a TELA
+ * mandava para a troca de senha: com a senha inicial, que é conhecida, bastava
+ * chamar os server functions direto para usar o sistema sem trocá-la.
+ * `aceitaTrocaDeSenhaPendente` existe para a própria troca de senha, e só para
+ * ela.
+ */
+export async function exigirSessao(opcoes?: {
+  aceitaTrocaDeSenhaPendente?: boolean;
+}): Promise<Sessao> {
   const s = await sessaoAtual();
   if (!s) recusar(401, "Sessão expirada ou inexistente. Entre novamente.");
+  if (s.mustChangePassword && !opcoes?.aceitaTrocaDeSenhaPendente)
+    recusar(403, RECUSA_TROCA_DE_SENHA);
   return s;
 }
 
