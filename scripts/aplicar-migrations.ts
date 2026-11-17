@@ -23,6 +23,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import sql from "mssql";
 import { getPool } from "../src/db/client";
 
 const DIR = join(process.cwd(), "src", "db", "migrations");
@@ -61,22 +62,41 @@ async function main() {
       .filter(Boolean);
 
     const t0 = performance.now();
-    for (let i = 0; i < lotes.length; i++) {
-      try {
-        const req = pool.request();
-        // Igual ao db-setup.mjs: o PRINT da migration vai para o log.
-        req.on("info", (m: { message: string }) => console.log(`  ${m.message}`));
-        await req.batch(lotes[i]);
-      } catch (e) {
-        console.error(`\n✗ ${nome} falhou no lote ${i + 1}/${lotes.length}:`);
-        console.error(lotes[i].slice(0, 300));
-        throw e;
-      }
+    // Igual ao db-setup.mjs (1.4.22): a migration inteira numa transação, a
+    // menos que traga o marcador `-- SEM-TRANSACAO`.
+    const tx = /^\s*--\s*SEM-TRANSACAO\b/im.test(sqlText) ? null : new sql.Transaction(pool);
+    const pedido = () => (tx ? new sql.Request(tx) : pool.request());
+    if (tx) {
+      await tx.begin();
+      await pedido().batch("set xact_abort on");
     }
-    await pool
-      .request()
-      .input("nome", nome)
-      .query(`INSERT INTO schema_migrations (nome) VALUES (@nome)`);
+    try {
+      for (let i = 0; i < lotes.length; i++) {
+        try {
+          const req = pedido();
+          // Igual ao db-setup.mjs: o PRINT da migration vai para o log.
+          req.on("info", (m: { message: string }) => console.log(`  ${m.message}`));
+          await req.batch(lotes[i]);
+        } catch (e) {
+          console.error(`\n✗ ${nome} falhou no lote ${i + 1}/${lotes.length}:`);
+          console.error(lotes[i].slice(0, 300));
+          throw e;
+        }
+      }
+      await pedido()
+        .input("nome", nome)
+        .query(`INSERT INTO schema_migrations (nome) VALUES (@nome)`);
+      if (tx) {
+        await pedido().batch("set xact_abort off");
+        await tx.commit();
+      }
+    } catch (e) {
+      if (tx) {
+        await tx.rollback().catch(() => {});
+        console.error(`✗ ${nome} foi desfeita por inteiro: nada dela ficou no banco.`);
+      }
+      throw e;
+    }
     console.log(
       `✓ ${nome} aplicada em ${((performance.now() - t0) / 1000).toFixed(2)}s (${lotes.length} lote(s))`,
     );
