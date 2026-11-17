@@ -79,7 +79,7 @@ Get-FileHash .\sgconexos-setup-1.4.22.exe -Algorithm SHA256
 O resultado precisa ser exatamente:
 
 ```
-303EF1097F14D59EFFFB874B9AD3C5ED4C6F1B03D18373EBB73134CA71D00B6F
+DE0815243954FEC12303E4F96C8F9B733800821D81EDBAB8AD3189DF287D44C0
 ```
 
 Se for diferente, não execute: baixe o arquivo de novo.
