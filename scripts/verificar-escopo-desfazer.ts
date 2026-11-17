@@ -48,8 +48,18 @@ const CASOS: Array<{ entidade: string; tabela: string; pegar: string; usam: stri
     pegar: "(select l.contrato_id from licenciamentos l where l.id = conexos.licenciamento_id)",
     usam: `(c.contrato_id = @p0 or c.licenciamento_id in (select id from licenciamentos where contrato_id = @p0))`,
   },
-  { entidade: "licenciamento", tabela: "licenciamentos", pegar: "licenciamento_id", usam: "c.licenciamento_id = @p0" },
-  { entidade: "reexibicao", tabela: "reexibicoes", pegar: "reexibicao_id", usam: "c.reexibicao_id = @p0" },
+  {
+    entidade: "licenciamento",
+    tabela: "licenciamentos",
+    pegar: "licenciamento_id",
+    usam: "c.licenciamento_id = @p0",
+  },
+  {
+    entidade: "reexibicao",
+    tabela: "reexibicoes",
+    pegar: "reexibicao_id",
+    usam: "c.reexibicao_id = @p0",
+  },
   { entidade: "funcao", tabela: "funcoes", pegar: "funcao_id", usam: "c.funcao_id = @p0" },
   { entidade: "pessoa", tabela: "pessoas", pegar: "pessoa_id", usam: "c.pessoa_id = @p0" },
 ];
@@ -117,7 +127,11 @@ try {
       `${esperadosErrados} ficaram errados`,
     );
     diga(foraDoEscopo === 0, "nenhum conexo fora do escopo foi recalculado", String(foraDoEscopo));
-    diga(Number(r.recalculados) === esperados.size, `recalculados = ${esperados.size}`, String(r.recalculados));
+    diga(
+      Number(r.recalculados) === esperados.size,
+      `recalculados = ${esperados.size}`,
+      String(r.recalculados),
+    );
     const [resto] = await query<{ imp: number; alt: number }>(
       `select (select count(*) from conexos_import where id = @p0) as imp,
               (select count(*) from conexos_import_alteracoes where import_id = @p0) as alt`,
@@ -136,7 +150,11 @@ try {
   let dif = 0;
   for (const [id, s] of fim) if (s !== certo.get(id)) dif++;
   console.log("");
-  diga(dif === 0 && fim.size === certo.size, "no fim, a base está igual ao início", `${dif} diferentes`);
+  diga(
+    dif === 0 && fim.size === certo.size,
+    "no fim, a base está igual ao início",
+    `${dif} diferentes`,
+  );
   await getPool().then((p) => p.close());
 }
 console.log(falhas ? `\n${falhas} falha(s)` : "\nTudo certo.");

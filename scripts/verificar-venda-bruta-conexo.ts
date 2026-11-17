@@ -187,6 +187,13 @@ async function main() {
     vendas.map((v) => v.bruto).join(" / "),
   );
 
+  // `--manter` (1.4.21): deixa a carga na base. É como a CI dá ao teste de
+  // paridade do RF007 conexos de verdade para comparar, num banco descartável.
+  if (process.argv.includes("--manter")) {
+    console.log("\nCarga mantida na base (--manter); o desfazer não foi exercitado.");
+    return;
+  }
+
   console.log("\nDesfazer da carga");
   const r = await desfazerImportacaoCompleta(importId);
   diga(
