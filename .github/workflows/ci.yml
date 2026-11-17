@@ -3,9 +3,11 @@
 # Antes disto, a qualidade dependia de quem fechava a versão lembrar de rodar
 # tudo — e a checagem de autorização ficou vermelha na main sem ninguém ver.
 #
-# Só entra o que roda SEM banco: os testes unitários (`npm test`, Vitest) e as
-# checagens de texto. O `check:rf007` e os `verificar-*` precisam do SQL Server
-# com dados e continuam manuais, no fechamento de cada versão.
+# O job `checagens` roda o que não precisa de banco: os testes unitários
+# (`npm test`, Vitest) e as checagens de texto. O job `banco` (1.4.21) sobe um
+# SQL Server num contêiner e roda a paridade do RF007 e os `verificar-*` que
+# criam os próprios dados. Os que dependem de uma base já carregada, ou do
+# navegador, continuam manuais, no fechamento de cada versão.
 name: CI
 
 on:
@@ -67,3 +69,98 @@ jobs:
 
       - name: Build de produção
         run: npm run build
+
+  # Com SQL Server de verdade (1.4.21). O banco nasce vazio a cada execução:
+  # a instalação nova (init.sql), as migrações e os cadastros padrão são
+  # exercitados do zero, e os `verificar-*` daqui criam e apagam os próprios
+  # dados. O último deixa a carga dele na base para a paridade do RF007 (as
+  # fórmulas em TypeScript contra as em T-SQL) ter conexos para comparar.
+  banco:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Senha de um contêiner que só existe durante esta execução.
+      SENHA_SA: Ci-Descartavel-2026!
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Ci-Descartavel-2026!
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Ci-Descartavel-2026! -Q 'select 1' -b"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 12
+          --health-start-period 20s
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Configuração do banco (.env)
+        run: |
+          cat > .env <<EOF
+          SQLSERVER_HOST=localhost
+          SQLSERVER_PORT=1433
+          SQLSERVER_DATABASE=sgconexos_ci
+          SQLSERVER_USER=sa
+          SQLSERVER_PASSWORD=$SENHA_SA
+          SQLSERVER_ENCRYPT=true
+          SQLSERVER_TRUST_CERT=true
+          EOF
+
+      - name: Instalação nova (init.sql)
+        run: npm run db:init
+
+      - name: Migrações
+        run: npm run db:migrate
+
+      - name: Migrações de novo (não podem mudar nada)
+        run: npm run db:migrate
+
+      - name: Cadastros de exemplo
+        run: npm run db:seed
+
+      - name: Modelo em branco importa
+        run: npx tsx --env-file=.env scripts/verificar-modelo-importavel.ts
+
+      - name: Importação de produtos
+        run: npx tsx --env-file=.env scripts/verificar-aplicar-produtos.ts
+
+      - name: Importação de contratos
+        run: npx tsx --env-file=.env scripts/verificar-aplicar-contratos.ts
+
+      - name: Contrato avulso
+        run: npx tsx --env-file=.env scripts/verificar-contrato-avulso.ts
+
+      - name: Desfazer pela Auditoria
+        run: npx tsx --env-file=.env scripts/verificar-desfazer-auditoria.ts
+
+      - name: Trava de importação
+        run: npx tsx --env-file=.env scripts/verificar-trava-importacao.ts
+
+      - name: Numeração dos conexos
+        run: npx tsx --env-file=.env scripts/verificar-numeracao-conexos.ts
+
+      - name: Venda bruta no conexo (com desfazer)
+        run: npx tsx --env-file=.env scripts/verificar-venda-bruta-conexo.ts
+
+      - name: Venda bruta no conexo (carga mantida para a paridade)
+        run: npx tsx --env-file=.env scripts/verificar-venda-bruta-conexo.ts --manter
+
+      - name: Recálculo de todos os conexos
+        run: npx tsx --env-file=.env scripts/recalcular-conexos.ts
+
+      - name: Recálculo do desfazer alcança quem usa o registro alterado
+        run: npx tsx --env-file=.env scripts/verificar-escopo-desfazer.ts
+
+      - name: Paridade RF007 (TypeScript x T-SQL)
+        run: npx tsx --env-file=.env scripts/verificar-paridade-rf007.ts --exigir-linhas

@@ -588,7 +588,8 @@ export const updateUserAction = createServerFn({ method: "POST" })
 export const changePasswordAction = createServerFn({ method: "POST" })
   .validator(z.object({ newPassword: z.string().min(8) }))
   .handler(async ({ data }) => {
-    const s = await exigirSessao();
+    // A única operação aberta a quem ainda deve trocar a senha inicial (1.4.21).
+    const s = await exigirSessao({ aceitaTrocaDeSenhaPendente: true });
     const { execute } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
     const hash = await bcrypt.hash(data.newPassword, 12);

@@ -8,7 +8,7 @@ import {
   mkdirSync,
   renameSync,
 } from "fs";
-import { join, extname } from "path";
+import { join, extname, resolve, sep } from "path";
 import { fileURLToPath } from "url";
 import { gzip } from "zlib";
 import { Readable } from "stream";
@@ -112,7 +112,12 @@ try {
 
 const { default: server } = await import("./dist/server/server.js");
 
-const STATIC_DIR = join(__dirname, "dist/client");
+const STATIC_DIR = resolve(__dirname, "dist/client");
+
+// Maior corpo de requisição aceito: 200 MB (a maior planilha conhecida tem
+// 48 MB). O mesmo número de `LIMITE_ENVIO_BYTES`, em
+// src/lib/conexos/protocolo-planilha.ts.
+const LIMITE_CORPO_BYTES = 200 * 1024 * 1024;
 
 const MIME = {
   ".js": "application/javascript",
@@ -201,9 +206,14 @@ const servidorHttp = http
       return;
     }
 
-    // Serve arquivos estáticos de dist/client/
-    const filePath = join(STATIC_DIR, urlPath);
-    if (existsSync(filePath) && statSync(filePath).isFile()) {
+    // Serve arquivos estáticos de dist/client/ — e SÓ de lá (1.4.21). O caminho
+    // vem do navegador: com "/../../" (ou "\..\" no Windows) o `join` subia
+    // para a pasta da instalação e entregava arquivos que não são da tela.
+    // `resolve` desfaz os ".." e a comparação recusa o que sair da pasta; o
+    // que é recusado segue para a aplicação, que responde 404.
+    const filePath = resolve(STATIC_DIR, "." + urlPath);
+    const dentroDaPasta = filePath.startsWith(STATIC_DIR + sep);
+    if (dentroDaPasta && existsSync(filePath) && statSync(filePath).isFile()) {
       const ext = extname(filePath);
       res.setHeader("Content-Type", MIME[ext] || "application/octet-stream");
       // Só os arquivos de /assets/ têm hash no nome (gerados pelo Vite): esses
@@ -229,8 +239,45 @@ const servidorHttp = http
       if (Array.isArray(v)) v.forEach((val) => headers.append(k, val));
       else if (v != null) headers.set(k, v);
     }
+    // O corpo é lido inteiro para a memória antes de chegar à aplicação — e
+    // antes de qualquer conferência de sessão. Sem teto (1.4.21), um envio
+    // anônimo de vários gigabytes derrubava o serviço. O que declara mais que
+    // o limite é recusado sem ler; o que mente no cabeçalho, ao passar dele.
+    //
+    // O resto do corpo é DESCARTADO, sem guardar: cortar a conexão na hora
+    // faria o navegador mostrar "falha de rede" em vez desta mensagem, porque
+    // ele só lê a resposta depois de terminar de enviar. Quem continuar
+    // enviando por mais de 30 s é cortado.
+    const recusarCorpo = () => {
+      res.statusCode = 413;
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.setHeader("Connection", "close");
+      res.end(
+        `O envio passa de ${LIMITE_CORPO_BYTES / 1024 / 1024} MB, o maior arquivo que o sistema recebe.`,
+      );
+      req.resume();
+      setTimeout(() => req.destroy(), 30_000).unref();
+    };
+    if (Number(req.headers["content-length"]) > LIMITE_CORPO_BYTES) {
+      recusarCorpo();
+      return;
+    }
     const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
+    let lidos = 0;
+    let grandeDemais = false;
+    for await (const chunk of req) {
+      lidos += chunk.length;
+      if (lidos > LIMITE_CORPO_BYTES) {
+        grandeDemais = true;
+        break;
+      }
+      chunks.push(chunk);
+    }
+    if (grandeDemais) {
+      chunks.length = 0;
+      recusarCorpo();
+      return;
+    }
     const body = chunks.length > 0 ? Buffer.concat(chunks) : null;
 
     const request = new Request(url, {

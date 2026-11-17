@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
-import { COOKIE_SESSAO, sessaoPorToken } from "@/lib/auth/sessao";
+import { COOKIE_SESSAO, RECUSA_TROCA_DE_SENHA, sessaoPorToken } from "@/lib/auth/sessao";
 import { lerCookie } from "@/lib/eventos/rota";
 import {
   CAB_IMPORT,
@@ -24,7 +24,7 @@ import {
   CAMINHO_ENVIO_CONFERENCIA,
   CAMINHO_PLANILHA_CONFERENCIA,
 } from "./protocolo";
-import { naoEXlsx, pareceXlsx } from "../protocolo-planilha";
+import { naoEXlsx, pareceXlsx, recusaPorTamanho } from "../protocolo-planilha";
 
 const texto = (status: number, mensagem: string) =>
   new Response(mensagem, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
@@ -37,6 +37,8 @@ export async function responderConferencia(request: Request): Promise<Response |
     return null;
   const sessao = await sessaoPorToken(lerCookie(request.headers.get("cookie"), COOKIE_SESSAO));
   if (!sessao) return texto(401, "Sessão expirada ou inexistente. Entre novamente.");
+  // A mesma recusa de `exigirSessao` (1.4.21): senha inicial ainda não trocada.
+  if (sessao.mustChangePassword) return texto(403, RECUSA_TROCA_DE_SENHA);
   if (!sessao.permissoes.has(PERMISSAO))
     return texto(403, "Sem permissão para esta operação (requer conferir com o SharePoint).");
   const { execute, query, queryOne } = await import("@/db/client");
@@ -82,6 +84,8 @@ export async function responderConferencia(request: Request): Promise<Response |
       const bytes = Buffer.from(await request.arrayBuffer());
       if (!bytes.length) return texto(400, "Arquivo não recebido.");
       if (!pareceXlsx(bytes)) return texto(400, naoEXlsx(nome));
+      const grande = recusaPorTamanho(nome, bytes);
+      if (grande) return texto(grande.status, grande.mensagem);
       const pasta = await mkdtemp(join(tmpdir(), "sgconexos-conferencia-"));
       const caminho = join(pasta, "sharepoint.xlsx");
       await writeFile(caminho, bytes);

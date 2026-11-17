@@ -1039,6 +1039,9 @@ export interface ResultadoDesfazerAtualizacoes {
  */
 export async function desfazerAtualizacoes(
   importId: string,
+  // `manterRastro` (1.4.21): o desfazer da carga ainda precisa do rastro para
+  // saber o que recalcular, e o apaga ele mesmo no fim.
+  opcoes?: { manterRastro?: boolean },
 ): Promise<ResultadoDesfazerAtualizacoes> {
   const rastro = await query<{
     tabela: string;
@@ -1098,6 +1101,7 @@ export async function desfazerAtualizacoes(
     campos += alvo.campos.length;
   }
 
-  await execute(`delete from conexos_import_alteracoes where import_id = @p0`, [importId]);
+  if (!opcoes?.manterRastro)
+    await execute(`delete from conexos_import_alteracoes where import_id = @p0`, [importId]);
   return { registros: porRegistro.size, campos };
 }

@@ -135,8 +135,13 @@ async function main() {
     for (const e of exemplos) console.log(e);
   }
 
+  // `--exigir-linhas` (1.4.21): na CI, um banco sem conexos aprovaria a
+  // paridade sem comparar nada.
+  const vazio = lidos === 0 && process.argv.includes("--exigir-linhas");
+  if (vazio) console.log("✗ Nenhum conexo na base: nada foi comparado.");
+
   await (await getPool()).close();
-  process.exit(somaExatas === 0 ? 0 : 1);
+  process.exit(somaExatas === 0 && !vazio ? 0 : 1);
 }
 
 main().catch((e) => {

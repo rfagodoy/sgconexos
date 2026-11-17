@@ -10,7 +10,7 @@
  *    dentro de um JSON (35 MB viravam ~47 MB de texto, montados inteiros na
  *    memória dos dois lados). Aqui a resposta é o próprio arquivo.
  */
-import { COOKIE_SESSAO, sessaoPorToken } from "@/lib/auth/sessao";
+import { COOKIE_SESSAO, RECUSA_TROCA_DE_SENHA, sessaoPorToken } from "@/lib/auth/sessao";
 import { lerCookie } from "@/lib/eventos/rota";
 import {
   CABECALHO_NOME_ARQUIVO,
@@ -18,6 +18,7 @@ import {
   CAMINHO_PLANILHA_AUDITORIA,
   naoEXlsx,
   pareceXlsx,
+  recusaPorTamanho,
 } from "./protocolo-planilha";
 
 const texto = (status: number, mensagem: string) =>
@@ -33,6 +34,8 @@ export async function responderPlanilha(request: Request): Promise<Response | nu
 
   const sessao = await sessaoPorToken(lerCookie(request.headers.get("cookie"), COOKIE_SESSAO));
   if (!sessao) return texto(401, "Sessão expirada ou inexistente. Entre novamente.");
+  // A mesma recusa de `exigirSessao` (1.4.21): senha inicial ainda não trocada.
+  if (sessao.mustChangePassword) return texto(403, RECUSA_TROCA_DE_SENHA);
 
   if (url.pathname === CAMINHO_ENVIO_PLANILHA) {
     if (request.method !== "POST") return texto(405, "Método não permitido.");
@@ -51,6 +54,8 @@ export async function responderPlanilha(request: Request): Promise<Response | nu
       // Antes da trava: arquivo que nem é .xlsx não segura o sistema, e não é
       // defeito para Administração › Erros.
       if (!pareceXlsx(bytes)) return texto(400, naoEXlsx(nome));
+      const grande = recusaPorTamanho(nome, bytes);
+      if (grande) return texto(grande.status, grande.mensagem);
       const { receberPlanilha } = await import("./import-actions");
       const resumo = await receberPlanilha(sessao, nome, bytes);
       return new Response(JSON.stringify(resumo), {

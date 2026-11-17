@@ -22,6 +22,77 @@ export function pareceXlsx(bytes: Uint8Array): boolean {
   return bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
 }
 
+/**
+ * Tamanho máximo de um arquivo enviado (1.4.21): 200 MB. A maior planilha
+ * conhecida tem 48 MB. Sem teto, um envio qualquer era lido inteiro para a
+ * memória do servidor. O mesmo número está em `start-server.mjs`
+ * (`LIMITE_CORPO_BYTES`), que recusa antes de ler; este vale também no
+ * servidor de desenvolvimento.
+ */
+export const LIMITE_ENVIO_BYTES = 200 * 1024 * 1024;
+
+/** Quanto a planilha pode ocupar depois de descompactada: 4 GB. */
+export const LIMITE_DESCOMPACTADO_BYTES = 4 * 1024 * 1024 * 1024;
+
+export const arquivoGrandeDemais = (nome: string) =>
+  `"${nome}" passa de ${LIMITE_ENVIO_BYTES / 1024 / 1024} MB, o maior arquivo que o sistema recebe. ` +
+  "Divida a planilha em arquivos menores.";
+
+export const planilhaGrandeDemais = (nome: string) =>
+  `"${nome}" ocupa mais de ${LIMITE_DESCOMPACTADO_BYTES / 1024 ** 3} GB depois de aberta, e não pode ser lida. ` +
+  "Divida a planilha em arquivos menores.";
+
+/**
+ * Quanto o .xlsx (um zip) declara ocupar descompactado, somando as entradas do
+ * diretório central. `null` quando o diretório não é encontrado — arquivo
+ * truncado ou que não é zip, caso que a leitura adiante já recusa.
+ *
+ * Um zip de poucos megabytes pode declarar gigabytes ("bomba de zip"); o
+ * leitor descompacta para o disco e para a memória antes de qualquer outra
+ * conferência. Uma entrada no formato zip64 (tamanho 0xFFFFFFFF, mais de 4 GB
+ * numa entrada só) já conta como acima do limite.
+ */
+export function tamanhoDescompactado(bytes: Uint8Array): number | null {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // Fim do diretório central: assinatura PK\x05\x06 nos últimos 64 KB + 22 bytes.
+  let fim = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65_535); i--) {
+    if (v.getUint32(i, true) === 0x06054b50) {
+      fim = i;
+      break;
+    }
+  }
+  if (fim < 0) return null;
+  const entradas = v.getUint16(fim + 10, true);
+  let p = v.getUint32(fim + 16, true);
+  if (entradas === 0xffff || p === 0xffffffff) return Number.POSITIVE_INFINITY;
+  let total = 0;
+  for (let n = 0; n < entradas; n++) {
+    if (p + 46 > bytes.length || v.getUint32(p, true) !== 0x02014b50) return null;
+    const tamanho = v.getUint32(p + 24, true);
+    if (tamanho === 0xffffffff) return Number.POSITIVE_INFINITY;
+    total += tamanho;
+    p += 46 + v.getUint16(p + 28, true) + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+  }
+  return total;
+}
+
+/**
+ * A recusa de um envio pelo tamanho, ou `null` se pode seguir. Igual na
+ * importação e na conferência.
+ */
+export function recusaPorTamanho(
+  nome: string,
+  bytes: Uint8Array,
+): { status: number; mensagem: string } | null {
+  if (bytes.length > LIMITE_ENVIO_BYTES)
+    return { status: 413, mensagem: arquivoGrandeDemais(nome) };
+  const aberto = tamanhoDescompactado(bytes);
+  if (aberto != null && aberto > LIMITE_DESCOMPACTADO_BYTES)
+    return { status: 413, mensagem: planilhaGrandeDemais(nome) };
+  return null;
+}
+
 /** A recusa de um arquivo que não é .xlsx, igual na importação e na conferência. */
 export const naoEXlsx = (nome: string) =>
   `"${nome}" não é uma planilha .xlsx válida (o arquivo pode estar corrompido ou em outro formato). ` +

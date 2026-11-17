@@ -63,6 +63,8 @@ export type EscopoRecalculo =
   | { tipo: "conexos"; ids: readonly string[] }
   | { tipo: "importacao"; importId: string }
   | { tipo: "importacaoCompleta"; importId: string }
+  /** Só o que usa um registro ALTERADO pela carga — o recálculo do desfazer (1.4.21). */
+  | { tipo: "alteradosPelaImportacao"; importId: string }
   | { tipo: "produto"; produtoId: string }
   | { tipo: "contrato"; contratoId: string }
   | { tipo: "reexibicao"; reexibicaoId: string }
@@ -73,34 +75,12 @@ export type EscopoRecalculo =
   | { tipo: "colunaUsuario"; nomeTecnico: string };
 
 /**
- * Condição que seleciona os conexos do escopo, sobre o alias `z` de uma
- * subconsulta em `conexos` (não sobre o `c` do UPDATE).
+ * Os conexos que usam um registro que a carga `@p0` ALTEROU, lidos do rastro
+ * (`conexos_import_alteracoes`). Um contrato alterado vale pelos dois caminhos
+ * (serviços artísticos direto, venda pelo licenciamento), como no escopo
+ * "contrato"; pessoa entra pela busca (migration 006).
  */
-function condicaoDoEscopo(e: EscopoRecalculo): { cond: string; params: unknown[] } {
-  switch (e.tipo) {
-    case "todos":
-      return { cond: "", params: [] };
-    case "conexos":
-      return {
-        cond: `z.id in (${e.ids.map((_, i) => `@p${i}`).join(", ")})`,
-        params: [...e.ids],
-      };
-    case "importacao":
-      // Só o que a carga criou — o mapa `conexoNovo` guarda exatamente isso.
-      return {
-        cond: `z.id in (select valor from conexos_import_mapa
-                         where import_id = @p0 and tipo = 'conexoNovo')`,
-        params: [e.importId],
-      };
-    case "importacaoCompleta":
-      // O que a carga CRIOU mais tudo o que usa um registro que ela ALTEROU,
-      // numa consulta só. Um contrato alterado vale pelos dois caminhos
-      // (serviços artísticos direto, venda pelo licenciamento), como no
-      // escopo "contrato"; pessoa entra pela busca (migration 006).
-      return {
-        cond: `z.id in (
-          select valor from conexos_import_mapa where import_id = @p0 and tipo = 'conexoNovo'
-          union
+const USAM_REGISTRO_ALTERADO = `
           select c.id from conexos c
             join conexos_import_alteracoes a on a.import_id = @p0 and a.registro_id = c.id
                                             and a.entidade = 'conexo'
@@ -134,9 +114,40 @@ function condicaoDoEscopo(e: EscopoRecalculo): { cond: string; params: unknown[]
           union
           select c.id from conexos c
             join conexos_import_alteracoes a on a.import_id = @p0 and a.registro_id = c.pessoa_id
-                                            and a.entidade = 'pessoa')`,
+                                            and a.entidade = 'pessoa'`;
+
+/**
+ * Condição que seleciona os conexos do escopo, sobre o alias `z` de uma
+ * subconsulta em `conexos` (não sobre o `c` do UPDATE).
+ */
+function condicaoDoEscopo(e: EscopoRecalculo): { cond: string; params: unknown[] } {
+  switch (e.tipo) {
+    case "todos":
+      return { cond: "", params: [] };
+    case "conexos":
+      return {
+        cond: `z.id in (${e.ids.map((_, i) => `@p${i}`).join(", ")})`,
+        params: [...e.ids],
+      };
+    case "importacao":
+      // Só o que a carga criou — o mapa `conexoNovo` guarda exatamente isso.
+      return {
+        cond: `z.id in (select valor from conexos_import_mapa
+                         where import_id = @p0 and tipo = 'conexoNovo')`,
         params: [e.importId],
       };
+    case "importacaoCompleta":
+      // O que a carga CRIOU mais tudo o que usa um registro que ela ALTEROU,
+      // numa consulta só.
+      return {
+        cond: `z.id in (
+          select valor from conexos_import_mapa where import_id = @p0 and tipo = 'conexoNovo'
+          union
+          ${USAM_REGISTRO_ALTERADO})`,
+        params: [e.importId],
+      };
+    case "alteradosPelaImportacao":
+      return { cond: `z.id in (${USAM_REGISTRO_ALTERADO})`, params: [e.importId] };
     case "produto":
       return { cond: "z.produto_id = @p0", params: [e.produtoId] };
     case "contrato":
