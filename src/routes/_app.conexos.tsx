@@ -2214,7 +2214,13 @@ function ConexosPage() {
     type: c.type,
   });
 
-  const exportar = async (modo: ModoExport = "dados") => {
+  // Linhas por bloco na EXPORTAÇÃO (1.4.26). O servidor recusa resposta acima
+  // de 32 MB, e com a carga de 168 mil conexos e 77 colunas visíveis um bloco
+  // de 20 mil linhas passava disso: a exportação parava no primeiro bloco, com
+  // erro 500, sem aviso nenhum na tela. Medido nessa base, 20 mil linhas com
+  // todas as colunas dão mais de 32 MB; 5 mil ficam com folga.
+  const EXPORTAR_BLOCO = 5000;
+  const exportarPlanilha = async (modo: ModoExport = "dados") => {
     const hoje = new Date().toISOString().slice(0, 10);
 
     const visiveis = columns.map(paraExportCol);
@@ -2252,12 +2258,12 @@ function ConexosPage() {
     const data: ConexoRow[] = [];
     for (let chunk = 0; ; chunk++) {
       const res = (await listConexosPage({
-        data: { ...base, page: chunk, pageSize: LOAD_ALL_CHUNK, withMeta: false },
+        data: { ...base, page: chunk, pageSize: EXPORTAR_BLOCO, withMeta: false },
       })) as PageRes;
       // Laço, não spread: `push(...20k)` passa 20 mil ARGUMENTOS e raspa o
       // limite de pilha do V8.
       for (const linha of decodificar(res)) data.push(linha);
-      if (res.rows.length < LOAD_ALL_CHUNK) break;
+      if (res.rows.length < EXPORTAR_BLOCO) break;
     }
     await downloadConexosXLSX(
       `conexos-${hoje}.xlsx`,
@@ -2265,6 +2271,17 @@ function ConexosPage() {
       comNomeDePessoa(visiveis, universo),
       "dados",
     );
+  };
+  /** A exportação, com aviso quando falha (1.4.26): antes o erro ia só para o console. */
+  const exportar = async (modo: ModoExport = "dados") => {
+    try {
+      await exportarPlanilha(modo);
+    } catch (err) {
+      console.error("[conexos] falha ao exportar:", err);
+      toast.error(
+        `Não foi possível exportar a planilha. ${err instanceof Error ? err.message : ""}`.trim(),
+      );
+    }
   };
 
   // ── IMPORTAÇÃO XLS ────────────────────────────────────────────────────────
