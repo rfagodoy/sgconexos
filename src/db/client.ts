@@ -478,4 +478,89 @@ export async function bulkInsertRows(
   else await comReconexao((pool) => pool.request().bulk(table));
 }
 
+/**
+ * Consulta em FLUXO (1.4.27): entrega as linhas em lotes, à medida que o banco
+ * as manda, em vez de juntar o resultado inteiro na memória. Para a exportação
+ * no servidor, que lê centenas de milhares de linhas e as grava direto no
+ * arquivo.
+ *
+ * Quando o consumidor demora (está gravando no disco), a leitura da conexão é
+ * PAUSADA: sem isso as linhas se acumulariam aqui, e a memória voltaria a
+ * crescer com o tamanho do resultado.
+ *
+ * `sinal` cancela a consulta no banco. Parar de consumir antes do fim (um
+ * `break`, um erro) também a cancela.
+ */
+export async function* consultarEmFluxo<T = Record<string, unknown>>(
+  text: string,
+  params: readonly unknown[] = [],
+  opcoes: { lote?: number; tempoMaximoMs?: number; sinal?: AbortSignal } = {},
+): AsyncGenerator<T[], void, void> {
+  const lote = opcoes.lote ?? 500;
+  const pool = await getPool();
+  const req = (
+    pool as unknown as { request: (c: { requestTimeout: number }) => sql.Request }
+  ).request({ requestTimeout: opcoes.tempoMaximoMs ?? 1_800_000 });
+  bindParams(req, params);
+  req.stream = true;
+
+  let fila: T[] = [];
+  let fim = false;
+  let erro: unknown = null;
+  let pausada = false;
+  let acordar: (() => void) | null = null;
+  const avisar = () => {
+    const f = acordar;
+    acordar = null;
+    f?.();
+  };
+  req.on("row", (linha: T) => {
+    fila.push(linha);
+    if (fila.length >= lote * 2 && !pausada) {
+      pausada = true;
+      req.pause();
+    }
+    if (fila.length >= lote) avisar();
+  });
+  req.on("error", (e: unknown) => {
+    erro ??= e;
+    avisar();
+  });
+  req.on("done", () => {
+    fim = true;
+    avisar();
+  });
+  const aoAbortar = () => req.cancel();
+  opcoes.sinal?.addEventListener("abort", aoAbortar, { once: true });
+  if (opcoes.sinal?.aborted) aoAbortar();
+  // Em fluxo a promessa só diz "acabou"; o erro chega também pelo evento.
+  req.query(text).catch((e: unknown) => {
+    erro ??= e;
+    avisar();
+  });
+
+  try {
+    for (;;) {
+      if (erro) throw comInstrucao(erro, text);
+      if (fila.length >= lote || (fim && fila.length > 0)) {
+        const entrega = fila;
+        fila = [];
+        if (pausada) {
+          pausada = false;
+          req.resume();
+        }
+        yield entrega;
+        continue;
+      }
+      if (fim) return;
+      await new Promise<void>((r) => {
+        acordar = r;
+      });
+    }
+  } finally {
+    opcoes.sinal?.removeEventListener("abort", aoAbortar);
+    if (!fim) req.cancel();
+  }
+}
+
 export { sql };

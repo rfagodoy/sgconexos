@@ -63,8 +63,8 @@ export type ModoExport = "dados" | "modelo";
  *    50.000 linhas ....... estoura o heap
  *
  * Para um arquivo com centenas de milhares de linhas o caminho é outro: escrita
- * em streaming no servidor, como faz `scripts/gerar-carga-conexos.mjs` — que em
- * troca abre mão da formatação.
+ * em fluxo no servidor. Desde a 1.4.27 é o que a tela faz acima de 10 mil
+ * linhas (`exportacao-planilha.ts`), com a mesma formatação daqui.
  */
 const LINHAS_MODELO = 1000;
 
@@ -187,7 +187,7 @@ const NUM_FMT = "#,##0.00########";
  * R$ 538.579,04 do total de D.C. Pagos (diagnóstico de 09/10/2026). O que se
  * perde é a 16ª casa significativa, abaixo de 1e-9 nesses valores.
  */
-function valorNumericoDaCelula(v: unknown, calculada: boolean): unknown {
+export function valorNumericoDaCelula(v: unknown, calculada: boolean): unknown {
   if (typeof v !== "string") return v;
   const d = decimalDoBanco(v);
   if (d === null) return v;
