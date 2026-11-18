@@ -313,6 +313,58 @@ export const listConexosPage = createServerFn({ method: "POST" })
     } satisfies PaginaConexos;
   });
 
+// ─── Exportação no servidor, em segundo plano (1.4.27) ──────────────────────
+
+/**
+ * Pede a planilha de Conexos ao servidor. Volta na hora, com a tarefa na fila:
+ * a geração roda em segundo plano (`exportacao-tarefas.ts`) e a tela acompanha
+ * por `listarExportacoesConexos`.
+ *
+ * As colunas vêm da tela — rótulo, tipo, se é editável ou calculada —, que é
+ * quem as conhece. O `id` de cada uma só seleciona coluna do catálogo
+ * (`resolveCols`); filtro, busca e ordem passam pelos mesmos `buildWhere` e
+ * `buildOrder` da grade.
+ */
+export const iniciarExportacaoConexos = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      colunas: z
+        .array(
+          z.object({
+            id: z.string().min(1).max(200),
+            header: z.string().max(300),
+            editable: z.boolean().optional(),
+            computed: z.boolean().optional(),
+            type: z.enum(["text", "number", "money", "percent", "date", "enum"]).optional(),
+          }),
+        )
+        .min(1)
+        .max(500),
+      ...queryBaseSchema,
+    }),
+  )
+  .handler(async ({ data }) => {
+    const sessao = await exigirPermissao("conexos.exportar");
+    const { iniciarExportacao } = await import("./exportacao-tarefas");
+    return iniciarExportacao(sessao, data);
+  });
+
+/** As exportações de quem pergunta: em andamento, prontas e as que falharam. */
+export const listarExportacoesConexos = createServerFn({ method: "GET" }).handler(async () => {
+  const sessao = await exigirAutenticado();
+  const { listarExportacoes } = await import("./exportacao-tarefas");
+  return listarExportacoes(sessao.userId);
+});
+
+export const cancelarExportacaoConexos = createServerFn({ method: "POST" })
+  .validator(z.object({ id: z.string().min(1).max(64) }))
+  .handler(async ({ data }) => {
+    const sessao = await exigirAutenticado();
+    const { cancelarExportacao } = await import("./exportacao-tarefas");
+    cancelarExportacao(sessao.userId, data.id);
+    return { ok: true };
+  });
+
 /**
  * Valores por página da lista do filtro. Ao rolar até o fim, a tela pede a
  * próxima (`offset`, 1.4.7); até a 1.4.6 a lista parava aqui.

@@ -4,6 +4,7 @@ import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
 import { responderEventos } from "./lib/eventos/rota";
 import { responderPlanilhaInconsistencias } from "./lib/conexos/rota-inconsistencias";
+import { responderExportacaoConexos } from "./lib/conexos/rota-exportacao";
 import { responderPlanilha } from "./lib/conexos/rota-planilha";
 import { responderConferencia } from "./lib/conexos/conferencia/rota";
 import { avisar } from "@/lib/aviso";
@@ -184,6 +185,10 @@ export default {
       // vem zipada: passar pelo roteador a faria um valor serializado inteiro.
       const planilha = await responderPlanilhaInconsistencias(request);
       if (planilha) return planilha;
+
+      // A planilha de Conexos gerada no servidor (1.4.27): idem.
+      const exportacao = await responderExportacaoConexos(request);
+      if (exportacao) return exportacao;
 
       // Envio da planilha da importação e download da planilha guardada na
       // Auditoria (1.1.15): o arquivo cru nos dois sentidos, sem passar por
