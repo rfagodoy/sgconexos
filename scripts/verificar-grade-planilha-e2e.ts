@@ -106,6 +106,27 @@ async function main() {
   });
 
   const guardados: { id: string; papel: string | null; v: string }[] = [];
+  // O filtro por lista de NÚMERO usa a coluna "Total pago elenco". Nas cargas
+  // recentes ela vem vazia em todos os conexos, e a lista só tinha "(Vazias)":
+  // o roteiro escolhia `undefined` e reprovava por falta de dado, não por
+  // defeito. Sem nenhum valor na base, três conexos recebem um valor
+  // temporário, devolvido no fim.
+  const comTotalPago: string[] = [];
+  const [{ n: jaTem }] = await query<{ n: number }>(
+    `select count(*) as n from conexos where total_pago_aplicacao_elenco is not null`,
+  );
+  if (Number(jaTem) === 0) {
+    const cobaias = await query<{ id: string }>(
+      `select top 3 id from conexos order by len(id), id`,
+    );
+    for (const [i, c] of cobaias.entries()) {
+      await execute(`update conexos set total_pago_aplicacao_elenco = @p1 where id = @p0`, [
+        c.id,
+        [1234.5, 2345.75, 3456][i],
+      ]);
+      comTotalPago.push(c.id);
+    }
+  }
   try {
     await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 120_000 });
     // Clicar antes da hidratação submete o <form> nativo e volta ao /login.
@@ -378,6 +399,10 @@ async function main() {
     if (foto) await page.screenshot({ path: foto }).catch(() => {});
     throw e;
   } finally {
+    for (const id of comTotalPago)
+      await execute(`update conexos set total_pago_aplicacao_elenco = null where id = @p0`, [
+        id,
+      ]).catch((e) => console.log("  ! falha ao devolver o total pago de", id, e));
     // Devolve o papel e a versão das linhas tocadas, haja o que houver.
     for (const g of guardados) {
       await execute(

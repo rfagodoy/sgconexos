@@ -264,7 +264,20 @@ async function main() {
     await page.getByRole("button", { name: /Gerenciar colunas/ }).click();
     const pos = page.getByLabel("Posição de E2E Lista");
     await pos.waitFor({ timeout: 15_000 });
-    diga((await pos.inputValue()) === "6", "a Lista está na posição 6", await pos.inputValue());
+    // A posição conta todas as colunas, e as de usuário que a base já tinha
+    // vêm antes das deste roteiro: numa base sem nenhuma a Lista é a 6ª; com
+    // as 6 colunas padrão da homologação (migração 049, 1.4.19), a 12ª. O
+    // número era fixo em 6 e reprovava em toda base posterior à 1.4.19.
+    const [{ outras }] = await query<{ outras: number }>(
+      `select count(*) as outras from conexos_colunas_usuario where nome_tecnico not like @p0`,
+      [`${P}%`],
+    );
+    const esperada = String(6 + Number(outras));
+    diga(
+      (await pos.inputValue()) === esperada,
+      `a Lista está na posição ${esperada}`,
+      await pos.inputValue(),
+    );
     await pos.fill("2");
     await pos.press("Enter");
     let depois: string[] = [];

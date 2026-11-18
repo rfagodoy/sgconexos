@@ -3,143 +3,156 @@
  *
  *   npx tsx --env-file=.env scripts/verificar-campos-recusados.ts
  *
- * F4.4 da auditoria: a importação aceitava 17 campos financeiros que nada no
+ * F4.4 da auditoria: a importação aceitava campos financeiros que nada no
  * sistema lê — a grade mostra o RF007 materializado (`calc_*`). O número entrava
- * no banco e sumia. Agora é recusado com aviso por linha.
+ * no banco e sumia. Agora é recusado com aviso (`CAMPOS_RECUSADOS`, em
+ * `import-conexos.ts`): uma pendência por campo, dizendo em quantas linhas o
+ * valor foi ignorado.
  *
- * O teste monta uma planilha a partir do Gabarito (que tem o cabeçalho certo),
- * TIRA a coluna ID para forçar o caminho de INCLUSÃO — o de atualização nunca
- * escreveu esses campos — e preenche uma coluna calculada. Depois importa,
- * confere e desfaz.
+ * Monta uma planilha pequena de INCLUSÃO (sem ID — a de atualização nunca
+ * escreveu esses campos), com dois campos calculados preenchidos, roda a carga
+ * inteira (leitura → staging → etapas), confere e DESFAZ pela função de
+ * produção.
+ *
+ * Até a 1.4.25 este roteiro partia do Gabarito do cliente, lido de uma pasta
+ * do OneDrive de quem o escreveu, e pedia dois comandos à mão (importar e
+ * depois `--conferir <id>`). Também cobrava que Ordem e Observações não fossem
+ * gravadas no conexo, o que deixou de valer na 1.4.13, quando os dois campos
+ * passaram para o conexo.
  */
 import ExcelJS from "exceljs";
 import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { query, getPool } from "../src/db/client";
+import { execute, query, getPool } from "../src/db/client";
+import { lerPlanilhaParaStaging } from "../src/lib/conexos/import-streaming";
+import { aplicarPessoas, aplicarLookups } from "../src/lib/conexos/import-apply";
+import { aplicarContratos } from "../src/lib/conexos/import-contratos";
+import { aplicarProdutos } from "../src/lib/conexos/import-produtos";
+import { aplicarConexos, CAMPOS_RECUSADOS } from "../src/lib/conexos/import-conexos";
+import { desfazerImportacaoCompleta } from "../src/lib/conexos/import-desfazer";
 import { escreverWorkbook } from "../src/lib/conexos/export-xlsx";
 
-const ORIGEM = join(
-  process.env.USERPROFILE ?? "",
-  "OneDrive",
-  "Área de Trabalho",
-  "SGConexos",
-  "Importação do Gabarito - Final.xlsx",
-);
-const DESTINO = join(process.cwd(), "teste-campos-recusados.xlsx");
-
-/** Rótulos das colunas que o teste preenche, e a coluna física correspondente. */
-const ALVOS: Array<[string, string]> = [
-  ["Total a Pagar - Reexibição", "total_pagar_reexibicao"],
-  ["Total a Pagar - Venda", "total_pagar_venda"],
-];
-
-let ok = true;
-const diga = (passou: boolean, texto: string, detalhe = "") => {
-  console.log(`  ${passou ? "✓" : "✗"} ${texto}${passou ? "" : "  → " + detalhe}`);
-  if (!passou) ok = false;
+const SUFIXO = Date.now().toString(36);
+const importId = `imp-recusados-${SUFIXO}`;
+let falhas = 0;
+const diga = (ok: boolean, txt: string, det = "") => {
+  console.log(`  ${ok ? "✓" : "✗"} ${txt}${ok ? "" : "  → " + det}`);
+  if (!ok) falhas++;
 };
 
-async function montarPlanilha(): Promise<string[]> {
+/** Campo da planilha → coluna de `conexos` onde ele era gravado antes. */
+const ALVOS: Array<[campo: string, rotulo: string, coluna: string]> = [
+  ["totalPagarReexibicao", "Total a Pagar - Reexibição", "total_pagar_reexibicao"],
+  ["totalPagarVenda", "Total a Pagar - Venda", "total_pagar_venda"],
+];
+
+const COLS: [string, string][] = [
+  ["id", "ID"],
+  ["tipoObra", "Tipo de obra"],
+  ["produto", "Obra"],
+  ["participante", "Participante"],
+  ["funcao", "Forma de Participação"],
+  ["origemDespesa", "Origem da Despesa"],
+  ["situacao", "Situação"],
+  ["dataReexibicao", "Data da Reexibição"],
+  ...ALVOS.map(([campo, rotulo]): [string, string] => [campo, rotulo]),
+];
+const OBRA = `Recusados E2E ${SUFIXO}`;
+const LINHAS: Record<string, string>[] = ["A", "B"].map((letra) => ({
+  tipoObra: "Novela",
+  produto: OBRA,
+  participante: `Ator Recusados ${letra} ${SUFIXO}`,
+  funcao: "Ator",
+  origemDespesa: "Reexibição",
+  situacao: "Em aberto",
+  dataReexibicao: "07/03/2025",
+  totalPagarReexibicao: "12.345,67",
+  totalPagarVenda: "12.345,67",
+}));
+
+async function planilha(): Promise<string> {
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.readFile(ORIGEM);
-  const ws = wb.worksheets[0];
-
-  const cabecalho = ws.getRow(1);
-  const idx = new Map<string, number>();
-  cabecalho.eachCell((cell, col) => {
-    const t = String(cell.value ?? "").trim();
-    if (t) idx.set(t, col);
-  });
-
-  const preenchidas: string[] = [];
-
-  // Sem ID → caminho de INCLUSÃO.
-  const colId = idx.get("ID") ?? idx.get("Id") ?? idx.get("id");
-  if (colId) {
-    ws.eachRow((row, n) => {
-      if (n > 2) row.getCell(colId).value = null;
-    });
-  }
-
-  for (const [rotulo, coluna] of ALVOS) {
-    const col = idx.get(rotulo);
-    if (!col) continue;
-    ws.eachRow((row, n) => {
-      if (n > 2) row.getCell(col).value = 12345.67;
-    });
-    preenchidas.push(`${rotulo} → ${coluna}`);
-  }
-
-  // Ver a nota em `verificar-preflight-importacao.ts`: `wb.xlsx.writeFile` grava
-  // o workbook.xml por último e o leitor em streaming não sobrevive a isso em
-  // arquivo com mais de uma aba. `escreverWorkbook` reordena o zip.
-  await writeFile(DESTINO, Buffer.from(await escreverWorkbook(wb)));
-  return preenchidas;
+  const ws = wb.addWorksheet("Conexos");
+  ws.addRow(COLS.map(([id]) => id));
+  ws.addRow(COLS.map(([, r]) => r));
+  for (const l of LINHAS) ws.addRow(COLS.map(([id]) => l[id] ?? null));
+  const arquivo = join(tmpdir(), `carga-campos-recusados-${SUFIXO}.xlsx`);
+  await writeFile(arquivo, Buffer.from(await escreverWorkbook(wb)));
+  return arquivo;
 }
+
+const contar = async (t: string) =>
+  Number((await query<{ n: number }>(`select count(*) as n from ${t}`))[0].n);
+const TABELAS = ["conexos", "pessoas", "produtos", "contratos"];
 
 async function main() {
-  console.log("montando planilha de teste…");
-  const preenchidas = await montarPlanilha();
-  if (!preenchidas.length) {
-    console.error("nenhuma das colunas alvo existe no Gabarito — teste inconclusivo");
-    process.exit(1);
-  }
-  preenchidas.forEach((p) => console.log(`  preenchida: ${p}`));
-  console.log(`\nplanilha: ${DESTINO}`);
-  console.log(`\nAgora rode:\n  npx tsx --env-file=.env scripts/importar-planilha.ts "${DESTINO}"`);
-  console.log(
-    `e depois:\n  npx tsx --env-file=.env scripts/verificar-campos-recusados.ts --conferir <importId>\n`,
-  );
+  for (const [campo] of ALVOS)
+    if (!(campo in CAMPOS_RECUSADOS))
+      throw new Error(`"${campo}" não está mais em CAMPOS_RECUSADOS: atualize este roteiro.`);
 
-  await getPool().then((p) => p.close());
-  process.exit(0);
-}
+  const antes: Record<string, number> = {};
+  for (const t of TABELAS) antes[t] = await contar(t);
 
-async function conferir(importId: string) {
-  console.log(`=== conferindo ${importId} ===\n`);
-
-  const pend = await query<{ campo: string; mensagem: string; n: number }>(
-    `select campo, min(mensagem) as mensagem, count(*) as n
-       from conexos_import_pendencias
-      where import_id = @p0 and mensagem like '%ignorado%'
-      group by campo`,
+  await execute(
+    `insert into conexos_import (id, arquivo_nome, status) values (@p0, 'campos-recusados.xlsx', 'LENDO')`,
     [importId],
   );
-  console.log("pendências de campo ignorado:");
-  pend.forEach((p) => console.log(`  ${p.campo.padEnd(28)} ${p.n}x  ${p.mensagem.slice(0, 78)}`));
-  diga(pend.length > 0, "campo calculado gerou pendência visível", "nenhuma pendência registrada");
+  const leitura = await lerPlanilhaParaStaging(await planilha(), importId);
+  if (leitura.erro) throw new Error(`leitura: ${leitura.erro}`);
+  await aplicarLookups(importId);
+  await aplicarPessoas(importId);
+  await aplicarContratos(importId);
+  await aplicarProdutos(importId);
+  const rx = await aplicarConexos(importId);
+  diga(rx.criados === LINHAS.length, "um conexo por linha", `${rx.criados}`);
 
-  // E o valor NÃO pode ter sido gravado.
-  const ids = await query<{ valor: string }>(
-    `select valor from conexos_import_mapa where import_id = @p0 and tipo = 'conexoNovo'`,
+  console.log("\nO campo calculado vira pendência");
+  const pend = await query<{ campo: string; mensagem: string }>(
+    `select campo, mensagem from conexos_import_pendencias where import_id = @p0`,
     [importId],
   );
-  console.log(`\nconexos criados por esta carga: ${ids.length}`);
-  if (ids.length) {
-    const lista = ids.map((i) => `'${i.valor}'`).join(",");
-    for (const [, coluna] of ALVOS) {
-      const [r] = await query<{ n: number }>(
-        `select count(*) as n from conexos where id in (${lista}) and ${coluna} is not null`,
-      );
-      diga(r.n === 0, `${coluna} NÃO foi gravado`, `${r.n} conexo(s) com valor`);
-    }
-    // E `ordem`/`observacoes` também pararam de ser gravados no conexo.
-    for (const coluna of ["ordem", "observacoes"]) {
-      const [r] = await query<{ n: number }>(
-        `select count(*) as n from conexos where id in (${lista}) and ${coluna} is not null`,
-      );
-      diga(
-        r.n === 0,
-        `conexos.${coluna} NÃO é mais gravado (a grade lê do lado)`,
-        `${r.n} com valor`,
-      );
-    }
+  for (const [campo] of ALVOS) {
+    const doCampo = pend.filter((p) => p.campo === campo);
+    diga(doCampo.length === 1, `uma pendência para "${campo}"`, JSON.stringify(doCampo));
+    diga(
+      !!doCampo[0]?.mensagem.includes(CAMPOS_RECUSADOS[campo]) &&
+        doCampo[0].mensagem.includes(`ignorado em ${LINHAS.length} linha(s)`),
+      "que diz o motivo e em quantas linhas o valor foi ignorado",
+      doCampo[0]?.mensagem,
+    );
   }
 
-  console.log(ok ? "\n✓ TUDO CERTO" : "\n✗ FALHOU");
-  await getPool().then((p) => p.close());
-  process.exit(ok ? 0 : 1);
+  console.log("\nE o valor não é gravado");
+  for (const [, , coluna] of ALVOS) {
+    const [r] = await query<{ n: number }>(
+      `select count(*) as n from conexos
+        where id in (select valor from conexos_import_mapa
+                      where import_id = @p0 and tipo = 'conexoNovo')
+          and ${coluna} is not null`,
+      [importId],
+    );
+    diga(Number(r.n) === 0, `conexos.${coluna} ficou vazio`, `${r.n} conexo(s) com valor`);
+  }
+
+  console.log("\nDesfazer da carga");
+  await desfazerImportacaoCompleta(importId);
+  for (const t of TABELAS) {
+    const n = await contar(t);
+    diga(n === antes[t], `${t}: voltou a ${antes[t]}`, `${n}`);
+  }
 }
 
-if (process.argv[2] === "--conferir") void conferir(process.argv[3] ?? "");
-else void main();
+try {
+  await main();
+} catch (e) {
+  diga(false, "o teste quebrou", e instanceof Error ? (e.stack ?? e.message) : String(e));
+  // O que a carga chegou a criar sai pela função de produção; se nem o mapa
+  // existir, sobra só o cabeçalho.
+  await desfazerImportacaoCompleta(importId).catch(() => {});
+  await execute(`delete from conexos_import where id = @p0`, [importId]).catch(() => {});
+} finally {
+  await (await getPool()).close();
+}
+console.log(falhas === 0 ? "\nTudo certo." : `\n${falhas} falha(s).`);
+process.exit(falhas === 0 ? 0 : 1);
