@@ -70,6 +70,9 @@ jobs:
       - name: Build de produção
         run: npm run build
 
+      - name: Pacote da tela sem código de servidor
+        run: npm run check:pacote
+
   # Com SQL Server de verdade (1.4.21). O banco nasce vazio a cada execução:
   # a instalação nova (init.sql), as migrações e os cadastros padrão são
   # exercitados do zero, e os `verificar-*` daqui criam e apagam os próprios

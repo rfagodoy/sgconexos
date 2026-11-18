@@ -19,6 +19,7 @@
     "gen:seed-config": "tsx scripts/gerar-seed-config.ts",
     "check:seed-config": "tsx scripts/verificar-seed-config.ts",
     "gen:env": "tsx scripts/gerar-env.ts",
+    "gen:colunas": "tsx scripts/gerar-tipos-das-colunas.ts",
     "check:env": "tsx scripts/verificar-env.ts",
     "versao": "tsx scripts/versao.ts",
     "check:sobreposicao": "tsx scripts/verificar-sobreposicao.ts",
@@ -28,6 +29,7 @@
     "check:conferencia": "tsx scripts/verificar-conferencia.ts",
     "check:node": "tsx scripts/verificar-node-dependencias.ts",
     "check:registro-aplicacao": "tsx scripts/verificar-registro-aplicacao.ts",
+    "check:pacote": "tsx scripts/verificar-pacote-da-tela.ts",
     "test": "vitest run"
   },
   "engines": {

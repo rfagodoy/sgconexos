@@ -17,7 +17,9 @@
  */
 import type { Conexo, OrigemConexo } from "./types";
 import type { ConexoRow } from "./derive";
-import { CONEXO_COLUMNS } from "./columns-sql";
+// Só o TIPO das colunas (1.4.25): o catálogo completo traria para a tela a
+// expressão SQL de cada uma. Ver `colunas-tipos.ts`.
+import { TIPO_DA_COLUNA } from "./colunas-tipos";
 
 /**
  * Campos do conexo que a grade sempre carrega, fora das colunas visíveis:
@@ -181,13 +183,10 @@ export function decodificarLinha(
   };
   for (let c = 0; c < colIds.length; c++) {
     const colId = colIds[c];
-    const meta = CONEXO_COLUMNS[colId];
+    const tipo = TIPO_DA_COLUNA[colId];
     const v = valores[base + c];
     const numericoOuData =
-      meta?.type === "number" ||
-      meta?.type === "money" ||
-      meta?.type === "percent" ||
-      meta?.type === "date";
+      tipo === "number" || tipo === "money" || tipo === "percent" || tipo === "date";
     out[colId] = v ?? (numericoOuData ? null : "");
   }
   // `papel` é coluna visível E campo do `_raw` (a edição inline lê de lá).

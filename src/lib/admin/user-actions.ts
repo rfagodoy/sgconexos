@@ -22,42 +22,9 @@ import {
   limparFalhasLogin,
   registrarFalhaLogin,
 } from "@/lib/auth/bloqueio-login";
-import { avisar, informar } from "@/lib/aviso";
+import { avisar } from "@/lib/aviso";
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
-
-export async function ensureDefaultAdmin(): Promise<void> {
-  const { queryOne, execute } = await import("@/db/client");
-
-  const existing = await queryOne<{ id: string }>(`SELECT TOP (1) id FROM managed_users`);
-  if (existing) return;
-
-  const bcrypt = await import("bcryptjs");
-  const { nanoid } = await import("nanoid");
-  const { ensureDefaultProfile } = await import("./profile-actions");
-
-  await ensureDefaultProfile();
-
-  // Usuário padrão do sistema: login "admin", senha "admin123*".
-  //
-  // ⚠️ Nasce com `must_change_password = true`. A senha inicial está no código,
-  // e portanto é pública: quem lê o repositório a conhece. Era a ÚNICA conta
-  // isenta da troca obrigatória que `createUserAction` impõe a todo usuário
-  // novo — justamente a mais poderosa do sistema.
-  const hash = await bcrypt.hash("admin123*", 12);
-  const now = new Date();
-
-  await execute(
-    `INSERT INTO managed_users
-       (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
-     VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10)`,
-    [nanoid(), "Administrador", "", "admin", hash, "system-admin", true, false, true, now, now],
-  );
-
-  informar("usuarios.admin_padrao_criado", { login: "admin", trocaExigida: true });
-}
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
 
 type DbUser = {
   id: string;
@@ -114,6 +81,7 @@ const HASH_DUMMY = "$2b$12$nh0Arc4FWPqNU2bokaSAx.H/NognAkDjKavu3C9wzkY3HSwaHgtli
 export const loginAction = createServerFn({ method: "POST" })
   .validator(z.object({ username: z.string(), password: z.string() }))
   .handler(async ({ data }): Promise<ADUser> => {
+    const { ensureDefaultAdmin } = await import("./usuario-padrao");
     // Pública por definição: é a porta. Declarada, não esquecida — ver
     // `rotaPublica` e `scripts/verificar-autorizacao.ts`.
     rotaPublica();

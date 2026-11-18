@@ -2,38 +2,10 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import type { AccessProfile } from "./types";
 import type { Permissao } from "@/lib/auth/permission-types";
-import { TODAS_PERMISSOES } from "@/lib/auth/permissions";
 import { exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
 import { avisar } from "@/lib/aviso";
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
-
-export async function ensureDefaultProfile(): Promise<void> {
-  const { queryOne, execute } = await import("@/db/client");
-
-  const existing = await queryOne<{ id: string }>(`SELECT TOP (1) id FROM access_profiles`);
-  if (existing) return;
-
-  const now = new Date();
-  await execute(
-    `INSERT INTO access_profiles (id, name, description, permissions, is_system, created_at, updated_at)
-     VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6)`,
-    [
-      "system-admin",
-      "Administrador",
-      "Acesso completo a todos os módulos do sistema.",
-      JSON.stringify(TODAS_PERMISSOES as string[]),
-      true,
-      now,
-      now,
-    ],
-  );
-}
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-//
-// O SQL Server devolve `permissions` como NVARCHAR(MAX) (JSON array de strings)
-// e os timestamps como Date. toProfile reconstrói o AccessProfile de domínio.
 
 type ProfileRow = {
   id: string;
@@ -61,6 +33,7 @@ function toProfile(r: ProfileRow): AccessProfile {
 
 export const listProfiles = createServerFn({ method: "GET" }).handler(
   async (): Promise<AccessProfile[]> => {
+    const { ensureDefaultProfile } = await import("./perfil-padrao");
     await exigirPermissao("administracao.acessar");
     const { query } = await import("@/db/client");
     await ensureDefaultProfile();

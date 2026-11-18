@@ -13,21 +13,23 @@
 
 /**
  * No pacote da TELA estas funções não fazem nada (1.4.25): `import.meta.env.SSR`
- * é trocado por `false` na compilação do navegador, o `import()` abaixo vira
- * código morto e o módulo de log — que tem SQL — não é empacotado para a tela.
- * Fora do Vite (scripts com `tsx`) `import.meta.env` não existe, e vale o
- * caminho do servidor.
+ * é trocado por `false` na compilação do navegador, o `if` abaixo vira código
+ * morto e o módulo de log — que tem SQL — não é empacotado para a tela. Fora
+ * do Vite (scripts com `tsx`) `import.meta.env` não existe, e vale o caminho
+ * do servidor. A condição fica escrita por extenso em cada função: é a forma
+ * que o empacotador consegue resolver.
  */
-const NA_TELA = !!import.meta.env && !import.meta.env.SSR;
 
 /** Falha que não interrompe a operação. Nunca lança. */
 export function avisar(evento: string, erro?: unknown, dados?: Record<string, unknown>): void {
-  if (NA_TELA) return;
-  void import("@/lib/log").then((m) => m.registrarAviso(evento, erro, dados)).catch(() => {});
+  if (!import.meta.env || import.meta.env.SSR) {
+    void import("@/lib/log").then((m) => m.registrarAviso(evento, erro, dados)).catch(() => {});
+  }
 }
 
 /** Acontecimento normal que vale uma linha no log. Nunca lança. */
 export function informar(evento: string, dados?: Record<string, unknown>): void {
-  if (NA_TELA) return;
-  void import("@/lib/log").then((m) => m.registrar("info", evento, dados)).catch(() => {});
+  if (!import.meta.env || import.meta.env.SSR) {
+    void import("@/lib/log").then((m) => m.registrar("info", evento, dados)).catch(() => {});
+  }
 }
