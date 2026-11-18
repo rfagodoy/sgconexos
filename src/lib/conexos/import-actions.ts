@@ -56,71 +56,6 @@ export const SQL_RETOMAR_TRAVA = `update conexos_import
         select 1 from conexos_import with (updlock, holdlock)
          where id <> @p0 and ${TRAVA_VIVA})`;
 
-/**
- * Cancelar, passo 1 (@p0 = carga, @p1 = login): MARCA a carga como em
- * cancelamento e solta a trava, numa instrução só. Só a PRÓPRIA carga, e só
- * antes de aplicar. APLICANDO/ERRO_APLICACAO ficam de fora: soltar a trava
- * deles desprotegeria dado possivelmente parcial.
- *
- * Até a 1.4.23 o cancelamento era um DELETE do cabeçalho, e a cascata apagava
- * de uma vez as linhas de trabalho — centenas de milhares numa carga grande,
- * num comando só, segurando as tabelas e inflando o log. Agora as linhas saem
- * em lotes (`cancelarCarga`), e para isso a carga precisa de um estado em que
- * ela JÁ não pode ser aplicada nem retomada mas AINDA existe: `CANCELANDO`.
- * Aplicar e retomar exigem `PRONTA`, então quem chega aqui primeiro vence.
- */
-export const SQL_MARCAR_CANCELAMENTO = `update conexos_import
-    set status = 'CANCELANDO', trava_ate = null
-  where id = @p0 and usuario = @p1 and status in ('LENDO', 'PRONTA', 'ERRO')`;
-
-/** Cancelamentos que ESTE processo está terminando: a varredura não mexe neles. */
-const cancelando = new Set<string>();
-
-/** Passo 2: apaga as linhas de trabalho em lotes e, por fim, o cabeçalho. */
-export async function terminarCancelamento(importId: string): Promise<void> {
-  if (cancelando.has(importId)) return;
-  cancelando.add(importId);
-  try {
-    const { apagarStagingDaCarga } = await import("./import-desfazer");
-    await apagarStagingDaCarga(importId);
-    // Só o que continua marcado: é a mesma guarda do passo 1, vista de cá.
-    await execute(`delete from conexos_import where id = @p0 and status = 'CANCELANDO'`, [
-      importId,
-    ]);
-  } finally {
-    cancelando.delete(importId);
-  }
-}
-
-/**
- * Cancela a carga de `login`. `false` = não havia o que cancelar (não é dele,
- * já foi aplicada ou está aplicando).
- */
-export async function cancelarCarga(importId: string, login: string): Promise<boolean> {
-  const marcou = await execute(SQL_MARCAR_CANCELAMENTO, [importId, login]);
-  if (!marcou) return false;
-  await terminarCancelamento(importId);
-  return true;
-}
-
-/**
- * Cancelamentos que um processo anterior deixou pela metade (o serviço parou
- * entre o passo 1 e o fim do passo 2): termina. A carga já estava sem trava e
- * sem poder ser aplicada; sobravam as linhas de trabalho ocupando o banco.
- */
-export async function terminarCancelamentosPendentes(): Promise<number> {
-  const pendentes = await query<{ id: string }>(
-    `select id from conexos_import where status = 'CANCELANDO'`,
-  );
-  let n = 0;
-  for (const p of pendentes) {
-    if (cancelando.has(p.id)) continue;
-    await terminarCancelamento(p.id);
-    n++;
-  }
-  return n;
-}
-
 export interface EstadoImportacao {
   /** Há uma importação em andamento agora? */
   travada: boolean;
@@ -551,7 +486,11 @@ export async function receberPlanilha(
           where id = @p0 and status = 'LENDO'`,
       [importId, Date.now() - tLeitura],
     );
-    if (!ficouPronta) throw new ErroHttp(409, "A importação foi cancelada.");
+    // Erro com `statusCode`, e não `ErroHttp`: esta função é comum (fora de um
+    // handler) e fica no pacote da tela; usar a classe aqui arrastava o módulo
+    // de sessão, que é só do servidor, e o build quebrava.
+    if (!ficouPronta)
+      throw Object.assign(new Error("A importação foi cancelada."), { statusCode: 409 });
     return await montarResumo(importId);
   } catch (err) {
     // Idem: a leitura estourou, nada foi gravado, a trava sai junto.
@@ -1337,7 +1276,8 @@ export const cancelarImportacao = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<{ ok: boolean }> => {
     const s = await exigirPermissao("conexos.importar");
     // Marca e solta a trava; avisa quem estava esperando; e só então apaga as
-    // linhas de trabalho, em lotes (1.4.24, ver `SQL_MARCAR_CANCELAMENTO`).
+    // linhas de trabalho, em lotes (1.4.24, ver `import-cancelar.ts`).
+    const { SQL_MARCAR_CANCELAMENTO, terminarCancelamento } = await import("./import-cancelar");
     const marcou = await execute(SQL_MARCAR_CANCELAMENTO, [data.importId, s.login]);
     if (!marcou) return { ok: false };
     await avisarImportacaoMudou();

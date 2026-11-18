@@ -118,7 +118,7 @@ export function varrerCargasPresas(): void {
 
 async function varrer(): Promise<void> {
   // Cancelamento que um processo anterior deixou pela metade (1.4.24).
-  const { terminarCancelamentosPendentes } = await import("./import-actions");
+  const { terminarCancelamentosPendentes } = await import("./import-cancelar");
   const terminados = await terminarCancelamentosPendentes();
   if (terminados) registrar("info", "importacao.cancelamentos_terminados", { cargas: terminados });
 

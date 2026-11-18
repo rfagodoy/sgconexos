@@ -13,12 +13,8 @@
  * MESMAS constantes exportadas por `import-actions`.
  */
 import { execute, query, getPool } from "../src/db/client";
-import {
-  TRAVA_MINUTOS,
-  SQL_RETOMAR_TRAVA,
-  cancelarCarga,
-  terminarCancelamentosPendentes,
-} from "../src/lib/conexos/import-actions";
+import { TRAVA_MINUTOS, SQL_RETOMAR_TRAVA } from "../src/lib/conexos/import-actions";
+import { cancelarCarga, terminarCancelamentosPendentes } from "../src/lib/conexos/import-cancelar";
 
 const TRAVA_SEM_FIM = "9999-12-31T00:00:00.000Z";
 const PREFIXO = "imp-teste-trava-";
