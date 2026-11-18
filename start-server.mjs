@@ -155,6 +155,12 @@ const { default: server } = await import("./dist/server/server.js");
 
 const STATIC_DIR = resolve(__dirname, "dist/client");
 
+// Sinal de desistência de cada requisição em atendimento, pelo número dela
+// (ver o comentário onde a `Request` é montada). A aplicação o lê de
+// `globalThis`, porque é outro módulo.
+const SINAIS_DE_DESISTENCIA = (globalThis.__sgSinaisDeDesistencia ??= new Map());
+let requisicoes = 0;
+
 // Maior corpo de requisição aceito: 200 MB (a maior planilha conhecida tem
 // 48 MB). O mesmo número de `LIMITE_ENVIO_BYTES`, em
 // src/lib/conexos/protocolo-planilha.ts.
@@ -325,9 +331,23 @@ const servidorHttp = http
     // pessoa saiu da página), a conexão fecha antes da resposta: o sinal
     // aborta, e a aplicação cancela no banco a consulta que estava rodando
     // para ninguém (1.4.24, ver `queryDeTela` em src/db/client.ts).
+    //
+    // O sinal NÃO vai dentro da `Request` (1.4.26). Na 1.4.24 e na 1.4.25 ia,
+    // e aí o framework inteiro passava a reagir à desistência: cada troca de
+    // tela ou aba fechada virava um `AbortError` impresso no log e uma linha
+    // em Administração › Erros. Agora ele fica numa tabela à parte, pelo
+    // número da requisição, que só quem quer cancelar consulta lê
+    // (`sinalDaRequisicao`, em src/lib/requisicao.ts). O cabeçalho é sempre
+    // sobrescrito aqui: o que o navegador mandar com esse nome não vale.
     const desistencia = new AbortController();
+    const numeroDaRequisicao = String(++requisicoes);
+    SINAIS_DE_DESISTENCIA.set(numeroDaRequisicao, desistencia.signal);
+    headers.set("x-sg-requisicao", numeroDaRequisicao);
     res.on("close", () => {
       if (!res.writableEnded) desistencia.abort();
+      // Fica mais um pouco: a aplicação ainda pode perguntar por ele entre uma
+      // consulta e outra do mesmo atendimento.
+      setTimeout(() => SINAIS_DE_DESISTENCIA.delete(numeroDaRequisicao), 120_000).unref();
     });
 
     const request = new Request(url, {
@@ -335,7 +355,6 @@ const servidorHttp = http
       headers,
       body: req.method === "GET" || req.method === "HEAD" ? null : body,
       duplex: "half",
-      signal: desistencia.signal,
     });
 
     try {
