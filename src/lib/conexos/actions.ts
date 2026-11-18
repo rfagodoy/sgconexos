@@ -229,7 +229,7 @@ export const listConexosPage = createServerFn({ method: "POST" })
     // mil linhas para mostrar 50. Havendo filtro ou ordenação por coluna de
     // outra tabela, cai no caminho de sempre.
     const ordemBase = whereFrag ? null : ordemSoDaBase(data.sort, types);
-    // Consultas de TELA (1.4.24): tempo máximo de 60 s e canceladas no banco
+    // Consultas de TELA (1.4.24): tempo máximo de 120 s e canceladas no banco
     // quando o navegador desiste da requisição — ver `queryDeTela`.
     const sinal = sinalDaRequisicao();
     const rows = await queryDeTela<Record<string, unknown>>(

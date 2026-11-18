@@ -291,7 +291,19 @@ await execute(
 );
 // A pessoa que a etapa de pessoas resolveria para "PESSOA-TESTE-IMPORT": aqui,
 // um cadastro que JÁ existe. A troca usa `r_pessoa_id` — e nunca renomeia.
-const pessoaDaPlanilha = await outro("pessoas", alvo.pessoa_id);
+//
+// Tem de ser pessoa FÍSICA: desde a 1.4.16 a importação recusa trocar o
+// participante por pessoa jurídica (vira aviso), e "a primeira pessoa
+// diferente", que este roteiro pegava, pode ser uma empresa.
+const [pessoaDaPlanilha] = await query<{ id: string; nome: string }>(
+  `select top 1 id, nome from pessoas
+    where id <> @p0 and tipo_cadastro like 'PF[_]%' order by id`,
+  [alvo.pessoa_id ?? ""],
+);
+if (!pessoaDaPlanilha) {
+  console.error("Base sem outra pessoa física para a troca de participante.");
+  process.exit(1);
+}
 // O mesmo vale para "EMPRESA-TESTE-IMPORT" (1.4.13): a troca usa `r_empresa_id`.
 await execute(
   `update conexos_import_linhas set r_pessoa_id = @p1, r_empresa_id = @p1 where import_id = @p0 and linha = 3`,

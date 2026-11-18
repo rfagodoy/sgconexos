@@ -83,10 +83,13 @@ async function main() {
      values (@p0, @p1, 'conexos:visao-atual:v1', @p2, sysdatetimeoffset())`,
     [`${LOGIN}:conexos:visao-atual:v1`, LOGIN, JSON.stringify(VISAO)],
   );
-  // Uma pessoa com acento no nome, para a busca sem acento.
+  // Uma pessoa com acento no nome, para a busca sem acento. Pessoa FÍSICA: a
+  // lista do Participante só oferece pessoa física desde a 1.4.15.
   const [comAcento] = await query<{ nome: string }>(
-    `select top 1 nome from pessoas where nome like N'%[áéíóúãõç]%' order by nome`,
+    `select top 1 nome from pessoas
+      where nome like N'%[áéíóúãõç]%' and tipo_cadastro like 'PF[_]%' order by nome`,
   );
+  if (!comAcento) throw new Error("Base sem pessoa física com acento no nome.");
 
   const browser = await chromium.launch({ channel: "msedge" });
   const page = await (
@@ -137,11 +140,14 @@ async function main() {
     console.log("\n2. Seta + Enter escolhem e abrem a troca");
     await input.press("ArrowDown");
     await input.press("Enter");
-    const troca = page.getByRole("dialog").filter({ hasText: "Para (Cadastro de Pessoas)" });
+    // A janela da troca foi refeita na 1.4.13 (vale para o Participante e para
+    // o Contratado) e perdeu o rótulo "Para (Cadastro de Pessoas)", pelo qual
+    // este roteiro a procurava: agora é pelo título.
+    const troca = page.getByRole("dialog").filter({ hasText: "Trocar participante" });
     await troca.waitFor({ timeout: 15_000 });
     diga(await troca.isVisible(), "a janela da troca abriu");
     diga(
-      (await troca.getByText("Não está na lista? Incluir nova pessoa").count()) === 1,
+      (await troca.getByRole("button", { name: /Incluir nova pessoa/ }).count()) === 1,
       "a troca oferece Incluir nova pessoa",
     );
     await foto(page, "participante-troca");

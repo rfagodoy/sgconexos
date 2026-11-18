@@ -7,9 +7,14 @@
  *  1. a obra e o participante com o MESMO nome que já têm: nada muda, o rastro
  *     fica vazio e `atualizado_em` da obra e da pessoa continua o de antes, com
  *     a precisão inteira (é a versão da gravação condicional da grade);
- *  2. o participante de outro conexo com nome NOVO: o rastro registra, e a
- *     pessoa leva o carimbo da carga.
- * Depois desfaz, apaga o staging e devolve o carimbo da pessoa alterada.
+ *  2. a obra de outro conexo com o número de capítulos NOVO: o rastro
+ *     registra, e a obra leva o carimbo da carga.
+ * Depois desfaz, apaga o staging e devolve o carimbo da obra alterada.
+ *
+ * Até a 1.4.25 o item 2 mudava o NOME do participante e esperava que o
+ * cadastro da pessoa fosse renomeado. Desde a 1.3.0 nome diferente na coluna
+ * Participante é troca de pessoa no conexo, e o cadastro não é renomeado: o
+ * roteiro cobrava um comportamento que deixou de existir.
  */
 import { execute, query, getPool } from "../src/db/client";
 import { aplicarLookups } from "../src/lib/conexos/import-apply";
@@ -28,7 +33,7 @@ const COBAIA = `select top (1) c.id, c.produto_id, pr.titulo, c.pessoa_id, pe.no
      join pessoas pe on pe.id = c.pessoa_id
     where pr.titulo is not null and pe.nome is not null`;
 const [igual] = await query<Cobaia>(`${COBAIA} order by c.id`);
-// A 2ª cobaia renomeia a pessoa dela: tem de ser outra pessoa e outra obra.
+// A 2ª cobaia muda a OBRA dela: tem de ser outra pessoa e outra obra.
 const [muda] = igual
   ? await query<Cobaia>(`${COBAIA} and c.pessoa_id <> @p0 and c.produto_id <> @p1 order by c.id`, [
       igual.pessoa_id,
@@ -51,8 +56,13 @@ const carimbo = async (tabela: string, id: string) =>
 const antes = {
   produto: await carimbo("produtos", igual.produto_id),
   pessoaIgual: await carimbo("pessoas", igual.pessoa_id),
-  pessoaMuda: await carimbo("pessoas", muda.pessoa_id),
+  obraMuda: await carimbo("produtos", muda.produto_id),
 };
+const [{ capitulos: capitulosAntes }] = await query<{ capitulos: number | null }>(
+  `select numero_capitulos as capitulos from produtos where id = @p0`,
+  [muda.produto_id],
+);
+const CAPITULOS_NOVOS = Number(capitulosAntes ?? 0) + 7;
 
 const importId = `imp-carimbo-${Date.now().toString(36)}`;
 await execute(
@@ -67,8 +77,7 @@ const linha = (n: number, conexoId: string, celulas: Record<string, string>) =>
     [importId, n, conexoId, JSON.stringify(celulas)],
   );
 await linha(3, igual.id, { id: igual.id, produto: igual.titulo, participante: igual.nome });
-const NOVO = `${muda.nome} (E2E carimbo)`;
-await linha(4, muda.id, { id: muda.id, participante: NOVO });
+await linha(4, muda.id, { id: muda.id, numeroCapitulos: String(CAPITULOS_NOVOS) });
 
 await aplicarLookups(importId);
 const r = await aplicarAtualizacoes(importId);
@@ -96,13 +105,15 @@ diga(
 
 console.log("\nLinha que muda");
 diga(
-  rastro.length === 1 && rastro[0].registro_id === muda.pessoa_id && rastro[0].campo === "nome",
-  "o rastro tem só o nome novo",
+  rastro.length === 1 &&
+    rastro[0].registro_id === muda.produto_id &&
+    rastro[0].campo === "numero_capitulos",
+  "o rastro tem só o número de capítulos novo",
   JSON.stringify(rastro),
 );
 diga(
-  (await carimbo("pessoas", muda.pessoa_id)) !== antes.pessoaMuda,
-  "a pessoa alterada leva o carimbo da carga",
+  (await carimbo("produtos", muda.produto_id)) !== antes.obraMuda,
+  "a obra alterada leva o carimbo da carga",
 );
 diga(
   r.linhas === 2 && r.linhasAlteradas === 1 && r.camposAplicados === 1,
@@ -112,10 +123,15 @@ diga(
 
 // ── Limpeza ─────────────────────────────────────────────────────────────────
 await desfazerAtualizacoes(importId);
-const [{ nome }] = await query<{ nome: string }>(`select nome from pessoas where id = @p0`, [
-  muda.pessoa_id,
-]);
-diga(nome === muda.nome, "o desfazer devolve o nome", nome);
+const [{ capitulos: capitulosDepois }] = await query<{ capitulos: number | null }>(
+  `select numero_capitulos as capitulos from produtos where id = @p0`,
+  [muda.produto_id],
+);
+diga(
+  capitulosDepois === capitulosAntes,
+  "o desfazer devolve o número de capítulos",
+  `${capitulosAntes} → ${capitulosDepois}`,
+);
 for (const t of [
   "conexos_import_alteracoes",
   "conexos_import_linhas",
@@ -124,11 +140,11 @@ for (const t of [
 ])
   await execute(`delete from ${t} where import_id = @p0`, [importId]);
 await execute(`delete from conexos_import where id = @p0`, [importId]);
-await execute(`update pessoas set atualizado_em = cast(@p1 as datetimeoffset) where id = @p0`, [
-  muda.pessoa_id,
-  antes.pessoaMuda,
+await execute(`update produtos set atualizado_em = cast(@p1 as datetimeoffset) where id = @p0`, [
+  muda.produto_id,
+  antes.obraMuda,
 ]);
-diga((await carimbo("pessoas", muda.pessoa_id)) === antes.pessoaMuda, "carimbo devolvido");
+diga((await carimbo("produtos", muda.produto_id)) === antes.obraMuda, "carimbo devolvido");
 
 console.log(ok ? "\nTudo certo." : "\nHouve falha.");
 await (await getPool()).close();

@@ -57,8 +57,14 @@ function isCatastrophicSsrErrorBody(body: string, responseStatus: number): boole
 
 // h3 swallows in-handler throws into a normal 500 Response with body
 // {"unhandled":true,"message":"HTTPError"} — try/catch alone never fires for those.
-async function normalizeCatastrophicSsrResponse(response: Response): Promise<Response> {
+async function normalizeCatastrophicSsrResponse(
+  response: Response,
+  request: Request,
+): Promise<Response> {
   if (response.status < 500) return response;
+  // Requisição abandonada pelo navegador (1.4.26): o 500 é só o eco da
+  // desistência, e ninguém vai ler a resposta. Não é defeito.
+  if (request.signal?.aborted) return response;
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.includes("application/json")) return response;
 
@@ -191,8 +197,10 @@ export default {
 
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
-      return comprimir(request, await normalizeCatastrophicSsrResponse(response));
+      return comprimir(request, await normalizeCatastrophicSsrResponse(response, request));
     } catch (error) {
+      const { ehDesistencia, respostaDeDesistencia } = await import("./lib/requisicao");
+      if (ehDesistencia(error, request)) return respostaDeDesistencia();
       const { registrarErro } = await import("./lib/log");
       await registrarErro("Servidor", error);
       return brandedErrorResponse();

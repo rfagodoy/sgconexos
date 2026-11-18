@@ -225,18 +225,24 @@ export async function query<T = Record<string, unknown>>(
   });
 }
 
-/** Tempo máximo de uma consulta de TELA, em ms: `SG_CONSULTA_TELA_SEG`, padrão 60 s. */
+/**
+ * Tempo máximo de uma consulta de TELA, em ms: `SG_CONSULTA_TELA_SEG`, padrão
+ * 120 s. Era 60 s na 1.4.24; medido na carga de 167.912 conexos (1.4.26), o
+ * pior caso de uso normal — um bloco do fim do modo "Todos", com filtro e
+ * ordenação por coluna calculada — levou 40 s numa máquina de desenvolvimento.
+ * 120 s dá folga de três vezes para um servidor mais lento.
+ */
 export function tempoDeTelaMs(): number {
   const n = Number((process.env.SG_CONSULTA_TELA_SEG ?? "").trim());
-  return Number.isFinite(n) && n > 0 ? n * 1000 : 60_000;
+  return Number.isFinite(n) && n > 0 ? n * 1000 : 120_000;
 }
 
 /**
  * Consulta de TELA (1.4.24): como `query`, com duas diferenças.
  *
- *   • Tempo máximo próprio (`tempoDeTelaMs`, 60 s), e não os 300 s do resto.
+ *   • Tempo máximo próprio (`tempoDeTelaMs`, 120 s), e não os 300 s do resto.
  *     Ninguém espera cinco minutos olhando para uma grade; a consulta que
- *     passa de um minuto está, na prática, só ocupando o SQL Server.
+ *     passa de dois minutos está, na prática, só ocupando o SQL Server.
  *   • Pode ser CANCELADA: quando `sinal` aborta — a tela pediu outra coisa, a
  *     pessoa saiu da página, a conexão caiu — a consulta é cancelada no banco.
  *     Antes ela rodava até o fim para ninguém: rolar a grade no modo "Todos"

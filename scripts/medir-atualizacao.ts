@@ -60,7 +60,7 @@ console.log(`medindo ${alvos.length.toLocaleString("pt-BR")} linha(s) de atualiz
 const TABELAS = ["conexos", "produtos", "contratos", "licenciamentos", "reexibicoes"];
 const impressaoDasTabelas = async () => {
   const [{ n }] = await query<{ n: number }>(`select count(*) as n from conexos`);
-  if (Number(n) > 50_000) return "(base grande: comparação das tabelas pulada)";
+  if (Number(n) > 50_000) return null;
   const h = createHash("sha256");
   for (const t of TABELAS) {
     const linhasDaTabela = await query<Record<string, unknown>>(`select * from ${t} order by id`);
@@ -163,7 +163,11 @@ const [{ sobrou }] = await query<{ sobrou: number }>(
 console.log(`\nconexos ainda com papel de teste: ${sobrou} ${Number(sobrou) === 0 ? "✓" : "✗"}`);
 const depoisDeTudo = await impressaoDasTabelas();
 const voltou = depoisDeTudo === antesDeTudo;
-console.log(`tabelas iguais ao que eram antes (fora o carimbo): ${voltou ? "✓" : "✗"}`);
+console.log(
+  antesDeTudo === null
+    ? "tabelas iguais ao que eram antes: NÃO COMPARADO (base com mais de 50 mil conexos)"
+    : `tabelas iguais ao que eram antes (fora o carimbo): ${voltou ? "✓" : "✗"}`,
+);
 if (!voltou) console.log(`  antes:  ${antesDeTudo}\n  depois: ${depoisDeTudo}`);
 
 await execute(`delete from conexos_import where id = @p0`, [importId]);

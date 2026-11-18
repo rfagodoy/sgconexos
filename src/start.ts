@@ -9,6 +9,11 @@ const errorMiddleware = createMiddleware().server(async ({ next }) => {
     if (error != null && typeof error === "object" && "statusCode" in error) {
       throw error;
     }
+    // Requisição que o navegador abandonou (1.4.26): não é defeito, não vai
+    // para Administração › Erros.
+    const { ehDesistencia, respostaDeDesistencia, sinalDaRequisicao } =
+      await import("./lib/requisicao");
+    if (ehDesistencia(error) || sinalDaRequisicao()?.aborted) return respostaDeDesistencia();
     const { registrarErro } = await import("./lib/log");
     await registrarErro("Página", error);
     return new Response(renderErrorPage(), {

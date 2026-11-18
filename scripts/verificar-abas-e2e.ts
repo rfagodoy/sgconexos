@@ -85,6 +85,25 @@ async function main() {
   const browser = await chromium.launch({ channel: process.env.E2E_CANAL ?? "msedge" });
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
+  // Conexões ao canal de eventos (SSE): uma por janela, por mais abas que haja.
+  // Conta as ABERTAS: uma que fecha e reabre (o React monta os efeitos duas
+  // vezes no modo dev) termina em `requestfailed`/`requestfinished`.
+  //
+  // A contagem começa ANTES do login. Até a 1.4.25 começava depois, e a tela
+  // que o login abre às vezes já tinha aberto o canal: o fechamento dele era
+  // descontado sem a abertura ter sido somada, a conta ficava um a menos e o
+  // roteiro reprovava com "0 abertas" — de vez em quando, conforme o tempo.
+  let canais = 0;
+  const ehCanal = (u: string) => new URL(u).pathname === "/api/eventos";
+  ctx.on("request", (r) => {
+    if (ehCanal(r.url())) canais++;
+  });
+  ctx.on("requestfailed", (r) => {
+    if (ehCanal(r.url())) canais--;
+  });
+  ctx.on("requestfinished", (r) => {
+    if (ehCanal(r.url())) canais--;
+  });
   try {
     await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 120_000 });
     await page.waitForTimeout(3000); // hidratação: antes dela o formulário recarrega
@@ -94,20 +113,6 @@ async function main() {
     for (let i = 0; i < 60 && !(await ctx.cookies()).find((c) => c.name === "sg_sessao"); i++)
       await page.waitForTimeout(500);
     if (!(await ctx.cookies()).find((c) => c.name === "sg_sessao")) throw new Error("login falhou");
-    // Conexões ao canal de eventos (SSE): uma por janela, por mais abas que haja.
-    // Conta as ABERTAS: uma que fecha e reabre (o React monta os efeitos duas
-    // vezes no modo dev) termina em `requestfailed`/`requestfinished`.
-    let canais = 0;
-    const ehCanal = (u: string) => new URL(u).pathname === "/api/eventos";
-    ctx.on("request", (r) => {
-      if (ehCanal(r.url())) canais++;
-    });
-    ctx.on("requestfailed", (r) => {
-      if (ehCanal(r.url())) canais--;
-    });
-    ctx.on("requestfinished", (r) => {
-      if (ehCanal(r.url())) canais--;
-    });
     await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
     await page.locator('td[data-cel-col="id"]').first().waitFor({ timeout: 120_000 });
 
