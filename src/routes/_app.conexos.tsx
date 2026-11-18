@@ -96,7 +96,6 @@ import type { JsonValue } from "@/db/schema";
 // ─── COMPONENTES ─────────────────────────────────────────────────────────────
 import {
   DataTable,
-  defaultFormatter,
   type Agregado,
   type ColumnDef,
   type FilterValue,
@@ -181,7 +180,6 @@ import {
   type ResumoImportacao,
 } from "@/lib/conexos/import-actions";
 
-import { CABECALHO_NOME_ARQUIVO, CAMINHO_ENVIO_PLANILHA } from "@/lib/conexos/protocolo-planilha";
 import type { ConclusaoParaCartao, EnvioParaCartao } from "@/components/conexos/cartao-importacao";
 
 // ─── GERENCIADOR DE COLUNAS CUSTOMIZADAS ─────────────────────────────────────
@@ -195,81 +193,33 @@ import {
   useSincronizarColumnsConfig,
 } from "@/lib/conexos/custom-columns";
 import { sourceOf } from "@/lib/conexos/field-sources";
+import {
+  LAYOUT_MIGRADO,
+  marcaExcecaoPct,
+  RF007_CALC_IDS,
+  SEM_OCULTAS,
+  STORAGE_COLS,
+  STORAGE_GRID,
+  STORAGE_PINNED,
+  STORAGE_VISAO_ATUAL,
+  VISOES_COMPARTILHADAS,
+} from "@/components/conexos/tela-conexos-constantes";
+import {
+  enviarPlanilhaComProgresso,
+  type LayoutColunas,
+  layoutDaVisao,
+  opcoesDePessoas,
+  retrato,
+  type VisaoNoMenu,
+  LAYOUT_VAZIO,
+  pessoaColumnDefs,
+} from "@/components/conexos/tela-conexos-apoio";
+
+// O que este arquivo exportava antes da divisão (1.4.25) continua saindo daqui.
+
+// O que este arquivo exportava antes da divisão (1.4.25) continua saindo daqui.
 
 // ─── CONSTANTES ──────────────────────────────────────────────────────────────
-
-// ── Layout das colunas: é da VISÃO ──────────────────────────────────────────
-// Visibilidade, ordem, fixação e largura eram preferências de CADA usuário nas
-// chaves abaixo. Passaram a pertencer à visão (`VisaoSistema`).
-// As chaves antigas só são LIDAS uma vez, para virar a "Minha visão" de quem
-// já tinha configurado algo (ver `LAYOUT_MIGRADO`); depois ficam inertes.
-// `conexos:cols:order:v1` (a ordem antiga) foi descartada por decisão — não
-// entra na migração.
-const STORAGE_COLS = "conexos:cols:v1";
-const STORAGE_PINNED = "conexos:cols:pinned:v1";
-/** As preferências da DataTable; só `larguras` interessa à migração. */
-const STORAGE_GRID = "grid:conexos:v1";
-/** Marca que a configuração antiga deste usuário já virou visão. */
-const LAYOUT_MIGRADO = "conexos:layout-na-visao:v1";
-/** Marca que as visões pessoais deste usuário já viraram compartilhadas. */
-const VISOES_COMPARTILHADAS = "conexos:visoes-compartilhadas:v1";
-/** A última visão aplicada — é onde a grade reabre depois de recarregar. */
-const STORAGE_VISAO_ATUAL = "conexos:visao-atual:v1";
-/** Lista vazia ESTÁVEL: uma `[]` nova a cada render refaria as colunas da grade. */
-const SEM_OCULTAS: string[] = [];
-
-// Colunas calculadas (RF007) — recebem o ícone de calculadora no cabeçalho
-// (mesmo indicador da coluna "Valor bruto do contrato").
-const RF007_CALC_IDS = new Set([
-  "origemUnificada",
-  "tipoParticipacao",
-  "valorBrutoReais",
-  "valorLiquidoRepasse",
-  "percCalculado",
-  "valorPagarVendaElenco",
-  "valorPagarVendaDirCriacao",
-  "valorPagarReexibicao",
-  "valorPagarReexibicaoMedia",
-  "valorPagarReexibicaoParcial",
-  "totalPagarReexibicao",
-  "totalPagarVenda",
-  "valorVariacaoReexibicao",
-  "valorVariacaoVenda",
-  "valorAtualizadoReexibicao",
-  "valorAtualizadoVenda",
-  "dcOriginal",
-  "dcEmAberto",
-  "dcPagos",
-]);
-
-// ─── ROTA ────────────────────────────────────────────────────────────────────
-
-/**
- * Célula de percentual com EXCEÇÃO do conexo: o valor efetivo com uma marca
- * âmbar, e a dica dizendo o que o contrato tem e como voltar a seguir o
- * contrato. Sem exceção, só o valor.
- */
-function marcaExcecaoPct(
-  efetivo: unknown,
-  excecao: unknown,
-  doContrato: string | null | undefined,
-) {
-  const texto = defaultFormatter("percent", efetivo);
-  if (excecao == null) return texto;
-  const contrato = doContrato == null ? "nenhum %" : defaultFormatter("percent", doContrato);
-  return (
-    <span
-      className="inline-flex items-center gap-1.5"
-      title={`Exceção deste conexo. O contrato tem ${contrato}. Apague a célula para voltar a seguir o contrato.`}
-    >
-      <span
-        aria-hidden
-        className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500 dark:bg-amber-400"
-      />
-      {texto}
-    </span>
-  );
-}
 
 export const Route = createFileRoute("/_app/conexos")({
   head: () => ({ meta: [{ title: "Conexos — Gestão de Conexos" }] }),
@@ -277,248 +227,6 @@ export const Route = createFileRoute("/_app/conexos")({
 });
 
 // ─── TIPOS LOCAIS ────────────────────────────────────────────────────────────
-
-/**
- * Tudo o que a visão decide sobre as COLUNAS. O nome (rótulo) fica de fora de
- * propósito: é da coluna e vale para todos (`conexos_colunas_rotulo`), não do
- * layout de uma visão.
- */
-interface LayoutColunas {
-  visibleCols: Record<string, boolean>;
-  colOrder: Record<string, number>;
-  colPinned: Record<string, boolean>;
-  larguras: Record<string, number>;
-  /**
-   * Totalizadores do rodapé (coluna → agregado). Entrou na visão porque é
-   * escolha DA CONFERÊNCIA, não de quem olha: quem monta "Conferência do mês"
-   * soma o valor porque é disso que a conferência trata, e quem aplica a visão
-   * precisa do mesmo rodapé. Antes ficava na preferência de grade de cada um,
-   * e por isso "Descartar alterações" não o devolvia.
-   *
-   * A densidade ficou de fora, de propósito: essa sim é conforto de quem olha.
-   */
-  totalizadores: Record<string, Agregado>;
-}
-
-const LAYOUT_VAZIO: LayoutColunas = {
-  visibleCols: {},
-  colOrder: {},
-  colPinned: {},
-  larguras: {},
-  totalizadores: {},
-};
-
-/**
- * O layout que uma visão define, com as chaves das colunas unificadas já
- * migradas — a MESMA leitura em todo lugar, senão o retrato de uma visão recém
- * aplicada nasceria diferente da tela e ela abriria "(alterada)".
- */
-function layoutDaVisao(v: {
-  visibleCols?: Record<string, boolean>;
-  colOrder?: Record<string, number>;
-  colPinned?: Record<string, boolean>;
-  larguras?: Record<string, number>;
-  totalizadores?: Record<string, string>;
-}): LayoutColunas {
-  return {
-    visibleCols: migrarChavesUnificadas(v.visibleCols ?? {}),
-    colOrder: migrarChavesUnificadas(v.colOrder ?? {}),
-    colPinned: migrarChavesUnificadas(v.colPinned ?? {}),
-    larguras: migrarChavesUnificadas(v.larguras ?? {}),
-    totalizadores: migrarChavesUnificadas((v.totalizadores ?? {}) as Record<string, Agregado>),
-  };
-}
-
-/**
- * Uma linha do menu "Visões". Toda visão é de todos (ver
- * `admin/visoes-actions.ts`); `podeAlterar` diz se ESTA pessoa pode salvar
- * alterações nela ou apagá-la — quem criou, ou um administrador. É o que decide
- * se a linha ganha lixeira.
- */
-type VisaoNoMenu = VisaoSistema & { podeAlterar: boolean };
-
-// ─── UTILITÁRIOS ─────────────────────────────────────────────────────────────
-
-/**
- * Retrato do que uma visão define: filtros + colunas visíveis + ordem, em texto.
- *
- * Serve só para comparar — "a tela ainda é a visão que foi aplicada?". Por isso
- * um `JSON.stringify` basta: as duas pontas montam o objeto na mesma ordem de
- * chaves (a mesma visão, o mesmo caminho), e o que importa é detectar MUDANÇA,
- * não provar igualdade estrutural.
- *
- * Fora do componente porque é pura, e porque quem a usa primeiro é o efeito da
- * visão inicial — uns novecentos linhas antes de onde as visões do usuário são
- * tratadas.
- */
-function retrato(f: Record<string, FilterValue | undefined>, l: LayoutColunas): string {
-  // Campos em ordem FIXA: o layout pode ter sido montado por caminhos
-  // diferentes (visão aplicada x edição na tela) e a ordem das chaves do objeto
-  // de fora não pode decidir se "mudou".
-  return JSON.stringify({
-    f,
-    c: l.visibleCols,
-    o: l.colOrder,
-    p: l.colPinned,
-    w: l.larguras,
-    t: l.totalizadores,
-  });
-}
-
-/**
- * Envia a planilha pela rota própria (1.1.15) com `XMLHttpRequest`, que é o que
- * informa quanto do arquivo já subiu — `fetch` e o server function não dão
- * isso. O corpo é o arquivo cru; o nome vai num cabeçalho.
- */
-function enviarPlanilhaComProgresso(
-  file: File,
-  aoAvancar: (enviados: number) => void,
-): Promise<ResumoImportacao> {
-  return new Promise((ok, falha) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", CAMINHO_ENVIO_PLANILHA);
-    xhr.withCredentials = true;
-    xhr.setRequestHeader(CABECALHO_NOME_ARQUIVO, encodeURIComponent(file.name));
-    xhr.setRequestHeader("content-type", "application/octet-stream");
-    xhr.upload.onprogress = (ev) => aoAvancar(ev.lengthComputable ? ev.loaded : 0);
-    xhr.upload.onload = () => aoAvancar(file.size);
-    xhr.onerror = () => falha(new Error("a conexão com o servidor caiu durante o envio"));
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        try {
-          ok(JSON.parse(xhr.responseText) as ResumoImportacao);
-        } catch {
-          falha(new Error("resposta inválida do servidor"));
-        }
-      } else falha(new Error(xhr.responseText || `HTTP ${xhr.status}`));
-    };
-    xhr.send(file);
-  });
-}
-
-/** Tipos de cadastro de pessoa: o código gravado e o rótulo que a grade mostra. */
-const TIPOS_CADASTRO = [
-  { value: "PF_BRASILEIRA", label: "PF Brasileira" },
-  { value: "PJ_BRASILEIRA", label: "PJ Brasileira" },
-  { value: "PF_ESTRANGEIRA", label: "PF Estrangeira" },
-  { value: "PJ_ESTRANGEIRA", label: "PJ Estrangeira" },
-];
-
-/**
- * Colunas dos campos do cadastro de uma pessoa (participante ou empresa
- * contratada). Os valores vêm do JOIN com `pessoas` na grade.
- *
- * Eram só de leitura; desde a 1.1.7 são editáveis para quem pode alterar o
- * cadastro de pessoas — a mesma permissão que o servidor cobra. A edição grava
- * no CADASTRO, e por isso vale para todos os conexos da pessoa; a barra de
- * valor diz isso antes de a pessoa editar (`avisoEdicao`).
- */
-function pessoaColumnDefs(
-  prefix: string,
-  label: string,
-  editavel: boolean,
-): ColumnDef<ConexoRow>[] {
-  const get = (suffix: string) => (r: ConexoRow) =>
-    (r as unknown as Record<string, string>)[`${prefix}${suffix}`] ?? "";
-  // 1.3.0: se quem recebe passou a ser OUTRA pessoa (cessão, herança), o
-  // caminho é trocar o participante do conexo, não corrigir este cadastro.
-  const aviso =
-    `Altera o cadastro da pessoa (${label.toLowerCase()}) — vale para todos os conexos dela.` +
-    (prefix === "participante"
-      ? ' Se outra pessoa passou a receber neste conexo, use "Trocar participante…".'
-      : "");
-  const cols: ColumnDef<ConexoRow>[] = [
-    {
-      id: `${prefix}TipoCadastro`,
-      header: `Tipo de cadastro (${label})`,
-      type: "enum",
-      accessor: get("TipoCadastro"),
-      width: 160,
-      editOptions: TIPOS_CADASTRO,
-      editOptionsRequired: true,
-    },
-    {
-      id: `${prefix}Cnpj`,
-      header: `CNPJ (${label})`,
-      type: "text",
-      accessor: get("Cnpj"),
-      width: 160,
-    },
-    {
-      id: `${prefix}Cpf`,
-      header: `CPF (${label})`,
-      type: "text",
-      accessor: get("Cpf"),
-      width: 150,
-    },
-    {
-      id: `${prefix}NumeroIdentificacao`,
-      header: `Nº de identificação (${label})`,
-      type: "text",
-      accessor: get("NumeroIdentificacao"),
-      width: 180,
-    },
-    {
-      id: `${prefix}CodigoSap`,
-      header: `Código SAP (${label})`,
-      type: "text",
-      accessor: get("CodigoSap"),
-      width: 140,
-    },
-    {
-      id: `${prefix}Email`,
-      header: `E-mail (${label})`,
-      type: "text",
-      accessor: get("Email"),
-      width: 220,
-    },
-    {
-      id: `${prefix}DataNascimento`,
-      header: `Data de nascimento (${label})`,
-      type: "date",
-      accessor: get("DataNascimento"),
-      width: 170,
-    },
-    {
-      id: `${prefix}Falecido`,
-      header: `Participante falecido (${label})`,
-      type: "text",
-      accessor: get("Falecido"),
-      width: 180,
-    },
-    {
-      id: `${prefix}TelefoneCelular`,
-      header: `Telefone celular (${label})`,
-      type: "text",
-      accessor: get("TelefoneCelular"),
-      width: 170,
-    },
-    {
-      id: `${prefix}TelefoneFixo`,
-      header: `Telefone fixo (${label})`,
-      type: "text",
-      accessor: get("TelefoneFixo"),
-      width: 170,
-    },
-  ];
-  return editavel ? cols.map((c) => ({ ...c, editable: true, avisoEdicao: aviso })) : cols;
-}
-
-// ─── COMPONENTE PRINCIPAL ────────────────────────────────────────────────────
-
-/**
- * Opções de pessoa para a lista da célula. O rótulo é o NOME, que é o que a
- * célula mostra; só quando dois cadastros têm o mesmo nome o documento entra no
- * rótulo, para a escolha não ser às cegas.
- */
-function opcoesDePessoas(pessoas: readonly PessoaParaEscolha[]) {
-  const vezes = new Map<string, number>();
-  for (const p of pessoas) vezes.set(p.nome, (vezes.get(p.nome) ?? 0) + 1);
-  return pessoas.map((p) => ({
-    value: p.id,
-    label: (vezes.get(p.nome) ?? 0) > 1 ? `${p.nome} · ${p.documento || p.id}` : p.nome,
-  }));
-}
 
 function ConexosPage() {
   const { has, doPerfil } = usePermissions();
