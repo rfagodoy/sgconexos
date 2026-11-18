@@ -51,7 +51,10 @@ import {
   deleteConexosByIds,
   desfazerInclusaoConexos,
   restaurarConexosExcluidos,
+  iniciarExportacaoConexos,
 } from "@/lib/conexos/actions";
+import { acompanharExportacoes } from "@/lib/conexos/exportacao-cliente";
+import { EXPORTAR_NO_NAVEGADOR_ATE } from "@/lib/conexos/protocolo-exportacao";
 import { listarPessoasParaEscolha } from "@/lib/conexos/edicao-cadastros-actions";
 import type { PessoaParaEscolha } from "@/lib/conexos/edicao-cadastros";
 import type { AlvoTroca } from "@/lib/conexos/troca-participante-entradas";
@@ -2255,6 +2258,31 @@ function ConexosPage() {
       // calcular as demais.
       cols: visibleColsRef.current,
     };
+
+    // Exportação grande vai para o SERVIDOR, em segundo plano (1.4.27): montar
+    // a planilha aqui custa uns 39 MB de memória por mil linhas, e a base
+    // inteira não termina. A pessoa continua usando o sistema e é avisada
+    // quando o arquivo fica pronto (`exportacao-cliente.ts`).
+    if (pageData.total > EXPORTAR_NO_NAVEGADOR_ATE) {
+      await iniciarExportacaoConexos({
+        data: {
+          colunas: comNomeDePessoa(visiveis, universo).map((c) => ({
+            id: c.id,
+            header: c.header,
+            editable: c.editable,
+            computed: c.computed,
+            type: c.type,
+          })),
+          search: busca,
+          sort,
+          filters: cleanFilters,
+          customColTypes,
+        },
+      });
+      acompanharExportacoes();
+      return;
+    }
+
     const data: ConexoRow[] = [];
     for (let chunk = 0; ; chunk++) {
       const res = (await listConexosPage({
