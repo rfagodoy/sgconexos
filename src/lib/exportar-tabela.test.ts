@@ -26,8 +26,8 @@ describe("colunasExportaveis", () => {
 });
 
 describe("montarPlanilhaTabela", () => {
-  it("cabeçalho com os rótulos, filtro e valores com o tipo certo", () => {
-    const wb = montarPlanilhaTabela("Pessoas", COLUNAS, [
+  it("cabeçalho com os rótulos, filtro e valores com o tipo certo", async () => {
+    const wb = await montarPlanilhaTabela("Pessoas", COLUNAS, [
       { nome: "Ana", nasc: "1980-03-12", qtd: 7 },
       { nome: "Bia", nasc: "", qtd: 0 },
     ]);
@@ -45,8 +45,8 @@ describe("montarPlanilhaTabela", () => {
     expect(ws.getCell("C3").value).toBe(0);
   });
 
-  it("nome de aba com caractere proibido pelo Excel não quebra", () => {
-    const wb = montarPlanilhaTabela("Origem/Despesa", COLUNAS, []);
+  it("nome de aba com caractere proibido pelo Excel não quebra", async () => {
+    const wb = await montarPlanilhaTabela("Origem/Despesa", COLUNAS, []);
     expect(wb.worksheets[0].name).toBe("Origem Despesa");
   });
 });

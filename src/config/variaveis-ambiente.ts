@@ -249,6 +249,22 @@ export const VARIAVEIS: VariavelAmbiente[] = [
     desdeVersao: "1.4.22",
   },
   {
+    nome: "SG_CONSULTA_TELA_SEG",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "60",
+    comentada: true,
+    descricao: "Tempo máximo, em segundos, de uma consulta da grade de Conexos (padrão: 60).",
+    detalhe: [
+      "Acima disso a consulta é interrompida e a tela avisa. Aumente só se uma",
+      "consulta legítima da grade (filtro ou ordenação pesada numa base muito",
+      "grande) estiver sendo cortada.",
+    ],
+    destinos: ["modelo-manual"],
+    grupo: "ajuste",
+    desdeVersao: "1.4.24",
+  },
+  {
     nome: "SG_CHAVE_SEGREDOS",
     obrigatoria: false,
     padrao: null,

@@ -321,11 +321,21 @@ const servidorHttp = http
     }
     const body = chunks.length > 0 ? Buffer.concat(chunks) : null;
 
+    // Quando o navegador desiste da requisição (a tela pediu outra coisa, a
+    // pessoa saiu da página), a conexão fecha antes da resposta: o sinal
+    // aborta, e a aplicação cancela no banco a consulta que estava rodando
+    // para ninguém (1.4.24, ver `queryDeTela` em src/db/client.ts).
+    const desistencia = new AbortController();
+    res.on("close", () => {
+      if (!res.writableEnded) desistencia.abort();
+    });
+
     const request = new Request(url, {
       method: req.method,
       headers,
       body: req.method === "GET" || req.method === "HEAD" ? null : body,
       duplex: "half",
+      signal: desistencia.signal,
     });
 
     try {

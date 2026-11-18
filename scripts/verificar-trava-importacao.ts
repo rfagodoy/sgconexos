@@ -13,11 +13,8 @@
  * MESMAS constantes exportadas por `import-actions`.
  */
 import { execute, query, getPool } from "../src/db/client";
-import {
-  TRAVA_MINUTOS,
-  SQL_RETOMAR_TRAVA,
-  SQL_CANCELAR_CARGA,
-} from "../src/lib/conexos/import-actions";
+import { TRAVA_MINUTOS, SQL_RETOMAR_TRAVA } from "../src/lib/conexos/import-actions";
+import { cancelarCarga, terminarCancelamentosPendentes } from "../src/lib/conexos/import-cancelar";
 
 const TRAVA_SEM_FIM = "9999-12-31T00:00:00.000Z";
 const PREFIXO = "imp-teste-trava-";
@@ -154,18 +151,64 @@ console.log("TRAVA DE IMPORTAÇÃO\n");
   };
   await limpar();
   await pronta(`${PREFIXO}alheia`, "Ana");
-  const n1 = await execute(SQL_CANCELAR_CARGA, [`${PREFIXO}alheia`, "Bruno"]);
-  diga(n1 === 0, "ninguém cancela a carga de outra pessoa", `${n1} apagada(s)`);
-  const n2 = await execute(SQL_CANCELAR_CARGA, [`${PREFIXO}alheia`, "Ana"]);
-  diga(n2 === 1 && !(await quemTrava()), "a dona cancela, e a trava sai junto", `${n2}`);
+  const n1 = await cancelarCarga(`${PREFIXO}alheia`, "Bruno");
+  diga(n1 === false, "ninguém cancela a carga de outra pessoa", `${n1}`);
+  // Linhas de trabalho de verdade, para o cancelamento ter o que apagar.
+  await execute(
+    `insert into conexos_import_linhas (import_id, linha, celulas) values (@p0, 1, '{}'), (@p0, 2, '{}')`,
+    [`${PREFIXO}alheia`],
+  );
+  const n2 = await cancelarCarga(`${PREFIXO}alheia`, "Ana");
+  diga(n2 === true && !(await quemTrava()), "a dona cancela, e a trava sai junto", `${n2}`);
+  const [sobrou] = await query<{ cab: number; lin: number }>(
+    `select (select count(*) from conexos_import where id = @p0) as cab,
+            (select count(*) from conexos_import_linhas where import_id = @p0) as lin`,
+    [`${PREFIXO}alheia`],
+  );
+  diga(
+    sobrou.cab === 0 && sobrou.lin === 0,
+    "cabeçalho e linhas de trabalho apagados",
+    JSON.stringify(sobrou),
+  );
+
+  // Cancelamento deixado pela metade por um processo que parou (1.4.24).
+  await pronta(`${PREFIXO}metade`, "Ana");
+  await execute(
+    `insert into conexos_import_linhas (import_id, linha, celulas) values (@p0, 1, '{}')`,
+    [`${PREFIXO}metade`],
+  );
+  await execute(
+    `update conexos_import set status = 'CANCELANDO', trava_ate = null where id = @p0`,
+    [`${PREFIXO}metade`],
+  );
+  diga(!(await quemTrava()), "carga em cancelamento não segura a trava");
+  const aplicou = await execute(
+    `update conexos_import set status = 'APLICANDO' where id = @p0 and status = 'PRONTA'`,
+    [`${PREFIXO}metade`],
+  );
+  diga(aplicou === 0, "carga em cancelamento não pode ser aplicada");
+  const terminados = await terminarCancelamentosPendentes();
+  const [resto] = await query<{ n: number }>(
+    `select count(*) as n from conexos_import where id = @p0`,
+    [`${PREFIXO}metade`],
+  );
+  diga(
+    terminados >= 1 && resto.n === 0,
+    "a varredura termina o cancelamento pendente",
+    `${terminados} / ${resto.n}`,
+  );
 
   await tomar(`${PREFIXO}aplicando2`, "Ana");
   await execute(`update conexos_import set status = 'APLICANDO', trava_ate = @p1 where id = @p0`, [
     `${PREFIXO}aplicando2`,
     TRAVA_SEM_FIM,
   ]);
-  const n3 = await execute(SQL_CANCELAR_CARGA, [`${PREFIXO}aplicando2`, "Ana"]);
-  diga(n3 === 0 && !!(await quemTrava()), "cancelar não solta a trava de uma aplicação", `${n3}`);
+  const n3 = await cancelarCarga(`${PREFIXO}aplicando2`, "Ana");
+  diga(
+    n3 === false && !!(await quemTrava()),
+    "cancelar não solta a trava de uma aplicação",
+    `${n3}`,
+  );
 }
 
 // ── 8. Retomar a conferência ───────────────────────────────────────────────

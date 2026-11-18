@@ -705,6 +705,13 @@ function ConexosPage() {
     total: number;
   } | null>(null);
   const reqIdRef = useRef(0);
+  /**
+   * Cancela a consulta de página que está em voo (1.4.24). Quando a tela pede
+   * outra coisa — filtro, ordem, página —, a anterior deixou de interessar: o
+   * navegador a aborta e o servidor a cancela no banco, em vez de deixá-la
+   * rodar até o fim para a resposta ser jogada fora.
+   */
+  const cancelarConsultaRef = useRef<AbortController | null>(null);
   const lastQueryRef = useRef<{
     page: number;
     pageSize: number;
@@ -823,6 +830,8 @@ function ConexosPage() {
     total: number;
     totals: Record<string, number | string>;
     req: number;
+    /** Aborta quando esta janela é trocada por outra consulta. */
+    sinal: AbortSignal;
     uso: Map<number, number>; // bloco → último acesso (para descartar o antigo)
     buscando: Set<number>;
   };
@@ -844,6 +853,9 @@ function ConexosPage() {
     }
     setSort(q.sort);
     const myReq = ++reqIdRef.current;
+    cancelarConsultaRef.current?.abort();
+    const cancelar = new AbortController();
+    cancelarConsultaRef.current = cancelar;
     setLoadingPage(true);
     const cleanFilters = Object.fromEntries(
       Object.entries(q.filters).filter(([, v]) => !!v),
@@ -868,6 +880,7 @@ function ConexosPage() {
         // `rows` é um array ESPARSO do tamanho total.
         const primeiro = (await listConexosPage({
           data: { ...base, page: 0, pageSize: JANELA_BLOCO, withMeta: true },
+          signal: cancelar.signal,
         })) as PageRes;
         if (myReq !== reqIdRef.current) return; // resposta obsoleta
         const { total, totals } = primeiro;
@@ -882,6 +895,7 @@ function ConexosPage() {
           total,
           totals,
           req: myReq,
+          sinal: cancelar.signal,
           uso: new Map([[0, Date.now()]]),
           buscando: new Set(),
         };
@@ -890,11 +904,14 @@ function ConexosPage() {
         janelaRef.current = null;
         const res = (await listConexosPage({
           data: { ...base, page: q.page, pageSize: q.pageSize },
+          signal: cancelar.signal,
         })) as PageRes;
         if (myReq === reqIdRef.current)
           setPageData({ rows: decodificar(res), total: res.total, totals: res.totals });
       }
     } catch (err) {
+      // Cancelada por uma consulta mais nova: não é falha.
+      if (cancelar.signal.aborted) return;
       console.error("[conexos] falha ao carregar página:", err);
       if (myReq === reqIdRef.current)
         toast.error("Não foi possível carregar os conexos. Verifique a conexão e tente novamente.");
@@ -937,13 +954,14 @@ function ConexosPage() {
         try {
           const res = (await listConexosPage({
             data: { ...j.base, page: b, pageSize: JANELA_BLOCO, withMeta: false },
+            signal: j.sinal,
           })) as PageRes;
           if (janelaRef.current !== j || j.req !== reqIdRef.current) return; // obsoleto
           const linhas = decodificar(res);
           const off = b * JANELA_BLOCO;
           for (let i = 0; i < linhas.length; i++) j.linhas[off + i] = linhas[i];
         } catch (err) {
-          console.error("[conexos] falha ao carregar bloco", b, err);
+          if (!j.sinal.aborted) console.error("[conexos] falha ao carregar bloco", b, err);
         } finally {
           j.buscando.delete(b);
         }

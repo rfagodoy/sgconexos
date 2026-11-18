@@ -30,7 +30,7 @@
  * licenciamento, sem reexibição…), número/data inválidos ou lookup sem
  * correspondência viram PENDÊNCIA com o motivo.
  */
-import { bulkInsertRows, query, execute } from "@/db/client";
+import { bulkInsertRows, query, queryConjuntos, execute } from "@/db/client";
 import { identificadorSql } from "@/db/identificador";
 import type { BulkColumn } from "@/db/client";
 import { decimalDaPlanilha, fracaoDePercentual, parseNumberBR, parseDateISO } from "./import";
@@ -358,6 +358,50 @@ export async function aplicarAtualizacoes(
     lookups[nome] = await mapaDe(nome);
   }
 
+  // ── Gravação em PACOTES (1.4.24) ─────────────────────────────────────────
+  // Cada linha da planilha vira até oito UPDATEs, um por entidade tocada, e
+  // cada um era uma ida ao banco: numa atualização de 168 mil linhas, quase um
+  // milhão de idas, e o tempo era o da rede, não o do SQL Server (estimativa
+  // de 2,5 a 3 horas). Os UPDATEs agora se acumulam e vão juntos, até 200 por
+  // ida. Cada instrução é a MESMA de antes, na MESMA ordem — o que muda é só
+  // quando ela viaja —, e o valor anterior continua saindo do próprio UPDATE
+  // (`OUTPUT deleted`), agora marcado com a posição dela no pacote (`__i`).
+  //
+  // O pacote inteiro roda numa transação: se uma instrução falha, ou a
+  // conexão cai no meio e o cliente repete o envio, nenhuma das anteriores
+  // ficou gravada — o "valor anterior" do rastro nunca é o de uma gravação
+  // repetida.
+  const pacote: Array<{
+    sql: string;
+    aoVoltar: (antes: Record<string, unknown> | undefined) => void;
+  }> = [];
+  let paramsDoPacote: unknown[] = [];
+  /** O T-SQL aceita 2.100 parâmetros por requisição; a folga é para a instrução que fecha o pacote. */
+  const LIMITE_PARAMS = 1_500;
+  const LIMITE_INSTRUCOES = 200;
+  /** Linhas da planilha que mudaram alguma coisa. */
+  const linhasQueMudaram = new Set<number>();
+  const descarregar = async () => {
+    if (!pacote.length) return;
+    const conjuntos = await queryConjuntos<Record<string, unknown>>(
+      `begin try
+         begin transaction;
+         ${pacote.map((p) => p.sql).join(";\n")};
+         commit transaction;
+       end try
+       begin catch
+         if @@trancount > 0 rollback transaction;
+         throw;
+       end catch`,
+      paramsDoPacote,
+    );
+    const porPosicao = new Map<number, Record<string, unknown>>();
+    for (const conjunto of conjuntos) for (const r of conjunto) porPosicao.set(Number(r.__i), r);
+    pacote.forEach((p, i) => p.aoVoltar(porPosicao.get(i)));
+    pacote.length = 0;
+    paramsDoPacote = [];
+  };
+
   // ── Caches de leitura ─────────────────────────────────────────────────────
   // Durante a importação somos o único escritor, então o estado em cache
   // acompanha o que já gravamos: linhas seguintes que tocam o mesmo contrato
@@ -366,6 +410,8 @@ export async function aplicarAtualizacoes(
   const estadoContrato = async (cid: string): Promise<EstadoContrato | null> => {
     const emCache = estados.get(cid);
     if (emCache) return emCache;
+    // A leitura enxerga o que já foi gravado: o pacote pendente vai antes.
+    await descarregar();
     const [r] = await query<{
       percentual_sobre_venda: number | null;
       percentual_sobre_venda_parcial: number | null;
@@ -835,7 +881,6 @@ export async function aplicarAtualizacoes(
       }
 
       // ── Gravação: um UPDATE por entidade tocada nesta linha ───────────────
-      let linhaMudou = false;
       for (const [alvo, todos] of porAlvo) {
         const alvoId = idDoAlvo[alvo]!;
         // Cadastro COMPARTILHADO (produto, contrato, pessoa…): vale a PRIMEIRA
@@ -856,7 +901,12 @@ export async function aplicarAtualizacoes(
         if (!sets.length) continue;
         const destino = DESTINOS[alvo];
 
-        const params: unknown[] = [alvoId];
+        // Os parâmetros entram no pacote; `pId` é o do `where id =`.
+        const params = paramsDoPacote;
+        const pId = params.length;
+        params.push(alvoId);
+        const posicao = pacote.length;
+        const linhaDaPlanilha = l.linha;
         const atribuicoes = sets.map(([coluna, valor]) => {
           // Colunas de usuário: o valor é um PATCH {nomeTecnico: texto} e a
           // escrita é uma cadeia de JSON_MODIFY sobre o JSON atual — mesclar no
@@ -889,9 +939,8 @@ export async function aplicarAtualizacoes(
         // ao banco, e assim são metade delas (medido em 2.000 linhas × 5
         // entidades: 212s → 117s). De quebra, ler o valor antigo e gravar o novo
         // viram uma operação só, sem janela entre as duas.
-        const [antes] = await query<Record<string, unknown>>(
-          `update ${identificadorSql(destino.tabela, TABELAS_ATUALIZAVEIS)} set ${atribuicoes.join(", ")}
-              output ${sets
+        const instrucao = `update ${identificadorSql(destino.tabela, TABELAS_ATUALIZAVEIS)} set ${atribuicoes.join(", ")}
+              output ${posicao} as __i, ${sets
                 .map(([c]) =>
                   // DECIMAL sai como TEXTO: é o valor que o desfazer devolve, e
                   // como `number` ele voltaria arredondado no 16º dígito.
@@ -905,59 +954,68 @@ export async function aplicarAtualizacoes(
                     `, cast(inserted.atualizado_em as varchar(40)) as __carimbo_depois`
                   : ""
               }
-            where id = @p0`,
-          params,
-        );
-        // Um registro de rastro por campo QUE MUDOU (1.2.2), com o valor em
-        // JSON para número/texto/nulo voltarem intactos no desfazer. O campo
-        // que a planilha trouxe igual ao do banco fica fora do rastro e da
-        // contagem: era ruído na Auditoria ("30000.0000000000 → 30000").
-        let mudaram = 0;
-        for (const [coluna, valorNovo] of sets) {
-          if (mesmoValorImportado(coluna, antes?.[coluna], valorNovo, COLUNAS_DECIMAL.has(coluna)))
-            continue;
-          mudaram++;
-          alteracoes.push([
-            importId,
-            l.linha,
-            alvo,
-            destino.tabela,
-            alvoId,
-            coluna,
-            JSON.stringify(antes?.[coluna] ?? null),
-            JSON.stringify(valorNovo ?? null),
-          ]);
-        }
+            where id = @p${pId}`;
+        pacote.push({
+          sql: instrucao,
+          aoVoltar: (antes) => {
+            // Um registro de rastro por campo QUE MUDOU (1.2.2), com o valor em
+            // JSON para número/texto/nulo voltarem intactos no desfazer. O campo
+            // que a planilha trouxe igual ao do banco fica fora do rastro e da
+            // contagem: era ruído na Auditoria ("30000.0000000000 → 30000").
+            let mudaram = 0;
+            for (const [coluna, valorNovo] of sets) {
+              if (
+                mesmoValorImportado(coluna, antes?.[coluna], valorNovo, COLUNAS_DECIMAL.has(coluna))
+              )
+                continue;
+              mudaram++;
+              alteracoes.push([
+                importId,
+                l.linha,
+                alvo,
+                destino.tabela,
+                alvoId,
+                coluna,
+                JSON.stringify(antes?.[coluna] ?? null),
+                JSON.stringify(valorNovo ?? null),
+              ]);
+            }
 
-        const chave = `${destino.tabela} ${alvoId}`;
-        if (!mudaram) {
-          if (destino.temAtualizadoEm && !mudaramDeVerdade.has(chave)) {
-            const porTabela =
-              carimboAntes.get(destino.tabela) ??
-              new Map<string, { antes: string; depois: string }>();
-            carimboAntes.set(destino.tabela, porTabela);
-            // Só o PRIMEIRO: um segundo UPDATE do mesmo registro já leria o
-            // carimbo desta carga.
-            if (!porTabela.has(alvoId) && antes?.__carimbo_antes != null)
-              porTabela.set(alvoId, {
-                antes: String(antes.__carimbo_antes),
-                depois: String(antes.__carimbo_depois),
-              });
-          }
-          continue;
-        }
-        mudaramDeVerdade.add(chave);
-        carimboAntes.get(destino.tabela)?.delete(alvoId);
-        linhaMudou = true;
-        camposAplicados += mudaram;
-        porEntidade[alvo] = (porEntidade[alvo] ?? 0) + mudaram;
-        if (alvo === "produto") produtosTocados.add(alvoId);
-        if (alvo === "pessoa") pessoasTocadas.add(alvoId);
-        if (alvo === "funcao") funcoesTocadas.add(alvoId);
+            const chave = `${destino.tabela} ${alvoId}`;
+            if (!mudaram) {
+              if (destino.temAtualizadoEm && !mudaramDeVerdade.has(chave)) {
+                const porTabela =
+                  carimboAntes.get(destino.tabela) ??
+                  new Map<string, { antes: string; depois: string }>();
+                carimboAntes.set(destino.tabela, porTabela);
+                // Só o PRIMEIRO: um segundo UPDATE do mesmo registro já leria o
+                // carimbo desta carga.
+                if (!porTabela.has(alvoId) && antes?.__carimbo_antes != null)
+                  porTabela.set(alvoId, {
+                    antes: String(antes.__carimbo_antes),
+                    depois: String(antes.__carimbo_depois),
+                  });
+              }
+              return;
+            }
+            mudaramDeVerdade.add(chave);
+            carimboAntes.get(destino.tabela)?.delete(alvoId);
+            linhasQueMudaram.add(linhaDaPlanilha);
+            camposAplicados += mudaram;
+            porEntidade[alvo] = (porEntidade[alvo] ?? 0) + mudaram;
+            if (alvo === "produto") produtosTocados.add(alvoId);
+            if (alvo === "pessoa") pessoasTocadas.add(alvoId);
+            if (alvo === "funcao") funcoesTocadas.add(alvoId);
+          },
+        });
+        if (params.length >= LIMITE_PARAMS || pacote.length >= LIMITE_INSTRUCOES)
+          await descarregar();
       }
-      if (linhaMudou) linhasAlteradas++;
     }
+    // O próximo lote LÊ o estado dos conexos: o que está pendente vai antes.
+    await descarregar();
   }
+  linhasAlteradas = linhasQueMudaram.size;
 
   // Devolve o carimbo de quem veio sem mudança, em lotes, um UPDATE por
   // tabela. A guarda compara com o carimbo que ESTA carga gravou (como texto,
@@ -1080,9 +1138,31 @@ export async function desfazerAtualizacoes(
     porRegistro.set(chave, alvo);
   }
 
+  // Em PACOTES, como a gravação (1.4.24, ver `aplicarAtualizacoes`): um UPDATE
+  // por registro, até 200 por ida ao banco, cada pacote numa transação.
   let campos = 0;
+  let instrucoes: string[] = [];
+  let params: unknown[] = [];
+  const descarregar = async () => {
+    if (!instrucoes.length) return;
+    await execute(
+      `begin try
+         begin transaction;
+         ${instrucoes.join(";\n")};
+         commit transaction;
+       end try
+       begin catch
+         if @@trancount > 0 rollback transaction;
+         throw;
+       end catch`,
+      params,
+    );
+    instrucoes = [];
+    params = [];
+  };
   for (const alvo of porRegistro.values()) {
-    const params: unknown[] = [alvo.id];
+    const pId = params.length;
+    params.push(alvo.id);
     // Tabela e coluna vêm do RASTRO gravado no banco, não de constante do
     // código: passam pela lista branca antes de entrar no SQL (issue #34).
     const tabela = identificadorSql(alvo.tabela, TABELAS_ATUALIZAVEIS);
@@ -1097,9 +1177,11 @@ export async function desfazerAtualizacoes(
       params.push(valor);
       return `${coluna} = @p${params.length - 1}`;
     });
-    await execute(`update ${tabela} set ${atribuicoes.join(", ")} where id = @p0`, params);
+    instrucoes.push(`update ${tabela} set ${atribuicoes.join(", ")} where id = @p${pId}`);
     campos += alvo.campos.length;
+    if (params.length >= 1_500 || instrucoes.length >= 200) await descarregar();
   }
+  await descarregar();
 
   if (!opcoes?.manterRastro)
     await execute(`delete from conexos_import_alteracoes where import_id = @p0`, [importId]);

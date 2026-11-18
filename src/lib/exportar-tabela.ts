@@ -8,8 +8,8 @@
  * propósito: estas telas não têm reimportação, então não há linha de ids
  * técnicos nem proteção de células.
  */
-import ExcelJS from "exceljs";
-import { triggerDownload } from "@/lib/conexos/export-xlsx";
+import type ExcelJS from "exceljs";
+import { carregarExcelJS, triggerDownload } from "@/lib/conexos/export-xlsx";
 
 const COR_CABECALHO = "FF1F4E79";
 const COR_TEXTO_CABECALHO = "FFFFFFFF";
@@ -66,12 +66,12 @@ function nomeDeAba(titulo: string): string {
 }
 
 /** Monta a pasta de trabalho, sem baixar: o download só existe no navegador. */
-export function montarPlanilhaTabela<T>(
+export async function montarPlanilhaTabela<T>(
   titulo: string,
   colunas: readonly ColunaExportavel<T>[],
   linhas: readonly T[],
-): ExcelJS.Workbook {
-  const wb = new ExcelJS.Workbook();
+): Promise<ExcelJS.Workbook> {
+  const wb = new (await carregarExcelJS()).Workbook();
   const ws = wb.addWorksheet(nomeDeAba(titulo), {
     views: [{ state: "frozen", ySplit: 1 }],
   });
@@ -127,5 +127,5 @@ export async function baixarPlanilhaTabela<T>(
   colunas: readonly ColunaExportavel<T>[],
   linhas: readonly T[],
 ): Promise<void> {
-  await triggerDownload(montarPlanilhaTabela(titulo, colunas, linhas), nomeDoArquivo(titulo));
+  await triggerDownload(await montarPlanilhaTabela(titulo, colunas, linhas), nomeDoArquivo(titulo));
 }

@@ -56,14 +56,6 @@ export const SQL_RETOMAR_TRAVA = `update conexos_import
         select 1 from conexos_import with (updlock, holdlock)
          where id <> @p0 and ${TRAVA_VIVA})`;
 
-/**
- * Cancelar (@p0 = carga, @p1 = login): só a PRÓPRIA carga, e só antes de
- * aplicar. APLICANDO/ERRO_APLICACAO ficam de fora: apagar a linha soltaria a
- * trava que protege dado possivelmente parcial.
- */
-export const SQL_CANCELAR_CARGA = `delete from conexos_import
-  where id = @p0 and usuario = @p1 and status in ('LENDO', 'PRONTA', 'ERRO')`;
-
 export interface EstadoImportacao {
   /** Há uma importação em andamento agora? */
   travada: boolean;
@@ -452,7 +444,8 @@ export async function receberPlanilha(
       // segurar o sistema por causa de uma planilha fora do formato seria
       // castigo sem motivo.
       await execute(
-        `update conexos_import set status = 'ERRO', mensagem = @p1, trava_ate = null where id = @p0`,
+        `update conexos_import set status = 'ERRO', mensagem = @p1, trava_ate = null
+          where id = @p0 and status <> 'CANCELANDO'`,
         [importId, r.erro.slice(0, 400)],
       );
       await avisarImportacaoMudou();
@@ -485,16 +478,25 @@ export async function receberPlanilha(
     // aplicação, só até 25 MB e só se a aba continuasse aberta. Ela passa
     // para a Auditoria quando a aplicação começa (`aplicarImportacao`).
     await guardarPlanilhaDaCarga(importId, bytes);
-    await execute(
+    // Só de LENDO (1.4.24): se a pessoa cancelou enquanto a leitura corria, a
+    // carga está em CANCELANDO, com as linhas saindo em lotes. Voltá-la a
+    // PRONTA deixaria uma carga pela metade pronta para aplicar.
+    const ficouPronta = await execute(
       `update conexos_import set status = 'PRONTA', leitura_ms = @p1, andamento = null
-          where id = @p0`,
+          where id = @p0 and status = 'LENDO'`,
       [importId, Date.now() - tLeitura],
     );
+    // Erro com `statusCode`, e não `ErroHttp`: esta função é comum (fora de um
+    // handler) e fica no pacote da tela; usar a classe aqui arrastava o módulo
+    // de sessão, que é só do servidor, e o build quebrava.
+    if (!ficouPronta)
+      throw Object.assign(new Error("A importação foi cancelada."), { statusCode: 409 });
     return await montarResumo(importId);
   } catch (err) {
     // Idem: a leitura estourou, nada foi gravado, a trava sai junto.
     await execute(
-      `update conexos_import set status = 'ERRO', mensagem = @p1, trava_ate = null where id = @p0`,
+      `update conexos_import set status = 'ERRO', mensagem = @p1, trava_ate = null
+        where id = @p0 and status <> 'CANCELANDO'`,
       [importId, mensagemDoErro(err).slice(0, 400)],
     );
     await avisarImportacaoMudou();
@@ -1273,11 +1275,14 @@ export const cancelarImportacao = createServerFn({ method: "POST" })
   .validator(z.object({ importId: z.string() }))
   .handler(async ({ data }): Promise<{ ok: boolean }> => {
     const s = await exigirPermissao("conexos.importar");
-    // As linhas e pendências saem por ON DELETE CASCADE.
-    const n = await execute(SQL_CANCELAR_CARGA, [data.importId, s.login]);
-    // A linha sumiu, e com ela a trava. Avisa quem estava esperando.
-    if (n > 0) await avisarImportacaoMudou();
-    return { ok: n > 0 };
+    // Marca e solta a trava; avisa quem estava esperando; e só então apaga as
+    // linhas de trabalho, em lotes (1.4.24, ver `import-cancelar.ts`).
+    const { SQL_MARCAR_CANCELAMENTO, terminarCancelamento } = await import("./import-cancelar");
+    const marcou = await execute(SQL_MARCAR_CANCELAMENTO, [data.importId, s.login]);
+    if (!marcou) return { ok: false };
+    await avisarImportacaoMudou();
+    await terminarCancelamento(data.importId);
+    return { ok: true };
   });
 
 export interface PlanilhaDeInconsistencias {
