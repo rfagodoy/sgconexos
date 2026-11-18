@@ -15,6 +15,7 @@ import { useAuth } from "@/lib/auth";
 import { initPreferences, clearPreferences } from "@/lib/preferences/store";
 import { ABA_PRINCIPAL, fecharTodasAsAbas, useAbas, useDentroDeAba } from "@/lib/abas";
 import { cn } from "@/lib/utils";
+import { acompanharExportacoes } from "@/lib/conexos/exportacao-cliente";
 
 export const Route = createFileRoute("/_app")({
   component: AppLayout,
@@ -43,6 +44,12 @@ function AppLayout() {
       clearPreferences();
     }
   }, [user?.username]);
+
+  // Exportação pedida antes de recarregar a página, ou em outra aba (1.4.27):
+  // o aviso de andamento, ou o de planilha pronta, volta a aparecer.
+  useEffect(() => {
+    if (user?.username && !user.mustChangePassword) acompanharExportacoes();
+  }, [user?.username, user?.mustChangePassword]);
 
   // Saiu do sistema: as abas eram desta sessão (1.4.19).
   useEffect(() => {
