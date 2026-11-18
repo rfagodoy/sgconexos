@@ -83,7 +83,7 @@ export async function desfazerCargaInterrompida(importId: string): Promise<void>
           ms: Date.now() - t,
           ...r,
         });
-        const { avisarImportacaoMudou } = await import("./import-actions");
+        const { avisarImportacaoMudou } = await import("./import-servidor");
         await avisarImportacaoMudou();
       }),
     );
@@ -128,7 +128,7 @@ async function varrer(): Promise<void> {
         and trava_ate > dateadd(year, 1, sysdatetimeoffset())`,
   );
   if (!presas.length) return;
-  const { reconhecerInterrompida } = await import("./import-actions");
+  const { reconhecerInterrompida } = await import("./import-servidor");
   for (const p of presas) {
     // APLICANDO que ainda roda neste processo continua APLICANDO e fica.
     if ((await reconhecerInterrompida(p.id, p.status)) !== "ERRO_APLICACAO") continue;

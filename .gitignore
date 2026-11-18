@@ -44,3 +44,6 @@ prd-server.log*
 # e vão anexados à release no GitHub, não para o repositório (1.4.22).
 docs/*.pdf
 installer/manual/*.pdf
+
+# Fotos que os roteiros e2e gravam na raiz (ver E2E_SAIDA).
+/abas-*.png

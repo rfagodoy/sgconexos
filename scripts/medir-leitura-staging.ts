@@ -8,7 +8,7 @@
  */
 import { execute, query, getPool } from "../src/db/client";
 import { lerPlanilhaParaStaging } from "../src/lib/conexos/import-streaming";
-import { montarResumo } from "../src/lib/conexos/import-actions";
+import { montarResumo } from "../src/lib/conexos/import-servidor";
 
 const arquivo = process.argv[2];
 if (!arquivo) {

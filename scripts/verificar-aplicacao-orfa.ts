@@ -8,7 +8,7 @@
  * processo aplicando.
  */
 import { execute, queryOne, getPool } from "../src/db/client";
-import { reconhecerInterrompida } from "../src/lib/conexos/import-actions";
+import { reconhecerInterrompida } from "../src/lib/conexos/import-servidor";
 
 const ID = `imp-teste-orfa-${Date.now()}`;
 const AUDIT = `au-teste-orfa-${Date.now()}`;
