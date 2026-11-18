@@ -14,7 +14,7 @@ import {
   reconhecerInterrompida,
   tomarAplicacao,
   soltarAplicacao,
-} from "../src/lib/conexos/import-actions";
+} from "../src/lib/conexos/import-servidor";
 
 const ID = `imp-teste-janela-${Date.now()}`;
 

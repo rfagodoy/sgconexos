@@ -56,7 +56,7 @@ export async function responderPlanilha(request: Request): Promise<Response | nu
       if (!pareceXlsx(bytes)) return texto(400, naoEXlsx(nome));
       const grande = recusaPorTamanho(nome, bytes);
       if (grande) return texto(grande.status, grande.mensagem);
-      const { receberPlanilha } = await import("./import-actions");
+      const { receberPlanilha } = await import("./import-servidor");
       const resumo = await receberPlanilha(sessao, nome, bytes);
       return new Response(JSON.stringify(resumo), {
         headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
