@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import {
   query,
+  queryDeTela,
   queryOne,
   execute,
   withTransaction,
@@ -36,6 +37,7 @@ import { decimalDoBanco } from "@/lib/decimal";
 import { atribuirDecimal, COLUNAS_DECIMAL, lerDecimal, paramDecimal } from "@/lib/decimal-sql";
 import { LEAN_RAW, LEAN_EXPR, ordemDaLinha, codificarLinha, type PaginaConexos } from "./pagina";
 import { exigirAutenticado, exigirPermissao, ErroHttp, type Sessao } from "@/lib/auth/sessao";
+import { sinalDaRequisicao } from "@/lib/requisicao";
 import { mensagemDeConflito } from "./conflito";
 
 // ─── Schemas Zod ─────────────────────────────────────────────────────────────
@@ -1105,7 +1107,10 @@ export const listConexosPage = createServerFn({ method: "POST" })
     // mil linhas para mostrar 50. Havendo filtro ou ordenação por coluna de
     // outra tabela, cai no caminho de sempre.
     const ordemBase = whereFrag ? null : ordemSoDaBase(data.sort, types);
-    const rows = await query<Record<string, unknown>>(
+    // Consultas de TELA (1.4.24): tempo máximo de 60 s e canceladas no banco
+    // quando o navegador desiste da requisição — ver `queryDeTela`.
+    const sinal = sinalDaRequisicao();
+    const rows = await queryDeTela<Record<string, unknown>>(
       ordemBase
         ? // A ordem EXTERNA repete a interna (inclusive o desempate por `c.id`):
           // as 50 linhas voltam do join sem ordem garantida, e usar `orderFrag`
@@ -1116,15 +1121,17 @@ export const listConexosPage = createServerFn({ method: "POST" })
             `${whereFrag} ${orderFrag} ` +
             `offset ${pOffset} rows fetch next ${pFetch} rows only`,
       [...whereParams, offset, data.pageSize],
+      sinal,
     );
 
     let total = 0;
     const totals: Record<string, number | string> = {};
     if (data.withMeta) {
       // A contagem não seleciona colunas: só precisa dos APPLYs do filtro.
-      const totalRow = await queryOne<{ n: number }>(
+      const [totalRow] = await queryDeTela<{ n: number }>(
         `select count(*) as n ${fromFor(whereCols)}${whereFrag}`,
         whereParams,
+        sinal,
       );
       total = Number(totalRow?.n ?? 0);
 
@@ -1150,10 +1157,11 @@ export const listConexosPage = createServerFn({ method: "POST" })
             ? `${lerDecimal(sqlDoAgregado(ag, ce))} as ${alias}`
             : `${sqlDoAgregado(ag, ce)} as ${alias}`;
         });
-        const srow = await queryOne<Record<string, unknown>>(
+        const [srow] = await queryDeTela<Record<string, unknown>>(
           `select ${exprs.join(", ")} from (select ${colunas.join(", ")} ` +
             `${fromFor([...pedidos.map(([id]) => id), ...whereCols])}${whereFrag}) x`,
           whereParams,
+          sinal,
         );
         for (const [id, ag] of pedidos) {
           const v = srow?.[id];

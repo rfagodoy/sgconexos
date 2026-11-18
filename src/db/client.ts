@@ -225,6 +225,55 @@ export async function query<T = Record<string, unknown>>(
   });
 }
 
+/** Tempo máximo de uma consulta de TELA, em ms: `SG_CONSULTA_TELA_SEG`, padrão 60 s. */
+export function tempoDeTelaMs(): number {
+  const n = Number((process.env.SG_CONSULTA_TELA_SEG ?? "").trim());
+  return Number.isFinite(n) && n > 0 ? n * 1000 : 60_000;
+}
+
+/**
+ * Consulta de TELA (1.4.24): como `query`, com duas diferenças.
+ *
+ *   • Tempo máximo próprio (`tempoDeTelaMs`, 60 s), e não os 300 s do resto.
+ *     Ninguém espera cinco minutos olhando para uma grade; a consulta que
+ *     passa de um minuto está, na prática, só ocupando o SQL Server.
+ *   • Pode ser CANCELADA: quando `sinal` aborta — a tela pediu outra coisa, a
+ *     pessoa saiu da página, a conexão caiu — a consulta é cancelada no banco.
+ *     Antes ela rodava até o fim para ninguém: rolar a grade no modo "Todos"
+ *     com filtro deixava uma fila de consultas órfãs.
+ *
+ * O cancelamento sai como erro com `statusCode` 499 ("cliente fechou a
+ * requisição"): é resposta normal, não vai para Administração › Erros.
+ */
+export async function queryDeTela<T = Record<string, unknown>>(
+  text: string,
+  params: readonly unknown[] = [],
+  sinal?: AbortSignal,
+): Promise<T[]> {
+  const cancelada = () =>
+    Object.assign(new Error("A consulta foi cancelada: a tela não a esperava mais."), {
+      statusCode: 499,
+    });
+  if (sinal?.aborted) throw cancelada();
+  return comReconexao(async (pool) => {
+    const req = (
+      pool as unknown as { request: (c: { requestTimeout: number }) => sql.Request }
+    ).request({ requestTimeout: tempoDeTelaMs() });
+    bindParams(req, params);
+    const aoAbortar = () => req.cancel();
+    sinal?.addEventListener("abort", aoAbortar, { once: true });
+    try {
+      const result = await rodar<T>(req, text);
+      return result.recordset ?? [];
+    } catch (e) {
+      if ((e as { code?: unknown } | null)?.code === "ECANCEL" || sinal?.aborted) throw cancelada();
+      throw e;
+    } finally {
+      sinal?.removeEventListener("abort", aoAbortar);
+    }
+  });
+}
+
 /**
  * Como `query`, mas devolve TODOS os conjuntos de resultado do lote, e não só
  * o primeiro (1.4.24). Para mandar várias instruções numa ida ao banco só — a
