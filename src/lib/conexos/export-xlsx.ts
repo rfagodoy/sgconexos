@@ -5,7 +5,15 @@ import {
   digitosSignificativos,
   formatarDecimalBR,
 } from "@/lib/decimal";
-import ExcelJS from "exceljs";
+// Só o TIPO vem de cara (1.4.24). A biblioteca (937 KB) é carregada na hora de
+// montar uma planilha — `carregarExcelJS` —, e não junto com a tela: quem abre
+// a grade para consultar não paga por um exportador que não vai usar.
+import type ExcelJS from "exceljs";
+
+/** A biblioteca ExcelJS, carregada sob demanda. */
+export async function carregarExcelJS(): Promise<typeof ExcelJS> {
+  return (await import("exceljs")).default;
+}
 import JSZip from "jszip";
 import type { ConexoRow } from "./derive";
 import { CONVENCOES, FORMULAS, NOTA_COLUNAS, notaPlanilha } from "./formulas-didaticas";
@@ -619,7 +627,7 @@ export async function buildConexosWorkbook(
   const linhas = modo === "modelo" ? [] : rows;
   const emBranco = modo === "modelo" ? LINHAS_MODELO : 0;
 
-  const wb = new ExcelJS.Workbook();
+  const wb = new (await carregarExcelJS()).Workbook();
   const ws = wb.addWorksheet("Conexos");
 
   // ── LINHA 1: ids técnicos (OCULTA). LINHA 2: rótulos. ────────────────────
