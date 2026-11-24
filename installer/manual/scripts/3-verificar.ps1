@@ -85,16 +85,31 @@ Checar "HOST=127.0.0.1 no .env" ($hostEnv -eq "127.0.0.1") `
 # Seguranca da instalacao (1.4.28): conta do servico, quem le o .env, login do banco.
 $conta = (Get-CimInstance Win32_Service -Filter "Name='SGConexos'" -ErrorAction SilentlyContinue).StartName
 Checar "Servico roda como Servico Local" ($conta -eq "NT AUTHORITY\LocalService") ("- conta: " + $conta)
+# Sem "Executar como administrador" o Windows nega a leitura do .env, das
+# permissoes e da pasta de logs (de proposito, desde a 1.4.28): as conferencias
+# abaixo dariam falso resultado.
+$ehAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+Checar "PowerShell aberto como administrador" $ehAdmin $(if (-not $ehAdmin) { "- feche e abra de novo com 'Executar como administrador'" } else { "" })
 if (Test-Path $envFile) {
   $amplas = @("S-1-1-0", "S-1-5-11", "S-1-5-32-545")   # Todos, Usuarios autenticados, Usuarios
-  $abertas = (Get-Acl $envFile).Access | Where-Object {
-    try { $amplas -contains $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }
-    catch { $false }
+  # Sem conseguir LER as permissoes ou o .env nao da para afirmar nada: e falha, nao OK.
+  try {
+    $abertas = (Get-Acl $envFile -ErrorAction Stop).Access | Where-Object {
+      try { $amplas -contains $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }
+      catch { $false }
+    }
+    Checar ".env NAO legivel por usuarios comuns" (-not $abertas)
+  } catch {
+    Checar ".env NAO legivel por usuarios comuns" $false "- nao foi possivel ler as permissoes (rode como administrador)"
   }
-  Checar ".env NAO legivel por usuarios comuns" (-not $abertas)
   $usuarioDb = ""
-  foreach ($l in Get-Content $envFile) { if ($l -match '^\s*SQLSERVER_USER\s*=\s*(\S+)') { $usuarioDb = $Matches[1] } }
-  Checar "Login do banco nao e o 'sa'" ($usuarioDb -ine "sa") ("- " + $usuarioDb)
+  try {
+    foreach ($l in (Get-Content $envFile -ErrorAction Stop)) { if ($l -match '^\s*SQLSERVER_USER\s*=\s*(\S+)') { $usuarioDb = $Matches[1] } }
+    if ($usuarioDb) { Checar "Login do banco nao e o 'sa'" ($usuarioDb -ine "sa") ("- " + $usuarioDb) }
+    else { Checar "Login do banco nao e o 'sa'" $false "- SQLSERVER_USER ausente no .env" }
+  } catch {
+    Checar "Login do banco nao e o 'sa'" $false "- nao foi possivel ler o .env (rode como administrador)"
+  }
 }
 
 # -- 3. Configuracao do nginx -------------------------------------------------
