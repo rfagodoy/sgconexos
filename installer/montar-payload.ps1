@@ -93,6 +93,8 @@ Copy-Item (Join-Path $inst "db-setup.mjs")     $payload
 Copy-Item (Join-Path $inst "conferir-cadastros.mjs") $payload
 Copy-Item (Join-Path $inst "backup-rotina.mjs") $payload
 Copy-Item (Join-Path $inst "redefinir-senha-admin.mjs") $payload
+# Conferencia da instalacao (1.4.28): vai junto, para a TI rodar da propria pasta.
+Copy-Item (Join-Path $inst "verificar-instalacao.ps1") $payload
 # Publicacao pelo IIS (1.4.11): web.config + configurar-iis.ps1. O setup.exe
 # instala em <pasta>\iis\ e o documento Instalacao em Producao (Anexo B) manda rodar o script de la.
 Copy-Item (Join-Path $inst "manual\iis") (Join-Path $payload "iis") -Recurse

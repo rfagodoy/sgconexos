@@ -148,6 +148,7 @@ Libere o sistema para os usuários só com todos os itens marcados.
 | Ação | Como |
 |---|---|
 | Ver se está no ar | `services.msc` › **Sistema de Gestao de Conexos**, ou abrir `/health` no endereço do sistema |
+| Conferir a instalação | No PowerShell aberto com **Executar como administrador**: `powershell -ExecutionPolicy Bypass -File "<pasta do sistema>\verificar-instalacao.ps1"`. Todas as linhas precisam sair **[OK]** |
 | Parar / iniciar | `net stop SGConexos` / `net start SGConexos` (PowerShell como Administrador) |
 | Logs | `C:\Program Files\SGConexos\logs\`: comece pelo `sgconexos-AAAA-MM-DD.log`. Os diários ficam **90 dias** (`SG_LOG_DIAS` no `.env`) |
 | Erros vistos pelo sistema | **Administração › Erros** |

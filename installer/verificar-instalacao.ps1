@@ -2,12 +2,19 @@
   Verifica uma instalacao do SGConexos no servidor (rode DEPOIS do setup.exe).
   Confere: serviço, porta/health, firewall, logs e arquivos. Nao altera nada.
 
-      powershell -ExecutionPolicy Bypass -File verificar-instalacao.ps1 [-Porta 3000] [-Dir "C:\Program Files\SGConexos"]
+      powershell -ExecutionPolicy Bypass -File "<pasta do sistema>\verificar-instalacao.ps1"
+
+  Desde a 1.4.28 o script vai junto na pasta do sistema e confere a PROPRIA
+  pasta onde esta (-Dir so e preciso para conferir outra). Rode no PowerShell
+  aberto com "Executar como administrador".
 #>
 param(
   [int]$Porta = 3000,
-  [string]$Dir = "C:\Program Files\SGConexos"
+  [string]$Dir = ""
 )
+if (-not $Dir) {
+  $Dir = if (Test-Path (Join-Path $PSScriptRoot "start-server.mjs")) { $PSScriptRoot } else { "C:\Program Files\SGConexos" }
+}
 $ok = 0; $falhas = 0
 function Checar($nome, $cond, $detalhe = "") {
   if ($cond) { Write-Host ("  [OK]    {0} {1}" -f $nome, $detalhe) -ForegroundColor Green; $script:ok++ }
