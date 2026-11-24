@@ -49,6 +49,25 @@ Checar "Pasta de logs" (Test-Path (Join-Path $Dir "logs"))
 $logs = Get-ChildItem (Join-Path $Dir "logs") -Filter *.log -ErrorAction SilentlyContinue
 Checar "Ha arquivo de log" ($logs.Count -gt 0)
 
+# 5b. Seguranca (1.4.28): conta do servico, quem le o .env e os logs, login do banco.
+$conta = (Get-CimInstance Win32_Service -Filter "Name='SGConexos'" -ErrorAction SilentlyContinue).StartName
+Checar "Servico roda como Servico Local" ($conta -eq "NT AUTHORITY\LocalService") ("- conta: " + $conta)
+$amplas = @("S-1-1-0", "S-1-5-11", "S-1-5-32-545")   # Todos, Usuarios autenticados, Usuarios
+foreach ($alvo in @((Join-Path $Dir ".env"), (Join-Path $Dir "logs"))) {
+  if (-not (Test-Path $alvo)) { continue }
+  $abertas = (Get-Acl $alvo).Access | Where-Object {
+    try { $amplas -contains $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }
+    catch { $false }
+  }
+  Checar ("{0} NAO legivel por usuarios comuns" -f (Split-Path -Leaf $alvo)) (-not $abertas)
+}
+$usuarioDb = ""
+$envArq = Join-Path $Dir ".env"
+if (Test-Path $envArq) {
+  foreach ($l in Get-Content $envArq) { if ($l -match '^\s*SQLSERVER_USER\s*=\s*(\S+)') { $usuarioDb = $Matches[1] } }
+  Checar "Login do banco nao e o 'sa'" ($usuarioDb -ine "sa") ("- " + $usuarioDb)
+}
+
 # 6. Cadastros basicos no banco. "Servico no ar" nao prova que o sistema e
 # usavel: uma base sem os cadastros sobe verde e so quebra quando alguem tenta
 # lancar um conexo. E funcao sem classificacao de calculo faz o RF007 errar sem

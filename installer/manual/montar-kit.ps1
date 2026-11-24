@@ -15,7 +15,8 @@
       nginx\      configuracoes do proxy reverso
       nginx-bin\  nginx para Windows (zip oficial)
       iis\        web.config, para quem publica pelo IIS em vez do nginx
-      scripts\    1-instalar-app, 2-configurar-nginx, 3-verificar, atualizar, desinstalar
+      scripts\    1-instalar-app, 2-configurar-nginx, 3-verificar, atualizar, desinstalar,
+                  seguranca-comum (permissoes e conta do servico), criar-login-sgconexos.sql
 #>
 param(
   [string]$NginxVersao = "1.28.0",
@@ -104,6 +105,7 @@ $obrigatorios = @(
   "nginx\nginx.conf.exemplo", "iis\web.config", "iis\configurar-iis.ps1", "app\proxy\nginx-sgconexos.ps1", "env.modelo",
   "scripts\1-instalar-app.ps1", "scripts\2-configurar-nginx.ps1", "scripts\3-verificar.ps1",
   "scripts\atualizar-versao.ps1", "scripts\desinstalar.ps1",
+  "scripts\seguranca-comum.ps1", "scripts\criar-login-sgconexos.sql",
   "PROCEDIMENTO-INSTALACAO.md"
 )
 $faltando = $obrigatorios | Where-Object { -not (Test-Path (Join-Path $kit $_)) }

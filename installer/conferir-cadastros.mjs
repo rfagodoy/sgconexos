@@ -56,9 +56,9 @@ const pool = await new sql.ConnectionPool({
   database: process.env.SQLSERVER_DATABASE,
   options: {
     encrypt: process.env.SQLSERVER_ENCRYPT ? process.env.SQLSERVER_ENCRYPT !== "false" : true,
-    trustServerCertificate: process.env.SQLSERVER_TRUST_CERT
-      ? process.env.SQLSERVER_TRUST_CERT !== "false"
-      : true,
+    // 1.4.28: sem a chave, o certificado é validado (igual ao db-setup.mjs).
+    trustServerCertificate:
+      String(process.env.SQLSERVER_TRUST_CERT).trim().toLowerCase() === "true",
     ...(process.env.SQLSERVER_INSTANCE ? { instanceName: process.env.SQLSERVER_INSTANCE } : {}),
   },
 }).connect();

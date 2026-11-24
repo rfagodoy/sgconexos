@@ -446,15 +446,17 @@ if ($ManterPortaAberta) {
 } elseif ((ValorEnv "HOST") -eq "127.0.0.1") {
   Ok "o sistema ja escuta so em 127.0.0.1"
 } else {
-  $copiaEnv = "$envArq.antes-iis"
-  Copy-Item $envArq $copiaEnv -Force
+  # A copia de antes fica na MEMORIA (1.4.28). Um arquivo .env.antes-iis ao lado
+  # nasceria com a permissao da pasta (Usuarios leem) e levaria a senha do
+  # banco junto. Regravar o mesmo .env mantem a permissao restrita dele.
+  $envAntes = LerEnv
   DefinirHost $true
   Nativo { netsh advfirewall firewall delete rule name="$REGRA_FW_APP" } | Out-Null
   Info "HOST=127.0.0.1 no .env; reiniciando o servico..."
   $voltou = ReiniciarServico
   if ($voltou) { $voltou = TesteCompleto }
   if (-not $voltou) {
-    Copy-Item $copiaEnv $envArq -Force
+    GravarEnv $envAntes
     AbrirPortaApp
     ReiniciarServico | Out-Null
     Falhar "Depois de fechar a porta $porta o acesso pelo IIS parou. A configuracao anterior foi restaurada."

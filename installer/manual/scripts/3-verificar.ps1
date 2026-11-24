@@ -82,6 +82,21 @@ if ($ipRede) {
 Checar "HOST=127.0.0.1 no .env" ($hostEnv -eq "127.0.0.1") `
   $(if ($hostEnv) { "- valor atual: $hostEnv" } else { "- ausente" })
 
+# Seguranca da instalacao (1.4.28): conta do servico, quem le o .env, login do banco.
+$conta = (Get-CimInstance Win32_Service -Filter "Name='SGConexos'" -ErrorAction SilentlyContinue).StartName
+Checar "Servico roda como Servico Local" ($conta -eq "NT AUTHORITY\LocalService") ("- conta: " + $conta)
+if (Test-Path $envFile) {
+  $amplas = @("S-1-1-0", "S-1-5-11", "S-1-5-32-545")   # Todos, Usuarios autenticados, Usuarios
+  $abertas = (Get-Acl $envFile).Access | Where-Object {
+    try { $amplas -contains $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }
+    catch { $false }
+  }
+  Checar ".env NAO legivel por usuarios comuns" (-not $abertas)
+  $usuarioDb = ""
+  foreach ($l in Get-Content $envFile) { if ($l -match '^\s*SQLSERVER_USER\s*=\s*(\S+)') { $usuarioDb = $Matches[1] } }
+  Checar "Login do banco nao e o 'sa'" ($usuarioDb -ine "sa") ("- " + $usuarioDb)
+}
+
 # -- 3. Configuracao do nginx -------------------------------------------------
 Write-Host "`n3. Configuracao do nginx"
 $comum = Join-Path $NginxDir "conf\sgconexos-comum.conf"

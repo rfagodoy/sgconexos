@@ -43,15 +43,26 @@ O `setup.exe` sai em `installer\Output\`.
    entrada de desinstalação de um `setup.exe` anterior e as pastas conhecidas.
    Oferece **atualizar** (mesma pasta, mantém o `.env`) ou **remover e instalar
    do zero**. O banco nunca é apagado. Os dados de conexão do `.env` encontrado
-   pré-preenchem as telas seguintes — menos a senha, que é sempre redigitada.
+   pré-preenchem as telas seguintes — menos o login e a senha (ver o item 5).
+   Na atualização, se o `.env` usa o `sa` ou outro login sysadmin, uma tela
+   oferece (marcado por padrão) **criar o login dedicado e passar o sistema
+   para ele** (1.4.28).
 2. **Pasta de instalação** — qualquer disco local, com o espaço livre de cada
    unidade à vista. Recusa unidade de rede, mapeada ou removível: o serviço roda
-   como Sistema Local e não enxerga mapeamento de usuário, então a instalação
+   como Serviço Local e não enxerga mapeamento de usuário, então a instalação
    terminaria e o sistema não subiria.
 3. **Onde fica o banco** — nesta máquina ou em outro servidor da rede.
 4. **Servidor** — nome/IP, instância padrão (porta) ou nomeada, e se aceita
-   certificado autoassinado (`SQLSERVER_TRUST_CERT`).
-5. **Usuário e senha** do login SQL.
+   certificado autoassinado (`SQLSERVER_TRUST_CERT`; marcado por padrão, porque
+   a maioria dos SQL Server usa o certificado autoassinado — o texto da tela
+   explica quando desmarcar).
+5. **Login de instalação** — usuário e senha de um login SQL que possa criar o
+   banco e logins (sysadmin, ou dbcreator + securityadmin). O campo vem vazio
+   (até a 1.4.27 vinha `sa`). Esse login **não é gravado no `.env`**: o
+   `db-setup` cria o login dedicado `<banco>_app` (`sgconexos_app` no banco
+   padrão), com senha aleatória de 40 caracteres e `db_owner` só no banco do
+   sistema, e grava ESSE no `.env`. Sem permissão de criar logins, o sistema
+   roda com o login digitado, e o assistente avisa que ele não pode ser sysadmin.
 6. **Nome do banco** e se ele **deve ser criado** ou **já existe** (esta segunda
    opção grava `SQLSERVER_CRIAR_BANCO=false` e o `db-setup` nem acessa o
    `master` — é o caso em que o DBA entrega o banco pronto com db_owner).
@@ -66,11 +77,17 @@ O `setup.exe` sai em `installer\Output\`.
 
 **Depois do "Instalar":** para o serviço e espera ele parar (senão o `node.exe`
 fica em uso e a cópia falha) → remove a instalação anterior, se for o caso →
-copia os arquivos → grava o `.env` e **restringe o acesso a ele** com `icacls`
-(Administradores e SYSTEM; fora de "Arquivos de Programas" a pasta herdaria
-permissão de leitura para qualquer usuário, e o `.env` tem a senha do banco) →
-roda o `db-setup.mjs` **verificando o resultado** → recria a regra de firewall →
-recria e inicia o serviço, confirmando que ele entrou em execução.
+copia os arquivos → **restringe as permissões** da pasta (Administradores e
+SYSTEM: controle total; Serviço Local e Usuários: só leitura; herança do disco
+removida), de `logs\` e `tmp\` (só Administradores, SYSTEM e o Serviço Local) e
+do `.env` (criado vazio, restringido e só então preenchido; leitura só para o
+Serviço Local), conferindo o código de saída de cada `icacls` → roda o
+`db-setup.mjs` **verificando o resultado** (o login de instalação vai num
+arquivo temporário restrito, nunca na linha de comando) → recria a regra de
+firewall → recria o serviço com a conta **Serviço Local**
+(`NT AUTHORITY\LocalService`, não mais Sistema Local) e o inicia, confirmando
+que ele entrou em execução. As permissões e a conta do serviço são reaplicadas
+em toda **atualização**.
 
 O `db-setup.mjs` cria o banco (se permitido), aplica o schema (`init.sql`), as
 migrations (registrando em `schema_migrations`) e os **cadastros básicos**
@@ -83,8 +100,8 @@ Idempotente: reaplicar repõe o que faltar sem tocar no que o cliente editou.
 > `nssm install` falhava, o instalador dizia "concluído" e o serviço continuava
 > rodando a instalação **antiga**. Por isso essas etapas vivem no `[Code]`.
 
-Primeiro acesso: usuário **admin**, senha **admin123\*** — o sistema **exige a
-troca** no primeiro login.
+Primeiro acesso: usuário **admin**, senha inicial (informada pelo fornecedor) —
+o sistema **exige a troca** no primeiro login.
 
 Desinstalar (Painel de Controle → Programas): para e remove o serviço, apaga a
 regra de firewall e os arquivos, e **pergunta se deve manter o `.env`** (mantido,
@@ -185,16 +202,22 @@ são conferidos pelo `check:env`, que falha apontando qual falta onde.
 ## Assinatura de código (evita o aviso do SmartScreen)
 
 Sem assinar, o Windows mostra "editor desconhecido". Com um **certificado de
-assinatura de código** (`.pfx`), compile com:
+assinatura de código** instalado no Windows (token, ou `.pfx` importado em
+"Certificados - Usuário atual > Pessoal"), compile pela impressão digital:
 
 ```powershell
-pwsh installer\compilar-assinado.ps1 -Pfx C:\caminho\certificado.pfx
+pwsh installer\compilar-assinado.ps1 -Impressao <impressão digital>
 ```
+
+Só com o arquivo `.pfx`: `-Pfx C:\caminho\certificado.pfx`. A senha é pedida na
+hora (SecureString), o certificado é importado temporariamente, sem chave
+exportável, e removido no fim. Em nenhum caminho a senha vai na linha de comando
+do `signtool` (até a 1.4.27 ia, em `/p`).
 
 no lugar do `ISCC.exe` (depois do `montar-payload.ps1`, como sempre). O script:
 
-- confere que o certificado abre com a senha (pedida na hora), é de assinatura
-  de código e não venceu;
+- confere que o certificado está instalado com a chave privada, é de
+  assinatura de código e não venceu;
 - acha o `signtool.exe` (Windows SDK) e o `ISCC.exe`;
 - assina o setup **e** o desinstalador (bloco `#ifdef SIGN` do `.iss`), com
   carimbo de tempo, para a assinatura continuar válida depois que o certificado
@@ -207,8 +230,7 @@ Sem certificado, `ISCC.exe installer\sgconexos.iss` compila normal, sem assinar.
 (DigiCert, Sectigo, GlobalSign…), em nome da empresa que publica o sistema.
 Desde 2023 a chave privada vem num token USB ou num serviço de nuvem, não mais
 num `.pfx` solto; com token, o `signtool` usa o certificado instalado no
-Windows, e o script precisa de um ajuste pequeno (`/sha1 <impressão>` no lugar de
-`/f`). O de validação estendida (EV) tira o aviso do SmartScreen desde o primeiro
+Windows — é o `-Impressao` do script. O de validação estendida (EV) tira o aviso do SmartScreen desde o primeiro
 download; o comum passa a não avisar depois que o arquivo ganha reputação.
 
 ## Testar antes do cliente

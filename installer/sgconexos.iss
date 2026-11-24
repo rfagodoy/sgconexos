@@ -18,7 +18,7 @@
 
 #define AppName "SGConexos"
 #define AppNomeLongo "Sistema de Gestao de Conexos"
-#define AppVersion "1.4.27"
+#define AppVersion "1.4.28"
 #define AppPublisher "Record"
 #define ServiceName "SGConexos"
 
@@ -52,16 +52,17 @@ DirExistsWarning=no
 
 ; --- Assinatura de codigo (opcional) ---------------------------------------
 ; Sem assinar, o Windows SmartScreen mostra "editor desconhecido". Com um
-; certificado de assinatura de codigo (.pfx), compile assim para assinar o
-; setup.exe E o desinstalador de uma vez:
+; certificado de assinatura de codigo instalado no Windows (token, ou .pfx
+; importado), compile assim para assinar o setup.exe E o desinstalador:
 ;
 ;   ISCC /DSIGN ^
-;     /Ssgconexos="signtool.exe sign /fd sha256 /f $qC:\cert.pfx$q /p SENHA /tr http://timestamp.digicert.com /td sha256 $f" ^
+;     /Ssgconexos="signtool.exe sign /fd sha256 /sha1 IMPRESSAO_DIGITAL /tr http://timestamp.digicert.com /td sha256 $f" ^
 ;     installer\sgconexos.iss
 ;
 ; (signtool.exe vem do Windows SDK.) Sem /DSIGN, compila normal, sem assinar.
-; Atalho: installer\compilar-assinado.ps1 -Pfx <arquivo> monta esta linha,
-; acha o signtool e confere a assinatura no exe gerado (1.2, issue #33).
+; Atalho: installer\compilar-assinado.ps1 -Impressao <impressao digital> monta
+; esta linha, acha o signtool e confere a assinatura no exe gerado. A senha do
+; certificado nunca vai na linha de comando (1.4.28).
 #ifdef SIGN
 SignTool=sgconexos
 SignedUninstaller=yes
@@ -75,8 +76,11 @@ Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortugue
 Source: "payload\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Dirs]
-; Pasta de logs gravável pelo serviço.
+; Pastas graváveis pelo serviço: logs e arquivos temporários (exportação,
+; importação). As permissões são aplicadas em ProtegerPastas (1.4.28): só
+; Administradores, SYSTEM e a conta do serviço (Serviço Local) entram nelas.
 Name: "{app}\logs"
+Name: "{app}\tmp"
 
 [Icons]
 Name: "{group}\Abrir o {#AppName} no navegador"; Filename: "{code:GetUrl}"
@@ -100,6 +104,7 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""SGConexos\Backup diar
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\logs"
+Type: filesandordirs; Name: "{app}\tmp"
 ; O .env NÃO é apagado aqui: ele guarda servidor, usuário e senha do banco, e
 ; quem desinstala para reinstalar perderia tudo isso sem perceber. A pergunta é
 ; feita em CurUninstallStepChanged, e só então o arquivo é removido.
@@ -115,10 +120,16 @@ const
   DRIVE_REDE      = 4;
   DRIVE_CDROM     = 5;
   GB = 1073741824;
+  { Contas por SID, que vale em Windows de qualquer idioma (1.4.28). }
+  SID_ADMINS  = '*S-1-5-32-544';
+  SID_SYSTEM  = '*S-1-5-18';
+  SID_SERVICO = '*S-1-5-19';      { NT AUTHORITY\LocalService: a conta do serviço }
+  SID_USUARIOS = '*S-1-5-32-545';
+  CONTA_SERVICO = 'NT AUTHORITY\LocalService';
 
 { GetDriveType do Windows: é o que distingue disco local de unidade mapeada.
   Instalar em unidade de rede compila e copia, mas o serviço nunca sobe — ele
-  roda como Sistema Local, que não enxerga mapeamento de usuário. }
+  roda como Serviço Local, que não enxerga mapeamento de usuário. }
 function GetDriveTypeW(lpRootPathName: String): Cardinal;
   external 'GetDriveTypeW@kernel32.dll stdcall';
 
@@ -150,10 +161,19 @@ var
   { --- páginas --- }
   PagAnterior: TWizardPage;
   { Redefinir a senha do admin na atualização (1.4.12). Desmarcada por padrão:
-    a senha inicial é pública (documento de instalação), então só volta a ela
+    a senha inicial é conhecida (o fornecedor a informa), então só volta a ela
     quando alguém pede, no servidor, como administrador. }
   PagAdmin: TWizardPage;
   ChkSenhaAdmin: TNewCheckBox;
+
+  { Atualização com o .env usando login sysadmin (o "sa", em geral): oferece
+    passar para o login dedicado (1.4.28). Marcada por padrão. }
+  PagLoginApp: TWizardPage;
+  ChkTrocarLogin: TNewCheckBox;
+  LblLoginApp: TNewStaticText;
+  LoginEnvVerificado, LoginEnvSysadmin: Boolean;
+  { Arquivo temporário com o login de instalação, só durante o db-setup. }
+  ArqCredSetup: String;
   RbAtualizar, RbLimpo: TNewRadioButton;
 
   LblDiscos: TNewStaticText;
@@ -279,6 +299,10 @@ begin
     if p = 0 then continue;
     if CompareText(Trim(Copy(L, 1, p - 1)), Chave) = 0 then begin
       Result := Trim(Copy(L, p + 1, MaxInt));
+      { Mesma leitura dos .mjs: aspas em volta do valor não fazem parte dele. }
+      if (Length(Result) >= 2) and (Copy(Result, 1, 1) = '"') and
+         (Copy(Result, Length(Result), 1) = '"') then
+        Result := Copy(Result, 2, Length(Result) - 2);
       exit;
     end;
   end;
@@ -377,6 +401,42 @@ end;
 function InstalacaoOk(): Boolean;
 begin
   Result := (not BancoFalhou) and (not ServicoFalhou);
+end;
+
+{ Banco do sistema: na atualização vem do .env; na instalação nova, da tela. }
+function NomeBanco(): String;
+begin
+  if EhAtualizar and EnvLido then
+    Result := RemoveQuotes(EnvValor('SQLSERVER_DATABASE'))
+  else if EdBanco <> nil then
+    Result := Trim(EdBanco.Text)
+  else
+    Result := '';
+end;
+
+{ Login dedicado com que o sistema roda (1.4.28): "<banco>_app" — para o banco
+  padrão, sgconexos_app, o mesmo nome do Anexo A do manual. Um por banco: QAS e
+  produção no mesmo SQL Server não dividem login nem senha. }
+function LoginApp(): String;
+begin
+  Result := Copy(NomeBanco, 1, 124) + '_app';
+end;
+
+{ Valor de uma chave da string de conexão OLE DB. Com ";" ou aspas no meio, o
+  valor vai entre aspas duplas (as internas dobradas); sem isso uma senha com
+  ";" partiria a string e o teste diria "senha inválida". }
+function ValorConexao(const V: String): String;
+var
+  S: String;
+begin
+  if (Pos(';', V) = 0) and (Pos('"', V) = 0) and (Pos('''', V) = 0) and
+     (V = Trim(V)) then begin
+    Result := V;
+    exit;
+  end;
+  S := V;
+  StringChangeEx(S, '"', '""', True);
+  Result := '"' + S + '"';
 end;
 
 function Rotulo(Pag: TWizardPage; const Txt: String; Topo, Altura: Integer): TNewStaticText;
@@ -646,7 +706,8 @@ begin
   Prov := EscolherProvider;
   Result := 'Provider=' + Prov + ';Data Source=' + FonteDados +
             ';Initial Catalog=' + Catalogo +
-            ';User ID=' + Trim(PagLogin.Values[0]) + ';Password=' + PagLogin.Values[1] + ';';
+            ';User ID=' + ValorConexao(Trim(PagLogin.Values[0])) +
+            ';Password=' + ValorConexao(PagLogin.Values[1]) + ';';
   { O SQLOLEDB antigo rejeita a chave; os modernos exigem quando o servidor usa
     certificado autoassinado, que é o caso da maioria das instalações. }
   if (Prov <> 'SQLOLEDB') and ChkConfiarCert.Checked then
@@ -787,8 +848,92 @@ begin
       Aviso := Aviso + '    • Login com db_owner em "' + Banco + '".' + #13#10;
   end;
 
+  { 5. Login do sistema (1.4.28). O login digitado só INSTALA; o sistema roda
+       com um login próprio, com acesso apenas ao seu banco. Criá-lo exige
+       ALTER ANY LOGIN (sysadmin ou securityadmin). Sem essa permissão a
+       instalação segue com o login digitado — e aí ele não pode ser sysadmin. }
+  if CompareText(Trim(PagLogin.Values[0]), LoginApp) = 0 then
+    Aviso := Aviso + '    • O login informado já é o login próprio do sistema ("' + LoginApp +
+             '"): é com ele que o sistema vai rodar.' + #13#10
+  else if Escalar(Conn,
+    'select cast(isnull(HAS_PERMS_BY_NAME(null, null, ''ALTER ANY LOGIN''), 0) as varchar(2))', v) and (v = '1') then
+    Aviso := Aviso + '    • O instalador vai criar o login "' + LoginApp + '", com acesso só ao banco "' +
+             Banco + '", e o sistema vai rodar com ele. O login "' + Trim(PagLogin.Values[0]) +
+             '" é usado apenas durante a instalação e não fica gravado nesta máquina.' + #13#10
+  else
+    Aviso := Aviso + '    • ATENÇÃO: o login "' + Trim(PagLogin.Values[0]) + '" não pode criar logins ' +
+             'no SQL Server, então o sistema vai rodar com ELE MESMO. Ele não deve ser sysadmin: ' +
+             'o sistema só precisa de db_owner no banco "' + Banco + '". O ideal é o administrador do ' +
+             'SQL Server criar o login "' + LoginApp + '" (manual de instalação, Anexo A) e você ' +
+             'informá-lo aqui.' + #13#10;
+
   Msg := 'Conexão bem-sucedida.' + #13#10 + #13#10 + Aviso;
   Result := True;
+end;
+
+{ --------------------------------------------------------------------------
+  Atualização: o login do .env é sysadmin? (1.4.28)
+
+  "sa" responde sem conectar. Outro nome, só conectando com o próprio .env —
+  se a conexão falhar aqui, a resposta é "não" e nada muda: a atualização
+  segue como sempre, e o db-setup é que vai reclamar do banco. Calculado uma
+  vez só (a conexão pode levar os 10 s do tempo-limite).
+  -------------------------------------------------------------------------- }
+function LoginEnvEhSysadmin(): Boolean;
+var
+  Conn: Variant;
+  Prov, Cs, Fonte, Inst, Porta, v: String;
+begin
+  Result := False;
+  { Antes do cache: quem escolheu "instalar do zero" e voltou para "Atualizar"
+    ainda precisa da conferência. }
+  if not (EhAtualizar and EnvLido) then exit;
+  if LoginEnvVerificado then begin
+    Result := LoginEnvSysadmin;
+    exit;
+  end;
+  LoginEnvVerificado := True;
+  LoginEnvSysadmin := False;
+  if EnvValor('SQLSERVER_USER') = '' then exit;
+  { O login já é o dedicado: nada a oferecer, mesmo que alguém o tenha feito sysadmin. }
+  if CompareText(EnvValor('SQLSERVER_USER'), LoginApp) = 0 then exit;
+  if CompareText(EnvValor('SQLSERVER_USER'), 'sa') = 0 then begin
+    LoginEnvSysadmin := True;
+    Result := True;
+    exit;
+  end;
+  Inst := EnvValor('SQLSERVER_INSTANCE');
+  Porta := EnvValor('SQLSERVER_PORT');
+  if Porta = '' then Porta := '1433';
+  Fonte := EnvValor('SQLSERVER_HOST');
+  if Fonte = '' then Fonte := 'localhost';
+  if Inst <> '' then Fonte := Fonte + '\' + Inst else Fonte := Fonte + ',' + Porta;
+  Prov := EscolherProvider;
+  Cs := 'Provider=' + Prov + ';Data Source=' + Fonte +
+        ';Initial Catalog=' + ValorConexao(NomeBanco) +
+        ';User ID=' + ValorConexao(EnvValor('SQLSERVER_USER')) +
+        ';Password=' + ValorConexao(EnvValor('SQLSERVER_PASSWORD')) + ';';
+  if (Prov <> 'SQLOLEDB') and (CompareText(EnvValor('SQLSERVER_TRUST_CERT'), 'false') <> 0) then
+    Cs := Cs + 'TrustServerCertificate=Yes;';
+  try
+    Conn := CreateOleObject('ADODB.Connection');
+    Conn.ConnectionTimeout := 10;
+    Conn.Open(Cs);
+    if Escalar(Conn, 'select cast(isnull(is_srvrolemember(''sysadmin''), 0) as varchar(2))', v) then
+      LoginEnvSysadmin := (v = '1');
+    Conn.Close;
+  except
+    Log('Login do .env: não foi possível conferir se é sysadmin: ' + GetExceptionMessage);
+  end;
+  Result := LoginEnvSysadmin;
+end;
+
+{ A atualização vai trocar o login do .env pelo dedicado? Sem ninguém para
+  responder (modo silencioso), vale o padrão da caixa: trocar. }
+function TrocarLoginNaAtualizacao(): Boolean;
+begin
+  Result := EhAtualizar and LoginEnvEhSysadmin and
+            ((ChkTrocarLogin = nil) or ChkTrocarLogin.Checked);
 end;
 
 procedure TestarClick(Sender: TObject);
@@ -905,16 +1050,40 @@ begin
   ChkSenhaAdmin.Left := 0;
   ChkSenhaAdmin.Top := ScaleY(56);
   ChkSenhaAdmin.Width := PagAdmin.SurfaceWidth;
-  ChkSenhaAdmin.Caption := 'Redefinir a senha do admin para a inicial (admin123*)';
+  ChkSenhaAdmin.Caption := 'Redefinir a senha do admin para a senha inicial';
   ChkSenhaAdmin.Checked := False;
   Rotulo(PagAdmin,
-    'Marcando, a conta "admin" volta à senha admin123*, é reativada, perde o bloqueio por ' +
-    'tentativas erradas e quem estiver conectado com ela sai do sistema. No próximo acesso, ' +
-    'o sistema exige a troca da senha.', 84, 44);
+    'Marcando, a conta "admin" volta à senha inicial (informada pelo fornecedor), é reativada, ' +
+    'perde o bloqueio por tentativas erradas e quem estiver conectado com ela sai do sistema. ' +
+    'No próximo acesso, o sistema exige a troca da senha.', 84, 44);
   Rotulo(PagAdmin,
-    'ATENÇÃO: a senha inicial é conhecida (está no documento de instalação). Depois de instalar, ' +
+    'ATENÇÃO: a senha inicial é conhecida por quem instala o sistema. Depois de instalar, ' +
     'entre logo com o admin e defina a senha nova. Deixe desmarcado se a senha atual é ' +
     'conhecida.', 136, 44);
+
+  { --- Login do banco na atualização (1.4.28) -------------------------------
+    Só aparece quando o .env usa um login sysadmin. Os textos com os nomes são
+    preenchidos em CurPageChanged: o .env só é conferido quando a página vai
+    ser mostrada. }
+  PagLoginApp := CreateCustomPage(PagAdmin.ID,
+    'Login do banco de dados',
+    'O sistema acessa o SQL Server com um login de controle total');
+  LblLoginApp := Rotulo(PagLoginApp, '', 0, 72);
+  ChkTrocarLogin := TNewCheckBox.Create(WizardForm);
+  ChkTrocarLogin.Parent := PagLoginApp.Surface;
+  ChkTrocarLogin.Left := 0;
+  ChkTrocarLogin.Top := ScaleY(80);
+  ChkTrocarLogin.Width := PagLoginApp.SurfaceWidth;
+  ChkTrocarLogin.Caption := 'Criar um login só do sistema e passar a usá-lo (recomendado)';
+  ChkTrocarLogin.Checked := True;
+  Rotulo(PagLoginApp,
+    'O login novo tem acesso apenas ao banco do sistema (db_owner). A senha dele é gerada ' +
+    'ao acaso e gravada só no arquivo de configuração (.env), que apenas Administradores e o ' +
+    'serviço do sistema conseguem ler. O login atual não é alterado nem apagado: depois de ' +
+    'conferir o sistema, o administrador do SQL Server pode trocar a senha dele.', 104, 58);
+  Rotulo(PagLoginApp,
+    'Se o login novo não puder ser criado, a atualização continua normalmente com o login atual.',
+    168, 30);
 
   { --- Pasta de instalação: lista de discos ------------------------------- }
   LblDiscos := TNewStaticText.Create(WizardForm);
@@ -952,18 +1121,22 @@ begin
   RbInstNomeada := Radio(PagServidor, 'Instância nomeada:', 108);
   EdInstancia := Campo(PagServidor, 128, 16, 180);
   Rotulo(PagServidor,
-    'Instância nomeada é quando o banco é acessado como SERVIDOR\NOME — o caso mais ' +
-    'comum é o SQL Server Express, instalado como SQLEXPRESS.', 156, 30);
+    'Instância nomeada: o banco é acessado como SERVIDOR\NOME (ex.: SQLEXPRESS).', 154, 16);
   ChkConfiarCert := TNewCheckBox.Create(WizardForm);
   ChkConfiarCert.Parent := PagServidor.Surface;
   ChkConfiarCert.Left := 0;
-  ChkConfiarCert.Top := ScaleY(196);
+  ChkConfiarCert.Top := ScaleY(176);
   ChkConfiarCert.Width := PagServidor.SurfaceWidth;
-  ChkConfiarCert.Caption := 'Aceitar o certificado do servidor sem validar (autoassinado)';
+  ChkConfiarCert.Caption := 'Aceitar o certificado do SQL Server sem validar (autoassinado)';
+  { Marcada por padrão (1.4.28, decisão revista): a maioria dos SQL Server
+    instalados na empresa usa o certificado autoassinado que ele mesmo gera, e
+    validar recusaria a conexão. A conexão continua criptografada; o que se
+    perde é a garantia de que o servidor do outro lado é mesmo o SQL Server. }
   ChkConfiarCert.Checked := True;
   Rotulo(PagServidor,
-    'Desmarque apenas se o SQL Server tiver certificado emitido por uma autoridade ' +
-    'reconhecida pelo servidor — caso contrário a conexão será recusada.', 216, 30);
+    'A conexão é sempre criptografada. Marcado, o certificado do SQL Server não é conferido: ' +
+    'é o necessário para o autoassinado, o mais comum. Desmarque se ele for de uma autoridade ' +
+    'reconhecida por esta máquina — mais seguro, sobretudo com o banco em outro servidor.', 194, 44);
   RbInstPadrao.Checked := True;
   RbInstPadrao.OnClick := @TipoInstanciaClick;
   RbInstNomeada.OnClick := @TipoInstanciaClick;
@@ -972,13 +1145,17 @@ begin
   EdInstancia.Enabled := False;
 
   { --- Login -------------------------------------------------------------- }
+  { 1.4.28: este login só INSTALA (cria o banco, aplica as atualizações e cria
+    o login do sistema). Ele não é gravado no .env: o sistema roda com o login
+    dedicado "<banco>_app". Por isso o campo vem vazio, e não com "sa". }
   PagLogin := CreateInputQueryPage(PagServidor.ID,
-    'Banco de dados', 'Usuário e senha',
-    'Informe um login SQL Server (autenticação do Windows não é usada por esta versão). ' +
-    'O ideal é um login dedicado ao sistema, e não o "sa".');
+    'Banco de dados', 'Login para a instalação',
+    'Informe um login SQL Server (autenticação do Windows não é usada por esta versão) que ' +
+    'possa criar o banco e logins — sysadmin, ou dbcreator com securityadmin. Ele é usado só ' +
+    'durante a instalação e não fica gravado nesta máquina: o instalador cria um login próprio ' +
+    'do sistema, com acesso apenas ao banco dele, e é com esse que o sistema roda.');
   PagLogin.Add('Usuário:', False);
   PagLogin.Add('Senha:', True);
-  PagLogin.Values[0] := 'sa';
 
   { --- O banco ------------------------------------------------------------ }
   PagBanco := CreateCustomPage(PagLogin.ID,
@@ -1085,7 +1262,8 @@ begin
       end;
       v := LerEnv(Env, 'SQLSERVER_PORT');      if v <> '' then EdPorta.Text := v;
       v := LerEnv(Env, 'SQLSERVER_DATABASE');  if v <> '' then EdBanco.Text := v;
-      v := LerEnv(Env, 'SQLSERVER_USER');      if v <> '' then PagLogin.Values[0] := v;
+      { O usuário do .env NÃO é pré-preenchido (1.4.28): lá está o login com que
+        o sistema roda, e esta tela pede o login de instalação. }
       v := LerEnv(Env, 'SQLSERVER_INSTANCE');
       if v <> '' then begin
         RbInstNomeada.Checked := True;
@@ -1121,6 +1299,11 @@ begin
   { Instalação nova cria o admin com a senha inicial: nada a redefinir. }
   if PageID = PagAdmin.ID then begin
     Result := not AntAchou;
+    exit;
+  end;
+  { Login sysadmin no .env: só na atualização, e só quando é o caso (1.4.28). }
+  if PageID = PagLoginApp.ID then begin
+    Result := not (EhAtualizar and LoginEnvEhSysadmin);
     exit;
   end;
 
@@ -1172,6 +1355,13 @@ var
 begin
   if CurPageID = wpSelectDir then
     LblDiscos.Caption := ListaDiscos
+  else if CurPageID = PagLoginApp.ID then
+    LblLoginApp.Caption :=
+      'O arquivo de configuração (.env) liga o sistema ao SQL Server com o login "' +
+      EnvValor('SQLSERVER_USER') + '", que é sysadmin: tem controle total do servidor de banco, ' +
+      'inclusive dos outros bancos dele. Uma falha no sistema exporia o servidor inteiro.' + #13#10 + #13#10 +
+      'O instalador pode criar o login "' + LoginApp + '", com acesso só ao banco "' + NomeBanco +
+      '", e passar o sistema para ele.'
   else if CurPageID = PagServidor.ID then begin
     { Banco nesta máquina: o endereço é sempre localhost, mas a instância ainda
       pode ser nomeada (SQLEXPRESS é o caso mais comum). }
@@ -1205,7 +1395,7 @@ begin
   Result := '';
   if Copy(Dir, 1, 2) = '\\' then begin
     Result := 'Não é possível instalar em uma pasta de rede.' + #13#10 + #13#10 +
-              'O sistema roda como serviço do Windows, com a conta Sistema Local, que não ' +
+              'O sistema roda como serviço do Windows, com a conta Serviço Local, que não ' +
               'enxerga pastas de rede nem unidades mapeadas. Escolha um disco local.';
     exit;
   end;
@@ -1218,7 +1408,7 @@ begin
   T := GetDriveTypeW(Raiz);
   if T = DRIVE_REDE then
     Result := 'A unidade ' + Copy(Raiz, 1, 2) + ' é uma unidade de rede mapeada.' + #13#10 + #13#10 +
-              'O serviço do Windows roda como Sistema Local e não enxerga mapeamentos de ' +
+              'O serviço do Windows roda como Serviço Local e não enxerga mapeamentos de ' +
               'usuário: a instalação terminaria, mas o sistema não subiria. Escolha um disco local.'
   else if T = DRIVE_REMOVIVEL then
     Result := 'A unidade ' + Copy(Raiz, 1, 2) + ' é removível.' + #13#10 + #13#10 +
@@ -1363,7 +1553,7 @@ begin
     end;
     S := S + Space + 'o banco de dados NÃO será apagado' + NewLine;
     if ChkSenhaAdmin.Checked then
-      S := S + Space + 'senha do admin redefinida para admin123* (troca exigida no próximo acesso)' + NewLine;
+      S := S + Space + 'senha do admin redefinida para a senha inicial (troca exigida no próximo acesso)' + NewLine;
     S := S + NewLine;
   end;
 
@@ -1379,11 +1569,15 @@ begin
     else
       S := S + Space + 'para a versão {#AppVersion}' + NewLine;
     S := S + Space + 'configuração (.env) mantida como está' + NewLine;
+    if TrocarLoginNaAtualizacao then
+      S := S + Space + 'login do banco: o sistema passa do "' + EnvValor('SQLSERVER_USER') +
+           '" para o login próprio "' + LoginApp + '"' + NewLine;
     S := S + Space + 'backup do banco antes de alterá-lo' + NewLine;
     S := S + Space + 'atualizações pendentes do banco aplicadas' + NewLine;
-    S := S + Space + 'serviço parado e reiniciado ao final' + NewLine;
+    S := S + Space + 'serviço parado e reiniciado ao final, com a conta Serviço Local' + NewLine;
+    S := S + Space + 'permissões da pasta do sistema restritas' + NewLine;
     if ChkSenhaAdmin.Checked then
-      S := S + Space + 'senha do admin redefinida para admin123* (troca exigida no próximo acesso)' + NewLine;
+      S := S + Space + 'senha do admin redefinida para a senha inicial (troca exigida no próximo acesso)' + NewLine;
     S := S + NewLine;
     S := S + 'Aplicação:' + NewLine;
     S := S + Space + 'porta HTTP: ' + PortaApp + ' (do .env atual)' + NewLine;
@@ -1408,7 +1602,8 @@ begin
   S := S + Space + 'banco: ' + Trim(EdBanco.Text);
   if CriarBanco then S := S + ' (criar agora)' else S := S + ' (já existe)';
   S := S + NewLine;
-  S := S + Space + 'usuário: ' + Trim(PagLogin.Values[0]) + NewLine;
+  S := S + Space + 'login de instalação: ' + Trim(PagLogin.Values[0]) + ' (não fica gravado)' + NewLine;
+  S := S + Space + 'login do sistema: ' + LoginApp + ' (criado pelo instalador, acesso só a este banco)' + NewLine;
   if not TesteOk then
     S := S + Space + 'ATENÇÃO: a conexão não foi testada com sucesso' + NewLine;
   S := S + NewLine;
@@ -1447,6 +1642,108 @@ begin
   WizardForm.StatusLabel.Update;
 end;
 
+{ --------------------------------------------------------------------------
+  Permissões da instalação (1.4.28).
+
+  Fora de "Arquivos de Programas" — em D:\SGConexos, por exemplo — a pasta
+  herda do disco permissão que deixa qualquer usuário do servidor GRAVAR nela:
+  trocar o start-server.mjs ou o node.exe é rodar código como o serviço. E o
+  .env tem a senha do banco em texto puro. A cada instalação e atualização:
+
+    pasta do sistema   Administradores e SYSTEM: controle total;
+                       Serviço Local (o serviço) e Usuários: ler e executar;
+                       herança do disco removida.
+    logs\ e tmp\       Administradores e SYSTEM: controle total;
+                       Serviço Local: modificar. Usuários: nada.
+    .env               Administradores e SYSTEM: controle total;
+                       Serviço Local: ler. Mais ninguém.
+
+  O icacls que falha é avisado: até a 1.4.27 o código de saída era ignorado e
+  a falha passava em silêncio.
+  -------------------------------------------------------------------------- }
+function Icacls(const Alvo, Params: String): Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\icacls.exe'), '"' + Alvo + '" ' + Params,
+                 '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  if not Result then
+    Log('icacls falhou (codigo ' + IntToStr(Code) + '): "' + Alvo + '" ' + Params);
+end;
+
+{ Tira as permissões amplas que tenham sido dadas à mão (herança já removida). }
+function TirarAmplas(const Alvo: String): Boolean;
+begin
+  Result := Icacls(Alvo, '/remove:g *S-1-1-0 /remove:g *S-1-5-11 /remove:g *S-1-5-32-545');
+end;
+
+function ProtegerPastas(): Boolean;
+var
+  App: String;
+begin
+  App := ExpandConstant('{app}');
+  Status('Restringindo as permissões da pasta do sistema...');
+  Result :=
+    Icacls(App, '/inheritance:r' +
+                ' /grant:r ' + SID_ADMINS + ':(OI)(CI)F' +
+                ' /grant:r ' + SID_SYSTEM + ':(OI)(CI)F' +
+                ' /grant:r ' + SID_SERVICO + ':(OI)(CI)RX' +
+                ' /grant:r ' + SID_USUARIOS + ':(OI)(CI)RX') and
+    Icacls(App, '/remove:g *S-1-1-0 /remove:g *S-1-5-11');
+  ForceDirectories(App + '\logs');
+  ForceDirectories(App + '\tmp');
+  Result := Result and
+    Icacls(App + '\logs', '/inheritance:r' +
+                ' /grant:r ' + SID_ADMINS + ':(OI)(CI)F' +
+                ' /grant:r ' + SID_SYSTEM + ':(OI)(CI)F' +
+                ' /grant:r ' + SID_SERVICO + ':(OI)(CI)M') and
+    TirarAmplas(App + '\logs') and
+    Icacls(App + '\tmp', '/inheritance:r' +
+                ' /grant:r ' + SID_ADMINS + ':(OI)(CI)F' +
+                ' /grant:r ' + SID_SYSTEM + ':(OI)(CI)F' +
+                ' /grant:r ' + SID_SERVICO + ':(OI)(CI)M') and
+    TirarAmplas(App + '\tmp');
+  if not Result then
+    MsgBox('ATENÇÃO: não foi possível restringir as permissões da pasta do sistema:' + #13#10 +
+           App + #13#10 + #13#10 +
+           'Sem isso, outros usuários deste servidor podem conseguir alterar os arquivos do ' +
+           'sistema ou ler os registros dele. O sistema foi instalado; peça ao administrador do ' +
+           'Windows para conferir as permissões. O comando que falhou está no log do instalador.', mbCriticalError, MB_OK);
+end;
+
+{ Restringe um arquivo de segredos. `ComServico` dá leitura ao Serviço Local
+  (o .env); sem ele, só Administradores e SYSTEM (o arquivo temporário com o
+  login de instalação). }
+function ProtegerArquivo(const Arq: String; ComServico: Boolean): Boolean;
+var
+  P: String;
+begin
+  P := '/inheritance:r /grant:r ' + SID_ADMINS + ':F /grant:r ' + SID_SYSTEM + ':F';
+  if ComServico then P := P + ' /grant:r ' + SID_SERVICO + ':R';
+  Result := Icacls(Arq, P) and TirarAmplas(Arq);
+end;
+
+{ Grava um arquivo com segredo SÓ DEPOIS de restringi-lo: cria vazio, aplica a
+  permissão e então escreve. Reescrever um arquivo que já existe mantém a
+  permissão dele. Devolve False, sem escrever nada, se a permissão falhar. }
+function GravarProtegido(const Arq, Conteudo: String; ComServico: Boolean): Boolean;
+begin
+  Result := False;
+  if not SaveStringToFile(Arq, '', False) then exit;
+  if not ProtegerArquivo(Arq, ComServico) then exit;
+  Result := SaveStringToFile(Arq, Conteudo, False);
+end;
+
+procedure AvisarEnvDesprotegido();
+begin
+  MsgBox('ATENÇÃO: não foi possível restringir o acesso ao arquivo de configuração:' + #13#10 +
+         ExpandConstant('{app}\.env') + #13#10 + #13#10 +
+         'Ele guarda a senha do banco de dados. Até que seja corrigido, outros usuários deste ' +
+         'servidor podem conseguir lê-lo. Num PowerShell como Administrador:' + #13#10 + #13#10 +
+         'icacls "' + ExpandConstant('{app}\.env') + '" /inheritance:r /grant:r *S-1-5-32-544:F ' +
+         '/grant:r *S-1-5-18:F /grant:r *S-1-5-19:R', mbCriticalError, MB_OK);
+end;
+
 { Copia um item da instalacao atual para a pasta de rollback. Aceita arquivo
   ou pasta; ausencia nao e erro (versao antiga pode nao ter o item). }
 procedure GuardarParaRollback(const Nome: String);
@@ -1482,6 +1779,17 @@ var
   Code: Integer;
 begin
   Result := '';
+
+  { O icacls funciona nesta máquina? (1.4.28) Sem ele o .env e a pasta ficariam
+    abertos; melhor parar AQUI, antes de mexer em qualquer coisa. }
+  if not GravarProtegido(ExpandConstant('{tmp}\teste-permissao.txt'), 'teste', True) then begin
+    Result := 'O instalador não conseguiu aplicar permissões de arquivo nesta máquina (icacls).' + #13#10 + #13#10 +
+              'Sem elas, a senha do banco ficaria legível para outros usuários do servidor, então a ' +
+              'instalação foi interrompida antes de alterar qualquer coisa. Confira se o instalador ' +
+              'está sendo executado como Administrador.';
+    exit;
+  end;
+  DeleteFile(ExpandConstant('{tmp}\teste-permissao.txt'));
 
   if ServicoExiste(SERVICO) then begin
     Status('Parando o serviço do sistema...');
@@ -1529,6 +1837,15 @@ begin
   end;
 end;
 
+{ Pasta dos arquivos temporários do sistema (1.4.28): exportação e importação
+  gravam aqui, e não na pasta temporária do Windows. Fica dentro da instalação,
+  com a mesma permissão restrita da pasta de logs. }
+function LinhaPastaTemp(): String;
+begin
+  Result := '# Pasta dos arquivos temporarios do sistema (exportacao, importacao).' + #13#10 +
+            'SG_PASTA_TEMP=' + ExpandConstant('{app}\tmp') + #13#10;
+end;
+
 function MontarEnv(): String;
 var
   S: String;
@@ -1539,8 +1856,9 @@ begin
        'SQLSERVER_HOST=' + Trim(EdHost.Text) + #13#10 +
        'SQLSERVER_PORT=' + Trim(EdPorta.Text) + #13#10 +
        'SQLSERVER_DATABASE=' + Trim(EdBanco.Text) + #13#10 +
-       'SQLSERVER_USER=' + Trim(PagLogin.Values[0]) + #13#10 +
-       'SQLSERVER_PASSWORD=' + PagLogin.Values[1] + #13#10 +
+       { SQLSERVER_USER e SQLSERVER_PASSWORD NÃO são escritos aqui (1.4.28): quem
+         grava é o db-setup, com o login dedicado que ele cria. O login digitado
+         no assistente só instala e não vai para este arquivo. }
        'SQLSERVER_ENCRYPT=true' + #13#10;
   if ChkConfiarCert.Checked then
     S := S + 'SQLSERVER_TRUST_CERT=true' + #13#10
@@ -1561,6 +1879,7 @@ begin
            'SG_BACKUP_DIAS=14' + #13#10;
   S := S + '# Dias de log diario guardados em logs\ (0 = nao apagar).' + #13#10 +
            'SG_LOG_DIAS=90' + #13#10;
+  S := S + LinhaPastaTemp;
   if Trim(PagSmtp.Values[0]) <> '' then
     S := S + #13#10 +
          'SMTP_HOST=' + Trim(PagSmtp.Values[0]) + #13#10 +
@@ -1569,19 +1888,6 @@ begin
          'SMTP_PASS=' + PagSmtp.Values[3] + #13#10 +
          'SMTP_FROM=' + Trim(PagSmtp.Values[4]) + #13#10;
   Result := S;
-end;
-
-{ Fora de "Arquivos de Programas" — em D:\SGConexos, por exemplo — a pasta
-  herda permissão que deixa qualquer usuário do servidor ler o conteúdo. E o
-  .env tem a senha do banco em texto puro. }
-procedure ProtegerEnv();
-var
-  Code: Integer;
-begin
-  Exec(ExpandConstant('{sys}\icacls.exe'),
-       '"' + ExpandConstant('{app}\.env') + '" /inheritance:r ' +
-       '/grant *S-1-5-32-544:(F) /grant *S-1-5-18:(F)',
-       '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 function UltimasLinhas(const Arquivo: String; Quantas: Integer): String;
@@ -1602,9 +1908,9 @@ begin
               'nao chegou a ser executado)' + #13#10;
 end;
 
-{ O aviso do modo de recuperacao (1.4.1) que o db-setup deixa no log: as linhas
-  entre o marcador e a linha "===" seguinte. Vazio quando nao ha aviso. }
-function AvisoDeLogDeTransacoes(const Arquivo: String): String;
+{ Linhas entre um marcador "=== ... ===" do db-setup e o "===" seguinte. As
+  linhas CHAVE=VALOR (SYSADMIN=1) ficam de fora: são para o instalador ler. }
+function BlocoDoLog(const Arquivo, Marcador: String): String;
 var
   Linhas: TArrayOfString;
   i: Integer;
@@ -1614,11 +1920,51 @@ begin
   Dentro := False;
   if not LoadStringsFromFile(Arquivo, Linhas) then Exit;
   for i := 0 to GetArrayLength(Linhas) - 1 do begin
-    if Pos('=== AVISO: LOG DE TRANSACOES ===', Linhas[i]) > 0 then
+    if Pos(Marcador, Linhas[i]) > 0 then
       Dentro := True
     else if Dentro then begin
       if Pos('===', Linhas[i]) = 1 then Break;
+      if Pos('SYSADMIN=', Linhas[i]) = 1 then continue;
       if Trim(Linhas[i]) <> '' then Result := Result + Linhas[i] + #13#10 + #13#10;
+    end;
+  end;
+end;
+
+{ O aviso do modo de recuperacao (1.4.1) que o db-setup deixa no log. Vazio
+  quando nao ha aviso. }
+function AvisoDeLogDeTransacoes(const Arquivo: String): String;
+begin
+  Result := BlocoDoLog(Arquivo, '=== AVISO: LOG DE TRANSACOES ===');
+end;
+
+{ O login de instalação que ficou no .env é sysadmin? O db-setup informa. }
+function LogDizSysadmin(const Arquivo: String): Boolean;
+var
+  Linhas: TArrayOfString;
+  i: Integer;
+begin
+  Result := False;
+  if not LoadStringsFromFile(Arquivo, Linhas) then Exit;
+  for i := 0 to GetArrayLength(Linhas) - 1 do
+    if Trim(Linhas[i]) = 'SYSADMIN=1' then Result := True;
+end;
+
+{ O .env no disco já tem a chave? (EnvTemChave olha o .env de ANTES.) }
+function EnvDoDiscoTemChave(const Chave: String): Boolean;
+var
+  Linhas: TArrayOfString;
+  i, p: Integer;
+  L: String;
+begin
+  Result := False;
+  if not LoadStringsFromFile(ExpandConstant('{app}\.env'), Linhas) then Exit;
+  for i := 0 to GetArrayLength(Linhas) - 1 do begin
+    L := Trim(Linhas[i]);
+    if (L = '') or (Copy(L, 1, 1) = '#') then continue;
+    p := Pos('=', L);
+    if (p > 0) and (CompareText(Trim(Copy(L, 1, p - 1)), Chave) = 0) then begin
+      Result := True;
+      exit;
     end;
   end;
 end;
@@ -1638,11 +1984,21 @@ end;
   Por isso o log e apagado antes: se o cmd nao chegar a cria-lo, a mensagem de
   erro mostra vazio em vez de mentir com o conteudo da instalacao anterior. }
 procedure RodarDbSetup(const ArqLog, Backup, LogSimple: String; var Code: Integer);
+var
+  Extra: String;
 begin
   DeleteFile(ArqLog);
+  { Login dedicado (1.4.28). Na linha de comando vão só o NOME do login e o
+    CAMINHO do arquivo com o login de instalação — nunca uma senha. `set "X=Y"`
+    protege o caminho de caracteres especiais do cmd. }
+  Extra := '';
+  if (not EhAtualizar) or TrocarLoginNaAtualizacao then
+    Extra := Extra + 'set "SG_LOGIN_APP=' + LoginApp + '"&& ';
+  if ArqCredSetup <> '' then
+    Extra := Extra + 'set "SG_CREDENCIAIS_SETUP=' + ArqCredSetup + '"&& ';
   Exec(ExpandConstant('{cmd}'),
        '/c "set SG_VERSAO={#AppVersion}&& set SG_BACKUP_ANTES=' + Backup +
-       '&& set SG_LOG_SIMPLE=' + LogSimple + '&& "' +
+       '&& set SG_LOG_SIMPLE=' + LogSimple + '&& ' + Extra + '"' +
        ExpandConstant('{app}\node.exe') + '" "' + ExpandConstant('{app}\db-setup.mjs') +
        '" > "' + ArqLog + '" 2>&1"',
        ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code);
@@ -1677,6 +2033,25 @@ var
 begin
   Status('Configurando o banco de dados...');
   ArqLog := ExpandConstant('{app}\logs\instalacao-banco.log');
+
+  { Instalação nova (1.4.28): o login digitado vai para um arquivo na pasta
+    temporária do próprio setup, restrito a Administradores e SYSTEM, e o
+    db-setup recebe só o caminho. O arquivo é apagado logo depois. }
+  ArqCredSetup := '';
+  if not EhAtualizar then begin
+    ArqCredSetup := ExpandConstant('{tmp}\login-instalacao.txt');
+    if not GravarProtegido(ArqCredSetup,
+             'SQLSERVER_USER=' + Trim(PagLogin.Values[0]) + #13#10 +
+             'SQLSERVER_PASSWORD=' + PagLogin.Values[1] + #13#10, False) then begin
+      DeleteFile(ArqCredSetup);
+      ArqCredSetup := '';
+      BancoFalhou := True;
+      MsgBox('Não foi possível preparar o arquivo temporário com o login do banco (permissões).' + #13#10 + #13#10 +
+             'O banco NÃO foi configurado e o serviço não será iniciado. Execute o instalador ' +
+             'de novo, como Administrador.', mbError, MB_OK);
+      exit;
+    end;
+  end;
 
   { SG_VERSAO nomeia o arquivo de backup; SG_BACKUP_ANTES liga a copia de
     seguranca antes das migrations (so acontece se houver alguma pendente). }
@@ -1730,14 +2105,66 @@ begin
     end;
   end;
 
+  { O login de instalação não fica no disco nem um minuto a mais. }
+  if ArqCredSetup <> '' then begin
+    DeleteFile(ArqCredSetup);
+    ArqCredSetup := '';
+  end;
+
+  { Codigo 5 (1.4.28) = banco pronto, mas o login dedicado nao foi criado. Na
+    instalacao nova o db-setup gravou no .env o login digitado, para o sistema
+    subir; na atualizacao o .env ficou como estava. So avisa. }
+  if Code = 5 then begin
+    if EhAtualizar then
+      SuppressibleMsgBox('A atualização foi feita, mas o login próprio do sistema ("' + LoginApp +
+             '") não pôde ser criado:' + #13#10 + #13#10 +
+             BlocoDoLog(ArqLog, '=== LOGIN DEDICADO NAO CRIADO ===') +
+             'O sistema continua com o login atual, que tem controle total do SQL Server. Peça ao ' +
+             'administrador do SQL Server para criar o login dedicado (manual de instalação, ' +
+             'Anexo A) e trocá-lo no .env.', mbError, MB_OK, IDOK)
+    else if LogDizSysadmin(ArqLog) then
+      SuppressibleMsgBox('ATENÇÃO: o banco foi configurado, mas o login próprio do sistema ("' +
+             LoginApp + '") não pôde ser criado:' + #13#10 + #13#10 +
+             BlocoDoLog(ArqLog, '=== LOGIN DEDICADO NAO CRIADO ===') +
+             'O login "' + Trim(PagLogin.Values[0]) + '" ficou gravado no .env e é SYSADMIN: tem ' +
+             'controle total do SQL Server. O sistema não deve rodar assim. Peça ao administrador ' +
+             'do SQL Server para criar o login dedicado, com db_owner só no banco "' + NomeBanco +
+             '" (manual de instalação, Anexo A), e troque-o no .env.', mbCriticalError, MB_OK, IDOK)
+    else
+      SuppressibleMsgBox('O banco foi configurado, mas o login próprio do sistema ("' + LoginApp +
+             '") não pôde ser criado:' + #13#10 + #13#10 +
+             BlocoDoLog(ArqLog, '=== LOGIN DEDICADO NAO CRIADO ===') +
+             'O sistema vai rodar com o login "' + Trim(PagLogin.Values[0]) + '", digitado na ' +
+             'instalação. Ele não deve ser sysadmin: o sistema só precisa de db_owner no banco "' +
+             NomeBanco + '".', mbInformation, MB_OK, IDOK);
+    Code := 0;
+  end;
+
   BancoFalhou := (Code <> 0);
+
+  { Instalação nova que falhou antes de o db-setup gravar o login no .env: o
+    login digitado vai para lá, como até a 1.4.27, para que "Atualizar" (rodar
+    o instalador de novo) consiga terminar o serviço — e ela oferece a troca
+    para o login dedicado. Sem isto o .env ficaria sem login e nada o
+    recuperaria a não ser editá-lo à mão. }
+  if BancoFalhou and (not EhAtualizar) and (not EnvDoDiscoTemChave('SQLSERVER_PASSWORD')) then
+    SaveStringToFile(ExpandConstant('{app}\.env'), '' + #13#10 +
+      '# Login de INSTALACAO, gravado porque a configuracao do banco falhou.' + #13#10 +
+      '# Ao rodar o instalador de novo (Atualizar), ele oferece trocar pelo login dedicado.' + #13#10 +
+      'SQLSERVER_USER=' + Trim(PagLogin.Values[0]) + #13#10 +
+      'SQLSERVER_PASSWORD=' + PagLogin.Values[1] + #13#10, True);
+
   if BancoFalhou then
     MsgBox('A configuração do banco de dados falhou.' + #13#10 + #13#10 +
            UltimasLinhas(ArqLog, 12) + #13#10 +
            'O sistema foi instalado, mas o serviço NÃO será iniciado enquanto isso não ' +
            'for resolvido. O registro completo está em:' + #13#10 + ArqLog,
            mbError, MB_OK)
-  else if AvisoDeLogDeTransacoes(ArqLog) <> '' then
+  else if BlocoDoLog(ArqLog, '=== AVISO: LOGIN SYSADMIN ===') <> '' then
+    SuppressibleMsgBox('Atenção ao login do banco de dados.' + #13#10 + #13#10 +
+           BlocoDoLog(ArqLog, '=== AVISO: LOGIN SYSADMIN ==='), mbInformation, MB_OK, IDOK);
+
+  if (not BancoFalhou) and (AvisoDeLogDeTransacoes(ArqLog) <> '') then
     { So avisa: a instalacao seguiu. A escolha do modo de recuperacao e do DBA. }
     SuppressibleMsgBox('Atenção ao log de transações do banco de dados.' + #13#10 + #13#10 +
            AvisoDeLogDeTransacoes(ArqLog) +
@@ -1780,6 +2207,21 @@ begin
   Exec(Nssm, 'set ' + SERVICO + ' AppStderr "' + App + '\logs\servico-err.log"', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(Nssm, 'set ' + SERVICO + ' AppRotateFiles 1', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(Nssm, 'set ' + SERVICO + ' AppRotateBytes 10485760', '', SW_HIDE, ewWaitUntilTerminated, Code);
+
+  { Conta do serviço (1.4.28): Serviço Local, e não mais Sistema Local. Sistema
+    Local é a conta mais poderosa do Windows; uma falha no sistema viraria
+    controle da máquina. O serviço só precisa ler a pasta e o .env e gravar em
+    logs\ e tmp\ (ProtegerPastas), escutar numa porta acima de 1024 e falar
+    com o SQL Server por login SQL — não usa autenticação do Windows, então não
+    precisa de credencial de rede. }
+  Exec(Nssm, 'set ' + SERVICO + ' ObjectName "' + CONTA_SERVICO + '" ""', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if Code <> 0 then
+    MsgBox('ATENÇÃO: não foi possível configurar o serviço para rodar com a conta Serviço Local ' +
+           '(código ' + IntToStr(Code) + '). Ele vai rodar com a conta Sistema Local, que tem ' +
+           'controle total desta máquina.' + #13#10 + #13#10 +
+           'Para corrigir depois, num PowerShell como Administrador:' + #13#10 +
+           '"' + Nssm + '" set ' + SERVICO + ' ObjectName "' + CONTA_SERVICO + '" ""',
+           mbCriticalError, MB_OK);
 
   if BancoFalhou then begin
     Status('Serviço instalado, mas não iniciado (banco pendente).');
@@ -1885,6 +2327,19 @@ begin
     ficar para tras. }
   ChavesNovasDoEnv(Novas);
 
+  { Pasta temporária (1.4.28): o valor depende da pasta da instalação, então
+    não cabe na lista gerada, que só tem valores fixos. }
+  if not EnvTemChave('SG_PASTA_TEMP') then
+    Novas := Novas + LinhaPastaTemp;
+
+  { Certificado do SQL Server (1.4.28): sem a chave, o db-setup e as rotinas
+    passaram a VALIDAR o certificado. Um .env antigo sem ela sempre aceitou o
+    autoassinado; a linha explícita mantém o que funcionava e deixa a escolha
+    visível no arquivo. }
+  if not EnvTemChave('SQLSERVER_TRUST_CERT') then
+    Novas := Novas + '# Aceita o certificado autoassinado do SQL Server (era o padrao implicito).' + #13#10 +
+             'SQLSERVER_TRUST_CERT=true' + #13#10;
+
   if Novas = '' then exit;
 
   Status('Complementando a configuração...');
@@ -1896,8 +2351,16 @@ begin
 end;
 
 { Backup diário (1.2, issue #32): tarefa agendada do Windows que roda o
-  backup-rotina.mjs às 02:00, como SYSTEM — a conta que já pode ler o .env
-  (ver ProtegerEnv).
+  backup-rotina.mjs às 02:00, como SYSTEM.
+
+  Por que SYSTEM, e não Serviço Local como o serviço (1.4.28): quem grava o
+  .bak é o próprio SQL Server, mas a rotina também APAGA os backups vencidos
+  (retenção), direto na pasta de backup da instância. Essa pasta (em geral
+  ...\MSSQLxx\MSSQL\Backup) só dá acesso a Administradores, SYSTEM e à conta
+  do SQL Server; como Serviço Local a listagem falharia e a rotina registraria
+  o backup inteiro como erro. A tarefa não escuta rede nem recebe entrada de
+  usuário: roda só o backup-rotina.mjs da pasta do sistema, que só
+  Administradores e SYSTEM podem alterar (ProtegerPastas).
 
   Instalação nova: segue a caixa da página Aplicação. Atualização: as páginas
   não aparecem, então a tarefa é RECRIADA se já existia (o caminho do
@@ -2074,15 +2537,30 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then begin
+    { Permissões primeiro (1.4.28): a pasta, logs\ e tmp\ ficam restritas antes
+      de qualquer segredo ser gravado. A falha é avisada em ProtegerPastas. }
+    ProtegerPastas;
     if EhAtualizar then begin
       { O `.env` veio junto na pasta e não foi tocado pela cópia (ele não está
-        na seção [Files]). Só completa o que falta. }
+        na seção [Files]). Restringe (a 1.4.28 acrescenta a leitura pelo
+        Serviço Local) e só completa o que falta. }
+      if not ProtegerArquivo(ExpandConstant('{app}\.env'), True) then
+        AvisarEnvDesprotegido;
       ComplementarEnv;
     end else begin
-      SaveStringToFile(ExpandConstant('{app}\.env'), MontarEnv, False);
+      { Criado vazio, restringido e só então escrito. Se a permissão falhar,
+        nada é gravado e o banco não é configurado: o db-setup gravaria a
+        senha num arquivo que qualquer usuário lê. }
+      if not GravarProtegido(ExpandConstant('{app}\.env'), MontarEnv, True) then begin
+        MsgBox('Não foi possível restringir o acesso ao arquivo de configuração:' + #13#10 +
+               ExpandConstant('{app}\.env') + #13#10 + #13#10 +
+               'Por segurança ele NÃO foi preenchido, o banco não foi configurado e o serviço ' +
+               'não será iniciado. Execute o instalador de novo, como Administrador.',
+               mbCriticalError, MB_OK);
+        BancoFalhou := True;
+      end;
     end;
-    ProtegerEnv;
-    ConfigurarBanco;
+    if not BancoFalhou then ConfigurarBanco;
     if AntAchou and ChkSenhaAdmin.Checked and not BancoFalhou then RedefinirSenhaAdmin;
     ConfigurarFirewall;
     ConfigurarServico;

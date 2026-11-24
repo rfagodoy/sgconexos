@@ -47,7 +47,9 @@ function buildConfig(): sql.config {
       // Encrypt por padrão; em SQL Server local com certificado self-signed,
       // TrustServerCertificate evita erro de cadeia de certificação.
       encrypt: SQLSERVER_ENCRYPT ? SQLSERVER_ENCRYPT !== "false" : true,
-      trustServerCertificate: SQLSERVER_TRUST_CERT ? SQLSERVER_TRUST_CERT !== "false" : true,
+      // Ausente = valida o certificado (1.4.28; antes aceitava qualquer um). A
+      // atualização acrescenta `true` aos `.env` antigos sem a chave.
+      trustServerCertificate: SQLSERVER_TRUST_CERT === "true",
       ...(SQLSERVER_INSTANCE ? { instanceName: SQLSERVER_INSTANCE } : {}),
       enableArithAbort: true,
     },

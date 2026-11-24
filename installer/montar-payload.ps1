@@ -22,6 +22,27 @@ $bin      = Join-Path $inst "bin"
 $nodeVer  = "v24.15.0"
 $nodeUrl  = "https://nodejs.org/dist/$nodeVer/win-x64/node.exe"
 $nssmUrl  = "https://nssm.cc/release/nssm-2.24.zip"
+# SHA-256 FIXADOS dos executaveis que vao para o cliente (1.4.28). Um download
+# trocado no caminho (espelho, proxy, cache adulterado) passaria a rodar como
+# servico na casa do cliente; com o hash conferido, a montagem PARA.
+#   node.exe: o da linha "win-x64/node.exe" de
+#             https://nodejs.org/dist/v24.15.0/SHASUMS256.txt
+#   nssm.exe: o win64\nssm.exe do nssm-2.24.zip oficial (o mesmo que esta no
+#             cache de bin\ desde as primeiras versoes).
+# Ao trocar $nodeVer, troque o hash junto - copie-o do SHASUMS256.txt da versao.
+$nodeSha  = "3331E1FFE19874215472217C5E94F5A0C6D8E18C4AC7111D3937AA0AD5E9B4A5"
+$nssmSha  = "F689EE9AF94B00E9E3F0BB072B34CAAF207F32DCB4F5782FC9CA351DF9A06C97"
+
+# Confere o hash; arquivo que nao bate e APAGADO (nao fica no cache para a
+# proxima montagem) e a montagem para.
+function Assert-HashArquivo([string]$Arquivo, [string]$Esperado) {
+  $real = (Get-FileHash $Arquivo -Algorithm SHA256).Hash
+  if ($real -ne $Esperado) {
+    Remove-Item $Arquivo -Force
+    throw "SHA-256 de $(Split-Path -Leaf $Arquivo) NAO confere (esperado $Esperado, veio $real). Arquivo apagado; a montagem parou."
+  }
+  Write-Host "  SHA-256 conferido: $(Split-Path -Leaf $Arquivo)"
+}
 
 Write-Host "== 1/5  Build de producao ==" -ForegroundColor Cyan
 Push-Location $raiz
@@ -47,6 +68,8 @@ if (-not (Test-Path $nodeExe)) {
   Write-Host "  baixando $nodeUrl"
   Invoke-WebRequest -Uri $nodeUrl -OutFile $nodeExe
 }
+# Confere SEMPRE, inclusive o que ja estava no cache.
+Assert-HashArquivo $nodeExe $nodeSha
 $nssmExe = Join-Path $bin "nssm.exe"
 if (-not (Test-Path $nssmExe)) {
   Write-Host "  baixando $nssmUrl"
@@ -56,6 +79,7 @@ if (-not (Test-Path $nssmExe)) {
   Copy-Item (Join-Path $bin "nssm-tmp\nssm-2.24\win64\nssm.exe") $nssmExe
   Remove-Item $zip, (Join-Path $bin "nssm-tmp") -Recurse -Force
 }
+Assert-HashArquivo $nssmExe $nssmSha
 
 Write-Host "== 4/5  Montar payload\ ==" -ForegroundColor Cyan
 if (Test-Path $payload) { Remove-Item $payload -Recurse -Force }

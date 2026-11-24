@@ -27,7 +27,9 @@ numa base limpa e pode descartar/restaurar depois.
    o instalador for assinado.)
 3. No assistente, informe:
    - **SQL Server:** host (ex.: `localhost`), porta, nome do banco (ex.:
-     `sgconexos` — será criado se não existir), usuário e senha.
+     `sgconexos` — será criado se não existir) e o **login de instalação**
+     (ex.: `sa` da VM de teste). Ele só instala: o `.env` deve sair com
+     `SQLSERVER_USER=sgconexos_app` e uma senha aleatória, nunca com o `sa`.
    - **Porta HTTP** (padrão 3000).
    - **SMTP:** pode deixar em branco.
 4. Conclua. Ao final o serviço já sobe e o navegador abre o sistema.
@@ -48,7 +50,8 @@ tela de login carregando, regra de firewall, `.env`, `node.exe`, logs e os
 
 - [ ] **Nenhuma janela de console** aberta (é serviço, roda invisível).
 - [ ] Abrir `http://localhost:3000/` no navegador da VM → tela de login.
-- [ ] Entrar com **admin / admin123\*** → deve **exigir a troca de senha**.
+- [ ] Entrar com **admin** e a senha inicial (informada pelo fornecedor) → deve
+      **exigir a troca de senha**.
 - [ ] Depois de trocar, o sistema abre com as grades vazias.
 - [ ] **Cadastros preenchidos** (é o que denuncia um `seed-config.sql` que não
       foi aplicado): Cadastros → **Funções** deve listar 8 itens, e cada um
@@ -117,8 +120,11 @@ estragar o dia dele.
 - [ ] Ele **não** deve pedir a pasta de instalação — a atualização acontece na
       pasta encontrada. Instalar em outra criaria uma segunda cópia com o serviço
       apontando para a antiga.
-- [ ] A senha do banco é pedida de novo, de propósito. O resto vem pré-preenchido
-      do `.env` encontrado.
+- [ ] Nada de banco é perguntado de novo (o `.env` encontrado é a fonte).
+- [ ] Se o `.env` antigo usa o `sa`, aparece a tela "Login do banco de dados"
+      com a caixa **marcada**. Depois da atualização o `.env` tem
+      `SQLSERVER_USER=sgconexos_app`, o sistema entra, e o serviço roda como
+      **Serviço Local** (`sc qc SGConexos` → `NT AUTHORITY\LocalService`).
 
 ### 6.3 Conferir depois
 

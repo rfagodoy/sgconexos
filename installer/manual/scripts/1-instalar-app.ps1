@@ -20,6 +20,9 @@ $origem = Join-Path $kit "app"
 
 function Etapa($t) { Write-Host "`n== $t ==" -ForegroundColor Cyan }
 function Falhar($m) { Write-Host "`nERRO: $m" -ForegroundColor Red; exit 1 }
+# Permissoes, conta do servico e chaves do .env (1.4.28) - o mesmo arquivo que
+# a atualizacao usa.
+. (Join-Path $PSScriptRoot "seguranca-comum.ps1")
 
 # ── 0. Pre-condicoes ─────────────────────────────────────────────────────────
 $admin = ([Security.Principal.WindowsPrincipal] `
@@ -29,8 +32,10 @@ if (-not $admin) { Falhar "Rode este script como Administrador." }
 if (-not (Test-Path $origem)) { Falhar "Pasta 'app' nao encontrada em $kit." }
 
 # O .env e escrito PELO TIME DE TI antes deste passo (a partir de env.modelo).
-# Procuramos primeiro dentro de app\, depois na raiz do kit.
-$env_ = @((Join-Path $origem ".env"), (Join-Path $kit ".env")) |
+# Procuramos primeiro dentro de app\, depois na raiz do kit e, por ultimo, na
+# pasta do sistema: a copia do kit e apagada depois de usada (1.4.28), entao
+# rodar este script de novo reaproveita o .env ja instalado.
+$env_ = @((Join-Path $origem ".env"), (Join-Path $kit ".env"), (Join-Path $Destino ".env")) |
         Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $env_) {
   Falhar @"
@@ -57,6 +62,7 @@ foreach ($k in @("SQLSERVER_DATABASE", "SQLSERVER_USER", "SQLSERVER_PASSWORD")) 
 if ($cfg["SQLSERVER_PASSWORD"] -eq "TROCAR_PELA_SENHA_REAL") {
   Falhar "A senha do banco no .env ainda e o texto de exemplo. Preencha a senha real."
 }
+Test-SgLoginSa $cfg
 
 # ── 1. Copiar os arquivos ────────────────────────────────────────────────────
 # Se ja existe uma instalacao rodando, PARAR ANTES de copiar: o node.exe fica em
@@ -71,21 +77,33 @@ if (Get-Service -Name $Servico -ErrorAction SilentlyContinue) {
 
 Etapa "1/5  Copiando a aplicacao para $Destino"
 New-Item -ItemType Directory -Path $Destino -Force | Out-Null
-Copy-Item (Join-Path $origem "*") $Destino -Recurse -Force
+# Permissoes ANTES de copiar (1.4.28): os arquivos ja nascem herdando a pasta
+# restrita (ver seguranca-comum.ps1). Reaplicadas a cada instalacao.
+try { Set-SgPermissoesPasta $Destino }
+catch { Falhar "Nao foi possivel restringir as permissoes de $Destino.`n$($_.Exception.Message)" }
+# O .env fica de fora desta copia: ele vai em separado, ja protegido.
+Copy-Item (Join-Path $origem "*") $Destino -Recurse -Force -Exclude ".env"
 $envDestino = Join-Path $Destino ".env"
-if ((Resolve-Path $env_).Path -ne $envDestino) { Copy-Item $env_ $envDestino -Force }
-New-Item -ItemType Directory -Path (Join-Path $Destino "logs") -Force | Out-Null
+$envNoKit = (Resolve-Path $env_).Path -ne $envDestino
 
-# O .env guarda a senha do banco: so Administradores e a conta do servico
-# (LocalSystem, por heranca) devem conseguir ler.
-$acl = Get-Acl $envDestino
-$acl.SetAccessRuleProtection($true, $false)
-foreach ($conta in @("BUILTIN\Administrators", "NT AUTHORITY\SYSTEM")) {
-  $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule(
-    $conta, "FullControl", "Allow")))
+# O .env guarda a senha do banco: so Administradores, SYSTEM e a conta do
+# servico (Servico Local, so leitura). O arquivo de destino e restringido
+# ANTES de receber o conteudo.
+try {
+  if ($envNoKit) { Copy-SgEnvProtegido $env_ $envDestino }
+  else { Set-SgPermissoesEnv $envDestino }
+  Add-SgChavesEnv $envDestino $Destino
+} catch { Falhar "Nao foi possivel proteger o .env em $envDestino.`n$($_.Exception.Message)" }
+Write-Host "  arquivos copiados; .env restrito a Administradores, SYSTEM e Servico Local (leitura)"
+
+# A copia preenchida que ficou no kit tem a senha do banco e e APAGADA
+# (1.4.28): o kit costuma ficar numa pasta temporaria ou compartilhada, com
+# permissao aberta. A unica copia passa a ser a da pasta do sistema.
+if ($envNoKit) {
+  Remove-Item $env_ -Force
+  Write-Host "  .env preenchido APAGADO do kit ($env_)." -ForegroundColor Yellow
+  Write-Host "  A unica copia agora e $envDestino" -ForegroundColor Yellow
 }
-Set-Acl $envDestino $acl
-Write-Host "  arquivos copiados; .env restrito a Administradores e SYSTEM"
 
 # ── 2. Preparar o banco ──────────────────────────────────────────────────────
 # Cria o banco se nao existir, aplica o schema numa base nova e roda as
@@ -102,7 +120,9 @@ if ($rc -ne 0) {
 Falha ao preparar o banco (codigo $rc). Verifique no .env:
   - SQLSERVER_HOST / SQLSERVER_PORT alcancaveis a partir deste servidor;
   - autenticacao SQL Server (modo misto) habilitada e TCP/IP ligado;
-  - usuario com permissao para criar banco e tabelas.
+  - o login dedicado com db_owner no banco (scripts\criar-login-sgconexos.sql);
+    com o banco criado pelo DBA, SQLSERVER_CRIAR_BANCO=false.
+O .env usado esta em $envDestino (a copia do kit ja foi apagada).
 "@
 }
 
@@ -133,6 +153,10 @@ if (Get-Service -Name $Servico -ErrorAction SilentlyContinue) {
 & $nssm set $Servico AppStderr (Join-Path $Destino "logs\servico-err.log") | Out-Null
 & $nssm set $Servico AppRotateFiles 1 | Out-Null
 & $nssm set $Servico AppRotateBytes 10485760 | Out-Null
+# Conta do servico: Servico Local, e nao Sistema Local (1.4.28).
+try { Set-SgContaServico $Servico }
+catch { Falhar $_.Exception.Message }
+Write-Host "  servico configurado para a conta Servico Local (NT AUTHORITY\LocalService)"
 
 # ── 4. Iniciar ───────────────────────────────────────────────────────────────
 Etapa "4/5  Iniciando o servico"
