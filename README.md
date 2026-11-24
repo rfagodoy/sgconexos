@@ -21,7 +21,7 @@ npm run build                 # NITRO_PRESET=node-server
 node start-server.mjs         # sobe na porta 3000
 ```
 
-No primeiro acesso o sistema cria o usuário `admin` com a senha `admin123*` e
+No primeiro acesso o sistema cria o usuário `admin` com a senha inicial (informada pelo fornecedor na entrega) e
 **exige a troca no primeiro login**.
 
 ## ⚠️ Migrations — a ordem importa

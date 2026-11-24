@@ -111,7 +111,7 @@ Se houver **nginx no mesmo servidor**, ao final o instalador confere a configura
 ## 3. Primeiro acesso
 
 1. No próprio servidor, abra `http://localhost:3000`. Deve aparecer a tela de login, com a versão **1.4.27** no rodapé.
-2. Entre com o usuário `admin` e a senha `admin123*`.
+2. Entre com o usuário `admin` e a senha inicial, informada pelo fornecedor na entrega.
 3. O sistema pede uma **senha nova**. Escolha uma senha forte e guarde-a no cofre de senhas da empresa.
 
 > A conta `admin` é a conta de emergência: ela sempre entra com usuário e senha, mesmo com o login Microsoft ligado. Não a desative e não perca a senha.
@@ -164,7 +164,7 @@ Libere o sistema para os usuários só com todos os itens marcados.
 1. Combine um horário em que ninguém esteja importando planilha.
 2. Confira o SHA-256 do instalador novo, como na seção 2.1, com o código das notas da versão.
 3. Execute o `setup.exe` novo **como administrador** e deixe marcado **Atualizar a instalação existente**.
-4. Na tela **Conta de administração**, deixe desmarcado, a menos que ninguém saiba a senha do `admin` (marcando, ela volta a `admin123*`).
+4. Na tela **Conta de administração**, deixe desmarcado, a menos que ninguém saiba a senha do `admin` (marcando, ela volta à senha inicial).
 5. Avance até **Instalar**.
 
 O instalador reaproveita a configuração, faz backup do banco antes de alterá-lo, aplica as atualizações e reinicia o serviço. Se o serviço não subir, ele oferece voltar à versão anterior. A publicação HTTPS e o login Microsoft continuam como estavam. Depois, peça aos usuários que recarreguem a página com **Ctrl+F5**.
