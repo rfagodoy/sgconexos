@@ -214,6 +214,39 @@ export async function limparSessoesExpiradas(): Promise<number> {
  * invisível para proxy, log e monitoração. `setResponseStatus` é o que torna a
  * negativa legível na camada de transporte.
  */
+/**
+ * Exige, numa sessão já obtida, mais uma permissão (1.4.28). `exigirPermissao`
+ * aceita QUALQUER uma das que recebe; esta serve para quando a operação pede
+ * duas ao mesmo tempo (ex.: ler conexos E exportar).
+ */
+export function exigirTambem(s: Sessao, permissao: Permissao): void {
+  if (!s.permissoes.has(permissao))
+    recusar(403, `Sem permissão para esta operação (requer ${permissao}).`);
+}
+
+/**
+ * Inclusão OU alteração pelo mesmo upsert (1.4.28): olha se o registro já
+ * existe e cobra a permissão certa. Até a 1.4.27 qualquer uma das duas servia,
+ * e quem só podia INCLUIR sobrescrevia um registro existente pelo id.
+ *
+ * `tabela` é sempre uma constante do código (ou já conferida por lista), nunca
+ * texto vindo da tela.
+ */
+export async function exigirInclusaoOuAlteracao(
+  tabela: string,
+  id: string,
+  incluir: Permissao,
+  alterar: Permissao,
+): Promise<{ sessao: Sessao; existe: boolean }> {
+  const { queryOne } = await import("@/db/client");
+  const r = await queryOne<{ n: number }>(`SELECT COUNT(*) AS n FROM ${tabela} WHERE id = @p0`, [
+    id,
+  ]);
+  const existe = Number(r?.n ?? 0) > 0;
+  const sessao = await exigirPermissao(existe ? alterar : incluir);
+  return { sessao, existe };
+}
+
 function recusar(status: number, mensagem: string): never {
   setResponseStatus(status);
   throw new ErroHttp(status, mensagem);

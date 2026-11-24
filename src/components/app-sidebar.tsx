@@ -128,7 +128,7 @@ const cadastrosGroup: NavGroup = {
 const operacionalItems: NavItem[] = [
   { title: "Contratos", url: "/contratos", icon: FileText, permission: "contratos.visualizar" },
   { title: "Produtos", url: "/produtos", icon: Package, permission: "produtos.visualizar" },
-  { title: "Conexos", url: "/conexos", icon: Link2 },
+  { title: "Conexos", url: "/conexos", icon: Link2, permission: "conexos.visualizar" },
 ];
 
 const adminItems: NavItem[] = [

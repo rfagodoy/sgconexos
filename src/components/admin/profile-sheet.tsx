@@ -166,6 +166,13 @@ const SIMPLES_CRUD: { id: string; label: string; icon: React.ReactNode; perms: C
 
 const CONEXOS_PERMS: { perm: Permissao; label: string; description: string }[] = [
   {
+    // 1.4.28. Antes qualquer login lia a grade; a migração 052 concedeu esta
+    // permissão a todos os perfis que existiam, para nada mudar no dia.
+    perm: "conexos.visualizar",
+    label: "Visualizar conexos",
+    description: "Ver a grade de conexos, o painel e a lista de cargas",
+  },
+  {
     perm: "conexos.editar",
     label: "Alterar conteúdo",
     description: "Editar campos diretamente na tabela de conexos",

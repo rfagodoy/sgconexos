@@ -10,7 +10,7 @@
  * muda só o conexo — o cadastro das pessoas não é tocado.
  */
 import { createServerFn } from "@tanstack/react-start";
-import { exigirAutenticado, exigirPermissao } from "@/lib/auth/sessao";
+import { exigirPermissao } from "@/lib/auth/sessao";
 import {
   encerrarRegraSchema,
   historicoTrocaSchema,
@@ -28,7 +28,7 @@ import {
 export const previaTrocaParticipante = createServerFn({ method: "POST" })
   .validator(previaTrocaSchema)
   .handler(async ({ data }) => {
-    await exigirAutenticado();
+    await exigirPermissao("conexos.visualizar");
     return previaTroca(data.conexoIds, data.alvo);
   });
 
@@ -44,7 +44,7 @@ export const trocarParticipanteDosConexos = createServerFn({ method: "POST" })
 export const historicoTrocaParticipante = createServerFn({ method: "GET" })
   .validator(historicoTrocaSchema)
   .handler(async ({ data }) => {
-    await exigirAutenticado();
+    await exigirPermissao("conexos.visualizar");
     return historicoTroca(data.conexoId, data.alvo);
   });
 

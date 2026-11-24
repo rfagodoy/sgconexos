@@ -54,7 +54,8 @@ export async function responderPlanilha(request: Request): Promise<Response | nu
       // Antes da trava: arquivo que nem é .xlsx não segura o sistema, e não é
       // defeito para Administração › Erros.
       if (!pareceXlsx(bytes)) return texto(400, naoEXlsx(nome));
-      const grande = recusaPorTamanho(nome, bytes);
+      const { conferirZip } = await import("./zip-conferido");
+      const grande = recusaPorTamanho(nome, bytes) ?? (await conferirZip(nome, bytes));
       if (grande) return texto(grande.status, grande.mensagem);
       const { receberPlanilha } = await import("./import-servidor");
       const resumo = await receberPlanilha(sessao, nome, bytes);
@@ -72,8 +73,12 @@ export async function responderPlanilha(request: Request): Promise<Response | nu
     }
   }
 
-  // Download: a mesma guarda do server function que esta rota substitui.
+  // Download da planilha ORIGINAL de uma carga: só quem importa (1.4.28). Até a
+  // 1.4.27 bastava a sessão, e qualquer login baixava as planilhas de todas as
+  // cargas, com colunas e dados que a grade nem mostra (auditoria de 24/11).
   if (request.method !== "GET") return texto(405, "Método não permitido.");
+  if (!sessao.permissoes.has("conexos.importar"))
+    return texto(403, "Sem permissão para esta operação (requer conexos.importar).");
   const auditId = url.searchParams.get("id") ?? "";
   if (!auditId) return texto(400, "Registro da auditoria não informado.");
   try {

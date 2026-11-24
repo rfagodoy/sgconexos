@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { PermissionGuard } from "@/components/ui/permission-guard";
+import { COLUNAS_DE_DOCUMENTO } from "@/lib/conexos/colunas-documento";
 import {
   Scale,
   ScrollText,
@@ -226,10 +228,19 @@ import {
 
 export const Route = createFileRoute("/_app/conexos")({
   head: () => ({ meta: [{ title: "Conexos — Gestão de Conexos" }] }),
-  component: ConexosPage,
+  component: ConexosRota,
 });
 
 // ─── TIPOS LOCAIS ────────────────────────────────────────────────────────────
+
+/** Sem `conexos.visualizar` (1.4.28) a tela nem monta: o servidor recusaria tudo. */
+function ConexosRota() {
+  return (
+    <PermissionGuard permission="conexos.visualizar">
+      <ConexosPage />
+    </PermissionGuard>
+  );
+}
 
 function ConexosPage() {
   const { has, doPerfil } = usePermissions();
@@ -238,6 +249,7 @@ function ConexosPage() {
   // Editar o cadastro da pessoa e as partes/tipo do contrato pela grade (1.1.7)
   // exige, além de editar conexos, a permissão que o SERVIDOR cobra em cada um.
   const podeEditarPessoa = canEditar && has("cadastros.pessoas.alterar");
+  const verDocumentos = doPerfil("cadastros.pessoas.visualizar");
   const podeEditarContrato = canEditar && has("contratos.alterar");
   // Incluir pessoa sem sair da grade, para a troca de participante (1.4.0).
   const podeIncluirPessoa = canEditar && has("cadastros.pessoas.incluir");
@@ -1602,8 +1614,13 @@ function ConexosPage() {
       origem: `Coluna criada no gerenciador de colunas (${ENTIDADE_LABEL[cc.entidade] ?? cc.entidade}). Nome técnico: ${cc.technicalName}.`,
     }));
 
-    return [...withOverrides, ...customCols];
+    // CPF, CNPJ e número de identificação só para quem tem
+    // `cadastros.pessoas.visualizar` (1.4.28): o servidor já não os manda, e a
+    // coluna ficaria vazia no seletor.
+    const todas = [...withOverrides, ...customCols];
+    return verDocumentos ? todas : todas.filter((c) => !COLUNAS_DE_DOCUMENTO.has(c.id));
   }, [
+    verDocumentos,
     columnsCfg,
     tiposObra,
     funcoes,

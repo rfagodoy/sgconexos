@@ -234,7 +234,9 @@ export function AuditoriaTab() {
           if (!a.arquivoNome) return <span className="text-muted-foreground">—</span>;
           // O servidor diz se a planilha está guardada (1.1.15). Antes a tela
           // deduzia pelo tamanho, e toda carga acima de 25 MB ficava sem link.
-          const temBlob = !!a.temArquivo;
+          // Baixar a planilha original exige `conexos.importar` (1.4.28); sem
+          // ela, fica só o nome do arquivo.
+          const temBlob = !!a.temArquivo && canImportar;
           return (
             <span className="flex items-center gap-1.5">
               {temBlob ? (
