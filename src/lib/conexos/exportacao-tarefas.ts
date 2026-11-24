@@ -15,8 +15,8 @@
  *     os arquivos que sobraram são apagados na primeira exportação seguinte.
  *     Basta pedir de novo.
  */
+import { pastaTemporaria } from "@/lib/pasta-temporaria";
 import { mkdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nanoid } from "nanoid";
 import { query } from "@/db/client";
@@ -24,7 +24,7 @@ import { ErroHttp, type Sessao } from "@/lib/auth/sessao";
 import type { ExportacaoDeConexos, SituacaoDaExportacao } from "./protocolo-exportacao";
 import type { ColunaPedida, ConsultaDaGrade } from "./exportacao-planilha";
 
-const PASTA = join(tmpdir(), "sgconexos-exportacoes");
+const PASTA = join(pastaTemporaria(), "sgconexos-exportacoes");
 const GUARDAR_POR_MS = 2 * 60 * 60 * 1000;
 const PRONTAS_POR_PESSOA = 2;
 

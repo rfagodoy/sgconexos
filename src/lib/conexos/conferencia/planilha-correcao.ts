@@ -98,7 +98,7 @@ export function layoutValido(cols: unknown): ColunaLayout[] {
   const out: ColunaLayout[] = [];
   for (const c of cols.slice(0, 500)) {
     const id = typeof c?.id === "string" ? c.id : "";
-    if (!id || vistos.has(id) || !(id in CONEXO_COLUMNS || ID_CF.test(id))) continue;
+    if (!id || vistos.has(id) || !(Object.hasOwn(CONEXO_COLUMNS, id) || ID_CF.test(id))) continue;
     vistos.add(id);
     out.push({ id, rotulo: String(c?.rotulo ?? id).slice(0, 200) });
   }

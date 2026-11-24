@@ -68,7 +68,11 @@ export function revelar(
   }
   try {
     const bruto = Buffer.from(valor.slice(PREFIXO.length), "base64");
-    const decifra = createDecipheriv("aes-256-gcm", k, bruto.subarray(0, 12));
+    // Etiqueta de 16 bytes, fixada (1.4.28): sem `authTagLength`, uma etiqueta
+    // truncada seria aceita.
+    const decifra = createDecipheriv("aes-256-gcm", k, bruto.subarray(0, 12), {
+      authTagLength: 16,
+    });
     decifra.setAuthTag(bruto.subarray(12, 28));
     return Buffer.concat([decifra.update(bruto.subarray(28)), decifra.final()]).toString("utf8");
   } catch {
