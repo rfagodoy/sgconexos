@@ -46,6 +46,8 @@ export function generatePassword(length = 12): string {
 
 // ─── Server function de envio ────────────────────────────────────────────────
 
+const escaparHtml = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
 export const sendWelcomeEmail = createServerFn({ method: "POST" })
   .validator(
     z.object({
@@ -111,7 +113,9 @@ export const sendWelcomeEmail = createServerFn({ method: "POST" })
 // ─── Template HTML do e-mail ─────────────────────────────────────────────────
 
 function buildEmailHtml(data: { name: string; login: string; password: string }) {
-  const firstName = data.name.split(" ")[0];
+  // Escapados (1.4.28): nome, login e senha entram no HTML do e-mail, e um
+  // nome com "<a href=…>" virava conteúdo do e-mail enviado pelo SMTP da empresa.
+  const firstName = escaparHtml(data.name.split(" ")[0]);
   return `<!DOCTYPE html>
 <html lang="pt-BR">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
@@ -150,13 +154,13 @@ function buildEmailHtml(data: { name: string; login: string; password: string })
                     <tr>
                       <td style="color:#64748b;font-size:13px;padding:4px 0;width:80px">Login</td>
                       <td style="color:#1e293b;font-size:14px;font-weight:600;font-family:monospace;padding:4px 0">
-                        ${data.login}
+                        ${escaparHtml(data.login)}
                       </td>
                     </tr>
                     <tr>
                       <td style="color:#64748b;font-size:13px;padding:4px 0">Senha</td>
                       <td style="color:#1e293b;font-size:14px;font-weight:600;font-family:monospace;padding:4px 0">
-                        ${data.password}
+                        ${escaparHtml(data.password)}
                       </td>
                     </tr>
                   </table>

@@ -214,8 +214,21 @@ export async function concluir(urlAtual: string): Promise<{
   const c = claims as Record<string, unknown>;
   const texto = (v: unknown) => (typeof v === "string" ? v : "");
 
-  // `preferred_username` é o que o Entra manda; `upn` é o costume do ADFS.
-  const login = texto(c.preferred_username) || texto(c.upn) || texto(c.email) || texto(c.sub);
+  // Entra ID: o token tem de vir do tenant configurado (1.4.28). O emissor já é
+  // conferido pela biblioteca, mas com um tenant genérico ("common",
+  // "organizations") o `tid` é a única garantia de que a conta é da empresa.
+  if (cfg.tipo === "entra" && texto(c.tid).toLowerCase() !== cfg.tenantId.trim().toLowerCase())
+    throw new Error("A conta não pertence ao diretório configurado no sistema.");
+
+  // `preferred_username` é o que o Entra manda; `upn` é o costume do ADFS. No
+  // Entra, sem cair para `email` (1.4.28): em contas convidadas é um atributo
+  // editável, e o Entra sempre manda `preferred_username`. No ADFS o e-mail vem
+  // do AD da empresa e continua valendo, como antes.
+  const login =
+    texto(c.preferred_username) ||
+    texto(c.upn) ||
+    (cfg.tipo === "adfs" ? texto(c.email) : "") ||
+    texto(c.sub);
   if (!login) throw new Error("O provedor não informou o nome de usuário.");
 
   const cru2 = c[cfg.claimGrupos.trim()];

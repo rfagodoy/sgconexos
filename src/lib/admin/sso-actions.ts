@@ -13,6 +13,7 @@ import {
   validarSso,
   type SsoConfig,
   type SsoConfigPublica,
+  urlDescoberta,
 } from "@/lib/auth/sso-config";
 
 const SYSTEM_ID = "system";
@@ -53,6 +54,28 @@ export const getSsoConfig = createServerFn({ method: "GET" }).handler(
   },
 );
 
+/**
+ * O segredo guardado, quando o provedor continua o mesmo (1.4.28). Ele vai no
+ * pedido de token ao provedor: se o administrador trocasse o tenant, o host do
+ * ADFS ou o client ID sem redigitar o segredo, ele seria enviado a um provedor
+ * qualquer. Mudou o destino → o segredo precisa ser digitado de novo.
+ */
+function segredoGuardadoPara(
+  atual: Pick<SsoConfig, "tipo" | "tenantId" | "adfsHost" | "clientId" | "clientSecret">,
+  novo: Pick<SsoConfig, "tipo" | "tenantId" | "adfsHost" | "clientId">,
+): string {
+  if (!atual.clientSecret) return "";
+  if (
+    urlDescoberta(atual) !== urlDescoberta(novo) ||
+    atual.clientId.trim() !== novo.clientId.trim()
+  )
+    throw new ErroHttp(
+      400,
+      "O provedor (tipo, tenant, host do ADFS ou client ID) mudou: digite o segredo de novo.",
+    );
+  return atual.clientSecret;
+}
+
 export const saveSsoConfig = createServerFn({ method: "POST" })
   .validator(ssoSchema)
   .handler(async ({ data }): Promise<{ ok: true }> => {
@@ -65,7 +88,7 @@ export const saveSsoConfig = createServerFn({ method: "POST" })
     // valor atual, então enviá-lo de volta vazio é o caso NORMAL de quem só
     // mudou outro campo — tratar isso como "apagar o segredo" quebraria o SSO
     // a cada edição de rótulo.
-    const clientSecret = data.clientSecret.trim() || atual.clientSecret;
+    const clientSecret = data.clientSecret.trim() || segredoGuardadoPara(atual, data);
 
     const cfg: SsoConfig = { ...SSO_PADRAO, ...data, clientSecret };
 
@@ -97,7 +120,7 @@ export const testarSso = createServerFn({ method: "POST" })
     const cfg: SsoConfig = {
       ...SSO_PADRAO,
       ...data,
-      clientSecret: data.clientSecret.trim() || atual.clientSecret,
+      clientSecret: data.clientSecret.trim() || segredoGuardadoPara(atual, data),
     };
     return testarProvedor(cfg);
   });
@@ -148,7 +171,9 @@ export const iniciarLoginSso = createServerFn({ method: "POST" })
     const { iniciar } = await import("@/lib/auth/sso-servidor");
     // Só caminho interno: aceitar destino absoluto viraria um redirecionador
     // aberto, útil para phishing com o domínio do cliente.
-    const destino = data.destino && data.destino.startsWith("/") ? data.destino : "/";
+    // Caminho DESTE site (1.4.28): "//outro.com" e "/\outro.com" começam com
+    // "/" mas o navegador os lê como outro endereço.
+    const destino = data.destino && /^\/(?![/\\])/.test(data.destino) ? data.destino : "/";
     return {
       url: await comMensagemDoProvedor("Login pela conta da empresa", () => iniciar(destino)),
     };

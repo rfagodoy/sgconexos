@@ -2,7 +2,7 @@ import { atribuirDecimal, COLUNAS_DECIMAL } from "@/lib/decimal-sql";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, execute, withTransaction, bulkInsertRows, type BulkColumn } from "@/db/client";
-import { exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
+import { exigirPermissao, ErroHttp, exigirInclusaoOuAlteracao } from "@/lib/auth/sessao";
 import type {
   Produto,
   ProdutoLinha,
@@ -334,7 +334,7 @@ export const getProdutoById = createServerFn({ method: "GET" })
 export const upsertProduto = createServerFn({ method: "POST" })
   .validator(produtoSchema)
   .handler(async ({ data }) => {
-    await exigirPermissao("produtos.incluir", "produtos.alterar");
+    await exigirInclusaoOuAlteracao("produtos", data.id, "produtos.incluir", "produtos.alterar");
     await withTransaction(async (tx) => {
       // ── PRODUTO (upsert por id; preserva criado_em) ──
       await tx.execute(

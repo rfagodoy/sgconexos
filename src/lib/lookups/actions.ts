@@ -3,7 +3,7 @@ import { z } from "zod";
 import { query, queryOne, execute } from "@/db/client";
 import { identificadorSql } from "@/db/identificador";
 import type { LookupItem, StatusLookup } from "./types";
-import { exigirAutenticado, exigirPermissao } from "@/lib/auth/sessao";
+import { exigirAutenticado, exigirPermissao, exigirInclusaoOuAlteracao } from "@/lib/auth/sessao";
 import type { Permissao } from "@/lib/auth/permission-types";
 
 // ─── Schemas ─────────────────────────────────────────────────────────────────
@@ -120,9 +120,11 @@ function escopoRecalculoLookup(
 // Upsert por id: atualiza as colunas mutáveis (preserva criado_em); se nenhuma
 // linha foi afetada, insere.
 async function lookupUpsert(table: string, data: z.infer<typeof itemSchema>): Promise<void> {
-  // Upsert cobre inclusão e alteração; qualquer uma das duas permissões serve.
-  await exigirPermissao(...permissoesDe(table, "incluir", "alterar"));
+  // Upsert cobre inclusão e alteração: a permissão cobrada depende de o item
+  // já existir (1.4.28; antes qualquer uma das duas servia).
   const t = tabelaSql(table);
+  const [permIncluir, permAlterar] = permissoesDe(table, "incluir", "alterar");
+  await exigirInclusaoOuAlteracao(t, data.id, permIncluir, permAlterar);
   const extra = data.extra ? JSON.stringify(data.extra) : null;
 
   // Estado anterior: se `nome`/`extra` mudou num lookup que alimenta o cálculo,
@@ -148,8 +150,9 @@ async function lookupUpsert(table: string, data: z.infer<typeof itemSchema>): Pr
       data.nome,
       data.status,
       extra,
-      new Date(data.criadoEm),
-      new Date(data.atualizadoEm),
+      // Datas do servidor (1.4.28): as que a tela manda não valem como registro.
+      new Date(),
+      new Date(),
     ],
   );
 

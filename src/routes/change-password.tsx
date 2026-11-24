@@ -91,8 +91,12 @@ function ChangePasswordPage() {
       await changePasswordAction({ data: { newPassword: nova } });
       patchSession({ mustChangePassword: false });
       window.location.assign("/");
-    } catch {
-      setError("Erro ao salvar a senha. Tente novamente.");
+    } catch (e) {
+      // A frase do servidor diz o motivo ("A nova senha precisa ser diferente da
+      // atual", 1.4.28); sem ela, a genérica.
+      setError(
+        e instanceof Error && e.message ? e.message : "Erro ao salvar a senha. Tente novamente.",
+      );
       setSaving(false);
     }
   }

@@ -18,7 +18,7 @@ import {
   type TipoContrato,
   type StatusContrato,
 } from "./types";
-import { exigirPermissao } from "@/lib/auth/sessao";
+import { exigirPermissao, exigirInclusaoOuAlteracao } from "@/lib/auth/sessao";
 import { consultaPaginaSchema, type PaginaCadastro } from "@/lib/cadastros/pagina";
 import {
   consultarPagina,
@@ -613,7 +613,7 @@ export const updateContratoFields = createServerFn({ method: "POST" })
     const params: unknown[] = [data.id];
     const colunas: string[] = [];
     for (const [chave, valor] of Object.entries(data.patch)) {
-      const col = CONTRATO_DB_COL[chave];
+      const col = Object.hasOwn(CONTRATO_DB_COL, chave) ? CONTRATO_DB_COL[chave] : undefined;
       // Chave desconhecida é ignorada em silêncio de propósito: o mapa é a
       // whitelist que impede a coluna vir do cliente.
       if (!col || valor === undefined) continue;
@@ -661,7 +661,7 @@ const FINANCEIRO_SET = [
 export const upsertContrato = createServerFn({ method: "POST" })
   .validator(contratoSchema)
   .handler(async ({ data }) => {
-    await exigirPermissao("contratos.incluir", "contratos.alterar");
+    await exigirInclusaoOuAlteracao("contratos", data.id, "contratos.incluir", "contratos.alterar");
     const v = contratoParams(data);
     await withTransaction(async (tx) => {
       // Upsert por id: atualiza colunas mutáveis (preserva criado_em); se nenhuma

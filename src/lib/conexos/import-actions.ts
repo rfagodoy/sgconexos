@@ -119,7 +119,8 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
     const nome = (arquivo as File).name || "carga.xlsx";
     const bytes = Buffer.from(await arquivo.arrayBuffer());
     const { recusaPorTamanho } = await import("./protocolo-planilha");
-    const grande = recusaPorTamanho(nome, bytes);
+    const { conferirZip } = await import("./zip-conferido");
+    const grande = recusaPorTamanho(nome, bytes) ?? (await conferirZip(nome, bytes));
     if (grande) throw new ErroHttp(grande.status, grande.mensagem);
     return receberPlanilha(s, nome, bytes);
   });
@@ -195,16 +196,22 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
 
     const cab = await queryOne<{
       status: string;
+      usuario: string | null;
       arquivo_nome: string | null;
       arquivo_tamanho: number | null;
       arquivo_hash: string | null;
       leitura_ms: number | null;
     }>(
-      `select status, arquivo_nome, arquivo_tamanho, arquivo_hash, leitura_ms
+      `select status, usuario, arquivo_nome, arquivo_tamanho, arquivo_hash, leitura_ms
          from conexos_import where id = @p0`,
       [data.importId],
     );
     if (!cab) return { ...vazio, recusa: "Importação não encontrada." };
+    // Só quem enviou a planilha aplica a carga (1.4.28), como já era para
+    // renovar, retomar e cancelar. Antes outro importador aplicava a carga de
+    // alguém antes de a pessoa revisá-la.
+    if (cab.usuario !== sessao.login)
+      return { ...vazio, recusa: "Esta carga foi enviada por outro usuário." };
 
     // Recusa ANTES de gravar qualquer cadastro e ANTES de travar (é leitura). A
     // tela já mostra isto no diálogo e desabilita o botão, mas a checagem vive

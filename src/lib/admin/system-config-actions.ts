@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { exigirPermissao } from "@/lib/auth/sessao";
+import { exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
 
 export type SmtpConfig = {
   host: string;
@@ -49,6 +49,22 @@ export const getSmtpConfig = createServerFn({ method: "GET" }).handler(async () 
   } as Omit<SmtpConfig, "pass"> & { hasPass: boolean };
 });
 
+const REDIGITAR_SENHA_SMTP =
+  "O servidor, a porta, a conexão segura ou o usuário mudaram: digite a senha SMTP de novo.";
+
+/** A senha guardada só vale para o servidor, porta, modo e usuário em que foi digitada. */
+function mesmoDestinoSmtp(
+  salvo: { host: string; port: number; secure: boolean; user: string },
+  novo: { host: string; port: number; secure: boolean; user: string },
+): boolean {
+  return (
+    salvo.host.trim().toLowerCase() === novo.host.trim().toLowerCase() &&
+    salvo.port === novo.port &&
+    salvo.secure === novo.secure &&
+    salvo.user.trim().toLowerCase() === novo.user.trim().toLowerCase()
+  );
+}
+
 const smtpSchema = z.object({
   host: z.string().min(1, "Host obrigatório"),
   port: z.number().int().min(1).max(65535),
@@ -65,11 +81,16 @@ export const saveSmtpConfig = createServerFn({ method: "POST" })
     const { execute } = await import("@/db/client");
 
     const id = `${SYSTEM_ID}:${SMTP_KEY}`;
-    // Se pass vier vazio e já existir config, preserva a senha existente
+    // Se pass vier vazio e já existir config, preserva a senha existente — mas
+    // só para o MESMO servidor e usuário (1.4.28). Antes um administrador
+    // trocava o host para um servidor seu e a senha guardada ia junto.
     let finalData = data;
     if (!data.pass) {
       const existing = await fetchSmtpConfigFromDb();
-      if (existing?.pass) finalData = { ...data, pass: existing.pass };
+      if (existing?.pass) {
+        if (!mesmoDestinoSmtp(existing, data)) throw new ErroHttp(400, REDIGITAR_SENHA_SMTP);
+        finalData = { ...data, pass: existing.pass };
+      }
     }
 
     // Upsert por id: atualiza; se nenhuma linha foi afetada, insere.
@@ -102,8 +123,16 @@ export const testSmtpConnection = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await exigirPermissao("administracao.configuracoes");
     const nodemailer = await import("nodemailer");
-    // Se a senha não foi preenchida no formulário, usa a salva no banco
-    const pass = data.pass || (await fetchSmtpConfigFromDb())?.pass || "";
+    // Se a senha não foi preenchida no formulário, usa a salva no banco — só
+    // para o MESMO servidor e usuário (1.4.28), senão o teste mandaria a senha
+    // guardada para qualquer host.
+    let pass = data.pass;
+    if (!pass) {
+      const salvo = await fetchSmtpConfigFromDb();
+      if (salvo?.pass && !mesmoDestinoSmtp(salvo, data))
+        throw new ErroHttp(400, REDIGITAR_SENHA_SMTP);
+      pass = salvo?.pass ?? "";
+    }
     const transporter = nodemailer.createTransport({
       host: data.host,
       port: data.port,

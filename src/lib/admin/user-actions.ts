@@ -101,6 +101,16 @@ export const loginAction = createServerFn({ method: "POST" })
      * pessoa tem duas cotas de tentativa em vez de uma. Em compensação, um
      * login bem-sucedido zera as duas (ver `limparFalhasLogin` abaixo).
      */
+    const { ipDoCliente, esperaDoIp, registrarFalhaDoIp } =
+      await import("@/lib/auth/limite-por-ip");
+    const ip = ipDoCliente();
+    const esperaIp = esperaDoIp(ip);
+    if (esperaIp !== null) {
+      throw new ErroHttp(
+        429,
+        `Muitas tentativas de acesso deste computador. Tente novamente em ${esperaIp} min.`,
+      );
+    }
     const bloqueio = await bloqueioEmMinutos(login);
     if (bloqueio !== null) {
       throw new ErroHttp(
@@ -154,6 +164,7 @@ export const loginAction = createServerFn({ method: "POST" })
     // resposta e o tempo denunciariam quais logins são válidos.
     const senhaConfere = await bcrypt.compare(data.password, user?.passwordHash ?? HASH_DUMMY);
     if (!user || !senhaConfere) {
+      registrarFalhaDoIp(ip);
       await registrarFalhaLogin(login);
       throw new ErroHttp(403, "Usuário ou senha inválidos.");
     }
@@ -371,10 +382,25 @@ export const listarHistoricoStatusUsuario = createServerFn({ method: "GET" })
     return rows.map((r) => ({ ...r, feitoEm: new Date(r.feitoEm).toISOString() }));
   });
 
+/**
+ * Login (1.4.28). As preferências são gravadas com o id `<login>:<chave>`, e a
+ * configuração de SSO e SMTP vive em `system:sso` / `system:smtp` na mesma
+ * tabela: um usuário de login `system` leria e trocaria essa configuração, e um
+ * login com ":" alcançaria preferências de outro. Só esses dois casos são
+ * recusados, para não barrar logins que já existem no cliente.
+ */
+const loginSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(150)
+  .refine((l) => !l.includes(":"), 'O login não pode conter ":".')
+  .refine((l) => l.toLowerCase() !== "system", "Este login é reservado pelo sistema.");
+
 const createUserSchema = z.object({
   name: z.string().min(1),
   email: z.string().email(),
-  login: z.string().min(1),
+  login: loginSchema,
   password: z.string().min(1),
   profileId: z.string().min(1),
   active: z.boolean(),
@@ -441,7 +467,7 @@ const updateUserSchema = z.object({
   id: z.string(),
   name: z.string().min(1),
   email: z.string().email(),
-  login: z.string().min(1),
+  login: loginSchema,
   profileId: z.string().min(1),
   active: z.boolean(),
   adSync: z.boolean(),
@@ -553,12 +579,39 @@ export const updateUserAction = createServerFn({ method: "POST" })
  * permissão de administração.
  */
 export const changePasswordAction = createServerFn({ method: "POST" })
-  .validator(z.object({ newPassword: z.string().min(8) }))
+  .validator(
+    z.object({
+      newPassword: z.string().min(8).max(200),
+      /**
+       * Exigida fora da troca obrigatória (1.4.28). Sem ela, quem pegasse uma
+       * sessão aberta (máquina desbloqueada) trocava a senha, derrubava as
+       * sessões do dono e ficava com a conta. Na troca obrigatória a sessão
+       * acabou de ser aberta com a senha que está sendo trocada.
+       */
+      currentPassword: z.string().max(200).optional(),
+    }),
+  )
   .handler(async ({ data }) => {
     // A única operação aberta a quem ainda deve trocar a senha inicial (1.4.21).
     const s = await exigirSessao({ aceitaTrocaDeSenhaPendente: true });
-    const { execute } = await import("@/db/client");
+    const { execute, queryOne } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
+    const atual = await queryOne<{ password_hash: string | null }>(
+      `SELECT password_hash FROM managed_users WHERE id = @p0`,
+      [s.userId],
+    );
+    const hashAtual = atual?.password_hash ?? "";
+    if (!s.mustChangePassword) {
+      const confere =
+        !!data.currentPassword &&
+        !!hashAtual &&
+        (await bcrypt.compare(data.currentPassword, hashAtual));
+      if (!confere) throw new ErroHttp(403, "Senha atual incorreta.");
+    }
+    // A senha nova não pode ser a mesma (1.4.28): a troca obrigatória existe para
+    // tirar a senha inicial de uso, e repeti-la anulava o propósito.
+    if (hashAtual && (await bcrypt.compare(data.newPassword, hashAtual)))
+      throw new ErroHttp(400, "A nova senha precisa ser diferente da atual.");
     const hash = await bcrypt.hash(data.newPassword, 12);
     await execute(
       `UPDATE managed_users
