@@ -46,7 +46,10 @@ export function PresencaCabecalho({
   const curtos = useMemo(() => nomesCurtos(pessoas), [pessoas]);
   // Eu primeiro: a minha posição na barra não muda quando alguém chega ou sai.
   const ordenadas = useMemo(
-    () => [...pessoas].sort((a, b) => Number(b.userId === meuId) - Number(a.userId === meuId)),
+    () =>
+      [...pessoas].sort(
+        (pessoaA, pessoaB) => Number(pessoaB.userId === meuId) - Number(pessoaA.userId === meuId),
+      ),
     [pessoas, meuId],
   );
   const sozinho = pessoas.length === 1 && pessoas[0].userId === meuId;
@@ -75,16 +78,17 @@ export function PresencaCabecalho({
           onMouseEnter={entrar}
           onMouseLeave={sair}
         >
-          {visiveis.map((p) => (
+          {visiveis.map((pessoa) => (
             <span
-              key={p.userId}
+              key={pessoa.userId}
               className={cn(
                 "flex h-[19px] w-[19px] shrink-0 items-center justify-center rounded-full text-[8.5px] font-bold tracking-wide text-white",
-                p.userId === meuId && "ring-[1.5px] ring-primary ring-offset-1 ring-offset-card",
+                pessoa.userId === meuId &&
+                  "ring-[1.5px] ring-primary ring-offset-1 ring-offset-card",
               )}
-              style={{ backgroundColor: corDe(p.userId) }}
+              style={{ backgroundColor: corDe(pessoa.userId) }}
             >
-              {iniciais(p.nome)}
+              {iniciais(pessoa.nome)}
             </span>
           ))}
           {resto > 0 && (
@@ -98,31 +102,33 @@ export function PresencaCabecalho({
         onMouseEnter={entrar}
         onMouseLeave={sair}
         // Abrir pelo mouse não pode roubar o foco do que a pessoa está digitando.
-        onOpenAutoFocus={(e) => e.preventDefault()}
+        onOpenAutoFocus={(evento) => evento.preventDefault()}
       >
         <div className="px-1.5 pb-1.5 pt-1 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
           Nesta tela agora
         </div>
-        {ordenadas.map((p) => {
-          const celula = celulaDe(p.userId);
-          const eu = p.userId === meuId;
+        {ordenadas.map((pessoa) => {
+          const celula = celulaDe(pessoa.userId);
+          const eu = pessoa.userId === meuId;
           return (
             <div
-              key={p.userId}
+              key={pessoa.userId}
               className="grid grid-cols-[auto_1fr] items-center gap-x-2 rounded px-1.5 py-1"
-              title={p.nome}
+              title={pessoa.nome}
             >
               <span
                 className={cn(
                   "row-span-2 flex h-[19px] w-[19px] items-center justify-center rounded-full text-[8.5px] font-bold text-white",
                   eu && "ring-[1.5px] ring-primary ring-offset-1 ring-offset-popover",
                 )}
-                style={{ backgroundColor: corDe(p.userId) }}
+                style={{ backgroundColor: corDe(pessoa.userId) }}
               >
-                {iniciais(p.nome)}
+                {iniciais(pessoa.nome)}
               </span>
               <span className="flex min-w-0 items-baseline gap-1.5">
-                <span className="truncate text-[13px] font-semibold">{curtos.get(p.userId)}</span>
+                <span className="truncate text-[13px] font-semibold">
+                  {curtos.get(pessoa.userId)}
+                </span>
                 {eu && (
                   <span className="shrink-0 text-[10px] font-bold tracking-wide text-primary uppercase">
                     Você

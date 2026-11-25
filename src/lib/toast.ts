@@ -31,16 +31,19 @@ function comPrazo(data: ExternalToast | undefined, padrao: number): ExternalToas
 }
 
 export const toast = Object.assign(
-  (m: Mensagem, d?: ExternalToast) => sonner(m, comPrazo(d, DURACAO_PADRAO_AVISO)),
+  (mensagem: Mensagem, opcoes?: ExternalToast) =>
+    sonner(mensagem, comPrazo(opcoes, DURACAO_PADRAO_AVISO)),
   sonner,
   {
-    success: (m: Mensagem, d?: ExternalToast) =>
-      sonner.success(m, comPrazo(d, DURACAO_PADRAO_AVISO)),
-    info: (m: Mensagem, d?: ExternalToast) => sonner.info(m, comPrazo(d, DURACAO_PADRAO_AVISO)),
-    warning: (m: Mensagem, d?: ExternalToast) =>
-      sonner.warning(m, comPrazo(d, DURACAO_PADRAO_AVISO)),
-    message: (m: Mensagem, d?: ExternalToast) =>
-      sonner.message(m, comPrazo(d, DURACAO_PADRAO_AVISO)),
-    error: (m: Mensagem, d?: ExternalToast) => sonner.error(m, comPrazo(d, Infinity)),
+    success: (mensagem: Mensagem, opcoes?: ExternalToast) =>
+      sonner.success(mensagem, comPrazo(opcoes, DURACAO_PADRAO_AVISO)),
+    info: (mensagem: Mensagem, opcoes?: ExternalToast) =>
+      sonner.info(mensagem, comPrazo(opcoes, DURACAO_PADRAO_AVISO)),
+    warning: (mensagem: Mensagem, opcoes?: ExternalToast) =>
+      sonner.warning(mensagem, comPrazo(opcoes, DURACAO_PADRAO_AVISO)),
+    message: (mensagem: Mensagem, opcoes?: ExternalToast) =>
+      sonner.message(mensagem, comPrazo(opcoes, DURACAO_PADRAO_AVISO)),
+    error: (mensagem: Mensagem, opcoes?: ExternalToast) =>
+      sonner.error(mensagem, comPrazo(opcoes, Infinity)),
   },
 );

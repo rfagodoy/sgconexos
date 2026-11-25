@@ -282,9 +282,9 @@ function ContactList({
         <p className="text-xs text-muted-foreground">Nenhum cadastrado.</p>
       ) : (
         <ul className="space-y-1">
-          {values.map((v, i) => (
+          {values.map((valor, i) => (
             <li key={i} className="font-medium tabular-nums">
-              {v}
+              {valor}
             </li>
           ))}
         </ul>

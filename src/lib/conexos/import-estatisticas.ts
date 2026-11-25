@@ -15,15 +15,15 @@ import { execute } from "@/db/client";
 import { registrar } from "@/lib/log";
 
 export async function atualizarEstatisticasDaCarga(momento: string): Promise<void> {
-  const t = Date.now();
+  const inicio = Date.now();
   try {
     await execute(`update statistics conexos_import_linhas`);
     await execute(`update statistics conexos_import_mapa`);
-    registrar("info", "importacao.estatisticas", { momento, ms: Date.now() - t });
-  } catch (e) {
+    registrar("info", "importacao.estatisticas", { momento, ms: Date.now() - inicio });
+  } catch (erro) {
     registrar("aviso", "importacao.estatisticas_indisponivel", {
       momento,
-      mensagem: e instanceof Error ? e.message : String(e),
+      mensagem: erro instanceof Error ? erro.message : String(erro),
     });
   }
 }

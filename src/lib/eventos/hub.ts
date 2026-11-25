@@ -101,14 +101,14 @@ export async function publicarParaPerfil(profileId: string, evento: string): Pro
     profileId,
   ]);
   return publicarParaUsuarios(
-    rows.map((r) => r.id),
+    rows.map((linha) => linha.id),
     evento,
   );
 }
 
 /** Quantas conexões abertas existem agora — só para diagnóstico. */
 export function totalConexoes(): number {
-  let n = 0;
-  for (const conexoes of assinantes.values()) n += conexoes.size;
-  return n;
+  let total = 0;
+  for (const conexoes of assinantes.values()) total += conexoes.size;
+  return total;
 }

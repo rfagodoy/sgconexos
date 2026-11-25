@@ -69,10 +69,10 @@ const AuthContext = createContext<AuthContextType | null>(null);
 const REVALIDAR_MS = 60_000;
 
 /** Duas listas de permissão são a mesma coisa? A ordem não importa. */
-function mesmasPermissoes(a: Permissao[] = [], b: Permissao[] = []): boolean {
-  if (a.length !== b.length) return false;
-  const ordenada = [...b].sort();
-  return [...a].sort().every((p, i) => p === ordenada[i]);
+function mesmasPermissoes(atuais: Permissao[] = [], novas: Permissao[] = []): boolean {
+  if (atuais.length !== novas.length) return false;
+  const ordenada = [...novas].sort();
+  return [...atuais].sort().every((permissao, i) => permissao === ordenada[i]);
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {

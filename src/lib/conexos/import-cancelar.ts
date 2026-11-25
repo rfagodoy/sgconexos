@@ -65,11 +65,11 @@ export async function terminarCancelamentosPendentes(): Promise<number> {
   const pendentes = await query<{ id: string }>(
     `select id from conexos_import where status = 'CANCELANDO'`,
   );
-  let n = 0;
-  for (const p of pendentes) {
-    if (cancelando.has(p.id)) continue;
-    await terminarCancelamento(p.id);
-    n++;
+  let cancelados = 0;
+  for (const pendente of pendentes) {
+    if (cancelando.has(pendente.id)) continue;
+    await terminarCancelamento(pendente.id);
+    cancelados++;
   }
-  return n;
+  return cancelados;
 }

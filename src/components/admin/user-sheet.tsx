@@ -50,7 +50,7 @@ function getInitials(name: string) {
       .trim()
       .split(/\s+/)
       .filter(Boolean)
-      .map((w) => w[0])
+      .map((palavra) => palavra[0])
       .slice(0, 2)
       .join("")
       .toUpperCase() || "?"
@@ -90,7 +90,7 @@ function PasswordInput({
         id={id}
         type={show ? "text" : "password"}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(evento) => onChange(evento.target.value)}
         disabled={disabled}
         placeholder={placeholder}
         className="pr-9"
@@ -98,7 +98,7 @@ function PasswordInput({
       <button
         type="button"
         tabIndex={-1}
-        onClick={() => setShow((s) => !s)}
+        onClick={() => setShow((anterior) => !anterior)}
         className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
       >
         {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -155,7 +155,7 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
       .then(({ listarHistoricoStatusUsuario }) =>
         listarHistoricoStatusUsuario({ data: { id: user.id } }),
       )
-      .then((h) => vivo && setHistorico(h))
+      .then((lista) => vivo && setHistorico(lista))
       .catch(() => vivo && setHistorico([]));
     return () => {
       vivo = false;
@@ -169,7 +169,7 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
   const statusMuda = isEdit ? active !== user!.active : !active;
   const rotuloMotivo = active ? "Motivo da reativação" : "Motivo da inativação";
 
-  const selectedProfile = profiles.find((p) => p.id === profileId);
+  const selectedProfile = profiles.find((perfil) => perfil.id === profileId);
 
   /**
    * `conferirSenhaManual` existe porque nem todo fluxo digita senha.
@@ -180,22 +180,23 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
    * tem: ela só existe depois de gerada, e vai por e-mail.
    */
   function validate(conferirSenhaManual = true): boolean {
-    const e: Record<string, string> = {};
-    if (!name.trim()) e.name = "Nome é obrigatório.";
-    if (!login.trim()) e.login = "Login é obrigatório.";
-    if (!email.trim()) e.email = "E-mail é obrigatório.";
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) e.email = "E-mail inválido.";
-    if (!profileId) e.profileId = "Selecione um perfil de acesso.";
+    const novosErros: Record<string, string> = {};
+    if (!name.trim()) novosErros.name = "Nome é obrigatório.";
+    if (!login.trim()) novosErros.login = "Login é obrigatório.";
+    if (!email.trim()) novosErros.email = "E-mail é obrigatório.";
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))
+      novosErros.email = "E-mail inválido.";
+    if (!profileId) novosErros.profileId = "Selecione um perfil de acesso.";
     if (statusMuda && !motivoStatus.trim())
-      e.motivoStatus = active
+      novosErros.motivoStatus = active
         ? "Informe o motivo da reativação."
         : "Informe o motivo da inativação.";
     if (conferirSenhaManual && isEdit && newPass) {
-      if (newPass.length < 4) e.newPass = "Mínimo de 4 caracteres.";
-      if (newPass !== confirm) e.confirm = "As senhas não coincidem.";
+      if (newPass.length < 4) novosErros.newPass = "Mínimo de 4 caracteres.";
+      if (newPass !== confirm) novosErros.confirm = "As senhas não coincidem.";
     }
-    setErrors(e);
-    return Object.keys(e).length === 0;
+    setErrors(novosErros);
+    return Object.keys(novosErros).length === 0;
   }
 
   async function handleCreate() {
@@ -361,7 +362,7 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
                   id="u-name"
                   placeholder="Ex.: Maria Silva"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(evento) => setName(evento.target.value)}
                   disabled={saving}
                   className={errors.name ? "border-destructive" : ""}
                 />
@@ -378,7 +379,7 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
                   id="u-login"
                   placeholder="maria.silva"
                   value={login}
-                  onChange={(e) => setLogin(e.target.value.toLowerCase())}
+                  onChange={(evento) => setLogin(evento.target.value.toLowerCase())}
                   disabled={saving || isEdit}
                   className={errors.login ? "border-destructive" : ""}
                 />
@@ -396,7 +397,7 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
                   type="email"
                   placeholder="maria@empresa.com"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(evento) => setEmail(evento.target.value)}
                   disabled={saving}
                   className={errors.email ? "border-destructive" : ""}
                 />
@@ -463,11 +464,11 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
                   <SelectValue placeholder="Selecione um perfil…" />
                 </SelectTrigger>
                 <SelectContent>
-                  {profiles.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
+                  {profiles.map((perfil) => (
+                    <SelectItem key={perfil.id} value={perfil.id}>
                       <div className="flex items-center gap-2">
-                        {p.name}
-                        {p.isSystem && (
+                        {perfil.name}
+                        {perfil.isSystem && (
                           <Badge variant="outline" className="text-[10px] px-1 py-0">
                             Sistema
                           </Badge>
@@ -498,7 +499,7 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
                   {(
                     ["administracao", "cadastros", "contratos", "produtos", "conexos"] as const
                   ).map((mod) => {
-                    const hasAny = selectedProfile.permissions.some((p) => p.startsWith(mod));
+                    const hasAny = selectedProfile.permissions.some((perm) => perm.startsWith(mod));
                     return hasAny ? (
                       <span
                         key={mod}
@@ -557,7 +558,7 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
                       : "Ex.: desligamento, fim do contrato, afastamento…"
                   }
                   value={motivoStatus}
-                  onChange={(e) => setMotivoStatus(e.target.value)}
+                  onChange={(evento) => setMotivoStatus(evento.target.value)}
                   disabled={saving}
                   className={errors.motivoStatus ? "border-destructive" : ""}
                 />
@@ -578,31 +579,31 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
                   </p>
                 ) : (
                   <ol className="space-y-1.5">
-                    {historico.map((h) => (
+                    {historico.map((registro) => (
                       <li
-                        key={h.id}
-                        data-acao-status={h.acao}
+                        key={registro.id}
+                        data-acao-status={registro.acao}
                         className="rounded-md border bg-muted/20 px-3 py-2 text-xs"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span
                             className={
-                              h.acao === "inativacao"
+                              registro.acao === "inativacao"
                                 ? "font-medium text-slate-600 dark:text-slate-300"
                                 : "font-medium text-emerald-700 dark:text-emerald-400"
                             }
                           >
-                            {h.acao === "inativacao" ? "Inativado" : "Reativado"}
+                            {registro.acao === "inativacao" ? "Inativado" : "Reativado"}
                           </span>
                           <span className="tabular-nums text-muted-foreground">
-                            {new Date(h.feitoEm).toLocaleString("pt-BR", {
+                            {new Date(registro.feitoEm).toLocaleString("pt-BR", {
                               dateStyle: "short",
                               timeStyle: "short",
                             })}{" "}
-                            · {h.feitoPorNome}
+                            · {registro.feitoPorNome}
                           </span>
                         </div>
-                        <p className="mt-0.5 whitespace-pre-wrap break-words">{h.motivo}</p>
+                        <p className="mt-0.5 whitespace-pre-wrap break-words">{registro.motivo}</p>
                       </li>
                     ))}
                   </ol>

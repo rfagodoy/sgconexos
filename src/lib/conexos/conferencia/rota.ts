@@ -54,7 +54,7 @@ export async function responderConferencia(request: Request): Promise<Response |
         `select id, coalesce(usuario_nome, usuario) as usuario_nome from conferencias
           where status in ('LENDO', 'COMPARANDO')`,
       )
-    ).find((r) => estaRodando(r.id));
+    ).find((conferencia) => estaRodando(conferencia.id));
     if (rodando)
       return texto(
         409,
@@ -112,11 +112,11 @@ export async function responderConferencia(request: Request): Promise<Response |
       return new Response(JSON.stringify({ id }), {
         headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
       });
-    } catch (e) {
+    } catch (erro) {
       const { respostaDeFalha } = await import("@/lib/log");
       return respostaDeFalha(
         "Envio da conferência",
-        e,
+        erro,
         sessao.login,
         "Erro ao receber a planilha.",
       );
@@ -134,19 +134,19 @@ export async function responderConferencia(request: Request): Promise<Response |
   if (geracao) {
     try {
       const { arquivoDaGeracao } = await import("./carga-corrigida");
-      const a = await arquivoDaGeracao(geracao);
-      if (!a) return texto(404, "Planilha não encontrada, ou o teste dela não passou.");
-      return new Response(new Uint8Array(a.conteudo), {
+      const arquivo = await arquivoDaGeracao(geracao);
+      if (!arquivo) return texto(404, "Planilha não encontrada, ou o teste dela não passou.");
+      return new Response(new Uint8Array(arquivo.conteudo), {
         headers: {
           "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-          "content-length": String(a.conteudo.byteLength),
-          "content-disposition": `attachment; filename="carga-corrigida.xlsx"; filename*=UTF-8''${encodeURIComponent(a.nome)}`,
+          "content-length": String(arquivo.conteudo.byteLength),
+          "content-disposition": `attachment; filename="carga-corrigida.xlsx"; filename*=UTF-8''${encodeURIComponent(arquivo.nome)}`,
           "cache-control": "no-store",
         },
       });
-    } catch (e) {
+    } catch (erro) {
       const { respostaDeFalha } = await import("@/lib/log");
-      return respostaDeFalha("Carga corrigida", e, sessao.login, "Erro ao baixar a planilha.");
+      return respostaDeFalha("Carga corrigida", erro, sessao.login, "Erro ao baixar a planilha.");
     }
   }
   const id = url.searchParams.get("id") ?? "";
@@ -158,12 +158,12 @@ export async function responderConferencia(request: Request): Promise<Response |
   const apagar = () => rm(pasta, { recursive: true, force: true }).catch(() => {});
   try {
     const destino = join(pasta, "planilha.xlsx");
-    let r: { nome: string; linhas: number };
+    let gerada: { nome: string; linhas: number };
     if (correcao) {
       const { gravarPlanilhaCorrecao, layoutValido } = await import("./planilha-correcao");
       let corpo: { colunas?: unknown } = {};
       if (request.method === "POST") corpo = await request.json().catch(() => ({}));
-      r = await gravarPlanilhaCorrecao(
+      gerada = await gravarPlanilhaCorrecao(
         id,
         motivo,
         destino,
@@ -172,7 +172,7 @@ export async function responderConferencia(request: Request): Promise<Response |
       );
     } else {
       const { gravarPlanilhaAjustes } = await import("./planilha");
-      r = await gravarPlanilhaAjustes(id, destino, motivo);
+      gerada = await gravarPlanilhaAjustes(id, destino, motivo);
     }
     const leitura = createReadStream(destino);
     leitura.on("close", apagar);
@@ -181,14 +181,19 @@ export async function responderConferencia(request: Request): Promise<Response |
       headers: {
         "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "content-length": String((await stat(destino)).size),
-        "content-disposition": `attachment; filename="conferencia.xlsx"; filename*=UTF-8''${encodeURIComponent(r.nome)}`,
-        "x-linhas": String(r.linhas),
+        "content-disposition": `attachment; filename="conferencia.xlsx"; filename*=UTF-8''${encodeURIComponent(gerada.nome)}`,
+        "x-linhas": String(gerada.linhas),
         "cache-control": "no-store",
       },
     });
-  } catch (e) {
+  } catch (erro) {
     await apagar();
     const { respostaDeFalha } = await import("@/lib/log");
-    return respostaDeFalha("Planilha da conferência", e, sessao.login, "Erro ao gerar a planilha.");
+    return respostaDeFalha(
+      "Planilha da conferência",
+      erro,
+      sessao.login,
+      "Erro ao gerar a planilha.",
+    );
   }
 }

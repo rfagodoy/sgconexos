@@ -31,8 +31,8 @@ import { ParamBag } from "@/lib/conexos/filter-sql";
 import { agruparIrmaos } from "@/lib/irmaos";
 
 /** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
-function escapeLike(s: string): string {
-  return s.replace(/[\\%_]/g, (m) => `\\${m}`);
+function escapeLike(texto: string): string {
+  return texto.replace(/[\\%_]/g, (caractere) => `\\${caractere}`);
 }
 
 // ─── Schemas ─────────────────────────────────────────────────────────────────
@@ -137,9 +137,9 @@ function mapContrato(row: ContratoRow, partes: ParteRow[]): Contrato {
     instrumentoLicenciamento: row.instrumentoLicenciamento ?? undefined,
     numeroContratoSUseLicenciamento: row.numeroContratoSUseLicenciamento ?? undefined,
     numeroContratoSUse: row.numeroContratoSUse ?? undefined,
-    partes: partes.map((p) => ({
-      pessoaId: p.pessoaId,
-      papel: p.papel as ParteContratoPapel,
+    partes: partes.map((parte) => ({
+      pessoaId: parte.pessoaId,
+      papel: parte.papel as ParteContratoPapel,
     })),
     inicioVigencia: row.inicioVigencia,
     terminoVigencia: row.terminoVigencia,
@@ -175,28 +175,28 @@ function mapContrato(row: ContratoRow, partes: ParteRow[]): Contrato {
 // Tupla ordenada com os valores físicos de um contrato. A ordem casa com a
 // lista de colunas usada no UPSERT e no bulk insert.
 
-function contratoParams(c: z.infer<typeof contratoSchema>): unknown[] {
+function contratoParams(contrato: z.infer<typeof contratoSchema>): unknown[] {
   return [
-    c.id, //                                            @p0  id
-    c.tipoContrato, //                                  @p1  tipo_contrato
-    c.numeroContrato, //                                @p2  numero_contrato
-    c.instrumentoLicenciamento ?? null, //              @p3  instrumento_licenciamento
-    c.numeroContratoSUseLicenciamento ?? null, //       @p4  numero_contrato_suse_licenciamento
-    c.numeroContratoSUse ?? null, //                    @p5  numero_contrato_suse
-    c.inicioVigencia, //                                @p6  inicio_vigencia
-    c.terminoVigencia, //                               @p7  termino_vigencia
-    c.indiceReajusteId ?? null, //                      @p8  indice_reajuste_id
-    c.moedaId, //                                       @p9  moeda_id
-    c.paisOrigemId ?? null, //                          @p10 pais_origem_id
-    c.dataAssinatura, //                                @p11 data_assinatura
-    c.observacoes ?? null, //                           @p12 observacoes
-    c.status, //                                        @p13 status
-    c.financeiroVenda?.percentualSobreVenda ?? null, // @p14 percentual_sobre_venda
-    c.financeiroVenda?.percentualSobreVendaParcial ?? null, // @p15 percentual_sobre_venda_parcial
-    c.financeiroServicos?.percentualSobreReexibicao ?? null, // @p16 percentual_sobre_reexibicao
-    c.financeiroServicos?.percentualSobreReexibicaoParcial ?? null, // @p17 percentual_sobre_reexibicao_parcial
-    new Date(c.criadoEm), //                            @p18 criado_em
-    new Date(c.atualizadoEm), //                        @p19 atualizado_em
+    contrato.id, //                                            @p0  id
+    contrato.tipoContrato, //                                  @p1  tipo_contrato
+    contrato.numeroContrato, //                                @p2  numero_contrato
+    contrato.instrumentoLicenciamento ?? null, //              @p3  instrumento_licenciamento
+    contrato.numeroContratoSUseLicenciamento ?? null, //       @p4  numero_contrato_suse_licenciamento
+    contrato.numeroContratoSUse ?? null, //                    @p5  numero_contrato_suse
+    contrato.inicioVigencia, //                                @p6  inicio_vigencia
+    contrato.terminoVigencia, //                               @p7  termino_vigencia
+    contrato.indiceReajusteId ?? null, //                      @p8  indice_reajuste_id
+    contrato.moedaId, //                                       @p9  moeda_id
+    contrato.paisOrigemId ?? null, //                          @p10 pais_origem_id
+    contrato.dataAssinatura, //                                @p11 data_assinatura
+    contrato.observacoes ?? null, //                           @p12 observacoes
+    contrato.status, //                                        @p13 status
+    contrato.financeiroVenda?.percentualSobreVenda ?? null, // @p14 percentual_sobre_venda
+    contrato.financeiroVenda?.percentualSobreVendaParcial ?? null, // @p15 percentual_sobre_venda_parcial
+    contrato.financeiroServicos?.percentualSobreReexibicao ?? null, // @p16 percentual_sobre_reexibicao
+    contrato.financeiroServicos?.percentualSobreReexibicaoParcial ?? null, // @p17 percentual_sobre_reexibicao_parcial
+    new Date(contrato.criadoEm), //                            @p18 criado_em
+    new Date(contrato.atualizadoEm), //                        @p19 atualizado_em
   ];
 }
 
@@ -346,8 +346,8 @@ const LISTA_CONTRATOS: DefinicaoLista = {
   // string de cada contrato só para testar um LIKE custaria uma subconsulta
   // com FOR XML por linha da tabela.
   buscaCondicoes: [
-    (p) => `exists (SELECT 1 FROM contrato_partes cp JOIN pessoas pe ON pe.id = cp.pessoa_id
-                     WHERE cp.contrato_id = c.id AND lower(pe.nome) like ${p} escape '\\')`,
+    (marcador) => `exists (SELECT 1 FROM contrato_partes cp JOIN pessoas pe ON pe.id = cp.pessoa_id
+                     WHERE cp.contrato_id = c.id AND lower(pe.nome) like ${marcador} escape '\\')`,
   ],
   ordemPadrao: "c.numero_contrato",
   desempate: "c.id",
@@ -369,15 +369,17 @@ const CONTRATO_LINHA_COLS = `c.id, c.tipo_contrato AS tipoContrato, c.numero_con
  * serviços artísticos, a contratada. "RPCI" de 661 pessoas diferentes não são
  * irmãos, e "s/n" não é número (vários contratos diferentes o usam).
  */
-function chaveIrmaoContrato(c: {
+function chaveIrmaoContrato(contrato: {
   tipoContrato: string;
   numeroContrato: string;
   contratadaId: string | null;
 }): string | null {
-  const n = c.numeroContrato.trim().toLowerCase();
-  if (!n || /^s\s*\/?\s*n\.?(º|o)?$/.test(n) || n === "sn" || n === "-") return null;
-  const contratada = c.tipoContrato === "SERVICOS_ARTISTICOS" ? (c.contratadaId ?? "") : "";
-  return `${c.tipoContrato}|${n}|${contratada}`;
+  const numero = contrato.numeroContrato.trim().toLowerCase();
+  if (!numero || /^s\s*\/?\s*n\.?(º|o)?$/.test(numero) || numero === "sn" || numero === "-")
+    return null;
+  const contratada =
+    contrato.tipoContrato === "SERVICOS_ARTISTICOS" ? (contrato.contratadaId ?? "") : "";
+  return `${contrato.tipoContrato}|${numero}|${contratada}`;
 }
 
 export const listContratosPagina = createServerFn({ method: "POST" })
@@ -404,20 +406,20 @@ export const listContratosPagina = createServerFn({ method: "POST" })
         contratadaId: string | null;
       };
       const pagina = await consultarPagina<Linha>(LISTA_CONTRATOS, CONTRATO_LINHA_COLS, data);
-      const rows: ContratoLinha[] = pagina.rows.map((r) => ({
-        id: r.id,
-        tipoContrato: r.tipoContrato,
-        numeroContrato: r.numeroContrato,
-        numeroContratoSUse: r.numeroContratoSUse ?? undefined,
-        numeroContratoSUseLicenciamento: r.numeroContratoSUseLicenciamento ?? undefined,
-        envolvidos: r.envolvidos ?? "",
-        inicioVigencia: r.inicioVigencia,
-        terminoVigencia: r.terminoVigencia,
-        dataAssinatura: r.dataAssinatura,
-        moedaCodigo: r.moedaCodigo ?? "",
-        paisNome: r.paisNome ?? "",
-        status: r.status,
-        criadoEm: r.criadoEm.toISOString(),
+      const rows: ContratoLinha[] = pagina.rows.map((linha) => ({
+        id: linha.id,
+        tipoContrato: linha.tipoContrato,
+        numeroContrato: linha.numeroContrato,
+        numeroContratoSUse: linha.numeroContratoSUse ?? undefined,
+        numeroContratoSUseLicenciamento: linha.numeroContratoSUseLicenciamento ?? undefined,
+        envolvidos: linha.envolvidos ?? "",
+        inicioVigencia: linha.inicioVigencia,
+        terminoVigencia: linha.terminoVigencia,
+        dataAssinatura: linha.dataAssinatura,
+        moedaCodigo: linha.moedaCodigo ?? "",
+        paisNome: linha.paisNome ?? "",
+        status: linha.status,
+        criadoEm: linha.criadoEm.toISOString(),
       }));
 
       // Irmãos: só os números da página são procurados; o agrupamento final é
@@ -425,8 +427,8 @@ export const listContratosPagina = createServerFn({ method: "POST" })
       const numeros = [
         ...new Set(
           pagina.rows
-            .filter((r) => chaveIrmaoContrato(r))
-            .map((r) => r.numeroContrato.trim().toLowerCase()),
+            .filter((linha) => chaveIrmaoContrato(linha))
+            .map((linha) => linha.numeroContrato.trim().toLowerCase()),
         ),
       ];
       const irmaos: Record<string, IrmaoContrato[]> = {};
@@ -456,19 +458,22 @@ export const listContratosPagina = createServerFn({ method: "POST" })
           bag.params,
         );
         const grupos = agruparIrmaos(
-          candidatos.map((c) => ({ ...c, criadoEm: c.criadoEm.toISOString() })),
+          candidatos.map((candidato) => ({
+            ...candidato,
+            criadoEm: candidato.criadoEm.toISOString(),
+          })),
           chaveIrmaoContrato,
         );
-        for (const r of rows) {
-          const g = grupos.get(r.id);
-          if (g)
-            irmaos[r.id] = g.map((c) => ({
-              id: c.id,
-              criadoEm: c.criadoEm,
-              dataAssinatura: c.dataAssinatura,
-              numeroContratoSUse: c.numeroContratoSUse ?? undefined,
-              numeroContratoSUseLicenciamento: c.numeroContratoSUseLicenciamento ?? undefined,
-              contratadaNome: c.contratadaNome ?? undefined,
+        for (const linha of rows) {
+          const grupo = grupos.get(linha.id);
+          if (grupo)
+            irmaos[linha.id] = grupo.map((irmao) => ({
+              id: irmao.id,
+              criadoEm: irmao.criadoEm,
+              dataAssinatura: irmao.dataAssinatura,
+              numeroContratoSUse: irmao.numeroContratoSUse ?? undefined,
+              numeroContratoSUseLicenciamento: irmao.numeroContratoSUseLicenciamento ?? undefined,
+              contratadaNome: irmao.contratadaNome ?? undefined,
             }));
         }
       }
@@ -522,7 +527,7 @@ export const searchContratos = createServerFn({ method: "GET" })
         ORDER BY numero_contrato`,
       params,
     );
-    return rows.map((r) => ({ value: r.id, label: r.numero }));
+    return rows.map((linha) => ({ value: linha.id, label: linha.numero }));
   });
 
 /**
@@ -542,8 +547,11 @@ export const contratoPartesPF = createServerFn({ method: "GET" })
       [data.contratoId],
     );
     return rows
-      .filter((r) => r.tipoCadastro === "PF_BRASILEIRA" || r.tipoCadastro === "PF_ESTRANGEIRA")
-      .map((r) => ({ value: r.pessoaId, label: r.nome }));
+      .filter(
+        (linha) =>
+          linha.tipoCadastro === "PF_BRASILEIRA" || linha.tipoCadastro === "PF_ESTRANGEIRA",
+      )
+      .map((linha) => ({ value: linha.pessoaId, label: linha.nome }));
   });
 
 /**
@@ -572,8 +580,11 @@ export const contratoPartesPFBatch = createServerFn({ method: "POST" })
       ids,
     );
     return rows
-      .filter((r) => r.tipoCadastro === "PF_BRASILEIRA" || r.tipoCadastro === "PF_ESTRANGEIRA")
-      .map((r) => ({ contratoId: r.contratoId, value: r.pessoaId, label: r.nome }));
+      .filter(
+        (linha) =>
+          linha.tipoCadastro === "PF_BRASILEIRA" || linha.tipoCadastro === "PF_ESTRANGEIRA",
+      )
+      .map((linha) => ({ contratoId: linha.contratoId, value: linha.pessoaId, label: linha.nome }));
   });
 
 /** Resolve rótulos de vários contratos por id (para exibir seleções já gravadas). */
@@ -587,7 +598,7 @@ export const contratosByIds = createServerFn({ method: "POST" })
       `SELECT id, numero_contrato AS numero FROM contratos WHERE id IN (${placeholders})`,
       data.ids,
     );
-    return rows.map((r) => ({ value: r.id, label: r.numero }));
+    return rows.map((linha) => ({ value: linha.id, label: linha.numero }));
   });
 
 /**
@@ -633,7 +644,7 @@ export const updateContratoFields = createServerFn({ method: "POST" })
     // Só quando o campo entra no cálculo: trocar a vigência ou o status não
     // custa um recálculo de todos os conexos do contrato.
     const { COLUNAS_DE_CONTRATO_NO_CALCULO } = await import("@/lib/conexos/insumos-rf007");
-    if (colunas.some((c) => COLUNAS_DE_CONTRATO_NO_CALCULO.has(c))) {
+    if (colunas.some((coluna) => COLUNAS_DE_CONTRATO_NO_CALCULO.has(coluna))) {
       const { recalcularConexos } = await import("@/lib/conexos/recalculo");
       await recalcularConexos({ tipo: "contrato", contratoId: data.id });
     }
@@ -662,7 +673,7 @@ export const upsertContrato = createServerFn({ method: "POST" })
   .validator(contratoSchema)
   .handler(async ({ data }) => {
     await exigirInclusaoOuAlteracao("contratos", data.id, "contratos.incluir", "contratos.alterar");
-    const v = contratoParams(data);
+    const valores = contratoParams(data);
     await withTransaction(async (tx) => {
       // Upsert por id: atualiza colunas mutáveis (preserva criado_em); se nenhuma
       // linha foi afetada, insere.
@@ -689,16 +700,16 @@ export const upsertContrato = createServerFn({ method: "POST" })
            VALUES
              (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11, @p12,
               @p13, @p14, @p15, @p16, @p17, @p18, @p19);`,
-        v,
+        valores,
       );
       // Substitui as partes do contrato (mesma lógica do original: apaga e reinsere).
       await tx.execute(`DELETE FROM contrato_partes WHERE contrato_id = @p0`, [data.id]);
       if (data.partes.length > 0) {
         const params: unknown[] = [];
         const valuesSql = data.partes
-          .map((p, i) => {
+          .map((parte, i) => {
             const base = params.length;
-            params.push(`cp-${data.id}-${i}`, data.id, p.pessoaId, p.papel);
+            params.push(`cp-${data.id}-${i}`, data.id, parte.pessoaId, parte.papel);
             return `(@p${base}, @p${base + 1}, @p${base + 2}, @p${base + 3})`;
           })
           .join(", ");
@@ -733,8 +744,11 @@ export const bulkInsertContratos = createServerFn({ method: "POST" })
     const contratoRows = data.map(contratoParams);
     await bulkInsertRows("contratos", CONTRATO_BULK, contratoRows);
 
-    const parteRows = data.flatMap((c) =>
-      c.partes.map((p, i) => [`cp-${c.id}-${i}`, c.id, p.pessoaId, p.papel] as unknown[]),
+    const parteRows = data.flatMap((contrato) =>
+      contrato.partes.map(
+        (parte, i) =>
+          [`cp-${contrato.id}-${i}`, contrato.id, parte.pessoaId, parte.papel] as unknown[],
+      ),
     );
     await bulkInsertRows("contrato_partes", PARTE_BULK, parteRows);
   });

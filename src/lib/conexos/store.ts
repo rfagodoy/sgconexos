@@ -22,10 +22,10 @@ import {
  */
 function origemDespesaIdPorTermo(termo: string): string | undefined {
   const itens = origemDespesaStore.list();
-  const norm = (s: string) => s.toLowerCase();
-  const exato = itens.find((o) => norm(o.nome) === termo);
+  const norm = (texto: string) => texto.toLowerCase();
+  const exato = itens.find((item) => norm(item.nome) === termo);
   if (exato) return exato.id;
-  return itens.find((o) => norm(o.nome).includes(termo))?.id;
+  return itens.find((item) => norm(item.nome).includes(termo))?.id;
 }
 
 // ─── Estado em memória (apenas auditoria; conexos são server-side/paginados) ───
@@ -35,7 +35,7 @@ let auditInitialized = false;
 const listeners = new Set<() => void>();
 
 function emit() {
-  listeners.forEach((l) => l());
+  listeners.forEach((ouvinte) => ouvinte());
 }
 function subscribe(cb: () => void) {
   listeners.add(cb);
@@ -102,8 +102,8 @@ async function reserveIds(count: number): Promise<string[]> {
 
 // ─── Utilitários ───────────────────────────────────────────────────────────────
 
-const uid = (p: string) =>
-  `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+const uid = (prefixo: string) =>
+  `${prefixo}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
 // ─── Mutações (server-first: recebem os dados por parâmetro e persistem) ───────
 
@@ -114,10 +114,10 @@ const uid = (p: string) =>
  * 1.234.567,1234567891 viraria 1.234.567,1234567892. Campo que foi mudado
  * (estorno, rateio) já não bate com o texto e segue como número: é conta.
  */
-function comValoresExatos(c: Conexo): Conexo {
-  const exatos = c._exatos;
-  if (!exatos) return c;
-  const out: Record<string, unknown> = { ...c };
+function comValoresExatos(conexo: Conexo): Conexo {
+  const exatos = conexo._exatos;
+  if (!exatos) return conexo;
+  const out: Record<string, unknown> = { ...conexo };
   delete out._exatos;
   for (const [campo, texto] of Object.entries(exatos)) {
     if (typeof out[campo] === "number" && Number(texto) === out[campo]) out[campo] = texto;
@@ -134,7 +134,7 @@ const CAMPOS_USUARIO_NAO_COPIADOS = ["id_data_de_solicitacao", "id_numero_ap"];
 function semCamposNaoCopiados(cf: Conexo["customFields"]): Conexo["customFields"] {
   if (!cf) return cf;
   const out = { ...cf };
-  for (const k of CAMPOS_USUARIO_NAO_COPIADOS) delete out[k];
+  for (const campo of CAMPOS_USUARIO_NAO_COPIADOS) delete out[campo];
   return out;
 }
 
@@ -173,7 +173,7 @@ export async function duplicarConexos(originais: Conexo[]): Promise<Conexo[]> {
     produtoId: novos[0].produtoId,
     origem: novos[0].origem,
     quantidade: novos.length,
-    detalhes: `Cópia de ${novos.length} conexo(s) — novos IDs: ${novos.map((n) => n.id).join(", ")}`,
+    detalhes: `Cópia de ${novos.length} conexo(s) — novos IDs: ${novos.map((novo) => novo.id).join(", ")}`,
     criadoEm: now,
     tipo: "GERACAO",
   });
@@ -182,7 +182,8 @@ export async function duplicarConexos(originais: Conexo[]): Promise<Conexo[]> {
 
 export async function gerarEstorno(original: Conexo, motivo?: string): Promise<Conexo> {
   // Estorno troca o SINAL — sem conta, sobre o texto exato quando há.
-  const inv = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) ? -n : n);
+  const inv = (numero: number | undefined) =>
+    typeof numero === "number" && Number.isFinite(numero) ? -numero : numero;
   const exatosEstorno: Record<string, string> = { ...(original._exatos ?? {}) };
   const [id] = await reserveIds(1);
   const now = new Date().toISOString();
@@ -249,17 +250,17 @@ export async function gerarRateioHerdeiros(
   conexoId: string,
   herdeiros: Array<{ pessoaId: string; percentual: number }>,
 ): Promise<string[]> {
-  const r = await gerarRateioHerdeirosServidor({ data: { conexoId, herdeiros } });
+  const resultado = await gerarRateioHerdeirosServidor({ data: { conexoId, herdeiros } });
   pushAudit({
     id: uid("au"),
-    produtoId: r.produtoId,
-    origem: r.origem,
-    quantidade: r.ids.length,
-    detalhes: `Rateio do conexo ${conexoId} para ${r.ids.length} herdeiro(s) — novos IDs: ${r.ids.join(", ")}`,
+    produtoId: resultado.produtoId,
+    origem: resultado.origem,
+    quantidade: resultado.ids.length,
+    detalhes: `Rateio do conexo ${conexoId} para ${resultado.ids.length} herdeiro(s) — novos IDs: ${resultado.ids.join(", ")}`,
     criadoEm: new Date().toISOString(),
     tipo: "COMPLEMENTO",
   });
-  return r.ids;
+  return resultado.ids;
 }
 
 /**
@@ -280,18 +281,18 @@ export async function deleteConexos(
   targets: Conexo[],
 ): Promise<{ lote: string; excluidos: string[] }> {
   if (!targets.length) return { lote: "", excluidos: [] };
-  const ids = targets.map((t) => t.id);
-  const r = await deleteConexosByIds({ data: { ids } });
+  const ids = targets.map((alvo) => alvo.id);
+  const resultado = await deleteConexosByIds({ data: { ids } });
   pushAudit({
     id: uid("au"),
     produtoId: targets[0].produtoId,
     origem: targets[0].origem,
-    quantidade: r.excluidos.length,
-    detalhes: `${r.excluidos.length} conexo(s) excluído(s). IDs: ${r.excluidos.join(", ")}`,
+    quantidade: resultado.excluidos.length,
+    detalhes: `${resultado.excluidos.length} conexo(s) excluído(s). IDs: ${resultado.excluidos.join(", ")}`,
     criadoEm: new Date().toISOString(),
     tipo: "ATUALIZACAO",
   });
-  return r;
+  return resultado;
 }
 
 /** Registra na Auditoria o que o Ctrl+Z/Ctrl+Y fez com linhas inteiras (1.1.11). */
@@ -318,18 +319,18 @@ export async function gerarConexosVenda(
   meta?: { usuario?: string; usuarioNome?: string },
 ): Promise<{ criados: number; audit: ConexoAudit }> {
   const now = new Date().toISOString();
-  const primeiroLicVenda = produto.licenciamentos.find((l) => l.contratoId);
+  const primeiroLicVenda = produto.licenciamentos.find((licenciamento) => licenciamento.contratoId);
   const origemDespesaVendaId = origemDespesaIdPorTermo("venda");
   const ids = await reserveIds(produto.elenco.length);
 
-  const novos: Conexo[] = produto.elenco.map((e, i) => ({
+  const novos: Conexo[] = produto.elenco.map((item, i) => ({
     id: ids[i],
     produtoId: produto.id,
-    contratoId: e.contratoId,
-    elencoItemId: e.id,
-    pessoaId: e.pessoaId,
-    funcaoId: e.funcaoId,
-    papel: e.papel,
+    contratoId: item.contratoId,
+    elencoItemId: item.id,
+    pessoaId: item.pessoaId,
+    funcaoId: item.funcaoId,
+    papel: item.papel,
     origem: "VENDA",
     origemDespesaId: origemDespesaVendaId,
     licenciamentoId: primeiroLicVenda?.id,
@@ -369,24 +370,24 @@ export async function gerarConexosReexibicao(
   meta?: { usuario?: string; usuarioNome?: string },
 ): Promise<{ criados: number; audit: ConexoAudit }> {
   const reexibicoes = reexibicaoId
-    ? produto.reexibicoes.filter((r) => r.id === reexibicaoId)
+    ? produto.reexibicoes.filter((reexibicao) => reexibicao.id === reexibicaoId)
     : produto.reexibicoes;
 
   const now = new Date().toISOString();
   const origemDespesaReexibicaoId = origemDespesaIdPorTermo("reexib");
   const ids = await reserveIds(reexibicoes.length * produto.elenco.length);
   const novos: Conexo[] = [];
-  let k = 0;
+  let proximo = 0;
   for (const rx of reexibicoes) {
-    for (const e of produto.elenco) {
+    for (const item of produto.elenco) {
       novos.push({
-        id: ids[k++],
+        id: ids[proximo++],
         produtoId: produto.id,
-        contratoId: e.contratoId,
-        elencoItemId: e.id,
-        pessoaId: e.pessoaId,
-        funcaoId: e.funcaoId,
-        papel: e.papel,
+        contratoId: item.contratoId,
+        elencoItemId: item.id,
+        pessoaId: item.pessoaId,
+        funcaoId: item.funcaoId,
+        papel: item.papel,
         origem: "REEXIBICAO",
         origemDespesaId: origemDespesaReexibicaoId,
         reexibicaoId: rx.id,

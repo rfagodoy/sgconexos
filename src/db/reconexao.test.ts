@@ -17,8 +17,8 @@ const quedaNoMeio = () =>
 
 /** Relógio de mentira: dormir só avança o tempo. */
 function relogio() {
-  let t = 0;
-  return { agora: () => t, dormir: async (ms: number) => void (t += ms) };
+  let tempo = 0;
+  return { agora: () => tempo, dormir: async (ms: number) => void (tempo += ms) };
 }
 
 describe("falhaDeConexao", () => {
@@ -32,46 +32,46 @@ describe("falhaDeConexao", () => {
 
 describe("tentarComReconexao", () => {
   it("espera o banco voltar e segue", async () => {
-    const r = relogio();
+    const rel = relogio();
     const fn = vi
       .fn()
       .mockRejectedValueOnce(semConexao())
       .mockRejectedValueOnce(semConexao())
       .mockResolvedValue(42);
-    await expect(tentarComReconexao(fn, 60_000, r.dormir, r.agora)).resolves.toBe(42);
+    await expect(tentarComReconexao(fn, 60_000, rel.dormir, rel.agora)).resolves.toBe(42);
     expect(fn).toHaveBeenCalledTimes(3);
-    expect(r.agora()).toBe(1000 + 2000);
+    expect(rel.agora()).toBe(1000 + 2000);
   });
 
   it("não repete a queda no meio de uma instrução", async () => {
-    const r = relogio();
+    const rel = relogio();
     const fn = vi.fn().mockRejectedValue(quedaNoMeio());
-    await expect(tentarComReconexao(fn, 60_000, r.dormir, r.agora)).rejects.toThrow(
+    await expect(tentarComReconexao(fn, 60_000, rel.dormir, rel.agora)).rejects.toThrow(
       "Connection lost",
     );
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
   it("desiste quando a paciência acaba", async () => {
-    const r = relogio();
+    const rel = relogio();
     const fn = vi.fn().mockRejectedValue(semConexao());
-    await expect(tentarComReconexao(fn, 10_000, r.dormir, r.agora)).rejects.toThrow(
+    await expect(tentarComReconexao(fn, 10_000, rel.dormir, rel.agora)).rejects.toThrow(
       "Failed to connect",
     );
     // Esperas de 1 s, 2 s e 4 s cabem em 10 s; a de 8 s não.
     expect(fn).toHaveBeenCalledTimes(4);
-    expect(r.agora()).toBeLessThanOrEqual(10_000);
+    expect(rel.agora()).toBeLessThanOrEqual(10_000);
   });
 
   it("a espera entre tentativas não passa de 30 s", async () => {
-    const r = relogio();
+    const rel = relogio();
     const esperas: number[] = [];
     const dormir = async (ms: number) => {
       esperas.push(ms);
-      await r.dormir(ms);
+      await rel.dormir(ms);
     };
     const fn = vi.fn().mockRejectedValue(semConexao());
-    await expect(tentarComReconexao(fn, 5 * 60_000, dormir, r.agora)).rejects.toThrow();
+    await expect(tentarComReconexao(fn, 5 * 60_000, dormir, rel.agora)).rejects.toThrow();
     expect(Math.max(...esperas)).toBe(30_000);
   });
 });

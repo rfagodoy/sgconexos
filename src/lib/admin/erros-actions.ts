@@ -125,17 +125,20 @@ export const listarErrosSistema = createServerFn({ method: "POST" })
         erro: { ocorrencias: 0, grupos: 0 },
         alerta: { ocorrencias: 0, grupos: 0 },
       };
-      for (const c of contagens)
-        contagem[c.nivel] = { ocorrencias: Number(c.ocorrencias), grupos: Number(c.grupos) };
+      for (const linha of contagens)
+        contagem[linha.nivel] = {
+          ocorrencias: Number(linha.ocorrencias),
+          grupos: Number(linha.grupos),
+        };
       return {
         contagem,
-        grupos: linhas.map((l) => ({
-          ...l,
-          id: String(l.id),
-          vezes: Number(l.vezes),
-          usuarios: Number(l.usuarios),
-          primeira: new Date(l.primeira).toISOString(),
-          ultima: new Date(l.ultima).toISOString(),
+        grupos: linhas.map((linha) => ({
+          ...linha,
+          id: String(linha.id),
+          vezes: Number(linha.vezes),
+          usuarios: Number(linha.usuarios),
+          primeira: new Date(linha.primeira).toISOString(),
+          ultima: new Date(linha.ultima).toISOString(),
         })),
       };
     },
@@ -166,9 +169,9 @@ export const listarOcorrenciasErro = createServerFn({ method: "POST" })
         order by quando desc, id desc`,
       [data.dias, data.nivel, data.origem, data.mensagem],
     );
-    return linhas.map((l) => ({
-      ...l,
-      id: String(l.id),
-      quando: new Date(l.quando).toISOString(),
+    return linhas.map((linha) => ({
+      ...linha,
+      id: String(linha.id),
+      quando: new Date(linha.quando).toISOString(),
     }));
   });

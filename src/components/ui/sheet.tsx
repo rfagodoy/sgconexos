@@ -64,9 +64,9 @@ const SheetContent = React.forwardRef<
     <SheetPrimitive.Content
       ref={ref}
       // Fechar um aviso não fecha o painel. Ver `eventoEmAviso`.
-      onInteractOutside={(e) => {
-        if (eventoEmAviso(e)) e.preventDefault();
-        onInteractOutside?.(e);
+      onInteractOutside={(event) => {
+        if (eventoEmAviso(event)) event.preventDefault();
+        onInteractOutside?.(event);
       }}
       className={cn(sheetVariants({ side }), className)}
       {...props}

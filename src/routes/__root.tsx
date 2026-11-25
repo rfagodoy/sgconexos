@@ -133,7 +133,7 @@ const LEGACY_LS_KEYS = [
 ];
 
 if (typeof window !== "undefined") {
-  LEGACY_LS_KEYS.forEach((k) => window.localStorage.removeItem(k));
+  LEGACY_LS_KEYS.forEach((chave) => window.localStorage.removeItem(chave));
 }
 
 function RootComponent() {

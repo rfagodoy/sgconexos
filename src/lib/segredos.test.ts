@@ -15,10 +15,10 @@ describe("segredos cifrados no banco (1.4.23)", () => {
   });
 
   it("cifra e abre, inclusive com acentos", () => {
-    const c = proteger("Sênha~do-SMTP!çã 123");
-    expect(estaCifrado(c)).toBe(true);
-    expect(c).not.toContain("SMTP");
-    expect(revelar(c)).toBe("Sênha~do-SMTP!çã 123");
+    const cifrado = proteger("Sênha~do-SMTP!çã 123");
+    expect(estaCifrado(cifrado)).toBe(true);
+    expect(cifrado).not.toContain("SMTP");
+    expect(revelar(cifrado)).toBe("Sênha~do-SMTP!çã 123");
   });
 
   it("o mesmo valor cifrado duas vezes sai diferente (IV novo a cada vez)", () => {
@@ -26,8 +26,8 @@ describe("segredos cifrados no banco (1.4.23)", () => {
   });
 
   it("não cifra duas vezes nem o vazio", () => {
-    const c = proteger("segredo");
-    expect(proteger(c)).toBe(c);
+    const cifrado = proteger("segredo");
+    expect(proteger(cifrado)).toBe(cifrado);
     expect(proteger("")).toBe("");
     expect(revelar("")).toBe("");
     expect(revelar(null)).toBe("");
@@ -38,12 +38,12 @@ describe("segredos cifrados no banco (1.4.23)", () => {
   });
 
   it("sem chave nada é cifrado, e o que já está cifrado vira vazio com aviso", () => {
-    const c = proteger("segredo");
+    const cifrado = proteger("segredo");
     delete process.env.SG_CHAVE_SEGREDOS;
     expect(haChaveDeSegredos()).toBe(false);
     expect(proteger("segredo")).toBe("segredo");
     const aviso = vi.fn();
-    expect(revelar(c, aviso)).toBe("");
+    expect(revelar(cifrado, aviso)).toBe("");
     expect(aviso).toHaveBeenCalledOnce();
   });
 
@@ -54,16 +54,16 @@ describe("segredos cifrados no banco (1.4.23)", () => {
   });
 
   it("com outra chave o valor não abre: vazio e aviso, sem lançar", () => {
-    const c = proteger("segredo");
+    const cifrado = proteger("segredo");
     process.env.SG_CHAVE_SEGREDOS = CHAVE_B;
     const aviso = vi.fn();
-    expect(revelar(c, aviso)).toBe("");
+    expect(revelar(cifrado, aviso)).toBe("");
     expect(aviso).toHaveBeenCalledOnce();
   });
 
   it("valor cifrado adulterado não abre", () => {
-    const c = proteger("segredo");
-    const adulterado = c.slice(0, -4) + (c.endsWith("AAAA") ? "BBBB" : "AAAA");
+    const cifrado = proteger("segredo");
+    const adulterado = cifrado.slice(0, -4) + (cifrado.endsWith("AAAA") ? "BBBB" : "AAAA");
     expect(revelar(adulterado)).toBe("");
   });
 });

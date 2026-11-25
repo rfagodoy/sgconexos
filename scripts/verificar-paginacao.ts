@@ -71,9 +71,9 @@ const diferido = (ordem: string, off: number) =>
 
 const medir = async (sql: string) => {
   await query(sql);
-  const t = Date.now();
+  const inicio = Date.now();
   for (let i = 0; i < 3; i++) await query(sql);
-  return (Date.now() - t) / 3 / 1000;
+  return (Date.now() - inicio) / 3 / 1000;
 };
 
 // Ordenações que o caminho rápido aceita: só colunas cruas de `conexos`.
@@ -93,13 +93,13 @@ console.log(`${total.toLocaleString("pt-BR")} conexos, páginas de ${TAM}\n`);
 for (const [nome, ordem] of ORDENS) {
   console.log(`ORDEM: ${nome}`);
   for (const off of [0, 1, 25_000, 100_000, Math.max(total - TAM, 0)]) {
-    const a = await query<Record<string, unknown>>(direto(ordem, off));
-    const b = await query<Record<string, unknown>>(diferido(ordem, off));
-    const mesmas = JSON.stringify(a) === JSON.stringify(b);
+    const linhasDireto = await query<Record<string, unknown>>(direto(ordem, off));
+    const linhasDiferido = await query<Record<string, unknown>>(diferido(ordem, off));
+    const mesmas = JSON.stringify(linhasDireto) === JSON.stringify(linhasDiferido);
     diga(
       mesmas,
-      `offset ${off.toLocaleString("pt-BR")}: ${a.length} linha(s) idênticas`,
-      `direto=${a.map((r) => r.id).join(",")} x diferido=${b.map((r) => r.id).join(",")}`,
+      `offset ${off.toLocaleString("pt-BR")}: ${linhasDireto.length} linha(s) idênticas`,
+      `direto=${linhasDireto.map((linha) => linha.id).join(",")} x diferido=${linhasDiferido.map((linha) => linha.id).join(",")}`,
     );
   }
   console.log("");
@@ -107,12 +107,12 @@ for (const [nome, ordem] of ORDENS) {
 
 console.log("TEMPOS (ordem padrão)");
 for (const off of [0, 25_000, 100_000, Math.max(total - TAM, 0)]) {
-  const d = await medir(direto(ORDENS[0][1], off));
-  const f = await medir(diferido(ORDENS[0][1], off));
-  const ganho = d / f;
+  const tempoDireto = await medir(direto(ORDENS[0][1], off));
+  const tempoDiferido = await medir(diferido(ORDENS[0][1], off));
+  const ganho = tempoDireto / tempoDiferido;
   console.log(
     `  offset ${String(off.toLocaleString("pt-BR")).padStart(9)}   ` +
-      `direto ${d.toFixed(3)}s   diferido ${f.toFixed(3)}s   ${ganho.toFixed(0)}x`,
+      `direto ${tempoDireto.toFixed(3)}s   diferido ${tempoDiferido.toFixed(3)}s   ${ganho.toFixed(0)}x`,
   );
 }
 

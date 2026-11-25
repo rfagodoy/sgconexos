@@ -36,18 +36,20 @@ describe("colunas", () => {
 
 describe("estilos", () => {
   it("a célula corrigida mantém o formato do original e ganha a cor", () => {
-    const e = new EstilosCorrecao(ESTILOS);
-    const i = e.estilo(1, "funcao");
-    expect(e.estilo(1, "funcao")).toBe(i);
-    const xml = e.paraXml();
-    const xfs = [...xml.matchAll(/<xf\b[^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g)].map((m) => m[0]);
+    const estilos = new EstilosCorrecao(ESTILOS);
+    const i = estilos.estilo(1, "funcao");
+    expect(estilos.estilo(1, "funcao")).toBe(i);
+    const xml = estilos.paraXml();
+    const xfs = [...xml.matchAll(/<xf\b[^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g)].map(
+      (encontrado) => encontrado[0],
+    );
     expect(xml).toMatch(new RegExp(`<cellXfs count="${xfs.length}"`));
     const clone = xfs[i];
     expect(clone).toContain('numFmtId="164"');
     expect(clone).toContain('applyFill="1"');
     expect(clone).toContain('<alignment horizontal="right"/>');
     const fill = Number(/fillId="(\d+)"/.exec(clone)![1]);
-    const fills = [...xml.matchAll(/<fill>[\s\S]*?<\/fill>/g)].map((m) => m[0]);
+    const fills = [...xml.matchAll(/<fill>[\s\S]*?<\/fill>/g)].map((encontrado) => encontrado[0]);
     expect(fills[fill]).toContain("FFFFE699");
   });
 });
@@ -58,52 +60,61 @@ describe("linha", () => {
   );
 
   it("troca a célula de texto compartilhado por texto inline, com o estilo colorido", () => {
-    const e = new EstilosCorrecao(ESTILOS);
+    const estilos = new EstilosCorrecao(ESTILOS);
     const linha =
       '<row r="5" spans="1:44"><c r="A5"><v>47295</v></c><c r="D5" t="s"><v>1</v></c><c r="X5" s="1" t="s"><v>0</v></c></row>';
     const { xml, antes } = reescreverLinha(
       linha,
       5,
       [{ coluna: 24, valor: "Direção - Base Elenco", cor: "funcao" }],
-      e,
+      estilos,
     );
     expect(textoDaCelula(antes.get(24), ss)).toBe("Diretor");
-    const x = celulasDaLinha(xml).find((c) => c.coluna === 24)!;
-    expect(x.atributos).toContain('t="inlineStr"');
-    expect(textoDaCelula(x, ss)).toBe("Direção - Base Elenco");
+    const celula = celulasDaLinha(xml).find((celula) => celula.coluna === 24)!;
+    expect(celula.atributos).toContain('t="inlineStr"');
+    expect(textoDaCelula(celula, ss)).toBe("Direção - Base Elenco");
     expect(
       textoDaCelula(
-        celulasDaLinha(xml).find((c) => c.coluna === 4),
+        celulasDaLinha(xml).find((celula) => celula.coluna === 4),
         ss,
       ),
     ).toBe("Os Dez Mandamentos");
   });
 
   it("cria a célula vazia na posição certa", () => {
-    const e = new EstilosCorrecao(ESTILOS);
+    const estilos = new EstilosCorrecao(ESTILOS);
     const linha = '<row r="7"><c r="A7"><v>1</v></c><c r="AW7"><v>9473.76</v></c></row>';
-    const { xml } = reescreverLinha(linha, 7, [{ coluna: 44, valor: "s/n", cor: "contrato" }], e);
-    expect(celulasDaLinha(xml).map((c) => letraColuna(c.coluna))).toEqual(["A", "AR", "AW"]);
+    const { xml } = reescreverLinha(
+      linha,
+      7,
+      [{ coluna: 44, valor: "s/n", cor: "contrato" }],
+      estilos,
+    );
+    expect(celulasDaLinha(xml).map((celula) => letraColuna(celula.coluna))).toEqual([
+      "A",
+      "AR",
+      "AW",
+    ]);
   });
 
   it("número entra como número", () => {
-    const e = new EstilosCorrecao(ESTILOS);
+    const estilos = new EstilosCorrecao(ESTILOS);
     const { xml } = reescreverLinha(
       '<row r="3"><c r="B3"><v>1</v></c></row>',
       3,
       [{ coluna: 2, valor: 2.5, cor: "insumo" }],
-      e,
+      estilos,
     );
     expect(xml).toMatch(/<c r="B3" s="\d+"><v>2.5<\/v><\/c>/);
   });
 
   it("no cabeçalho só pinta, sem mudar o conteúdo", () => {
-    const e = new EstilosCorrecao(ESTILOS);
+    const estilos = new EstilosCorrecao(ESTILOS);
     const { xml } = reescreverLinha(
       '<row r="2"><c r="X2" s="1" t="s"><v>0</v></c></row>',
       2,
       [{ coluna: 24, valor: null, cor: "funcao" }],
-      e,
+      estilos,
     );
     expect(xml).toMatch(/<c r="X2" t="s" s="\d+"><v>0<\/v><\/c>/);
   });

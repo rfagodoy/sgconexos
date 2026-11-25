@@ -119,13 +119,13 @@ export interface Analise {
 }
 
 const EXEMPLOS = 8;
-const fmt = (n: number) => n.toLocaleString("pt-BR");
+const fmt = (numero: number) => numero.toLocaleString("pt-BR");
 
 /** Célula com número de série do Excel ("44105") aparece como data. */
-function mostrarBruto(tipo: string, v: string): string {
-  if (tipo !== "data") return v;
-  const iso = parseDateISO(v.trim());
-  return iso ? iso.split("-").reverse().join("/") : v;
+function mostrarBruto(tipo: string, valor: string): string {
+  if (tipo !== "data") return valor;
+  const iso = parseDateISO(valor.trim());
+  return iso ? iso.split("-").reverse().join("/") : valor;
 }
 
 class Marcador {
@@ -133,14 +133,14 @@ class Marcador {
   constructor(readonly ativo: boolean) {}
   marcar(linha: number, campos: string[], item: string, problema: string, fazer: string) {
     if (!this.ativo) return;
-    let m = this.porLinha.get(linha);
-    if (!m) {
-      m = { campos: new Set(), problemas: [] };
-      this.porLinha.set(linha, m);
+    let marcada = this.porLinha.get(linha);
+    if (!marcada) {
+      marcada = { campos: new Set(), problemas: [] };
+      this.porLinha.set(linha, marcada);
     }
-    for (const c of campos) m.campos.add(c);
-    if (!m.problemas.some((p) => p.problema === problema))
-      m.problemas.push({ item, problema, fazer });
+    for (const campo of campos) marcada.campos.add(campo);
+    if (!marcada.problemas.some((anterior) => anterior.problema === problema))
+      marcada.problemas.push({ item, problema, fazer });
   }
 }
 
@@ -185,11 +185,11 @@ async function combinacoesDosCadastros(
     `${sqlDaChave(cad)} as k${ci}`,
     `${sqlDoNome(cad)} as nome${ci}`,
     `${sqlDaAssinatura(cad)} as hh${ci}`,
-    ...cad.campos.map((f, i) => `${sqlDoCampo(f)} as c${ci}_${i}`),
+    ...cad.campos.map((campo, i) => `${sqlDoCampo(campo)} as c${ci}_${i}`),
   ]);
   const agrupar = (cad: CadastroCompartilhado, ci: number) => `
     select v.k, min(v.nome) as nome, v.hh, count(*) as n, min(v.linha) as primeira,
-           ${COLUNAS_EXEMPLO.map((e, i) => `min(case when v.rn = ${i + 2} then v.linha end) as ${e}`).join(", ")},
+           ${COLUNAS_EXEMPLO.map((coluna, i) => `min(case when v.rn = ${i + 2} then v.linha end) as ${coluna}`).join(", ")},
            ${cad.campos.map((_, i) => `min(v.c${i}) as c${i}`).join(", ")}
       from (select t.k${ci} as k, t.nome${ci} as nome, t.hh${ci} as hh, t.linha,
                    ${cad.campos.map((_, i) => `t.c${ci}_${i} as c${i}`).join(", ")},
@@ -200,7 +200,7 @@ async function combinacoesDosCadastros(
   const pool = await getPool();
   const req = pool.request();
   req.input("p0", importId);
-  const r = await req.query(`
+  const resultado = await req.query(`
     set nocount on;
     if object_id('tempdb..#combinacoes') is not null drop table #combinacoes;
     select l.linha, ${cols.join(", ")}
@@ -209,7 +209,7 @@ async function combinacoesDosCadastros(
      where l.import_id = @p0 and ${SQL_LINHA_DE_INCLUSAO};
     ${COMPARTILHADOS.map(agrupar).join(" ")}
     drop table #combinacoes;`);
-  const sets = r.recordsets as unknown as Bruta[][];
+  const sets = resultado.recordsets as unknown as Bruta[][];
   return new Map(COMPARTILHADOS.map((cad, ci) => [cad.nome, sets[ci] ?? []]));
 }
 
@@ -224,28 +224,30 @@ async function desdobramentos(
   marcador: Marcador,
 ): Promise<{ itens: Inconsistencia[]; novos: number }> {
   const existentes = new Map<string, Variante<string>[]>();
-  for (const e of await existentesDe(importId, cad)) {
-    const lista = existentes.get(e.chave) ?? [];
-    lista.push({ campos: e.campos, existente: true, dado: e.id });
-    existentes.set(e.chave, lista);
+  for (const existente of await existentesDe(importId, cad)) {
+    const lista = existentes.get(existente.chave) ?? [];
+    lista.push({ campos: existente.campos, existente: true, dado: existente.id });
+    existentes.set(existente.chave, lista);
   }
 
   // O contrato "s/n" não se desdobra: a gravação já o separa por conteúdo.
   const combinacoes: Combinacao[] = brutas
-    .filter((b) => cad.nome === "produto" || !ehPlaceholder((b.nome ?? "").trim()))
-    .map((b) => {
+    .filter((bruta) => cad.nome === "produto" || !ehPlaceholder((bruta.nome ?? "").trim()))
+    .map((bruta) => {
       const bruto: Record<string, string | null> = {};
-      cad.campos.forEach((f, i) => (bruto[f.id] = (b[`c${i}`] as string | null) ?? null));
-      const exemplos = [b.primeira, ...COLUNAS_EXEMPLO.map((e) => b[e])]
-        .filter((x): x is number => x != null)
+      cad.campos.forEach(
+        (campo, i) => (bruto[campo.id] = (bruta[`c${i}`] as string | null) ?? null),
+      );
+      const exemplos = [bruta.primeira, ...COLUNAS_EXEMPLO.map((coluna) => bruta[coluna])]
+        .filter((linha): linha is number => linha != null)
         .map(Number);
       return {
-        k: b.k,
-        nome: (b.nome ?? "").trim(),
-        hh: b.hh,
+        k: bruta.k,
+        nome: (bruta.nome ?? "").trim(),
+        hh: bruta.hh,
         bruto,
-        n: Number(b.n),
-        primeira: Number(b.primeira),
+        n: Number(bruta.n),
+        primeira: Number(bruta.primeira),
         exemplos,
       };
     });
@@ -260,26 +262,26 @@ async function desdobramentos(
   for (const cb of combinacoes) {
     let vs = variantes.get(cb.k);
     if (!vs) {
-      vs = (existentes.get(cb.k) ?? []).map((e, i) => ({
-        campos: { ...e.campos },
+      vs = (existentes.get(cb.k) ?? []).map((existente, i) => ({
+        campos: { ...existente.campos },
         existente: true,
-        dado: { id: e.dado, ordem: i },
+        dado: { id: existente.dado, ordem: i },
       }));
       variantes.set(cb.k, vs);
     }
     const campos = camposDaLinha(cad, cb.bruto as Record<string, string>);
     camposDe.set(cb.hh, campos);
-    let v = varianteDaLinha(vs, campos);
-    if (!v) {
-      v = {
+    let variante = varianteDaLinha(vs, campos);
+    if (!variante) {
+      variante = {
         campos: { ...campos },
         existente: false,
         dado: { id: `novo-${novos}`, ordem: vs.length },
       };
-      vs.push(v);
+      vs.push(variante);
       novos++;
     }
-    destino.set(cb.hh, v);
+    destino.set(cb.hh, variante);
     (porNome.get(cb.k) ?? porNome.set(cb.k, []).get(cb.k)!).push(cb);
   }
 
@@ -290,12 +292,13 @@ async function desdobramentos(
     usadas: Variante<Dado>[];
     existentes: Variante<Dado>[];
   }> = [];
-  for (const [k, combos] of porNome) {
-    const usadas = [...new Set(combos.map((c) => destino.get(c.hh)!))];
-    const existentesDoNome = (variantes.get(k) ?? []).filter((v) => v.existente);
-    const criaAoLadoDeExistente = existentesDoNome.length > 0 && usadas.some((v) => !v.existente);
+  for (const [chave, combos] of porNome) {
+    const usadas = [...new Set(combos.map((combo) => destino.get(combo.hh)!))];
+    const existentesDoNome = (variantes.get(chave) ?? []).filter((variante) => variante.existente);
+    const criaAoLadoDeExistente =
+      existentesDoNome.length > 0 && usadas.some((variante) => !variante.existente);
     if (usadas.length > 1 || criaAoLadoDeExistente)
-      relatar.push({ k, combos, usadas, existentes: existentesDoNome });
+      relatar.push({ k: chave, combos, usadas, existentes: existentesDoNome });
   }
   if (!relatar.length) return { itens: [], novos };
 
@@ -304,8 +307,8 @@ async function desdobramentos(
   // aí vale uma leitura a mais — ela só roda quando alguém pede a planilha.
   const linhasPorHh = new Map<string, number[]>();
   if (marcador.ativo) {
-    const hhs = relatar.flatMap((r) => r.combos.map((c) => c.hh));
-    for (const r of await query<{ hh: string; linha: number }>(
+    const hhs = relatar.flatMap((relato) => relato.combos.map((combo) => combo.hh));
+    for (const registro of await query<{ hh: string; linha: number }>(
       `select x.hh, x.linha
          from (select ${sqlDaAssinatura(cad)} as hh, l.linha
                  from ${FROM_LINHAS}
@@ -314,44 +317,52 @@ async function desdobramentos(
         order by x.linha`,
       [importId, JSON.stringify(hhs)],
     )) {
-      (linhasPorHh.get(r.hh) ?? linhasPorHh.set(r.hh, []).get(r.hh)!).push(r.linha);
+      (linhasPorHh.get(registro.hh) ?? linhasPorHh.set(registro.hh, []).get(registro.hh)!).push(
+        registro.linha,
+      );
     }
   } else {
-    for (const r of relatar) for (const c of r.combos) linhasPorHh.set(c.hh, c.exemplos);
+    for (const relato of relatar)
+      for (const combo of relato.combos) linhasPorHh.set(combo.hh, combo.exemplos);
   }
 
   const artigoNovo = cad.artigo === "a" ? "criadas" : "criados";
   const ele = cad.artigo === "a" ? "ela" : "ele";
   const itens: Inconsistencia[] = [];
-  for (const r of relatar) {
-    const nome = r.combos[0].nome;
+  for (const relato of relatar) {
+    const nome = relato.combos[0].nome;
     // Campos em que as variantes usadas (e as existentes do mesmo nome)
     // realmente discordam — é deles que a frase fala.
-    const comparadas = [...new Set([...r.usadas, ...r.existentes])];
-    const diferentes = cad.campos.filter((f) => {
-      const vals = new Set(comparadas.map((v) => v.campos[f.id]).filter((x) => x !== undefined));
+    const comparadas = [...new Set([...relato.usadas, ...relato.existentes])];
+    const diferentes = cad.campos.filter((campo) => {
+      const vals = new Set(
+        comparadas
+          .map((variante) => variante.campos[campo.id])
+          .filter((valor) => valor !== undefined),
+      );
       return (
-        vals.size > 1 || (vals.size === 1 && comparadas.some((v) => v.campos[f.id] === undefined))
+        vals.size > 1 ||
+        (vals.size === 1 && comparadas.some((variante) => variante.campos[campo.id] === undefined))
       );
     });
-    const rotulos = diferentes.map((f) => f.rotulo);
+    const rotulos = diferentes.map((campo) => campo.rotulo);
     const lista =
       rotulos.length === 1
         ? `"${rotulos[0]}"`
         : rotulos
-            .map((x) => `"${x}"`)
+            .map((rotulo) => `"${rotulo}"`)
             .join(", ")
             .replace(/, ([^,]*)$/, " e $1");
-    const novasAqui = r.usadas.filter((v) => !v.existente).length;
-    const linhasDoNome = r.combos.reduce((s, c) => s + c.n, 0);
+    const novasAqui = relato.usadas.filter((variante) => !variante.existente).length;
+    const linhasDoNome = relato.combos.reduce((soma, combo) => soma + combo.n, 0);
     const Art = cad.artigo.toUpperCase();
 
-    const descricao = (v: Variante<Dado>) =>
+    const descricao = (variante: Variante<Dado>) =>
       diferentes
-        .map((f) => {
-          const val = v.campos[f.id];
-          const txt = val === undefined ? "(vazio)" : mostrar(f.tipo, val);
-          return diferentes.length === 1 ? txt : `${f.rotulo}: ${txt}`;
+        .map((campo) => {
+          const val = variante.campos[campo.id];
+          const txt = val === undefined ? "(vazio)" : mostrar(campo.tipo, val);
+          return diferentes.length === 1 ? txt : `${campo.rotulo}: ${txt}`;
         })
         .join(" · ");
 
@@ -359,21 +370,23 @@ async function desdobramentos(
     const Singular = cad.singular[0].toUpperCase() + cad.singular.slice(1);
     const assunto = `${Singular} "${nome}"`;
     // Quantas linhas da carga ficam com cada cadastro, para a frase da linha.
-    const linhasDaVariante = (v: Variante<Dado>) =>
-      r.combos.filter((c) => destino.get(c.hh) === v).reduce((s, c) => s + c.n, 0);
+    const linhasDaVariante = (variante: Variante<Dado>) =>
+      relato.combos
+        .filter((combo) => destino.get(combo.hh) === variante)
+        .reduce((soma, combo) => soma + combo.n, 0);
     let titulo: string;
     let efeito: string;
     let consequencia: string;
     let fazer: string;
     let problemaBase: string;
-    if (r.usadas.length > 1) {
-      const qtd = r.usadas.length;
+    if (relato.usadas.length > 1) {
+      const qtd = relato.usadas.length;
       titulo =
         diferentes.length === 1
           ? `${Art} ${cad.singular} "${nome}" aparece com ${qtd} valores diferentes de ${lista}`
           : `${Art} ${cad.singular} "${nome}" aparece com valores diferentes em ${lista}`;
       efeito = `${diferentes.length === 1 ? `${qtd} valores de ${lista}` : `valores diferentes em ${lista}`} → ${qtd} ${cad.plural} com o mesmo nome`;
-      const existentesUsadas = r.usadas.filter((v) => v.existente).length;
+      const existentesUsadas = relato.usadas.filter((variante) => variante.existente).length;
       consequencia =
         `Serão ${qtd} ${cad.plural} com esse mesmo nome, ${fem ? "uma" : "um"} para cada combinação de valores` +
         (existentesUsadas
@@ -385,10 +398,10 @@ async function desdobramentos(
         `Se são ${cad.plural} diferentes, não precisa mudar nada: o sistema cria ${qtd}.`;
       problemaBase =
         `${Art} ${cad.singular} "${nome}" aparece com ${qtd} valores diferentes de ${lista}: ` +
-        r.usadas
-          .map((v) => {
-            const n = linhasDaVariante(v);
-            return `${descricao(v)} (${fmt(n)} ${n === 1 ? "linha" : "linhas"})`;
+        relato.usadas
+          .map((variante) => {
+            const qtdLinhas = linhasDaVariante(variante);
+            return `${descricao(variante)} (${fmt(qtdLinhas)} ${qtdLinhas === 1 ? "linha" : "linhas"})`;
           })
           .join(", ")
           .replace(/, ([^,]*)$/, " e $1") +
@@ -397,7 +410,7 @@ async function desdobramentos(
       titulo = `${Art} ${cad.singular} "${nome}" já está cadastrad${cad.artigo} com outro valor de ${lista}`;
       efeito = `já existe com outro valor de ${lista} → ${fem ? "nova" : "novo"} ${cad.singular} com o mesmo nome`;
       consequencia = `O cadastro existente não é alterado. Será ${fem ? "criada outra" : "criado outro"} ${cad.singular} "${nome}" com os valores da planilha, e os conexos desta carga ficam ligados a ${ele}.`;
-      const doSistema = r.existentes.map(descricao).join(" / ");
+      const doSistema = relato.existentes.map(descricao).join(" / ");
       fazer =
         `Se o valor da planilha é o certo, corrija primeiro no cadastro d${cad.artigo} ${cad.singular}. ` +
         `Se deixar assim, o sistema cria ${fem ? "outra" : "outro"} ${cad.singular} "${nome}".`;
@@ -407,30 +420,32 @@ async function desdobramentos(
     // Uma linha da tabela por cadastro resultante; as linhas com a célula
     // vazia, que herdam o valor, aparecem separadas.
     const valores: ValorDoItem[] = [];
-    const ordenadas = [...new Set([...r.existentes, ...r.usadas])].sort(
-      (a, b) => a.dado.ordem - b.dado.ordem,
+    const ordenadas = [...new Set([...relato.existentes, ...relato.usadas])].sort(
+      (varianteA, varianteB) => varianteA.dado.ordem - varianteB.dado.ordem,
     );
-    ordenadas.forEach((v, idx) => {
-      const combos = r.combos.filter((c) => destino.get(c.hh) === v);
+    ordenadas.forEach((variante, idx) => {
+      const combos = relato.combos.filter((combo) => destino.get(combo.hh) === variante);
       // "Herda" = a linha não trazia um valor que o cadastro tem. Se o cadastro
       // também não tem (o sUse vazio do licenciamento 2), não é herança.
-      const herda = (c: Combinacao) =>
+      const herda = (combo: Combinacao) =>
         diferentes.some(
-          (f) => v.campos[f.id] !== undefined && camposDe.get(c.hh)![f.id] === undefined,
+          (campo) =>
+            variante.campos[campo.id] !== undefined &&
+            camposDe.get(combo.hh)![campo.id] === undefined,
         );
-      const cheias = combos.filter((c) => !herda(c));
-      const vazias = combos.filter((c) => !cheias.includes(c));
+      const cheias = combos.filter((combo) => !herda(combo));
+      const vazias = combos.filter((combo) => !cheias.includes(combo));
       const exemplosDe = (cs: Combinacao[]) =>
         cs
-          .flatMap((c) => linhasPorHh.get(c.hh) ?? [])
-          .sort((a, b) => a - b)
+          .flatMap((combo) => linhasPorHh.get(combo.hh) ?? [])
+          .sort((linhaA, linhaB) => linhaA - linhaB)
           .slice(0, EXEMPLOS);
       const posicao = `${cad.singular} ${idx + 1} de ${ordenadas.length}`;
       valores.push({
-        valor: descricao(v),
-        linhas: cheias.reduce((s, c) => s + c.n, 0),
+        valor: descricao(variante),
+        linhas: cheias.reduce((soma, combo) => soma + combo.n, 0),
         exemplos: exemplosDe(cheias),
-        nota: v.existente
+        nota: variante.existente
           ? combos.length
             ? `já cadastrad${cad.artigo} — ${posicao}`
             : `já cadastrad${cad.artigo}, não usad${cad.artigo} por esta carga`
@@ -439,26 +454,26 @@ async function desdobramentos(
       if (vazias.length) {
         valores.push({
           valor: "(célula vazia)",
-          linhas: vazias.reduce((s, c) => s + c.n, 0),
+          linhas: vazias.reduce((soma, combo) => soma + combo.n, 0),
           exemplos: exemplosDe(vazias),
-          nota: `herda "${descricao(v)}" — ${posicao}`,
+          nota: `herda "${descricao(variante)}" — ${posicao}`,
         });
       }
       // Planilha de inconsistências: toda linha envolvida, com o valor dela.
-      for (const c of combos) {
-        const campos = diferentes.map((f) => f.id);
+      for (const combo of combos) {
+        const campos = diferentes.map((campo) => campo.id);
         const problema =
           `${problemaBase} ` +
-          (vazias.includes(c)
-            ? `Esta linha está com a célula vazia e fica com ${descricao(v)}.`
-            : `Esta linha está com ${descricao(v)}.`);
-        for (const linha of linhasPorHh.get(c.hh) ?? [])
-          marcador.marcar(linha, campos, `${cad.nome}:${r.k}`, problema, fazer);
+          (vazias.includes(combo)
+            ? `Esta linha está com a célula vazia e fica com ${descricao(variante)}.`
+            : `Esta linha está com ${descricao(variante)}.`);
+        for (const linha of linhasPorHh.get(combo.hh) ?? [])
+          marcador.marcar(linha, campos, `${cad.nome}:${relato.k}`, problema, fazer);
       }
     });
 
     itens.push({
-      id: `${cad.nome}:${r.k}`,
+      id: `${cad.nome}:${relato.k}`,
       gravidade: "desdobra",
       titulo,
       assunto,
@@ -501,25 +516,27 @@ function sqlPessoas(): string {
     { prefixo: "participante", chave: "l.participante_chave", nome: "l.participante" },
     { prefixo: "contratada", chave: "l.empresa_chave", nome: "l.empresa_contratada" },
   ];
-  const outros = CAMPOS_PESSOA.filter((f) => f.suf);
+  const outros = CAMPOS_PESSOA.filter((campo) => campo.suf);
   return grupos
     .map(
-      (g) =>
-        `select ${g.chave} as chave, N'${g.prefixo}' as prefixo, l.linha,
-                ltrim(rtrim(${g.nome})) as pnome, x.suf, x.valor
+      (grupo) =>
+        `select ${grupo.chave} as chave, N'${grupo.prefixo}' as prefixo, l.linha,
+                ltrim(rtrim(${grupo.nome})) as pnome, x.suf, x.valor
            from conexos_import_linhas l
           cross apply openjson(l.celulas) with (${outros
-            .map((f) => `[${f.suf}] nvarchar(4000) '$.${g.prefixo}${f.suf}'`)
+            .map((campo) => `[${campo.suf}] nvarchar(4000) '$.${grupo.prefixo}${campo.suf}'`)
             .join(", ")}) j
-          cross apply (values (N'', nullif(ltrim(rtrim(${g.nome})), '')), ${outros
-            .map((f) => {
-              const cel = `nullif(ltrim(rtrim(j.[${f.suf}])), '')`;
-              const v =
-                f.tipo === "documento" ? `case when ${cel} like '%[1-9]%' then ${cel} end` : cel;
-              return `(N'${f.suf}', ${v})`;
+          cross apply (values (N'', nullif(ltrim(rtrim(${grupo.nome})), '')), ${outros
+            .map((campo) => {
+              const cel = `nullif(ltrim(rtrim(j.[${campo.suf}])), '')`;
+              const valor =
+                campo.tipo === "documento"
+                  ? `case when ${cel} like '%[1-9]%' then ${cel} end`
+                  : cel;
+              return `(N'${campo.suf}', ${valor})`;
             })
             .join(", ")}) x(suf, valor)
-          where l.import_id = @p0 and ${g.chave} is not null`,
+          where l.import_id = @p0 and ${grupo.chave} is not null`,
     )
     .join(" union all ");
 }
@@ -555,20 +572,24 @@ async function pessoasDivergentes(importId: string, marcador: Marcador): Promise
     string,
     { chave: string; suf: string; valores: Map<string, Ocorrencia[]> }
   >();
-  for (const l of linhas) {
-    const id = `${l.chave}|${l.suf}`;
-    let g = porCampo.get(id);
-    if (!g) {
-      g = { chave: l.chave, suf: l.suf, valores: new Map() };
-      porCampo.set(id, g);
+  for (const registro of linhas) {
+    const id = `${registro.chave}|${registro.suf}`;
+    let grupo = porCampo.get(id);
+    if (!grupo) {
+      grupo = { chave: registro.chave, suf: registro.suf, valores: new Map() };
+      porCampo.set(id, grupo);
     }
-    const oc = { linha: l.linha, prefixo: l.prefixo };
-    (g.valores.get(l.valor) ?? g.valores.set(l.valor, []).get(l.valor)!).push(oc);
+    const oc = { linha: registro.linha, prefixo: registro.prefixo };
+    (
+      grupo.valores.get(registro.valor) ??
+      grupo.valores.set(registro.valor, []).get(registro.valor)!
+    ).push(oc);
   }
 
   // Nome de cada pessoa, para a frase: o da primeira linha em que aparece.
   const nomeDe = new Map<string, string>();
-  for (const l of linhas) if (l.pnome && !nomeDe.has(l.chave)) nomeDe.set(l.chave, l.pnome);
+  for (const registro of linhas)
+    if (registro.pnome && !nomeDe.has(registro.chave)) nomeDe.set(registro.chave, registro.pnome);
   const docDe = (chave: string) => {
     const [tipo, doc] = chave.split(":");
     if (tipo === "nome") return "";
@@ -578,27 +599,29 @@ async function pessoasDivergentes(importId: string, marcador: Marcador): Promise
       return `CNPJ ${doc.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, "$1.$2.$3/$4-$5")}`;
     return `documento ${doc}`;
   };
-  const linhasDe = (ocs: Ocorrencia[]) => [...new Set(ocs.map((o) => o.linha))];
+  const linhasDe = (ocs: Ocorrencia[]) => [...new Set(ocs.map((ocorrencia) => ocorrencia.linha))];
 
   const itens: Inconsistencia[] = [];
   const grafia: Array<{ nome: string; linhas: number[] }> = [];
-  for (const g of porCampo.values()) {
-    const f = CAMPOS_PESSOA.find((x) => x.suf === g.suf)!;
+  for (const grupo of porCampo.values()) {
+    const campo = CAMPOS_PESSOA.find((candidato) => candidato.suf === grupo.suf)!;
     // O que aparece mais vezes fica; no empate, o que aparece primeiro — a
     // mesma regra de `chavesDePessoa`, que é quem grava. O `sort` é estável.
-    const valores = [...g.valores].sort((a, b) => b[1].length - a[1].length);
+    const valores = [...grupo.valores].sort(
+      (entradaA, entradaB) => entradaB[1].length - entradaA[1].length,
+    );
     const todas = valores.flatMap(([, ocs]) => ocs);
-    const soCaixa = new Set(valores.map(([v]) => v.toLowerCase())).size === 1;
-    if (!g.suf && soCaixa) {
+    const soCaixa = new Set(valores.map(([valor]) => valor.toLowerCase())).size === 1;
+    if (!grupo.suf && soCaixa) {
       // Sem marca na planilha das linhas a corrigir (1.1.13): nada muda.
       grafia.push({ nome: valores[0][0], linhas: linhasDe(todas) });
       continue;
     }
-    const nome = nomeDe.get(g.chave);
-    const doc = docDe(g.chave);
+    const nome = nomeDe.get(grupo.chave);
+    const doc = docDe(grupo.chave);
     const quem = nome ? `"${nome}"${doc ? ` (${doc})` : ""}` : `O ${doc}`;
-    const titulo = `${quem} aparece com ${valores.length} valores diferentes de "${f.rotulo}"`;
-    const escolhido = mostrarBruto(f.tipo, valores[0][0]);
+    const titulo = `${quem} aparece com ${valores.length} valores diferentes de "${campo.rotulo}"`;
+    const escolhido = mostrarBruto(campo.tipo, valores[0][0]);
     const fazer = `Se ${valores.length > 2 ? "outro valor" : "o outro valor"} é o certo, corrija em todas as linhas dessa pessoa.`;
     const empate = !!valores[1] && valores[1][1].length === valores[0][1].length;
     const consequencia =
@@ -612,24 +635,24 @@ async function pessoasDivergentes(importId: string, marcador: Marcador): Promise
       `${valores.length > 2 ? "os outros são descartados" : "o outro é descartado"}. ` +
       `Corrija na planilha se for o caso.`;
     const onde = (ocs: Ocorrencia[]) => {
-      const colunas = [...new Set(ocs.map((o) => o.prefixo))];
+      const colunas = [...new Set(ocs.map((ocorrencia) => ocorrencia.prefixo))];
       return colunas.length === 1
         ? ` (coluna de ${colunas[0] === "participante" ? "Participante" : "Contratada"})`
         : "";
     };
     itens.push({
-      id: `pessoa:${g.chave}:${g.suf}`,
+      id: `pessoa:${grupo.chave}:${grupo.suf}`,
       gravidade: "confira",
       titulo,
       assunto: nome ? `"${nome}"` : doc,
-      efeito: `${valores.length} valores de ${f.rotulo} → fica "${escolhido}"`,
+      efeito: `${valores.length} valores de ${campo.rotulo} → fica "${escolhido}"`,
       consequencia,
       fazer,
-      campos: [f.rotulo],
+      campos: [campo.rotulo],
       linhas: linhasDe(todas).length,
-      colunaValor: f.rotulo,
-      valores: valores.map(([v, ocs], i) => ({
-        valor: mostrarBruto(f.tipo, v),
+      colunaValor: campo.rotulo,
+      valores: valores.map(([valor, ocs], i) => ({
+        valor: mostrarBruto(campo.tipo, valor),
         linhas: linhasDe(ocs).length,
         exemplos: linhasDe(ocs).slice(0, EXEMPLOS),
         nota: (i === 0 ? "fica este" : "descartado") + onde(ocs),
@@ -638,26 +661,26 @@ async function pessoasDivergentes(importId: string, marcador: Marcador): Promise
     // Na planilha, só as linhas com o valor DESCARTADO (1.1.13): a linha que
     // já traz o valor que fica não tem o que corrigir. Até a 1.1.12 eram todas
     // as linhas da pessoa — 162 da mesma atriz por um e-mail diferente.
-    for (const [v, ocs] of valores.slice(1)) {
-      const descartado = mostrarBruto(f.tipo, v);
+    for (const [valor, ocs] of valores.slice(1)) {
+      const descartado = mostrarBruto(campo.tipo, valor);
       const problema =
-        `${quem}: nesta linha ${f.rotulo} é "${descartado}", mas fica "${escolhido}", ` +
+        `${quem}: nesta linha ${campo.rotulo} é "${descartado}", mas fica "${escolhido}", ` +
         (empate ? `que aparece primeiro.` : `que aparece em mais linhas.`);
       const fazerNaLinha =
         `Se "${escolhido}" é o certo, troque por ele. Se o certo é "${descartado}", ` +
         `corrija as linhas dessa pessoa que estão com "${escolhido}".`;
-      for (const o of ocs)
+      for (const ocorrencia of ocs)
         marcador.marcar(
-          o.linha,
-          [`${o.prefixo}${g.suf}`],
-          `pessoa:${g.chave}:${g.suf}`,
+          ocorrencia.linha,
+          [`${ocorrencia.prefixo}${grupo.suf}`],
+          `pessoa:${grupo.chave}:${grupo.suf}`,
           problema,
           fazerNaLinha,
         );
     }
   }
   if (grafia.length) {
-    const linhasG = [...new Set(grafia.flatMap((g) => g.linhas))];
+    const linhasG = [...new Set(grafia.flatMap((item) => item.linhas))];
     itens.push({
       id: "pessoa:grafia",
       gravidade: "confira",
@@ -671,10 +694,10 @@ async function pessoasDivergentes(importId: string, marcador: Marcador): Promise
       campos: ["Nome"],
       linhas: linhasG.length,
       colunaValor: "Nome",
-      valores: grafia.map((g) => ({
-        valor: g.nome,
-        linhas: g.linhas.length,
-        exemplos: g.linhas.slice(0, EXEMPLOS),
+      valores: grafia.map((item) => ({
+        valor: item.nome,
+        linhas: item.linhas.length,
+        exemplos: item.linhas.slice(0, EXEMPLOS),
       })),
     });
   }
@@ -688,19 +711,23 @@ async function pessoasDivergentes(importId: string, marcador: Marcador): Promise
  * Vazio numa carga anterior à 020: aí as frases usam o padrão de quem chama.
  */
 async function rotulosDaCarga(importId: string): Promise<Map<string, string>> {
-  const [r] = await query<{ colunas: string | null }>(
+  const [importacao] = await query<{ colunas: string | null }>(
     `select colunas from conexos_import where id = @p0`,
     [importId],
   );
-  const m = new Map<string, string>();
+  const rotulosPorId = new Map<string, string>();
   try {
-    for (const c of JSON.parse(r?.colunas ?? "[]") as Array<{ id: string; rotulo: string }>) {
-      if (c.id && !m.has(c.id)) m.set(c.id, (c.rotulo ?? "").trim() || c.id);
+    for (const coluna of JSON.parse(importacao?.colunas ?? "[]") as Array<{
+      id: string;
+      rotulo: string;
+    }>) {
+      if (coluna.id && !rotulosPorId.has(coluna.id))
+        rotulosPorId.set(coluna.id, (coluna.rotulo ?? "").trim() || coluna.id);
     }
   } catch {
     // Layout ilegível: fica como a carga antiga, sem rótulos.
   }
-  return m;
+  return rotulosPorId;
 }
 
 // ── Funções novas sem "Considerar função" ─────────────────────────────────
@@ -718,7 +745,7 @@ async function funcoesSemConsiderar(
   marcador: Marcador,
 ): Promise<Inconsistencia> {
   const porFuncao = new Map<string, number[]>();
-  for (const r of await query<{ f: string; linha: number }>(
+  for (const registro of await query<{ f: string; linha: number }>(
     `select lower(ltrim(rtrim(l.funcao))) as f, l.linha
        from conexos_import_linhas l
       where l.import_id = @p0
@@ -726,7 +753,9 @@ async function funcoesSemConsiderar(
       order by l.linha`,
     [importId, JSON.stringify(funcoes)],
   )) {
-    (porFuncao.get(r.f) ?? porFuncao.set(r.f, []).get(r.f)!).push(r.linha);
+    (porFuncao.get(registro.f) ?? porFuncao.set(registro.f, []).get(registro.f)!).push(
+      registro.linha,
+    );
   }
 
   const rf = rotulos.get("funcao") ?? "Função";
@@ -735,16 +764,22 @@ async function funcoesSemConsiderar(
   const fazer =
     `Preencha "${rc}" (Elenco artístico, Direção-criação ou Direção-criação – Base elenco) ` +
     `em pelo menos uma linha dessa função.`;
-  const valores: ValorDoItem[] = funcoes.map((f) => {
-    const ls = porFuncao.get(f.toLowerCase()) ?? [];
+  const valores: ValorDoItem[] = funcoes.map((funcao) => {
+    const ls = porFuncao.get(funcao.toLowerCase()) ?? [];
     const problema =
-      `A função "${f}" é nova e não diz se é elenco ou direção. ` +
+      `A função "${funcao}" é nova e não diz se é elenco ou direção. ` +
       `Sem isso, a importação não pode ser feita.`;
-    for (const l of ls) {
-      todas.add(l);
-      marcador.marcar(l, ["funcao", "considerarFuncao"], "funcao-sem-considerar", problema, fazer);
+    for (const linha of ls) {
+      todas.add(linha);
+      marcador.marcar(
+        linha,
+        ["funcao", "considerarFuncao"],
+        "funcao-sem-considerar",
+        problema,
+        fazer,
+      );
     }
-    return { valor: f, linhas: ls.length, exemplos: ls.slice(0, EXEMPLOS) };
+    return { valor: funcao, linhas: ls.length, exemplos: ls.slice(0, EXEMPLOS) };
   });
   return {
     id: "funcao-sem-considerar",
@@ -779,19 +814,19 @@ type TipoConvertido = "numero" | "data";
  *   - as colunas de usuário, pelo tipo declarado no gerenciador.
  */
 async function colunasConvertidas(): Promise<Map<string, TipoConvertido>> {
-  const m = new Map<string, TipoConvertido>();
-  const por = (id: string, t: TipoConvertido) => {
-    if (!m.has(id)) m.set(id, t);
+  const convertidas = new Map<string, TipoConvertido>();
+  const por = (id: string, tipo: TipoConvertido) => {
+    if (!convertidas.has(id)) convertidas.set(id, tipo);
   };
-  for (const [id, t] of Object.entries(colunasEscalaresConvertidas())) por(id, t);
-  for (const [id, c] of Object.entries(CAMPOS)) {
-    if (c.tipo === "numero" || c.tipo === "data") por(id, c.tipo);
+  for (const [id, tipo] of Object.entries(colunasEscalaresConvertidas())) por(id, tipo);
+  for (const [id, campo] of Object.entries(CAMPOS)) {
+    if (campo.tipo === "numero" || campo.tipo === "data") por(id, campo.tipo);
   }
   for (const id of [...Object.keys(FIN_VENDA), ...Object.keys(PCT_DO_CONEXO)]) por(id, "numero");
   for (const cad of COMPARTILHADOS) {
-    for (const f of cad.campos) {
-      if (f.tipo === "data") por(f.id, "data");
-      else if (f.tipo === "decimal") por(f.id, "numero");
+    for (const campo of cad.campos) {
+      if (campo.tipo === "data") por(campo.id, "data");
+      else if (campo.tipo === "decimal") por(campo.id, "numero");
     }
   }
   por("participanteDataNascimento", "data");
@@ -800,7 +835,7 @@ async function colunasConvertidas(): Promise<Map<string, TipoConvertido>> {
     if (tipo === "data" || tipo === "datahora") por(`cf:${nome}`, "data");
     else if (tipo === "numero" || tipo === "valor") por(`cf:${nome}`, "numero");
   }
-  return m;
+  return convertidas;
 }
 
 /**
@@ -812,18 +847,18 @@ async function colunasConvertidas(): Promise<Map<string, TipoConvertido>> {
  * contrário — `scripts/verificar-conferencia-completa.ts` confere isso contra
  * as funções. Comparado em BIN2: num collation comum `[0-9]` aceita "²" e "½".
  */
-const NUMERO_CERTO = (v: string) =>
+const NUMERO_CERTO = (expressao: string) =>
   // O hífen fica FORA do colchete: `[^0-9,-]` deixava passar "/" e "." — o
   // T-SQL lê ali uma faixa, e "31/12/2020" passava por número certo.
-  `(replace(${v}, N'-', N'') not like N'%[^0-9,]%' and ${v} not like N'%,%,%' and ${v} not like N'_%-%'
-    and ${v} like N'%[0-9]%' and ${v} not like N'%,' and ${v} not like N',%'
-    and ${v} not like N'-,%' and charindex(N',', ${v} + N',') <= 19)`;
-const DATA_CERTA = (v: string) =>
-  `((${v} not like N'%[^0-9,]%' and ${v} not like N'%,%,%' and ${v} like N'[1-9]%'
-     and ${v} not like N'%,' and charindex(N',', ${v} + N',') between 2 and 7)
-    or (${v} like N'[12][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]'
-        and substring(${v}, 6, 2) between N'01' and N'12'
-        and substring(${v}, 9, 2) between N'01' and N'28'))`;
+  `(replace(${expressao}, N'-', N'') not like N'%[^0-9,]%' and ${expressao} not like N'%,%,%' and ${expressao} not like N'_%-%'
+    and ${expressao} like N'%[0-9]%' and ${expressao} not like N'%,' and ${expressao} not like N',%'
+    and ${expressao} not like N'-,%' and charindex(N',', ${expressao} + N',') <= 19)`;
+const DATA_CERTA = (expressao: string) =>
+  `((${expressao} not like N'%[^0-9,]%' and ${expressao} not like N'%,%,%' and ${expressao} like N'[1-9]%'
+     and ${expressao} not like N'%,' and charindex(N',', ${expressao} + N',') between 2 and 7)
+    or (${expressao} like N'[12][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]'
+        and substring(${expressao}, 6, 2) between N'01' and N'12'
+        and substring(${expressao}, 9, 2) between N'01' and N'28'))`;
 
 /** Exportados só para o script de verificação conferir o filtro contra o JS. */
 export const SQL_FILTROS_CERTOS = { numero: NUMERO_CERTO, data: DATA_CERTA };
@@ -852,30 +887,30 @@ async function celulasIlegiveis(
   );
   if (!alvo.length) return [];
 
-  const v = "x.valor";
+  const expressao = "x.valor";
   const pool = await getPool();
   const req = pool.request();
   req.input("p0", importId);
-  const r = await req.query(`
+  const resultado = await req.query(`
     set nocount on;
     if object_id('tempdb..#cel') is not null drop table #cel;
     select l.linha, x.campo, x.valor, x.calc, i.inclusao, f.ok
       into #cel
       from conexos_import_linhas l
       cross apply openjson(l.celulas) with (${alvo
-        .map(([id], k) => `[c${k}] nvarchar(4000) '$."${id}"'`)
+        .map(([id], indice) => `[c${indice}] nvarchar(4000) '$."${id}"'`)
         .join(", ")}) j
       cross apply (select case when exists (select 1 from conexos cx where cx.id = l.conexo_id)
                                then 0 else 1 end as inclusao) i
       cross apply (values ${alvo
         .map(
-          ([id, t], k) =>
-            `(N'${id}', '${t === "numero" ? "n" : "d"}', ${recusadas.has(id) ? 1 : 0}, ` +
-            `ltrim(rtrim(j.[c${k}])) collate Latin1_General_BIN2)`,
+          ([id, tipo], indice) =>
+            `(N'${id}', '${tipo === "numero" ? "n" : "d"}', ${recusadas.has(id) ? 1 : 0}, ` +
+            `ltrim(rtrim(j.[c${indice}])) collate Latin1_General_BIN2)`,
         )
         .join(", ")}) x(campo, tipo, calc, valor)
-      cross apply (select case when x.tipo = 'n' then case when ${NUMERO_CERTO(v)} then 1 else 0 end
-                               else case when ${DATA_CERTA(v)} then 1 else 0 end end as ok) f
+      cross apply (select case when x.tipo = 'n' then case when ${NUMERO_CERTO(expressao)} then 1 else 0 end
+                               else case when ${DATA_CERTA(expressao)} then 1 else 0 end end as ok) f
      where l.import_id = @p0 and x.valor <> N''
        and (x.calc = 0 or i.inclusao = 1)
        and (f.ok = 0 or x.calc = 1);
@@ -893,7 +928,7 @@ async function celulasIlegiveis(
     select distinct linha from #cel
      where ok = 1 and linha in (select linha from #cel where ok = 0 and calc = 1);
     drop table #cel;`);
-  const [candidatas, certas, [total], sobrepostas] = r.recordsets as unknown as [
+  const [candidatas, certas, [total], sobrepostas] = resultado.recordsets as unknown as [
     Array<{ linha: number; campo: string; valor: string; calc: number }>,
     Array<{ campo: string; linha: number; n: number }>,
     Array<{ n: number }>,
@@ -904,35 +939,39 @@ async function celulasIlegiveis(
   const ilegiveis = new Map<string, Map<string, number[]>>(); // campo → valor → linhas
   const calculadas = new Map<string, { n: number; linhas: number[] }>(); // campo → linhas
   const linhasCalculadasJs = new Set<number>();
-  for (const c of candidatas) {
-    const texto = (c.valor ?? "").trim();
+  for (const candidata of candidatas) {
+    const texto = (candidata.valor ?? "").trim();
     if (!texto) continue;
-    const tipo = tipos.get(c.campo);
+    const tipo = tipos.get(candidata.campo);
     const converte =
       tipo === "numero" ? decimalDaPlanilha(texto) !== null : parseDateISO(texto) !== null;
     if (!converte) {
-      const porValor = ilegiveis.get(c.campo) ?? ilegiveis.set(c.campo, new Map()).get(c.campo)!;
-      (porValor.get(texto) ?? porValor.set(texto, []).get(texto)!).push(c.linha);
-    } else if (c.calc) {
-      const g =
-        calculadas.get(c.campo) ?? calculadas.set(c.campo, { n: 0, linhas: [] }).get(c.campo)!;
-      g.n++;
-      g.linhas.push(c.linha);
-      linhasCalculadasJs.add(c.linha);
+      const porValor =
+        ilegiveis.get(candidata.campo) ??
+        ilegiveis.set(candidata.campo, new Map()).get(candidata.campo)!;
+      (porValor.get(texto) ?? porValor.set(texto, []).get(texto)!).push(candidata.linha);
+    } else if (candidata.calc) {
+      const contagem =
+        calculadas.get(candidata.campo) ??
+        calculadas.set(candidata.campo, { n: 0, linhas: [] }).get(candidata.campo)!;
+      contagem.n++;
+      contagem.linhas.push(candidata.linha);
+      linhasCalculadasJs.add(candidata.linha);
     }
   }
-  for (const c of certas) {
-    const g =
-      calculadas.get(c.campo) ?? calculadas.set(c.campo, { n: 0, linhas: [] }).get(c.campo)!;
+  for (const certa of certas) {
+    const contagem =
+      calculadas.get(certa.campo) ??
+      calculadas.set(certa.campo, { n: 0, linhas: [] }).get(certa.campo)!;
     // Com a planilha, `certas` traz todas as linhas e a conta é feita aqui;
     // sem ela, só as primeiras de cada coluna, com o total ao lado.
-    g.n += marcador.ativo ? 1 : 0;
-    g.linhas.push(c.linha);
+    contagem.n += marcador.ativo ? 1 : 0;
+    contagem.linhas.push(certa.linha);
   }
   if (!marcador.ativo) {
     const nCertas = new Map<string, number>();
-    for (const c of certas) nCertas.set(c.campo, Number(c.n));
-    for (const [campo, n] of nCertas) calculadas.get(campo)!.n += n;
+    for (const certa of certas) nCertas.set(certa.campo, Number(certa.n));
+    for (const [campo, quantidade] of nCertas) calculadas.get(campo)!.n += quantidade;
   }
 
   const itens: Inconsistencia[] = [];
@@ -940,13 +979,17 @@ async function celulasIlegiveis(
 
   for (const [campo, porValor] of ilegiveis) {
     const tipo = tipos.get(campo)!;
-    const linhasDoCampo = [...new Set([...porValor.values()].flat())].sort((a, b) => a - b);
+    const linhasDoCampo = [...new Set([...porValor.values()].flat())].sort(
+      (linhaA, linhaB) => linhaA - linhaB,
+    );
     const nome = rotulo(campo);
     const titulo =
       tipo === "numero"
         ? `${fmt(linhasDoCampo.length)} linha(s) com valor que não é número em "${nome}"`
         : `${fmt(linhasDoCampo.length)} linha(s) com data inválida em "${nome}"`;
-    const ordenados = [...porValor].sort((a, b) => b[1].length - a[1].length);
+    const ordenados = [...porValor].sort(
+      (entradaA, entradaB) => entradaB[1].length - entradaA[1].length,
+    );
     const LIMITE = 100;
     const valores: ValorDoItem[] = ordenados.slice(0, LIMITE).map(([valor, ls]) => ({
       valor,
@@ -957,7 +1000,7 @@ async function celulasIlegiveis(
       const resto = ordenados.slice(LIMITE);
       valores.push({
         valor: `(+${fmt(resto.length)} outros valores)`,
-        linhas: resto.reduce((s, [, ls]) => s + ls.length, 0),
+        linhas: resto.reduce((soma, [, ls]) => soma + ls.length, 0),
         exemplos: [],
         nota: "a planilha de inconsistências traz todos",
       });
@@ -987,17 +1030,17 @@ async function celulasIlegiveis(
         tipo === "numero"
           ? `${nome} "${valor}" não é um número. A linha entra com esse campo vazio.`
           : `A data "${valor}" em ${nome} não é válida. A linha entra com esse campo vazio.`;
-      for (const l of ls) marcador.marcar(l, [campo], `ilegivel:${campo}`, problema, fazer);
+      for (const linha of ls) marcador.marcar(linha, [campo], `ilegivel:${campo}`, problema, fazer);
     }
   }
 
   if (calculadas.size) {
     // Linhas distintas: as certas (contadas no banco) mais as que só o JS
     // viu, sem contar duas vezes a linha que aparece nos dois lados.
-    const sobre = new Set(sobrepostas.map((s) => s.linha));
+    const sobre = new Set(sobrepostas.map((sobreposta) => sobreposta.linha));
     const linhasCalc = marcador.ativo
-      ? new Set([...calculadas.values()].flatMap((g) => g.linhas)).size
-      : Number(total?.n ?? 0) + [...linhasCalculadasJs].filter((l) => !sobre.has(l)).length;
+      ? new Set([...calculadas.values()].flatMap((contagem) => contagem.linhas)).size
+      : Number(total?.n ?? 0) + [...linhasCalculadasJs].filter((linha) => !sobre.has(linha)).length;
     const colunas = [...calculadas.keys()];
     const titulo = `${fmt(linhasCalc)} linha(s) de inclusão com valor em coluna calculada pelo sistema`;
     itens.push({
@@ -1015,11 +1058,13 @@ async function celulasIlegiveis(
       linhas: linhasCalc,
       colunaValor: "Coluna",
       valores: colunas.map((campo) => {
-        const g = calculadas.get(campo)!;
+        const contagem = calculadas.get(campo)!;
         return {
           valor: rotulo(campo),
-          linhas: g.n,
-          exemplos: [...g.linhas].sort((a, b) => a - b).slice(0, EXEMPLOS),
+          linhas: contagem.n,
+          exemplos: [...contagem.linhas]
+            .sort((linhaA, linhaB) => linhaA - linhaB)
+            .slice(0, EXEMPLOS),
           nota: CAMPOS_RECUSADOS[campo],
         };
       }),
@@ -1082,53 +1127,53 @@ async function dadosDeContratoSemChave(
   marcador: Marcador,
 ): Promise<Inconsistencia[]> {
   const rotulo = (id: string) => rotulos.get(id) ?? id;
-  const cel = (c: string) => `ltrim(rtrim(isnull(json_value(l.celulas, '$.${c}'), '')))`;
-  const cheio = (c: string) => `(${cel(c)} <> '' and ${cel(c)} <> '0')`;
+  const cel = (campo: string) => `ltrim(rtrim(isnull(json_value(l.celulas, '$.${campo}'), '')))`;
+  const cheio = (campo: string) => `(${cel(campo)} <> '' and ${cel(campo)} <> '0')`;
   const itens: Inconsistencia[] = [];
-  for (const g of CONTRATO_SEM_CHAVE) {
+  for (const grupo of CONTRATO_SEM_CHAVE) {
     const rows = await query<{ linha: number; campos: string }>(
       // Sem `concat_ws`: o cliente pode estar no SQL Server 2016.
-      `select l.linha, ${g.campos.map((c) => `isnull(case when ${cheio(c)} then '${c},' end, '')`).join(" + ")} as campos
+      `select l.linha, ${grupo.campos.map((campo) => `isnull(case when ${cheio(campo)} then '${campo},' end, '')`).join(" + ")} as campos
          from conexos_import_linhas l
-        where l.import_id = @p0 and ${SQL_LINHA_DE_INCLUSAO} and ${cel(g.chave)} = ''
-          and (${g.campos.map(cheio).join(" or ")})
+        where l.import_id = @p0 and ${SQL_LINHA_DE_INCLUSAO} and ${cel(grupo.chave)} = ''
+          and (${grupo.campos.map(cheio).join(" or ")})
         order by l.linha`,
       [importId],
     );
     if (!rows.length) continue;
     const porCampo = new Map<string, number[]>();
-    for (const r of rows)
-      for (const c of r.campos.split(",").filter(Boolean))
-        porCampo.set(c, [...(porCampo.get(c) ?? []), r.linha]);
-    const nomeChave = rotulo(g.chave);
+    for (const registro of rows)
+      for (const campo of registro.campos.split(",").filter(Boolean))
+        porCampo.set(campo, [...(porCampo.get(campo) ?? []), registro.linha]);
+    const nomeChave = rotulo(grupo.chave);
     itens.push({
-      id: g.id,
+      id: grupo.id,
       gravidade: "confira",
-      titulo: `${fmt(rows.length)} linha(s) com dados do ${g.contrato} sem “${nomeChave}”`,
-      assunto: `Dados do ${g.contrato} sem “${nomeChave}”`,
+      titulo: `${fmt(rows.length)} linha(s) com dados do ${grupo.contrato} sem “${nomeChave}”`,
+      assunto: `Dados do ${grupo.contrato} sem “${nomeChave}”`,
       efeito: "esses valores não são gravados",
       consequencia:
-        `Sem “${nomeChave}” a importação não cria o ${g.contrato}, e os valores dele que a linha ` +
+        `Sem “${nomeChave}” a importação não cria o ${grupo.contrato}, e os valores dele que a linha ` +
         `traz não têm onde ficar: o conexo entra sem eles. Na conferência com o SharePoint a ` +
         `diferença aparece depois (o Nº sUse, por exemplo, fica em branco).`,
-      fazer: g.fazer,
+      fazer: grupo.fazer,
       campos: [nomeChave, ...[...porCampo.keys()].map(rotulo)],
       linhas: rows.length,
       colunaValor: "Coluna descartada",
-      valores: [...porCampo].map(([c, ls]) => ({
-        valor: rotulo(c),
+      valores: [...porCampo].map(([campo, ls]) => ({
+        valor: rotulo(campo),
         linhas: ls.length,
         exemplos: ls.slice(0, EXEMPLOS),
       })),
     });
-    for (const r of rows) {
-      const cs = r.campos.split(",").filter(Boolean);
+    for (const registro of rows) {
+      const cs = registro.campos.split(",").filter(Boolean);
       marcador.marcar(
-        r.linha,
-        [g.chave, ...cs],
-        g.id,
-        `${cs.map(rotulo).join(", ")} sem “${nomeChave}”: o ${g.contrato} não é criado e esses valores não são gravados.`,
-        g.fazer,
+        registro.linha,
+        [grupo.chave, ...cs],
+        grupo.id,
+        `${cs.map(rotulo).join(", ")} sem “${nomeChave}”: o ${grupo.contrato} não é criado e esses valores não são gravados.`,
+        grupo.fazer,
       );
     }
   }
@@ -1150,7 +1195,7 @@ async function linhasComValor(
         where l.import_id = @p0 and (${where}) order by l.linha`,
       [importId, ...params],
     )
-  ).map((r) => ({ linha: r.linha, valor: r.valor ?? "" }));
+  ).map((registro) => ({ linha: registro.linha, valor: registro.valor ?? "" }));
 }
 
 interface TextosDoItem {
@@ -1207,9 +1252,14 @@ export async function analisarInconsistencias(
 
   const combinacoes = await combinacoesDosCadastros(importId);
   for (const cad of COMPARTILHADOS) {
-    const r = await desdobramentos(importId, cad, combinacoes.get(cad.nome) ?? [], marcador);
-    itens.push(...r.itens);
-    novos[cad.nome] = r.novos;
+    const resultado = await desdobramentos(
+      importId,
+      cad,
+      combinacoes.get(cad.nome) ?? [],
+      marcador,
+    );
+    itens.push(...resultado.itens);
+    novos[cad.nome] = resultado.novos;
   }
 
   itens.push(...(await pessoasDivergentes(importId, marcador)));
@@ -1259,17 +1309,18 @@ export async function analisarInconsistencias(
             fazer: "Multiplique a coluna Variação por 100 antes de importar: 0,0232 vira 2,32.",
           },
           ["Variação"],
-          variacaoPequena.map((v) => v.linha),
+          variacaoPequena.map((registro) => registro.linha),
         ),
       );
-      for (const v of variacaoPequena) {
-        const d = decimalDaPlanilha(v.valor);
-        const pct = d === null ? null : formatarDecimalBR(multiplicarPor100(d), 0, 10, false);
+      for (const registro of variacaoPequena) {
+        const decimal = decimalDaPlanilha(registro.valor);
+        const pct =
+          decimal === null ? null : formatarDecimalBR(multiplicarPor100(decimal), 0, 10, false);
         marcador.marcar(
-          v.linha,
+          registro.linha,
           ["variacao"],
           "variacao",
-          `A Variação ${v.valor} parece estar em fração. O sistema vai ler ${v.valor}%.`,
+          `A Variação ${registro.valor} parece estar em fração. O sistema vai ler ${registro.valor}%.`,
           pct ? `Escreva a Variação em percentual: ${pct} para ${pct}%.` : fazer,
         );
       }
@@ -1314,16 +1365,16 @@ export async function analisarInconsistencias(
         "recusa",
         textos,
         campos,
-        ls.map((l) => l.linha),
+        ls.map((registro) => registro.linha),
       ),
     );
-    for (const l of ls) {
-      recusadas.add(l.linha);
+    for (const registro of ls) {
+      recusadas.add(registro.linha);
       marcador.marcar(
-        l.linha,
+        registro.linha,
         [campoId],
         id,
-        `${problemaDe(l.valor)} A linha fica de fora.`,
+        `${problemaDe(registro.valor)} A linha fica de fora.`,
         textos.fazer,
       );
     }
@@ -1331,7 +1382,9 @@ export async function analisarInconsistencias(
 
   const invalidas = contagens.origensInvalidas;
   if (invalidas.length) {
-    const rotulosOrigem = invalidas.map((o) => (o.rotulo === "(vazio)" ? "" : o.rotulo));
+    const rotulosOrigem = invalidas.map((origem) =>
+      origem.rotulo === "(vazio)" ? "" : origem.rotulo,
+    );
     const ls = await linhasComValor(
       importId,
       `isnull(ltrim(rtrim(l.origem_despesa)), '') in (select value from openjson(@p1))`,
@@ -1340,7 +1393,7 @@ export async function analisarInconsistencias(
     );
     const amostra = invalidas
       .slice(0, 3)
-      .map((o) => `"${o.rotulo}"`)
+      .map((origem) => `"${origem.rotulo}"`)
       .join(", ");
     recusar(
       "origem",
@@ -1356,8 +1409,10 @@ export async function analisarInconsistencias(
       ["Origem da Despesa"],
       "origemDespesa",
       ls,
-      (v) =>
-        v ? `A Origem da Despesa "${v}" não existe no sistema.` : "A Origem da Despesa está vazia.",
+      (valor) =>
+        valor
+          ? `A Origem da Despesa "${valor}" não existe no sistema.`
+          : "A Origem da Despesa está vazia.",
     );
   }
   if (contagens.semProduto > 0) {
@@ -1402,8 +1457,8 @@ export async function analisarInconsistencias(
       ["ID"],
       "id",
       ls,
-      (v) => {
-        const [id, linha] = v.split("|");
+      (valor) => {
+        const [id, linha] = valor.split("|");
         return `O ID ${id} já aparece na linha ${linha}. Só a primeira linha com esse ID entra.`;
       },
     );
@@ -1428,8 +1483,8 @@ export async function analisarInconsistencias(
       ["ID"],
       "id",
       ls,
-      (v) =>
-        `O ID ${v} é de um conexo que já foi excluído do sistema. Um número excluído não é usado de novo.`,
+      (valor) =>
+        `O ID ${valor} é de um conexo que já foi excluído do sistema. Um número excluído não é usado de novo.`,
     );
   }
   if (contagens.idsNaoNumericos > 0) {
@@ -1450,7 +1505,7 @@ export async function analisarInconsistencias(
       ["ID"],
       "id",
       ls,
-      (v) => `O ID "${v}" não é um número.`,
+      (valor) => `O ID "${valor}" não é um número.`,
     );
   }
 
@@ -1479,7 +1534,7 @@ export async function analisarInconsistencias(
       ["Participante", "Tipo de cadastro", "CNPJ"],
       "participante",
       participantePJ,
-      (v) => `O participante "${v}" está como pessoa jurídica.`,
+      (valor) => `O participante "${valor}" está como pessoa jurídica.`,
     );
   }
   const trocaPJ = await linhasComValor(
@@ -1506,15 +1561,15 @@ export async function analisarInconsistencias(
         "confira",
         textos,
         ["Participante", "Tipo de cadastro", "CNPJ"],
-        trocaPJ.map((l) => l.linha),
+        trocaPJ.map((registro) => registro.linha),
       ),
     );
-    for (const l of trocaPJ)
+    for (const registro of trocaPJ)
       marcador.marcar(
-        l.linha,
+        registro.linha,
         ["participante"],
         "participante-pj-atualizacao",
-        `O participante "${l.valor}" está como pessoa jurídica. O participante do conexo não é trocado.`,
+        `O participante "${registro.valor}" está como pessoa jurídica. O participante do conexo não é trocado.`,
         fazerPJ,
       );
   }
@@ -1528,12 +1583,12 @@ export async function analisarInconsistencias(
     confira: 3,
     ajuste: 4,
   };
-  itens.sort((a, b) => ordem[a.gravidade] - ordem[b.gravidade]);
+  itens.sort((itemA, itemB) => ordem[itemA.gravidade] - ordem[itemB.gravidade]);
   return {
     itens,
     marcadas: marcador.porLinha,
     novos,
-    linhasRecusadas: [...recusadas].sort((a, b) => a - b),
+    linhasRecusadas: [...recusadas].sort((linhaA, linhaB) => linhaA - linhaB),
   };
 }
 

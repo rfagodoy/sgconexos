@@ -142,7 +142,7 @@ export interface PessoaResolution {
   dedupKey: string;
 }
 
-const onlyDigits = (s: string) => s.replace(/\D/g, "");
+const onlyDigits = (texto: string) => texto.replace(/\D/g, "");
 
 /**
  * Documento (CPF/CNPJ) que identifica alguém — ou `undefined`.
@@ -152,14 +152,14 @@ const onlyDigits = (s: string) => s.replace(/\D/g, "");
  * o CPF verdadeiro, não o substituíam. Pior: na chave de deduplicação, todos os
  * "0" de mesmo tipo seriam a mesma pessoa. Só zeros (ou nenhum dígito) = vazio.
  */
-export const documentoValido = (s: string | undefined): string | undefined =>
-  s && /[1-9]/.test(onlyDigits(s)) ? s : undefined;
+export const documentoValido = (texto: string | undefined): string | undefined =>
+  texto && /[1-9]/.test(onlyDigits(texto)) ? texto : undefined;
 
 /** E-mail sem o "mailto:" que a célula com hiperlink do Excel traz no texto. */
-const emailLimpo = (s: string) => s.replace(/mailto:/gi, "").trim();
+const emailLimpo = (texto: string) => texto.replace(/mailto:/gi, "").trim();
 
-function normLabel(s: string): string {
-  return Array.from(s.normalize("NFD"))
+function normLabel(texto: string): string {
+  return Array.from(texto.normalize("NFD"))
     .filter((ch) => {
       const code = ch.codePointAt(0) ?? 0;
       return code < 0x0300 || code > 0x036f; // remove diacriticos combinantes
@@ -184,9 +184,9 @@ const TIPO_CADASTRO_BY_LABEL: Record<string, TipoCadastro> = {
   pj_estrangeira: "PJ_ESTRANGEIRA",
 };
 
-function parseTipoCadastro(s: string): TipoCadastro | undefined {
-  if (!s.trim()) return undefined;
-  return TIPO_CADASTRO_BY_LABEL[normLabel(s)];
+function parseTipoCadastro(texto: string): TipoCadastro | undefined {
+  if (!texto.trim()) return undefined;
+  return TIPO_CADASTRO_BY_LABEL[normLabel(texto)];
 }
 
 /**
@@ -211,43 +211,44 @@ export function participantePJDeCelulas(celulas: Record<string, string>): boolea
 
 const rotulosSql = (filtro: (t: TipoCadastro) => boolean) =>
   Object.entries(TIPO_CADASTRO_BY_LABEL)
-    .filter(([, t]) => filtro(t))
+    .filter(([, tipoCadastro]) => filtro(tipoCadastro))
     .map(([rotulo]) => `N'${rotulo}'`)
     .join(", ");
 
 /** `participantePJDeCelulas` em SQL, sobre `conexos_import_linhas` com o alias dado. */
 export function sqlParticipantePJ(alias = "l"): string {
-  const cel = (c: string) => `isnull(ltrim(rtrim(json_value(${alias}.celulas, '$.${c}'))), N'')`;
+  const cel = (campo: string) =>
+    `isnull(ltrim(rtrim(json_value(${alias}.celulas, '$.${campo}'))), N'')`;
   const tipo = `${cel("participanteTipoCadastro")} collate Latin1_General_CI_AI`;
   return `(${alias}.participante_chave is not null and (
-      ${tipo} in (${rotulosSql((t) => t.startsWith("PJ_"))})
+      ${tipo} in (${rotulosSql((tipoCadastro) => tipoCadastro.startsWith("PJ_"))})
       or (${tipo} not in (${rotulosSql(() => true)})
           and ${cel("participanteCnpj")} like N'%[1-9]%'
           and ${cel("participanteCpf")} not like N'%[1-9]%')))`;
 }
 
-function splitTelefones(s: string): string[] {
-  return s
+function splitTelefones(texto: string): string[] {
+  return texto
     .split(/[;,\n]/)
-    .map((t) => t.trim())
+    .map((telefone) => telefone.trim())
     .filter(Boolean);
 }
 
 /** Chave de deduplicação por documento conforme o tipo (CNPJ/CPF só dígitos;
  *  Nº de identificação por texto). Sem tipo → fallback por nome. */
-function importDedupKey(p: PessoaImport): string {
+function importDedupKey(pessoa: PessoaImport): string {
   // Sem documento válido a chave é o NOME: "PF_BRASILEIRA:" vazio juntaria
   // todas as pessoas físicas sem CPF numa só.
-  const cnpj = documentoValido(p.cnpj);
-  const cpf = documentoValido(p.cpf);
-  if (p.tipoCadastro === "PJ_BRASILEIRA" && cnpj) return `PJ_BRASILEIRA:${onlyDigits(cnpj)}`;
-  if (p.tipoCadastro === "PF_BRASILEIRA" && cpf) return `PF_BRASILEIRA:${onlyDigits(cpf)}`;
+  const cnpj = documentoValido(pessoa.cnpj);
+  const cpf = documentoValido(pessoa.cpf);
+  if (pessoa.tipoCadastro === "PJ_BRASILEIRA" && cnpj) return `PJ_BRASILEIRA:${onlyDigits(cnpj)}`;
+  if (pessoa.tipoCadastro === "PF_BRASILEIRA" && cpf) return `PF_BRASILEIRA:${onlyDigits(cpf)}`;
   if (
-    (p.tipoCadastro === "PF_ESTRANGEIRA" || p.tipoCadastro === "PJ_ESTRANGEIRA") &&
-    (p.numeroIdentificacao ?? "").trim()
+    (pessoa.tipoCadastro === "PF_ESTRANGEIRA" || pessoa.tipoCadastro === "PJ_ESTRANGEIRA") &&
+    (pessoa.numeroIdentificacao ?? "").trim()
   )
-    return `${p.tipoCadastro}:${(p.numeroIdentificacao ?? "").trim().toLowerCase()}`;
-  return `nome:${p.nome.trim().toLowerCase()}`;
+    return `${pessoa.tipoCadastro}:${(pessoa.numeroIdentificacao ?? "").trim().toLowerCase()}`;
+  return `nome:${pessoa.nome.trim().toLowerCase()}`;
 }
 
 /**
@@ -273,12 +274,12 @@ export function camposEscalaresDeCelulas(celulas: Record<string, string>): {
       // Texto EXATO: as colunas são DECIMAL(28,10) — a Taxa de Conversão,
       // DECIMAL(34,16) — e o bulk grava texto sem perda; o `number` perderia a
       // partir do 16º dígito.
-      const d = decimalDaPlanilha(valor, casasDoCampo(fieldId));
-      if (d === null) {
+      const decimal = decimalDaPlanilha(valor, casasDoCampo(fieldId));
+      if (decimal === null) {
         problemas.push({ campo: fieldId, mensagem: `Valor não numérico: "${valor}".` });
         continue;
       }
-      campos[meta.conexoKey] = meta.percentual ? fracaoDePercentual(d) : d;
+      campos[meta.conexoKey] = meta.percentual ? fracaoDePercentual(decimal) : decimal;
     } else if (meta.type === "date") {
       const iso = parseDateISO(valor);
       if (!iso) {
@@ -323,11 +324,11 @@ export function dadosPessoaDeCelulas(
   nome: string,
 ): PessoaImport {
   const get = (sufixo: string) => (celulas[`${prefixo}${sufixo}`] ?? "").trim();
-  const u = (s: string) => (s ? s : undefined);
-  const tel = (s: string) => (s ? splitTelefones(s) : undefined);
-  const cnpj = documentoValido(u(get("Cnpj")));
-  const cpf = documentoValido(u(get("Cpf")));
-  const numeroIdentificacao = u(get("NumeroIdentificacao"));
+  const ouIndefinido = (texto: string) => (texto ? texto : undefined);
+  const tel = (texto: string) => (texto ? splitTelefones(texto) : undefined);
+  const cnpj = documentoValido(ouIndefinido(get("Cnpj")));
+  const cpf = documentoValido(ouIndefinido(get("Cpf")));
+  const numeroIdentificacao = ouIndefinido(get("NumeroIdentificacao"));
   return {
     nome,
     // Sem a coluna "Tipo de cadastro", o tipo sai do DOCUMENTO que veio. Antes
@@ -341,10 +342,10 @@ export function dadosPessoaDeCelulas(
     cnpj,
     cpf,
     numeroIdentificacao,
-    codigoSap: u(get("CodigoSap")),
-    email: u(emailLimpo(get("Email"))),
-    dataNascimento: u(parseDateISO(get("DataNascimento")) ?? ""),
-    participanteFalecido: u(get("Falecido")),
+    codigoSap: ouIndefinido(get("CodigoSap")),
+    email: ouIndefinido(emailLimpo(get("Email"))),
+    dataNascimento: ouIndefinido(parseDateISO(get("DataNascimento")) ?? ""),
+    participanteFalecido: ouIndefinido(get("Falecido")),
     telefonesCelular: tel(get("TelefoneCelular")),
     telefonesFixo: tel(get("TelefoneFixo")),
   };

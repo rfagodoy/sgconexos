@@ -73,26 +73,26 @@ if (cobaias.length < 3) {
   console.error("Faltam cobaias: uma reexibição com 3 conexos nunca trocados.");
   process.exit(1);
 }
-const [a, b, pago] = cobaias;
+const [conexoA, conexoB, pago] = cobaias;
 const [nova] = await query<{ id: string; nome: string; atualizado_em: string }>(
   `select top 1 id, nome, convert(varchar(40), atualizado_em, 127) as atualizado_em
      from pessoas where id not in (@p0, @p1, @p2) and tipo_cadastro like 'PF_%' order by id`,
-  [a.pessoa_id, b.pessoa_id, pago.pessoa_id],
+  [conexoA.pessoa_id, conexoB.pessoa_id, pago.pessoa_id],
 );
 const [situacaoPago] = await query<{ id: string }>(
   `select top 1 id from situacoes_pagamento where upper(nome) = upper(N'Pago')`,
 );
 const calcSql = Object.values(CALC_PERSISTIDAS)
-  .map((m) => `convert(varchar(50), ${m.coluna}) as ${m.coluna}`)
+  .map((calculada) => `convert(varchar(50), ${calculada.coluna}) as ${calculada.coluna}`)
   .join(", ");
 const lerCalc = async (id: string) =>
   JSON.stringify((await query(`select ${calcSql} from conexos where id = @p0`, [id]))[0]);
 const pessoaDe = async (id: string) =>
   (await query<{ p: string }>(`select pessoa_id as p from conexos where id = @p0`, [id]))[0]?.p;
 
-console.log(`Conexos ${a.id}, ${b.id} e ${pago.id} (pago) → ${nova.nome}`);
-const calcAntes = await lerCalc(a.id);
-const ids = [a.id, b.id, pago.id];
+console.log(`Conexos ${conexoA.id}, ${conexoB.id} e ${pago.id} (pago) → ${nova.nome}`);
+const calcAntes = await lerCalc(conexoA.id);
+const ids = [conexoA.id, conexoB.id, pago.id];
 
 try {
   if (situacaoPago)
@@ -102,7 +102,7 @@ try {
     ]);
 
   console.log("\n1. A troca");
-  const r = await trocarParticipante(
+  const resultado = await trocarParticipante(
     {
       conexoIds: ids,
       alvo: "PARTICIPANTE",
@@ -113,11 +113,15 @@ try {
     },
     sessao,
   );
-  diga(r.trocados === 2, "trocou os 2 conexos em aberto", JSON.stringify(r));
-  diga(r.pagosFora === (situacaoPago ? 1 : 0), "o pago ficou de fora", String(r.pagosFora));
-  diga((await pessoaDe(a.id)) === nova.id, "o conexo A agora é da pessoa nova");
+  diga(resultado.trocados === 2, "trocou os 2 conexos em aberto", JSON.stringify(resultado));
+  diga(
+    resultado.pagosFora === (situacaoPago ? 1 : 0),
+    "o pago ficou de fora",
+    String(resultado.pagosFora),
+  );
+  diga((await pessoaDe(conexoA.id)) === nova.id, "o conexo A agora é da pessoa nova");
   diga((await pessoaDe(pago.id)) === pago.pessoa_id, "o pago continua com quem era");
-  diga((await lerCalc(a.id)) === calcAntes, "nenhum valor do RF007 mudou");
+  diga((await lerCalc(conexoA.id)) === calcAntes, "nenhum valor do RF007 mudou");
   const [pessoaDepois] = await query<{ atualizado_em: string }>(
     `select convert(varchar(40), atualizado_em, 127) as atualizado_em from pessoas where id = @p0`,
     [nova.id],
@@ -125,16 +129,28 @@ try {
   diga(pessoaDepois.atualizado_em === nova.atualizado_em, "o cadastro da pessoa não foi tocado");
 
   console.log("\n2. O histórico");
-  const h = await historicoTroca(a.id);
-  diga(h?.trocas.length === 1, "uma troca no histórico do conexo", String(h?.trocas.length));
-  diga(h?.trocas[0]?.motivo === "Cessão de direitos", "com o motivo", h?.trocas[0]?.motivo);
-  diga(h?.trocas[0]?.para === nova.nome, "para a pessoa nova", h?.trocas[0]?.para);
-  diga(h?.trocas[0]?.quem === sessao.nome, "e quem fez", h?.trocas[0]?.quem);
-  diga(!!h?.original && h.original !== nova.nome, "o original é a pessoa do elenco", h?.original);
+  const historico = await historicoTroca(conexoA.id);
   diga(
-    (h?.regras.length ?? 0) === 1,
+    historico?.trocas.length === 1,
+    "uma troca no histórico do conexo",
+    String(historico?.trocas.length),
+  );
+  diga(
+    historico?.trocas[0]?.motivo === "Cessão de direitos",
+    "com o motivo",
+    historico?.trocas[0]?.motivo,
+  );
+  diga(historico?.trocas[0]?.para === nova.nome, "para a pessoa nova", historico?.trocas[0]?.para);
+  diga(historico?.trocas[0]?.quem === sessao.nome, "e quem fez", historico?.trocas[0]?.quem);
+  diga(
+    !!historico?.original && historico.original !== nova.nome,
+    "o original é a pessoa do elenco",
+    historico?.original,
+  );
+  diga(
+    (historico?.regras.length ?? 0) === 1,
     "a regra de conexos futuros nasceu",
-    String(h?.regras.length),
+    String(historico?.regras.length),
   );
 
   console.log("\n2b. Importação num conexo JÁ trocado");
@@ -150,14 +166,14 @@ try {
      values (@p0, 3, @p1, @p2, @p3)`,
     [
       importId,
-      a.id,
-      JSON.stringify({ id: a.id, participante: "Participante antigo" }),
-      a.pessoa_id,
+      conexoA.id,
+      JSON.stringify({ id: conexoA.id, participante: "Participante antigo" }),
+      conexoA.pessoa_id,
     ],
   );
   const { aplicarAtualizacoes } = await import("../src/lib/conexos/import-atualizacao");
   await aplicarAtualizacoes(importId);
-  diga((await pessoaDe(a.id)) === nova.id, "o conexo mantém a pessoa da troca registrada");
+  diga((await pessoaDe(conexoA.id)) === nova.id, "o conexo mantém a pessoa da troca registrada");
   const avisos = await query<{ mensagem: string }>(
     `select mensagem from conexos_import_pendencias where import_id = @p0 and campo = 'participante'`,
     [importId],
@@ -167,29 +183,34 @@ try {
     "e a linha vira um aviso",
     JSON.stringify(avisos),
   );
-  for (const t of [
+  for (const tabela of [
     "conexos_import_pendencias",
     "conexos_import_alteracoes",
     "conexos_import_linhas",
   ])
-    await execute(`delete from ${t} where import_id = @p0`, [importId]);
+    await execute(`delete from ${tabela} where import_id = @p0`, [importId]);
   await execute(`delete from conexos_import where id = @p0`, [importId]);
 
   console.log("\n3. A regeração (numa transação desfeita no fim)");
   await withTransaction(async (tx) => {
-    const antigas = await trocasEmVigor(tx, a.produto_id, "REEXIBICAO", a.reexibicao_id);
+    const antigas = await trocasEmVigor(
+      tx,
+      conexoA.produto_id,
+      "REEXIBICAO",
+      conexoA.reexibicao_id,
+    );
     diga(antigas.size >= 2, "as trocas em vigor são lidas antes de apagar", String(antigas.size));
     // O conexo novo de A, como a regeração cria: mesma linha de elenco e
     // reexibição, com a pessoa do ELENCO.
     const [elenco] = await tx.query<{ pessoa_id: string }>(
       `select pessoa_id from elenco_items where id = @p0`,
-      [a.elenco_item_id],
+      [conexoA.elenco_item_id],
     );
     const novoId = `9${Date.now()}`;
     await tx.execute(
       `insert into conexos (id, produto_id, origem, criado_em, elenco_item_id, pessoa_id, reexibicao_id)
        values (@p0, @p1, 'REEXIBICAO', sysdatetimeoffset(), @p2, @p3, @p4)`,
-      [novoId, a.produto_id, a.elenco_item_id, elenco.pessoa_id, a.reexibicao_id],
+      [novoId, conexoA.produto_id, conexoA.elenco_item_id, elenco.pessoa_id, conexoA.reexibicao_id],
     );
     // E um conexo novo SEM troca anterior (outra linha de elenco inexistente),
     // com a pessoa original: é a regra que o troca.
@@ -197,17 +218,17 @@ try {
     await tx.execute(
       `insert into conexos (id, produto_id, origem, criado_em, pessoa_id)
        values (@p0, @p1, 'REEXIBICAO', sysdatetimeoffset(), @p2)`,
-      [novoSemTroca, a.produto_id, a.pessoa_id],
+      [novoSemTroca, conexoA.produto_id, conexoA.pessoa_id],
     );
     const trocados = await reaplicarTrocas(
       tx,
-      a.produto_id,
+      conexoA.produto_id,
       [
         {
           id: novoId,
-          elencoItemId: a.elenco_item_id,
+          elencoItemId: conexoA.elenco_item_id,
           origem: "REEXIBICAO",
-          reexibicaoId: a.reexibicao_id,
+          reexibicaoId: conexoA.reexibicao_id,
           pessoaId: elenco.pessoa_id,
         },
         {
@@ -215,7 +236,7 @@ try {
           elencoItemId: null,
           origem: "REEXIBICAO",
           reexibicaoId: null,
-          pessoaId: a.pessoa_id,
+          pessoaId: conexoA.pessoa_id,
         },
       ],
       antigas,
@@ -233,13 +254,13 @@ try {
     diga(p2.p === nova.id, "a regra valeu para o conexo novo sem troca", p2.p);
     diga(trocados.length === 2, "os dois foram registrados no histórico", String(trocados.length));
     throw new Error("__desfaz__");
-  }).catch((e) => {
-    if (!(e instanceof Error) || e.message !== "__desfaz__") throw e;
+  }).catch((erro) => {
+    if (!(erro instanceof Error) || erro.message !== "__desfaz__") throw erro;
   });
 
   console.log("\n4. Validação");
   const sem = trocarParticipanteSchema.safeParse({
-    conexoIds: [a.id],
+    conexoIds: [conexoA.id],
     pessoaId: nova.id,
     motivo: "OUTRO",
     incluirPagos: false,
@@ -254,7 +275,7 @@ try {
   );
   const [dadosA] = await query<{ contrato_id: string | null; licenciamento_id: string | null }>(
     `select contrato_id, licenciamento_id from conexos where id = @p0`,
-    [a.id],
+    [conexoA.id],
   );
   const partes = () =>
     query(
@@ -269,11 +290,11 @@ try {
       )
     )[0]?.f ?? null;
   const partesAntes = JSON.stringify(await partes());
-  const participanteAntes = await pessoaDe(a.id);
-  const [contratadoAntes] = await previaTroca([a.id], "CONTRATADO");
+  const participanteAntes = await pessoaDe(conexoA.id);
+  const [contratadoAntes] = await previaTroca([conexoA.id], "CONTRATADO");
   const rc = await trocarParticipante(
     {
-      conexoIds: [a.id, pago.id],
+      conexoIds: [conexoA.id, pago.id],
       alvo: "CONTRATADO",
       pessoaId: pj.id,
       motivo: "CESSAO",
@@ -287,20 +308,20 @@ try {
     "troca o aberto e deixa o pago de fora",
     JSON.stringify(rc),
   );
-  diga((await favorecidoDe(a.id)) === pj.id, "aceita pessoa jurídica");
-  diga((await favorecidoDe(b.id)) === null, "o outro conexo não muda");
-  diga((await pessoaDe(a.id)) === participanteAntes, "o participante não muda");
+  diga((await favorecidoDe(conexoA.id)) === pj.id, "aceita pessoa jurídica");
+  diga((await favorecidoDe(conexoB.id)) === null, "o outro conexo não muda");
+  diga((await pessoaDe(conexoA.id)) === participanteAntes, "o participante não muda");
   diga(JSON.stringify(await partes()) === partesAntes, "o contrato não muda");
-  const hc = await historicoTroca(a.id, "CONTRATADO");
+  const hc = await historicoTroca(conexoA.id, "CONTRATADO");
   diga(
     hc?.trocas.length === 1,
     "o histórico do contratado registra a troca",
     JSON.stringify(hc?.trocas),
   );
-  const hp = await historicoTroca(a.id, "PARTICIPANTE");
-  diga(hp?.trocas.length === h?.trocas.length, "e não se mistura com o do participante");
+  const hp = await historicoTroca(conexoA.id, "PARTICIPANTE");
+  diga(hp?.trocas.length === historico?.trocas.length, "e não se mistura com o do participante");
   diga(
-    (await previaTroca([a.id], "CONTRATADO"))[0]?.pessoaId === pj.id,
+    (await previaTroca([conexoA.id], "CONTRATADO"))[0]?.pessoaId === pj.id,
     "a prévia lê o favorecido",
   );
 
@@ -312,8 +333,8 @@ try {
     [impC, sessao.login, sessao.nome],
   );
   for (const [linha, id] of [
-    [3, a.id],
-    [4, b.id],
+    [3, conexoA.id],
+    [4, conexoB.id],
   ] as const)
     await execute(
       `insert into conexos_import_linhas (import_id, linha, conexo_id, celulas, r_empresa_id)
@@ -322,7 +343,7 @@ try {
     );
   const { aplicarAtualizacoes: aplicar } = await import("../src/lib/conexos/import-atualizacao");
   await aplicar(impC);
-  diga((await favorecidoDe(a.id)) === pj.id, "conexo já trocado mantém a troca registrada");
+  diga((await favorecidoDe(conexoA.id)) === pj.id, "conexo já trocado mantém a troca registrada");
   const avisosC = await query<{ mensagem: string }>(
     `select mensagem from conexos_import_pendencias where import_id = @p0 and campo = 'contratada'`,
     [impC],
@@ -332,7 +353,7 @@ try {
     "e vira um aviso",
     JSON.stringify(avisosC),
   );
-  diga((await favorecidoDe(b.id)) === nova.id, "conexo nunca trocado troca só naquela linha");
+  diga((await favorecidoDe(conexoB.id)) === nova.id, "conexo nunca trocado troca só naquela linha");
   const trocaImp = await query<{ alvo: string; motivo: string }>(
     `select alvo, motivo from conexos_trocas_participante where import_id = @p0`,
     [impC],
@@ -345,21 +366,21 @@ try {
     JSON.stringify(trocaImp),
   );
   diga(JSON.stringify(await partes()) === partesAntes, "o contrato continua sem mudar");
-  for (const t of [
+  for (const tabela of [
     "conexos_import_pendencias",
     "conexos_import_alteracoes",
     "conexos_import_linhas",
   ])
-    await execute(`delete from ${t} where import_id = @p0`, [impC]);
+    await execute(`delete from ${tabela} where import_id = @p0`, [impC]);
   await execute(`delete from conexos_import where id = @p0`, [impC]);
 
   console.log("\n5c. Contratado na regeração (numa transação desfeita no fim)");
   await withTransaction(async (tx) => {
     const antigas = await trocasEmVigor(
       tx,
-      a.produto_id,
+      conexoA.produto_id,
       "REEXIBICAO",
-      a.reexibicao_id,
+      conexoA.reexibicao_id,
       "CONTRATADO",
     );
     const novoId = `7${Date.now()}`;
@@ -368,10 +389,10 @@ try {
        values (@p0, @p1, 'REEXIBICAO', sysdatetimeoffset(), @p2, @p3, @p4, @p5, @p6)`,
       [
         novoId,
-        a.produto_id,
-        a.elenco_item_id,
-        a.pessoa_id,
-        a.reexibicao_id,
+        conexoA.produto_id,
+        conexoA.elenco_item_id,
+        conexoA.pessoa_id,
+        conexoA.reexibicao_id,
         dadosA.contrato_id,
         dadosA.licenciamento_id,
       ],
@@ -381,17 +402,23 @@ try {
     await tx.execute(
       `insert into conexos (id, produto_id, origem, criado_em, pessoa_id, contrato_id, licenciamento_id)
        values (@p0, @p1, 'REEXIBICAO', sysdatetimeoffset(), @p2, @p3, @p4)`,
-      [novoSemTroca, a.produto_id, a.pessoa_id, dadosA.contrato_id, dadosA.licenciamento_id],
+      [
+        novoSemTroca,
+        conexoA.produto_id,
+        conexoA.pessoa_id,
+        dadosA.contrato_id,
+        dadosA.licenciamento_id,
+      ],
     );
     await reaplicarTrocas(
       tx,
-      a.produto_id,
+      conexoA.produto_id,
       [
         {
           id: novoId,
-          elencoItemId: a.elenco_item_id,
+          elencoItemId: conexoA.elenco_item_id,
           origem: "REEXIBICAO",
-          reexibicaoId: a.reexibicao_id,
+          reexibicaoId: conexoA.reexibicao_id,
         },
         { id: novoSemTroca, elencoItemId: null, origem: "REEXIBICAO", reexibicaoId: null },
       ],
@@ -413,19 +440,23 @@ try {
       console.log("  · cobaia sem contratada no contrato: a regra não tem de quem trocar");
     }
     throw new Error("__desfaz__");
-  }).catch((e) => {
-    if (!(e instanceof Error) || e.message !== "__desfaz__") throw e;
+  }).catch((erro) => {
+    if (!(erro instanceof Error) || erro.message !== "__desfaz__") throw erro;
   });
-} catch (e) {
-  diga(false, "o teste quebrou", e instanceof Error ? (e.stack ?? e.message) : String(e));
+} catch (erro) {
+  diga(
+    false,
+    "o teste quebrou",
+    erro instanceof Error ? (erro.stack ?? erro.message) : String(erro),
+  );
 } finally {
   // Devolve tudo como estava.
-  for (const c of cobaias)
+  for (const cobaia of cobaias)
     await execute(
       `update conexos set pessoa_id = @p1, situacao_pagamento_id = @p2, favorecido_pessoa_id = null,
               atualizado_em = convert(datetimeoffset(3), @p3, 127)
         where id = @p0`,
-      [c.id, c.pessoa_id, c.situacao_pagamento_id, c.atualizado_em],
+      [cobaia.id, cobaia.pessoa_id, cobaia.situacao_pagamento_id, cobaia.atualizado_em],
     );
   await execute(
     `delete from conexos_trocas_participante where conexo_id in (select value from openjson(@p0))`,
@@ -433,7 +464,7 @@ try {
   );
   await execute(
     `delete from regras_troca_participante where produto_id = @p0 and criado_por = @p1`,
-    [a.produto_id, sessao.login],
+    [conexoA.produto_id, sessao.login],
   );
   await execute(`delete from conexos_audit where usuario = @p0`, [sessao.login]);
   await recalcularConexos({ tipo: "conexos", ids });

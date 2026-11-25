@@ -44,8 +44,12 @@ export async function responderPlanilhaInconsistencias(request: Request): Promis
   try {
     const { gravarPlanilhaInconsistencias } = await import("./planilha-inconsistencias");
     const destino = join(pasta, "planilha.xlsx");
-    const r = await gravarPlanilhaInconsistencias(importId, destino, join(pasta, "bruto.xlsx"));
-    const nome = `inconsistencias - ${r.arquivo.replace(/\.xlsx$/i, "")}.xlsx`;
+    const resultado = await gravarPlanilhaInconsistencias(
+      importId,
+      destino,
+      join(pasta, "bruto.xlsx"),
+    );
+    const nome = `inconsistencias - ${resultado.arquivo.replace(/\.xlsx$/i, "")}.xlsx`;
     const leitura = createReadStream(destino);
     // Apaga a pasta quando o arquivo terminou de sair — ou quando o navegador
     // desistiu no meio.
@@ -58,18 +62,18 @@ export async function responderPlanilhaInconsistencias(request: Request): Promis
         "content-disposition":
           `attachment; filename="inconsistencias.xlsx"; ` +
           `filename*=UTF-8''${encodeURIComponent(nome)}`,
-        "x-linhas": String(r.linhas),
+        "x-linhas": String(resultado.linhas),
         "cache-control": "no-store",
       },
     });
-  } catch (e) {
+  } catch (erro) {
     await apagar();
     // A resposta de falha padrão (1.4.28): frase genérica com o código da
     // ocorrência. Antes devolvia a mensagem crua do erro, com detalhes internos.
     const { respostaDeFalha } = await import("@/lib/log");
     return respostaDeFalha(
       "Planilha de inconsistências",
-      e,
+      erro,
       sessao.login,
       "Erro ao gerar a planilha.",
     );

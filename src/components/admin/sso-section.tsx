@@ -58,11 +58,11 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
         import("@/lib/admin/sso-actions"),
         import("@/lib/admin/profile-actions"),
       ]);
-      const [c, p] = await Promise.all([getSsoConfig(), listProfiles()]);
-      const { temSegredo: tem, ...resto } = c;
+      const [config, listaPerfis] = await Promise.all([getSsoConfig(), listProfiles()]);
+      const { temSegredo: tem, ...resto } = config;
       setCfg({ ...SSO_PADRAO, ...resto, clientSecret: "" });
       setTemSegredo(tem);
-      setPerfis(p);
+      setPerfis(listaPerfis);
     } finally {
       setCarregando(false);
     }
@@ -73,7 +73,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
   }, [carregar]);
 
   const set = <K extends keyof SsoConfig>(campo: K, valor: SsoConfig[K]) =>
-    setCfg((a) => ({ ...a, [campo]: valor }));
+    setCfg((anterior) => ({ ...anterior, [campo]: valor }));
 
   const erros = validarSso(cfg, temSegredo || cfg.clientSecret.trim().length > 0);
   const aviso = avisoHttps(cfg.urlBase);
@@ -89,8 +89,8 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
           : "Configuração salva. O login pela empresa está desligado.",
       );
       await carregar();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Não foi possível salvar.");
+    } catch (erro) {
+      toast.error(erro instanceof Error ? erro.message : "Não foi possível salvar.");
     } finally {
       setSalvando(false);
     }
@@ -102,11 +102,11 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
     try {
       const { testarSso } = await import("@/lib/admin/sso-actions");
       setTeste(await testarSso({ data: cfg }));
-    } catch (e) {
+    } catch (erro) {
       setTeste({
         ok: false,
         mensagem: "Falha ao testar.",
-        detalhe: e instanceof Error ? e.message : String(e),
+        detalhe: erro instanceof Error ? erro.message : String(erro),
       });
     } finally {
       setTestando(false);
@@ -157,7 +157,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
         <Switch
           checked={cfg.habilitado}
           disabled={!podeEditar}
-          onCheckedChange={(v) => set("habilitado", v)}
+          onCheckedChange={(marcado) => set("habilitado", marcado)}
         />
       </div>
 
@@ -173,7 +173,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
             <Select
               value={cfg.tipo}
               disabled={!podeEditar}
-              onValueChange={(v) => set("tipo", v as TipoProvedorSso)}
+              onValueChange={(valor) => set("tipo", valor as TipoProvedorSso)}
             >
               <SelectTrigger>
                 <SelectValue />
@@ -191,7 +191,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
               <Input
                 value={cfg.tenantId}
                 disabled={!podeEditar}
-                onChange={(e) => set("tenantId", e.target.value)}
+                onChange={(evento) => set("tenantId", evento.target.value)}
                 placeholder="00000000-0000-0000-0000-000000000000"
               />
             </div>
@@ -201,7 +201,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
               <Input
                 value={cfg.adfsHost}
                 disabled={!podeEditar}
-                onChange={(e) => set("adfsHost", e.target.value)}
+                onChange={(evento) => set("adfsHost", evento.target.value)}
                 placeholder="adfs.empresa.com.br"
               />
             </div>
@@ -214,7 +214,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
             <Input
               value={cfg.clientId}
               disabled={!podeEditar}
-              onChange={(e) => set("clientId", e.target.value)}
+              onChange={(evento) => set("clientId", evento.target.value)}
             />
           </div>
           <div className="space-y-1.5">
@@ -225,7 +225,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
               type="password"
               value={cfg.clientSecret}
               disabled={!podeEditar}
-              onChange={(e) => set("clientSecret", e.target.value)}
+              onChange={(evento) => set("clientSecret", evento.target.value)}
               placeholder={temSegredo ? "Deixe em branco para manter" : "Cole o segredo"}
             />
           </div>
@@ -253,7 +253,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
           <Input
             value={cfg.urlBase}
             disabled={!podeEditar}
-            onChange={(e) => set("urlBase", e.target.value)}
+            onChange={(evento) => set("urlBase", evento.target.value)}
             placeholder="https://conexos.empresa.com.br"
           />
         </div>
@@ -315,25 +315,25 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
         )}
 
         <div className="space-y-2">
-          {cfg.mapeamentos.map((m, i) => (
+          {cfg.mapeamentos.map((mapeamento, i) => (
             <div key={i} className="flex items-center gap-2">
               <Input
-                value={m.grupo}
+                value={mapeamento.grupo}
                 disabled={!podeEditar}
                 placeholder="Nome ou GUID do grupo"
                 className="flex-1"
-                onChange={(e) => {
+                onChange={(evento) => {
                   const novos = [...cfg.mapeamentos];
-                  novos[i] = { ...novos[i], grupo: e.target.value };
+                  novos[i] = { ...novos[i], grupo: evento.target.value };
                   set("mapeamentos", novos);
                 }}
               />
               <Select
-                value={m.perfilId}
+                value={mapeamento.perfilId}
                 disabled={!podeEditar}
-                onValueChange={(v) => {
+                onValueChange={(valor) => {
                   const novos = [...cfg.mapeamentos];
-                  novos[i] = { ...novos[i], perfilId: v };
+                  novos[i] = { ...novos[i], perfilId: valor };
                   set("mapeamentos", novos);
                 }}
               >
@@ -341,9 +341,9 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
                   <SelectValue placeholder="Perfil" />
                 </SelectTrigger>
                 <SelectContent>
-                  {perfis.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name}
+                  {perfis.map((perfil) => (
+                    <SelectItem key={perfil.id} value={perfil.id}>
+                      {perfil.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -372,7 +372,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
             <Input
               value={cfg.claimGrupos}
               disabled={!podeEditar}
-              onChange={(e) => set("claimGrupos", e.target.value)}
+              onChange={(evento) => set("claimGrupos", evento.target.value)}
               placeholder="groups"
             />
           </div>
@@ -381,7 +381,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
             <Input
               value={cfg.rotuloBotao}
               disabled={!podeEditar}
-              onChange={(e) => set("rotuloBotao", e.target.value)}
+              onChange={(evento) => set("rotuloBotao", evento.target.value)}
               placeholder={SSO_PADRAO.rotuloBotao}
             />
           </div>
@@ -392,8 +392,8 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
         <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3">
           <p className="text-xs font-medium text-destructive">Falta preencher para poder ligar:</p>
           <ul className="mt-1 list-inside list-disc text-[11px] text-muted-foreground">
-            {erros.map((e) => (
-              <li key={e}>{e}</li>
+            {erros.map((erro) => (
+              <li key={erro}>{erro}</li>
             ))}
           </ul>
         </div>

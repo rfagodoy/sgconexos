@@ -33,22 +33,24 @@ console.log(`pessoas no banco antes: ${Number(antes).toLocaleString("pt-BR")}\n`
 
 let pico = 0;
 const amostra = setInterval(() => {
-  const m = process.memoryUsage();
-  pico = Math.max(pico, m.heapUsed + m.external);
+  const memoria = process.memoryUsage();
+  pico = Math.max(pico, memoria.heapUsed + memoria.external);
 }, 100);
 
 const t0 = Date.now();
-const r = await aplicarPessoas(importId);
+const resultado = await aplicarPessoas(importId);
 const seg = (Date.now() - t0) / 1000;
 clearInterval(amostra);
 
 const [{ depois }] = await query<{ depois: number }>(`select count(*) as depois from pessoas`);
 
 console.log(`aplicarPessoas em ${seg.toFixed(1)}s (pico ${(pico / 1024 / 1024).toFixed(0)} MB)`);
-console.log(`  criadas ................... ${r.criadas.toLocaleString("pt-BR")}`);
-console.log(`  atualizadas (merge) ....... ${r.atualizadas.toLocaleString("pt-BR")}`);
-console.log(`  linhas c/ participante .... ${r.linhasComParticipante.toLocaleString("pt-BR")}`);
-console.log(`  linhas c/ empresa ......... ${r.linhasComEmpresa.toLocaleString("pt-BR")}`);
+console.log(`  criadas ................... ${resultado.criadas.toLocaleString("pt-BR")}`);
+console.log(`  atualizadas (merge) ....... ${resultado.atualizadas.toLocaleString("pt-BR")}`);
+console.log(
+  `  linhas c/ participante .... ${resultado.linhasComParticipante.toLocaleString("pt-BR")}`,
+);
+console.log(`  linhas c/ empresa ......... ${resultado.linhasComEmpresa.toLocaleString("pt-BR")}`);
 console.log(
   `\npessoas no banco depois: ${Number(depois).toLocaleString("pt-BR")} ` +
     `(delta ${(Number(depois) - Number(antes)).toLocaleString("pt-BR")})`,
@@ -58,8 +60,8 @@ console.log(
 const checks: Array<[string, boolean, string]> = [];
 checks.push([
   "o delta no banco bate com as criadas",
-  Number(depois) - Number(antes) === r.criadas,
-  `${Number(depois) - Number(antes)} x ${r.criadas}`,
+  Number(depois) - Number(antes) === resultado.criadas,
+  `${Number(depois) - Number(antes)} x ${resultado.criadas}`,
 ]);
 
 const [{ semPessoa }] = await query<{ semPessoa: number }>(

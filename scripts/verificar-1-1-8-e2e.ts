@@ -30,7 +30,10 @@ const VISIVEIS = ["id", "papel", "participante", "totalPagarVenda"];
  */
 async function colunasVisiveis(): Promise<Record<string, boolean>> {
   const cf = await query<{ n: string }>(`select nome_tecnico as n from conexos_colunas_usuario`);
-  const todas = [...Object.keys(CONEXO_COLUMNS), ...cf.map((c) => `cf:${c.n}`)];
+  const todas = [
+    ...Object.keys(CONEXO_COLUMNS),
+    ...cf.map((colunaUsuario) => `cf:${colunaUsuario.n}`),
+  ];
   return Object.fromEntries(todas.map((id) => [id, VISIVEIS.includes(id)]));
 }
 
@@ -99,7 +102,7 @@ async function entrar(page: Page) {
     await page.fill("#password", SENHA);
     await page.getByRole("button", { name: "Entrar", exact: true }).click();
     await page.waitForTimeout(10_000);
-    if ((await page.context().cookies()).some((c) => c.name === "sg_sessao")) break;
+    if ((await page.context().cookies()).some((cookie) => cookie.name === "sg_sessao")) break;
     if (tentativa === 3) throw new Error("login falhou");
   }
   await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
@@ -131,7 +134,7 @@ async function main() {
     permissions: ["clipboard-read", "clipboard-write"],
   });
   const page = await ctx.newPage();
-  page.on("pageerror", (e) => console.log("  [erro na página]", e.message));
+  page.on("pageerror", (erro) => console.log("  [erro na página]", erro.message));
   try {
     await entrar(page);
 
@@ -187,8 +190,8 @@ async function main() {
     await page.waitForTimeout(3000);
     const linhasAntes = await page.locator('td[data-cel-col="id"]').count();
     const nomes = (await page.locator('td[data-cel-col="participante"]').allInnerTexts())
-      .map((t) => t.trim())
-      .filter((t) => t.length >= 4 && t !== "—");
+      .map((texto) => texto.trim())
+      .filter((texto) => texto.length >= 4 && texto !== "—");
     const termo = nomes[0].slice(1, 4);
     await page.locator('th[data-col-id="participante"]').locator("[data-filtro-coluna]").click();
     const painel = page.locator("[data-painel-filtro]");
@@ -199,7 +202,7 @@ async function main() {
     const itens = await painel.locator("[data-previa-filtro] li span.truncate").allInnerTexts();
     diga(/atende/.test(resumo), `a prévia mostra o resumo ("${resumo}")`, resumo);
     diga(
-      itens.length > 0 && itens.every((t) => t.toLowerCase().includes(termo.toLowerCase())),
+      itens.length > 0 && itens.every((texto) => texto.toLowerCase().includes(termo.toLowerCase())),
       `os valores da prévia contêm "${termo}"`,
       itens.slice(0, 5).join(" | "),
     );
@@ -211,7 +214,8 @@ async function main() {
     await page.waitForTimeout(3000);
     const naGrade = await page.locator('td[data-cel-col="participante"]').allInnerTexts();
     diga(
-      naGrade.length > 0 && naGrade.every((t) => t.toLowerCase().includes(termo.toLowerCase())),
+      naGrade.length > 0 &&
+        naGrade.every((texto) => texto.toLowerCase().includes(termo.toLowerCase())),
       "depois do Aplicar, a grade mostra só o que a prévia mostrou",
       naGrade.slice(0, 5).join(" | "),
     );
@@ -228,15 +232,20 @@ async function main() {
     await page.locator('th[data-col-id="participante"]').click({ button: "right" });
     await page.locator("[data-menu-grade]").getByText("Ocultar coluna").click();
     await page.waitForTimeout(800);
-    const quatro = cinco.slice(1).map((c) => c.id);
+    const quatro = cinco.slice(1).map((coluna) => coluna.id);
     // TRAVA: colar linhas inteiras grava em TODA coluna editável visível. Se a
     // grade não estiver só com as colunas esperadas, o teste para aqui em vez
     // de gravar em cadastro (obra, contrato, pessoa) de dado real.
     const naTela = (await page
       .locator("th[data-col-id]")
-      .evaluateAll((ths) => ths.map((t) => t.getAttribute("data-col-id")))) as string[];
-    const esperadas = VISIVEIS.filter((c) => c !== "participante");
-    if (naTela.length !== esperadas.length || !esperadas.every((c) => naTela.includes(c))) {
+      .evaluateAll((ths) =>
+        ths.map((cabecalho) => cabecalho.getAttribute("data-col-id")),
+      )) as string[];
+    const esperadas = VISIVEIS.filter((coluna) => coluna !== "participante");
+    if (
+      naTela.length !== esperadas.length ||
+      !esperadas.every((coluna) => naTela.includes(coluna))
+    ) {
       throw new Error(`grade com colunas inesperadas, colagem abortada: ${naTela.join(", ")}`);
     }
     const numero = (i: number) => page.locator(`td[data-numero-linha="${quatro[i]}"]`);
@@ -273,7 +282,7 @@ async function main() {
     // Espera o banco (até 30 s), e não 4 s fixos: numa máquina carregada o
     // Ctrl+Z abaixo chegava antes de a colagem entrar na pilha do desfazer.
     let colados: { id: string; papel: string | null }[] = [];
-    const papelDe = (id: string) => colados.find((c) => c.id === id)?.papel;
+    const papelDe = (id: string) => colados.find((colado) => colado.id === id)?.papel;
     for (let i = 0; i < 60; i++) {
       colados = await query<{ id: string; papel: string | null }>(
         `select id, papel from conexos where id in (@p0, @p1)`,
@@ -296,11 +305,11 @@ async function main() {
         `select id, papel from conexos where id in (@p0, @p1)`,
         [quatro[2], quatro[3]],
       );
-      if (desfeitos.every((d) => (d.papel ?? "") === "")) break;
+      if (desfeitos.every((conexo) => (conexo.papel ?? "") === "")) break;
       await page.waitForTimeout(500);
     }
     diga(
-      desfeitos.every((d) => (d.papel ?? "") === ""),
+      desfeitos.every((conexo) => (conexo.papel ?? "") === ""),
       "um Ctrl+Z desfaz a colagem das linhas inteira",
       JSON.stringify(desfeitos),
     );
@@ -312,28 +321,28 @@ async function main() {
       (await page.locator('td[data-na-selecao="1"]').count()) === colunasVisiveis,
       "Shift+Espaço seleciona a linha da célula ativa",
     );
-  } catch (e) {
+  } catch (erro) {
     const foto = process.env.FOTO_FALHA;
     if (foto) await page.screenshot({ path: foto }).catch(() => {});
-    throw e;
+    throw erro;
   } finally {
-    for (const g of guardados) {
+    for (const guardado of guardados) {
       await execute(
         `update conexos set papel = @p1, atualizado_em = convert(datetimeoffset(3), @p2, 127) where id = @p0`,
-        [g.id, g.papel, g.v],
-      ).catch((e) => console.log("  ! falha ao devolver", g.id, e));
+        [guardado.id, guardado.papel, guardado.v],
+      ).catch((erro) => console.log("  ! falha ao devolver", guardado.id, erro));
     }
     await browser.close();
     await limpar();
     await getPool()
-      .then((p) => p.close())
+      .then((pool) => pool.close())
       .catch(() => {});
   }
   console.log(falhas ? `\n${falhas} falha(s).` : "\nTudo certo.");
   process.exit(falhas ? 1 : 0);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

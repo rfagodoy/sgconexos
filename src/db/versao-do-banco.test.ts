@@ -28,7 +28,7 @@ describe("banco mais novo que o sistema (1.4.22)", () => {
 
 describe("migrations e transação (1.4.22)", () => {
   const dir = join(__dirname, "migrations");
-  const arquivos = readdirSync(dir).filter((f) => f.endsWith(".sql"));
+  const arquivos = readdirSync(dir).filter((arquivo) => arquivo.endsWith(".sql"));
 
   // O SQL Server recusa estes comandos dentro de uma transação. Como cada
   // migration roda numa, a que os usa precisa do marcador — senão a
@@ -38,15 +38,15 @@ describe("migrations e transação (1.4.22)", () => {
   const MARCADOR = /^\s*--\s*SEM-TRANSACAO\b/im;
 
   it("quem usa comando que não roda em transação traz o marcador SEM-TRANSACAO", () => {
-    const semMarcador = arquivos.filter((f) => {
-      const texto = readFileSync(join(dir, f), "utf8");
+    const semMarcador = arquivos.filter((arquivo) => {
+      const texto = readFileSync(join(dir, arquivo), "utf8");
       return PROIBIDOS.test(texto) && !MARCADOR.test(texto);
     });
     expect(semMarcador).toEqual([]);
   });
 
   it("os nomes têm o número de três dígitos que define a ordem, sem repetição", () => {
-    const numeros = arquivos.map((f) => /^(\d{3})-/.exec(f)?.[1]);
+    const numeros = arquivos.map((arquivo) => /^(\d{3})-/.exec(arquivo)?.[1]);
     expect(numeros.every(Boolean)).toBe(true);
     expect(new Set(numeros).size).toBe(numeros.length);
   });

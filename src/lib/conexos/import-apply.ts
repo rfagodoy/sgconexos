@@ -67,48 +67,51 @@ export async function aplicarPessoas(importId: string): Promise<ResultadoPessoas
   const mapa: Array<[string, string]> = [];
   const patches: Array<{ id: string; campos: Array<[string, unknown]> }> = [];
 
-  for (const k of chaves) {
-    const d = dadosPessoaDeCelulas(k.celulas, k.prefixo, k.nome);
+  for (const chave of chaves) {
+    const dados = dadosPessoaDeCelulas(chave.celulas, chave.prefixo, chave.nome);
 
-    if (k.existenteId) {
-      mapa.push([k.chave, k.existenteId]);
+    if (chave.existenteId) {
+      mapa.push([chave.chave, chave.existenteId]);
       // Patch de atualização: só os campos preenchidos.
       const campos: Array<[string, unknown]> = [];
-      if (d.nome) campos.push(["nome", d.nome]);
-      if (d.tipoCadastro) campos.push(["tipo_cadastro", d.tipoCadastro]);
-      if (d.cnpj) campos.push(["cnpj", d.cnpj]);
-      if (d.cpf) campos.push(["cpf", d.cpf]);
-      if (d.numeroIdentificacao) campos.push(["numero_identificacao", d.numeroIdentificacao]);
-      if (d.codigoSap) campos.push(["codigo_sap", d.codigoSap]);
-      if (d.email) campos.push(["email", d.email]);
-      if (d.dataNascimento) campos.push(["data_nascimento", d.dataNascimento]);
-      if (d.participanteFalecido) campos.push(["participante_falecido", d.participanteFalecido]);
-      if (d.telefonesCelular?.length)
-        campos.push(["telefones_celular", JSON.stringify(d.telefonesCelular)]);
-      if (d.telefonesFixo?.length) campos.push(["telefones_fixo", JSON.stringify(d.telefonesFixo)]);
-      if (campos.length) patches.push({ id: k.existenteId, campos });
+      if (dados.nome) campos.push(["nome", dados.nome]);
+      if (dados.tipoCadastro) campos.push(["tipo_cadastro", dados.tipoCadastro]);
+      if (dados.cnpj) campos.push(["cnpj", dados.cnpj]);
+      if (dados.cpf) campos.push(["cpf", dados.cpf]);
+      if (dados.numeroIdentificacao)
+        campos.push(["numero_identificacao", dados.numeroIdentificacao]);
+      if (dados.codigoSap) campos.push(["codigo_sap", dados.codigoSap]);
+      if (dados.email) campos.push(["email", dados.email]);
+      if (dados.dataNascimento) campos.push(["data_nascimento", dados.dataNascimento]);
+      if (dados.participanteFalecido)
+        campos.push(["participante_falecido", dados.participanteFalecido]);
+      if (dados.telefonesCelular?.length)
+        campos.push(["telefones_celular", JSON.stringify(dados.telefonesCelular)]);
+      if (dados.telefonesFixo?.length)
+        campos.push(["telefones_fixo", JSON.stringify(dados.telefonesFixo)]);
+      if (campos.length) patches.push({ id: chave.existenteId, campos });
       continue;
     }
 
     const id = novoId("p");
-    mapa.push([k.chave, id]);
+    mapa.push([chave.chave, id]);
     novas.push([
       id,
       // Sem tipo na planilha (nem documento de onde tirá-lo): quem aparece como
       // Participante nasce pessoa física, porque participante é sempre PF
       // (1.4.16). Até a 1.4.15 todos nasciam PJ brasileira, o padrão da tela,
       // e o participante sem CPF virava pessoa jurídica. Só contratada mantém PJ.
-      d.tipoCadastro ?? (k.participante ? "PF_BRASILEIRA" : "PJ_BRASILEIRA"),
-      d.nome,
-      d.numeroIdentificacao ?? null,
-      d.cnpj ?? null,
-      d.cpf ?? null,
-      d.dataNascimento ?? null,
-      d.participanteFalecido ?? null,
-      d.codigoSap ?? "",
-      d.email ?? "",
-      JSON.stringify(d.telefonesCelular ?? []),
-      JSON.stringify(d.telefonesFixo ?? []),
+      dados.tipoCadastro ?? (chave.participante ? "PF_BRASILEIRA" : "PJ_BRASILEIRA"),
+      dados.nome,
+      dados.numeroIdentificacao ?? null,
+      dados.cnpj ?? null,
+      dados.cpf ?? null,
+      dados.dataNascimento ?? null,
+      dados.participanteFalecido ?? null,
+      dados.codigoSap ?? "",
+      dados.email ?? "",
+      JSON.stringify(dados.telefonesCelular ?? []),
+      JSON.stringify(dados.telefonesFixo ?? []),
       "ATIVO",
       agora,
       agora,
@@ -122,9 +125,9 @@ export async function aplicarPessoas(importId: string): Promise<ResultadoPessoas
   // Atualizações: um UPDATE por pessoa que casou e trouxe campo novo. São
   // poucas em relação ao volume (só as pessoas JÁ cadastradas que a planilha
   // completa), então não compensa a complexidade de uma tabela temporária.
-  for (const p of patches) {
-    const params: unknown[] = [p.id];
-    const sets = p.campos.map(([col, val]) => {
+  for (const patch of patches) {
+    const params: unknown[] = [patch.id];
+    const sets = patch.campos.map(([col, val]) => {
       params.push(val);
       return `${col} = @p${params.length - 1}`;
     });
@@ -140,7 +143,7 @@ export async function aplicarPessoas(importId: string): Promise<ResultadoPessoas
   await gravarMapa(
     importId,
     "pessoaNova",
-    novas.map((l) => [String(l[0]), String(l[0])] as [string, string]),
+    novas.map((linha) => [String(linha[0]), String(linha[0])] as [string, string]),
   );
   const linhasComParticipante = await aplicarMapa(
     importId,
@@ -263,14 +266,18 @@ const LOOKUPS: EspecLookup[] = [
 
 /** Normaliza "Considerar função" (rótulo ou código) → valor canônico. Espelha
  *  `mapConsiderar` da tela. */
-export function mapConsiderar(s?: string): string | undefined {
-  const v = (s ?? "").trim().toLowerCase();
-  if (!v) return undefined;
+export function mapConsiderar(texto?: string): string | undefined {
+  const valor = (texto ?? "").trim().toLowerCase();
+  if (!valor) return undefined;
   // "Direção/criação – Base elenco" contém "elenco" E "dire": testar primeiro.
-  if (v === "direcao_criacao_base_elenco" || (v.includes("base") && v.includes("elenco")))
+  if (
+    valor === "direcao_criacao_base_elenco" ||
+    (valor.includes("base") && valor.includes("elenco"))
+  )
     return "DIRECAO_CRIACAO_BASE_ELENCO";
-  if (v === "elenco_artistico" || v.includes("elenco")) return "ELENCO_ARTISTICO";
-  if (v === "direcao_criacao" || v.includes("dire") || v.includes("cria")) return "DIRECAO_CRIACAO";
+  if (valor === "elenco_artistico" || valor.includes("elenco")) return "ELENCO_ARTISTICO";
+  if (valor === "direcao_criacao" || valor.includes("dire") || valor.includes("cria"))
+    return "DIRECAO_CRIACAO";
   return undefined;
 }
 
@@ -288,7 +295,7 @@ export function considerarDaFuncaoNova(
   return mapConsiderar(considerar.get(valor.toLowerCase()));
 }
 
-const LOOKUP_FUNCAO = LOOKUPS.find((l) => l.tipo === "funcao")!;
+const LOOKUP_FUNCAO = LOOKUPS.find((lookup) => lookup.tipo === "funcao")!;
 
 /**
  * As funções da planilha que NÃO existem no cadastro e vieram sem "Considerar
@@ -300,12 +307,14 @@ const LOOKUP_FUNCAO = LOOKUPS.find((l) => l.tipo === "funcao")!;
 export async function funcoesNovasSemConsiderar(importId: string): Promise<string[]> {
   const novas = (
     await valoresDistintosDeLookup(importId, LOOKUP_FUNCAO.campos, LOOKUP_FUNCAO.tabela)
-  ).filter((v) => !v.existenteId);
+  ).filter((valor) => !valor.existenteId);
   // O "Considerar" lê o JSON de cada linha (segundos em 50 mil linhas); sem
   // função nova, não há o que classificar — que é o caso comum.
   if (!novas.length) return [];
   const considerar = await considerarPorFuncao(importId);
-  return novas.filter((v) => !considerarDaFuncaoNova(considerar, v.valor)).map((v) => v.valor);
+  return novas
+    .filter((valor) => !considerarDaFuncaoNova(considerar, valor.valor))
+    .map((valor) => valor.valor);
 }
 
 export interface ResultadoLookups {
@@ -335,26 +344,26 @@ export async function aplicarLookups(importId: string): Promise<ResultadoLookups
 
     // Código sequencial continua de onde o cadastro parou.
     let proximo = 0;
-    if (esp.codigoAuto && valores.some((v) => !v.existenteId)) {
-      const r = await queryOne<{ maximo: number }>(
+    if (esp.codigoAuto && valores.some((valor) => !valor.existenteId)) {
+      const resultado = await queryOne<{ maximo: number }>(
         `select max(try_cast(codigo as int)) as maximo from ${identificadorSql(esp.tabela)}`,
       );
-      proximo = Number(r?.maximo ?? 0);
+      proximo = Number(resultado?.maximo ?? 0);
     }
 
-    for (const v of valores) {
-      const chave = v.valor.toLowerCase();
-      if (v.existenteId) {
-        mapa.push([chave, v.existenteId]);
+    for (const valor of valores) {
+      const chave = valor.valor.toLowerCase();
+      if (valor.existenteId) {
+        mapa.push([chave, valor.existenteId]);
         continue;
       }
       if (!esp.criar) continue; // sem correspondência: fica sem vínculo
 
       let extra: string | null = null;
       if (esp.tipo === "funcao") {
-        const cons = considerarDaFuncaoNova(considerar, v.valor);
+        const cons = considerarDaFuncaoNova(considerar, valor.valor);
         if (!cons) {
-          funcoesSemConsiderar.push(v.valor);
+          funcoesSemConsiderar.push(valor.valor);
           continue; // não cria; a importação será recusada
         }
         extra = JSON.stringify({ considerar: cons });
@@ -365,7 +374,7 @@ export async function aplicarLookups(importId: string): Promise<ResultadoLookups
       novos.push([
         id,
         esp.codigoAuto ? String(++proximo).padStart(2, "0") : "",
-        v.valor,
+        valor.valor,
         "ATIVO",
         extra,
         agora,
@@ -382,7 +391,7 @@ export async function aplicarLookups(importId: string): Promise<ResultadoLookups
     await gravarMapa(
       importId,
       "lookupNovo",
-      novos.map((l) => [String(l[0]), esp.tabela] as [string, string]),
+      novos.map((linha) => [String(linha[0]), esp.tabela] as [string, string]),
     );
     criados[esp.tipo] = novos.length;
   }

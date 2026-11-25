@@ -42,11 +42,11 @@ async function main() {
   const aplicadas = new Set(
     (
       await pool.request().query<{ nome: string }>(`SELECT nome FROM schema_migrations`)
-    ).recordset.map((r) => r.nome),
+    ).recordset.map((linha) => linha.nome),
   );
 
   const arquivos = readdirSync(DIR)
-    .filter((f) => f.endsWith(".sql"))
+    .filter((arquivo) => arquivo.endsWith(".sql"))
     .sort(); // 001, 002, ... — ordem numérica dos prefixos
 
   let aplicou = 0;
@@ -58,7 +58,7 @@ async function main() {
     const sqlText = readFileSync(join(DIR, nome), "utf8");
     const lotes = sqlText
       .split(/^\s*GO\s*$/gim)
-      .map((s) => s.trim())
+      .map((trecho) => trecho.trim())
       .filter(Boolean);
 
     const t0 = performance.now();
@@ -75,12 +75,12 @@ async function main() {
         try {
           const req = pedido();
           // Igual ao db-setup.mjs: o PRINT da migration vai para o log.
-          req.on("info", (m: { message: string }) => console.log(`  ${m.message}`));
+          req.on("info", (mensagem: { message: string }) => console.log(`  ${mensagem.message}`));
           await req.batch(lotes[i]);
-        } catch (e) {
+        } catch (erro) {
           console.error(`\n✗ ${nome} falhou no lote ${i + 1}/${lotes.length}:`);
           console.error(lotes[i].slice(0, 300));
-          throw e;
+          throw erro;
         }
       }
       await pedido()
@@ -90,12 +90,12 @@ async function main() {
         await pedido().batch("set xact_abort off");
         await tx.commit();
       }
-    } catch (e) {
+    } catch (erro) {
       if (tx) {
         await tx.rollback().catch(() => {});
         console.error(`✗ ${nome} foi desfeita por inteiro: nada dela ficou no banco.`);
       }
-      throw e;
+      throw erro;
     }
     console.log(
       `✓ ${nome} aplicada em ${((performance.now() - t0) / 1000).toFixed(2)}s (${lotes.length} lote(s))`,
@@ -118,11 +118,13 @@ async function main() {
   if (existsSync(seedConfig)) {
     const lotes = readFileSync(seedConfig, "utf8")
       .split(/^\s*GO\s*$/gim)
-      .map((t) => t.trim())
+      .map((trecho) => trecho.trim())
       .filter(Boolean);
     for (const lote of lotes) await pool.request().batch(lote);
-    const r = await pool.request().query<{ n: number }>(`SELECT COUNT(*) AS n FROM funcoes`);
-    console.log(`✓ cadastros básicos aplicados (${r.recordset[0].n} funções)`);
+    const resultado = await pool
+      .request()
+      .query<{ n: number }>(`SELECT COUNT(*) AS n FROM funcoes`);
+    console.log(`✓ cadastros básicos aplicados (${resultado.recordset[0].n} funções)`);
   } else {
     console.log("· seed-config.sql ausente — rode `npm run gen:seed-config`");
   }
@@ -131,7 +133,7 @@ async function main() {
   process.exit(0);
 }
 
-main().catch((e) => {
-  console.error("falhou:", e);
+main().catch((erro) => {
+  console.error("falhou:", erro);
   process.exit(1);
 });

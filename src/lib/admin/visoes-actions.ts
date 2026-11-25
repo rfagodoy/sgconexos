@@ -86,7 +86,7 @@ const COLUNAS = `id,
                  atualizado_em  AS atualizadoEm,
                  atualizado_por AS atualizadoPor`;
 
-function paraVisao(r: LinhaVisao): VisaoSistema {
+function paraVisao(linha: LinhaVisao): VisaoSistema {
   // `config` é JSON gravado por nós, mas a linha pode ter sido editada à mão no
   // banco. Um JSON quebrado aqui derrubaria a grade INTEIRA na hora de montar o
   // menu — então a visão degrada para "vazia" em vez de estourar.
@@ -99,14 +99,14 @@ function paraVisao(r: LinhaVisao): VisaoSistema {
     totalizadores?: Record<string, string>;
   } = {};
   try {
-    cfg = JSON.parse(r.config) as typeof cfg;
+    cfg = JSON.parse(linha.config) as typeof cfg;
   } catch {
     cfg = {};
   }
   return {
-    id: r.id,
-    gridId: r.gridId,
-    nome: r.nome,
+    id: linha.id,
+    gridId: linha.gridId,
+    nome: linha.nome,
     filters: cfg.filters ?? {},
     visibleCols: cfg.visibleCols ?? {},
     colOrder: cfg.colOrder ?? {},
@@ -115,12 +115,12 @@ function paraVisao(r: LinhaVisao): VisaoSistema {
     // Visão anterior à 1.1.1 não tem o campo: `{}` deixa a grade cair nos
     // totalizadores padrão das colunas, que é o que ela mostrava antes.
     totalizadores: cfg.totalizadores ?? {},
-    padrao: r.padrao,
-    ordem: r.ordem,
-    criadoPor: r.criadoPor,
-    criadoPorNome: r.criadoPorNome,
-    atualizadoEm: r.atualizadoEm ? new Date(r.atualizadoEm).toISOString() : null,
-    atualizadoPor: r.atualizadoPor,
+    padrao: linha.padrao,
+    ordem: linha.ordem,
+    criadoPor: linha.criadoPor,
+    criadoPorNome: linha.criadoPorNome,
+    atualizadoEm: linha.atualizadoEm ? new Date(linha.atualizadoEm).toISOString() : null,
+    atualizadoPor: linha.atualizadoPor,
   };
 }
 
@@ -224,37 +224,37 @@ type LayoutEntrada = {
   totalizadores?: Record<string, string>;
 };
 
-function configDe(d: LayoutEntrada): string {
+function configDe(layout: LayoutEntrada): string {
   return JSON.stringify({
-    filters: d.filters,
-    visibleCols: d.visibleCols,
-    colOrder: d.colOrder ?? {},
-    colPinned: d.colPinned ?? {},
-    larguras: d.larguras ?? {},
-    totalizadores: d.totalizadores ?? {},
+    filters: layout.filters,
+    visibleCols: layout.visibleCols,
+    colOrder: layout.colOrder ?? {},
+    colPinned: layout.colPinned ?? {},
+    larguras: layout.larguras ?? {},
+    totalizadores: layout.totalizadores ?? {},
   });
 }
 
 /** Quem criou, ou um administrador. */
-function podeMexer(s: Sessao, criadoPor: string | null): boolean {
-  return criadoPor === s.login || s.permissoes.has("administracao.acessar");
+function podeMexer(sessao: Sessao, criadoPor: string | null): boolean {
+  return criadoPor === sessao.login || sessao.permissoes.has("administracao.acessar");
 }
 
 async function avisarVisoesAlteradas() {
   try {
     const { publicarParaTodos, EVENTO_COLUNAS } = await import("@/lib/eventos/hub");
     publicarParaTodos(EVENTO_COLUNAS);
-  } catch (e) {
-    avisar("eventos.aviso_nao_publicado", e, { aviso: "visões" });
+  } catch (erro) {
+    avisar("eventos.aviso_nao_publicado", erro, { aviso: "visões" });
   }
 }
 
 async function proximaOrdem(gridId: string): Promise<number> {
-  const [r] = await query<{ proxima: number }>(
+  const [linha] = await query<{ proxima: number }>(
     `SELECT ISNULL(MAX(ordem), -1) + 1 AS proxima FROM visoes_sistema WHERE grid_id = @p0`,
     [gridId],
   );
-  return r.proxima;
+  return linha.proxima;
 }
 
 async function buscarVisao(id: string): Promise<VisaoSistema | null> {
@@ -276,7 +276,7 @@ export const criarVisao = createServerFn({ method: "POST" })
     // diferentes — guardar um arranjo é rotina; renomear muda o rótulo para
     // todos —, então são caixinhas diferentes no perfil. A migração 017 dá a
     // nova a quem já tinha a antiga, para ninguém perder o que já fazia.
-    const s = await exigirPermissao("conexos.salvar_visao");
+    const sessao = await exigirPermissao("conexos.salvar_visao");
     const nome = data.nome.trim();
     const conflito = await query<{ id: string }>(
       `SELECT TOP (1) id FROM visoes_sistema WHERE grid_id = @p0 AND nome = @p1`,
@@ -290,7 +290,7 @@ export const criarVisao = createServerFn({ method: "POST" })
     await execute(
       `INSERT INTO visoes_sistema (id, grid_id, nome, config, padrao, ordem, criado_por)
        VALUES (@p0, @p1, @p2, @p3, 0, @p4, @p5)`,
-      [id, data.gridId, nome, configDe(data), await proximaOrdem(data.gridId), s.login],
+      [id, data.gridId, nome, configDe(data), await proximaOrdem(data.gridId), sessao.login],
     );
     await avisarVisoesAlteradas();
     return (await buscarVisao(id))!;
@@ -300,10 +300,10 @@ export const criarVisao = createServerFn({ method: "POST" })
 export const atualizarVisao = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string().min(1), ...layoutSchema }))
   .handler(async ({ data }): Promise<VisaoSistema> => {
-    const s = await exigirSessao();
+    const sessao = await exigirSessao();
     const atual = await buscarVisao(data.id);
     if (!atual) throw new ErroHttp(404, "Esta visão não existe mais.");
-    if (!podeMexer(s, atual.criadoPor)) {
+    if (!podeMexer(sessao, atual.criadoPor)) {
       throw new ErroHttp(
         403,
         `Só quem criou a visão "${atual.nome}" (ou um administrador) pode alterá-la. Salve como uma visão nova.`,
@@ -311,7 +311,7 @@ export const atualizarVisao = createServerFn({ method: "POST" })
     }
     await execute(
       `UPDATE visoes_sistema SET config = @p1, atualizado_em = @p2, atualizado_por = @p3 WHERE id = @p0`,
-      [data.id, configDe(data), new Date(), s.login],
+      [data.id, configDe(data), new Date(), sessao.login],
     );
     await avisarVisoesAlteradas();
     return (await buscarVisao(data.id))!;
@@ -321,10 +321,10 @@ export const atualizarVisao = createServerFn({ method: "POST" })
 export const removerVisao = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string().min(1) }))
   .handler(async ({ data }) => {
-    const s = await exigirSessao();
+    const sessao = await exigirSessao();
     const atual = await buscarVisao(data.id);
     if (!atual) return { ok: true };
-    if (!podeMexer(s, atual.criadoPor)) {
+    if (!podeMexer(sessao, atual.criadoPor)) {
       throw new ErroHttp(
         403,
         `Só quem criou a visão "${atual.nome}" (ou um administrador) pode apagá-la.`,
@@ -355,13 +355,13 @@ const PREF_LAYOUT_MIGRADO = "conexos:layout-na-visao:v1";
 const PREF_VISOES_COMPARTILHADAS = "conexos:visoes-compartilhadas:v1";
 
 async function lerPref<T>(login: string, chave: string): Promise<T | undefined> {
-  const [r] = await query<{ value: string }>(
+  const [linha] = await query<{ value: string }>(
     `SELECT value FROM user_preferences WHERE user_id = @p0 AND [key] = @p1`,
     [login, chave],
   );
-  if (!r) return undefined;
+  if (!linha) return undefined;
   try {
-    return JSON.parse(r.value) as T;
+    return JSON.parse(linha.value) as T;
   } catch {
     return undefined;
   }
@@ -382,7 +382,7 @@ async function nomeLivre(gridId: string, nome: string, login: string): Promise<s
   const usados = new Set(
     (
       await query<{ nome: string }>(`SELECT nome FROM visoes_sistema WHERE grid_id = @p0`, [gridId])
-    ).map((r) => r.nome),
+    ).map((linha) => linha.nome),
   );
   if (!usados.has(nome)) return nome;
   const base = `${nome} (${login})`;
@@ -398,23 +398,23 @@ export const migrarVisoesDoUsuario = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }): Promise<{ visaoAtual: string | null }> => {
-    const s = await exigirSessao();
-    const atualAntes = (await lerPref<string | null>(s.login, PREF_VISAO_ATUAL)) ?? null;
-    if (await lerPref<boolean>(s.login, PREF_VISOES_COMPARTILHADAS)) {
+    const sessao = await exigirSessao();
+    const atualAntes = (await lerPref<string | null>(sessao.login, PREF_VISAO_ATUAL)) ?? null;
+    if (await lerPref<boolean>(sessao.login, PREF_VISOES_COMPARTILHADAS)) {
       return { visaoAtual: atualAntes };
     }
     // Sem `conexos.salvar_visao` (1.4.28) nada vira visão compartilhada: só a
     // marca de migração é gravada. Antes qualquer login publicava visões aqui.
-    if (!s.permissoes.has("conexos.salvar_visao")) {
-      await gravarPref(s.login, PREF_LAYOUT_MIGRADO, true);
-      await gravarPref(s.login, PREF_VISOES_COMPARTILHADAS, true);
+    if (!sessao.permissoes.has("conexos.salvar_visao")) {
+      await gravarPref(sessao.login, PREF_LAYOUT_MIGRADO, true);
+      await gravarPref(sessao.login, PREF_VISOES_COMPARTILHADAS, true);
       return { visaoAtual: atualAntes };
     }
 
     type Pessoal = LayoutEntrada & { id: string; nome: string };
-    const pessoais = (await lerPref<Pessoal[]>(s.login, PREF_VISOES)) ?? [];
+    const pessoais = (await lerPref<Pessoal[]>(sessao.login, PREF_VISOES)) ?? [];
     const aMigrar: Pessoal[] = [...pessoais];
-    const layoutJaMigrado = (await lerPref<boolean>(s.login, PREF_LAYOUT_MIGRADO)) === true;
+    const layoutJaMigrado = (await lerPref<boolean>(sessao.login, PREF_LAYOUT_MIGRADO)) === true;
     const idMinha = "__minha_visao__";
     if (data.minhaVisao && !layoutJaMigrado) {
       aMigrar.push({ id: idMinha, nome: "Minha visão", ...data.minhaVisao });
@@ -422,9 +422,9 @@ export const migrarVisoesDoUsuario = createServerFn({ method: "POST" })
 
     const novoId = new Map<string, string>();
     const { nanoid } = await import("nanoid");
-    for (const v of aMigrar) {
+    for (const visao of aMigrar) {
       const id = `vs-${nanoid(12)}`;
-      const nome = await nomeLivre(data.gridId, (v.nome ?? "").trim() || "Visão", s.login);
+      const nome = await nomeLivre(data.gridId, (visao.nome ?? "").trim() || "Visão", sessao.login);
       await execute(
         `INSERT INTO visoes_sistema (id, grid_id, nome, config, padrao, ordem, criado_por)
          VALUES (@p0, @p1, @p2, @p3, 0, @p4, @p5)`,
@@ -432,22 +432,26 @@ export const migrarVisoesDoUsuario = createServerFn({ method: "POST" })
           id,
           data.gridId,
           nome,
-          configDe({ ...v, filters: v.filters ?? {}, visibleCols: v.visibleCols ?? {} }),
+          configDe({
+            ...visao,
+            filters: visao.filters ?? {},
+            visibleCols: visao.visibleCols ?? {},
+          }),
           await proximaOrdem(data.gridId),
-          s.login,
+          sessao.login,
         ],
       );
-      novoId.set(v.id, id);
+      novoId.set(visao.id, id);
     }
 
     // A visão em uso passa a apontar para a cópia compartilhada; a "Minha
     // visão" recém-criada é aplicada, como já era antes.
     const visaoAtual =
       novoId.get(idMinha) ?? (atualAntes ? novoId.get(atualAntes) : undefined) ?? atualAntes;
-    await gravarPref(s.login, PREF_VISAO_ATUAL, visaoAtual);
-    await gravarPref(s.login, PREF_VISOES, []);
-    await gravarPref(s.login, PREF_LAYOUT_MIGRADO, true);
-    await gravarPref(s.login, PREF_VISOES_COMPARTILHADAS, true);
+    await gravarPref(sessao.login, PREF_VISAO_ATUAL, visaoAtual);
+    await gravarPref(sessao.login, PREF_VISOES, []);
+    await gravarPref(sessao.login, PREF_LAYOUT_MIGRADO, true);
+    await gravarPref(sessao.login, PREF_VISOES_COMPARTILHADAS, true);
     if (aMigrar.length > 0) await avisarVisoesAlteradas();
     return { visaoAtual };
   });

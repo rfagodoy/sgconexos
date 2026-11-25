@@ -67,8 +67,8 @@ export const FASES_CONFERENCIA = {
 const LOTE = 2_000;
 
 /** O número com todas as casas que ele tem, em pt-BR. */
-const casasTodas = (v: unknown) =>
-  comoNumero(v).toLocaleString("pt-BR", { maximumFractionDigits: 15 });
+const casasTodas = (valor: unknown) =>
+  comoNumero(valor).toLocaleString("pt-BR", { maximumFractionDigits: 15 });
 
 /** Insumos que vêm do próprio conexo, do produto e do contrato (para "alterado depois"). */
 const DO_CONEXO: ReadonlySet<keyof CalculadosInput> = new Set([
@@ -106,8 +106,11 @@ interface ColunasGravadas {
   origens?: string[];
 }
 
-async function andamento(id: string, a: { fase: string; feitas?: number; total?: number }) {
-  await execute(`update conferencias set andamento = @p1 where id = @p0`, [id, JSON.stringify(a)]);
+async function andamento(id: string, progresso: { fase: string; feitas?: number; total?: number }) {
+  await execute(`update conferencias set andamento = @p1 where id = @p0`, [
+    id,
+    JSON.stringify(progresso),
+  ]);
 }
 
 async function falhar(id: string, mensagem: string) {
@@ -124,8 +127,8 @@ async function limparTemporarios(id: string, arquivo: string | null) {
       (await execute(`delete top (20000) from conferencias_sp where conferencia_id = @p0`, [id])) >
       0
     );
-  } catch (e) {
-    avisar("conferencia.area_temporaria_nao_limpa", e, { id });
+  } catch (erro) {
+    avisar("conferencia.area_temporaria_nao_limpa", erro, { id });
   }
   if (arquivo) await unlink(arquivo).catch(() => {});
   await execute(`update conferencias set arquivo_tmp = null where id = @p0`, [id]).catch(() => {});
@@ -197,11 +200,11 @@ export async function executarConferencia(id: string): Promise<void> {
         await query<{ campo: string; cabecalho: string }>(
           `select campo, cabecalho from conferencias_colunas`,
         )
-      ).map((r) => [r.campo, r.cabecalho]),
+      ).map((linha) => [linha.campo, linha.cabecalho]),
     ) as Partial<Record<Campo, string>>;
     const rec = reconhecerColunas(cabecalho.cabecalho, escolhidas);
     const ignorados = new Set<Campo>(anterior?.ignorados ?? []);
-    const faltando = rec.faltando.filter((c) => !ignorados.has(c));
+    const faltando = rec.faltando.filter((campo) => !ignorados.has(campo));
     const gravadas: ColunasGravadas = {
       linha: cabecalho.linha,
       cabecalho: cabecalho.cabecalho,
@@ -218,13 +221,13 @@ export async function executarConferencia(id: string): Promise<void> {
       );
       return; // a tela pergunta; `responderColunas` dispara de novo
     }
-    const semObrigatorio = CAMPOS_OBRIGATORIOS.filter((c) => rec.indices[c] === undefined);
+    const semObrigatorio = CAMPOS_OBRIGATORIOS.filter((campo) => rec.indices[campo] === undefined);
     if (semObrigatorio.length)
       return void (await falhar(
         id,
-        `A planilha não tem ${semObrigatorio.map((c) => `“${COLUNA_DO_CAMPO.get(c)?.rotulo}”`).join(" nem ")}, sem ${semObrigatorio.length === 1 ? "a qual" : "as quais"} não há como conferir.`,
+        `A planilha não tem ${semObrigatorio.map((campo) => `“${COLUNA_DO_CAMPO.get(campo)?.rotulo}”`).join(" nem ")}, sem ${semObrigatorio.length === 1 ? "a qual" : "as quais"} não há como conferir.`,
       ));
-    const colunas = CALC_IDS.filter((c) => rec.indices[c] !== undefined);
+    const colunas = CALC_IDS.filter((coluna) => rec.indices[coluna] !== undefined);
     if (!colunas.length)
       return void (await falhar(
         id,
@@ -242,7 +245,7 @@ export async function executarConferencia(id: string): Promise<void> {
          select registro_id from conexos_import_alteracoes where import_id = @p0 and entidade = 'conexo'`,
         [cab.import_id],
       );
-      idsDaCarga = new Set(ids.map((r) => String(r.id)));
+      idsDaCarga = new Set(ids.map((linha) => String(linha.id)));
       const au = await queryOne<{ criado_em: Date; duracao_ms: number | null }>(
         `select top 1 criado_em, duracao_ms from conexos_audit where import_id = @p0 order by criado_em desc`,
         [cab.import_id],
@@ -255,7 +258,7 @@ export async function executarConferencia(id: string): Promise<void> {
       const os = await query<{ nome: string }>(
         `select distinct ${INSUMOS.origemDespesaNome} as nome ${FROM_INSUMOS}`,
       );
-      origens = os.map((o) => o.nome).filter(Boolean);
+      origens = os.map((origem) => origem.nome).filter(Boolean);
     }
     const origensNorm = new Set(origens.map(normalizarTexto));
     gravadas.origens = origens;
@@ -268,25 +271,25 @@ export async function executarConferencia(id: string): Promise<void> {
     const vistos = new Set<string>();
     let ordem = 0;
     let repetidos = 0;
-    const filtro = (l: LinhaSp) => {
+    const filtro = (linha: LinhaSp) => {
       if (idsDaCarga) {
-        if (!idsDaCarga.has(l.id)) return false;
-      } else if (!origensNorm.has(normalizarTexto(l.valores.origemDespesaNome))) return false;
-      if (vistos.has(l.id)) {
+        if (!idsDaCarga.has(linha.id)) return false;
+      } else if (!origensNorm.has(normalizarTexto(linha.valores.origemDespesaNome))) return false;
+      if (vistos.has(linha.id)) {
         repetidos++;
         return false;
       }
-      vistos.add(l.id);
+      vistos.add(linha.id);
       return true;
     };
     const indicesUsados = Object.fromEntries(
-      Object.entries(rec.indices).filter(([c]) => !ignorados.has(c as Campo)),
+      Object.entries(rec.indices).filter(([campo]) => !ignorados.has(campo as Campo)),
     ) as Partial<Record<Campo, number>>;
     await lerLinhasSp(arquivo, cabecalho.linha, indicesUsados, filtro, async (linhas, lidas) => {
       await bulkInsertRows(
         "conferencias_sp",
         COLS_SP,
-        linhas.map((l) => [id, ++ordem, l.id, JSON.stringify(l.valores)]),
+        linhas.map((linha) => [id, ++ordem, linha.id, JSON.stringify(linha.valores)]),
       );
       await andamento(id, { fase: FASES_CONFERENCIA.lendo, feitas: lidas });
     });
@@ -299,18 +302,18 @@ export async function executarConferencia(id: string): Promise<void> {
         await query<{ nome: string; considerar: string | null }>(
           `select nome, JSON_VALUE(extra, '$.considerar') as considerar from funcoes`,
         )
-      ).map((f) => [normalizarTexto(f.nome), f.considerar]),
+      ).map((funcao) => [normalizarTexto(funcao.nome), funcao.considerar]),
     );
     const applies = buildApplies([...CALC_IDS, "contratante"]);
     const insumosSp = (Object.keys(INSUMOS) as (keyof CalculadosInput)[]).filter(
-      (k) => k !== "considerar" && indicesUsados[k as InsumoSp] !== undefined,
+      (insumo) => insumo !== "considerar" && indicesUsados[insumo as InsumoSp] !== undefined,
     );
     const temFuncao = indicesUsados.funcao !== undefined;
 
     const totais: Partial<Record<CalcId, TotalColuna>> = {};
-    for (const c of colunas)
-      if (!CALCULADAS_TEXTO.has(c))
-        totais[c] = { sistema: 0, sharepoint: 0, diferenca: 0, conexos: 0 };
+    for (const coluna of colunas)
+      if (!CALCULADAS_TEXTO.has(coluna))
+        totais[coluna] = { sistema: 0, sharepoint: 0, diferenca: 0, conexos: 0 };
     const motivos = new Map<string, Acumulado>();
     const acumular = (
       chave: string,
@@ -320,16 +323,23 @@ export async function executarConferencia(id: string): Promise<void> {
       exemplo: ExemploMotivo,
       ladoUnico?: Acumulado["ladoUnico"],
     ) => {
-      const a = motivos.get(chave) ?? { base, ladoUnico, linhas: 0, efeito: {}, textos: new Set() };
-      a.linhas++;
+      const acumulado = motivos.get(chave) ?? {
+        base,
+        ladoUnico,
+        linhas: 0,
+        efeito: {},
+        textos: new Set(),
+      };
+      acumulado.linhas++;
       let peso = 0;
-      for (const [c, v] of Object.entries(efeito) as [CalcId, number][]) {
-        a.efeito[c] = (a.efeito[c] ?? 0) + v;
-        peso += Math.abs(v);
+      for (const [coluna, valor] of Object.entries(efeito) as [CalcId, number][]) {
+        acumulado.efeito[coluna] = (acumulado.efeito[coluna] ?? 0) + valor;
+        peso += Math.abs(valor);
       }
-      for (const t of textos) a.textos.add(t);
-      if (!a.exemplo || peso > a.exemplo.peso) a.exemplo = { ...exemplo, peso };
-      motivos.set(chave, a);
+      for (const texto of textos) acumulado.textos.add(texto);
+      if (!acumulado.exemplo || peso > acumulado.exemplo.peso)
+        acumulado.exemplo = { ...exemplo, peso };
+      motivos.set(chave, acumulado);
     };
     let casadas = 0;
     let comDiferenca = 0;
@@ -351,41 +361,42 @@ export async function executarConferencia(id: string): Promise<void> {
                           where conferencia_id = @p0 and ordem between @p1 and @p2)`,
         [id, de, ate],
       );
-      const porId = new Map(sis.map((r) => [String(r._id), r]));
+      const porId = new Map(sis.map((linhaSistema) => [String(linhaSistema._id), linhaSistema]));
       const linhasLote: unknown[][] = [];
       const faltam: { id: string; valores: LinhaSp["valores"] }[] = [];
 
-      for (const s of sp) {
-        const valores = JSON.parse(s.valores) as LinhaSp["valores"];
-        const r = porId.get(s.conexo_id);
-        if (!r) {
-          faltam.push({ id: s.conexo_id, valores });
+      for (const linhaSp of sp) {
+        const valores = JSON.parse(linhaSp.valores) as LinhaSp["valores"];
+        const linhaSistema = porId.get(linhaSp.conexo_id);
+        if (!linhaSistema) {
+          faltam.push({ id: linhaSp.conexo_id, valores });
           continue;
         }
         casadas++;
-        const insumosSistema = insumosDaLinha(r);
-        const calcSistema = Object.fromEntries(CALC_IDS.map((c) => [c, r[`sql_${c}`]])) as Partial<
-          Record<CalcId, unknown>
-        >;
-        const calcSp = Object.fromEntries(colunas.map((c) => [c, valores[c] ?? null])) as Partial<
-          Record<CalcId, unknown>
-        >;
+        const insumosSistema = insumosDaLinha(linhaSistema);
+        const calcSistema = Object.fromEntries(
+          CALC_IDS.map((coluna) => [coluna, linhaSistema[`sql_${coluna}`]]),
+        ) as Partial<Record<CalcId, unknown>>;
+        const calcSp = Object.fromEntries(
+          colunas.map((coluna) => [coluna, valores[coluna] ?? null]),
+        ) as Partial<Record<CalcId, unknown>>;
         const insumosSpConexo: Partial<CalculadosInput> = {};
-        for (const k of insumosSp)
-          (insumosSpConexo as Record<string, unknown>)[k] = valores[k as InsumoSp] ?? null;
+        for (const insumo of insumosSp)
+          (insumosSpConexo as Record<string, unknown>)[insumo] =
+            valores[insumo as InsumoSp] ?? null;
         if (temFuncao) {
-          const f = funcoes.get(normalizarTexto(valores.funcao));
-          if (f !== undefined) insumosSpConexo.considerar = f ?? undefined;
+          const considerar = funcoes.get(normalizarTexto(valores.funcao));
+          if (considerar !== undefined) insumosSpConexo.considerar = considerar ?? undefined;
         }
-        for (const c of colunas) {
-          const t = totais[c];
-          if (!t) continue;
-          t.sistema += comoNumero(calcSistema[c]);
-          t.sharepoint += comoNumero(calcSp[c]);
+        for (const coluna of colunas) {
+          const totalDaColuna = totais[coluna];
+          if (!totalDaColuna) continue;
+          totalDaColuna.sistema += comoNumero(calcSistema[coluna]);
+          totalDaColuna.sharepoint += comoNumero(calcSp[coluna]);
         }
         const conexo: ConexoParaConferir = {
-          id: s.conexo_id,
-          obra: String(r._obra ?? ""),
+          id: linhaSp.conexo_id,
+          obra: String(linhaSistema._obra ?? ""),
           sistema: { insumos: insumosSistema, calc: calcSistema },
           sharepoint: {
             insumos: insumosSpConexo,
@@ -395,13 +406,13 @@ export async function executarConferencia(id: string): Promise<void> {
           },
           colunas,
           origemDoInsumo: fimDaCarga
-            ? (k) => {
-                const at = DO_CONEXO.has(k)
-                  ? r._c_at
-                  : DO_PRODUTO.has(k)
-                    ? r._p_at
-                    : DO_CONTRATO.has(k)
-                      ? r._ct_at
+            ? (insumo) => {
+                const at = DO_CONEXO.has(insumo)
+                  ? linhaSistema._c_at
+                  : DO_PRODUTO.has(insumo)
+                    ? linhaSistema._p_at
+                    : DO_CONTRATO.has(insumo)
+                      ? linhaSistema._ct_at
                       : null;
                 if (!at) return undefined;
                 return new Date(at as string) > fimDaCarga! ? "sistema" : "planilha";
@@ -411,18 +422,18 @@ export async function executarConferencia(id: string): Promise<void> {
         const { difere, motivo } = analisarConexo(conexo);
         if (!difere.length || !motivo) continue;
         comDiferenca++;
-        for (const c of difere) if (totais[c]) totais[c]!.conexos++;
+        for (const coluna of difere) if (totais[coluna]) totais[coluna]!.conexos++;
         const efeito = efeitoDoConexo(conexo, difere);
-        const textos = difere.filter((c) => CALCULADAS_TEXTO.has(c));
+        const textos = difere.filter((coluna) => CALCULADAS_TEXTO.has(coluna));
         // O exemplo mostra o insumo que explica a diferença; numa regra do
         // SharePoint, que não tem insumo diferente, mostra a coluna mais afetada.
         const k0 = motivo.insumos[0];
         const [c0] =
           (Object.entries(efeito) as [CalcId, number][]).sort(
-            (a, b) => Math.abs(b[1]) - Math.abs(a[1]),
+            (entradaA, entradaB) => Math.abs(entradaB[1]) - Math.abs(entradaA[1]),
           )[0] ?? [];
         acumular(motivo.chave, motivo, efeito, textos, {
-          conexoId: s.conexo_id,
+          conexoId: linhaSp.conexo_id,
           obra: conexo.obra,
           ...(k0 && motivo.tipo !== "regra"
             ? {
@@ -448,13 +459,16 @@ export async function executarConferencia(id: string): Promise<void> {
         const dados: DadosLinha = {
           o: conexo.obra,
           d: Object.fromEntries(
-            difere.map((c) => [c, [calcSistema[c] ?? null, calcSp[c] ?? null]]),
+            difere.map((coluna) => [coluna, [calcSistema[coluna] ?? null, calcSp[coluna] ?? null]]),
           ),
           i: Object.fromEntries(
-            motivo.insumos.map((k) => [k, [insumosSistema[k] ?? null, insumosSpConexo[k] ?? null]]),
+            motivo.insumos.map((insumo) => [
+              insumo,
+              [insumosSistema[insumo] ?? null, insumosSpConexo[insumo] ?? null],
+            ]),
           ),
         };
-        linhasLote.push([id, s.conexo_id, motivo.chave, JSON.stringify(dados)]);
+        linhasLote.push([id, linhaSp.conexo_id, motivo.chave, JSON.stringify(dados)]);
       }
 
       // Só no SharePoint: excluído no sistema, ou nunca existiu.
@@ -463,31 +477,34 @@ export async function executarConferencia(id: string): Promise<void> {
           (
             await query<{ id: string }>(
               `select id from conexos_excluidos where id in (select value from openjson(@p0))`,
-              [JSON.stringify(faltam.map((f) => f.id))],
+              [JSON.stringify(faltam.map((falta) => falta.id))],
             )
-          ).map((x) => String(x.id)),
+          ).map((excluido) => String(excluido.id)),
         );
-        for (const f of faltam) {
+        for (const falta of faltam) {
           soNoSharepoint++;
-          const chave = excluidos.has(f.id) ? "so_sharepoint:excluido" : "so_sharepoint";
+          const chave = excluidos.has(falta.id) ? "so_sharepoint:excluido" : "so_sharepoint";
           const efeito: Partial<Record<CalcId, number>> = {};
-          for (const c of colunas) {
-            if (CALCULADAS_TEXTO.has(c)) continue;
-            const v = comoNumero(f.valores[c]);
-            if (v === 0) continue;
-            efeito[c] = -v;
-            totais[c]!.sharepoint += v;
+          for (const coluna of colunas) {
+            if (CALCULADAS_TEXTO.has(coluna)) continue;
+            const valor = comoNumero(falta.valores[coluna]);
+            if (valor === 0) continue;
+            efeito[coluna] = -valor;
+            totais[coluna]!.sharepoint += valor;
           }
-          const obra = String(f.valores.obra ?? "");
-          acumular(chave, null, efeito, [], { conexoId: f.id, obra }, chave);
+          const obra = String(falta.valores.obra ?? "");
+          acumular(chave, null, efeito, [], { conexoId: falta.id, obra }, chave);
           linhasLote.push([
             id,
-            f.id,
+            falta.id,
             chave,
             JSON.stringify({
               o: obra,
               d: Object.fromEntries(
-                Object.keys(efeito).map((c) => [c, [null, f.valores[c as CalcId]]]),
+                Object.keys(efeito).map((coluna) => [
+                  coluna,
+                  [null, falta.valores[coluna as CalcId]],
+                ]),
               ),
               i: {},
             } satisfies DadosLinha),
@@ -522,7 +539,7 @@ export async function executarConferencia(id: string): Promise<void> {
                 and not exists (select 1 from conferencias_sp s where s.conferencia_id = @p0 and s.conexo_id = c.id)`,
         [id, cab.import_id ?? "", JSON.stringify(origens)],
       )
-    ).map((r) => String(r.id));
+    ).map((linha) => String(linha.id));
     const soSis: Record<string, unknown>[] = [];
     for (let i = 0; i < idsSoSis.length; i += LOTE)
       soSis.push(
@@ -535,23 +552,23 @@ export async function executarConferencia(id: string): Promise<void> {
       );
     let soNoSistema = 0;
     const linhasSoSis: unknown[][] = [];
-    for (const r of soSis) {
+    for (const linhaSistema of soSis) {
       soNoSistema++;
       const efeito: Partial<Record<CalcId, number>> = {};
-      for (const c of colunas) {
-        if (CALCULADAS_TEXTO.has(c)) continue;
-        const v = comoNumero(r[`sql_${c}`]);
-        if (v === 0) continue;
-        efeito[c] = v;
-        totais[c]!.sistema += v;
+      for (const coluna of colunas) {
+        if (CALCULADAS_TEXTO.has(coluna)) continue;
+        const valor = comoNumero(linhaSistema[`sql_${coluna}`]);
+        if (valor === 0) continue;
+        efeito[coluna] = valor;
+        totais[coluna]!.sistema += valor;
       }
-      const conexoId = String(r._id);
+      const conexoId = String(linhaSistema._id);
       acumular(
         "so_sistema",
         null,
         efeito,
         [],
-        { conexoId, obra: String(r._obra ?? "") },
+        { conexoId, obra: String(linhaSistema._obra ?? "") },
         "so_sistema",
       );
       linhasSoSis.push([
@@ -559,8 +576,10 @@ export async function executarConferencia(id: string): Promise<void> {
         conexoId,
         "so_sistema",
         JSON.stringify({
-          o: String(r._obra ?? ""),
-          d: Object.fromEntries(Object.keys(efeito).map((c) => [c, [r[`sql_${c}`], null]])),
+          o: String(linhaSistema._obra ?? ""),
+          d: Object.fromEntries(
+            Object.keys(efeito).map((coluna) => [coluna, [linhaSistema[`sql_${coluna}`], null]]),
+          ),
           i: {},
         } satisfies DadosLinha),
       ]);
@@ -572,39 +591,43 @@ export async function executarConferencia(id: string): Promise<void> {
 
     // ── 6. Motivos, resumo e comparação com a anterior ─────────────────────
     await andamento(id, { fase: FASES_CONFERENCIA.concluindo });
-    for (const t of Object.values(totais)) if (t) t.diferenca = t.sistema - t.sharepoint;
-    const peso = (a: Acumulado) =>
-      Object.values(a.efeito).reduce((s, v) => s + Math.abs(v ?? 0), 0);
-    const ordenados = [...motivos.entries()].sort((a, b) => {
+    for (const totalDaColuna of Object.values(totais))
+      if (totalDaColuna) totalDaColuna.diferenca = totalDaColuna.sistema - totalDaColuna.sharepoint;
+    const peso = (acumulado: Acumulado) =>
+      Object.values(acumulado.efeito).reduce((soma, valor) => soma + Math.abs(valor ?? 0), 0);
+    const ordenados = [...motivos.entries()].sort((entradaA, entradaB) => {
       // Primeiro o que pede correção, do maior efeito para o menor; depois a
       // precisão (menos de um centavo); por fim os conexos de um lado só.
-      const grupo = (x: Acumulado) => (x.ladoUnico ? 2 : x.base?.onde === "precisao" ? 1 : 0);
-      const la = grupo(a[1]);
-      const lb = grupo(b[1]);
-      return la - lb || peso(b[1]) - peso(a[1]) || b[1].linhas - a[1].linhas;
+      const grupo = (acumulado: Acumulado) =>
+        acumulado.ladoUnico ? 2 : acumulado.base?.onde === "precisao" ? 1 : 0;
+      const la = grupo(entradaA[1]);
+      const lb = grupo(entradaB[1]);
+      return (
+        la - lb || peso(entradaB[1]) - peso(entradaA[1]) || entradaB[1].linhas - entradaA[1].linhas
+      );
     });
     const linhasMotivo: unknown[][] = [];
-    ordenados.forEach(([chave, a], i) => {
-      const texto = a.ladoUnico
-        ? descreverSoUmLado(a.ladoUnico, a.linhas)
-        : descreverMotivo(a.base!, a.linhas);
-      const onde: OndeCorrigir = a.ladoUnico ? "dados" : a.base!.onde;
-      const { peso: _p, ...exemplo } = a.exemplo ?? { peso: 0, conexoId: "", obra: "" };
+    ordenados.forEach(([chave, acumulado], i) => {
+      const texto = acumulado.ladoUnico
+        ? descreverSoUmLado(acumulado.ladoUnico, acumulado.linhas)
+        : descreverMotivo(acumulado.base!, acumulado.linhas);
+      const onde: OndeCorrigir = acumulado.ladoUnico ? "dados" : acumulado.base!.onde;
+      const { peso: _p, ...exemplo } = acumulado.exemplo ?? { peso: 0, conexoId: "", obra: "" };
       void _p;
-      const m: Motivo = {
+      const motivo: Motivo = {
         chave,
         titulo: texto.titulo,
         explicacao: texto.explicacao,
         comoCorrigir: texto.comoCorrigir,
         onde,
-        linhas: a.linhas,
-        efeito: a.efeito,
-        textos: [...a.textos],
+        linhas: acumulado.linhas,
+        efeito: acumulado.efeito,
+        textos: [...acumulado.textos],
         exemplo: exemplo.conexoId ? exemplo : undefined,
-        insumos: a.base?.insumos,
-        corrigivel: a.base ? ehCorrigivel(a.base) : false,
+        insumos: acumulado.base?.insumos,
+        corrigivel: acumulado.base ? ehCorrigivel(acumulado.base) : false,
       };
-      linhasMotivo.push([id, chave, i, a.linhas, JSON.stringify(m)]);
+      linhasMotivo.push([id, chave, i, acumulado.linhas, JSON.stringify(motivo)]);
     });
     await bulkInsertRows(
       "conferencias_motivos",
@@ -634,15 +657,15 @@ export async function executarConferencia(id: string): Promise<void> {
             `select chave from conferencias_motivos where conferencia_id = @p0 and chave not like 'so[_]%'`,
             [ant.id],
           )
-        ).map((r) => r.chave),
+        ).map((linha) => linha.chave),
       );
-      const atuais = new Set([...motivos.keys()].filter((c) => !c.startsWith("so_")));
+      const atuais = new Set([...motivos.keys()].filter((chave) => !chave.startsWith("so_")));
       anteriorResumo = {
         id: ant.id,
         criadoEm: new Date(ant.criado_em).toISOString(),
         motivos: chavesAnt.size,
-        resolvidos: [...chavesAnt].filter((c) => !atuais.has(c)),
-        novos: [...atuais].filter((c) => !chavesAnt.has(c)),
+        resolvidos: [...chavesAnt].filter((chave) => !atuais.has(chave)),
+        novos: [...atuais].filter((chave) => !chavesAnt.has(chave)),
       };
     }
 
@@ -663,7 +686,7 @@ export async function executarConferencia(id: string): Promise<void> {
         where id = @p0`,
       [id, JSON.stringify(resumo)],
     );
-  } catch (e) {
+  } catch (erro) {
     // Roda em segundo plano, sem ninguém olhando o console: o erro vai para
     // Administração › Erros (1.2), com quem enviou a planilha.
     const { registrarErro } = await import("@/lib/log");
@@ -671,14 +694,14 @@ export async function executarConferencia(id: string): Promise<void> {
       `select usuario from conferencias where id = @p0`,
       [id],
     ).catch(() => null);
-    await registrarErro("Conferência com o SharePoint", e, {
+    await registrarErro("Conferência com o SharePoint", erro, {
       usuario: dono?.usuario ?? null,
       contexto: { conferencia: id },
     });
     const prefixo = "A conferência parou com um erro: ";
-    await falhar(id, `${prefixo}${mensagemDoErro(e)}`).catch(() =>
+    await falhar(id, `${prefixo}${mensagemDoErro(erro)}`).catch(() =>
       // Nem o ERRO entrou (o banco recusa gravar): a tela lê o motivo daqui.
-      registrarParada(id, e, prefixo),
+      registrarParada(id, erro, prefixo),
     );
   } finally {
     terminou(id);

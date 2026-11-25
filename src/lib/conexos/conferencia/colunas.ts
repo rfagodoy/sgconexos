@@ -44,7 +44,7 @@ export interface ColunaSp {
   papel: "chave" | "calculada" | "insumo" | "apoio";
 }
 
-const C = (
+const coluna = (
   campo: Campo,
   rotulo: string,
   tipo: TipoValor,
@@ -53,43 +53,53 @@ const C = (
 ): ColunaSp => ({ campo, rotulo, tipo, papel, aceitos: aceitos.length ? aceitos : [rotulo] });
 
 export const COLUNAS_SP: readonly ColunaSp[] = [
-  C("id", "ID", "texto", "chave", "ID_", "ID"),
+  coluna("id", "ID", "texto", "chave", "ID_", "ID"),
 
   // ── As 19 calculadas (RF007) ──────────────────────────────────────────────
-  C("origemUnificada", "Origem Unificada", "texto", "calculada"),
-  C("tipoParticipacao", "Tipo de Participação", "texto", "calculada"),
-  C("valorBrutoReais", "Valor Bruto - R$", "numero", "calculada"),
-  C("valorLiquidoRepasse", "Valor Líquido - Repasse", "numero", "calculada"),
-  C("percCalculado", "Perc. Calculado", "numero", "calculada"),
-  C("valorPagarVendaElenco", "Valor a Pagar - Venda (Elenco)", "numero", "calculada"),
-  C("valorPagarVendaDirCriacao", "Valor a Pagar - Venda (Dir / Criação)", "numero", "calculada"),
-  C("valorPagarReexibicao", "Valor a Pagar - Reexibição", "numero", "calculada"),
-  C("valorPagarReexibicaoMedia", "Valor a Pagar - Reexibição (Média)", "numero", "calculada"),
-  C("valorPagarReexibicaoParcial", "Valor a Pagar - Reexibição (Parcial)", "numero", "calculada"),
-  C("totalPagarReexibicao", "Total a Pagar - Reexibição", "numero", "calculada"),
-  C("totalPagarVenda", "Total a Pagar - Venda", "numero", "calculada"),
-  C("valorVariacaoReexibicao", "Valor da Variação - Reexibição", "numero", "calculada"),
-  C("valorVariacaoVenda", "Valor da Variação - Venda", "numero", "calculada"),
-  C("valorAtualizadoReexibicao", "Valor Atualizado - Reexibição", "numero", "calculada"),
-  C("valorAtualizadoVenda", "Valor Atualizado - Venda", "numero", "calculada"),
-  C("dcOriginal", "D.C. Original", "numero", "calculada"),
-  C("dcEmAberto", "D.C. em Aberto", "numero", "calculada"),
-  C("dcPagos", "D.C. Pagos", "numero", "calculada"),
+  coluna("origemUnificada", "Origem Unificada", "texto", "calculada"),
+  coluna("tipoParticipacao", "Tipo de Participação", "texto", "calculada"),
+  coluna("valorBrutoReais", "Valor Bruto - R$", "numero", "calculada"),
+  coluna("valorLiquidoRepasse", "Valor Líquido - Repasse", "numero", "calculada"),
+  coluna("percCalculado", "Perc. Calculado", "numero", "calculada"),
+  coluna("valorPagarVendaElenco", "Valor a Pagar - Venda (Elenco)", "numero", "calculada"),
+  coluna(
+    "valorPagarVendaDirCriacao",
+    "Valor a Pagar - Venda (Dir / Criação)",
+    "numero",
+    "calculada",
+  ),
+  coluna("valorPagarReexibicao", "Valor a Pagar - Reexibição", "numero", "calculada"),
+  coluna("valorPagarReexibicaoMedia", "Valor a Pagar - Reexibição (Média)", "numero", "calculada"),
+  coluna(
+    "valorPagarReexibicaoParcial",
+    "Valor a Pagar - Reexibição (Parcial)",
+    "numero",
+    "calculada",
+  ),
+  coluna("totalPagarReexibicao", "Total a Pagar - Reexibição", "numero", "calculada"),
+  coluna("totalPagarVenda", "Total a Pagar - Venda", "numero", "calculada"),
+  coluna("valorVariacaoReexibicao", "Valor da Variação - Reexibição", "numero", "calculada"),
+  coluna("valorVariacaoVenda", "Valor da Variação - Venda", "numero", "calculada"),
+  coluna("valorAtualizadoReexibicao", "Valor Atualizado - Reexibição", "numero", "calculada"),
+  coluna("valorAtualizadoVenda", "Valor Atualizado - Venda", "numero", "calculada"),
+  coluna("dcOriginal", "D.C. Original", "numero", "calculada"),
+  coluna("dcEmAberto", "D.C. em Aberto", "numero", "calculada"),
+  coluna("dcPagos", "D.C. Pagos", "numero", "calculada"),
 
   // ── Insumos: o que a conferência troca para achar o motivo ───────────────
-  C("origemDespesaNome", "Origem da Despesa", "texto", "insumo"),
-  C("situacaoNome", "Situação", "texto", "insumo"),
-  C("obra", "Obra", "texto", "insumo", "Produto", "Obra"),
-  C("cliente", "Cliente", "texto", "insumo"),
-  C("instrumentoLicenciamento", "Instrumento de Licenciamento", "texto", "insumo"),
-  C("dataReexibicao", "Data de Reexibição", "data", "insumo"),
-  C("vendaBruta", "Venda Bruta", "numero", "insumo"),
-  C("taxaConversao", "Taxa de Conversão", "numero", "insumo"),
-  C("deducoes", "Deduções", "numero", "insumo"),
-  C("percSobreVenda", "% sobre Venda", "pct", "insumo"),
-  C("percSobreReexibicao", "% sobre Reexibição", "pct", "insumo"),
-  C("percSobreReexibicaoParcial", "% sobre Reexibição (Parcial)", "pct", "insumo"),
-  C(
+  coluna("origemDespesaNome", "Origem da Despesa", "texto", "insumo"),
+  coluna("situacaoNome", "Situação", "texto", "insumo"),
+  coluna("obra", "Obra", "texto", "insumo", "Produto", "Obra"),
+  coluna("cliente", "Cliente", "texto", "insumo"),
+  coluna("instrumentoLicenciamento", "Instrumento de Licenciamento", "texto", "insumo"),
+  coluna("dataReexibicao", "Data de Reexibição", "data", "insumo"),
+  coluna("vendaBruta", "Venda Bruta", "numero", "insumo"),
+  coluna("taxaConversao", "Taxa de Conversão", "numero", "insumo"),
+  coluna("deducoes", "Deduções", "numero", "insumo"),
+  coluna("percSobreVenda", "% sobre Venda", "pct", "insumo"),
+  coluna("percSobreReexibicao", "% sobre Reexibição", "pct", "insumo"),
+  coluna("percSobreReexibicaoParcial", "% sobre Reexibição (Parcial)", "pct", "insumo"),
+  coluna(
     "totalMediaAplicacaoPeriodo",
     "Total/Média",
     "numero",
@@ -97,8 +107,8 @@ export const COLUNAS_SP: readonly ColunaSp[] = [
     "Total/Média - Aplicação/Período contratual",
     "Total/Média",
   ),
-  C("totalPagoElenco", "Total Pago - Elenco", "numero", "insumo"),
-  C(
+  coluna("totalPagoElenco", "Total Pago - Elenco", "numero", "insumo"),
+  coluna(
     "mediaUltimas12",
     "Média das últimas 12 retribuições",
     "numero",
@@ -106,8 +116,8 @@ export const COLUNAS_SP: readonly ColunaSp[] = [
     "Média Ultimas 12 Retribuições - Aplicação",
     "Média Últimas 12 Retribuições",
   ),
-  C("valorRetribuicaoMensal", "Valor Retribuição Mensal", "numero", "insumo"),
-  C(
+  coluna("valorRetribuicaoMensal", "Valor Retribuição Mensal", "numero", "insumo"),
+  coluna(
     "numeroCapitulos",
     "Nº de capítulos",
     "numero",
@@ -115,19 +125,25 @@ export const COLUNAS_SP: readonly ColunaSp[] = [
     "Número de Capitulos",
     "Nº de Capítulos",
   ),
-  C("capitulosReexibidos", "Capítulos reexibidos", "numero", "insumo", "Capitulos Reexibidos"),
-  C("variacao", "Variação", "numero", "insumo"),
-  C("funcao", "Forma de Participação", "texto", "insumo"),
+  coluna("capitulosReexibidos", "Capítulos reexibidos", "numero", "insumo", "Capitulos Reexibidos"),
+  coluna("variacao", "Variação", "numero", "insumo"),
+  coluna("funcao", "Forma de Participação", "texto", "insumo"),
 
   // ── Apoio: não entra na conta, mas explica motivos do SharePoint ─────────
-  C("situacaoGerencial", "Situação rel. gerencial", "texto", "apoio", "Situação rel Gerencial"),
+  coluna(
+    "situacaoGerencial",
+    "Situação rel. gerencial",
+    "texto",
+    "apoio",
+    "Situação rel Gerencial",
+  ),
 ];
 
-export const COLUNA_DO_CAMPO = new Map(COLUNAS_SP.map((c) => [c.campo, c]));
+export const COLUNA_DO_CAMPO = new Map(COLUNAS_SP.map((coluna) => [coluna.campo, coluna]));
 
 /** Nome de cabeçalho sem acento, caixa, pontuação e espaços repetidos. */
-export function normalizarCabecalho(s: string): string {
-  return s
+export function normalizarCabecalho(nome: string): string {
+  return nome
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
@@ -154,16 +170,16 @@ export function reconhecerColunas(
   cabecalho: readonly (string | null | undefined)[],
   escolhidas: Partial<Record<Campo, string>> = {},
 ): Reconhecimento {
-  const norm = cabecalho.map((h) => (h ? normalizarCabecalho(h) : ""));
+  const norm = cabecalho.map((titulo) => (titulo ? normalizarCabecalho(titulo) : ""));
   const usadas = new Set<number>();
   const indices: Partial<Record<Campo, number>> = {};
   const faltando: Campo[] = [];
   for (const col of COLUNAS_SP) {
-    const nomes = [escolhidas[col.campo], ...col.aceitos].filter((x): x is string => !!x);
+    const nomes = [escolhidas[col.campo], ...col.aceitos].filter((nome): nome is string => !!nome);
     let achou = -1;
     for (const nome of nomes) {
       const alvo = normalizarCabecalho(nome);
-      achou = norm.findIndex((h, i) => h === alvo && !usadas.has(i));
+      achou = norm.findIndex((titulo, i) => titulo === alvo && !usadas.has(i));
       if (achou >= 0) break;
     }
     if (achou >= 0) {

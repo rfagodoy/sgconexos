@@ -146,7 +146,8 @@ export function falhaDeConexao(erro: unknown): boolean {
 export async function tentarComReconexao<R>(
   fn: () => Promise<R>,
   limiteMs: number,
-  dormir: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  dormir: (ms: number) => Promise<void> = (ms) =>
+    new Promise((resolver) => setTimeout(resolver, ms)),
   agora: () => number = Date.now,
 ): Promise<R> {
   const fim = agora() + limiteMs;
@@ -154,8 +155,8 @@ export async function tentarComReconexao<R>(
   for (let tentativa = 1; ; tentativa++) {
     try {
       return await fn();
-    } catch (e) {
-      if (!falhaDeConexao(e) || agora() + espera > fim) throw e;
+    } catch (erro) {
+      if (!falhaDeConexao(erro) || agora() + espera > fim) throw erro;
       console.warn(
         JSON.stringify({
           ts: new Date().toISOString(),
@@ -163,7 +164,7 @@ export async function tentarComReconexao<R>(
           evento: "banco.reconectando",
           tentativa,
           esperaMs: espera,
-          mensagem: (e as Error).message,
+          mensagem: (erro as Error).message,
         }),
       );
       await dormir(espera);
@@ -197,8 +198,8 @@ export function comInstrucao(erro: unknown, texto: string): unknown {
 async function rodar<T>(req: sql.Request, texto: string): Promise<sql.IResult<T>> {
   try {
     return await req.query<T>(texto);
-  } catch (e) {
-    throw comInstrucao(e, texto);
+  } catch (erro) {
+    throw comInstrucao(erro, texto);
   }
 }
 
@@ -235,8 +236,8 @@ export async function query<T = Record<string, unknown>>(
  * 120 s dá folga de três vezes para um servidor mais lento.
  */
 export function tempoDeTelaMs(): number {
-  const n = Number((process.env.SG_CONSULTA_TELA_SEG ?? "").trim());
-  return Number.isFinite(n) && n > 0 ? n * 1000 : 120_000;
+  const segundos = Number((process.env.SG_CONSULTA_TELA_SEG ?? "").trim());
+  return Number.isFinite(segundos) && segundos > 0 ? segundos * 1000 : 120_000;
 }
 
 /**
@@ -273,9 +274,10 @@ export async function queryDeTela<T = Record<string, unknown>>(
     try {
       const result = await rodar<T>(req, text);
       return result.recordset ?? [];
-    } catch (e) {
-      if ((e as { code?: unknown } | null)?.code === "ECANCEL" || sinal?.aborted) throw cancelada();
-      throw e;
+    } catch (erro) {
+      if ((erro as { code?: unknown } | null)?.code === "ECANCEL" || sinal?.aborted)
+        throw cancelada();
+      throw erro;
     } finally {
       sinal?.removeEventListener("abort", aoAbortar);
     }
@@ -317,7 +319,9 @@ export async function execute(text: string, params: readonly unknown[] = []): Pr
     const req = pool.request();
     bindParams(req, params);
     const result = await rodar(req, text);
-    return Array.isArray(result.rowsAffected) ? result.rowsAffected.reduce((a, b) => a + b, 0) : 0;
+    return Array.isArray(result.rowsAffected)
+      ? result.rowsAffected.reduce((total, linhas) => total + linhas, 0)
+      : 0;
   });
 }
 
@@ -334,9 +338,9 @@ export async function withTransaction<R>(
 ): Promise<R> {
   // Só o BEGIN é repetido: o corpo da transação, se cair, volta inteiro.
   const transaction = await comReconexao(async (pool) => {
-    const t = new sql.Transaction(pool);
-    await t.begin();
-    return t;
+    const transacao = new sql.Transaction(pool);
+    await transacao.begin();
+    return transacao;
   });
   const txQuery = async <T = Record<string, unknown>>(
     text: string,
@@ -351,7 +355,9 @@ export async function withTransaction<R>(
     const req = new sql.Request(transaction);
     bindParams(req, params);
     const result = await rodar(req, text);
-    return Array.isArray(result.rowsAffected) ? result.rowsAffected.reduce((a, b) => a + b, 0) : 0;
+    return Array.isArray(result.rowsAffected)
+      ? result.rowsAffected.reduce((total, linhas) => total + linhas, 0)
+      : 0;
   };
   try {
     const out = await fn({ query: txQuery, execute: txExecute });
@@ -388,8 +394,8 @@ export interface BulkColumn {
   nullable?: boolean;
 }
 
-function resolveBulkType(t: BulkColumnType) {
-  switch (t) {
+function resolveBulkType(tipo: BulkColumnType) {
+  switch (tipo) {
     case "nvarcharmax":
       return sql.NVarChar(sql.MAX);
     case "nvarchar":
@@ -416,14 +422,15 @@ function resolveBulkType(t: BulkColumnType) {
  * Valor de uma célula do bulk. Número vira texto decimal canônico, arredondado
  * às casas que o banco guarda; texto numérico é validado e normalizado.
  */
-function valorBulk(c: BulkColumn, v: unknown): string | number | boolean | Date | null {
-  if (v === undefined || v === null) return null;
-  if (c.type !== "float" && c.type !== "decimal") return v as string | number | boolean | Date;
-  const d = decimalDoBanco(v);
-  if (d === null) {
-    throw new Error(`Valor "${String(v)}" não é número (coluna ${c.name}).`);
+function valorBulk(coluna: BulkColumn, valor: unknown): string | number | boolean | Date | null {
+  if (valor === undefined || valor === null) return null;
+  if (coluna.type !== "float" && coluna.type !== "decimal")
+    return valor as string | number | boolean | Date;
+  const numero = decimalDoBanco(valor);
+  if (numero === null) {
+    throw new Error(`Valor "${String(valor)}" não é número (coluna ${coluna.name}).`);
   }
-  return arredondarDecimal(d, casasDoCampo(c.name));
+  return arredondarDecimal(numero, casasDoCampo(coluna.name));
 }
 
 function buildBulkTable(
@@ -433,11 +440,13 @@ function buildBulkTable(
 ): sql.Table {
   const table = new sql.Table(tableName);
   table.create = false;
-  for (const c of columns) {
-    table.columns.add(c.name, resolveBulkType(c.type), { nullable: c.nullable ?? true });
+  for (const coluna of columns) {
+    table.columns.add(coluna.name, resolveBulkType(coluna.type), {
+      nullable: coluna.nullable ?? true,
+    });
   }
-  for (const r of rows) {
-    table.rows.add(...columns.map((c) => valorBulk(c, r[c.name])));
+  for (const linha of rows) {
+    table.rows.add(...columns.map((coluna) => valorBulk(coluna, linha[coluna.name])));
   }
   return table;
 }
@@ -470,11 +479,13 @@ export async function bulkInsertRows(
   if (rows.length === 0) return;
   const table = new sql.Table(tableName);
   table.create = false;
-  for (const c of columns) {
-    table.columns.add(c.name, resolveBulkType(c.type), { nullable: c.nullable ?? true });
+  for (const coluna of columns) {
+    table.columns.add(coluna.name, resolveBulkType(coluna.type), {
+      nullable: coluna.nullable ?? true,
+    });
   }
-  for (const r of rows) {
-    table.rows.add(...columns.map((c, i) => valorBulk(c, r[i])));
+  for (const linha of rows) {
+    table.rows.add(...columns.map((coluna, i) => valorBulk(coluna, linha[i])));
   }
   if (req) await req.bulk(table);
   else await comReconexao((pool) => pool.request().bulk(table));
@@ -512,9 +523,9 @@ export async function* consultarEmFluxo<T = Record<string, unknown>>(
   let pausada = false;
   let acordar: (() => void) | null = null;
   const avisar = () => {
-    const f = acordar;
+    const acordarAgora = acordar;
     acordar = null;
-    f?.();
+    acordarAgora?.();
   };
   req.on("row", (linha: T) => {
     fila.push(linha);
@@ -524,8 +535,8 @@ export async function* consultarEmFluxo<T = Record<string, unknown>>(
     }
     if (fila.length >= lote) avisar();
   });
-  req.on("error", (e: unknown) => {
-    erro ??= e;
+  req.on("error", (falha: unknown) => {
+    erro ??= falha;
     avisar();
   });
   req.on("done", () => {
@@ -536,8 +547,8 @@ export async function* consultarEmFluxo<T = Record<string, unknown>>(
   opcoes.sinal?.addEventListener("abort", aoAbortar, { once: true });
   if (opcoes.sinal?.aborted) aoAbortar();
   // Em fluxo a promessa só diz "acabou"; o erro chega também pelo evento.
-  req.query(text).catch((e: unknown) => {
-    erro ??= e;
+  req.query(text).catch((falha: unknown) => {
+    erro ??= falha;
     avisar();
   });
 
@@ -555,8 +566,8 @@ export async function* consultarEmFluxo<T = Record<string, unknown>>(
         continue;
       }
       if (fim) return;
-      await new Promise<void>((r) => {
-        acordar = r;
+      await new Promise<void>((resolver) => {
+        acordar = resolver;
       });
     }
   } finally {

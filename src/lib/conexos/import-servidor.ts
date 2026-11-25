@@ -59,7 +59,7 @@ export const SQL_RETOMAR_TRAVA = `update conexos_import
  * Com `login`, diz também se a trava é dessa pessoa (`minha`).
  */
 export async function lerTrava(login?: string): Promise<EstadoImportacao> {
-  const r = await queryOne<{
+  const importacao = await queryOne<{
     id: string;
     usuario: string | null;
     usuario_nome: string | null;
@@ -72,17 +72,17 @@ export async function lerTrava(login?: string): Promise<EstadoImportacao> {
       where ${TRAVA_VIVA}
       order by criado_em desc`,
   );
-  if (!r) return { travada: false };
+  if (!importacao) return { travada: false };
   return {
     travada: true,
-    porQuem: r.usuario_nome ?? r.usuario ?? "outro usuário",
-    desde: new Date(r.criado_em).toISOString(),
-    status: await reconhecerInterrompida(r.id, r.status),
-    importId: r.id,
+    porQuem: importacao.usuario_nome ?? importacao.usuario ?? "outro usuário",
+    desde: new Date(importacao.criado_em).toISOString(),
+    status: await reconhecerInterrompida(importacao.id, importacao.status),
+    importId: importacao.id,
     // Um ano à frente já é, com folga, "não expira": o prazo renovável é de
     // minutos.
-    semFim: new Date(r.trava_ate).getTime() > Date.now() + 365 * 24 * 3600 * 1000,
-    minha: login !== undefined && r.usuario === login,
+    semFim: new Date(importacao.trava_ate).getTime() > Date.now() + 365 * 24 * 3600 * 1000,
+    minha: login !== undefined && importacao.usuario === login,
   };
 }
 
@@ -113,17 +113,17 @@ export async function tomarAplicacao(importId: string): Promise<boolean> {
   if (aplicacoesEmCurso.has(importId)) return false;
   aplicacoesEmCurso.add(importId);
   try {
-    const n = await execute(
+    const alteradas = await execute(
       `update conexos_import
           set status = 'APLICANDO', trava_ate = @p1
         where id = @p0 and status = 'PRONTA'`,
       [importId, TRAVA_SEM_FIM],
     );
-    if (n === 0) aplicacoesEmCurso.delete(importId);
-    return n > 0;
-  } catch (e) {
+    if (alteradas === 0) aplicacoesEmCurso.delete(importId);
+    return alteradas > 0;
+  } catch (erro) {
     aplicacoesEmCurso.delete(importId);
-    throw e;
+    throw erro;
   }
 }
 
@@ -145,12 +145,12 @@ export async function reconhecerInterrompida(importId: string, status: string): 
   const msg =
     "O processo que aplicava esta carga parou antes de terminar (servidor reiniciado ou " +
     "falha ao registrar o erro).";
-  const n = await execute(
+  const alteradas = await execute(
     `update conexos_import set status = 'ERRO_APLICACAO', mensagem = @p1
       where id = @p0 and status = 'APLICANDO'`,
     [importId, msg],
   );
-  if (n > 0) {
+  if (alteradas > 0) {
     await execute(
       `update conexos_audit
           set detalhes = 'Importação INTERROMPIDA: ' + @p1 + ' ' + @p2
@@ -176,8 +176,8 @@ export async function avisarImportacaoMudou() {
   try {
     const { publicarParaTodos, EVENTO_IMPORTACAO } = await import("@/lib/eventos/hub");
     publicarParaTodos(EVENTO_IMPORTACAO);
-  } catch (e) {
-    avisar("eventos.aviso_nao_publicado", e, { aviso: "importação" });
+  } catch (erro) {
+    avisar("eventos.aviso_nao_publicado", erro, { aviso: "importação" });
   }
 }
 
@@ -188,23 +188,23 @@ export async function avisarImportacaoMudou() {
  * preventivo (botão desabilitado) e na recusa de quem perdeu a corrida por
  * milissegundos e chegou até o servidor.
  */
-export function textoDaTrava(t: EstadoImportacao): string {
-  if (!t.travada) return "";
-  const hora = t.desde
-    ? new Date(t.desde).toLocaleString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+export function textoDaTrava(trava: EstadoImportacao): string {
+  if (!trava.travada) return "";
+  const hora = trava.desde
+    ? new Date(trava.desde).toLocaleString("pt-BR", { hour: "2-digit", minute: "2-digit" })
     : "";
   const quando = hora ? `, iniciada às ${hora}` : "";
-  if (t.status === "APLICANDO") {
-    return `${t.porQuem} está aplicando uma importação agora${quando}. Aguarde a conclusão.`;
+  if (trava.status === "APLICANDO") {
+    return `${trava.porQuem} está aplicando uma importação agora${quando}. Aguarde a conclusão.`;
   }
-  if (t.status === "ERRO_APLICACAO") {
+  if (trava.status === "ERRO_APLICACAO") {
     return (
-      `Uma importação de ${t.porQuem} falhou no meio da aplicação${quando}. O sistema está ` +
+      `Uma importação de ${trava.porQuem} falhou no meio da aplicação${quando}. O sistema está ` +
       `desfazendo o que ela gravou e libera a importação sozinho ao terminar. Se a trava ` +
       `continuar por muito tempo, veja a Auditoria e Administração › Erros.`
     );
   }
-  return `Importação em andamento por ${t.porQuem}${quando}. Aguarde a conclusão para importar.`;
+  return `Importação em andamento por ${trava.porQuem}${quando}. Aguarde a conclusão para importar.`;
 }
 
 /**
@@ -264,7 +264,7 @@ export const RESUMO_VAZIO: ResumoImportacao = {
  * 35 MB levam tempo suficiente para a pessoa achar que travou.
  */
 export async function receberPlanilha(
-  s: { login: string; nome?: string | null },
+  sessao: { login: string; nome?: string | null },
   nome: string,
   bytes: Buffer,
 ): Promise<ResumoImportacao> {
@@ -300,7 +300,7 @@ export async function receberPlanilha(
           and not exists (
               select 1 from tarefas_avulsas with (updlock, holdlock)
                where status = N'EXECUTANDO')`,
-    [importId, nome.slice(0, 400), bytes.length, hash, s.login, s.nome],
+    [importId, nome.slice(0, 400), bytes.length, hash, sessao.login, sessao.nome],
   );
   if (tomou === 0) {
     const zerando = await queryOne<{ n: number }>(
@@ -327,7 +327,7 @@ export async function receberPlanilha(
        join conexos_import i on i.id = a.import_id
       where i.id <> @p0 and i.status in ('LENDO', 'PRONTA', 'ERRO')`,
     [importId],
-  ).catch((e) => avisar("importacao.limpeza_de_planilhas_falhou", e));
+  ).catch((erro) => avisar("importacao.limpeza_de_planilhas_falhou", erro));
 
   // O ExcelJS em streaming lê de um caminho no disco; gravar o temporário
   // evita manter o arquivo inteiro em memória durante toda a leitura.
@@ -337,15 +337,15 @@ export async function receberPlanilha(
 
   const tLeitura = Date.now();
   try {
-    const r = await lerPlanilhaParaStaging(caminho, importId);
-    if (r.erro) {
+    const resultado = await lerPlanilhaParaStaging(caminho, importId);
+    if (resultado.erro) {
       // Solta a trava: a leitura nem chegou ao staging, nada foi gravado, e
       // segurar o sistema por causa de uma planilha fora do formato seria
       // castigo sem motivo.
       await execute(
         `update conexos_import set status = 'ERRO', mensagem = @p1, trava_ate = null
           where id = @p0 and status <> 'CANCELANDO'`,
-        [importId, r.erro.slice(0, 400)],
+        [importId, resultado.erro.slice(0, 400)],
       );
       await avisarImportacaoMudou();
       return {
@@ -367,7 +367,7 @@ export async function receberPlanilha(
         bloqueios: [],
         avisos: [],
         inconsistencias: [],
-        erro: r.erro,
+        erro: resultado.erro,
       };
     }
     // A duração da LEITURA fica guardada para a aplicação somá-la depois. O
@@ -509,17 +509,17 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
     // valores diferentes); a consulta por título fica de reserva.
     produtosNovos: pf.novos?.produto ?? Number(novos?.produtos_novos ?? 0),
     pessoasNovas: Number(novos?.pessoas_novas ?? 0),
-    pendencias: pend.map((p) => ({
-      linha: p.linha,
-      campo: p.campo ?? undefined,
-      mensagem: p.mensagem,
+    pendencias: pend.map((pendencia) => ({
+      linha: pendencia.linha,
+      campo: pendencia.campo ?? undefined,
+      mensagem: pendencia.mensagem,
     })),
     totalPendencias: Number(totalPend?.n ?? 0),
-    previa: previa.map((p) => ({
-      linha: p.linha,
-      produto: p.produto ?? "",
-      participante: p.participante ?? "",
-      origem: p.origem_despesa ?? "",
+    previa: previa.map((item) => ({
+      linha: item.linha,
+      produto: item.produto ?? "",
+      participante: item.participante ?? "",
+      origem: item.origem_despesa ?? "",
     })),
     bloqueios: pf.bloqueios,
     avisos: pf.avisos,
@@ -528,10 +528,10 @@ export async function montarResumo(importId: string): Promise<ResumoImportacao> 
   };
 }
 
-export async function gravarAndamento(importId: string, a: AndamentoAplicacao) {
+export async function gravarAndamento(importId: string, andamento: AndamentoAplicacao) {
   await execute(`update conexos_import set andamento = @p1 where id = @p0`, [
     importId,
-    JSON.stringify(a),
+    JSON.stringify(andamento),
   ]);
 }
 
@@ -552,9 +552,9 @@ export async function executarAplicacao(
 ): Promise<void> {
   const planilha = cab.arquivo_nome ? ` — planilha "${cab.arquivo_nome}"` : "";
   let fase = "Preparando";
-  const etapa = async (a: AndamentoAplicacao) => {
-    fase = a.fase;
-    await gravarAndamento(importId, a);
+  const etapa = async (andamento: AndamentoAplicacao) => {
+    fase = andamento.fase;
+    await gravarAndamento(importId, andamento);
   };
   try {
     const { aplicarPessoas, aplicarLookups } = await import("./import-apply");
@@ -693,17 +693,17 @@ export async function executarAplicacao(
           importId,
         ])) > 0
       );
-    } catch (e) {
-      registrar("aviso", "importacao.staging_nao_limpo", { importId, mensagem: String(e) });
+    } catch (erro) {
+      registrar("aviso", "importacao.staging_nao_limpo", { importId, mensagem: String(erro) });
     }
-  } catch (e) {
+  } catch (erro) {
     // A aplicação NÃO é atômica (fases commitam em separado). Uma queda no
     // meio deixa dado parcial; marcamos 'ERRO_APLICACAO' para barrar a
     // reaplicação cega e sinalizar à tela que o caminho de recuperação é o
     // "Desfazer" da carga, não repetir.
     // Vai para Administração › Erros: é a falha que deixa dado PARCIAL.
-    await registrarErro("Importação › aplicar", e, { contexto: { importId, fase } });
-    const msg = mensagemDoErro(e).slice(0, 500);
+    await registrarErro("Importação › aplicar", erro, { contexto: { importId, fase } });
+    const msg = mensagemDoErro(erro).slice(0, 500);
     try {
       await execute(
         `update conexos_import set status = 'ERRO_APLICACAO', mensagem = @p1 where id = @p0`,

@@ -130,16 +130,18 @@ type Linha =
 
 // Puras, e fora do componente de propósito: dentro dele seriam recriadas a cada
 // render e obrigariam os `useMemo` que as usam a recalcular sempre.
-const tecnicoDe = (l: Linha) => (l.tipo === "nativa" ? l.nat.technicalName : l.cus.technicalName);
-const tipoDe = (l: Linha) => (l.tipo === "nativa" ? l.nat.type : l.cus.type);
-const entidadeDe = (l: Linha) => (l.tipo === "nativa" ? l.nat.entidade : l.cus.entidade);
+const tecnicoDe = (linha: Linha) =>
+  linha.tipo === "nativa" ? linha.nat.technicalName : linha.cus.technicalName;
+const tipoDe = (linha: Linha) => (linha.tipo === "nativa" ? linha.nat.type : linha.cus.type);
+const entidadeDe = (linha: Linha) =>
+  linha.tipo === "nativa" ? linha.nat.entidade : linha.cus.entidade;
 
 export function ColumnsManagerButton({ aberto, onAbertoChange, ...props }: Props) {
   const [abertoLocal, setAbertoLocal] = useState(false);
   const open = aberto ?? abertoLocal;
-  const setOpen = (o: boolean) => {
-    setAbertoLocal(o);
-    onAbertoChange?.(o);
+  const setOpen = (novoEstado: boolean) => {
+    setAbertoLocal(novoEstado);
+    onAbertoChange?.(novoEstado);
   };
   // Pelo perfil (1.4.7): mostrar, ocultar e ordenar colunas segue valendo
   // durante uma importação; o que grava para todos (rótulo) usa `has`.
@@ -168,10 +170,10 @@ export function ColumnsManagerButton({ aberto, onAbertoChange, ...props }: Props
       */}
       <DialogContent
         className="flex h-[min(760px,calc(100dvh-2rem))] w-[calc(100vw-2rem)] max-w-5xl flex-col gap-0 overflow-hidden p-0"
-        onEscapeKeyDown={(e) => {
+        onEscapeKeyDown={(evento) => {
           // Esc no número de ordem desiste da edição; não fecha a janela.
-          if ((e.target as HTMLElement | null)?.closest?.("[data-numero-ordem]"))
-            e.preventDefault();
+          if ((evento.target as HTMLElement | null)?.closest?.("[data-numero-ordem]"))
+            evento.preventDefault();
         }}
       >
         <ColumnsManager {...props} />
@@ -208,35 +210,37 @@ function ColumnsManager({
   // Lista única de chaves na ordem do grid (vinda da rota, fonte da verdade).
   const keys = useMemo(() => orderedKeys ?? [], [orderedKeys]);
   const isCustomKey = (key: string) => key.startsWith("cf:");
-  const visivel = useCallback((k: string) => colunaVisivel?.(k) ?? true, [colunaVisivel]);
+  const visivel = useCallback((chave: string) => colunaVisivel?.(chave) ?? true, [colunaVisivel]);
 
   /** Todas as colunas menos o "id", na ordem gravada. É sobre ela que se move. */
-  const nonId = useMemo(() => keys.filter((k) => k !== "id"), [keys]);
+  const nonId = useMemo(() => keys.filter((chave) => chave !== "id"), [keys]);
 
   const linhaDe = useCallback(
-    (k: string): Linha | null => {
-      if (isCustomKey(k)) {
-        const c = cfg.custom.find((x) => `cf:${x.technicalName}` === k);
-        return c ? { key: k, tipo: "usuario", cus: c } : null;
+    (chave: string): Linha | null => {
+      if (isCustomKey(chave)) {
+        const personalizada = cfg.custom.find((coluna) => `cf:${coluna.technicalName}` === chave);
+        return personalizada ? { key: chave, tipo: "usuario", cus: personalizada } : null;
       }
-      const n = nativeColumns.find((x) => x.id === k);
-      return n ? { key: k, tipo: "nativa", nat: n } : null;
+      const nativa = nativeColumns.find((coluna) => coluna.id === chave);
+      return nativa ? { key: chave, tipo: "nativa", nat: nativa } : null;
     },
     [cfg.custom, nativeColumns],
   );
 
   const rotuloDe = useCallback(
-    (l: Linha) =>
-      l.tipo === "nativa" ? effectiveLabel(l.nat.id, l.nat.defaultLabel, cfg.rotulos) : l.cus.label,
+    (linha: Linha) =>
+      linha.tipo === "nativa"
+        ? effectiveLabel(linha.nat.id, linha.nat.defaultLabel, cfg.rotulos)
+        : linha.cus.label,
     [cfg.rotulos],
   );
   /** O que está NA GRADE, na ordem — sem o "id", que é sempre a primeira. */
   const naGrade = useMemo(
     () =>
       nonId
-        .filter((k) => visivel(k))
+        .filter((chave) => visivel(chave))
         .map(linhaDe)
-        .filter((l): l is Linha => l !== null),
+        .filter((linha): linha is Linha => linha !== null),
     [nonId, visivel, linhaDe],
   );
 
@@ -244,26 +248,29 @@ function ColumnsManager({
   const disponiveis = useMemo(() => {
     const termo = busca.trim().toLowerCase();
     const fora = nonId
-      .filter((k) => !visivel(k))
+      .filter((chave) => !visivel(chave))
       .map(linhaDe)
-      .filter((l): l is Linha => l !== null)
+      .filter((linha): linha is Linha => linha !== null)
       .filter(
-        (l) =>
+        (linha) =>
           !termo ||
-          rotuloDe(l).toLowerCase().includes(termo) ||
-          tecnicoDe(l).toLowerCase().includes(termo),
+          rotuloDe(linha).toLowerCase().includes(termo) ||
+          tecnicoDe(linha).toLowerCase().includes(termo),
       );
     const grupos = new Map<EntidadeVinculada, Linha[]>();
-    for (const l of fora) {
-      const e = entidadeDe(l);
-      const atual = grupos.get(e);
-      if (atual) atual.push(l);
-      else grupos.set(e, [l]);
+    for (const linha of fora) {
+      const entidade = entidadeDe(linha);
+      const atual = grupos.get(entidade);
+      if (atual) atual.push(linha);
+      else grupos.set(entidade, [linha]);
     }
     return [...grupos.entries()];
   }, [nonId, visivel, linhaDe, rotuloDe, busca]);
 
-  const totalFora = useMemo(() => nonId.filter((k) => !visivel(k)).length, [nonId, visivel]);
+  const totalFora = useMemo(
+    () => nonId.filter((chave) => !visivel(chave)).length,
+    [nonId, visivel],
+  );
 
   // ── MOVER ─────────────────────────────────────────────────────────────────
   //
@@ -271,7 +278,7 @@ function ColumnsManager({
   // `antesDe` é a chave visível diante da qual `key` deve parar (null = no fim).
   const moverPara = (key: string, antesDe: string | null) => {
     if (key === "id" || key === antesDe) return;
-    const sem = nonId.filter((k) => k !== key);
+    const sem = nonId.filter((chave) => chave !== key);
     const destino = antesDe === null ? sem.length : sem.indexOf(antesDe);
     if (destino === -1) return;
     sem.splice(destino, 0, key);
@@ -286,7 +293,7 @@ function ColumnsManager({
    * depois) da próxima coluna visível, um clique é sempre um passo na tela.
    */
   const moverUmaCasa = (key: string, dir: "up" | "down") => {
-    const vis = naGrade.map((l) => l.key);
+    const vis = naGrade.map((linha) => linha.key);
     const i = vis.indexOf(key);
     if (i === -1) return;
     if (dir === "up") {
@@ -299,13 +306,13 @@ function ColumnsManager({
   };
 
   /**
-   * Leva a coluna à posição `n` da grade, como o número da lista mostra (o ID
+   * Leva a coluna à posição `posicao` da grade, como o número da lista mostra (o ID
    * é a 1; a primeira movível é a 2). A coluna que estava ali, e as seguintes,
    * descem uma casa.
    */
-  const moverParaPosicao = (key: string, n: number) => {
-    const semEla = naGrade.map((l) => l.key).filter((k) => k !== key);
-    moverPara(key, semEla[n - 2] ?? null);
+  const moverParaPosicao = (key: string, posicao: number) => {
+    const semEla = naGrade.map((linha) => linha.key).filter((chave) => chave !== key);
+    moverPara(key, semEla[posicao - 2] ?? null);
   };
 
   // ── ARRASTAR ──────────────────────────────────────────────────────────────
@@ -325,31 +332,31 @@ function ColumnsManager({
     if (!cont) return null;
     const itens = [...cont.querySelectorAll<HTMLElement>("[data-col-key]")];
     for (const el of itens) {
-      const r = el.getBoundingClientRect();
-      if (clientY < r.top + r.height / 2) return el.dataset.colKey ?? null;
+      const retangulo = el.getBoundingClientRect();
+      if (clientY < retangulo.top + retangulo.height / 2) return el.dataset.colKey ?? null;
     }
     return null;
   };
 
-  const aoArrastar = (e: React.PointerEvent, key: string) => {
-    e.preventDefault();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  const aoArrastar = (evento: React.PointerEvent, key: string) => {
+    evento.preventDefault();
+    (evento.currentTarget as HTMLElement).setPointerCapture(evento.pointerId);
     arrastadoRef.current = key;
     setArrastado(key);
     setAlvo(undefined);
   };
-  const aoMover = (e: React.PointerEvent) => {
+  const aoMover = (evento: React.PointerEvent) => {
     if (!arrastadoRef.current) return;
-    setAlvo(alvoEm(e.clientY));
+    setAlvo(alvoEm(evento.clientY));
   };
-  const aoSoltar = (e: React.PointerEvent) => {
+  const aoSoltar = (evento: React.PointerEvent) => {
     const key = arrastadoRef.current;
     arrastadoRef.current = null;
     setArrastado(null);
     const destino = alvo;
     setAlvo(undefined);
     if (!key || destino === undefined) return;
-    (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+    (evento.currentTarget as HTMLElement).releasePointerCapture?.(evento.pointerId);
     moverPara(key, destino);
   };
 
@@ -357,26 +364,26 @@ function ColumnsManager({
   //
   // Quem decide é a VISÃO em uso, na rota: este gerenciador só avisa, e cada
   // controle LÊ de `visivel()` — a mesma função da grade.
-  function alternarVisivel(key: string, v: boolean) {
-    onToggleVisible?.(key, v);
+  function alternarVisivel(key: string, mostrar: boolean) {
+    onToggleVisible?.(key, mostrar);
   }
   // Várias colunas numa alteração só: numa visão do sistema, uma por coluna
   // pediria uma visão nova por coluna.
-  function alternarTodas(chaves: string[], v: boolean) {
-    const alvos = chaves.filter((k) => k !== "id");
-    if (onToggleVisibleEmLote) onToggleVisibleEmLote(alvos, v);
-    else for (const k of alvos) onToggleVisible?.(k, v);
+  function alternarTodas(chaves: string[], mostrar: boolean) {
+    const alvos = chaves.filter((chave) => chave !== "id");
+    if (onToggleVisibleEmLote) onToggleVisibleEmLote(alvos, mostrar);
+    else for (const chave of alvos) onToggleVisible?.(chave, mostrar);
   }
 
-  const fixada = (l: Linha) =>
-    colPinned?.[l.key] !== undefined
-      ? colPinned[l.key]
-      : l.tipo === "nativa"
-        ? (l.nat.defaultSticky ?? false)
+  const fixada = (linha: Linha) =>
+    colPinned?.[linha.key] !== undefined
+      ? colPinned[linha.key]
+      : linha.tipo === "nativa"
+        ? (linha.nat.defaultSticky ?? false)
         : false;
 
-  const editar = (l: Linha) =>
-    l.tipo === "nativa" ? setEditingNativeId(l.nat.id) : setEditingCustomId(l.cus.id);
+  const editar = (linha: Linha) =>
+    linha.tipo === "nativa" ? setEditingNativeId(linha.nat.id) : setEditingCustomId(linha.cus.id);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -401,7 +408,7 @@ function ColumnsManager({
             variant={ajudaAberta ? "secondary" : "ghost"}
             size="sm"
             className="h-8 gap-1.5 px-2.5 text-xs text-muted-foreground"
-            onClick={() => setAjudaAberta((a) => !a)}
+            onClick={() => setAjudaAberta((anterior) => !anterior)}
             aria-expanded={ajudaAberta}
           >
             <HelpCircle className="h-4 w-4" />
@@ -467,7 +474,7 @@ function ColumnsManager({
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={busca}
-                onChange={(e) => setBusca(e.target.value)}
+                onChange={(evento) => setBusca(evento.target.value)}
                 placeholder={`Buscar entre ${nonId.length + 1} colunas…`}
                 className="h-8 pl-8 text-xs"
                 aria-label="Buscar coluna"
@@ -499,7 +506,7 @@ function ColumnsManager({
                       className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/10"
                       onClick={() =>
                         alternarTodas(
-                          itens.map((l) => l.key),
+                          itens.map((linha) => linha.key),
                           true,
                         )
                       }
@@ -507,14 +514,14 @@ function ColumnsManager({
                       Adicionar todas
                     </button>
                   </div>
-                  {itens.map((l) => (
+                  {itens.map((linha) => (
                     // A linha inteira traz a coluna — o "+" é o alvo de
                     // teclado e de leitor de tela; o clique no resto da linha
                     // é atalho de mouse.
                     <div
-                      key={l.key}
-                      data-col-key={l.key}
-                      onClick={() => alternarVisivel(l.key, true)}
+                      key={linha.key}
+                      data-col-key={linha.key}
+                      onClick={() => alternarVisivel(linha.key, true)}
                       className="group flex h-11 cursor-pointer items-center gap-2.5 rounded-lg px-2 transition-colors hover:bg-primary/5"
                     >
                       {/* `button` puro, não o `Button` outline: o hover próprio
@@ -523,41 +530,41 @@ function ColumnsManager({
                       <button
                         type="button"
                         className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-dashed border-muted-foreground/40 text-muted-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:border-solid group-hover:border-primary group-hover:bg-primary group-hover:text-primary-foreground"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          alternarVisivel(l.key, true);
+                        onClick={(evento) => {
+                          evento.stopPropagation();
+                          alternarVisivel(linha.key, true);
                         }}
                         title="Trazer para a grade"
-                        aria-label={`Trazer ${rotuloDe(l)} para a grade`}
+                        aria-label={`Trazer ${rotuloDe(linha)} para a grade`}
                       >
                         <Plus className="h-3.5 w-3.5" />
                       </button>
                       <div className="min-w-0 flex-1">
                         <div className="flex min-w-0 items-center gap-1.5 text-xs">
-                          <span className="truncate" title={rotuloDe(l)}>
-                            {rotuloDe(l)}
+                          <span className="truncate" title={rotuloDe(linha)}>
+                            {rotuloDe(linha)}
                           </span>
-                          {l.tipo === "usuario" && (
+                          {linha.tipo === "usuario" && (
                             <Badge variant="secondary" className="shrink-0 px-1.5 py-0 text-[9px]">
                               usuário
                             </Badge>
                           )}
                         </div>
                         <div className="truncate font-mono text-[9.5px] text-muted-foreground/80">
-                          {tecnicoDe(l)}
+                          {tecnicoDe(linha)}
                         </div>
                       </div>
-                      <TipoChip tipo={tipoDe(l)} />
+                      <TipoChip tipo={tipoDe(linha)} />
                       <Button
                         size="sm"
                         variant="ghost"
                         className="h-7 w-7 shrink-0 p-0 text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          editar(l);
+                        onClick={(evento) => {
+                          evento.stopPropagation();
+                          editar(linha);
                         }}
                         title="Editar coluna"
-                        aria-label={`Editar ${rotuloDe(l)}`}
+                        aria-label={`Editar ${rotuloDe(linha)}`}
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
@@ -584,7 +591,7 @@ function ColumnsManager({
               className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:pointer-events-none disabled:opacity-40"
               onClick={() =>
                 alternarTodas(
-                  naGrade.map((l) => l.key),
+                  naGrade.map((linha) => linha.key),
                   false,
                 )
               }
@@ -608,9 +615,9 @@ function ColumnsManager({
               <span className="shrink-0 pr-1 text-[10px]">sempre a primeira</span>
             </div>
 
-            {naGrade.map((l, i) => (
-              <div key={l.key}>
-                {alvo === l.key && arrastado && (
+            {naGrade.map((linha, i) => (
+              <div key={linha.key}>
+                {alvo === linha.key && arrastado && (
                   <div className="mx-1 mb-1 h-0.5 rounded-full bg-primary" aria-hidden="true" />
                 )}
                 {/*
@@ -620,33 +627,33 @@ function ColumnsManager({
                   vista — é estado, não só ação.
                 */}
                 <div
-                  data-col-key={l.key}
+                  data-col-key={linha.key}
                   className={cn(
                     "group flex h-10 items-center gap-2 rounded-lg border bg-card pl-1 pr-1.5 shadow-[0_1px_0_0_rgb(0_0_0/0.03)] transition-colors hover:border-primary/30",
-                    fixada(l) && "border-l-2 border-l-primary",
-                    arrastado === l.key && "border-primary opacity-60 shadow-md",
+                    fixada(linha) && "border-l-2 border-l-primary",
+                    arrastado === linha.key && "border-primary opacity-60 shadow-md",
                   )}
                 >
                   <button
                     type="button"
                     className="flex h-7 w-5 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/50 hover:bg-muted hover:text-foreground active:cursor-grabbing"
-                    onPointerDown={(e) => aoArrastar(e, l.key)}
+                    onPointerDown={(evento) => aoArrastar(evento, linha.key)}
                     title="Arraste para reordenar"
-                    aria-label={`Arrastar ${rotuloDe(l)}`}
+                    aria-label={`Arrastar ${rotuloDe(linha)}`}
                   >
                     <GripVertical className="h-4 w-4" />
                   </button>
                   <NumeroDeOrdem
                     valor={i + 2}
                     max={naGrade.length + 1}
-                    rotulo={rotuloDe(l)}
-                    onMudar={(n) => moverParaPosicao(l.key, n)}
+                    rotulo={rotuloDe(linha)}
+                    onMudar={(posicao) => moverParaPosicao(linha.key, posicao)}
                   />
                   <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs">
-                    <span className="truncate" title={rotuloDe(l)}>
-                      {rotuloDe(l)}
+                    <span className="truncate" title={rotuloDe(linha)}>
+                      {rotuloDe(linha)}
                     </span>
-                    {l.tipo === "usuario" && (
+                    {linha.tipo === "usuario" && (
                       <Badge variant="secondary" className="shrink-0 px-1.5 py-0 text-[9px]">
                         usuário
                       </Badge>
@@ -655,36 +662,36 @@ function ColumnsManager({
                   <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
                     {/* Setas: o caminho de teclado, e a saída de quem não quer arrastar. */}
                     <AcaoLinha
-                      onClick={() => moverUmaCasa(l.key, "up")}
+                      onClick={() => moverUmaCasa(linha.key, "up")}
                       disabled={i === 0}
                       title="Mover para cima"
-                      aria-label={`Subir ${rotuloDe(l)}`}
+                      aria-label={`Subir ${rotuloDe(linha)}`}
                     >
                       <ChevronUp className="h-4 w-4" />
                     </AcaoLinha>
                     <AcaoLinha
-                      onClick={() => moverUmaCasa(l.key, "down")}
+                      onClick={() => moverUmaCasa(linha.key, "down")}
                       disabled={i === naGrade.length - 1}
                       title="Mover para baixo"
-                      aria-label={`Descer ${rotuloDe(l)}`}
+                      aria-label={`Descer ${rotuloDe(linha)}`}
                     >
                       <ChevronDown className="h-4 w-4" />
                     </AcaoLinha>
                     <AcaoLinha
-                      onClick={() => editar(l)}
+                      onClick={() => editar(linha)}
                       title="Editar coluna"
-                      aria-label={`Editar ${rotuloDe(l)}`}
+                      aria-label={`Editar ${rotuloDe(linha)}`}
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </AcaoLinha>
                   </div>
                   <AcaoLinha
-                    onClick={() => onTogglePin?.(l.key, !fixada(l))}
-                    title={fixada(l) ? "Desafixar coluna" : "Fixar coluna à esquerda"}
-                    aria-label={`${fixada(l) ? "Desafixar" : "Fixar"} ${rotuloDe(l)}`}
-                    aria-pressed={fixada(l)}
+                    onClick={() => onTogglePin?.(linha.key, !fixada(linha))}
+                    title={fixada(linha) ? "Desafixar coluna" : "Fixar coluna à esquerda"}
+                    aria-label={`${fixada(linha) ? "Desafixar" : "Fixar"} ${rotuloDe(linha)}`}
+                    aria-pressed={fixada(linha)}
                     className={cn(
-                      fixada(l)
+                      fixada(linha)
                         ? "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary"
                         : "opacity-0 focus-visible:opacity-100 group-hover:opacity-100",
                     )}
@@ -695,12 +702,12 @@ function ColumnsManager({
                       para fixar", e não "não está fixada" — era o ícone errado
                       para o estado de repouso.
                     */}
-                    <Pin className={cn("h-3.5 w-3.5", fixada(l) && "fill-current")} />
+                    <Pin className={cn("h-3.5 w-3.5", fixada(linha) && "fill-current")} />
                   </AcaoLinha>
                   <AcaoLinha
-                    onClick={() => alternarVisivel(l.key, false)}
+                    onClick={() => alternarVisivel(linha.key, false)}
                     title="Tirar da grade"
-                    aria-label={`Tirar ${rotuloDe(l)} da grade`}
+                    aria-label={`Tirar ${rotuloDe(linha)} da grade`}
                     className="hover:bg-destructive/10 hover:text-destructive"
                   >
                     <Minus className="h-4 w-4" />
@@ -752,20 +759,20 @@ function ColumnsManager({
       {/* Editor coluna nativa */}
       {editingNativeId && (
         <NativeEditor
-          column={nativeColumns.find((c) => c.id === editingNativeId)!}
+          column={nativeColumns.find((coluna) => coluna.id === editingNativeId)!}
           override={cfg.overrides[editingNativeId] ?? {}}
           rotulo={cfg.rotulos[editingNativeId]}
           visivel={visivel(editingNativeId)}
           podeRenomear={podeRenomear}
           onClose={() => setEditingNativeId(null)}
-          onVisivel={(v) => alternarVisivel(editingNativeId, v)}
+          onVisivel={(mostrar) => alternarVisivel(editingNativeId, mostrar)}
         />
       )}
 
       {/* Editor coluna custom */}
       {editingCustomId &&
         (() => {
-          const col = cfg.custom.find((c) => c.id === editingCustomId)!;
+          const col = cfg.custom.find((coluna) => coluna.id === editingCustomId)!;
           return (
             <CustomEditor
               column={col}
@@ -826,8 +833,8 @@ function NativeEditor({
         setSalvando(true);
         try {
           await setRotuloNativo(column.id, novo === column.defaultLabel ? null : novo);
-        } catch (e) {
-          toast.error(e instanceof Error ? e.message : "Não foi possível renomear a coluna.");
+        } catch (erro) {
+          toast.error(erro instanceof Error ? erro.message : "Não foi possível renomear a coluna.");
           setSalvando(false);
           return;
         }
@@ -839,7 +846,7 @@ function NativeEditor({
   };
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={(aberto) => !aberto && onClose()}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Editar coluna nativa</DialogTitle>
@@ -858,7 +865,7 @@ function NativeEditor({
               value={label}
               disabled={!podeRenomear}
               placeholder={column.defaultLabel}
-              onChange={(e) => setLabel(e.target.value)}
+              onChange={(evento) => setLabel(evento.target.value)}
             />
             <p className="mt-1 text-[11px] text-muted-foreground">
               {podeRenomear
@@ -874,10 +881,11 @@ function NativeEditor({
                 type="number"
                 min={minMax}
                 value={maxLength ?? ""}
-                onChange={(e) => {
-                  const n = e.target.value === "" ? undefined : Number(e.target.value);
-                  if (n != null && n < minMax) return;
-                  setMaxLength(n);
+                onChange={(evento) => {
+                  const tamanho =
+                    evento.target.value === "" ? undefined : Number(evento.target.value);
+                  if (tamanho != null && tamanho < minMax) return;
+                  setMaxLength(tamanho);
                 }}
               />
             </div>
@@ -958,7 +966,7 @@ function CustomEditor({
       type === "lista"
         ? opcoes
             .split("\n")
-            .map((o) => o.trim())
+            .map((opcao) => opcao.trim())
             .filter(Boolean)
         : undefined;
     if (type === "lista" && (!opcoesArr || opcoesArr.length === 0)) {
@@ -996,14 +1004,14 @@ function CustomEditor({
           toast.success("Coluna atualizada.");
         }
         onClose();
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Não foi possível salvar a coluna.");
+      } catch (erro) {
+        toast.error(erro instanceof Error ? erro.message : "Não foi possível salvar a coluna.");
       }
     })();
   };
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
+    <Dialog open onOpenChange={(aberto) => !aberto && onClose()}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>{mode === "create" ? "Nova coluna" : "Editar coluna"}</DialogTitle>
@@ -1014,7 +1022,7 @@ function CustomEditor({
         <div className="space-y-3">
           <div>
             <Label className="text-xs">Descrição / rótulo *</Label>
-            <Input value={label} onChange={(e) => setLabel(e.target.value)} />
+            <Input value={label} onChange={(evento) => setLabel(evento.target.value)} />
             <p className="mt-1 text-[11px] text-muted-foreground">Vale para todos os usuários.</p>
           </div>
 
@@ -1024,8 +1032,10 @@ function CustomEditor({
                 <Label className="text-xs">Nome técnico (estável)</Label>
                 <Input
                   value={technicalName || suggestedTech}
-                  onChange={(e) =>
-                    setTechnicalName(e.target.value.replace(/[^a-zA-Z0-9_]/g, "").toLowerCase())
+                  onChange={(evento) =>
+                    setTechnicalName(
+                      evento.target.value.replace(/[^a-zA-Z0-9_]/g, "").toLowerCase(),
+                    )
                   }
                   placeholder={suggestedTech}
                 />
@@ -1035,14 +1045,14 @@ function CustomEditor({
               </div>
               <div>
                 <Label className="text-xs">Tipo *</Label>
-                <Select value={type} onValueChange={(v) => setType(v as CampoTipo)}>
+                <Select value={type} onValueChange={(valor) => setType(valor as CampoTipo)}>
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {TIPOS.map((t) => (
-                      <SelectItem key={t} value={t}>
-                        {CAMPO_TIPO_LABEL[t]}
+                    {TIPOS.map((tipo) => (
+                      <SelectItem key={tipo} value={tipo}>
+                        {CAMPO_TIPO_LABEL[tipo]}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1058,14 +1068,17 @@ function CustomEditor({
 
           <div>
             <Label className="text-xs">Entidade vinculada *</Label>
-            <Select value={entidade} onValueChange={(v) => setEntidade(v as EntidadeVinculada)}>
+            <Select
+              value={entidade}
+              onValueChange={(valor) => setEntidade(valor as EntidadeVinculada)}
+            >
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {ENTIDADES.map((e) => (
-                  <SelectItem key={e} value={e}>
-                    {ENTIDADE_LABEL[e]}
+                {ENTIDADES.map((opcao) => (
+                  <SelectItem key={opcao} value={opcao}>
+                    {ENTIDADE_LABEL[opcao]}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -1085,10 +1098,11 @@ function CustomEditor({
                 type="number"
                 min={minMax}
                 value={maxLength ?? ""}
-                onChange={(e) => {
-                  const n = e.target.value === "" ? undefined : Number(e.target.value);
-                  if (n != null && mode === "edit" && n < minMax) return;
-                  setMaxLength(n);
+                onChange={(evento) => {
+                  const tamanho =
+                    evento.target.value === "" ? undefined : Number(evento.target.value);
+                  if (tamanho != null && mode === "edit" && tamanho < minMax) return;
+                  setMaxLength(tamanho);
                 }}
               />
             </div>
@@ -1100,7 +1114,7 @@ function CustomEditor({
               <textarea
                 className="mt-1 min-h-24 w-full rounded-md border bg-background p-2 text-sm"
                 value={opcoes}
-                onChange={(e) => setOpcoes(e.target.value)}
+                onChange={(evento) => setOpcoes(evento.target.value)}
                 placeholder={"Opção A\nOpção B\nOpção C"}
               />
             </div>
@@ -1167,9 +1181,9 @@ function NumeroDeOrdem({
   const [texto, setTexto] = useState(String(valor));
   useEffect(() => setTexto(String(valor)), [valor]);
   const aplicar = () => {
-    const n = Number.parseInt(texto, 10);
-    if (!Number.isFinite(n)) return setTexto(String(valor));
-    const alvo = Math.min(Math.max(n, 2), max);
+    const numero = Number.parseInt(texto, 10);
+    if (!Number.isFinite(numero)) return setTexto(String(valor));
+    const alvo = Math.min(Math.max(numero, 2), max);
     setTexto(String(valor));
     if (alvo !== valor) onMudar(alvo);
   };
@@ -1179,14 +1193,14 @@ function NumeroDeOrdem({
       inputMode="numeric"
       data-numero-ordem=""
       value={texto}
-      onChange={(e) => setTexto(e.target.value.replace(/\D/g, "").slice(0, 3))}
-      onFocus={(e) => e.currentTarget.select()}
+      onChange={(evento) => setTexto(evento.target.value.replace(/\D/g, "").slice(0, 3))}
+      onFocus={(evento) => evento.currentTarget.select()}
       onBlur={aplicar}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur();
-        else if (e.key === "Escape") {
+      onKeyDown={(evento) => {
+        if (evento.key === "Enter") evento.currentTarget.blur();
+        else if (evento.key === "Escape") {
           setTexto(String(valor));
-          requestAnimationFrame(() => (e.target as HTMLInputElement).blur());
+          requestAnimationFrame(() => (evento.target as HTMLInputElement).blur());
         }
       }}
       title="Digite a posição da coluna na grade"

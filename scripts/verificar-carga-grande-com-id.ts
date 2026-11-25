@@ -37,7 +37,7 @@ const IMPORT_ID = "ZZTEST-lote";
 const PREFIXO = "ZZTEST-lote";
 const ARQUIVO = join(tmpdir(), "zztest-carga-grande-com-id.xlsx");
 const iN = process.argv.indexOf("--linhas");
-const N = iN > 0 ? Number(process.argv[iN + 1]) : 45_000;
+const QUANTIDADE = iN > 0 ? Number(process.argv[iN + 1]) : 45_000;
 /** Faixa reservada a teste — ver o aviso em `verificar-id-informado.ts`. */
 const BASE_ID = 993_000_000;
 /** A linha (índice) que repete o ID da primeira, no terceiro lote. */
@@ -62,11 +62,11 @@ async function limpar() {
   await execute(
     `delete from conexos where try_convert(bigint, id) between @p0 and @p1
         or produto_id in (select id from produtos where titulo like '${PREFIXO}%')`,
-    [BASE_ID, BASE_ID + N + 10],
+    [BASE_ID, BASE_ID + QUANTIDADE + 10],
   );
   await execute(`delete from conexos_excluidos where id_numerico between @p0 and @p1`, [
     BASE_ID,
-    BASE_ID + N + 10,
+    BASE_ID + QUANTIDADE + 10,
   ]).catch(() => {});
   await execute(
     `delete from elenco_items where produto_id in (select id from produtos where titulo like '${PREFIXO}%')`,
@@ -79,13 +79,13 @@ async function limpar() {
   );
   await execute(`delete from produtos where titulo like '${PREFIXO}%'`);
   await execute(`delete from pessoas where nome like '${PREFIXO}%'`);
-  for (const t of [
+  for (const tabela of [
     "conexos_import_linhas",
     "conexos_import_mapa",
     "conexos_import_pendencias",
     "conexos_import_alteracoes",
   ]) {
-    await execute(`delete from ${t} where import_id = @p0`, [IMPORT_ID]);
+    await execute(`delete from ${tabela} where import_id = @p0`, [IMPORT_ID]);
   }
   await execute(`delete from conexos_import where id = @p0`, [IMPORT_ID]);
 }
@@ -93,12 +93,12 @@ async function limpar() {
 async function main() {
   await limpar();
   const t0 = Date.now();
-  const s = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;
+  const decorrido = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;
 
-  console.log(`Montando planilha com ${N.toLocaleString("pt-BR")} linhas, todas com ID…`);
+  console.log(`Montando planilha com ${QUANTIDADE.toLocaleString("pt-BR")} linhas, todas com ID…`);
   const wb = await buildConexosWorkbook([], COLUNAS, "modelo");
   const ws = wb.getWorksheet("Conexos")!;
-  for (let i = 0; i < N; i++) {
+  for (let i = 0; i < QUANTIDADE; i++) {
     const id = String(BASE_ID + (i === REPETIDA ? 0 : i));
     ws.getRow(3 + i).values = [
       id,
@@ -119,7 +119,7 @@ async function main() {
   const lida = await lerPlanilhaParaStaging(ARQUIVO, IMPORT_ID);
   unlinkSync(ARQUIVO);
   if (lida.erro) throw new Error(lida.erro);
-  console.log(`  staging: ${lida.totalLinhas} linhas (${s()})`);
+  console.log(`  staging: ${lida.totalLinhas} linhas (${decorrido()})`);
 
   await aplicarLookups(IMPORT_ID);
   await aplicarPessoas(IMPORT_ID);
@@ -130,11 +130,11 @@ async function main() {
     lotes.push(feitas);
   });
   const atualizacao = await aplicarAtualizacoes(IMPORT_ID);
-  console.log(`  aplicada (${s()}); andamento por lote: ${lotes.join(", ")}`);
+  console.log(`  aplicada (${decorrido()}); andamento por lote: ${lotes.join(", ")}`);
 
   console.log("\nResultado:");
   diga(
-    conexos.criados === N - 1,
+    conexos.criados === QUANTIDADE - 1,
     "cria TODAS as linhas menos a do ID repetido",
     `${conexos.criados}`,
   );
@@ -142,10 +142,10 @@ async function main() {
   const [{ n }] = [
     (await queryOne<{ n: number }>(
       `select count(*) as n from conexos where try_convert(bigint, id) between @p0 and @p1`,
-      [BASE_ID, BASE_ID + N],
+      [BASE_ID, BASE_ID + QUANTIDADE],
     ))!,
   ];
-  diga(n === N - 1, "e os conexos estão no banco", `${n}`);
+  diga(n === QUANTIDADE - 1, "e os conexos estão no banco", `${n}`);
   const pend = await queryOne<{ mensagem: string }>(
     `select mensagem from conexos_import_pendencias where import_id = @p0 and linha = @p1`,
     [IMPORT_ID, 3 + REPETIDA],
@@ -160,14 +160,14 @@ async function main() {
     "nada vira atualização nem 'ID inexistente'",
     `${atualizacao.linhas} atualizadas, ${atualizacao.idsDesconhecidos} desconhecidos`,
   );
-  diga(lotes.at(-1) === N, "o andamento chega ao total", `${lotes.at(-1)}`);
+  diga(lotes.at(-1) === QUANTIDADE, "o andamento chega ao total", `${lotes.at(-1)}`);
 }
 
 try {
   await main();
-} catch (e) {
+} catch (erro) {
   falhas++;
-  console.error(e);
+  console.error(erro);
 } finally {
   await limpar();
   await (await getPool()).close();

@@ -10,14 +10,14 @@
 
 /** 0 → A, 25 → Z, 26 → AA. */
 export function letraDaColuna(indice: number): string {
-  let n = indice + 1;
-  let s = "";
-  while (n > 0) {
-    const r = (n - 1) % 26;
-    s = String.fromCharCode(65 + r) + s;
-    n = Math.floor((n - 1) / 26);
+  let resto = indice + 1;
+  let letras = "";
+  while (resto > 0) {
+    const posicao = (resto - 1) % 26;
+    letras = String.fromCharCode(65 + posicao) + letras;
+    resto = Math.floor((resto - 1) / 26);
   }
-  return s;
+  return letras;
 }
 
 // Caracteres que o XML 1.0 não aceita: os de controle, menos tab, LF e CR.
@@ -26,7 +26,7 @@ const INVALIDOS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g;
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
 
 export function escaparXml(texto: string): string {
-  return texto.replace(INVALIDOS, "").replace(/[&<>]/g, (c) => ESCAPES[c]);
+  return texto.replace(INVALIDOS, "").replace(/[&<>]/g, (caractere) => ESCAPES[caractere]);
 }
 
 /**
@@ -36,16 +36,17 @@ export function escaparXml(texto: string): string {
  * que o Excel entende por célula em branco.
  */
 export function celulaXml(ref: string, estilo: string | undefined, valor: unknown): string {
-  const s = estilo ? ` s="${estilo}"` : "";
-  if (valor == null || valor === "") return `<c r="${ref}"${s}/>`;
+  const atributoEstilo = estilo ? ` s="${estilo}"` : "";
+  if (valor == null || valor === "") return `<c r="${ref}"${atributoEstilo}/>`;
   if (typeof valor === "number") {
     return Number.isFinite(valor)
-      ? `<c r="${ref}"${s}><v>${valor}</v></c>`
-      : `<c r="${ref}"${s} t="inlineStr"><is><t>${String(valor)}</t></is></c>`;
+      ? `<c r="${ref}"${atributoEstilo}><v>${valor}</v></c>`
+      : `<c r="${ref}"${atributoEstilo} t="inlineStr"><is><t>${String(valor)}</t></is></c>`;
   }
-  if (typeof valor === "boolean") return `<c r="${ref}"${s} t="b"><v>${valor ? 1 : 0}</v></c>`;
+  if (typeof valor === "boolean")
+    return `<c r="${ref}"${atributoEstilo} t="b"><v>${valor ? 1 : 0}</v></c>`;
   const texto = valor instanceof Date ? valor.toISOString() : String(valor);
-  return `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${escaparXml(texto)}</t></is></c>`;
+  return `<c r="${ref}"${atributoEstilo} t="inlineStr"><is><t xml:space="preserve">${escaparXml(texto)}</t></is></c>`;
 }
 
 export interface PartesDaAba {
@@ -74,11 +75,11 @@ export function partesDaAba(xml: string, colunas: number): PartesDaAba {
 
   const inicios: number[] = [];
   for (
-    let p = corpo.indexOf("<row ");
-    p >= 0 && inicios.length < 4;
-    p = corpo.indexOf("<row ", p + 1)
+    let posicao = corpo.indexOf("<row ");
+    posicao >= 0 && inicios.length < 4;
+    posicao = corpo.indexOf("<row ", posicao + 1)
   )
-    inicios.push(p);
+    inicios.push(posicao);
   if (inicios.length < 3) throw new Error("Aba da amostra sem linha de dados.");
   const linha3 = corpo.slice(inicios[2], inicios[3] ?? corpo.length);
 
@@ -93,11 +94,11 @@ export function partesDaAba(xml: string, colunas: number): PartesDaAba {
 
   const estilos = new Array<string | undefined>(colunas).fill(undefined);
   let achadas = 0;
-  for (const m of linha3.matchAll(/<c r="([A-Z]+)3"([^>]*?)\/?>/g)) {
+  for (const casamento of linha3.matchAll(/<c r="([A-Z]+)3"([^>]*?)\/?>/g)) {
     let indice = 0;
-    for (const ch of m[1]) indice = indice * 26 + (ch.charCodeAt(0) - 64);
+    for (const ch of casamento[1]) indice = indice * 26 + (ch.charCodeAt(0) - 64);
     if (indice - 1 >= colunas) throw new Error("A amostra tem mais colunas do que o pedido.");
-    estilos[indice - 1] = m[2].match(/\bs="(\d+)"/)?.[1];
+    estilos[indice - 1] = casamento[2].match(/\bs="(\d+)"/)?.[1];
     achadas++;
   }
   if (achadas !== colunas)

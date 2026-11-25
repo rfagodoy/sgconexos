@@ -26,13 +26,13 @@ const FMT_HORA = new Intl.DateTimeFormat("pt-BR", {
  * O pt-BR devolve o dia da semana abreviado com ponto ("sex., 18/09/2026"); o
  * ponto colado na vírgula é ruído, então sai.
  */
-export function formatarData(d: Date): string {
-  return FMT_DATA.format(d).replace("., ", ", ");
+export function formatarData(data: Date): string {
+  return FMT_DATA.format(data).replace("., ", ", ");
 }
 
 /** "14:32:07" — 24 horas, sempre com dois dígitos. */
-export function formatarHora(d: Date): string {
-  return FMT_HORA.format(d);
+export function formatarHora(data: Date): string {
+  return FMT_HORA.format(data);
 }
 
 // ─── Leitura de data colada ──────────────────────────────────────────────────
@@ -42,10 +42,14 @@ const PIVO_SECULO = 70; // "69" → 2069; "70" → 1970. Mesma convenção do Ex
 /** Monta "aaaa-mm-dd" só se a data existir de verdade (recusa 31/02). */
 function iso(ano: number, mes: number, dia: number): string | null {
   if (mes < 1 || mes > 12 || dia < 1 || dia > 31) return null;
-  const d = new Date(Date.UTC(ano, mes - 1, dia));
+  const data = new Date(Date.UTC(ano, mes - 1, dia));
   // O Date "acerta" 31/02 virando 03/03; se os campos não voltarem iguais, a
   // data não existia.
-  if (d.getUTCFullYear() !== ano || d.getUTCMonth() !== mes - 1 || d.getUTCDate() !== dia) {
+  if (
+    data.getUTCFullYear() !== ano ||
+    data.getUTCMonth() !== mes - 1 ||
+    data.getUTCDate() !== dia
+  ) {
     return null;
   }
   return `${String(ano).padStart(4, "0")}-${String(mes).padStart(2, "0")}-${String(dia).padStart(2, "0")}`;
@@ -68,26 +72,28 @@ function iso(ano: number, mes: number, dia: number): string | null {
  * cola virar datas diferentes conforme o dia do mês.
  */
 export function lerDataFlexivel(texto: string): string | null {
-  const t = (texto ?? "").trim();
-  if (!t) return null;
+  const limpo = (texto ?? "").trim();
+  if (!limpo) return null;
 
   // "2026-01-15", "2026/01/15", e qualquer coisa depois ("T10:30", " 10:30").
-  const iso4 = t.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:\D.*)?$/);
+  const iso4 = limpo.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:\D.*)?$/);
   if (iso4) return iso(+iso4[1], +iso4[2], +iso4[3]);
 
   // "15/01/2026", "15-1-26", "15.01.2026".
-  const br = t.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})(?:\D.*)?$/);
+  const br = limpo.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})(?:\D.*)?$/);
   if (br) {
-    const a = +br[3];
-    const ano = br[3].length === 4 ? a : a < PIVO_SECULO ? 2000 + a : 1900 + a;
+    const anoLido = +br[3];
+    const ano =
+      br[3].length === 4 ? anoLido : anoLido < PIVO_SECULO ? 2000 + anoLido : 1900 + anoLido;
     return iso(ano, +br[2], +br[1]);
   }
 
   // "15012026" / "150126" — colado de planilha sem formatação.
-  const cru = t.match(/^(\d{2})(\d{2})(\d{2}|\d{4})$/);
+  const cru = limpo.match(/^(\d{2})(\d{2})(\d{2}|\d{4})$/);
   if (cru) {
-    const a = +cru[3];
-    const ano = cru[3].length === 4 ? a : a < PIVO_SECULO ? 2000 + a : 1900 + a;
+    const anoLido = +cru[3];
+    const ano =
+      cru[3].length === 4 ? anoLido : anoLido < PIVO_SECULO ? 2000 + anoLido : 1900 + anoLido;
     return iso(ano, +cru[2], +cru[1]);
   }
 
@@ -103,6 +109,6 @@ export function lerDataFlexivel(texto: string): string | null {
  * Brasília, imprimir isso devolveria o dia ANTERIOR.
  */
 export function dataIsoParaBr(iso: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso ?? "");
-  return m ? `${m[3]}/${m[2]}/${m[1]}` : "";
+  const partes = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso ?? "");
+  return partes ? `${partes[3]}/${partes[2]}/${partes[1]}` : "";
 }

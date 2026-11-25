@@ -40,7 +40,7 @@ const diga = (ok: boolean, txt: string, det: unknown = "") => {
   if (!ok) falhas++;
 };
 
-const pessoaId = (s: string) => `${PREFIXO_PESSOA}${s}`;
+const pessoaId = (sufixo: string) => `${PREFIXO_PESSOA}${sufixo}`;
 
 async function limpar() {
   await execute(
@@ -149,7 +149,7 @@ async function entrar(page: Page) {
     await page.fill("#password", USUARIO.senha);
     await page.getByRole("button", { name: "Entrar", exact: true }).click();
     for (let i = 0; i < 20; i++) {
-      if ((await page.context().cookies()).some((c) => c.name === "sg_sessao")) return;
+      if ((await page.context().cookies()).some((cookie) => cookie.name === "sg_sessao")) return;
       await page.waitForTimeout(1000);
     }
   }
@@ -160,16 +160,16 @@ async function entrar(page: Page) {
 function chamador(page: Page) {
   return <T>(mod: string, fn: string, data: unknown) =>
     page.evaluate(
-      async ([m, f, d]) => {
-        const mm = (await import(/* @vite-ignore */ m as string)) as Record<
+      async ([modulo, funcao, dados]) => {
+        const mm = (await import(/* @vite-ignore */ modulo as string)) as Record<
           string,
           (arg: { data: unknown }) => Promise<unknown>
         >;
         try {
-          const r = await mm[f as string]({ data: d });
-          return { ok: true, valor: JSON.parse(JSON.stringify(r ?? null)) };
-        } catch (e) {
-          return { ok: false, mensagem: String((e as Error)?.message ?? e) };
+          const resultado = await mm[funcao as string]({ data: dados });
+          return { ok: true, valor: JSON.parse(JSON.stringify(resultado ?? null)) };
+        } catch (erro) {
+          return { ok: false, mensagem: String((erro as Error)?.message ?? erro) };
         }
       },
       [mod, fn, data] as const,
@@ -193,7 +193,7 @@ async function colunasDaGrade(chamar: ReturnType<typeof chamador>, id: string) {
     "contratadaCpf",
     "contratadaCodigoSap",
   ];
-  const r = await chamar<PaginaConexos>(ACT_CONEXOS, "listConexosPage", {
+  const resposta = await chamar<PaginaConexos>(ACT_CONEXOS, "listConexosPage", {
     page: 0,
     pageSize: 5,
     withMeta: false,
@@ -204,8 +204,8 @@ async function colunasDaGrade(chamar: ReturnType<typeof chamador>, id: string) {
     customColTypes: {},
     totalizadores: {},
   });
-  if (!r.ok) throw new Error(`listConexosPage: ${r.mensagem}`);
-  const pagina = r.valor!;
+  if (!resposta.ok) throw new Error(`listConexosPage: ${resposta.mensagem}`);
+  const pagina = resposta.valor!;
   return decodificarLinha(pagina.rows[0], pagina.cols) as unknown as Record<string, string>;
 }
 
@@ -215,7 +215,7 @@ async function aplicarMigracao044() {
   const avisos: string[] = [];
   for (const lote of texto
     .split(/^\s*GO\s*$/gim)
-    .map((s) => s.trim())
+    .map((trecho) => trecho.trim())
     .filter(Boolean)) {
     const req = pool.request();
     req.on("info", (i: { message: string }) => avisos.push(i.message));
@@ -355,13 +355,13 @@ try {
   );
   diga(sem?.p === pessoaId("h2") && !sem?.f, "linha sem origem fica como está", sem);
   diga(
-    avisos.some((a) => a.includes(ANTIGO_SEM_ORIGEM)),
+    avisos.some((linhaLog) => linhaLog.includes(ANTIGO_SEM_ORIGEM)),
     "linha sem origem sai no log",
     avisos,
   );
   const repetiu = await aplicarMigracao044();
   diga(
-    repetiu.some((a) => a.endsWith(": 0")),
+    repetiu.some((linhaLog) => linhaLog.endsWith(": 0")),
     "migração é idempotente",
     repetiu,
   );
@@ -404,7 +404,7 @@ try {
     limit: 50,
     tipos: ["PF_BRASILEIRA", "PF_ESTRANGEIRA"],
   });
-  const achados = busca.valor?.map((o) => o.value) ?? [];
+  const achados = busca.valor?.map((opcao) => opcao.value) ?? [];
   diga(
     achados.includes(pessoaId("h1")) && !achados.includes(pessoaId("pj")),
     "só pessoa física",
@@ -492,7 +492,7 @@ try {
     {},
   );
   diga(
-    !!opcoes.valor?.some((p) => p.tipoCadastro === "PJ_BRASILEIRA"),
+    !!opcoes.valor?.some((pessoa) => pessoa.tipoCadastro === "PJ_BRASILEIRA"),
     "a lista-base continua com PJ (para Cliente/Contratada)",
   );
   // A célula não tem marca própria: acha pela posição do cabeçalho, porque a grade
@@ -785,7 +785,7 @@ try {
   await execute(`update conexos set situacao_pagamento_id = null where id = @p0`, [ORIGEM]);
 
   console.log("\nitem 2: exportação");
-  const exportar = (p: Page) => p.locator('[data-acao="exportar"]').click();
+  const exportar = (aba: Page) => aba.locator('[data-acao="exportar"]').click();
   for (const [rota, nome, busca2] of [
     ["/cadastros/pessoas", "pessoas", "E2E Rateio"],
     ["/contratos", "contratos", ""],
@@ -807,11 +807,12 @@ try {
       .locator("th[data-col-id]")
       .evaluateAll((ths) =>
         ths
-          .filter((t) => !t.getAttribute("data-col-id")?.startsWith("_"))
-          .map((t) => (t as HTMLElement).innerText.trim()),
+          .filter((cabecalho) => !cabecalho.getAttribute("data-col-id")?.startsWith("_"))
+          .map((cabecalho) => (cabecalho as HTMLElement).innerText.trim()),
       );
     diga(
-      JSON.stringify(cabecalhos) === JSON.stringify(naTela.filter((h) => h && h !== "#")),
+      JSON.stringify(cabecalhos) ===
+        JSON.stringify(naTela.filter((rotulo) => rotulo && rotulo !== "#")),
       `${rota}: colunas da tela, na ordem da tela`,
       { cabecalhos, naTela },
     );
@@ -829,7 +830,7 @@ try {
   }
 } finally {
   await browser.close();
-  await limpar().catch((e) => console.error("limpeza:", e));
+  await limpar().catch((erro) => console.error("limpeza:", erro));
 }
 
 console.log(falhas ? `\n${falhas} FALHA(S)` : "\nOK");

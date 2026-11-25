@@ -39,7 +39,9 @@ const cargas: string[] = [];
 const excluidosDoTeste: string[] = [];
 
 async function planilha(ids: (string | null)[]) {
-  const [p] = await query<{ titulo: string }>(`select top 1 titulo from produtos order by titulo`);
+  const [produto] = await query<{ titulo: string }>(
+    `select top 1 titulo from produtos order by titulo`,
+  );
   const [pe] = await query<{ nome: string }>(
     `select top 1 nome from pessoas where status = 'ATIVO' order by nome`,
   );
@@ -47,7 +49,7 @@ async function planilha(ids: (string | null)[]) {
   const ws = wb.addWorksheet("Conexos");
   ws.addRow(["id", "produto", "participante", "origemDespesa"]);
   ws.addRow(["ID", "Obra", "Participante", "Origem da Despesa"]);
-  for (const id of ids) ws.addRow([id, p.titulo, pe.nome, "Venda"]);
+  for (const id of ids) ws.addRow([id, produto.titulo, pe.nome, "Venda"]);
   await writeFile(ARQ, Buffer.from(await escreverWorkbook(wb)));
 }
 
@@ -74,8 +76,8 @@ async function importar(
       [importId],
     )
   )
-    .sort((a, b) => Number(a.chave) - Number(b.chave))
-    .map((r) => r.valor);
+    .sort((primeira, segunda) => Number(primeira.chave) - Number(segunda.chave))
+    .map((linha) => linha.valor);
   return { importId, criados, saida };
 }
 
@@ -94,67 +96,68 @@ try {
   console.log(`\nMaior ID antes: ${base}`);
 
   console.log("\n1. Carga sem ID continua do último + 1");
-  const a = await importar([null, null, null]);
+  const primeiraCarga = await importar([null, null, null]);
   diga(
-    a.criados.join() === [base + 1, base + 2, base + 3].join(),
+    primeiraCarga.criados.join() === [base + 1, base + 2, base + 3].join(),
     `criou ${base + 1}–${base + 3}`,
-    a.criados.join(),
+    primeiraCarga.criados.join(),
   );
 
   console.log("\n2. Carga desfeita devolve os números");
-  desfazer(a.importId);
-  const b = await importar([null, null, null]);
+  desfazer(primeiraCarga.importId);
+  const segundaCarga = await importar([null, null, null]);
   diga(
-    b.criados.join() === a.criados.join(),
+    segundaCarga.criados.join() === primeiraCarga.criados.join(),
     "a carga seguinte reaproveitou os mesmos",
-    b.criados.join(),
+    segundaCarga.criados.join(),
   );
 
   console.log("\n3. Conexo excluído não devolve o número");
   // A exclusão pelo mesmo comando da tela (`deleteConexosByIds`).
-  const ultimo = b.criados[2];
+  const ultimo = segundaCarga.criados[2];
   await execute(`delete from conexos ${registrarExcluidos("@p1", "@p2")} where id = @p0`, [
     ultimo,
     "verificacao",
     "EXCLUSAO",
   ]);
   excluidosDoTeste.push(ultimo);
-  desfazer(b.importId); // as outras duas saem pelo desfazer
-  const c = await importar([null, null]);
+  desfazer(segundaCarga.importId); // as outras duas saem pelo desfazer
+  const terceiraCarga = await importar([null, null]);
   diga(
-    c.criados.join() === [Number(ultimo) + 1, Number(ultimo) + 2].join(),
+    terceiraCarga.criados.join() === [Number(ultimo) + 1, Number(ultimo) + 2].join(),
     `começou depois do excluído (${ultimo}), sem reusá-lo`,
-    c.criados.join(),
+    terceiraCarga.criados.join(),
   );
 
   console.log("\n4. ID de conexo excluído informado na planilha é recusado");
-  const d = await importar([ultimo, null]);
+  const cargaComExcluido = await importar([ultimo, null]);
   const pend = await query<{ mensagem: string }>(
     `select mensagem from conexos_import_pendencias where import_id = @p0 and campo = 'id'`,
-    [d.importId],
+    [cargaComExcluido.importId],
   );
   diga(
-    !d.criados.includes(ultimo) && pend.some((p) => p.mensagem.includes("excluído")),
+    !cargaComExcluido.criados.includes(ultimo) &&
+      pend.some((pendencia) => pendencia.mensagem.includes("excluído")),
     "virou pendência, e o conexo não foi criado com ele",
-    JSON.stringify({ criados: d.criados, pend }),
+    JSON.stringify({ criados: cargaComExcluido.criados, pend }),
   );
   diga(
-    d.saida.includes("ID de um conexo excluído"),
+    cargaComExcluido.saida.includes("ID de um conexo excluído"),
     "a conferência avisou antes de aplicar",
-    d.saida.slice(0, 600),
+    cargaComExcluido.saida.slice(0, 600),
   );
 } finally {
   for (const id of [...cargas].reverse()) {
     try {
       desfazer(id);
-    } catch (e) {
-      console.log("  ! falha ao desfazer", id, e);
+    } catch (erro) {
+      console.log("  ! falha ao desfazer", id, erro);
     }
   }
   for (const id of excluidosDoTeste)
     await execute(`delete from conexos_excluidos where id = @p0 and usuario = 'verificacao'`, [id]);
-  const r = await alinharSequenceDeConexos();
-  console.log(`\nSequence devolvida para ${r.para}.`);
+  const resultado = await alinharSequenceDeConexos();
+  console.log(`\nSequence devolvida para ${resultado.para}.`);
   await unlink(ARQ).catch(() => {});
   await (await getPool()).close();
 }

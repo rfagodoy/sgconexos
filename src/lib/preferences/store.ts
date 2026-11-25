@@ -9,7 +9,7 @@ let initialized = false;
 
 const listeners = new Set<() => void>();
 function notify() {
-  listeners.forEach((l) => l());
+  listeners.forEach((ouvinte) => ouvinte());
 }
 
 function subscribe(cb: () => void) {

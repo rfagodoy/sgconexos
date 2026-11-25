@@ -20,65 +20,72 @@ import { type ColumnType } from "./data-table-tipos";
  * `toLocaleString`: com 10 casas o `number` já não representa um
  * 1.234.567,1234567891, e a barra de valor mostraria outro número.
  */
-export const comoDecimal = (n: unknown) =>
-  typeof n === "number" ? (Number.isFinite(n) ? decimalDeNumero(n) : null) : decimalDoBanco(n);
+export const comoDecimal = (valor: unknown) =>
+  typeof valor === "number"
+    ? Number.isFinite(valor)
+      ? decimalDeNumero(valor)
+      : null
+    : decimalDoBanco(valor);
 
-export const fmtMoney = (n: unknown, decimals = 2) => {
-  const d = comoDecimal(n);
-  return d === null ? "—" : formatarDecimalBR(d, decimals, decimals);
+export const fmtMoney = (valor: unknown, decimals = 2) => {
+  const decimal = comoDecimal(valor);
+  return decimal === null ? "—" : formatarDecimalBR(decimal, decimals, decimals);
 };
 
 /** Sem `decimals`, até 3 casas — o mesmo padrão do `toLocaleString` de antes. */
-export const fmtNumber = (n: unknown, decimals?: number) => {
-  const d = comoDecimal(n);
-  if (d === null) return "—";
-  return decimals != null ? formatarDecimalBR(d, decimals, decimals) : formatarDecimalBR(d, 0, 3);
+export const fmtNumber = (valor: unknown, decimals?: number) => {
+  const decimal = comoDecimal(valor);
+  if (decimal === null) return "—";
+  return decimals != null
+    ? formatarDecimalBR(decimal, decimals, decimals)
+    : formatarDecimalBR(decimal, 0, 3);
 };
 
-export const fmtPercent = (n: unknown, decimals = 2) => {
-  const d = comoDecimal(n);
-  return d === null ? "—" : `${formatarDecimalBR(d, decimals, decimals)}%`;
+export const fmtPercent = (valor: unknown, decimals = 2) => {
+  const decimal = comoDecimal(valor);
+  return decimal === null ? "—" : `${formatarDecimalBR(decimal, decimals, decimals)}%`;
 };
 
-export const fmtDate = (s: unknown) => {
-  if (typeof s !== "string" || !s) return "—";
+export const fmtDate = (valor: unknown) => {
+  if (typeof valor !== "string" || !valor) return "—";
   // Datas são date-only ("YYYY-MM-DD"). Formata direto para DD/MM/AAAA SEM
   // new Date()/toLocaleDateString — que interpretam a string como UTC meia-noite
   // e, ao converter para o fuso local, deslocam o dia (ex.: 16/11 → 15/11).
-  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (m) return `${m[3]}/${m[2]}/${m[1]}`;
-  const d = new Date(s);
-  return Number.isNaN(d.getTime()) ? s : d.toLocaleDateString("pt-BR");
+  const partes = valor.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (partes) return `${partes[3]}/${partes[2]}/${partes[1]}`;
+  const data = new Date(valor);
+  return Number.isNaN(data.getTime()) ? valor : data.toLocaleDateString("pt-BR");
 };
 
-export const fmtText = (s: unknown) => (s == null || s === "" ? "—" : String(s));
+export const fmtText = (valor: unknown) => (valor == null || valor === "" ? "—" : String(valor));
 
 /** "Rafael Godoy está editando desde 14:32" — o tooltip da célula ocupada. */
-export function textoOcupante(o: { nome: string; desde?: number }): string {
-  if (!o.desde) return `${o.nome} está editando esta célula`;
-  const hora = new Date(o.desde).toLocaleTimeString("pt-BR", {
+export function textoOcupante(ocupante: { nome: string; desde?: number }): string {
+  if (!ocupante.desde) return `${ocupante.nome} está editando esta célula`;
+  const hora = new Date(ocupante.desde).toLocaleTimeString("pt-BR", {
     hour: "2-digit",
     minute: "2-digit",
   });
-  return `${o.nome} está editando desde ${hora}`;
+  return `${ocupante.nome} está editando desde ${hora}`;
 }
 
-export function defaultFormatter(type: ColumnType, v: unknown, decimals?: number): string {
+export function defaultFormatter(type: ColumnType, valor: unknown, decimals?: number): string {
   switch (type) {
     case "money":
-      return fmtMoney(v, decimals ?? 2);
+      return fmtMoney(valor, decimals ?? 2);
     case "number":
-      return fmtNumber(v, decimals);
+      return fmtNumber(valor, decimals);
     case "percent":
-      return fmtPercent(v, decimals ?? 2);
+      return fmtPercent(valor, decimals ?? 2);
     case "date":
-      return fmtDate(v);
+      return fmtDate(valor);
     default:
-      return fmtText(v);
+      return fmtText(valor);
   }
 }
 
-export const ehNumerica = (t: ColumnType) => t === "money" || t === "number" || t === "percent";
+export const ehNumerica = (tipo: ColumnType) =>
+  tipo === "money" || tipo === "number" || tipo === "percent";
 
 /**
  * O valor com TODAS as casas guardadas (até `casas` — 16 na Taxa de Conversão,
@@ -86,20 +93,24 @@ export const ehNumerica = (t: ColumnType) => t === "money" || t === "number" || 
  * barra de valor e a dica do mouse mostram; a célula continua arredondada pela
  * `decimals` da coluna.
  */
-export function valorCompleto(type: ColumnType, v: unknown, casas = CASAS_DECIMAIS_MAX): string {
-  const d = ehNumerica(type) ? comoDecimal(v) : null;
-  if (d !== null) {
-    const s = formatarDecimalBR(d, type === "number" ? 0 : 2, casas);
-    return type === "percent" ? `${s}%` : s;
+export function valorCompleto(
+  type: ColumnType,
+  valor: unknown,
+  casas = CASAS_DECIMAIS_MAX,
+): string {
+  const decimal = ehNumerica(type) ? comoDecimal(valor) : null;
+  if (decimal !== null) {
+    const texto = formatarDecimalBR(decimal, type === "number" ? 0 : 2, casas);
+    return type === "percent" ? `${texto}%` : texto;
   }
-  const f = defaultFormatter(type, v);
-  return f === "—" ? "" : f;
+  const formatado = defaultFormatter(type, valor);
+  return formatado === "—" ? "" : formatado;
 }
 
 /** Número como o editor o abre: vírgula decimal, sem separador de milhar. */
-export function numeroParaEdicao(v: unknown, casas = CASAS_DECIMAIS_MAX): string {
-  const d = comoDecimal(v);
-  return d === null ? "" : formatarDecimalBR(d, 0, casas, false);
+export function numeroParaEdicao(valor: unknown, casas = CASAS_DECIMAIS_MAX): string {
+  const decimal = comoDecimal(valor);
+  return decimal === null ? "" : formatarDecimalBR(decimal, 0, casas, false);
 }
 
 // ─── LÓGICA DE FILTRO ────────────────────────────────────────────────────────

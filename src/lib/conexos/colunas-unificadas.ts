@@ -74,19 +74,19 @@ export const UNIFICADAS_DESCARTADAS = new Set([
 export function migrarChavesUnificadas<T>(pref: Record<string, T>): Record<string, T> {
   let mudou = false;
   const saida: Record<string, T> = {};
-  for (const [k, v] of Object.entries(pref)) {
-    if (UNIFICADAS_DESCARTADAS.has(k)) {
+  for (const [chave, valor] of Object.entries(pref)) {
+    if (UNIFICADAS_DESCARTADAS.has(chave)) {
       mudou = true;
       continue;
     }
-    const novo = UNIFICADAS_ANTIGAS[k];
+    const novo = UNIFICADAS_ANTIGAS[chave];
     if (novo) {
       mudou = true;
       // Preferência já gravada com o id NOVO tem precedência sobre a herdada:
       // o usuário mexeu na coluna unificada depois da migração.
-      if (!(novo in pref)) saida[novo] = v;
+      if (!(novo in pref)) saida[novo] = valor;
     } else {
-      saida[k] = v;
+      saida[chave] = valor;
     }
   }
   return mudou ? saida : pref;

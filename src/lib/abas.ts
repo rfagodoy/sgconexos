@@ -120,10 +120,10 @@ function ler(): Estado {
     const bruto = JSON.parse(window.sessionStorage.getItem(CHAVE) ?? "null") as Estado | null;
     if (!bruto || !Array.isArray(bruto.abas)) return vazio;
     const abas = bruto.abas
-      .filter((a) => a && typeof a.id === "string" && typeof a.href === "string")
-      .filter((a) => a.href.startsWith("/") && !a.href.startsWith("//"))
+      .filter((aba) => aba && typeof aba.id === "string" && typeof aba.href === "string")
+      .filter((aba) => aba.href.startsWith("/") && !aba.href.startsWith("//"))
       .slice(0, MAX_ABAS);
-    const ativa = abas.some((a) => a.id === bruto.ativa) ? bruto.ativa : ABA_PRINCIPAL;
+    const ativa = abas.some((aba) => aba.id === bruto.ativa) ? bruto.ativa : ABA_PRINCIPAL;
     return { abas, ativa };
   } catch {
     return vazio;
@@ -145,16 +145,16 @@ function mudar(novo: Estado) {
   } catch {
     // Sem sessionStorage (modo restrito): as abas só não sobrevivem ao F5.
   }
-  for (const o of ouvintes) o();
+  for (const ouvinte of ouvintes) ouvinte();
 }
 
 const SERVIDOR: Estado = { abas: [], ativa: ABA_PRINCIPAL };
 
 export function useAbas(): Estado {
   return useSyncExternalStore(
-    (o) => {
-      ouvintes.add(o);
-      return () => ouvintes.delete(o);
+    (ouvinte) => {
+      ouvintes.add(ouvinte);
+      return () => ouvintes.delete(ouvinte);
     },
     atual,
     () => SERVIDOR,
@@ -181,8 +181,8 @@ export function abrirEmNovaAba(href: string, titulo?: string): void {
     window.parent.postMessage({ tipo: "sgc:abrir-aba", href: alvo, titulo }, location.origin);
     return;
   }
-  const e = atual();
-  if (e.abas.length >= MAX_ABAS) {
+  const estadoAtual = atual();
+  if (estadoAtual.abas.length >= MAX_ABAS) {
     toast.error(`Já há ${MAX_ABAS} abas abertas além da principal. Feche uma para abrir outra.`);
     return;
   }
@@ -192,23 +192,26 @@ export function abrirEmNovaAba(href: string, titulo?: string): void {
     titulo: titulo ?? tituloDaRota(alvo),
     ...(titulo ? { tituloFixo: { href: alvo, titulo } } : {}),
   };
-  mudar({ abas: [...e.abas, aba], ativa: aba.id });
+  mudar({ abas: [...estadoAtual.abas, aba], ativa: aba.id });
 }
 
 export function ativarAba(id: string): void {
-  const e = atual();
-  if (e.ativa === id) return;
-  if (id !== ABA_PRINCIPAL && !e.abas.some((a) => a.id === id)) return;
-  mudar({ ...e, ativa: id });
+  const estadoAtual = atual();
+  if (estadoAtual.ativa === id) return;
+  if (id !== ABA_PRINCIPAL && !estadoAtual.abas.some((aba) => aba.id === id)) return;
+  mudar({ ...estadoAtual, ativa: id });
 }
 
 /** Fecha a aba. Se era a ativa, a da esquerda assume (ou a principal). */
 export function fecharAba(id: string): void {
-  const e = atual();
-  const i = e.abas.findIndex((a) => a.id === id);
+  const estadoAtual = atual();
+  const i = estadoAtual.abas.findIndex((aba) => aba.id === id);
   if (i < 0) return;
-  const abas = e.abas.filter((a) => a.id !== id);
-  const ativa = e.ativa !== id ? e.ativa : (abas[i - 1]?.id ?? abas[i]?.id ?? ABA_PRINCIPAL);
+  const abas = estadoAtual.abas.filter((aba) => aba.id !== id);
+  const ativa =
+    estadoAtual.ativa !== id
+      ? estadoAtual.ativa
+      : (abas[i - 1]?.id ?? abas[i]?.id ?? ABA_PRINCIPAL);
   mudar({ abas, ativa });
 }
 
@@ -220,14 +223,16 @@ export function fecharTodasAsAbas(): void {
 export function atualizarAba(id: string, href: string): void {
   const alvo = hrefInterno(href);
   if (!alvo) return;
-  const e = atual();
-  const aba = e.abas.find((a) => a.id === id);
+  const estadoAtual = atual();
+  const aba = estadoAtual.abas.find((candidata) => candidata.id === id);
   if (!aba || aba.href === alvo) return;
   const fixo = aba.tituloFixo?.href === alvo ? aba.tituloFixo.titulo : null;
   mudar({
-    ...e,
-    abas: e.abas.map((a) =>
-      a.id === id ? { ...a, href: alvo, titulo: fixo ?? tituloDaRota(alvo) } : a,
+    ...estadoAtual,
+    abas: estadoAtual.abas.map((existente) =>
+      existente.id === id
+        ? { ...existente, href: alvo, titulo: fixo ?? tituloDaRota(alvo) }
+        : existente,
     ),
   });
 }
@@ -237,14 +242,14 @@ export function atualizarAba(id: string, href: string): void {
 const janelas = new Map<string, Window>();
 
 /** O quadro da aba registra a sua janela, para receber `sgc:navegar`. */
-export function registrarJanela(id: string, w: Window | null): void {
-  if (w) janelas.set(id, w);
+export function registrarJanela(id: string, janela: Window | null): void {
+  if (janela) janelas.set(id, janela);
   else janelas.delete(id);
 }
 
 /** Qual aba é dona desta janela (a origem de uma mensagem). */
-export function abaDaJanela(w: MessageEventSource | null): string | null {
-  for (const [id, j] of janelas) if (j === w) return id;
+export function abaDaJanela(janela: MessageEventSource | null): string | null {
+  for (const [id, j] of janelas) if (j === janela) return id;
   return null;
 }
 
@@ -254,12 +259,12 @@ export function abaDaJanela(w: MessageEventSource | null): string | null {
  * cancela a navegação da janela principal).
  */
 export function navegarNaAbaAtiva(href: string): boolean {
-  const e = atual();
-  if (e.ativa === ABA_PRINCIPAL || estaDentroDeAba()) return false;
-  const w = janelas.get(e.ativa);
+  const estadoAtual = atual();
+  if (estadoAtual.ativa === ABA_PRINCIPAL || estaDentroDeAba()) return false;
+  const janela = janelas.get(estadoAtual.ativa);
   const alvo = hrefInterno(href);
-  if (!w || !alvo) return false;
-  w.postMessage({ tipo: "sgc:navegar", href: alvo }, location.origin);
+  if (!janela || !alvo) return false;
+  janela.postMessage({ tipo: "sgc:navegar", href: alvo }, location.origin);
   return true;
 }
 
@@ -268,14 +273,14 @@ export function navegarNaAbaAtiva(href: string): boolean {
  * clique normal troca a tela da aba ativa. Devolve `true` se cuidou do clique.
  */
 export function tratarCliqueDeMenu(
-  e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; button: number },
+  evento: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; button: number },
   href: string,
 ): boolean {
   if (estaDentroDeAba()) return false;
-  if (e.ctrlKey || e.metaKey || e.button === 1) {
+  if (evento.ctrlKey || evento.metaKey || evento.button === 1) {
     abrirEmNovaAba(href);
     return true;
   }
-  if (e.shiftKey) return false; // Shift + clique: janela do navegador, como sempre.
+  if (evento.shiftKey) return false; // Shift + clique: janela do navegador, como sempre.
   return navegarNaAbaAtiva(href);
 }

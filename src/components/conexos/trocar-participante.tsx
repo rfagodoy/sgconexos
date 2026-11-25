@@ -47,29 +47,31 @@ const dataBR = (iso: string | null) =>
   iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10).split("-").reverse().join("/") : "";
 
 const quandoBR = (iso: string) => {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
+  const data = new Date(iso);
+  return Number.isNaN(data.getTime())
     ? iso
-    : d.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+    : data.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 };
 
-const mensagemDe = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const mensagemDe = (erro: unknown) => (erro instanceof Error ? erro.message : String(erro));
 
 /**
  * "Vitor Hugo Azevedo Cardoso" → "VC": primeira e última inicial. Só das
  * palavras com letra: "12460 - REDE RECORD … SA" → "RS", e não "1S".
  */
 const iniciais = (nome: string | null | undefined) => {
-  const p = (nome ?? "")
+  const palavras = (nome ?? "")
     .split(/\s+/)
-    .map((w) => w.replace(/[^\p{L}]/gu, ""))
+    .map((palavra) => palavra.replace(/[^\p{L}]/gu, ""))
     .filter(Boolean);
-  if (!p.length) return "?";
-  return (p[0][0] + (p.length > 1 ? p[p.length - 1][0] : "")).toUpperCase();
+  if (!palavras.length) return "?";
+  return (
+    palavras[0][0] + (palavras.length > 1 ? palavras[palavras.length - 1][0] : "")
+  ).toUpperCase();
 };
 
-const plural = (n: number, um: string, varios: string) =>
-  `${n.toLocaleString("pt-BR")} ${n === 1 ? um : varios}`;
+const plural = (quantidade: number, um: string, varios: string) =>
+  `${quantidade.toLocaleString("pt-BR")} ${quantidade === 1 ? um : varios}`;
 
 /** Selo verde/âmbar/neutro da situação de cada conexo e do resumo. */
 const SELO = {
@@ -150,9 +152,9 @@ export function TrocarParticipanteDialog({
     setConexosFuturos(false);
     let vivo = true;
     previaTrocaParticipante({ data: { conexoIds: pedido.conexoIds, alvo } })
-      .then((l) => vivo && setLinhas(l))
-      .catch((e) => {
-        toast.error(`Não foi possível ler os conexos: ${mensagemDe(e)}`);
+      .then((recebidas) => vivo && setLinhas(recebidas))
+      .catch((erro) => {
+        toast.error(`Não foi possível ler os conexos: ${mensagemDe(erro)}`);
         onClose();
       });
     return () => {
@@ -161,13 +163,13 @@ export function TrocarParticipanteDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pedido]);
 
-  const pagos = linhas?.filter((l) => l.pago).length ?? 0;
+  const pagos = linhas?.filter((linha) => linha.pago).length ?? 0;
   const alcancados = (linhas ?? []).filter(
-    (l) => (incluirPagos || !l.pago) && l.pessoaId !== pessoaId,
+    (linha) => (incluirPagos || !linha.pago) && linha.pessoaId !== pessoaId,
   ).length;
-  const atuais = [...new Set((linhas ?? []).map((l) => l.participante))];
-  const obras = [...new Set((linhas ?? []).map((l) => l.obra))];
-  const iguais = (linhas ?? []).filter((l) => !!pessoaId && l.pessoaId === pessoaId).length;
+  const atuais = [...new Set((linhas ?? []).map((linha) => linha.participante))];
+  const obras = [...new Set((linhas ?? []).map((linha) => linha.obra))];
+  const iguais = (linhas ?? []).filter((linha) => !!pessoaId && linha.pessoaId === pessoaId).length;
   const pagosFora = incluirPagos ? 0 : pagos;
   const faltaDescricao = motivo === "OUTRO" && !descricao.trim();
   const podeGravar = !!linhas && !!pessoaId && alcancados > 0 && !faltaDescricao && !gravando;
@@ -176,7 +178,7 @@ export function TrocarParticipanteDialog({
     if (!pedido || !podeGravar) return;
     setGravando(true);
     try {
-      const r = await trocarParticipanteDosConexos({
+      const resultado = await trocarParticipanteDosConexos({
         data: {
           conexoIds: pedido.conexoIds,
           alvo,
@@ -188,26 +190,28 @@ export function TrocarParticipanteDialog({
         },
       });
       const extras = [
-        r.pagosFora ? `${r.pagosFora} pago(s) ficaram fora` : "",
-        r.regras ? "vale também para conexos futuros" : "",
+        resultado.pagosFora ? `${resultado.pagosFora} pago(s) ficaram fora` : "",
+        resultado.regras ? "vale também para conexos futuros" : "",
       ].filter(Boolean);
       toast.success(
-        `${nomeDoAlvo} trocado em ${r.trocados.toLocaleString("pt-BR")} conexo(s)` +
+        `${nomeDoAlvo} trocado em ${resultado.trocados.toLocaleString("pt-BR")} conexo(s)` +
           (extras.length ? ` — ${extras.join("; ")}.` : "."),
       );
       onTrocado();
       onClose();
-    } catch (e) {
-      toast.error(`A troca não foi gravada: ${mensagemDe(e)}`);
+    } catch (erro) {
+      toast.error(`A troca não foi gravada: ${mensagemDe(erro)}`);
     } finally {
       setGravando(false);
     }
   };
 
-  const n = pedido?.conexoIds.length ?? 0;
+  const quantidade = pedido?.conexoIds.length ?? 0;
   const de = atuais.length === 1 ? atuais[0] || "—" : null;
   const contexto =
-    n === 1 ? `Conexo ${pedido?.conexoIds[0] ?? ""}` : plural(n, "conexo", "conexos");
+    quantidade === 1
+      ? `Conexo ${pedido?.conexoIds[0] ?? ""}`
+      : plural(quantidade, "conexo", "conexos");
   const daObra =
     obras.length === 1 ? ` · ${obras[0]}` : obras.length > 1 ? ` · ${obras.length} obras` : "";
 
@@ -236,7 +240,7 @@ export function TrocarParticipanteDialog({
     );
 
   return (
-    <Dialog open={!!pedido} onOpenChange={(o) => !o && !gravando && onClose()}>
+    <Dialog open={!!pedido} onOpenChange={(aberto) => !aberto && !gravando && onClose()}>
       <DialogContent className="sm:max-w-2xl" data-densidade={densidade}>
         <DialogHeader>
           <DialogTitle>
@@ -308,19 +312,19 @@ export function TrocarParticipanteDialog({
             <RadioGroupPrimitive.Root
               aria-labelledby="troca-motivo"
               value={motivo}
-              onValueChange={(v) => setMotivo(v as (typeof MOTIVOS_DA_TELA)[number])}
+              onValueChange={(valor) => setMotivo(valor as (typeof MOTIVOS_DA_TELA)[number])}
               className="flex h-[26px] items-center gap-0.5 self-start rounded-full bg-muted p-0.5"
             >
-              {MOTIVOS_DA_TELA.map((m) => (
+              {MOTIVOS_DA_TELA.map((opcao) => (
                 <RadioGroupPrimitive.Item
-                  key={m}
-                  value={m}
+                  key={opcao}
+                  value={opcao}
                   className={cn(
                     "h-[22px] cursor-pointer whitespace-nowrap rounded-full px-2.5 text-[length:var(--d-texto)] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                    motivo === m && "bg-background font-semibold text-primary shadow-sm",
+                    motivo === opcao && "bg-background font-semibold text-primary shadow-sm",
                   )}
                 >
-                  {MOTIVOS_TROCA[m]}
+                  {MOTIVOS_TROCA[opcao]}
                 </RadioGroupPrimitive.Item>
               ))}
             </RadioGroupPrimitive.Root>
@@ -333,7 +337,7 @@ export function TrocarParticipanteDialog({
                   id="troca-descricao"
                   value={descricao}
                   maxLength={500}
-                  onChange={(e) => setDescricao(e.target.value)}
+                  onChange={(evento) => setDescricao(evento.target.value)}
                   placeholder="Descreva o motivo"
                 />
               </div>
@@ -377,24 +381,26 @@ export function TrocarParticipanteDialog({
                       </tr>
                     </thead>
                     <tbody>
-                      {linhas.map((l) => {
-                        const fica = l.pago && !incluirPagos;
-                        const igual = !!pessoaId && l.pessoaId === pessoaId;
+                      {linhas.map((linha) => {
+                        const fica = linha.pago && !incluirPagos;
+                        const igual = !!pessoaId && linha.pessoaId === pessoaId;
                         return (
                           <tr
-                            key={l.id}
+                            key={linha.id}
                             className={cn(
                               "h-[var(--d-linha)] border-t",
                               fica && "bg-amber-50/60 dark:bg-amber-950/20",
                             )}
                           >
-                            <td className="px-[var(--d-pad)] py-0.5">{l.id}</td>
+                            <td className="px-[var(--d-pad)] py-0.5">{linha.id}</td>
                             <td className="px-[var(--d-pad)] py-0.5">
-                              {l.obra} · {l.origem === "VENDA" ? "Venda" : "Reexibição"}
-                              {l.dataReexibicao ? ` ${dataBR(l.dataReexibicao)}` : ""}
+                              {linha.obra} · {linha.origem === "VENDA" ? "Venda" : "Reexibição"}
+                              {linha.dataReexibicao ? ` ${dataBR(linha.dataReexibicao)}` : ""}
                             </td>
                             {!de && (
-                              <td className="px-[var(--d-pad)] py-0.5">{l.participante || "—"}</td>
+                              <td className="px-[var(--d-pad)] py-0.5">
+                                {linha.participante || "—"}
+                              </td>
                             )}
                             <td className="px-[var(--d-pad)] py-0.5">
                               {fica ? (
@@ -485,16 +491,16 @@ export function HistoricoParticipanteDialog({
   podeEditar: boolean;
   onClose: () => void;
 }) {
-  const [h, setH] = useState<HistoricoTroca | null>(null);
+  const [historico, setHistorico] = useState<HistoricoTroca | null>(null);
   const [versao, setVersao] = useState(0);
 
   useEffect(() => {
     if (!conexoId) return;
-    setH(null);
+    setHistorico(null);
     let vivo = true;
     historicoTrocaParticipante({ data: { conexoId, alvo } })
-      .then((r) => vivo && setH(r))
-      .catch((e) => toast.error(`Não foi possível ler o histórico: ${mensagemDe(e)}`));
+      .then((resposta) => vivo && setHistorico(resposta))
+      .catch((erro) => toast.error(`Não foi possível ler o histórico: ${mensagemDe(erro)}`));
     return () => {
       vivo = false;
     };
@@ -504,14 +510,14 @@ export function HistoricoParticipanteDialog({
     try {
       await encerrarRegraTroca({ data: { regraId } });
       toast.success("Regra encerrada. As trocas já feitas continuam.");
-      setVersao((v) => v + 1);
-    } catch (e) {
-      toast.error(`Não foi possível encerrar: ${mensagemDe(e)}`);
+      setVersao((anterior) => anterior + 1);
+    } catch (erro) {
+      toast.error(`Não foi possível encerrar: ${mensagemDe(erro)}`);
     }
   };
 
   return (
-    <Dialog open={!!conexoId} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={!!conexoId} onOpenChange={(aberto) => !aberto && onClose()}>
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>
@@ -519,51 +525,53 @@ export function HistoricoParticipanteDialog({
             {conexoId}
           </DialogTitle>
           <DialogDescription>
-            {h
-              ? `${h.obra} · ${alvo === "PARTICIPANTE" ? "participante" : "contratado"} hoje: ${h.participante || "—"}` +
-                (h.original && h.original !== h.participante ? ` · original: ${h.original}` : "")
+            {historico
+              ? `${historico.obra} · ${alvo === "PARTICIPANTE" ? "participante" : "contratado"} hoje: ${historico.participante || "—"}` +
+                (historico.original && historico.original !== historico.participante
+                  ? ` · original: ${historico.original}`
+                  : "")
               : "Lendo…"}
           </DialogDescription>
         </DialogHeader>
 
-        {h && (
+        {historico && (
           <div className="space-y-4 text-sm">
-            {h.trocas.length === 0 ? (
+            {historico.trocas.length === 0 ? (
               <p className="text-muted-foreground">
                 Este conexo nunca teve o {alvo === "PARTICIPANTE" ? "participante" : "contratado"}{" "}
                 trocado.
               </p>
             ) : (
               <ol className="space-y-3">
-                {h.trocas.map((t) => (
-                  <li key={t.id} className="border-l-2 border-primary/40 pl-3">
+                {historico.trocas.map((troca) => (
+                  <li key={troca.id} className="border-l-2 border-primary/40 pl-3">
                     <div className="text-xs text-muted-foreground">
-                      {quandoBR(t.quando)} · {t.quem} · pela{" "}
-                      {CANAIS_TROCA[t.canal as CanalTroca] ?? t.canal}
+                      {quandoBR(troca.quando)} · {troca.quem} · pela{" "}
+                      {CANAIS_TROCA[troca.canal as CanalTroca] ?? troca.canal}
                     </div>
                     <div className="font-medium">
-                      {t.de} → {t.para}
+                      {troca.de} → {troca.para}
                     </div>
                     <div>
-                      Motivo: {t.motivo}
-                      {t.descricao ? ` — ${t.descricao}` : ""}
+                      Motivo: {troca.motivo}
+                      {troca.descricao ? ` — ${troca.descricao}` : ""}
                     </div>
                   </li>
                 ))}
               </ol>
             )}
 
-            {h.regras.length > 0 && (
+            {historico.regras.length > 0 && (
               <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-950/30">
                 <div className="font-medium">Regra da obra em vigor</div>
-                {h.regras.map((r) => (
-                  <div key={r.id} className="flex items-start justify-between gap-3">
+                {historico.regras.map((regra) => (
+                  <div key={regra.id} className="flex items-start justify-between gap-3">
                     <span>
-                      Conexos novos de {r.de} nesta obra nascem com <b>{r.para}</b> ({r.motivo},
-                      desde {quandoBR(r.quando)}, por {r.quem}).
+                      Conexos novos de {regra.de} nesta obra nascem com <b>{regra.para}</b> (
+                      {regra.motivo}, desde {quandoBR(regra.quando)}, por {regra.quem}).
                     </span>
                     {podeEditar && (
-                      <Button size="sm" variant="outline" onClick={() => void encerrar(r.id)}>
+                      <Button size="sm" variant="outline" onClick={() => void encerrar(regra.id)}>
                         Encerrar
                       </Button>
                     )}

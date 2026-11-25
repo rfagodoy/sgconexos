@@ -42,12 +42,12 @@ const LABELS: Record<string, string> = {
 
 // Ids do sistema têm prefixo + traço ("c-lxk2abc", "p-...", "u-..."): não devem
 // aparecer crus no breadcrumb. Segmento com dígito ou nesse formato é omitido.
-const pareceId = (s: string) => /\d/.test(s) || /^[a-z]{1,5}-/.test(s);
+const pareceId = (trecho: string) => /\d/.test(trecho) || /^[a-z]{1,5}-/.test(trecho);
 const rotular = (seg: string) =>
   LABELS[seg] ?? (pareceId(seg) ? null : seg.charAt(0).toUpperCase() + seg.slice(1));
 
 export function AppHeader() {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const pathname = useRouterState({ select: (estado) => estado.location.pathname });
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
@@ -56,7 +56,7 @@ export function AppHeader() {
   // frente, o caminho é o dela e as abas da tela principal saem de vista.
   const dentroDeAba = useDentroDeAba();
   const { abas, ativa } = useAbas();
-  const abaAFrente = ativa === ABA_PRINCIPAL ? null : abas.find((a) => a.id === ativa);
+  const abaAFrente = ativa === ABA_PRINCIPAL ? null : abas.find((aba) => aba.id === ativa);
 
   const crumbs = abaAFrente
     ? [{ seg: abaAFrente.id, label: abaAFrente.titulo }]
@@ -64,11 +64,11 @@ export function AppHeader() {
         .split("/")
         .filter(Boolean)
         .map((seg) => ({ seg, label: rotular(seg) }))
-        .filter((c): c is { seg: string; label: string } => c.label !== null);
+        .filter((crumb): crumb is { seg: string; label: string } => crumb.label !== null);
 
   const initials = (user?.displayName ?? "US")
     .split(" ")
-    .map((n) => n[0])
+    .map((nome) => nome[0])
     .slice(0, 2)
     .join("")
     .toUpperCase();
@@ -110,7 +110,7 @@ export function AppHeader() {
           <Home className="h-3.5 w-3.5" />
           <span>Início</span>
         </Link>
-        {crumbs.map((c, i) => (
+        {crumbs.map((crumb, i) => (
           <span key={i} className="flex items-center gap-1">
             <ChevronRight className="h-3.5 w-3.5 opacity-40" />
             <span
@@ -120,7 +120,7 @@ export function AppHeader() {
                   : "text-sidebar-foreground/60"
               }
             >
-              {c.label}
+              {crumb.label}
             </span>
           </span>
         ))}
@@ -172,9 +172,9 @@ export function AppHeader() {
             <DropdownMenuLabel className="text-[10px] font-normal uppercase text-muted-foreground">
               Grupos AD
             </DropdownMenuLabel>
-            {user?.groups.map((g) => (
-              <DropdownMenuItem key={g} className="text-xs" disabled>
-                {g}
+            {user?.groups.map((grupo) => (
+              <DropdownMenuItem key={grupo} className="text-xs" disabled>
+                {grupo}
               </DropdownMenuItem>
             ))}
             <DropdownMenuSeparator />

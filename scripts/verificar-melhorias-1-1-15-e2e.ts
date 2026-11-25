@@ -60,8 +60,8 @@ async function gravar(
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Conexos");
   ws.addRow(cols.map(([id]) => id));
-  ws.addRow(cols.map(([, r]) => r));
-  for (const l of linhas) ws.addRow(cols.map(([id]) => l[id] ?? null));
+  ws.addRow(cols.map(([, rotulo]) => rotulo));
+  for (const linha of linhas) ws.addRow(cols.map(([id]) => linha[id] ?? null));
   // Lastro numa SEGUNDA aba (a importação só lê a primeira): texto aleatório,
   // que não comprime, para o envio durar o bastante para ser visto.
   if (lastroMb > 0) {
@@ -98,7 +98,7 @@ async function planilhaTorta() {
   ];
   const ids = LAYOUT.map(([id]) => id);
   const linhas = Array.from({ length: 60 }, (_, i) => {
-    const l: Record<string, string> = {
+    const linha: Record<string, string> = {
       origemDespesa: "Venda",
       tipoObra: "Novela",
       produto: `Obra Torta E2E ${SUFIXO}`,
@@ -117,12 +117,12 @@ async function planilhaTorta() {
       funcao: "Ator",
     };
     // Cliente→Deduções uma coluna à direita: Cliente fica vazia.
-    const a = ids.indexOf("contratante");
-    const b = ids.indexOf("contratoVendaDeducoes");
-    const orig = { ...l };
-    for (let j = a; j <= b; j++) delete l[ids[j]];
-    for (let j = a; j <= b; j++) l[ids[j + 1]] = orig[ids[j]];
-    return l;
+    const inicio = ids.indexOf("contratante");
+    const fim = ids.indexOf("contratoVendaDeducoes");
+    const orig = { ...linha };
+    for (let j = inicio; j <= fim; j++) delete linha[ids[j]];
+    for (let j = inicio; j <= fim; j++) linha[ids[j + 1]] = orig[ids[j]];
+    return linha;
   });
   return gravar(`carga-torta-${SUFIXO}.xlsx`, LAYOUT, linhas);
 }
@@ -139,11 +139,11 @@ async function planilhaBoa() {
     ["situacao", "Situação"],
     ["totalMediaAplicacaoPeriodo", "Total/Média"],
   ];
-  const linhas = ["A", "B", "C"].map((x) => ({
+  const linhas = ["A", "B", "C"].map((letra) => ({
     id: null,
     tipoObra: "Novela",
     produto: `Obra E2E ${SUFIXO}`,
-    participante: `Pessoa E2E ${x} ${SUFIXO}`,
+    participante: `Pessoa E2E ${letra} ${SUFIXO}`,
     funcao: "Ator",
     origemDespesa: "Reexibição",
     situacao: "Em aberto",
@@ -170,7 +170,7 @@ async function main() {
   const browser = await chromium.launch({ channel: "msedge" });
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
-  page.on("pageerror", (e) => console.log("  [erro na página]", e.message));
+  page.on("pageerror", (erro) => console.log("  [erro na página]", erro.message));
   const foto = (nome: string) =>
     page.screenshot({ path: join(tmpdir(), `melhorias-1-1-15-${nome}.png`) });
 
@@ -181,9 +181,14 @@ async function main() {
     await page.fill("#password", SENHA);
     await page.getByRole("button", { name: "Entrar", exact: true }).click();
     // Em dev a primeira compilação das rotas passa fácil de 15 s.
-    for (let i = 0; i < 60 && !(await ctx.cookies()).find((c) => c.name === "sg_sessao"); i++)
+    for (
+      let i = 0;
+      i < 60 && !(await ctx.cookies()).find((cookie) => cookie.name === "sg_sessao");
+      i++
+    )
       await page.waitForTimeout(2000);
-    if (!(await ctx.cookies()).find((c) => c.name === "sg_sessao")) throw new Error("login falhou");
+    if (!(await ctx.cookies()).find((cookie) => cookie.name === "sg_sessao"))
+      throw new Error("login falhou");
     await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
     // "Importar XLS" virou um item do botão "Planilha" (1.2.1).
     await page.locator(`[data-acao="planilha"]`).waitFor({ timeout: 90_000 });
@@ -246,9 +251,9 @@ async function main() {
     console.log("\n3. Conferir o layout da planilha");
     await page.locator('input[type="file"][accept=".xlsx"]').setInputFiles(torta);
     const resumoLayout = page.getByText(/trechos? da planilha (está|estão) fora do lugar/);
-    await resumoLayout.waitFor({ timeout: 120_000 }).catch(async (e) => {
+    await resumoLayout.waitFor({ timeout: 120_000 }).catch(async (erro) => {
       await foto("3-falha");
-      throw e;
+      throw erro;
     });
     diga(true, "a frase-resumo diz quantos trechos estão fora do lugar");
     const acao = page.getByText(/Na planilha, mova/);
@@ -332,13 +337,15 @@ async function main() {
     diga(await botaoBaixar.isVisible(), "a carga tem o link de download");
     await foto("1-auditoria");
     const baixado = await page.evaluate(async (id) => {
-      const r = await fetch(`/api/auditoria/planilha?id=${encodeURIComponent(id)}`);
-      const b = new Uint8Array(await r.arrayBuffer());
-      const h = await crypto.subtle.digest("SHA-256", b);
+      const resposta = await fetch(`/api/auditoria/planilha?id=${encodeURIComponent(id)}`);
+      const bytes = new Uint8Array(await resposta.arrayBuffer());
+      const hashBytes = await crypto.subtle.digest("SHA-256", bytes);
       return {
-        status: r.status,
-        tipo: r.headers.get("content-type"),
-        hash: [...new Uint8Array(h)].map((x) => x.toString(16).padStart(2, "0")).join(""),
+        status: resposta.status,
+        tipo: resposta.headers.get("content-type"),
+        hash: [...new Uint8Array(hashBytes)]
+          .map((byte) => byte.toString(16).padStart(2, "0"))
+          .join(""),
       };
     }, reg!.id);
     const original = createHash("sha256")
@@ -371,7 +378,7 @@ async function main() {
   process.exit(falhas ? 1 : 0);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

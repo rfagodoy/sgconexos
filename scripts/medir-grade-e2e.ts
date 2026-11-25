@@ -43,7 +43,7 @@ const [nome] = await query<{ pedaco: string }>(
 );
 
 const base = { search: "", sort: null, filters: {}, customColTypes: {}, totalizadores: {} };
-const num = (op: string, a: string) => ({ kind: "number", op, a, b: "" });
+const num = (op: string, valor: string) => ({ kind: "number", op, a: valor, b: "" });
 const CENARIOS: Array<{ nome: string; fn: string; data: Record<string, unknown> }> = [
   {
     nome: "1ª página, sem filtro, todas as colunas",
@@ -153,44 +153,44 @@ try {
   console.log(
     `base: ${Number(total).toLocaleString("pt-BR")} conexos — 3 execuções por cenário (s)\n`,
   );
-  for (const c of CENARIOS) {
+  for (const cenario of CENARIOS) {
     const tempos: string[] = [];
     let linhas = "";
     for (let i = 0; i < 3; i++) {
-      const r = await page.evaluate(
+      const resultado = await page.evaluate(
         async ([fn, data, mod]) => {
-          const m = (await import(/* @vite-ignore */ mod as string)) as Record<
+          const modulo = (await import(/* @vite-ignore */ mod as string)) as Record<
             string,
             (a: {
               data: unknown;
             }) => Promise<{ rows?: unknown[]; total?: number; valores?: unknown[] }>
           >;
-          const t = performance.now();
+          const inicio = performance.now();
           try {
-            const res = await m[fn as string]({ data });
+            const res = await modulo[fn as string]({ data });
             return {
-              s: (performance.now() - t) / 1000,
+              s: (performance.now() - inicio) / 1000,
               info: `${res.rows?.length ?? res.valores?.length ?? "?"} linha(s)${res.total != null ? `, total ${res.total}` : ""}`,
             };
-          } catch (e) {
+          } catch (erro) {
             return {
-              s: (performance.now() - t) / 1000,
-              info: "ERRO: " + (e as Error).message.slice(0, 90),
+              s: (performance.now() - inicio) / 1000,
+              info: "ERRO: " + (erro as Error).message.slice(0, 90),
             };
           }
         },
-        [c.fn, c.data, "/src/lib/conexos/actions.ts"] as const,
+        [cenario.fn, cenario.data, "/src/lib/conexos/actions.ts"] as const,
       );
-      tempos.push(r.s.toFixed(1));
-      linhas = r.info;
-      pior = Math.max(pior, r.s);
+      tempos.push(resultado.s.toFixed(1));
+      linhas = resultado.info;
+      pior = Math.max(pior, resultado.s);
     }
-    console.log(`  ${tempos.join(" / ").padEnd(20)} ${c.nome}  [${linhas}]`);
+    console.log(`  ${tempos.join(" / ").padEnd(20)} ${cenario.nome}  [${linhas}]`);
   }
 } finally {
   await execute(`delete from managed_users where login = @p0`, [LOGIN]).catch(() => {});
   await browser.close();
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 console.log(
   `\npior caso: ${pior.toFixed(1)} s — ${((pior / LIMITE_S) * 100).toFixed(0)}% do tempo máximo de ${LIMITE_S} s`,

@@ -40,15 +40,15 @@ export function versaoDoPacote(): string {
 }
 
 export function versaoDoVersionTs(): string | null {
-  const m = readFileSync(CAMINHOS.versaoTs, "utf8").match(
+  const achado = readFileSync(CAMINHOS.versaoTs, "utf8").match(
     /export const APP_VERSION\s*=\s*"([^"]+)"/,
   );
-  return m ? m[1] : null;
+  return achado ? achado[1] : null;
 }
 
 export function versaoDoIss(): string | null {
-  const m = readFileSync(CAMINHOS.iss, "utf8").match(/#define AppVersion "([^"]+)"/);
-  return m ? m[1] : null;
+  const achado = readFileSync(CAMINHOS.iss, "utf8").match(/#define AppVersion "([^"]+)"/);
+  return achado ? achado[1] : null;
 }
 
 function escrever(nova: string) {
@@ -80,28 +80,30 @@ function main() {
 
   // ── conferir ──────────────────────────────────────────────────────────────
   if (!arg || arg === "--check") {
-    const p = versaoDoPacote();
-    const t = versaoDoVersionTs();
+    const doPacote = versaoDoPacote();
+    const doVersionTs = versaoDoVersionTs();
     const i = versaoDoIss();
     const problemas: string[] = [];
 
-    if (!FORMATO.test(p)) problemas.push(`package.json: "${p}" não é MAJOR.MINOR.PATCH.`);
-    if (t === null) problemas.push("src/lib/version.ts: não achei APP_VERSION.");
-    else if (t !== p) problemas.push(`src/lib/version.ts diz "${t}", package.json diz "${p}".`);
+    if (!FORMATO.test(doPacote))
+      problemas.push(`package.json: "${doPacote}" não é MAJOR.MINOR.PATCH.`);
+    if (doVersionTs === null) problemas.push("src/lib/version.ts: não achei APP_VERSION.");
+    else if (doVersionTs !== doPacote)
+      problemas.push(`src/lib/version.ts diz "${doVersionTs}", package.json diz "${doPacote}".`);
     if (i === null) problemas.push("sgconexos.iss: não achei #define AppVersion.");
-    else if (i !== p)
+    else if (i !== doPacote)
       problemas.push(
-        `sgconexos.iss diz "${i}", package.json diz "${p}" — a guarda de versão da ` +
+        `sgconexos.iss diz "${i}", package.json diz "${doPacote}" — a guarda de versão da ` +
           `atualização compararia o número errado.`,
       );
 
     if (problemas.length) {
       console.error("\n✗ Versão fora de sincronia:\n");
-      for (const x of problemas) console.error(`  • ${x}`);
-      console.error(`\nPara alinhar: npm run versao ${p}\n`);
+      for (const problema of problemas) console.error(`  • ${problema}`);
+      console.error(`\nPara alinhar: npm run versao ${doPacote}\n`);
       process.exit(1);
     }
-    console.log(`✓ versão ${p} igual nos três lugares.`);
+    console.log(`✓ versão ${doPacote} igual nos três lugares.`);
     return;
   }
 

@@ -82,17 +82,17 @@ export interface HerdeiroRateio {
 /**
  * Percentual → unidades inteiras de 10^-10 (33,3333% = 333.333.000.000).
  * `null` se não for número ou tiver mais de `CASAS_PCT` casas. Lê o texto do
- * número (`String(33.3333333333)` = "33.3333333333"), não `p × 10^10`, que em
+ * número (`String(33.3333333333)` = "33.3333333333"), não `percentual × 10^10`, que em
  * ponto flutuante erra na última casa.
  */
-function unidadesPct(p: number): bigint | null {
-  const d = decimalDeNumero(p);
-  if (d === null) return null;
-  const neg = d.startsWith("-");
-  const [i, c = ""] = d.replace("-", "").split(".");
-  if (c.length > CASAS_PCT) return null;
-  const u = BigInt(i + c.padEnd(CASAS_PCT, "0"));
-  return neg ? -u : u;
+function unidadesPct(percentual: number): bigint | null {
+  const decimal = decimalDeNumero(percentual);
+  if (decimal === null) return null;
+  const neg = decimal.startsWith("-");
+  const [i, fracao = ""] = decimal.replace("-", "").split(".");
+  if (fracao.length > CASAS_PCT) return null;
+  const unidades = BigInt(i + fracao.padEnd(CASAS_PCT, "0"));
+  return neg ? -unidades : unidades;
 }
 
 /** Soma dos percentuais, exata, já formatada ("99,9999999999"). */
@@ -101,7 +101,7 @@ export function somaPercentuais(herdeiros: ReadonlyArray<{ percentual: number }>
   cem: boolean;
 } {
   let soma = 0n;
-  for (const h of herdeiros) soma += unidadesPct(h.percentual) ?? 0n;
+  for (const herdeiro of herdeiros) soma += unidadesPct(herdeiro.percentual) ?? 0n;
   return { texto: formatarPct(soma), cem: soma === CEM_POR_CENTO };
 }
 
@@ -121,10 +121,10 @@ export function validarRateio(
     );
   }
   if (herdeiros.length < 1) erros.push("Informe ao menos um herdeiro.");
-  if (herdeiros.some((h) => !h.pessoaId)) {
+  if (herdeiros.some((herdeiro) => !herdeiro.pessoaId)) {
     erros.push("Escolha o herdeiro de cada linha (ou cadastre-o).");
   }
-  const ids = herdeiros.map((h) => h.pessoaId).filter(Boolean);
+  const ids = herdeiros.map((herdeiro) => herdeiro.pessoaId).filter(Boolean);
   if (new Set(ids).size !== ids.length)
     erros.push("O mesmo herdeiro aparece em mais de uma linha.");
   if (opcoes.pessoaOriginalId && ids.includes(opcoes.pessoaOriginalId)) {
@@ -132,10 +132,10 @@ export function validarRateio(
   }
   let soma = 0n;
   let invalido = false;
-  for (const h of herdeiros) {
-    const u = unidadesPct(h.percentual);
-    if (u === null || u <= 0n) invalido = true;
-    else soma += u;
+  for (const herdeiro of herdeiros) {
+    const unidades = unidadesPct(herdeiro.percentual);
+    if (unidades === null || unidades <= 0n) invalido = true;
+    else soma += unidades;
   }
   if (invalido) {
     erros.push(
@@ -147,44 +147,44 @@ export function validarRateio(
   return erros;
 }
 
-function formatarPct(u: bigint): string {
-  const neg = u < 0n;
-  const s = (neg ? -u : u).toString().padStart(CASAS_PCT + 1, "0");
-  const texto = `${neg ? "-" : ""}${s.slice(0, -CASAS_PCT)}.${s.slice(-CASAS_PCT)}`;
+function formatarPct(unidades: bigint): string {
+  const neg = unidades < 0n;
+  const digitos = (neg ? -unidades : unidades).toString().padStart(CASAS_PCT + 1, "0");
+  const texto = `${neg ? "-" : ""}${digitos.slice(0, -CASAS_PCT)}.${digitos.slice(-CASAS_PCT)}`;
   return formatarDecimalBR(decimalDeTexto(texto) ?? "0", 0, CASAS_PCT);
 }
 
 // ── Decimal ⇄ inteiro em unidades de 10^-10 ──────────────────────────────────
 
-function paraUnidades(d: Decimal): bigint {
-  const neg = d.startsWith("-");
-  const [i, c = ""] = d.replace("-", "").split(".");
-  const u = BigInt(i + c.padEnd(CASAS, "0").slice(0, CASAS));
-  return neg ? -u : u;
+function paraUnidades(decimal: Decimal): bigint {
+  const neg = decimal.startsWith("-");
+  const [i, fracao = ""] = decimal.replace("-", "").split(".");
+  const unidades = BigInt(i + fracao.padEnd(CASAS, "0").slice(0, CASAS));
+  return neg ? -unidades : unidades;
 }
 
-function deUnidades(u: bigint): Decimal {
-  const neg = u < 0n;
-  const s = (neg ? -u : u).toString().padStart(CASAS + 1, "0");
-  const texto = `${neg ? "-" : ""}${s.slice(0, -CASAS)}.${s.slice(-CASAS)}`;
+function deUnidades(unidades: bigint): Decimal {
+  const neg = unidades < 0n;
+  const digitos = (neg ? -unidades : unidades).toString().padStart(CASAS + 1, "0");
+  const texto = `${neg ? "-" : ""}${digitos.slice(0, -CASAS)}.${digitos.slice(-CASAS)}`;
   return decimalDeTexto(texto) ?? "0";
 }
 
-/** a × b ÷ d, arredondado meio para longe do zero. */
-function mulDiv(a: bigint, b: bigint, d: bigint): bigint {
-  const p = a * b;
-  const neg = p < 0n;
-  const abs = neg ? -p : p;
-  const q = (abs * 2n + d) / (2n * d);
-  return neg ? -q : q;
+/** valor × multiplicador ÷ divisor, arredondado meio para longe do zero. */
+function mulDiv(valor: bigint, multiplicador: bigint, divisor: bigint): bigint {
+  const produto = valor * multiplicador;
+  const neg = produto < 0n;
+  const abs = neg ? -produto : produto;
+  const quociente = (abs * 2n + divisor) / (2n * divisor);
+  return neg ? -quociente : quociente;
 }
 
 /** Valor exato do campo no original: o texto do banco, ou o número. */
 function valorExato(original: Conexo, campo: string): Decimal | null {
   const texto = original._exatos?.[campo];
   if (texto) return decimalDeTexto(texto);
-  const v = (original as unknown as Record<string, unknown>)[campo];
-  return typeof v === "number" ? decimalDeNumero(v) : null;
+  const valor = (original as unknown as Record<string, unknown>)[campo];
+  return typeof valor === "number" ? decimalDeNumero(valor) : null;
 }
 
 /**
@@ -202,7 +202,7 @@ export function montarRateio(
     situacaoEmAbertoId: string;
   },
 ): Conexo[] {
-  const pcts = herdeiros.map((h) => unidadesPct(h.percentual) ?? 0n);
+  const pcts = herdeiros.map((herdeiro) => unidadesPct(herdeiro.percentual) ?? 0n);
 
   // Para cada campo, a parte de cada herdeiro; o último fica com a sobra.
   const partes = new Map<string, Decimal[]>();
@@ -211,27 +211,27 @@ export function montarRateio(
     if (exato === null) continue;
     const total = paraUnidades(exato);
     let distribuido = 0n;
-    const lista = pcts.map((p, i) => {
-      const u = i === pcts.length - 1 ? total - distribuido : mulDiv(total, p, CEM_POR_CENTO);
-      distribuido += u;
-      return deUnidades(u);
+    const lista = pcts.map((pct, i) => {
+      const parte = i === pcts.length - 1 ? total - distribuido : mulDiv(total, pct, CEM_POR_CENTO);
+      distribuido += parte;
+      return deUnidades(parte);
     });
     partes.set(campo, lista);
   }
 
   const cf = original.customFields ? { ...original.customFields } : original.customFields;
-  if (cf) for (const k of CAMPOS_USUARIO_DO_PAGAMENTO) delete cf[k];
+  if (cf) for (const campo of CAMPOS_USUARIO_DO_PAGAMENTO) delete cf[campo];
 
-  return herdeiros.map((h, i) => {
+  return herdeiros.map((herdeiro, i) => {
     const linha: Record<string, unknown> = {
       ...original,
       id: ids[i],
-      favorecidoPessoaId: h.pessoaId,
+      favorecidoPessoaId: herdeiro.pessoaId,
       criadoEm: info.agora,
       bloqueado: false,
       complementoDeId: original.id,
       motivoComplemento:
-        `Rateio para herdeiro: ${h.nome} (${formatarPct(pcts[i])}%) — ` +
+        `Rateio para herdeiro: ${herdeiro.nome} (${formatarPct(pcts[i])}%) — ` +
         `conexo ${original.id}, participante ${info.nomeOriginal}`,
       // Do pagamento da linha original, como no Colar. A linha do herdeiro
       // nasce "Em aberto" (1.4.19): é um valor a pagar novo.

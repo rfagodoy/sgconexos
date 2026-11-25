@@ -48,24 +48,24 @@ export function getProduto(id: string): Produto | undefined {
 
 export function createProduto(input: Omit<Produto, "id" | "criadoEm" | "atualizadoEm">): Produto {
   const now = new Date().toISOString();
-  const p: Produto = {
+  const produto: Produto = {
     ...input,
     id: `pr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     criadoEm: now,
     atualizadoEm: now,
   };
-  cache.gravarLocal(p);
-  upsertProduto({ data: p })
+  cache.gravarLocal(produto);
+  upsertProduto({ data: produto })
     .catch((err) => {
       console.error("[produtos] falha ao salvar no banco:", err);
       toast.error(
         lerRecusaSomenteConsulta(err) ??
           "Falha ao salvar o produto no banco de dados. Verifique se todos os campos obrigatórios do elenco estão preenchidos.",
       );
-      cache.removerLocal(p.id);
+      cache.removerLocal(produto.id);
     })
     .finally(cache.listaMudou);
-  return p;
+  return produto;
 }
 
 export function updateProduto(id: string, patch: Partial<Produto>): Produto | undefined {
@@ -80,11 +80,11 @@ export function updateProduto(id: string, patch: Partial<Produto>): Produto | un
   const updated: Produto = { ...original, ...patch, id, atualizadoEm: new Date().toISOString() };
   cache.gravarLocal(updated);
   upsertProduto({ data: updated })
-    .catch((e) => {
-      console.error(`[produtos] falha ao gravar ${id}`, e);
+    .catch((erro) => {
+      console.error(`[produtos] falha ao gravar ${id}`, erro);
       cache.gravarLocal(original);
       toast.error(
-        lerRecusaSomenteConsulta(e) ??
+        lerRecusaSomenteConsulta(erro) ??
           "Não foi possível salvar o produto. A alteração foi revertida.",
       );
     })
@@ -98,8 +98,9 @@ export function updateProduto(id: string, patch: Partial<Produto>): Produto | un
 // O cache só é atualizado se o produto estiver nele: a gravação não depende dele.
 
 export function patchProdutoFields(id: string, patch: Partial<Produto>): Promise<unknown> {
-  const p = cache.obter(id);
-  if (p) cache.gravarLocal({ ...p, ...patch, id, atualizadoEm: new Date().toISOString() });
+  const produto = cache.obter(id);
+  if (produto)
+    cache.gravarLocal({ ...produto, ...patch, id, atualizadoEm: new Date().toISOString() });
   return updateProdutoFields({ data: { id, patch } })
     .catch((err) => {
       console.error(`[produtos] falha ao gravar campos de ${id}`, err);
@@ -115,11 +116,13 @@ export function patchLicenciamentoFields(
   licId: string,
   patch: Partial<LicenciamentoItem>,
 ): Promise<unknown> {
-  const p = cache.obter(produtoId);
-  if (p)
+  const produto = cache.obter(produtoId);
+  if (produto)
     cache.gravarLocal({
-      ...p,
-      licenciamentos: p.licenciamentos.map((l) => (l.id === licId ? { ...l, ...patch } : l)),
+      ...produto,
+      licenciamentos: produto.licenciamentos.map((lic) =>
+        lic.id === licId ? { ...lic, ...patch } : lic,
+      ),
     });
   return updateLicenciamentoFields({ data: { id: licId, patch } }).catch((err) => {
     console.error(`[produtos] falha ao gravar licenciamento ${licId}`, err);
@@ -134,11 +137,13 @@ export function patchReexibicaoFields(
   rxId: string,
   patch: Partial<ReexibicaoItem>,
 ): Promise<unknown> {
-  const p = cache.obter(produtoId);
-  if (p)
+  const produto = cache.obter(produtoId);
+  if (produto)
     cache.gravarLocal({
-      ...p,
-      reexibicoes: p.reexibicoes.map((r) => (r.id === rxId ? { ...r, ...patch } : r)),
+      ...produto,
+      reexibicoes: produto.reexibicoes.map((reexibicao) =>
+        reexibicao.id === rxId ? { ...reexibicao, ...patch } : reexibicao,
+      ),
     });
   return updateReexibicaoFields({ data: { id: rxId, patch } }).catch((err) => {
     console.error(`[produtos] falha ao gravar reexibição ${rxId}`, err);
@@ -152,11 +157,11 @@ export function deleteProduto(id: string): void {
   const backup = cache.obter(id);
   cache.removerLocal(id);
   deleteProdutoById({ data: { id } })
-    .catch((e) => {
-      console.error(`[produtos] falha ao excluir ${id}`, e);
+    .catch((erro) => {
+      console.error(`[produtos] falha ao excluir ${id}`, erro);
       if (backup) cache.gravarLocal(backup);
       toast.error(
-        lerRecusaSomenteConsulta(e) ?? "Não foi possível excluir o produto. Ele foi mantido.",
+        lerRecusaSomenteConsulta(erro) ?? "Não foi possível excluir o produto. Ele foi mantido.",
       );
     })
     .finally(cache.listaMudou);
@@ -173,10 +178,12 @@ export function toggleStatusProduto(id: string, statusAtual: Produto["status"]):
   const original = cache.obter(id);
   if (original) cache.gravarLocal({ ...original, status, atualizadoEm: new Date().toISOString() });
   updateProdutoFields({ data: { id, patch: { status } } })
-    .catch((e) => {
-      console.error(`[produtos] falha ao alterar o status de ${id}`, e);
+    .catch((erro) => {
+      console.error(`[produtos] falha ao alterar o status de ${id}`, erro);
       if (original) cache.gravarLocal(original);
-      toast.error(lerRecusaSomenteConsulta(e) ?? "Não foi possível alterar o status do produto.");
+      toast.error(
+        lerRecusaSomenteConsulta(erro) ?? "Não foi possível alterar o status do produto.",
+      );
     })
     .finally(cache.listaMudou);
 }

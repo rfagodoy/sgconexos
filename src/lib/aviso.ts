@@ -23,13 +23,17 @@
 /** Falha que não interrompe a operação. Nunca lança. */
 export function avisar(evento: string, erro?: unknown, dados?: Record<string, unknown>): void {
   if (!import.meta.env || import.meta.env.SSR) {
-    void import("@/lib/log").then((m) => m.registrarAviso(evento, erro, dados)).catch(() => {});
+    void import("@/lib/log")
+      .then((modulo) => modulo.registrarAviso(evento, erro, dados))
+      .catch(() => {});
   }
 }
 
 /** Acontecimento normal que vale uma linha no log. Nunca lança. */
 export function informar(evento: string, dados?: Record<string, unknown>): void {
   if (!import.meta.env || import.meta.env.SSR) {
-    void import("@/lib/log").then((m) => m.registrar("info", evento, dados)).catch(() => {});
+    void import("@/lib/log")
+      .then((modulo) => modulo.registrar("info", evento, dados))
+      .catch(() => {});
   }
 }

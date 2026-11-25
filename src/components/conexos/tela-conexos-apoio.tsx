@@ -58,7 +58,7 @@ export const LAYOUT_VAZIO: LayoutColunas = {
  * migradas — a MESMA leitura em todo lugar, senão o retrato de uma visão recém
  * aplicada nasceria diferente da tela e ela abriria "(alterada)".
  */
-export function layoutDaVisao(v: {
+export function layoutDaVisao(visao: {
   visibleCols?: Record<string, boolean>;
   colOrder?: Record<string, number>;
   colPinned?: Record<string, boolean>;
@@ -66,11 +66,11 @@ export function layoutDaVisao(v: {
   totalizadores?: Record<string, string>;
 }): LayoutColunas {
   return {
-    visibleCols: migrarChavesUnificadas(v.visibleCols ?? {}),
-    colOrder: migrarChavesUnificadas(v.colOrder ?? {}),
-    colPinned: migrarChavesUnificadas(v.colPinned ?? {}),
-    larguras: migrarChavesUnificadas(v.larguras ?? {}),
-    totalizadores: migrarChavesUnificadas((v.totalizadores ?? {}) as Record<string, Agregado>),
+    visibleCols: migrarChavesUnificadas(visao.visibleCols ?? {}),
+    colOrder: migrarChavesUnificadas(visao.colOrder ?? {}),
+    colPinned: migrarChavesUnificadas(visao.colPinned ?? {}),
+    larguras: migrarChavesUnificadas(visao.larguras ?? {}),
+    totalizadores: migrarChavesUnificadas((visao.totalizadores ?? {}) as Record<string, Agregado>),
   };
 }
 
@@ -96,17 +96,20 @@ export type VisaoNoMenu = VisaoSistema & { podeAlterar: boolean };
  * visão inicial — uns novecentos linhas antes de onde as visões do usuário são
  * tratadas.
  */
-export function retrato(f: Record<string, FilterValue | undefined>, l: LayoutColunas): string {
+export function retrato(
+  filtros: Record<string, FilterValue | undefined>,
+  layout: LayoutColunas,
+): string {
   // Campos em ordem FIXA: o layout pode ter sido montado por caminhos
   // diferentes (visão aplicada x edição na tela) e a ordem das chaves do objeto
   // de fora não pode decidir se "mudou".
   return JSON.stringify({
-    f,
-    c: l.visibleCols,
-    o: l.colOrder,
-    p: l.colPinned,
-    w: l.larguras,
-    t: l.totalizadores,
+    f: filtros,
+    c: layout.visibleCols,
+    o: layout.colOrder,
+    p: layout.colPinned,
+    w: layout.larguras,
+    t: layout.totalizadores,
   });
 }
 
@@ -163,8 +166,8 @@ export function pessoaColumnDefs(
   label: string,
   editavel: boolean,
 ): ColumnDef<ConexoRow>[] {
-  const get = (suffix: string) => (r: ConexoRow) =>
-    (r as unknown as Record<string, string>)[`${prefix}${suffix}`] ?? "";
+  const get = (suffix: string) => (linha: ConexoRow) =>
+    (linha as unknown as Record<string, string>)[`${prefix}${suffix}`] ?? "";
   // 1.3.0: se quem recebe passou a ser OUTRA pessoa (cessão, herança), o
   // caminho é trocar o participante do conexo, não corrigir este cadastro.
   const aviso =
@@ -246,7 +249,9 @@ export function pessoaColumnDefs(
       width: 170,
     },
   ];
-  return editavel ? cols.map((c) => ({ ...c, editable: true, avisoEdicao: aviso })) : cols;
+  return editavel
+    ? cols.map((coluna) => ({ ...coluna, editable: true, avisoEdicao: aviso }))
+    : cols;
 }
 
 // ─── COMPONENTE PRINCIPAL ────────────────────────────────────────────────────
@@ -258,9 +263,12 @@ export function pessoaColumnDefs(
  */
 export function opcoesDePessoas(pessoas: readonly PessoaParaEscolha[]) {
   const vezes = new Map<string, number>();
-  for (const p of pessoas) vezes.set(p.nome, (vezes.get(p.nome) ?? 0) + 1);
-  return pessoas.map((p) => ({
-    value: p.id,
-    label: (vezes.get(p.nome) ?? 0) > 1 ? `${p.nome} · ${p.documento || p.id}` : p.nome,
+  for (const pessoa of pessoas) vezes.set(pessoa.nome, (vezes.get(pessoa.nome) ?? 0) + 1);
+  return pessoas.map((pessoa) => ({
+    value: pessoa.id,
+    label:
+      (vezes.get(pessoa.nome) ?? 0) > 1
+        ? `${pessoa.nome} · ${pessoa.documento || pessoa.id}`
+        : pessoa.nome,
   }));
 }

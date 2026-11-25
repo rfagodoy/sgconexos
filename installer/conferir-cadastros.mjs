@@ -23,14 +23,14 @@ const sql = require("mssql");
 for (const cand of [join(aqui, ".env"), join(aqui, "..", ".env")]) {
   if (!existsSync(cand)) continue;
   for (const linha of readFileSync(cand, "utf8").split("\n")) {
-    const t = linha.trim();
-    if (!t || t.startsWith("#")) continue;
-    const i = t.indexOf("=");
+    const conteudo = linha.trim();
+    if (!conteudo || conteudo.startsWith("#")) continue;
+    const i = conteudo.indexOf("=");
     if (i === -1) continue;
-    const k = t.slice(0, i).trim();
-    let v = t.slice(i + 1).trim();
-    if (v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1);
-    if (!(k in process.env)) process.env[k] = v;
+    const chave = conteudo.slice(0, i).trim();
+    let valor = conteudo.slice(i + 1).trim();
+    if (valor.startsWith('"') && valor.endsWith('"')) valor = valor.slice(1, -1);
+    if (!(chave in process.env)) process.env[chave] = valor;
   }
   break;
 }
@@ -66,12 +66,12 @@ const pool = await new sql.ConnectionPool({
 let falhas = 0;
 console.log("\n=== Cadastros básicos ===\n");
 for (const [tabela, minimo] of Object.entries(ESPERADO)) {
-  const r = await pool.request().query(`select count(*) as n from ${tabela}`);
-  const n = r.recordset[0].n;
-  const ok = n >= minimo;
+  const resultado = await pool.request().query(`select count(*) as n from ${tabela}`);
+  const quantidade = resultado.recordset[0].n;
+  const ok = quantidade >= minimo;
   if (!ok) falhas++;
   console.log(
-    `  [${ok ? "OK" : "FALHA"}] ${tabela.padEnd(20)} ${String(n).padStart(3)} (mínimo ${minimo})`,
+    `  [${ok ? "OK" : "FALHA"}] ${tabela.padEnd(20)} ${String(quantidade).padStart(3)} (mínimo ${minimo})`,
   );
 }
 
@@ -86,7 +86,7 @@ if (semClass.recordset.length) {
   console.log(
     `\n  [FALHA] ${semClass.recordset.length} função(ões) ATIVA(s) sem classificação de cálculo:`,
   );
-  for (const f of semClass.recordset) console.log(`            - ${f.nome}`);
+  for (const funcao of semClass.recordset) console.log(`            - ${funcao.nome}`);
   console.log("          Isso faz o RF007 calcular errado sem exibir erro.");
   console.log("          Corrija em Cadastros → Funções, definindo a classificação.");
 } else {

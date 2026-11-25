@@ -62,11 +62,11 @@ export async function responderPlanilha(request: Request): Promise<Response | nu
       return new Response(JSON.stringify(resumo), {
         headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
       });
-    } catch (e) {
+    } catch (erro) {
       const { respostaDeFalha } = await import("@/lib/log");
       return respostaDeFalha(
         "Envio da planilha da importação",
-        e,
+        erro,
         sessao.login,
         "Erro ao ler a planilha.",
       );
@@ -101,8 +101,8 @@ export async function responderPlanilha(request: Request): Promise<Response | nu
         "cache-control": "no-store",
       },
     });
-  } catch (e) {
+  } catch (erro) {
     const { respostaDeFalha } = await import("@/lib/log");
-    return respostaDeFalha("Planilha da Auditoria", e, sessao.login, "Erro ao ler a planilha.");
+    return respostaDeFalha("Planilha da Auditoria", erro, sessao.login, "Erro ao ler a planilha.");
   }
 }

@@ -40,25 +40,29 @@ export function PartesContratoField({ value, onChange, papeisDisponiveis, error 
   // Exibição das partes já adicionadas: resolve nome/tipo/SAP por id no servidor
   // (não carrega a base inteira de pessoas).
   const [cards, setCards] = useState<Map<string, PessoaCard>>(new Map());
-  const seedCard = (p: Pessoa) =>
+  const seedCard = (pessoa: Pessoa) =>
     setCards((prev) =>
-      new Map(prev).set(p.id, {
-        nome: p.nome,
-        tipoCadastro: p.tipoCadastro,
-        codigoSap: p.codigoSap,
+      new Map(prev).set(pessoa.id, {
+        nome: pessoa.nome,
+        tipoCadastro: pessoa.tipoCadastro,
+        codigoSap: pessoa.codigoSap,
       }),
     );
 
   useEffect(() => {
-    const faltando = value.map((v) => v.pessoaId).filter((id) => id && !cards.has(id));
+    const faltando = value.map((parte) => parte.pessoaId).filter((id) => id && !cards.has(id));
     if (faltando.length === 0) return;
     let cancelled = false;
     pessoaCardsByIds({ data: { ids: [...new Set(faltando)] } }).then((rows) => {
       if (cancelled) return;
       setCards((prev) => {
         const next = new Map(prev);
-        for (const r of rows)
-          next.set(r.id, { nome: r.nome, tipoCadastro: r.tipoCadastro, codigoSap: r.codigoSap });
+        for (const linha of rows)
+          next.set(linha.id, {
+            nome: linha.nome,
+            tipoCadastro: linha.tipoCadastro,
+            codigoSap: linha.codigoSap,
+          });
         return next;
       });
     });
@@ -73,7 +77,7 @@ export function PartesContratoField({ value, onChange, papeisDisponiveis, error 
   const [createOpen, setCreateOpen] = useState(false);
 
   function add(pessoaId: string) {
-    if (value.some((v) => v.pessoaId === pessoaId && v.papel === novoPapel)) {
+    if (value.some((parte) => parte.pessoaId === pessoaId && parte.papel === novoPapel)) {
       toast.error("Esta pessoa já está incluída com este papel.");
       return;
     }
@@ -85,7 +89,7 @@ export function PartesContratoField({ value, onChange, papeisDisponiveis, error 
   }
 
   function updatePapel(idx: number, papel: ParteContratoPapel) {
-    onChange(value.map((p, i) => (i === idx ? { ...p, papel } : p)));
+    onChange(value.map((parte, i) => (i === idx ? { ...parte, papel } : parte)));
   }
 
   return (
@@ -93,14 +97,17 @@ export function PartesContratoField({ value, onChange, papeisDisponiveis, error 
       <div className="mb-2 flex flex-wrap items-end gap-2">
         <div className="grid gap-1.5">
           <Label className="text-xs">Papel</Label>
-          <Select value={novoPapel} onValueChange={(v) => setNovoPapel(v as ParteContratoPapel)}>
+          <Select
+            value={novoPapel}
+            onValueChange={(valor) => setNovoPapel(valor as ParteContratoPapel)}
+          >
             <SelectTrigger className="w-44">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {papeisDisponiveis.map((p) => (
-                <SelectItem key={p} value={p}>
-                  {PAPEL_LABEL[p]}
+              {papeisDisponiveis.map((papel) => (
+                <SelectItem key={papel} value={papel}>
+                  {PAPEL_LABEL[papel]}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -128,11 +135,11 @@ export function PartesContratoField({ value, onChange, papeisDisponiveis, error 
         </div>
       ) : (
         <div className="space-y-2">
-          {value.map((p, idx) => {
-            const pessoa = cards.get(p.pessoaId);
+          {value.map((parte, idx) => {
+            const pessoa = cards.get(parte.pessoaId);
             return (
               <div
-                key={`${p.pessoaId}-${idx}`}
+                key={`${parte.pessoaId}-${idx}`}
                 className="flex items-center gap-3 rounded-md border bg-background p-3"
               >
                 <div className="flex-1 min-w-0">
@@ -147,8 +154,8 @@ export function PartesContratoField({ value, onChange, papeisDisponiveis, error 
                   )}
                 </div>
                 <Select
-                  value={p.papel}
-                  onValueChange={(v) => updatePapel(idx, v as ParteContratoPapel)}
+                  value={parte.papel}
+                  onValueChange={(valor) => updatePapel(idx, valor as ParteContratoPapel)}
                 >
                   <SelectTrigger className="w-44">
                     <SelectValue />
@@ -216,8 +223,8 @@ function PessoaQuickCreateDialog({
     setErrs({});
   }
 
-  async function handle(e: React.FormEvent) {
-    e.preventDefault();
+  async function handle(evento: React.FormEvent) {
+    evento.preventDefault();
     const e2: Record<string, string> = {};
     if (!nome.trim()) e2.nome = "Obrigatório";
     if (!codigoSap.trim()) e2.codigoSap = "Obrigatório";
@@ -258,9 +265,9 @@ function PessoaQuickCreateDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={(o) => {
-        onOpenChange(o);
-        if (!o) reset();
+      onOpenChange={(aberto) => {
+        onOpenChange(aberto);
+        if (!aberto) reset();
       }}
     >
       <DialogContent>
@@ -273,7 +280,7 @@ function PessoaQuickCreateDialog({
         <form onSubmit={handle} className="space-y-3">
           <div className="grid gap-1.5">
             <Label>Tipo</Label>
-            <Select value={tipo} onValueChange={(v) => setTipo(v as TipoCadastro)}>
+            <Select value={tipo} onValueChange={(valor) => setTipo(valor as TipoCadastro)}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
@@ -287,7 +294,11 @@ function PessoaQuickCreateDialog({
           </div>
           <div className="grid gap-1.5">
             <Label>Nome / Razão Social *</Label>
-            <Input value={nome} maxLength={100} onChange={(e) => setNome(e.target.value)} />
+            <Input
+              value={nome}
+              maxLength={100}
+              onChange={(evento) => setNome(evento.target.value)}
+            />
             {errs.nome && <p className="text-xs text-destructive">{errs.nome}</p>}
           </div>
           <div className="grid gap-1.5">
@@ -299,7 +310,7 @@ function PessoaQuickCreateDialog({
                   : "Número de identificação"}{" "}
               *
             </Label>
-            <Input value={doc} onChange={(e) => setDoc(e.target.value)} maxLength={20} />
+            <Input value={doc} onChange={(evento) => setDoc(evento.target.value)} maxLength={20} />
             {errs.doc && <p className="text-xs text-destructive">{errs.doc}</p>}
           </div>
           <div className="grid gap-1.5">
@@ -307,13 +318,13 @@ function PessoaQuickCreateDialog({
             <Input
               value={codigoSap}
               maxLength={10}
-              onChange={(e) => setCodigoSap(e.target.value.replace(/\D/g, ""))}
+              onChange={(evento) => setCodigoSap(evento.target.value.replace(/\D/g, ""))}
             />
             {errs.codigoSap && <p className="text-xs text-destructive">{errs.codigoSap}</p>}
           </div>
           <div className="grid gap-1.5">
             <Label>E-mail *</Label>
-            <Input value={email} onChange={(e) => setEmail(e.target.value)} />
+            <Input value={email} onChange={(evento) => setEmail(evento.target.value)} />
             {errs.email && <p className="text-xs text-destructive">{errs.email}</p>}
           </div>
           <DialogFooter>

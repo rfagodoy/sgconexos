@@ -18,12 +18,12 @@ const SPECIAL = "!@#$%&*";
 function randInt(max: number): number {
   const limite = Math.floor(0xffffffff / max) * max;
   const buf = new Uint32Array(1);
-  let x: number;
+  let sorteado: number;
   do {
     globalThis.crypto.getRandomValues(buf);
-    x = buf[0];
-  } while (x >= limite);
-  return x % max;
+    sorteado = buf[0];
+  } while (sorteado >= limite);
+  return sorteado % max;
 }
 
 export function generatePassword(length = 12): string {
@@ -46,7 +46,8 @@ export function generatePassword(length = 12): string {
 
 // ─── Server function de envio ────────────────────────────────────────────────
 
-const escaparHtml = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const escaparHtml = (texto: string) =>
+  texto.replace(/[&<>"']/g, (caractere) => `&#${caractere.charCodeAt(0)};`);
 
 export const sendWelcomeEmail = createServerFn({ method: "POST" })
   .validator(

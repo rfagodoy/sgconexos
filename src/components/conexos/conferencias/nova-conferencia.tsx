@@ -17,7 +17,8 @@ import {
   CAMINHO_ENVIO_CONFERENCIA,
 } from "@/lib/conexos/conferencia/protocolo";
 
-const mb = (b: number) => (b / 1024 / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+const mb = (bytes: number) =>
+  (bytes / 1024 / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
 
 function enviar(
   file: File,
@@ -31,7 +32,7 @@ function enviar(
     xhr.setRequestHeader(CAB_NOME, encodeURIComponent(file.name));
     if (importId) xhr.setRequestHeader(CAB_IMPORT, importId);
     xhr.setRequestHeader("content-type", "application/octet-stream");
-    xhr.upload.onprogress = (e) => aoAvancar(e.lengthComputable ? e.loaded : 0);
+    xhr.upload.onprogress = (evento) => aoAvancar(evento.lengthComputable ? evento.loaded : 0);
     xhr.onerror = () => falha(new Error("A conexão com o servidor caiu durante o envio."));
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
@@ -64,33 +65,33 @@ export function NovaConferencia({
   useEffect(() => {
     void import("@/lib/conexos/conferencia/acoes")
       .then(({ cargasParaConferir }) => cargasParaConferir())
-      .then((c) => {
-        setCargas(c);
-        if (c[0]) setCarga(c[0].importId);
+      .then((lista) => {
+        setCargas(lista);
+        if (lista[0]) setCarga(lista[0].importId);
       })
       .catch(() => setCargas([]));
   }, []);
 
-  const escolher = (f: File | undefined) => {
-    if (!f) return;
-    if (!/\.xlsx$/i.test(f.name)) {
+  const escolher = (arquivoEscolhido: File | undefined) => {
+    if (!arquivoEscolhido) return;
+    if (!/\.xlsx$/i.test(arquivoEscolhido.name)) {
       toast.error(
-        `"${f.name}" não é um arquivo .xlsx. Abra a planilha no Excel e use Salvar como → Pasta de Trabalho do Excel (.xlsx).`,
+        `"${arquivoEscolhido.name}" não é um arquivo .xlsx. Abra a planilha no Excel e use Salvar como → Pasta de Trabalho do Excel (.xlsx).`,
       );
       return;
     }
-    setArquivo(f);
+    setArquivo(arquivoEscolhido);
   };
 
   const conferir = async () => {
     if (!arquivo) return;
     setEnviados(0);
     try {
-      const r = await enviar(arquivo, alcance === "CARGA" ? carga : null, setEnviados);
-      onCriada(r.id);
-    } catch (e) {
+      const criada = await enviar(arquivo, alcance === "CARGA" ? carga : null, setEnviados);
+      onCriada(criada.id);
+    } catch (erro) {
       setEnviados(null);
-      toast.error((e as Error).message);
+      toast.error((erro as Error).message);
     }
   };
 
@@ -110,15 +111,15 @@ export function NovaConferencia({
       <button
         type="button"
         onClick={() => entrada.current?.click()}
-        onDragOver={(e) => {
-          e.preventDefault();
+        onDragOver={(evento) => {
+          evento.preventDefault();
           setArrastando(true);
         }}
         onDragLeave={() => setArrastando(false)}
-        onDrop={(e) => {
-          e.preventDefault();
+        onDrop={(evento) => {
+          evento.preventDefault();
           setArrastando(false);
-          escolher(e.dataTransfer.files?.[0]);
+          escolher(evento.dataTransfer.files?.[0]);
         }}
         disabled={enviando}
         className={cn(
@@ -145,9 +146,9 @@ export function NovaConferencia({
         type="file"
         accept=".xlsx"
         className="hidden"
-        onChange={(e) => {
-          escolher(e.target.files?.[0]);
-          e.target.value = "";
+        onChange={(evento) => {
+          escolher(evento.target.files?.[0]);
+          evento.target.value = "";
         }}
       />
 
@@ -167,21 +168,23 @@ export function NovaConferencia({
                 "Só os conexos de uma carga. Diz também se o erro veio da planilha importada.",
               ],
             ] as const
-          ).map(([v, t, d]) => (
+          ).map(([opcao, titulo, descricao]) => (
             <button
-              key={v}
+              key={opcao}
               type="button"
-              onClick={() => setAlcance(v)}
-              disabled={enviando || (v === "CARGA" && cargas?.length === 0)}
-              aria-pressed={alcance === v}
+              onClick={() => setAlcance(opcao)}
+              disabled={enviando || (opcao === "CARGA" && cargas?.length === 0)}
+              aria-pressed={alcance === opcao}
               className={cn(
                 "grid gap-0 rounded-lg border bg-card px-2.5 py-1.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50",
-                alcance === v && "border-primary bg-primary/5 ring-1 ring-primary",
+                alcance === opcao && "border-primary bg-primary/5 ring-1 ring-primary",
               )}
             >
-              <span className="text-[12.5px] font-semibold">{t}</span>
+              <span className="text-[12.5px] font-semibold">{titulo}</span>
               <span className="text-xs text-muted-foreground">
-                {v === "CARGA" && cargas?.length === 0 ? "Nenhuma importação aplicada ainda." : d}
+                {opcao === "CARGA" && cargas?.length === 0
+                  ? "Nenhuma importação aplicada ainda."
+                  : descricao}
               </span>
             </button>
           ))}
@@ -191,14 +194,14 @@ export function NovaConferencia({
             <span className="text-muted-foreground">Qual importação</span>
             <select
               value={carga}
-              onChange={(e) => setCarga(e.target.value)}
+              onChange={(evento) => setCarga(evento.target.value)}
               disabled={enviando}
               className="h-[26px] rounded-[7px] border bg-card px-2 text-[12.5px]"
             >
-              {cargas.map((c) => (
-                <option key={c.importId} value={c.importId}>
-                  {new Date(c.criadoEm).toLocaleDateString("pt-BR")} · {c.arquivoNome} ·{" "}
-                  {c.quantidade.toLocaleString("pt-BR")} conexos
+              {cargas.map((opcaoCarga) => (
+                <option key={opcaoCarga.importId} value={opcaoCarga.importId}>
+                  {new Date(opcaoCarga.criadoEm).toLocaleDateString("pt-BR")} ·{" "}
+                  {opcaoCarga.arquivoNome} · {opcaoCarga.quantidade.toLocaleString("pt-BR")} conexos
                 </option>
               ))}
             </select>

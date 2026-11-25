@@ -36,17 +36,17 @@ describe("estadoReal: o 'em andamento' que não roda mais", () => {
     const logCheio = Object.assign(new Error("The transaction log ... is full"), { number: 9002 });
     registrarParada("c", logCheio, "A conferência parou com um erro: ");
     terminou("c");
-    const e = estadoReal<S>("c", "LENDO", null, EM_ANDAMENTO);
-    expect(e.status).toBe("ERRO");
-    expect(e.mensagem).toMatch(
+    const situacao = estadoReal<S>("c", "LENDO", null, EM_ANDAMENTO);
+    expect(situacao.status).toBe("ERRO");
+    expect(situacao.mensagem).toMatch(
       /^A conferência parou com um erro: O banco de dados está sem espaço/,
     );
   });
 
   it("estados que não são 'em andamento' não mudam", () => {
-    for (const s of ["COLUNAS", "PRONTA", "ERRO"] as const)
-      expect(estadoReal<S>("d", s, "x", EM_ANDAMENTO)).toEqual({
-        status: s,
+    for (const estado of ["COLUNAS", "PRONTA", "ERRO"] as const)
+      expect(estadoReal<S>("d", estado, "x", EM_ANDAMENTO)).toEqual({
+        status: estado,
         mensagem: "x",
         parada: false,
       });

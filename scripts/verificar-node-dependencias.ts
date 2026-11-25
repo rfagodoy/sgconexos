@@ -19,12 +19,12 @@ import semver from "semver";
 
 const raiz = join(import.meta.dirname, "..");
 const script = readFileSync(join(raiz, "installer", "montar-payload.ps1"), "utf8");
-const m = /\$nodeVer\s*=\s*"v?(\d+\.\d+\.\d+)"/.exec(script);
-if (!m) {
+const achado = /\$nodeVer\s*=\s*"v?(\d+\.\d+\.\d+)"/.exec(script);
+if (!achado) {
   console.error("✗ não achei $nodeVer em installer/montar-payload.ps1");
   process.exit(1);
 }
-const nodeDoPacote = m[1];
+const nodeDoPacote = achado[1];
 
 const lock = JSON.parse(readFileSync(join(raiz, "package-lock.json"), "utf8")) as {
   packages: Record<
@@ -38,14 +38,14 @@ const pkg = JSON.parse(readFileSync(join(raiz, "package.json"), "utf8")) as {
 
 const falhas: string[] = [];
 let conferidos = 0;
-for (const [caminho, p] of Object.entries(lock.packages)) {
-  if (!caminho || p.dev) continue; // a raiz e o que só serve ao desenvolvimento
-  const faixa = p.engines?.node;
+for (const [caminho, pacote] of Object.entries(lock.packages)) {
+  if (!caminho || pacote.dev) continue; // a raiz e o que só serve ao desenvolvimento
+  const faixa = pacote.engines?.node;
   if (!faixa) continue;
   conferidos++;
   if (!semver.validRange(faixa)) continue; // faixa escrita fora do padrão: não decide nada
   if (!semver.satisfies(nodeDoPacote, faixa))
-    falhas.push(`${caminho.replace(/^node_modules\//, "")}@${p.version} pede node ${faixa}`);
+    falhas.push(`${caminho.replace(/^node_modules\//, "")}@${pacote.version} pede node ${faixa}`);
 }
 
 // O `engines` do próprio sistema também tem de aceitar o Node do pacote.
@@ -55,7 +55,7 @@ if (proprio && !semver.satisfies(nodeDoPacote, proprio))
 
 if (falhas.length) {
   console.error(`✗ o instalador embute o Node ${nodeDoPacote}, mas:`);
-  for (const f of falhas) console.error(`  - ${f}`);
+  for (const falha of falhas) console.error(`  - ${falha}`);
   console.error("Suba $nodeVer em installer/montar-payload.ps1 (e o node-version do CI).");
   process.exit(1);
 }

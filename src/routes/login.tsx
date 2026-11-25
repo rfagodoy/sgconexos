@@ -39,8 +39,8 @@ function LoginPage() {
     void (async () => {
       try {
         const { estadoSsoPublico } = await import("@/lib/admin/sso-actions");
-        const e = await estadoSsoPublico();
-        if (vivo) setSso(e);
+        const estado = await estadoSsoPublico();
+        if (vivo) setSso(estado);
       } catch {
         // Sem resposta, cai no login local: melhor uma tela de senha que
         // funciona do que uma tela vazia por causa do provedor.
@@ -130,8 +130,8 @@ function LoginPage() {
 
           <form
             className="space-y-4"
-            onSubmit={(e) => {
-              e.preventDefault();
+            onSubmit={(evento) => {
+              evento.preventDefault();
               if (!loading) handleLogin();
             }}
           >
@@ -195,7 +195,7 @@ function LoginPage() {
                     autoComplete="username"
                     placeholder="Login ou E-mail"
                     value={username}
-                    onChange={(e) => setUsername(e.target.value)}
+                    onChange={(evento) => setUsername(evento.target.value)}
                     required
                     disabled={loading}
                     className="bg-white text-slate-900 placeholder:text-slate-400 border-slate-200"
@@ -212,7 +212,7 @@ function LoginPage() {
                     autoComplete="current-password"
                     placeholder="Senha"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(evento) => setPassword(evento.target.value)}
                     required
                     disabled={loading}
                     className="bg-white text-slate-900 placeholder:text-slate-400 border-slate-200"

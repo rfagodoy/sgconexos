@@ -21,19 +21,19 @@ export function SeletorDensidade({
       data-seletor-densidade
       className={cn("flex h-[26px] items-center gap-0.5 rounded-full bg-muted p-0.5", className)}
     >
-      {DENSIDADES_EM_ORDEM.map((d) => (
+      {DENSIDADES_EM_ORDEM.map((densidade) => (
         <button
-          key={d}
+          key={densidade}
           type="button"
-          aria-pressed={d === valor}
-          data-densidade-opcao={d}
-          onClick={() => onChange(d)}
+          aria-pressed={densidade === valor}
+          data-densidade-opcao={densidade}
+          onClick={() => onChange(densidade)}
           className={cn(
             "h-[22px] rounded-full px-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground",
-            d === valor && "bg-background font-semibold text-foreground shadow-sm",
+            densidade === valor && "bg-background font-semibold text-foreground shadow-sm",
           )}
         >
-          {ROTULO_DENSIDADE[d]}
+          {ROTULO_DENSIDADE[densidade]}
         </button>
       ))}
     </div>

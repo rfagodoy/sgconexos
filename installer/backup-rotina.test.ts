@@ -25,28 +25,37 @@ describe("retenção do backup diário", () => {
   ];
 
   it("apaga só os diários deste banco que passaram dos dias de retenção", () => {
-    const r = vencidos(pasta, "sgconexos", 14, agora).map((a: { nome: string }) => a.nome);
-    expect(r.sort()).toEqual([
+    const resultado = vencidos(pasta, "sgconexos", 14, agora).map(
+      (arquivo: { nome: string }) => arquivo.nome,
+    );
+    expect(resultado.sort()).toEqual([
       "sgconexos_diario_20260901_0200.bak",
       "sgconexos_diario_20261001_0200.bak",
     ]);
   });
 
   it("nunca toca no backup de antes da atualização nem no do DBA", () => {
-    const r = vencidos(pasta, "sgconexos", 1, agora).map((a: { nome: string }) => a.nome);
-    expect(r).not.toContain("sgconexos_antes_de_1.1.13_20260914.bak");
-    expect(r).not.toContain("sgconexos_completo_dba.bak");
-    expect(r).not.toContain("outrobanco_diario_20260901_0200.bak");
+    const resultado = vencidos(pasta, "sgconexos", 1, agora).map(
+      (arquivo: { nome: string }) => arquivo.nome,
+    );
+    expect(resultado).not.toContain("sgconexos_antes_de_1.1.13_20260914.bak");
+    expect(resultado).not.toContain("sgconexos_completo_dba.bak");
+    expect(resultado).not.toContain("outrobanco_diario_20260901_0200.bak");
   });
 
   it("o nome do banco é comparado sem caixa (o Windows não distingue)", () => {
-    const r = vencidos([arq("SGConexos_diario_20260901_0200.BAK", 44)], "sgconexos", 14, agora);
-    expect(r).toHaveLength(1);
+    const resultado = vencidos(
+      [arq("SGConexos_diario_20260901_0200.BAK", 44)],
+      "sgconexos",
+      14,
+      agora,
+    );
+    expect(resultado).toHaveLength(1);
   });
 });
 
 describe("backups de antes da atualização (1.4.21)", () => {
-  const nomes = (r: Array<{ nome: string }>) => r.map((a) => a.nome).sort();
+  const nomes = (lista: Array<{ nome: string }>) => lista.map((arquivo) => arquivo.nome).sort();
 
   it("mantém sempre os 3 mais recentes, por mais velhos que sejam", () => {
     const pasta = [

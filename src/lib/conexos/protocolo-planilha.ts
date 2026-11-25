@@ -58,26 +58,30 @@ export const planilhaGrandeDemais = (nome: string) =>
  * numa entrada só) já conta como acima do limite.
  */
 export function tamanhoDescompactado(bytes: Uint8Array): number | null {
-  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const visao = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   // Fim do diretório central: assinatura PK\x05\x06 nos últimos 64 KB + 22 bytes.
   let fim = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65_535); i--) {
-    if (v.getUint32(i, true) === 0x06054b50) {
+    if (visao.getUint32(i, true) === 0x06054b50) {
       fim = i;
       break;
     }
   }
   if (fim < 0) return null;
-  const entradas = v.getUint16(fim + 10, true);
-  let p = v.getUint32(fim + 16, true);
-  if (entradas === 0xffff || p === 0xffffffff) return Number.POSITIVE_INFINITY;
+  const entradas = visao.getUint16(fim + 10, true);
+  let posicao = visao.getUint32(fim + 16, true);
+  if (entradas === 0xffff || posicao === 0xffffffff) return Number.POSITIVE_INFINITY;
   let total = 0;
-  for (let n = 0; n < entradas; n++) {
-    if (p + 46 > bytes.length || v.getUint32(p, true) !== 0x02014b50) return null;
-    const tamanho = v.getUint32(p + 24, true);
+  for (let lidas = 0; lidas < entradas; lidas++) {
+    if (posicao + 46 > bytes.length || visao.getUint32(posicao, true) !== 0x02014b50) return null;
+    const tamanho = visao.getUint32(posicao + 24, true);
     if (tamanho === 0xffffffff) return Number.POSITIVE_INFINITY;
     total += tamanho;
-    p += 46 + v.getUint16(p + 28, true) + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+    posicao +=
+      46 +
+      visao.getUint16(posicao + 28, true) +
+      visao.getUint16(posicao + 30, true) +
+      visao.getUint16(posicao + 32, true);
   }
   return total;
 }

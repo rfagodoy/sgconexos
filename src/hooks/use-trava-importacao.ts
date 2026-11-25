@@ -27,15 +27,15 @@ export function useTravaImportacao(canImportar: boolean) {
   const recarregarTrava = useCallback(async () => {
     try {
       const { estadoImportacao } = await import("@/lib/conexos/import-actions");
-      const e = await estadoImportacao();
+      const estado = await estadoImportacao();
       setTravaImport({
-        travada: e.travada,
-        texto: e.texto,
-        porQuem: e.porQuem,
-        importId: e.importId,
-        status: e.status,
-        desde: e.desde,
-        minha: e.minha,
+        travada: estado.travada,
+        texto: estado.texto,
+        porQuem: estado.porQuem,
+        importId: estado.importId,
+        status: estado.status,
+        desde: estado.desde,
+        minha: estado.minha,
       });
     } catch {
       // Sem resposta, não atrapalha: o botão fica habilitado e quem recusa é o

@@ -20,9 +20,9 @@ export function focarPrimeiroErro(chaves: string[]): void {
       for (const id of ids) {
         const el = document.getElementById(id);
         if (!el) continue;
-        const t = el.getBoundingClientRect().top;
-        if (t < topo) {
-          topo = t;
+        const topoDoCampo = el.getBoundingClientRect().top;
+        if (topoDoCampo < topo) {
+          topo = topoDoCampo;
           alvo = el;
         }
       }

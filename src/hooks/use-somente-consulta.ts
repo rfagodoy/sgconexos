@@ -28,16 +28,19 @@ const ouvintes = new Set<() => void>();
 function definir(novo: ImportacaoEmAndamento | null) {
   if (atual?.porQuem === novo?.porQuem && atual?.desde === novo?.desde) return;
   atual = novo;
-  for (const o of ouvintes) o();
+  for (const ouvinte of ouvintes) ouvinte();
 }
 
 async function reler() {
   try {
     const { estadoImportacao } = await import("@/lib/conexos/import-actions");
-    const e = await estadoImportacao();
+    const estado = await estadoImportacao();
     definir(
-      e.travada
-        ? { porQuem: e.porQuem ?? "outro usuário", desde: e.desde ?? new Date().toISOString() }
+      estado.travada
+        ? {
+            porQuem: estado.porQuem ?? "outro usuário",
+            desde: estado.desde ?? new Date().toISOString(),
+          }
         : null,
     );
   } catch {
@@ -45,9 +48,9 @@ async function reler() {
   }
 }
 
-function inscrever(o: () => void) {
-  ouvintes.add(o);
-  return () => ouvintes.delete(o);
+function inscrever(ouvinte: () => void) {
+  ouvintes.add(ouvinte);
+  return () => ouvintes.delete(ouvinte);
 }
 
 /** A importação que deixa o sistema só para consulta, ou `null`. */

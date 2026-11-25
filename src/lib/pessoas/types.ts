@@ -37,14 +37,14 @@ export interface Pessoa {
   atualizadoEm: string;
 }
 
-export function getDocumento(p: Pessoa): string {
-  switch (p.tipoCadastro) {
+export function getDocumento(pessoa: Pessoa): string {
+  switch (pessoa.tipoCadastro) {
     case "PF_BRASILEIRA":
-      return p.cpf ? `CPF ${p.cpf}` : "—";
+      return pessoa.cpf ? `CPF ${pessoa.cpf}` : "—";
     case "PJ_BRASILEIRA":
-      return p.cnpj ? `CNPJ ${p.cnpj}` : "—";
+      return pessoa.cnpj ? `CNPJ ${pessoa.cnpj}` : "—";
     case "PF_ESTRANGEIRA":
     case "PJ_ESTRANGEIRA":
-      return p.numeroIdentificacao ? `ID ${p.numeroIdentificacao}` : "—";
+      return pessoa.numeroIdentificacao ? `ID ${pessoa.numeroIdentificacao}` : "—";
   }
 }

@@ -35,8 +35,8 @@ console.log(
 // ── Pessoas ────────────────────────────────────────────────────────────────
 const tp = Date.now();
 const pessoas = await chavesDePessoa(importId);
-const pessoasExistentes = pessoas.filter((p) => p.existenteId);
-const pessoasNovas = pessoas.filter((p) => !p.existenteId);
+const pessoasExistentes = pessoas.filter((pessoa) => pessoa.existenteId);
+const pessoasNovas = pessoas.filter((pessoa) => !pessoa.existenteId);
 console.log(
   `pessoas: ${pessoas.length.toLocaleString("pt-BR")} chaves distintas em ${((Date.now() - tp) / 1000).toFixed(1)}s`,
 );
@@ -52,7 +52,7 @@ if (pessoasExistentes[0])
 // ── Produtos ───────────────────────────────────────────────────────────────
 const tpr = Date.now();
 const produtos = await titulosDeProduto(importId);
-const prodExist = produtos.filter((p) => p.existenteId);
+const prodExist = produtos.filter((produto) => produto.existenteId);
 console.log(
   `\nprodutos: ${produtos.length.toLocaleString("pt-BR")} títulos distintos em ${((Date.now() - tpr) / 1000).toFixed(1)}s`,
 );
@@ -66,7 +66,11 @@ await gravarMapa(
   importId,
   "pessoa",
   pessoas.map(
-    (p) => [p.chave, p.existenteId ?? `p-novo-${p.chave.slice(0, 20)}`] as [string, string],
+    (pessoa) =>
+      [pessoa.chave, pessoa.existenteId ?? `p-novo-${pessoa.chave.slice(0, 20)}`] as [
+        string,
+        string,
+      ],
   ),
 );
 const atualizadas = await aplicarMapa(importId, "pessoa", "participante_chave", "r_pessoa_id");

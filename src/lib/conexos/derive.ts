@@ -191,7 +191,7 @@ export interface ConexoRow {
 }
 
 const nameOf = (list: LookupItem[], id?: string) =>
-  (id && list.find((l) => l.id === id)?.nome) || "";
+  (id && list.find((item) => item.id === id)?.nome) || "";
 
 /**
  * Resolve o valor da coluna "Origem" a partir do cadastro "Origem da despesa".
@@ -200,15 +200,15 @@ const nameOf = (list: LookupItem[], id?: string) =>
  *    correspondente (Venda / Reexibição);
  * 3. por fim, cai no rótulo padrão para nunca exibir vazio.
  */
-function resolveOrigemDespesa(c: Conexo, list: LookupItem[], fallbackLabel: string): string {
-  const byId = nameOf(list, c.origemDespesaId);
+function resolveOrigemDespesa(conexo: Conexo, list: LookupItem[], fallbackLabel: string): string {
+  const byId = nameOf(list, conexo.origemDespesaId);
   if (byId) return byId;
 
-  const termo = c.origem === "VENDA" ? "venda" : "reexib";
-  const norm = (s: string) => s.toLowerCase();
-  const exato = list.find((l) => norm(l.nome) === fallbackLabel.toLowerCase());
+  const termo = conexo.origem === "VENDA" ? "venda" : "reexib";
+  const norm = (texto: string) => texto.toLowerCase();
+  const exato = list.find((item) => norm(item.nome) === fallbackLabel.toLowerCase());
   if (exato) return exato.nome;
-  const parcial = list.find((l) => norm(l.nome).includes(termo));
+  const parcial = list.find((item) => norm(item.nome).includes(termo));
   if (parcial) return parcial.nome;
 
   return fallbackLabel;
@@ -229,51 +229,53 @@ interface DeriveIndex {
 
 function makeIndex(deps: DeriveDeps): DeriveIndex {
   return {
-    produtos: new Map(deps.produtos.map((p) => [p.id, p])),
-    contratos: new Map(deps.contratos.map((c) => [c.id, c])),
-    pessoas: new Map(deps.pessoas.map((p) => [p.id, p])),
-    funcoes: new Map(deps.funcoes.map((f) => [f.id, f])),
-    tiposObra: new Map(deps.tiposObra.map((t) => [t.id, t])),
+    produtos: new Map(deps.produtos.map((produto) => [produto.id, produto])),
+    contratos: new Map(deps.contratos.map((contrato) => [contrato.id, contrato])),
+    pessoas: new Map(deps.pessoas.map((pessoa) => [pessoa.id, pessoa])),
+    funcoes: new Map(deps.funcoes.map((funcao) => [funcao.id, funcao])),
+    tiposObra: new Map(deps.tiposObra.map((tipoObra) => [tipoObra.id, tipoObra])),
   };
 }
 
 export function buildRows(conexos: Conexo[], deps: DeriveDeps): ConexoRow[] {
   const idx = makeIndex(deps);
-  return conexos.map((c) => buildRow(c, deps, idx));
+  return conexos.map((conexo) => buildRow(conexo, deps, idx));
 }
 
 export function buildRow(
-  c: Conexo,
+  conexo: Conexo,
   deps: DeriveDeps,
   idx: DeriveIndex = makeIndex(deps),
 ): ConexoRow {
-  const produto = idx.produtos.get(c.produtoId);
-  const contrato = c.contratoId ? idx.contratos.get(c.contratoId) : undefined;
-  const pessoa = c.pessoaId ? idx.pessoas.get(c.pessoaId) : undefined;
-  const funcao = c.funcaoId ? idx.funcoes.get(c.funcaoId) : undefined;
+  const produto = idx.produtos.get(conexo.produtoId);
+  const contrato = conexo.contratoId ? idx.contratos.get(conexo.contratoId) : undefined;
+  const pessoa = conexo.pessoaId ? idx.pessoas.get(conexo.pessoaId) : undefined;
+  const funcao = conexo.funcaoId ? idx.funcoes.get(conexo.funcaoId) : undefined;
   const tipoObra = produto?.tipoObraId ? idx.tiposObra.get(produto.tipoObraId) : undefined;
 
   const reexibicao: ReexibicaoItem | undefined =
-    c.reexibicaoId && produto
-      ? produto.reexibicoes.find((r) => r.id === c.reexibicaoId)
+    conexo.reexibicaoId && produto
+      ? produto.reexibicoes.find((item) => item.id === conexo.reexibicaoId)
       : undefined;
 
   const licenciamento: LicenciamentoItem | undefined =
-    c.licenciamentoId && produto
-      ? produto.licenciamentos.find((l) => l.id === c.licenciamentoId)
+    conexo.licenciamentoId && produto
+      ? produto.licenciamentos.find((item) => item.id === conexo.licenciamentoId)
       : undefined;
 
   const contratoVenda: Contrato | undefined = licenciamento?.contratoId
     ? idx.contratos.get(licenciamento.contratoId)
     : undefined;
 
-  const clienteParte = (contratoVenda ?? contrato)?.partes.find((p) => p.papel === "CONTRATANTE");
+  const clienteParte = (contratoVenda ?? contrato)?.partes.find(
+    (parte) => parte.papel === "CONTRATANTE",
+  );
   const cliente = clienteParte ? (idx.pessoas.get(clienteParte.pessoaId)?.nome ?? "") : "";
 
   // Nome da pessoa de uma parte do contrato por papel (Contratante/Contratada/
   // Interveniente). Espelha as subqueries SQL de columns-sql.ts (PARTE).
   const partePessoa = (ctr: Contrato | undefined, papel: ParteContratoPapel) => {
-    const parte = ctr?.partes.find((p) => p.papel === papel);
+    const parte = ctr?.partes.find((parteDoContrato) => parteDoContrato.papel === papel);
     return parte ? idx.pessoas.get(parte.pessoaId) : undefined;
   };
   const parteNome = (ctr: Contrato | undefined, papel: ParteContratoPapel) =>
@@ -294,15 +296,17 @@ export function buildRow(
     parteNome(contratoVenda, papel) || parteNome(contrato, papel);
   // Favorecido do rateio (1.4.13): nesta linha, vale mais que a contratada do
   // contrato. Espelha `PARTE_CAMPO` em columns-sql.ts.
-  const favorecido = c.favorecidoPessoaId ? idx.pessoas.get(c.favorecidoPessoaId) : undefined;
+  const favorecido = conexo.favorecidoPessoaId
+    ? idx.pessoas.get(conexo.favorecidoPessoaId)
+    : undefined;
 
   const produtoTitulo = produto?.titulo ?? "—";
 
-  const ehVenda = c.origem === "VENDA";
+  const ehVenda = conexo.origem === "VENDA";
   const origemLabel = ehVenda ? "Venda" : "Reexibição";
 
-  const situacaoNome = nameOf(deps.situacoes, c.situacaoPagamentoId);
-  const origemDespesaNome = resolveOrigemDespesa(c, deps.origemDespesa, origemLabel);
+  const situacaoNome = nameOf(deps.situacoes, conexo.situacaoPagamentoId);
+  const origemDespesaNome = resolveOrigemDespesa(conexo, deps.origemDespesa, origemLabel);
 
   // RF007 — colunas calculadas (motor único; espelhado em columns-sql.ts).
   const calc = computeCalculados({
@@ -314,25 +318,25 @@ export function buildRow(
     cliente,
     instrumentoLicenciamento: contratoVenda?.instrumentoLicenciamento ?? "",
     dataReexibicao: reexibicao?.data ?? null,
-    vendaBruta: c.vendaBruta ?? null,
-    taxaConversao: c.taxaConversao ?? null,
-    deducoes: c.deducoes ?? null,
+    vendaBruta: conexo.vendaBruta ?? null,
+    taxaConversao: conexo.taxaConversao ?? null,
+    deducoes: conexo.deducoes ?? null,
     percSobreVenda: contratoVenda?.financeiroVenda?.percentualSobreVenda ?? null,
     percSobreReexibicao: contrato?.financeiroServicos?.percentualSobreReexibicao ?? null,
     percSobreReexibicaoParcial:
       contrato?.financeiroServicos?.percentualSobreReexibicaoParcial ?? null,
-    totalMediaAplicacaoPeriodo: c.totalMediaAplicacaoPeriodo ?? null,
-    totalPagoElenco: c.totalPagoAplicacaoElenco ?? null,
-    mediaUltimas12: c.mediaUltimas12 ?? null,
-    valorRetribuicaoMensal: c.valorRetribuicaoMensal ?? null,
+    totalMediaAplicacaoPeriodo: conexo.totalMediaAplicacaoPeriodo ?? null,
+    totalPagoElenco: conexo.totalPagoAplicacaoElenco ?? null,
+    mediaUltimas12: conexo.mediaUltimas12 ?? null,
+    valorRetribuicaoMensal: conexo.valorRetribuicaoMensal ?? null,
     numeroCapitulos: produto?.numeroCapitulos ?? null,
-    capitulosReexibidos: c.capitulosReexibidos ?? null,
-    variacao: c.variacao ?? null,
+    capitulosReexibidos: conexo.capitulosReexibidos ?? null,
+    variacao: conexo.variacao ?? null,
   });
 
   return {
-    id: c.id,
-    origem: c.origem,
+    id: conexo.id,
+    origem: conexo.origem,
     origemLabel,
     origemUnificada: calc.origemUnificada,
     origemDespesa: origemDespesaNome,
@@ -340,8 +344,8 @@ export function buildRow(
     produto: produto?.titulo ?? "",
     tipoObra: tipoObra?.nome ?? "",
     numeroCapitulos: produto?.numeroCapitulos ?? null,
-    totalPagoElenco: c.totalPagoAplicacaoElenco ?? null,
-    dataInicioGravacao: c.dataInicioGravacao ?? produto?.dataInicioGravacao ?? null,
+    totalPagoElenco: conexo.totalPagoAplicacaoElenco ?? null,
+    dataInicioGravacao: conexo.dataInicioGravacao ?? produto?.dataInicioGravacao ?? null,
     dataFimGravacao: produto?.dataFimGravacao ?? null,
     dataInicioExibicao: produto?.dataInicioExibicao ?? null,
     dataFimExibicao: produto?.dataFimExibicao ?? null,
@@ -351,18 +355,20 @@ export function buildRow(
     contratante: parteUnificada("CONTRATANTE"),
     contratada: favorecido?.nome ?? parteUnificada("CONTRATADA"),
     ...(() => {
-      const p = favorecido ?? parteUnificadaPessoa("CONTRATADA");
+      const pessoaContratada = favorecido ?? parteUnificadaPessoa("CONTRATADA");
       return {
-        contratadaTipoCadastro: p ? TIPO_CADASTRO_BADGE[p.tipoCadastro] : "",
-        contratadaCnpj: p?.cnpj ?? "",
-        contratadaCpf: p?.cpf ?? "",
-        contratadaNumeroIdentificacao: p?.numeroIdentificacao ?? "",
-        contratadaCodigoSap: p?.codigoSap ?? "",
-        contratadaEmail: p?.email ?? "",
-        contratadaDataNascimento: p?.dataNascimento ?? "",
-        contratadaFalecido: p?.participanteFalecido ?? "",
-        contratadaTelefoneCelular: (p?.telefonesCelular ?? []).join(", "),
-        contratadaTelefoneFixo: (p?.telefonesFixo ?? []).join(", "),
+        contratadaTipoCadastro: pessoaContratada
+          ? TIPO_CADASTRO_BADGE[pessoaContratada.tipoCadastro]
+          : "",
+        contratadaCnpj: pessoaContratada?.cnpj ?? "",
+        contratadaCpf: pessoaContratada?.cpf ?? "",
+        contratadaNumeroIdentificacao: pessoaContratada?.numeroIdentificacao ?? "",
+        contratadaCodigoSap: pessoaContratada?.codigoSap ?? "",
+        contratadaEmail: pessoaContratada?.email ?? "",
+        contratadaDataNascimento: pessoaContratada?.dataNascimento ?? "",
+        contratadaFalecido: pessoaContratada?.participanteFalecido ?? "",
+        contratadaTelefoneCelular: (pessoaContratada?.telefonesCelular ?? []).join(", "),
+        contratadaTelefoneFixo: (pessoaContratada?.telefonesFixo ?? []).join(", "),
       };
     })(),
     interveniente: parteUnificada("INTERVENIENTE"),
@@ -398,7 +404,7 @@ export function buildRow(
           : funcao?.extra?.considerar === "DIRECAO_CRIACAO_BASE_ELENCO"
             ? "Direção/criação – Base elenco"
             : "",
-    papel: c.papel ?? "",
+    papel: conexo.papel ?? "",
 
     contratoVendaInstrumento: contratoVenda?.instrumentoLicenciamento ?? "",
     contratoVendaNumeroSUse: contratoVenda?.numeroContratoSUseLicenciamento ?? "",
@@ -406,9 +412,9 @@ export function buildRow(
     contratoVendaInicioVigencia: contratoVenda?.inicioVigencia || null,
     contratoVendaTerminoVigencia: contratoVenda?.terminoVigencia || null,
     contratoVendaPais: nameOf(deps.paises, contratoVenda?.paisOrigemId),
-    contratoVendaVendaBruta: c.vendaBruta ?? null,
-    contratoVendaTaxaConversao: c.taxaConversao ?? null,
-    contratoVendaDeducoes: c.deducoes ?? null,
+    contratoVendaVendaBruta: conexo.vendaBruta ?? null,
+    contratoVendaTaxaConversao: conexo.taxaConversao ?? null,
+    contratoVendaDeducoes: conexo.deducoes ?? null,
     contratoVendaPercVenda: contratoVenda?.financeiroVenda?.percentualSobreVenda ?? null,
     contratoVendaPercVendaParcial:
       contratoVenda?.financeiroVenda?.percentualSobreVendaParcial ?? null,
@@ -425,26 +431,26 @@ export function buildRow(
     // preenchido — um conexo de venda com reexibição pendurada por engano
     // continua lendo o licenciamento, que é o seu lado.
     // Do conexo desde a 1.4.13 (migração 045).
-    orcamento: nameOf(deps.orcamentos, c.orcamentoId),
-    ordem: c.ordem ?? "",
-    dataBase: c.dataBase ?? null,
-    observacoes: c.observacoes ?? "",
+    orcamento: nameOf(deps.orcamentos, conexo.orcamentoId),
+    ordem: conexo.ordem ?? "",
+    dataBase: conexo.dataBase ?? null,
+    observacoes: conexo.observacoes ?? "",
 
     dataReexibicao: reexibicao?.data ?? null,
-    capitulosReexibidos: c.capitulosReexibidos ?? null,
+    capitulosReexibidos: conexo.capitulosReexibidos ?? null,
 
     situacao: situacaoNome,
-    tipoSolicitacao: nameOf(deps.tiposSolicitacao, c.tipoSolicitacaoId),
-    territorioExibicao: nameOf(deps.paises, c.territorioExibicaoId),
-    dataBaseAtualizacao: c.dataBaseAtualizacao ?? null,
+    tipoSolicitacao: nameOf(deps.tiposSolicitacao, conexo.tipoSolicitacaoId),
+    territorioExibicao: nameOf(deps.paises, conexo.territorioExibicaoId),
+    dataBaseAtualizacao: conexo.dataBaseAtualizacao ?? null,
 
-    totalMediaAplicacaoPeriodo: c.totalMediaAplicacaoPeriodo ?? null,
-    aplicacaoInicio: c.aplicacaoInicio ?? null,
-    aplicacaoTermino: c.aplicacaoTermino ?? null,
+    totalMediaAplicacaoPeriodo: conexo.totalMediaAplicacaoPeriodo ?? null,
+    aplicacaoInicio: conexo.aplicacaoInicio ?? null,
+    aplicacaoTermino: conexo.aplicacaoTermino ?? null,
     // Fração no banco; exibida como % (× 100) na grade/preview.
-    variacao: c.variacao != null ? c.variacao * 100 : null,
-    mediaUltimas12: c.mediaUltimas12 ?? null,
-    valorRetribuicaoMensal: c.valorRetribuicaoMensal ?? null,
+    variacao: conexo.variacao != null ? conexo.variacao * 100 : null,
+    mediaUltimas12: conexo.mediaUltimas12 ?? null,
+    valorRetribuicaoMensal: conexo.valorRetribuicaoMensal ?? null,
 
     // RF007 — calculados (espelhados em columns-sql.ts)
     tipoParticipacao: calc.tipoParticipacao,
@@ -467,8 +473,8 @@ export function buildRow(
     dcPagos: calc.dcPagos,
 
     // Bloqueio é apenas o flag explícito; a situação "pago" não trava mais.
-    bloqueado: c.bloqueado === true,
+    bloqueado: conexo.bloqueado === true,
 
-    _raw: c,
+    _raw: conexo,
   };
 }

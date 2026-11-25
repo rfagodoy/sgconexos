@@ -11,12 +11,12 @@ import { aplicarLookups } from "../src/lib/conexos/import-apply";
 
 const TABELAS = ["funcoes", "tipos_obra", "orcamento", "moedas", "paises", "indices_reajuste"];
 const contar = async () => {
-  const o: Record<string, number> = {};
-  for (const t of TABELAS) {
-    const [{ n }] = await query<{ n: number }>(`select count(*) as n from ${t}`);
-    o[t] = Number(n);
+  const contagens: Record<string, number> = {};
+  for (const tabela of TABELAS) {
+    const [{ n }] = await query<{ n: number }>(`select count(*) as n from ${tabela}`);
+    contagens[tabela] = Number(n);
   }
-  return o;
+  return contagens;
 };
 
 async function montarStaging(importId: string, linhas: Array<Record<string, string>>) {
@@ -24,16 +24,16 @@ async function montarStaging(importId: string, linhas: Array<Record<string, stri
     `insert into conexos_import (id, arquivo_nome, status) values (@p0, 'teste', 'PRONTA')`,
     [importId],
   );
-  let n = 2;
+  let numeroLinha = 2;
   for (const celulas of linhas) {
-    n++;
+    numeroLinha++;
     await execute(
       `insert into conexos_import_linhas
          (import_id, linha, produto, participante, funcao, origem_despesa, celulas)
        values (@p0, @p1, @p2, @p3, @p4, @p5, @p6)`,
       [
         importId,
-        n,
+        numeroLinha,
         celulas.produto ?? null,
         celulas.participante ?? null,
         celulas.funcao ?? null,
@@ -62,8 +62,8 @@ const NOMES_DE_TESTE: Record<string, string[]> = {
   paises: ["Nárnia"],
   indices_reajuste: ["IGP-Teste"],
 };
-for (const [t, nomes] of Object.entries(NOMES_DE_TESTE))
-  for (const n of nomes) await execute(`delete from ${t} where nome = @p0`, [n]);
+for (const [tabela, nomes] of Object.entries(NOMES_DE_TESTE))
+  for (const nome of nomes) await execute(`delete from ${tabela} where nome = @p0`, [nome]);
 await execute(`delete from conexos_import where arquivo_nome = 'teste' and id like 'imp-t%'`);
 const antes = await contar();
 let ok = true;
@@ -144,10 +144,11 @@ diga(
 );
 
 // ── Desfaz ─────────────────────────────────────────────────────────────────
-for (const t of TABELAS) await execute(`delete from ${t} where criado_em >= @p0`, [marcoTempo]);
+for (const tabela of TABELAS)
+  await execute(`delete from ${tabela} where criado_em >= @p0`, [marcoTempo]);
 await execute(`delete from conexos_import where id in (@p0, @p1)`, [id1, id2]);
 const final = await contar();
-const voltou = TABELAS.every((t) => final[t] === antes[t]);
+const voltou = TABELAS.every((tabela) => final[tabela] === antes[tabela]);
 console.log(`\nbase restaurada: ${voltou ? "sim" : "NÃO"}`);
 
 await (await getPool()).close();

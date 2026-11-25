@@ -28,7 +28,7 @@ export function migrationsDesconhecidas(
 ): string[] {
   if (!noPacote.length) return [];
   const conhecidas = new Set(noPacote);
-  return noBanco.filter((n) => !conhecidas.has(n)).sort();
+  return noBanco.filter((nome) => !conhecidas.has(nome)).sort();
 }
 
 /**
@@ -37,11 +37,11 @@ export function migrationsDesconhecidas(
  * Windows não garante que a pasta de trabalho seja a do sistema.
  */
 function pastaDasMigrations(): string | null {
-  const bases = [process.env.__SG_APP_DIR, process.cwd()].filter((b): b is string => !!b);
+  const bases = [process.env.__SG_APP_DIR, process.cwd()].filter((base): base is string => !!base);
   for (const base of bases) {
     for (const rel of [join("db", "migrations"), join("src", "db", "migrations")]) {
-      const p = join(base, rel);
-      if (existsSync(p)) return p;
+      const caminho = join(base, rel);
+      if (existsSync(caminho)) return caminho;
     }
   }
   return null;
@@ -53,9 +53,9 @@ let conferido = false;
 export function avisarSeBancoMaisNovo(): void {
   if (conferido) return;
   conferido = true;
-  void conferir().catch((e) => {
+  void conferir().catch((erro) => {
     registrar("aviso", "banco.versao_nao_conferida", {
-      mensagem: e instanceof Error ? e.message : String(e),
+      mensagem: erro instanceof Error ? erro.message : String(erro),
     });
   });
 }
@@ -63,9 +63,9 @@ export function avisarSeBancoMaisNovo(): void {
 async function conferir(): Promise<void> {
   const pasta = pastaDasMigrations();
   if (!pasta) return;
-  const noPacote = readdirSync(pasta).filter((f) => f.endsWith(".sql"));
+  const noPacote = readdirSync(pasta).filter((arquivo) => arquivo.endsWith(".sql"));
   const noBanco = (await query<{ nome: string }>(`select nome from schema_migrations`)).map(
-    (r) => r.nome,
+    (linha) => linha.nome,
   );
   const aMais = migrationsDesconhecidas(noBanco, noPacote);
   if (!aMais.length) return;

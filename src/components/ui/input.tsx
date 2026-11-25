@@ -52,10 +52,11 @@ const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
       return true;
     };
 
-    const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
-      onPaste?.(e);
-      if (e.defaultPrevented || type !== "date") return;
-      if (aplicarColagem(e.clipboardData.getData("text"), e.currentTarget)) e.preventDefault();
+    const handlePaste = (event: React.ClipboardEvent<HTMLInputElement>) => {
+      onPaste?.(event);
+      if (event.defaultPrevented || type !== "date") return;
+      if (aplicarColagem(event.clipboardData.getData("text"), event.currentTarget))
+        event.preventDefault();
     };
 
     /**
@@ -87,10 +88,10 @@ const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
       return true;
     };
 
-    const handleCopy = (e: React.ClipboardEvent<HTMLInputElement>) => {
-      onCopy?.(e);
-      if (e.defaultPrevented || type !== "date") return;
-      if (copiarData(e.currentTarget, e.clipboardData)) e.preventDefault();
+    const handleCopy = (event: React.ClipboardEvent<HTMLInputElement>) => {
+      onCopy?.(event);
+      if (event.defaultPrevented || type !== "date") return;
+      if (copiarData(event.currentTarget, event.clipboardData)) event.preventDefault();
     };
 
     /**

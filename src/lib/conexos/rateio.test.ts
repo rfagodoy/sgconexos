@@ -44,44 +44,44 @@ const CENARIOS: Array<[string, Partial<CalculadosInput>]> = [
 ];
 
 /** Conexo mínimo com as entradas do cenário nos campos de verdade. */
-function conexoDe(e: CalculadosInput): Conexo {
+function conexoDe(entrada: CalculadosInput): Conexo {
   return {
     id: "100",
     produtoId: "p1",
-    origem: e.origemDespesaNome === "Venda" ? "VENDA" : "REEXIBICAO",
+    origem: entrada.origemDespesaNome === "Venda" ? "VENDA" : "REEXIBICAO",
     pessoaId: "falecido",
     papel: "Personagem",
     situacaoPagamentoId: "sp-aberto",
     numeroAP: "AP-1",
     valorPago: 10,
-    totalMediaAplicacaoPeriodo: e.totalMediaAplicacaoPeriodo ?? undefined,
-    totalPagoAplicacaoElenco: e.totalPagoElenco ?? undefined,
-    mediaUltimas12: e.mediaUltimas12 ?? undefined,
-    valorRetribuicaoMensal: e.valorRetribuicaoMensal ?? undefined,
-    vendaBruta: e.vendaBruta ?? undefined,
-    deducoes: e.deducoes ?? undefined,
+    totalMediaAplicacaoPeriodo: entrada.totalMediaAplicacaoPeriodo ?? undefined,
+    totalPagoAplicacaoElenco: entrada.totalPagoElenco ?? undefined,
+    mediaUltimas12: entrada.mediaUltimas12 ?? undefined,
+    valorRetribuicaoMensal: entrada.valorRetribuicaoMensal ?? undefined,
+    vendaBruta: entrada.vendaBruta ?? undefined,
+    deducoes: entrada.deducoes ?? undefined,
     customFields: { id_numero_ap: "123", id_data_de_solicitacao: "2026-01-01", outro: "x" },
   } as unknown as Conexo;
 }
 
 /** As entradas do RF007 lidas de volta de uma linha montada. */
-function entradaDe(base: CalculadosInput, c: Conexo): CalculadosInput {
-  const num = (v: unknown) => (v == null ? null : Number(v));
+function entradaDe(base: CalculadosInput, conexo: Conexo): CalculadosInput {
+  const num = (valor: unknown) => (valor == null ? null : Number(valor));
   return {
     ...base,
-    totalMediaAplicacaoPeriodo: num(c.totalMediaAplicacaoPeriodo),
-    totalPagoElenco: num(c.totalPagoAplicacaoElenco),
-    mediaUltimas12: num(c.mediaUltimas12),
-    valorRetribuicaoMensal: num(c.valorRetribuicaoMensal),
-    vendaBruta: num(c.vendaBruta),
-    deducoes: num(c.deducoes),
+    totalMediaAplicacaoPeriodo: num(conexo.totalMediaAplicacaoPeriodo),
+    totalPagoElenco: num(conexo.totalPagoAplicacaoElenco),
+    mediaUltimas12: num(conexo.mediaUltimas12),
+    valorRetribuicaoMensal: num(conexo.valorRetribuicaoMensal),
+    vendaBruta: num(conexo.vendaBruta),
+    deducoes: num(conexo.deducoes),
   };
 }
 
 const herdeiros = (pcts: number[]) =>
   pcts.map((percentual, i) => ({ pessoaId: `h${i}`, nome: `Herdeiro ${i}`, percentual }));
 
-const ids = (n: number) => Array.from({ length: n }, (_, i) => String(200 + i));
+const ids = (quantos: number) => Array.from({ length: quantos }, (_, i) => String(200 + i));
 const info = {
   agora: "2026-11-05T12:00:00.000Z",
   nomeOriginal: "Falecido",
@@ -96,14 +96,14 @@ describe("montarRateio — cada herdeiro recebe o seu percentual do D.C.", () =>
       expect(original.dcOriginal).not.toBe(0);
       const pcts = [50, 30, 20];
       const linhas = montarRateio(conexoDe(entrada), herdeiros(pcts), ids(3), info);
-      linhas.forEach((l, i) => {
-        const calc = computeCalculados(entradaDe(entrada, l));
-        const f = pcts[i] / 100;
-        expect(calc.dcOriginal).toBeCloseTo(original.dcOriginal * f, 6);
-        expect(calc.totalPagarReexibicao).toBeCloseTo(original.totalPagarReexibicao * f, 6);
-        expect(calc.totalPagarVenda).toBeCloseTo(original.totalPagarVenda * f, 6);
+      linhas.forEach((linha, i) => {
+        const calc = computeCalculados(entradaDe(entrada, linha));
+        const fator = pcts[i] / 100;
+        expect(calc.dcOriginal).toBeCloseTo(original.dcOriginal * fator, 6);
+        expect(calc.totalPagarReexibicao).toBeCloseTo(original.totalPagarReexibicao * fator, 6);
+        expect(calc.totalPagarVenda).toBeCloseTo(original.totalPagarVenda * fator, 6);
         expect(calc.valorAtualizadoReexibicao + calc.valorAtualizadoVenda).toBeCloseTo(
-          (original.valorAtualizadoReexibicao + original.valorAtualizadoVenda) * f,
+          (original.valorAtualizadoReexibicao + original.valorAtualizadoVenda) * fator,
           6,
         );
       });
@@ -118,7 +118,7 @@ describe("montarRateio — partes exatas", () => {
       _exatos: { totalMediaAplicacaoPeriodo: "1000000.0000000001" },
     } as Conexo;
     const linhas = montarRateio(original, herdeiros([33.3333, 33.3333, 33.3334]), ids(3), info);
-    const partes = linhas.map((l) => String(l.totalMediaAplicacaoPeriodo));
+    const partes = linhas.map((linha) => String(linha.totalMediaAplicacaoPeriodo));
     // 1.000.000,0000000001 × 33,3333% = 333.333,0000000000333 → 333.333; o
     // último fica com a sobra, inclusive a 10ª casa.
     expect(partes).toEqual(["333333", "333333", "333334.0000000001"]);
@@ -128,33 +128,33 @@ describe("montarRateio — partes exatas", () => {
     const original = conexoDe(ENTRADA_BASE);
     const linhas = montarRateio(original, herdeiros([33.3333, 33.3333, 33.3334]), ids(3), info);
     for (const campo of CAMPOS_RATEADOS) {
-      const v = (original as unknown as Record<string, unknown>)[campo];
-      if (typeof v !== "number") continue;
+      const valor = (original as unknown as Record<string, unknown>)[campo];
+      if (typeof valor !== "number") continue;
       const soma = linhas.reduce(
-        (a, l) => a + Number((l as unknown as Record<string, unknown>)[campo]),
+        (total, linha) => total + Number((linha as unknown as Record<string, unknown>)[campo]),
         0,
       );
-      expect(soma).toBeCloseTo(v, 9);
+      expect(soma).toBeCloseTo(valor, 9);
     }
   });
 
   it("participante mantido; herdeiro vira o favorecido da linha; pagamento não copiado", () => {
-    const [l] = montarRateio(conexoDe(ENTRADA_BASE), herdeiros([100]), ids(1), info);
-    expect(l.id).toBe("200");
+    const [linha] = montarRateio(conexoDe(ENTRADA_BASE), herdeiros([100]), ids(1), info);
+    expect(linha.id).toBe("200");
     // 1.4.13: quem morreu continua como Participante; o herdeiro vai para
     // "Contratado e/ou favorecido", só nesta linha (sem mexer no contrato).
-    expect(l.pessoaId).toBe("falecido");
-    expect(l.favorecidoPessoaId).toBe("h0");
-    expect(l.papel).toBe("Personagem");
-    expect(l.complementoDeId).toBe("100");
-    expect(l.motivoComplemento).toContain("Herdeiro 0 (100%)");
-    expect(l.motivoComplemento).toContain("participante Falecido");
+    expect(linha.pessoaId).toBe("falecido");
+    expect(linha.favorecidoPessoaId).toBe("h0");
+    expect(linha.papel).toBe("Personagem");
+    expect(linha.complementoDeId).toBe("100");
+    expect(linha.motivoComplemento).toContain("Herdeiro 0 (100%)");
+    expect(linha.motivoComplemento).toContain("participante Falecido");
     // 1.4.19: a linha do herdeiro nasce "Em aberto", não com a do original.
-    expect(l.situacaoPagamentoId).toBe("sp-em-aberto");
-    expect(l.numeroAP).toBeUndefined();
-    expect(l.valorPago).toBeUndefined();
-    expect(l.customFields).toEqual({ outro: "x" });
-    expect((l as { _exatos?: unknown })._exatos).toBeUndefined();
+    expect(linha.situacaoPagamentoId).toBe("sp-em-aberto");
+    expect(linha.numeroAP).toBeUndefined();
+    expect(linha.valorPago).toBeUndefined();
+    expect(linha.customFields).toEqual({ outro: "x" });
+    expect((linha as { _exatos?: unknown })._exatos).toBeUndefined();
   });
 });
 
@@ -210,7 +210,10 @@ describe("validarRateio", () => {
       ids(3),
       info,
     );
-    const soma = linhas.reduce((a, l) => a + Number(l.totalMediaAplicacaoPeriodo), 0);
+    const soma = linhas.reduce(
+      (total, linha) => total + Number(linha.totalMediaAplicacaoPeriodo),
+      0,
+    );
     expect(soma).toBeCloseTo(Number(original.totalMediaAplicacaoPeriodo), 8);
     expect(linhas[0].motivoComplemento).toContain("(33,3333333333%)");
   });

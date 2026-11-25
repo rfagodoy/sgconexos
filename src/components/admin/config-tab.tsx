@@ -69,7 +69,7 @@ function PasswordField({
         id={id}
         type={show ? "text" : "password"}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(evento) => onChange(evento.target.value)}
         placeholder={placeholder}
         disabled={disabled}
         className="pr-9"
@@ -77,7 +77,7 @@ function PasswordField({
       <button
         type="button"
         tabIndex={-1}
-        onClick={() => setShow((s) => !s)}
+        onClick={() => setShow((anterior) => !anterior)}
         className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
       >
         {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -137,14 +137,14 @@ function ConfigTabInner() {
   }, []);
 
   function validate(): boolean {
-    const e: Record<string, string> = {};
-    if (!host.trim()) e.host = "Host é obrigatório.";
-    if (!smtpUser.trim()) e.smtpUser = "Usuário SMTP é obrigatório.";
-    if (!from.trim()) e.from = "Remetente é obrigatório.";
-    if (!pass && !hasExistingPass) e.pass = "Senha é obrigatória.";
-    if (port < 1 || port > 65535) e.port = "Porta inválida (1-65535).";
-    setErrors(e);
-    return Object.keys(e).length === 0;
+    const novosErros: Record<string, string> = {};
+    if (!host.trim()) novosErros.host = "Host é obrigatório.";
+    if (!smtpUser.trim()) novosErros.smtpUser = "Usuário SMTP é obrigatório.";
+    if (!from.trim()) novosErros.from = "Remetente é obrigatório.";
+    if (!pass && !hasExistingPass) novosErros.pass = "Senha é obrigatória.";
+    if (port < 1 || port > 65535) novosErros.port = "Porta inválida (1-65535).";
+    setErrors(novosErros);
+    return Object.keys(novosErros).length === 0;
   }
 
   async function handleSave() {
@@ -242,7 +242,7 @@ function ConfigTabInner() {
               id="smtp-host"
               placeholder="smtp.empresa.com.br"
               value={host}
-              onChange={(e) => setHost(e.target.value)}
+              onChange={(evento) => setHost(evento.target.value)}
               disabled={!canEdit || saving}
               className={errors.host ? "border-destructive" : ""}
             />
@@ -258,7 +258,7 @@ function ConfigTabInner() {
               min={1}
               max={65535}
               value={port}
-              onChange={(e) => setPort(Number(e.target.value))}
+              onChange={(evento) => setPort(Number(evento.target.value))}
               disabled={!canEdit || saving}
               className={errors.port ? "border-destructive" : ""}
             />
@@ -292,7 +292,7 @@ function ConfigTabInner() {
               id="smtp-user"
               placeholder="sistema@empresa.com.br"
               value={smtpUser}
-              onChange={(e) => setSmtpUser(e.target.value)}
+              onChange={(evento) => setSmtpUser(evento.target.value)}
               disabled={!canEdit || saving}
               className={errors.smtpUser ? "border-destructive" : ""}
             />
@@ -336,7 +336,7 @@ function ConfigTabInner() {
             id="smtp-from"
             placeholder="Sistema Conexos <sistema@empresa.com.br>"
             value={from}
-            onChange={(e) => setFrom(e.target.value)}
+            onChange={(evento) => setFrom(evento.target.value)}
             disabled={!canEdit || saving}
             className={errors.from ? "border-destructive" : ""}
           />
@@ -395,9 +395,9 @@ function ConfigTabInner() {
       {/* Diálogo de teste */}
       <Dialog
         open={testOpen}
-        onOpenChange={(o) => {
-          setTestOpen(o);
-          if (!o) {
+        onOpenChange={(aberto) => {
+          setTestOpen(aberto);
+          if (!aberto) {
             setTestStatus("idle");
             setTestError(null);
           }
@@ -423,7 +423,7 @@ function ConfigTabInner() {
                 id="test-email"
                 type="email"
                 value={testEmail}
-                onChange={(e) => setTestEmail(e.target.value)}
+                onChange={(evento) => setTestEmail(evento.target.value)}
                 placeholder="seu@email.com"
                 disabled={testing}
               />

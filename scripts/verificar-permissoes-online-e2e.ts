@@ -79,7 +79,7 @@ async function entrar(page: Page, login: string) {
   await page.fill("#username", login, { timeout: 60_000 });
   await page.fill("#password", SENHA);
   await page.getByRole("button", { name: "Entrar", exact: true }).click();
-  await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 60_000 });
+  await page.waitForURL((url) => !url.pathname.startsWith("/login"), { timeout: 60_000 });
   // O login ainda dispara um redirecionamento para "/" DEPOIS que a URL muda.
   // Navegar em cima dele faz o Playwright abortar com "interrupted by another
   // navigation" — e de forma intermitente, porque o tempo muda entre o servidor

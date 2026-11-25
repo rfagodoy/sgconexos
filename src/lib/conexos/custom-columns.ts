@@ -155,19 +155,19 @@ let definicoes: Array<Omit<CustomColumn, "visible">> = [];
 export async function recarregarColunasUsuario(): Promise<void> {
   const { listarColunasUsuario } = await import("./colunas-usuario-actions");
   const lista = await listarColunasUsuario();
-  definicoes = lista.map((c) => ({
-    id: c.id,
-    technicalName: c.technicalName,
-    label: c.label,
-    type: c.type as CampoTipo,
-    maxLength: c.maxLength,
-    entidade: c.entidade as EntidadeVinculada,
-    opcoes: c.opcoes,
+  definicoes = lista.map((coluna) => ({
+    id: coluna.id,
+    technicalName: coluna.technicalName,
+    label: coluna.label,
+    type: coluna.type as CampoTipo,
+    maxLength: coluna.maxLength,
+    entidade: coluna.entidade as EntidadeVinculada,
+    opcoes: coluna.opcoes,
     native: false as const,
-    createdAt: c.criadoEm,
-    createdBy: c.criadoPor,
-    updatedAt: c.atualizadoEm,
-    updatedBy: c.atualizadoPor,
+    createdAt: coluna.criadoEm,
+    createdBy: coluna.criadoPor,
+    updatedAt: coluna.atualizadoEm,
+    updatedBy: coluna.atualizadoPor,
   }));
   aplicar();
 }
@@ -197,9 +197,9 @@ export async function recarregarRotulosColunas(): Promise<void> {
 function aplicar() {
   state = {
     ...state,
-    custom: definicoes.map((d) => ({
-      ...d,
-      visible: effectiveVisible(`${CF}${d.technicalName}`, true, state.overrides),
+    custom: definicoes.map((definicao) => ({
+      ...definicao,
+      visible: effectiveVisible(`${CF}${definicao.technicalName}`, true, state.overrides),
     })),
   };
   emit();
@@ -264,12 +264,12 @@ export function useSincronizarColumnsConfig() {
 }
 
 function emit() {
-  for (const l of listeners) l();
+  for (const ouvinte of listeners) ouvinte();
 }
 
-function subscribe(l: () => void) {
-  listeners.add(l);
-  return () => listeners.delete(l);
+function subscribe(ouvinte: () => void) {
+  listeners.add(ouvinte);
+  return () => listeners.delete(ouvinte);
 }
 
 export function useColumnsConfig(): ColumnsConfigState {
@@ -327,7 +327,7 @@ export async function addCustomColumn(
     },
   });
   await recarregarColunasUsuario();
-  return state.custom.find((c) => c.id === criada.id)!;
+  return state.custom.find((coluna) => coluna.id === criada.id)!;
 }
 
 /**
@@ -345,7 +345,7 @@ export async function updateCustomColumn(
   const { visible, ...compartilhado } = patch;
 
   if (visible !== undefined) {
-    const col = state.custom.find((c) => c.id === id);
+    const col = state.custom.find((coluna) => coluna.id === id);
     if (col) setNativeOverride(`${CF}${col.technicalName}`, { visible });
   }
 
@@ -370,15 +370,15 @@ export async function updateCustomColumn(
  */
 export async function removeCustomColumn(id: string): Promise<{ conexosComValor: number }> {
   const { removerColunaUsuario } = await import("./colunas-usuario-actions");
-  const r = await removerColunaUsuario({ data: { id } });
+  const resultado = await removerColunaUsuario({ data: { id } });
   await recarregarColunasUsuario();
-  return { conexosComValor: r.conexosComValor ?? 0 };
+  return { conexosComValor: resultado.conexosComValor ?? 0 };
 }
 
 /** Util para a UI: rótulo efetivo (renomeado para todos > padrão). */
 export function effectiveLabel(id: string, fallback: string, rotulos = state.rotulos): string {
-  const r = rotulos[id]?.trim();
-  return r && r.length > 0 ? r : fallback;
+  const rotulo = rotulos[id]?.trim();
+  return rotulo && rotulo.length > 0 ? rotulo : fallback;
 }
 
 /** Util para a UI: visibilidade efetiva. */
@@ -387,16 +387,16 @@ export function effectiveVisible(
   fallback = true,
   overrides = state.overrides,
 ): boolean {
-  const v = overrides[id]?.visible;
-  return v == null ? fallback : v;
+  const visivel = overrides[id]?.visible;
+  return visivel == null ? fallback : visivel;
 }
 
 /**
  * Mapeia o tipo "de negócio" do campo configurável para o ColumnType da
  * data-table genérica.
  */
-export function tipoToColumnType(t: CampoTipo): "text" | "number" | "money" | "date" | "enum" {
-  switch (t) {
+export function tipoToColumnType(tipo: CampoTipo): "text" | "number" | "money" | "date" | "enum" {
+  switch (tipo) {
     case "numero":
       return "number";
     case "valor":
@@ -415,8 +415,8 @@ export function tipoToColumnType(t: CampoTipo): "text" | "number" | "money" | "d
 }
 
 /** Default razoável de maxLength por tipo, para colunas nativas/customizadas. */
-export function defaultMaxLengthForType(t: CampoTipo): number | undefined {
-  switch (t) {
+export function defaultMaxLengthForType(tipo: CampoTipo): number | undefined {
+  switch (tipo) {
     case "texto":
       return 255;
     case "numero":

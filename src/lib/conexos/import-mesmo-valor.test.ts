@@ -33,9 +33,9 @@ describe("mesmoValorImportado", () => {
   });
 
   it("data: Date do banco contra o texto da planilha", () => {
-    const d = new Date("2009-11-26T00:00:00.000Z");
-    expect(igual("data_inicio_gravacao", d, "2009-11-26", false)).toBe(true);
-    expect(igual("data_inicio_gravacao", d, "2009-11-27", false)).toBe(false);
+    const data = new Date("2009-11-26T00:00:00.000Z");
+    expect(igual("data_inicio_gravacao", data, "2009-11-26", false)).toBe(true);
+    expect(igual("data_inicio_gravacao", data, "2009-11-27", false)).toBe(false);
   });
 
   it("número inteiro e booleano", () => {

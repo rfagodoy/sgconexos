@@ -39,9 +39,9 @@ import { lerDecimal } from "../src/lib/decimal-sql";
 import { escreverWorkbook } from "../src/lib/conexos/export-xlsx";
 
 let falhas = 0;
-const diga = (ok: boolean, o: string, det = "") => {
+const diga = (ok: boolean, texto: string, det = "") => {
   if (!ok) falhas++;
-  console.log(`${ok ? "  ✓" : "  ✗"} ${o}${det ? `  — ${det}` : ""}`);
+  console.log(`${ok ? "  ✓" : "  ✗"} ${texto}${det ? `  — ${det}` : ""}`);
 };
 
 const SUFIXO = Date.now().toString(36);
@@ -66,8 +66,8 @@ async function montar(linhas: Linha[], nome: string): Promise<string> {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Conexos");
   ws.addRow(COLUNAS.map(([id]) => id));
-  ws.addRow(COLUNAS.map(([, r]) => r));
-  for (const l of linhas) ws.addRow(COLUNAS.map(([id]) => l[id] ?? null));
+  ws.addRow(COLUNAS.map(([, rotulo]) => rotulo));
+  for (const linha of linhas) ws.addRow(COLUNAS.map(([id]) => linha[id] ?? null));
   const caminho = join(tmpdir(), `${nome}-${SUFIXO}.xlsx`);
   await writeFile(caminho, Buffer.from(await escreverWorkbook(wb)));
   return caminho;
@@ -85,8 +85,8 @@ async function staging(linhas: Linha[], nome: string): Promise<string> {
     [id, nome],
   );
   cargas.push(id);
-  const r = await lerPlanilhaParaStaging(caminho, id);
-  if (r.erro) throw new Error(r.erro);
+  const leitura = await lerPlanilhaParaStaging(caminho, id);
+  if (leitura.erro) throw new Error(leitura.erro);
   return id;
 }
 
@@ -103,15 +103,15 @@ async function aplicar(id: string) {
 
 /** Variação gravada (fração) e a da grade (percentual), como texto exato. */
 async function variacaoDe(conexoId: string) {
-  const [r] = await query<{ banco: string | null; grade: string | null }>(
+  const [variacao] = await query<{ banco: string | null; grade: string | null }>(
     `select ${lerDecimal("c.variacao")} as banco,
             ${lerDecimal(CONEXO_COLUMNS.variacao.expr)} as grade
        from conexos c where c.id = @p0`,
     [conexoId],
   );
-  return r;
+  return variacao;
 }
-const num = (t: string | null | undefined) => (t == null ? null : Number(t));
+const num = (texto: string | null | undefined) => (texto == null ? null : Number(texto));
 
 const base: Linha = {
   tipoObra: "Novela",
@@ -154,11 +154,19 @@ try {
     [-0.005, -0.5, "-0,5 (negativo)"],
     [null, null, "vazia"],
   ];
-  for (let k = 0; k < esperado.length; k++) {
-    const v = await variacaoDe(ids[k].id);
-    const [fracao, pct, rotulo] = esperado[k];
-    diga(num(v.banco) === fracao, `${rotulo} grava a fração ${fracao}`, String(v.banco));
-    diga(num(v.grade) === pct, `${rotulo} volta à grade/exportação como ${pct}`, String(v.grade));
+  for (let indice = 0; indice < esperado.length; indice++) {
+    const variacao = await variacaoDe(ids[indice].id);
+    const [fracao, pct, rotulo] = esperado[indice];
+    diga(
+      num(variacao.banco) === fracao,
+      `${rotulo} grava a fração ${fracao}`,
+      String(variacao.banco),
+    );
+    diga(
+      num(variacao.grade) === pct,
+      `${rotulo} volta à grade/exportação como ${pct}`,
+      String(variacao.grade),
+    );
   }
 
   // O RF007 usa a fração: Valor atualizado = Total × (1 + 0,0232), e não
@@ -235,22 +243,22 @@ try {
     const novos = (tipo: string) =>
       `select valor from conexos_import_mapa where import_id = '${id}' and tipo = '${tipo}'`;
     await execute(`delete from conexos where id in (${novos("conexoNovo")})`);
-    for (const t of ["elenco_items", "licenciamentos", "reexibicoes"])
-      await execute(`delete from ${t} where produto_id in (${novos("produtoNovo")})`);
+    for (const tabela of ["elenco_items", "licenciamentos", "reexibicoes"])
+      await execute(`delete from ${tabela} where produto_id in (${novos("produtoNovo")})`);
     await execute(`delete from produtos where id in (${novos("produtoNovo")})`);
     await execute(`delete from contrato_partes where contrato_id in (${novos("contratoNovo")})`);
     await execute(`delete from contratos where id in (${novos("contratoNovo")})`);
     await execute(`delete from pessoas where id in (${novos("pessoaNova")})`);
-    for (const t of [
+    for (const tabela of [
       "conexos_import_alteracoes",
       "conexos_import_pendencias",
       "conexos_import_mapa",
       "conexos_import_linhas",
     ])
-      await execute(`delete from ${t} where import_id = @p0`, [id]);
+      await execute(`delete from ${tabela} where import_id = @p0`, [id]);
     await execute(`delete from conexos_import where id = @p0`, [id]);
   }
-  for (const a of arquivos) await unlink(a).catch(() => {});
+  for (const arquivo of arquivos) await unlink(arquivo).catch(() => {});
   await (await getPool()).close();
 }
 

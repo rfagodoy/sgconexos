@@ -294,17 +294,17 @@ export interface AuditSelectRow {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-export function toIso(v: Date | string): string {
-  return v instanceof Date ? v.toISOString() : String(v);
+export function toIso(valor: Date | string): string {
+  return valor instanceof Date ? valor.toISOString() : String(valor);
 }
 
 export function parseCustomFields(
-  v: unknown,
+  valor: unknown,
 ): Record<string, string | number | boolean | null> | undefined {
-  if (v == null || v === "") return undefined;
-  if (typeof v === "object") return v as Record<string, string | number | boolean | null>;
+  if (valor == null || valor === "") return undefined;
+  if (typeof valor === "object") return valor as Record<string, string | number | boolean | null>;
   try {
-    return JSON.parse(v as string) as Record<string, string | number | boolean | null>;
+    return JSON.parse(valor as string) as Record<string, string | number | boolean | null>;
   } catch {
     return undefined;
   }
@@ -419,85 +419,85 @@ export function mapAudit(row: AuditSelectRow): ConexoAudit {
 }
 
 // Converte o conexo validado num objeto de valores camelCase para escrita.
-export function conexoToRow(c: z.infer<typeof conexoSchema>): Record<string, unknown> {
+export function conexoToRow(conexo: z.infer<typeof conexoSchema>): Record<string, unknown> {
   return {
-    id: c.id,
-    produtoId: c.produtoId,
-    contratoId: c.contratoId || null,
-    elencoItemId: c.elencoItemId || null,
-    pessoaId: c.pessoaId || null,
-    funcaoId: c.funcaoId || null,
-    papel: c.papel || null,
-    origem: c.origem,
-    licenciamentoId: c.licenciamentoId ?? null,
-    reexibicaoId: c.reexibicaoId ?? null,
-    criadoEm: new Date(c.criadoEm),
-    bloqueado: c.bloqueado ?? null,
-    complementoDeId: c.complementoDeId ?? null,
-    motivoComplemento: c.motivoComplemento ?? null,
-    dataInicioGravacao: c.dataInicioGravacao ?? null,
-    orcamentoId: c.orcamentoId ?? null,
-    origemDespesaId: c.origemDespesaId ?? null,
-    tipoSolicitacaoId: c.tipoSolicitacaoId ?? null,
-    situacaoPagamentoId: c.situacaoPagamentoId ?? null,
-    indiceReajusteId: c.indiceReajusteId ?? null,
-    empresaContratadaId: c.empresaContratadaId ?? null,
-    favorecidoPessoaId: c.favorecidoPessoaId ?? null,
-    dataBase: c.dataBase ?? null,
-    cnpjCpf: c.cnpjCpf ?? null,
-    numeroAP: c.numeroAP ?? null,
-    dataSolicitacao: c.dataSolicitacao ?? null,
-    dataBaseAtualizacao: c.dataBaseAtualizacao ?? null,
-    territorioExibicaoId: c.territorioExibicaoId ?? null,
-    observacoes: c.observacoes ?? null,
-    formaParticipacao: c.formaParticipacao ?? null,
-    ordem: c.ordem ?? null,
-    baseCalculoTipo: c.baseCalculoTipo ?? null,
-    baseCalculo: c.baseCalculo ?? null,
-    mediaCriacaoDirecao: c.mediaCriacaoDirecao ?? null,
-    percSobreVenda: c.percSobreVenda ?? null,
-    percSobreReexibicao: c.percSobreReexibicao ?? null,
-    percSobreReexibicaoParcial: c.percSobreReexibicaoParcial ?? null,
-    percCalculado: c.percCalculado ?? null,
-    mediaUltimas12: c.mediaUltimas12 ?? null,
-    valorRetribuicaoMensal: c.valorRetribuicaoMensal ?? null,
-    totalPagoAplicacao: c.totalPagoAplicacao ?? null,
-    totalPagoAplicacaoElenco: c.totalPagoAplicacaoElenco ?? null,
-    vendaBruta: c.vendaBruta ?? null,
-    taxaConversao: c.taxaConversao ?? null,
-    deducoes: c.deducoes ?? null,
-    capitulosReexibidos: c.capitulosReexibidos ?? null,
-    totalMediaAplicacaoPeriodo: c.totalMediaAplicacaoPeriodo ?? null,
-    aplicacaoInicio: c.aplicacaoInicio ?? null,
-    aplicacaoTermino: c.aplicacaoTermino ?? null,
-    totalPagarReexibicao: c.totalPagarReexibicao ?? null,
-    totalPagarVenda: c.totalPagarVenda ?? null,
-    valorPagarReexibicaoDirCriacao: c.valorPagarReexibicaoDirCriacao ?? null,
-    valorPagarReexibicaoElenco: c.valorPagarReexibicaoElenco ?? null,
-    valorPagarVendaDirCriacao: c.valorPagarVendaDirCriacao ?? null,
-    valorPagarVendaElenco: c.valorPagarVendaElenco ?? null,
-    valorPago: c.valorPago ?? null,
-    valorAtualizadoReexibicao: c.valorAtualizadoReexibicao ?? null,
-    valorAtualizadoReexibicaoMesCorrente: c.valorAtualizadoReexibicaoMesCorrente ?? null,
-    valorAtualizadoVenda: c.valorAtualizadoVenda ?? null,
-    valorVariacaoReexibicao: c.valorVariacaoReexibicao ?? null,
-    valorVariacaoVenda: c.valorVariacaoVenda ?? null,
-    variacao: c.variacao ?? null,
-    dcBruto: c.dcBruto ?? null,
-    dcAbertoAte: c.dcAbertoAte ?? null,
-    dcAberto: c.dcAberto ?? null,
-    dcPagos: c.dcPagos ?? null,
-    customFields: c.customFields ?? null,
+    id: conexo.id,
+    produtoId: conexo.produtoId,
+    contratoId: conexo.contratoId || null,
+    elencoItemId: conexo.elencoItemId || null,
+    pessoaId: conexo.pessoaId || null,
+    funcaoId: conexo.funcaoId || null,
+    papel: conexo.papel || null,
+    origem: conexo.origem,
+    licenciamentoId: conexo.licenciamentoId ?? null,
+    reexibicaoId: conexo.reexibicaoId ?? null,
+    criadoEm: new Date(conexo.criadoEm),
+    bloqueado: conexo.bloqueado ?? null,
+    complementoDeId: conexo.complementoDeId ?? null,
+    motivoComplemento: conexo.motivoComplemento ?? null,
+    dataInicioGravacao: conexo.dataInicioGravacao ?? null,
+    orcamentoId: conexo.orcamentoId ?? null,
+    origemDespesaId: conexo.origemDespesaId ?? null,
+    tipoSolicitacaoId: conexo.tipoSolicitacaoId ?? null,
+    situacaoPagamentoId: conexo.situacaoPagamentoId ?? null,
+    indiceReajusteId: conexo.indiceReajusteId ?? null,
+    empresaContratadaId: conexo.empresaContratadaId ?? null,
+    favorecidoPessoaId: conexo.favorecidoPessoaId ?? null,
+    dataBase: conexo.dataBase ?? null,
+    cnpjCpf: conexo.cnpjCpf ?? null,
+    numeroAP: conexo.numeroAP ?? null,
+    dataSolicitacao: conexo.dataSolicitacao ?? null,
+    dataBaseAtualizacao: conexo.dataBaseAtualizacao ?? null,
+    territorioExibicaoId: conexo.territorioExibicaoId ?? null,
+    observacoes: conexo.observacoes ?? null,
+    formaParticipacao: conexo.formaParticipacao ?? null,
+    ordem: conexo.ordem ?? null,
+    baseCalculoTipo: conexo.baseCalculoTipo ?? null,
+    baseCalculo: conexo.baseCalculo ?? null,
+    mediaCriacaoDirecao: conexo.mediaCriacaoDirecao ?? null,
+    percSobreVenda: conexo.percSobreVenda ?? null,
+    percSobreReexibicao: conexo.percSobreReexibicao ?? null,
+    percSobreReexibicaoParcial: conexo.percSobreReexibicaoParcial ?? null,
+    percCalculado: conexo.percCalculado ?? null,
+    mediaUltimas12: conexo.mediaUltimas12 ?? null,
+    valorRetribuicaoMensal: conexo.valorRetribuicaoMensal ?? null,
+    totalPagoAplicacao: conexo.totalPagoAplicacao ?? null,
+    totalPagoAplicacaoElenco: conexo.totalPagoAplicacaoElenco ?? null,
+    vendaBruta: conexo.vendaBruta ?? null,
+    taxaConversao: conexo.taxaConversao ?? null,
+    deducoes: conexo.deducoes ?? null,
+    capitulosReexibidos: conexo.capitulosReexibidos ?? null,
+    totalMediaAplicacaoPeriodo: conexo.totalMediaAplicacaoPeriodo ?? null,
+    aplicacaoInicio: conexo.aplicacaoInicio ?? null,
+    aplicacaoTermino: conexo.aplicacaoTermino ?? null,
+    totalPagarReexibicao: conexo.totalPagarReexibicao ?? null,
+    totalPagarVenda: conexo.totalPagarVenda ?? null,
+    valorPagarReexibicaoDirCriacao: conexo.valorPagarReexibicaoDirCriacao ?? null,
+    valorPagarReexibicaoElenco: conexo.valorPagarReexibicaoElenco ?? null,
+    valorPagarVendaDirCriacao: conexo.valorPagarVendaDirCriacao ?? null,
+    valorPagarVendaElenco: conexo.valorPagarVendaElenco ?? null,
+    valorPago: conexo.valorPago ?? null,
+    valorAtualizadoReexibicao: conexo.valorAtualizadoReexibicao ?? null,
+    valorAtualizadoReexibicaoMesCorrente: conexo.valorAtualizadoReexibicaoMesCorrente ?? null,
+    valorAtualizadoVenda: conexo.valorAtualizadoVenda ?? null,
+    valorVariacaoReexibicao: conexo.valorVariacaoReexibicao ?? null,
+    valorVariacaoVenda: conexo.valorVariacaoVenda ?? null,
+    variacao: conexo.variacao ?? null,
+    dcBruto: conexo.dcBruto ?? null,
+    dcAbertoAte: conexo.dcAbertoAte ?? null,
+    dcAberto: conexo.dcAberto ?? null,
+    dcPagos: conexo.dcPagos ?? null,
+    customFields: conexo.customFields ?? null,
   };
 }
 
 // Valor de bind para uma coluna: custom_fields vai como JSON serializado.
 export function conexoBindValue(camel: string, row: Record<string, unknown>): unknown {
-  const v = row[camel];
-  if (camel === "customFields") return v == null ? null : JSON.stringify(v);
+  const valor = row[camel];
+  if (camel === "customFields") return valor == null ? null : JSON.stringify(valor);
   if (CONEXO_FLOAT_DB.has(CONEXO_DB_BY_CAMEL[camel] ?? ""))
-    return paramDecimal(v, CONEXO_DB_BY_CAMEL[camel]);
-  return v ?? null;
+    return paramDecimal(valor, CONEXO_DB_BY_CAMEL[camel]);
+  return valor ?? null;
 }
 
 // Linha no formato do bulk copy: chaveada pela coluna física (snake_case).
@@ -524,29 +524,31 @@ export function conexoToBulkRow(row: Record<string, unknown>): Record<string, un
  */
 function dataDoRegistro(enviada: string): Date {
   const agora = Date.now();
-  const t = new Date(enviada).getTime();
-  return Number.isFinite(t) && Math.abs(t - agora) <= 5 * 60_000 ? new Date(t) : new Date(agora);
+  const instante = new Date(enviada).getTime();
+  return Number.isFinite(instante) && Math.abs(instante - agora) <= 5 * 60_000
+    ? new Date(instante)
+    : new Date(agora);
 }
 
 export function auditToRow(
-  a: z.infer<typeof auditSchema>,
+  auditoria: z.infer<typeof auditSchema>,
   sessao: Sessao,
 ): Record<string, unknown> {
   return {
-    id: a.id,
-    produtoId: a.produtoId,
-    origem: a.origem,
-    quantidade: a.quantidade,
-    detalhes: a.detalhes ?? null,
-    criadoEm: dataDoRegistro(a.criadoEm),
+    id: auditoria.id,
+    produtoId: auditoria.produtoId,
+    origem: auditoria.origem,
+    quantidade: auditoria.quantidade,
+    detalhes: auditoria.detalhes ?? null,
+    criadoEm: dataDoRegistro(auditoria.criadoEm),
     usuario: sessao.login,
     usuarioNome: sessao.nome || sessao.login,
-    tipo: a.tipo ?? null,
-    arquivoNome: a.arquivoNome ?? null,
-    arquivoTamanho: a.arquivoTamanho ?? null,
-    arquivoHash: a.arquivoHash ?? null,
-    erros: a.erros ?? null,
-    avisos: a.avisos ?? null,
+    tipo: auditoria.tipo ?? null,
+    arquivoNome: auditoria.arquivoNome ?? null,
+    arquivoTamanho: auditoria.arquivoTamanho ?? null,
+    arquivoHash: auditoria.arquivoHash ?? null,
+    erros: auditoria.erros ?? null,
+    avisos: auditoria.avisos ?? null,
   };
 }
 
@@ -566,7 +568,7 @@ export function buildConexoUpsert(row: Record<string, unknown>): {
 } {
   const bag = new ParamBag();
   const pId = bag.add(conexoBindValue("id", row));
-  const updatable = CONEXO_COLS.filter(([c]) => c !== "id" && c !== "criadoEm");
+  const updatable = CONEXO_COLS.filter(([coluna]) => coluna !== "id" && coluna !== "criadoEm");
   const ph = updatable.map(([camel]) => bag.add(conexoBindValue(camel, row)));
   const pCriado = bag.add(conexoBindValue("criadoEm", row));
   const setClause = updatable
@@ -595,7 +597,8 @@ export async function insertConexosChunked(
     const bag = new ParamBag();
     const valuesSql = chunk
       .map(
-        (r) => `(${CONEXO_COLS.map(([camel]) => bag.add(conexoBindValue(camel, r))).join(", ")})`,
+        (linha) =>
+          `(${CONEXO_COLS.map(([camel]) => bag.add(conexoBindValue(camel, linha))).join(", ")})`,
       )
       .join(", ");
     await exec(`insert into conexos (${cols.join(", ")}) values ${valuesSql}`, bag.params);
@@ -613,7 +616,7 @@ export async function insertAuditIgnore(
   for (const chunk of chunks(rows, AUDIT_INSERT_CHUNK)) {
     const bag = new ParamBag();
     const valuesSql = chunk
-      .map((r) => `(${AUDIT_COLS.map(([camel]) => bag.add(r[camel] ?? null)).join(", ")})`)
+      .map((linha) => `(${AUDIT_COLS.map(([camel]) => bag.add(linha[camel] ?? null)).join(", ")})`)
       .join(", ");
     const text =
       `insert into conexos_audit (${cols.join(", ")}) ` +
@@ -682,8 +685,8 @@ export function resolveCols(cols?: readonly string[]): string[] {
  * numérica.
  */
 export const ehNumerica = (id: string) => {
-  const t = CONEXO_COLUMNS[id]?.type;
-  return t === "money" || t === "number" || t === "percent";
+  const tipo = CONEXO_COLUMNS[id]?.type;
+  return tipo === "money" || tipo === "number" || tipo === "percent";
 };
 
 export function selectListFor(colIds: readonly string[]): string {
@@ -751,9 +754,9 @@ export function ordemSoDaBase(
   customColTypes?: Record<string, ColType>,
 ): string | null {
   if (!sort?.id) return ORDEM_PADRAO;
-  const r = resolveColMeta(sort.id, customColTypes?.[sort.id]);
-  if (!r || r.kind !== "native" || r.meta.needs?.length) return null;
-  const expr = r.meta.sortExpr ?? r.meta.expr;
+  const resolvida = resolveColMeta(sort.id, customColTypes?.[sort.id]);
+  if (!resolvida || resolvida.kind !== "native" || resolvida.meta.needs?.length) return null;
+  const expr = resolvida.meta.sortExpr ?? resolvida.meta.expr;
   // Apenas coluna crua de `conexos` (`c.algo`) — nada de função ou outro alias.
   if (!/^c\.[A-Za-z0-9_]+$/.test(expr)) return null;
   const dir = sort.dir === "desc" ? "desc" : "asc";
@@ -761,7 +764,7 @@ export function ordemSoDaBase(
   return `order by case when ${expr} is null then 1 else 0 end, ${expr} ${dir}, c.id`;
 }
 
-export const ORIGEM_LABEL = (o: OrigemConexo) => (o === "VENDA" ? "Venda" : "Reexibição");
+export const ORIGEM_LABEL = (origem: OrigemConexo) => (origem === "VENDA" ? "Venda" : "Reexibição");
 
 export function mapPageRow(row: Record<string, unknown>, colIds: readonly string[]): ConexoRow {
   const origem = row._origem as OrigemConexo;
@@ -789,13 +792,13 @@ export function mapPageRow(row: Record<string, unknown>, colIds: readonly string
   };
   for (const colId of colIds) {
     const meta = CONEXO_COLUMNS[colId];
-    const v = row[colId];
+    const valor = row[colId];
     const numericOrDate =
       meta.type === "number" ||
       meta.type === "money" ||
       meta.type === "percent" ||
       meta.type === "date";
-    out[colId] = v ?? (numericOrDate ? null : "");
+    out[colId] = valor ?? (numericOrDate ? null : "");
   }
   return out as unknown as ConexoRow;
 }
@@ -805,17 +808,18 @@ export function colExprFor(
   colId: string,
   customColTypes?: Record<string, ColType>,
 ): { sql: string; type: ColType } | null {
-  const r = resolveColMeta(colId, customColTypes?.[colId]);
-  if (!r) return null;
-  if (r.kind === "native") return { sql: r.meta.expr, type: r.meta.type };
+  const resolvida = resolveColMeta(colId, customColTypes?.[colId]);
+  if (!resolvida) return null;
+  if (resolvida.kind === "native") return { sql: resolvida.meta.expr, type: resolvida.meta.type };
   // Custom field: nome técnico validado por whitelist (JSON path precisa ser
   // literal no SQL Server 2016). Nome fora do padrão não é coluna válida —
   // devolve `null` para o chamador descartar (e não vira alias no SELECT).
-  const safe = /^[A-Za-z0-9_]+$/.test(r.name) ? r.name : null;
+  const safe = /^[A-Za-z0-9_]+$/.test(resolvida.name) ? resolvida.name : null;
   if (!safe) return null;
   const base = `JSON_VALUE(c.custom_fields, '$.${safe}')`;
-  const numeric = r.type === "number" || r.type === "money" || r.type === "percent";
-  return { sql: numeric ? `TRY_CAST(${base} AS FLOAT)` : base, type: r.type };
+  const numeric =
+    resolvida.type === "number" || resolvida.type === "money" || resolvida.type === "percent";
+  return { sql: numeric ? `TRY_CAST(${base} AS FLOAT)` : base, type: resolvida.type };
 }
 
 // ─── Totalizadores por coluna ────────────────────────────────────────────────
@@ -825,7 +829,7 @@ export function colExprFor(
 // servidor recusa em silêncio — a coluna simplesmente não apareceria no rodapé.
 
 /** Tipos textuais: "vazio" inclui a string em branco, não só o NULL. */
-export const EH_TEXTO = (t: ColType) => t === "text" || t === "enum";
+export const EH_TEXTO = (tipo: ColType) => tipo === "text" || tipo === "enum";
 
 export function agregadoCabe(ag: Agregado, tipo: ColType): boolean {
   if (ag === "preenchidos" || ag === "vazios") return true;
@@ -844,19 +848,19 @@ export function agregadoCabe(ag: Agregado, tipo: ColType): boolean {
  * coluna está preenchida onde a tela mostra vazio.
  */
 export function sqlDoAgregado(ag: Agregado, ce: { sql: string; type: ColType }): string {
-  const e = ce.sql;
+  const expr = ce.sql;
   const temValor = EH_TEXTO(ce.type)
-    ? `${e} is not null and ltrim(rtrim(${e})) <> ''`
-    : `${e} is not null`;
+    ? `${expr} is not null and ltrim(rtrim(${expr})) <> ''`
+    : `${expr} is not null`;
   switch (ag) {
     case "soma":
-      return `coalesce(sum(${e}), 0)`;
+      return `coalesce(sum(${expr}), 0)`;
     case "media":
-      return `avg(${e})`;
+      return `avg(${expr})`;
     case "min":
-      return `min(${e})`;
+      return `min(${expr})`;
     case "max":
-      return `max(${e})`;
+      return `max(${expr})`;
     case "preenchidos":
       return `sum(case when ${temValor} then 1 else 0 end)`;
     case "vazios":
@@ -871,10 +875,10 @@ export const totalEmTexto = (id: string, ag: Agregado) =>
   (ag === "soma" || ag === "media" || ag === "min" || ag === "max");
 
 /** Devolve o valor como veio (texto de data ou número), nunca `undefined`. */
-export function mantemTipo(v: unknown): number | string {
-  if (typeof v === "number") return v;
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
-  return v == null ? "" : String(v);
+export function mantemTipo(valor: unknown): number | string {
+  if (typeof valor === "number") return valor;
+  if (valor instanceof Date) return valor.toISOString().slice(0, 10);
+  return valor == null ? "" : String(valor);
 }
 
 // A busca lê a COLUNA MATERIALIZADA (ver migration 006). A lista de origem
@@ -889,14 +893,14 @@ export function buildWhere(
   customColTypes?: Record<string, ColType>,
 ): string | undefined {
   const conds: string[] = [];
-  const q = (search ?? "").trim();
-  if (q) {
-    const p = bag.add(`%${escapeLike(q.toLowerCase())}%`);
+  const busca = (search ?? "").trim();
+  if (busca) {
+    const padrao = bag.add(`%${escapeLike(busca.toLowerCase())}%`);
     // Antes: OR de oito `like` sobre tabelas juntadas — 19s em 200 mil linhas,
     // não por uma coluna cara (isoladas somam ~4,3s), mas porque o OR impedia
     // índice e explodia o plano. Agora é um LIKE sobre uma coluna estreita da
     // própria `conexos`, coberta por `ix_conexos_busca`.
-    conds.push(`c.${COLUNA_BUSCA} like ${p} escape '\\'`);
+    conds.push(`c.${COLUNA_BUSCA} like ${padrao} escape '\\'`);
   }
   for (const [colId, fv] of Object.entries(filters ?? {})) {
     if (!fv) continue;
@@ -914,11 +918,11 @@ export function buildOrder(
   customColTypes?: Record<string, ColType>,
 ): string {
   if (sort?.id) {
-    const r = resolveColMeta(sort.id, customColTypes?.[sort.id]);
-    if (r) {
+    const resolvida = resolveColMeta(sort.id, customColTypes?.[sort.id]);
+    if (resolvida) {
       const expr =
-        r.kind === "native"
-          ? (r.meta.sortExpr ?? r.meta.expr)
+        resolvida.kind === "native"
+          ? (resolvida.meta.sortExpr ?? resolvida.meta.expr)
           : colExprFor(sort.id, customColTypes)?.sql;
       if (expr) return ordemDaColuna(expr, sort.dir);
     }
@@ -962,8 +966,8 @@ export async function lerConexoCompleto(id: string): Promise<Conexo | null> {
   const conexo = mapConexo(row);
   const exatos: Record<string, string> = {};
   for (const [camel] of CONEXO_COLS_DECIMAL) {
-    const v = row[`_x_${camel}`];
-    if (typeof v === "string") exatos[camel] = decimalDoBanco(v) ?? v;
+    const valor = row[`_x_${camel}`];
+    if (typeof valor === "string") exatos[camel] = decimalDoBanco(valor) ?? valor;
   }
   return { ...conexo, _exatos: exatos };
 }
@@ -1019,15 +1023,15 @@ export async function gravarCamposConexo(
   }
   const bag = new ParamBag();
   const sets: string[] = [];
-  for (const [k, v] of Object.entries(data.patch)) {
-    if (k === "id" || v === undefined) continue;
-    const db = CONEXO_DB_BY_CAMEL[k];
+  for (const [chave, valor] of Object.entries(data.patch)) {
+    if (chave === "id" || valor === undefined) continue;
+    const db = CONEXO_DB_BY_CAMEL[chave];
     if (!db) continue;
     if (CONEXO_FLOAT_DB.has(db)) {
-      sets.push(atribuirDecimal(db, bag.add(paramDecimal(v, db)), v));
+      sets.push(atribuirDecimal(db, bag.add(paramDecimal(valor, db)), valor));
       continue;
     }
-    const val = k === "customFields" ? (v == null ? null : JSON.stringify(v)) : v;
+    const val = chave === "customFields" ? (valor == null ? null : JSON.stringify(valor)) : valor;
     sets.push(`${db} = ${bag.add(val)}`);
   }
   if (!sets.length) return { versao: data.versao ?? null };

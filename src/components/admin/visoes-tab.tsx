@@ -46,15 +46,15 @@ export function VisoesTab() {
     reload();
   }, [reload]);
 
-  async function alternarPadrao(v: VisaoSistema, padrao: boolean) {
+  async function alternarPadrao(visao: VisaoSistema, padrao: boolean) {
     setSalvando(true);
     try {
       const { definirVisaoPadrao } = await import("@/lib/admin/visoes-actions");
-      await definirVisaoPadrao({ data: { id: v.id, padrao } });
+      await definirVisaoPadrao({ data: { id: visao.id, padrao } });
       toast.success(
         padrao
-          ? `"${v.nome}" passa a abrir para quem ainda não escolheu uma visão.`
-          : `"${v.nome}" deixou de ser a visão inicial.`,
+          ? `"${visao.nome}" passa a abrir para quem ainda não escolheu uma visão.`
+          : `"${visao.nome}" deixou de ser a visão inicial.`,
       );
       await reload();
     } catch (err) {
@@ -77,9 +77,9 @@ export function VisoesTab() {
     }
   }
 
-  function contarColunas(v: VisaoSistema) {
-    const total = Object.keys(v.visibleCols).length;
-    const visiveis = Object.values(v.visibleCols).filter(Boolean).length;
+  function contarColunas(visao: VisaoSistema) {
+    const total = Object.keys(visao.visibleCols).length;
+    const visiveis = Object.values(visao.visibleCols).filter(Boolean).length;
     return total === 0 ? "todas as colunas" : `${visiveis} de ${total} colunas`;
   }
 
@@ -108,12 +108,12 @@ export function VisoesTab() {
             </p>
           ) : (
             <ul className="divide-y divide-border rounded-md border">
-              {visoes.map((v) => (
-                <li key={v.id} className="flex items-center gap-3 px-3 py-2.5">
+              {visoes.map((visao) => (
+                <li key={visao.id} className="flex items-center gap-3 px-3 py-2.5">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="truncate text-sm font-medium">{v.nome}</span>
-                      {v.padrao && (
+                      <span className="truncate text-sm font-medium">{visao.nome}</span>
+                      {visao.padrao && (
                         <Badge
                           variant="secondary"
                           className="gap-1 text-xs text-emerald-700 bg-emerald-50 border-emerald-200"
@@ -123,12 +123,12 @@ export function VisoesTab() {
                       )}
                     </div>
                     <p className="mt-0.5 text-xs text-muted-foreground">
-                      {contarColunas(v)}
-                      {Object.keys(v.filters).length > 0 &&
-                        ` · ${Object.keys(v.filters).length} filtro(s)`}
-                      {(v.criadoPorNome || v.criadoPor) &&
-                        ` · criada por ${v.criadoPorNome ?? v.criadoPor}`}
-                      {v.atualizadoPor && ` · atualizada por ${v.atualizadoPor}`}
+                      {contarColunas(visao)}
+                      {Object.keys(visao.filters).length > 0 &&
+                        ` · ${Object.keys(visao.filters).length} filtro(s)`}
+                      {(visao.criadoPorNome || visao.criadoPor) &&
+                        ` · criada por ${visao.criadoPorNome ?? visao.criadoPor}`}
+                      {visao.atualizadoPor && ` · atualizada por ${visao.atualizadoPor}`}
                     </p>
                   </div>
 
@@ -137,9 +137,9 @@ export function VisoesTab() {
                       <TooltipTrigger asChild>
                         <div className="flex items-center gap-2">
                           <Switch
-                            checked={v.padrao}
+                            checked={visao.padrao}
                             disabled={salvando}
-                            onCheckedChange={(c) => alternarPadrao(v, c)}
+                            onCheckedChange={(marcado) => alternarPadrao(visao, marcado)}
                             aria-label="Usar como visão inicial"
                           />
                         </div>
@@ -154,7 +154,7 @@ export function VisoesTab() {
                           variant="ghost"
                           size="icon"
                           className="h-7 w-7 text-destructive hover:text-destructive"
-                          onClick={() => setRemovendo(v)}
+                          onClick={() => setRemovendo(visao)}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>
@@ -169,7 +169,7 @@ export function VisoesTab() {
         </CardContent>
       </Card>
 
-      <AlertDialog open={!!removendo} onOpenChange={(o) => !o && setRemovendo(undefined)}>
+      <AlertDialog open={!!removendo} onOpenChange={(aberto) => !aberto && setRemovendo(undefined)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Apagar a visão?</AlertDialogTitle>

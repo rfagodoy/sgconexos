@@ -20,10 +20,10 @@ let iniciado = false;
 export function atenderRecalculoPendente(): void {
   if (iniciado) return;
   iniciado = true;
-  void atender().catch(async (e) => {
+  void atender().catch(async (erro) => {
     // Será tentado de novo no próximo início do serviço.
     const { registrarErro } = await import("@/lib/log");
-    await registrarErro("Recálculo pendente", e);
+    await registrarErro("Recálculo pendente", erro);
   });
 }
 
@@ -37,11 +37,11 @@ async function atender(): Promise<void> {
   const pedidos = await query<{ motivo: string }>(`select motivo from recalculos_pendentes`);
   if (!pedidos.length) return;
 
-  const motivos = pedidos.map((p) => p.motivo);
+  const motivos = pedidos.map((pedido) => pedido.motivo);
   informar("recalculo_pendente.inicio", { motivos });
-  const t = Date.now();
+  const inicio = Date.now();
   const escritas = await recalcularConexos({ tipo: "todos" });
-  informar("recalculo_pendente.fim", { conexos: escritas, segundos: (Date.now() - t) / 1000 });
+  informar("recalculo_pendente.fim", { conexos: escritas, segundos: (Date.now() - inicio) / 1000 });
 
   // Apaga só o que foi atendido: um pedido que entrou durante o recálculo fica
   // para o próximo início.

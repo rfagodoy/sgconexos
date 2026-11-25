@@ -20,8 +20,8 @@ const importId = `imp-teste-${Date.now().toString(36)}`;
 
 let pico = 0;
 const amostra = setInterval(() => {
-  const m = process.memoryUsage();
-  pico = Math.max(pico, m.heapUsed + m.external);
+  const memoria = process.memoryUsage();
+  pico = Math.max(pico, memoria.heapUsed + memoria.external);
 }, 100);
 
 await execute(`insert into conexos_import (id, arquivo_nome, status) values (@p0, @p1, 'LENDO')`, [
@@ -30,14 +30,14 @@ await execute(`insert into conexos_import (id, arquivo_nome, status) values (@p0
 ]);
 
 const t0 = Date.now();
-const r = await lerPlanilhaParaStaging(arquivo, importId);
+const resultado = await lerPlanilhaParaStaging(arquivo, importId);
 const seg = (Date.now() - t0) / 1000;
 clearInterval(amostra);
-const m = process.memoryUsage();
-pico = Math.max(pico, m.heapUsed + m.external);
+const memoria = process.memoryUsage();
+pico = Math.max(pico, memoria.heapUsed + memoria.external);
 
-if (r.erro) {
-  console.log(`ERRO: ${r.erro}`);
+if (resultado.erro) {
+  console.log(`ERRO: ${resultado.erro}`);
 } else {
   const [{ n }] = await query<{ n: number }>(
     `select count(*) as n from conexos_import_linhas where import_id = @p0`,
@@ -51,12 +51,12 @@ if (r.erro) {
   console.log(
     [
       arquivo.split(/[\\/]/).pop(),
-      `${r.totalLinhas.toLocaleString("pt-BR")} linhas lidas`,
+      `${resultado.totalLinhas.toLocaleString("pt-BR")} linhas lidas`,
       `${Number(n).toLocaleString("pt-BR")} gravadas`,
       `${seg.toFixed(1)}s`,
       `pico ${(pico / 1024 / 1024).toFixed(0)} MB`,
       `staging ${mb} MB`,
-      `${r.campos.filter(Boolean).length} colunas`,
+      `${resultado.campos.filter(Boolean).length} colunas`,
     ].join("\t"),
   );
 
@@ -66,7 +66,7 @@ if (r.erro) {
   const bytes = JSON.stringify(resumo).length;
   console.log(
     `\nResumo em ${((Date.now() - tR) / 1000).toFixed(1)}s ` +
-      `(payload ${(bytes / 1024).toFixed(1)} KB — contra ~${((2.29 * r.totalLinhas) / 1024).toFixed(0)} MB do caminho antigo):`,
+      `(payload ${(bytes / 1024).toFixed(1)} KB — contra ~${((2.29 * resultado.totalLinhas) / 1024).toFixed(0)} MB do caminho antigo):`,
   );
   console.log(`  inclusões ............ ${resumo.inclusoes.toLocaleString("pt-BR")}`);
   console.log(`  atualizações ......... ${resumo.atualizacoes.toLocaleString("pt-BR")}`);

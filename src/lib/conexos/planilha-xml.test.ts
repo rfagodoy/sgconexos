@@ -40,13 +40,13 @@ describe("XML das linhas da planilha (1.4.27)", () => {
     '</sheetData><sheetProtection sheet="1"/><autoFilter ref="A2:B4"/></worksheet>';
 
   it("separa a aba da amostra em cabeça, estilos e cauda", () => {
-    const p = partesDaAba(ABA, 2);
-    expect(p.cabeca).not.toContain("<dimension");
-    expect(p.cabeca.endsWith('<c r="B2" s="1" t="s"><v>3</v></c></row>')).toBe(true);
-    expect(p.cabeca).toContain("<sheetData>");
-    expect(p.atributosDaLinha).toBe('ht="18" customHeight="1"');
-    expect(p.estilos).toEqual(["2", "3"]);
-    expect(p.cauda(167914)).toBe(
+    const partes = partesDaAba(ABA, 2);
+    expect(partes.cabeca).not.toContain("<dimension");
+    expect(partes.cabeca.endsWith('<c r="B2" s="1" t="s"><v>3</v></c></row>')).toBe(true);
+    expect(partes.cabeca).toContain("<sheetData>");
+    expect(partes.atributosDaLinha).toBe('ht="18" customHeight="1"');
+    expect(partes.estilos).toEqual(["2", "3"]);
+    expect(partes.cauda(167914)).toBe(
       '</sheetData><sheetProtection sheet="1"/><autoFilter ref="A2:B167914"/></worksheet>',
     );
   });

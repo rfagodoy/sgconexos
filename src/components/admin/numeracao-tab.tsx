@@ -29,7 +29,7 @@ import type { DiagnosticoNumeracao, FaixaAusente } from "@/lib/conexos/numeracao
 export function NumeracaoTab() {
   const { has } = usePermissions();
   const podeAgir = has("administracao.configuracoes");
-  const [d, setD] = useState<DiagnosticoNumeracao | null>(null);
+  const [diagnostico, setDiagnostico] = useState<DiagnosticoNumeracao | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const [confirmarRealinhar, setConfirmarRealinhar] = useState(false);
@@ -42,9 +42,9 @@ export function NumeracaoTab() {
     setErro(null);
     try {
       const { obterNumeracao } = await import("@/lib/conexos/numeracao-actions");
-      setD(await obterNumeracao());
-    } catch (e) {
-      setErro(e instanceof Error ? e.message : "Não foi possível ler a numeração.");
+      setDiagnostico(await obterNumeracao());
+    } catch (falha) {
+      setErro(falha instanceof Error ? falha.message : "Não foi possível ler a numeração.");
     } finally {
       setCarregando(false);
     }
@@ -58,13 +58,13 @@ export function NumeracaoTab() {
     setAgindo(true);
     try {
       const { realinharNumeracao } = await import("@/lib/conexos/numeracao-actions");
-      const r = await realinharNumeracao();
+      const resultado = await realinharNumeracao();
       toast.success(
-        `Contador realinhado: o próximo número é ${fmt(r.para)}. Nenhum ID existente mudou.`,
+        `Contador realinhado: o próximo número é ${fmt(resultado.para)}. Nenhum ID existente mudou.`,
       );
       await carregar();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Não foi possível realinhar.");
+    } catch (falha) {
+      toast.error(falha instanceof Error ? falha.message : "Não foi possível realinhar.");
     } finally {
       setAgindo(false);
       setConfirmarRealinhar(false);
@@ -80,15 +80,15 @@ export function NumeracaoTab() {
       toast.success("Numeração reiniciada. A próxima importação sem ID começa em 1.");
       setTextoReiniciar("");
       await carregar();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Não foi possível reiniciar.");
+    } catch (falha) {
+      toast.error(falha instanceof Error ? falha.message : "Não foi possível reiniciar.");
     } finally {
       setAgindo(false);
       setConfirmarReiniciar(false);
     }
   }
 
-  const estado = d ? estadoGeral(d) : null;
+  const estado = diagnostico ? estadoGeral(diagnostico) : null;
 
   return (
     <Card>
@@ -115,9 +115,11 @@ export function NumeracaoTab() {
             {erro}
           </div>
         )}
-        {!d && carregando && <div className="text-sm text-muted-foreground">Carregando…</div>}
+        {!diagnostico && carregando && (
+          <div className="text-sm text-muted-foreground">Carregando…</div>
+        )}
 
-        {d && estado && (
+        {diagnostico && estado && (
           <>
             <div
               className={cn(
@@ -142,28 +144,31 @@ export function NumeracaoTab() {
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <Quadro
                 rotulo="Conexos cadastrados"
-                valor={fmt(d.conexos)}
+                valor={fmt(diagnostico.conexos)}
                 nota={
-                  d.menorId !== null && d.maiorId !== null
-                    ? `IDs de ${fmt(d.menorId)} a ${fmt(d.maiorId)}`
+                  diagnostico.menorId !== null && diagnostico.maiorId !== null
+                    ? `IDs de ${fmt(diagnostico.menorId)} a ${fmt(diagnostico.maiorId)}`
                     : "nenhum"
                 }
               />
-              <Quadro rotulo="Maior ID em uso" valor={d.maiorId === null ? "—" : fmt(d.maiorId)} />
+              <Quadro
+                rotulo="Maior ID em uso"
+                valor={diagnostico.maiorId === null ? "—" : fmt(diagnostico.maiorId)}
+              />
               <Quadro
                 rotulo="Reservados por exclusão"
-                valor={fmt(d.excluidos)}
+                valor={fmt(diagnostico.excluidos)}
                 nota={
-                  d.maiorExcluido === null
+                  diagnostico.maiorExcluido === null
                     ? "não voltam"
-                    : `o maior é ${fmt(d.maiorExcluido)} · não voltam`
+                    : `o maior é ${fmt(diagnostico.maiorExcluido)} · não voltam`
                 }
               />
               <Quadro
                 destaque
                 rotulo="Próximo ID da importação"
-                valor={fmt(d.proximoDaImportacao)}
-                nota={`maior ID usado ou excluído (${fmt(d.piso)}) + 1`}
+                valor={fmt(diagnostico.proximoDaImportacao)}
+                nota={`maior ID usado ou excluído (${fmt(diagnostico.piso)}) + 1`}
               />
             </div>
 
@@ -174,7 +179,7 @@ export function NumeracaoTab() {
                   Números de 1 até o próximo ID que não pertencem a nenhum conexo, e o motivo de
                   cada faixa. Nenhum deles é reaproveitado: a numeração continua do maior + 1.
                 </p>
-                {d.faixas.length === 0 ? (
+                {diagnostico.faixas.length === 0 ? (
                   <div className="text-sm text-muted-foreground">
                     Nenhum: a sequência é contínua.
                   </div>
@@ -190,21 +195,21 @@ export function NumeracaoTab() {
                         </tr>
                       </thead>
                       <tbody>
-                        {d.faixas.map((f) => (
-                          <tr key={f.inicio} className="border-t">
+                        {diagnostico.faixas.map((faixa) => (
+                          <tr key={faixa.inicio} className="border-t">
                             <td className="px-2.5 py-1.5 font-mono whitespace-nowrap">
-                              {f.inicio === f.fim
-                                ? fmt(f.inicio)
-                                : `${fmt(f.inicio)} – ${fmt(f.fim)}`}
+                              {faixa.inicio === faixa.fim
+                                ? fmt(faixa.inicio)
+                                : `${fmt(faixa.inicio)} – ${fmt(faixa.fim)}`}
                             </td>
                             <td className="px-2.5 py-1.5 text-right tabular-nums">
-                              {fmt(f.quantidade)}
+                              {fmt(faixa.quantidade)}
                             </td>
                             <td className="px-2.5 py-1.5">
-                              <Motivo f={f} />
+                              <Motivo f={faixa} />
                             </td>
                             <td className="px-2.5 py-1.5 whitespace-nowrap text-muted-foreground">
-                              {quando(f)}
+                              {quando(faixa)}
                             </td>
                           </tr>
                         ))}
@@ -212,10 +217,11 @@ export function NumeracaoTab() {
                     </table>
                   </div>
                 )}
-                {d.totalFaixas > d.faixas.length && (
+                {diagnostico.totalFaixas > diagnostico.faixas.length && (
                   <p className="text-xs text-muted-foreground">
-                    Mostrando as {fmt(d.faixas.length)} primeiras de {fmt(d.totalFaixas)} faixas (
-                    {fmt(d.totalAusentes)} números ao todo).
+                    Mostrando as {fmt(diagnostico.faixas.length)} primeiras de{" "}
+                    {fmt(diagnostico.totalFaixas)} faixas ({fmt(diagnostico.totalAusentes)} números
+                    ao todo).
                   </p>
                 )}
               </div>
@@ -223,10 +229,10 @@ export function NumeracaoTab() {
               <div className="min-w-0 space-y-3">
                 <h3 className="text-sm font-semibold">Conferências</h3>
                 <ul className="space-y-2 text-sm" data-conferencias-numeracao>
-                  {d.conferencias.map((c) => (
-                    <li key={c.texto} className="flex items-start gap-2">
-                      <IconeNivel nivel={c.nivel} className="mt-0.5 h-4 w-4 shrink-0" />
-                      <span>{c.texto}</span>
+                  {diagnostico.conferencias.map((conferencia) => (
+                    <li key={conferencia.texto} className="flex items-start gap-2">
+                      <IconeNivel nivel={conferencia.nivel} className="mt-0.5 h-4 w-4 shrink-0" />
+                      <span>{conferencia.texto}</span>
                     </li>
                   ))}
                 </ul>
@@ -234,7 +240,7 @@ export function NumeracaoTab() {
                   <Button
                     size="sm"
                     onClick={() => setConfirmarRealinhar(true)}
-                    disabled={!podeAgir || !d.podeRealinhar || agindo}
+                    disabled={!podeAgir || !diagnostico.podeRealinhar || agindo}
                     data-botao-realinhar
                   >
                     Realinhar contador
@@ -242,9 +248,9 @@ export function NumeracaoTab() {
                   <p className="text-xs text-muted-foreground">
                     {!podeAgir
                       ? "Pede a permissão de configurações do sistema."
-                      : d.importacao.emAndamento
+                      : diagnostico.importacao.emAndamento
                         ? "Bloqueado enquanto houver importação em andamento."
-                        : d.podeRealinhar
+                        : diagnostico.podeRealinhar
                           ? "Leva o contador ao próximo ID da importação. Nenhum ID existente muda."
                           : "Desabilitado: o contador já está no lugar."}
                   </p>
@@ -252,7 +258,7 @@ export function NumeracaoTab() {
               </div>
             </div>
 
-            {d.conexos === 0 && podeAgir && (
+            {diagnostico.conexos === 0 && podeAgir && (
               <div
                 className="space-y-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4"
                 data-secao-reiniciar
@@ -262,9 +268,9 @@ export function NumeracaoTab() {
                 </h3>
                 <p className="max-w-3xl text-sm">
                   Para começar uma homologação limpa. Apaga o registro dos{" "}
-                  <strong>{fmt(d.excluidos)} números excluídos</strong> e faz a próxima importação
-                  começar em <strong className="font-mono">1</strong>. Só aparece com a base sem
-                  nenhum conexo.
+                  <strong>{fmt(diagnostico.excluidos)} números excluídos</strong> e faz a próxima
+                  importação começar em <strong className="font-mono">1</strong>. Só aparece com a
+                  base sem nenhum conexo.
                 </p>
                 <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
                   <li>
@@ -283,7 +289,7 @@ export function NumeracaoTab() {
                   <Input
                     id="confirma-reiniciar"
                     value={textoReiniciar}
-                    onChange={(e) => setTextoReiniciar(e.target.value)}
+                    onChange={(evento) => setTextoReiniciar(evento.target.value)}
                     placeholder="REINICIAR"
                     autoComplete="off"
                     className="font-mono"
@@ -292,13 +298,13 @@ export function NumeracaoTab() {
                 <Button
                   variant="destructive"
                   size="sm"
-                  disabled={textoReiniciar !== "REINICIAR" || !d.podeReiniciar || agindo}
+                  disabled={textoReiniciar !== "REINICIAR" || !diagnostico.podeReiniciar || agindo}
                   onClick={() => setConfirmarReiniciar(true)}
                   data-botao-reiniciar
                 >
                   Reiniciar numeração
                 </Button>
-                {d.importacao.emAndamento && (
+                {diagnostico.importacao.emAndamento && (
                   <p className="text-xs text-muted-foreground">
                     Bloqueado enquanto houver importação em andamento.
                   </p>
@@ -307,7 +313,7 @@ export function NumeracaoTab() {
             )}
 
             <p className="text-xs text-muted-foreground">
-              Conferido às {new Date(d.geradoEm).toLocaleTimeString("pt-BR")}.
+              Conferido às {new Date(diagnostico.geradoEm).toLocaleTimeString("pt-BR")}.
             </p>
           </>
         )}
@@ -322,11 +328,15 @@ export function NumeracaoTab() {
                 <p>
                   O contador passa de{" "}
                   <strong className="font-mono">
-                    {d?.proximoDoContador === null || d?.proximoDoContador === undefined
+                    {diagnostico?.proximoDoContador === null ||
+                    diagnostico?.proximoDoContador === undefined
                       ? "?"
-                      : fmt(d.proximoDoContador)}
+                      : fmt(diagnostico.proximoDoContador)}
                   </strong>{" "}
-                  para <strong className="font-mono">{d ? fmt(d.proximoDaImportacao) : ""}</strong>{" "}
+                  para{" "}
+                  <strong className="font-mono">
+                    {diagnostico ? fmt(diagnostico.proximoDaImportacao) : ""}
+                  </strong>{" "}
                   (maior ID usado ou excluído + 1).
                 </p>
                 <ul className="list-disc space-y-1 pl-5">
@@ -341,8 +351,8 @@ export function NumeracaoTab() {
             <AlertDialogCancel disabled={agindo}>Cancelar</AlertDialogCancel>
             <AlertDialogAction
               disabled={agindo}
-              onClick={(e) => {
-                e.preventDefault();
+              onClick={(evento) => {
+                evento.preventDefault();
                 void realinhar();
               }}
             >
@@ -366,8 +376,8 @@ export function NumeracaoTab() {
             <AlertDialogAction
               disabled={agindo}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={(e) => {
-                e.preventDefault();
+              onClick={(evento) => {
+                evento.preventDefault();
                 void reiniciar();
               }}
             >
@@ -380,31 +390,35 @@ export function NumeracaoTab() {
   );
 }
 
-const fmt = (n: number) => n.toLocaleString("pt-BR");
+const fmt = (numero: number) => numero.toLocaleString("pt-BR");
 
 type Nivel = "ok" | "aviso" | "erro" | "info";
 
 /** A faixa do topo: o resumo do painel numa frase. */
-function estadoGeral(d: DiagnosticoNumeracao): { nivel: Nivel; titulo: string; texto: string } {
-  const proximo = fmt(d.proximoDaImportacao);
-  if (d.conferencias.some((c) => c.nivel === "erro")) {
+function estadoGeral(diagnostico: DiagnosticoNumeracao): {
+  nivel: Nivel;
+  titulo: string;
+  texto: string;
+} {
+  const proximo = fmt(diagnostico.proximoDaImportacao);
+  if (diagnostico.conferencias.some((conferencia) => conferencia.nivel === "erro")) {
     return {
       nivel: "erro",
       titulo: "A numeração pede atenção.",
       texto:
-        d.contador === "atras"
+        diagnostico.contador === "atras"
           ? `O contador do banco está atrás do maior ID. A próxima importação corrige sozinha e começa em ${proximo}; para corrigir agora, use Realinhar contador.`
           : `Veja as conferências abaixo. A próxima importação sem ID começa em ${proximo}.`,
     };
   }
-  if (d.conexos === 0) {
+  if (diagnostico.conexos === 0) {
     return {
       nivel: "info",
       titulo: "A base não tem nenhum conexo.",
-      texto: `A próxima importação sem ID começa em ${proximo}${d.piso > 0 ? ", depois dos números já usados e excluídos" : ""}.`,
+      texto: `A próxima importação sem ID começa em ${proximo}${diagnostico.piso > 0 ? ", depois dos números já usados e excluídos" : ""}.`,
     };
   }
-  if (d.contador === "afrente") {
+  if (diagnostico.contador === "afrente") {
     return {
       nivel: "aviso",
       titulo: "O contador do banco está à frente.",
@@ -412,7 +426,9 @@ function estadoGeral(d: DiagnosticoNumeracao): { nivel: Nivel; titulo: string; t
     };
   }
   return {
-    nivel: d.conferencias.some((c) => c.nivel === "aviso") ? "aviso" : "ok",
+    nivel: diagnostico.conferencias.some((conferencia) => conferencia.nivel === "aviso")
+      ? "aviso"
+      : "ok",
     titulo: "Numeração em ordem.",
     texto: `A próxima importação sem ID começa em ${proximo}.`,
   };
@@ -495,10 +511,14 @@ function Motivo({ f }: { f: FaixaAusente }) {
   );
 }
 
-function quando(f: FaixaAusente): string {
-  if (!f.desde) return "—";
-  const dia = (s: string) => new Date(s).toLocaleDateString("pt-BR");
+function quando(faixa: FaixaAusente): string {
+  if (!faixa.desde) return "—";
+  const dia = (data: string) => new Date(data).toLocaleDateString("pt-BR");
   const periodo =
-    f.ate && dia(f.ate) !== dia(f.desde) ? `${dia(f.desde)} a ${dia(f.ate)}` : dia(f.desde);
-  return f.quem ? `${periodo} · ${f.quem}${f.variosAutores ? " e outros" : ""}` : periodo;
+    faixa.ate && dia(faixa.ate) !== dia(faixa.desde)
+      ? `${dia(faixa.desde)} a ${dia(faixa.ate)}`
+      : dia(faixa.desde);
+  return faixa.quem
+    ? `${periodo} · ${faixa.quem}${faixa.variosAutores ? " e outros" : ""}`
+    : periodo;
 }

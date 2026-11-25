@@ -70,17 +70,17 @@ await execute(
    values (@p0, 'teste', 'PRONTA', 'verificacao', 'verificar-carimbo-importacao')`,
   [importId],
 );
-const linha = (n: number, conexoId: string, celulas: Record<string, string>) =>
+const linha = (numeroLinha: number, conexoId: string, celulas: Record<string, string>) =>
   execute(
     `insert into conexos_import_linhas (import_id, linha, conexo_id, produto, funcao, celulas)
      values (@p0, @p1, @p2, null, null, @p3)`,
-    [importId, n, conexoId, JSON.stringify(celulas)],
+    [importId, numeroLinha, conexoId, JSON.stringify(celulas)],
   );
 await linha(3, igual.id, { id: igual.id, produto: igual.titulo, participante: igual.nome });
 await linha(4, muda.id, { id: muda.id, numeroCapitulos: String(CAPITULOS_NOVOS) });
 
 await aplicarLookups(importId);
-const r = await aplicarAtualizacoes(importId);
+const resultado = await aplicarAtualizacoes(importId);
 
 console.log("\nLinha igual ao banco");
 const rastro = await query<{ registro_id: string; campo: string }>(
@@ -88,7 +88,10 @@ const rastro = await query<{ registro_id: string; campo: string }>(
   [importId],
 );
 diga(
-  !rastro.some((a) => a.registro_id === igual.produto_id || a.registro_id === igual.pessoa_id),
+  !rastro.some(
+    (alteracao) =>
+      alteracao.registro_id === igual.produto_id || alteracao.registro_id === igual.pessoa_id,
+  ),
   "nada da linha igual entra no rastro",
   JSON.stringify(rastro),
 );
@@ -116,9 +119,13 @@ diga(
   "a obra alterada leva o carimbo da carga",
 );
 diga(
-  r.linhas === 2 && r.linhasAlteradas === 1 && r.camposAplicados === 1,
+  resultado.linhas === 2 && resultado.linhasAlteradas === 1 && resultado.camposAplicados === 1,
   "contagem: 2 linhas lidas, 1 alterada, 1 campo",
-  JSON.stringify({ linhas: r.linhas, alteradas: r.linhasAlteradas, campos: r.camposAplicados }),
+  JSON.stringify({
+    linhas: resultado.linhas,
+    alteradas: resultado.linhasAlteradas,
+    campos: resultado.camposAplicados,
+  }),
 );
 
 // ── Limpeza ─────────────────────────────────────────────────────────────────
@@ -132,13 +139,13 @@ diga(
   "o desfazer devolve o número de capítulos",
   `${capitulosAntes} → ${capitulosDepois}`,
 );
-for (const t of [
+for (const tabela of [
   "conexos_import_alteracoes",
   "conexos_import_linhas",
   "conexos_import_pendencias",
   "conexos_import_mapa",
 ])
-  await execute(`delete from ${t} where import_id = @p0`, [importId]);
+  await execute(`delete from ${tabela} where import_id = @p0`, [importId]);
 await execute(`delete from conexos_import where id = @p0`, [importId]);
 await execute(`update produtos set atualizado_em = cast(@p1 as datetimeoffset) where id = @p0`, [
   muda.produto_id,

@@ -417,11 +417,15 @@ export const VARIAVEIS: VariavelAmbiente[] = [
 ];
 
 /** Nomes das que o serviço exige para subir. */
-export const OBRIGATORIAS = VARIAVEIS.filter((v) => v.obrigatoria).map((v) => v.nome);
+export const OBRIGATORIAS = VARIAVEIS.filter((variavel) => variavel.obrigatoria).map(
+  (variavel) => variavel.nome,
+);
 
 /** As que o instalador acrescenta ao `.env` na atualização, quando faltarem. */
-export const COMPLEMENTARES = VARIAVEIS.filter((v) => v.destinos.includes("complementar"));
+export const COMPLEMENTARES = VARIAVEIS.filter((variavel) =>
+  variavel.destinos.includes("complementar"),
+);
 
-export function variaveisDoGrupo(g: GrupoVariavel): VariavelAmbiente[] {
-  return VARIAVEIS.filter((v) => v.grupo === g);
+export function variaveisDoGrupo(grupo: GrupoVariavel): VariavelAmbiente[] {
+  return VARIAVEIS.filter((variavel) => variavel.grupo === grupo);
 }

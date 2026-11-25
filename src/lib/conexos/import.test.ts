@@ -77,19 +77,21 @@ describe("percentual (1.1.12)", () => {
 
 describe("origem da despesa", () => {
   it("reconhece venda e reexibição sem depender de caixa, acento ou abreviação", () => {
-    for (const r of ["Venda", "venda ", "VENDA"]) expect(origemBaseDeRotulo(r)).toBe("VENDA");
-    for (const r of [
+    for (const rotulo of ["Venda", "venda ", "VENDA"])
+      expect(origemBaseDeRotulo(rotulo)).toBe("VENDA");
+    for (const rotulo of [
       "Reexibição",
       "Reexibicao",
       "Reexib.",
       "Reexibição Parcial - Cláusula",
       "Reexibição Parcial - Obra",
     ])
-      expect(origemBaseDeRotulo(r)).toBe("REEXIBICAO");
+      expect(origemBaseDeRotulo(rotulo)).toBe("REEXIBICAO");
   });
 
   it("origem desconhecida não é adivinhada", () => {
-    for (const r of ["", "Coisa", "Licenciamento"]) expect(origemBaseDeRotulo(r)).toBeUndefined();
+    for (const rotulo of ["", "Coisa", "Licenciamento"])
+      expect(origemBaseDeRotulo(rotulo)).toBeUndefined();
   });
 });
 
@@ -113,7 +115,7 @@ describe("campos escalares do conexo", () => {
   it("data impossível vira problema, e não um valor gravado", () => {
     const { campos, problemas } = camposEscalaresDeCelulas({ dataBaseAtualizacao: "31/02/2024" });
     expect(campos.dataBaseAtualizacao).toBeUndefined();
-    expect(problemas.map((p) => p.campo)).toContain("dataBaseAtualizacao");
+    expect(problemas.map((problema) => problema.campo)).toContain("dataBaseAtualizacao");
   });
 });
 
@@ -124,7 +126,8 @@ describe("documento de pessoa", () => {
     expect(documentoValido("12.345.678/0001-90")).toBe("12.345.678/0001-90");
   });
   it("descarta o que não é documento: vazio, letras e só zeros", () => {
-    for (const d of ["", "abc", "00000000000"]) expect(documentoValido(d)).toBeUndefined();
+    for (const documento of ["", "abc", "00000000000"])
+      expect(documentoValido(documento)).toBeUndefined();
   });
 });
 

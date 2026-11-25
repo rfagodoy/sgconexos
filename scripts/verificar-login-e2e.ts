@@ -57,7 +57,7 @@ async function tentar(page: Page, usuario: string): Promise<{ entrou: boolean; m
   await page.fill("#password", SENHA);
   await page.getByRole("button", { name: "Entrar", exact: true }).click();
   await page.waitForTimeout(6_000);
-  const entrou = !!(await ctx.cookies()).find((c) => c.name === "sg_sessao");
+  const entrou = !!(await ctx.cookies()).find((cookie) => cookie.name === "sg_sessao");
   const msg = entrou ? "" : await page.locator("body").innerText();
   return { entrou, msg };
 }
@@ -156,7 +156,7 @@ try {
       LOGIN_EMERGENCIA,
       adminHashAntes,
     ]).catch(() => {});
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 
 console.log(falhas === 0 ? "\nTudo certo." : `\n${falhas} falha(s).`);

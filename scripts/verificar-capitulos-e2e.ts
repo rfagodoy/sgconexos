@@ -48,12 +48,12 @@ try {
   const ctx = await browser.newContext({ locale: "pt-BR" });
   const page = await ctx.newPage();
   const erros: string[] = [];
-  page.on("pageerror", (e) => erros.push(String(e.message)));
+  page.on("pageerror", (erro) => erros.push(String(erro.message)));
 
   // Login com nova tentativa: o clique pode chegar antes da hidratação (ver
   // `verificar-telas-e2e.ts`).
-  const temSessao = async () => (await ctx.cookies()).some((c) => c.name === "sg_sessao");
-  for (let t = 1; t <= 3 && !(await temSessao()); t++) {
+  const temSessao = async () => (await ctx.cookies()).some((cookie) => cookie.name === "sg_sessao");
+  for (let tentativa = 1; tentativa <= 3 && !(await temSessao()); tentativa++) {
     await page.goto(`${BASE}/login`, { waitUntil: "networkidle", timeout: 120_000 });
     await page.waitForTimeout(2000);
     await page.fill("#username", LOGIN, { timeout: 60_000 });
@@ -100,7 +100,7 @@ try {
   await browser.close();
   await execute(`delete from produtos where titulo = @p0`, [TITULO]);
   await execute(`delete from managed_users where login = @p0`, [LOGIN]);
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 
 console.log(falhas === 0 ? "\nTudo certo." : `\n${falhas} falha(s).`);

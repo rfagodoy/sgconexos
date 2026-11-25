@@ -30,23 +30,23 @@ export function selecaoComValoresNaoVistos(entrada: {
   padraoGeral: boolean | null;
 }): SelecaoDeValores | undefined | "nada" {
   const { carregadas, marcas, inicial, padraoGeral } = entrada;
-  const padrao = (k: string | null) => {
+  const padrao = (chave: string | null) => {
     if (padraoGeral !== null) return padraoGeral;
     if (!inicial) return true;
-    const naLista = k === null ? inicial.vazias : inicial.valores.includes(k);
+    const naLista = chave === null ? inicial.vazias : inicial.valores.includes(chave);
     return inicial.exceto ? !naLista : naLista;
   };
-  const marcado = (k: string | null) => marcas.get(k) ?? padrao(k);
+  const marcado = (chave: string | null) => marcas.get(chave) ?? padrao(chave);
 
   const exceto = padraoGeral !== null ? padraoGeral : !inicial || inicial.exceto === true;
   const chaves = new Set<string | null>(carregadas);
-  for (const k of marcas.keys()) chaves.add(k);
+  for (const chave of marcas.keys()) chaves.add(chave);
   if (padraoGeral === null && inicial) {
-    for (const v of inicial.valores) chaves.add(v);
+    for (const valor of inicial.valores) chaves.add(valor);
     if (inicial.vazias) chaves.add(null);
   }
-  const escolhidas = [...chaves].filter((k) => marcado(k) !== exceto);
-  const valores = escolhidas.filter((k): k is string => k !== null);
+  const escolhidas = [...chaves].filter((chave) => marcado(chave) !== exceto);
+  const valores = escolhidas.filter((chave): chave is string => chave !== null);
   const vazias = escolhidas.includes(null);
   if (exceto) return escolhidas.length ? { valores, vazias, exceto: true } : undefined;
   return escolhidas.length ? { valores, vazias } : "nada";

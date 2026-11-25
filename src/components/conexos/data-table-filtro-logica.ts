@@ -13,98 +13,105 @@ import {
 } from "./data-table-tipos";
 import { comoDecimal, ehNumerica, fmtDate, valorCompleto } from "./data-table-formatacao";
 
-export function evalExpression(type: ColumnType, value: unknown, f: FilterExpression): boolean {
-  if (f.kind === "text") {
-    const s = (value == null ? "" : String(value)).toLowerCase();
-    const q = f.value.toLowerCase();
-    switch (f.op) {
+export function evalExpression(
+  type: ColumnType,
+  value: unknown,
+  expressao: FilterExpression,
+): boolean {
+  if (expressao.kind === "text") {
+    const texto = (value == null ? "" : String(value)).toLowerCase();
+    const procurado = expressao.value.toLowerCase();
+    switch (expressao.op) {
       case "contains":
-        return !q || s.includes(q);
+        return !procurado || texto.includes(procurado);
       case "notContains":
-        return !q || !s.includes(q);
+        return !procurado || !texto.includes(procurado);
       case "equals":
-        return s === q;
+        return texto === procurado;
       case "notEquals":
-        return s !== q;
+        return texto !== procurado;
       case "starts":
-        return s.startsWith(q);
+        return texto.startsWith(procurado);
       case "notStarts":
-        return !s.startsWith(q);
+        return !texto.startsWith(procurado);
       case "ends":
-        return s.endsWith(q);
+        return texto.endsWith(procurado);
       case "notEnds":
-        return !s.endsWith(q);
+        return !texto.endsWith(procurado);
       case "empty":
-        return !s;
+        return !texto;
     }
   }
-  if (f.kind === "number") {
-    if (f.op === "empty") return value == null || value === "";
+  if (expressao.kind === "number") {
+    if (expressao.op === "empty") return value == null || value === "";
     // Corta o valor nas casas DIGITADAS de cada operando antes de comparar — a
     // mesma regra de `numberCondition` no servidor (ver `@/lib/filtro-casas`).
-    const d =
+    const decimal =
       typeof value === "number"
         ? decimalDeNumero(value)
         : String(value ?? "").includes(",")
           ? decimalDeTextoBR(String(value))
           : decimalDoBanco(value);
-    const da = operandoDecimal(f.a);
-    if (d === null || da === null) return false;
-    const n = Number(cortarDecimal(d, casasDigitadas(f.a)));
-    const a = Number(da);
-    switch (f.op) {
+    const da = operandoDecimal(expressao.a);
+    if (decimal === null || da === null) return false;
+    const numero = Number(cortarDecimal(decimal, casasDigitadas(expressao.a)));
+    const operandoA = Number(da);
+    switch (expressao.op) {
       case "eq":
-        return n === a;
+        return numero === operandoA;
       case "neq":
-        return n !== a;
+        return numero !== operandoA;
       case "gt":
-        return n > a;
+        return numero > operandoA;
       case "gte":
-        return n >= a;
+        return numero >= operandoA;
       case "lt":
-        return n < a;
+        return numero < operandoA;
       case "lte":
-        return n <= a;
+        return numero <= operandoA;
       case "between": {
-        const db = operandoDecimal(f.b);
+        const db = operandoDecimal(expressao.b);
         if (db === null) return false;
-        return n >= a && Number(cortarDecimal(d, casasDigitadas(f.b))) <= Number(db);
+        return (
+          numero >= operandoA &&
+          Number(cortarDecimal(decimal, casasDigitadas(expressao.b))) <= Number(db)
+        );
       }
     }
   }
-  if (f.kind === "date") {
-    const s = value == null ? "" : String(value);
-    if (f.op === "empty") return !s;
-    if (!s) return false;
-    const t = new Date(s).getTime();
-    const a = f.a ? new Date(f.a).getTime() : NaN;
-    const b = f.b ? new Date(f.b).getTime() : NaN;
-    const day = s.slice(0, 10);
-    switch (f.op) {
+  if (expressao.kind === "date") {
+    const texto = value == null ? "" : String(value);
+    if (expressao.op === "empty") return !texto;
+    if (!texto) return false;
+    const instante = new Date(texto).getTime();
+    const inicio = expressao.a ? new Date(expressao.a).getTime() : NaN;
+    const fim = expressao.b ? new Date(expressao.b).getTime() : NaN;
+    const day = texto.slice(0, 10);
+    switch (expressao.op) {
       case "eq":
-        return day === f.a;
+        return day === expressao.a;
       case "neq":
-        return day !== f.a;
+        return day !== expressao.a;
       case "before":
-        return t < a;
+        return instante < inicio;
       case "beforeEq":
-        return t <= a;
+        return instante <= inicio;
       case "after":
-        return t > a;
+        return instante > inicio;
       case "afterEq":
-        return t >= a;
+        return instante >= inicio;
       case "between":
-        return t >= a && t <= b;
+        return instante >= inicio && instante <= fim;
     }
   }
-  if (f.kind === "enum") {
-    if (!f.selected.length) return true;
-    return f.selected.includes(String(value ?? ""));
+  if (expressao.kind === "enum") {
+    if (!expressao.selected.length) return true;
+    return expressao.selected.includes(String(value ?? ""));
   }
-  if (f.kind === "valores") {
-    const k = chaveDoValor(type, value);
-    const naLista = k === null ? f.vazias : f.valores.includes(k);
-    return f.exceto ? !naLista : naLista;
+  if (expressao.kind === "valores") {
+    const chave = chaveDoValor(type, value);
+    const naLista = chave === null ? expressao.vazias : expressao.valores.includes(chave);
+    return expressao.exceto ? !naLista : naLista;
   }
   return true;
 }
@@ -122,11 +129,11 @@ export function chaveDoValor(type: ColumnType, value: unknown): string | null {
 }
 
 /** Como a lista do filtro escreve uma chave. */
-export function rotuloDaChave(type: ColumnType, k: string | null): string {
-  if (k === null) return "(Vazias)";
-  if (ehNumerica(type)) return valorCompleto(type, k) || k;
-  if (type === "date") return fmtDate(k);
-  return k;
+export function rotuloDaChave(type: ColumnType, chave: string | null): string {
+  if (chave === null) return "(Vazias)";
+  if (ehNumerica(type)) return valorCompleto(type, chave) || chave;
+  if (type === "date") return fmtDate(chave);
+  return chave;
 }
 
 /**
@@ -135,27 +142,27 @@ export function rotuloDaChave(type: ColumnType, k: string | null): string {
  */
 export function resumoDoFiltro(
   col: { id?: string; type: ColumnType; header: string },
-  f: FilterValue,
+  filtro: FilterValue,
 ): string {
-  const um = (e: FilterExpression): string => {
-    switch (e.kind) {
+  const um = (expressao: FilterExpression): string => {
+    switch (expressao.kind) {
       case "valores": {
         const nomes = [
-          ...(e.vazias ? ["(Vazias)"] : []),
-          ...e.valores.map((v) => rotuloDaChave(col.type, v)),
+          ...(expressao.vazias ? ["(Vazias)"] : []),
+          ...expressao.valores.map((chave) => rotuloDaChave(col.type, chave)),
         ];
         const lista =
           nomes.length > 3
             ? `${nomes.slice(0, 3).join(", ")} +${nomes.length - 3}`
             : nomes.join(", ");
-        if (e.exceto) return nomes.length ? `todos, exceto ${lista}` : "todos";
+        if (expressao.exceto) return nomes.length ? `todos, exceto ${lista}` : "todos";
         if (!nomes.length) return "nenhum valor";
         return lista;
       }
       case "enum":
-        return e.selected.length > 3
-          ? `${e.selected.slice(0, 3).join(", ")} +${e.selected.length - 3}`
-          : e.selected.join(", ") || "todos";
+        return expressao.selected.length > 3
+          ? `${expressao.selected.slice(0, 3).join(", ")} +${expressao.selected.length - 3}`
+          : expressao.selected.join(", ") || "todos";
       case "text": {
         const ops: Record<TextOp, string> = {
           contains: "contém",
@@ -168,12 +175,14 @@ export function resumoDoFiltro(
           notEnds: "não termina com",
           empty: "vazio",
         };
-        return e.op === "empty" ? "vazio" : `${ops[e.op]} "${e.value}"`;
+        return expressao.op === "empty" ? "vazio" : `${ops[expressao.op]} "${expressao.value}"`;
       }
       case "number":
       case "date": {
-        const fmt = (x: string) =>
-          e.kind === "date" ? fmtDate(x) : valorCompleto(col.type, x, casasDoCampo(col.id)) || x;
+        const fmt = (operando: string) =>
+          expressao.kind === "date"
+            ? fmtDate(operando)
+            : valorCompleto(col.type, operando, casasDoCampo(col.id)) || operando;
         const ops: Record<string, string> = {
           eq: "=",
           neq: "≠",
@@ -186,34 +195,40 @@ export function resumoDoFiltro(
           after: ">",
           afterEq: "≥",
         };
-        if (e.op === "empty") return "vazio";
-        if (e.op === "between") return `entre ${fmt(e.a)} e ${fmt(e.b)}`;
-        return `${ops[e.op]} ${fmt(e.a)}`;
+        if (expressao.op === "empty") return "vazio";
+        if (expressao.op === "between") return `entre ${fmt(expressao.a)} e ${fmt(expressao.b)}`;
+        return `${ops[expressao.op]} ${fmt(expressao.a)}`;
       }
     }
   };
   const texto =
-    f.kind === "compound" ? f.exprs.map(um).join(f.logic === "OR" ? " ou " : " e ") : um(f);
+    filtro.kind === "compound"
+      ? filtro.exprs.map(um).join(filtro.logic === "OR" ? " ou " : " e ")
+      : um(filtro);
   return `${col.header}: ${texto}`;
 }
 
 /** Quantas condições/valores o filtro tem — o número na marca do cabeçalho. */
-export function tamanhoDoFiltro(f: FilterValue): number {
-  if (f.kind === "compound") return f.exprs.length;
-  if (f.kind === "valores") return f.valores.length + (f.vazias ? 1 : 0);
-  if (f.kind === "enum") return f.selected.length;
+export function tamanhoDoFiltro(filtro: FilterValue): number {
+  if (filtro.kind === "compound") return filtro.exprs.length;
+  if (filtro.kind === "valores") return filtro.valores.length + (filtro.vazias ? 1 : 0);
+  if (filtro.kind === "enum") return filtro.selected.length;
   return 1;
 }
 
-export function matchFilter(type: ColumnType, value: unknown, f: FilterValue | undefined): boolean {
-  if (!f) return true;
-  if (f.kind === "compound") {
-    if (!f.exprs.length) return true;
-    return f.logic === "OR"
-      ? f.exprs.some((e) => evalExpression(type, value, e))
-      : f.exprs.every((e) => evalExpression(type, value, e));
+export function matchFilter(
+  type: ColumnType,
+  value: unknown,
+  filtro: FilterValue | undefined,
+): boolean {
+  if (!filtro) return true;
+  if (filtro.kind === "compound") {
+    if (!filtro.exprs.length) return true;
+    return filtro.logic === "OR"
+      ? filtro.exprs.some((expressao) => evalExpression(type, value, expressao))
+      : filtro.exprs.every((expressao) => evalExpression(type, value, expressao));
   }
-  return evalExpression(type, value, f);
+  return evalExpression(type, value, filtro);
 }
 
 export function defaultExpression(type: ColumnType): FilterExpression {
@@ -224,11 +239,14 @@ export function defaultExpression(type: ColumnType): FilterExpression {
   return { kind: "text", op: "contains", value: "" };
 }
 
-export function toCompound(f: FilterValue | undefined, type: ColumnType) {
-  if (!f) return { logic: "AND" as const, exprs: [defaultExpression(type)] };
-  if (f.kind === "compound")
-    return { logic: f.logic, exprs: f.exprs.length ? f.exprs : [defaultExpression(type)] };
-  return { logic: "AND" as const, exprs: [f] };
+export function toCompound(filtro: FilterValue | undefined, type: ColumnType) {
+  if (!filtro) return { logic: "AND" as const, exprs: [defaultExpression(type)] };
+  if (filtro.kind === "compound")
+    return {
+      logic: filtro.logic,
+      exprs: filtro.exprs.length ? filtro.exprs : [defaultExpression(type)],
+    };
+  return { logic: "AND" as const, exprs: [filtro] };
 }
 
 // ─── COMPONENTES DE FILTRO ───────────────────────────────────────────────────

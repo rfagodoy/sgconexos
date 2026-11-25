@@ -31,7 +31,7 @@ function PasswordInput({
         id={id}
         type={show ? "text" : "password"}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(evento) => onChange(evento.target.value)}
         placeholder={placeholder}
         disabled={disabled}
         className="pr-10 bg-white text-slate-900 placeholder:text-slate-400 border-slate-200"
@@ -39,7 +39,7 @@ function PasswordInput({
       <button
         type="button"
         tabIndex={-1}
-        onClick={() => setShow((s) => !s)}
+        onClick={() => setShow((anterior) => !anterior)}
         className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors"
       >
         {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -48,15 +48,15 @@ function PasswordInput({
   );
 }
 
-function strength(p: string): { score: number; label: string; color: string } {
-  let s = 0;
-  if (p.length >= 8) s++;
-  if (/[A-Z]/.test(p)) s++;
-  if (/[0-9]/.test(p)) s++;
-  if (/[^A-Za-z0-9]/.test(p)) s++;
+function strength(senha: string): { score: number; label: string; color: string } {
+  let pontos = 0;
+  if (senha.length >= 8) pontos++;
+  if (/[A-Z]/.test(senha)) pontos++;
+  if (/[0-9]/.test(senha)) pontos++;
+  if (/[^A-Za-z0-9]/.test(senha)) pontos++;
   const labels = ["", "Fraca", "Razoável", "Boa", "Forte"];
   const colors = ["", "bg-red-500", "bg-yellow-400", "bg-blue-500", "bg-green-500"];
-  return { score: s, label: labels[s] ?? "", color: colors[s] ?? "" };
+  return { score: pontos, label: labels[pontos] ?? "", color: colors[pontos] ?? "" };
 }
 
 function ChangePasswordPage() {
@@ -91,11 +91,13 @@ function ChangePasswordPage() {
       await changePasswordAction({ data: { newPassword: nova } });
       patchSession({ mustChangePassword: false });
       window.location.assign("/");
-    } catch (e) {
+    } catch (erro) {
       // A frase do servidor diz o motivo ("A nova senha precisa ser diferente da
       // atual", 1.4.28); sem ela, a genérica.
       setError(
-        e instanceof Error && e.message ? e.message : "Erro ao salvar a senha. Tente novamente.",
+        erro instanceof Error && erro.message
+          ? erro.message
+          : "Erro ao salvar a senha. Tente novamente.",
       );
       setSaving(false);
     }
@@ -122,8 +124,8 @@ function ChangePasswordPage() {
           {/* Corpo */}
           <form
             className="px-8 py-7 space-y-5"
-            onSubmit={(e) => {
-              e.preventDefault();
+            onSubmit={(evento) => {
+              evento.preventDefault();
               if (saving || nova.length < 8 || nova !== confirma) return;
               handleSubmit();
             }}

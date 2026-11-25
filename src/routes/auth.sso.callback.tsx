@@ -50,9 +50,9 @@ function CallbackSso() {
         // consegue ler, e uma carga completa é o que faz o app reidratar já
         // autenticado, pelo mesmo caminho de um F5.
         window.location.assign(destino || "/");
-      } catch (e) {
+      } catch (falha) {
         if (!vivo) return;
-        setErro(e instanceof Error ? e.message : "Não foi possível concluir a entrada.");
+        setErro(falha instanceof Error ? falha.message : "Não foi possível concluir a entrada.");
       }
     })();
 

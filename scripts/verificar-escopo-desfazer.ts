@@ -20,14 +20,13 @@ const cols = (
     `select name from sys.columns where object_id = object_id('dbo.conexos')
        and (name like 'calc[_]%' or name like '%busca%') order by name`,
   )
-).map((c) => `[${c.name}]`);
+).map((coluna) => `[${coluna.name}]`);
 const SOMA = `binary_checksum(${cols.join(", ")})`;
 const somas = async () =>
   new Map(
-    (await query<{ id: string; s: number }>(`select id, ${SOMA} as s from conexos`)).map((r) => [
-      r.id,
-      r.s,
-    ]),
+    (await query<{ id: string; s: number }>(`select id, ${SOMA} as s from conexos`)).map(
+      (linha) => [linha.id, linha.s],
+    ),
   );
 
 await recalcularConexos({ tipo: "todos" });
@@ -87,7 +86,7 @@ try {
     );
     const esperados = new Set(
       (await query<{ id: string }>(`select c.id from conexos c where ${caso.usam}`, [reg.r])).map(
-        (x) => x.id,
+        (conexo) => conexo.id,
       ),
     );
 
@@ -105,17 +104,17 @@ try {
     );
 
     // Estraga tudo: é o que revela QUEM o desfazer recalculou.
-    await execute(`update conexos set ${cols.map((c) => `${c} = null`).join(", ")}`);
+    await execute(`update conexos set ${cols.map((coluna) => `${coluna} = null`).join(", ")}`);
     const estragado = await somas();
 
-    const r = await desfazerImportacaoCompleta(importId);
+    const resultado = await desfazerImportacaoCompleta(importId);
     const depois = await somas();
 
     let consertados = 0;
     let esperadosErrados = 0;
     let foraDoEscopo = 0;
-    for (const [id, s] of depois) {
-      const ok = s === certo.get(id);
+    for (const [id, soma] of depois) {
+      const ok = soma === certo.get(id);
       if (esperados.has(id)) {
         if (ok) consertados++;
         else esperadosErrados++;
@@ -128,9 +127,9 @@ try {
     );
     diga(foraDoEscopo === 0, "nenhum conexo fora do escopo foi recalculado", String(foraDoEscopo));
     diga(
-      Number(r.recalculados) === esperados.size,
+      Number(resultado.recalculados) === esperados.size,
       `recalculados = ${esperados.size}`,
-      String(r.recalculados),
+      String(resultado.recalculados),
     );
     const [resto] = await query<{ imp: number; alt: number }>(
       `select (select count(*) from conexos_import where id = @p0) as imp,
@@ -148,14 +147,14 @@ try {
   await recalcularConexos({ tipo: "todos" });
   const fim = await somas();
   let dif = 0;
-  for (const [id, s] of fim) if (s !== certo.get(id)) dif++;
+  for (const [id, soma] of fim) if (soma !== certo.get(id)) dif++;
   console.log("");
   diga(
     dif === 0 && fim.size === certo.size,
     "no fim, a base está igual ao início",
     `${dif} diferentes`,
   );
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 console.log(falhas ? `\n${falhas} falha(s)` : "\nTudo certo.");
 process.exit(falhas ? 1 : 0);

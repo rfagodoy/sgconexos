@@ -28,10 +28,10 @@ import { CASAS_DECIMAIS_MAX, decimalDeTexto, type Decimal } from "@/lib/decimal"
  * nas 10 casas que o banco guarda; expoente ("1e-3") conta como o teto.
  */
 export function casasDigitadas(texto: string): number {
-  const t = texto.trim().replace(",", ".");
-  if (/e/i.test(t)) return CASAS_DECIMAIS_MAX;
-  const i = t.indexOf(".");
-  return i < 0 ? 0 : Math.min(t.length - i - 1, CASAS_DECIMAIS_MAX);
+  const limpo = texto.trim().replace(",", ".");
+  if (/e/i.test(limpo)) return CASAS_DECIMAIS_MAX;
+  const i = limpo.indexOf(".");
+  return i < 0 ? 0 : Math.min(limpo.length - i - 1, CASAS_DECIMAIS_MAX);
 }
 
 /** O operando como decimal canônico ("2315,40" → "2315.4"), ou `null`. */
@@ -40,8 +40,8 @@ export function operandoDecimal(texto: string): Decimal | null {
 }
 
 /** Corta (sem arredondar, em direção ao zero) um decimal em `casas` casas. */
-export function cortarDecimal(d: Decimal, casas: number): Decimal {
-  const i = d.indexOf(".");
-  if (i < 0) return d;
-  return decimalDeTexto(casas > 0 ? d.slice(0, i + 1 + casas) : d.slice(0, i)) ?? d;
+export function cortarDecimal(valor: Decimal, casas: number): Decimal {
+  const i = valor.indexOf(".");
+  if (i < 0) return valor;
+  return decimalDeTexto(casas > 0 ? valor.slice(0, i + 1 + casas) : valor.slice(0, i)) ?? valor;
 }

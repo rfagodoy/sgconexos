@@ -32,7 +32,7 @@ export async function responderExportacaoConexos(request: Request): Promise<Resp
   // A mesma resposta para "não existe", "é de outra pessoa" e "já venceu".
   const tamanho = pronta
     ? await stat(pronta.caminho).then(
-        (s) => s.size,
+        (estatisticas) => estatisticas.size,
         () => -1,
       )
     : -1;

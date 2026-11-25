@@ -57,8 +57,12 @@ const TODAS: ExportCol[] = [
 
 async function limpar(importId: string) {
   await execute(`delete from pessoas where nome like '${PREFIXO}%'`);
-  for (const t of ["conexos_import_linhas", "conexos_import_mapa", "conexos_import_pendencias"]) {
-    await execute(`delete from ${t} where import_id = @p0`, [importId]);
+  for (const tabela of [
+    "conexos_import_linhas",
+    "conexos_import_mapa",
+    "conexos_import_pendencias",
+  ]) {
+    await execute(`delete from ${tabela} where import_id = @p0`, [importId]);
   }
   await execute(`delete from conexos_import where id = @p0`, [importId]);
 }
@@ -67,13 +71,15 @@ async function limpar(importId: string) {
 async function planilha(cols: ExportCol[], valores: Record<string, string>) {
   const wb = await buildConexosWorkbook([], cols, "modelo");
   const ws = wb.getWorksheet("Conexos")!;
-  const efetivas = cols.some((c) => c.id === "id") ? cols : [{ id: "id" } as ExportCol, ...cols];
-  const r = ws.getRow(3);
-  for (const [id, v] of Object.entries(valores)) {
-    const i = efetivas.findIndex((c) => c.id === id);
-    if (i >= 0) r.getCell(i + 1).value = v;
+  const efetivas = cols.some((coluna) => coluna.id === "id")
+    ? cols
+    : [{ id: "id" } as ExportCol, ...cols];
+  const linhaPlanilha = ws.getRow(3);
+  for (const [id, valor] of Object.entries(valores)) {
+    const i = efetivas.findIndex((coluna) => coluna.id === id);
+    if (i >= 0) linhaPlanilha.getCell(i + 1).value = valor;
   }
-  r.commit();
+  linhaPlanilha.commit();
   writeFileSync(ARQUIVO, Buffer.from(await escreverWorkbook(wb)));
 }
 
@@ -102,8 +108,8 @@ async function main() {
   }>(
     `select nome, tipo_cadastro, cnpj, cpf from pessoas where nome like '${PREFIXO}%' order by nome`,
   );
-  const empresa = pes.find((p) => p.nome.includes("Palindromo"));
-  const pessoaFisica = pes.find((p) => p.nome.includes("Adriana"));
+  const empresa = pes.find((pessoa) => pessoa.nome.includes("Palindromo"));
+  const pessoaFisica = pes.find((pessoa) => pessoa.nome.includes("Adriana"));
 
   diga(
     empresa?.cnpj === "06.146.298/0001-29",
@@ -130,7 +136,7 @@ async function main() {
   // ── 3: sem a coluna do nome, pendência visível ─────────────────────────────
   const IMP_ORFAO = "ZZTEST-pes-orfao";
   await limpar(IMP_ORFAO);
-  const semNome = TODAS.filter((c) => c.id !== "contratada");
+  const semNome = TODAS.filter((coluna) => coluna.id !== "contratada");
   await planilha(semNome, {
     produto: `${PREFIXO} Obra`,
     participante: `${PREFIXO} Adriana`,
@@ -144,7 +150,10 @@ async function main() {
     [IMP_ORFAO],
   );
   diga(
-    pend.some((p) => p.campo === "contratada" && p.mensagem.includes("serão ignorados")),
+    pend.some(
+      (pendencia) =>
+        pendencia.campo === "contratada" && pendencia.mensagem.includes("serão ignorados"),
+    ),
     "coluna de pessoa órfã vira pendência em vez de sumir em silêncio",
     JSON.stringify(pend),
   );
@@ -152,8 +161,8 @@ async function main() {
 
   // ── 4: o exportador não produz mais esse arquivo ───────────────────────────
   const corrigidas = comNomeDePessoa(semNome, TODAS);
-  const iNome = corrigidas.findIndex((c) => c.id === "contratada");
-  const iCnpj = corrigidas.findIndex((c) => c.id === "contratadaCnpj");
+  const iNome = corrigidas.findIndex((coluna) => coluna.id === "contratada");
+  const iCnpj = corrigidas.findIndex((coluna) => coluna.id === "contratadaCnpj");
   diga(iNome >= 0, "exportador reinsere a coluna do nome quando só o detalhe está visível");
   diga(iNome < iCnpj, "e a põe ANTES do detalhe", `nome=${iNome} cnpj=${iCnpj}`);
 }
@@ -167,7 +176,7 @@ try {
   } catch {
     /* pode não existir */
   }
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 
 console.log(falhas === 0 ? "\nTudo certo." : `\n${falhas} verificação(ões) falharam.`);

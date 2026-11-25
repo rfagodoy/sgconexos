@@ -80,10 +80,10 @@ export const CAMPO_PESSOA_DO_SUFIXO = {
  * Ctrl+Z confere; as demais colunas gravam como foram digitadas.
  */
 export function textoGravado(colId: string, valor: string): string | null {
-  const m = /^(participante|contratada)(.+)$/.exec(colId);
-  if (!m || !(m[2] in CAMPO_PESSOA_DO_SUFIXO)) return null;
+  const casamento = /^(participante|contratada)(.+)$/.exec(colId);
+  if (!casamento || !(casamento[2] in CAMPO_PESSOA_DO_SUFIXO)) return null;
   return textoGravadoDoCampoPessoa(
-    CAMPO_PESSOA_DO_SUFIXO[m[2] as keyof typeof CAMPO_PESSOA_DO_SUFIXO],
+    CAMPO_PESSOA_DO_SUFIXO[casamento[2] as keyof typeof CAMPO_PESSOA_DO_SUFIXO],
     valor,
   );
 }
@@ -107,18 +107,18 @@ export async function gravarCelula(
    */
   lote?: { coletor: ColetorLote },
 ): Promise<unknown> {
-  const row = rowsSource.find((r) => r?.id === rowId);
+  const row = rowsSource.find((linha) => linha?.id === rowId);
   if (!row) return;
   const raw = row._raw;
-  const num = (v: string) => (v === "" ? undefined : Number(v));
+  const num = (valor: string) => (valor === "" ? undefined : Number(valor));
   /**
    * Número EXATO, em texto ("1234.1234567891"). As colunas são DECIMAL(28,10)
    * (migração 019) e o servidor grava texto sem perda; `Number(v)` perderia
    * a partir do 16º dígito. `num`, acima, fica para o que é inteiro ou conta.
    */
-  const dec = (v: string): string | undefined =>
-    v === "" ? undefined : (decimalDoBanco(v) ?? undefined);
-  const str = (v: string) => v || undefined;
+  const dec = (valor: string): string | undefined =>
+    valor === "" ? undefined : (decimalDoBanco(valor) ?? undefined);
+  const str = (valor: string) => valor || undefined;
 
   // Resolve o id do contrato de VENDA do conexo (via licenciamento), no mesmo
   // caminho usado pelas colunas de instrumento/sUse de venda.
@@ -128,7 +128,8 @@ export async function gravarCelula(
   // abertura da tela, para atender a estas duas buscas por id.
   const vendaContratoId = async (): Promise<string | undefined> => {
     const produto = await getProdutoById({ data: { id: raw.produtoId } });
-    return produto?.licenciamentos.find((l) => l.id === raw.licenciamentoId)?.contratoId;
+    return produto?.licenciamentos.find((licenciamento) => licenciamento.id === raw.licenciamentoId)
+      ?.contratoId;
   };
   // Financeiro de Venda. Aqui o contrato ATUAL é necessário: os percentuais
   // voltam juntos, então não dá para gravar um campo sem reler os demais.
@@ -139,14 +140,14 @@ export async function gravarCelula(
     key: "percentualSobreVenda" | "percentualSobreVendaParcial",
     exato: string | undefined,
   ) => {
-    const n = exato === undefined ? undefined : Number(exato);
-    const c = await getContratoById({ data: { id: cid } });
+    const numero = exato === undefined ? undefined : Number(exato);
+    const contrato = await getContratoById({ data: { id: cid } });
     const fv = {
       percentualSobreVenda: 0,
-      ...(c?.financeiroVenda ?? {}),
+      ...(contrato?.financeiroVenda ?? {}),
     };
-    if (key === "percentualSobreVendaParcial") fv.percentualSobreVendaParcial = n;
-    else fv[key] = n ?? 0;
+    if (key === "percentualSobreVendaParcial") fv.percentualSobreVendaParcial = numero;
+    else fv[key] = numero ?? 0;
     // Os valores voltam juntos, como sempre. Os que a pessoa NÃO editou vão
     // como número (lido do banco) e a guarda do servidor mantém o valor exato
     // gravado; o editado vai em TEXTO exato.
@@ -234,7 +235,7 @@ export async function gravarCelula(
   // confere CPF/CNPJ e recusa documento que já é de outro cadastro.
   const campoPessoa = /^(participante|contratada)(.+)$/.exec(colId);
   if (campoPessoa && campoPessoa[2] in CAMPO_PESSOA_DO_SUFIXO) {
-    const r = await editarCampoPessoaDoConexo({
+    const resultado = await editarCampoPessoaDoConexo({
       data: {
         conexoId: raw.id,
         alvo: campoPessoa[1] as "participante" | "contratada",
@@ -242,9 +243,9 @@ export async function gravarCelula(
         valor: value,
       },
     });
-    if (!lote && r.conexosAfetados > 1) {
+    if (!lote && resultado.conexosAfetados > 1) {
       toast.success(
-        `Cadastro de ${r.pessoaNome} atualizado — vale para ${r.conexosAfetados.toLocaleString("pt-BR")} conexos.`,
+        `Cadastro de ${resultado.pessoaNome} atualizado — vale para ${resultado.conexosAfetados.toLocaleString("pt-BR")} conexos.`,
       );
     }
     return;
@@ -255,12 +256,12 @@ export async function gravarCelula(
   // conexo, como a do Participante (`onCellEdit`, na tela).
   if (colId === "contratante" || colId === "interveniente") {
     const papel = colId === "contratante" ? "CONTRATANTE" : "INTERVENIENTE";
-    const r = await trocarParteDoConexo({
+    const resultado = await trocarParteDoConexo({
       data: { conexoId: raw.id, papel, pessoaId: value || null },
     });
-    if (!lote && r.conexosAfetados > 1) {
+    if (!lote && resultado.conexosAfetados > 1) {
       toast.success(
-        `Contrato atualizado — vale para ${r.conexosAfetados.toLocaleString("pt-BR")} conexos.`,
+        `Contrato atualizado — vale para ${resultado.conexosAfetados.toLocaleString("pt-BR")} conexos.`,
       );
     }
     return;
@@ -324,11 +325,11 @@ export async function gravarCelula(
     }
     return updateConexoFields({
       data: { id: raw.id, patch, versao: row.versao ?? undefined, celula: colId },
-    }).catch((e: unknown) => {
+    }).catch((erro: unknown) => {
       // `lerConflito`, e não o status do erro: o `statusCode` do
       // `ErroHttp` NÃO sobrevive à volta do server function — aqui chega um
       // `Error` cru, com a `message` e mais nada. Ver `conflito.ts`.
-      const conflito = lerConflito(e);
+      const conflito = lerConflito(erro);
       if (conflito) {
         // Mensagem do servidor, não uma genérica: ela diz se o conexo mudou
         // ou se sumiu, e o refetch logo a seguir traz o valor de quem
@@ -337,9 +338,9 @@ export async function gravarCelula(
         toast.error(conflito);
         return;
       }
-      console.error("[conexos] falha ao salvar conexo", raw.id, e);
+      console.error("[conexos] falha ao salvar conexo", raw.id, erro);
       toast.error(
-        lerRecusaSomenteConsulta(e) ??
+        lerRecusaSomenteConsulta(erro) ??
           "Não foi possível salvar a alteração. O valor anterior foi mantido.",
       );
     });
@@ -350,7 +351,7 @@ export async function gravarCelula(
   // número como número, data ISO, o resto como texto. Vazio tira a chave.
   if (colId.startsWith("cf:")) {
     const nome = colId.slice(3);
-    const tipo = contexto.colunasUsuario.find((c) => c.technicalName === nome)?.type;
+    const tipo = contexto.colunasUsuario.find((coluna) => coluna.technicalName === nome)?.type;
     const atuais = { ...(raw.customFields ?? {}) } as Record<string, unknown>;
     if (value === "") delete atuais[nome];
     else atuais[nome] = tipo === "numero" || tipo === "valor" ? Number(value) : value;
@@ -454,7 +455,9 @@ export async function gravarCelula(
   // ── CONTRATO VENDA ────────────────────────────────────────────────────────
   if (colId === "contratoVendaInstrumento" || colId === "contratoVendaNumeroSUse") {
     const produto = await getProdutoById({ data: { id: raw.produtoId } });
-    const lic = produto?.licenciamentos.find((l) => l.id === raw.licenciamentoId);
+    const lic = produto?.licenciamentos.find(
+      (licenciamento) => licenciamento.id === raw.licenciamentoId,
+    );
     if (lic?.contratoId) {
       const patch =
         colId === "contratoVendaInstrumento"

@@ -60,10 +60,10 @@ export const Route = createFileRoute("/_app/contratos/")({
   component: ContratosListPage,
 });
 
-function fmtDate(d: string) {
-  if (!d) return "—";
-  const [y, m, day] = d.split("-");
-  return `${day}/${m}/${y}`;
+function fmtDate(data: string) {
+  if (!data) return "—";
+  const [ano, mes, day] = data.split("-");
+  return `${day}/${mes}/${ano}`;
 }
 
 function ContratosListPage() {
@@ -75,7 +75,10 @@ function ContratosListPage() {
   // moeda e o país chegam resolvidos — antes esta tela baixava TODAS as
   // pessoas só para escrever a coluna "Envolvidos".
   const versaoLista = useVersaoListaContratos();
-  const buscarPagina = useCallback((q: ConsultaPagina) => listContratosPagina({ data: q }), []);
+  const buscarPagina = useCallback(
+    (consulta: ConsultaPagina) => listContratosPagina({ data: consulta }),
+    [],
+  );
   const pagina = usePaginaServidor(buscarPagina, versaoLista);
   // As opções dos filtros de Moeda e País continuam vindo dos cadastros
   // auxiliares (listas pequenas).
@@ -99,28 +102,32 @@ function ContratosListPage() {
         id: "numeroContrato",
         header: "Número",
         type: "text",
-        accessor: (c) => c.numeroContrato,
+        accessor: (contrato) => contrato.numeroContrato,
         width: 160,
         sticky: true,
-        render: (c) => (
+        render: (contrato) => (
           <span className="inline-flex items-center">
             <Link
               to="/contratos/$id"
-              params={{ id: c.id }}
+              params={{ id: contrato.id }}
               className="font-medium font-mono hover:underline"
             >
-              {c.numeroContrato || <span className="text-muted-foreground font-sans">s/n</span>}
+              {contrato.numeroContrato || (
+                <span className="text-muted-foreground font-sans">s/n</span>
+              )}
             </Link>
             <IrmaosBadge
-              atual={c}
-              irmaos={irmaos?.[c.id]}
+              atual={contrato}
+              irmaos={irmaos?.[contrato.id]}
               rota="/contratos/$id"
               singular="contrato"
-              descrever={(x) =>
+              descrever={(irmao) =>
                 [
-                  x.dataAssinatura ? `assinado em ${fmtData(x.dataAssinatura)}` : "sem data",
-                  x.numeroContratoSUse || x.numeroContratoSUseLicenciamento,
-                  x.contratadaNome,
+                  irmao.dataAssinatura
+                    ? `assinado em ${fmtData(irmao.dataAssinatura)}`
+                    : "sem data",
+                  irmao.numeroContratoSUse || irmao.numeroContratoSUseLicenciamento,
+                  irmao.contratadaNome,
                 ]
                   .filter(Boolean)
                   .join(" · ")
@@ -133,18 +140,19 @@ function ContratosListPage() {
         id: "numeroSUse",
         header: "Nº sUse",
         type: "text",
-        accessor: (c) => c.numeroContratoSUse || c.numeroContratoSUseLicenciamento || "",
+        accessor: (contrato) =>
+          contrato.numeroContratoSUse || contrato.numeroContratoSUseLicenciamento || "",
         width: 180,
       },
       {
         id: "tipoContrato",
         header: "Tipo",
         type: "enum",
-        accessor: (c) => TIPO_CONTRATO_LABEL[c.tipoContrato],
+        accessor: (contrato) => TIPO_CONTRATO_LABEL[contrato.tipoContrato],
         enumOptions: Object.values(TIPO_CONTRATO_LABEL),
         width: 160,
-        render: (c) => {
-          const isServicos = c.tipoContrato === "SERVICOS_ARTISTICOS";
+        render: (contrato) => {
+          const isServicos = contrato.tipoContrato === "SERVICOS_ARTISTICOS";
           return (
             <Badge
               className={cn(
@@ -154,7 +162,7 @@ function ContratosListPage() {
                   : "bg-amber-100 text-amber-800 hover:bg-amber-100 dark:bg-amber-950 dark:text-amber-400",
               )}
             >
-              {TIPO_CONTRATO_LABEL[c.tipoContrato]}
+              {TIPO_CONTRATO_LABEL[contrato.tipoContrato]}
             </Badge>
           );
         },
@@ -163,7 +171,7 @@ function ContratosListPage() {
         id: "envolvidos",
         header: "Envolvidos",
         type: "text",
-        accessor: (c) => c.envolvidos,
+        accessor: (contrato) => contrato.envolvidos,
         width: 240,
         grow: true,
       },
@@ -171,47 +179,47 @@ function ContratosListPage() {
         id: "inicioVigencia",
         header: "Início vigência",
         type: "date",
-        accessor: (c) => c.inicioVigencia,
+        accessor: (contrato) => contrato.inicioVigencia,
         width: 130,
       },
       {
         id: "terminoVigencia",
         header: "Término vigência",
         type: "date",
-        accessor: (c) => c.terminoVigencia,
+        accessor: (contrato) => contrato.terminoVigencia,
         width: 130,
       },
       {
         id: "dataAssinatura",
         header: "Assinatura",
         type: "date",
-        accessor: (c) => c.dataAssinatura,
+        accessor: (contrato) => contrato.dataAssinatura,
         width: 110,
       },
       {
         id: "moeda",
         header: "Moeda",
         type: "enum",
-        accessor: (c) => c.moedaCodigo,
-        enumOptions: moedas.map((m) => m.codigo),
+        accessor: (contrato) => contrato.moedaCodigo,
+        enumOptions: moedas.map((moeda) => moeda.codigo),
         width: 80,
       },
       {
         id: "paisOrigem",
         header: "País",
         type: "enum",
-        accessor: (c) => c.paisNome,
-        enumOptions: paises.map((p) => p.nome),
+        accessor: (contrato) => contrato.paisNome,
+        enumOptions: paises.map((pais) => pais.nome),
         width: 120,
       },
       {
         id: "status",
         header: "Status",
         type: "enum",
-        accessor: (c) => c.status,
+        accessor: (contrato) => contrato.status,
         enumOptions: ["ATIVO", "INATIVO"],
         width: 90,
-        render: (c) => <RecordStatus status={c.status} />,
+        render: (contrato) => <RecordStatus status={contrato.status} />,
       },
       {
         id: "_actions",
@@ -219,8 +227,8 @@ function ContratosListPage() {
         type: "text",
         accessor: () => "",
         width: 44,
-        render: (c) => (
-          <div onClick={(e) => e.stopPropagation()}>
+        render: (contrato) => (
+          <div onClick={(evento) => evento.stopPropagation()}>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
@@ -229,13 +237,15 @@ function ContratosListPage() {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem
-                  onClick={() => navigate({ to: "/contratos/$id", params: { id: c.id } })}
+                  onClick={() => navigate({ to: "/contratos/$id", params: { id: contrato.id } })}
                 >
                   <Eye /> Visualizar
                 </DropdownMenuItem>
                 {canAlterar && (
                   <DropdownMenuItem
-                    onClick={() => navigate({ to: "/contratos/$id/editar", params: { id: c.id } })}
+                    onClick={() =>
+                      navigate({ to: "/contratos/$id/editar", params: { id: contrato.id } })
+                    }
                   >
                     <Pencil /> Editar
                   </DropdownMenuItem>
@@ -243,13 +253,13 @@ function ContratosListPage() {
                 {canAlterar && (
                   <DropdownMenuItem
                     onClick={() => {
-                      toggleStatusContrato(c.id, c.status);
+                      toggleStatusContrato(contrato.id, contrato.status);
                       toast.success(
-                        c.status === "ATIVO" ? "Contrato inativado." : "Contrato ativado.",
+                        contrato.status === "ATIVO" ? "Contrato inativado." : "Contrato ativado.",
                       );
                     }}
                   >
-                    {c.status === "ATIVO" ? (
+                    {contrato.status === "ATIVO" ? (
                       <>
                         <PowerOff /> Inativar
                       </>
@@ -265,7 +275,7 @@ function ContratosListPage() {
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       className="text-destructive focus:text-destructive"
-                      onClick={() => setConfirmDelete(c.id)}
+                      onClick={() => setConfirmDelete(contrato.id)}
                     >
                       <Trash2 /> Excluir
                     </DropdownMenuItem>
@@ -296,22 +306,22 @@ function ContratosListPage() {
       <BarraAcoes>
         <BarraAcoes.Busca
           value={busca}
-          onChange={(e) => setBusca(e.target.value)}
+          onChange={(evento) => setBusca(evento.target.value)}
           placeholder="Buscar contratos: número, partes…"
           title="Gestão de contratos de venda e de serviços artísticos."
           largura="w-64"
         />
         <Select
           value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
-          onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
+          onValueChange={(valor) => setPageSize(valor === "all" ? PAGE_SIZE_ALL : Number(valor))}
         >
           <SelectTrigger className="w-[108px] rounded-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {PAGE_SIZES.map((n) => (
-              <SelectItem key={n} value={String(n)}>
-                {n} / página
+            {PAGE_SIZES.map((tamanho) => (
+              <SelectItem key={tamanho} value={String(tamanho)}>
+                {tamanho} / página
               </SelectItem>
             ))}
             <SelectItem value="all">Todos</SelectItem>
@@ -349,8 +359,8 @@ function ContratosListPage() {
         columns={orderedColumns}
         search={busca}
         pageSize={pageSize}
-        getRowId={(c) => c.id}
-        onRowClick={(c) => navigate({ to: "/contratos/$id", params: { id: c.id } })}
+        getRowId={(contrato) => contrato.id}
+        onRowClick={(contrato) => navigate({ to: "/contratos/$id", params: { id: contrato.id } })}
         filters={filters}
         onFiltersChange={setFilters}
         onColumnReorder={handleColumnReorder}

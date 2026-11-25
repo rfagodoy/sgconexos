@@ -136,18 +136,22 @@ type Campo = {
  * certo é pior que teste nenhum: ninguém olha o relatório na segunda semana.
  */
 function amostra(
-  c: Campo,
+  campo: Campo,
 ): { cola: string; descricao: string; confere: (v: string) => boolean } | null {
-  const ph = c.placeholder;
+  const ph = campo.placeholder;
   const exato = (cola: string, descricao = cola) => ({
     cola,
     descricao,
-    confere: (v: string) => v === cola,
+    confere: (valor: string) => valor === cola,
   });
 
-  if (c.tipo === "date")
-    return { cola: "15/01/2026", descricao: "2026-01-15", confere: (v) => v === "2026-01-15" };
-  if (c.tipo === "email") return exato("teste@exemplo.com");
+  if (campo.tipo === "date")
+    return {
+      cola: "15/01/2026",
+      descricao: "2026-01-15",
+      confere: (valor) => valor === "2026-01-15",
+    };
+  if (campo.tipo === "email") return exato("teste@exemplo.com");
 
   /**
    * ⚠️ O tipo vem ANTES do placeholder. Os percentuais e a taxa de conversão do
@@ -156,11 +160,11 @@ function amostra(
    * DIGITAR devolve o mesmo: é o separador de milhar num campo numérico, e não
    * um defeito de colagem.
    */
-  if (c.tipo === "number") {
+  if (campo.tipo === "number") {
     // `step` inteiro (ou ausente) = campo que não aceita decimal, como número
     // de capítulos. Colar "123.45" nele devolveria "123" — verdade sobre o
     // campo, mentira sobre a colagem.
-    const inteiro = !c.step || c.step === "1" || c.step === "any";
+    const inteiro = !campo.step || campo.step === "1" || campo.step === "any";
     return exato(inteiro ? "123" : "123.45");
   }
 
@@ -168,22 +172,22 @@ function amostra(
   if (/CDE\.FGH|\/IJKL/.test(ph)) return exato("12.345.678/0001-90"); // CNPJ
   if (/^\(XX\)/.test(ph)) return exato(ph.includes("XXXXX") ? "(11) 98765-4321" : "(11) 3456-7890");
   if (/Somente n[uú]meros/i.test(ph))
-    return exato("1234567890123456".slice(0, c.maxlen > 0 ? c.maxlen : 11));
+    return exato("1234567890123456".slice(0, campo.maxlen > 0 ? campo.maxlen : 11));
 
   const txt = "TEXTO-COLADO";
-  const esperado = c.maxlen > 0 ? txt.slice(0, c.maxlen) : txt;
+  const esperado = campo.maxlen > 0 ? txt.slice(0, campo.maxlen) : txt;
   return {
     cola: txt,
     descricao: `${esperado} (a caixa pode mudar)`,
     // Caixa comparada sem distinção de propósito: ver o comentário do bloco.
-    confere: (v) => v.toLowerCase() === esperado.toLowerCase(),
+    confere: (valor) => valor.toLowerCase() === esperado.toLowerCase(),
   };
 }
 
 const IGNORAR = ["checkbox", "radio", "file", "hidden", "submit", "button", "search"];
 
 async function colarEm(page: Page, el: Locator, cola: string): Promise<string> {
-  await page.evaluate((t) => navigator.clipboard.writeText(t), cola);
+  await page.evaluate((texto) => navigator.clipboard.writeText(texto), cola);
   await el.scrollIntoViewIfNeeded({ timeout: 4000 });
   await el.click({ timeout: 4000 });
   await page.keyboard.press("Control+A"); // o gesto de quem vai SUBSTITUIR
@@ -195,57 +199,57 @@ async function colarEm(page: Page, el: Locator, cola: string): Promise<string> {
 /** Cola em cada campo visível e editável da tela em que a página estiver. */
 async function varrer(page: Page, tela: string, pularBuscaGlobal = false) {
   const campos = page.locator("input:visible, textarea:visible");
-  const n = await campos.count();
+  const quantidade = await campos.count();
   let testados = 0;
-  for (let i = 0; i < n; i++) {
+  for (let i = 0; i < quantidade; i++) {
     const el = campos.nth(i);
-    let c: Campo;
+    let campo: Campo;
     try {
-      c = await el.evaluate((e: HTMLInputElement) => {
+      campo = await el.evaluate((elemento: HTMLInputElement) => {
         // O rótulo é só para o relatório ser legível — "campo #4" não diz a
         // ninguém onde olhar. Os formulários daqui usam o componente `Field`,
         // que põe o <label> num ancestral e NÃO o liga por `for`, então a
         // busca sobe alguns níveis antes de desistir.
         let rotulo =
-          (e.id && document.querySelector(`label[for="${e.id}"]`)?.textContent) ||
-          e.getAttribute("aria-label") ||
+          (elemento.id && document.querySelector(`label[for="${elemento.id}"]`)?.textContent) ||
+          elemento.getAttribute("aria-label") ||
           "";
-        let no: HTMLElement | null = e;
+        let no: HTMLElement | null = elemento;
         for (let salto = 0; salto < 4 && !rotulo && no; salto++) {
           no = no.parentElement;
           rotulo = no?.querySelector("label")?.textContent ?? "";
         }
         return {
-          tipo: e.type || e.tagName.toLowerCase(),
-          rotulo: rotulo || e.name || e.placeholder || "",
-          placeholder: e.placeholder ?? "",
-          maxlen: e.maxLength ?? -1,
-          step: e.getAttribute("step") ?? "",
-          bloqueado: e.readOnly || e.disabled,
+          tipo: elemento.type || elemento.tagName.toLowerCase(),
+          rotulo: rotulo || elemento.name || elemento.placeholder || "",
+          placeholder: elemento.placeholder ?? "",
+          maxlen: elemento.maxLength ?? -1,
+          step: elemento.getAttribute("step") ?? "",
+          bloqueado: elemento.readOnly || elemento.disabled,
         };
       });
     } catch {
       continue; // sumiu da tela entre a contagem e a leitura
     }
-    if (IGNORAR.includes(c.tipo) || c.bloqueado) continue;
-    if (pularBuscaGlobal && /Busca global/i.test(c.placeholder)) continue;
+    if (IGNORAR.includes(campo.tipo) || campo.bloqueado) continue;
+    if (pularBuscaGlobal && /Busca global/i.test(campo.placeholder)) continue;
 
-    const a = amostra(c);
-    if (!a) continue;
-    const nome = (c.rotulo || `campo #${i}`).trim().replace(/\s+/g, " ").slice(0, 30);
+    const amostraDoCampo = amostra(campo);
+    if (!amostraDoCampo) continue;
+    const nome = (campo.rotulo || `campo #${i}`).trim().replace(/\s+/g, " ").slice(0, 30);
     testados++;
     try {
-      const v = await colarEm(page, el, a.cola);
+      const colado = await colarEm(page, el, amostraDoCampo.cola);
       diga(
-        a.confere(v),
-        `${tela.padEnd(26)} [${c.tipo.padEnd(8)}] ${nome}`,
-        `colei "${a.cola}" · esperava "${a.descricao}" · ficou "${v}"`,
+        amostraDoCampo.confere(colado),
+        `${tela.padEnd(26)} [${campo.tipo.padEnd(8)}] ${nome}`,
+        `colei "${amostraDoCampo.cola}" · esperava "${amostraDoCampo.descricao}" · ficou "${colado}"`,
       );
-    } catch (e) {
+    } catch (erro) {
       diga(
         false,
-        `${tela.padEnd(26)} [${c.tipo.padEnd(8)}] ${nome}`,
-        `inacessível: ${String(e).split("\n")[0].slice(0, 70)}`,
+        `${tela.padEnd(26)} [${campo.tipo.padEnd(8)}] ${nome}`,
+        `inacessível: ${String(erro).split("\n")[0].slice(0, 70)}`,
       );
     }
   }
@@ -276,7 +280,7 @@ try {
   await page.getByRole("button", { name: "Entrar", exact: true }).click();
   await page.waitForTimeout(15_000);
   console.log("");
-  diga(!!(await ctx.cookies()).find((c) => c.name === "sg_sessao"), "login");
+  diga(!!(await ctx.cookies()).find((cookie) => cookie.name === "sg_sessao"), "login");
 
   // ── O caso que originou tudo ──
   console.log("\nO caso relatado: copiar o início da vigência para o término");
@@ -310,8 +314,9 @@ try {
       (window as unknown as { __copiaImpedida?: boolean }).__copiaImpedida = undefined;
       document.addEventListener(
         "copy",
-        (e) => {
-          (window as unknown as { __copiaImpedida?: boolean }).__copiaImpedida = e.defaultPrevented;
+        (evento) => {
+          (window as unknown as { __copiaImpedida?: boolean }).__copiaImpedida =
+            evento.defaultPrevented;
         },
         false,
       );
@@ -402,17 +407,17 @@ try {
     [/Usu.rios/i, /Nov[oa] usu/i, "Usuário · novo"],
     [/Perfis/i, /Nov[oa] perfil/i, "Perfil · novo"],
   ] as Array<[RegExp, RegExp, string]>) {
-    const t = page.getByRole("tab", { name: aba }).first();
-    if (await t.count()) {
-      await t.click().catch(() => {});
+    const guia = page.getByRole("tab", { name: aba }).first();
+    if (await guia.count()) {
+      await guia.click().catch(() => {});
       await page.waitForTimeout(2000);
     }
-    const b = page.getByRole("button", { name: botao }).first();
-    if (!(await b.count())) {
+    const botaoCriar = page.getByRole("button", { name: botao }).first();
+    if (!(await botaoCriar.count())) {
       diga(false, `${nome.padEnd(26)} botão de criar não encontrado`, "a tela mudou de forma?");
       continue;
     }
-    await b.click().catch(() => {});
+    await botaoCriar.click().catch(() => {});
     await page.waitForTimeout(1500);
     await varrer(page, nome, true);
     await page.keyboard.press("Escape").catch(() => {});
@@ -466,7 +471,7 @@ try {
   await execute(`delete from managed_users where login = @p0`, [LOGIN]).catch(() => {});
   await execute(`delete from user_preferences where user_id = @p0`, [LOGIN]).catch(() => {});
   await execute(`delete from visoes_sistema where id = @p0`, [VISAO_TESTE]).catch(() => {});
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 
 console.log(falhas === 0 ? "\nTudo certo." : `\n${falhas} falha(s).`);

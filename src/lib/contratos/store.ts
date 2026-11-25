@@ -35,17 +35,17 @@ export function createContrato(
   input: Omit<Contrato, "id" | "criadoEm" | "atualizadoEm">,
 ): Contrato {
   const now = new Date().toISOString();
-  const c: Contrato = {
+  const contrato: Contrato = {
     ...input,
     id: `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     criadoEm: now,
     atualizadoEm: now,
   };
-  cache.gravarLocal(c);
-  upsertContrato({ data: c })
-    .catch(() => cache.removerLocal(c.id))
+  cache.gravarLocal(contrato);
+  upsertContrato({ data: contrato })
+    .catch(() => cache.removerLocal(contrato.id))
     .finally(cache.listaMudou);
-  return c;
+  return contrato;
 }
 
 export function updateContrato(id: string, patch: Partial<Contrato>): Contrato | undefined {
@@ -60,12 +60,12 @@ export function updateContrato(id: string, patch: Partial<Contrato>): Contrato |
   const updated: Contrato = { ...original, ...patch, id, atualizadoEm: new Date().toISOString() };
   cache.gravarLocal(updated);
   upsertContrato({ data: updated })
-    .catch((e) => {
-      console.error(`[contratos] falha ao gravar ${id}`, e);
+    .catch((erro) => {
+      console.error(`[contratos] falha ao gravar ${id}`, erro);
       // Reverte o otimismo: sem isto o usuário via o dado "salvo" que não gravou.
       cache.gravarLocal(original);
       toast.error(
-        lerRecusaSomenteConsulta(e) ??
+        lerRecusaSomenteConsulta(erro) ??
           "Não foi possível salvar o contrato. A alteração foi revertida.",
       );
     })
@@ -77,11 +77,11 @@ export function deleteContrato(id: string): void {
   const backup = cache.obter(id);
   cache.removerLocal(id);
   deleteContratoById({ data: { id } })
-    .catch((e) => {
-      console.error(`[contratos] falha ao excluir ${id}`, e);
+    .catch((erro) => {
+      console.error(`[contratos] falha ao excluir ${id}`, erro);
       if (backup) cache.gravarLocal(backup);
       toast.error(
-        lerRecusaSomenteConsulta(e) ?? "Não foi possível excluir o contrato. Ele foi mantido.",
+        lerRecusaSomenteConsulta(erro) ?? "Não foi possível excluir o contrato. Ele foi mantido.",
       );
     })
     .finally(cache.listaMudou);
@@ -97,10 +97,12 @@ export function toggleStatusContrato(id: string, statusAtual: Contrato["status"]
   const original = cache.obter(id);
   if (original) cache.gravarLocal({ ...original, status, atualizadoEm: new Date().toISOString() });
   updateContratoFields({ data: { id, patch: { status } } })
-    .catch((e) => {
-      console.error(`[contratos] falha ao alterar o status de ${id}`, e);
+    .catch((erro) => {
+      console.error(`[contratos] falha ao alterar o status de ${id}`, erro);
       if (original) cache.gravarLocal(original);
-      toast.error(lerRecusaSomenteConsulta(e) ?? "Não foi possível alterar o status do contrato.");
+      toast.error(
+        lerRecusaSomenteConsulta(erro) ?? "Não foi possível alterar o status do contrato.",
+      );
     })
     .finally(cache.listaMudou);
 }

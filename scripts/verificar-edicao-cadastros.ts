@@ -43,8 +43,8 @@ async function recusa(fn: () => Promise<unknown>): Promise<string | null> {
   try {
     await fn();
     return null;
-  } catch (e) {
-    return lerConflito(e) ?? `(erro sem marca) ${String(e)}`;
+  } catch (erro) {
+    return lerConflito(erro) ?? `(erro sem marca) ${String(erro)}`;
   }
 }
 
@@ -53,9 +53,9 @@ async function cpfLivre(): Promise<string> {
   for (let tentativa = 0; tentativa < 200; tentativa++) {
     const base = Array.from({ length: 9 }, () => Math.floor(Math.random() * 10));
     const dv = (nums: number[], peso: number) => {
-      const s = nums.reduce((a, n, i) => a + n * (peso - i), 0);
-      const r = (s * 10) % 11;
-      return r === 10 ? 0 : r;
+      const soma = nums.reduce((acumulado, digito, i) => acumulado + digito * (peso - i), 0);
+      const resto = (soma * 10) % 11;
+      return resto === 10 ? 0 : resto;
     };
     const d1 = dv(base, 10);
     const d2 = dv([...base, d1], 11);
@@ -83,7 +83,7 @@ const outros = await query<{ id: string; nome: string; cpf: string }>(
     where cpf like '___.___.___-__' and id <> @p0 order by nome`,
   [alvoPart?.pessoaId ?? ""],
 );
-const dono = outros.find((o) => cpfValido(o.cpf));
+const dono = outros.find((outro) => cpfValido(outro.cpf));
 // Um conexo com contrato de venda (licenciamento) e contratada visível.
 const alvoContrato = await queryOne<{ conexoId: string }>(
   `select top 1 c.id as conexoId
@@ -118,7 +118,9 @@ const lado = (await queryOne<{ vendaId: string; saId: string | null }>(
      from conexos c join licenciamentos lic on lic.id = c.licenciamento_id where c.id = @p0`,
   [alvoContrato.conexoId],
 ))!;
-const contratosTocados = [lado.vendaId, lado.saId].filter((x): x is string => !!x);
+const contratosTocados = [lado.vendaId, lado.saId].filter(
+  (contratoId): contratoId is string => !!contratoId,
+);
 const fotoPartes = await query<{
   id: string;
   contrato_id: string;
@@ -136,7 +138,7 @@ const fotoContratos = await query<{ id: string; tipo_contrato: string; atualizad
 );
 
 async function restaurar() {
-  const f = fotoPessoa;
+  const foto = fotoPessoa;
   await execute(
     `update pessoas set tipo_cadastro = @p1, cpf = @p2, cnpj = @p3, numero_identificacao = @p4,
        codigo_sap = @p5, email = @p6, data_nascimento = @p7, participante_falecido = @p8,
@@ -145,32 +147,32 @@ async function restaurar() {
      where id = @p0`,
     [
       alvoPart!.pessoaId,
-      f.tipo_cadastro,
-      f.cpf,
-      f.cnpj,
-      f.numero_identificacao,
-      f.codigo_sap,
-      f.email,
-      f.data_nascimento,
-      f.participante_falecido,
-      f.telefones_celular,
-      f.telefones_fixo,
-      f.atualizado_em,
+      foto.tipo_cadastro,
+      foto.cpf,
+      foto.cnpj,
+      foto.numero_identificacao,
+      foto.codigo_sap,
+      foto.email,
+      foto.data_nascimento,
+      foto.participante_falecido,
+      foto.telefones_celular,
+      foto.telefones_fixo,
+      foto.atualizado_em,
     ],
   );
   const lista = contratosTocados.map((_, i) => `@p${i}`).join(", ");
   await execute(`delete from contrato_partes where contrato_id in (${lista})`, contratosTocados);
-  for (const p of fotoPartes) {
+  for (const parte of fotoPartes) {
     await execute(
       `insert into contrato_partes (id, contrato_id, pessoa_id, papel) values (@p0, @p1, @p2, @p3)`,
-      [p.id, p.contrato_id, p.pessoa_id, p.papel],
+      [parte.id, parte.contrato_id, parte.pessoa_id, parte.papel],
     );
   }
-  for (const c of fotoContratos) {
+  for (const contrato of fotoContratos) {
     await execute(
       `update contratos set tipo_contrato = @p1, atualizado_em = cast(@p2 as datetimeoffset)
         where id = @p0`,
-      [c.id, c.tipo_contrato, c.atualizado_em],
+      [contrato.id, contrato.tipo_contrato, contrato.atualizado_em],
     );
   }
   for (const id of contratosTocados) await recalcularConexos({ tipo: "contrato", contratoId: id });
@@ -193,7 +195,11 @@ async function conferirRestauracao() {
     contratosTocados,
   );
   const ordenar = (xs: unknown[]) =>
-    JSON.stringify([...xs].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
+    JSON.stringify(
+      [...xs].sort((primeiro, segundo) =>
+        JSON.stringify(primeiro).localeCompare(JSON.stringify(segundo)),
+      ),
+    );
   diga(ordenar(partes) === ordenar(fotoPartes), "partes dos contratos restauradas idênticas");
   const contratos = await query(
     `select id, tipo_contrato, cast(atualizado_em as nvarchar(40)) as atualizado_em
@@ -208,7 +214,7 @@ async function conferirRestauracao() {
 const lerPessoa = (col: string) =>
   queryOne<{ v: string | null }>(`select ${col} as v from pessoas where id = @p0`, [
     alvoPart.pessoaId,
-  ]).then((r) => r?.v ?? null);
+  ]).then((linha) => linha?.v ?? null);
 
 try {
   console.log("\nfunções puras");
@@ -389,7 +395,7 @@ try {
 
   // ── tipo do contrato ──
   console.log("\ntipo do contrato");
-  const tipoAntes = fotoContratos.find((c) => c.id === lado.vendaId)!.tipo_contrato;
+  const tipoAntes = fotoContratos.find((contrato) => contrato.id === lado.vendaId)!.tipo_contrato;
   const oposto = tipoAntes === "VENDA" ? "SERVICOS_ARTISTICOS" : "VENDA";
   const t2 = await alterarTipoContrato({
     conexoId: alvoContrato.conexoId,
@@ -424,16 +430,16 @@ try {
   console.log("\nlista de pessoas");
   const lista = await listarPessoas();
   diga(
-    lista.length > 0 && lista.every((p) => typeof p.documento === "string"),
+    lista.length > 0 && lista.every((pessoa) => typeof pessoa.documento === "string"),
     `${lista.length} pessoas ativas, com documento`,
   );
-} catch (e) {
-  diga(false, "exceção inesperada", String(e));
+} catch (erro) {
+  diga(false, "exceção inesperada", String(erro));
 } finally {
   console.log("\nrestauração");
   await restaurar();
   await conferirRestauracao();
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 
 console.log(ok ? "\nOK" : "\nFALHOU");

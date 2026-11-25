@@ -219,8 +219,8 @@ export async function limparSessoesExpiradas(): Promise<number> {
  * aceita QUALQUER uma das que recebe; esta serve para quando a operação pede
  * duas ao mesmo tempo (ex.: ler conexos E exportar).
  */
-export function exigirTambem(s: Sessao, permissao: Permissao): void {
-  if (!s.permissoes.has(permissao))
+export function exigirTambem(sessao: Sessao, permissao: Permissao): void {
+  if (!sessao.permissoes.has(permissao))
     recusar(403, `Sem permissão para esta operação (requer ${permissao}).`);
 }
 
@@ -239,10 +239,11 @@ export async function exigirInclusaoOuAlteracao(
   alterar: Permissao,
 ): Promise<{ sessao: Sessao; existe: boolean }> {
   const { queryOne } = await import("@/db/client");
-  const r = await queryOne<{ n: number }>(`SELECT COUNT(*) AS n FROM ${tabela} WHERE id = @p0`, [
-    id,
-  ]);
-  const existe = Number(r?.n ?? 0) > 0;
+  const linha = await queryOne<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM ${tabela} WHERE id = @p0`,
+    [id],
+  );
+  const existe = Number(linha?.n ?? 0) > 0;
   const sessao = await exigirPermissao(existe ? alterar : incluir);
   return { sessao, existe };
 }
@@ -267,11 +268,11 @@ export const RECUSA_TROCA_DE_SENHA = "Troque a senha inicial antes de usar o sis
 export async function exigirSessao(opcoes?: {
   aceitaTrocaDeSenhaPendente?: boolean;
 }): Promise<Sessao> {
-  const s = await sessaoAtual();
-  if (!s) recusar(401, "Sessão expirada ou inexistente. Entre novamente.");
-  if (s.mustChangePassword && !opcoes?.aceitaTrocaDeSenhaPendente)
+  const sessao = await sessaoAtual();
+  if (!sessao) recusar(401, "Sessão expirada ou inexistente. Entre novamente.");
+  if (sessao.mustChangePassword && !opcoes?.aceitaTrocaDeSenhaPendente)
     recusar(403, RECUSA_TROCA_DE_SENHA);
-  return s;
+  return sessao;
 }
 
 /**
@@ -282,17 +283,17 @@ export async function exigirSessao(opcoes?: {
  * requisição.
  */
 export async function exigirPermissao(...permissoes: Permissao[]): Promise<Sessao> {
-  const s = await exigirSessao();
-  const tem = permissoes.some((p) => s.permissoes.has(p));
+  const sessao = await exigirSessao();
+  const tem = permissoes.some((permissao) => sessao.permissoes.has(permissao));
   if (!tem) recusar(403, `Sem permissão para esta operação (requer ${permissoes.join(" ou ")}).`);
   // Só consulta durante a importação (1.4.7, ver `somente-consulta-regra.ts`).
   // Todas as permissões pedidas precisam ser de gravação: uma operação que
   // também aceita uma permissão de leitura não está gravando.
   if (permissoes.every(ehPermissaoDeGravacao)) {
-    const t = await importacaoEmAndamento();
-    if (t) recusar(423, textoRecusaSomenteConsulta(t));
+    const trava = await importacaoEmAndamento();
+    if (trava) recusar(423, textoRecusaSomenteConsulta(trava));
   }
-  return s;
+  return sessao;
 }
 
 /**
@@ -304,7 +305,7 @@ export async function exigirPermissao(...permissoes: Permissao[]): Promise<Sessa
  * planilha termina antes de a análise ler o banco, segundos depois.
  */
 async function importacaoEmAndamento(): Promise<{ porQuem: string; desde: string } | null> {
-  const r = await queryOne<{
+  const linha = await queryOne<{
     usuario: string | null;
     usuario_nome: string | null;
     criado_em: Date;
@@ -313,10 +314,10 @@ async function importacaoEmAndamento(): Promise<{ porQuem: string; desde: string
       where trava_ate is not null and trava_ate > sysdatetimeoffset()
       order by criado_em desc`,
   );
-  if (!r) return null;
+  if (!linha) return null;
   return {
-    porQuem: r.usuario_nome ?? r.usuario ?? "outro usuário",
-    desde: new Date(r.criado_em).toISOString(),
+    porQuem: linha.usuario_nome ?? linha.usuario ?? "outro usuário",
+    desde: new Date(linha.criado_em).toISOString(),
   };
 }
 

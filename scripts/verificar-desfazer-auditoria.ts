@@ -70,19 +70,19 @@ async function limpar() {
     `delete from elenco_items where produto_id like '${PREFIXO}%'
         or pessoa_id in (select id from pessoas where nome like '${PREFIXO}%')`,
   );
-  for (const t of ["licenciamentos", "reexibicoes"]) {
-    await execute(`delete from ${t} where produto_id like '${PREFIXO}%'`);
+  for (const tabela of ["licenciamentos", "reexibicoes"]) {
+    await execute(`delete from ${tabela} where produto_id like '${PREFIXO}%'`);
   }
   await execute(`delete from produtos where id like '${PREFIXO}%' or titulo like '${PREFIXO}%'`);
   await execute(`delete from pessoas where nome like '${PREFIXO}%'`);
   await execute(`delete from conexos_audit where id = @p0`, [AUDIT_ID]);
-  for (const t of [
+  for (const tabela of [
     "conexos_import_linhas",
     "conexos_import_mapa",
     "conexos_import_pendencias",
     "conexos_import_alteracoes",
   ]) {
-    await execute(`delete from ${t} where import_id = @p0`, [IMPORT_ID]);
+    await execute(`delete from ${tabela} where import_id = @p0`, [IMPORT_ID]);
   }
   await execute(`delete from conexos_import where id = @p0`, [IMPORT_ID]);
 }
@@ -91,11 +91,11 @@ async function montarPlanilha(linhas: string[][]) {
   const wb = await buildConexosWorkbook([], COLUNAS, "modelo");
   const ws = wb.getWorksheet("Conexos")!;
   linhas.forEach((valores, i) => {
-    const r = ws.getRow(3 + i);
-    valores.forEach((v, c) => {
-      if (v !== "") r.getCell(c + 1).value = v;
+    const linhaPlanilha = ws.getRow(3 + i);
+    valores.forEach((valor, coluna) => {
+      if (valor !== "") linhaPlanilha.getCell(coluna + 1).value = valor;
     });
-    r.commit();
+    linhaPlanilha.commit();
   });
   writeFileSync(ARQUIVO, Buffer.from(await escreverWorkbook(wb)));
 }
@@ -181,7 +181,7 @@ async function main() {
   diga(await podeDesfazer(IMPORT_ID), "o rastro existe e a carga é desfazível");
 
   // ── Desfazer ───────────────────────────────────────────────────────────────
-  const r = await desfazerImportacaoCompleta(IMPORT_ID);
+  const resultado = await desfazerImportacaoCompleta(IMPORT_ID);
   await execute(
     `update conexos_audit
         set desfeito_em = sysdatetimeoffset(), desfeito_por = 'verificacao',
@@ -220,9 +220,9 @@ async function main() {
     String(restaurado?.papel),
   );
   diga(
-    r.camposRestaurados > 0,
+    resultado.camposRestaurados > 0,
     "o desfazer relatou os campos restaurados",
-    String(r.camposRestaurados),
+    String(resultado.camposRestaurados),
   );
 
   // ── O log sobrevive e barra o segundo desfazer ─────────────────────────────
@@ -250,7 +250,7 @@ try {
   } catch {
     /* pode não existir */
   }
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 
 console.log(falhas === 0 ? "\nTudo certo." : `\n${falhas} verificação(ões) falharam.`);

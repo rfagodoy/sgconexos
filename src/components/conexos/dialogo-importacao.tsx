@@ -44,8 +44,8 @@ export function DialogoImportacao({
   return (
     <Dialog
       open={aberto}
-      onOpenChange={(o) => {
-        if (!o) onEncerrar();
+      onOpenChange={(novoEstado) => {
+        if (!novoEstado) onEncerrar();
       }}
     >
       <DialogContent
@@ -54,8 +54,8 @@ export function DialogoImportacao({
         // importação do sistema inteiro, e fechar agora cancela a carga.
         // Um clique sem querer custaria o reenvio da planilha. Sair é pelo
         // X ou pelo "Cancelar", que são explícitos.
-        onInteractOutside={(e) => e.preventDefault()}
-        onEscapeKeyDown={(e) => e.preventDefault()}
+        onInteractOutside={(evento) => evento.preventDefault()}
+        onEscapeKeyDown={(evento) => evento.preventDefault()}
       >
         {/* Cabeçalho com faixa */}
         <div className="shrink-0 border-b bg-gradient-to-br from-primary/[0.07] via-primary/[0.03] to-transparent px-4 py-2.5">
@@ -110,9 +110,9 @@ export function DialogoImportacao({
                     <div className="mb-1 text-sm font-semibold text-destructive">
                       Esta importação não pode ser feita
                     </div>
-                    {resumo.bloqueios.map((b) => (
-                      <p key={b} className="text-xs text-muted-foreground">
-                        {b}
+                    {resumo.bloqueios.map((bloqueio) => (
+                      <p key={bloqueio} className="text-xs text-muted-foreground">
+                        {bloqueio}
                       </p>
                     ))}
                     {resumo.inconsistencias.length > 0 && (
@@ -213,10 +213,10 @@ export function DialogoImportacao({
                   entram sem esses campos
                 </div>
                 <div className="max-h-40 space-y-1 overflow-auto">
-                  {resumo.pendencias.map((p, i) => (
+                  {resumo.pendencias.map((pendencia, i) => (
                     <div key={i} className="text-xs text-muted-foreground">
-                      Linha {p.linha}
-                      {p.campo ? ` · ${p.campo}` : ""}: {p.mensagem}
+                      Linha {pendencia.linha}
+                      {pendencia.campo ? ` · ${pendencia.campo}` : ""}: {pendencia.mensagem}
                     </div>
                   ))}
                   {resumo.totalPendencias > resumo.pendencias.length && (
@@ -269,18 +269,18 @@ export function DialogoImportacao({
                   Prévia das primeiras linhas
                 </summary>
                 <div className="mt-2 max-h-48 overflow-auto rounded-lg border bg-background">
-                  {resumo.previa.map((l) => (
+                  {resumo.previa.map((linha) => (
                     <div
-                      key={l.linha}
+                      key={linha.linha}
                       className="flex gap-3 border-b px-2.5 py-0.5 text-xs last:border-0"
                     >
                       <span className="w-12 shrink-0 tabular-nums text-muted-foreground">
-                        L{l.linha}
+                        L{linha.linha}
                       </span>
-                      <span className="w-20 shrink-0 text-muted-foreground">{l.origem}</span>
-                      <span className="flex-1 truncate font-medium">{l.produto}</span>
+                      <span className="w-20 shrink-0 text-muted-foreground">{linha.origem}</span>
+                      <span className="flex-1 truncate font-medium">{linha.produto}</span>
                       <span className="flex-1 truncate text-muted-foreground">
-                        {l.participante}
+                        {linha.participante}
                       </span>
                     </div>
                   ))}
@@ -347,11 +347,11 @@ export function DialogoImportacao({
                         // O botão diz o que faz (1.1.12): quantos conexos entram
                         // ou mudam. Antes era "Confirmar (n)", e o n não contava
                         // as inclusões com ID da planilha.
-                        const n = resumo
+                        const quantidade = resumo
                           ? resumo.inclusoes + resumo.inclusoesComId + resumo.atualizacoes
                           : 0;
-                        return n > 0
-                          ? `Importar ${n.toLocaleString("pt-BR")} ${n === 1 ? "conexo" : "conexos"}`
+                        return quantidade > 0
+                          ? `Importar ${quantidade.toLocaleString("pt-BR")} ${quantidade === 1 ? "conexo" : "conexos"}`
                           : "Importar";
                       })()}
                     </>

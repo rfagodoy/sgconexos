@@ -23,7 +23,7 @@ import { execute, query, getPool } from "../src/db/client";
 import { CONEXO_COLUMNS } from "../src/lib/conexos/columns-sql";
 import { CAMPOS } from "../src/lib/conexos/import-atualizacao";
 
-const P = "ZZTEST-assinatura";
+const PREFIXO = "ZZTEST-assinatura";
 const DATA_VENDA = "2024-06-15";
 const DATA_SA = "2020-01-01";
 
@@ -51,7 +51,7 @@ async function semear() {
     `insert into produtos (id, titulo, numero_capitulos, data_inicio_gravacao,
        data_fim_gravacao, data_inicio_exibicao, data_fim_exibicao)
      values (@p0, @p1, 100, '2020-01-01', '2020-06-01', '2020-07-01', '2020-12-01')`,
-    [`${P}-prod`, `${P} Novela`],
+    [`${PREFIXO}-prod`, `${PREFIXO} Novela`],
   );
 
   const contrato = (id: string, tipo: string, data: string) =>
@@ -62,37 +62,37 @@ async function semear() {
       [id, tipo, id, data, moeda.id],
     );
 
-  await contrato(`${P}-csa`, "SERVICOS_ARTISTICOS", DATA_SA);
+  await contrato(`${PREFIXO}-csa`, "SERVICOS_ARTISTICOS", DATA_SA);
   // Contrato de SA sem data: o campo é NOT NULL e "vazio" é string vazia.
-  await contrato(`${P}-csa0`, "SERVICOS_ARTISTICOS", "");
-  await contrato(`${P}-cv`, "LICENCIAMENTO", DATA_VENDA);
+  await contrato(`${PREFIXO}-csa0`, "SERVICOS_ARTISTICOS", "");
+  await contrato(`${PREFIXO}-cv`, "LICENCIAMENTO", DATA_VENDA);
 
   await execute(`insert into licenciamentos (id, produto_id, contrato_id) values (@p0, @p1, @p2)`, [
-    `${P}-lic`,
-    `${P}-prod`,
-    `${P}-cv`,
+    `${PREFIXO}-lic`,
+    `${PREFIXO}-prod`,
+    `${PREFIXO}-cv`,
   ]);
 
   // A: enxerga os DOIS contratos → deve mostrar o de SA.
   await execute(
     `insert into conexos (id, produto_id, origem, contrato_id, licenciamento_id)
      values (@p0, @p1, 'VENDA', @p2, @p3)`,
-    [`${P}-A`, `${P}-prod`, `${P}-csa`, `${P}-lic`],
+    [`${PREFIXO}-A`, `${PREFIXO}-prod`, `${PREFIXO}-csa`, `${PREFIXO}-lic`],
   );
   // B: SA sem data + venda → cai na data da venda.
   await execute(
     `insert into conexos (id, produto_id, origem, contrato_id, licenciamento_id)
      values (@p0, @p1, 'VENDA', @p2, @p3)`,
-    [`${P}-B`, `${P}-prod`, `${P}-csa0`, `${P}-lic`],
+    [`${PREFIXO}-B`, `${PREFIXO}-prod`, `${PREFIXO}-csa0`, `${PREFIXO}-lic`],
   );
 }
 
 async function limpar() {
   for (const sql of [
-    `delete from conexos where id like '${P}-%'`,
-    `delete from licenciamentos where id like '${P}-%'`,
-    `delete from contratos where id like '${P}-%'`,
-    `delete from produtos where id like '${P}-%'`,
+    `delete from conexos where id like '${PREFIXO}-%'`,
+    `delete from licenciamentos where id like '${PREFIXO}-%'`,
+    `delete from contratos where id like '${PREFIXO}-%'`,
+    `delete from produtos where id like '${PREFIXO}-%'`,
   ]) {
     await execute(sql, []);
   }
@@ -108,9 +108,10 @@ async function main() {
 
   const linhas = await query<{ id: string; valor: string | null }>(
     `select c.id as id, ${meta.expr} as valor ${FROM}
-      where c.id like '${P}-%' order by c.id`,
+      where c.id like '${PREFIXO}-%' order by c.id`,
   );
-  const valorDe = (sufixo: string) => linhas.find((l) => l.id === `${P}-${sufixo}`)?.valor ?? null;
+  const valorDe = (sufixo: string) =>
+    linhas.find((linha) => linha.id === `${PREFIXO}-${sufixo}`)?.valor ?? null;
 
   diga(
     linhas.length === 2,
@@ -157,7 +158,7 @@ try {
   await main();
 } finally {
   await limpar();
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 
 console.log(ok ? "\nTudo certo." : "\nFALHOU.");

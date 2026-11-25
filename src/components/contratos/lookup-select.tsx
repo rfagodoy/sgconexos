@@ -54,17 +54,17 @@ export function LookupSelect({
   );
   const isManual = store.codeMode === "manual";
 
-  function handleOpen(o: boolean) {
-    setOpen(o);
-    if (o) {
+  function handleOpen(aberto: boolean) {
+    setOpen(aberto);
+    if (aberto) {
       setNome("");
       setCodigo(isManual ? "" : store.nextCodigo());
       setErrors({});
     }
   }
 
-  function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
+  function handleCreate(evento: React.FormEvent) {
+    evento.preventDefault();
     const errs: { nome?: string; codigo?: string } = {};
     if (!nome.trim()) errs.nome = "Obrigatório";
     if (isManual) {
@@ -116,7 +116,9 @@ export function LookupSelect({
               <Label>Código {isManual && <span className="text-destructive">*</span>}</Label>
               <Input
                 value={codigo}
-                onChange={(e) => setCodigo(e.target.value.toUpperCase().slice(0, store.codeLength))}
+                onChange={(evento) =>
+                  setCodigo(evento.target.value.toUpperCase().slice(0, store.codeLength))
+                }
                 disabled={!isManual}
                 readOnly={!isManual}
                 maxLength={store.codeLength}
@@ -130,7 +132,7 @@ export function LookupSelect({
               </Label>
               <Input
                 value={nome}
-                onChange={(e) => setNome(e.target.value)}
+                onChange={(evento) => setNome(evento.target.value)}
                 maxLength={50}
                 autoFocus
               />

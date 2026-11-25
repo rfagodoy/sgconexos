@@ -28,7 +28,7 @@ const diga = (ok: boolean, txt: string, det = "") => {
   console.log(`  ${ok ? "✓" : "✗"} ${txt}${ok ? "" : "  → " + det}`);
   if (!ok) falhas++;
 };
-const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const espera = (ms: number) => new Promise((resolver) => setTimeout(resolver, ms));
 
 const bcrypt = await import("bcryptjs");
 const { nanoid } = await import("nanoid");

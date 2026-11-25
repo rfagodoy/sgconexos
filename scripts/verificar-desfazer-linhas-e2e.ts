@@ -34,15 +34,18 @@ const diga = (ok: boolean, txt: string, det = "") => {
 
 /** CPF válido ao acaso — para não colidir com o de outro cadastro. */
 function cpfAleatorio(): string {
-  const n = Array.from({ length: 9 }, () => Math.floor(Math.random() * 10));
+  const digitos = Array.from({ length: 9 }, () => Math.floor(Math.random() * 10));
   const dv = (base: number[]) => {
-    const s = base.reduce((a, d, i) => a + d * (base.length + 1 - i), 0);
-    const r = (s * 10) % 11;
-    return r === 10 ? 0 : r;
+    const soma = base.reduce(
+      (acumulado, digito, i) => acumulado + digito * (base.length + 1 - i),
+      0,
+    );
+    const resto = (soma * 10) % 11;
+    return resto === 10 ? 0 : resto;
   };
-  n.push(dv(n));
-  n.push(dv(n));
-  return n.join("");
+  digitos.push(dv(digitos));
+  digitos.push(dv(digitos));
+  return digitos.join("");
 }
 
 async function semear() {
@@ -99,9 +102,9 @@ async function main() {
   const browser = await chromium.launch({ channel: "msedge" });
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 800 } });
   const page = await ctx.newPage();
-  page.on("pageerror", (e) => console.log("  [erro na página]", e.message));
-  page.on("console", (m) => {
-    if (m.type() === "error") console.log("  [console]", m.text().slice(0, 400));
+  page.on("pageerror", (erro) => console.log("  [erro na página]", erro.message));
+  page.on("console", (mensagem) => {
+    if (mensagem.type() === "error") console.log("  [console]", mensagem.text().slice(0, 400));
   });
 
   const criados = new Set<string>();
@@ -113,7 +116,8 @@ async function main() {
     await page.fill("#password", SENHA);
     await page.getByRole("button", { name: "Entrar", exact: true }).click();
     await esperar(page, 15_000);
-    if (!(await ctx.cookies()).find((c) => c.name === "sg_sessao")) throw new Error("login falhou");
+    if (!(await ctx.cookies()).find((cookie) => cookie.name === "sg_sessao"))
+      throw new Error("login falhou");
     await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
     await celula(page, 0, "id").waitFor({ timeout: 90_000 });
 
@@ -140,7 +144,7 @@ async function main() {
     diga(
       /atende/.test(resumo1) &&
         itens1.length > 0 &&
-        itens1.every((t) => t.toLowerCase().includes(trecho.toLowerCase())),
+        itens1.every((item) => item.toLowerCase().includes(trecho.toLowerCase())),
       `ao digitar "${trecho}", a lista estreita`,
       `${resumo1} · ${itens1.slice(0, 4).join(" | ")}`,
     );
@@ -157,14 +161,14 @@ async function main() {
     // ── Item 3: Ctrl+Z no CPF ───────────────────────────────────────────────
     console.log("\nCtrl+Z no CPF (item 3)");
     const idCpf = await idNaLinha(page, 0);
-    const p = await queryOne<{ pessoaId: string; cpf: string | null }>(
+    const pessoa = await queryOne<{ pessoaId: string; cpf: string | null }>(
       `select p.id as pessoaId, p.cpf from conexos c join pessoas p on p.id = c.pessoa_id where c.id = @p0`,
       [idCpf],
     );
-    if (!p) {
+    if (!pessoa) {
       diga(false, `o conexo ${idCpf} tem participante`);
     } else {
-      cpfGuardado = p;
+      cpfGuardado = pessoa;
       const novoCpf = cpfAleatorio();
       // O editor só abre depois da reserva da célula (presença) — espera por
       // ele, e não por um tempo fixo.
@@ -180,7 +184,7 @@ async function main() {
       if (await erro.count()) console.log("  [aviso de erro]", await erro.first().innerText());
       const gravado = await queryOne<{ cpf: string | null }>(
         `select cpf from pessoas where id = @p0`,
-        [p.pessoaId],
+        [pessoa.pessoaId],
       );
       diga(
         gravado?.cpf === novoCpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4"),
@@ -191,12 +195,12 @@ async function main() {
       await esperar(page, 4000);
       const voltou = await queryOne<{ cpf: string | null }>(
         `select cpf from pessoas where id = @p0`,
-        [p.pessoaId],
+        [pessoa.pessoaId],
       );
       diga(
-        (voltou?.cpf ?? "") === (p.cpf ?? ""),
+        (voltou?.cpf ?? "") === (pessoa.cpf ?? ""),
         "Ctrl+Z devolveu o CPF anterior",
-        `${voltou?.cpf} ≠ ${p.cpf}`,
+        `${voltou?.cpf} ≠ ${pessoa.cpf}`,
       );
       diga(
         !(await page.getByText(/não foram desfeitas/).count()),
@@ -217,12 +221,12 @@ async function main() {
       await esperar(page, 6000);
       const voltouRapido = await queryOne<{ cpf: string | null }>(
         `select cpf from pessoas where id = @p0`,
-        [p.pessoaId],
+        [pessoa.pessoaId],
       );
       diga(
-        (voltouRapido?.cpf ?? "") === (p.cpf ?? ""),
+        (voltouRapido?.cpf ?? "") === (pessoa.cpf ?? ""),
         "Ctrl+Z logo depois do Enter também desfaz",
-        `${voltouRapido?.cpf} ≠ ${p.cpf}`,
+        `${voltouRapido?.cpf} ≠ ${pessoa.cpf}`,
       );
       diga(
         !(await page.getByText(/não foram desfeitas/).count()),
@@ -351,7 +355,7 @@ async function main() {
   process.exit(falhas ? 1 : 0);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

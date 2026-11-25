@@ -36,37 +36,43 @@ const foraDoPadrao = (nome: string) =>
 
 /** As entradas do diretório central, ou `null` se ele não for encontrado ou não fizer sentido. */
 function lerIndice(bytes: Uint8Array): { entradas: Entrada[]; inicioIndice: number } | null {
-  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const visao = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let fim = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65_535); i--) {
-    if (v.getUint32(i, true) === ASSINATURA_FIM) {
+    if (visao.getUint32(i, true) === ASSINATURA_FIM) {
       fim = i;
       break;
     }
   }
   if (fim < 0) return null;
-  const total = v.getUint16(fim + 10, true);
-  const inicioIndice = v.getUint32(fim + 16, true);
+  const total = visao.getUint16(fim + 10, true);
+  const inicioIndice = visao.getUint32(fim + 16, true);
   // zip64 (mais de 65 mil entradas ou mais de 4 GB): uma planilha legítima do
   // sistema nunca chega perto.
   if (total === 0xffff || inicioIndice === 0xffffffff || inicioIndice >= bytes.length) return null;
   const entradas: Entrada[] = [];
-  let p = inicioIndice;
-  for (let n = 0; n < total; n++) {
-    if (p + 46 > bytes.length || v.getUint32(p, true) !== ASSINATURA_CENTRAL) return null;
-    const tamNome = v.getUint16(p + 28, true);
-    const e: Entrada = {
-      flags: v.getUint16(p + 8, true),
-      metodo: v.getUint16(p + 10, true),
-      compactado: v.getUint32(p + 20, true),
-      aberto: v.getUint32(p + 24, true),
-      local: v.getUint32(p + 42, true),
-      nome: Buffer.from(bytes.subarray(p + 46, p + 46 + tamNome)).toString("latin1"),
-    };
-    if (e.compactado === 0xffffffff || e.aberto === 0xffffffff || e.local === 0xffffffff)
+  let posicao = inicioIndice;
+  for (let lidas = 0; lidas < total; lidas++) {
+    if (posicao + 46 > bytes.length || visao.getUint32(posicao, true) !== ASSINATURA_CENTRAL)
       return null;
-    entradas.push(e);
-    p += 46 + tamNome + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+    const tamNome = visao.getUint16(posicao + 28, true);
+    const entrada: Entrada = {
+      flags: visao.getUint16(posicao + 8, true),
+      metodo: visao.getUint16(posicao + 10, true),
+      compactado: visao.getUint32(posicao + 20, true),
+      aberto: visao.getUint32(posicao + 24, true),
+      local: visao.getUint32(posicao + 42, true),
+      nome: Buffer.from(bytes.subarray(posicao + 46, posicao + 46 + tamNome)).toString("latin1"),
+    };
+    if (
+      entrada.compactado === 0xffffffff ||
+      entrada.aberto === 0xffffffff ||
+      entrada.local === 0xffffffff
+    )
+      return null;
+    entradas.push(entrada);
+    posicao +=
+      46 + tamNome + visao.getUint16(posicao + 30, true) + visao.getUint16(posicao + 32, true);
   }
   return { entradas, inicioIndice };
 }
@@ -75,21 +81,21 @@ function lerIndice(bytes: Uint8Array): { entradas: Entrada[]; inicioIndice: numb
 function contarAberto(dados: Uint8Array, teto: number): Promise<number | null> {
   return new Promise((resolve) => {
     const inflar = createInflateRaw();
-    let n = 0;
+    let bytesAbertos = 0;
     let acabou = false;
-    const terminar = (r: number | null) => {
+    const terminar = (resultado: number | null) => {
       if (acabou) return;
       acabou = true;
-      resolve(r);
+      resolve(resultado);
     };
     inflar.on("data", (pedaco: Buffer) => {
-      n += pedaco.length;
-      if (n > teto) {
+      bytesAbertos += pedaco.length;
+      if (bytesAbertos > teto) {
         inflar.destroy();
         terminar(null);
       }
     });
-    inflar.on("end", () => terminar(n));
+    inflar.on("end", () => terminar(bytesAbertos));
     // Fluxo corrompido: o leitor também falharia; a recusa adiante é "fora do padrão".
     inflar.on("error", () => terminar(-1));
     // Em pedaços, para o teto ser conferido enquanto descompacta.
@@ -122,42 +128,48 @@ export async function conferirZip(
 ): Promise<{ status: number; mensagem: string } | null> {
   const indice = lerIndice(bytes);
   if (!indice) return null;
-  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const visao = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const recusa = { status: 400, mensagem: foraDoPadrao(nome) };
   const grande = { status: 413, mensagem: planilhaGrandeDemais(nome) };
 
   // Na ordem em que o leitor as encontra: pela posição no arquivo.
-  const ordem = [...indice.entradas].sort((a, b) => a.local - b.local);
+  const ordem = [...indice.entradas].sort((entradaA, entradaB) => entradaA.local - entradaB.local);
   let esperado = 0;
   let total = 0;
-  for (let k = 0; k < ordem.length; k++) {
-    const e = ordem[k];
+  for (let posicao = 0; posicao < ordem.length; posicao++) {
+    const entrada = ordem[posicao];
     // Cada entrada começa onde a anterior terminou: nada escondido entre elas.
-    if (e.local !== esperado) return recusa;
-    if (e.local + 30 > bytes.length || v.getUint32(e.local, true) !== ASSINATURA_LOCAL)
+    if (entrada.local !== esperado) return recusa;
+    if (
+      entrada.local + 30 > bytes.length ||
+      visao.getUint32(entrada.local, true) !== ASSINATURA_LOCAL
+    )
       return recusa;
     const inicioDados =
-      e.local + 30 + v.getUint16(e.local + 26, true) + v.getUint16(e.local + 28, true);
-    const fimDados = inicioDados + e.compactado;
+      entrada.local +
+      30 +
+      visao.getUint16(entrada.local + 26, true) +
+      visao.getUint16(entrada.local + 28, true);
+    const fimDados = inicioDados + entrada.compactado;
     if (fimDados > indice.inicioIndice) return recusa;
 
     let aberto: number | null;
-    if (e.metodo === 0) aberto = e.compactado;
-    else if (e.metodo === 8)
+    if (entrada.metodo === 0) aberto = entrada.compactado;
+    else if (entrada.metodo === 8)
       aberto = await contarAberto(bytes.subarray(inicioDados, fimDados), limite - total);
     else return recusa;
     if (aberto === null) return grande;
     // O tamanho real tem de ser o declarado: divergência é zip adulterado.
-    if (aberto < 0 || aberto !== e.aberto) return recusa;
+    if (aberto < 0 || aberto !== entrada.aberto) return recusa;
     total += aberto;
     if (total > limite) return grande;
 
     // Descritor de dados opcional depois dos dados (bit 3 das flags), com ou
     // sem assinatura.
     let proximo = fimDados;
-    if (e.flags & 0x08) {
+    if (entrada.flags & 0x08) {
       proximo +=
-        proximo + 4 <= bytes.length && v.getUint32(proximo, true) === ASSINATURA_DESCRITOR
+        proximo + 4 <= bytes.length && visao.getUint32(proximo, true) === ASSINATURA_DESCRITOR
           ? 16
           : 12;
     }

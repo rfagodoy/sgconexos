@@ -110,17 +110,19 @@ export function LookupCrud({
         grow: true,
       },
       ...extraFields.map(
-        (f): ColumnDef<LookupItem> => ({
-          id: f.key,
-          header: f.label,
-          type: f.type === "select" ? "enum" : "text",
+        (campo): ColumnDef<LookupItem> => ({
+          id: campo.key,
+          header: campo.label,
+          type: campo.type === "select" ? "enum" : "text",
           accessor: (i) => {
-            const v = i.extra?.[f.key];
-            if (!v) return "";
-            if (f.type === "select") return f.options?.find((o) => o.value === v)?.label ?? v;
-            return v;
+            const valor = i.extra?.[campo.key];
+            if (!valor) return "";
+            if (campo.type === "select")
+              return campo.options?.find((opcao) => opcao.value === valor)?.label ?? valor;
+            return valor;
           },
-          enumOptions: f.type === "select" ? f.options?.map((o) => o.label) : undefined,
+          enumOptions:
+            campo.type === "select" ? campo.options?.map((opcao) => opcao.label) : undefined,
           width: 160,
         }),
       ),
@@ -143,7 +145,7 @@ export function LookupCrud({
         // do que menu nenhum.
         render: (i) =>
           canAlterar || canExcluir ? (
-            <div onClick={(e) => e.stopPropagation()}>
+            <div onClick={(evento) => evento.stopPropagation()}>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
@@ -219,22 +221,22 @@ export function LookupCrud({
       <BarraAcoes>
         <BarraAcoes.Busca
           value={busca}
-          onChange={(e) => setBusca(e.target.value)}
+          onChange={(evento) => setBusca(evento.target.value)}
           placeholder="Busca global..."
           title={description}
           largura="w-64"
         />
         <Select
           value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
-          onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
+          onValueChange={(valor) => setPageSize(valor === "all" ? PAGE_SIZE_ALL : Number(valor))}
         >
           <SelectTrigger className="w-[108px] rounded-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {PAGE_SIZES.map((n) => (
-              <SelectItem key={n} value={String(n)}>
-                {n} / página
+            {PAGE_SIZES.map((tamanho) => (
+              <SelectItem key={tamanho} value={String(tamanho)}>
+                {tamanho} / página
               </SelectItem>
             ))}
             <SelectItem value="all">Todos</SelectItem>
@@ -302,7 +304,7 @@ export function LookupCrud({
 
       <LookupFormDialog
         open={!!editing}
-        onOpenChange={(o) => !o && setEditing(null)}
+        onOpenChange={(aberto) => !aberto && setEditing(null)}
         title={`Editar registro — ${title}`}
         nomeLabel={nomeLabel}
         codeLabel={codeLabel}
@@ -398,8 +400,8 @@ function LookupFormDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initial?.id]);
 
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  function handleSubmit(evento: React.FormEvent) {
+    evento.preventDefault();
     const errs: Record<string, string> = {};
     const trimmedNome = nome.trim();
     const trimmedCodigo = codigo.trim();
@@ -410,8 +412,8 @@ function LookupFormDialog({
       else if (trimmedCodigo.length > store.codeLength)
         errs.codigo = `Máximo ${store.codeLength} caracteres.`;
     }
-    for (const f of extraFields) {
-      if (f.required && !extra[f.key]) errs[f.key] = "Campo obrigatório.";
+    for (const campo of extraFields) {
+      if (campo.required && !extra[campo.key]) errs[campo.key] = "Campo obrigatório.";
     }
     if (Object.keys(errs).length) {
       setErrors(errs);
@@ -446,7 +448,9 @@ function LookupFormDialog({
             <Input
               id="codigo"
               value={codigo}
-              onChange={(e) => setCodigo(e.target.value.toUpperCase().slice(0, store.codeLength))}
+              onChange={(evento) =>
+                setCodigo(evento.target.value.toUpperCase().slice(0, store.codeLength))
+              }
               readOnly={codeReadOnly}
               disabled={codeReadOnly}
               maxLength={store.codeLength}
@@ -463,43 +467,47 @@ function LookupFormDialog({
             <Input
               id="nome"
               value={nome}
-              onChange={(e) => setNome(e.target.value)}
+              onChange={(evento) => setNome(evento.target.value)}
               maxLength={nameMaxLength}
               autoFocus={codeReadOnly}
             />
             {errors.nome && <p className="text-xs text-destructive">{errors.nome}</p>}
           </div>
 
-          {extraFields.map((f) => (
-            <div key={f.key} className="grid gap-2">
-              <Label htmlFor={f.key}>
-                {f.label} {f.required && <span className="text-destructive">*</span>}
+          {extraFields.map((campo) => (
+            <div key={campo.key} className="grid gap-2">
+              <Label htmlFor={campo.key}>
+                {campo.label} {campo.required && <span className="text-destructive">*</span>}
               </Label>
-              {f.type === "select" ? (
+              {campo.type === "select" ? (
                 <Select
-                  value={extra[f.key] ?? ""}
-                  onValueChange={(v) => setExtra((s) => ({ ...s, [f.key]: v }))}
+                  value={extra[campo.key] ?? ""}
+                  onValueChange={(valor) =>
+                    setExtra((anterior) => ({ ...anterior, [campo.key]: valor }))
+                  }
                 >
-                  <SelectTrigger id={f.key}>
+                  <SelectTrigger id={campo.key}>
                     <SelectValue placeholder="Selecione..." />
                   </SelectTrigger>
                   <SelectContent>
-                    {f.options?.map((o) => (
-                      <SelectItem key={o.value} value={o.value}>
-                        {o.label}
+                    {campo.options?.map((opcao) => (
+                      <SelectItem key={opcao.value} value={opcao.value}>
+                        {opcao.label}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               ) : (
                 <Input
-                  id={f.key}
-                  value={extra[f.key] ?? ""}
-                  onChange={(e) => setExtra((s) => ({ ...s, [f.key]: e.target.value }))}
+                  id={campo.key}
+                  value={extra[campo.key] ?? ""}
+                  onChange={(evento) =>
+                    setExtra((anterior) => ({ ...anterior, [campo.key]: evento.target.value }))
+                  }
                   maxLength={50}
                 />
               )}
-              {errors[f.key] && <p className="text-xs text-destructive">{errors[f.key]}</p>}
+              {errors[campo.key] && <p className="text-xs text-destructive">{errors[campo.key]}</p>}
             </div>
           ))}
 

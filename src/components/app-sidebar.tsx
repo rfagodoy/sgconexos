@@ -162,18 +162,18 @@ export function useTelasDoMenu(): NavItem[] {
  */
 function linkDeAba(url: string) {
   return {
-    onClick: (e: React.MouseEvent) => {
-      if (tratarCliqueDeMenu(e, url)) e.preventDefault();
+    onClick: (evento: React.MouseEvent) => {
+      if (tratarCliqueDeMenu(evento, url)) evento.preventDefault();
     },
     // O botão do meio não dispara `click`; e sem o `mousedown` cancelado, o
     // navegador liga a rolagem automática.
-    onMouseDown: (e: React.MouseEvent) => {
-      if (e.button === 1) e.preventDefault();
+    onMouseDown: (evento: React.MouseEvent) => {
+      if (evento.button === 1) evento.preventDefault();
     },
-    onAuxClick: (e: React.MouseEvent) => {
-      if (e.button !== 1) return;
-      e.preventDefault();
-      tratarCliqueDeMenu(e, url);
+    onAuxClick: (evento: React.MouseEvent) => {
+      if (evento.button !== 1) return;
+      evento.preventDefault();
+      tratarCliqueDeMenu(evento, url);
     },
   };
 }
@@ -185,9 +185,9 @@ function BotaoNovaAba({ item }: { item: NavItem }) {
       type="button"
       title={`Abrir ${item.title} numa nova aba (Ctrl + clique)`}
       aria-label={`Abrir ${item.title} numa nova aba`}
-      onClick={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
+      onClick={(evento) => {
+        evento.preventDefault();
+        evento.stopPropagation();
         abrirEmNovaAba(item.url);
       }}
       className={
@@ -229,13 +229,13 @@ function RotuloMenu({ texto }: { texto: string }) {
 export function AppSidebar() {
   const { state, setOpen } = useSidebar();
   const collapsed = state === "collapsed";
-  const caminhoDaPrincipal = useRouterState({ select: (s) => s.location.pathname });
+  const caminhoDaPrincipal = useRouterState({ select: (estado) => estado.location.pathname });
   // Com uma aba ativa (1.4.19), o menu marca a tela DELA.
   const { abas, ativa } = useAbas();
   const pathname =
     ativa === ABA_PRINCIPAL
       ? caminhoDaPrincipal
-      : (abas.find((a) => a.id === ativa)?.href.split(/[?#]/)[0] ?? caminhoDaPrincipal);
+      : (abas.find((aba) => aba.id === ativa)?.href.split(/[?#]/)[0] ?? caminhoDaPrincipal);
   const isActive = (url: string) => pathname === url || pathname.startsWith(url + "/");
   const { has } = usePermissions();
 

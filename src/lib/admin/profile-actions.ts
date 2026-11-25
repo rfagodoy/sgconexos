@@ -17,15 +17,15 @@ type ProfileRow = {
   updatedAt: Date;
 };
 
-function toProfile(r: ProfileRow): AccessProfile {
+function toProfile(linha: ProfileRow): AccessProfile {
   return {
-    id: r.id,
-    name: r.name,
-    description: r.description,
-    permissions: (r.permissions ? JSON.parse(r.permissions) : []) as Permissao[],
-    isSystem: r.isSystem,
-    createdAt: r.createdAt.toISOString(),
-    updatedAt: r.updatedAt.toISOString(),
+    id: linha.id,
+    name: linha.name,
+    description: linha.description,
+    permissions: (linha.permissions ? JSON.parse(linha.permissions) : []) as Permissao[],
+    isSystem: linha.isSystem,
+    createdAt: linha.createdAt.toISOString(),
+    updatedAt: linha.updatedAt.toISOString(),
   };
 }
 
@@ -108,8 +108,8 @@ export const updateProfileAction = createServerFn({ method: "POST" })
     try {
       const { publicarParaPerfil, EVENTO_PERMISSOES } = await import("@/lib/eventos/hub");
       await publicarParaPerfil(data.id, EVENTO_PERMISSOES);
-    } catch (e) {
-      avisar("eventos.aviso_nao_publicado", e, { aviso: "permissões" });
+    } catch (erro) {
+      avisar("eventos.aviso_nao_publicado", erro, { aviso: "permissões" });
     }
 
     return toProfile(rows[0]);

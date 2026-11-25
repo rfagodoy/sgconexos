@@ -51,7 +51,7 @@ export const consultaPaginaSchema = z.object({
     .number()
     .int()
     .min(1)
-    .transform((n) => Math.min(n, LIMITE_PAGINA)),
+    .transform((tamanho) => Math.min(tamanho, LIMITE_PAGINA)),
   search: z.string().max(500).default(""),
   sort: z
     .object({ id: z.string(), dir: z.enum(["asc", "desc"]) })

@@ -35,7 +35,7 @@ const PERFIL = "e2e-perfil-colunas";
 // própria tela.
 const PERFIL_SEM_VISAO = "e2e-perfil-sem-visao";
 const COLUNAS_TESTE = ["e2e_col_1", "e2e_col_2", "e2e_col_3"];
-const rotuloDe = (t: string) => `E2E Coluna ${t.slice(-1)}`;
+const rotuloDe = (nomeTecnico: string) => `E2E Coluna ${nomeTecnico.slice(-1)}`;
 
 // A, B e C: perfil COMUM, com gerenciar colunas. D: administrador.
 const USUARIOS = [
@@ -61,12 +61,15 @@ const diga = (ok: boolean, txt: string, det = "") => {
 };
 
 async function limparUsuario(login: string) {
-  const u = await queryOne<{ id: string }>(`select id from managed_users where login = @p0`, [
+  const usuario = await queryOne<{ id: string }>(`select id from managed_users where login = @p0`, [
     login,
   ]);
-  await execute(`delete from user_preferences where user_id in (@p0, @p1)`, [u?.id ?? "", login]);
-  await execute(`delete from sessions where user_id = @p0`, [u?.id ?? ""]);
-  if (u) await execute(`delete from managed_users where id = @p0`, [u.id]);
+  await execute(`delete from user_preferences where user_id in (@p0, @p1)`, [
+    usuario?.id ?? "",
+    login,
+  ]);
+  await execute(`delete from sessions where user_id = @p0`, [usuario?.id ?? ""]);
+  if (usuario) await execute(`delete from managed_users where id = @p0`, [usuario.id]);
 }
 
 /**
@@ -81,39 +84,39 @@ async function marcarColunasDeTesteNasVisoes(ocultar: boolean) {
   const visoes = await query<{ id: string; config: string }>(
     `select id, config from visoes_sistema`,
   );
-  for (const v of visoes) {
+  for (const visao of visoes) {
     let cfg: { visibleCols?: Record<string, boolean> };
     try {
-      cfg = JSON.parse(v.config);
+      cfg = JSON.parse(visao.config);
     } catch {
       continue;
     }
     const mapa = cfg.visibleCols;
     if (!mapa) continue;
-    const chaves = COLUNAS_TESTE.map((t) => `cf:${t}`);
-    if (!ocultar && !chaves.some((k) => k in mapa)) continue;
-    for (const k of chaves) {
-      if (ocultar) mapa[k] = false;
-      else delete mapa[k];
+    const chaves = COLUNAS_TESTE.map((nomeTecnico) => `cf:${nomeTecnico}`);
+    if (!ocultar && !chaves.some((chave) => chave in mapa)) continue;
+    for (const chave of chaves) {
+      if (ocultar) mapa[chave] = false;
+      else delete mapa[chave];
     }
     await execute(`update visoes_sistema set config = @p1 where id = @p0`, [
-      v.id,
+      visao.id,
       JSON.stringify(cfg),
     ]);
   }
 }
 
 async function desmontar() {
-  const logins = USUARIOS.map((u) => u.login);
+  const logins = USUARIOS.map((usuario) => usuario.login);
   await execute(
     `delete from visoes_sistema where criado_por in (${logins.map((_, i) => `@p${i}`).join(",")})`,
     logins,
   );
-  for (const u of USUARIOS) await limparUsuario(u.login);
+  for (const usuario of USUARIOS) await limparUsuario(usuario.login);
   await execute(`delete from access_profiles where id = @p0`, [PERFIL]);
   await execute(`delete from access_profiles where id = @p0`, [PERFIL_SEM_VISAO]);
-  for (const t of COLUNAS_TESTE)
-    await execute(`delete from conexos_colunas_usuario where nome_tecnico = @p0`, [t]);
+  for (const nomeTecnico of COLUNAS_TESTE)
+    await execute(`delete from conexos_colunas_usuario where nome_tecnico = @p0`, [nomeTecnico]);
   await marcarColunasDeTesteNasVisoes(false);
 }
 
@@ -146,28 +149,28 @@ async function montar() {
       JSON.stringify(["conexos.editar", "conexos.gerenciar_colunas"]),
     ],
   );
-  for (const u of USUARIOS)
+  for (const usuario of USUARIOS)
     await execute(
       `insert into managed_users (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
        values (@p0, @p1, @p2, @p3, @p4, @p5, 1, 0, 0, @p6, @p6)`,
       [
         nanoid(),
-        u.nome,
-        `${u.login}@local`,
-        u.login,
-        await bcrypt.hash(u.senha, 12),
-        u.admin ? admin.id : u.semVisao ? PERFIL_SEM_VISAO : PERFIL,
+        usuario.nome,
+        `${usuario.login}@local`,
+        usuario.login,
+        await bcrypt.hash(usuario.senha, 12),
+        usuario.admin ? admin.id : usuario.semVisao ? PERFIL_SEM_VISAO : PERFIL,
         new Date(),
       ],
     );
-  for (const t of COLUNAS_TESTE)
+  for (const nomeTecnico of COLUNAS_TESTE)
     await execute(
       `insert into conexos_colunas_usuario (id, nome_tecnico, rotulo, tipo, entidade, criado_em, criado_por)
        values (@p0, @p0, @p1, 'texto', 'MANUTENCAO_CONEXOS', sysdatetimeoffset(), 'e2e')`,
-      [t, rotuloDe(t)],
+      [nomeTecnico, rotuloDe(nomeTecnico)],
     );
   // Configuração ANTIGA da Carla: coluna escondida, uma fixada e uma visão pessoal.
-  const c = USUARIOS[2].login;
+  const loginCarla = USUARIOS[2].login;
   for (const [chave, valor] of [
     ["conexos:cols:v1", { tipoObra: false }],
     ["conexos:cols:pinned:v1", { numeroCapitulos: true }],
@@ -178,7 +181,7 @@ async function montar() {
   ] as const)
     await execute(
       `insert into user_preferences (id, user_id, [key], value, updated_at) values (@p0, @p1, @p2, @p3, sysdatetimeoffset())`,
-      [`${c}:${chave}`, c, chave, JSON.stringify(valor)],
+      [`${loginCarla}:${chave}`, loginCarla, chave, JSON.stringify(valor)],
     );
 }
 
@@ -186,8 +189,8 @@ async function montar() {
 async function entrar(ctx: BrowserContext, login: string, senha: string): Promise<Page> {
   const page = await ctx.newPage();
   // O "apagar visão" confirma com `window.confirm`; sem isto o Playwright recusa.
-  page.on("dialog", (d) => void d.accept());
-  const temSessao = async () => (await ctx.cookies()).some((c) => c.name === "sg_sessao");
+  page.on("dialog", (dialogo) => void dialogo.accept());
+  const temSessao = async () => (await ctx.cookies()).some((cookie) => cookie.name === "sg_sessao");
   for (let tentativa = 1; tentativa <= 3; tentativa++) {
     await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 120_000 });
     await page.locator("#username").waitFor({ state: "visible", timeout: 90_000 });
@@ -214,10 +217,10 @@ async function abrirConexos(page: Page) {
 async function cabecalhosDaGrade(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const tabelas = [...document.querySelectorAll("table")].filter(
-      (t) => !t.closest('[role="dialog"]'),
+      (tabela) => !tabela.closest('[role="dialog"]'),
     );
-    return tabelas.flatMap((t) =>
-      [...t.querySelectorAll("thead th")].map((th) => (th.textContent ?? "").trim()),
+    return tabelas.flatMap((tabela) =>
+      [...tabela.querySelectorAll("thead th")].map((th) => (th.textContent ?? "").trim()),
     );
   });
 }
@@ -314,7 +317,7 @@ function atalhos(page: Page) {
     await menu.waitFor();
     const nomes = await menu
       .locator("button span.truncate")
-      .evaluateAll((els) => els.map((e) => (e.textContent ?? "").trim()));
+      .evaluateAll((els) => els.map((elemento) => (elemento.textContent ?? "").trim()));
     await fecharDialogos(page);
     return nomes;
   };
@@ -368,70 +371,77 @@ async function main() {
     )
   )?.rotulo;
   const rotulosTeste = COLUNAS_TESTE.map(rotuloDe);
-  const deTeste = (g: string[]) => rotulosTeste.filter((r) => g.includes(r)).length;
+  const deTeste = (grade: string[]) =>
+    rotulosTeste.filter((rotulo) => grade.includes(rotulo)).length;
   const VISAO_A = `e2e visão da Ana ${Date.now() % 100000}`;
 
   const browser = await chromium.launch({ channel: "msedge" });
   const nova = async (i: number) => {
     const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
-    const p = await entrar(ctx, USUARIOS[i].login, USUARIOS[i].senha);
-    await abrirConexos(p);
-    return p;
+    const pagina = await entrar(ctx, USUARIOS[i].login, USUARIOS[i].senha);
+    await abrirConexos(pagina);
+    return pagina;
   };
   try {
-    const a = await nova(0);
-    const A = atalhos(a);
+    const paginaAna = await nova(0);
+    const telaAna = atalhos(paginaAna);
     // B abre ANTES de a Ana criar a visão: ela tem de chegar ao menu dele ao vivo.
-    const b = await nova(1);
-    const B = atalhos(b);
-    await b.evaluate(() => ((window as unknown as { __semRecarga: boolean }).__semRecarga = true));
+    const paginaBruno = await nova(1);
+    const telaBruno = atalhos(paginaBruno);
+    await paginaBruno.evaluate(
+      () => ((window as unknown as { __semRecarga: boolean }).__semRecarga = true),
+    );
 
     // ── 1. Sem visão própria, TODA alteração de coluna pede visão nova ────────
     console.log("\nSem visão própria, qualquer alteração de coluna pede uma visão nova");
-    const gradeInicial = await cabecalhosDaGrade(a);
+    const gradeInicial = await cabecalhosDaGrade(paginaAna);
 
-    await A.abrirGerenciador();
-    await A.trazer(rotulosTeste[0]);
-    diga(await A.pediuVisaoNova(), "trazer uma coluna do usuário para a grade pede visão nova");
-    await A.cancelarVisaoNova();
-    diga(await A.aba.isVisible(), "cancelar devolve ao gerenciador, que continua aberto");
+    await telaAna.abrirGerenciador();
+    await telaAna.trazer(rotulosTeste[0]);
+    diga(
+      await telaAna.pediuVisaoNova(),
+      "trazer uma coluna do usuário para a grade pede visão nova",
+    );
+    await telaAna.cancelarVisaoNova();
+    diga(await telaAna.aba.isVisible(), "cancelar devolve ao gerenciador, que continua aberto");
 
     // Uma NATIVA, pelo mesmo caminho: a primeira disponível que não é de teste.
-    await A.abrirGerenciador();
-    const nativaFora = (await A.foraDaGrade()).find((r) => !rotulosTeste.includes(r)) ?? "";
-    await A.trazer(nativaFora);
-    diga(await A.pediuVisaoNova(), `trazer a coluna nativa "${nativaFora}" pede visão nova`);
-    await A.cancelarVisaoNova();
-    await fecharDialogos(a);
+    await telaAna.abrirGerenciador();
+    const nativaFora =
+      (await telaAna.foraDaGrade()).find((rotulo) => !rotulosTeste.includes(rotulo)) ?? "";
+    await telaAna.trazer(nativaFora);
+    diga(await telaAna.pediuVisaoNova(), `trazer a coluna nativa "${nativaFora}" pede visão nova`);
+    await telaAna.cancelarVisaoNova();
+    await fecharDialogos(paginaAna);
 
     // FIXAR também pede visão nova — mas isso só dá para exercitar com alguma
     // coluna JÁ na grade, e aqui ela ainda só tem o ID. A conferência mudou-se
     // para a seção 4, onde o Bruno usa a visão da Ana e o alfinete existe.
 
-    const alca = a.locator('[aria-label^="Ajustar largura da coluna"]').first();
+    const alca = paginaAna.locator('[aria-label^="Ajustar largura da coluna"]').first();
     const caixa = await alca.boundingBox();
     if (caixa) {
-      await a.mouse.move(caixa.x + caixa.width / 2, caixa.y + caixa.height / 2);
-      await a.mouse.down();
-      await a.mouse.move(caixa.x + 80, caixa.y + caixa.height / 2, { steps: 5 });
-      await a.mouse.up();
+      await paginaAna.mouse.move(caixa.x + caixa.width / 2, caixa.y + caixa.height / 2);
+      await paginaAna.mouse.down();
+      await paginaAna.mouse.move(caixa.x + 80, caixa.y + caixa.height / 2, { steps: 5 });
+      await paginaAna.mouse.up();
     }
-    diga(await A.pediuVisaoNova(), "mudar a largura de uma coluna pede visão nova");
-    await A.cancelarVisaoNova();
+    diga(await telaAna.pediuVisaoNova(), "mudar a largura de uma coluna pede visão nova");
+    await telaAna.cancelarVisaoNova();
     diga(
-      JSON.stringify(await cabecalhosDaGrade(a)) === JSON.stringify(gradeInicial),
+      JSON.stringify(await cabecalhosDaGrade(paginaAna)) === JSON.stringify(gradeInicial),
       "depois dos cancelamentos a grade segue igual",
     );
 
     // Aceitando: a PRIMEIRA coluna trazida é o que vira a visão da Ana — com a
     // visão do sistema travada, o "+" abre o diálogo em vez de aplicar.
-    await A.abrirGerenciador();
-    await A.trazer(rotulosTeste[0]);
-    await A.pediuVisaoNova();
-    await A.salvarVisaoNova(VISAO_A);
+    await telaAna.abrirGerenciador();
+    await telaAna.trazer(rotulosTeste[0]);
+    await telaAna.pediuVisaoNova();
+    await telaAna.salvarVisaoNova(VISAO_A);
     // Espera a gravação e a animação de saída: contar no mesmo instante pega o
     // diálogo ainda aberto (no servidor de desenvolvimento, frio, passa de 5 s).
-    const fechou = await a
+    const fechou = await paginaAna
       .locator('[role="dialog"]')
       .first()
       .waitFor({ state: "detached", timeout: 15_000 })
@@ -439,17 +449,17 @@ async function main() {
       .catch(() => false);
     diga(fechou, "salvar a visão nova fecha o gerenciador");
     // Agora a visão é dela: as outras duas entram na hora, sem diálogo.
-    await A.abrirGerenciador();
-    await A.trazer(rotulosTeste[1]);
-    await a.waitForTimeout(500);
-    await A.trazer(rotulosTeste[2]);
-    await a.waitForTimeout(900);
-    await fecharDialogos(a);
+    await telaAna.abrirGerenciador();
+    await telaAna.trazer(rotulosTeste[1]);
+    await paginaAna.waitForTimeout(500);
+    await telaAna.trazer(rotulosTeste[2]);
+    await paginaAna.waitForTimeout(900);
+    await fecharDialogos(paginaAna);
     diga(
-      (await A.botaoVisoes.innerText()).includes(VISAO_A) &&
-        deTeste(await cabecalhosDaGrade(a)) === 3,
+      (await telaAna.botaoVisoes.innerText()).includes(VISAO_A) &&
+        deTeste(await cabecalhosDaGrade(paginaAna)) === 3,
       "a visão nova passa a valer, com as 3 colunas do usuário",
-      `${await A.botaoVisoes.innerText()} — ${deTeste(await cabecalhosDaGrade(a))}`,
+      `${await telaAna.botaoVisoes.innerText()} — ${deTeste(await cabecalhosDaGrade(paginaAna))}`,
     );
     const noBanco = await queryOne<{ criado_por: string }>(
       `select criado_por from visoes_sistema where nome = @p0`,
@@ -464,10 +474,10 @@ async function main() {
     console.log("\nA visão criada é de todos");
     let noMenuB: string[] = [];
     for (let i = 0; i < 10 && !noMenuB.includes(VISAO_A); i++) {
-      await b.waitForTimeout(1000);
-      noMenuB = await B.visoesNoMenu();
+      await paginaBruno.waitForTimeout(1000);
+      noMenuB = await telaBruno.visoesNoMenu();
     }
-    const semRecargaB = await b.evaluate(
+    const semRecargaB = await paginaBruno.evaluate(
       () => (window as unknown as { __semRecarga?: boolean }).__semRecarga === true,
     );
     diga(
@@ -478,61 +488,61 @@ async function main() {
 
     // ── 3. Na visão que CRIOU, a alteração vale na hora ─────────────────────
     console.log("\nNa visão que criou, a alteração vale na hora");
-    await A.abrirGerenciador();
-    for (const r of rotulosTeste) {
-      await A.tirar(r);
-      await a.waitForTimeout(350);
+    await telaAna.abrirGerenciador();
+    for (const rotulo of rotulosTeste) {
+      await telaAna.tirar(rotulo);
+      await paginaAna.waitForTimeout(350);
     }
     const alvo = rotulosTeste[0];
-    await A.trazer(alvo);
-    await a.waitForTimeout(900);
-    let naG = (await A.naGrade()).filter((r) => rotulosTeste.includes(r));
+    await telaAna.trazer(alvo);
+    await paginaAna.waitForTimeout(900);
+    let naG = (await telaAna.naGrade()).filter((rotulo) => rotulosTeste.includes(rotulo));
     diga(
-      !(await A.dialogoNovaVisao.isVisible()) && naG.join() === alvo,
+      !(await telaAna.dialogoNovaVisao.isVisible()) && naG.join() === alvo,
       `sem pedir visão nova, o "+" traz SÓ "${alvo}"`,
       JSON.stringify(naG),
     );
     // Uma segunda, pela EDIÇÃO — o caminho que mostrava todas. O lápis da lista
     // de disponíveis só aparece com o ponteiro em cima, daí o `hover`.
-    const linhaEdicao = A.disponiveis
+    const linhaEdicao = telaAna.disponiveis
       .locator("[data-col-key]")
       .filter({ hasText: rotulosTeste[1] })
       .first();
     await linhaEdicao.hover();
     await linhaEdicao
       .locator("button")
-      .filter({ has: a.locator("svg.lucide-pencil") })
+      .filter({ has: paginaAna.locator("svg.lucide-pencil") })
       .click();
-    const editor = a.getByRole("dialog").filter({ hasText: "Editar coluna" });
+    const editor = paginaAna.getByRole("dialog").filter({ hasText: "Editar coluna" });
     await editor.getByRole("switch").click();
     await editor.getByRole("button", { name: "Salvar" }).click();
     await editor.waitFor({ state: "detached", timeout: 30_000 });
-    await a.waitForTimeout(1500);
-    naG = (await A.naGrade()).filter((r) => rotulosTeste.includes(r));
+    await paginaAna.waitForTimeout(1500);
+    naG = (await telaAna.naGrade()).filter((rotulo) => rotulosTeste.includes(rotulo));
     diga(
-      naG.length === 2 && deTeste(await cabecalhosDaGrade(a)) === 2,
+      naG.length === 2 && deTeste(await cabecalhosDaGrade(paginaAna)) === 2,
       "editar uma coluna e marcá-la visível traz SÓ ela (não todas)",
       JSON.stringify(naG),
     );
-    await fecharDialogos(a);
+    await fecharDialogos(paginaAna);
     diga(
-      (await A.botaoVisoes.innerText()).includes("(alterada)"),
+      (await telaAna.botaoVisoes.innerText()).includes("(alterada)"),
       'as alterações marcam a visão "(alterada)"',
     );
-    await A.botaoVisoes.click();
-    await a.getByRole("button", { name: /Salvar alterações em/ }).click();
-    await a.waitForTimeout(1500);
+    await telaAna.botaoVisoes.click();
+    await paginaAna.getByRole("button", { name: /Salvar alterações em/ }).click();
+    await paginaAna.waitForTimeout(1500);
     diga(
-      !(await A.botaoVisoes.innerText()).includes("(alterada)"),
+      !(await telaAna.botaoVisoes.innerText()).includes("(alterada)"),
       '"Salvar alterações" grava e tira o "(alterada)"',
     );
 
-    await abrirConexos(a);
+    await abrirConexos(paginaAna);
     diga(
-      (await A.botaoVisoes.innerText()).includes(VISAO_A) &&
-        deTeste(await cabecalhosDaGrade(a)) === 2,
+      (await telaAna.botaoVisoes.innerText()).includes(VISAO_A) &&
+        deTeste(await cabecalhosDaGrade(paginaAna)) === 2,
       "recarregar reabre na visão, como foi salva",
-      `${await A.botaoVisoes.innerText()} — ${deTeste(await cabecalhosDaGrade(a))}`,
+      `${await telaAna.botaoVisoes.innerText()} — ${deTeste(await cabecalhosDaGrade(paginaAna))}`,
     );
 
     // ── 3b. O TOTALIZADOR é da visão, não de quem olha ──────────────────────
@@ -543,10 +553,15 @@ async function main() {
     // tem de estar na CONFIG DA VISÃO, no banco — é isso que prova que saiu do
     // canto pessoal.
     console.log("\nO totalizador do rodapé entra na visão");
-    await fecharDialogos(a);
-    const cabecalhoAlvo = a.locator("table thead th").filter({ hasText: rotulosTeste[0] }).first();
+    await fecharDialogos(paginaAna);
+    const cabecalhoAlvo = paginaAna
+      .locator("table thead th")
+      .filter({ hasText: rotulosTeste[0] })
+      .first();
     await cabecalhoAlvo.getByRole("button", { name: "Filtrar" }).click();
-    const popover = a.locator('[role="dialog"], [data-radix-popper-content-wrapper]').last();
+    const popover = paginaAna
+      .locator('[role="dialog"], [data-radix-popper-content-wrapper]')
+      .last();
     await popover.getByText("Totalizar no rodapé").waitFor({ timeout: 30_000 });
     // Desde a 1.1.7 o bloco começa RECOLHIDO (aberto, empurrava as condições
     // do filtro para fora da tela): abre antes de escolher.
@@ -556,17 +571,17 @@ async function main() {
     const opcao = popover.getByRole("button", { name: /Registros preenchidos/ }).first();
     const nomeAgregado = (await opcao.innerText()).trim();
     await opcao.click();
-    await a.waitForTimeout(900);
-    await a.keyboard.press("Escape");
-    await a.waitForTimeout(600);
+    await paginaAna.waitForTimeout(900);
+    await paginaAna.keyboard.press("Escape");
+    await paginaAna.waitForTimeout(600);
     diga(
-      (await A.botaoVisoes.innerText()).includes("(alterada)"),
+      (await telaAna.botaoVisoes.innerText()).includes("(alterada)"),
       `mudar o totalizador ("${nomeAgregado}") marca a visão como alterada`,
-      await A.botaoVisoes.innerText(),
+      await telaAna.botaoVisoes.innerText(),
     );
-    await A.botaoVisoes.click();
-    await a.getByRole("button", { name: /Salvar alterações em/ }).click();
-    await a.waitForTimeout(1600);
+    await telaAna.botaoVisoes.click();
+    await paginaAna.getByRole("button", { name: /Salvar alterações em/ }).click();
+    await paginaAna.waitForTimeout(1600);
     const cfgVisao = await queryOne<{ config: string }>(
       `select config from visoes_sistema where nome = @p0`,
       [VISAO_A],
@@ -580,29 +595,29 @@ async function main() {
 
     // ── 4. Quem NÃO criou usa, mas não altera nem apaga ─────────────────────
     console.log("\nQuem não criou usa a visão, mas não a altera");
-    await B.aplicarVisao(VISAO_A);
+    await telaBruno.aplicarVisao(VISAO_A);
     diga(
-      deTeste(await cabecalhosDaGrade(b)) === 2,
+      deTeste(await cabecalhosDaGrade(paginaBruno)) === 2,
       "o outro usuário vê a visão exatamente como a autora salvou",
-      String(deTeste(await cabecalhosDaGrade(b))),
+      String(deTeste(await cabecalhosDaGrade(paginaBruno))),
     );
-    diga(!(await B.temLixeira(VISAO_A)), "no menu dele a visão da Ana NÃO tem lixeira");
-    await fecharDialogos(b);
-    await B.abrirGerenciador();
-    await B.grade
+    diga(!(await telaBruno.temLixeira(VISAO_A)), "no menu dele a visão da Ana NÃO tem lixeira");
+    await fecharDialogos(paginaBruno);
+    await telaBruno.abrirGerenciador();
+    await telaBruno.grade
       .locator("[data-col-key]")
       .first()
       .getByRole("button", { name: /^(Fixar|Desafixar)/ })
       .click();
-    const bPediu = await B.pediuVisaoNova();
-    const textoB = bPediu ? await B.dialogoNovaVisao.innerText() : "";
+    const bPediu = await telaBruno.pediuVisaoNova();
+    const textoB = bPediu ? await telaBruno.dialogoNovaVisao.innerText() : "";
     diga(
       bPediu && textoB.includes("Só quem criou"),
       "mexer numa coluna da visão da Ana pede visão nova (e diz por quê)",
       textoB.replace(/\s+/g, " ").slice(0, 160),
     );
-    await B.cancelarVisaoNova();
-    await fecharDialogos(b);
+    await telaBruno.cancelarVisaoNova();
+    await fecharDialogos(paginaBruno);
 
     // ── 4b. Sem `conexos.salvar_visao`: ajusta a tela, mas não publica ──────
     //
@@ -611,24 +626,24 @@ async function main() {
     // equipe. O que mudou é que a tela agora DIZ isso, em vez de só esconder o
     // botão e deixá-la procurando.
     console.log("\nQuem não pode salvar visão é avisado, e não fica procurando botão");
-    const e = await nova(4);
-    const E = atalhos(e);
-    await E.aplicarVisao(VISAO_A);
-    await E.abrirGerenciador();
-    await E.grade
+    const paginaElena = await nova(4);
+    const telaElena = atalhos(paginaElena);
+    await telaElena.aplicarVisao(VISAO_A);
+    await telaElena.abrirGerenciador();
+    await telaElena.grade
       .locator("[data-col-key]")
       .first()
       .getByRole("button", { name: /^(Fixar|Desafixar)/ })
       .click();
-    await e.waitForTimeout(1200);
+    await paginaElena.waitForTimeout(1200);
     diga(
-      !(await E.dialogoNovaVisao.isVisible()),
+      !(await telaElena.dialogoNovaVisao.isVisible()),
       "não abre o diálogo de salvar visão (ela não poderia salvar)",
     );
-    await fecharDialogos(e);
-    await E.botaoVisoes.click();
-    await E.menu.waitFor();
-    const textoMenuE = await E.menu.innerText();
+    await fecharDialogos(paginaElena);
+    await telaElena.botaoVisoes.click();
+    await telaElena.menu.waitFor();
+    const textoMenuE = await telaElena.menu.innerText();
     diga(
       !/Salvar como nova visão/.test(textoMenuE),
       'o menu dela NÃO oferece "Salvar como nova visão"',
@@ -644,86 +659,93 @@ async function main() {
       "mas ela pode descartar o que mexeu",
       textoMenuE.replace(/\s+/g, " ").slice(0, 160),
     );
-    await fecharDialogos(e);
+    await fecharDialogos(paginaElena);
 
     // ── 5. O administrador altera a de qualquer um ──────────────────────────
     console.log("\nO administrador altera a visão de qualquer um");
-    const d = await nova(3);
-    const D = atalhos(d);
-    await D.aplicarVisao(VISAO_A);
-    diga(await D.temLixeira(VISAO_A), "no menu do administrador a visão da Ana tem lixeira");
-    await fecharDialogos(d);
-    await D.abrirGerenciador();
-    await D.grade
+    const paginaDavi = await nova(3);
+    const telaDavi = atalhos(paginaDavi);
+    await telaDavi.aplicarVisao(VISAO_A);
+    diga(await telaDavi.temLixeira(VISAO_A), "no menu do administrador a visão da Ana tem lixeira");
+    await fecharDialogos(paginaDavi);
+    await telaDavi.abrirGerenciador();
+    await telaDavi.grade
       .locator("[data-col-key]")
       .first()
       .getByRole("button", { name: /^(Fixar|Desafixar)/ })
       .click();
-    const dPediu = await D.pediuVisaoNova(3_000);
-    await fecharDialogos(d);
+    const dPediu = await telaDavi.pediuVisaoNova(3_000);
+    await fecharDialogos(paginaDavi);
     diga(
-      !dPediu && (await D.botaoVisoes.innerText()).includes("(alterada)"),
+      !dPediu && (await telaDavi.botaoVisoes.innerText()).includes("(alterada)"),
       'para ele, mexer não pede visão nova: marca "(alterada)"',
-      `pediu=${dPediu} botão=${await D.botaoVisoes.innerText()}`,
+      `pediu=${dPediu} botão=${await telaDavi.botaoVisoes.innerText()}`,
     );
 
     // ── 6. Renomear não é layout: não pede visão, chega ao vivo ─────────────
     console.log("\nRenomear vale para todos, AO VIVO, e não pede visão nova");
-    await a.evaluate(() => ((window as unknown as { __semRecarga: boolean }).__semRecarga = true));
+    await paginaAna.evaluate(
+      () => ((window as unknown as { __semRecarga: boolean }).__semRecarga = true),
+    );
     const novoRotulo = `Obra e2e ${Date.now() % 100000}`;
-    await B.abrirGerenciador();
+    await telaBruno.abrirGerenciador();
     // Pela chave, em qualquer das duas listas: se a coluna está na grade ou
     // fora depende da visão em uso, e renomear vale igual nos dois lados.
-    const linhaRenomear = B.aba.locator(`[data-col-key="${COLUNA_RENOMEADA}"]`).first();
+    const linhaRenomear = telaBruno.aba.locator(`[data-col-key="${COLUNA_RENOMEADA}"]`).first();
     await linhaRenomear.hover();
     await linhaRenomear
       .locator("button")
-      .filter({ has: b.locator("svg.lucide-pencil") })
+      .filter({ has: paginaBruno.locator("svg.lucide-pencil") })
       .click();
-    const editorNativo = b.getByRole("dialog").filter({ hasText: "Editar coluna nativa" });
+    const editorNativo = paginaBruno
+      .getByRole("dialog")
+      .filter({ hasText: "Editar coluna nativa" });
     await editorNativo.locator("input").first().fill(novoRotulo);
     await editorNativo.getByRole("button", { name: "Salvar" }).click();
     await editorNativo.waitFor({ state: "detached", timeout: 30_000 });
-    diga(!(await B.pediuVisaoNova(3_000)), "renomear NÃO pede visão nova");
-    await fecharDialogos(b);
+    diga(!(await telaBruno.pediuVisaoNova(3_000)), "renomear NÃO pede visão nova");
+    await fecharDialogos(paginaBruno);
     // A Ana só vê a coluna se ela estiver na visão; confere pelo gerenciador.
     let viu = false;
     for (let i = 0; i < 15 && !viu; i++) {
-      await a.waitForTimeout(1000);
-      viu = await a.evaluate((r) => document.body.innerText.includes(r), novoRotulo);
+      await paginaAna.waitForTimeout(1000);
+      viu = await paginaAna.evaluate(
+        (rotulo) => document.body.innerText.includes(rotulo),
+        novoRotulo,
+      );
       if (!viu) {
-        await A.abrirGerenciador();
-        viu = (await A.aba.innerText()).includes(novoRotulo);
-        await fecharDialogos(a);
+        await telaAna.abrirGerenciador();
+        viu = (await telaAna.aba.innerText()).includes(novoRotulo);
+        await fecharDialogos(paginaAna);
       }
     }
     diga(viu, `a outra usuária vê "${novoRotulo}" sem recarregar`);
 
     // ── 7. Apagar tira a visão de todos, ao vivo ────────────────────────────
     console.log("\nApagar tira a visão de todos");
-    diga(await A.temLixeira(VISAO_A), "a autora tem lixeira na própria visão");
-    await A.menu
+    diga(await telaAna.temLixeira(VISAO_A), "a autora tem lixeira na própria visão");
+    await telaAna.menu
       .locator("div")
-      .filter({ has: a.getByText(VISAO_A, { exact: true }) })
+      .filter({ has: paginaAna.getByText(VISAO_A, { exact: true }) })
       .last()
       .getByTitle(/Apagar/)
       .click();
-    await a.waitForTimeout(1500);
+    await paginaAna.waitForTimeout(1500);
     diga(
       !(await queryOne(`select id from visoes_sistema where nome = @p0`, [VISAO_A])),
       "a visão saiu da tabela",
     );
     let sumiu = false;
     for (let i = 0; i < 10 && !sumiu; i++) {
-      await b.waitForTimeout(1000);
-      sumiu = !(await B.visoesNoMenu()).includes(VISAO_A);
+      await paginaBruno.waitForTimeout(1000);
+      sumiu = !(await telaBruno.visoesNoMenu()).includes(VISAO_A);
     }
     diga(sumiu, "e do menu do outro usuário, sem ele recarregar");
 
     // ── 8. Configuração antiga vira visão compartilhada ─────────────────────
     console.log("\nAs visões pessoais antigas viram compartilhadas");
-    const c = await nova(2);
-    const C = atalhos(c);
+    const paginaCarla = await nova(2);
+    const telaCarla = atalhos(paginaCarla);
     // A conversão roda na tela, DEPOIS de as preferências e as visões
     // chegarem — consultar logo ao abrir pega o banco antes dela.
     let nomesCarla: string[] = [];
@@ -733,33 +755,33 @@ async function main() {
           `select nome from visoes_sistema where criado_por = @p0 order by nome`,
           [USUARIOS[2].login],
         )
-      ).map((v) => v.nome);
-      if (nomesCarla.length < 2) await c.waitForTimeout(1000);
+      ).map((visao) => visao.nome);
+      if (nomesCarla.length < 2) await paginaCarla.waitForTimeout(1000);
     }
     diga(
-      nomesCarla.some((n) => n.startsWith("Minha visão")) &&
+      nomesCarla.some((nome) => nome.startsWith("Minha visão")) &&
         nomesCarla.includes("Visão antiga da Carla"),
       'a "Minha visão" e a visão pessoal antiga foram publicadas',
       JSON.stringify(nomesCarla),
     );
-    await C.botaoVisoes
+    await telaCarla.botaoVisoes
       .filter({ hasText: "Minha visão" })
       .waitFor({ timeout: 20_000 })
       .catch(() => {});
     diga(
-      (await C.botaoVisoes.innerText()).includes("Minha visão") &&
-        !(await cabecalhosDaGrade(c)).includes("Tipo de obra"),
+      (await telaCarla.botaoVisoes.innerText()).includes("Minha visão") &&
+        !(await cabecalhosDaGrade(paginaCarla)).includes("Tipo de obra"),
       'ela abre na "Minha visão", com a coluna que escondia ainda escondida',
-      await C.botaoVisoes.innerText(),
+      await telaCarla.botaoVisoes.innerText(),
     );
-    await abrirConexos(c);
+    await abrirConexos(paginaCarla);
     const qtd = (
       await query<{ n: number }>(`select count(*) n from visoes_sistema where criado_por = @p0`, [
         USUARIOS[2].login,
       ])
     )[0].n;
     diga(qtd === 2, "recarregar não publica de novo", `há ${qtd}`);
-    const noMenuA = await A.visoesNoMenu();
+    const noMenuA = await telaAna.visoesNoMenu();
     diga(
       noMenuA.includes("Visão antiga da Carla"),
       "e a visão antiga dela aparece para os outros",
@@ -782,7 +804,7 @@ async function main() {
   process.exit(falhas === 0 ? 0 : 1);
 }
 
-main().catch(async (e) => {
-  console.error(e);
+main().catch(async (erro) => {
+  console.error(erro);
   process.exit(1);
 });

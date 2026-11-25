@@ -33,7 +33,7 @@ import type { AuditSelectRow } from "./conexos-servidor";
  */
 const zDecimal = z.union([
   z.number(),
-  z.string().refine((s) => decimalDoBanco(s) !== null, "Valor não é um número."),
+  z.string().refine((texto) => decimalDoBanco(texto) !== null, "Valor não é um número."),
 ]);
 
 export const conexoSchema = z.object({
@@ -219,7 +219,7 @@ export const listConexosPage = createServerFn({ method: "POST" })
     const filters = (data.ids?.length ? {} : data.filters) as Record<string, FilterValue>;
     const colIds = verDocs
       ? resolveCols(data.cols)
-      : resolveCols(data.cols).filter((c) => !COLUNAS_DE_DOCUMENTO.has(c));
+      : resolveCols(data.cols).filter((colId) => !COLUNAS_DE_DOCUMENTO.has(colId));
 
     // WHERE construído uma vez; seus params são reusados por página/contagem/totais.
     const bag = new ParamBag();
@@ -303,18 +303,18 @@ export const listConexosPage = createServerFn({ method: "POST" })
           sinal,
         );
         for (const [id, ag] of pedidos) {
-          const v = srow?.[id];
+          const valor = srow?.[id];
           // Mín/máx de DATA volta como texto e é assim que segue para a tela;
           // o resto é número. Converter a data para Number daria NaN.
           totals[id] = totalEmTexto(id, ag)
-            ? v == null
+            ? valor == null
               ? ag === "soma"
                 ? "0"
                 : "" // média/mín/máx sem valor: a tela mostra "—"
-              : String(v)
+              : String(valor)
             : ag === "min" || ag === "max"
-              ? mantemTipo(v)
-              : Number(v ?? 0);
+              ? mantemTipo(valor)
+              : Number(valor ?? 0);
         }
       }
     }
@@ -324,7 +324,7 @@ export const listConexosPage = createServerFn({ method: "POST" })
     const ordem = ordemDaLinha(colIds);
     return {
       cols: colIds,
-      rows: rows.map((r) => codificarLinha(r, ordem)),
+      rows: rows.map((linha) => codificarLinha(linha, ordem)),
       total,
       totals,
     } satisfies PaginaConexos;
@@ -366,7 +366,7 @@ export const iniciarExportacaoConexos = createServerFn({ method: "POST" })
     const { iniciarExportacao } = await import("./exportacao-tarefas");
     if (podeVerDocumentos(sessao.permissoes)) return iniciarExportacao(sessao, data);
     const semDocs = consultaSemDocumentos(data);
-    const colunas = data.colunas.filter((c) => !COLUNAS_DE_DOCUMENTO.has(c.id));
+    const colunas = data.colunas.filter((coluna) => !COLUNAS_DE_DOCUMENTO.has(coluna.id));
     if (!colunas.length) throw new ErroHttp(400, "Nenhuma coluna para exportar.");
     return iniciarExportacao(sessao, { ...semDocs, colunas });
   });
@@ -442,24 +442,28 @@ export const listarValoresColuna = createServerFn({ method: "POST" })
     if (data.previa) {
       // A MESMA tradução que o Aplicar vai usar — a prévia não pode prometer
       // um resultado diferente do que a grade vai mostrar.
-      const p = buildWhere("", { [data.colId]: data.previa as FilterValue }, bag, types);
-      if (p) conds.push(p);
+      const condPrevia = buildWhere("", { [data.colId]: data.previa as FilterValue }, bag, types);
+      if (condPrevia) conds.push(condPrevia);
     }
 
-    const k = chaveDeValor(ce.sql, ce.type);
+    const chave = chaveDeValor(ce.sql, ce.type);
     const numerica = ce.type === "number" || ce.type === "money" || ce.type === "percent";
-    const b = data.previa ? "" : data.busca.trim();
-    if (b) {
+    const busca = data.previa ? "" : data.busca.trim();
+    if (busca) {
       if (numerica) {
         // "1.234,5" → "1234.5": compara com o decimal escrito com ponto.
-        const q = b.replace(/\./g, "").replace(",", ".");
-        conds.push(`${lerDecimal(k)} like ${bag.add(`%${escapeLike(q)}%`)} escape '\\'`);
+        const buscaDecimal = busca.replace(/\./g, "").replace(",", ".");
+        conds.push(
+          `${lerDecimal(chave)} like ${bag.add(`%${escapeLike(buscaDecimal)}%`)} escape '\\'`,
+        );
       } else if (ce.type === "date") {
         // A lista mostra DD/MM/AAAA; a chave é AAAA-MM-DD.
-        const dmy = `substring(${k}, 9, 2) + '/' + substring(${k}, 6, 2) + '/' + left(${k}, 4)`;
-        conds.push(`${dmy} like ${bag.add(`%${escapeLike(b)}%`)} escape '\\'`);
+        const dmy = `substring(${chave}, 9, 2) + '/' + substring(${chave}, 6, 2) + '/' + left(${chave}, 4)`;
+        conds.push(`${dmy} like ${bag.add(`%${escapeLike(busca)}%`)} escape '\\'`);
       } else {
-        conds.push(`lower(${k}) like ${bag.add(`%${escapeLike(b.toLowerCase())}%`)} escape '\\'`);
+        conds.push(
+          `lower(${chave}) like ${bag.add(`%${escapeLike(busca.toLowerCase())}%`)} escape '\\'`,
+        );
       }
     }
 
@@ -470,7 +474,7 @@ export const listarValoresColuna = createServerFn({ method: "POST" })
     // group by list", visto na base do cliente em 21/10/2026.
     const linhas = await query<{ v: unknown; n: number }>(
       `select ${numerica ? lerDecimal("x.k") : "x.k"} as v, count(*) as n ` +
-        `from (select ${k} as k ${fromFor([data.colId, ...whereCols])}` +
+        `from (select ${chave} as k ${fromFor([data.colId, ...whereCols])}` +
         `${conds.length ? ` where ${conds.join(" and ")}` : ""}) x ` +
         // Vazias primeiro, como o "(Vazias)" no topo da lista do Excel.
         `group by x.k order by case when x.k is null then 0 else 1 end, x.k ` +
@@ -482,25 +486,25 @@ export const listarValoresColuna = createServerFn({ method: "POST" })
     // Total de linhas da prévia: somar `n` da lista erra quando ela é cortada.
     let totalLinhas: number | undefined;
     if (data.previa) {
-      const t = await queryOne<{ n: number }>(
+      const contagem = await queryOne<{ n: number }>(
         `select count(*) as n ${fromFor([data.colId, ...whereCols])}` +
           `${conds.length ? ` where ${conds.join(" and ")}` : ""}`,
         bag.params,
       );
-      totalLinhas = Number(t?.n ?? 0);
+      totalLinhas = Number(contagem?.n ?? 0);
     }
     return {
       linhas: totalLinhas,
-      itens: linhas.slice(0, LIMITE_VALORES).map((r) => ({
+      itens: linhas.slice(0, LIMITE_VALORES).map((linha) => ({
         v:
-          r.v == null
+          linha.v == null
             ? null
             : numerica
-              ? (decimalDoBanco(r.v) ?? String(r.v))
-              : r.v instanceof Date
-                ? r.v.toISOString().slice(0, 10)
-                : String(r.v),
-        n: Number(r.n),
+              ? (decimalDoBanco(linha.v) ?? String(linha.v))
+              : linha.v instanceof Date
+                ? linha.v.toISOString().slice(0, 10)
+                : String(linha.v),
+        n: Number(linha.n),
       })),
       truncado,
     };
@@ -553,20 +557,20 @@ export const gerarRateioHerdeirosServidor = createServerFn({ method: "POST" })
     if (erros.length) throw new ErroHttp(400, erros.join(" "));
 
     const pessoaIds = [
-      ...new Set([original.pessoaId, ...data.herdeiros.map((h) => h.pessoaId)]),
-    ].filter((x): x is string => !!x);
+      ...new Set([original.pessoaId, ...data.herdeiros.map((herdeiro) => herdeiro.pessoaId)]),
+    ].filter((pessoaId): pessoaId is string => !!pessoaId);
     const pessoas = await query<{ id: string; nome: string; tipo: string }>(
       `select id, nome, tipo_cadastro as tipo from pessoas where id in (${pessoaIds.map((_, i) => `@p${i}`).join(", ")})`,
       pessoaIds,
     );
-    const nomeDe = new Map(pessoas.map((p) => [p.id, p.nome]));
-    const faltando = data.herdeiros.filter((h) => !nomeDe.has(h.pessoaId));
+    const nomeDe = new Map(pessoas.map((pessoa) => [pessoa.id, pessoa.nome]));
+    const faltando = data.herdeiros.filter((herdeiro) => !nomeDe.has(herdeiro.pessoaId));
     if (faltando.length) {
       throw new ErroHttp(400, "Um dos herdeiros não está mais no cadastro de pessoas.");
     }
     // A tela só oferece pessoa física (1.4.13); quem decide é o servidor.
-    const tipoDe = new Map(pessoas.map((p) => [p.id, p.tipo]));
-    if (data.herdeiros.some((h) => tipoDe.get(h.pessoaId)?.startsWith("PJ_"))) {
+    const tipoDe = new Map(pessoas.map((pessoa) => [pessoa.id, pessoa.tipo]));
+    if (data.herdeiros.some((herdeiro) => tipoDe.get(herdeiro.pessoaId)?.startsWith("PJ_"))) {
       throw new ErroHttp(400, "Herdeiro precisa ser pessoa física.");
     }
 
@@ -588,7 +592,10 @@ export const gerarRateioHerdeirosServidor = createServerFn({ method: "POST" })
     const ids = await reservarIds(data.herdeiros.length);
     const linhas = montarRateio(
       original,
-      data.herdeiros.map((h) => ({ ...h, nome: nomeDe.get(h.pessoaId) ?? "" })),
+      data.herdeiros.map((herdeiro) => ({
+        ...herdeiro,
+        nome: nomeDe.get(herdeiro.pessoaId) ?? "",
+      })),
       ids,
       {
         agora: new Date().toISOString(),
@@ -596,7 +603,7 @@ export const gerarRateioHerdeirosServidor = createServerFn({ method: "POST" })
         situacaoEmAbertoId: emAberto.id,
       },
     );
-    const rows = linhas.map((l) => conexoToRow(conexoSchema.parse(l)));
+    const rows = linhas.map((linha) => conexoToRow(conexoSchema.parse(linha)));
     await withTransaction(async (tx) => {
       for (const row of rows) {
         const { text, params } = buildConexoUpsert(row);
@@ -669,12 +676,12 @@ export const updateConexoFieldsLote = createServerFn({ method: "POST" })
       try {
         await gravarCamposConexo(sessao.userId, item, false);
         gravados.push(item.id);
-      } catch (e) {
-        if (e instanceof ErroHttp && e.statusCode === 409) {
-          conflitos.push({ id: item.id, mensagem: e.message });
+      } catch (erro) {
+        if (erro instanceof ErroHttp && erro.statusCode === 409) {
+          conflitos.push({ id: item.id, mensagem: erro.message });
           continue;
         }
-        throw e;
+        throw erro;
       }
     }
     const versoes: Record<string, string> = {};
@@ -687,7 +694,7 @@ export const updateConexoFieldsLote = createServerFn({ method: "POST" })
             `where id in (select value from openjson(@p0))`,
           [JSON.stringify(lote)],
         );
-        for (const r of rows) versoes[r.id] = r.v;
+        for (const linha of rows) versoes[linha.id] = linha.v;
       }
     }
     return { versoes, conflitos };
@@ -752,7 +759,7 @@ export const upsertConexosBatch = createServerFn({ method: "POST" })
     });
     // Colunas `calc_*` são materializadas — conexo novo/alterado nasce sem elas.
     const { recalcularConexos } = await import("./recalculo");
-    await recalcularConexos({ tipo: "conexos", ids: data.map((c) => c.id) });
+    await recalcularConexos({ tipo: "conexos", ids: data.map((conexo) => conexo.id) });
   });
 
 /**
@@ -767,11 +774,11 @@ export const bulkInsertConexos = createServerFn({ method: "POST" })
       await import("./conexos-servidor");
     await exigirPermissao("conexos.importar");
     if (data.length === 0) return;
-    const rows = data.map((c) => conexoToBulkRow(conexoToRow(c)));
+    const rows = data.map((conexo) => conexoToBulkRow(conexoToRow(conexo)));
     await bulkInsert("conexos", CONEXO_BULK_COLUMNS, rows);
     // Colunas `calc_*` são materializadas — conexo novo/alterado nasce sem elas.
     const { recalcularConexos } = await import("./recalculo");
-    await recalcularConexos({ tipo: "conexos", ids: data.map((c) => c.id) });
+    await recalcularConexos({ tipo: "conexos", ids: data.map((conexo) => conexo.id) });
   });
 
 /** Inserção em massa de registros de auditoria (importação). */
@@ -782,7 +789,7 @@ export const bulkInsertAudit = createServerFn({ method: "POST" })
     const sessao = await exigirPermissao("conexos.importar");
     if (data.length === 0) return;
     await insertAuditIgnore(
-      data.map((a) => auditToRow(a, sessao)),
+      data.map((auditoria) => auditToRow(auditoria, sessao)),
       execute,
     );
   });
@@ -809,14 +816,14 @@ export const restaurarConexosExcluidos = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await exigirPermissao("conexos.editar");
     const { restaurarLote } = await import("./exclusao-conexos");
-    const r = await restaurarLote(data.lote);
+    const resultado = await restaurarLote(data.lote);
     // As `calc_*` voltaram como estavam no dia da exclusão; um cadastro
     // (contrato, produto) pode ter mudado desde então.
-    if (r.restaurados.length) {
+    if (resultado.restaurados.length) {
       const { recalcularConexos } = await import("./recalculo");
-      await recalcularConexos({ tipo: "conexos", ids: r.restaurados });
+      await recalcularConexos({ tipo: "conexos", ids: resultado.restaurados });
     }
-    return r;
+    return resultado;
   });
 
 /** Impressão digital do conteúdo dos conexos — ver `assinaturas` em `exclusao-conexos.ts`. */
@@ -863,16 +870,16 @@ export const desfazerInclusaoConexos = createServerFn({ method: "POST" })
       .map((i) => i.id)
       .filter((id) => atuais[id] !== undefined && !fora.has(id));
     if (!alvo.length) return { alterados, lote: "", desfeitos: [] as string[] };
-    const r = await excluirComCopia(alvo, sessao.userId, "INCLUSAO_DESFEITA");
+    const resultado = await excluirComCopia(alvo, sessao.userId, "INCLUSAO_DESFEITA");
     // Devolve os números: se ninguém reservou outro depois destes, a próxima
     // inclusão continua do último ID que existe + 1, como se a inclusão não
     // tivesse acontecido. Se reservou (outra inclusão, uma carga), a sequence
     // fica onde está — recuá-la daria a dois o mesmo número.
     // `reduce`, não `Math.max(...)`: com milhares de excluídos o spread estoura a pilha.
-    const maior = r.excluidos
+    const maior = resultado.excluidos
       .map(Number)
       .filter(Number.isSafeInteger)
-      .reduce((a, b) => Math.max(a, b), -Infinity);
+      .reduce((maiorAteAqui, id) => Math.max(maiorAteAqui, id), -Infinity);
     if (Number.isFinite(maior)) {
       const atual = await queryOne<{ v: number | string | null }>(
         `select convert(bigint, current_value) as v from sys.sequences where name = 'conexos_id_seq'`,
@@ -882,7 +889,7 @@ export const desfazerInclusaoConexos = createServerFn({ method: "POST" })
         await alinharSequenceDeConexos();
       }
     }
-    return { alterados, lote: r.lote, desfeitos: r.excluidos };
+    return { alterados, lote: resultado.lote, desfeitos: resultado.excluidos };
   });
 
 /**
@@ -931,11 +938,11 @@ export const substituirConexos = createServerFn({ method: "POST" })
         data.origem,
         data.reexibicaoId ?? null,
       );
-      const novos = data.novos.map((n) => {
-        const a = atributos.get(
-          chaveRegeracao(n.elencoItemId ?? null, n.origem, n.reexibicaoId ?? null),
+      const novos = data.novos.map((novo) => {
+        const atributosDoNovo = atributos.get(
+          chaveRegeracao(novo.elencoItemId ?? null, novo.origem, novo.reexibicaoId ?? null),
         );
-        return a ? { ...n, ...a } : n;
+        return atributosDoNovo ? { ...novo, ...atributosDoNovo } : novo;
       });
       const delBag = new ParamBag();
       let cond = `produto_id = ${delBag.add(data.produtoId)} and origem = ${delBag.add(data.origem)}`;
@@ -961,7 +968,7 @@ export const substituirConexos = createServerFn({ method: "POST" })
     // invisível para a busca até outra operação disparar a materialização.
     if (data.novos.length > 0) {
       const { recalcularConexos } = await import("./recalculo");
-      await recalcularConexos({ tipo: "conexos", ids: data.novos.map((c) => c.id) });
+      await recalcularConexos({ tipo: "conexos", ids: data.novos.map((conexo) => conexo.id) });
     }
   });
 

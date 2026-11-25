@@ -57,12 +57,15 @@ export interface ConsultaDaGrade {
  * `_app.conexos.tsx`): coluna de usuário (`cf:nome`) sai de `customFields`;
  * todas as outras têm, na linha, um campo com o mesmo nome do id.
  */
-function comLeitura(c: ColunaPedida): ExportCol {
-  if (c.id.startsWith("cf:")) {
-    const nome = c.id.slice(3);
-    return { ...c, getValue: (r) => r._raw.customFields?.[nome] };
+function comLeitura(coluna: ColunaPedida): ExportCol {
+  if (coluna.id.startsWith("cf:")) {
+    const nome = coluna.id.slice(3);
+    return { ...coluna, getValue: (linha) => linha._raw.customFields?.[nome] };
   }
-  return { ...c, getValue: (r) => (r as unknown as Record<string, unknown>)[c.id] };
+  return {
+    ...coluna,
+    getValue: (linha) => (linha as unknown as Record<string, unknown>)[coluna.id],
+  };
 }
 
 /** SQL e parâmetros da consulta da grade, e a contagem do mesmo filtro. */
@@ -71,7 +74,7 @@ export async function sqlDaExportacao(colunas: readonly ColunaPedida[], consulta
     await import("./conexos-servidor");
   const tipos = consulta.customColTypes as Record<string, ColType>;
   const filtros = consulta.filters as Record<string, FilterValue>;
-  const colIds = resolveCols(colunas.map((c) => c.id));
+  const colIds = resolveCols(colunas.map((coluna) => coluna.id));
   const bag = new ParamBag();
   const onde = buildWhere(consulta.search, filtros, bag, tipos);
   const ondeSql = onde ? ` where ${onde}` : "";
@@ -96,9 +99,9 @@ export async function gravarPlanilhaConexos(opcoes: {
 }): Promise<{ linhas: number; bytes: number }> {
   const pedidas = opcoes.colunas.map(comLeitura);
   // O mesmo que `buildConexosWorkbook` faz: sem ID a planilha não reimporta.
-  const cols: ExportCol[] = pedidas.some((c) => c.id === "id")
+  const cols: ExportCol[] = pedidas.some((coluna) => coluna.id === "id")
     ? pedidas
-    : [{ id: "id", header: "ID", getValue: (r) => r.id, editable: false }, ...pedidas];
+    : [{ id: "id", header: "ID", getValue: (linha) => linha.id, editable: false }, ...pedidas];
 
   const sql = await sqlDaExportacao(cols, opcoes.consulta);
   const ordem = ordemDaLinha(sql.colIds);
@@ -132,9 +135,9 @@ export async function gravarPlanilhaConexos(opcoes: {
     const partes = partesDaAba(abaXml, cols.length);
     const letras = cols.map((_c, i) => letraDaColuna(i));
     const numericas = cols.map(
-      (c) => c.type === "money" || c.type === "number" || c.type === "percent",
+      (coluna) => coluna.type === "money" || coluna.type === "number" || coluna.type === "percent",
     );
-    const calculadas = cols.map((c) => c.computed === true);
+    const calculadas = cols.map((coluna) => coluna.computed === true);
     const atributos = partes.atributosDaLinha ? " " + partes.atributosDaLinha : "";
 
     let linhas = 0;
@@ -147,15 +150,19 @@ export async function gravarPlanilhaConexos(opcoes: {
             `A exportação passa de ${MAXIMO_DE_LINHAS.toLocaleString("pt-BR")} linhas, ` +
               "o máximo de uma planilha do Excel. Aplique um filtro.",
           );
-        const n = linhas + 2;
-        pedacos.push(`<row r="${n}"${atributos}>`);
+        const numeroDaLinha = linhas + 2;
+        pedacos.push(`<row r="${numeroDaLinha}"${atributos}>`);
         for (let i = 0; i < cols.length; i++) {
-          const v = cols[i].getValue(linha);
+          const valor = cols[i].getValue(linha);
           pedacos.push(
             celulaXml(
-              letras[i] + n,
+              letras[i] + numeroDaLinha,
               partes.estilos[i],
-              v == null ? "" : numericas[i] ? valorNumericoDaCelula(v, calculadas[i]) : v,
+              valor == null
+                ? ""
+                : numericas[i]
+                  ? valorNumericoDaCelula(valor, calculadas[i])
+                  : valor,
             ),
           );
         }

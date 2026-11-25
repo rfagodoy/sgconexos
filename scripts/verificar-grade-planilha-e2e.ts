@@ -100,9 +100,9 @@ async function main() {
     permissions: ["clipboard-read", "clipboard-write"],
   });
   const page = await ctx.newPage();
-  page.on("pageerror", (e) => console.log("  [erro na página]", e.message));
-  page.on("console", (m) => {
-    if (m.type() === "error") console.log("  [console]", m.text().slice(0, 400));
+  page.on("pageerror", (erro) => console.log("  [erro na página]", erro.message));
+  page.on("console", (mensagem) => {
+    if (mensagem.type() === "error") console.log("  [console]", mensagem.text().slice(0, 400));
   });
 
   const guardados: { id: string; papel: string | null; v: string }[] = [];
@@ -119,12 +119,12 @@ async function main() {
     const cobaias = await query<{ id: string }>(
       `select top 3 id from conexos order by len(id), id`,
     );
-    for (const [i, c] of cobaias.entries()) {
+    for (const [i, cobaia] of cobaias.entries()) {
       await execute(`update conexos set total_pago_aplicacao_elenco = @p1 where id = @p0`, [
-        c.id,
+        cobaia.id,
         [1234.5, 2345.75, 3456][i],
       ]);
-      comTotalPago.push(c.id);
+      comTotalPago.push(cobaia.id);
     }
   }
   try {
@@ -135,7 +135,8 @@ async function main() {
     await page.fill("#password", SENHA);
     await page.getByRole("button", { name: "Entrar", exact: true }).click();
     await page.waitForTimeout(15_000);
-    if (!(await ctx.cookies()).find((c) => c.name === "sg_sessao")) throw new Error("login falhou");
+    if (!(await ctx.cookies()).find((cookie) => cookie.name === "sg_sessao"))
+      throw new Error("login falhou");
     await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
     await esperarGrade(page);
 
@@ -168,7 +169,7 @@ async function main() {
     const lista = painel(page).locator("[data-lista-valores]");
     await lista.locator("label").first().waitFor({ timeout: 30_000 });
     const rotulos = (await lista.locator("label span.truncate").allInnerTexts()).filter(
-      (t) => t !== "(Vazias)",
+      (rotulo) => rotulo !== "(Vazias)",
     );
     diga(rotulos.length > 0, "a lista trouxe valores", "lista vazia");
     const alvo = rotulos[0];
@@ -176,22 +177,27 @@ async function main() {
     // tempo fixo. Com 900 ms fixos, numa máquina carregada a lista ainda era
     // a de antes — e o Aplicar logo abaixo filtrava pelos valores errados.
     const listaReflete = async (texto: string) => {
-      const t = texto.toLowerCase();
+      const trecho = texto.toLowerCase();
       for (let i = 0; i < 40; i++) {
-        const v = await lista.locator("label span.truncate").allInnerTexts();
-        if (v.length && v.every((x) => x === "(Selecionar tudo)" || x.toLowerCase().includes(t)))
-          return v;
+        const visiveis = await lista.locator("label span.truncate").allInnerTexts();
+        if (
+          visiveis.length &&
+          visiveis.every(
+            (rotulo) => rotulo === "(Selecionar tudo)" || rotulo.toLowerCase().includes(trecho),
+          )
+        )
+          return visiveis;
         await page.waitForTimeout(250);
       }
       return lista.locator("label span.truncate").allInnerTexts();
     };
     await painel(page).getByPlaceholder("Pesquisar valores…").fill(alvo.slice(0, 4));
     const filtrados = (await listaReflete(alvo.slice(0, 4))).filter(
-      (t) => t !== "(Selecionar tudo)",
+      (rotulo) => rotulo !== "(Selecionar tudo)",
     );
     diga(
       filtrados.length > 0 &&
-        filtrados.every((t) => t.toLowerCase().includes(alvo.slice(0, 4).toLowerCase())),
+        filtrados.every((rotulo) => rotulo.toLowerCase().includes(alvo.slice(0, 4).toLowerCase())),
       "a pesquisa filtra a lista",
       filtrados.join(" | "),
     );
@@ -205,11 +211,11 @@ async function main() {
     let tipos: string[] = [];
     for (let i = 0; i < 60; i++) {
       tipos = await page.locator('td[data-cel-col="tipoObra"]').allInnerTexts();
-      if (tipos.length && tipos.every((t) => t.trim() === alvo)) break;
+      if (tipos.length && tipos.every((tipo) => tipo.trim() === alvo)) break;
       await page.waitForTimeout(500);
     }
     diga(
-      tipos.length > 0 && tipos.every((t) => t.trim() === alvo),
+      tipos.length > 0 && tipos.every((tipo) => tipo.trim() === alvo),
       `a grade mostra só "${alvo}"`,
       [...new Set(tipos)].join(" | "),
     );
@@ -238,22 +244,22 @@ async function main() {
       ["dataInicioGravacao", "data"],
     ] as const) {
       await cabecalho(page, col).locator("[data-filtro-coluna]").click();
-      const l = painel(page).locator("[data-lista-valores]");
-      await l.locator("label").first().waitFor({ timeout: 30_000 });
+      const listaValores = painel(page).locator("[data-lista-valores]");
+      await listaValores.locator("label").first().waitFor({ timeout: 30_000 });
       // Data vem agrupada por ano: abre o primeiro ano para ver os dias.
       if (col === "dataInicioGravacao") {
-        await l
+        await listaValores
           .getByRole("button", { name: /Expandir/ })
           .first()
           .click();
       }
-      const valores = (await l.locator("label span.truncate").allInnerTexts()).filter(
-        (t) => t !== "(Vazias)",
+      const valores = (await listaValores.locator("label span.truncate").allInnerTexts()).filter(
+        (rotulo) => rotulo !== "(Vazias)",
       );
       const escolhido = valores[0];
       // Desmarca tudo e marca só o escolhido.
-      await l.locator("text=(Selecionar tudo)").click();
-      await l
+      await listaValores.locator("text=(Selecionar tudo)").click();
+      await listaValores
         .locator("label", { hasText: escolhido })
         .first()
         .locator("button[role=checkbox]")
@@ -265,11 +271,11 @@ async function main() {
       let vistos: string[] = [];
       for (let i = 0; i < 60; i++) {
         vistos = await page.locator(`td[data-cel-col="${col}"]`).allInnerTexts();
-        if (vistos.length && vistos.every((t) => t.trim() === escolhido)) break;
+        if (vistos.length && vistos.every((valor) => valor.trim() === escolhido)) break;
         await page.waitForTimeout(500);
       }
       diga(
-        vistos.length > 0 && vistos.every((t) => t.trim() === escolhido),
+        vistos.length > 0 && vistos.every((valor) => valor.trim() === escolhido),
         `lista de ${nome}: a grade mostra só "${escolhido}"`,
         [...new Set(vistos)].slice(0, 5).join(" | "),
       );
@@ -302,11 +308,11 @@ async function main() {
     const id1 = (await celula(page, 1, "id").innerText()).trim();
     const id2 = (await celula(page, 2, "id").innerText()).trim();
     const ids = [id0, id1, id2];
-    for (const r of await query<{ id: string; papel: string | null; v: string }>(
+    for (const linha of await query<{ id: string; papel: string | null; v: string }>(
       `select id, papel, convert(varchar(33), atualizado_em, 127) as v from conexos where id in (@p0, @p1, @p2)`,
       ids,
     ))
-      guardados.push(r);
+      guardados.push(linha);
 
     // Copia o ID das linhas 0 e 1 (bloco 2×1)…
     await celula(page, 0, "id").click();
@@ -325,7 +331,7 @@ async function main() {
     // colagem ainda não tinha gravado, e o Ctrl+Z logo abaixo chegava antes de
     // ela entrar na pilha do desfazer.
     let depois: { id: string; papel: string | null }[] = [];
-    const papelDe = (id: string) => depois.find((d) => d.id === id)?.papel;
+    const papelDe = (id: string) => depois.find((linha) => linha.id === id)?.papel;
     for (let i = 0; i < 60; i++) {
       depois = await query<{ id: string; papel: string | null }>(
         `select id, papel from conexos where id in (@p0, @p1)`,
@@ -344,18 +350,18 @@ async function main() {
     await page.keyboard.press("Control+z");
     // O desfazer grava célula a célula: numa máquina carregada, 4 s fixos
     // pegavam a 1ª já devolvida e a 2ª ainda não. Espera o banco (até 30 s).
-    const original = (id: string) => guardados.find((g) => g.id === id)?.papel ?? "";
+    const original = (id: string) => guardados.find((guardado) => guardado.id === id)?.papel ?? "";
     let desfeito: { id: string; papel: string | null }[] = [];
     for (let i = 0; i < 60; i++) {
       desfeito = await query<{ id: string; papel: string | null }>(
         `select id, papel from conexos where id in (@p0, @p1)`,
         [id1, id2],
       );
-      if (desfeito.every((d) => (d.papel ?? "") === original(d.id))) break;
+      if (desfeito.every((linha) => (linha.papel ?? "") === original(linha.id))) break;
       await page.waitForTimeout(500);
     }
     diga(
-      desfeito.every((d) => (d.papel ?? "") === original(d.id)),
+      desfeito.every((linha) => (linha.papel ?? "") === original(linha.id)),
       "Ctrl+Z devolveu o valor anterior das duas células",
       JSON.stringify(desfeito),
     );
@@ -393,34 +399,34 @@ async function main() {
       await page.locator("[data-aviso-edicao]").isVisible(),
       "a barra avisa que altera o cadastro da pessoa",
     );
-  } catch (e) {
+  } catch (erro) {
     // Foto da tela no momento da falha: sem ela, "esperei e não veio" não diz nada.
     const foto = process.env.FOTO_FALHA;
     if (foto) await page.screenshot({ path: foto }).catch(() => {});
-    throw e;
+    throw erro;
   } finally {
     for (const id of comTotalPago)
       await execute(`update conexos set total_pago_aplicacao_elenco = null where id = @p0`, [
         id,
-      ]).catch((e) => console.log("  ! falha ao devolver o total pago de", id, e));
+      ]).catch((erro) => console.log("  ! falha ao devolver o total pago de", id, erro));
     // Devolve o papel e a versão das linhas tocadas, haja o que houver.
-    for (const g of guardados) {
+    for (const guardado of guardados) {
       await execute(
         `update conexos set papel = @p1, atualizado_em = convert(datetimeoffset(3), @p2, 127) where id = @p0`,
-        [g.id, g.papel, g.v],
-      ).catch((e) => console.log("  ! falha ao devolver", g.id, e));
+        [guardado.id, guardado.papel, guardado.v],
+      ).catch((erro) => console.log("  ! falha ao devolver", guardado.id, erro));
     }
     await browser.close();
     await limpar();
     await getPool()
-      .then((p) => p.close())
+      .then((pool) => pool.close())
       .catch(() => {});
   }
   console.log(falhas ? `\n${falhas} falha(s).` : "\nTudo certo.");
   process.exit(falhas ? 1 : 0);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

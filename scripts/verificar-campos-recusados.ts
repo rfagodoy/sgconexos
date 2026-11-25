@@ -75,15 +75,15 @@ async function planilha(): Promise<string> {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Conexos");
   ws.addRow(COLS.map(([id]) => id));
-  ws.addRow(COLS.map(([, r]) => r));
-  for (const l of LINHAS) ws.addRow(COLS.map(([id]) => l[id] ?? null));
+  ws.addRow(COLS.map(([, rotulo]) => rotulo));
+  for (const linha of LINHAS) ws.addRow(COLS.map(([id]) => linha[id] ?? null));
   const arquivo = join(tmpdir(), `carga-campos-recusados-${SUFIXO}.xlsx`);
   await writeFile(arquivo, Buffer.from(await escreverWorkbook(wb)));
   return arquivo;
 }
 
-const contar = async (t: string) =>
-  Number((await query<{ n: number }>(`select count(*) as n from ${t}`))[0].n);
+const contar = async (tabela: string) =>
+  Number((await query<{ n: number }>(`select count(*) as n from ${tabela}`))[0].n);
 const TABELAS = ["conexos", "pessoas", "produtos", "contratos"];
 
 async function main() {
@@ -92,7 +92,7 @@ async function main() {
       throw new Error(`"${campo}" não está mais em CAMPOS_RECUSADOS: atualize este roteiro.`);
 
   const antes: Record<string, number> = {};
-  for (const t of TABELAS) antes[t] = await contar(t);
+  for (const tabela of TABELAS) antes[tabela] = await contar(tabela);
 
   await execute(
     `insert into conexos_import (id, arquivo_nome, status) values (@p0, 'campos-recusados.xlsx', 'LENDO')`,
@@ -113,7 +113,7 @@ async function main() {
     [importId],
   );
   for (const [campo] of ALVOS) {
-    const doCampo = pend.filter((p) => p.campo === campo);
+    const doCampo = pend.filter((pendencia) => pendencia.campo === campo);
     diga(doCampo.length === 1, `uma pendência para "${campo}"`, JSON.stringify(doCampo));
     diga(
       !!doCampo[0]?.mensagem.includes(CAMPOS_RECUSADOS[campo]) &&
@@ -125,28 +125,36 @@ async function main() {
 
   console.log("\nE o valor não é gravado");
   for (const [, , coluna] of ALVOS) {
-    const [r] = await query<{ n: number }>(
+    const [contagem] = await query<{ n: number }>(
       `select count(*) as n from conexos
         where id in (select valor from conexos_import_mapa
                       where import_id = @p0 and tipo = 'conexoNovo')
           and ${coluna} is not null`,
       [importId],
     );
-    diga(Number(r.n) === 0, `conexos.${coluna} ficou vazio`, `${r.n} conexo(s) com valor`);
+    diga(
+      Number(contagem.n) === 0,
+      `conexos.${coluna} ficou vazio`,
+      `${contagem.n} conexo(s) com valor`,
+    );
   }
 
   console.log("\nDesfazer da carga");
   await desfazerImportacaoCompleta(importId);
-  for (const t of TABELAS) {
-    const n = await contar(t);
-    diga(n === antes[t], `${t}: voltou a ${antes[t]}`, `${n}`);
+  for (const tabela of TABELAS) {
+    const quantidade = await contar(tabela);
+    diga(quantidade === antes[tabela], `${tabela}: voltou a ${antes[tabela]}`, `${quantidade}`);
   }
 }
 
 try {
   await main();
-} catch (e) {
-  diga(false, "o teste quebrou", e instanceof Error ? (e.stack ?? e.message) : String(e));
+} catch (erro) {
+  diga(
+    false,
+    "o teste quebrou",
+    erro instanceof Error ? (erro.stack ?? erro.message) : String(erro),
+  );
   // O que a carga chegou a criar sai pela função de produção; se nem o mapa
   // existir, sobra só o cabeçalho.
   await desfazerImportacaoCompleta(importId).catch(() => {});

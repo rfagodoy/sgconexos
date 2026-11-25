@@ -60,11 +60,11 @@ function fmtDateTime(iso: string) {
 }
 
 /** Tamanho legível (B/KB/MB) para exibir o arquivo da carga na auditoria. */
-function fmtBytes(n?: number): string {
-  if (!n || n <= 0) return "";
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+function fmtBytes(bytes?: number): string {
+  if (!bytes || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 // ── ABA AUDITORIA ────────────────────────────────────────────────────────────
@@ -77,10 +77,10 @@ function fmtBytes(n?: number): string {
  * velho, e desfazer é destrutivo e sem volta. Aqui elas existem para não
  * oferecer um botão que vai recusar.
  */
-function motivoParaNaoDesfazer(a: ConexoAudit): string | null {
-  if (a.tipo !== "IMPORTACAO" && a.tipo !== "ATUALIZACAO")
+function motivoParaNaoDesfazer(registro: ConexoAudit): string | null {
+  if (registro.tipo !== "IMPORTACAO" && registro.tipo !== "ATUALIZACAO")
     return "Só cargas de importação deixam rastro para desfazer.";
-  if (!a.importId)
+  if (!registro.importId)
     return "Carga anterior ao registro do vínculo com a importação — não há rastro para desfazer.";
   return null;
 }
@@ -115,25 +115,29 @@ export function AuditoriaTab() {
   const [filtroPeriodo, setFiltroPeriodo] = useState("todos");
   const pessoasDaAuditoria = useMemo(
     () =>
-      [...new Set(audit.map((a) => a.usuarioNome ?? a.usuario ?? "").filter(Boolean))].sort(
-        (a, b) => a.localeCompare(b, "pt-BR"),
-      ),
+      [
+        ...new Set(
+          audit.map((registro) => registro.usuarioNome ?? registro.usuario ?? "").filter(Boolean),
+        ),
+      ].sort((nomeA, nomeB) => nomeA.localeCompare(nomeB, "pt-BR")),
     [audit],
   );
   const auditFiltrada = useMemo(() => {
-    const dias = PERIODOS_AUDITORIA.find((p) => p.valor === filtroPeriodo)?.dias ?? null;
+    const dias =
+      PERIODOS_AUDITORIA.find((periodo) => periodo.valor === filtroPeriodo)?.dias ?? null;
     let desde = 0;
     if (dias !== null) {
-      const d = new Date();
-      d.setHours(0, 0, 0, 0);
-      d.setDate(d.getDate() - (dias - 1));
-      desde = d.getTime();
+      const inicio = new Date();
+      inicio.setHours(0, 0, 0, 0);
+      inicio.setDate(inicio.getDate() - (dias - 1));
+      desde = inicio.getTime();
     }
     return audit.filter(
-      (a) =>
-        (filtroQuem === "todos" || (a.usuarioNome ?? a.usuario ?? "") === filtroQuem) &&
-        (filtroTipo === "todos" || a.tipo === filtroTipo) &&
-        (dias === null || new Date(a.criadoEm).getTime() >= desde),
+      (registro) =>
+        (filtroQuem === "todos" ||
+          (registro.usuarioNome ?? registro.usuario ?? "") === filtroQuem) &&
+        (filtroTipo === "todos" || registro.tipo === filtroTipo) &&
+        (dias === null || new Date(registro.criadoEm).getTime() >= desde),
     );
   }, [audit, filtroQuem, filtroTipo, filtroPeriodo]);
   const [auditPageSize, setAuditPageSize] = useState(50);
@@ -145,16 +149,19 @@ export function AuditoriaTab() {
   // Baixa a planilha guardada de uma carga. Desde a 1.1.15 vem como ARQUIVO
   // pela rota `CAMINHO_PLANILHA_AUDITORIA`; antes vinha em base64 dentro de um
   // JSON, ~33% maior e montado inteiro na memória dos dois lados.
-  const baixarArquivo = useCallback(async (a: ConexoAudit) => {
+  const baixarArquivo = useCallback(async (registro: ConexoAudit) => {
     try {
-      const r = await fetch(`${CAMINHO_PLANILHA_AUDITORIA}?id=${encodeURIComponent(a.id)}`, {
-        credentials: "same-origin",
-      });
-      if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
-      const url = URL.createObjectURL(await r.blob());
+      const resposta = await fetch(
+        `${CAMINHO_PLANILHA_AUDITORIA}?id=${encodeURIComponent(registro.id)}`,
+        {
+          credentials: "same-origin",
+        },
+      );
+      if (!resposta.ok) throw new Error((await resposta.text()) || `HTTP ${resposta.status}`);
+      const url = URL.createObjectURL(await resposta.blob());
       const link = document.createElement("a");
       link.href = url;
-      link.download = a.arquivoNome || "carga.xlsx";
+      link.download = registro.arquivoNome || "carga.xlsx";
       link.click();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -169,97 +176,99 @@ export function AuditoriaTab() {
         id: "quando",
         header: "Quando",
         type: "text",
-        accessor: (a) => a.criadoEm,
+        accessor: (registro) => registro.criadoEm,
         width: 160,
-        render: (a) => <span className="tabular-nums">{fmtDateTime(a.criadoEm)}</span>,
+        render: (registro) => (
+          <span className="tabular-nums">{fmtDateTime(registro.criadoEm)}</span>
+        ),
       },
       {
         id: "quem",
         header: "Quem",
         type: "text",
-        accessor: (a) => a.usuarioNome ?? a.usuario ?? "",
+        accessor: (registro) => registro.usuarioNome ?? registro.usuario ?? "",
         width: 200,
         // Registro anterior à 1.1.12: o nome não foi gravado e não volta.
-        render: (a) =>
-          a.usuario === SEM_REGISTRO ? (
+        render: (registro) =>
+          registro.usuario === SEM_REGISTRO ? (
             <span
               className="italic text-muted-foreground"
               title="Registro anterior à versão 1.1.12, quando quem fez a operação não era gravado."
             >
-              {a.usuarioNome}
+              {registro.usuarioNome}
             </span>
           ) : (
-            <span>{a.usuarioNome ?? a.usuario}</span>
+            <span>{registro.usuarioNome ?? registro.usuario}</span>
           ),
       },
       {
         id: "tipo",
         header: "Tipo",
         type: "enum",
-        accessor: (a) => a.tipo ?? "",
+        accessor: (registro) => registro.tipo ?? "",
         width: 130,
         enumOptions: ["GERACAO", "IMPORTACAO", "COMPLEMENTO", "ATUALIZACAO", "NUMERACAO"],
-        render: (a) => <span>{a.tipo ? TIPO_AUDITORIA[a.tipo] : ""}</span>,
+        render: (registro) => <span>{registro.tipo ? TIPO_AUDITORIA[registro.tipo] : ""}</span>,
       },
       {
         id: "duracao",
         header: "Duração",
         type: "text",
-        accessor: (a) => a.duracaoMs ?? "",
+        accessor: (registro) => registro.duracaoMs ?? "",
         width: 110,
-        render: (a) =>
-          a.duracaoMs == null ? (
+        render: (registro) =>
+          registro.duracaoMs == null ? (
             // Carga anterior à migration 007, ou ação que não é importação
             // (geração/complemento): não há tempo a mostrar, e exibir "0s"
             // faria parecer instantâneo.
             <span className="text-muted-foreground">—</span>
           ) : (
-            <span className="tabular-nums">{fmtDuracao(a.duracaoMs)}</span>
+            <span className="tabular-nums">{fmtDuracao(registro.duracaoMs)}</span>
           ),
       },
       {
         id: "quantidade",
         header: "Qtd.",
         type: "number",
-        accessor: (a) => a.quantidade,
+        accessor: (registro) => registro.quantidade,
         width: 90,
       },
       {
         id: "arquivo",
         header: "Arquivo",
         type: "text",
-        accessor: (a) => a.arquivoNome ?? "",
+        accessor: (registro) => registro.arquivoNome ?? "",
         width: 240,
-        render: (a) => {
-          if (!a.arquivoNome) return <span className="text-muted-foreground">—</span>;
+        render: (registro) => {
+          if (!registro.arquivoNome) return <span className="text-muted-foreground">—</span>;
           // O servidor diz se a planilha está guardada (1.1.15). Antes a tela
           // deduzia pelo tamanho, e toda carga acima de 25 MB ficava sem link.
           // Baixar a planilha original exige `conexos.importar` (1.4.28); sem
           // ela, fica só o nome do arquivo.
-          const temBlob = !!a.temArquivo && canImportar;
+          const temBlob = !!registro.temArquivo && canImportar;
           return (
             <span className="flex items-center gap-1.5">
               {temBlob ? (
                 <button
                   type="button"
-                  onClick={() => baixarArquivo(a)}
-                  title={`Baixar planilha da carga${a.arquivoHash ? `\nSHA-256: ${a.arquivoHash}` : ""}`}
+                  onClick={() => baixarArquivo(registro)}
+                  title={`Baixar planilha da carga${registro.arquivoHash ? `\nSHA-256: ${registro.arquivoHash}` : ""}`}
                   className="inline-flex items-center gap-1 text-primary hover:underline"
                 >
                   <Download className="h-3.5 w-3.5 shrink-0" />
-                  <span className="max-w-[150px] truncate">{a.arquivoNome}</span>
+                  <span className="max-w-[150px] truncate">{registro.arquivoNome}</span>
                 </button>
               ) : (
                 <span
                   className="max-w-[150px] truncate"
-                  title={a.arquivoHash ? `SHA-256: ${a.arquivoHash}` : undefined}
+                  title={registro.arquivoHash ? `SHA-256: ${registro.arquivoHash}` : undefined}
                 >
-                  {a.arquivoNome}
+                  {registro.arquivoNome}
                 </span>
               )}
-              {a.arquivoTamanho ? (
+              {registro.arquivoTamanho ? (
                 <span className="shrink-0 text-xs text-muted-foreground">
-                  {fmtBytes(a.arquivoTamanho)}
+                  {fmtBytes(registro.arquivoTamanho)}
                 </span>
               ) : null}
             </span>
@@ -270,23 +279,24 @@ export function AuditoriaTab() {
         id: "detalhes",
         header: "Detalhes",
         type: "text",
-        accessor: (a) => a.detalhes ?? "",
+        accessor: (registro) => registro.detalhes ?? "",
         width: 460,
       },
       {
         id: "desfazer",
         header: "Desfazer",
         type: "text",
-        accessor: (a) => (a.desfeitoEm ? "desfeita" : a.importId ? "disponível" : ""),
+        accessor: (registro) =>
+          registro.desfeitoEm ? "desfeita" : registro.importId ? "disponível" : "",
         width: 210,
-        render: (a) => {
-          const motivo = motivoParaNaoDesfazer(a);
-          if (a.desfeitoEm) {
+        render: (registro) => {
+          const motivo = motivoParaNaoDesfazer(registro);
+          if (registro.desfeitoEm) {
             return (
               <span className="text-xs text-muted-foreground">
-                Desfeita em {fmtDateTime(a.desfeitoEm)}
-                {a.desfeitoPor && a.desfeitoPor !== SEM_REGISTRO
-                  ? ` por ${a.desfeitoPorNome ?? a.desfeitoPor}`
+                Desfeita em {fmtDateTime(registro.desfeitoEm)}
+                {registro.desfeitoPor && registro.desfeitoPor !== SEM_REGISTRO
+                  ? ` por ${registro.desfeitoPorNome ?? registro.desfeitoPor}`
                   : ""}
               </span>
             );
@@ -311,7 +321,7 @@ export function AuditoriaTab() {
               variant="ghost"
               size="sm"
               className="h-7 text-xs text-amber-700 hover:text-amber-800 dark:text-amber-400"
-              onClick={() => setDesfazerAlvo(a)}
+              onClick={() => setDesfazerAlvo(registro)}
             >
               <Undo2 className="mr-1 h-3.5 w-3.5" /> Desfazer
             </Button>
@@ -328,19 +338,21 @@ export function AuditoriaTab() {
         <BarraAcoes.Busca
           placeholder="Busca na auditoria..."
           value={auditBusca}
-          onChange={(e) => setAuditBusca(e.target.value)}
+          onChange={(evento) => setAuditBusca(evento.target.value)}
         />
         <Select
           value={auditPageSize === PAGE_SIZE_ALL ? "all" : String(auditPageSize)}
-          onValueChange={(v) => setAuditPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
+          onValueChange={(valor) =>
+            setAuditPageSize(valor === "all" ? PAGE_SIZE_ALL : Number(valor))
+          }
         >
           <SelectTrigger className="w-[108px] rounded-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {PAGE_SIZES.map((n) => (
-              <SelectItem key={n} value={String(n)}>
-                {n} / página
+            {PAGE_SIZES.map((tamanho) => (
+              <SelectItem key={tamanho} value={String(tamanho)}>
+                {tamanho} / página
               </SelectItem>
             ))}
             <SelectItem value="all">Todos</SelectItem>
@@ -352,9 +364,9 @@ export function AuditoriaTab() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="todos">Quem: todos</SelectItem>
-            {pessoasDaAuditoria.map((p) => (
-              <SelectItem key={p} value={p}>
-                {p}
+            {pessoasDaAuditoria.map((pessoa) => (
+              <SelectItem key={pessoa} value={pessoa}>
+                {pessoa}
               </SelectItem>
             ))}
           </SelectContent>
@@ -365,9 +377,9 @@ export function AuditoriaTab() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="todos">Tipo: todos</SelectItem>
-            {(Object.keys(TIPO_AUDITORIA) as Array<keyof typeof TIPO_AUDITORIA>).map((t) => (
-              <SelectItem key={t} value={t}>
-                {TIPO_AUDITORIA[t]}
+            {(Object.keys(TIPO_AUDITORIA) as Array<keyof typeof TIPO_AUDITORIA>).map((tipo) => (
+              <SelectItem key={tipo} value={tipo}>
+                {TIPO_AUDITORIA[tipo]}
               </SelectItem>
             ))}
           </SelectContent>
@@ -377,9 +389,9 @@ export function AuditoriaTab() {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {PERIODOS_AUDITORIA.map((p) => (
-              <SelectItem key={p.valor} value={p.valor}>
-                {p.rotulo}
+            {PERIODOS_AUDITORIA.map((periodo) => (
+              <SelectItem key={periodo.valor} value={periodo.valor}>
+                {periodo.rotulo}
               </SelectItem>
             ))}
           </SelectContent>
@@ -437,28 +449,32 @@ export function AuditoriaTab() {
             <AlertDialogCancel disabled={desfazendo}>Cancelar</AlertDialogCancel>
             <AlertDialogAction
               disabled={desfazendo}
-              onClick={async (e) => {
-                e.preventDefault();
+              onClick={async (evento) => {
+                evento.preventDefault();
                 if (!desfazerAlvo) return;
                 setDesfazendo(true);
                 const tid = toast.loading("Desfazendo a importação…");
                 try {
-                  const r = await desfazerImportacao({ data: { auditId: desfazerAlvo.id } });
+                  const resultado = await desfazerImportacao({
+                    data: { auditId: desfazerAlvo.id },
+                  });
                   toast.dismiss(tid);
-                  if (!r.ok) {
-                    toast.error(r.recusa ?? "Não foi possível desfazer esta carga.");
+                  if (!resultado.ok) {
+                    toast.error(resultado.recusa ?? "Não foi possível desfazer esta carga.");
                     return;
                   }
                   const partes = [
-                    r.conexos ? `${r.conexos.toLocaleString("pt-BR")} conexo(s)` : null,
-                    r.produtos ? `${r.produtos} obra(s)` : null,
-                    r.contratos ? `${r.contratos} contrato(s)` : null,
-                    r.pessoas ? `${r.pessoas} pessoa(s)` : null,
+                    resultado.conexos
+                      ? `${resultado.conexos.toLocaleString("pt-BR")} conexo(s)`
+                      : null,
+                    resultado.produtos ? `${resultado.produtos} obra(s)` : null,
+                    resultado.contratos ? `${resultado.contratos} contrato(s)` : null,
+                    resultado.pessoas ? `${resultado.pessoas} pessoa(s)` : null,
                   ].filter(Boolean);
                   toast.success(
                     `Importação desfeita: ${partes.join(", ") || "nada a remover"}` +
-                      (r.camposRestaurados
-                        ? ` — ${r.camposRestaurados} campo(s) restaurado(s)`
+                      (resultado.camposRestaurados
+                        ? ` — ${resultado.camposRestaurados} campo(s) restaurado(s)`
                         : ""),
                     { duration: 12000 },
                   );
@@ -505,7 +521,7 @@ export function AuditoriaTab() {
           columns={auditColumns}
           search={auditBusca}
           pageSize={auditPageSize}
-          getRowId={(a) => a.id}
+          getRowId={(registro) => registro.id}
           fill
         />
       )}

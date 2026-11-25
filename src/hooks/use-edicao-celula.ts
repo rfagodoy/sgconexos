@@ -37,7 +37,7 @@ export function useEdicaoCelula({
    * desfazia nada. As que faltam vêm do servidor pelo ID, ignorando o filtro.
    */
   const linhasParaGravar = async (ids: string[]): Promise<ConexoRow[]> => {
-    const naPagina = new Set(rows.filter(Boolean).map((r) => r.id));
+    const naPagina = new Set(rows.filter(Boolean).map((linha) => linha.id));
     const faltam = [...new Set(ids)].filter((id) => !naPagina.has(id));
     if (!faltam.length) return rows;
     return [...rows, ...(await buscarLinhasPorId(faltam))];
@@ -53,11 +53,13 @@ export function useEdicaoCelula({
   const onCellEdit = async (rowId: string, colId: string, value: string) => {
     try {
       await gravarCelula(contexto, rowId, colId, value, await linhasParaGravar([rowId]));
-    } catch (e) {
+    } catch (erro) {
       // Recusa do servidor (CPF inválido, documento de outra pessoa…): a
       // frase dele vai para a tela; a recarga logo abaixo devolve o valor.
       toast.error(
-        lerConflito(e) ?? lerRecusaSomenteConsulta(e) ?? "Não foi possível salvar a alteração.",
+        lerConflito(erro) ??
+          lerRecusaSomenteConsulta(erro) ??
+          "Não foi possível salvar a alteração.",
       );
     }
     await scheduleRefetch();
@@ -71,43 +73,45 @@ export function useEdicaoCelula({
   const onCellsEdit = async (edits: { rowId: string; colId: string; value: string }[]) => {
     const coletor: ColetorLote = new Map();
     const erros: string[] = [];
-    const fonte = await linhasParaGravar(edits.map((e) => e.rowId));
-    for (const e of edits) {
+    const fonte = await linhasParaGravar(edits.map((edicao) => edicao.rowId));
+    for (const edicao of edits) {
       try {
-        await gravarCelula(contexto, e.rowId, e.colId, e.value, fonte, { coletor });
+        await gravarCelula(contexto, edicao.rowId, edicao.colId, edicao.value, fonte, { coletor });
       } catch (err) {
         erros.push(lerConflito(err) ?? (err instanceof Error ? err.message : String(err)));
       }
     }
     let conflitos = 0;
-    const itens = [...coletor.entries()].map(([id, c]) => {
+    const itens = [...coletor.entries()].map(([id, campos]) => {
       // Colunas de usuário: o lote juntou só as chaves mexidas; aqui elas
       // voltam para o JSON inteiro da linha, senão as outras seriam apagadas.
-      const raw = fonte.find((r) => r && r.id === id)?._raw;
-      const patch = c.patch.customFields
+      const raw = fonte.find((linha) => linha && linha.id === id)?._raw;
+      const patch = campos.patch.customFields
         ? {
-            ...c.patch,
+            ...campos.patch,
             customFields: Object.fromEntries(
               Object.entries({
                 ...(raw?.customFields ?? {}),
-                ...(c.patch.customFields as Record<string, unknown>),
-              }).filter(([, v]) => v !== undefined),
+                ...(campos.patch.customFields as Record<string, unknown>),
+              }).filter(([, valor]) => valor !== undefined),
             ),
           }
-        : c.patch;
+        : campos.patch;
       // A trava de presença é por célula; com várias células numa linha não há
       // uma só para mandar — as ocupadas já foram puladas na tela.
       return {
         id,
         patch,
-        versao: c.versao,
-        celula: c.celulas.length === 1 ? c.celulas[0] : undefined,
+        versao: campos.versao,
+        celula: campos.celulas.length === 1 ? campos.celulas[0] : undefined,
       };
     });
     for (let i = 0; i < itens.length; i += 2000) {
       try {
-        const r = await updateConexoFieldsLote({ data: { itens: itens.slice(i, i + 2000) } });
-        conflitos += r.conflitos.length;
+        const resultado = await updateConexoFieldsLote({
+          data: { itens: itens.slice(i, i + 2000) },
+        });
+        conflitos += resultado.conflitos.length;
       } catch (err) {
         erros.push(lerConflito(err) ?? "Falha ao gravar parte das células.");
       }

@@ -26,8 +26,8 @@ async function main() {
   const src = readFileSync(join(process.cwd(), "src/lib/contratos/actions.ts"), "utf8");
   const bloco = src.slice(src.indexOf("const CONTRATO_DB_COL"));
   const mapa = new Map<string, string>();
-  for (const m of bloco.slice(0, bloco.indexOf("};")).matchAll(/(\w+):\s*"([\w_]+)"/g)) {
-    mapa.set(m[1], m[2]);
+  for (const achado of bloco.slice(0, bloco.indexOf("};")).matchAll(/(\w+):\s*"([\w_]+)"/g)) {
+    mapa.set(achado[1], achado[2]);
   }
   console.log(`campos no mapa: ${mapa.size}\n`);
 
@@ -36,25 +36,25 @@ async function main() {
       await query<{ nome: string }>(
         `select name as nome from sys.columns where object_id = object_id('dbo.contratos')`,
       )
-    ).map((c) => c.nome.toLowerCase()),
+    ).map((coluna) => coluna.nome.toLowerCase()),
   );
 
   const inexistentes = [...mapa.entries()].filter(([, col]) => !cols.has(col.toLowerCase()));
   diga(
     inexistentes.length === 0,
     "toda coluna do mapa existe em `contratos`",
-    inexistentes.map(([k, v]) => `${k} → ${v}`).join(", "),
+    inexistentes.map(([campo, coluna]) => `${campo} → ${coluna}`).join(", "),
   );
 
   // Campos que a tela manda para o contrato, extraídos das chamadas a
   // `patchContrato(..., { campo: ... })`.
   const tela = readFileSync(join(process.cwd(), "src/routes/_app.conexos.tsx"), "utf8");
   const usados = new Set<string>();
-  for (const m of tela.matchAll(/patchContrato\([^,]+,\s*\{([^}]*)\}/g)) {
-    for (const c of m[1].matchAll(/(\w+)\s*:/g)) usados.add(c[1]);
+  for (const chamada of tela.matchAll(/patchContrato\([^,]+,\s*\{([^}]*)\}/g)) {
+    for (const achado of chamada[1].matchAll(/(\w+)\s*:/g)) usados.add(achado[1]);
   }
   console.log(`\ncampos que a tela grava no contrato: ${usados.size}`);
-  const foraDoMapa = [...usados].filter((u) => !mapa.has(u));
+  const foraDoMapa = [...usados].filter((campo) => !mapa.has(campo));
   diga(
     foraDoMapa.length === 0,
     "todo campo que a tela grava está no mapa (senão seria ignorado em silêncio)",
@@ -62,14 +62,14 @@ async function main() {
   );
   [...usados]
     .sort()
-    .forEach((u) => console.log(`    ${u.padEnd(36)} → ${mapa.get(u) ?? "AUSENTE"}`));
+    .forEach((campo) => console.log(`    ${campo.padEnd(36)} → ${mapa.get(campo) ?? "AUSENTE"}`));
 
   console.log(ok ? "\n✓ TUDO CERTO" : "\n✗ FALHOU");
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
   process.exit(ok ? 0 : 1);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

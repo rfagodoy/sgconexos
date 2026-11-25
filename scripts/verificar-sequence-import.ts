@@ -21,17 +21,17 @@ const diga = (passou: boolean, texto: string, detalhe = "") => {
 };
 
 async function seq(): Promise<number> {
-  const r = await query<{ atual: number | string | null }>(
+  const resultado = await query<{ atual: number | string | null }>(
     `select convert(bigint, current_value) as atual from sys.sequences where name = 'conexos_id_seq'`,
   );
-  return Number(r[0]?.atual ?? 0);
+  return Number(resultado[0]?.atual ?? 0);
 }
 
 async function maiorId(): Promise<number> {
-  const r = await query<{ maior: number | string | null }>(
+  const resultado = await query<{ maior: number | string | null }>(
     `select max(try_convert(bigint, id)) as maior from conexos`,
   );
-  return Number(r[0]?.maior ?? 0);
+  return Number(resultado[0]?.maior ?? 0);
 }
 
 async function quebrar() {
@@ -40,10 +40,10 @@ async function quebrar() {
   // Recuar para 1 nem sempre reproduz: se a faixa baixa estiver livre, a carga
   // passa sem colidir. O ponto CERTO é logo abaixo do MENOR id ocupado — assim a
   // colisão, se a correção não estiver lá, acontece nas primeiras linhas.
-  const r = await query<{ menor: number | string | null }>(
+  const resultado = await query<{ menor: number | string | null }>(
     `select min(try_convert(bigint, id)) as menor from conexos`,
   );
-  const menor = Number(r[0]?.menor ?? 1);
+  const menor = Number(resultado[0]?.menor ?? 1);
   const alvo = Math.max(1, menor - 5);
   await execute(`alter sequence conexos_id_seq restart with ${alvo}`);
   console.log(`sequence: ${antes} → ${alvo}`);
@@ -106,11 +106,11 @@ async function main() {
     console.error("uso: verificar-sequence-import.ts quebrar | conferir <importId>");
     process.exit(1);
   }
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
   process.exit(ok ? 0 : 1);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

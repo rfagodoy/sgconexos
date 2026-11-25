@@ -30,10 +30,13 @@ interface Entrada {
 }
 
 /** Data e hora no formato do DOS, que é o que o ZIP guarda. */
-function dataDos(d: Date): { hora: number; data: number } {
+function dataDos(momento: Date): { hora: number; data: number } {
   return {
-    hora: (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1),
-    data: (Math.max(0, d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate(),
+    hora: (momento.getHours() << 11) | (momento.getMinutes() << 5) | (momento.getSeconds() >> 1),
+    data:
+      (Math.max(0, momento.getFullYear() - 1980) << 9) |
+      ((momento.getMonth() + 1) << 5) |
+      momento.getDate(),
   };
 }
 
@@ -48,73 +51,74 @@ export class EscritorZip {
     return new EscritorZip(await open(caminho, "w"));
   }
 
-  private async gravar(b: Buffer): Promise<void> {
-    await this.arquivo.write(b, 0, b.length, this.posicao);
-    this.posicao += b.length;
+  private async gravar(dados: Buffer): Promise<void> {
+    await this.arquivo.write(dados, 0, dados.length, this.posicao);
+    this.posicao += dados.length;
   }
 
-  private cabecalhoLocal(e: Entrada): Buffer {
-    const b = Buffer.alloc(30 + e.nome.length);
-    b.writeUInt32LE(0x04034b50, 0);
-    b.writeUInt16LE(20, 4); // versão necessária: 2.0 (deflate)
-    b.writeUInt16LE(0x0800, 6); // nomes em UTF-8
-    b.writeUInt16LE(8, 8); // deflate
-    b.writeUInt16LE(this.quando.hora, 10);
-    b.writeUInt16LE(this.quando.data, 12);
-    b.writeUInt32LE(e.crc, 14);
-    b.writeUInt32LE(e.compactado, 18);
-    b.writeUInt32LE(e.tamanho, 22);
-    b.writeUInt16LE(e.nome.length, 26);
-    b.writeUInt16LE(0, 28);
-    e.nome.copy(b, 30);
-    return b;
+  private cabecalhoLocal(entrada: Entrada): Buffer {
+    const cabecalho = Buffer.alloc(30 + entrada.nome.length);
+    cabecalho.writeUInt32LE(0x04034b50, 0);
+    cabecalho.writeUInt16LE(20, 4); // versão necessária: 2.0 (deflate)
+    cabecalho.writeUInt16LE(0x0800, 6); // nomes em UTF-8
+    cabecalho.writeUInt16LE(8, 8); // deflate
+    cabecalho.writeUInt16LE(this.quando.hora, 10);
+    cabecalho.writeUInt16LE(this.quando.data, 12);
+    cabecalho.writeUInt32LE(entrada.crc, 14);
+    cabecalho.writeUInt32LE(entrada.compactado, 18);
+    cabecalho.writeUInt32LE(entrada.tamanho, 22);
+    cabecalho.writeUInt16LE(entrada.nome.length, 26);
+    cabecalho.writeUInt16LE(0, 28);
+    entrada.nome.copy(cabecalho, 30);
+    return cabecalho;
   }
 
   /** Entrada pequena, com o conteúdo já em mãos. */
   async arquivoPronto(nome: string, conteudo: Buffer): Promise<void> {
     const compactado = deflateRawSync(conteudo);
-    const e: Entrada = {
+    const entrada: Entrada = {
       nome: Buffer.from(nome, "utf8"),
       crc: crc32(conteudo),
       compactado: compactado.length,
       tamanho: conteudo.length,
       posicao: this.posicao,
     };
-    await this.gravar(this.cabecalhoLocal(e));
+    await this.gravar(this.cabecalhoLocal(entrada));
     await this.gravar(compactado);
-    this.entradas.push(e);
+    this.entradas.push(entrada);
   }
 
   /** Entrada grande: o conteúdo chega aos pedaços e vai direto para o disco. */
   async arquivoEmFluxo(nome: string, pedacos: AsyncIterable<string | Buffer>): Promise<void> {
-    const e: Entrada = {
+    const entrada: Entrada = {
       nome: Buffer.from(nome, "utf8"),
       crc: 0,
       compactado: 0,
       tamanho: 0,
       posicao: this.posicao,
     };
-    await this.gravar(this.cabecalhoLocal(e));
+    await this.gravar(this.cabecalhoLocal(entrada));
 
     const deflate = createDeflateRaw();
     const escrita = (async () => {
-      for await (const c of deflate) {
-        const b = c as Buffer;
-        await this.gravar(b);
-        e.compactado += b.length;
+      for await (const pedaco of deflate) {
+        const compactadoDoPedaco = pedaco as Buffer;
+        await this.gravar(compactadoDoPedaco);
+        entrada.compactado += compactadoDoPedaco.length;
       }
     })();
     // Se a escrita falhar primeiro (disco cheio), o erro sai por `escrita`
     // abaixo; isto só evita o aviso de rejeição sem tratamento enquanto isso.
     escrita.catch(() => {});
     try {
-      for await (const p of pedacos) {
-        const b = typeof p === "string" ? Buffer.from(p, "utf8") : p;
-        if (b.length === 0) continue;
-        e.crc = crc32(b, e.crc);
-        e.tamanho += b.length;
-        if (e.tamanho > LIMITE_32) throw new Error("A planilha passou de 4 GB descompactada.");
-        if (!deflate.write(b)) await once(deflate, "drain");
+      for await (const pedaco of pedacos) {
+        const dados = typeof pedaco === "string" ? Buffer.from(pedaco, "utf8") : pedaco;
+        if (dados.length === 0) continue;
+        entrada.crc = crc32(dados, entrada.crc);
+        entrada.tamanho += dados.length;
+        if (entrada.tamanho > LIMITE_32)
+          throw new Error("A planilha passou de 4 GB descompactada.");
+        if (!deflate.write(dados)) await once(deflate, "drain");
       }
       deflate.end();
       await escrita;
@@ -126,30 +130,30 @@ export class EscritorZip {
     if (this.posicao > LIMITE_32) throw new Error("O arquivo da planilha passou de 4 GB.");
 
     // Agora que se sabe o CRC e os tamanhos, o cabeçalho é corrigido no lugar.
-    const cabecalho = this.cabecalhoLocal(e);
-    await this.arquivo.write(cabecalho, 0, cabecalho.length, e.posicao);
-    this.entradas.push(e);
+    const cabecalho = this.cabecalhoLocal(entrada);
+    await this.arquivo.write(cabecalho, 0, cabecalho.length, entrada.posicao);
+    this.entradas.push(entrada);
   }
 
   /** Grava o índice e fecha o arquivo. Devolve o tamanho final, em bytes. */
   async fechar(): Promise<number> {
     const inicio = this.posicao;
-    for (const e of this.entradas) {
-      const b = Buffer.alloc(46 + e.nome.length);
-      b.writeUInt32LE(0x02014b50, 0);
-      b.writeUInt16LE(20, 4);
-      b.writeUInt16LE(20, 6);
-      b.writeUInt16LE(0x0800, 8);
-      b.writeUInt16LE(8, 10);
-      b.writeUInt16LE(this.quando.hora, 12);
-      b.writeUInt16LE(this.quando.data, 14);
-      b.writeUInt32LE(e.crc, 16);
-      b.writeUInt32LE(e.compactado, 20);
-      b.writeUInt32LE(e.tamanho, 24);
-      b.writeUInt16LE(e.nome.length, 28);
-      b.writeUInt32LE(e.posicao, 42);
-      e.nome.copy(b, 46);
-      await this.gravar(b);
+    for (const entrada of this.entradas) {
+      const registro = Buffer.alloc(46 + entrada.nome.length);
+      registro.writeUInt32LE(0x02014b50, 0);
+      registro.writeUInt16LE(20, 4);
+      registro.writeUInt16LE(20, 6);
+      registro.writeUInt16LE(0x0800, 8);
+      registro.writeUInt16LE(8, 10);
+      registro.writeUInt16LE(this.quando.hora, 12);
+      registro.writeUInt16LE(this.quando.data, 14);
+      registro.writeUInt32LE(entrada.crc, 16);
+      registro.writeUInt32LE(entrada.compactado, 20);
+      registro.writeUInt32LE(entrada.tamanho, 24);
+      registro.writeUInt16LE(entrada.nome.length, 28);
+      registro.writeUInt32LE(entrada.posicao, 42);
+      entrada.nome.copy(registro, 46);
+      await this.gravar(registro);
     }
     const fim = Buffer.alloc(22);
     fim.writeUInt32LE(0x06054b50, 0);

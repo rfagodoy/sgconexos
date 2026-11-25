@@ -25,7 +25,7 @@ describe("layout padrão de Conexos", () => {
 
   it("começa no ID, e as fixas estão à mostra", () => {
     expect(ORDEM_PADRAO_CONEXOS[0]).toBe("id");
-    for (const f of FIXAS_PADRAO_CONEXOS) expect(ORDEM_PADRAO_CONEXOS).toContain(f);
+    for (const fixa of FIXAS_PADRAO_CONEXOS) expect(ORDEM_PADRAO_CONEXOS).toContain(fixa);
   });
 
   it("a ordem vai de 1 em diante, sem o ID, como o arrastar grava", () => {
@@ -40,9 +40,9 @@ describe("layout padrão de Conexos", () => {
       join(__dirname, "../../db/migrations/048-visao-padrao-conexos.sql"),
       "utf8",
     );
-    const m = /DECLARE @config NVARCHAR\(MAX\) = N'((?:[^']|'')*)';/.exec(sql);
-    expect(m).not.toBeNull();
-    expect(m![1].replace(/''/g, "'")).toBe(configVisaoPadraoConexos());
+    const casamento = /DECLARE @config NVARCHAR\(MAX\) = N'((?:[^']|'')*)';/.exec(sql);
+    expect(casamento).not.toBeNull();
+    expect(casamento![1].replace(/''/g, "'")).toBe(configVisaoPadraoConexos());
   });
 
   it("toda coluna de usuário da ordem padrão tem definição, e a 049 a cria", () => {
@@ -50,11 +50,11 @@ describe("layout padrão de Conexos", () => {
       join(__dirname, "../../db/migrations/049-colunas-usuario-padrao.sql"),
       "utf8",
     );
-    const definidas = COLUNAS_USUARIO_PADRAO.map((c) => `cf:${c.nomeTecnico}`);
+    const definidas = COLUNAS_USUARIO_PADRAO.map((coluna) => `cf:${coluna.nomeTecnico}`);
     const naOrdem = ORDEM_PADRAO_CONEXOS.filter((id) => id.startsWith("cf:"));
     expect([...definidas].sort()).toEqual([...naOrdem].sort());
-    for (const c of COLUNAS_USUARIO_PADRAO) {
-      const linha = `(N'${c.nomeTecnico}', N'${c.rotulo.replace(/'/g, "''")}', N'${c.tipo}', ${c.tamanhoMax ?? "NULL"})`;
+    for (const coluna of COLUNAS_USUARIO_PADRAO) {
+      const linha = `(N'${coluna.nomeTecnico}', N'${coluna.rotulo.replace(/'/g, "''")}', N'${coluna.tipo}', ${coluna.tamanhoMax ?? "NULL"})`;
       expect(sql).toContain(linha);
     }
   });

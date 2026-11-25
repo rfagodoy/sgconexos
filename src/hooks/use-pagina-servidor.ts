@@ -39,8 +39,8 @@ export function usePaginaServidor<R extends PaginaCadastro<unknown>>(
     setCarregando(true);
     buscarRef
       .current({ ...consulta, totalizadores })
-      .then((r) => {
-        if (meu === seq.current) setResultado(r);
+      .then((pagina) => {
+        if (meu === seq.current) setResultado(pagina);
       })
       .catch((err) => {
         console.error("[lista] falha ao carregar a página:", err);
@@ -52,26 +52,28 @@ export function usePaginaServidor<R extends PaginaCadastro<unknown>>(
   }, [consulta, totalizadores, versao]);
 
   const onServerChange = useCallback(
-    (q: {
+    (novaConsulta: {
       page: number;
       pageSize: number;
       search: string;
       sort: { id: string; dir: "asc" | "desc" } | null;
       filters: Record<string, FilterValue | undefined>;
-    }) => setConsulta(q),
+    }) => setConsulta(novaConsulta),
     [],
   );
 
   // A tabela avisa os totalizadores também na montagem e a cada renderização
   // em que a assinatura muda; comparar evita refazer a consulta à toa.
-  const onTotalizadasChange = useCallback((t: Record<string, Agregado>) => {
-    setTotalizadores((atual) => (JSON.stringify(atual) === JSON.stringify(t) ? atual : t));
+  const onTotalizadasChange = useCallback((novos: Record<string, Agregado>) => {
+    setTotalizadores((atual) => (JSON.stringify(atual) === JSON.stringify(novos) ? atual : novos));
   }, []);
 
   /** Exportação (1.4.13): todas as linhas da consulta que a tela está mostrando. */
   const buscarTodas = useCallback(async (): Promise<R["rows"]> => {
     if (!consulta) return [];
-    return buscarTodasAsLinhas((q) => buscarRef.current(q), consulta) as Promise<R["rows"]>;
+    return buscarTodasAsLinhas((pedido) => buscarRef.current(pedido), consulta) as Promise<
+      R["rows"]
+    >;
   }, [consulta]);
 
   return {

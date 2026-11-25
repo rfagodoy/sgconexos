@@ -58,11 +58,11 @@ const LOOKUPS = [
  * botão, em vez de descobrir no meio da operação.
  */
 export async function podeDesfazer(importId: string): Promise<boolean> {
-  const r = await queryOne<{ n: number }>(
+  const contagem = await queryOne<{ n: number }>(
     `select count(*) as n from conexos_import where id = @p0`,
     [importId],
   );
-  return Number(r?.n ?? 0) > 0;
+  return Number(contagem?.n ?? 0) > 0;
 }
 
 /**
@@ -75,7 +75,7 @@ export async function podeDesfazer(importId: string): Promise<boolean> {
  * Usa NOT EXISTS/EXISTS (não `NOT IN`) para ser à prova de NULL na subconsulta.
  */
 export async function conflitoDesfazer(importId: string): Promise<string | null> {
-  const r = await queryOne<{ n: number }>(
+  const contagem = await queryOne<{ n: number }>(
     `select count(*) as n from conexos c
       where not exists (select 1 from conexos_import_mapa m
                          where m.import_id = @p0 and m.tipo = 'conexoNovo' and m.valor = c.id)
@@ -91,7 +91,7 @@ export async function conflitoDesfazer(importId: string): Promise<string | null>
                        where m.import_id = @p0 and m.tipo = 'reexNovo' and m.valor = c.reexibicao_id) )`,
     [importId],
   );
-  if (Number(r?.n ?? 0) > 0) {
+  if (Number(contagem?.n ?? 0) > 0) {
     return (
       "Não é possível desfazer esta carga: existem conexos criados fora dela que " +
       "dependem de produtos, contratos ou pessoas que ela criou. Remova esses conexos " +
@@ -145,7 +145,7 @@ export async function apagarEmLotes(
   cond: string,
   importId: string,
 ): Promise<number> {
-  const [r] = await query<{ total: number }>(
+  const [contagem] = await query<{ total: number }>(
     `declare @n int = 1, @total bigint = 0;
      while @n > 0
      begin
@@ -156,7 +156,7 @@ export async function apagarEmLotes(
      select @total as total;`,
     [importId],
   );
-  return Number(r?.total ?? 0);
+  return Number(contagem?.total ?? 0);
 }
 
 /**
@@ -167,8 +167,12 @@ export async function apagarEmLotes(
  * linha que chegou no meio — sai com o cabeçalho, pela cascata.
  */
 export async function apagarStagingDaCarga(importId: string): Promise<void> {
-  for (const t of ["conexos_import_linhas", "conexos_import_pendencias", "conexos_import_mapa"])
-    await apagarEmLotes(t, "import_id = @p0", importId);
+  for (const tabela of [
+    "conexos_import_linhas",
+    "conexos_import_pendencias",
+    "conexos_import_mapa",
+  ])
+    await apagarEmLotes(tabela, "import_id = @p0", importId);
 }
 
 export async function desfazerImportacaoCompleta(importId: string): Promise<ResultadoDesfazer> {
@@ -181,8 +185,8 @@ export async function desfazerImportacaoCompleta(importId: string): Promise<Resu
 
   // 2. O que a carga criou, de filho para pai.
   const conexos = await apagarEmLotes("conexos", `id in (${novos("conexoNovo")})`, importId);
-  for (const t of ["elenco_items", "licenciamentos", "reexibicoes"]) {
-    await apagar(`delete from ${t} where produto_id in (${novos("produtoNovo")})`);
+  for (const tabela of ["elenco_items", "licenciamentos", "reexibicoes"]) {
+    await apagar(`delete from ${tabela} where produto_id in (${novos("produtoNovo")})`);
   }
   // Desde a 1.1.6 a carga também registra licenciamento e reexibição em obra
   // que JÁ existia — esses não saem pelo produto, saem pelo próprio mapa.
@@ -194,10 +198,10 @@ export async function desfazerImportacaoCompleta(importId: string): Promise<Resu
   const pessoas = await apagar(`delete from pessoas where id in (${novos("pessoaNova")})`);
 
   let lookups = 0;
-  for (const t of LOOKUPS) {
+  for (const tabela of LOOKUPS) {
     lookups += await apagar(
-      `delete from ${identificadorSql(t)} where id in (select chave from conexos_import_mapa
-         where import_id = @p0 and tipo = 'lookupNovo' and valor = '${t}')`,
+      `delete from ${identificadorSql(tabela)} where id in (select chave from conexos_import_mapa
+         where import_id = @p0 and tipo = 'lookupNovo' and valor = '${tabela}')`,
     );
   }
 

@@ -36,9 +36,9 @@ export interface PedidoCorrecaoNome {
   alvo?: "participante" | "contratada";
 }
 
-const mensagemDe = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const n = (v: number, um: string, varios: string) =>
-  `${v.toLocaleString("pt-BR")} ${v === 1 ? um : varios}`;
+const mensagemDe = (erro: unknown) => (erro instanceof Error ? erro.message : String(erro));
+const plural = (quantidade: number, um: string, varios: string) =>
+  `${quantidade.toLocaleString("pt-BR")} ${quantidade === 1 ? um : varios}`;
 
 export function CorrigirNomeParticipanteDialog({
   pedido,
@@ -71,8 +71,8 @@ export function CorrigirNomeParticipanteDialog({
         setImpacto(i);
         if (!pedido.texto) setNome(i.nome);
       })
-      .catch((e) => {
-        toast.error(mensagemDe(e));
+      .catch((erro) => {
+        toast.error(mensagemDe(erro));
         onClose();
       });
     return () => {
@@ -89,23 +89,23 @@ export function CorrigirNomeParticipanteDialog({
     if (!pedido || !podeGravar) return;
     setGravando(true);
     try {
-      const r = await corrigirNomeParticipanteDoConexo({
+      const resultado = await corrigirNomeParticipanteDoConexo({
         data: { conexoId: pedido.conexoId, alvo, nome: novo },
       });
       toast.success(
-        `Nome corrigido no cadastro: ${r.pessoaNome} — vale para ${n(r.conexosAfetados, "conexo", "conexos")}.`,
+        `Nome corrigido no cadastro: ${resultado.pessoaNome} — vale para ${plural(resultado.conexosAfetados, "conexo", "conexos")}.`,
       );
       onCorrigido();
       onClose();
-    } catch (e) {
-      toast.error(`O nome não foi corrigido: ${mensagemDe(e)}`);
+    } catch (erro) {
+      toast.error(`O nome não foi corrigido: ${mensagemDe(erro)}`);
     } finally {
       setGravando(false);
     }
   };
 
   return (
-    <Dialog open={!!pedido} onOpenChange={(o) => !o && !gravando && onClose()}>
+    <Dialog open={!!pedido} onOpenChange={(aberto) => !aberto && !gravando && onClose()}>
       <DialogContent className="sm:max-w-lg" data-densidade={densidade}>
         <DialogHeader>
           <DialogTitle>Corrigir o nome no cadastro</DialogTitle>
@@ -116,8 +116,8 @@ export function CorrigirNomeParticipanteDialog({
 
         <form
           className="flex flex-col gap-[calc(var(--d-gap)*2)] text-[length:var(--d-texto)]"
-          onSubmit={(e) => {
-            e.preventDefault();
+          onSubmit={(evento) => {
+            evento.preventDefault();
             void gravar();
           }}
         >
@@ -139,7 +139,7 @@ export function CorrigirNomeParticipanteDialog({
               value={nome}
               maxLength={400}
               disabled={!impacto}
-              onChange={(e) => setNome(e.target.value)}
+              onChange={(evento) => setNome(evento.target.value)}
             />
           </div>
 
@@ -148,13 +148,13 @@ export function CorrigirNomeParticipanteDialog({
             <p className="leading-snug">
               {impacto ? (
                 <>
-                  Vale para <b>{n(impacto.conexos, "conexo", "conexos")}</b> em{" "}
-                  <b>{n(impacto.obras, "obra", "obras")}</b>
+                  Vale para <b>{plural(impacto.conexos, "conexo", "conexos")}</b> em{" "}
+                  <b>{plural(impacto.obras, "obra", "obras")}</b>
                   {impacto.contratos > 0 ? (
                     <>
                       {" "}
-                      e para <b>{n(impacto.contratos, "contrato", "contratos")}</b> em que a pessoa
-                      é parte
+                      e para <b>{plural(impacto.contratos, "contrato", "contratos")}</b> em que a
+                      pessoa é parte
                     </>
                   ) : null}
                   .

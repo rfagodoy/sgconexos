@@ -27,8 +27,8 @@ async function avisarColunasAlteradas() {
   try {
     const { publicarParaTodos, EVENTO_COLUNAS } = await import("@/lib/eventos/hub");
     publicarParaTodos(EVENTO_COLUNAS);
-  } catch (e) {
-    avisar("eventos.aviso_nao_publicado", e, { aviso: "colunas" });
+  } catch (erro) {
+    avisar("eventos.aviso_nao_publicado", erro, { aviso: "colunas" });
   }
 }
 
@@ -38,7 +38,10 @@ export const listarRotulosColunas = createServerFn({ method: "GET" }).handler(as
   const linhas = await query<{ coluna_id: string; rotulo: string }>(
     `select coluna_id, rotulo from conexos_colunas_rotulo`,
   );
-  return Object.fromEntries(linhas.map((l) => [l.coluna_id, l.rotulo])) as Record<string, string>;
+  return Object.fromEntries(linhas.map((linha) => [linha.coluna_id, linha.rotulo])) as Record<
+    string,
+    string
+  >;
 });
 
 /**
@@ -54,7 +57,7 @@ export const definirRotuloColuna = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }) => {
-    const s = await exigirPermissao("conexos.gerenciar_colunas");
+    const sessao = await exigirPermissao("conexos.gerenciar_colunas");
     const rotulo = data.rotulo?.trim() ?? "";
     if (!rotulo) {
       await execute(`delete from conexos_colunas_rotulo where coluna_id = @p0`, [data.colunaId]);
@@ -67,7 +70,7 @@ export const definirRotuloColuna = createServerFn({ method: "POST" })
        when matched then update set rotulo = @p1, atualizado_em = @p2, atualizado_por = @p3
        when not matched then insert (coluna_id, rotulo, atualizado_em, atualizado_por)
                              values (@p0, @p1, @p2, @p3);`,
-      [data.colunaId, rotulo, new Date(), s.nome || s.login],
+      [data.colunaId, rotulo, new Date(), sessao.nome || sessao.login],
     );
     await avisarColunasAlteradas();
     return { ok: true };

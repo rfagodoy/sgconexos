@@ -31,13 +31,13 @@ function abrir(caminho: string) {
 
 /** Os valores de uma linha do ExcelJS, 0-based (A = 0). */
 function valoresDaLinha(row: ExcelJS.Row): unknown[] {
-  const v = row.values as unknown[];
-  return Array.isArray(v) ? v.slice(1) : [];
+  const valores = row.values as unknown[];
+  return Array.isArray(valores) ? valores.slice(1) : [];
 }
 
-const textoDoCabecalho = (v: unknown) => {
-  const x = valorDaCelula(v);
-  return x === null || x === undefined ? "" : String(x).trim();
+const textoDoCabecalho = (celula: unknown) => {
+  const valor = valorDaCelula(celula);
+  return valor === null || valor === undefined ? "" : String(valor).trim();
 };
 
 export interface CabecalhoSp {
@@ -56,11 +56,11 @@ export async function lerCabecalhoSp(caminho: string): Promise<CabecalhoSp | nul
   for await (const ws of abrir(caminho)) {
     for await (const row of ws) {
       if (melhor && row.number > melhor.linha) {
-        valoresDaLinha(row).forEach((v, i) => {
-          const t = textoDoCabecalho(v);
-          if (!t) return;
+        valoresDaLinha(row).forEach((celula, i) => {
+          const texto = textoDoCabecalho(celula);
+          if (!texto) return;
           const lista = (exemplos[i] ??= []);
-          if (lista.length < 3) lista.push(t.slice(0, 60));
+          if (lista.length < 3) lista.push(texto.slice(0, 60));
         });
         if (++lidasDepois >= 6) break;
         continue;
@@ -87,12 +87,12 @@ export interface LinhaSp {
 }
 
 /** O ID de conexo de uma célula: inteiro, sem casa decimal. */
-function idDaCelula(v: unknown): string | null {
-  const x = valorDaCelula(v);
-  if (typeof x === "number") return Number.isInteger(x) && x > 0 ? String(x) : null;
-  if (typeof x === "string") {
-    const t = x.trim();
-    return /^\d+$/.test(t) && Number(t) > 0 ? String(Number(t)) : null;
+function idDaCelula(celula: unknown): string | null {
+  const valor = valorDaCelula(celula);
+  if (typeof valor === "number") return Number.isInteger(valor) && valor > 0 ? String(valor) : null;
+  if (typeof valor === "string") {
+    const texto = valor.trim();
+    return /^\d+$/.test(texto) && Number(texto) > 0 ? String(Number(texto)) : null;
   }
   return null;
 }

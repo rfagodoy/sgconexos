@@ -14,16 +14,20 @@ export function useColumnOrder<T>(storageKey: string, columns: ColumnDef<T>[]) {
 
   const effectiveOrder = useMemo(() => {
     if (savedOrder) {
-      const ids = columns.map((c) => c.id);
+      const ids = columns.map((coluna) => coluna.id);
       if (savedOrder.length === ids.length && ids.every((id) => savedOrder.includes(id))) {
         return savedOrder;
       }
     }
-    return columns.map((c) => c.id);
+    return columns.map((coluna) => coluna.id);
   }, [savedOrder, columns]);
 
   const orderedColumns = useMemo(
-    () => [...columns].sort((a, b) => effectiveOrder.indexOf(a.id) - effectiveOrder.indexOf(b.id)),
+    () =>
+      [...columns].sort(
+        (colunaA, colunaB) =>
+          effectiveOrder.indexOf(colunaA.id) - effectiveOrder.indexOf(colunaB.id),
+      ),
     [columns, effectiveOrder],
   );
 

@@ -21,12 +21,12 @@ let iniciado = false;
 export function recuperarInterrompidas(): void {
   if (iniciado) return;
   iniciado = true;
-  void recuperar().catch(async (e) => {
+  void recuperar().catch(async (erro) => {
     // O banco ainda recusa gravar, por exemplo. Fica para o próximo início;
     // até lá a tela já mostra as paradas como interrompidas.
     const { registrar } = await import("@/lib/log");
     registrar("aviso", "conferencia.recuperacao_falhou", {
-      mensagem: e instanceof Error ? e.message : String(e),
+      mensagem: erro instanceof Error ? erro.message : String(erro),
     });
   });
 }
@@ -38,21 +38,21 @@ async function recuperar(): Promise<void> {
         where status in ('LENDO', 'COMPARANDO')
           and criado_em < dateadd(minute, -1, sysdatetimeoffset())`,
     )
-  ).filter((c) => !estaRodando(c.id));
-  for (const c of conferencias) {
+  ).filter((conferencia) => !estaRodando(conferencia.id));
+  for (const conferencia of conferencias) {
     await execute(
       `update conferencias
           set status = 'ERRO', mensagem = @p1, andamento = null, arquivo_tmp = null,
               concluida_em = sysdatetimeoffset()
         where id = @p0 and status in ('LENDO', 'COMPARANDO')`,
-      [c.id, MSG_REINICIO],
+      [conferencia.id, MSG_REINICIO],
     );
     while (
       (await execute(`delete top (20000) from conferencias_sp where conferencia_id = @p0`, [
-        c.id,
+        conferencia.id,
       ])) > 0
     );
-    if (c.arquivo_tmp) await unlink(c.arquivo_tmp).catch(() => {});
+    if (conferencia.arquivo_tmp) await unlink(conferencia.arquivo_tmp).catch(() => {});
   }
 
   const cargas = (
@@ -60,20 +60,20 @@ async function recuperar(): Promise<void> {
       `select id from conferencias_cargas
         where status = 'GERANDO' and criado_em < dateadd(minute, -1, sysdatetimeoffset())`,
     )
-  ).filter((c) => !estaRodando(c.id));
-  for (const c of cargas)
+  ).filter((carga) => !estaRodando(carga.id));
+  for (const carga of cargas)
     await execute(
       `update conferencias_cargas
           set status = 'ERRO', mensagem = @p1, andamento = null, concluida_em = sysdatetimeoffset()
         where id = @p0 and status = 'GERANDO'`,
-      [c.id, MSG_REINICIO.replace("Interrompida", "Interrompida a geração")],
+      [carga.id, MSG_REINICIO.replace("Interrompida", "Interrompida a geração")],
     );
 
   if (conferencias.length || cargas.length) {
     const { registrar } = await import("@/lib/log");
     registrar("aviso", "conferencia.interrompidas_recuperadas", {
-      conferencias: conferencias.map((c) => c.id),
-      cargas: cargas.map((c) => c.id),
+      conferencias: conferencias.map((conferencia) => conferencia.id),
+      cargas: cargas.map((carga) => carga.id),
     });
   }
 }

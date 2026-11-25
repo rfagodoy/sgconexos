@@ -45,7 +45,7 @@ const ESTILO: Record<Gravidade, { faixa: string; chip: string }> = {
 /** Acima disso a tela lista só os primeiros; a planilha traz todos. */
 const MAX_NA_TELA = 100;
 
-const fmt = (n: number) => n.toLocaleString("pt-BR");
+const fmt = (numero: number) => numero.toLocaleString("pt-BR");
 
 type Filtro = Gravidade | "tudo";
 
@@ -60,7 +60,8 @@ export function ConferenciaInconsistencias({
   const [filtro, setFiltro] = useState<Filtro>("tudo");
   const [abertos, setAbertos] = useState<Set<string>>(() => new Set());
 
-  const porGravidade = (g: Gravidade) => itens.filter((i) => i.gravidade === g).length;
+  const porGravidade = (gravidade: Gravidade) =>
+    itens.filter((i) => i.gravidade === gravidade).length;
   const visiveis = filtro === "tudo" ? itens : itens.filter((i) => i.gravidade === filtro);
 
   // A planilha é gerada no servidor e chega pronta (1.1.13): numa carga
@@ -68,34 +69,36 @@ export function ConferenciaInconsistencias({
   const baixar = async () => {
     setBaixando(true);
     try {
-      const r = await fetch(
+      const resposta = await fetch(
         `${CAMINHO_PLANILHA_INCONSISTENCIAS}?id=${encodeURIComponent(importId)}`,
         { credentials: "same-origin" },
       );
-      if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+      if (!resposta.ok) throw new Error((await resposta.text()) || `HTTP ${resposta.status}`);
       const nome =
-        /filename\*=UTF-8''([^;]+)/.exec(r.headers.get("content-disposition") ?? "")?.[1] ??
+        /filename\*=UTF-8''([^;]+)/.exec(resposta.headers.get("content-disposition") ?? "")?.[1] ??
         "inconsistencias.xlsx";
-      const url = URL.createObjectURL(await r.blob());
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = decodeURIComponent(nome);
-      a.click();
+      const url = URL.createObjectURL(await resposta.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = decodeURIComponent(nome);
+      link.click();
       URL.revokeObjectURL(url);
-      toast.success(`Planilha gerada com ${fmt(Number(r.headers.get("x-linhas") ?? 0))} linha(s).`);
-    } catch (e) {
-      toast.error(`Não foi possível gerar a planilha: ${(e as Error).message}`);
+      toast.success(
+        `Planilha gerada com ${fmt(Number(resposta.headers.get("x-linhas") ?? 0))} linha(s).`,
+      );
+    } catch (erro) {
+      toast.error(`Não foi possível gerar a planilha: ${(erro as Error).message}`);
     } finally {
       setBaixando(false);
     }
   };
 
   const alternar = (id: string) =>
-    setAbertos((s) => {
-      const n = new Set(s);
-      if (n.has(id)) n.delete(id);
-      else n.add(id);
-      return n;
+    setAbertos((anteriores) => {
+      const novos = new Set(anteriores);
+      if (novos.has(id)) novos.delete(id);
+      else novos.add(id);
+      return novos;
     });
 
   if (!itens.length) {
@@ -115,21 +118,21 @@ export function ConferenciaInconsistencias({
     );
   }
 
-  const botaoFiltro = (f: Filtro, rotulo: string, n: number) => (
+  const botaoFiltro = (opcao: Filtro, rotulo: string, quantidade: number) => (
     <button
-      key={f}
+      key={opcao}
       type="button"
-      onClick={() => setFiltro(f)}
-      aria-pressed={filtro === f}
-      data-filtro-gravidade={f}
+      onClick={() => setFiltro(opcao)}
+      aria-pressed={filtro === opcao}
+      data-filtro-gravidade={opcao}
       className={cn(
         "whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-semibold transition-colors",
-        filtro === f
+        filtro === opcao
           ? "bg-background text-foreground shadow-sm ring-1 ring-border"
           : "text-muted-foreground hover:text-foreground",
       )}
     >
-      {rotulo} · {fmt(n)}
+      {rotulo} · {fmt(quantidade)}
     </button>
   );
 
@@ -158,8 +161,10 @@ export function ConferenciaInconsistencias({
           repetir. */}
       <div className="flex flex-wrap gap-1 rounded-lg border bg-muted/40 p-1">
         {botaoFiltro("tudo", "Tudo", itens.length)}
-        {ORDEM.map((g) =>
-          porGravidade(g) ? botaoFiltro(g, GRAVIDADE_ROTULO[g], porGravidade(g)) : null,
+        {ORDEM.map((gravidade) =>
+          porGravidade(gravidade)
+            ? botaoFiltro(gravidade, GRAVIDADE_ROTULO[gravidade], porGravidade(gravidade))
+            : null,
         )}
       </div>
 
@@ -170,7 +175,7 @@ export function ConferenciaInconsistencias({
           <span className="text-right">Linhas</span>
         </div>
         {visiveis.slice(0, MAX_NA_TELA).map((it) => {
-          const e = ESTILO[it.gravidade];
+          const estilo = ESTILO[it.gravidade];
           const aberto = abertos.has(it.id);
           return (
             <div key={it.id} className="border-b last:border-0" data-inconsistencia={it.gravidade}>
@@ -184,7 +189,7 @@ export function ConferenciaInconsistencias({
                 )}
               >
                 <span className="flex min-w-0 items-start gap-2">
-                  <span className={cn("mt-1 h-3.5 w-1 shrink-0 rounded-full", e.faixa)} />
+                  <span className={cn("mt-1 h-3.5 w-1 shrink-0 rounded-full", estilo.faixa)} />
                   <span className="min-w-0">
                     <span className="block text-[12.5px] font-semibold leading-snug">
                       {it.assunto}
@@ -193,7 +198,7 @@ export function ConferenciaInconsistencias({
                       <span
                         className={cn(
                           "mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold",
-                          e.chip,
+                          estilo.chip,
                         )}
                       >
                         {GRAVIDADE_ROTULO[it.gravidade]}
@@ -240,17 +245,17 @@ export function ConferenciaInconsistencias({
                           </tr>
                         </thead>
                         <tbody className="tabular-nums">
-                          {it.valores.map((v, i) => (
+                          {it.valores.map((valores, i) => (
                             <tr key={i} className="border-b align-top last:border-0">
                               {it.colunaValor !== "Linhas" && (
-                                <td className="py-1.5 pr-3 font-medium">{v.valor}</td>
+                                <td className="py-1.5 pr-3 font-medium">{valores.valor}</td>
                               )}
-                              <td className="py-1.5 pr-3">{fmt(v.linhas)}</td>
+                              <td className="py-1.5 pr-3">{fmt(valores.linhas)}</td>
                               <td className="py-1.5 pr-3 text-muted-foreground">
-                                {v.exemplos.join(", ")}
-                                {v.linhas > v.exemplos.length ? " …" : ""}
+                                {valores.exemplos.join(", ")}
+                                {valores.linhas > valores.exemplos.length ? " …" : ""}
                               </td>
-                              <td className="py-1.5 text-muted-foreground">{v.nota}</td>
+                              <td className="py-1.5 text-muted-foreground">{valores.nota}</td>
                             </tr>
                           ))}
                         </tbody>

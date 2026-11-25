@@ -96,12 +96,12 @@ async function linhasDoArquivo(caminho: string): Promise<number> {
     styles: "ignore",
     worksheets: "emit",
   });
-  let n = 0;
+  let contagem = 0;
   for await (const aba of leitor) {
     if ((aba as unknown as { name: string }).name !== "Conexos") continue;
-    for await (const _linha of aba) n++;
+    for await (const _linha of aba) contagem++;
   }
-  return n;
+  return contagem;
 }
 
 const browser = await chromium.launch({ channel: "msedge" });
@@ -113,7 +113,11 @@ try {
   await page.fill("#username", LOGIN, { timeout: 60_000 });
   await page.fill("#password", SENHA);
   await page.getByRole("button", { name: "Entrar", exact: true }).click();
-  for (let i = 0; i < 60 && !(await ctx.cookies()).find((c) => c.name === "sg_sessao"); i++)
+  for (
+    let i = 0;
+    i < 60 && !(await ctx.cookies()).find((cookie) => cookie.name === "sg_sessao");
+    i++
+  )
     await page.waitForTimeout(500);
   await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
   await page.locator('td[data-cel-col="id"]').first().waitFor({ timeout: 120_000 });
@@ -175,18 +179,18 @@ try {
   await aviso(page, /Gerando a planilha|Planilha pronta/).waitFor({ timeout: 60_000 });
   diga(true, "recarregar a página traz o aviso de volta");
 
-  const t = Date.now();
+  const inicioEspera = Date.now();
   await aviso(page, /Planilha pronta/).waitFor({ timeout: 900_000 });
   const texto = (await aviso(page, /Planilha pronta/).innerText()).replace(/\s+/g, " ");
   diga(
     texto.includes(Number(total).toLocaleString("pt-BR")),
-    `"${texto.slice(0, 60)}" (${Math.round((Date.now() - t) / 1000)} s depois de recarregar)`,
+    `"${texto.slice(0, 60)}" (${Math.round((Date.now() - inicioEspera) / 1000)} s depois de recarregar)`,
     `esperava ${total} linhas`,
   );
 
   const outro = await page.evaluate(async () => {
-    const r = await fetch("/api/conexos/exportacao?id=nao-existe");
-    return r.status;
+    const resposta = await fetch("/api/conexos/exportacao?id=nao-existe");
+    return resposta.status;
   });
   diga(outro === 404, "id que não é da pessoa: 404", String(outro));
 
@@ -205,8 +209,12 @@ try {
   await page.reload({ waitUntil: "load" });
   await page.waitForTimeout(5000);
   diga((await aviso(page, /Planilha pronta/).count()) === 0, "e não volta ao recarregar");
-} catch (e) {
-  diga(false, "o roteiro quebrou", e instanceof Error ? (e.stack ?? e.message) : String(e));
+} catch (erro) {
+  diga(
+    false,
+    "o roteiro quebrou",
+    erro instanceof Error ? (erro.stack ?? erro.message) : String(erro),
+  );
 } finally {
   await browser.close();
   await limpar();

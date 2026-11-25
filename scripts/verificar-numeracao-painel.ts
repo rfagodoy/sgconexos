@@ -35,7 +35,8 @@ const diga = (ok: boolean, txt: string, det = "") => {
 };
 const USUARIO = { login: "e2e-numeracao", nome: "Teste do painel de numeração" };
 
-const restartEm = (n: number) => execute(`alter sequence conexos_id_seq restart with ${n}`);
+const restartEm = (proximo: number) =>
+  execute(`alter sequence conexos_id_seq restart with ${proximo}`);
 const auditoriasDoTeste = () =>
   query<{ detalhes: string }>(
     `select detalhes from conexos_audit where usuario = @p0 and tipo = 'NUMERACAO' order by criado_em`,
@@ -44,48 +45,60 @@ const auditoriasDoTeste = () =>
 
 async function comConexos(piso: number) {
   console.log("\nBase COM conexos");
-  const d = await diagnosticarNumeracao();
-  diga(d.proximoDaImportacao === d.piso + 1, `próximo da importação = piso + 1 (${d.piso} + 1)`);
-  const [n] = await query<{ n: number }>(
+  const diagnostico = await diagnosticarNumeracao();
+  diga(
+    diagnostico.proximoDaImportacao === diagnostico.piso + 1,
+    `próximo da importação = piso + 1 (${diagnostico.piso} + 1)`,
+  );
+  const [contagem] = await query<{ n: number }>(
     `select count(distinct try_convert(bigint, id)) as n from conexos
       where try_convert(bigint, id) between 1 and @p0`,
-    [d.piso],
+    [diagnostico.piso],
   );
   diga(
-    d.totalAusentes === d.piso - Number(n.n),
-    `faixas somam os números ausentes (${d.totalAusentes} = ${d.piso} − ${n.n})`,
+    diagnostico.totalAusentes === diagnostico.piso - Number(contagem.n),
+    `faixas somam os números ausentes (${diagnostico.totalAusentes} = ${diagnostico.piso} − ${contagem.n})`,
   );
-  diga(!d.podeReiniciar, "Reiniciar não é oferecido com conexos na base");
+  diga(!diagnostico.podeReiniciar, "Reiniciar não é oferecido com conexos na base");
 
   // Contador À FRENTE.
   await restartEm(piso + 11);
-  let x = await diagnosticarNumeracao();
-  diga(x.contador === "afrente" && x.podeRealinhar, "contador à frente é reconhecido", x.contador);
-  const r = await realinharContador(USUARIO);
-  x = await diagnosticarNumeracao();
+  let situacao = await diagnosticarNumeracao();
   diga(
-    r.de === piso + 11 && r.para === piso + 1 && x.contador === "alinhado" && !x.podeRealinhar,
+    situacao.contador === "afrente" && situacao.podeRealinhar,
+    "contador à frente é reconhecido",
+    situacao.contador,
+  );
+  const resultado = await realinharContador(USUARIO);
+  situacao = await diagnosticarNumeracao();
+  diga(
+    resultado.de === piso + 11 &&
+      resultado.para === piso + 1 &&
+      situacao.contador === "alinhado" &&
+      !situacao.podeRealinhar,
     `Realinhar leva o contador de ${piso + 11} para ${piso + 1}`,
-    JSON.stringify({ r, contador: x.contador }),
+    JSON.stringify({ r: resultado, contador: situacao.contador }),
   );
 
   // Contador ATRÁS (só se houver espaço abaixo do piso).
   if (piso > 3) {
     await restartEm(piso - 2);
-    x = await diagnosticarNumeracao();
+    situacao = await diagnosticarNumeracao();
     diga(
-      x.contador === "atras" && x.conferencias.some((c) => c.nivel === "erro"),
+      situacao.contador === "atras" &&
+        situacao.conferencias.some((conferencia) => conferencia.nivel === "erro"),
       "contador atrás vira conferência de ERRO",
-      x.contador,
+      situacao.contador,
     );
     await realinharContador(USUARIO);
-    x = await diagnosticarNumeracao();
-    diga(x.contador === "alinhado", "Realinhar corrige o contador atrás");
+    situacao = await diagnosticarNumeracao();
+    diga(situacao.contador === "alinhado", "Realinhar corrige o contador atrás");
   }
 
   const aud = await auditoriasDoTeste();
   diga(
-    aud.length >= 1 && aud.every((a) => a.detalhes.startsWith("Numeração: contador realinhado")),
+    aud.length >= 1 &&
+      aud.every((auditoria) => auditoria.detalhes.startsWith("Numeração: contador realinhado")),
     `cada Realinhar ficou na Auditoria (${aud.length})`,
     JSON.stringify(aud),
   );
@@ -93,8 +106,8 @@ async function comConexos(piso: number) {
   let recusou = "";
   try {
     await reiniciarNumeracao(USUARIO);
-  } catch (e) {
-    recusou = e instanceof Error ? e.message : String(e);
+  } catch (erro) {
+    recusou = erro instanceof Error ? erro.message : String(erro);
   }
   diga(/base tem conexos/.test(recusou), "Reiniciar é RECUSADO com conexos na base", recusou);
 }
@@ -117,38 +130,46 @@ async function baseVazia() {
             (N'imp-e2e-numeracao', N'produtoNovo', N'p', N'prod-e2e')`,
   );
   await restartEm(900004);
-  let d = await diagnosticarNumeracao();
+  let diagnostico = await diagnosticarNumeracao();
   diga(
-    d.conexos === 0 && d.podeReiniciar && d.proximoDaImportacao === 900003,
+    diagnostico.conexos === 0 &&
+      diagnostico.podeReiniciar &&
+      diagnostico.proximoDaImportacao === 900003,
     "base vazia: Reiniciar é oferecido e o próximo seria 900.003",
-    JSON.stringify({ c: d.conexos, p: d.podeReiniciar, prox: d.proximoDaImportacao }),
+    JSON.stringify({
+      c: diagnostico.conexos,
+      p: diagnostico.podeReiniciar,
+      prox: diagnostico.proximoDaImportacao,
+    }),
   );
 
-  const r = await reiniciarNumeracao(USUARIO);
-  d = await diagnosticarNumeracao();
-  const [m] = await query<{ conexo: number; outros: number }>(
+  const resultado = await reiniciarNumeracao(USUARIO);
+  diagnostico = await diagnosticarNumeracao();
+  const [mapa] = await query<{ conexo: number; outros: number }>(
     `select sum(case when tipo = 'conexoNovo' then 1 else 0 end) as conexo,
             sum(case when tipo <> 'conexoNovo' then 1 else 0 end) as outros
        from conexos_import_mapa where import_id = N'imp-e2e-numeracao'`,
   );
   diga(
-    r.excluidosApagados === 2 && d.excluidos === 0,
+    resultado.excluidosApagados === 2 && diagnostico.excluidos === 0,
     "os excluídos foram liberados",
-    JSON.stringify(r),
+    JSON.stringify(resultado),
   );
   diga(
-    Number(m?.conexo ?? 0) === 0 && Number(m?.outros ?? 0) === 1,
+    Number(mapa?.conexo ?? 0) === 0 && Number(mapa?.outros ?? 0) === 1,
     "o vínculo conexoNovo saiu; o de produto ficou (o Desfazer da carga continua valendo para ele)",
-    JSON.stringify(m),
+    JSON.stringify(mapa),
   );
   diga(
-    d.proximoDaImportacao === 1 && d.proximoDoContador === 1 && d.contador === "alinhado",
+    diagnostico.proximoDaImportacao === 1 &&
+      diagnostico.proximoDoContador === 1 &&
+      diagnostico.contador === "alinhado",
     "o próximo número é 1, na importação e no contador",
-    JSON.stringify({ i: d.proximoDaImportacao, c: d.proximoDoContador }),
+    JSON.stringify({ i: diagnostico.proximoDaImportacao, c: diagnostico.proximoDoContador }),
   );
   const aud = await auditoriasDoTeste();
   diga(
-    aud.some((a) => a.detalhes.startsWith("Numeração reiniciada do 1")),
+    aud.some((auditoria) => auditoria.detalhes.startsWith("Numeração reiniciada do 1")),
     "o Reiniciar ficou na Auditoria",
   );
 
@@ -168,13 +189,13 @@ async function main() {
   );
   try {
     if (Number(base?.n ?? 0) > 0) {
-      const d = await diagnosticarNumeracao();
-      await comConexos(d.piso);
+      const diagnostico = await diagnosticarNumeracao();
+      await comConexos(diagnostico.piso);
     } else {
       await baseVazia();
     }
   } finally {
-    await restartEm(proximoAntes).catch((e) => console.log("  ! contador não devolvido", e));
+    await restartEm(proximoAntes).catch((erro) => console.log("  ! contador não devolvido", erro));
     await execute(`delete from conexos_audit where usuario = @p0 and tipo = 'NUMERACAO'`, [
       USUARIO.login,
     ]).catch(() => {});
@@ -184,7 +205,7 @@ async function main() {
   process.exit(falhas ? 1 : 0);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

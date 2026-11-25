@@ -26,17 +26,17 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   // Tema trocado em outra janela do sistema — numa aba de trabalho (1.4.19),
   // é a janela principal. O evento `storage` só chega às OUTRAS janelas.
   useEffect(() => {
-    const aoMudar = (e: StorageEvent) => {
-      if (e.key === "sg-theme" && (e.newValue === "light" || e.newValue === "dark"))
-        setThemeState(e.newValue);
+    const aoMudar = (evento: StorageEvent) => {
+      if (evento.key === "sg-theme" && (evento.newValue === "light" || evento.newValue === "dark"))
+        setThemeState(evento.newValue);
     };
     window.addEventListener("storage", aoMudar);
     return () => window.removeEventListener("storage", aoMudar);
   }, []);
 
-  const setTheme = (t: Theme) => {
-    setThemeState(t);
-    localStorage.setItem("sg-theme", t);
+  const setTheme = (tema: Theme) => {
+    setThemeState(tema);
+    localStorage.setItem("sg-theme", tema);
   };
 
   return <ThemeContext.Provider value={{ theme, setTheme }}>{children}</ThemeContext.Provider>;

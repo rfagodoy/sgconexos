@@ -42,8 +42,10 @@ const SUFIXO = Date.now().toString(36);
 const importacoes: string[] = [];
 
 // Todas as colunas do catálogo, mais uma de usuário se houver.
-const tipoPlanilha = (t: string): ColunaPedida["type"] =>
-  t === "number" || t === "money" || t === "percent" || t === "date" || t === "enum" ? t : "text";
+const tipoPlanilha = (tipo: string): ColunaPedida["type"] =>
+  tipo === "number" || tipo === "money" || tipo === "percent" || tipo === "date" || tipo === "enum"
+    ? tipo
+    : "text";
 const colunas: ColunaPedida[] = Object.entries(TIPO_DA_COLUNA).map(([id, tipo], i) => ({
   id,
   header: `Coluna ${id}`,
@@ -73,8 +75,8 @@ async function celulas(arquivo: Buffer) {
   await wb.xlsx.load(arquivo as unknown as ArrayBuffer);
   return wb;
 }
-const vazio = (v: unknown) => (v == null || v === "" ? null : v);
-const semLargura = (s: unknown) => JSON.stringify(s ?? {});
+const vazio = (valor: unknown) => (valor == null || valor === "" ? null : valor);
+const semLargura = (estilo: unknown) => JSON.stringify(estilo ?? {});
 
 async function compararNoRecorte() {
   if (!obra) {
@@ -90,23 +92,24 @@ async function compararNoRecorte() {
   console.log(`\nRecorte: obra "${obra.nome}"`);
   const doServidor = join(pasta, "servidor.xlsx");
   let progresso = 0;
-  const r = await gravarPlanilhaConexos({
+  const resultado = await gravarPlanilhaConexos({
     destino: doServidor,
     colunas,
     consulta,
-    aoProgredir: (n) => (progresso = n),
+    aoProgredir: (linhasGravadas) => (progresso = linhasGravadas),
   });
 
   // O mesmo que o navegador faz: todas as linhas, montadas pelo ExcelJS.
   const sql = await sqlDaExportacao(colunas, consulta);
   const brutas = await query<Record<string, unknown>>(sql.linhas, sql.params);
   const ordem = ordemDaLinha(sql.colIds);
-  const linhas = brutas.map((b) => decodificarLinha(codificarLinha(b, ordem), sql.colIds));
-  const cols = colunas.map((c) => ({
-    ...c,
-    getValue: c.id.startsWith("cf:")
-      ? (l: (typeof linhas)[number]) => l._raw.customFields?.[c.id.slice(3)]
-      : (l: (typeof linhas)[number]) => (l as unknown as Record<string, unknown>)[c.id],
+  const linhas = brutas.map((bruta) => decodificarLinha(codificarLinha(bruta, ordem), sql.colIds));
+  const cols = colunas.map((coluna) => ({
+    ...coluna,
+    getValue: coluna.id.startsWith("cf:")
+      ? (linha: (typeof linhas)[number]) => linha._raw.customFields?.[coluna.id.slice(3)]
+      : (linha: (typeof linhas)[number]) =>
+          (linha as unknown as Record<string, unknown>)[coluna.id],
   }));
   const doNavegador = join(pasta, "navegador.xlsx");
   await writeFile(
@@ -114,17 +117,19 @@ async function compararNoRecorte() {
     Buffer.from(await escreverWorkbook(await buildConexosWorkbook(linhas, cols, "dados"))),
   );
   diga(
-    r.linhas === linhas.length && progresso === r.linhas && linhas.length > LINHAS_DA_AMOSTRA,
-    `${r.linhas} linhas, mais do que a amostra de ${LINHAS_DA_AMOSTRA}`,
-    `servidor ${r.linhas}, navegador ${linhas.length}, progresso ${progresso}`,
+    resultado.linhas === linhas.length &&
+      progresso === resultado.linhas &&
+      linhas.length > LINHAS_DA_AMOSTRA,
+    `${resultado.linhas} linhas, mais do que a amostra de ${LINHAS_DA_AMOSTRA}`,
+    `servidor ${resultado.linhas}, navegador ${linhas.length}, progresso ${progresso}`,
   );
-  const datas = brutas.some((b) => Object.values(b).some((v) => v instanceof Date));
+  const datas = brutas.some((bruta) => Object.values(bruta).some((valor) => valor instanceof Date));
   diga(!datas, "nenhuma coluna chega do banco como objeto de data");
 
-  const a = await celulas(await readFile(doServidor));
-  const b = await celulas(await readFile(doNavegador));
-  const wa = a.getWorksheet("Conexos")!;
-  const wb = b.getWorksheet("Conexos")!;
+  const doServidorLido = await celulas(await readFile(doServidor));
+  const doNavegadorLido = await celulas(await readFile(doNavegador));
+  const wa = doServidorLido.getWorksheet("Conexos")!;
+  const wb = doNavegadorLido.getWorksheet("Conexos")!;
   diga(
     wa.rowCount === wb.rowCount,
     "mesmo número de linhas na aba",
@@ -133,10 +138,10 @@ async function compararNoRecorte() {
   let difValor = 0;
   let difEstilo = 0;
   let exemplo = "";
-  for (let l = 1; l <= wb.rowCount; l++) {
-    for (let c = 1; c <= colunas.length; c++) {
-      const ca = wa.getRow(l).getCell(c);
-      const cb = wb.getRow(l).getCell(c);
+  for (let numLinha = 1; numLinha <= wb.rowCount; numLinha++) {
+    for (let numColuna = 1; numColuna <= colunas.length; numColuna++) {
+      const ca = wa.getRow(numLinha).getCell(numColuna);
+      const cb = wb.getRow(numLinha).getCell(numColuna);
       if (JSON.stringify(vazio(ca.value)) !== JSON.stringify(vazio(cb.value))) {
         difValor++;
         exemplo ||= `${ca.address}: ${JSON.stringify(ca.value)} x ${JSON.stringify(cb.value)}`;
@@ -153,8 +158,8 @@ async function compararNoRecorte() {
     "todas as células com o mesmo estilo",
     `${difEstilo} diferentes; ${exemplo}`,
   );
-  const notas = (w: ExcelJS.Worksheet) =>
-    JSON.stringify(colunas.map((_c, i) => w.getRow(2).getCell(i + 1).note ?? null));
+  const notas = (aba: ExcelJS.Worksheet) =>
+    JSON.stringify(colunas.map((_c, i) => aba.getRow(2).getCell(i + 1).note ?? null));
   diga(notas(wa) === notas(wb), "mesmas notas no cabeçalho");
   diga(
     wa.getRow(1).hidden === true && wa.getRow(3).height === wb.getRow(3).height,
@@ -166,17 +171,20 @@ async function compararNoRecorte() {
     `filtro do cabeçalho até a linha ${ultima}`,
     `${JSON.stringify(wa.autoFilter)} x ${JSON.stringify(wb.autoFilter)}`,
   );
-  const semSal = (w: ExcelJS.Worksheet) =>
-    JSON.stringify({ ...(w as unknown as { sheetProtection: object }).sheetProtection });
+  const semSal = (aba: ExcelJS.Worksheet) =>
+    JSON.stringify({ ...(aba as unknown as { sheetProtection: object }).sheetProtection });
   diga(semSal(wa) === semSal(wb), "mesma proteção da aba", `${semSal(wa)} x ${semSal(wb)}`);
   diga(JSON.stringify(wa.views) === JSON.stringify(wb.views), "mesmo congelamento do cabeçalho");
-  const dic = (w: ExcelJS.Workbook) => {
-    const d = w.getWorksheet("Dicionário");
+  const dic = (livro: ExcelJS.Workbook) => {
+    const dicionario = livro.getWorksheet("Dicionário");
     const out: unknown[] = [];
-    d?.eachRow((row) => out.push(row.values));
+    dicionario?.eachRow((row) => out.push(row.values));
     return JSON.stringify(out);
   };
-  diga(dic(a) === dic(b) && dic(a).length > 10, 'mesma aba "Dicionário"');
+  diga(
+    dic(doServidorLido) === dic(doNavegadorLido) && dic(doServidorLido).length > 10,
+    'mesma aba "Dicionário"',
+  );
 
   const zip = await JSZip.loadAsync(await readFile(doServidor));
   const nomes = Object.keys(zip.files);
@@ -206,7 +214,11 @@ async function compararNoRecorte() {
     );
     lido.push(JSON.stringify(staging.map(({ import_id: _i, ...resto }) => resto)));
     if (rotulo === "servidor")
-      diga(staging.length === r.linhas, `${staging.length} linhas lidas`, `eram ${r.linhas}`);
+      diga(
+        staging.length === resultado.linhas,
+        `${staging.length} linhas lidas`,
+        `eram ${resultado.linhas}`,
+      );
   }
   diga(lido[0] === lido[1] && lido[0].length > 100, "o que foi lido é idêntico");
 }
@@ -226,20 +238,20 @@ async function baseInteira() {
     ultimo = agora;
     pico = Math.max(pico, process.memoryUsage().rss);
   }, 100);
-  const t = performance.now();
-  const r = await gravarPlanilhaConexos({
+  const inicioGeracao = performance.now();
+  const resultado = await gravarPlanilhaConexos({
     destino,
     colunas,
     consulta: { search: "", sort: null, filters: {}, customColTypes: {} },
   });
   clearInterval(relogio);
-  const seg = (performance.now() - t) / 1000;
+  const seg = (performance.now() - inicioGeracao) / 1000;
   const mb = (await stat(destino)).size / 1048576;
   console.log(
     `  ${seg.toFixed(1)} s, arquivo de ${mb.toFixed(1)} MB, pico de memória ${(pico / 1048576).toFixed(0)} MB, ` +
       `maior pausa do servidor ${maiorPausa.toFixed(0)} ms`,
   );
-  diga(r.linhas === Number(n), "todas as linhas gravadas", `${r.linhas} de ${n}`);
+  diga(resultado.linhas === Number(n), "todas as linhas gravadas", `${resultado.linhas} de ${n}`);
   diga(pico < 1500 * 1048576, "memória abaixo de 1,5 GB");
 
   const leitor = new ExcelJS.stream.xlsx.WorkbookReader(destino, {
@@ -258,9 +270,9 @@ async function baseInteira() {
     }
   }
   diga(
-    lidas === r.linhas + 2,
+    lidas === resultado.linhas + 2,
     "o leitor em fluxo lê todas as linhas",
-    `${lidas} de ${r.linhas + 2}`,
+    `${lidas} de ${resultado.linhas + 2}`,
   );
   diga(
     typeof ultimoId === "string" && ultimoId.length > 5,
@@ -282,11 +294,11 @@ async function baseInteira() {
     sinal: cancelar.signal,
   }).then(
     () => "terminou",
-    (e: unknown) => (e instanceof Error ? e.message : String(e)),
+    (erro: unknown) => (erro instanceof Error ? erro.message : String(erro)),
   );
   const levou = (performance.now() - inicio) / 1000;
   diga(fim !== "terminou" && levou < 10, `a geração para (${levou.toFixed(1)} s)`, fim);
-  await new Promise((r) => setTimeout(r, 1500));
+  await new Promise((resolver) => setTimeout(resolver, 1500));
   const rodando = await query<{ n: number }>(
     `select count(*) as n from sys.dm_exec_requests r cross apply sys.dm_exec_sql_text(r.sql_handle) t
       where r.session_id <> @@spid and t.text like '%from conexos c%' and t.text not like '%dm_exec_requests%'`,
@@ -308,8 +320,12 @@ async function baseInteira() {
 try {
   await compararNoRecorte();
   if (process.argv.includes("--base-inteira")) await baseInteira();
-} catch (e) {
-  diga(false, "o roteiro quebrou", e instanceof Error ? (e.stack ?? e.message) : String(e));
+} catch (erro) {
+  diga(
+    false,
+    "o roteiro quebrou",
+    erro instanceof Error ? (erro.stack ?? erro.message) : String(erro),
+  );
 } finally {
   for (const id of importacoes) {
     await execute(`delete from conexos_import_pendencias where import_id = @p0`, [id]).catch(

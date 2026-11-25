@@ -36,22 +36,22 @@ async function montar(importId: string, linhas: Array<Record<string, string>>) {
     `insert into conexos_import (id, arquivo_nome, status) values (@p0, 'teste', 'PRONTA')`,
     [importId],
   );
-  let n = 2;
-  for (const c of linhas) {
-    n++;
+  let numeroLinha = 2;
+  for (const celulas of linhas) {
+    numeroLinha++;
     await execute(
       `insert into conexos_import_linhas
          (import_id, linha, produto, participante, funcao, origem_despesa, celulas)
        values (@p0, @p1, @p2, @p3, @p4, @p5, @p6)`,
       [
         importId,
-        n,
-        c.produto ?? null,
-        c.participante ?? null,
-        c.funcao ?? null,
+        numeroLinha,
+        celulas.produto ?? null,
+        celulas.participante ?? null,
+        celulas.funcao ?? null,
         // Origem é obrigatória e decide o lado do conexo; padrão de teste: Venda.
-        c.origemDespesa ?? "Venda",
-        JSON.stringify(c),
+        celulas.origemDespesa ?? "Venda",
+        JSON.stringify(celulas),
       ],
     );
   }
@@ -222,9 +222,11 @@ const papeis = await query<{ tipo_contrato: string; papel: string }>(
      join contratos c on c.id = p.contrato_id where ${doImport(id5)}`,
 );
 const saPapeis = papeis
-  .filter((p) => p.tipo_contrato === "SERVICOS_ARTISTICOS")
-  .map((p) => p.papel);
-const vePapeis = papeis.filter((p) => p.tipo_contrato === "VENDA").map((p) => p.papel);
+  .filter((parte) => parte.tipo_contrato === "SERVICOS_ARTISTICOS")
+  .map((parte) => parte.papel);
+const vePapeis = papeis
+  .filter((parte) => parte.tipo_contrato === "VENDA")
+  .map((parte) => parte.papel);
 diga(
   !saPapeis.includes("CONTRATANTE"),
   "o contratante NÃO foi para o contrato SA",
@@ -244,8 +246,8 @@ await execute(
 );
 await execute(`delete from contratos where criado_em >= @p0`, [marcoTempo]);
 await execute(`delete from pessoas where criado_em >= @p0`, [marcoTempo]);
-for (const t of ["funcoes", "tipos_obra", "orcamento", "moedas", "paises", "indices_reajuste"])
-  await execute(`delete from ${t} where criado_em >= @p0`, [marcoTempo]);
+for (const tabela of ["funcoes", "tipos_obra", "orcamento", "moedas", "paises", "indices_reajuste"])
+  await execute(`delete from ${tabela} where criado_em >= @p0`, [marcoTempo]);
 await execute(`delete from conexos_import where criado_em >= @p0`, [marcoTempo]);
 
 const [{ sobra }] = await query<{ sobra: number }>(

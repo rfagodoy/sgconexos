@@ -2,28 +2,28 @@
 
 export { cnpjMask as maskCNPJ, cnpjIsValid as isValidCNPJ } from "./cnpj";
 
-export const onlyDigits = (s: string) => s.replace(/\D/g, "");
+export const onlyDigits = (texto: string) => texto.replace(/\D/g, "");
 
 export function maskCPF(value: string): string {
-  const d = onlyDigits(value).slice(0, 11);
-  return d
+  const digitos = onlyDigits(value).slice(0, 11);
+  return digitos
     .replace(/(\d{3})(\d)/, "$1.$2")
     .replace(/(\d{3})\.(\d{3})(\d)/, "$1.$2.$3")
     .replace(/(\d{3})\.(\d{3})\.(\d{3})(\d)/, "$1.$2.$3-$4");
 }
 
 export function maskCelular(value: string): string {
-  const d = onlyDigits(value).slice(0, 11);
-  if (d.length <= 2) return d.length ? `(${d}` : "";
-  if (d.length <= 7) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
-  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+  const digitos = onlyDigits(value).slice(0, 11);
+  if (digitos.length <= 2) return digitos.length ? `(${digitos}` : "";
+  if (digitos.length <= 7) return `(${digitos.slice(0, 2)}) ${digitos.slice(2)}`;
+  return `(${digitos.slice(0, 2)}) ${digitos.slice(2, 7)}-${digitos.slice(7)}`;
 }
 
 export function maskFixo(value: string): string {
-  const d = onlyDigits(value).slice(0, 10);
-  if (d.length <= 2) return d.length ? `(${d}` : "";
-  if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
-  return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  const digitos = onlyDigits(value).slice(0, 10);
+  if (digitos.length <= 2) return digitos.length ? `(${digitos}` : "";
+  if (digitos.length <= 6) return `(${digitos.slice(0, 2)}) ${digitos.slice(2)}`;
+  return `(${digitos.slice(0, 2)}) ${digitos.slice(2, 6)}-${digitos.slice(6)}`;
 }
 
 export function isValidCPF(value: string): boolean {
@@ -42,5 +42,5 @@ export function isValidCPF(value: string): boolean {
   return d2 === parseInt(cpf[10]);
 }
 
-export const isValidCelular = (v: string) => onlyDigits(v).length === 11;
-export const isValidFixo = (v: string) => onlyDigits(v).length === 10;
+export const isValidCelular = (valor: string) => onlyDigits(valor).length === 11;
+export const isValidFixo = (valor: string) => onlyDigits(valor).length === 10;

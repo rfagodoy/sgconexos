@@ -52,9 +52,10 @@ const colunas = Object.keys(CONEXO_COLUMNS);
 const documentadas = Object.keys(CONEXO_FIELD_SOURCES);
 
 const semOrigem = colunas.filter(
-  (c) => !DISPENSADAS.has(c) && !CALCULADAS.has(c) && !(c in CONEXO_FIELD_SOURCES),
+  (coluna) =>
+    !DISPENSADAS.has(coluna) && !CALCULADAS.has(coluna) && !(coluna in CONEXO_FIELD_SOURCES),
 );
-const orfas = documentadas.filter((d) => !(d in CONEXO_COLUMNS));
+const orfas = documentadas.filter((documentada) => !(documentada in CONEXO_COLUMNS));
 
 console.log(`colunas em CONEXO_COLUMNS: ${colunas.length}`);
 console.log(`ids documentados:          ${documentadas.length}\n`);
@@ -64,7 +65,7 @@ let ok = true;
 if (semOrigem.length) {
   ok = false;
   console.error(`✗ ${semOrigem.length} coluna(s) SEM origem documentada:\n`);
-  semOrigem.forEach((c) => console.error(`    ${c}`));
+  semOrigem.forEach((coluna) => console.error(`    ${coluna}`));
   console.error(`\n  Acrescente em src/lib/conexos/field-sources.ts.`);
 } else {
   console.log("✓ toda coluna da grade tem origem documentada");
@@ -73,7 +74,7 @@ if (semOrigem.length) {
 if (orfas.length) {
   ok = false;
   console.error(`\n✗ ${orfas.length} id(s) documentado(s) que NÃO são coluna:\n`);
-  orfas.forEach((c) => console.error(`    ${c}`));
+  orfas.forEach((coluna) => console.error(`    ${coluna}`));
   console.error(`\n  Remova de field-sources.ts — a tela nunca mostrará esse texto.`);
 } else {
   console.log("✓ todo id documentado corresponde a uma coluna");

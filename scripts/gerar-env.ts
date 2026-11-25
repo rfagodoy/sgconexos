@@ -44,16 +44,19 @@ const AVISO = [
 ];
 
 /** Uma variável como linhas de arquivo `.env`. */
-function linhasDaVariavel(v: VariavelAmbiente, destino: DestinoVariavel | "exemplo"): string[] {
-  if (destino !== "exemplo" && !v.destinos.includes(destino)) return [];
+function linhasDaVariavel(
+  variavel: VariavelAmbiente,
+  destino: DestinoVariavel | "exemplo",
+): string[] {
+  if (destino !== "exemplo" && !variavel.destinos.includes(destino)) return [];
 
   const out: string[] = [];
-  out.push(`# ${v.descricao}`);
-  for (const d of v.detalhe ?? []) out.push(`# ${d}`);
+  out.push(`# ${variavel.descricao}`);
+  for (const detalhe of variavel.detalhe ?? []) out.push(`# ${detalhe}`);
 
-  const valor = v.padrao ?? v.exemplo ?? "";
-  const linha = `${v.nome}=${valor}`;
-  out.push(v.comentada ? `# ${linha}` : linha);
+  const valor = variavel.padrao ?? variavel.exemplo ?? "";
+  const linha = `${variavel.nome}=${valor}`;
+  out.push(variavel.comentada ? `# ${linha}` : linha);
   return out;
 }
 
@@ -62,21 +65,21 @@ function montarArquivoEnv(cabecalho: string[], destino: DestinoVariavel | "exemp
   const regua = "─".repeat(76);
 
   out.push(`# ${regua}`);
-  for (const l of cabecalho) out.push(`# ${l}`);
+  for (const linha of cabecalho) out.push(`# ${linha}`);
   out.push("#");
-  for (const l of AVISO) out.push(`# ${l}`);
+  for (const linha of AVISO) out.push(`# ${linha}`);
   out.push(`# ${regua}`);
 
-  for (const g of Object.keys(GRUPOS) as GrupoVariavel[]) {
-    const doGrupo = variaveisDoGrupo(g).filter(
-      (v) => destino === "exemplo" || v.destinos.includes(destino),
+  for (const grupo of Object.keys(GRUPOS) as GrupoVariavel[]) {
+    const doGrupo = variaveisDoGrupo(grupo).filter(
+      (variavel) => destino === "exemplo" || variavel.destinos.includes(destino),
     );
     if (doGrupo.length === 0) continue;
 
     out.push("");
-    out.push(`# ─── ${GRUPOS[g]} ${"─".repeat(Math.max(3, 72 - GRUPOS[g].length))}`);
-    for (const v of doGrupo) {
-      out.push(...linhasDaVariavel(v, destino));
+    out.push(`# ─── ${GRUPOS[grupo]} ${"─".repeat(Math.max(3, 72 - GRUPOS[grupo].length))}`);
+    for (const variavel of doGrupo) {
+      out.push(...linhasDaVariavel(variavel, destino));
     }
   }
   out.push("");
@@ -94,7 +97,7 @@ function montarArquivoEnv(cabecalho: string[], destino: DestinoVariavel | "exemp
 function montarComplementarIss(): string {
   const out: string[] = [];
   out.push("{ " + "=".repeat(74));
-  for (const l of AVISO) out.push("  " + l);
+  for (const linha of AVISO) out.push("  " + linha);
   out.push("");
   out.push("  Chaves que o instalador ACRESCENTA ao .env existente quando faltarem.");
   out.push("  Chave que já está no arquivo nunca é tocada, nem para corrigir o valor:");
@@ -106,11 +109,13 @@ function montarComplementarIss(): string {
   if (COMPLEMENTARES.length === 0) {
     out.push("  { Nenhuma variável nova nesta versão. }");
   }
-  for (const v of COMPLEMENTARES) {
-    const valor = v.padrao ?? v.exemplo ?? "";
-    out.push(`  { ${v.nome} — desde a versão ${v.desdeVersao}. ${v.descricao} }`);
-    out.push(`  if not EnvTemChave('${v.nome}') then`);
-    out.push(`    Novas := Novas + '${v.nome}=${valor}' + #13#10;`);
+  for (const variavel of COMPLEMENTARES) {
+    const valor = variavel.padrao ?? variavel.exemplo ?? "";
+    out.push(
+      `  { ${variavel.nome} — desde a versão ${variavel.desdeVersao}. ${variavel.descricao} }`,
+    );
+    out.push(`  if not EnvTemChave('${variavel.nome}') then`);
+    out.push(`    Novas := Novas + '${variavel.nome}=${valor}' + #13#10;`);
   }
   out.push("end;");
   out.push("");
@@ -166,7 +171,7 @@ function main() {
 
   console.log(`✓ .env.example                    (${VARIAVEIS.length} variáveis)`);
   console.log(
-    `✓ installer/manual/env.modelo     (${VARIAVEIS.filter((v) => v.destinos.includes("modelo-manual")).length} variáveis)`,
+    `✓ installer/manual/env.modelo     (${VARIAVEIS.filter((variavel) => variavel.destinos.includes("modelo-manual")).length} variáveis)`,
   );
   console.log(
     `✓ installer/env-complementar.iss  (${COMPLEMENTARES.length} acrescentada(s) na atualização)`,

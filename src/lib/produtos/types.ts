@@ -95,14 +95,14 @@ export interface IrmaoProduto {
 }
 
 /** Número de capítulos em pt-BR, com as casas que tiver (2,2863; 120). */
-export function fmtCapitulos(n: number | undefined | null): string {
-  return (n ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 10 });
+export function fmtCapitulos(valor: number | undefined | null): string {
+  return (valor ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 10 });
 }
 
-export function fmtBRL(n: number | undefined): string {
-  if (n == null || !Number.isFinite(n)) return "—";
+export function fmtBRL(valor: number | undefined): string {
+  if (valor == null || !Number.isFinite(valor)) return "—";
   return new Intl.NumberFormat("pt-BR", {
     style: "currency",
     currency: "BRL",
-  }).format(n);
+  }).format(valor);
 }

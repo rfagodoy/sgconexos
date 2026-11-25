@@ -85,8 +85,8 @@ export function RateioHerdeirosDialog({
     const pid = conexo?.pessoaId;
     if (!pid) return;
     let vivo = true;
-    void pessoasByIds({ data: { ids: [pid] } }).then((r) => {
-      if (vivo) setNomeOriginal(r[0]?.label ?? "");
+    void pessoasByIds({ data: { ids: [pid] } }).then((pessoas) => {
+      if (vivo) setNomeOriginal(pessoas[0]?.label ?? "");
     });
     return () => {
       vivo = false;
@@ -94,7 +94,8 @@ export function RateioHerdeirosDialog({
   }, [conexo]);
 
   const pago = useMemo(() => {
-    const nome = situacoes.find((s) => s.id === conexo?.situacaoPagamentoId)?.nome ?? "";
+    const nome =
+      situacoes.find((situacao) => situacao.id === conexo?.situacaoPagamentoId)?.nome ?? "";
     return nome.trim().toUpperCase() === "PAGO";
   }, [situacoes, conexo]);
 
@@ -103,11 +104,13 @@ export function RateioHerdeirosDialog({
     originalPago: pago,
   });
   const soma = somaPercentuais(
-    linhas.map((l) => ({ percentual: Number.isFinite(l.percentual) ? l.percentual : 0 })),
+    linhas.map((linha) => ({
+      percentual: Number.isFinite(linha.percentual) ? linha.percentual : 0,
+    })),
   );
 
   const mudar = (i: number, patch: Partial<HerdeiroDraft>) =>
-    setLinhas((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+    setLinhas((ls) => ls.map((linha, j) => (j === i ? { ...linha, ...patch } : linha)));
 
   const submit = async () => {
     if (!conexo || erros.length || gerando) return;
@@ -115,11 +118,13 @@ export function RateioHerdeirosDialog({
     try {
       const ids = await gerarRateioHerdeiros(
         conexo.id,
-        linhas.map((l) => ({ pessoaId: l.pessoaId!, percentual: l.percentual })),
+        linhas.map((linha) => ({ pessoaId: linha.pessoaId!, percentual: linha.percentual })),
       );
       await onConcluido(conexo, ids);
-    } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : "Não foi possível gerar o rateio.");
+    } catch (erro) {
+      toast.error(
+        erro instanceof Error && erro.message ? erro.message : "Não foi possível gerar o rateio.",
+      );
     } finally {
       setGerando(false);
     }
@@ -127,7 +132,7 @@ export function RateioHerdeirosDialog({
 
   return (
     <>
-      <Dialog open={!!conexo} onOpenChange={(o) => !o && !gerando && onClose()}>
+      <Dialog open={!!conexo} onOpenChange={(aberto) => !aberto && !gerando && onClose()}>
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>Rateio para herdeiros</DialogTitle>
@@ -146,15 +151,17 @@ export function RateioHerdeirosDialog({
             </p>
           ) : (
             <div className="space-y-2">
-              {linhas.map((l, i) => (
+              {linhas.map((linha, i) => (
                 <div key={i} className="grid grid-cols-12 items-end gap-2">
                   <div className="col-span-8">
                     {i === 0 && <Label className="text-xs">Herdeiro</Label>}
                     <div className="flex gap-1">
                       <div className="min-w-0 flex-1">
                         <PessoaSelect
-                          value={l.pessoaId ?? ""}
-                          onChange={(v) => mudar(i, { pessoaId: v === "" ? undefined : v })}
+                          value={linha.pessoaId ?? ""}
+                          onChange={(escolhida) =>
+                            mudar(i, { pessoaId: escolhida === "" ? undefined : escolhida })
+                          }
                           placeholder="Buscar no cadastro"
                           tipos={TIPOS_PESSOA_FISICA}
                         />
@@ -180,11 +187,11 @@ export function RateioHerdeirosDialog({
                       aria-label={`Percentual do herdeiro ${i + 1}`}
                       title={`Até ${CASAS_PCT} casas decimais`}
                       className="text-right tabular-nums"
-                      value={l.texto}
-                      onChange={(e) =>
+                      value={linha.texto}
+                      onChange={(evento) =>
                         mudar(i, {
-                          texto: e.target.value,
-                          percentual: lerPercentual(e.target.value),
+                          texto: evento.target.value,
+                          percentual: lerPercentual(evento.target.value),
                         })
                       }
                     />
@@ -219,8 +226,8 @@ export function RateioHerdeirosDialog({
               </div>
               {erros.length > 0 && (
                 <ul className="list-disc space-y-0.5 pl-5 text-xs text-destructive">
-                  {erros.map((e) => (
-                    <li key={e}>{e}</li>
+                  {erros.map((mensagem) => (
+                    <li key={mensagem}>{mensagem}</li>
                   ))}
                 </ul>
               )}
@@ -252,8 +259,8 @@ export function RateioHerdeirosDialog({
               }
         }
         onClose={() => setIncluirNa(null)}
-        onIncluida={(p) => {
-          if (incluirNa !== null) mudar(incluirNa, { pessoaId: p.id });
+        onIncluida={(pessoa) => {
+          if (incluirNa !== null) mudar(incluirNa, { pessoaId: pessoa.id });
           setIncluirNa(null);
         }}
       />

@@ -64,43 +64,44 @@ export const contratoSchema = z
   })
   // numeroContrato obrigatório somente para Serviços Artísticos
   .refine(
-    (d) =>
-      d.tipoContrato !== "SERVICOS_ARTISTICOS" ||
-      (!!d.numeroContrato && d.numeroContrato.trim() !== ""),
+    (dados) =>
+      dados.tipoContrato !== "SERVICOS_ARTISTICOS" ||
+      (!!dados.numeroContrato && dados.numeroContrato.trim() !== ""),
     {
       path: ["numeroContrato"],
       message: "Número do contrato é obrigatório",
     },
   )
   // Término não pode ser anterior ao início
-  .refine((d) => d.terminoVigencia >= d.inicioVigencia, {
+  .refine((dados) => dados.terminoVigencia >= dados.inicioVigencia, {
     path: ["terminoVigencia"],
     message: "Término não pode ser anterior ao início",
   })
   // Serviços artísticos exige ao menos um Interveniente
   .refine(
-    (d) =>
-      d.tipoContrato !== "SERVICOS_ARTISTICOS" || d.partes.some((p) => p.papel === "INTERVENIENTE"),
+    (dados) =>
+      dados.tipoContrato !== "SERVICOS_ARTISTICOS" ||
+      dados.partes.some((parteDoContrato) => parteDoContrato.papel === "INTERVENIENTE"),
     {
       path: ["partes"],
       message: "Para serviços artísticos, é obrigatório informar um Interveniente",
     },
   )
   // Venda exige bloco financeiro de venda
-  .refine((d) => d.tipoContrato !== "VENDA" || !!d.financeiroVenda, {
+  .refine((dados) => dados.tipoContrato !== "VENDA" || !!dados.financeiroVenda, {
     path: ["financeiroVenda"],
     message: "Dados financeiros obrigatórios",
   })
   // Serviços artísticos exige bloco financeiro de serviços
-  .refine((d) => d.tipoContrato !== "SERVICOS_ARTISTICOS" || !!d.financeiroServicos, {
+  .refine((dados) => dados.tipoContrato !== "SERVICOS_ARTISTICOS" || !!dados.financeiroServicos, {
     path: ["financeiroServicos"],
     message: "Dados financeiros obrigatórios",
   })
   // instrumentoLicenciamento obrigatório para Venda
   .refine(
-    (d) =>
-      d.tipoContrato !== "VENDA" ||
-      (!!d.instrumentoLicenciamento && d.instrumentoLicenciamento.trim() !== ""),
+    (dados) =>
+      dados.tipoContrato !== "VENDA" ||
+      (!!dados.instrumentoLicenciamento && dados.instrumentoLicenciamento.trim() !== ""),
     {
       path: ["instrumentoLicenciamento"],
       message: "Instrumento de licenciamento é obrigatório para contratos do tipo Venda",
@@ -108,10 +109,10 @@ export const contratoSchema = z
   )
   // instrumentoLicenciamento exclusivo de Venda
   .refine(
-    (d) =>
-      d.tipoContrato === "VENDA" ||
-      !d.instrumentoLicenciamento ||
-      d.instrumentoLicenciamento === "",
+    (dados) =>
+      dados.tipoContrato === "VENDA" ||
+      !dados.instrumentoLicenciamento ||
+      dados.instrumentoLicenciamento === "",
     {
       path: ["instrumentoLicenciamento"],
       message: "Campo exclusivo para contratos do tipo Venda",
@@ -119,10 +120,10 @@ export const contratoSchema = z
   )
   // numeroContratoSUseLicenciamento exclusivo de Venda
   .refine(
-    (d) =>
-      d.tipoContrato === "VENDA" ||
-      !d.numeroContratoSUseLicenciamento ||
-      d.numeroContratoSUseLicenciamento === "",
+    (dados) =>
+      dados.tipoContrato === "VENDA" ||
+      !dados.numeroContratoSUseLicenciamento ||
+      dados.numeroContratoSUseLicenciamento === "",
     {
       path: ["numeroContratoSUseLicenciamento"],
       message: "Campo exclusivo para contratos do tipo Venda",
@@ -130,10 +131,10 @@ export const contratoSchema = z
   )
   // numeroContratoSUse exclusivo de Serviços Artísticos
   .refine(
-    (d) =>
-      d.tipoContrato === "SERVICOS_ARTISTICOS" ||
-      !d.numeroContratoSUse ||
-      d.numeroContratoSUse === "",
+    (dados) =>
+      dados.tipoContrato === "SERVICOS_ARTISTICOS" ||
+      !dados.numeroContratoSUse ||
+      dados.numeroContratoSUse === "",
     {
       path: ["numeroContratoSUse"],
       message: "Campo exclusivo para contratos do tipo Serviços Artísticos",

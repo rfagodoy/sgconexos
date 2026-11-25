@@ -16,36 +16,39 @@
 import { arredondarDecimal, casasDoCampo, decimalDoBanco } from "@/lib/decimal";
 
 /** Vazio para a tela: nulo e texto em branco são a mesma célula vazia. */
-const vazio = (v: unknown) => v === undefined || v === null || (typeof v === "string" && !v.trim());
+const vazio = (valor: unknown) =>
+  valor === undefined || valor === null || (typeof valor === "string" && !valor.trim());
 
-function decimalCanonico(v: unknown, casas: number): string | null {
+function decimalCanonico(valor: unknown, casas: number): string | null {
   try {
-    const d = decimalDoBanco(typeof v === "string" ? v.trim() : v);
-    return d === null ? null : arredondarDecimal(d, casas);
+    const decimal = decimalDoBanco(typeof valor === "string" ? valor.trim() : valor);
+    return decimal === null ? null : arredondarDecimal(decimal, casas);
   } catch {
     return null;
   }
 }
 
 /** Data como "AAAA-MM-DD" (o banco devolve `Date` à meia-noite UTC). */
-function diaDe(v: unknown): string | null {
-  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString().slice(0, 10);
-  if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v)) return v.slice(0, 10);
+function diaDe(valor: unknown): string | null {
+  if (valor instanceof Date)
+    return Number.isNaN(valor.getTime()) ? null : valor.toISOString().slice(0, 10);
+  if (typeof valor === "string" && /^\d{4}-\d{2}-\d{2}/.test(valor)) return valor.slice(0, 10);
   return null;
 }
 
-function objetoJson(v: unknown): Record<string, unknown> | null {
-  if (v && typeof v === "object" && !(v instanceof Date)) return v as Record<string, unknown>;
-  if (typeof v !== "string" || !v.trim()) return null;
+function objetoJson(valor: unknown): Record<string, unknown> | null {
+  if (valor && typeof valor === "object" && !(valor instanceof Date))
+    return valor as Record<string, unknown>;
+  if (typeof valor !== "string" || !valor.trim()) return null;
   try {
-    const o = JSON.parse(v);
-    return o && typeof o === "object" && !Array.isArray(o) ? o : null;
+    const objeto = JSON.parse(valor);
+    return objeto && typeof objeto === "object" && !Array.isArray(objeto) ? objeto : null;
   } catch {
     return null;
   }
 }
 
-const textoDe = (v: unknown) => (vazio(v) ? "" : String(v).trim());
+const textoDe = (valor: unknown) => (vazio(valor) ? "" : String(valor).trim());
 
 /**
  * @param coluna  coluna do banco (decide a regra de comparação)
@@ -67,16 +70,18 @@ export function mesmoValorImportado(
     const patch = objetoJson(novo);
     if (!patch) return false;
     const atual = objetoJson(antes) ?? {};
-    return Object.entries(patch).every(([k, v]) => textoDe(atual[k]) === textoDe(v));
+    return Object.entries(patch).every(
+      ([chave, valor]) => textoDe(atual[chave]) === textoDe(valor),
+    );
   }
 
   // JSON inteiro (o `extra` da função): igual quando as chaves e os valores são.
   if (coluna === "extra") {
-    const a = objetoJson(antes) ?? {};
-    const n = objetoJson(novo);
-    if (!n) return false;
-    const chaves = new Set([...Object.keys(a), ...Object.keys(n)]);
-    return [...chaves].every((k) => textoDe(a[k]) === textoDe(n[k]));
+    const doAntes = objetoJson(antes) ?? {};
+    const doNovo = objetoJson(novo);
+    if (!doNovo) return false;
+    const chaves = new Set([...Object.keys(doAntes), ...Object.keys(doNovo)]);
+    return [...chaves].every((chave) => textoDe(doAntes[chave]) === textoDe(doNovo[chave]));
   }
 
   if (vazio(antes) || vazio(novo)) return false;
@@ -86,19 +91,20 @@ export function mesmoValorImportado(
     // quando a diferença está abaixo da precisão do `number` — ver
     // `atribuirDecimal`. A comparação segue a mesma tolerância.
     if (typeof novo === "number") {
-      const a = Number(antes);
-      return Number.isFinite(a) && Math.abs(a - novo) <= Math.abs(novo) * 5e-16;
+      const numeroAntes = Number(antes);
+      return Number.isFinite(numeroAntes) && Math.abs(numeroAntes - novo) <= Math.abs(novo) * 5e-16;
     }
     // Nas casas da coluna: a Taxa de Conversão tem 16 (1.4.9). Com 10, a taxa
     // de 14 casas da recarga contaria como igual à de 10 já gravada.
     const casas = casasDoCampo(coluna);
-    const a = decimalCanonico(antes, casas);
-    return a !== null && a === decimalCanonico(novo, casas);
+    const decimalAntes = decimalCanonico(antes, casas);
+    return decimalAntes !== null && decimalAntes === decimalCanonico(novo, casas);
   }
 
   if (typeof antes === "boolean" || typeof novo === "boolean") {
-    const b = (v: unknown) => v === true || v === 1 || v === "1" || v === "true";
-    return b(antes) === b(novo);
+    const ehVerdadeiro = (valor: unknown) =>
+      valor === true || valor === 1 || valor === "1" || valor === "true";
+    return ehVerdadeiro(antes) === ehVerdadeiro(novo);
   }
 
   const dias = [diaDe(antes), diaDe(novo)];

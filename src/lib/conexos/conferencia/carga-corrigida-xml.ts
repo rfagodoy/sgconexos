@@ -50,28 +50,28 @@ export const CORES = {
 export type CorCorrecao = keyof typeof CORES;
 
 /** Letra da coluna do Excel (1 → A, 27 → AA). */
-export function letraColuna(n: number): string {
-  let s = "";
-  for (let x = n; x > 0; x = Math.floor((x - 1) / 26))
-    s = String.fromCharCode(65 + ((x - 1) % 26)) + s;
-  return s;
+export function letraColuna(numero: number): string {
+  let letras = "";
+  for (let resto = numero; resto > 0; resto = Math.floor((resto - 1) / 26))
+    letras = String.fromCharCode(65 + ((resto - 1) % 26)) + letras;
+  return letras;
 }
 
 /** Número da coluna (A → 1, AA → 27). */
 export function numeroColuna(letras: string): number {
-  let n = 0;
-  for (const ch of letras) n = n * 26 + (ch.charCodeAt(0) - 64);
-  return n;
+  let numero = 0;
+  for (const ch of letras) numero = numero * 26 + (ch.charCodeAt(0) - 64);
+  return numero;
 }
 
 /** Caracteres de controle que o XML não aceita (fora tab, LF e CR). */
 const proibidoNoXml = (ch: string) => {
-  const c = ch.charCodeAt(0);
-  return c < 32 && c !== 9 && c !== 10 && c !== 13;
+  const codigo = ch.charCodeAt(0);
+  return codigo < 32 && codigo !== 9 && codigo !== 10 && codigo !== 13;
 };
 
-export function escaparXml(s: string): string {
-  return [...s]
+export function escaparXml(texto: string): string {
+  return [...texto]
     .filter((ch) => !proibidoNoXml(ch))
     .join("")
     .replace(/&/g, "&amp;")
@@ -80,14 +80,14 @@ export function escaparXml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
-export function desescaparXml(s: string): string {
-  return s
+export function desescaparXml(texto: string): string {
+  return texto
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, decimal: string) => String.fromCodePoint(Number(decimal)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, hexa: string) => String.fromCodePoint(parseInt(hexa, 16)))
     .replace(/&amp;/g, "&");
 }
 
@@ -95,15 +95,18 @@ export function desescaparXml(s: string): string {
 function textoDeRuns(xml: string): string {
   const semFonetica = xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "");
   let out = "";
-  for (const m of semFonetica.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>|<t(?:\s[^>]*)?\/>/g))
-    out += m[1] ? desescaparXml(m[1]) : "";
+  for (const encontrado of semFonetica.matchAll(
+    /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>|<t(?:\s[^>]*)?\/>/g,
+  ))
+    out += encontrado[1] ? desescaparXml(encontrado[1]) : "";
   return out;
 }
 
 /** As strings compartilhadas, na ordem do índice. */
 export function lerStringsCompartilhadas(xml: string): string[] {
   const out: string[] = [];
-  for (const m of xml.matchAll(/<si>([\s\S]*?)<\/si>|<si\/>/g)) out.push(textoDeRuns(m[1] ?? ""));
+  for (const encontrado of xml.matchAll(/<si>([\s\S]*?)<\/si>|<si\/>/g))
+    out.push(textoDeRuns(encontrado[1] ?? ""));
   return out;
 }
 
@@ -136,7 +139,9 @@ export class EstilosCorrecao {
   constructor(private readonly xml: string) {
     const cellXfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(xml);
     if (!cellXfs) throw new Error("styles.xml sem cellXfs");
-    this.xfs = [...cellXfs[1].matchAll(/<xf\b[^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g)].map((m) => m[0]);
+    this.xfs = [...cellXfs[1].matchAll(/<xf\b[^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g)].map(
+      (encontrado) => encontrado[0],
+    );
     this.fills0 = Number(/<fills\b[^>]*\bcount="(\d+)"/.exec(xml)?.[1] ?? 0);
     this.fontes0 = Number(/<fonts\b[^>]*\bcount="(\d+)"/.exec(xml)?.[1] ?? 0);
     if (
@@ -150,11 +155,11 @@ export class EstilosCorrecao {
     );
     const fonteTitulo = this.fonte('<font><b/><sz val="13"/><name val="Calibri"/></font>');
     const azul = this.fill("FF1F4E79");
-    const xf = (s: string) => this.xfs.length + this.xfsNovos.push(s) - 1;
+    const xf = (definicao: string) => this.xfs.length + this.xfsNovos.push(definicao) - 1;
     const cor = {} as Record<CorCorrecao, number>;
-    for (const k of Object.keys(CORES) as CorCorrecao[])
-      cor[k] = xf(
-        `<xf numFmtId="0" fontId="0" fillId="${this.fillCor(k)}" borderId="0" xfId="0" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="top"/></xf>`,
+    for (const corCorrecao of Object.keys(CORES) as CorCorrecao[])
+      cor[corCorrecao] = xf(
+        `<xf numFmtId="0" fontId="0" fillId="${this.fillCor(corCorrecao)}" borderId="0" xfId="0" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="top"/></xf>`,
       );
     this.fixos = {
       cabecalho: xf(
@@ -185,12 +190,12 @@ export class EstilosCorrecao {
   }
 
   private fillCor(cor: CorCorrecao): number {
-    let f = this.fillDaCor.get(cor);
-    if (f === undefined) {
-      f = this.fill(CORES[cor].argb);
-      this.fillDaCor.set(cor, f);
+    let indice = this.fillDaCor.get(cor);
+    if (indice === undefined) {
+      indice = this.fill(CORES[cor].argb);
+      this.fillDaCor.set(cor, indice);
     }
-    return f;
+    return indice;
   }
 
   /** O estilo da célula corrigida: o original (`s`) com a cor. */
@@ -220,8 +225,8 @@ export class EstilosCorrecao {
       novos.length
         ? xml.replace(
             new RegExp(`(<${tag}\\b[^>]*\\bcount=")\\d+("[^>]*>)([\\s\\S]*?)(</${tag}>)`),
-            (_m, a: string, b: string, meio: string, fim: string) =>
-              `${a}${total}${b}${meio}${novos.join("")}${fim}`,
+            (_m, antesDoTotal: string, depoisDoTotal: string, meio: string, fim: string) =>
+              `${antesDoTotal}${total}${depoisDoTotal}${meio}${novos.join("")}${fim}`,
           )
         : xml;
     let out = acrescentar(
@@ -250,48 +255,51 @@ const RE_CELULA = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
 
 export function celulasDaLinha(linha: string): (CelulaXml & { inicio: number; fim: number })[] {
   const out: (CelulaXml & { inicio: number; fim: number })[] = [];
-  for (const m of linha.matchAll(RE_CELULA)) {
-    const ref = /\br="([A-Z]+)\d+"/.exec(m[1]);
+  for (const encontrado of linha.matchAll(RE_CELULA)) {
+    const ref = /\br="([A-Z]+)\d+"/.exec(encontrado[1]);
     if (!ref) continue;
     out.push({
       coluna: numeroColuna(ref[1]),
-      atributos: m[1].replace(/\s*\br="[A-Z]+\d+"/, ""),
-      conteudo: m[2] ?? null,
-      inicio: m.index!,
-      fim: m.index! + m[0].length,
+      atributos: encontrado[1].replace(/\s*\br="[A-Z]+\d+"/, ""),
+      conteudo: encontrado[2] ?? null,
+      inicio: encontrado.index!,
+      fim: encontrado.index! + encontrado[0].length,
     });
   }
   return out;
 }
 
 /** O estilo (`s`) de uma célula, ou 0. */
-export function estiloDaCelula(c: Pick<CelulaXml, "atributos"> | undefined): number {
-  return Number(/\bs="(\d+)"/.exec(c?.atributos ?? "")?.[1] ?? 0);
+export function estiloDaCelula(celula: Pick<CelulaXml, "atributos"> | undefined): number {
+  return Number(/\bs="(\d+)"/.exec(celula?.atributos ?? "")?.[1] ?? 0);
 }
 
 /** O texto que a célula mostra (sem formatação de número). */
-export function textoDaCelula(c: CelulaXml | undefined, compartilhadas: readonly string[]): string {
-  if (!c?.conteudo) return "";
-  const t = /\bt="([^"]+)"/.exec(c.atributos)?.[1];
-  if (t === "inlineStr") return textoDeRuns(c.conteudo);
-  const v = /<v>([\s\S]*?)<\/v>/.exec(c.conteudo)?.[1];
-  if (v === undefined) return "";
-  if (t === "s") return compartilhadas[Number(v)] ?? "";
-  return desescaparXml(v);
+export function textoDaCelula(
+  celula: CelulaXml | undefined,
+  compartilhadas: readonly string[],
+): string {
+  if (!celula?.conteudo) return "";
+  const tipo = /\bt="([^"]+)"/.exec(celula.atributos)?.[1];
+  if (tipo === "inlineStr") return textoDeRuns(celula.conteudo);
+  const valor = /<v>([\s\S]*?)<\/v>/.exec(celula.conteudo)?.[1];
+  if (valor === undefined) return "";
+  if (tipo === "s") return compartilhadas[Number(valor)] ?? "";
+  return desescaparXml(valor);
 }
 
 /** A célula nova: texto vai como string inline; número, como número. */
 export function celulaXml(ref: string, estilo: number, valor: string | number | null): string {
-  const s = estilo ? ` s="${estilo}"` : "";
-  if (valor === null || valor === "") return `<c r="${ref}"${s}/>`;
-  if (typeof valor === "number") return `<c r="${ref}"${s}><v>${valor}</v></c>`;
-  return `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${escaparXml(valor)}</t></is></c>`;
+  const atributoEstilo = estilo ? ` s="${estilo}"` : "";
+  if (valor === null || valor === "") return `<c r="${ref}"${atributoEstilo}/>`;
+  if (typeof valor === "number") return `<c r="${ref}"${atributoEstilo}><v>${valor}</v></c>`;
+  return `<c r="${ref}"${atributoEstilo} t="inlineStr"><is><t xml:space="preserve">${escaparXml(valor)}</t></is></c>`;
 }
 
 /** O número da linha (`<row r="12" …>`), ou null. */
 export function numeroDaLinha(linha: string): number | null {
-  const m = /^<row\b[^>]*?\br="(\d+)"/.exec(linha);
-  return m ? Number(m[1]) : null;
+  const encontrado = /^<row\b[^>]*?\br="(\d+)"/.exec(linha);
+  return encontrado ? Number(encontrado[1]) : null;
 }
 
 export interface TrocaNaLinha {
@@ -314,30 +322,30 @@ export function reescreverLinha(
   const antes = new Map<number, CelulaXml>();
   let xml = linha;
   if (/^<row\b[^>]*\/>$/.test(xml)) xml = xml.replace(/\/>$/, "></row>");
-  for (const t of [...trocas].sort((a, b) => a.coluna - b.coluna)) {
+  for (const troca of [...trocas].sort((trocaA, trocaB) => trocaA.coluna - trocaB.coluna)) {
     const celulas = celulasDaLinha(xml);
-    const atual = celulas.find((c) => c.coluna === t.coluna);
-    const ref = `${letraColuna(t.coluna)}${num}`;
+    const atual = celulas.find((celula) => celula.coluna === troca.coluna);
+    const ref = `${letraColuna(troca.coluna)}${num}`;
     if (atual) {
-      antes.set(t.coluna, {
+      antes.set(troca.coluna, {
         coluna: atual.coluna,
         atributos: atual.atributos,
         conteudo: atual.conteudo,
       });
-      const estilo = estilos.estilo(estiloDaCelula(atual), t.cor);
+      const estilo = estilos.estilo(estiloDaCelula(atual), troca.cor);
       const outros = atual.atributos.replace(/\s*\bs="\d+"/, "").trim();
       const nova =
-        t.valor === null
+        troca.valor === null
           ? `<c r="${ref}"${outros ? ` ${outros}` : ""} s="${estilo}"${
               atual.conteudo === null ? "/>" : `>${atual.conteudo}</c>`
             }`
-          : celulaXml(ref, estilo, t.valor);
+          : celulaXml(ref, estilo, troca.valor);
       xml = xml.slice(0, atual.inicio) + nova + xml.slice(atual.fim);
       continue;
     }
-    const estilo = estilos.estilo(0, t.cor);
-    const nova = celulaXml(ref, estilo, t.valor);
-    const depois = celulas.find((c) => c.coluna > t.coluna);
+    const estilo = estilos.estilo(0, troca.cor);
+    const nova = celulaXml(ref, estilo, troca.valor);
+    const depois = celulas.find((celula) => celula.coluna > troca.coluna);
     const pos = depois ? depois.inicio : xml.lastIndexOf("</row>");
     xml = xml.slice(0, pos) + nova + xml.slice(pos);
   }
@@ -354,25 +362,25 @@ export interface Comentario {
 
 export const AUTOR_COMENTARIO = "SGConexos";
 
-function comentarioXml(c: Comentario, autor: number): string {
+function comentarioXml(comentario: Comentario, autor: number): string {
   return (
-    `<comment ref="${letraColuna(c.coluna)}${c.linha}" authorId="${autor}"><text>` +
+    `<comment ref="${letraColuna(comentario.coluna)}${comentario.linha}" authorId="${autor}"><text>` +
     `<r><rPr><b/><sz val="8"/><rFont val="Calibri"/></rPr><t xml:space="preserve">${escaparXml(AUTOR_COMENTARIO)}:</t></r>` +
-    `<r><rPr><sz val="8"/><rFont val="Calibri"/></rPr><t xml:space="preserve">\n${escaparXml(c.texto)}</t></r>` +
+    `<r><rPr><sz val="8"/><rFont val="Calibri"/></rPr><t xml:space="preserve">\n${escaparXml(comentario.texto)}</t></r>` +
     `</text></comment>`
   );
 }
 
-function formaVml(c: Comentario, id: number): string {
-  const linhas = c.texto.split("\n").length + 1;
+function formaVml(comentario: Comentario, id: number): string {
+  const linhas = comentario.texto.split("\n").length + 1;
   const altura = Math.min(18, Math.max(4, Math.ceil(linhas * 1.6)));
   return (
     `<v:shape id="_x0000_s${id}" type="#_x0000_t202" style='position:absolute;margin-left:80pt;margin-top:2pt;width:260pt;height:${altura * 12}pt;z-index:${id};visibility:hidden' fillcolor="infoBackground [80]" strokecolor="none [81]" o:insetmode="auto">` +
     `<v:fill color2="infoBackground [80]"/><v:shadow color="none [81]" obscured="t"/><v:path o:connecttype="none"/>` +
     `<v:textbox style='mso-direction-alt:auto'><div style='text-align:left'></div></v:textbox>` +
     `<x:ClientData ObjectType="Note"><x:MoveWithCells/><x:SizeWithCells/>` +
-    `<x:Anchor>${c.coluna}, 15, ${c.linha - 1}, 2, ${c.coluna + 4}, 15, ${c.linha - 1 + altura}, 4</x:Anchor>` +
-    `<x:AutoFill>False</x:AutoFill><x:Row>${c.linha - 1}</x:Row><x:Column>${c.coluna - 1}</x:Column></x:ClientData></v:shape>`
+    `<x:Anchor>${comentario.coluna}, 15, ${comentario.linha - 1}, 2, ${comentario.coluna + 4}, 15, ${comentario.linha - 1 + altura}, 4</x:Anchor>` +
+    `<x:AutoFill>False</x:AutoFill><x:Row>${comentario.linha - 1}</x:Row><x:Column>${comentario.coluna - 1}</x:Column></x:ClientData></v:shape>`
   );
 }
 
@@ -387,7 +395,7 @@ export function acrescentarComentarios(xml: string, novos: readonly Comentario[]
     ...(/<authors>([\s\S]*?)<\/authors>/.exec(xml)?.[1] ?? "").matchAll(
       /<author>([\s\S]*?)<\/author>/g,
     ),
-  ].map((m) => desescaparXml(m[1]));
+  ].map((encontrado) => desescaparXml(encontrado[1]));
   let autor = autores.indexOf(AUTOR_COMENTARIO);
   let out = xml;
   if (autor < 0) {
@@ -396,7 +404,7 @@ export function acrescentarComentarios(xml: string, novos: readonly Comentario[]
       ? out.replace("<authors/>", `<authors><author>${AUTOR_COMENTARIO}</author></authors>`)
       : out.replace("</authors>", `<author>${AUTOR_COMENTARIO}</author></authors>`);
   }
-  const lista = novos.map((c) => comentarioXml(c, autor)).join("");
+  const lista = novos.map((comentario) => comentarioXml(comentario, autor)).join("");
   return /<commentList\/>/.test(out)
     ? out.replace("<commentList/>", `<commentList>${lista}</commentList>`)
     : out.replace("</commentList>", `${lista}</commentList>`);
@@ -406,7 +414,7 @@ export function comentariosNovos(novos: readonly Comentario[]): string {
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
     `<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>${AUTOR_COMENTARIO}</author></authors>` +
-    `<commentList>${novos.map((c) => comentarioXml(c, 0)).join("")}</commentList></comments>`
+    `<commentList>${novos.map((comentario) => comentarioXml(comentario, 0)).join("")}</commentList></comments>`
   );
 }
 
@@ -417,8 +425,12 @@ export function comentariosNovos(novos: readonly Comentario[]): string {
  */
 export function blocosVml(maiorId: number, menorId = 1024): string {
   const out: number[] = [];
-  for (let b = Math.max(1, Math.floor(menorId / 1024)); b <= Math.floor(maiorId / 1024); b++)
-    out.push(b);
+  for (
+    let bloco = Math.max(1, Math.floor(menorId / 1024));
+    bloco <= Math.floor(maiorId / 1024);
+    bloco++
+  )
+    out.push(bloco);
   return out.join(",");
 }
 
@@ -429,7 +441,7 @@ export function acrescentarVml(
   primeiroId: number,
 ): string {
   if (!novos.length) return xml;
-  const formas = novos.map((c, i) => formaVml(c, primeiroId + i)).join("");
+  const formas = novos.map((comentario, i) => formaVml(comentario, primeiroId + i)).join("");
   const comTipo = /_x0000_t202/.test(xml) ? formas : SHAPETYPE + formas;
   const fim = xml.lastIndexOf("</xml>");
   const out = fim < 0 ? xml + comTipo : xml.slice(0, fim) + comTipo + xml.slice(fim);
@@ -444,7 +456,7 @@ export function vmlNovo(novos: readonly Comentario[], primeiroId: number): strin
     `<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">` +
     `<o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="${blocosVml(primeiroId + novos.length - 1)}"/></o:shapelayout>` +
     SHAPETYPE +
-    novos.map((c, i) => formaVml(c, primeiroId + i)).join("") +
+    novos.map((comentario, i) => formaVml(comentario, primeiroId + i)).join("") +
     `</xml>`
   );
 }
@@ -452,7 +464,8 @@ export function vmlNovo(novos: readonly Comentario[], primeiroId: number): strin
 /** O maior número de forma (`_x0000_s1025`) já usado num VML. */
 export function maiorIdVml(xml: string): number {
   let max = 0;
-  for (const m of xml.matchAll(/_x0000_s(\d+)/g)) max = Math.max(max, Number(m[1]));
+  for (const encontrado of xml.matchAll(/_x0000_s(\d+)/g))
+    max = Math.max(max, Number(encontrado[1]));
   return max;
 }
 
@@ -485,16 +498,16 @@ export function abaXml(
 ): string {
   // `reduce`, não `Math.max(...)`: o spread passa um argumento por linha, e os
   // 167.850 pendentes da aba Correções estouraram a pilha do V8 (28/10/2026).
-  const ncol = linhas.reduce((n, l) => Math.max(n, l.length), 1);
+  const ncol = linhas.reduce((maior, linha) => Math.max(maior, linha.length), 1);
   const ultima = letraColuna(ncol);
   const views = opcoes.congelarLinhas
     ? `<sheetViews><sheetView workbookViewId="0"><pane ySplit="${opcoes.congelarLinhas}" topLeftCell="A${opcoes.congelarLinhas + 1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`
     : `<sheetViews><sheetView workbookViewId="0"/></sheetViews>`;
-  const cols = `<cols>${opcoes.larguras.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>`;
+  const cols = `<cols>${opcoes.larguras.map((largura, i) => `<col min="${i + 1}" max="${i + 1}" width="${largura}" customWidth="1"/>`).join("")}</cols>`;
   const dados = linhas
     .map(
-      (l, i) =>
-        `<row r="${i + 1}">${l.map((c, j) => celulaXml(`${letraColuna(j + 1)}${i + 1}`, c.s ?? 0, c.v)).join("")}</row>`,
+      (linha, i) =>
+        `<row r="${i + 1}">${linha.map((celula, j) => celulaXml(`${letraColuna(j + 1)}${i + 1}`, celula.s ?? 0, celula.v)).join("")}</row>`,
     )
     .join("");
   const filtro =

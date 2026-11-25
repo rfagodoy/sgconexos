@@ -70,8 +70,8 @@ export async function desfazerCargaInterrompida(importId: string): Promise<void>
         }
 
         registrar("aviso", "importacao.desfazer_automatico.inicio", { importId });
-        const t = Date.now();
-        const r = await desfazerImportacaoCompleta(importId);
+        const inicio = Date.now();
+        const resultado = await desfazerImportacaoCompleta(importId);
         await execute(
           `update conexos_audit
               set desfeito_em = sysdatetimeoffset(), desfeito_por = @p1, desfeito_por_nome = @p2
@@ -80,16 +80,16 @@ export async function desfazerCargaInterrompida(importId: string): Promise<void>
         );
         registrar("aviso", "importacao.desfazer_automatico.fim", {
           importId,
-          ms: Date.now() - t,
-          ...r,
+          ms: Date.now() - inicio,
+          ...resultado,
         });
         const { avisarImportacaoMudou } = await import("./import-servidor");
         await avisarImportacaoMudou();
       }),
     );
-  } catch (e) {
-    await registrarErro("Importação › desfazer automático", e, {
-      contexto: { importId, mensagem: mensagemDoErro(e) },
+  } catch (erro) {
+    await registrarErro("Importação › desfazer automático", erro, {
+      contexto: { importId, mensagem: mensagemDoErro(erro) },
     });
   }
 }
@@ -110,7 +110,7 @@ export function varrerCargasPresas(): void {
   ultimaVarredura = agora;
   varrendo = true;
   void varrer()
-    .catch((e) => registrar("aviso", "importacao.varredura_falhou", { mensagem: String(e) }))
+    .catch((erro) => registrar("aviso", "importacao.varredura_falhou", { mensagem: String(erro) }))
     .finally(() => {
       varrendo = false;
     });
@@ -129,10 +129,10 @@ async function varrer(): Promise<void> {
   );
   if (!presas.length) return;
   const { reconhecerInterrompida } = await import("./import-servidor");
-  for (const p of presas) {
+  for (const presa of presas) {
     // APLICANDO que ainda roda neste processo continua APLICANDO e fica.
-    if ((await reconhecerInterrompida(p.id, p.status)) !== "ERRO_APLICACAO") continue;
+    if ((await reconhecerInterrompida(presa.id, presa.status)) !== "ERRO_APLICACAO") continue;
     // Uma de cada vez: cada desfazer termina com um recálculo da base inteira.
-    await desfazerCargaInterrompida(p.id);
+    await desfazerCargaInterrompida(presa.id);
   }
 }

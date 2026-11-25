@@ -75,7 +75,7 @@ function conexo(
   };
 }
 
-const chave = (e: ConexoParaConferir) => analisarConexo(e).motivo?.chave ?? "(bate)";
+const chave = (caso: ConexoParaConferir) => analisarConexo(caso).motivo?.chave ?? "(bate)";
 
 console.log("\nComparação como o Excel mostra (15 dígitos)");
 diga(
@@ -128,17 +128,17 @@ diga(chave(conexo({}, {})) === "(bate)", "mesmos insumos: nada a explicar");
 
 console.log("\nUm insumo explica (análise de 12/10)");
 {
-  const e = conexo({ variacao: null }, {});
-  const r = analisarConexo(e);
+  const caso = conexo({ variacao: null }, {});
+  const analise = analisarConexo(caso);
   diga(
-    r.motivo?.chave === "insumo:variacao:em_branco",
+    analise.motivo?.chave === "insumo:variacao:em_branco",
     "Variação em branco no sistema",
-    r.motivo?.chave,
+    analise.motivo?.chave,
   );
-  diga(r.difere.includes("dcPagos"), "e o D.C. Pagos difere", r.difere.join(","));
-  const ef = efeitoDoConexo(e, r.difere);
+  diga(analise.difere.includes("dcPagos"), "e o D.C. Pagos difere", analise.difere.join(","));
+  const ef = efeitoDoConexo(caso, analise.difere);
   diga((ef.dcPagos ?? 0) < 0, "com efeito negativo (o sistema fica com menos)", String(ef.dcPagos));
-  diga(ehCorrigivel(r.motivo!), "e oferece a planilha já corrigida");
+  diga(ehCorrigivel(analise.motivo!), "e oferece a planilha já corrigida");
 }
 diga(
   chave(conexo({ variacao: 2.32 }, {})) === "insumo:variacao:cem_vezes_maior",
@@ -162,14 +162,14 @@ diga(
     capitulosReexibidos: 1,
     percSobreReexibicaoParcial: 10,
   };
-  const e = conexo({ ...parcial, numeroCapitulos: 2 }, { ...parcial, numeroCapitulos: 2.2863 });
-  const r = analisarConexo(e);
+  const caso = conexo({ ...parcial, numeroCapitulos: 2 }, { ...parcial, numeroCapitulos: 2.2863 });
+  const analise = analisarConexo(caso);
   diga(
-    r.motivo?.chave === "insumo:numeroCapitulos:arredondado",
+    analise.motivo?.chave === "insumo:numeroCapitulos:arredondado",
     "capítulos arredondados (José do Egito)",
-    r.motivo?.chave,
+    analise.motivo?.chave,
   );
-  diga(!ehCorrigivel(r.motivo!), "capítulos são do produto: sem planilha corrigida");
+  diga(!ehCorrigivel(analise.motivo!), "capítulos são do produto: sem planilha corrigida");
 }
 
 console.log("\nDois insumos juntos");
@@ -182,85 +182,86 @@ diga(
 
 console.log("\nRegras que só o SharePoint tem (análise de 09/10)");
 {
-  const e = conexo(
+  const caso = conexo(
     {},
     {},
-    (c) => {
-      c.dcPagos = 0;
-      c.dcEmAberto = 0;
+    (calculados) => {
+      calculados.dcPagos = 0;
+      calculados.dcEmAberto = 0;
     },
     "Bloqueado – Pagamento não compensado",
   );
-  diga(chave(e) === "regra:nao_compensado", "Pagamento não compensado", chave(e));
-  const t = descreverMotivo(analisarConexo(e).motivo!, 155);
+  diga(chave(caso) === "regra:nao_compensado", "Pagamento não compensado", chave(caso));
+  const descricao = descreverMotivo(analisarConexo(caso).motivo!, 155);
   diga(
-    t.titulo === "Pagamento não compensado" && t.explicacao.startsWith("155 conexos"),
+    descricao.titulo === "Pagamento não compensado" &&
+      descricao.explicacao.startsWith("155 conexos"),
     "com nome de negócio",
-    t.titulo,
+    descricao.titulo,
   );
 }
 {
-  const e = conexo(
+  const caso = conexo(
     {},
     {},
-    (c) => {
+    (calculados) => {
       const aberto = calc({ ...BASE, situacaoNome: "Em aberto" });
-      Object.assign(c, aberto);
+      Object.assign(calculados, aberto);
     },
     "Em aberto – Repasse previsto para 30/09/2026",
   );
-  diga(chave(e) === "regra:repasse_previsto", "Pago com repasse ainda previsto", chave(e));
+  diga(chave(caso) === "regra:repasse_previsto", "Pago com repasse ainda previsto", chave(caso));
 }
 
 console.log("\nO que só os dados reais de 09/10 mostraram");
 {
   // O sistema guarda a Variação com 10 casas; o SharePoint, com todas.
-  const e = conexo({ variacao: 0.0231966667 }, { variacao: 0.0231966666666668 });
-  const r = analisarConexo(e);
+  const caso = conexo({ variacao: 0.0231966667 }, { variacao: 0.0231966666666668 });
+  const analise = analisarConexo(caso);
   diga(
-    !r.motivo || r.motivo.chave === "insumo:variacao:mais_casas",
+    !analise.motivo || analise.motivo.chave === "insumo:variacao:mais_casas",
     "Variação com mais casas no SharePoint vira 'mais casas' (ou bate)",
-    r.motivo?.chave,
+    analise.motivo?.chave,
   );
-  if (r.motivo)
+  if (analise.motivo)
     diga(
-      r.motivo.onde === "precisao" && !ehCorrigivel(r.motivo),
+      analise.motivo.onde === "precisao" && !ehCorrigivel(analise.motivo),
       "como precisão, sem nada a corrigir",
     );
 }
 {
   // O ruído de precisão não pode esconder a regra: "Ñ compensado", com Ñ.
-  const e = conexo(
+  const caso = conexo(
     { variacao: 0.0231966667 },
     { variacao: 0.0231966666666668 },
-    (c) => {
-      c.dcPagos = 0;
-      c.dcEmAberto = 0;
+    (calculados) => {
+      calculados.dcPagos = 0;
+      calculados.dcEmAberto = 0;
     },
     "Bloqueado - Pagamento Ñ compensado",
   );
   diga(
-    chave(e) === "regra:nao_compensado",
+    chave(caso) === "regra:nao_compensado",
     "'Pagamento Ñ compensado' + ruído da Variação",
-    chave(e),
+    chave(caso),
   );
 }
 {
   // A obra escrita de outro jeito não pode atrapalhar a regra nem a combinação.
-  const e = conexo(
+  const caso = conexo(
     { obra: "José do Egito – O Filme" },
     { obra: "José do Egito - O Filme" },
-    (c) =>
+    (calculados) =>
       Object.assign(
-        c,
+        calculados,
         calc({ ...BASE, obra: "José do Egito – O Filme", situacaoNome: "Em aberto" }),
       ),
     "Em aberto - Repasse previsto para 30/09/2026",
   );
   diga(
-    chave(e) === "regra:repasse_previsto",
+    chave(caso) === "regra:repasse_previsto",
     "travessão × hífen na obra não atrapalha a regra",
-    chave(e),
+    chave(caso),
   );
   const parcial = {
     origemDespesaNome: "Reexibição Parcial - Obra",
@@ -279,7 +280,9 @@ console.log("\nO que só os dados reais de 09/10 mostraram");
 
 console.log("\nNada explica");
 diga(
-  chave(conexo({}, {}, (c) => (c.dcOriginal = Number(c.dcOriginal) + 1))) === "nao_explicado",
+  chave(
+    conexo({}, {}, (calculados) => (calculados.dcOriginal = Number(calculados.dcOriginal) + 1)),
+  ) === "nao_explicado",
   "diferença sem insumo diferente vira 'não explicado'",
 );
 
@@ -295,10 +298,10 @@ console.log("\nOs efeitos somam a diferença total");
   ];
   let total = 0;
   let porMotivo = 0;
-  for (const e of casos) {
-    const r = analisarConexo(e);
-    total += Number(e.sistema.calc.dcPagos) - Number(e.sharepoint.calc.dcPagos);
-    porMotivo += efeitoDoConexo(e, r.difere).dcPagos ?? 0;
+  for (const caso of casos) {
+    const analise = analisarConexo(caso);
+    total += Number(caso.sistema.calc.dcPagos) - Number(caso.sharepoint.calc.dcPagos);
+    porMotivo += efeitoDoConexo(caso, analise.difere).dcPagos ?? 0;
   }
   diga(
     Math.abs(total - porMotivo) < 1e-9,
@@ -358,19 +361,25 @@ console.log("\nReconhecimento das colunas (cabeçalho real do SharePoint)");
     "Capitulos Reexibidos",
     "ID",
   ];
-  const r = reconhecerColunas(CAB);
-  diga(r.faltando.length === 0, "todas as colunas reconhecidas", r.faltando.join(", "));
+  const reconhecidas = reconhecerColunas(CAB);
   diga(
-    r.indices.id === 1,
+    reconhecidas.faltando.length === 0,
+    "todas as colunas reconhecidas",
+    reconhecidas.faltando.join(", "),
+  );
+  diga(
+    reconhecidas.indices.id === 1,
     "o ID é o ID_ (coluna B), não o ID repetido do fim",
-    String(r.indices.id),
+    String(reconhecidas.indices.id),
   );
   diga(
-    r.indices.obra === 4,
+    reconhecidas.indices.obra === 4,
     "a Obra é a coluna Produto, como na Origem Unificada",
-    String(r.indices.obra),
+    String(reconhecidas.indices.obra),
   );
-  const semPagos = CAB.map((h) => (h === "D.C. PAGOS" ? "Valor DC pago" : h));
+  const semPagos = CAB.map((cabecalho) =>
+    cabecalho === "D.C. PAGOS" ? "Valor DC pago" : cabecalho,
+  );
   const r2 = reconhecerColunas(semPagos);
   diga(r2.faltando.includes("dcPagos"), "cabeçalho renomeado fica em 'faltando'");
   const r3 = reconhecerColunas(semPagos, { dcPagos: "Valor DC pago" });

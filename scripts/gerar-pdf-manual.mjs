@@ -28,9 +28,9 @@ const md = readFileSync(join(raiz, mdPath), "utf8");
 const logo = readFileSync(join(raiz, "public", "logo-conexus-branco.png")).toString("base64");
 
 // ── Conversão Markdown → HTML (subconjunto usado no manual) ──────────────────
-const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const inline = (s) =>
-  esc(s)
+const esc = (texto) => texto.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const inline = (texto) =>
+  esc(texto)
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/`([^`]+)`/g, "<code>$1</code>");
 
@@ -38,17 +38,17 @@ function converter(texto) {
   const linhas = texto.split("\n");
   const out = [];
   let i = 0;
-  const fecharLista = (t) => {
-    if (t) out.push(`</${t}>`);
+  const fecharLista = (tag) => {
+    if (tag) out.push(`</${tag}>`);
     return null;
   };
   let lista = null;
 
   while (i < linhas.length) {
-    const l = linhas[i];
+    const linhaAtual = linhas[i];
 
     // Bloco de código cercado por ```
-    if (l.trim().startsWith("```")) {
+    if (linhaAtual.trim().startsWith("```")) {
       lista = fecharLista(lista);
       i++;
       const codigo = [];
@@ -62,27 +62,27 @@ function converter(texto) {
     }
 
     // Tabela (bloco de linhas iniciando com |)
-    if (l.trim().startsWith("|")) {
+    if (linhaAtual.trim().startsWith("|")) {
       lista = fecharLista(lista);
       const bloco = [];
       while (i < linhas.length && linhas[i].trim().startsWith("|")) {
         bloco.push(linhas[i]);
         i++;
       }
-      const linha = (s) =>
-        s
+      const linha = (textoLinha) =>
+        textoLinha
           .trim()
           .replace(/^\||\|$/g, "")
           .split("|")
-          .map((c) => c.trim());
+          .map((celula) => celula.trim());
       const head = linha(bloco[0]);
       const corpo = bloco.slice(2); // pula o separador |---|
       out.push("<table><thead><tr>");
-      for (const c of head) out.push(`<th>${inline(c)}</th>`);
+      for (const celula of head) out.push(`<th>${inline(celula)}</th>`);
       out.push("</tr></thead><tbody>");
-      for (const r of corpo) {
+      for (const linhaCorpo of corpo) {
         out.push("<tr>");
-        for (const c of linha(r)) out.push(`<td>${inline(c)}</td>`);
+        for (const celula of linha(linhaCorpo)) out.push(`<td>${inline(celula)}</td>`);
         out.push("</tr>");
       }
       out.push("</tbody></table>");
@@ -90,16 +90,16 @@ function converter(texto) {
     }
 
     // Cabeçalhos
-    const h = l.match(/^(#{1,4})\s+(.*)$/);
-    if (h) {
+    const titulo = linhaAtual.match(/^(#{1,4})\s+(.*)$/);
+    if (titulo) {
       lista = fecharLista(lista);
-      out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`);
+      out.push(`<h${titulo[1].length}>${inline(titulo[2])}</h${titulo[1].length}>`);
       i++;
       continue;
     }
 
     // Regra horizontal
-    if (/^---+\s*$/.test(l)) {
+    if (/^---+\s*$/.test(linhaAtual)) {
       lista = fecharLista(lista);
       out.push("<hr/>");
       i++;
@@ -107,17 +107,17 @@ function converter(texto) {
     }
 
     // Citação
-    if (l.trim().startsWith(">")) {
+    if (linhaAtual.trim().startsWith(">")) {
       lista = fecharLista(lista);
-      out.push(`<blockquote>${inline(l.replace(/^\s*>\s?/, ""))}</blockquote>`);
+      out.push(`<blockquote>${inline(linhaAtual.replace(/^\s*>\s?/, ""))}</blockquote>`);
       i++;
       continue;
     }
 
     // Itens de lista (- , - [ ] , 1. )
-    const li = l.match(/^\s*(?:[-*]|\d+\.)\s+(.*)$/);
+    const li = linhaAtual.match(/^\s*(?:[-*]|\d+\.)\s+(.*)$/);
     if (li) {
-      const ordenada = /^\s*\d+\./.test(l);
+      const ordenada = /^\s*\d+\./.test(linhaAtual);
       const tipo = ordenada ? "ol" : "ul";
       if (lista !== tipo) {
         lista = fecharLista(lista);
@@ -132,13 +132,13 @@ function converter(texto) {
     }
 
     // Linha em branco / parágrafo
-    if (l.trim() === "") {
+    if (linhaAtual.trim() === "") {
       lista = fecharLista(lista);
       i++;
       continue;
     }
     lista = fecharLista(lista);
-    out.push(`<p>${inline(l)}</p>`);
+    out.push(`<p>${inline(linhaAtual)}</p>`);
     i++;
   }
   fecharLista(lista);

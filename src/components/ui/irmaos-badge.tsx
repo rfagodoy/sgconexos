@@ -27,13 +27,13 @@ export function IrmaosBadge<T extends { id: string }>({
   descrever: (t: T) => string;
 }) {
   if (!irmaos) return null;
-  const pos = irmaos.findIndex((t) => t.id === atual.id) + 1;
+  const pos = irmaos.findIndex((irmao) => irmao.id === atual.id) + 1;
   return (
     <Popover>
       <PopoverTrigger asChild>
         <button
           type="button"
-          onClick={(e) => e.stopPropagation()}
+          onClick={(evento) => evento.stopPropagation()}
           className="ml-1.5 inline-flex shrink-0 items-center rounded-full bg-sky-100 px-1.5 py-0 font-sans text-[10.5px] font-semibold tabular-nums text-sky-800 hover:bg-sky-200 dark:bg-sky-950/60 dark:text-sky-300"
           title={`Há ${irmaos.length} cadastros com este nome`}
           data-irmaos={irmaos.length}
@@ -41,20 +41,20 @@ export function IrmaosBadge<T extends { id: string }>({
           {pos} de {irmaos.length}
         </button>
       </PopoverTrigger>
-      <PopoverContent className="w-80 p-3" onClick={(e) => e.stopPropagation()}>
+      <PopoverContent className="w-80 p-3" onClick={(evento) => evento.stopPropagation()}>
         <p className="mb-2 text-xs text-muted-foreground">
           {irmaos.length} cadastros com este nome. A importação cria {singular} separad
           {singular === "obra" ? "a" : "o"} quando as linhas da planilha trazem valores diferentes.
         </p>
         <ul className="space-y-1">
-          {irmaos.map((t, i) => (
-            <li key={t.id} className="flex gap-2 text-xs">
+          {irmaos.map((irmao, i) => (
+            <li key={irmao.id} className="flex gap-2 text-xs">
               <span className="w-5 shrink-0 tabular-nums text-muted-foreground">{i + 1}</span>
-              {t.id === atual.id ? (
-                <span className="font-semibold">{descrever(t)} (este)</span>
+              {irmao.id === atual.id ? (
+                <span className="font-semibold">{descrever(irmao)} (este)</span>
               ) : (
-                <Link to={rota} params={{ id: t.id }} className="hover:underline">
-                  {descrever(t)}
+                <Link to={rota} params={{ id: irmao.id }} className="hover:underline">
+                  {descrever(irmao)}
                 </Link>
               )}
             </li>

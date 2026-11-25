@@ -16,10 +16,10 @@ import { COLUNA_DO_CAMPO, type Campo } from "@/lib/conexos/conferencia/colunas";
 const NAO_ESTA = "";
 
 function letra(i: number): string {
-  let s = "";
-  for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26))
-    s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
-  return s;
+  let letras = "";
+  for (let resto = i + 1; resto > 0; resto = Math.floor((resto - 1) / 26))
+    letras = String.fromCharCode(65 + ((resto - 1) % 26)) + letras;
+  return letras;
 }
 
 export function PerguntaColunas({
@@ -31,34 +31,39 @@ export function PerguntaColunas({
   onRespondido: () => void;
   onCancelado: () => void;
 }) {
-  const p = conferencia.colunasPendentes!;
+  const pendentes = conferencia.colunasPendentes!;
   const opcoes = useMemo(
     () =>
-      p.cabecalho
-        .map((h, i) => ({ h, i, ex: (p.exemplos[i] ?? []).join(" · ") }))
-        .filter((o) => o.h),
-    [p],
+      pendentes.cabecalho
+        .map((titulo, i) => ({ h: titulo, i, ex: (pendentes.exemplos[i] ?? []).join(" · ") }))
+        .filter((opcao) => opcao.h),
+    [pendentes],
   );
   const [escolhas, setEscolhas] = useState<Record<string, string>>({});
   const [enviando, setEnviando] = useState(false);
 
-  const obrigatorio = (c: Campo) => c === "id" || c === "origemDespesaNome";
-  const faltaObrigatorio = p.faltando.some((c) => obrigatorio(c) && !escolhas[c]);
+  const obrigatorio = (campo: Campo) => campo === "id" || campo === "origemDespesaNome";
+  const faltaObrigatorio = pendentes.faltando.some(
+    (campo) => obrigatorio(campo) && !escolhas[campo],
+  );
 
   const continuar = async () => {
     setEnviando(true);
     try {
       const { responderColunas } = await import("@/lib/conexos/conferencia/acoes");
-      const r = await responderColunas({
+      const resposta = await responderColunas({
         data: {
           id: conferencia.id,
-          escolhas: Object.fromEntries(p.faltando.map((c) => [c, escolhas[c] || null])),
+          escolhas: Object.fromEntries(
+            pendentes.faltando.map((campo) => [campo, escolhas[campo] || null]),
+          ),
         },
       });
-      if (!r.ok) toast.error("Esta conferência já seguiu adiante. Abra-a de novo no histórico.");
+      if (!resposta.ok)
+        toast.error("Esta conferência já seguiu adiante. Abra-a de novo no histórico.");
       onRespondido();
-    } catch (e) {
-      toast.error(`Não foi possível continuar: ${(e as Error).message}`);
+    } catch (erro) {
+      toast.error(`Não foi possível continuar: ${(erro as Error).message}`);
       setEnviando(false);
     }
   };
@@ -74,9 +79,9 @@ export function PerguntaColunas({
       <div className="grid gap-2 rounded-xl border border-amber-300/70 bg-amber-50/60 p-2.5 dark:border-amber-500/30 dark:bg-amber-950/20">
         <p className="flex items-center gap-2 font-semibold">
           <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-          {p.faltando.length === 1
-            ? `Não encontramos a coluna “${COLUNA_DO_CAMPO.get(p.faltando[0])?.rotulo}” na sua planilha`
-            : `Não encontramos ${p.faltando.length} colunas na sua planilha`}
+          {pendentes.faltando.length === 1
+            ? `Não encontramos a coluna “${COLUNA_DO_CAMPO.get(pendentes.faltando[0])?.rotulo}” na sua planilha`
+            : `Não encontramos ${pendentes.faltando.length} colunas na sua planilha`}
         </p>
         <p className="text-sm text-muted-foreground">
           Talvez elas tenham outro nome no SharePoint. Escolha qual coluna da planilha é cada uma. O
@@ -85,27 +90,33 @@ export function PerguntaColunas({
       </div>
 
       <div className="grid gap-3">
-        {p.faltando.map((c) => (
+        {pendentes.faltando.map((campo) => (
           <label
-            key={c}
+            key={campo}
             className="grid gap-1 text-sm sm:grid-cols-[14rem_1fr] sm:items-center sm:gap-3"
           >
             <span className="font-medium">
-              {COLUNA_DO_CAMPO.get(c)?.rotulo ?? c}
-              {obrigatorio(c) && <span className="ml-1 text-xs text-destructive">obrigatória</span>}
+              {COLUNA_DO_CAMPO.get(campo)?.rotulo ?? campo}
+              {obrigatorio(campo) && (
+                <span className="ml-1 text-xs text-destructive">obrigatória</span>
+              )}
             </span>
             <select
-              value={escolhas[c] ?? NAO_ESTA}
-              onChange={(e) => setEscolhas((s) => ({ ...s, [c]: e.target.value }))}
+              value={escolhas[campo] ?? NAO_ESTA}
+              onChange={(evento) =>
+                setEscolhas((anteriores) => ({ ...anteriores, [campo]: evento.target.value }))
+              }
               className="h-9 min-w-0 rounded-lg border bg-card px-2.5 text-sm"
             >
               <option value={NAO_ESTA}>
-                {obrigatorio(c) ? "Escolha a coluna…" : "Não está na planilha (conferir sem ela)"}
+                {obrigatorio(campo)
+                  ? "Escolha a coluna…"
+                  : "Não está na planilha (conferir sem ela)"}
               </option>
-              {opcoes.map((o) => (
-                <option key={o.i} value={o.h}>
-                  {letra(o.i)} · {o.h}
-                  {o.ex ? ` — ${o.ex}` : ""}
+              {opcoes.map((opcao) => (
+                <option key={opcao.i} value={opcao.h}>
+                  {letra(opcao.i)} · {opcao.h}
+                  {opcao.ex ? ` — ${opcao.ex}` : ""}
                 </option>
               ))}
             </select>

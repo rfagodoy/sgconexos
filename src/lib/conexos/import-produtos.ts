@@ -74,7 +74,8 @@ const COLS_REEX: BulkColumn[] = [
   { name: "observacoes", type: "nvarcharmax" },
 ];
 
-const dataISO = (s?: string): string | undefined => parseDateISO((s ?? "").trim()) ?? undefined;
+const dataISO = (texto?: string): string | undefined =>
+  parseDateISO((texto ?? "").trim()) ?? undefined;
 
 export interface ResultadoProdutos {
   criados: number;
@@ -93,7 +94,7 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
         `select chave, valor from conexos_import_mapa where import_id = @p0 and tipo = 'tipoObra'`,
         [importId],
       )
-    ).map((l) => [l.chave, l.valor] as const),
+    ).map((linha) => [linha.chave, linha.valor] as const),
   );
   const mapaOrcamento = new Map(
     (
@@ -101,7 +102,7 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
         `select chave, valor from conexos_import_mapa where import_id = @p0 and tipo = 'orcamento'`,
         [importId],
       )
-    ).map((l) => [l.chave, l.valor] as const),
+    ).map((linha) => [linha.chave, linha.valor] as const),
   );
 
   // ── Produtos: uma obra por COMBINAÇÃO de valores ──────────────────────────
@@ -115,20 +116,20 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
   // poucas mesmo em 200 mil linhas —, e a decisão roda aqui, sobre elas, na
   // ordem da primeira linha de cada uma.
   const existentes = new Map<string, Variante<string>[]>();
-  for (const e of await existentesDe(importId, PRODUTO)) {
-    const lista = existentes.get(e.chave) ?? [];
-    lista.push({ campos: e.campos, existente: true, dado: e.id });
-    existentes.set(e.chave, lista);
+  for (const existente of await existentesDe(importId, PRODUTO)) {
+    const lista = existentes.get(existente.chave) ?? [];
+    lista.push({ campos: existente.campos, existente: true, dado: existente.id });
+    existentes.set(existente.chave, lista);
   }
 
   const combinacoes = await query<
     Record<string, string | null> & { k: string; nome: string; hh: string }
   >(
     `select v.k, min(v.nome) as nome, v.hh, ${PRODUTO.campos
-      .map((f) => `min(v.[${f.id}]) as [${f.id}]`)
+      .map((campo) => `min(v.[${campo.id}]) as [${campo.id}]`)
       .join(", ")}, min(v.linha) as primeira
        from (select ${sqlDaChave(PRODUTO)} as k, ${sqlDoNome(PRODUTO)} as nome, l.linha,
-                    ${PRODUTO.campos.map((f) => `${sqlDoCampo(f)} as [${f.id}]`).join(", ")},
+                    ${PRODUTO.campos.map((campo) => `${sqlDoCampo(campo)} as [${campo.id}]`).join(", ")},
                     ${sqlDaAssinatura(PRODUTO)} as hh
                from ${FROM_LINHAS}
               where l.import_id = @p0 and ${SQL_LINHA_DE_INCLUSAO}) v
@@ -144,28 +145,28 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
     const variantes = existentes.get(cb.k) ?? [];
     existentes.set(cb.k, variantes);
     const campos = camposDaLinha(PRODUTO, cb as Record<string, string>);
-    let v = varianteDaLinha(variantes, campos);
-    if (!v) {
-      v = { campos: { ...campos }, existente: false, dado: novoId("pr") };
-      variantes.push(v);
-      novos.push({ id: v.dado, titulo: (cb.nome ?? "").trim(), campos: v.campos });
+    let variante = varianteDaLinha(variantes, campos);
+    if (!variante) {
+      variante = { campos: { ...campos }, existente: false, dado: novoId("pr") };
+      variantes.push(variante);
+      novos.push({ id: variante.dado, titulo: (cb.nome ?? "").trim(), campos: variante.campos });
     }
-    produtoPorAssinatura.push([cb.hh, v.dado]);
+    produtoPorAssinatura.push([cb.hh, variante.dado]);
   }
 
   // Os campos da obra saem da VARIANTE, já completada por todas as linhas dela
   // — não de uma linha só.
-  const linhasProduto: unknown[][] = novos.map(({ id, titulo, campos: c }) => [
+  const linhasProduto: unknown[][] = novos.map(({ id, titulo, campos: camposDoNovo }) => [
     id,
     // Tipo de obra é OPCIONAL: sem ele o produto nasce sem tipo (NULL).
-    (c.tipoObra ? mapaTipoObra.get(c.tipoObra) : undefined) ?? null,
+    (camposDoNovo.tipoObra ? mapaTipoObra.get(camposDoNovo.tipoObra) : undefined) ?? null,
     titulo,
     // Texto EXATO para o DECIMAL(28,10) (migração 024: capítulos fracionados).
-    c.numeroCapitulos ?? "0",
-    c.dataInicioGravacao ?? "",
-    c.dataFimGravacao ?? "",
-    c.dataInicioExibicao ?? "",
-    c.dataFimExibicao ?? "",
+    camposDoNovo.numeroCapitulos ?? "0",
+    camposDoNovo.dataInicioGravacao ?? "",
+    camposDoNovo.dataFimGravacao ?? "",
+    camposDoNovo.dataInicioExibicao ?? "",
+    camposDoNovo.dataFimExibicao ?? "",
     "ATIVO",
     agora,
     agora,
@@ -179,7 +180,7 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
   await gravarMapa(
     importId,
     "produtoNovo",
-    novos.map((p) => [p.id, p.id] as [string, string]),
+    novos.map((produto) => [produto.id, produto.id] as [string, string]),
   );
   const linhasComProduto = await execute(
     `update l set l.r_produto_id = m.valor
@@ -201,7 +202,7 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
   // eles — sem data da reexibição, ordem, data base,
   // orçamento e observações, que a grade lê daí. Na obra existente, o registro
   // igual que já estiver lá é reaproveitado; o diferente é criado.
-  const produtosNovos = new Set(novos.map((p) => p.id));
+  const produtosNovos = new Set(novos.map((produto) => produto.id));
   const elenco: unknown[][] = [];
   const lics: unknown[][] = [];
   const reexs: unknown[][] = [];
@@ -219,7 +220,7 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
   for (let i = 0; i < obrasExistentes.length; i += 1_000) {
     const ids = obrasExistentes.slice(i, i + 1_000);
     const marcadores = ids.map((_, j) => `@p${j}`).join(", ");
-    for (const r of await query<{
+    for (const licenciamento of await query<{
       id: string;
       produto_id: string;
       contrato_id: string | null;
@@ -232,10 +233,10 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
          from licenciamentos where produto_id in (${marcadores}) order by id`,
       ids,
     )) {
-      const chave = `${r.produto_id}|${[r.contrato_id, r.orcamento_id, r.ordem, r.data_base, r.observacoes].map((x) => x ?? "").join("|")}`;
-      if (!licPorChave.has(chave)) licPorChave.set(chave, r.id);
+      const chave = `${licenciamento.produto_id}|${[licenciamento.contrato_id, licenciamento.orcamento_id, licenciamento.ordem, licenciamento.data_base, licenciamento.observacoes].map((parte) => parte ?? "").join("|")}`;
+      if (!licPorChave.has(chave)) licPorChave.set(chave, licenciamento.id);
     }
-    for (const r of await query<{
+    for (const reexibicao of await query<{
       id: string;
       produto_id: string;
       data: string;
@@ -248,8 +249,8 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
          from reexibicoes where produto_id in (${marcadores}) order by id`,
       ids,
     )) {
-      const chave = `${r.produto_id}|${[r.data, r.ordem, r.orcamento_id, r.data_base, r.observacoes ?? ""].map((x) => x ?? "").join("|")}`;
-      if (!reexPorChave.has(chave)) reexPorChave.set(chave, r.id);
+      const chave = `${reexibicao.produto_id}|${[reexibicao.data, reexibicao.ordem, reexibicao.orcamento_id, reexibicao.data_base, reexibicao.observacoes ?? ""].map((parte) => parte ?? "").join("|")}`;
+      if (!reexPorChave.has(chave)) reexPorChave.set(chave, reexibicao.id);
     }
   }
 
@@ -283,24 +284,29 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
     if (!linhas.length) break;
     ultimaLinha = linhas[linhas.length - 1].linha;
 
-    for (const l of linhas) {
-      const c = JSON.parse(l.celulas) as Record<string, string>;
-      const produtoId = l.r_produto_id;
+    for (const linha of linhas) {
+      const celulas = JSON.parse(linha.celulas) as Record<string, string>;
+      const produtoId = linha.r_produto_id;
       if (!produtoId) continue;
 
       // Elenco: só obra nova; exige contrato de serviços, pessoa e função.
-      if (produtosNovos.has(produtoId) && l.r_contrato_sa_id && l.r_pessoa_id && l.r_funcao_id) {
+      if (
+        produtosNovos.has(produtoId) &&
+        linha.r_contrato_sa_id &&
+        linha.r_pessoa_id &&
+        linha.r_funcao_id
+      ) {
         const eid = novoId("el");
         elenco.push([
           eid,
           produtoId,
-          l.r_contrato_sa_id,
-          l.r_pessoa_id,
-          l.r_funcao_id,
-          c.papel ?? "",
+          linha.r_contrato_sa_id,
+          linha.r_pessoa_id,
+          linha.r_funcao_id,
+          celulas.papel ?? "",
           "[]",
         ]);
-        elencoPorLinha.push([String(l.linha), eid]);
+        elencoPorLinha.push([String(linha.linha), eid]);
       }
 
       // ── A ORIGEM DA LINHA DECIDE QUAL ENTIDADE É CRIADA ────────────────────
@@ -318,15 +324,18 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
       // licenciamento, linha de reexibição registra reexibição, nunca as duas.
       // Linha cuja origem não dá para decidir não registra nenhuma — ela já vira
       // pendência em `import-conexos.ts` e não gera conexo.
-      const origemLinha = origemBaseDeRotulo((l.origem_despesa ?? "").trim());
+      const origemLinha = origemBaseDeRotulo((linha.origem_despesa ?? "").trim());
 
       // Licenciamento — só em linha de VENDA.
-      const orcId = mapaOrcamento.get((c.orcamento ?? "").trim().toLowerCase());
-      const ordem = c.ordem || undefined;
-      const dataBase = c.dataBase ? dataISO(c.dataBase) : undefined;
-      const obs = c.observacoes || undefined;
-      if (origemLinha === "VENDA" && (l.contrato_venda_id || orcId || ordem || dataBase || obs)) {
-        const chave = `${produtoId}|${[l.contrato_venda_id, orcId, ordem, dataBase, obs].map((x) => x ?? "").join("|")}`;
+      const orcId = mapaOrcamento.get((celulas.orcamento ?? "").trim().toLowerCase());
+      const ordem = celulas.ordem || undefined;
+      const dataBase = celulas.dataBase ? dataISO(celulas.dataBase) : undefined;
+      const obs = celulas.observacoes || undefined;
+      if (
+        origemLinha === "VENDA" &&
+        (linha.contrato_venda_id || orcId || ordem || dataBase || obs)
+      ) {
+        const chave = `${produtoId}|${[linha.contrato_venda_id, orcId, ordem, dataBase, obs].map((parte) => parte ?? "").join("|")}`;
         let lid = licPorChave.get(chave);
         if (!lid) {
           lid = novoId("lc");
@@ -334,30 +343,30 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
           lics.push([
             lid,
             produtoId,
-            l.contrato_venda_id ?? null,
+            linha.contrato_venda_id ?? null,
             orcId ?? null,
             ordem ?? null,
             dataBase ?? null,
             obs ?? null,
           ]);
         }
-        licPorLinha.push([String(l.linha), lid]);
+        licPorLinha.push([String(linha.linha), lid]);
       }
 
       // Reexibição — só em linha de REEXIBICAO, e só com Data da reexibição
       // (a coluna `data` é NOT NULL: sem ela não há reexibição a registrar).
-      const rxData = c.dataReexibicao ? dataISO(c.dataReexibicao) : undefined;
+      const rxData = celulas.dataReexibicao ? dataISO(celulas.dataReexibicao) : undefined;
       if (origemLinha === "REEXIBICAO" && rxData) {
-        const rxOrc = mapaOrcamento.get((c.orcamento ?? "").trim().toLowerCase());
-        const rxOrdem = c.ordem || undefined;
-        const rxDataBase = c.dataBase ? dataISO(c.dataBase) : undefined;
+        const rxOrc = mapaOrcamento.get((celulas.orcamento ?? "").trim().toLowerCase());
+        const rxOrdem = celulas.ordem || undefined;
+        const rxDataBase = celulas.dataBase ? dataISO(celulas.dataBase) : undefined;
         // As observações entram na chave, como no licenciamento acima. Sem
         // elas, linhas da mesma reexibição com observações diferentes
         // dividiam um registro só e ficava a observação da PRIMEIRA — 219
         // conexos da carga do cliente mostravam a observação de outra pessoa.
         // Os Capítulos reexibidos SAÍRAM da chave na 1.3.0: são do conexo
         // (`import-conexos.ts`), e não desdobram mais a reexibição.
-        const chave = `${produtoId}|${[rxData, rxOrdem, rxOrc, rxDataBase, c.observacoes || ""].map((x) => x ?? "").join("|")}`;
+        const chave = `${produtoId}|${[rxData, rxOrdem, rxOrc, rxDataBase, celulas.observacoes || ""].map((parte) => parte ?? "").join("|")}`;
         let rid = reexPorChave.get(chave);
         if (!rid) {
           rid = novoId("rx");
@@ -371,10 +380,10 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
             rxDataBase ?? null,
             null,
             null,
-            c.observacoes || null,
+            celulas.observacoes || null,
           ]);
         }
-        reexPorLinha.push([String(l.linha), rid]);
+        reexPorLinha.push([String(linha.linha), rid]);
       }
     }
   }
@@ -394,12 +403,12 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
   await gravarMapa(
     importId,
     "licNovo",
-    lics.map((r) => [String(r[0]), String(r[0])] as [string, string]),
+    lics.map((linha) => [String(linha[0]), String(linha[0])] as [string, string]),
   );
   await gravarMapa(
     importId,
     "reexNovo",
-    reexs.map((r) => [String(r[0]), String(r[0])] as [string, string]),
+    reexs.map((linha) => [String(linha[0]), String(linha[0])] as [string, string]),
   );
 
   const porLinha = async (tipo: string, coluna: string) =>

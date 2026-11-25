@@ -6,9 +6,9 @@ import { ehDesistencia, respostaDeDesistencia } from "./requisicao";
 
 describe("requisição abandonada pelo navegador (1.4.26)", () => {
   it("reconhece o AbortError, como o Node o lança", () => {
-    const c = new AbortController();
-    c.abort();
-    expect(ehDesistencia(c.signal.reason)).toBe(true);
+    const controle = new AbortController();
+    controle.abort();
+    expect(ehDesistencia(controle.signal.reason)).toBe(true);
     expect(ehDesistencia(new DOMException("This operation was aborted", "AbortError"))).toBe(true);
   });
 
@@ -18,10 +18,10 @@ describe("requisição abandonada pelo navegador (1.4.26)", () => {
   });
 
   it("reconhece pela requisição já abortada, qualquer que seja o erro", () => {
-    const c = new AbortController();
-    const req = new Request("http://x/", { signal: c.signal });
+    const controle = new AbortController();
+    const req = new Request("http://x/", { signal: controle.signal });
     expect(ehDesistencia(new Error("socket hang up"), req)).toBe(false);
-    c.abort();
+    controle.abort();
     expect(ehDesistencia(new Error("socket hang up"), req)).toBe(true);
   });
 
@@ -37,8 +37,8 @@ describe("requisição abandonada pelo navegador (1.4.26)", () => {
   });
 
   it("a resposta é 499, sem corpo", async () => {
-    const r = respostaDeDesistencia();
-    expect(r.status).toBe(499);
-    expect(await r.text()).toBe("");
+    const resposta = respostaDeDesistencia();
+    expect(resposta.status).toBe(499);
+    expect(await resposta.text()).toBe("");
   });
 });

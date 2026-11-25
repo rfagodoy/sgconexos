@@ -55,8 +55,8 @@ describe("percentual ↔ fração, sem passar por float", () => {
     expect(multiplicarPor100("0.0232")).toBe("2.32");
   });
   it("ida e volta devolve o mesmo valor", () => {
-    for (const v of ["2.3197", "0.0001", "1908.5", "-12.75"])
-      expect(multiplicarPor100(dividirPor100(v))).toBe(v);
+    for (const valor of ["2.3197", "0.0001", "1908.5", "-12.75"])
+      expect(multiplicarPor100(dividirPor100(valor))).toBe(valor);
   });
 });
 

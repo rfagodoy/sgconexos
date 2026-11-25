@@ -56,120 +56,127 @@ await wb.xlsx.readFile(ARQ);
 const ws = wb.worksheets[0];
 const r1 = ws.getRow(1).values as unknown[];
 const r2 = ws.getRow(2).values as unknown[];
-const ids = (r1.includes("id") ? r1 : r2).map((v) => (typeof v === "string" ? v : ""));
-const rot = (r1.includes("id") ? r2 : r1).map((v) => (v == null ? "" : String(v)));
+const ids = (r1.includes("id") ? r1 : r2).map((valor) => (typeof valor === "string" ? valor : ""));
+const rot = (r1.includes("id") ? r2 : r1).map((valor) => (valor == null ? "" : String(valor)));
 const colunas = ids
   .map((id, i) => ({ id, i, rotulo: rot[i] }))
-  .filter((c) => c.id && c.id !== "id" && CONEXO_COLUMNS[c.id]);
+  .filter((coluna) => coluna.id && coluna.id !== "id" && CONEXO_COLUMNS[coluna.id]);
 console.log(`colunas comparáveis: ${colunas.length}`);
 
-const textoCelula = (v: unknown): string => {
-  if (v == null) return "";
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
-  if (typeof v === "number") return numeroDaPlanilhaParaTexto(v);
-  if (typeof v === "object") {
-    const o = v as Record<string, unknown>;
-    if ("result" in o) return textoCelula(o.result);
-    if ("richText" in o) return (o.richText as Array<{ text: string }>).map((r) => r.text).join("");
-    if ("text" in o) return String(o.text ?? "");
+const textoCelula = (valor: unknown): string => {
+  if (valor == null) return "";
+  if (valor instanceof Date) return valor.toISOString().slice(0, 10);
+  if (typeof valor === "number") return numeroDaPlanilhaParaTexto(valor);
+  if (typeof valor === "object") {
+    const objeto = valor as Record<string, unknown>;
+    if ("result" in objeto) return textoCelula(objeto.result);
+    if ("richText" in objeto)
+      return (objeto.richText as Array<{ text: string }>).map((trecho) => trecho.text).join("");
+    if ("text" in objeto) return String(objeto.text ?? "");
     return "";
   }
-  return String(v);
+  return String(valor);
 };
 const linhas: Array<{ n: number; id: string; cel: Record<string, string> }> = [];
-ws.eachRow((row, n) => {
-  if (n <= 2) return;
+ws.eachRow((row, numeroLinha) => {
+  if (numeroLinha <= 2) return;
   const id = textoCelula(row.getCell(ids.indexOf("id")).value).trim();
   if (!id) return;
   const cel: Record<string, string> = {};
-  for (const c of colunas) cel[c.id] = textoCelula(row.getCell(c.i).value).trim();
-  linhas.push({ n, id, cel });
+  for (const coluna of colunas) cel[coluna.id] = textoCelula(row.getCell(coluna.i).value).trim();
+  linhas.push({ n: numeroLinha, id, cel });
 });
 console.log(`linhas com ID: ${linhas.length}`);
 
 const sel = colunas
-  .map((c) => {
-    const t = CONEXO_COLUMNS[c.id].type;
-    const e = CONEXO_COLUMNS[c.id].expr;
+  .map((coluna) => {
+    const tipo = CONEXO_COLUMNS[coluna.id].type;
+    const expressao = CONEXO_COLUMNS[coluna.id].expr;
     const expr =
-      t === "money" || t === "number" || t === "percent"
-        ? `convert(varchar(50), ${e})`
-        : t === "date"
-          ? `convert(varchar(10), ${e}, 23)`
-          : e;
-    return `${expr} as [${c.id}]`;
+      tipo === "money" || tipo === "number" || tipo === "percent"
+        ? `convert(varchar(50), ${expressao})`
+        : tipo === "date"
+          ? `convert(varchar(10), ${expressao}, 23)`
+          : expressao;
+    return `${expr} as [${coluna.id}]`;
   })
   .join(", ");
-const applies = buildApplies(colunas.map((c) => c.id));
+const applies = buildApplies(colunas.map((coluna) => coluna.id));
 const banco = new Map<string, Record<string, unknown>>();
-const todosIds = linhas.map((l) => l.id);
+const todosIds = linhas.map((linha) => linha.id);
 for (let i = 0; i < todosIds.length; i += 500) {
   const bloco = todosIds.slice(i, i + 500);
   const rows = await query<Record<string, unknown>>(
-    `select c.id as [_id], ${sel} ${FROM}${applies} where c.id in (${bloco.map((_, k) => `@p${k}`).join(",")})`,
+    `select c.id as [_id], ${sel} ${FROM}${applies} where c.id in (${bloco.map((_, posicao) => `@p${posicao}`).join(",")})`,
     bloco,
   );
-  for (const r of rows) banco.set(String(r._id), r);
+  for (const registro of rows) banco.set(String(registro._id), registro);
 }
 console.log(`encontrados no banco: ${banco.size}\n`);
 
-const norm = (t: string, tipo: string, id = "", lado = "planilha"): string => {
-  if (!t) return "";
+const norm = (texto: string, tipo: string, id = "", lado = "planilha"): string => {
+  if (!texto) return "";
   if (id === "considerarFuncao") return "";
-  if (/Cpf$|Cnpj$/.test(id) && !/[1-9]/.test(t)) return "";
-  if (/Email$/.test(id)) t = t.replace(/mailto:/gi, "").trim();
+  if (/Cpf$|Cnpj$/.test(id) && !/[1-9]/.test(texto)) return "";
+  if (/Email$/.test(id)) texto = texto.replace(/mailto:/gi, "").trim();
   // Variação: a planilha traz o PERCENTUAL desde a 1.1.12 (até a 1.1.11, a
   // fração), e o banco é lido pela expressão da grade (× 100) — os dois lados
   // já estão em percentual.
   if (id === "variacao" && lado === "planilha") {
-    const d = decimalDaPlanilha(t);
-    if (d !== null) return arredondarDecimal(d, 8);
+    const decimal = decimalDaPlanilha(texto);
+    if (decimal !== null) return arredondarDecimal(decimal, 8);
   }
   if (id === "variacao") {
-    const d = decimalDoBanco(t);
-    if (d !== null) return arredondarDecimal(d, 8);
+    const decimal = decimalDoBanco(texto);
+    if (decimal !== null) return arredondarDecimal(decimal, 8);
   }
-  if (tipo === "date" && /^\d+(,\d+)?$/.test(t)) {
-    const iso = parseDateISO(t);
+  if (tipo === "date" && /^\d+(,\d+)?$/.test(texto)) {
+    const iso = parseDateISO(texto);
     if (iso) return iso;
   }
   if (tipo === "money" || tipo === "number" || tipo === "percent") {
-    const d = decimalDaPlanilha(t) ?? decimalDoBanco(t);
-    return d === null ? `?${t}` : arredondarDecimal(d, 10);
+    const decimal = decimalDaPlanilha(texto) ?? decimalDoBanco(texto);
+    return decimal === null ? `?${texto}` : arredondarDecimal(decimal, 10);
   }
   if (tipo === "date") {
-    const m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-    return m ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : t.slice(0, 10);
+    const partes = texto.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    return partes
+      ? `${partes[3]}-${partes[2].padStart(2, "0")}-${partes[1].padStart(2, "0")}`
+      : texto.slice(0, 10);
   }
-  return t.replace(/\s+/g, " ").trim().toLowerCase();
+  return texto.replace(/\s+/g, " ").trim().toLowerCase();
 };
 const difs = new Map<string, { n: number; ex: string[] }>();
 let semLinha = 0;
-for (const l of linhas) {
-  const b = banco.get(l.id);
-  if (!b) {
+for (const linha of linhas) {
+  const noBanco = banco.get(linha.id);
+  if (!noBanco) {
     semLinha++;
     continue;
   }
-  for (const c of colunas) {
-    const tipo = CONEXO_COLUMNS[c.id].type;
-    const p = norm(l.cel[c.id], tipo, c.id, "planilha");
-    if (!p) continue; // célula vazia não apaga — nada a comparar
-    const dbRaw = b[c.id];
-    const d = norm(dbRaw == null ? "" : String(dbRaw), tipo, c.id, "banco");
-    if (p !== d) {
-      const k = `${c.id} [${c.rotulo}]`;
-      const e = difs.get(k) ?? { n: 0, ex: [] };
-      e.n++;
-      if (e.ex.length < 4)
-        e.ex.push(`ID ${l.id} (linha ${l.n}): planilha=${l.cel[c.id]} tela=${dbRaw ?? "vazio"}`);
-      difs.set(k, e);
+  for (const coluna of colunas) {
+    const tipo = CONEXO_COLUMNS[coluna.id].type;
+    const naPlanilha = norm(linha.cel[coluna.id], tipo, coluna.id, "planilha");
+    if (!naPlanilha) continue; // célula vazia não apaga — nada a comparar
+    const dbRaw = noBanco[coluna.id];
+    const naTela = norm(dbRaw == null ? "" : String(dbRaw), tipo, coluna.id, "banco");
+    if (naPlanilha !== naTela) {
+      const chave = `${coluna.id} [${coluna.rotulo}]`;
+      const diferenca = difs.get(chave) ?? { n: 0, ex: [] };
+      diferenca.n++;
+      if (diferenca.ex.length < 4)
+        diferenca.ex.push(
+          `ID ${linha.id} (linha ${linha.n}): planilha=${linha.cel[coluna.id]} tela=${dbRaw ?? "vazio"}`,
+        );
+      difs.set(chave, diferenca);
     }
   }
 }
 console.log(`linhas sem conexo no banco: ${semLinha}`);
-for (const [k, e] of [...difs].sort((a, b) => b[1].n - a[1].n)) {
-  console.log(`\n${k}: ${e.n} diferença(s)`);
-  for (const x of e.ex) console.log(`   ${x}`);
+for (const [chave, diferenca] of [...difs].sort(
+  (colunaA, colunaB) => colunaB[1].n - colunaA[1].n,
+)) {
+  console.log(`\n${chave}: ${diferenca.n} diferença(s)`);
+  for (const exemplo of diferenca.ex) console.log(`   ${exemplo}`);
 }
 await (await getPool()).close();

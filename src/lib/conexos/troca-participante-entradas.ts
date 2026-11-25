@@ -88,7 +88,7 @@ export const trocarParticipanteSchema = z
     /** Conexos novos da obra, com a pessoa de antes, já nascem com a nova. */
     conexosFuturos: z.boolean(),
   })
-  .refine((d) => d.motivo !== "OUTRO" || !!d.descricao, {
+  .refine((entrada) => entrada.motivo !== "OUTRO" || !!entrada.descricao, {
     path: ["descricao"],
     message: "Descreva o motivo.",
   });

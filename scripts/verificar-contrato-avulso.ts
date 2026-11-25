@@ -94,15 +94,15 @@ async function planilha(): Promise<string> {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Conexos");
   ws.addRow(COLS.map(([id]) => id));
-  ws.addRow(COLS.map(([, r]) => r));
-  for (const l of LINHAS) ws.addRow(COLS.map(([id]) => l[id] ?? null));
+  ws.addRow(COLS.map(([, rotulo]) => rotulo));
+  for (const linha of LINHAS) ws.addRow(COLS.map(([id]) => linha[id] ?? null));
   const arquivo = join(tmpdir(), `carga-contrato-avulso-${SUFIXO}.xlsx`);
   await writeFile(arquivo, Buffer.from(await escreverWorkbook(wb)));
   return arquivo;
 }
 
-const contar = async (t: string) =>
-  Number((await query<{ n: number }>(`select count(*) as n from ${t}`))[0].n);
+const contar = async (tabela: string) =>
+  Number((await query<{ n: number }>(`select count(*) as n from ${tabela}`))[0].n);
 const TABELAS = [
   "conexos",
   "pessoas",
@@ -114,7 +114,7 @@ const TABELAS = [
 
 async function main() {
   const antes: Record<string, number> = {};
-  for (const t of TABELAS) antes[t] = await contar(t);
+  for (const tabela of TABELAS) antes[tabela] = await contar(tabela);
 
   await execute(
     `insert into conexos_import (id, arquivo_nome, status) values (@p0, 'contrato-avulso.xlsx', 'LENDO')`,
@@ -131,7 +131,7 @@ async function main() {
     `select valor from conexos_import_mapa where import_id = @p0 and tipo = 'conexoNovo'`,
     [importId],
   );
-  await recalcularConexos({ tipo: "conexos", ids: novos.map((n) => n.valor) });
+  await recalcularConexos({ tipo: "conexos", ids: novos.map((novo) => novo.valor) });
   diga(rx.criados === LINHAS.length, "um conexo por linha", `${rx.criados}`);
 
   const conexos = await query<{
@@ -156,10 +156,10 @@ async function main() {
                       where import_id = @p0 and tipo = 'conexoNovo')`,
     [importId],
   );
-  const de = (p: string) => conexos.find((c) => c.participante.startsWith(p));
+  const de = (prefixo: string) => conexos.find((conexo) => conexo.participante.startsWith(prefixo));
   const a1 = de("Ator A1");
   const a2 = de("Ator A2");
-  const b = de("Ator B");
+  const atorB = de("Ator B");
   const sem = de("Ator Sem");
   const reex = de("Ator Reex");
 
@@ -180,9 +180,9 @@ async function main() {
     `${a1?.instrumento} / ${a1?.numero}`,
   );
   diga(
-    !!b?.contrato && b.contrato !== a1?.contrato && b.cliente === CLIENTE_B,
+    !!atorB?.contrato && atorB.contrato !== a1?.contrato && atorB.cliente === CLIENTE_B,
     "outro Cliente, outro contrato",
-    `${b?.contrato} ${b?.cliente}`,
+    `${atorB?.contrato} ${atorB?.cliente}`,
   );
   const [{ n: partes }] = await query<{ n: number }>(
     `select count(*) as n from contrato_partes where contrato_id = @p0`,
@@ -208,16 +208,20 @@ async function main() {
 
   console.log("\nDesfazer da carga");
   await desfazerImportacaoCompleta(importId);
-  for (const t of TABELAS) {
-    const n = await contar(t);
-    diga(n === antes[t], `${t}: voltou a ${antes[t]}`, `${n}`);
+  for (const tabela of TABELAS) {
+    const quantidade = await contar(tabela);
+    diga(quantidade === antes[tabela], `${tabela}: voltou a ${antes[tabela]}`, `${quantidade}`);
   }
 }
 
 try {
   await main();
-} catch (e) {
-  diga(false, "o teste quebrou", e instanceof Error ? (e.stack ?? e.message) : String(e));
+} catch (erro) {
+  diga(
+    false,
+    "o teste quebrou",
+    erro instanceof Error ? (erro.stack ?? erro.message) : String(erro),
+  );
   await execute(`delete from conexos_import where id = @p0`, [importId]).catch(() => {});
 } finally {
   await (await getPool()).close();

@@ -77,7 +77,7 @@ async function entrar(page: Page) {
     await page.fill("#password", USUARIO.senha);
     await page.getByRole("button", { name: "Entrar", exact: true }).click();
     for (let i = 0; i < 20; i++) {
-      if ((await page.context().cookies()).some((c) => c.name === "sg_sessao")) return;
+      if ((await page.context().cookies()).some((cookie) => cookie.name === "sg_sessao")) return;
       await page.waitForTimeout(1000);
     }
   }
@@ -85,13 +85,13 @@ async function entrar(page: Page) {
 }
 
 /** Um bloco da consulta, como a tela pede. */
-const bloco = (page: Page, n: number, filtros: Record<string, unknown>) =>
+const bloco = (page: Page, numeroBloco: number, filtros: Record<string, unknown>) =>
   page.evaluate(
     async ([mod, consulta]) => {
-      const m = (await import(/* @vite-ignore */ mod as string)) as {
+      const modulo = (await import(/* @vite-ignore */ mod as string)) as {
         listConexosPage: (a: { data: unknown }) => Promise<PaginaConexos>;
       };
-      return m.listConexosPage({ data: consulta });
+      return modulo.listConexosPage({ data: consulta });
     },
     [
       ACT,
@@ -102,9 +102,9 @@ const bloco = (page: Page, n: number, filtros: Record<string, unknown>) =>
         customColTypes: {},
         totalizadores: {},
         cols: ["id"],
-        page: n,
+        page: numeroBloco,
         pageSize: BLOCO,
-        withMeta: n === 0,
+        withMeta: numeroBloco === 0,
       },
     ] as const,
   );
@@ -118,8 +118,8 @@ try {
   // Em desenvolvimento, o React avisa no console quando duas linhas têm a mesma
   // chave. É a chave repetida que deixa linhas órfãs na tela.
   let chavesDuplicadas = 0;
-  page.on("console", (m) => {
-    if (m.text().includes("two children with the same key")) chavesDuplicadas++;
+  page.on("console", (mensagem) => {
+    if (mensagem.text().includes("two children with the same key")) chavesDuplicadas++;
   });
   await entrar(page);
   await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
@@ -138,14 +138,15 @@ try {
   };
   const primeiro = await bloco(page, 0, filtros);
   const total = primeiro.total;
-  const idsDe = (p: PaginaConexos) => {
-    const i = ordemDaLinha(p.cols).indexOf("id");
-    return p.rows.map((l) => String(l[i]));
+  const idsDe = (pagina: PaginaConexos) => {
+    const i = ordemDaLinha(pagina.cols).indexOf("id");
+    return pagina.rows.map((linha) => String(linha[i]));
   };
   const rodadas: string[][] = [];
-  for (let r = 0; r < 2; r++) {
+  for (let rodada = 0; rodada < 2; rodada++) {
     const ids: string[] = [];
-    for (let n = 0; n * BLOCO < total; n++) ids.push(...idsDe(await bloco(page, n, filtros)));
+    for (let numeroBloco = 0; numeroBloco * BLOCO < total; numeroBloco++)
+      ids.push(...idsDe(await bloco(page, numeroBloco, filtros)));
     rodadas.push(ids);
   }
   const unicos = new Set(rodadas[0]).size;
@@ -170,10 +171,10 @@ try {
   await page.waitForTimeout(2500);
 
   const rolar = (fracao: number) =>
-    page.evaluate((f) => {
+    page.evaluate((proporcao) => {
       let el = document.querySelector("thead")?.parentElement as HTMLElement | null;
       while (el && el.scrollHeight <= el.clientHeight + 5) el = el.parentElement;
-      if (el) el.scrollTop = el.scrollHeight * f;
+      if (el) el.scrollTop = el.scrollHeight * proporcao;
     }, fracao);
   // Vai e volta sobre a divisa de dois blocos, onde a linha repetida aparece.
   for (const linha of [480, 500, 520, 980, 1000, 1020, 1200, 1000, 500, 1000]) {
@@ -183,12 +184,12 @@ try {
   diga(chavesDuplicadas === 0, "nenhuma chave de linha duplicada no React", { chavesDuplicadas });
 
   const nome = await page.evaluate(async (mod) => {
-    const m = (await import(/* @vite-ignore */ mod)) as {
+    const modulo = (await import(/* @vite-ignore */ mod)) as {
       listarValoresColuna: (a: {
         data: unknown;
       }) => Promise<{ itens: { v: string | null; n: number }[] }>;
     };
-    const r = await m.listarValoresColuna({
+    const resultado = await modulo.listarValoresColuna({
       data: {
         colId: "participante",
         busca: "",
@@ -198,7 +199,7 @@ try {
         customColTypes: {},
       },
     });
-    return r.itens.find((i) => i.v && i.n >= 1 && i.n <= 5);
+    return resultado.itens.find((i) => i.v && i.n >= 1 && i.n <= 5);
   }, ACT);
   if (!nome?.v) throw new Error("nenhum participante com poucas linhas na base");
 
@@ -213,7 +214,7 @@ try {
   if (process.env.E2E_FOTO) await page.screenshot({ path: process.env.E2E_FOTO });
 } finally {
   await browser.close();
-  await limpar().catch((e) => console.error("limpeza:", e));
+  await limpar().catch((erro) => console.error("limpeza:", erro));
 }
 
 console.log(falhas ? `\n${falhas} FALHA(S)` : "\nOK");

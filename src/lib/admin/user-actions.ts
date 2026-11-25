@@ -42,18 +42,18 @@ type DbUser = {
 /** Sem linha em `login_bloqueios` significa "nunca errou a senha". */
 const SEM_BLOQUEIO: BloqueioUsuario = { bloqueado: false, minutosRestantes: null, falhas: 0 };
 
-function toUser(r: DbUser, bloqueio: BloqueioUsuario = SEM_BLOQUEIO): ManagedUser {
+function toUser(linha: DbUser, bloqueio: BloqueioUsuario = SEM_BLOQUEIO): ManagedUser {
   return {
-    id: r.id,
-    name: r.name,
-    email: r.email,
-    login: r.login,
-    profileId: r.profileId,
-    active: r.active,
-    adSync: r.adSync,
-    mustChangePassword: r.mustChangePassword,
-    createdAt: r.createdAt.toISOString(),
-    updatedAt: r.updatedAt.toISOString(),
+    id: linha.id,
+    name: linha.name,
+    email: linha.email,
+    login: linha.login,
+    profileId: linha.profileId,
+    active: linha.active,
+    adSync: linha.adSync,
+    mustChangePassword: linha.mustChangePassword,
+    createdAt: linha.createdAt.toISOString(),
+    updatedAt: linha.updatedAt.toISOString(),
     bloqueio,
   };
 }
@@ -243,15 +243,15 @@ export const loginAction = createServerFn({ method: "POST" })
 export const meAction = createServerFn({ method: "GET" }).handler(
   async (): Promise<ADUser | null> => {
     rotaPublica();
-    const s = await sessaoAtual();
-    if (!s) return null;
+    const sessao = await sessaoAtual();
+    if (!sessao) return null;
     return {
-      username: s.login,
-      displayName: s.nome,
-      email: s.email,
+      username: sessao.login,
+      displayName: sessao.nome,
+      email: sessao.email,
       groups: [],
-      permissions: [...s.permissoes],
-      mustChangePassword: s.mustChangePassword,
+      permissions: [...sessao.permissoes],
+      mustChangePassword: sessao.mustChangePassword,
     };
   },
 );
@@ -279,18 +279,21 @@ export const listUsers = createServerFn({ method: "GET" }).handler(
     // `bloqueio-login.ts`). Um JOIN esconderia o fato de que as duas tabelas não
     // têm relação formal, e a projeção de usuário é reaproveitada em toda parte.
     const bloqueios = new Map(
-      (await bloqueiosDosLogins(rows.map((r) => r.login))).map((b) => [b.login, b]),
+      (await bloqueiosDosLogins(rows.map((linha) => linha.login))).map((bloqueio) => [
+        bloqueio.login,
+        bloqueio,
+      ]),
     );
 
-    return rows.map((r) => {
-      const b = bloqueios.get(r.login);
+    return rows.map((linha) => {
+      const bloqueio = bloqueios.get(linha.login);
       return toUser(
-        r,
-        b
+        linha,
+        bloqueio
           ? {
-              bloqueado: b.minutosRestantes !== null,
-              minutosRestantes: b.minutosRestantes,
-              falhas: b.falhas,
+              bloqueado: bloqueio.minutosRestantes !== null,
+              minutosRestantes: bloqueio.minutosRestantes,
+              falhas: bloqueio.falhas,
             }
           : SEM_BLOQUEIO,
       );
@@ -312,14 +315,14 @@ export const listUsers = createServerFn({ method: "GET" }).handler(
 export const unlockUserAction = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data }) => {
-    const s = await exigirPermissao("administracao.acessar");
+    const sessao = await exigirPermissao("administracao.acessar");
     const { queryOne } = await import("@/db/client");
     const alvo = await queryOne<{ login: string }>(
       `SELECT login FROM managed_users WHERE id = @p0`,
       [data.id],
     );
     if (!alvo) throw new ErroHttp(404, "Usuário não encontrado.");
-    await desbloquearLogin(alvo.login, s.login);
+    await desbloquearLogin(alvo.login, sessao.login);
     return { ok: true };
   });
 
@@ -334,13 +337,13 @@ export const unlockUserAction = createServerFn({ method: "POST" })
 const motivoStatusSchema = z.string().max(1000).optional();
 
 function exigirMotivo(motivo: string | undefined, ativo: boolean): string {
-  const m = (motivo ?? "").trim();
-  if (!m)
+  const texto = (motivo ?? "").trim();
+  if (!texto)
     throw new ErroHttp(
       400,
       ativo ? "Informe o motivo da reativação." : "Informe o motivo da inativação.",
     );
-  return m;
+  return texto;
 }
 
 type Executor = { execute: (text: string, params?: readonly unknown[]) => Promise<number> };
@@ -379,7 +382,7 @@ export const listarHistoricoStatusUsuario = createServerFn({ method: "GET" })
         ORDER BY feito_em DESC, id DESC`,
       [data.id],
     );
-    return rows.map((r) => ({ ...r, feitoEm: new Date(r.feitoEm).toISOString() }));
+    return rows.map((linha) => ({ ...linha, feitoEm: new Date(linha.feitoEm).toISOString() }));
   });
 
 /**
@@ -394,8 +397,8 @@ const loginSchema = z
   .trim()
   .min(1)
   .max(150)
-  .refine((l) => !l.includes(":"), 'O login não pode conter ":".')
-  .refine((l) => l.toLowerCase() !== "system", "Este login é reservado pelo sistema.");
+  .refine((login) => !login.includes(":"), 'O login não pode conter ":".')
+  .refine((login) => login.toLowerCase() !== "system", "Este login é reservado pelo sistema.");
 
 const createUserSchema = z.object({
   name: z.string().min(1),
@@ -412,7 +415,7 @@ const createUserSchema = z.object({
 export const createUserAction = createServerFn({ method: "POST" })
   .validator(createUserSchema)
   .handler(async ({ data }): Promise<ManagedUser> => {
-    const s = await exigirPermissao("administracao.acessar");
+    const sessao = await exigirPermissao("administracao.acessar");
     const { queryOne, withTransaction } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
     const { nanoid } = await import("nanoid");
@@ -447,7 +450,7 @@ export const createUserAction = createServerFn({ method: "POST" })
           now,
         ],
       );
-      if (motivo) await registrarTrocaDeStatus(tx, id, false, motivo, s);
+      if (motivo) await registrarTrocaDeStatus(tx, id, false, motivo, sessao);
     });
     return toUser({
       id,
@@ -479,7 +482,7 @@ const updateUserSchema = z.object({
 export const updateUserAction = createServerFn({ method: "POST" })
   .validator(updateUserSchema)
   .handler(async ({ data }): Promise<ManagedUser> => {
-    const s = await exigirPermissao("administracao.acessar");
+    const sessao = await exigirPermissao("administracao.acessar");
     const { query, queryOne, withTransaction } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
 
@@ -532,7 +535,7 @@ export const updateUserAction = createServerFn({ method: "POST" })
     // seria exatamente o que a exigência existe para impedir.
     await withTransaction(async (tx) => {
       await tx.execute(`UPDATE managed_users SET ${cols.join(", ")} WHERE id = @p0`, params);
-      if (motivo) await registrarTrocaDeStatus(tx, data.id, data.active, motivo, s);
+      if (motivo) await registrarTrocaDeStatus(tx, data.id, data.active, motivo, sessao);
     });
 
     // Desativar a conta, trocar o perfil ou a senha tem de valer AGORA. Sem
@@ -549,8 +552,8 @@ export const updateUserAction = createServerFn({ method: "POST" })
       try {
         const { publicarParaUsuarios, EVENTO_PERMISSOES } = await import("@/lib/eventos/hub");
         publicarParaUsuarios([data.id], EVENTO_PERMISSOES);
-      } catch (e) {
-        avisar("eventos.aviso_nao_publicado", e, { aviso: "permissões" });
+      } catch (erro) {
+        avisar("eventos.aviso_nao_publicado", erro, { aviso: "permissões" });
       }
     }
 
@@ -593,15 +596,15 @@ export const changePasswordAction = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     // A única operação aberta a quem ainda deve trocar a senha inicial (1.4.21).
-    const s = await exigirSessao({ aceitaTrocaDeSenhaPendente: true });
+    const sessao = await exigirSessao({ aceitaTrocaDeSenhaPendente: true });
     const { execute, queryOne } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
     const atual = await queryOne<{ password_hash: string | null }>(
       `SELECT password_hash FROM managed_users WHERE id = @p0`,
-      [s.userId],
+      [sessao.userId],
     );
     const hashAtual = atual?.password_hash ?? "";
-    if (!s.mustChangePassword) {
+    if (!sessao.mustChangePassword) {
       const confere =
         !!data.currentPassword &&
         !!hashAtual &&
@@ -617,12 +620,12 @@ export const changePasswordAction = createServerFn({ method: "POST" })
       `UPDATE managed_users
           SET password_hash = @p1, must_change_password = @p2, updated_at = @p3
         WHERE id = @p0`,
-      [s.userId, hash, false, new Date()],
+      [sessao.userId, hash, false, new Date()],
     );
     // Trocar a senha invalida TODAS as sessões do usuário (o caso típico é "trocei
     // por suspeita de acesso indevido") e recria a atual — quem trocou continua
     // logado com um cookie novo; qualquer sessão paralela cai.
-    await revogarSessoesDoUsuario(s.userId);
-    await criarSessao(s.userId);
+    await revogarSessoesDoUsuario(sessao.userId);
+    await criarSessao(sessao.userId);
     return { ok: true };
   });

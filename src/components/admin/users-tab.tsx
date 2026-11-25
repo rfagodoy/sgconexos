@@ -24,9 +24,9 @@ export function UsersTab() {
       import("@/lib/admin/user-actions"),
       import("@/lib/admin/profile-actions"),
     ]);
-    const [u, p] = await Promise.all([listUsers(), listProfiles()]);
-    setUsers(u);
-    setProfiles(p);
+    const [usuarios, perfis] = await Promise.all([listUsers(), listProfiles()]);
+    setUsers(usuarios);
+    setProfiles(perfis);
   }, []);
 
   useEffect(() => {
@@ -37,8 +37,8 @@ export function UsersTab() {
     setEditing(undefined);
     setSheetOpen(true);
   }
-  function openEdit(u: ManagedUser) {
-    setEditing(u);
+  function openEdit(usuario: ManagedUser) {
+    setEditing(usuario);
     setSheetOpen(true);
   }
 
@@ -50,12 +50,12 @@ export function UsersTab() {
    * estava aberta (o prazo corre sozinho), e mostrar "bloqueado" para quem já
    * liberou faria o administrador desbloquear quem não precisava.
    */
-  async function desbloquear(u: ManagedUser) {
-    setDesbloqueando(u.id);
+  async function desbloquear(usuario: ManagedUser) {
+    setDesbloqueando(usuario.id);
     try {
       const { unlockUserAction } = await import("@/lib/admin/user-actions");
-      await unlockUserAction({ data: { id: u.id } });
-      toast.success(`Acesso de "${u.name}" desbloqueado.`);
+      await unlockUserAction({ data: { id: usuario.id } });
+      toast.success(`Acesso de "${usuario.name}" desbloqueado.`);
       await reload();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Falha ao desbloquear.");
@@ -65,11 +65,11 @@ export function UsersTab() {
   }
 
   function getProfileName(profileId: string) {
-    return profiles.find((p) => p.id === profileId)?.name ?? "—";
+    return profiles.find((perfil) => perfil.id === profileId)?.name ?? "—";
   }
 
-  const active = users.filter((u) => u.active).length;
-  const bloqueados = users.filter((u) => u.bloqueio.bloqueado).length;
+  const active = users.filter((usuario) => usuario.active).length;
+  const bloqueados = users.filter((usuario) => usuario.bloqueio.bloqueado).length;
 
   const columns = useMemo<ColumnDef<ManagedUser>[]>(
     () => [
@@ -77,37 +77,37 @@ export function UsersTab() {
         id: "name",
         header: "Nome",
         type: "text",
-        accessor: (u) => u.name,
+        accessor: (usuario) => usuario.name,
         width: 200,
         grow: true,
-        render: (u) => <span className="font-medium">{u.name}</span>,
+        render: (usuario) => <span className="font-medium">{usuario.name}</span>,
       },
       {
         id: "login",
         header: "Login",
         type: "text",
-        accessor: (u) => u.login,
+        accessor: (usuario) => usuario.login,
         width: 140,
-        render: (u) => <span className="font-mono text-xs">{u.login}</span>,
+        render: (usuario) => <span className="font-mono text-xs">{usuario.login}</span>,
       },
       {
         id: "email",
         header: "E-mail",
         type: "text",
-        accessor: (u) => u.email || "",
+        accessor: (usuario) => usuario.email || "",
         width: 240,
-        render: (u) => <span className="text-muted-foreground">{u.email || "—"}</span>,
+        render: (usuario) => <span className="text-muted-foreground">{usuario.email || "—"}</span>,
       },
       {
         id: "perfil",
         header: "Perfil",
         type: "enum",
-        accessor: (u) => getProfileName(u.profileId),
-        enumOptions: profiles.map((p) => p.name),
+        accessor: (usuario) => getProfileName(usuario.profileId),
+        enumOptions: profiles.map((perfil) => perfil.name),
         width: 160,
-        render: (u) => (
+        render: (usuario) => (
           <Badge variant="outline" className="text-xs">
-            {getProfileName(u.profileId)}
+            {getProfileName(usuario.profileId)}
           </Badge>
         ),
       },
@@ -115,11 +115,11 @@ export function UsersTab() {
         id: "status",
         header: "Status",
         type: "enum",
-        accessor: (u) => (u.active ? "Ativo" : "Inativo"),
+        accessor: (usuario) => (usuario.active ? "Ativo" : "Inativo"),
         enumOptions: ["Ativo", "Inativo"],
         width: 110,
-        render: (u) =>
-          u.active ? (
+        render: (usuario) =>
+          usuario.active ? (
             <Badge
               variant="secondary"
               className="text-xs gap-1 text-emerald-700 bg-emerald-50 border-emerald-200"
@@ -136,24 +136,25 @@ export function UsersTab() {
         id: "acesso",
         header: "Acesso",
         type: "enum",
-        accessor: (u) => (u.bloqueio.bloqueado ? "Bloqueado" : "Liberado"),
+        accessor: (usuario) => (usuario.bloqueio.bloqueado ? "Bloqueado" : "Liberado"),
         enumOptions: ["Liberado", "Bloqueado"],
         width: 150,
-        render: (u) =>
-          u.bloqueio.bloqueado ? (
+        render: (usuario) =>
+          usuario.bloqueio.bloqueado ? (
             <Badge
               variant="secondary"
               className="text-xs gap-1 text-amber-700 bg-amber-50 border-amber-200"
             >
               <Lock className="h-3 w-3" />
               Bloqueado
-              {u.bloqueio.minutosRestantes !== null && ` · ${u.bloqueio.minutosRestantes} min`}
+              {usuario.bloqueio.minutosRestantes !== null &&
+                ` · ${usuario.bloqueio.minutosRestantes} min`}
             </Badge>
-          ) : u.bloqueio.falhas > 0 ? (
+          ) : usuario.bloqueio.falhas > 0 ? (
             // Falha sem bloqueio ainda: quem está errando a senha aparece ANTES
             // de virar bloqueio, que é quando dá para ajudar sem ninguém travar.
             <span className="text-xs text-muted-foreground">
-              {u.bloqueio.falhas} tentativa{u.bloqueio.falhas !== 1 ? "s" : ""}
+              {usuario.bloqueio.falhas} tentativa{usuario.bloqueio.falhas !== 1 ? "s" : ""}
             </span>
           ) : (
             <span className="text-xs text-muted-foreground">—</span>
@@ -165,26 +166,29 @@ export function UsersTab() {
         type: "text",
         accessor: () => "",
         width: 96,
-        render: (u) => (
-          <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+        render: (usuario) => (
+          <div
+            className="flex items-center justify-end gap-1"
+            onClick={(evento) => evento.stopPropagation()}
+          >
             <TooltipProvider>
-              {u.bloqueio.bloqueado && (
+              {usuario.bloqueio.bloqueado && (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
                       variant="ghost"
                       size="icon"
                       className="h-7 w-7 text-amber-700 hover:text-amber-800"
-                      disabled={desbloqueando === u.id}
-                      onClick={() => desbloquear(u)}
+                      disabled={desbloqueando === usuario.id}
+                      onClick={() => desbloquear(usuario)}
                     >
                       <LockOpen className="h-3.5 w-3.5" />
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent>
                     Desbloquear acesso agora
-                    {u.bloqueio.minutosRestantes !== null &&
-                      ` (liberaria sozinho em ${u.bloqueio.minutosRestantes} min)`}
+                    {usuario.bloqueio.minutosRestantes !== null &&
+                      ` (liberaria sozinho em ${usuario.bloqueio.minutosRestantes} min)`}
                   </TooltipContent>
                 </Tooltip>
               )}
@@ -194,7 +198,7 @@ export function UsersTab() {
                     variant="ghost"
                     size="icon"
                     className="h-7 w-7"
-                    onClick={() => openEdit(u)}
+                    onClick={() => openEdit(usuario)}
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </Button>
@@ -239,7 +243,7 @@ export function UsersTab() {
             columns={columns}
             search=""
             pageSize={SHOW_ALL}
-            getRowId={(u) => u.id}
+            getRowId={(usuario) => usuario.id}
             containerHeight=""
           />
         </CardContent>

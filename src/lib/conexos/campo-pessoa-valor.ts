@@ -24,8 +24,8 @@ export const TIPOS_CADASTRO: Record<string, string> = {
 };
 
 /** Minúsculas, sem acento e sem espaço/sublinhado — para casar rótulo com código. */
-function normalizar(s: string): string {
-  return s
+function normalizar(texto: string): string {
+  return texto
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
@@ -52,58 +52,65 @@ export function converterCampoPessoa(
   bruto: string,
   hoje: number = Date.now(),
 ): CampoConvertido {
-  const v = bruto.trim();
+  const valor = bruto.trim();
   switch (campo) {
     case "tipoCadastro": {
       // A grade MOSTRA o rótulo ("PF Brasileira") e a planilha pode trazer o
       // código; os dois são aceitos.
-      const chave = normalizar(v);
+      const chave = normalizar(valor);
       for (const [codigo, rotulo] of Object.entries(TIPOS_CADASTRO)) {
         if (normalizar(codigo) === chave || normalizar(rotulo) === chave) {
           return { ok: true, valor: codigo };
         }
       }
       return recusa(
-        `Tipo de cadastro inválido: "${v}". Use ${Object.values(TIPOS_CADASTRO).join(", ")}.`,
+        `Tipo de cadastro inválido: "${valor}". Use ${Object.values(TIPOS_CADASTRO).join(", ")}.`,
       );
     }
     case "cpf":
-      if (!v) return { ok: true, valor: null };
-      if (!cpfValido(v)) return recusa(`CPF inválido: "${v}". Confira os dígitos.`);
-      return { ok: true, valor: formatarCpf(v) };
+      if (!valor) return { ok: true, valor: null };
+      if (!cpfValido(valor)) return recusa(`CPF inválido: "${valor}". Confira os dígitos.`);
+      return { ok: true, valor: formatarCpf(valor) };
     case "cnpj":
-      if (!v) return { ok: true, valor: null };
-      if (!cnpjValido(v)) return recusa(`CNPJ inválido: "${v}". Confira os dígitos.`);
-      return { ok: true, valor: formatarCnpj(v) };
+      if (!valor) return { ok: true, valor: null };
+      if (!cnpjValido(valor)) return recusa(`CNPJ inválido: "${valor}". Confira os dígitos.`);
+      return { ok: true, valor: formatarCnpj(valor) };
     case "numeroIdentificacao":
-      if (v.length > 450) return recusa("Número de identificação muito longo.");
-      return { ok: true, valor: v || null };
+      if (valor.length > 450) return recusa("Número de identificação muito longo.");
+      return { ok: true, valor: valor || null };
     case "codigoSap":
       // Coluna NOT NULL: vazio é ''.
-      if (v.length > 150) return recusa("Código SAP muito longo.");
-      return { ok: true, valor: v };
+      if (valor.length > 150) return recusa("Código SAP muito longo.");
+      return { ok: true, valor: valor };
     case "email":
       // NOT NULL também. A validação é a do formulário (tem `@`), um pouco mais
       // firme: algo antes e um domínio com ponto depois. Validar e-mail "de
       // verdade" por regex é uma causa perdida; isto pega o erro de digitação.
-      if (!v) return { ok: true, valor: "" };
-      if (v.length > 450 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) {
-        return recusa(`E-mail inválido: "${v}".`);
+      if (!valor) return { ok: true, valor: "" };
+      if (valor.length > 450 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valor)) {
+        return recusa(`E-mail inválido: "${valor}".`);
       }
-      return { ok: true, valor: v };
+      return { ok: true, valor: valor };
     case "dataNascimento":
-      return converterData(v, hoje);
+      return converterData(valor, hoje);
     case "participanteFalecido": {
       // A coluna é TEXTO LIVRE, não booleano: a base tem "Titular falecido em
       // 2025", "Falecido em 2024"… e a grade mostra o texto como está. Então:
       // sim/true vira "Sim"; não/false/vazio LIMPA (é o que o formulário grava
       // para quem não faleceu); qualquer outro texto é gravado como veio, no
       // limite de 50 caracteres do formulário.
-      const n = normalizar(v);
-      if (n === "" || n === "nao" || n === "false" || n === "n") return { ok: true, valor: null };
-      if (n === "sim" || n === "true" || n === "s") return { ok: true, valor: "Sim" };
-      if (v.length > 50) return recusa("Participante falecido: máximo de 50 caracteres.");
-      return { ok: true, valor: v };
+      const normalizado = normalizar(valor);
+      if (
+        normalizado === "" ||
+        normalizado === "nao" ||
+        normalizado === "false" ||
+        normalizado === "n"
+      )
+        return { ok: true, valor: null };
+      if (normalizado === "sim" || normalizado === "true" || normalizado === "s")
+        return { ok: true, valor: "Sim" };
+      if (valor.length > 50) return recusa("Participante falecido: máximo de 50 caracteres.");
+      return { ok: true, valor: valor };
     }
     case "telefonesCelular":
     case "telefonesFixo": {
@@ -112,31 +119,31 @@ export function converterCampoPessoa(
       // o resto (telefone do exterior, ramal) vai como foi digitado, em vez de
       // ser recusado — a pessoa pode ser estrangeira.
       const [mascara, digitos] = campo === "telefonesCelular" ? [maskCelular, 11] : [maskFixo, 10];
-      const lista = v
+      const lista = valor
         .split(/[,;]/)
-        .map((t) => t.trim())
+        .map((telefone) => telefone.trim())
         .filter(Boolean)
-        .map((t) => (soDigitos(t).length === digitos ? mascara(t) : t));
+        .map((telefone) => (soDigitos(telefone).length === digitos ? mascara(telefone) : telefone));
       return { ok: true, valor: JSON.stringify(lista) };
     }
   }
 }
 
 /** yyyy-mm-dd ou dd/mm/aaaa → yyyy-mm-dd; vazio → NULL. Recusa data impossível ou futura. */
-function converterData(v: string, hoje: number): CampoConvertido {
-  if (!v) return { ok: true, valor: null };
+function converterData(valor: string, hoje: number): CampoConvertido {
+  if (!valor) return { ok: true, valor: null };
   let iso: string | null = null;
-  const m1 = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
-  const m2 = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v);
+  const m1 = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor);
+  const m2 = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(valor);
   if (m1) iso = `${m1[1]}-${m1[2]}-${m1[3]}`;
   else if (m2) iso = `${m2[3]}-${m2[2]}-${m2[1]}`;
   // Date.UTC normaliza 31/02 para 03/03; comparar de volta é o que pega a data
   // que não existe.
-  const d = iso ? new Date(`${iso}T00:00:00Z`) : null;
-  if (!iso || !d || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== iso) {
-    return recusa(`Data de nascimento inválida: "${v}". Use dd/mm/aaaa.`);
+  const data = iso ? new Date(`${iso}T00:00:00Z`) : null;
+  if (!iso || !data || Number.isNaN(data.getTime()) || data.toISOString().slice(0, 10) !== iso) {
+    return recusa(`Data de nascimento inválida: "${valor}". Use dd/mm/aaaa.`);
   }
-  if (d.getTime() > hoje) return recusa("Data de nascimento não pode ser futura.");
+  if (data.getTime() > hoje) return recusa("Data de nascimento não pode ser futura.");
   return { ok: true, valor: iso };
 }
 
@@ -153,11 +160,11 @@ export function textoGravadoDoCampoPessoa(
   campo: CampoPessoaEditavel,
   bruto: string,
 ): string | null {
-  const r = converterCampoPessoa(campo, bruto);
-  if (!r.ok) return null;
-  if (r.valor == null) return "";
+  const convertido = converterCampoPessoa(campo, bruto);
+  if (!convertido.ok) return null;
+  if (convertido.valor == null) return "";
   if (campo === "telefonesCelular" || campo === "telefonesFixo") {
-    return r.valor.replace(/["[\]]/g, "").replace(/,/g, ", ");
+    return convertido.valor.replace(/["[\]]/g, "").replace(/,/g, ", ");
   }
-  return r.valor;
+  return convertido.valor;
 }

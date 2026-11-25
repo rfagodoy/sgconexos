@@ -21,12 +21,12 @@ export const zerarDadosDaCarga = createServerFn({ method: "POST" })
   // chamasse a função direto pularia a tela.
   .validator(z.object({ confirmacao: z.literal(CONFIRMACAO_ZERAR) }))
   .handler(async () => {
-    const s = await exigirPermissao("administracao.configuracoes");
+    const sessao = await exigirPermissao("administracao.configuracoes");
     const { iniciarZeragem, RecusaZeragem } = await import("./zerar-carga");
     try {
-      await iniciarZeragem({ login: s.login, nome: s.nome });
-    } catch (e) {
-      if (e instanceof RecusaZeragem) throw new ErroHttp(409, e.message);
-      throw e;
+      await iniciarZeragem({ login: sessao.login, nome: sessao.nome });
+    } catch (erro) {
+      if (erro instanceof RecusaZeragem) throw new ErroHttp(409, erro.message);
+      throw erro;
     }
   });

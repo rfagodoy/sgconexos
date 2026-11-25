@@ -65,23 +65,25 @@ const COLS_LINHA: BulkColumn[] = [
  * `casas` é o que o banco guarda para a coluna (`casasDoCampo`): 16 na Taxa de
  * Conversão, 10 nas demais.
  */
-function celulaParaTexto(v: unknown, casas?: number): string {
-  if (v === null || v === undefined) return "";
-  if (typeof v === "number") return numeroDaPlanilhaParaTexto(v, casas);
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
-  if (typeof v === "object") {
-    const o = v as Record<string, unknown>;
-    if ("result" in o)
-      return typeof o.result === "number"
-        ? numeroDaPlanilhaParaTexto(o.result, casas)
-        : String(o.result ?? "");
-    if ("richText" in o)
-      return ((o.richText as Array<{ text: string }>) ?? []).map((r) => r.text).join("");
-    if ("text" in o) return String(o.text ?? "");
-    if ("error" in o) return "";
+function celulaParaTexto(valor: unknown, casas?: number): string {
+  if (valor === null || valor === undefined) return "";
+  if (typeof valor === "number") return numeroDaPlanilhaParaTexto(valor, casas);
+  if (valor instanceof Date) return valor.toISOString().slice(0, 10);
+  if (typeof valor === "object") {
+    const objeto = valor as Record<string, unknown>;
+    if ("result" in objeto)
+      return typeof objeto.result === "number"
+        ? numeroDaPlanilhaParaTexto(objeto.result, casas)
+        : String(objeto.result ?? "");
+    if ("richText" in objeto)
+      return ((objeto.richText as Array<{ text: string }>) ?? [])
+        .map((trecho) => trecho.text)
+        .join("");
+    if ("text" in objeto) return String(objeto.text ?? "");
+    if ("error" in objeto) return "";
     return "";
   }
-  return String(v);
+  return String(valor);
 }
 
 /**
@@ -97,11 +99,11 @@ const GRUPOS_PESSOA = [
 ] as const;
 
 /** O número por trás da célula, quando ela é numérica (valor ou fórmula). */
-function numeroDaCelula(v: unknown): number | null {
-  if (typeof v === "number") return v;
-  if (v && typeof v === "object" && "result" in v) {
-    const r = (v as { result?: unknown }).result;
-    return typeof r === "number" ? r : null;
+function numeroDaCelula(valor: unknown): number | null {
+  if (typeof valor === "number") return valor;
+  if (valor && typeof valor === "object" && "result" in valor) {
+    const resultado = (valor as { result?: unknown }).result;
+    return typeof resultado === "number" ? resultado : null;
   }
   return null;
 }
@@ -117,20 +119,22 @@ function numeroDaCelula(v: unknown): number | null {
  */
 async function avisarPessoaSemNome(importId: string, campos: string[]) {
   const presentes = new Set(campos.filter(Boolean));
-  for (const g of GRUPOS_PESSOA) {
-    if (presentes.has(g.nome)) continue;
-    const orfas = campos.filter((c) => c && c !== g.nome && c.startsWith(g.nome));
+  for (const grupo of GRUPOS_PESSOA) {
+    if (presentes.has(grupo.nome)) continue;
+    const orfas = campos.filter(
+      (campo) => campo && campo !== grupo.nome && campo.startsWith(grupo.nome),
+    );
     if (!orfas.length) continue;
     await execute(
       `insert into conexos_import_pendencias (import_id, linha, coluna, campo, mensagem)
        values (@p0, 2, null, @p1, @p2)`,
       [
         importId,
-        g.nome,
-        `A planilha tem ${orfas.length} coluna(s) de "${g.rotulo}" ` +
-          `(${orfas.join(", ")}) mas NÃO tem a coluna "${g.rotulo}" com o nome. ` +
+        grupo.nome,
+        `A planilha tem ${orfas.length} coluna(s) de "${grupo.rotulo}" ` +
+          `(${orfas.join(", ")}) mas NÃO tem a coluna "${grupo.rotulo}" com o nome. ` +
           `Sem o nome não há a quem vincular esses dados, e eles serão ignorados. ` +
-          `Inclua a coluna "${g.rotulo}" na planilha.`,
+          `Inclua a coluna "${grupo.rotulo}" na planilha.`,
       ],
     );
   }
@@ -183,7 +187,7 @@ export async function lerPlanilhaParaStaging(
   for await (const ws of reader) {
     for await (const row of ws) {
       const valores = row.values as unknown[]; // array 1-based
-      const n = row.number;
+      const numeroDaLinha = row.number;
 
       // ── LINHAS 1 E 2: uma tem os rótulos, a outra os ids técnicos ─────────
       //
@@ -201,21 +205,21 @@ export async function lerPlanilhaParaStaging(
       // exatamente "id" — na planilha ele sai como "ID", e a comparação abaixo
       // é sensível a maiúsculas de propósito, porque `celulas` é indexado pelos
       // ids técnicos, que são minúsculos.
-      if (n === 1) {
+      if (numeroDaLinha === 1) {
         primeiraLinha = [];
         for (let i = 1; i < valores.length; i++)
           primeiraLinha[i - 1] = celulaParaTexto(valores[i]).trim();
         continue;
       }
 
-      if (n === 2) {
+      if (numeroDaLinha === 2) {
         const segundaLinha: string[] = [];
         for (let i = 1; i < valores.length; i++)
           segundaLinha[i - 1] = celulaParaTexto(valores[i]).trim();
 
         campos = primeiraLinha.includes("id") ? primeiraLinha : segundaLinha;
         rotulos = campos === primeiraLinha ? segundaLinha : primeiraLinha;
-        idxDe = new Map(campos.map((f, i) => [f, i] as const));
+        idxDe = new Map(campos.map((campo, i) => [campo, i] as const));
         await avisarPessoaSemNome(importId, campos);
         if (!idxDe.has("id")) {
           return {
@@ -247,9 +251,9 @@ export async function lerPlanilhaParaStaging(
           arredondadas++;
           exemploArredondada ??=
             numero !== null
-              ? `linha ${n}, coluna "${rotulos[i - 1] || campo}": ` +
+              ? `linha ${numeroDaLinha}, coluna "${rotulos[i - 1] || campo}": ` +
                 `${String(numero).replace(".", ",")} vira ${texto}`
-              : `linha ${n}, coluna "${rotulos[i - 1] || campo}": ${texto} vira ` +
+              : `linha ${numeroDaLinha}, coluna "${rotulos[i - 1] || campo}": ${texto} vira ` +
                 String(parseNumberBR(texto, casas)).replace(".", ",");
         }
         celulas[campo] = texto;
@@ -266,7 +270,7 @@ export async function lerPlanilhaParaStaging(
       const empresa = celulas.contratada ?? "";
       lote.push([
         importId,
-        n,
+        numeroDaLinha,
         celulas.id || null,
         celulas.produto || null,
         participante || null,

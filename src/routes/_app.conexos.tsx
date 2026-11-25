@@ -264,8 +264,8 @@ function ConexosPage() {
     if (!canEditar) return;
     let vivo = true;
     listarPessoasParaEscolha()
-      .then((l) => {
-        if (vivo) setPessoasEscolha(l);
+      .then((pessoas) => {
+        if (vivo) setPessoasEscolha(pessoas);
       })
       .catch(() => {});
     return () => {
@@ -277,7 +277,9 @@ function ConexosPage() {
   // contrato (Cliente, Contratada, Interveniente) continuam com a lista toda.
   const opcoesParticipante = useMemo(
     () =>
-      opcoesDePessoas(pessoasEscolha.filter((p) => TIPOS_PESSOA_FISICA.includes(p.tipoCadastro))),
+      opcoesDePessoas(
+        pessoasEscolha.filter((pessoa) => TIPOS_PESSOA_FISICA.includes(pessoa.tipoCadastro)),
+      ),
     [pessoasEscolha],
   );
 
@@ -489,8 +491,8 @@ function ConexosPage() {
         // prazo. Insistir com aviso na tela só assustaria quem está conferindo.
       }
     };
-    const t = setInterval(() => void renovar(), 3 * 60 * 1000);
-    return () => clearInterval(t);
+    const intervalo = setInterval(() => void renovar(), 3 * 60 * 1000);
+    return () => clearInterval(intervalo);
   }, [importDialogOpen, importResumo?.importId, importApplying]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -564,28 +566,28 @@ function ConexosPage() {
   // propriedades no JSON.parse, que é onde a aba engasgava.
   type PageRes = PaginaConexos;
   const decodificar = (res: PaginaConexos): ConexoRow[] =>
-    res.rows.map((v) => decodificarLinha(v, res.cols));
-  const fetchPage = async (q: Query) => {
-    lastQueryRef.current = q;
+    res.rows.map((bruta) => decodificarLinha(bruta, res.cols));
+  const fetchPage = async (consulta: Query) => {
+    lastQueryRef.current = consulta;
     // Consulta nova (página, filtro, ordem): as linhas recém-incluídas voltam
     // ao lugar natural, e as marcas saem.
-    if (recemChaveRef.current !== null && recemChaveRef.current !== JSON.stringify(q)) {
+    if (recemChaveRef.current !== null && recemChaveRef.current !== JSON.stringify(consulta)) {
       recemChaveRef.current = null;
       setRecemCriadas([]);
       setMarcas(new Map());
     }
-    setSort(q.sort);
+    setSort(consulta.sort);
     const myReq = ++reqIdRef.current;
     cancelarConsultaRef.current?.abort();
     const cancelar = new AbortController();
     cancelarConsultaRef.current = cancelar;
     setLoadingPage(true);
     const cleanFilters = Object.fromEntries(
-      Object.entries(q.filters).filter(([, v]) => !!v),
+      Object.entries(consulta.filters).filter(([, filtro]) => !!filtro),
     ) as Record<string, FilterValue>;
     const base = {
-      search: q.search,
-      sort: q.sort,
+      search: consulta.search,
+      sort: consulta.sort,
       filters: cleanFilters,
       customColTypes,
       totalizadores: totalizadoresRef.current,
@@ -593,7 +595,7 @@ function ConexosPage() {
       cols: visibleColsRef.current,
     };
     try {
-      if (q.pageSize > LOAD_ALL_CHUNK) {
+      if (consulta.pageSize > LOAD_ALL_CHUNK) {
         // ── "Todos": JANELA DESLIZANTE ──────────────────────────────────────
         // Antes esta ramificação baixava as 200 mil linhas em blocos de 20 mil
         // e as guardava todas em memória: 3min36 e 1,2 GB de heap, medido. Agora
@@ -626,7 +628,7 @@ function ConexosPage() {
       } else {
         janelaRef.current = null;
         const res = (await listConexosPage({
-          data: { ...base, page: q.page, pageSize: q.pageSize },
+          data: { ...base, page: consulta.page, pageSize: consulta.pageSize },
           signal: cancelar.signal,
         })) as PageRes;
         if (myReq === reqIdRef.current)
@@ -663,30 +665,30 @@ function ConexosPage() {
     );
 
     const faltando: number[] = [];
-    for (let b = de; b <= ate; b++) {
-      j.uso.set(b, Date.now()); // visível agora → não é candidato a descarte
-      if (j.buscando.has(b)) continue;
-      if (j.linhas[b * JANELA_BLOCO] !== undefined) continue; // já carregado
-      faltando.push(b);
+    for (let bloco = de; bloco <= ate; bloco++) {
+      j.uso.set(bloco, Date.now()); // visível agora → não é candidato a descarte
+      if (j.buscando.has(bloco)) continue;
+      if (j.linhas[bloco * JANELA_BLOCO] !== undefined) continue; // já carregado
+      faltando.push(bloco);
     }
     if (!faltando.length) return;
 
-    for (const b of faltando) j.buscando.add(b);
+    for (const bloco of faltando) j.buscando.add(bloco);
     await Promise.all(
-      faltando.map(async (b) => {
+      faltando.map(async (bloco) => {
         try {
           const res = (await listConexosPage({
-            data: { ...j.base, page: b, pageSize: JANELA_BLOCO, withMeta: false },
+            data: { ...j.base, page: bloco, pageSize: JANELA_BLOCO, withMeta: false },
             signal: j.sinal,
           })) as PageRes;
           if (janelaRef.current !== j || j.req !== reqIdRef.current) return; // obsoleto
           const linhas = decodificar(res);
-          const off = b * JANELA_BLOCO;
+          const off = bloco * JANELA_BLOCO;
           for (let i = 0; i < linhas.length; i++) j.linhas[off + i] = linhas[i];
         } catch (err) {
-          if (!j.sinal.aborted) console.error("[conexos] falha ao carregar bloco", b, err);
+          if (!j.sinal.aborted) console.error("[conexos] falha ao carregar bloco", bloco, err);
         } finally {
-          j.buscando.delete(b);
+          j.buscando.delete(bloco);
         }
       }),
     );
@@ -694,12 +696,12 @@ function ConexosPage() {
 
     // Descarta os blocos menos usados — é o que mantém a memória constante.
     if (j.uso.size > JANELA_MAX_BLOCOS) {
-      const porIdade = [...j.uso.entries()].sort((a, b) => a[1] - b[1]);
-      for (const [b] of porIdade.slice(0, j.uso.size - JANELA_MAX_BLOCOS)) {
-        const off = b * JANELA_BLOCO;
+      const porIdade = [...j.uso.entries()].sort((entradaA, entradaB) => entradaA[1] - entradaB[1]);
+      for (const [bloco] of porIdade.slice(0, j.uso.size - JANELA_MAX_BLOCOS)) {
+        const off = bloco * JANELA_BLOCO;
         const ate2 = Math.min(off + JANELA_BLOCO, j.total);
         for (let i = off; i < ate2; i++) delete j.linhas[i];
-        j.uso.delete(b);
+        j.uso.delete(bloco);
       }
     }
     // Referência nova para o React perceber; o array esparso não é copiado
@@ -724,7 +726,7 @@ function ConexosPage() {
     if (refetchTimerRef.current) clearTimeout(refetchTimerRef.current);
     if (!refetchPendenteRef.current) {
       let resolver!: () => void;
-      const promessa = new Promise<void>((r) => (resolver = r));
+      const promessa = new Promise<void>((concluir) => (resolver = concluir));
       refetchPendenteRef.current = { promessa, resolver };
     }
     const pendente = refetchPendenteRef.current;
@@ -778,7 +780,7 @@ function ConexosPage() {
         id: "id",
         header: "ID",
         type: "text",
-        accessor: (r) => r.id,
+        accessor: (linha) => linha.id,
         width: 110,
         sticky: true,
         // Do ID só se conta quantos registros há no filtro (1.1.15): somar
@@ -790,7 +792,7 @@ function ConexosPage() {
         id: "origemDespesa",
         header: "Origem",
         type: "text",
-        accessor: (r) => r.origemDespesa,
+        accessor: (linha) => linha.origemDespesa,
         width: 140,
       },
 
@@ -799,17 +801,17 @@ function ConexosPage() {
         id: "tipoObra",
         header: "Tipo de obra",
         type: "enum",
-        accessor: (r) => r.tipoObra,
+        accessor: (linha) => linha.tipoObra,
         width: 160,
         editable: true,
-        editOptions: tiposObra.map((t) => ({ value: t.id, label: t.nome })),
+        editOptions: tiposObra.map((tipo) => ({ value: tipo.id, label: tipo.nome })),
         editOptionsRequired: true,
       },
       {
         id: "produto",
         header: "Título da obra",
         type: "text",
-        accessor: (r) => r.produto,
+        accessor: (linha) => linha.produto,
         width: 220,
         sticky: true,
         editable: true,
@@ -818,7 +820,7 @@ function ConexosPage() {
         id: "numeroCapitulos",
         header: "Número de capítulos",
         type: "number",
-        accessor: (r) => r.numeroCapitulos,
+        accessor: (linha) => linha.numeroCapitulos,
         width: 140,
         editable: true,
       },
@@ -826,7 +828,7 @@ function ConexosPage() {
         id: "totalPagoElenco",
         header: "Total pago ao elenco",
         type: "money",
-        accessor: (r) => r.totalPagoElenco,
+        accessor: (linha) => linha.totalPagoElenco,
         width: 170,
         // Do CONEXO desde a 1.3.0: cada linha tem o seu. Até a 1.2.4 era do
         // produto, e a célula marcava quando a linha tinha uma exceção.
@@ -836,7 +838,7 @@ function ConexosPage() {
         id: "dataInicioGravacao",
         header: "Início da gravação",
         type: "date",
-        accessor: (r) => r.dataInicioGravacao,
+        accessor: (linha) => linha.dataInicioGravacao,
         width: 140,
         editable: true,
       },
@@ -844,7 +846,7 @@ function ConexosPage() {
         id: "dataFimGravacao",
         header: "Final da gravação",
         type: "date",
-        accessor: (r) => r.dataFimGravacao,
+        accessor: (linha) => linha.dataFimGravacao,
         width: 140,
         editable: true,
       },
@@ -852,7 +854,7 @@ function ConexosPage() {
         id: "dataInicioExibicao",
         header: "Início da exibição",
         type: "date",
-        accessor: (r) => r.dataInicioExibicao,
+        accessor: (linha) => linha.dataInicioExibicao,
         width: 140,
         editable: true,
       },
@@ -860,7 +862,7 @@ function ConexosPage() {
         id: "dataFimExibicao",
         header: "Término da exibição",
         type: "date",
-        accessor: (r) => r.dataFimExibicao,
+        accessor: (linha) => linha.dataFimExibicao,
         width: 150,
         editable: true,
       },
@@ -870,7 +872,7 @@ function ConexosPage() {
         id: "numeroContrato",
         header: "Instrumento de prestação de serviços artísticos",
         type: "text",
-        accessor: (r) => r.numeroContrato,
+        accessor: (linha) => linha.numeroContrato,
         width: 280,
         editable: true,
       },
@@ -878,7 +880,7 @@ function ConexosPage() {
         id: "numeroContratoSUse",
         header: "Cadastro sUse - Contrato de prestação de serviços e/ou Cadastro SAP",
         type: "text",
-        accessor: (r) => r.numeroContratoSUse,
+        accessor: (linha) => linha.numeroContratoSUse,
         width: 320,
         editable: true,
       },
@@ -886,7 +888,7 @@ function ConexosPage() {
         id: "contratoSaTipo",
         header: "Tipo de contrato (SA)",
         type: "enum",
-        accessor: (r) => r.contratoSaTipo,
+        accessor: (linha) => linha.contratoSaTipo,
         width: 160,
         ...edicaoTipoContrato,
       },
@@ -897,7 +899,7 @@ function ConexosPage() {
         id: "contratante",
         header: "Cliente",
         type: "text",
-        accessor: (r) => r.contratante,
+        accessor: (linha) => linha.contratante,
         width: 200,
         ...edicaoParte,
       },
@@ -905,7 +907,7 @@ function ConexosPage() {
         id: "contratada",
         header: "Contratada",
         type: "text",
-        accessor: (r) => r.contratada,
+        accessor: (linha) => linha.contratada,
         width: 200,
         // 1.4.13: como o Participante, escolher outra pessoa troca só neste conexo
         // (cessão de direitos), e `onCellEdit` abre o diálogo do motivo. O contrato
@@ -947,26 +949,26 @@ function ConexosPage() {
                 : {}),
             }
           : {}),
-        render: (r) =>
-          r.contratadaOriginal && r.contratadaOriginal !== r.contratada ? (
+        render: (linha) =>
+          linha.contratadaOriginal && linha.contratadaOriginal !== linha.contratada ? (
             <span
               className="inline-flex items-center gap-1.5"
-              title={`Contratado trocado. Original: ${r.contratadaOriginal}.`}
+              title={`Contratado trocado. Original: ${linha.contratadaOriginal}.`}
             >
-              {r.contratada}
+              {linha.contratada}
               <span className="rounded-full bg-amber-100 px-1.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">
                 trocado
               </span>
             </span>
           ) : (
-            r.contratada
+            linha.contratada
           ),
       },
       {
         id: "contratadaOriginal",
         header: "Contratado original",
         type: "text",
-        accessor: (r) => r.contratadaOriginal,
+        accessor: (linha) => linha.contratadaOriginal,
         width: 200,
         tooltip: "Quem era o contratado antes da primeira troca deste conexo.",
       },
@@ -979,7 +981,7 @@ function ConexosPage() {
         id: "interveniente",
         header: "Interveniente",
         type: "text",
-        accessor: (r) => r.interveniente,
+        accessor: (linha) => linha.interveniente,
         width: 200,
         ...edicaoParte,
       },
@@ -987,7 +989,7 @@ function ConexosPage() {
         id: "contratoSaInicioVigencia",
         header: "Início da vigência (SA)",
         type: "date",
-        accessor: (r) => r.contratoSaInicioVigencia,
+        accessor: (linha) => linha.contratoSaInicioVigencia,
         width: 170,
         editable: true,
       },
@@ -995,7 +997,7 @@ function ConexosPage() {
         id: "contratoSaTerminoVigencia",
         header: "Término da vigência (SA)",
         type: "date",
-        accessor: (r) => r.contratoSaTerminoVigencia,
+        accessor: (linha) => linha.contratoSaTerminoVigencia,
         width: 180,
         editable: true,
       },
@@ -1006,7 +1008,7 @@ function ConexosPage() {
         id: "dataAssinatura",
         header: "Data de assinatura",
         type: "date",
-        accessor: (r) => r.dataAssinatura,
+        accessor: (linha) => linha.dataAssinatura,
         width: 180,
         editable: true,
       },
@@ -1016,10 +1018,10 @@ function ConexosPage() {
         id: "moeda",
         header: "Moeda",
         type: "enum",
-        accessor: (r) => r.moeda,
+        accessor: (linha) => linha.moeda,
         width: 140,
         editable: true,
-        editOptions: moedas.map((m) => ({ value: m.id, label: m.nome })),
+        editOptions: moedas.map((moeda) => ({ value: moeda.id, label: moeda.nome })),
       },
       {
         // Índice de reajuste existe SÓ em contrato de Serviços Artísticos — não
@@ -1027,55 +1029,55 @@ function ConexosPage() {
         id: "contratoSaIndice",
         header: "Índice de reajuste (SA)",
         type: "enum",
-        accessor: (r) => r.contratoSaIndice,
+        accessor: (linha) => linha.contratoSaIndice,
         width: 180,
         editable: true,
-        editOptions: indices.map((x) => ({ value: x.id, label: x.nome })),
+        editOptions: indices.map((indice) => ({ value: indice.id, label: indice.nome })),
       },
       {
         id: "contratoSaPais",
         header: "País de origem (SA)",
         type: "enum",
-        accessor: (r) => r.contratoSaPais,
+        accessor: (linha) => linha.contratoSaPais,
         width: 160,
         editable: true,
-        editOptions: paises.map((x) => ({ value: x.id, label: x.nome })),
+        editOptions: paises.map((pais) => ({ value: pais.id, label: pais.nome })),
       },
       {
         id: "contratoSaPercReexibicao",
         header: "% sobre reexibição (SA)",
         type: "percent",
-        accessor: (r) => r.contratoSaPercReexibicao,
+        accessor: (linha) => linha.contratoSaPercReexibicao,
         width: 180,
         editable: true,
         // Efetivo: exceção do conexo, senão o do contrato (ver `marcaExcecaoPct`).
-        render: (r) =>
+        render: (linha) =>
           marcaExcecaoPct(
-            r.contratoSaPercReexibicao,
-            r._raw.percSobreReexibicao,
-            r.percDoContrato?.reexibicao,
+            linha.contratoSaPercReexibicao,
+            linha._raw.percSobreReexibicao,
+            linha.percDoContrato?.reexibicao,
           ),
       },
       {
         id: "contratoSaPercReexibicaoParcial",
         header: "% sobre reexibição parcial (SA)",
         type: "percent",
-        accessor: (r) => r.contratoSaPercReexibicaoParcial,
+        accessor: (linha) => linha.contratoSaPercReexibicaoParcial,
         width: 210,
         editable: true,
         // Efetivo: exceção do conexo, senão o do contrato (ver `marcaExcecaoPct`).
-        render: (r) =>
+        render: (linha) =>
           marcaExcecaoPct(
-            r.contratoSaPercReexibicaoParcial,
-            r._raw.percSobreReexibicaoParcial,
-            r.percDoContrato?.reexibicaoParcial,
+            linha.contratoSaPercReexibicaoParcial,
+            linha._raw.percSobreReexibicaoParcial,
+            linha.percDoContrato?.reexibicaoParcial,
           ),
       },
       {
         id: "contratoSaObservacoes",
         header: "Observações (Contrato SA)",
         type: "text",
-        accessor: (r) => r.contratoSaObservacoes,
+        accessor: (linha) => linha.contratoSaObservacoes,
         width: 240,
         editable: true,
       },
@@ -1085,7 +1087,7 @@ function ConexosPage() {
         id: "participante",
         header: "Participante",
         type: "text",
-        accessor: (r) => r.participante,
+        accessor: (linha) => linha.participante,
         width: 200,
         sticky: true,
         // 1.3.0: escolher outra pessoa TROCA o participante só deste conexo
@@ -1133,26 +1135,26 @@ function ConexosPage() {
                 : {}),
             }
           : {}),
-        render: (r) =>
-          r.participanteOriginal && r.participanteOriginal !== r.participante ? (
+        render: (linha) =>
+          linha.participanteOriginal && linha.participanteOriginal !== linha.participante ? (
             <span
               className="inline-flex items-center gap-1.5"
-              title={`Participante trocado. Original: ${r.participanteOriginal}.`}
+              title={`Participante trocado. Original: ${linha.participanteOriginal}.`}
             >
-              {r.participante}
+              {linha.participante}
               <span className="rounded-full bg-amber-100 px-1.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">
                 trocado
               </span>
             </span>
           ) : (
-            r.participante
+            linha.participante
           ),
       },
       {
         id: "participanteOriginal",
         header: "Participante original",
         type: "text",
-        accessor: (r) => r.participanteOriginal,
+        accessor: (linha) => linha.participanteOriginal,
         width: 200,
         tooltip: "Quem era o participante antes da primeira troca deste conexo.",
       },
@@ -1160,17 +1162,17 @@ function ConexosPage() {
         id: "funcao",
         header: "Função",
         type: "enum",
-        accessor: (r) => r.funcao,
+        accessor: (linha) => linha.funcao,
         width: 160,
         editable: true,
-        editOptions: funcoes.map((f) => ({ value: f.id, label: f.nome })),
+        editOptions: funcoes.map((funcao) => ({ value: funcao.id, label: funcao.nome })),
         editOptionsRequired: true,
       },
       {
         id: "considerarFuncao",
         header: "Considerar função",
         type: "enum",
-        accessor: (r) => r.considerarFuncao,
+        accessor: (linha) => linha.considerarFuncao,
         width: 170,
         editable: true,
         editOptions: CONSIDERAR_FUNCAO_OPTIONS,
@@ -1180,7 +1182,7 @@ function ConexosPage() {
         id: "papel",
         header: "Papel",
         type: "text",
-        accessor: (r) => r.papel,
+        accessor: (linha) => linha.papel,
         width: 160,
         editable: true,
       },
@@ -1191,7 +1193,7 @@ function ConexosPage() {
         id: "contratoVendaInstrumento",
         header: "Instrumento de licenciamento",
         type: "text",
-        accessor: (r) => r.contratoVendaInstrumento,
+        accessor: (linha) => linha.contratoVendaInstrumento,
         width: 220,
         editable: true,
       },
@@ -1199,7 +1201,7 @@ function ConexosPage() {
         id: "contratoVendaNumeroSUse",
         header: "Cadastro sUse — Contrato licenciamento",
         type: "text",
-        accessor: (r) => r.contratoVendaNumeroSUse,
+        accessor: (linha) => linha.contratoVendaNumeroSUse,
         width: 240,
         editable: true,
       },
@@ -1207,7 +1209,7 @@ function ConexosPage() {
         id: "contratoVendaTipo",
         header: "Tipo de contrato (Venda)",
         type: "enum",
-        accessor: (r) => r.contratoVendaTipo,
+        accessor: (linha) => linha.contratoVendaTipo,
         width: 170,
         ...edicaoTipoContrato,
       },
@@ -1215,7 +1217,7 @@ function ConexosPage() {
         id: "contratoVendaInicioVigencia",
         header: "Início da vigência (Venda)",
         type: "date",
-        accessor: (r) => r.contratoVendaInicioVigencia,
+        accessor: (linha) => linha.contratoVendaInicioVigencia,
         width: 180,
         editable: true,
       },
@@ -1223,7 +1225,7 @@ function ConexosPage() {
         id: "contratoVendaTerminoVigencia",
         header: "Término da vigência (Venda)",
         type: "date",
-        accessor: (r) => r.contratoVendaTerminoVigencia,
+        accessor: (linha) => linha.contratoVendaTerminoVigencia,
         width: 190,
         editable: true,
       },
@@ -1231,16 +1233,16 @@ function ConexosPage() {
         id: "contratoVendaPais",
         header: "País de origem (Venda)",
         type: "enum",
-        accessor: (r) => r.contratoVendaPais,
+        accessor: (linha) => linha.contratoVendaPais,
         width: 170,
         editable: true,
-        editOptions: paises.map((x) => ({ value: x.id, label: x.nome })),
+        editOptions: paises.map((pais) => ({ value: pais.id, label: pais.nome })),
       },
       {
         id: "contratoVendaVendaBruta",
         header: "Venda bruta",
         type: "money",
-        accessor: (r) => r.contratoVendaVendaBruta,
+        accessor: (linha) => linha.contratoVendaVendaBruta,
         width: 150,
         editable: true,
       },
@@ -1252,7 +1254,7 @@ function ConexosPage() {
         id: "contratoVendaTaxaConversao",
         header: "Taxa de conversão",
         type: "number",
-        accessor: (r) => r.contratoVendaTaxaConversao,
+        accessor: (linha) => linha.contratoVendaTaxaConversao,
         width: 150,
         editable: true,
       },
@@ -1260,7 +1262,7 @@ function ConexosPage() {
         id: "contratoVendaDeducoes",
         header: "Deduções",
         type: "money",
-        accessor: (r) => r.contratoVendaDeducoes,
+        accessor: (linha) => linha.contratoVendaDeducoes,
         width: 140,
         editable: true,
       },
@@ -1268,18 +1270,22 @@ function ConexosPage() {
         id: "contratoVendaPercVenda",
         header: "% sobre venda",
         type: "percent",
-        accessor: (r) => r.contratoVendaPercVenda,
+        accessor: (linha) => linha.contratoVendaPercVenda,
         width: 150,
         editable: true,
         // Efetivo: exceção do conexo, senão o do contrato (ver `marcaExcecaoPct`).
-        render: (r) =>
-          marcaExcecaoPct(r.contratoVendaPercVenda, r._raw.percSobreVenda, r.percDoContrato?.venda),
+        render: (linha) =>
+          marcaExcecaoPct(
+            linha.contratoVendaPercVenda,
+            linha._raw.percSobreVenda,
+            linha.percDoContrato?.venda,
+          ),
       },
       {
         id: "contratoVendaPercVendaParcial",
         header: "% sobre venda parcial",
         type: "percent",
-        accessor: (r) => r.contratoVendaPercVendaParcial,
+        accessor: (linha) => linha.contratoVendaPercVendaParcial,
         width: 180,
         editable: true,
       },
@@ -1287,7 +1293,7 @@ function ConexosPage() {
         id: "contratoVendaObservacoes",
         header: "Observações (Contrato Venda)",
         type: "text",
-        accessor: (r) => r.contratoVendaObservacoes,
+        accessor: (linha) => linha.contratoVendaObservacoes,
         width: 250,
         editable: true,
       },
@@ -1299,16 +1305,19 @@ function ConexosPage() {
         id: "orcamento",
         header: "Orçamento",
         type: "enum",
-        accessor: (r) => r.orcamento,
+        accessor: (linha) => linha.orcamento,
         width: 200,
         editable: true,
-        editOptions: orcamentos.map((o) => ({ value: o.id, label: `${o.codigo} — ${o.nome}` })),
+        editOptions: orcamentos.map((orcamento) => ({
+          value: orcamento.id,
+          label: `${orcamento.codigo} — ${orcamento.nome}`,
+        })),
       },
       {
         id: "ordem",
         header: "Ordem",
         type: "text",
-        accessor: (r) => r.ordem,
+        accessor: (linha) => linha.ordem,
         width: 130,
         editable: true,
       },
@@ -1316,7 +1325,7 @@ function ConexosPage() {
         id: "dataBase",
         header: "Data base",
         type: "date",
-        accessor: (r) => r.dataBase,
+        accessor: (linha) => linha.dataBase,
         width: 160,
         editable: true,
       },
@@ -1324,7 +1333,7 @@ function ConexosPage() {
         id: "observacoes",
         header: "Observações",
         type: "text",
-        accessor: (r) => r.observacoes,
+        accessor: (linha) => linha.observacoes,
         width: 220,
         editable: true,
       },
@@ -1334,7 +1343,7 @@ function ConexosPage() {
         id: "dataReexibicao",
         header: "Data da reexibição",
         type: "date",
-        accessor: (r) => r.dataReexibicao,
+        accessor: (linha) => linha.dataReexibicao,
         width: 160,
         editable: true,
       },
@@ -1345,7 +1354,7 @@ function ConexosPage() {
         header: "Capítulos reexibidos",
         type: "number",
         decimals: 9,
-        accessor: (r) => r.capitulosReexibidos,
+        accessor: (linha) => linha.capitulosReexibidos,
         width: 160,
         editable: true,
       },
@@ -1355,27 +1364,27 @@ function ConexosPage() {
         id: "situacao",
         header: "Situação de pagamento",
         type: "enum",
-        accessor: (r) => r.situacao,
+        accessor: (linha) => linha.situacao,
         width: 190,
         editable: true,
-        editOptions: situacoes.map((s) => ({ value: s.id, label: s.nome })),
+        editOptions: situacoes.map((situacao) => ({ value: situacao.id, label: situacao.nome })),
         editOptionsRequired: true,
       },
       {
         id: "tipoSolicitacao",
         header: "Tipo de solicitação",
         type: "enum",
-        accessor: (r) => r.tipoSolicitacao,
+        accessor: (linha) => linha.tipoSolicitacao,
         width: 190,
         editable: true,
-        editOptions: tiposSol.map((t) => ({ value: t.id, label: t.nome })),
+        editOptions: tiposSol.map((tipo) => ({ value: tipo.id, label: tipo.nome })),
         editOptionsRequired: true,
       },
       {
         id: "totalMediaAplicacaoPeriodo",
         header: "Total/Média – Aplicação/Período contratual",
         type: "money",
-        accessor: (r) => r.totalMediaAplicacaoPeriodo,
+        accessor: (linha) => linha.totalMediaAplicacaoPeriodo,
         width: 240,
         editable: true,
       },
@@ -1383,16 +1392,16 @@ function ConexosPage() {
         id: "territorioExibicao",
         header: "Território de exibição",
         type: "enum",
-        accessor: (r) => r.territorioExibicao,
+        accessor: (linha) => linha.territorioExibicao,
         width: 190,
         editable: true,
-        editOptions: paises.map((x) => ({ value: x.id, label: x.nome })),
+        editOptions: paises.map((pais) => ({ value: pais.id, label: pais.nome })),
       },
       {
         id: "dataBaseAtualizacao",
         header: "Data base - Atualização",
         type: "date",
-        accessor: (r) => r.dataBaseAtualizacao,
+        accessor: (linha) => linha.dataBaseAtualizacao,
         width: 170,
         editable: true,
       },
@@ -1400,7 +1409,7 @@ function ConexosPage() {
         id: "aplicacaoInicio",
         header: "Aplicação - Início",
         type: "date",
-        accessor: (r) => r.aplicacaoInicio,
+        accessor: (linha) => linha.aplicacaoInicio,
         width: 160,
         editable: true,
       },
@@ -1408,7 +1417,7 @@ function ConexosPage() {
         id: "aplicacaoTermino",
         header: "Aplicação - Término",
         type: "date",
-        accessor: (r) => r.aplicacaoTermino,
+        accessor: (linha) => linha.aplicacaoTermino,
         width: 160,
         editable: true,
       },
@@ -1417,7 +1426,7 @@ function ConexosPage() {
         header: "Variação",
         type: "percent",
         decimals: 9,
-        accessor: (r) => r.variacao,
+        accessor: (linha) => linha.variacao,
         width: 120,
         editable: true,
       },
@@ -1425,7 +1434,7 @@ function ConexosPage() {
         id: "mediaUltimas12",
         header: "Média Últimas 12 Retribuições - Aplicação",
         type: "money",
-        accessor: (r) => r.mediaUltimas12,
+        accessor: (linha) => linha.mediaUltimas12,
         width: 260,
         editable: true,
       },
@@ -1433,7 +1442,7 @@ function ConexosPage() {
         id: "valorRetribuicaoMensal",
         header: "Valor Retribuição Mensal",
         type: "money",
-        accessor: (r) => r.valorRetribuicaoMensal,
+        accessor: (linha) => linha.valorRetribuicaoMensal,
         width: 190,
         editable: true,
       },
@@ -1443,28 +1452,28 @@ function ConexosPage() {
         id: "origemUnificada",
         header: "Origem Unificada",
         type: "text",
-        accessor: (r) => r.origemUnificada,
+        accessor: (linha) => linha.origemUnificada,
         width: 320,
       },
       {
         id: "tipoParticipacao",
         header: "Tipo de Participação",
         type: "text",
-        accessor: (r) => r.tipoParticipacao,
+        accessor: (linha) => linha.tipoParticipacao,
         width: 150,
       },
       {
         id: "valorBrutoReais",
         header: "Valor Bruto - R$",
         type: "money",
-        accessor: (r) => r.valorBrutoReais,
+        accessor: (linha) => linha.valorBrutoReais,
         width: 150,
       },
       {
         id: "valorLiquidoRepasse",
         header: "Valor Líquido - Repasse",
         type: "money",
-        accessor: (r) => r.valorLiquidoRepasse,
+        accessor: (linha) => linha.valorLiquidoRepasse,
         width: 180,
       },
       {
@@ -1472,105 +1481,105 @@ function ConexosPage() {
         header: "Perc. Calculado",
         type: "number",
         decimals: 9,
-        accessor: (r) => r.percCalculado,
+        accessor: (linha) => linha.percCalculado,
         width: 130,
       },
       {
         id: "valorPagarVendaElenco",
         header: "Valor a Pagar - Venda (Elenco)",
         type: "money",
-        accessor: (r) => r.valorPagarVendaElenco,
+        accessor: (linha) => linha.valorPagarVendaElenco,
         width: 210,
       },
       {
         id: "valorPagarVendaDirCriacao",
         header: "Valor a Pagar - Venda (Dir / Criação)",
         type: "money",
-        accessor: (r) => r.valorPagarVendaDirCriacao,
+        accessor: (linha) => linha.valorPagarVendaDirCriacao,
         width: 230,
       },
       {
         id: "valorPagarReexibicao",
         header: "Valor a Pagar - Reexibição",
         type: "money",
-        accessor: (r) => r.valorPagarReexibicao,
+        accessor: (linha) => linha.valorPagarReexibicao,
         width: 200,
       },
       {
         id: "valorPagarReexibicaoMedia",
         header: "Valor a Pagar - Reexibição (Média)",
         type: "money",
-        accessor: (r) => r.valorPagarReexibicaoMedia,
+        accessor: (linha) => linha.valorPagarReexibicaoMedia,
         width: 230,
       },
       {
         id: "valorPagarReexibicaoParcial",
         header: "Valor a Pagar - Reexibição (Parcial)",
         type: "money",
-        accessor: (r) => r.valorPagarReexibicaoParcial,
+        accessor: (linha) => linha.valorPagarReexibicaoParcial,
         width: 230,
       },
       {
         id: "totalPagarReexibicao",
         header: "Total a Pagar - Reexibição",
         type: "money",
-        accessor: (r) => r.totalPagarReexibicao,
+        accessor: (linha) => linha.totalPagarReexibicao,
         width: 200,
       },
       {
         id: "totalPagarVenda",
         header: "Total a Pagar - Venda",
         type: "money",
-        accessor: (r) => r.totalPagarVenda,
+        accessor: (linha) => linha.totalPagarVenda,
         width: 180,
       },
       {
         id: "valorVariacaoReexibicao",
         header: "Valor da Variação - Reexibição",
         type: "money",
-        accessor: (r) => r.valorVariacaoReexibicao,
+        accessor: (linha) => linha.valorVariacaoReexibicao,
         width: 210,
       },
       {
         id: "valorVariacaoVenda",
         header: "Valor da Variação - Venda",
         type: "money",
-        accessor: (r) => r.valorVariacaoVenda,
+        accessor: (linha) => linha.valorVariacaoVenda,
         width: 190,
       },
       {
         id: "valorAtualizadoReexibicao",
         header: "Valor Atualizado - Reexibição",
         type: "money",
-        accessor: (r) => r.valorAtualizadoReexibicao,
+        accessor: (linha) => linha.valorAtualizadoReexibicao,
         width: 210,
       },
       {
         id: "valorAtualizadoVenda",
         header: "Valor Atualizado - Venda",
         type: "money",
-        accessor: (r) => r.valorAtualizadoVenda,
+        accessor: (linha) => linha.valorAtualizadoVenda,
         width: 190,
       },
       {
         id: "dcOriginal",
         header: "D.C. Original",
         type: "money",
-        accessor: (r) => r.dcOriginal,
+        accessor: (linha) => linha.dcOriginal,
         width: 150,
       },
       {
         id: "dcEmAberto",
         header: "D.C. em Aberto",
         type: "money",
-        accessor: (r) => r.dcEmAberto,
+        accessor: (linha) => linha.dcEmAberto,
         width: 150,
       },
       {
         id: "dcPagos",
         header: "D.C. Pagos",
         type: "money",
-        accessor: (r) => r.dcPagos,
+        accessor: (linha) => linha.dcPagos,
         width: 150,
       },
     ];
@@ -1579,13 +1588,13 @@ function ConexosPage() {
     // `formulas-didaticas.ts`, a mesma fonte que alimenta o comentário do
     // cabeçalho e a aba "Dicionário" da planilha exportada; a ORIGEM vem de
     // `field-sources.ts`, mantida em dia por `verificar-origens-colunas.ts`.
-    const withOverrides = cols.map((c) => ({
-      ...c,
-      header: effectiveLabel(c.id, c.header, columnsCfg.rotulos),
-      headerPadrao: c.header,
-      computed: c.computed || RF007_CALC_IDS.has(c.id),
-      explicacao: formulaDe(c.id),
-      origem: sourceOf(c.id) || undefined,
+    const withOverrides = cols.map((coluna) => ({
+      ...coluna,
+      header: effectiveLabel(coluna.id, coluna.header, columnsCfg.rotulos),
+      headerPadrao: coluna.header,
+      computed: coluna.computed || RF007_CALC_IDS.has(coluna.id),
+      explicacao: formulaDe(coluna.id),
+      origem: sourceOf(coluna.id) || undefined,
     }));
 
     // Colunas customizadas criadas pelo usuário. TODAS entram aqui — mostrar ou
@@ -1594,7 +1603,7 @@ function ConexosPage() {
       id: `cf:${cc.technicalName}`,
       header: cc.label,
       type: tipoToColumnType(cc.type),
-      accessor: (r: ConexoRow) => r._raw.customFields?.[cc.technicalName],
+      accessor: (linha: ConexoRow) => linha._raw.customFields?.[cc.technicalName],
       width: 160,
       enumOptions:
         cc.type === "lista" ? cc.opcoes : cc.type === "checkbox" ? ["Sim", "Não"] : undefined,
@@ -1603,7 +1612,7 @@ function ConexosPage() {
       editable: true,
       editOptions:
         cc.type === "lista"
-          ? (cc.opcoes ?? []).map((o) => ({ value: o, label: o }))
+          ? (cc.opcoes ?? []).map((opcao) => ({ value: opcao, label: opcao }))
           : cc.type === "checkbox"
             ? [
                 { value: "Sim", label: "Sim" },
@@ -1618,7 +1627,7 @@ function ConexosPage() {
     // `cadastros.pessoas.visualizar` (1.4.28): o servidor já não os manda, e a
     // coluna ficaria vazia no seletor.
     const todas = [...withOverrides, ...customCols];
-    return verDocumentos ? todas : todas.filter((c) => !COLUNAS_DE_DOCUMENTO.has(c.id));
+    return verDocumentos ? todas : todas.filter((coluna) => !COLUNAS_DE_DOCUMENTO.has(coluna.id));
   }, [
     verDocumentos,
     columnsCfg,
@@ -1645,8 +1654,8 @@ function ConexosPage() {
   const layoutModelo = useMemo(
     () =>
       allColumns
-        .filter((c) => c.id === "id" || !c.computed)
-        .map((c) => ({ id: c.id, rotulo: c.header })),
+        .filter((coluna) => coluna.id === "id" || !coluna.computed)
+        .map((coluna) => ({ id: coluna.id, rotulo: coluna.header })),
     [allColumns],
   );
 
@@ -1686,22 +1695,22 @@ function ConexosPage() {
       enum: "lista",
     };
     return allColumns
-      .filter((c) => !c.id.startsWith("cf:"))
-      .map<NativeColumnMeta>((c) => {
+      .filter((coluna) => !coluna.id.startsWith("cf:"))
+      .map<NativeColumnMeta>((coluna) => {
         const entidade =
-          ENTIDADE_BY_PREFIX.find(([re]) => re.test(c.id))?.[1] ?? "MANUTENCAO_CONEXOS";
-        const type = TYPE_MAP[c.type] ?? "texto";
+          ENTIDADE_BY_PREFIX.find(([re]) => re.test(coluna.id))?.[1] ?? "MANUTENCAO_CONEXOS";
+        const type = TYPE_MAP[coluna.type] ?? "texto";
         return {
-          id: c.id,
-          technicalName: c.id,
+          id: coluna.id,
+          technicalName: coluna.id,
           // O nome ORIGINAL, e não o renomeado: é o que o gerenciador mostra
           // como "voltar ao nome original" e o que decide se o rótulo mudou.
-          defaultLabel: c.headerPadrao ?? c.header,
+          defaultLabel: coluna.headerPadrao ?? coluna.header,
           type,
           entidade,
           defaultMaxLength:
             type === "texto" ? 255 : type === "numero" || type === "valor" ? 18 : undefined,
-          defaultSticky: c.sticky ?? false,
+          defaultSticky: coluna.sticky ?? false,
         };
       });
   }, [allColumns]);
@@ -1740,7 +1749,7 @@ function ConexosPage() {
   const [gerenciadorAberto, setGerenciadorAberto] = useState(false);
 
   const visaoPadraoSistema = useMemo(
-    () => visoesSistema.find((v) => v.padrao) ?? null,
+    () => visoesSistema.find((visao) => visao.padrao) ?? null,
     [visoesSistema],
   );
 
@@ -1751,16 +1760,16 @@ function ConexosPage() {
   const podeCriarVisao = has("conexos.salvar_visao");
   const ehAdministrador = has("administracao.acessar");
   const podeAlterarVisao = useCallback(
-    (v: { criadoPor: string | null }) =>
-      ehAdministrador || (!!user?.username && v.criadoPor === user.username),
+    (visao: { criadoPor: string | null }) =>
+      ehAdministrador || (!!user?.username && visao.criadoPor === user.username),
     [ehAdministrador, user?.username],
   );
 
   /** A visão em uso, se ela ainda existir. Sem nenhuma, vale a inicial. */
   const visaoEmUso = useMemo(() => {
     if (!visaoAtualId) return null;
-    const v = visoesSistema.find((x) => x.id === visaoAtualId);
-    return v ? { ...v, layout: layoutDaVisao(v) } : null;
+    const visao = visoesSistema.find((candidata) => candidata.id === visaoAtualId);
+    return visao ? { ...visao, layout: layoutDaVisao(visao) } : null;
   }, [visaoAtualId, visoesSistema]);
 
   /** O que o botão "Visões" anuncia: a visão em uso, ou a inicial. */
@@ -1803,7 +1812,10 @@ function ConexosPage() {
           colOrder: padrao.colOrder,
           colPinned: padrao.colPinned,
           visibleCols: Object.fromEntries(
-            allColumns.map((c) => [c.id, c.id === "id" || padrao.visibleCols[c.id] === true]),
+            allColumns.map((coluna) => [
+              coluna.id,
+              coluna.id === "id" || padrao.visibleCols[coluna.id] === true,
+            ]),
           ),
         };
       })(),
@@ -1882,8 +1894,8 @@ function ConexosPage() {
           // do mapa de visibilidade — eram duas fontes, e as duas escondiam.
           const escondidasNoGerenciador = Object.fromEntries(
             Object.entries(columnsCfg.overrides)
-              .filter(([, o]) => o.visible === false)
-              .map(([k]) => [k, false]),
+              .filter(([, override]) => override.visible === false)
+              .map(([chave]) => [chave, false]),
           );
           const temVisibilidade =
             Object.keys(visibleColsAntigo).length > 0 ||
@@ -1917,12 +1929,14 @@ function ConexosPage() {
         }
         try {
           const { migrarVisoesDoUsuario } = await import("@/lib/admin/visoes-actions");
-          const r = await migrarVisoesDoUsuario({ data: { gridId: GRID_CONEXOS, minhaVisao } });
+          const resultado = await migrarVisoesDoUsuario({
+            data: { gridId: GRID_CONEXOS, minhaVisao },
+          });
           // O servidor já gravou as marcas e a visão em uso; o espelho local
           // acompanha para esta aba não repetir a migração.
           setVisoesMigradas(true);
-          idInicial = r.visaoAtual;
-          setVisaoAtualId(r.visaoAtual);
+          idInicial = resultado.visaoAtual;
+          setVisaoAtualId(resultado.visaoAtual);
           lista = await recarregarVisoes();
         } catch {
           // Falhou? Tenta de novo na próxima abertura; a grade segue no layout
@@ -1931,7 +1945,8 @@ function ConexosPage() {
       }
 
       // Reabre na última visão aplicada (ou na inicial), com os filtros dela.
-      const inicial = (idInicial && lista.find((v) => v.id === idInicial)) || visaoPadraoSistema;
+      const inicial =
+        (idInicial && lista.find((visao) => visao.id === idInicial)) || visaoPadraoSistema;
       if (idInicial && inicial?.id !== idInicial) setVisaoAtualId(null); // foi apagada
       if (!inicial) return;
       const filtrosDaVisao = inicial.filters as Record<string, FilterValue | undefined>;
@@ -1943,14 +1958,14 @@ function ConexosPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefsReady, visoesCarregadas]);
 
-  const toggleCol = (id: string, v: boolean) =>
-    alterarLayout({ visibleCols: { ...layout.visibleCols, [id]: v } });
+  const toggleCol = (id: string, visivel: boolean) =>
+    alterarLayout({ visibleCols: { ...layout.visibleCols, [id]: visivel } });
 
   // Várias de uma vez ("Todas"/"Nenhuma" do gerenciador): uma alteração só —
   // senão a Padrão pediria uma visão nova por coluna.
-  const toggleCols = (ids: string[], v: boolean) => {
+  const toggleCols = (ids: string[], visivel: boolean) => {
     const next = { ...layout.visibleCols };
-    for (const id of ids) next[id] = v;
+    for (const id of ids) next[id] = visivel;
     alterarLayout({ visibleCols: next });
   };
 
@@ -1970,24 +1985,24 @@ function ConexosPage() {
   // colunas, garantindo que a ordem exibida lá bata com a tela.
   const managedColumnKeys = useMemo(() => {
     const keys = [
-      ...nativeMeta.map((m) => m.id),
-      ...columnsCfg.custom.map((c) => `cf:${c.technicalName}`),
+      ...nativeMeta.map((meta) => meta.id),
+      ...columnsCfg.custom.map((coluna) => `cf:${coluna.technicalName}`),
     ];
-    const rank = (k: string) =>
-      k === "id"
+    const rank = (chave: string) =>
+      chave === "id"
         ? -Infinity
-        : colOrder[k] !== undefined
-          ? colOrder[k]
-          : k === "origemDespesa"
+        : colOrder[chave] !== undefined
+          ? colOrder[chave]
+          : chave === "origemDespesa"
             ? -Number.MAX_SAFE_INTEGER
             : Infinity;
     return keys
       .map((key, idx) => ({ key, idx }))
-      .sort((a, b) => {
-        const d = rank(a.key) - rank(b.key);
-        return d !== 0 ? d : a.idx - b.idx;
+      .sort((itemA, itemB) => {
+        const diferenca = rank(itemA.key) - rank(itemB.key);
+        return diferenca !== 0 ? diferenca : itemA.idx - itemB.idx;
       })
-      .map((x) => x.key);
+      .map((item) => item.key);
   }, [nativeMeta, columnsCfg.custom, colOrder]);
 
   const toggleColPin = (id: string, pinned: boolean) =>
@@ -2007,7 +2022,8 @@ function ConexosPage() {
   };
 
   /** Rótulo atual de uma coluna, para o "editando Papel" da presença. */
-  const rotuloDaColuna = (colId: string) => allColumns.find((c) => c.id === colId)?.header ?? colId;
+  const rotuloDaColuna = (colId: string) =>
+    allColumns.find((coluna) => coluna.id === colId)?.header ?? colId;
 
   // Uma fonte só: o layout da visão. O override por usuário (`visible` do
   // gerenciador) deixou de valer — escondia colunas por fora da visão.
@@ -2024,34 +2040,35 @@ function ConexosPage() {
   const chaveOcultas = visaoAtualId ?? "__sem-visao__";
   const ocultasAtuais = ocultasPorVisao[chaveOcultas] ?? SEM_OCULTAS;
   const definirOcultas = (ids: string[]) =>
-    setOcultasPorVisao((p) => ({ ...p, [chaveOcultas]: ids }));
+    setOcultasPorVisao((anteriores) => ({ ...anteriores, [chaveOcultas]: ids }));
 
   const columns = useMemo(
     () =>
       allColumns
-        .filter((c) => isVisible(c.id))
-        .map((c) => ({
-          ...c,
-          sticky: colPinned[c.id] !== undefined ? colPinned[c.id] : (c.sticky ?? false),
+        .filter((coluna) => isVisible(coluna.id))
+        .map((coluna) => ({
+          ...coluna,
+          sticky:
+            colPinned[coluna.id] !== undefined ? colPinned[coluna.id] : (coluna.sticky ?? false),
         }))
-        .sort((a, b) => {
+        .sort((colunaA, colunaB) => {
           // "id" sempre primeiro; "Origem" logo em seguida por padrão (a menos
           // que o usuário a reordene explicitamente); demais seguem colOrder.
-          const rank = (c: ColumnDef<ConexoRow>) =>
-            c.id === "id"
+          const rank = (coluna: ColumnDef<ConexoRow>) =>
+            coluna.id === "id"
               ? -Infinity
-              : colOrder[c.id] !== undefined
-                ? colOrder[c.id]
-                : c.id === "origemDespesa"
+              : colOrder[coluna.id] !== undefined
+                ? colOrder[coluna.id]
+                : coluna.id === "origemDespesa"
                   ? -Number.MAX_SAFE_INTEGER
                   : Infinity;
-          return rank(a) - rank(b);
+          return rank(colunaA) - rank(colunaB);
         }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [allColumns, visibleColsBase, colOrder, colPinned],
   );
 
-  const visibleColIds = useMemo(() => columns.map((c) => c.id), [columns]);
+  const visibleColIds = useMemo(() => columns.map((coluna) => coluna.id), [columns]);
   visibleColsRef.current = visibleColIds;
 
   // Mostrar uma coluna nova exige buscar o dado dela; esconder não — o que já
@@ -2112,11 +2129,13 @@ function ConexosPage() {
       conexoIds: [rowId],
       alvo: colId === "participante" ? "PARTICIPANTE" : "CONTRATADO",
       pessoaId: value,
-      pessoaNome: pessoasEscolha.find((p) => p.id === value)?.nome,
+      pessoaNome: pessoasEscolha.find((pessoa) => pessoa.id === value)?.nome,
     });
   };
   const onCellsEdit = async (edits: { rowId: string; colId: string; value: string }[]) => {
-    const resto = edits.filter((e) => e.colId !== "participante" && e.colId !== "contratada");
+    const resto = edits.filter(
+      (alteracao) => alteracao.colId !== "participante" && alteracao.colId !== "contratada",
+    );
     if (resto.length < edits.length)
       toast.info(
         'Participante e contratado não são trocados por colar nem por desfazer: use "Trocar participante…" ou "Trocar contratado…".',
@@ -2130,9 +2149,9 @@ function ConexosPage() {
    */
   const carregarValores = useCallback(
     (colId: string, busca: string, previa?: FilterValue, offset?: number) => {
-      const q = lastQueryRef.current;
+      const consulta = lastQueryRef.current;
       const filtros = Object.fromEntries(
-        Object.entries(q?.filters ?? {}).filter(([, v]) => !!v),
+        Object.entries(consulta?.filters ?? {}).filter(([, filtro]) => !!filtro),
       ) as Record<string, FilterValue>;
       return listarValoresColuna({
         data: {
@@ -2140,7 +2159,7 @@ function ConexosPage() {
           busca,
           previa,
           offset,
-          search: q?.search ?? "",
+          search: consulta?.search ?? "",
           sort: null,
           filters: filtros,
           customColTypes,
@@ -2155,9 +2174,11 @@ function ConexosPage() {
   // as colunas visíveis), e aí o detalhe mostra o que houver.
   const modoPlanilha = useMemo(
     () => ({
-      descreverLinha: (r: ConexoRow) => ({
-        titulo: /^\d+$/.test(r.id) ? `Conexo ${Number(r.id).toLocaleString("pt-BR")}` : "Conexo",
-        detalhe: [r.produto, r.participante].filter(Boolean).join(" · ") || undefined,
+      descreverLinha: (linha: ConexoRow) => ({
+        titulo: /^\d+$/.test(linha.id)
+          ? `Conexo ${Number(linha.id).toLocaleString("pt-BR")}`
+          : "Conexo",
+        detalhe: [linha.produto, linha.participante].filter(Boolean).join(" · ") || undefined,
       }),
       acoesDaCelula: acoesDeAbaDaCelula,
     }),
@@ -2178,15 +2199,15 @@ function ConexosPage() {
   } | null>(null);
 
   const abrirMemoriaCalculo = useCallback(async (rowId: string, colId: string) => {
-    const f = formulaDe(colId);
-    if (!f) return;
-    setMemoria({ colId, titulo: f.titulo, carregando: true, dados: null });
+    const formula = formulaDe(colId);
+    if (!formula) return;
+    setMemoria({ colId, titulo: formula.titulo, carregando: true, dados: null });
     try {
       const insumos = await getInsumosCalculo({ data: { id: rowId } });
       if (!insumos) {
         setMemoria({
           colId,
-          titulo: f.titulo,
+          titulo: formula.titulo,
           carregando: false,
           dados: null,
           erro: "Conexo não encontrado.",
@@ -2195,14 +2216,14 @@ function ConexosPage() {
       }
       setMemoria({
         colId,
-        titulo: f.titulo,
+        titulo: formula.titulo,
         carregando: false,
         dados: memoriaDe(colId, insumos),
       });
     } catch {
       setMemoria({
         colId,
-        titulo: f.titulo,
+        titulo: formula.titulo,
         carregando: false,
         dados: null,
         erro: "Não foi possível carregar os insumos do cálculo.",
@@ -2220,18 +2241,18 @@ function ConexosPage() {
   //   "dados"  — as linhas do filtro atual, com ID, sem linha em branco.
   //   "modelo" — nenhuma linha, nenhuma coluna calculada, sem proteção.
   //
-  const paraExportCol = (c: ColumnDef<ConexoRow>): ExportCol => ({
-    id: c.id,
-    header: c.header,
+  const paraExportCol = (coluna: ColumnDef<ConexoRow>): ExportCol => ({
+    id: coluna.id,
+    header: coluna.header,
     // Variação vai para a planilha como PERCENTUAL (2,32 = 2,32%) desde a
     // 1.1.12 — o mesmo número que a grade mostra e que as duas importações
     // leem (e dividem por 100 para gravar a fração). Da 1.1.5 à 1.1.11 ia a
     // fração. O valor da grade já é o percentual exato (`c.variacao * 100` em
     // DECIMAL, no servidor).
-    getValue: c.accessor,
-    editable: c.editable === true,
-    computed: c.computed === true,
-    type: c.type,
+    getValue: coluna.accessor,
+    editable: coluna.editable === true,
+    computed: coluna.computed === true,
+    type: coluna.type,
   });
 
   // Linhas por bloco na EXPORTAÇÃO (1.4.26). O servidor recusa resposta acima
@@ -2258,7 +2279,7 @@ function ConexosPage() {
     }
 
     const cleanFilters = Object.fromEntries(
-      Object.entries(filters).filter(([, v]) => !!v),
+      Object.entries(filters).filter(([, filtro]) => !!filtro),
     ) as Record<string, FilterValue>;
     // Busca todas as linhas do filtro em blocos (mesmo motivo do "Todos":
     // um único JSON com centenas de milhares de linhas estoura o limite de
@@ -2283,12 +2304,12 @@ function ConexosPage() {
     if (pageData.total > EXPORTAR_NO_NAVEGADOR_ATE) {
       await iniciarExportacaoConexos({
         data: {
-          colunas: comNomeDePessoa(visiveis, universo).map((c) => ({
-            id: c.id,
-            header: c.header,
-            editable: c.editable,
-            computed: c.computed,
-            type: c.type,
+          colunas: comNomeDePessoa(visiveis, universo).map((coluna) => ({
+            id: coluna.id,
+            header: coluna.header,
+            editable: coluna.editable,
+            computed: coluna.computed,
+            type: coluna.type,
           })),
           search: busca,
           sort,
@@ -2350,10 +2371,10 @@ function ConexosPage() {
     /** De qual carga é este arquivo — preenchido quando o resumo chega. */
     importId?: string;
   } | null>(null);
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleImportFile = async (evento: React.ChangeEvent<HTMLInputElement>) => {
+    const file = evento.target.files?.[0];
     if (!file) return;
-    e.target.value = "";
+    evento.target.value = "";
 
     // Recusa AQUI, antes de subir megabytes para o servidor só para ele falhar
     // na abertura. O caso real é o .xls antigo: o usuário exporta do sistema
@@ -2392,7 +2413,7 @@ function ConexosPage() {
         const pct = file.size ? Math.floor((enviados / file.size) * 100) : 100;
         if (pct === ultimoPct) return;
         ultimoPct = pct;
-        setEnvioImport((e) => (e ? { ...e, enviados } : e));
+        setEnvioImport((anterior) => (anterior ? { ...anterior, enviados } : anterior));
       });
       const readMs = performance.now() - t0;
       importTimingRef.current = { readMs, listMs: 0 };
@@ -2452,8 +2473,8 @@ function ConexosPage() {
    */
   const descartarCarga = async (importId: string) => {
     try {
-      const r = await cancelarImportacao({ data: { importId } });
-      if (r.ok) toast.info("Importação cancelada. Nenhum dado foi alterado.");
+      const resultado = await cancelarImportacao({ data: { importId } });
+      if (resultado.ok) toast.info("Importação cancelada. Nenhum dado foi alterado.");
     } catch (err) {
       console.error("[import] falha ao cancelar:", err);
       toast.error(
@@ -2549,19 +2570,19 @@ function ConexosPage() {
       void recarregarTrava();
       // A linha da Auditoria já existe, com a planilha para baixar.
       void reloadAudit();
-      let r: typeof disparo = disparo;
+      let resultado: typeof disparo = disparo;
       for (;;) {
         if (!disparo.emAndamento) break;
         await new Promise((ok) => setTimeout(ok, 2000));
-        let a: Awaited<ReturnType<typeof andamentoImportacao>>;
+        let andamento: Awaited<ReturnType<typeof andamentoImportacao>>;
         try {
-          a = await andamentoImportacao({ data: { importId } });
+          andamento = await andamentoImportacao({ data: { importId } });
         } catch {
           continue;
         }
-        if (a.status === "APLICANDO") continue;
-        if (a.status === "APLICADA" && a.resultado) {
-          r = a.resultado;
+        if (andamento.status === "APLICANDO") continue;
+        if (andamento.status === "APLICADA" && andamento.resultado) {
+          resultado = andamento.resultado;
           break;
         }
         setImportApplying(false);
@@ -2570,7 +2591,7 @@ function ConexosPage() {
         void reloadAudit();
         refetchPage();
         toast.error(
-          `A importação foi interrompida${a.mensagem ? `: ${a.mensagem}` : "."} ` +
+          `A importação foi interrompida${andamento.mensagem ? `: ${andamento.mensagem}` : "."} ` +
             "A carga pode ter sido aplicada PARCIALMENTE — não repita a importação: use o " +
             "Desfazer dela na Auditoria antes de tentar de novo.",
           { duration: Infinity },
@@ -2597,24 +2618,25 @@ function ConexosPage() {
       // O resultado vai para o cartão, que fica até a pessoa fechar (1.1.15):
       // um aviso de 15 s some enquanto ela está olhando outra coisa.
       setConclusaoImport({
-        conexos: r.conexos,
-        atualizados: r.atualizados,
-        semMudanca: r.semMudanca,
-        camposAtualizados: r.camposAtualizados,
-        produtos: r.produtos,
-        pessoas: r.pessoas,
-        ignorados: r.ignorados,
-        idsDesconhecidos: r.idsDesconhecidos,
+        conexos: resultado.conexos,
+        atualizados: resultado.atualizados,
+        semMudanca: resultado.semMudanca,
+        camposAtualizados: resultado.camposAtualizados,
+        produtos: resultado.produtos,
+        pessoas: resultado.pessoas,
+        ignorados: resultado.ignorados,
+        idsDesconhecidos: resultado.idsDesconhecidos,
         segundos: Math.round((performance.now() - t0) / 1000),
       });
 
       // Alterar cadastro compartilhado reflete em conexos que não estavam na
       // planilha — merece aviso separado, não uma linha no meio do sucesso.
-      const compart = r.produtosAlterados + r.pessoasAlteradas + r.funcoesAlteradas;
+      const compart =
+        resultado.produtosAlterados + resultado.pessoasAlteradas + resultado.funcoesAlteradas;
       if (compart > 0)
         toast.warning(
-          `A carga alterou cadastro compartilhado: ${r.produtosAlterados} obra(s), ` +
-            `${r.pessoasAlteradas} pessoa(s), ${r.funcoesAlteradas} função(ões). ` +
+          `A carga alterou cadastro compartilhado: ${resultado.produtosAlterados} obra(s), ` +
+            `${resultado.pessoasAlteradas} pessoa(s), ${resultado.funcoesAlteradas} função(ões). ` +
             `Isso vale para todos os conexos que os utilizam.`,
           { duration: 20000 },
         );
@@ -2645,7 +2667,7 @@ function ConexosPage() {
     if (!nome) return;
     // O layout que vai para a visão: o PENDENTE, quando foi uma alteração de
     // coluna numa visão travada que abriu este diálogo; senão, o da tela.
-    const l = pendente ?? layout;
+    const layoutDaNova = pendente ?? layout;
     const veioDoPendente = pendente !== null;
     void (async () => {
       try {
@@ -2655,7 +2677,7 @@ function ConexosPage() {
             gridId: GRID_CONEXOS,
             nome,
             filters: filters as Record<string, JsonValue>,
-            ...l,
+            ...layoutDaNova,
           },
         });
         await recarregarVisoes();
@@ -2667,14 +2689,14 @@ function ConexosPage() {
         // mudança. (Cancelar NÃO passa por aqui.)
         if (veioDoPendente) setGerenciadorAberto(false);
         setPendente(null);
-        setAplicadaComo(retrato(filters, l));
+        setAplicadaComo(retrato(filters, layoutDaNova));
         setSaveViewOpen(false);
         setSaveViewName("");
         toast.success(`Visão "${nova.nome}" salva — disponível para todos os usuários.`);
-      } catch (e) {
+      } catch (erro) {
         // Nome repetido, sem permissão, servidor fora: o diálogo fica aberto
         // com o nome digitado, para a pessoa corrigir e tentar de novo.
-        toast.error(e instanceof Error ? e.message : "Não foi possível salvar a visão.");
+        toast.error(erro instanceof Error ? erro.message : "Não foi possível salvar a visão.");
       }
     })();
   };
@@ -2697,8 +2719,8 @@ function ConexosPage() {
         setAplicadaComo(retrato(filters, layout));
         setMenuVisoesAberto(false);
         toast.success(`Visão "${alvo.nome}" atualizada para todos os usuários.`);
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Não foi possível salvar a visão.");
+      } catch (erro) {
+        toast.error(erro instanceof Error ? erro.message : "Não foi possível salvar a visão.");
       }
     })();
   };
@@ -2724,23 +2746,23 @@ function ConexosPage() {
    */
   const descartarAlteracoesDaVisao = () => {
     const base = visaoEmUso ?? visaoPadraoSistema;
-    const l = base ? layoutDaVisao(base) : layoutSemVisao;
-    const f = (base?.filters ?? {}) as Record<string, FilterValue | undefined>;
+    const layoutBase = base ? layoutDaVisao(base) : layoutSemVisao;
+    const filtrosBase = (base?.filters ?? {}) as Record<string, FilterValue | undefined>;
     setEdicao(null);
     setPendente(null);
-    setFilters(f);
-    setAplicadaComo(base ? retrato(f, l) : null);
+    setFilters(filtrosBase);
+    setAplicadaComo(base ? retrato(filtrosBase, layoutBase) : null);
     setMenuVisoesAberto(false);
   };
 
-  const carregarVisao = (v: VisaoSistema) => {
-    const filtros = v.filters as Record<string, FilterValue | undefined>;
+  const carregarVisao = (visao: VisaoSistema) => {
+    const filtros = visao.filters as Record<string, FilterValue | undefined>;
     setFilters(filtros);
-    setVisaoAtualId(v.id);
+    setVisaoAtualId(visao.id);
     // O layout passa a ser o da visão aplicada; o que estava mexido e não salvo
     // na visão anterior fica para trás, como os filtros.
     setEdicao(null);
-    setAplicadaComo(retrato(filtros, layoutDaVisao(v)));
+    setAplicadaComo(retrato(filtros, layoutDaVisao(visao)));
     // Fecha o menu. Os itens são `<button>` cru e não `DropdownMenuItem` (cada
     // linha tem DOIS alvos: o nome e a lixeira), e o Radix só fecha sozinho no
     // segundo caso. Sem isto a lista ficava aberta por cima da grade recém
@@ -2748,28 +2770,28 @@ function ConexosPage() {
     setMenuVisoesAberto(false);
   };
 
-  const removerVisao = (v: VisaoSistema) => {
-    if (!window.confirm(`Apagar a visão "${v.nome}"? Ela some para TODOS os usuários.`)) return;
+  const removerVisao = (visao: VisaoSistema) => {
+    if (!window.confirm(`Apagar a visão "${visao.nome}"? Ela some para TODOS os usuários.`)) return;
     void (async () => {
       try {
         const { removerVisao: remover } = await import("@/lib/admin/visoes-actions");
-        await remover({ data: { id: v.id } });
+        await remover({ data: { id: visao.id } });
         await recarregarVisoes();
         // Apagar a visão que está valendo volta a grade para a inicial (ou o
         // layout do sistema). Os filtros continuam na tela; o retrato é refeito
         // com eles para não abrir "(alterada)" só porque a outra foi apagada.
-        if (visaoAtualId === v.id) {
+        if (visaoAtualId === visao.id) {
           setVisaoAtualId(null);
           setEdicao(null);
           setAplicadaComo(
-            visaoPadraoSistema && visaoPadraoSistema.id !== v.id
+            visaoPadraoSistema && visaoPadraoSistema.id !== visao.id
               ? retrato(filters, layoutDaVisao(visaoPadraoSistema))
               : null,
           );
         }
-        toast.success(`Visão "${v.nome}" apagada.`);
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Não foi possível apagar a visão.");
+        toast.success(`Visão "${visao.nome}" apagada.`);
+      } catch (erro) {
+        toast.error(erro instanceof Error ? erro.message : "Não foi possível apagar a visão.");
       }
     })();
   };
@@ -2803,8 +2825,8 @@ function ConexosPage() {
   const visoesDoMenu = useMemo<VisaoNoMenu[]>(
     () =>
       [...visoesSistema]
-        .sort((a, b) => Number(b.padrao) - Number(a.padrao))
-        .map((v) => ({ ...v, podeAlterar: podeAlterarVisao(v) })),
+        .sort((visaoA, visaoB) => Number(visaoB.padrao) - Number(visaoA.padrao))
+        .map((visao) => ({ ...visao, podeAlterar: podeAlterarVisao(visao) })),
     [visoesSistema, podeAlterarVisao],
   );
 
@@ -2843,23 +2865,23 @@ function ConexosPage() {
   };
 
   const marcar = (ids: string[], marca: "novo" | "restaurado" | null) =>
-    setMarcas((m) => {
-      const n = new Map(m);
+    setMarcas((anteriores) => {
+      const novas = new Map(anteriores);
       for (const id of ids) {
-        if (marca) n.set(id, marca);
-        else n.delete(id);
+        if (marca) novas.set(id, marca);
+        else novas.delete(id);
       }
-      return n;
+      return novas;
     });
   /** O âmbar das restauradas dura o bastante para achar onde voltaram, e sai. */
   const marcarRestauradas = (ids: string[]) => {
     marcar(ids, "restaurado");
     setTimeout(
       () =>
-        setMarcas((m) => {
-          const n = new Map(m);
-          for (const id of ids) if (n.get(id) === "restaurado") n.delete(id);
-          return n;
+        setMarcas((anteriores) => {
+          const novas = new Map(anteriores);
+          for (const id of ids) if (novas.get(id) === "restaurado") novas.delete(id);
+          return novas;
         }),
       6000,
     );
@@ -2870,10 +2892,10 @@ function ConexosPage() {
     if (!ids.length) return;
     const linhas = await buscarLinhasPorId(ids);
     const ordem = new Map(ids.map((id, i) => [id, i]));
-    linhas.sort((a, b) => (ordem.get(a.id) ?? 0) - (ordem.get(b.id) ?? 0));
+    linhas.sort((linhaA, linhaB) => (ordem.get(linhaA.id) ?? 0) - (ordem.get(linhaB.id) ?? 0));
     recemChaveRef.current = lastQueryRef.current ? JSON.stringify(lastQueryRef.current) : null;
     setRecemCriadas((gs) => [
-      ...gs.filter((g) => !g.ids.some((id) => ordem.has(id))),
+      ...gs.filter((grupo) => !grupo.ids.some((id) => ordem.has(id))),
       { aposId, ids, linhas },
     ]);
     marcar(ids, "novo");
@@ -2882,12 +2904,12 @@ function ConexosPage() {
     const fora = new Set(ids);
     setRecemCriadas((gs) =>
       gs
-        .map((g) => ({
-          ...g,
-          ids: g.ids.filter((id) => !fora.has(id)),
-          linhas: g.linhas.filter((l) => !fora.has(l.id)),
+        .map((grupo) => ({
+          ...grupo,
+          ids: grupo.ids.filter((id) => !fora.has(id)),
+          linhas: grupo.linhas.filter((linha) => !fora.has(linha.id)),
         }))
-        .filter((g) => g.ids.length),
+        .filter((grupo) => grupo.ids.length),
     );
     marcar(ids, null);
   };
@@ -2897,24 +2919,24 @@ function ConexosPage() {
   const recemCriadasRef = useRef(recemCriadas);
   recemCriadasRef.current = recemCriadas;
   useEffect(() => {
-    const ids = recemCriadasRef.current.flatMap((g) => g.ids);
+    const ids = recemCriadasRef.current.flatMap((grupo) => grupo.ids);
     if (!ids.length) return;
     let vivo = true;
     void buscarLinhasPorId(ids)
       .then((linhas) => {
         if (!vivo) return;
-        const por = new Map(linhas.map((l) => [l.id, l]));
+        const por = new Map(linhas.map((linha) => [linha.id, linha]));
         setRecemCriadas((gs) =>
           gs
-            .map((g) => ({
-              ...g,
-              ids: g.ids.filter((id) => por.has(id)),
-              linhas: g.ids.flatMap((id) => {
-                const l = por.get(id);
-                return l ? [l] : [];
+            .map((grupo) => ({
+              ...grupo,
+              ids: grupo.ids.filter((id) => por.has(id)),
+              linhas: grupo.ids.flatMap((id) => {
+                const linha = por.get(id);
+                return linha ? [linha] : [];
               }),
             }))
-            .filter((g) => g.ids.length),
+            .filter((grupo) => grupo.ids.length),
         );
       })
       .catch(() => {});
@@ -2933,14 +2955,14 @@ function ConexosPage() {
    */
   const rowsExibidas = useMemo(() => {
     if (!recemCriadas.length || pageSize === PAGE_SIZE_ALL) return rows;
-    const naPagina = new Set(rows.map((r) => r.id));
-    const grupos = recemCriadas.filter((g) => naPagina.has(g.aposId));
+    const naPagina = new Set(rows.map((linha) => linha.id));
+    const grupos = recemCriadas.filter((grupo) => naPagina.has(grupo.aposId));
     if (!grupos.length) return rows;
-    const fora = new Set(grupos.flatMap((g) => g.ids));
-    let out = rows.filter((r) => !fora.has(r.id));
-    for (const g of grupos) {
-      const i = out.findIndex((r) => r.id === g.aposId);
-      if (i >= 0) out = [...out.slice(0, i + 1), ...g.linhas, ...out.slice(i + 1)];
+    const fora = new Set(grupos.flatMap((grupo) => grupo.ids));
+    let out = rows.filter((linha) => !fora.has(linha.id));
+    for (const grupo of grupos) {
+      const i = out.findIndex((linha) => linha.id === grupo.aposId);
+      if (i >= 0) out = [...out.slice(0, i + 1), ...grupo.linhas, ...out.slice(i + 1)];
     }
     return out;
   }, [rows, recemCriadas, pageSize]);
@@ -2950,17 +2972,18 @@ function ConexosPage() {
     ids.length <= 3
       ? ids.join(", ").replace(/, ([^,]*)$/, " e $1")
       : `${ids.slice(0, 3).join(", ")} e mais ${(ids.length - 3).toLocaleString("pt-BR")}`;
-  const nConexos = (n: number) => (n === 1 ? "1 conexo" : `${n.toLocaleString("pt-BR")} conexos`);
+  const nConexos = (quantidade: number) =>
+    quantidade === 1 ? "1 conexo" : `${quantidade.toLocaleString("pt-BR")} conexos`;
 
   /** O "Desfazer" de um aviso: só vale enquanto a ação é a próxima do Ctrl+Z. */
   const desfazerSeUltima = (acao: AcaoDesfazivel) => {
-    const c = desfazerControle.current;
-    if (!c) return;
-    if (!c.eUltima(acao)) {
+    const controle = desfazerControle.current;
+    if (!controle) return;
+    if (!controle.eUltima(acao)) {
       toast.info("Houve outra alteração depois desta. Use Ctrl+Z para desfazer na ordem.");
       return;
     }
-    void c.voltar("desfazer");
+    void controle.voltar("desfazer");
   };
 
   /** Teto do colar como novas: cada linha copiada é uma leitura do conexo inteiro. */
@@ -3022,7 +3045,7 @@ function ConexosPage() {
     const carregando = toast.loading(`Incluindo ${nConexos(ids.length)}…`);
     try {
       const fulls = (await Promise.all(ids.map((id) => getConexoById({ data: { id } })))).filter(
-        (c): c is Conexo => c !== null,
+        (conexo): conexo is Conexo => conexo !== null,
       );
       if (!fulls.length) {
         toast.dismiss(carregando);
@@ -3030,7 +3053,7 @@ function ConexosPage() {
         return;
       }
       const novos = await duplicarConexos(fulls);
-      const novosIds = novos.map((n) => n.id);
+      const novosIds = novos.map((novo) => novo.id);
       const assinaturas = await assinaturaConexos({ data: { ids: novosIds } });
       const acao: AcaoDesfazivel = {
         tipo: "inclusao",
@@ -3057,70 +3080,88 @@ function ConexosPage() {
         {
           description: `${novosIds.length === 1 ? "ID" : "IDs"} ${listaIds(novosIds)} — ${
             fulls.length === 1 ? "cópia" : "cópias"
-          } de ${listaIds(fulls.map((f) => f.id))}.`,
+          } de ${listaIds(fulls.map((copiado) => copiado.id))}.`,
           duration: 8000,
           action: { label: "Desfazer", onClick: () => desfazerSeUltima(acao) },
         },
       );
       desfazerControle.current?.focar();
-    } catch (e) {
-      console.error("[conexos] falha ao colar como novas", e);
+    } catch (erro) {
+      console.error("[conexos] falha ao colar como novas", erro);
       toast.dismiss(carregando);
-      toast.error(lerConflito(e) ?? "Não foi possível incluir as linhas copiadas.");
+      toast.error(lerConflito(erro) ?? "Não foi possível incluir as linhas copiadas.");
     }
   };
 
   /** Desfaz/refaz uma ação de linhas — o `desfazer.linhas` da DataTable. */
   const voltarLinhas = async (
-    a: AcaoDeLinhas,
+    acaoDeLinhas: AcaoDeLinhas,
     sentido: "desfazer" | "refazer",
   ): Promise<{ feito: boolean; aviso?: string }> => {
-    if (a.tipo === "exclusao") {
-      const d = a.dados as DadosExclusao;
+    if (acaoDeLinhas.tipo === "exclusao") {
+      const dadosExclusao = acaoDeLinhas.dados as DadosExclusao;
       if (sentido === "desfazer") {
-        const r = await restaurarConexosExcluidos({ data: { lote: d.lote } });
-        auditarLinhas(d.produtoId, d.origem, r.restaurados, "Exclusão desfeita (Ctrl+Z)");
-        const voltaram = new Set(r.restaurados);
-        for (const [aposId, ids] of Object.entries(d.voltarApos)) {
+        const resultado = await restaurarConexosExcluidos({ data: { lote: dadosExclusao.lote } });
+        auditarLinhas(
+          dadosExclusao.produtoId,
+          dadosExclusao.origem,
+          resultado.restaurados,
+          "Exclusão desfeita (Ctrl+Z)",
+        );
+        const voltaram = new Set(resultado.restaurados);
+        for (const [aposId, ids] of Object.entries(dadosExclusao.voltarApos)) {
           await mostrarNovas(
             aposId,
             ids.filter((id) => voltaram.has(id)),
           );
         }
-        marcarRestauradas(r.restaurados);
+        marcarRestauradas(resultado.restaurados);
         await refetchPage();
         return {
           feito: true,
-          aviso: r.jaExistiam.length
-            ? `${nConexos(r.jaExistiam.length)} não voltaram: o número já é de outro conexo (${listaIds(r.jaExistiam)}).`
+          aviso: resultado.jaExistiam.length
+            ? `${nConexos(resultado.jaExistiam.length)} não voltaram: o número já é de outro conexo (${listaIds(resultado.jaExistiam)}).`
             : undefined,
         };
       }
-      const r = await deleteConexosByIds({ data: { ids: a.ids } });
-      d.lote = r.lote;
-      auditarLinhas(d.produtoId, d.origem, r.excluidos, "Exclusão refeita (Ctrl+Y)");
-      esconderNovas(r.excluidos);
+      const exclusao = await deleteConexosByIds({ data: { ids: acaoDeLinhas.ids } });
+      dadosExclusao.lote = exclusao.lote;
+      auditarLinhas(
+        dadosExclusao.produtoId,
+        dadosExclusao.origem,
+        exclusao.excluidos,
+        "Exclusão refeita (Ctrl+Y)",
+      );
+      esconderNovas(exclusao.excluidos);
       await refetchPage();
       return { feito: true };
     }
 
-    const d = a.dados as DadosInclusao;
+    const dadosInclusao = acaoDeLinhas.dados as DadosInclusao;
     if (sentido === "desfazer") {
-      const itens = a.ids.map((id) => ({ id, assinatura: d.assinaturas[id] ?? "" }));
-      let r = await desfazerInclusaoConexos({ data: { itens, modo: "conferir" } });
-      if (r.alterados.length && !r.lote) {
-        const alterados = r.alterados;
+      const itens = acaoDeLinhas.ids.map((id) => ({
+        id,
+        assinatura: dadosInclusao.assinaturas[id] ?? "",
+      }));
+      let resultado = await desfazerInclusaoConexos({ data: { itens, modo: "conferir" } });
+      if (resultado.alterados.length && !resultado.lote) {
+        const alterados = resultado.alterados;
         const escolha = await new Promise<"manter" | "todos" | "naoAlterados">((responder) =>
-          setPerguntaInclusao({ alterados, total: a.ids.length, responder }),
+          setPerguntaInclusao({ alterados, total: acaoDeLinhas.ids.length, responder }),
         );
         if (escolha === "manter") return { feito: false };
-        r = await desfazerInclusaoConexos({ data: { itens, modo: escolha } });
+        resultado = await desfazerInclusaoConexos({ data: { itens, modo: escolha } });
       }
-      d.lote = r.lote;
-      esconderNovas(a.ids);
-      auditarLinhas(d.produtoId, d.origem, r.desfeitos, "Inclusão desfeita (Ctrl+Z)");
+      dadosInclusao.lote = resultado.lote;
+      esconderNovas(acaoDeLinhas.ids);
+      auditarLinhas(
+        dadosInclusao.produtoId,
+        dadosInclusao.origem,
+        resultado.desfeitos,
+        "Inclusão desfeita (Ctrl+Z)",
+      );
       await refetchPage();
-      const mantidos = a.ids.length - r.desfeitos.length;
+      const mantidos = acaoDeLinhas.ids.length - resultado.desfeitos.length;
       return {
         feito: true,
         aviso: mantidos
@@ -3130,50 +3171,56 @@ function ConexosPage() {
           : undefined,
       };
     }
-    if (!d.lote) return { feito: true };
-    const r = await restaurarConexosExcluidos({ data: { lote: d.lote } });
-    d.assinaturas = {
-      ...d.assinaturas,
-      ...(await assinaturaConexos({ data: { ids: r.restaurados } })),
+    if (!dadosInclusao.lote) return { feito: true };
+    const restauracao = await restaurarConexosExcluidos({ data: { lote: dadosInclusao.lote } });
+    dadosInclusao.assinaturas = {
+      ...dadosInclusao.assinaturas,
+      ...(await assinaturaConexos({ data: { ids: restauracao.restaurados } })),
     };
-    auditarLinhas(d.produtoId, d.origem, r.restaurados, "Inclusão refeita (Ctrl+Y)");
-    await mostrarNovas(d.aposId, r.restaurados);
+    auditarLinhas(
+      dadosInclusao.produtoId,
+      dadosInclusao.origem,
+      restauracao.restaurados,
+      "Inclusão refeita (Ctrl+Y)",
+    );
+    await mostrarNovas(dadosInclusao.aposId, restauracao.restaurados);
     await refetchPage();
     return {
       feito: true,
-      aviso: r.jaExistiam.length
-        ? `${nConexos(r.jaExistiam.length)} não voltaram: o número já foi usado por outro conexo (${listaIds(r.jaExistiam)}).`
+      aviso: restauracao.jaExistiam.length
+        ? `${nConexos(restauracao.jaExistiam.length)} não voltaram: o número já foi usado por outro conexo (${listaIds(restauracao.jaExistiam)}).`
         : undefined,
     };
   };
 
   // ── AÇÕES EM LOTE ─────────────────────────────────────────────────────────
   // A seleção é sempre da página atual → o _raw das linhas está em pageData.
-  const selectedRaws = () => rowsExibidas.filter((r) => selected.has(r.id)).map((r) => r._raw);
+  const selectedRaws = () =>
+    rowsExibidas.filter((linha) => selected.has(linha.id)).map((linha) => linha._raw);
 
   const handleDelete = async () => {
     const targets = selectedRaws();
     if (!targets.length) return;
-    const r = await deleteConexos(targets);
+    const resultado = await deleteConexos(targets);
     setSelected(new Set());
     setConfirmDeleteOpen(false);
-    const excluidos = new Set(r.excluidos);
+    const excluidos = new Set(resultado.excluidos);
     const voltarApos: Record<string, string[]> = {};
-    for (const g of recemCriadas) {
-      const ids = g.ids.filter((id) => excluidos.has(id));
-      if (ids.length) voltarApos[g.aposId] = ids;
+    for (const grupo of recemCriadas) {
+      const ids = grupo.ids.filter((id) => excluidos.has(id));
+      if (ids.length) voltarApos[grupo.aposId] = ids;
     }
-    esconderNovas(r.excluidos);
+    esconderNovas(resultado.excluidos);
     // Excluir entra na pilha do Ctrl+Z (1.1.11): o servidor guardou as linhas.
     const acao: AcaoDesfazivel = {
       tipo: "exclusao",
-      rotulo: `exclusão de ${nConexos(r.excluidos.length)} (${listaIds(r.excluidos)})`,
+      rotulo: `exclusão de ${nConexos(resultado.excluidos.length)} (${listaIds(resultado.excluidos)})`,
       celulas: [],
       linhas: {
         tipo: "exclusao",
-        ids: r.excluidos,
+        ids: resultado.excluidos,
         dados: {
-          lote: r.lote,
+          lote: resultado.lote,
           produtoId: targets[0].produtoId,
           origem: targets[0].origem,
           voltarApos,
@@ -3182,9 +3229,11 @@ function ConexosPage() {
     };
     desfazerControle.current?.registrar(acao);
     toast.success(
-      r.excluidos.length === 1 ? "1 conexo excluído" : `${nConexos(r.excluidos.length)} excluídos`,
+      resultado.excluidos.length === 1
+        ? "1 conexo excluído"
+        : `${nConexos(resultado.excluidos.length)} excluídos`,
       {
-        description: `${listaIds(r.excluidos)}. Ctrl+Z traz de volta.`,
+        description: `${listaIds(resultado.excluidos)}. Ctrl+Z traz de volta.`,
         duration: 8000,
         action: { label: "Desfazer", onClick: () => desfazerSeUltima(acao) },
       },
@@ -3269,22 +3318,24 @@ function ConexosPage() {
               <Input
                 placeholder="Busca global..."
                 value={busca}
-                onChange={(e) => setBusca(e.target.value)}
+                onChange={(evento) => setBusca(evento.target.value)}
                 className="h-[26px] w-52 rounded-full pl-7"
               />
             </div>
 
             <Select
               value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
-              onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
+              onValueChange={(valor) =>
+                setPageSize(valor === "all" ? PAGE_SIZE_ALL : Number(valor))
+              }
             >
               <SelectTrigger className="w-[108px] rounded-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {PAGE_SIZES.map((n) => (
-                  <SelectItem key={n} value={String(n)}>
-                    {n} / página
+                {PAGE_SIZES.map((tamanho) => (
+                  <SelectItem key={tamanho} value={String(tamanho)}>
+                    {tamanho} / página
                   </SelectItem>
                 ))}
                 <SelectItem value="all">Todos</SelectItem>
@@ -3467,11 +3518,11 @@ function ConexosPage() {
                     Nenhuma visão salva.
                   </div>
                 )}
-                {visoesDoMenu.map((v) => (
-                  <div key={v.id} className="flex items-center gap-1 px-1">
+                {visoesDoMenu.map((visao) => (
+                  <div key={visao.id} className="flex items-center gap-1 px-1">
                     <button
                       type="button"
-                      onClick={() => carregarVisao(v)}
+                      onClick={() => carregarVisao(visao)}
                       className="flex flex-1 items-center gap-1.5 truncate rounded px-2 py-1 text-left text-xs hover:bg-muted"
                     >
                       {/*
@@ -3482,35 +3533,35 @@ function ConexosPage() {
                       <Check
                         className={cn(
                           "h-3 w-3 shrink-0",
-                          visaoAtual?.id === v.id ? "opacity-100" : "opacity-0",
+                          visaoAtual?.id === visao.id ? "opacity-100" : "opacity-0",
                         )}
-                        aria-hidden={visaoAtual?.id !== v.id}
+                        aria-hidden={visaoAtual?.id !== visao.id}
                       />
-                      <span className="truncate">{v.nome}</span>
+                      <span className="truncate">{visao.nome}</span>
                       {/* De quem é a visão: todas valem para todos, e o autor é
                           quem pode alterá-la — dizer isso evita a surpresa do
                           "salve como visão nova" ao mexer na de outra pessoa. */}
                       <span
                         className="ml-1.5 shrink-0 text-[10px] text-muted-foreground"
                         title={
-                          v.padrao
+                          visao.padrao
                             ? "Visão inicial — abre para quem ainda não escolheu uma visão"
-                            : `Criada por ${v.criadoPorNome ?? v.criadoPor ?? "—"}`
+                            : `Criada por ${visao.criadoPorNome ?? visao.criadoPor ?? "—"}`
                         }
                       >
-                        {v.padrao
+                        {visao.padrao
                           ? "· inicial"
-                          : v.criadoPor === user?.username
+                          : visao.criadoPor === user?.username
                             ? "· sua"
-                            : `· ${(v.criadoPorNome ?? v.criadoPor ?? "").split(/\s+/)[0]}`}
+                            : `· ${(visao.criadoPorNome ?? visao.criadoPor ?? "").split(/\s+/)[0]}`}
                       </span>
                     </button>
                     {/* Lixeira só para quem pode apagar: quem criou, ou um
                         administrador. Apagar tira a visão de TODOS. */}
-                    {v.podeAlterar && (
+                    {visao.podeAlterar && (
                       <button
                         type="button"
-                        onClick={() => removerVisao(v)}
+                        onClick={() => removerVisao(visao)}
                         className="rounded p-1 text-muted-foreground hover:text-destructive"
                         title="Apagar (para todos os usuários)"
                       >
@@ -3612,7 +3663,7 @@ function ConexosPage() {
                   // logo abaixo da última copiada, e o Ctrl+Z desfaz.
                   setSelected(new Set());
                   void inserirCopias(
-                    clipboard.map((c) => c.id),
+                    clipboard.map((copiado) => copiado.id),
                     clipboard[clipboard.length - 1].id,
                   );
                 }}
@@ -3638,8 +3689,8 @@ function ConexosPage() {
                     // O diálogo mostra o participante e a situação do conexo.
                     const id = [...selected][0];
                     if (!id) return;
-                    const c = await getConexoById({ data: { id } });
-                    if (c) setRateioFor(c);
+                    const conexo = await getConexoById({ data: { id } });
+                    if (conexo) setRateioFor(conexo);
                     else toast.error(`O conexo ${id} não existe mais.`);
                   }}
                 >
@@ -3714,7 +3765,7 @@ function ConexosPage() {
             columns={columns}
             search={busca}
             pageSize={pageSize}
-            getRowId={(r) => r.id}
+            getRowId={(linha) => linha.id}
             filters={filters}
             onFiltersChange={setFilters}
             onTotalizadasChange={aoMudarTotalizadas}
@@ -3763,9 +3814,9 @@ function ConexosPage() {
             // A largura também é da visão: mexer nela passa pela mesma porta
             // que visibilidade, ordem e fixação.
             larguras={layout.larguras}
-            onLargurasChange={(l) => alterarLayout({ larguras: l })}
+            onLargurasChange={(larguras) => alterarLayout({ larguras: larguras })}
             totalizadas={layout.totalizadores}
-            onTotalizadasSalvar={(t) => alterarLayout({ totalizadores: t })}
+            onTotalizadasSalvar={(totalizadores) => alterarLayout({ totalizadores: totalizadores })}
             fill
           />
         </TabsContent>
@@ -3794,7 +3845,10 @@ function ConexosPage() {
         onClose={() => setRateioFor(null)}
         onConcluido={concluirRateio}
       />
-      <AlertDialog open={!!origemDoRateio} onOpenChange={(o) => !o && setOrigemDoRateio(null)}>
+      <AlertDialog
+        open={!!origemDoRateio}
+        onOpenChange={(aberto) => !aberto && setOrigemDoRateio(null)}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Rateio gerado</AlertDialogTitle>
@@ -3844,22 +3898,22 @@ function ConexosPage() {
       <IncluirPessoaDialog
         pedido={incluirPessoa}
         onClose={() => setIncluirPessoa(null)}
-        onIncluida={(p) => {
+        onIncluida={(pessoa) => {
           const conexoIds = incluirPessoa?.conexoIds ?? [];
           const alvo = incluirPessoa?.alvo;
           setIncluirPessoa(null);
           // A lista da célula ganha a pessoa nova, e a troca abre com ela.
-          setPessoasEscolha((l) => [
-            ...l,
+          setPessoasEscolha((anteriores) => [
+            ...anteriores,
             {
-              id: p.id,
-              nome: p.nome,
-              documento: p.cpf || p.cnpj || p.numeroIdentificacao || "",
-              tipoCadastro: p.tipoCadastro,
+              id: pessoa.id,
+              nome: pessoa.nome,
+              documento: pessoa.cpf || pessoa.cnpj || pessoa.numeroIdentificacao || "",
+              tipoCadastro: pessoa.tipoCadastro,
             },
           ]);
           if (conexoIds.length) {
-            setPedidoTroca({ conexoIds, alvo, pessoaId: p.id, pessoaNome: p.nome });
+            setPedidoTroca({ conexoIds, alvo, pessoaId: pessoa.id, pessoaNome: pessoa.nome });
           }
         }}
       />
@@ -3914,8 +3968,8 @@ function ConexosPage() {
       {/* Desfazer uma inclusão em que outra pessoa já mexeu (1.1.11) */}
       <AlertDialog
         open={!!perguntaInclusao}
-        onOpenChange={(o) => {
-          if (o || !perguntaInclusao) return;
+        onOpenChange={(aberto) => {
+          if (aberto || !perguntaInclusao) return;
           perguntaInclusao.responder("manter");
           setPerguntaInclusao(null);
         }}
@@ -3965,11 +4019,11 @@ function ConexosPage() {
       {/* Salvar visão */}
       <Dialog
         open={saveViewOpen}
-        onOpenChange={(o) => {
-          setSaveViewOpen(o);
+        onOpenChange={(aberto) => {
+          setSaveViewOpen(aberto);
           // Fechar sem salvar DESCARTA a alteração pendente: a visão do sistema
           // segue como estava.
-          if (!o) setPendente(null);
+          if (!aberto) setPendente(null);
         }}
       >
         <DialogContent className="sm:max-w-sm">
@@ -3990,8 +4044,8 @@ function ConexosPage() {
           <Input
             placeholder="Nome da visão"
             value={saveViewName}
-            onChange={(e) => setSaveViewName(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleSaveView()}
+            onChange={(evento) => setSaveViewName(evento.target.value)}
+            onKeyDown={(evento) => evento.key === "Enter" && handleSaveView()}
             autoFocus
           />
           <DialogFooter>
@@ -4036,8 +4090,8 @@ function ConexosPage() {
             <Input
               id="estorno-motivo"
               value={estornoMotivo}
-              onChange={(e) => setEstornoMotivo(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleEstorno()}
+              onChange={(evento) => setEstornoMotivo(evento.target.value)}
+              onKeyDown={(evento) => evento.key === "Enter" && handleEstorno()}
             />
           </div>
           <DialogFooter>
@@ -4050,7 +4104,7 @@ function ConexosPage() {
       </Dialog>
 
       {/* Memória de cálculo: a conta da linha, com os números que entraram. */}
-      <Dialog open={!!memoria} onOpenChange={(o) => !o && setMemoria(null)}>
+      <Dialog open={!!memoria} onOpenChange={(aberto) => !aberto && setMemoria(null)}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -4081,12 +4135,12 @@ function ConexosPage() {
                   <p className="mb-1 text-xs font-medium text-muted-foreground">
                     Com os valores desta linha
                   </p>
-                  {memoria.dados.passos.map((p) => (
+                  {memoria.dados.passos.map((passo) => (
                     <p
-                      key={p}
+                      key={passo}
                       className="rounded bg-muted px-2 py-1.5 font-mono text-xs leading-relaxed"
                     >
-                      {p}
+                      {passo}
                     </p>
                   ))}
                 </div>
@@ -4108,8 +4162,8 @@ function ConexosPage() {
               <details className="text-xs text-muted-foreground">
                 <summary className="cursor-pointer select-none">Convenções do cálculo</summary>
                 <ul className="mt-1.5 list-disc space-y-1 pl-4">
-                  {CONVENCOES.map((c) => (
-                    <li key={c}>{c}</li>
+                  {CONVENCOES.map((convencao) => (
+                    <li key={convencao}>{convencao}</li>
                   ))}
                 </ul>
               </details>
@@ -4143,8 +4197,8 @@ const TELA_DO_CADASTRO: Record<string, [url: string, titulo: string]> = {
  * Botão direito numa célula de Conexos: abrir, numa aba nova, os cadastros da
  * linha — o da coluna clicada primeiro. A tela de Conexos fica como está.
  */
-function acoesDeAbaDaCelula(r: ConexoRow, colId: string): AcaoDaCelula[] {
-  const raw = r._raw;
+function acoesDeAbaDaCelula(linha: ConexoRow, colId: string): AcaoDaCelula[] {
+  const raw = linha._raw;
   const icone = <SquarePlus className="h-3 w-3" />;
   const com = (rotulo: string, nome: string | undefined) =>
     nome ? `${rotulo} (${nome.length > 28 ? `${nome.slice(0, 27)}…` : nome})` : rotulo;
@@ -4157,30 +4211,30 @@ function acoesDeAbaDaCelula(r: ConexoRow, colId: string): AcaoDaCelula[] {
 
   const participante = raw.pessoaId
     ? acao(
-        com("Abrir o participante numa nova aba", r.participante),
+        com("Abrir o participante numa nova aba", linha.participante),
         `/cadastros/pessoas/${encodeURIComponent(raw.pessoaId)}`,
-        comNome("Pessoa", r.participante),
+        comNome("Pessoa", linha.participante),
       )
     : null;
   const favorecido = raw.favorecidoPessoaId
     ? acao(
-        com("Abrir o favorecido numa nova aba", r.contratada),
+        com("Abrir o favorecido numa nova aba", linha.contratada),
         `/cadastros/pessoas/${encodeURIComponent(raw.favorecidoPessoaId)}`,
-        comNome("Pessoa", r.contratada),
+        comNome("Pessoa", linha.contratada),
       )
     : null;
   const contrato = raw.contratoId
     ? acao(
-        com("Abrir o contrato numa nova aba", r.numeroContrato),
+        com("Abrir o contrato numa nova aba", linha.numeroContrato),
         `/contratos/${encodeURIComponent(raw.contratoId)}`,
-        comNome("Contrato", r.numeroContrato),
+        comNome("Contrato", linha.numeroContrato),
       )
     : null;
   const produto = raw.produtoId
     ? acao(
-        com("Abrir o produto numa nova aba", r.produto),
+        com("Abrir o produto numa nova aba", linha.produto),
         `/produtos/${encodeURIComponent(raw.produtoId)}`,
-        comNome("Produto", r.produto),
+        comNome("Produto", linha.produto),
       )
     : null;
   const tela = TELA_DO_CADASTRO[colId];
@@ -4211,7 +4265,7 @@ function acoesDeAbaDaCelula(r: ConexoRow, colId: string): AcaoDaCelula[] {
           ? produto
           : cadastro;
   const lista = [primeiro, participante, favorecido, contrato, produto, cadastro].filter(
-    (a): a is AcaoDaCelula => !!a,
+    (item): item is AcaoDaCelula => !!item,
   );
   return [...new Set(lista)];
 }

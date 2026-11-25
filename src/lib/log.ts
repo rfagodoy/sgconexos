@@ -35,8 +35,8 @@ export function registrarAviso(
   dados: Record<string, unknown> = {},
 ) {
   if (erro === undefined) return registrar("aviso", evento, dados);
-  const e = erro instanceof Error ? erro : new Error(String(erro));
-  registrar("aviso", evento, { mensagem: e.message, ...dados, pilha: e.stack });
+  const comoErro = erro instanceof Error ? erro : new Error(String(erro));
+  registrar("aviso", evento, { mensagem: comoErro.message, ...dados, pilha: comoErro.stack });
 }
 
 /**
@@ -46,10 +46,10 @@ export function registrarAviso(
  */
 export function erroEsperado(erro: unknown): boolean {
   if (erro == null || typeof erro !== "object") return false;
-  const o = erro as { statusCode?: unknown; name?: unknown; message?: unknown };
-  if (typeof o.statusCode === "number" && o.statusCode < 500) return true;
-  if (o.name === "ZodError" || o.name === "RecusaNumeracao") return true;
-  return falhaDeValidacao(o.message);
+  const objeto = erro as { statusCode?: unknown; name?: unknown; message?: unknown };
+  if (typeof objeto.statusCode === "number" && objeto.statusCode < 500) return true;
+  if (objeto.name === "ZodError" || objeto.name === "RecusaNumeracao") return true;
+  return falhaDeValidacao(objeto.message);
 }
 
 /**
@@ -95,9 +95,9 @@ export function mensagemGenerica(referencia: string): string {
 /** Referência curta de um erro registrado: 6 caracteres sem os que se confundem. */
 export function novaReferencia(): string {
   const alfabeto = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  let r = "";
-  for (let i = 0; i < 6; i++) r += alfabeto[Math.floor(Math.random() * alfabeto.length)];
-  return r;
+  let referencia = "";
+  for (let i = 0; i < 6; i++) referencia += alfabeto[Math.floor(Math.random() * alfabeto.length)];
+  return referencia;
 }
 
 /**
@@ -144,16 +144,16 @@ export async function registrarErro(
   erro: unknown,
   extra: { usuario?: string | null; contexto?: Record<string, unknown> } = {},
 ): Promise<void> {
-  const e = erro instanceof Error ? erro : new Error(String(erro));
+  const comoErro = erro instanceof Error ? erro : new Error(String(erro));
   // Timeout do banco: qual instrução estourou (1.4.17, ver `comInstrucao`).
   const instrucao = (erro as { instrucao?: unknown } | null)?.instrucao;
   if (typeof instrucao === "string")
     extra = { ...extra, contexto: { ...extra.contexto, instrucao } };
   registrar("erro", origem, {
-    mensagem: e.message,
+    mensagem: comoErro.message,
     usuario: extra.usuario ?? undefined,
     contexto: extra.contexto,
-    pilha: e.stack,
+    pilha: comoErro.stack,
   });
   try {
     await execute(
@@ -161,8 +161,8 @@ export async function registrarErro(
        values (@p0, @p1, @p2, @p3, @p4)`,
       [
         origem.slice(0, 200),
-        (e.message || e.name || "Erro sem mensagem").slice(0, 2000),
-        e.stack ?? null,
+        (comoErro.message || comoErro.name || "Erro sem mensagem").slice(0, 2000),
+        comoErro.stack ?? null,
         extra.usuario ?? null,
         extra.contexto ? JSON.stringify(extra.contexto) : null,
       ],

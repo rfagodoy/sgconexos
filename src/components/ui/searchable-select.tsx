@@ -42,16 +42,19 @@ export function SearchableSelect({
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
 
-  const selected = React.useMemo(() => options.find((o) => o.value === value), [options, value]);
+  const selected = React.useMemo(
+    () => options.find((option) => option.value === value),
+    [options, value],
+  );
 
   const { items, total } = React.useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const termo = query.trim().toLowerCase();
     const out: SearchableOption[] = [];
     let count = 0;
-    for (const o of options) {
-      if (!q || o.label.toLowerCase().includes(q)) {
+    for (const option of options) {
+      if (!termo || option.label.toLowerCase().includes(termo)) {
         count++;
-        if (out.length < maxResults) out.push(o);
+        if (out.length < maxResults) out.push(option);
       }
     }
     return { items: out, total: count };
@@ -60,9 +63,9 @@ export function SearchableSelect({
   return (
     <Popover
       open={open}
-      onOpenChange={(o) => {
-        setOpen(o);
-        if (!o) setQuery("");
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen) setQuery("");
       }}
     >
       <PopoverTrigger asChild>
@@ -87,7 +90,7 @@ export function SearchableSelect({
           <Input
             autoFocus
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(event) => setQuery(event.target.value)}
             placeholder="Buscar..."
             className="h-[26px] border-0 shadow-none focus-visible:ring-0"
           />
@@ -96,27 +99,27 @@ export function SearchableSelect({
           {items.length === 0 ? (
             <div className="px-2 py-3 text-center text-xs text-muted-foreground">{emptyText}</div>
           ) : (
-            items.map((o) => (
+            items.map((option) => (
               <button
-                key={o.value}
+                key={option.value}
                 type="button"
                 onClick={() => {
-                  onChange(o.value);
+                  onChange(option.value);
                   setOpen(false);
                   setQuery("");
                 }}
                 className={cn(
                   "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent",
-                  o.value === value && "bg-accent",
+                  option.value === value && "bg-accent",
                 )}
               >
                 <Check
                   className={cn(
                     "h-4 w-4 shrink-0",
-                    o.value === value ? "opacity-100" : "opacity-0",
+                    option.value === value ? "opacity-100" : "opacity-0",
                   )}
                 />
-                <span className="truncate">{o.label}</span>
+                <span className="truncate">{option.label}</span>
               </button>
             ))
           )}

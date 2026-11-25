@@ -79,13 +79,13 @@ export interface Calculados {
 }
 
 /** Operando numérico: ausente/inválido → 0. */
-const n = (v: number | null | undefined): number =>
-  typeof v === "number" && Number.isFinite(v) ? v : 0;
+const num = (valor: number | null | undefined): number =>
+  typeof valor === "number" && Number.isFinite(valor) ? valor : 0;
 /** Percentual digitado como inteiro (15 = 15%) → razão. */
-const pct = (v: number | null | undefined): number => n(v) / 100;
+const pct = (valor: number | null | undefined): number => num(valor) / 100;
 /** Comparação de texto normalizada (caixa/espacos), preservando acentos. */
-const eq = (a: string | null | undefined, b: string): boolean =>
-  (a ?? "").trim().toUpperCase() === b.trim().toUpperCase();
+const eq = (texto: string | null | undefined, esperado: string): boolean =>
+  (texto ?? "").trim().toUpperCase() === esperado.trim().toUpperCase();
 
 /**
  * Exceção da planilha do cliente (1.4.7): Diretor/Diretora desta obra recebem a
@@ -101,18 +101,18 @@ export const DIRETOR_BASE_ELENCO = {
 /** Formata uma data ISO (YYYY-MM-DD) como DD/MM/AAAA (UTC; sem deslocamento). */
 function ddmmaaaa(iso: string | null): string {
   if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const dd = String(d.getUTCDate()).padStart(2, "0");
-  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
-  return `${dd}/${mm}/${d.getUTCFullYear()}`;
+  const data = new Date(iso);
+  if (Number.isNaN(data.getTime())) return "";
+  const dd = String(data.getUTCDate()).padStart(2, "0");
+  const mm = String(data.getUTCMonth() + 1).padStart(2, "0");
+  return `${dd}/${mm}/${data.getUTCFullYear()}`;
 }
 
 export function computeCalculados(i: CalculadosInput): Calculados {
   const isElenco = i.considerar === "ELENCO_ARTISTICO";
   const isDiretorDaObra =
     eq(i.obra, DIRETOR_BASE_ELENCO.obra) &&
-    DIRETOR_BASE_ELENCO.funcoes.some((f) => eq(i.funcao, f));
+    DIRETOR_BASE_ELENCO.funcoes.some((funcao) => eq(i.funcao, funcao));
   const isBaseElenco = i.considerar === "DIRECAO_CRIACAO_BASE_ELENCO" || isDiretorDaObra;
   const isVenda = eq(i.origemDespesaNome, "Venda");
   const isParcialClausula = eq(i.origemDespesaNome, "Reexibição Parcial - Cláusula");
@@ -122,10 +122,10 @@ export function computeCalculados(i: CalculadosInput): Calculados {
   const tipoParticipacao = isElenco ? "Elenco" : "Direção";
 
   // 2-4. Bases monetárias do repasse.
-  const valorBrutoReais = n(i.vendaBruta) * n(i.taxaConversao);
-  const valorLiquidoRepasse = valorBrutoReais - n(i.deducoes);
+  const valorBrutoReais = num(i.vendaBruta) * num(i.taxaConversao);
+  const valorLiquidoRepasse = valorBrutoReais - num(i.deducoes);
   const percCalculado =
-    n(i.totalPagoElenco) === 0 ? 0 : n(i.totalMediaAplicacaoPeriodo) / n(i.totalPagoElenco);
+    num(i.totalPagoElenco) === 0 ? 0 : num(i.totalMediaAplicacaoPeriodo) / num(i.totalPagoElenco);
 
   // 5-6. Venda.
   const valorPagarVendaElenco = isElenco
@@ -140,14 +140,16 @@ export function computeCalculados(i: CalculadosInput): Calculados {
   // 7-9. Reexibição (zera quando origem = Venda).
   const valorPagarReexibicao = isVenda
     ? 0
-    : pct(i.percSobreReexibicao) * n(i.totalMediaAplicacaoPeriodo);
-  const valorPagarReexibicaoMedia = isVenda ? 0 : pct(i.percSobreReexibicao) * n(i.mediaUltimas12);
+    : pct(i.percSobreReexibicao) * num(i.totalMediaAplicacaoPeriodo);
+  const valorPagarReexibicaoMedia = isVenda
+    ? 0
+    : pct(i.percSobreReexibicao) * num(i.mediaUltimas12);
   const valorPagarReexibicaoParcial = isParcialClausula
-    ? pct(i.percSobreReexibicaoParcial) * n(i.valorRetribuicaoMensal)
-    : n(i.numeroCapitulos) === 0
+    ? pct(i.percSobreReexibicaoParcial) * num(i.valorRetribuicaoMensal)
+    : num(i.numeroCapitulos) === 0
       ? 0
-      : (n(i.totalMediaAplicacaoPeriodo) / n(i.numeroCapitulos)) *
-        n(i.capitulosReexibidos) *
+      : (num(i.totalMediaAplicacaoPeriodo) / num(i.numeroCapitulos)) *
+        num(i.capitulosReexibidos) *
         pct(i.percSobreReexibicaoParcial);
 
   // 10-11. Totais.
@@ -158,8 +160,8 @@ export function computeCalculados(i: CalculadosInput): Calculados {
   // 12-13. Variação. `variacao` é armazenada como FATOR/FRAÇÃO (ex.: 0,20711189
   // = 20,71%), aplicado direto ao total — mesma convenção do cliente
   // (=[@Variação]*[@[Total...]]). Espelhado em columns-sql.ts (VAR_REEX/VAR_VENDA).
-  const valorVariacaoReexibicao = n(i.variacao) * totalPagarReexibicao;
-  const valorVariacaoVenda = n(i.variacao) * totalPagarVenda;
+  const valorVariacaoReexibicao = num(i.variacao) * totalPagarReexibicao;
+  const valorVariacaoVenda = num(i.variacao) * totalPagarVenda;
 
   // 14-16. Atualizados / D.C. original.
   const valorAtualizadoReexibicao = totalPagarReexibicao + valorVariacaoReexibicao;

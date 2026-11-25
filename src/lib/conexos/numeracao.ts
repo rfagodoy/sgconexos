@@ -87,42 +87,46 @@ export interface DiagnosticoNumeracao {
   podeReiniciar: boolean;
 }
 
-const num = (v: unknown): number | null =>
-  v === null || v === undefined || v === "" ? null : Number(v);
+const num = (valor: unknown): number | null =>
+  valor === null || valor === undefined || valor === "" ? null : Number(valor);
 
 /** O próximo número que o contador entrega, e se dá para ter certeza dele. */
 async function lerContador(): Promise<{ proximo: number | null; exato: boolean }> {
   try {
-    const r = await queryOne<{ atual: unknown; usado: unknown }>(
+    const contador = await queryOne<{ atual: unknown; usado: unknown }>(
       `select convert(bigint, current_value) as atual, convert(bigint, last_used_value) as usado
          from sys.sequences where name = 'conexos_id_seq'`,
     );
-    if (!r) return { proximo: null, exato: false };
+    if (!contador) return { proximo: null, exato: false };
     // Depois de um RESTART, `last_used_value` fica NULL e o próximo é o
     // próprio `current_value`; depois de entregar um número, é o seguinte.
-    const usado = num(r.usado);
-    return { proximo: usado === null ? num(r.atual) : usado + 1, exato: true };
+    const usado = num(contador.usado);
+    return { proximo: usado === null ? num(contador.atual) : usado + 1, exato: true };
   } catch {
     // SQL Server anterior ao 2017 não tem `last_used_value`: o `current_value`
     // sozinho não distingue "acabou de reiniciar" de "acabou de entregar".
-    const r = await queryOne<{ atual: unknown }>(
+    const contador = await queryOne<{ atual: unknown }>(
       `select convert(bigint, current_value) as atual from sys.sequences where name = 'conexos_id_seq'`,
     );
-    const atual = num(r?.atual);
+    const atual = num(contador?.atual);
     return { proximo: atual === null ? null : atual + 1, exato: false };
   }
 }
 
 async function lerTrava(): Promise<{ emAndamento: boolean; porQuem?: string; status?: string }> {
-  const r = await queryOne<{ usuario: string | null; usuario_nome: string | null; status: string }>(
+  const trava = await queryOne<{
+    usuario: string | null;
+    usuario_nome: string | null;
+    status: string;
+  }>(
     `select top (1) usuario, usuario_nome, status from conexos_import
       where ${TRAVA_VIVA} order by criado_em desc`,
   );
-  return r
+  return trava
     ? {
         emAndamento: true,
-        porQuem: r.usuario_nome ?? r.usuario ?? "outro usuário",
-        status: r.status,
+        porQuem: trava.usuario_nome ?? trava.usuario ?? "outro usuário",
+        status: trava.status,
       }
     : { emAndamento: false };
 }
@@ -174,21 +178,22 @@ async function faixasAusentes(
       offset 0 rows fetch next ${LIMITE_FAIXAS} rows only`,
     [piso],
   );
-  const data = (v: unknown) => (v instanceof Date ? v.toISOString() : v ? String(v) : null);
+  const data = (valor: unknown) =>
+    valor instanceof Date ? valor.toISOString() : valor ? String(valor) : null;
   return {
     total: Number(linhas[0]?.total_faixas ?? 0),
     ausentes: Number(linhas[0]?.total_ausentes ?? 0),
-    faixas: linhas.map((l) => ({
-      inicio: Number(l.ini),
-      fim: Number(l.fim),
-      quantidade: Number(l.qtd),
-      excluidos: Number(l.excl ?? 0),
-      porExclusao: Number(l.por_exclusao ?? 0),
-      porRegeracao: Number(l.por_regeracao ?? 0),
-      desde: data(l.desde),
-      ate: data(l.ate),
-      quem: l.quem ? String(l.quem) : null,
-      variosAutores: Number(l.autores ?? 0) > 1,
+    faixas: linhas.map((linha) => ({
+      inicio: Number(linha.ini),
+      fim: Number(linha.fim),
+      quantidade: Number(linha.qtd),
+      excluidos: Number(linha.excl ?? 0),
+      porExclusao: Number(linha.por_exclusao ?? 0),
+      porRegeracao: Number(linha.por_regeracao ?? 0),
+      desde: data(linha.desde),
+      ate: data(linha.ate),
+      quem: linha.quem ? String(linha.quem) : null,
+      variosAutores: Number(linha.autores ?? 0) > 1,
     })),
   };
 }
@@ -206,7 +211,7 @@ export async function diagnosticarNumeracao(): Promise<DiagnosticoNumeracao> {
         await query<{ id: string }>(
           `select top (5) id from conexos where try_convert(bigint, id) is null order by id`,
         )
-      ).map((r) => r.id)
+      ).map((linha) => linha.id)
     : [];
   const [exc] = await query<Record<string, unknown>>(
     `select count(distinct id) as n, max(id_numerico) as maior from conexos_excluidos`,
@@ -230,7 +235,7 @@ export async function diagnosticarNumeracao(): Promise<DiagnosticoNumeracao> {
           ? "atras"
           : "afrente";
 
-  const fmt = (n: number) => n.toLocaleString("pt-BR");
+  const fmt = (numero: number) => numero.toLocaleString("pt-BR");
   const conferencias: Conferencia[] = [];
   if (estadoContador === "alinhado")
     conferencias.push({
@@ -374,11 +379,11 @@ export async function reiniciarNumeracao(usuario: {
 }): Promise<{ excluidosApagados: number; vinculosApagados: number }> {
   if ((await lerTrava()).emAndamento)
     throw new RecusaNumeracao("Há uma importação em andamento. Espere ela terminar.");
-  const r = await withTransaction(async (tx) => {
-    const [c] = await tx.query<{ n: number }>(
+  const resultado = await withTransaction(async (tx) => {
+    const [contagem] = await tx.query<{ n: number }>(
       `select count(*) as n from conexos with (tablockx, holdlock)`,
     );
-    if (Number(c?.n ?? 0) > 0)
+    if (Number(contagem?.n ?? 0) > 0)
       throw new RecusaNumeracao(
         "A base tem conexos. Reiniciar a numeração só é possível com a base vazia.",
       );
@@ -391,9 +396,9 @@ export async function reiniciarNumeracao(usuario: {
   });
   await registrarNaAuditoria(
     usuario,
-    `Numeração reiniciada do 1 com a base vazia: ${r.excluidosApagados} número(s) excluído(s) liberado(s) ` +
-      `e ${r.vinculosApagados} vínculo(s) de ID de cargas antigas apagado(s).`,
+    `Numeração reiniciada do 1 com a base vazia: ${resultado.excluidosApagados} número(s) excluído(s) liberado(s) ` +
+      `e ${resultado.vinculosApagados} vínculo(s) de ID de cargas antigas apagado(s).`,
     0,
   );
-  return r;
+  return resultado;
 }

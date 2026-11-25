@@ -30,14 +30,14 @@ async function main() {
 
   console.log("=== COLUNAS DE FOREIGN KEY SEM ÍNDICE ===");
   console.log("(cada uma vira varredura da tabela filha ao apagar o pai)\n");
-  let n = 0;
-  for (const f of fks) {
-    if (!temIndice.has(`${f.tabela}.${f.coluna}`)) {
-      n++;
-      console.log(`  ${f.tabela.padEnd(22)}.${f.coluna.padEnd(26)} → ${f.referencia}`);
+  let semIndice = 0;
+  for (const fk of fks) {
+    if (!temIndice.has(`${fk.tabela}.${fk.coluna}`)) {
+      semIndice++;
+      console.log(`  ${fk.tabela.padEnd(22)}.${fk.coluna.padEnd(26)} → ${fk.referencia}`);
     }
   }
-  console.log(`\n${n} de ${fks.length} colunas de FK sem índice de apoio.`);
+  console.log(`\n${semIndice} de ${fks.length} colunas de FK sem índice de apoio.`);
 
   console.log("\n=== índices existentes em `conexos` ===");
   const ix = await query<{ indice: string; coluna: string }>(
@@ -48,13 +48,13 @@ async function main() {
       where i.object_id = object_id('conexos') and ic.key_ordinal = 1 and i.type > 0
       order by i.name`,
   );
-  ix.forEach((r) => console.log(`  ${r.indice.padEnd(30)} (${r.coluna})`));
+  ix.forEach((indice) => console.log(`  ${indice.indice.padEnd(30)} (${indice.coluna})`));
 
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
   process.exit(0);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

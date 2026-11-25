@@ -19,10 +19,10 @@ export const Route = createFileRoute("/_app/contratos/$id/")({
 
 const buscarCartoesPessoa = (ids: string[]) => pessoaCardsByIds({ data: { ids } });
 
-function fmtDate(d?: string) {
-  if (!d) return "—";
-  const [y, m, day] = d.split("-");
-  return `${day}/${m}/${y}`;
+function fmtDate(data?: string) {
+  if (!data) return "—";
+  const [ano, mes, day] = data.split("-");
+  return `${day}/${mes}/${ano}`;
 }
 
 function ContratoDetailPage() {
@@ -33,9 +33,9 @@ function ContratoDetailPage() {
   const carregandoContrato = useContratoCarregando(id);
   // (1.1.13) Só as pessoas que são partes deste contrato — antes vinham todas.
   const pessoas = useRegistrosPorIds(
-    contrato?.partes.map((p) => p.pessoaId) ?? [],
+    contrato?.partes.map((parte) => parte.pessoaId) ?? [],
     buscarCartoesPessoa,
-    (p) => p.id,
+    (pessoa) => pessoa.id,
   );
   const moedas = moedasStore.use();
   const paises = paisesStore.use();
@@ -60,8 +60,8 @@ function ContratoDetailPage() {
   }
 
   const isServicos = contrato.tipoContrato === "SERVICOS_ARTISTICOS";
-  const moeda = moedas.find((m) => m.id === contrato.moedaId);
-  const pais = paises.find((p) => p.id === contrato.paisOrigemId);
+  const moeda = moedas.find((moedaItem) => moedaItem.id === contrato.moedaId);
+  const pais = paises.find((paisItem) => paisItem.id === contrato.paisOrigemId);
   const indice = indices.find((i) => i.id === contrato.indiceReajusteId);
 
   return (
@@ -154,11 +154,11 @@ function ContratoDetailPage() {
           {contrato.partes.length === 0 && (
             <p className="text-xs text-muted-foreground">Nenhum envolvido.</p>
           )}
-          {contrato.partes.map((p, i) => {
-            const pessoa = pessoas.porId.get(p.pessoaId);
+          {contrato.partes.map((parte, i) => {
+            const pessoa = pessoas.porId.get(parte.pessoaId);
             return (
               <div
-                key={`${p.pessoaId}-${i}`}
+                key={`${parte.pessoaId}-${i}`}
                 className="flex items-center justify-between gap-3 rounded-md border bg-background p-3"
               >
                 <div className="min-w-0">
@@ -174,7 +174,7 @@ function ContratoDetailPage() {
                     </p>
                   )}
                 </div>
-                <Badge variant="secondary">{PAPEL_LABEL[p.papel]}</Badge>
+                <Badge variant="secondary">{PAPEL_LABEL[parte.papel]}</Badge>
               </div>
             );
           })}

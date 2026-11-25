@@ -77,7 +77,7 @@ function permissoesDe(table: string, ...acoes: Array<"incluir" | "alterar" | "ex
     // seguro é recusar, não deixar passar.
     throw new Error(`Lookup "${table}" sem permissão mapeada em PERMISSAO_POR_TABELA.`);
   }
-  return acoes.map((a) => `${prefixo}.${a}` as Permissao);
+  return acoes.map((acao) => `${prefixo}.${acao}` as Permissao);
 }
 
 /** A tabela, conferida contra a lista acima antes de entrar no SQL (issue #34). */
@@ -91,12 +91,12 @@ const tabelaSql = (table: string) => identificadorSql(table, Object.keys(PERMISS
 
 async function lookupList(table: string, orderCol: string): Promise<LookupItem[]> {
   await exigirAutenticado();
-  const t = tabelaSql(table);
+  const tabela = tabelaSql(table);
   const ordem = identificadorSql(orderCol);
   const rows = await query<LookupRow>(
     `SELECT id, codigo, nome, status, extra,
             criado_em AS criadoEm, atualizado_em AS atualizadoEm
-       FROM ${t}
+       FROM ${tabela}
       ORDER BY ${ordem}`,
   );
   return rows.map(mapRow);
@@ -122,9 +122,9 @@ function escopoRecalculoLookup(
 async function lookupUpsert(table: string, data: z.infer<typeof itemSchema>): Promise<void> {
   // Upsert cobre inclusão e alteração: a permissão cobrada depende de o item
   // já existir (1.4.28; antes qualquer uma das duas servia).
-  const t = tabelaSql(table);
+  const tabela = tabelaSql(table);
   const [permIncluir, permAlterar] = permissoesDe(table, "incluir", "alterar");
-  await exigirInclusaoOuAlteracao(t, data.id, permIncluir, permAlterar);
+  await exigirInclusaoOuAlteracao(tabela, data.id, permIncluir, permAlterar);
   const extra = data.extra ? JSON.stringify(data.extra) : null;
 
   // Estado anterior: se `nome`/`extra` mudou num lookup que alimenta o cálculo,
@@ -132,17 +132,17 @@ async function lookupUpsert(table: string, data: z.infer<typeof itemSchema>): Pr
   const escopo = escopoRecalculoLookup(table, data.id);
   const antes = escopo
     ? await queryOne<{ nome: string; extra: string | null }>(
-        `SELECT nome, extra FROM ${t} WHERE id = @p0`,
+        `SELECT nome, extra FROM ${tabela} WHERE id = @p0`,
         [data.id],
       )
     : null;
 
   await execute(
-    `UPDATE ${t}
+    `UPDATE ${tabela}
         SET codigo = @p1, nome = @p2, status = @p3, extra = @p4, atualizado_em = @p6
       WHERE id = @p0;
      IF @@ROWCOUNT = 0
-       INSERT INTO ${t} (id, codigo, nome, status, extra, criado_em, atualizado_em)
+       INSERT INTO ${tabela} (id, codigo, nome, status, extra, criado_em, atualizado_em)
        VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6);`,
     [
       data.id,

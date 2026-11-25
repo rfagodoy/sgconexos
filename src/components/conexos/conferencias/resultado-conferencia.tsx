@@ -48,19 +48,19 @@ import {
 import type { Densidade } from "@/lib/densidade";
 import { CargaCorrigida } from "./carga-corrigida";
 
-const moeda = (n: number) =>
-  n.toLocaleString("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: 2 });
-const qtd = (n: number) => n.toLocaleString("pt-BR");
-const rotulo = (c: CalcId) => COLUNA_DO_CAMPO.get(c)?.rotulo ?? c;
+const moeda = (numero: number) =>
+  numero.toLocaleString("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: 2 });
+const qtd = (numero: number) => numero.toLocaleString("pt-BR");
+const rotulo = (campo: CalcId) => COLUNA_DO_CAMPO.get(campo)?.rotulo ?? campo;
 /** O Perc. Calculado é uma razão, não dinheiro. */
 const RAZAO: ReadonlySet<CalcId> = new Set(["percCalculado"]);
-const valor = (c: CalcId, n: number) =>
-  RAZAO.has(c)
-    ? n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 6 })
-    : moeda(n);
+const valor = (campo: CalcId, numero: number) =>
+  RAZAO.has(campo)
+    ? numero.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 6 })
+    : moeda(numero);
 /** "R$ 5.454.787,07 a menos" — sempre do ponto de vista do sistema. */
-const diferenca = (c: CalcId, v: number) =>
-  `${valor(c, Math.abs(v))} ${v < 0 ? "a menos" : "a mais"}`;
+const diferenca = (campo: CalcId, numero: number) =>
+  `${valor(campo, Math.abs(numero))} ${numero < 0 ? "a menos" : "a mais"}`;
 
 const ONDE: Record<OndeCorrigir, { texto: string; classe: string }> = {
   planilha: {
@@ -84,13 +84,13 @@ const ONDE: Record<OndeCorrigir, { texto: string; classe: string }> = {
 };
 
 /** Se o valor é "zero" na precisão em que a tela mostra: centavos. */
-const zeroCentavos = (v: number) => Math.abs(v) < 0.005;
+const zeroCentavos = (numero: number) => Math.abs(numero) < 0.005;
 
 /** `corpo`: a planilha de correção vai por POST, com o layout do modelo. */
 async function baixar(url: string, corpo?: { colunas: ColunaDoModelo[] }) {
   const id = toast.loading("Gerando a planilha…");
   try {
-    const r = await fetch(
+    const resposta = await fetch(
       url,
       corpo
         ? {
@@ -101,20 +101,20 @@ async function baixar(url: string, corpo?: { colunas: ColunaDoModelo[] }) {
           }
         : { credentials: "same-origin" },
     );
-    if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+    if (!resposta.ok) throw new Error((await resposta.text()) || `HTTP ${resposta.status}`);
     const nome =
-      /filename\*=UTF-8''([^;]+)/.exec(r.headers.get("content-disposition") ?? "")?.[1] ??
+      /filename\*=UTF-8''([^;]+)/.exec(resposta.headers.get("content-disposition") ?? "")?.[1] ??
       "conferencia.xlsx";
-    const href = URL.createObjectURL(await r.blob());
-    const a = document.createElement("a");
-    a.href = href;
-    a.download = decodeURIComponent(nome);
-    a.click();
+    const href = URL.createObjectURL(await resposta.blob());
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = decodeURIComponent(nome);
+    link.click();
     URL.revokeObjectURL(href);
     toast.dismiss(id);
-  } catch (e) {
+  } catch (erro) {
     toast.dismiss(id);
-    toast.error(`Não foi possível gerar a planilha: ${(e as Error).message}`);
+    toast.error(`Não foi possível gerar a planilha: ${(erro as Error).message}`);
   }
 }
 
@@ -161,8 +161,8 @@ function CartaoMotivo({
   const unico = m.chave.startsWith("so_") || m.onde === "precisao";
   // A razão (Perc. Calculado) não tem efeito que se some: fica de fora.
   const efeitos = (Object.entries(m.efeito) as [CalcId, number][])
-    .filter(([c, v]) => !RAZAO.has(c) && !zeroCentavos(v))
-    .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+    .filter(([campo, efeito]) => !RAZAO.has(campo) && !zeroCentavos(efeito))
+    .sort((efeitoA, efeitoB) => Math.abs(efeitoB[1]) - Math.abs(efeitoA[1]));
   const [maior] = efeitos;
   const urlBase = `${CAMINHO_PLANILHA_CONFERENCIA}?id=${encodeURIComponent(conf.id)}&motivo=${encodeURIComponent(m.chave)}`;
   return (
@@ -219,7 +219,7 @@ function CartaoMotivo({
           <button
             type="button"
             aria-expanded={verColunas}
-            onClick={() => setVerColunas((v) => !v)}
+            onClick={() => setVerColunas((anterior) => !anterior)}
             className="flex items-center font-medium text-primary hover:underline print:hidden"
           >
             afeta {efeitos.length} colunas
@@ -240,10 +240,10 @@ function CartaoMotivo({
           <dt className="col-span-full hidden text-[length:var(--d-rotulo)] font-semibold text-muted-foreground print:block">
             Afeta {efeitos.length} colunas
           </dt>
-          {efeitos.map(([c, v]) => (
-            <div key={c} className="contents">
-              <dt className="truncate border-t text-muted-foreground">{rotulo(c)}</dt>
-              <dd className="border-t text-right">{diferenca(c, v)}</dd>
+          {efeitos.map(([campo, efeito]) => (
+            <div key={campo} className="contents">
+              <dt className="truncate border-t text-muted-foreground">{rotulo(campo)}</dt>
+              <dd className="border-t text-right">{diferenca(campo, efeito)}</dd>
             </div>
           ))}
         </dl>
@@ -258,8 +258,8 @@ function CartaoMotivo({
           <span>
             {compartilhados
               .map(
-                (k) =>
-                  `${COMPARTILHADOS_PELA_PLANILHA[k].rotulo} é da ${COMPARTILHADOS_PELA_PLANILHA[k].cadastro}`,
+                (campo) =>
+                  `${COMPARTILHADOS_PELA_PLANILHA[campo].rotulo} é da ${COMPARTILHADOS_PELA_PLANILHA[campo].cadastro}`,
               )
               .join("; ")}
             : a correção vale para todos os conexos dela. Se o SharePoint não for unânime, a célula
@@ -307,8 +307,8 @@ function CartaoMotivo({
         >
           <p className="hidden font-semibold print:block">Como corrigir</p>
           <ol className="list-decimal space-y-0.5 pl-4">
-            {m.comoCorrigir.map((p) => (
-              <li key={p}>{p}</li>
+            {m.comoCorrigir.map((passo) => (
+              <li key={passo}>{passo}</li>
             ))}
           </ol>
         </div>
@@ -319,7 +319,7 @@ function CartaoMotivo({
           <button
             type="button"
             aria-expanded={verComo}
-            onClick={() => setVerComo((v) => !v)}
+            onClick={() => setVerComo((anterior) => !anterior)}
             className="flex items-center gap-0.5 font-medium text-primary hover:underline"
           >
             Como corrigir
@@ -404,7 +404,7 @@ export function AcoesDaConferencia({
         <Button
           size="sm"
           data-acao="baixar-todas-corrigidas"
-          title={`Os ${qtd(corrigiveis.reduce((s, m) => s + m.linhas, 0))} conexos das ${corrigiveis.length} divergências que se corrigem pela planilha, agrupados, já com o valor do SharePoint.`}
+          title={`Os ${qtd(corrigiveis.reduce((total, motivo) => total + motivo.linhas, 0))} conexos das ${corrigiveis.length} divergências que se corrigem pela planilha, agrupados, já com o valor do SharePoint.`}
           onClick={() =>
             void baixar(
               `${CAMINHO_PLANILHA_CONFERENCIA}?id=${encodeURIComponent(conf.id)}&modo=correcao`,
@@ -431,32 +431,32 @@ export function ResultadoConferencia({
   densidade: Densidade;
 }) {
   const [verBatem, setVerBatem] = useState(false);
-  const r = conf.resumo;
-  if (!r) return null;
+  const resumo = conf.resumo;
+  if (!resumo) return null;
   const linhas = (
-    Object.entries(r.totais) as [CalcId, NonNullable<(typeof r.totais)[CalcId]>][]
-  ).map(([c, t]) => ({ c, ...t }));
+    Object.entries(resumo.totais) as [CalcId, NonNullable<(typeof resumo.totais)[CalcId]>][]
+  ).map(([campo, total]) => ({ c: campo, ...total }));
   // A razão vai para o fim: somar razões de conexos diferentes não dá um
   // total que se compare; dela só se diz em quantos conexos difere.
   const diferem = linhas
-    .filter((l) => !zeroCentavos(l.diferenca) || l.conexos > 0)
+    .filter((linha) => !zeroCentavos(linha.diferenca) || linha.conexos > 0)
     .sort(
-      (a, b) =>
-        Number(RAZAO.has(a.c)) - Number(RAZAO.has(b.c)) ||
-        Math.abs(b.diferenca) - Math.abs(a.diferenca),
+      (linhaA, linhaB) =>
+        Number(RAZAO.has(linhaA.c)) - Number(RAZAO.has(linhaB.c)) ||
+        Math.abs(linhaB.diferenca) - Math.abs(linhaA.diferenca),
     );
-  const batem = r.colunas.filter((c) => !diferem.some((d) => d.c === c));
+  const batem = resumo.colunas.filter((campo) => !diferem.some((linha) => linha.c === campo));
   // A precisão (menos de um centavo) fica depois do que pede correção: é
   // informação, não problema.
-  const precisao = conf.motivosLista.filter((m) => m.onde === "precisao");
+  const precisao = conf.motivosLista.filter((motivo) => motivo.onde === "precisao");
   const motivos = conf.motivosLista.filter(
-    (m) => !m.chave.startsWith("so_") && m.onde !== "precisao",
+    (motivo) => !motivo.chave.startsWith("so_") && motivo.onde !== "precisao",
   );
-  const conexosPrecisao = precisao.reduce((s, m) => s + m.linhas, 0);
-  const lados = conf.motivosLista.filter((m) => m.chave.startsWith("so_"));
-  const semMotivo = motivos.find((m) => m.chave === "nao_explicado");
-  const comMotivo = motivos.filter((m) => m.chave !== "nao_explicado").length;
-  const deUmLado = lados.reduce((s, m) => s + m.linhas, 0);
+  const conexosPrecisao = precisao.reduce((total, motivo) => total + motivo.linhas, 0);
+  const lados = conf.motivosLista.filter((motivo) => motivo.chave.startsWith("so_"));
+  const semMotivo = motivos.find((motivo) => motivo.chave === "nao_explicado");
+  const comMotivo = motivos.filter((motivo) => motivo.chave !== "nao_explicado").length;
+  const deUmLado = lados.reduce((total, motivo) => total + motivo.linhas, 0);
   const { tudoBate } = analisar(conf);
   const cartoes = motivos.length + precisao.length + lados.length;
 
@@ -490,7 +490,7 @@ export function ResultadoConferencia({
                         {" · "}
                         <button
                           type="button"
-                          onClick={() => setVerBatem((v) => !v)}
+                          onClick={() => setVerBatem((anterior) => !anterior)}
                           aria-expanded={verBatem}
                           className="inline-flex items-center font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
                         >
@@ -511,23 +511,23 @@ export function ResultadoConferencia({
                 </tr>
               </thead>
               <tbody>
-                {diferem.map((l, i) => {
-                  const razao = RAZAO.has(l.c);
-                  const zero = !razao && zeroCentavos(l.diferenca);
+                {diferem.map((linha, i) => {
+                  const razao = RAZAO.has(linha.c);
+                  const zero = !razao && zeroCentavos(linha.diferenca);
                   return (
                     <tr
-                      key={l.c}
+                      key={linha.c}
                       className={cn(
                         "h-[var(--d-linha)] border-t",
                         i === 0 && !razao && "bg-destructive/[0.05] font-semibold",
                       )}
                     >
-                      <td className="px-[var(--d-pad)]">{rotulo(l.c)}</td>
+                      <td className="px-[var(--d-pad)]">{rotulo(linha.c)}</td>
                       <td className="px-[var(--d-pad)] text-right">
-                        {razao ? "—" : valor(l.c, l.sistema)}
+                        {razao ? "—" : valor(linha.c, linha.sistema)}
                       </td>
                       <td className="px-[var(--d-pad)] text-right">
-                        {razao ? "—" : valor(l.c, l.sharepoint)}
+                        {razao ? "—" : valor(linha.c, linha.sharepoint)}
                       </td>
                       <td
                         className={cn(
@@ -536,15 +536,15 @@ export function ResultadoConferencia({
                         )}
                         title={
                           zero
-                            ? `${qtd(l.conexos)} ${l.conexos === 1 ? "conexo difere" : "conexos diferem"}, mas no total a diferença fica abaixo de um centavo.`
+                            ? `${qtd(linha.conexos)} ${linha.conexos === 1 ? "conexo difere" : "conexos diferem"}, mas no total a diferença fica abaixo de um centavo.`
                             : undefined
                         }
                       >
                         {razao
-                          ? `difere em ${qtd(l.conexos)} ${l.conexos === 1 ? "conexo" : "conexos"}`
+                          ? `difere em ${qtd(linha.conexos)} ${linha.conexos === 1 ? "conexo" : "conexos"}`
                           : zero
                             ? "menos de R$ 0,01"
-                            : diferenca(l.c, l.diferenca)}
+                            : diferenca(linha.c, linha.diferenca)}
                       </td>
                     </tr>
                   );
@@ -594,12 +594,12 @@ export function ResultadoConferencia({
                 {tudoBate
                   ? "Os números batem com o SharePoint"
                   : diferem.length
-                    ? `Os números não batem em ${diferem.length} de ${r.colunas.length} colunas`
+                    ? `Os números não batem em ${diferem.length} de ${resumo.colunas.length} colunas`
                     : "Há conexos diferentes entre o sistema e o SharePoint"}
               </h3>
               <p className="leading-snug text-muted-foreground">
                 {tudoBate
-                  ? `As ${r.colunas.length} colunas conferidas batem nos ${qtd(r.casadas)} conexos.`
+                  ? `As ${resumo.colunas.length} colunas conferidas batem nos ${qtd(resumo.casadas)} conexos.`
                   : [
                       comMotivo || deUmLado
                         ? [
@@ -630,27 +630,28 @@ export function ResultadoConferencia({
             </div>
           </div>
 
-          {r.anterior && (
+          {resumo.anterior && (
             <div className="grid gap-0.5 rounded-xl border border-[var(--vidro-borda)] bg-[var(--vidro-cartao)] p-[var(--d-pad)] leading-snug print:hidden">
               <p className="flex items-start gap-1.5">
                 <RefreshCw className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
                 <span>
-                  Na conferência de {new Date(r.anterior.criadoEm).toLocaleDateString("pt-BR")} eram{" "}
+                  Na conferência de {new Date(resumo.anterior.criadoEm).toLocaleDateString("pt-BR")}{" "}
+                  eram{" "}
                   <b>
-                    {r.anterior.motivos} {r.anterior.motivos === 1 ? "motivo" : "motivos"}
+                    {resumo.anterior.motivos} {resumo.anterior.motivos === 1 ? "motivo" : "motivos"}
                   </b>
                   .{" "}
-                  {r.anterior.resolvidos.length
-                    ? `${r.anterior.resolvidos.length} ${r.anterior.resolvidos.length === 1 ? "foi resolvido" : "foram resolvidos"}`
+                  {resumo.anterior.resolvidos.length
+                    ? `${resumo.anterior.resolvidos.length} ${resumo.anterior.resolvidos.length === 1 ? "foi resolvido" : "foram resolvidos"}`
                     : "Nenhum foi resolvido"}
-                  {r.anterior.novos.length
-                    ? ` e ${r.anterior.novos.length} ${r.anterior.novos.length === 1 ? "é novo" : "são novos"}.`
+                  {resumo.anterior.novos.length
+                    ? ` e ${resumo.anterior.novos.length} ${resumo.anterior.novos.length === 1 ? "é novo" : "são novos"}.`
                     : "."}
                 </span>
               </p>
               <button
                 type="button"
-                onClick={() => onAbrir(r.anterior!.id)}
+                onClick={() => onAbrir(resumo.anterior!.id)}
                 className="flex items-center gap-0.5 justify-self-start pl-5 font-semibold text-primary hover:underline"
               >
                 Ver a anterior <ChevronRight className="h-3.5 w-3.5" />
@@ -670,8 +671,8 @@ export function ResultadoConferencia({
             · {conf.arquivoNome}
             {conf.alcance === "CARGA" && conf.cargaNome
               ? ` × importação ${conf.cargaNome}`
-              : ""} · {qtd(r.casadas)} conexos comparados
-            {r.origens.length ? ` (${r.origens.join(", ")})` : ""}
+              : ""} · {qtd(resumo.casadas)} conexos comparados
+            {resumo.origens.length ? ` (${resumo.origens.join(", ")})` : ""}
           </p>
         </aside>
       </div>
@@ -686,14 +687,32 @@ export function ResultadoConferencia({
       )}
       {/* 3. Os motivos: três por linha em tela larga (1.2.3). */}
       <div className="grid gap-[var(--d-gap)] md:grid-cols-2 xl:grid-cols-3 print:grid-cols-1">
-        {motivos.map((m, i) => (
-          <CartaoMotivo key={m.chave} m={m} n={i + 1} conf={conf} layoutModelo={layoutModelo} />
+        {motivos.map((motivo, i) => (
+          <CartaoMotivo
+            key={motivo.chave}
+            m={motivo}
+            n={i + 1}
+            conf={conf}
+            layoutModelo={layoutModelo}
+          />
         ))}
-        {precisao.map((m) => (
-          <CartaoMotivo key={m.chave} m={m} n={0} conf={conf} layoutModelo={layoutModelo} />
+        {precisao.map((motivo) => (
+          <CartaoMotivo
+            key={motivo.chave}
+            m={motivo}
+            n={0}
+            conf={conf}
+            layoutModelo={layoutModelo}
+          />
         ))}
-        {lados.map((m) => (
-          <CartaoMotivo key={m.chave} m={m} n={0} conf={conf} layoutModelo={layoutModelo} />
+        {lados.map((motivo) => (
+          <CartaoMotivo
+            key={motivo.chave}
+            m={motivo}
+            n={0}
+            conf={conf}
+            layoutModelo={layoutModelo}
+          />
         ))}
       </div>
     </section>

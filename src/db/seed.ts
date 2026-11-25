@@ -14,7 +14,7 @@ import { LOOKUPS_PADRAO, linhasDoLookup } from "./lookups-padrao";
 async function insertIgnore(table: string, rows: Record<string, unknown>[]) {
   for (const row of rows) {
     const cols = Object.keys(row);
-    const params = cols.map((c) => row[c]);
+    const params = cols.map((coluna) => row[coluna]);
     const placeholders = cols.map((_, i) => `@p${i}`);
     const idIdx = cols.indexOf("id");
     const guard = idIdx >= 0 ? `if not exists (select 1 from ${table} where id = @p${idIdx}) ` : "";
@@ -39,7 +39,7 @@ async function seedLookups() {
   for (const lookup of LOOKUPS_PADRAO) {
     await insertIgnore(
       lookup.tabela,
-      linhasDoLookup(lookup).map((r) => ({ ...r, criado_em: now, atualizado_em: now })),
+      linhasDoLookup(lookup).map((linha) => ({ ...linha, criado_em: now, atualizado_em: now })),
     );
   }
   console.log(`  ✓ lookups (${LOOKUPS_PADRAO.length} tabelas)`);

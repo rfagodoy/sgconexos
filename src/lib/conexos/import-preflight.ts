@@ -89,9 +89,9 @@ export async function verificarAntesDeAplicar(
     [importId],
   );
   const origensInvalidas = rotulos
-    .filter((r) => !origemBaseDeRotulo((r.rotulo ?? "").trim()))
-    .map((r) => ({ rotulo: (r.rotulo ?? "").trim() || "(vazio)", linhas: Number(r.n) }))
-    .sort((a, b) => b.linhas - a.linhas);
+    .filter((linha) => !origemBaseDeRotulo((linha.rotulo ?? "").trim()))
+    .map((linha) => ({ rotulo: (linha.rotulo ?? "").trim() || "(vazio)", linhas: Number(linha.n) }))
+    .sort((origemA, origemB) => origemB.linhas - origemA.linhas);
 
   const [sp] = await query<{ n: number }>(
     `select count(*) as n from conexos_import_linhas
@@ -128,12 +128,14 @@ export async function verificarAntesDeAplicar(
   const idsExcluidos = Number(excl?.n ?? 0);
 
   // Linhas aptas: produto preenchido E origem reconhecida.
-  const invalidos = origensInvalidas.map((o) => (o.rotulo === "(vazio)" ? "" : o.rotulo));
+  const invalidos = origensInvalidas.map((origem) =>
+    origem.rotulo === "(vazio)" ? "" : origem.rotulo,
+  );
   const params: unknown[] = [importId];
   const filtroOrigem = invalidos.length
     ? ` and isnull(ltrim(rtrim(origem_despesa)), '') not in (${invalidos
-        .map((v) => {
-          params.push(v);
+        .map((rotulo) => {
+          params.push(rotulo);
           return `@p${params.length - 1}`;
         })
         .join(", ")})`
@@ -157,9 +159,9 @@ export async function verificarAntesDeAplicar(
   // Vem PRIMEIRO de propósito: coluna fora do lugar é a causa de boa parte do
   // que a conferência acusaria depois, e é o que o usuário precisa ler antes.
   const layout = await conferirLayout(importId, linhas);
-  for (const b of layout?.blocos ?? []) {
+  for (const bloco of layout?.blocos ?? []) {
     bloqueios.push(
-      `Layout da planilha: ${b.texto} Corrija a planilha (mova as colunas para o lugar) e importe de novo.`,
+      `Layout da planilha: ${bloco.texto} Corrija a planilha (mova as colunas para o lugar) e importe de novo.`,
     );
   }
 
@@ -260,9 +262,9 @@ async function conferirLayout(importId: string, linhas: number): Promise<Analise
       order by n`,
     [importId, passo],
   );
-  const linhasAmostra = amostra.map((a) => {
+  const linhasAmostra = amostra.map((linhaAmostra) => {
     try {
-      return JSON.parse(a.celulas) as Record<string, string>;
+      return JSON.parse(linhaAmostra.celulas) as Record<string, string>;
     } catch {
       return {};
     }

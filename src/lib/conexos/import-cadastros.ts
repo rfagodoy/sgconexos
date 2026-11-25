@@ -117,25 +117,25 @@ export const COMPARTILHADOS = [PRODUTO, CONTRATO_SA, CONTRATO_VENDA] as const;
  * usam esse mesmo marcador. Nesses casos a gravação junta por CONTEÚDO
  * completo, e não há o que desdobrar.
  */
-export function ehPlaceholder(n: string): boolean {
-  return /^s\s*\/?\s*n\.?(º|o)?$/i.test(n) || n.toLowerCase() === "sn" || n === "-";
+export function ehPlaceholder(nome: string): boolean {
+  return /^s\s*\/?\s*n\.?(º|o)?$/i.test(nome) || nome.toLowerCase() === "sn" || nome === "-";
 }
 
 // ── Normalização ──────────────────────────────────────────────────────────
 
 /** Valor normalizado de uma célula, ou `null` quando vazia/ilegível. */
 export function normalizar(tipo: Tipo, bruto: string | null | undefined): string | null {
-  const v = (bruto ?? "").trim();
-  if (!v) return null;
+  const valor = (bruto ?? "").trim();
+  if (!valor) return null;
   switch (tipo) {
     case "texto":
-      return v;
+      return valor;
     case "nome":
-      return v.toLowerCase();
+      return valor.toLowerCase();
     case "data":
-      return parseDateISO(v);
+      return parseDateISO(valor);
     case "decimal":
-      return decimalDaPlanilha(v);
+      return decimalDaPlanilha(valor);
   }
 }
 
@@ -146,25 +146,30 @@ export function mostrar(tipo: Tipo, normal: string): string {
   return normal;
 }
 
-const temValor = (s: string | undefined) => (s ?? "").trim() !== "";
+const temValor = (texto: string | undefined) => (texto ?? "").trim() !== "";
 
 /** A linha traz contrato de serviços artísticos? E de licenciamento? */
-export function contratosDaLinha(c: Record<string, string>) {
-  return { sa: temValor(c.numeroContrato), venda: temValor(c.contratoVendaInstrumento) };
+export function contratosDaLinha(celulas: Record<string, string>) {
+  return {
+    sa: temValor(celulas.numeroContrato),
+    venda: temValor(celulas.contratoVendaInstrumento),
+  };
 }
 
-function valeNaLinha(q: Quando | undefined, c: Record<string, string>): boolean {
-  if (!q || q === "sempre") return true;
-  const t = contratosDaLinha(c);
-  return q === "semContratoSa" ? !t.sa : !t.venda;
+function valeNaLinha(quando: Quando | undefined, celulas: Record<string, string>): boolean {
+  if (!quando || quando === "sempre") return true;
+  const contratos = contratosDaLinha(celulas);
+  return quando === "semContratoSa" ? !contratos.sa : !contratos.venda;
 }
 
 /** Campos normalizados de uma linha para um cadastro — a versão JS. */
-export function camposDaLinha(cad: CadastroCompartilhado, c: Record<string, string>): Campos {
-  const r: Record<string, string | null> = {};
-  for (const f of cad.campos)
-    r[f.id] = valeNaLinha(f.quando, c) ? normalizar(f.tipo, c[f.id]) : null;
-  return soPreenchidos(r);
+export function camposDaLinha(cad: CadastroCompartilhado, celulas: Record<string, string>): Campos {
+  const resultado: Record<string, string | null> = {};
+  for (const campo of cad.campos)
+    resultado[campo.id] = valeNaLinha(campo.quando, celulas)
+      ? normalizar(campo.tipo, celulas[campo.id])
+      : null;
+  return soPreenchidos(resultado);
 }
 
 // ── A mesma leitura, em T-SQL ─────────────────────────────────────────────
@@ -183,7 +188,9 @@ const CELULAS_LIDAS = [
   ...new Set([
     "numeroContrato",
     "contratoVendaInstrumento",
-    ...[PRODUTO, CONTRATO_SA, CONTRATO_VENDA].flatMap((c) => c.campos.map((f) => f.id)),
+    ...[PRODUTO, CONTRATO_SA, CONTRATO_VENDA].flatMap((cadastro) =>
+      cadastro.campos.map((campo) => campo.id),
+    ),
   ]),
 ];
 
@@ -215,10 +222,11 @@ const SA_NA_LINHA = `${celulaSql("numeroContrato")} is not null`;
 const VENDA_NA_LINHA = `${celulaSql("contratoVendaInstrumento")} is not null`;
 
 /** O valor BRUTO do campo na linha, respeitando o `quando`. */
-export function sqlDoCampo(f: CampoCompartilhado): string {
-  const cel = celulaSql(f.id);
-  if (f.quando === "semContratoSa") return `case when not (${SA_NA_LINHA}) then ${cel} end`;
-  if (f.quando === "semContratoVenda") return `case when not (${VENDA_NA_LINHA}) then ${cel} end`;
+export function sqlDoCampo(campo: CampoCompartilhado): string {
+  const cel = celulaSql(campo.id);
+  if (campo.quando === "semContratoSa") return `case when not (${SA_NA_LINHA}) then ${cel} end`;
+  if (campo.quando === "semContratoVenda")
+    return `case when not (${VENDA_NA_LINHA}) then ${cel} end`;
   return cel;
 }
 
@@ -230,10 +238,10 @@ export function sqlDoCampo(f: CampoCompartilhado): string {
  */
 export function sqlDaChave(cad: CadastroCompartilhado): string {
   if (cad.nome === "produto") return `nullif(lower(ltrim(rtrim(l.produto))), '')`;
-  const n = `lower(${celulaSql(cad.colunaNome)})`;
+  const nome = `lower(${celulaSql(cad.colunaNome)})`;
   if (cad.nome === "contratoSa")
-    return `${n} + N'|' + lower(isnull(ltrim(rtrim(l.empresa_contratada)), N''))`;
-  return n;
+    return `${nome} + N'|' + lower(isnull(ltrim(rtrim(l.empresa_contratada)), N''))`;
+  return nome;
 }
 
 /** Nome do cadastro como a planilha escreve (título, número). */
@@ -247,7 +255,10 @@ export function sqlDoNome(cad: CadastroCompartilhado): string {
  * ela que a conferência agrupa e a gravação da obra devolve o id às linhas.
  */
 export function sqlDaAssinatura(cad: CadastroCompartilhado): string {
-  const partes = [sqlDaChave(cad), ...cad.campos.map((f) => `isnull(${sqlDoCampo(f)}, N'')`)];
+  const partes = [
+    sqlDaChave(cad),
+    ...cad.campos.map((campo) => `isnull(${sqlDoCampo(campo)}, N'')`),
+  ];
   return `convert(varchar(64), hashbytes('SHA2_256', ${partes.join(" + nchar(31) + ")}), 2)`;
 }
 
@@ -264,8 +275,12 @@ export interface Existente {
   campos: Campos;
 }
 
-const n = (tipo: Tipo, v: unknown) =>
-  v == null ? null : tipo === "decimal" ? decimalDoBanco(v) : normalizar(tipo, String(v));
+const normalizarValor = (tipo: Tipo, valor: unknown) =>
+  valor == null
+    ? null
+    : tipo === "decimal"
+      ? decimalDoBanco(valor)
+      : normalizar(tipo, String(valor));
 
 /**
  * Os cadastros do banco com o mesmo NOME dos que a planilha traz, já com os
@@ -294,7 +309,7 @@ export async function existentesDe(
         order by pr.id`,
       [importId],
     );
-    return linhas.map((l) => montarExistente(cad, l));
+    return linhas.map((linha) => montarExistente(cad, linha));
   }
 
   const sa = cad.nome === "contratoSa";
@@ -331,16 +346,20 @@ export async function existentesDe(
       order by c.id`,
     [importId],
   );
-  return linhas.map((l) => montarExistente(cad, l));
+  return linhas.map((linha) => montarExistente(cad, linha));
 }
 
-function montarExistente(cad: CadastroCompartilhado, l: Record<string, unknown>): Existente {
-  const r: Record<string, string | null> = {};
-  for (const f of cad.campos) {
+function montarExistente(cad: CadastroCompartilhado, linha: Record<string, unknown>): Existente {
+  const resultado: Record<string, string | null> = {};
+  for (const campo of cad.campos) {
     // Os campos que dependem da linha (data de assinatura, moeda) entram
     // sempre: o que decide se a LINHA traz o valor é `camposDaLinha`; aqui é o
     // que o cadastro gravado tem.
-    r[f.id] = n(f.tipo, l[f.id]);
+    resultado[campo.id] = normalizarValor(campo.tipo, linha[campo.id]);
   }
-  return { id: String(l.id), chave: String(l.chave ?? ""), campos: soPreenchidos(r) };
+  return {
+    id: String(linha.id),
+    chave: String(linha.chave ?? ""),
+    campos: soPreenchidos(resultado),
+  };
 }

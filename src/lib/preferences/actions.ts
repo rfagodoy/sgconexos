@@ -27,13 +27,13 @@ type PreferenceRow = {
 
 /** Todas as preferências do usuário da sessão, como mapa chave→valor. */
 export const getUserPreferences = createServerFn({ method: "GET" }).handler(async () => {
-  const s = await exigirSessao();
+  const sessao = await exigirSessao();
   const rows = await query<PreferenceRow>(
     `SELECT [key], value FROM user_preferences WHERE user_id = @p0`,
-    [s.login],
+    [sessao.login],
   );
   return Object.fromEntries(
-    rows.map((r) => [r.key, JSON.parse(r.value) as JsonValue] as const),
+    rows.map((linha) => [linha.key, JSON.parse(linha.value) as JsonValue] as const),
   ) as Record<string, JsonValue>;
 });
 
@@ -61,10 +61,10 @@ export const setUserPreference = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }) => {
-    const s = await exigirSessao();
+    const sessao = await exigirSessao();
     if (SO_O_SERVIDOR_GRAVA.has(data.key) || (data.key === SO_VERDADEIRO && data.value !== true))
       throw new ErroHttp(400, "Esta preferência não pode ser gravada pela tela.");
-    const id = `${s.login}:${data.key}`;
+    const id = `${sessao.login}:${data.key}`;
     const value = JSON.stringify(data.value);
     const updatedAt = new Date();
     // Upsert por id (PK): atualiza se já existe, senão insere.
@@ -73,6 +73,6 @@ export const setUserPreference = createServerFn({ method: "POST" })
        IF @@ROWCOUNT = 0
          INSERT INTO user_preferences (id, user_id, [key], value, updated_at)
          VALUES (@p0, @p3, @p4, @p1, @p2);`,
-      [id, value, updatedAt, s.login, data.key],
+      [id, value, updatedAt, sessao.login, data.key],
     );
   });

@@ -78,7 +78,7 @@ const DESTINOS: Record<Alvo, Destino> = {
 };
 
 /** As tabelas que a atualização (e o desfazer dela) pode tocar — a lista branca do SQL. */
-const TABELAS_ATUALIZAVEIS = Object.values(DESTINOS).map((d) => d.tabela);
+const TABELAS_ATUALIZAVEIS = Object.values(DESTINOS).map((destino) => destino.tabela);
 
 interface Campo {
   alvo: AlvoDeclarado;
@@ -344,7 +344,7 @@ export async function aplicarAtualizacoes(
           `select chave, valor from conexos_import_mapa where import_id = @p0 and tipo = @p1`,
           [importId, tipo],
         )
-      ).map((l) => [l.chave, l.valor] as const),
+      ).map((linha) => [linha.chave, linha.valor] as const),
     );
   // Tipos das colunas de usuário: uma leitura por carga, para converter as
   // células `cf:` pelo tipo declarado (data vira ISO, número vira número).
@@ -352,8 +352,8 @@ export async function aplicarAtualizacoes(
   const lookups: Record<string, Map<string, string>> = {};
   for (const nome of new Set(
     Object.values(CAMPOS)
-      .map((c) => c.mapa)
-      .filter((m): m is string => !!m),
+      .map((campo) => campo.mapa)
+      .filter((mapa): mapa is string => !!mapa),
   )) {
     lookups[nome] = await mapaDe(nome);
   }
@@ -386,7 +386,7 @@ export async function aplicarAtualizacoes(
     const conjuntos = await queryConjuntos<Record<string, unknown>>(
       `begin try
          begin transaction;
-         ${pacote.map((p) => p.sql).join(";\n")};
+         ${pacote.map((item) => item.sql).join(";\n")};
          commit transaction;
        end try
        begin catch
@@ -396,8 +396,9 @@ export async function aplicarAtualizacoes(
       paramsDoPacote,
     );
     const porPosicao = new Map<number, Record<string, unknown>>();
-    for (const conjunto of conjuntos) for (const r of conjunto) porPosicao.set(Number(r.__i), r);
-    pacote.forEach((p, i) => p.aoVoltar(porPosicao.get(i)));
+    for (const conjunto of conjuntos)
+      for (const linha of conjunto) porPosicao.set(Number(linha.__i), linha);
+    pacote.forEach((item, i) => item.aoVoltar(porPosicao.get(i)));
     pacote.length = 0;
     paramsDoPacote = [];
   };
@@ -412,7 +413,7 @@ export async function aplicarAtualizacoes(
     if (emCache) return emCache;
     // A leitura enxerga o que já foi gravado: o pacote pendente vai antes.
     await descarregar();
-    const [r] = await query<{
+    const [percentuais] = await query<{
       percentual_sobre_venda: number | null;
       percentual_sobre_venda_parcial: number | null;
       percentual_sobre_reexibicao: number | null;
@@ -423,12 +424,12 @@ export async function aplicarAtualizacoes(
          from contratos where id = @p0`,
       [cid],
     );
-    if (!r) return null;
+    if (!percentuais) return null;
     const est: EstadoContrato = {
-      percVenda: r.percentual_sobre_venda,
-      percVendaParcial: r.percentual_sobre_venda_parcial,
-      percReex: r.percentual_sobre_reexibicao,
-      percReexParcial: r.percentual_sobre_reexibicao_parcial,
+      percVenda: percentuais.percentual_sobre_venda,
+      percVendaParcial: percentuais.percentual_sobre_venda_parcial,
+      percReex: percentuais.percentual_sobre_reexibicao,
+      percReexParcial: percentuais.percentual_sobre_reexibicao_parcial,
     };
     estados.set(cid, est);
     return est;
@@ -487,7 +488,7 @@ export async function aplicarAtualizacoes(
         order by l.linha`,
       [importId],
     )
-  ).map((r) => r.linha);
+  ).map((linha) => linha.linha);
 
   const LOTE = 5_000;
   for (let offset = 0; offset < alvos.length; offset += LOTE) {
@@ -555,19 +556,21 @@ export async function aplicarAtualizacoes(
                 where conexo_id in (select value from openjson(@p0)) group by conexo_id, alvo) u
          join conexos_trocas_participante t on t.id = u.id
          left join pessoas pn on pn.id = t.pessoa_nova_id`,
-      [JSON.stringify(linhasLote.map((l) => l.conexo_id))],
+      [JSON.stringify(linhasLote.map((linha) => linha.conexo_id))],
     );
     const jaTrocados = new Map(
       trocasAnteriores
-        .filter((t) => t.alvo === "PARTICIPANTE")
-        .map((t) => [t.conexo_id, t] as const),
+        .filter((troca) => troca.alvo === "PARTICIPANTE")
+        .map((troca) => [troca.conexo_id, troca] as const),
     );
     const contratadoJaTrocado = new Map(
-      trocasAnteriores.filter((t) => t.alvo === "CONTRATADO").map((t) => [t.conexo_id, t] as const),
+      trocasAnteriores
+        .filter((troca) => troca.alvo === "CONTRATADO")
+        .map((troca) => [troca.conexo_id, troca] as const),
     );
 
-    for (const l of linhasLote) {
-      if (!l.existe) {
+    for (const linha of linhasLote) {
+      if (!linha.existe) {
         // Chegar aqui ficou raro: id inexistente normalmente vira INCLUSÃO com
         // aquele id. Sobra quem não pôde ser criado — linha sem produto
         // resolvido, sem origem decidível ou com id recusado —, e nesses casos
@@ -575,30 +578,30 @@ export async function aplicarAtualizacoes(
         idsDesconhecidos++;
         pendencias.push([
           importId,
-          l.linha,
+          linha.linha,
           null,
           "id",
-          `Conexo "${l.conexo_id}" não existe e não pôde ser criado. ` +
+          `Conexo "${linha.conexo_id}" não existe e não pôde ser criado. ` +
             `Confira as outras pendências desta linha.`,
         ]);
         continue;
       }
       linhas++;
-      const celulas = JSON.parse(l.celulas) as Record<string, string>;
+      const celulas = JSON.parse(linha.celulas) as Record<string, string>;
 
       const idDoAlvo: Record<Alvo, string | null> = {
-        conexo: l.conexo_id,
-        produto: l.produto_id,
-        contratoSa: l.contrato_id,
-        contratoVenda: l.contrato_venda_id,
-        licenciamento: l.licenciamento_id,
-        reexibicao: l.reexibicao_id,
-        pessoa: l.pessoa_id,
-        funcao: l.funcao_id,
+        conexo: linha.conexo_id,
+        produto: linha.produto_id,
+        contratoSa: linha.contrato_id,
+        contratoVenda: linha.contrato_venda_id,
+        licenciamento: linha.licenciamento_id,
+        reexibicao: linha.reexibicao_id,
+        pessoa: linha.pessoa_id,
+        funcao: linha.funcao_id,
       };
 
       const pendencia = (campo: string, mensagem: string) =>
-        pendencias.push([importId, l.linha, null, campo, mensagem]);
+        pendencias.push([importId, linha.linha, null, campo, mensagem]);
       const semAlvo = (campo: string, alvo: Alvo) => {
         camposSemAlvo++;
         pendencia(
@@ -621,9 +624,9 @@ export async function aplicarAtualizacoes(
       // helper já ignora célula vazia (mesma regra dos campos simples) e
       // valida o nome técnico, que vira caminho JSON literal.
       const cf = customFieldsPatchDeCelulas(celulas, tiposCf);
-      for (const p of cf.problemas) {
+      for (const problema of cf.problemas) {
         camposInvalidos++;
-        pendencia(p.campo, p.mensagem.slice(0, 400));
+        pendencia(problema.campo, problema.mensagem.slice(0, 400));
       }
       if (cf.patch) gravar("conexo", "custom_fields", cf.patch);
 
@@ -669,13 +672,13 @@ export async function aplicarAtualizacoes(
           // O TEXTO exato vai para o banco (DECIMAL(28,10), migração 019; a
           // Taxa de Conversão em DECIMAL(34,16), migração 043); o `number`
           // perderia a partir do 16º dígito.
-          const d = decimalDaPlanilha(texto, casasDoCampo(campo.coluna));
-          if (d === null) {
+          const decimal = decimalDaPlanilha(texto, casasDoCampo(campo.coluna));
+          if (decimal === null) {
             camposInvalidos++;
             pendencia(coluna, `Valor não numérico: "${texto}".`.slice(0, 400));
             continue;
           }
-          const valor = campo.fracao ? fracaoDePercentual(d) : d;
+          const valor = campo.fracao ? fracaoDePercentual(decimal) : decimal;
           gravar(alvo, campo.coluna, COLUNAS_DECIMAL.has(campo.coluna) ? valor : Number(valor));
         } else if (campo.tipo === "data") {
           const iso = parseDateISO(texto);
@@ -698,13 +701,13 @@ export async function aplicarAtualizacoes(
       const numeroDaCelula = (coluna: string): number | undefined => {
         const texto = (celulas[coluna] ?? "").trim();
         if (!texto) return undefined;
-        const n = parseNumberBR(texto);
-        if (!Number.isFinite(n)) {
+        const numero = parseNumberBR(texto);
+        if (!Number.isFinite(numero)) {
           camposInvalidos++;
           pendencia(coluna, `Valor não numérico: "${texto}".`.slice(0, 400));
           return undefined;
         }
-        return n;
+        return numero;
       };
 
       /** Texto exato de cada campo financeiro que a planilha trouxe. */
@@ -714,8 +717,8 @@ export async function aplicarAtualizacoes(
       for (const [coluna, def] of Object.entries(PCT_DO_CONEXO)) {
         const texto = (celulas[coluna] ?? "").trim();
         if (!texto) continue;
-        const d = decimalDaPlanilha(texto);
-        if (d === null) {
+        const decimal = decimalDaPlanilha(texto);
+        if (decimal === null) {
           camposInvalidos++;
           pendencia(coluna, `Valor não numérico: "${texto}".`.slice(0, 400));
           continue;
@@ -723,7 +726,11 @@ export async function aplicarAtualizacoes(
         const idContrato = idDoAlvo[def.contrato];
         const est = idContrato ? await estadoContrato(idContrato) : null;
         const doContrato = est?.[def.doContrato];
-        gravar("conexo", def.coluna, doContrato != null && doContrato === Number(d) ? null : d);
+        gravar(
+          "conexo",
+          def.coluna,
+          doContrato != null && doContrato === Number(decimal) ? null : decimal,
+        );
       }
 
       // Venda: o % parcial reescreve o bloco financeiro do contrato.
@@ -735,10 +742,10 @@ export async function aplicarAtualizacoes(
           semAlvo(coluna, "contratoVenda");
           continue;
         }
-        const n = numeroDaCelula(coluna);
-        if (n === undefined) continue;
-        editVenda[chave] = n;
-        exato[chave] = decimalDaPlanilha(celulas[coluna] ?? "") ?? n;
+        const numero = numeroDaCelula(coluna);
+        if (numero === undefined) continue;
+        editVenda[chave] = numero;
+        exato[chave] = decimalDaPlanilha(celulas[coluna] ?? "") ?? numero;
         temEditVenda = true;
       }
       if (temEditVenda && idDoAlvo.contratoVenda) {
@@ -798,17 +805,20 @@ export async function aplicarAtualizacoes(
       // Participante é sempre pessoa física (1.4.16), como na troca pela tela
       // (`trocarParticipante`): a planilha que descreve o participante como PJ,
       // ou cuja pessoa já está cadastrada como PJ, não troca — vira aviso.
-      const participantePJ = !!l.participante_pj || (l.r_pessoa_tipo ?? "").startsWith("PJ_");
+      const participantePJ =
+        !!linha.participante_pj || (linha.r_pessoa_tipo ?? "").startsWith("PJ_");
       const textoParticipante = (celulas[COL_PARTICIPANTE] ?? "").trim();
       // A linha PJ não tem pessoa resolvida (a etapa de pessoas a deixa de
       // fora); se ela repete o nome do participante de hoje, não pede troca.
       const mesmoNome =
-        textoParticipante.toLowerCase() === (l.pessoa_nome ?? "").trim().toLowerCase();
+        textoParticipante.toLowerCase() === (linha.pessoa_nome ?? "").trim().toLowerCase();
       const trocaPedida =
         !!textoParticipante &&
-        (l.participante_pj ? !mesmoNome : !!l.r_pessoa_id && l.r_pessoa_id !== l.pessoa_id);
+        (linha.participante_pj
+          ? !mesmoNome
+          : !!linha.r_pessoa_id && linha.r_pessoa_id !== linha.pessoa_id);
       const trocaDoParticipante =
-        trocaPedida && !participantePJ && l.r_pessoa_id ? l.r_pessoa_id : null;
+        trocaPedida && !participantePJ && linha.r_pessoa_id ? linha.r_pessoa_id : null;
       if (trocaPedida && participantePJ) {
         pendencia(
           COL_PARTICIPANTE,
@@ -819,7 +829,7 @@ export async function aplicarAtualizacoes(
         );
       }
       if (trocaDoParticipante) {
-        const anterior = jaTrocados.get(l.conexo_id);
+        const anterior = jaTrocados.get(linha.conexo_id);
         if (anterior) {
           pendencia(
             COL_PARTICIPANTE,
@@ -830,8 +840,8 @@ export async function aplicarAtualizacoes(
         } else {
           gravar("conexo", "pessoa_id", trocaDoParticipante);
           trocas.push([
-            l.conexo_id,
-            l.pessoa_id,
+            linha.conexo_id,
+            linha.pessoa_id,
             trocaDoParticipante,
             "IMPORTACAO",
             (carga?.arquivo_nome ?? "").slice(0, 500) || null,
@@ -849,12 +859,12 @@ export async function aplicarAtualizacoes(
       // Ver `COL_CONTRATADO`. Sem pessoa resolvida ou com a mesma de hoje, nada.
       const trocaDoContratado =
         (celulas[COL_CONTRATADO] ?? "").trim() &&
-        l.r_empresa_id &&
-        l.r_empresa_id !== l.contratado_id
-          ? l.r_empresa_id
+        linha.r_empresa_id &&
+        linha.r_empresa_id !== linha.contratado_id
+          ? linha.r_empresa_id
           : null;
       if (trocaDoContratado) {
-        const anterior = contratadoJaTrocado.get(l.conexo_id);
+        const anterior = contratadoJaTrocado.get(linha.conexo_id);
         if (anterior) {
           pendencia(
             COL_CONTRATADO,
@@ -865,8 +875,8 @@ export async function aplicarAtualizacoes(
         } else {
           gravar("conexo", "favorecido_pessoa_id", trocaDoContratado);
           trocas.push([
-            l.conexo_id,
-            l.contratado_id,
+            linha.conexo_id,
+            linha.contratado_id,
             trocaDoContratado,
             "IMPORTACAO",
             (carga?.arquivo_nome ?? "").slice(0, 500) || null,
@@ -893,9 +903,9 @@ export async function aplicarAtualizacoes(
           alvo === "conexo"
             ? todos
             : todos.filter(([coluna]) => {
-                const k = `${alvo} ${alvoId} ${coluna}`;
-                if (jaGravado.has(k)) return false;
-                jaGravado.add(k);
+                const chave = `${alvo} ${alvoId} ${coluna}`;
+                if (jaGravado.has(chave)) return false;
+                jaGravado.add(chave);
                 return true;
               });
         if (!sets.length) continue;
@@ -906,7 +916,7 @@ export async function aplicarAtualizacoes(
         const pId = params.length;
         params.push(alvoId);
         const posicao = pacote.length;
-        const linhaDaPlanilha = l.linha;
+        const linhaDaPlanilha = linha.linha;
         const atribuicoes = sets.map(([coluna, valor]) => {
           // Colunas de usuário: o valor é um PATCH {nomeTecnico: texto} e a
           // escrita é uma cadeia de JSON_MODIFY sobre o JSON atual — mesclar no
@@ -941,10 +951,12 @@ export async function aplicarAtualizacoes(
         // viram uma operação só, sem janela entre as duas.
         const instrucao = `update ${identificadorSql(destino.tabela, TABELAS_ATUALIZAVEIS)} set ${atribuicoes.join(", ")}
               output ${posicao} as __i, ${sets
-                .map(([c]) =>
+                .map(([coluna]) =>
                   // DECIMAL sai como TEXTO: é o valor que o desfazer devolve, e
                   // como `number` ele voltaria arredondado no 16º dígito.
-                  COLUNAS_DECIMAL.has(c) ? `${lerDecimal(`deleted.${c}`)} as ${c}` : `deleted.${c}`,
+                  COLUNAS_DECIMAL.has(coluna)
+                    ? `${lerDecimal(`deleted.${coluna}`)} as ${coluna}`
+                    : `deleted.${coluna}`,
                 )
                 .join(", ")}${
                 // Texto, e não `Date`: o JavaScript guarda só milissegundos, e
@@ -971,7 +983,7 @@ export async function aplicarAtualizacoes(
               mudaram++;
               alteracoes.push([
                 importId,
-                l.linha,
+                linha.linha,
                 alvo,
                 destino.tabela,
                 alvoId,
@@ -1023,7 +1035,7 @@ export async function aplicarAtualizacoes(
   // desfeita. Comparar com `agora` não serve: o parâmetro vai como DATETIME e
   // não bate, na igualdade, com o DATETIMEOFFSET que ele gerou.
   for (const [tabela, porId] of carimboAntes) {
-    const itens = [...porId].map(([id, c]) => ({ id, ...c }));
+    const itens = [...porId].map(([id, carimbo]) => ({ id, ...carimbo }));
     for (let i = 0; i < itens.length; i += 5_000)
       await execute(
         `update t set atualizado_em = cast(j.antes as datetimeoffset)
@@ -1071,7 +1083,7 @@ export async function aplicarAtualizacoes(
 }
 
 /** Tabelas que a etapa de atualização pode escrever — e, portanto, reverter. */
-const TABELAS_REVERSIVEIS = new Set(Object.values(DESTINOS).map((d) => d.tabela));
+const TABELAS_REVERSIVEIS = new Set(Object.values(DESTINOS).map((destino) => destino.tabela));
 
 export interface ResultadoDesfazerAtualizacoes {
   registros: number;
@@ -1127,14 +1139,18 @@ export async function desfazerAtualizacoes(
     string,
     { tabela: string; id: string; campos: Array<[string, unknown]> }
   >();
-  for (const r of rastro) {
+  for (const entrada of rastro) {
     // Nomes vêm do nosso próprio mapa de destinos, mas entram em texto de SQL:
     // a checagem impede que um rastro adulterado no banco vire injeção.
-    if (!TABELAS_REVERSIVEIS.has(r.tabela)) continue;
-    if (!/^[a-z_][a-z0-9_]*$/.test(r.campo)) continue;
-    const chave = `${r.tabela}\u0000${r.registro_id}`;
-    const alvo = porRegistro.get(chave) ?? { tabela: r.tabela, id: r.registro_id, campos: [] };
-    alvo.campos.push([r.campo, JSON.parse(r.valor_anterior ?? "null")]);
+    if (!TABELAS_REVERSIVEIS.has(entrada.tabela)) continue;
+    if (!/^[a-z_][a-z0-9_]*$/.test(entrada.campo)) continue;
+    const chave = `${entrada.tabela}\u0000${entrada.registro_id}`;
+    const alvo = porRegistro.get(chave) ?? {
+      tabela: entrada.tabela,
+      id: entrada.registro_id,
+      campos: [],
+    };
+    alvo.campos.push([entrada.campo, JSON.parse(entrada.valor_anterior ?? "null")]);
     porRegistro.set(chave, alvo);
   }
 

@@ -24,8 +24,8 @@ export interface LookupStore {
   nextCodigo: () => string;
 }
 
-function pad2(n: number) {
-  return n.toString().padStart(2, "0");
+function pad2(numero: number) {
+  return numero.toString().padStart(2, "0");
 }
 
 export function createLookupStore(opts: {
@@ -41,11 +41,11 @@ export function createLookupStore(opts: {
 
   function buildSeed(): LookupItem[] {
     const now = new Date().toISOString();
-    return seed.map((s, idx) => ({
+    return seed.map((semente, idx) => ({
       id: `${storageKey}-${idx + 1}`,
-      codigo: s.codigo ?? pad2(idx + 1),
-      nome: s.nome,
-      extra: s.extra,
+      codigo: semente.codigo ?? pad2(idx + 1),
+      nome: semente.nome,
+      extra: semente.extra,
       status: "ATIVO" as StatusLookup,
       criadoEm: now,
       atualizadoEm: now,
@@ -57,7 +57,7 @@ export function createLookupStore(opts: {
   const listeners = new Set<() => void>();
 
   function notify() {
-    listeners.forEach((l) => l());
+    listeners.forEach((ouvinte) => ouvinte());
   }
 
   function subscribe(cb: () => void) {
@@ -86,8 +86,8 @@ export function createLookupStore(opts: {
   }
 
   function isCodigoTaken(codigo: string, ignoreId?: string) {
-    const c = codigo.trim().toUpperCase();
-    return items.some((i) => i.id !== ignoreId && i.codigo.toUpperCase() === c);
+    const codigoLimpo = codigo.trim().toUpperCase();
+    return items.some((i) => i.id !== ignoreId && i.codigo.toUpperCase() === codigoLimpo);
   }
 
   return {

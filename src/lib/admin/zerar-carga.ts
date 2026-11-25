@@ -89,10 +89,10 @@ async function contar(): Promise<ContagemTabela[]> {
        join sys.partitions p on p.object_id = t.object_id and p.index_id in (0, 1)
       where t.name in (${TABELAS_DA_CARGA.map((_, i) => `@p${i}`).join(", ")})
       group by t.name`,
-    TABELAS_DA_CARGA.map((t) => t.tabela),
+    TABELAS_DA_CARGA.map((tabela) => tabela.tabela),
   );
-  const por = new Map(rows.map((r) => [r.tabela, Number(r.linhas)]));
-  return TABELAS_DA_CARGA.map((t) => ({ ...t, linhas: por.get(t.tabela) ?? 0 }));
+  const por = new Map(rows.map((linha) => [linha.tabela, Number(linha.linhas)]));
+  return TABELAS_DA_CARGA.map((tabela) => ({ ...tabela, linhas: por.get(tabela.tabela) ?? 0 }));
 }
 
 /** O que a última execução deixou em `resultado`. */
@@ -102,7 +102,7 @@ interface Resultado {
 }
 
 export async function estadoZeragem(): Promise<EstadoZeragem> {
-  const [t, trava, contagens] = await Promise.all([
+  const [tarefa, trava, contagens] = await Promise.all([
     queryOne<{
       status: EstadoZeragem["status"];
       usuario_nome: string | null;
@@ -117,17 +117,17 @@ export async function estadoZeragem(): Promise<EstadoZeragem> {
     contar(),
   ]);
   const importacaoEmAndamento = Number(trava?.n ?? 0) > 0;
-  if (!t) return { status: "NUNCA", contagens, importacaoEmAndamento };
-  const r: Resultado = t.resultado ? JSON.parse(t.resultado) : {};
+  if (!tarefa) return { status: "NUNCA", contagens, importacaoEmAndamento };
+  const resultado: Resultado = tarefa.resultado ? JSON.parse(tarefa.resultado) : {};
   return {
-    status: t.status,
-    usuarioNome: t.usuario_nome ?? t.usuario,
-    iniciadaEm: new Date(t.iniciada_em).toISOString(),
-    concluidaEm: t.concluida_em ? new Date(t.concluida_em).toISOString() : undefined,
-    backup: t.arquivo_backup ?? undefined,
-    erro: t.erro ?? undefined,
-    apagadas: r.apagadas,
-    etapa: r.etapa,
+    status: tarefa.status,
+    usuarioNome: tarefa.usuario_nome ?? tarefa.usuario,
+    iniciadaEm: new Date(tarefa.iniciada_em).toISOString(),
+    concluidaEm: tarefa.concluida_em ? new Date(tarefa.concluida_em).toISOString() : undefined,
+    backup: tarefa.arquivo_backup ?? undefined,
+    erro: tarefa.erro ?? undefined,
+    apagadas: resultado.apagadas,
+    etapa: resultado.etapa,
     contagens,
     importacaoEmAndamento,
   };
@@ -156,9 +156,10 @@ export async function iniciarZeragem(usuario: { login: string; nome: string }): 
     [CHAVE_ZERAR_CARGA, PROCESSO, usuario.login, usuario.nome],
   );
   if (tomou === 0) {
-    const e = await estadoZeragem();
-    if (e.status === "CONCLUIDA") throw new RecusaZeragem("Os dados da carga já foram zerados.");
-    if (e.status === "EXECUTANDO") throw new RecusaZeragem("A zeragem já está em andamento.");
+    const estado = await estadoZeragem();
+    if (estado.status === "CONCLUIDA")
+      throw new RecusaZeragem("Os dados da carga já foram zerados.");
+    if (estado.status === "EXECUTANDO") throw new RecusaZeragem("A zeragem já está em andamento.");
     throw new RecusaZeragem(
       "Há uma importação em andamento. Espere ela terminar (ou libere a trava acima) e tente de novo.",
     );
@@ -190,9 +191,9 @@ async function executar(login: string): Promise<void> {
       for (;;) {
         // Lotes + CHECKPOINT: no modelo SIMPLE o log é reaproveitado entre um
         // lote e outro, em vez de crescer com 167 mil conexos de uma vez.
-        const n = await execute(`delete top (${LOTE}) from dbo.[${tabela}]; checkpoint;`);
-        total += n;
-        if (n < LOTE) break;
+        const apagadas = await execute(`delete top (${LOTE}) from dbo.[${tabela}]; checkpoint;`);
+        total += apagadas;
+        if (apagadas < LOTE) break;
       }
       resultado.apagadas![tabela] = total;
     }
@@ -208,8 +209,8 @@ async function executar(login: string): Promise<void> {
       [CHAVE_ZERAR_CARGA, JSON.stringify(resultado)],
     );
     informar("zerar_carga.concluida", { apagadas: resultado.apagadas });
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
+  } catch (erro) {
+    const msg = erro instanceof Error ? erro.message : String(erro);
     await execute(
       `update tarefas_avulsas set status = N'FALHOU', erro = @p1, resultado = @p2 where chave = @p0`,
       [
@@ -219,8 +220,11 @@ async function executar(login: string): Promise<void> {
       ],
     ).catch(() => {});
     const { registrarErro } = await import("@/lib/log");
-    await registrarErro("Zerar dados da carga", e, { usuario: login, contexto: { ...resultado } });
-    throw e;
+    await registrarErro("Zerar dados da carga", erro, {
+      usuario: login,
+      contexto: { ...resultado },
+    });
+    throw erro;
   }
 }
 
@@ -234,16 +238,16 @@ async function fazerBackup(): Promise<string> {
   const banco = process.env.SQLSERVER_DATABASE!;
   let pasta = process.env.SG_BACKUP_DIR || "";
   if (!pasta) {
-    const r = await queryOne<{ p: string | null }>(
+    const linha = await queryOne<{ p: string | null }>(
       `select cast(serverproperty('InstanceDefaultBackupPath') as nvarchar(4000)) as p`,
     );
-    pasta = r?.p ?? "";
+    pasta = linha?.p ?? "";
   }
   const sep = pasta.includes("/") ? "/" : "\\";
   if (pasta && !pasta.endsWith(sep)) pasta += sep;
-  const d = new Date();
-  const p2 = (n: number) => String(n).padStart(2, "0");
-  const carimbo = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}`;
+  const agora = new Date();
+  const p2 = (numero: number) => String(numero).padStart(2, "0");
+  const carimbo = `${agora.getFullYear()}${p2(agora.getMonth() + 1)}${p2(agora.getDate())}_${p2(agora.getHours())}${p2(agora.getMinutes())}`;
   const destino = `${pasta}${banco}_antes-de-zerar-carga_${carimbo}.bak`;
 
   // Um banco grande passa dos 5 min do timeout padrão: request próprio, sem teto.
@@ -260,9 +264,9 @@ async function fazerBackup(): Promise<string> {
   };
   try {
     await comando(true);
-  } catch (e) {
+  } catch (erro) {
     // 1844: o SQL Server Express não comprime.
-    if (!/compression/i.test(String((e as Error)?.message))) throw e;
+    if (!/compression/i.test(String((erro as Error)?.message))) throw erro;
     await comando(false);
   }
   return destino;
@@ -286,7 +290,7 @@ export async function recuperarZeragem(): Promise<void> {
           where status = N'EXECUTANDO' and (processo is null or processo <> @p0)`,
       [PROCESSO],
     );
-  } catch (e) {
-    avisar("zerar_carga.recuperacao_falhou", e);
+  } catch (erro) {
+    avisar("zerar_carga.recuperacao_falhou", erro);
   }
 }

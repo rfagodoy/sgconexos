@@ -37,12 +37,12 @@ export const lerDecimal = (expr: string) => `CONVERT(VARCHAR(50), ${expr})`;
  * Lança quando o texto não é número: gravar lixo numa coluna DECIMAL falharia
  * no banco com uma mensagem que não diz qual campo.
  */
-export function paramDecimal(v: unknown, coluna?: string): string | number | null {
-  if (v === undefined || v === null || v === "") return null;
-  if (typeof v === "number") return Number.isFinite(v) ? v : null;
-  const d = decimalDoBanco(v);
-  if (d === null) throw new Error(`"${String(v)}" não é um número.`);
-  return arredondarDecimal(d, casasDoCampo(coluna));
+export function paramDecimal(valor: unknown, coluna?: string): string | number | null {
+  if (valor === undefined || valor === null || valor === "") return null;
+  if (typeof valor === "number") return Number.isFinite(valor) ? valor : null;
+  const numero = decimalDoBanco(valor);
+  if (numero === null) throw new Error(`"${String(valor)}" não é um número.`);
+  return arredondarDecimal(numero, casasDoCampo(coluna));
 }
 
 /**
