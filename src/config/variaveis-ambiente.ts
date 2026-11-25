@@ -292,11 +292,11 @@ export const VARIAVEIS: VariavelAmbiente[] = [
     nome: "SG_PASTA_TEMP",
     obrigatoria: false,
     padrao: null,
-    exemplo: "C:\Program Files\SGConexos\tmp",
+    exemplo: "C:\\Program Files\\SGConexos\\tmp",
     comentada: true,
     descricao: "Pasta dos arquivos temporários (planilhas enviadas e exportadas).",
     detalhe: [
-      "O instalador cria `<pasta do sistema>\tmp`, restrita ao serviço e aos",
+      "O instalador cria `<pasta do sistema>\\tmp`, restrita ao serviço e aos",
       "administradores, e grava este valor (1.4.28). Ausente, vale a pasta",
       "temporária do Windows, que outros programas também usam.",
     ],

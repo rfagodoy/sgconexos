@@ -75,7 +75,8 @@ function carregarEnv() {
 function carregarCredenciaisDeSetup() {
   const arq = process.env.SG_CREDENCIAIS_SETUP;
   if (!arq) return false;
-  if (!existsSync(arq)) throw new Error(`arquivo de credenciais de instalação não encontrado: ${arq}`);
+  if (!existsSync(arq))
+    throw new Error(`arquivo de credenciais de instalação não encontrado: ${arq}`);
   for (const linha of readFileSync(arq, "utf8").split("\n")) {
     const t = linha.replace(/\r$/, "");
     const i = t.indexOf("=");
@@ -397,7 +398,8 @@ async function main() {
   if (loginApp) {
     codigo = await loginDedicado(pool, dbName, loginApp, modoSetup);
   } else {
-    if (modoSetup) gravarCredenciaisNoEnv(process.env.SQLSERVER_USER, process.env.SQLSERVER_PASSWORD);
+    if (modoSetup)
+      gravarCredenciaisNoEnv(process.env.SQLSERVER_USER, process.env.SQLSERVER_PASSWORD);
     await avisarSeSysadmin(pool);
   }
 
@@ -596,12 +598,10 @@ async function loginDedicado(pool, dbName, login, modoSetup) {
     let r;
     try {
       r = (
-        await teste
-          .request()
-          .query(
-            `select cast(isnull(is_rolemember('db_owner'), 0) as int) as dono,
+        await teste.request().query(
+          `select cast(isnull(is_rolemember('db_owner'), 0) as int) as dono,
                     cast(isnull(is_srvrolemember('sysadmin'), 0) as int) as sa`,
-          )
+        )
       ).recordset[0];
     } finally {
       await teste.close();
@@ -609,7 +609,9 @@ async function loginDedicado(pool, dbName, login, modoSetup) {
     if (r.dono !== 1) return desistir(`o login foi criado, mas não ficou db_owner de "${dbName}".`);
 
     gravarCredenciaisNoEnv(login, senha);
-    console.log(`✓ o sistema passa a usar o login dedicado "${login}" (db_owner só de "${dbName}")`);
+    console.log(
+      `✓ o sistema passa a usar o login dedicado "${login}" (db_owner só de "${dbName}")`,
+    );
     if (r.sa === 1) {
       console.warn("");
       console.warn("=== AVISO: LOGIN SYSADMIN ===");

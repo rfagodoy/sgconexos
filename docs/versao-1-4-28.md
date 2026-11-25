@@ -140,7 +140,7 @@ powershell -ExecutionPolicy Bypass -File "C:\Program Files\SGConexos\verificar-i
 - **Telas com perfis restritos:** com o navegador de verdade, nenhuma das 75 colunas exibidas a um perfil sem a permissão de pessoas era de CPF ou CNPJ.
 - **Planilha-bomba:** recusada. As planilhas reais de 51 MB e 70 MB passaram pela nova conferência em cerca de 1 segundo.
 - **Pacote enviado ao navegador:** conferido em todo build. Não contém código de servidor, senhas, hashes nem nomes de segredos.
-- **Testes automatizados:** aprovados (239), assim como as verificações de autorização, variáveis de ambiente, versão e pacote.
+- **Testes automatizados:** aprovados (234), assim como as verificações de autorização, variáveis de ambiente, versão e pacote.
 - **Homologação:** a versão foi instalada sobre a 1.4.21 no ambiente de homologação do cliente. Foram conferidos:
   - serviço como Serviço Local;
   - permissões da pasta e do `.env`;
