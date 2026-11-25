@@ -402,9 +402,14 @@ const servidorHttp = http
       // cache, navegador e proxy podem guardá-lo por heurística — e aí, depois
       // de uma atualização do sistema, a página velha pede um chunk que não
       // existe mais e o app quebra com "Failed to fetch dynamically imported
-      // module". `no-cache` não desliga o cache: manda revalidar antes de usar,
-      // então o HTML vem sempre atual e os assets seguem vindo do disco local.
-      if (!temCacheControl) res.setHeader("Cache-Control", "no-cache");
+      // module".
+      //
+      // `no-store` (1.4.29), e não mais `no-cache`: estas respostas — a página
+      // montada no servidor e os server functions — levam dados do usuário
+      // (conexos, pessoas, contratos). `no-cache` deixava o navegador guardá-las
+      // no disco, só revalidando antes de usar; `no-store` não grava nada. Os
+      // assets com hash continuam em cache, pelo caminho dos estáticos acima.
+      if (!temCacheControl) res.setHeader("Cache-Control", "no-store");
 
       // ⚠️ Resposta que NUNCA termina tem de ser encaminhada em fluxo.
       //
