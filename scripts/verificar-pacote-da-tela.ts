@@ -34,6 +34,11 @@ const SINAIS: Array<[string, RegExp]> = [
   ["DELETE", /\bdelete\s+(top\s*\(\d+\)\s+)?from\s+[a-z_]{3,}\b/i],
   ["driver do banco", /\b(tedious|mssql\/lib|ConnectionPool)\b/],
   ["senha do banco", /SQLSERVER_PASSWORD/],
+  // 1.4.28, depois do achado do analista do cliente no QAS (1.4.21): a senha
+  // inicial do admin e o hash dela não podem chegar ao navegador.
+  ["senha inicial do admin", /admin123/i],
+  ["hash bcrypt", /\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}/],
+  ["chave de segredos", /SG_CHAVE_SEGREDOS|SMTP_PASS/],
 ];
 
 const achados: string[] = [];

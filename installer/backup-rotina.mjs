@@ -79,7 +79,8 @@ function conexao() {
     database: e.SQLSERVER_DATABASE,
     options: {
       encrypt: e.SQLSERVER_ENCRYPT ? e.SQLSERVER_ENCRYPT !== "false" : true,
-      trustServerCertificate: e.SQLSERVER_TRUST_CERT ? e.SQLSERVER_TRUST_CERT !== "false" : true,
+      // 1.4.28: sem a chave, o certificado é validado (igual ao db-setup.mjs).
+      trustServerCertificate: String(e.SQLSERVER_TRUST_CERT).trim().toLowerCase() === "true",
       ...(e.SQLSERVER_INSTANCE ? { instanceName: e.SQLSERVER_INSTANCE } : {}),
       enableArithAbort: true,
     },

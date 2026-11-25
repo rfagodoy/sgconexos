@@ -31,8 +31,13 @@ export function pareceXlsx(bytes: Uint8Array): boolean {
  */
 export const LIMITE_ENVIO_BYTES = 200 * 1024 * 1024;
 
-/** Quanto a planilha pode ocupar depois de descompactada: 4 GB. */
-export const LIMITE_DESCOMPACTADO_BYTES = 4 * 1024 * 1024 * 1024;
+/**
+ * Quanto a planilha pode ocupar depois de descompactada: 2 GB (1.4.28; era 4).
+ * As planilhas reais abrem em ~7 vezes o tamanho (carga de 167.912 linhas:
+ * 51 MB → 372 MB), então o arquivo de 200 MB ainda cabe. Desde a 1.4.28 o
+ * tamanho é CONTADO descompactando (`zip-conferido.ts`), não só lido do índice.
+ */
+export const LIMITE_DESCOMPACTADO_BYTES = 2 * 1024 * 1024 * 1024;
 
 export const arquivoGrandeDemais = (nome: string) =>
   `"${nome}" passa de ${LIMITE_ENVIO_BYTES / 1024 / 1024} MB, o maior arquivo que o sistema recebe. ` +

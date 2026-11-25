@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, execute } from "@/db/client";
 import type { JsonValue } from "@/db/schema";
-import { exigirSessao } from "@/lib/auth/sessao";
+import { exigirSessao, ErroHttp } from "@/lib/auth/sessao";
 
 // `user_preferences.value` é NVARCHAR(MAX) com JSON serializado. A leitura
 // reconstrói o valor de domínio (JSON.parse) e a escrita serializa
@@ -37,16 +37,33 @@ export const getUserPreferences = createServerFn({ method: "GET" }).handler(asyn
   ) as Record<string, JsonValue>;
 });
 
+/**
+ * Chaves que só o SERVIDOR grava (1.4.28). Pela tela, um usuário sem
+ * `conexos.salvar_visao` montava uma "visão pessoal" em `conexos:views:v1`,
+ * zerava a marca de migração e chamava `migrarVisoesDoUsuario`: a visão virava
+ * COMPARTILHADA, para todos (auditoria de 24/11/2026).
+ */
+const SO_O_SERVIDOR_GRAVA = new Set(["conexos:views:v1", "conexos:layout-na-visao:v1"]);
+/** A tela só marca esta como `true`; voltar a `false` reabria a migração. */
+const SO_VERDADEIRO = "conexos:visoes-compartilhadas:v1";
+
 /** Grava uma preferência do usuário da sessão. */
 export const setUserPreference = createServerFn({ method: "POST" })
   .validator(
     z.object({
-      key: z.string().min(1),
+      // Formato das chaves da tela ("conexos:col-order:v1"): sem espaço nem aspas.
+      key: z
+        .string()
+        .min(1)
+        .max(120)
+        .regex(/^[A-Za-z0-9:._-]+$/),
       value: z.unknown(),
     }),
   )
   .handler(async ({ data }) => {
     const s = await exigirSessao();
+    if (SO_O_SERVIDOR_GRAVA.has(data.key) || (data.key === SO_VERDADEIRO && data.value !== true))
+      throw new ErroHttp(400, "Esta preferência não pode ser gravada pela tela.");
     const id = `${s.login}:${data.key}`;
     const value = JSON.stringify(data.value);
     const updatedAt = new Date();

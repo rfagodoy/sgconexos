@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { query } from "@/db/client";
 import { CONEXO_COLUMNS, buildApplies } from "@/lib/conexos/columns-sql";
-import { exigirAutenticado } from "@/lib/auth/sessao";
+import { exigirPermissao } from "@/lib/auth/sessao";
 
 /** Colunas calculadas que o dashboard soma. */
 const COLS_SOMADAS = ["totalPagarReexibicao", "totalPagarVenda", "dcPagos", "dcEmAberto"] as const;
@@ -64,7 +64,7 @@ type ContagemRow = { n: number };
 
 export const getDashboardResumo = createServerFn({ method: "GET" }).handler(
   async (): Promise<DashboardResumo> => {
-    await exigirAutenticado();
+    await exigirPermissao("conexos.visualizar");
     // SQL Server não tem a cláusula FILTER do Postgres — usamos SUM(CASE WHEN).
     const [cx, ct, pr, pe] = await Promise.all([
       query<ResumoRow>(`

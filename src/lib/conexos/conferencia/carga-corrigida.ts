@@ -25,9 +25,9 @@
  * mesma conferência da tela de importação, sem gravar nada, e confere de volta
  * cada célula trocada. Roda em segundo plano, como a conferência.
  */
+import { pastaTemporaria } from "@/lib/pasta-temporaria";
 import { createWriteStream } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Transform, type TransformCallback } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -459,7 +459,7 @@ interface LinhaCorrecao {
 async function executarGeracao(jobId: string): Promise<void> {
   // Antes do primeiro await: quem disparou já vê a geração como rodando.
   comecou(jobId);
-  const pasta = await mkdtemp(join(tmpdir(), "sgconexos-carga-corrigida-"));
+  const pasta = await mkdtemp(join(pastaTemporaria(), "sgconexos-carga-corrigida-"));
   const tempos: Record<string, number> = {};
   const medir = async <T>(nome: string, fn: () => Promise<T>): Promise<T> => {
     const t = Date.now();

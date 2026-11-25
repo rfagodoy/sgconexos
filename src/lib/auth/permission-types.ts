@@ -53,6 +53,7 @@ export type Permissao =
   | "produtos.incluir"
   | "produtos.alterar"
   | "produtos.excluir"
+  | "conexos.visualizar"
   | "conexos.editar"
   | "conexos.exportar"
   | "conexos.importar"

@@ -10,9 +10,9 @@
  * A planilha do SharePoint NÃO é guardada no banco (decisão de 15/10): fica no
  * temporário só enquanto a conferência roda.
  */
+import { pastaTemporaria } from "@/lib/pasta-temporaria";
 import { createReadStream } from "node:fs";
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
@@ -84,9 +84,10 @@ export async function responderConferencia(request: Request): Promise<Response |
       const bytes = Buffer.from(await request.arrayBuffer());
       if (!bytes.length) return texto(400, "Arquivo não recebido.");
       if (!pareceXlsx(bytes)) return texto(400, naoEXlsx(nome));
-      const grande = recusaPorTamanho(nome, bytes);
+      const { conferirZip } = await import("../zip-conferido");
+      const grande = recusaPorTamanho(nome, bytes) ?? (await conferirZip(nome, bytes));
       if (grande) return texto(grande.status, grande.mensagem);
-      const pasta = await mkdtemp(join(tmpdir(), "sgconexos-conferencia-"));
+      const pasta = await mkdtemp(join(pastaTemporaria(), "sgconexos-conferencia-"));
       const caminho = join(pasta, "sharepoint.xlsx");
       await writeFile(caminho, bytes);
       const id = `conf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -153,7 +154,7 @@ export async function responderConferencia(request: Request): Promise<Response |
   const modo = url.searchParams.get("modo");
   const correcao = modo === "correcao" || modo === "corrigida";
   if (!id) return texto(400, "Conferência não informada.");
-  const pasta = await mkdtemp(join(tmpdir(), "sgconexos-conferencia-xlsx-"));
+  const pasta = await mkdtemp(join(pastaTemporaria(), "sgconexos-conferencia-xlsx-"));
   const apagar = () => rm(pasta, { recursive: true, force: true }).catch(() => {});
   try {
     const destino = join(pasta, "planilha.xlsx");

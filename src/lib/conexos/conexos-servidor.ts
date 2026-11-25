@@ -516,6 +516,18 @@ export function conexoToBulkRow(row: Record<string, unknown>): Record<string, un
  * `usuario`/`usuarioNome` é ignorado, e a migração 026 faz o banco recusar
  * registro sem usuário.
  */
+/**
+ * A data do registro de auditoria (1.4.28). O navegador manda a hora em que a
+ * ação aconteceu, e a ordem entre registros do mesmo lote depende dela; mas uma
+ * data mais de 5 minutos longe da hora do servidor (registro "retroativo", ou
+ * inválida) vira a hora do servidor.
+ */
+function dataDoRegistro(enviada: string): Date {
+  const agora = Date.now();
+  const t = new Date(enviada).getTime();
+  return Number.isFinite(t) && Math.abs(t - agora) <= 5 * 60_000 ? new Date(t) : new Date(agora);
+}
+
 export function auditToRow(
   a: z.infer<typeof auditSchema>,
   sessao: Sessao,
@@ -526,7 +538,7 @@ export function auditToRow(
     origem: a.origem,
     quantidade: a.quantidade,
     detalhes: a.detalhes ?? null,
-    criadoEm: new Date(a.criadoEm),
+    criadoEm: dataDoRegistro(a.criadoEm),
     usuario: sessao.login,
     usuarioNome: sessao.nome || sessao.login,
     tipo: a.tipo ?? null,
@@ -657,7 +669,7 @@ export const CORE_COL_IDS = ["id"] as const;
 export function resolveCols(cols?: readonly string[]): string[] {
   if (!cols?.length) return ALL_COL_IDS;
   const set = new Set<string>(CORE_COL_IDS);
-  for (const id of cols) if (CONEXO_COLUMNS[id]) set.add(id);
+  for (const id of cols) if (Object.hasOwn(CONEXO_COLUMNS, id)) set.add(id);
   return [...set];
 }
 

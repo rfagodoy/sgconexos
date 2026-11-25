@@ -20,10 +20,23 @@
  * aplica migration que faltar. Serve tanto para instalação nova quanto para
  * atualização de versão.
  *
+ *   5. (1.4.28) com SG_LOGIN_APP, cria ou reaproveita o LOGIN DEDICADO do
+ *      sistema e grava ele, e não o login de instalação, no .env. Ver
+ *      `loginDedicado`.
+ *
  * A conexão vem das variáveis SQLSERVER_* (do .env ao lado, ou já no ambiente).
+ *
+ * Variáveis que só o instalador passa (1.4.28):
+ *   SG_CREDENCIAIS_SETUP  caminho de um arquivo temporário com SQLSERVER_USER e
+ *                         SQLSERVER_PASSWORD do login de INSTALAÇÃO (o digitado
+ *                         no assistente). Prevalece sobre o .env. A senha nunca
+ *                         passa por linha de comando nem por variável de ambiente.
+ *   SG_LOGIN_APP          nome do login dedicado a criar (ex.: sgconexos_app).
+ * Sai com código 5 quando o banco ficou pronto mas o login dedicado não pôde
+ * ser criado (o instalador avisa; ver `loginDedicado`).
  */
-import { readFileSync, readdirSync, existsSync, appendFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { readFileSync, readdirSync, existsSync, appendFileSync, writeFileSync } from "node:fs";
+import { randomBytes, randomInt } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
@@ -48,6 +61,33 @@ function carregarEnv() {
     }
     break;
   }
+}
+
+/**
+ * Login de INSTALAÇÃO (1.4.28). O assistente grava usuário e senha num arquivo
+ * na pasta temporária do próprio setup (acesso só do administrador que o
+ * executa) e passa aqui apenas o CAMINHO. Os valores prevalecem sobre o .env:
+ * são eles que criam o banco e rodam as migrations; o .env recebe o login
+ * dedicado no fim (`loginDedicado`).
+ *
+ * A senha não leva `trim`: espaço no começo ou no fim pode fazer parte dela.
+ */
+function carregarCredenciaisDeSetup() {
+  const arq = process.env.SG_CREDENCIAIS_SETUP;
+  if (!arq) return false;
+  if (!existsSync(arq))
+    throw new Error(`arquivo de credenciais de instalação não encontrado: ${arq}`);
+  for (const linha of readFileSync(arq, "utf8").split("\n")) {
+    const t = linha.replace(/\r$/, "");
+    const i = t.indexOf("=");
+    if (i === -1) continue;
+    const k = t.slice(0, i).trim();
+    if (k === "SQLSERVER_USER") process.env.SQLSERVER_USER = t.slice(i + 1).trim();
+    if (k === "SQLSERVER_PASSWORD") process.env.SQLSERVER_PASSWORD = t.slice(i + 1);
+  }
+  if (!process.env.SQLSERVER_USER || !process.env.SQLSERVER_PASSWORD)
+    throw new Error("o arquivo de credenciais de instalação está incompleto.");
+  return true;
 }
 
 /**
@@ -103,7 +143,10 @@ function opcoesBase() {
   const { SQLSERVER_ENCRYPT, SQLSERVER_TRUST_CERT, SQLSERVER_INSTANCE } = process.env;
   return {
     encrypt: SQLSERVER_ENCRYPT ? SQLSERVER_ENCRYPT !== "false" : true,
-    trustServerCertificate: SQLSERVER_TRUST_CERT ? SQLSERVER_TRUST_CERT !== "false" : true,
+    // 1.4.28: sem a chave, o certificado do SQL Server é VALIDADO. Aceitar
+    // qualquer certificado só quando o .env pede (SQLSERVER_TRUST_CERT=true),
+    // como o instalador grava quando a caixa "aceitar sem validar" fica marcada.
+    trustServerCertificate: String(SQLSERVER_TRUST_CERT).trim().toLowerCase() === "true",
     ...(SQLSERVER_INSTANCE ? { instanceName: SQLSERVER_INSTANCE } : {}),
     enableArithAbort: true,
   };
@@ -126,6 +169,7 @@ function conexao(database) {
 }
 
 async function main() {
+  const modoSetup = carregarCredenciaisDeSetup();
   carregarEnv();
   if (garantirChaveDosSegredos() === "gerada")
     console.log("✓ chave dos segredos gerada no .env (SG_CHAVE_SEGREDOS)");
@@ -348,9 +392,239 @@ async function main() {
 
   if (log && !passouParaSimple) descreverLog(dbName, log, "=== AVISO: LOG DE TRANSACOES ===");
 
+  // 6. Login com que o SISTEMA vai rodar (1.4.28).
+  let codigo = 0;
+  const loginApp = (process.env.SG_LOGIN_APP || "").trim();
+  if (loginApp) {
+    codigo = await loginDedicado(pool, dbName, loginApp, modoSetup);
+  } else {
+    if (modoSetup)
+      gravarCredenciaisNoEnv(process.env.SQLSERVER_USER, process.env.SQLSERVER_PASSWORD);
+    await avisarSeSysadmin(pool);
+  }
+
   await pool.close();
   console.log("\n=== Banco pronto para uso ===");
-  process.exit(0);
+  process.exit(codigo);
+}
+
+// ── Login dedicado (1.4.28) ──────────────────────────────────────────────────
+//
+// Até a 1.4.27 o serviço rodava com o login digitado no assistente — em geral
+// o `sa`. Uma falha no sistema virava controle total do SQL Server inteiro.
+// Agora o login digitado só INSTALA; o sistema roda com um login próprio, com
+// db_owner SÓ neste banco. É o mínimo de que o sistema precisa: a carga usa o
+// bulk insert do TDS sem disparar gatilhos nem checar restrições, o que pede
+// ALTER na tabela; "zerar a carga" e a rotina diária fazem BACKUP DATABASE; e a
+// atualização de versão roda as migrations com este mesmo login.
+
+/** Senha forte e aleatória: 40 caracteres com os quatro tipos que a política do Windows cobra. */
+function gerarSenha(tamanho = 40) {
+  // Sem aspas, `;`, `=`, `#`, espaço e `\`: a senha vai para o .env, para a
+  // string de conexão do teste do instalador e para um literal T-SQL.
+  const grupos = ["ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnopqrstuvwxyz", "23456789", "-_.!*+@%"];
+  const todos = grupos.join("");
+  for (;;) {
+    let s = "";
+    for (let i = 0; i < tamanho; i++) s += todos[randomInt(todos.length)];
+    if (grupos.every((g) => [...s].some((c) => g.includes(c)))) return s;
+  }
+}
+
+/**
+ * Grava SQLSERVER_USER e SQLSERVER_PASSWORD no .env DA INSTALAÇÃO,
+ * substituindo as linhas que houver. Reescreve o MESMO arquivo (sem apagar
+ * nem renomear) para manter as permissões que o instalador já aplicou nele.
+ */
+function gravarCredenciaisNoEnv(usuario, senha, arquivoEnv = join(aqui, ".env")) {
+  if (!existsSync(arquivoEnv)) throw new Error(`.env não encontrado em ${arquivoEnv}`);
+  const atual = readFileSync(arquivoEnv, "utf8");
+  const quebra = atual.includes("\r\n") ? "\r\n" : "\n";
+  const linhas = atual.split(/\r?\n/);
+  const trocar = (chave, valor) => {
+    const re = new RegExp(`^\\s*${chave}\\s*=`);
+    const i = linhas.findIndex((l) => re.test(l));
+    if (i >= 0) {
+      linhas[i] = `${chave}=${valor}`;
+      return true;
+    }
+    return false;
+  };
+  const faltam = [];
+  if (!trocar("SQLSERVER_USER", usuario)) faltam.push(`SQLSERVER_USER=${usuario}`);
+  if (!trocar("SQLSERVER_PASSWORD", senha)) faltam.push(`SQLSERVER_PASSWORD=${senha}`);
+  let texto = linhas.join(quebra);
+  if (faltam.length) {
+    if (!texto.endsWith(quebra)) texto += quebra;
+    texto += `${quebra}# Login com que o sistema acessa o banco (gravado pelo instalador).${quebra}`;
+    texto += faltam.join(quebra) + quebra;
+  }
+  writeFileSync(arquivoEnv, texto, "utf8");
+}
+
+async function ehSysadmin(pool) {
+  try {
+    const r = await pool
+      .request()
+      .query(`select cast(isnull(is_srvrolemember('sysadmin'), 0) as int) as sa`);
+    return r.recordset[0].sa === 1;
+  } catch {
+    return false;
+  }
+}
+
+/** Kit manual e atualização sem troca: só avisa. Quem decide o login é a TI. */
+async function avisarSeSysadmin(pool) {
+  if (!(await ehSysadmin(pool))) return;
+  console.warn("");
+  console.warn("=== AVISO: LOGIN SYSADMIN ===");
+  console.warn(
+    `O sistema está usando o login "${process.env.SQLSERVER_USER}", que é sysadmin do SQL Server. ` +
+      "Uma falha no sistema daria controle do servidor de banco inteiro. Use um login dedicado " +
+      "com db_owner só neste banco (veja o manual de instalação, login dedicado).",
+  );
+  console.warn("=== fim ===");
+}
+
+/**
+ * Cria (ou reaproveita) o login dedicado e o grava no .env. Devolve o código
+ * de saída: 0 deu certo; 5 não deu, e então:
+ *   - instalação nova (`modoSetup`): o .env recebe o login de instalação, para
+ *     o sistema subir, e o instalador avisa que ele não deve ser sysadmin;
+ *   - atualização: o .env fica como estava.
+ * O banco já está pronto nos dois casos: falhar aqui nunca desfaz o que veio antes.
+ */
+async function loginDedicado(pool, dbName, login, modoSetup) {
+  const usuarioSetup = process.env.SQLSERVER_USER;
+  const senhaSetup = process.env.SQLSERVER_PASSWORD;
+  const setupSysadmin = await ehSysadmin(pool);
+
+  const desistir = (motivo) => {
+    console.warn("");
+    console.warn("=== LOGIN DEDICADO NAO CRIADO ===");
+    console.warn(`Não foi possível criar o login "${login}": ${motivo}`);
+    console.warn(`SYSADMIN=${setupSysadmin ? 1 : 0}`);
+    if (modoSetup) {
+      gravarCredenciaisNoEnv(usuarioSetup, senhaSetup);
+      console.warn(`O sistema vai usar o login "${usuarioSetup}", digitado na instalação.`);
+    } else {
+      console.warn(`O .env não foi alterado: o sistema continua com o login "${usuarioSetup}".`);
+    }
+    console.warn("=== fim ===");
+    return 5;
+  };
+
+  // O próprio login digitado já é o dedicado (o DBA o criou, Anexo A).
+  if (usuarioSetup && usuarioSetup.toLowerCase() === login.toLowerCase()) {
+    if (modoSetup) gravarCredenciaisNoEnv(usuarioSetup, senhaSetup);
+    console.log(`· o login informado já é o dedicado ("${login}")`);
+    if (setupSysadmin) await avisarSeSysadmin(pool);
+    return 0;
+  }
+
+  try {
+    const p = (
+      await pool.request().query(
+        `select cast(isnull(has_perms_by_name(null, null, 'ALTER ANY LOGIN'), 0) as int) as logins,
+                cast(isnull(is_rolemember('db_owner'), 0) as int) as dono,
+                cast(isnull(is_srvrolemember('sysadmin'), 0) as int) as sa`,
+      )
+    ).recordset[0];
+    if (p.logins !== 1)
+      return desistir(`o login "${usuarioSetup}" não tem permissão de criar logins no SQL Server.`);
+    if (p.dono !== 1 && p.sa !== 1)
+      return desistir(`o login "${usuarioSetup}" não é db_owner do banco "${dbName}".`);
+
+    const existente = (
+      await pool
+        .request()
+        .input("l", sql.NVarChar, login)
+        .query(`select type from sys.server_principals where name = @l`)
+    ).recordset[0];
+    if (existente && existente.type !== "S")
+      return desistir(`já existe no servidor um login "${login}" que não é login SQL.`);
+
+    const senha = gerarSenha();
+    // Nome e senha entram como PARÂMETROS; o comando é montado dentro do
+    // próprio SQL Server, com quotename para o nome.
+    await pool
+      .request()
+      .input("l", sql.NVarChar, login)
+      .input("p", sql.NVarChar, senha)
+      .input("db", sql.NVarChar, dbName)
+      .batch(
+        `declare @s nvarchar(max), @lit nvarchar(300) = N'N''' + replace(@p, N'''', N'''''') + N'''';
+         if suser_id(@l) is null
+           set @s = N'create login ' + quotename(@l) + N' with password = ' + @lit +
+                    N', default_database = ' + quotename(@db) + N', check_policy = on, check_expiration = off';
+         else
+           set @s = N'alter login ' + quotename(@l) + N' with password = ' + @lit +
+                    N', check_policy = on, check_expiration = off; alter login ' + quotename(@l) + N' enable';
+         exec sp_executesql @s;`,
+      );
+    console.log(`✓ login "${login}" ${existente ? "reaproveitado (senha nova)" : "criado"}`);
+
+    // Usuário no banco, ligado ao login, com db_owner. Cobre o usuário órfão
+    // (banco restaurado de outro servidor, Anexo E do manual) e o caso de o
+    // login já ser o dono do banco (dbo).
+    await pool
+      .request()
+      .input("l", sql.NVarChar, login)
+      .batch(
+        `declare @u sysname, @s nvarchar(max);
+         select @u = name from sys.database_principals where sid = suser_sid(@l);
+         if @u is null
+         begin
+           if exists (select 1 from sys.database_principals where name = @l)
+             set @s = N'alter user ' + quotename(@l) + N' with login = ' + quotename(@l);
+           else
+             set @s = N'create user ' + quotename(@l) + N' for login ' + quotename(@l);
+           exec sp_executesql @s;
+           set @u = @l;
+         end
+         if @u <> N'dbo' and isnull(is_rolemember(N'db_owner', @u), 0) <> 1
+         begin
+           set @s = N'alter role db_owner add member ' + quotename(@u);
+           exec sp_executesql @s;
+         end`,
+      );
+
+    // Prova com o login novo antes de gravar no .env: entra no banco, é
+    // db_owner e NÃO é sysadmin.
+    const cfg = conexao(dbName);
+    cfg.user = login;
+    cfg.password = senha;
+    const teste = await new sql.ConnectionPool(cfg).connect();
+    let r;
+    try {
+      r = (
+        await teste.request().query(
+          `select cast(isnull(is_rolemember('db_owner'), 0) as int) as dono,
+                    cast(isnull(is_srvrolemember('sysadmin'), 0) as int) as sa`,
+        )
+      ).recordset[0];
+    } finally {
+      await teste.close();
+    }
+    if (r.dono !== 1) return desistir(`o login foi criado, mas não ficou db_owner de "${dbName}".`);
+
+    gravarCredenciaisNoEnv(login, senha);
+    console.log(
+      `✓ o sistema passa a usar o login dedicado "${login}" (db_owner só de "${dbName}")`,
+    );
+    if (r.sa === 1) {
+      console.warn("");
+      console.warn("=== AVISO: LOGIN SYSADMIN ===");
+      console.warn(
+        `O login "${login}" já existia e é sysadmin do SQL Server. Peça ao administrador do ` +
+          "SQL Server para tirá-lo desse papel: o sistema só precisa de db_owner neste banco.",
+      );
+      console.warn("=== fim ===");
+    }
+    return 0;
+  } catch (e) {
+    return desistir(e?.message || String(e));
+  }
 }
 
 /**

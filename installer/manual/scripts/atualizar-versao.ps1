@@ -22,6 +22,9 @@ $origem = Join-Path $kit "app"
 
 function Etapa($t) { Write-Host "`n== $t ==" -ForegroundColor Cyan }
 function Falhar($m) { Write-Host "`nERRO: $m" -ForegroundColor Red; exit 1 }
+# Permissoes, conta do servico e chaves do .env (1.4.28) - o mesmo arquivo que
+# a instalacao usa.
+. (Join-Path $PSScriptRoot "seguranca-comum.ps1")
 
 $admin = ([Security.Principal.WindowsPrincipal] `
   [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -56,7 +59,13 @@ Start-Sleep -Seconds 3
 if (-not $SemCopiaDeSeguranca) {
   Etapa "2/5  Copia de seguranca da versao atual"
   $bkp = "$Destino-bkp-" + (Get-Date -Format "yyyyMMdd-HHmmss")
-  Copy-Item $Destino $bkp -Recurse -Force
+  # A copia leva o .env (senha do banco): a pasta nasce restrita a
+  # Administradores e SYSTEM ANTES de receber os arquivos (1.4.28). Copiar a
+  # pasta inteira de uma vez faria tudo herdar a permissao aberta do disco.
+  New-Item -ItemType Directory -Path $bkp -Force | Out-Null
+  try { Set-SgPermissoesPasta $bkp -SoAdministradores }
+  catch { Falhar "Nao foi possivel restringir a copia de seguranca $bkp.`n$($_.Exception.Message)" }
+  Copy-Item (Join-Path $Destino "*") $bkp -Recurse -Force
   # Os logs sao o que mais pesa e nao servem para voltar atras. Removidos DEPOIS
   # da copia: o -Exclude do Copy-Item nao filtra pastas de forma confiavel.
   $logsBkp = Join-Path $bkp "logs"
@@ -70,9 +79,25 @@ if (-not $SemCopiaDeSeguranca) {
 # -- 3. Substituir a aplicacao -----------------------------------------------
 # O .env NAO vem no pacote, entao a configuracao do cliente sobrevive.
 Etapa "3/5  Copiando a nova versao"
-Copy-Item (Join-Path $origem "*") $Destino -Recurse -Force
+Copy-Item (Join-Path $origem "*") $Destino -Recurse -Force -Exclude ".env"
 $v = (Get-Content (Join-Path $Destino "package.json") -Raw | ConvertFrom-Json).version
 Write-Host "  versao instalada: $v"
+
+# Seguranca (1.4.28), reaplicada a cada atualizacao: permissoes da pasta, de
+# logs\, tmp\ e do .env; chaves novas do .env; servico como Servico Local.
+$envDestino = Join-Path $Destino ".env"
+try {
+  Set-SgPermissoesPasta $Destino
+  Set-SgPermissoesEnv $envDestino
+  Add-SgChavesEnv $envDestino $Destino
+  Set-SgContaServico $Servico
+} catch { Falhar "$($_.Exception.Message)`nO servico segue PARADO." }
+Write-Host "  permissoes restritas; servico configurado para a conta Servico Local"
+$cfgAtual = @{}
+foreach ($l in Get-Content $envDestino) {
+  if ($l -match '^\s*([A-Z_]+)\s*=\s*(.*)$') { $cfgAtual[$Matches[1]] = $Matches[2].Trim() }
+}
+Test-SgLoginSa $cfgAtual
 
 # -- 4. Migrations ------------------------------------------------------------
 # Idempotente: aplica so o que falta e registra em schema_migrations.

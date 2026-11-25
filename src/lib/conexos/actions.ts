@@ -11,7 +11,15 @@ import { chaveDeValor, escapeLike, ParamBag, type FilterValue } from "./filter-s
 import { decimalDoBanco } from "@/lib/decimal";
 import { lerDecimal } from "@/lib/decimal-sql";
 import { ordemDaLinha, codificarLinha, type PaginaConexos } from "./pagina";
-import { exigirAutenticado, exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
+import { exigirAutenticado, exigirPermissao, exigirTambem, ErroHttp } from "@/lib/auth/sessao";
+import {
+  COLUNAS_DE_DOCUMENTO,
+  consultaSemDocumentos,
+  podeVerDocumentos,
+} from "./colunas-documento";
+
+/** Maior página da grade para quem não tem `conexos.exportar` (1.4.28). */
+const PAGINA_SEM_EXPORTAR = 500;
 import { sinalDaRequisicao } from "@/lib/requisicao";
 import type { AuditSelectRow } from "./conexos-servidor";
 
@@ -184,7 +192,7 @@ export const listConexosPage = createServerFn({ method: "POST" })
       ...queryBaseSchema,
     }),
   )
-  .handler(async ({ data }) => {
+  .handler(async ({ data: pedido }) => {
     const {
       resolveCols,
       selectListFor,
@@ -199,10 +207,19 @@ export const listConexosPage = createServerFn({ method: "POST" })
       buildWhere,
       buildOrder,
     } = await import("./conexos-servidor");
-    await exigirAutenticado();
+    const sessao = await exigirPermissao("conexos.visualizar");
+    // Página grande só para quem pode exportar (1.4.28): a grade pede blocos de
+    // até 500 linhas, inclusive no "Todos"; acima disso é extração em massa.
+    // Pedido por ID (até 2.000) é o Ctrl+Z da grade, não extração.
+    if (pedido.pageSize > PAGINA_SEM_EXPORTAR && !pedido.ids?.length)
+      exigirTambem(sessao, "conexos.exportar");
+    const verDocs = podeVerDocumentos(sessao.permissoes);
+    const data = verDocs ? pedido : consultaSemDocumentos(pedido);
     const types = data.customColTypes as Record<string, ColType>;
     const filters = (data.ids?.length ? {} : data.filters) as Record<string, FilterValue>;
-    const colIds = resolveCols(data.cols);
+    const colIds = verDocs
+      ? resolveCols(data.cols)
+      : resolveCols(data.cols).filter((c) => !COLUNAS_DE_DOCUMENTO.has(c));
 
     // WHERE construído uma vez; seus params são reusados por página/contagem/totais.
     const bag = new ParamBag();
@@ -345,8 +362,13 @@ export const iniciarExportacaoConexos = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     const sessao = await exigirPermissao("conexos.exportar");
+    exigirTambem(sessao, "conexos.visualizar");
     const { iniciarExportacao } = await import("./exportacao-tarefas");
-    return iniciarExportacao(sessao, data);
+    if (podeVerDocumentos(sessao.permissoes)) return iniciarExportacao(sessao, data);
+    const semDocs = consultaSemDocumentos(data);
+    const colunas = data.colunas.filter((c) => !COLUNAS_DE_DOCUMENTO.has(c.id));
+    if (!colunas.length) throw new ErroHttp(400, "Nenhuma coluna para exportar.");
+    return iniciarExportacao(sessao, { ...semDocs, colunas });
   });
 
 /** As exportações de quem pergunta: em andamento, prontas e as que falharam. */
@@ -401,7 +423,12 @@ export const listarValoresColuna = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     const { fromFor, colExprFor, buildWhere } = await import("./conexos-servidor");
-    await exigirAutenticado();
+    const sessao = await exigirPermissao("conexos.visualizar");
+    if (!podeVerDocumentos(sessao.permissoes)) {
+      if (COLUNAS_DE_DOCUMENTO.has(data.colId))
+        return { itens: [] as { v: string | null; n: number }[], truncado: false, linhas: 0 };
+      data = consultaSemDocumentos(data);
+    }
     const types = data.customColTypes as Record<string, ColType>;
     const ce = colExprFor(data.colId, types);
     if (!ce) return { itens: [] as { v: string | null; n: number }[], truncado: false, linhas: 0 };
@@ -491,7 +518,7 @@ export const getConexoById = createServerFn({ method: "GET" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data }) => {
     const { lerConexoCompleto } = await import("./conexos-servidor");
-    await exigirAutenticado();
+    await exigirPermissao("conexos.visualizar");
     return lerConexoCompleto(data.id);
   });
 
@@ -670,7 +697,7 @@ export const updateConexoFieldsLote = createServerFn({ method: "POST" })
 export const isElencoItemStillUsed = createServerFn({ method: "GET" })
   .validator(z.object({ elencoItemId: z.string(), excludingId: z.string().optional() }))
   .handler(async ({ data }) => {
-    await exigirAutenticado();
+    await exigirPermissao("conexos.visualizar");
     const bag = new ParamBag();
     let text = `select count(*) as n from conexos where elenco_item_id = ${bag.add(data.elencoItemId)}`;
     if (data.excludingId) text += ` and id <> ${bag.add(data.excludingId)}`;
@@ -682,7 +709,7 @@ export const listConexosAudit = createServerFn({ method: "GET" })
   .validator(z.object({ limit: z.number().int().positive().max(5000).optional() }))
   .handler(async ({ data }) => {
     const { AUDIT_SELECT_ALL, mapAudit } = await import("./conexos-servidor");
-    await exigirAutenticado();
+    await exigirPermissao("conexos.visualizar");
     const rows = await query<AuditSelectRow>(
       `select top (@p0) ${AUDIT_SELECT_ALL},
               case when exists (select 1 from conexos_audit_arquivo f where f.audit_id = conexos_audit.id)
@@ -959,7 +986,7 @@ export const upsertConexoAudit = createServerFn({ method: "POST" })
 export const getInsumosCalculo = createServerFn({ method: "GET" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data }) => {
-    await exigirAutenticado();
+    await exigirPermissao("conexos.visualizar");
     const row = await queryOne<{
       origemDespesaNome: string | null;
       situacaoNome: string | null;

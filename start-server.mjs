@@ -165,6 +165,19 @@ let requisicoes = 0;
 // 48 MB). O mesmo número de `LIMITE_ENVIO_BYTES`, em
 // src/lib/conexos/protocolo-planilha.ts.
 const LIMITE_CORPO_BYTES = 200 * 1024 * 1024;
+/**
+ * Limites menores para o resto (1.4.28). O corpo é lido para a memória ANTES
+ * de a aplicação conferir a sessão, e com 200 MB para qualquer rota algumas
+ * dezenas de envios anônimos em paralelo esgotavam a memória do servidor.
+ *   - sem cookie de sessão: 1 MB (o login, o retorno do SSO);
+ *   - com cookie, fora do envio de planilha: 64 MB (cadastros em lote, edição
+ *     em lote da grade — os maiores corpos medidos ficam em poucos MB).
+ * Os 200 MB só valem para as duas rotas de envio de planilha, com cookie.
+ */
+const LIMITE_CORPO_ANONIMO = 1024 * 1024;
+const LIMITE_CORPO_COMUM = 64 * 1024 * 1024;
+const ROTAS_DE_ENVIO = new Set(["/api/importacao/enviar", "/api/conferencia/enviar"]);
+const COOKIE_SESSAO_RE = /(?:^|;\s*)sg_sessao=[^;]+/;
 
 const MIME = {
   ".js": "application/javascript",
@@ -242,10 +255,16 @@ const servidorHttp = http
       res.statusCode = 200;
       res.setHeader("Content-Type", "application/json");
       res.setHeader("Cache-Control", "no-store");
+      // A versão só para quem chama do PRÓPRIO servidor, sem proxy no meio
+      // (1.4.28): é o que `verificar-instalacao.ps1` usa. Para a rede, dizer a
+      // versão exata só ajuda quem procura uma falha conhecida dela.
+      const local =
+        ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "") &&
+        !req.headers["x-forwarded-for"];
       res.end(
         JSON.stringify({
           status: "ok",
-          version: APP_VERSION,
+          ...(local ? { version: APP_VERSION } : {}),
           uptimeSeg: Math.round(process.uptime()),
           hora: new Date().toISOString(),
         }),
@@ -295,17 +314,23 @@ const servidorHttp = http
     // faria o navegador mostrar "falha de rede" em vez desta mensagem, porque
     // ele só lê a resposta depois de terminar de enviar. Quem continuar
     // enviando por mais de 30 s é cortado.
+    const comSessao = COOKIE_SESSAO_RE.test(req.headers.cookie ?? "");
+    const limiteCorpo = !comSessao
+      ? LIMITE_CORPO_ANONIMO
+      : ROTAS_DE_ENVIO.has(urlPath)
+        ? LIMITE_CORPO_BYTES
+        : LIMITE_CORPO_COMUM;
     const recusarCorpo = () => {
       res.statusCode = 413;
       res.setHeader("Content-Type", "text/plain; charset=utf-8");
       res.setHeader("Connection", "close");
       res.end(
-        `O envio passa de ${LIMITE_CORPO_BYTES / 1024 / 1024} MB, o maior arquivo que o sistema recebe.`,
+        `O envio passa de ${Math.round(limiteCorpo / 1024 / 1024)} MB, o maior que o sistema recebe aqui.`,
       );
       req.resume();
       setTimeout(() => req.destroy(), 30_000).unref();
     };
-    if (Number(req.headers["content-length"]) > LIMITE_CORPO_BYTES) {
+    if (Number(req.headers["content-length"]) > limiteCorpo) {
       recusarCorpo();
       return;
     }
@@ -314,7 +339,7 @@ const servidorHttp = http
     let grandeDemais = false;
     for await (const chunk of req) {
       lidos += chunk.length;
-      if (lidos > LIMITE_CORPO_BYTES) {
+      if (lidos > limiteCorpo) {
         grandeDemais = true;
         break;
       }

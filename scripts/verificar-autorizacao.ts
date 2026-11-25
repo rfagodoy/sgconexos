@@ -22,7 +22,13 @@ const RAIZ = process.cwd();
 const BASE = join(RAIZ, "src");
 
 /** Chamadas que contam como decisão de autorização tomada. */
-const GUARDAS = ["exigirPermissao(", "exigirSessao(", "exigirAutenticado(", "rotaPublica("];
+const GUARDAS = [
+  "exigirPermissao(",
+  "exigirSessao(",
+  "exigirAutenticado(",
+  "exigirInclusaoOuAlteracao(",
+  "rotaPublica(",
+];
 
 /**
  * Helpers que já carregam a guarda dentro de si.

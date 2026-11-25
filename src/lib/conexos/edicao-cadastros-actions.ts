@@ -10,7 +10,8 @@
  * mora em `edicao-cadastros-entradas.ts`.
  */
 import { createServerFn } from "@tanstack/react-start";
-import { exigirAutenticado, exigirPermissao } from "@/lib/auth/sessao";
+import { exigirPermissao } from "@/lib/auth/sessao";
+import { podeVerDocumentos } from "./colunas-documento";
 import {
   alterarTipoSchema,
   corrigirNomeParticipanteSchema,
@@ -79,13 +80,18 @@ export const trocarParteDoConexo = createServerFn({ method: "POST" })
 /**
  * Pessoas para o seletor de parte/participante na grade.
  *
- * Basta estar autenticado (a regra de `exigirAutenticado`: LER uma lista para
- * desenhar um seletor não exige a permissão do cadastro). Quem grava é
- * `trocarParteDoConexo`, que cobra a sua.
+ * Só para quem pode usar o seletor: trocar a parte (`contratos.alterar`) ou o
+ * participante (`conexos.editar`). Até a 1.4.27 bastava estar autenticado, e
+ * qualquer login baixava as ~6 mil pessoas com CPF/CNPJ (auditoria de
+ * 24/11/2026). O documento, que ajuda a distinguir homônimos, só vai para quem
+ * tem `cadastros.pessoas.visualizar`.
  */
 export const listarPessoasParaEscolha = createServerFn({ method: "GET" }).handler(async () => {
-  await exigirAutenticado();
-  return listarPessoas();
+  const sessao = await exigirPermissao("conexos.editar", "contratos.alterar");
+  const pessoas = await listarPessoas();
+  return podeVerDocumentos(sessao.permissoes)
+    ? pessoas
+    : pessoas.map((p) => ({ ...p, documento: "" }));
 });
 
 /**

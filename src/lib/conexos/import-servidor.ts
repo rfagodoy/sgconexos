@@ -11,6 +11,7 @@
  * ⚠️ Não importe este arquivo de um componente nem do topo de um
  * `*-actions.ts`: é o que o faria voltar para o pacote da tela.
  */
+import { pastaTemporaria } from "@/lib/pasta-temporaria";
 import { query, queryOne, execute } from "@/db/client";
 import { mensagemDoErro } from "@/db/erros-banco";
 import { registrar, registrarErro } from "@/lib/log";
@@ -269,7 +270,6 @@ export async function receberPlanilha(
 ): Promise<ResumoImportacao> {
   const { writeFile, unlink, mkdtemp } = await import("node:fs/promises");
   const { join } = await import("node:path");
-  const { tmpdir } = await import("node:os");
   const { createHash } = await import("node:crypto");
   const { lerPlanilhaParaStaging } = await import("./import-streaming");
 
@@ -331,7 +331,7 @@ export async function receberPlanilha(
 
   // O ExcelJS em streaming lê de um caminho no disco; gravar o temporário
   // evita manter o arquivo inteiro em memória durante toda a leitura.
-  const dir = await mkdtemp(join(tmpdir(), "sgconexos-import-"));
+  const dir = await mkdtemp(join(pastaTemporaria(), "sgconexos-import-"));
   const caminho = join(dir, "carga.xlsx");
   await writeFile(caminho, bytes);
 

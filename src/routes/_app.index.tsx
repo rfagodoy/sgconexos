@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { usePermissions } from "@/lib/auth/permissions";
 import { useEffect, useState } from "react";
 import {
   Link2,
@@ -32,8 +33,26 @@ const RESUMO_ZERO: DashboardResumo = {
 
 export const Route = createFileRoute("/_app/")({
   head: () => ({ meta: [{ title: "Início — Gestão de Conexos" }] }),
-  component: InicioPage,
+  component: InicioRota,
 });
+
+/**
+ * O painel mostra totais dos conexos: exige `conexos.visualizar` (1.4.28). Sem
+ * ela, o Início só dá as boas-vindas — é a tela para onde o login leva.
+ */
+function InicioRota() {
+  const { doPerfil } = usePermissions();
+  const { user } = useAuth();
+  if (doPerfil("conexos.visualizar")) return <InicioPage />;
+  return (
+    <div className="p-6">
+      <h1 className="text-lg font-semibold">Olá, {user?.displayName ?? user?.username}</h1>
+      <p className="text-sm text-muted-foreground mt-1">
+        Use o menu ao lado para abrir as telas do seu perfil.
+      </p>
+    </div>
+  );
+}
 
 function InicioPage() {
   const { user } = useAuth();

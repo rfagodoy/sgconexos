@@ -787,6 +787,8 @@ export function resolveColMeta(colId: string, customType: ColType = "text"): Res
   if (colId.startsWith("cf:")) {
     return { kind: "custom", name: colId.slice(3), type: customType };
   }
-  const meta = CONEXO_COLUMNS[colId];
+  // `Object.hasOwn` (1.4.28): "constructor" e afins achavam o protótipo e
+  // punham `undefined` no SQL (erro 500 e linha em Administração › Erros).
+  const meta = Object.hasOwn(CONEXO_COLUMNS, colId) ? CONEXO_COLUMNS[colId] : undefined;
   return meta ? { kind: "native", meta } : null;
 }

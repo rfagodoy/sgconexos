@@ -10,9 +10,9 @@
  * A geração de uma carga grande leva minutos (a conferência roda de novo, com
  * as linhas); o `proxy_read_timeout 3600s` do kit do nginx cobre isso.
  */
+import { pastaTemporaria } from "@/lib/pasta-temporaria";
 import { createReadStream } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { COOKIE_SESSAO, RECUSA_TROCA_DE_SENHA, sessaoPorToken } from "@/lib/auth/sessao";
@@ -39,7 +39,7 @@ export async function responderPlanilhaInconsistencias(request: Request): Promis
   const importId = url.searchParams.get("id") ?? "";
   if (!importId) return texto(400, "Importação não informada.");
 
-  const pasta = await mkdtemp(join(tmpdir(), "sgconexos-inconsistencias-"));
+  const pasta = await mkdtemp(join(pastaTemporaria(), "sgconexos-inconsistencias-"));
   const apagar = () => rm(pasta, { recursive: true, force: true }).catch(() => {});
   try {
     const { gravarPlanilhaInconsistencias } = await import("./planilha-inconsistencias");
@@ -64,8 +64,14 @@ export async function responderPlanilhaInconsistencias(request: Request): Promis
     });
   } catch (e) {
     await apagar();
-    const { registrarErro } = await import("@/lib/log");
-    await registrarErro("Planilha de inconsistências", e);
-    return texto(500, (e as Error).message || "Erro ao gerar a planilha.");
+    // A resposta de falha padrão (1.4.28): frase genérica com o código da
+    // ocorrência. Antes devolvia a mensagem crua do erro, com detalhes internos.
+    const { respostaDeFalha } = await import("@/lib/log");
+    return respostaDeFalha(
+      "Planilha de inconsistências",
+      e,
+      sessao.login,
+      "Erro ao gerar a planilha.",
+    );
   }
 }

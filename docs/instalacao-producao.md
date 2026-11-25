@@ -1,6 +1,6 @@
 # Instalação em Produção — Sistema de Gestão de Conexos
 
-> Versão do sistema: **1.4.27**. Público: equipe de TI do cliente, com acesso de Administrador ao servidor.
+> Versão do sistema: **1.4.28**. Público: equipe de TI do cliente, com acesso de Administrador ao servidor.
 
 ## Resumo
 
@@ -37,7 +37,7 @@ Não é preciso instalar Node.js nem outro programa: tudo vem no instalador. Nas
 
 - [ ] **SQL Server 2016 ou superior**, no mesmo servidor ou em outro da rede. O instalador não instala o SQL Server e recusa versões anteriores a 2016.
 - [ ] **Autenticação SQL Server** habilitada (modo misto) e **TCP/IP** habilitado.
-- [ ] Um **login SQL** para o sistema, com usuário e senha. O instalador cria o banco se o login tiver a permissão `dbcreator`; se o DBA preferir criar o banco e o login, veja o Anexo A.
+- [ ] Um **login de instalação** com usuário e senha, de preferência `sysadmin` (ou `dbcreator` + `securityadmin`). Ele só é usado durante a instalação: o instalador cria o banco e um **login próprio do sistema**, `sgconexos_app`, com senha aleatória e permissão só no banco do sistema, e é esse login que o sistema usa no dia a dia. Se o DBA preferir criar o banco e o login, veja o Anexo A.
 - [ ] Banco em outro servidor: porta do SQL Server (padrão `1433`) liberada no firewall dele. Instância nomeada: serviço **SQL Server Browser** em execução.
 
 > Para produção, prefira SQL Server **Standard** ou superior. O **Express** limita o banco a 10 GB e usa pouca memória. Se o SQL Server ficar na mesma máquina do sistema, aplique o limite de memória do Anexo A.2.
@@ -56,7 +56,7 @@ Se a TI já publica sistemas assim (como no ambiente de QA), basta pedir a ela o
 
 | Informação | Exemplo | ✓ |
 |---|---|---|
-| Instalador | `sgconexos-setup-1.4.27.exe` | ☐ |
+| Instalador | `sgconexos-setup-1.4.28.exe` | ☐ |
 | Servidor do SQL Server | `SRVSQL01` ou `SRVSQL01\SQLEXPRESS` | ☐ |
 | Porta do SQL Server | `1433` | ☐ |
 | Login e senha do SQL | `sgconexos_app` / (senha) | ☐ |
@@ -70,16 +70,16 @@ Se a TI já publica sistemas assim (como no ambiente de QA), basta pedir a ela o
 
 ### 2.1 Conferir o instalador
 
-Copie o **`sgconexos-setup-1.4.27.exe`** para o servidor e confira que ele chegou íntegro. No PowerShell:
+Copie o **`sgconexos-setup-1.4.28.exe`** para o servidor e confira que ele chegou íntegro. No PowerShell:
 
 ```powershell
-Get-FileHash .\sgconexos-setup-1.4.27.exe -Algorithm SHA256
+Get-FileHash .\sgconexos-setup-1.4.28.exe -Algorithm SHA256
 ```
 
 O resultado precisa ser exatamente:
 
 ```
-261A76FCCDCB10B9F9B12122A1408C8BE21D9C47D1A581476B21BD73BC51A1C2
+C3F26F75107D4E55083F2777FB381F821806C2719839F835965F2D7E66111778
 ```
 
 Se for diferente, não execute: baixe o arquivo de novo.
@@ -95,10 +95,10 @@ Se for diferente, não execute: baixe o arquivo de novo.
 | Bem-vindo | **Avançar** |
 | Pasta de destino | Deixe a padrão, `C:\Program Files\SGConexos` |
 | Banco de dados — Onde está | **Nesta mesma máquina** ou **Em outro servidor da rede** |
-| Banco de dados — Endereço | Nome ou IP do SQL Server. **Instância padrão, na porta** `1433`, ou **Instância nomeada** com o nome dela. Deixe marcado **Aceitar o certificado do servidor sem validar** |
-| Banco de dados — Usuário e senha | O login SQL do sistema e a senha |
+| Banco de dados — Endereço | Nome ou IP do SQL Server. **Instância padrão, na porta** `1433`, ou **Instância nomeada** com o nome dela. Deixe marcado **Aceitar o certificado do servidor sem validar** se o SQL Server usa certificado autoassinado (o caso comum); desmarque se ele tem certificado válido |
+| Banco de dados — Login de instalação | O login de instalação e a senha (seção 1.2). O campo começa vazio |
 | Banco de dados — Nome do banco | `sgconexos`. **Ainda não existe — criar agora**, ou **Já existe — apenas configurar** se o DBA o criou |
-| Banco de dados — Teste de conexão | Clique em **Testar conexão** e só avance quando der certo |
+| Banco de dados — Teste de conexão | Clique em **Testar conexão** e só avance quando der certo. A tela diz se o sistema vai criar o login `sgconexos_app`; se o login de instalação não puder criar logins, ela avisa que o sistema vai usar o próprio login digitado, que **não pode** ser `sysadmin` |
 | Aplicação | Porta `3000` e deixe marcado o **backup diário**. Com **nginx neste mesmo servidor**, escolha **Atrás de proxy reverso já configurado**. Nos outros casos (IIS pelo Anexo B, ou nginx em outro servidor), escolha **Acesso direto pela rede, nesta porta** |
 | E-mail (SMTP) | Opcional. Pode deixar em branco |
 | Pronto para instalar | Confira o resumo e clique em **Instalar** |
@@ -110,8 +110,8 @@ Se houver **nginx no mesmo servidor**, ao final o instalador confere a configura
 
 ## 3. Primeiro acesso
 
-1. No próprio servidor, abra `http://localhost:3000`. Deve aparecer a tela de login, com a versão **1.4.27** no rodapé.
-2. Entre com o usuário `admin` e a senha `admin123*`.
+1. No próprio servidor, abra `http://localhost:3000`. Deve aparecer a tela de login, com a versão **1.4.28** no rodapé.
+2. Entre com o usuário `admin` e a senha inicial, informada pelo fornecedor na entrega.
 3. O sistema pede uma **senha nova**. Escolha uma senha forte e guarde-a no cofre de senhas da empresa.
 
 > A conta `admin` é a conta de emergência: ela sempre entra com usuário e senha, mesmo com o login Microsoft ligado. Não a desative e não perca a senha.
@@ -148,6 +148,7 @@ Libere o sistema para os usuários só com todos os itens marcados.
 | Ação | Como |
 |---|---|
 | Ver se está no ar | `services.msc` › **Sistema de Gestao de Conexos**, ou abrir `/health` no endereço do sistema |
+| Conferir a instalação | No PowerShell aberto com **Executar como administrador**: `powershell -ExecutionPolicy Bypass -File "<pasta do sistema>\verificar-instalacao.ps1"`. Todas as linhas precisam sair **[OK]** |
 | Parar / iniciar | `net stop SGConexos` / `net start SGConexos` (PowerShell como Administrador) |
 | Logs | `C:\Program Files\SGConexos\logs\`: comece pelo `sgconexos-AAAA-MM-DD.log`. Os diários ficam **90 dias** (`SG_LOG_DIAS` no `.env`) |
 | Erros vistos pelo sistema | **Administração › Erros** |
@@ -164,10 +165,10 @@ Libere o sistema para os usuários só com todos os itens marcados.
 1. Combine um horário em que ninguém esteja importando planilha.
 2. Confira o SHA-256 do instalador novo, como na seção 2.1, com o código das notas da versão.
 3. Execute o `setup.exe` novo **como administrador** e deixe marcado **Atualizar a instalação existente**.
-4. Na tela **Conta de administração**, deixe desmarcado, a menos que ninguém saiba a senha do `admin` (marcando, ela volta a `admin123*`).
+4. Na tela **Conta de administração**, deixe desmarcado, a menos que ninguém saiba a senha do `admin` (marcando, ela volta à senha inicial).
 5. Avance até **Instalar**.
 
-O instalador reaproveita a configuração, faz backup do banco antes de alterá-lo, aplica as atualizações e reinicia o serviço. Se o serviço não subir, ele oferece voltar à versão anterior. A publicação HTTPS e o login Microsoft continuam como estavam. Depois, peça aos usuários que recarreguem a página com **Ctrl+F5**.
+O instalador reaproveita a configuração, faz backup do banco antes de alterá-lo, aplica as atualizações e reinicia o serviço. Se o `.env` usar o login `sa` (ou outro `sysadmin`), aparece a tela **Login do banco de dados**, marcada, que troca para o login próprio do sistema, `sgconexos_app`. A cada instalação e atualização, a pasta do sistema é restrita a Administradores (os demais usuários só leem; `logs\`, `tmp\` e o `.env` nem isso) e o serviço roda com a conta **Serviço Local** (`NT AUTHORITY\LocalService`). Se o serviço não subir, ele oferece voltar à versão anterior. A publicação HTTPS e o login Microsoft continuam como estavam. Depois, peça aos usuários que recarreguem a página com **Ctrl+F5**.
 
 ---
 
@@ -198,12 +199,12 @@ Necessário só se o DBA preferir criar o banco e o login, ou se o SQL Server es
 
 ### A.1 Criar o banco e o login
 
-No SQL Server Management Studio, rode **trocando a senha**:
+No SQL Server Management Studio, rode **trocando `<senha forte>` por uma senha gerada** (o kit manual traz o mesmo roteiro em `scripts\criar-login-sgconexos.sql`):
 
 ```sql
 CREATE DATABASE sgconexos;
 ALTER DATABASE sgconexos SET RECOVERY SIMPLE;
-CREATE LOGIN sgconexos_app WITH PASSWORD = 'TroqueEstaSenha!2026';
+CREATE LOGIN sgconexos_app WITH PASSWORD = '<senha forte>';
 USE sgconexos;
 CREATE USER sgconexos_app FOR LOGIN sgconexos_app;
 ALTER ROLE db_owner ADD MEMBER sgconexos_app;

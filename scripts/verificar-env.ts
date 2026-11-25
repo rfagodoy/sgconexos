@@ -120,7 +120,8 @@ function conferirAssistente() {
   const txt = readFileSync(arq, "utf8");
 
   const inicio = txt.indexOf("function MontarEnv");
-  const fim = txt.indexOf("procedure ProtegerEnv");
+  // Fim da função: o primeiro `end;` no começo de linha depois dela.
+  const fim = inicio === -1 ? -1 : txt.indexOf("\nend;", inicio);
   if (inicio === -1 || fim === -1) {
     problemas.push("sgconexos.iss: não achei `MontarEnv` — o formato mudou?");
     return;

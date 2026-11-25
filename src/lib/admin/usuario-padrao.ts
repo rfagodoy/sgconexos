@@ -8,25 +8,31 @@
  */
 import { informar } from "@/lib/aviso";
 
+/**
+ * Hash bcrypt (custo 12) da senha inicial do `admin`. O mesmo valor está em
+ * `installer/redefinir-senha-admin.mjs`; os dois precisam mudar juntos.
+ */
+export const HASH_SENHA_INICIAL_ADMIN =
+  "$2b$12$nrwtSEiza6K8ED1GpgWts.Xy7EzzcZcD3CTZnsYFc2K603Pv5nN4G";
+
 export async function ensureDefaultAdmin(): Promise<void> {
   const { queryOne, execute } = await import("@/db/client");
 
   const existing = await queryOne<{ id: string }>(`SELECT TOP (1) id FROM managed_users`);
   if (existing) return;
 
-  const bcrypt = await import("bcryptjs");
   const { nanoid } = await import("nanoid");
   const { ensureDefaultProfile } = await import("./perfil-padrao");
 
   await ensureDefaultProfile();
 
-  // Usuário padrão do sistema: login "admin", senha "admin123*".
+  // Usuário padrão do sistema: login "admin", com a senha inicial informada pelo
+  // fornecedor na entrega. Desde a 1.4.28 a senha não aparece em texto em lugar
+  // nenhum (código, instalador, manuais): só o hash fica aqui.
   //
-  // ⚠️ Nasce com `must_change_password = true`. A senha inicial está no código,
-  // e portanto é pública: quem lê o repositório a conhece. Era a ÚNICA conta
-  // isenta da troca obrigatória que `createUserAction` impõe a todo usuário
-  // novo — justamente a mais poderosa do sistema.
-  const hash = await bcrypt.hash("admin123*", 12);
+  // ⚠️ Nasce com `must_change_password = true`, e o servidor recusa qualquer
+  // outra operação até a troca (`exigirSessao`).
+  const hash = HASH_SENHA_INICIAL_ADMIN;
   const now = new Date();
 
   await execute(

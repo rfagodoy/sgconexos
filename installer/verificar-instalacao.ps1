@@ -2,12 +2,19 @@
   Verifica uma instalacao do SGConexos no servidor (rode DEPOIS do setup.exe).
   Confere: serviço, porta/health, firewall, logs e arquivos. Nao altera nada.
 
-      powershell -ExecutionPolicy Bypass -File verificar-instalacao.ps1 [-Porta 3000] [-Dir "C:\Program Files\SGConexos"]
+      powershell -ExecutionPolicy Bypass -File "<pasta do sistema>\verificar-instalacao.ps1"
+
+  Desde a 1.4.28 o script vai junto na pasta do sistema e confere a PROPRIA
+  pasta onde esta (-Dir so e preciso para conferir outra). Rode no PowerShell
+  aberto com "Executar como administrador".
 #>
 param(
   [int]$Porta = 3000,
-  [string]$Dir = "C:\Program Files\SGConexos"
+  [string]$Dir = ""
 )
+if (-not $Dir) {
+  $Dir = if (Test-Path (Join-Path $PSScriptRoot "start-server.mjs")) { $PSScriptRoot } else { "C:\Program Files\SGConexos" }
+}
 $ok = 0; $falhas = 0
 function Checar($nome, $cond, $detalhe = "") {
   if ($cond) { Write-Host ("  [OK]    {0} {1}" -f $nome, $detalhe) -ForegroundColor Green; $script:ok++ }
@@ -48,6 +55,43 @@ Checar "node.exe embutido" (Test-Path (Join-Path $Dir "node.exe"))
 Checar "Pasta de logs" (Test-Path (Join-Path $Dir "logs"))
 $logs = Get-ChildItem (Join-Path $Dir "logs") -Filter *.log -ErrorAction SilentlyContinue
 Checar "Ha arquivo de log" ($logs.Count -gt 0)
+
+# Sem "Executar como administrador" o Windows nega a leitura do .env, das
+# permissoes e da pasta de logs (de proposito, desde a 1.4.28): as conferencias
+# abaixo dariam falso resultado.
+$ehAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+Checar "PowerShell aberto como administrador" $ehAdmin $(if (-not $ehAdmin) { "- feche e abra de novo com 'Executar como administrador'" } else { "" })
+
+# 5b. Seguranca (1.4.28): conta do servico, quem le o .env e os logs, login do banco.
+$conta = (Get-CimInstance Win32_Service -Filter "Name='SGConexos'" -ErrorAction SilentlyContinue).StartName
+Checar "Servico roda como Servico Local" ($conta -eq "NT AUTHORITY\LocalService") ("- conta: " + $conta)
+$amplas = @("S-1-1-0", "S-1-5-11", "S-1-5-32-545")   # Todos, Usuarios autenticados, Usuarios
+foreach ($alvo in @((Join-Path $Dir ".env"), (Join-Path $Dir "logs"))) {
+  if (-not (Test-Path $alvo)) { continue }
+  $nomeAlvo = Split-Path -Leaf $alvo
+  # Sem conseguir LER as permissoes nao da para afirmar nada: e falha, nao OK.
+  try { $acl = Get-Acl $alvo -ErrorAction Stop }
+  catch {
+    Checar ("{0} NAO legivel por usuarios comuns" -f $nomeAlvo) $false "- nao foi possivel ler as permissoes (rode como administrador)"
+    continue
+  }
+  $abertas = $acl.Access | Where-Object {
+    try { $amplas -contains $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }
+    catch { $false }
+  }
+  Checar ("{0} NAO legivel por usuarios comuns" -f $nomeAlvo) (-not $abertas)
+}
+$usuarioDb = ""
+$envArq = Join-Path $Dir ".env"
+if (Test-Path $envArq) {
+  try {
+    foreach ($l in (Get-Content $envArq -ErrorAction Stop)) { if ($l -match '^\s*SQLSERVER_USER\s*=\s*(\S+)') { $usuarioDb = $Matches[1] } }
+    if ($usuarioDb) { Checar "Login do banco nao e o 'sa'" ($usuarioDb -ine "sa") ("- " + $usuarioDb) }
+    else { Checar "Login do banco nao e o 'sa'" $false "- SQLSERVER_USER ausente no .env" }
+  } catch {
+    Checar "Login do banco nao e o 'sa'" $false "- nao foi possivel ler o .env (rode como administrador)"
+  }
+}
 
 # 6. Cadastros basicos no banco. "Servico no ar" nao prova que o sistema e
 # usavel: uma base sem os cadastros sobe verde e so quebra quando alguem tenta

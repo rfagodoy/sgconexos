@@ -64,8 +64,10 @@ Antes de começar, confirme:
 - [ ] **SQL Server 2016 ou superior** acessível, com:
   - [ ] **Autenticação SQL Server** habilitada (modo misto);
   - [ ] protocolo **TCP/IP** habilitado e porta conhecida (padrão `1433`);
-  - [ ] um **login SQL** com permissão para **criar banco e tabelas** — o
-        recomendado é um login dedicado (ex.: `sgconexos_app`), não o `sa`.
+  - [ ] um **login SQL dedicado** ao sistema (`sgconexos_app`), com
+        `db_owner` **só no banco do sistema** — **nunca o `sa`** nem outro
+        login sysadmin. O DBA cria banco e login com o script do kit
+        (seção 3.1).
 - [ ] **Dados de conexão em mãos:** host, porta, nome do banco, usuário e senha.
 - [ ] **Portas livres** no servidor: `80` e/ou `443` (nginx) e `3000` (uso
       interno da aplicação; não precisa ser liberada no firewall).
@@ -96,17 +98,45 @@ Os valores que precisam de atenção:
 | `SQLSERVER_HOST` | Endereço do SQL Server (`localhost` se for o mesmo servidor) |
 | `SQLSERVER_PORT` | Porta do SQL Server (padrão `1433`) |
 | `SQLSERVER_DATABASE` | Nome do banco (ex.: `sgconexos`) — **criado automaticamente** se não existir |
-| `SQLSERVER_USER` / `SQLSERVER_PASSWORD` | Login SQL com permissão de criar banco e tabelas |
-| `SQLSERVER_TRUST_CERT` | `true` se o banco está no mesmo servidor. **`false`** se o banco está em **outro servidor** — nesse caso o SQL precisa de certificado válido, senão a conexão aceitaria qualquer certificado em silêncio |
+| `SQLSERVER_USER` / `SQLSERVER_PASSWORD` | O login dedicado da seção 3.1 (`sgconexos_app`), **não o `sa`** |
+| `SQLSERVER_CRIAR_BANCO` | `false` quando o DBA já criou o banco (seção 3.1) |
+| `SQLSERVER_TRUST_CERT` | `true` se o banco está no mesmo servidor. **`false`** se o banco está em **outro servidor** — nesse caso o SQL precisa de certificado válido, senão a conexão aceitaria qualquer certificado em silêncio. Sem a linha, o certificado é **validado** |
 | `PORT` | Porta interna da aplicação (padrão `3000`) |
 | `HOST` | **Deixe `127.0.0.1`.** É o que impede o acesso à aplicação por fora do nginx |
 
-> ⚠️ O `.env` contém a **senha do banco**. O passo 4 restringe o acesso ao
-> arquivo a Administradores e à conta do serviço. Não o envie por e-mail nem o
-> deixe em pasta compartilhada.
+> ⚠️ O `.env` contém a **senha do banco**. O passo 4 copia o arquivo para a
+> pasta do sistema já restrito a Administradores, SYSTEM e à conta do serviço
+> (só leitura) e **apaga a cópia preenchida do kit**. Não o envie por e-mail
+> nem o deixe em pasta compartilhada.
 
 O serviço **recusa subir** se faltar `SQLSERVER_DATABASE`, `SQLSERVER_USER` ou
 `SQLSERVER_PASSWORD` — e diz qual falta, em `logs\servico-err.log`.
+
+### 3.1 Login dedicado do banco (DBA)
+
+O sistema **não deve** rodar com o `sa` nem com outro login sysadmin: uma falha
+nele daria controle do SQL Server inteiro, inclusive dos outros bancos. Ele
+precisa de um login próprio com `db_owner` **só no banco dele** — `db_owner`, e
+não apenas leitura e gravação, porque a carga de planilhas usa o *bulk insert*
+do SQL Server (pede `ALTER` na tabela), "zerar a carga" e o backup diário fazem
+`BACKUP DATABASE`, e a atualização de versão cria e altera tabelas.
+
+O kit traz o script pronto: `scripts\criar-login-sgconexos.sql`. O DBA, com um
+login sysadmin (SSMS ou `sqlcmd`):
+
+1. troca `<senha forte>` por uma senha longa e aleatória (20 caracteres ou
+   mais; evite aspas, `;` e `#`, porque ela vai para o `.env`) e, se o banco não
+   se chamar `sgconexos`, o nome dele nos três pontos marcados;
+2. executa o script — ele cria o banco (se não existir), o login
+   `sgconexos_app` e o usuário com `db_owner`, e mostra `db_owner = 1` e
+   `sysadmin = 0` no fim;
+3. **não salva** o script com a senha preenchida.
+
+No `.env`: `SQLSERVER_USER=sgconexos_app`, a senha escolhida em
+`SQLSERVER_PASSWORD` e `SQLSERVER_CRIAR_BANCO=false`.
+
+Se o `.env` estiver com o `sa`, os scripts de instalação e de verificação
+avisam, e o `db-setup.mjs` avisa sempre que o login for sysadmin.
 
 ---
 
@@ -117,20 +147,35 @@ O serviço **recusa subir** se faltar `SQLSERVER_DATABASE`, `SQLSERVER_USER` ou
 Abra o **PowerShell como Administrador** e execute, ajustando os caminhos:
 
 ```powershell
-# 1. Copiar os arquivos para o destino definitivo
-$kit = "C:\temp\sgconexos-manual-1.4.11"
+# 1. Criar a pasta e RESTRINGIR as permissões antes de copiar (seção 4.3)
+$kit = "C:\temp\sgconexos-manual-1.4.28"
 $app = "C:\SGConexos"
-New-Item -ItemType Directory -Path $app -Force
-Copy-Item "$kit\app\*" $app -Recurse -Force
-New-Item -ItemType Directory -Path "$app\logs" -Force
+New-Item -ItemType Directory -Path $app, "$app\logs", "$app\tmp" -Force
+icacls $app /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" /grant:r "*S-1-5-18:(OI)(CI)F" `
+  /grant:r "*S-1-5-19:(OI)(CI)RX" /grant:r "*S-1-5-32-545:(OI)(CI)RX"
+foreach ($p in "$app\logs", "$app\tmp") {
+  icacls $p /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" /grant:r "*S-1-5-18:(OI)(CI)F" `
+    /grant:r "*S-1-5-19:(OI)(CI)M"
+}
 
-# 2. Preparar o banco: cria o banco se não existir, cria o schema numa base
+# 2. Copiar a aplicação (sem o .env) e o .env já protegido: o arquivo nasce
+#    vazio, recebe a permissão e só então o conteúdo. Depois, apagar a cópia
+#    preenchida que ficou no kit.
+Copy-Item "$kit\app\*" $app -Recurse -Force -Exclude ".env"
+New-Item -ItemType File "$app\.env" -Force | Out-Null
+icacls "$app\.env" /inheritance:r /grant:r "*S-1-5-32-544:F" /grant:r "*S-1-5-18:F" /grant:r "*S-1-5-19:R"
+[IO.File]::WriteAllBytes("$app\.env", [IO.File]::ReadAllBytes("$kit\app\.env"))
+Add-Content "$app\.env" "SG_PASTA_TEMP=$app\tmp"
+Remove-Item "$kit\app\.env"
+
+# 3. Preparar o banco: cria o banco se não existir, cria o schema numa base
 #    nova, aplica as migrations pendentes e popula os cadastros básicos.
 #    Pode rodar de novo sem problema.
 Set-Location $app
 .\node.exe db-setup.mjs
 
-# 3. Registrar o serviço do Windows (NSSM, já incluído no kit)
+# 4. Registrar o serviço do Windows (NSSM, já incluído no kit), com a conta
+#    Serviço Local (NUNCA Sistema Local; seção 4.3)
 .\nssm.exe install SGConexos "$app\node.exe" "$app\start-server.mjs"
 .\nssm.exe set SGConexos AppDirectory $app
 .\nssm.exe set SGConexos DisplayName "Sistema de Gestao de Conexos"
@@ -142,18 +187,21 @@ Set-Location $app
 .\nssm.exe set SGConexos AppStderr "$app\logs\servico-err.log"
 .\nssm.exe set SGConexos AppRotateFiles 1
 .\nssm.exe set SGConexos AppRotateBytes 10485760
+$svc = Get-CimInstance Win32_Service -Filter "Name='SGConexos'"
+Invoke-CimMethod -InputObject $svc -MethodName Change `
+  -Arguments @{ StartName = "NT AUTHORITY\LocalService"; StartPassword = "" }   # ReturnValue = 0
 
-# 4. Iniciar
+# 5. Iniciar
 .\nssm.exe start SGConexos
 
-# 5. Conferir (aguarde alguns segundos)
+# 6. Conferir (aguarde alguns segundos)
 Invoke-WebRequest http://127.0.0.1:3000/health -UseBasicParsing
 ```
 
 O último comando deve responder algo como
 `{"status":"ok","version":"1.4.11","uptimeSeg":12,...}`.
 
-O passo 2 deixa o sistema **pronto para uso**, não apenas com as tabelas
+O passo 3 deixa o sistema **pronto para uso**, não apenas com as tabelas
 criadas. Ele popula os **cadastros básicos** — Funções, Situações de pagamento,
 Índices de reajuste, Moedas, Países, Tipos de obra, Tipos de solicitação e
 Origem de despesa — com os valores padrão do sistema. A saída informa quantos
@@ -186,9 +234,36 @@ Notas sobre o que foi feito:
 powershell -ExecutionPolicy Bypass -File scripts\1-instalar-app.ps1
 ```
 
-O script faz exatamente os passos acima, e ainda restringe as permissões do
-`.env`, valida a configuração antes de começar e espera o `/health` responder.
-Aceita `-Destino "D:\SGConexos"` para instalar em outro caminho.
+O script faz exatamente os passos acima (confere o resultado de cada `icacls`
+e para no primeiro erro), valida a configuração antes de começar, avisa se o
+login do `.env` é o `sa` e espera o `/health` responder. Ele **apaga o `.env`
+preenchido do kit** depois de copiá-lo e diz isso na tela; rodar o script de
+novo reaproveita o `.env` já instalado. Aceita `-Destino "D:\SGConexos"` para
+instalar em outro caminho.
+
+### 4.3 Permissões e conta do serviço
+
+Fora de "Arquivos de Programas" (`C:\SGConexos`, `D:\...`), a pasta herdaria do
+disco a permissão de **qualquer usuário gravar nela** — e trocar um arquivo
+dela é rodar código como o serviço. Por isso a instalação e cada atualização
+aplicam:
+
+| Onde | Quem | Acesso |
+|---|---|---|
+| Pasta do sistema | Administradores, SYSTEM | Controle total |
+| | Serviço Local (o serviço), Usuários | Ler e executar |
+| `logs\` e `tmp\` | Administradores, SYSTEM | Controle total |
+| | Serviço Local | Modificar |
+| `.env` | Administradores, SYSTEM | Controle total |
+| | Serviço Local | Ler |
+
+A herança do disco é removida em todos. O serviço roda como **Serviço Local**
+(`NT AUTHORITY\LocalService`), e não como Sistema Local, a conta mais poderosa
+do Windows: ele só lê a pasta e o `.env`, grava em `logs\` e `tmp\` (arquivos
+temporários de exportação e importação, `SG_PASTA_TEMP` no `.env`), escuta numa
+porta acima de 1024 e fala com o SQL Server por **login SQL** — por isso não
+precisa de credencial de rede. Autenticação do Windows no SQL Server não é
+usada.
 
 ---
 
@@ -412,6 +487,8 @@ powershell -ExecutionPolicy Bypass -File scripts\3-verificar.ps1 -Url https://co
 O script não altera nada e confere:
 
 - os dois serviços existem, estão **em execução** e com início automático;
+- o serviço do sistema roda como **Serviço Local**, o `.env` não é legível por
+  usuários comuns e o login do banco não é o `sa` (seção 4.3);
 - a aplicação responde em `127.0.0.1:3000/health`;
 - **a porta 3000 NÃO está acessível pelo IP de rede** (é o que garante que
   ninguém contorna o nginx);
@@ -441,7 +518,7 @@ Invoke-WebRequest https://conexos.empresa.com.br/health -UseBasicParsing  # 200
 1. Numa estação, abra `https://<endereço-do-sistema>/`.
 2. Entre com o usuário inicial:
    - **Usuário:** `admin`
-   - **Senha:** `admin123*`
+   - **Senha:** a senha inicial (informada pelo fornecedor)
 3. O sistema **exige a troca da senha** no primeiro acesso. Defina uma senha
    forte e guarde-a com segurança.
 
@@ -493,6 +570,13 @@ dado de negócio — pode ser reinstalada a qualquer momento.
     /TR "\"C:\SGConexos\node.exe\" \"C:\SGConexos\backup-rotina.mjs\""
   schtasks /Run /TN "SGConexos\Backup diario"    # roda uma vez agora, para conferir
   ```
+
+  A tarefa roda como **SYSTEM**, diferente do serviço (Serviço Local), de
+  propósito: quem grava o `.bak` é o próprio SQL Server, mas a rotina também
+  **apaga os backups vencidos** direto na pasta de backup da instância, que só
+  Administradores, SYSTEM e a conta do SQL Server enxergam. Ela só executa o
+  `backup-rotina.mjs` da pasta do sistema, que apenas Administradores e SYSTEM
+  podem alterar (seção 4.3).
 
   O arquivo fica na pasta de backup do SQL Server (ou em `SG_BACKUP_DIR`, no
   `.env`). A limpeza dos antigos só acontece quando essa pasta é acessível da
@@ -561,15 +645,20 @@ Guarde também uma cópia do arquivo `C:\SGConexos\.env` em local seguro — é 
 powershell -ExecutionPolicy Bypass -File scripts\atualizar-versao.ps1
 ```
 
-O script para o serviço, guarda uma cópia da versão atual, substitui os
-arquivos **preservando o `.env` e os logs**, aplica as migrations pendentes,
-reinicia e confere o `/health`.
+O script para o serviço, guarda uma cópia da versão atual (numa pasta restrita
+a Administradores, porque ela leva o `.env`), substitui os arquivos
+**preservando o `.env` e os logs**, **reaplica as permissões e a conta do
+serviço** (seção 4.3), acrescenta ao `.env` as chaves novas que faltarem
+(`SG_PASTA_TEMP`, `SQLSERVER_TRUST_CERT`), aplica as migrations pendentes,
+reinicia e confere o `/health`. Se o `.env` usar o `sa`, ele avisa: troque pelo
+login dedicado (seção 3.1).
 
 Manualmente, é o equivalente a:
 
 ```powershell
 C:\SGConexos\nssm.exe stop SGConexos
 Copy-Item "$kitNovo\app\*" C:\SGConexos -Recurse -Force   # o .env não vem no kit
+# ... as permissões e a conta do serviço da seção 4.1 (passos 1 e 4) ...
 Set-Location C:\SGConexos
 .\node.exe db-setup.mjs
 .\nssm.exe start SGConexos
@@ -602,8 +691,9 @@ sistemas da casa); use `-RemoverNginx` para tirá-lo também.
 
 | Sintoma | Causa provável | O que fazer |
 |---|---|---|
-| `db-setup.mjs` falha ao conectar | TCP/IP desabilitado no SQL, autenticação SQL não habilitada, porta errada, firewall do SQL | Conferir no SQL Server Configuration Manager: **TCP/IP habilitado** e **modo misto**. Testar a conexão com `sqlcmd -S host,porta -U usuario -P senha` |
-| `db-setup.mjs` falha ao criar o banco | Login SQL sem permissão | Usar um login com permissão de criar banco, ou criar o banco vazio antes e dar `db_owner` nele ao login |
+| `db-setup.mjs` falha ao conectar | TCP/IP desabilitado no SQL, autenticação SQL não habilitada, porta errada, firewall do SQL | Conferir no SQL Server Configuration Manager: **TCP/IP habilitado** e **modo misto**. Testar a conexão com `sqlcmd -S host,porta -U usuario` (a senha é pedida na hora; não a ponha na linha de comando) |
+| `db-setup.mjs` falha ao criar o banco | O login dedicado não cria bancos (é o esperado) | O DBA cria o banco com `scripts\criar-login-sgconexos.sql` (seção 3.1) e o `.env` recebe `SQLSERVER_CRIAR_BANCO=false` |
+| Serviço não inicia: "Acesso negado" em `logs\` ou `.env` | Permissões da seção 4.3 ausentes (pasta copiada à mão, por exemplo) | Rodar `scripts\atualizar-versao.ps1 -BackupFeito`, que reaplica as permissões, ou os comandos da seção 4.1 |
 | Serviço `SGConexos` não inicia | `.env` incompleto ou banco inacessível | `C:\SGConexos\logs\servico-err.log` diz exatamente qual variável falta |
 | `nginx -t` acusa erro no certificado | Caminho errado, barra invertida, ou arquivo sem a cadeia | Usar **barra normal** (`C:/nginx/conf/ssl/...`); conferir se o `.crt` traz certificado **e** cadeia (seção 5.2) |
 | `nginx` não inicia — porta 80 em uso | **IIS** ou outro serviço já ocupa a 80 (comum em Windows Server) | `netstat -ano \| findstr :80` para achar o processo. Parar o IIS (`iisreset /stop` + desabilitar o *World Wide Web Publishing Service*), ou usar outra porta no `listen` |
@@ -628,7 +718,7 @@ sistemas da casa); use `-RemoverNginx` para tirá-lo também.
 | "Muitas tentativas de acesso" | 5 senhas erradas seguidas no mesmo login | Aguardar 15 minutos, ou reiniciar o serviço (a contagem é em memória) |
 | Cálculo divergente depois de importar | Colunas materializadas desatualizadas | Acionar o suporte: há uma verificação (`check:rf007`) e um recálculo próprios |
 | Importação travada em "Aplicando" | Queda no meio da aplicação da carga | O status fica `ERRO_APLICACAO`. Usar o **"Desfazer"** da carga na tela de Auditoria — **não** reimportar |
-| Esqueceram a senha do administrador | — | Na pasta da aplicação, como Administrador: `.\node.exe redefinir-senha-admin.mjs`. A senha do `admin` volta a `admin123*`, com troca exigida no próximo acesso |
+| Esqueceram a senha do administrador | — | Na pasta da aplicação, como Administrador: `.\node.exe redefinir-senha-admin.mjs`. A senha do `admin` volta à senha inicial (informada pelo fornecedor), com troca exigida no próximo acesso |
 
 ### Diagnóstico rápido: de quem é o problema?
 
@@ -670,7 +760,9 @@ Registradas aqui para não virarem surpresa em produção:
 Para quem já leu o documento e vai repetir a instalação:
 
 ```powershell
-# 1. Configuração
+# 0. (DBA) banco + login dedicado: scripts\criar-login-sgconexos.sql (seção 3.1)
+
+# 1. Configuração (o login é o sgconexos_app, nunca o sa)
 Copy-Item .\env.modelo .\app\.env ; notepad .\app\.env
 
 # 2. Aplicação + serviço
@@ -685,7 +777,7 @@ powershell -ExecutionPolicy Bypass -File scripts\2-configurar-nginx.ps1 -Modo ht
 # 5. Conferir
 powershell -ExecutionPolicy Bypass -File scripts\3-verificar.ps1 -Url https://conexos.empresa.com.br
 
-# 6. Primeiro acesso: admin / admin123*  (troca de senha obrigatória)
+# 6. Primeiro acesso: admin / senha inicial (informada pelo fornecedor; troca obrigatória)
 ```
 
 ---

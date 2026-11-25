@@ -403,6 +403,13 @@ export const migrarVisoesDoUsuario = createServerFn({ method: "POST" })
     if (await lerPref<boolean>(s.login, PREF_VISOES_COMPARTILHADAS)) {
       return { visaoAtual: atualAntes };
     }
+    // Sem `conexos.salvar_visao` (1.4.28) nada vira visão compartilhada: só a
+    // marca de migração é gravada. Antes qualquer login publicava visões aqui.
+    if (!s.permissoes.has("conexos.salvar_visao")) {
+      await gravarPref(s.login, PREF_LAYOUT_MIGRADO, true);
+      await gravarPref(s.login, PREF_VISOES_COMPARTILHADAS, true);
+      return { visaoAtual: atualAntes };
+    }
 
     type Pessoal = LayoutEntrada & { id: string; nome: string };
     const pessoais = (await lerPref<Pessoal[]>(s.login, PREF_VISOES)) ?? [];

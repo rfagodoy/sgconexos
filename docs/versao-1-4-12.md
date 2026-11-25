@@ -47,11 +47,11 @@ O mesmo script pode ser usado à mão pela TI, na pasta do sistema (proxy\nginx-
 
 ### Redefinir a senha do admin
 
-Na atualização, uma tela nova, **Conta de administração**, traz a opção **Redefinir a senha do admin para a inicial (admin123*)**, **desmarcada** por padrão. Ela serve para quando ninguém sabe mais a senha da conta `admin`. Com o login pela conta Microsoft ligado, essa é a única conta que entra por usuário e senha.
+Na atualização, uma tela nova, **Conta de administração**, traz a opção **Redefinir a senha do admin para a inicial**, **desmarcada** por padrão. Ela serve para quando ninguém sabe mais a senha da conta `admin`. Com o login pela conta Microsoft ligado, essa é a única conta que entra por usuário e senha.
 
 Marcando a opção, o instalador:
 
-- volta a senha para `admin123*` e exige a troca no próximo acesso;
+- volta a senha para a inicial e exige a troca no próximo acesso;
 - reativa a conta e devolve a ela o perfil Administrador do sistema;
 - levanta o bloqueio por tentativas erradas;
 - desconecta quem estiver usando a conta.
@@ -103,6 +103,6 @@ No configurar-iis.ps1, o teste do acesso pelo IIS em servidores sem o curl.exe f
     - com a recarga falhando: os arquivos voltaram idênticos aos originais.
 - O modo Testar foi conferido contra o ambiente de homologação. Ele apontou o limite de envio (413) e a falta do redirecionamento, os mesmos problemas encontrados à mão.
 - Rodar o ajuste uma segunda vez não altera nada.
-- Redefinição da senha do admin, no banco de desenvolvimento: partindo de um `admin` desativado, bloqueado por tentativas e com uma sessão aberta, a senha passou a ser `admin123*`, com a troca exigida, a conta ficou ativa com o perfil Administrador do sistema, sem bloqueio e sem sessões abertas. O `admin` local foi devolvido ao estado anterior depois do teste.
+- Redefinição da senha do admin, no banco de desenvolvimento: partindo de um `admin` desativado, bloqueado por tentativas e com uma sessão aberta, a senha voltou à inicial, com a troca exigida, a conta ficou ativa com o perfil Administrador do sistema, sem bloqueio e sem sessões abertas. O `admin` local foi devolvido ao estado anterior depois do teste.
 - O instalador foi gerado e a pasta proxy, com o script e as instruções, é instalada junto com o sistema, assim como o redefinir-senha-admin.mjs.
 - A pergunta sobre o nginx, a regra do firewall e a tela Conta de administração ainda não foram exercitadas num servidor real; a primeira atualização recomendada é a de homologação.

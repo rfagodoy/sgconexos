@@ -3,7 +3,7 @@ import { z } from "zod";
 import { query, queryOne, execute, bulkInsertRows, type BulkColumn } from "@/db/client";
 import { TIPO_CADASTRO_BADGE, type Pessoa } from "./types";
 import { cnpjMask } from "./cnpj";
-import { ErroHttp, exigirPermissao } from "@/lib/auth/sessao";
+import { ErroHttp, exigirPermissao, exigirInclusaoOuAlteracao } from "@/lib/auth/sessao";
 import { consultaPaginaSchema, type PaginaCadastro } from "@/lib/cadastros/pagina";
 import {
   consultarPagina,
@@ -333,7 +333,12 @@ export const pessoaCardsByIds = createServerFn({ method: "POST" })
 export const upsertPessoa = createServerFn({ method: "POST" })
   .validator(pessoaSchema)
   .handler(async ({ data }) => {
-    await exigirPermissao("cadastros.pessoas.incluir", "cadastros.pessoas.alterar");
+    await exigirInclusaoOuAlteracao(
+      "pessoas",
+      data.id,
+      "cadastros.pessoas.incluir",
+      "cadastros.pessoas.alterar",
+    );
     const v = pessoaParams(data);
     // Nome anterior: se mudou, `calc_busca` dos conexos da pessoa fica velho.
     const antes = await queryOne<{ nome: string }>(`SELECT nome FROM pessoas WHERE id = @p0`, [

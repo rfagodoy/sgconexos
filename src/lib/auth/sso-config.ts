@@ -115,6 +115,13 @@ export function validarSso(cfg: SsoConfig, temSegredo: boolean): string[] {
 
   if (cfg.tipo === "entra" && !cfg.tenantId.trim())
     erros.push("Informe o Directory (tenant) ID do Entra ID.");
+  // O ID do diretório, não "common"/"organizations" (1.4.28): com um genérico,
+  // contas de qualquer empresa passariam pela tela da Microsoft.
+  else if (
+    cfg.tipo === "entra" &&
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cfg.tenantId.trim())
+  )
+    erros.push("O Directory (tenant) ID deve ser o GUID do diretório da empresa.");
   if (cfg.tipo === "adfs" && !cfg.adfsHost.trim())
     erros.push("Informe o endereço do servidor ADFS.");
   if (!cfg.clientId.trim()) erros.push("Informe o Client ID (ID do aplicativo).");
