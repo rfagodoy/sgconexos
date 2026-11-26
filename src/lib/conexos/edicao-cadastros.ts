@@ -34,8 +34,10 @@
  * functions que a tela chama, com a guarda, ficam em `edicao-cadastros-actions.ts`.
  */
 import { z } from "zod";
-import { execute, query, queryOne } from "@/db/client";
-import { ErroHttp } from "@/lib/auth/sessao";
+import { query, queryOne } from "@/db/client";
+import { ErroHttp, type Sessao } from "@/lib/auth/sessao";
+import { historicoDoContrato } from "@/lib/contratos/historico";
+import { comHistorico, type OpcoesHistorico } from "@/lib/historico/registrar";
 import { chaveCnpj, soDigitos } from "@/lib/documentos";
 import type { TipoCadastro } from "@/lib/pessoas/types";
 import { converterCampoPessoa } from "./campo-pessoa-valor";
@@ -48,6 +50,17 @@ import {
   trocarParteSchema,
   type CampoPessoaEditavel,
 } from "./edicao-cadastros-entradas";
+
+// ─── Histórico (1.4.30) ──────────────────────────────────────────────────────
+//
+// Tudo aqui é alteração de CADASTRO feita pela grade: entra no histórico da
+// pessoa ou do contrato, com origem "grade", na mesma transação da gravação.
+// `autor` é opcional só para os scripts de verificação, que rodam sem sessão;
+// os server functions sempre passam a sessão da guarda.
+
+function historicoDaPessoa(autor: Sessao | null, pessoaId: string): OpcoesHistorico {
+  return { autor, cadastro: "pessoas", registroId: pessoaId, tabela: "pessoas", origem: "grade" };
+}
 
 // ─── Recusas ──────────────────────────────────────────────────────────────────
 
@@ -280,6 +293,7 @@ export type EditarCampoPessoaEntrada = z.infer<typeof editarCampoPessoaSchema>;
 /** Lógica de `editarCampoPessoaDoConexo`, sem a guarda de permissão. */
 export async function editarCampoPessoa(
   data: EditarCampoPessoaEntrada,
+  autor: Sessao | null = null,
 ): Promise<{ pessoaNome: string; conexosAfetados: number }> {
   const pessoaId = await pessoaDoConexo(data.conexoId, data.alvo);
   const valor = converterCampo(data.campo, data.valor);
@@ -288,9 +302,11 @@ export async function editarCampoPessoa(
   }
 
   // A coluna sai da whitelist `COLUNA`, nunca do texto do pedido.
-  await execute(
-    `update pessoas set ${COLUNA[data.campo]} = @p1, atualizado_em = @p2 where id = @p0`,
-    [pessoaId, valor, new Date()],
+  await comHistorico(historicoDaPessoa(autor, pessoaId), (executor) =>
+    executor.execute(
+      `update pessoas set ${COLUNA[data.campo]} = @p1, atualizado_em = @p2 where id = @p0`,
+      [pessoaId, valor, new Date()],
+    ),
   );
 
   // Sem recálculo, de propósito. Os campos editáveis aqui não são insumo de
@@ -387,6 +403,7 @@ export type CorrigirNomeEntrada = z.infer<typeof corrigirNomeParticipanteSchema>
  */
 export async function corrigirNomeDoParticipante(
   data: CorrigirNomeEntrada,
+  autor: Sessao | null = null,
 ): Promise<{ pessoaNome: string; conexosAfetados: number }> {
   const pessoaId = await pessoaDoConexo(data.conexoId, data.alvo);
   const nome = data.nome.trim().replace(/\s+/g, " ");
@@ -409,11 +426,13 @@ export async function corrigirNomeDoParticipante(
         `use "Trocar ${data.alvo === "participante" ? "participante" : "contratado"}" em vez de corrigir o nome.`,
     );
 
-  await execute(`update pessoas set nome = @p1, atualizado_em = @p2 where id = @p0`, [
-    pessoaId,
-    nome,
-    new Date(),
-  ]);
+  await comHistorico(historicoDaPessoa(autor, pessoaId), (executor) =>
+    executor.execute(`update pessoas set nome = @p1, atualizado_em = @p2 where id = @p0`, [
+      pessoaId,
+      nome,
+      new Date(),
+    ]),
+  );
   // O nome do participante é materializado em `calc_busca` dos conexos dele
   // (o mesmo cuidado de `updatePessoaFields`); nenhuma fórmula do RF007 lê o
   // nome, então o escopo "pessoa" basta.
@@ -443,6 +462,7 @@ function novoIdParte(contratoId: string): string {
 /** Lógica de `trocarParteDoConexo`, sem a guarda de permissão. */
 export async function trocarParte(
   data: TrocarParteEntrada,
+  autor: Sessao | null = null,
 ): Promise<{ contratoId: string; conexosAfetados: number }> {
   const parte = await parteExibida(data.conexoId, data.papel);
 
@@ -468,26 +488,32 @@ export async function trocarParte(
   // Substitui a LINHA que a grade lê (top 1 por id), não todas as do papel: o
   // contrato pode ter mais de uma parte com o mesmo papel (na base de hoje
   // nenhum tem), e as outras não estavam na tela.
-  if (data.pessoaId === null) {
-    // ⚠️ Remover a parte de venda faz a célula cair para a do contrato de
-    // serviços artísticos, se houver — é a regra da coluna unificada.
-    if (parteId) await execute(`delete from contrato_partes where id = @p0`, [parteId]);
-  } else if (parteId) {
-    await execute(`update contrato_partes set pessoa_id = @p1 where id = @p0`, [
-      parteId,
-      data.pessoaId,
+  // Partes e versão do contrato numa transação só, com o histórico do
+  // contrato (1.4.30): a fotografia dele traz as partes, então a troca aparece
+  // como "quem saiu, quem entrou". Antes eram comandos soltos.
+  const alvoContrato = contratoId;
+  await comHistorico(historicoDoContrato(autor, alvoContrato, "grade"), async (executor) => {
+    if (data.pessoaId === null) {
+      // ⚠️ Remover a parte de venda faz a célula cair para a do contrato de
+      // serviços artísticos, se houver — é a regra da coluna unificada.
+      if (parteId) await executor.execute(`delete from contrato_partes where id = @p0`, [parteId]);
+    } else if (parteId) {
+      await executor.execute(`update contrato_partes set pessoa_id = @p1 where id = @p0`, [
+        parteId,
+        data.pessoaId,
+      ]);
+    } else {
+      await executor.execute(
+        `insert into contrato_partes (id, contrato_id, pessoa_id, papel) values (@p0, @p1, @p2, @p3)`,
+        [novoIdParte(alvoContrato), alvoContrato, data.pessoaId, data.papel],
+      );
+    }
+    // A versão do contrato acompanha a mudança das partes, como no `upsertContrato`.
+    await executor.execute(`update contratos set atualizado_em = @p1 where id = @p0`, [
+      alvoContrato,
+      new Date(),
     ]);
-  } else {
-    await execute(
-      `insert into contrato_partes (id, contrato_id, pessoa_id, papel) values (@p0, @p1, @p2, @p3)`,
-      [novoIdParte(contratoId), contratoId, data.pessoaId, data.papel],
-    );
-  }
-  // A versão do contrato acompanha a mudança das partes, como no `upsertContrato`.
-  await execute(`update contratos set atualizado_em = @p1 where id = @p0`, [
-    contratoId,
-    new Date(),
-  ]);
+  });
 
   // As partes não entram em nenhuma fórmula hoje; o recálculo é a regra da
   // casa para "mexeu no contrato" (o mesmo escopo de `upsertContrato`) e
@@ -529,6 +555,7 @@ export type AlterarTipoContratoEntrada = z.infer<typeof alterarTipoSchema>;
 /** Lógica de `alterarTipoContratoDoConexo`, sem a guarda de permissão. */
 export async function alterarTipoContrato(
   data: AlterarTipoContratoEntrada,
+  autor: Sessao | null = null,
 ): Promise<{ contratoId: string; conexosAfetados: number }> {
   // Os contratos de cada lado, como no `CONEXO_FROM`: SA direto, venda pelo
   // licenciamento; `left join contratos` para que um id órfão não conte.
@@ -551,11 +578,13 @@ export async function alterarTipoContrato(
     );
   }
 
-  await execute(`update contratos set tipo_contrato = @p1, atualizado_em = @p2 where id = @p0`, [
-    contratoId,
-    data.tipo,
-    new Date(),
-  ]);
+  const alvoContrato = contratoId;
+  await comHistorico(historicoDoContrato(autor, alvoContrato, "grade"), (executor) =>
+    executor.execute(
+      `update contratos set tipo_contrato = @p1, atualizado_em = @p2 where id = @p0`,
+      [alvoContrato, data.tipo, new Date()],
+    ),
+  );
 
   // Mesma regra de `upsertContrato`: mexeu no contrato, recalcula os conexos
   // dele pelos dois caminhos.

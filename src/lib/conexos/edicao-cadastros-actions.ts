@@ -39,8 +39,8 @@ import {
 export const editarCampoPessoaDoConexo = createServerFn({ method: "POST" })
   .validator(editarCampoPessoaSchema)
   .handler(async ({ data }) => {
-    await exigirPermissao("cadastros.pessoas.alterar");
-    return editarCampoPessoa(data);
+    const sessao = await exigirPermissao("cadastros.pessoas.alterar");
+    return editarCampoPessoa(data, sessao);
   });
 
 /**
@@ -61,8 +61,8 @@ export const impactoNomeDoParticipante = createServerFn({ method: "POST" })
 export const corrigirNomeParticipanteDoConexo = createServerFn({ method: "POST" })
   .validator(corrigirNomeParticipanteSchema)
   .handler(async ({ data }) => {
-    await exigirPermissao("cadastros.pessoas.alterar");
-    return corrigirNomeDoParticipante(data);
+    const sessao = await exigirPermissao("cadastros.pessoas.alterar");
+    return corrigirNomeDoParticipante(data, sessao);
   });
 
 /**
@@ -73,8 +73,8 @@ export const corrigirNomeParticipanteDoConexo = createServerFn({ method: "POST" 
 export const trocarParteDoConexo = createServerFn({ method: "POST" })
   .validator(trocarParteSchema)
   .handler(async ({ data }) => {
-    await exigirPermissao("contratos.alterar");
-    return trocarParte(data);
+    const sessao = await exigirPermissao("contratos.alterar");
+    return trocarParte(data, sessao);
   });
 
 /**
@@ -101,6 +101,6 @@ export const listarPessoasParaEscolha = createServerFn({ method: "GET" }).handle
 export const alterarTipoContratoDoConexo = createServerFn({ method: "POST" })
   .validator(alterarTipoSchema)
   .handler(async ({ data }) => {
-    await exigirPermissao("contratos.alterar");
-    return alterarTipoContrato(data);
+    const sessao = await exigirPermissao("contratos.alterar");
+    return alterarTipoContrato(data, sessao);
   });
