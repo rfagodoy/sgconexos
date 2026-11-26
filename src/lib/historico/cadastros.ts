@@ -36,6 +36,7 @@ export const ROTULO_ORIGEM: Record<string, string> = {
   importacao: "Importação",
   lote: "Gravação em lote",
   sso: "Entrada pela conta Microsoft",
+  zerar_carga: "Zerar dados da carga",
 };
 
 /**

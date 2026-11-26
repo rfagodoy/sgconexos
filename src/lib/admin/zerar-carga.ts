@@ -27,7 +27,9 @@
  * de novo continua de onde parou.
  */
 import { randomUUID } from "node:crypto";
-import { execute, getPool, query, queryOne } from "@/db/client";
+import { execute, getPool, query, queryOne, withTransaction } from "@/db/client";
+import type { CadastroHistorico } from "@/lib/historico/cadastros";
+import type { Fotografia } from "@/lib/historico/diferencas";
 import { avisar, informar } from "@/lib/aviso";
 
 export const CHAVE_ZERAR_CARGA = "zerar-dados-da-carga";
@@ -140,7 +142,12 @@ export async function estadoZeragem(): Promise<EstadoZeragem> {
  * instrução (o mesmo `updlock, holdlock` da aquisição da trava em
  * import-actions.ts): uma importação e a zeragem não começam juntas.
  */
-export async function iniciarZeragem(usuario: { login: string; nome: string }): Promise<void> {
+export async function iniciarZeragem(usuario: {
+  /** Para o histórico de alterações (1.4.30); os scripts de teste não têm. */
+  userId?: string | null;
+  login: string;
+  nome: string;
+}): Promise<void> {
   const tomou = await execute(
     `merge tarefas_avulsas with (holdlock) as t
      using (select @p0 as chave) as s on t.chave = s.chave
@@ -164,7 +171,7 @@ export async function iniciarZeragem(usuario: { login: string; nome: string }): 
       "Há uma importação em andamento. Espere ela terminar (ou libere a trava acima) e tente de novo.",
     );
   }
-  void executar(usuario.login).catch(() => {
+  void executar(usuario).catch(() => {
     // `executar` já registra a falha na tarefa e em Administração › Erros.
   });
 }
@@ -176,7 +183,46 @@ async function anotar(resultado: Resultado, extra: { backup?: string } = {}): Pr
   );
 }
 
-async function executar(login: string): Promise<void> {
+/**
+ * Os cadastros que a zeragem apaga e que vão para o histórico de alterações
+ * (1.4.30): uma linha de exclusão por registro, como no desfazer de uma carga.
+ */
+const CADASTRO_DA_TABELA: Partial<Record<string, CadastroHistorico>> = {
+  contratos: "contratos",
+  produtos: "produtos",
+  pessoas: "pessoas",
+};
+
+/**
+ * Contratos (com as partes) e produtos (com licenciamentos, reexibições e o
+ * elenco pela quantidade) na forma da tela, lidos ANTES de apagar qualquer
+ * coisa: as filhas saem primeiro, e depois não haveria o que fotografar.
+ */
+async function fotografiasAntesDeZerar(): Promise<Map<string, Fotografia>> {
+  const { executorDireto } = await import("@/lib/historico/registrar");
+  const { fotografiasDeContratos } = await import("@/lib/contratos/historico");
+  const { fotografiasDeProdutos } = await import("@/lib/produtos/historico");
+  const ids = async (tabela: string) =>
+    (await query<{ id: string }>(`select id from dbo.[${tabela}]`)).map((linha) => linha.id);
+  const fotos = new Map<string, Fotografia>();
+  for (const [id, foto] of await fotografiasDeContratos(executorDireto, await ids("contratos")))
+    fotos.set(`contratos:${id}`, foto);
+  for (const [id, foto] of await fotografiasDeProdutos(
+    executorDireto,
+    await ids("produtos"),
+    "contagem",
+  ))
+    fotos.set(`produtos:${id}`, foto);
+  return fotos;
+}
+
+async function executar(usuario: {
+  userId?: string | null;
+  login: string;
+  nome: string;
+}): Promise<void> {
+  const login = usuario.login;
+  const autor = { userId: usuario.userId ?? null, login: usuario.login, nome: usuario.nome };
   const resultado: Resultado = { etapa: "Fazendo o backup do banco", apagadas: {} };
   try {
     await anotar(resultado);
@@ -184,14 +230,42 @@ async function executar(login: string): Promise<void> {
     resultado.etapa = "Apagando";
     await anotar(resultado, { backup });
 
+    const { registrarVarias } = await import("@/lib/historico/registrar");
+    const { descricaoContrato } = await import("@/lib/contratos/historico");
+    const fotos = await fotografiasAntesDeZerar();
     for (const { tabela, rotulo } of TABELAS_DA_CARGA) {
       resultado.etapa = `Apagando: ${rotulo}`;
       await anotar(resultado);
+      const cadastro = CADASTRO_DA_TABELA[tabela];
       let total = 0;
       for (;;) {
         // Lotes + CHECKPOINT: no modelo SIMPLE o log é reaproveitado entre um
         // lote e outro, em vez de crescer com 167 mil conexos de uma vez.
-        const apagadas = await execute(`delete top (${LOTE}) from dbo.[${tabela}]; checkpoint;`);
+        let apagadas: number;
+        if (cadastro) {
+          // Cadastro: o lote apagado e o histórico dele na mesma transação.
+          apagadas = await withTransaction(async (transacao) => {
+            const linhas = await transacao.query<Fotografia & { id: string }>(
+              `delete top (${LOTE}) from dbo.[${tabela}] output deleted.*`,
+            );
+            await registrarVarias(
+              transacao,
+              linhas.map((linha) => ({
+                autor,
+                cadastro,
+                registroId: String(linha.id),
+                antes: fotos.get(`${tabela}:${linha.id}`) ?? linha,
+                depois: null,
+                descricao: tabela === "contratos" ? descricaoContrato(linha) : undefined,
+                origem: "zerar_carga",
+              })),
+            );
+            return linhas.length;
+          });
+          await execute(`checkpoint`);
+        } else {
+          apagadas = await execute(`delete top (${LOTE}) from dbo.[${tabela}]; checkpoint;`);
+        }
         total += apagadas;
         if (apagadas < LOTE) break;
       }
