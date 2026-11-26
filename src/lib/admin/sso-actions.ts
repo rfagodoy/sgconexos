@@ -15,9 +15,32 @@ import {
   type SsoConfigPublica,
   urlDescoberta,
 } from "@/lib/auth/sso-config";
+import type { Executor } from "@/lib/historico/registrar";
 
 const SYSTEM_ID = "system";
 const SSO_KEY = "sso";
+
+/**
+ * Histórico de alterações (1.4.30): a config de SSO como o histórico a vê. O
+ * `clientSecret` cifrado muda a cada gravação (IV aleatório), então no lugar
+ * dele vai um resumo SHA-256 do valor claro — o nome do campo casa com o
+ * padrão de sigilo, e `diferencas.ts` grava só "(sigiloso)" quando ele muda.
+ */
+async function fotografiaSso(executor: Executor) {
+  const [linha] = await executor.query<{ value: string }>(
+    `SELECT value FROM user_preferences WITH (UPDLOCK, HOLDLOCK) WHERE id = @p0`,
+    [`${SYSTEM_ID}:${SSO_KEY}`],
+  );
+  if (!linha) return null;
+  const { clientSecret, ...resto } = JSON.parse(linha.value) as SsoConfig;
+  const { revelar } = await import("@/lib/segredos");
+  const { createHash } = await import("node:crypto");
+  const claro = revelar(clientSecret);
+  return {
+    ...resto,
+    clientSecret: claro ? createHash("sha256").update(claro).digest("hex") : null,
+  };
+}
 
 const mapeamentoSchema = z.object({ grupo: z.string(), perfilId: z.string() });
 
@@ -79,8 +102,8 @@ function segredoGuardadoPara(
 export const saveSsoConfig = createServerFn({ method: "POST" })
   .validator(ssoSchema)
   .handler(async ({ data }): Promise<{ ok: true }> => {
-    await exigirPermissao("administracao.configuracoes");
-    const { execute } = await import("@/db/client");
+    const sessao = await exigirPermissao("administracao.configuracoes");
+    const { comHistorico } = await import("@/lib/historico/registrar");
     const { lerSsoConfig } = await import("@/lib/auth/sso-servidor");
 
     const atual = await lerSsoConfig();
@@ -101,12 +124,22 @@ export const saveSsoConfig = createServerFn({ method: "POST" })
     // O segredo vai cifrado para o banco (1.4.23, ver `segredos.ts`).
     const { proteger } = await import("@/lib/segredos");
     const gravavel: SsoConfig = { ...cfg, clientSecret: proteger(cfg.clientSecret) };
-    await execute(
-      `UPDATE user_preferences SET value = @p1, updated_at = @p2 WHERE id = @p0;
-       IF @@ROWCOUNT = 0
-         INSERT INTO user_preferences (id, user_id, [key], value, updated_at)
-         VALUES (@p0, @p3, @p4, @p1, @p2);`,
-      [id, JSON.stringify(gravavel), new Date(), SYSTEM_ID, SSO_KEY],
+    await comHistorico(
+      {
+        autor: sessao,
+        cadastro: "configuracoes",
+        registroId: SSO_KEY,
+        fotografia: fotografiaSso,
+        descricao: () => "Login único (SSO)",
+      },
+      (executor) =>
+        executor.execute(
+          `UPDATE user_preferences SET value = @p1, updated_at = @p2 WHERE id = @p0;
+           IF @@ROWCOUNT = 0
+             INSERT INTO user_preferences (id, user_id, [key], value, updated_at)
+             VALUES (@p0, @p3, @p4, @p1, @p2);`,
+          [id, JSON.stringify(gravavel), new Date(), SYSTEM_ID, SSO_KEY],
+        ),
     );
     return { ok: true };
   });
@@ -197,7 +230,8 @@ export const concluirLoginSso = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<{ destino: string }> => {
     rotaPublica();
     const { concluir, lerSsoConfig } = await import("@/lib/auth/sso-servidor");
-    const { queryOne, execute } = await import("@/db/client");
+    const { queryOne } = await import("@/db/client");
+    const { comHistorico } = await import("@/lib/historico/registrar");
 
     const { identidade, destino } = await comMensagemDoProvedor("Login pela conta da empresa", () =>
       concluir(data.url),
@@ -231,15 +265,28 @@ export const concluirLoginSso = createServerFn({ method: "POST" })
 
     const perfilFinal = casou?.perfilId ?? usuario.profileId;
 
-    await execute(
-      `UPDATE managed_users
-          SET ad_sync = 1,
-              profile_id = @p1,
-              name = CASE WHEN @p2 <> '' THEN @p2 ELSE name END,
-              email = CASE WHEN @p3 <> '' THEN @p3 ELSE email END,
-              updated_at = @p4
-        WHERE id = @p0`,
-      [usuario.id, perfilFinal, identidade.nome, identidade.email, new Date()],
+    // O perfil que o grupo do AD decide muda o cadastro do usuário: entra no
+    // histórico (1.4.30) como feito pelo sistema, origem "sso". Entrar sem
+    // mudar nada não gera linha (só `updated_at` muda, e ele é ignorado).
+    await comHistorico(
+      {
+        autor: null,
+        cadastro: "usuarios",
+        registroId: usuario.id,
+        tabela: "managed_users",
+        origem: "sso",
+      },
+      (executor) =>
+        executor.execute(
+          `UPDATE managed_users
+              SET ad_sync = 1,
+                  profile_id = @p1,
+                  name = CASE WHEN @p2 <> '' THEN @p2 ELSE name END,
+                  email = CASE WHEN @p3 <> '' THEN @p3 ELSE email END,
+                  updated_at = @p4
+            WHERE id = @p0`,
+          [usuario.id, perfilFinal, identidade.nome, identidade.email, new Date()],
+        ),
     );
 
     await criarSessao(usuario.id);

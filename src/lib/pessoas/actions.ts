@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { query, queryOne, execute, bulkInsertRows, type BulkColumn } from "@/db/client";
+import { query, queryOne, bulkInsertRows, type BulkColumn } from "@/db/client";
 import { TIPO_CADASTRO_BADGE, type Pessoa } from "./types";
 import { cnpjMask } from "./cnpj";
 import { ErroHttp, exigirPermissao, exigirInclusaoOuAlteracao } from "@/lib/auth/sessao";
@@ -11,6 +11,7 @@ import {
   rotuloDeCodigo,
   type DefinicaoLista,
 } from "@/lib/cadastros/pagina-sql";
+import { comHistorico, executorDireto, registrarInclusoes } from "@/lib/historico/registrar";
 
 /** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
 function escapeLike(texto: string): string {
@@ -333,75 +334,89 @@ export const pessoaCardsByIds = createServerFn({ method: "POST" })
 export const upsertPessoa = createServerFn({ method: "POST" })
   .validator(pessoaSchema)
   .handler(async ({ data }) => {
-    await exigirInclusaoOuAlteracao(
+    const { sessao } = await exigirInclusaoOuAlteracao(
       "pessoas",
       data.id,
       "cadastros.pessoas.incluir",
       "cadastros.pessoas.alterar",
     );
     const valores = pessoaParams(data);
-    // Nome anterior: se mudou, `calc_busca` dos conexos da pessoa fica velho.
-    const antes = await queryOne<{ nome: string }>(`SELECT nome FROM pessoas WHERE id = @p0`, [
-      data.id,
-    ]);
-    // Inclusão com CPF ou CNPJ que já é de outro cadastro (1.4.19). Compara só
-    // letras e dígitos: a base tem documentos com e sem máscara. Só na
-    // inclusão, pelo mesmo motivo do Código SAP abaixo.
-    if (!antes) {
-      const documentos: Array<[string, "cpf" | "cnpj", string | null | undefined]> = [
-        [PREFIXO_CPF_DUPLICADO, "cpf", data.tipoCadastro === "PF_BRASILEIRA" ? data.cpf : null],
-        [PREFIXO_CNPJ_DUPLICADO, "cnpj", data.tipoCadastro === "PJ_BRASILEIRA" ? data.cnpj : null],
-      ];
-      for (const [prefixo, coluna, valor] of documentos) {
-        const doc = soLetrasEDigitos(valor ?? "");
-        if (!doc) continue;
-        const dono = await queryOne<{ nome: string }>(
-          `SELECT TOP (1) nome FROM pessoas
-            WHERE ${coluna} IS NOT NULL
-              AND UPPER(REPLACE(REPLACE(REPLACE(REPLACE(${coluna}, N'.', N''), N'-', N''), N'/', N''), N' ', N'')) = @p0
-            ORDER BY nome`,
-          [doc],
+    // Gravação e histórico na mesma transação (1.4.30). As conferências de
+    // duplicidade vão junto: a recusa desfaz a transação sem deixar rastro.
+    const antes = await comHistorico(
+      { autor: sessao, cadastro: "pessoas", registroId: data.id, tabela: "pessoas" },
+      async (executor) => {
+        // Nome anterior: se mudou, `calc_busca` dos conexos da pessoa fica velho.
+        const [anterior] = await executor.query<{ nome: string }>(
+          `SELECT nome FROM pessoas WHERE id = @p0`,
+          [data.id],
         );
-        if (dono) {
-          const exibido = coluna === "cnpj" ? cnpjMask(doc) : (valor ?? "");
-          throw new ErroHttp(409, `${prefixo} ${exibido}: ${dono.nome}.`);
+        // Inclusão com CPF ou CNPJ que já é de outro cadastro (1.4.19). Compara só
+        // letras e dígitos: a base tem documentos com e sem máscara. Só na
+        // inclusão, pelo mesmo motivo do Código SAP abaixo.
+        if (!anterior) {
+          const documentos: Array<[string, "cpf" | "cnpj", string | null | undefined]> = [
+            [PREFIXO_CPF_DUPLICADO, "cpf", data.tipoCadastro === "PF_BRASILEIRA" ? data.cpf : null],
+            [
+              PREFIXO_CNPJ_DUPLICADO,
+              "cnpj",
+              data.tipoCadastro === "PJ_BRASILEIRA" ? data.cnpj : null,
+            ],
+          ];
+          for (const [prefixo, coluna, valor] of documentos) {
+            const doc = soLetrasEDigitos(valor ?? "");
+            if (!doc) continue;
+            const [dono] = await executor.query<{ nome: string }>(
+              `SELECT TOP (1) nome FROM pessoas
+                WHERE ${coluna} IS NOT NULL
+                  AND UPPER(REPLACE(REPLACE(REPLACE(REPLACE(${coluna}, N'.', N''), N'-', N''), N'/', N''), N' ', N'')) = @p0
+                ORDER BY nome`,
+              [doc],
+            );
+            if (dono) {
+              const exibido = coluna === "cnpj" ? cnpjMask(doc) : (valor ?? "");
+              throw new ErroHttp(409, `${prefixo} ${exibido}: ${dono.nome}.`);
+            }
+          }
         }
-      }
-    }
-    // Inclusão com Código SAP que já é de outro cadastro (1.4.13). Só na
-    // inclusão: a base tem duplicados antigos, e eles não podem impedir a edição.
-    const codigoSap = data.codigoSap.trim();
-    if (!antes && codigoSap) {
-      const dono = await queryOne<{ nome: string }>(
-        `SELECT TOP (1) nome FROM pessoas WHERE codigo_sap = @p0 ORDER BY nome`,
-        [codigoSap],
-      );
-      if (dono) {
-        throw new ErroHttp(409, `${PREFIXO_SAP_DUPLICADO} ${codigoSap}: ${dono.nome}.`);
-      }
-    }
-    // Upsert por id: atualiza colunas mutáveis (preserva criado_em); se nenhuma
-    // linha foi afetada, insere.
-    await execute(
-      `UPDATE pessoas
-          SET tipo_cadastro = @p1, nome = @p2, numero_identificacao = @p3,
-              cnpj = @p4, cpf = @p5, data_nascimento = @p6,
-              participante_falecido = @p7, codigo_sap = @p8, email = @p9,
-              telefones_celular = @p10, telefones_fixo = @p11, status = @p12,
-              atualizado_em = @p14
-        WHERE id = @p0;
-       IF @@ROWCOUNT = 0
-         INSERT INTO pessoas
-           (id, tipo_cadastro, nome, numero_identificacao, cnpj, cpf,
-            data_nascimento, participante_falecido, codigo_sap, email,
-            telefones_celular, telefones_fixo, status, criado_em, atualizado_em)
-         VALUES
-           (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11, @p12, @p13, @p14);`,
-      valores,
+        // Inclusão com Código SAP que já é de outro cadastro (1.4.13). Só na
+        // inclusão: a base tem duplicados antigos, e eles não podem impedir a edição.
+        const codigoSap = data.codigoSap.trim();
+        if (!anterior && codigoSap) {
+          const [dono] = await executor.query<{ nome: string }>(
+            `SELECT TOP (1) nome FROM pessoas WHERE codigo_sap = @p0 ORDER BY nome`,
+            [codigoSap],
+          );
+          if (dono) {
+            throw new ErroHttp(409, `${PREFIXO_SAP_DUPLICADO} ${codigoSap}: ${dono.nome}.`);
+          }
+        }
+        // Upsert por id: atualiza colunas mutáveis (preserva criado_em); se nenhuma
+        // linha foi afetada, insere.
+        await executor.execute(
+          `UPDATE pessoas
+              SET tipo_cadastro = @p1, nome = @p2, numero_identificacao = @p3,
+                  cnpj = @p4, cpf = @p5, data_nascimento = @p6,
+                  participante_falecido = @p7, codigo_sap = @p8, email = @p9,
+                  telefones_celular = @p10, telefones_fixo = @p11, status = @p12,
+                  atualizado_em = @p14
+            WHERE id = @p0;
+           IF @@ROWCOUNT = 0
+             INSERT INTO pessoas
+               (id, tipo_cadastro, nome, numero_identificacao, cnpj, cpf,
+                data_nascimento, participante_falecido, codigo_sap, email,
+                telefones_celular, telefones_fixo, status, criado_em, atualizado_em)
+             VALUES
+               (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11, @p12, @p13, @p14);`,
+          valores,
+        );
+        return anterior ?? null;
+      },
     );
 
     // Só recalcula alteração real de nome (não inclusão nova, que ainda não tem
-    // conexos). Escopo "pessoa" cobre só os conexos dela.
+    // conexos). Escopo "pessoa" cobre só os conexos dela. Fora da transação: o
+    // recálculo é longo e não pode segurar a trava do registro.
     if (antes && antes.nome !== data.nome) {
       const { recalcularConexos } = await import("@/lib/conexos/recalculo");
       await recalcularConexos({ tipo: "pessoa", pessoaId: data.id });
@@ -411,8 +426,11 @@ export const upsertPessoa = createServerFn({ method: "POST" })
 export const deletePessoaById = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    await exigirPermissao("cadastros.pessoas.excluir");
-    await execute(`DELETE FROM pessoas WHERE id = @p0`, [data.id]);
+    const sessao = await exigirPermissao("cadastros.pessoas.excluir");
+    await comHistorico(
+      { autor: sessao, cadastro: "pessoas", registroId: data.id, tabela: "pessoas" },
+      (executor) => executor.execute(`DELETE FROM pessoas WHERE id = @p0`, [data.id]),
+    );
   });
 
 // Mapa camelCase → coluna física, para o update parcial.
@@ -439,7 +457,7 @@ const PESSOA_DB_COL: Record<string, string> = {
 export const updatePessoaFields = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string(), patch: pessoaSchema.partial() }))
   .handler(async ({ data }) => {
-    await exigirPermissao("cadastros.pessoas.alterar");
+    const sessao = await exigirPermissao("cadastros.pessoas.alterar");
     const params: unknown[] = [data.id];
     const sets: string[] = [];
     for (const [campo, valor] of Object.entries(data.patch)) {
@@ -456,7 +474,11 @@ export const updatePessoaFields = createServerFn({ method: "POST" })
     if (sets.length === 0) return;
     params.push(new Date());
     sets.push(`atualizado_em = @p${params.length - 1}`);
-    await execute(`UPDATE pessoas SET ${sets.join(", ")} WHERE id = @p0`, params);
+    await comHistorico(
+      { autor: sessao, cadastro: "pessoas", registroId: data.id, tabela: "pessoas" },
+      (executor) =>
+        executor.execute(`UPDATE pessoas SET ${sets.join(", ")} WHERE id = @p0`, params),
+    );
 
     // O nome da pessoa é materializado em `calc_busca` dos conexos dela; sem
     // recálculo, buscar pelo nome novo não encontra esses conexos. Só a BUSCA
@@ -472,8 +494,22 @@ export const updatePessoaFields = createServerFn({ method: "POST" })
 export const bulkInsertPessoas = createServerFn({ method: "POST" })
   .validator(z.array(pessoaSchema))
   .handler(async ({ data }) => {
-    await exigirPermissao("conexos.importar");
+    const sessao = await exigirPermissao("conexos.importar");
     if (data.length === 0) return;
     const rows = data.map(pessoaParams);
     await bulkInsertRows("pessoas", PESSOA_BULK, rows);
+    // Histórico logo DEPOIS do bulk, fora de transação (1.4.30): o bulk copy só
+    // entra numa transação pelo `sql.Request` dela, que `withTransaction` não
+    // expõe. A fotografia é a própria linha gravada (mesma ordem de colunas),
+    // sem reler 1 a 1 o que acabou de entrar.
+    await registrarInclusoes(
+      executorDireto,
+      sessao,
+      "pessoas",
+      rows.map((valores) => ({
+        id: String(valores[0]),
+        foto: Object.fromEntries(PESSOA_INSERT_COLS.map((coluna, i) => [coluna, valores[i]])),
+      })),
+      "lote",
+    );
   });

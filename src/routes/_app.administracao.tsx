@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { AlertOctagon, Bookmark, Hash, Settings2, Upload } from "lucide-react";
+import { AlertOctagon, Bookmark, Hash, History, Settings2, Upload } from "lucide-react";
 import { PermissionGuard } from "@/components/ui/permission-guard";
 import { ProfilesTab } from "@/components/admin/profiles-tab";
 import { UsersTab } from "@/components/admin/users-tab";
@@ -8,6 +8,7 @@ import { VisoesTab } from "@/components/admin/visoes-tab";
 import { ImportacaoTab } from "@/components/admin/importacao-tab";
 import { NumeracaoTab } from "@/components/admin/numeracao-tab";
 import { ErrosTab } from "@/components/admin/erros-tab";
+import { HistoricoTab } from "@/components/admin/historico-tab";
 import { ZerarCargaCard } from "@/components/admin/zerar-carga-card";
 import { AbasNoTopo } from "@/components/abas-no-topo";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -21,6 +22,7 @@ export const Route = createFileRoute("/_app/administracao")({
 function AdministracaoPage() {
   const { has } = usePermissions();
   const canSettings = has("administracao.configuracoes");
+  const podeVerHistorico = has("administracao.historico");
 
   return (
     <PermissionGuard permission="administracao.acessar">
@@ -46,6 +48,11 @@ function AdministracaoPage() {
             <TabsTrigger value="erros">
               <AlertOctagon /> Erros
             </TabsTrigger>
+            {podeVerHistorico && (
+              <TabsTrigger value="historico">
+                <History /> Histórico
+              </TabsTrigger>
+            )}
             {canSettings && (
               <TabsTrigger value="configuracoes">
                 <Settings2 /> Configurações
@@ -74,6 +81,12 @@ function AdministracaoPage() {
         <TabsContent value="numeracao">
           <NumeracaoTab />
         </TabsContent>
+
+        {podeVerHistorico && (
+          <TabsContent value="historico">
+            <HistoricoTab />
+          </TabsContent>
+        )}
 
         <TabsContent value="erros">
           <ErrosTab />

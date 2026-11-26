@@ -1,8 +1,15 @@
 import { atribuirDecimal, COLUNAS_DECIMAL } from "@/lib/decimal-sql";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { query, execute, withTransaction, bulkInsertRows, type BulkColumn } from "@/db/client";
-import { exigirPermissao, ErroHttp, exigirInclusaoOuAlteracao } from "@/lib/auth/sessao";
+import { query, queryOne, execute, bulkInsertRows, type BulkColumn } from "@/db/client";
+import {
+  exigirPermissao,
+  ErroHttp,
+  exigirInclusaoOuAlteracao,
+  type Sessao,
+} from "@/lib/auth/sessao";
+import { comHistorico, executorDireto, registrarInclusoes } from "@/lib/historico/registrar";
+import { fotografiasDeProdutos, historicoDoProduto } from "./historico";
 import type {
   Produto,
   ProdutoLinha,
@@ -341,8 +348,16 @@ export const getProdutoById = createServerFn({ method: "GET" })
 export const upsertProduto = createServerFn({ method: "POST" })
   .validator(produtoSchema)
   .handler(async ({ data }) => {
-    await exigirInclusaoOuAlteracao("produtos", data.id, "produtos.incluir", "produtos.alterar");
-    await withTransaction(async (tx) => {
+    const { sessao } = await exigirInclusaoOuAlteracao(
+      "produtos",
+      data.id,
+      "produtos.incluir",
+      "produtos.alterar",
+    );
+    // A mesma transação de sempre, agora com o histórico (1.4.30): produto e
+    // filhos fotografados antes e depois. Se a remoção de um filho em uso for
+    // recusada (409), nada é gravado — nem o histórico.
+    await comHistorico(historicoDoProduto(sessao, data.id), async (tx) => {
       // ── PRODUTO (upsert por id; preserva criado_em) ──
       await tx.execute(
         `UPDATE produtos
@@ -527,8 +542,11 @@ export const upsertProduto = createServerFn({ method: "POST" })
 export const deleteProdutoById = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    await exigirPermissao("produtos.excluir");
-    await execute(`DELETE FROM produtos WHERE id = @p0`, [data.id]);
+    const sessao = await exigirPermissao("produtos.excluir");
+    // Os filhos somem por ON DELETE CASCADE; o "antes" do histórico os registra.
+    await comHistorico(historicoDoProduto(sessao, data.id), (executor) =>
+      executor.execute(`DELETE FROM produtos WHERE id = @p0`, [data.id]),
+    );
   });
 
 // ── Updates PARCIAIS por id (edição inline a partir do grid de Conexos) ───────
@@ -580,10 +598,36 @@ const REEX_COL_MAP: Record<string, string> = {
   horario: "horario",
 };
 
+/**
+ * Grava um filho (licenciamento/reexibição) com o histórico no PRODUTO dono
+ * (1.4.30): é o produto que a pessoa reconhece, e a fotografia dele já traz os
+ * filhos. Filho que não existe: grava como antes (não afeta linha) e não há
+ * produto onde registrar.
+ */
+async function gravarFilhoComHistorico(
+  sessao: Sessao,
+  tabela: "licenciamentos" | "reexibicoes",
+  id: string,
+  comando: string,
+  params: unknown[],
+): Promise<void> {
+  const dono = await queryOne<{ produtoId: string }>(
+    `SELECT produto_id AS produtoId FROM ${tabela} WHERE id = @p0`,
+    [id],
+  );
+  if (!dono) {
+    await execute(comando, params);
+    return;
+  }
+  await comHistorico(historicoDoProduto(sessao, dono.produtoId), (executor) =>
+    executor.execute(comando, params),
+  );
+}
+
 export const updateProdutoFields = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string(), patch: produtoFieldsSchema }))
   .handler(async ({ data }) => {
-    await exigirPermissao("produtos.alterar");
+    const sessao = await exigirPermissao("produtos.alterar");
     const cols: string[] = [];
     const vals: unknown[] = [];
     for (const [campo, valor] of Object.entries(data.patch)) {
@@ -605,7 +649,11 @@ export const updateProdutoFields = createServerFn({ method: "POST" })
           : `${coluna} = @p${i + 1}`,
       )
       .join(", ");
-    await execute(`UPDATE produtos SET ${assignments} WHERE id = @p0`, [data.id, ...vals]);
+    // Gravação e histórico na mesma transação (1.4.30); o recálculo fica fora.
+    // Origem padrão ("tela"): serve à grade E ao ativar/inativar da lista.
+    await comHistorico(historicoDoProduto(sessao, data.id), (executor) =>
+      executor.execute(`UPDATE produtos SET ${assignments} WHERE id = @p0`, [data.id, ...vals]),
+    );
     // Insumo do RF007: os conexos que dependem deste registro precisam ter as
     // colunas `calc_*` regravadas, senão a grade mostra o valor de antes.
     const { recalcularConexos } = await import("@/lib/conexos/recalculo");
@@ -615,7 +663,7 @@ export const updateProdutoFields = createServerFn({ method: "POST" })
 export const updateLicenciamentoFields = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string(), patch: licenciamentoSchema.partial() }))
   .handler(async ({ data }) => {
-    await exigirPermissao("produtos.alterar");
+    const sessao = await exigirPermissao("produtos.alterar");
     const allowed = ["contratoId", "orcamentoId", "ordem", "dataBase", "observacoes"] as const;
     const patch = data.patch as Record<string, unknown>;
     const cols: string[] = [];
@@ -628,7 +676,13 @@ export const updateLicenciamentoFields = createServerFn({ method: "POST" })
     }
     if (cols.length === 0) return;
     const assignments = cols.map((coluna, i) => `${coluna} = @p${i + 1}`).join(", ");
-    await execute(`UPDATE licenciamentos SET ${assignments} WHERE id = @p0`, [data.id, ...vals]);
+    await gravarFilhoComHistorico(
+      sessao,
+      "licenciamentos",
+      data.id,
+      `UPDATE licenciamentos SET ${assignments} WHERE id = @p0`,
+      [data.id, ...vals],
+    );
     // Insumo do RF007: os conexos que dependem deste registro precisam ter as
     // colunas `calc_*` regravadas, senão a grade mostra o valor de antes.
     const { recalcularConexos } = await import("@/lib/conexos/recalculo");
@@ -638,7 +692,7 @@ export const updateLicenciamentoFields = createServerFn({ method: "POST" })
 export const updateReexibicaoFields = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string(), patch: reexibicaoSchema.partial() }))
   .handler(async ({ data }) => {
-    await exigirPermissao("produtos.alterar");
+    const sessao = await exigirPermissao("produtos.alterar");
     const allowed = [
       "data",
       "orcamentoId",
@@ -659,7 +713,13 @@ export const updateReexibicaoFields = createServerFn({ method: "POST" })
     }
     if (cols.length === 0) return;
     const assignments = cols.map((coluna, i) => `${coluna} = @p${i + 1}`).join(", ");
-    await execute(`UPDATE reexibicoes SET ${assignments} WHERE id = @p0`, [data.id, ...vals]);
+    await gravarFilhoComHistorico(
+      sessao,
+      "reexibicoes",
+      data.id,
+      `UPDATE reexibicoes SET ${assignments} WHERE id = @p0`,
+      [data.id, ...vals],
+    );
     // Insumo do RF007: os conexos que dependem deste registro precisam ter as
     // colunas `calc_*` regravadas, senão a grade mostra o valor de antes.
     const { recalcularConexos } = await import("@/lib/conexos/recalculo");
@@ -755,7 +815,7 @@ const REEX_BULK: BulkColumn[] = [
 export const bulkInsertProdutos = createServerFn({ method: "POST" })
   .validator(z.array(produtoSchema))
   .handler(async ({ data }) => {
-    await exigirPermissao("conexos.importar");
+    const sessao = await exigirPermissao("conexos.importar");
     if (data.length === 0) return;
 
     // 1) Produtos (FK de elenco/licenciamentos/reexibições) — bulk copy TDS.
@@ -830,5 +890,21 @@ export const bulkInsertProdutos = createServerFn({ method: "POST" })
           reexibicao.observacoes ?? null,
         ]),
       ),
+    );
+
+    // Histórico (1.4.30) DEPOIS do bulk copy, e não junto: `bulkInsertRows`
+    // roda no pool, fora de transação nossa (o executor da transação não dá
+    // acesso ao `Request` que o bulk aceitaria). Se o registro falhar aqui, os
+    // produtos já entraram — mas a importação inteira acusa o erro.
+    const fotos = await fotografiasDeProdutos(
+      executorDireto,
+      data.map((produto) => produto.id),
+    );
+    await registrarInclusoes(
+      executorDireto,
+      sessao,
+      "produtos",
+      [...fotos].map(([id, foto]) => ({ id, foto })),
+      "importacao",
     );
   });

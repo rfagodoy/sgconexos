@@ -13,16 +13,22 @@ import {
   rotaPublica,
   sessaoAtual,
   ErroHttp,
+  type Sessao,
 } from "@/lib/auth/sessao";
 import {
   bloqueioEmMinutos,
   bloqueiosDosLogins,
-  desbloquearLogin,
   limparBloqueiosExpirados,
   limparFalhasLogin,
   registrarFalhaLogin,
 } from "@/lib/auth/bloqueio-login";
 import { avisar } from "@/lib/aviso";
+import {
+  comHistorico,
+  fotografar,
+  type Executor as ExecutorHistorico,
+  type OpcoesHistorico,
+} from "@/lib/historico/registrar";
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
 
@@ -322,7 +328,22 @@ export const unlockUserAction = createServerFn({ method: "POST" })
       [data.id],
     );
     if (!alvo) throw new ErroHttp(404, "Usuário não encontrado.");
-    await desbloquearLogin(alvo.login, sessao.login);
+    // Mesmo UPDATE de `desbloquearLogin`, mas pelo executor da transação
+    // (1.4.30): o desbloqueio e o seu histórico (falhas e bloqueio zerados)
+    // gravam juntos. Sem bloqueio gravado, nada muda e nada vai ao histórico.
+    await comHistorico(historicoUsuario(sessao, data.id), (executor) =>
+      executor.execute(
+        `UPDATE login_bloqueios
+            SET falhas = 0,
+                primeira_em = SYSDATETIMEOFFSET(),
+                ultima_em = SYSDATETIMEOFFSET(),
+                bloqueado_ate = NULL,
+                desbloqueado_em = SYSDATETIMEOFFSET(),
+                desbloqueado_por = @p1
+          WHERE login = @p0`,
+        [alvo.login, sessao.login],
+      ),
+    );
     return { ok: true };
   });
 
@@ -347,6 +368,36 @@ function exigirMotivo(motivo: string | undefined, ativo: boolean): string {
 }
 
 type Executor = { execute: (text: string, params?: readonly unknown[]) => Promise<number> };
+
+/**
+ * Histórico de alterações (1.4.30): o usuário como fica gravado, mais o motivo
+ * da última troca de status e o bloqueio por tentativas. Com o motivo junto, a
+ * inativação aparece no histórico com o porquê, não só "ativo: sim → não".
+ * `password_hash` entra mascarado como "(sigiloso)" (ver `diferencas.ts`).
+ */
+async function fotografiaUsuario(executor: ExecutorHistorico, id: string) {
+  const usuario = await fotografar(executor, "managed_users", id);
+  if (!usuario) return null;
+  const [status] = await executor.query<{ motivo: string }>(
+    `SELECT TOP (1) motivo FROM usuarios_historico_status
+      WHERE usuario_id = @p0 ORDER BY feito_em DESC, id DESC`,
+    [id],
+  );
+  const [bloqueio] = await executor.query<{ falhas: number; bloqueadoAte: Date | null }>(
+    `SELECT falhas, bloqueado_ate AS bloqueadoAte FROM login_bloqueios WHERE login = @p0`,
+    [usuario.login],
+  );
+  return {
+    ...usuario,
+    motivo_status: status?.motivo ?? null,
+    falhas_login: bloqueio?.falhas ?? 0,
+    bloqueado_ate: bloqueio?.bloqueadoAte ?? null,
+  };
+}
+
+function historicoUsuario(autor: Sessao | null, id: string): OpcoesHistorico {
+  return { autor, cadastro: "usuarios", registroId: id, fotografia: fotografiaUsuario };
+}
 
 async function registrarTrocaDeStatus(
   tx: Executor,
@@ -416,7 +467,7 @@ export const createUserAction = createServerFn({ method: "POST" })
   .validator(createUserSchema)
   .handler(async ({ data }): Promise<ManagedUser> => {
     const sessao = await exigirPermissao("administracao.acessar");
-    const { queryOne, withTransaction } = await import("@/db/client");
+    const { queryOne } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
     const { nanoid } = await import("nanoid");
     // Nascer inativo também é uma inativação, e entra no histórico com o motivo.
@@ -431,7 +482,8 @@ export const createUserAction = createServerFn({ method: "POST" })
     const hash = await bcrypt.hash(data.password, 12);
     const now = new Date();
     const id = nanoid();
-    await withTransaction(async (tx) => {
+    // Inclusão, motivo e histórico de alterações (1.4.30) na mesma transação.
+    await comHistorico(historicoUsuario(sessao, id), async (tx) => {
       await tx.execute(
         `INSERT INTO managed_users
            (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
@@ -483,7 +535,7 @@ export const updateUserAction = createServerFn({ method: "POST" })
   .validator(updateUserSchema)
   .handler(async ({ data }): Promise<ManagedUser> => {
     const sessao = await exigirPermissao("administracao.acessar");
-    const { query, queryOne, withTransaction } = await import("@/db/client");
+    const { query, queryOne } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
 
     const atual = await queryOne<{ active: boolean }>(
@@ -532,8 +584,9 @@ export const updateUserAction = createServerFn({ method: "POST" })
     }
 
     // O UPDATE e o histórico vão juntos: status trocado sem o motivo gravado
-    // seria exatamente o que a exigência existe para impedir.
-    await withTransaction(async (tx) => {
+    // seria exatamente o que a exigência existe para impedir. O histórico de
+    // alterações (1.4.30) vai na mesma transação, com o motivo junto.
+    await comHistorico(historicoUsuario(sessao, data.id), async (tx) => {
       await tx.execute(`UPDATE managed_users SET ${cols.join(", ")} WHERE id = @p0`, params);
       if (motivo) await registrarTrocaDeStatus(tx, data.id, data.active, motivo, sessao);
     });
@@ -597,7 +650,7 @@ export const changePasswordAction = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     // A única operação aberta a quem ainda deve trocar a senha inicial (1.4.21).
     const sessao = await exigirSessao({ aceitaTrocaDeSenhaPendente: true });
-    const { execute, queryOne } = await import("@/db/client");
+    const { queryOne } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
     const atual = await queryOne<{ password_hash: string | null }>(
       `SELECT password_hash FROM managed_users WHERE id = @p0`,
@@ -616,11 +669,15 @@ export const changePasswordAction = createServerFn({ method: "POST" })
     if (hashAtual && (await bcrypt.compare(data.newPassword, hashAtual)))
       throw new ErroHttp(400, "A nova senha precisa ser diferente da atual.");
     const hash = await bcrypt.hash(data.newPassword, 12);
-    await execute(
-      `UPDATE managed_users
-          SET password_hash = @p1, must_change_password = @p2, updated_at = @p3
-        WHERE id = @p0`,
-      [sessao.userId, hash, false, new Date()],
+    // A troca entra no histórico (1.4.30) só como "Senha: (sigiloso)": nem a
+    // senha nem o hash vão para lá (ver `diferencas.ts`).
+    await comHistorico(historicoUsuario(sessao, sessao.userId), (executor) =>
+      executor.execute(
+        `UPDATE managed_users
+            SET password_hash = @p1, must_change_password = @p2, updated_at = @p3
+          WHERE id = @p0`,
+        [sessao.userId, hash, false, new Date()],
+      ),
     );
     // Trocar a senha invalida TODAS as sessões do usuário (o caso típico é "trocei
     // por suspeita de acesso indevido") e recria a atual — quem trocou continua

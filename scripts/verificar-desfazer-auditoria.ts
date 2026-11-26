@@ -10,7 +10,10 @@
  *   2. desfazer apaga o que a carga CRIOU (conexos, obras, pessoas, contratos);
  *   3. desfazer RESTAURA o valor anterior do que a carga alterou;
  *   4. o log NÃO some — recebe `desfeito_em`, e é isso que barra o 2º desfazer;
- *   5. sem rastro (staging limpo) a operação é recusada, não executada pela metade.
+ *   5. sem rastro (staging limpo) a operação é recusada, não executada pela metade;
+ *   6. (1.4.30) desfazer volta os dados que a carga escreveu numa pessoa que JÁ
+ *      existia, e apaga os tipos de solicitação e as situações de pagamento
+ *      que a carga criou — menos o que outro registro passou a usar.
  *
  * Cria dados com o prefixo ZZTEST- e os remove no fim.
  */
@@ -38,6 +41,12 @@ const ARQUIVO = join(tmpdir(), "zztest-desfazer.xlsx");
 /** Conexo que já existe e que a carga vai ALTERAR — o desfazer tem de restaurá-lo. */
 const ID_EXISTENTE = "990050001";
 const PAPEL_ANTES = "papel ORIGINAL";
+/** Pessoa que já existe e que a carga COMPLETA (e-mail) — o desfazer tem de voltar. */
+const PESSOA_EXISTENTE = `${PREFIXO}-pes`;
+const EMAIL_ANTES = "antes@exemplo.com";
+const EMAIL_CARGA = "depois@exemplo.com";
+/** Conexo de fora da carga que passa a usar um lookup que ela criou. */
+const ID_DE_FORA = "990069999";
 
 let falhas = 0;
 const diga = (passou: boolean, texto: string, detalhe = "") => {
@@ -53,6 +62,9 @@ const COLUNAS: ExportCol[] = [
   ["funcao", "Função"],
   ["origemDespesa", "Origem da Despesa"],
   ["papel", "Papel"],
+  ["participanteEmail", "E-mail do participante"],
+  ["tipoSolicitacao", "Tipo de solicitação"],
+  ["situacao", "Situação do pagamento"],
 ].map(([id, header]) => ({ id, header, getValue: () => "", type: "text", editable: true }));
 
 const conta = async (sql: string, params: unknown[] = []) =>
@@ -63,8 +75,8 @@ async function limpar() {
     `delete from conexos
       where produto_id like '${PREFIXO}%'
          or pessoa_id in (select id from pessoas where nome like '${PREFIXO}%')
-         or id = @p0`,
-    [ID_EXISTENTE],
+         or id in (@p0, @p1)`,
+    [ID_EXISTENTE, ID_DE_FORA],
   );
   await execute(
     `delete from elenco_items where produto_id like '${PREFIXO}%'
@@ -75,6 +87,8 @@ async function limpar() {
   }
   await execute(`delete from produtos where id like '${PREFIXO}%' or titulo like '${PREFIXO}%'`);
   await execute(`delete from pessoas where nome like '${PREFIXO}%'`);
+  await execute(`delete from tipos_solicitacao where nome like '${PREFIXO}%'`);
+  await execute(`delete from situacoes_pagamento where nome like '${PREFIXO}%'`);
   await execute(`delete from conexos_audit where id = @p0`, [AUDIT_ID]);
   for (const tabela of [
     "conexos_import_linhas",
@@ -114,6 +128,13 @@ async function main() {
     `insert into conexos (id, produto_id, origem, papel) values (@p0, @p1, 'VENDA', @p2)`,
     [ID_EXISTENTE, `${PREFIXO}-prod`, PAPEL_ANTES],
   );
+  await execute(
+    `insert into pessoas (id, tipo_cadastro, nome, codigo_sap, email, telefones_celular,
+       telefones_fixo, status, criado_em, atualizado_em)
+     values (@p0, 'PF_BRASILEIRA', @p1, '', @p2, '[]', '[]', 'ATIVO', sysdatetimeoffset(),
+       sysdatetimeoffset())`,
+    [PESSOA_EXISTENTE, `${PREFIXO} Existente`, EMAIL_ANTES],
+  );
   const antes = {
     conexos: await conta(`select count(*) as n from conexos`),
     produtos: await conta(`select count(*) as n from produtos`),
@@ -132,6 +153,30 @@ async function main() {
       "Roteirista",
       "Venda",
       "papel ALTERADO",
+    ],
+    [
+      "",
+      `${PREFIXO} Obra Nova`,
+      "Novela",
+      `${PREFIXO} Existente`,
+      "Roteirista",
+      "Venda",
+      "novo 3",
+      EMAIL_CARGA,
+      `${PREFIXO} Tipo A`,
+      `${PREFIXO} Situação A`,
+    ],
+    [
+      "",
+      `${PREFIXO} Obra Nova`,
+      "Novela",
+      `${PREFIXO} Fulano`,
+      "Roteirista",
+      "Venda",
+      "novo 4",
+      "",
+      `${PREFIXO} Tipo B`,
+      "",
     ],
   ]);
   await execute(`insert into conexos_import (id) values (@p0)`, [IMPORT_ID]);
@@ -172,6 +217,31 @@ async function main() {
     String(alterado?.papel),
   );
 
+  const emailNaCarga = await queryOne<{ email: string }>(
+    `select email from pessoas where id = @p0`,
+    [PESSOA_EXISTENTE],
+  );
+  diga(
+    emailNaCarga?.email === EMAIL_CARGA,
+    "a carga completou a pessoa que já existia",
+    String(emailNaCarga?.email),
+  );
+  const lookupsCriados = await conta(
+    `select (select count(*) from tipos_solicitacao where nome like '${PREFIXO}%')
+          + (select count(*) from situacoes_pagamento where nome like '${PREFIXO}%') as n`,
+  );
+  diga(
+    lookupsCriados === 3,
+    "a carga criou 2 tipos de solicitação e 1 situação",
+    String(lookupsCriados),
+  );
+  // Depois da carga, um conexo de FORA dela passa a usar o "Tipo B".
+  await execute(
+    `insert into conexos (id, produto_id, origem, papel, tipo_solicitacao_id)
+     select @p0, @p1, 'VENDA', 'de fora', id from tipos_solicitacao where nome = @p2`,
+    [ID_DE_FORA, `${PREFIXO}-prod`, `${PREFIXO} Tipo B`],
+  );
+
   // ── O vínculo que o botão usa ──────────────────────────────────────────────
   const log = await queryOne<{ import_id: string | null }>(
     `select import_id from conexos_audit where id = @p0`,
@@ -196,7 +266,8 @@ async function main() {
     pessoas: await conta(`select count(*) as n from pessoas`),
   };
   diga(
-    depois.conexos === antes.conexos,
+    // +1: o conexo de fora da carga, que fica (e segura o "Tipo B").
+    depois.conexos === antes.conexos + 1,
     "os conexos criados foram removidos",
     `antes=${antes.conexos} depois=${depois.conexos}`,
   );
@@ -223,6 +294,25 @@ async function main() {
     resultado.camposRestaurados > 0,
     "o desfazer relatou os campos restaurados",
     String(resultado.camposRestaurados),
+  );
+
+  const emailDepois = await queryOne<{ email: string }>(
+    `select email from pessoas where id = @p0`,
+    [PESSOA_EXISTENTE],
+  );
+  diga(
+    emailDepois?.email === EMAIL_ANTES,
+    "o dado que a carga escreveu na pessoa existente voltou",
+    String(emailDepois?.email),
+  );
+  const tiposQueFicaram = await query<{ nome: string }>(
+    `select nome from tipos_solicitacao where nome like '${PREFIXO}%'
+     union all select nome from situacoes_pagamento where nome like '${PREFIXO}%'`,
+  );
+  diga(
+    tiposQueFicaram.length === 1 && tiposQueFicaram[0].nome === `${PREFIXO} Tipo B`,
+    "os lookups criados saíram, menos o que um conexo de fora passou a usar",
+    JSON.stringify(tiposQueFicaram),
   );
 
   // ── O log sobrevive e barra o segundo desfazer ─────────────────────────────

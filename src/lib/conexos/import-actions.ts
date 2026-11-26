@@ -462,7 +462,10 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
     if (conflito) return { ...vazio, ok: false, recusa: conflito };
 
     const importId = log.import_id;
-    const resultado = await seNinguemDesfaz(importId, () => desfazerImportacaoCompleta(importId));
+    // Quem clicou vai para o histórico de cadastros (1.4.30).
+    const resultado = await seNinguemDesfaz(importId, () =>
+      desfazerImportacaoCompleta(importId, sessao),
+    );
     if (!resultado) return jaDesfazendo;
     await execute(
       `update conexos_audit

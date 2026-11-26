@@ -359,6 +359,12 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
                   label: "Gerenciar configurações",
                   description: "Configurar servidor de e-mail e parâmetros do sistema",
                 },
+                {
+                  perm: "administracao.historico" as const,
+                  label: "Consultar histórico",
+                  description:
+                    "Ver quem incluiu, alterou ou excluiu cada cadastro, com os valores antes e depois",
+                },
               ].map((item) => (
                 <div
                   key={item.perm}

@@ -1,14 +1,7 @@
 import { atribuirDecimal, paramDecimal } from "@/lib/decimal-sql";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import {
-  query,
-  queryOne,
-  execute,
-  withTransaction,
-  bulkInsertRows,
-  type BulkColumn,
-} from "@/db/client";
+import { query, queryOne, bulkInsertRows, type BulkColumn } from "@/db/client";
 import {
   TIPO_CONTRATO_LABEL,
   type Contrato,
@@ -19,6 +12,8 @@ import {
   type StatusContrato,
 } from "./types";
 import { exigirPermissao, exigirInclusaoOuAlteracao } from "@/lib/auth/sessao";
+import { comHistorico, executorDireto, registrarVarias } from "@/lib/historico/registrar";
+import { descricaoContrato, fotografiasDeContratos, historicoDoContrato } from "./historico";
 import { consultaPaginaSchema, type PaginaCadastro } from "@/lib/cadastros/pagina";
 import {
   consultarPagina,
@@ -619,7 +614,7 @@ export const contratosByIds = createServerFn({ method: "POST" })
 export const updateContratoFields = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string().min(1), patch: z.record(z.string(), z.unknown()) }))
   .handler(async ({ data }) => {
-    await exigirPermissao("contratos.alterar");
+    const sessao = await exigirPermissao("contratos.alterar");
     const sets: string[] = [];
     const params: unknown[] = [data.id];
     const colunas: string[] = [];
@@ -640,7 +635,12 @@ export const updateContratoFields = createServerFn({ method: "POST" })
     if (!sets.length) return { ok: true, campos: 0 };
     params.push(new Date());
     sets.push(`atualizado_em = @p${params.length - 1}`);
-    await execute(`UPDATE contratos SET ${sets.join(", ")} WHERE id = @p0`, params);
+    // Gravação e histórico na mesma transação (1.4.30); o recálculo fica fora.
+    // Origem padrão ("tela"): esta função serve à grade E ao ativar/inativar da
+    // lista de contratos, e o pedido não diz de qual veio.
+    await comHistorico(historicoDoContrato(sessao, data.id), (executor) =>
+      executor.execute(`UPDATE contratos SET ${sets.join(", ")} WHERE id = @p0`, params),
+    );
     // Só quando o campo entra no cálculo: trocar a vigência ou o status não
     // custa um recálculo de todos os conexos do contrato.
     const { COLUNAS_DE_CONTRATO_NO_CALCULO } = await import("@/lib/conexos/insumos-rf007");
@@ -672,9 +672,16 @@ const FINANCEIRO_SET = [
 export const upsertContrato = createServerFn({ method: "POST" })
   .validator(contratoSchema)
   .handler(async ({ data }) => {
-    await exigirInclusaoOuAlteracao("contratos", data.id, "contratos.incluir", "contratos.alterar");
+    const { sessao } = await exigirInclusaoOuAlteracao(
+      "contratos",
+      data.id,
+      "contratos.incluir",
+      "contratos.alterar",
+    );
     const valores = contratoParams(data);
-    await withTransaction(async (tx) => {
+    // A mesma transação de sempre, agora com o histórico (1.4.30): contrato e
+    // partes fotografados antes e depois, para a troca de partes aparecer.
+    await comHistorico(historicoDoContrato(sessao, data.id), async (tx) => {
       // Upsert por id: atualiza colunas mutáveis (preserva criado_em); se nenhuma
       // linha foi afetada, insere.
       await tx.execute(
@@ -730,16 +737,19 @@ export const upsertContrato = createServerFn({ method: "POST" })
 export const deleteContratoById = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
-    await exigirPermissao("contratos.excluir");
-    // contrato_partes tem ON DELETE CASCADE → os filhos somem junto.
-    await execute(`DELETE FROM contratos WHERE id = @p0`, [data.id]);
+    const sessao = await exigirPermissao("contratos.excluir");
+    // contrato_partes tem ON DELETE CASCADE → os filhos somem junto. O "antes"
+    // do histórico já traz as partes, então a exclusão registra quem eram.
+    await comHistorico(historicoDoContrato(sessao, data.id), (executor) =>
+      executor.execute(`DELETE FROM contratos WHERE id = @p0`, [data.id]),
+    );
   });
 
 /** Inserção em massa (importação). Ignora conflitos de id (registros novos). */
 export const bulkInsertContratos = createServerFn({ method: "POST" })
   .validator(z.array(contratoSchema))
   .handler(async ({ data }) => {
-    await exigirPermissao("conexos.importar");
+    const sessao = await exigirPermissao("conexos.importar");
     if (data.length === 0) return;
     const contratoRows = data.map(contratoParams);
     await bulkInsertRows("contratos", CONTRATO_BULK, contratoRows);
@@ -751,4 +761,25 @@ export const bulkInsertContratos = createServerFn({ method: "POST" })
       ),
     );
     await bulkInsertRows("contrato_partes", PARTE_BULK, parteRows);
+
+    // Histórico (1.4.30) DEPOIS do bulk copy, e não junto: `bulkInsertRows`
+    // roda no pool, fora de transação nossa (o executor da transação não dá
+    // acesso ao `Request` que o bulk aceitaria). Se o registro falhar aqui, os
+    // contratos já entraram — mas a importação inteira acusa o erro.
+    const fotos = await fotografiasDeContratos(
+      executorDireto,
+      data.map((contrato) => contrato.id),
+    );
+    await registrarVarias(
+      executorDireto,
+      [...fotos].map(([id, foto]) => ({
+        autor: sessao,
+        cadastro: "contratos" as const,
+        registroId: id,
+        antes: null,
+        depois: foto,
+        descricao: descricaoContrato(foto),
+        origem: "importacao",
+      })),
+    );
   });

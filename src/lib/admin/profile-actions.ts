@@ -4,6 +4,13 @@ import type { AccessProfile } from "./types";
 import type { Permissao } from "@/lib/auth/permission-types";
 import { exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
 import { avisar } from "@/lib/aviso";
+import {
+  comHistorico,
+  fotografar,
+  type Executor,
+  type OpcoesHistorico,
+} from "@/lib/historico/registrar";
+import type { Sessao } from "@/lib/auth/sessao";
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
 
@@ -27,6 +34,28 @@ function toProfile(linha: ProfileRow): AccessProfile {
     createdAt: linha.createdAt.toISOString(),
     updatedAt: linha.updatedAt.toISOString(),
   };
+}
+
+/**
+ * Histórico de alterações (1.4.30). `permissions` é gravado como texto JSON na
+ * ordem em que a tela mandou: na fotografia vira lista ORDENADA, para que
+ * reordenar não pareça alteração e o antes/depois se leia lado a lado.
+ */
+async function fotografiaPerfil(executor: Executor, id: string) {
+  const perfil = await fotografar(executor, "access_profiles", id);
+  if (!perfil) return null;
+  let permissoes: unknown = perfil.permissions;
+  try {
+    const lidas: unknown = JSON.parse(String(perfil.permissions ?? "[]"));
+    if (Array.isArray(lidas)) permissoes = lidas.map(String).sort();
+  } catch {
+    // Texto que não é JSON fica como está: o histórico mostra o que havia.
+  }
+  return { ...perfil, permissions: permissoes };
+}
+
+function historicoPerfil(autor: Sessao, id: string): OpcoesHistorico {
+  return { autor, cadastro: "perfis", registroId: id, fotografia: fotografiaPerfil };
 }
 
 // ─── Server functions ─────────────────────────────────────────────────────────
@@ -57,15 +86,16 @@ const profileSchema = z.object({
 export const createProfileAction = createServerFn({ method: "POST" })
   .validator(profileSchema)
   .handler(async ({ data }): Promise<AccessProfile> => {
-    await exigirPermissao("administracao.acessar");
-    const { execute } = await import("@/db/client");
+    const sessao = await exigirPermissao("administracao.acessar");
     const { nanoid } = await import("nanoid");
     const now = new Date();
     const id = nanoid();
-    await execute(
-      `INSERT INTO access_profiles (id, name, description, permissions, is_system, created_at, updated_at)
-       VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6)`,
-      [id, data.name, data.description, JSON.stringify(data.permissions), false, now, now],
+    await comHistorico(historicoPerfil(sessao, id), (executor) =>
+      executor.execute(
+        `INSERT INTO access_profiles (id, name, description, permissions, is_system, created_at, updated_at)
+         VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6)`,
+        [id, data.name, data.description, JSON.stringify(data.permissions), false, now, now],
+      ),
     );
     return {
       id,
@@ -81,14 +111,16 @@ export const createProfileAction = createServerFn({ method: "POST" })
 export const updateProfileAction = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string(), ...profileSchema.shape }))
   .handler(async ({ data }): Promise<AccessProfile> => {
-    await exigirPermissao("administracao.acessar");
-    const { query, execute } = await import("@/db/client");
+    const sessao = await exigirPermissao("administracao.acessar");
+    const { query } = await import("@/db/client");
     const now = new Date();
-    await execute(
-      `UPDATE access_profiles
-          SET name = @p1, description = @p2, permissions = @p3, updated_at = @p4
-        WHERE id = @p0`,
-      [data.id, data.name, data.description, JSON.stringify(data.permissions), now],
+    await comHistorico(historicoPerfil(sessao, data.id), (executor) =>
+      executor.execute(
+        `UPDATE access_profiles
+            SET name = @p1, description = @p2, permissions = @p3, updated_at = @p4
+          WHERE id = @p0`,
+        [data.id, data.name, data.description, JSON.stringify(data.permissions), now],
+      ),
     );
     const rows = await query<ProfileRow>(
       `SELECT id, name, description, permissions,
@@ -118,8 +150,8 @@ export const updateProfileAction = createServerFn({ method: "POST" })
 export const deleteProfileAction = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string() }))
   .handler(async ({ data }) => {
-    await exigirPermissao("administracao.acessar");
-    const { queryOne, execute } = await import("@/db/client");
+    const sessao = await exigirPermissao("administracao.acessar");
+    const { queryOne } = await import("@/db/client");
     // Bloqueia a exclusão de um perfil em uso (a FK do banco rejeitaria de
     // qualquer forma; aqui devolvemos uma mensagem clara antes de tentar).
     const inUse = await queryOne<{ n: number }>(
@@ -132,6 +164,8 @@ export const deleteProfileAction = createServerFn({ method: "POST" })
         `Não é possível excluir: há ${inUse!.n} usuário(s) usando este perfil.`,
       );
     }
-    await execute(`DELETE FROM access_profiles WHERE id = @p0`, [data.id]);
+    await comHistorico(historicoPerfil(sessao, data.id), (executor) =>
+      executor.execute(`DELETE FROM access_profiles WHERE id = @p0`, [data.id]),
+    );
     return { ok: true };
   });

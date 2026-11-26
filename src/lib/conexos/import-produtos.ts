@@ -26,6 +26,15 @@ import {
 } from "./import-cadastros";
 import { varianteDaLinha, type Campos, type Variante } from "./import-variantes";
 import { novoId } from "./import-apply";
+import { executorDireto, registrarVarias } from "@/lib/historico/registrar";
+import type { Fotografia } from "@/lib/historico/diferencas";
+import { fotografiasDeProdutos } from "@/lib/produtos/historico";
+import {
+  autorDaCarga,
+  descricaoDeProduto,
+  ORIGEM_IMPORTACAO,
+  registrarInclusoesDaCarga,
+} from "./import-historico";
 import { origemBaseDeRotulo } from "./import-xlsx";
 
 const COLS_PRODUTO: BulkColumn[] = [
@@ -83,6 +92,61 @@ export interface ResultadoProdutos {
   licenciamentos: number;
   reexibicoes: number;
   linhasComProduto: number;
+}
+
+/**
+ * Histórico dos produtos da carga (1.4.30), na MESMA fotografia da tela e da
+ * grade (`fotografiasDeProdutos`: a linha mais licenciamentos e reexibições
+ * com os nomes resolvidos; o elenco só pela QUANTIDADE, ver `ModoElenco`):
+ *
+ * - obra NOVA → uma inclusão, lida de volta depois de a obra e os filhos
+ *   entrarem;
+ * - obra que JÁ existia e ganhou licenciamento ou reexibição → uma alteração:
+ *   `antes` lido antes do bulk copy dos filhos, `depois` lido depois.
+ *
+ * A leitura é por blocos de 1.000 ids (OPENJSON), nunca registro a registro.
+ */
+async function fotosAntesDasObrasExistentes(
+  produtosNovos: Set<string>,
+  lics: unknown[][],
+  reexs: unknown[][],
+): Promise<Map<string, Fotografia>> {
+  // Coluna 1 é o `produto_id` em COLS_LIC e COLS_REEX.
+  const tocadas = [...new Set([...lics, ...reexs].map((linha) => String(linha[1])))].filter(
+    (id) => !produtosNovos.has(id),
+  );
+  return fotografiasDeProdutos(executorDireto, tocadas, "contagem");
+}
+
+async function registrarHistoricoDeProdutos(
+  importId: string,
+  novosIds: string[],
+  existentesAntes: Map<string, Fotografia>,
+): Promise<void> {
+  if (!novosIds.length && !existentesAntes.size) return;
+  const autor = await autorDaCarga(importId);
+  const novos = await fotografiasDeProdutos(executorDireto, novosIds, "contagem");
+  await registrarInclusoesDaCarga(
+    autor,
+    "produtos",
+    [...novos].map(([id, foto]) => ({ id, foto, descricao: descricaoDeProduto(foto) })),
+  );
+  const depois = await fotografiasDeProdutos(
+    executorDireto,
+    [...existentesAntes.keys()],
+    "contagem",
+  );
+  await registrarVarias(
+    executorDireto,
+    [...existentesAntes].map(([id, antes]) => ({
+      autor,
+      cadastro: "produtos" as const,
+      registroId: id,
+      antes,
+      depois: depois.get(id) ?? null,
+      origem: ORIGEM_IMPORTACAO,
+    })),
+  );
 }
 
 export async function aplicarProdutos(importId: string): Promise<ResultadoProdutos> {
@@ -388,12 +452,17 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
     }
   }
 
+  // "Antes" das obras já cadastradas que vão ganhar licenciamento/reexibição.
+  const existentesAntes = await fotosAntesDasObrasExistentes(produtosNovos, lics, reexs);
   for (let i = 0; i < elenco.length; i += 20_000)
     await bulkInsertRows("elenco_items", COLS_ELENCO, elenco.slice(i, i + 20_000));
   for (let i = 0; i < lics.length; i += 20_000)
     await bulkInsertRows("licenciamentos", COLS_LIC, lics.slice(i, i + 20_000));
   for (let i = 0; i < reexs.length; i += 20_000)
     await bulkInsertRows("reexibicoes", COLS_REEX, reexs.slice(i, i + 20_000));
+
+  // Histórico (1.4.30), depois de a obra e os filhos estarem gravados.
+  await registrarHistoricoDeProdutos(importId, [...produtosNovos], existentesAntes);
 
   await gravarMapa(importId, "elencoPorLinha", elencoPorLinha);
   await gravarMapa(importId, "licPorLinha", licPorLinha);

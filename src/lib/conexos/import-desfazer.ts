@@ -27,6 +27,18 @@ import { execute, query, queryOne } from "@/db/client";
 import { identificadorSql } from "@/db/identificador";
 import { desfazerAtualizacoes } from "./import-atualizacao";
 import { recalcularConexos } from "./recalculo";
+import type { CadastroHistorico } from "@/lib/historico/cadastros";
+import type { Fotografia } from "@/lib/historico/diferencas";
+import { executorDireto, registrarVarias } from "@/lib/historico/registrar";
+import { fotografiasDeContratos } from "@/lib/contratos/historico";
+import { fotografiasDeProdutos } from "@/lib/produtos/historico";
+import {
+  descricaoDeContrato,
+  descricaoDeProduto,
+  ORIGEM_IMPORTACAO,
+  registrarExclusoesDaCarga,
+  type AutorCarga,
+} from "./import-historico";
 
 export interface ResultadoDesfazer {
   conexos: number;
@@ -39,15 +51,40 @@ export interface ResultadoDesfazer {
   recalculados: number;
 }
 
-/** Tabelas de lookup que a carga pode ter criado, na chave `lookupNovo`. */
-const LOOKUPS = [
-  "funcoes",
-  "tipos_obra",
-  "orcamento",
-  "moedas",
-  "paises",
-  "indices_reajuste",
-] as const;
+/**
+ * Tabelas de lookup que a carga pode ter criado, na chave `lookupNovo`, com
+ * quem as usa (as FKs do banco). Tipos de solicitação, situações de pagamento
+ * e origens de despesa entraram na 1.4.30: a carga os criava desde sempre, e
+ * o desfazer os deixava para trás.
+ *
+ * Um lookup que a carga criou mas que outro registro passou a usar depois
+ * (outra carga, uma edição pela tela) FICA: apagá-lo esbarraria na FK e
+ * interromperia o desfazer no meio.
+ */
+const LOOKUPS: Record<string, Array<[tabela: string, coluna: string]>> = {
+  funcoes: [
+    ["conexos", "funcao_id"],
+    ["elenco_items", "funcao_id"],
+  ],
+  tipos_obra: [["produtos", "tipo_obra_id"]],
+  orcamento: [
+    ["conexos", "orcamento_id"],
+    ["licenciamentos", "orcamento_id"],
+    ["reexibicoes", "orcamento_id"],
+  ],
+  moedas: [["contratos", "moeda_id"]],
+  paises: [
+    ["conexos", "territorio_exibicao_id"],
+    ["contratos", "pais_origem_id"],
+  ],
+  indices_reajuste: [
+    ["conexos", "indice_reajuste_id"],
+    ["contratos", "indice_reajuste_id"],
+  ],
+  tipos_solicitacao: [["conexos", "tipo_solicitacao_id"]],
+  situacoes_pagamento: [["conexos", "situacao_pagamento_id"]],
+  origem_despesa: [["conexos", "origem_despesa_id"]],
+};
 
 /**
  * O rastro de uma carga sobrevive? Sem `conexos_import` não há mapa (a FK é
@@ -175,34 +212,129 @@ export async function apagarStagingDaCarga(importId: string): Promise<void> {
     await apagarEmLotes(tabela, "import_id = @p0", importId);
 }
 
-export async function desfazerImportacaoCompleta(importId: string): Promise<ResultadoDesfazer> {
+export async function desfazerImportacaoCompleta(
+  importId: string,
+  /**
+   * Quem desfaz, para o histórico de cadastros (1.4.30): a sessão de quem
+   * clicou em Desfazer. Omitido (desfazer automático, scripts) = o sistema.
+   */
+  autor: AutorCarga = null,
+): Promise<ResultadoDesfazer> {
   const novos = (tipo: string) =>
     `select valor from conexos_import_mapa where import_id = @p0 and tipo = '${tipo}'`;
-  const apagar = (sql: string) => execute(sql, [importId]);
+  /**
+   * DELETE que devolve as linhas apagadas (`output deleted.*`): é a fotografia
+   * da exclusão no histórico (1.4.30), sem SELECT antes. Só nos cadastros — os
+   * conexos (centenas de milhares) seguem em `apagarEmLotes`, sem histórico.
+   * `tabela` é sempre constante deste arquivo.
+   */
+  const apagarDevolvendo = (tabela: string, cond: string) =>
+    query<Fotografia>(`delete from ${tabela} output deleted.* where ${cond}`, [importId]);
+  const historico = (
+    cadastro: CadastroHistorico,
+    linhas: Fotografia[],
+    descricao?: (foto: Fotografia) => string | null,
+  ) =>
+    registrarExclusoesDaCarga(
+      autor,
+      cadastro,
+      linhas.map((foto) => ({ id: String(foto.id), foto, descricao: descricao?.(foto) })),
+    );
 
   // 1. Atualizações primeiro — ver o cabeçalho. O rastro fica para o passo 3.
-  const rev = await desfazerAtualizacoes(importId, { manterRastro: true });
+  const rev = await desfazerAtualizacoes(importId, { manterRastro: true, autor });
 
   // 2. O que a carga criou, de filho para pai.
   const conexos = await apagarEmLotes("conexos", `id in (${novos("conexoNovo")})`, importId);
+
+  // Produtos na fotografia da tela e da grade (`fotografiasDeProdutos`: a linha
+  // mais licenciamentos e reexibições com nomes; o elenco só pela quantidade,
+  // ver `ModoElenco`), lidos ANTES
+  // de apagar, em blocos de 1.000 ids. Obra que a carga criou → exclusão; obra
+  // que JÁ existia e ganhou licenciamento/reexibição → alteração, com o
+  // `depois` lido de novo depois de apagar.
+  const idsDe = async (tipo: string) =>
+    (await query<{ valor: string }>(novos(tipo), [importId])).map((linha) => linha.valor);
+  const produtosNovos = await idsDe("produtoNovo");
+  const fotosProdutos = await fotografiasDeProdutos(executorDireto, produtosNovos, "contagem");
+  const obrasTocadas = (
+    await query<{ produto_id: string }>(
+      `select produto_id from licenciamentos where id in (${novos("licNovo")})
+       union
+       select produto_id from reexibicoes where id in (${novos("reexNovo")})`,
+      [importId],
+    )
+  )
+    .map((linha) => linha.produto_id)
+    .filter((id) => !fotosProdutos.has(id));
+  const obrasAntes = await fotografiasDeProdutos(executorDireto, obrasTocadas, "contagem");
+
   for (const tabela of ["elenco_items", "licenciamentos", "reexibicoes"]) {
-    await apagar(`delete from ${tabela} where produto_id in (${novos("produtoNovo")})`);
+    await execute(`delete from ${tabela} where produto_id in (${novos("produtoNovo")})`, [
+      importId,
+    ]);
   }
   // Desde a 1.1.6 a carga também registra licenciamento e reexibição em obra
   // que JÁ existia — esses não saem pelo produto, saem pelo próprio mapa.
-  await apagar(`delete from licenciamentos where id in (${novos("licNovo")})`);
-  await apagar(`delete from reexibicoes where id in (${novos("reexNovo")})`);
-  const produtos = await apagar(`delete from produtos where id in (${novos("produtoNovo")})`);
-  await apagar(`delete from contrato_partes where contrato_id in (${novos("contratoNovo")})`);
-  const contratos = await apagar(`delete from contratos where id in (${novos("contratoNovo")})`);
-  const pessoas = await apagar(`delete from pessoas where id in (${novos("pessoaNova")})`);
+  await execute(`delete from licenciamentos where id in (${novos("licNovo")})`, [importId]);
+  await execute(`delete from reexibicoes where id in (${novos("reexNovo")})`, [importId]);
+  const obrasDepois = await fotografiasDeProdutos(executorDireto, obrasTocadas, "contagem");
+  await registrarVarias(
+    executorDireto,
+    [...obrasAntes].map(([id, antes]) => ({
+      autor,
+      cadastro: "produtos" as const,
+      registroId: id,
+      antes,
+      depois: obrasDepois.get(id) ?? null,
+      origem: ORIGEM_IMPORTACAO,
+    })),
+  );
+
+  const produtosApagados = await apagarDevolvendo("produtos", `id in (${novos("produtoNovo")})`);
+  await historico(
+    "produtos",
+    produtosApagados.map((foto) => fotosProdutos.get(String(foto.id)) ?? foto),
+    descricaoDeProduto,
+  );
+  const produtos = produtosApagados.length;
+
+  // O contrato com as partes, na forma do cadastro (`fotografiasDeContratos`),
+  // lido antes de apagar em blocos de 1.000 ids.
+  const idsContratos = await idsDe("contratoNovo");
+  const fotosContratos = await fotografiasDeContratos(executorDireto, idsContratos);
+  await execute(`delete from contrato_partes where contrato_id in (${novos("contratoNovo")})`, [
+    importId,
+  ]);
+  const contratosApagados = await apagarDevolvendo("contratos", `id in (${novos("contratoNovo")})`);
+  await historico(
+    "contratos",
+    contratosApagados.map((foto) => fotosContratos.get(String(foto.id)) ?? foto),
+    descricaoDeContrato,
+  );
+  const contratos = contratosApagados.length;
+
+  const pessoasApagadas = await apagarDevolvendo("pessoas", `id in (${novos("pessoaNova")})`);
+  await historico("pessoas", pessoasApagadas);
+  const pessoas = pessoasApagadas.length;
 
   let lookups = 0;
-  for (const tabela of LOOKUPS) {
-    lookups += await apagar(
-      `delete from ${identificadorSql(tabela)} where id in (select chave from conexos_import_mapa
-         where import_id = @p0 and tipo = 'lookupNovo' and valor = '${tabela}')`,
+  for (const [tabela, usos] of Object.entries(LOOKUPS)) {
+    const tabelaSql = identificadorSql(tabela);
+    const emUso = usos
+      .map(
+        ([filha, coluna]) =>
+          `exists (select 1 from ${identificadorSql(filha)} u where u.${identificadorSql(coluna)} = ${tabelaSql}.id)`,
+      )
+      .join(" or ");
+    const apagados = await apagarDevolvendo(
+      tabelaSql,
+      `id in (select chave from conexos_import_mapa
+               where import_id = @p0 and tipo = 'lookupNovo' and valor = '${tabela}')
+         and not (${emUso})`,
     );
+    await historico(tabela as CadastroHistorico, apagados);
+    lookups += apagados.length;
   }
 
   // O staging sai em lotes, e o cabeçalho por último: a FK em cascata levaria

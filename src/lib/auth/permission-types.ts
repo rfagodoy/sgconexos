@@ -5,6 +5,7 @@ export type Perfil = "ADMINISTRADOR" | "FLUXO_CONTAS" | "DVD" | "CONSULTA";
 export type Permissao =
   | "administracao.acessar"
   | "administracao.configuracoes"
+  | "administracao.historico"
   | "cadastros.pessoas.visualizar"
   | "cadastros.pessoas.incluir"
   | "cadastros.pessoas.alterar"
