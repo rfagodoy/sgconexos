@@ -9,8 +9,16 @@
  *
  * Espelha a semântica do `handleImportConfirm` que rodava na tela.
  */
-import { bulkInsertRows, execute, queryOne, type BulkColumn } from "@/db/client";
+import { bulkInsertRows, query, queryOne, type BulkColumn } from "@/db/client";
 import { identificadorSql } from "@/db/identificador";
+import type { CadastroHistorico } from "@/lib/historico/cadastros";
+import { executorDireto, registrarVarias } from "@/lib/historico/registrar";
+import {
+  autorDaCarga,
+  fotoDaLinha,
+  ORIGEM_IMPORTACAO,
+  registrarInclusoesDaCarga,
+} from "./import-historico";
 import { dadosPessoaDeCelulas } from "./import-xlsx";
 import {
   chavesDePessoa,
@@ -118,13 +126,25 @@ export async function aplicarPessoas(importId: string): Promise<ResultadoPessoas
     ]);
   }
 
+  const autor = await autorDaCarga(importId);
   for (let i = 0; i < novas.length; i += 20_000) {
-    await bulkInsertRows("pessoas", COLS_PESSOA, novas.slice(i, i + 20_000));
+    const bloco = novas.slice(i, i + 20_000);
+    await bulkInsertRows("pessoas", COLS_PESSOA, bloco);
+    // Histórico logo depois do bloco: ver `import-historico.ts`.
+    await registrarInclusoesDaCarga(
+      autor,
+      "pessoas",
+      bloco.map((linha) => ({ id: String(linha[0]), foto: fotoDaLinha(COLS_PESSOA, linha) })),
+    );
   }
 
   // Atualizações: um UPDATE por pessoa que casou e trouxe campo novo. São
   // poucas em relação ao volume (só as pessoas JÁ cadastradas que a planilha
   // completa), então não compensa a complexidade de uma tabela temporária.
+  // O valor anterior sai do próprio UPDATE (`output deleted`), sem SELECT a
+  // mais, para o histórico (1.4.30); campo trazido igual ao do banco não vira
+  // linha de histórico (`registrarVarias` descarta alteração sem diferença).
+  const alteradas: Parameters<typeof registrarVarias>[1] = [];
   for (const patch of patches) {
     const params: unknown[] = [patch.id];
     const sets = patch.campos.map(([col, val]) => {
@@ -133,8 +153,27 @@ export async function aplicarPessoas(importId: string): Promise<ResultadoPessoas
     });
     params.push(agora);
     sets.push(`atualizado_em = @p${params.length - 1}`);
-    await execute(`update pessoas set ${sets.join(", ")} where id = @p0`, params);
+    const [antes] = await query<Record<string, unknown>>(
+      `update pessoas set ${sets.join(", ")}
+         output deleted.nome as __nome, ${patch.campos.map(([col]) => `deleted.${col}`).join(", ")}
+        where id = @p0`,
+      params,
+    );
+    if (!antes) continue;
+    const { __nome: nomeAntes, ...valoresAntes } = antes;
+    alteradas.push({
+      autor,
+      cadastro: "pessoas",
+      registroId: patch.id,
+      antes: valoresAntes,
+      depois: Object.fromEntries(patch.campos),
+      descricao:
+        String(patch.campos.find(([col]) => col === "nome")?.[1] ?? nomeAntes ?? "") || null,
+      origem: ORIGEM_IMPORTACAO,
+    });
+    if (alteradas.length >= 200) await registrarVarias(executorDireto, alteradas.splice(0));
   }
+  await registrarVarias(executorDireto, alteradas);
 
   await gravarMapa(importId, "pessoa", mapa);
   // Registra o que foi CRIADO (e não apenas resolvido). O mapa `pessoa` guarda
@@ -334,6 +373,7 @@ export interface ResultadoLookups {
 export async function aplicarLookups(importId: string): Promise<ResultadoLookups> {
   const agora = new Date();
   const criados: Record<string, number> = {};
+  const autor = await autorDaCarga(importId);
   const considerar = await considerarPorFuncao(importId);
   const funcoesSemConsiderar: string[] = [];
 
@@ -384,7 +424,16 @@ export async function aplicarLookups(importId: string): Promise<ResultadoLookups
 
     if (funcoesSemConsiderar.length) continue; // não grava nada se vai recusar
 
-    if (novos.length) await bulkInsertRows(esp.tabela, COLS_LOOKUP, novos);
+    if (novos.length) {
+      await bulkInsertRows(esp.tabela, COLS_LOOKUP, novos);
+      // Histórico logo depois do bulk: ver `import-historico.ts`. A chave do
+      // cadastro no histórico é o nome da tabela (`CADASTROS_HISTORICO`).
+      await registrarInclusoesDaCarga(
+        autor,
+        esp.tabela as CadastroHistorico,
+        novos.map((linha) => ({ id: String(linha[0]), foto: fotoDaLinha(COLS_LOOKUP, linha) })),
+      );
+    }
     await gravarMapa(importId, esp.tipo, mapa);
     // id → tabela dos lookups CRIADOS, para a importação ser desfazível. O mapa
     // `esp.tipo` inclui os que já existiam e não serve para isso.

@@ -41,6 +41,10 @@ import { customFieldsPatchDeCelulas, tiposDeColunasDeUsuario } from "./import-co
 import { mesmoValorImportado } from "./import-mesmo-valor";
 import { COLS_TROCA } from "./troca-participante-entradas";
 import { sqlParticipantePJ } from "./import-xlsx";
+import { executorDireto, registrarVarias, type Registro } from "@/lib/historico/registrar";
+import type { CadastroHistorico } from "@/lib/historico/cadastros";
+import type { Fotografia } from "@/lib/historico/diferencas";
+import { autorDaCarga, ORIGEM_IMPORTACAO, type AutorCarga } from "./import-historico";
 
 type Alvo =
   | "conexo"
@@ -1061,6 +1065,21 @@ export async function aplicarAtualizacoes(
       COLS_ALTERACAO,
       alteracoes.slice(i, i + 20_000),
     );
+  // Histórico de alterações dos cadastros (1.4.30): sai do rastro acima, que
+  // já tem o antes e o depois de cada campo — sem leitura a mais por registro.
+  await registrarHistoricoDeCadastros(
+    await autorDaCarga(importId),
+    // Só os cadastros: os conexos (a maior parte do rastro) nem são lidos.
+    alteracoes
+      .filter((linha) => String(linha[3]) in CADASTRO_DA_TABELA)
+      .map((linha) => ({
+        tabela: String(linha[3]),
+        id: String(linha[4]),
+        campo: String(linha[5]),
+        antes: JSON.parse(String(linha[6])) as unknown,
+        depois: JSON.parse(String(linha[7])) as unknown,
+      })),
+  );
   // Histórico das trocas de participante, com o `import_id`: o desfazer da
   // carga devolve a pessoa (pelo rastro acima) e apaga estas linhas.
   for (let i = 0; i < trocas.length; i += 20_000)
@@ -1080,6 +1099,118 @@ export async function aplicarAtualizacoes(
       funcoes: funcoesTocadas.size,
     },
   };
+}
+
+/**
+ * Onde cada tabela que a atualização escreve aparece no histórico de cadastros
+ * (1.4.30). `conexos` fica de fora: tem o rastro próprio da carga. Licenciamento
+ * e reexibição são parte da ficha do produto, e o campo leva o prefixo
+ * (`licenciamento.ordem`) para dizer de qual lista ele é.
+ */
+const CADASTRO_DA_TABELA: Record<string, { cadastro: CadastroHistorico; prefixo?: string }> = {
+  produtos: { cadastro: "produtos" },
+  contratos: { cadastro: "contratos" },
+  pessoas: { cadastro: "pessoas" },
+  funcoes: { cadastro: "funcoes" },
+  licenciamentos: { cadastro: "produtos", prefixo: "licenciamento" },
+  reexibicoes: { cadastro: "produtos", prefixo: "reexibicao" },
+};
+
+/** Coluna com o nome legível de cada tabela de cadastro, para a descrição. */
+const COLUNA_NOME: Record<string, string> = {
+  produtos: "titulo",
+  contratos: "numero_contrato",
+  pessoas: "nome",
+  funcoes: "nome",
+};
+
+interface CampoMudado {
+  tabela: string;
+  id: string;
+  campo: string;
+  antes: unknown;
+  depois: unknown;
+}
+
+/**
+ * Uma alteração de histórico por registro de cadastro: de cada campo, o PRIMEIRO
+ * "antes" e o ÚLTIMO "depois" (uma carga pode gravar o mesmo campo mais de uma
+ * vez). Os nomes legíveis — e o produto de cada licenciamento/reexibição — vêm
+ * de uma consulta por tabela e bloco de 1.000 ids, nunca por registro.
+ */
+export async function registrarHistoricoDeCadastros(
+  autor: AutorCarga,
+  campos: CampoMudado[],
+): Promise<void> {
+  const porRegistro = new Map<
+    string,
+    { tabela: string; id: string; antes: Fotografia; depois: Fotografia }
+  >();
+  for (const mudanca of campos) {
+    if (!CADASTRO_DA_TABELA[mudanca.tabela]) continue;
+    const chave = `${mudanca.tabela}\u0000${mudanca.id}`;
+    const registro = porRegistro.get(chave) ?? {
+      tabela: mudanca.tabela,
+      id: mudanca.id,
+      antes: {},
+      depois: {},
+    };
+    if (!(mudanca.campo in registro.antes)) registro.antes[mudanca.campo] = mudanca.antes;
+    registro.depois[mudanca.campo] = mudanca.depois;
+    porRegistro.set(chave, registro);
+  }
+  if (!porRegistro.size) return;
+
+  // tabela → id → { nome, produto (licenciamento/reexibição) }
+  const idsPorTabela = new Map<string, string[]>();
+  for (const registro of porRegistro.values()) {
+    const ids = idsPorTabela.get(registro.tabela) ?? [];
+    ids.push(registro.id);
+    idsPorTabela.set(registro.tabela, ids);
+  }
+  const info = new Map<string, { nome: string | null; produtoId?: string }>();
+  for (const [tabela, ids] of idsPorTabela) {
+    const filho = tabela === "licenciamentos" || tabela === "reexibicoes";
+    // Tabela e coluna são constantes deste arquivo (lista branca acima).
+    const sql = filho
+      ? `select t.id, p.titulo as nome, t.produto_id from ${identificadorSql(tabela, TABELAS_ATUALIZAVEIS)} t
+           left join produtos p on p.id = t.produto_id
+          where t.id in (select value from openjson(@p0))`
+      : `select id, ${COLUNA_NOME[tabela]} as nome from ${identificadorSql(tabela, TABELAS_ATUALIZAVEIS)}
+          where id in (select value from openjson(@p0))`;
+    for (let i = 0; i < ids.length; i += 1_000)
+      for (const linha of await query<{ id: string; nome: string | null; produto_id?: string }>(
+        sql,
+        [JSON.stringify(ids.slice(i, i + 1_000))],
+      ))
+        info.set(`${tabela}\u0000${linha.id}`, {
+          nome: linha.nome,
+          produtoId: linha.produto_id,
+        });
+  }
+
+  const registros: Registro[] = [];
+  for (const [chave, registro] of porRegistro) {
+    const { cadastro, prefixo } = CADASTRO_DA_TABELA[registro.tabela];
+    const dados = info.get(chave);
+    const prefixar = (foto: Fotografia): Fotografia =>
+      prefixo
+        ? Object.fromEntries(
+            Object.entries(foto).map(([campo, valor]) => [`${prefixo}.${campo}`, valor]),
+          )
+        : foto;
+    registros.push({
+      autor,
+      cadastro,
+      // O licenciamento é da ficha do produto: o registro é o produto.
+      registroId: prefixo ? (dados?.produtoId ?? registro.id) : registro.id,
+      antes: prefixar(registro.antes),
+      depois: prefixar(registro.depois),
+      descricao: cadastro === "contratos" && !dados?.nome ? "s/n" : (dados?.nome ?? null),
+      origem: ORIGEM_IMPORTACAO,
+    });
+  }
+  await registrarVarias(executorDireto, registros);
 }
 
 /** Tabelas que a etapa de atualização pode escrever — e, portanto, reverter. */
@@ -1110,8 +1241,9 @@ export interface ResultadoDesfazerAtualizacoes {
 export async function desfazerAtualizacoes(
   importId: string,
   // `manterRastro` (1.4.21): o desfazer da carga ainda precisa do rastro para
-  // saber o que recalcular, e o apaga ele mesmo no fim.
-  opcoes?: { manterRastro?: boolean },
+  // saber o que recalcular, e o apaga ele mesmo no fim. `autor` (1.4.30): quem
+  // desfaz, para o histórico de cadastros; omitido = o próprio sistema.
+  opcoes?: { manterRastro?: boolean; autor?: AutorCarga },
 ): Promise<ResultadoDesfazerAtualizacoes> {
   const rastro = await query<{
     tabela: string;
@@ -1156,12 +1288,18 @@ export async function desfazerAtualizacoes(
 
   // Em PACOTES, como a gravação (1.4.24, ver `aplicarAtualizacoes`): um UPDATE
   // por registro, até 200 por ida ao banco, cada pacote numa transação.
+  //
+  // Nos CADASTROS (não nos conexos), o UPDATE devolve o valor que estava lá
+  // (`output deleted`) para o histórico (1.4.30): o desfazer sobrescreve até
+  // uma edição feita pela tela depois da carga, e o histórico mostra isso.
   let campos = 0;
   let instrucoes: string[] = [];
   let params: unknown[] = [];
+  let restaurados: Array<{ tabela: string; id: string; campos: Array<[string, unknown]> }> = [];
+  const mudancas: CampoMudado[] = [];
   const descarregar = async () => {
     if (!instrucoes.length) return;
-    await execute(
+    const conjuntos = await queryConjuntos<Record<string, unknown>>(
       `begin try
          begin transaction;
          ${instrucoes.join(";\n")};
@@ -1173,8 +1311,22 @@ export async function desfazerAtualizacoes(
        end catch`,
       params,
     );
+    for (const conjunto of conjuntos)
+      for (const linha of conjunto) {
+        const restaurado = restaurados[Number(linha.__i)];
+        if (!restaurado) continue;
+        for (const [campo, valor] of restaurado.campos)
+          mudancas.push({
+            tabela: restaurado.tabela,
+            id: restaurado.id,
+            campo,
+            antes: linha[campo],
+            depois: valor,
+          });
+      }
     instrucoes = [];
     params = [];
+    restaurados = [];
   };
   for (const alvo of porRegistro.values()) {
     const pId = params.length;
@@ -1193,11 +1345,23 @@ export async function desfazerAtualizacoes(
       params.push(valor);
       return `${coluna} = @p${params.length - 1}`;
     });
-    instrucoes.push(`update ${tabela} set ${atribuicoes.join(", ")} where id = @p${pId}`);
+    const saida = CADASTRO_DA_TABELA[alvo.tabela]
+      ? ` output ${restaurados.length} as __i, ${alvo.campos
+          .map(([nomeColuna]) => {
+            const coluna = identificadorSql(nomeColuna);
+            return COLUNAS_DECIMAL.has(coluna)
+              ? `${lerDecimal(`deleted.${coluna}`)} as ${coluna}`
+              : `deleted.${coluna}`;
+          })
+          .join(", ")}`
+      : "";
+    if (saida) restaurados.push(alvo);
+    instrucoes.push(`update ${tabela} set ${atribuicoes.join(", ")}${saida} where id = @p${pId}`);
     campos += alvo.campos.length;
     if (params.length >= 1_500 || instrucoes.length >= 200) await descarregar();
   }
   await descarregar();
+  await registrarHistoricoDeCadastros(opcoes?.autor ?? null, mudancas);
 
   if (!opcoes?.manterRastro)
     await execute(`delete from conexos_import_alteracoes where import_id = @p0`, [importId]);

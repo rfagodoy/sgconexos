@@ -15,6 +15,14 @@ import { decimalDaPlanilha, parseDateISO } from "./import";
 import type { Decimal } from "@/lib/decimal";
 import { gravarMapa, valoresDistintosDeLookup } from "./import-resolver";
 import { novoId, COLS_PESSOA } from "./import-apply";
+import { executorDireto } from "@/lib/historico/registrar";
+import { fotografiasDeContratos } from "@/lib/contratos/historico";
+import {
+  autorDaCarga,
+  descricaoDeContrato,
+  fotoDaLinha,
+  registrarInclusoesDaCarga,
+} from "./import-historico";
 import {
   CONTRATO_SA,
   CONTRATO_VENDA,
@@ -121,6 +129,24 @@ const num = (texto?: string): Decimal | undefined => {
 const dataISO = (texto?: string): string | undefined =>
   parseDateISO((texto ?? "").trim()) ?? undefined;
 
+/**
+ * Histórico dos contratos criados (1.4.30), na MESMA fotografia do cadastro e
+ * da grade (`fotografiasDeContratos`: a linha mais as partes, com papel, nome
+ * e id da pessoa), lida de volta depois do bulk copy em blocos de 1.000 ids.
+ */
+async function registrarContratosNovos(
+  autor: Awaited<ReturnType<typeof autorDaCarga>>,
+  ids: string[],
+): Promise<void> {
+  if (!ids.length) return;
+  const fotos = await fotografiasDeContratos(executorDireto, ids);
+  await registrarInclusoesDaCarga(
+    autor,
+    "contratos",
+    [...fotos].map(([id, foto]) => ({ id, foto, descricao: descricaoDeContrato(foto) })),
+  );
+}
+
 export interface ResultadoContratos {
   criados: number;
   partes: number;
@@ -180,8 +206,16 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
       agora,
     ]);
   }
+  const autor = await autorDaCarga(importId);
   for (let i = 0; i < pessoasNovas.length; i += 20_000) {
-    await bulkInsertRows("pessoas", COLS_PESSOA, pessoasNovas.slice(i, i + 20_000));
+    const bloco = pessoasNovas.slice(i, i + 20_000);
+    await bulkInsertRows("pessoas", COLS_PESSOA, bloco);
+    // Histórico logo depois do bloco: ver `import-historico.ts`.
+    await registrarInclusoesDaCarga(
+      autor,
+      "pessoas",
+      bloco.map((linha) => ({ id: String(linha[0]), foto: fotoDaLinha(COLS_PESSOA, linha) })),
+    );
   }
 
   const contratos = new Map<string, ContratoNovo>();
@@ -597,6 +631,13 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
   for (let i = 0; i < linhasParte.length; i += 20_000) {
     await bulkInsertRows("contrato_partes", COLS_PARTE, linhasParte.slice(i, i + 20_000));
   }
+
+  // Histórico (1.4.30): um registro por contrato criado. Vai DEPOIS das
+  // partes: o contrato só está inteiro quando elas entraram.
+  await registrarContratosNovos(
+    autor,
+    novos.map((contrato) => contrato.id),
+  );
 
   // O contrato de Venda não vira coluna da linha: quem o consome é o
   // licenciamento, na etapa de produtos, que lê o mapa direto.
