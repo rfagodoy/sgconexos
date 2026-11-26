@@ -58,6 +58,14 @@ O que faltava era o **rastro**: até a 1.4.29, os cadastros guardavam só a data
 
 **Quem consulta.** Quem tem a nova permissão **"Consultar histórico"** (Administração). A atualização a concede **só ao perfil Administrador**; para outros perfis, o administrador a liga em Administração › Perfis. CPF, CNPJ e número de identificação aparecem ocultos para quem não pode ver o cadastro de pessoas, como na grade.
 
+### Desfazer e zerar a carga
+
+Três falhas antigas, encontradas ao montar o histórico, foram corrigidas:
+
+- **O desfazer volta os dados que a carga escreveu em pessoas que já existiam.** A carga completa o cadastro de uma pessoa já existente com o que vem na planilha (e-mail, telefones, documento, nome). Até a 1.4.29, o desfazer apagava o que a carga criou, mas deixava essas pessoas com os dados da carga. Agora eles voltam ao valor de antes, pela mesma regra dos conexos: o campo volta mesmo que alguém o tenha editado pela tela depois da carga, e o histórico mostra o valor que foi sobrescrito.
+- **O desfazer apaga os tipos de solicitação, as situações de pagamento e as origens de despesa que a carga criou.** Antes, eles ficavam para trás. Um cadastro auxiliar que a carga criou e que outro registro passou a usar depois (outra carga, uma edição pela tela) **fica**, para o desfazer não parar no meio.
+- **Zerar dados da carga** (Administração › Importação) grava no histórico uma exclusão para cada pessoa, contrato e produto apagado, com o usuário que zerou. Na base de produção são cerca de 14 mil linhas, uns 17 MB.
+
 ### Gravações vindas de outro site são recusadas
 
 O cookie de sessão já impedia que outro site usasse a sessão de quem está logado (proteção contra CSRF). Agora há uma segunda barreira: uma gravação que o navegador indica ter vindo de outro site é recusada antes de chegar a qualquer função, e a tentativa fica no registro do servidor. Era um item informativo da auditoria de 24/11.
@@ -111,12 +119,9 @@ powershell -ExecutionPolicy Bypass -File "C:\Program Files\SGConexos\verificar-i
 
 - **Conexos:** o histórico cobre os cadastros. As alterações nos conexos continuam com o rastro que já tinham: a auditoria de cada carga e o desfazer.
 - **Elenco na importação:** quando a carga cria um produto, ou o desfazer o apaga, o histórico registra **quantas** pessoas o elenco tem, e não a lista. Uma carga inicial traz centenas de milhares de linhas de elenco, e a planilha de cada carga já fica guardada na auditoria. Pela tela do produto, o histórico mostra as pessoas que entraram e saíram.
-- **Zerar dados da carga** (Administração › Importação) não grava histórico das exclusões que faz. É uma operação de administrador, confirmada por texto digitado, que apaga a base de cadastros da carga inteira.
 - **Fotos do elenco:** o histórico registra quantas fotos cada pessoa do elenco tem, não a imagem. Trocar uma foto por outra, sem mudar a quantidade, não aparece.
 - **Licenciamentos e reexibições na importação de atualização** aparecem com o nome técnico do campo (por exemplo, `licenciamento.ordem`), e não no formato da tela do produto.
 - **Origem "tela" ou "grade":** as alterações de produto, contrato e pessoa que tanto a tela do cadastro quanto a grade fazem aparecem como "Tela do cadastro". As alterações próprias da grade (troca de parte, tipo de contrato, dados da pessoa) aparecem como "Grade de conexos".
-- **Pendências antigas do desfazer da carga**, encontradas nesta versão e não corrigidas: o desfazer não apaga os tipos de solicitação, situações de pagamento e origens de despesa criados pela carga, e não volta os dados de pessoas já existentes que a carga completou. Por isso também não há histórico do retorno nesses dois casos.
-
 ---
 
 ## Verificação feita antes da entrega
@@ -127,5 +132,7 @@ powershell -ExecutionPolicy Bypass -File "C:\Program Files\SGConexos\verificar-i
   - A busca por senhas, segredos e hashes em todo o histórico não encontrou nada.
   - O banco recusou alterar e apagar linhas do histórico.
 - **Importação:** cargas novas e o desfazer gravaram as inclusões e as exclusões correspondentes. A carga real de 167.912 conexos levou o mesmo tempo antes e depois da mudança.
+- **Desfazer:** numa carga de teste, o e-mail que a carga escreveu numa pessoa existente voltou ao valor anterior; os tipos de solicitação e a situação de pagamento criados saíram, menos o que um conexo de fora da carga passou a usar.
+- **Zerar dados da carga**, numa cópia do banco de teste com a carga completa: as verificações de sempre passaram, e o histórico recebeu 6.204 exclusões de pessoas, 7.791 de contratos e 109 de produtos.
 - **Telas, com o navegador de verdade:** todas as telas abrem; abas de trabalho; login; autorização; exportação grande no servidor; a aba Histórico com filtros, busca e detalhe, e escondida para quem não tem a permissão.
 - **Não verificado:** a atualização num servidor real. Ela deve ser feita primeiro na homologação.
