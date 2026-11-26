@@ -9,7 +9,7 @@
  * Máscara: XX.XXX.XXX/XXXX-DD
  *
  * Valor de cada char para cálculo do DV:
- *   charValue(c) = c.charCodeAt(0) - 48
+ *   charValue(caractere) = caractere.charCodeAt(0) - 48
  *   '0'→0 … '9'→9 | 'A'→17 … 'Z'→42
  *
  * Compatível com CNPJs numéricos legados (anteriores a jul/2026).
@@ -21,8 +21,8 @@ const PESOS_DV1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
 const PESOS_DV2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
 
 /** ASCII - 48: '0'→0, '9'→9, 'A'→17, 'Z'→42 */
-function charValue(c: string): number {
-  return c.charCodeAt(0) - 48;
+function charValue(caractere: string): number {
+  return caractere.charCodeAt(0) - 48;
 }
 
 /** Remove máscara e converte para maiúsculo. */
@@ -35,13 +35,14 @@ export function cnpjStrip(value: string): string {
  * Aceita qualquer combinação alfanumérica.
  */
 export function cnpjMask(value: string): string {
-  const v = cnpjStrip(value).slice(0, 14);
-  const len = v.length;
-  if (len <= 2) return v;
-  if (len <= 5) return `${v.slice(0, 2)}.${v.slice(2)}`;
-  if (len <= 8) return `${v.slice(0, 2)}.${v.slice(2, 5)}.${v.slice(5)}`;
-  if (len <= 12) return `${v.slice(0, 2)}.${v.slice(2, 5)}.${v.slice(5, 8)}/${v.slice(8)}`;
-  return `${v.slice(0, 2)}.${v.slice(2, 5)}.${v.slice(5, 8)}/${v.slice(8, 12)}-${v.slice(12, 14)}`;
+  const digitos = cnpjStrip(value).slice(0, 14);
+  const len = digitos.length;
+  if (len <= 2) return digitos;
+  if (len <= 5) return `${digitos.slice(0, 2)}.${digitos.slice(2)}`;
+  if (len <= 8) return `${digitos.slice(0, 2)}.${digitos.slice(2, 5)}.${digitos.slice(5)}`;
+  if (len <= 12)
+    return `${digitos.slice(0, 2)}.${digitos.slice(2, 5)}.${digitos.slice(5, 8)}/${digitos.slice(8)}`;
+  return `${digitos.slice(0, 2)}.${digitos.slice(2, 5)}.${digitos.slice(5, 8)}/${digitos.slice(8, 12)}-${digitos.slice(12, 14)}`;
 }
 
 /** Calcula os dois dígitos verificadores para uma base de 12 chars. */
@@ -75,18 +76,18 @@ function calcDV(base12: string): string {
  * - DV calculado conforme módulo 11
  */
 export function cnpjIsValid(value: string): boolean {
-  const v = cnpjStrip(value);
+  const digitos = cnpjStrip(value);
 
-  if (v.length !== 14) return false;
+  if (digitos.length !== 14) return false;
 
   // Rejeita sequências repetidas (ex: "00000000000000", "AAAAAAAAAAAAAA")
-  if (/^(.)\1+$/.test(v)) return false;
+  if (/^(.)\1+$/.test(digitos)) return false;
 
   // 12 alfanuméricos + 2 dígitos numéricos
-  if (!/^[A-Z0-9]{12}\d{2}$/.test(v)) return false;
+  if (!/^[A-Z0-9]{12}\d{2}$/.test(digitos)) return false;
 
-  const base = v.slice(0, 12);
-  const dvInformado = v.slice(12, 14);
+  const base = digitos.slice(0, 12);
+  const dvInformado = digitos.slice(12, 14);
   const dvCalculado = calcDV(base);
 
   return dvInformado === dvCalculado;

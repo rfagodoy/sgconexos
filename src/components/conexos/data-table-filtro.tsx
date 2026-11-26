@@ -62,8 +62,10 @@ export function ExpressionEditor({
           <label key={opt} className="flex items-center gap-2 text-xs">
             <Checkbox
               checked={expr.selected.includes(opt)}
-              onCheckedChange={(c) => {
-                const next = c ? [...expr.selected, opt] : expr.selected.filter((x) => x !== opt);
+              onCheckedChange={(marcado) => {
+                const next = marcado
+                  ? [...expr.selected, opt]
+                  : expr.selected.filter((selecionada) => selecionada !== opt);
                 onChange({ kind: "enum", selected: next });
               }}
             />
@@ -83,7 +85,7 @@ export function ExpressionEditor({
         <select
           className="h-8 w-full rounded border bg-background px-2 text-xs"
           value={expr.op}
-          onChange={(e) => onChange({ ...expr, op: e.target.value as TextOp })}
+          onChange={(evento) => onChange({ ...expr, op: evento.target.value as TextOp })}
         >
           <option value="contains">Contém</option>
           <option value="notContains">Não contém</option>
@@ -98,7 +100,7 @@ export function ExpressionEditor({
         {expr.op !== "empty" && (
           <Input
             value={expr.value}
-            onChange={(e) => onChange({ ...expr, value: e.target.value })}
+            onChange={(evento) => onChange({ ...expr, value: evento.target.value })}
             className="h-8 text-xs"
           />
         )}
@@ -112,7 +114,7 @@ export function ExpressionEditor({
         <select
           className="h-8 w-full rounded border bg-background px-2 text-xs"
           value={expr.op}
-          onChange={(e) => onChange({ ...expr, op: e.target.value as NumberOp })}
+          onChange={(evento) => onChange({ ...expr, op: evento.target.value as NumberOp })}
         >
           <option value="eq">Igual a (=)</option>
           <option value="neq">Diferente de (≠)</option>
@@ -127,7 +129,7 @@ export function ExpressionEditor({
           <Input
             type="number"
             value={expr.a}
-            onChange={(e) => onChange({ ...expr, a: e.target.value })}
+            onChange={(evento) => onChange({ ...expr, a: evento.target.value })}
             className="h-8 text-xs"
           />
         )}
@@ -135,7 +137,7 @@ export function ExpressionEditor({
           <Input
             type="number"
             value={expr.b}
-            onChange={(e) => onChange({ ...expr, b: e.target.value })}
+            onChange={(evento) => onChange({ ...expr, b: evento.target.value })}
             className="h-8 text-xs"
           />
         )}
@@ -151,7 +153,7 @@ export function ExpressionEditor({
       <select
         className="h-8 w-full rounded border bg-background px-2 text-xs"
         value={expr.op}
-        onChange={(e) => onChange({ ...expr, op: e.target.value as DateOp })}
+        onChange={(evento) => onChange({ ...expr, op: evento.target.value as DateOp })}
       >
         <option value="eq">Igual</option>
         <option value="neq">Diferente</option>
@@ -166,7 +168,7 @@ export function ExpressionEditor({
         <Input
           type="date"
           value={expr.a}
-          onChange={(e) => onChange({ ...expr, a: e.target.value })}
+          onChange={(evento) => onChange({ ...expr, a: evento.target.value })}
           className="h-8 text-xs"
         />
       )}
@@ -174,7 +176,7 @@ export function ExpressionEditor({
         <Input
           type="date"
           value={expr.b}
-          onChange={(e) => onChange({ ...expr, b: e.target.value })}
+          onChange={(evento) => onChange({ ...expr, b: evento.target.value })}
           className="h-8 text-xs"
         />
       )}
@@ -224,7 +226,8 @@ export function PreviaDoFiltro({
   // Só as expressões que já dizem algo: "Vazio" vale sozinho; as outras
   // precisam de texto.
   const validas = draft.exprs.filter(
-    (e) => e.kind === "text" && (e.op === "empty" || e.value.trim() !== ""),
+    (expressao) =>
+      expressao.kind === "text" && (expressao.op === "empty" || expressao.value.trim() !== ""),
   );
   const previa: FilterValue | undefined = !validas.length
     ? undefined
@@ -251,16 +254,16 @@ export function PreviaDoFiltro({
     // Sem nada digitado, a prévia mostra a coluna inteira na hora (1.1.11) —
     // antes mostrava "Digite para ver…" e a pessoa não sabia o que havia ali.
     // Com expressão, espera a digitação assentar.
-    const t = setTimeout(
+    const espera = setTimeout(
       () => {
         carregar("", previa)
-          .then((r) => {
+          .then((resposta) => {
             if (!vivo) return;
             setEstado({
               tipo: "ok",
-              itens: r.itens,
-              truncado: r.truncado,
-              linhas: r.linhas ?? r.itens.reduce((s, i) => s + i.n, 0),
+              itens: resposta.itens,
+              truncado: resposta.truncado,
+              linhas: resposta.linhas ?? resposta.itens.reduce((total, i) => total + i.n, 0),
               completa: !previa,
             });
           })
@@ -272,14 +275,16 @@ export function PreviaDoFiltro({
     );
     return () => {
       vivo = false;
-      clearTimeout(t);
+      clearTimeout(espera);
     };
     // `chave` resume `previa`; o objeto muda a cada render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chave]);
 
   // O trecho digitado em "Contém", para destacar na lista.
-  const destaque = validas.find((e) => e.kind === "text" && e.op === "contains");
+  const destaque = validas.find(
+    (expressao) => expressao.kind === "text" && expressao.op === "contains",
+  );
   const termo = destaque && destaque.kind === "text" ? destaque.value.trim() : "";
   const marcar = (texto: string) => {
     if (!termo) return texto;
@@ -391,25 +396,25 @@ export function ListaDeValores({
   // ainda não trouxe (1.4.7): vira o padrão de todos, e as marcas recomeçam.
   const [padraoGeral, setPadraoGeral] = useState<boolean | null>(null);
   const [anosAbertos, setAnosAbertos] = useState<Set<string>>(() => new Set());
-  const chave = (k: string | null) => (k === null ? "\u0000vazias" : k);
-  const padrao = (k: string | null) => {
+  const chave = (valor: string | null) => (valor === null ? "\u0000vazias" : valor);
+  const padrao = (valor: string | null) => {
     if (padraoGeral !== null) return padraoGeral;
     if (!inicial) return true;
-    const naLista = k === null ? inicial.vazias : inicial.valores.includes(k);
+    const naLista = valor === null ? inicial.vazias : inicial.valores.includes(valor);
     return inicial.exceto ? !naLista : naLista;
   };
-  const marcado = (k: string | null) => marcas.get(chave(k)) ?? padrao(k);
+  const marcado = (valor: string | null) => marcas.get(chave(valor)) ?? padrao(valor);
 
   useEffect(() => {
     let vivo = true;
     setCarregando(true);
-    const t = setTimeout(
+    const espera = setTimeout(
       () => {
         carregar(busca)
-          .then((r) => {
+          .then((resposta) => {
             if (!vivo) return;
             buscaDaLista.current = busca;
-            setLista(r);
+            setLista(resposta);
             setErro(false);
           })
           .catch(() => {
@@ -423,7 +428,7 @@ export function ListaDeValores({
     );
     return () => {
       vivo = false;
-      clearTimeout(t);
+      clearTimeout(espera);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busca]);
@@ -439,9 +444,13 @@ export function ListaDeValores({
     const deBusca = buscaDaLista.current;
     setCarregandoMais(true);
     carregar(deBusca, undefined, lista.itens.length)
-      .then((r) => {
+      .then((resposta) => {
         if (buscaDaLista.current !== deBusca) return;
-        setLista((l) => (l ? { itens: [...l.itens, ...r.itens], truncado: r.truncado } : l));
+        setLista((anterior) =>
+          anterior
+            ? { itens: [...anterior.itens, ...resposta.itens], truncado: resposta.truncado }
+            : anterior,
+        );
       })
       .catch(() => toast.error("Não foi possível carregar mais valores."))
       .finally(() => setCarregandoMais(false));
@@ -453,7 +462,8 @@ export function ListaDeValores({
     if (!busca && lista.truncado) {
       // Os valores que a lista ainda não trouxe seguem o padrão (1.4.7).
       const marcasPorValor = new Map<string | null, boolean>();
-      for (const [c, v] of marcas) marcasPorValor.set(c === chave(null) ? null : c, v);
+      for (const [chaveMarca, estaMarcado] of marcas)
+        marcasPorValor.set(chaveMarca === chave(null) ? null : chaveMarca, estaMarcado);
       onMudou(
         selecaoComValoresNaoVistos({
           carregadas: itens.map((i) => i.v),
@@ -482,9 +492,9 @@ export function ListaDeValores({
   }, [lista, marcas, busca, padraoGeral]);
 
   const alternar = (ks: (string | null)[], valor: boolean) =>
-    setMarcas((m) => {
-      const prox = new Map(m);
-      for (const k of ks) prox.set(chave(k), valor);
+    setMarcas((anteriores) => {
+      const prox = new Map(anteriores);
+      for (const item of ks) prox.set(chave(item), valor);
       return prox;
     });
 
@@ -506,10 +516,10 @@ export function ListaDeValores({
   // Datas agrupadas por ano, como o Excel: o ano marca/desmarca as datas dele.
   const grupos =
     type === "date"
-      ? itens.reduce<Map<string, ValorDeColuna[]>>((g, i) => {
+      ? itens.reduce<Map<string, ValorDeColuna[]>>((porAno, i) => {
           const ano = i.v === null ? "" : i.v.slice(0, 4);
-          g.set(ano, [...(g.get(ano) ?? []), i]);
-          return g;
+          porAno.set(ano, [...(porAno.get(ano) ?? []), i]);
+          return porAno;
         }, new Map())
       : null;
 
@@ -521,7 +531,7 @@ export function ListaDeValores({
         recuo && "pl-6",
       )}
     >
-      <Checkbox checked={marcado(i.v)} onCheckedChange={(c) => alternar([i.v], !!c)} />
+      <Checkbox checked={marcado(i.v)} onCheckedChange={(estado) => alternar([i.v], !!estado)} />
       <span className={cn("min-w-0 flex-1 truncate", i.v === null && "italic")}>
         {rotuloDaChave(type, i.v)}
       </span>
@@ -538,7 +548,7 @@ export function ListaDeValores({
         <Input
           autoFocus
           value={busca}
-          onChange={(e) => setBusca(e.target.value)}
+          onChange={(evento) => setBusca(evento.target.value)}
           placeholder="Pesquisar valores…"
           aria-label="Pesquisar valores"
           className="h-8 pl-7 text-xs"
@@ -548,8 +558,8 @@ export function ListaDeValores({
         className="max-h-56 min-h-16 overflow-y-auto rounded border p-1"
         aria-busy={carregando || carregandoMais}
         data-lista-valores
-        onScroll={(e) => {
-          const el = e.currentTarget;
+        onScroll={(evento) => {
+          const el = evento.currentTarget;
           if (el.scrollTop + el.clientHeight >= el.scrollHeight - 120) carregarMais();
         }}
       >
@@ -594,11 +604,11 @@ export function ListaDeValores({
                           className="text-muted-foreground"
                           aria-label={aberto ? `Recolher ${ano}` : `Expandir ${ano}`}
                           onClick={() =>
-                            setAnosAbertos((s) => {
-                              const p = new Set(s);
-                              if (p.has(ano)) p.delete(ano);
-                              else p.add(ano);
-                              return p;
+                            setAnosAbertos((anteriores) => {
+                              const novos = new Set(anteriores);
+                              if (novos.has(ano)) novos.delete(ano);
+                              else novos.add(ano);
+                              return novos;
                             })
                           }
                         >
@@ -620,7 +630,7 @@ export function ListaDeValores({
                         />
                         <span className="flex-1 font-medium">{ano}</span>
                         <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                          {doAno.reduce((a, i) => a + i.n, 0).toLocaleString("pt-BR")}
+                          {doAno.reduce((total, i) => total + i.n, 0).toLocaleString("pt-BR")}
                         </span>
                       </div>
                       {aberto && doAno.map((i) => linha(i, true))}
@@ -700,9 +710,11 @@ export function ColumnFilter<T>({
   const [draft, setDraft] = useState(() => toCompound(value, column.type));
   const [selecao, setSelecao] = useState<SelecaoDeValores | undefined | "nada">(undefined);
   const opcoes = onAgregadoChange
-    ? agregadosDe(column.type).filter((a) => !column.agregados || column.agregados.includes(a))
+    ? agregadosDe(column.type).filter(
+        (opcao) => !column.agregados || column.agregados.includes(opcao),
+      )
     : [];
-  const rotuloDe = (a: Agregado) => column.rotuloAgregado?.[a] ?? AGREGADOS[a].rotulo;
+  const rotuloDe = (opcao: Agregado) => column.rotuloAgregado?.[opcao] ?? AGREGADOS[opcao].rotulo;
   // O totalizador começa recolhido: é decisão de leitura, não de recorte, e
   // aberto ele empurrava as condições para fora da tela (1.1.7).
   const [totalAberto, setTotalAberto] = useState(false);
@@ -741,9 +753,9 @@ export function ColumnFilter<T>({
   return (
     <Popover
       open={aberto}
-      onOpenChange={(o) => {
-        onAbertoChange(o);
-        if (o) {
+      onOpenChange={(novoEstado) => {
+        onAbertoChange(novoEstado);
+        if (novoEstado) {
           setDraft(toCompound(value, column.type));
           setModo(modoInicial());
           setSelecao(undefined);
@@ -819,7 +831,7 @@ export function ColumnFilter<T>({
               <button
                 type="button"
                 className="flex w-full items-center gap-1 px-2 py-1 text-left text-[10px] font-medium tracking-wide text-muted-foreground uppercase hover:bg-muted/60"
-                onClick={() => setTotalAberto((v) => !v)}
+                onClick={() => setTotalAberto((anterior) => !anterior)}
                 aria-expanded={totalAberto}
               >
                 {totalAberto ? (
@@ -833,25 +845,25 @@ export function ColumnFilter<T>({
                 )}
               </button>
               {totalAberto &&
-                opcoes.map((a) => (
+                opcoes.map((opcao) => (
                   <button
-                    key={a}
+                    key={opcao}
                     type="button"
                     className="flex w-full items-center gap-2 border-t px-2 py-1.5 text-left text-xs hover:bg-muted/60"
                     onClick={() => {
                       // Vale na hora E fecha: um "Aplicar" com a expressão em
                       // branco criaria um FILTRO ativo sem o usuário ter pedido.
-                      onAgregadoChange?.(agregado === a ? null : a);
+                      onAgregadoChange?.(agregado === opcao ? null : opcao);
                       onAbertoChange(false);
                     }}
                   >
                     <Checkbox
-                      checked={agregado === a}
+                      checked={agregado === opcao}
                       tabIndex={-1}
                       className="pointer-events-none"
                     />
-                    <span className="flex-1">{rotuloDe(a)}</span>
-                    <span className="text-muted-foreground/70">{AGREGADOS[a].prefixo}</span>
+                    <span className="flex-1">{rotuloDe(opcao)}</span>
+                    <span className="text-muted-foreground/70">{AGREGADOS[opcao].prefixo}</span>
                   </button>
                 ))}
             </div>
@@ -861,7 +873,7 @@ export function ColumnFilter<T>({
             <button
               type="button"
               className="flex w-full items-center gap-1 text-left text-xs font-medium text-primary hover:underline"
-              onClick={() => setModo((m) => (m === "lista" ? "expressoes" : "lista"))}
+              onClick={() => setModo((anterior) => (anterior === "lista" ? "expressoes" : "lista"))}
             >
               {modo === "lista" ? (
                 <>
@@ -890,7 +902,9 @@ export function ColumnFilter<T>({
                   <select
                     className="h-7 rounded border bg-background px-2 text-xs"
                     value={draft.logic}
-                    onChange={(e) => setDraft({ ...draft, logic: e.target.value as "AND" | "OR" })}
+                    onChange={(evento) =>
+                      setDraft({ ...draft, logic: evento.target.value as "AND" | "OR" })
+                    }
                   >
                     <option value="AND">E (todos)</option>
                     <option value="OR">OU (qualquer)</option>
@@ -922,10 +936,12 @@ export function ColumnFilter<T>({
                       type={column.type}
                       expr={expr}
                       enumOptions={column.enumOptions}
-                      onChange={(e) =>
+                      onChange={(editada) =>
                         setDraft({
                           ...draft,
-                          exprs: draft.exprs.map((x, i) => (i === idx ? e : x)),
+                          exprs: draft.exprs.map((expressao, i) =>
+                            i === idx ? editada : expressao,
+                          ),
                         })
                       }
                     />

@@ -27,12 +27,13 @@ export interface ColunaPlanilha {
   editOptionsRequired?: boolean;
 }
 
-export const ehTipoNumerico = (t: TipoColuna) => t === "money" || t === "number" || t === "percent";
+export const ehTipoNumerico = (tipo: TipoColuna) =>
+  tipo === "money" || tipo === "number" || tipo === "percent";
 
 /** Número da célula como decimal canônico ("1234.5"), venha como `number` ou texto. */
-export function decimalDaCelula(v: unknown): string | null {
-  if (typeof v === "number") return Number.isFinite(v) ? decimalDeNumero(v) : null;
-  return decimalDoBanco(v);
+export function decimalDaCelula(valor: unknown): string | null {
+  if (typeof valor === "number") return Number.isFinite(valor) ? decimalDeNumero(valor) : null;
+  return decimalDoBanco(valor);
 }
 
 // ─── ÁREA DE TRANSFERÊNCIA (TSV, o formato do Excel) ────────────────────────
@@ -49,12 +50,12 @@ export function lerTsv(texto: string): string[][] {
   let celula = "";
   let i = 0;
   let entreAspas = false;
-  const t = texto.replace(/\r\n?/g, "\n");
-  while (i < t.length) {
-    const ch = t[i];
+  const normalizado = texto.replace(/\r\n?/g, "\n");
+  while (i < normalizado.length) {
+    const ch = normalizado[i];
     if (entreAspas) {
       if (ch === '"') {
-        if (t[i + 1] === '"') {
+        if (normalizado[i + 1] === '"') {
           celula += '"';
           i += 2;
           continue;
@@ -97,12 +98,12 @@ export function lerTsv(texto: string): string[][] {
 }
 
 /** Célula para o TSV: entre aspas só quando precisa, como o Excel faz. */
-function celulaTsv(s: string): string {
-  return /[\t\n\r"]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+function celulaTsv(texto: string): string {
+  return /[\t\n\r"]/.test(texto) ? `"${texto.replace(/"/g, '""')}"` : texto;
 }
 
 export function escreverTsv(matriz: string[][]): string {
-  return matriz.map((l) => l.map(celulaTsv).join("\t")).join("\r\n");
+  return matriz.map((linha) => linha.map(celulaTsv).join("\t")).join("\r\n");
 }
 
 /**
@@ -114,39 +115,44 @@ export function escreverTsv(matriz: string[][]): string {
  * o Excel transforma "20,5%" em 0,205, e colar de volta no sistema daria 0,205%.
  * Data vai como DD/MM/AAAA.
  */
-export function textoParaCopiar(type: TipoColuna, v: unknown, casas = CASAS_DECIMAIS_MAX): string {
-  if (v == null || v === "—") return "";
+export function textoParaCopiar(
+  type: TipoColuna,
+  valor: unknown,
+  casas = CASAS_DECIMAIS_MAX,
+): string {
+  if (valor == null || valor === "—") return "";
   if (ehTipoNumerico(type)) {
-    const d = decimalDaCelula(v);
-    return d === null ? "" : formatarDecimalBR(d, 0, casas, false);
+    const decimal = decimalDaCelula(valor);
+    return decimal === null ? "" : formatarDecimalBR(decimal, 0, casas, false);
   }
   if (type === "date") {
-    const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})/);
-    return m ? `${m[3]}/${m[2]}/${m[1]}` : String(v);
+    const partes = String(valor).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return partes ? `${partes[3]}/${partes[2]}/${partes[1]}` : String(valor);
   }
-  return String(v);
+  return String(valor);
 }
 
 // ─── CONVERSÃO DO QUE SE COLA ───────────────────────────────────────────────
 
-const semAcento = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+const semAcento = (texto: string) =>
+  texto.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
 
 /** "05/03/2024", "5/3/24" ou "2024-03-05" → "2024-03-05". `null` = não é data. */
-export function dataDoTexto(s: string): string | null {
-  const t = s.trim();
-  let m = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (m) return validarData(+m[1], +m[2], +m[3]);
-  m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
-  if (m) {
-    const ano = m[3].length === 2 ? 2000 + +m[3] : +m[3];
-    return validarData(ano, +m[2], +m[1]);
+export function dataDoTexto(texto: string): string | null {
+  const limpo = texto.trim();
+  let partes = limpo.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (partes) return validarData(+partes[1], +partes[2], +partes[3]);
+  partes = limpo.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+  if (partes) {
+    const ano = partes[3].length === 2 ? 2000 + +partes[3] : +partes[3];
+    return validarData(ano, +partes[2], +partes[1]);
   }
   return null;
 }
 
 function validarData(ano: number, mes: number, dia: number): string | null {
-  const d = new Date(Date.UTC(ano, mes - 1, dia));
-  if (d.getUTCFullYear() !== ano || d.getUTCMonth() !== mes - 1 || d.getUTCDate() !== dia)
+  const data = new Date(Date.UTC(ano, mes - 1, dia));
+  if (data.getUTCFullYear() !== ano || data.getUTCMonth() !== mes - 1 || data.getUTCDate() !== dia)
     return null;
   return `${ano}-${String(mes).padStart(2, "0")}-${String(dia).padStart(2, "0")}`;
 }
@@ -162,27 +168,33 @@ export type Convertido = { ok: true; valor: string } | { ok: false; motivo: stri
  * obrigatória, que não tem "nenhum".
  */
 export function converterColado(col: ColunaPlanilha, texto: string): Convertido {
-  const s = texto.trim();
+  const limpo = texto.trim();
   if (col.editOptions) {
-    if (!s) {
+    if (!limpo) {
       return col.editOptionsRequired
         ? { ok: false, motivo: "a lista não aceita vazio" }
         : { ok: true, valor: "" };
     }
-    const alvo = semAcento(s);
+    const alvo = semAcento(limpo);
     const op =
-      col.editOptions.find((o) => semAcento(o.label) === alvo) ??
-      col.editOptions.find((o) => semAcento(o.value) === alvo);
-    return op ? { ok: true, valor: op.value } : { ok: false, motivo: `"${s}" não está na lista` };
+      col.editOptions.find((opcao) => semAcento(opcao.label) === alvo) ??
+      col.editOptions.find((opcao) => semAcento(opcao.value) === alvo);
+    return op
+      ? { ok: true, valor: op.value }
+      : { ok: false, motivo: `"${limpo}" não está na lista` };
   }
-  if (!s) return { ok: true, valor: "" };
+  if (!limpo) return { ok: true, valor: "" };
   if (ehTipoNumerico(col.type)) {
-    const d = decimalDaPlanilha(s, casasDoCampo(col.id));
-    return d === null ? { ok: false, motivo: `"${s}" não é número` } : { ok: true, valor: d };
+    const decimal = decimalDaPlanilha(limpo, casasDoCampo(col.id));
+    return decimal === null
+      ? { ok: false, motivo: `"${limpo}" não é número` }
+      : { ok: true, valor: decimal };
   }
   if (col.type === "date") {
-    const d = dataDoTexto(s);
-    return d === null ? { ok: false, motivo: `"${s}" não é data` } : { ok: true, valor: d };
+    const data = dataDoTexto(limpo);
+    return data === null
+      ? { ok: false, motivo: `"${limpo}" não é data` }
+      : { ok: true, valor: data };
   }
   return { ok: true, valor: texto.replace(/\r?\n$/, "") };
 }
@@ -194,23 +206,23 @@ export function converterColado(col: ColunaPlanilha, texto: string): Convertido 
  * A lista chega da grade pelo RÓTULO (é o que o `accessor` devolve) e grava
  * pelo `value`; por isso a volta passa pelas opções.
  */
-export function valorDeGravacao(col: ColunaPlanilha, v: unknown): string {
-  if (v == null || v === "—") return "";
+export function valorDeGravacao(col: ColunaPlanilha, valor: unknown): string {
+  if (valor == null || valor === "—") return "";
   if (col.editOptions) {
-    const s = String(v);
-    return col.editOptions.find((o) => o.label === s)?.value ?? "";
+    const rotulo = String(valor);
+    return col.editOptions.find((opcao) => opcao.label === rotulo)?.value ?? "";
   }
-  if (ehTipoNumerico(col.type)) return decimalDaCelula(v) ?? "";
-  if (col.type === "date") return typeof v === "string" ? v.slice(0, 10) : "";
-  return String(v);
+  if (ehTipoNumerico(col.type)) return decimalDaCelula(valor) ?? "";
+  if (col.type === "date") return typeof valor === "string" ? valor.slice(0, 10) : "";
+  return String(valor);
 }
 
 /** Dois valores de gravação são o MESMO valor? Número compara pelo número. */
-export function mesmoValor(col: ColunaPlanilha, a: string, b: string): boolean {
-  if (a === b) return true;
+export function mesmoValor(col: ColunaPlanilha, valorA: string, valorB: string): boolean {
+  if (valorA === valorB) return true;
   if (ehTipoNumerico(col.type) && !col.editOptions) {
-    const da = a === "" ? null : decimalDoBanco(a);
-    const db = b === "" ? null : decimalDoBanco(b);
+    const da = valorA === "" ? null : decimalDoBanco(valorA);
+    const db = valorB === "" ? null : decimalDoBanco(valorB);
     return da === db;
   }
   return false;
@@ -282,11 +294,11 @@ export interface ControleDesfazer {
 
 /** "agora", "há 2 min", "há 1 h" — para o histórico. */
 export function haQuanto(quando: number, agora: number = Date.now()): string {
-  const s = Math.max(0, Math.round((agora - quando) / 1000));
-  if (s < 45) return "agora";
-  const m = Math.round(s / 60);
-  if (m < 60) return `há ${m} min`;
-  return `há ${Math.round(m / 60)} h`;
+  const segundos = Math.max(0, Math.round((agora - quando) / 1000));
+  if (segundos < 45) return "agora";
+  const minutos = Math.round(segundos / 60);
+  if (minutos < 60) return `há ${minutos} min`;
+  return `há ${Math.round(minutos / 60)} h`;
 }
 
 /** Quantas ações o desfazer guarda. Ninguém volta 500 passos; é só um teto de memória. */

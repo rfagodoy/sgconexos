@@ -39,16 +39,16 @@ const VAZIO: EstadoPresenca = { celulas: [], pessoas: [] };
  */
 function lerEstado(cru: string): EstadoPresenca | null {
   try {
-    const v = JSON.parse(cru) as unknown;
-    if (!v || typeof v !== "object") return null;
-    const o = v as Partial<EstadoPresenca>;
-    if (!Array.isArray(o.celulas) || !Array.isArray(o.pessoas)) return null;
+    const lido = JSON.parse(cru) as unknown;
+    if (!lido || typeof lido !== "object") return null;
+    const estadoLido = lido as Partial<EstadoPresenca>;
+    if (!Array.isArray(estadoLido.celulas) || !Array.isArray(estadoLido.pessoas)) return null;
     // `cor` fora do formato vira 0 em vez de derrubar o evento: é enfeite.
-    const pessoas = o.pessoas.map((p) => ({
-      ...p,
-      cor: Number.isInteger(p?.cor) ? p.cor : 0,
+    const pessoas = estadoLido.pessoas.map((pessoa) => ({
+      ...pessoa,
+      cor: Number.isInteger(pessoa?.cor) ? pessoa.cor : 0,
     }));
-    return { celulas: o.celulas, pessoas };
+    return { celulas: estadoLido.celulas, pessoas };
   } catch {
     return null;
   }
@@ -96,12 +96,12 @@ export function usePresenca(ativo: boolean): Presenca {
   const subir = useCallback(
     async (celula: { conexoId: string; colId: string } | null): Promise<boolean> => {
       try {
-        const r = await sincronizarPresenca({ data: { celula } });
-        setEstado(r.estado);
-        setMeuId(r.voce);
-        intervaloMs.current = r.intervaloSinalMs;
-        if (r.recusada) minhaCelula.current = null;
-        return !r.recusada;
+        const resultado = await sincronizarPresenca({ data: { celula } });
+        setEstado(resultado.estado);
+        setMeuId(resultado.voce);
+        intervaloMs.current = resultado.intervaloSinalMs;
+        if (resultado.recusada) minhaCelula.current = null;
+        return !resultado.recusada;
       } catch {
         // Rede caiu, sessão expirou, servidor reiniciando. A presença é
         // conforto: quando ela falha, a tela segue funcionando SEM a marcação,
@@ -178,16 +178,17 @@ export function usePresenca(ativo: boolean): Presenca {
   // entrar numa — tarde para marcar o próprio avatar na barra.
 
   const porChave = useMemo(() => {
-    const m = new Map<string, CelulaOcupada>();
-    for (const c of estado.celulas) m.set(chaveDaCelula(c.conexoId, c.colId), c);
-    return m;
+    const porCelula = new Map<string, CelulaOcupada>();
+    for (const celula of estado.celulas)
+      porCelula.set(chaveDaCelula(celula.conexoId, celula.colId), celula);
+    return porCelula;
   }, [estado.celulas]);
 
   const donoDaCelula = useCallback(
     (conexoId: string, colId: string): CelulaOcupada | null => {
-      const c = porChave.get(chaveDaCelula(conexoId, colId));
+      const celula = porChave.get(chaveDaCelula(conexoId, colId));
       // A minha própria célula não é "ocupada por outro": ela é onde eu estou.
-      return c && c.userId !== meuId ? c : null;
+      return celula && celula.userId !== meuId ? celula : null;
     },
     [porChave, meuId],
   );
@@ -210,12 +211,13 @@ export function usePresenca(ativo: boolean): Presenca {
   }, [subir]);
 
   const corDe = useCallback(
-    (userId: string) => corDaPresenca(estado.pessoas.find((p) => p.userId === userId)?.cor ?? 0),
+    (userId: string) =>
+      corDaPresenca(estado.pessoas.find((pessoa) => pessoa.userId === userId)?.cor ?? 0),
     [estado.pessoas],
   );
 
   const celulaDe = useCallback(
-    (userId: string) => estado.celulas.find((c) => c.userId === userId) ?? null,
+    (userId: string) => estado.celulas.find((celula) => celula.userId === userId) ?? null,
     [estado.celulas],
   );
 

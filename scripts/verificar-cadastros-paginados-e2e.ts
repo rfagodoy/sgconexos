@@ -75,9 +75,9 @@ function colunasDe(fonte: string, bloco: string): Array<{ id: string; tipo: stri
   const i = src.indexOf(`const ${bloco}`);
   const j = src.indexOf("busca:", i);
   const trecho = src.slice(i, j);
-  return [...trecho.matchAll(/^\s+(\w+): \{\s*sql:[\s\S]*?tipo: "(\w+)"/gm)].map((m) => ({
-    id: m[1],
-    tipo: m[2],
+  return [...trecho.matchAll(/^\s+(\w+): \{\s*sql:[\s\S]*?tipo: "(\w+)"/gm)].map((ocorrencia) => ({
+    id: ocorrencia[1],
+    tipo: ocorrencia[2],
   }));
 }
 
@@ -102,19 +102,20 @@ async function semear() {
   );
   // Cópias de um registro existente: o teste não precisa saber quais colunas
   // são obrigatórias. Sem filhos (elenco, partes), então podem ser excluídas.
-  for (const l of LISTAS) {
+  for (const lista of LISTAS) {
     await execute(
-      `select top (1) * into #copia from ${l.tabela} where status = 'ATIVO' order by id;
-       update #copia set id = @p0, ${l.colNome} = @p1, status = 'ATIVO';
-       insert into ${l.tabela} select * from #copia;
+      `select top (1) * into #copia from ${lista.tabela} where status = 'ATIVO' order by id;
+       update #copia set id = @p0, ${lista.colNome} = @p1, status = 'ATIVO';
+       insert into ${lista.tabela} select * from #copia;
        drop table #copia;`,
-      [l.id, `${NOME} ${l.nome}`],
+      [lista.id, `${NOME} ${lista.nome}`],
     );
   }
 }
 
 async function limpar() {
-  for (const l of LISTAS) await execute(`delete from ${l.tabela} where id = @p0`, [l.id]);
+  for (const lista of LISTAS)
+    await execute(`delete from ${lista.tabela} where id = @p0`, [lista.id]);
   await execute(
     `delete from sessions where user_id in (select id from managed_users where login = @p0)`,
     [LOGIN],
@@ -130,7 +131,7 @@ async function entrar(page: Page) {
     await page.fill("#password", SENHA);
     await page.getByRole("button", { name: "Entrar", exact: true }).click();
     await page.waitForTimeout(10_000);
-    if ((await page.context().cookies()).some((c) => c.name === "sg_sessao")) return;
+    if ((await page.context().cookies()).some((cookie) => cookie.name === "sg_sessao")) return;
   }
   throw new Error("login falhou");
 }
@@ -149,13 +150,13 @@ const statusNoBanco = async (tabela: string, id: string) =>
     ?.status ?? "(excluído)";
 
 async function esperarStatus(tabela: string, id: string, esperado: string) {
-  let s = "";
+  let situacao = "";
   for (let i = 0; i < 30; i++) {
-    s = await statusNoBanco(tabela, id);
-    if (s === esperado) break;
-    await new Promise((r) => setTimeout(r, 500));
+    situacao = await statusNoBanco(tabela, id);
+    if (situacao === esperado) break;
+    await new Promise((resolver) => setTimeout(resolver, 500));
   }
-  return s;
+  return situacao;
 }
 
 async function main() {
@@ -166,7 +167,7 @@ async function main() {
     await browser.newContext({ viewport: { width: 1366, height: 800 } })
   ).newPage();
   const erros: string[] = [];
-  page.on("pageerror", (e) => erros.push(e.message));
+  page.on("pageerror", (erro) => erros.push(erro.message));
   try {
     await entrar(page);
     await page.goto(`${BASE}/cadastros/pessoas`, { waitUntil: "load", timeout: 120_000 });
@@ -174,57 +175,59 @@ async function main() {
     console.log("\n1. Varredura das colunas pelo servidor");
     // Importar `/src/...` pelo navegador só funciona no servidor de
     // desenvolvimento (Vite); no build de produção a parte 1 é pulada.
-    const emDev = await page.evaluate(async (m) => {
+    const emDev = await page.evaluate(async (caminho) => {
       try {
-        await import(/* @vite-ignore */ m);
+        await import(/* @vite-ignore */ caminho);
         return true;
       } catch {
         return false;
       }
     }, LISTAS[0].modulo);
     if (!emDev) console.log("  · pulada: só roda no servidor de desenvolvimento");
-    for (const l of emDev ? LISTAS : []) {
-      const cols = colunasDe(l.fonte, l.bloco);
-      const consultas = cols.flatMap((c) => [
-        { page: 0, pageSize: 25, sort: { id: c.id, dir: "asc" } },
-        { page: 1, pageSize: 25, sort: { id: c.id, dir: "desc" } },
-        { page: 0, pageSize: 25, filters: { [c.id]: filtroDe(c.tipo) } },
-        { page: 0, pageSize: 25, totalizadores: { [c.id]: "preenchidos" } },
+    for (const lista of emDev ? LISTAS : []) {
+      const cols = colunasDe(lista.fonte, lista.bloco);
+      const consultas = cols.flatMap((coluna) => [
+        { page: 0, pageSize: 25, sort: { id: coluna.id, dir: "asc" } },
+        { page: 1, pageSize: 25, sort: { id: coluna.id, dir: "desc" } },
+        { page: 0, pageSize: 25, filters: { [coluna.id]: filtroDe(coluna.tipo) } },
+        { page: 0, pageSize: 25, totalizadores: { [coluna.id]: "preenchidos" } },
       ]);
       consultas.push({ page: 0, pageSize: 25, search: "a" } as never);
-      const r = await page.evaluate(
-        async ([m, f, qs]) => {
-          const mod = await import(/* @vite-ignore */ m);
+      const resultado = await page.evaluate(
+        async ([caminho, nomeFuncao, qs]) => {
+          const mod = await import(/* @vite-ignore */ caminho);
           const falhou: string[] = [];
           let total = -1;
-          for (const q of qs) {
+          for (const consulta of qs) {
             try {
-              const p = await mod[f]({ data: q });
-              if (total < 0) total = p.total;
-            } catch (e) {
-              falhou.push(`${JSON.stringify(q)}: ${(e as Error).message}`);
+              const pagina = await mod[nomeFuncao]({ data: consulta });
+              if (total < 0) total = pagina.total;
+            } catch (erro) {
+              falhou.push(`${JSON.stringify(consulta)}: ${(erro as Error).message}`);
             }
           }
           return { falhou, total };
         },
-        [l.modulo, l.funcao, consultas] as const,
+        [lista.modulo, lista.funcao, consultas] as const,
       );
       diga(
-        r.falhou.length === 0,
-        `${l.nome}: ${cols.length} colunas × ordenar/filtrar/totalizar`,
-        r.falhou.length ? r.falhou.slice(0, 3).join(" | ") : `${r.total} registro(s)`,
+        resultado.falhou.length === 0,
+        `${lista.nome}: ${cols.length} colunas × ordenar/filtrar/totalizar`,
+        resultado.falhou.length
+          ? resultado.falhou.slice(0, 3).join(" | ")
+          : `${resultado.total} registro(s)`,
       );
     }
 
     console.log("\n2. Pela tela: buscar, inativar, ativar, excluir");
-    for (const l of LISTAS) {
-      await page.goto(`${BASE}${l.rota}`, { waitUntil: "load", timeout: 120_000 });
+    for (const lista of LISTAS) {
+      await page.goto(`${BASE}${lista.rota}`, { waitUntil: "load", timeout: 120_000 });
       const busca = page.getByPlaceholder(/busca/i).first();
       await busca.waitFor({ timeout: 60_000 });
       await busca.fill(NOME);
-      const linha = page.locator("tr", { hasText: `${NOME} ${l.nome}` });
+      const linha = page.locator("tr", { hasText: `${NOME} ${lista.nome}` });
       await linha.first().waitFor({ timeout: 30_000 });
-      diga((await linha.count()) === 1, `${l.nome}: a busca acha o registro de teste`);
+      diga((await linha.count()) === 1, `${lista.nome}: a busca acha o registro de teste`);
 
       for (const [acao, esperado] of [
         ["Inativar", "INATIVO"],
@@ -233,8 +236,8 @@ async function main() {
         await linha.getByRole("button", { name: "Ações" }).click();
         await page.getByRole("menuitem", { name: acao }).click();
         diga(
-          (await esperarStatus(l.tabela, l.id, esperado)) === esperado,
-          `${l.nome}: ${acao.toLowerCase()} grava no banco`,
+          (await esperarStatus(lista.tabela, lista.id, esperado)) === esperado,
+          `${lista.nome}: ${acao.toLowerCase()} grava no banco`,
         );
         await page.waitForTimeout(1500);
       }
@@ -243,11 +246,11 @@ async function main() {
       await page.getByRole("menuitem", { name: "Excluir" }).click();
       await page.getByRole("alertdialog").getByRole("button", { name: "Excluir" }).click();
       diga(
-        (await esperarStatus(l.tabela, l.id, "(excluído)")) === "(excluído)",
-        `${l.nome}: excluir apaga no banco`,
+        (await esperarStatus(lista.tabela, lista.id, "(excluído)")) === "(excluído)",
+        `${lista.nome}: excluir apaga no banco`,
       );
       await page.waitForTimeout(2000);
-      diga((await linha.count()) === 0, `${l.nome}: e a linha sai da lista`);
+      diga((await linha.count()) === 0, `${lista.nome}: e a linha sai da lista`);
     }
     diga(erros.length === 0, "nenhum erro de JavaScript na página", erros.slice(0, 3).join(" | "));
   } finally {
@@ -257,9 +260,9 @@ async function main() {
 
 try {
   await main();
-} catch (e) {
+} catch (erro) {
   falhas++;
-  console.error(e);
+  console.error(erro);
 } finally {
   await limpar();
   await (await getPool()).close();

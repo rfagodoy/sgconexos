@@ -46,9 +46,9 @@ export async function criarPessoaConfirmada(
   try {
     await upsertPessoa({ data: pessoa });
     return pessoa;
-  } catch (e) {
+  } catch (erro) {
     cache.removerLocal(pessoa.id);
-    throw e;
+    throw erro;
   } finally {
     cache.listaMudou();
   }
@@ -66,11 +66,11 @@ export function updatePessoa(id: string, patch: Partial<Pessoa>): Pessoa | undef
   const updated: Pessoa = { ...original, ...patch, id, atualizadoEm: new Date().toISOString() };
   cache.gravarLocal(updated);
   upsertPessoa({ data: updated })
-    .catch((e) => {
-      console.error(`[pessoas] falha ao gravar ${id}`, e);
+    .catch((erro) => {
+      console.error(`[pessoas] falha ao gravar ${id}`, erro);
       cache.gravarLocal(original);
       toast.error(
-        lerRecusaSomenteConsulta(e) ??
+        lerRecusaSomenteConsulta(erro) ??
           "Não foi possível salvar a pessoa. A alteração foi revertida.",
       );
     })
@@ -82,11 +82,11 @@ export function deletePessoa(id: string): void {
   const backup = cache.obter(id);
   cache.removerLocal(id);
   deletePessoaById({ data: { id } })
-    .catch((e) => {
-      console.error(`[pessoas] falha ao excluir ${id}`, e);
+    .catch((erro) => {
+      console.error(`[pessoas] falha ao excluir ${id}`, erro);
       if (backup) cache.gravarLocal(backup);
       toast.error(
-        lerRecusaSomenteConsulta(e) ?? "Não foi possível excluir a pessoa. Ela foi mantida.",
+        lerRecusaSomenteConsulta(erro) ?? "Não foi possível excluir a pessoa. Ela foi mantida.",
       );
     })
     .finally(cache.listaMudou);
@@ -102,10 +102,10 @@ export function toggleStatus(id: string, statusAtual: Pessoa["status"]): void {
   const original = cache.obter(id);
   if (original) cache.gravarLocal({ ...original, status, atualizadoEm: new Date().toISOString() });
   updatePessoaFields({ data: { id, patch: { status } } })
-    .catch((e) => {
-      console.error(`[pessoas] falha ao alterar o status de ${id}`, e);
+    .catch((erro) => {
+      console.error(`[pessoas] falha ao alterar o status de ${id}`, erro);
       if (original) cache.gravarLocal(original);
-      toast.error(lerRecusaSomenteConsulta(e) ?? "Não foi possível alterar o status da pessoa.");
+      toast.error(lerRecusaSomenteConsulta(erro) ?? "Não foi possível alterar o status da pessoa.");
     })
     .finally(cache.listaMudou);
 }

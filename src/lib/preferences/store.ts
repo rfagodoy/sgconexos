@@ -9,7 +9,7 @@ let initialized = false;
 
 const listeners = new Set<() => void>();
 function notify() {
-  listeners.forEach((l) => l());
+  listeners.forEach((ouvinte) => ouvinte());
 }
 
 function subscribe(cb: () => void) {
@@ -59,6 +59,27 @@ export function initPreferences(userId: string) {
       initialized = true;
       notify();
     });
+}
+
+/**
+ * Apaga a cópia local das preferências (`prefs:<usuário>` no localStorage) ao
+ * SAIR — logout ou sessão expirada (1.4.29). Ela só serve para a grade abrir
+ * rápido com o layout salvo; a fonte é o banco, relida a cada login. Sem isto,
+ * layouts e visões de quem usou o computador ficavam gravados nele depois da
+ * saída.
+ *
+ * ⚠️ Não chamar em `clearPreferences`: aquela roda também enquanto a página
+ * carrega (usuário ainda desconhecido) e apagaria a cópia a cada recarga.
+ */
+export function apagarPreferenciasLocais() {
+  try {
+    for (let i = window.localStorage.length - 1; i >= 0; i--) {
+      const chave = window.localStorage.key(i);
+      if (chave?.startsWith("prefs:")) window.localStorage.removeItem(chave);
+    }
+  } catch {
+    /* sem armazenamento local, nada a apagar */
+  }
 }
 
 /** Clears in-memory cache on logout. */

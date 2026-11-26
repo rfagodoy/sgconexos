@@ -21,10 +21,11 @@ import { getRequest } from "@tanstack/react-start/server";
 export function ehDesistencia(erro: unknown, requisicao?: Request): boolean {
   if (requisicao?.signal?.aborted) return true;
   if (erro == null || typeof erro !== "object") return false;
-  const e = erro as { name?: unknown; code?: unknown; cause?: unknown };
-  if (e.name === "AbortError" || e.code === "ABORT_ERR" || e.code === 20) return true;
+  const objeto = erro as { name?: unknown; code?: unknown; cause?: unknown };
+  if (objeto.name === "AbortError" || objeto.code === "ABORT_ERR" || objeto.code === 20)
+    return true;
   // O roteador embrulha o erro original em `cause`.
-  return e.cause != null && e.cause !== erro && ehDesistencia(e.cause);
+  return objeto.cause != null && objeto.cause !== erro && ehDesistencia(objeto.cause);
 }
 
 /** A resposta a uma requisição abandonada: ninguém vai ler. 499 = o cliente fechou. */

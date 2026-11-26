@@ -15,18 +15,18 @@ import { cnpjIsValid, cnpjMask, cnpjStrip } from "@/lib/pessoas/cnpj";
 import { isValidCPF, maskCPF } from "@/lib/pessoas/validators";
 
 /** Só os dígitos de um texto ("123.456.789-09" → "12345678909"). */
-export function soDigitos(s: string | null | undefined): string {
-  return (s ?? "").replace(/\D/g, "");
+export function soDigitos(texto: string | null | undefined): string {
+  return (texto ?? "").replace(/\D/g, "");
 }
 
 /** CPF com dígitos verificadores corretos. Aceita com ou sem máscara. */
-export function cpfValido(s: string | null | undefined): boolean {
-  return isValidCPF(s ?? "");
+export function cpfValido(texto: string | null | undefined): boolean {
+  return isValidCPF(texto ?? "");
 }
 
 /** CNPJ (numérico ou alfanumérico) válido. Aceita com ou sem máscara. */
-export function cnpjValido(s: string | null | undefined): boolean {
-  return cnpjIsValid(s ?? "");
+export function cnpjValido(texto: string | null | undefined): boolean {
+  return cnpjIsValid(texto ?? "");
 }
 
 /**
@@ -34,8 +34,8 @@ export function cnpjValido(s: string | null | undefined): boolean {
  * porque o CNPJ alfanumérico tem letras na raiz — tirá-las faria dois CNPJs
  * diferentes parecerem o mesmo.
  */
-export function chaveCnpj(s: string | null | undefined): string {
-  return cnpjStrip(s ?? "");
+export function chaveCnpj(texto: string | null | undefined): string {
+  return cnpjStrip(texto ?? "");
 }
 
 /**
@@ -45,11 +45,11 @@ export function chaveCnpj(s: string | null | undefined): string {
  * 03/10/2026); os 15 restantes vieram crus de importação. Gravar com máscara
  * mantém a coluna homogênea com o que o formulário de Pessoas já produz.
  */
-export function formatarCpf(s: string | null | undefined): string {
-  return maskCPF(s ?? "");
+export function formatarCpf(texto: string | null | undefined): string {
+  return maskCPF(texto ?? "");
 }
 
 /** CNPJ no formato gravado na base: `00.000.000/0000-00` (419 de 434 na base). */
-export function formatarCnpj(s: string | null | undefined): string {
-  return cnpjMask(s ?? "");
+export function formatarCnpj(texto: string | null | undefined): string {
+  return cnpjMask(texto ?? "");
 }

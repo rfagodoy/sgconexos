@@ -48,8 +48,8 @@ const diga = (ok: boolean, txt: string, det = "") => {
   console.log(`  ${ok ? "✓" : "✗"} ${txt}${ok ? "" : "  → " + det}`);
   if (!ok) falhas++;
 };
-const reais = (n: number) =>
-  n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const reais = (valor: number) =>
+  valor.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 // Dois conexos de venda do MESMO contrato (pelo licenciamento).
 const conexos = await query<{ id: string; cid: string }>(
@@ -69,7 +69,7 @@ const conexos = await query<{ id: string; cid: string }>(
 );
 if (conexos.length < 2) throw new Error("a base precisa de um contrato de venda com dois conexos");
 const cid = conexos[0].cid;
-const ids = conexos.map((c) => c.id);
+const ids = conexos.map((conexo) => conexo.id);
 
 // Em TEXTO: as colunas são DECIMAL(28,10) e o número do driver perderia casas.
 const guardadoConexos = await query<Record<string, string | null>>(
@@ -107,7 +107,7 @@ async function main() {
       JSON.stringify({
         filters: { papel: { kind: "text", op: "equals", value: MARCA } },
         visibleCols: Object.fromEntries(
-          Object.keys(CONEXO_COLUMNS).map((k) => [k, VISIVEIS.includes(k)]),
+          Object.keys(CONEXO_COLUMNS).map((coluna) => [coluna, VISIVEIS.includes(coluna)]),
         ),
       }),
       LOGIN,
@@ -132,23 +132,24 @@ async function main() {
       await browser.newContext({ viewport: { width: 1400, height: 700 } })
     ).newPage();
     // Clicar antes da hidratação volta ao /login: tenta de novo.
-    for (let t = 1; t <= 3; t++) {
+    for (let tentativa = 1; tentativa <= 3; tentativa++) {
       await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 120_000 });
-      await page.waitForTimeout(t === 1 ? 8000 : 4000);
+      await page.waitForTimeout(tentativa === 1 ? 8000 : 4000);
       await page.fill("#username", LOGIN, { timeout: 60_000 });
       await page.fill("#password", SENHA);
       await page.getByRole("button", { name: "Entrar", exact: true }).click();
       await page.waitForTimeout(8000);
-      if ((await page.context().cookies()).some((c) => c.name === "sg_sessao")) break;
-      if (t === 3) throw new Error("login falhou");
+      if ((await page.context().cookies()).some((cookie) => cookie.name === "sg_sessao")) break;
+      if (tentativa === 3) throw new Error("login falhou");
     }
     await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
-    const cel = (linha: number, c: string) =>
-      page.locator(`td[data-cel-linha="${linha}"][data-cel-col="${c}"]`);
+    const cel = (linha: number, coluna: string) =>
+      page.locator(`td[data-cel-linha="${linha}"][data-cel-col="${coluna}"]`);
     await cel(0, "contratoVendaTaxaConversao").waitFor({ timeout: 90_000 });
     for (let i = 0; i < 30 && (await page.locator('td[data-cel-col="id"]').count()) !== 2; i++)
       await page.waitForTimeout(1000);
-    const texto = async (linha: number, c: string) => (await cel(linha, c).innerText()).trim();
+    const texto = async (linha: number, coluna: string) =>
+      (await cel(linha, coluna).innerText()).trim();
 
     /** Edita a célula da linha 0 e espera `ver` (linha 0) chegar em `esperado`. */
     const editar = async (col: string, valor: string, ver: string, esperado: string) => {
@@ -226,15 +227,26 @@ async function main() {
 
 try {
   await main();
-} catch (e) {
-  diga(false, "o teste quebrou", e instanceof Error ? (e.stack ?? e.message) : String(e));
+} catch (erro) {
+  diga(
+    false,
+    "o teste quebrou",
+    erro instanceof Error ? (erro.stack ?? erro.message) : String(erro),
+  );
 } finally {
-  for (const g of guardadoConexos)
+  for (const guardado of guardadoConexos)
     await execute(
       `update conexos set papel = @p1, venda_bruta = @p2, taxa_conversao = @p3, deducoes = @p4,
               atualizado_em = convert(datetimeoffset(3), @p5, 127)
         where id = @p0`,
-      [g.id, g.papel, g.venda_bruta, g.taxa_conversao, g.deducoes, g.atualizado_em],
+      [
+        guardado.id,
+        guardado.papel,
+        guardado.venda_bruta,
+        guardado.taxa_conversao,
+        guardado.deducoes,
+        guardado.atualizado_em,
+      ],
     );
   await recalcularConexos({ tipo: "conexos", ids });
   await limpar();

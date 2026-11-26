@@ -28,9 +28,9 @@ async function rodar(sufixo: string, linhas: Array<Record<string, string>>) {
     `insert into conexos_import (id, arquivo_nome, status) values (@p0, 'teste', 'PRONTA')`,
     [importId],
   );
-  let n = 2;
-  for (const c of linhas) {
-    n++;
+  let numeroLinha = 2;
+  for (const celulas of linhas) {
+    numeroLinha++;
     await execute(
       `insert into conexos_import_linhas
          (import_id, linha, produto, participante, funcao, empresa_contratada,
@@ -38,15 +38,15 @@ async function rodar(sufixo: string, linhas: Array<Record<string, string>>) {
        values (@p0, @p1, @p2, @p3, @p4, null, @p5, @p6, @p7)`,
       [
         importId,
-        n,
-        c.produto ?? null,
-        c.participante ?? null,
-        c.funcao ?? null,
-        c.participante ? `nome:${c.participante.toLowerCase()}` : null,
+        numeroLinha,
+        celulas.produto ?? null,
+        celulas.participante ?? null,
+        celulas.funcao ?? null,
+        celulas.participante ? `nome:${celulas.participante.toLowerCase()}` : null,
         // Origem é obrigatória e decide QUAL entidade a linha registra:
         // licenciamento (Venda) ou reexibição (Reexibição). Padrão: Venda.
-        c.origemDespesa ?? "Venda",
-        JSON.stringify(c),
+        celulas.origemDespesa ?? "Venda",
+        JSON.stringify(celulas),
       ],
     );
   }
@@ -195,9 +195,9 @@ const l5 = await query<{ linha: number; cap: number }>(
   [c5.importId],
 );
 diga(
-  l5.map((x) => Number(x.cap)).join(",") === "66,220,66,66",
+  l5.map((linha) => Number(linha.cap)).join(",") === "66,220,66,66",
   "cada linha ficou na obra com os SEUS capítulos (a vazia, na primeira)",
-  l5.map((x) => x.cap).join(","),
+  l5.map((linha) => linha.cap).join(","),
 );
 
 // ── Caso 6: capítulos FRACIONADOS (migração 024) ───────────────────────────
@@ -217,9 +217,9 @@ const l6 = await query<{ cap: string }>(
   [c6.importId],
 );
 diga(
-  l6.map((x) => x.cap).join(",") === "2.2863333333,2.7000000000",
+  l6.map((linha) => linha.cap).join(",") === "2.2863333333,2.7000000000",
   "gravou com as casas (até 10), sem arredondar para inteiro",
-  l6.map((x) => x.cap).join(","),
+  l6.map((linha) => linha.cap).join(","),
 );
 // Reimportar a MESMA obra encontra a existente — a leitura do banco e a da
 // planilha normalizam o decimal do mesmo jeito.
@@ -273,8 +273,8 @@ for (const id of criados) {
   const chaves = (tipo: string) =>
     `select chave from conexos_import_mapa where import_id = '${id}' and tipo = '${tipo}'`;
 
-  for (const t of ["elenco_items", "licenciamentos", "reexibicoes"])
-    await execute(`delete from ${t} where produto_id in (${novos("produtoNovo")})`);
+  for (const tabela of ["elenco_items", "licenciamentos", "reexibicoes"])
+    await execute(`delete from ${tabela} where produto_id in (${novos("produtoNovo")})`);
   // Licenciamento/reexibição registrados em obra que JÁ existia (1.1.6) não
   // saem pelo produto — saem pelo próprio mapa.
   await execute(`delete from licenciamentos where id in (${novos("licNovo")})`);
@@ -283,11 +283,18 @@ for (const id of criados) {
   await execute(`delete from contrato_partes where contrato_id in (${novos("contratoNovo")})`);
   await execute(`delete from contratos where id in (${novos("contratoNovo")})`);
   await execute(`delete from pessoas where id in (${novos("pessoaNova")})`);
-  for (const t of ["funcoes", "tipos_obra", "orcamento", "moedas", "paises", "indices_reajuste"])
+  for (const tabela of [
+    "funcoes",
+    "tipos_obra",
+    "orcamento",
+    "moedas",
+    "paises",
+    "indices_reajuste",
+  ])
     await execute(
-      `delete from ${t} where id in (${chaves("lookupNovo")}
+      `delete from ${tabela} where id in (${chaves("lookupNovo")}
          intersect select chave from conexos_import_mapa
-          where import_id = '${id}' and tipo = 'lookupNovo' and valor = '${t}')`,
+          where import_id = '${id}' and tipo = 'lookupNovo' and valor = '${tabela}')`,
     );
   await execute(`delete from conexos_import where id = @p0`, [id]);
 }

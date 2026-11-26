@@ -18,7 +18,8 @@ let serverEntryPromise: Promise<ServerEntry> | undefined;
 async function getServerEntry(): Promise<ServerEntry> {
   if (!serverEntryPromise) {
     serverEntryPromise = import("@tanstack/react-start/server-entry").then(
-      (m) => (m as { default?: ServerEntry }).default ?? (m as unknown as ServerEntry),
+      (modulo) =>
+        (modulo as { default?: ServerEntry }).default ?? (modulo as unknown as ServerEntry),
     );
   }
   return serverEntryPromise;
@@ -147,33 +148,33 @@ export default {
     // Recálculo deixado por migração (fórmula do RF007 mudou). Roda uma vez por
     // processo, em segundo plano; esta requisição não espera por ele.
     void import("./lib/conexos/recalculo-pendente")
-      .then((m) => m.atenderRecalculoPendente())
-      .catch((e) => avisar("recalculo_pendente.falhou", e));
+      .then((modulo) => modulo.atenderRecalculoPendente())
+      .catch((erro) => avisar("recalculo_pendente.falhou", erro));
     // Conferência ou carga corrigida que um processo anterior deixou "em
     // andamento" (1.4.1): grava como interrompida, uma vez por processo.
     void import("./lib/conexos/conferencia/recuperacao")
-      .then((m) => m.recuperarInterrompidas())
-      .catch((e) => avisar("conferencia.recuperacao_falhou", e));
+      .then((modulo) => modulo.recuperarInterrompidas())
+      .catch((erro) => avisar("conferencia.recuperacao_falhou", erro));
     // Zerar os dados da carga que um processo anterior deixou "executando"
     // (1.4.7): vira FALHOU, para a importação destravar. Uma vez por processo.
     void import("./lib/admin/zerar-carga")
-      .then((m) => m.recuperarZeragem())
-      .catch((e) => avisar("zerar_carga.recuperacao_falhou", e));
+      .then((modulo) => modulo.recuperarZeragem())
+      .catch((erro) => avisar("zerar_carga.recuperacao_falhou", erro));
     // Banco numa versão mais nova que o sistema instalado (1.4.22): avisa no
     // log e em Administração › Erros. Uma vez por processo.
     void import("./db/versao-do-banco")
-      .then((m) => m.avisarSeBancoMaisNovo())
-      .catch((e) => avisar("banco.versao_nao_conferida", e));
+      .then((modulo) => modulo.avisarSeBancoMaisNovo())
+      .catch((erro) => avisar("banco.versao_nao_conferida", erro));
     // Segredos de SSO e de e-mail ainda em texto puro no banco (1.4.23): cifra,
     // uma vez por processo, quando há chave no .env.
     void import("./lib/segredos")
-      .then((m) => m.cifrarSegredosGravados())
-      .catch((e) => avisar("segredos.cifragem_falhou", e));
+      .then((modulo) => modulo.cifrarSegredosGravados())
+      .catch((erro) => avisar("segredos.cifragem_falhou", erro));
     // Carga que caiu no meio e ainda segura a trava (1.4.3): o sistema a
     // desfaz e libera a importação. No máximo uma varredura por minuto.
     void import("./lib/conexos/import-recuperacao")
-      .then((m) => m.varrerCargasPresas())
-      .catch((e) => avisar("importacao.recuperacao_falhou", e));
+      .then((modulo) => modulo.varrerCargasPresas())
+      .catch((erro) => avisar("importacao.recuperacao_falhou", erro));
     try {
       // O canal de eventos é atendido ANTES do roteador: a resposta fica aberta
       // por horas e não pode passar pela compressão abaixo. Devolve `null`

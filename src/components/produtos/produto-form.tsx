@@ -58,13 +58,13 @@ interface Props {
   mode: "create" | "edit";
 }
 
-const uid = (p: string) =>
-  `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+const uid = (prefixo: string) =>
+  `${prefixo}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
-const toNum = (s: string): number => {
-  if (!s) return NaN;
-  const n = Number(s);
-  return Number.isFinite(n) ? n : NaN;
+const toNum = (texto: string): number => {
+  if (!texto) return NaN;
+  const numero = Number(texto);
+  return Number.isFinite(numero) ? numero : NaN;
 };
 
 export function ProdutoForm({ initial, mode }: Props) {
@@ -101,7 +101,8 @@ export function ProdutoForm({ initial, mode }: Props) {
   // contratos/pessoas — o que travava a edição de produtos com muitos registros.
   const funcoes = funcoesStore.use();
   const funcaoOptions = useMemo(
-    () => funcoes.map((f) => ({ value: f.id, label: `${f.codigo} — ${f.nome}` })),
+    () =>
+      funcoes.map((funcao) => ({ value: funcao.id, label: `${funcao.codigo} — ${funcao.nome}` })),
     [funcoes],
   );
 
@@ -119,7 +120,7 @@ export function ProdutoForm({ initial, mode }: Props) {
   const elencoContratoIdsKey = useMemo(
     () =>
       elenco
-        .map((e) => e.contratoId)
+        .map((membro) => membro.contratoId)
         .filter(Boolean)
         .join(","),
     [elenco],
@@ -127,7 +128,7 @@ export function ProdutoForm({ initial, mode }: Props) {
   const licContratoIdsKey = useMemo(
     () =>
       licenciamentos
-        .map((l) => l.contratoId)
+        .map((lic) => lic.contratoId)
         .filter(Boolean)
         .join(","),
     [licenciamentos],
@@ -144,15 +145,15 @@ export function ProdutoForm({ initial, mode }: Props) {
     ]).then(([labels, partes]) => {
       if (cancelled) return;
       setContratoLabels((prev) => {
-        const m = new Map(prev);
-        for (const l of labels) m.set(l.value, l.label);
-        return m;
+        const mapa = new Map(prev);
+        for (const rotulo of labels) mapa.set(rotulo.value, rotulo.label);
+        return mapa;
       });
       const grouped = groupPartesPF(partes);
       setPartesPFMap((prev) => {
-        const m = new Map(prev);
-        for (const id of elencoIds) m.set(id, grouped.get(id) ?? []);
-        return m;
+        const mapa = new Map(prev);
+        for (const id of elencoIds) mapa.set(id, grouped.get(id) ?? []);
+        return mapa;
       });
     });
     return () => {
@@ -172,12 +173,14 @@ export function ProdutoForm({ initial, mode }: Props) {
   const patchElenco = useCallback(
     (id: string, patch: Partial<ElencoItem>) => {
       if (patch.contratoId) ensurePartesPF(patch.contratoId);
-      setElenco((arr) => arr.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+      setElenco((arr) =>
+        arr.map((membro) => (membro.id === id ? { ...membro, ...patch } : membro)),
+      );
     },
     [ensurePartesPF],
   );
   const removeElenco = useCallback(
-    (id: string) => setElenco((arr) => arr.filter((x) => x.id !== id)),
+    (id: string) => setElenco((arr) => arr.filter((membro) => membro.id !== id)),
     [],
   );
 
@@ -203,9 +206,9 @@ export function ProdutoForm({ initial, mode }: Props) {
   function persist(payload: ReturnType<typeof buildPayload>, msg: string) {
     const input: Parameters<typeof createProduto>[0] = payload;
     if (mode === "create") {
-      const p = createProduto(input);
+      const produto = createProduto(input);
       toast.success(msg);
-      navigate({ to: "/produtos/$id", params: { id: p.id } });
+      navigate({ to: "/produtos/$id", params: { id: produto.id } });
     } else if (initial) {
       updateProduto(initial.id, input);
       toast.success(msg);
@@ -213,8 +216,8 @@ export function ProdutoForm({ initial, mode }: Props) {
     }
   }
 
-  function handleSalvarFinal(e: React.FormEvent) {
-    e.preventDefault();
+  function handleSalvarFinal(evento: React.FormEvent) {
+    evento.preventDefault();
     setSubmitting(true);
     const payload = buildPayload(initial?.status === "INATIVO" ? "INATIVO" : "ATIVO");
     const result = produtoSchema.safeParse(payload);
@@ -311,7 +314,7 @@ export function ProdutoForm({ initial, mode }: Props) {
                 <Input
                   value={titulo}
                   maxLength={100}
-                  onChange={(e) => setTitulo(e.target.value)}
+                  onChange={(evento) => setTitulo(evento.target.value)}
                   placeholder="Ex.: Sonhos do Amanhecer"
                 />
               </Field>
@@ -328,7 +331,7 @@ export function ProdutoForm({ initial, mode }: Props) {
                   min={0}
                   max={999}
                   value={numeroCapitulos}
-                  onChange={(e) => setNumeroCapitulos(e.target.value)}
+                  onChange={(evento) => setNumeroCapitulos(evento.target.value)}
                 />
               </Field>
               {/* Total pago ao elenco é de cada conexo desde a 1.3.0. */}
@@ -344,7 +347,7 @@ export function ProdutoForm({ initial, mode }: Props) {
                 <Input
                   type="date"
                   value={dataInicioGravacao}
-                  onChange={(e) => setDataInicioGravacao(e.target.value)}
+                  onChange={(evento) => setDataInicioGravacao(evento.target.value)}
                 />
               </Field>
               <Field label="Final da gravação" required error={errors.dataFimGravacao}>
@@ -352,7 +355,7 @@ export function ProdutoForm({ initial, mode }: Props) {
                   type="date"
                   value={dataFimGravacao}
                   min={dataInicioGravacao || undefined}
-                  onChange={(e) => setDataFimGravacao(e.target.value)}
+                  onChange={(evento) => setDataFimGravacao(evento.target.value)}
                 />
               </Field>
             </CardContent>
@@ -367,7 +370,7 @@ export function ProdutoForm({ initial, mode }: Props) {
                 <Input
                   type="date"
                   value={dataInicioExibicao}
-                  onChange={(e) => setDataInicioExibicao(e.target.value)}
+                  onChange={(evento) => setDataInicioExibicao(evento.target.value)}
                 />
               </Field>
               <Field label="Término da exibição" required error={errors.dataFimExibicao}>
@@ -375,7 +378,7 @@ export function ProdutoForm({ initial, mode }: Props) {
                   type="date"
                   value={dataFimExibicao}
                   min={dataInicioExibicao || undefined}
-                  onChange={(e) => setDataFimExibicao(e.target.value)}
+                  onChange={(evento) => setDataFimExibicao(evento.target.value)}
                 />
               </Field>
             </CardContent>
@@ -502,7 +505,7 @@ export function ProdutoForm({ initial, mode }: Props) {
                   contratoInitialLabel={contratoLabels.get(item.contratoId ?? "")}
                   onChange={(patch) =>
                     setLicenciamentos((arr) =>
-                      arr.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
+                      arr.map((lic, i) => (i === idx ? { ...lic, ...patch } : lic)),
                     )
                   }
                   onRemove={() => setLicenciamentos((arr) => arr.filter((_, i) => i !== idx))}
@@ -591,7 +594,11 @@ export function ProdutoForm({ initial, mode }: Props) {
                   errors={errors}
                   errorsBase={`reexibicoes.${idx}`}
                   onChange={(patch) =>
-                    setReexibicoes((arr) => arr.map((x, i) => (i === idx ? { ...x, ...patch } : x)))
+                    setReexibicoes((arr) =>
+                      arr.map((reexibicao, i) =>
+                        i === idx ? { ...reexibicao, ...patch } : reexibicao,
+                      ),
+                    )
                   }
                   onRemove={() => setReexibicoes((arr) => arr.filter((_, i) => i !== idx))}
                 />
@@ -617,10 +624,10 @@ function TipoObraSelect({ value, onChange }: { value: string; onChange: (v: stri
       </SelectTrigger>
       <SelectContent>
         {tiposObra
-          .filter((t) => t.status === "ATIVO")
-          .map((t) => (
-            <SelectItem key={t.id} value={t.id}>
-              {t.codigo} — {t.nome}
+          .filter((tipo) => tipo.status === "ATIVO")
+          .map((tipo) => (
+            <SelectItem key={tipo.id} value={tipo.id}>
+              {tipo.codigo} — {tipo.nome}
             </SelectItem>
           ))}
       </SelectContent>
@@ -663,26 +670,26 @@ function Field({
 const EMPTY_OPTS: SearchableOption[] = [];
 const partesPFCache = new Map<string, Promise<SearchableOption[]>>();
 function loadPartesPF(contratoId: string): Promise<SearchableOption[]> {
-  let p = partesPFCache.get(contratoId);
-  if (!p) {
-    p = contratoPartesPF({ data: { contratoId } });
-    partesPFCache.set(contratoId, p);
+  let promessa = partesPFCache.get(contratoId);
+  if (!promessa) {
+    promessa = contratoPartesPF({ data: { contratoId } });
+    partesPFCache.set(contratoId, promessa);
   }
-  return p;
+  return promessa;
 }
 
 /** Agrupa o retorno do lote de partes PF por contratoId. */
 function groupPartesPF(
   rows: { contratoId: string; value: string; label: string }[],
 ): Map<string, SearchableOption[]> {
-  const m = new Map<string, SearchableOption[]>();
-  for (const r of rows) {
-    const arr = m.get(r.contratoId);
-    const opt = { value: r.value, label: r.label };
+  const mapa = new Map<string, SearchableOption[]>();
+  for (const linha of rows) {
+    const arr = mapa.get(linha.contratoId);
+    const opt = { value: linha.value, label: linha.label };
     if (arr) arr.push(opt);
-    else m.set(r.contratoId, [opt]);
+    else mapa.set(linha.contratoId, [opt]);
   }
-  return m;
+  return mapa;
 }
 
 // ---------------------------------------------------------------------------
@@ -717,12 +724,12 @@ const ElencoRow = memo(function ElencoRow({
   function handleFiles(files: FileList | null) {
     if (!files || !files.length) return;
     const readers = Array.from(files).map(
-      (f) =>
+      (arquivo) =>
         new Promise<string>((resolve, reject) => {
-          const r = new FileReader();
-          r.onload = () => resolve(String(r.result));
-          r.onerror = () => reject(r.error);
-          r.readAsDataURL(f);
+          const leitor = new FileReader();
+          leitor.onload = () => resolve(String(leitor.result));
+          leitor.onerror = () => reject(leitor.error);
+          leitor.readAsDataURL(arquivo);
         }),
     );
     Promise.all(readers).then((urls) => {
@@ -731,10 +738,10 @@ const ElencoRow = memo(function ElencoRow({
   }
 
   function removeFoto(i: number) {
-    change({ fotos: (item.fotos ?? []).filter((_, k) => k !== i) });
+    change({ fotos: (item.fotos ?? []).filter((_, indice) => indice !== i) });
   }
 
-  const err = (k: string) => errors[`${errorsBase}.${k}`];
+  const err = (campo: string) => errors[`${errorsBase}.${campo}`];
 
   return (
     <div className="space-y-3 rounded-md border p-3">
@@ -759,7 +766,7 @@ const ElencoRow = memo(function ElencoRow({
             tipo="SERVICOS_ARTISTICOS"
             value={item.contratoId}
             initialLabel={contratoInitialLabel}
-            onChange={(v) => change({ contratoId: v, pessoaId: "" })}
+            onChange={(valor) => change({ contratoId: valor, pessoaId: "" })}
             placeholder="Selecione um contrato"
           />
           {err("contratoId") && (
@@ -772,7 +779,7 @@ const ElencoRow = memo(function ElencoRow({
           </Label>
           <SearchableSelect
             value={item.pessoaId}
-            onChange={(v) => change({ pessoaId: v })}
+            onChange={(valor) => change({ pessoaId: valor })}
             options={pessoaOptions}
             disabled={!contratoSel}
             placeholder={contratoSel ? "Selecione a pessoa" : "Escolha o contrato primeiro"}
@@ -786,7 +793,7 @@ const ElencoRow = memo(function ElencoRow({
           </Label>
           <SearchableSelect
             value={item.funcaoId}
-            onChange={(v) => change({ funcaoId: v })}
+            onChange={(valor) => change({ funcaoId: valor })}
             options={funcaoOptions}
             placeholder="Selecione"
           />
@@ -800,7 +807,7 @@ const ElencoRow = memo(function ElencoRow({
             value={item.papel}
             maxLength={50}
             placeholder="Ex.: Jesus"
-            onChange={(e) => change({ papel: e.target.value })}
+            onChange={(evento) => change({ papel: evento.target.value })}
           />
           {err("papel") && <p className="mt-1 text-xs text-destructive">{err("papel")}</p>}
         </div>
@@ -811,9 +818,9 @@ const ElencoRow = memo(function ElencoRow({
           type="file"
           accept="image/*"
           multiple
-          onChange={(e) => {
-            handleFiles(e.target.files);
-            e.currentTarget.value = "";
+          onChange={(evento) => {
+            handleFiles(evento.target.files);
+            evento.currentTarget.value = "";
           }}
         />
         {item.fotos && item.fotos.length > 0 && (
@@ -903,7 +910,7 @@ function LicenciamentoRow({
   onRemove: () => void;
 }) {
   const orcamentos = orcamentoStore.use();
-  const err = (k: string) => errors[`${errorsBase}.${k}`];
+  const err = (campo: string) => errors[`${errorsBase}.${campo}`];
 
   return (
     <div className="space-y-3 rounded-md border p-3">
@@ -922,7 +929,7 @@ function LicenciamentoRow({
             tipo="VENDA"
             value={item.contratoId ?? ""}
             initialLabel={contratoInitialLabel}
-            onChange={(v) => onChange({ contratoId: v })}
+            onChange={(valor) => onChange({ contratoId: valor })}
             placeholder="Selecione um contrato de venda"
           />
         </div>
@@ -930,7 +937,7 @@ function LicenciamentoRow({
           <Label className="text-xs">Orçamento (opcional)</Label>
           <Select
             value={item.orcamentoId ?? ""}
-            onValueChange={(v) => onChange({ orcamentoId: v })}
+            onValueChange={(valor) => onChange({ orcamentoId: valor })}
           >
             <SelectTrigger>
               <SelectValue placeholder="—" />
@@ -941,9 +948,9 @@ function LicenciamentoRow({
                   Sem itens de orçamento cadastrados.
                 </div>
               )}
-              {orcamentos.map((o) => (
-                <SelectItem key={o.id} value={o.id}>
-                  {o.codigo} — {o.nome}
+              {orcamentos.map((orcamento) => (
+                <SelectItem key={orcamento.id} value={orcamento.id}>
+                  {orcamento.codigo} — {orcamento.nome}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -955,9 +962,9 @@ function LicenciamentoRow({
             inputMode="numeric"
             maxLength={10}
             value={item.ordem ?? ""}
-            onChange={(e) =>
+            onChange={(evento) =>
               onChange({
-                ordem: e.target.value.replace(/\D/g, "").slice(0, 10),
+                ordem: evento.target.value.replace(/\D/g, "").slice(0, 10),
               })
             }
           />
@@ -969,7 +976,7 @@ function LicenciamentoRow({
           <Input
             type="date"
             value={item.dataBase ?? ""}
-            onChange={(e) => onChange({ dataBase: e.target.value })}
+            onChange={(evento) => onChange({ dataBase: evento.target.value })}
           />
           {err("dataBase") && <p className="mt-1 text-xs text-destructive">{err("dataBase")}</p>}
         </div>
@@ -979,7 +986,7 @@ function LicenciamentoRow({
             value={item.observacoes ?? ""}
             maxLength={500}
             rows={2}
-            onChange={(e) => onChange({ observacoes: e.target.value })}
+            onChange={(evento) => onChange({ observacoes: evento.target.value })}
           />
         </div>
       </div>
@@ -1028,8 +1035,8 @@ function GerarConexosReexibicaoButton({
           <AlertDialogCancel>Cancelar</AlertDialogCancel>
           <AlertDialogAction
             disabled={loading}
-            onClick={async (e) => {
-              e.preventDefault();
+            onClick={async (evento) => {
+              evento.preventDefault();
               setLoading(true);
               try {
                 await onConfirm();
@@ -1065,7 +1072,7 @@ function ReexibicaoRow({
   onRemove: () => void;
 }) {
   const orcamentos = orcamentoStore.use();
-  const err = (k: string) => errors[`${errorsBase}.${k}`];
+  const err = (campo: string) => errors[`${errorsBase}.${campo}`];
 
   return (
     <div className="space-y-3 rounded-md border p-3">
@@ -1083,7 +1090,7 @@ function ReexibicaoRow({
           <Input
             type="date"
             value={item.data}
-            onChange={(e) => onChange({ data: e.target.value })}
+            onChange={(evento) => onChange({ data: evento.target.value })}
           />
           {err("data") && <p className="mt-1 text-xs text-destructive">{err("data")}</p>}
         </div>
@@ -1094,7 +1101,7 @@ function ReexibicaoRow({
           <Input
             type="date"
             value={item.dataBase ?? ""}
-            onChange={(e) => onChange({ dataBase: e.target.value })}
+            onChange={(evento) => onChange({ dataBase: evento.target.value })}
           />
           {err("dataBase") && <p className="mt-1 text-xs text-destructive">{err("dataBase")}</p>}
         </div>
@@ -1102,7 +1109,7 @@ function ReexibicaoRow({
           <Label className="text-xs">Orçamento (opcional)</Label>
           <Select
             value={item.orcamentoId ?? ""}
-            onValueChange={(v) => onChange({ orcamentoId: v })}
+            onValueChange={(valor) => onChange({ orcamentoId: valor })}
           >
             <SelectTrigger>
               <SelectValue placeholder="—" />
@@ -1113,9 +1120,9 @@ function ReexibicaoRow({
                   Sem itens de orçamento cadastrados.
                 </div>
               )}
-              {orcamentos.map((o) => (
-                <SelectItem key={o.id} value={o.id}>
-                  {o.codigo} — {o.nome}
+              {orcamentos.map((orcamento) => (
+                <SelectItem key={orcamento.id} value={orcamento.id}>
+                  {orcamento.codigo} — {orcamento.nome}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -1127,9 +1134,9 @@ function ReexibicaoRow({
             inputMode="numeric"
             maxLength={10}
             value={item.ordem ?? ""}
-            onChange={(e) =>
+            onChange={(evento) =>
               onChange({
-                ordem: e.target.value.replace(/\D/g, "").slice(0, 10),
+                ordem: evento.target.value.replace(/\D/g, "").slice(0, 10),
               })
             }
           />
@@ -1142,7 +1149,7 @@ function ReexibicaoRow({
             value={item.observacoes ?? ""}
             maxLength={500}
             rows={2}
-            onChange={(e) => onChange({ observacoes: e.target.value })}
+            onChange={(evento) => onChange({ observacoes: evento.target.value })}
           />
         </div>
       </div>

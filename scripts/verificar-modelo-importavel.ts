@@ -77,9 +77,11 @@ async function main() {
   const ws = wb.getWorksheet("Conexos")!;
   // `buildConexosWorkbook` insere a coluna "id" na frente quando ela não vem na
   // lista — a posição real de cada coluna tem de sair da lista JÁ com ela.
-  const efetivas = cols.some((c) => c.id === "id") ? cols : [{ id: "id" } as ExportCol, ...cols];
+  const efetivas = cols.some((col) => col.id === "id")
+    ? cols
+    : [{ id: "id" } as ExportCol, ...cols];
   const coluna = (id: string) => {
-    const i = efetivas.findIndex((c) => c.id === id);
+    const i = efetivas.findIndex((col) => col.id === id);
     if (i < 0) throw new Error(`coluna "${id}" não está no modelo`);
     return i + 1;
   };
@@ -87,13 +89,13 @@ async function main() {
   // Uma linha DENTRO da faixa formatada e outra MUITO além dela. A de baixo é
   // escrita sem estilo nenhum, que é exatamente o que um "colar" produz.
   const preencher = (linha: number, obra: string, origem: string) => {
-    const r = ws.getRow(linha);
-    r.getCell(coluna("produto")).value = obra;
-    r.getCell(coluna("participante")).value = "Fulano de Tal";
-    r.getCell(coluna("origemDespesa")).value = origem;
-    r.getCell(coluna("funcao")).value = "Roteirista";
-    r.getCell(coluna("tipoObra")).value = "Novela";
-    r.commit();
+    const linhaPlanilha = ws.getRow(linha);
+    linhaPlanilha.getCell(coluna("produto")).value = obra;
+    linhaPlanilha.getCell(coluna("participante")).value = "Fulano de Tal";
+    linhaPlanilha.getCell(coluna("origemDespesa")).value = origem;
+    linhaPlanilha.getCell(coluna("funcao")).value = "Roteirista";
+    linhaPlanilha.getCell(coluna("tipoObra")).value = "Novela";
+    linhaPlanilha.commit();
   };
   preencher(3, "Obra dentro da faixa", "Venda");
   preencher(LINHA_COLADA, "Obra colada abaixo", "Reexibição");
@@ -112,7 +114,8 @@ async function main() {
     "…liberando inserir linhas e colar com formatação",
     JSON.stringify(prot),
   );
-  const travada = (c: { protection?: { locked?: boolean } }) => c.protection?.locked !== false;
+  const travada = (celula: { protection?: { locked?: boolean } }) =>
+    celula.protection?.locked !== false;
   const colCalc = coluna("dcOriginal");
   const colEdit = coluna("produto");
   diga(
@@ -167,7 +170,7 @@ async function main() {
   diga(
     linhas.length === 2,
     "só as 2 linhas preenchidas entraram — as 1.000 em branco foram ignoradas",
-    `${linhas.length} linhas: ${linhas.map((l) => l.linha).join()}`,
+    `${linhas.length} linhas: ${linhas.map((linha) => linha.linha).join()}`,
   );
   diga(
     linhas[0]?.linha === 3 && linhas[0]?.produto === "Obra dentro da faixa",
@@ -185,7 +188,7 @@ async function main() {
     String(linhas[1]?.origem_despesa),
   );
   diga(
-    linhas.every((l) => l.conexo_id === null),
+    linhas.every((linha) => linha.conexo_id === null),
     "as duas entraram como INCLUSÃO (sem id preenchido)",
   );
 
@@ -212,8 +215,8 @@ async function main() {
   let erro2: string | undefined;
   try {
     erro2 = (await lerPlanilhaParaStaging(ARQUIVO, IMPORT_2)).erro;
-  } catch (e) {
-    erro2 = (e as Error).message;
+  } catch (erro) {
+    erro2 = (erro as Error).message;
   }
   diga(!erro2, "planilha de 2 abas é lida pelo importador", erro2 ?? "");
   const lidas = await query<{ produto: string | null }>(
@@ -266,8 +269,8 @@ async function main() {
     const r3 = await lerPlanilhaParaStaging(ARQUIVO, IMPORT_3);
     erro3 = r3.erro;
     campos3 = r3.campos;
-  } catch (e) {
-    erro3 = (e as Error).message;
+  } catch (erro) {
+    erro3 = (erro as Error).message;
   }
   diga(!erro3, "planilha do FORMATO ANTIGO (ids na linha 2) continua sendo lida", erro3 ?? "");
   diga(campos3.includes("id"), "e o importador achou os ids onde eles estavam");
@@ -293,7 +296,7 @@ try {
   } catch {
     /* arquivo pode não ter chegado a existir */
   }
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 
 console.log(falhas === 0 ? "\nTudo certo." : `\n${falhas} verificação(ões) falharam.`);

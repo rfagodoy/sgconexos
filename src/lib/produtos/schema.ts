@@ -20,7 +20,7 @@ const licenciamentoItem = z
     dataBase: z.string().optional(),
     observacoes: z.string().max(500).optional(),
   })
-  .refine((l) => !l.contratoId || !!l.dataBase, {
+  .refine((lic) => !lic.contratoId || !!lic.dataBase, {
     path: ["dataBase"],
     message: "Data base é obrigatória quando há contrato",
   });
@@ -55,11 +55,11 @@ export const produtoSchema = z
     reexibicoes: z.array(reexibicaoItem),
     status: z.enum(["RASCUNHO", "ATIVO", "INATIVO"]),
   })
-  .refine((d) => d.dataFimGravacao >= d.dataInicioGravacao, {
+  .refine((dados) => dados.dataFimGravacao >= dados.dataInicioGravacao, {
     path: ["dataFimGravacao"],
     message: "Data final da gravação não pode ser menor que a inicial",
   })
-  .refine((d) => d.dataFimExibicao >= d.dataInicioExibicao, {
+  .refine((dados) => dados.dataFimExibicao >= dados.dataInicioExibicao, {
     path: ["dataFimExibicao"],
     message: "Data de término da exibição não pode ser menor que a inicial",
   });

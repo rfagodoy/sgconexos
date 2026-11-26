@@ -143,10 +143,10 @@ export function validarSso(cfg: SsoConfig, temSegredo: boolean): string[] {
  * mensagem que não menciona isto.
  */
 export function avisoHttps(urlBase: string): string | null {
-  const u = urlBase.trim();
-  if (!u) return null;
-  if (/^https:\/\//i.test(u)) return null;
-  if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(u)) return null;
+  const url = urlBase.trim();
+  if (!url) return null;
+  if (/^https:\/\//i.test(url)) return null;
+  if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(url)) return null;
   return (
     "Este endereço não é HTTPS. O Entra ID e o ADFS recusam registrar um " +
     "endereço de retorno em http:// fora de localhost, então o login pelo " +

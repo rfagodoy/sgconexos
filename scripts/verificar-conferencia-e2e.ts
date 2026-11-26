@@ -69,11 +69,11 @@ async function entrar(page: Page, login: string) {
   await page.getByRole("button", { name: "Entrar", exact: true }).click();
   for (
     let i = 0;
-    i < 60 && !(await page.context().cookies()).find((c) => c.name === "sg_sessao");
+    i < 60 && !(await page.context().cookies()).find((cookie) => cookie.name === "sg_sessao");
     i++
   )
     await page.waitForTimeout(2000);
-  if (!(await page.context().cookies()).find((c) => c.name === "sg_sessao"))
+  if (!(await page.context().cookies()).find((cookie) => cookie.name === "sg_sessao"))
     throw new Error(`login de ${login} falhou`);
   await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
   await page.getByRole("tab", { name: "Auditoria" }).waitFor({ timeout: 90_000 });
@@ -94,7 +94,7 @@ async function main() {
     process.exit(2);
   }
   const semPerms = (JSON.parse(admin.permissions) as string[]).filter(
-    (p) => p !== "conexos.conferir_sharepoint",
+    (permissao) => permissao !== "conexos.conferir_sharepoint",
   );
   await execute(
     `insert into access_profiles (id, name, description, permissions, is_system, created_at, updated_at)
@@ -142,9 +142,9 @@ async function main() {
       acceptDownloads: true,
     });
     const page = await ctx.newPage();
-    page.on("pageerror", (e) => console.log("  [erro na página]", e.message));
-    const foto = (n: string) =>
-      page.screenshot({ path: join(tmpdir(), `conferencia-1-1-15-${n}.png`), fullPage: true });
+    page.on("pageerror", (erro) => console.log("  [erro na página]", erro.message));
+    const foto = (nome: string) =>
+      page.screenshot({ path: join(tmpdir(), `conferencia-1-1-15-${nome}.png`), fullPage: true });
     await entrar(page, LOGIN);
     diga(
       await page.getByRole("tab", { name: "Conferências" }).isVisible(),
@@ -181,7 +181,7 @@ async function main() {
       await foto("2-conferindo");
 
     const resposta = page.getByText(/Os números não batem em \d+ de 19 colunas/);
-    await resposta.waitFor({ timeout: 180_000 }).catch(async (e) => {
+    await resposta.waitFor({ timeout: 180_000 }).catch(async (erro) => {
       await foto("falha-resultado");
       console.log(
         "  estado:",
@@ -191,7 +191,7 @@ async function main() {
           ]),
         ),
       );
-      throw e;
+      throw erro;
     });
     diga(true, "o resultado abre com a resposta no topo");
     const texto = await page.locator(".relatorio-conferencia").innerText();
@@ -252,10 +252,10 @@ async function main() {
     // O que "Gerar PDF" imprime: a classe que o botão põe, na mídia de impressão.
     // O mesmo que o botão faz antes de `window.print()`.
     await page.evaluate(() => {
-      const c = document.createElement("div");
-      c.id = "impressao-conferencia";
-      c.appendChild(document.querySelector(".relatorio-conferencia")!.cloneNode(true));
-      document.body.appendChild(c);
+      const area = document.createElement("div");
+      area.id = "impressao-conferencia";
+      area.appendChild(document.querySelector(".relatorio-conferencia")!.cloneNode(true));
+      document.body.appendChild(area);
       document.body.classList.add("imprimindo-conferencia");
     });
     await page.emulateMedia({ media: "print" });
@@ -298,12 +298,12 @@ async function main() {
       const wb = new ExcelJS.Workbook();
       await wb.xlsx.readFile((await d2.path())!);
       const aba = wb.worksheets[0];
-      const ids = (aba.getRow(1).values as unknown[]).slice(1).map((v) => String(v ?? ""));
+      const ids = (aba.getRow(1).values as unknown[]).slice(1).map((valor) => String(valor ?? ""));
       const cVar = ids.indexOf("variacao") + 1;
       const cel = aba.getRow(3).getCell(cVar);
       diga(
         aba.name === "Conexos" &&
-          ids.slice(0, 3).every((v) => !v) &&
+          ids.slice(0, 3).every((valor) => !valor) &&
           ids[3] === "id" &&
           ids.includes("produto") &&
           ids.includes("origemDespesa") &&
@@ -370,10 +370,10 @@ async function main() {
       await wb.xlsx.readFile(todasPath);
       let conexos = 0;
       let grupos = 0;
-      wb.worksheets[0].eachRow((r, n) => {
-        if (n <= 2) return;
-        if (r.outlineLevel === 1) conexos++;
-        else if (/^\d+ · /.test(String(r.getCell(1).value ?? ""))) grupos++;
+      wb.worksheets[0].eachRow((linha, numeroLinha) => {
+        if (numeroLinha <= 2) return;
+        if (linha.outlineLevel === 1) conexos++;
+        else if (/^\d+ · /.test(String(linha.getCell(1).value ?? ""))) grupos++;
       });
       diga(
         conexos === 8 && grupos === 2 && wb.worksheets[1]?.name === "Resumo",
@@ -395,10 +395,10 @@ async function main() {
       .getByText(/Confirmar importação|Conferir o layout da planilha/)
       .first()
       .waitFor({ timeout: 120_000 })
-      .catch(async (e) => {
+      .catch(async (erro) => {
         await foto("falha-importar");
         console.log("  na tela:", (await page.locator("body").innerText()).slice(0, 1500));
-        throw e;
+        throw erro;
       });
     if (await dialogo.getByText("Conferir o layout da planilha").count()) {
       diga(false, "o assistente de layout não deveria parar a planilha do próprio sistema");
@@ -406,7 +406,8 @@ async function main() {
     }
     await dialogo.getByText("Confirmar importação").waitFor({ timeout: 300_000 });
     const faixa = await dialogo.locator("[data-resumo-importacao]").innerText();
-    const numero = (r: string) => Number(new RegExp(`${r}\\s*([\\d.]+)`).exec(faixa)?.[1] ?? -1);
+    const numero = (rotulo: string) =>
+      Number(new RegExp(`${rotulo}\\s*([\\d.]+)`).exec(faixa)?.[1] ?? -1);
     diga(
       numero("Incluir") === 0 && numero("Alterar") === 8 && numero("Fica de fora") === 0,
       "a importação reconhece 8 conexos a alterar, nada a incluir",
@@ -436,15 +437,20 @@ async function main() {
     // planilha traz todas as colunas do layout, mas o rastro tem de ter só as
     // 8 células verdes, sem "30000.0000000000 → 30000".
     const mudou = alteracoes;
-    const porCampo = (c: string) => mudou.filter((a) => a.campo === c);
+    const porCampo = (campo: string) => mudou.filter((alteracao) => alteracao.campo === campo);
     diga(
       mudou.length === 8 &&
         porCampo("variacao").length === 5 &&
-        porCampo("variacao").every((a) => plantado.variar.has(String(a.registro_id))) &&
+        porCampo("variacao").every((alteracao) =>
+          plantado.variar.has(String(alteracao.registro_id)),
+        ) &&
         porCampo("total_media_aplicacao_periodo").length === 3,
       "o rastro da carga tem só as células verdes: Variação em 5, Total/Média em 3",
       JSON.stringify(
-        mudou.map((a) => `${a.registro_id}:${a.campo} ${a.valor_anterior} → ${a.valor_novo}`),
+        mudou.map(
+          (alteracao) =>
+            `${alteracao.registro_id}:${alteracao.campo} ${alteracao.valor_anterior} → ${alteracao.valor_novo}`,
+        ),
       ),
     );
 
@@ -476,7 +482,7 @@ async function main() {
       [LOGIN],
     );
     diga(
-      conf.length === 2 && conf.every((c) => c.status === "PRONTA"),
+      conf.length === 2 && conf.every((conferencia) => conferencia.status === "PRONTA"),
       "duas conferências prontas",
       JSON.stringify(conf),
     );
@@ -485,8 +491,8 @@ async function main() {
     await browser.close();
     if (cargaImportada) {
       const { desfazerImportacaoCompleta } = await import("../src/lib/conexos/import-desfazer");
-      await desfazerImportacaoCompleta(cargaImportada).catch((e) =>
-        console.log("  (não consegui desfazer a carga de teste)", e),
+      await desfazerImportacaoCompleta(cargaImportada).catch((erro) =>
+        console.log("  (não consegui desfazer a carga de teste)", erro),
       );
     }
     await limpar();
@@ -497,7 +503,7 @@ async function main() {
   process.exit(falhas ? 1 : 0);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

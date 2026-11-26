@@ -17,6 +17,7 @@ import {
   EVENTO_PERMISSOES,
 } from "@/lib/eventos/protocolo";
 import { assinarEventos } from "@/lib/eventos/canal";
+import { apagarPreferenciasLocais } from "@/lib/preferences/store";
 
 /**
  * Identidade no CLIENTE — para desenhar a tela, e só.
@@ -68,10 +69,10 @@ const AuthContext = createContext<AuthContextType | null>(null);
 const REVALIDAR_MS = 60_000;
 
 /** Duas listas de permissão são a mesma coisa? A ordem não importa. */
-function mesmasPermissoes(a: Permissao[] = [], b: Permissao[] = []): boolean {
-  if (a.length !== b.length) return false;
-  const ordenada = [...b].sort();
-  return [...a].sort().every((p, i) => p === ordenada[i]);
+function mesmasPermissoes(atuais: Permissao[] = [], novas: Permissao[] = []): boolean {
+  if (atuais.length !== novas.length) return false;
+  const ordenada = [...novas].sort();
+  return [...atuais].sort().every((permissao, i) => permissao === ordenada[i]);
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -203,6 +204,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (res.status === 423) window.dispatchEvent(new Event(EVENTO_JANELA_IMPORTACAO));
       if (res.status === 401 && !redirecionando && !window.location.pathname.startsWith("/login")) {
         redirecionando = true;
+        apagarPreferenciasLocais();
         setUser(null);
         toast.error("Sua sessão expirou. Entre novamente.");
         setTimeout(() => window.location.assign("/login"), 500);
@@ -229,6 +231,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await logoutAction();
     } finally {
+      apagarPreferenciasLocais();
       setUser(null);
     }
   };

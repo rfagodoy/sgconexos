@@ -82,11 +82,11 @@ async function montarPlanilha(linhas: string[][]) {
   const wb = await buildConexosWorkbook([], COLUNAS, "modelo");
   const ws = wb.getWorksheet("Conexos")!;
   linhas.forEach((valores, i) => {
-    const r = ws.getRow(3 + i);
-    valores.forEach((v, c) => {
-      if (v !== "") r.getCell(c + 1).value = v;
+    const linhaPlanilha = ws.getRow(3 + i);
+    valores.forEach((valor, coluna) => {
+      if (valor !== "") linhaPlanilha.getCell(coluna + 1).value = valor;
     });
-    r.commit();
+    linhaPlanilha.commit();
   });
   writeFileSync(ARQUIVO, Buffer.from(await escreverWorkbook(wb)));
 }
@@ -113,13 +113,13 @@ async function limpar() {
   // título, que leva o prefixo do teste.
   await execute(`delete from produtos where id like '${PREFIXO}%' or titulo like '${PREFIXO}%'`);
   await execute(`delete from pessoas where nome like '${PREFIXO}%'`);
-  for (const t of [
+  for (const tabela of [
     "conexos_import_linhas",
     "conexos_import_mapa",
     "conexos_import_pendencias",
     "conexos_import_alteracoes",
   ]) {
-    await execute(`delete from ${t} where import_id = @p0`, [IMPORT_ID]);
+    await execute(`delete from ${tabela} where import_id = @p0`, [IMPORT_ID]);
   }
   await execute(`delete from conexos_import where id = @p0`, [IMPORT_ID]);
 }
@@ -250,12 +250,12 @@ async function main() {
     [IMPORT_ID],
   );
   diga(
-    pend.some((p) => p.mensagem.includes("não é numérico")),
+    pend.some((pendencia) => pendencia.mensagem.includes("não é numérico")),
     "ID não numérico foi recusado com motivo",
     JSON.stringify(pend),
   );
   diga(
-    pend.some((p) => p.mensagem.includes("mais de uma linha")),
+    pend.some((pendencia) => pendencia.mensagem.includes("mais de uma linha")),
     "ID repetido na planilha foi recusado com motivo",
     JSON.stringify(pend),
   );
@@ -276,9 +276,11 @@ async function main() {
     [IMPORT_ID],
   );
   diga(
-    !rastro.some((r) => r.registro_id === ID_NOVO_A || r.registro_id === ID_NOVO_B),
+    !rastro.some(
+      (alteracao) => alteracao.registro_id === ID_NOVO_A || alteracao.registro_id === ID_NOVO_B,
+    ),
     "conexo recém-incluído NÃO gerou rastro de alteração",
-    JSON.stringify(rastro.map((r) => r.registro_id)),
+    JSON.stringify(rastro.map((alteracao) => alteracao.registro_id)),
   );
   diga(
     atualizacao.linhas === 1,
@@ -302,7 +304,7 @@ try {
   // `verificar-desfazer-linhas-e2e` seguinte falhava sem defeito nenhum.
   const { alinharSequenceDeConexos } = await import("../src/lib/conexos/sequencia-ids");
   await alinharSequenceDeConexos().catch(() => {});
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 
 console.log(falhas === 0 ? "\nTudo certo." : `\n${falhas} verificação(ões) falharam.`);

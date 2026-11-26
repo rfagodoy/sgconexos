@@ -116,14 +116,14 @@ export function codificarLinha(
   return out;
 }
 
-const ORIGEM_LABEL = (o: OrigemConexo) =>
-  o === "VENDA" ? "Venda" : o === "REEXIBICAO" ? "Reexibição" : "Importação";
+const ORIGEM_LABEL = (origem: OrigemConexo) =>
+  origem === "VENDA" ? "Venda" : origem === "REEXIBICAO" ? "Reexibição" : "Importação";
 
-function parseCustomFields(v: unknown): Record<string, string | number | boolean | null> {
-  if (v == null || v === "") return {};
-  if (typeof v === "object") return v as Record<string, string | number | boolean | null>;
+function parseCustomFields(valor: unknown): Record<string, string | number | boolean | null> {
+  if (valor == null || valor === "") return {};
+  if (typeof valor === "object") return valor as Record<string, string | number | boolean | null>;
   try {
-    return JSON.parse(v as string) as Record<string, string | number | boolean | null>;
+    return JSON.parse(valor as string) as Record<string, string | number | boolean | null>;
   } catch {
     return {};
   }
@@ -181,13 +181,13 @@ export function decodificarLinha(
     versao: bruto._versao == null ? null : String(bruto._versao),
     _raw: raw,
   };
-  for (let c = 0; c < colIds.length; c++) {
-    const colId = colIds[c];
+  for (let coluna = 0; coluna < colIds.length; coluna++) {
+    const colId = colIds[coluna];
     const tipo = TIPO_DA_COLUNA[colId];
-    const v = valores[base + c];
+    const valor = valores[base + coluna];
     const numericoOuData =
       tipo === "number" || tipo === "money" || tipo === "percent" || tipo === "date";
-    out[colId] = v ?? (numericoOuData ? null : "");
+    out[colId] = valor ?? (numericoOuData ? null : "");
   }
   // `papel` é coluna visível E campo do `_raw` (a edição inline lê de lá).
   if (colIds.includes("papel"))

@@ -31,7 +31,7 @@ const CONFIRMACAO = "ZERAR";
 export function ZerarCargaCard() {
   const { has } = usePermissions();
   const podeAgir = has("administracao.configuracoes");
-  const [e, setE] = useState<EstadoZeragem | null>(null);
+  const [estado, setEstado] = useState<EstadoZeragem | null>(null);
   const [texto, setTexto] = useState("");
   const [confirmando, setConfirmando] = useState(false);
   const [agindo, setAgindo] = useState(false);
@@ -39,10 +39,10 @@ export function ZerarCargaCard() {
   const carregar = useCallback(async () => {
     try {
       const { obterEstadoZeragem } = await import("@/lib/admin/zerar-carga-actions");
-      setE(await obterEstadoZeragem());
+      setEstado(await obterEstadoZeragem());
     } catch {
       // Banco sem a migração 042 ou fora do ar: o cartão não aparece.
-      setE(null);
+      setEstado(null);
     }
   }, []);
 
@@ -51,20 +51,20 @@ export function ZerarCargaCard() {
   }, [carregar]);
 
   // Acompanha a execução, que roda em segundo plano no servidor.
-  const executando = e?.status === "EXECUTANDO";
+  const executando = estado?.status === "EXECUTANDO";
   useEffect(() => {
     if (!executando) return;
-    const t = setInterval(() => void carregar(), 2000);
-    return () => clearInterval(t);
+    const intervalo = setInterval(() => void carregar(), 2000);
+    return () => clearInterval(intervalo);
   }, [executando, carregar]);
 
   // Ao concluir, as listas abertas em memória deixam de valer.
   useEffect(() => {
-    if (e?.status !== "CONCLUIDA") return;
+    if (estado?.status !== "CONCLUIDA") return;
     invalidarPessoas();
     invalidarProdutos();
     invalidarContratos();
-  }, [e?.status]);
+  }, [estado?.status]);
 
   async function zerar() {
     setAgindo(true);
@@ -81,12 +81,12 @@ export function ZerarCargaCard() {
     }
   }
 
-  if (!e) return null;
-  const total = e.contagens.reduce((s, c) => s + c.linhas, 0);
+  if (!estado) return null;
+  const total = estado.contagens.reduce((soma, contagem) => soma + contagem.linhas, 0);
   const quando = (iso?: string) => (iso ? new Date(iso).toLocaleString("pt-BR") : "");
 
   return (
-    <Card className="mt-3" data-zerar-carga={e.status}>
+    <Card className="mt-3" data-zerar-carga={estado.status}>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Eraser className="h-4 w-4" /> Zerar os dados da carga
@@ -99,17 +99,19 @@ export function ZerarCargaCard() {
       </CardHeader>
 
       <CardContent className="space-y-3 text-sm">
-        {e.status === "CONCLUIDA" && (
+        {estado.status === "CONCLUIDA" && (
           <div className="flex items-start gap-3 rounded-lg bg-emerald-50 px-4 py-3 text-emerald-900 dark:bg-emerald-500/10 dark:text-emerald-200">
             <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
             <div className="space-y-0.5">
               <div className="font-semibold">
-                Dados zerados em {quando(e.concluidaEm)} por {e.usuarioNome}.
+                Dados zerados em {quando(estado.concluidaEm)} por {estado.usuarioNome}.
               </div>
               <div>
-                {fmt(Object.values(e.apagadas ?? {}).reduce((s, n) => s + n, 0))} linha(s)
-                apagada(s). Backup de antes: <span className="font-mono">{e.backup}</span>. Já pode
-                refazer a carga.
+                {fmt(
+                  Object.values(estado.apagadas ?? {}).reduce((soma, linhas) => soma + linhas, 0),
+                )}{" "}
+                linha(s) apagada(s). Backup de antes:{" "}
+                <span className="font-mono">{estado.backup}</span>. Já pode refazer a carga.
               </div>
             </div>
           </div>
@@ -119,21 +121,21 @@ export function ZerarCargaCard() {
           <div className="flex items-start gap-3 rounded-lg bg-primary/10 px-4 py-3">
             <Loader2 className="mt-0.5 h-5 w-5 shrink-0 animate-spin" />
             <div className="space-y-0.5">
-              <div className="font-semibold">Zerando… {e.etapa}</div>
+              <div className="font-semibold">Zerando… {estado.etapa}</div>
               <div className="text-muted-foreground">
-                Iniciado por {e.usuarioNome} às {quando(e.iniciadaEm)}. A importação fica travada
-                até terminar. Pode sair desta tela: o trabalho continua no servidor.
+                Iniciado por {estado.usuarioNome} às {quando(estado.iniciadaEm)}. A importação fica
+                travada até terminar. Pode sair desta tela: o trabalho continua no servidor.
               </div>
             </div>
           </div>
         )}
 
-        {e.status === "FALHOU" && (
+        {estado.status === "FALHOU" && (
           <div className="flex items-start gap-3 rounded-lg bg-red-50 px-4 py-3 text-red-900 dark:bg-red-500/10 dark:text-red-200">
             <XCircle className="mt-0.5 h-5 w-5 shrink-0" />
             <div className="space-y-0.5">
               <div className="font-semibold">A última tentativa parou no meio.</div>
-              <div>{e.erro}</div>
+              <div>{estado.erro}</div>
               <div>
                 Zerar de novo continua de onde parou. O detalhe está em Administração › Erros.
               </div>
@@ -141,7 +143,7 @@ export function ZerarCargaCard() {
           </div>
         )}
 
-        {e.status !== "CONCLUIDA" && !executando && (
+        {estado.status !== "CONCLUIDA" && !executando && (
           <>
             <div className="max-w-xl overflow-hidden rounded-md border">
               <table className="w-full text-xs">
@@ -152,10 +154,12 @@ export function ZerarCargaCard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {e.contagens.map((c) => (
-                    <tr key={c.tabela} className="border-t">
-                      <td className="px-2.5 py-1">{c.rotulo}</td>
-                      <td className="px-2.5 py-1 text-right tabular-nums">{fmt(c.linhas)}</td>
+                  {estado.contagens.map((contagem) => (
+                    <tr key={contagem.tabela} className="border-t">
+                      <td className="px-2.5 py-1">{contagem.rotulo}</td>
+                      <td className="px-2.5 py-1 text-right tabular-nums">
+                        {fmt(contagem.linhas)}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -187,14 +191,14 @@ export function ZerarCargaCard() {
                   variant="destructive"
                   size="sm"
                   disabled={
-                    texto !== CONFIRMACAO || e.importacaoEmAndamento || agindo || total === 0
+                    texto !== CONFIRMACAO || estado.importacaoEmAndamento || agindo || total === 0
                   }
                   onClick={() => setConfirmando(true)}
                   data-botao-zerar
                 >
                   Zerar os dados da carga
                 </Button>
-                {e.importacaoEmAndamento && (
+                {estado.importacaoEmAndamento && (
                   <p className="text-xs text-muted-foreground">
                     Bloqueado enquanto houver importação em andamento.
                   </p>
@@ -215,9 +219,10 @@ export function ZerarCargaCard() {
             <AlertDialogTitle>Zerar os dados da carga?</AlertDialogTitle>
             <AlertDialogDescription>
               {fmt(total)} linha(s) serão apagadas, entre elas{" "}
-              {fmt(e.contagens.find((c) => c.tabela === "conexos")?.linhas ?? 0)} conexos e{" "}
-              {fmt(e.contagens.find((c) => c.tabela === "pessoas")?.linhas ?? 0)} pessoas. O backup
-              é feito antes. Não tem volta pela tela.
+              {fmt(estado.contagens.find((contagem) => contagem.tabela === "conexos")?.linhas ?? 0)}{" "}
+              conexos e{" "}
+              {fmt(estado.contagens.find((contagem) => contagem.tabela === "pessoas")?.linhas ?? 0)}{" "}
+              pessoas. O backup é feito antes. Não tem volta pela tela.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -239,4 +244,4 @@ export function ZerarCargaCard() {
   );
 }
 
-const fmt = (n: number) => n.toLocaleString("pt-BR");
+const fmt = (numero: number) => numero.toLocaleString("pt-BR");

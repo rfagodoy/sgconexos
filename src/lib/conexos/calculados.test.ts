@@ -31,7 +31,7 @@ const vazio: CalculadosInput = {
   capitulosReexibidos: null,
   variacao: null,
 };
-const caso = (c: Partial<CalculadosInput>) => computeCalculados({ ...vazio, ...c });
+const caso = (campos: Partial<CalculadosInput>) => computeCalculados({ ...vazio, ...campos });
 
 /** Venda de US$ 1.000 a 5,00, com R$ 500 de deduções: bruto 5.000, líquido 4.500. */
 const venda: Partial<CalculadosInput> = {
@@ -47,43 +47,43 @@ const venda: Partial<CalculadosInput> = {
 
 describe("venda", () => {
   it("bases do repasse: bruto em reais, líquido e percentual calculado", () => {
-    const r = caso(venda);
-    expect(r.valorBrutoReais).toBe(5000);
-    expect(r.valorLiquidoRepasse).toBe(4500);
-    expect(r.percCalculado).toBe(0.25);
+    const resultado = caso(venda);
+    expect(resultado.valorBrutoReais).toBe(5000);
+    expect(resultado.valorLiquidoRepasse).toBe(4500);
+    expect(resultado.percCalculado).toBe(0.25);
   });
 
   it("elenco: % sobre venda × % calculado × líquido, e nada em Direção", () => {
-    const r = caso({ ...venda, considerar: "ELENCO_ARTISTICO" });
-    expect(r.tipoParticipacao).toBe("Elenco");
-    expect(r.valorPagarVendaElenco).toBeCloseTo(0.1 * 0.25 * 4500, 10); // 112,50
-    expect(r.valorPagarVendaDirCriacao).toBe(0);
-    expect(r.totalPagarVenda).toBeCloseTo(112.5, 10);
+    const resultado = caso({ ...venda, considerar: "ELENCO_ARTISTICO" });
+    expect(resultado.tipoParticipacao).toBe("Elenco");
+    expect(resultado.valorPagarVendaElenco).toBeCloseTo(0.1 * 0.25 * 4500, 10); // 112,50
+    expect(resultado.valorPagarVendaDirCriacao).toBe(0);
+    expect(resultado.totalPagarVenda).toBeCloseTo(112.5, 10);
   });
 
   it("direção/criação: % sobre venda × líquido, sem o % calculado", () => {
-    const r = caso({ ...venda, considerar: "DIRECAO_CRIACAO" });
-    expect(r.tipoParticipacao).toBe("Direção");
-    expect(r.valorPagarVendaDirCriacao).toBeCloseTo(0.1 * 4500, 10); // 450
-    expect(r.valorPagarVendaElenco).toBe(0);
+    const resultado = caso({ ...venda, considerar: "DIRECAO_CRIACAO" });
+    expect(resultado.tipoParticipacao).toBe("Direção");
+    expect(resultado.valorPagarVendaDirCriacao).toBeCloseTo(0.1 * 4500, 10); // 450
+    expect(resultado.valorPagarVendaElenco).toBe(0);
   });
 
   it("direção/criação com base no elenco: usa o % calculado, mas cai em Direção", () => {
-    const r = caso({ ...venda, considerar: "DIRECAO_CRIACAO_BASE_ELENCO" });
-    expect(r.valorPagarVendaDirCriacao).toBeCloseTo(0.1 * 0.25 * 4500, 10);
-    expect(r.valorPagarVendaElenco).toBe(0);
+    const resultado = caso({ ...venda, considerar: "DIRECAO_CRIACAO_BASE_ELENCO" });
+    expect(resultado.valorPagarVendaDirCriacao).toBeCloseTo(0.1 * 0.25 * 4500, 10);
+    expect(resultado.valorPagarVendaElenco).toBe(0);
   });
 
   it('Diretor(a) de "Os Dez Mandamentos - Filme": usa o % calculado, como a planilha', () => {
     for (const funcao of ["Diretor", "Diretora", " diretora "]) {
-      const r = caso({
+      const resultado = caso({
         ...venda,
         considerar: "DIRECAO_CRIACAO",
         funcao,
         obra: "Os Dez Mandamentos - Filme",
       });
-      expect(r.tipoParticipacao).toBe("Direção");
-      expect(r.valorPagarVendaDirCriacao).toBeCloseTo(0.1 * 0.25 * 4500, 10); // 112,50
+      expect(resultado.tipoParticipacao).toBe("Direção");
+      expect(resultado.valorPagarVendaDirCriacao).toBeCloseTo(0.1 * 0.25 * 4500, 10); // 112,50
     }
   });
 
@@ -95,13 +95,14 @@ describe("venda", () => {
       caso({ ...dir, funcao: "Diretor", obra: "Os Dez Mandamentos" }),
       caso({ ...dir, funcao: "Diretor", obra: "Jesus" }),
     ];
-    for (const r of fora) expect(r.valorPagarVendaDirCriacao).toBeCloseTo(0.1 * 4500, 10);
+    for (const resultado of fora)
+      expect(resultado.valorPagarVendaDirCriacao).toBeCloseTo(0.1 * 4500, 10);
   });
 
   it("origem Venda zera a reexibição, mesmo com % e médias preenchidos", () => {
-    const r = caso({ ...venda, percSobreReexibicao: 15, mediaUltimas12: 2000 });
-    expect(r.valorPagarReexibicao).toBe(0);
-    expect(r.valorPagarReexibicaoMedia).toBe(0);
+    const resultado = caso({ ...venda, percSobreReexibicao: 15, mediaUltimas12: 2000 });
+    expect(resultado.valorPagarReexibicao).toBe(0);
+    expect(resultado.valorPagarReexibicaoMedia).toBe(0);
   });
 
   it("origem unificada diz de que obra, para quem e qual contrato", () => {
@@ -125,27 +126,27 @@ describe("reexibição", () => {
   };
 
   it("reexibição, média e parcial por capítulos somam no total", () => {
-    const r = caso(reex);
-    expect(r.valorPagarReexibicao).toBeCloseTo(0.15 * 50_000, 10); // 7.500
-    expect(r.valorPagarReexibicaoMedia).toBeCloseTo(0.15 * 2000, 10); // 300
+    const resultado = caso(reex);
+    expect(resultado.valorPagarReexibicao).toBeCloseTo(0.15 * 50_000, 10); // 7.500
+    expect(resultado.valorPagarReexibicaoMedia).toBeCloseTo(0.15 * 2000, 10); // 300
     // (50.000 / 100 capítulos) × 10 reexibidos × 2% = 100
-    expect(r.valorPagarReexibicaoParcial).toBeCloseTo(100, 10);
-    expect(r.totalPagarReexibicao).toBeCloseTo(7900, 10);
-    expect(r.dcOriginal).toBeCloseTo(7900, 10);
+    expect(resultado.valorPagarReexibicaoParcial).toBeCloseTo(100, 10);
+    expect(resultado.totalPagarReexibicao).toBeCloseTo(7900, 10);
+    expect(resultado.dcOriginal).toBeCloseTo(7900, 10);
   });
 
   it("capítulos fracionados (1.1.10) entram sem arredondar", () => {
-    const r = caso({ ...reex, numeroCapitulos: 2.2863 });
-    expect(r.valorPagarReexibicaoParcial).toBeCloseTo((50_000 / 2.2863) * 10 * 0.02, 8);
+    const resultado = caso({ ...reex, numeroCapitulos: 2.2863 });
+    expect(resultado.valorPagarReexibicaoParcial).toBeCloseTo((50_000 / 2.2863) * 10 * 0.02, 8);
   });
 
   it("parcial por cláusula usa a retribuição mensal, não os capítulos", () => {
-    const r = caso({
+    const resultado = caso({
       ...reex,
       origemDespesaNome: "Reexibição Parcial - Cláusula",
       valorRetribuicaoMensal: 3000,
     });
-    expect(r.valorPagarReexibicaoParcial).toBeCloseTo(0.02 * 3000, 10); // 60
+    expect(resultado.valorPagarReexibicaoParcial).toBeCloseTo(0.02 * 3000, 10); // 60
   });
 
   it("origem unificada traz a data da reexibição em DD/MM/AAAA", () => {
@@ -160,34 +161,38 @@ describe("variação e situação", () => {
   const elencoVenda: Partial<CalculadosInput> = { ...venda, considerar: "ELENCO_ARTISTICO" };
 
   it("a variação é fração (0,20 = 20%) aplicada sobre o total", () => {
-    const r = caso({ ...elencoVenda, variacao: 0.2 });
-    expect(r.valorVariacaoVenda).toBeCloseTo(0.2 * 112.5, 10); // 22,50
-    expect(r.valorAtualizadoVenda).toBeCloseTo(135, 10);
+    const resultado = caso({ ...elencoVenda, variacao: 0.2 });
+    expect(resultado.valorVariacaoVenda).toBeCloseTo(0.2 * 112.5, 10); // 22,50
+    expect(resultado.valorAtualizadoVenda).toBeCloseTo(135, 10);
   });
 
   it("em aberto: o D.C. original vai para 'em aberto', sem a variação", () => {
-    const r = caso({ ...elencoVenda, variacao: 0.2 });
-    expect(r.dcEmAberto).toBeCloseTo(112.5, 10);
-    expect(r.dcPagos).toBe(0);
+    const resultado = caso({ ...elencoVenda, variacao: 0.2 });
+    expect(resultado.dcEmAberto).toBeCloseTo(112.5, 10);
+    expect(resultado.dcPagos).toBe(0);
   });
 
   it("pago: vai para 'pagos' já ATUALIZADO pela variação", () => {
-    const r = caso({ ...elencoVenda, variacao: 0.2, situacaoNome: "Pago" });
-    expect(r.dcEmAberto).toBe(0);
-    expect(r.dcPagos).toBeCloseTo(135, 10);
+    const resultado = caso({ ...elencoVenda, variacao: 0.2, situacaoNome: "Pago" });
+    expect(resultado.dcEmAberto).toBe(0);
+    expect(resultado.dcPagos).toBeCloseTo(135, 10);
   });
 
   it("o nome do cadastro é comparado sem caixa nem espaços nas pontas", () => {
-    const r = caso({ ...elencoVenda, origemDespesaNome: "  VENDA ", situacaoNome: " pago" });
-    expect(r.valorPagarReexibicao).toBe(0);
-    expect(r.dcPagos).toBeCloseTo(112.5, 10);
+    const resultado = caso({
+      ...elencoVenda,
+      origemDespesaNome: "  VENDA ",
+      situacaoNome: " pago",
+    });
+    expect(resultado.valorPagarReexibicao).toBe(0);
+    expect(resultado.dcPagos).toBeCloseTo(112.5, 10);
   });
 });
 
 describe("operandos ausentes", () => {
   it("tudo vazio dá zero em todas as colunas numéricas, sem NaN", () => {
-    const r = caso({});
-    for (const [coluna, valor] of Object.entries(r)) {
+    const resultado = caso({});
+    for (const [coluna, valor] of Object.entries(resultado)) {
       if (typeof valor === "number") expect(valor, coluna).toBe(0);
     }
   });
@@ -197,17 +202,21 @@ describe("operandos ausentes", () => {
   });
 
   it("nº de capítulos zero zera a parcial por capítulos", () => {
-    const r = caso({
+    const resultado = caso({
       numeroCapitulos: 0,
       totalMediaAplicacaoPeriodo: 50_000,
       capitulosReexibidos: 3,
     });
-    expect(r.valorPagarReexibicaoParcial).toBe(0);
+    expect(resultado.valorPagarReexibicaoParcial).toBe(0);
   });
 
   it("número inválido (NaN, Infinity) conta como zero", () => {
-    const r = caso({ ...venda, vendaBruta: Number.NaN, deducoes: Number.POSITIVE_INFINITY });
-    expect(r.valorBrutoReais).toBe(0);
-    expect(r.valorLiquidoRepasse).toBe(0);
+    const resultado = caso({
+      ...venda,
+      vendaBruta: Number.NaN,
+      deducoes: Number.POSITIVE_INFINITY,
+    });
+    expect(resultado.valorBrutoReais).toBe(0);
+    expect(resultado.valorLiquidoRepasse).toBe(0);
   });
 });

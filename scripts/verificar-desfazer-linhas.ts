@@ -20,26 +20,26 @@ const diga = (passou: boolean, texto: string, detalhe = "") => {
 const lotes: string[] = [];
 
 async function reservar(): Promise<string> {
-  const r = await queryOne<{ v: number | string }>(
+  const resultado = await queryOne<{ v: number | string }>(
     `declare @first sql_variant;
      exec sys.sp_sequence_get_range @sequence_name = N'dbo.conexos_id_seq', @range_size = 1,
        @range_first_value = @first output;
      select convert(bigint, @first) as v;`,
   );
-  return String(r?.v);
+  return String(resultado?.v);
 }
 
 /** O conexo inteiro como o banco o vê — para comparar antes e depois, campo a campo. */
 async function linhaCompleta(id: string): Promise<string | null> {
-  const r = await queryOne<{ j: string }>(
+  const resultado = await queryOne<{ j: string }>(
     `select (select c.* from conexos c where c.id = @p0
               for json path, without_array_wrapper, include_null_values) as j`,
     [id],
   );
-  if (!r?.j) return null;
-  const o = JSON.parse(r.j) as Record<string, unknown>;
-  delete o.atualizado_em;
-  return JSON.stringify(o);
+  if (!resultado?.j) return null;
+  const conexo = JSON.parse(resultado.j) as Record<string, unknown>;
+  delete conexo.atualizado_em;
+  return JSON.stringify(conexo);
 }
 
 async function main() {
@@ -95,7 +95,7 @@ async function main() {
     await query<{ name: string }>(
       `select name from sys.columns where object_id = object_id('dbo.conexos') and is_computed = 0 and name <> 'id'`,
     )
-  ).map((c) => `[${c.name}]`);
+  ).map((coluna) => `[${coluna.name}]`);
   await execute(
     `insert into conexos (id, ${cols.join(", ")}) select @p1, ${cols.join(", ")} from conexos where id = @p0`,
     [id, novo],
@@ -137,12 +137,13 @@ async function main() {
 }
 
 main()
-  .catch((e) => {
-    console.error(e);
+  .catch((erro) => {
+    console.error(erro);
     ok = false;
   })
   .finally(async () => {
-    for (const l of lotes) await execute(`delete from conexos_excluidos where lote = @p0`, [l]);
+    for (const lote of lotes)
+      await execute(`delete from conexos_excluidos where lote = @p0`, [lote]);
     await alinharSequenceDeConexos().catch(() => {});
     console.log(ok ? "\nTudo certo." : "\nHÁ FALHAS.");
     await (await getPool()).close();

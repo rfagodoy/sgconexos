@@ -100,21 +100,23 @@ export async function prepararInconsistencias(importId: string): Promise<Preparo
     layout = [];
   }
   // Coluna sem id técnico não tem dado no staging — sai da planilha.
-  layout = layout.filter((c) => c.id);
+  layout = layout.filter((coluna) => coluna.id);
   // Sem o layout gravado (carga anterior à migração 020), as colunas saem na
   // ordem em que aparecem nas células, com o id técnico como rótulo.
   if (!layout.length) {
     const vistos = new Set<string>();
-    const primeira = [...analise.marcadas.keys()].sort((a, b) => a - b).slice(0, LOTE);
-    for (const r of await celulasDasLinhas(importId, primeira))
-      for (const k of Object.keys(JSON.parse(r.celulas) as object)) vistos.add(k);
+    const primeira = [...analise.marcadas.keys()]
+      .sort((linhaA, linhaB) => linhaA - linhaB)
+      .slice(0, LOTE);
+    for (const registro of await celulasDasLinhas(importId, primeira))
+      for (const campo of Object.keys(JSON.parse(registro.celulas) as object)) vistos.add(campo);
     layout = [...vistos].map((id) => ({ id, rotulo: id }));
   }
 
   const cols = CONEXO_COLUMNS as Record<string, { type?: string } | undefined>;
   return {
     arquivo: cab.arquivo_nome ?? "planilha.xlsx",
-    colunas: layout.map((c) => ({ ...c, tipo: cols[c.id]?.type ?? "text" })),
+    colunas: layout.map((coluna) => ({ ...coluna, tipo: cols[coluna.id]?.type ?? "text" })),
     itens: analise.itens,
     marcadas: analise.marcadas,
     numeroDoItem: new Map(analise.itens.map((it, i) => [it.id, i + 1])),
@@ -133,22 +135,22 @@ function celulasDasLinhas(importId: string, linhas: number[]) {
 /** As linhas marcadas, na ordem da planilha original, em lotes. */
 export async function* lotesDeLinhasMarcadas(
   importId: string,
-  p: PreparoInconsistencias,
+  preparo: PreparoInconsistencias,
 ): AsyncGenerator<Linha[]> {
-  const marcadas = [...p.marcadas.keys()].sort((a, b) => a - b);
+  const marcadas = [...preparo.marcadas.keys()].sort((linhaA, linhaB) => linhaA - linhaB);
   for (let i = 0; i < marcadas.length; i += LOTE) {
     const lote: Linha[] = [];
-    for (const r of await celulasDasLinhas(importId, marcadas.slice(i, i + LOTE))) {
-      const m = p.marcadas.get(r.linha)!;
+    for (const registro of await celulasDasLinhas(importId, marcadas.slice(i, i + LOTE))) {
+      const marcada = preparo.marcadas.get(registro.linha)!;
       lote.push({
-        linha: r.linha,
-        celulas: JSON.parse(r.celulas) as Record<string, string>,
-        destacar: [...m.campos],
-        problemas: m.problemas.map((x) => {
-          const n = p.numeroDoItem.get(x.item);
-          return n ? `${x.problema} (item ${n} do Resumo)` : x.problema;
+        linha: registro.linha,
+        celulas: JSON.parse(registro.celulas) as Record<string, string>,
+        destacar: [...marcada.campos],
+        problemas: marcada.problemas.map((ocorrencia) => {
+          const numero = preparo.numeroDoItem.get(ocorrencia.item);
+          return numero ? `${ocorrencia.problema} (item ${numero} do Resumo)` : ocorrencia.problema;
         }),
-        fazer: m.problemas.map((x) => x.fazer),
+        fazer: marcada.problemas.map((ocorrencia) => ocorrencia.fazer),
       });
     }
     yield lote;
@@ -168,10 +170,10 @@ export async function* lotesDeLinhasMarcadas(
 export async function montarDadosInconsistencias(
   importId: string,
 ): Promise<PlanilhaDeInconsistencias> {
-  const p = await prepararInconsistencias(importId);
+  const preparo = await prepararInconsistencias(importId);
   const linhas: Linha[] = [];
-  for await (const lote of lotesDeLinhasMarcadas(importId, p)) linhas.push(...lote);
-  return { arquivo: p.arquivo, colunas: p.colunas, linhas, itens: p.itens };
+  for await (const lote of lotesDeLinhasMarcadas(importId, preparo)) linhas.push(...lote);
+  return { arquivo: preparo.arquivo, colunas: preparo.colunas, linhas, itens: preparo.itens };
 }
 
 /**
@@ -199,7 +201,9 @@ function valorDaCelula(tipo: string, id: string, texto: string): ExcelJS.CellVal
 
 /** "1) …\n2) …" quando há mais de um; o texto puro quando há um só. */
 function numerados(textos: string[]): string {
-  return textos.length === 1 ? textos[0] : textos.map((t, i) => `${i + 1}) ${t}`).join("\n");
+  return textos.length === 1
+    ? textos[0]
+    : textos.map((texto, i) => `${i + 1}) ${texto}`).join("\n");
 }
 
 /**
@@ -211,8 +215,8 @@ export async function gravarPlanilhaInconsistencias(
   destino: string,
   temporario: string,
 ): Promise<{ linhas: number; arquivo: string }> {
-  const p = await prepararInconsistencias(importId);
-  const lotes = lotesDeLinhasMarcadas(importId, p);
+  const preparo = await prepararInconsistencias(importId);
+  const lotes = lotesDeLinhasMarcadas(importId, preparo);
   const primeiro: Linha[] = (await lotes.next()).value ?? [];
 
   // Strings em linha, não compartilhadas: a tabela de strings compartilhadas
@@ -231,10 +235,10 @@ export async function gravarPlanilhaInconsistencias(
     { width: 60 },
     { width: 55 },
     { width: 14 },
-    ...p.colunas.map((c) => {
+    ...preparo.colunas.map((coluna) => {
       const maior = Math.max(
-        (c.rotulo || c.id).length,
-        ...primeiro.slice(0, 200).map((l) => (l.celulas[c.id] ?? "").length),
+        (coluna.rotulo || coluna.id).length,
+        ...primeiro.slice(0, 200).map((linha) => (linha.celulas[coluna.id] ?? "").length),
       );
       return { width: Math.min(Math.max(maior + 2, 10), 45) };
     }),
@@ -242,14 +246,17 @@ export async function gravarPlanilhaInconsistencias(
 
   // Linha 1: ids técnicos (oculta). As colunas extras ficam sem id: é o que
   // faz a importação ignorá-las.
-  const meta = ws.addRow([...Array(EXTRAS).fill(""), ...p.colunas.map((c) => c.id)]);
+  const meta = ws.addRow([
+    ...Array(EXTRAS).fill(""),
+    ...preparo.colunas.map((coluna) => coluna.id),
+  ]);
   meta.hidden = true;
   meta.commit();
   const cab = ws.addRow([
     "O que está errado nesta linha",
     "O que fazer",
     "Linha na planilha original",
-    ...p.colunas.map((c) => c.rotulo || c.id),
+    ...preparo.colunas.map((coluna) => coluna.rotulo || coluna.id),
   ]);
   cab.height = 20;
   const corDoCabecalho = [VERMELHO, VERDE, CINZA];
@@ -265,14 +272,14 @@ export async function gravarPlanilhaInconsistencias(
   cab.commit();
 
   let total = 0;
-  const escrever = (l: Linha) => {
+  const escrever = (linha: Linha) => {
     const row = ws.addRow([
-      numerados(l.problemas),
-      numerados(l.fazer),
-      l.linha,
-      ...p.colunas.map((c) => {
-        const t = l.celulas[c.id];
-        return t == null || t === "" ? null : valorDaCelula(c.tipo, c.id, t);
+      numerados(linha.problemas),
+      numerados(linha.fazer),
+      linha.linha,
+      ...preparo.colunas.map((coluna) => {
+        const texto = linha.celulas[coluna.id];
+        return texto == null || texto === "" ? null : valorDaCelula(coluna.tipo, coluna.id, texto);
       }),
     ]);
     const problema = row.getCell(1);
@@ -283,18 +290,18 @@ export async function gravarPlanilhaInconsistencias(
     fazer.alignment = { wrapText: true, vertical: "top" };
     row.getCell(3).alignment = { horizontal: "center", vertical: "top" };
 
-    const destacar = new Set(l.destacar);
-    p.colunas.forEach((c, i) => {
+    const destacar = new Set(linha.destacar);
+    preparo.colunas.forEach((coluna, i) => {
       const cell = row.getCell(EXTRAS + i + 1);
       cell.border = { top: BORDA, bottom: BORDA, left: BORDA, right: BORDA };
       cell.alignment = { vertical: "top" };
-      if (c.tipo === "date") cell.numFmt = "dd/mm/yyyy";
-      else if (c.tipo === "money" || c.tipo === "number" || c.tipo === "percent")
+      if (coluna.tipo === "date") cell.numFmt = "dd/mm/yyyy";
+      else if (coluna.tipo === "money" || coluna.tipo === "number" || coluna.tipo === "percent")
         cell.numFmt = "#,##0.00########";
-      if (destacar.has(c.id)) {
+      if (destacar.has(coluna.id)) {
         cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: AMARELO } };
         cell.note = {
-          texts: [{ font: { size: 8, name: "Calibri" }, text: numerados(l.problemas) }],
+          texts: [{ font: { size: 8, name: "Calibri" }, text: numerados(linha.problemas) }],
           margins: { insetmode: "custom", inset: [0.05, 0.05, 0.05, 0.05] },
         };
       }
@@ -302,12 +309,12 @@ export async function gravarPlanilhaInconsistencias(
     row.commit();
     total++;
   };
-  for (const l of primeiro) escrever(l);
-  for await (const lote of lotes) for (const l of lote) escrever(l);
+  for (const linha of primeiro) escrever(linha);
+  for await (const lote of lotes) for (const linha of lote) escrever(linha);
 
   ws.autoFilter = {
     from: { row: 2, column: 1 },
-    to: { row: total + 2, column: EXTRAS + p.colunas.length },
+    to: { row: total + 2, column: EXTRAS + preparo.colunas.length },
   };
   ws.commit();
 
@@ -329,22 +336,22 @@ export async function gravarPlanilhaInconsistencias(
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: AZUL } };
   });
   rcab.commit();
-  p.itens.forEach((it, i) => {
+  preparo.itens.forEach((it, i) => {
     const valores = (it.valores ?? [])
-      .map((v) => {
-        const onde = v.exemplos.length
-          ? `linha${v.exemplos.length > 1 ? "s" : ""} ${v.exemplos.join(", ")}${v.linhas > v.exemplos.length ? " …" : ""}`
+      .map((encontrado) => {
+        const onde = encontrado.exemplos.length
+          ? `linha${encontrado.exemplos.length > 1 ? "s" : ""} ${encontrado.exemplos.join(", ")}${encontrado.linhas > encontrado.exemplos.length ? " …" : ""}`
           : "";
         const partes = [
-          v.valor,
-          `${v.linhas.toLocaleString("pt-BR")} linha(s)`,
+          encontrado.valor,
+          `${encontrado.linhas.toLocaleString("pt-BR")} linha(s)`,
           onde,
-          v.nota,
+          encontrado.nota,
         ].filter(Boolean);
         return partes.join(" · ");
       })
       .join("\n");
-    const r = rs.addRow([
+    const linhaExcel = rs.addRow([
       i + 1,
       GRAVIDADE_ROTULO[it.gravidade],
       it.assunto,
@@ -354,15 +361,15 @@ export async function gravarPlanilhaInconsistencias(
       it.linhas,
       valores,
     ]);
-    r.alignment = { wrapText: true, vertical: "top" };
-    r.getCell(1).alignment = { horizontal: "center", vertical: "top" };
-    r.commit();
+    linhaExcel.alignment = { wrapText: true, vertical: "top" };
+    linhaExcel.getCell(1).alignment = { horizontal: "center", vertical: "top" };
+    linhaExcel.commit();
   });
   rs.commit();
   await wb.commit();
 
   await reordenarZip(temporario, destino);
-  return { linhas: total, arquivo: p.arquivo };
+  return { linhas: total, arquivo: preparo.arquivo };
 }
 
 /** Entradas que precisam vir ANTES das abas no zip — ver `export-xlsx.ts`. */
@@ -398,8 +405,10 @@ export async function reordenarZip(
   const zip = await JSZip.loadAsync(await readFile(origem));
   const saida = new JSZip();
   const nomes = [
-    ...CABECA_DO_ZIP.filter((n) => zip.file(n)),
-    ...Object.keys(zip.files).filter((n) => !zip.files[n].dir && !CABECA_DO_ZIP.includes(n)),
+    ...CABECA_DO_ZIP.filter((entrada) => zip.file(entrada)),
+    ...Object.keys(zip.files).filter(
+      (entrada) => !zip.files[entrada].dir && !CABECA_DO_ZIP.includes(entrada),
+    ),
   ];
   for (const nome of nomes)
     saida.file(

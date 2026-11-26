@@ -40,10 +40,10 @@ import {
 } from "@/lib/conexos/conferencia/carga-corrigida-tipos";
 import { CAMINHO_PLANILHA_CONFERENCIA } from "@/lib/conexos/conferencia/protocolo";
 
-const qtd = (n: number) => n.toLocaleString("pt-BR");
+const qtd = (numero: number) => numero.toLocaleString("pt-BR");
 const FASES = Object.values(FASES_CARGA);
-const mb = (b: number) =>
-  `${(b / 1024 / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB`;
+const mb = (bytes: number) =>
+  `${(bytes / 1024 / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB`;
 
 function Cor({ cor }: { cor: keyof typeof CORES }) {
   return (
@@ -72,18 +72,18 @@ export function CargaCorrigida({ conferencia: conf }: { conferencia: Conferencia
     void (async () => {
       try {
         const { planoCargaCorrigida } = await import("@/lib/conexos/conferencia/acoes");
-        const p = await planoCargaCorrigida({ data: { id: conf.id } });
+        const resposta = await planoCargaCorrigida({ data: { id: conf.id } });
         if (parar) return;
-        setPlano(p);
-        setMarcadas(Object.fromEntries(p.itens.map((i) => [i.chave, true])));
+        setPlano(resposta);
+        setMarcadas(Object.fromEntries(resposta.itens.map((i) => [i.chave, true])));
         setValores(
           Object.fromEntries(
-            p.itens.flatMap((i) => (i.editavel ? [[i.chave, i.editavel.padrao]] : [])),
+            resposta.itens.flatMap((i) => (i.editavel ? [[i.chave, i.editavel.padrao]] : [])),
           ),
         );
-        setGeracao(p.ultima);
-      } catch (e) {
-        if (!parar) setErro((e as Error).message);
+        setGeracao(resposta.ultima);
+      } catch (falha) {
+        if (!parar) setErro((falha as Error).message);
       }
     })();
     return () => {
@@ -97,22 +97,22 @@ export function CargaCorrigida({ conferencia: conf }: { conferencia: Conferencia
   useEffect(() => {
     if (!idGeracao || !gerando) return;
     let parar = false;
-    let t: ReturnType<typeof setTimeout>;
+    let espera: ReturnType<typeof setTimeout>;
     const ler = async () => {
       try {
         const { andamentoCargaCorrigida } = await import("@/lib/conexos/conferencia/acoes");
-        const g = await andamentoCargaCorrigida({ data: { id: idGeracao } });
+        const atual = await andamentoCargaCorrigida({ data: { id: idGeracao } });
         if (parar) return;
-        if (g) setGeracao(g);
-        if (g?.status === "GERANDO") t = setTimeout(() => void ler(), 2000);
+        if (atual) setGeracao(atual);
+        if (atual?.status === "GERANDO") espera = setTimeout(() => void ler(), 2000);
       } catch {
-        if (!parar) t = setTimeout(() => void ler(), 4000);
+        if (!parar) espera = setTimeout(() => void ler(), 4000);
       }
     };
-    t = setTimeout(() => void ler(), 2000);
+    espera = setTimeout(() => void ler(), 2000);
     return () => {
       parar = true;
-      clearTimeout(t);
+      clearTimeout(espera);
     };
   }, [idGeracao, gerando]);
 
@@ -136,8 +136,8 @@ export function CargaCorrigida({ conferencia: conf }: { conferencia: Conferencia
   if (!plano.itens.length && !plano.pendentes.length) return null;
 
   const escolhidas = plano.itens.filter((i) => marcadas[i.chave]);
-  const conexos = escolhidas.reduce((s, i) => s + i.linhas, 0);
-  const deFora = plano.pendentes.reduce((s, p) => s + p.linhas, 0);
+  const conexos = escolhidas.reduce((total, i) => total + i.linhas, 0);
+  const deFora = plano.pendentes.reduce((total, pendente) => total + pendente.linhas, 0);
 
   async function gerar() {
     setEnviando(true);
@@ -150,10 +150,10 @@ export function CargaCorrigida({ conferencia: conf }: { conferencia: Conferencia
           escolhas: escolhidas.map((i) => ({ chave: i.chave, valor: valores[i.chave] })),
         },
       });
-      const g = await andamentoCargaCorrigida({ data: { id } });
-      setGeracao(g);
-    } catch (e) {
-      toast.error((e as Error).message);
+      const nova = await andamentoCargaCorrigida({ data: { id } });
+      setGeracao(nova);
+    } catch (falha) {
+      toast.error((falha as Error).message);
     } finally {
       setEnviando(false);
     }
@@ -208,9 +208,13 @@ export function CargaCorrigida({ conferencia: conf }: { conferencia: Conferencia
                   key={i.chave}
                   item={i}
                   marcada={!!marcadas[i.chave]}
-                  onMarcar={(v) => setMarcadas((m) => ({ ...m, [i.chave]: v }))}
+                  onMarcar={(marcada) =>
+                    setMarcadas((anteriores) => ({ ...anteriores, [i.chave]: marcada }))
+                  }
                   valor={valores[i.chave]}
-                  onValor={(v) => setValores((m) => ({ ...m, [i.chave]: v }))}
+                  onValor={(valor) =>
+                    setValores((anteriores) => ({ ...anteriores, [i.chave]: valor }))
+                  }
                   bloqueada={gerando}
                 />
               ))}
@@ -228,12 +232,12 @@ export function CargaCorrigida({ conferencia: conf }: { conferencia: Conferencia
               )
             </b>
             <ul className="grid gap-0.5 text-muted-foreground">
-              {plano.pendentes.map((p) => (
-                <li key={p.chave}>
+              {plano.pendentes.map((pendente) => (
+                <li key={pendente.chave}>
                   <b className="text-foreground">
-                    {p.numero}. {p.titulo}
+                    {pendente.numero}. {pendente.titulo}
                   </b>{" "}
-                  ({qtd(p.linhas)}): {p.porque}
+                  ({qtd(pendente.linhas)}): {pendente.porque}
                 </li>
               ))}
             </ul>
@@ -294,7 +298,7 @@ function LinhaItem({
           id={id}
           checked={marcada}
           disabled={bloqueada}
-          onCheckedChange={(v) => onMarcar(v === true)}
+          onCheckedChange={(marcado) => onMarcar(marcado === true)}
           aria-label={`Usar a correção ${i.numero}: ${i.titulo}`}
         />
       </td>
@@ -324,9 +328,9 @@ function LinhaItem({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {i.editavel.opcoes.map((o) => (
-                  <SelectItem key={o} value={o}>
-                    {o}
+                {i.editavel.opcoes.map((opcao) => (
+                  <SelectItem key={opcao} value={opcao}>
+                    {opcao}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -338,7 +342,7 @@ function LinhaItem({
                 value={valor ?? ""}
                 maxLength={100}
                 disabled={!marcada || bloqueada}
-                onChange={(e) => onValor(e.target.value)}
+                onChange={(evento) => onValor(evento.target.value)}
                 aria-label="Instrumento de Licenciamento que entra na planilha"
               />
               <span className="text-[length:var(--d-rotulo)] text-muted-foreground">
@@ -371,11 +375,11 @@ function ResultadoGeracao({ g }: { g: GeracaoCarga }) {
           </span>
         </p>
         <ol className="grid gap-1 sm:grid-cols-2 lg:grid-cols-4">
-          {FASES.map((f, n) => {
-            const estado = n < atual ? "feita" : n === atual ? "atual" : "falta";
+          {FASES.map((fase, indice) => {
+            const estado = indice < atual ? "feita" : indice === atual ? "atual" : "falta";
             return (
               <li
-                key={f}
+                key={fase}
                 className={cn(
                   "flex items-center gap-1.5 rounded-md px-2 py-1",
                   estado === "atual" ? "bg-primary/10 ring-1 ring-primary/25" : "bg-background/60",
@@ -390,7 +394,7 @@ function ResultadoGeracao({ g }: { g: GeracaoCarga }) {
                   <span className="h-3.5 w-3.5 rounded-full ring-1 ring-border" />
                 )}
                 <span>
-                  {f}
+                  {fase}
                   {estado === "atual" && g.andamento?.feitas
                     ? ` · ${qtd(g.andamento.feitas)} linhas`
                     : ""}
@@ -402,7 +406,7 @@ function ResultadoGeracao({ g }: { g: GeracaoCarga }) {
       </div>
     );
   }
-  const r = g.resultado;
+  const resultado = g.resultado;
   if (g.status === "ERRO")
     return (
       <div
@@ -413,15 +417,15 @@ function ResultadoGeracao({ g }: { g: GeracaoCarga }) {
           <AlertTriangle className="h-3.5 w-3.5" /> A planilha corrigida não foi liberada
         </p>
         <p className="text-muted-foreground">{g.mensagem}</p>
-        {r?.teste.bloqueios.map((b) => (
-          <p key={b}>• {b}</p>
+        {resultado?.teste.bloqueios.map((bloqueio) => (
+          <p key={bloqueio}>• {bloqueio}</p>
         ))}
-        {r?.teste.divergentes.map((d) => (
-          <p key={d}>• {d}</p>
+        {resultado?.teste.divergentes.map((divergente) => (
+          <p key={divergente}>• {divergente}</p>
         ))}
       </div>
     );
-  if (!r) return null;
+  if (!resultado) return null;
   return (
     <div
       className="grid gap-[var(--d-gap)] lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]"
@@ -432,29 +436,32 @@ function ResultadoGeracao({ g }: { g: GeracaoCarga }) {
           <CheckCircle2 className="h-4 w-4" /> Pronta para importar sem nenhum ajuste
         </p>
         <p className="leading-snug text-muted-foreground">
-          {qtd(r.celulas)} {r.celulas === 1 ? "célula corrigida" : "células corrigidas"} em{" "}
-          {qtd(r.linhas)} {r.linhas === 1 ? "linha" : "linhas"}
-          {r.pendentes ? ` · ${qtd(r.pendentes)} conexos pendentes na aba Correções` : ""} · gerada
-          por {g.usuarioNome} em {new Date(g.criadoEm).toLocaleString("pt-BR")}
+          {qtd(resultado.celulas)}{" "}
+          {resultado.celulas === 1 ? "célula corrigida" : "células corrigidas"} em{" "}
+          {qtd(resultado.linhas)} {resultado.linhas === 1 ? "linha" : "linhas"}
+          {resultado.pendentes
+            ? ` · ${qtd(resultado.pendentes)} conexos pendentes na aba Correções`
+            : ""}{" "}
+          · gerada por {g.usuarioNome} em {new Date(g.criadoEm).toLocaleString("pt-BR")}
         </p>
         <dl className="grid grid-cols-3 gap-1.5 tabular-nums">
           {[
-            ["Linhas lidas no teste", qtd(r.teste.linhasLidas)],
-            ["Bloqueios", qtd(r.teste.bloqueios.length)],
+            ["Linhas lidas no teste", qtd(resultado.teste.linhasLidas)],
+            ["Bloqueios", qtd(resultado.teste.bloqueios.length)],
             [
               "Células conferidas",
-              `${qtd(r.teste.conferidas - r.teste.divergentes.length)} de ${qtd(r.teste.conferidas)}`,
+              `${qtd(resultado.teste.conferidas - resultado.teste.divergentes.length)} de ${qtd(resultado.teste.conferidas)}`,
             ],
-          ].map(([k, v]) => (
-            <div key={k} className="rounded-md bg-background/70 px-2 py-1">
-              <dt className="text-[length:var(--d-rotulo)] text-muted-foreground">{k}</dt>
-              <dd className="font-semibold">{v}</dd>
+          ].map(([rotulo, valor]) => (
+            <div key={rotulo} className="rounded-md bg-background/70 px-2 py-1">
+              <dt className="text-[length:var(--d-rotulo)] text-muted-foreground">{rotulo}</dt>
+              <dd className="font-semibold">{valor}</dd>
             </div>
           ))}
         </dl>
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <span className="text-muted-foreground">
-            {g.arquivoNome} · {mb(r.tamanho)}
+            {g.arquivoNome} · {mb(resultado.tamanho)}
           </span>
           <Button size="sm" asChild data-acao="baixar-carga-corrigida">
             <a

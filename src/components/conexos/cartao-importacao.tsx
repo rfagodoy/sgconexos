@@ -71,15 +71,17 @@ interface Andamento {
 /** De quanto em quanto tempo o cartão pergunta a etapa ao servidor. */
 const INTERVALO_ANDAMENTO_MS = 3000;
 
-const fmt = (n: number) => n.toLocaleString("pt-BR");
+const fmt = (numero: number) => numero.toLocaleString("pt-BR");
 const mb = (bytes: number) =>
   (bytes / 1024 / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
 
 function fmtDuracao(seg: number): string {
   if (seg < 60) return `${seg}s`;
-  const m = Math.floor(seg / 60);
-  const s = seg % 60;
-  return m < 60 ? `${m}min ${String(s).padStart(2, "0")}s` : `${Math.floor(m / 60)}h ${m % 60}min`;
+  const minutos = Math.floor(seg / 60);
+  const segundos = seg % 60;
+  return minutos < 60
+    ? `${minutos}min ${String(segundos).padStart(2, "0")}s`
+    : `${Math.floor(minutos / 60)}h ${minutos % 60}min`;
 }
 
 /** Anel de progresso. Sem `fracao`, gira (etapa sem contagem). */
@@ -91,8 +93,8 @@ function Anel({ fracao, tamanho = 18 }: { fracao: number | null; tamanho?: numbe
         style={{ width: tamanho, height: tamanho }}
       />
     );
-  const r = 7;
-  const c = 2 * Math.PI * r;
+  const raio = 7;
+  const circunferencia = 2 * Math.PI * raio;
   return (
     <svg
       width={tamanho}
@@ -101,17 +103,17 @@ function Anel({ fracao, tamanho = 18 }: { fracao: number | null; tamanho?: numbe
       className="shrink-0 -rotate-90"
       aria-hidden="true"
     >
-      <circle cx="9" cy="9" r={r} fill="none" strokeWidth="2.5" className="stroke-muted" />
+      <circle cx="9" cy="9" r={raio} fill="none" strokeWidth="2.5" className="stroke-muted" />
       <circle
         cx="9"
         cy="9"
-        r={r}
+        r={raio}
         fill="none"
         strokeWidth="2.5"
         strokeLinecap="round"
         className="stroke-primary transition-[stroke-dashoffset] duration-500"
-        strokeDasharray={c}
-        strokeDashoffset={c * (1 - fracao)}
+        strokeDasharray={circunferencia}
+        strokeDashoffset={circunferencia * (1 - fracao)}
       />
     </svg>
   );
@@ -167,18 +169,18 @@ export function CartaoImportacao({
     const ler = async () => {
       try {
         const { andamentoImportacao } = await import("@/lib/conexos/import-actions");
-        const a = await andamentoImportacao({ data: { importId } });
-        if (vivo && a.andamento) setAndamento(a.andamento);
+        const resposta = await andamentoImportacao({ data: { importId } });
+        if (vivo && resposta.andamento) setAndamento(resposta.andamento);
       } catch {
         // Uma consulta que falhou não decide nada: a próxima tenta de novo, e
         // o fim da carga chega pelo canal de eventos, não por aqui.
       }
     };
     void ler();
-    const t = setInterval(() => void ler(), INTERVALO_ANDAMENTO_MS);
+    const intervalo = setInterval(() => void ler(), INTERVALO_ANDAMENTO_MS);
     return () => {
       vivo = false;
-      clearInterval(t);
+      clearInterval(intervalo);
     };
   }, [aplicando, lendo, importId, oculto]);
 
@@ -423,11 +425,11 @@ export function CartaoImportacao({
                 ["Linhas com ID novo de fora", conclusao.idsDesconhecidos],
               ] as const
             )
-              .filter(([rotulo, n]) => n > 0 || rotulo === "Conexos criados")
-              .map(([rotulo, n]) => (
+              .filter(([rotulo, quantidade]) => quantidade > 0 || rotulo === "Conexos criados")
+              .map(([rotulo, quantidade]) => (
                 <div key={rotulo} className="contents">
                   <dt className="text-muted-foreground">{rotulo}</dt>
-                  <dd className="text-right font-semibold">{fmt(n)}</dd>
+                  <dd className="text-right font-semibold">{fmt(quantidade)}</dd>
                 </div>
               ))}
           </dl>

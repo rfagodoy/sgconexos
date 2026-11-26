@@ -60,13 +60,16 @@ async function semear() {
 
 /** CPF válido ao acaso (o teste do SAP não pode esbarrar no CPF). */
 function cpfNovo(): string {
-  const d = Array.from({ length: 9 }, () => Math.floor(Math.random() * 10));
-  for (const n of [10, 11]) {
-    const soma = d.reduce((a, x, i) => a + x * (n - i), 0);
-    const r = (soma * 10) % 11;
-    d.push(r === 10 ? 0 : r);
+  const digitos = Array.from({ length: 9 }, () => Math.floor(Math.random() * 10));
+  for (const pesoInicial of [10, 11]) {
+    const soma = digitos.reduce(
+      (acumulado, digito, i) => acumulado + digito * (pesoInicial - i),
+      0,
+    );
+    const resto = (soma * 10) % 11;
+    digitos.push(resto === 10 ? 0 : resto);
   }
-  return d.join("");
+  return digitos.join("");
 }
 
 const quadros = (page: Page) => page.locator('iframe[name^="sgc-aba-"]');
@@ -94,15 +97,15 @@ async function main() {
   // descontado sem a abertura ter sido somada, a conta ficava um a menos e o
   // roteiro reprovava com "0 abertas" — de vez em quando, conforme o tempo.
   let canais = 0;
-  const ehCanal = (u: string) => new URL(u).pathname === "/api/eventos";
-  ctx.on("request", (r) => {
-    if (ehCanal(r.url())) canais++;
+  const ehCanal = (url: string) => new URL(url).pathname === "/api/eventos";
+  ctx.on("request", (requisicao) => {
+    if (ehCanal(requisicao.url())) canais++;
   });
-  ctx.on("requestfailed", (r) => {
-    if (ehCanal(r.url())) canais--;
+  ctx.on("requestfailed", (requisicao) => {
+    if (ehCanal(requisicao.url())) canais--;
   });
-  ctx.on("requestfinished", (r) => {
-    if (ehCanal(r.url())) canais--;
+  ctx.on("requestfinished", (requisicao) => {
+    if (ehCanal(requisicao.url())) canais--;
   });
   try {
     await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 120_000 });
@@ -110,9 +113,14 @@ async function main() {
     await page.fill("#username", LOGIN, { timeout: 60_000 });
     await page.fill("#password", SENHA);
     await page.getByRole("button", { name: "Entrar", exact: true }).click();
-    for (let i = 0; i < 60 && !(await ctx.cookies()).find((c) => c.name === "sg_sessao"); i++)
+    for (
+      let i = 0;
+      i < 60 && !(await ctx.cookies()).find((cookie) => cookie.name === "sg_sessao");
+      i++
+    )
       await page.waitForTimeout(500);
-    if (!(await ctx.cookies()).find((c) => c.name === "sg_sessao")) throw new Error("login falhou");
+    if (!(await ctx.cookies()).find((cookie) => cookie.name === "sg_sessao"))
+      throw new Error("login falhou");
     await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
     await page.locator('td[data-cel-col="id"]').first().waitFor({ timeout: 120_000 });
 
@@ -228,7 +236,7 @@ async function main() {
     ) => {
       await page.goto(`${BASE}/cadastros/pessoas/novo`, { waitUntil: "load" });
       await page.locator(`#tipo-${tipo}`).click();
-      for (const [ph, v] of Object.entries(campos)) await page.getByPlaceholder(ph).fill(v);
+      for (const [ph, valor] of Object.entries(campos)) await page.getByPlaceholder(ph).fill(valor);
       await page.getByRole("button", { name: "Cadastrar", exact: true }).click();
       const erro = page.locator("p.text-destructive", { hasText: esperado });
       const ok = await erro
@@ -291,8 +299,8 @@ async function main() {
   process.exit(falhas ? 1 : 0);
 }
 
-main().catch(async (e) => {
-  console.error(e);
+main().catch(async (erro) => {
+  console.error(erro);
   await limpar().catch(() => {});
   process.exit(1);
 });

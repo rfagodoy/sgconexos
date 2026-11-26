@@ -104,7 +104,7 @@ const linha = { id: 1 } as unknown as ConexoRow;
 async function abrir(cols: ExportCol[], modo: ModoExport, rows: ConexoRow[]) {
   const wb = await buildConexosWorkbook(rows, cols, modo);
   const zip = await JSZip.loadAsync(await escreverWorkbook(wb));
-  const ler = async (n: string) => (await zip.file(n)?.async("string")) ?? "";
+  const ler = async (caminho: string) => (await zip.file(caminho)?.async("string")) ?? "";
   return {
     sheet: await ler("xl/worksheets/sheet1.xml"),
     dicionario: await ler("xl/worksheets/sheet2.xml"),
@@ -123,44 +123,48 @@ const linha1Oculta = (xml: string) =>
 const filtroComecaNa2 = (xml: string) => /<autoFilter ref="A2:/.test(xml);
 /** O filtro existe e cobre o cabeçalho (linha 2, desde a 1.1.1)? */
 const temAutoFilter = (xml: string) => /<autoFilter ref="A2:[A-Z]+\d+"/.test(xml);
-const linhasDe = (xml: string) => [...xml.matchAll(/<row r="(\d+)"/g)].map((m) => Number(m[1]));
+const linhasDe = (xml: string) =>
+  [...xml.matchAll(/<row r="(\d+)"/g)].map((achado) => Number(achado[1]));
 
 /**
  * A célula está TRAVADA? Lê o `s` da célula no XML da planilha e o `xf`
  * correspondente em `cellXfs`: sem `<protection locked="0"/>`, vale o padrão do
  * Excel, que é travado. Célula ausente do XML herda o estilo da coluna.
  */
-function travada(a: { sheet: string; styles: string }, ref: string): boolean {
+function travada(arquivo: { sheet: string; styles: string }, ref: string): boolean {
   const xfs = [
-    ...(a.styles.match(/<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/)?.[1] ?? "").matchAll(
+    ...(arquivo.styles.match(/<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/)?.[1] ?? "").matchAll(
       /<xf\b[^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g,
     ),
-  ].map((m) => m[0]);
-  const cel = a.sheet.match(new RegExp(`<c r="${ref}"[^>]*>`))?.[0];
-  let s = Number(cel?.match(/ s="(\d+)"/)?.[1] ?? NaN);
+  ].map((achado) => achado[0]);
+  const cel = arquivo.sheet.match(new RegExp(`<c r="${ref}"[^>]*>`))?.[0];
+  let indiceEstilo = Number(cel?.match(/ s="(\d+)"/)?.[1] ?? NaN);
   if (!cel) {
     const col = ref.replace(/\d+$/, "");
-    const n = col.split("").reduce((acc, ch) => acc * 26 + ch.charCodeAt(0) - 64, 0);
-    const def = [...a.sheet.matchAll(/<col\b[^>]*\/>/g)]
-      .map((m) => m[0])
+    const numeroColuna = col.split("").reduce((acc, ch) => acc * 26 + ch.charCodeAt(0) - 64, 0);
+    const def = [...arquivo.sheet.matchAll(/<col\b[^>]*\/>/g)]
+      .map((achado) => achado[0])
       .find(
-        (c) => Number(c.match(/min="(\d+)"/)?.[1]) <= n && Number(c.match(/max="(\d+)"/)?.[1]) >= n,
+        (colXml) =>
+          Number(colXml.match(/min="(\d+)"/)?.[1]) <= numeroColuna &&
+          Number(colXml.match(/max="(\d+)"/)?.[1]) >= numeroColuna,
       );
-    s = Number(def?.match(/style="(\d+)"/)?.[1] ?? 0);
+    indiceEstilo = Number(def?.match(/style="(\d+)"/)?.[1] ?? 0);
   }
-  return !/locked="0"/.test(xfs[s] ?? "");
+  return !/locked="0"/.test(xfs[indiceEstilo] ?? "");
 }
 
 /** Letra da coluna cujo id técnico (linha 1) é `id`. */
-function letraDe(a: { sheet: string; compartilhadas: string }, id: string): string {
-  const textos = [...a.compartilhadas.matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) =>
-    m[1].replace(/<[^>]+>/g, ""),
+function letraDe(arquivo: { sheet: string; compartilhadas: string }, id: string): string {
+  const textos = [...arquivo.compartilhadas.matchAll(/<si>([\s\S]*?)<\/si>/g)].map((achado) =>
+    achado[1].replace(/<[^>]+>/g, ""),
   );
-  const linha1 = a.sheet.match(/<row r="1"[\s\S]*?<\/row>/)?.[0] ?? "";
-  for (const m of linha1.matchAll(/<c r="([A-Z]+)1"([^>]*)>([\s\S]*?)<\/c>/g)) {
-    const v = m[3].match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? m[3].replace(/<[^>]+>/g, "");
-    const texto = /t="s"/.test(m[2]) ? textos[Number(v)] : v;
-    if (texto === id) return m[1];
+  const linha1 = arquivo.sheet.match(/<row r="1"[\s\S]*?<\/row>/)?.[0] ?? "";
+  for (const celulaXml of linha1.matchAll(/<c r="([A-Z]+)1"([^>]*)>([\s\S]*?)<\/c>/g)) {
+    const valor =
+      celulaXml[3].match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? celulaXml[3].replace(/<[^>]+>/g, "");
+    const texto = /t="s"/.test(celulaXml[2]) ? textos[Number(valor)] : valor;
+    if (texto === id) return celulaXml[1];
   }
   return "";
 }
@@ -169,63 +173,69 @@ function letraDe(a: { sheet: string; compartilhadas: string }, id: string): stri
 console.log('MODO "dados" — arquivo para ATUALIZAR\n');
 // ─────────────────────────────────────────────────────────────────────────────
 {
-  const a = await abrir(visiveis, "dados", [linha, linha, linha]);
-  const rows = linhasDe(a.sheet);
+  const arquivo = await abrir(visiveis, "dados", [linha, linha, linha]);
+  const rows = linhasDe(arquivo.sheet);
   const ultima = rows[rows.length - 1] ?? 0;
   // 1 cabeçalho + 1 metadados + 3 dados = 5. Qualquer linha além disso é branca.
   diga(ultima === 5, "termina na última linha real, sem linhas em branco", `última = ${ultima}`);
-  diga(protecao(a.sheet).includes('sheet="1"'), "planilha protegida");
+  diga(protecao(arquivo.sheet).includes('sheet="1"'), "planilha protegida");
   diga(
-    protecao(a.sheet).includes('formatColumns="0"') && protecao(a.sheet).includes('formatRows="0"'),
+    protecao(arquivo.sheet).includes('formatColumns="0"') &&
+      protecao(arquivo.sheet).includes('formatRows="0"'),
     "permite redimensionar coluna e linha",
   );
   diga(
-    !protecao(a.sheet).includes('insertRows="0"'),
+    !protecao(arquivo.sheet).includes('insertRows="0"'),
     "NÃO permite inserir linha (linha nova viraria inclusão)",
-    protecao(a.sheet),
+    protecao(arquivo.sheet),
   );
   // O filtro só serve se a proteção liberar. Lembrando a inversão do OOXML:
   // autoFilter="0" LIBERA; a ausência do atributo PROÍBE.
   diga(
-    temAutoFilter(a.sheet),
+    temAutoFilter(arquivo.sheet),
     "tem AutoFilter no cabeçalho",
-    a.sheet.match(/<autoFilter[^>]*>/)?.[0],
+    arquivo.sheet.match(/<autoFilter[^>]*>/)?.[0],
   );
   diga(
-    protecao(a.sheet).includes('autoFilter="0"'),
+    protecao(arquivo.sheet).includes('autoFilter="0"'),
     "permite USAR o filtro (sem isto as setas aparecem e não abrem)",
-    protecao(a.sheet),
+    protecao(arquivo.sheet),
   );
-  diga(linha1Oculta(a.sheet), "os ids técnicos estão na linha 1, OCULTA");
+  diga(linha1Oculta(arquivo.sheet), "os ids técnicos estão na linha 1, OCULTA");
   diga(
-    filtroComecaNa2(a.sheet),
+    filtroComecaNa2(arquivo.sheet),
     "o filtro começa na linha 2 — os ids ficam fora do alcance dele",
-    a.sheet.match(/<autoFilter[^>]*>/)?.[0],
+    arquivo.sheet.match(/<autoFilter[^>]*>/)?.[0],
   );
   diga(
-    protecao(a.sheet).includes('sort="0"'),
+    protecao(arquivo.sheet).includes('sort="0"'),
     "permite ORDENAR (seguro agora que os ids estão fora do filtro)",
-    protecao(a.sheet),
+    protecao(arquivo.sheet),
   );
-  diga(a.dicionario.length > 0, "aba Dicionário presente (há colunas calculadas)");
+  diga(arquivo.dicionario.length > 0, "aba Dicionário presente (há colunas calculadas)");
 
-  const calcD = letraDe(a, calculadas[0].id);
-  const edD = letraDe(a, "produto");
+  const calcD = letraDe(arquivo, calculadas[0].id);
+  const edD = letraDe(arquivo, "produto");
   diga(
-    !!calcD && !travada(a, `${calcD}3`),
+    !!calcD && !travada(arquivo, `${calcD}3`),
     "calculada DESTRAVADA na área de dados (aceita colar)",
     calcD,
   );
-  diga(!!edD && !travada(a, `${edD}3`), "editável destravada", edD);
-  diga(travada(a, `${letraDe(a, "id")}3`), "ID continua travado (é a chave da atualização)");
-  diga(!!calcD && travada(a, `${calcD}2`), "cabeçalho da calculada continua travado");
+  diga(!!edD && !travada(arquivo, `${edD}3`), "editável destravada", edD);
+  diga(
+    travada(arquivo, `${letraDe(arquivo, "id")}3`),
+    "ID continua travado (é a chave da atualização)",
+  );
+  diga(!!calcD && travada(arquivo, `${calcD}2`), "cabeçalho da calculada continua travado");
 
-  const linha3 = a.sheet.match(/<row r="3"[\s\S]*?<\/row>/)?.[0] ?? "";
+  const linha3 = arquivo.sheet.match(/<row r="3"[\s\S]*?<\/row>/)?.[0] ?? "";
   diga(linha3.includes(String(VALOR_LONGO)), "valor gravado mantém a precisão total");
   diga(linha3.includes(String(PERC_LONGO)), "percentual gravado mantém a precisão total");
 
-  const fmt = [...a.styles.matchAll(/<numFmt[^>]*formatCode="([^"]+)"/g)].map((m) => m[1]);
-  const numerico = fmt.find((f) => f.startsWith("#,##0.0")) ?? "";
+  const fmt = [...arquivo.styles.matchAll(/<numFmt[^>]*formatCode="([^"]+)"/g)].map(
+    (achado) => achado[1],
+  );
+  const numerico = fmt.find((formato) => formato.startsWith("#,##0.0")) ?? "";
   // Mostra as casas que o sistema GUARDA — nem menos (o usuário leria um
   // número que não é o do sistema), nem mais (sugeriria que a 9ª casa entra).
   diga(
@@ -234,17 +244,19 @@ console.log('MODO "dados" — arquivo para ATUALIZAR\n');
   );
 
   // Caixa das notas dimensionada ao texto (regressão da correção anterior).
-  const apertadas = [...a.vml.matchAll(/<v:shape\b[\s\S]*?<\/v:shape>/g)].filter((m) => {
-    const s = m[0];
-    const col = Number(s.match(/<x:Column>(\d+)<\/x:Column>/)?.[1] ?? -1);
-    const id = (visiveis.some((c) => c.id === "id") ? visiveis : [{ id: "id" }, ...visiveis])[col]
-      ?.id;
+  const apertadas = [...arquivo.vml.matchAll(/<v:shape\b[\s\S]*?<\/v:shape>/g)].filter((achado) => {
+    const forma = achado[0];
+    const col = Number(forma.match(/<x:Column>(\d+)<\/x:Column>/)?.[1] ?? -1);
+    const id = (
+      visiveis.some((coluna) => coluna.id === "id") ? visiveis : [{ id: "id" }, ...visiveis]
+    )[col]?.id;
     const texto = notaPlanilha(id ?? "");
     if (!texto) return false;
-    const l = texto.split("\n");
+    const linhasTexto = texto.split("\n");
     return (
-      Number(s.match(/width:([\d.]+)pt/)?.[1] ?? 0) < Math.max(...l.map((x) => x.length)) * 2.35 ||
-      Number(s.match(/height:([\d.]+)pt/)?.[1] ?? 0) < l.length * 10.5
+      Number(forma.match(/width:([\d.]+)pt/)?.[1] ?? 0) <
+        Math.max(...linhasTexto.map((linhaTexto) => linhaTexto.length)) * 2.35 ||
+      Number(forma.match(/height:([\d.]+)pt/)?.[1] ?? 0) < linhasTexto.length * 10.5
     );
   });
   diga(apertadas.length === 0, "toda nota de fórmula cabe inteira na sua caixa");
@@ -255,69 +267,78 @@ console.log('\nMODO "modelo" — arquivo para INCLUIR\n');
 // ─────────────────────────────────────────────────────────────────────────────
 {
   const cols = colunasDoModelo(visiveis, todas);
-  const a = await abrir(cols, "modelo", [linha, linha, linha]);
-  const rows = linhasDe(a.sheet);
+  const arquivo = await abrir(cols, "modelo", [linha, linha, linha]);
+  const rows = linhasDe(arquivo.sheet);
 
   diga(
-    cols.filter((c) => c.computed === true).length === calculadas.length,
+    cols.filter((coluna) => coluna.computed === true).length === calculadas.length,
     "traz as colunas calculadas (retrato completo do registro)",
-    `${cols.filter((c) => c.computed === true).length} de ${calculadas.length}`,
+    `${cols.filter((coluna) => coluna.computed === true).length} de ${calculadas.length}`,
   );
-  const ids = new Set(cols.map((c) => c.id));
+  const ids = new Set(cols.map((coluna) => coluna.id));
   const faltando = COLUNAS_OBRIGATORIAS_MODELO.filter((id) => !ids.has(id));
   diga(faltando.length === 0, "traz as obrigatórias, mesmo as ocultas na grade", faltando.join());
 
   // A 3ª linha é a primeira em branco: se tiver <v>, entrou dado no modelo.
-  const linha3 = a.sheet.match(/<row r="3"[\s\S]*?<\/row>/)?.[0] ?? "";
+  const linha3 = arquivo.sheet.match(/<row r="3"[\s\S]*?<\/row>/)?.[0] ?? "";
   diga(!/<v>/.test(linha3), "nenhuma linha de dados, mesmo recebendo linhas", linha3.slice(0, 80));
   diga(rows.length === 2 + 1000, "1.000 linhas em branco formatadas", `${rows.length - 2} linhas`);
 
   // Protegida (o cabeçalho trava), mas SEM virar teto: no OOXML o
   // atributo em "0" LIBERA a ação. Colar com formatação exige `formatCells`, e
   // estender o modelo exige `insertRows`.
-  const p = protecao(a.sheet);
+  const protecaoAba = protecao(arquivo.sheet);
   diga(
-    /sheet="1"/.test(p) && /formatCells="0"/.test(p) && /insertRows="0"/.test(p),
+    /sheet="1"/.test(protecaoAba) &&
+      /formatCells="0"/.test(protecaoAba) &&
+      /insertRows="0"/.test(protecaoAba),
     "protegida, mas dá para colar formatação e inserir linhas",
-    p,
+    protecaoAba,
   );
   diga(
-    temAutoFilter(a.sheet),
+    temAutoFilter(arquivo.sheet),
     "tem AutoFilter no cabeçalho",
-    a.sheet.match(/<autoFilter[^>]*>/)?.[0],
+    arquivo.sheet.match(/<autoFilter[^>]*>/)?.[0],
   );
-  diga(/autoFilter="0"/.test(p), "permite USAR o filtro", p);
-  diga(linha1Oculta(a.sheet), "os ids técnicos estão na linha 1, OCULTA");
+  diga(/autoFilter="0"/.test(protecaoAba), "permite USAR o filtro", protecaoAba);
+  diga(linha1Oculta(arquivo.sheet), "os ids técnicos estão na linha 1, OCULTA");
   diga(
-    filtroComecaNa2(a.sheet),
+    filtroComecaNa2(arquivo.sheet),
     "o filtro começa na linha 2",
-    a.sheet.match(/<autoFilter[^>]*>/)?.[0],
+    arquivo.sheet.match(/<autoFilter[^>]*>/)?.[0],
   );
-  diga(/sort="0"/.test(p), "permite ORDENAR (os ids estão fora do intervalo do filtro)", p);
-  diga(a.dicionario.length > 0, "aba Dicionário presente (explica as calculadas)");
+  diga(
+    /sort="0"/.test(protecaoAba),
+    "permite ORDENAR (os ids estão fora do intervalo do filtro)",
+    protecaoAba,
+  );
+  diga(arquivo.dicionario.length > 0, "aba Dicionário presente (explica as calculadas)");
 
   // Os avisos de preenchimento têm de chegar ao arquivo.
   diga(
-    a.comentarios.includes("OBRIGATÓRIA") && a.comentarios.includes("Deixe VAZIO"),
+    arquivo.comentarios.includes("OBRIGATÓRIA") && arquivo.comentarios.includes("Deixe VAZIO"),
     "notas de preenchimento presentes (obrigatórias e coluna ID)",
   );
   diga(
-    a.comentarios.includes("ignorado na importação"),
+    arquivo.comentarios.includes("ignorado na importação"),
     "coluna calculada avisa, no cabeçalho, que o colado nela é ignorado",
   );
-  const calcM = letraDe(a, calculadas[0].id);
+  const calcM = letraDe(arquivo, calculadas[0].id);
   diga(
-    !!calcM && !travada(a, `${calcM}3`),
+    !!calcM && !travada(arquivo, `${calcM}3`),
     "calculada DESTRAVADA na área de dados (aceita colar)",
     calcM,
   );
   diga(
-    !!calcM && !travada(a, `${calcM}5000`),
+    !!calcM && !travada(arquivo, `${calcM}5000`),
     "calculada aberta também abaixo das 1.000 linhas",
     calcM,
   );
-  diga(!!calcM && travada(a, `${calcM}2`), "cabeçalho da calculada continua travado");
-  diga(!!calcM && travada(a, `${calcM}1`), "id técnico da calculada (linha 1) continua travado");
+  diga(!!calcM && travada(arquivo, `${calcM}2`), "cabeçalho da calculada continua travado");
+  diga(
+    !!calcM && travada(arquivo, `${calcM}1`),
+    "id técnico da calculada (linha 1) continua travado",
+  );
 
   // O bloqueio do Excel se desfaz com "Desproteger planilha". A garantia de
   // que nada é gravado vem daqui: nenhuma coluna calculada existe no mapa de escrita
@@ -329,8 +350,8 @@ console.log('\nMODO "modelo" — arquivo para INCLUIR\n');
     graváveis.join(),
   );
   diga(
-    (a.sheet + a.styles).length > 0 &&
-      [...a.sheet.matchAll(/<row r="2"[\s\S]*?<\/row>/g)].length === 1,
+    (arquivo.sheet + arquivo.styles).length > 0 &&
+      [...arquivo.sheet.matchAll(/<row r="2"[\s\S]*?<\/row>/g)].length === 1,
     "cabeçalho único na linha 2 (a 1 guarda os ids técnicos)",
   );
 }

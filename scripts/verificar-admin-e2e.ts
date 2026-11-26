@@ -32,7 +32,8 @@ async function semear() {
   const [perfil] = await query<{ id: string }>(
     `select top (1) id from access_profiles order by len(permissions) desc`,
   );
-  for (const l of [LOGIN, ALVO]) await execute(`delete from managed_users where login = @p0`, [l]);
+  for (const login of [LOGIN, ALVO])
+    await execute(`delete from managed_users where login = @p0`, [login]);
   await execute(
     `insert into managed_users (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
      values (@p0, @p1, @p2, @p3, @p4, @p5, 1, 0, 0, @p6, @p6)`,
@@ -50,7 +51,7 @@ try {
   // Até 3 tentativas: clicar "Entrar" antes de a página hidratar dispara o
   // envio nativo do formulário e não entra (ver verificar-concorrencia-e2e).
   // O sintoma era o teste inteiro cair em "Sessão expirada ou inexistente".
-  const temSessao = async () => (await ctx.cookies()).some((c) => c.name === "sg_sessao");
+  const temSessao = async () => (await ctx.cookies()).some((cookie) => cookie.name === "sg_sessao");
   for (let tentativa = 1; tentativa <= 3 && !(await temSessao()); tentativa++) {
     await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 120_000 });
     await page.locator("#username").waitFor({ state: "visible", timeout: 90_000 });
@@ -69,25 +70,27 @@ try {
 
   const chamar = <T>(mod: string, fn: string, data?: unknown): Promise<T> =>
     page.evaluate(
-      async ([m, f, d]) => {
-        const mm = (await import(/* @vite-ignore */ m as string)) as Record<
+      async ([caminho, nomeFuncao, dados]) => {
+        const mm = (await import(/* @vite-ignore */ caminho as string)) as Record<
           string,
           (arg?: { data: unknown }) => Promise<unknown>
         >;
-        const r = await mm[f as string](d === null ? undefined : { data: d });
-        return JSON.parse(JSON.stringify(r ?? null));
+        const resultado = await mm[nomeFuncao as string](
+          dados === null ? undefined : { data: dados },
+        );
+        return JSON.parse(JSON.stringify(resultado ?? null));
       },
       [mod, fn, data ?? null] as const,
     ) as Promise<T>;
 
-  const U = "/src/lib/admin/user-actions.ts";
-  const P = "/src/lib/admin/profile-actions.ts";
-  const V = "/src/lib/admin/visoes-actions.ts";
-  const E = "/src/lib/admin/system-config-actions.ts";
-  const S = "/src/lib/admin/sso-actions.ts";
+  const MOD_USUARIOS = "/src/lib/admin/user-actions.ts";
+  const MOD_PERFIS = "/src/lib/admin/profile-actions.ts";
+  const MOD_VISOES = "/src/lib/admin/visoes-actions.ts";
+  const MOD_CONFIG = "/src/lib/admin/system-config-actions.ts";
+  const MOD_SSO = "/src/lib/admin/sso-actions.ts";
 
   // ── Usuários ───────────────────────────────────────────────────────────────
-  const criado = await chamar<{ id: string }>(U, "createUserAction", {
+  const criado = await chamar<{ id: string }>(MOD_USUARIOS, "createUserAction", {
     name: "E2E Alvo",
     email: "alvo@exemplo.com",
     login: ALVO,
@@ -98,12 +101,12 @@ try {
   });
   diga(!!criado?.id, "criar usuário", JSON.stringify(criado)?.slice(0, 120));
 
-  const lista = await chamar<{ login: string }[]>(U, "listUsers");
-  diga(Array.isArray(lista) && lista.some((u) => u.login === ALVO), "listar usuários");
+  const lista = await chamar<{ login: string }[]>(MOD_USUARIOS, "listUsers");
+  diga(Array.isArray(lista) && lista.some((usuario) => usuario.login === ALVO), "listar usuários");
 
   // FIX 1 desta sessão: senha definida pelo admin SEMPRE obriga a troca.
   await execute(`update managed_users set must_change_password = 0 where login = @p0`, [ALVO]);
-  await chamar<unknown>(U, "updateUserAction", {
+  await chamar<unknown>(MOD_USUARIOS, "updateUserAction", {
     id: criado.id,
     name: "E2E Alvo",
     email: "alvo@exemplo.com",
@@ -125,7 +128,7 @@ try {
   for (let i = 0; i < TENTATIVAS_MAX + 1; i++) await registrarFalhaLogin(ALVO);
   const min = await bloqueioEmMinutos(ALVO);
   diga(min !== null && min > 0, `${TENTATIVAS_MAX + 1} falhas bloqueiam o login`, String(min));
-  await chamar<unknown>(U, "unlockUserAction", { id: criado.id });
+  await chamar<unknown>(MOD_USUARIOS, "unlockUserAction", { id: criado.id });
   const depois = await bloqueioEmMinutos(ALVO);
   diga(depois === null, "desbloqueio manual libera na hora, sem esperar o tempo", String(depois));
 
@@ -140,10 +143,10 @@ try {
     adSync: false,
     ...(motivoStatus !== undefined ? { motivoStatus } : {}),
   });
-  const recusa = (p: Promise<unknown>) =>
-    p.then(
+  const recusa = (promessa: Promise<unknown>) =>
+    promessa.then(
       () => "",
-      (e: unknown) => (e instanceof Error ? e.message : String(e)),
+      (erro: unknown) => (erro instanceof Error ? erro.message : String(erro)),
     );
   const ativoNoBanco = async () =>
     (
@@ -158,32 +161,37 @@ try {
       [criado.id],
     );
 
-  const semMotivo = await recusa(chamar(U, "updateUserAction", dadosAlvo(false)));
+  const semMotivo = await recusa(chamar(MOD_USUARIOS, "updateUserAction", dadosAlvo(false)));
   diga(
     /motivo da inativa/i.test(semMotivo) && (await ativoNoBanco()) === true,
     "inativar sem motivo é recusado e o usuário continua ativo",
     semMotivo,
   );
-  const emBranco = await recusa(chamar(U, "updateUserAction", dadosAlvo(false, "   ")));
+  const emBranco = await recusa(chamar(MOD_USUARIOS, "updateUserAction", dadosAlvo(false, "   ")));
   diga(/motivo/i.test(emBranco), "motivo só com espaços também é recusado", emBranco);
 
-  await chamar(U, "updateUserAction", dadosAlvo(false, "Desligamento (teste e2e)"));
+  await chamar(MOD_USUARIOS, "updateUserAction", dadosAlvo(false, "Desligamento (teste e2e)"));
   diga((await ativoNoBanco()) === false, "inativar com motivo grava o status");
 
-  const semMotivoVolta = await recusa(chamar(U, "updateUserAction", dadosAlvo(true)));
+  const semMotivoVolta = await recusa(chamar(MOD_USUARIOS, "updateUserAction", dadosAlvo(true)));
   diga(
     /motivo da reativa/i.test(semMotivoVolta) && (await ativoNoBanco()) === false,
     "reativar sem motivo é recusado e o usuário continua inativo",
     semMotivoVolta,
   );
-  await chamar(U, "updateUserAction", dadosAlvo(true, "Retorno (teste e2e)"));
-  await chamar(U, "updateUserAction", dadosAlvo(false, "Segunda inativação (teste e2e)"));
-  await chamar(U, "updateUserAction", dadosAlvo(true, "Segunda reativação (teste e2e)"));
+  await chamar(MOD_USUARIOS, "updateUserAction", dadosAlvo(true, "Retorno (teste e2e)"));
+  await chamar(
+    MOD_USUARIOS,
+    "updateUserAction",
+    dadosAlvo(false, "Segunda inativação (teste e2e)"),
+  );
+  await chamar(MOD_USUARIOS, "updateUserAction", dadosAlvo(true, "Segunda reativação (teste e2e)"));
   // Salvar sem trocar o status não pede motivo nem entra no histórico.
-  await chamar(U, "updateUserAction", dadosAlvo(true));
+  await chamar(MOD_USUARIOS, "updateUserAction", dadosAlvo(true));
   const hist = await historicoNoBanco();
   diga(
-    hist.map((h) => h.acao).join(",") === "inativacao,reativacao,inativacao,reativacao",
+    hist.map((registro) => registro.acao).join(",") ===
+      "inativacao,reativacao,inativacao,reativacao",
     "histórico guarda cada inativação e reativação, inclusive repetidas",
     JSON.stringify(hist),
   );
@@ -192,7 +200,7 @@ try {
     "o histórico guarda o motivo e quem fez",
     JSON.stringify(hist[0]),
   );
-  const pelaAcao = await chamar<{ acao: string }[]>(U, "listarHistoricoStatusUsuario", {
+  const pelaAcao = await chamar<{ acao: string }[]>(MOD_USUARIOS, "listarHistoricoStatusUsuario", {
     id: criado.id,
   });
   diga(
@@ -202,7 +210,7 @@ try {
   );
 
   const nasceInativo = await recusa(
-    chamar(U, "createUserAction", {
+    chamar(MOD_USUARIOS, "createUserAction", {
       name: "E2E Inativo",
       email: "inativo@exemplo.com",
       login: `${ALVO}-inativo`,
@@ -214,7 +222,7 @@ try {
   );
   diga(/motivo da inativa/i.test(nasceInativo), "criar já inativo pede o motivo", nasceInativo);
 
-  const excluir = await recusa(chamar(U, "deleteUserAction", { id: criado.id }));
+  const excluir = await recusa(chamar(MOD_USUARIOS, "deleteUserAction", { id: criado.id }));
   const [{ n }] = await query<{ n: number }>(
     `select count(*) as n from managed_users where login = @p0`,
     [ALVO],
@@ -288,58 +296,59 @@ try {
   );
 
   // ── Perfis ─────────────────────────────────────────────────────────────────
-  const perf = await chamar<{ id: string }>(P, "createProfileAction", {
+  const perf = await chamar<{ id: string }>(MOD_PERFIS, "createProfileAction", {
     name: "E2E Perfil",
     description: "temporário",
     permissions: ["conexos.visualizar"],
   });
   diga(!!perf?.id, "criar perfil", JSON.stringify(perf)?.slice(0, 120));
-  await chamar<unknown>(P, "updateProfileAction", {
+  await chamar<unknown>(MOD_PERFIS, "updateProfileAction", {
     id: perf.id,
     name: "E2E Perfil 2",
     description: "t",
     permissions: ["conexos.visualizar", "conexos.editar"],
   });
   const perfis = await chamar<{ id: string; name: string; permissions: string[] }[]>(
-    P,
+    MOD_PERFIS,
     "listProfiles",
   );
-  const achado = perfis?.find((x) => x.id === perf.id);
+  const achado = perfis?.find((perfil) => perfil.id === perf.id);
   diga(
     achado?.name === "E2E Perfil 2" && achado?.permissions?.length === 2,
     "editar perfil",
     JSON.stringify(achado)?.slice(0, 120),
   );
-  await chamar<unknown>(P, "deleteProfileAction", { id: perf.id });
+  await chamar<unknown>(MOD_PERFIS, "deleteProfileAction", { id: perf.id });
   const perfis2 = await chamar<{ id: string; name: string; permissions: string[] }[]>(
-    P,
+    MOD_PERFIS,
     "listProfiles",
   );
-  diga(!perfis2?.some((x) => x.id === perf.id), "excluir perfil");
+  diga(!perfis2?.some((perfil) => perfil.id === perf.id), "excluir perfil");
 
   // Visões são todas compartilhadas (1.0.8), e nenhuma é obrigatória: sem
   // visão, a grade abre só com o ID. O que se cobra é a listagem responder e
   // cada visão dizer de quem é — é o autor que pode alterá-la.
   const visoes = await chamar<{ nome: string; criadoPor?: string | null }[]>(
-    V,
+    MOD_VISOES,
     "listVisoesSistema",
     { gridId: "conexos" },
   );
   diga(Array.isArray(visoes), "a lista de visões responde", JSON.stringify(visoes)?.slice(0, 160));
   diga(
-    Array.isArray(visoes) && visoes.every((v) => "criadoPor" in v),
+    Array.isArray(visoes) && visoes.every((visao) => "criadoPor" in visao),
     "cada visão informa o autor",
-    JSON.stringify(visoes?.map((v) => v.nome)),
+    JSON.stringify(visoes?.map((visao) => visao.nome)),
   );
 
   // ── SMTP / SSO: a configuração abre e responde ─────────────────────────────
-  const smtp = await chamar<{ erro?: string }>(E, "getSmtpConfig").catch((e) => ({
-    erro: String(e),
+  const smtp = await chamar<{ erro?: string }>(MOD_CONFIG, "getSmtpConfig").catch((erro) => ({
+    erro: String(erro),
   }));
   diga(!smtp?.erro, "configuração de e-mail (SMTP) responde", smtp?.erro);
-  const sso = await chamar<Record<string, unknown> & { erro?: string }>(S, "getSsoConfig").catch(
-    (e) => ({ erro: String(e) }),
-  );
+  const sso = await chamar<Record<string, unknown> & { erro?: string }>(
+    MOD_SSO,
+    "getSsoConfig",
+  ).catch((erro) => ({ erro: String(erro) }));
   diga(!sso?.erro, "configuração de SSO responde", sso?.erro);
   diga(
     sso && !("clientSecret" in sso),
@@ -348,10 +357,10 @@ try {
   );
 } finally {
   await browser.close();
-  for (const l of [LOGIN, ALVO, `${ALVO}-inativo`])
-    await execute(`delete from managed_users where login = @p0`, [l]).catch(() => {});
+  for (const login of [LOGIN, ALVO, `${ALVO}-inativo`])
+    await execute(`delete from managed_users where login = @p0`, [login]).catch(() => {});
   await execute(`delete from access_profiles where name like 'E2E Perfil%'`).catch(() => {});
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 
 console.log(falhas === 0 ? "\nTudo certo." : `\n${falhas} falha(s).`);

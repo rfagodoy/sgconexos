@@ -60,36 +60,40 @@ try {
   mkdirSync(LOG_DIR, { recursive: true });
 } catch {}
 function caminhoLogDoDia() {
-  const d = new Date();
-  const dia = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
-    d.getDate(),
+  const agora = new Date();
+  const dia = `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, "0")}-${String(
+    agora.getDate(),
   ).padStart(2, "0")}`;
   return join(LOG_DIR, `sgconexos-${dia}.log`);
 }
 function escreverLog(nivel, args) {
   try {
-    const p = caminhoLogDoDia();
+    const caminho = caminhoLogDoDia();
     try {
-      if (statSync(p).size > MAX_LOG_BYTES)
-        renameSync(p, p.replace(/\.log$/, `-${Date.now()}.log`));
+      if (statSync(caminho).size > MAX_LOG_BYTES)
+        renameSync(caminho, caminho.replace(/\.log$/, `-${Date.now()}.log`));
     } catch {}
     const texto = args
-      .map((a) =>
-        typeof a === "string" ? a : a instanceof Error ? (a.stack ?? a.message) : JSON.stringify(a),
+      .map((parte) =>
+        typeof parte === "string"
+          ? parte
+          : parte instanceof Error
+            ? (parte.stack ?? parte.message)
+            : JSON.stringify(parte),
       )
       .join(" ");
-    appendFileSync(p, `${new Date().toISOString()} [${nivel}] ${texto}\n`);
+    appendFileSync(caminho, `${new Date().toISOString()} [${nivel}] ${texto}\n`);
   } catch {}
 }
 const _log = console.log.bind(console);
 const _err = console.error.bind(console);
-console.log = (...a) => {
-  _log(...a);
-  escreverLog("INFO", a);
+console.log = (...partes) => {
+  _log(...partes);
+  escreverLog("INFO", partes);
 };
-console.error = (...a) => {
-  _err(...a);
-  escreverLog("ERRO", a);
+console.error = (...partes) => {
+  _err(...partes);
+  escreverLog("ERRO", partes);
 };
 // ─── Retenção dos logs (1.4.22) ──────────────────────────────────────────────
 // Os arquivos diários só cresciam: um por dia, mais os que a rotação por
@@ -100,8 +104,8 @@ console.error = (...a) => {
 const LOG_DATADO = /^(sgconexos-\d{4}-\d{2}-\d{2}(-\d+)?|backup-\d{4}-\d{2})\.log$/;
 function diasDeLog() {
   const bruto = (process.env.SG_LOG_DIAS ?? "").trim();
-  const n = bruto === "" ? 90 : Number(bruto);
-  return Number.isInteger(n) && n >= 0 ? n : 90;
+  const dias = bruto === "" ? 90 : Number(bruto);
+  return Number.isInteger(dias) && dias >= 0 ? dias : 90;
 }
 function apagarLogsVencidos() {
   const dias = diasDeLog();
@@ -111,10 +115,10 @@ function apagarLogsVencidos() {
   try {
     for (const nome of readdirSync(LOG_DIR)) {
       if (!LOG_DATADO.test(nome)) continue;
-      const p = join(LOG_DIR, nome);
+      const caminho = join(LOG_DIR, nome);
       try {
-        if (statSync(p).mtimeMs < limite) {
-          unlinkSync(p);
+        if (statSync(caminho).mtimeMs < limite) {
+          unlinkSync(caminho);
           apagados++;
         }
       } catch {}
@@ -125,14 +129,14 @@ function apagarLogsVencidos() {
 apagarLogsVencidos();
 setInterval(apagarLogsVencidos, 24 * 3600 * 1000).unref();
 
-process.on("uncaughtException", (e) => console.error("[uncaughtException]", e));
-process.on("unhandledRejection", (e) => console.error("[unhandledRejection]", e));
+process.on("uncaughtException", (erro) => console.error("[uncaughtException]", erro));
+process.on("unhandledRejection", (erro) => console.error("[unhandledRejection]", erro));
 
 // ─── Validação de configuração na subida ─────────────────────────────────────
 // Falha CEDO e com mensagem clara se o .env estiver incompleto, em vez de subir
 // "verde" e quebrar só no primeiro acesso ao banco.
 const CONFIG_OBRIGATORIA = ["SQLSERVER_DATABASE", "SQLSERVER_USER", "SQLSERVER_PASSWORD"];
-const configFaltando = CONFIG_OBRIGATORIA.filter((k) => !process.env[k]);
+const configFaltando = CONFIG_OBRIGATORIA.filter((nome) => !process.env[nome]);
 if (configFaltando.length) {
   console.error(
     `[boot] Configuração incompleta: falta(m) ${configFaltando.join(", ")} no .env. ` +
@@ -301,9 +305,9 @@ const servidorHttp = http
     const host = req.headers.host || `localhost:${PORT}`;
     const url = `http://${host}${req.url}`;
     const headers = new Headers();
-    for (const [k, v] of Object.entries(req.headers)) {
-      if (Array.isArray(v)) v.forEach((val) => headers.append(k, val));
-      else if (v != null) headers.set(k, v);
+    for (const [nome, valor] of Object.entries(req.headers)) {
+      if (Array.isArray(valor)) valor.forEach((val) => headers.append(nome, val));
+      else if (valor != null) headers.set(nome, valor);
     }
     // O corpo é lido inteiro para a memória antes de chegar à aplicação — e
     // antes de qualquer conferência de sessão. Sem teto (1.4.21), um envio
@@ -394,17 +398,23 @@ const servidorHttp = http
       const encodingDoSsr = response.headers.get("content-encoding");
       for (const [key, value] of response.headers.entries()) {
         // content-encoding/length são recalculados após a compressão.
-        const k = key.toLowerCase();
-        if (k === "cache-control") temCacheControl = true;
-        if (k !== "content-encoding" && k !== "content-length") res.setHeader(key, value);
+        const nomeCabecalho = key.toLowerCase();
+        if (nomeCabecalho === "cache-control") temCacheControl = true;
+        if (nomeCabecalho !== "content-encoding" && nomeCabecalho !== "content-length")
+          res.setHeader(key, value);
       }
       // O HTML do SSR referencia os assets pelo nome COM HASH. Sem instrução de
       // cache, navegador e proxy podem guardá-lo por heurística — e aí, depois
       // de uma atualização do sistema, a página velha pede um chunk que não
       // existe mais e o app quebra com "Failed to fetch dynamically imported
-      // module". `no-cache` não desliga o cache: manda revalidar antes de usar,
-      // então o HTML vem sempre atual e os assets seguem vindo do disco local.
-      if (!temCacheControl) res.setHeader("Cache-Control", "no-cache");
+      // module".
+      //
+      // `no-store` (1.4.29), e não mais `no-cache`: estas respostas — a página
+      // montada no servidor e os server functions — levam dados do usuário
+      // (conexos, pessoas, contratos). `no-cache` deixava o navegador guardá-las
+      // no disco, só revalidando antes de usar; `no-store` não grava nada. Os
+      // assets com hash continuam em cache, pelo caminho dos estáticos acima.
+      if (!temCacheControl) res.setHeader("Cache-Control", "no-store");
 
       // ⚠️ Resposta que NUNCA termina tem de ser encaminhada em fluxo.
       //

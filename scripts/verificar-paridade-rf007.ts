@@ -48,7 +48,7 @@ const TOLERANCIA = 0.005;
  * eram arredondadas a 2 casas isso nunca aparecia; com o valor cheio (1.1.8),
  * aparecia em 8 de 1.707 conexos, todos na 11ª casa.
  */
-const em10Casas = (n: number): number => Number(n.toFixed(CASAS_DECIMAIS_MAX));
+const em10Casas = (valor: number): number => Number(valor.toFixed(CASAS_DECIMAIS_MAX));
 const LOTE = 20_000;
 
 async function main() {
@@ -80,27 +80,30 @@ async function main() {
       const ts = computeCalculados(insumosDaLinha(row));
 
       for (const id of CALC_IDS) {
-        const a = ts[id as keyof typeof ts];
-        const b = row[`sql_${id}`];
+        const valorTs = ts[id as keyof typeof ts];
+        const valorSql = row[`sql_${id}`];
         let igual: boolean;
-        if (typeof a === "number") {
-          const nb = b == null ? 0 : Number(b);
+        if (typeof valorTs === "number") {
+          const nb = valorSql == null ? 0 : Number(valorSql);
           // O banco GRAVA o resultado em DECIMAL(28,10) (migração 019): a conta
           // é em FLOAT dos dois lados, mas o gravado para na 10ª casa.
-          igual = em10Casas(a) === nb;
+          igual = em10Casas(valorTs) === nb;
           if (!igual) {
-            if (Math.abs(a - nb) > TOLERANCIA) foraTolerancia[id] = (foraTolerancia[id] ?? 0) + 1;
+            if (Math.abs(valorTs - nb) > TOLERANCIA)
+              foraTolerancia[id] = (foraTolerancia[id] ?? 0) + 1;
             // Exemplo para QUALQUER diferença, inclusive sub-centavo: com a
             // mesma conta dos dois lados, ela não deveria acontecer, e é o
             // exemplo que mostra por onde começar a olhar.
             if (exemplos.length < 15)
-              exemplos.push(`  id=${row._id} ${id}: ts=${a} sql=${nb} (Δ ${(a - nb).toFixed(6)})`);
+              exemplos.push(
+                `  id=${row._id} ${id}: ts=${valorTs} sql=${nb} (Δ ${(valorTs - nb).toFixed(6)})`,
+              );
           }
         } else {
-          igual = String(a ?? "") === String(b ?? "");
+          igual = String(valorTs ?? "") === String(valorSql ?? "");
           if (!igual && exemplos.length < 15)
             exemplos.push(
-              `  id=${row._id} ${id}: ts=${JSON.stringify(a)} sql=${JSON.stringify(b)}`,
+              `  id=${row._id} ${id}: ts=${JSON.stringify(valorTs)} sql=${JSON.stringify(valorSql)}`,
             );
           if (!igual) foraTolerancia[id] = (foraTolerancia[id] ?? 0) + 1;
         }
@@ -112,8 +115,11 @@ async function main() {
   }
   process.stdout.write("\n\n");
 
-  const somaExatas = Object.values(divergencias).reduce((s, n) => s + n, 0);
-  const somaReais = Object.values(foraTolerancia).reduce((s, n) => s + n, 0);
+  const somaExatas = Object.values(divergencias).reduce((soma, quantidade) => soma + quantidade, 0);
+  const somaReais = Object.values(foraTolerancia).reduce(
+    (soma, quantidade) => soma + quantidade,
+    0,
+  );
 
   if (somaExatas === 0) {
     console.log(
@@ -126,13 +132,15 @@ async function main() {
         `(o resto é sub-centavo, mas também não deveria existir):\n`,
     );
     const porColuna: Record<string, number> = {};
-    for (const [id, n] of Object.entries(divergencias)) porColuna[id] = n;
-    for (const [id, n] of Object.entries(porColuna).sort((a, b) => b[1] - a[1]))
+    for (const [id, quantidade] of Object.entries(divergencias)) porColuna[id] = quantidade;
+    for (const [id, quantidade] of Object.entries(porColuna).sort(
+      (primeira, segunda) => segunda[1] - primeira[1],
+    ))
       console.log(
-        `  ${id.padEnd(30)} ${n}${foraTolerancia[id] ? ` (${foraTolerancia[id]} > tol)` : ""}`,
+        `  ${id.padEnd(30)} ${quantidade}${foraTolerancia[id] ? ` (${foraTolerancia[id]} > tol)` : ""}`,
       );
     console.log("\nPrimeiras ocorrências:");
-    for (const e of exemplos) console.log(e);
+    for (const exemplo of exemplos) console.log(exemplo);
   }
 
   // `--exigir-linhas` (1.4.21): na CI, um banco sem conexos aprovaria a
@@ -144,7 +152,7 @@ async function main() {
   process.exit(somaExatas === 0 && !vazio ? 0 : 1);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

@@ -44,12 +44,12 @@ const diga = (ok: boolean, txt: string, det = "") => {
 
 /** Roda a rotina como a tarefa agendada roda: um processo node solto. */
 function backup(env: Record<string, string>) {
-  const r = spawnSync(process.execPath, [join("installer", "backup-rotina.mjs")], {
+  const resultado = spawnSync(process.execPath, [join("installer", "backup-rotina.mjs")], {
     env: { ...process.env, ...env },
     encoding: "utf8",
     timeout: 300_000,
   });
-  return { codigo: r.status, saida: `${r.stdout}\n${r.stderr}` };
+  return { codigo: resultado.status, saida: `${resultado.stdout}\n${resultado.stderr}` };
 }
 
 const doBackup = () =>
@@ -73,7 +73,7 @@ async function limpar() {
      close c; deallocate c;
      if suser_id(@p0) is not null exec('drop login [${LOGIN_SQL}]');`,
     [LOGIN_SQL],
-  ).catch((e) => console.warn("  (não apaguei o login SQL de teste)", e.message));
+  ).catch((erro) => console.warn("  (não apaguei o login SQL de teste)", erro.message));
   // Os .bak ficam no container; fora dele não há o que apagar.
   spawnSync(
     "docker",
@@ -104,7 +104,7 @@ async function main() {
   diga(n2.codigo === 0, "a segunda noite também termina com 0", n2.saida);
   let reg = await doBackup();
   diga(
-    reg.length === 2 && reg.every((r) => r.nivel === "alerta"),
+    reg.length === 2 && reg.every((registro) => registro.nivel === "alerta"),
     "duas linhas, as duas ALERTA",
     JSON.stringify(reg),
   );
@@ -113,9 +113,11 @@ async function main() {
     "com o mesmo texto (é o que a tela agrupa)",
   );
   diga(
-    reg.every((r) => /_diario_.*\.bak/.test(JSON.parse(r.contexto ?? "{}").arquivo ?? "")),
+    reg.every((registro) =>
+      /_diario_.*\.bak/.test(JSON.parse(registro.contexto ?? "{}").arquivo ?? ""),
+    ),
     "o arquivo de cada noite vai no contexto",
-    JSON.stringify(reg.map((r) => r.contexto)),
+    JSON.stringify(reg.map((registro) => registro.contexto)),
   );
 
   console.log("\n2. Login com permissão (sa): confere e não registra nada");
@@ -150,7 +152,7 @@ async function main() {
     await page.getByRole("button", { name: "Entrar", exact: true }).click();
     for (
       let i = 0;
-      i < 60 && !(await page.context().cookies()).find((c) => c.name === "sg_sessao");
+      i < 60 && !(await page.context().cookies()).find((cookie) => cookie.name === "sg_sessao");
       i++
     )
       await page.waitForTimeout(1000);
@@ -207,8 +209,12 @@ async function main() {
 
 try {
   await main();
-} catch (e) {
-  diga(false, "o teste quebrou", e instanceof Error ? (e.stack ?? e.message) : String(e));
+} catch (erro) {
+  diga(
+    false,
+    "o teste quebrou",
+    erro instanceof Error ? (erro.stack ?? erro.message) : String(erro),
+  );
 } finally {
   await limpar();
   await (await getPool()).close();

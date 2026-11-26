@@ -5,6 +5,20 @@ import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
+/**
+ * Nomes que dizem o que guardam (1.4.29). Variável, parâmetro e desestruturação
+ * com uma letra só (`f`, `v`, `r`) são recusados. Exceções, por convenção
+ * universal: `i` e `j` como contador de laço e `_` para o que se ignora.
+ * Propriedades de objeto não entram: elas seguem contratos externos (SQL, APIs).
+ *
+ * Isto vale para o CÓDIGO-FONTE. O JavaScript que chega ao navegador continua
+ * com nomes curtos: é o Vite que os encurta no build, para o arquivo ficar
+ * menor — o que todo sistema web faz e não tem relação com segurança.
+ */
+const NOMES_LEGIVEIS = {
+  "id-length": ["error", { min: 2, exceptions: ["i", "j", "_"], properties: "never" }],
+};
+
 export default tseslint.config(
   {
     // Saídas geradas pelo instalador: cópias do build e dos .mjs, não código-fonte.
@@ -51,7 +65,13 @@ export default tseslint.config(
       ],
       "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
       "@typescript-eslint/no-unused-vars": "off",
+      ...NOMES_LEGIVEIS,
     },
+  },
+  {
+    // Os .mjs (servidor de produção, instalador, scripts) seguem a mesma regra.
+    files: ["**/*.mjs"],
+    rules: NOMES_LEGIVEIS,
   },
   eslintPluginPrettier,
 );

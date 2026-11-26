@@ -111,7 +111,7 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }): Promise<ResumoImportacao> => {
     const { receberPlanilha } = await import("./import-servidor");
-    const s = await exigirPermissao("conexos.importar");
+    const sessao = await exigirPermissao("conexos.importar");
     const arquivo = data.get("arquivo");
     if (!arquivo || typeof arquivo === "string") {
       throw new ErroHttp(400, "Arquivo não recebido.");
@@ -122,7 +122,7 @@ export const enviarPlanilhaImportacao = createServerFn({ method: "POST" })
     const { conferirZip } = await import("./zip-conferido");
     const grande = recusaPorTamanho(nome, bytes) ?? (await conferirZip(nome, bytes));
     if (grande) throw new ErroHttp(grande.status, grande.mensagem);
-    return receberPlanilha(s, nome, bytes);
+    return receberPlanilha(sessao, nome, bytes);
   });
 
 export interface ResultadoAplicacao {
@@ -276,9 +276,9 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
         cab.arquivo_hash,
         data.importId,
       ],
-    ).catch((e) => {
+    ).catch((erro) => {
       soltarAplicacao(data.importId);
-      throw e;
+      throw erro;
     });
 
     // A planilha guardada no envio passa para a Auditoria AGORA (1.1.15), e
@@ -294,8 +294,8 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
          delete from conexos_import_arquivo where import_id = @p1;`,
         [auditId, data.importId],
       );
-    } catch (e) {
-      avisar("importacao.planilha_nao_anexada", e, { importId: data.importId });
+    } catch (erro) {
+      avisar("importacao.planilha_nao_anexada", erro, { importId: data.importId });
     }
 
     // Em SEGUNDO PLANO (1.1.13): o botão só dispara, e a tela acompanha por
@@ -307,9 +307,9 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     //
     // Com paciência de conexão (1.4.3): se o banco some por alguns minutos
     // entre duas instruções, a carga espera e segue, em vez de cair.
-    const { PACIENCIA_SEGUNDO_PLANO_MS } = await import("./import-recuperacao").catch((e) => {
+    const { PACIENCIA_SEGUNDO_PLANO_MS } = await import("./import-recuperacao").catch((erro) => {
       soltarAplicacao(data.importId);
-      throw e;
+      throw erro;
     });
     void comPacienciaDeConexao(PACIENCIA_SEGUNDO_PLANO_MS, () =>
       executarAplicacao(data.importId, auditId, cab, tAplicacao),
@@ -343,7 +343,7 @@ export const andamentoImportacao = createServerFn({ method: "POST" })
     }> => {
       const { reconhecerInterrompida } = await import("./import-servidor");
       await exigirPermissao("conexos.importar");
-      const r = await queryOne<{
+      const importacao = await queryOne<{
         status: string;
         andamento: string | null;
         resultado: string | null;
@@ -351,27 +351,27 @@ export const andamentoImportacao = createServerFn({ method: "POST" })
       }>(`select status, andamento, resultado, mensagem from conexos_import where id = @p0`, [
         data.importId,
       ]);
-      function ler<T>(t: string | null | undefined): T | null {
+      function ler<T>(json: string | null | undefined): T | null {
         try {
-          return t ? (JSON.parse(t) as T) : null;
+          return json ? (JSON.parse(json) as T) : null;
         } catch {
           return null;
         }
       }
-      if (!r) return { status: null, andamento: null, resultado: null, mensagem: null };
-      const status = await reconhecerInterrompida(data.importId, r.status);
-      if (status !== r.status) {
+      if (!importacao) return { status: null, andamento: null, resultado: null, mensagem: null };
+      const status = await reconhecerInterrompida(data.importId, importacao.status);
+      if (status !== importacao.status) {
         const r2 = await queryOne<{ mensagem: string | null }>(
           `select mensagem from conexos_import where id = @p0`,
           [data.importId],
         );
-        r.mensagem = r2?.mensagem ?? null;
+        importacao.mensagem = r2?.mensagem ?? null;
       }
       return {
         status,
-        andamento: ler<AndamentoAplicacao>(r.andamento),
-        resultado: ler<ResultadoAplicacao>(r.resultado),
-        mensagem: r.mensagem,
+        andamento: ler<AndamentoAplicacao>(importacao.andamento),
+        resultado: ler<ResultadoAplicacao>(importacao.resultado),
+        mensagem: importacao.mensagem,
       };
     },
   );
@@ -462,8 +462,8 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
     if (conflito) return { ...vazio, ok: false, recusa: conflito };
 
     const importId = log.import_id;
-    const r = await seNinguemDesfaz(importId, () => desfazerImportacaoCompleta(importId));
-    if (!r) return jaDesfazendo;
+    const resultado = await seNinguemDesfaz(importId, () => desfazerImportacaoCompleta(importId));
+    if (!resultado) return jaDesfazendo;
     await execute(
       `update conexos_audit
           set desfeito_em = sysdatetimeoffset(), desfeito_por = @p1, desfeito_por_nome = @p2
@@ -473,11 +473,11 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
 
     return {
       ok: true,
-      conexos: r.conexos,
-      produtos: r.produtos,
-      contratos: r.contratos,
-      pessoas: r.pessoas,
-      camposRestaurados: r.camposRestaurados,
+      conexos: resultado.conexos,
+      produtos: resultado.produtos,
+      contratos: resultado.contratos,
+      pessoas: resultado.pessoas,
+      camposRestaurados: resultado.camposRestaurados,
     };
   });
 
@@ -490,9 +490,9 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
 export const estadoImportacao = createServerFn({ method: "GET" }).handler(
   async (): Promise<EstadoImportacao & { texto: string }> => {
     const { lerTrava, textoDaTrava } = await import("./import-servidor");
-    const s = await exigirSessao();
-    const t = await lerTrava(s.login);
-    return { ...t, texto: textoDaTrava(t) };
+    const sessao = await exigirSessao();
+    const trava = await lerTrava(sessao.login);
+    return { ...trava, texto: textoDaTrava(trava) };
   },
 );
 
@@ -511,14 +511,14 @@ export const renovarImportacao = createServerFn({ method: "POST" })
   .validator(z.object({ importId: z.string().min(1) }))
   .handler(async ({ data }): Promise<{ ok: boolean }> => {
     const { TRAVA_MINUTOS } = await import("./import-servidor");
-    const s = await exigirPermissao("conexos.importar");
-    const n = await execute(
+    const sessao = await exigirPermissao("conexos.importar");
+    const alteradas = await execute(
       `update conexos_import
           set trava_ate = dateadd(minute, ${TRAVA_MINUTOS}, sysdatetimeoffset())
         where id = @p0 and usuario = @p1 and status in ('LENDO', 'PRONTA')`,
-      [data.importId, s.login],
+      [data.importId, sessao.login],
     );
-    return { ok: n > 0 };
+    return { ok: alteradas > 0 };
   });
 
 /**
@@ -535,11 +535,11 @@ export const liberarImportacao = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<{ ok: boolean }> => {
     const { avisarImportacaoMudou } = await import("./import-servidor");
     await exigirPermissao("administracao.acessar");
-    const n = await execute(`update conexos_import set trava_ate = null where id = @p0`, [
+    const alteradas = await execute(`update conexos_import set trava_ate = null where id = @p0`, [
       data.importId,
     ]);
     await avisarImportacaoMudou();
-    return { ok: n > 0 };
+    return { ok: alteradas > 0 };
   });
 
 /**
@@ -565,13 +565,13 @@ export const retomarImportacao = createServerFn({ method: "POST" })
       RESUMO_VAZIO,
       montarResumo,
     } = await import("./import-servidor");
-    const s = await exigirPermissao("conexos.importar");
-    const n = await execute(SQL_RETOMAR_TRAVA, [data.importId, s.login]);
-    if (n === 0) {
-      const t = await lerTrava(s.login);
+    const sessao = await exigirPermissao("conexos.importar");
+    const alteradas = await execute(SQL_RETOMAR_TRAVA, [data.importId, sessao.login]);
+    if (alteradas === 0) {
+      const trava = await lerTrava(sessao.login);
       const erro =
-        t.travada && !t.minha
-          ? textoDaTrava(t)
+        trava.travada && !trava.minha
+          ? textoDaTrava(trava)
           : "Esta conferência não pode mais ser retomada: a carga foi cancelada, aplicada " +
             "ou liberada por um administrador. Envie a planilha de novo.";
       return { ...RESUMO_VAZIO, erro };
@@ -592,11 +592,11 @@ export const cancelarImportacao = createServerFn({ method: "POST" })
   .validator(z.object({ importId: z.string() }))
   .handler(async ({ data }): Promise<{ ok: boolean }> => {
     const { avisarImportacaoMudou } = await import("./import-servidor");
-    const s = await exigirPermissao("conexos.importar");
+    const sessao = await exigirPermissao("conexos.importar");
     // Marca e solta a trava; avisa quem estava esperando; e só então apaga as
     // linhas de trabalho, em lotes (1.4.24, ver `import-cancelar.ts`).
     const { SQL_MARCAR_CANCELAMENTO, terminarCancelamento } = await import("./import-cancelar");
-    const marcou = await execute(SQL_MARCAR_CANCELAMENTO, [data.importId, s.login]);
+    const marcou = await execute(SQL_MARCAR_CANCELAMENTO, [data.importId, sessao.login]);
     if (!marcou) return { ok: false };
     await avisarImportacaoMudou();
     await terminarCancelamento(data.importId);

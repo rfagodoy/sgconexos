@@ -69,11 +69,12 @@ ${sistema.length.toLocaleString("pt-BR")} conexos na base`);
       `select chave, linhas, dados from conferencias_motivos where conferencia_id = @p0 order by ordem`,
       [ID],
     )
-  ).map((m) => ({ ...m, m: JSON.parse(m.dados) as Motivo }));
-  const de = (ch: string) => motivos.find((m) => m.chave === ch);
+  ).map((motivo) => ({ ...motivo, m: JSON.parse(motivo.dados) as Motivo }));
+  const de = (ch: string) => motivos.find((motivo) => motivo.chave === ch);
 
   console.log("\nMotivos");
-  for (const m of motivos) console.log(`    ${m.chave} · ${m.linhas} · ${m.m.titulo}`);
+  for (const motivo of motivos)
+    console.log(`    ${motivo.chave} · ${motivo.linhas} · ${motivo.m.titulo}`);
   diga(
     resumo.colunas?.length === 19,
     "as 19 calculadas comparadas",
@@ -107,7 +108,8 @@ ${sistema.length.toLocaleString("pt-BR")} conexos na base`);
       `select top 3 conexo_id, dados from conferencias_linhas where conferencia_id = @p0 and motivo = 'nao_explicado'`,
       [ID],
     );
-    for (const a of amostra) console.log(`    ${a.conexo_id}: ${a.dados.slice(0, 400)}`);
+    for (const exemplo of amostra)
+      console.log(`    ${exemplo.conexo_id}: ${exemplo.dados.slice(0, 400)}`);
   }
   diga(resumo.comDiferenca === 10, "10 conexos casados com diferença", String(resumo.comDiferenca));
   diga(!!de("insumo:variacao:diferente")?.m.corrigivel, "Variação oferece a planilha corrigida");
@@ -115,9 +117,13 @@ ${sistema.length.toLocaleString("pt-BR")} conexos na base`);
 
   console.log("\nOs efeitos somam a diferença de cada coluna");
   let maiorResto = 0;
-  for (const [c, t] of Object.entries(resumo.totais ?? {})) {
-    const soma = motivos.reduce((s, m) => s + (m.m.efeito[c as keyof typeof m.m.efeito] ?? 0), 0);
-    maiorResto = Math.max(maiorResto, Math.abs(soma - (t?.diferenca ?? 0)));
+  for (const [coluna, total] of Object.entries(resumo.totais ?? {})) {
+    const soma = motivos.reduce(
+      (acumulado, motivo) =>
+        acumulado + (motivo.m.efeito[coluna as keyof typeof motivo.m.efeito] ?? 0),
+      0,
+    );
+    maiorResto = Math.max(maiorResto, Math.abs(soma - (total?.diferenca ?? 0)));
   }
   diga(
     maiorResto < 1e-6,
@@ -131,7 +137,7 @@ ${sistema.length.toLocaleString("pt-BR")} conexos na base`);
     await import("../src/lib/conexos/conferencia/planilha-correcao");
   const aj = await gravarPlanilhaAjustes(ID, join(pasta, "ajustes.xlsx"));
   diga(
-    aj.linhas === motivos.reduce((s, m) => s + m.linhas, 0),
+    aj.linhas === motivos.reduce((acumulado, motivo) => acumulado + motivo.linhas, 0),
     "a planilha de ajustes tem todas as linhas",
     String(aj.linhas),
   );
@@ -140,7 +146,7 @@ ${sistema.length.toLocaleString("pt-BR")} conexos na base`);
   diga(
     lida.worksheets[0].name === "Resumo" && lida.worksheets.length === motivos.length + 1,
     "Resumo + uma aba por motivo",
-    lida.worksheets.map((w) => w.name).join(" | "),
+    lida.worksheets.map((aba) => aba.name).join(" | "),
   );
   // A planilha de correção (1.2.2). Conferência da base inteira: o layout é o
   // do modelo de importação, que a tela manda; aqui, um modelo pequeno.
@@ -159,18 +165,18 @@ ${sistema.length.toLocaleString("pt-BR")} conexos na base`);
   const cw = new ExcelJS.Workbook();
   await cw.xlsx.readFile(join(pasta, "corrigida.xlsx"));
   const s0 = cw.worksheets[0];
-  const ids1 = (s0.getRow(1).values as unknown[]).slice(1).map((v) => String(v ?? ""));
+  const ids1 = (s0.getRow(1).values as unknown[]).slice(1).map((valor) => String(valor ?? ""));
   diga(
     co.linhas === 5 &&
       s0.name === "Conexos" &&
-      ids1.slice(0, 3).every((v) => v === "") &&
+      ids1.slice(0, 3).every((valor) => valor === "") &&
       ids1.slice(3).join(",") === "id,produto,participante,variacao",
     "a planilha de correção: 3 colunas de apoio, o modelo e a Variação no fim",
     `${co.linhas} linha(s); ${ids1.join(",")}`,
   );
   const cVar = ids1.indexOf("variacao") + 1;
   const id1 = String(s0.getRow(3).getCell(4).value);
-  const orig = sistema.find((r) => String(r._id) === id1);
+  const orig = sistema.find((registro) => String(registro._id) === id1);
   const cel = s0.getRow(3).getCell(cVar);
   diga(
     Math.abs(Number(cel.value) - (Number(orig?.in_variacao ?? 0) + 0.01) * 100) < 1e-9,
@@ -199,16 +205,16 @@ ${sistema.length.toLocaleString("pt-BR")} conexos na base`);
   const abaT = tw.worksheets[0];
   // Os títulos dos grupos: na ordem dos cartões (o de maior efeito primeiro).
   const titulos: string[] = [];
-  abaT.eachRow((r, n) => {
-    const t = String(r.getCell(1).value ?? "");
-    if (n > 2 && /^\d+ · /.test(t)) titulos.push(t);
+  abaT.eachRow((linha, numeroLinha) => {
+    const titulo = String(linha.getCell(1).value ?? "");
+    if (numeroLinha > 2 && /^\d+ · /.test(titulo)) titulos.push(titulo);
   });
   diga(
     todas.linhas === 8 &&
-      tw.worksheets.map((w) => w.name).join("|") === "Conexos|Resumo" &&
+      tw.worksheets.map((aba) => aba.name).join("|") === "Conexos|Resumo" &&
       titulos.length === 2 &&
-      titulos.some((t) => /Variação.*\(5\)/.test(t)) &&
-      titulos.some((t) => /Total\/Média.*\(3\)/.test(t)),
+      titulos.some((titulo) => /Variação.*\(5\)/.test(titulo)) &&
+      titulos.some((titulo) => /Total\/Média.*\(3\)/.test(titulo)),
     "todas para corrigir: Variação (5) e Total/Média (3), agrupadas, sem a regra do SharePoint",
     `${todas.linhas} linha(s); ${titulos.join(" | ")}`,
   );
@@ -245,14 +251,14 @@ ${sistema.length.toLocaleString("pt-BR")} conexos na base`);
     await kw.xlsx.readFile(join(pasta, "carga.xlsx"));
     const idsCarga = (kw.worksheets[0].getRow(1).values as unknown[])
       .slice(1)
-      .map((v) => String(v ?? ""))
+      .map((valor) => String(valor ?? ""))
       .filter(Boolean);
     const daCarga = (JSON.parse(carga.colunas) as { id: string }[])
-      .map((c) => c.id)
+      .map((coluna) => coluna.id)
       .filter(Boolean);
     diga(
-      daCarga.every((c, i) => idsCarga[i] === c) &&
-        idsCarga.slice(daCarga.length).every((c) => c === "variacao"),
+      daCarga.every((coluna, i) => idsCarga[i] === coluna) &&
+        idsCarga.slice(daCarga.length).every((coluna) => coluna === "variacao"),
       "conferência de uma carga: o layout é o da planilha importada",
       `${idsCarga.length} coluna(s); carga: ${daCarga.length}`,
     );

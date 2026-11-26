@@ -47,8 +47,8 @@ async function main() {
 
   console.log(`=== Reset iniciado em "${alvo}" ===`);
 
-  for (const t of TABLES_IN_ORDER) {
-    await execute(`DELETE FROM ${t}`);
+  for (const tabela of TABLES_IN_ORDER) {
+    await execute(`DELETE FROM ${tabela}`);
   }
   // Reinicia a sequence de ids de conexos.
   await execute(`ALTER SEQUENCE conexos_id_seq RESTART WITH 1`);

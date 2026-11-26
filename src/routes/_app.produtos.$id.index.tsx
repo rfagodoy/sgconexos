@@ -47,10 +47,10 @@ export const Route = createFileRoute("/_app/produtos/$id/")({
   component: ProdutoDetalhePage,
 });
 
-function fmtDate(d?: string) {
-  if (!d) return "—";
-  const [y, m, day] = d.split("-");
-  return `${day}/${m}/${y}`;
+function fmtDate(data?: string) {
+  if (!data) return "—";
+  const [ano, mes, day] = data.split("-");
+  return `${day}/${mes}/${ano}`;
 }
 
 function ProdutoDetalhePage() {
@@ -78,22 +78,25 @@ function ProdutoDetalhePage() {
   const buscarPessoas = useCallback((ids: string[]) => pessoasByIds({ data: { ids } }), []);
   const contratos = useRegistrosPorIds(
     [
-      ...(produto?.elenco.map((e) => e.contratoId) ?? []),
-      ...(produto?.licenciamentos.map((l) => l.contratoId) ?? []),
+      ...(produto?.elenco.map((membro) => membro.contratoId) ?? []),
+      ...(produto?.licenciamentos.map((lic) => lic.contratoId) ?? []),
     ],
     buscarContratos,
-    (c) => c.value,
+    (contrato) => contrato.value,
   );
   const pessoas = useRegistrosPorIds(
-    produto?.elenco.map((e) => e.pessoaId) ?? [],
+    produto?.elenco.map((membro) => membro.pessoaId) ?? [],
     buscarPessoas,
-    (p) => p.value,
+    (pessoa) => pessoa.value,
   );
   const numeroContrato = (id: string | undefined) =>
     id ? contratos.porId.get(id)?.label : undefined;
-  const funcoesById = useMemo(() => new Map(funcoes.map((f) => [f.id, f] as const)), [funcoes]);
+  const funcoesById = useMemo(
+    () => new Map(funcoes.map((funcao) => [funcao.id, funcao] as const)),
+    [funcoes],
+  );
   const orcamentosById = useMemo(
-    () => new Map(orcamentos.map((o) => [o.id, o] as const)),
+    () => new Map(orcamentos.map((orcamento) => [orcamento.id, orcamento] as const)),
     [orcamentos],
   );
 
@@ -115,24 +118,24 @@ function ProdutoDetalhePage() {
     );
   }
 
-  const tipoObra = tiposObra.find((t) => t.id === produto.tipoObraId);
+  const tipoObra = tiposObra.find((tipo) => tipo.id === produto.tipoObraId);
 
   const elencoColumns: ColumnDef<(typeof produto.elenco)[number]>[] = [
     {
       id: "contrato",
       header: "Contrato",
       type: "text",
-      accessor: (e) => numeroContrato(e.contratoId) ?? "",
+      accessor: (membro) => numeroContrato(membro.contratoId) ?? "",
       width: 140,
-      render: (e) => (
-        <span className="font-mono text-xs">{numeroContrato(e.contratoId) ?? "—"}</span>
+      render: (membro) => (
+        <span className="font-mono text-xs">{numeroContrato(membro.contratoId) ?? "—"}</span>
       ),
     },
     {
       id: "pessoa",
       header: "Pessoa",
       type: "text",
-      accessor: (e) => pessoas.porId.get(e.pessoaId)?.label ?? "",
+      accessor: (membro) => pessoas.porId.get(membro.pessoaId)?.label ?? "",
       width: 220,
       grow: true,
     },
@@ -140,31 +143,31 @@ function ProdutoDetalhePage() {
       id: "funcao",
       header: "Função",
       type: "text",
-      accessor: (e) => funcoesById.get(e.funcaoId)?.nome ?? "",
+      accessor: (membro) => funcoesById.get(membro.funcaoId)?.nome ?? "",
       width: 160,
     },
     {
       id: "papel",
       header: "Papel",
       type: "text",
-      accessor: (e) => e.papel || "",
+      accessor: (membro) => membro.papel || "",
       width: 160,
     },
     {
       id: "fotos",
       header: "Fotos",
       type: "text",
-      accessor: (e) => e.fotos?.length ?? 0,
+      accessor: (membro) => membro.fotos?.length ?? 0,
       width: 160,
-      render: (e) =>
-        e.fotos && e.fotos.length > 0 ? (
+      render: (membro) =>
+        membro.fotos && membro.fotos.length > 0 ? (
           <div className="flex gap-1">
-            {e.fotos.slice(0, 4).map((src, i) => (
+            {membro.fotos.slice(0, 4).map((src, i) => (
               <img key={i} src={src} alt="" className="h-5 w-5 rounded object-cover" />
             ))}
-            {e.fotos.length > 4 && (
+            {membro.fotos.length > 4 && (
               <span className="self-center text-xs text-muted-foreground">
-                +{e.fotos.length - 4}
+                +{membro.fotos.length - 4}
               </span>
             )}
           </div>
@@ -179,18 +182,18 @@ function ProdutoDetalhePage() {
       id: "contrato",
       header: "Contrato (Venda)",
       type: "text",
-      accessor: (l) => numeroContrato(l.contratoId) ?? "",
+      accessor: (lic) => numeroContrato(lic.contratoId) ?? "",
       width: 150,
-      render: (l) => (
-        <span className="font-mono text-xs">{numeroContrato(l.contratoId) ?? "—"}</span>
+      render: (lic) => (
+        <span className="font-mono text-xs">{numeroContrato(lic.contratoId) ?? "—"}</span>
       ),
     },
     {
       id: "orcamento",
       header: "Orçamento",
       type: "text",
-      accessor: (l) => {
-        const orc = orcamentosById.get(l.orcamentoId ?? "");
+      accessor: (lic) => {
+        const orc = orcamentosById.get(lic.orcamentoId ?? "");
         return orc ? `${orc.codigo} — ${orc.nome}` : "";
       },
       width: 220,
@@ -199,21 +202,21 @@ function ProdutoDetalhePage() {
       id: "ordem",
       header: "Ordem",
       type: "number",
-      accessor: (l) => l.ordem ?? null,
+      accessor: (lic) => lic.ordem ?? null,
       width: 90,
     },
     {
       id: "dataBase",
       header: "Data base",
       type: "date",
-      accessor: (l) => l.dataBase ?? "",
+      accessor: (lic) => lic.dataBase ?? "",
       width: 120,
     },
     {
       id: "observacoes",
       header: "Observações",
       type: "text",
-      accessor: (l) => l.observacoes ?? "",
+      accessor: (lic) => lic.observacoes ?? "",
       width: 240,
       grow: true,
     },
@@ -224,28 +227,28 @@ function ProdutoDetalhePage() {
       id: "data",
       header: "Data",
       type: "date",
-      accessor: (r) => r.data ?? "",
+      accessor: (reexibicao) => reexibicao.data ?? "",
       width: 120,
     },
     {
       id: "canal",
       header: "Canal / Programa",
       type: "text",
-      accessor: (r) => r.canal ?? "",
+      accessor: (reexibicao) => reexibicao.canal ?? "",
       width: 220,
     },
     {
       id: "horario",
       header: "Horário",
       type: "text",
-      accessor: (r) => r.horario ?? "",
+      accessor: (reexibicao) => reexibicao.horario ?? "",
       width: 120,
     },
     {
       id: "observacoes",
       header: "Observações",
       type: "text",
-      accessor: (r) => r.observacoes ?? "",
+      accessor: (reexibicao) => reexibicao.observacoes ?? "",
       width: 240,
       grow: true,
     },
@@ -297,11 +300,11 @@ function ProdutoDetalhePage() {
                   <AlertDialogCancel>Cancelar</AlertDialogCancel>
                   <AlertDialogAction
                     onClick={async () => {
-                      const r = await gerarConexosVenda(produto, {
+                      const resultado = await gerarConexosVenda(produto, {
                         usuario: user?.username,
                         usuarioNome: user?.displayName,
                       });
-                      toast.success(`${r.criados} conexo(s) gerado(s).`);
+                      toast.success(`${resultado.criados} conexo(s) gerado(s).`);
                     }}
                   >
                     Confirmar geração
@@ -406,7 +409,7 @@ function ProdutoDetalhePage() {
                 columns={elencoColumns}
                 search=""
                 pageSize={SHOW_ALL}
-                getRowId={(e) => e.id}
+                getRowId={(membro) => membro.id}
                 containerHeight=""
               />
             </CardContent>
@@ -422,7 +425,7 @@ function ProdutoDetalhePage() {
                 columns={licenciamentoColumns}
                 search=""
                 pageSize={SHOW_ALL}
-                getRowId={(l) => l.id}
+                getRowId={(lic) => lic.id}
                 containerHeight=""
               />
             </CardContent>
@@ -438,7 +441,7 @@ function ProdutoDetalhePage() {
                 columns={reexibicaoColumns}
                 search=""
                 pageSize={SHOW_ALL}
-                getRowId={(r) => r.id}
+                getRowId={(reexibicao) => reexibicao.id}
                 containerHeight=""
               />
             </CardContent>

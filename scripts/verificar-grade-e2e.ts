@@ -45,7 +45,7 @@ if (NA_BASE < 30) {
     `Esta verificação precisa de conexos na base (há ${NA_BASE}).
 ` + `Rode \`npm run db:seed\` — ou aponte para um ambiente com dados — e tente de novo.`,
   );
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
   process.exit(2);
 }
 
@@ -63,8 +63,11 @@ const cobaiasPapel =
     : await query<{ id: string; papel: string | null }>(
         `select top 2 id, papel from conexos order by len(id) desc, id desc`,
       );
-for (const [i, c] of cobaiasPapel.entries())
-  await execute(`update conexos set papel = @p1 where id = @p0`, [c.id, `ZZTEST papel ${"AB"[i]}`]);
+for (const [i, cobaia] of cobaiasPapel.entries())
+  await execute(`update conexos set papel = @p1 where id = @p0`, [
+    cobaia.id,
+    `ZZTEST papel ${"AB"[i]}`,
+  ]);
 
 const browser = await chromium.launch({ channel: "msedge" });
 try {
@@ -95,13 +98,13 @@ try {
 
   const chamar = <T>(mod: string, fn: string, data?: unknown): Promise<T> =>
     page.evaluate(
-      async ([m, f, d]) => {
-        const mm = (await import(/* @vite-ignore */ m as string)) as Record<
+      async ([modulo, funcao, dados]) => {
+        const mm = (await import(/* @vite-ignore */ modulo as string)) as Record<
           string,
           (arg?: { data: unknown }) => Promise<unknown>
         >;
-        const r = await mm[f as string](d === null ? undefined : { data: d });
-        return JSON.parse(JSON.stringify(r ?? null));
+        const resultado = await mm[funcao as string](dados === null ? undefined : { data: dados });
+        return JSON.parse(JSON.stringify(resultado ?? null));
       },
       [mod, fn, data ?? null] as const,
     ) as Promise<T>;
@@ -116,7 +119,7 @@ try {
       cols: ["id", "papel", "origemUnificada", "valorPagarVendaElenco"],
       totalizadores: {},
       ...extra,
-    }).catch((e) => ({ erro: String(e) }) as unknown as Pagina);
+    }).catch((erro) => ({ erro: String(erro) }) as unknown as Pagina);
 
   const p1 = await pagina();
   diga(!p1?.erro, "listConexosPage respondeu", p1?.erro);
@@ -156,10 +159,10 @@ try {
   // tentaria resolvê-la como módulo do projeto e falharia.
   const iOrigem: number = await page.evaluate(
     async ([cols, mod]) => {
-      const m = (await import(/* @vite-ignore */ mod as string)) as {
+      const modulo = (await import(/* @vite-ignore */ mod as string)) as {
         ordemDaLinha: (cols: readonly string[]) => string[];
       };
-      return m.ordemDaLinha(cols as string[]).indexOf("origemUnificada");
+      return modulo.ordemDaLinha(cols as string[]).indexOf("origemUnificada");
     },
     [p1.cols, "/src/lib/conexos/pagina.ts"] as const,
   );
@@ -170,7 +173,7 @@ try {
   const soDoValor =
     Array.isArray(filtro?.rows) &&
     filtro.rows.length > 0 &&
-    filtro.rows.every((r) => String(r[iOrigem] ?? "") === valorOrigem);
+    filtro.rows.every((linha) => String(linha[iOrigem] ?? "") === valorOrigem);
   diga(
     soDoValor && Number(filtro?.total) < NA_BASE,
     "filtro de coluna (enum) devolve só o valor pedido",
@@ -214,8 +217,8 @@ try {
     ACT,
     "listarValoresColuna",
     { colId: "participanteOriginal", busca: "", search: "", sort: null, filters: {} },
-  ).catch((e) => ({ erro: String(e), itens: [] }) as { erro: string; itens: [] });
-  const somaValores = valores.itens.reduce((s, i) => s + Number(i.n), 0);
+  ).catch((erro) => ({ erro: String(erro), itens: [] }) as { erro: string; itens: [] });
+  const somaValores = valores.itens.reduce((acumulado, i) => acumulado + Number(i.n), 0);
   diga(
     !("erro" in valores) && somaValores === NA_BASE,
     "lista de valores do filtro numa coluna que é subconsulta",
@@ -255,8 +258,8 @@ try {
     criadoEm: new Date().toISOString(),
   });
   await execute(`delete from conexos_audit where id = @p0`, [idAudit]);
-  const aud = await chamar<unknown[]>(ACT, "listConexosAudit", { limit: 5 }).catch((e) => [
-    { erro: String(e) },
+  const aud = await chamar<unknown[]>(ACT, "listConexosAudit", { limit: 5 }).catch((erro) => [
+    { erro: String(erro) },
   ]);
   diga(Array.isArray(aud), "aba Auditoria lista os registros", JSON.stringify(aud)?.slice(0, 120));
 
@@ -284,15 +287,15 @@ try {
   // ── 4. Insumos do cálculo (RF007 na tela) ──────────────────────────────────
   const ins = await chamar<{ erro?: string }>(ACT, "getInsumosCalculo", {
     id: antes.id,
-  }).catch((e) => ({ erro: String(e) }));
+  }).catch((erro) => ({ erro: String(erro) }));
   diga(!ins?.erro, "insumos do cálculo respondem para a tela", ins?.erro);
 } finally {
   await browser.close();
   await execute(`delete from conexos where id = 'e2e-del-1'`).catch(() => {});
-  for (const c of cobaiasPapel)
-    await execute(`update conexos set papel = @p1 where id = @p0`, [c.id, c.papel]);
+  for (const cobaia of cobaiasPapel)
+    await execute(`update conexos set papel = @p1 where id = @p0`, [cobaia.id, cobaia.papel]);
   await execute(`delete from managed_users where login = @p0`, [LOGIN]);
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 
 console.log(falhas === 0 ? "\nTudo certo." : `\n${falhas} falha(s).`);

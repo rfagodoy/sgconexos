@@ -36,8 +36,8 @@ export function BotaoExportar<T>({
           ? "1 registro exportado."
           : `${linhas.length.toLocaleString("pt-BR")} registros exportados.`,
       );
-    } catch (e) {
-      console.error("[exportar] falha ao gerar a planilha:", e);
+    } catch (erro) {
+      console.error("[exportar] falha ao gerar a planilha:", erro);
       toast.error("Não foi possível gerar a planilha.");
     } finally {
       setExportando(false);

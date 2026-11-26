@@ -71,19 +71,19 @@ type Linha = {
   atualizado_por: string | null;
 };
 
-function mapear(l: Linha): ColunaUsuario {
+function mapear(linha: Linha): ColunaUsuario {
   return {
-    id: l.id,
-    technicalName: l.nome_tecnico,
-    label: l.rotulo,
-    type: l.tipo as ColunaUsuario["type"],
-    maxLength: l.tamanho_max ?? undefined,
-    entidade: l.entidade as ColunaUsuario["entidade"],
-    opcoes: l.opcoes ? (JSON.parse(l.opcoes) as string[]) : undefined,
-    criadoEm: l.criado_em.toISOString(),
-    criadoPor: l.criado_por ?? undefined,
-    atualizadoEm: l.atualizado_em?.toISOString(),
-    atualizadoPor: l.atualizado_por ?? undefined,
+    id: linha.id,
+    technicalName: linha.nome_tecnico,
+    label: linha.rotulo,
+    type: linha.tipo as ColunaUsuario["type"],
+    maxLength: linha.tamanho_max ?? undefined,
+    entidade: linha.entidade as ColunaUsuario["entidade"],
+    opcoes: linha.opcoes ? (JSON.parse(linha.opcoes) as string[]) : undefined,
+    criadoEm: linha.criado_em.toISOString(),
+    criadoPor: linha.criado_por ?? undefined,
+    atualizadoEm: linha.atualizado_em?.toISOString(),
+    atualizadoPor: linha.atualizado_por ?? undefined,
   };
 }
 
@@ -95,8 +95,8 @@ async function avisarColunasAlteradas() {
   try {
     const { publicarParaTodos, EVENTO_COLUNAS } = await import("@/lib/eventos/hub");
     publicarParaTodos(EVENTO_COLUNAS);
-  } catch (e) {
-    avisar("eventos.aviso_nao_publicado", e, { aviso: "colunas" });
+  } catch (erro) {
+    avisar("eventos.aviso_nao_publicado", erro, { aviso: "colunas" });
   }
 }
 
@@ -137,7 +137,7 @@ const criarSchema = z.object({
 export const criarColunaUsuario = createServerFn({ method: "POST" })
   .validator(criarSchema)
   .handler(async ({ data }): Promise<ColunaUsuario> => {
-    const s = await exigirPermissao("conexos.gerenciar_colunas");
+    const sessao = await exigirPermissao("conexos.gerenciar_colunas");
     const nome = data.technicalName.trim().toLowerCase();
     if (!NOME_TECNICO.test(nome)) {
       throw new ErroHttp(
@@ -167,15 +167,16 @@ export const criarColunaUsuario = createServerFn({ method: "POST" })
         data.entidade,
         data.opcoes?.length ? JSON.stringify(data.opcoes) : null,
         new Date(),
-        s.nome || s.login,
+        sessao.nome || sessao.login,
       ],
     );
-    const l = await queryOne<Linha>(`select ${COLS} from conexos_colunas_usuario where id = @p0`, [
-      id,
-    ]);
+    const linha = await queryOne<Linha>(
+      `select ${COLS} from conexos_colunas_usuario where id = @p0`,
+      [id],
+    );
     await refazerBusca(nome, data.type);
     await avisarColunasAlteradas();
-    return mapear(l!);
+    return mapear(linha!);
   });
 
 /**
@@ -197,7 +198,7 @@ const atualizarSchema = z.object({
 export const atualizarColunaUsuario = createServerFn({ method: "POST" })
   .validator(atualizarSchema)
   .handler(async ({ data }): Promise<ColunaUsuario> => {
-    const s = await exigirPermissao("conexos.gerenciar_colunas");
+    const sessao = await exigirPermissao("conexos.gerenciar_colunas");
     const atual = await queryOne<Linha>(
       `select ${COLS} from conexos_colunas_usuario where id = @p0`,
       [data.id],
@@ -225,14 +226,15 @@ export const atualizarColunaUsuario = createServerFn({ method: "POST" })
             ? JSON.stringify(data.opcoes)
             : null,
         new Date(),
-        s.nome || s.login,
+        sessao.nome || sessao.login,
       ],
     );
-    const l = await queryOne<Linha>(`select ${COLS} from conexos_colunas_usuario where id = @p0`, [
-      data.id,
-    ]);
+    const linha = await queryOne<Linha>(
+      `select ${COLS} from conexos_colunas_usuario where id = @p0`,
+      [data.id],
+    );
     await avisarColunasAlteradas();
-    return mapear(l!);
+    return mapear(linha!);
   });
 
 /**
@@ -259,7 +261,7 @@ export const removerColunaUsuario = createServerFn({ method: "POST" })
 
     // `json_value` com caminho literal — o nome já passou por NOME_TECNICO na
     // criação, e a coluna é a única fonte desse nome.
-    const [c] = await query<{ n: number }>(
+    const [contagem] = await query<{ n: number }>(
       `select count(*) as n from conexos
         where custom_fields is not null
           and json_value(custom_fields, '$.${atual.nome_tecnico}') is not null`,
@@ -267,5 +269,5 @@ export const removerColunaUsuario = createServerFn({ method: "POST" })
     await execute(`delete from conexos_colunas_usuario where id = @p0`, [data.id]);
     await refazerBusca(atual.nome_tecnico, atual.tipo);
     await avisarColunasAlteradas();
-    return { ok: true, conexosComValor: c?.n ?? 0 };
+    return { ok: true, conexosComValor: contagem?.n ?? 0 };
   });

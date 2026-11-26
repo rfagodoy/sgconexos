@@ -45,13 +45,21 @@ async function semear() {
     `select top (1) id from access_profiles order by len(permissions) desc`,
   );
   if (!perfil) throw new Error("nenhum access_profile na base");
-  for (const u of USUARIOS) {
-    const hash = await bcrypt.hash(u.senha, 12);
-    await execute(`delete from managed_users where login = @p0`, [u.login]);
+  for (const usuario of USUARIOS) {
+    const hash = await bcrypt.hash(usuario.senha, 12);
+    await execute(`delete from managed_users where login = @p0`, [usuario.login]);
     await execute(
       `insert into managed_users (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
        values (@p0, @p1, @p2, @p3, @p4, @p5, 1, 0, 0, @p6, @p6)`,
-      [nanoid(), u.nome, `${u.login}@local`, u.login, hash, perfil.id, new Date()],
+      [
+        nanoid(),
+        usuario.nome,
+        `${usuario.login}@local`,
+        usuario.login,
+        hash,
+        perfil.id,
+        new Date(),
+      ],
     );
   }
   const produto = await queryOne<{ id: string }>(`select top (1) id from produtos order by id`);
@@ -78,7 +86,7 @@ async function semear() {
  */
 async function entrar(ctx: BrowserContext, login: string, senha: string): Promise<Page> {
   const page = await ctx.newPage();
-  const temSessao = async () => (await ctx.cookies()).some((c) => c.name === "sg_sessao");
+  const temSessao = async () => (await ctx.cookies()).some((cookie) => cookie.name === "sg_sessao");
 
   for (let tentativa = 1; tentativa <= 3; tentativa++) {
     await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 120_000 });
@@ -102,16 +110,16 @@ async function entrar(ctx: BrowserContext, login: string, senha: string): Promis
 function chamador(page: Page) {
   return <T>(mod: string, fn: string, data: unknown): Promise<T> =>
     page.evaluate(
-      async ([m, f, d]) => {
-        const mm = (await import(/* @vite-ignore */ m as string)) as Record<
+      async ([modulo, funcao, dados]) => {
+        const mm = (await import(/* @vite-ignore */ modulo as string)) as Record<
           string,
           (arg: { data: unknown }) => Promise<unknown>
         >;
         try {
-          const r = await mm[f as string]({ data: d });
-          return { ok: true, valor: JSON.parse(JSON.stringify(r ?? null)) };
-        } catch (e) {
-          return { ok: false, mensagem: String((e as Error)?.message ?? e) };
+          const resultado = await mm[funcao as string]({ data: dados });
+          return { ok: true, valor: JSON.parse(JSON.stringify(resultado ?? null)) };
+        } catch (erro) {
+          return { ok: false, mensagem: String((erro as Error)?.message ?? erro) };
         }
       },
       [mod, fn, data] as const,
@@ -143,11 +151,11 @@ try {
   const pageB = await entrar(ctxB, USUARIOS[1].login, USUARIOS[1].senha);
   console.log("");
   diga(
-    (await ctxA.cookies()).some((c) => c.name === "sg_sessao"),
+    (await ctxA.cookies()).some((cookie) => cookie.name === "sg_sessao"),
     "login de Ana",
   );
   diga(
-    (await ctxB.cookies()).some((c) => c.name === "sg_sessao"),
+    (await ctxB.cookies()).some((cookie) => cookie.name === "sg_sessao"),
     "login de Bruno",
   );
 
@@ -164,12 +172,12 @@ try {
     nome: string;
     cor?: number;
   }[];
-  const ana = presentes.find((p) => p.nome === USUARIOS[0].nome);
-  const bruno = presentes.find((p) => p.nome === USUARIOS[1].nome);
+  const ana = presentes.find((presente) => presente.nome === USUARIOS[0].nome);
+  const bruno = presentes.find((presente) => presente.nome === USUARIOS[1].nome);
   diga(!!ana && !!bruno, "os dois aparecem como presentes", JSON.stringify(presentes));
   // A cor sai do servidor pela ordem de chegada — a primeira livre. Antes era um
   // hash do id sobre 6 cores, e duas pessoas caíam na mesma com frequência.
-  const cores = presentes.map((p) => p.cor);
+  const cores = presentes.map((presente) => presente.cor);
   diga(
     presentes.length <= 6 && new Set(cores).size === cores.length,
     "cada presente tem uma cor diferente",
@@ -185,7 +193,7 @@ try {
   // ── 3. Bruno VÊ a célula de Ana ────────────────────────────────────────────
   const visaoB = await chamarB<Resp<EstadoResp>>(PRES, "sincronizarPresenca", { celula: null });
   const vista = visaoB.valor?.estado.celulas.find(
-    (c) => c.conexoId === CONEXO_TESTE && c.colId === COLUNA,
+    (celula) => celula.conexoId === CONEXO_TESTE && celula.colId === COLUNA,
   );
   diga(!!vista, "Bruno enxerga a célula ocupada", JSON.stringify(visaoB.valor?.estado.celulas));
   diga(vista?.nome === "Ana Presença", "…e com o nome de quem está lá", String(vista?.nome));
@@ -245,7 +253,8 @@ try {
   const outra = await chamarB<Resp<EstadoResp>>(PRES, "sincronizarPresenca", {
     celula: { conexoId: CONEXO_TESTE, colId: "numeroCapitulos" },
   });
-  const minhas = outra.valor?.estado.celulas.filter((c) => c.nome === "Bruno Presença") ?? [];
+  const minhas =
+    outra.valor?.estado.celulas.filter((celula) => celula.nome === "Bruno Presença") ?? [];
   diga(minhas.length === 1, "entrar numa célula nova solta a anterior", JSON.stringify(minhas));
 
   // ── 9. Fechar o navegador não deixa célula morta ───────────────────────────
@@ -259,10 +268,10 @@ try {
   let liberou = false;
   while (Date.now() - inicio < 45_000) {
     await pageA.waitForTimeout(3000);
-    const r = await chamarA<Resp<EstadoResp>>(PRES, "sincronizarPresenca", {
+    const resposta = await chamarA<Resp<EstadoResp>>(PRES, "sincronizarPresenca", {
       celula: { conexoId: CONEXO_TESTE, colId: "numeroCapitulos" },
     });
-    if (r.valor?.recusada === false) {
+    if (resposta.valor?.recusada === false) {
       liberou = true;
       break;
     }
@@ -275,10 +284,10 @@ try {
 } finally {
   await browser.close();
   await execute(`delete from conexos where id = @p0`, [CONEXO_TESTE]).catch(() => {});
-  for (const u of USUARIOS) {
-    await execute(`delete from managed_users where login = @p0`, [u.login]).catch(() => {});
+  for (const usuario of USUARIOS) {
+    await execute(`delete from managed_users where login = @p0`, [usuario.login]).catch(() => {});
   }
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 
 console.log(falhas === 0 ? "\nTudo certo." : `\n${falhas} falha(s).`);

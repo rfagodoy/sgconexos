@@ -26,7 +26,7 @@ async function esperar(cond: () => Promise<boolean>, ms: number): Promise<boolea
   const fim = Date.now() + ms;
   while (Date.now() < fim) {
     if (await cond()) return true;
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((resolver) => setTimeout(resolver, 500));
   }
   return false;
 }

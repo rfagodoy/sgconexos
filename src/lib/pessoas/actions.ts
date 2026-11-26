@@ -13,8 +13,8 @@ import {
 } from "@/lib/cadastros/pagina-sql";
 
 /** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
-function escapeLike(s: string): string {
-  return s.replace(/[\\%_]/g, (m) => `\\${m}`);
+function escapeLike(texto: string): string {
+  return texto.replace(/[\\%_]/g, (caractere) => `\\${caractere}`);
 }
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
@@ -53,8 +53,8 @@ const PREFIXO_CPF_DUPLICADO = "Já existe um cadastro com o CPF";
 const PREFIXO_CNPJ_DUPLICADO = "Já existe um cadastro com o CNPJ";
 
 /** Documento sem máscara, em maiúsculas (o CNPJ pode ser alfanumérico). */
-function soLetrasEDigitos(s: string): string {
-  return s.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+function soLetrasEDigitos(texto: string): string {
+  return texto.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
 }
 
 // ─── Mapeamento de linha ─────────────────────────────────────────────────────
@@ -99,11 +99,11 @@ const PESSOA_COLS = `id,
        atualizado_em         AS atualizadoEm`;
 
 /** JSON array → string[] (null/'' → []). */
-function parseTelefones(s: string | null): string[] {
-  if (!s) return [];
+function parseTelefones(texto: string | null): string[] {
+  if (!texto) return [];
   try {
-    const v = JSON.parse(s);
-    return Array.isArray(v) ? (v as string[]) : [];
+    const lido = JSON.parse(texto);
+    return Array.isArray(lido) ? (lido as string[]) : [];
   } catch {
     return [];
   }
@@ -135,23 +135,23 @@ function mapRow(row: PessoaRow): Pessoa {
 // viram JSON (default '[]') e os timestamps viram Date. A ordem casa com a
 // lista de colunas usada no UPSERT e no bulk insert.
 
-function pessoaParams(d: z.infer<typeof pessoaSchema>): unknown[] {
+function pessoaParams(dados: z.infer<typeof pessoaSchema>): unknown[] {
   return [
-    d.id, //                          @p0  id
-    d.tipoCadastro, //                @p1  tipo_cadastro
-    d.nome, //                        @p2  nome
-    d.numeroIdentificacao ?? null, // @p3  numero_identificacao
-    d.cnpj ?? null, //                @p4  cnpj
-    d.cpf ?? null, //                 @p5  cpf
-    d.dataNascimento ?? null, //      @p6  data_nascimento
-    d.participanteFalecido ?? null, //@p7  participante_falecido
-    d.codigoSap, //                   @p8  codigo_sap
-    d.email, //                       @p9  email
-    JSON.stringify(d.telefonesCelular ?? []), // @p10 telefones_celular
-    JSON.stringify(d.telefonesFixo ?? []), //    @p11 telefones_fixo
-    d.status, //                      @p12 status
-    new Date(d.criadoEm), //          @p13 criado_em
-    new Date(d.atualizadoEm), //      @p14 atualizado_em
+    dados.id, //                          @p0  id
+    dados.tipoCadastro, //                @p1  tipo_cadastro
+    dados.nome, //                        @p2  nome
+    dados.numeroIdentificacao ?? null, // @p3  numero_identificacao
+    dados.cnpj ?? null, //                @p4  cnpj
+    dados.cpf ?? null, //                 @p5  cpf
+    dados.dataNascimento ?? null, //      @p6  data_nascimento
+    dados.participanteFalecido ?? null, //@p7  participante_falecido
+    dados.codigoSap, //                   @p8  codigo_sap
+    dados.email, //                       @p9  email
+    JSON.stringify(dados.telefonesCelular ?? []), // @p10 telefones_celular
+    JSON.stringify(dados.telefonesFixo ?? []), //    @p11 telefones_fixo
+    dados.status, //                      @p12 status
+    new Date(dados.criadoEm), //          @p13 criado_em
+    new Date(dados.atualizadoEm), //      @p14 atualizado_em
   ];
 }
 
@@ -287,7 +287,7 @@ export const searchPessoas = createServerFn({ method: "GET" })
         ORDER BY nome`,
       params,
     );
-    return rows.map((r) => ({ value: r.id, label: r.nome }));
+    return rows.map((linha) => ({ value: linha.id, label: linha.nome }));
   });
 
 /** Resolve rótulos de várias pessoas por id (para exibir seleções já gravadas). */
@@ -301,7 +301,7 @@ export const pessoasByIds = createServerFn({ method: "POST" })
       `SELECT id, nome FROM pessoas WHERE id IN (${placeholders})`,
       data.ids,
     );
-    return rows.map((r) => ({ value: r.id, label: r.nome }));
+    return rows.map((linha) => ({ value: linha.id, label: linha.nome }));
   });
 
 /** Dados de exibição (nome/tipo/SAP) de várias pessoas por id. */
@@ -322,11 +322,11 @@ export const pessoaCardsByIds = createServerFn({ method: "POST" })
         WHERE id IN (${placeholders})`,
       data.ids,
     );
-    return rows.map((r) => ({
-      id: r.id,
-      nome: r.nome,
-      tipoCadastro: r.tipoCadastro as Pessoa["tipoCadastro"],
-      codigoSap: r.codigoSap,
+    return rows.map((linha) => ({
+      id: linha.id,
+      nome: linha.nome,
+      tipoCadastro: linha.tipoCadastro as Pessoa["tipoCadastro"],
+      codigoSap: linha.codigoSap,
     }));
   });
 
@@ -339,7 +339,7 @@ export const upsertPessoa = createServerFn({ method: "POST" })
       "cadastros.pessoas.incluir",
       "cadastros.pessoas.alterar",
     );
-    const v = pessoaParams(data);
+    const valores = pessoaParams(data);
     // Nome anterior: se mudou, `calc_busca` dos conexos da pessoa fica velho.
     const antes = await queryOne<{ nome: string }>(`SELECT nome FROM pessoas WHERE id = @p0`, [
       data.id,
@@ -397,7 +397,7 @@ export const upsertPessoa = createServerFn({ method: "POST" })
             telefones_celular, telefones_fixo, status, criado_em, atualizado_em)
          VALUES
            (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10, @p11, @p12, @p13, @p14);`,
-      v,
+      valores,
     );
 
     // Só recalcula alteração real de nome (não inclusão nova, que ainda não tem
@@ -442,11 +442,15 @@ export const updatePessoaFields = createServerFn({ method: "POST" })
     await exigirPermissao("cadastros.pessoas.alterar");
     const params: unknown[] = [data.id];
     const sets: string[] = [];
-    for (const [k, v] of Object.entries(data.patch)) {
-      if (k === "id" || v === undefined) continue;
-      const col = PESSOA_DB_COL[k];
+    for (const [campo, valor] of Object.entries(data.patch)) {
+      if (campo === "id" || valor === undefined) continue;
+      const col = PESSOA_DB_COL[campo];
       if (!col) continue;
-      params.push(k === "telefonesCelular" || k === "telefonesFixo" ? JSON.stringify(v ?? []) : v);
+      params.push(
+        campo === "telefonesCelular" || campo === "telefonesFixo"
+          ? JSON.stringify(valor ?? [])
+          : valor,
+      );
       sets.push(`${col} = @p${params.length - 1}`);
     }
     if (sets.length === 0) return;

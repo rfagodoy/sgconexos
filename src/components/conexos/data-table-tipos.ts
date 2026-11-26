@@ -112,8 +112,8 @@ export const AGREGADOS: Record<
 export const ORDEM_AGREGADOS = Object.keys(AGREGADOS) as Agregado[];
 
 /** Agregados oferecidos para um tipo de coluna, na ordem do menu. */
-export const agregadosDe = (t: ColumnType): Agregado[] =>
-  ORDEM_AGREGADOS.filter((a) => AGREGADOS[a].tipos.includes(t));
+export const agregadosDe = (tipo: ColumnType): Agregado[] =>
+  ORDEM_AGREGADOS.filter((agregado) => AGREGADOS[agregado].tipos.includes(tipo));
 
 /** Contagens são inteiros; o resto herda a formatação da coluna. */
 export function formatarTotal(
@@ -142,10 +142,12 @@ export interface GridPrefs {
 }
 
 /** Normaliza a preferência, promovendo o formato antigo (lista = soma). */
-export function lerTotalizadas(v: GridPrefs["totalizadas"]): Record<string, Agregado> | undefined {
-  if (!v) return undefined;
-  if (!Array.isArray(v)) return v;
-  return Object.fromEntries(v.map((id) => [id, "soma" as Agregado]));
+export function lerTotalizadas(
+  totalizadas: GridPrefs["totalizadas"],
+): Record<string, Agregado> | undefined {
+  if (!totalizadas) return undefined;
+  if (!Array.isArray(totalizadas)) return totalizadas;
+  return Object.fromEntries(totalizadas.map((id) => [id, "soma" as Agregado]));
 }
 
 export interface ColumnDef<T> {

@@ -25,7 +25,7 @@ export function ipDoCliente(): string {
   if (LOCAIS.has(direto) && encaminhado) {
     const partes = encaminhado
       .split(",")
-      .map((p) => p.trim())
+      .map((parte) => parte.trim())
       .filter(Boolean);
     return partes[partes.length - 1] ?? direto;
   }
@@ -34,22 +34,23 @@ export function ipDoCliente(): string {
 
 /** Minutos de espera, ou `null` se o endereço pode tentar. */
 export function esperaDoIp(ip: string): number | null {
-  const r = falhas.get(ip);
-  if (!r) return null;
-  const passou = Date.now() - r.desde;
+  const registro = falhas.get(ip);
+  if (!registro) return null;
+  const passou = Date.now() - registro.desde;
   if (passou > JANELA_MS) {
     falhas.delete(ip);
     return null;
   }
-  return r.n >= MAXIMO_FALHAS ? Math.ceil((JANELA_MS - passou) / 60_000) : null;
+  return registro.n >= MAXIMO_FALHAS ? Math.ceil((JANELA_MS - passou) / 60_000) : null;
 }
 
 export function registrarFalhaDoIp(ip: string): void {
   const agora = Date.now();
-  const r = falhas.get(ip);
-  if (!r || agora - r.desde > JANELA_MS) falhas.set(ip, { n: 1, desde: agora });
-  else r.n++;
+  const registro = falhas.get(ip);
+  if (!registro || agora - registro.desde > JANELA_MS) falhas.set(ip, { n: 1, desde: agora });
+  else registro.n++;
   // Não deixa o mapa crescer sem fim com endereços antigos.
   if (falhas.size > 10_000)
-    for (const [k, v] of falhas) if (agora - v.desde > JANELA_MS) falhas.delete(k);
+    for (const [chave, entrada] of falhas)
+      if (agora - entrada.desde > JANELA_MS) falhas.delete(chave);
 }

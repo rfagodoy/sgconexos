@@ -18,13 +18,13 @@ export const obterNumeracao = createServerFn({ method: "GET" }).handler(async ()
 });
 
 export const realinharNumeracao = createServerFn({ method: "POST" }).handler(async () => {
-  const s = await exigirPermissao("administracao.configuracoes");
+  const sessao = await exigirPermissao("administracao.configuracoes");
   const { realinharContador, RecusaNumeracao } = await import("./numeracao");
   try {
-    return await realinharContador({ login: s.login, nome: s.nome });
-  } catch (e) {
-    if (e instanceof RecusaNumeracao) throw new ErroHttp(409, e.message);
-    throw e;
+    return await realinharContador({ login: sessao.login, nome: sessao.nome });
+  } catch (erro) {
+    if (erro instanceof RecusaNumeracao) throw new ErroHttp(409, erro.message);
+    throw erro;
   }
 });
 
@@ -33,12 +33,12 @@ export const reiniciarNumeracaoConexos = createServerFn({ method: "POST" })
   // chamasse a função direto pularia a tela.
   .validator(z.object({ confirmacao: z.literal("REINICIAR") }))
   .handler(async () => {
-    const s = await exigirPermissao("administracao.configuracoes");
+    const sessao = await exigirPermissao("administracao.configuracoes");
     const { reiniciarNumeracao, RecusaNumeracao } = await import("./numeracao");
     try {
-      return await reiniciarNumeracao({ login: s.login, nome: s.nome });
-    } catch (e) {
-      if (e instanceof RecusaNumeracao) throw new ErroHttp(409, e.message);
-      throw e;
+      return await reiniciarNumeracao({ login: sessao.login, nome: sessao.nome });
+    } catch (erro) {
+      if (erro instanceof RecusaNumeracao) throw new ErroHttp(409, erro.message);
+      throw erro;
     }
   });

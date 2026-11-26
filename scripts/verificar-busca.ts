@@ -40,9 +40,9 @@ const novo = (limite: number) =>
 
 const medir = async (sql: string, termo: string) => {
   await query(sql, [termo]);
-  const t = Date.now();
+  const inicio = Date.now();
   for (let i = 0; i < 3; i++) await query(sql, [termo]);
-  return (Date.now() - t) / 3 / 1000;
+  return (Date.now() - inicio) / 3 / 1000;
 };
 
 // Termos de formatos diferentes: nome de pessoa, título de obra, número de
@@ -53,23 +53,25 @@ const LIMITE = 2_000;
 console.log(`comparando a busca antiga (OR de ${COLUNAS_DE_BUSCA.length} colunas) com a nova\n`);
 
 for (const termo of TERMOS) {
-  const p = `%${termo.toLowerCase()}%`;
-  const a = (await query<{ id: string }>(antigo(LIMITE), [p])).map((r) => r.id);
-  const b = (await query<{ id: string }>(novo(LIMITE), [p])).map((r) => r.id);
+  const padrao = `%${termo.toLowerCase()}%`;
+  const idsAntigo = (await query<{ id: string }>(antigo(LIMITE), [padrao])).map(
+    (linha) => linha.id,
+  );
+  const idsNovo = (await query<{ id: string }>(novo(LIMITE), [padrao])).map((linha) => linha.id);
   diga(
-    JSON.stringify(a) === JSON.stringify(b),
-    `"${termo}": ${a.length} linha(s), mesmo conjunto`,
-    `antigo=${a.length} novo=${b.length}`,
+    JSON.stringify(idsAntigo) === JSON.stringify(idsNovo),
+    `"${termo}": ${idsAntigo.length} linha(s), mesmo conjunto`,
+    `antigo=${idsAntigo.length} novo=${idsNovo.length}`,
   );
 }
 
 console.log("\nTEMPOS (contagem sobre a base inteira)");
 for (const termo of ["maria", "novela"]) {
-  const p = `%${termo}%`;
-  const ta = await medir(`select count(*) as n ${FROM_ANTIGO} where (${condAntiga})`, p);
+  const padrao = `%${termo}%`;
+  const ta = await medir(`select count(*) as n ${FROM_ANTIGO} where (${condAntiga})`, padrao);
   const tn = await medir(
     `select count(*) as n from conexos c where c.${COLUNA_BUSCA} like @p0 escape '\\'`,
-    p,
+    padrao,
   );
   console.log(
     `  "${termo}".padEnd  antigo ${ta.toFixed(2)}s   novo ${tn.toFixed(3)}s   ${(ta / tn).toFixed(0)}x`,

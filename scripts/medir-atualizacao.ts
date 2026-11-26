@@ -21,7 +21,7 @@ import { createHash } from "node:crypto";
 import { bulkInsertRows, execute, query, getPool, type BulkColumn } from "../src/db/client";
 import { aplicarAtualizacoes, desfazerAtualizacoes } from "../src/lib/conexos/import-atualizacao";
 
-const N = Number(process.argv[2] ?? 5000);
+const QUANTIDADE = Number(process.argv[2] ?? 5000);
 
 const COLS_LINHA: BulkColumn[] = [
   { name: "import_id", type: "nvarchar", nullable: false },
@@ -38,7 +38,7 @@ const COLS_LINHA: BulkColumn[] = [
 ];
 
 const alvos = await query<{ id: string }>(
-  `select top ${N} c.id
+  `select top ${QUANTIDADE} c.id
      from conexos c
     where c.contrato_id is not null
     order by len(c.id), c.id`,
@@ -61,15 +61,17 @@ const TABELAS = ["conexos", "produtos", "contratos", "licenciamentos", "reexibic
 const impressaoDasTabelas = async () => {
   const [{ n }] = await query<{ n: number }>(`select count(*) as n from conexos`);
   if (Number(n) > 50_000) return null;
-  const h = createHash("sha256");
-  for (const t of TABELAS) {
-    const linhasDaTabela = await query<Record<string, unknown>>(`select * from ${t} order by id`);
-    for (const l of linhasDaTabela) {
-      delete l.atualizado_em;
-      h.update(JSON.stringify(l));
+  const hash = createHash("sha256");
+  for (const tabela of TABELAS) {
+    const linhasDaTabela = await query<Record<string, unknown>>(
+      `select * from ${tabela} order by id`,
+    );
+    for (const registro of linhasDaTabela) {
+      delete registro.atualizado_em;
+      hash.update(JSON.stringify(registro));
     }
   }
-  return h.digest("hex").slice(0, 16);
+  return hash.digest("hex").slice(0, 16);
 };
 const antesDeTudo = await impressaoDasTabelas();
 
@@ -80,10 +82,10 @@ await execute(
 );
 
 // Só campos escalares: nada de lookup, para a medida não depender de cadastro.
-const linhas = alvos.map((a, i) => [
+const linhas = alvos.map((alvo, i) => [
   importId,
   i + 3,
-  a.id,
+  alvo.id,
   null,
   null,
   null,
@@ -92,7 +94,7 @@ const linhas = alvos.map((a, i) => [
   null,
   null,
   JSON.stringify({
-    id: a.id,
+    id: alvo.id,
     papel: `MEDICAO-${i}`,
     mediaUltimas12: "1000,50",
     numeroCapitulos: String(100 + (i % 50)),
@@ -107,12 +109,12 @@ console.log(`  staging .......... ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 
 let pico = 0;
 const amostra = setInterval(() => {
-  const m = process.memoryUsage();
-  pico = Math.max(pico, m.heapUsed + m.external);
+  const memoria = process.memoryUsage();
+  pico = Math.max(pico, memoria.heapUsed + memoria.external);
 }, 250);
 
 const t1 = Date.now();
-const r = await aplicarAtualizacoes(importId);
+const resultado = await aplicarAtualizacoes(importId);
 const msAplicar = Date.now() - t1;
 clearInterval(amostra);
 
@@ -121,10 +123,10 @@ console.log(
     `pico ${(pico / 1024 / 1024).toFixed(0)} MB`,
 );
 console.log(
-  `    ${r.linhas.toLocaleString("pt-BR")} linha(s), ${r.camposAplicados.toLocaleString("pt-BR")} campo(s)  ` +
-    `→ ${(msAplicar / Math.max(r.linhas, 1)).toFixed(1)} ms/linha`,
+  `    ${resultado.linhas.toLocaleString("pt-BR")} linha(s), ${resultado.camposAplicados.toLocaleString("pt-BR")} campo(s)  ` +
+    `→ ${(msAplicar / Math.max(resultado.linhas, 1)).toFixed(1)} ms/linha`,
 );
-console.log(`    por entidade: ${JSON.stringify(r.porEntidade)}`);
+console.log(`    por entidade: ${JSON.stringify(resultado.porEntidade)}`);
 
 const [{ nRastro }] = await query<{ nRastro: number }>(
   `select count(*) as nRastro from conexos_import_alteracoes where import_id = @p0`,
@@ -139,11 +141,11 @@ const [{ digital }] = await query<{ digital: number }>(
 );
 console.log(
   `    impressão digital do rastro: ${digital} | resultado: ${JSON.stringify({
-    linhas: r.linhas,
-    alteradas: r.linhasAlteradas,
-    campos: r.camposAplicados,
-    semAlvo: r.camposSemAlvo,
-    invalidos: r.camposInvalidos,
+    linhas: resultado.linhas,
+    alteradas: resultado.linhasAlteradas,
+    campos: resultado.camposAplicados,
+    semAlvo: resultado.camposSemAlvo,
+    invalidos: resultado.camposInvalidos,
   })}`,
 );
 

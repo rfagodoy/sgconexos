@@ -82,8 +82,9 @@ export function usePermissions() {
   const importacao = useSomenteConsulta();
   const perms = new Set<Permissao>((user?.permissions ?? []) as Permissao[]);
   return {
-    has: (p: Permissao) => perms.has(p) && !(importacao && ehPermissaoDeGravacao(p)),
-    doPerfil: (p: Permissao) => perms.has(p),
+    has: (permissao: Permissao) =>
+      perms.has(permissao) && !(importacao && ehPermissaoDeGravacao(permissao)),
+    doPerfil: (permissao: Permissao) => perms.has(permissao),
     all: perms,
   };
 }

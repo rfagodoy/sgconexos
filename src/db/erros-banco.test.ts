@@ -14,9 +14,9 @@ const LOG_CHEIO =
 
 describe("explicarErroDoBanco", () => {
   it("log de transações cheio (9002), o caso da base do cliente em 26/10", () => {
-    const m = explicarErroDoBanco(doSqlServer(9002, LOG_CHEIO));
-    expect(m).toMatch(/log de transações do SQL Server encheu/);
-    expect(m).toMatch(/backup do log/);
+    const mensagem = explicarErroDoBanco(doSqlServer(9002, LOG_CHEIO));
+    expect(mensagem).toMatch(/log de transações do SQL Server encheu/);
+    expect(mensagem).toMatch(/backup do log/);
   });
 
   it("arquivo de dados ou disco cheio (1105, 1101)", () => {
@@ -35,8 +35,8 @@ describe("explicarErroDoBanco", () => {
   });
 
   it("número só no originalError", () => {
-    const e = Object.assign(new Error("x"), { originalError: { info: { number: 9002 } } });
-    expect(explicarErroDoBanco(e)).toMatch(/log de transações/);
+    const erro = Object.assign(new Error("x"), { originalError: { info: { number: 9002 } } });
+    expect(explicarErroDoBanco(erro)).toMatch(/log de transações/);
   });
 
   it("recusas que a pessoa provoca têm frase própria para a tela (1.4.23)", () => {

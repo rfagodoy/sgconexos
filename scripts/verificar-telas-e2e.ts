@@ -68,7 +68,7 @@ try {
   const page = await ctx.newPage();
 
   const erros: string[] = [];
-  page.on("pageerror", (e) => erros.push(String(e.message)));
+  page.on("pageerror", (erroPagina) => erros.push(String(erroPagina.message)));
 
   /**
    * ⚠️ O clique em "Entrar" pode chegar ANTES de o React hidratar.
@@ -84,7 +84,7 @@ try {
    * COOKIE, em vez de um tempo fixo, tira o script da dependência da
    * velocidade da máquina.
    */
-  const temSessao = async () => (await ctx.cookies()).some((c) => c.name === "sg_sessao");
+  const temSessao = async () => (await ctx.cookies()).some((cookie) => cookie.name === "sg_sessao");
   for (let tentativa = 1; tentativa <= 3 && !(await temSessao()); tentativa++) {
     await page.goto(`${BASE}/login`, { waitUntil: "networkidle", timeout: 120_000 });
     await page.waitForTimeout(2000); // hidratação
@@ -117,14 +117,18 @@ try {
         `${nome.padEnd(24)} ${rota.padEnd(34)} [${titulo.slice(0, 34)}]`,
         quebrou ? corpo.slice(0, 160) : vazio ? "tela em branco" : erros.slice(0, 2).join(" | "),
       );
-    } catch (e) {
-      diga(false, `${nome.padEnd(24)} ${rota}`, e instanceof Error ? e.message : String(e));
+    } catch (erro) {
+      diga(
+        false,
+        `${nome.padEnd(24)} ${rota}`,
+        erro instanceof Error ? erro.message : String(erro),
+      );
     }
   }
 } finally {
   await browser.close();
   await execute(`delete from managed_users where login = @p0`, [LOGIN]);
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 
 console.log(falhas === 0 ? "\nTudo certo." : `\n${falhas} falha(s).`);

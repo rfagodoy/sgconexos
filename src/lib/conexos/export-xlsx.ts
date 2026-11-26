@@ -117,13 +117,13 @@ const AVISOS_MODELO: Record<string, string> = {
  * —, então mesmo quem desproteger a aba não consegue gravar nelas.
  */
 export function colunasDoModelo(visiveis: ExportCol[], todas: ExportCol[]): ExportCol[] {
-  const presentes = new Set(visiveis.map((c) => c.id));
+  const presentes = new Set(visiveis.map((coluna) => coluna.id));
   const faltantes = COLUNAS_OBRIGATORIAS_MODELO.filter((id) => !presentes.has(id))
-    .map((id) => todas.find((c) => c.id === id))
-    .filter((c): c is ExportCol => !!c);
+    .map((id) => todas.find((coluna) => coluna.id === id))
+    .filter((coluna): coluna is ExportCol => !!coluna);
   if (!faltantes.length) return visiveis;
   // Entram logo depois do ID, onde não passam despercebidas.
-  const iId = visiveis.findIndex((c) => c.id === "id");
+  const iId = visiveis.findIndex((coluna) => coluna.id === "id");
   const corte = iId >= 0 ? iId + 1 : 0;
   return [...visiveis.slice(0, corte), ...faltantes, ...visiveis.slice(corte)];
 }
@@ -145,10 +145,12 @@ const GRUPOS_PESSOA = ["participante", "contratada"] as const;
 export function comNomeDePessoa(cols: ExportCol[], todas: ExportCol[]): ExportCol[] {
   let saida = cols;
   for (const grupo of GRUPOS_PESSOA) {
-    if (saida.some((c) => c.id === grupo)) continue;
-    const iDetalhe = saida.findIndex((c) => c.id !== grupo && c.id.startsWith(grupo));
+    if (saida.some((coluna) => coluna.id === grupo)) continue;
+    const iDetalhe = saida.findIndex(
+      (coluna) => coluna.id !== grupo && coluna.id.startsWith(grupo),
+    );
     if (iDetalhe < 0) continue;
-    const nome = todas.find((c) => c.id === grupo);
+    const nome = todas.find((coluna) => coluna.id === grupo);
     if (!nome) continue;
     saida = [...saida.slice(0, iDetalhe), nome, ...saida.slice(iDetalhe)];
   }
@@ -187,14 +189,14 @@ const NUM_FMT = "#,##0.00########";
  * R$ 538.579,04 do total de D.C. Pagos (diagnóstico de 09/10/2026). O que se
  * perde é a 16ª casa significativa, abaixo de 1e-9 nesses valores.
  */
-export function valorNumericoDaCelula(v: unknown, calculada: boolean): unknown {
-  if (typeof v !== "string") return v;
-  const d = decimalDoBanco(v);
-  if (d === null) return v;
+export function valorNumericoDaCelula(valor: unknown, calculada: boolean): unknown {
+  if (typeof valor !== "string") return valor;
+  const decimal = decimalDoBanco(valor);
+  if (decimal === null) return valor;
   // Teto nas 16 casas da Taxa de Conversão: o valor já vem nas casas da coluna.
-  return calculada || digitosSignificativos(d) <= DIGITOS_EXCEL
-    ? Number(d)
-    : formatarDecimalBR(d, 0, CASAS_TAXA_CONVERSAO, false);
+  return calculada || digitosSignificativos(decimal) <= DIGITOS_EXCEL
+    ? Number(decimal)
+    : formatarDecimalBR(decimal, 0, CASAS_TAXA_CONVERSAO, false);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -246,7 +248,7 @@ function alturaLinhaEmPontos(ws: ExcelJS.Worksheet, linha1: number): number {
  */
 function dimensionarCaixa(texto: string) {
   const linhas = texto.split("\n");
-  const colunas = Math.min(NOTA_COLUNAS, Math.max(...linhas.map((l) => l.length)));
+  const colunas = Math.min(NOTA_COLUNAS, Math.max(...linhas.map((linha) => linha.length)));
   return {
     larguraPt: Math.round(colunas * PT_POR_CARACTERE + PT_MARGEM),
     alturaPt: Math.round(linhas.length * PT_POR_LINHA + PT_MARGEM),
@@ -263,7 +265,8 @@ function notasDoCabecalho(ws: ExcelJS.Worksheet): Map<number, string> {
   ws.getRow(LINHA_CABECALHO).eachCell({ includeEmpty: false }, (cell, coluna1) => {
     const nota = cell.note as ExcelJS.Comment | string | undefined;
     if (!nota) return;
-    const texto = typeof nota === "string" ? nota : (nota.texts ?? []).map((t) => t.text).join("");
+    const texto =
+      typeof nota === "string" ? nota : (nota.texts ?? []).map((trecho) => trecho.text).join("");
     if (texto) notas.set(coluna1 - 1, texto);
   });
   return notas;
@@ -389,8 +392,8 @@ const CABECA_DO_ZIP = [
 async function reordenarParaLeituraEmStreaming(zip: JSZip): Promise<ArrayBuffer> {
   const saida = new JSZip();
   const copiar = async (nome: string) => {
-    const f = zip.file(nome);
-    if (f) saida.file(nome, await f.async("uint8array"));
+    const arquivo = zip.file(nome);
+    if (arquivo) saida.file(nome, await arquivo.async("uint8array"));
   };
   for (const nome of CABECA_DO_ZIP) await copiar(nome);
   for (const nome of Object.keys(zip.files)) {
@@ -406,10 +409,10 @@ export async function triggerDownload(wb: ExcelJS.Workbook, filename: string) {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   });
   const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
   URL.revokeObjectURL(url);
 }
 
@@ -470,7 +473,7 @@ function styleHeaderRow(ws: ExcelJS.Worksheet, cols: ExportCol[], modo: ModoExpo
  * exportadas, para não descrever campo que não está no arquivo.
  */
 function addDicionarioSheet(wb: ExcelJS.Workbook, cols: ExportCol[]) {
-  const calculadas = cols.filter((c) => FORMULAS[c.id]);
+  const calculadas = cols.filter((coluna) => FORMULAS[coluna.id]);
   if (calculadas.length === 0) return;
 
   const ws = wb.addWorksheet("Dicionário", {
@@ -483,13 +486,13 @@ function addDicionarioSheet(wb: ExcelJS.Workbook, cols: ExportCol[]) {
   const BORDA = { style: "thin" as const, color: { argb: "FFD9E2EC" } };
 
   // ── Faixa de título ───────────────────────────────────────────────────────
-  const t = ws.addRow(["", "Colunas calculadas pelo sistema", ""]);
-  t.height = 26;
+  const titulo = ws.addRow(["", "Colunas calculadas pelo sistema", ""]);
+  titulo.height = 26;
   for (let i = 1; i <= 3; i++) {
-    t.getCell(i).fill = { type: "pattern", pattern: "solid", fgColor: { argb: TOPO } };
+    titulo.getCell(i).fill = { type: "pattern", pattern: "solid", fgColor: { argb: TOPO } };
   }
-  t.getCell(2).font = { bold: true, size: 13, color: { argb: "FFFFFFFF" } };
-  t.getCell(2).alignment = { vertical: "middle" };
+  titulo.getCell(2).font = { bold: true, size: 13, color: { argb: "FFFFFFFF" } };
+  titulo.getCell(2).alignment = { vertical: "middle" };
 
   const sub = ws.addRow([
     "",
@@ -506,11 +509,11 @@ function addDicionarioSheet(wb: ExcelJS.Workbook, cols: ExportCol[]) {
   cab.getCell(2).font = { bold: true, size: 10, color: { argb: TOPO } };
   cab.getCell(2).border = { bottom: BORDA };
   cab.getCell(3).border = { bottom: BORDA };
-  for (const c of CONVENCOES) {
-    const r = ws.addRow(["", "", `•  ${c}`]);
-    r.getCell(3).alignment = { wrapText: true, vertical: "top" };
-    r.getCell(3).font = { size: 9 };
-    r.height = 26;
+  for (const convencao of CONVENCOES) {
+    const linha = ws.addRow(["", "", `•  ${convencao}`]);
+    linha.getCell(3).alignment = { wrapText: true, vertical: "top" };
+    linha.getCell(3).font = { size: 9 };
+    linha.height = 26;
   }
   ws.addRow([]);
 
@@ -522,37 +525,41 @@ function addDicionarioSheet(wb: ExcelJS.Workbook, cols: ExportCol[]) {
   }
 
   calculadas.forEach((col, idx) => {
-    const f = FORMULAS[col.id];
+    const formula = FORMULAS[col.id];
     // Zebra suave: separa visualmente um bloco do seguinte sem pesar a página.
     const zebra = idx % 2 === 1;
-    const pintar = (r: ExcelJS.Row) => {
+    const pintar = (linhaDoBloco: ExcelJS.Row) => {
       if (!zebra) return;
       for (const i of [2, 3]) {
-        r.getCell(i).fill = { type: "pattern", pattern: "solid", fgColor: { argb: SUAVE } };
+        linhaDoBloco.getCell(i).fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: { argb: SUAVE },
+        };
       }
     };
 
-    const linha = ws.addRow(["", col.header, f.formula]);
+    const linha = ws.addRow(["", col.header, formula.formula]);
     linha.getCell(2).font = { bold: true, size: 10 };
     linha.getCell(2).alignment = { vertical: "top", wrapText: true };
     linha.getCell(3).font = { name: "Consolas", size: 9 };
     linha.getCell(3).alignment = { vertical: "top", wrapText: true };
-    linha.height = Math.max(16, Math.ceil(f.formula.length / 95) * 14);
+    linha.height = Math.max(16, Math.ceil(formula.formula.length / 95) * 14);
     pintar(linha);
 
-    for (const c of f.condicoes ?? []) {
-      const r = ws.addRow(["", "", `•  ${c}`]);
-      r.getCell(3).font = { size: 9 };
-      r.getCell(3).alignment = { vertical: "top", wrapText: true, indent: 1 };
-      r.height = Math.max(14, Math.ceil(c.length / 90) * 13);
-      pintar(r);
+    for (const condicao of formula.condicoes ?? []) {
+      const linhaCondicao = ws.addRow(["", "", `•  ${condicao}`]);
+      linhaCondicao.getCell(3).font = { size: 9 };
+      linhaCondicao.getCell(3).alignment = { vertical: "top", wrapText: true, indent: 1 };
+      linhaCondicao.height = Math.max(14, Math.ceil(condicao.length / 90) * 13);
+      pintar(linhaCondicao);
     }
-    if (f.nota) {
-      const r = ws.addRow(["", "", f.nota]);
-      r.getCell(3).font = { italic: true, size: 9, color: { argb: "FF5A6B7C" } };
-      r.getCell(3).alignment = { vertical: "top", wrapText: true, indent: 1 };
-      r.height = Math.max(14, Math.ceil(f.nota.length / 90) * 13);
-      pintar(r);
+    if (formula.nota) {
+      const linhaNota = ws.addRow(["", "", formula.nota]);
+      linhaNota.getCell(3).font = { italic: true, size: 9, color: { argb: "FF5A6B7C" } };
+      linhaNota.getCell(3).alignment = { vertical: "top", wrapText: true, indent: 1 };
+      linhaNota.height = Math.max(14, Math.ceil(formula.nota.length / 90) * 13);
+      pintar(linhaNota);
     }
 
     // Fecha o bloco com um filete, para o olho separar uma coluna da próxima.
@@ -616,10 +623,13 @@ export async function buildConexosWorkbook(
   visibleColumns: ExportCol[],
   modo: ModoExport = "dados",
 ): Promise<ExcelJS.Workbook> {
-  const hasId = visibleColumns.some((c) => c.id === "id");
+  const hasId = visibleColumns.some((coluna) => coluna.id === "id");
   const cols: ExportCol[] = hasId
     ? visibleColumns
-    : [{ id: "id", header: "ID", getValue: (r) => r.id, editable: false }, ...visibleColumns];
+    : [
+        { id: "id", header: "ID", getValue: (linha) => linha.id, editable: false },
+        ...visibleColumns,
+      ];
 
   // No modelo não vai dado nenhum, venha o que vier em `rows`: o arquivo existe
   // para ser PREENCHIDO. Misturar linha real aqui traria os IDs de volta e o
@@ -643,21 +653,21 @@ export async function buildConexosWorkbook(
   //
   // O importador aceita as DUAS disposições (ver `import-streaming.ts`): as
   // planilhas exportadas pelas versões anteriores continuam sendo lidas.
-  const metaRow = ws.addRow(cols.map((c) => c.id));
+  const metaRow = ws.addRow(cols.map((coluna) => coluna.id));
   metaRow.hidden = true;
 
-  ws.addRow(cols.map((c) => c.header));
+  ws.addRow(cols.map((coluna) => coluna.header));
   styleHeaderRow(ws, cols, modo);
 
   // Linhas 3..N+2: dados
   for (const row of linhas) {
     ws.addRow(
-      cols.map((c) => {
-        const v = c.getValue(row);
-        if (v == null) return "";
-        return c.type === "money" || c.type === "number" || c.type === "percent"
-          ? valorNumericoDaCelula(v, c.computed === true)
-          : v;
+      cols.map((coluna) => {
+        const valor = coluna.getValue(row);
+        if (valor == null) return "";
+        return coluna.type === "money" || coluna.type === "number" || coluna.type === "percent"
+          ? valorNumericoDaCelula(valor, coluna.computed === true)
+          : valor;
       }),
     );
   }
@@ -730,7 +740,7 @@ export async function buildConexosWorkbook(
 
   autoFitColumns(
     ws,
-    cols.map((c) => c.header),
+    cols.map((coluna) => coluna.header),
   );
   // Congela as duas primeiras: a 1 é a oculta dos ids, a 2 é o cabeçalho que
   // precisa acompanhar a rolagem.
@@ -774,9 +784,9 @@ export async function buildConexosWorkbook(
     // Cabeçalho e a linha 2 técnica (é por ela que o importador mapeia as
     // colunas): travados em TODAS as colunas. Apagar um id técnico ali faria a
     // coluna inteira ser ignorada na importação sem aviso nenhum.
-    for (const n of [1, 2]) {
+    for (const vez of [1, 2]) {
       cols.forEach((_c, i) => {
-        ws.getRow(n).getCell(i + 1).protection = { locked: true };
+        ws.getRow(vez).getCell(i + 1).protection = { locked: true };
       });
     }
     // Sem senha, como no modo "dados": o bloqueio protege o cabeçalho de quem

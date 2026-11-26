@@ -40,8 +40,8 @@ export function ProfilesTab() {
     setEditing(undefined);
     setSheetOpen(true);
   }
-  function openEdit(p: AccessProfile) {
-    setEditing(p);
+  function openEdit(perfil: AccessProfile) {
+    setEditing(perfil);
     setSheetOpen(true);
   }
 
@@ -51,8 +51,8 @@ export function ProfilesTab() {
       const { deleteProfileAction } = await import("@/lib/admin/profile-actions");
       await deleteProfileAction({ data: { id: deleting.id } });
       reload();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha ao excluir o perfil.");
+    } catch (erro) {
+      toast.error(erro instanceof Error ? erro.message : "Falha ao excluir o perfil.");
     } finally {
       setDeleting(undefined);
     }
@@ -64,28 +64,30 @@ export function ProfilesTab() {
         id: "name",
         header: "Nome",
         type: "text",
-        accessor: (p) => p.name,
+        accessor: (perfil) => perfil.name,
         width: 200,
-        render: (p) => <span className="font-medium">{p.name}</span>,
+        render: (perfil) => <span className="font-medium">{perfil.name}</span>,
       },
       {
         id: "description",
         header: "Descrição",
         type: "text",
-        accessor: (p) => p.description || "",
+        accessor: (perfil) => perfil.description || "",
         width: 320,
         grow: true,
-        render: (p) => <span className="text-muted-foreground">{p.description || "—"}</span>,
+        render: (perfil) => (
+          <span className="text-muted-foreground">{perfil.description || "—"}</span>
+        ),
       },
       {
         id: "permissions",
         header: "Permissões",
         type: "number",
-        accessor: (p) => p.permissions.length,
+        accessor: (perfil) => perfil.permissions.length,
         width: 110,
-        render: (p) => (
+        render: (perfil) => (
           <Badge variant="secondary" className="tabular-nums">
-            {p.permissions.length}
+            {perfil.permissions.length}
           </Badge>
         ),
       },
@@ -93,11 +95,11 @@ export function ProfilesTab() {
         id: "tipo",
         header: "Tipo",
         type: "enum",
-        accessor: (p) => (p.isSystem ? "Sistema" : "Personalizado"),
+        accessor: (perfil) => (perfil.isSystem ? "Sistema" : "Personalizado"),
         enumOptions: ["Sistema", "Personalizado"],
         width: 140,
-        render: (p) =>
-          p.isSystem ? (
+        render: (perfil) =>
+          perfil.isSystem ? (
             <Badge variant="outline" className="text-xs gap-1">
               <Lock className="h-3 w-3" />
               Sistema
@@ -112,8 +114,11 @@ export function ProfilesTab() {
         type: "text",
         accessor: () => "",
         width: 90,
-        render: (p) => (
-          <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+        render: (perfil) => (
+          <div
+            className="flex items-center justify-end gap-1"
+            onClick={(evento) => evento.stopPropagation()}
+          >
             <TooltipProvider>
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -121,21 +126,21 @@ export function ProfilesTab() {
                     variant="ghost"
                     size="icon"
                     className="h-7 w-7"
-                    onClick={() => openEdit(p)}
+                    onClick={() => openEdit(perfil)}
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>{p.isSystem ? "Visualizar" : "Editar"}</TooltipContent>
+                <TooltipContent>{perfil.isSystem ? "Visualizar" : "Editar"}</TooltipContent>
               </Tooltip>
-              {!p.isSystem && (
+              {!perfil.isSystem && (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
                       variant="ghost"
                       size="icon"
                       className="h-7 w-7 text-destructive hover:text-destructive"
-                      onClick={() => setDeleting(p)}
+                      onClick={() => setDeleting(perfil)}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
@@ -177,7 +182,7 @@ export function ProfilesTab() {
             columns={columns}
             search=""
             pageSize={SHOW_ALL}
-            getRowId={(p) => p.id}
+            getRowId={(perfil) => perfil.id}
             containerHeight=""
           />
         </CardContent>
@@ -190,7 +195,7 @@ export function ProfilesTab() {
         onSaved={reload}
       />
 
-      <AlertDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(undefined)}>
+      <AlertDialog open={!!deleting} onOpenChange={(aberto) => !aberto && setDeleting(undefined)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Excluir perfil?</AlertDialogTitle>

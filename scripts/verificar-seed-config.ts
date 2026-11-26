@@ -23,7 +23,7 @@ if (!existsSync(CAMINHO_SEED_CONFIG)) {
 
 // Normaliza a quebra de linha: o arquivo pode ter sido salvo com CRLF no
 // Windows, e isso não é divergência de conteúdo.
-const norm = (s: string) => s.replace(/\r\n/g, "\n");
+const norm = (texto: string) => texto.replace(/\r\n/g, "\n");
 const atual = norm(readFileSync(CAMINHO_SEED_CONFIG, "utf8"));
 
 if (atual === norm(esperado)) {
@@ -32,16 +32,18 @@ if (atual === norm(esperado)) {
 }
 
 // Mostra a PRIMEIRA linha divergente — basta para achar o que mudou.
-const a = atual.split("\n");
-const e = norm(esperado).split("\n");
-const i = a.findIndex((l, idx) => l !== e[idx]);
+const linhasAtuais = atual.split("\n");
+const linhasEsperadas = norm(esperado).split("\n");
+const i = linhasAtuais.findIndex((linha, idx) => linha !== linhasEsperadas[idx]);
 console.error("✗ seed-config.sql está DESATUALIZADO em relação a lookups-padrao.ts.");
 if (i >= 0) {
   console.error(`  primeira divergência na linha ${i + 1}:`);
-  console.error(`    arquivo:  ${a[i] ?? "(fim do arquivo)"}`);
-  console.error(`    esperado: ${e[i] ?? "(fim do arquivo)"}`);
+  console.error(`    arquivo:  ${linhasAtuais[i] ?? "(fim do arquivo)"}`);
+  console.error(`    esperado: ${linhasEsperadas[i] ?? "(fim do arquivo)"}`);
 } else {
-  console.error(`  o arquivo tem ${a.length} linhas; o esperado, ${e.length}.`);
+  console.error(
+    `  o arquivo tem ${linhasAtuais.length} linhas; o esperado, ${linhasEsperadas.length}.`,
+  );
 }
 console.error("  Corrija com: npm run gen:seed-config");
 process.exit(1);

@@ -196,7 +196,7 @@ export async function tiposDeColunasDeUsuario(): Promise<TiposDeColunaDeUsuario>
     `select nome_tecnico as nome, tipo from conexos_colunas_usuario`,
   );
   const out: TiposDeColunaDeUsuario = {};
-  for (const l of linhas) out[l.nome] = l.tipo;
+  for (const linha of linhas) out[linha.nome] = linha.tipo;
   return out;
 }
 
@@ -219,12 +219,12 @@ export interface ProblemaCelula {
  * silêncio — mesma regra dos campos nativos.
  */
 export function customFieldsPatchDeCelulas(
-  c: Record<string, string>,
+  celulas: Record<string, string>,
   tipos: TiposDeColunaDeUsuario,
 ): { patch: Record<string, string | number> | null; problemas: ProblemaCelula[] } {
   let patch: Record<string, string | number> | null = null;
   const problemas: ProblemaCelula[] = [];
-  for (const [id, valor] of Object.entries(c)) {
+  for (const [id, valor] of Object.entries(celulas)) {
     if (!id.startsWith(CF_PREFIXO)) continue;
     const nome = id.slice(CF_PREFIXO.length);
     if (!CF_NOME_VALIDO.test(nome)) continue;
@@ -239,12 +239,12 @@ export function customFieldsPatchDeCelulas(
       }
       (patch ??= {})[nome] = iso;
     } else if (tipo === "numero" || tipo === "valor") {
-      const n = parseNumberBR(texto);
-      if (!Number.isFinite(n)) {
+      const numero = parseNumberBR(texto);
+      if (!Number.isFinite(numero)) {
         problemas.push({ campo: id, mensagem: `Valor não numérico: "${texto}".` });
         continue;
       }
-      (patch ??= {})[nome] = n;
+      (patch ??= {})[nome] = numero;
     } else {
       (patch ??= {})[nome] = texto;
     }
@@ -252,7 +252,7 @@ export function customFieldsPatchDeCelulas(
   return { patch, problemas };
 }
 
-const ORDEM_COLUNAS = COLS_CONEXO.map((c) => c.name);
+const ORDEM_COLUNAS = COLS_CONEXO.map((coluna) => coluna.name);
 
 export interface ResultadoConexos {
   criados: number;
@@ -367,7 +367,7 @@ export async function aplicarConexos(
           where x.id in (select l.conexo_id ${alvo} and l.conexo_id is not null)`,
         [importId],
       )
-    ).map((r) => r.id),
+    ).map((linha) => linha.id),
   );
 
   // A sequence só cobre as linhas SEM id informado. Reservar para todas gastaria
@@ -395,7 +395,7 @@ export async function aplicarConexos(
           `select chave, valor from conexos_import_mapa where import_id = @p0 and tipo = @p1`,
           [importId, tipo],
         )
-      ).map((l) => [l.chave, l.valor] as const),
+      ).map((linha) => [linha.chave, linha.valor] as const),
     );
   // Tipos das colunas de usuário: lidos UMA vez por carga (ver
   // `tiposDeColunasDeUsuario`) e usados para converter cada célula `cf:`.
@@ -420,7 +420,7 @@ export async function aplicarConexos(
     string,
     { pv: string | null; pr: string | null; prp: string | null }
   >();
-  for (const r of await query<{
+  for (const contrato of await query<{
     id: string;
     pv: string | null;
     pr: string | null;
@@ -438,7 +438,7 @@ export async function aplicarConexos(
                     where l.import_id = @p0)`,
     [importId],
   )) {
-    pctDoContrato.set(r.id, { pv: r.pv, pr: r.pr, prp: r.prp });
+    pctDoContrato.set(contrato.id, { pv: contrato.pv, pr: contrato.pr, prp: contrato.prp });
   }
   const contratoDoLicenciamento = new Map(
     (
@@ -449,17 +449,17 @@ export async function aplicarConexos(
           where l.import_id = @p0 and lic.contrato_id is not null`,
         [importId],
       )
-    ).map((r) => [r.chave, r.valor] as const),
+    ).map((linha) => [linha.chave, linha.valor] as const),
   );
   /** O % da linha, quando ele difere do contrato; `undefined` = vale o do contrato. */
   const excecaoDePercentual = (
     celula: string | undefined,
     doContrato: string | null | undefined,
   ): string | undefined => {
-    const d = decimalDaPlanilha((celula ?? "").trim());
-    if (d === null) return undefined;
-    const c = doContrato == null ? null : decimalDoBanco(doContrato);
-    return c !== null && c === d ? undefined : d;
+    const daPlanilha = decimalDaPlanilha((celula ?? "").trim());
+    if (daPlanilha === null) return undefined;
+    const daContrato = doContrato == null ? null : decimalDoBanco(doContrato);
+    return daContrato !== null && daContrato === daPlanilha ? undefined : daPlanilha;
   };
 
   const pendencias: unknown[][] = [];
@@ -485,7 +485,7 @@ export async function aplicarConexos(
   // pelo laço exatamente uma vez — e a conta no fim confere isso.
   const alvos = (
     await query<{ linha: number }>(`select l.linha ${alvo} order by l.linha`, [importId])
-  ).map((r) => r.linha);
+  ).map((linha) => linha.linha);
 
   const LOTE = 20_000;
   for (let inicio = 0; inicio < alvos.length; inicio += LOTE) {
@@ -524,18 +524,18 @@ export async function aplicarConexos(
     // apagava conexo nenhum, e ainda esbarrava em `fk_conexos_produto` ao tentar
     // remover produto que já tinha conexo apontando.
     const paresDoLote: Array<[string, string]> = [];
-    for (const l of linhas) {
-      const c = JSON.parse(l.celulas) as Record<string, string>;
+    for (const linha of linhas) {
+      const celulas = JSON.parse(linha.celulas) as Record<string, string>;
       // Origem é OBRIGATÓRIA e decide de qual lado do produto o conexo lê
       // (licenciamento ou reexibição). Não há palpite padrão: gravar no lado
       // errado muda o cálculo de venda, então a linha é recusada com o motivo.
-      const rotuloOrigem = (l.origem_despesa ?? "").trim();
+      const rotuloOrigem = (linha.origem_despesa ?? "").trim();
       const origem = origemBaseDeRotulo(rotuloOrigem);
       if (!origem) {
         ignorados++;
         pendencias.push([
           importId,
-          l.linha,
+          linha.linha,
           null,
           "origemDespesa",
           rotuloOrigem
@@ -551,15 +551,15 @@ export async function aplicarConexos(
       // Participante é sempre pessoa física (1.4.16). A conferência já avisou
       // (item "participante-pj"), e a etapa de pessoas não criou essa pessoa.
       // Antes do id, pelo mesmo motivo da origem: linha recusada não reserva número.
-      if (l.participante_pj) {
+      if (linha.participante_pj) {
         ignorados++;
         pendencias.push([
           importId,
-          l.linha,
+          linha.linha,
           null,
           "participante",
           (
-            `Participante "${(c.participante ?? "").trim()}" está como pessoa jurídica (pelo Tipo ` +
+            `Participante "${(celulas.participante ?? "").trim()}" está como pessoa jurídica (pelo Tipo ` +
             `de cadastro, ou por trazer CNPJ sem CPF). Participante é sempre pessoa física: a ` +
             `linha ficou de fora.`
           ).slice(0, 400),
@@ -571,7 +571,7 @@ export async function aplicarConexos(
       // Fica DEPOIS da checagem de origem de propósito: linha recusada ali não
       // é inserida, e marcar o id como usado faria uma linha boa mais adiante,
       // com o mesmo número, ser recusada como duplicada.
-      const informado = (l.conexo_id ?? "").trim();
+      const informado = (linha.conexo_id ?? "").trim();
       let id: string;
       if (informado) {
         const recusa = !SO_DIGITOS.test(informado)
@@ -585,7 +585,7 @@ export async function aplicarConexos(
                 : null;
         if (recusa) {
           ignorados++;
-          pendencias.push([importId, l.linha, null, "id", recusa]);
+          pendencias.push([importId, linha.linha, null, "id", recusa]);
           continue;
         }
         idsInformados.add(informado);
@@ -595,9 +595,9 @@ export async function aplicarConexos(
         id = String(proximo++);
       }
 
-      const { campos, problemas } = camposEscalaresDeCelulas(c);
-      for (const p of problemas) {
-        pendencias.push([importId, l.linha, null, p.campo, p.mensagem]);
+      const { campos, problemas } = camposEscalaresDeCelulas(celulas);
+      for (const problema of problemas) {
+        pendencias.push([importId, linha.linha, null, problema.campo, problema.mensagem]);
       }
 
       // Campo que o sistema não honra vira PENDÊNCIA VISÍVEL, não descarte
@@ -610,34 +610,37 @@ export async function aplicarConexos(
       for (const campo of Object.keys(CAMPOS_RECUSADOS)) {
         const valor = campos[campo];
         if (valor === undefined || valor === null || valor === "") continue;
-        const g = calculadasPreenchidas.get(campo);
-        if (g) g.n++;
-        else calculadasPreenchidas.set(campo, { primeira: l.linha, n: 1 });
+        const preenchidas = calculadasPreenchidas.get(campo);
+        if (preenchidas) preenchidas.n++;
+        else calculadasPreenchidas.set(campo, { primeira: linha.linha, n: 1 });
       }
 
       const valores: Record<string, unknown> = {
         id,
-        produto_id: l.r_produto_id,
+        produto_id: linha.r_produto_id,
         origem,
         criado_em: agora,
-        contrato_id: l.r_contrato_sa_id ?? null,
-        elenco_item_id: l.r_elenco_item_id ?? null,
-        pessoa_id: l.r_pessoa_id ?? null,
-        funcao_id: l.r_funcao_id ?? null,
-        licenciamento_id: l.r_licenciamento_id ?? null,
-        reexibicao_id: l.r_reexibicao_id ?? null,
-        empresa_contratada_id: l.r_empresa_id ?? null,
-        origem_despesa_id: origensDespesa.get((c.origemDespesa ?? "").trim().toLowerCase()) ?? null,
-        situacao_pagamento_id: situacoes.get((c.situacao ?? "").trim().toLowerCase()) ?? null,
+        contrato_id: linha.r_contrato_sa_id ?? null,
+        elenco_item_id: linha.r_elenco_item_id ?? null,
+        pessoa_id: linha.r_pessoa_id ?? null,
+        funcao_id: linha.r_funcao_id ?? null,
+        licenciamento_id: linha.r_licenciamento_id ?? null,
+        reexibicao_id: linha.r_reexibicao_id ?? null,
+        empresa_contratada_id: linha.r_empresa_id ?? null,
+        origem_despesa_id:
+          origensDespesa.get((celulas.origemDespesa ?? "").trim().toLowerCase()) ?? null,
+        situacao_pagamento_id: situacoes.get((celulas.situacao ?? "").trim().toLowerCase()) ?? null,
         tipo_solicitacao_id:
-          tiposSolicitacao.get((c.tipoSolicitacao ?? "").trim().toLowerCase()) ?? null,
-        indice_reajuste_id: indices.get((c.indiceReajuste ?? "").trim().toLowerCase()) ?? null,
+          tiposSolicitacao.get((celulas.tipoSolicitacao ?? "").trim().toLowerCase()) ?? null,
+        indice_reajuste_id:
+          indices.get((celulas.indiceReajuste ?? "").trim().toLowerCase()) ?? null,
         // Território: o cadastro é criado na etapa de lookups quando não existe.
         territorio_exibicao_id:
-          territorios.get((c.territorioExibicao ?? "").trim().toLowerCase()) ?? null,
+          territorios.get((celulas.territorioExibicao ?? "").trim().toLowerCase()) ?? null,
         custom_fields: (() => {
-          const { patch, problemas: probCf } = customFieldsPatchDeCelulas(c, tiposCf);
-          for (const p of probCf) pendencias.push([importId, l.linha, null, p.campo, p.mensagem]);
+          const { patch, problemas: probCf } = customFieldsPatchDeCelulas(celulas, tiposCf);
+          for (const problema of probCf)
+            pendencias.push([importId, linha.linha, null, problema.campo, problema.mensagem]);
           return patch ? JSON.stringify(patch) : null;
         })(),
       };
@@ -646,25 +649,25 @@ export async function aplicarConexos(
         if (col) valores[col] = valor;
       }
       // Atributos do próprio conexo (1.4.13, migração 045).
-      valores.observacoes = c.observacoes || null;
-      valores.ordem = c.ordem || null;
-      valores.data_base = parseDateISO((c.dataBase ?? "").trim()) ?? null;
-      valores.orcamento_id = orcamentos.get((c.orcamento ?? "").trim().toLowerCase()) ?? null;
+      valores.observacoes = celulas.observacoes || null;
+      valores.ordem = celulas.ordem || null;
+      valores.data_base = parseDateISO((celulas.dataBase ?? "").trim()) ?? null;
+      valores.orcamento_id = orcamentos.get((celulas.orcamento ?? "").trim().toLowerCase()) ?? null;
 
-      const ctSa = l.r_contrato_sa_id ? pctDoContrato.get(l.r_contrato_sa_id) : undefined;
-      const idVenda = l.r_licenciamento_id
-        ? contratoDoLicenciamento.get(l.r_licenciamento_id)
+      const ctSa = linha.r_contrato_sa_id ? pctDoContrato.get(linha.r_contrato_sa_id) : undefined;
+      const idVenda = linha.r_licenciamento_id
+        ? contratoDoLicenciamento.get(linha.r_licenciamento_id)
         : undefined;
       const ctVenda = idVenda ? pctDoContrato.get(idVenda) : undefined;
-      const pv = excecaoDePercentual(c.contratoVendaPercVenda, ctVenda?.pv);
-      const pr = excecaoDePercentual(c.contratoSaPercReexibicao, ctSa?.pr);
-      const prp = excecaoDePercentual(c.contratoSaPercReexibicaoParcial, ctSa?.prp);
+      const pv = excecaoDePercentual(celulas.contratoVendaPercVenda, ctVenda?.pv);
+      const pr = excecaoDePercentual(celulas.contratoSaPercReexibicao, ctSa?.pr);
+      const prp = excecaoDePercentual(celulas.contratoSaPercReexibicaoParcial, ctSa?.prp);
       if (pv !== undefined) valores.perc_sobre_venda = pv;
       if (pr !== undefined) valores.perc_sobre_reexibicao = pr;
       if (prp !== undefined) valores.perc_sobre_reexibicao_parcial = prp;
 
       bloco.push(ORDEM_COLUNAS.map((col) => valores[col] ?? null));
-      paresDoLote.push([String(l.linha), String(valores.id)]);
+      paresDoLote.push([String(linha.linha), String(valores.id)]);
       criados++;
     }
 
@@ -688,14 +691,14 @@ export async function aplicarConexos(
     );
   }
 
-  for (const [campo, g] of calculadasPreenchidas) {
+  for (const [campo, preenchidas] of calculadasPreenchidas) {
     pendencias.push([
       importId,
-      g.primeira,
+      preenchidas.primeira,
       null,
       campo,
       `"${campo}" ${CAMPOS_RECUSADOS[campo]}. O valor da planilha foi ignorado em ` +
-        `${g.n.toLocaleString("pt-BR")} linha(s), a partir desta.`,
+        `${preenchidas.n.toLocaleString("pt-BR")} linha(s), a partir desta.`,
     ]);
   }
   if (pendencias.length) {

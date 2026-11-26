@@ -81,28 +81,29 @@ const SITUACAO: Record<ColunaLayout["situacao"], { rotulo: string; classe: strin
 /** Acima disto a régua mostra as pontas e um "…" no meio. */
 const MAX_CELULAS = 6;
 
-const posicoes = (n: number) => (n === 1 ? "uma posição" : `${n} posições`);
+const posicoes = (quantidade: number) =>
+  quantidade === 1 ? "uma posição" : `${quantidade} posições`;
 
 /** O que um trecho deslocado diz, já desmontado para o cartão. */
-function lerBloco(b: BlocoDeslocado, colunas: ColunaLayout[]) {
-  const porLetra = new Map(colunas.map((c) => [c.letra, c]));
-  const de = porLetra.get(b.de);
-  const ate = porLetra.get(b.ate);
-  const vazia = b.vazia ? (porLetra.get(b.vazia) ?? null) : null;
+function lerBloco(bloco: BlocoDeslocado, colunas: ColunaLayout[]) {
+  const porLetra = new Map(colunas.map((coluna) => [coluna.letra, coluna]));
+  const de = porLetra.get(bloco.de);
+  const ate = porLetra.get(bloco.ate);
+  const vazia = bloco.vazia ? (porLetra.get(bloco.vazia) ?? null) : null;
   const ini = de?.indice ?? 0;
   const fim = ate?.indice ?? ini;
-  const n = fim - ini + 1;
-  const k = b.deslocamento;
+  const quantidade = fim - ini + 1;
+  const deslocamento = bloco.deslocamento;
   // A coluna que deveria ter o conteúdo que foi parar no começo do trecho.
-  const origem = colunas[ini - k] ?? null;
+  const origem = colunas[ini - deslocamento] ?? null;
 
-  const letras = n === 1 ? b.de : `${b.de}–${b.ate}`;
-  const lado = k > 0 ? "à direita" : "à esquerda";
+  const letras = quantidade === 1 ? bloco.de : `${bloco.de}–${bloco.ate}`;
+  const lado = deslocamento > 0 ? "à direita" : "à esquerda";
   const titulo = vazia
-    ? `"${vazia.rotulo}" ficou vazia: ${n === 1 ? "o conteúdo dela está" : `${n} colunas estão`} ${posicoes(Math.abs(k))} ${lado}`
-    : `"${de?.rotulo ?? b.de}" recebeu o conteúdo de "${origem?.rotulo ?? "outra coluna"}"`;
-  const alvo = n === 1 ? `a coluna ${b.de}` : `as colunas ${b.de} a ${b.ate}`;
-  const sentido = k > 0 ? "esquerda" : "direita";
+    ? `"${vazia.rotulo}" ficou vazia: ${quantidade === 1 ? "o conteúdo dela está" : `${quantidade} colunas estão`} ${posicoes(Math.abs(deslocamento))} ${lado}`
+    : `"${de?.rotulo ?? bloco.de}" recebeu o conteúdo de "${origem?.rotulo ?? "outra coluna"}"`;
+  const alvo = quantidade === 1 ? `a coluna ${bloco.de}` : `as colunas ${bloco.de} a ${bloco.ate}`;
+  const sentido = deslocamento > 0 ? "esquerda" : "direita";
 
   // A régua: o trecho, a coluna que ficou vazia e uma vizinha de cada lado,
   // quando cabem. Trecho comprido mostra só as pontas.
@@ -120,11 +121,11 @@ function lerBloco(b: BlocoDeslocado, colunas: ColunaLayout[]) {
     letras,
     titulo,
     alvo,
-    passo: `${posicoes(Math.abs(k))} para a ${sentido}`,
+    passo: `${posicoes(Math.abs(deslocamento))} para a ${sentido}`,
     origem: origem?.letra ?? null,
-    varias: n > 1,
+    varias: quantidade > 1,
     celulas,
-    texto: b.texto,
+    texto: bloco.texto,
   };
 }
 
@@ -141,13 +142,13 @@ function Regua({ indices, colunas }: { indices: (number | "…")[]; colunas: Col
               …
             </div>
           );
-        const c = colunas[i];
-        if (!c) return null;
-        const vazia = c.preenchidos === 0;
-        const fora = c.situacao === "deslocada";
+        const coluna = colunas[i];
+        if (!coluna) return null;
+        const vazia = coluna.preenchidos === 0;
+        const fora = coluna.situacao === "deslocada";
         return (
           <div
-            key={c.indice}
+            key={coluna.indice}
             className={cn(
               "grid w-32 shrink-0 border-r text-[11.5px] last:border-r-0",
               fora && !vazia && "shadow-[inset_0_-2px_0_var(--destructive)]",
@@ -158,14 +159,14 @@ function Regua({ indices, colunas }: { indices: (number | "…")[]; colunas: Col
               className={cn(
                 "bg-muted px-2 py-0.5 text-center font-mono text-[11px] font-bold text-muted-foreground",
                 fora && "bg-destructive/10 text-destructive",
-                c.situacao === "certa" &&
+                coluna.situacao === "certa" &&
                   "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
               )}
             >
-              {c.letra}
+              {coluna.letra}
             </span>
-            <span className="truncate px-2 pt-1 font-medium" title={c.rotulo}>
-              {c.rotulo}
+            <span className="truncate px-2 pt-1 font-medium" title={coluna.rotulo}>
+              {coluna.rotulo}
             </span>
             <span
               className={cn(
@@ -173,9 +174,9 @@ function Regua({ indices, colunas }: { indices: (number | "…")[]; colunas: Col
                 vazia && "font-sans italic",
                 vazia && fora && "text-destructive",
               )}
-              title={c.exemplo ?? undefined}
+              title={coluna.exemplo ?? undefined}
             >
-              {vazia ? "vazia" : (c.exemplo ?? "—")}
+              {vazia ? "vazia" : (coluna.exemplo ?? "—")}
             </span>
           </div>
         );
@@ -199,34 +200,39 @@ function TabelaDetalhe({ linhas }: { linhas: ColunaLayout[] }) {
           </tr>
         </thead>
         <tbody>
-          {linhas.map((c) => {
-            const s = SITUACAO[c.situacao];
-            const destaque = c.situacao === "deslocada" || c.situacao === "confira";
+          {linhas.map((coluna) => {
+            const estilo = SITUACAO[coluna.situacao];
+            const destaque = coluna.situacao === "deslocada" || coluna.situacao === "confira";
             return (
               <tr
-                key={c.indice}
-                className={cn("border-t", c.situacao === "deslocada" && "bg-destructive/[0.04]")}
+                key={coluna.indice}
+                className={cn(
+                  "border-t",
+                  coluna.situacao === "deslocada" && "bg-destructive/[0.04]",
+                )}
               >
                 <td className="whitespace-nowrap px-3 py-1.5">
-                  <span className="mr-1.5 font-mono text-muted-foreground">{c.letra}</span>
-                  <span className={cn(destaque && "font-medium")}>{c.rotulo}</span>
+                  <span className="mr-1.5 font-mono text-muted-foreground">{coluna.letra}</span>
+                  <span className={cn(destaque && "font-medium")}>{coluna.rotulo}</span>
                 </td>
                 <td className="whitespace-nowrap px-3 py-1.5 text-muted-foreground">
-                  {c.esperadoNome ?? "qualquer texto"}
+                  {coluna.esperadoNome ?? "qualquer texto"}
                 </td>
                 <td className="whitespace-nowrap px-3 py-1.5">
-                  {c.preenchidos === 0 ? (
+                  {coluna.preenchidos === 0 ? (
                     <span className="text-muted-foreground">vazia</span>
                   ) : (
-                    (c.encontradoNome ?? "—")
+                    (coluna.encontradoNome ?? "—")
                   )}
                 </td>
                 <td className="max-w-[16rem] truncate px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
-                  {c.exemplo ?? "—"}
+                  {coluna.exemplo ?? "—"}
                 </td>
                 <td className="whitespace-nowrap px-3 py-1.5 text-right">
-                  <span className={cn("rounded px-1.5 py-0.5 text-[11px] font-medium", s.classe)}>
-                    {s.rotulo}
+                  <span
+                    className={cn("rounded px-1.5 py-0.5 text-[11px] font-medium", estilo.classe)}
+                  >
+                    {estilo.rotulo}
                   </span>
                 </td>
               </tr>
@@ -251,20 +257,20 @@ export function EtapaLayout({
   const [abertos, setAbertos] = useState<Set<number>>(() => new Set([0]));
   const [detalhe, setDetalhe] = useState(false);
   const alternar = (i: number) =>
-    setAbertos((s) => {
-      const n = new Set(s);
-      if (n.has(i)) n.delete(i);
-      else n.add(i);
-      return n;
+    setAbertos((anteriores) => {
+      const novos = new Set(anteriores);
+      if (novos.has(i)) novos.delete(i);
+      else novos.add(i);
+      return novos;
     });
 
   // O detalhe mostra as colunas com problema e as vizinhas delas: o
   // deslocamento só se entende vendo a coluna do lado.
   const marcadas = new Set<number>();
-  for (const c of layout.colunas)
-    if (c.situacao === "deslocada" || c.situacao === "confira")
-      for (const j of [c.indice - 1, c.indice, c.indice + 1]) marcadas.add(j);
-  const linhas = layout.colunas.filter((c) => marcadas.has(c.indice) && c.campo);
+  for (const coluna of layout.colunas)
+    if (coluna.situacao === "deslocada" || coluna.situacao === "confira")
+      for (const j of [coluna.indice - 1, coluna.indice, coluna.indice + 1]) marcadas.add(j);
+  const linhas = layout.colunas.filter((coluna) => marcadas.has(coluna.indice) && coluna.campo);
 
   const nb = layout.blocos.length;
   const nc = layout.confira.length;
@@ -304,12 +310,12 @@ export function EtapaLayout({
         </div>
 
         {/* Um cartão por trecho deslocado. */}
-        {layout.blocos.map((b, i) => {
-          const t = lerBloco(b, layout.colunas);
+        {layout.blocos.map((bloco, i) => {
+          const trecho = lerBloco(bloco, layout.colunas);
           const aberto = abertos.has(i);
           return (
             <div
-              key={`${b.de}${b.ate}`}
+              key={`${bloco.de}${bloco.ate}`}
               className={cn(
                 "rounded-lg border bg-card transition-colors",
                 aberto && "border-destructive/40",
@@ -319,13 +325,13 @@ export function EtapaLayout({
                 type="button"
                 onClick={() => alternar(i)}
                 aria-expanded={aberto}
-                title={t.texto}
+                title={trecho.texto}
                 className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-[13px] hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 <span className="shrink-0 rounded-md bg-destructive/10 px-1.5 py-0.5 font-mono text-xs font-bold text-destructive">
-                  {t.letras}
+                  {trecho.letras}
                 </span>
-                <span className="min-w-0 flex-1">{t.titulo}</span>
+                <span className="min-w-0 flex-1">{trecho.titulo}</span>
                 <ChevronRight
                   className={cn(
                     "h-4 w-4 shrink-0 text-muted-foreground transition-transform",
@@ -335,18 +341,18 @@ export function EtapaLayout({
               </button>
               {aberto && (
                 <div className="grid gap-2.5 px-3 pb-3">
-                  <Regua indices={t.celulas} colunas={layout.colunas} />
+                  <Regua indices={trecho.celulas} colunas={layout.colunas} />
                   <p className="flex items-start gap-2 rounded-md bg-primary/5 px-2.5 py-2 text-[12.5px]">
                     <MoveHorizontal className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
                     <span>
                       Na planilha, mova{" "}
                       <b className="font-semibold text-primary">
-                        {t.alvo} {t.passo}
+                        {trecho.alvo} {trecho.passo}
                       </b>
-                      {t.origem && (
+                      {trecho.origem && (
                         <>
-                          , de volta para <span className="font-mono">{t.origem}</span>
-                          {t.varias ? " em diante" : ""}
+                          , de volta para <span className="font-mono">{trecho.origem}</span>
+                          {trecho.varias ? " em diante" : ""}
                         </>
                       )}
                       .
@@ -368,22 +374,22 @@ export function EtapaLayout({
               </p>
             )}
             <ul className="divide-y divide-amber-300/40 dark:divide-amber-500/20">
-              {layout.confira.map((c) => (
+              {layout.confira.map((coluna) => (
                 <li
-                  key={c.indice}
+                  key={coluna.indice}
                   className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-3 py-2 text-[12.5px]"
                 >
                   <span className="font-mono text-xs font-bold text-amber-700 dark:text-amber-400">
-                    {c.letra}
+                    {coluna.letra}
                   </span>
-                  <span className="font-medium">{c.rotulo}</span>
+                  <span className="font-medium">{coluna.rotulo}</span>
                   <span className="text-muted-foreground">
-                    deveria ter {c.esperadoNome ?? "texto"}, veio{" "}
-                    {c.encontradoNome ?? "outro formato"}
+                    deveria ter {coluna.esperadoNome ?? "texto"}, veio{" "}
+                    {coluna.encontradoNome ?? "outro formato"}
                   </span>
-                  {c.exemplo && (
+                  {coluna.exemplo && (
                     <span className="max-w-full truncate font-mono text-[11px] text-muted-foreground">
-                      “{c.exemplo}”
+                      “{coluna.exemplo}”
                     </span>
                   )}
                 </li>
@@ -395,7 +401,7 @@ export function EtapaLayout({
         <div>
           <button
             type="button"
-            onClick={() => setDetalhe((v) => !v)}
+            onClick={() => setDetalhe((anterior) => !anterior)}
             aria-expanded={detalhe}
             className="flex items-center gap-1 rounded text-xs font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >

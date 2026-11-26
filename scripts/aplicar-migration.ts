@@ -31,7 +31,7 @@ async function main() {
   // de identificador não conta.
   const lotes = sqlText
     .split(/^\s*GO\s*$/gim)
-    .map((s) => s.trim())
+    .map((trecho) => trecho.trim())
     .filter(Boolean);
 
   const pool = await getPool();
@@ -39,10 +39,10 @@ async function main() {
   for (let i = 0; i < lotes.length; i++) {
     try {
       await pool.request().batch(lotes[i]);
-    } catch (e) {
+    } catch (erro) {
       console.error(`\nfalhou no lote ${i + 1}/${lotes.length}:`);
       console.error(lotes[i].slice(0, 300));
-      throw e;
+      throw erro;
     }
   }
   console.log(
@@ -52,7 +52,7 @@ async function main() {
   process.exit(0);
 }
 
-main().catch((e) => {
-  console.error("falhou:", e);
+main().catch((erro) => {
+  console.error("falhou:", erro);
   process.exit(1);
 });

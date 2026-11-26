@@ -56,32 +56,32 @@ function carregarEnv() {
   for (const cand of [join(aqui, ".env"), join(aqui, "..", ".env")]) {
     if (!existsSync(cand)) continue;
     for (const linha of readFileSync(cand, "utf8").split("\n")) {
-      const t = linha.trim();
-      if (!t || t.startsWith("#")) continue;
-      const i = t.indexOf("=");
+      const conteudo = linha.trim();
+      if (!conteudo || conteudo.startsWith("#")) continue;
+      const i = conteudo.indexOf("=");
       if (i === -1) continue;
-      const k = t.slice(0, i).trim();
-      let v = t.slice(i + 1).trim();
-      if (v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1);
-      if (!(k in process.env)) process.env[k] = v;
+      const chave = conteudo.slice(0, i).trim();
+      let valor = conteudo.slice(i + 1).trim();
+      if (valor.startsWith('"') && valor.endsWith('"')) valor = valor.slice(1, -1);
+      if (!(chave in process.env)) process.env[chave] = valor;
     }
     break;
   }
 }
 
 function conexao() {
-  const e = process.env;
+  const ambiente = process.env;
   return {
-    server: e.SQLSERVER_HOST || "localhost",
-    port: e.SQLSERVER_PORT ? Number(e.SQLSERVER_PORT) : 1433,
-    user: e.SQLSERVER_USER,
-    password: e.SQLSERVER_PASSWORD,
-    database: e.SQLSERVER_DATABASE,
+    server: ambiente.SQLSERVER_HOST || "localhost",
+    port: ambiente.SQLSERVER_PORT ? Number(ambiente.SQLSERVER_PORT) : 1433,
+    user: ambiente.SQLSERVER_USER,
+    password: ambiente.SQLSERVER_PASSWORD,
+    database: ambiente.SQLSERVER_DATABASE,
     options: {
-      encrypt: e.SQLSERVER_ENCRYPT ? e.SQLSERVER_ENCRYPT !== "false" : true,
+      encrypt: ambiente.SQLSERVER_ENCRYPT ? ambiente.SQLSERVER_ENCRYPT !== "false" : true,
       // 1.4.28: sem a chave, o certificado é validado (igual ao db-setup.mjs).
-      trustServerCertificate: String(e.SQLSERVER_TRUST_CERT).trim().toLowerCase() === "true",
-      ...(e.SQLSERVER_INSTANCE ? { instanceName: e.SQLSERVER_INSTANCE } : {}),
+      trustServerCertificate: String(ambiente.SQLSERVER_TRUST_CERT).trim().toLowerCase() === "true",
+      ...(ambiente.SQLSERVER_INSTANCE ? { instanceName: ambiente.SQLSERVER_INSTANCE } : {}),
       enableArithAbort: true,
     },
     // Um banco grande leva minutos para copiar e verificar.
@@ -89,7 +89,7 @@ function conexao() {
   };
 }
 
-const dois = (n) => String(n).padStart(2, "0");
+const dois = (numero) => String(numero).padStart(2, "0");
 
 function log(nivel, evento, dados = {}) {
   const linha = JSON.stringify({ ts: new Date().toISOString(), nivel, evento, ...dados });
@@ -97,9 +97,9 @@ function log(nivel, evento, dados = {}) {
   try {
     const dir = join(aqui, "logs");
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-    const d = new Date();
+    const agora = new Date();
     appendFileSync(
-      join(dir, `backup-${d.getFullYear()}-${dois(d.getMonth() + 1)}.log`),
+      join(dir, `backup-${agora.getFullYear()}-${dois(agora.getMonth() + 1)}.log`),
       linha + "\n",
     );
   } catch {
@@ -118,10 +118,10 @@ export function vencidos(arquivos, banco, dias, agora = Date.now()) {
   const limite = agora - dias * 24 * 3600 * 1000;
   const prefixo = prefixoDiario(banco).toLowerCase();
   return arquivos.filter(
-    (a) =>
-      a.nome.toLowerCase().startsWith(prefixo) &&
-      a.nome.toLowerCase().endsWith(".bak") &&
-      a.modificado < limite,
+    (arquivo) =>
+      arquivo.nome.toLowerCase().startsWith(prefixo) &&
+      arquivo.nome.toLowerCase().endsWith(".bak") &&
+      arquivo.modificado < limite,
   );
 }
 
@@ -148,11 +148,13 @@ export function antigosDeAtualizacao(arquivos, banco, agora = Date.now()) {
   const prefixo = prefixoAntesDe(banco).toLowerCase();
   return arquivos
     .filter(
-      (a) => a.nome.toLowerCase().startsWith(prefixo) && a.nome.toLowerCase().endsWith(".bak"),
+      (arquivo) =>
+        arquivo.nome.toLowerCase().startsWith(prefixo) &&
+        arquivo.nome.toLowerCase().endsWith(".bak"),
     )
-    .sort((a, b) => b.modificado - a.modificado)
+    .sort((arquivoA, arquivoB) => arquivoB.modificado - arquivoA.modificado)
     .slice(ANTES_DE_MANTER)
-    .filter((a) => a.modificado < limite);
+    .filter((arquivo) => arquivo.modificado < limite);
 }
 
 /**
@@ -160,9 +162,9 @@ export function antigosDeAtualizacao(arquivos, banco, agora = Date.now()) {
  * abnormally", e o motivo (pasta que não existe, sem permissão, disco cheio)
  * vem nas mensagens ANTERIORES, que o driver guarda em `precedingErrors`.
  */
-function motivo(e) {
-  const antes = (e?.precedingErrors ?? []).map((x) => x.message);
-  return [...antes, e?.message ?? String(e)].join(" ");
+function motivo(erro) {
+  const antes = (erro?.precedingErrors ?? []).map((anterior) => anterior.message);
+  return [...antes, erro?.message ?? String(erro)].join(" ");
 }
 
 /**
@@ -170,9 +172,11 @@ function motivo(e) {
  * DATABASE permission denied in database 'master'"), que vem antes do
  * "VERIFY DATABASE is terminating abnormally".
  */
-export function semPermissaoDeConferir(e) {
-  return [e, ...(e?.precedingErrors ?? [])].some(
-    (x) => x?.number === 262 || /CREATE DATABASE permission denied/i.test(String(x?.message)),
+export function semPermissaoDeConferir(erro) {
+  return [erro, ...(erro?.precedingErrors ?? [])].some(
+    (erroDoDriver) =>
+      erroDoDriver?.number === 262 ||
+      /CREATE DATABASE permission denied/i.test(String(erroDoDriver?.message)),
   );
 }
 
@@ -223,16 +227,16 @@ async function main() {
   try {
     let pasta = process.env.SG_BACKUP_DIR || "";
     if (!pasta) {
-      const r = await pool
+      const resultado = await pool
         .request()
         .query(`select cast(serverproperty('InstanceDefaultBackupPath') as nvarchar(4000)) as p`);
-      pasta = r.recordset[0].p || "";
+      pasta = resultado.recordset[0].p || "";
     }
     const sep = pasta.includes("/") ? "/" : "\\";
     if (pasta && !pasta.endsWith(sep)) pasta += sep;
 
-    const d = new Date();
-    const carimbo = `${d.getFullYear()}${dois(d.getMonth() + 1)}${dois(d.getDate())}_${dois(d.getHours())}${dois(d.getMinutes())}`;
+    const agora = new Date();
+    const carimbo = `${agora.getFullYear()}${dois(agora.getMonth() + 1)}${dois(agora.getDate())}_${dois(agora.getHours())}${dois(agora.getMinutes())}`;
     const destino = `${pasta}${prefixoDiario(banco)}${carimbo}.bak`;
     const alvo = destino.replace(/'/g, "''");
     const nomeBanco = banco.replace(/]/g, "]]");
@@ -244,22 +248,22 @@ async function main() {
       `with init, checksum${comprimir ? ", compression" : ""}, name = N'SGConexos - backup diario'`;
     try {
       await pool.request().query(comando(true));
-    } catch (e) {
+    } catch (erro) {
       // 1844: "BACKUP DATABASE WITH COMPRESSION is not supported on Express Edition".
-      if (!/compression/i.test(String(e?.message))) throw e;
-      log("aviso", "backup.sem_compressao", { motivo: e.message });
+      if (!/compression/i.test(String(erro?.message))) throw erro;
+      log("aviso", "backup.sem_compressao", { motivo: erro.message });
       await pool.request().query(comando(false));
     }
     let conferido = true;
     try {
       await pool.request().query(`restore verifyonly from disk = N'${alvo}' with checksum`);
-    } catch (e) {
-      if (!semPermissaoDeConferir(e)) throw e;
+    } catch (erro) {
+      if (!semPermissaoDeConferir(erro)) throw erro;
       conferido = false;
-      log("aviso", "backup.sem_conferencia", { destino, motivo: motivo(e) });
+      log("aviso", "backup.sem_conferencia", { destino, motivo: motivo(erro) });
       await registrar(pool, "alerta", ALERTA_SEM_CONFERENCIA, null, {
         arquivo: destino,
-        motivo: motivo(e),
+        motivo: motivo(erro),
       });
     }
     log("info", "backup.ok", {
@@ -274,14 +278,14 @@ async function main() {
         nome,
         modificado: statSync(join(pasta, nome)).mtimeMs,
       }));
-      for (const a of vencidos(arquivos, banco, dias)) {
-        unlinkSync(join(pasta, a.nome));
-        log("info", "backup.apagado", { arquivo: a.nome });
+      for (const arquivo of vencidos(arquivos, banco, dias)) {
+        unlinkSync(join(pasta, arquivo.nome));
+        log("info", "backup.apagado", { arquivo: arquivo.nome });
       }
       // Os de "antes da atualização": ver `antigosDeAtualizacao`.
-      for (const a of antigosDeAtualizacao(arquivos, banco)) {
-        unlinkSync(join(pasta, a.nome));
-        log("info", "backup.apagado", { arquivo: a.nome, tipo: "antes da atualização" });
+      for (const arquivo of antigosDeAtualizacao(arquivos, banco)) {
+        unlinkSync(join(pasta, arquivo.nome));
+        log("info", "backup.apagado", { arquivo: arquivo.nome, tipo: "antes da atualização" });
       }
     } else {
       log("aviso", "backup.retencao_pulada", {
@@ -290,9 +294,9 @@ async function main() {
         pasta,
       });
     }
-  } catch (e) {
-    log("erro", "backup.falhou", { mensagem: motivo(e) });
-    await registrar(pool, "erro", `O backup diário falhou: ${motivo(e)}`, e?.stack);
+  } catch (erro) {
+    log("erro", "backup.falhou", { mensagem: motivo(erro) });
+    await registrar(pool, "erro", `O backup diário falhou: ${motivo(erro)}`, erro?.stack);
     process.exitCode = 1;
   } finally {
     await pool.close();
@@ -301,8 +305,8 @@ async function main() {
 
 // Só roda quando chamado direto: o teste importa `vencidos` sem disparar backup.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((e) => {
-    log("erro", "backup.falhou", { mensagem: e?.message ?? String(e) });
+  main().catch((erro) => {
+    log("erro", "backup.falhou", { mensagem: erro?.message ?? String(erro) });
     process.exitCode = 1;
   });
 }

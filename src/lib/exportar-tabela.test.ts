@@ -9,9 +9,9 @@ import { colunasExportaveis, montarPlanilhaTabela, type ColunaExportavel } from 
 type Linha = { nome: string; nasc: string; qtd: number };
 
 const COLUNAS: ColunaExportavel<Linha>[] = [
-  { id: "nome", header: "Nome", type: "text", accessor: (l) => l.nome },
-  { id: "nasc", header: "Nascimento", type: "date", accessor: (l) => l.nasc },
-  { id: "qtd", header: "Quantidade", type: "number", accessor: (l) => l.qtd },
+  { id: "nome", header: "Nome", type: "text", accessor: (linha) => linha.nome },
+  { id: "nasc", header: "Nascimento", type: "date", accessor: (linha) => linha.nasc },
+  { id: "qtd", header: "Quantidade", type: "number", accessor: (linha) => linha.qtd },
 ];
 
 describe("colunasExportaveis", () => {
@@ -20,7 +20,7 @@ describe("colunasExportaveis", () => {
       COLUNAS[2],
       { id: "_actions", header: "", type: "text", accessor: () => "" },
       COLUNAS[0],
-    ]).map((c) => c.id);
+    ]).map((coluna) => coluna.id);
     expect(ids).toEqual(["qtd", "nome"]);
   });
 });
@@ -64,27 +64,27 @@ describe("buscarTodasAsLinhas", () => {
   it("percorre os blocos com a mesma consulta, ignorando a página da tela", async () => {
     const pedidos: Array<{ page: number; pageSize: number; search?: string; tot: unknown }> = [];
     const linhas = await buscarTodasAsLinhas(
-      async (q) => {
+      async (consulta) => {
         pedidos.push({
-          page: q.page,
-          pageSize: q.pageSize,
-          search: q.search,
-          tot: q.totalizadores,
+          page: consulta.page,
+          pageSize: consulta.pageSize,
+          search: consulta.search,
+          tot: consulta.totalizadores,
         });
-        return { rows: q.page < 2 ? [1, 2] : [3], total: 5 };
+        return { rows: consulta.page < 2 ? [1, 2] : [3], total: 5 };
       },
       CONSULTA,
       2,
     );
     expect(linhas).toEqual([1, 2, 1, 2, 3]);
-    expect(pedidos.map((p) => p.page)).toEqual([0, 1, 2]);
-    expect(pedidos.every((p) => p.pageSize === 2 && p.search === "ana")).toBe(true);
+    expect(pedidos.map((pedido) => pedido.page)).toEqual([0, 1, 2]);
+    expect(pedidos.every((pedido) => pedido.pageSize === 2 && pedido.search === "ana")).toBe(true);
     expect(pedidos[0].tot).toEqual({});
   });
 
   it("para quando o bloco vem cheio e o seguinte vem vazio", async () => {
     const linhas = await buscarTodasAsLinhas(
-      async (q) => ({ rows: q.page === 0 ? [1, 2] : [], total: 2 }),
+      async (consulta) => ({ rows: consulta.page === 0 ? [1, 2] : [], total: 2 }),
       CONSULTA,
       2,
     );

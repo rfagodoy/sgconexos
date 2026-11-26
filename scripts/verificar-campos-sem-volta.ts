@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { query, getPool } from "../src/db/client";
 
 const RAIZ = process.cwd();
-const ler = (p: string) => readFileSync(join(RAIZ, p), "utf8");
+const ler = (caminho: string) => readFileSync(join(RAIZ, caminho), "utf8");
 
 const sqlGrade = ler("src/lib/conexos/columns-sql.ts");
 const sqlRecalc = ler("src/lib/conexos/recalculo.ts");
@@ -31,8 +31,8 @@ const corpo = bloco.slice(0, bloco.indexOf("\n);"));
 const colunas = [
   ...corpo.matchAll(/^\s{2}(\w+)\s+(?:NVARCHAR|FLOAT|BIT|INT|DATETIMEOFFSET|VARBINARY)/gm),
 ]
-  .map((m) => m[1])
-  .filter((c) => !c.startsWith("calc_") && c !== "id_ordem");
+  .map((ocorrencia) => ocorrencia[1])
+  .filter((coluna) => !coluna.startsWith("calc_") && coluna !== "id_ordem");
 
 /**
  * Uma coluna é LIDA se aparece:
@@ -78,7 +78,7 @@ async function main() {
   }
 
   console.log(`=== LIDAS de fato (${lidas.length}) ===`);
-  for (const [c, onde] of lidas) console.log(`  ${c.padEnd(42)} ${onde.join(", ")}`);
+  for (const [coluna, onde] of lidas) console.log(`  ${coluna.padEnd(42)} ${onde.join(", ")}`);
 
   console.log(`\n=== ESCRITA SEM VOLTA (${semVolta.length}) ===`);
   console.log("(gravadas pela importação ou pela edição; nada lê de volta)\n");
@@ -86,16 +86,18 @@ async function main() {
   // Quantos registros já têm valor — é o que define se ainda dá para decidir
   // sem migração de dados.
   const sel = semVolta
-    .map((c) => `sum(case when ${c} is not null then 1 else 0 end) as [${c}]`)
+    .map((coluna) => `sum(case when ${coluna} is not null then 1 else 0 end) as [${coluna}]`)
     .join(", ");
-  const [n] = await query<Record<string, number>>(`select ${sel} from conexos`);
+  const [preenchidas] = await query<Record<string, number>>(`select ${sel} from conexos`);
   const [{ total }] = await query<{ total: number }>(`select count(*) as total from conexos`);
 
   let comValor = 0;
-  for (const c of semVolta) {
-    const q = Number(n[c] ?? 0);
-    if (q > 0) comValor++;
-    console.log(`  ${c.padEnd(42)} ${String(q).padStart(9)} de ${total.toLocaleString("pt-BR")}`);
+  for (const coluna of semVolta) {
+    const quantidade = Number(preenchidas[coluna] ?? 0);
+    if (quantidade > 0) comValor++;
+    console.log(
+      `  ${coluna.padEnd(42)} ${String(quantidade).padStart(9)} de ${total.toLocaleString("pt-BR")}`,
+    );
   }
 
   /**
@@ -112,7 +114,9 @@ async function main() {
    *   dc_aberto ............... espelho antigo de `calc_dc_aberto`; fica vazio.
    */
   const CONHECIDAS = new Set(["criado_em", "empresa_contratada_id", "dc_aberto"]);
-  const novas = semVolta.filter((c) => !CONHECIDAS.has(c) && Number(n[c] ?? 0) > 0);
+  const novas = semVolta.filter(
+    (coluna) => !CONHECIDAS.has(coluna) && Number(preenchidas[coluna] ?? 0) > 0,
+  );
 
   console.log(
     comValor === 0
@@ -126,16 +130,16 @@ async function main() {
       `  Ou alguém passa a ler, ou a importação recusa com pendência\n` +
         `  (ver CAMPOS_RECUSADOS em import-conexos.ts).`,
     );
-    await getPool().then((p) => p.close());
+    await getPool().then((pool) => pool.close());
     process.exit(1);
   }
   console.log("✓ nenhum campo novo escrevendo para o vazio.");
 
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
   process.exit(0);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

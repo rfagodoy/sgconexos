@@ -49,8 +49,9 @@ for (const nome of readdirSync(PASTA)) {
   total += statSync(caminho).size;
   const texto = readFileSync(caminho, "utf8");
   for (const [rotulo, re] of SINAIS) {
-    const m = re.exec(texto);
-    if (m) achados.push(`  • ${nome}: ${rotulo} — "${m[0].replace(/\s+/g, " ").slice(0, 70)}"`);
+    const achado = re.exec(texto);
+    if (achado)
+      achados.push(`  • ${nome}: ${rotulo} — "${achado[0].replace(/\s+/g, " ").slice(0, 70)}"`);
   }
 }
 

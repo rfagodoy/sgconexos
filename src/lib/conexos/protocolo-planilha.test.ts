@@ -15,15 +15,15 @@ function zipDeclarando(tamanho: number, entradas = 1): Uint8Array {
   local.set(nome, 30);
   const central: Uint8Array[] = [];
   for (let i = 0; i < entradas; i++) {
-    const c = new Uint8Array(46 + nome.length);
-    const v = new DataView(c.buffer);
-    v.setUint32(0, 0x02014b50, true);
-    v.setUint32(24, tamanho, true);
-    v.setUint16(28, nome.length, true);
-    c.set(nome, 46);
-    central.push(c);
+    const registro = new Uint8Array(46 + nome.length);
+    const visao = new DataView(registro.buffer);
+    visao.setUint32(0, 0x02014b50, true);
+    visao.setUint32(24, tamanho, true);
+    visao.setUint16(28, nome.length, true);
+    registro.set(nome, 46);
+    central.push(registro);
   }
-  const tamCentral = central.reduce((a, c) => a + c.length, 0);
+  const tamCentral = central.reduce((total, registro) => total + registro.length, 0);
   const fim = new Uint8Array(22);
   const vf = new DataView(fim.buffer);
   vf.setUint32(0, 0x06054b50, true);
@@ -33,12 +33,12 @@ function zipDeclarando(tamanho: number, entradas = 1): Uint8Array {
   vf.setUint32(16, local.length, true);
   const tudo = new Uint8Array(local.length + tamCentral + 22);
   tudo.set(local, 0);
-  let p = local.length;
-  for (const c of central) {
-    tudo.set(c, p);
-    p += c.length;
+  let posicao = local.length;
+  for (const registro of central) {
+    tudo.set(registro, posicao);
+    posicao += registro.length;
   }
-  tudo.set(fim, p);
+  tudo.set(fim, posicao);
   return tudo;
 }
 
@@ -63,9 +63,9 @@ describe("tamanho da planilha enviada", () => {
     // 3 entradas de ~1,9 GB: cada uma cabe em 32 bits, a soma passa de 4 GB.
     const bomba = zipDeclarando(2_000_000_000, 3);
     expect(tamanhoDescompactado(bomba)!).toBeGreaterThan(LIMITE_DESCOMPACTADO_BYTES);
-    const r = recusaPorTamanho("bomba.xlsx", bomba);
-    expect(r?.status).toBe(413);
-    expect(r?.mensagem).toContain("bomba.xlsx");
+    const recusa = recusaPorTamanho("bomba.xlsx", bomba);
+    expect(recusa?.status).toBe(413);
+    expect(recusa?.mensagem).toContain("bomba.xlsx");
   });
 
   it("entrada em zip64 conta como acima do limite", () => {

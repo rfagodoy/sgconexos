@@ -18,5 +18,5 @@ export const ROTULO_DENSIDADE: Record<Densidade, string> = {
 };
 
 /** Valor guardado (preferência) que não é uma densidade conhecida vira a padrão. */
-export const densidadeValida = (v: unknown): Densidade =>
-  DENSIDADES_EM_ORDEM.includes(v as Densidade) ? (v as Densidade) : "compacta";
+export const densidadeValida = (valor: unknown): Densidade =>
+  DENSIDADES_EM_ORDEM.includes(valor as Densidade) ? (valor as Densidade) : "compacta";

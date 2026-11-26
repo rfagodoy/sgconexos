@@ -71,7 +71,7 @@ export const COLUNAS_DE_CONTRATO_NO_CALCULO: ReadonlySet<string> = new Set(
     ...Object.values(INSUMOS)
       .join(" ")
       .matchAll(/\b(?:cv|csa)\.(\w+)/g),
-  ].map((m) => m[1]),
+  ].map((casamento) => casamento[1]),
 );
 
 /**
@@ -106,7 +106,7 @@ export const FROM_INSUMOS = `
 
 /** A lista de SELECT dos insumos, cada um como `[in_<campo>]`. */
 export const SELECT_INSUMOS = Object.entries(INSUMOS)
-  .map(([k, expr]) => `${expr} as [in_${k}]`)
+  .map(([campo, expr]) => `${expr} as [in_${campo}]`)
   .join(", ");
 
 /** A lista de SELECT das 19 calculadas gravadas, cada uma como `[sql_<id>]`. */
@@ -117,10 +117,10 @@ export const SELECT_CALCULADAS = CALC_IDS.map(
 /** Monta o `CalculadosInput` a partir de uma linha lida com `SELECT_INSUMOS`. */
 export function insumosDaLinha(row: Record<string, unknown>): CalculadosInput {
   const entrada = {} as CalculadosInput;
-  for (const k of Object.keys(INSUMOS) as (keyof CalculadosInput)[]) {
-    const v = row[`in_${k}`];
-    (entrada as unknown as Record<string, unknown>)[k] =
-      typeof v === "number" || v === null || v === undefined ? (v ?? null) : v;
+  for (const campo of Object.keys(INSUMOS) as (keyof CalculadosInput)[]) {
+    const valor = row[`in_${campo}`];
+    (entrada as unknown as Record<string, unknown>)[campo] =
+      typeof valor === "number" || valor === null || valor === undefined ? (valor ?? null) : valor;
   }
   return entrada;
 }

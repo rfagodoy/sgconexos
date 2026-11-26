@@ -32,18 +32,19 @@ async function desfazer(importId: string) {
   // tela de Auditoria. Duas cópias de uma operação destrutiva e sem volta
   // divergiriam na primeira correção feita só de um lado.
   console.log(`Desfazendo ${importId}…`);
-  const r = await desfazerImportacaoCompleta(importId);
-  const linha = (rotulo: string, n: number) => console.log(`  ${rotulo.padEnd(16)} ${n}`);
-  if (r.camposRestaurados)
+  const resultado = await desfazerImportacaoCompleta(importId);
+  const linha = (rotulo: string, quantidade: number) =>
+    console.log(`  ${rotulo.padEnd(16)} ${quantidade}`);
+  if (resultado.camposRestaurados)
     console.log(
-      `  ${"atualizacoes".padEnd(16)} ${r.camposRestaurados} campo(s) em ${r.registrosRestaurados} registro(s) restaurado(s)`,
+      `  ${"atualizacoes".padEnd(16)} ${resultado.camposRestaurados} campo(s) em ${resultado.registrosRestaurados} registro(s) restaurado(s)`,
     );
-  linha("conexos", r.conexos);
-  linha("produtos", r.produtos);
-  linha("contratos", r.contratos);
-  linha("pessoas", r.pessoas);
-  linha("lookups", r.lookups);
-  linha("recalculo", r.recalculados);
+  linha("conexos", resultado.conexos);
+  linha("produtos", resultado.produtos);
+  linha("contratos", resultado.contratos);
+  linha("pessoas", resultado.pessoas);
+  linha("lookups", resultado.lookups);
+  linha("recalculo", resultado.recalculados);
   // Desfazer devolve o sistema ao estado anterior, então a trava global também
   // tem de sair. Sem isto, uma carga recusada no meio deixaria a trava do
   // prazo infinito para trás e o próximo a importar — pela tela ou por aqui —
@@ -86,15 +87,19 @@ const tomou = await execute(
   [importId, arquivo.split(/[\\/]/).pop() ?? "carga.xlsx"],
 );
 if (tomou === 0) {
-  const [t] = await query<{ usuario_nome: string | null; status: string; criado_em: Date }>(
+  const [emAndamento] = await query<{
+    usuario_nome: string | null;
+    status: string;
+    criado_em: Date;
+  }>(
     `select top (1) usuario_nome, status, criado_em from conexos_import
       where trava_ate is not null and trava_ate > sysdatetimeoffset()
       order by criado_em desc`,
   );
   console.error(
     `\nERRO: já há uma importação em andamento` +
-      (t
-        ? ` (${t.usuario_nome ?? "?"}, status ${t.status}, desde ${new Date(t.criado_em).toLocaleString("pt-BR")})`
+      (emAndamento
+        ? ` (${emAndamento.usuario_nome ?? "?"}, status ${emAndamento.status}, desde ${new Date(emAndamento.criado_em).toLocaleString("pt-BR")})`
         : "") +
       `.\nEspere terminar, ou libere pela Administração se ela estiver presa.`,
   );
@@ -103,18 +108,18 @@ if (tomou === 0) {
 
 let pico = 0;
 const amostra = setInterval(() => {
-  const m = process.memoryUsage();
-  pico = Math.max(pico, m.heapUsed + m.external);
+  const memoria = process.memoryUsage();
+  pico = Math.max(pico, memoria.heapUsed + memoria.external);
 }, 250);
 
 const etapa = async <T>(nome: string, fn: () => Promise<T>): Promise<T> => {
-  const t = Date.now();
-  const r = await fn();
+  const inicio = Date.now();
+  const resultado = await fn();
   console.log(
-    `  ${nome.padEnd(20)} ${((Date.now() - t) / 1000).toFixed(1).padStart(7)}s   ` +
+    `  ${nome.padEnd(20)} ${((Date.now() - inicio) / 1000).toFixed(1).padStart(7)}s   ` +
       `pico ${(pico / 1024 / 1024).toFixed(0)} MB`,
   );
-  return r;
+  return resultado;
 };
 
 const t0 = Date.now();
@@ -131,10 +136,10 @@ if (leitura.erro) {
 
 // Conferência antes de gastar as fases caras. Ver `import-preflight.ts` e F6.2.
 const pf = await etapa("conferência", () => verificarAntesDeAplicar(importId));
-for (const a of pf.avisos) console.warn(`    ⚠ ${a}`);
+for (const aviso of pf.avisos) console.warn(`    ⚠ ${aviso}`);
 if (pf.bloqueios.length) {
   console.error(`\nIMPORTAÇÃO RECUSADA antes de gravar qualquer cadastro:`);
-  for (const b of pf.bloqueios) console.error(`  • ${b}`);
+  for (const bloqueio of pf.bloqueios) console.error(`  • ${bloqueio}`);
   await execute(
     `update conexos_import set status='ERRO', mensagem=@p1, trava_ate=null where id=@p0`,
     [importId, pf.bloqueios.join(" ").slice(0, 400)],
@@ -202,7 +207,7 @@ if (ra.linhas || ra.idsDesconhecidos) {
       `${ra.camposAplicados.toLocaleString("pt-BR")} campo(s)`,
   );
   const ent = Object.entries(ra.porEntidade)
-    .map(([e, n]) => `${e} ${n}`)
+    .map(([entidade, quantidade]) => `${entidade} ${quantidade}`)
     .join(", ");
   if (ent) console.log(`    por entidade ... ${ent}`);
   const cc = ra.cadastrosCompartilhados;

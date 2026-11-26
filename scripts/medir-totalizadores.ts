@@ -17,14 +17,14 @@ import { query, getPool } from "../src/db/client";
 const REPS = Number(process.argv[2] ?? 7);
 
 async function medir(rotulo: string, colunas: string[]) {
-  const sel = colunas.map((c, i) => `sum(${c}) as s${i}`).join(", ");
+  const sel = colunas.map((coluna, i) => `sum(${coluna}) as s${i}`).join(", ");
   const tempos: number[] = [];
   for (let i = 0; i < REPS; i++) {
     const t0 = performance.now();
     await query(`select ${sel} from conexos`);
     tempos.push((performance.now() - t0) / 1000);
   }
-  tempos.sort((a, b) => a - b);
+  tempos.sort((tempoA, tempoB) => tempoA - tempoB);
   const min = tempos[0];
   const mediana = tempos[Math.floor(tempos.length / 2)];
   const max = tempos[tempos.length - 1];
@@ -51,7 +51,7 @@ async function main() {
           and t.name in ('float', 'real', 'decimal', 'numeric', 'int', 'bigint')
         order by c.column_id`,
     )
-  ).map((c) => c.nome);
+  ).map((coluna) => coluna.nome);
 
   const indexadas = (
     await query<{ coluna: string }>(
@@ -62,22 +62,24 @@ async function main() {
         where i.object_id = object_id('dbo.conexos') and c.name like 'calc[_]%'
           and ic.key_ordinal = 1`,
     )
-  ).map((r) => r.coluna);
-  const semIndice = numericas.filter((c) => !indexadas.includes(c));
+  ).map((linha) => linha.coluna);
+  const semIndice = numericas.filter((coluna) => !indexadas.includes(coluna));
 
   console.log(
     `calculadas numéricas: ${numericas.length}   com índice: ${indexadas.length}   sem: ${semIndice.length}\n`,
   );
 
   // Aquece o cache: a primeira leitura paga disco e distorceria a primeira medida.
-  await query(`select ${numericas.map((c) => `sum(${c})`).join(", ")} from conexos`);
+  await query(`select ${numericas.map((coluna) => `sum(${coluna})`).join(", ")} from conexos`);
 
   console.log("=== quantidade de colunas (indexadas) ===");
-  for (const k of [1, 2, 3]) await medir(`${k} soma(s)`, indexadas.slice(0, k));
+  for (const quantidade of [1, 2, 3])
+    await medir(`${quantidade} soma(s)`, indexadas.slice(0, quantidade));
 
   console.log("\n=== quantidade de colunas (sem índice) ===");
-  for (const k of [1, 2, 4, 8]) {
-    if (semIndice.length >= k) await medir(`${k} soma(s)`, semIndice.slice(0, k));
+  for (const quantidade of [1, 2, 4, 8]) {
+    if (semIndice.length >= quantidade)
+      await medir(`${quantidade} soma(s)`, semIndice.slice(0, quantidade));
   }
 
   console.log("\n=== mistura e extremo ===");
@@ -88,7 +90,7 @@ async function main() {
   // em algum lugar, seria aqui: cada medida parte do disco.
   console.log("\n=== CACHE FRIO (buffer pool limpo antes de cada medida) ===");
   const frio = async (rotulo: string, colunas: string[]) => {
-    const sel = colunas.map((c, i) => `sum(${c}) as s${i}`).join(", ");
+    const sel = colunas.map((coluna, i) => `sum(${coluna}) as s${i}`).join(", ");
     const tempos: number[] = [];
     for (let i = 0; i < 3; i++) {
       await query(`checkpoint; dbcc dropcleanbuffers with no_infomsgs;`);
@@ -96,7 +98,7 @@ async function main() {
       await query(`select ${sel} from conexos`);
       tempos.push((performance.now() - t0) / 1000);
     }
-    tempos.sort((a, b) => a - b);
+    tempos.sort((tempoA, tempoB) => tempoA - tempoB);
     console.log(
       `  ${rotulo.padEnd(30)} min ${tempos[0].toFixed(2).padStart(6)}s   ` +
         `mediana ${tempos[1].toFixed(2).padStart(6)}s   máx ${tempos[2].toFixed(2).padStart(6)}s`,
@@ -107,11 +109,11 @@ async function main() {
   await frio("5 somas", [...indexadas.slice(0, 3), ...semIndice.slice(0, 2)]);
   await frio(`${numericas.length} somas (todas)`, numericas);
 
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
   process.exit(0);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

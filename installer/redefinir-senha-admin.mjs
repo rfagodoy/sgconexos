@@ -39,14 +39,14 @@ function carregarEnv() {
   for (const cand of [join(aqui, ".env"), join(aqui, "..", ".env")]) {
     if (!existsSync(cand)) continue;
     for (const linha of readFileSync(cand, "utf8").split("\n")) {
-      const t = linha.trim();
-      if (!t || t.startsWith("#")) continue;
-      const i = t.indexOf("=");
+      const conteudo = linha.trim();
+      if (!conteudo || conteudo.startsWith("#")) continue;
+      const i = conteudo.indexOf("=");
       if (i === -1) continue;
-      const k = t.slice(0, i).trim();
-      let v = t.slice(i + 1).trim();
-      if (v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1);
-      if (!(k in process.env)) process.env[k] = v;
+      const chave = conteudo.slice(0, i).trim();
+      let valor = conteudo.slice(i + 1).trim();
+      if (valor.startsWith('"') && valor.endsWith('"')) valor = valor.slice(1, -1);
+      if (!(chave in process.env)) process.env[chave] = valor;
     }
     break;
   }
@@ -54,19 +54,20 @@ function carregarEnv() {
 
 async function main() {
   carregarEnv();
-  const e = process.env;
-  if (!e.SQLSERVER_DATABASE) throw new Error("SQLSERVER_DATABASE não definida (verifique o .env).");
+  const ambiente = process.env;
+  if (!ambiente.SQLSERVER_DATABASE)
+    throw new Error("SQLSERVER_DATABASE não definida (verifique o .env).");
   const pool = await new sql.ConnectionPool({
-    server: e.SQLSERVER_HOST || "localhost",
-    port: e.SQLSERVER_PORT ? Number(e.SQLSERVER_PORT) : 1433,
-    user: e.SQLSERVER_USER,
-    password: e.SQLSERVER_PASSWORD,
-    database: e.SQLSERVER_DATABASE,
+    server: ambiente.SQLSERVER_HOST || "localhost",
+    port: ambiente.SQLSERVER_PORT ? Number(ambiente.SQLSERVER_PORT) : 1433,
+    user: ambiente.SQLSERVER_USER,
+    password: ambiente.SQLSERVER_PASSWORD,
+    database: ambiente.SQLSERVER_DATABASE,
     options: {
-      encrypt: e.SQLSERVER_ENCRYPT ? e.SQLSERVER_ENCRYPT !== "false" : true,
+      encrypt: ambiente.SQLSERVER_ENCRYPT ? ambiente.SQLSERVER_ENCRYPT !== "false" : true,
       // 1.4.28: sem a chave, o certificado é validado (igual ao db-setup.mjs).
-      trustServerCertificate: String(e.SQLSERVER_TRUST_CERT).trim().toLowerCase() === "true",
-      ...(e.SQLSERVER_INSTANCE ? { instanceName: e.SQLSERVER_INSTANCE } : {}),
+      trustServerCertificate: String(ambiente.SQLSERVER_TRUST_CERT).trim().toLowerCase() === "true",
+      ...(ambiente.SQLSERVER_INSTANCE ? { instanceName: ambiente.SQLSERVER_INSTANCE } : {}),
       enableArithAbort: true,
     },
   }).connect();

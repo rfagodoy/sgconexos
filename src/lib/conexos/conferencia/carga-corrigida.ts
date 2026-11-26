@@ -96,7 +96,7 @@ const COLUNA_INSTRUMENTO = "contratoVendaInstrumento";
 /** O padrão do Instrumento de Licenciamento quando o SharePoint não tem. */
 const INSTRUMENTO_PADRAO = "s/n";
 
-const dataBR = (d: Date | string) => new Date(d).toLocaleDateString("pt-BR");
+const dataBR = (data: Date | string) => new Date(data).toLocaleDateString("pt-BR");
 
 // ── Plano ───────────────────────────────────────────────────────────────────
 
@@ -123,18 +123,23 @@ async function lerContexto(confId: string): Promise<Contexto> {
       `select dados from conferencias_motivos where conferencia_id = @p0 order by ordem`,
       [confId],
     )
-  ).map((r) => JSON.parse(r.dados) as Motivo);
+  ).map((linha) => JSON.parse(linha.dados) as Motivo);
   let arquivo: Contexto["arquivo"] = null;
   let colunas: Contexto["colunas"] = null;
   if (conf.import_id) {
-    const a = await queryOne<{ id: string; arquivo_nome: string | null; criado_em: Date }>(
+    const auditoria = await queryOne<{ id: string; arquivo_nome: string | null; criado_em: Date }>(
       `select top 1 a.id, a.arquivo_nome, a.criado_em
          from conexos_audit a join conexos_audit_arquivo f on f.audit_id = a.id
         where a.import_id = @p0
         order by a.criado_em desc`,
       [conf.import_id],
     );
-    if (a) arquivo = { auditId: a.id, nome: a.arquivo_nome ?? "carga.xlsx", criadoEm: a.criado_em };
+    if (auditoria)
+      arquivo = {
+        auditId: auditoria.id,
+        nome: auditoria.arquivo_nome ?? "carga.xlsx",
+        criadoEm: auditoria.criado_em,
+      };
     const imp = await queryOne<{ colunas: string | null }>(
       `select colunas from conexos_import where id = @p0`,
       [conf.import_id],
@@ -145,8 +150,8 @@ async function lerContexto(confId: string): Promise<Contexto> {
         : null;
       if (lista?.length)
         colunas = new Map(
-          lista.flatMap((c, i) =>
-            c.id ? [[c.id, { numero: i + 1, rotulo: c.rotulo || c.id }]] : [],
+          lista.flatMap((coluna, i) =>
+            coluna.id ? [[coluna.id, { numero: i + 1, rotulo: coluna.rotulo || coluna.id }]] : [],
           ),
         );
     } catch {
@@ -174,14 +179,14 @@ async function lerContexto(confId: string): Promise<Contexto> {
 
 /** Os motivos que a tela numera (fora os de um lado só e os de precisão). */
 const numerados = (ms: Motivo[]) =>
-  ms.filter((m) => !m.chave.startsWith("so_") && m.onde !== "precisao");
+  ms.filter((motivo) => !motivo.chave.startsWith("so_") && motivo.onde !== "precisao");
 
 /** O título da coluna sem a marca de obrigatória do modelo ("Forma de Participação *"). */
-const semAsterisco = (s: string) => s.replace(/\s*\*\s*$/, "");
+const semAsterisco = (titulo: string) => titulo.replace(/\s*\*\s*$/, "");
 
 function nomeDaColuna(ctx: Contexto, id: string, rotulo: string): string {
-  const c = ctx.colunas?.get(id);
-  return c ? `${semAsterisco(c.rotulo)} (${letraColuna(c.numero)})` : rotulo;
+  const coluna = ctx.colunas?.get(id);
+  return coluna ? `${semAsterisco(coluna.rotulo)} (${letraColuna(coluna.numero)})` : rotulo;
 }
 
 /** A função e a classificação de um motivo `funcao:<ALVO>:<nome>`. */
@@ -190,15 +195,15 @@ function lerChaveFuncao(chave: string): { alvo: string; funcao: string } {
   return { alvo, funcao: resto.join(":") };
 }
 
-function porqueDoPendente(m: Motivo): string {
-  if (m.chave === "nao_explicado")
+function porqueDoPendente(motivo: Motivo): string {
+  if (motivo.chave === "nao_explicado")
     return "Sem motivo identificado: precisa de análise antes de corrigir.";
-  if (m.chave.startsWith("regra:"))
+  if (motivo.chave.startsWith("regra:"))
     return "O SharePoint segue uma regra que o sistema não tem: é uma decisão, não um dado errado.";
-  if (m.chave.endsWith(":vazio_no_sharepoint"))
+  if (motivo.chave.endsWith(":vazio_no_sharepoint"))
     return "Em branco no SharePoint: o sistema não adivinha o valor certo.";
-  if (m.chave === "arredondamento") return "Só arredondamento: não há dado errado.";
-  if (m.chave === CHAVE_VENDA_BRUTA_SEM_CONTRATO)
+  if (motivo.chave === "arredondamento") return "Só arredondamento: não há dado errado.";
+  if (motivo.chave === CHAVE_VENDA_BRUTA_SEM_CONTRATO)
     return "Reexibição com Venda Bruta e sem contrato de venda: confira no SharePoint (numa reexibição a Venda Bruta normalmente fica em branco). O valor a pagar não muda.";
   return "O valor é de um cadastro compartilhado (obra ou contrato): corrija no SharePoint ou no cadastro.";
 }
@@ -225,24 +230,30 @@ function montarPlano(ctx: Contexto): Omit<PlanoCarga, "ultima"> {
         "A planilha desta importação não está guardada na Auditoria (cargas anteriores à versão 1.1.15).",
     };
 
-  numerados(ctx.motivos).forEach((m, i) => {
+  numerados(ctx.motivos).forEach((motivo, i) => {
     const numero = i + 1;
     const pendente = (porque: string) =>
-      base.pendentes.push({ chave: m.chave, numero, titulo: m.titulo, linhas: m.linhas, porque });
+      base.pendentes.push({
+        chave: motivo.chave,
+        numero,
+        titulo: motivo.titulo,
+        linhas: motivo.linhas,
+        porque,
+      });
     const semColuna = (id: string, rotulo: string) =>
       ctx.colunas && !ctx.colunas.has(id)
         ? `A planilha da carga não tem a coluna “${rotulo}”.`
         : null;
 
-    if (m.chave === CHAVE_VENDA_SEM_INSTRUMENTO) {
+    if (motivo.chave === CHAVE_VENDA_SEM_INSTRUMENTO) {
       const falta = semColuna(COLUNA_INSTRUMENTO, "Instrumento de Licenciamento");
       if (falta) return void pendente(falta);
       base.itens.push({
-        chave: m.chave,
+        chave: motivo.chave,
         numero,
-        titulo: m.titulo,
-        detalhe: m.exemplo?.obra,
-        linhas: m.linhas,
+        titulo: motivo.titulo,
+        detalhe: motivo.exemplo?.obra,
+        linhas: motivo.linhas,
         tipo: "contrato",
         cor: "contrato",
         colunas: [nomeDaColuna(ctx, COLUNA_INSTRUMENTO, "Instrumento de Licenciamento")],
@@ -253,10 +264,12 @@ function montarPlano(ctx: Contexto): Omit<PlanoCarga, "ultima"> {
       return;
     }
 
-    if (m.chave.startsWith("funcao:")) {
-      const { alvo, funcao } = lerChaveFuncao(m.chave);
+    if (motivo.chave.startsWith("funcao:")) {
+      const { alvo, funcao } = lerChaveFuncao(motivo.chave);
       const rotulo = CONSIDERAR_ROTULO[alvo] ?? alvo;
-      const opcoes = ctx.funcoes.filter((f) => f.considerar === alvo).map((f) => f.nome);
+      const opcoes = ctx.funcoes
+        .filter((funcaoAtiva) => funcaoAtiva.considerar === alvo)
+        .map((funcaoAtiva) => funcaoAtiva.nome);
       if (!opcoes.length)
         return void pendente(
           `Nenhuma função ativa tem o Considerar “${rotulo}” em Cadastros › Funções.`,
@@ -264,11 +277,11 @@ function montarPlano(ctx: Contexto): Omit<PlanoCarga, "ultima"> {
       const falta = semColuna(COLUNA_FUNCAO, "Forma de Participação");
       if (falta) return void pendente(falta);
       base.itens.push({
-        chave: m.chave,
+        chave: motivo.chave,
         numero,
-        titulo: m.titulo,
-        detalhe: m.exemplo?.obra,
-        linhas: m.linhas,
+        titulo: motivo.titulo,
+        detalhe: motivo.exemplo?.obra,
+        linhas: motivo.linhas,
         tipo: "funcao",
         cor: "funcao",
         colunas: [nomeDaColuna(ctx, COLUNA_FUNCAO, "Forma de Participação")],
@@ -279,34 +292,36 @@ function montarPlano(ctx: Contexto): Omit<PlanoCarga, "ultima"> {
       return;
     }
 
-    if (temPlanilhaDeCorrecao(m) && !m.chave.endsWith(":vazio_no_sharepoint")) {
-      const ks = (m.insumos ?? []) as (keyof CalculadosInput)[];
+    if (temPlanilhaDeCorrecao(motivo) && !motivo.chave.endsWith(":vazio_no_sharepoint")) {
+      const ks = (motivo.insumos ?? []) as (keyof CalculadosInput)[];
       const faltas = ks
-        .map((k) => semColuna(CORRIGIVEIS_PELA_PLANILHA[k], rotuloDoInsumo(k)))
+        .map((insumo) => semColuna(CORRIGIVEIS_PELA_PLANILHA[insumo], rotuloDoInsumo(insumo)))
         .filter(Boolean);
       if (faltas.length) return void pendente(faltas.join(" "));
       base.itens.push({
-        chave: m.chave,
+        chave: motivo.chave,
         numero,
-        titulo: m.titulo,
-        detalhe: m.exemplo?.obra,
-        linhas: m.linhas,
+        titulo: motivo.titulo,
+        detalhe: motivo.exemplo?.obra,
+        linhas: motivo.linhas,
         tipo: "insumo",
         cor: "insumo",
-        colunas: ks.map((k) => nomeDaColuna(ctx, CORRIGIVEIS_PELA_PLANILHA[k], rotuloDoInsumo(k))),
-        antes: m.exemplo?.sistema ? `ex.: ${m.exemplo.sistema}` : "valor da carga",
-        depois: m.exemplo?.sharepoint
-          ? `${m.exemplo.sharepoint} (valor do SharePoint)`
+        colunas: ks.map((insumo) =>
+          nomeDaColuna(ctx, CORRIGIVEIS_PELA_PLANILHA[insumo], rotuloDoInsumo(insumo)),
+        ),
+        antes: motivo.exemplo?.sistema ? `ex.: ${motivo.exemplo.sistema}` : "valor da carga",
+        depois: motivo.exemplo?.sharepoint
+          ? `${motivo.exemplo.sharepoint} (valor do SharePoint)`
           : "valor do SharePoint",
       });
       return;
     }
-    pendente(porqueDoPendente(m));
+    pendente(porqueDoPendente(motivo));
   });
   return { ...base, disponivel: true };
 }
 
-function linhaGeracao(r: {
+function linhaGeracao(linha: {
   id: string;
   status: GeracaoCarga["status"];
   criado_em: Date;
@@ -317,22 +332,22 @@ function linhaGeracao(r: {
   arquivo_nome: string | null;
   resultado: string | null;
 }): GeracaoCarga {
-  const ler = <T>(t: string | null): T | null => {
+  const ler = <T>(texto: string | null): T | null => {
     try {
-      return t ? (JSON.parse(t) as T) : null;
+      return texto ? (JSON.parse(texto) as T) : null;
     } catch {
       return null;
     }
   };
   return {
-    id: r.id,
-    status: r.status,
-    criadoEm: new Date(r.criado_em).toISOString(),
-    usuarioNome: r.usuario_nome ?? r.usuario,
-    andamento: ler(r.andamento),
-    mensagem: r.mensagem,
-    arquivoNome: r.arquivo_nome,
-    resultado: ler(r.resultado),
+    id: linha.id,
+    status: linha.status,
+    criadoEm: new Date(linha.criado_em).toISOString(),
+    usuarioNome: linha.usuario_nome ?? linha.usuario,
+    andamento: ler(linha.andamento),
+    mensagem: linha.mensagem,
+    arquivoNome: linha.arquivo_nome,
+    resultado: ler(linha.resultado),
   };
 }
 
@@ -340,16 +355,19 @@ const SELECT_GERACAO = `select id, status, criado_em, usuario, usuario_nome, and
   from conferencias_cargas`;
 
 export async function obterGeracao(id: string): Promise<GeracaoCarga | null> {
-  const r = await queryOne<Parameters<typeof linhaGeracao>[0]>(`${SELECT_GERACAO} where id = @p0`, [
-    id,
-  ]);
-  return r ? comEstadoReal(linhaGeracao(r)) : null;
+  const linha = await queryOne<Parameters<typeof linhaGeracao>[0]>(
+    `${SELECT_GERACAO} where id = @p0`,
+    [id],
+  );
+  return linha ? comEstadoReal(linhaGeracao(linha)) : null;
 }
 
 /** "GERANDO" só enquanto roda neste processo; parada, vira ERRO (1.4.1). */
-function comEstadoReal(g: GeracaoCarga): GeracaoCarga {
-  const e = estadoReal(g.id, g.status, g.mensagem, ["GERANDO"] as const);
-  return e.parada ? { ...g, status: "ERRO", mensagem: e.mensagem, andamento: null } : g;
+function comEstadoReal(geracao: GeracaoCarga): GeracaoCarga {
+  const situacao = estadoReal(geracao.id, geracao.status, geracao.mensagem, ["GERANDO"] as const);
+  return situacao.parada
+    ? { ...geracao, status: "ERRO", mensagem: situacao.mensagem, andamento: null }
+    : geracao;
 }
 
 export async function planoCargaCorrigida(confId: string): Promise<PlanoCarga> {
@@ -381,7 +399,7 @@ export async function iniciarGeracao(
       `select id, coalesce(usuario_nome, usuario) as usuario_nome from conferencias_cargas
         where status = 'GERANDO'`,
     )
-  ).find((r) => estaRodando(r.id));
+  ).find((linha) => estaRodando(linha.id));
   if (rodando)
     throw recusa(
       409,
@@ -407,25 +425,27 @@ export async function iniciarGeracao(
 /** Só os motivos do plano; o valor escolhido tem de ser uma opção válida. */
 export function validarEscolhas(itens: ItemCarga[], escolhas: EscolhaCarga[]): EscolhaCarga[] {
   const out: EscolhaCarga[] = [];
-  for (const e of escolhas) {
-    const item = itens.find((i) => i.chave === e.chave);
-    if (!item || out.some((o) => o.chave === e.chave)) continue;
+  for (const escolha of escolhas) {
+    const item = itens.find((i) => i.chave === escolha.chave);
+    if (!item || out.some((aceita) => aceita.chave === escolha.chave)) continue;
     if (item.editavel?.tipo === "funcao") {
       const valor =
-        e.valor && item.editavel.opcoes.includes(e.valor) ? e.valor : item.editavel.padrao;
-      out.push({ chave: e.chave, valor });
+        escolha.valor && item.editavel.opcoes.includes(escolha.valor)
+          ? escolha.valor
+          : item.editavel.padrao;
+      out.push({ chave: escolha.chave, valor });
     } else if (item.editavel?.tipo === "texto") {
-      const valor = (e.valor ?? "").trim().slice(0, 100) || item.editavel.padrao;
-      out.push({ chave: e.chave, valor });
-    } else out.push({ chave: e.chave });
+      const valor = (escolha.valor ?? "").trim().slice(0, 100) || item.editavel.padrao;
+      out.push({ chave: escolha.chave, valor });
+    } else out.push({ chave: escolha.chave });
   }
   return out;
 }
 
-async function andamento(id: string, a: { fase: string; feitas?: number; total?: number }) {
+async function andamento(id: string, progresso: { fase: string; feitas?: number; total?: number }) {
   await execute(`update conferencias_cargas set andamento = @p1 where id = @p0`, [
     id,
-    JSON.stringify(a),
+    JSON.stringify(progresso),
   ]);
 }
 
@@ -462,11 +482,11 @@ async function executarGeracao(jobId: string): Promise<void> {
   const pasta = await mkdtemp(join(pastaTemporaria(), "sgconexos-carga-corrigida-"));
   const tempos: Record<string, number> = {};
   const medir = async <T>(nome: string, fn: () => Promise<T>): Promise<T> => {
-    const t = Date.now();
+    const inicio = Date.now();
     try {
       return await fn();
     } finally {
-      tempos[nome] = Math.round((Date.now() - t) / 100) / 10;
+      tempos[nome] = Math.round((Date.now() - inicio) / 100) / 10;
     }
   };
   const testeId = `teste-${jobId}`.slice(0, 40);
@@ -485,8 +505,10 @@ async function executarGeracao(jobId: string): Promise<void> {
     if (!plano.disponivel || !ctx.arquivo || !ctx.conferencia.importId)
       throw recusa(400, plano.porqueNao ?? "Não dá para gerar a carga corrigida.");
     const importId = ctx.conferencia.importId;
-    const escolhidas = new Map(validarEscolhas(plano.itens, escolhas).map((e) => [e.chave, e]));
-    const motivoPorChave = new Map(ctx.motivos.map((m) => [m.chave, m]));
+    const escolhidas = new Map(
+      validarEscolhas(plano.itens, escolhas).map((escolha) => [escolha.chave, escolha]),
+    );
+    const motivoPorChave = new Map(ctx.motivos.map((motivo) => [motivo.chave, motivo]));
     const dataConf = dataBR(ctx.conferencia.criadoEm);
 
     const edicoes = new Map<string, Edicao[]>();
@@ -497,19 +519,19 @@ async function executarGeracao(jobId: string): Promise<void> {
 
     await medir("preparar", async () => {
       for (const item of plano.itens) {
-        const m = motivoPorChave.get(item.chave)!;
+        const motivo = motivoPorChave.get(item.chave)!;
         const escolha = escolhidas.get(item.chave);
         const motivoTxt = `${item.numero}. ${item.titulo}`;
-        for await (const l of linhasDoMotivo(confId, item.chave)) {
-          obraDe.set(l.conexoId, l.dados.o);
+        for await (const linha of linhasDoMotivo(confId, item.chave)) {
+          obraDe.set(linha.conexoId, linha.dados.o);
           if (!escolha) {
-            pendentes.set(l.conexoId, {
+            pendentes.set(linha.conexoId, {
               motivo: motivoTxt,
               porque: "Correção desmarcada na tela.",
             });
             continue;
           }
-          const lista = edicoes.get(l.conexoId) ?? [];
+          const lista = edicoes.get(linha.conexoId) ?? [];
           const comum = { chave: item.chave, numero: item.numero, titulo: item.titulo };
           if (item.tipo === "funcao") {
             const { alvo } = lerChaveFuncao(item.chave);
@@ -533,17 +555,17 @@ async function executarGeracao(jobId: string): Promise<void> {
               nota: "Sem Instrumento de Licenciamento a carga não criava o contrato de venda, e o Valor Bruto ficava zero.",
             });
           } else {
-            for (const k of (m.insumos ?? []) as (keyof CalculadosInput)[]) {
-              const [sis, sp] = l.dados.i[k] ?? [null, null];
-              const d = decidirCelula(k, sis, sp);
-              if (d === "manter") continue;
-              if (d === "decidir") {
+            for (const insumo of (motivo.insumos ?? []) as (keyof CalculadosInput)[]) {
+              const [sis, sp] = linha.dados.i[insumo] ?? [null, null];
+              const decisao = decidirCelula(insumo, sis, sp);
+              if (decisao === "manter") continue;
+              if (decisao === "decidir") {
                 correcoes.push({
                   linha: null,
-                  conexoId: l.conexoId,
-                  obra: l.dados.o,
-                  coluna: rotuloDoInsumo(k),
-                  antes: formatarInsumo(k, sis),
+                  conexoId: linha.conexoId,
+                  obra: linha.dados.o,
+                  coluna: rotuloDoInsumo(insumo),
+                  antes: formatarInsumo(insumo, sis),
                   depois: "",
                   motivo: motivoTxt,
                   situacao: "Pendente: em branco no SharePoint",
@@ -551,26 +573,29 @@ async function executarGeracao(jobId: string): Promise<void> {
                 });
                 continue;
               }
-              const valor = valorDoSharepointParaPlanilha(k, sp);
+              const valor = valorDoSharepointParaPlanilha(insumo, sp);
               if (valor === null) continue;
               lista.push({
                 ...comum,
-                campo: CORRIGIVEIS_PELA_PLANILHA[k],
-                campoRotulo: rotuloDoInsumo(k),
+                campo: CORRIGIVEIS_PELA_PLANILHA[insumo],
+                campoRotulo: rotuloDoInsumo(insumo),
                 valor,
-                depois: formatarInsumo(k, sp),
+                depois: formatarInsumo(insumo, sp),
                 cor: "insumo",
-                nota: `Valor do SharePoint: ${formatarInsumo(k, sp)}.`,
+                nota: `Valor do SharePoint: ${formatarInsumo(insumo, sp)}.`,
               });
             }
           }
-          if (lista.length) edicoes.set(l.conexoId, lista);
+          if (lista.length) edicoes.set(linha.conexoId, lista);
         }
       }
-      for (const p of plano.pendentes) {
-        for await (const l of linhasDoMotivo(confId, p.chave)) {
-          obraDe.set(l.conexoId, l.dados.o);
-          pendentes.set(l.conexoId, { motivo: `${p.numero}. ${p.titulo}`, porque: p.porque });
+      for (const pendente of plano.pendentes) {
+        for await (const linha of linhasDoMotivo(confId, pendente.chave)) {
+          obraDe.set(linha.conexoId, linha.dados.o);
+          pendentes.set(linha.conexoId, {
+            motivo: `${pendente.numero}. ${pendente.titulo}`,
+            porque: pendente.porque,
+          });
         }
       }
     });
@@ -580,18 +605,18 @@ async function executarGeracao(jobId: string): Promise<void> {
     // criado (`conexoNovo`) e de cada atualização. O ID escrito na linha
     // cobre o resto.
     const conexoDaLinha = new Map<number, string>();
-    for (const r of await query<{ chave: string; valor: string }>(
+    for (const registro of await query<{ chave: string; valor: string }>(
       `select chave, valor from conexos_import_mapa where import_id = @p0 and tipo = 'conexoNovo'`,
       [importId],
     ))
-      conexoDaLinha.set(Number(r.chave), String(r.valor));
-    for (const r of await query<{ linha: number; registro_id: string }>(
+      conexoDaLinha.set(Number(registro.chave), String(registro.valor));
+    for (const registro of await query<{ linha: number; registro_id: string }>(
       `select min(linha) as linha, registro_id from conexos_import_alteracoes
         where import_id = @p0 and entidade = 'conexo' group by registro_id`,
       [importId],
     ))
-      if (!conexoDaLinha.has(Number(r.linha)))
-        conexoDaLinha.set(Number(r.linha), String(r.registro_id));
+      if (!conexoDaLinha.has(Number(registro.linha)))
+        conexoDaLinha.set(Number(registro.linha), String(registro.registro_id));
 
     // ── 2. A planilha ─────────────────────────────────────────────────────
     await andamento(jobId, { fase: FASES_CARGA.copiando });
@@ -601,7 +626,7 @@ async function executarGeracao(jobId: string): Promise<void> {
     );
     if (!arq?.conteudo) throw new Error("A planilha da carga não foi encontrada na Auditoria.");
     const destino = join(pasta, "carga-corrigida.xlsx");
-    const r = await medir("copiar", () =>
+    const gravada = await medir("copiar", () =>
       gravarCargaCorrigida(arq.conteudo, destino, {
         edicoes,
         pendentes,
@@ -611,8 +636,9 @@ async function executarGeracao(jobId: string): Promise<void> {
       }),
     );
 
-    for (const c of r.correcoes) correcoes.push({ ...c, obra: obraDe.get(c.conexoId) ?? "" });
-    const achados = new Set(r.correcoes.map((c) => c.conexoId));
+    for (const correcao of gravada.correcoes)
+      correcoes.push({ ...correcao, obra: obraDe.get(correcao.conexoId) ?? "" });
+    const achados = new Set(gravada.correcoes.map((correcao) => correcao.conexoId));
     const naoAchados = [...edicoes.keys()].filter((id) => !achados.has(id));
     for (const id of naoAchados)
       correcoes.push({
@@ -628,16 +654,16 @@ async function executarGeracao(jobId: string): Promise<void> {
         situacao: "Pendente: o conexo não foi achado na planilha da carga",
         cor: "pendente",
       });
-    for (const [id, p] of pendentes)
+    for (const [id, pendente] of pendentes)
       correcoes.push({
-        linha: r.linhaDoPendente.get(id) ?? null,
+        linha: gravada.linhaDoPendente.get(id) ?? null,
         conexoId: id,
         obra: obraDe.get(id) ?? "",
         coluna: "",
         antes: "",
         depois: "",
-        motivo: p.motivo,
-        situacao: `Pendente: ${p.porque}`,
+        motivo: pendente.motivo,
+        situacao: `Pendente: ${pendente.porque}`,
         cor: "pendente",
       });
     // As abas novas entram no arquivo já gravado (são pequenas).
@@ -652,25 +678,29 @@ async function executarGeracao(jobId: string): Promise<void> {
 
     // ── 3. O teste de importação ──────────────────────────────────────────
     await andamento(jobId, { fase: FASES_CARGA.testando });
-    const teste = await medir("testar", () => testarImportacao(final, testeId, r.trocas));
+    const teste = await medir("testar", () => testarImportacao(final, testeId, gravada.trocas));
 
     // ── 4. Guardar ────────────────────────────────────────────────────────
     await andamento(jobId, { fase: FASES_CARGA.guardando });
     const tamanho = (await stat(final)).size;
     const porMotivo = new Map<string, { chave: string; titulo: string; celulas: number }>();
-    for (const t of r.trocas) {
-      const p = porMotivo.get(t.chave) ?? {
-        chave: t.chave,
-        titulo: `${t.numero}. ${t.titulo}`,
+    for (const troca of gravada.trocas) {
+      const contagem = porMotivo.get(troca.chave) ?? {
+        chave: troca.chave,
+        titulo: `${troca.numero}. ${troca.titulo}`,
         celulas: 0,
       };
-      p.celulas++;
-      porMotivo.set(t.chave, p);
+      contagem.celulas++;
+      porMotivo.set(troca.chave, contagem);
     }
     const resultado: ResultadoCarga = {
-      celulas: r.trocas.length,
-      linhas: new Set(r.trocas.map((t) => t.linha)).size,
-      pendentes: new Set(correcoes.filter((c) => c.cor === "pendente").map((c) => c.conexoId)).size,
+      celulas: gravada.trocas.length,
+      linhas: new Set(gravada.trocas.map((troca) => troca.linha)).size,
+      pendentes: new Set(
+        correcoes
+          .filter((correcao) => correcao.cor === "pendente")
+          .map((correcao) => correcao.conexoId),
+      ).size,
       naoAchados: naoAchados.length,
       porMotivo: [...porMotivo.values()],
       tamanho,
@@ -704,14 +734,14 @@ async function executarGeracao(jobId: string): Promise<void> {
                 mensagem = @mensagem, andamento = null, concluida_em = sysdatetimeoffset()
           where id = @id`,
       );
-  } catch (e) {
+  } catch (erro) {
     const { registrarErro } = await import("@/lib/log");
     const dono = await queryOne<{ usuario: string | null }>(
       `select usuario from conferencias_cargas where id = @p0`,
       [jobId],
     ).catch(() => null);
-    if (!(e as { statusCode?: number }).statusCode)
-      await registrarErro("Carga corrigida pela Conferência", e, {
+    if (!(erro as { statusCode?: number }).statusCode)
+      await registrarErro("Carga corrigida pela Conferência", erro, {
         usuario: dono?.usuario ?? null,
         contexto: { geracao: jobId },
       }).catch(() => {});
@@ -720,10 +750,10 @@ async function executarGeracao(jobId: string): Promise<void> {
       `update conferencias_cargas
           set status = 'ERRO', mensagem = @p1, andamento = null, concluida_em = sysdatetimeoffset()
         where id = @p0`,
-      [jobId, `${prefixo}${mensagemDoErro(e)}`.slice(0, 1000)],
+      [jobId, `${prefixo}${mensagemDoErro(erro)}`.slice(0, 1000)],
     ).catch(() =>
       // Nem o ERRO entrou (o banco recusa gravar): a tela lê o motivo daqui.
-      registrarParada(jobId, e, prefixo),
+      registrarParada(jobId, erro, prefixo),
     );
   } finally {
     terminou(jobId);
@@ -765,9 +795,9 @@ const CABECA_DO_ZIP = [
 function resolverAlvo(pastaOrigem: string, alvo: string): string {
   if (alvo.startsWith("/")) return alvo.slice(1);
   const partes = pastaOrigem.split("/").filter(Boolean);
-  for (const p of alvo.split("/")) {
-    if (p === "..") partes.pop();
-    else if (p !== ".") partes.push(p);
+  for (const parte of alvo.split("/")) {
+    if (parte === "..") partes.pop();
+    else if (parte !== ".") partes.push(parte);
   }
   return partes.join("/");
 }
@@ -803,8 +833,8 @@ class FiltroAba extends Transform {
       this.buf += this.dec.write(chunk);
       this.drenar(false);
       cb();
-    } catch (e) {
-      cb(e as Error);
+    } catch (erro) {
+      cb(erro as Error);
     }
   }
 
@@ -813,8 +843,8 @@ class FiltroAba extends Transform {
       this.buf += this.dec.end();
       this.drenar(true);
       cb();
-    } catch (e) {
-      cb(e as Error);
+    } catch (erro) {
+      cb(erro as Error);
     }
   }
 
@@ -832,39 +862,39 @@ class FiltroAba extends Transform {
       if (final) this.push(this.fim(this.cauda));
       return;
     }
-    const s = this.buf;
+    const texto = this.buf;
     const out: string[] = [];
     let pos = 0;
     for (;;) {
-      const ini = s.indexOf("<row", pos);
-      const fimDados = s.indexOf("</sheetData>", pos);
+      const ini = texto.indexOf("<row", pos);
+      const fimDados = texto.indexOf("</sheetData>", pos);
       if (fimDados >= 0 && (ini < 0 || fimDados < ini)) {
-        out.push(s.slice(pos, fimDados));
+        out.push(texto.slice(pos, fimDados));
         this.soltarCabecalho(out);
-        this.cauda = s.slice(fimDados);
-        pos = s.length;
+        this.cauda = texto.slice(fimDados);
+        pos = texto.length;
         break;
       }
       if (ini < 0) break;
-      const prox = s[ini + 4];
+      const prox = texto[ini + 4];
       if (prox === undefined) break;
       if (prox !== " " && prox !== ">" && prox !== "/") {
         // `<rowBreaks>` e afins: não é linha.
-        out.push(s.slice(pos, ini + 4));
+        out.push(texto.slice(pos, ini + 4));
         pos = ini + 4;
         continue;
       }
-      const fimTag = s.indexOf(">", ini);
+      const fimTag = texto.indexOf(">", ini);
       if (fimTag < 0) break;
       let fim: number;
-      if (s[fimTag - 1] === "/") fim = fimTag + 1;
+      if (texto[fimTag - 1] === "/") fim = fimTag + 1;
       else {
-        const f = s.indexOf("</row>", fimTag);
-        if (f < 0) break;
-        fim = f + 6;
+        const fechamento = texto.indexOf("</row>", fimTag);
+        if (fechamento < 0) break;
+        fim = fechamento + 6;
       }
-      out.push(s.slice(pos, ini));
-      const xml = s.slice(ini, fim);
+      out.push(texto.slice(pos, ini));
+      const xml = texto.slice(ini, fim);
       const num = numeroDaLinha(xml) ?? -1;
       this.linhas++;
       if (this.cabecalho && num >= 1 && num <= 2) this.cabecalho.push({ num, xml });
@@ -877,7 +907,7 @@ class FiltroAba extends Transform {
     if (this.cauda === null) {
       // O que sobrou é o começo de uma linha incompleta, ou texto entre
       // linhas: guarda só o necessário para não partir uma tag ao meio.
-      const resto = s.slice(pos);
+      const resto = texto.slice(pos);
       const corte =
         resto.indexOf("<row") >= 0 ? resto.indexOf("<row") : Math.max(0, resto.length - 16);
       out.push(resto.slice(0, corte));
@@ -898,14 +928,15 @@ class FiltroAba extends Transform {
 async function gravarCargaCorrigida(
   original: Buffer,
   destino: string,
-  o: OpcoesGravacao,
+  opcoes: OpcoesGravacao,
 ): Promise<{
   trocas: Troca[];
   correcoes: LinhaCorrecao[];
   linhaDoPendente: Map<string, number>;
 }> {
   const zip = await JSZip.loadAsync(original);
-  const ler = async (n: string) => (zip.file(n) ? await zip.file(n)!.async("string") : null);
+  const ler = async (caminho: string) =>
+    zip.file(caminho) ? await zip.file(caminho)!.async("string") : null;
   const workbook = (await ler("xl/workbook.xml")) ?? "";
   const wbRels = (await ler("xl/_rels/workbook.xml.rels")) ?? "";
   const { caminho: aba } = primeiraAba(workbook, wbRels);
@@ -913,8 +944,8 @@ async function gravarCargaCorrigida(
   const nomeAba = aba.slice(aba.lastIndexOf("/") + 1);
   const relsAba = `${pastaAba}/_rels/${nomeAba}.rels`;
   const ssCaminho = (() => {
-    const t = /<Relationship\b[^>]*\bType="[^"]*\/sharedStrings"[^>]*>/.exec(wbRels)?.[0];
-    const alvo = t ? /\bTarget="([^"]+)"/.exec(t)?.[1] : undefined;
+    const relacao = /<Relationship\b[^>]*\bType="[^"]*\/sharedStrings"[^>]*>/.exec(wbRels)?.[0];
+    const alvo = relacao ? /\bTarget="([^"]+)"/.exec(relacao)?.[1] : undefined;
     return alvo ? resolverAlvo("xl", alvo) : "xl/sharedStrings.xml";
   })();
   const compartilhadas = lerStringsCompartilhadas((await ler(ssCaminho)) ?? "");
@@ -923,17 +954,18 @@ async function gravarCargaCorrigida(
   // vai na frente da aba no zip e precisa estar pronto antes de ela passar.
   const estilos = new EstilosCorrecao((await ler("xl/styles.xml")) ?? "");
   const coresUsadas = new Set<CorCorrecao>();
-  for (const l of o.edicoes.values()) for (const e of l) coresUsadas.add(e.cor);
+  for (const lista of opcoes.edicoes.values())
+    for (const edicao of lista) coresUsadas.add(edicao.cor);
   const nXfs = /<cellXfs\b[^>]*\bcount="(\d+)"/.exec((await ler("xl/styles.xml")) ?? "")?.[1];
-  for (let i = 0; i < Number(nXfs ?? 1); i++) for (const c of coresUsadas) estilos.estilo(i, c);
+  for (let i = 0; i < Number(nXfs ?? 1); i++) for (const cor of coresUsadas) estilos.estilo(i, cor);
 
   // Comentários da aba: os que ela já tem, ou partes novas.
   const rels = await ler(relsAba);
   const alvoRel = (tipo: string) => {
-    const t = rels
+    const relacao = rels
       ? new RegExp(`<Relationship\\b[^>]*\\bType="[^"]*/${tipo}"[^>]*>`).exec(rels)?.[0]
       : undefined;
-    const alvo = t ? /\bTarget="([^"]+)"/.exec(t)?.[1] : undefined;
+    const alvo = relacao ? /\bTarget="([^"]+)"/.exec(relacao)?.[1] : undefined;
     return alvo ? resolverAlvo(pastaAba, alvo) : null;
   };
   const comentariosExist = alvoRel("comments");
@@ -949,10 +981,10 @@ async function gravarCargaCorrigida(
   let colunaId = 0;
   const camposUsados = new Set<string>();
   const corDoCampo = new Map<string, CorCorrecao>();
-  for (const l of o.edicoes.values())
-    for (const e of l) {
-      camposUsados.add(e.campo);
-      corDoCampo.set(e.campo, e.cor);
+  for (const lista of opcoes.edicoes.values())
+    for (const edicao of lista) {
+      camposUsados.add(edicao.campo);
+      corDoCampo.set(edicao.campo, edicao.cor);
     }
 
   const trocas: Troca[] = [];
@@ -963,86 +995,94 @@ async function gravarCargaCorrigida(
   const feitos = new Set<string>();
   let vistas = 0;
   const textos = (xml: string) =>
-    new Map(celulasDaLinha(xml).map((c) => [c.coluna, textoDaCelula(c, compartilhadas).trim()]));
+    new Map(
+      celulasDaLinha(xml).map((celula) => [
+        celula.coluna,
+        textoDaCelula(celula, compartilhadas).trim(),
+      ]),
+    );
 
   const filtro = new FiltroAba(
     (num, xml) => {
-      if (o.aoProgredir && ++vistas % 20_000 === 0) void o.aoProgredir(vistas).catch(() => {});
-      let conexo = o.conexoDaLinha.get(num);
-      if (!conexo || (!o.edicoes.has(conexo) && !o.pendentes.has(conexo))) {
+      if (opcoes.aoProgredir && ++vistas % 20_000 === 0)
+        void opcoes.aoProgredir(vistas).catch(() => {});
+      let conexo = opcoes.conexoDaLinha.get(num);
+      if (!conexo || (!opcoes.edicoes.has(conexo) && !opcoes.pendentes.has(conexo))) {
         if (!colunaId) return xml;
-        const id = celulasDaLinha(xml).find((c) => c.coluna === colunaId);
-        const t = id ? textoDaCelula(id, compartilhadas).trim() : "";
-        if (t && (o.edicoes.has(t) || o.pendentes.has(t))) conexo = t;
+        const id = celulasDaLinha(xml).find((celula) => celula.coluna === colunaId);
+        const texto = id ? textoDaCelula(id, compartilhadas).trim() : "";
+        if (texto && (opcoes.edicoes.has(texto) || opcoes.pendentes.has(texto))) conexo = texto;
         else return xml;
       }
-      if (o.pendentes.has(conexo)) linhaDoPendente.set(conexo, num);
-      const eds = o.edicoes.get(conexo);
+      if (opcoes.pendentes.has(conexo)) linhaDoPendente.set(conexo, num);
+      const eds = opcoes.edicoes.get(conexo);
       if (!eds?.length || feitos.has(conexo)) return xml;
       const daLinha: TrocaNaLinha[] = [];
       const usadas: Edicao[] = [];
-      for (const e of eds) {
-        const col = colunaDoCampo.get(e.campo);
-        if (!col || daLinha.some((d) => d.coluna === col)) continue;
-        daLinha.push({ coluna: col, valor: e.valor, cor: e.cor });
-        usadas.push(e);
+      for (const edicao of eds) {
+        const col = colunaDoCampo.get(edicao.campo);
+        if (!col || daLinha.some((troca) => troca.coluna === col)) continue;
+        daLinha.push({ coluna: col, valor: edicao.valor, cor: edicao.cor });
+        usadas.push(edicao);
       }
       if (!daLinha.length) return xml;
       feitos.add(conexo);
       const { xml: nova, antes } = reescreverLinha(xml, num, daLinha, estilos);
-      for (const e of usadas) {
-        const col = colunaDoCampo.get(e.campo)!;
+      for (const edicao of usadas) {
+        const col = colunaDoCampo.get(edicao.campo)!;
         const era = textoDaCelula(antes.get(col), compartilhadas).trim();
         trocas.push({
           linha: num,
-          campo: e.campo,
+          campo: edicao.campo,
           esperado:
-            typeof e.valor === "number"
-              ? numeroDaPlanilhaParaTexto(e.valor, casasDoCampo(e.campo))
-              : e.valor.trim(),
-          chave: e.chave,
-          numero: e.numero,
-          titulo: e.titulo,
+            typeof edicao.valor === "number"
+              ? numeroDaPlanilhaParaTexto(edicao.valor, casasDoCampo(edicao.campo))
+              : edicao.valor.trim(),
+          chave: edicao.chave,
+          numero: edicao.numero,
+          titulo: edicao.titulo,
         });
         correcoes.push({
           linha: num,
           conexoId: conexo,
           obra: "",
-          coluna: `${semAsterisco(rotuloDaColuna.get(col) || e.campoRotulo)} (${letraColuna(col)})`,
+          coluna: `${semAsterisco(rotuloDaColuna.get(col) || edicao.campoRotulo)} (${letraColuna(col)})`,
           antes: era || "(vazio)",
-          depois: e.depois,
-          motivo: `${e.numero}. ${e.titulo}`,
+          depois: edicao.depois,
+          motivo: `${edicao.numero}. ${edicao.titulo}`,
           situacao: "Corrigida",
-          cor: e.cor,
+          cor: edicao.cor,
         });
         comentarios.push({
           linha: num,
           coluna: col,
           texto:
-            `Carga corrigida pela Conferência de ${o.dataConf}.\n` +
-            `Cartão ${e.numero}: ${e.titulo}\n` +
-            `Era: ${era || "(vazio)"}\n${e.nota}`,
+            `Carga corrigida pela Conferência de ${opcoes.dataConf}.\n` +
+            `Cartão ${edicao.numero}: ${edicao.titulo}\n` +
+            `Era: ${era || "(vazio)"}\n${edicao.nota}`,
         });
       }
       return nova;
     },
     (cab) => {
-      const comIds = cab.find((c) => [...textos(c.xml).values()].includes("id"));
+      const comIds = cab.find((linhaCab) => [...textos(linhaCab.xml).values()].includes("id"));
       if (comIds) {
-        for (const [col, t] of textos(comIds.xml)) if (t) colunaDoCampo.set(t, col);
+        for (const [col, texto] of textos(comIds.xml)) if (texto) colunaDoCampo.set(texto, col);
         colunaId = colunaDoCampo.get("id") ?? 0;
       }
-      const rotulos = cab.find((c) => c !== comIds);
-      if (rotulos) for (const [col, t] of textos(rotulos.xml)) rotuloDaColuna.set(col, t);
+      const rotulos = cab.find((linhaCab) => linhaCab !== comIds);
+      if (rotulos) for (const [col, texto] of textos(rotulos.xml)) rotuloDaColuna.set(col, texto);
       return cab
-        .map((c) => {
-          if (c !== rotulos) return c.xml;
+        .map((linhaCab) => {
+          if (linhaCab !== rotulos) return linhaCab.xml;
           const pintar: TrocaNaLinha[] = [];
           for (const campo of camposUsados) {
             const col = colunaDoCampo.get(campo);
             if (col) pintar.push({ coluna: col, valor: null, cor: corDoCampo.get(campo)! });
           }
-          return pintar.length ? reescreverLinha(c.xml, c.num, pintar, estilos).xml : c.xml;
+          return pintar.length
+            ? reescreverLinha(linhaCab.xml, linhaCab.num, pintar, estilos).xml
+            : linhaCab.xml;
         })
         .join("");
     },
@@ -1059,18 +1099,21 @@ async function gravarCargaCorrigida(
   // "string binária" (um byte por caractere), e o "Ó" dos comentários do
   // modelo saía inválido — o Excel recusava abrir o arquivo.
   const depois = (fn: () => Promise<string> | string) =>
-    fimDaAba.then(fn).then((s) => Buffer.from(s, "utf8"));
+    fimDaAba.then(fn).then((texto) => Buffer.from(texto, "utf8"));
 
   const saida = new JSZip();
-  const nomes = Object.keys(zip.files).filter((n) => !zip.files[n].dir);
+  const nomes = Object.keys(zip.files).filter((caminho) => !zip.files[caminho].dir);
   const dependentes = new Set([relsAba, caminhoComentarios, caminhoVml]);
   // As strings compartilhadas vão logo depois da cabeça, antes das abas: o
   // leitor da importação segura cada aba que chega antes delas e solta as que
   // chegam depois na hora. Na planilha do Excel elas vêm depois das abas, e as
   // abas novas (Correções, Legenda), gravadas no fim, eram entregues PRIMEIRO:
   // a importação lia a aba Correções como se fosse a carga.
-  const cabeca = [...CABECA_DO_ZIP, ssCaminho].filter((n) => zip.file(n));
-  const ordem = [...cabeca, ...nomes.filter((n) => !cabeca.includes(n) && !dependentes.has(n))];
+  const cabeca = [...CABECA_DO_ZIP, ssCaminho].filter((caminho) => zip.file(caminho));
+  const ordem = [
+    ...cabeca,
+    ...nomes.filter((caminho) => !cabeca.includes(caminho) && !dependentes.has(caminho)),
+  ];
   let tipos = (await ler("[Content_Types].xml")) ?? "";
   if (novosComentarios) {
     if (!/Extension="vml"/.test(tipos))
@@ -1083,11 +1126,12 @@ async function gravarCargaCorrigida(
       `<Override PartName="/${caminhoComentarios}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml"/></Types>`,
     );
   }
-  for (const n of ordem) {
-    if (n === "[Content_Types].xml") saida.file(n, tipos);
-    else if (n === "xl/styles.xml") saida.file(n, estilos.paraXml());
-    else if (n === aba) saida.file(n, zip.file(n)!.nodeStream("nodebuffer").pipe(filtro));
-    else saida.file(n, zip.file(n)!.nodeStream("nodebuffer"));
+  for (const caminho of ordem) {
+    if (caminho === "[Content_Types].xml") saida.file(caminho, tipos);
+    else if (caminho === "xl/styles.xml") saida.file(caminho, estilos.paraXml());
+    else if (caminho === aba)
+      saida.file(caminho, zip.file(caminho)!.nodeStream("nodebuffer").pipe(filtro));
+    else saida.file(caminho, zip.file(caminho)!.nodeStream("nodebuffer"));
   }
   // Rels da aba, comentários e formas. Se nenhuma célula for trocada a geração
   // para logo depois (ver abaixo), e estas partes nem chegam a ser usadas.
@@ -1136,11 +1180,11 @@ async function gravarCargaCorrigida(
 
 /** O caminho de `alvo` visto da pasta `de` (as duas a partir da raiz do zip). */
 function caminhoRelativo(de: string, alvo: string): string {
-  const a = de.split("/").filter(Boolean);
-  const b = alvo.split("/").filter(Boolean);
+  const partesDe = de.split("/").filter(Boolean);
+  const partesAlvo = alvo.split("/").filter(Boolean);
   let i = 0;
-  while (i < a.length && i < b.length - 1 && a[i] === b[i]) i++;
-  return [...Array(a.length - i).fill(".."), ...b.slice(i)].join("/");
+  while (i < partesDe.length && i < partesAlvo.length - 1 && partesDe[i] === partesAlvo[i]) i++;
+  return [...Array(partesDe.length - i).fill(".."), ...partesAlvo.slice(i)].join("/");
 }
 
 // ── As abas novas ───────────────────────────────────────────────────────────
@@ -1148,18 +1192,19 @@ function caminhoRelativo(de: string, alvo: string): string {
 async function acrescentarAbas(
   origem: string,
   destino: string,
-  o: { correcoes: LinhaCorrecao[]; dataConf: string; arquivoNome: string },
+  opcoes: { correcoes: LinhaCorrecao[]; dataConf: string; arquivoNome: string },
 ): Promise<void> {
   const zip = await JSZip.loadAsync(await readFile(origem));
-  const ler = async (n: string) => (zip.file(n) ? await zip.file(n)!.async("string") : "");
+  const ler = async (caminho: string) =>
+    zip.file(caminho) ? await zip.file(caminho)!.async("string") : "";
   const estilos = new EstilosCorrecao(await ler("xl/styles.xml"));
-  const f = estilos.fixos;
+  const fixos = estilos.fixos;
 
-  const ordenadas = [...o.correcoes].sort(
-    (a, b) =>
-      Number(a.cor === "pendente") - Number(b.cor === "pendente") ||
-      (a.linha ?? Infinity) - (b.linha ?? Infinity) ||
-      a.conexoId.localeCompare(b.conexoId),
+  const ordenadas = [...opcoes.correcoes].sort(
+    (correcaoA, correcaoB) =>
+      Number(correcaoA.cor === "pendente") - Number(correcaoB.cor === "pendente") ||
+      (correcaoA.linha ?? Infinity) - (correcaoB.linha ?? Infinity) ||
+      correcaoA.conexoId.localeCompare(correcaoB.conexoId),
   );
   const cab = [
     "Cor",
@@ -1173,59 +1218,74 @@ async function acrescentarAbas(
     "Situação",
   ];
   const correcoes: CelulaAba[][] = [
-    cab.map((v) => ({ v, s: f.cabecalho })),
-    ...ordenadas.map((c) => [
-      { v: CORES[c.cor].letra, s: f.cor[c.cor] },
-      { v: c.linha },
-      { v: Number.isFinite(Number(c.conexoId)) ? Number(c.conexoId) : c.conexoId },
-      { v: c.obra },
-      { v: c.coluna },
-      { v: c.antes },
-      { v: c.depois, s: c.cor === "pendente" ? 0 : f.cor[c.cor] },
-      { v: c.motivo },
-      { v: c.situacao },
+    cab.map((titulo) => ({ v: titulo, s: fixos.cabecalho })),
+    ...ordenadas.map((correcao) => [
+      { v: CORES[correcao.cor].letra, s: fixos.cor[correcao.cor] },
+      { v: correcao.linha },
+      {
+        v: Number.isFinite(Number(correcao.conexoId))
+          ? Number(correcao.conexoId)
+          : correcao.conexoId,
+      },
+      { v: correcao.obra },
+      { v: correcao.coluna },
+      { v: correcao.antes },
+      { v: correcao.depois, s: correcao.cor === "pendente" ? 0 : fixos.cor[correcao.cor] },
+      { v: correcao.motivo },
+      { v: correcao.situacao },
     ]),
   ];
-  const conta = (cor: CorCorrecao) => o.correcoes.filter((c) => c.cor === cor).length;
+  const conta = (cor: CorCorrecao) =>
+    opcoes.correcoes.filter((correcao) => correcao.cor === cor).length;
   const legenda: CelulaAba[][] = [
-    [{ v: `Correções da carga “${o.arquivoNome}”`, s: f.titulo }],
+    [{ v: `Correções da carga “${opcoes.arquivoNome}”`, s: fixos.titulo }],
     [
       {
-        v: `Gerada pelo SGConexos a partir da Conferência com o SharePoint de ${o.dataConf}, em ${new Date().toLocaleString("pt-BR")}.`,
-        s: f.texto,
+        v: `Gerada pelo SGConexos a partir da Conferência com o SharePoint de ${opcoes.dataConf}, em ${new Date().toLocaleString("pt-BR")}.`,
+        s: fixos.texto,
       },
     ],
     [],
     [
-      { v: "Cor", s: f.cabecalho },
-      { v: "O que foi corrigido", s: f.cabecalho },
-      { v: "Células", s: f.cabecalho },
+      { v: "Cor", s: fixos.cabecalho },
+      { v: "O que foi corrigido", s: fixos.cabecalho },
+      { v: "Células", s: fixos.cabecalho },
     ],
-    ...(Object.keys(CORES) as CorCorrecao[]).map((k) => [
-      { v: `${CORES[k].letra} · ${CORES[k].nome}`, s: f.cor[k] },
-      { v: `${CORES[k].titulo}. ${CORES[k].descricao}`, s: f.texto },
-      { v: conta(k) },
+    ...(Object.keys(CORES) as CorCorrecao[]).map((cor) => [
+      { v: `${CORES[cor].letra} · ${CORES[cor].nome}`, s: fixos.cor[cor] },
+      { v: `${CORES[cor].titulo}. ${CORES[cor].descricao}`, s: fixos.texto },
+      { v: conta(cor) },
     ]),
     [],
-    [{ v: "Observações", s: f.cabecalho }],
+    [{ v: "Observações", s: fixos.cabecalho }],
     [
       {
         v: "Só as células coloridas da aba Conexos mudaram; o resto é igual à planilha original da carga.",
-        s: f.texto,
+        s: fixos.texto,
       },
     ],
-    [{ v: "Cada célula corrigida tem um comentário com o valor anterior e o motivo.", s: f.texto }],
-    [{ v: "A importação lê só a primeira aba (Conexos): estas abas não interferem.", s: f.texto }],
+    [
+      {
+        v: "Cada célula corrigida tem um comentário com o valor anterior e o motivo.",
+        s: fixos.texto,
+      },
+    ],
+    [
+      {
+        v: "A importação lê só a primeira aba (Conexos): estas abas não interferem.",
+        s: fixos.texto,
+      },
+    ],
     [
       {
         v: "Para usar: desfaça a carga atual na Auditoria, importe esta planilha e faça uma conferência nova.",
-        s: f.texto,
+        s: fixos.texto,
       },
     ],
     [
       {
         v: "Leve as mesmas correções ao SharePoint, senão a próxima extração traz os mesmos erros.",
-        s: f.texto,
+        s: fixos.texto,
       },
     ],
   ];
@@ -1234,14 +1294,17 @@ async function acrescentarAbas(
   let rels = await ler("xl/_rels/workbook.xml.rels");
   let tipos = await ler("[Content_Types].xml");
   const nums = Object.keys(zip.files)
-    .map((n) => /^xl\/worksheets\/sheet(\d+)\.xml$/.exec(n)?.[1])
+    .map((caminho) => /^xl\/worksheets\/sheet(\d+)\.xml$/.exec(caminho)?.[1])
     .filter(Boolean)
     .map(Number);
   let proximo = Math.max(0, ...nums) + 1;
   let sheetId =
-    Math.max(0, ...[...workbook.matchAll(/\bsheetId="(\d+)"/g)].map((m) => Number(m[1]))) + 1;
+    Math.max(
+      0,
+      ...[...workbook.matchAll(/\bsheetId="(\d+)"/g)].map((encontrado) => Number(encontrado[1])),
+    ) + 1;
   const nomesUsados = new Set(
-    [...workbook.matchAll(/<sheet\b[^>]*\bname="([^"]+)"/g)].map((m) => m[1]),
+    [...workbook.matchAll(/<sheet\b[^>]*\bname="([^"]+)"/g)].map((encontrado) => encontrado[1]),
   );
   const novas: { nome: string; xml: string }[] = [
     {
@@ -1256,9 +1319,9 @@ async function acrescentarAbas(
   ];
   const saida = new JSZip();
   const entradas: [string, string][] = [];
-  for (const n of novas) {
-    let nome = n.nome;
-    for (let i = 2; nomesUsados.has(nome); i++) nome = `${n.nome} ${i}`;
+  for (const nova of novas) {
+    let nome = nova.nome;
+    for (let i = 2; nomesUsados.has(nome); i++) nome = `${nova.nome} ${i}`;
     nomesUsados.add(nome);
     const arquivo = `xl/worksheets/sheet${proximo}.xml`;
     const rid = `rIdSgc${proximo}`;
@@ -1275,20 +1338,20 @@ async function acrescentarAbas(
       "</Types>",
       `<Override PartName="/${arquivo}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`,
     );
-    entradas.push([arquivo, n.xml]);
+    entradas.push([arquivo, nova.xml]);
   }
   // O Excel guarda o filtro de cada aba como nome definido; sem ele o filtro
   // da aba Correções ainda funciona, então não é preciso mexer em definedNames.
-  const nomes = Object.keys(zip.files).filter((n) => !zip.files[n].dir);
+  const nomes = Object.keys(zip.files).filter((caminho) => !zip.files[caminho].dir);
   // A ordem que `gravarCargaCorrigida` deixou (strings antes das abas) segue.
-  for (const n of nomes) {
-    if (n === "xl/workbook.xml") saida.file(n, workbook);
-    else if (n === "xl/_rels/workbook.xml.rels") saida.file(n, rels);
-    else if (n === "[Content_Types].xml") saida.file(n, tipos);
-    else if (n === "xl/styles.xml") saida.file(n, estilos.paraXml());
-    else saida.file(n, zip.file(n)!.nodeStream("nodebuffer"));
+  for (const caminho of nomes) {
+    if (caminho === "xl/workbook.xml") saida.file(caminho, workbook);
+    else if (caminho === "xl/_rels/workbook.xml.rels") saida.file(caminho, rels);
+    else if (caminho === "[Content_Types].xml") saida.file(caminho, tipos);
+    else if (caminho === "xl/styles.xml") saida.file(caminho, estilos.paraXml());
+    else saida.file(caminho, zip.file(caminho)!.nodeStream("nodebuffer"));
   }
-  for (const [n, xml] of entradas) saida.file(n, xml);
+  for (const [caminho, xml] of entradas) saida.file(caminho, xml);
   await pipeline(
     saida.generateNodeStream({ type: "nodebuffer", streamFiles: true, compression: "DEFLATE" }),
     createWriteStream(destino),
@@ -1328,7 +1391,8 @@ async function testarImportacao(
   const pf = await verificarAntesDeAplicar(testeId, { inconsistencias: false });
   const divergentes: string[] = [];
   const porLinha = new Map<number, Troca[]>();
-  for (const t of trocas) porLinha.set(t.linha, [...(porLinha.get(t.linha) ?? []), t]);
+  for (const troca of trocas)
+    porLinha.set(troca.linha, [...(porLinha.get(troca.linha) ?? []), troca]);
   const linhas = [...porLinha.keys()];
   for (let i = 0; i < linhas.length; i += 2_000) {
     const rows = await query<{ linha: number; celulas: string }>(
@@ -1337,13 +1401,18 @@ async function testarImportacao(
       [testeId, JSON.stringify(linhas.slice(i, i + 2_000))],
     );
     const lidas = new Map(
-      rows.map((r) => [Number(r.linha), JSON.parse(r.celulas) as Record<string, string>]),
+      rows.map((registro) => [
+        Number(registro.linha),
+        JSON.parse(registro.celulas) as Record<string, string>,
+      ]),
     );
-    for (const l of linhas.slice(i, i + 2_000))
-      for (const t of porLinha.get(l)!) {
-        const lido = (lidas.get(l)?.[t.campo] ?? "").trim();
-        if (lido !== t.esperado && divergentes.length < 20)
-          divergentes.push(`Linha ${l}, ${t.campo}: esperado “${t.esperado}”, lido “${lido}”.`);
+    for (const numeroLinha of linhas.slice(i, i + 2_000))
+      for (const troca of porLinha.get(numeroLinha)!) {
+        const lido = (lidas.get(numeroLinha)?.[troca.campo] ?? "").trim();
+        if (lido !== troca.esperado && divergentes.length < 20)
+          divergentes.push(
+            `Linha ${numeroLinha}, ${troca.campo}: esperado “${troca.esperado}”, lido “${lido}”.`,
+          );
       }
   }
   return {
@@ -1358,11 +1427,11 @@ async function testarImportacao(
 export async function arquivoDaGeracao(
   id: string,
 ): Promise<{ nome: string; conteudo: Buffer } | null> {
-  const r = await queryOne<{ arquivo_nome: string | null; conteudo: Buffer | null }>(
+  const geracao = await queryOne<{ arquivo_nome: string | null; conteudo: Buffer | null }>(
     `select arquivo_nome, conteudo from conferencias_cargas where id = @p0 and status = 'PRONTA'`,
     [id],
   );
-  return r?.conteudo
-    ? { nome: r.arquivo_nome ?? "carga-corrigida.xlsx", conteudo: r.conteudo }
+  return geracao?.conteudo
+    ? { nome: geracao.arquivo_nome ?? "carga-corrigida.xlsx", conteudo: geracao.conteudo }
     : null;
 }

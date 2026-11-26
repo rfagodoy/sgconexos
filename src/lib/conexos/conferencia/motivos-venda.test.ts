@@ -57,17 +57,17 @@ const conferir = (sis: CalculadosInput, sp: Partial<CalculadosInput>) =>
 
 describe("venda sem Instrumento de Licenciamento", () => {
   it("o SharePoint tem cliente e Venda Bruta, o sistema não tem contrato (conexo 105042)", () => {
-    const r = conferir(insumos({}), {
+    const resultado = conferir(insumos({}), {
       vendaBruta: 9473.76,
       cliente: "13044 - YSU TV CANAL CUATRO, S.A DE C.V.",
     });
-    expect(r.motivo).toMatchObject({
+    expect(resultado.motivo).toMatchObject({
       chave: CHAVE_VENDA_SEM_INSTRUMENTO,
       tipo: "venda_sem_instrumento",
     });
-    const t = descreverMotivo(r.motivo!, 62);
-    expect(t.titulo).toBe("Venda sem Instrumento de Licenciamento");
-    expect(t.explicacao).toContain("62 conexos");
+    const descricao = descreverMotivo(resultado.motivo!, 62);
+    expect(descricao.titulo).toBe("Venda sem Instrumento de Licenciamento");
+    expect(descricao.explicacao).toContain("62 conexos");
   });
 
   // Até a 1.4.5 virava o motivo "Venda Bruta numa reexibição, sem contrato de
@@ -81,7 +81,7 @@ describe("venda sem Instrumento de Licenciamento", () => {
       percSobreVenda: null,
       dataReexibicao: "2025-03-07",
     });
-    const r = analisarConexo({
+    const resultado = analisarConexo({
       id: "194095",
       obra: sis.obra,
       sistema: { insumos: sis, calc: computeCalculados(sis) as unknown as Record<CalcId, unknown> },
@@ -91,9 +91,9 @@ describe("venda sem Instrumento de Licenciamento", () => {
       },
       colunas: ["valorBrutoReais", "valorLiquidoRepasse"],
     });
-    expect(r.motivo?.chave).toMatch(/^insumo:vendaBruta/);
-    expect(r.motivo?.insumos).toEqual(["vendaBruta"]);
-    expect(temPlanilhaDeCorrecao(r.motivo!)).toBe(true);
+    expect(resultado.motivo?.chave).toMatch(/^insumo:vendaBruta/);
+    expect(resultado.motivo?.insumos).toEqual(["vendaBruta"]);
+    expect(temPlanilhaDeCorrecao(resultado.motivo!)).toBe(true);
   });
 
   it("“Ctr. ” em branco no SharePoint é igual ao “Ctr. s/n” do sistema", () => {
@@ -104,7 +104,7 @@ describe("venda sem Instrumento de Licenciamento", () => {
     });
     const calc = computeCalculados(sis) as unknown as Record<CalcId, unknown>;
     expect(calc.origemUnificada).toBe("Venda de Sansão e Dalila para YSU, Ctr. s/n");
-    const r = analisarConexo({
+    const resultado = analisarConexo({
       id: "104986",
       obra: sis.obra,
       sistema: { insumos: sis, calc },
@@ -114,14 +114,14 @@ describe("venda sem Instrumento de Licenciamento", () => {
       },
       colunas: ["origemUnificada", ...COLUNAS],
     });
-    expect(r.difere).toEqual([]);
+    expect(resultado.difere).toEqual([]);
   });
 
   it("com contrato de venda no sistema, o motivo é outro", () => {
-    const r = conferir(
+    const resultado = conferir(
       insumos({ vendaBruta: 9000, instrumentoLicenciamento: "s/n", cliente: "YSU" }),
       { vendaBruta: 9473.76, cliente: "YSU" },
     );
-    expect(r.motivo?.chave).not.toBe(CHAVE_VENDA_SEM_INSTRUMENTO);
+    expect(resultado.motivo?.chave).not.toBe(CHAVE_VENDA_SEM_INSTRUMENTO);
   });
 });

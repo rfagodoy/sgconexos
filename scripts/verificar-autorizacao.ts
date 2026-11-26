@@ -40,10 +40,10 @@ const GUARDAS = [
 const HELPERS_COM_GUARDA = ["lookupList(", "lookupUpsert(", "lookupDelete("];
 
 function varrer(dir: string, out: string[] = []): string[] {
-  for (const e of readdirSync(dir)) {
-    const p = join(dir, e);
-    if (statSync(p).isDirectory()) varrer(p, out);
-    else if (p.endsWith(".ts") || p.endsWith(".tsx")) out.push(p);
+  for (const entrada of readdirSync(dir)) {
+    const caminho = join(dir, entrada);
+    if (statSync(caminho).isDirectory()) varrer(caminho, out);
+    else if (caminho.endsWith(".ts") || caminho.endsWith(".tsx")) out.push(caminho);
   }
   return out;
 }
@@ -73,11 +73,11 @@ function helpersLocaisComGuarda(txt: string): string[] {
   const re =
     /(?:function\s+(\w+)\s*\(|const\s+(\w+)\s*=\s*(?:async\s*)?\([^)]*\)\s*(?::[^=]+)?=>)/g;
   const corpos = new Map<string, string>();
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(txt))) {
-    const nome = m[1] ?? m[2];
-    if (txt.slice(m.index, m.index + 200).includes("createServerFn")) continue;
-    corpos.set(nome, blocoAPartirDe(txt, m.index + m[0].length));
+  let ocorrencia: RegExpExecArray | null;
+  while ((ocorrencia = re.exec(txt))) {
+    const nome = ocorrencia[1] ?? ocorrencia[2];
+    if (txt.slice(ocorrencia.index, ocorrencia.index + 200).includes("createServerFn")) continue;
+    corpos.set(nome, blocoAPartirDe(txt, ocorrencia.index + ocorrencia[0].length));
   }
   const guardados = new Set<string>();
   let mudou = true;
@@ -86,7 +86,10 @@ function helpersLocaisComGuarda(txt: string): string[] {
     for (const [nome, corpo] of corpos) {
       if (guardados.has(nome)) continue;
       const chamadas = [...GUARDAS, ...HELPERS_COM_GUARDA];
-      if (chamadas.some((c) => corpo.includes(c)) || [...guardados].some((g) => chama(corpo, g))) {
+      if (
+        chamadas.some((chamada) => corpo.includes(chamada)) ||
+        [...guardados].some((guardado) => chama(corpo, guardado))
+      ) {
         guardados.add(nome);
         mudou = true;
       }
@@ -107,11 +110,13 @@ function chama(corpo: string, nome: string): boolean {
  */
 function semComentarios(txt: string): string {
   return txt
-    .replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " "))
+    .replace(/\/\*[\s\S]*?\*\//g, (comentario) => comentario.replace(/[^\n]/g, " "))
     .replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
 }
 
-const arquivos = varrer(BASE).filter((f) => readFileSync(f, "utf8").includes("createServerFn"));
+const arquivos = varrer(BASE).filter((arquivo) =>
+  readFileSync(arquivo, "utf8").includes("createServerFn"),
+);
 
 let total = 0;
 const desprotegidos: Array<{ arquivo: string; fn: string; linha: number }> = [];
@@ -120,8 +125,8 @@ for (const arquivo of arquivos) {
   const txt = semComentarios(readFileSync(arquivo, "utf8"));
   const re = /export const (\w+)\s*=\s*createServerFn/g;
   const marcos: Array<{ nome: string; pos: number }> = [];
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(txt))) marcos.push({ nome: m[1], pos: m.index });
+  let ocorrencia: RegExpExecArray | null;
+  while ((ocorrencia = re.exec(txt))) marcos.push({ nome: ocorrencia[1], pos: ocorrencia.index });
   const locais = helpersLocaisComGuarda(txt);
 
   for (let i = 0; i < marcos.length; i++) {
@@ -130,9 +135,9 @@ for (const arquivo of arquivos) {
     const fim = i + 1 < marcos.length ? marcos[i + 1].pos : txt.length;
     const corpo = txt.slice(inicio, fim);
     const protegido =
-      GUARDAS.some((g) => corpo.includes(g)) ||
-      HELPERS_COM_GUARDA.some((h) => corpo.includes(h)) ||
-      locais.some((h) => chama(corpo, h));
+      GUARDAS.some((guarda) => corpo.includes(guarda)) ||
+      HELPERS_COM_GUARDA.some((helper) => corpo.includes(helper)) ||
+      locais.some((local) => chama(corpo, local));
     if (!protegido) {
       desprotegidos.push({
         arquivo: relative(RAIZ, arquivo).replace(/\\/g, "/"),
@@ -148,7 +153,8 @@ console.log(`arquivos varridos: ${arquivos.length}`);
 
 if (desprotegidos.length) {
   console.error(`\n✗ ${desprotegidos.length} SEM GUARDA DE AUTORIZAÇÃO:\n`);
-  for (const d of desprotegidos) console.error(`  ${d.arquivo}:${d.linha}  ${d.fn}`);
+  for (const desprotegido of desprotegidos)
+    console.error(`  ${desprotegido.arquivo}:${desprotegido.linha}  ${desprotegido.fn}`);
   console.error(
     `\nTodo server function precisa começar por exigirPermissao(...), exigirSessao(),\n` +
       `exigirAutenticado() ou — se for aberto de propósito — rotaPublica().`,

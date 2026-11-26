@@ -30,7 +30,7 @@ ${buildApplies(COLS_SOMADAS)}`;
 
 // Somatórias que ESPELHAM as colunas calculadas da tela de Conexos (não os
 // campos brutos armazenados) — garante que o dashboard bata com o grid.
-const S = (colId: string) => `COALESCE(SUM(${CONEXO_COLUMNS[colId].expr}), 0)`;
+const soma = (colId: string) => `COALESCE(SUM(${CONEXO_COLUMNS[colId].expr}), 0)`;
 
 // Resumo do dashboard calculado por agregação no banco — não traz nenhuma
 // linha de conexos/contratos/produtos/pessoas para o cliente.
@@ -72,10 +72,10 @@ export const getDashboardResumo = createServerFn({ method: "GET" }).handler(
           COUNT(*)                                                     AS total,
           SUM(CASE WHEN c.origem = 'VENDA'      THEN 1 ELSE 0 END)      AS venda,
           SUM(CASE WHEN c.origem = 'REEXIBICAO' THEN 1 ELSE 0 END)      AS reexibicao,
-          ${S("totalPagarReexibicao")}                                 AS total_pagar_reex,
-          ${S("totalPagarVenda")}                                      AS total_pagar_venda,
-          ${S("dcPagos")}                                              AS valor_pago,
-          ${S("dcEmAberto")}                                           AS dc_aberto
+          ${soma("totalPagarReexibicao")}                                 AS total_pagar_reex,
+          ${soma("totalPagarVenda")}                                      AS total_pagar_venda,
+          ${soma("dcPagos")}                                              AS valor_pago,
+          ${soma("dcEmAberto")}                                           AS dc_aberto
         ${FINANCEIRO_FROM}
       `),
       query<ContagemRow>(`SELECT COUNT(*) AS n FROM contratos`),
@@ -90,20 +90,20 @@ export const getDashboardResumo = createServerFn({ method: "GET" }).handler(
       ),
     ]);
 
-    const r = cx[0];
-    const n = (rows: ContagemRow[]) => Number(rows[0]?.n ?? 0);
+    const totais = cx[0];
+    const contagem = (rows: ContagemRow[]) => Number(rows[0]?.n ?? 0);
 
     return {
-      total: Number(r?.total ?? 0),
-      venda: Number(r?.venda ?? 0),
-      reexibicao: Number(r?.reexibicao ?? 0),
-      totalPagarReex: Number(r?.total_pagar_reex ?? 0),
-      totalPagarVenda: Number(r?.total_pagar_venda ?? 0),
-      valorPago: Number(r?.valor_pago ?? 0),
-      dcAberto: Number(r?.dc_aberto ?? 0),
-      totalContratos: n(ct),
-      totalProdutos: n(pr),
-      totalParticipantes: n(pe),
+      total: Number(totais?.total ?? 0),
+      venda: Number(totais?.venda ?? 0),
+      reexibicao: Number(totais?.reexibicao ?? 0),
+      totalPagarReex: Number(totais?.total_pagar_reex ?? 0),
+      totalPagarVenda: Number(totais?.total_pagar_venda ?? 0),
+      valorPago: Number(totais?.valor_pago ?? 0),
+      dcAberto: Number(totais?.dc_aberto ?? 0),
+      totalContratos: contagem(ct),
+      totalProdutos: contagem(pr),
+      totalParticipantes: contagem(pe),
     };
   },
 );

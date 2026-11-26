@@ -144,14 +144,14 @@ export async function previaTroca(
       order by c.id_ordem, c.id`,
     [JSON.stringify(conexoIds)],
   );
-  return linhas.map((l) => ({
-    id: l.id,
-    obra: l.obra ?? "",
-    origem: l.origem,
-    dataReexibicao: l.dataReexibicao,
-    participante: l.participante ?? "",
-    pessoaId: l.pessoaId,
-    pago: !!l.pago,
+  return linhas.map((linha) => ({
+    id: linha.id,
+    obra: linha.obra ?? "",
+    origem: linha.origem,
+    dataReexibicao: linha.dataReexibicao,
+    participante: linha.participante ?? "",
+    pessoaId: linha.pessoaId,
+    pago: !!linha.pago,
   }));
 }
 
@@ -164,22 +164,25 @@ export interface ResultadoTroca {
   regras: number;
 }
 
-export async function trocarParticipante(e: EntradaTroca, sessao: Sessao): Promise<ResultadoTroca> {
+export async function trocarParticipante(
+  entrada: EntradaTroca,
+  sessao: Sessao,
+): Promise<ResultadoTroca> {
   const [nova] = await query<{ id: string; nome: string; tipo: string }>(
     `select id, nome, tipo_cadastro as tipo from pessoas where id = @p0`,
-    [e.pessoaId],
+    [entrada.pessoaId],
   );
   if (!nova) throw new ErroHttp(400, "A pessoa escolhida não existe no Cadastro de Pessoas.");
   // A tela só oferece pessoa física; quem decide é o servidor, como no rateio.
-  if (e.alvo === "PARTICIPANTE" && nova.tipo.startsWith("PJ_")) {
+  if (entrada.alvo === "PARTICIPANTE" && nova.tipo.startsWith("PJ_")) {
     throw new ErroHttp(400, "O participante precisa ser pessoa física.");
   }
   const quem: Quem = { login: sessao.login, nome: sessao.nome || sessao.login };
-  const alvo = e.alvo;
-  const descricao = e.motivo === "OUTRO" ? (e.descricao ?? null) : null;
+  const alvo = entrada.alvo;
+  const descricao = entrada.motivo === "OUTRO" ? (entrada.descricao ?? null) : null;
   const lote = novoLote();
 
-  const r = await withTransaction(async (tx) => {
+  const resultado = await withTransaction(async (tx) => {
     const alvos = await tx.query<{
       id: string;
       pessoa_id: string | null;
@@ -192,27 +195,29 @@ export async function trocarParticipante(e: EntradaTroca, sessao: Sessao): Promi
          from conexos c
          left join situacoes_pagamento sp on sp.id = c.situacao_pagamento_id
         where c.id in (select value from openjson(@p0))`,
-      [JSON.stringify(e.conexoIds)],
+      [JSON.stringify(entrada.conexoIds)],
     );
-    const pagosFora = e.incluirPagos ? 0 : alvos.filter((a) => a.pago).length;
-    const candidatos = alvos.filter((a) => e.incluirPagos || !a.pago);
-    const trocar = candidatos.filter((a) => a.pessoa_id !== nova.id);
+    const pagosFora = entrada.incluirPagos
+      ? 0
+      : alvos.filter((conexoAlvo) => conexoAlvo.pago).length;
+    const candidatos = alvos.filter((conexoAlvo) => entrada.incluirPagos || !conexoAlvo.pago);
+    const trocar = candidatos.filter((conexoAlvo) => conexoAlvo.pessoa_id !== nova.id);
     const jaEram = candidatos.length - trocar.length;
     if (!trocar.length) return { trocados: 0, pagosFora, jaEram, regras: 0, ids: [] as string[] };
 
-    const ids = trocar.map((a) => a.id);
-    await gravarTroca(tx, alvo, ids, nova.id, e.motivo, descricao, "GRADE", lote, quem);
+    const ids = trocar.map((conexoAlvo) => conexoAlvo.id);
+    await gravarTroca(tx, alvo, ids, nova.id, entrada.motivo, descricao, "GRADE", lote, quem);
 
     // Conexos futuros: uma regra por obra e pessoa de antes. A regra que já
     // existia para o mesmo par é encerrada — vale a mais nova.
     let regras = 0;
-    if (e.conexosFuturos) {
+    if (entrada.conexosFuturos) {
       const pares = new Map<string, { produto: string; original: string }>();
-      for (const a of trocar)
-        if (a.pessoa_id)
-          pares.set(`${a.produto_id}\u0000${a.pessoa_id}`, {
-            produto: a.produto_id,
-            original: a.pessoa_id,
+      for (const conexoAlvo of trocar)
+        if (conexoAlvo.pessoa_id)
+          pares.set(`${conexoAlvo.produto_id}\u0000${conexoAlvo.pessoa_id}`, {
+            produto: conexoAlvo.produto_id,
+            original: conexoAlvo.pessoa_id,
           });
       for (const { produto, original } of pares.values()) {
         await tx.execute(
@@ -231,7 +236,7 @@ export async function trocarParticipante(e: EntradaTroca, sessao: Sessao): Promi
             produto,
             original,
             nova.id,
-            e.motivo,
+            entrada.motivo,
             descricao,
             quem.login,
             quem.nome,
@@ -252,7 +257,7 @@ export async function trocarParticipante(e: EntradaTroca, sessao: Sessao): Promi
         trocar[0].origem,
         ids.length,
         `${NOME_DO_ALVO[alvo]} trocado em ${ids.length} conexo(s) para ${nova.nome} — motivo: ` +
-          `${MOTIVOS_TROCA[e.motivo]}${descricao ? ` (${descricao})` : ""}` +
+          `${MOTIVOS_TROCA[entrada.motivo]}${descricao ? ` (${descricao})` : ""}` +
           `${regras ? `; vale também para conexos futuros` : ""}. IDs: ${mostrados}`,
         quem.login,
         quem.nome,
@@ -262,10 +267,15 @@ export async function trocarParticipante(e: EntradaTroca, sessao: Sessao): Promi
   });
 
   // A busca da grade leva o nome do participante; o do contratado, não.
-  if (r.ids.length && alvo === "PARTICIPANTE") {
-    await recalcularConexos({ tipo: "conexos", ids: r.ids });
+  if (resultado.ids.length && alvo === "PARTICIPANTE") {
+    await recalcularConexos({ tipo: "conexos", ids: resultado.ids });
   }
-  return { trocados: r.trocados, pagosFora: r.pagosFora, jaEram: r.jaEram, regras: r.regras };
+  return {
+    trocados: resultado.trocados,
+    pagosFora: resultado.pagosFora,
+    jaEram: resultado.jaEram,
+    regras: resultado.regras,
+  };
 }
 
 // ── Histórico ─────────────────────────────────────────────────────────────
@@ -299,13 +309,13 @@ export interface HistoricoTroca {
   regras: RegraTroca[];
 }
 
-const rotuloMotivo = (m: string) => MOTIVOS_TROCA[m as MotivoTroca] ?? m;
+const rotuloMotivo = (motivo: string) => MOTIVOS_TROCA[motivo as MotivoTroca] ?? motivo;
 
 export async function historicoTroca(
   conexoId: string,
   alvo: AlvoTroca = "PARTICIPANTE",
 ): Promise<HistoricoTroca | null> {
-  const [c] = await query<{
+  const [contagem] = await query<{
     produto_id: string;
     pessoa_id: string | null;
     atual: string | null;
@@ -333,7 +343,7 @@ export async function historicoTroca(
       where c.id = @p0`,
     [conexoId, alvo],
   );
-  if (!c) return null;
+  if (!contagem) return null;
 
   const trocas = await query<{
     id: number;
@@ -375,43 +385,43 @@ export async function historicoTroca(
       order by r.criado_em desc`,
     // Só as regras do participante ORIGINAL deste conexo: a de outro
     // participante da mesma obra, trocado para a mesma pessoa, não é desta linha.
-    [c.produto_id, c.original_id ?? "", alvo],
+    [contagem.produto_id, contagem.original_id ?? "", alvo],
   );
 
   return {
-    participante: c.atual ?? "",
-    original: trocas.length ? (c.original ?? trocas[trocas.length - 1].de ?? "") : "",
-    obra: c.obra ?? "",
-    trocas: trocas.map((t) => ({
-      id: Number(t.id),
-      quando: t.quando,
-      quem: t.quem ?? "",
-      de: t.de ?? "—",
-      para: t.para ?? "—",
-      motivo: rotuloMotivo(t.motivo),
-      descricao: t.descricao,
-      canal: t.canal,
+    participante: contagem.atual ?? "",
+    original: trocas.length ? (contagem.original ?? trocas[trocas.length - 1].de ?? "") : "",
+    obra: contagem.obra ?? "",
+    trocas: trocas.map((troca) => ({
+      id: Number(troca.id),
+      quando: troca.quando,
+      quem: troca.quem ?? "",
+      de: troca.de ?? "—",
+      para: troca.para ?? "—",
+      motivo: rotuloMotivo(troca.motivo),
+      descricao: troca.descricao,
+      canal: troca.canal,
     })),
-    regras: regras.map((r) => ({
-      id: r.id,
-      quando: r.quando,
-      quem: r.quem ?? "",
-      de: r.de ?? "—",
-      para: r.para ?? "—",
-      motivo: rotuloMotivo(r.motivo),
+    regras: regras.map((regra) => ({
+      id: regra.id,
+      quando: regra.quando,
+      quem: regra.quem ?? "",
+      de: regra.de ?? "—",
+      para: regra.para ?? "—",
+      motivo: rotuloMotivo(regra.motivo),
     })),
   };
 }
 
 /** Encerra a regra de conexos futuros. As trocas que ela fez continuam. */
 export async function encerrarRegra(regraId: string, sessao: Sessao): Promise<boolean> {
-  const n = await execute(
+  const alteradas = await execute(
     `update regras_troca_participante
         set encerrada_em = sysdatetimeoffset(), encerrada_por = @p1
       where id = @p0 and encerrada_em is null`,
     [regraId, sessao.login],
   );
-  return n > 0;
+  return alteradas > 0;
 }
 
 // ── Regeração ─────────────────────────────────────────────────────────────
@@ -456,13 +466,13 @@ export async function atributosEmVigor(
     [produtoId, origem, reexibicaoId],
   );
   return new Map(
-    linhas.map((l) => [
-      chaveRegeracao(l.elenco_item_id, l.origem, l.reexibicao_id),
+    linhas.map((linha) => [
+      chaveRegeracao(linha.elenco_item_id, linha.origem, linha.reexibicao_id),
       {
-        observacoes: l.observacoes,
-        ordem: l.ordem,
-        dataBase: l.dataBase,
-        orcamentoId: l.orcamentoId,
+        observacoes: linha.observacoes,
+        ordem: linha.ordem,
+        dataBase: linha.dataBase,
+        orcamentoId: linha.orcamentoId,
       },
     ]),
   );
@@ -500,11 +510,11 @@ export async function trocasEmVigor(
     [produtoId, origem, reexibicaoId, alvo],
   );
   const out = new Map<string, TrocaEmVigor>();
-  for (const l of linhas)
-    out.set(chaveRegeracao(l.elenco_item_id, l.origem, l.reexibicao_id), {
-      pessoaId: l.pessoa_id,
-      motivo: l.motivo as MotivoTroca,
-      descricao: l.descricao,
+  for (const linha of linhas)
+    out.set(chaveRegeracao(linha.elenco_item_id, linha.origem, linha.reexibicao_id), {
+      pessoaId: linha.pessoa_id,
+      motivo: linha.motivo as MotivoTroca,
+      descricao: linha.descricao,
     });
   return out;
 }
@@ -531,31 +541,34 @@ export async function reaplicarTrocas(
   const lote = novoLote();
   // A pessoa que cada conexo novo mostra: no Contratado, vem do contrato.
   const pessoaDe = new Map<string, string | null>();
-  if (alvo === "PARTICIPANTE") for (const n of novos) pessoaDe.set(n.id, n.pessoaId ?? null);
+  if (alvo === "PARTICIPANTE")
+    for (const novo of novos) pessoaDe.set(novo.id, novo.pessoaId ?? null);
   else {
     for (let i = 0; i < novos.length; i += 5_000) {
       const atuais = await tx.query<{ id: string; pessoa_id: string | null }>(
         `select c.id, ${PESSOA_DO_ALVO[alvo]} as pessoa_id from conexos c
           where c.id in (select value from openjson(@p0))`,
-        [JSON.stringify(novos.slice(i, i + 5_000).map((n) => n.id))],
+        [JSON.stringify(novos.slice(i, i + 5_000).map((novo) => novo.id))],
       );
-      for (const a of atuais) pessoaDe.set(a.id, a.pessoa_id);
+      for (const atual of atuais) pessoaDe.set(atual.id, atual.pessoa_id);
     }
   }
   const trocados: string[] = [];
   const restantes: Array<(typeof novos)[number]> = [];
   // Agrupa por (pessoa nova, motivo, descrição): um INSERT/UPDATE por grupo.
   const grupos = new Map<string, { t: TrocaEmVigor; ids: string[] }>();
-  for (const n of novos) {
-    const t = antigas.get(chaveRegeracao(n.elencoItemId ?? null, n.origem, n.reexibicaoId ?? null));
-    if (!t || t.pessoaId === pessoaDe.get(n.id)) {
-      if (!t) restantes.push(n);
+  for (const novo of novos) {
+    const troca = antigas.get(
+      chaveRegeracao(novo.elencoItemId ?? null, novo.origem, novo.reexibicaoId ?? null),
+    );
+    if (!troca || troca.pessoaId === pessoaDe.get(novo.id)) {
+      if (!troca) restantes.push(novo);
       continue;
     }
-    const k = `${t.pessoaId}\u0000${t.motivo}\u0000${t.descricao ?? ""}`;
-    const g = grupos.get(k) ?? { t, ids: [] };
-    g.ids.push(n.id);
-    grupos.set(k, g);
+    const chave = `${troca.pessoaId}\u0000${troca.motivo}\u0000${troca.descricao ?? ""}`;
+    const grupo = grupos.get(chave) ?? { t: troca, ids: [] };
+    grupo.ids.push(novo.id);
+    grupos.set(chave, grupo);
   }
   for (const { t, ids } of grupos.values()) {
     await gravarTroca(tx, alvo, ids, t.pessoaId, t.motivo, t.descricao, "REGERACAO", lote, quem);
@@ -573,18 +586,18 @@ export async function reaplicarTrocas(
       where produto_id = @p0 and encerrada_em is null and alvo = @p1`,
     [produtoId, alvo],
   );
-  for (const r of regras) {
+  for (const regra of regras) {
     const ids = restantes
-      .filter((n) => pessoaDe.get(n.id) === r.pessoa_original_id)
-      .map((n) => n.id);
+      .filter((novo) => pessoaDe.get(novo.id) === regra.pessoa_original_id)
+      .map((novo) => novo.id);
     if (!ids.length) continue;
     await gravarTroca(
       tx,
       alvo,
       ids,
-      r.pessoa_nova_id,
-      r.motivo as MotivoTroca,
-      r.descricao,
+      regra.pessoa_nova_id,
+      regra.motivo as MotivoTroca,
+      regra.descricao,
       "REGRA",
       lote,
       quem,

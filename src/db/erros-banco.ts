@@ -10,12 +10,12 @@
  */
 
 /** Número do erro do SQL Server (tedious/mssql), também no `originalError`. */
-function numeroDoErro(e: unknown): number | null {
-  if (e == null || typeof e !== "object") return null;
-  const o = e as { number?: unknown; originalError?: { info?: { number?: unknown } } };
-  if (typeof o.number === "number") return o.number;
-  const n = o.originalError?.info?.number;
-  return typeof n === "number" ? n : null;
+function numeroDoErro(erro: unknown): number | null {
+  if (erro == null || typeof erro !== "object") return null;
+  const objeto = erro as { number?: unknown; originalError?: { info?: { number?: unknown } } };
+  if (typeof objeto.number === "number") return objeto.number;
+  const numero = objeto.originalError?.info?.number;
+  return typeof numero === "number" ? numero : null;
 }
 
 const SEM_ESPACO_LOG =
@@ -37,12 +37,12 @@ const SEM_ESPACO_DADOS =
  *   1105  arquivo de dados (filegroup) cheio
  *   1101  não há como alocar página nova (disco cheio)
  */
-export function explicarErroDoBanco(e: unknown): string | null {
-  const n = numeroDoErro(e);
-  if (n === 9002) return SEM_ESPACO_LOG;
-  if (n === 1105 || n === 1101) return SEM_ESPACO_DADOS;
+export function explicarErroDoBanco(erro: unknown): string | null {
+  const numero = numeroDoErro(erro);
+  if (numero === 9002) return SEM_ESPACO_LOG;
+  if (numero === 1105 || numero === 1101) return SEM_ESPACO_DADOS;
   // Sem o número (erro embrulhado, mensagem copiada): o texto do SQL Server.
-  const msg = e instanceof Error ? e.message : typeof e === "string" ? e : "";
+  const msg = erro instanceof Error ? erro.message : typeof erro === "string" ? erro : "";
   if (/transaction log for database .* is full/i.test(msg)) return SEM_ESPACO_LOG;
   if (/could not allocate (space|a new page)/i.test(msg)) return SEM_ESPACO_DADOS;
   return null;
@@ -66,17 +66,18 @@ export function explicarErroDoBanco(e: unknown): string | null {
  * Fica separada de `explicarErroDoBanco` de propósito: aquela também compõe as
  * mensagens gravadas das cargas, onde o texto original é o diagnóstico.
  */
-export function explicarRecusaDoBanco(e: unknown): string | null {
-  const n = numeroDoErro(e);
-  const msg = e instanceof Error ? e.message : typeof e === "string" ? e : "";
-  const codigo = (e as { code?: unknown } | null)?.code;
-  if (n === 547 && /DELETE statement conflicted with the REFERENCE/i.test(msg))
+export function explicarRecusaDoBanco(erro: unknown): string | null {
+  const numero = numeroDoErro(erro);
+  const msg = erro instanceof Error ? erro.message : typeof erro === "string" ? erro : "";
+  const codigo = (erro as { code?: unknown } | null)?.code;
+  if (numero === 547 && /DELETE statement conflicted with the REFERENCE/i.test(msg))
     return (
       "Não é possível excluir: este registro está em uso em outros cadastros ou em conexos. " +
       "Nada foi alterado."
     );
-  if (n === 2627 || n === 2601) return "Já existe um registro com esses dados. Nada foi gravado.";
-  if (n === 1205)
+  if (numero === 2627 || numero === 2601)
+    return "Já existe um registro com esses dados. Nada foi gravado.";
+  if (numero === 1205)
     return "O banco de dados estava ocupado com outra operação e esta foi interrompida. Tente de novo.";
   if (codigo === "ETIMEOUT" || /^Timeout: Request failed to complete/i.test(msg))
     return (
@@ -87,6 +88,6 @@ export function explicarRecusaDoBanco(e: unknown): string | null {
 }
 
 /** A mensagem para a tela: a explicação, quando há, ou a do próprio erro. */
-export function mensagemDoErro(e: unknown): string {
-  return explicarErroDoBanco(e) ?? String((e as Error)?.message ?? e);
+export function mensagemDoErro(erro: unknown): string {
+  return explicarErroDoBanco(erro) ?? String((erro as Error)?.message ?? erro);
 }

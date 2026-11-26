@@ -53,7 +53,9 @@ const JOINS_CALC = `
 const FROM_CALC = `from conexos c${JOINS_CALC}`;
 
 const SETS = [
-  ...Object.values(CALC_PERSISTIDAS).map((m) => `${m.coluna} = ${m.alias}`),
+  ...Object.values(CALC_PERSISTIDAS).map(
+    (persistida) => `${persistida.coluna} = ${persistida.alias}`,
+  ),
   // Texto pesquisável: mesma passada, mesmo escopo (ver migration 006).
   `${COLUNA_BUSCA} = ${buscaExpr()}`,
 ].join(", ");
@@ -120,21 +122,21 @@ const USAM_REGISTRO_ALTERADO = `
  * Condição que seleciona os conexos do escopo, sobre o alias `z` de uma
  * subconsulta em `conexos` (não sobre o `c` do UPDATE).
  */
-function condicaoDoEscopo(e: EscopoRecalculo): { cond: string; params: unknown[] } {
-  switch (e.tipo) {
+function condicaoDoEscopo(escopo: EscopoRecalculo): { cond: string; params: unknown[] } {
+  switch (escopo.tipo) {
     case "todos":
       return { cond: "", params: [] };
     case "conexos":
       return {
-        cond: `z.id in (${e.ids.map((_, i) => `@p${i}`).join(", ")})`,
-        params: [...e.ids],
+        cond: `z.id in (${escopo.ids.map((_, i) => `@p${i}`).join(", ")})`,
+        params: [...escopo.ids],
       };
     case "importacao":
       // Só o que a carga criou — o mapa `conexoNovo` guarda exatamente isso.
       return {
         cond: `z.id in (select valor from conexos_import_mapa
                          where import_id = @p0 and tipo = 'conexoNovo')`,
-        params: [e.importId],
+        params: [escopo.importId],
       };
     case "importacaoCompleta":
       // O que a carga CRIOU mais tudo o que usa um registro que ela ALTEROU,
@@ -144,36 +146,36 @@ function condicaoDoEscopo(e: EscopoRecalculo): { cond: string; params: unknown[]
           select valor from conexos_import_mapa where import_id = @p0 and tipo = 'conexoNovo'
           union
           ${USAM_REGISTRO_ALTERADO})`,
-        params: [e.importId],
+        params: [escopo.importId],
       };
     case "alteradosPelaImportacao":
-      return { cond: `z.id in (${USAM_REGISTRO_ALTERADO})`, params: [e.importId] };
+      return { cond: `z.id in (${USAM_REGISTRO_ALTERADO})`, params: [escopo.importId] };
     case "produto":
-      return { cond: "z.produto_id = @p0", params: [e.produtoId] };
+      return { cond: "z.produto_id = @p0", params: [escopo.produtoId] };
     case "contrato":
       // O contrato pode ser o de serviços artísticos do conexo OU o de venda,
       // que o conexo enxerga através do licenciamento.
       return {
         cond: `(z.contrato_id = @p0 or z.licenciamento_id in
                  (select id from licenciamentos where contrato_id = @p0))`,
-        params: [e.contratoId],
+        params: [escopo.contratoId],
       };
     case "reexibicao":
-      return { cond: "z.reexibicao_id = @p0", params: [e.reexibicaoId] };
+      return { cond: "z.reexibicao_id = @p0", params: [escopo.reexibicaoId] };
     case "licenciamento":
-      return { cond: "z.licenciamento_id = @p0", params: [e.licenciamentoId] };
+      return { cond: "z.licenciamento_id = @p0", params: [escopo.licenciamentoId] };
     case "funcao":
-      return { cond: "z.funcao_id = @p0", params: [e.funcaoId] };
+      return { cond: "z.funcao_id = @p0", params: [escopo.funcaoId] };
     case "pessoa":
       // Só a BUSCA depende do nome da pessoa; nenhuma fórmula do RF007 depende.
-      return { cond: "z.pessoa_id = @p0", params: [e.pessoaId] };
+      return { cond: "z.pessoa_id = @p0", params: [escopo.pessoaId] };
     case "colunaUsuario":
       // Só a BUSCA depende das colunas de usuário. O caminho JSON tem de ser
       // literal; o nome técnico só tem [a-z0-9_] (validado na criação), e é
       // conferido de novo aqui.
-      if (!/^[A-Za-z0-9_]+$/.test(e.nomeTecnico)) return { cond: "1 = 0", params: [] };
+      if (!/^[A-Za-z0-9_]+$/.test(escopo.nomeTecnico)) return { cond: "1 = 0", params: [] };
       return {
-        cond: `z.custom_fields is not null and json_value(z.custom_fields, '$.${e.nomeTecnico}') is not null`,
+        cond: `z.custom_fields is not null and json_value(z.custom_fields, '$.${escopo.nomeTecnico}') is not null`,
         params: [],
       };
   }
@@ -201,17 +203,17 @@ export async function recalcularConexos(
   // Poucos ids conhecidos: vai direto, sem varredura.
   if (escopo.tipo === "conexos") {
     if (!escopo.ids.length) return 0;
-    let n = 0;
+    let recalculados = 0;
     for (let i = 0; i < escopo.ids.length; i += LOTE_IDS) {
       const lote = [...escopo.ids].slice(i, i + LOTE_IDS);
       const params = lote;
       const lista = lote.map((_, j) => `@p${j}`).join(", ");
-      n += await execute(
+      recalculados += await execute(
         `update c set ${SETS} ${FROM_CALC}${applies} where c.id in (${lista})`,
         params,
       );
     }
-    return n;
+    return recalculados;
   }
 
   const { cond, params } = condicaoDoEscopo(escopo);

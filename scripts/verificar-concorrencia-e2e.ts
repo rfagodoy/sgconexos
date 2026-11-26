@@ -82,11 +82,11 @@ const versaoNoBanco = () =>
   queryOne<{ v: string }>(
     `select convert(varchar(33), atualizado_em, 127) as v from conexos where id = @p0`,
     [CONEXO_TESTE],
-  ).then((r) => r?.v ?? null);
+  ).then((linha) => linha?.v ?? null);
 
 const papelNoBanco = () =>
   queryOne<{ p: string }>(`select papel as p from conexos where id = @p0`, [CONEXO_TESTE]).then(
-    (r) => r?.p ?? null,
+    (linha) => linha?.p ?? null,
   );
 
 const browser = await chromium.launch({ channel: "msedge" });
@@ -108,7 +108,7 @@ try {
    * Por isso a segunda tentativa: se a sessão não veio, o React já hidratou a
    * essa altura e a próxima vale.
    */
-  const temSessao = async () => (await ctx.cookies()).some((c) => c.name === "sg_sessao");
+  const temSessao = async () => (await ctx.cookies()).some((cookie) => cookie.name === "sg_sessao");
   for (let tentativa = 1; tentativa <= 3 && !(await temSessao()); tentativa++) {
     await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 120_000 });
     await page.locator("#username").waitFor({ state: "visible", timeout: 90_000 });
@@ -119,7 +119,7 @@ try {
     for (let i = 0; i < 20 && !(await temSessao()); i++) await page.waitForTimeout(1000);
   }
   console.log("");
-  diga(!!(await ctx.cookies()).find((c) => c.name === "sg_sessao"), "login");
+  diga(!!(await ctx.cookies()).find((cookie) => cookie.name === "sg_sessao"), "login");
   // O login ainda navega sozinho depois de o cookie chegar: um `evaluate`
   // nesse meio-tempo morre com "Execution context was destroyed". As chamadas
   // abaixo precisam de uma página parada.
@@ -133,19 +133,23 @@ try {
    */
   const gravar = (patch: Record<string, unknown>, versao: string | null) =>
     page.evaluate(
-      async ([mod, id, p, v]) => {
-        const m = (await import(/* @vite-ignore */ mod as string)) as Record<
+      async ([mod, id, alteracoes, versaoEsperada]) => {
+        const modulo = (await import(/* @vite-ignore */ mod as string)) as Record<
           string,
           (arg: { data: unknown }) => Promise<unknown>
         >;
         try {
-          const r = await m.updateConexoFields({
-            data: { id, patch: p, versao: v === null ? undefined : v },
+          const resultado = await modulo.updateConexoFields({
+            data: {
+              id,
+              patch: alteracoes,
+              versao: versaoEsperada === null ? undefined : versaoEsperada,
+            },
           });
-          return { ok: true, resposta: JSON.parse(JSON.stringify(r ?? null)) };
-        } catch (e) {
-          const err = e as { message?: string };
-          return { ok: false, mensagem: String(err?.message ?? e) };
+          return { ok: true, resposta: JSON.parse(JSON.stringify(resultado ?? null)) };
+        } catch (erro) {
+          const err = erro as { message?: string };
+          return { ok: false, mensagem: String(err?.message ?? erro) };
         }
       },
       ["/src/lib/conexos/actions.ts", CONEXO_TESTE, patch, versao] as const,
@@ -245,7 +249,7 @@ try {
   await browser.close();
   await execute(`delete from conexos where id = @p0`, [CONEXO_TESTE]).catch(() => {});
   await execute(`delete from managed_users where login = @p0`, [LOGIN]).catch(() => {});
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 
 console.log(falhas === 0 ? "\nTudo certo." : `\n${falhas} falha(s).`);

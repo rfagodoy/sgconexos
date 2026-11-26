@@ -115,9 +115,9 @@ export const LOOKUPS_PADRAO: LookupPadrao[] = [
 ];
 
 /** Linhas prontas para inserir, com id e código resolvidos. */
-export function linhasDoLookup(l: LookupPadrao) {
-  return l.itens.map((it, i) => ({
-    id: `${l.chave}-${i + 1}`,
+export function linhasDoLookup(lookup: LookupPadrao) {
+  return lookup.itens.map((it, i) => ({
+    id: `${lookup.chave}-${i + 1}`,
     codigo: it.codigo ?? String(i + 1).padStart(2, "0"),
     nome: it.nome,
     status: "ATIVO",

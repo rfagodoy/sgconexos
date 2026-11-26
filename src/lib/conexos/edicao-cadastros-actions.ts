@@ -91,7 +91,7 @@ export const listarPessoasParaEscolha = createServerFn({ method: "GET" }).handle
   const pessoas = await listarPessoas();
   return podeVerDocumentos(sessao.permissoes)
     ? pessoas
-    : pessoas.map((p) => ({ ...p, documento: "" }));
+    : pessoas.map((pessoa) => ({ ...pessoa, documento: "" }));
 });
 
 /**

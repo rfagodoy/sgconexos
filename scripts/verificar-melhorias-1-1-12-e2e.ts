@@ -107,15 +107,15 @@ async function main() {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Conexos");
   ws.addRow(COLS.map(([id]) => id));
-  ws.addRow(COLS.map(([, r]) => r));
-  for (const l of linhas) ws.addRow(COLS.map(([id]) => l[id] ?? null));
+  ws.addRow(COLS.map(([, rotulo]) => rotulo));
+  for (const linha of linhas) ws.addRow(COLS.map(([id]) => linha[id] ?? null));
   const arquivo = join(tmpdir(), `carga-e2e-${SUFIXO}.xlsx`);
   await writeFile(arquivo, Buffer.from(await escreverWorkbook(wb)));
 
   const browser = await chromium.launch({ channel: "msedge" });
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
-  page.on("pageerror", (e) => console.log("  [erro na página]", e.message));
+  page.on("pageerror", (erro) => console.log("  [erro na página]", erro.message));
   const foto = (nome: string) =>
     page.screenshot({ path: join(tmpdir(), `melhorias-1-1-12-${nome}.png`) });
 
@@ -126,7 +126,8 @@ async function main() {
     await page.fill("#password", SENHA);
     await page.getByRole("button", { name: "Entrar", exact: true }).click();
     await page.waitForTimeout(15_000);
-    if (!(await ctx.cookies()).find((c) => c.name === "sg_sessao")) throw new Error("login falhou");
+    if (!(await ctx.cookies()).find((cookie) => cookie.name === "sg_sessao"))
+      throw new Error("login falhou");
     await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
     // "Importar XLS" virou um item do botão "Planilha" (1.2.1).
     await page.locator(`[data-acao="planilha"]`).waitFor({ timeout: 90_000 });
@@ -182,7 +183,7 @@ async function main() {
     await page.waitForTimeout(1500);
     const linhasVisiveis = await page.locator("tbody tr").allInnerTexts();
     diga(
-      linhasVisiveis.length > 0 && linhasVisiveis.every((t) => t.includes(NOME)),
+      linhasVisiveis.length > 0 && linhasVisiveis.every((texto) => texto.includes(NOME)),
       "o filtro por pessoa deixa só os registros dela",
       String(linhasVisiveis.length),
     );
@@ -216,7 +217,7 @@ async function main() {
   process.exit(falhas ? 1 : 0);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

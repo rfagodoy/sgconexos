@@ -155,10 +155,13 @@ export interface ResultadoConexo {
  * como igual. Vale também para `fecha()`: o motivo é procurado com a mesma régua
  * que decidiu que o conexo difere.
  */
-function igualColuna(c: CalcId, a: unknown, b: unknown): boolean {
-  if (c === "origemUnificada") return igualTexto(contratoSemNumero(a), contratoSemNumero(b));
-  if (CALCULADAS_TEXTO.has(c)) return igualTexto(a, b);
-  return CALCULADAS_RAZAO.has(c) ? igualNumero(a, b) : igualReais(a, b);
+function igualColuna(coluna: CalcId, noSistema: unknown, noSharepoint: unknown): boolean {
+  if (coluna === "origemUnificada")
+    return igualTexto(contratoSemNumero(noSistema), contratoSemNumero(noSharepoint));
+  if (CALCULADAS_TEXTO.has(coluna)) return igualTexto(noSistema, noSharepoint);
+  return CALCULADAS_RAZAO.has(coluna)
+    ? igualNumero(noSistema, noSharepoint)
+    : igualReais(noSistema, noSharepoint);
 }
 
 /**
@@ -168,8 +171,8 @@ function igualColuna(c: CalcId, a: unknown, b: unknown): boolean {
  * conexos de Sansão e Dalila da conferência de 25/10 continuariam diferentes
  * mesmo depois de corrigidos, e caíam em "sem motivo".
  */
-function contratoSemNumero(v: unknown): unknown {
-  return typeof v === "string" ? v.replace(/,\s*Ctr\.\s*$/i, ", Ctr. s/n") : v;
+function contratoSemNumero(valor: unknown): unknown {
+  return typeof valor === "string" ? valor.replace(/,\s*Ctr\.\s*$/i, ", Ctr. s/n") : valor;
 }
 
 /**
@@ -179,15 +182,27 @@ function contratoSemNumero(v: unknown): unknown {
  * R$ 0,0000001 nas calculadas. Comparar o insumo nas 10 casas a escondia, e o
  * conexo caía em "não explicado".
  */
-function igualInsumo(k: keyof CalculadosInput, a: unknown, b: unknown): boolean {
-  return INSUMOS_TEXTO.has(k)
-    ? igualTexto(a, b)
-    : excel15(comoNumero(a)) === excel15(comoNumero(b));
+function igualInsumo(
+  insumo: keyof CalculadosInput,
+  noSistema: unknown,
+  noSharepoint: unknown,
+): boolean {
+  return INSUMOS_TEXTO.has(insumo)
+    ? igualTexto(noSistema, noSharepoint)
+    : excel15(comoNumero(noSistema)) === excel15(comoNumero(noSharepoint));
 }
 
 /** O insumo só difere além da 10ª casa — a precisão com que o sistema guarda. */
-function soNasCasas(k: keyof CalculadosInput, a: unknown, b: unknown): boolean {
-  return !INSUMOS_TEXTO.has(k) && !igualInsumo(k, a, b) && igualNumero(a, b);
+function soNasCasas(
+  insumo: keyof CalculadosInput,
+  noSistema: unknown,
+  noSharepoint: unknown,
+): boolean {
+  return (
+    !INSUMOS_TEXTO.has(insumo) &&
+    !igualInsumo(insumo, noSistema, noSharepoint) &&
+    igualNumero(noSistema, noSharepoint)
+  );
 }
 
 /** As colunas de `colunas` em que o cálculo difere do SharePoint. */
@@ -197,27 +212,34 @@ function colunasQueDiferem(
   colunas: readonly CalcId[],
   ignorar: ReadonlySet<CalcId> = new Set(),
 ): CalcId[] {
-  return colunas.filter((c) => !ignorar.has(c) && !igualColuna(c, calc[c], sp[c]));
+  return colunas.filter(
+    (coluna) => !ignorar.has(coluna) && !igualColuna(coluna, calc[coluna], sp[coluna]),
+  );
 }
 
 export function classificarInsumo(
-  k: keyof CalculadosInput,
+  insumo: keyof CalculadosInput,
   sistema: unknown,
   sharepoint: unknown,
 ): PadraoInsumo {
-  if (INSUMOS_TEXTO.has(k)) {
+  if (INSUMOS_TEXTO.has(insumo)) {
     if (!normalizarTexto(sistema) && normalizarTexto(sharepoint)) return "em_branco";
     if (normalizarTexto(sistema) && !normalizarTexto(sharepoint)) return "vazio_no_sharepoint";
     return "diferente";
   }
-  const s = comoNumero(sistema);
-  const p = comoNumero(sharepoint);
-  if (soNasCasas(k, s, p)) return "mais_casas";
-  if (s === 0 && p !== 0) return "em_branco";
-  if (s !== 0 && p === 0) return "vazio_no_sharepoint";
-  if (igualNumero(s, p * 100)) return "cem_vezes_maior";
-  if (igualNumero(s * 100, p)) return "cem_vezes_menor";
-  if (Number.isInteger(s) && !Number.isInteger(p) && Math.round(p) === s) return "arredondado";
+  const noSistema = comoNumero(sistema);
+  const noSharepoint = comoNumero(sharepoint);
+  if (soNasCasas(insumo, noSistema, noSharepoint)) return "mais_casas";
+  if (noSistema === 0 && noSharepoint !== 0) return "em_branco";
+  if (noSistema !== 0 && noSharepoint === 0) return "vazio_no_sharepoint";
+  if (igualNumero(noSistema, noSharepoint * 100)) return "cem_vezes_maior";
+  if (igualNumero(noSistema * 100, noSharepoint)) return "cem_vezes_menor";
+  if (
+    Number.isInteger(noSistema) &&
+    !Number.isInteger(noSharepoint) &&
+    Math.round(noSharepoint) === noSistema
+  )
+    return "arredondado";
   return "diferente";
 }
 
@@ -226,9 +248,9 @@ function ondeDosInsumos(
   origem: ConexoParaConferir["origemDoInsumo"],
 ): OndeCorrigir {
   if (!origem) return "dados";
-  const o = new Set(insumos.map((k) => origem(k)));
-  if (o.size === 1 && o.has("planilha")) return "planilha";
-  if (o.size === 1 && o.has("sistema")) return "sistema";
+  const origens = new Set(insumos.map((insumo) => origem(insumo)));
+  if (origens.size === 1 && origens.has("planilha")) return "planilha";
+  if (origens.size === 1 && origens.has("sistema")) return "sistema";
   return "dados";
 }
 
@@ -238,21 +260,21 @@ function ondeDosInsumos(
  * poucas centenas de recálculos, só nos conexos que já não fecharam antes.
  */
 function* gruposDe<T>(itens: readonly T[]): Generator<T[]> {
-  const n = itens.length;
-  if (n < 2) return;
-  const ate = n <= 6 ? n : 3;
+  const total = itens.length;
+  if (total < 2) return;
+  const ate = total <= 6 ? total : 3;
   for (let tam = 2; tam <= ate; tam++) {
     const idx = Array.from({ length: tam }, (_, i) => i);
     for (;;) {
       yield idx.map((i) => itens[i]);
       let i = tam - 1;
-      while (i >= 0 && idx[i] === n - tam + i) i--;
+      while (i >= 0 && idx[i] === total - tam + i) i--;
       if (i < 0) break;
       idx[i]++;
       for (let j = i + 1; j < tam; j++) idx[j] = idx[j - 1] + 1;
     }
   }
-  if (ate < n) yield [...itens];
+  if (ate < total) yield [...itens];
 }
 
 /** A chave do motivo "Venda sem Instrumento de Licenciamento" (1.4.0). */
@@ -273,37 +295,41 @@ function vendaSemContrato(base: CalculadosInput, sp: Partial<CalculadosInput>): 
 }
 
 /** Analisa um conexo: o que difere e por quê. */
-export function analisarConexo(e: ConexoParaConferir): ResultadoConexo {
-  const difere = colunasQueDiferem(e.sistema.calc, e.sharepoint.calc, e.colunas);
+export function analisarConexo(entrada: ConexoParaConferir): ResultadoConexo {
+  const difere = colunasQueDiferem(entrada.sistema.calc, entrada.sharepoint.calc, entrada.colunas);
   if (!difere.length) return { difere, motivo: null };
 
   // A base das trocas é o RECÁLCULO dos insumos do sistema, não as colunas
   // gravadas: a troca tem de mudar uma coisa só. As duas são iguais quando o
   // `check:rf007` está em dia.
-  const base = e.sistema.insumos;
+  const base = entrada.sistema.insumos;
   const fecha = (trial: CalculadosInput, ignorar?: ReadonlySet<CalcId>) =>
     colunasQueDiferem(
       computeCalculados(trial) as unknown as Record<CalcId, unknown>,
-      e.sharepoint.calc,
-      e.colunas,
+      entrada.sharepoint.calc,
+      entrada.colunas,
       ignorar,
     ).length === 0;
 
   const diferentes = INSUMOS_TROCAVEIS.filter(
-    (k) => k in e.sharepoint.insumos && !igualInsumo(k, base[k], e.sharepoint.insumos[k]),
+    (insumo) =>
+      insumo in entrada.sharepoint.insumos &&
+      !igualInsumo(insumo, base[insumo], entrada.sharepoint.insumos[insumo]),
   );
   const trocar = (ks: readonly (keyof CalculadosInput)[]): CalculadosInput => {
-    const t = { ...base } as Record<string, unknown>;
-    for (const k of ks) t[k] = e.sharepoint.insumos[k] ?? null;
-    return t as unknown as CalculadosInput;
+    const trocado = { ...base } as Record<string, unknown>;
+    for (const insumo of ks) trocado[insumo] = entrada.sharepoint.insumos[insumo] ?? null;
+    return trocado as unknown as CalculadosInput;
   };
 
   // Os que só diferem além da 10ª casa entram em TODAS as tentativas: sozinhos
   // não mudam nada que se veja, mas deixam resíduo de R$ 0,0000001 que impede a
   // conta de fechar — e esconderia o motivo real (nos dados de 09/10, o
   // "Pagamento não compensado" e o "Repasse previsto").
-  const ruido = diferentes.filter((k) => soNasCasas(k, base[k], e.sharepoint.insumos[k]));
-  const reais = diferentes.filter((k) => !ruido.includes(k));
+  const ruido = diferentes.filter((insumo) =>
+    soNasCasas(insumo, base[insumo], entrada.sharepoint.insumos[insumo]),
+  );
+  const reais = diferentes.filter((insumo) => !ruido.includes(insumo));
 
   // 0. Só a precisão explica? Vem antes de culpar um insumo: um Total Pago -
   //    Elenco vazio no SharePoint, que nem entra na conta de uma reexibição,
@@ -329,7 +355,7 @@ export function analisarConexo(e: ConexoParaConferir): ResultadoConexo {
   //     instrumento, não esses valores (na conferência de 25/10, 62 conexos de
   //     Sansão e Dalila caíam em "sem motivo"). A Reexibição que traz Venda
   //     Bruta sem cliente não entra aqui: não há contrato a criar.
-  if (vendaSemContrato(base, e.sharepoint.insumos)) {
+  if (vendaSemContrato(base, entrada.sharepoint.insumos)) {
     return {
       difere,
       motivo: {
@@ -350,17 +376,17 @@ export function analisarConexo(e: ConexoParaConferir): ResultadoConexo {
   //     motivo continua em `textoDoMotivo` para as conferências já gravadas.
 
   // 1. Um insumo de cada vez.
-  for (const k of reais) {
-    if (fecha(trocar([k, ...ruido]))) {
-      const padrao = classificarInsumo(k, base[k], e.sharepoint.insumos[k]);
+  for (const insumo of reais) {
+    if (fecha(trocar([insumo, ...ruido]))) {
+      const padrao = classificarInsumo(insumo, base[insumo], entrada.sharepoint.insumos[insumo]);
       return {
         difere,
         motivo: {
-          chave: `insumo:${k}:${padrao}`,
+          chave: `insumo:${insumo}:${padrao}`,
           tipo: "insumo",
-          insumos: [k],
+          insumos: [insumo],
           padrao,
-          onde: ondeDosInsumos([k], e.origemDoInsumo),
+          onde: ondeDosInsumos([insumo], entrada.origemDoInsumo),
         },
       };
     }
@@ -379,7 +405,7 @@ export function analisarConexo(e: ConexoParaConferir): ResultadoConexo {
         chave: `combinacao:${ks.join("+")}`,
         tipo: "combinacao",
         insumos: ks,
-        onde: ondeDosInsumos(ks, e.origemDoInsumo),
+        onde: ondeDosInsumos(ks, entrada.origemDoInsumo),
       },
     };
   }
@@ -391,18 +417,23 @@ export function analisarConexo(e: ConexoParaConferir): ResultadoConexo {
   //    jeito) quebrava uma coluna que já batia (dados reais de 09/10).
   const tentativas =
     ruido.length < diferentes.length ? [trocar(ruido), trocar(diferentes)] : [trocar(ruido)];
-  for (const r of REGRAS_CONHECIDAS) {
-    if (!r.aplica(e.sharepoint)) continue;
-    const ignorar = new Set<CalcId>(r.ignora ?? []);
-    if (!tentativas.some((t) => fecha(r.ajustar ? r.ajustar(t) : t, ignorar))) continue;
-    if (r.confere && !r.confere(e.sharepoint.calc)) continue;
+  for (const regra of REGRAS_CONHECIDAS) {
+    if (!regra.aplica(entrada.sharepoint)) continue;
+    const ignorar = new Set<CalcId>(regra.ignora ?? []);
+    if (
+      !tentativas.some((tentativa) =>
+        fecha(regra.ajustar ? regra.ajustar(tentativa) : tentativa, ignorar),
+      )
+    )
+      continue;
+    if (regra.confere && !regra.confere(entrada.sharepoint.calc)) continue;
     return {
       difere,
       motivo: {
-        chave: `regra:${r.id}`,
+        chave: `regra:${regra.id}`,
         tipo: "regra",
         insumos: diferentes,
-        regra: r.id,
+        regra: regra.id,
         onde: "decisao",
       },
     };
@@ -417,10 +448,10 @@ export function analisarConexo(e: ConexoParaConferir): ResultadoConexo {
   //     e 12 de "Diretor" que o SharePoint calcula como base elenco.
   for (const alvo of Object.keys(CONSIDERAR_ROTULO)) {
     if (alvo === base.considerar) continue;
-    const comAlvo = (t: CalculadosInput) =>
-      ({ ...t, considerar: alvo }) as unknown as CalculadosInput;
-    if (!tentativas.some((t) => fecha(comAlvo(t)))) continue;
-    const funcao = (e.sharepoint.funcao ?? "").trim() || "(sem função)";
+    const comAlvo = (tentativa: CalculadosInput) =>
+      ({ ...tentativa, considerar: alvo }) as unknown as CalculadosInput;
+    if (!tentativas.some((tentativa) => fecha(comAlvo(tentativa)))) continue;
+    const funcao = (entrada.sharepoint.funcao ?? "").trim() || "(sem função)";
     return {
       difere,
       motivo: {
@@ -440,12 +471,16 @@ export function analisarConexo(e: ConexoParaConferir): ResultadoConexo {
   //    casa e cada um arredonda para um lado). Fica listado, com nome — não some.
   //    Desde a 1.3.0 só o Perc. Calculado chega aqui: nas colunas em R$ essa
   //    diferença fica abaixo do meio centavo e o conexo já conta como igual.
-  const textoDifere = difere.some((c) => CALCULADAS_TEXTO.has(c));
+  const textoDifere = difere.some((coluna) => CALCULADAS_TEXTO.has(coluna));
   const maior = Math.max(
     0,
     ...difere
-      .filter((c) => !CALCULADAS_TEXTO.has(c))
-      .map((c) => Math.abs(comoNumero(e.sistema.calc[c]) - comoNumero(e.sharepoint.calc[c]))),
+      .filter((coluna) => !CALCULADAS_TEXTO.has(coluna))
+      .map((coluna) =>
+        Math.abs(
+          comoNumero(entrada.sistema.calc[coluna]) - comoNumero(entrada.sharepoint.calc[coluna]),
+        ),
+      ),
   );
   if (!textoDifere && maior < LIMITE_ARREDONDAMENTO)
     return {
@@ -470,13 +505,14 @@ export function analisarConexo(e: ConexoParaConferir): ResultadoConexo {
 
 /** Efeito do conexo por coluna numérica que difere: sistema − SharePoint. */
 export function efeitoDoConexo(
-  e: ConexoParaConferir,
+  entrada: ConexoParaConferir,
   difere: readonly CalcId[],
 ): Partial<Record<CalcId, number>> {
   const out: Partial<Record<CalcId, number>> = {};
-  for (const c of difere) {
-    if (CALCULADAS_TEXTO.has(c)) continue;
-    out[c] = comoNumero(e.sistema.calc[c]) - comoNumero(e.sharepoint.calc[c]);
+  for (const coluna of difere) {
+    if (CALCULADAS_TEXTO.has(coluna)) continue;
+    out[coluna] =
+      comoNumero(entrada.sistema.calc[coluna]) - comoNumero(entrada.sharepoint.calc[coluna]);
   }
   return out;
 }
@@ -490,42 +526,42 @@ const ROTULO_INSUMO: Partial<Record<keyof CalculadosInput, string>> = {
   considerar: "Forma de Participação",
 };
 
-export function rotuloDoInsumo(k: keyof CalculadosInput): string {
-  return ROTULO_INSUMO[k] ?? COLUNA_DO_CAMPO.get(k as InsumoSp)?.rotulo ?? k;
+export function rotuloDoInsumo(insumo: keyof CalculadosInput): string {
+  return ROTULO_INSUMO[insumo] ?? COLUNA_DO_CAMPO.get(insumo as InsumoSp)?.rotulo ?? insumo;
 }
 
 /** Valor de um insumo como a tela o mostra. `variacao` é fração; vira %. */
-export function formatarInsumo(k: keyof CalculadosInput, v: unknown): string {
-  if (v === null || v === undefined || v === "") return "em branco";
-  if (INSUMOS_TEXTO.has(k)) return String(v);
-  const n = comoNumero(v);
-  const fmt = (x: number, max = 4) =>
-    x.toLocaleString("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: max });
-  if (k === "variacao") return `${fmt(n * 100)}%`;
-  if (k.startsWith("percSobre")) return `${fmt(n)}%`;
-  if (k === "numeroCapitulos" || k === "capitulosReexibidos") return fmt(n, 6);
-  return fmt(n, 2);
+export function formatarInsumo(insumo: keyof CalculadosInput, valor: unknown): string {
+  if (valor === null || valor === undefined || valor === "") return "em branco";
+  if (INSUMOS_TEXTO.has(insumo)) return String(valor);
+  const numero = comoNumero(valor);
+  const fmt = (quantia: number, max = 4) =>
+    quantia.toLocaleString("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: max });
+  if (insumo === "variacao") return `${fmt(numero * 100)}%`;
+  if (insumo.startsWith("percSobre")) return `${fmt(numero)}%`;
+  if (insumo === "numeroCapitulos" || insumo === "capitulosReexibidos") return fmt(numero, 6);
+  return fmt(numero, 2);
 }
 
-const LISTA = (n: number) =>
-  `Baixe a lista ${n === 1 ? "do conexo" : `dos ${n.toLocaleString("pt-BR")} conexos`}.`;
+const LISTA = (quantidade: number) =>
+  `Baixe a lista ${quantidade === 1 ? "do conexo" : `dos ${quantidade.toLocaleString("pt-BR")} conexos`}.`;
 
 const ONDE_PASSOS: Record<
   "planilha" | "sistema" | "dados",
   (campo: string, n: number) => string[]
 > = {
-  planilha: (campo, n) => [
-    LISTA(n),
+  planilha: (campo, quantidade) => [
+    LISTA(quantidade),
     `Corrija ${campo} como está no SharePoint.`,
     "Importe a lista como atualização e confira de novo.",
   ],
-  sistema: (campo, n) => [
-    LISTA(n),
+  sistema: (campo, quantidade) => [
+    LISTA(quantidade),
     `Corrija ${campo} desses conexos na grade de Conexos.`,
     "Confira de novo.",
   ],
-  dados: (campo, n) => [
-    LISTA(n),
+  dados: (campo, quantidade) => [
+    LISTA(quantidade),
     `Corrija ${campo} como está no SharePoint, na planilha de importação ou direto na grade.`,
     "Confira de novo.",
   ],
@@ -536,11 +572,11 @@ const ONDE_PASSOS: Record<
  * valor do SharePoint, então a pessoa confere em vez de digitar.
  */
 const PASSOS_CORRECAO = (
-  n: number,
+  quantidade: number,
   vazioNoSharepoint: boolean,
   compartilhado = false,
 ): string[] => [
-  `Baixe ${n === 1 ? "o conexo já corrigido" : `os ${n.toLocaleString("pt-BR")} conexos já corrigidos`}: as células em verde já vêm com o valor do SharePoint.`,
+  `Baixe ${quantidade === 1 ? "o conexo já corrigido" : `os ${quantidade.toLocaleString("pt-BR")} conexos já corrigidos`}: as células em verde já vêm com o valor do SharePoint.`,
   vazioNoSharepoint
     ? "As células em amarelo estão em branco no SharePoint: confira cada uma. Se o valor do sistema estiver certo, a correção é no SharePoint."
     : "Confira as células em verde (o comentário de cada uma mostra o valor antigo).",
@@ -561,35 +597,36 @@ export interface TextoMotivo {
 }
 
 /** Título, explicação e passos de um motivo, para `linhas` conexos. */
-export function descreverMotivo(m: MotivoDoConexo, linhas: number): TextoMotivo {
+export function descreverMotivo(motivo: MotivoDoConexo, linhas: number): TextoMotivo {
   const qtd = `${linhas.toLocaleString("pt-BR")} ${linhas === 1 ? "conexo" : "conexos"}`;
-  if (m.tipo === "regra") {
-    const r = REGRAS_CONHECIDAS.find((x) => x.id === m.regra);
+  if (motivo.tipo === "regra") {
+    const regra = REGRAS_CONHECIDAS.find((candidata) => candidata.id === motivo.regra);
     return {
-      titulo: r?.titulo ?? "Regra do SharePoint",
-      explicacao: `${qtd}. ${r?.explicacao ?? ""}`.trim(),
-      comoCorrigir: r?.comoCorrigir ?? [],
+      titulo: regra?.titulo ?? "Regra do SharePoint",
+      explicacao: `${qtd}. ${regra?.explicacao ?? ""}`.trim(),
+      comoCorrigir: regra?.comoCorrigir ?? [],
     };
   }
-  if (m.tipo === "funcao") {
-    const f = `“${m.funcao ?? ""}”`;
-    const sis = CONSIDERAR_ROTULO[m.considerarSistema ?? ""] ?? "em branco";
-    const sp = CONSIDERAR_ROTULO[m.considerarSharepoint ?? ""] ?? m.considerarSharepoint ?? "";
+  if (motivo.tipo === "funcao") {
+    const funcao = `“${motivo.funcao ?? ""}”`;
+    const sis = CONSIDERAR_ROTULO[motivo.considerarSistema ?? ""] ?? "em branco";
+    const sp =
+      CONSIDERAR_ROTULO[motivo.considerarSharepoint ?? ""] ?? motivo.considerarSharepoint ?? "";
     return {
-      titulo: `${f}: o SharePoint calcula como ${sp}`,
+      titulo: `${funcao}: o SharePoint calcula como ${sp}`,
       explicacao:
-        `${qtd}. No sistema, a função ${f} está com o Considerar “${sis}”. ` +
+        `${qtd}. No sistema, a função ${funcao} está com o Considerar “${sis}”. ` +
         `Calculando como “${sp}”, a conta bate com o SharePoint.`,
       comoCorrigir: [
         LISTA(linhas),
-        `Se todos os conexos de ${f} devem ser calculados como “${sp}”, mude o Considerar ` +
+        `Se todos os conexos de ${funcao} devem ser calculados como “${sp}”, mude o Considerar ` +
           "da função em Cadastros › Funções: o sistema recalcula os conexos dela.",
         "Se só estes conexos são exceção, troque a função deles na grade de Conexos por uma " +
           `com o Considerar “${sp}”, ou corrija o cálculo no SharePoint.`,
       ],
     };
   }
-  if (m.tipo === "venda_sem_instrumento") {
+  if (motivo.tipo === "venda_sem_instrumento") {
     return {
       titulo: "Venda sem Instrumento de Licenciamento",
       explicacao:
@@ -605,7 +642,7 @@ export function descreverMotivo(m: MotivoDoConexo, linhas: number): TextoMotivo 
       ],
     };
   }
-  if (m.tipo === "venda_bruta_sem_contrato") {
+  if (motivo.tipo === "venda_bruta_sem_contrato") {
     return {
       titulo: "Venda Bruta numa reexibição, sem contrato de venda",
       explicacao:
@@ -621,7 +658,7 @@ export function descreverMotivo(m: MotivoDoConexo, linhas: number): TextoMotivo 
       ],
     };
   }
-  if (m.tipo === "arredondamento") {
+  if (motivo.tipo === "arredondamento") {
     return {
       titulo: "Arredondamento na última casa decimal",
       explicacao:
@@ -630,7 +667,7 @@ export function descreverMotivo(m: MotivoDoConexo, linhas: number): TextoMotivo 
       comoCorrigir: ["Não há dado errado: é só o arredondamento da última casa decimal."],
     };
   }
-  if (m.tipo === "nao_explicado") {
+  if (motivo.tipo === "nao_explicado") {
     return {
       titulo: "Diferença sem motivo identificado",
       explicacao:
@@ -642,9 +679,9 @@ export function descreverMotivo(m: MotivoDoConexo, linhas: number): TextoMotivo 
       ],
     };
   }
-  const onde = m.onde === "planilha" || m.onde === "sistema" ? m.onde : "dados";
-  if (m.tipo === "combinacao") {
-    const nomes = m.insumos.map(rotuloDoInsumo);
+  const onde = motivo.onde === "planilha" || motivo.onde === "sistema" ? motivo.onde : "dados";
+  if (motivo.tipo === "combinacao") {
+    const nomes = motivo.insumos.map(rotuloDoInsumo);
     const lista =
       nomes.length === 2
         ? `${nomes[0]} e ${nomes[1]}`
@@ -652,80 +689,80 @@ export function descreverMotivo(m: MotivoDoConexo, linhas: number): TextoMotivo 
     return {
       titulo: `${lista} estão diferentes do SharePoint`,
       explicacao: `${qtd}. Nenhum dos dois sozinho explica a diferença; juntos, explicam.`,
-      comoCorrigir: temCorrecaoPelaPlanilha(m)
-        ? PASSOS_CORRECAO(linhas, false, insumosCompartilhados(m).length > 0)
+      comoCorrigir: temCorrecaoPelaPlanilha(motivo)
+        ? PASSOS_CORRECAO(linhas, false, insumosCompartilhados(motivo).length > 0)
         : ONDE_PASSOS[onde](lista, linhas),
     };
   }
-  const k = m.insumos[0];
-  const campo = rotuloDoInsumo(k);
-  const a = `a ${campo}`;
-  const naPlanilha = m.onde === "planilha";
+  const insumo = motivo.insumos[0];
+  const campo = rotuloDoInsumo(insumo);
+  const campoComArtigo = `a ${campo}`;
+  const naPlanilha = motivo.onde === "planilha";
   const titulos: Record<PadraoInsumo, string> = {
     em_branco: naPlanilha
-      ? `${cap(a)} ficou em branco na planilha importada`
-      : `${cap(a)} está em branco no sistema`,
-    vazio_no_sharepoint: `${cap(a)} está em branco no SharePoint`,
-    cem_vezes_maior: `${cap(a)} está 100 vezes maior que no SharePoint`,
-    cem_vezes_menor: `${cap(a)} está 100 vezes menor que no SharePoint`,
-    arredondado: `${cap(a)} está arredondada no sistema`,
-    mais_casas: `${cap(a)} do SharePoint tem mais casas decimais que o sistema guarda`,
-    diferente: `${cap(a)} está diferente do SharePoint`,
+      ? `${cap(campoComArtigo)} ficou em branco na planilha importada`
+      : `${cap(campoComArtigo)} está em branco no sistema`,
+    vazio_no_sharepoint: `${cap(campoComArtigo)} está em branco no SharePoint`,
+    cem_vezes_maior: `${cap(campoComArtigo)} está 100 vezes maior que no SharePoint`,
+    cem_vezes_menor: `${cap(campoComArtigo)} está 100 vezes menor que no SharePoint`,
+    arredondado: `${cap(campoComArtigo)} está arredondada no sistema`,
+    mais_casas: `${cap(campoComArtigo)} do SharePoint tem mais casas decimais que o sistema guarda`,
+    diferente: `${cap(campoComArtigo)} está diferente do SharePoint`,
   };
   const explicacoes: Record<PadraoInsumo, string> = {
-    em_branco: `Em ${qtd} o SharePoint tem ${a} preenchida e o sistema não. Corrigindo isto, a diferença desaparece.`,
-    vazio_no_sharepoint: `Em ${qtd} o sistema tem ${a} preenchida e o SharePoint não.`,
+    em_branco: `Em ${qtd} o SharePoint tem ${campoComArtigo} preenchida e o sistema não. Corrigindo isto, a diferença desaparece.`,
+    vazio_no_sharepoint: `Em ${qtd} o sistema tem ${campoComArtigo} preenchida e o SharePoint não.`,
     cem_vezes_maior: `Em ${qtd} o valor parece ter entrado como percentual no lugar da fração (2,32% virou 232%).`,
     cem_vezes_menor: `Em ${qtd} o valor parece ter entrado como fração no lugar do percentual.`,
     arredondado: `Em ${qtd} o SharePoint tem um número com casas decimais e o sistema o número inteiro.`,
-    mais_casas: `Em ${qtd}. O sistema guarda ${a} com 10 casas decimais e o SharePoint com todas. A diferença é menor que um centavo por conexo.`,
-    diferente: `Em ${qtd}. Corrigindo ${a}, a diferença desaparece.`,
+    mais_casas: `Em ${qtd}. O sistema guarda ${campoComArtigo} com 10 casas decimais e o SharePoint com todas. A diferença é menor que um centavo por conexo.`,
+    diferente: `Em ${qtd}. Corrigindo ${campoComArtigo}, a diferença desaparece.`,
   };
-  const passos = temCorrecaoPelaPlanilha(m)
+  const passos = temCorrecaoPelaPlanilha(motivo)
     ? PASSOS_CORRECAO(
         linhas,
-        m.padrao === "vazio_no_sharepoint",
-        insumosCompartilhados(m).length > 0,
+        motivo.padrao === "vazio_no_sharepoint",
+        insumosCompartilhados(motivo).length > 0,
       )
-    : m.padrao === "mais_casas"
+    : motivo.padrao === "mais_casas"
       ? [
           "Não há dado errado: é a precisão com que cada um guarda o número.",
-          `Para bater até a última casa, use no SharePoint ${a} com 10 casas decimais.`,
+          `Para bater até a última casa, use no SharePoint ${campoComArtigo} com 10 casas decimais.`,
         ]
-      : m.padrao === "vazio_no_sharepoint"
+      : motivo.padrao === "vazio_no_sharepoint"
         ? [
             LISTA(linhas),
-            `Confira ${a} desses conexos no SharePoint: se estiver certa no sistema, a correção é lá.`,
+            `Confira ${campoComArtigo} desses conexos no SharePoint: se estiver certa no sistema, a correção é lá.`,
           ]
-        : ONDE_PASSOS[onde](a, linhas);
+        : ONDE_PASSOS[onde](campoComArtigo, linhas);
   return {
-    titulo: titulos[m.padrao ?? "diferente"],
-    explicacao: explicacoes[m.padrao ?? "diferente"],
+    titulo: titulos[motivo.padrao ?? "diferente"],
+    explicacao: explicacoes[motivo.padrao ?? "diferente"],
     comoCorrigir: passos,
   };
 }
 
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const cap = (texto: string) => texto.charAt(0).toUpperCase() + texto.slice(1);
 
 /**
  * O motivo tem planilha de correção: a mesma regra de `temPlanilhaDeCorrecao`
  * (que decide pela chave, para valer também nas conferências já gravadas),
  * sobre o motivo ainda em memória.
  */
-export function temCorrecaoPelaPlanilha(m: MotivoDoConexo): boolean {
-  return temPlanilhaDeCorrecao({ chave: m.chave, insumos: m.insumos });
+export function temCorrecaoPelaPlanilha(motivo: MotivoDoConexo): boolean {
+  return temPlanilhaDeCorrecao({ chave: motivo.chave, insumos: motivo.insumos });
 }
 
 /**
  * A "planilha já corrigida" da 1.1.15 (só ID e colunas corrigidas). Fica para o
  * campo `corrigivel` gravado no motivo; a tela usa `temPlanilhaDeCorrecao`.
  */
-export function ehCorrigivel(m: MotivoDoConexo): boolean {
+export function ehCorrigivel(motivo: MotivoDoConexo): boolean {
   return (
-    (m.tipo === "insumo" || m.tipo === "combinacao") &&
-    m.padrao !== "vazio_no_sharepoint" &&
-    m.padrao !== "mais_casas" &&
-    m.insumos.every((k) => k in CORRIGIVEIS_PELA_PLANILHA)
+    (motivo.tipo === "insumo" || motivo.tipo === "combinacao") &&
+    motivo.padrao !== "vazio_no_sharepoint" &&
+    motivo.padrao !== "mais_casas" &&
+    motivo.insumos.every((insumo) => insumo in CORRIGIVEIS_PELA_PLANILHA)
   );
 }
 

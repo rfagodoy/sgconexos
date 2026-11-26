@@ -24,28 +24,28 @@ const diga = (ok: boolean, txt: string, det = "") => {
   console.log(`  ${ok ? "✓" : "✗"} ${txt}${ok ? "" : "  → " + det}`);
   if (!ok) falhas++;
 };
-const contar = async (t: string) =>
-  Number((await queryOne<{ n: number }>(`select count(*) as n from ${t}`))?.n ?? 0);
+const contar = async (tabela: string) =>
+  Number((await queryOne<{ n: number }>(`select count(*) as n from ${tabela}`))?.n ?? 0);
 
 // Recomeça a prova: a tarefa de uma rodada anterior não pode decidir esta.
 await execute(`delete from tarefas_avulsas`);
 const apoio = ["funcoes", "paises", "moedas", "orcamento", "managed_users", "visoes_sistema"];
 const apoioAntes = await Promise.all(apoio.map(contar));
 
-const u = { login: "verificacao", nome: "Verificação" };
+const usuario = { login: "verificacao", nome: "Verificação" };
 const antes = await estadoZeragem();
 diga(antes.status === "NUNCA", "começa sem registro de zeragem", antes.status);
 diga(
-  antes.contagens.some((c) => c.linhas > 0),
+  antes.contagens.some((contagem) => contagem.linhas > 0),
   "há dados da carga para apagar",
 );
 
-await iniciarZeragem(u);
+await iniciarZeragem(usuario);
 let recusado = "";
 try {
-  await iniciarZeragem(u);
-} catch (e) {
-  recusado = (e as Error).message;
+  await iniciarZeragem(usuario);
+} catch (erro) {
+  recusado = (erro as Error).message;
 }
 diga(/andamento/.test(recusado), "segundo clique durante a execução é recusado", recusado);
 const travada = await queryOne<{ n: number }>(
@@ -53,16 +53,16 @@ const travada = await queryOne<{ n: number }>(
 );
 diga(Number(travada?.n) === 1, "a importação vê a zeragem em andamento");
 
-let e = await estadoZeragem();
-while (e.status === "EXECUTANDO") {
-  await new Promise((r) => setTimeout(r, 300));
-  e = await estadoZeragem();
+let estado = await estadoZeragem();
+while (estado.status === "EXECUTANDO") {
+  await new Promise((resolver) => setTimeout(resolver, 300));
+  estado = await estadoZeragem();
 }
-diga(e.status === "CONCLUIDA", "termina CONCLUIDA", `${e.status} ${e.erro ?? ""}`);
+diga(estado.status === "CONCLUIDA", "termina CONCLUIDA", `${estado.status} ${estado.erro ?? ""}`);
 diga(
-  !!e.backup?.includes("_antes-de-zerar-carga_"),
+  !!estado.backup?.includes("_antes-de-zerar-carga_"),
   "registra o arquivo de backup",
-  String(e.backup),
+  String(estado.backup),
 );
 const bak = await queryOne<{ n: number }>(
   `select count(*) as n from msdb.dbo.backupset
@@ -70,18 +70,20 @@ const bak = await queryOne<{ n: number }>(
   [banco],
 );
 diga(Number(bak?.n) >= 1, "o backup existe no histórico do SQL Server");
-const restam = e.contagens.filter((c) => c.linhas > 0).map((c) => c.tabela);
+const restam = estado.contagens
+  .filter((contagem) => contagem.linhas > 0)
+  .map((contagem) => contagem.tabela);
 diga(restam.length === 0, "as tabelas da carga ficam vazias", restam.join(", "));
 const apoioDepois = await Promise.all(apoio.map(contar));
 diga(
   apoio.every((_, i) => apoioAntes[i] === apoioDepois[i]),
   "os cadastros de apoio ficam intactos",
-  apoio.map((t, i) => `${t} ${apoioAntes[i]}→${apoioDepois[i]}`).join(", "),
+  apoio.map((tabela, i) => `${tabela} ${apoioAntes[i]}→${apoioDepois[i]}`).join(", "),
 );
 
 let deNovo = "";
 try {
-  await iniciarZeragem(u);
+  await iniciarZeragem(usuario);
 } catch (err) {
   deNovo = (err as Error).message;
 }
@@ -94,10 +96,10 @@ await execute(
 await recuperarZeragem();
 const rec = await estadoZeragem();
 diga(rec.status === "FALHOU", "execução órfã de outro processo vira FALHOU", rec.status);
-await iniciarZeragem(u);
+await iniciarZeragem(usuario);
 let r2 = await estadoZeragem();
 while (r2.status === "EXECUTANDO") {
-  await new Promise((r) => setTimeout(r, 300));
+  await new Promise((resolver) => setTimeout(resolver, 300));
   r2 = await estadoZeragem();
 }
 diga(

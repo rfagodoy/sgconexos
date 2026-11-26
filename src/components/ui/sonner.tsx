@@ -15,7 +15,7 @@ type ToasterProps = React.ComponentProps<typeof Sonner>;
  */
 const Toaster = ({ ...props }: ToasterProps) => {
   const { toasts } = useSonner();
-  const fechaveis = toasts.filter((t) => t.type !== "loading").length;
+  const fechaveis = toasts.filter((aviso) => aviso.type !== "loading").length;
 
   // O Sonner pausa o prazo quando a aba some; a animação CSS não. Sem isto, a
   // faixa chegaria ao fim com a aba escondida e o aviso continuaria na tela.

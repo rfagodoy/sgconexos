@@ -15,7 +15,7 @@ const FASES = [
   "Concluindo",
 ] as const;
 
-const fmt = (n: number) => n.toLocaleString("pt-BR");
+const fmt = (numero: number) => numero.toLocaleString("pt-BR");
 
 export function AndamentoConferencia({
   conferencia,
@@ -24,9 +24,14 @@ export function AndamentoConferencia({
   conferencia: Conferencia;
   densidade: Densidade;
 }) {
-  const a = conferencia.andamento;
-  const atual = Math.max(0, a ? FASES.indexOf(a.fase as (typeof FASES)[number]) : 0);
-  const fracao = (atual + (a?.total ? Math.min(1, (a.feitas ?? 0) / a.total) : 0)) / FASES.length;
+  const andamento = conferencia.andamento;
+  const atual = Math.max(
+    0,
+    andamento ? FASES.indexOf(andamento.fase as (typeof FASES)[number]) : 0,
+  );
+  const fracao =
+    (atual + (andamento?.total ? Math.min(1, (andamento.feitas ?? 0) / andamento.total) : 0)) /
+    FASES.length;
   const pct = Math.round(fracao * 100);
   const inicio = new Date(conferencia.criadoEm).toLocaleTimeString("pt-BR", {
     hour: "2-digit",
@@ -75,11 +80,11 @@ export function AndamentoConferencia({
           />
         </div>
         <ol className="grid gap-[var(--d-gap)] sm:grid-cols-2 lg:grid-cols-4">
-          {FASES.map((f, i) => {
+          {FASES.map((fase, i) => {
             const estado = i < atual ? "feita" : i === atual ? "atual" : "falta";
             return (
               <li
-                key={f}
+                key={fase}
                 data-fase={estado}
                 className={cn(
                   "flex min-h-[var(--d-passo)] items-center gap-2 rounded-lg px-[var(--d-pad)]",
@@ -102,15 +107,15 @@ export function AndamentoConferencia({
                   <span
                     className={cn(estado === "falta" ? "text-muted-foreground" : "font-semibold")}
                   >
-                    {f}
+                    {fase}
                   </span>
                   <span className="text-[length:var(--d-rotulo)] text-muted-foreground tabular-nums">
                     {estado === "feita"
                       ? "Pronto"
                       : estado === "falta"
                         ? "A seguir"
-                        : a?.feitas
-                          ? `${fmt(a.feitas)}${a.total ? ` de ${fmt(a.total)}` : ""} linhas`
+                        : andamento?.feitas
+                          ? `${fmt(andamento.feitas)}${andamento.total ? ` de ${fmt(andamento.total)}` : ""} linhas`
                           : "Começando…"}
                   </span>
                 </span>
@@ -126,12 +131,12 @@ export function AndamentoConferencia({
         className="grid animate-pulse gap-[var(--d-gap)] lg:grid-cols-[minmax(0,1fr)_22rem]"
       >
         <div className="overflow-hidden rounded-xl border border-dashed bg-[var(--vidro-cartao)]/60">
-          {[62, 48, 55, 40, 58, 44, 51, 36].map((w) => (
+          {[62, 48, 55, 40, 58, 44, 51, 36].map((largura) => (
             <div
-              key={w}
+              key={largura}
               className="grid h-[var(--d-linha)] grid-cols-[minmax(0,1fr)_9rem_9rem_11rem] items-center gap-3 border-t px-[var(--d-pad)] first:border-t-0"
             >
-              <span className="h-2 rounded bg-muted" style={{ width: `${w}%` }} />
+              <span className="h-2 rounded bg-muted" style={{ width: `${largura}%` }} />
               <span className="h-2 rounded bg-muted" />
               <span className="h-2 rounded bg-muted" />
               <span className="h-2 rounded bg-muted" />

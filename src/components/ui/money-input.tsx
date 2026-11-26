@@ -25,7 +25,7 @@ export const MoneyInput = React.forwardRef<HTMLInputElement, MoneyInputProps>(
       ref={ref}
       inputMode={inputMode}
       value={formatAmount(value, currency)}
-      onChange={(e) => onChange(digitsToRaw(e.target.value))}
+      onChange={(event) => onChange(digitsToRaw(event.target.value))}
       {...props}
     />
   ),

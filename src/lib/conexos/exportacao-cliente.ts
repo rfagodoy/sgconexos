@@ -16,14 +16,16 @@ import { cancelarExportacaoConexos, listarExportacoesConexos } from "./actions";
 import { CAMINHO_EXPORTACAO_CONEXOS, type ExportacaoDeConexos } from "./protocolo-exportacao";
 
 const CHAVE_DISPENSADAS = "sg.exportacoes.dispensadas";
-const numero = (n: number) => n.toLocaleString("pt-BR");
+const numero = (valor: number) => valor.toLocaleString("pt-BR");
 const idDoAviso = (id: string) => `exportacao-${id}`;
 
 /** Avisos que a pessoa fechou: não voltam ao recarregar a página. */
 function dispensadas(): string[] {
   try {
-    const v = JSON.parse(localStorage.getItem(CHAVE_DISPENSADAS) ?? "[]") as unknown;
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    const lido = JSON.parse(localStorage.getItem(CHAVE_DISPENSADAS) ?? "[]") as unknown;
+    return Array.isArray(lido)
+      ? lido.filter((item): item is string => typeof item === "string")
+      : [];
   } catch {
     return [];
   }
@@ -36,28 +38,28 @@ function dispensar(id: string): void {
   }
 }
 
-function baixar(e: ExportacaoDeConexos): void {
-  const a = document.createElement("a");
-  a.href = `${CAMINHO_EXPORTACAO_CONEXOS}?id=${encodeURIComponent(e.id)}`;
-  a.download = "";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  dispensar(e.id);
-  toast.dismiss(idDoAviso(e.id));
+function baixar(exportacao: ExportacaoDeConexos): void {
+  const link = document.createElement("a");
+  link.href = `${CAMINHO_EXPORTACAO_CONEXOS}?id=${encodeURIComponent(exportacao.id)}`;
+  link.download = "";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  dispensar(exportacao.id);
+  toast.dismiss(idDoAviso(exportacao.id));
 }
 
-export function textoDoAndamento(e: ExportacaoDeConexos): string {
-  if (e.situacao === "FILA") return "Exportação na fila: há outra planilha sendo gerada.";
-  if (e.total > 0)
-    return `Gerando a planilha: ${numero(Math.min(e.linhas, e.total))} de ${numero(e.total)} linhas.`;
+export function textoDoAndamento(exportacao: ExportacaoDeConexos): string {
+  if (exportacao.situacao === "FILA") return "Exportação na fila: há outra planilha sendo gerada.";
+  if (exportacao.total > 0)
+    return `Gerando a planilha: ${numero(Math.min(exportacao.linhas, exportacao.total))} de ${numero(exportacao.total)} linhas.`;
   return "Gerando a planilha: preparando a consulta.";
 }
-export function textoDaPronta(e: ExportacaoDeConexos): string {
-  const mb = e.bytes / 1048576;
+export function textoDaPronta(exportacao: ExportacaoDeConexos): string {
+  const mb = exportacao.bytes / 1048576;
   const tamanho =
-    mb >= 1 ? `${numero(Math.round(mb))} MB` : `${numero(Math.ceil(e.bytes / 1024))} KB`;
-  return `Planilha pronta: ${numero(e.linhas)} ${e.linhas === 1 ? "linha" : "linhas"} (${tamanho}).`;
+    mb >= 1 ? `${numero(Math.round(mb))} MB` : `${numero(Math.ceil(exportacao.bytes / 1024))} KB`;
+  return `Planilha pronta: ${numero(exportacao.linhas)} ${exportacao.linhas === 1 ? "linha" : "linhas"} (${tamanho}).`;
 }
 
 let relogio: ReturnType<typeof setTimeout> | null = null;
@@ -74,45 +76,51 @@ async function passo(): Promise<void> {
     const lista = (await listarExportacoesConexos()) as ExportacaoDeConexos[];
     const fechadas = new Set(dispensadas());
     const vistas = new Set<string>();
-    for (const e of lista) {
-      const id = idDoAviso(e.id);
-      vistas.add(e.id);
-      if (e.situacao === "FILA" || e.situacao === "GERANDO") {
-        naTela.add(e.id);
+    for (const exportacao of lista) {
+      const id = idDoAviso(exportacao.id);
+      vistas.add(exportacao.id);
+      if (exportacao.situacao === "FILA" || exportacao.situacao === "GERANDO") {
+        naTela.add(exportacao.id);
         proximo = 2000;
-        toast.loading(textoDoAndamento(e), {
+        toast.loading(textoDoAndamento(exportacao), {
           id,
           duration: Infinity,
           description: "Você pode continuar usando o sistema.",
           action: {
             label: "Cancelar",
             onClick: () => {
-              void cancelarExportacaoConexos({ data: { id: e.id } }).then(acompanharExportacoes);
+              void cancelarExportacaoConexos({ data: { id: exportacao.id } }).then(
+                acompanharExportacoes,
+              );
             },
           },
         });
-      } else if (e.situacao === "PRONTA" && !e.baixada && !fechadas.has(e.id)) {
-        naTela.add(e.id);
+      } else if (
+        exportacao.situacao === "PRONTA" &&
+        !exportacao.baixada &&
+        !fechadas.has(exportacao.id)
+      ) {
+        naTela.add(exportacao.id);
         proximo ||= 15_000;
-        toast.success(textoDaPronta(e), {
+        toast.success(textoDaPronta(exportacao), {
           id,
           duration: Infinity,
           description: "Fica disponível por duas horas.",
-          action: { label: "Baixar", onClick: () => baixar(e) },
-          onDismiss: () => dispensar(e.id),
+          action: { label: "Baixar", onClick: () => baixar(exportacao) },
+          onDismiss: () => dispensar(exportacao.id),
         });
-      } else if (e.situacao === "ERRO" && !fechadas.has(e.id)) {
-        naTela.add(e.id);
-        toast.error(e.erro || "Não foi possível gerar a planilha.", {
+      } else if (exportacao.situacao === "ERRO" && !fechadas.has(exportacao.id)) {
+        naTela.add(exportacao.id);
+        toast.error(exportacao.erro || "Não foi possível gerar a planilha.", {
           id,
           action: undefined,
           description: undefined,
-          onDismiss: () => dispensar(e.id),
+          onDismiss: () => dispensar(exportacao.id),
         });
-      } else if (naTela.delete(e.id)) {
+      } else if (naTela.delete(exportacao.id)) {
         // Cancelada, ou baixada em outra aba: o aviso sai.
         toast.dismiss(id);
-        if (e.situacao === "CANCELADA") toast.info("Exportação cancelada.");
+        if (exportacao.situacao === "CANCELADA") toast.info("Exportação cancelada.");
       }
     }
     // Venceu no servidor (duas horas) ou o serviço reiniciou.

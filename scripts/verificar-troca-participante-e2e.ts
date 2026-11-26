@@ -63,7 +63,7 @@ const conexos = await query<{
     order by c.id_ordem`,
 );
 if (conexos.length < 2) throw new Error("a base precisa de uma obra com dois conexos em aberto");
-const ids = conexos.map((c) => c.id);
+const ids = conexos.map((conexo) => conexo.id);
 // Duas pessoas FÍSICAS (a célula só oferece PF desde a 1.4.13) de nome ÚNICO (a
 // célula escolhe pelo nome), que não são as atuais.
 const destinos = await query<{ id: string; nome: string }>(
@@ -100,7 +100,7 @@ async function main() {
       JSON.stringify({
         filters: { papel: { kind: "text", op: "equals", value: MARCA } },
         visibleCols: Object.fromEntries(
-          Object.keys(CONEXO_COLUMNS).map((k) => [k, VISIVEIS.includes(k)]),
+          Object.keys(CONEXO_COLUMNS).map((coluna) => [coluna, VISIVEIS.includes(coluna)]),
         ),
       }),
       LOGIN,
@@ -118,38 +118,39 @@ async function main() {
     const page = await (
       await browser.newContext({ viewport: { width: 1500, height: 800 } })
     ).newPage();
-    for (let t = 1; t <= 3; t++) {
+    for (let tentativa = 1; tentativa <= 3; tentativa++) {
       await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 120_000 });
-      await page.waitForTimeout(t === 1 ? 8000 : 4000);
+      await page.waitForTimeout(tentativa === 1 ? 8000 : 4000);
       await page.fill("#username", LOGIN, { timeout: 60_000 });
       await page.fill("#password", SENHA);
       await page.getByRole("button", { name: "Entrar", exact: true }).click();
       await page.waitForTimeout(8000);
-      if ((await page.context().cookies()).some((c) => c.name === "sg_sessao")) break;
-      if (t === 3) throw new Error("login falhou");
+      if ((await page.context().cookies()).some((cookie) => cookie.name === "sg_sessao")) break;
+      if (tentativa === 3) throw new Error("login falhou");
     }
     await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
-    const cel = (linha: number, c: string) =>
-      page.locator(`td[data-cel-linha="${linha}"][data-cel-col="${c}"]`);
+    const cel = (linha: number, coluna: string) =>
+      page.locator(`td[data-cel-linha="${linha}"][data-cel-col="${coluna}"]`);
     await cel(0, "participante")
       .waitFor({ timeout: 90_000 })
-      .catch(async (e) => {
+      .catch(async (erro) => {
         const arq = `${process.env.TEMP ?? "."}/e2e-troca-participante.png`;
         await page.screenshot({ path: arq, fullPage: true });
         console.log(`  (tela no momento da falha: ${arq})`);
-        throw e;
+        throw erro;
       });
     for (let i = 0; i < 30 && (await page.locator('td[data-cel-col="id"]').count()) !== 2; i++)
       await page.waitForTimeout(1000);
-    const texto = async (linha: number, c: string) => (await cel(linha, c).innerText()).trim();
-    const esperar = async (linha: number, c: string, cond: (t: string) => boolean) => {
-      let t = "";
+    const texto = async (linha: number, coluna: string) =>
+      (await cel(linha, coluna).innerText()).trim();
+    const esperar = async (linha: number, coluna: string, cond: (t: string) => boolean) => {
+      let atual = "";
       for (let i = 0; i < 40; i++) {
-        t = await texto(linha, c);
-        if (cond(t)) break;
+        atual = await texto(linha, coluna);
+        if (cond(atual)) break;
         await page.waitForTimeout(500);
       }
-      return t;
+      return atual;
     };
     const linhaDe = async (id: string) => ((await texto(0, "id")) === id ? 0 : 1);
     const l0 = await linhaDe(conexos[0].id);
@@ -172,7 +173,7 @@ async function main() {
     for (let i = 0; i < 20 && (await dialogo.getByText("Lendo os conexos").count()); i++)
       await page.waitForTimeout(500);
     await dialogo.getByRole("button", { name: "Trocar 1 conexo", exact: true }).click();
-    const depois = await esperar(l0, "participante", (t) => t.includes(pessoaCelula.nome));
+    const depois = await esperar(l0, "participante", (valor) => valor.includes(pessoaCelula.nome));
     diga(depois.includes(pessoaCelula.nome), "a linha mostra a pessoa nova", depois);
     diga(depois.includes("trocado"), 'com a marca "trocado"', depois);
     diga(
@@ -201,12 +202,16 @@ async function main() {
     for (let i = 0; i < 20 && (await lote.getByText("Lendo os conexos").count()); i++)
       await page.waitForTimeout(500);
     await lote.getByRole("button", { name: "Trocar 2 conexos", exact: true }).click();
-    const a = await esperar(l0, "participante", (t) => t.includes(pessoaLote.nome));
-    const b = await esperar(l1, "participante", (t) => t.includes(pessoaLote.nome));
+    const primeiraLinha = await esperar(l0, "participante", (valor) =>
+      valor.includes(pessoaLote.nome),
+    );
+    const segundaLinha = await esperar(l1, "participante", (valor) =>
+      valor.includes(pessoaLote.nome),
+    );
     diga(
-      a.includes(pessoaLote.nome) && b.includes(pessoaLote.nome),
+      primeiraLinha.includes(pessoaLote.nome) && segundaLinha.includes(pessoaLote.nome),
       "as duas linhas mudaram",
-      `${a} | ${b}`,
+      `${primeiraLinha} | ${segundaLinha}`,
     );
     diga(
       (await texto(l0, "participanteOriginal")) === conexos[0].participante,
@@ -233,14 +238,14 @@ async function main() {
 
     console.log("\n4. Densidade do diálogo — a mesma da grade");
     const alturas: Record<string, number> = {};
-    for (const d of ["compacta", "media", "alta"] as const) {
+    for (const densidade of ["compacta", "media", "alta"] as const) {
       await execute(
         `merge user_preferences as t
          using (select @p0 as id) as s on t.id = s.id
          when matched then update set value = @p1, updated_at = sysdatetimeoffset()
          when not matched then insert (id, user_id, [key], value, updated_at)
            values (@p0, @p2, 'grid:conexos:v1', @p1, sysdatetimeoffset());`,
-        [`${LOGIN}:grid:conexos:v1`, JSON.stringify({ densidade: d }), LOGIN],
+        [`${LOGIN}:grid:conexos:v1`, JSON.stringify({ densidade: densidade }), LOGIN],
       );
       await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
       await cel(0, "participante").waitFor({ timeout: 90_000 });
@@ -256,14 +261,14 @@ async function main() {
         await page.waitForTimeout(500);
       await page.waitForTimeout(400);
       const dens = await dlg.getAttribute("data-densidade");
-      diga(dens === d, `o diálogo abre em "${d}"`, String(dens));
+      diga(dens === densidade, `o diálogo abre em "${densidade}"`, String(dens));
       diga(
         (await dlg.innerText()).includes("2 conexos passam"),
         "o rodapé diz o que vai acontecer",
         await dlg.innerText(),
       );
-      alturas[d] = (await dlg.boundingBox())?.height ?? 0;
-      await dlg.screenshot({ path: `${process.env.TEMP ?? "."}/troca-densidade-${d}.png` });
+      alturas[densidade] = (await dlg.boundingBox())?.height ?? 0;
+      await dlg.screenshot({ path: `${process.env.TEMP ?? "."}/troca-densidade-${densidade}.png` });
       await page.keyboard.press("Escape");
     }
     diga(
@@ -284,11 +289,11 @@ async function main() {
       await cel(l0, "participante").dblclick();
       await cel(l0, "participante").locator("input").waitFor({ timeout: 10_000 });
       await page.getByRole("button", { name: "Corrigir o nome", exact: true }).click();
-      const d = page.getByRole("dialog");
-      await d.waitFor({ timeout: 15_000 });
-      for (let i = 0; i < 20 && (await d.getByText("Contando onde").count()); i++)
+      const janela = page.getByRole("dialog");
+      await janela.waitFor({ timeout: 15_000 });
+      for (let i = 0; i < 20 && (await janela.getByText("Contando onde").count()); i++)
         await page.waitForTimeout(500);
-      return d;
+      return janela;
     };
     const corr = await abrirCorrecao();
     const txt = await corr.innerText();
@@ -304,7 +309,7 @@ async function main() {
       pessoaLote.id,
     ]);
     diga(noBanco?.nome === NOVO_NOME, "o cadastro de Pessoas tem o nome novo", noBanco?.nome);
-    const naGrade = await esperar(l0, "participante", (t) => t.includes(NOVO_NOME));
+    const naGrade = await esperar(l0, "participante", (valor) => valor.includes(NOVO_NOME));
     diga(naGrade.includes(NOVO_NOME), "a grade mostra o nome novo", naGrade);
     const [mesmoParticipante] = await query<{ pessoa_id: string }>(
       `select pessoa_id from conexos where id = @p0`,
@@ -336,15 +341,19 @@ async function main() {
 
 try {
   await main();
-} catch (e) {
-  diga(false, "o teste quebrou", e instanceof Error ? (e.stack ?? e.message) : String(e));
+} catch (erro) {
+  diga(
+    false,
+    "o teste quebrou",
+    erro instanceof Error ? (erro.stack ?? erro.message) : String(erro),
+  );
 } finally {
-  for (const c of conexos)
+  for (const conexo of conexos)
     await execute(
       `update conexos set papel = @p1, pessoa_id = @p2,
               atualizado_em = convert(datetimeoffset(3), @p3, 127)
         where id = @p0`,
-      [c.id, c.papel, c.pessoa_id, c.atualizado_em],
+      [conexo.id, conexo.papel, conexo.pessoa_id, conexo.atualizado_em],
     );
   await execute(`delete from conexos_trocas_participante where conexo_id in (@p0, @p1)`, ids);
   // A etapa 5 corrige o nome de `pessoaLote`: volta o original e a busca.

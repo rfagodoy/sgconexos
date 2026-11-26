@@ -56,16 +56,16 @@ export interface DefinicaoLista {
  * Data AAAA-MM-DD como a tela a mostra (DD/MM/AAAA): quem busca "05/2024"
  * acha a linha, como achava quando a busca rodava sobre o texto formatado.
  */
-export const dataComoTela = (e: string) =>
-  `substring(${e}, 9, 2) + '/' + substring(${e}, 6, 2) + '/' + left(${e}, 4)`;
+export const dataComoTela = (expressao: string) =>
+  `substring(${expressao}, 9, 2) + '/' + substring(${expressao}, 6, 2) + '/' + left(${expressao}, 4)`;
 
 /** CASE de um código para o RÓTULO que a tela mostra (o filtro de lista compara rótulos). */
-export function rotuloDeCodigo(e: string, rotulos: Record<string, string>): string {
-  const q = (s: string) => `N'${s.replace(/'/g, "''")}'`;
+export function rotuloDeCodigo(expressao: string, rotulos: Record<string, string>): string {
+  const literal = (texto: string) => `N'${texto.replace(/'/g, "''")}'`;
   const ramos = Object.entries(rotulos)
-    .map(([cod, rot]) => `when ${q(cod)} then ${q(rot)}`)
+    .map(([cod, rot]) => `when ${literal(cod)} then ${literal(rot)}`)
     .join(" ");
-  return `(case ${e} ${ramos} else ${e} end)`;
+  return `(case ${expressao} ${ramos} else ${expressao} end)`;
 }
 
 /**
@@ -77,8 +77,8 @@ function colunaDe(def: DefinicaoLista, id: string): ColunaCadastro | undefined {
   return Object.hasOwn(def.colunas, id) ? def.colunas[id] : undefined;
 }
 
-const EH_TEXTO = (t: ColType) => t === "text" || t === "enum";
-const EH_NUMERO = (t: ColType) => t === "number" || t === "money" || t === "percent";
+const EH_TEXTO = (tipo: ColType) => tipo === "text" || tipo === "enum";
+const EH_NUMERO = (tipo: ColType) => tipo === "number" || tipo === "money" || tipo === "percent";
 
 /** Mesma regra de `agregadoCabe` da grade de Conexos (e de `AGREGADOS` na tela). */
 function agregadoCabe(ag: Agregado, tipo: ColType): boolean {
@@ -89,27 +89,31 @@ function agregadoCabe(ag: Agregado, tipo: ColType): boolean {
 }
 
 /**
- * O agregado sobre `e`, que é a coluna JÁ CALCULADA de uma tabela derivada
+ * O agregado sobre `expressao`, que é a coluna JÁ CALCULADA de uma tabela derivada
  * (ver `consultarPagina`), não a expressão da coluna: o SQL Server recusa
  * agregar sobre subconsulta ("Cannot perform an aggregate function on an
  * expression containing an aggregate or a subquery") — e "Envolvidos", de
  * Contratos, é uma.
  */
-function sqlDoAgregado(ag: Agregado, c: ColunaCadastro, e: string): string {
+function sqlDoAgregado(ag: Agregado, coluna: ColunaCadastro, expressao: string): string {
   // Texto em branco e NULL se desenham iguais ("—"): os dois contam como vazio.
   const temValor =
-    EH_TEXTO(c.tipo) || c.tipo === "date"
-      ? `${e} is not null and ltrim(rtrim(${e})) <> ''`
-      : `${e} is not null`;
+    EH_TEXTO(coluna.tipo) || coluna.tipo === "date"
+      ? `${expressao} is not null and ltrim(rtrim(${expressao})) <> ''`
+      : `${expressao} is not null`;
   switch (ag) {
     case "soma":
-      return `coalesce(sum(cast(${e} as float)), 0)`;
+      return `coalesce(sum(cast(${expressao} as float)), 0)`;
     case "media":
-      return `avg(cast(${e} as float))`;
+      return `avg(cast(${expressao} as float))`;
     case "min":
-      return c.tipo === "date" ? `min(nullif(left(${e}, 10), ''))` : `min(cast(${e} as float))`;
+      return coluna.tipo === "date"
+        ? `min(nullif(left(${expressao}, 10), ''))`
+        : `min(cast(${expressao} as float))`;
     case "max":
-      return c.tipo === "date" ? `max(nullif(left(${e}, 10), ''))` : `max(cast(${e} as float))`;
+      return coluna.tipo === "date"
+        ? `max(nullif(left(${expressao}, 10), ''))`
+        : `max(cast(${expressao} as float))`;
     case "preenchidos":
       return `sum(case when ${temValor} then 1 else 0 end)`;
     case "vazios":
@@ -127,21 +131,23 @@ function sqlDoAgregado(ag: Agregado, c: ColunaCadastro, e: string): string {
 export async function consultarPagina<R>(
   def: DefinicaoLista,
   select: string,
-  q: Consulta,
+  consulta: Consulta,
 ): Promise<PaginaCadastro<R>> {
   const bag = new ParamBag();
   const conds: string[] = [];
 
-  const termo = q.search.trim().toLowerCase();
+  const termo = consulta.search.trim().toLowerCase();
   if (termo) {
-    const p = bag.add(`%${escapeLike(termo)}%`);
+    const marcador = bag.add(`%${escapeLike(termo)}%`);
     const ou = [
-      ...def.busca.map((e) => `lower(coalesce(${e}, '')) like ${p} escape '\\'`),
-      ...(def.buscaCondicoes ?? []).map((f) => f(p)),
+      ...def.busca.map(
+        (expressao) => `lower(coalesce(${expressao}, '')) like ${marcador} escape '\\'`,
+      ),
+      ...(def.buscaCondicoes ?? []).map((condicao) => condicao(marcador)),
     ];
     if (ou.length) conds.push(`(${ou.join(" or ")})`);
   }
-  for (const [colId, fv] of Object.entries(q.filters)) {
+  for (const [colId, fv] of Object.entries(consulta.filters)) {
     const col = colunaDe(def, colId);
     if (!fv || !col) continue;
     const cond = buildColumnFilter(col.sql, col.tipo, fv as FilterValue, bag);
@@ -152,24 +158,24 @@ export async function consultarPagina<R>(
 
   // ORDER BY com "vazios por último", como a ordenação da tela antiga (e a de
   // Conexos). T-SQL não tem NULLS LAST.
-  const col = q.sort ? colunaDe(def, q.sort.id) : undefined;
+  const col = consulta.sort ? colunaDe(def, consulta.sort.id) : undefined;
   const ordem = col
-    ? `case when (${col.sql}) is null then 1 else 0 end, ${col.sql} ${q.sort!.dir === "desc" ? "desc" : "asc"}, ${def.desempate}`
+    ? `case when (${col.sql}) is null then 1 else 0 end, ${col.sql} ${consulta.sort!.dir === "desc" ? "desc" : "asc"}, ${def.desempate}`
     : `${def.ordemPadrao}, ${def.desempate}`;
 
   const pOffset = `@p${whereParams.length}`;
   const pFetch = `@p${whereParams.length + 1}`;
 
-  const pedidos = Object.entries(q.totalizadores).filter(([id, ag]) => {
-    const c = colunaDe(def, id);
-    return c && agregadoCabe(ag, c.tipo);
+  const pedidos = Object.entries(consulta.totalizadores).filter(([id, ag]) => {
+    const coluna = colunaDe(def, id);
+    return coluna && agregadoCabe(ag, coluna.tipo);
   });
 
   const [rows, contagem, totaisRow] = await Promise.all([
     query<R>(
       `select ${select} from ${def.from}${where} order by ${ordem} ` +
         `offset ${pOffset} rows fetch next ${pFetch} rows only`,
-      [...whereParams, q.page * q.pageSize, q.pageSize],
+      [...whereParams, consulta.page * consulta.pageSize, consulta.pageSize],
     ),
     queryOne<{ n: number }>(`select count(*) as n from ${def.from}${where}`, whereParams),
     pedidos.length
@@ -186,11 +192,11 @@ export async function consultarPagina<R>(
 
   const totals: Record<string, number | string> = {};
   pedidos.forEach(([id, ag], i) => {
-    const v = totaisRow?.[`t${i}`];
+    const valor = totaisRow?.[`t${i}`];
     const dataMinMax = def.colunas[id].tipo === "date" && (ag === "min" || ag === "max");
     // Mín/máx de data segue em texto (AAAA-MM-DD); sem valor, a tela mostra "—".
-    if (dataMinMax) totals[id] = v == null ? "" : String(v);
-    else if (v != null) totals[id] = Number(v);
+    if (dataMinMax) totals[id] = valor == null ? "" : String(valor);
+    else if (valor != null) totals[id] = Number(valor);
     else if (ag === "soma" || ag === "preenchidos" || ag === "vazios") totals[id] = 0;
   });
 

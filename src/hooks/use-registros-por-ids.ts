@@ -14,7 +14,7 @@ export function useRegistrosPorIds<T>(
   buscar: (ids: string[]) => Promise<T[]>,
   chave: (t: T) => string,
 ): { porId: Map<string, T>; carregando: boolean } {
-  const unicos = [...new Set(ids.filter((x): x is string => !!x))].sort();
+  const unicos = [...new Set(ids.filter((id): id is string => !!id))].sort();
   // A lista vira texto para servir de dependência: o array muda de identidade a
   // cada renderização, os ids não.
   const assinatura = unicos.join("\u0000");
@@ -25,7 +25,11 @@ export function useRegistrosPorIds<T>(
     let vivo = true;
     buscar(assinatura.split("\u0000"))
       .then((rows) => {
-        if (vivo) setEstado({ assinatura, porId: new Map(rows.map((r) => [chave(r), r])) });
+        if (vivo)
+          setEstado({
+            assinatura,
+            porId: new Map(rows.map((registro) => [chave(registro), registro])),
+          });
       })
       .catch((err) => {
         console.error("[registros por id] falha ao carregar:", err);

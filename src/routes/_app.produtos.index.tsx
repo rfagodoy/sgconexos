@@ -62,7 +62,10 @@ function ProdutosListPage() {
   // licenciamentos, reexibições) de todas as obras — eram 46 MB com 200 mil
   // conexos importados.
   const versaoLista = useVersaoListaProdutos();
-  const buscarPagina = useCallback((q: ConsultaPagina) => listProdutosPagina({ data: q }), []);
+  const buscarPagina = useCallback(
+    (consulta: ConsultaPagina) => listProdutosPagina({ data: consulta }),
+    [],
+  );
   const pagina = usePaginaServidor(buscarPagina, versaoLista);
   const tiposObra = tiposObraStore.use();
   const navigate = useNavigate();
@@ -83,25 +86,29 @@ function ProdutosListPage() {
         id: "titulo",
         header: "Título",
         type: "text",
-        accessor: (p) => p.titulo,
+        accessor: (produto) => produto.titulo,
         width: 280,
         sticky: true,
         grow: true,
-        render: (p) => (
+        render: (produto) => (
           <span className="inline-flex items-center">
-            <Link to="/produtos/$id" params={{ id: p.id }} className="hover:underline font-medium">
-              {p.titulo}
+            <Link
+              to="/produtos/$id"
+              params={{ id: produto.id }}
+              className="hover:underline font-medium"
+            >
+              {produto.titulo}
             </Link>
             <IrmaosBadge
-              atual={p}
-              irmaos={irmaos?.[p.id]}
+              atual={produto}
+              irmaos={irmaos?.[produto.id]}
               rota="/produtos/$id"
               singular="obra"
-              descrever={(x) =>
+              descrever={(irmao) =>
                 [
-                  `${fmtCapitulos(x.numeroCapitulos)} capítulos`,
-                  tiposObra.find((t) => t.id === x.tipoObraId)?.nome,
-                  x.dataInicioGravacao && `gravação ${fmtData(x.dataInicioGravacao)}`,
+                  `${fmtCapitulos(irmao.numeroCapitulos)} capítulos`,
+                  tiposObra.find((tipo) => tipo.id === irmao.tipoObraId)?.nome,
+                  irmao.dataInicioGravacao && `gravação ${fmtData(irmao.dataInicioGravacao)}`,
                 ]
                   .filter(Boolean)
                   .join(" · ")
@@ -114,53 +121,53 @@ function ProdutosListPage() {
         id: "tipoObra",
         header: "Tipo de obra",
         type: "enum",
-        accessor: (p) => p.tipoObraNome,
-        enumOptions: tiposObra.map((t) => t.nome),
+        accessor: (produto) => produto.tipoObraNome,
+        enumOptions: tiposObra.map((tipo) => tipo.nome),
         width: 160,
       },
       {
         id: "numeroCapitulos",
         header: "Capítulos",
         type: "number",
-        accessor: (p) => p.numeroCapitulos ?? 0,
+        accessor: (produto) => produto.numeroCapitulos ?? 0,
         width: 90,
       },
       {
         id: "dataInicioGravacao",
         header: "Início gravação",
         type: "date",
-        accessor: (p) => p.dataInicioGravacao ?? "",
+        accessor: (produto) => produto.dataInicioGravacao ?? "",
         width: 130,
       },
       {
         id: "dataFimGravacao",
         header: "Fim gravação",
         type: "date",
-        accessor: (p) => p.dataFimGravacao ?? "",
+        accessor: (produto) => produto.dataFimGravacao ?? "",
         width: 130,
       },
       {
         id: "dataInicioExibicao",
         header: "Início exibição",
         type: "date",
-        accessor: (p) => p.dataInicioExibicao ?? "",
+        accessor: (produto) => produto.dataInicioExibicao ?? "",
         width: 130,
       },
       {
         id: "dataFimExibicao",
         header: "Fim exibição",
         type: "date",
-        accessor: (p) => p.dataFimExibicao ?? "",
+        accessor: (produto) => produto.dataFimExibicao ?? "",
         width: 130,
       },
       {
         id: "status",
         header: "Status",
         type: "enum",
-        accessor: (p) => p.status,
+        accessor: (produto) => produto.status,
         enumOptions: ["RASCUNHO", "ATIVO", "INATIVO"],
         width: 100,
-        render: (p) => <RecordStatus status={p.status} />,
+        render: (produto) => <RecordStatus status={produto.status} />,
       },
       {
         id: "_actions",
@@ -168,8 +175,8 @@ function ProdutosListPage() {
         type: "text",
         accessor: () => "",
         width: 44,
-        render: (p) => (
-          <div onClick={(e) => e.stopPropagation()}>
+        render: (produto) => (
+          <div onClick={(evento) => evento.stopPropagation()}>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
@@ -178,27 +185,29 @@ function ProdutosListPage() {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem
-                  onClick={() => navigate({ to: "/produtos/$id", params: { id: p.id } })}
+                  onClick={() => navigate({ to: "/produtos/$id", params: { id: produto.id } })}
                 >
                   <Eye /> Visualizar
                 </DropdownMenuItem>
                 {canAlterar && (
                   <DropdownMenuItem
-                    onClick={() => navigate({ to: "/produtos/$id/editar", params: { id: p.id } })}
+                    onClick={() =>
+                      navigate({ to: "/produtos/$id/editar", params: { id: produto.id } })
+                    }
                   >
                     <Pencil /> Editar
                   </DropdownMenuItem>
                 )}
-                {canAlterar && p.status !== "RASCUNHO" && (
+                {canAlterar && produto.status !== "RASCUNHO" && (
                   <DropdownMenuItem
                     onClick={() => {
-                      toggleStatusProduto(p.id, p.status);
+                      toggleStatusProduto(produto.id, produto.status);
                       toast.success(
-                        p.status === "ATIVO" ? "Produto inativado." : "Produto ativado.",
+                        produto.status === "ATIVO" ? "Produto inativado." : "Produto ativado.",
                       );
                     }}
                   >
-                    {p.status === "ATIVO" ? (
+                    {produto.status === "ATIVO" ? (
                       <>
                         <PowerOff /> Inativar
                       </>
@@ -214,7 +223,7 @@ function ProdutosListPage() {
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       className="text-destructive focus:text-destructive"
-                      onClick={() => setConfirmDelete(p.id)}
+                      onClick={() => setConfirmDelete(produto.id)}
                     >
                       <Trash2 /> Excluir
                     </DropdownMenuItem>
@@ -243,22 +252,22 @@ function ProdutosListPage() {
       <BarraAcoes>
         <BarraAcoes.Busca
           value={busca}
-          onChange={(e) => setBusca(e.target.value)}
+          onChange={(evento) => setBusca(evento.target.value)}
           placeholder="Buscar obras: título, tipo…"
           title="Obras controladas pelo sistema: elenco, licenciamento e reexibições."
           largura="w-64"
         />
         <Select
           value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
-          onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
+          onValueChange={(valor) => setPageSize(valor === "all" ? PAGE_SIZE_ALL : Number(valor))}
         >
           <SelectTrigger className="w-[108px] rounded-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {PAGE_SIZES.map((n) => (
-              <SelectItem key={n} value={String(n)}>
-                {n} / página
+            {PAGE_SIZES.map((tamanho) => (
+              <SelectItem key={tamanho} value={String(tamanho)}>
+                {tamanho} / página
               </SelectItem>
             ))}
             <SelectItem value="all">Todos</SelectItem>
@@ -296,8 +305,8 @@ function ProdutosListPage() {
         columns={orderedColumns}
         search={busca}
         pageSize={pageSize}
-        getRowId={(p) => p.id}
-        onRowClick={(p) => navigate({ to: "/produtos/$id", params: { id: p.id } })}
+        getRowId={(produto) => produto.id}
+        onRowClick={(produto) => navigate({ to: "/produtos/$id", params: { id: produto.id } })}
         filters={filters}
         onFiltersChange={setFilters}
         onColumnReorder={handleColumnReorder}

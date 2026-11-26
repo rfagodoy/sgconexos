@@ -78,7 +78,7 @@ const assistindo = new Map<string, { nome: string; cor: number; expiraEm: number
  * primeira — é o único caso em que duas pessoas dividem cor.
  */
 function corLivre(): number {
-  const usadas = new Set([...assistindo.values()].map((p) => p.cor));
+  const usadas = new Set([...assistindo.values()].map((presenca) => presenca.cor));
   for (let i = 0; i < TOTAL_CORES_PRESENCA; i++) if (!usadas.has(i)) return i;
   return assistindo.size % TOTAL_CORES_PRESENCA;
 }
@@ -96,15 +96,15 @@ const ondeEstou = new Map<string, string>();
  */
 function podar(agora: number): boolean {
   let mudou = false;
-  for (const [userId, p] of assistindo) {
-    if (p.expiraEm > agora) continue;
+  for (const [userId, presenca] of assistindo) {
+    if (presenca.expiraEm > agora) continue;
     assistindo.delete(userId);
     mudou = true;
   }
-  for (const [chave, e] of ocupadas) {
-    if (e.expiraEm > agora) continue;
+  for (const [chave, entrada] of ocupadas) {
+    if (entrada.expiraEm > agora) continue;
     ocupadas.delete(chave);
-    ondeEstou.delete(e.userId);
+    ondeEstou.delete(entrada.userId);
     mudou = true;
   }
   return mudou;
@@ -122,7 +122,11 @@ function estado(): EstadoPresenca {
         desde,
       }),
     ),
-    pessoas: [...assistindo].map(([userId, p]) => ({ userId, nome: p.nome, cor: p.cor })),
+    pessoas: [...assistindo].map(([userId, presenca]) => ({
+      userId,
+      nome: presenca.nome,
+      cor: presenca.cor,
+    })),
   };
 }
 
@@ -226,7 +230,7 @@ export function donoDaCelula(
   exceto?: string,
 ): { userId: string; nome: string } | null {
   if (podar(Date.now())) anunciar();
-  const e = ocupadas.get(chaveDaCelula(conexoId, colId));
-  if (!e || e.userId === exceto) return null;
-  return { userId: e.userId, nome: e.nome };
+  const entrada = ocupadas.get(chaveDaCelula(conexoId, colId));
+  if (!entrada || entrada.userId === exceto) return null;
+  return { userId: entrada.userId, nome: entrada.nome };
 }

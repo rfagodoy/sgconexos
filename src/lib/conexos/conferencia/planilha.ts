@@ -36,20 +36,20 @@ const ONDE: Record<string, string> = {
   precisao: "Menos de um centavo",
 };
 
-const rotuloCalc = (c: CalcId) => COLUNA_DO_CAMPO.get(c)?.rotulo ?? c;
+const rotuloCalc = (campo: CalcId) => COLUNA_DO_CAMPO.get(campo)?.rotulo ?? campo;
 const MOEDA = "#,##0.00;[Red]-#,##0.00";
 
 /** Nome de aba: até 31 caracteres, sem os proibidos do Excel. */
-const nomeDeAba = (s: string, usados: Set<string>) => {
+const nomeDeAba = (titulo: string, usados: Set<string>) => {
   const base =
-    s
+    titulo
       .replace(/[\\/?*[\]:]/g, " ")
       .slice(0, 28)
       .trim() || "Motivo";
-  let n = base;
-  for (let i = 2; usados.has(n); i++) n = `${base.slice(0, 26)} ${i}`;
-  usados.add(n);
-  return n;
+  let nome = base;
+  for (let i = 2; usados.has(nome); i++) nome = `${base.slice(0, 26)} ${i}`;
+  usados.add(nome);
+  return nome;
 };
 
 async function motivosDe(id: string, chave?: string): Promise<Motivo[]> {
@@ -57,7 +57,7 @@ async function motivosDe(id: string, chave?: string): Promise<Motivo[]> {
     `select dados from conferencias_motivos where conferencia_id = @p0 ${chave ? "and chave = @p1" : ""} order by ordem`,
     chave ? [id, chave] : [id],
   );
-  return rows.map((r) => JSON.parse(r.dados) as Motivo);
+  return rows.map((linha) => JSON.parse(linha.dados) as Motivo);
 }
 
 /** As linhas de um motivo, em blocos — sem carregar todas de uma vez. */
@@ -71,13 +71,14 @@ export async function* linhasDoMotivo(id: string, chave: string) {
       [id, chave, depois],
     );
     if (!rows.length) return;
-    for (const r of rows) yield { conexoId: r.conexo_id, dados: JSON.parse(r.dados) as DadosLinha };
+    for (const linha of rows)
+      yield { conexoId: linha.conexo_id, dados: JSON.parse(linha.dados) as DadosLinha };
     depois = rows[rows.length - 1].conexo_id;
   }
 }
 
 /** Ordena IDs como número na saída: o `order by` acima é por texto, para paginar. */
-const numerico = (a: string) => (Number.isFinite(Number(a)) ? Number(a) : a);
+const numerico = (id: string) => (Number.isFinite(Number(id)) ? Number(id) : id);
 
 export async function gravarPlanilhaAjustes(
   id: string,
@@ -120,88 +121,94 @@ export async function gravarPlanilhaAjustes(
     ws.addRow(["Coluna", "No sistema", "No SharePoint", "Diferença", "Conexos diferentes"]).font = {
       bold: true,
     };
-    for (const [c, t] of Object.entries(resumo.totais) as [
+    for (const [campo, totalDaColuna] of Object.entries(resumo.totais) as [
       CalcId,
       NonNullable<ResumoConferencia["totais"][CalcId]>,
     ][]) {
-      const r = ws.addRow([rotuloCalc(c), t.sistema, t.sharepoint, t.diferenca, t.conexos]);
-      for (const i of [2, 3, 4]) r.getCell(i).numFmt = MOEDA;
-      r.commit();
+      const linhaExcel = ws.addRow([
+        rotuloCalc(campo),
+        totalDaColuna.sistema,
+        totalDaColuna.sharepoint,
+        totalDaColuna.diferenca,
+        totalDaColuna.conexos,
+      ]);
+      for (const i of [2, 3, 4]) linhaExcel.getCell(i).numFmt = MOEDA;
+      linhaExcel.commit();
     }
     ws.addRow([]);
     ws.addRow(["Motivo", "Onde corrigir", "Conexos", "Maior efeito (coluna)", "Efeito"]).font = {
       bold: true,
     };
-    for (const m of motivos) {
+    for (const motivo of motivos) {
       const [col, ef] =
-        (Object.entries(m.efeito) as [CalcId, number][]).sort(
-          (a, b) => Math.abs(b[1]) - Math.abs(a[1]),
+        (Object.entries(motivo.efeito) as [CalcId, number][]).sort(
+          (entradaA, entradaB) => Math.abs(entradaB[1]) - Math.abs(entradaA[1]),
         )[0] ?? [];
-      const r = ws.addRow([
-        m.titulo,
-        ONDE[m.onde] ?? m.onde,
-        m.linhas,
+      const linhaExcel = ws.addRow([
+        motivo.titulo,
+        ONDE[motivo.onde] ?? motivo.onde,
+        motivo.linhas,
         col ? rotuloCalc(col) : "",
         ef ?? null,
       ]);
-      r.getCell(5).numFmt = MOEDA;
-      r.commit();
+      linhaExcel.getCell(5).numFmt = MOEDA;
+      linhaExcel.commit();
     }
     ws.commit();
   }
 
-  for (const m of motivos) {
-    const ws = wb.addWorksheet(nomeDeAba(m.titulo, abas), {
+  for (const motivo of motivos) {
+    const ws = wb.addWorksheet(nomeDeAba(motivo.titulo, abas), {
       views: [{ state: "frozen", ySplit: 1 }],
     });
-    const insumos = (m.insumos ?? []) as (keyof CalculadosInput)[];
+    const insumos = (motivo.insumos ?? []) as (keyof CalculadosInput)[];
     const cols = [
-      ...(Object.keys(m.efeito) as CalcId[]),
-      ...(m.textos ?? []).filter((c) => !(c in m.efeito)),
+      ...(Object.keys(motivo.efeito) as CalcId[]),
+      ...(motivo.textos ?? []).filter((campo) => !(campo in motivo.efeito)),
     ];
     const cabecalho = [
       "ID",
       "Obra",
-      ...insumos.flatMap((k) => [
-        `${rotuloDoInsumo(k)} no sistema`,
-        `${rotuloDoInsumo(k)} no SharePoint`,
+      ...insumos.flatMap((insumo) => [
+        `${rotuloDoInsumo(insumo)} no sistema`,
+        `${rotuloDoInsumo(insumo)} no SharePoint`,
       ]),
-      ...cols.flatMap((c) =>
-        CALCULADAS_TEXTO.has(c)
-          ? [`${rotuloCalc(c)} no sistema`, `${rotuloCalc(c)} no SharePoint`]
+      ...cols.flatMap((campo) =>
+        CALCULADAS_TEXTO.has(campo)
+          ? [`${rotuloCalc(campo)} no sistema`, `${rotuloCalc(campo)} no SharePoint`]
           : [
-              `${rotuloCalc(c)} no sistema`,
-              `${rotuloCalc(c)} no SharePoint`,
-              `Diferença em ${rotuloCalc(c)}`,
+              `${rotuloCalc(campo)} no sistema`,
+              `${rotuloCalc(campo)} no SharePoint`,
+              `Diferença em ${rotuloCalc(campo)}`,
             ],
       ),
     ];
-    const h = ws.addRow(cabecalho);
-    h.font = { bold: true };
-    h.commit();
-    ws.columns = cabecalho.map((t, i) => ({
-      width: i < 2 ? (i === 0 ? 10 : 34) : Math.max(16, Math.min(34, t.length + 2)),
+    const linhaCabecalho = ws.addRow(cabecalho);
+    linhaCabecalho.font = { bold: true };
+    linhaCabecalho.commit();
+    ws.columns = cabecalho.map((titulo, i) => ({
+      width: i < 2 ? (i === 0 ? 10 : 34) : Math.max(16, Math.min(34, titulo.length + 2)),
     }));
-    for await (const l of linhasDoMotivo(id, m.chave)) {
-      const valores: unknown[] = [numerico(l.conexoId), l.dados.o];
-      for (const k of insumos) {
-        const [a, b] = l.dados.i[k] ?? [null, null];
-        valores.push(formatarInsumo(k, a), formatarInsumo(k, b));
+    for await (const linha of linhasDoMotivo(id, motivo.chave)) {
+      const valores: unknown[] = [numerico(linha.conexoId), linha.dados.o];
+      for (const insumo of insumos) {
+        const [noSistema, noSharepoint] = linha.dados.i[insumo] ?? [null, null];
+        valores.push(formatarInsumo(insumo, noSistema), formatarInsumo(insumo, noSharepoint));
       }
       const moedas: number[] = [];
-      for (const c of cols) {
-        const [a, b] = l.dados.d[c] ?? [null, null];
-        if (CALCULADAS_TEXTO.has(c)) valores.push(a ?? "", b ?? "");
+      for (const campo of cols) {
+        const [noSistema, noSharepoint] = linha.dados.d[campo] ?? [null, null];
+        if (CALCULADAS_TEXTO.has(campo)) valores.push(noSistema ?? "", noSharepoint ?? "");
         else {
-          const na = a == null ? null : Number(a);
-          const nb = b == null ? null : Number(b);
+          const na = noSistema == null ? null : Number(noSistema);
+          const nb = noSharepoint == null ? null : Number(noSharepoint);
           valores.push(na, nb, (na ?? 0) - (nb ?? 0));
           moedas.push(valores.length - 2, valores.length - 1, valores.length);
         }
       }
-      const r = ws.addRow(valores);
-      for (const i of moedas) r.getCell(i).numFmt = MOEDA;
-      r.commit();
+      const linhaExcel = ws.addRow(valores);
+      for (const i of moedas) linhaExcel.getCell(i).numFmt = MOEDA;
+      linhaExcel.commit();
       total++;
     }
     ws.commit();

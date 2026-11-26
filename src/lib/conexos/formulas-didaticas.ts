@@ -203,23 +203,24 @@ function quebrar(texto: string, largura: number): string[] {
 }
 
 export function notaPlanilha(colId: string): string {
-  const f = FORMULAS[colId];
-  if (!f) return "";
+  const formula = FORMULAS[colId];
+  if (!formula) return "";
 
   const linhas = [
-    ...quebrar(f.titulo, NOTA_COLUNAS),
+    ...quebrar(formula.titulo, NOTA_COLUNAS),
     "Calculado pelo sistema — não editável.",
     "",
-    ...quebrar(`= ${f.formula}`, NOTA_COLUNAS),
+    ...quebrar(`= ${formula.formula}`, NOTA_COLUNAS),
   ];
 
   // Condições e observação entram na íntegra: são justamente a parte que antes
   // ficava só na aba "Dicionário" e que o usuário não via ao passar o mouse.
-  if (f.condicoes?.length) {
+  if (formula.condicoes?.length) {
     linhas.push("");
-    for (const c of f.condicoes) linhas.push(...quebrar(`• ${c}`, NOTA_COLUNAS));
+    for (const condicao of formula.condicoes)
+      linhas.push(...quebrar(`• ${condicao}`, NOTA_COLUNAS));
   }
-  if (f.nota) linhas.push("", ...quebrar(f.nota, NOTA_COLUNAS));
+  if (formula.nota) linhas.push("", ...quebrar(formula.nota, NOTA_COLUNAS));
 
   return linhas.join("\n");
 }
@@ -229,9 +230,12 @@ export function notaPlanilha(colId: string): string {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** Valor monetário: 2 casas fixas, como a grade exibe. */
-function num(v: number | null | undefined, casas = 2): string {
-  if (typeof v !== "number" || !Number.isFinite(v)) return "0,00";
-  return v.toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas });
+function num(valor: number | null | undefined, casas = 2): string {
+  if (typeof valor !== "number" || !Number.isFinite(valor)) return "0,00";
+  return valor.toLocaleString("pt-BR", {
+    minimumFractionDigits: casas,
+    maximumFractionDigits: casas,
+  });
 }
 
 /**
@@ -243,14 +247,14 @@ function num(v: number | null | undefined, casas = 2): string {
  * usuário desconfiar do sistema quando o errado é o arredondamento do texto.
  * A memória de cálculo só serve se a conta puder ser conferida na mão.
  */
-function fator(v: number | null | undefined): string {
-  if (typeof v !== "number" || !Number.isFinite(v)) return "0";
-  return v.toLocaleString("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: 8 });
+function fator(valor: number | null | undefined): string {
+  if (typeof valor !== "number" || !Number.isFinite(valor)) return "0";
+  return valor.toLocaleString("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: 8 });
 }
 
 /** Percentual digitado como inteiro: exibe "15%" e explicita a divisão por 100. */
-function pctTxt(v: number | null | undefined): string {
-  return `${fator(v)}%`;
+function pctTxt(valor: number | null | undefined): string {
+  return `${fator(valor)}%`;
 }
 
 export interface MemoriaCalculo {
@@ -270,14 +274,14 @@ export interface MemoriaCalculo {
  * sozinhos; só o texto que descreve os passos precisa de manutenção.
  */
 export function memoriaDe(colId: string, i: CalculadosInput): MemoriaCalculo {
-  const c = computeCalculados(i);
-  const eq = (a: string | null | undefined, b: string) =>
-    (a ?? "").trim().toUpperCase() === b.trim().toUpperCase();
+  const calculados = computeCalculados(i);
+  const eq = (texto: string | null | undefined, esperado: string) =>
+    (texto ?? "").trim().toUpperCase() === esperado.trim().toUpperCase();
   const isElenco = i.considerar === "ELENCO_ARTISTICO";
   const isBaseElenco = i.considerar === "DIRECAO_CRIACAO_BASE_ELENCO";
   const isDiretorDaObra =
     eq(i.obra, DIRETOR_BASE_ELENCO.obra) &&
-    DIRETOR_BASE_ELENCO.funcoes.some((f) => eq(i.funcao, f));
+    DIRETOR_BASE_ELENCO.funcoes.some((funcao) => eq(i.funcao, funcao));
   const isVenda = eq(i.origemDespesaNome, "Venda");
   const isParcial = eq(i.origemDespesaNome, "Reexibição Parcial - Cláusula");
   const isPago = eq(i.situacaoNome, "Pago");
@@ -286,7 +290,7 @@ export function memoriaDe(colId: string, i: CalculadosInput): MemoriaCalculo {
     case "tipoParticipacao":
       return {
         passos: [`"Considerar função" = ${i.considerar ?? "(vazio)"}`],
-        resultado: c.tipoParticipacao,
+        resultado: calculados.tipoParticipacao,
       };
 
     case "origemUnificada":
@@ -297,65 +301,69 @@ export function memoriaDe(colId: string, i: CalculadosInput): MemoriaCalculo {
             ? `Obra = ${i.obra || "—"} · Cliente = ${i.cliente || "—"} · Ctr. = ${i.instrumentoLicenciamento || "s/n"}`
             : `Obra = ${i.obra || "—"} · Data da reexibição = ${i.dataReexibicao ?? "(vazia)"}`,
         ],
-        resultado: c.origemUnificada,
+        resultado: calculados.origemUnificada,
       };
 
     case "valorBrutoReais":
       return {
-        passos: [`${num(i.vendaBruta)} × ${fator(i.taxaConversao)} = ${num(c.valorBrutoReais)}`],
-        resultado: num(c.valorBrutoReais),
+        passos: [
+          `${num(i.vendaBruta)} × ${fator(i.taxaConversao)} = ${num(calculados.valorBrutoReais)}`,
+        ],
+        resultado: num(calculados.valorBrutoReais),
       };
 
     case "valorLiquidoRepasse":
       return {
-        passos: [`${num(c.valorBrutoReais)} − ${num(i.deducoes)} = ${num(c.valorLiquidoRepasse)}`],
-        resultado: num(c.valorLiquidoRepasse),
+        passos: [
+          `${num(calculados.valorBrutoReais)} − ${num(i.deducoes)} = ${num(calculados.valorLiquidoRepasse)}`,
+        ],
+        resultado: num(calculados.valorLiquidoRepasse),
       };
 
     case "percCalculado":
       if ((i.totalPagoElenco ?? 0) === 0) {
         return {
           passos: [`Total Pago - Elenco = ${num(i.totalPagoElenco)}`],
-          resultado: num(c.percCalculado, 9),
+          resultado: num(calculados.percCalculado, 9),
           motivo: "Total Pago - Elenco é 0, então o resultado é 0 por regra (sem divisão).",
         };
       }
       return {
         passos: [
-          `${num(i.totalMediaAplicacaoPeriodo)} ÷ ${num(i.totalPagoElenco)} = ${num(c.percCalculado, 9)}`,
+          `${num(i.totalMediaAplicacaoPeriodo)} ÷ ${num(i.totalPagoElenco)} = ${num(calculados.percCalculado, 9)}`,
         ],
-        resultado: num(c.percCalculado, 9),
+        resultado: num(calculados.percCalculado, 9),
       };
 
     case "valorPagarVendaElenco":
       if (!isElenco) {
         return {
           passos: [],
-          resultado: num(c.valorPagarVendaElenco),
+          resultado: num(calculados.valorPagarVendaElenco),
           motivo: 'A função não é "Elenco artístico", então esta coluna é 0 por regra.',
         };
       }
       return {
         passos: [
-          `${pctTxt(i.percSobreVenda)} ÷ 100 × ${num(c.percCalculado, 9)} × ${num(c.valorLiquidoRepasse)} = ${num(c.valorPagarVendaElenco)}`,
+          `${pctTxt(i.percSobreVenda)} ÷ 100 × ${num(calculados.percCalculado, 9)} × ${num(calculados.valorLiquidoRepasse)} = ${num(calculados.valorPagarVendaElenco)}`,
         ],
-        resultado: num(c.valorPagarVendaElenco),
+        resultado: num(calculados.valorPagarVendaElenco),
       };
 
     case "valorPagarVendaDirCriacao":
       if (isElenco) {
         return {
           passos: [],
-          resultado: num(c.valorPagarVendaDirCriacao),
+          resultado: num(calculados.valorPagarVendaDirCriacao),
           motivo: 'A função é "Elenco artístico", então esta coluna é 0 por regra.',
         };
       }
       if (isBaseElenco || isDiretorDaObra) {
         return {
           passos: [
-            `${pctTxt(i.percSobreVenda)} ÷ 100 × ${num(c.percCalculado, 9)} × ${num(c.valorLiquidoRepasse)} = ${num(c.valorPagarVendaDirCriacao)}`,
+            `${pctTxt(i.percSobreVenda)} ÷ 100 × ${num(calculados.percCalculado, 9)} × ${num(calculados.valorLiquidoRepasse)} = ${num(calculados.valorPagarVendaDirCriacao)}`,
           ],
-          resultado: num(c.valorPagarVendaDirCriacao),
+          resultado: num(calculados.valorPagarVendaDirCriacao),
           motivo: isBaseElenco
             ? '"Base elenco" entra com o Perc. Calculado, como o elenco.'
             : `${i.funcao.trim()} de "${DIRETOR_BASE_ELENCO.obra}" entra com o Perc. Calculado, como o elenco (regra da planilha do cliente).`,
@@ -363,147 +371,149 @@ export function memoriaDe(colId: string, i: CalculadosInput): MemoriaCalculo {
       }
       return {
         passos: [
-          `${pctTxt(i.percSobreVenda)} ÷ 100 × ${num(c.valorLiquidoRepasse)} = ${num(c.valorPagarVendaDirCriacao)}`,
+          `${pctTxt(i.percSobreVenda)} ÷ 100 × ${num(calculados.valorLiquidoRepasse)} = ${num(calculados.valorPagarVendaDirCriacao)}`,
         ],
-        resultado: num(c.valorPagarVendaDirCriacao),
+        resultado: num(calculados.valorPagarVendaDirCriacao),
       };
 
     case "valorPagarReexibicao":
       if (isVenda) {
         return {
           passos: [],
-          resultado: num(c.valorPagarReexibicao),
+          resultado: num(calculados.valorPagarReexibicao),
           motivo: 'A Origem da Despesa é "Venda", então esta coluna é 0 por regra.',
         };
       }
       return {
         passos: [
-          `${pctTxt(i.percSobreReexibicao)} ÷ 100 × ${num(i.totalMediaAplicacaoPeriodo)} = ${num(c.valorPagarReexibicao)}`,
+          `${pctTxt(i.percSobreReexibicao)} ÷ 100 × ${num(i.totalMediaAplicacaoPeriodo)} = ${num(calculados.valorPagarReexibicao)}`,
         ],
-        resultado: num(c.valorPagarReexibicao),
+        resultado: num(calculados.valorPagarReexibicao),
       };
 
     case "valorPagarReexibicaoMedia":
       if (isVenda) {
         return {
           passos: [],
-          resultado: num(c.valorPagarReexibicaoMedia),
+          resultado: num(calculados.valorPagarReexibicaoMedia),
           motivo: 'A Origem da Despesa é "Venda", então esta coluna é 0 por regra.',
         };
       }
       return {
         passos: [
-          `${pctTxt(i.percSobreReexibicao)} ÷ 100 × ${num(i.mediaUltimas12)} = ${num(c.valorPagarReexibicaoMedia)}`,
+          `${pctTxt(i.percSobreReexibicao)} ÷ 100 × ${num(i.mediaUltimas12)} = ${num(calculados.valorPagarReexibicaoMedia)}`,
         ],
-        resultado: num(c.valorPagarReexibicaoMedia),
+        resultado: num(calculados.valorPagarReexibicaoMedia),
       };
 
     case "valorPagarReexibicaoParcial":
       if (isParcial) {
         return {
           passos: [
-            `${pctTxt(i.percSobreReexibicaoParcial)} ÷ 100 × ${num(i.valorRetribuicaoMensal)} = ${num(c.valorPagarReexibicaoParcial)}`,
+            `${pctTxt(i.percSobreReexibicaoParcial)} ÷ 100 × ${num(i.valorRetribuicaoMensal)} = ${num(calculados.valorPagarReexibicaoParcial)}`,
           ],
-          resultado: num(c.valorPagarReexibicaoParcial),
+          resultado: num(calculados.valorPagarReexibicaoParcial),
           motivo: 'Origem "Reexibição Parcial - Cláusula" usa o Valor Retribuição Mensal.',
         };
       }
       if ((i.numeroCapitulos ?? 0) === 0) {
         return {
           passos: [`Número de Capítulos = ${fator(i.numeroCapitulos)}`],
-          resultado: num(c.valorPagarReexibicaoParcial),
+          resultado: num(calculados.valorPagarReexibicaoParcial),
           motivo: "Número de Capítulos é 0, então o resultado é 0 por regra (sem divisão).",
         };
       }
       return {
         passos: [
-          `(${num(i.totalMediaAplicacaoPeriodo)} ÷ ${fator(i.numeroCapitulos)}) × ${fator(i.capitulosReexibidos)} × ${pctTxt(i.percSobreReexibicaoParcial)} ÷ 100 = ${num(c.valorPagarReexibicaoParcial)}`,
+          `(${num(i.totalMediaAplicacaoPeriodo)} ÷ ${fator(i.numeroCapitulos)}) × ${fator(i.capitulosReexibidos)} × ${pctTxt(i.percSobreReexibicaoParcial)} ÷ 100 = ${num(calculados.valorPagarReexibicaoParcial)}`,
         ],
-        resultado: num(c.valorPagarReexibicaoParcial),
+        resultado: num(calculados.valorPagarReexibicaoParcial),
       };
 
     case "totalPagarReexibicao":
       return {
         passos: [
-          `${num(c.valorPagarReexibicaoMedia)} + ${num(c.valorPagarReexibicaoParcial)} + ${num(c.valorPagarReexibicao)} = ${num(c.totalPagarReexibicao)}`,
+          `${num(calculados.valorPagarReexibicaoMedia)} + ${num(calculados.valorPagarReexibicaoParcial)} + ${num(calculados.valorPagarReexibicao)} = ${num(calculados.totalPagarReexibicao)}`,
         ],
-        resultado: num(c.totalPagarReexibicao),
+        resultado: num(calculados.totalPagarReexibicao),
       };
 
     case "totalPagarVenda":
       return {
         passos: [
-          `${num(c.valorPagarVendaDirCriacao)} + ${num(c.valorPagarVendaElenco)} = ${num(c.totalPagarVenda)}`,
+          `${num(calculados.valorPagarVendaDirCriacao)} + ${num(calculados.valorPagarVendaElenco)} = ${num(calculados.totalPagarVenda)}`,
         ],
-        resultado: num(c.totalPagarVenda),
+        resultado: num(calculados.totalPagarVenda),
       };
 
     case "valorVariacaoReexibicao":
       return {
         passos: [
-          `${fator(i.variacao)} × ${num(c.totalPagarReexibicao)} = ${num(c.valorVariacaoReexibicao)}`,
+          `${fator(i.variacao)} × ${num(calculados.totalPagarReexibicao)} = ${num(calculados.valorVariacaoReexibicao)}`,
         ],
-        resultado: num(c.valorVariacaoReexibicao),
+        resultado: num(calculados.valorVariacaoReexibicao),
       };
 
     case "valorVariacaoVenda":
       return {
-        passos: [`${fator(i.variacao)} × ${num(c.totalPagarVenda)} = ${num(c.valorVariacaoVenda)}`],
-        resultado: num(c.valorVariacaoVenda),
+        passos: [
+          `${fator(i.variacao)} × ${num(calculados.totalPagarVenda)} = ${num(calculados.valorVariacaoVenda)}`,
+        ],
+        resultado: num(calculados.valorVariacaoVenda),
       };
 
     case "valorAtualizadoReexibicao":
       return {
         passos: [
-          `${num(c.totalPagarReexibicao)} + ${num(c.valorVariacaoReexibicao)} = ${num(c.valorAtualizadoReexibicao)}`,
+          `${num(calculados.totalPagarReexibicao)} + ${num(calculados.valorVariacaoReexibicao)} = ${num(calculados.valorAtualizadoReexibicao)}`,
         ],
-        resultado: num(c.valorAtualizadoReexibicao),
+        resultado: num(calculados.valorAtualizadoReexibicao),
       };
 
     case "valorAtualizadoVenda":
       return {
         passos: [
-          `${num(c.totalPagarVenda)} + ${num(c.valorVariacaoVenda)} = ${num(c.valorAtualizadoVenda)}`,
+          `${num(calculados.totalPagarVenda)} + ${num(calculados.valorVariacaoVenda)} = ${num(calculados.valorAtualizadoVenda)}`,
         ],
-        resultado: num(c.valorAtualizadoVenda),
+        resultado: num(calculados.valorAtualizadoVenda),
       };
 
     case "dcOriginal":
       return {
         passos: [
-          `${num(c.totalPagarReexibicao)} + ${num(c.totalPagarVenda)} = ${num(c.dcOriginal)}`,
+          `${num(calculados.totalPagarReexibicao)} + ${num(calculados.totalPagarVenda)} = ${num(calculados.dcOriginal)}`,
         ],
-        resultado: num(c.dcOriginal),
+        resultado: num(calculados.dcOriginal),
       };
 
     case "dcEmAberto":
       if (isPago) {
         return {
           passos: [],
-          resultado: num(c.dcEmAberto),
+          resultado: num(calculados.dcEmAberto),
           motivo: 'A Situação é "Pago", então o valor em aberto é 0 por regra.',
         };
       }
       return {
         passos: [
-          `${num(c.totalPagarReexibicao)} + ${num(c.totalPagarVenda)} = ${num(c.dcEmAberto)}`,
+          `${num(calculados.totalPagarReexibicao)} + ${num(calculados.totalPagarVenda)} = ${num(calculados.dcEmAberto)}`,
         ],
-        resultado: num(c.dcEmAberto),
+        resultado: num(calculados.dcEmAberto),
       };
 
     case "dcPagos":
       if (!isPago) {
         return {
           passos: [],
-          resultado: num(c.dcPagos),
+          resultado: num(calculados.dcPagos),
           motivo: 'A Situação não é "Pago", então o valor pago é 0 por regra.',
         };
       }
       return {
         passos: [
-          `${num(c.valorAtualizadoReexibicao)} + ${num(c.valorAtualizadoVenda)} = ${num(c.dcPagos)}`,
+          `${num(calculados.valorAtualizadoReexibicao)} + ${num(calculados.valorAtualizadoVenda)} = ${num(calculados.dcPagos)}`,
         ],
-        resultado: num(c.dcPagos),
+        resultado: num(calculados.dcPagos),
       };
 
     default:

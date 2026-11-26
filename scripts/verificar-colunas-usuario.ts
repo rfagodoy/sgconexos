@@ -28,8 +28,8 @@ async function main() {
     `select nome_tecnico, rotulo, tipo, entidade, criado_por
        from conexos_colunas_usuario order by nome_tecnico`,
   );
-  cols.forEach((c) =>
-    console.log(`  ${c.nome_tecnico.padEnd(56)} ${c.tipo.padEnd(9)} ${c.rotulo}`),
+  cols.forEach((coluna) =>
+    console.log(`  ${coluna.nome_tecnico.padEnd(56)} ${coluna.tipo.padEnd(9)} ${coluna.rotulo}`),
   );
 
   console.log("\n=== conferências ===");
@@ -43,12 +43,12 @@ async function main() {
         and isjson(up.value) = 1
         and j.technicalName is not null and j.technicalName <> ''`,
   );
-  const naTabela = new Set(cols.map((c) => c.nome_tecnico.toLowerCase()));
-  const perdidas = naPref.filter((p) => !naTabela.has(p.nome.toLowerCase()));
+  const naTabela = new Set(cols.map((coluna) => coluna.nome_tecnico.toLowerCase()));
+  const perdidas = naPref.filter((preferencia) => !naTabela.has(preferencia.nome.toLowerCase()));
   diga(
     perdidas.length === 0,
     `todas as ${naPref.length} definições das preferências estão na tabela`,
-    perdidas.map((p) => p.nome).join(", "),
+    perdidas.map((preferencia) => preferencia.nome).join(", "),
   );
 
   const [dup] = await query<{ n: number }>(
@@ -58,11 +58,11 @@ async function main() {
   );
   diga(dup.n === 0, "nome técnico é único", `${dup.n} repetidos`);
 
-  const invalidos = cols.filter((c) => !/^[a-z0-9_]+$/i.test(c.nome_tecnico));
+  const invalidos = cols.filter((coluna) => !/^[a-z0-9_]+$/i.test(coluna.nome_tecnico));
   diga(
     invalidos.length === 0,
     "todo nome técnico casa ^[a-z0-9_]+$ (vira caminho JSON literal)",
-    invalidos.map((c) => c.nome_tecnico).join(", "),
+    invalidos.map((coluna) => coluna.nome_tecnico).join(", "),
   );
 
   // Dado gravado sem coluna que o explique = dado ilegível.
@@ -74,12 +74,14 @@ async function main() {
       group by j.[key]`,
   );
   console.log(`\n  chaves presentes em conexos.custom_fields: ${chaves.length}`);
-  chaves.forEach((k) => console.log(`    ${k.chave.padEnd(56)} ${k.n} conexo(s)`));
-  const orfas = chaves.filter((k) => !naTabela.has(k.chave.toLowerCase()));
+  chaves.forEach((ocorrencia) =>
+    console.log(`    ${ocorrencia.chave.padEnd(56)} ${ocorrencia.n} conexo(s)`),
+  );
+  const orfas = chaves.filter((ocorrencia) => !naTabela.has(ocorrencia.chave.toLowerCase()));
   diga(
     orfas.length === 0,
     "toda chave gravada tem coluna que a explique",
-    orfas.map((o) => `${o.chave} (${o.n} conexos)`).join(", "),
+    orfas.map((orfa) => `${orfa.chave} (${orfa.n} conexos)`).join(", "),
   );
 
   // A importação lê o tipo por aqui. Se voltar vazio, toda célula `cf:` cai no
@@ -93,7 +95,7 @@ async function main() {
     "a importação enxerga todas as colunas da tabela",
     `${Object.keys(tipos).length} de ${cols.length}`,
   );
-  const data = cols.find((c) => c.tipo === "data");
+  const data = cols.find((coluna) => coluna.tipo === "data");
   if (data) {
     diga(
       tipos[data.nome_tecnico] === "data",
@@ -103,11 +105,11 @@ async function main() {
   }
 
   console.log(ok ? "\n✓ TUDO CERTO" : "\n✗ FALHOU");
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
   process.exit(ok ? 0 : 1);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

@@ -150,23 +150,25 @@ export function DataTable<T>({
   // colunas aqui" e que as traz de volta, como a linha dupla do Excel.
   const ocultasSet = useMemo(() => new Set(ocultas ?? []), [ocultas]);
   const columns = useMemo(
-    () => (ocultasSet.size ? todasColunas.filter((c) => !ocultasSet.has(c.id)) : todasColunas),
+    () =>
+      ocultasSet.size ? todasColunas.filter((coluna) => !ocultasSet.has(coluna.id)) : todasColunas,
     [todasColunas, ocultasSet],
   );
   /** Para cada coluna visível, as ocultas logo antes dela; e as do fim. */
   const marcasOcultas = useMemo(() => {
     const antes = new Map<string, string[]>();
     let pendentes: string[] = [];
-    for (const c of todasColunas) {
-      if (ocultasSet.has(c.id)) pendentes.push(c.id);
+    for (const coluna of todasColunas) {
+      if (ocultasSet.has(coluna.id)) pendentes.push(coluna.id);
       else {
-        if (pendentes.length) antes.set(c.id, pendentes);
+        if (pendentes.length) antes.set(coluna.id, pendentes);
         pendentes = [];
       }
     }
     return { antes, fim: pendentes };
   }, [todasColunas, ocultasSet]);
-  const nomeDaColuna = (id: string) => todasColunas.find((c) => c.id === id)?.header ?? id;
+  const nomeDaColuna = (id: string) =>
+    todasColunas.find((coluna) => coluna.id === id)?.header ?? id;
   const reexibir = (ids: string[]) => {
     if (!onOcultasChange || !ids.length) return;
     const fora = new Set(ids);
@@ -186,8 +188,8 @@ export function DataTable<T>({
   const prefs = gridId ? prefsDoBanco : prefsLocais;
   const setPrefs = useCallback(
     (patch: Partial<GridPrefs>) => {
-      if (gridId) gravarPrefs((p) => ({ ...p, ...patch }));
-      else setPrefsLocais((p) => ({ ...p, ...patch }));
+      if (gridId) gravarPrefs((anteriores) => ({ ...anteriores, ...patch }));
+      else setPrefsLocais((anteriores) => ({ ...anteriores, ...patch }));
     },
     [gridId, gravarPrefs],
   );
@@ -197,8 +199,8 @@ export function DataTable<T>({
   const densidade = prefs.densidade ?? "compacta";
 
   const larguras = onLargurasChange ? (largurasControladas ?? {}) : prefs.larguras;
-  const gravarLarguras = (l: Record<string, number>) =>
-    onLargurasChange ? onLargurasChange(l) : setPrefs({ larguras: l });
+  const gravarLarguras = (novas: Record<string, number>) =>
+    onLargurasChange ? onLargurasChange(novas) : setPrefs({ larguras: novas });
   const alturaLinha = DENSIDADES[densidade].linha;
 
   // Largura: a preferência do usuário vence a da definição da coluna. Durante o
@@ -229,7 +231,7 @@ export function DataTable<T>({
     const gravado = lerTotalizadas(prefs.totalizadas);
     if (gravado) return gravado;
     return Object.fromEntries(
-      columns.filter((c) => c.totalizer).map((c) => [c.id, "soma" as Agregado]),
+      columns.filter((coluna) => coluna.totalizer).map((coluna) => [coluna.id, "soma" as Agregado]),
     );
   }, [prefs.totalizadas, columns, totalizadasControladas, onTotalizadasSalvar]);
 
@@ -251,7 +253,7 @@ export function DataTable<T>({
   const assinaturaTotais = JSON.stringify(
     Object.keys(totalizadas)
       .sort()
-      .map((k) => [k, totalizadas[k]]),
+      .map((chave) => [chave, totalizadas[chave]]),
   );
   useEffect(() => {
     onTotalizadasChange?.(Object.fromEntries(JSON.parse(assinaturaTotais) as [string, Agregado][]));
@@ -288,7 +290,7 @@ export function DataTable<T>({
     async (rowId: string, colId: string, valor: string) => {
       if (!onCellEdit) return;
       const chave = chaveCelula(rowId, colId);
-      setSalvando((s) => new Set(s).add(chave));
+      setSalvando((anteriores) => new Set(anteriores).add(chave));
       // `onCellEdit` só termina depois da recarga da linha: esperar por ele é
       // esperar a tela mostrar o valor gravado.
       const tarefa = Promise.resolve(onCellEdit(rowId, colId, valor));
@@ -297,8 +299,8 @@ export function DataTable<T>({
         await tarefa;
       } finally {
         pendentesRef.current.delete(tarefa);
-        setSalvando((s) => {
-          const proximo = new Set(s);
+        setSalvando((anteriores) => {
+          const proximo = new Set(anteriores);
           proximo.delete(chave);
           return proximo;
         });
@@ -329,8 +331,8 @@ export function DataTable<T>({
   // recalcular sobre dezenas de milhares de linhas a cada tecla.
   const [debouncedSearch, setDebouncedSearch] = useState(search);
   useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(search), 250);
-    return () => clearTimeout(t);
+    const espera = setTimeout(() => setDebouncedSearch(search), 250);
+    return () => clearTimeout(espera);
   }, [search]);
 
   // Reordenar colunas por arrastar o cabeçalho. Usamos Pointer Events (não a
@@ -357,29 +359,33 @@ export function DataTable<T>({
 
   /** Filtros aplicados, na ordem das colunas — as etiquetas acima da grade. */
   const filtrosAtivos = todasColunas
-    .filter((c) => !!filters[c.id])
-    .map((c) => ({ col: c, f: filters[c.id]!, visivel: !ocultasSet.has(c.id) }));
+    .filter((coluna) => !!filters[coluna.id])
+    .map((coluna) => ({
+      col: coluna,
+      f: filters[coluna.id]!,
+      visivel: !ocultasSet.has(coluna.id),
+    }));
 
   // Filtragem (busca global + filtros por coluna). No modo servidor `rows` já é
   // a página pronta — não há filtragem no cliente.
   const filtered = useMemo(() => {
     if (serverMode) return rows;
-    const q = debouncedSearch.trim().toLowerCase();
+    const termo = debouncedSearch.trim().toLowerCase();
     return rows.filter((row) => {
-      if (q) {
-        const hit = columns.some((c) => {
-          const v = c.accessor(row);
-          if (v == null) return false;
-          if (String(v).toLowerCase().includes(q)) return true;
-          return String(defaultFormatter(c.type, v, c.decimals))
+      if (termo) {
+        const hit = columns.some((coluna) => {
+          const valor = coluna.accessor(row);
+          if (valor == null) return false;
+          if (String(valor).toLowerCase().includes(termo)) return true;
+          return String(defaultFormatter(coluna.type, valor, coluna.decimals))
             .toLowerCase()
-            .includes(q);
+            .includes(termo);
         });
         if (!hit) return false;
       }
-      for (const c of columns) {
-        const f = filters[c.id];
-        if (f && !matchFilter(c.type, c.accessor(row), f)) return false;
+      for (const coluna of columns) {
+        const filtro = filters[coluna.id];
+        if (filtro && !matchFilter(coluna.type, coluna.accessor(row), filtro)) return false;
       }
       return true;
     });
@@ -389,12 +395,12 @@ export function DataTable<T>({
   const sorted = useMemo(() => {
     if (serverMode) return filtered;
     if (!sort.dir || !sort.id) return filtered;
-    const col = columns.find((c) => c.id === sort.id);
+    const col = columns.find((coluna) => coluna.id === sort.id);
     if (!col) return filtered;
     const factor = sort.dir === "asc" ? 1 : -1;
-    return [...filtered].sort((a, b) => {
-      const va = col.accessor(a);
-      const vb = col.accessor(b);
+    return [...filtered].sort((linhaA, linhaB) => {
+      const va = col.accessor(linhaA);
+      const vb = col.accessor(linhaB);
       if (va == null && vb == null) return 0;
       if (va == null) return 1;
       if (vb == null) return -1;
@@ -413,7 +419,8 @@ export function DataTable<T>({
   useEffect(() => {
     if (serverMode || !onFilteredRowsChange) return;
     const prev = lastEmittedRef.current;
-    if (prev && prev.length === sorted.length && prev.every((r, i) => r === sorted[i])) return;
+    if (prev && prev.length === sorted.length && prev.every((linha, i) => linha === sorted[i]))
+      return;
     lastEmittedRef.current = sorted;
     onFilteredRowsChange(sorted);
   }, [sorted, onFilteredRowsChange, serverMode]);
@@ -490,29 +497,36 @@ export function DataTable<T>({
   const totals = useMemo(() => {
     if (serverMode) return serverTotals ?? {};
     const out: Record<string, number | string> = {};
-    for (const c of columns) {
-      const agregado = totalizadas[c.id];
+    for (const coluna of columns) {
+      const agregado = totalizadas[coluna.id];
       if (!agregado) continue;
-      const brutos = sorted.map((r) => c.accessor(r));
+      const brutos = sorted.map((linha) => coluna.accessor(linha));
       // "Vazio" cobre nulo, indefinido e texto em branco: é o que a própria
       // grade desenha como "—". Contar só o nulo diria que uma coluna de texto
       // está 100% preenchida quando está cheia de célula vazia.
-      const vazio = (v: unknown) =>
-        v == null || (typeof v === "string" && v.trim() === "") || v === "—";
-      if (agregado === "preenchidos") out[c.id] = brutos.filter((v) => !vazio(v)).length;
-      else if (agregado === "vazios") out[c.id] = brutos.filter(vazio).length;
-      else if (c.type === "date") {
-        const datas = brutos.filter((v): v is string => typeof v === "string" && v !== "").sort();
-        if (datas.length) out[c.id] = agregado === "min" ? datas[0] : datas[datas.length - 1];
+      const vazio = (valor: unknown) =>
+        valor == null || (typeof valor === "string" && valor.trim() === "") || valor === "—";
+      if (agregado === "preenchidos")
+        out[coluna.id] = brutos.filter((valor) => !vazio(valor)).length;
+      else if (agregado === "vazios") out[coluna.id] = brutos.filter(vazio).length;
+      else if (coluna.type === "date") {
+        const datas = brutos
+          .filter((valor): valor is string => typeof valor === "string" && valor !== "")
+          .sort();
+        if (datas.length) out[coluna.id] = agregado === "min" ? datas[0] : datas[datas.length - 1];
       } else {
-        const nums = brutos.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-        if (agregado === "soma") out[c.id] = nums.reduce((a, b) => a + b, 0);
+        const nums = brutos.filter(
+          (valor): valor is number => typeof valor === "number" && Number.isFinite(valor),
+        );
+        if (agregado === "soma") out[coluna.id] = nums.reduce((total, numero) => total + numero, 0);
         else if (nums.length) {
-          if (agregado === "media") out[c.id] = nums.reduce((a, b) => a + b, 0) / nums.length;
+          if (agregado === "media")
+            out[coluna.id] = nums.reduce((total, numero) => total + numero, 0) / nums.length;
           // `reduce`, não `Math.min(...nums)`: o spread passa um argumento por
           // linha e estoura a pilha do V8 em tabela grande.
-          else if (agregado === "min") out[c.id] = nums.reduce((a, b) => (b < a ? b : a));
-          else out[c.id] = nums.reduce((a, b) => (b > a ? b : a));
+          else if (agregado === "min")
+            out[coluna.id] = nums.reduce((menor, numero) => (numero < menor ? numero : menor));
+          else out[coluna.id] = nums.reduce((maior, numero) => (numero > maior ? numero : maior));
         }
       }
     }
@@ -529,7 +543,10 @@ export function DataTable<T>({
     if (!hasTotals) return;
     const measure = () => {
       const head = headRowRef.current;
-      if (head) setColWidths(Array.from(head.children).map((c) => (c as HTMLElement).offsetWidth));
+      if (head)
+        setColWidths(
+          Array.from(head.children).map((celula) => (celula as HTMLElement).offsetWidth),
+        );
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -594,14 +611,14 @@ export function DataTable<T>({
 
   // Qual coluna está sob a coordenada X da tela (usado durante o arrasto para
   // saber o alvo do reorder). Percorre os <th> do cabeçalho pelos seus rects.
-  const colIdAtX = (x: number): string | null => {
+  const colIdAtX = (posicaoX: number): string | null => {
     const head = headRowRef.current;
     if (!head) return null;
     for (const child of Array.from(head.children) as HTMLElement[]) {
       const id = child.dataset.colId;
       if (!id) continue;
-      const r = child.getBoundingClientRect();
-      if (x >= r.left && x <= r.right) return id;
+      const retangulo = child.getBoundingClientRect();
+      if (posicaoX >= retangulo.left && posicaoX <= retangulo.right) return id;
     }
     return null;
   };
@@ -638,18 +655,23 @@ export function DataTable<T>({
     );
   };
 
-  const abrirEdicao = (rid: string, col: ColumnDef<T>, v: unknown, onde: "celula" | "barra") => {
+  const abrirEdicao = (
+    rid: string,
+    col: ColumnDef<T>,
+    valor: unknown,
+    onde: "celula" | "barra",
+  ) => {
     if (!col.editable || !onCellEdit) return;
     const numero = !!modoPlanilha && ehNumerica(col.type) && !col.editOptions;
     let init = "";
     if (col.editOptions) {
-      init = col.editOptions.find((o) => o.label === String(v ?? ""))?.value ?? "";
+      init = col.editOptions.find((opcao) => opcao.label === String(valor ?? ""))?.value ?? "";
     } else if (col.type === "date") {
-      init = typeof v === "string" ? v.slice(0, 10) : "";
+      init = typeof valor === "string" ? valor.slice(0, 10) : "";
     } else if (numero) {
-      init = numeroParaEdicao(v, casasDoCampo(col.id));
+      init = numeroParaEdicao(valor, casasDoCampo(col.id));
     } else {
-      init = v == null ? "" : String(v === "—" ? "" : v);
+      init = valor == null ? "" : String(valor === "—" ? "" : valor);
     }
     const abrir = () => {
       edicaoRef.current = {
@@ -657,7 +679,7 @@ export function DataTable<T>({
         colId: col.id,
         inicial: init,
         numero,
-        antes: valorDeGravacao(col, v),
+        antes: valorDeGravacao(col, valor),
       };
       setEditValue(init);
       setEditOnde(onde === "barra" && editaNaBarra(col) ? "barra" : "celula");
@@ -713,9 +735,9 @@ export function DataTable<T>({
         // do banco (10; 16 na Taxa de Conversão). `String(Number(…))`
         // perderia a partir do 16º dígito.
         const limpo = texto.trim();
-        const d = decimalDaPlanilha(limpo, casasDoCampo(sessao.colId));
+        const decimal = decimalDaPlanilha(limpo, casasDoCampo(sessao.colId));
         if (limpo === "") valor = "";
-        else if (d !== null) valor = d;
+        else if (decimal !== null) valor = decimal;
         else {
           valido = false;
           toast.error(`"${texto}" não é um número. O valor da célula não foi alterado.`);
@@ -723,9 +745,9 @@ export function DataTable<T>({
       }
       if (valido) {
         const gravacao = gravarCelula(sessao.rowId, sessao.colId, valor);
-        const col = todasColunas.find((c) => c.id === sessao.colId);
+        const col = todasColunas.find((coluna) => coluna.id === sessao.colId);
         if (modoPlanilha && !col?.foraDoDesfazer) {
-          const row = paged.find((r) => r && getRowId(r) === sessao.rowId);
+          const row = paged.find((linha) => linha && getRowId(linha) === sessao.rowId);
           const acao: AcaoDesfazivel = {
             tipo: "edicao",
             rotulo: `${col?.header ?? sessao.colId}${row ? ` em ${modoPlanilha.descreverLinha(row).titulo}` : ""}`,
@@ -757,7 +779,8 @@ export function DataTable<T>({
   // ── MODO PLANILHA: seleção, navegação e rolagem ───────────────────────────
 
   /** Índice da linha na página. `paged` pode ser ESPARSO no modo "Todos". */
-  const indiceDaLinha = (rowId: string) => paged.findIndex((r) => r && getRowId(r) === rowId);
+  const indiceDaLinha = (rowId: string) =>
+    paged.findIndex((linha) => linha && getRowId(linha) === rowId);
 
   /**
    * Rola o mínimo para a célula aparecer INTEIRA — nem por baixo do cabeçalho
@@ -773,17 +796,17 @@ export function DataTable<T>({
       );
       if (!td) return false;
       const caixa = el.getBoundingClientRect();
-      const r = td.getBoundingClientRect();
+      const retangulo = td.getBoundingClientRect();
       const topo = caixa.top + el.clientTop + (headRowRef.current?.offsetHeight ?? 0);
       const base = caixa.top + el.clientTop + el.clientHeight;
-      if (r.top < topo) el.scrollTop -= topo - r.top;
-      else if (r.bottom > base) el.scrollTop += r.bottom - base;
+      if (retangulo.top < topo) el.scrollTop -= topo - retangulo.top;
+      else if (retangulo.bottom > base) el.scrollTop += retangulo.bottom - base;
       const direita = caixa.left + el.clientLeft + el.clientWidth;
       if (td.dataset.fixa) {
         // Fixa que ainda não grudou (o Participante, antes de a grade rolar até
         // ele) está na posição natural e pode estar além da borda direita.
         // Grudada, ela nunca sai pela esquerda: só a direita precisa de ajuste.
-        if (r.right > direita) el.scrollLeft += r.right - direita;
+        if (retangulo.right > direita) el.scrollLeft += retangulo.right - direita;
       } else {
         let esquerda = caixa.left + el.clientLeft;
         // Só as fixas que vêm ANTES da célula podem cobri-la. Uma fixa que vem
@@ -791,12 +814,12 @@ export function DataTable<T>({
         // ainda está na posição natural, mais à direita, e não cobre nada. Até
         // a 1.4.17 ela também contava: a borda esquerda ia para depois dela, e
         // a seta rolava a grade de volta a cada passo até o cursor passar dela.
-        td.parentElement?.querySelectorAll<HTMLElement>("[data-fixa]").forEach((f) => {
-          if (f.compareDocumentPosition(td) & Node.DOCUMENT_POSITION_FOLLOWING)
-            esquerda = Math.max(esquerda, f.getBoundingClientRect().right);
+        td.parentElement?.querySelectorAll<HTMLElement>("[data-fixa]").forEach((fixa) => {
+          if (fixa.compareDocumentPosition(td) & Node.DOCUMENT_POSITION_FOLLOWING)
+            esquerda = Math.max(esquerda, fixa.getBoundingClientRect().right);
         });
-        if (r.left < esquerda) el.scrollLeft -= esquerda - r.left;
-        else if (r.right > direita) el.scrollLeft += r.right - direita;
+        if (retangulo.left < esquerda) el.scrollLeft -= esquerda - retangulo.left;
+        else if (retangulo.right > direita) el.scrollLeft += retangulo.right - direita;
       }
       return true;
     };
@@ -816,40 +839,40 @@ export function DataTable<T>({
    */
   const selecionar = (ri: number, ci: number) => {
     if (!paged.length || !columns.length) return;
-    const r = Math.max(0, Math.min(paged.length - 1, ri));
-    const c = Math.max(0, Math.min(columns.length - 1, ci));
-    const row = paged[r];
+    const indiceLinha = Math.max(0, Math.min(paged.length - 1, ri));
+    const indiceColuna = Math.max(0, Math.min(columns.length - 1, ci));
+    const row = paged[indiceLinha];
     // Linha do modo "Todos" cujo bloco ainda não chegou: rola até ela, e o
     // bloco chega pela janela deslizante. Selecionar exige o id da linha.
     if (!row) {
-      rowVirtualizer.scrollToIndex(r, { align: "auto" });
+      rowVirtualizer.scrollToIndex(indiceLinha, { align: "auto" });
       return;
     }
-    setFocusedCell({ rowId: getRowId(row), colId: columns[c].id });
+    setFocusedCell({ rowId: getRowId(row), colId: columns[indiceColuna].id });
     setExtremo(null);
     setColsSel(null);
     setLinhasSel(null);
-    garantirVisivel(r, columns[c].id);
+    garantirVisivel(indiceLinha, columns[indiceColuna].id);
   };
 
   /** Shift+seta: o canto ATIVO fica, e o outro canto da seleção anda. */
   const estender = (ri: number, ci: number) => {
-    const r = Math.max(0, Math.min(paged.length - 1, ri));
-    const c = Math.max(0, Math.min(columns.length - 1, ci));
-    const row = paged[r];
+    const indiceLinha = Math.max(0, Math.min(paged.length - 1, ri));
+    const indiceColuna = Math.max(0, Math.min(columns.length - 1, ci));
+    const row = paged[indiceLinha];
     if (!row) {
-      rowVirtualizer.scrollToIndex(r, { align: "auto" });
+      rowVirtualizer.scrollToIndex(indiceLinha, { align: "auto" });
       return;
     }
     setColsSel(null);
     setLinhasSel(null);
-    setExtremo({ rowId: getRowId(row), colId: columns[c].id });
-    garantirVisivel(r, columns[c].id);
+    setExtremo({ rowId: getRowId(row), colId: columns[indiceColuna].id });
+    garantirVisivel(indiceLinha, columns[indiceColuna].id);
   };
 
   function moverDe(rowId: string, colId: string, dLinha: number, dColuna: number) {
     const ri = indiceDaLinha(rowId);
-    const ci = columns.findIndex((c) => c.id === colId);
+    const ci = columns.findIndex((coluna) => coluna.id === colId);
     if (ri < 0 || ci < 0) return;
     selecionar(ri + dLinha, ci + dColuna);
   }
@@ -864,8 +887,8 @@ export function DataTable<T>({
   /** A célula selecionada, resolvida — `null` quando saiu da página. */
   const celulaSelecionada = useMemo(() => {
     if (!modoPlanilha || !focusedCell) return null;
-    const col = columns.find((c) => c.id === focusedCell.colId);
-    const row = paged.find((r) => r && getRowId(r) === focusedCell.rowId);
+    const col = columns.find((coluna) => coluna.id === focusedCell.colId);
+    const row = paged.find((linha) => linha && getRowId(linha) === focusedCell.rowId);
     if (!col || !row) return null;
     return { col, row, rid: focusedCell.rowId };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -920,12 +943,12 @@ export function DataTable<T>({
   /** A seleção resolvida em índices: linhas r0..r1 e as colunas `cols`. */
   const faixa = useMemo(() => {
     if (!modoPlanilha || !focusedCell) return null;
-    const ci0 = columns.findIndex((c) => c.id === focusedCell.colId);
+    const ci0 = columns.findIndex((coluna) => coluna.id === focusedCell.colId);
     if (colsSel?.length) {
       const cols = colsSel
-        .map((id) => columns.findIndex((c) => c.id === id))
+        .map((id) => columns.findIndex((coluna) => coluna.id === id))
         .filter((i) => i >= 0)
-        .sort((a, b) => a - b);
+        .sort((indiceA, indiceB) => indiceA - indiceB);
       if (!cols.length || !paged.length) return null;
       return { r0: 0, r1: paged.length - 1, cols, colunaInteira: true };
     }
@@ -933,7 +956,7 @@ export function DataTable<T>({
       const linhas = linhasSel
         .map((id) => indiceDaLinha(id))
         .filter((i) => i >= 0)
-        .sort((a, b) => a - b);
+        .sort((indiceA, indiceB) => indiceA - indiceB);
       if (!linhas.length || !columns.length) return null;
       return {
         r0: linhas[0],
@@ -949,15 +972,16 @@ export function DataTable<T>({
     let ri1 = ri0;
     let ci1 = ci0;
     if (extremo) {
-      const r = indiceDaLinha(extremo.rowId);
-      const c = columns.findIndex((x) => x.id === extremo.colId);
-      if (r >= 0 && c >= 0) {
-        ri1 = r;
-        ci1 = c;
+      const indiceLinha = indiceDaLinha(extremo.rowId);
+      const indiceColuna = columns.findIndex((coluna) => coluna.id === extremo.colId);
+      if (indiceLinha >= 0 && indiceColuna >= 0) {
+        ri1 = indiceLinha;
+        ci1 = indiceColuna;
       }
     }
     const cols: number[] = [];
-    for (let c = Math.min(ci0, ci1); c <= Math.max(ci0, ci1); c++) cols.push(c);
+    for (let indiceColuna = Math.min(ci0, ci1); indiceColuna <= Math.max(ci0, ci1); indiceColuna++)
+      cols.push(indiceColuna);
     return { r0: Math.min(ri0, ri1), r1: Math.max(ri0, ri1), cols, colunaInteira: false };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modoPlanilha, focusedCell, extremo, colsSel, linhasSel, columns, paged]);
@@ -971,7 +995,7 @@ export function DataTable<T>({
     if (!faixa) return [] as number[];
     if (faixa.linhas) return faixa.linhas;
     const out: number[] = [];
-    for (let r = faixa.r0; r <= faixa.r1; r++) out.push(r);
+    for (let indiceLinha = faixa.r0; indiceLinha <= faixa.r1; indiceLinha++) out.push(indiceLinha);
     return out;
   }, [faixa]);
   const linhasDaFaixa = useMemo(() => new Set(linhasDaLista), [linhasDaLista]);
@@ -982,25 +1006,31 @@ export function DataTable<T>({
   /** Moldura do bloco copiado: só as bordas de fora, como no Excel. */
   const molduraCopiada = useMemo(() => {
     if (!copiado) return null;
-    const a = indiceDaLinha(copiado.rowIds[0]);
-    const b = indiceDaLinha(copiado.rowIds[1]);
+    const primeira = indiceDaLinha(copiado.rowIds[0]);
+    const ultima = indiceDaLinha(copiado.rowIds[1]);
     const cols = copiado.colIds
-      .map((id) => columns.findIndex((c) => c.id === id))
+      .map((id) => columns.findIndex((coluna) => coluna.id === id))
       .filter((i) => i >= 0);
-    if (a < 0 || b < 0 || !cols.length) return null;
-    return { r0: Math.min(a, b), r1: Math.max(a, b), c0: Math.min(...cols), c1: Math.max(...cols) };
+    if (primeira < 0 || ultima < 0 || !cols.length) return null;
+    return {
+      r0: Math.min(primeira, ultima),
+      r1: Math.max(primeira, ultima),
+      c0: Math.min(...cols),
+      c1: Math.max(...cols),
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [copiado, columns, paged]);
 
   const sombraDaMoldura = (ri: number, ci: number): string | null => {
-    const m = molduraCopiada;
-    if (!m || ri < m.r0 || ri > m.r1 || ci < m.c0 || ci > m.c1) return null;
+    const moldura = molduraCopiada;
+    if (!moldura || ri < moldura.r0 || ri > moldura.r1 || ci < moldura.c0 || ci > moldura.c1)
+      return null;
     const cor = "color-mix(in oklch, var(--primary) 75%, transparent)";
     const partes: string[] = [];
-    if (ri === m.r0) partes.push(`inset 0 2px 0 0 ${cor}`);
-    if (ri === m.r1) partes.push(`inset 0 -2px 0 0 ${cor}`);
-    if (ci === m.c0) partes.push(`inset 2px 0 0 0 ${cor}`);
-    if (ci === m.c1) partes.push(`inset -2px 0 0 0 ${cor}`);
+    if (ri === moldura.r0) partes.push(`inset 0 2px 0 0 ${cor}`);
+    if (ri === moldura.r1) partes.push(`inset 0 -2px 0 0 ${cor}`);
+    if (ci === moldura.c0) partes.push(`inset 2px 0 0 0 ${cor}`);
+    if (ci === moldura.c1) partes.push(`inset -2px 0 0 0 ${cor}`);
     return partes.join(", ");
   };
 
@@ -1010,19 +1040,19 @@ export function DataTable<T>({
     let contagem = 0;
     let numeros = 0;
     let soma = 0;
-    for (const r of linhasDaLista) {
-      const row = paged[r];
+    for (const indiceLinha of linhasDaLista) {
+      const row = paged[indiceLinha];
       if (!row) continue;
       for (const ci of faixa.cols) {
         const col = columns[ci];
-        const v = col.accessor(row);
-        if (v == null || v === "" || v === "—") continue;
+        const valor = col.accessor(row);
+        if (valor == null || valor === "" || valor === "—") continue;
         contagem++;
         if (ehNumerica(col.type)) {
-          const d = comoDecimal(v);
-          if (d !== null) {
+          const decimal = comoDecimal(valor);
+          if (decimal !== null) {
             numeros++;
-            soma += Number(d);
+            soma += Number(decimal);
           }
         }
       }
@@ -1033,17 +1063,19 @@ export function DataTable<T>({
   /** Seleciona colunas inteiras pelo cabeçalho: clique, Ctrl+clique, Shift+clique. */
   const selecionarColuna = (
     colId: string,
-    e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
+    evento: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
   ) => {
     const atual = colsSel ?? (focusedCell ? [focusedCell.colId] : []);
     let proxima: string[];
-    if (e.ctrlKey || e.metaKey) {
-      proxima = atual.includes(colId) ? atual.filter((x) => x !== colId) : [...atual, colId];
+    if (evento.ctrlKey || evento.metaKey) {
+      proxima = atual.includes(colId) ? atual.filter((id) => id !== colId) : [...atual, colId];
       if (!proxima.length) proxima = [colId];
-    } else if (e.shiftKey && atual.length) {
-      const a = columns.findIndex((c) => c.id === atual[atual.length - 1]);
-      const b = columns.findIndex((c) => c.id === colId);
-      proxima = columns.slice(Math.min(a, b), Math.max(a, b) + 1).map((c) => c.id);
+    } else if (evento.shiftKey && atual.length) {
+      const indiceA = columns.findIndex((coluna) => coluna.id === atual[atual.length - 1]);
+      const indiceB = columns.findIndex((coluna) => coluna.id === colId);
+      proxima = columns
+        .slice(Math.min(indiceA, indiceB), Math.max(indiceA, indiceB) + 1)
+        .map((coluna) => coluna.id);
     } else {
       proxima = [colId];
     }
@@ -1062,20 +1094,20 @@ export function DataTable<T>({
    */
   const selecionarLinha = (
     rowId: string,
-    e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
+    evento: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
   ) => {
     const atual = linhasSel ?? [];
     let proxima: string[];
-    if ((e.ctrlKey || e.metaKey) && atual.length) {
-      proxima = atual.includes(rowId) ? atual.filter((x) => x !== rowId) : [...atual, rowId];
+    if ((evento.ctrlKey || evento.metaKey) && atual.length) {
+      proxima = atual.includes(rowId) ? atual.filter((id) => id !== rowId) : [...atual, rowId];
       if (!proxima.length) proxima = [rowId];
-    } else if (e.shiftKey && ancoraLinhaRef.current) {
+    } else if (evento.shiftKey && ancoraLinhaRef.current) {
       proxima = idsEntre(ancoraLinhaRef.current, rowId);
     } else {
       proxima = [rowId];
       arrastandoLinhasRef.current = true;
     }
-    if (!e.shiftKey) ancoraLinhaRef.current = rowId;
+    if (!evento.shiftKey) ancoraLinhaRef.current = rowId;
     setLinhasSel(proxima);
     setColsSel(null);
     setExtremo(null);
@@ -1091,21 +1123,21 @@ export function DataTable<T>({
   };
 
   /** Ids das linhas da tela entre duas (inclusive), na ordem da tela. */
-  const idsEntre = (a: string, b: string): string[] => {
-    const ia = indiceDaLinha(a);
-    const ib = indiceDaLinha(b);
-    if (ia < 0 || ib < 0) return [b];
+  const idsEntre = (idA: string, idB: string): string[] => {
+    const ia = indiceDaLinha(idA);
+    const ib = indiceDaLinha(idB);
+    if (ia < 0 || ib < 0) return [idB];
     const out: string[] = [];
     for (let i = Math.min(ia, ib); i <= Math.max(ia, ib); i++) {
-      const r = paged[i];
-      if (r) out.push(getRowId(r));
+      const linha = paged[i];
+      if (linha) out.push(getRowId(linha));
     }
     return out;
   };
 
   /** O "#" do canto: todas as linhas carregadas, todas as colunas. */
   const selecionarTodasAsLinhas = () => {
-    const ids = paged.filter(Boolean).map((r) => getRowId(r));
+    const ids = paged.filter(Boolean).map((linha) => getRowId(linha));
     if (!ids.length) return;
     setLinhasSel(ids);
     setColsSel(null);
@@ -1126,20 +1158,20 @@ export function DataTable<T>({
    */
   const gravarLote = async (cels: { rowId: string; colId: string; valor: string }[]) => {
     if (!cels.length) return 0;
-    const chaves = cels.map((c) => chaveCelula(c.rowId, c.colId));
-    setSalvando((s) => {
-      const p = new Set(s);
-      for (const k of chaves) p.add(k);
-      return p;
+    const chaves = cels.map((celula) => chaveCelula(celula.rowId, celula.colId));
+    setSalvando((anteriores) => {
+      const proximo = new Set(anteriores);
+      for (const chave of chaves) proximo.add(chave);
+      return proximo;
     });
     const tarefa = (async () => {
       if (onCellsEdit) {
-        const r = await onCellsEdit(
-          cels.map((c) => ({ rowId: c.rowId, colId: c.colId, value: c.valor })),
+        const resultado = await onCellsEdit(
+          cels.map((celula) => ({ rowId: celula.rowId, colId: celula.colId, value: celula.valor })),
         );
-        return r?.conflitos ?? 0;
+        return resultado?.conflitos ?? 0;
       }
-      for (const c of cels) await onCellEdit?.(c.rowId, c.colId, c.valor);
+      for (const celula of cels) await onCellEdit?.(celula.rowId, celula.colId, celula.valor);
       return 0;
     })();
     pendentesRef.current.add(tarefa);
@@ -1147,10 +1179,10 @@ export function DataTable<T>({
       return await tarefa;
     } finally {
       pendentesRef.current.delete(tarefa);
-      setSalvando((s) => {
-        const p = new Set(s);
-        for (const k of chaves) p.delete(k);
-        return p;
+      setSalvando((anteriores) => {
+        const proximo = new Set(anteriores);
+        for (const chave of chaves) proximo.delete(chave);
+        return proximo;
       });
     }
   };
@@ -1159,10 +1191,10 @@ export function DataTable<T>({
   const refazerRef = useRef<AcaoDesfazivel[]>([]);
   /** Avisa a tela que a pilha mudou — é o que o histórico da barra mostra. */
   const avisarPilha = () => {
-    const resumo = (a: AcaoDesfazivel) => ({
-      rotulo: a.rotulo,
-      tipo: a.tipo ?? (a.celulas.length > 1 ? "colagem" : "edicao"),
-      quando: a.quando ?? 0,
+    const resumo = (acao: AcaoDesfazivel) => ({
+      rotulo: acao.rotulo,
+      tipo: acao.tipo ?? (acao.celulas.length > 1 ? "colagem" : "edicao"),
+      quando: acao.quando ?? 0,
     });
     desfazer?.onPilhaChange?.({
       desfazer: [...desfazerRef.current].reverse().map(resumo),
@@ -1218,8 +1250,10 @@ export function DataTable<T>({
       // Dois quadros garantem o desenho; o limite cobre a aba em segundo
       // plano, onde o navegador não desenha.
       await Promise.race([
-        new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
-        new Promise<void>((r) => setTimeout(r, 500)),
+        new Promise<void>((resolver) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolver())),
+        ),
+        new Promise<void>((resolver) => setTimeout(resolver, 500)),
       ]);
     }
     const verbo = sentido === "desfazer" ? "Desfeito" : "Refeito";
@@ -1230,44 +1264,44 @@ export function DataTable<T>({
 
     // Linhas inteiras (1.1.11): quem grava é a tela.
     if (acao.linhas) {
-      let r: { feito: boolean; aviso?: string };
+      let resultado: { feito: boolean; aviso?: string };
       try {
-        r = desfazer ? await desfazer.linhas(acao.linhas, sentido) : { feito: false };
-      } catch (e) {
-        console.error("[grade] falha ao voltar ação de linhas", e);
+        resultado = desfazer ? await desfazer.linhas(acao.linhas, sentido) : { feito: false };
+      } catch (erro) {
+        console.error("[grade] falha ao voltar ação de linhas", erro);
         toast.error(
           `Não foi possível ${sentido === "desfazer" ? "desfazer" : "refazer"}: ${acao.rotulo}.`,
         );
-        r = { feito: false };
+        resultado = { feito: false };
       }
-      (r.feito ? para : de).current.push(acao);
+      (resultado.feito ? para : de).current.push(acao);
       avisarPilha();
-      if (r.feito && sentido === "desfazer") limparCopia();
-      if (r.feito) {
+      if (resultado.feito && sentido === "desfazer") limparCopia();
+      if (resultado.feito) {
         toast(`${verbo}: ${acao.rotulo}`, {
-          description: r.aviso,
-          duration: r.aviso ? 8000 : undefined,
+          description: resultado.aviso,
+          duration: resultado.aviso ? 8000 : undefined,
           action: desfazerDeNovo,
         });
       }
-      return r.feito;
+      return resultado.feito;
     }
 
     const linhas = pagedRef.current;
     const gravar: { rowId: string; colId: string; valor: string }[] = [];
     let mudaram = 0;
-    for (const c of acao.celulas) {
-      const col = todasColunas.find((x) => x.id === c.colId);
-      const row = linhas.find((r) => r && getRowId(r) === c.rowId);
-      const esperado = sentido === "desfazer" ? c.depois : c.antes;
-      const alvo = sentido === "desfazer" ? c.antes : c.depois;
+    for (const celula of acao.celulas) {
+      const col = todasColunas.find((coluna) => coluna.id === celula.colId);
+      const row = linhas.find((linha) => linha && getRowId(linha) === celula.rowId);
+      const esperado = sentido === "desfazer" ? celula.depois : celula.antes;
+      const alvo = sentido === "desfazer" ? celula.antes : celula.depois;
       // Linha fora da tela (outra página): não há como conferir; a versão da
       // linha, no servidor, ainda recusa se alguém tiver gravado nela.
       if (col && row && !mesmoValor(col, valorDeGravacao(col, col.accessor(row)), esperado)) {
         mudaram++;
         continue;
       }
-      gravar.push({ rowId: c.rowId, colId: c.colId, valor: alvo });
+      gravar.push({ rowId: celula.rowId, colId: celula.colId, valor: alvo });
     }
     para.current.push(acao);
     avisarPilha();
@@ -1299,7 +1333,7 @@ export function DataTable<T>({
       registrar: registrarAcao,
       voltar: voltarAcao,
       desfazerAte: async (i: number) => {
-        for (let k = 0; k <= i; k++) if (!(await voltarAcao("desfazer"))) break;
+        for (let passo = 0; passo <= i; passo++) if (!(await voltarAcao("desfazer"))) break;
       },
       focar: () => scrollRef.current?.focus({ preventScroll: true }),
       eUltima: (acao) => desfazerRef.current[desfazerRef.current.length - 1] === acao,
@@ -1323,10 +1357,10 @@ export function DataTable<T>({
     // render seguinte — e é nela que se vê se a linha continua. Espera a página
     // TROCAR (até 5 s); uma espera fixa perdia a corrida às vezes.
     for (let i = 0; i < 50 && pagedRef.current === antes; i++) {
-      await new Promise((r) => setTimeout(r, 100));
+      await new Promise((resolver) => setTimeout(resolver, 100));
     }
     if (pagedRef.current === antes) return;
-    if (pagedRef.current.some((r) => r && getRowId(r) === rowId)) return;
+    if (pagedRef.current.some((linha) => linha && getRowId(linha) === rowId)) return;
     toast.info(`O conexo ${rowId} não atende mais ao filtro e saiu da lista.`, {
       // Mais tempo que o padrão: é o tempo de a pessoa ler e decidir desfazer.
       duration: 10_000,
@@ -1351,8 +1385,8 @@ export function DataTable<T>({
     if (!faixa) return null;
     const matriz: string[][] = [];
     let semDados = 0;
-    for (const r of linhasDaLista) {
-      const row = paged[r];
+    for (const indiceLinha of linhasDaLista) {
+      const row = paged[indiceLinha];
       if (!row) {
         semDados++;
         matriz.push(faixa.cols.map(() => ""));
@@ -1375,12 +1409,14 @@ export function DataTable<T>({
         rowIds: [getRowId(primeira), getRowId(ultima)],
         colIds: faixa.cols.map((ci) => columns[ci].id),
         linhas: faixa.linhaInteira
-          ? linhasDaLista.flatMap((r) => (paged[r] ? [getRowId(paged[r] as T)] : []))
+          ? linhasDaLista.flatMap((indiceLinha) =>
+              paged[indiceLinha] ? [getRowId(paged[indiceLinha] as T)] : [],
+            )
           : undefined,
       });
     }
-    const n = matriz.length * faixa.cols.length;
-    if (n > 1) toast.success(`${n.toLocaleString("pt-BR")} células copiadas.`);
+    const quantidade = matriz.length * faixa.cols.length;
+    if (quantidade > 1) toast.success(`${quantidade.toLocaleString("pt-BR")} células copiadas.`);
     if (semDados) {
       toast.warning(
         `${semDados.toLocaleString("pt-BR")} linha(s) ainda não tinham carregado e foram copiadas em branco.`,
@@ -1415,19 +1451,19 @@ export function DataTable<T>({
     const alvos: { ri: number; ci: number; texto: string }[] = [];
     const umValor = matriz.length === 1 && matriz[0].length === 1;
     if (umValor) {
-      for (const r of linhasDaLista)
-        for (const ci of faixa.cols) alvos.push({ ri: r, ci, texto: matriz[0][0] });
+      for (const indiceLinha of linhasDaLista)
+        for (const ci of faixa.cols) alvos.push({ ri: indiceLinha, ci, texto: matriz[0][0] });
     } else {
       // Linhas inteiras (1.1.8): cola a partir da PRIMEIRA linha selecionada,
       // uma linha copiada por linha da grade, coluna a coluna da esquerda.
       const r0 = faixa.colunaInteira ? 0 : faixa.r0;
       matriz.forEach((linha, i) =>
-        linha.forEach((t, j) => {
+        linha.forEach((colado, j) => {
           const ci =
             (faixa.colunaInteira || faixa.linhaInteira) && j < faixa.cols.length
               ? faixa.cols[j]
               : faixa.cols[0] + j;
-          alvos.push({ ri: r0 + i, ci, texto: t });
+          alvos.push({ ri: r0 + i, ci, texto: colado });
         }),
       );
     }
@@ -1437,9 +1473,9 @@ export function DataTable<T>({
     let ocupadas = 0;
     let foraDaTela = 0;
     const invalidas: string[] = [];
-    for (const a of alvos) {
-      const row = paged[a.ri];
-      const col = columns[a.ci];
+    for (const alvo of alvos) {
+      const row = paged[alvo.ri];
+      const col = columns[alvo.ci];
       if (!row || !col) {
         foraDaTela++;
         continue;
@@ -1453,7 +1489,7 @@ export function DataTable<T>({
         ocupadas++;
         continue;
       }
-      const conv = converterColado(col, a.texto);
+      const conv = converterColado(col, alvo.texto);
       if (!conv.ok) {
         invalidas.push(`${col.header}: ${conv.motivo}`);
         continue;
@@ -1483,7 +1519,7 @@ export function DataTable<T>({
       return;
     }
 
-    const colunas = new Set(celulas.map((c) => c.colId));
+    const colunas = new Set(celulas.map((celula) => celula.colId));
     const rotulo =
       celulas.length === 1
         ? `colagem em ${nomeDaColuna(celulas[0].colId)}`
@@ -1494,7 +1530,11 @@ export function DataTable<T>({
     const executar = () => {
       registrarAcao({ tipo: "colagem", rotulo, celulas });
       void gravarLote(
-        celulas.map((c) => ({ rowId: c.rowId, colId: c.colId, valor: c.depois })),
+        celulas.map((celula) => ({
+          rowId: celula.rowId,
+          colId: celula.colId,
+          valor: celula.depois,
+        })),
       ).then((conflitos) => {
         if (conflitos) {
           toast.warning(
@@ -1536,25 +1576,25 @@ export function DataTable<T>({
   useEffect(() => {
     if (!modoPlanilha) return;
     const naGrade = () => {
-      const a = document.activeElement as HTMLElement | null;
-      if (!a || !scrollRef.current?.contains(a)) return false;
-      return !a.closest("input, textarea, select, [contenteditable]");
+      const ativo = document.activeElement as HTMLElement | null;
+      if (!ativo || !scrollRef.current?.contains(ativo)) return false;
+      return !ativo.closest("input, textarea, select, [contenteditable]");
     };
-    const aoCopiar = (e: ClipboardEvent) => {
+    const aoCopiar = (evento: ClipboardEvent) => {
       const forcada = copiaForcadaRef.current;
       copiaForcadaRef.current = false;
       if (!forcada && (!naGrade() || edicaoRef.current)) return;
       const tsv = copiarRef.current();
-      if (tsv == null || !e.clipboardData) return;
-      e.clipboardData.setData("text/plain", tsv);
-      e.preventDefault();
+      if (tsv == null || !evento.clipboardData) return;
+      evento.clipboardData.setData("text/plain", tsv);
+      evento.preventDefault();
     };
-    const aoColar = (e: ClipboardEvent) => {
+    const aoColar = (evento: ClipboardEvent) => {
       if (!naGrade() || edicaoRef.current) return;
-      const t = e.clipboardData?.getData("text/plain");
-      if (t == null) return;
-      e.preventDefault();
-      colarRef.current(t);
+      const texto = evento.clipboardData?.getData("text/plain");
+      if (texto == null) return;
+      evento.preventDefault();
+      colarRef.current(texto);
     };
     document.addEventListener("copy", aoCopiar);
     document.addEventListener("paste", aoColar);
@@ -1602,9 +1642,12 @@ export function DataTable<T>({
   } | null>(null);
   useEffect(() => {
     if (!menu) return;
-    const fechar = (e: Event) => {
-      if (e instanceof KeyboardEvent && e.key !== "Escape") return;
-      if (e.type === "pointerdown" && (e.target as HTMLElement).closest("[data-menu-grade]"))
+    const fechar = (evento: Event) => {
+      if (evento instanceof KeyboardEvent && evento.key !== "Escape") return;
+      if (
+        evento.type === "pointerdown" &&
+        (evento.target as HTMLElement).closest("[data-menu-grade]")
+      )
         return;
       setMenu(null);
     };
@@ -1636,12 +1679,14 @@ export function DataTable<T>({
   const ocultasDoMenu = (): string[] => {
     const sel = colunasDoMenu();
     if (!sel.length || !ocultasSet.size) return [];
-    const idx = sel.map((id) => todasColunas.findIndex((c) => c.id === id)).filter((i) => i >= 0);
+    const idx = sel
+      .map((id) => todasColunas.findIndex((coluna) => coluna.id === id))
+      .filter((i) => i >= 0);
     if (!idx.length) return [];
     const min = Math.min(...idx);
     const max = Math.max(...idx);
-    const entre = todasColunas.slice(min, max + 1).filter((c) => ocultasSet.has(c.id));
-    if (entre.length) return entre.map((c) => c.id);
+    const entre = todasColunas.slice(min, max + 1).filter((coluna) => ocultasSet.has(coluna.id));
+    if (entre.length) return entre.map((coluna) => coluna.id);
     const vizinhas: string[] = [];
     for (let i = min - 1; i >= 0 && ocultasSet.has(todasColunas[i].id); i--)
       vizinhas.push(todasColunas[i].id);
@@ -1677,50 +1722,50 @@ export function DataTable<T>({
   };
 
   /** Duplo clique ou F2 numa célula, no modo planilha. */
-  const acionarCelula = (rid: string, col: ColumnDef<T>, v: unknown) => {
+  const acionarCelula = (rid: string, col: ColumnDef<T>, valor: unknown) => {
     if (col.computed && onExplicarCelula) onExplicarCelula(rid, col.id);
     else if (col.editable && onCellEdit && presenca?.donoDaCelula(rid, col.id))
       avisarOcupada(rid, col.id);
-    else abrirEdicao(rid, col, v, "celula");
+    else abrirEdicao(rid, col, valor, "celula");
   };
 
   /** Teclas do modo planilha. Devolve `true` quando tratou a tecla. */
-  function teclaDePlanilha(e: React.KeyboardEvent): boolean {
+  function teclaDePlanilha(evento: React.KeyboardEvent): boolean {
     if (!modoPlanilha || !focusedCell || edicaoRef.current) return false;
     // Tecla vinda de um campo dentro da área rolável (o filtro do cabeçalho,
     // por exemplo) é daquele campo, não da grade.
-    const alvo = e.target as HTMLElement;
-    if (alvo !== e.currentTarget && alvo.closest("input, textarea, select, [contenteditable]"))
+    const alvo = evento.target as HTMLElement;
+    if (alvo !== evento.currentTarget && alvo.closest("input, textarea, select, [contenteditable]"))
       return false;
-    const ctrl = e.ctrlKey || e.metaKey;
-    const tecla = e.key.toLowerCase();
+    const ctrl = evento.ctrlKey || evento.metaKey;
+    const tecla = evento.key.toLowerCase();
     // Desfazer / refazer (1.1.7). Ctrl+Y e Ctrl+Shift+Z, como no Excel.
     if (ctrl && tecla === "z") {
-      e.preventDefault();
-      void voltarAcao(e.shiftKey ? "refazer" : "desfazer");
+      evento.preventDefault();
+      void voltarAcao(evento.shiftKey ? "refazer" : "desfazer");
       return true;
     }
     if (ctrl && tecla === "y") {
-      e.preventDefault();
+      evento.preventDefault();
       void voltarAcao("refazer");
       return true;
     }
     // Ctrl+Shift+V: as linhas copiadas viram conexos NOVOS (1.1.11). Cancelar
     // a tecla impede o `paste` do navegador — que colaria por cima.
-    if (ctrl && e.shiftKey && tecla === "v" && onColarComoNovas) {
-      e.preventDefault();
+    if (ctrl && evento.shiftKey && tecla === "v" && onColarComoNovas) {
+      evento.preventDefault();
       colarComoNovas();
       return true;
     }
     // Ctrl+A: a grade inteira carregada.
     if (ctrl && tecla === "a") {
-      e.preventDefault();
-      setColsSel(columns.map((c) => c.id));
+      evento.preventDefault();
+      setColsSel(columns.map((coluna) => coluna.id));
       setLinhasSel(null);
       setExtremo(null);
       return true;
     }
-    if (e.key === "Escape") {
+    if (evento.key === "Escape") {
       setCopiado(null);
       setExtremo(null);
       setColsSel(null);
@@ -1728,21 +1773,21 @@ export function DataTable<T>({
       return true;
     }
     // Shift+Espaço: a linha inteira da célula ativa, como no Excel (1.1.8).
-    if (e.shiftKey && !ctrl && e.key === " ") {
-      e.preventDefault();
+    if (evento.shiftKey && !ctrl && evento.key === " ") {
+      evento.preventDefault();
       selecionarLinha(focusedCell.rowId, { ctrlKey: false, metaKey: false, shiftKey: false });
       arrastandoLinhasRef.current = false;
       return true;
     }
     const ri = indiceDaLinha(focusedCell.rowId);
-    const ci = columns.findIndex((c) => c.id === focusedCell.colId);
+    const ci = columns.findIndex((coluna) => coluna.id === focusedCell.colId);
     if (ri < 0 || ci < 0) return false;
     const ultimaLinha = paged.length - 1;
     const ultimaCol = columns.length - 1;
     // Shift + seta/Home/End/PageUp/PageDown estende a seleção a partir do
     // canto que já andou (o `extremo`), não da célula ativa.
     const estende =
-      e.shiftKey &&
+      evento.shiftKey &&
       [
         "ArrowUp",
         "ArrowDown",
@@ -1752,16 +1797,16 @@ export function DataTable<T>({
         "End",
         "PageUp",
         "PageDown",
-      ].includes(e.key);
+      ].includes(evento.key);
     const base: [number, number] = (() => {
       if (!estende || !extremo) return [ri, ci];
-      const r = indiceDaLinha(extremo.rowId);
-      const c = columns.findIndex((x) => x.id === extremo.colId);
-      return r >= 0 && c >= 0 ? [r, c] : [ri, ci];
+      const indiceLinha = indiceDaLinha(extremo.rowId);
+      const indiceColuna = columns.findIndex((coluna) => coluna.id === extremo.colId);
+      return indiceLinha >= 0 && indiceColuna >= 0 ? [indiceLinha, indiceColuna] : [ri, ci];
     })();
     let destino: [number, number];
     const [br, bc] = base;
-    switch (e.key) {
+    switch (evento.key) {
       case "ArrowUp":
         destino = [ctrl ? 0 : br - 1, bc];
         break;
@@ -1775,10 +1820,10 @@ export function DataTable<T>({
         destino = [br, ctrl ? ultimaCol : bc + 1];
         break;
       case "Tab":
-        destino = [ri, ci + (e.shiftKey ? -1 : 1)];
+        destino = [ri, ci + (evento.shiftKey ? -1 : 1)];
         break;
       case "Enter":
-        destino = [ri + (e.shiftKey ? -1 : 1), ci];
+        destino = [ri + (evento.shiftKey ? -1 : 1), ci];
         break;
       case "Home":
         destino = ctrl ? [0, 0] : [br, 0];
@@ -1793,7 +1838,7 @@ export function DataTable<T>({
         destino = [br + linhasPorTela(), bc];
         break;
       case "F2": {
-        e.preventDefault();
+        evento.preventDefault();
         const row = paged[ri];
         if (row) acionarCelula(focusedCell.rowId, columns[ci], columns[ci].accessor(row));
         return true;
@@ -1801,24 +1846,24 @@ export function DataTable<T>({
       default:
         return false;
     }
-    e.preventDefault();
+    evento.preventDefault();
     if (estende) estender(destino[0], destino[1]);
     else selecionar(destino[0], destino[1]);
     return true;
   }
 
-  function handleTableKeyDown(e: React.KeyboardEvent) {
-    if (teclaDePlanilha(e)) return;
+  function handleTableKeyDown(evento: React.KeyboardEvent) {
+    if (teclaDePlanilha(evento)) return;
     // No modo planilha, Ctrl+C / Ctrl+V seguem para os eventos `copy` e
     // `paste` do navegador (ver acima). Um `preventDefault` aqui os cancelaria.
     if (modoPlanilha) return;
     if (!focusedCell) return;
-    const col = columns.find((c) => c.id === focusedCell.colId);
+    const col = columns.find((coluna) => coluna.id === focusedCell.colId);
     if (!col) return;
 
-    if ((e.ctrlKey || e.metaKey) && e.key === "c") {
+    if ((evento.ctrlKey || evento.metaKey) && evento.key === "c") {
       // Find the row
-      const row = paged.find((r) => getRowId(r) === focusedCell.rowId);
+      const row = paged.find((linha) => getRowId(linha) === focusedCell.rowId);
       if (!row) return;
       const raw = col.accessor(row);
       clipRef.current = { rawValue: raw, colType: col.type };
@@ -1828,17 +1873,17 @@ export function DataTable<T>({
         ? valorCompleto(col.type, raw, casasDoCampo(col.id))
         : defaultFormatter(col.type, raw, col.decimals);
       navigator.clipboard.writeText(formatted === "—" ? "" : formatted).catch(() => {});
-      e.preventDefault();
+      evento.preventDefault();
     }
 
-    if ((e.ctrlKey || e.metaKey) && e.key === "v") {
+    if ((evento.ctrlKey || evento.metaKey) && evento.key === "v") {
       if (!col.editable || !onCellEdit || !clipRef.current) return;
       const { rawValue, colType } = clipRef.current;
       let pasteVal = rawValue == null ? "" : String(rawValue === "—" ? "" : rawValue);
       // For date columns, ensure ISO format slice
       if (colType === "date" && typeof rawValue === "string") pasteVal = rawValue.slice(0, 10);
       void gravarCelula(focusedCell.rowId, focusedCell.colId, pasteVal);
-      e.preventDefault();
+      evento.preventDefault();
     }
   }
 
@@ -1908,7 +1953,7 @@ export function DataTable<T>({
                 className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-background/80 text-muted-foreground hover:text-foreground"
                 aria-label={`Tirar o filtro de ${col.header}`}
                 onClick={() => {
-                  setFilters((p) => ({ ...p, [col.id]: undefined }));
+                  setFilters((anteriores) => ({ ...anteriores, [col.id]: undefined }));
                   setPage(0);
                 }}
               >
@@ -1958,9 +2003,9 @@ export function DataTable<T>({
         style={!fill && containerHeight ? { height: containerHeight } : undefined}
         tabIndex={-1}
         onKeyDown={handleTableKeyDown}
-        onScroll={(e) => {
+        onScroll={(evento) => {
           // Mantém a barra de totais alinhada na rolagem horizontal.
-          if (totalsRef.current) totalsRef.current.scrollLeft = e.currentTarget.scrollLeft;
+          if (totalsRef.current) totalsRef.current.scrollLeft = evento.currentTarget.scrollLeft;
         }}
       >
         <table
@@ -1968,7 +2013,7 @@ export function DataTable<T>({
             // Caixa sempre cheia: com coluna "grow", ela ocupa o espaço livre;
             // sem grow, a tabela fica no tamanho do conteúdo (rola na horizontal
             // quando ultrapassa a largura).
-            columns.some((c) => c.grow) ? "w-full" : "w-max",
+            columns.some((coluna) => coluna.grow) ? "w-full" : "w-max",
             // 11px com entrelinha de 16px: a entrelinha herdada do corpo
             // (1,55) somaria 17px e a célula de 20px da densidade "Compacta"
             // passaria a cortar o texto.
@@ -1998,8 +2043,8 @@ export function DataTable<T>({
                   }}
                   title="Selecionar todas as linhas da tela (Ctrl+A)"
                   data-canto-numeracao
-                  onPointerDown={(e) => {
-                    if (e.button !== 0) return;
+                  onPointerDown={(evento) => {
+                    if (evento.button !== 0) return;
                     selecionarTodasAsLinhas();
                   }}
                 >
@@ -2017,11 +2062,13 @@ export function DataTable<T>({
                   }}
                 >
                   <Checkbox
-                    checked={paged.length > 0 && paged.every((r) => selected?.has(getRowId(r)))}
-                    onCheckedChange={(v) => {
+                    checked={
+                      paged.length > 0 && paged.every((linha) => selected?.has(getRowId(linha)))
+                    }
+                    onCheckedChange={(marcado) => {
                       const next = new Set(selected ?? []);
-                      if (v) paged.forEach((r) => next.add(getRowId(r)));
-                      else paged.forEach((r) => next.delete(getRowId(r)));
+                      if (marcado) paged.forEach((linha) => next.add(getRowId(linha)));
+                      else paged.forEach((linha) => next.delete(getRowId(linha)));
                       onSelectedChange?.(next);
                     }}
                     aria-label="Selecionar página"
@@ -2064,15 +2111,15 @@ export function DataTable<T>({
                     data-coluna-selecionada={inteira ? "1" : undefined}
                     onContextMenu={
                       modoPlanilha
-                        ? (e) => {
-                            e.preventDefault();
+                        ? (evento) => {
+                            evento.preventDefault();
                             if (!colsSel?.includes(col.id))
                               selecionarColuna(col.id, {
                                 ctrlKey: false,
                                 metaKey: false,
                                 shiftKey: false,
                               });
-                            setMenu({ x: e.clientX, y: e.clientY, tipo: "coluna" });
+                            setMenu({ x: evento.clientX, y: evento.clientY, tipo: "coluna" });
                           }
                         : undefined
                     }
@@ -2091,36 +2138,38 @@ export function DataTable<T>({
                           ? fundoFixo("var(--vidro-cabecalho-fixo)", tom)
                           : undefined,
                     }}
-                    onPointerDown={(e) => {
+                    onPointerDown={(evento) => {
                       // Só arrasta colunas não-fixas, com botão esquerdo e quando o
                       // gesto NÃO começa sobre um botão (ex.: filtro/ordenar fica em
                       // <span>, não em <button>).
-                      if (!onColumnReorder || col.sticky || e.button !== 0) return;
-                      if ((e.target as HTMLElement).closest("button")) return;
+                      if (!onColumnReorder || col.sticky || evento.button !== 0) return;
+                      if ((evento.target as HTMLElement).closest("button")) return;
                       dragColRef.current = col.id;
-                      dragStartXRef.current = e.clientX;
+                      dragStartXRef.current = evento.clientX;
                       draggingRef.current = false;
                       // A captura do ponteiro só começa quando o gesto VIRA
                       // arrasto (ver `onPointerMove`). Capturar já aqui fazia o
                       // clique cair no <th>, e não no rótulo — e o clique que
                       // seleciona a coluna (1.1.7) nunca chegava a ele.
                     }}
-                    onPointerMove={(e) => {
+                    onPointerMove={(evento) => {
                       if (!onColumnReorder || dragColRef.current == null) return;
                       if (!draggingRef.current) {
-                        if (Math.abs(e.clientX - dragStartXRef.current) < 5) return;
+                        if (Math.abs(evento.clientX - dragStartXRef.current) < 5) return;
                         draggingRef.current = true; // virou arrasto
                         // Daqui em diante, move/up chegam mesmo fora da célula.
-                        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                        (evento.currentTarget as HTMLElement).setPointerCapture(evento.pointerId);
                       }
-                      const target = colIdAtX(e.clientX);
+                      const target = colIdAtX(evento.clientX);
                       setDragOverCol(target && target !== dragColRef.current ? target : null);
                     }}
-                    onPointerUp={(e) => {
+                    onPointerUp={(evento) => {
                       const from = dragColRef.current;
-                      (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+                      (evento.currentTarget as HTMLElement).releasePointerCapture?.(
+                        evento.pointerId,
+                      );
                       if (onColumnReorder && draggingRef.current && from) {
-                        const target = colIdAtX(e.clientX);
+                        const target = colIdAtX(evento.clientX);
                         if (target && target !== from) {
                           onColumnReorder(from, target);
                           didDragRef.current = true; // não deixa o clique ordenar
@@ -2148,7 +2197,7 @@ export function DataTable<T>({
                         role="button"
                         tabIndex={0}
                         className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 truncate text-left hover:text-foreground"
-                        onClick={(e) => {
+                        onClick={(evento) => {
                           // Suprime o clique que o navegador dispara logo após
                           // concluir um arrasto de reordenação.
                           if (didDragRef.current) {
@@ -2158,7 +2207,7 @@ export function DataTable<T>({
                           // Modo planilha (1.1.7): o clique SELECIONA a coluna,
                           // como no Excel. Ordenar foi para a setinha ao lado.
                           if (modoPlanilha) {
-                            selecionarColuna(col.id, e);
+                            selecionarColuna(col.id, evento);
                             return;
                           }
                           setSort((prev) => {
@@ -2167,11 +2216,11 @@ export function DataTable<T>({
                             return { id: "", dir: null };
                           });
                         }}
-                        onKeyDown={(e) => {
-                          if (e.key !== "Enter" && e.key !== " ") return;
-                          e.preventDefault();
+                        onKeyDown={(evento) => {
+                          if (evento.key !== "Enter" && evento.key !== " ") return;
+                          evento.preventDefault();
                           if (modoPlanilha) {
-                            selecionarColuna(col.id, e);
+                            selecionarColuna(col.id, evento);
                             return;
                           }
                           setSort((prev) => {
@@ -2192,7 +2241,7 @@ export function DataTable<T>({
                                   fórmula não espera reordenar a grade. */}
                                 <span
                                   className="inline-flex shrink-0 cursor-help"
-                                  onClick={(e) => e.stopPropagation()}
+                                  onClick={(evento) => evento.stopPropagation()}
                                 >
                                   <Calculator
                                     className="h-3 w-3 text-blue-600 dark:text-blue-400"
@@ -2237,13 +2286,13 @@ export function DataTable<T>({
                                         Condições
                                       </p>
                                       <ul className="space-y-1">
-                                        {col.explicacao.condicoes.map((c) => (
-                                          <li key={c} className="flex gap-2 leading-snug">
+                                        {col.explicacao.condicoes.map((condicao) => (
+                                          <li key={condicao} className="flex gap-2 leading-snug">
                                             <span
                                               aria-hidden
                                               className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-muted-foreground/60"
                                             />
-                                            <span className="min-w-0">{c}</span>
+                                            <span className="min-w-0">{condicao}</span>
                                           </li>
                                         ))}
                                       </ul>
@@ -2280,7 +2329,7 @@ export function DataTable<T>({
                             <HoverCardTrigger asChild>
                               <span
                                 className="inline-flex shrink-0 cursor-help"
-                                onClick={(e) => e.stopPropagation()}
+                                onClick={(evento) => evento.stopPropagation()}
                               >
                                 <Info
                                   className="h-3 w-3 text-muted-foreground/70"
@@ -2359,12 +2408,12 @@ export function DataTable<T>({
                         value={filters[col.id]}
                         currentSort={sort.id === col.id ? sort.dir : null}
                         onSort={(dir) => setSort({ id: col.id, dir })}
-                        onChange={(v) => {
-                          setFilters((p) => ({ ...p, [col.id]: v }));
+                        onChange={(filtro) => {
+                          setFilters((anteriores) => ({ ...anteriores, [col.id]: filtro }));
                           setPage(0);
                         }}
                         agregado={totalizadas[col.id]}
-                        onAgregadoChange={(a) => definirAgregado(col.id, a)}
+                        onAgregadoChange={(agregado) => definirAgregado(col.id, agregado)}
                         carregarValores={
                           carregarValores
                             ? (busca, previa, offset) =>
@@ -2372,7 +2421,7 @@ export function DataTable<T>({
                             : undefined
                         }
                         aberto={filtroAberto === col.id}
-                        onAbertoChange={(o) => setFiltroAberto(o ? col.id : null)}
+                        onAbertoChange={(aberto) => setFiltroAberto(aberto ? col.id : null)}
                       />
                     </div>
 
@@ -2386,8 +2435,8 @@ export function DataTable<T>({
                         title={`${ocultasAqui.length} coluna(s) oculta(s) aqui: ${ocultasAqui.map(nomeDaColuna).join(", ")}. Clique para reexibir.`}
                         aria-label={`Reexibir ${ocultasAqui.length} coluna(s) oculta(s)`}
                         data-marca-ocultas
-                        onClick={(e) => {
-                          e.stopPropagation();
+                        onClick={(evento) => {
+                          evento.stopPropagation();
                           reexibir(ocultasAqui);
                         }}
                       />
@@ -2399,8 +2448,8 @@ export function DataTable<T>({
                         title={`${ocultasNoFim.length} coluna(s) oculta(s) depois desta: ${ocultasNoFim.map(nomeDaColuna).join(", ")}. Clique para reexibir.`}
                         aria-label={`Reexibir ${ocultasNoFim.length} coluna(s) oculta(s)`}
                         data-marca-ocultas
-                        onClick={(e) => {
-                          e.stopPropagation();
+                        onClick={(evento) => {
+                          evento.stopPropagation();
                           reexibir(ocultasNoFim);
                         }}
                       />
@@ -2419,11 +2468,11 @@ export function DataTable<T>({
                         "hover:bg-primary/40 active:bg-primary/60",
                         arrastando?.colId === col.id && "bg-primary/60",
                       )}
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        e.preventDefault();
-                        const inicioX = e.clientX;
-                        const alvo = e.currentTarget;
+                      onPointerDown={(evento) => {
+                        evento.stopPropagation();
+                        evento.preventDefault();
+                        const inicioX = evento.clientX;
+                        const alvo = evento.currentTarget;
                         // Parte da largura RENDERIZADA, não da declarada: sem
                         // largura manual a coluna costuma estar mais larga que o
                         // `col.width` (o `minWidth` é um piso, e a tabela estica
@@ -2433,37 +2482,37 @@ export function DataTable<T>({
                         const inicioW = th
                           ? Math.round(th.getBoundingClientRect().width)
                           : larguraDe(col);
-                        alvo.setPointerCapture(e.pointerId);
+                        alvo.setPointerCapture(evento.pointerId);
                         const mover = (ev: PointerEvent) => {
-                          const w = Math.min(
+                          const largura = Math.min(
                             LARGURA_MAX,
                             Math.max(LARGURA_MIN, inicioW + (ev.clientX - inicioX)),
                           );
-                          setArrastando({ colId: col.id, largura: w });
+                          setArrastando({ colId: col.id, largura: largura });
                         };
                         const soltar = (ev: PointerEvent) => {
                           alvo.releasePointerCapture?.(ev.pointerId);
                           alvo.removeEventListener("pointermove", mover);
                           alvo.removeEventListener("pointerup", soltar);
                           alvo.removeEventListener("pointercancel", soltar);
-                          const w = Math.min(
+                          const largura = Math.min(
                             LARGURA_MAX,
                             Math.max(LARGURA_MIN, inicioW + (ev.clientX - inicioX)),
                           );
                           setArrastando(null);
                           // Só grava se de fato mudou: um clique seco na alça não
                           // deve criar preferência para a coluna.
-                          if (w !== inicioW) {
-                            gravarLarguras({ ...(larguras ?? {}), [col.id]: w });
+                          if (largura !== inicioW) {
+                            gravarLarguras({ ...(larguras ?? {}), [col.id]: largura });
                           }
                         };
                         alvo.addEventListener("pointermove", mover);
                         alvo.addEventListener("pointerup", soltar);
                         alvo.addEventListener("pointercancel", soltar);
                       }}
-                      onDoubleClick={(e) => {
+                      onDoubleClick={(evento) => {
                         // Duplo clique devolve a largura original da coluna.
-                        e.stopPropagation();
+                        evento.stopPropagation();
                         // Sem largura ajustada não há o que devolver — e gravar
                         // "nada mudou" pediria visão nova numa visão do sistema.
                         if (larguras?.[col.id] == null) return;
@@ -2574,13 +2623,13 @@ export function DataTable<T>({
                         // com a linha selecionada por cima.
                         boxShadow: tomMarca ? `inset 3px 0 0 ${tomMarca}` : undefined,
                       }}
-                      onClick={(e) => e.stopPropagation()}
-                      onPointerDown={(e) => {
-                        if (e.button !== 0) return;
-                        selecionarLinha(rid, e);
+                      onClick={(evento) => evento.stopPropagation()}
+                      onPointerDown={(evento) => {
+                        if (evento.button !== 0) return;
+                        selecionarLinha(rid, evento);
                       }}
-                      onPointerEnter={(e) => {
-                        if (!arrastandoLinhasRef.current || e.buttons !== 1) return;
+                      onPointerEnter={(evento) => {
+                        if (!arrastandoLinhasRef.current || evento.buttons !== 1) return;
                         estenderLinhasAte(rid);
                       }}
                     >
@@ -2600,13 +2649,13 @@ export function DataTable<T>({
                             ? fundoMarcado("var(--card)", tomMarca, 16)
                             : fundoFixo("var(--card)", isSelected && "var(--primary) 5%"),
                       }}
-                      onClick={(e) => e.stopPropagation()}
+                      onClick={(evento) => evento.stopPropagation()}
                     >
                       <Checkbox
                         checked={!!isSelected}
-                        onCheckedChange={(v) => {
+                        onCheckedChange={(marcado) => {
                           const next = new Set(selected ?? []);
-                          if (v) next.add(rid);
+                          if (marcado) next.add(rid);
                           else next.delete(rid);
                           onSelectedChange?.(next);
                         }}
@@ -2615,7 +2664,7 @@ export function DataTable<T>({
                     </td>
                   )}
                   {colsWithSticky.map(({ col, left }, ci) => {
-                    const v = col.accessor(row);
+                    const valor = col.accessor(row);
                     // Na seleção de intervalo (1.1.7) — a célula ativa fica de
                     // fora do tom, como no Excel: ela tem o anel.
                     const naSelecao = naFaixa(idx, ci);
@@ -2628,7 +2677,7 @@ export function DataTable<T>({
                       col.editable && presenca ? presenca.donoDaCelula(rid, col.id) : null;
                     const content = col.render
                       ? col.render(row)
-                      : defaultFormatter(col.type, v, col.decimals);
+                      : defaultFormatter(col.type, valor, col.decimals);
                     const isNumeric =
                       col.type === "money" || col.type === "number" || col.type === "percent";
                     return (
@@ -2674,7 +2723,7 @@ export function DataTable<T>({
                         title={
                           [
                             modoPlanilha && isNumeric
-                              ? valorCompleto(col.type, v, casasDoCampo(col.id))
+                              ? valorCompleto(col.type, valor, casasDoCampo(col.id))
                               : "",
                             ocupante ? textoOcupante(ocupante) : "",
                           ]
@@ -2728,12 +2777,12 @@ export function DataTable<T>({
                         }}
                         onPointerDown={
                           modoPlanilha
-                            ? (e) => {
-                                if (e.button !== 0 || isEditing) return;
+                            ? (evento) => {
+                                if (evento.button !== 0 || isEditing) return;
                                 // Shift+clique estende a seleção a partir da
                                 // célula ativa; o clique simples começa outra
                                 // e, arrastando, ela cresce até onde o mouse for.
-                                if (e.shiftKey && focusedCell) {
+                                if (evento.shiftKey && focusedCell) {
                                   setColsSel(null);
                                   setLinhasSel(null);
                                   setExtremo({ rowId: rid, colId: col.id });
@@ -2749,16 +2798,16 @@ export function DataTable<T>({
                         }
                         onPointerEnter={
                           modoPlanilha
-                            ? (e) => {
-                                if (!arrastandoSelRef.current || e.buttons !== 1) return;
+                            ? (evento) => {
+                                if (!arrastandoSelRef.current || evento.buttons !== 1) return;
                                 setExtremo({ rowId: rid, colId: col.id });
                               }
                             : undefined
                         }
                         onContextMenu={
                           modoPlanilha
-                            ? (e) => {
-                                e.preventDefault();
+                            ? (evento) => {
+                                evento.preventDefault();
                                 // Botão direito FORA da seleção seleciona a
                                 // célula; dentro, mantém a seleção para copiar.
                                 if (!naSelecao && !isFocused) {
@@ -2769,8 +2818,8 @@ export function DataTable<T>({
                                 }
                                 scrollRef.current?.focus({ preventScroll: true });
                                 setMenu({
-                                  x: e.clientX,
-                                  y: e.clientY,
+                                  x: evento.clientX,
+                                  y: evento.clientY,
                                   tipo: "celula",
                                   rowId: rid,
                                   colId: col.id,
@@ -2778,12 +2827,12 @@ export function DataTable<T>({
                               }
                             : undefined
                         }
-                        onClick={(e) => {
+                        onClick={(evento) => {
                           // Modo planilha: o clique só SELECIONA (quem selecionou
                           // foi o `pointerdown`, que conhece o Shift). Editar é
                           // duplo clique, F2 ou a barra de valor.
                           if (modoPlanilha) {
-                            e.stopPropagation();
+                            evento.stopPropagation();
                             return;
                           }
                           setFocusedCell({ rowId: rid, colId: col.id });
@@ -2792,27 +2841,27 @@ export function DataTable<T>({
                           // navegar com o teclado continuarem funcionando —
                           // travar a edição não é travar a leitura.
                           if (ocupante) {
-                            e.stopPropagation();
+                            evento.stopPropagation();
                             avisarOcupada(rid, col.id);
                             return;
                           }
                           // Coluna calculada não é editável: o clique fica livre
                           // para abrir a memória de cálculo daquela linha.
                           if (col.computed && onExplicarCelula) {
-                            e.stopPropagation();
+                            evento.stopPropagation();
                             onExplicarCelula(rid, col.id);
                             return;
                           }
                           if (!col.editable || !onCellEdit || isEditing) return;
-                          e.stopPropagation();
-                          abrirEdicao(rid, col, v, "celula");
+                          evento.stopPropagation();
+                          abrirEdicao(rid, col, valor, "celula");
                         }}
                         onDoubleClick={
                           modoPlanilha
-                            ? (e) => {
-                                e.stopPropagation();
+                            ? (evento) => {
+                                evento.stopPropagation();
                                 if (isEditing) return;
-                                acionarCelula(rid, col, v);
+                                acionarCelula(rid, col, valor);
                               }
                             : undefined
                         }
@@ -2915,11 +2964,14 @@ export function DataTable<T>({
         >
           <table
             className="caption-bottom text-xs"
-            style={{ tableLayout: "fixed", width: colWidths.reduce((a, b) => a + b, 0) || "100%" }}
+            style={{
+              tableLayout: "fixed",
+              width: colWidths.reduce((total, largura) => total + largura, 0) || "100%",
+            }}
           >
             <colgroup>
-              {colWidths.map((w, i) => (
-                <col key={i} style={{ width: w }} />
+              {colWidths.map((largura, i) => (
+                <col key={i} style={{ width: largura }} />
               ))}
             </colgroup>
             <tbody>
@@ -3025,18 +3077,20 @@ export function DataTable<T>({
               </Button>
             </PopoverTrigger>
             <PopoverContent align="start" className="w-44 p-1">
-              {(Object.keys(DENSIDADES) as Densidade[]).map((d) => (
+              {(Object.keys(DENSIDADES) as Densidade[]).map((densidadeOpcao) => (
                 <button
-                  key={d}
+                  key={densidadeOpcao}
                   type="button"
                   className={cn(
                     "flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs hover:bg-muted",
-                    d === densidade && "bg-muted font-medium",
+                    densidadeOpcao === densidade && "bg-muted font-medium",
                   )}
-                  onClick={() => setPrefs({ densidade: d })}
+                  onClick={() => setPrefs({ densidade: densidadeOpcao })}
                 >
-                  {DENSIDADES[d].rotulo}
-                  <span className="text-muted-foreground/70">{DENSIDADES[d].linha}px</span>
+                  {DENSIDADES[densidadeOpcao].rotulo}
+                  <span className="text-muted-foreground/70">
+                    {DENSIDADES[densidadeOpcao].linha}px
+                  </span>
                 </button>
               ))}
             </PopoverContent>
@@ -3111,7 +3165,7 @@ export function DataTable<T>({
               Math.min(menu.y, window.innerHeight - (menu.tipo === "celula" ? 420 : 320)),
             ),
           }}
-          onContextMenu={(e) => e.preventDefault()}
+          onContextMenu={(evento) => evento.preventDefault()}
         >
           {(() => {
             const item = (
@@ -3145,7 +3199,7 @@ export function DataTable<T>({
             const colUnica = sel.length === 1 ? sel[0] : null;
             const linhaDoMenu =
               menu.tipo === "celula" && menu.rowId
-                ? paged.find((r) => r && getRowId(r) === menu.rowId)
+                ? paged.find((linha) => linha && getRowId(linha) === menu.rowId)
                 : undefined;
             const extras =
               linhaDoMenu && menu.colId && modoPlanilha?.acoesDaCelula
@@ -3155,8 +3209,10 @@ export function DataTable<T>({
               <>
                 {extras.length > 0 && (
                   <>
-                    {extras.map((a, i) => (
-                      <Fragment key={i}>{item(a.rotulo, a.acao, undefined, a.icone)}</Fragment>
+                    {extras.map((extra, i) => (
+                      <Fragment key={i}>
+                        {item(extra.rotulo, extra.acao, undefined, extra.icone)}
+                      </Fragment>
                     ))}
                     {sep}
                   </>
@@ -3235,7 +3291,7 @@ export function DataTable<T>({
                     )}
                     {filters[colUnica] &&
                       item("Tirar o filtro desta coluna", () => {
-                        setFilters((p) => ({ ...p, [colUnica]: undefined }));
+                        setFilters((anteriores) => ({ ...anteriores, [colUnica]: undefined }));
                         setPage(0);
                       })}
                   </>
@@ -3285,7 +3341,7 @@ export function DataTable<T>({
         </div>
       )}
 
-      <AlertDialog open={!!confirmacao} onOpenChange={(o) => !o && setConfirmacao(null)}>
+      <AlertDialog open={!!confirmacao} onOpenChange={(aberto) => !aberto && setConfirmacao(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{confirmacao?.titulo}</AlertDialogTitle>

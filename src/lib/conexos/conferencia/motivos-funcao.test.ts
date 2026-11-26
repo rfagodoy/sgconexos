@@ -62,7 +62,7 @@ describe("o Considerar da função explica a diferença", () => {
       totalMediaAplicacaoPeriodo: 240000,
       totalPagoElenco: 19827578.98,
     });
-    const r = conferir(
+    const resultado = conferir(
       sis,
       {
         valorBrutoReais: 741752.000000001,
@@ -72,18 +72,18 @@ describe("o Considerar da função explica a diferença", () => {
       },
       "Direção - Base Elenco",
     );
-    expect(r.difere).toEqual(["valorPagarVendaDirCriacao", "totalPagarVenda"]);
-    expect(r.motivo).toMatchObject({
+    expect(resultado.difere).toEqual(["valorPagarVendaDirCriacao", "totalPagarVenda"]);
+    expect(resultado.motivo).toMatchObject({
       tipo: "funcao",
       chave: "funcao:DIRECAO_CRIACAO_BASE_ELENCO:Direção - Base Elenco",
       considerarSistema: "DIRECAO_CRIACAO",
       considerarSharepoint: "DIRECAO_CRIACAO_BASE_ELENCO",
     });
-    const t = descreverMotivo(r.motivo!, 36);
-    expect(t.titulo).toBe(
+    const descricao = descreverMotivo(resultado.motivo!, 36);
+    expect(descricao.titulo).toBe(
       "“Direção - Base Elenco”: o SharePoint calcula como Direção/criação – Base elenco",
     );
-    expect(t.comoCorrigir.join(" ")).toContain("Cadastros › Funções");
+    expect(descricao.comoCorrigir.join(" ")).toContain("Cadastros › Funções");
   });
 
   it('"Diretor" que o SharePoint calcula como base elenco (conexo 47295)', () => {
@@ -96,7 +96,7 @@ describe("o Considerar da função explica a diferença", () => {
       totalMediaAplicacaoPeriodo: 3225483.03,
       totalPagoElenco: 18583322.31,
     });
-    const r = conferir(
+    const resultado = conferir(
       sis,
       {
         valorBrutoReais: 116397737.01,
@@ -106,7 +106,7 @@ describe("o Considerar da função explica a diferença", () => {
       },
       "Diretor",
     );
-    expect(r.motivo?.chave).toBe("funcao:DIRECAO_CRIACAO_BASE_ELENCO:Diretor");
+    expect(resultado.motivo?.chave).toBe("funcao:DIRECAO_CRIACAO_BASE_ELENCO:Diretor");
   });
 
   it("conexo sem contrato de venda não é culpa da função (conexo 105042)", () => {
@@ -117,7 +117,7 @@ describe("o Considerar da função explica a diferença", () => {
       deducoes: 1806.7870877033,
       percSobreVenda: 1.25,
     });
-    const r = conferir(
+    const resultado = conferir(
       sis,
       {
         valorBrutoReais: 36130.5551000245,
@@ -127,6 +127,6 @@ describe("o Considerar da função explica a diferença", () => {
       },
       "Roteirista",
     );
-    expect(r.motivo?.tipo).not.toBe("funcao");
+    expect(resultado.motivo?.tipo).not.toBe("funcao");
   });
 });

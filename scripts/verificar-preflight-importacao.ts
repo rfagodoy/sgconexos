@@ -48,7 +48,7 @@ const diga = (passou: boolean, texto: string, detalhe = "") => {
 };
 
 async function contagens() {
-  const [r] = await query<{
+  const [contagem] = await query<{
     pessoas: number;
     contratos: number;
     produtos: number;
@@ -59,13 +59,17 @@ async function contagens() {
             (select count(*) from produtos) as produtos,
             (select count(*) from conexos) as conexos`,
   );
-  return r;
+  return contagem;
 }
 
 /** O staging não cai em cascata com a carga. */
 async function apagarCarga(id: string) {
-  for (const t of ["conexos_import_linhas", "conexos_import_mapa", "conexos_import_pendencias"]) {
-    await execute(`delete from ${t} where import_id = @p0`, [id]);
+  for (const tabela of [
+    "conexos_import_linhas",
+    "conexos_import_mapa",
+    "conexos_import_pendencias",
+  ]) {
+    await execute(`delete from ${tabela} where import_id = @p0`, [id]);
   }
   await execute(`delete from conexos_import where id = @p0`, [id]);
 }
@@ -103,8 +107,8 @@ async function main() {
 
   const pf = await verificarAntesDeAplicar(importId);
   console.log(`  linhas: ${pf.linhas}   aptas a virar conexo: ${pf.aptas}`);
-  pf.origensInvalidas.forEach((o) =>
-    console.log(`    origem inválida: "${o.rotulo}" (${o.linhas})`),
+  pf.origensInvalidas.forEach((origem) =>
+    console.log(`    origem inválida: "${origem.rotulo}" (${origem.linhas})`),
   );
 
   diga(pf.bloqueios.length > 0, "conferência BLOQUEOU a carga", "nenhum bloqueio");
@@ -137,11 +141,11 @@ async function main() {
   await apagarCarga(id2);
 
   console.log(ok ? "\n✓ TUDO CERTO" : "\n✗ FALHOU");
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
   process.exit(ok ? 0 : 1);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

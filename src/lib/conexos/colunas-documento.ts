@@ -33,8 +33,9 @@ export function consultaSemDocumentos<
     totalizadores?: Record<string, unknown>;
   },
 >(data: T): T {
-  const semDoc = <V>(o: Record<string, V> | undefined) =>
-    o && Object.fromEntries(Object.entries(o).filter(([k]) => !COLUNAS_DE_DOCUMENTO.has(k)));
+  const semDoc = <V>(mapa: Record<string, V> | undefined) =>
+    mapa &&
+    Object.fromEntries(Object.entries(mapa).filter(([chave]) => !COLUNAS_DE_DOCUMENTO.has(chave)));
   return {
     ...data,
     filters: semDoc(data.filters),

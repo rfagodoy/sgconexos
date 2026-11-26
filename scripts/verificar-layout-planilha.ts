@@ -68,105 +68,115 @@ function linhaBoa(i: number): Record<string, string> {
 }
 
 /** Desloca os valores das colunas [de, ate] `k` posições (k > 0 = à direita). */
-function deslocar(l: Record<string, string>, de: string, ate: string, k: number) {
+function deslocar(linha: Record<string, string>, de: string, ate: string, posicoes: number) {
   const ids = LAYOUT.map(([id]) => id);
-  const a = ids.indexOf(de);
-  const b = ids.indexOf(ate);
-  const orig = { ...l };
-  const out = { ...l };
-  for (let j = a; j <= b; j++) delete out[ids[j]];
-  for (let j = a; j <= b; j++) {
-    const destino = ids[j + k];
+  const inicio = ids.indexOf(de);
+  const fim = ids.indexOf(ate);
+  const orig = { ...linha };
+  const out = { ...linha };
+  for (let j = inicio; j <= fim; j++) delete out[ids[j]];
+  for (let j = inicio; j <= fim; j++) {
+    const destino = ids[j + posicoes];
     if (destino) out[destino] = orig[ids[j]];
   }
   return out;
 }
 
-const N = 200;
-const boas = Array.from({ length: N }, (_, i) => linhaBoa(i));
-const resumo = (r: AnaliseLayout) =>
-  `blocos=${JSON.stringify(r.blocos.map((b) => `${b.de}:${b.ate}${b.deslocamento > 0 ? "+" : ""}${b.deslocamento}`))} ` +
-  `confira=${JSON.stringify(r.confira.map((c) => c.letra))}`;
+const TOTAL_LINHAS = 200;
+const boas = Array.from({ length: TOTAL_LINHAS }, (_, i) => linhaBoa(i));
+const resumo = (analise: AnaliseLayout) =>
+  `blocos=${JSON.stringify(analise.blocos.map((bloco) => `${bloco.de}:${bloco.ate}${bloco.deslocamento > 0 ? "+" : ""}${bloco.deslocamento}`))} ` +
+  `confira=${JSON.stringify(analise.confira.map((aviso) => aviso.letra))}`;
 
 console.log("\nPlanilha boa");
 {
-  const r = analisarLayout(COLUNAS, boas);
-  diga(!r.bloqueia && r.confira.length === 0, "nada a acusar", resumo(r));
+  const analise = analisarLayout(COLUNAS, boas);
+  diga(!analise.bloqueia && analise.confira.length === 0, "nada a acusar", resumo(analise));
 }
 
 console.log("\nPlanilha exportada com as calculadas preenchidas (Dados atuais)");
 {
   // "Valor líquido" é calculada e vem preenchida na exportação: não é sinal.
-  const r = analisarLayout(COLUNAS, boas);
-  diga(!r.bloqueia, "calculada preenchida não bloqueia", resumo(r));
+  const analise = analisarLayout(COLUNAS, boas);
+  diga(!analise.bloqueia, "calculada preenchida não bloqueia", resumo(analise));
 }
 
 console.log("\nO caso do cliente: Cliente→Deduções uma coluna à direita");
 {
-  const linhas = boas.map((l) => deslocar(l, "contratante", "contratoVendaDeducoes", 1));
-  const r = analisarLayout(COLUNAS, linhas);
-  diga(r.bloqueia, "BLOQUEIA", resumo(r));
-  const b = r.blocos[0];
-  diga(b?.deslocamento === 1, "uma coluna à direita", JSON.stringify(b));
+  const linhas = boas.map((linha) => deslocar(linha, "contratante", "contratoVendaDeducoes", 1));
+  const analise = analisarLayout(COLUNAS, linhas);
+  diga(analise.bloqueia, "BLOQUEIA", resumo(analise));
+  const bloco = analise.blocos[0];
+  diga(bloco?.deslocamento === 1, "uma coluna à direita", JSON.stringify(bloco));
   diga(
-    b?.de === "J" && b?.ate === "N",
+    bloco?.de === "J" && bloco?.ate === "N",
     "o bloco vai de J (Instrumento) a N (Valor líquido)",
-    `${b?.de}:${b?.ate}`,
+    `${bloco?.de}:${bloco?.ate}`,
   );
-  diga(b?.vazia === "I", "aponta I (Cliente) como a coluna que ficou vazia", String(b?.vazia));
-  console.log(`    texto: ${b?.texto}`);
+  diga(
+    bloco?.vazia === "I",
+    "aponta I (Cliente) como a coluna que ficou vazia",
+    String(bloco?.vazia),
+  );
+  console.log(`    texto: ${bloco?.texto}`);
 }
 
 console.log("\nDeslocado para a ESQUERDA");
 {
   // Números indo para uma coluna de texto livre não denunciam nada; o que
   // denuncia é o nome do cliente caindo na coluna de CPF.
-  const linhas = boas.map((l) => deslocar(l, "contratante", "contratoVendaDeducoes", -1));
-  const r = analisarLayout(COLUNAS, linhas);
-  diga(r.bloqueia && r.blocos[0]?.deslocamento === -1, "acha o bloco à esquerda", resumo(r));
+  const linhas = boas.map((linha) => deslocar(linha, "contratante", "contratoVendaDeducoes", -1));
+  const analise = analisarLayout(COLUNAS, linhas);
+  diga(
+    analise.bloqueia && analise.blocos[0]?.deslocamento === -1,
+    "acha o bloco à esquerda",
+    resumo(analise),
+  );
 }
 
 console.log("\nCNPJ com CPF e e-mail em 'falecido' (o que o cliente também tinha)");
 {
-  const linhas = boas.map((l) => ({
-    ...l,
-    contratadaCnpj: l.contratadaCpf,
-    participanteFalecido: l.participanteEmail,
+  const linhas = boas.map((linha) => ({
+    ...linha,
+    contratadaCnpj: linha.contratadaCpf,
+    participanteFalecido: linha.participanteEmail,
   }));
-  const r = analisarLayout(COLUNAS, linhas);
-  diga(!r.bloqueia, "não bloqueia", resumo(r));
-  const letras = r.confira.map((c) => c.campo);
+  const analise = analisarLayout(COLUNAS, linhas);
+  diga(!analise.bloqueia, "não bloqueia", resumo(analise));
+  const letras = analise.confira.map((aviso) => aviso.campo);
   // Desde a 1.4.2 "Participante falecido" é texto livre ("Falecida em
   // 09/12/2016"): o que vier nela não é conferido.
   diga(
     letras.includes("contratadaCnpj") && !letras.includes("participanteFalecido"),
     "o CNPJ vira 'Confira'; 'falecido', texto livre, não",
-    resumo(r),
+    resumo(analise),
   );
-  const cnpj = r.confira.find((c) => c.campo === "contratadaCnpj");
+  const cnpj = analise.confira.find((aviso) => aviso.campo === "contratadaCnpj");
   diga(cnpj?.encontrado === "cpf", "diz que o encontrado é CPF", String(cnpj?.encontrado));
 }
 
 console.log("\n'N/A' numa coluna de valor ao lado de texto livre");
 {
-  const linhas = boas.map((l) => ({ ...l, contratoVendaVendaBruta: "N/A" }));
-  const r = analisarLayout(COLUNAS, linhas);
-  diga(!r.bloqueia, "não bloqueia (pode ser de propósito)", resumo(r));
+  const linhas = boas.map((linha) => ({ ...linha, contratoVendaVendaBruta: "N/A" }));
+  const analise = analisarLayout(COLUNAS, linhas);
+  diga(!analise.bloqueia, "não bloqueia (pode ser de propósito)", resumo(analise));
   diga(
-    r.confira.some((c) => c.campo === "contratoVendaVendaBruta"),
+    analise.confira.some((aviso) => aviso.campo === "contratoVendaVendaBruta"),
     "mas aparece como 'Confira'",
-    resumo(r),
+    resumo(analise),
   );
 }
 
 console.log("\nPoucas linhas preenchidas numa coluna");
 {
-  const linhas = boas.map((l, i) => (i < 5 ? { ...l, variacao: "abc" } : { ...l, variacao: "" }));
-  const r = analisarLayout(COLUNAS, linhas);
+  const linhas = boas.map((linha, i) =>
+    i < 5 ? { ...linha, variacao: "abc" } : { ...linha, variacao: "" },
+  );
+  const analise = analisarLayout(COLUNAS, linhas);
   diga(
-    !r.bloqueia && !r.confira.some((c) => c.campo === "variacao"),
+    !analise.bloqueia && !analise.confira.some((aviso) => aviso.campo === "variacao"),
     "amostra pequena não acusa",
-    resumo(r),
+    resumo(analise),
   );
 }
 
@@ -177,13 +187,13 @@ console.log("\nColuna sem id técnico e coluna de usuário");
     { id: "", rotulo: "Anotação minha" },
     { id: "cf:valor_extra", rotulo: "Valor extra" },
   ];
-  const linhas = boas.map((l) => ({ ...l, "cf:valor_extra": "texto qualquer" }));
-  const r = analisarLayout(cols, linhas, { valor_extra: "number" });
-  diga(!r.bloqueia, "não bloqueia", resumo(r));
+  const linhas = boas.map((linha) => ({ ...linha, "cf:valor_extra": "texto qualquer" }));
+  const analise = analisarLayout(cols, linhas, { valor_extra: "number" });
+  diga(!analise.bloqueia, "não bloqueia", resumo(analise));
   diga(
-    r.confira.some((c) => c.campo === "cf:valor_extra"),
+    analise.confira.some((aviso) => aviso.campo === "cf:valor_extra"),
     "coluna de usuário numérica com texto: Confira",
-    resumo(r),
+    resumo(analise),
   );
 }
 

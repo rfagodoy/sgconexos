@@ -82,20 +82,20 @@ async function limpar() {
     ...FAIXA,
   ]);
   await execute(`delete from conexos_excluidos where id_numerico between @p0 and @p1`, [...FAIXA]);
-  for (const t of ["elenco_items", "licenciamentos", "reexibicoes"])
+  for (const tabela of ["elenco_items", "licenciamentos", "reexibicoes"])
     await execute(
-      `delete from ${t} where produto_id in (select id from produtos where titulo like 'ZZE2E%')`,
+      `delete from ${tabela} where produto_id in (select id from produtos where titulo like 'ZZE2E%')`,
     );
   await execute(`delete from produtos where titulo like 'ZZE2E%'`);
   await execute(`delete from pessoas where nome like 'ZZE2E%'`);
   for (const { id } of cargas) {
-    for (const t of [
+    for (const tabela of [
       "conexos_import_linhas",
       "conexos_import_mapa",
       "conexos_import_pendencias",
       "conexos_import_alteracoes",
     ])
-      await execute(`delete from ${t} where import_id = @p0`, [id]);
+      await execute(`delete from ${tabela} where import_id = @p0`, [id]);
     await execute(`delete from conexos_audit where import_id = @p0`, [id]);
     await execute(`delete from conexos_import where id = @p0`, [id]);
   }
@@ -116,7 +116,7 @@ async function entrar(page: Page) {
     await page.fill("#password", SENHA);
     await page.getByRole("button", { name: "Entrar", exact: true }).click();
     await page.waitForTimeout(10_000);
-    if ((await page.context().cookies()).some((c) => c.name === "sg_sessao")) break;
+    if ((await page.context().cookies()).some((cookie) => cookie.name === "sg_sessao")) break;
     if (tentativa === 3) throw new Error("login falhou");
   }
   await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
@@ -129,7 +129,7 @@ async function main() {
   const page = await (
     await browser.newContext({ viewport: { width: 1366, height: 800 }, acceptDownloads: true })
   ).newPage();
-  page.on("pageerror", (e) => console.log("  [erro na página]", e.message));
+  page.on("pageerror", (erro) => console.log("  [erro na página]", erro.message));
   try {
     await entrar(page);
 
@@ -170,7 +170,7 @@ async function main() {
     // cartão flutuante: a etapa em curso é a linha em destaque da lista, com a
     // contagem "· 12.000 de 25.000" quando a etapa conta linhas.
     const cartao = page.locator('section[role="status"]');
-    const fim = (t: RegExp) => cartao.filter({ hasText: t }).count();
+    const fim = (texto: RegExp) => cartao.filter({ hasText: texto }).count();
     for (;;) {
       if (await fim(/Importação concluída/)) break;
       if (await fim(/Importação interrompida/)) break;
@@ -238,9 +238,9 @@ async function main() {
     const modulo = "/src/lib/conexos/import-actions.ts";
     // Importar `/src/...` pelo navegador só funciona no servidor de
     // desenvolvimento (Vite); no build de produção esta parte é pulada.
-    const emDev = await page.evaluate(async (m) => {
+    const emDev = await page.evaluate(async (caminhoModulo) => {
       try {
-        await import(/* @vite-ignore */ m);
+        await import(/* @vite-ignore */ caminhoModulo);
         return true;
       } catch {
         return false;
@@ -250,14 +250,14 @@ async function main() {
       console.log("  · pulado: só roda no servidor de desenvolvimento");
       return;
     }
-    const r = await page.evaluate(
-      async ([m, auditId]) => {
-        const { desfazerImportacao } = await import(/* @vite-ignore */ m);
+    const resultado = await page.evaluate(
+      async ([caminhoModulo, auditId]) => {
+        const { desfazerImportacao } = await import(/* @vite-ignore */ caminhoModulo);
         return desfazerImportacao({ data: { auditId } });
       },
       [modulo, audit?.id ?? ""] as const,
     );
-    diga(r.ok === true, "desfez", r.recusa ?? `${r.conexos} conexo(s)`);
+    diga(resultado.ok === true, "desfez", resultado.recusa ?? `${resultado.conexos} conexo(s)`);
     diga((await contarConexos()) === 0, "e os conexos saíram");
   } finally {
     await browser.close();
@@ -266,9 +266,9 @@ async function main() {
 
 try {
   await main();
-} catch (e) {
+} catch (erro) {
   falhas++;
-  console.error(e);
+  console.error(erro);
 } finally {
   await limpar();
   await (await getPool()).close();

@@ -32,8 +32,8 @@ export function PessoaSelect({
     [tipos],
   );
   const resolveLabel = React.useCallback(async (id: string) => {
-    const r = await pessoasByIds({ data: { ids: [id] } });
-    return r[0]?.label;
+    const resultado = await pessoasByIds({ data: { ids: [id] } });
+    return resultado[0]?.label;
   }, []);
   return (
     <AsyncSearchableSelect
@@ -56,8 +56,8 @@ export function ContratoSelect({
     [tipo],
   );
   const resolveLabel = React.useCallback(async (id: string) => {
-    const r = await contratosByIds({ data: { ids: [id] } });
-    return r[0]?.label;
+    const resultado = await contratosByIds({ data: { ids: [id] } });
+    return resultado[0]?.label;
   }, []);
   return (
     <AsyncSearchableSelect
@@ -77,8 +77,8 @@ export function ProdutoSelect(props: BaseProps) {
     [],
   );
   const resolveLabel = React.useCallback(async (id: string) => {
-    const r = await produtosByIds({ data: { ids: [id] } });
-    return r[0]?.label;
+    const resultado = await produtosByIds({ data: { ids: [id] } });
+    return resultado[0]?.label;
   }, []);
   return (
     <AsyncSearchableSelect

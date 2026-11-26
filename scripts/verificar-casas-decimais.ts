@@ -51,7 +51,7 @@ const diga = (passou: boolean, texto: string, detalhe = "") => {
 };
 
 /** Célula numérica → texto do staging → número, como a importação faz. */
-const idaEVolta = (n: number) => parseNumberBR(numeroDaPlanilhaParaTexto(n));
+const idaEVolta = (numero: number) => parseNumberBR(numeroDaPlanilhaParaTexto(numero));
 
 async function limpar() {
   await execute(`delete from conexos_import_linhas where import_id = @p0`, [IMPORT_ID]);
@@ -138,8 +138,8 @@ async function staging() {
     [IMPORT_ID],
   );
   const cel = (linha: number, campo: string) => {
-    const l = linhas.find((x) => x.linha === linha);
-    return l ? (JSON.parse(l.celulas) as Record<string, string>)[campo] : undefined;
+    const registro = linhas.find((item) => item.linha === linha);
+    return registro ? (JSON.parse(registro.celulas) as Record<string, string>)[campo] : undefined;
   };
   const num = (linha: number, campo: string) => parseNumberBR(cel(linha, campo) ?? "");
 
@@ -178,7 +178,7 @@ async function staging() {
     String(cab?.exemplo),
   );
   const pf = await verificarAntesDeAplicar(IMPORT_ID);
-  const aviso = pf.avisos.find((a) => a.includes("casas decimais"));
+  const aviso = pf.avisos.find((texto) => texto.includes("casas decimais"));
   diga(!!aviso, "a conferência mostra o aviso", pf.avisos.join(" | "));
   if (aviso) console.log(`    “${aviso}”`);
   diga(pf.bloqueios.length === 0, "e o aviso não bloqueia a importação", pf.bloqueios.join(" | "));
@@ -205,8 +205,8 @@ async function banco() {
         )
       )[0]?.v ?? null;
     const lerNorm = async (id: number) => {
-      const v = await ler(id);
-      return v == null ? v : decimalDoBanco(v);
+      const valor = await ler(id);
+      return valor == null ? valor : decimalDoBanco(valor);
     };
     const gravar = (id: number, valor: unknown) =>
       execute(`update zz_teste_decimal set ${atribuirDecimal("v", "@p1", valor)} where id = @p0`, [

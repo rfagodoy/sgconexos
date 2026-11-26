@@ -27,7 +27,7 @@ const diga = (ok: boolean, txt: string, det = "") => {
   console.log(`  ${ok ? "✓" : "✗"} ${txt}${ok ? "" : "  → " + det}`);
   if (!ok) falhas++;
 };
-const fmt = (n: number) => n.toLocaleString("pt-BR");
+const fmt = (numero: number) => numero.toLocaleString("pt-BR");
 
 async function semear() {
   const bcrypt = await import("bcryptjs");
@@ -69,7 +69,7 @@ async function entrar(page: Page) {
     await page.fill("#password", SENHA);
     await page.getByRole("button", { name: "Entrar", exact: true }).click();
     await page.waitForTimeout(10_000);
-    if ((await page.context().cookies()).some((c) => c.name === "sg_sessao")) return;
+    if ((await page.context().cookies()).some((cookie) => cookie.name === "sg_sessao")) return;
   }
   throw new Error("login falhou");
 }
@@ -81,7 +81,7 @@ async function main() {
   const page = await (
     await browser.newContext({ viewport: { width: 1366, height: 900 } })
   ).newPage();
-  page.on("pageerror", (e) => console.log("  [erro na página]", e.message));
+  page.on("pageerror", (erro) => console.log("  [erro na página]", erro.message));
   try {
     await entrar(page);
     await page.goto(`${BASE}/administracao`, { waitUntil: "load", timeout: 120_000 });
@@ -156,15 +156,15 @@ async function main() {
       );
       diga(Number(aud.n) === 1, "ficou registrado na Auditoria");
     }
-  } catch (e) {
+  } catch (erro) {
     const foto = process.env.FOTO_FALHA;
     if (foto) await page.screenshot({ path: foto, fullPage: true }).catch(() => {});
-    throw e;
+    throw erro;
   } finally {
     // Devolve o contador ao que era (o teste não decide por quem usa a base).
     if (antes.proximoDoContador !== null)
       await execute(`alter sequence conexos_id_seq restart with ${antes.proximoDoContador}`).catch(
-        (e) => console.log("  ! contador não devolvido", e),
+        (erro) => console.log("  ! contador não devolvido", erro),
       );
     await execute(`delete from conexos_audit where usuario = @p0 and tipo = 'NUMERACAO'`, [
       LOGIN,
@@ -177,7 +177,7 @@ async function main() {
   process.exit(falhas ? 1 : 0);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

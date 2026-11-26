@@ -125,7 +125,9 @@ const CAMPOS_MODA = [...CAMPOS_DE_PESSOA, "Nome"] as const;
 
 export async function chavesDePessoa(importId: string): Promise<PessoaChave[]> {
   const jsonDe = (prefixo: string) =>
-    CAMPOS_DE_PESSOA.map((s) => `JSON_VALUE(l.celulas, '$.${prefixo}${s}') as f_${s}`).join(",\n");
+    CAMPOS_DE_PESSOA.map(
+      (sufixo) => `JSON_VALUE(l.celulas, '$.${prefixo}${sufixo}') as f_${sufixo}`,
+    ).join(",\n");
 
   const linhas = await query<{
     chave: string;
@@ -143,7 +145,7 @@ export async function chavesDePessoa(importId: string): Promise<PessoaChave[]> {
     `set nocount on;
      drop table if exists #pc;
      select chave, prefixo, nome, linha * 2 + case prefixo when 'participante' then 0 else 1 end as ordem,
-            f_Nome, ${CAMPOS_DE_PESSOA.map((s) => `f_${s}`).join(", ")}
+            f_Nome, ${CAMPOS_DE_PESSOA.map((sufixo) => `f_${sufixo}`).join(", ")}
        into #pc
        from (
          select l.participante_chave as chave, 'participante' as prefixo,
@@ -165,7 +167,7 @@ export async function chavesDePessoa(importId: string): Promise<PessoaChave[]> {
      with longo as (
        select c.chave, c.ordem, v.campo, v.valor
          from #pc c
-        cross apply (values ${CAMPOS_MODA.map((s) => `('${s}', c.f_${s})`).join(", ")}) v(campo, valor)
+        cross apply (values ${CAMPOS_MODA.map((sufixo) => `('${sufixo}', c.f_${sufixo})`).join(", ")}) v(campo, valor)
      ),
      contagem as (
        -- Quantas linhas trazem cada valor: com a pessoa aparecendo com dados
@@ -194,7 +196,7 @@ export async function chavesDePessoa(importId: string): Promise<PessoaChave[]> {
        -- agrupamento: o agrupamento junta "Ana@x.com" e "ana@x.com" (a
        -- comparação ignora caixa), e a grafia que vale é a da primeira linha.
        select e.chave,
-              ${CAMPOS_MODA.map((s) => `max(case when e.campo = '${s}' then c.f_${s} end) as m_${s}`).join(",\n")}
+              ${CAMPOS_MODA.map((sufixo) => `max(case when e.campo = '${sufixo}' then c.f_${sufixo} end) as m_${sufixo}`).join(",\n")}
          from escolha e
          join #pc c on c.chave = e.chave and c.ordem = e.ordem
         where e.rn = 1
@@ -212,12 +214,12 @@ export async function chavesDePessoa(importId: string): Promise<PessoaChave[]> {
      existentes as (
        select v.chave, min(pe.id) as id
          from pessoas pe
-        cross apply (values ${CHAVES_PESSOA.map((c) => `(${c})`).join(", ")}) v(chave)
+        cross apply (values ${CHAVES_PESSOA.map((chave) => `(${chave})`).join(", ")}) v(chave)
         where v.chave is not null
         group by v.chave
      )
      select p.chave, p.prefixo, p.nome, p.participa, l.celulas, e.id as existente_id,
-            ${CAMPOS_MODA.map((s) => `m.m_${s}`).join(", ")}
+            ${CAMPOS_MODA.map((sufixo) => `m.m_${sufixo}`).join(", ")}
        from primeira p
        join modas m on m.chave = p.chave
        -- As células (o JSON da linha inteira) só entram aqui, na linha escolhida.
@@ -229,24 +231,24 @@ export async function chavesDePessoa(importId: string): Promise<PessoaChave[]> {
     [importId],
   );
 
-  return linhas.map((l) => {
-    const prefixo = l.prefixo as "participante" | "contratada";
-    const celulas = JSON.parse(l.celulas) as Record<string, string>;
+  return linhas.map((linha) => {
+    const prefixo = linha.prefixo as "participante" | "contratada";
+    const celulas = JSON.parse(linha.celulas) as Record<string, string>;
     // Cada campo do cadastro vem do valor PREENCHIDO (e, no documento,
     // diferente de "0") que aparece em mais linhas — não da primeira linha da
     // pessoa. Antes a primeira linha decidia tudo: se ela trazia CPF "0" e a
     // décima o CPF certo, ficava o "0".
     for (const suf of CAMPOS_DE_PESSOA) {
-      const v = l[`m_${suf}`];
-      if (typeof v === "string" && v.trim()) celulas[`${prefixo}${suf}`] = v;
+      const valor = linha[`m_${suf}`];
+      if (typeof valor === "string" && valor.trim()) celulas[`${prefixo}${suf}`] = valor;
     }
     return {
-      chave: l.chave,
-      existenteId: l.existente_id ?? undefined,
+      chave: linha.chave,
+      existenteId: linha.existente_id ?? undefined,
       celulas,
       prefixo,
-      participante: !!l.participa,
-      nome: (l.m_Nome as string | null) ?? l.nome ?? "",
+      participante: !!linha.participa,
+      nome: (linha.m_Nome as string | null) ?? linha.nome ?? "",
     };
   });
 }
@@ -281,10 +283,10 @@ export async function titulosDeProduto(
       where p.rn = 1`,
     [importId],
   );
-  return linhas.map((l) => ({
-    titulo: l.produto,
-    existenteId: l.existente_id ?? undefined,
-    celulas: JSON.parse(l.celulas) as Record<string, string>,
+  return linhas.map((linha) => ({
+    titulo: linha.produto,
+    existenteId: linha.existente_id ?? undefined,
+    celulas: JSON.parse(linha.celulas) as Record<string, string>,
   }));
 }
 
@@ -308,15 +310,15 @@ export async function valoresDistintosDeLookup(
     origemDespesa: "l.origem_despesa",
     produto: "l.produto",
   };
-  const fontes = campos.map((c) => {
-    if (PROMOVIDOS[c]) return PROMOVIDOS[c];
-    if (!/^[A-Za-z0-9_]+$/.test(c)) throw new Error(`Campo inválido para lookup: ${c}`);
-    return `JSON_VALUE(l.celulas, '$.${c}')`;
+  const fontes = campos.map((campo) => {
+    if (PROMOVIDOS[campo]) return PROMOVIDOS[campo];
+    if (!/^[A-Za-z0-9_]+$/.test(campo)) throw new Error(`Campo inválido para lookup: ${campo}`);
+    return `JSON_VALUE(l.celulas, '$.${campo}')`;
   });
   identificadorSql(tabela);
 
   const uniao = fontes
-    .map((f) => `select ${f} as v from conexos_import_linhas l where l.import_id = @p0`)
+    .map((fonte) => `select ${fonte} as v from conexos_import_linhas l where l.import_id = @p0`)
     .join(" union ");
 
   // 1.3.1: o nome casa também com hífen e travessão trocados ("Direção - Base
@@ -329,8 +331,8 @@ export async function valoresDistintosDeLookup(
   // junção. Na 1.3.1 ela era recalculada numa subconsulta por valor — valores ×
   // cadastro inteiro —, e com as partes de contrato contra `pessoas` a carga de
   // 168 mil linhas passou dos 5 minutos de limite no servidor do cliente.
-  const semTraco = (x: string) =>
-    `replace(replace(replace(lower(${x}), nchar(8211), N'-'), nchar(8212), N'-'), nchar(8208), N'-')`;
+  const semTraco = (texto: string) =>
+    `replace(replace(replace(lower(${texto}), nchar(8211), N'-'), nchar(8212), N'-'), nchar(8208), N'-')`;
   return (
     await query<{ valor: string; existente_id: string | null }>(
       `with vals as (${uniao}),
@@ -358,7 +360,7 @@ export async function valoresDistintosDeLookup(
          left join casados c on c.valor = d.valor and c.rn = 1`,
       [importId],
     )
-  ).map((r) => ({ valor: r.valor, existenteId: r.existente_id ?? undefined }));
+  ).map((linha) => ({ valor: linha.valor, existenteId: linha.existente_id ?? undefined }));
 }
 
 /**
@@ -382,9 +384,11 @@ export async function considerarPorFuncao(importId: string): Promise<Map<string,
      select funcao, considerar from v where rn = 1`,
     [importId],
   );
-  const m = new Map<string, string>();
-  for (const l of linhas) if (l.considerar) m.set(l.funcao.trim().toLowerCase(), l.considerar);
-  return m;
+  const considerarDaFuncao = new Map<string, string>();
+  for (const linha of linhas)
+    if (linha.considerar)
+      considerarDaFuncao.set(linha.funcao.trim().toLowerCase(), linha.considerar);
+  return considerarDaFuncao;
 }
 
 /** Campos do cadastro de pessoa lidos das células, por prefixo. */

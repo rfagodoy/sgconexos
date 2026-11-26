@@ -43,10 +43,10 @@ export function estaCifrado(valor: string | null | undefined): boolean {
  */
 export function proteger(valor: string): string {
   if (!valor || estaCifrado(valor)) return valor;
-  const k = chave();
-  if (!k) return valor;
+  const chaveAtual = chave();
+  if (!chaveAtual) return valor;
   const iv = randomBytes(12);
-  const cifra = createCipheriv("aes-256-gcm", k, iv);
+  const cifra = createCipheriv("aes-256-gcm", chaveAtual, iv);
   const corpo = Buffer.concat([cifra.update(valor, "utf8"), cifra.final()]);
   return PREFIXO + Buffer.concat([iv, cifra.getAuthTag(), corpo]).toString("base64");
 }
@@ -61,8 +61,8 @@ export function revelar(
 ): string {
   if (!valor) return "";
   if (!estaCifrado(valor)) return valor;
-  const k = chave();
-  if (!k) {
+  const chaveAtual = chave();
+  if (!chaveAtual) {
     aoFalhar?.("não há SG_CHAVE_SEGREDOS no .env deste servidor");
     return "";
   }
@@ -70,7 +70,7 @@ export function revelar(
     const bruto = Buffer.from(valor.slice(PREFIXO.length), "base64");
     // Etiqueta de 16 bytes, fixada (1.4.28): sem `authTagLength`, uma etiqueta
     // truncada seria aceita.
-    const decifra = createDecipheriv("aes-256-gcm", k, bruto.subarray(0, 12), {
+    const decifra = createDecipheriv("aes-256-gcm", chaveAtual, bruto.subarray(0, 12), {
       authTagLength: 16,
     });
     decifra.setAuthTag(bruto.subarray(12, 28));
@@ -119,11 +119,11 @@ export function cifrarSegredosGravados(): void {
       `select id, [key] as chave, value from user_preferences
         where user_id = N'system' and [key] in (N'sso', N'smtp')`,
     );
-    for (const l of linhas) {
-      const campo = l.chave === "sso" ? "clientSecret" : "pass";
+    for (const linha of linhas) {
+      const campo = linha.chave === "sso" ? "clientSecret" : "pass";
       let cfg: Record<string, unknown>;
       try {
-        cfg = JSON.parse(l.value) as Record<string, unknown>;
+        cfg = JSON.parse(linha.value) as Record<string, unknown>;
       } catch {
         continue;
       }
@@ -132,14 +132,14 @@ export function cifrarSegredosGravados(): void {
       cfg[campo] = proteger(atual);
       // Só troca se ninguém gravou nesse meio-tempo.
       await execute(`update user_preferences set value = @p1 where id = @p0 and value = @p2`, [
-        l.id,
+        linha.id,
         JSON.stringify(cfg),
-        l.value,
+        linha.value,
       ]);
-      registrar("info", "segredos.cifrado", { qual: l.chave });
+      registrar("info", "segredos.cifrado", { qual: linha.chave });
     }
-  })().catch(async (e) => {
+  })().catch(async (erro) => {
     const { registrarAviso } = await import("@/lib/log");
-    registrarAviso("segredos.cifragem_falhou", e);
+    registrarAviso("segredos.cifragem_falhou", erro);
   });
 }

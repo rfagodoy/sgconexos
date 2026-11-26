@@ -27,7 +27,7 @@ const diga = (passou: boolean, texto: string, detalhe = "") => {
 
 /** A MESMA aquisição de `enviarPlanilhaImportacao` e do CLI. */
 async function tomar(id: string, quem: string, minutos = TRAVA_MINUTOS): Promise<boolean> {
-  const n = await execute(
+  const inseridas = await execute(
     `insert into conexos_import (id, arquivo_nome, status, usuario, usuario_nome, trava_ate)
      select @p0, 'teste.xlsx', 'LENDO', @p1, @p1,
             dateadd(minute, ${minutos}, sysdatetimeoffset())
@@ -36,7 +36,7 @@ async function tomar(id: string, quem: string, minutos = TRAVA_MINUTOS): Promise
              where trava_ate is not null and trava_ate > sysdatetimeoffset())`,
     [id, quem],
   );
-  return n > 0;
+  return inseridas > 0;
 }
 
 const quemTrava = async () =>
@@ -67,8 +67,8 @@ console.log("TRAVA DE IMPORTAÇÃO\n");
 {
   const ids = Array.from({ length: 8 }, (_, i) => `${PREFIXO}corrida-${i}`);
   // Sem await no meio: as oito saem juntas.
-  const r = await Promise.all(ids.map((id, i) => tomar(id, `Usuário ${i}`)));
-  const ganhadores = r.filter(Boolean).length;
+  const resultados = await Promise.all(ids.map((id, i) => tomar(id, `Usuário ${i}`)));
+  const ganhadores = resultados.filter(Boolean).length;
   diga(ganhadores === 1, `8 envios simultâneos, 1 vencedor`, `${ganhadores} passaram`);
 
   const linhas = await query<{ n: number }>(
@@ -231,11 +231,11 @@ console.log("TRAVA DE IMPORTAÇÃO\n");
   // Prazo vencido e sistema livre: a dona retoma e a trava volta a valer.
   await limpar();
   await pronta(`${PREFIXO}vencida2`, "Ana", -1);
-  const n = await execute(SQL_RETOMAR_TRAVA, [`${PREFIXO}vencida2`, "Ana"]);
+  const retomadas = await execute(SQL_RETOMAR_TRAVA, [`${PREFIXO}vencida2`, "Ana"]);
   diga(
-    n === 1 && (await quemTrava())?.id === `${PREFIXO}vencida2`,
+    retomadas === 1 && (await quemTrava())?.id === `${PREFIXO}vencida2`,
     "retoma depois do prazo, se o sistema está livre",
-    `${n}`,
+    `${retomadas}`,
   );
 
   // Prazo vencido e OUTRA pessoa já tomou o sistema: não pode retomar.

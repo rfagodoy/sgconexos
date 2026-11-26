@@ -32,13 +32,16 @@ const diga = (ok: boolean, txt: string, det = "") => {
 
 /** Um CPF válido (os dois dígitos verificadores calculados). */
 function cpfValido(): string {
-  const n = Array.from({ length: 9 }, (_, i) => (i * 7 + 3) % 10);
-  for (const k of [9, 10]) {
-    const s = n.reduce((a, d, i) => a + d * (k + 1 - i), 0);
-    n.push(((s * 10) % 11) % 10);
+  const digitos = Array.from({ length: 9 }, (_, i) => (i * 7 + 3) % 10);
+  for (const tamanho of [9, 10]) {
+    const soma = digitos.reduce(
+      (acumulado, digito, i) => acumulado + digito * (tamanho + 1 - i),
+      0,
+    );
+    digitos.push(((soma * 10) % 11) % 10);
   }
-  const t = n.join("");
-  return `${t.slice(0, 3)}.${t.slice(3, 6)}.${t.slice(6, 9)}-${t.slice(9)}`;
+  const cpf = digitos.join("");
+  return `${cpf.slice(0, 3)}.${cpf.slice(3, 6)}.${cpf.slice(6, 9)}-${cpf.slice(9)}`;
 }
 
 async function limpar() {
@@ -72,7 +75,10 @@ async function main() {
       JSON.stringify({
         filters: {},
         visibleCols: Object.fromEntries(
-          Object.keys(CONEXO_COLUMNS).map((k) => [k, k === "id" || k === "participante"]),
+          Object.keys(CONEXO_COLUMNS).map((coluna) => [
+            coluna,
+            coluna === "id" || coluna === "participante",
+          ]),
         ),
       }),
       LOGIN,
@@ -96,22 +102,22 @@ async function main() {
     await browser.newContext({ viewport: { width: 1500, height: 850 } })
   ).newPage();
   try {
-    page.on("pageerror", (e) => console.log("  [erro na página]", e.message));
-    for (let t = 1; t <= 3; t++) {
+    page.on("pageerror", (erro) => console.log("  [erro na página]", erro.message));
+    for (let tentativa = 1; tentativa <= 3; tentativa++) {
       await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 120_000 });
-      await page.waitForTimeout(t === 1 ? 8000 : 4000);
+      await page.waitForTimeout(tentativa === 1 ? 8000 : 4000);
       await page.fill("#username", LOGIN, { timeout: 60_000 });
       await page.fill("#password", SENHA);
       await page.getByRole("button", { name: "Entrar", exact: true }).click();
       await page.waitForTimeout(8000);
-      if ((await page.context().cookies()).some((c) => c.name === "sg_sessao")) break;
-      if (t === 3) throw new Error("login falhou");
+      if ((await page.context().cookies()).some((cookie) => cookie.name === "sg_sessao")) break;
+      if (tentativa === 3) throw new Error("login falhou");
     }
     await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
     const cel = page.locator('td[data-cel-linha="0"][data-cel-col="participante"]');
-    await cel.waitFor({ timeout: 240_000 }).catch(async (e) => {
+    await cel.waitFor({ timeout: 240_000 }).catch(async (erro) => {
       await foto(page, "participante-sem-grade");
-      throw e;
+      throw erro;
     });
     await page.waitForTimeout(3000);
 
@@ -131,7 +137,7 @@ async function main() {
     await lista.waitFor({ timeout: 10_000 });
     const opcoes = await lista.getByRole("option").allInnerTexts();
     diga(
-      opcoes.some((o) => o === comAcento.nome),
+      opcoes.some((opcao) => opcao === comAcento.nome),
       `"${busca}" acha "${comAcento.nome}"`,
       opcoes.slice(0, 5).join(" | "),
     );
@@ -193,7 +199,7 @@ async function main() {
   process.exit(falhas ? 1 : 0);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

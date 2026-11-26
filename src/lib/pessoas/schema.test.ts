@@ -17,31 +17,31 @@ const BASE = {
   status: "ATIVO",
 };
 
-const camposComErro = (r: ReturnType<typeof pessoaSchema.safeParse>) =>
-  r.success ? [] : r.error.issues.map((i) => i.path[0]);
+const camposComErro = (resultado: ReturnType<typeof pessoaSchema.safeParse>) =>
+  resultado.success ? [] : resultado.error.issues.map((i) => i.path[0]);
 
 describe("pessoaSchema", () => {
   it("sem opção, Código SAP e E-mail são obrigatórios", () => {
-    const r = pessoaSchema.safeParse(BASE);
-    expect(camposComErro(r)).toEqual(expect.arrayContaining(["codigoSap", "email"]));
+    const resultado = pessoaSchema.safeParse(BASE);
+    expect(camposComErro(resultado)).toEqual(expect.arrayContaining(["codigoSap", "email"]));
   });
 
   it("com as opções, os dois podem ficar vazios", () => {
-    const r = criarPessoaSchema({ codigoSap: true, email: true }).safeParse(BASE);
-    expect(r.success).toBe(true);
+    const resultado = criarPessoaSchema({ codigoSap: true, email: true }).safeParse(BASE);
+    expect(resultado.success).toBe(true);
   });
 
   it("cada campo tem a própria opção", () => {
-    const r = criarPessoaSchema({ codigoSap: true }).safeParse(BASE);
-    expect(camposComErro(r)).toEqual(["email"]);
+    const resultado = criarPessoaSchema({ codigoSap: true }).safeParse(BASE);
+    expect(camposComErro(resultado)).toEqual(["email"]);
   });
 
   it("opcional preenchido ainda passa pela validação", () => {
-    const r = criarPessoaSchema({ codigoSap: true, email: true }).safeParse({
+    const resultado = criarPessoaSchema({ codigoSap: true, email: true }).safeParse({
       ...BASE,
       codigoSap: "12A",
       email: "sem-arroba",
     });
-    expect(camposComErro(r)).toEqual(expect.arrayContaining(["codigoSap", "email"]));
+    expect(camposComErro(resultado)).toEqual(expect.arrayContaining(["codigoSap", "email"]));
   });
 });

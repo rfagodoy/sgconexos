@@ -69,8 +69,8 @@ export function ImportacaoTab() {
       await liberarImportacao({ data: { importId: estado.importId } });
       toast.success("Importação liberada. O botão de importar volta para todos os usuários.");
       await reload();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Não foi possível liberar.");
+    } catch (erro) {
+      toast.error(erro instanceof Error ? erro.message : "Não foi possível liberar.");
     } finally {
       setLiberando(false);
       setConfirmando(false);

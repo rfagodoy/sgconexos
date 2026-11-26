@@ -20,9 +20,9 @@ const TABELAS = [
 
 async function main() {
   console.log("=== VOLUME POR TABELA ===");
-  for (const t of TABELAS) {
-    const [r] = await query<{ n: number }>(`select count(*) as n from ${t}`);
-    console.log(`  ${t.padEnd(24)} ${r.n.toLocaleString("pt-BR").padStart(12)}`);
+  for (const tabela of TABELAS) {
+    const [contagem] = await query<{ n: number }>(`select count(*) as n from ${tabela}`);
+    console.log(`  ${tabela.padEnd(24)} ${contagem.n.toLocaleString("pt-BR").padStart(12)}`);
   }
 
   console.log("\n=== CARGAS ===");
@@ -35,19 +35,21 @@ async function main() {
   );
 
   console.log("\n=== SEQUENCE ===");
-  const [s] = await query<{ atual: number | string | null }>(
+  const [sequencia] = await query<{ atual: number | string | null }>(
     `select convert(bigint, current_value) as atual from sys.sequences where name = 'conexos_id_seq'`,
   );
-  const [m] = await query<{ maior: number | string | null; menor: number | string | null }>(
+  const [limites] = await query<{ maior: number | string | null; menor: number | string | null }>(
     `select max(try_convert(bigint, id)) as maior, min(try_convert(bigint, id)) as menor from conexos`,
   );
-  console.log(`  sequence: ${s.atual}   ids em conexos: ${m.menor} .. ${m.maior}`);
+  console.log(
+    `  sequence: ${sequencia.atual}   ids em conexos: ${limites.menor} .. ${limites.maior}`,
+  );
 
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
   process.exit(0);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

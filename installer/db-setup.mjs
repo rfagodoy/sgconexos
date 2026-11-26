@@ -50,14 +50,14 @@ function carregarEnv() {
   for (const cand of [join(aqui, ".env"), join(aqui, "..", ".env")]) {
     if (!existsSync(cand)) continue;
     for (const linha of readFileSync(cand, "utf8").split("\n")) {
-      const t = linha.trim();
-      if (!t || t.startsWith("#")) continue;
-      const i = t.indexOf("=");
+      const conteudo = linha.trim();
+      if (!conteudo || conteudo.startsWith("#")) continue;
+      const i = conteudo.indexOf("=");
       if (i === -1) continue;
-      const k = t.slice(0, i).trim();
-      let v = t.slice(i + 1).trim();
-      if (v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1);
-      if (!(k in process.env)) process.env[k] = v;
+      const chave = conteudo.slice(0, i).trim();
+      let valor = conteudo.slice(i + 1).trim();
+      if (valor.startsWith('"') && valor.endsWith('"')) valor = valor.slice(1, -1);
+      if (!(chave in process.env)) process.env[chave] = valor;
     }
     break;
   }
@@ -78,12 +78,12 @@ function carregarCredenciaisDeSetup() {
   if (!existsSync(arq))
     throw new Error(`arquivo de credenciais de instalação não encontrado: ${arq}`);
   for (const linha of readFileSync(arq, "utf8").split("\n")) {
-    const t = linha.replace(/\r$/, "");
-    const i = t.indexOf("=");
+    const conteudo = linha.replace(/\r$/, "");
+    const i = conteudo.indexOf("=");
     if (i === -1) continue;
-    const k = t.slice(0, i).trim();
-    if (k === "SQLSERVER_USER") process.env.SQLSERVER_USER = t.slice(i + 1).trim();
-    if (k === "SQLSERVER_PASSWORD") process.env.SQLSERVER_PASSWORD = t.slice(i + 1);
+    const chave = conteudo.slice(0, i).trim();
+    if (chave === "SQLSERVER_USER") process.env.SQLSERVER_USER = conteudo.slice(i + 1).trim();
+    if (chave === "SQLSERVER_PASSWORD") process.env.SQLSERVER_PASSWORD = conteudo.slice(i + 1);
   }
   if (!process.env.SQLSERVER_USER || !process.env.SQLSERVER_PASSWORD)
     throw new Error("o arquivo de credenciais de instalação está incompleto.");
@@ -124,8 +124,10 @@ function garantirChaveDosSegredos(arquivoEnv = join(aqui, ".env")) {
     );
     process.env.SG_CHAVE_SEGREDOS = chave;
     return "gerada";
-  } catch (e) {
-    console.log(`· chave dos segredos NAO gerada (${e?.message || e}); o sistema segue sem cifrar`);
+  } catch (erro) {
+    console.log(
+      `· chave dos segredos NAO gerada (${erro?.message || erro}); o sistema segue sem cifrar`,
+    );
     return "falhou";
   }
 }
@@ -251,10 +253,10 @@ async function main() {
       // Diretorio padrao de backup da instancia. `InstanceDefaultBackupPath`
       // existe do SQL Server 2012 em diante; sem ele, o BACKUP sem caminho
       // resolveria para o diretorio padrao de qualquer forma.
-      const r = await pool
+      const resultado = await pool
         .request()
         .query(`select cast(serverproperty('InstanceDefaultBackupPath') as nvarchar(4000)) as p`);
-      const destino = (r.recordset[0].p || "") + arquivo;
+      const destino = (resultado.recordset[0].p || "") + arquivo;
 
       console.log(`· gerando backup: ${destino}`);
       await pool
@@ -264,13 +266,13 @@ async function main() {
             `with init, compression, name = N'SGConexos antes da versao ${versao}'`,
         );
       console.log(`✓ backup gerado em ${destino}`);
-    } catch (e) {
+    } catch (erro) {
       console.error("");
       console.error("=== NAO FOI POSSIVEL GERAR O BACKUP ===");
       console.error(
         `As ${pendentes.length} atualizacao(oes) pendente(s) do banco NAO foram aplicadas.`,
       );
-      console.error(`Motivo: ${e?.message || e}`);
+      console.error(`Motivo: ${erro?.message || erro}`);
       console.error("");
       console.error(
         `Causas comuns: o login "${process.env.SQLSERVER_USER}" nao tem a permissao ` +
@@ -289,22 +291,24 @@ async function main() {
         aplicado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_schema_migrations_data DEFAULT SYSDATETIMEOFFSET()
       );`);
   const aplicadas = new Set(
-    (await pool.request().query(`select nome from schema_migrations`)).recordset.map((r) => r.nome),
+    (await pool.request().query(`select nome from schema_migrations`)).recordset.map(
+      (linha) => linha.nome,
+    ),
   );
   const migDir = join(dir, "migrations");
   const arquivos = existsSync(migDir)
     ? readdirSync(migDir)
-        .filter((f) => f.endsWith(".sql"))
+        .filter((arquivo) => arquivo.endsWith(".sql"))
         .sort()
     : [];
-  const pendentes = arquivos.filter((f) => !aplicadas.has(f));
+  const pendentes = arquivos.filter((arquivo) => !aplicadas.has(arquivo));
 
   // Banco MAIS NOVO que este pacote (1.4.22): há migration aplicada que este
   // instalador não conhece. Acontece ao voltar para a versão anterior depois
   // de uma atualização, ou ao restaurar o backup de um ambiente mais novo. O
   // sistema pode pedir ao banco algo que mudou de forma; por isso o aviso, e
   // não uma recusa — voltar à versão anterior é um caminho previsto.
-  const desconhecidas = [...aplicadas].filter((n) => !arquivos.includes(n)).sort();
+  const desconhecidas = [...aplicadas].filter((nome) => !arquivos.includes(nome)).sort();
   if (arquivos.length && desconhecidas.length) {
     console.log("");
     console.log("=== AVISO: O BANCO ESTA NUMA VERSAO MAIS NOVA QUE ESTE INSTALADOR ===");
@@ -324,7 +328,7 @@ async function main() {
     const texto = readFileSync(join(migDir, nome), "utf8");
     const lotes = texto
       .split(/^\s*GO\s*$/gim)
-      .map((s) => s.trim())
+      .map((trecho) => trecho.trim())
       .filter(Boolean);
     // Cada migration inteira numa TRANSACAO (1.4.22): se um lote falha, nada
     // dela fica no banco, e a proxima tentativa recomeca do mesmo ponto. Antes,
@@ -352,7 +356,7 @@ async function main() {
         await pedido().batch("set xact_abort off");
         await tx.commit();
       }
-    } catch (e) {
+    } catch (erro) {
       if (tx) {
         try {
           await tx.rollback();
@@ -367,7 +371,7 @@ async function main() {
           `✗ migration ${nome} falhou (roda fora de transacao: pode ter ficado pela metade).`,
         );
       }
-      throw e;
+      throw erro;
     }
     console.log(`✓ migration ${nome}`);
     aplicou++;
@@ -381,11 +385,11 @@ async function main() {
   if (existsSync(seedConfig)) {
     const lotes = readFileSync(seedConfig, "utf8")
       .split(/^\s*GO\s*$/gim)
-      .map((s) => s.trim())
+      .map((trecho) => trecho.trim())
       .filter(Boolean);
     for (const lote of lotes) await pool.request().batch(lote);
-    const n = await pool.request().query(`select count(*) as n from funcoes`);
-    console.log(`✓ cadastros básicos aplicados (${n.recordset[0].n} funções)`);
+    const contagem = await pool.request().query(`select count(*) as n from funcoes`);
+    console.log(`✓ cadastros básicos aplicados (${contagem.recordset[0].n} funções)`);
   } else {
     console.log("· seed-config.sql ausente — cadastros NÃO foram populados");
   }
@@ -425,9 +429,10 @@ function gerarSenha(tamanho = 40) {
   const grupos = ["ABCDEFGHJKLMNPQRSTUVWXYZ", "abcdefghijkmnopqrstuvwxyz", "23456789", "-_.!*+@%"];
   const todos = grupos.join("");
   for (;;) {
-    let s = "";
-    for (let i = 0; i < tamanho; i++) s += todos[randomInt(todos.length)];
-    if (grupos.every((g) => [...s].some((c) => g.includes(c)))) return s;
+    let candidata = "";
+    for (let i = 0; i < tamanho; i++) candidata += todos[randomInt(todos.length)];
+    if (grupos.every((grupo) => [...candidata].some((caractere) => grupo.includes(caractere))))
+      return candidata;
   }
 }
 
@@ -443,7 +448,7 @@ function gravarCredenciaisNoEnv(usuario, senha, arquivoEnv = join(aqui, ".env"))
   const linhas = atual.split(/\r?\n/);
   const trocar = (chave, valor) => {
     const re = new RegExp(`^\\s*${chave}\\s*=`);
-    const i = linhas.findIndex((l) => re.test(l));
+    const i = linhas.findIndex((linha) => re.test(linha));
     if (i >= 0) {
       linhas[i] = `${chave}=${valor}`;
       return true;
@@ -464,10 +469,10 @@ function gravarCredenciaisNoEnv(usuario, senha, arquivoEnv = join(aqui, ".env"))
 
 async function ehSysadmin(pool) {
   try {
-    const r = await pool
+    const resultado = await pool
       .request()
       .query(`select cast(isnull(is_srvrolemember('sysadmin'), 0) as int) as sa`);
-    return r.recordset[0].sa === 1;
+    return resultado.recordset[0].sa === 1;
   } catch {
     return false;
   }
@@ -523,16 +528,16 @@ async function loginDedicado(pool, dbName, login, modoSetup) {
   }
 
   try {
-    const p = (
+    const permissoes = (
       await pool.request().query(
         `select cast(isnull(has_perms_by_name(null, null, 'ALTER ANY LOGIN'), 0) as int) as logins,
                 cast(isnull(is_rolemember('db_owner'), 0) as int) as dono,
                 cast(isnull(is_srvrolemember('sysadmin'), 0) as int) as sa`,
       )
     ).recordset[0];
-    if (p.logins !== 1)
+    if (permissoes.logins !== 1)
       return desistir(`o login "${usuarioSetup}" não tem permissão de criar logins no SQL Server.`);
-    if (p.dono !== 1 && p.sa !== 1)
+    if (permissoes.dono !== 1 && permissoes.sa !== 1)
       return desistir(`o login "${usuarioSetup}" não é db_owner do banco "${dbName}".`);
 
     const existente = (
@@ -595,9 +600,9 @@ async function loginDedicado(pool, dbName, login, modoSetup) {
     cfg.user = login;
     cfg.password = senha;
     const teste = await new sql.ConnectionPool(cfg).connect();
-    let r;
+    let resultado;
     try {
-      r = (
+      resultado = (
         await teste.request().query(
           `select cast(isnull(is_rolemember('db_owner'), 0) as int) as dono,
                     cast(isnull(is_srvrolemember('sysadmin'), 0) as int) as sa`,
@@ -606,13 +611,14 @@ async function loginDedicado(pool, dbName, login, modoSetup) {
     } finally {
       await teste.close();
     }
-    if (r.dono !== 1) return desistir(`o login foi criado, mas não ficou db_owner de "${dbName}".`);
+    if (resultado.dono !== 1)
+      return desistir(`o login foi criado, mas não ficou db_owner de "${dbName}".`);
 
     gravarCredenciaisNoEnv(login, senha);
     console.log(
       `✓ o sistema passa a usar o login dedicado "${login}" (db_owner só de "${dbName}")`,
     );
-    if (r.sa === 1) {
+    if (resultado.sa === 1) {
       console.warn("");
       console.warn("=== AVISO: LOGIN SYSADMIN ===");
       console.warn(
@@ -622,8 +628,8 @@ async function loginDedicado(pool, dbName, login, modoSetup) {
       console.warn("=== fim ===");
     }
     return 0;
-  } catch (e) {
-    return desistir(e?.message || String(e));
+  } catch (erro) {
+    return desistir(erro?.message || String(erro));
   }
 }
 
@@ -642,32 +648,32 @@ async function loginDedicado(pool, dbName, login, modoSetup) {
  */
 async function situacaoDoLog(pool, dbName) {
   try {
-    const r = await pool
+    const resultado = await pool
       .request()
       .input("db", sql.NVarChar, dbName)
       .query(
         `select recovery_model_desc as modo, log_reuse_wait_desc as espera
          from sys.databases where name = @db`,
       );
-    const { modo, espera } = r.recordset[0] ?? {};
+    const { modo, espera } = resultado.recordset[0] ?? {};
     if (modo !== "FULL" && modo !== "BULK_LOGGED") return null;
     let ultimo = null;
     try {
-      const b = await pool
+      const ultimoBackup = await pool
         .request()
         .input("db", sql.NVarChar, dbName)
         .query(
           `select max(backup_finish_date) as ultimo from msdb.dbo.backupset
           where database_name = @db and type = 'L'`,
         );
-      ultimo = b.recordset[0]?.ultimo ?? null;
+      ultimo = ultimoBackup.recordset[0]?.ultimo ?? null;
     } catch {
       // sem acesso ao msdb: decide só pelo modo
     }
     if (ultimo && Date.now() - new Date(ultimo).getTime() < 24 * 3600 * 1000) return null;
     return { modo, espera, ultimo };
-  } catch (e) {
-    console.warn(`· não foi possível conferir o modo de recuperação: ${e?.message || e}`);
+  } catch (erro) {
+    console.warn(`· não foi possível conferir o modo de recuperação: ${erro?.message || erro}`);
     return null;
   }
 }
@@ -709,11 +715,11 @@ async function passarParaSimple(pool, dbName) {
     await pool.request().batch(`ALTER DATABASE CURRENT SET RECOVERY SIMPLE`);
     await pool.request().batch(`CHECKPOINT`);
     console.log(`✓ banco "${dbName}" passou para o modo de recuperação SIMPLE`);
-  } catch (e) {
+  } catch (erro) {
     console.warn("");
     console.warn("=== AVISO: LOG DE TRANSACOES ===");
     console.warn(
-      `Não foi possível passar o banco "${dbName}" para o modo SIMPLE: ${e?.message || e}. ` +
+      `Não foi possível passar o banco "${dbName}" para o modo SIMPLE: ${erro?.message || erro}. ` +
         "Peça ao administrador do SQL Server para fazer isso (veja o manual, " +
         '"Backup do log de transações").',
     );
@@ -724,21 +730,21 @@ async function passarParaSimple(pool, dbName) {
   // se não reduzir (parte ativa no fim do arquivo), o espaço já está livre
   // DENTRO do log, que é o que destrava as gravações.
   try {
-    const f = await pool
+    const arquivosDeLog = await pool
       .request()
       .query(`select file_id as id, size / 128 as mb from sys.database_files where type = 1`);
-    for (const { id, mb } of f.recordset) {
+    for (const { id, mb } of arquivosDeLog.recordset) {
       if (mb <= 1024) continue;
       // `file_id` é inteiro vindo do próprio banco: entra direto no comando.
       await pool.request().batch(`DBCC SHRINKFILE (${Number(id)}, 1024) WITH NO_INFOMSGS`);
-      const d = await pool
+      const depoisDeReduzir = await pool
         .request()
         .query(`select size / 128 as mb from sys.database_files where file_id = ${Number(id)}`);
-      console.log(`✓ log reduzido de ${mb} MB para ${d.recordset[0]?.mb} MB`);
+      console.log(`✓ log reduzido de ${mb} MB para ${depoisDeReduzir.recordset[0]?.mb} MB`);
     }
-  } catch (e) {
+  } catch (erro) {
     console.warn(
-      `· o log não foi reduzido (${e?.message || e}); o espaço dentro dele já está livre`,
+      `· o log não foi reduzido (${erro?.message || erro}); o espaço dentro dele já está livre`,
     );
   }
   return true;
@@ -755,8 +761,8 @@ async function credenciaisValidas() {
   try {
     const cfg = conexao(undefined);
     delete cfg.database;
-    const p = await new sql.ConnectionPool(cfg).connect();
-    await p.close();
+    const conexaoTeste = await new sql.ConnectionPool(cfg).connect();
+    await conexaoTeste.close();
     return true;
   } catch {
     return false;
@@ -768,9 +774,9 @@ async function credenciaisValidas() {
  * instalador aberto: o setup.exe mostra as últimas linhas desta saída numa
  * caixa de mensagem, e "ELOGIN" sozinho não diz a ninguém o que fazer.
  */
-async function diagnostico(e) {
-  const cod = e?.code || e?.originalError?.code || "";
-  const txt = `${e?.message || ""} ${e?.originalError?.message || ""}`;
+async function diagnostico(erro) {
+  const cod = erro?.code || erro?.originalError?.code || "";
+  const txt = `${erro?.message || ""} ${erro?.originalError?.message || ""}`;
   const banco = process.env.SQLSERVER_DATABASE;
   const alvo = `${process.env.SQLSERVER_HOST || "localhost"}${
     process.env.SQLSERVER_INSTANCE
@@ -807,15 +813,15 @@ async function diagnostico(e) {
   return "";
 }
 
-main().catch(async (e) => {
+main().catch(async (erro) => {
   let dica = "";
   try {
-    dica = await diagnostico(e);
+    dica = await diagnostico(erro);
   } catch {
     /* o diagnóstico é um extra; nunca pode esconder o erro original */
   }
   console.error("\n=== A configuração do banco FALHOU ===");
   if (dica) console.error(dica);
-  console.error(`\nDetalhe técnico: ${e?.message || e}`);
+  console.error(`\nDetalhe técnico: ${erro?.message || erro}`);
   process.exit(1);
 });

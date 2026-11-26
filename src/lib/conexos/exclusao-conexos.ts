@@ -23,9 +23,9 @@ export type MotivoExclusaoDesfazivel = "EXCLUSAO" | "INCLUSAO_DESFEITA";
 
 const LOTE = 500;
 
-function fatias<T>(arr: T[], n: number): T[][] {
+function fatias<T>(arr: T[], tamanho: number): T[][] {
   const out: T[][] = [];
-  for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n));
+  for (let i = 0; i < arr.length; i += tamanho) out.push(arr.slice(i, i + tamanho));
   return out;
 }
 
@@ -65,7 +65,7 @@ export async function excluirComCopia(
         `delete from conexos output deleted.id where id in (${ph})`,
         bag.params,
       );
-      excluidos.push(...apagados.map((r) => r.id));
+      excluidos.push(...apagados.map((linha) => linha.id));
     }
   });
   return { lote, excluidos };
@@ -94,21 +94,23 @@ async function colunasDeConexos(): Promise<ColunaSys[]> {
   );
 }
 
-function tipoSql(c: ColunaSys): string {
-  const t = c.tipo.toLowerCase();
-  if (t === "nvarchar" || t === "nchar") {
-    return `${t}(${c.max_length === -1 ? "max" : c.max_length / 2})`;
+function tipoSql(coluna: ColunaSys): string {
+  const tipo = coluna.tipo.toLowerCase();
+  if (tipo === "nvarchar" || tipo === "nchar") {
+    return `${tipo}(${coluna.max_length === -1 ? "max" : coluna.max_length / 2})`;
   }
-  if (t === "varchar" || t === "char" || t === "varbinary") {
-    return `${t}(${c.max_length === -1 ? "max" : c.max_length})`;
+  if (tipo === "varchar" || tipo === "char" || tipo === "varbinary") {
+    return `${tipo}(${coluna.max_length === -1 ? "max" : coluna.max_length})`;
   }
-  if (t === "decimal" || t === "numeric") return `${t}(${c.precision}, ${c.scale})`;
-  if (t === "datetimeoffset" || t === "datetime2" || t === "time") return `${t}(${c.scale})`;
-  return t;
+  if (tipo === "decimal" || tipo === "numeric")
+    return `${tipo}(${coluna.precision}, ${coluna.scale})`;
+  if (tipo === "datetimeoffset" || tipo === "datetime2" || tipo === "time")
+    return `${tipo}(${coluna.scale})`;
+  return tipo;
 }
 
 /** Nome de coluna vindo de `sys.columns`, entre colchetes. */
-const col = (n: string) => `[${n.replace(/]/g, "]]")}]`;
+const col = (nome: string) => `[${nome.replace(/]/g, "]]")}]`;
 
 /**
  * Põe de volta os conexos de um lote. Os que já existem de novo (o número foi
@@ -119,9 +121,12 @@ export async function restaurarLote(
   lote: string,
 ): Promise<{ restaurados: string[]; jaExistiam: string[] }> {
   const colunas = await colunasDeConexos();
-  const lista = colunas.map((c) => col(c.name)).join(", ");
+  const lista = colunas.map((coluna) => col(coluna.name)).join(", ");
   const comTipos = colunas
-    .map((c) => `${col(c.name)} ${tipoSql(c)} '$."${c.name.replace(/"/g, '\\"')}"'`)
+    .map(
+      (coluna) =>
+        `${col(coluna.name)} ${tipoSql(coluna)} '$."${coluna.name.replace(/"/g, '\\"')}"'`,
+    )
     .join(",\n         ");
   return withTransaction(async (tx) => {
     const noLote = await tx.query<{ id: string; existe: number }>(
@@ -130,15 +135,15 @@ export async function restaurarLote(
         where e.lote = @p0 and e.dados is not null`,
       [lote],
     );
-    const jaExistiam = noLote.filter((r) => r.existe).map((r) => r.id);
-    const restaurados = noLote.filter((r) => !r.existe).map((r) => r.id);
+    const jaExistiam = noLote.filter((linha) => linha.existe).map((linha) => linha.id);
+    const restaurados = noLote.filter((linha) => !linha.existe).map((linha) => linha.id);
     if (restaurados.length) {
       // `atualizado_em` é a versão da linha (migração 014): a restauração é uma
       // gravação nova, e quem tinha a linha na tela antes não deve gravar por
       // cima dela sem perceber.
       await tx.execute(
         `insert into conexos (${lista})
-         select ${colunas.map((c) => (c.name === "atualizado_em" ? "sysdatetimeoffset()" : `j.${col(c.name)}`)).join(", ")}
+         select ${colunas.map((coluna) => (coluna.name === "atualizado_em" ? "sysdatetimeoffset()" : `j.${col(coluna.name)}`)).join(", ")}
            from conexos_excluidos e
           cross apply openjson(e.dados) with (
            ${comTipos}
@@ -172,21 +177,23 @@ export async function restaurarLote(
 export async function assinaturas(ids: string[]): Promise<Record<string, string>> {
   if (!ids.length) return {};
   const colunas = (await colunasDeConexos())
-    .map((c) => c.name)
-    .filter((n) => n !== "atualizado_em" && n !== "criado_em" && !n.startsWith("calc_"));
+    .map((coluna) => coluna.name)
+    .filter(
+      (nome) => nome !== "atualizado_em" && nome !== "criado_em" && !nome.startsWith("calc_"),
+    );
   const out: Record<string, string> = {};
   for (const parte of fatias([...new Set(ids)], LOTE)) {
     const bag = new ParamBag();
     const ph = parte.map((id) => bag.add(id)).join(", ");
     const linhas = await query<{ id: string; h: string }>(
       `select c.id, convert(varchar(64), hashbytes('SHA2_256',
-                (select ${colunas.map((n) => `c2.${col(n)}`).join(", ")}
+                (select ${colunas.map((nome) => `c2.${col(nome)}`).join(", ")}
                    from conexos c2 where c2.id = c.id
                    for json path, without_array_wrapper, include_null_values)), 2) as h
          from conexos c where c.id in (${ph})`,
       bag.params,
     );
-    for (const l of linhas) out[l.id] = l.h;
+    for (const linha of linhas) out[linha.id] = linha.h;
   }
   return out;
 }

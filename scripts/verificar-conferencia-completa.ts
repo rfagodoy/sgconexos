@@ -34,9 +34,9 @@ import { decimalDaPlanilha, parseDateISO } from "../src/lib/conexos/import";
 import { escreverWorkbook } from "../src/lib/conexos/export-xlsx";
 
 let falhas = 0;
-const diga = (ok: boolean, o: string, det = "") => {
+const diga = (ok: boolean, descricao: string, det = "") => {
   if (!ok) falhas++;
-  console.log(`${ok ? "  ✓" : "  ✗"} ${o}${det ? `  — ${det}` : ""}`);
+  console.log(`${ok ? "  ✓" : "  ✗"} ${descricao}${det ? `  — ${det}` : ""}`);
 };
 
 const SUFIXO = Date.now().toString(36);
@@ -62,8 +62,8 @@ async function montar(linhas: Linha[], destino: string) {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Conexos");
   ws.addRow(COLUNAS.map(([id]) => id));
-  ws.addRow(COLUNAS.map(([, r]) => r));
-  for (const l of linhas) ws.addRow(COLUNAS.map(([id]) => l[id] ?? null));
+  ws.addRow(COLUNAS.map(([, rotulo]) => rotulo));
+  for (const linha of linhas) ws.addRow(COLUNAS.map(([id]) => linha[id] ?? null));
   await writeFile(destino, Buffer.from(await escreverWorkbook(wb)));
 }
 
@@ -76,9 +76,9 @@ async function lerParaStaging(caminho: string, nome: string) {
     [id, nome],
   );
   criados.push(id);
-  const r = await lerPlanilhaParaStaging(caminho, id);
-  if (r.erro) throw new Error(r.erro);
-  return { id, total: r.totalLinhas };
+  const resultado = await lerPlanilhaParaStaging(caminho, id);
+  if (resultado.erro) throw new Error(resultado.erro);
+  return { id, total: resultado.totalLinhas };
 }
 
 try {
@@ -133,7 +133,7 @@ try {
     "1,5,",
     "٣",
   ];
-  const r = await query<{ v: string; n: number; d: number }>(
+  const classificados = await query<{ v: string; n: number; d: number }>(
     `select x.v,
             case when ${SQL_FILTROS_CERTOS.numero("x.v")} then 1 else 0 end as n,
             case when ${SQL_FILTROS_CERTOS.data("x.v")} then 1 else 0 end as d
@@ -141,14 +141,19 @@ try {
                from openjson(@p0)) x`,
     [JSON.stringify(amostras)],
   );
-  const errosN = r.filter((x) => x.n && decimalDaPlanilha(x.v.trim()) === null).map((x) => x.v);
-  const errosD = r.filter((x) => x.d && parseDateISO(x.v.trim()) === null).map((x) => x.v);
+  const errosN = classificados
+    .filter((amostra) => amostra.n && decimalDaPlanilha(amostra.v.trim()) === null)
+    .map((amostra) => amostra.v);
+  const errosD = classificados
+    .filter((amostra) => amostra.d && parseDateISO(amostra.v.trim()) === null)
+    .map((amostra) => amostra.v);
   diga(errosN.length === 0, "todo número que o SQL dá como certo converte", errosN.join(" | "));
   diga(errosD.length === 0, "toda data que o SQL dá como certa converte", errosD.join(" | "));
   diga(
-    r.filter((x) => x.n).length >= 6 && r.filter((x) => x.d).length >= 4,
+    classificados.filter((amostra) => amostra.n).length >= 6 &&
+      classificados.filter((amostra) => amostra.d).length >= 4,
     "o filtro poupa o JS no caso comum",
-    `${r.filter((x) => x.n).length} números, ${r.filter((x) => x.d).length} datas`,
+    `${classificados.filter((amostra) => amostra.n).length} números, ${classificados.filter((amostra) => amostra.d).length} datas`,
   );
 
   // ── 2. Planilha com todos os problemas juntos ────────────────────────────
@@ -197,15 +202,17 @@ try {
 
   console.log("\nConferência (uma passada só):");
   const pf = await verificarAntesDeAplicar(id);
-  for (const b of pf.bloqueios) console.log(`  [BLOQUEIO] ${b}`);
+  for (const textoBloqueio of pf.bloqueios) console.log(`  [BLOQUEIO] ${textoBloqueio}`);
   for (const it of pf.inconsistencias) {
     console.log(`  [${it.gravidade}] ${it.titulo}  (${it.linhas} linhas)`);
-    for (const v of it.valores ?? [])
-      console.log(`       · ${v.valor || "—"} | ${v.linhas} | ${v.exemplos.join(", ")}`);
+    for (const ocorrencia of it.valores ?? [])
+      console.log(
+        `       · ${ocorrencia.valor || "—"} | ${ocorrencia.linhas} | ${ocorrencia.exemplos.join(", ")}`,
+      );
   }
   const item = (id: string) => pf.inconsistencias.find((i) => i.id === id);
 
-  const bloqueio = pf.bloqueios.find((b) => b.includes("Considerar função"));
+  const bloqueio = pf.bloqueios.find((texto) => texto.includes("Considerar função"));
   diga(
     !!bloqueio && bloqueio.includes(FUNCAO_A) && bloqueio.includes(FUNCAO_B),
     "as DUAS funções novas sem Considerar viram bloqueio",
@@ -216,8 +223,8 @@ try {
   diga(fn?.gravidade === "impede", "e aparecem na lista, como 'impede'", fn?.gravidade);
   diga(
     fn?.valores?.length === 2 &&
-      fn.valores.find((v) => v.valor === FUNCAO_A)?.exemplos.join() === "3,5" &&
-      fn.valores.find((v) => v.valor === FUNCAO_B)?.exemplos.join() === "4",
+      fn.valores.find((ocorrencia) => ocorrencia.valor === FUNCAO_A)?.exemplos.join() === "3,5" &&
+      fn.valores.find((ocorrencia) => ocorrencia.valor === FUNCAO_B)?.exemplos.join() === "4",
     "com as linhas de cada função (A: 3 e 5; B: 4)",
     JSON.stringify(fn?.valores),
   );
@@ -228,7 +235,7 @@ try {
     !!num &&
       num.linhas === 2 &&
       num.valores
-        ?.map((v) => v.valor)
+        ?.map((ocorrencia) => ocorrencia.valor)
         .sort()
         .join() === "12x,abc",
     "valor não numérico: linhas 3 e 6, com os valores",
@@ -249,17 +256,19 @@ try {
   const rep = item("id-repetido");
   diga(!!rep && rep.valores?.[0]?.exemplos.join() === "6", "ID repetido: linha 6");
   diga(
-    !pf.inconsistencias.some((i) => i.valores?.some((v) => v.exemplos.includes(7))),
+    !pf.inconsistencias.some((i) =>
+      i.valores?.some((ocorrencia) => ocorrencia.exemplos.includes(7)),
+    ),
     "a linha certa (7) não aparece em item nenhum",
   );
 
   console.log("\nPlanilha de inconsistências:");
   const dados = await montarDadosInconsistencias(id);
-  const porLinha = new Map(dados.linhas.map((l) => [l.linha, l]));
+  const porLinha = new Map(dados.linhas.map((linha) => [linha.linha, linha]));
   diga(
-    [3, 4, 5, 6].every((n) => porLinha.has(n)) && !porLinha.has(7),
+    [3, 4, 5, 6].every((numero) => porLinha.has(numero)) && !porLinha.has(7),
     "traz as linhas 3 a 6, e não a 7",
-    dados.linhas.map((l) => l.linha).join(","),
+    dados.linhas.map((linha) => linha.linha).join(","),
   );
   diga(
     !!porLinha.get(3)?.destacar.includes("funcao") &&
@@ -274,7 +283,8 @@ try {
     "não destaca a coluna calculada (nada a corrigir)",
   );
   diga(
-    porLinha.get(3)?.problemas.every((t) => / \(item \d+ do Resumo\)$/.test(t)) === true,
+    porLinha.get(3)?.problemas.every((problema) => / \(item \d+ do Resumo\)$/.test(problema)) ===
+      true,
     "cada problema diz o item do Resumo",
     porLinha.get(3)?.problemas.join(" | "),
   );
@@ -287,9 +297,9 @@ try {
   // ── 3. Volume (opcional) ──────────────────────────────────────────────────
   const iv = process.argv.indexOf("--volume");
   if (iv > 0) {
-    const n = Number(process.argv[iv + 1] ?? 50_000);
-    console.log(`\nVolume: ${n.toLocaleString("pt-BR")} linhas`);
-    const muitas: Linha[] = Array.from({ length: n }, (_, i) => ({
+    const quantidade = Number(process.argv[iv + 1] ?? 50_000);
+    console.log(`\nVolume: ${quantidade.toLocaleString("pt-BR")} linhas`);
+    const muitas: Linha[] = Array.from({ length: quantidade }, (_, i) => ({
       produto: `Obra Vol ${SUFIXO} ${i % 300}`,
       participante: `Pessoa Vol ${SUFIXO} ${i % 5000}`,
       origemDespesa: i % 2 ? "Venda" : "Reexibição",
@@ -301,25 +311,25 @@ try {
     }));
     const arqV = join(tmpdir(), `conferencia-volume-${SUFIXO}.xlsx`);
     await montar(muitas, arqV);
-    const v = await lerParaStaging(arqV, "conferencia-volume.xlsx");
+    const importacao = await lerParaStaging(arqV, "conferencia-volume.xlsx");
     await unlink(arqV).catch(() => {});
     const t0 = Date.now();
-    const pv = await verificarAntesDeAplicar(v.id);
-    const s = (Date.now() - t0) / 1000;
-    console.log(`  conferência: ${s.toFixed(1)} s, ${pv.inconsistencias.length} item(ns)`);
+    const pv = await verificarAntesDeAplicar(importacao.id);
+    const segundos = (Date.now() - t0) / 1000;
+    console.log(`  conferência: ${segundos.toFixed(1)} s, ${pv.inconsistencias.length} item(ns)`);
     const t1 = Date.now();
-    const dv = await montarDadosInconsistencias(v.id);
+    const dv = await montarDadosInconsistencias(importacao.id);
     console.log(
       `  planilha de inconsistências: ${((Date.now() - t1) / 1000).toFixed(1)} s, ` +
         `${dv.linhas.length.toLocaleString("pt-BR")} linha(s)`,
     );
     diga(
       pv.inconsistencias.find((i) => i.id === "ilegivel:totalMediaAplicacaoPeriodo")?.linhas ===
-        Math.ceil(n / 1000),
+        Math.ceil(quantidade / 1000),
       "conta os valores ilegíveis no volume",
     );
     diga(
-      pv.inconsistencias.find((i) => i.id === "calculadas")?.linhas === Math.ceil(n / 10),
+      pv.inconsistencias.find((i) => i.id === "calculadas")?.linhas === Math.ceil(quantidade / 10),
       "conta as calculadas no volume (sem a planilha, pela contagem do banco)",
       String(pv.inconsistencias.find((i) => i.id === "calculadas")?.linhas),
     );

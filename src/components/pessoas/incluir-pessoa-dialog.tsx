@@ -35,7 +35,7 @@ export function IncluirPessoaDialog({
   onIncluida: (p: Pessoa) => void;
 }) {
   return (
-    <Dialog open={!!pedido} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={!!pedido} onOpenChange={(aberto) => !aberto && onClose()}>
       <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Incluir nova pessoa</DialogTitle>

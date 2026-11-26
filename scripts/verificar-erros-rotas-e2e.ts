@@ -68,7 +68,7 @@ async function main() {
     await page.getByRole("button", { name: "Entrar", exact: true }).click();
     for (
       let i = 0;
-      i < 60 && !(await page.context().cookies()).find((c) => c.name === "sg_sessao");
+      i < 60 && !(await page.context().cookies()).find((cookie) => cookie.name === "sg_sessao");
       i++
     )
       await page.waitForTimeout(1000);
@@ -79,9 +79,13 @@ async function main() {
 
     console.log("\n1. Recusas normais não entram no registro");
     const st = await page.evaluate(async () => {
-      const a = await fetch("/api/conferencia/planilha?id=nao-existe");
-      const b = await fetch("/api/auditoria/planilha?id=nao-existe");
-      return { conf: a.status, confTxt: await a.text(), aud: b.status };
+      const respConferencia = await fetch("/api/conferencia/planilha?id=nao-existe");
+      const respAuditoria = await fetch("/api/auditoria/planilha?id=nao-existe");
+      return {
+        conf: respConferencia.status,
+        confTxt: await respConferencia.text(),
+        aud: respAuditoria.status,
+      };
     });
     diga(st.conf === 404, "planilha de conferência inexistente → 404", `${st.conf} ${st.confTxt}`);
     diga(st.aud === 404, "planilha da Auditoria inexistente → 404", String(st.aud));
@@ -89,12 +93,12 @@ async function main() {
 
     console.log("\n2. Conferência em segundo plano que quebra");
     const env = await page.evaluate(async (bytes) => {
-      const r = await fetch("/api/conferencia/enviar", {
+      const resposta = await fetch("/api/conferencia/enviar", {
         method: "POST",
         headers: { "x-arquivo-nome": "cortada.xlsx", "content-type": "application/octet-stream" },
         body: new Uint8Array(bytes),
       });
-      return { status: r.status, corpo: await r.text() };
+      return { status: resposta.status, corpo: await resposta.text() };
     }, cortado);
     diga(
       env.status === 200,
@@ -111,7 +115,9 @@ async function main() {
       await page.waitForTimeout(1000);
     }
     diga(status === "ERRO", "a conferência fica com status ERRO", status);
-    const reg = (await errosDoUsuario()).filter((e) => e.origem === "Conferência com o SharePoint");
+    const reg = (await errosDoUsuario()).filter(
+      (erro) => erro.origem === "Conferência com o SharePoint",
+    );
     diga(reg.length === 1, "o erro está no registro, com quem enviou", JSON.stringify(reg));
     diga(
       !!reg[0]?.contexto && reg[0].contexto.includes(id),
@@ -127,7 +133,7 @@ async function main() {
       const lixo = new Uint8Array(4096).map((_, i) => (i * 37) % 251);
       const saida: { status: number; corpo: string }[] = [];
       for (const rota of ["/api/importacao/enviar", "/api/conferencia/enviar"]) {
-        const r = await fetch(rota, {
+        const resposta = await fetch(rota, {
           method: "POST",
           headers: {
             "x-arquivo-nome": "corrompida.xlsx",
@@ -135,19 +141,19 @@ async function main() {
           },
           body: lixo,
         });
-        saida.push({ status: r.status, corpo: (await r.text()).slice(0, 300) });
+        saida.push({ status: resposta.status, corpo: (await resposta.text()).slice(0, 300) });
       }
       return saida;
     });
     const recusas = { imp, conf };
-    for (const [nome, r] of [
+    for (const [nome, recusa] of [
       ["importação", recusas.imp],
       ["conferência", recusas.conf],
     ] as const)
       diga(
-        r.status === 400 && r.corpo.includes("não é uma planilha .xlsx válida"),
+        recusa.status === 400 && recusa.corpo.includes("não é uma planilha .xlsx válida"),
         `${nome}: recusa clara no envio`,
-        JSON.stringify(r),
+        JSON.stringify(recusa),
       );
     const novos = (await errosDoUsuario()).slice(antes);
     diga(novos.length === 0, "e nada no registro", JSON.stringify(novos));

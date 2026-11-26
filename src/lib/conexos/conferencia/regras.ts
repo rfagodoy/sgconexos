@@ -30,8 +30,8 @@ export interface RegraConhecida {
   confere?: (spCalc: Partial<Record<CalcId, unknown>>) => boolean;
 }
 
-const gerencial = (s?: string | null) =>
-  normalizarTexto(s)
+const gerencial = (situacao?: string | null) =>
+  normalizarTexto(situacao)
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");
 
@@ -51,7 +51,8 @@ export const REGRAS_CONHECIDAS: readonly RegraConhecida[] = [
     // como no cabeçalho "Valor Bloqueado Ñ compensado"); sem o acento, "N".
     aplica: (sp) => /(^|\s)N(AO)?\s+COMPENSADO/.test(gerencial(sp.situacaoGerencial)),
     ignora: ["dcPagos", "dcEmAberto"],
-    confere: (c) => comoNumero(c.dcPagos) === 0 && comoNumero(c.dcEmAberto) === 0,
+    confere: (calculados) =>
+      comoNumero(calculados.dcPagos) === 0 && comoNumero(calculados.dcEmAberto) === 0,
   },
   {
     id: "repasse_previsto",

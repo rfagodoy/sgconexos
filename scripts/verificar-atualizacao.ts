@@ -25,7 +25,7 @@ const diga = (passou: boolean, texto: string, detalhe = "") => {
   console.log(`  ${passou ? "✓" : "✗"} ${texto}${passou ? "" : "  → " + detalhe}`);
   if (!passou) ok = false;
 };
-const perto = (a: unknown, b: number) => Math.abs(Number(a) - b) < 1e-6;
+const perto = (valor: unknown, esperado: number) => Math.abs(Number(valor) - esperado) < 1e-6;
 
 // ── 1. Cobaias ──────────────────────────────────────────────────────────────
 // Desde a 1.1.6 um conexo é de VENDA (licenciamento + contrato de venda) OU de
@@ -137,7 +137,7 @@ const ROTULOS: Record<string, string> = {
   DIRECAO_CRIACAO_BASE_ELENCO: "Direção/criação – Base elenco",
 };
 const usados = [considerarDe(funcOrigemAntes?.extra), considerarDe(funcDestinoAntes?.extra)];
-const considerarNovo = Object.keys(ROTULOS).find((c) => !usados.includes(c))!;
+const considerarNovo = Object.keys(ROTULOS).find((coluna) => !usados.includes(coluna))!;
 
 // ── 3. Snapshot ─────────────────────────────────────────────────────────────
 const COLUNAS: Record<string, { tabela: string; id: string; cols: string[] }> = {
@@ -228,12 +228,12 @@ const COLUNAS: Record<string, { tabela: string; id: string; cols: string[] }> = 
 };
 
 const antes: Record<string, Record<string, unknown>> = {};
-for (const [nome, e] of Object.entries(COLUNAS)) {
-  const [r] = await query<Record<string, unknown>>(
-    `select ${e.cols.join(", ")} from ${e.tabela} where id = @p0`,
-    [e.id],
+for (const [nome, definicao] of Object.entries(COLUNAS)) {
+  const [registro] = await query<Record<string, unknown>>(
+    `select ${definicao.cols.join(", ")} from ${definicao.tabela} where id = @p0`,
+    [definicao.id],
   );
-  antes[nome] = r;
+  antes[nome] = registro;
 }
 
 // ── 4. Planilha de teste ────────────────────────────────────────────────────
@@ -377,20 +377,20 @@ if (rl.funcoesSemConsiderar.length) {
   console.error("Etapa de lookups recusou funções:", rl.funcoesSemConsiderar);
   process.exit(1);
 }
-const r = await aplicarAtualizacoes(importId);
+const resultado = await aplicarAtualizacoes(importId);
 console.log(
-  `linhas=${r.linhas}  aplicados=${r.camposAplicados}  sem alvo=${r.camposSemAlvo}  ` +
-    `inválidos=${r.camposInvalidos}  ids desconhecidos=${r.idsDesconhecidos}`,
+  `linhas=${resultado.linhas}  aplicados=${resultado.camposAplicados}  sem alvo=${resultado.camposSemAlvo}  ` +
+    `inválidos=${resultado.camposInvalidos}  ids desconhecidos=${resultado.idsDesconhecidos}`,
 );
-console.log(`por entidade: ${JSON.stringify(r.porEntidade)}`);
-console.log(`cadastros compartilhados: ${JSON.stringify(r.cadastrosCompartilhados)}\n`);
+console.log(`por entidade: ${JSON.stringify(resultado.porEntidade)}`);
+console.log(`cadastros compartilhados: ${JSON.stringify(resultado.cadastrosCompartilhados)}\n`);
 
 // ── 6. Conferências ─────────────────────────────────────────────────────────
 const ler = async (nome: string) => {
-  const e = COLUNAS[nome];
+  const definicao = COLUNAS[nome];
   const [row] = await query<Record<string, unknown>>(
-    `select ${e.cols.join(", ")} from ${e.tabela} where id = @p0`,
-    [e.id],
+    `select ${definicao.cols.join(", ")} from ${definicao.tabela} where id = @p0`,
+    [definicao.id],
   );
   return row;
 };
@@ -537,26 +537,41 @@ const pend = await query<{ linha: number; campo: string; mensagem: string }>(
     where import_id = @p0 order by linha, campo`,
   [importId],
 );
-for (const p of pend) console.log(`    linha ${p.linha} · ${p.campo}: ${p.mensagem}`);
+for (const pendencia of pend)
+  console.log(`    linha ${pendencia.linha} · ${pendencia.campo}: ${pendencia.mensagem}`);
 if (semReex)
   diga(
     pend.some(
-      (p) => p.linha === 4 && p.campo === "dataReexibicao" && /sem reexibição/i.test(p.mensagem),
+      (pendencia) =>
+        pendencia.linha === 4 &&
+        pendencia.campo === "dataReexibicao" &&
+        /sem reexibição/i.test(pendencia.mensagem),
     ),
     "conexo sem reexibição → pendência, não gravação",
   );
 if (semLic) {
   diga(
-    pend.some((p) => p.linha === 5 && p.campo === "contratoVendaInstrumento"),
+    pend.some(
+      (pendencia) => pendencia.linha === 5 && pendencia.campo === "contratoVendaInstrumento",
+    ),
     "conexo sem licenciamento → pendência",
   );
   diga(
-    pend.some((p) => p.linha === 5 && p.campo === "contratoVendaPercVendaParcial"),
+    pend.some(
+      (pendencia) => pendencia.linha === 5 && pendencia.campo === "contratoVendaPercVendaParcial",
+    ),
     "financeiro de venda sem contrato → pendência",
   );
 }
-diga(r.idsDesconhecidos === 1, "id inexistente contabilizado", String(r.idsDesconhecidos));
-diga(r.camposSemAlvo === pend.filter((p) => p.campo !== "id").length, "sem alvo = pendências");
+diga(
+  resultado.idsDesconhecidos === 1,
+  "id inexistente contabilizado",
+  String(resultado.idsDesconhecidos),
+);
+diga(
+  resultado.camposSemAlvo === pend.filter((pendencia) => pendencia.campo !== "id").length,
+  "sem alvo = pendências",
+);
 
 // Quebra por entidade: o financeiro reescreve o BLOCO inteiro, então o contrato
 // de venda recebe 7 colunas para 4 células. Os três % vão para os conexos
@@ -596,16 +611,17 @@ const ESPERADO: Record<string, number> = {
   reexibicao: 1,
   funcao: 1,
 };
-for (const [entidade, n] of Object.entries(ESPERADO))
+for (const [entidade, quantidade] of Object.entries(ESPERADO))
   diga(
-    r.porEntidade[entidade] === n,
-    `${entidade}: ${n} coluna(s)`,
-    String(r.porEntidade[entidade]),
+    resultado.porEntidade[entidade] === quantidade,
+    `${entidade}: ${quantidade} coluna(s)`,
+    String(resultado.porEntidade[entidade]),
   );
 diga(
-  r.camposAplicados === Object.values(ESPERADO).reduce((a, b) => a + b, 0),
+  resultado.camposAplicados ===
+    Object.values(ESPERADO).reduce((soma, parcela) => soma + parcela, 0),
   "total de campos aplicados",
-  String(r.camposAplicados),
+  String(resultado.camposAplicados),
 );
 
 console.log("\nRASTRO PARA DESFAZER");
@@ -615,9 +631,9 @@ const rastro = await query<{ entidade: string; n: number }>(
   [importId],
 );
 diga(
-  rastro.reduce((a, b) => a + Number(b.n), 0) === r.camposAplicados,
+  rastro.reduce((soma, item) => soma + Number(item.n), 0) === resultado.camposAplicados,
   "um registro de rastro por campo alterado",
-  rastro.map((x) => `${x.entidade}=${x.n}`).join(" "),
+  rastro.map((item) => `${item.entidade}=${item.n}`).join(" "),
 );
 diga(rastro.length === 6, "rastro cobre as 6 entidades", String(rastro.length));
 
@@ -626,7 +642,11 @@ diga(rastro.length === 6, "rastro cobre as 6 entidades", String(rastro.length));
 // o desfazer funciona, e não só que o teste sabe limpar a própria sujeira.
 const rev = await desfazerAtualizacoes(importId);
 console.log(`\ndesfazer: ${rev.campos} campo(s) em ${rev.registros} registro(s)`);
-diga(rev.campos === r.camposAplicados, "desfez exatamente o que aplicou", String(rev.campos));
+diga(
+  rev.campos === resultado.camposAplicados,
+  "desfez exatamente o que aplicou",
+  String(rev.campos),
+);
 const [{ trocasRestantes }] = await query<{ trocasRestantes: number }>(
   `select count(*) as trocasRestantes from conexos_trocas_participante where import_id = @p0`,
   [importId],
@@ -640,21 +660,23 @@ diga(
 // `atualizado_em` NÃO volta de propósito — o registro foi mexido de fato.
 const CARIMBO = "atualizado_em";
 let restaurou = true;
-for (const [nome, e] of Object.entries(COLUNAS)) {
+for (const [nome, definicao] of Object.entries(COLUNAS)) {
   const depois = await ler(nome);
-  for (const c of e.cols) {
-    if (c === CARIMBO) continue;
-    const a = antes[nome][c];
-    const b = depois[c];
+  for (const coluna of definicao.cols) {
+    if (coluna === CARIMBO) continue;
+    const valorAntes = antes[nome][coluna];
+    const valorDepois = depois[coluna];
     const igual =
-      a instanceof Date && b instanceof Date
-        ? a.getTime() === b.getTime()
-        : a == null && b == null
+      valorAntes instanceof Date && valorDepois instanceof Date
+        ? valorAntes.getTime() === valorDepois.getTime()
+        : valorAntes == null && valorDepois == null
           ? true
-          : String(a) === String(b);
+          : String(valorAntes) === String(valorDepois);
     if (!igual) {
       restaurou = false;
-      console.log(`  ✗ ${nome}.${c}: esperado ${String(a)}, veio ${String(b)}`);
+      console.log(
+        `  ✗ ${nome}.${coluna}: esperado ${String(valorAntes)}, veio ${String(valorDepois)}`,
+      );
     }
   }
 }
@@ -673,15 +695,15 @@ const sobrou = await query<{ n: number }>(
 diga(Number(sobrou[0].n) === 0, "rastro consumido pelo desfazer", String(sobrou[0].n));
 
 // O rastro NÃO pode cair junto com o staging: é o motivo de ele viver fora.
-for (const t of ["conexos_import_linhas", "conexos_import_pendencias", "conexos_import_mapa"])
-  await execute(`delete from ${t} where import_id = @p0`, [importId]);
+for (const tabela of ["conexos_import_linhas", "conexos_import_pendencias", "conexos_import_mapa"])
+  await execute(`delete from ${tabela} where import_id = @p0`, [importId]);
 await execute(`delete from conexos_import where id = @p0`, [importId]);
 
 // Devolve o carimbo, para o banco ficar exatamente como estava.
-for (const [nome, e] of Object.entries(COLUNAS)) {
-  if (!e.cols.includes(CARIMBO)) continue;
-  await execute(`update ${e.tabela} set ${CARIMBO} = @p1 where id = @p0`, [
-    e.id,
+for (const [nome, definicao] of Object.entries(COLUNAS)) {
+  if (!definicao.cols.includes(CARIMBO)) continue;
+  await execute(`update ${definicao.tabela} set ${CARIMBO} = @p1 where id = @p0`, [
+    definicao.id,
     antes[nome][CARIMBO],
   ]);
 }

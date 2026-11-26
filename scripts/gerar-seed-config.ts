@@ -21,9 +21,9 @@ import { LOOKUPS_PADRAO, linhasDoLookup } from "../src/db/lookups-padrao";
 export const CAMINHO_SEED_CONFIG = join(process.cwd(), "src", "db", "seed-config.sql");
 
 /** Literal de texto T-SQL: aspas simples dobradas, prefixo N para Unicode. */
-function txt(v: string | null): string {
-  if (v === null) return "NULL";
-  return `N'${v.replace(/'/g, "''")}'`;
+function txt(valor: string | null): string {
+  if (valor === null) return "NULL";
+  return `N'${valor.replace(/'/g, "''")}'`;
 }
 
 export function gerarSeedConfigSql(): { sql: string; total: number } {
@@ -52,11 +52,11 @@ export function gerarSeedConfigSql(): { sql: string; total: number } {
     linhas.push(
       `/* ── ${lookup.tabela} (${rows.length}) ${"─".repeat(Math.max(0, 60 - lookup.tabela.length))} */`,
     );
-    for (const r of rows) {
+    for (const linha of rows) {
       linhas.push(
-        `IF NOT EXISTS (SELECT 1 FROM ${lookup.tabela} WHERE id = ${txt(r.id)})`,
+        `IF NOT EXISTS (SELECT 1 FROM ${lookup.tabela} WHERE id = ${txt(linha.id)})`,
         `  INSERT INTO ${lookup.tabela} (id, codigo, nome, status, extra)`,
-        `  VALUES (${txt(r.id)}, ${txt(r.codigo)}, ${txt(r.nome)}, ${txt(r.status)}, ${txt(r.extra)});`,
+        `  VALUES (${txt(linha.id)}, ${txt(linha.codigo)}, ${txt(linha.nome)}, ${txt(linha.status)}, ${txt(linha.extra)});`,
       );
     }
     linhas.push("");

@@ -32,11 +32,11 @@ export type DecisaoCelula = "trocar" | "decidir" | "manter";
 const TEXTO: ReadonlySet<string> = new Set(["situacaoNome"]);
 
 export function decidirCelula(
-  k: keyof CalculadosInput,
+  campo: keyof CalculadosInput,
   sistema: unknown,
   sharepoint: unknown,
 ): DecisaoCelula {
-  const padrao = classificarInsumo(k, sistema, sharepoint);
+  const padrao = classificarInsumo(campo, sistema, sharepoint);
   if (padrao === "vazio_no_sharepoint") return "decidir";
   if (padrao === "mais_casas") return "manter";
   return "trocar";
@@ -48,11 +48,11 @@ export function decidirCelula(
  * NÚMERO do Excel quando cabe nos 15 dígitos dele; senão TEXTO no formato
  * brasileiro, que a importação lê inteiro.
  */
-export function numeroParaCelula(d: string): number | string {
-  // Teto nas 16 casas da Taxa de Conversão: `d` já vem nas casas do campo.
-  return digitosSignificativos(d) <= DIGITOS_EXCEL
-    ? Number(d)
-    : formatarDecimalBR(d, 0, CASAS_TAXA_CONVERSAO, false);
+export function numeroParaCelula(decimal: string): number | string {
+  // Teto nas 16 casas da Taxa de Conversão: `decimal` já vem nas casas do campo.
+  return digitosSignificativos(decimal) <= DIGITOS_EXCEL
+    ? Number(decimal)
+    : formatarDecimalBR(decimal, 0, CASAS_TAXA_CONVERSAO, false);
 }
 
 /**
@@ -63,15 +63,18 @@ export function numeroParaCelula(d: string): number | string {
  * em cada linha. A Taxa de Conversão vai com 16 (1.4.9, `casasDoCampo`).
  */
 export function valorDoSharepointParaPlanilha(
-  k: keyof CalculadosInput,
-  v: unknown,
+  campo: keyof CalculadosInput,
+  valor: unknown,
 ): number | string | null {
-  if (v === null || v === undefined || v === "") return null;
-  if (TEXTO.has(k)) return String(v);
-  const d = decimalDoBanco(v);
-  if (d === null) return String(v);
+  if (valor === null || valor === undefined || valor === "") return null;
+  if (TEXTO.has(campo)) return String(valor);
+  const decimal = decimalDoBanco(valor);
+  if (decimal === null) return String(valor);
   return numeroParaCelula(
-    arredondarDecimal(k === "variacao" ? multiplicarPor100(d) : d, casasDoCampo(k)),
+    arredondarDecimal(
+      campo === "variacao" ? multiplicarPor100(decimal) : decimal,
+      casasDoCampo(campo),
+    ),
   );
 }
 
@@ -95,10 +98,10 @@ export function decidirCompartilhado(
   valores: readonly unknown[],
   noCadastro: number,
 ): DecisaoCompartilhado {
-  const canonico = (v: unknown) => {
-    if (v === null || v === undefined || v === "") return "";
-    const d = decimalDoBanco(v);
-    return d === null ? String(v).trim() : arredondarDecimal(d, CASAS_DECIMAIS_MAX);
+  const canonico = (valor: unknown) => {
+    if (valor === null || valor === undefined || valor === "") return "";
+    const decimal = decimalDoBanco(valor);
+    return decimal === null ? String(valor).trim() : arredondarDecimal(decimal, CASAS_DECIMAIS_MAX);
   };
   if (new Set(valores.map(canonico)).size > 1) return "divergente";
   if (noCadastro > valores.length) return "outros";

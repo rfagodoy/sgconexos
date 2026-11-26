@@ -32,7 +32,8 @@ const diga = (ok: boolean, txt: string, det = "") => {
   console.log(`  ${ok ? "✓" : "✗"} ${txt}${ok ? "" : "  → " + det}`);
   if (!ok) falhas++;
 };
-const perto = (v: unknown, n: number) => v != null && Math.abs(Number(v) - n) < 1e-9;
+const perto = (valor: unknown, esperado: number) =>
+  valor != null && Math.abs(Number(valor) - esperado) < 1e-9;
 
 const COLS: [string, string][] = [
   ["id", "ID"],
@@ -97,20 +98,20 @@ async function planilha(): Promise<string> {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Conexos");
   ws.addRow(COLS.map(([id]) => id));
-  ws.addRow(COLS.map(([, r]) => r));
-  for (const l of LINHAS) ws.addRow(COLS.map(([id]) => l[id] ?? null));
+  ws.addRow(COLS.map(([, rotulo]) => rotulo));
+  for (const linha of LINHAS) ws.addRow(COLS.map(([id]) => linha[id] ?? null));
   const arquivo = join(tmpdir(), `carga-venda-bruta-${SUFIXO}.xlsx`);
   await writeFile(arquivo, Buffer.from(await escreverWorkbook(wb)));
   return arquivo;
 }
 
-const contar = async (t: string) =>
-  Number((await query<{ n: number }>(`select count(*) as n from ${t}`))[0].n);
+const contar = async (tabela: string) =>
+  Number((await query<{ n: number }>(`select count(*) as n from ${tabela}`))[0].n);
 const TABELAS = ["conexos", "pessoas", "produtos", "contratos"];
 
 async function main() {
   const antes: Record<string, number> = {};
-  for (const t of TABELAS) antes[t] = await contar(t);
+  for (const tabela of TABELAS) antes[tabela] = await contar(tabela);
 
   await execute(
     `insert into conexos_import (id, arquivo_nome, status) values (@p0, 'venda-bruta.xlsx', 'LENDO')`,
@@ -128,7 +129,7 @@ async function main() {
     `select valor from conexos_import_mapa where import_id = @p0 and tipo = 'conexoNovo'`,
     [importId],
   );
-  await recalcularConexos({ tipo: "conexos", ids: novos.map((n) => n.valor) });
+  await recalcularConexos({ tipo: "conexos", ids: novos.map((novo) => novo.valor) });
   // Pessoas criadas pela carga: participantes (etapa de pessoas) e o Cliente
   // (etapa de contratos). É o que o Desfazer tem de apagar.
   const [{ n: pessoasDaCarga }] = await query<{ n: number }>(
@@ -154,8 +155,8 @@ async function main() {
       order by c.venda_bruta`,
     [importId],
   );
-  const reex = conexos.find((c) => c.produto === OBRA_REEX);
-  const vendas = conexos.filter((c) => c.produto === OBRA_VENDA);
+  const reex = conexos.find((conexo) => conexo.produto === OBRA_REEX);
+  const vendas = conexos.filter((conexo) => conexo.produto === OBRA_VENDA);
 
   console.log("Reexibição sem Instrumento de Licenciamento (o caso do 194094)");
   diga(!reex?.contrato, "não tem contrato de venda", String(reex?.contrato));
@@ -174,17 +175,17 @@ async function main() {
   diga(
     vendas.length === 2 && !!vendas[0].contrato && vendas[0].contrato === vendas[1].contrato,
     "Venda Brutas diferentes NÃO desdobram o contrato",
-    vendas.map((v) => v.contrato).join(" x "),
+    vendas.map((venda) => venda.contrato).join(" x "),
   );
   diga(
     perto(vendas[0]?.vb, 1000) && perto(vendas[1]?.vb, 2000),
     "cada conexo ficou com a sua Venda Bruta",
-    vendas.map((v) => v.vb).join(" / "),
+    vendas.map((venda) => venda.vb).join(" / "),
   );
   diga(
     perto(vendas[0]?.bruto, 2000) && perto(vendas[1]?.bruto, 4000),
     "e com o seu Valor Bruto - R$",
-    vendas.map((v) => v.bruto).join(" / "),
+    vendas.map((venda) => venda.bruto).join(" / "),
   );
 
   // `--manter` (1.4.21): deixa a carga na base. É como a CI dá ao teste de
@@ -195,22 +196,26 @@ async function main() {
   }
 
   console.log("\nDesfazer da carga");
-  const r = await desfazerImportacaoCompleta(importId);
+  const resultado = await desfazerImportacaoCompleta(importId);
   diga(
-    rp.criadas > 0 && r.pessoas === Number(pessoasDaCarga),
+    rp.criadas > 0 && resultado.pessoas === Number(pessoasDaCarga),
     `apagou as ${pessoasDaCarga} pessoa(s) que a carga criou`,
-    `${r.pessoas}`,
+    `${resultado.pessoas}`,
   );
-  for (const t of TABELAS) {
-    const n = await contar(t);
-    diga(n === antes[t], `${t}: voltou a ${antes[t]}`, `${n}`);
+  for (const tabela of TABELAS) {
+    const contagem = await contar(tabela);
+    diga(contagem === antes[tabela], `${tabela}: voltou a ${antes[tabela]}`, `${contagem}`);
   }
 }
 
 try {
   await main();
-} catch (e) {
-  diga(false, "o teste quebrou", e instanceof Error ? (e.stack ?? e.message) : String(e));
+} catch (erro) {
+  diga(
+    false,
+    "o teste quebrou",
+    erro instanceof Error ? (erro.stack ?? erro.message) : String(erro),
+  );
   await execute(`delete from conexos_import where id = @p0`, [importId]).catch(() => {});
 } finally {
   await (await getPool()).close();

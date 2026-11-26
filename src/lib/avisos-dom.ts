@@ -7,6 +7,9 @@
  *
  * `data-avisos` marca o que é da pilha mas não é do Sonner (o "Fechar todas").
  */
-export function eventoEmAviso(e: { target: EventTarget | null }): boolean {
-  return e.target instanceof Element && !!e.target.closest("[data-sonner-toaster], [data-avisos]");
+export function eventoEmAviso(evento: { target: EventTarget | null }): boolean {
+  return (
+    evento.target instanceof Element &&
+    !!evento.target.closest("[data-sonner-toaster], [data-avisos]")
+  );
 }

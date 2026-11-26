@@ -62,15 +62,15 @@ function InicioPage() {
 
   useEffect(() => {
     getDashboardResumo()
-      .then((r) => {
-        setData(r);
+      .then((resumo) => {
+        setData(resumo);
         setErro(false);
       })
       // Engolir a falha em silêncio deixava a tela com zeros por toda parte,
       // indistinguível de uma base vazia — foi o que escondeu por semanas que a
       // consulta estava quebrada. Zero é um número; falha tem de aparecer.
-      .catch((e) => {
-        console.error("[inicio] falha ao carregar o resumo:", e);
+      .catch((falha) => {
+        console.error("[inicio] falha ao carregar o resumo:", falha);
         setErro(true);
       })
       .finally(() => setLoading(false));
@@ -78,7 +78,7 @@ function InicioPage() {
 
   const totalPagar = data.totalPagarReex + data.totalPagarVenda;
   const pctPago = totalPagar > 0 ? Math.round((data.valorPago / totalPagar) * 100) : 0;
-  const pct = (v: number) => (data.total > 0 ? Math.round((v / data.total) * 100) : 0);
+  const pct = (valor: number) => (data.total > 0 ? Math.round((valor / data.total) * 100) : 0);
 
   const hora = new Date().getHours();
   const saudacao = hora < 12 ? "Bom dia" : hora < 18 ? "Boa tarde" : "Boa noite";
@@ -322,7 +322,7 @@ function StatCard({
   loading?: boolean;
   children?: React.ReactNode;
 }) {
-  const a = ACCENT[accent];
+  const cores = ACCENT[accent];
   const inner = (
     /*
       O cartão perdeu ~34px de altura, e quase tudo veio de respiro, não de
@@ -338,11 +338,13 @@ function StatCard({
       (venda/reexibição/pago), então fica; só não precisa de 4px para isso.
     */
     <Card className="group relative h-full overflow-hidden transition-colors duration-150 hover:border-primary/40">
-      <div className={`absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r to-transparent ${a.grad}`} />
+      <div
+        className={`absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r to-transparent ${cores.grad}`}
+      />
       <div className="flex h-full flex-col p-2.5">
         <div className="flex items-center gap-2">
           <div
-            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${a.badge}`}
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${cores.badge}`}
           >
             {Icon && <Icon className="h-4 w-4" />}
           </div>
@@ -398,6 +400,6 @@ function Legend({ color, label }: { color: string; label: string }) {
   );
 }
 
-function fmtMoneyBR(n: number) {
-  return n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+function fmtMoneyBR(valor: number) {
+  return valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }

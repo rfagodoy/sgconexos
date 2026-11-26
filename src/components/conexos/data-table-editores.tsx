@@ -64,21 +64,21 @@ export function InlineCellEditor({
   numeroLivre?: boolean;
 }) {
   const alturaEditor = DENSIDADES[densidade].celula;
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      if (onSalvarEMover) onSalvarEMover(e.shiftKey ? -1 : 1, 0);
+  const handleKeyDown = (evento: React.KeyboardEvent) => {
+    if (evento.key === "Enter") {
+      evento.preventDefault();
+      if (onSalvarEMover) onSalvarEMover(evento.shiftKey ? -1 : 1, 0);
       else onSave();
     }
-    if (e.key === "Tab" && onSalvarEMover) {
-      e.preventDefault();
-      onSalvarEMover(0, e.shiftKey ? -1 : 1);
+    if (evento.key === "Tab" && onSalvarEMover) {
+      evento.preventDefault();
+      onSalvarEMover(0, evento.shiftKey ? -1 : 1);
     }
-    if (e.key === "Escape") {
-      e.preventDefault();
+    if (evento.key === "Escape") {
+      evento.preventDefault();
       onCancel();
     }
-    e.stopPropagation();
+    evento.stopPropagation();
   };
 
   // Lista LONGA (as ~2 mil pessoas de Cliente/Contratada): um <select> com
@@ -118,15 +118,15 @@ export function InlineCellEditor({
           "w-full rounded border border-primary/60 bg-background px-1 text-[11px] leading-none outline-none focus:ring-1 focus:ring-primary",
         )}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(evento) => onChange(evento.target.value)}
         onBlur={onSave}
         onKeyDown={handleKeyDown}
-        onClick={(e) => e.stopPropagation()}
+        onClick={(evento) => evento.stopPropagation()}
       >
         {!col.editOptionsRequired && <option value="">—</option>}
-        {col.editOptions.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
+        {col.editOptions.map((opcao) => (
+          <option key={opcao.value} value={opcao.value}>
+            {opcao.label}
           </option>
         ))}
       </select>
@@ -140,11 +140,11 @@ export function InlineCellEditor({
         inputMode="decimal"
         className={cn(alturaEditor, "min-w-0 py-0 text-right text-[11px] leading-none")}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(evento) => onChange(evento.target.value)}
         onBlur={onSave}
         onKeyDown={handleKeyDown}
-        onClick={(e) => e.stopPropagation()}
-        onDoubleClick={(e) => e.stopPropagation()}
+        onClick={(evento) => evento.stopPropagation()}
+        onDoubleClick={(evento) => evento.stopPropagation()}
       />
     );
   }
@@ -158,10 +158,10 @@ export function InlineCellEditor({
         inputMode="numeric"
         className={cn(alturaEditor, "min-w-0 py-0 text-right text-[11px] leading-none")}
         value={formatAmount(value)}
-        onChange={(e) => onChange(digitsToRaw(e.target.value))}
+        onChange={(evento) => onChange(digitsToRaw(evento.target.value))}
         onBlur={onSave}
         onKeyDown={handleKeyDown}
-        onClick={(e) => e.stopPropagation()}
+        onClick={(evento) => evento.stopPropagation()}
       />
     );
   }
@@ -180,10 +180,10 @@ export function InlineCellEditor({
       step={inputType === "number" ? "0.01" : undefined}
       className={cn(alturaEditor, "min-w-0 py-0 text-[11px] leading-none")}
       value={value}
-      onChange={(e) => onChange(e.target.value)}
+      onChange={(evento) => onChange(evento.target.value)}
       onBlur={onSave}
       onKeyDown={handleKeyDown}
-      onClick={(e) => e.stopPropagation()}
+      onClick={(evento) => evento.stopPropagation()}
     />
   );
 }
@@ -202,8 +202,8 @@ export const TEXTO_FORA_DA_LISTA = "\u0000";
 export const SUGESTOES_MAX = 50;
 
 /** Texto para comparar: sem acento, minúsculo, espaços simples. */
-export const paraBusca = (s: string) =>
-  s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+export const paraBusca = (texto: string) =>
+  texto.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 
 /**
  * Campo com sugestões para a lista LONGA (as ~2 mil pessoas de Participante,
@@ -240,11 +240,13 @@ export function EditorComBusca({
   /** "Corrigir o nome": fecha a edição e abre a correção do cadastro da linha. */
   corrigir?: { rotulo: string; aoCorrigir: (texto: string) => void };
 }) {
-  const [texto, setTexto] = useState(() => opcoes.find((o) => o.value === value)?.label ?? "");
+  const [texto, setTexto] = useState(
+    () => opcoes.find((opcao) => opcao.value === value)?.label ?? "",
+  );
   const [destaque, setDestaque] = useState(-1);
   const listaRef = useRef<HTMLDivElement>(null);
   const busca = paraBusca(texto);
-  const atual = opcoes.find((o) => o.value === value);
+  const atual = opcoes.find((opcao) => opcao.value === value);
   // Mostra tudo enquanto o texto é o da opção atual; ao digitar, filtra. Os que
   // começam com o texto vêm antes dos que só o contêm.
   const filtradas = useMemo(() => {
@@ -252,15 +254,15 @@ export function EditorComBusca({
       return opcoes.slice(0, SUGESTOES_MAX);
     const comeca: typeof opcoes = [];
     const contem: typeof opcoes = [];
-    for (const o of opcoes) {
-      const l = paraBusca(o.label);
-      if (l.startsWith(busca)) comeca.push(o);
-      else if (l.includes(busca)) contem.push(o);
+    for (const opcao of opcoes) {
+      const rotulo = paraBusca(opcao.label);
+      if (rotulo.startsWith(busca)) comeca.push(opcao);
+      else if (rotulo.includes(busca)) contem.push(opcao);
       if (comeca.length >= SUGESTOES_MAX) break;
     }
     return [...comeca, ...contem].slice(0, SUGESTOES_MAX);
   }, [opcoes, busca, atual]);
-  const exata = opcoes.some((o) => paraBusca(o.label) === busca);
+  const exata = opcoes.some((opcao) => paraBusca(opcao.label) === busca);
 
   useEffect(() => {
     listaRef.current
@@ -268,33 +270,33 @@ export function EditorComBusca({
       ?.scrollIntoView({ block: "nearest" });
   }, [destaque]);
 
-  const escolher = (o: { value: string; label: string }, depois: () => void) => {
-    setTexto(o.label);
-    onChange(o.value);
+  const escolher = (opcao: { value: string; label: string }, depois: () => void) => {
+    setTexto(opcao.label);
+    onChange(opcao.value);
     // Grava no quadro seguinte: o rascunho da tabela precisa já ter o valor.
     requestAnimationFrame(depois);
   };
 
-  const teclas = (e: React.KeyboardEvent) => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      e.stopPropagation();
+  const teclas = (evento: React.KeyboardEvent) => {
+    if (evento.key === "ArrowDown" || evento.key === "ArrowUp") {
+      evento.preventDefault();
+      evento.stopPropagation();
       if (!filtradas.length) return;
-      const n =
-        e.key === "ArrowDown"
+      const proximo =
+        evento.key === "ArrowDown"
           ? Math.min(filtradas.length - 1, destaque + 1)
           : Math.max(0, destaque - 1);
-      setDestaque(n);
+      setDestaque(proximo);
       return;
     }
     // Enter/Tab com uma sugestão destacada (ou a única que sobrou) escolhem
     // ela e seguem o caminho de sempre (gravar, e no modo planilha andar).
     const alvo =
       destaque >= 0 ? filtradas[destaque] : !exata && filtradas.length === 1 ? filtradas[0] : null;
-    if ((e.key === "Enter" || e.key === "Tab") && alvo && alvo.value !== value) {
-      e.preventDefault();
-      e.stopPropagation();
-      const { key, shiftKey } = e;
+    if ((evento.key === "Enter" || evento.key === "Tab") && alvo && alvo.value !== value) {
+      evento.preventDefault();
+      evento.stopPropagation();
+      const { key, shiftKey } = evento;
       escolher(alvo, () =>
         onKeyDown({
           key,
@@ -305,7 +307,7 @@ export function EditorComBusca({
       );
       return;
     }
-    onKeyDown(e);
+    onKeyDown(evento);
   };
 
   return (
@@ -319,30 +321,32 @@ export function EditorComBusca({
           className={cn(alturaEditor, "min-w-0 py-0 text-[11px] leading-none")}
           value={texto}
           placeholder={obrigatorio ? "Digite para procurar" : "Digite para procurar (vazio tira)"}
-          onChange={(e) => {
-            const t = e.target.value;
-            setTexto(t);
+          onChange={(evento) => {
+            const digitado = evento.target.value;
+            setTexto(digitado);
             setDestaque(-1);
-            const op = opcoes.find((o) => paraBusca(o.label) === paraBusca(t));
-            onChange(op ? op.value : t.trim() === "" ? "" : `${TEXTO_FORA_DA_LISTA}${t}`);
+            const op = opcoes.find((opcao) => paraBusca(opcao.label) === paraBusca(digitado));
+            onChange(
+              op ? op.value : digitado.trim() === "" ? "" : `${TEXTO_FORA_DA_LISTA}${digitado}`,
+            );
           }}
           onBlur={onSave}
           onKeyDown={teclas}
-          onClick={(e) => e.stopPropagation()}
-          onDoubleClick={(e) => e.stopPropagation()}
+          onClick={(evento) => evento.stopPropagation()}
+          onDoubleClick={(evento) => evento.stopPropagation()}
         />
       </PopoverAnchor>
       <PopoverContent
         align="start"
         sideOffset={2}
         className="w-96 p-0"
-        onOpenAutoFocus={(e) => e.preventDefault()}
-        onCloseAutoFocus={(e) => e.preventDefault()}
+        onOpenAutoFocus={(evento) => evento.preventDefault()}
+        onCloseAutoFocus={(evento) => evento.preventDefault()}
         // A lista não fecha sozinha: quem fecha é a edição (Enter, Esc, sair).
-        onInteractOutside={(e) => e.preventDefault()}
-        onEscapeKeyDown={(e) => e.preventDefault()}
+        onInteractOutside={(evento) => evento.preventDefault()}
+        onEscapeKeyDown={(evento) => evento.preventDefault()}
         // Clicar na lista não pode tirar o foco do campo (o blur gravaria).
-        onMouseDown={(e) => e.preventDefault()}
+        onMouseDown={(evento) => evento.preventDefault()}
       >
         <div ref={listaRef} role="listbox" className="max-h-64 overflow-y-auto p-1">
           {filtradas.length === 0 ? (
@@ -350,21 +354,21 @@ export function EditorComBusca({
               Nenhum cadastro com esse nome.
             </p>
           ) : (
-            filtradas.map((o, i) => (
+            filtradas.map((opcao, i) => (
               <div
-                key={o.value}
+                key={opcao.value}
                 role="option"
                 data-indice={i}
-                aria-selected={o.value === value}
+                aria-selected={opcao.value === value}
                 onMouseEnter={() => setDestaque(i)}
-                onClick={() => escolher(o, onSave)}
+                onClick={() => escolher(opcao, onSave)}
                 className={cn(
                   "relative flex w-full cursor-pointer select-none items-center rounded-sm py-1 pl-2 pr-7 text-[12.5px]",
                   i === destaque && "bg-accent text-accent-foreground",
                 )}
               >
-                <span className="truncate">{o.label}</span>
-                {o.value === value && <Check className="absolute right-2 h-3.5 w-3.5" />}
+                <span className="truncate">{opcao.label}</span>
+                {opcao.value === value && <Check className="absolute right-2 h-3.5 w-3.5" />}
               </div>
             ))
           )}
@@ -452,7 +456,7 @@ export function BarraDeValor<T>({
       // Rascunho da edição aberta. Data e lista editam na célula (seletor de
       // data, lista de opções); aqui o rascunho aparece como se lê.
       valor = col.editOptions
-        ? (col.editOptions.find((o) => o.value === rascunho)?.label ?? "")
+        ? (col.editOptions.find((opcao) => opcao.value === rascunho)?.label ?? "")
         : col.type === "date"
           ? valorCompleto("date", rascunho)
           : rascunho;
@@ -515,17 +519,17 @@ export function BarraDeValor<T>({
             // Excel. Data e lista abrem o editor da própria célula.
             if (estado === "editavel" && !editando) onAbrir();
           }}
-          onChange={(e) => onRascunho(e.target.value)}
-          onKeyDown={(e) => {
+          onChange={(evento) => onRascunho(evento.target.value)}
+          onKeyDown={(evento) => {
             if (!editando || !editandoNaBarra) return;
-            if (e.key === "Enter") {
-              e.preventDefault();
-              onFechar(true, [e.shiftKey ? -1 : 1, 0]);
-            } else if (e.key === "Tab") {
-              e.preventDefault();
-              onFechar(true, [0, e.shiftKey ? -1 : 1]);
-            } else if (e.key === "Escape") {
-              e.preventDefault();
+            if (evento.key === "Enter") {
+              evento.preventDefault();
+              onFechar(true, [evento.shiftKey ? -1 : 1, 0]);
+            } else if (evento.key === "Tab") {
+              evento.preventDefault();
+              onFechar(true, [0, evento.shiftKey ? -1 : 1]);
+            } else if (evento.key === "Escape") {
+              evento.preventDefault();
               onFechar(false, undefined, true);
             }
           }}

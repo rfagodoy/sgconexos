@@ -30,9 +30,9 @@ const TABELAS = [
 
 const contar = async () => {
   const out: Record<string, number> = {};
-  for (const t of TABELAS) {
-    const [{ n }] = await query<{ n: number }>(`select count(*) as n from ${t}`);
-    out[t] = Number(n);
+  for (const tabela of TABELAS) {
+    const [{ n }] = await query<{ n: number }>(`select count(*) as n from ${tabela}`);
+    out[tabela] = Number(n);
   }
   return out;
 };
@@ -49,24 +49,25 @@ const leitura = await lerPlanilhaParaStaging(arquivo, importId);
 console.log(`linhas lidas: ${leitura.totalLinhas.toLocaleString("pt-BR")}\n`);
 
 const t0 = Date.now();
-const r = await aplicarLookups(importId);
+const resultado = await aplicarLookups(importId);
 const seg = (Date.now() - t0) / 1000;
 
-if (r.funcoesSemConsiderar.length) {
+if (resultado.funcoesSemConsiderar.length) {
   console.log(`IMPORTAÇÃO RECUSADA — funções novas sem "Considerar função":`);
-  for (const f of r.funcoesSemConsiderar.slice(0, 10)) console.log(`  · ${f}`);
+  for (const funcao of resultado.funcoesSemConsiderar.slice(0, 10)) console.log(`  · ${funcao}`);
 } else {
   console.log(`aplicarLookups em ${seg.toFixed(1)}s`);
-  for (const [tipo, n] of Object.entries(r.criados)) {
-    if (n > 0) console.log(`  ${tipo.padEnd(18)} ${n} criado(s)`);
+  for (const [tipo, quantidade] of Object.entries(resultado.criados)) {
+    if (quantidade > 0) console.log(`  ${tipo.padEnd(18)} ${quantidade} criado(s)`);
   }
 }
 
 const depois = await contar();
 console.log("\ndelta por tabela:");
-for (const t of TABELAS) {
-  const d = depois[t] - antes[t];
-  if (d !== 0) console.log(`  ${t.padEnd(22)} ${antes[t]} → ${depois[t]}  (+${d})`);
+for (const tabela of TABELAS) {
+  const diferenca = depois[tabela] - antes[tabela];
+  if (diferenca !== 0)
+    console.log(`  ${tabela.padEnd(22)} ${antes[tabela]} → ${depois[tabela]}  (+${diferenca})`);
 }
 
 // ── Conferências ───────────────────────────────────────────────────────────
@@ -80,7 +81,7 @@ const [{ semFuncao }] = await query<{ semFuncao: number }>(
 );
 checks.push([
   "toda linha com função ficou resolvida",
-  r.funcoesSemConsiderar.length > 0 || Number(semFuncao) === 0,
+  resultado.funcoesSemConsiderar.length > 0 || Number(semFuncao) === 0,
   `${semFuncao} sem`,
 ]);
 
@@ -121,10 +122,11 @@ for (const [nome, passou, detalhe] of checks) {
 }
 
 // ── Desfaz ─────────────────────────────────────────────────────────────────
-for (const t of TABELAS) await execute(`delete from ${t} where criado_em >= @p0`, [marcoTempo]);
+for (const tabela of TABELAS)
+  await execute(`delete from ${tabela} where criado_em >= @p0`, [marcoTempo]);
 await execute(`delete from conexos_import where id = @p0`, [importId]);
 const final = await contar();
-const voltou = TABELAS.every((t) => final[t] === antes[t]);
+const voltou = TABELAS.every((tabela) => final[tabela] === antes[tabela]);
 console.log(`\nbase restaurada: ${voltou ? "sim" : "NÃO"}`);
 
 await (await getPool()).close();

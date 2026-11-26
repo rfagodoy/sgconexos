@@ -27,8 +27,8 @@ const diga = (passou: boolean, texto: string, detalhe = "") => {
   console.log(`  ${passou ? "✓" : "✗"} ${texto}${passou ? "" : "  → " + detalhe}`);
   if (!passou) ok = false;
 };
-const contar = async (t: string) =>
-  Number((await query<{ n: number }>(`select count(*) as n from ${t}`))[0].n);
+const contar = async (tabela: string) =>
+  Number((await query<{ n: number }>(`select count(*) as n from ${tabela}`))[0].n);
 
 const TABELAS = [
   "conexos",
@@ -40,7 +40,7 @@ const TABELAS = [
   "reexibicoes",
 ];
 const antes: Record<string, number> = {};
-for (const t of TABELAS) antes[t] = await contar(t);
+for (const tabela of TABELAS) antes[tabela] = await contar(tabela);
 
 await execute(`insert into conexos_import (id, arquivo_nome, status) values (@p0, @p1, 'LENDO')`, [
   importId,
@@ -49,8 +49,8 @@ await execute(`insert into conexos_import (id, arquivo_nome, status) values (@p0
 
 let pico = 0;
 const amostra = setInterval(() => {
-  const m = process.memoryUsage();
-  pico = Math.max(pico, m.heapUsed + m.external);
+  const memoria = process.memoryUsage();
+  pico = Math.max(pico, memoria.heapUsed + memoria.external);
 }, 100);
 
 const t0 = Date.now();
@@ -63,10 +63,10 @@ if (leitura.erro) {
 
 const cron: Array<[string, number]> = [];
 const marcar = async <T>(nome: string, fn: () => Promise<T>): Promise<T> => {
-  const t = Date.now();
-  const r = await fn();
-  cron.push([nome, Date.now() - t]);
-  return r;
+  const inicio = Date.now();
+  const resultado = await fn();
+  cron.push([nome, Date.now() - inicio]);
+  return resultado;
 };
 
 const rl = await marcar("lookups", () => aplicarLookups(importId));
@@ -85,13 +85,13 @@ const rx = await marcar("conexos", () => aplicarConexos(importId));
 // atualização pode citar. Numa planilha só de inclusões roda a vazio.
 const ra = await marcar("atualizações", () => aplicarAtualizacoes(importId));
 clearInterval(amostra);
-const m = process.memoryUsage();
-pico = Math.max(pico, m.heapUsed + m.external);
+const memoria = process.memoryUsage();
+pico = Math.max(pico, memoria.heapUsed + memoria.external);
 
 console.log(`\n${leitura.totalLinhas.toLocaleString("pt-BR")} linhas`);
 console.log(`  leitura → staging ... ${(tLeitura / 1000).toFixed(1)}s`);
 for (const [nome, ms] of cron) console.log(`  ${nome.padEnd(18)} ... ${(ms / 1000).toFixed(1)}s`);
-const totalSeg = (tLeitura + cron.reduce((s, [, ms]) => s + ms, 0)) / 1000;
+const totalSeg = (tLeitura + cron.reduce((soma, [, ms]) => soma + ms, 0)) / 1000;
 console.log(
   `  TOTAL .............. ${totalSeg.toFixed(1)}s   pico ${(pico / 1024 / 1024).toFixed(0)} MB`,
 );
@@ -112,7 +112,7 @@ if (ra.linhas || ra.idsDesconhecidos)
 // ── Conferências ───────────────────────────────────────────────────────────
 console.log("");
 const depois: Record<string, number> = {};
-for (const t of TABELAS) depois[t] = await contar(t);
+for (const tabela of TABELAS) depois[tabela] = await contar(tabela);
 
 diga(
   depois.conexos - antes.conexos === rx.criados,
@@ -178,7 +178,7 @@ const origens = await query<{ origem: string; n: number }>(
     group by origem`,
   [importId],
 );
-console.log(`  (origens: ${origens.map((o) => `${o.origem}=${o.n}`).join(", ")})`);
+console.log(`  (origens: ${origens.map((origem) => `${origem.origem}=${origem.n}`).join(", ")})`);
 diga(origens.length > 0, "origem derivada do rótulo da planilha");
 
 // Contagem de tabela não pega atualização (não muda nº de linhas): confere que
@@ -201,27 +201,28 @@ if (rev.campos) console.log(`\ndesfazer: ${rev.campos} campo(s) restaurado(s)`);
 const novos = (tipo: string) =>
   `select valor from conexos_import_mapa where import_id = '${importId}' and tipo = '${tipo}'`;
 await execute(`delete from conexos where id in (${novos("conexoNovo")})`);
-for (const t of ["elenco_items", "licenciamentos", "reexibicoes"])
-  await execute(`delete from ${t} where produto_id in (${novos("produtoNovo")})`);
+for (const tabela of ["elenco_items", "licenciamentos", "reexibicoes"])
+  await execute(`delete from ${tabela} where produto_id in (${novos("produtoNovo")})`);
 await execute(`delete from produtos where id in (${novos("produtoNovo")})`);
 await execute(`delete from contrato_partes where contrato_id in (${novos("contratoNovo")})`);
 await execute(`delete from contratos where id in (${novos("contratoNovo")})`);
 await execute(`delete from pessoas where id in (${novos("pessoaNova")})`);
-for (const t of ["funcoes", "tipos_obra", "orcamento", "moedas", "paises", "indices_reajuste"])
+for (const tabela of ["funcoes", "tipos_obra", "orcamento", "moedas", "paises", "indices_reajuste"])
   await execute(
-    `delete from ${t} where id in (
+    `delete from ${tabela} where id in (
        select chave from conexos_import_mapa
-        where import_id = '${importId}' and tipo = 'lookupNovo' and valor = '${t}')`,
+        where import_id = '${importId}' and tipo = 'lookupNovo' and valor = '${tabela}')`,
   );
 await execute(`delete from conexos_import where id = @p0`, [importId]);
 
 const final: Record<string, number> = {};
-for (const t of TABELAS) final[t] = await contar(t);
-const voltou = TABELAS.every((t) => final[t] === antes[t]);
+for (const tabela of TABELAS) final[tabela] = await contar(tabela);
+const voltou = TABELAS.every((tabela) => final[tabela] === antes[tabela]);
 console.log(`\nbase restaurada: ${voltou ? "sim" : "NÃO"}`);
 if (!voltou)
-  for (const t of TABELAS)
-    if (final[t] !== antes[t]) console.log(`  ${t}: ${antes[t]} → ${final[t]}`);
+  for (const tabela of TABELAS)
+    if (final[tabela] !== antes[tabela])
+      console.log(`  ${tabela}: ${antes[tabela]} → ${final[tabela]}`);
 
 await (await getPool()).close();
 process.exit(ok && voltou ? 0 : 1);

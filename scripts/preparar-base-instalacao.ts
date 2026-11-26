@@ -38,9 +38,9 @@ const TABELAS_CONTAGEM = [
 
 async function contar() {
   const linhas: Record<string, number> = {};
-  for (const t of TABELAS_CONTAGEM) {
-    const r = await query<{ n: number }>(`select count(*) as n from ${t}`);
-    linhas[t] = Number(r[0]?.n ?? 0);
+  for (const tabela of TABELAS_CONTAGEM) {
+    const resultado = await query<{ n: number }>(`select count(*) as n from ${tabela}`);
+    linhas[tabela] = Number(resultado[0]?.n ?? 0);
   }
   return linhas;
 }
@@ -63,16 +63,17 @@ async function main() {
   console.log(`\n=== Preparando "${alvo}" para instalação ===\n`);
   const antes = await contar();
   console.log("Antes:");
-  for (const [t, n] of Object.entries(antes)) console.log(`  ${t}: ${n.toLocaleString("pt-BR")}`);
+  for (const [tabela, quantidade] of Object.entries(antes))
+    console.log(`  ${tabela}: ${quantidade.toLocaleString("pt-BR")}`);
 
   // Histórico primeiro (não bloqueia nada), depois as entidades na ordem das FKs.
-  for (const t of HISTORICO) {
-    const n = await execute(`delete from ${t}`);
-    console.log(`\n✓ ${t}: ${n} linha(s) apagada(s)`);
+  for (const tabela of HISTORICO) {
+    const apagadas = await execute(`delete from ${tabela}`);
+    console.log(`\n✓ ${tabela}: ${apagadas} linha(s) apagada(s)`);
   }
-  for (const t of ENTIDADES) {
-    const n = await execute(`delete from ${t}`);
-    console.log(`✓ ${t} (+ filhos em cascata): ${n} linha(s) apagada(s)`);
+  for (const tabela of ENTIDADES) {
+    const apagadas = await execute(`delete from ${tabela}`);
+    console.log(`✓ ${tabela} (+ filhos em cascata): ${apagadas} linha(s) apagada(s)`);
   }
 
   await execute(`ALTER SEQUENCE conexos_id_seq RESTART WITH 1`);
@@ -80,14 +81,15 @@ async function main() {
 
   const depois = await contar();
   console.log("\nDepois:");
-  for (const [t, n] of Object.entries(depois)) console.log(`  ${t}: ${n.toLocaleString("pt-BR")}`);
+  for (const [tabela, quantidade] of Object.entries(depois))
+    console.log(`  ${tabela}: ${quantidade.toLocaleString("pt-BR")}`);
 
   console.log("\n=== Base pronta. Preservados: lookups, usuários, perfis, preferências. ===");
   await (await getPool()).close();
   process.exit(0);
 }
 
-main().catch((e) => {
-  console.error("falhou:", e);
+main().catch((erro) => {
+  console.error("falhou:", erro);
   process.exit(1);
 });

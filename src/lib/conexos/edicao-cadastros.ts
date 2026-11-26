@@ -114,11 +114,11 @@ async function parteExibida(conexoId: string, papel: Papel): Promise<ParteExibid
 
 /** Favorecido da linha (rateio entre herdeiros, 1.4.13), se ela tiver. */
 async function favorecidoDoConexo(conexoId: string): Promise<string | null> {
-  const c = await queryOne<{ pessoaId: string | null }>(
+  const conexo = await queryOne<{ pessoaId: string | null }>(
     `select favorecido_pessoa_id as pessoaId from conexos where id = @p0`,
     [conexoId],
   );
-  return c?.pessoaId ?? null;
+  return conexo?.pessoaId ?? null;
 }
 
 /**
@@ -133,23 +133,23 @@ async function pessoaDoConexo(
   alvo: "participante" | "contratada",
 ): Promise<string> {
   if (alvo === "participante") {
-    const c = await queryOne<{ pessoaId: string | null }>(
+    const conexo = await queryOne<{ pessoaId: string | null }>(
       `select c.pessoa_id as pessoaId from conexos c
          join pessoas pe on pe.id = c.pessoa_id
         where c.id = @p0`,
       [conexoId],
     );
-    if (!c?.pessoaId) {
+    if (!conexo?.pessoaId) {
       const existe = await queryOne(`select 1 as x from conexos where id = @p0`, [conexoId]);
       if (!existe) conflito("Este conexo não existe mais.");
       conflito("Este conexo não tem participante. Escolha um na coluna Participante.");
     }
-    return c.pessoaId;
+    return conexo.pessoaId;
   }
   const favorecido = await favorecidoDoConexo(conexoId);
   if (favorecido) return favorecido;
-  const p = await parteExibida(conexoId, "CONTRATADA");
-  const pessoaId = p.vendaPessoaId ?? p.saPessoaId;
+  const parte = await parteExibida(conexoId, "CONTRATADA");
+  const pessoaId = parte.vendaPessoaId ?? parte.saPessoaId;
   if (!pessoaId) conflito("Este conexo não tem contratada. Escolha uma na coluna Contratada.");
   return pessoaId;
 }
@@ -162,13 +162,13 @@ async function pessoaDoConexo(
  * licenciamento. É exata.
  */
 async function conexosDoContrato(contratoId: string): Promise<number> {
-  const r = await queryOne<{ n: number }>(
+  const contagem = await queryOne<{ n: number }>(
     `select count(*) as n from conexos
       where contrato_id = @p0
          or licenciamento_id in (select id from licenciamentos where contrato_id = @p0)`,
     [contratoId],
   );
-  return r?.n ?? 0;
+  return contagem?.n ?? 0;
 }
 
 /**
@@ -188,13 +188,13 @@ async function conexosDaPessoa(
   alvo: "participante" | "contratada",
 ): Promise<number> {
   if (alvo === "participante") {
-    const r = await queryOne<{ n: number }>(
+    const comoParticipante = await queryOne<{ n: number }>(
       `select count(*) as n from conexos where pessoa_id = @p0`,
       [pessoaId],
     );
-    return r?.n ?? 0;
+    return comoParticipante?.n ?? 0;
   }
-  const r = await queryOne<{ n: number }>(
+  const comoContratada = await queryOne<{ n: number }>(
     `select count(*) as n from conexos c
       where c.favorecido_pessoa_id = @p0
          or c.contrato_id in (select contrato_id from contrato_partes
@@ -205,7 +205,7 @@ async function conexosDaPessoa(
                                         where pessoa_id = @p0 and papel = 'CONTRATADA'))`,
     [pessoaId],
   );
-  return r?.n ?? 0;
+  return comoContratada?.n ?? 0;
 }
 
 // ─── 1. Campo do cadastro da pessoa ──────────────────────────────────────────
@@ -231,9 +231,9 @@ const COLUNA: Record<CampoPessoaEditavel, string> = {
  * isso — 1.1.11).
  */
 function converterCampo(campo: CampoPessoaEditavel, bruto: string): string | null {
-  const r = converterCampoPessoa(campo, bruto);
-  if (!r.ok) return invalido(r.motivo);
-  return r.valor;
+  const convertido = converterCampoPessoa(campo, bruto);
+  if (!convertido.ok) return invalido(convertido.motivo);
+  return convertido.valor;
 }
 
 /**
@@ -348,7 +348,12 @@ export async function impactoDoNomeDoParticipante(
   alvo: "participante" | "contratada" = "participante",
 ): Promise<ImpactoNome> {
   const pessoaId = await pessoaDoConexo(conexoId, alvo);
-  const r = await queryOne<{ nome: string; conexos: number; obras: number; contratos: number }>(
+  const resumo = await queryOne<{
+    nome: string;
+    conexos: number;
+    obras: number;
+    contratos: number;
+  }>(
     alvo === "participante"
       ? `select pe.nome,
             (select count(*) from conexos where pessoa_id = pe.id) as conexos,
@@ -364,10 +369,10 @@ export async function impactoDoNomeDoParticipante(
   );
   return {
     pessoaId,
-    nome: r?.nome ?? "",
-    conexos: Number(r?.conexos ?? 0),
-    obras: Number(r?.obras ?? 0),
-    contratos: Number(r?.contratos ?? 0),
+    nome: resumo?.nome ?? "",
+    conexos: Number(resumo?.conexos ?? 0),
+    obras: Number(resumo?.obras ?? 0),
+    contratos: Number(resumo?.contratos ?? 0),
   };
 }
 
@@ -439,7 +444,7 @@ function novoIdParte(contratoId: string): string {
 export async function trocarParte(
   data: TrocarParteEntrada,
 ): Promise<{ contratoId: string; conexosAfetados: number }> {
-  const p = await parteExibida(data.conexoId, data.papel);
+  const parte = await parteExibida(data.conexoId, data.papel);
 
   // O contrato alvo é o que a grade está MOSTRANDO para o papel: venda se ele
   // tem parte com o papel, senão serviços artísticos. Se nenhum tem, a parte
@@ -447,9 +452,9 @@ export async function trocarParte(
   // que a célula passará a ler.
   let contratoId: string | null;
   let parteId: string | null;
-  if (p.vendaParteId) [contratoId, parteId] = [p.vendaId, p.vendaParteId];
-  else if (p.saParteId) [contratoId, parteId] = [p.saId, p.saParteId];
-  else [contratoId, parteId] = [p.vendaId ?? p.saId, null];
+  if (parte.vendaParteId) [contratoId, parteId] = [parte.vendaId, parte.vendaParteId];
+  else if (parte.saParteId) [contratoId, parteId] = [parte.saId, parte.saParteId];
+  else [contratoId, parteId] = [parte.vendaId ?? parte.saId, null];
   if (!contratoId) {
     conflito("Este conexo não tem contrato. Vincule um contrato antes de escolher as partes.");
   }
@@ -527,7 +532,7 @@ export async function alterarTipoContrato(
 ): Promise<{ contratoId: string; conexosAfetados: number }> {
   // Os contratos de cada lado, como no `CONEXO_FROM`: SA direto, venda pelo
   // licenciamento; `left join contratos` para que um id órfão não conte.
-  const c = await queryOne<{ saId: string | null; vendaId: string | null }>(
+  const conexo = await queryOne<{ saId: string | null; vendaId: string | null }>(
     `select csa.id as saId, cv.id as vendaId
        from conexos c
        left join contratos csa on csa.id = c.contrato_id
@@ -536,8 +541,8 @@ export async function alterarTipoContrato(
       where c.id = @p0`,
     [data.conexoId],
   );
-  if (!c) conflito("Este conexo não existe mais.");
-  const contratoId = data.lado === "sa" ? c.saId : c.vendaId;
+  if (!conexo) conflito("Este conexo não existe mais.");
+  const contratoId = data.lado === "sa" ? conexo.saId : conexo.vendaId;
   if (!contratoId) {
     conflito(
       data.lado === "sa"

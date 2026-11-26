@@ -58,8 +58,8 @@ export class ParamBag {
 // Escapa curingas do LIKE do T-SQL. Diferença em relação ao Postgres: o SQL
 // Server também trata `[` como metacaractere de classe — por isso ele é
 // escapado aqui (com ESCAPE '\' nas cláusulas LIKE, abaixo).
-export function escapeLike(s: string): string {
-  return s.replace(/([\\%_[])/g, "\\$1");
+export function escapeLike(texto: string): string {
+  return texto.replace(/([\\%_[])/g, "\\$1");
 }
 
 /** Texto cru → minúsculo, sem nulos (para comparações de igualdade/LIKE). */
@@ -73,27 +73,27 @@ function textCondition(
   value: string,
   bag: ParamBag,
 ): string | undefined {
-  const q = value.trim().toLowerCase();
+  const busca = value.trim().toLowerCase();
   const lc = lowerCoalesce(colSql);
   const like = (pat: string) => `${lc} like ${bag.add(pat)} escape '\\'`;
   const notLike = (pat: string) => `${lc} not like ${bag.add(pat)} escape '\\'`;
   switch (op) {
     case "contains":
-      return q ? like(`%${escapeLike(q)}%`) : undefined;
+      return busca ? like(`%${escapeLike(busca)}%`) : undefined;
     case "notContains":
-      return q ? notLike(`%${escapeLike(q)}%`) : undefined;
+      return busca ? notLike(`%${escapeLike(busca)}%`) : undefined;
     case "equals":
-      return `${lc} = ${bag.add(q)}`;
+      return `${lc} = ${bag.add(busca)}`;
     case "notEquals":
-      return `${lc} <> ${bag.add(q)}`;
+      return `${lc} <> ${bag.add(busca)}`;
     case "starts":
-      return like(`${escapeLike(q)}%`);
+      return like(`${escapeLike(busca)}%`);
     case "notStarts":
-      return notLike(`${escapeLike(q)}%`);
+      return notLike(`${escapeLike(busca)}%`);
     case "ends":
-      return like(`%${escapeLike(q)}`);
+      return like(`%${escapeLike(busca)}`);
     case "notEnds":
-      return notLike(`%${escapeLike(q)}`);
+      return notLike(`%${escapeLike(busca)}`);
     case "empty":
       return `(${colSql} is null or ${colSql} = '')`;
   }
@@ -113,18 +113,18 @@ function textCondition(
 function numberCondition(
   numSql: string,
   op: NumberOp,
-  a: string,
-  b: string,
+  operandoA: string,
+  operandoB: string,
   bag: ParamBag,
 ): string | undefined {
   if (op === "empty") return `${numSql} is null`;
-  const da = operandoDecimal(a);
+  const da = operandoDecimal(operandoA);
   if (da === null) return undefined;
   const cortado = (texto: string) =>
     `round(cast(${numSql} as decimal(38,10)), ${casasDigitadas(texto)}, 1)`;
-  const valor = (d: string) => `cast(${bag.add(d)} as decimal(38,10))`;
+  const valor = (decimal: string) => `cast(${bag.add(decimal)} as decimal(38,10))`;
   const notNull = `${numSql} is not null`;
-  const ca = cortado(a);
+  const ca = cortado(operandoA);
   switch (op) {
     case "eq":
       return `(${notNull} and ${ca} = ${valor(da)})`;
@@ -139,10 +139,10 @@ function numberCondition(
     case "lte":
       return `(${notNull} and ${ca} <= ${valor(da)})`;
     case "between": {
-      const db = operandoDecimal(b);
+      const db = operandoDecimal(operandoB);
       if (db === null) return undefined;
       // Cada limite corta pelas SUAS casas: "entre 100 e 2315,04".
-      return `(${notNull} and ${ca} >= ${valor(da)} and ${cortado(b)} <= ${valor(db)})`;
+      return `(${notNull} and ${ca} >= ${valor(da)} and ${cortado(operandoB)} <= ${valor(db)})`;
     }
   }
 }
@@ -152,37 +152,37 @@ function numberCondition(
 function dateCondition(
   colSql: string,
   op: DateOp,
-  a: string,
-  b: string,
+  operandoA: string,
+  operandoB: string,
   bag: ParamBag,
 ): string | undefined {
   const day = `left(${colSql}, 10)`;
   if (op === "empty") return `(${colSql} is null or ${colSql} = '')`;
-  if (!a) return undefined;
+  if (!operandoA) return undefined;
   const notEmpty = `(${colSql} is not null and ${colSql} <> '')`;
   switch (op) {
     case "eq":
-      return `(${notEmpty} and ${day} = ${bag.add(a)})`;
+      return `(${notEmpty} and ${day} = ${bag.add(operandoA)})`;
     case "neq":
-      return `(${notEmpty} and ${day} <> ${bag.add(a)})`;
+      return `(${notEmpty} and ${day} <> ${bag.add(operandoA)})`;
     case "before":
-      return `(${notEmpty} and ${day} < ${bag.add(a)})`;
+      return `(${notEmpty} and ${day} < ${bag.add(operandoA)})`;
     case "beforeEq":
-      return `(${notEmpty} and ${day} <= ${bag.add(a)})`;
+      return `(${notEmpty} and ${day} <= ${bag.add(operandoA)})`;
     case "after":
-      return `(${notEmpty} and ${day} > ${bag.add(a)})`;
+      return `(${notEmpty} and ${day} > ${bag.add(operandoA)})`;
     case "afterEq":
-      return `(${notEmpty} and ${day} >= ${bag.add(a)})`;
+      return `(${notEmpty} and ${day} >= ${bag.add(operandoA)})`;
     case "between":
-      return b
-        ? `(${notEmpty} and ${day} >= ${bag.add(a)} and ${day} <= ${bag.add(b)})`
+      return operandoB
+        ? `(${notEmpty} and ${day} >= ${bag.add(operandoA)} and ${day} <= ${bag.add(operandoB)})`
         : undefined;
   }
 }
 
 function enumCondition(colSql: string, selected: string[], bag: ParamBag): string | undefined {
   if (!selected.length) return undefined;
-  const list = selected.map((v) => bag.add(v)).join(", ");
+  const list = selected.map((valor) => bag.add(valor)).join(", ");
   return `coalesce(${colSql}, '') in (${list})`;
 }
 
@@ -218,25 +218,25 @@ function valoresCondition(
   bag: ParamBag,
   exceto = false,
 ): string | undefined {
-  const k = chaveDeValor(colSql, type);
+  const chave = chaveDeValor(colSql, type);
   const numerica = type === "number" || type === "money" || type === "percent";
   const dentroDaLista = (lista: string) =>
     numerica
-      ? `${k} in (select try_cast(value as decimal(38,10)) from openjson(${lista}))`
-      : `${k} in (select value from openjson(${lista}))`;
+      ? `${chave} in (select try_cast(value as decimal(38,10)) from openjson(${lista}))`
+      : `${chave} in (select value from openjson(${lista}))`;
   if (exceto) {
     // "Tudo, exceto os desmarcados" (1.4.7): é como fica o filtro quando a
     // lista do painel não trouxe todos os valores — os que a pessoa nem viu
     // continuam valendo. O NULL fica de fora do NOT IN (daria UNKNOWN) e é
     // decidido só por `vazias`.
     const naoVazio = valores.length
-      ? `(${k} is not null and not ${dentroDaLista(bag.add(JSON.stringify(valores)))})`
-      : `${k} is not null`;
-    return vazias ? naoVazio : `(${k} is null or ${naoVazio})`;
+      ? `(${chave} is not null and not ${dentroDaLista(bag.add(JSON.stringify(valores)))})`
+      : `${chave} is not null`;
+    return vazias ? naoVazio : `(${chave} is null or ${naoVazio})`;
   }
   const partes: string[] = [];
   if (valores.length) partes.push(dentroDaLista(bag.add(JSON.stringify(valores))));
-  if (vazias) partes.push(`${k} is null`);
+  if (vazias) partes.push(`${chave} is null`);
   // Nada marcado = nenhuma linha. É o que o Excel faz ao desmarcar tudo, e a
   // tela não deixa aplicar assim — mas, se chegar, a resposta certa é vazio.
   if (!partes.length) return "1 = 0";
@@ -272,8 +272,8 @@ export function buildColumnFilter(
 ): string | undefined {
   if (filter.kind === "compound") {
     const parts = filter.exprs
-      .map((e) => exprCondition(colSql, type, e, bag))
-      .filter((x): x is string => !!x);
+      .map((expressao) => exprCondition(colSql, type, expressao, bag))
+      .filter((condicao): condicao is string => !!condicao);
     if (!parts.length) return undefined;
     const joined = parts.join(filter.logic === "OR" ? " or " : " and ");
     return `(${joined})`;

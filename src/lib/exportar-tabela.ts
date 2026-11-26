@@ -26,32 +26,34 @@ export interface ColunaExportavel<T> {
 
 /** As colunas com dados: as que começam com "_" são controles da tela (ações). */
 export function colunasExportaveis<C extends { id: string }>(colunas: readonly C[]): C[] {
-  return colunas.filter((c) => !c.id.startsWith("_"));
+  return colunas.filter((coluna) => !coluna.id.startsWith("_"));
 }
 
 /**
  * Data ISO → Date em UTC. O ExcelJS grava a data em UTC, então montar em horário
  * local faria 12/03 virar 11/03 em fuso negativo.
  */
-function dataDaCelula(v: unknown): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v ?? ""));
-  return m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) : null;
+function dataDaCelula(valor: unknown): Date | null {
+  const partes = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(valor ?? ""));
+  return partes
+    ? new Date(Date.UTC(Number(partes[1]), Number(partes[2]) - 1, Number(partes[3])))
+    : null;
 }
 
 function valorDaCelula<T>(coluna: ColunaExportavel<T>, linha: T): ExcelJS.CellValue {
-  const v = coluna.accessor(linha);
-  if (v == null || v === "") return null;
+  const valor = coluna.accessor(linha);
+  if (valor == null || valor === "") return null;
   switch (coluna.type) {
     case "date":
-      return dataDaCelula(v) ?? String(v);
+      return dataDaCelula(valor) ?? String(valor);
     case "number":
     case "money":
     case "percent": {
-      const n = Number(v);
-      return Number.isFinite(n) ? n : String(v);
+      const numero = Number(valor);
+      return Number.isFinite(numero) ? numero : String(valor);
     }
     default:
-      return String(v);
+      return String(valor);
   }
 }
 
@@ -76,7 +78,7 @@ export async function montarPlanilhaTabela<T>(
     views: [{ state: "frozen", ySplit: 1 }],
   });
 
-  const cabecalho = ws.addRow(colunas.map((c) => c.header));
+  const cabecalho = ws.addRow(colunas.map((coluna) => coluna.header));
   cabecalho.height = 20;
   cabecalho.eachCell((cell) => {
     cell.font = { bold: true, color: { argb: COR_TEXTO_CABECALHO }, size: 11 };
@@ -84,22 +86,22 @@ export async function montarPlanilhaTabela<T>(
     cell.alignment = { vertical: "middle", horizontal: "center" };
   });
 
-  const larguras = colunas.map((c) => c.header.length);
+  const larguras = colunas.map((coluna) => coluna.header.length);
   for (const linha of linhas) {
-    const valores = colunas.map((c) => valorDaCelula(c, linha));
+    const valores = colunas.map((coluna) => valorDaCelula(coluna, linha));
     const row = ws.addRow(valores);
-    valores.forEach((v, i) => {
-      if (v instanceof Date) {
+    valores.forEach((valor, i) => {
+      if (valor instanceof Date) {
         row.getCell(i + 1).numFmt = "dd/mm/yyyy";
         larguras[i] = Math.max(larguras[i], 10);
-      } else if (v !== null) {
-        larguras[i] = Math.max(larguras[i], String(v).length);
+      } else if (valor !== null) {
+        larguras[i] = Math.max(larguras[i], String(valor).length);
       }
     });
   }
 
-  larguras.forEach((l, i) => {
-    ws.getColumn(i + 1).width = Math.min(Math.max(l + 2, LARGURA_MIN), LARGURA_MAX);
+  larguras.forEach((largura, i) => {
+    ws.getColumn(i + 1).width = Math.min(Math.max(largura + 2, LARGURA_MIN), LARGURA_MAX);
   });
   if (colunas.length) {
     ws.autoFilter = {

@@ -21,13 +21,13 @@
 import type { Permissao } from "./permission-types";
 
 /** A permissão autoriza gravar dados que a carga também grava ou lê? */
-export function ehPermissaoDeGravacao(p: Permissao): boolean {
+export function ehPermissaoDeGravacao(permissao: Permissao): boolean {
   return (
-    p.endsWith(".incluir") ||
-    p.endsWith(".alterar") ||
-    p.endsWith(".excluir") ||
-    p === "conexos.editar" ||
-    p === "conexos.gerenciar_colunas"
+    permissao.endsWith(".incluir") ||
+    permissao.endsWith(".alterar") ||
+    permissao.endsWith(".excluir") ||
+    permissao === "conexos.editar" ||
+    permissao === "conexos.gerenciar_colunas"
   );
 }
 
@@ -50,23 +50,23 @@ function hora(iso: string): string {
 }
 
 /** A frase da faixa no topo das telas. */
-export function textoFaixaSomenteConsulta(t: ImportacaoEmAndamento): string {
-  return `${INICIO_RECUSA} por ${t.porQuem} desde ${hora(t.desde)} — sistema disponível só para consulta`;
+export function textoFaixaSomenteConsulta(trava: ImportacaoEmAndamento): string {
+  return `${INICIO_RECUSA} por ${trava.porQuem} desde ${hora(trava.desde)} — sistema disponível só para consulta`;
 }
 
 /** A frase com que o servidor recusa a gravação. */
-export function textoRecusaSomenteConsulta(t: ImportacaoEmAndamento): string {
+export function textoRecusaSomenteConsulta(trava: ImportacaoEmAndamento): string {
   return (
-    `${INICIO_RECUSA} por ${t.porQuem} desde ${hora(t.desde)}. Enquanto ela não terminar, ` +
+    `${INICIO_RECUSA} por ${trava.porQuem} desde ${hora(trava.desde)}. Enquanto ela não terminar, ` +
     `o sistema fica só para consulta e a alteração não foi gravada.`
   );
 }
 
 /** O erro é a recusa por importação em andamento? Devolve a frase, ou `null`. */
-export function lerRecusaSomenteConsulta(e: unknown): string | null {
+export function lerRecusaSomenteConsulta(erro: unknown): string | null {
   const msg =
-    typeof e === "object" && e !== null && "message" in e
-      ? String((e as { message?: unknown }).message ?? "")
+    typeof erro === "object" && erro !== null && "message" in erro
+      ? String((erro as { message?: unknown }).message ?? "")
       : "";
   return msg.startsWith(INICIO_RECUSA) ? msg : null;
 }

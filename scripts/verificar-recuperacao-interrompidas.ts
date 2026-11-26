@@ -62,11 +62,11 @@ async function main() {
   recuperarInterrompidas(); // a segunda chamada do mesmo processo não faz nada
   // Roda em segundo plano: espera o banco refletir.
   for (let i = 0; i < 50; i++) {
-    const r = await queryOne<{ status: string }>(
+    const situacao = await queryOne<{ status: string }>(
       `select status from conferencias_cargas where id = @p0`,
       [CARGA],
     );
-    if (r?.status !== "GERANDO") break;
+    if (situacao?.status !== "GERANDO") break;
     await new Promise((ok) => setTimeout(ok, 200));
   }
 
@@ -108,8 +108,8 @@ async function main() {
   process.exit(falhas ? 1 : 0);
 }
 
-main().catch(async (e) => {
-  console.error(e);
+main().catch(async (erro) => {
+  console.error(erro);
   await limpar().catch(() => {});
   process.exit(1);
 });

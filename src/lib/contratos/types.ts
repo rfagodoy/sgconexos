@@ -96,15 +96,15 @@ export interface IrmaoContrato {
   contratadaNome?: string;
 }
 
-export const fmtMoney = (n: number | undefined, codigo?: string) =>
-  n == null || !Number.isFinite(n)
+export const fmtMoney = (valor: number | undefined, codigo?: string) =>
+  valor == null || !Number.isFinite(valor)
     ? "—"
-    : `${codigo ? codigo + " " : ""}${n.toLocaleString("pt-BR", {
+    : `${codigo ? codigo + " " : ""}${valor.toLocaleString("pt-BR", {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
       })}`;
 
-export const fmtPct = (n: number | undefined) =>
-  n == null || !Number.isFinite(n)
+export const fmtPct = (valor: number | undefined) =>
+  valor == null || !Number.isFinite(valor)
     ? "—"
-    : `${n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+    : `${valor.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;

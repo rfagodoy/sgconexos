@@ -23,8 +23,8 @@ import { ParamBag } from "@/lib/conexos/filter-sql";
 import { agruparIrmaos } from "@/lib/irmaos";
 
 /** Escapa curingas do LIKE para que o termo do usuário case literalmente. */
-function escapeLike(s: string): string {
-  return s.replace(/[\\%_]/g, (m) => `\\${m}`);
+function escapeLike(texto: string): string {
+  return texto.replace(/[\\%_]/g, (caractere) => `\\${caractere}`);
 }
 
 // ─── Schemas ─────────────────────────────────────────────────────────────────
@@ -266,17 +266,21 @@ export const listProdutosPagina = createServerFn({ method: "POST" })
         criadoEm: Date;
       };
       const pagina = await consultarPagina<Linha>(LISTA_PRODUTOS, PRODUTO_LINHA_COLS, data);
-      const rows: ProdutoLinha[] = pagina.rows.map((r) => ({
-        ...r,
-        tipoObraId: r.tipoObraId ?? undefined,
-        tipoObraNome: r.tipoObraNome ?? "",
-        criadoEm: r.criadoEm.toISOString(),
+      const rows: ProdutoLinha[] = pagina.rows.map((linha) => ({
+        ...linha,
+        tipoObraId: linha.tipoObraId ?? undefined,
+        tipoObraNome: linha.tipoObraNome ?? "",
+        criadoEm: linha.criadoEm.toISOString(),
       }));
 
       // Irmãos (obras de mesmo título): antes saíam de agrupar a tabela inteira
       // no navegador. Agora só se buscam os títulos da página.
       const chaves = [
-        ...new Set(rows.map((r) => chaveIrmaoProduto(r.titulo)).filter((k): k is string => !!k)),
+        ...new Set(
+          rows
+            .map((linha) => chaveIrmaoProduto(linha.titulo))
+            .filter((chave): chave is string => !!chave),
+        ),
       ];
       const irmaos: Record<string, IrmaoProduto[]> = {};
       if (chaves.length) {
@@ -298,18 +302,21 @@ export const listProdutosPagina = createServerFn({ method: "POST" })
         // O agrupamento final é o de sempre, em TS, com a chave exata: o SQL só
         // trouxe os candidatos.
         const grupos = agruparIrmaos(
-          candidatos.map((c) => ({ ...c, criadoEm: c.criadoEm.toISOString() })),
-          (c) => chaveIrmaoProduto(c.titulo),
+          candidatos.map((candidato) => ({
+            ...candidato,
+            criadoEm: candidato.criadoEm.toISOString(),
+          })),
+          (candidato) => chaveIrmaoProduto(candidato.titulo),
         );
-        for (const r of rows) {
-          const g = grupos.get(r.id);
-          if (g)
-            irmaos[r.id] = g.map((c) => ({
-              id: c.id,
-              criadoEm: c.criadoEm,
-              numeroCapitulos: c.numeroCapitulos,
-              tipoObraId: c.tipoObraId ?? undefined,
-              dataInicioGravacao: c.dataInicioGravacao,
+        for (const linha of rows) {
+          const grupo = grupos.get(linha.id);
+          if (grupo)
+            irmaos[linha.id] = grupo.map((irmao) => ({
+              id: irmao.id,
+              criadoEm: irmao.criadoEm,
+              numeroCapitulos: irmao.numeroCapitulos,
+              tipoObraId: irmao.tipoObraId ?? undefined,
+              dataInicioGravacao: irmao.dataInicioGravacao,
             }));
         }
       }
@@ -376,13 +383,17 @@ export const upsertProduto = createServerFn({ method: "POST" })
         items.length > 0 ? items.map((_, i) => `@p${i}`).join(", ") : "NULL";
 
       // ── ELENCO ──
-      const elencoCompleto = data.elenco.filter((e) => e.contratoId && e.pessoaId && e.funcaoId);
-      const incomingElenco = new Set(elencoCompleto.map((e) => e.id));
+      const elencoCompleto = data.elenco.filter(
+        (membro) => membro.contratoId && membro.pessoaId && membro.funcaoId,
+      );
+      const incomingElenco = new Set(elencoCompleto.map((membro) => membro.id));
       const existingElenco = await tx.query<{ id: string }>(
         `SELECT id FROM elenco_items WHERE produto_id = @p0`,
         [data.id],
       );
-      const removedElenco = existingElenco.map((r) => r.id).filter((id) => !incomingElenco.has(id));
+      const removedElenco = existingElenco
+        .map((linha) => linha.id)
+        .filter((id) => !incomingElenco.has(id));
       if (removedElenco.length > 0) {
         const used = await tx.query<{ id: string }>(
           `SELECT TOP (1) id FROM conexos WHERE elenco_item_id IN (${inList(removedElenco)})`,
@@ -399,7 +410,7 @@ export const upsertProduto = createServerFn({ method: "POST" })
           removedElenco,
         );
       }
-      for (const e of elencoCompleto) {
+      for (const membro of elencoCompleto) {
         await tx.execute(
           `UPDATE elenco_items
               SET contrato_id = @p1, pessoa_id = @p2, funcao_id = @p3, papel = @p4, fotos = @p5
@@ -408,24 +419,24 @@ export const upsertProduto = createServerFn({ method: "POST" })
              INSERT INTO elenco_items (id, produto_id, contrato_id, pessoa_id, funcao_id, papel, fotos)
              VALUES (@p0, @p6, @p1, @p2, @p3, @p4, @p5);`,
           [
-            e.id,
-            e.contratoId,
-            e.pessoaId,
-            e.funcaoId,
-            e.papel,
-            JSON.stringify(e.fotos ?? []),
+            membro.id,
+            membro.contratoId,
+            membro.pessoaId,
+            membro.funcaoId,
+            membro.papel,
+            JSON.stringify(membro.fotos ?? []),
             data.id,
           ],
         );
       }
 
       // ── LICENCIAMENTOS ──
-      const incomingLic = new Set(data.licenciamentos.map((l) => l.id));
+      const incomingLic = new Set(data.licenciamentos.map((lic) => lic.id));
       const existingLic = await tx.query<{ id: string }>(
         `SELECT id FROM licenciamentos WHERE produto_id = @p0`,
         [data.id],
       );
-      const removedLic = existingLic.map((r) => r.id).filter((id) => !incomingLic.has(id));
+      const removedLic = existingLic.map((linha) => linha.id).filter((id) => !incomingLic.has(id));
       if (removedLic.length > 0) {
         const used = await tx.query<{ id: string }>(
           `SELECT TOP (1) id FROM conexos WHERE licenciamento_id IN (${inList(removedLic)})`,
@@ -442,7 +453,7 @@ export const upsertProduto = createServerFn({ method: "POST" })
           removedLic,
         );
       }
-      for (const l of data.licenciamentos) {
+      for (const lic of data.licenciamentos) {
         await tx.execute(
           `UPDATE licenciamentos
               SET contrato_id = @p1, orcamento_id = @p2, ordem = @p3, data_base = @p4, observacoes = @p5
@@ -451,24 +462,26 @@ export const upsertProduto = createServerFn({ method: "POST" })
              INSERT INTO licenciamentos (id, produto_id, contrato_id, orcamento_id, ordem, data_base, observacoes)
              VALUES (@p0, @p6, @p1, @p2, @p3, @p4, @p5);`,
           [
-            l.id,
-            l.contratoId ?? null,
-            l.orcamentoId ?? null,
-            l.ordem ?? null,
-            l.dataBase ?? null,
-            l.observacoes ?? null,
+            lic.id,
+            lic.contratoId ?? null,
+            lic.orcamentoId ?? null,
+            lic.ordem ?? null,
+            lic.dataBase ?? null,
+            lic.observacoes ?? null,
             data.id,
           ],
         );
       }
 
       // ── REEXIBIÇÕES ──
-      const incomingReex = new Set(data.reexibicoes.map((r) => r.id));
+      const incomingReex = new Set(data.reexibicoes.map((reexibicao) => reexibicao.id));
       const existingReex = await tx.query<{ id: string }>(
         `SELECT id FROM reexibicoes WHERE produto_id = @p0`,
         [data.id],
       );
-      const removedReex = existingReex.map((r) => r.id).filter((id) => !incomingReex.has(id));
+      const removedReex = existingReex
+        .map((linha) => linha.id)
+        .filter((id) => !incomingReex.has(id));
       if (removedReex.length > 0) {
         const used = await tx.query<{ id: string }>(
           `SELECT TOP (1) id FROM conexos WHERE reexibicao_id IN (${inList(removedReex)})`,
@@ -485,7 +498,7 @@ export const upsertProduto = createServerFn({ method: "POST" })
           removedReex,
         );
       }
-      for (const r of data.reexibicoes) {
+      for (const reexibicao of data.reexibicoes) {
         await tx.execute(
           `UPDATE reexibicoes
               SET data = @p1, orcamento_id = @p2, ordem = @p3, data_base = @p4,
@@ -496,14 +509,14 @@ export const upsertProduto = createServerFn({ method: "POST" })
                                       canal, horario, observacoes)
              VALUES (@p0, @p8, @p1, @p2, @p3, @p4, @p5, @p6, @p7);`,
           [
-            r.id,
-            r.data,
-            r.orcamentoId ?? null,
-            r.ordem ?? null,
-            r.dataBase ?? null,
-            r.canal ?? null,
-            r.horario ?? null,
-            r.observacoes ?? null,
+            reexibicao.id,
+            reexibicao.data,
+            reexibicao.orcamentoId ?? null,
+            reexibicao.ordem ?? null,
+            reexibicao.dataBase ?? null,
+            reexibicao.canal ?? null,
+            reexibicao.horario ?? null,
+            reexibicao.observacoes ?? null,
             data.id,
           ],
         );
@@ -573,10 +586,10 @@ export const updateProdutoFields = createServerFn({ method: "POST" })
     await exigirPermissao("produtos.alterar");
     const cols: string[] = [];
     const vals: unknown[] = [];
-    for (const [k, v] of Object.entries(data.patch)) {
-      if (v !== undefined && PRODUTO_COL_MAP[k]) {
-        cols.push(PRODUTO_COL_MAP[k]);
-        vals.push(v);
+    for (const [campo, valor] of Object.entries(data.patch)) {
+      if (valor !== undefined && PRODUTO_COL_MAP[campo]) {
+        cols.push(PRODUTO_COL_MAP[campo]);
+        vals.push(valor);
       }
     }
     if (cols.length === 0) return;
@@ -586,8 +599,10 @@ export const updateProdutoFields = createServerFn({ method: "POST" })
     // DECIMAL(28,10): número lido e devolvido sem mudar não arredonda o valor
     // gravado (ver `atribuirDecimal`).
     const assignments = cols
-      .map((c, i) =>
-        COLUNAS_DECIMAL.has(c) ? atribuirDecimal(c, `@p${i + 1}`, vals[i]) : `${c} = @p${i + 1}`,
+      .map((coluna, i) =>
+        COLUNAS_DECIMAL.has(coluna)
+          ? atribuirDecimal(coluna, `@p${i + 1}`, vals[i])
+          : `${coluna} = @p${i + 1}`,
       )
       .join(", ");
     await execute(`UPDATE produtos SET ${assignments} WHERE id = @p0`, [data.id, ...vals]);
@@ -605,14 +620,14 @@ export const updateLicenciamentoFields = createServerFn({ method: "POST" })
     const patch = data.patch as Record<string, unknown>;
     const cols: string[] = [];
     const vals: unknown[] = [];
-    for (const k of allowed) {
-      if (k in patch) {
-        cols.push(LIC_COL_MAP[k]);
-        vals.push(patch[k] ?? null);
+    for (const campo of allowed) {
+      if (campo in patch) {
+        cols.push(LIC_COL_MAP[campo]);
+        vals.push(patch[campo] ?? null);
       }
     }
     if (cols.length === 0) return;
-    const assignments = cols.map((c, i) => `${c} = @p${i + 1}`).join(", ");
+    const assignments = cols.map((coluna, i) => `${coluna} = @p${i + 1}`).join(", ");
     await execute(`UPDATE licenciamentos SET ${assignments} WHERE id = @p0`, [data.id, ...vals]);
     // Insumo do RF007: os conexos que dependem deste registro precisam ter as
     // colunas `calc_*` regravadas, senão a grade mostra o valor de antes.
@@ -636,14 +651,14 @@ export const updateReexibicaoFields = createServerFn({ method: "POST" })
     const patch = data.patch as Record<string, unknown>;
     const cols: string[] = [];
     const vals: unknown[] = [];
-    for (const k of allowed) {
-      if (k in patch) {
-        cols.push(REEX_COL_MAP[k]);
-        vals.push(patch[k] ?? null);
+    for (const campo of allowed) {
+      if (campo in patch) {
+        cols.push(REEX_COL_MAP[campo]);
+        vals.push(patch[campo] ?? null);
       }
     }
     if (cols.length === 0) return;
-    const assignments = cols.map((c, i) => `${c} = @p${i + 1}`).join(", ");
+    const assignments = cols.map((coluna, i) => `${coluna} = @p${i + 1}`).join(", ");
     await execute(`UPDATE reexibicoes SET ${assignments} WHERE id = @p0`, [data.id, ...vals]);
     // Insumo do RF007: os conexos que dependem deste registro precisam ter as
     // colunas `calc_*` regravadas, senão a grade mostra o valor de antes.
@@ -674,7 +689,7 @@ export const searchProdutos = createServerFn({ method: "GET" })
       : await query<{ id: string; titulo: string }>(
           `SELECT TOP (${limit}) id, titulo FROM produtos ORDER BY titulo`,
         );
-    return rows.map((r) => ({ value: r.id, label: r.titulo }));
+    return rows.map((linha) => ({ value: linha.id, label: linha.titulo }));
   });
 
 /** Resolve rótulos de vários produtos por id (para exibir seleções já gravadas). */
@@ -688,7 +703,7 @@ export const produtosByIds = createServerFn({ method: "POST" })
       `SELECT id, titulo FROM produtos WHERE id IN (${placeholders})`,
       data.ids,
     );
-    return rows.map((r) => ({ value: r.id, label: r.titulo }));
+    return rows.map((linha) => ({ value: linha.id, label: linha.titulo }));
   });
 
 // Specs de tipo para o bulk copy TDS (mesma ordem das colunas de cada tabela).
@@ -747,18 +762,18 @@ export const bulkInsertProdutos = createServerFn({ method: "POST" })
     await bulkInsertRows(
       "produtos",
       PRODUTO_BULK,
-      data.map((d) => [
-        d.id,
-        d.tipoObraId || null,
-        d.titulo,
-        d.numeroCapitulos,
-        d.dataInicioGravacao,
-        d.dataFimGravacao,
-        d.dataInicioExibicao,
-        d.dataFimExibicao,
-        d.status,
-        new Date(d.criadoEm),
-        new Date(d.atualizadoEm),
+      data.map((produto) => [
+        produto.id,
+        produto.tipoObraId || null,
+        produto.titulo,
+        produto.numeroCapitulos,
+        produto.dataInicioGravacao,
+        produto.dataFimGravacao,
+        produto.dataInicioExibicao,
+        produto.dataFimExibicao,
+        produto.status,
+        new Date(produto.criadoEm),
+        new Date(produto.atualizadoEm),
       ]),
     );
 
@@ -766,17 +781,17 @@ export const bulkInsertProdutos = createServerFn({ method: "POST" })
     await bulkInsertRows(
       "elenco_items",
       ELENCO_BULK,
-      data.flatMap((d) =>
-        d.elenco
-          .filter((e) => e.contratoId && e.pessoaId && e.funcaoId)
-          .map((e) => [
-            e.id,
-            d.id,
-            e.contratoId,
-            e.pessoaId,
-            e.funcaoId,
-            e.papel,
-            JSON.stringify(e.fotos ?? []),
+      data.flatMap((produto) =>
+        produto.elenco
+          .filter((membro) => membro.contratoId && membro.pessoaId && membro.funcaoId)
+          .map((membro) => [
+            membro.id,
+            produto.id,
+            membro.contratoId,
+            membro.pessoaId,
+            membro.funcaoId,
+            membro.papel,
+            JSON.stringify(membro.fotos ?? []),
           ]),
       ),
     );
@@ -785,15 +800,15 @@ export const bulkInsertProdutos = createServerFn({ method: "POST" })
     await bulkInsertRows(
       "licenciamentos",
       LIC_BULK,
-      data.flatMap((d) =>
-        d.licenciamentos.map((l) => [
-          l.id,
-          d.id,
-          l.contratoId ?? null,
-          l.orcamentoId ?? null,
-          l.ordem ?? null,
-          l.dataBase ?? null,
-          l.observacoes ?? null,
+      data.flatMap((produto) =>
+        produto.licenciamentos.map((lic) => [
+          lic.id,
+          produto.id,
+          lic.contratoId ?? null,
+          lic.orcamentoId ?? null,
+          lic.ordem ?? null,
+          lic.dataBase ?? null,
+          lic.observacoes ?? null,
         ]),
       ),
     );
@@ -802,17 +817,17 @@ export const bulkInsertProdutos = createServerFn({ method: "POST" })
     await bulkInsertRows(
       "reexibicoes",
       REEX_BULK,
-      data.flatMap((d) =>
-        d.reexibicoes.map((r) => [
-          r.id,
-          d.id,
-          r.data,
-          r.orcamentoId ?? null,
-          r.ordem ?? null,
-          r.dataBase ?? null,
-          r.canal ?? null,
-          r.horario ?? null,
-          r.observacoes ?? null,
+      data.flatMap((produto) =>
+        produto.reexibicoes.map((reexibicao) => [
+          reexibicao.id,
+          produto.id,
+          reexibicao.data,
+          reexibicao.orcamentoId ?? null,
+          reexibicao.ordem ?? null,
+          reexibicao.dataBase ?? null,
+          reexibicao.canal ?? null,
+          reexibicao.horario ?? null,
+          reexibicao.observacoes ?? null,
         ]),
       ),
     );

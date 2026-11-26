@@ -71,7 +71,8 @@ type TipoContrato = "SERVICOS_ARTISTICOS" | "VENDA";
 type Numero = number | Decimal;
 
 /** `true` para valor presente e diferente de zero — em texto ou número. */
-const naoZero = (x: Numero | undefined): x is Numero => x != null && Number(x) !== 0;
+const naoZero = (numero: Numero | undefined): numero is Numero =>
+  numero != null && Number(numero) !== 0;
 
 interface ContratoNovo {
   id: string;
@@ -112,12 +113,13 @@ interface Comuns {
 }
 
 /** Número EXATO da célula (texto decimal), ou `undefined` se vazio/inválido. */
-const num = (s?: string): Decimal | undefined => {
-  const v = (s ?? "").trim();
-  if (!v) return undefined;
-  return decimalDaPlanilha(v) ?? undefined;
+const num = (texto?: string): Decimal | undefined => {
+  const valor = (texto ?? "").trim();
+  if (!valor) return undefined;
+  return decimalDaPlanilha(valor) ?? undefined;
 };
-const dataISO = (s?: string): string | undefined => parseDateISO((s ?? "").trim()) ?? undefined;
+const dataISO = (texto?: string): string | undefined =>
+  parseDateISO((texto ?? "").trim()) ?? undefined;
 
 export interface ResultadoContratos {
   criados: number;
@@ -134,7 +136,7 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
       `select chave, valor from conexos_import_mapa where import_id = @p0 and tipo = @p1`,
       [importId, tipo],
     );
-    return new Map(linhas.map((l) => [l.chave, l.valor] as const));
+    return new Map(linhas.map((linha) => [linha.chave, linha.valor] as const));
   };
   const moedas = await mapaDe("moeda");
   const paises = await mapaDe("pais");
@@ -153,17 +155,17 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
   );
   const pessoaPorNome = new Map<string, string>();
   const pessoasNovas: unknown[][] = [];
-  for (const n of nomesParte) {
-    if (n.existenteId) {
-      pessoaPorNome.set(n.valor.toLowerCase(), n.existenteId);
+  for (const nomeParte of nomesParte) {
+    if (nomeParte.existenteId) {
+      pessoaPorNome.set(nomeParte.valor.toLowerCase(), nomeParte.existenteId);
       continue;
     }
     const id = novoId("p");
-    pessoaPorNome.set(n.valor.toLowerCase(), id);
+    pessoaPorNome.set(nomeParte.valor.toLowerCase(), id);
     pessoasNovas.push([
       id,
       "PJ_BRASILEIRA",
-      n.valor,
+      nomeParte.valor,
       null,
       null,
       null,
@@ -187,14 +189,14 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
   const porLinhaVenda: Array<[string, string]> = [];
 
   const parteDe = (nome: string | undefined, papel: Papel) => {
-    const n = (nome ?? "").trim();
-    if (!n) return undefined;
-    const pid = pessoaPorNome.get(n.toLowerCase());
+    const nomeLimpo = (nome ?? "").trim();
+    if (!nomeLimpo) return undefined;
+    const pid = pessoaPorNome.get(nomeLimpo.toLowerCase());
     return pid ? { pessoaId: pid, papel } : undefined;
   };
 
   const comuns = (
-    c: Record<string, string>,
+    celulas: Record<string, string>,
     grp: "contratoSa" | "contratoVenda",
     // Pessoa da CONTRATADA já resolvida pela etapa de pessoas (`r_empresa_id`),
     // que roda ANTES desta. É ela que traz o cadastro completo — CNPJ, CPF,
@@ -205,27 +207,27 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
     // outra sem.
     contratadaId?: string,
   ): Comuns => {
-    const g = (suf: string) => c[`${grp}${suf}`];
+    const campoDoGrupo = (suf: string) => celulas[`${grp}${suf}`];
     const partes: Array<{ pessoaId: string; papel: Papel }> = [];
     // CONTRATADA/INTERVENIENTE valem para os dois contratos. O CONTRATANTE é o
     // COMPRADOR e pertence SÓ ao contrato de Venda — aplicá-lo também ao de
     // Serviços Artísticos faria o cliente vazar para conexos de reexibição que
     // compartilham o mesmo número de contrato SA.
     if (grp === "contratoVenda") {
-      const p = parteDe(c.contratante, "CONTRATANTE");
-      if (p) partes.push(p);
+      const parte = parteDe(celulas.contratante, "CONTRATANTE");
+      if (parte) partes.push(parte);
     }
     const pc = contratadaId
       ? { pessoaId: contratadaId, papel: "CONTRATADA" as Papel }
-      : parteDe(c.contratada, "CONTRATADA");
+      : parteDe(celulas.contratada, "CONTRATADA");
     if (pc) partes.push(pc);
-    const pi = parteDe(c.interveniente, "INTERVENIENTE");
+    const pi = parteDe(celulas.interveniente, "INTERVENIENTE");
     if (pi) partes.push(pi);
     return {
-      inicioVigencia: dataISO(g("InicioVigencia")),
-      terminoVigencia: dataISO(g("TerminoVigencia")),
+      inicioVigencia: dataISO(campoDoGrupo("InicioVigencia")),
+      terminoVigencia: dataISO(campoDoGrupo("TerminoVigencia")),
       // Data de assinatura e Moeda são atributos do CONTRATO e a planilha traz
-      // uma coluna só de cada. Nenhum dos dois usa `g()`, que prefixaria com o
+      // uma coluna só de cada. Nenhum dos dois usa `campoDoGrupo()`, que prefixaria com o
       // grupo e procuraria uma coluna que não existe.
       //
       // A DATA é do contrato de serviços artísticos quando a linha tem um; o de
@@ -235,16 +237,20 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
       // davam ao licenciamento a data da primeira, que a grade mostrava em
       // todas. Decisão da 1.1.6 (ver `import-cadastros.ts`).
       dataAssinatura:
-        grp === "contratoSa" || !contratosDaLinha(c).sa ? dataISO(c.dataAssinatura) : undefined,
-      moedaId: moedas.get((c.moeda ?? "").trim().toLowerCase()),
+        grp === "contratoSa" || !contratosDaLinha(celulas).sa
+          ? dataISO(celulas.dataAssinatura)
+          : undefined,
+      moedaId: moedas.get((celulas.moeda ?? "").trim().toLowerCase()),
       // Índice de reajuste pertence SÓ ao contrato de Serviços Artísticos —
       // contrato de Venda não reajusta por índice. Mesma lógica do CONTRATANTE
       // acima: campo que não é do tipo não é lido, nem que a planilha traga a
       // coluna à mão.
       indiceId:
-        grp === "contratoSa" ? indices.get((g("Indice") ?? "").trim().toLowerCase()) : undefined,
-      paisId: paises.get((g("Pais") ?? "").trim().toLowerCase()),
-      observacoes: (g("Observacoes") ?? "").trim() || undefined,
+        grp === "contratoSa"
+          ? indices.get((campoDoGrupo("Indice") ?? "").trim().toLowerCase())
+          : undefined,
+      paisId: paises.get((campoDoGrupo("Pais") ?? "").trim().toLowerCase()),
+      observacoes: (campoDoGrupo("Observacoes") ?? "").trim() || undefined,
       partes,
     };
   };
@@ -287,10 +293,10 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
     // artísticos de cada linha.
     if (alvo.tipo === "VENDA") {
       for (const papel of ["CONTRATADA", "INTERVENIENTE"] as const) {
-        const atual = alvo.partes.find((p) => p.papel === papel)?.pessoaId;
-        const nova = ex.partes.find((p) => p.papel === papel)?.pessoaId;
+        const atual = alvo.partes.find((parte) => parte.papel === papel)?.pessoaId;
+        const nova = ex.partes.find((parte) => parte.papel === papel)?.pessoaId;
         if (atual && nova && atual !== nova) {
-          alvo.partes = alvo.partes.filter((p) => p.papel !== papel);
+          alvo.partes = alvo.partes.filter((parte) => parte.papel !== papel);
           (alvo.partesEmConflito ??= new Set()).add(papel);
         }
       }
@@ -311,12 +317,14 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
    */
   const contratadaDe = (tipo: TipoContrato, ex: Comuns) =>
     tipo === "SERVICOS_ARTISTICOS"
-      ? (ex.partes.find((p) => p.papel === "CONTRATADA")?.pessoaId ?? "")
+      ? (ex.partes.find((parte) => parte.papel === "CONTRATADA")?.pessoaId ?? "")
       : "";
 
   /** Cliente (CONTRATANTE) do contrato de VENDA — o de serviços não tem. */
   const clienteDe = (tipo: TipoContrato, ex: Comuns) =>
-    tipo === "VENDA" ? (ex.partes.find((p) => p.papel === "CONTRATANTE")?.pessoaId ?? "") : "";
+    tipo === "VENDA"
+      ? (ex.partes.find((parte) => parte.papel === "CONTRATANTE")?.pessoaId ?? "")
+      : "";
 
   /** Número real identifica o contrato; placeholder deduplica por conteúdo. */
   const chaveDe = (tipo: TipoContrato, numero: string, ex: Comuns, extra: Partial<ContratoNovo>) =>
@@ -353,11 +361,11 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
     tipo: TipoContrato,
     lista: Array<{ id: string; chave: string; campos: Record<string, string> }>,
   ) => {
-    for (const e of lista) {
-      const k = `${tipo}|${e.chave}`;
-      const vs = variantes.get(k) ?? [];
-      vs.push({ campos: e.campos, existente: true, dado: { id: e.id } });
-      variantes.set(k, vs);
+    for (const existente of lista) {
+      const chave = `${tipo}|${existente.chave}`;
+      const vs = variantes.get(chave) ?? [];
+      vs.push({ campos: existente.campos, existente: true, dado: { id: existente.id } });
+      variantes.set(chave, vs);
     }
   };
   semear("SERVICOS_ARTISTICOS", await existentesDe(importId, CONTRATO_SA, true));
@@ -366,14 +374,14 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
 
   const criarContrato = (
     tipo: TipoContrato,
-    n: string,
+    numero: string,
     ex: Comuns,
     extra: Partial<ContratoNovo>,
   ): ContratoNovo => {
     const novo: ContratoNovo = {
       id: novoId("c"),
       tipo,
-      numero: n,
+      numero: numero,
       instrumento: extra.instrumento,
       suseLicenciamento: extra.suseLicenciamento,
       suse: extra.suse,
@@ -401,15 +409,15 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
     numero: string | undefined,
     ex: Comuns,
     extra: Partial<ContratoNovo>,
-    c: Record<string, string>,
+    celulas: Record<string, string>,
   ): string | undefined => {
-    const n = (numero ?? "").trim();
-    if (!n) return undefined;
-    const criar = () => criarContrato(tipo, n, ex, extra);
+    const numeroLimpo = (numero ?? "").trim();
+    if (!numeroLimpo) return undefined;
+    const criar = () => criarContrato(tipo, numeroLimpo, ex, extra);
 
     // Marcador ("s/n") não identifica contrato: junta por conteúdo completo.
-    if (ehPlaceholder(n)) {
-      const chave = chaveDe(tipo, n, ex, extra);
+    if (ehPlaceholder(numeroLimpo)) {
+      const chave = chaveDe(tipo, numeroLimpo, ex, extra);
       const emLote = contratos.get(chave);
       if (emLote) {
         mesclar(emLote, ex, extra);
@@ -420,14 +428,14 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
       return novo.id;
     }
 
-    const k = `${tipo}|${n.toLowerCase()}${tipo === "SERVICOS_ARTISTICOS" ? `|${contratadaDe(tipo, ex)}` : ""}`;
-    const vs = variantes.get(k) ?? [];
-    variantes.set(k, vs);
-    const campos = camposDaLinha(tipo === "VENDA" ? CONTRATO_VENDA : CONTRATO_SA, c);
-    const v = varianteDaLinha(vs, campos);
-    if (v) {
-      if (v.dado.novo) mesclar(v.dado.novo, ex, extra);
-      return v.dado.id;
+    const chave = `${tipo}|${numeroLimpo.toLowerCase()}${tipo === "SERVICOS_ARTISTICOS" ? `|${contratadaDe(tipo, ex)}` : ""}`;
+    const vs = variantes.get(chave) ?? [];
+    variantes.set(chave, vs);
+    const campos = camposDaLinha(tipo === "VENDA" ? CONTRATO_VENDA : CONTRATO_SA, celulas);
+    const variante = varianteDaLinha(vs, campos);
+    if (variante) {
+      if (variante.dado.novo) mesclar(variante.dado.novo, ex, extra);
+      return variante.dado.id;
     }
     const novo = criar();
     vs.push({ campos: { ...campos }, existente: false, dado: { id: novo.id, novo } });
@@ -458,7 +466,7 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
     ex: Comuns,
     extra: Partial<ContratoNovo>,
   ): string | undefined => {
-    const cliente = ex.partes.find((p) => p.papel === "CONTRATANTE");
+    const cliente = ex.partes.find((parte) => parte.papel === "CONTRATANTE");
     if (!cliente) return undefined;
     const exAvulso: Comuns = { ...ex, partes: [cliente] };
     const extraAvulso: Partial<ContratoNovo> = { ...extra, instrumento: undefined };
@@ -506,39 +514,39 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
     if (!linhas.length) break;
     ultimaLinha = linhas[linhas.length - 1].linha;
 
-    for (const l of linhas) {
-      const c = JSON.parse(l.celulas) as Record<string, string>;
-      const contratadaId = l.r_empresa_id ?? undefined;
+    for (const linha of linhas) {
+      const celulas = JSON.parse(linha.celulas) as Record<string, string>;
+      const contratadaId = linha.r_empresa_id ?? undefined;
 
       // Serviços artísticos
-      const exSa = comuns(c, "contratoSa", contratadaId);
-      const pReex = num(c.contratoSaPercReexibicao);
-      const pReexP = num(c.contratoSaPercReexibicaoParcial);
+      const exSa = comuns(celulas, "contratoSa", contratadaId);
+      const pReex = num(celulas.contratoSaPercReexibicao);
+      const pReexP = num(celulas.contratoSaPercReexibicaoParcial);
       const saId = resolver(
         "SERVICOS_ARTISTICOS",
-        c.numeroContrato,
+        celulas.numeroContrato,
         exSa,
         {
-          suse: c.numeroContratoSUse,
+          suse: celulas.numeroContratoSUse,
           temFinanceiroServicos: pReex != null || pReexP != null,
           percReex: pReex ?? 0,
           percReexParcial: pReexP,
         },
-        c,
+        celulas,
       );
-      if (saId) porLinhaSa.push([String(l.linha), saId]);
+      if (saId) porLinhaSa.push([String(linha.linha), saId]);
 
       // Venda
-      const exV = comuns(c, "contratoVenda", contratadaId);
+      const exV = comuns(celulas, "contratoVenda", contratadaId);
       // Venda bruta (1.4.6), Taxa de conversão e Deduções (1.3.0) da linha vão
       // para o CONEXO.
-      const pv = num(c.contratoVendaPercVenda);
-      const pvp = num(c.contratoVendaPercVendaParcial);
+      const pv = num(celulas.contratoVendaPercVenda);
+      const pvp = num(celulas.contratoVendaPercVendaParcial);
       let extraVenda: Partial<ContratoNovo> = {
-        instrumento: c.contratoVendaInstrumento,
-        suseLicenciamento: c.contratoVendaNumeroSUse,
+        instrumento: celulas.contratoVendaInstrumento,
+        suseLicenciamento: celulas.contratoVendaNumeroSUse,
       };
-      if ([pv, pvp].some((x) => x != null)) {
+      if ([pv, pvp].some((percentual) => percentual != null)) {
         extraVenda = {
           ...extraVenda,
           temFinanceiroVenda: true,
@@ -547,34 +555,34 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
         };
       }
       const vendaId =
-        resolver("VENDA", c.contratoVendaInstrumento, exV, extraVenda, c) ??
-        (origemBaseDeRotulo((l.origem_despesa ?? "").trim()) === "VENDA"
-          ? avulso(l.produto, exV, extraVenda)
+        resolver("VENDA", celulas.contratoVendaInstrumento, exV, extraVenda, celulas) ??
+        (origemBaseDeRotulo((linha.origem_despesa ?? "").trim()) === "VENDA"
+          ? avulso(linha.produto, exV, extraVenda)
           : undefined);
-      if (vendaId) porLinhaVenda.push([String(l.linha), vendaId]);
+      if (vendaId) porLinhaVenda.push([String(linha.linha), vendaId]);
     }
   }
 
   // ── Persistência ──────────────────────────────────────────────────────────
-  const linhasContrato = novos.map((c) => [
-    c.id,
-    c.tipo,
-    c.numero,
-    c.instrumento ?? null,
-    c.suseLicenciamento ?? null,
-    c.suse ?? null,
-    c.inicioVigencia,
-    c.terminoVigencia,
-    c.dataAssinatura,
-    c.observacoes ?? null,
+  const linhasContrato = novos.map((contrato) => [
+    contrato.id,
+    contrato.tipo,
+    contrato.numero,
+    contrato.instrumento ?? null,
+    contrato.suseLicenciamento ?? null,
+    contrato.suse ?? null,
+    contrato.inicioVigencia,
+    contrato.terminoVigencia,
+    contrato.dataAssinatura,
+    contrato.observacoes ?? null,
     "ATIVO",
-    c.indiceId ?? null,
-    c.moedaId,
-    c.paisId ?? null,
-    c.percVenda ?? null,
-    c.percVendaParcial ?? null,
-    c.percReex ?? null,
-    c.percReexParcial ?? null,
+    contrato.indiceId ?? null,
+    contrato.moedaId,
+    contrato.paisId ?? null,
+    contrato.percVenda ?? null,
+    contrato.percVendaParcial ?? null,
+    contrato.percReex ?? null,
+    contrato.percReexParcial ?? null,
     agora,
     agora,
   ]);
@@ -583,8 +591,9 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
   }
 
   const linhasParte: unknown[][] = [];
-  for (const c of novos)
-    for (const p of c.partes) linhasParte.push([novoId("cp"), c.id, p.pessoaId, p.papel]);
+  for (const contrato of novos)
+    for (const parte of contrato.partes)
+      linhasParte.push([novoId("cp"), contrato.id, parte.pessoaId, parte.papel]);
   for (let i = 0; i < linhasParte.length; i += 20_000) {
     await bulkInsertRows("contrato_partes", COLS_PARTE, linhasParte.slice(i, i + 20_000));
   }
@@ -598,12 +607,12 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
   await gravarMapa(
     importId,
     "contratoNovo",
-    novos.map((c) => [c.id, c.id] as [string, string]),
+    novos.map((contrato) => [contrato.id, contrato.id] as [string, string]),
   );
   await gravarMapa(
     importId,
     "pessoaNova",
-    pessoasNovas.map((l) => [String(l[0]), String(l[0])] as [string, string]),
+    pessoasNovas.map((linha) => [String(linha[0]), String(linha[0])] as [string, string]),
   );
   const linhasComContratoSa = await execute(
     `update l set l.r_contrato_sa_id = m.valor

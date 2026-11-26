@@ -52,7 +52,7 @@ try {
     deviceScaleFactor: Number(process.env.FOTO_ESCALA ?? 1),
   });
   const page = await ctx.newPage();
-  page.on("dialog", (d) => void d.accept());
+  page.on("dialog", (caixaDeDialogo) => void caixaDeDialogo.accept());
 
   await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 120_000 });
   await page.locator("#username").waitFor({ state: "visible", timeout: 60_000 });
@@ -61,7 +61,7 @@ try {
   await page.fill("#password", SENHA);
   await page.getByRole("button", { name: "Entrar", exact: true }).click();
   for (let i = 0; i < 25; i++) {
-    if ((await ctx.cookies()).some((c) => c.name === "sg_sessao")) break;
+    if ((await ctx.cookies()).some((cookie) => cookie.name === "sg_sessao")) break;
     await page.waitForTimeout(1000);
   }
 

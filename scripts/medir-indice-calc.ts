@@ -28,19 +28,19 @@ async function calcNumericas(): Promise<string[]> {
           and t.name in ('float','real','decimal','numeric','int','bigint')
         order by c.column_id`,
     )
-  ).map((c) => c.nome);
+  ).map((coluna) => coluna.nome);
 }
 
 async function somaFria(colunas: string[]): Promise<number> {
-  const sel = colunas.map((c, i) => `sum(${c}) as s${i}`).join(", ");
-  const t: number[] = [];
+  const sel = colunas.map((coluna, i) => `sum(${coluna}) as s${i}`).join(", ");
+  const tempos: number[] = [];
   for (let i = 0; i < 3; i++) {
     await query(`checkpoint; dbcc dropcleanbuffers with no_infomsgs;`);
     const t0 = performance.now();
     await query(`select ${sel} from conexos`);
-    t.push((performance.now() - t0) / 1000);
+    tempos.push((performance.now() - t0) / 1000);
   }
-  return t.sort((a, b) => a - b)[1];
+  return tempos.sort((tempoA, tempoB) => tempoA - tempoB)[1];
 }
 
 async function recalcular(): Promise<number> {
@@ -94,12 +94,12 @@ async function main() {
   console.log("\nremovendo o índice (este script não deixa rastro)…");
   await execute(`drop index ${NOME} on conexos`);
 
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
   process.exit(0);
 }
 
-main().catch(async (e) => {
-  console.error(e);
+main().catch(async (erro) => {
+  console.error(erro);
   try {
     await execute(`if exists (select 1 from sys.indexes where name = '${NOME}')
                      drop index ${NOME} on conexos`);

@@ -43,8 +43,8 @@ if (!MOLDE || !SAIDA || !N_ARG) {
   );
   process.exit(1);
 }
-const N = Number(N_ARG);
-if (!Number.isFinite(N) || N < 1) {
+const QUANTIDADE = Number(N_ARG);
+if (!Number.isFinite(QUANTIDADE) || QUANTIDADE < 1) {
   console.error(`linhas invalido: ${N_ARG}`);
   process.exit(1);
 }
@@ -60,43 +60,43 @@ let semente = 0x9e3779b9;
 const rnd = () => {
   semente |= 0;
   semente = (semente + 0x6d2b79f5) | 0;
-  let t = Math.imul(semente ^ (semente >>> 15), 1 | semente);
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  let mistura = Math.imul(semente ^ (semente >>> 15), 1 | semente);
+  mistura = (mistura + Math.imul(mistura ^ (mistura >>> 7), 61 | mistura)) ^ mistura;
+  return ((mistura ^ (mistura >>> 14)) >>> 0) / 4294967296;
 };
-const entre = (a, b) => a + rnd() * (b - a);
-const dinheiro = (a, b) => Math.round(entre(a, b) * 100) / 100;
+const entre = (minimo, maximo) => minimo + rnd() * (maximo - minimo);
+const dinheiro = (minimo, maximo) => Math.round(entre(minimo, maximo) * 100) / 100;
 const escolhe = (arr, i) => arr[i % arr.length];
 const iso = (ano, mes, dia) =>
   `${ano}-${String(mes).padStart(2, "0")}-${String(dia).padStart(2, "0")}`;
 
 // ── Documentos com dígitos verificadores corretos ────────────────────────────
 function cpf(seq) {
-  const d = String(seq % 1_000_000_000)
+  const digitos = String(seq % 1_000_000_000)
     .padStart(9, "0")
     .split("")
     .map(Number);
-  for (let k = 0; k < 2; k++) {
-    let s = 0;
-    for (let j = 0; j < d.length; j++) s += d[j] * (d.length + 1 - j);
-    const r = (s * 10) % 11;
-    d.push(r === 10 ? 0 : r);
+  for (let rodada = 0; rodada < 2; rodada++) {
+    let soma = 0;
+    for (let j = 0; j < digitos.length; j++) soma += digitos[j] * (digitos.length + 1 - j);
+    const resto = (soma * 10) % 11;
+    digitos.push(resto === 10 ? 0 : resto);
   }
-  const t = d.join("");
-  return `${t.slice(0, 3)}.${t.slice(3, 6)}.${t.slice(6, 9)}-${t.slice(9)}`;
+  const texto = digitos.join("");
+  return `${texto.slice(0, 3)}.${texto.slice(3, 6)}.${texto.slice(6, 9)}-${texto.slice(9)}`;
 }
 function cnpj(seq) {
-  const d = (String(seq % 100_000_000).padStart(8, "0") + "0001").split("").map(Number);
+  const digitos = (String(seq % 100_000_000).padStart(8, "0") + "0001").split("").map(Number);
   const pesos = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
-  for (let k = 0; k < 2; k++) {
-    const p = pesos.slice(k === 0 ? 1 : 0);
-    let s = 0;
-    for (let j = 0; j < d.length; j++) s += d[j] * p[j];
-    const r = s % 11;
-    d.push(r < 2 ? 0 : 11 - r);
+  for (let rodada = 0; rodada < 2; rodada++) {
+    const pesosDaRodada = pesos.slice(rodada === 0 ? 1 : 0);
+    let soma = 0;
+    for (let j = 0; j < digitos.length; j++) soma += digitos[j] * pesosDaRodada[j];
+    const resto = soma % 11;
+    digitos.push(resto < 2 ? 0 : 11 - resto);
   }
-  const t = d.join("");
-  return `${t.slice(0, 2)}.${t.slice(2, 5)}.${t.slice(5, 8)}/${t.slice(8, 12)}-${t.slice(12)}`;
+  const texto = digitos.join("");
+  return `${texto.slice(0, 2)}.${texto.slice(2, 5)}.${texto.slice(5, 8)}/${texto.slice(8, 12)}-${texto.slice(12)}`;
 }
 
 // ── Vocabulário ──────────────────────────────────────────────────────────────
@@ -254,11 +254,11 @@ const TERRITORIOS = ["Brasil", "Portugal", "Estados Unidos", "México", "Argenti
 const ORCAMENTOS = ["Retidos 2017", "Grade 2024", "Vendas internacionais 2025"];
 
 // ── Cardinalidade (proporcional ao volume pedido) ────────────────────────────
-const N_PRODUTOS = Math.max(1, Math.round(N / 100));
-const N_PESSOAS = Math.max(1, Math.round(N / 5));
-const N_EMPRESAS = Math.max(1, Math.round(N / 67));
-const N_CLIENTES = Math.max(1, Math.round(N / 400));
-const N_CTR_SA = Math.max(1, Math.round(N / 25));
+const N_PRODUTOS = Math.max(1, Math.round(QUANTIDADE / 100));
+const N_PESSOAS = Math.max(1, Math.round(QUANTIDADE / 5));
+const N_EMPRESAS = Math.max(1, Math.round(QUANTIDADE / 67));
+const N_CLIENTES = Math.max(1, Math.round(QUANTIDADE / 400));
+const N_CTR_SA = Math.max(1, Math.round(QUANTIDADE / 25));
 
 // ── Cabeçalho vindo do molde ─────────────────────────────────────────────────
 const wbIn = new ExcelJS.Workbook();
@@ -273,15 +273,15 @@ if (ncol < 2) {
 }
 
 const col = {};
-for (let c = 1; c <= ncol; c++) if (ids[c]) col[ids[c]] = c;
+for (let coluna = 1; coluna <= ncol; coluna++) if (ids[coluna]) col[ids[coluna]] = coluna;
 
 // O cabeçalho sai igual ao do molde: nenhuma coluna é acrescentada. Campos que o
 // molde não tiver simplesmente não são preenchidos (`set` ignora id desconhecido).
 const linhaRotulos = new Array(ncol + 1);
 const linhaIds = new Array(ncol + 1);
-for (let c = 1; c <= ncol; c++) {
-  linhaRotulos[c] = rotulos[c] ?? null;
-  linhaIds[c] = ids[c] ?? null;
+for (let coluna = 1; coluna <= ncol; coluna++) {
+  linhaRotulos[coluna] = rotulos[coluna] ?? null;
+  linhaIds[coluna] = ids[coluna] ?? null;
 }
 const TOTAL_COL = ncol;
 
@@ -312,20 +312,20 @@ ws.addRow(linhaRotulos.slice(1, TOTAL_COL + 1)).commit();
 ws.addRow(linhaIds.slice(1, TOTAL_COL + 1)).commit();
 
 const set = (linha, id, valor) => {
-  const c = col[id];
-  if (c) linha[c] = valor;
+  const coluna = col[id];
+  if (coluna) linha[coluna] = valor;
 };
 
 const t0 = Date.now();
-for (let i = 0; i < N; i++) {
+for (let i = 0; i < QUANTIDADE; i++) {
   const linha = new Array(TOTAL_COL + 1).fill(null);
 
-  const iProd = Math.floor(i / Math.ceil(N / N_PRODUTOS));
+  const iProd = Math.floor(i / Math.ceil(QUANTIDADE / N_PRODUTOS));
   const iPessoa = i % N_PESSOAS;
   const iEmpresa = i % N_EMPRESAS;
   const iCliente = iProd % N_CLIENTES;
   const iCtrV = iProd;
-  const iCtrS = Math.floor(i / Math.ceil(N / N_CTR_SA));
+  const iCtrS = Math.floor(i / Math.ceil(QUANTIDADE / N_CTR_SA));
   const elenco = i % 3 !== 0; // ~2/3 elenco, ~1/3 direção/criação
 
   const origem = escolhe(ORIGENS, i);
@@ -424,13 +424,13 @@ for (let i = 0; i < N; i++) {
   ws.addRow(linha.slice(1, TOTAL_COL + 1)).commit();
 
   if ((i + 1) % 25_000 === 0) {
-    const s = (Date.now() - t0) / 1000;
-    process.stdout.write(`  ${(i + 1).toLocaleString("pt-BR")} linhas (${s.toFixed(0)}s)\n`);
+    const segundos = (Date.now() - t0) / 1000;
+    process.stdout.write(`  ${(i + 1).toLocaleString("pt-BR")} linhas (${segundos.toFixed(0)}s)\n`);
   }
 }
 
 await ws.commit();
 await wb.commit();
 console.log(
-  `✓ ${N.toLocaleString("pt-BR")} linhas × ${TOTAL_COL} colunas em ${((Date.now() - t0) / 1000).toFixed(0)}s → ${SAIDA}`,
+  `✓ ${QUANTIDADE.toLocaleString("pt-BR")} linhas × ${TOTAL_COL} colunas em ${((Date.now() - t0) / 1000).toFixed(0)}s → ${SAIDA}`,
 );

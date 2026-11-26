@@ -73,9 +73,9 @@ export function AsyncSearchableSelect({
     }
     if (!resolveLabel) return;
     let cancelled = false;
-    resolveLabel(value).then((l) => {
+    resolveLabel(value).then((resolvedLabel) => {
       if (cancelled) return;
-      setLabel(l ?? value);
+      setLabel(resolvedLabel ?? value);
       labelFor.current = value;
     });
     return () => {
@@ -88,7 +88,7 @@ export function AsyncSearchableSelect({
     if (!open) return;
     const myReq = ++reqRef.current;
     setLoading(true);
-    const t = setTimeout(
+    const timer = setTimeout(
       () => {
         loadOptions(query)
           .then((opts) => {
@@ -103,13 +103,13 @@ export function AsyncSearchableSelect({
       },
       query ? 250 : 0,
     );
-    return () => clearTimeout(t);
+    return () => clearTimeout(timer);
   }, [open, query, loadOptions]);
 
-  const choose = (o: SearchableOption) => {
-    setLabel(o.label);
-    labelFor.current = o.value;
-    onChange(o.value);
+  const choose = (option: SearchableOption) => {
+    setLabel(option.label);
+    labelFor.current = option.value;
+    onChange(option.value);
     setOpen(false);
     setQuery("");
   };
@@ -117,9 +117,9 @@ export function AsyncSearchableSelect({
   return (
     <Popover
       open={open}
-      onOpenChange={(o) => {
-        setOpen(o);
-        if (!o) setQuery("");
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen) setQuery("");
       }}
     >
       <PopoverTrigger asChild>
@@ -144,7 +144,7 @@ export function AsyncSearchableSelect({
           <Input
             autoFocus
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(event) => setQuery(event.target.value)}
             placeholder="Buscar..."
             className="h-[26px] border-0 shadow-none focus-visible:ring-0"
           />
@@ -156,23 +156,23 @@ export function AsyncSearchableSelect({
               {loading ? "Buscando..." : emptyText}
             </div>
           ) : (
-            options.map((o) => (
+            options.map((option) => (
               <button
-                key={o.value}
+                key={option.value}
                 type="button"
-                onClick={() => choose(o)}
+                onClick={() => choose(option)}
                 className={cn(
                   "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent",
-                  o.value === value && "bg-accent",
+                  option.value === value && "bg-accent",
                 )}
               >
                 <Check
                   className={cn(
                     "h-4 w-4 shrink-0",
-                    o.value === value ? "opacity-100" : "opacity-0",
+                    option.value === value ? "opacity-100" : "opacity-0",
                   )}
                 />
-                <span className="truncate">{o.label}</span>
+                <span className="truncate">{option.label}</span>
               </button>
             ))
           )}

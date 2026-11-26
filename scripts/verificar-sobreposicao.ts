@@ -32,9 +32,9 @@ const erros: string[] = [];
 
 function arquivosTsx(dir: string): string[] {
   return readdirSync(dir).flatMap((nome) => {
-    const p = join(dir, nome);
-    if (statSync(p).isDirectory()) return arquivosTsx(p);
-    return p.endsWith(".tsx") ? [p] : [];
+    const caminho = join(dir, nome);
+    if (statSync(caminho).isDirectory()) return arquivosTsx(caminho);
+    return caminho.endsWith(".tsx") ? [caminho] : [];
   });
 }
 
@@ -81,20 +81,22 @@ const temas = {
   escuro: bloco(/\.dark\s*\{([\s\S]*?)\n\}/),
 };
 const variaveis = new Set(
-  [...grade.join("\n").matchAll(/fundoFixo\(\s*"var\((--[a-z0-9-]+)\)"/g)].map((m) => m[1]),
+  [...grade.join("\n").matchAll(/fundoFixo\(\s*"var\((--[a-z0-9-]+)\)"/g)].map(
+    (achado) => achado[1],
+  ),
 );
 if (variaveis.size === 0) erros.push(`${relative(RAIZ, GRADE)} — nenhum fundoFixo() encontrado`);
-for (const v of variaveis) {
+for (const variavel of variaveis) {
   for (const [tema, texto] of Object.entries(temas)) {
-    const valor = texto.match(new RegExp(`${v}:\\s*([^;]+);`))?.[1]?.trim();
+    const valor = texto.match(new RegExp(`${variavel}:\\s*([^;]+);`))?.[1]?.trim();
     // Tema escuro que não redefine herda o claro — confere só onde há valor.
     if (!valor) {
-      if (tema === "claro") erros.push(`styles.css — ${v} não definida no tema claro`);
+      if (tema === "claro") erros.push(`styles.css — ${variavel} não definida no tema claro`);
       continue;
     }
     if (/\/|transparent|rgba|hsla|#[0-9a-f]{8}\b/i.test(valor)) {
       erros.push(
-        `styles.css — ${v} é translúcida no tema ${tema} (${valor}), e é fundo de célula fixa`,
+        `styles.css — ${variavel} é translúcida no tema ${tema} (${valor}), e é fundo de célula fixa`,
       );
     }
   }
@@ -102,7 +104,7 @@ for (const v of variaveis) {
 
 if (erros.length) {
   console.error("✗ Superfície fixa translúcida — o texto de baixo aparece através dela:");
-  for (const e of erros) console.error(`  ${e}`);
+  for (const erro of erros) console.error(`  ${erro}`);
   process.exit(1);
 }
 console.log(

@@ -82,20 +82,21 @@ async function main() {
       corpo: string;
     }> = [];
     page.on("response", async (resp) => {
-      const r = resp.request();
-      const u = r.url();
-      if (!u.includes("_serverFn")) return;
-      if (chamadas.some((c) => c.url === u && c.body === r.postData())) return;
+      const requisicao = resp.request();
+      const url = requisicao.url();
+      if (!url.includes("_serverFn")) return;
+      if (chamadas.some((chamada) => chamada.url === url && chamada.body === requisicao.postData()))
+        return;
       // Os headers importam: sem os que o cliente do TanStack envia, a
       // requisição nem chega ao handler de server function — cai no roteador da
       // aplicação e devolve 500, o que passaria por "recusado" sem ter sido.
-      const headers = await r.allHeaders();
+      const headers = await requisicao.allHeaders();
       if (!(headers.cookie ?? "").includes("sg_sessao=")) return;
       chamadas.push({
-        url: u,
-        metodo: r.method(),
+        url: url,
+        metodo: requisicao.method(),
         headers,
-        body: r.postData(),
+        body: requisicao.postData(),
         corpo: await resp.text().catch(() => ""),
       });
     });
@@ -109,7 +110,7 @@ async function main() {
     await page.waitForTimeout(15_000);
 
     const cookies = await ctx.cookies();
-    const sessao = cookies.find((c) => c.name === "sg_sessao");
+    const sessao = cookies.find((cookie) => cookie.name === "sg_sessao");
     diga(!!sessao, "login criou o cookie de sessão");
     diga(sessao?.httpOnly === true, "cookie é HttpOnly (script da página não lê)");
     diga(sessao?.sameSite === "Lax", `cookie é SameSite=Lax`, String(sessao?.sameSite));
@@ -129,41 +130,43 @@ async function main() {
     // num contexto limpo FARIA login de novo, e o cookie novo contaminaria
     // todas as repetições seguintes — foi o que fez este teste acusar um falso
     // vazamento na 1.4.8.
-    const repetiveis = chamadas.filter((c) => !(c.body ?? "").includes(SENHA));
+    const repetiveis = chamadas.filter((chamada) => !(chamada.body ?? "").includes(SENHA));
     const replay = async (
-      c: import("playwright").BrowserContext,
+      contexto: import("playwright").BrowserContext,
       ch: (typeof chamadas)[number],
     ) => {
       const headers = { ...ch.headers };
       delete headers.cookie;
       delete headers["content-length"];
-      const r = await c.request.fetch(ch.url, {
+      const resposta = await contexto.request.fetch(ch.url, {
         method: ch.metodo,
         headers,
         ...(ch.body ? { data: ch.body } : {}),
       });
-      return { status: r.status(), corpo: await r.text() };
+      return { status: resposta.status(), corpo: await resposta.text() };
     };
     // Recusa pode chegar como status HTTP ou como erro serializado no corpo —
     // o que importa é que o DADO não veio.
-    const recusado = (r: { status: number; corpo: string }) =>
-      r.status === 401 || r.status === 403 || /Sess[aã]o expirada|Sem permiss[aã]o/i.test(r.corpo);
+    const recusado = (resposta: { status: number; corpo: string }) =>
+      resposta.status === 401 ||
+      resposta.status === 403 ||
+      /Sess[aã]o expirada|Sem permiss[aã]o/i.test(resposta.corpo);
 
     // Uma chamada que, sem sessão, não é recusada só pode ser PÚBLICA (o "quem
     // sou eu" responde "ninguém", o SSO da tela de entrada responde a todos).
     // A pública nunca devolve o mesmo que devolveu ao logado; uma protegida
     // que vazasse, sim. É essa a régua, chamada por chamada.
-    const vazou = (r: { status: number; corpo: string }, logado: string) =>
-      !recusado(r) && r.corpo === logado && /"(id|login|nome|username)"/.test(logado);
+    const vazou = (resposta: { status: number; corpo: string }, logado: string) =>
+      !recusado(resposta) && resposta.corpo === logado && /"(id|login|nome|username)"/.test(logado);
 
     // 1) SEM sessão, contexto limpo: nenhuma devolve o dado do logado.
     const limpo = await browser.newContext();
     let recusadas = 0;
     const vazamentos: string[] = [];
     for (const ch of repetiveis) {
-      const r = await replay(limpo, ch);
-      if (recusado(r)) recusadas++;
-      else if (vazou(r, ch.corpo)) vazamentos.push(`${ch.metodo} ${ch.url.slice(-40)}`);
+      const resposta = await replay(limpo, ch);
+      if (recusado(resposta)) recusadas++;
+      else if (vazou(resposta, ch.corpo)) vazamentos.push(`${ch.metodo} ${ch.url.slice(-40)}`);
     }
     await limpo.close();
     diga(
@@ -184,8 +187,8 @@ async function main() {
     );
     let aindaPassam = 0;
     for (const ch of repetiveis) {
-      const r = await replay(ctx, ch);
-      if (vazou(r, ch.corpo)) aindaPassam++;
+      const resposta = await replay(ctx, ch);
+      if (vazou(resposta, ch.corpo)) aindaPassam++;
     }
     diga(
       aindaPassam === 0,
@@ -195,15 +198,15 @@ async function main() {
   } finally {
     await browser.close();
     await removerUsuario();
-    await getPool().then((p) => p.close());
+    await getPool().then((pool) => pool.close());
   }
 
   console.log(ok ? "\n✓ TUDO CERTO" : "\n✗ FALHOU");
   process.exit(ok ? 0 : 1);
 }
 
-main().catch(async (e) => {
-  console.error(e);
+main().catch(async (erro) => {
+  console.error(erro);
   try {
     await removerUsuario();
   } catch {

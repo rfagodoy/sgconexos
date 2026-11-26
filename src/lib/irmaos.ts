@@ -12,16 +12,19 @@ export function agruparIrmaos<T extends { id: string; criadoEm: string }>(
   chave: (t: T) => string | null,
 ): Map<string, T[]> {
   const grupos = new Map<string, T[]>();
-  for (const t of itens) {
-    const k = chave(t);
-    if (!k) continue;
-    (grupos.get(k) ?? grupos.set(k, []).get(k)!).push(t);
+  for (const item of itens) {
+    const chaveDoItem = chave(item);
+    if (!chaveDoItem) continue;
+    (grupos.get(chaveDoItem) ?? grupos.set(chaveDoItem, []).get(chaveDoItem)!).push(item);
   }
   const porId = new Map<string, T[]>();
-  for (const g of grupos.values()) {
-    if (g.length < 2) continue;
-    g.sort((a, b) => a.criadoEm.localeCompare(b.criadoEm) || a.id.localeCompare(b.id));
-    for (const t of g) porId.set(t.id, g);
+  for (const grupo of grupos.values()) {
+    if (grupo.length < 2) continue;
+    grupo.sort(
+      (itemA, itemB) =>
+        itemA.criadoEm.localeCompare(itemB.criadoEm) || itemA.id.localeCompare(itemB.id),
+    );
+    for (const item of grupo) porId.set(item.id, grupo);
   }
   return porId;
 }

@@ -23,16 +23,17 @@ const LIC_COLS = `id, produto_id AS produtoId, contrato_id AS contratoId, orcame
 const REEX_COLS = `id, produto_id AS produtoId, data, orcamento_id AS orcamentoId, ordem,
        data_base AS [dataBase], canal, horario, observacoes`;
 
-const mb = (o: unknown) => (Buffer.byteLength(JSON.stringify(o)) / 1024 / 1024).toFixed(1) + " MB";
+const mb = (objeto: unknown) =>
+  (Buffer.byteLength(JSON.stringify(objeto)) / 1024 / 1024).toFixed(1) + " MB";
 
 async function medir(rotulo: string, sql: string) {
   const t0 = performance.now();
-  const r = await query<unknown>(sql);
+  const resultado = await query<unknown>(sql);
   const ms = performance.now() - t0;
   console.log(
-    `  ${rotulo.padEnd(34)} ${(ms / 1000).toFixed(2).padStart(6)}s   ${String(r.length).padStart(9)} linhas   ${mb(r).padStart(9)}`,
+    `  ${rotulo.padEnd(34)} ${(ms / 1000).toFixed(2).padStart(6)}s   ${String(resultado.length).padStart(9)} linhas   ${mb(resultado).padStart(9)}`,
   );
-  return { ms, bytes: Buffer.byteLength(JSON.stringify(r)) };
+  return { ms, bytes: Buffer.byteLength(JSON.stringify(resultado)) };
 }
 
 async function main() {
@@ -48,9 +49,9 @@ async function main() {
     ["licenciamentos", `SELECT ${LIC_COLS} FROM licenciamentos`],
     ["reexibicoes", `SELECT ${REEX_COLS} FROM reexibicoes`],
   ] as const) {
-    const r = await medir(rot, sql);
-    bytes += r.bytes;
-    ms += r.ms;
+    const resultado = await medir(rot, sql);
+    bytes += resultado.bytes;
+    ms += resultado.ms;
   }
   console.log(
     `  ${"TOTAL listProdutos()".padEnd(34)} ${(ms / 1000).toFixed(2).padStart(6)}s   ${" ".repeat(9)}          ${(bytes / 1024 / 1024).toFixed(1)} MB`,
@@ -72,11 +73,11 @@ async function main() {
             sum(calc_dc_aberto) d, sum(calc_venda_elenco) e from conexos`,
   );
 
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
   process.exit(0);
 }
 
-main().catch((e) => {
-  console.error(e);
+main().catch((erro) => {
+  console.error(erro);
   process.exit(1);
 });

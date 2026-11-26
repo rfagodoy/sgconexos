@@ -156,11 +156,11 @@ export const estadoSsoPublico = createServerFn({ method: "GET" }).handler(async 
 async function comMensagemDoProvedor<T>(origem: string, fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
-  } catch (e) {
-    if (e != null && typeof e === "object" && "statusCode" in e) throw e;
+  } catch (erro) {
+    if (erro != null && typeof erro === "object" && "statusCode" in erro) throw erro;
     const { registrarErro } = await import("@/lib/log");
-    await registrarErro(origem, e);
-    throw new ErroHttp(403, e instanceof Error ? e.message : String(e));
+    await registrarErro(origem, erro);
+    throw new ErroHttp(403, erro instanceof Error ? erro.message : String(erro));
   }
 }
 
@@ -224,8 +224,10 @@ export const concluirLoginSso = createServerFn({ method: "POST" })
 
     // Grupo → perfil. O primeiro mapeamento que casar vence; a ordem da lista é
     // a prioridade, e é por isso que a tela deixa reordenar.
-    const emMinusculas = identidade.grupos.map((g) => g.toLowerCase());
-    const casou = cfg.mapeamentos.find((m) => emMinusculas.includes(m.grupo.trim().toLowerCase()));
+    const emMinusculas = identidade.grupos.map((grupo) => grupo.toLowerCase());
+    const casou = cfg.mapeamentos.find((mapeamento) =>
+      emMinusculas.includes(mapeamento.grupo.trim().toLowerCase()),
+    );
 
     const perfilFinal = casou?.perfilId ?? usuario.profileId;
 

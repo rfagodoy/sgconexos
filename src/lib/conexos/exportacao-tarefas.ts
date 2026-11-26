@@ -62,28 +62,29 @@ const estado: Estado = ((globalThis as { __sgExportacoes?: Estado }).__sgExporta
   faxina: null,
 });
 
-const publica = (t: Tarefa): ExportacaoDeConexos => ({
-  id: t.id,
-  situacao: t.situacao,
-  linhas: t.linhas,
-  total: t.total,
-  bytes: t.bytes,
-  erro: t.erro,
-  baixada: t.baixada,
-  pedidaEm: t.pedidaEm.toISOString(),
+const publica = (tarefa: Tarefa): ExportacaoDeConexos => ({
+  id: tarefa.id,
+  situacao: tarefa.situacao,
+  linhas: tarefa.linhas,
+  total: tarefa.total,
+  bytes: tarefa.bytes,
+  erro: tarefa.erro,
+  baixada: tarefa.baixada,
+  pedidaEm: tarefa.pedidaEm.toISOString(),
 });
-const emAndamento = (t: Tarefa) => t.situacao === "FILA" || t.situacao === "GERANDO";
+const emAndamento = (tarefa: Tarefa) => tarefa.situacao === "FILA" || tarefa.situacao === "GERANDO";
 
-async function descartar(t: Tarefa): Promise<void> {
-  estado.tarefas.delete(t.id);
-  await rm(t.arquivo, { force: true }).catch(() => {});
+async function descartar(tarefa: Tarefa): Promise<void> {
+  estado.tarefas.delete(tarefa.id);
+  await rm(tarefa.arquivo, { force: true }).catch(() => {});
 }
 
 /** Apaga o que venceu. Roda a cada cinco minutos enquanto houver tarefa. */
 async function faxinar(): Promise<void> {
   const agora = Date.now();
-  for (const t of [...estado.tarefas.values()]) {
-    if (t.terminadaEm && agora - t.terminadaEm.getTime() > GUARDAR_POR_MS) await descartar(t);
+  for (const tarefa of [...estado.tarefas.values()]) {
+    if (tarefa.terminadaEm && agora - tarefa.terminadaEm.getTime() > GUARDAR_POR_MS)
+      await descartar(tarefa);
   }
   if (estado.tarefas.size === 0 && estado.faxina) {
     clearInterval(estado.faxina);
@@ -91,47 +92,47 @@ async function faxinar(): Promise<void> {
   }
 }
 
-async function gerar(t: Tarefa): Promise<void> {
-  if (t.situacao !== "FILA") return; // cancelada enquanto esperava
-  t.situacao = "GERANDO";
+async function gerar(tarefa: Tarefa): Promise<void> {
+  if (tarefa.situacao !== "FILA") return; // cancelada enquanto esperava
+  tarefa.situacao = "GERANDO";
   try {
     const { gravarPlanilhaConexos, sqlDaExportacao } = await import("./exportacao-planilha");
-    const sql = await sqlDaExportacao(t.colunas, t.consulta);
+    const sql = await sqlDaExportacao(tarefa.colunas, tarefa.consulta);
     const [conta] = await query<{ n: number }>(sql.contagem, sql.params);
-    t.total = Number(conta?.n ?? 0);
-    const r = await gravarPlanilhaConexos({
-      destino: t.arquivo,
-      colunas: t.colunas,
-      consulta: t.consulta,
-      sinal: t.cancelar.signal,
-      aoProgredir: (n) => {
-        t.linhas = n;
+    tarefa.total = Number(conta?.n ?? 0);
+    const resultado = await gravarPlanilhaConexos({
+      destino: tarefa.arquivo,
+      colunas: tarefa.colunas,
+      consulta: tarefa.consulta,
+      sinal: tarefa.cancelar.signal,
+      aoProgredir: (linhasGravadas) => {
+        tarefa.linhas = linhasGravadas;
       },
     });
-    t.linhas = r.linhas;
+    tarefa.linhas = resultado.linhas;
     // O total era uma contagem feita antes; o que vale é o que foi gravado.
-    t.total = r.linhas;
-    t.bytes = r.bytes;
-    t.situacao = "PRONTA";
-  } catch (e) {
-    await rm(t.arquivo, { force: true }).catch(() => {});
-    if (t.cancelar.signal.aborted) {
-      t.situacao = "CANCELADA";
+    tarefa.total = resultado.linhas;
+    tarefa.bytes = resultado.bytes;
+    tarefa.situacao = "PRONTA";
+  } catch (erro) {
+    await rm(tarefa.arquivo, { force: true }).catch(() => {});
+    if (tarefa.cancelar.signal.aborted) {
+      tarefa.situacao = "CANCELADA";
     } else {
-      t.situacao = "ERRO";
+      tarefa.situacao = "ERRO";
       // Mensagem escrita para a pessoa (o limite de linhas do Excel) passa
       // como está; o resto vira o aviso genérico, com o detalhe no registro.
-      const paraAPessoa = e instanceof Error && /Aplique um filtro|4 GB/.test(e.message);
-      t.erro = paraAPessoa
-        ? (e as Error).message
+      const paraAPessoa = erro instanceof Error && /Aplique um filtro|4 GB/.test(erro.message);
+      tarefa.erro = paraAPessoa
+        ? (erro as Error).message
         : "Não foi possível gerar a planilha. O erro foi registrado em Administração › Erros.";
       if (!paraAPessoa) {
         const { registrarErro } = await import("@/lib/log");
-        await registrarErro("Exportação de conexos", e).catch(() => {});
+        await registrarErro("Exportação de conexos", erro).catch(() => {});
       }
     }
   } finally {
-    t.terminadaEm = new Date();
+    tarefa.terminadaEm = new Date();
   }
 }
 
@@ -139,7 +140,9 @@ export async function iniciarExportacao(
   sessao: Sessao,
   pedido: { colunas: ColunaPedida[] } & ConsultaDaGrade,
 ): Promise<ExportacaoDeConexos> {
-  const minhas = [...estado.tarefas.values()].filter((t) => t.userId === sessao.userId);
+  const minhas = [...estado.tarefas.values()].filter(
+    (existente) => existente.userId === sessao.userId,
+  );
   if (minhas.some(emAndamento))
     throw new ErroHttp(409, "Você já tem uma exportação em andamento. Aguarde ela terminar.");
 
@@ -152,13 +155,13 @@ export async function iniciarExportacao(
 
   // Ficam as mais recentes; a que entra agora ocupa uma vaga.
   const terminadas = minhas
-    .filter((t) => !emAndamento(t))
-    .sort((a, b) => b.pedidaEm.getTime() - a.pedidaEm.getTime());
+    .filter((existente) => !emAndamento(existente))
+    .sort((primeira, segunda) => segunda.pedidaEm.getTime() - primeira.pedidaEm.getTime());
   for (const velha of terminadas.slice(PRONTAS_POR_PESSOA - 1)) await descartar(velha);
 
   const id = nanoid();
   const { colunas, ...consulta } = pedido;
-  const t: Tarefa = {
+  const tarefa: Tarefa = {
     id,
     userId: sessao.userId,
     login: sessao.login,
@@ -175,29 +178,29 @@ export async function iniciarExportacao(
     consulta,
     cancelar: new AbortController(),
   };
-  estado.tarefas.set(id, t);
-  estado.fila = estado.fila.then(() => gerar(t)).catch(() => {});
+  estado.tarefas.set(id, tarefa);
+  estado.fila = estado.fila.then(() => gerar(tarefa)).catch(() => {});
   estado.faxina ??= setInterval(() => void faxinar(), 5 * 60 * 1000);
   estado.faxina.unref?.();
-  return publica(t);
+  return publica(tarefa);
 }
 
 /** As exportações da pessoa, da mais recente para a mais antiga. */
 export function listarExportacoes(userId: string): ExportacaoDeConexos[] {
   return [...estado.tarefas.values()]
-    .filter((t) => t.userId === userId)
-    .sort((a, b) => b.pedidaEm.getTime() - a.pedidaEm.getTime())
+    .filter((tarefa) => tarefa.userId === userId)
+    .sort((primeira, segunda) => segunda.pedidaEm.getTime() - primeira.pedidaEm.getTime())
     .map(publica);
 }
 
 export function cancelarExportacao(userId: string, id: string): void {
-  const t = estado.tarefas.get(id);
-  if (!t || t.userId !== userId || !emAndamento(t)) return;
-  if (t.situacao === "FILA") {
-    t.situacao = "CANCELADA";
-    t.terminadaEm = new Date();
+  const tarefa = estado.tarefas.get(id);
+  if (!tarefa || tarefa.userId !== userId || !emAndamento(tarefa)) return;
+  if (tarefa.situacao === "FILA") {
+    tarefa.situacao = "CANCELADA";
+    tarefa.terminadaEm = new Date();
   }
-  t.cancelar.abort();
+  tarefa.cancelar.abort();
 }
 
 /** O arquivo pronto, para o download. `null` se não existe ou não é da pessoa. */
@@ -205,13 +208,13 @@ export function arquivoDaExportacao(
   userId: string,
   id: string,
 ): { caminho: string; bytes: number; marcarBaixada: () => void } | null {
-  const t = estado.tarefas.get(id);
-  if (!t || t.userId !== userId || t.situacao !== "PRONTA") return null;
+  const tarefa = estado.tarefas.get(id);
+  if (!tarefa || tarefa.userId !== userId || tarefa.situacao !== "PRONTA") return null;
   return {
-    caminho: t.arquivo,
-    bytes: t.bytes,
+    caminho: tarefa.arquivo,
+    bytes: tarefa.bytes,
     marcarBaixada: () => {
-      t.baixada = true;
+      tarefa.baixada = true;
     },
   };
 }

@@ -36,13 +36,13 @@ export { CASAS_DECIMAIS_MAX };
 
 /**
  * Arredonda a `CASAS_DECIMAIS_MAX` casas, meio para longe do zero. Pelo TEXTO:
- * com 10 casas, `n * 1e10` passa de 2^53 já a partir de ~900 mil e a conta em
+ * com 10 casas, `numero * 1e10` passa de 2^53 já a partir de ~900 mil e a conta em
  * `number` erraria o arredondamento.
  */
-export function arredondarCasas(n: number, casas = CASAS_DECIMAIS_MAX): number {
-  if (!Number.isFinite(n)) return n;
-  const d = decimalDeNumero(n);
-  return d === null ? n : Number(arredondarDecimal(d, casas));
+export function arredondarCasas(numero: number, casas = CASAS_DECIMAIS_MAX): number {
+  if (!Number.isFinite(numero)) return numero;
+  const decimal = decimalDeNumero(numero);
+  return decimal === null ? numero : Number(arredondarDecimal(decimal, casas));
 }
 
 /**
@@ -50,9 +50,9 @@ export function arredondarCasas(n: number, casas = CASAS_DECIMAIS_MAX): number {
  * verdade — não por ruído binário. `0,1 + 0,2` vale 0,30000000000000004 no
  * Excel e no JavaScript, e avisar "arredondado" por isso seria alarme falso.
  */
-export function temMaisCasasQueOLimite(n: number, casas = CASAS_DECIMAIS_MAX): boolean {
-  if (!Number.isFinite(n)) return false;
-  return Math.abs(arredondarCasas(n, casas) - n) > 1e-12 * Math.max(1, Math.abs(n));
+export function temMaisCasasQueOLimite(numero: number, casas = CASAS_DECIMAIS_MAX): boolean {
+  if (!Number.isFinite(numero)) return false;
+  return Math.abs(arredondarCasas(numero, casas) - numero) > 1e-12 * Math.max(1, Math.abs(numero));
 }
 
 /**
@@ -69,10 +69,10 @@ export function temMaisCasasQueOLimite(n: number, casas = CASAS_DECIMAIS_MAX): b
  * Já sai arredondado a `casas` (10, ou 16 na Taxa de Conversão — `casasDoCampo`): o staging guarda o valor que
  * vai para o banco, e a conferência avisa quantas células foram arredondadas.
  */
-export function numeroDaPlanilhaParaTexto(n: number, casas = CASAS_DECIMAIS_MAX): string {
-  const d = decimalDeNumero(n);
-  if (d === null) return String(n);
-  return arredondarDecimal(d, casas).replace(".", ",");
+export function numeroDaPlanilhaParaTexto(numero: number, casas = CASAS_DECIMAIS_MAX): string {
+  const decimal = decimalDeNumero(numero);
+  if (decimal === null) return String(numero);
+  return arredondarDecimal(decimal, casas).replace(".", ",");
 }
 
 /**
@@ -83,11 +83,11 @@ export function numeroDaPlanilhaParaTexto(n: number, casas = CASAS_DECIMAIS_MAX)
  * É o que se GRAVA. `parseNumberBR`, abaixo, é a mesma leitura como `number`,
  * para as contas — e perde a partir do 16º dígito.
  */
-export function decimalDaPlanilha(v: string, casas = CASAS_DECIMAIS_MAX): Decimal | null {
-  const d = decimalDeTextoBR(v);
-  if (d === null) return null;
-  const r = arredondarDecimal(d, casas);
-  return cabeNoBanco(r) ? r : null;
+export function decimalDaPlanilha(texto: string, casas = CASAS_DECIMAIS_MAX): Decimal | null {
+  const decimal = decimalDeTextoBR(texto);
+  if (decimal === null) return null;
+  const arredondado = arredondarDecimal(decimal, casas);
+  return cabeNoBanco(arredondado) ? arredondado : null;
 }
 
 /**
@@ -95,13 +95,13 @@ export function decimalDaPlanilha(v: string, casas = CASAS_DECIMAIS_MAX): Decima
  * ("2.32" → "0.0232"). É a Variação (1.1.12). A conta é no TEXTO
  * (`dividirPor100` só anda a vírgula), sem erro binário.
  */
-export function fracaoDePercentual(d: Decimal): Decimal {
-  return arredondarDecimal(dividirPor100(d), CASAS_DECIMAIS_MAX);
+export function fracaoDePercentual(decimal: Decimal): Decimal {
+  return arredondarDecimal(dividirPor100(decimal), CASAS_DECIMAIS_MAX);
 }
 
-export function parseNumberBR(v: string, casas = CASAS_DECIMAIS_MAX): number {
-  const d = decimalDaPlanilha(v, casas);
-  return d === null ? NaN : Number(d);
+export function parseNumberBR(texto: string, casas = CASAS_DECIMAIS_MAX): number {
+  const decimal = decimalDaPlanilha(texto, casas);
+  return decimal === null ? NaN : Number(decimal);
 }
 
 /**
@@ -109,8 +109,8 @@ export function parseNumberBR(v: string, casas = CASAS_DECIMAIS_MAX): number {
  * (`0,12345678901`). É o caso da célula de texto na planilha; a numérica é
  * contada pelo próprio valor, em `temMaisCasasQueOLimite`.
  */
-export function textoTemMaisCasasQueOLimite(v: string, casas = CASAS_DECIMAIS_MAX): boolean {
-  return new RegExp(`^[-+]?[\\d.]*,\\d{${casas + 1},}\\s*%?$`).test(v.trim());
+export function textoTemMaisCasasQueOLimite(texto: string, casas = CASAS_DECIMAIS_MAX): boolean {
+  return new RegExp(`^[-+]?[\\d.]*,\\d{${casas + 1},}\\s*%?$`).test(texto.trim());
 }
 
 /**
@@ -119,30 +119,32 @@ export function textoTemMaisCasasQueOLimite(v: string, casas = CASAS_DECIMAIS_MA
  * gravada como "2024-02-31" sem aviso nenhum (achado pelo teste unitário, #29).
  */
 function dataExiste(ano: number, mes: number, dia: number): boolean {
-  const d = new Date(Date.UTC(ano, mes - 1, dia));
-  return d.getUTCFullYear() === ano && d.getUTCMonth() === mes - 1 && d.getUTCDate() === dia;
+  const data = new Date(Date.UTC(ano, mes - 1, dia));
+  return (
+    data.getUTCFullYear() === ano && data.getUTCMonth() === mes - 1 && data.getUTCDate() === dia
+  );
 }
 
-export function parseDateISO(v: string): string | null {
-  if (!v) return null;
+export function parseDateISO(texto: string): string | null {
+  if (!texto) return null;
   // aceita YYYY-MM-DD ou DD/MM/YYYY
-  const iso = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (iso) return dataExiste(+iso[1], +iso[2], +iso[3]) ? v : null;
-  const m = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (m) {
-    if (!dataExiste(+m[3], +m[2], +m[1])) return null;
-    return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  const iso = texto.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) return dataExiste(+iso[1], +iso[2], +iso[3]) ? texto : null;
+  const partes = texto.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (partes) {
+    if (!dataExiste(+partes[3], +partes[2], +partes[1])) return null;
+    return `${partes[3]}-${partes[2].padStart(2, "0")}-${partes[1].padStart(2, "0")}`;
   }
   // Serial do Excel: célula numérica NÃO formatada como data chega como número
   // puro (ex.: "42290" ou "41938,95833"). Converte contando dias a partir de
   // 1899-12-30 (época do Excel; a parte fracionária = hora, descartada).
   // Ex.: 42290 → 2015-10-13. Só datas plausíveis (1..2958465 ≈ ano 9999).
-  if (/^\d+(?:[.,]\d+)?$/.test(v)) {
-    const serial = Number(v.replace(",", "."));
+  if (/^\d+(?:[.,]\d+)?$/.test(texto)) {
+    const serial = Number(texto.replace(",", "."));
     if (Number.isFinite(serial) && serial >= 1 && serial < 2958466) {
       const ms = Math.floor(serial) * 86400000 + Date.UTC(1899, 11, 30);
-      const d = new Date(ms);
-      return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+      const data = new Date(ms);
+      return Number.isNaN(data.getTime()) ? null : data.toISOString().slice(0, 10);
     }
   }
   return null;

@@ -213,15 +213,15 @@ const CONEXOS_PERMS: { perm: Permissao; label: string; description: string }[] =
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function cadAllPerms(cad: CadastroRow) {
-  return CRUD_COLS.map((c) => cad.perms[c.key]);
+  return CRUD_COLS.map((coluna) => cad.perms[coluna.key]);
 }
 function colAllPerms(key: keyof CrudPerms) {
-  return CADASTROS.map((c) => c.perms[key]);
+  return CADASTROS.map((cadastro) => cadastro.perms[key]);
 }
 
 function checkState(list: Permissao[], perms: Set<Permissao>): boolean | "indeterminate" {
-  const n = list.filter((p) => perms.has(p)).length;
-  return n === 0 ? false : n === list.length ? true : "indeterminate";
+  const marcadas = list.filter((perm) => perms.has(perm)).length;
+  return marcadas === 0 ? false : marcadas === list.length ? true : "indeterminate";
 }
 
 // ─── Componente principal ─────────────────────────────────────────────────────
@@ -251,19 +251,19 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
   }, [open, profile]);
 
   function toggle(perm: Permissao) {
-    setPerms((p) => {
-      const n = new Set(p);
-      if (n.has(perm)) n.delete(perm);
-      else n.add(perm);
-      return n;
+    setPerms((anterior) => {
+      const proximas = new Set(anterior);
+      if (proximas.has(perm)) proximas.delete(perm);
+      else proximas.add(perm);
+      return proximas;
     });
   }
 
   function toggleMany(list: Permissao[], check: boolean) {
-    setPerms((p) => {
-      const n = new Set(p);
-      list.forEach((x) => (check ? n.add(x) : n.delete(x)));
-      return n;
+    setPerms((anterior) => {
+      const proximas = new Set(anterior);
+      list.forEach((perm) => (check ? proximas.add(perm) : proximas.delete(perm)));
+      return proximas;
     });
   }
 
@@ -312,7 +312,7 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
                 id="profile-name"
                 placeholder="Ex.: Operador de Contratos"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(evento) => setName(evento.target.value)}
                 disabled={disabled}
               />
             </div>
@@ -327,7 +327,7 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
                 id="profile-desc"
                 placeholder="Papel deste perfil…"
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={(evento) => setDescription(evento.target.value)}
                 disabled={disabled}
               />
             </div>
@@ -400,8 +400,8 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
                         <div className="flex items-center gap-2">
                           <Checkbox
                             checked={checkState(CADASTROS.flatMap(cadAllPerms), perms)}
-                            onCheckedChange={(v) =>
-                              toggleMany(CADASTROS.flatMap(cadAllPerms), v === true)
+                            onCheckedChange={(marcado) =>
+                              toggleMany(CADASTROS.flatMap(cadAllPerms), marcado === true)
                             }
                             disabled={disabled}
                           />
@@ -418,7 +418,9 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
                           </span>
                           <Checkbox
                             checked={checkState(colAllPerms(col.key), perms)}
-                            onCheckedChange={(v) => toggleMany(colAllPerms(col.key), v === true)}
+                            onCheckedChange={(marcado) =>
+                              toggleMany(colAllPerms(col.key), marcado === true)
+                            }
                             disabled={disabled}
                             title={`Selecionar todos — ${col.label}`}
                           />
@@ -436,7 +438,7 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
                           <div className="flex items-center gap-2.5">
                             <Checkbox
                               checked={checkState(rowPerms, perms)}
-                              onCheckedChange={(v) => toggleMany(rowPerms, v === true)}
+                              onCheckedChange={(marcado) => toggleMany(rowPerms, marcado === true)}
                               disabled={disabled}
                             />
                             <span className="text-xs">{cad.label}</span>

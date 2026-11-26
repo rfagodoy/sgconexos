@@ -20,22 +20,25 @@ const baseFields = (opcionais: CamposOpcionais) => ({
   codigoSap: z
     .string()
     .trim()
-    .refine((v) => !!opcionais.codigoSap || v.length > 0, "Código SAP é obrigatório")
-    .refine((v) => v.length <= 10, "Máximo 10 caracteres")
-    .refine((v) => v === "" || /^\d+$/.test(v), "Código SAP deve conter apenas números"),
+    .refine((valor) => !!opcionais.codigoSap || valor.length > 0, "Código SAP é obrigatório")
+    .refine((valor) => valor.length <= 10, "Máximo 10 caracteres")
+    .refine(
+      (valor) => valor === "" || /^\d+$/.test(valor),
+      "Código SAP deve conter apenas números",
+    ),
   email: z
     .string()
     .trim()
-    .refine((v) => !!opcionais.email || v.length > 0, "E-mail é obrigatório")
-    .refine((v) => v.length <= 75, "Máximo 75 caracteres")
-    .refine((v) => v === "" || v.includes("@"), "E-mail deve conter @"),
+    .refine((valor) => !!opcionais.email || valor.length > 0, "E-mail é obrigatório")
+    .refine((valor) => valor.length <= 75, "Máximo 75 caracteres")
+    .refine((valor) => valor === "" || valor.includes("@"), "E-mail deve conter @"),
   telefonesCelular: z
     .array(z.string())
-    .transform((arr) => arr.map((s) => s.trim()).filter(Boolean))
+    .transform((arr) => arr.map((texto) => texto.trim()).filter(Boolean))
     .refine((arr) => arr.every(isValidCelular), "Celulares devem ter formato (XX) XXXXX-XXXX"),
   telefonesFixo: z
     .array(z.string())
-    .transform((arr) => arr.map((s) => s.trim()).filter(Boolean))
+    .transform((arr) => arr.map((texto) => texto.trim()).filter(Boolean))
     .refine((arr) => arr.every(isValidFixo), "Telefones fixos devem ter formato (XX) XXXX-XXXX"),
   status: z.enum(["ATIVO", "INATIVO"]),
 });
@@ -45,11 +48,11 @@ const pfFields = {
   dataNascimento: z
     .string()
     .optional()
-    .refine((v) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v), "Data de nascimento inválida")
-    .refine((v) => {
-      if (!v) return true;
-      const d = new Date(v + "T00:00:00");
-      return d <= new Date();
+    .refine((valor) => !valor || /^\d{4}-\d{2}-\d{2}$/.test(valor), "Data de nascimento inválida")
+    .refine((valor) => {
+      if (!valor) return true;
+      const data = new Date(valor + "T00:00:00");
+      return data <= new Date();
     }, "Data de nascimento não pode ser futura"),
   participanteFalecido: z.string().trim().max(50, "Máximo 50 caracteres").optional(),
 };
@@ -72,9 +75,9 @@ export function criarPessoaSchema(opcionais: CamposOpcionais = {}) {
       cnpj: z
         .string()
         .min(1, "CNPJ é obrigatório")
-        .transform((v) => cnpjStrip(v))
-        .refine((v) => v.length === 14, "CNPJ deve ter 14 caracteres")
-        .refine((v) => cnpjIsValid(v), "CNPJ inválido"),
+        .transform((valor) => cnpjStrip(valor))
+        .refine((valor) => valor.length === 14, "CNPJ deve ter 14 caracteres")
+        .refine((valor) => cnpjIsValid(valor), "CNPJ inválido"),
       ...base,
     }),
 

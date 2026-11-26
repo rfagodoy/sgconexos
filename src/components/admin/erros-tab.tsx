@@ -55,15 +55,15 @@ function Pilulas<T extends string | number>({
       role="group"
       aria-label={rotulo}
     >
-      {opcoes.map(([v, texto]) => (
+      {opcoes.map(([opcao, texto]) => (
         <button
-          key={String(v)}
+          key={String(opcao)}
           type="button"
-          onClick={() => onChange(v)}
-          aria-pressed={valor === v}
+          onClick={() => onChange(opcao)}
+          aria-pressed={valor === opcao}
           className={cn(
             "inline-flex h-[22px] items-center gap-1 rounded-full px-2.5 text-xs",
-            valor === v
+            valor === opcao
               ? "bg-background font-semibold text-foreground shadow-sm"
               : "text-muted-foreground hover:bg-muted",
           )}
@@ -110,24 +110,24 @@ export function ErrosTab() {
           data: { dias, busca: busca || undefined, nivel: nivel === "todos" ? undefined : nivel },
         }),
       );
-    } catch (e) {
-      setFalha(e instanceof Error ? e.message : "Não foi possível ler o registro de erros.");
+    } catch (erro) {
+      setFalha(erro instanceof Error ? erro.message : "Não foi possível ler o registro de erros.");
     } finally {
       setCarregando(false);
     }
   }, [dias, busca, nivel]);
 
   useEffect(() => {
-    const t = setTimeout(() => void carregar(), 250);
-    return () => clearTimeout(t);
+    const espera = setTimeout(() => void carregar(), 250);
+    return () => clearTimeout(espera);
   }, [carregar]);
 
-  const c = dados?.contagem;
-  const resumo = (n: ContagemNivel | undefined, um: string, varios: string) =>
-    n && n.ocorrencias > 0
-      ? `${n.ocorrencias.toLocaleString("pt-BR")} ${n.ocorrencias === 1 ? um : varios}`
+  const contagem = dados?.contagem;
+  const resumo = (porNivel: ContagemNivel | undefined, um: string, varios: string) =>
+    porNivel && porNivel.ocorrencias > 0
+      ? `${porNivel.ocorrencias.toLocaleString("pt-BR")} ${porNivel.ocorrencias === 1 ? um : varios}`
       : null;
-  const ocorrenciasVistas = dados?.grupos.reduce((s, g) => s + g.vezes, 0) ?? 0;
+  const ocorrenciasVistas = dados?.grupos.reduce((total, grupo) => total + grupo.vezes, 0) ?? 0;
 
   return (
     <Card>
@@ -160,14 +160,14 @@ export function ErrosTab() {
                 "erro",
                 <>
                   <IconeNivel nivel="erro" className="h-3 w-3" /> Erros
-                  {c ? ` (${c.erro.ocorrencias.toLocaleString("pt-BR")})` : ""}
+                  {contagem ? ` (${contagem.erro.ocorrencias.toLocaleString("pt-BR")})` : ""}
                 </>,
               ],
               [
                 "alerta",
                 <>
                   <IconeNivel nivel="alerta" className="h-3 w-3" /> Alertas
-                  {c ? ` (${c.alerta.ocorrencias.toLocaleString("pt-BR")})` : ""}
+                  {contagem ? ` (${contagem.alerta.ocorrencias.toLocaleString("pt-BR")})` : ""}
                 </>,
               ],
             ]}
@@ -176,15 +176,18 @@ export function ErrosTab() {
             <Search className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={busca}
-              onChange={(e) => setBusca(e.target.value)}
+              onChange={(evento) => setBusca(evento.target.value)}
               placeholder="Buscar por mensagem, origem ou usuário"
               className="w-80 rounded-full pl-7"
               aria-label="Buscar erros"
             />
           </div>
-          {c && (
+          {contagem && (
             <span className="text-xs text-muted-foreground" data-resumo-erros>
-              {[resumo(c.erro, "erro", "erros"), resumo(c.alerta, "alerta", "alertas")]
+              {[
+                resumo(contagem.erro, "erro", "erros"),
+                resumo(contagem.alerta, "alerta", "alertas"),
+              ]
                 .filter(Boolean)
                 .join(" e ") || "Nada registrado"}
               {dados &&
@@ -219,18 +222,18 @@ export function ErrosTab() {
                 </tr>
               </thead>
               <tbody>
-                {dados.grupos.map((g) => {
-                  const abrir = aberto === g.id;
+                {dados.grupos.map((grupo) => {
+                  const abrir = aberto === grupo.id;
                   return (
-                    <Fragment key={g.id}>
+                    <Fragment key={grupo.id}>
                       <tr
-                        data-nivel={g.nivel}
-                        data-vezes={g.vezes}
+                        data-nivel={grupo.nivel}
+                        data-vezes={grupo.vezes}
                         className={cn(
                           "cursor-pointer border-t hover:bg-muted/30",
-                          g.nivel === "alerta" && "bg-amber-50/40 dark:bg-amber-500/5",
+                          grupo.nivel === "alerta" && "bg-amber-50/40 dark:bg-amber-500/5",
                         )}
-                        onClick={() => setAberto(abrir ? null : g.id)}
+                        onClick={() => setAberto(abrir ? null : grupo.id)}
                       >
                         <td className="px-2 py-0.5 text-muted-foreground">
                           {abrir ? (
@@ -240,41 +243,41 @@ export function ErrosTab() {
                           )}
                         </td>
                         <td className="px-1 py-0.5">
-                          <IconeNivel nivel={g.nivel} />
+                          <IconeNivel nivel={grupo.nivel} />
                         </td>
                         <td className="whitespace-nowrap px-2 py-0.5 tabular-nums">
-                          {fmt(g.ultima)}
+                          {fmt(grupo.ultima)}
                         </td>
                         <td className="px-2 py-0.5 text-right tabular-nums">
-                          {g.vezes > 1 ? (
+                          {grupo.vezes > 1 ? (
                             <span className="rounded-full bg-muted px-1.5 font-semibold">
-                              {g.vezes.toLocaleString("pt-BR")}×
+                              {grupo.vezes.toLocaleString("pt-BR")}×
                             </span>
                           ) : (
                             <span className="text-muted-foreground">1</span>
                           )}
                         </td>
                         <td className="whitespace-nowrap px-2 py-0.5">
-                          {g.usuario ?? "—"}
-                          {g.usuarios > 1 && (
-                            <span className="text-muted-foreground"> +{g.usuarios - 1}</span>
+                          {grupo.usuario ?? "—"}
+                          {grupo.usuarios > 1 && (
+                            <span className="text-muted-foreground"> +{grupo.usuarios - 1}</span>
                           )}
                         </td>
                         <td
                           className="max-w-[16rem] truncate px-2 py-0.5 font-mono text-[11px]"
-                          title={g.origem}
+                          title={grupo.origem}
                         >
-                          {g.origem}
+                          {grupo.origem}
                         </td>
-                        <td className="max-w-[28rem] truncate px-2 py-0.5" title={g.mensagem}>
-                          {g.mensagem}
+                        <td className="max-w-[28rem] truncate px-2 py-0.5" title={grupo.mensagem}>
+                          {grupo.mensagem}
                         </td>
                       </tr>
                       {abrir && (
                         <tr className="border-t bg-muted/20">
                           <td />
                           <td colSpan={6} className="px-3 py-2">
-                            <DetalheGrupo grupo={g} dias={dias} />
+                            <DetalheGrupo grupo={grupo} dias={dias} />
                           </td>
                         </tr>
                       )}
@@ -291,33 +294,34 @@ export function ErrosTab() {
 }
 
 /** O grupo aberto: a mensagem inteira, as datas e os detalhes da mais recente. */
-function DetalheGrupo({ grupo: g, dias }: { grupo: GrupoErros; dias: number }) {
+function DetalheGrupo({ grupo, dias }: { grupo: GrupoErros; dias: number }) {
   const [ocorrencias, setOcorrencias] = useState<OcorrenciaErro[] | null>(null);
 
   useEffect(() => {
-    if (g.vezes < 2) return;
+    if (grupo.vezes < 2) return;
     let vivo = true;
     void import("@/lib/admin/erros-actions")
       .then(({ listarOcorrenciasErro }) =>
         listarOcorrenciasErro({
-          data: { dias, nivel: g.nivel, origem: g.origem, mensagem: g.mensagem },
+          data: { dias, nivel: grupo.nivel, origem: grupo.origem, mensagem: grupo.mensagem },
         }),
       )
-      .then((o) => vivo && setOcorrencias(o))
+      .then((lista) => vivo && setOcorrencias(lista))
       .catch(() => vivo && setOcorrencias([]));
     return () => {
       vivo = false;
     };
-  }, [g, dias]);
+  }, [grupo, dias]);
 
   return (
     <div className="space-y-2">
-      <p className="text-sm">{g.mensagem}</p>
-      {g.vezes > 1 && (
+      <p className="text-sm">{grupo.mensagem}</p>
+      {grupo.vezes > 1 && (
         <div className="space-y-1" data-ocorrencias>
           <p className="text-muted-foreground">
-            {g.vezes.toLocaleString("pt-BR")} vezes entre {fmt(g.primeira)} e {fmt(g.ultima)}
-            {g.vezes > (ocorrencias?.length ?? 0) &&
+            {grupo.vezes.toLocaleString("pt-BR")} vezes entre {fmt(grupo.primeira)} e{" "}
+            {fmt(grupo.ultima)}
+            {grupo.vezes > (ocorrencias?.length ?? 0) &&
               ocorrencias &&
               ocorrencias.length > 0 &&
               `; as ${ocorrencias.length} mais recentes:`}
@@ -326,31 +330,31 @@ function DetalheGrupo({ grupo: g, dias }: { grupo: GrupoErros; dias: number }) {
             <p className="text-muted-foreground">Carregando as datas…</p>
           ) : (
             <div className="flex flex-wrap gap-1">
-              {ocorrencias.map((o) => (
+              {ocorrencias.map((ocorrencia) => (
                 <span
-                  key={o.id}
+                  key={ocorrencia.id}
                   className="rounded-full bg-muted px-2 py-px tabular-nums"
-                  title={o.contexto ?? undefined}
+                  title={ocorrencia.contexto ?? undefined}
                 >
-                  {fmt(o.quando)}
-                  {g.usuarios > 1 && o.usuario && ` · ${o.usuario}`}
+                  {fmt(ocorrencia.quando)}
+                  {grupo.usuarios > 1 && ocorrencia.usuario && ` · ${ocorrencia.usuario}`}
                 </span>
               ))}
             </div>
           )}
         </div>
       )}
-      {(g.contexto || g.detalhe) && g.vezes > 1 && (
+      {(grupo.contexto || grupo.detalhe) && grupo.vezes > 1 && (
         <p className="text-muted-foreground">Da ocorrência mais recente:</p>
       )}
-      {g.contexto && (
+      {grupo.contexto && (
         <pre className="overflow-x-auto rounded bg-muted p-2 font-mono text-[11px]">
-          {g.contexto}
+          {grupo.contexto}
         </pre>
       )}
-      {g.detalhe && (
+      {grupo.detalhe && (
         <pre className="max-h-64 overflow-auto rounded bg-muted p-2 font-mono text-[11px] text-muted-foreground">
-          {g.detalhe}
+          {grupo.detalhe}
         </pre>
       )}
     </div>

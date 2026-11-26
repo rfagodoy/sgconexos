@@ -49,7 +49,7 @@ const ORIGEM_DESPESA_EXPR = `COALESCE(
     ELSE 'Reexibição' END
 )`;
 
-const T = (expr: string, totalizer = false): ColMeta => ({
+const TEXTO = (expr: string, totalizer = false): ColMeta => ({
   expr,
   type: "text",
   sortable: true,
@@ -124,7 +124,9 @@ const CAMPOS_PESSOA_PARTE = [
 
 const PARTE_APPLY = (id: string, alias: string, papel: Papel, comCadastro = false) =>
   `outer apply (select top 1 pe_${id}.nome as nome` +
-  (comCadastro ? CAMPOS_PESSOA_PARTE.map((c) => `, pe_${id}.${c} as ${c}`).join("") : "") +
+  (comCadastro
+    ? CAMPOS_PESSOA_PARTE.map((campo) => `, pe_${id}.${campo} as ${campo}`).join("")
+    : "") +
   ` from contrato_partes cp_${id} ` +
   `join pessoas pe_${id} on pe_${id}.id = cp_${id}.pessoa_id ` +
   `where cp_${id}.contrato_id = ${alias}.id and cp_${id}.papel = '${papel}' ` +
@@ -147,7 +149,7 @@ const PARTE_APPLIES: Record<string, string> = {
   // Favorecido do rateio (1.4.13): a pessoa da própria linha, não do contrato.
   fav:
     `outer apply (select top 1 pe_fav.nome as nome` +
-    CAMPOS_PESSOA_PARTE.map((c) => `, pe_fav.${c} as ${c}`).join("") +
+    CAMPOS_PESSOA_PARTE.map((campo) => `, pe_fav.${campo} as ${campo}`).join("") +
     ` from pessoas pe_fav where pe_fav.id = c.favorecido_pessoa_id) fav`,
 };
 
@@ -197,15 +199,15 @@ const TEL = (col: string) =>
 function pessoaCols(alias: string, prefix: string): Record<string, ColMeta> {
   return {
     [`${prefix}TipoCadastro`]: ENUM(TIPO_CADASTRO(`${alias}.tipo_cadastro`)),
-    [`${prefix}Cnpj`]: T(`${alias}.cnpj`),
-    [`${prefix}Cpf`]: T(`${alias}.cpf`),
-    [`${prefix}NumeroIdentificacao`]: T(`${alias}.numero_identificacao`),
-    [`${prefix}CodigoSap`]: T(`${alias}.codigo_sap`),
-    [`${prefix}Email`]: T(`${alias}.email`),
+    [`${prefix}Cnpj`]: TEXTO(`${alias}.cnpj`),
+    [`${prefix}Cpf`]: TEXTO(`${alias}.cpf`),
+    [`${prefix}NumeroIdentificacao`]: TEXTO(`${alias}.numero_identificacao`),
+    [`${prefix}CodigoSap`]: TEXTO(`${alias}.codigo_sap`),
+    [`${prefix}Email`]: TEXTO(`${alias}.email`),
     [`${prefix}DataNascimento`]: DATE(`${alias}.data_nascimento`),
-    [`${prefix}Falecido`]: T(`${alias}.participante_falecido`),
-    [`${prefix}TelefoneCelular`]: T(TEL(`${alias}.telefones_celular`)),
-    [`${prefix}TelefoneFixo`]: T(TEL(`${alias}.telefones_fixo`)),
+    [`${prefix}Falecido`]: TEXTO(`${alias}.participante_falecido`),
+    [`${prefix}TelefoneCelular`]: TEXTO(TEL(`${alias}.telefones_celular`)),
+    [`${prefix}TelefoneFixo`]: TEXTO(TEL(`${alias}.telefones_fixo`)),
   };
 }
 
@@ -215,19 +217,19 @@ function pessoaCols(alias: string, prefix: string): Record<string, ColMeta> {
  * da parte, porque a escolha do lado é feita dentro da expressão.
  */
 function partePessoaCols(papel: Papel, prefix: string): Record<string, ColMeta> {
-  const f = (campo: string) => PARTE_CAMPO(papel, campo);
-  const d = (meta: ColMeta) => dep(meta, ...APPLIES_DA_PARTE(papel));
+  const campoDaParte = (campo: string) => PARTE_CAMPO(papel, campo);
+  const dependeDaParte = (meta: ColMeta) => dep(meta, ...APPLIES_DA_PARTE(papel));
   return {
-    [`${prefix}TipoCadastro`]: d(ENUM(TIPO_CADASTRO(f("tipo_cadastro")))),
-    [`${prefix}Cnpj`]: d(T(f("cnpj"))),
-    [`${prefix}Cpf`]: d(T(f("cpf"))),
-    [`${prefix}NumeroIdentificacao`]: d(T(f("numero_identificacao"))),
-    [`${prefix}CodigoSap`]: d(T(f("codigo_sap"))),
-    [`${prefix}Email`]: d(T(f("email"))),
-    [`${prefix}DataNascimento`]: d(DATE(f("data_nascimento"))),
-    [`${prefix}Falecido`]: d(T(f("participante_falecido"))),
-    [`${prefix}TelefoneCelular`]: d(T(TEL(f("telefones_celular")))),
-    [`${prefix}TelefoneFixo`]: d(T(TEL(f("telefones_fixo")))),
+    [`${prefix}TipoCadastro`]: dependeDaParte(ENUM(TIPO_CADASTRO(campoDaParte("tipo_cadastro")))),
+    [`${prefix}Cnpj`]: dependeDaParte(TEXTO(campoDaParte("cnpj"))),
+    [`${prefix}Cpf`]: dependeDaParte(TEXTO(campoDaParte("cpf"))),
+    [`${prefix}NumeroIdentificacao`]: dependeDaParte(TEXTO(campoDaParte("numero_identificacao"))),
+    [`${prefix}CodigoSap`]: dependeDaParte(TEXTO(campoDaParte("codigo_sap"))),
+    [`${prefix}Email`]: dependeDaParte(TEXTO(campoDaParte("email"))),
+    [`${prefix}DataNascimento`]: dependeDaParte(DATE(campoDaParte("data_nascimento"))),
+    [`${prefix}Falecido`]: dependeDaParte(TEXTO(campoDaParte("participante_falecido"))),
+    [`${prefix}TelefoneCelular`]: dependeDaParte(TEXTO(TEL(campoDaParte("telefones_celular")))),
+    [`${prefix}TelefoneFixo`]: dependeDaParte(TEXTO(TEL(campoDaParte("telefones_fixo")))),
   };
 }
 
@@ -260,7 +262,7 @@ function partePessoaCols(papel: Papel, prefix: string): Record<string, ColMeta> 
  * com 6 casas — medido). Em FLOAT a conta é a mesma de sempre, a do Excel de
  * onde o RF007 veio e a de `computeCalculados` no TS. Só o GRAVADO é DECIMAL.
  */
-const NZ = (e: string) => `COALESCE(CAST(${e} AS FLOAT), 0)`;
+const NZ = (expr: string) => `COALESCE(CAST(${expr} AS FLOAT), 0)`;
 
 /**
  * Percentuais EFETIVOS do conexo: a exceção gravada no próprio conexo, senão o
@@ -278,11 +280,11 @@ export const PCT_REEX_EFETIVO =
   "COALESCE(c.perc_sobre_reexibicao, csa.percentual_sobre_reexibicao)";
 export const PCT_REEX_PARCIAL_EFETIVO =
   "COALESCE(c.perc_sobre_reexibicao_parcial, csa.percentual_sobre_reexibicao_parcial)";
-const PCT = (e: string) => `(${NZ(e)} / 100.0)`; // 15 → 0,15
+const PCT = (expr: string) => `(${NZ(expr)} / 100.0)`; // 15 → 0,15
 /** Texto para comparar como `eq` de calculados.ts: caixa e espaços das pontas. */
-const TXT = (e: string) => `UPPER(LTRIM(RTRIM(COALESCE(${e}, N''))))`;
+const TXT = (expr: string) => `UPPER(LTRIM(RTRIM(COALESCE(${expr}, N''))))`;
 /** Texto fixo do código já no formato de `TXT`. */
-const LIT = (s: string) => `N'${s.trim().toUpperCase().replace(/'/g, "''")}'`;
+const LIT = (texto: string) => `N'${texto.trim().toUpperCase().replace(/'/g, "''")}'`;
 /*
  * Nenhuma etapa da cadeia é arredondada: cada coluna guarda o valor cheio, como
  * a planilha do cliente, e quem mostra arredonda (a grade exibe 2 casas). Até a
@@ -448,8 +450,11 @@ export const CALC_PERSISTIDAS = {
  */
 function calcPersistidasComoColunas(): Record<string, ColMeta> {
   const out: Record<string, ColMeta> = {};
-  for (const [id, m] of Object.entries(CALC_PERSISTIDAS)) {
-    out[id] = m.tipo === "money" ? MONEY(`c.${m.coluna}`, true) : NUM(`c.${m.coluna}`);
+  for (const [id, persistida] of Object.entries(CALC_PERSISTIDAS)) {
+    out[id] =
+      persistida.tipo === "money"
+        ? MONEY(`c.${persistida.coluna}`, true)
+        : NUM(`c.${persistida.coluna}`);
   }
   return out;
 }
@@ -464,11 +469,11 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
     // devolve NULL para ids não numéricos (ficam por último no order by).
     sortExpr: "TRY_CAST(c.id AS BIGINT)",
   },
-  origemDespesa: T(ORIGEM_DESPESA_EXPR),
+  origemDespesa: TEXTO(ORIGEM_DESPESA_EXPR),
 
   // Produto
   tipoObra: ENUM("tob.nome"),
-  produto: T("p.titulo"),
+  produto: TEXTO("p.titulo"),
   numeroCapitulos: NUM("p.numero_capitulos"),
   /**
    * "Total pago ao elenco": do CONEXO desde a 1.3.0.
@@ -485,10 +490,10 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   dataFimExibicao: DATE("p.data_fim_exibicao"),
 
   // Contrato SA
-  numeroContrato: T("csa.numero_contrato"),
-  numeroContratoSUse: T("csa.numero_contrato_suse"),
+  numeroContrato: TEXTO("csa.numero_contrato"),
+  numeroContratoSUse: TEXTO("csa.numero_contrato_suse"),
   // Partes do contrato — UNIFICADAS entre Venda e SA (Venda tem precedência).
-  contratante: dep(T(PARTE_UNIFICADA("CONTRATANTE")), ...PARTE_IDS.CONTRATANTE),
+  contratante: dep(TEXTO(PARTE_UNIFICADA("CONTRATANTE")), ...PARTE_IDS.CONTRATANTE),
   /**
    * Contratada — a empresa que presta o serviço, com o cadastro dela junto.
    *
@@ -499,9 +504,9 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
    * documentos inalcançáveis para o resto da base. Agora é uma coluna só, com
    * os documentos pendurados nela.
    */
-  contratada: dep(T(PARTE_UNIFICADA("CONTRATADA")), ...APPLIES_DA_PARTE("CONTRATADA")),
+  contratada: dep(TEXTO(PARTE_UNIFICADA("CONTRATADA")), ...APPLIES_DA_PARTE("CONTRATADA")),
   ...partePessoaCols("CONTRATADA", "contratada"),
-  interveniente: dep(T(PARTE_UNIFICADA("INTERVENIENTE")), ...PARTE_IDS.INTERVENIENTE),
+  interveniente: dep(TEXTO(PARTE_UNIFICADA("INTERVENIENTE")), ...PARTE_IDS.INTERVENIENTE),
   contratoSaTipo: ENUM(TIPO_CONTRATO("csa")),
   contratoSaInicioVigencia: DATE("csa.inicio_vigencia"),
   contratoSaTerminoVigencia: DATE("csa.termino_vigencia"),
@@ -510,22 +515,22 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   // Efetivos: exceção do conexo, senão o do contrato (ver PCT_*_EFETIVO).
   contratoSaPercReexibicao: PERCENT(PCT_REEX_EFETIVO),
   contratoSaPercReexibicaoParcial: PERCENT(PCT_REEX_PARCIAL_EFETIVO),
-  contratoSaObservacoes: T("csa.observacoes"),
+  contratoSaObservacoes: TEXTO("csa.observacoes"),
 
   // Pessoa / elenco (PARTICIPANTE = pessoas via c.pessoa_id, alias pe)
-  participante: T("pe.nome"),
+  participante: TEXTO("pe.nome"),
   /**
    * Quem era o participante ANTES da primeira troca deste conexo (1.3.0,
    * migração 037). Vazio no conexo nunca trocado — que é quase todos, e o
    * índice `ix_trocas_conexo` faz da subconsulta uma busca direta.
    */
-  participanteOriginal: T(
+  participanteOriginal: TEXTO(
     `(select top 1 po.nome from conexos_trocas_participante tp ` +
       `join pessoas po on po.id = tp.pessoa_anterior_id ` +
       `where tp.conexo_id = c.id and tp.alvo = 'PARTICIPANTE' order by tp.id)`,
   ),
   /** Quem era o Contratado ANTES da primeira troca deste conexo (1.4.13). */
-  contratadaOriginal: T(
+  contratadaOriginal: TEXTO(
     `(select top 1 po.nome from conexos_trocas_participante tp ` +
       `join pessoas po on po.id = tp.pessoa_anterior_id ` +
       `where tp.conexo_id = c.id and tp.alvo = 'CONTRATADO' order by tp.id)`,
@@ -538,11 +543,11 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
       `when 'DIRECAO_CRIACAO' then 'Direção/criação' ` +
       `when 'DIRECAO_CRIACAO_BASE_ELENCO' then 'Direção/criação – Base elenco' else '' end)`,
   ),
-  papel: T("c.papel"),
+  papel: TEXTO("c.papel"),
 
   // Contrato de venda
-  contratoVendaInstrumento: T("cv.instrumento_licenciamento"),
-  contratoVendaNumeroSUse: T("cv.numero_contrato_suse_licenciamento"),
+  contratoVendaInstrumento: TEXTO("cv.instrumento_licenciamento"),
+  contratoVendaNumeroSUse: TEXTO("cv.numero_contrato_suse_licenciamento"),
   contratoVendaTipo: ENUM(TIPO_CONTRATO("cv")),
   contratoVendaInicioVigencia: DATE("cv.inicio_vigencia"),
   contratoVendaTerminoVigencia: DATE("cv.termino_vigencia"),
@@ -563,7 +568,7 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   contratoVendaDeducoes: MONEY("c.deducoes", true),
   contratoVendaPercVenda: PERCENT(PCT_VENDA_EFETIVO),
   contratoVendaPercVendaParcial: PERCENT("cv.percentual_sobre_venda_parcial"),
-  contratoVendaObservacoes: T("cv.observacoes"),
+  contratoVendaObservacoes: TEXTO("cv.observacoes"),
 
   // ── Licenciamento / Reexibição: quatro colunas UNIFICADAS ─────────────────
   //
@@ -607,9 +612,9 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   // Do CONEXO desde a 1.4.13 (migração 045). Eram do licenciamento/reexibição, e
   // editar uma linha alterava todos os conexos dele.
   orcamento: ENUM("oc.nome"),
-  ordem: T("c.ordem"),
+  ordem: TEXTO("c.ordem"),
   dataBase: DATE("c.data_base"),
-  observacoes: T("c.observacoes"),
+  observacoes: TEXTO("c.observacoes"),
 
   // Reexibição — sem par do lado da venda, continuam próprias
   dataReexibicao: DATE("rx.data"),
@@ -638,8 +643,11 @@ export const CONEXO_COLUMNS: Record<string, ColMeta> = {
   // ── RF007: colunas calculadas (read-only; espelham calculados.ts) ─────────
   // As duas de TEXTO continuam saindo da cadeia de CROSS APPLY: ninguém as
   // soma, e materializar texto custaria espaço sem ganho.
-  origemUnificada: dep(T(ORIGEM_UNIFICADA), CALC, ...PARTE_IDS.CONTRATANTE),
-  tipoParticipacao: dep(T(`(CASE WHEN k1.is_elenco = 1 THEN N'Elenco' ELSE N'Direção' END)`), CALC),
+  origemUnificada: dep(TEXTO(ORIGEM_UNIFICADA), CALC, ...PARTE_IDS.CONTRATANTE),
+  tipoParticipacao: dep(
+    TEXTO(`(CASE WHEN k1.is_elenco = 1 THEN N'Elenco' ELSE N'Direção' END)`),
+    CALC,
+  ),
   // As NUMÉRICAS vêm da coluna materializada — ver CALC_PERSISTIDAS logo abaixo,
   // que é de onde estas entradas são geradas.
   ...calcPersistidasComoColunas(),
@@ -657,7 +665,7 @@ export function buildApplies(colIds: Iterable<string>): string {
   const needed = new Set<string>();
   for (const id of colIds) {
     const meta = CONEXO_COLUMNS[id];
-    if (meta?.needs) for (const n of meta.needs) needed.add(n);
+    if (meta?.needs) for (const necessaria of meta.needs) needed.add(necessaria);
   }
   const out: string[] = [];
   // Partes primeiro: a cadeia calculada (origemUnificada) referencia seus aliases.
@@ -731,7 +739,7 @@ export const TIPOS_USUARIO_NA_BUSCA = ["texto", "lista"] as const;
  * torto derrube o recálculo inteiro.
  */
 function buscaColunasUsuarioExpr(): string {
-  const tipos = TIPOS_USUARIO_NA_BUSCA.map((t) => `N'${t}'`).join(", ");
+  const tipos = TIPOS_USUARIO_NA_BUSCA.map((tipo) => `N'${tipo}'`).join(", ");
   return `COALESCE((SELECT N' ' + j.[value]
       FROM OPENJSON(CASE WHEN ISJSON(c.custom_fields) = 1 THEN c.custom_fields END) j
       JOIN conexos_colunas_usuario u

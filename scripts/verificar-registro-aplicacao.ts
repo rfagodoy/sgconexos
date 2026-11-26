@@ -21,14 +21,14 @@ const diga = (passou: boolean, texto: string) => {
 };
 
 const arquivos = readdirSync(ASSETS);
-const registro = arquivos.filter((f) => /^aplicacoes-em-curso-.*\.js$/.test(f));
-const copias = arquivos.filter((f) => /^import-actions-.*\.js$/.test(f));
+const registro = arquivos.filter((arquivo) => /^aplicacoes-em-curso-.*\.js$/.test(arquivo));
+const copias = arquivos.filter((arquivo) => /^import-actions-.*\.js$/.test(arquivo));
 
 diga(registro.length === 1, `um chunk só de aplicacoes-em-curso (achou ${registro.length})`);
 diga(copias.length > 0, `há cópias de import-actions no build (achou ${copias.length})`);
-for (const f of copias) {
-  const src = readFileSync(join(ASSETS, f), "utf8");
-  diga(registro.length === 1 && src.includes(registro[0]), `${f} usa o registro compartilhado`);
+for (const copia of copias) {
+  const src = readFileSync(join(ASSETS, copia), "utf8");
+  diga(registro.length === 1 && src.includes(registro[0]), `${copia} usa o registro compartilhado`);
 }
 
 console.log(falhas ? `\n${falhas} falha(s).` : "\nTudo certo.");

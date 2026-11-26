@@ -32,9 +32,9 @@ if (!ARQ) {
 }
 
 let falhas = 0;
-const diga = (ok: boolean, o: string, det = "") => {
+const diga = (ok: boolean, texto: string, det = "") => {
   if (!ok) falhas++;
-  console.log(`${ok ? "  ✓" : "  ✗"} ${o}${det ? `  — ${det}` : ""}`);
+  console.log(`${ok ? "  ✓" : "  ✗"} ${texto}${det ? `  — ${det}` : ""}`);
 };
 
 const novoImport = async (nome: string) => {
@@ -61,9 +61,9 @@ try {
   for (const it of pf.inconsistencias) {
     console.log(`\n  [${it.gravidade}] ${it.titulo}  (${it.linhas} linhas)`);
     console.log(`     → ${it.consequencia}`);
-    for (const v of it.valores ?? [])
+    for (const valor of it.valores ?? [])
       console.log(
-        `       · ${v.valor || "—"} | ${v.linhas} linha(s) | ${v.exemplos.join(", ")}${v.nota ? ` | ${v.nota}` : ""}`,
+        `       · ${valor.valor || "—"} | ${valor.linhas} linha(s) | ${valor.exemplos.join(", ")}${valor.nota ? ` | ${valor.nota}` : ""}`,
       );
   }
   console.log("");
@@ -84,11 +84,13 @@ try {
   console.log(`  ${dados.linhas.length} linha(s) → ${caminho}`);
   diga(dados.linhas.length > 0, "a planilha traz linhas");
   diga(
-    dados.linhas.every((l, i) => i === 0 || dados.linhas[i - 1].linha < l.linha),
+    dados.linhas.every((linha, i) => i === 0 || dados.linhas[i - 1].linha < linha.linha),
     "as linhas vêm na ordem da planilha original",
   );
   diga(
-    dados.linhas.every((l) => l.problemas.length > 0 && l.fazer.length === l.problemas.length),
+    dados.linhas.every(
+      (linha) => linha.problemas.length > 0 && linha.fazer.length === linha.problemas.length,
+    ),
     "toda linha diz por que está na planilha",
   );
 
@@ -108,14 +110,14 @@ try {
   );
   let diferentes = 0;
   let exemplo = "";
-  relidas.forEach((r, i) => {
-    const a = dados.linhas[i]?.celulas ?? {};
-    const b = JSON.parse(r.celulas) as Record<string, string>;
-    const chaves = new Set([...Object.keys(a), ...Object.keys(b)]);
-    for (const k of chaves) {
-      if ((a[k] ?? "") !== (b[k] ?? "")) {
+  relidas.forEach((relida, i) => {
+    const celulasLidas = dados.linhas[i]?.celulas ?? {};
+    const celulasGravadas = JSON.parse(relida.celulas) as Record<string, string>;
+    const chaves = new Set([...Object.keys(celulasLidas), ...Object.keys(celulasGravadas)]);
+    for (const chave of chaves) {
+      if ((celulasLidas[chave] ?? "") !== (celulasGravadas[chave] ?? "")) {
         diferentes++;
-        exemplo ||= `linha ${dados.linhas[i]?.linha}, ${k}: "${a[k] ?? ""}" → "${b[k] ?? ""}"`;
+        exemplo ||= `linha ${dados.linhas[i]?.linha}, ${chave}: "${celulasLidas[chave] ?? ""}" → "${celulasGravadas[chave] ?? ""}"`;
       }
     }
   });

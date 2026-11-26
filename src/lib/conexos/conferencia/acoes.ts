@@ -45,9 +45,9 @@ export interface Conferencia extends ItemHistorico {
   colunasPendentes: ColunasPendentes | null;
 }
 
-const ler = <T>(t: string | null | undefined): T | null => {
+const ler = <T>(texto: string | null | undefined): T | null => {
   try {
-    return t ? (JSON.parse(t) as T) : null;
+    return texto ? (JSON.parse(texto) as T) : null;
   } catch {
     return null;
   }
@@ -79,21 +79,22 @@ type LinhaCab = {
 
 /** "Em andamento" só enquanto roda neste processo; parada, vira ERRO (1.4.1). */
 const EM_ANDAMENTO: readonly StatusConferencia[] = ["LENDO", "COMPARANDO"];
-const estado = (r: LinhaCab) => estadoReal(r.id, r.status, r.mensagem, EM_ANDAMENTO);
+const estado = (linha: LinhaCab) =>
+  estadoReal(linha.id, linha.status, linha.mensagem, EM_ANDAMENTO);
 
-function item(r: LinhaCab): ItemHistorico {
-  const resumo = ler<ResumoConferencia>(r.resumo);
+function item(linha: LinhaCab): ItemHistorico {
+  const resumo = ler<ResumoConferencia>(linha.resumo);
   return {
-    id: r.id,
-    criadoEm: new Date(r.criado_em).toISOString(),
-    usuarioNome: r.usuario_nome,
-    arquivoNome: r.arquivo_nome,
-    arquivoTamanho: r.arquivo_tamanho == null ? null : Number(r.arquivo_tamanho),
-    arquivoHash: r.arquivo_hash,
-    alcance: r.alcance,
-    cargaNome: r.carga_nome,
-    status: estado(r).status,
-    motivos: Number(r.motivos ?? 0),
+    id: linha.id,
+    criadoEm: new Date(linha.criado_em).toISOString(),
+    usuarioNome: linha.usuario_nome,
+    arquivoNome: linha.arquivo_nome,
+    arquivoTamanho: linha.arquivo_tamanho == null ? null : Number(linha.arquivo_tamanho),
+    arquivoHash: linha.arquivo_hash,
+    alcance: linha.alcance,
+    cargaNome: linha.carga_nome,
+    status: estado(linha).status,
+    motivos: Number(linha.motivos ?? 0),
     comDiferenca: resumo?.comDiferenca ?? 0,
   };
 }
@@ -112,27 +113,27 @@ export const obterConferencia = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string().min(1) }))
   .handler(async ({ data }): Promise<Conferencia | null> => {
     await exigirPermissao(PERMISSAO);
-    const r = await queryOne<LinhaCab>(`${SELECT_CAB} where c.id = @p0`, [data.id]);
-    if (!r) return null;
+    const linha = await queryOne<LinhaCab>(`${SELECT_CAB} where c.id = @p0`, [data.id]);
+    if (!linha) return null;
     const motivos =
-      r.status === "PRONTA"
+      linha.status === "PRONTA"
         ? (
             await query<{ dados: string }>(
               `select dados from conferencias_motivos where conferencia_id = @p0 order by ordem`,
               [data.id],
             )
-          ).map((m) => JSON.parse(m.dados) as Motivo)
+          ).map((motivo) => JSON.parse(motivo.dados) as Motivo)
         : [];
-    const colunas = ler<ColunasPendentes>(r.colunas);
-    const e = estado(r);
+    const colunas = ler<ColunasPendentes>(linha.colunas);
+    const situacao = estado(linha);
     return {
-      ...item(r),
-      mensagem: e.mensagem,
-      andamento: e.parada ? null : ler(r.andamento),
-      resumo: ler(r.resumo),
+      ...item(linha),
+      mensagem: situacao.mensagem,
+      andamento: situacao.parada ? null : ler(linha.andamento),
+      resumo: ler(linha.resumo),
       motivosLista: motivos,
       colunasPendentes:
-        r.status === "COLUNAS" && colunas
+        linha.status === "COLUNAS" && colunas
           ? { cabecalho: colunas.cabecalho, exemplos: colunas.exemplos, faltando: colunas.faltando }
           : null,
     };
@@ -151,13 +152,13 @@ export const responderColunas = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }): Promise<{ ok: boolean }> => {
-    const s = await exigirPermissao(PERMISSAO);
-    const r = await queryOne<{ status: string; colunas: string | null }>(
+    const sessao = await exigirPermissao(PERMISSAO);
+    const conferencia = await queryOne<{ status: string; colunas: string | null }>(
       `select status, colunas from conferencias where id = @p0`,
       [data.id],
     );
-    if (!r || r.status !== "COLUNAS") return { ok: false };
-    const colunas = ler<Record<string, unknown>>(r.colunas) ?? {};
+    if (!conferencia || conferencia.status !== "COLUNAS") return { ok: false };
+    const colunas = ler<Record<string, unknown>>(conferencia.colunas) ?? {};
     const ignorados: string[] = [];
     for (const [campo, cabecalho] of Object.entries(data.escolhas)) {
       if (!cabecalho) {
@@ -169,7 +170,7 @@ export const responderColunas = createServerFn({ method: "POST" })
          using (select @p0 as campo) as s on t.campo = s.campo
          when matched then update set cabecalho = @p1, escolhido_por = @p2, escolhido_em = sysdatetimeoffset()
          when not matched then insert (campo, cabecalho, escolhido_por) values (@p0, @p1, @p2);`,
-        [campo, cabecalho.slice(0, 400), s.login],
+        [campo, cabecalho.slice(0, 400), sessao.login],
       );
     }
     await execute(`update conferencias set status = 'LENDO', colunas = @p1 where id = @p0`, [
@@ -186,14 +187,14 @@ export const cancelarConferencia = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string().min(1) }))
   .handler(async ({ data }): Promise<{ ok: boolean }> => {
     await exigirPermissao(PERMISSAO);
-    const r = await queryOne<{ arquivo_tmp: string | null }>(
+    const conferencia = await queryOne<{ arquivo_tmp: string | null }>(
       `select arquivo_tmp from conferencias where id = @p0 and status = 'COLUNAS'`,
       [data.id],
     );
-    if (!r) return { ok: false };
-    if (r.arquivo_tmp) {
+    if (!conferencia) return { ok: false };
+    if (conferencia.arquivo_tmp) {
       const { unlink } = await import("node:fs/promises");
-      await unlink(r.arquivo_tmp).catch(() => {});
+      await unlink(conferencia.arquivo_tmp).catch(() => {});
     }
     await execute(`delete from conferencias where id = @p0`, [data.id]);
     return { ok: true };
@@ -224,9 +225,9 @@ export const gerarCargaCorrigida = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }): Promise<{ id: string }> => {
-    const s = await exigirPermissao(PERMISSAO);
+    const sessao = await exigirPermissao(PERMISSAO);
     const { iniciarGeracao } = await import("./carga-corrigida");
-    return iniciarGeracao(data.id, data.escolhas, s);
+    return iniciarGeracao(data.id, data.escolhas, sessao);
   });
 
 export const andamentoCargaCorrigida = createServerFn({ method: "POST" })
@@ -260,11 +261,11 @@ export const cargasParaConferir = createServerFn({ method: "GET" }).handler(
           and a.quantidade > 0
         order by a.criado_em desc`,
     );
-    return rows.map((r) => ({
-      importId: r.import_id,
-      arquivoNome: r.arquivo_nome ?? "carga.xlsx",
-      criadoEm: new Date(r.criado_em).toISOString(),
-      quantidade: Number(r.quantidade),
+    return rows.map((linha) => ({
+      importId: linha.import_id,
+      arquivoNome: linha.arquivo_nome ?? "carga.xlsx",
+      criadoEm: new Date(linha.criado_em).toISOString(),
+      quantidade: Number(linha.quantidade),
     }));
   },
 );

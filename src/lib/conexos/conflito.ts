@@ -36,12 +36,12 @@ export function mensagemDeConflito(texto: string): string {
  * O erro é um conflito de edição? Devolve a frase para mostrar, ou `null`
  * quando é outra coisa (rede, permissão, defeito).
  */
-export function lerConflito(e: unknown): string | null {
+export function lerConflito(erro: unknown): string | null {
   const msg =
-    typeof e === "object" && e !== null && "message" in e
-      ? String((e as { message?: unknown }).message ?? "")
-      : typeof e === "string"
-        ? e
+    typeof erro === "object" && erro !== null && "message" in erro
+      ? String((erro as { message?: unknown }).message ?? "")
+      : typeof erro === "string"
+        ? erro
         : "";
   return msg.startsWith(MARCA) ? msg.slice(MARCA.length) : null;
 }

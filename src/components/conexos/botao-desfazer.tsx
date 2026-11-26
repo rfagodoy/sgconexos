@@ -48,8 +48,8 @@ export function BotaoDesfazer({
   const [, tique] = useState(0);
   useEffect(() => {
     if (!aberto) return;
-    const t = setInterval(() => tique((n) => n + 1), 30_000);
-    return () => clearInterval(t);
+    const intervalo = setInterval(() => tique((anterior) => anterior + 1), 30_000);
+    return () => clearInterval(intervalo);
   }, [aberto]);
 
   const ultima = pilha.desfazer[0];
@@ -85,20 +85,20 @@ export function BotaoDesfazer({
             <DropdownMenuLabel className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
               Pode desfazer · do mais recente
             </DropdownMenuLabel>
-            {pilha.desfazer.slice(0, NO_HISTORICO).map((a, i) => (
+            {pilha.desfazer.slice(0, NO_HISTORICO).map((acao, i) => (
               <DropdownMenuItem
-                key={`${a.quando}-${i}`}
+                key={`${acao.quando}-${i}`}
                 className="items-start gap-2 py-1.5"
                 onSelect={() => onDesfazerAte(i)}
                 data-item-historico={i}
               >
-                <span className="mt-0.5 shrink-0">{ICONE[a.tipo]}</span>
+                <span className="mt-0.5 shrink-0">{ICONE[acao.tipo]}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-xs font-medium first-letter:uppercase">
-                    {a.rotulo}
+                    {acao.rotulo}
                   </span>
                   <span className="block text-[11px] text-muted-foreground">
-                    {haQuanto(a.quando)}
+                    {haQuanto(acao.quando)}
                   </span>
                 </span>
                 {i === 0 && (

@@ -42,14 +42,14 @@ const fmtData = (iso: string) =>
   });
 
 /** A situação de uma conferência, em uma palavra, para o seletor do histórico. */
-const situacao = (c: ItemHistorico) =>
-  c.status === "PRONTA"
-    ? c.motivos === 0
+const situacao = (conferencia: ItemHistorico) =>
+  conferencia.status === "PRONTA"
+    ? conferencia.motivos === 0
       ? "Tudo bate"
-      : `${c.motivos} ${c.motivos === 1 ? "motivo" : "motivos"}`
-    : c.status === "ERRO"
+      : `${conferencia.motivos} ${conferencia.motivos === 1 ? "motivo" : "motivos"}`
+    : conferencia.status === "ERRO"
       ? "Não terminou"
-      : c.status === "COLUNAS"
+      : conferencia.status === "COLUNAS"
         ? "Aguarda as colunas"
         : "Conferindo…";
 
@@ -76,14 +76,14 @@ export function AbaConferencias({ layoutModelo }: { layoutModelo: ColunaDoModelo
 
   const recarregarLista = useCallback(async () => {
     const { listarConferencias } = await import("@/lib/conexos/conferencia/acoes");
-    const l = await listarConferencias();
-    setLista(l);
-    return l;
+    const conferencias = await listarConferencias();
+    setLista(conferencias);
+    return conferencias;
   }, []);
 
   useEffect(() => {
-    void recarregarLista().then((l) => {
-      if (l.length) setSelecionada(l[0].id);
+    void recarregarLista().then((conferencias) => {
+      if (conferencias.length) setSelecionada(conferencias[0].id);
       else setNova(true);
     });
   }, [recarregarLista]);
@@ -93,24 +93,25 @@ export function AbaConferencias({ layoutModelo }: { layoutModelo: ColunaDoModelo
     if (!selecionada || nova) return;
     const meu = ++pedido.current;
     let parar = false;
-    let t: ReturnType<typeof setTimeout>;
+    let espera: ReturnType<typeof setTimeout>;
     const ler = async () => {
       try {
         const { obterConferencia } = await import("@/lib/conexos/conferencia/acoes");
-        const c = await obterConferencia({ data: { id: selecionada } });
+        const conferencia = await obterConferencia({ data: { id: selecionada } });
         if (parar || meu !== pedido.current) return;
-        setConf(c);
-        if (c && EM_ANDAMENTO.has(c.status)) t = setTimeout(() => void ler(), 2000);
-        else if (c) void recarregarLista();
+        setConf(conferencia);
+        if (conferencia && EM_ANDAMENTO.has(conferencia.status))
+          espera = setTimeout(() => void ler(), 2000);
+        else if (conferencia) void recarregarLista();
       } catch {
-        if (!parar) t = setTimeout(() => void ler(), 4000);
+        if (!parar) espera = setTimeout(() => void ler(), 4000);
       }
     };
     setConf(null);
     void ler();
     return () => {
       parar = true;
-      clearTimeout(t);
+      clearTimeout(espera);
     };
   }, [selecionada, nova, versao, recarregarLista]);
 
@@ -151,13 +152,13 @@ export function AbaConferencias({ layoutModelo }: { layoutModelo: ColunaDoModelo
             />
           </SelectTrigger>
           <SelectContent>
-            {(lista ?? []).map((c) => (
-              <SelectItem key={c.id} value={c.id}>
-                {fmtData(c.criadoEm)} ·{" "}
-                {c.alcance === "CARGA"
-                  ? `Importação: ${c.cargaNome ?? "—"}`
+            {(lista ?? []).map((conferencia) => (
+              <SelectItem key={conferencia.id} value={conferencia.id}>
+                {fmtData(conferencia.criadoEm)} ·{" "}
+                {conferencia.alcance === "CARGA"
+                  ? `Importação: ${conferencia.cargaNome ?? "—"}`
                   : "Os conexos do sistema"}{" "}
-                · {situacao(c)}
+                · {situacao(conferencia)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -188,9 +189,11 @@ export function AbaConferencias({ layoutModelo }: { layoutModelo: ColunaDoModelo
         ) : conf.status === "COLUNAS" && conf.colunasPendentes ? (
           <PerguntaColunas
             conferencia={conf}
-            onRespondido={() => setVersao((v) => v + 1)}
+            onRespondido={() => setVersao((anterior) => anterior + 1)}
             onCancelado={() => {
-              void recarregarLista().then((l) => (l.length ? abrir(l[0].id) : setNova(true)));
+              void recarregarLista().then((conferencias) =>
+                conferencias.length ? abrir(conferencias[0].id) : setNova(true),
+              );
             }}
           />
         ) : EM_ANDAMENTO.has(conf.status) || conf.status === "COLUNAS" ? (

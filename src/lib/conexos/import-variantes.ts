@@ -39,10 +39,10 @@ export interface Variante<T = unknown> {
  * A linha cabe no cadastro NOVO: onde os dois têm valor, os valores batem. O
  * que só um deles tem não conta — é o que a linha vai completar.
  */
-function cabeEmNovo(v: Campos, linha: Campos): boolean {
-  for (const k in linha) {
-    const atual = v[k];
-    if (atual !== undefined && atual !== linha[k]) return false;
+function cabeEmNovo(variante: Campos, linha: Campos): boolean {
+  for (const chave in linha) {
+    const atual = variante[chave];
+    if (atual !== undefined && atual !== linha[chave]) return false;
   }
   return true;
 }
@@ -53,8 +53,8 @@ function cabeEmNovo(v: Campos, linha: Campos): boolean {
  * se a linha traz o sUse e o contrato gravado não tem, reaproveitá-lo faria a
  * grade mostrar o contrato SEM o sUse que a planilha trouxe.
  */
-function cabeEmExistente(v: Campos, linha: Campos): boolean {
-  for (const k in linha) if (v[k] !== linha[k]) return false;
+function cabeEmExistente(variante: Campos, linha: Campos): boolean {
+  for (const chave in linha) if (variante[chave] !== linha[chave]) return false;
   return true;
 }
 
@@ -75,24 +75,24 @@ export function varianteDaLinha<T>(
   variantes: Variante<T>[],
   linha: Campos,
 ): Variante<T> | undefined {
-  for (const v of variantes) {
-    if (v.existente && cabeEmExistente(v.campos, linha)) return v;
+  for (const variante of variantes) {
+    if (variante.existente && cabeEmExistente(variante.campos, linha)) return variante;
   }
-  for (const v of variantes) {
-    if (!v.existente && cabeEmNovo(v.campos, linha)) {
-      for (const k in linha) v.campos[k] ??= linha[k];
-      return v;
+  for (const variante of variantes) {
+    if (!variante.existente && cabeEmNovo(variante.campos, linha)) {
+      for (const chave in linha) variante.campos[chave] ??= linha[chave];
+      return variante;
     }
   }
   return undefined;
 }
 
 /** Tira os vazios e os nulos: só valor preenchido decide variante. */
-export function soPreenchidos(c: Record<string, string | null | undefined>): Campos {
-  const r: Campos = {};
-  for (const k in c) {
-    const v = c[k];
-    if (v != null && v !== "") r[k] = v;
+export function soPreenchidos(campos: Record<string, string | null | undefined>): Campos {
+  const resultado: Campos = {};
+  for (const chave in campos) {
+    const valor = campos[chave];
+    if (valor != null && valor !== "") resultado[chave] = valor;
   }
-  return r;
+  return resultado;
 }

@@ -59,7 +59,8 @@ try {
     join(process.cwd(), "src", "db", "migrations", "051-sessoes-em-hash.sql"),
     "utf8",
   );
-  for (const lote of sql.split(/^\s*GO\s*$/gim).filter((l) => l.trim())) await execute(lote);
+  for (const lote of sql.split(/^\s*GO\s*$/gim).filter((trecho) => trecho.trim()))
+    await execute(lote);
 
   const [linha] = await query<{ token: string }>(`select token from sessions where user_id = @p0`, [
     userId,
@@ -74,7 +75,8 @@ try {
   diga(depois !== 401, "depois da migração, a mesma sessão continua valendo", String(depois));
 
   // Rodar de novo não pode mexer no que já foi convertido.
-  for (const lote of sql.split(/^\s*GO\s*$/gim).filter((l) => l.trim())) await execute(lote);
+  for (const lote of sql.split(/^\s*GO\s*$/gim).filter((trecho) => trecho.trim()))
+    await execute(lote);
   const [denovo] = await query<{ token: string }>(
     `select token from sessions where user_id = @p0`,
     [userId],
@@ -93,7 +95,7 @@ try {
   );
 } finally {
   await execute(`delete from managed_users where login = @p0`, [LOGIN]).catch(() => {});
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 console.log(falhas === 0 ? "\nTudo certo." : `\n${falhas} falha(s).`);
 process.exit(falhas === 0 ? 0 : 1);

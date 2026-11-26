@@ -61,16 +61,16 @@ try {
 
   const chamar = (fn: string, data: unknown): Promise<string> =>
     page.evaluate(
-      async ([f, d, mod]) => {
-        const m = (await import(/* @vite-ignore */ mod as string)) as Record<
+      async ([funcao, dados, mod]) => {
+        const modulo = (await import(/* @vite-ignore */ mod as string)) as Record<
           string,
           (a: { data: unknown }) => Promise<unknown>
         >;
         try {
-          await m[f as string]({ data: d });
+          await modulo[funcao as string]({ data: dados });
           return "ok";
-        } catch (e) {
-          return "erro: " + (e as Error).message;
+        } catch (erro) {
+          return "erro: " + (erro as Error).message;
         }
       },
       [fn, data, "/src/lib/lookups/actions.ts"] as const,
@@ -80,9 +80,9 @@ try {
   if (!emUso) {
     console.log("  (não há função em uso por conexos nesta base — caso não exercitado)");
   } else {
-    const r = await chamar("deleteFuncao", { id: emUso.id });
-    diga(/está em uso/.test(r), "excluir função em uso: frase própria", r);
-    diga(!/REFERENCE|constraint|dbo\./i.test(r), "sem o texto do SQL Server", r);
+    const mensagem = await chamar("deleteFuncao", { id: emUso.id });
+    diga(/está em uso/.test(mensagem), "excluir função em uso: frase própria", mensagem);
+    diga(!/REFERENCE|constraint|dbo\./i.test(mensagem), "sem o texto do SQL Server", mensagem);
     const [ainda] = await query<{ n: number }>(`select count(*) as n from funcoes where id = @p0`, [
       emUso.id,
     ]);
@@ -132,7 +132,7 @@ try {
   await execute(`delete from erros_sistema where usuario = @p0`, [LOGIN]).catch(() => {});
   await execute(`delete from managed_users where login = @p0`, [LOGIN]).catch(() => {});
   await browser.close();
-  await getPool().then((p) => p.close());
+  await getPool().then((pool) => pool.close());
 }
 console.log(falhas === 0 ? "\nTudo certo." : `\n${falhas} falha(s).`);
 process.exit(falhas === 0 ? 0 : 1);

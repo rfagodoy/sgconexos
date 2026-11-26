@@ -47,7 +47,7 @@ const diga = (ok: boolean, txt: string, det = "") => {
 async function limpar() {
   const ids = (
     await query<{ id: string }>(`select id from conferencias where usuario = @p0`, [USUARIO])
-  ).map((r) => r.id);
+  ).map((linha) => linha.id);
   for (const id of ids) {
     await execute(`delete from conferencias_linhas where conferencia_id = @p0`, [id]);
     await execute(`delete from conferencias_motivos where conferencia_id = @p0`, [id]);
@@ -57,11 +57,11 @@ async function limpar() {
 
 /** Roda o importador da linha de comando, com a mesma base. */
 function importador(...args: string[]): string {
-  const r = spawnSync(
-    `npx tsx --env-file=.env scripts/importar-planilha.ts ${args.map((a) => `"${a}"`).join(" ")}`,
+  const resultado = spawnSync(
+    `npx tsx --env-file=.env scripts/importar-planilha.ts ${args.map((arg) => `"${arg}"`).join(" ")}`,
     { encoding: "utf8", shell: true, env: process.env, timeout: 600_000 },
   );
-  return `${r.stdout ?? ""}${r.stderr ?? ""}`;
+  return `${resultado.stdout ?? ""}${resultado.stderr ?? ""}`;
 }
 
 /** A conferência apaga o arquivo quando termina: cada uma recebe uma cópia. */
@@ -88,7 +88,7 @@ const capitulosDa = async (reexibicao: string) =>
            from conexos where reexibicao_id = @p0`,
         [reexibicao],
       )
-    ).map((r) => [r.id, Number(r.v)] as const),
+    ).map((linha) => [linha.id, Number(linha.v)] as const),
   );
 
 async function main() {
@@ -117,24 +117,25 @@ async function main() {
       `select dados from conferencias_motivos where conferencia_id = @p0 order by ordem`,
       [id],
     )
-  ).map((r) => JSON.parse(r.dados) as Motivo);
-  const doCap = motivos.filter((m) => m.insumos?.includes("capitulosReexibidos"));
+  ).map((linha) => JSON.parse(linha.dados) as Motivo);
+  const doCap = motivos.filter((motivo) => motivo.insumos?.includes("capitulosReexibidos"));
   diga(
     doCap.length > 0,
     "há motivo de Capítulos reexibidos",
-    motivos.map((m) => m.chave).join(", "),
+    motivos.map((motivo) => motivo.chave).join(", "),
   );
   diga(
     doCap.every(temPlanilhaDeCorrecao),
     "e ele oferece a planilha de correção",
-    doCap.map((m) => m.chave).join(", "),
+    doCap.map((motivo) => motivo.chave).join(", "),
   );
   diga(
     doCap.every(
-      (m) => !m.comoCorrigir.some((p) => /cadastro compartilhado|é da reexibição/.test(p)),
+      (motivo) =>
+        !motivo.comoCorrigir.some((passo) => /cadastro compartilhado|é da reexibição/.test(passo)),
     ),
     "sem aviso de cadastro compartilhado (o campo é do conexo)",
-    doCap.flatMap((m) => m.comoCorrigir).join(" | "),
+    doCap.flatMap((motivo) => motivo.comoCorrigir).join(" | "),
   );
 
   console.log("\nPlanilha de correção");
@@ -142,38 +143,38 @@ async function main() {
   // O layout que a tela manda: o ID e as colunas que não são calculadas.
   const calculadas = new Set<string>(CALC_IDS);
   const layout = Object.keys(CONEXO_COLUMNS)
-    .filter((c) => c === "id" || !calculadas.has(c))
-    .map((c) => ({ id: c, rotulo: c }));
+    .filter((coluna) => coluna === "id" || !calculadas.has(coluna))
+    .map((coluna) => ({ id: coluna, rotulo: coluna }));
   await gravarPlanilhaCorrecao(id, undefined, destino, join(pasta, "tmp.xlsx"), layout);
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.readFile(destino);
   const aba = wb.worksheets[0];
-  const ids = (aba.getRow(1).values as unknown[]).map((v) => String(v ?? ""));
+  const ids = (aba.getRow(1).values as unknown[]).map((valor) => String(valor ?? ""));
   const colId = ids.indexOf("id");
   const colCap = ids.indexOf("capitulosReexibidos");
   diga(colCap > 0, "a coluna Capítulos reexibidos está na planilha", ids.join("|"));
   const celulas = new Map<string, ExcelJS.Cell>();
-  aba.eachRow((row, n) => {
-    if (n < 3) return;
+  aba.eachRow((row, numeroLinha) => {
+    if (numeroLinha < 3) return;
     const conexo = String(row.getCell(colId).value ?? "");
     if (conexo) celulas.set(conexo, row.getCell(colCap));
   });
-  const cor = (c?: ExcelJS.Cell) =>
-    (c?.fill as ExcelJS.FillPattern | undefined)?.fgColor?.argb ?? "";
+  const cor = (celula?: ExcelJS.Cell) =>
+    (celula?.fill as ExcelJS.FillPattern | undefined)?.fgColor?.argb ?? "";
   const sistemaDe = (conexo: string) =>
-    Number(plantado.sistema.find((r) => String(r._id) === conexo)?.in_capitulosReexibidos);
+    Number(plantado.sistema.find((linha) => String(linha._id) === conexo)?.in_capitulosReexibidos);
 
   const corrigidos = [...cap.unanime.conexos, cap.parcial.conexo];
-  const cels = corrigidos.map((c) => celulas.get(c));
+  const cels = corrigidos.map((conexo) => celulas.get(conexo));
   diga(
-    cels.every((c) => cor(c) === VERDE),
+    cels.every((celula) => cor(celula) === VERDE),
     `as ${cels.length} células que diferem vêm em verde — unânime ou não`,
     cels.map(cor).join(","),
   );
   diga(
-    corrigidos.every((c) => Number(celulas.get(c)?.value) === sistemaDe(c) + 1),
+    corrigidos.every((conexo) => Number(celulas.get(conexo)?.value) === sistemaDe(conexo) + 1),
     "cada uma já com o valor do SharePoint",
-    corrigidos.map((c) => `${celulas.get(c)?.value}×${sistemaDe(c)}`).join(" "),
+    corrigidos.map((conexo) => `${celulas.get(conexo)?.value}×${sistemaDe(conexo)}`).join(" "),
   );
 
   console.log("\nImportar a planilha de correção");
@@ -182,9 +183,13 @@ async function main() {
   diga(!!importId && /CONEXOS/.test(saida), "a importação rodou", saida.slice(-800));
   const depoisUnanime = await capitulosDa(cap.unanime.reexibicao);
   diga(
-    cap.unanime.conexos.every((c) => depoisUnanime.get(c) === (antesUnanime.get(c) ?? 0) + 1),
+    cap.unanime.conexos.every(
+      (conexo) => depoisUnanime.get(conexo) === (antesUnanime.get(conexo) ?? 0) + 1,
+    ),
     "cada conexo da reexibição unânime ganhou o capítulo",
-    cap.unanime.conexos.map((c) => `${depoisUnanime.get(c)}×${antesUnanime.get(c)}`).join(" "),
+    cap.unanime.conexos
+      .map((conexo) => `${depoisUnanime.get(conexo)}×${antesUnanime.get(conexo)}`)
+      .join(" "),
   );
   const depoisParcial = await capitulosDa(cap.parcial.reexibicao);
   diga(
@@ -192,11 +197,11 @@ async function main() {
     "o conexo corrigido da reexibição parcial ganhou o capítulo",
     `${depoisParcial.get(cap.parcial.conexo)} × ${antesParcial.get(cap.parcial.conexo)}`,
   );
-  const vizinhos = [...antesParcial.keys()].filter((c) => c !== cap.parcial.conexo);
+  const vizinhos = [...antesParcial.keys()].filter((conexo) => conexo !== cap.parcial.conexo);
   diga(
-    vizinhos.every((c) => depoisParcial.get(c) === antesParcial.get(c)),
+    vizinhos.every((conexo) => depoisParcial.get(conexo) === antesParcial.get(conexo)),
     `os ${vizinhos.length} vizinhos na mesma reexibição ficaram como estavam`,
-    vizinhos.map((c) => `${depoisParcial.get(c)}×${antesParcial.get(c)}`).join(" "),
+    vizinhos.map((conexo) => `${depoisParcial.get(conexo)}×${antesParcial.get(conexo)}`).join(" "),
   );
   const segunda = await conferir(arquivo);
   const restantes = new Set(
@@ -205,12 +210,12 @@ async function main() {
         `select conexo_id from conferencias_linhas where conferencia_id = @p0`,
         [segunda],
       )
-    ).map((r) => r.conexo_id),
+    ).map((linha) => linha.conexo_id),
   );
   diga(
-    corrigidos.every((c) => !restantes.has(c)),
+    corrigidos.every((conexo) => !restantes.has(conexo)),
     "na conferência seguinte, todos os corrigidos batem",
-    corrigidos.filter((c) => restantes.has(c)).join(","),
+    corrigidos.filter((conexo) => restantes.has(conexo)).join(","),
   );
 }
 
@@ -224,13 +229,13 @@ async function fim() {
 }
 
 main()
-  .catch((e) => {
-    console.error(e);
+  .catch((erro) => {
+    console.error(erro);
     falhas++;
   })
   .finally(async () => {
-    await fim().catch((e) => {
-      console.error(e);
+    await fim().catch((erro) => {
+      console.error(erro);
       falhas++;
     });
     await (await getPool()).close();

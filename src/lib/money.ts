@@ -28,8 +28,8 @@ export function digitsToRaw(input: string): string {
  */
 export function formatAmount(raw: string | number | null | undefined, currency?: string): string {
   if (raw === "" || raw == null) return "";
-  const n = typeof raw === "number" ? raw : Number(raw);
-  if (!Number.isFinite(n)) return "";
+  const numero = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(numero)) return "";
   if (currency) {
     try {
       return new Intl.NumberFormat("pt-BR", {
@@ -37,16 +37,16 @@ export function formatAmount(raw: string | number | null | undefined, currency?:
         currency,
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
-      }).format(n);
+      }).format(numero);
     } catch {
       // Código de moeda não-ISO: cai para o formato com o código como prefixo.
-      return `${currency} ${n.toLocaleString("pt-BR", {
+      return `${currency} ${numero.toLocaleString("pt-BR", {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
       })}`;
     }
   }
-  return n.toLocaleString("pt-BR", {
+  return numero.toLocaleString("pt-BR", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });

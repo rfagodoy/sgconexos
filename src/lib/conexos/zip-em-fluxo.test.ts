@@ -20,7 +20,7 @@ describe("escritor de zip em fluxo (1.4.27)", () => {
     await zip.arquivoEmFluxo(
       "xl/worksheets/sheet1.xml",
       (async function* () {
-        for (const p of pedacos) yield p;
+        for (const pedaco of pedacos) yield pedaco;
         yield Buffer.from("<fim/>");
         yield "";
       })(),
@@ -53,11 +53,11 @@ describe("escritor de zip em fluxo (1.4.27)", () => {
       })(),
     );
     await zip.fechar();
-    const b = await readFile(caminho);
-    expect(b.readUInt32LE(0)).toBe(0x04034b50);
-    expect(b.readUInt16LE(6) & 0x0008).toBe(0); // sem data descriptor
-    expect(b.readUInt32LE(14)).not.toBe(0); // CRC
-    expect(b.readUInt32LE(22)).toBe(3000); // tamanho descompactado
+    const bytes = await readFile(caminho);
+    expect(bytes.readUInt32LE(0)).toBe(0x04034b50);
+    expect(bytes.readUInt16LE(6) & 0x0008).toBe(0); // sem data descriptor
+    expect(bytes.readUInt32LE(14)).not.toBe(0); // CRC
+    expect(bytes.readUInt32LE(22)).toBe(3000); // tamanho descompactado
   });
 
   it("erro no meio do fluxo sai para quem chamou e o arquivo pode ser fechado", async () => {

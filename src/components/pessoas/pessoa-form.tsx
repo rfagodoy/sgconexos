@@ -108,8 +108,8 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
     setList(next);
   }
 
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  function handleSubmit(evento: React.FormEvent) {
+    evento.preventDefault();
     setSubmitting(true);
 
     const payload = {
@@ -134,8 +134,8 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
     if (!result.success) {
       const fieldErrors: Record<string, string> = {};
       for (const issue of result.error.issues) {
-        const k = issue.path[0]?.toString() ?? "_";
-        if (!fieldErrors[k]) fieldErrors[k] = issue.message;
+        const campo = issue.path[0]?.toString() ?? "_";
+        if (!fieldErrors[campo]) fieldErrors[campo] = issue.message;
       }
       setErrors(fieldErrors);
       setSubmitting(false);
@@ -147,10 +147,10 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
     setErrors({});
     if (mode === "create") {
       criarPessoaConfirmada(result.data as Omit<Pessoa, "id" | "criadoEm" | "atualizadoEm">)
-        .then((p) => {
+        .then((pessoa) => {
           if (janela) {
             toast.success("Pessoa cadastrada.");
-            janela.onSalvo(p);
+            janela.onSalvo(pessoa);
           } else if (saveAndNewRef.current) {
             resetForm();
             toast.success("Pessoa cadastrada. Formulário pronto para novo cadastro.");
@@ -159,8 +159,8 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
             navigate({ to: "/cadastros/pessoas" });
           }
         })
-        .catch((e) => {
-          const mensagem = (e as Error).message;
+        .catch((erro) => {
+          const mensagem = (erro as Error).message;
           // Código SAP, CPF ou CNPJ repetido (1.4.13, 1.4.19): fica escrito no
           // campo, e o toast é só o aviso.
           const campo = mensagem.startsWith("Já existe um cadastro com o Código SAP")
@@ -202,17 +202,17 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
         <CardContent>
           <RadioGroup
             value={tipoCadastro}
-            onValueChange={(v) => setTipoCadastro(v as TipoCadastro)}
+            onValueChange={(valor) => setTipoCadastro(valor as TipoCadastro)}
             className="grid gap-3 sm:grid-cols-2"
           >
-            {tiposOferecidos.map((t) => (
+            {tiposOferecidos.map((tipo) => (
               <label
-                key={t}
-                htmlFor={`tipo-${t}`}
+                key={tipo}
+                htmlFor={`tipo-${tipo}`}
                 className="flex cursor-pointer items-center gap-3 rounded-md border border-input bg-background p-3 text-sm hover:bg-accent has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-accent"
               >
-                <RadioGroupItem value={t} id={`tipo-${t}`} />
-                <span>{TIPO_CADASTRO_LABEL[t]}</span>
+                <RadioGroupItem value={tipo} id={`tipo-${tipo}`} />
+                <span>{TIPO_CADASTRO_LABEL[tipo]}</span>
               </label>
             ))}
           </RadioGroup>
@@ -228,7 +228,7 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
             <Input
               value={nome}
               maxLength={100}
-              onChange={(e) => setNome(e.target.value)}
+              onChange={(evento) => setNome(evento.target.value)}
               placeholder={isPF ? "Ex.: José da Silva" : "Ex.: Rádio e Televisão Record S.A."}
             />
           </Field>
@@ -237,7 +237,7 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
             <Field label="CPF" required error={errors.cpf}>
               <Input
                 value={cpf}
-                onChange={(e) => setCpf(maskCPF(e.target.value))}
+                onChange={(evento) => setCpf(maskCPF(evento.target.value))}
                 placeholder="000.000.000-00"
                 inputMode="numeric"
               />
@@ -253,7 +253,7 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
             >
               <Input
                 value={cnpj}
-                onChange={(e) => setCnpj(maskCNPJ(e.target.value))}
+                onChange={(evento) => setCnpj(maskCNPJ(evento.target.value))}
                 placeholder="AB.CDE.FGH/IJKL-00"
                 maxLength={18}
                 inputMode="text"
@@ -270,7 +270,7 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
               <Input
                 value={numeroIdentificacao}
                 maxLength={15}
-                onChange={(e) => setNumeroIdentificacao(e.target.value.toUpperCase())}
+                onChange={(evento) => setNumeroIdentificacao(evento.target.value.toUpperCase())}
                 placeholder="Ex.: GB123456789"
               />
             </Field>
@@ -282,7 +282,7 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
               <Input
                 type="date"
                 value={dataNascimento}
-                onChange={(e) => setDataNascimento(e.target.value)}
+                onChange={(evento) => setDataNascimento(evento.target.value)}
                 // impede datas futuras
                 max={new Date().toISOString().split("T")[0]}
               />
@@ -298,7 +298,7 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
               <Input
                 value={participanteFalecido}
                 maxLength={50}
-                onChange={(e) => setParticipanteFalecido(e.target.value)}
+                onChange={(evento) => setParticipanteFalecido(evento.target.value)}
                 placeholder="Ex.: Falecido em 12/03/2020"
               />
             </Field>
@@ -310,7 +310,7 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
               value={codigoSap}
               maxLength={10}
               inputMode="numeric"
-              onChange={(e) => setCodigoSap(e.target.value.replace(/\D/g, ""))}
+              onChange={(evento) => setCodigoSap(evento.target.value.replace(/\D/g, ""))}
               placeholder="Somente números"
             />
           </Field>
@@ -325,7 +325,7 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
               type="email"
               value={email}
               maxLength={75}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(evento) => setEmail(evento.target.value)}
               placeholder="contato@empresa.com"
             />
           </Field>
@@ -345,7 +345,7 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
             placeholder="(XX) XXXXX-XXXX"
             values={celulares}
             error={errors.telefonesCelular}
-            onChange={(idx, v) => updateList(celulares, setCelulares, idx, maskCelular(v))}
+            onChange={(idx, valor) => updateList(celulares, setCelulares, idx, maskCelular(valor))}
             onAdd={() => setCelulares([...celulares, ""])}
             onRemove={(idx) => setCelulares(celulares.filter((_, i) => i !== idx) || [""])}
           />
@@ -354,7 +354,7 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
             placeholder="(XX) XXXX-XXXX"
             values={fixos}
             error={errors.telefonesFixo}
-            onChange={(idx, v) => updateList(fixos, setFixos, idx, maskFixo(v))}
+            onChange={(idx, valor) => updateList(fixos, setFixos, idx, maskFixo(valor))}
             onAdd={() => setFixos([...fixos, ""])}
             onRemove={(idx) => setFixos(fixos.filter((_, i) => i !== idx) || [""])}
           />
@@ -447,12 +447,12 @@ function PhoneList({
         </Button>
       </div>
       <div className="space-y-2">
-        {values.map((v, idx) => (
+        {values.map((valor, idx) => (
           <div key={idx} className="flex items-center gap-2">
             <Input
-              value={v}
+              value={valor}
               placeholder={placeholder}
-              onChange={(e) => onChange(idx, e.target.value)}
+              onChange={(evento) => onChange(idx, evento.target.value)}
               inputMode="numeric"
             />
             <Button

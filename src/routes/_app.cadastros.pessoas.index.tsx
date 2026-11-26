@@ -59,7 +59,10 @@ function PessoasListPage() {
   // (1.1.13) A lista é paginada no servidor: a tabela manda página, busca,
   // ordenação e filtros, e recebe só a página. Antes vinha a tabela inteira.
   const versaoLista = useVersaoListaPessoas();
-  const buscarPagina = useCallback((q: ConsultaPagina) => listPessoasPagina({ data: q }), []);
+  const buscarPagina = useCallback(
+    (consulta: ConsultaPagina) => listPessoasPagina({ data: consulta }),
+    [],
+  );
   const pagina = usePaginaServidor(buscarPagina, versaoLista);
   const navigate = useNavigate();
   const [busca, setBusca] = useState("");
@@ -74,17 +77,17 @@ function PessoasListPage() {
         id: "nome",
         header: "Nome / Razão social",
         type: "text",
-        accessor: (p) => p.nome,
+        accessor: (pessoa) => pessoa.nome,
         width: 260,
         sticky: true,
         grow: true,
-        render: (p) => (
+        render: (pessoa) => (
           <Link
             to="/cadastros/pessoas/$id"
-            params={{ id: p.id }}
+            params={{ id: pessoa.id }}
             className="hover:underline font-medium"
           >
-            {p.nome}
+            {pessoa.nome}
           </Link>
         ),
       },
@@ -92,47 +95,49 @@ function PessoasListPage() {
         id: "tipoCadastro",
         header: "Tipo",
         type: "enum",
-        accessor: (p) => TIPO_CADASTRO_BADGE[p.tipoCadastro],
+        accessor: (pessoa) => TIPO_CADASTRO_BADGE[pessoa.tipoCadastro],
         enumOptions: Object.values(TIPO_CADASTRO_BADGE),
         width: 130,
-        render: (p) => <Badge variant="outline">{TIPO_CADASTRO_BADGE[p.tipoCadastro]}</Badge>,
+        render: (pessoa) => (
+          <Badge variant="outline">{TIPO_CADASTRO_BADGE[pessoa.tipoCadastro]}</Badge>
+        ),
       },
       {
         id: "documento",
         header: "Documento",
         type: "text",
-        accessor: (p) => getDocumento(p),
+        accessor: (pessoa) => getDocumento(pessoa),
         width: 160,
       },
       {
         id: "codigoSap",
         header: "Cód. SAP",
         type: "text",
-        accessor: (p) => p.codigoSap,
+        accessor: (pessoa) => pessoa.codigoSap,
         width: 100,
       },
       {
         id: "email",
         header: "E-mail",
         type: "text",
-        accessor: (p) => p.email,
+        accessor: (pessoa) => pessoa.email,
         width: 200,
       },
       {
         id: "dataNascimento",
         header: "Nascimento",
         type: "date",
-        accessor: (p) => p.dataNascimento ?? "",
+        accessor: (pessoa) => pessoa.dataNascimento ?? "",
         width: 110,
       },
       {
         id: "status",
         header: "Status",
         type: "enum",
-        accessor: (p) => p.status,
+        accessor: (pessoa) => pessoa.status,
         enumOptions: ["ATIVO", "INATIVO"],
         width: 90,
-        render: (p) => <RecordStatus status={p.status} />,
+        render: (pessoa) => <RecordStatus status={pessoa.status} />,
       },
       {
         id: "_actions",
@@ -143,9 +148,9 @@ function PessoasListPage() {
         // Sem "Visualizar", um perfil que só enxerga não tem ação nenhuma aqui —
         // e um menu que abre vazio é pior do que menu nenhum. O detalhe continua
         // a um clique de distância: pelo nome da linha e pela própria linha.
-        render: (p) =>
+        render: (pessoa) =>
           canAlterar || canExcluir ? (
-            <div onClick={(e) => e.stopPropagation()}>
+            <div onClick={(evento) => evento.stopPropagation()}>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button size="icon" variant="ghost" className="h-6 w-6" aria-label="Ações">
@@ -156,7 +161,7 @@ function PessoasListPage() {
                   {canAlterar && (
                     <DropdownMenuItem
                       onClick={() =>
-                        navigate({ to: "/cadastros/pessoas/$id/editar", params: { id: p.id } })
+                        navigate({ to: "/cadastros/pessoas/$id/editar", params: { id: pessoa.id } })
                       }
                     >
                       <Pencil /> Editar
@@ -165,13 +170,13 @@ function PessoasListPage() {
                   {canAlterar && (
                     <DropdownMenuItem
                       onClick={() => {
-                        toggleStatus(p.id, p.status);
+                        toggleStatus(pessoa.id, pessoa.status);
                         toast.success(
-                          p.status === "ATIVO" ? "Pessoa inativada." : "Pessoa ativada.",
+                          pessoa.status === "ATIVO" ? "Pessoa inativada." : "Pessoa ativada.",
                         );
                       }}
                     >
-                      {p.status === "ATIVO" ? (
+                      {pessoa.status === "ATIVO" ? (
                         <>
                           <PowerOff /> Inativar
                         </>
@@ -187,7 +192,7 @@ function PessoasListPage() {
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
                         className="text-destructive focus:text-destructive"
-                        onClick={() => setConfirmDelete(p.id)}
+                        onClick={() => setConfirmDelete(pessoa.id)}
                       >
                         <Trash2 /> Excluir
                       </DropdownMenuItem>
@@ -216,22 +221,22 @@ function PessoasListPage() {
       <BarraAcoes>
         <BarraAcoes.Busca
           value={busca}
-          onChange={(e) => setBusca(e.target.value)}
+          onChange={(evento) => setBusca(evento.target.value)}
           placeholder="Buscar pessoas: nome, CPF, CNPJ…"
           title="Cadastro unificado de pessoas físicas e jurídicas envolvidas em conexos."
           largura="w-64"
         />
         <Select
           value={pageSize === PAGE_SIZE_ALL ? "all" : String(pageSize)}
-          onValueChange={(v) => setPageSize(v === "all" ? PAGE_SIZE_ALL : Number(v))}
+          onValueChange={(valor) => setPageSize(valor === "all" ? PAGE_SIZE_ALL : Number(valor))}
         >
           <SelectTrigger className="w-[108px] rounded-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {PAGE_SIZES.map((n) => (
-              <SelectItem key={n} value={String(n)}>
-                {n} / página
+            {PAGE_SIZES.map((tamanho) => (
+              <SelectItem key={tamanho} value={String(tamanho)}>
+                {tamanho} / página
               </SelectItem>
             ))}
             <SelectItem value="all">Todos</SelectItem>
@@ -265,8 +270,10 @@ function PessoasListPage() {
         columns={orderedColumns}
         search={busca}
         pageSize={pageSize}
-        getRowId={(p) => p.id}
-        onRowClick={(p) => navigate({ to: "/cadastros/pessoas/$id", params: { id: p.id } })}
+        getRowId={(pessoa) => pessoa.id}
+        onRowClick={(pessoa) =>
+          navigate({ to: "/cadastros/pessoas/$id", params: { id: pessoa.id } })
+        }
         filters={filters}
         onFiltersChange={setFilters}
         onColumnReorder={handleColumnReorder}

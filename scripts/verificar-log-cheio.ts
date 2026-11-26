@@ -95,8 +95,8 @@ try {
     try {
       await banco.request().batch(`insert into enche_log default values; delete from enche_log;`);
       // O delete também vai para o log, e no FULL nada é reaproveitado.
-    } catch (e) {
-      erro = e as { number?: number; message?: string };
+    } catch (excecao) {
+      erro = excecao as { number?: number; message?: string };
     }
   }
   diga(
@@ -153,12 +153,12 @@ try {
     for (let i = 0; i < 200; i++)
       await depois.request().batch(`insert into enche_log default values; delete from enche_log;`);
     diga(true, "o banco volta a aceitar gravação (200 gravações de 8 KB)");
-  } catch (e) {
-    diga(false, "o banco volta a aceitar gravação", (e as Error).message);
+  } catch (excecao) {
+    diga(false, "o banco volta a aceitar gravação", (excecao as Error).message);
   }
   await depois.close();
-} catch (e) {
-  console.error(e);
+} catch (excecao) {
+  console.error(excecao);
   falhas++;
 } finally {
   await apagar(master).catch(() => {});

@@ -52,24 +52,24 @@ function minutosRestantes(bloqueadoAte: Date | null): number | null {
   return ms > 0 ? Math.max(1, Math.ceil(ms / 60_000)) : null;
 }
 
-function paraBloqueio(r: LinhaBloqueio): BloqueioLogin {
+function paraBloqueio(linha: LinhaBloqueio): BloqueioLogin {
   return {
-    login: r.login,
-    falhas: r.falhas,
-    primeiraEm: new Date(r.primeiraEm),
-    ultimaEm: new Date(r.ultimaEm),
-    bloqueadoAte: r.bloqueadoAte ? new Date(r.bloqueadoAte) : null,
-    minutosRestantes: minutosRestantes(r.bloqueadoAte),
+    login: linha.login,
+    falhas: linha.falhas,
+    primeiraEm: new Date(linha.primeiraEm),
+    ultimaEm: new Date(linha.ultimaEm),
+    bloqueadoAte: linha.bloqueadoAte ? new Date(linha.bloqueadoAte) : null,
+    minutosRestantes: minutosRestantes(linha.bloqueadoAte),
   };
 }
 
 /** Minutos restantes de bloqueio para este login, ou `null` se liberado. */
 export async function bloqueioEmMinutos(login: string): Promise<number | null> {
-  const r = await queryOne<{ bloqueadoAte: Date | null }>(
+  const linha = await queryOne<{ bloqueadoAte: Date | null }>(
     `SELECT bloqueado_ate AS bloqueadoAte FROM login_bloqueios WHERE login = @p0`,
     [login],
   );
-  return minutosRestantes(r?.bloqueadoAte ?? null);
+  return minutosRestantes(linha?.bloqueadoAte ?? null);
 }
 
 /**

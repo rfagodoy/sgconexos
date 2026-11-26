@@ -32,16 +32,16 @@ const PAPEIS_SERVICOS: ParteContratoPapel[] = ["CONTRATADA", "INTERVENIENTE", "C
 
 type NumStr = string;
 
-const toNum = (s: NumStr): number => {
-  if (s === "" || s == null) return NaN;
-  const n = Number(s);
-  return Number.isFinite(n) ? n : NaN;
+const toNum = (texto: NumStr): number => {
+  if (texto === "" || texto == null) return NaN;
+  const numero = Number(texto);
+  return Number.isFinite(numero) ? numero : NaN;
 };
 
-const optNum = (s: NumStr): number | undefined => {
-  if (s === "" || s == null) return undefined;
-  const n = Number(s);
-  return Number.isFinite(n) ? n : undefined;
+const optNum = (texto: NumStr): number | undefined => {
+  if (texto === "" || texto == null) return undefined;
+  const numero = Number(texto);
+  return Number.isFinite(numero) ? numero : undefined;
 };
 
 export function ContratoForm({ initial, mode }: Props) {
@@ -117,8 +117,8 @@ export function ContratoForm({ initial, mode }: Props) {
   const accent = isServicos ? "border-l-4 border-l-indigo-500" : "border-l-4 border-l-amber-500";
   const accentBadge = isServicos ? "bg-indigo-100 text-indigo-700" : "bg-amber-100 text-amber-800";
 
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  function handleSubmit(evento: React.FormEvent) {
+    evento.preventDefault();
     setSubmitting(true);
 
     const financeiroVenda =
@@ -220,11 +220,11 @@ export function ContratoForm({ initial, mode }: Props) {
         <CardContent>
           <RadioGroup
             value={tipoContrato}
-            onValueChange={(v) => {
-              const next = v as TipoContrato;
+            onValueChange={(valor) => {
+              const next = valor as TipoContrato;
               setTipoContrato(next);
               if (next === "VENDA") {
-                setPartes((arr) => arr.filter((p) => p.papel !== "INTERVENIENTE"));
+                setPartes((arr) => arr.filter((parte) => parte.papel !== "INTERVENIENTE"));
                 setNumeroSUse("");
               } else {
                 setNumeroSUseLicenciamento("");
@@ -233,14 +233,14 @@ export function ContratoForm({ initial, mode }: Props) {
             }}
             className="grid gap-3 sm:grid-cols-2"
           >
-            {(["VENDA", "SERVICOS_ARTISTICOS"] as TipoContrato[]).map((t) => (
+            {(["VENDA", "SERVICOS_ARTISTICOS"] as TipoContrato[]).map((tipo) => (
               <label
-                key={t}
-                htmlFor={`tipo-${t}`}
+                key={tipo}
+                htmlFor={`tipo-${tipo}`}
                 className="flex cursor-pointer items-center gap-3 rounded-md border border-input bg-background p-3 text-sm hover:bg-accent has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-accent"
               >
-                <RadioGroupItem value={t} id={`tipo-${t}`} />
-                <span>{t === "VENDA" ? "Venda" : "Serviços artísticos"}</span>
+                <RadioGroupItem value={tipo} id={`tipo-${tipo}`} />
+                <span>{tipo === "VENDA" ? "Venda" : "Serviços artísticos"}</span>
               </label>
             ))}
           </RadioGroup>
@@ -263,7 +263,7 @@ export function ContratoForm({ initial, mode }: Props) {
               <Input
                 value={numeroContrato}
                 maxLength={25}
-                onChange={(e) => setNumeroContrato(e.target.value)}
+                onChange={(evento) => setNumeroContrato(evento.target.value)}
                 placeholder="Ex.: SA-2025-0001"
               />
             </Field>
@@ -278,7 +278,7 @@ export function ContratoForm({ initial, mode }: Props) {
               <Input
                 value={numeroSUse}
                 maxLength={25}
-                onChange={(e) => setNumeroSUse(e.target.value)}
+                onChange={(evento) => setNumeroSUse(evento.target.value)}
                 placeholder="Opcional"
               />
             </Field>
@@ -294,7 +294,7 @@ export function ContratoForm({ initial, mode }: Props) {
               <Input
                 value={instrumentoLicenciamento}
                 maxLength={25}
-                onChange={(e) => setInstrumentoLicenciamento(e.target.value)}
+                onChange={(evento) => setInstrumentoLicenciamento(evento.target.value)}
                 placeholder="Ex.: LIC-2025-0001"
               />
             </Field>
@@ -309,7 +309,7 @@ export function ContratoForm({ initial, mode }: Props) {
               <Input
                 value={numeroSUseLicenciamento}
                 maxLength={25}
-                onChange={(e) => setNumeroSUseLicenciamento(e.target.value)}
+                onChange={(evento) => setNumeroSUseLicenciamento(evento.target.value)}
                 placeholder="Opcional"
               />
             </Field>
@@ -346,21 +346,25 @@ export function ContratoForm({ initial, mode }: Props) {
         </CardHeader>
         <CardContent className="grid gap-x-2.5 gap-y-1.5 sm:grid-cols-3 lg:grid-cols-4">
           <Field label="Início da vigência" required error={errors.inicioVigencia}>
-            <Input type="date" value={inicio} onChange={(e) => setInicio(e.target.value)} />
+            <Input
+              type="date"
+              value={inicio}
+              onChange={(evento) => setInicio(evento.target.value)}
+            />
           </Field>
           <Field label="Término da vigência" required error={errors.terminoVigencia}>
             <Input
               type="date"
               value={termino}
               min={inicio || undefined}
-              onChange={(e) => setTermino(e.target.value)}
+              onChange={(evento) => setTermino(evento.target.value)}
             />
           </Field>
           <Field label="Data de assinatura" required error={errors.dataAssinatura}>
             <Input
               type="date"
               value={dataAssinatura}
-              onChange={(e) => setDataAssinatura(e.target.value)}
+              onChange={(evento) => setDataAssinatura(evento.target.value)}
             />
           </Field>
         </CardContent>
@@ -433,7 +437,7 @@ export function ContratoForm({ initial, mode }: Props) {
                 min={0}
                 max={100}
                 value={pctVenda}
-                onChange={(e) => setPctVenda(e.target.value)}
+                onChange={(evento) => setPctVenda(evento.target.value)}
                 placeholder="0,00"
               />
             </Field>
@@ -449,7 +453,7 @@ export function ContratoForm({ initial, mode }: Props) {
                 min={0}
                 max={100}
                 value={pctVendaParcial}
-                onChange={(e) => setPctVendaParcial(e.target.value)}
+                onChange={(evento) => setPctVendaParcial(evento.target.value)}
                 placeholder="0,00"
               />
             </Field>
@@ -480,7 +484,7 @@ export function ContratoForm({ initial, mode }: Props) {
                 min={0}
                 max={100}
                 value={pctReex}
-                onChange={(e) => setPctReex(e.target.value)}
+                onChange={(evento) => setPctReex(evento.target.value)}
                 placeholder="0,00"
               />
             </Field>
@@ -496,7 +500,7 @@ export function ContratoForm({ initial, mode }: Props) {
                 min={0}
                 max={100}
                 value={pctReexParcial}
-                onChange={(e) => setPctReexParcial(e.target.value)}
+                onChange={(evento) => setPctReexParcial(evento.target.value)}
                 placeholder="0,00"
               />
             </Field>
@@ -512,7 +516,7 @@ export function ContratoForm({ initial, mode }: Props) {
         <CardContent>
           <Textarea
             value={observacoes}
-            onChange={(e) => setObservacoes(e.target.value)}
+            onChange={(evento) => setObservacoes(evento.target.value)}
             rows={4}
             maxLength={2000}
             placeholder="Anotações livres sobre o contrato (opcional)"

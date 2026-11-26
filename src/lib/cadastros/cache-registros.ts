@@ -46,7 +46,7 @@ export function criarCacheRegistros<T extends { id: string }>(
   let versaoLista = 0;
   const listeners = new Set<() => void>();
 
-  const notify = () => listeners.forEach((l) => l());
+  const notify = () => listeners.forEach((ouvinte) => ouvinte());
   const subscribe = (cb: () => void) => {
     listeners.add(cb);
     return () => {
@@ -55,17 +55,17 @@ export function criarCacheRegistros<T extends { id: string }>(
   };
 
   function carregar(id: string) {
-    const e = registros.get(id);
-    if ((e && e.geracao === geracao) || pendentes.has(id)) return;
+    const existente = registros.get(id);
+    if ((existente && existente.geracao === geracao) || pendentes.has(id)) return;
     pendentes.add(id);
-    const g = geracao;
+    const geracaoPedida = geracao;
     buscar(id)
-      .then((valor) => registros.set(id, { valor, geracao: g }))
+      .then((valor) => registros.set(id, { valor, geracao: geracaoPedida }))
       .catch((err) => {
         console.error(`[${nome}] falha ao carregar ${id}:`, err);
         // Registra a falha (mantendo o que já havia) para não buscar de novo a
         // cada renderização — senão um servidor fora viraria um laço de pedidos.
-        registros.set(id, { valor: e?.valor ?? null, geracao: g });
+        registros.set(id, { valor: existente?.valor ?? null, geracao: geracaoPedida });
       })
       .finally(() => {
         pendentes.delete(id);

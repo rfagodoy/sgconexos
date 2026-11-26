@@ -141,8 +141,8 @@ export const COMPARTILHADOS_PELA_PLANILHA: Readonly<
 > = {};
 
 /** Os insumos do motivo que mudam um cadastro compartilhado. */
-export const insumosCompartilhados = (m: { insumos?: readonly string[] }): string[] =>
-  (m.insumos ?? []).filter((k) => k in COMPARTILHADOS_PELA_PLANILHA);
+export const insumosCompartilhados = (motivo: { insumos?: readonly string[] }): string[] =>
+  (motivo.insumos ?? []).filter((insumo) => insumo in COMPARTILHADOS_PELA_PLANILHA);
 
 /**
  * O cartão oferece a PLANILHA DE CORREÇÃO (1.2.2): os conexos no layout da
@@ -154,9 +154,16 @@ export const insumosCompartilhados = (m: { insumos?: readonly string[] }): strin
  * não tem o que corrigir. Decide pela CHAVE, e não por um campo gravado: as
  * conferências feitas na 1.1.15 também ganham o botão.
  */
-export function temPlanilhaDeCorrecao(m: { chave: string; insumos?: readonly string[] }): boolean {
-  if (!/^(insumo|combinacao):/.test(m.chave) || m.chave.endsWith(":mais_casas")) return false;
-  return !!m.insumos?.length && m.insumos.every((k) => k in CORRIGIVEIS_PELA_PLANILHA);
+export function temPlanilhaDeCorrecao(motivo: {
+  chave: string;
+  insumos?: readonly string[];
+}): boolean {
+  if (!/^(insumo|combinacao):/.test(motivo.chave) || motivo.chave.endsWith(":mais_casas"))
+    return false;
+  return (
+    !!motivo.insumos?.length &&
+    motivo.insumos.every((insumo) => insumo in CORRIGIVEIS_PELA_PLANILHA)
+  );
 }
 
 export interface ResumoConferencia {

@@ -36,7 +36,7 @@ export function useTableViews(storageKey: string) {
     persistViews([...views, { id, nome, filters }]);
   };
 
-  const deleteView = (id: string) => persistViews(views.filter((v) => v.id !== id));
+  const deleteView = (id: string) => persistViews(views.filter((view) => view.id !== id));
 
   return { views, saveView, deleteView };
 }
@@ -73,18 +73,18 @@ export function ViewsButton({
           {views.length === 0 && (
             <p className="px-2 py-2 text-xs text-muted-foreground">Nenhuma visão salva.</p>
           )}
-          {views.map((v) => (
-            <div key={v.id} className="flex items-center gap-1 px-1">
+          {views.map((view) => (
+            <div key={view.id} className="flex items-center gap-1 px-1">
               <DropdownMenuItem
                 className="flex-1 cursor-pointer"
-                onClick={() => onApply(v.filters)}
+                onClick={() => onApply(view.filters)}
               >
-                {v.nome}
+                {view.nome}
               </DropdownMenuItem>
               <button
                 type="button"
                 className="shrink-0 rounded p-1 text-muted-foreground hover:text-destructive transition-colors"
-                onClick={() => onDelete(v.id)}
+                onClick={() => onDelete(view.id)}
               >
                 <Trash2 className="h-3 w-3" />
               </button>
@@ -109,11 +109,11 @@ export function ViewsButton({
           </DialogHeader>
           <Input
             value={nome}
-            onChange={(e) => setNome(e.target.value)}
+            onChange={(event) => setNome(event.target.value)}
             placeholder="Nome da visão..."
             autoFocus
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && nome.trim()) {
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && nome.trim()) {
                 onSave(nome.trim(), currentFilters);
                 setSaveOpen(false);
               }

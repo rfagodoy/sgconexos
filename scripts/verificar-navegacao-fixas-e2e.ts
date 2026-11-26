@@ -83,7 +83,7 @@ async function semear() {
       "e2e fixas (temporária)",
       JSON.stringify({
         filters: {},
-        visibleCols: Object.fromEntries(COLUNAS.map((c) => [c, true])),
+        visibleCols: Object.fromEntries(COLUNAS.map((coluna) => [coluna, true])),
       }),
       LOGIN,
     ],
@@ -105,16 +105,20 @@ async function problemaDeVisibilidade(page: Page, col: string): Promise<string |
     let caixa: HTMLElement | null = td.parentElement;
     while (caixa && !(caixa.scrollWidth > caixa.clientWidth + 1)) caixa = caixa.parentElement;
     if (!caixa) return "área rolável não encontrada";
-    const c = caixa.getBoundingClientRect();
-    const r = td.getBoundingClientRect();
-    if (r.right > c.left + caixa.clientLeft + caixa.clientWidth + 1)
-      return `passa da borda direita (${Math.round(r.right)} > ${Math.round(c.right)})`;
+    const retCaixa = caixa.getBoundingClientRect();
+    const retCelula = td.getBoundingClientRect();
+    if (retCelula.right > retCaixa.left + caixa.clientLeft + caixa.clientWidth + 1)
+      return `passa da borda direita (${Math.round(retCelula.right)} > ${Math.round(retCaixa.right)})`;
     // Ninguém por cima: o ponto do meio e as duas pontas caem na própria célula.
-    const y = r.top + r.height / 2;
-    for (const x of [r.left + 3, r.left + r.width / 2, r.right - 3]) {
-      const el = document.elementFromPoint(x, y);
+    const meioVertical = retCelula.top + retCelula.height / 2;
+    for (const horizontal of [
+      retCelula.left + 3,
+      retCelula.left + retCelula.width / 2,
+      retCelula.right - 3,
+    ]) {
+      const el = document.elementFromPoint(horizontal, meioVertical);
       if (!el || !(el === td || td.contains(el)))
-        return `coberta em x=${Math.round(x)} por ${(el as HTMLElement | null)?.closest("td")?.dataset.celCol ?? el?.tagName}`;
+        return `coberta em x=${Math.round(horizontal)} por ${(el as HTMLElement | null)?.closest("td")?.dataset.celCol ?? el?.tagName}`;
     }
     return null;
   }, col);
@@ -126,7 +130,7 @@ async function main() {
   const browser = await chromium.launch({ channel: process.env.E2E_CANAL ?? "msedge" });
   const ctx = await browser.newContext({ viewport: { width: 1366, height: 700 } });
   const page = await ctx.newPage();
-  page.on("pageerror", (e) => console.log("  [erro na página]", e.message));
+  page.on("pageerror", (erro) => console.log("  [erro na página]", erro.message));
   try {
     await page.goto(`${BASE}/login`, { waitUntil: "load", timeout: 120_000 });
     await page.waitForTimeout(3000);
@@ -134,7 +138,8 @@ async function main() {
     await page.fill("#password", SENHA);
     await page.getByRole("button", { name: "Entrar", exact: true }).click();
     await page.waitForTimeout(15_000);
-    if (!(await ctx.cookies()).find((c) => c.name === "sg_sessao")) throw new Error("login falhou");
+    if (!(await ctx.cookies()).find((cookie) => cookie.name === "sg_sessao"))
+      throw new Error("login falhou");
     await page.goto(`${BASE}/conexos`, { waitUntil: "load", timeout: 120_000 });
     await page.locator(`td[data-cel-linha="0"][data-cel-col="id"]`).waitFor({ timeout: 90_000 });
     await page.waitForTimeout(1500);
@@ -143,15 +148,15 @@ async function main() {
       console.log(
         "cabeçalhos:",
         (
-          await page.$$eval("th[data-col-id]", (t) =>
-            t.map((x) => (x as HTMLElement).dataset.colId),
+          await page.$$eval("th[data-col-id]", (cabecalhos) =>
+            cabecalhos.map((cabecalho) => (cabecalho as HTMLElement).dataset.colId),
           )
         ).join(", "),
       );
     }
 
     const ordem = await page.$$eval(`td[data-cel-linha="0"][data-cel-col]`, (tds) =>
-      tds.map((t) => (t as HTMLElement).dataset.celCol!),
+      tds.map((celula) => (celula as HTMLElement).dataset.celCol!),
     );
     const iObra = ordem.indexOf("produto");
     const iPart = ordem.indexOf("participante");
@@ -172,8 +177,8 @@ async function main() {
     for (let i = inicio + 1; i <= fim; i++) {
       await page.keyboard.press("ArrowRight");
       await page.waitForTimeout(250);
-      const p = await problemaDeVisibilidade(page, ordem[i]);
-      if (p) ruinsDireita.push(`${ordem[i]}: ${p}`);
+      const problema = await problemaDeVisibilidade(page, ordem[i]);
+      if (problema) ruinsDireita.push(`${ordem[i]}: ${problema}`);
     }
     diga(
       !ruinsDireita.length,
@@ -185,8 +190,8 @@ async function main() {
     for (let i = fim - 1; i >= inicio; i--) {
       await page.keyboard.press("ArrowLeft");
       await page.waitForTimeout(250);
-      const p = await problemaDeVisibilidade(page, ordem[i]);
-      if (p) ruinsEsquerda.push(`${ordem[i]}: ${p}`);
+      const problema = await problemaDeVisibilidade(page, ordem[i]);
+      if (problema) ruinsEsquerda.push(`${ordem[i]}: ${problema}`);
     }
     diga(
       !ruinsEsquerda.length,
@@ -202,8 +207,8 @@ async function main() {
   process.exit(falhas ? 1 : 0);
 }
 
-main().catch(async (e) => {
-  console.error(e);
+main().catch(async (erro) => {
+  console.error(erro);
   await limpar();
   process.exit(1);
 });

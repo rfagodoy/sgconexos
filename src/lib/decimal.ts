@@ -69,9 +69,9 @@ interface Partes {
 
 function montar({ negativo, inteiro, casas }: Partes): Decimal {
   const i = inteiro.replace(/^0+/, "") || "0";
-  const c = casas.replace(/0+$/, "");
-  const s = c ? `${i}.${c}` : i;
-  return negativo && s !== "0" ? `-${s}` : s;
+  const decimais = casas.replace(/0+$/, "");
+  const texto = decimais ? `${i}.${decimais}` : i;
+  return negativo && texto !== "0" ? `-${texto}` : texto;
 }
 
 /**
@@ -80,12 +80,12 @@ function montar({ negativo, inteiro, casas }: Partes): Decimal {
  * `CONVERT(VARCHAR, decimal)` do SQL Server. `null` quando não é número.
  */
 function partesDeTextoComPonto(texto: string): Partes | null {
-  const m = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(texto.trim());
-  if (!m || (!m[2] && !m[3])) return null;
-  const negativo = m[1] === "-";
-  let digitos = (m[2] ?? "") + (m[3] ?? "");
-  let ponto = (m[2] ?? "").length;
-  const exp = m[4] ? Number(m[4]) : 0;
+  const partes = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(texto.trim());
+  if (!partes || (!partes[2] && !partes[3])) return null;
+  const negativo = partes[1] === "-";
+  let digitos = (partes[2] ?? "") + (partes[3] ?? "");
+  let ponto = (partes[2] ?? "").length;
+  const exp = partes[4] ? Number(partes[4]) : 0;
   ponto += exp;
   if (ponto < 0) {
     digitos = "0".repeat(-ponto) + digitos;
@@ -98,42 +98,42 @@ function partesDeTextoComPonto(texto: string): Partes | null {
 
 /** Texto canônico, ou `null` se não for número. Aceita expoente. */
 export function decimalDeTexto(texto: string): Decimal | null {
-  const p = partesDeTextoComPonto(texto);
-  return p ? montar(p) : null;
+  const partes = partesDeTextoComPonto(texto);
+  return partes ? montar(partes) : null;
 }
 
 /**
  * Número do JavaScript → texto canônico, pela representação mais curta que o
- * JavaScript dá (`String(n)`): 0,1 + 0,2 sai "0.30000000000000004", 2,125 sai
+ * JavaScript dá (`String(numero)`): 0,1 + 0,2 sai "0.30000000000000004", 2,125 sai
  * "2.125". É o número de uma célula numérica do Excel, que já chega limitado a
  * 15 dígitos pelo próprio Excel.
  */
-export function decimalDeNumero(n: number): Decimal | null {
-  return Number.isFinite(n) ? decimalDeTexto(String(n)) : null;
+export function decimalDeNumero(numero: number): Decimal | null {
+  return Number.isFinite(numero) ? decimalDeTexto(String(numero)) : null;
 }
 
 /** Valor que veio do banco (`CONVERT(VARCHAR, …)`), de um número ou nulo. */
-export function decimalDoBanco(v: unknown): Decimal | null {
-  if (v == null || v === "") return null;
-  if (typeof v === "number") return decimalDeNumero(v);
-  return decimalDeTexto(String(v));
+export function decimalDoBanco(valor: unknown): Decimal | null {
+  if (valor == null || valor === "") return null;
+  if (typeof valor === "number") return decimalDeNumero(valor);
+  return decimalDeTexto(String(valor));
 }
 
 /** Quantas casas decimais o valor tem, sem contar zeros no fim. */
-export function casasDe(d: Decimal): number {
-  const i = d.indexOf(".");
-  return i < 0 ? 0 : d.length - i - 1;
+export function casasDe(valor: Decimal): number {
+  const i = valor.indexOf(".");
+  return i < 0 ? 0 : valor.length - i - 1;
 }
 
 /** Dígitos significativos (sem sinal, sem zeros à esquerda nem à direita). */
-export function digitosSignificativos(d: Decimal): number {
-  const s = d.replace("-", "").replace(".", "").replace(/^0+/, "").replace(/0+$/, "");
-  return s.length;
+export function digitosSignificativos(valor: Decimal): number {
+  const digitos = valor.replace("-", "").replace(".", "").replace(/^0+/, "").replace(/0+$/, "");
+  return digitos.length;
 }
 
 /** Dígitos antes da vírgula (0 para "0.5"). */
-export function digitosInteiros(d: Decimal): number {
-  const i = d.replace("-", "").split(".")[0].replace(/^0+/, "");
+export function digitosInteiros(valor: Decimal): number {
+  const i = valor.replace("-", "").split(".")[0].replace(/^0+/, "");
   return i.length;
 }
 
@@ -142,18 +142,18 @@ export function digitosInteiros(d: Decimal): number {
  * −1,005 → −1,01) — a convenção de moeda e a do Excel. Exato: opera sobre
  * os dígitos.
  */
-export function arredondarDecimal(d: Decimal, casas: number): Decimal {
-  const p = partesDeTextoComPonto(d);
-  if (!p) return d;
-  if (p.casas.length <= casas) return montar(p);
-  const mantidas = p.inteiro + p.casas.slice(0, casas);
-  const sobe = p.casas.charCodeAt(casas) >= 53; // "5"
-  let n = BigInt(mantidas || "0");
-  if (sobe) n += 1n;
-  const s = n.toString().padStart(casas + 1, "0");
-  const inteiro = s.slice(0, s.length - casas);
-  const decimais = casas ? s.slice(s.length - casas) : "";
-  return montar({ negativo: p.negativo, inteiro, casas: decimais });
+export function arredondarDecimal(valor: Decimal, casas: number): Decimal {
+  const partes = partesDeTextoComPonto(valor);
+  if (!partes) return valor;
+  if (partes.casas.length <= casas) return montar(partes);
+  const mantidas = partes.inteiro + partes.casas.slice(0, casas);
+  const sobe = partes.casas.charCodeAt(casas) >= 53; // "5"
+  let digitos = BigInt(mantidas || "0");
+  if (sobe) digitos += 1n;
+  const texto = digitos.toString().padStart(casas + 1, "0");
+  const inteiro = texto.slice(0, texto.length - casas);
+  const decimais = casas ? texto.slice(texto.length - casas) : "";
+  return montar({ negativo: partes.negativo, inteiro, casas: decimais });
 }
 
 /**
@@ -178,38 +178,38 @@ export function decimalDeTextoBR(texto: string): Decimal | null {
  * completa com zeros até `minCasas` (1500 com 2..10 → "1.500,00").
  */
 export function formatarDecimalBR(
-  d: Decimal,
+  valor: Decimal,
   minCasas: number,
   maxCasas: number,
   agrupar = true,
 ): string {
-  const p = partesDeTextoComPonto(arredondarDecimal(d, maxCasas));
-  if (!p) return d;
-  const inteiro = p.inteiro.replace(/^0+/, "") || "0";
-  const casas = p.casas.replace(/0+$/, "").padEnd(minCasas, "0");
+  const partes = partesDeTextoComPonto(arredondarDecimal(valor, maxCasas));
+  if (!partes) return valor;
+  const inteiro = partes.inteiro.replace(/^0+/, "") || "0";
+  const casas = partes.casas.replace(/0+$/, "").padEnd(minCasas, "0");
   const agrupado = agrupar ? inteiro.replace(/\B(?=(\d{3})+(?!\d))/g, ".") : inteiro;
-  const s = casas ? `${agrupado},${casas}` : agrupado;
-  const zero = /^[0.,]+$/.test(s);
-  return p.negativo && !zero ? `-${s}` : s;
+  const texto = casas ? `${agrupado},${casas}` : agrupado;
+  const zero = /^[0.,]+$/.test(texto);
+  return partes.negativo && !zero ? `-${texto}` : texto;
 }
 
 /** `true` quando o valor cabe no `DECIMAL(28,10)` (18 dígitos inteiros). */
-export function cabeNoBanco(d: Decimal): boolean {
-  return digitosInteiros(d) <= DIGITOS_INTEIROS_MAX;
+export function cabeNoBanco(valor: Decimal): boolean {
+  return digitosInteiros(valor) <= DIGITOS_INTEIROS_MAX;
 }
 
 /**
  * Divide por 100 sem conta: desloca a vírgula ("12.5" → "0.125"). É o
  * percentual digitado ("12,5%") virando a fração que o banco guarda.
  */
-export function dividirPor100(d: Decimal): Decimal {
-  const p = partesDeTextoComPonto(d);
-  if (!p) return d;
-  const inteiro = p.inteiro.padStart(2, "0");
+export function dividirPor100(valor: Decimal): Decimal {
+  const partes = partesDeTextoComPonto(valor);
+  if (!partes) return valor;
+  const inteiro = partes.inteiro.padStart(2, "0");
   return montar({
-    negativo: p.negativo,
+    negativo: partes.negativo,
     inteiro: inteiro.slice(0, -2),
-    casas: inteiro.slice(-2) + p.casas,
+    casas: inteiro.slice(-2) + partes.casas,
   });
 }
 
@@ -217,19 +217,19 @@ export function dividirPor100(d: Decimal): Decimal {
  * Multiplica por 100 sem conta: desloca a vírgula ("0.0232" → "2.32"). É a
  * fração virando o percentual que a pessoa digita.
  */
-export function multiplicarPor100(d: Decimal): Decimal {
-  const p = partesDeTextoComPonto(d);
-  if (!p) return d;
-  const casas = p.casas.padEnd(2, "0");
+export function multiplicarPor100(valor: Decimal): Decimal {
+  const partes = partesDeTextoComPonto(valor);
+  if (!partes) return valor;
+  const casas = partes.casas.padEnd(2, "0");
   return montar({
-    negativo: p.negativo,
-    inteiro: p.inteiro + casas.slice(0, 2),
+    negativo: partes.negativo,
+    inteiro: partes.inteiro + casas.slice(0, 2),
     casas: casas.slice(2),
   });
 }
 
 /** Troca o sinal sem conta ("12.5" → "-12.5"). É o que o estorno faz. */
-export function negarDecimal(d: Decimal): Decimal {
-  const p = partesDeTextoComPonto(d);
-  return p ? montar({ ...p, negativo: !p.negativo }) : d;
+export function negarDecimal(valor: Decimal): Decimal {
+  const partes = partesDeTextoComPonto(valor);
+  return partes ? montar({ ...partes, negativo: !partes.negativo }) : valor;
 }

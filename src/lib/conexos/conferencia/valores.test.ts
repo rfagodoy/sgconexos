@@ -86,24 +86,27 @@ const conferir = (sharepoint: Partial<Record<CalcId, number>>) => {
 
 describe("analisarConexo com a régua do meio centavo", () => {
   it("resíduo abaixo de meio centavo em R$: o conexo bate, sem motivo", () => {
-    const r = conferir({ valorPagarReexibicao: 100.0000001, totalPagarReexibicao: 100.0049 });
-    expect(r.difere).toEqual([]);
-    expect(r.motivo).toBeNull();
+    const resultado = conferir({
+      valorPagarReexibicao: 100.0000001,
+      totalPagarReexibicao: 100.0049,
+    });
+    expect(resultado.difere).toEqual([]);
+    expect(resultado.motivo).toBeNull();
   });
 
   it("meio centavo ou mais em R$: o conexo difere", () => {
-    const r = conferir({ valorPagarReexibicao: 100, totalPagarReexibicao: 100.005 });
-    expect(r.difere).toEqual(["totalPagarReexibicao"]);
-    expect(r.motivo).not.toBeNull();
+    const resultado = conferir({ valorPagarReexibicao: 100, totalPagarReexibicao: 100.005 });
+    expect(resultado.difere).toEqual(["totalPagarReexibicao"]);
+    expect(resultado.motivo).not.toBeNull();
   });
 
   it("Perc. Calculado diferente na 10ª casa: o conexo difere", () => {
-    const r = conferir({ valorPagarReexibicao: 100, percCalculado: 0.3333333334 });
-    expect(r.difere).toEqual(["percCalculado"]);
+    const resultado = conferir({ valorPagarReexibicao: 100, percCalculado: 0.3333333334 });
+    expect(resultado.difere).toEqual(["percCalculado"]);
   });
 
   it("Perc. Calculado igual nas 10 casas: o conexo bate", () => {
-    const r = conferir({ valorPagarReexibicao: 100, percCalculado: 0.33333333333333 });
-    expect(r.difere).toEqual([]);
+    const resultado = conferir({ valorPagarReexibicao: 100, percCalculado: 0.33333333333333 });
+    expect(resultado.difere).toEqual([]);
   });
 });

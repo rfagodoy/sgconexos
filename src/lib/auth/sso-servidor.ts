@@ -125,8 +125,8 @@ export async function testarProvedor(
         `Token: ${meta.token_endpoint ?? "—"}\n\n` +
         `Registre este endereço de retorno no provedor:\n${redirectUri(cfg.urlBase)}`,
     };
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
+  } catch (erro) {
+    const msg = erro instanceof Error ? erro.message : String(erro);
     return {
       ok: false,
       mensagem: "Não foi possível falar com o provedor.",
@@ -211,13 +211,16 @@ export async function concluir(urlAtual: string): Promise<{
   const claims = tokens.claims();
   if (!claims) throw new Error("O provedor não devolveu um id_token válido.");
 
-  const c = claims as Record<string, unknown>;
-  const texto = (v: unknown) => (typeof v === "string" ? v : "");
+  const claimsCru = claims as Record<string, unknown>;
+  const texto = (valor: unknown) => (typeof valor === "string" ? valor : "");
 
   // Entra ID: o token tem de vir do tenant configurado (1.4.28). O emissor já é
   // conferido pela biblioteca, mas com um tenant genérico ("common",
   // "organizations") o `tid` é a única garantia de que a conta é da empresa.
-  if (cfg.tipo === "entra" && texto(c.tid).toLowerCase() !== cfg.tenantId.trim().toLowerCase())
+  if (
+    cfg.tipo === "entra" &&
+    texto(claimsCru.tid).toLowerCase() !== cfg.tenantId.trim().toLowerCase()
+  )
     throw new Error("A conta não pertence ao diretório configurado no sistema.");
 
   // `preferred_username` é o que o Entra manda; `upn` é o costume do ADFS. No
@@ -225,15 +228,15 @@ export async function concluir(urlAtual: string): Promise<{
   // editável, e o Entra sempre manda `preferred_username`. No ADFS o e-mail vem
   // do AD da empresa e continua valendo, como antes.
   const login =
-    texto(c.preferred_username) ||
-    texto(c.upn) ||
-    (cfg.tipo === "adfs" ? texto(c.email) : "") ||
-    texto(c.sub);
+    texto(claimsCru.preferred_username) ||
+    texto(claimsCru.upn) ||
+    (cfg.tipo === "adfs" ? texto(claimsCru.email) : "") ||
+    texto(claimsCru.sub);
   if (!login) throw new Error("O provedor não informou o nome de usuário.");
 
-  const cru2 = c[cfg.claimGrupos.trim()];
+  const cru2 = claimsCru[cfg.claimGrupos.trim()];
   const grupos = Array.isArray(cru2)
-    ? cru2.filter((g): g is string => typeof g === "string")
+    ? cru2.filter((grupo): grupo is string => typeof grupo === "string")
     : typeof cru2 === "string"
       ? [cru2]
       : [];
@@ -241,8 +244,8 @@ export async function concluir(urlAtual: string): Promise<{
   return {
     identidade: {
       login: login.trim(),
-      nome: texto(c.name) || login,
-      email: texto(c.email) || texto(c.preferred_username) || "",
+      nome: texto(claimsCru.name) || login,
+      email: texto(claimsCru.email) || texto(claimsCru.preferred_username) || "",
       grupos,
     },
     destino: estado.destino || "/",

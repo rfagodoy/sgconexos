@@ -64,28 +64,33 @@ describe("erroEsperado: o que NÃO vai para Administração › Erros", () => {
 describe("respostaDeFalha: as rotas próprias da 1.1.15", () => {
   it("recusa 4xx volta com o próprio status e não é registrada", async () => {
     gravados.length = 0;
-    const r = await respostaDeFalha("Teste", comStatus(404, "Motivo não encontrado."), "ana", "x");
-    expect(r.status).toBe(404);
-    expect(await r.text()).toBe("Motivo não encontrado.");
+    const resposta = await respostaDeFalha(
+      "Teste",
+      comStatus(404, "Motivo não encontrado."),
+      "ana",
+      "x",
+    );
+    expect(resposta.status).toBe(404);
+    expect(await resposta.text()).toBe("Motivo não encontrado.");
     expect(gravados).toHaveLength(0);
   });
 
   it("o inesperado volta 500 e vai para o registro, com o usuário", async () => {
     gravados.length = 0;
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const r = await respostaDeFalha(
+    const resposta = await respostaDeFalha(
       "Teste",
       new Error("Invalid object name 'dbo.tabela_interna'"),
       "ana",
       "Erro padrão.",
     );
-    expect(r.status).toBe(500);
+    expect(resposta.status).toBe(500);
     expect(gravados[0]?.[0]).toBe("Teste");
     expect(gravados[0]?.[3]).toBe("ana");
 
     // 1.4.23: a tela recebe a frase da rota e a referência — nunca o texto do
     // erro, que fica só no registro.
-    const texto = await r.text();
+    const texto = await resposta.text();
     expect(texto).not.toContain("tabela_interna");
     expect(texto).toMatch(/^Erro padrão\. .*Administração › Erros \(referência [A-Z2-9]{6}\)\.$/);
     // A referência da tela é a que foi gravada no contexto do registro.
@@ -97,8 +102,8 @@ describe("respostaDeFalha: as rotas próprias da 1.1.15", () => {
 
   it("recusa normal continua chegando com o próprio texto, sem referência", async () => {
     const erro = Object.assign(new Error("Sem permissão para esta operação."), { statusCode: 403 });
-    const r = await respostaDeFalha("Teste", erro, "ana", "Erro padrão.");
-    expect(r.status).toBe(403);
-    expect(await r.text()).toBe("Sem permissão para esta operação.");
+    const resposta = await respostaDeFalha("Teste", erro, "ana", "Erro padrão.");
+    expect(resposta.status).toBe(403);
+    expect(await resposta.text()).toBe("Sem permissão para esta operação.");
   });
 });
