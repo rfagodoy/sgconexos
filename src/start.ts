@@ -24,6 +24,28 @@ const errorMiddleware = createMiddleware().server(async ({ next }) => {
 });
 
 /**
+ * Gravação vinda de outro site é recusada antes de qualquer função (1.4.30).
+ * Ver `src/lib/origem.ts`. O import é dinâmico pelo mesmo motivo dos outros:
+ * este arquivo também vai para o navegador.
+ */
+const conferenciaDeOrigem = createMiddleware().server(async ({ next, request }) => {
+  const { motivoDeRecusaDeOrigem, RECUSA_DE_ORIGEM } = await import("./lib/origem");
+  const motivo = motivoDeRecusaDeOrigem(request.method, request.headers);
+  if (motivo) {
+    const { registrarAviso } = await import("./lib/log");
+    registrarAviso("Requisição de outra origem recusada", undefined, {
+      motivo,
+      caminho: new URL(request.url).pathname,
+    });
+    return new Response(RECUSA_DE_ORIGEM, {
+      status: 403,
+      headers: { "content-type": "text/plain; charset=utf-8" },
+    });
+  }
+  return next();
+});
+
+/**
  * Registro central de erros de server function (1.2, issue #31).
  *
  * Passa por TODAS as 135, então nenhuma precisa lembrar de registrar a própria
@@ -64,6 +86,6 @@ const registroDeErros = createMiddleware({ type: "function" }).server(
 );
 
 export const startInstance = createStart(() => ({
-  requestMiddleware: [errorMiddleware],
+  requestMiddleware: [conferenciaDeOrigem, errorMiddleware],
   functionMiddleware: [registroDeErros],
 }));
