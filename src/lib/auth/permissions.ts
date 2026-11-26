@@ -7,6 +7,7 @@ import type { Permissao, Perfil } from "./permission-types";
 export const TODAS_PERMISSOES: Permissao[] = [
   "administracao.acessar",
   "administracao.configuracoes",
+  "administracao.historico",
   "cadastros.pessoas.visualizar",
   "cadastros.pessoas.incluir",
   "cadastros.pessoas.alterar",

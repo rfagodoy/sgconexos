@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import {
   AlertOctagon,
   AlertTriangle,
@@ -10,6 +10,7 @@ import {
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Pilulas } from "@/components/ui/pilulas";
 import { cn } from "@/lib/utils";
 import type {
   ContagemNivel,
@@ -36,44 +37,6 @@ const fmt = (iso: string) =>
     minute: "2-digit",
     second: "2-digit",
   });
-
-/** Seletor em pílula (o mesmo desenho do período). */
-function Pilulas<T extends string | number>({
-  rotulo,
-  valor,
-  opcoes,
-  onChange,
-}: {
-  rotulo: string;
-  valor: T;
-  opcoes: readonly (readonly [T, ReactNode])[];
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div
-      className="inline-flex rounded-full bg-[oklch(0.45_0.06_258_/_0.08)] p-[2px]"
-      role="group"
-      aria-label={rotulo}
-    >
-      {opcoes.map(([opcao, texto]) => (
-        <button
-          key={String(opcao)}
-          type="button"
-          onClick={() => onChange(opcao)}
-          aria-pressed={valor === opcao}
-          className={cn(
-            "inline-flex h-[22px] items-center gap-1 rounded-full px-2.5 text-xs",
-            valor === opcao
-              ? "bg-background font-semibold text-foreground shadow-sm"
-              : "text-muted-foreground hover:bg-muted",
-          )}
-        >
-          {texto}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 function IconeNivel({ nivel, className }: { nivel: NivelErro; className?: string }) {
   return nivel === "alerta" ? (

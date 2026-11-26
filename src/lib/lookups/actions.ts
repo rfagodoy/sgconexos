@@ -1,10 +1,12 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { query, queryOne, execute } from "@/db/client";
+import { query } from "@/db/client";
 import { identificadorSql } from "@/db/identificador";
 import type { LookupItem, StatusLookup } from "./types";
 import { exigirAutenticado, exigirPermissao, exigirInclusaoOuAlteracao } from "@/lib/auth/sessao";
 import type { Permissao } from "@/lib/auth/permission-types";
+import { comHistorico } from "@/lib/historico/registrar";
+import type { CadastroHistorico } from "@/lib/historico/cadastros";
 
 // ─── Schemas ─────────────────────────────────────────────────────────────────
 
@@ -124,40 +126,47 @@ async function lookupUpsert(table: string, data: z.infer<typeof itemSchema>): Pr
   // já existir (1.4.28; antes qualquer uma das duas servia).
   const tabela = tabelaSql(table);
   const [permIncluir, permAlterar] = permissoesDe(table, "incluir", "alterar");
-  await exigirInclusaoOuAlteracao(tabela, data.id, permIncluir, permAlterar);
+  const { sessao } = await exigirInclusaoOuAlteracao(tabela, data.id, permIncluir, permAlterar);
   const extra = data.extra ? JSON.stringify(data.extra) : null;
 
   // Estado anterior: se `nome`/`extra` mudou num lookup que alimenta o cálculo,
   // as colunas materializadas dos conexos que o usam ficam velhas sem recálculo.
   const escopo = escopoRecalculoLookup(table, data.id);
-  const antes = escopo
-    ? await queryOne<{ nome: string; extra: string | null }>(
+
+  // Gravação e histórico na mesma transação (1.4.30): o "antes" que o
+  // histórico fotografa serve também para decidir o recálculo.
+  const antes = await comHistorico(
+    { autor: sessao, cadastro: table as CadastroHistorico, registroId: data.id, tabela },
+    async (executor) => {
+      const [anterior] = await executor.query<{ nome: string; extra: string | null }>(
         `SELECT nome, extra FROM ${tabela} WHERE id = @p0`,
         [data.id],
-      )
-    : null;
-
-  await execute(
-    `UPDATE ${tabela}
-        SET codigo = @p1, nome = @p2, status = @p3, extra = @p4, atualizado_em = @p6
-      WHERE id = @p0;
-     IF @@ROWCOUNT = 0
-       INSERT INTO ${tabela} (id, codigo, nome, status, extra, criado_em, atualizado_em)
-       VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6);`,
-    [
-      data.id,
-      data.codigo,
-      data.nome,
-      data.status,
-      extra,
-      // Datas do servidor (1.4.28): as que a tela manda não valem como registro.
-      new Date(),
-      new Date(),
-    ],
+      );
+      await executor.execute(
+        `UPDATE ${tabela}
+            SET codigo = @p1, nome = @p2, status = @p3, extra = @p4, atualizado_em = @p6
+          WHERE id = @p0;
+         IF @@ROWCOUNT = 0
+           INSERT INTO ${tabela} (id, codigo, nome, status, extra, criado_em, atualizado_em)
+           VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6);`,
+        [
+          data.id,
+          data.codigo,
+          data.nome,
+          data.status,
+          extra,
+          // Datas do servidor (1.4.28): as que a tela manda não valem como registro.
+          new Date(),
+          new Date(),
+        ],
+      );
+      return anterior ?? null;
+    },
   );
 
   // Só recalcula alteração real (não inclusão nova, que nenhum conexo referencia
-  // ainda) e só quando o insumo do cálculo mudou.
+  // ainda) e só quando o insumo do cálculo mudou. Fora da transação: o
+  // recálculo é longo e não pode segurar a trava do registro.
   if (escopo && antes && (antes.nome !== data.nome || (antes.extra ?? null) !== extra)) {
     const { recalcularConexos } = await import("@/lib/conexos/recalculo");
     await recalcularConexos(escopo);
@@ -165,10 +174,13 @@ async function lookupUpsert(table: string, data: z.infer<typeof itemSchema>): Pr
 }
 
 async function lookupDelete(table: string, id: string): Promise<void> {
-  await exigirPermissao(...permissoesDe(table, "excluir"));
-  await execute(`DELETE FROM ${tabelaSql(table)} WHERE id = @p0`, [id]);
+  const sessao = await exigirPermissao(...permissoesDe(table, "excluir"));
+  const tabela = tabelaSql(table);
+  await comHistorico(
+    { autor: sessao, cadastro: table as CadastroHistorico, registroId: id, tabela },
+    (executor) => executor.execute(`DELETE FROM ${tabela} WHERE id = @p0`, [id]),
+  );
 }
-
 // ─── tipos_solicitacao ────────────────────────────────────────────────────────
 
 export const listTiposSolicitacao = createServerFn({ method: "GET" }).handler(async () =>
