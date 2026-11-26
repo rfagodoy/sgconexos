@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
+import type { Executor } from "@/lib/historico/registrar";
 
 export type SmtpConfig = {
   host: string;
@@ -31,6 +32,26 @@ async function fetchSmtpConfigFromDb(): Promise<SmtpConfig | null> {
     avisarSegredoIlegivel("a senha do servidor de e-mail", motivo),
   );
   return cfg;
+}
+
+/**
+ * Histórico de alterações (1.4.30): a config SMTP como o histórico a vê. A
+ * senha NÃO entra: nem a clara, nem a cifrada (que muda a cada gravação, pelo
+ * IV aleatório). Vai só um resumo SHA-256 da senha clara, num campo `senha`,
+ * que `diferencas.ts` mascara como "(sigiloso)": o resumo serve apenas para
+ * saber SE a senha mudou e nunca é gravado.
+ */
+async function fotografiaSmtp(executor: Executor) {
+  const [linha] = await executor.query<{ value: string }>(
+    `SELECT value FROM user_preferences WITH (UPDLOCK, HOLDLOCK) WHERE id = @p0`,
+    [`${SYSTEM_ID}:${SMTP_KEY}`],
+  );
+  if (!linha) return null;
+  const { pass, ...resto } = JSON.parse(linha.value) as SmtpConfig;
+  const { revelar } = await import("@/lib/segredos");
+  const { createHash } = await import("node:crypto");
+  const clara = revelar(pass);
+  return { ...resto, senha: clara ? createHash("sha256").update(clara).digest("hex") : null };
 }
 
 // ─── Server functions públicas ────────────────────────────────────────────────
@@ -77,8 +98,8 @@ const smtpSchema = z.object({
 export const saveSmtpConfig = createServerFn({ method: "POST" })
   .validator(smtpSchema)
   .handler(async ({ data }) => {
-    await exigirPermissao("administracao.configuracoes");
-    const { execute } = await import("@/db/client");
+    const sessao = await exigirPermissao("administracao.configuracoes");
+    const { comHistorico } = await import("@/lib/historico/registrar");
 
     const id = `${SYSTEM_ID}:${SMTP_KEY}`;
     // Se pass vier vazio e já existir config, preserva a senha existente — mas
@@ -98,12 +119,22 @@ export const saveSmtpConfig = createServerFn({ method: "POST" })
     const { proteger } = await import("@/lib/segredos");
     const value = JSON.stringify({ ...finalData, pass: proteger(finalData.pass) });
     const updatedAt = new Date();
-    await execute(
-      `UPDATE user_preferences SET value = @p1, updated_at = @p2 WHERE id = @p0;
-       IF @@ROWCOUNT = 0
-         INSERT INTO user_preferences (id, user_id, [key], value, updated_at)
-         VALUES (@p0, @p3, @p4, @p1, @p2);`,
-      [id, value, updatedAt, SYSTEM_ID, SMTP_KEY],
+    await comHistorico(
+      {
+        autor: sessao,
+        cadastro: "configuracoes",
+        registroId: SMTP_KEY,
+        fotografia: fotografiaSmtp,
+        descricao: () => "Servidor de e-mail (SMTP)",
+      },
+      (executor) =>
+        executor.execute(
+          `UPDATE user_preferences SET value = @p1, updated_at = @p2 WHERE id = @p0;
+           IF @@ROWCOUNT = 0
+             INSERT INTO user_preferences (id, user_id, [key], value, updated_at)
+             VALUES (@p0, @p3, @p4, @p1, @p2);`,
+          [id, value, updatedAt, SYSTEM_ID, SMTP_KEY],
+        ),
     );
     return { ok: true };
   });
