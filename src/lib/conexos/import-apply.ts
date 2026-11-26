@@ -63,6 +63,22 @@ export interface ResultadoPessoas {
 }
 
 /**
+ * As colunas de `conexos_import_alteracoes`, as mesmas de `COLS_ALTERACAO` em
+ * `import-atualizacao.ts` (que importa este arquivo: daqui não dá para
+ * importar de lá sem criar um ciclo).
+ */
+const COLS_RASTRO: BulkColumn[] = [
+  { name: "import_id", type: "nvarchar", nullable: false },
+  { name: "linha", type: "int", nullable: false },
+  { name: "entidade", type: "nvarchar", nullable: false },
+  { name: "tabela", type: "nvarchar", nullable: false },
+  { name: "registro_id", type: "nvarchar", nullable: false },
+  { name: "campo", type: "nvarchar", nullable: false },
+  { name: "valor_anterior", type: "nvarcharmax" },
+  { name: "valor_novo", type: "nvarcharmax" },
+];
+
+/**
  * Resolve as pessoas da importação: cria as que não existem e completa (merge)
  * as que casaram, sem apagar dado bom — só campos PREENCHIDOS na planilha
  * sobrescrevem, que é a regra do `toPessoaPatch` original.
@@ -145,6 +161,7 @@ export async function aplicarPessoas(importId: string): Promise<ResultadoPessoas
   // mais, para o histórico (1.4.30); campo trazido igual ao do banco não vira
   // linha de histórico (`registrarVarias` descarta alteração sem diferença).
   const alteradas: Parameters<typeof registrarVarias>[1] = [];
+  const rastro: unknown[][] = [];
   for (const patch of patches) {
     const params: unknown[] = [patch.id];
     const sets = patch.campos.map(([col, val]) => {
@@ -161,6 +178,27 @@ export async function aplicarPessoas(importId: string): Promise<ResultadoPessoas
     );
     if (!antes) continue;
     const { __nome: nomeAntes, ...valoresAntes } = antes;
+    // Rastro para o DESFAZER (1.4.30): o mesmo de `conexos_import_alteracoes`
+    // que a importação de atualização grava, lido por `desfazerAtualizacoes`.
+    // Até a 1.4.29 o desfazer não voltava estes campos: a pessoa ficava com o
+    // que a carga escreveu. Só o que mudou de fato entra.
+    for (const [coluna, valorNovo] of patch.campos) {
+      const anterior =
+        valoresAntes[coluna] instanceof Date
+          ? (valoresAntes[coluna] as Date).toISOString()
+          : (valoresAntes[coluna] ?? null);
+      if (JSON.stringify(anterior) === JSON.stringify(valorNovo ?? null)) continue;
+      rastro.push([
+        importId,
+        0,
+        "pessoa",
+        "pessoas",
+        patch.id,
+        coluna,
+        JSON.stringify(anterior),
+        JSON.stringify(valorNovo ?? null),
+      ]);
+    }
     alteradas.push({
       autor,
       cadastro: "pessoas",
@@ -174,6 +212,8 @@ export async function aplicarPessoas(importId: string): Promise<ResultadoPessoas
     if (alteradas.length >= 200) await registrarVarias(executorDireto, alteradas.splice(0));
   }
   await registrarVarias(executorDireto, alteradas);
+  for (let i = 0; i < rastro.length; i += 20_000)
+    await bulkInsertRows("conexos_import_alteracoes", COLS_RASTRO, rastro.slice(i, i + 20_000));
 
   await gravarMapa(importId, "pessoa", mapa);
   // Registra o que foi CRIADO (e não apenas resolvido). O mapa `pessoa` guarda

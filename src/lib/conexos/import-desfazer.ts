@@ -51,15 +51,40 @@ export interface ResultadoDesfazer {
   recalculados: number;
 }
 
-/** Tabelas de lookup que a carga pode ter criado, na chave `lookupNovo`. */
-const LOOKUPS = [
-  "funcoes",
-  "tipos_obra",
-  "orcamento",
-  "moedas",
-  "paises",
-  "indices_reajuste",
-] as const;
+/**
+ * Tabelas de lookup que a carga pode ter criado, na chave `lookupNovo`, com
+ * quem as usa (as FKs do banco). Tipos de solicitação, situações de pagamento
+ * e origens de despesa entraram na 1.4.30: a carga os criava desde sempre, e
+ * o desfazer os deixava para trás.
+ *
+ * Um lookup que a carga criou mas que outro registro passou a usar depois
+ * (outra carga, uma edição pela tela) FICA: apagá-lo esbarraria na FK e
+ * interromperia o desfazer no meio.
+ */
+const LOOKUPS: Record<string, Array<[tabela: string, coluna: string]>> = {
+  funcoes: [
+    ["conexos", "funcao_id"],
+    ["elenco_items", "funcao_id"],
+  ],
+  tipos_obra: [["produtos", "tipo_obra_id"]],
+  orcamento: [
+    ["conexos", "orcamento_id"],
+    ["licenciamentos", "orcamento_id"],
+    ["reexibicoes", "orcamento_id"],
+  ],
+  moedas: [["contratos", "moeda_id"]],
+  paises: [
+    ["conexos", "territorio_exibicao_id"],
+    ["contratos", "pais_origem_id"],
+  ],
+  indices_reajuste: [
+    ["conexos", "indice_reajuste_id"],
+    ["contratos", "indice_reajuste_id"],
+  ],
+  tipos_solicitacao: [["conexos", "tipo_solicitacao_id"]],
+  situacoes_pagamento: [["conexos", "situacao_pagamento_id"]],
+  origem_despesa: [["conexos", "origem_despesa_id"]],
+};
 
 /**
  * O rastro de uma carga sobrevive? Sem `conexos_import` não há mapa (a FK é
@@ -294,13 +319,21 @@ export async function desfazerImportacaoCompleta(
   const pessoas = pessoasApagadas.length;
 
   let lookups = 0;
-  for (const tabela of LOOKUPS) {
+  for (const [tabela, usos] of Object.entries(LOOKUPS)) {
+    const tabelaSql = identificadorSql(tabela);
+    const emUso = usos
+      .map(
+        ([filha, coluna]) =>
+          `exists (select 1 from ${identificadorSql(filha)} u where u.${identificadorSql(coluna)} = ${tabelaSql}.id)`,
+      )
+      .join(" or ");
     const apagados = await apagarDevolvendo(
-      identificadorSql(tabela),
+      tabelaSql,
       `id in (select chave from conexos_import_mapa
-               where import_id = @p0 and tipo = 'lookupNovo' and valor = '${tabela}')`,
+               where import_id = @p0 and tipo = 'lookupNovo' and valor = '${tabela}')
+         and not (${emUso})`,
     );
-    await historico(tabela, apagados);
+    await historico(tabela as CadastroHistorico, apagados);
     lookups += apagados.length;
   }
 
