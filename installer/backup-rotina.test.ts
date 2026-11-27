@@ -4,7 +4,13 @@
  */
 import { describe, expect, it } from "vitest";
 // @ts-expect-error — módulo .mjs do instalador, sem declaração de tipos.
-import { antigosDeAtualizacao, semPermissaoDeConferir, vencidos } from "./backup-rotina.mjs";
+import {
+  antigosDeAtualizacao,
+  listarComData,
+  semCompressao,
+  semPermissaoDeConferir,
+  vencidos,
+} from "./backup-rotina.mjs";
 
 const DIA = 24 * 3600 * 1000;
 const agora = Date.UTC(2026, 9, 15, 2, 0);
@@ -134,5 +140,53 @@ describe("semPermissaoDeConferir (1.2.2)", () => {
     expect(semPermissaoDeConferir(new Error("Operating system error 112 (disco cheio)."))).toBe(
       false,
     );
+  });
+});
+
+describe("SQL Server que não comprime backup (Express)", () => {
+  const recusa1844 = Object.assign(
+    new Error("BACKUP DATABASE WITH COMPRESSION is not supported on Express Edition (64-bit)."),
+    { number: 1844 },
+  );
+
+  it("reconhece o erro 1844 como erro principal", () => {
+    expect(semCompressao(recusa1844)).toBe(true);
+  });
+
+  it("reconhece o erro 1844 entre os anteriores ao 'terminating abnormally'", () => {
+    const erro = Object.assign(new Error("BACKUP DATABASE is terminating abnormally."), {
+      number: 3013,
+      precedingErrors: [recusa1844],
+    });
+    expect(semCompressao(erro)).toBe(true);
+  });
+
+  it("disco cheio ou falta de permissão não são falta de compressão", () => {
+    const erro = Object.assign(new Error("BACKUP DATABASE is terminating abnormally."), {
+      number: 3013,
+      precedingErrors: [
+        Object.assign(new Error("Operating system error 5(Access is denied.)."), { number: 3201 }),
+      ],
+    });
+    expect(semCompressao(erro)).toBe(false);
+  });
+});
+
+describe("listagem da pasta de backup para a retenção", () => {
+  it("o arquivo que não dá para consultar fica de fora, sem derrubar a rotina", () => {
+    const ignorados: string[] = [];
+    const fs = {
+      readdirSync: () => ["a.bak", "sumiu.bak", "b.bak"],
+      statSync: (caminho: string) => {
+        if (caminho.endsWith("sumiu.bak")) throw new Error("ENOENT: no such file or directory");
+        return { mtimeMs: caminho.endsWith("a.bak") ? 1 : 2 };
+      },
+    };
+    const arquivos = listarComData("C:\\backup", ignorados, fs);
+    expect(arquivos).toEqual([
+      { nome: "a.bak", modificado: 1 },
+      { nome: "b.bak", modificado: 2 },
+    ]);
+    expect(ignorados).toEqual(["sumiu.bak"]);
   });
 });

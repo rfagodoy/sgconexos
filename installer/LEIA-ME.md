@@ -83,11 +83,21 @@ removida), de `logs\` e `tmp\` (só Administradores, SYSTEM e o Serviço Local) 
 do `.env` (criado vazio, restringido e só então preenchido; leitura só para o
 Serviço Local), conferindo o código de saída de cada `icacls` → roda o
 `db-setup.mjs` **verificando o resultado** (o login de instalação vai num
-arquivo temporário restrito, nunca na linha de comando) → recria a regra de
-firewall → recria o serviço com a conta **Serviço Local**
-(`NT AUTHORITY\LocalService`, não mais Sistema Local) e o inicia, confirmando
-que ele entrou em execução. As permissões e a conta do serviço são reaplicadas
-em toda **atualização**.
+arquivo temporário restrito, nunca na linha de comando, e **nunca é gravado no
+`.env` quando o banco falha**: rodar o instalador de novo em "Atualizar" pede o
+login outra vez e termina a instalação) → recria a regra de firewall → cria o
+serviço com a conta **Serviço Local** (`NT AUTHORITY\LocalService`, não mais
+Sistema Local) e o inicia, confirmando que **o sistema responde** em
+`http://127.0.0.1:<porta>/health` (até 90 s; o estado "em execução" do Windows
+não basta, porque o NSSM reinicia o Node que cai). As permissões e a conta do
+serviço são reaplicadas em toda **atualização**.
+
+Desde a 1.4.33 as permissões valem para a **árvore inteira**: o dono de tudo
+passa a ser Administradores, a raiz, `logs\`, `tmp\` e os `.env` perdem
+qualquer permissão de conta fora das previstas, e o resto volta a só herdar da
+raiz. Nenhum arquivo é apagado. Atalhos de pasta (junções) dentro da instalação
+não são seguidos. O `.env` e o arquivo do login de instalação saem em **UTF-8
+sem BOM**, que é como o Node os lê.
 
 O `db-setup.mjs` cria o banco (se permitido), aplica o schema (`init.sql`), as
 migrations (registrando em `schema_migrations`) e os **cadastros básicos**
@@ -129,17 +139,29 @@ O que ele faz, em ordem:
    mais antiga avisa em vermelho e exige confirmação explícita — ver o porquê
    abaixo.
 2. **Para o serviço** e espera ele parar, senão o `node.exe` fica em uso.
-3. **Guarda a versão atual** em `.versao-anterior\` (só `dist`, `db` e os
-   `.mjs` — cerca de 50 MB; `node.exe` e `node_modules` não mudam).
+3. **Guarda a versão atual** em `.versao-anterior\`: `dist`, `db`, `iis`,
+   `proxy`, os `.mjs` e o `package.json` (cerca de 50 MB) e, **só quando forem
+   diferentes dos que vêm no pacote** (comparação por SHA-256), também o
+   `node.exe`, o `nssm.exe` e o `node_modules` (mais uns 250 MB). Se a cópia
+   falhar (disco cheio), pergunta se segue sem ela. Uma cópia completa que
+   ficou de uma atualização que não terminou **não é refeita por cima**.
 4. **Troca os arquivos.** O `.env` e a pasta `logs\` não são tocados: não estão
    no pacote copiado.
 5. **Faz backup do banco** — só se houver migration pendente, com
-   `BACKUP DATABASE ... WITH COMPRESSION`.
+   `BACKUP DATABASE ... WITH CHECKSUM, COMPRESSION` (sem `COMPRESSION` no SQL
+   Server Express, que não comprime).
 6. **Aplica as migrations pendentes** e repõe cadastros que faltarem.
 7. **Complementa o `.env`** com as chaves que a versão nova passou a exigir. As
-   que já existem nunca são alteradas.
-8. **Sobe o serviço.** Se não subir, oferece **voltar para a versão anterior**.
-9. Deu certo, apaga o `.versao-anterior\`.
+   que já existem nunca são alteradas (a não ser a codificação: o arquivo em
+   ANSI é regravado em UTF-8, e um `SG_PASTA_TEMP` com acento corrompido é
+   corrigido).
+8. **Sobe o serviço** e espera o sistema responder em `/health`. O serviço que
+   já é desta pasta **não é removido e recriado**: só reconfigurado
+   (`nssm set`). Se o **banco falhar**, se o serviço não puder ser criado ou se
+   o sistema não responder, oferece **voltar para a versão anterior** e mostra
+   o caminho do backup do banco.
+9. Deu certo, apaga o `.versao-anterior\`. Não deu, a cópia **fica** até uma
+   atualização terminar bem.
 
 ### Onde fica o backup do banco
 
@@ -165,7 +187,7 @@ não o banco.
 ### Atualização silenciosa (script, GPO)
 
 ```
-sgconexos-setup-1.0.2.exe /VERYSILENT
+sgconexos-setup-<versão>.exe /VERYSILENT /SUPPRESSMSGBOXES /LOG="C:\temp\sg.log"
 ```
 
 Só serve para **atualizar** — instalação nova precisa de servidor, banco, usuário
@@ -173,10 +195,23 @@ e senha, que não existem em lugar nenhum ainda. Aborta com código de saída �
 sem instalar nada, quando:
 
 - não há instalação anterior na máquina;
-- o `.env` não foi encontrado;
-- a versão instalada é igual ou mais nova que a do pacote.
+- o `.env` não foi encontrado, ou não tem `SQLSERVER_DATABASE` ou o login do banco;
+- a versão instalada é igual ou mais nova que a do pacote (a mesma versão é
+  aceita quando a atualização anterior não terminou e a cópia
+  `.versao-anterior\` ainda está lá).
 
-Use `/LOG="C:	emp\sg.log"` para registrar o motivo.
+Nenhuma mensagem do instalador trava o modo silencioso: o texto vai para o log
+e vale a resposta padrão (não segue sem backup do banco; não muda o modo de
+recuperação; **não** troca a senha de um login `<banco>_app` que já exista (o
+sistema continua com o login do `.env`, e o log diz como trocar depois); **volta à
+versão anterior** se a atualização falhar). Use `/SUPPRESSMSGBOXES` para as
+mensagens do próprio Inno Setup. Quando o setup chega ao fim mas o sistema não
+ficou no ar, o código de saída é **20** (o banco falhou) ou **21** (o serviço
+não pôde ser criado ou o sistema não respondeu). Nos dois casos, havendo a cópia
+em `.versao-anterior\`, os arquivos da versão anterior já foram devolvidos e o
+log diz como o sistema ficou.
+
+O `/LOG` registra o motivo de cada parada e o texto de cada mensagem.
 
 > Para trocar a pasta ou o disco, use **"Remover a instalação anterior e instalar
 > do zero"** — atualizar mantém a pasta de propósito, para não deixar duas cópias

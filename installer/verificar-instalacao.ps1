@@ -65,8 +65,20 @@ Checar "PowerShell aberto como administrador" $ehAdmin $(if (-not $ehAdmin) { "-
 # 5b. Seguranca (1.4.28): conta do servico, quem le o .env e os logs, login do banco.
 $conta = (Get-CimInstance Win32_Service -Filter "Name='SGConexos'" -ErrorAction SilentlyContinue).StartName
 Checar "Servico roda como Servico Local" ($conta -eq "NT AUTHORITY\LocalService") ("- conta: " + $conta)
+# Dono da pasta (1.4.33): o dono pode sempre reescrever as permissoes, entao
+# tem de ser o grupo Administradores (ou SYSTEM) - o instalador troca o dono
+# da pasta inteira a cada instalacao e atualizacao.
+try {
+  $dono = (Get-Acl $Dir -ErrorAction Stop).GetOwner([Security.Principal.SecurityIdentifier]).Value
+  Checar "Dono da pasta do sistema e Administradores" (@("S-1-5-32-544", "S-1-5-18") -contains $dono) ("- " + $dono)
+} catch {
+  Checar "Dono da pasta do sistema e Administradores" $false "- nao foi possivel ler o dono (rode como administrador)"
+}
 $amplas = @("S-1-1-0", "S-1-5-11", "S-1-5-32-545")   # Todos, Usuarios autenticados, Usuarios
-foreach ($alvo in @((Join-Path $Dir ".env"), (Join-Path $Dir "logs"))) {
+# O .env, os logs e as copias do .env que o "instalar do zero" guarda.
+$alvos = @((Join-Path $Dir ".env"), (Join-Path $Dir "logs"))
+$alvos += @(Get-ChildItem $Dir -Filter ".env.anterior-*" -Force -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+foreach ($alvo in $alvos) {
   if (-not (Test-Path $alvo)) { continue }
   $nomeAlvo = Split-Path -Leaf $alvo
   # Sem conseguir LER as permissoes nao da para afirmar nada: e falha, nao OK.
@@ -85,7 +97,7 @@ $usuarioDb = ""
 $envArq = Join-Path $Dir ".env"
 if (Test-Path $envArq) {
   try {
-    foreach ($l in (Get-Content $envArq -ErrorAction Stop)) { if ($l -match '^\s*SQLSERVER_USER\s*=\s*(\S+)') { $usuarioDb = $Matches[1] } }
+    foreach ($l in (Get-Content $envArq -Encoding UTF8 -ErrorAction Stop)) { if ($l -match '^\s*SQLSERVER_USER\s*=\s*(\S+)') { $usuarioDb = $Matches[1] } }
     if ($usuarioDb) { Checar "Login do banco nao e o 'sa'" ($usuarioDb -ine "sa") ("- " + $usuarioDb) }
     else { Checar "Login do banco nao e o 'sa'" $false "- SQLSERVER_USER ausente no .env" }
   } catch {

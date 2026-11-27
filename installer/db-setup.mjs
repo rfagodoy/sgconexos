@@ -32,8 +32,20 @@
  *                         no assistente). Prevalece sobre o .env. A senha nunca
  *                         passa por linha de comando nem por variável de ambiente.
  *   SG_LOGIN_APP          nome do login dedicado a criar (ex.: sgconexos_app).
+ *   SG_LOGIN_EXISTENTE    (1.4.33) o que fazer quando o login dedicado JÁ EXISTE
+ *                         no SQL Server e não é o próprio login informado:
+ *                           perguntar  para com o código 6, ANTES de alterar
+ *                                      qualquer coisa, e o instalador pergunta
+ *                                      se pode trocar a senha dele;
+ *                           manter     (só na atualização) não toca no login: o
+ *                                      sistema continua com o login do .env;
+ *                           outro      (kit manual, ou "Sim" na pergunta) troca
+ *                                      a senha, como até a 1.4.32, e avisa.
  * Sai com código 5 quando o banco ficou pronto mas o login dedicado não pôde
  * ser criado (o instalador avisa; ver `loginDedicado`).
+ *
+ * Linhas CHAVE=VALOR na saída são para o instalador ler: SYSADMIN=1 e
+ * BACKUP_ARQUIVO=<caminho do backup feito antes das migrations>.
  */
 import { readFileSync, readdirSync, existsSync, appendFileSync, writeFileSync } from "node:fs";
 import { randomBytes, randomInt } from "node:crypto";
@@ -60,6 +72,64 @@ function carregarEnv() {
       if (!(chave in process.env)) process.env[chave] = valor;
     }
     break;
+  }
+}
+
+/**
+ * O `.env` da instalação em UTF-8 (1.4.33).
+ *
+ * O sistema (start-server.mjs) e este script leem o `.env` como UTF-8. Até a
+ * 1.4.32 o instalador gravava em ANSI, e um `.env` do kit manual salvo pelo
+ * Bloco de Notas antigo também sai em ANSI: toda letra acentuada chegava
+ * trocada ao sistema, e o `gravarCredenciaisNoEnv`, ao regravar o arquivo,
+ * tornava a troca definitiva.
+ *
+ * Aqui o arquivo é conferido linha a linha, nos BYTES: a linha que é UTF-8
+ * válido fica como está; a que não é foi escrita em ANSI (Windows-1252, o do
+ * Windows em português) e é convertida. Havendo o que mudar (ou um BOM no
+ * começo, que o sistema leria como parte da primeira chave), o arquivo é
+ * regravado no MESMO lugar, o que mantém as permissões. Só quando o `.env`
+ * está ao lado deste script, que é o arranjo da instalação.
+ *
+ * Devolve true quando regravou. Falhar aqui não interrompe nada.
+ */
+function normalizarEnvUtf8(arquivoEnv = join(aqui, ".env")) {
+  try {
+    if (!existsSync(arquivoEnv)) return false;
+    const bruto = readFileSync(arquivoEnv);
+    let mudou = false;
+    let inicio = 0;
+    if (bruto.length >= 3 && bruto[0] === 0xef && bruto[1] === 0xbb && bruto[2] === 0xbf) {
+      inicio = 3;
+      mudou = true;
+    }
+    const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    let ansi;
+    try {
+      ansi = new TextDecoder("windows-1252");
+    } catch {
+      ansi = new TextDecoder("latin1");
+    }
+    let texto = "";
+    let comeco = inicio;
+    for (let i = inicio; i <= bruto.length; i++) {
+      if (i < bruto.length && bruto[i] !== 0x0a) continue;
+      // A linha vai com a quebra dela (CRLF ou LF), para o arquivo sair igual.
+      const linha = bruto.subarray(comeco, Math.min(i + 1, bruto.length));
+      comeco = i + 1;
+      try {
+        texto += utf8.decode(linha);
+      } catch {
+        texto += ansi.decode(linha);
+        mudou = true;
+      }
+    }
+    if (!mudou) return false;
+    writeFileSync(arquivoEnv, texto, "utf8");
+    return true;
+  } catch (erro) {
+    console.log(`· não foi possível conferir a codificação do .env (${erro?.message || erro})`);
+    return false;
   }
 }
 
@@ -170,14 +240,70 @@ function conexao(database) {
   };
 }
 
+/** `]` dentro de um nome entre colchetes do T-SQL é escrito `]]`. */
+const entreColchetes = (nome) => `[${String(nome).replace(/]/g, "]]")}]`;
+
+/**
+ * A causa de verdade de um erro do SQL Server. O BACKUP termina com "BACKUP
+ * DATABASE is terminating abnormally", e o motivo (pasta que não existe, sem
+ * permissão, disco cheio, edição que não comprime) vem nas mensagens
+ * ANTERIORES, que o driver guarda em `precedingErrors`.
+ */
+function motivoDoErro(erro) {
+  const antes = (erro?.precedingErrors ?? []).map((anterior) => anterior.message);
+  return [...antes, erro?.message ?? String(erro)].join(" ");
+}
+
+/**
+ * O backup foi recusado porque esta edição não comprime? É o erro 1844
+ * ("BACKUP DATABASE WITH COMPRESSION is not supported on Express Edition"),
+ * que pode vir como o erro principal ou entre os anteriores.
+ */
+function semCompressao(erro) {
+  return [erro, ...(erro?.precedingErrors ?? [])].some(
+    (erroDoDriver) =>
+      erroDoDriver?.number === 1844 || /compression/i.test(String(erroDoDriver?.message)),
+  );
+}
+
 async function main() {
   const modoSetup = carregarCredenciaisDeSetup();
+  if (normalizarEnvUtf8()) console.log("✓ .env regravado em UTF-8 (tinha linhas em ANSI, ou BOM)");
   carregarEnv();
   if (garantirChaveDosSegredos() === "gerada")
     console.log("✓ chave dos segredos gerada no .env (SG_CHAVE_SEGREDOS)");
   const dbName = process.env.SQLSERVER_DATABASE;
   if (!dbName) throw new Error("SQLSERVER_DATABASE não definida (verifique o .env).");
   const dir = localBanco();
+
+  // 0. O login dedicado JÁ EXISTE no SQL Server? (1.4.33) Conferido na
+  //    primeira conexão que abrir, ANTES de qualquer alteração: usá-lo exige
+  //    trocar a senha dele, e outro servidor de aplicação que use o mesmo login
+  //    perde a conexão com o banco. Até a 1.4.32 a senha era trocada sem aviso.
+  //    Ver SG_LOGIN_EXISTENTE no cabeçalho.
+  const loginApp = (process.env.SG_LOGIN_APP || "").trim();
+  const decisaoLogin = (process.env.SG_LOGIN_EXISTENTE || "").trim().toLowerCase();
+  let loginConferido = false;
+  let manterLoginExistente = false;
+  const conferirLoginExistente = async (conexaoAberta) => {
+    if (loginConferido || !loginApp) return;
+    loginConferido = true;
+    if (!(await loginJaExiste(conexaoAberta, loginApp))) return;
+    // "manter" só serve à atualização: na instalação o sistema ficaria sem login.
+    if (decisaoLogin === "perguntar" || (decisaoLogin === "manter" && modoSetup)) {
+      console.warn("");
+      console.warn("=== PERGUNTA: LOGIN JA EXISTE ===");
+      console.warn(
+        `O login "${loginApp}" já existe neste SQL Server. Para o sistema usá-lo, a senha dele ` +
+          "precisa ser trocada, e outro servidor de aplicação que use o mesmo login perde a " +
+          "conexão com o banco. Nada foi alterado.",
+      );
+      console.warn("=== fim ===");
+      await conexaoAberta.close();
+      process.exit(6);
+    }
+    manterLoginExistente = decisaoLogin === "manter";
+  };
 
   // 1. Cria o banco se não existir (conectando no master).
   if (process.env.SQLSERVER_CRIAR_BANCO === "false") {
@@ -186,12 +312,18 @@ async function main() {
     );
   } else {
     const master = await new sql.ConnectionPool(conexao("master")).connect();
-    await master.request().query(`if db_id('${dbName}') is null create database [${dbName}]`);
+    await conferirLoginExistente(master);
+    // O nome vai como PARÂMETRO para o db_id e com `]` dobrado para o comando.
+    await master
+      .request()
+      .input("db", sql.NVarChar, dbName)
+      .query(`if db_id(@db) is null create database ${entreColchetes(dbName)}`);
     await master.close();
     console.log(`✓ banco "${dbName}" pronto`);
   }
 
   const pool = await new sql.ConnectionPool(conexao(dbName)).connect();
+  await conferirLoginExistente(pool);
 
   // 1b. Log de transações (1.4.1) — ANTES de qualquer gravação: com o log
   //     cheio, nem o init.sql nem as migrations conseguem gravar. Ver
@@ -256,23 +388,46 @@ async function main() {
       const resultado = await pool
         .request()
         .query(`select cast(serverproperty('InstanceDefaultBackupPath') as nvarchar(4000)) as p`);
-      const destino = (resultado.recordset[0].p || "") + arquivo;
+      // O SQL Server devolve a pasta COM ou SEM a barra no fim, conforme a
+      // instalacao. Sem a barra, juntar direto dava "...\MSSQL\Backupsgconexos_
+      // antes_de_...bak": um arquivo FORA da pasta de backup, que a limpeza do
+      // backup-rotina.mjs nunca encontra (1.4.33; mesmo cuidado de la).
+      let pasta = resultado.recordset[0].p || "";
+      const sep = pasta.includes("/") ? "/" : "\\";
+      if (pasta && !pasta.endsWith(sep)) pasta += sep;
+      const destino = pasta + arquivo;
+      const alvo = destino.replace(/'/g, "''");
+      const rotulo = `SGConexos antes da versao ${versao}`.replace(/'/g, "''");
+      // CHECKSUM: o SQL Server confere cada pagina ao gravar, e o arquivo pode
+      // ser conferido depois (RESTORE VERIFYONLY ... WITH CHECKSUM).
+      const comando = (comprimir) =>
+        `backup database ${entreColchetes(dbName)} to disk = N'${alvo}' ` +
+        `with init, checksum${comprimir ? ", compression" : ""}, name = N'${rotulo}'`;
 
       console.log(`· gerando backup: ${destino}`);
-      await pool
-        .request()
-        .query(
-          `backup database [${dbName}] to disk = N'${destino.replace(/'/g, "''")}' ` +
-            `with init, compression, name = N'SGConexos antes da versao ${versao}'`,
+      try {
+        await pool.request().query(comando(true));
+      } catch (erro) {
+        // SQL Server Express nao comprime backup (erro 1844). Ate a 1.4.32 isso
+        // caia em "nao foi possivel gerar o backup" em TODA atualizacao com
+        // mudanca no banco; agora repete sem compressao, como o backup diario.
+        if (!semCompressao(erro)) throw erro;
+        console.log(
+          "· este SQL Server nao comprime backup (edicao Express): repetindo sem compressao",
         );
-      console.log(`✓ backup gerado em ${destino}`);
+        await pool.request().query(comando(false));
+      }
+      console.log("✓ backup gerado, com CHECKSUM. O arquivo fica no SERVIDOR do SQL Server, em:");
+      console.log(`  ${destino}`);
+      // Para o instalador: e o caminho que ele mostra se a atualizacao falhar.
+      console.log(`BACKUP_ARQUIVO=${destino}`);
     } catch (erro) {
       console.error("");
       console.error("=== NAO FOI POSSIVEL GERAR O BACKUP ===");
       console.error(
         `As ${pendentes.length} atualizacao(oes) pendente(s) do banco NAO foram aplicadas.`,
       );
-      console.error(`Motivo: ${erro?.message || erro}`);
+      console.error(`Motivo: ${motivoDoErro(erro)}`);
       console.error("");
       console.error(
         `Causas comuns: o login "${process.env.SQLSERVER_USER}" nao tem a permissao ` +
@@ -317,6 +472,9 @@ async function main() {
         desconhecidas.join(", "),
     );
     console.log("Instale a versao do sistema que corresponde ao banco.");
+    // Fecha o bloco: o instalador mostra na tela o que esta entre o marcador e
+    // o proximo "===" (1.4.33; antes este aviso so ia para o registro).
+    console.log("=== fim ===");
     console.log("");
   }
 
@@ -398,10 +556,25 @@ async function main() {
 
   // 6. Login com que o SISTEMA vai rodar (1.4.28).
   let codigo = 0;
-  const loginApp = (process.env.SG_LOGIN_APP || "").trim();
-  if (loginApp) {
+  if (loginApp && !manterLoginExistente) {
     codigo = await loginDedicado(pool, dbName, loginApp, modoSetup);
   } else {
+    if (manterLoginExistente) {
+      // O instalador mostra (ou, no modo silencioso, registra) este bloco.
+      console.warn("");
+      console.warn("=== AVISO: LOGIN EXISTENTE MANTIDO ===");
+      console.warn(
+        `O login "${loginApp}" já existe neste SQL Server e foi MANTIDO como está: a senha dele ` +
+          `NÃO foi trocada, e o sistema continua com o login "${process.env.SQLSERVER_USER}" do .env.`,
+      );
+      console.warn(
+        `Para passar o sistema para o login "${loginApp}" depois: execute o instalador pelo ` +
+          "assistente (sem /SILENT), que pergunta antes de trocar a senha dele; ou, sem trocar a " +
+          `senha, grave no .env SQLSERVER_USER=${loginApp} e a senha atual dele em ` +
+          "SQLSERVER_PASSWORD, e reinicie o serviço.",
+      );
+      console.warn("=== fim ===");
+    }
     if (modoSetup)
       gravarCredenciaisNoEnv(process.env.SQLSERVER_USER, process.env.SQLSERVER_PASSWORD);
     await avisarSeSysadmin(pool);
@@ -473,6 +646,25 @@ async function ehSysadmin(pool) {
       .request()
       .query(`select cast(isnull(is_srvrolemember('sysadmin'), 0) as int) as sa`);
     return resultado.recordset[0].sa === 1;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * O login dedicado já existe no SQL Server, como login SQL, e não é o próprio
+ * login com que este script está conectado? Sem permissão para enxergar os
+ * outros logins a resposta é "não" — e aí ele também não poderia ser alterado.
+ */
+async function loginJaExiste(conexaoAberta, login) {
+  const usuario = process.env.SQLSERVER_USER || "";
+  if (usuario.toLowerCase() === login.toLowerCase()) return false;
+  try {
+    const resultado = await conexaoAberta
+      .request()
+      .input("l", sql.NVarChar, login)
+      .query(`select type from sys.server_principals where name = @l`);
+    return resultado.recordset[0]?.type === "S";
   } catch {
     return false;
   }
@@ -567,7 +759,13 @@ async function loginDedicado(pool, dbName, login, modoSetup) {
                     N', check_policy = on, check_expiration = off; alter login ' + quotename(@l) + N' enable';
          exec sp_executesql @s;`,
       );
-    console.log(`✓ login "${login}" ${existente ? "reaproveitado (senha nova)" : "criado"}`);
+    console.log(
+      existente
+        ? `✓ login "${login}" já existia: a SENHA dele foi TROCADA por uma nova. Outro servidor ` +
+            "de aplicação que usava este login perdeu a conexão com o banco e precisa ser reinstalado " +
+            "ou ter o .env corrigido."
+        : `✓ login "${login}" criado`,
+    );
 
     // Usuário no banco, ligado ao login, com db_owner. Cobre o usuário órfão
     // (banco restaurado de outro servidor, Anexo E do manual) e o caso de o

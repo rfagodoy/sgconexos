@@ -22,6 +22,20 @@
 #define AppPublisher "Record"
 #define ServiceName "SGConexos"
 
+; Impressao digital (SHA-256) dos binarios do pacote, calculada ao compilar. Na
+; atualizacao, a copia de volta (.versao-anterior) so guarda o node.exe, o
+; nssm.exe e o node_modules quando os INSTALADOS forem diferentes destes: sao
+; ~250 MB que mudam raramente (ver GuardarVersaoAnterior). O node_modules e
+; comparado pelo indice que o npm grava nele (.package-lock.json).
+#define HashNode GetSHA256OfFile(AddBackslash(SourcePath) + "payload\node.exe")
+#define HashNssm GetSHA256OfFile(AddBackslash(SourcePath) + "payload\nssm.exe")
+#if FileExists(AddBackslash(SourcePath) + "payload\node_modules\.package-lock.json")
+  #define HashModulos GetSHA256OfFile(AddBackslash(SourcePath) + "payload\node_modules\.package-lock.json")
+#else
+  ; Sem o indice nao ha como comparar: o node_modules e sempre guardado.
+  #define HashModulos ""
+#endif
+
 [Setup]
 AppId={{7C2E9A10-9C3B-4E2A-8B1D-5A2F0C4E9B10}
 AppName={#AppNomeLongo}
@@ -126,12 +140,25 @@ const
   SID_SERVICO = '*S-1-5-19';      { NT AUTHORITY\LocalService: a conta do serviço }
   SID_USUARIOS = '*S-1-5-32-545';
   CONTA_SERVICO = 'NT AUTHORITY\LocalService';
+  { Cópia da versão anterior, para a volta (ver GuardarVersaoAnterior). O
+    arquivo-marca é gravado por último: sem ele, a cópia não terminou. }
+  PASTA_ROLLBACK = '.versao-anterior';
+  MARCA_ROLLBACK = 'copia-completa.txt';
+  { Quanto esperar o sistema responder em /health depois de iniciar o serviço. }
+  ESPERA_SAUDE_MS = 90000;
+  { Códigos de saída do setup quando ele termina, mas o sistema não ficou no ar
+    (GetCustomSetupExitCode): é o que um script de atualização consegue checar. }
+  SAIDA_BANCO_FALHOU   = 20;
+  SAIDA_SERVICO_FALHOU = 21;
 
 { GetDriveType do Windows: é o que distingue disco local de unidade mapeada.
   Instalar em unidade de rede compila e copia, mas o serviço nunca sobe — ele
   roda como Serviço Local, que não enxerga mapeamento de usuário. }
 function GetDriveTypeW(lpRootPathName: String): Cardinal;
   external 'GetDriveTypeW@kernel32.dll stdcall';
+
+function GetTickCount(): Cardinal;
+  external 'GetTickCount@kernel32.dll stdcall';
 
 var
   { --- instalação anterior detectada --- }
@@ -149,14 +176,22 @@ var
     tenha feito à mão (SMTP, HEAP_MB, porta). }
   EnvAnterior: TArrayOfString;
   EnvLido: Boolean;
-  { Caminho do backup .bak feito antes das migrations; '' quando não houve. }
+  { Caminho do backup .bak feito antes das migrations; '' quando não houve. O
+    db-setup informa no log (linha BACKUP_ARQUIVO=) e as mensagens de falha o
+    mostram: é o arquivo a restaurar se a versão anterior não servir mais. }
   BackupFeito: String;
   { Pasta com a cópia dos arquivos da versão anterior, para desfazer a troca se
-    o serviço não subir. '' quando não houve. }
+    o banco falhar ou o serviço não subir. '' quando não houve. }
   RollbackPasta: String;
+  { Versão dos arquivos guardados em RollbackPasta: a que a volta devolve. }
+  RollbackVersao: String;
+  { Quem instala aceitou voltar à versão anterior nesta execução. }
+  VoltouVersao: Boolean;
+  { Por que o sistema não foi dado como "no ar" (SubirServico), para a mensagem. }
+  MotivoSaude: String;
+  { Cópia restrita do .env anterior, feita ao "instalar do zero". }
+  EnvAnteriorCopia: String;
   ModoSilencioso: Boolean;
-  { Descartavel: Exec exige um var para o codigo de saida. }
-  CodigoIgnorado: Integer;
 
   { --- páginas --- }
   PagAnterior: TWizardPage;
@@ -198,6 +233,11 @@ var
   ChkIgnorarTeste: TNewCheckBox;
   TesteOk: Boolean;
   TesteAssinatura: String;
+  { O que o teste de conexão concluiu sobre o login do sistema: 0 = não se
+    sabe (teste não feito); 1 = o login informado já é o dedicado; 2 = o
+    instalador vai criar o dedicado; 3 = não pode criar logins, o sistema vai
+    rodar com o próprio login informado (e aí ele FICA no .env). }
+  TesteLogin: Integer;
 
   PagApp: TWizardPage;
   EdPortaApp: TNewEdit;
@@ -212,6 +252,178 @@ var
 { ========================================================================== }
 {  Utilidades                                                                 }
 { ========================================================================== }
+
+{ Caixa de mensagem que nunca trava o modo silencioso (/SILENT, /VERYSILENT):
+  ali nao ha ninguem para responder. O texto vai para o log do setup (/LOG) e
+  vale a resposta `Padrao`. Fora do modo silencioso e um MsgBox comum.
+  Toda mensagem do instalador passa por aqui. }
+function Caixa(const Txt: String; Tipo: TMsgBoxType; Botoes, Padrao: Integer): Integer;
+begin
+  if ModoSilencioso then begin
+    Log('Mensagem (modo silencioso, resposta padrao ' + IntToStr(Padrao) + '): ' + Txt);
+    Result := Padrao;
+  end else
+    Result := MsgBox(Txt, Tipo, Botoes);
+end;
+
+{ --------------------------------------------------------------------------
+  Texto em UTF-8.
+
+  O Node lê o `.env` como UTF-8 (start-server.mjs, db-setup.mjs), e o
+  SaveStringToFile do Inno grava em ANSI: até a 1.4.32, uma pasta de instalação
+  com acento saía errada em SG_PASTA_TEMP e uma senha com acento não chegava
+  inteira ao db-setup. Agora tudo o que o instalador grava para o Node ler sai
+  em UTF-8 sem BOM, e a leitura aceita os dois: a linha que é UTF-8 válido é
+  lida como UTF-8; a que não é (arquivo antigo, em ANSI), como ANSI.
+  -------------------------------------------------------------------------- }
+function GravarTextoUtf8(const Arq, Texto: String): Boolean;
+begin
+  Result := SaveStringToFile(Arq, Utf8Encode(Texto), False);
+end;
+
+{ Os bytes Ini..Fim de `Bruto` como texto. `Fora` passa a True quando a linha
+  não era UTF-8 válido (foi lida como ANSI). }
+function LinhaDeBytes(const Bruto: AnsiString; Ini, Fim: Integer; var Fora: Boolean): String;
+var
+  Parte: AnsiString;
+  U: String;
+begin
+  if (Fim >= Ini) and (Ord(Bruto[Fim]) = 13) then Fim := Fim - 1;
+  Parte := Copy(Bruto, Ini, Fim - Ini + 1);
+  U := UTF8Decode(Parte);
+  if Utf8Encode(U) = Parte then
+    Result := U
+  else begin
+    Result := Parte;
+    Fora := True;
+  end;
+end;
+
+{ Lê um arquivo de texto linha a linha (CRLF ou LF). `ForaDoPadrao` volta True
+  quando o arquivo tinha BOM ou alguma linha que não era UTF-8: regravá-lo com
+  GravarTextoUtf8 o deixa como o Node espera. }
+function LerLinhasTextoEx(const Arq: String; var Linhas: TArrayOfString;
+  var ForaDoPadrao: Boolean): Boolean;
+var
+  Bruto: AnsiString;
+  Total, Comeco, Ini, i, n, Quantas: Integer;
+begin
+  SetArrayLength(Linhas, 0);
+  ForaDoPadrao := False;
+  Result := LoadStringFromFile(Arq, Bruto);
+  if not Result then exit;
+  Total := Length(Bruto);
+  Comeco := 1;
+  if Total >= 3 then
+    if (Ord(Bruto[1]) = $EF) and (Ord(Bruto[2]) = $BB) and (Ord(Bruto[3]) = $BF) then begin
+      Comeco := 4;
+      ForaDoPadrao := True;
+    end;
+  { Uma linha por LF, mais o resto sem LF no fim, se houver. }
+  Quantas := 0;
+  for i := Comeco to Total do
+    if Ord(Bruto[i]) = 10 then Quantas := Quantas + 1;
+  if Total >= Comeco then
+    if Ord(Bruto[Total]) <> 10 then Quantas := Quantas + 1;
+  SetArrayLength(Linhas, Quantas);
+  n := 0;
+  Ini := Comeco;
+  for i := Comeco to Total do
+    if Ord(Bruto[i]) = 10 then begin
+      Linhas[n] := LinhaDeBytes(Bruto, Ini, i - 1, ForaDoPadrao);
+      n := n + 1;
+      Ini := i + 1;
+    end;
+  if Ini <= Total then
+    Linhas[n] := LinhaDeBytes(Bruto, Ini, Total, ForaDoPadrao);
+end;
+
+function LerLinhasTexto(const Arq: String; var Linhas: TArrayOfString): Boolean;
+var
+  Fora: Boolean;
+begin
+  Result := LerLinhasTextoEx(Arq, Linhas, Fora);
+end;
+
+{ Valor de uma chave em linhas CHAVE=VALOR (o formato do `.env`); '' se não
+  existir. Vale a PRIMEIRA ocorrência, como nos .mjs. `Achou` diz se a chave
+  está lá, mesmo vazia. }
+function ValorEmLinhas(const Linhas: TArrayOfString; const Chave: String; var Achou: Boolean): String;
+var
+  i, p: Integer;
+  L: String;
+begin
+  Result := '';
+  Achou := False;
+  for i := 0 to GetArrayLength(Linhas) - 1 do begin
+    L := Trim(Linhas[i]);
+    if (L = '') or (Copy(L, 1, 1) = '#') then continue;
+    p := Pos('=', L);
+    if p = 0 then continue;
+    if CompareText(Trim(Copy(L, 1, p - 1)), Chave) = 0 then begin
+      Achou := True;
+      Result := Trim(Copy(L, p + 1, MaxInt));
+      { Mesma leitura dos .mjs: aspas em volta do valor não fazem parte dele. }
+      if (Length(Result) >= 2) and (Copy(Result, 1, 1) = '"') and
+         (Copy(Result, Length(Result), 1) = '"') then
+        Result := Copy(Result, 2, Length(Result) - 2);
+      exit;
+    end;
+  end;
+end;
+
+{ --------------------------------------------------------------------------
+  Validação do que é digitado no assistente.
+
+  Os valores vão para comandos T-SQL (nome do banco, do login), para a linha
+  de comando do cmd e do PowerShell e para o `.env`. Uma aspa, um "%" ou um
+  ";" no meio quebra o comando longe daqui, com uma mensagem que não aponta a
+  causa. Quem digita é administrador: é quebra, não invasão — mas recusar na
+  tela, dizendo o que não pode, poupa a instalação pela metade.
+  -------------------------------------------------------------------------- }
+
+{ Só letras sem acento, números e os caracteres de `Extras`? }
+function SoTem(const S, Extras: String): Boolean;
+var
+  i: Integer;
+  c: Char;
+begin
+  Result := (S <> '');
+  for i := 1 to Length(S) do begin
+    c := S[i];
+    if not (((c >= 'A') and (c <= 'Z')) or ((c >= 'a') and (c <= 'z')) or
+            ((c >= '0') and (c <= '9')) or (Pos(c, Extras) > 0)) then begin
+      Result := False;
+      exit;
+    end;
+  end;
+end;
+
+{ Tem caractere de controle ou algum dos `Proibidos`? }
+function TemProibido(const S, Proibidos: String): Boolean;
+var
+  i: Integer;
+begin
+  Result := False;
+  for i := 1 to Length(S) do
+    if (Ord(S[i]) < 32) or (Pos(S[i], Proibidos) > 0) then begin
+      Result := True;
+      exit;
+    end;
+end;
+
+{ Porta TCP: só dígitos, de 1 a 65535. (StrToIntDef sozinho aceitaria "$1F"
+  e "+80", que depois iriam assim para o .env e para o netsh.) }
+function PortaValida(const S: String): Boolean;
+var
+  n: Integer;
+begin
+  Result := False;
+  if (Length(S) < 1) or (Length(S) > 5) or (not SoTem(S, '')) then exit;
+  if TemProibido(S, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz') then exit;
+  n := StrToIntDef(S, 0);
+  Result := (n >= 1) and (n <= 65535);
+end;
 
 { Pasta padrao da instalacao. Numa atualizacao (inclusive silenciosa) e a pasta
   ja existente; numa instalacao nova, "Arquivos de Programas". }
@@ -282,48 +494,30 @@ begin
   EnvLido := False;
   SetArrayLength(EnvAnterior, 0);
   if AntPasta = '' then exit;
-  EnvLido := LoadStringsFromFile(AddBackslash(AntPasta) + '.env', EnvAnterior);
+  EnvLido := LerLinhasTexto(AddBackslash(AntPasta) + '.env', EnvAnterior);
 end;
 
 { Valor de uma chave do `.env` lido, ou '' se não existir. }
 function EnvValor(const Chave: String): String;
 var
-  i, p: Integer;
-  L: String;
+  Achou: Boolean;
 begin
-  Result := '';
-  for i := 0 to GetArrayLength(EnvAnterior) - 1 do begin
-    L := Trim(EnvAnterior[i]);
-    if (L = '') or (Copy(L, 1, 1) = '#') then continue;
-    p := Pos('=', L);
-    if p = 0 then continue;
-    if CompareText(Trim(Copy(L, 1, p - 1)), Chave) = 0 then begin
-      Result := Trim(Copy(L, p + 1, MaxInt));
-      { Mesma leitura dos .mjs: aspas em volta do valor não fazem parte dele. }
-      if (Length(Result) >= 2) and (Copy(Result, 1, 1) = '"') and
-         (Copy(Result, Length(Result), 1) = '"') then
-        Result := Copy(Result, 2, Length(Result) - 2);
-      exit;
-    end;
-  end;
+  Result := ValorEmLinhas(EnvAnterior, Chave, Achou);
 end;
 
 function EnvTemChave(const Chave: String): Boolean;
-var
-  i, p: Integer;
-  L: String;
 begin
-  Result := False;
-  for i := 0 to GetArrayLength(EnvAnterior) - 1 do begin
-    L := Trim(EnvAnterior[i]);
-    if (L = '') or (Copy(L, 1, 1) = '#') then continue;
-    p := Pos('=', L);
-    if p = 0 then continue;
-    if CompareText(Trim(Copy(L, 1, p - 1)), Chave) = 0 then begin
-      Result := True;
-      exit;
-    end;
-  end;
+  ValorEmLinhas(EnvAnterior, Chave, Result);
+end;
+
+{ O `.env` encontrado não tem o login do banco: é a instalação que parou na
+  configuração do banco (o login de instalação nunca é gravado antes de o
+  banco ficar pronto). "Atualizar" termina essa instalação: o assistente pede
+  o login de instalação de novo, só essa tela. }
+function FaltaLoginNoEnv(): Boolean;
+begin
+  Result := EhAtualizar and EnvLido and
+            ((EnvValor('SQLSERVER_USER') = '') or (EnvValor('SQLSERVER_PASSWORD') = ''));
 end;
 
 { Chaves que a atualizacao acrescenta ao .env quando faltarem.
@@ -476,22 +670,12 @@ end;
 function LerEnv(const Arquivo, Chave: String): String;
 var
   Linhas: TArrayOfString;
-  i: Integer;
-  s: String;
+  Achou: Boolean;
 begin
   Result := '';
   if not FileExists(Arquivo) then exit;
-  if not LoadStringsFromFile(Arquivo, Linhas) then exit;
-  for i := 0 to GetArrayLength(Linhas) - 1 do begin
-    s := Trim(Linhas[i]);
-    if (s = '') or (Copy(s, 1, 1) = '#') then continue;
-    if Pos(Uppercase(Chave) + '=', Uppercase(s)) = 1 then begin
-      Result := Trim(Copy(s, Length(Chave) + 2, MaxInt));
-      if (Length(Result) >= 2) and (Copy(Result, 1, 1) = '"') then
-        Result := Copy(Result, 2, Length(Result) - 2);
-      exit;
-    end;
-  end;
+  if not LerLinhasTexto(Arquivo, Linhas) then exit;
+  Result := ValorEmLinhas(Linhas, Chave, Achou);
 end;
 
 function ServicoExiste(const Nome: String): Boolean;
@@ -499,32 +683,233 @@ begin
   Result := RegKeyExists(HKEY_LOCAL_MACHINE, 'SYSTEM\CurrentControlSet\Services\' + Nome);
 end;
 
-function ServicoRodando(const Nome: String): Boolean;
+{ O serviço está neste estado? `Estado` é a palavra que o `sc query` mostra, e
+  que não é traduzida: RUNNING, STOPPED, STOP_PENDING... }
+function ServicoNoEstado(const Nome, Estado: String): Boolean;
 var
   Code: Integer;
 begin
   Result := False;
   if not ServicoExiste(Nome) then exit;
-  { findstr devolve 0 quando acha RUNNING na saída do sc query. }
-  if Exec(ExpandConstant('{cmd}'), '/c sc query "' + Nome + '" | findstr /i "RUNNING" >nul',
+  { findstr devolve 0 quando acha a palavra na saída do sc query. }
+  if Exec(ExpandConstant('{cmd}'), '/c sc query "' + Nome + '" | findstr /i "' + Estado + '" >nul',
           '', SW_HIDE, ewWaitUntilTerminated, Code) then
     Result := (Code = 0);
 end;
 
-{ Para o serviço e ESPERA ele realmente parar. Sem isso o node.exe continua
-  em uso e a cópia dos arquivos falha no meio da instalação. }
+function ServicoRodando(const Nome: String): Boolean;
+begin
+  Result := ServicoNoEstado(Nome, 'RUNNING');
+end;
+
+{ A chave do serviço ainda está no registro, mas o Windows já não o conhece
+  (1060): foi removido e a chave só espera alguém fechar o console de Serviços. }
+function ServicoSumiu(const Nome: String): Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\sc.exe'), 'query "' + Nome + '"', '', SW_HIDE,
+                 ewWaitUntilTerminated, Code) and (Code = 1060);
+end;
+
+{ Para o serviço e ESPERA ele parar POR COMPLETO: o estado tem de chegar a
+  STOPPED. Até a 1.4.32 bastava deixar de estar RUNNING, e isso inclui o
+  STOP_PENDING — o node.exe ainda em uso, com a troca de arquivos já começando
+  por cima dele. Espera até 60 s; passou disso, devolve False e quem chamou
+  interrompe a instalação antes de trocar qualquer arquivo. }
 function PararServico(const Nome: String): Boolean;
 var
   Code, i: Integer;
 begin
   Result := True;
   if not ServicoExiste(Nome) then exit;
+  if ServicoNoEstado(Nome, 'STOPPED') or ServicoSumiu(Nome) then exit;
   Exec(ExpandConstant('{sys}\sc.exe'), 'stop "' + Nome + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  for i := 1 to 40 do begin
-    if not ServicoRodando(Nome) then exit;
+  for i := 1 to 120 do begin
+    if ServicoNoEstado(Nome, 'STOPPED') then exit;
     Sleep(500);
   end;
-  Result := not ServicoRodando(Nome);
+  Result := ServicoNoEstado(Nome, 'STOPPED');
+end;
+
+{ Inicia de novo um serviço que o instalador mandou parar e não vai mais
+  atualizar. Ele pode ainda estar terminando de parar (STOP_PENDING), e aí o
+  Windows recusa o início: insiste por até 40 s. True quando voltou a RUNNING. }
+function IniciarDeNovo(const Nome: String): Boolean;
+var
+  Code, i: Integer;
+begin
+  Result := False;
+  for i := 1 to 20 do begin
+    if ServicoNoEstado(Nome, 'RUNNING') then begin
+      Result := True;
+      exit;
+    end;
+    if not ServicoNoEstado(Nome, 'START_PENDING') then
+      Exec(ExpandConstant('{sys}\sc.exe'), 'start "' + Nome + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    Sleep(2000);
+  end;
+  Result := ServicoNoEstado(Nome, 'RUNNING');
+  if not Result then Log('Servico: nao voltou a iniciar (ultimo codigo do sc start: ' + IntToStr(Code) + ').');
+end;
+
+{ --------------------------------------------------------------------------
+  "No ar" é o sistema RESPONDER, não o estado do serviço no Windows.
+
+  O NSSM reinicia o Node quando ele cai, então o serviço consta como "em
+  execução" mesmo com o Node morrendo em laço (porta ocupada, .env incompleto,
+  arquivo faltando). Até a 1.4.32 o instalador olhava só o estado, declarava
+  sucesso e apagava a cópia de volta. Agora pergunta ao próprio sistema, no
+  endereço de verificação (/health), como faz o configurar-iis.ps1.
+  -------------------------------------------------------------------------- }
+
+{ Endereço de verificação, pelo `.env` de uma pasta: porta em PORT (3000 se
+  faltar) e, se o sistema escuta num endereço só (HOST), é nele. }
+function UrlSaudeDe(const Pasta: String): String;
+var
+  Env, H, P: String;
+begin
+  Env := AddBackslash(Pasta) + '.env';
+  H := LerEnv(Env, 'HOST');
+  P := LerEnv(Env, 'PORT');
+  if not PortaValida(P) then P := '3000';
+  { Vazio = todas as interfaces. "localhost" fica como está: o Node pode ter
+    resolvido para ::1, e o WinHTTP tenta os dois endereços. }
+  if (H = '') or (H = '0.0.0.0') or (H = '::') or (not SoTem(H, '.-_:')) then
+    H := '127.0.0.1';
+  if Pos(':', H) > 0 then H := '[' + H + ']';
+  Result := 'http://' + H + ':' + P + '/health';
+end;
+
+{ O valor de "version" no JSON que o /health devolve; '' se não vier. }
+function VersaoDoJson(const Corpo: String): String;
+var
+  p: Integer;
+  S: String;
+begin
+  Result := '';
+  p := Pos('"version"', Corpo);
+  if p = 0 then exit;
+  S := Copy(Corpo, p + Length('"version"'), MaxInt);
+  p := Pos(':', S);
+  if p = 0 then exit;
+  S := Trim(Copy(S, p + 1, MaxInt));
+  if Copy(S, 1, 1) <> '"' then exit;
+  S := Copy(S, 2, MaxInt);
+  p := Pos('"', S);
+  if p = 0 then exit;
+  Result := Copy(S, 1, p - 1);
+end;
+
+{ Uma consulta ao endereço de verificação: respondeu 200? Sem proxy (é a
+  própria máquina) e com tempo-limite curto. `Versao` volta com a versão que o
+  sistema informou — ele só a informa a quem chama da própria máquina. }
+function ConsultarSaude(const Url: String; var Versao: String): Boolean;
+var
+  Req: Variant;
+begin
+  Result := False;
+  Versao := '';
+  try
+    Req := CreateOleObject('WinHttp.WinHttpRequest.5.1');
+    Req.SetProxy(1);
+    Req.SetTimeouts(2000, 2000, 2000, 4000);
+    Req.Open('GET', Url, False);
+    Req.Send('');
+    Result := (Req.Status = 200);
+    if Result then Versao := VersaoDoJson(Req.ResponseText);
+  except
+    Result := False;
+  end;
+end;
+
+function SistemaResponde(const Url: String): Boolean;
+var
+  Versao: String;
+begin
+  Result := ConsultarSaude(Url, Versao);
+end;
+
+{ Quem respondeu é a versão ESPERADA (a do package.json que está na pasta)?
+  Só o "200" não basta: um node.exe órfão da versão ANTERIOR, que tenha
+  sobrevivido à parada do serviço e continue ouvindo na porta, também responde
+  — e a atualização seria dada por boa, com a cópia de volta apagada, enquanto
+  o processo novo morre em laço sem conseguir a porta.
+
+  O sistema informa a versão a quem chama por 127.0.0.1/::1. Chamado por outro
+  endereço (HOST do .env com um IP da rede) ele a omite: aí, sem ter como
+  conferir, vale o 200. `Motivo` explica a recusa. }
+function SaudeServe(const Url, Esperada: String; var Motivo: String): Boolean;
+var
+  Versao: String;
+  Local: Boolean;
+begin
+  Result := False;
+  if not ConsultarSaude(Url, Versao) then begin
+    Motivo := 'o sistema não respondeu em ' + Url;
+    exit;
+  end;
+  Local := (Pos('//127.0.0.1:', Url) > 0) or (Pos('//localhost:', Lowercase(Url)) > 0) or
+           (Pos('//[::1]:', Url) > 0);
+  if Esperada = '' then
+    Result := True
+  else if Versao <> '' then begin
+    Result := (CompareText(Versao, Esperada) = 0);
+    if not Result then
+      Motivo := 'quem respondeu em ' + Url + ' foi a versão ' + Versao + ', e não a ' + Esperada +
+                ': um processo antigo do sistema (node.exe) continua ouvindo na porta'
+  end else begin
+    Result := not Local;
+    if not Result then
+      Motivo := 'a resposta em ' + Url + ' não informou a versão do sistema';
+  end;
+end;
+
+function VersaoDaPasta(const Pasta: String): String; forward;
+
+{ Inicia o serviço e espera o sistema responder. Devolve True só quando o
+  endereço de verificação respondeu DUAS vezes, com 3 s entre elas e com a
+  versão que está na pasta: um Node que sobe, atende e cai em seguida não
+  conta, e um processo antigo que ficou ouvindo também não. O motivo da falha
+  fica em MotivoSaude, para a mensagem. }
+function SubirServico(): Boolean;
+var
+  Code, i: Integer;
+  Url, Esperada: String;
+  Inicio: Cardinal;
+begin
+  Result := False;
+  MotivoSaude := '';
+  Exec(ExpandConstant('{app}\nssm.exe'), 'start ' + SERVICO, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  for i := 1 to 40 do begin
+    if ServicoRodando(SERVICO) then break;
+    Sleep(500);
+  end;
+  if not ServicoRodando(SERVICO) then begin
+    MotivoSaude := 'o serviço "' + SERVICO + '" não entrou em execução';
+    Log('Servico: nao entrou em execucao (nssm start devolveu ' + IntToStr(Code) + ').');
+    exit;
+  end;
+  Url := UrlSaudeDe(ExpandConstant('{app}'));
+  Esperada := VersaoDaPasta(ExpandConstant('{app}'));
+  WizardForm.StatusLabel.Caption := 'Aguardando o sistema responder em ' + Url + '...';
+  WizardForm.StatusLabel.Update;
+  Inicio := GetTickCount;
+  for i := 1 to 180 do begin
+    if SaudeServe(Url, Esperada, MotivoSaude) then begin
+      Sleep(3000);
+      if SaudeServe(Url, Esperada, MotivoSaude) then begin
+        Log('Servico: o sistema respondeu em ' + Url + ' (versao ' + Esperada + ')');
+        MotivoSaude := '';
+        Result := True;
+        exit;
+      end;
+    end;
+    if ServicoNoEstado(SERVICO, 'STOPPED') then break;
+    if GetTickCount - Inicio > ESPERA_SAUDE_MS then break;
+    Sleep(1000);
+  end;
+  Log('Servico: em execucao no Windows, mas ' + MotivoSaude);
 end;
 
 procedure RemoverServico(const Nome, PastaNssm: String);
@@ -741,6 +1126,7 @@ var
 begin
   Result := False;
   Aviso := '';
+  TesteLogin := 0;
   Host := Trim(EdHost.Text);
   Banco := Trim(EdBanco.Text);
 
@@ -852,20 +1238,37 @@ begin
        com um login próprio, com acesso apenas ao seu banco. Criá-lo exige
        ALTER ANY LOGIN (sysadmin ou securityadmin). Sem essa permissão a
        instalação segue com o login digitado — e aí ele não pode ser sysadmin. }
-  if CompareText(Trim(PagLogin.Values[0]), LoginApp) = 0 then
+  if CompareText(Trim(PagLogin.Values[0]), LoginApp) = 0 then begin
+    TesteLogin := 1;
     Aviso := Aviso + '    • O login informado já é o login próprio do sistema ("' + LoginApp +
-             '"): é com ele que o sistema vai rodar.' + #13#10
+             '"): é com ele que o sistema vai rodar.' + #13#10;
+  end
   else if Escalar(Conn,
-    'select cast(isnull(HAS_PERMS_BY_NAME(null, null, ''ALTER ANY LOGIN''), 0) as varchar(2))', v) and (v = '1') then
+    'select cast(isnull(HAS_PERMS_BY_NAME(null, null, ''ALTER ANY LOGIN''), 0) as varchar(2))', v) and (v = '1') then begin
+    TesteLogin := 2;
     Aviso := Aviso + '    • O instalador vai criar o login "' + LoginApp + '", com acesso só ao banco "' +
              Banco + '", e o sistema vai rodar com ele. O login "' + Trim(PagLogin.Values[0]) +
-             '" é usado apenas durante a instalação e não fica gravado nesta máquina.' + #13#10
-  else
+             '" é usado apenas durante a instalação e não fica gravado nesta máquina.' + #13#10;
+    { O login já existe: a instalação troca a senha dele. Avisa já aqui; a
+      confirmação, com Sim e Não, vem na hora, antes de a senha ser trocada.
+      (O nome do banco já foi validado na tela anterior: não tem aspas.) }
+    if Escalar(Conn, 'select cast(case when suser_id(N''' + LoginApp +
+                     ''') is null then 0 else 1 end as varchar(2))', v) and (v = '1') then
+      Aviso := Aviso + '    • ATENÇÃO: o login "' + LoginApp + '" JÁ EXISTE neste SQL Server. Para usá-lo, ' +
+               'o instalador troca a senha dele — e outro servidor de aplicação que use este ' +
+               'mesmo login perde a conexão com o banco. O instalador vai pedir a sua confirmação ' +
+               'antes de trocar. Para manter a senha atual, volte duas telas e informe o próprio "' +
+               LoginApp + '" e a senha dele como login de instalação.' + #13#10;
+  end
+  else begin
+    TesteLogin := 3;
     Aviso := Aviso + '    • ATENÇÃO: o login "' + Trim(PagLogin.Values[0]) + '" não pode criar logins ' +
-             'no SQL Server, então o sistema vai rodar com ELE MESMO. Ele não deve ser sysadmin: ' +
+             'no SQL Server, então o sistema vai rodar com ELE MESMO, e ele fica gravado no arquivo ' +
+             'de configuração (.env). Ele não deve ser sysadmin: ' +
              'o sistema só precisa de db_owner no banco "' + Banco + '". O ideal é o administrador do ' +
              'SQL Server criar o login "' + LoginApp + '" (manual de instalação, Anexo A) e você ' +
              'informá-lo aqui.' + #13#10;
+  end;
 
   Msg := 'Conexão bem-sucedida.' + #13#10 + #13#10 + Aviso;
   Result := True;
@@ -978,9 +1381,37 @@ end;
 
   A guarda de versao tambem vale aqui, e sem ninguem para responder: versao
   igual ou mais antiga aborta com codigo de saida != 0, que e o que um script
-  consegue checar.
+  consegue checar. A excecao e a MESMA versao com uma atualizacao que nao
+  terminou (a copia de volta ainda esta la): rodar de novo e o jeito de
+  termina-la.
+
+  Nenhuma caixa de mensagem trava o modo silencioso (ver `Caixa`): o texto vai
+  para o log (/LOG) e vale a resposta padrao. Quando o setup chega ao fim mas o
+  sistema nao ficou no ar, o codigo de saida diz (GetCustomSetupExitCode).
   -------------------------------------------------------------------------- }
+
+{ Ha uma atualizacao que nao terminou nesta pasta? A copia de volta so e
+  apagada quando a atualizacao da certo. }
+function AtualizacaoPendente(const Pasta: String): Boolean;
+begin
+  Result := (Pasta <> '') and
+            FileExists(AddBackslash(Pasta) + PASTA_ROLLBACK + '\' + MARCA_ROLLBACK);
+end;
+
+{ O `.env` encontrado serve para atualizar? '' quando serve; senao, o motivo.
+  Vale para o modo silencioso e para o assistente. }
+function MotivoEnvNaoServe(): String;
+begin
+  Result := '';
+  if not EnvLido then
+    Result := 'o arquivo de configuração (.env) não foi encontrado ou não pôde ser lido'
+  else if EnvValor('SQLSERVER_DATABASE') = '' then
+    Result := 'o arquivo de configuração (.env) não tem o nome do banco (SQLSERVER_DATABASE)';
+end;
+
 function InitializeSetup(): Boolean;
+var
+  Cmp: Integer;
 begin
   Result := True;
   ModoSilencioso := WizardSilent;
@@ -994,18 +1425,42 @@ begin
     Result := False;
     exit;
   end;
-  if not EnvLido then begin
-    Log('Modo silencioso: .env nao encontrado em ' + AntPasta + ' — abortando.');
+  if MotivoEnvNaoServe <> '' then begin
+    Log('Modo silencioso: ' + MotivoEnvNaoServe + ' em ' + AntPasta + ' — abortando.');
     Result := False;
     exit;
   end;
-  if (AntVersao <> '') and (CompararVersao('{#AppVersion}', AntVersao) <= 0) then begin
-    Log('Modo silencioso: versao instalada (' + AntVersao + ') e igual ou mais nova que ' +
-        'a deste pacote ({#AppVersion}) — abortando.');
+  if (EnvValor('SQLSERVER_USER') = '') or (EnvValor('SQLSERVER_PASSWORD') = '') then begin
+    Log('Modo silencioso: o .env de ' + AntPasta + ' nao tem o login do banco (a instalacao ' +
+        'anterior nao terminou de configurar o banco). Execute o instalador pelo assistente: ' +
+        'ele pede o login de instalacao. Abortando.');
     Result := False;
     exit;
+  end;
+  if AntVersao <> '' then begin
+    Cmp := CompararVersao('{#AppVersion}', AntVersao);
+    if (Cmp < 0) or ((Cmp = 0) and not AtualizacaoPendente(AntPasta)) then begin
+      Log('Modo silencioso: versao instalada (' + AntVersao + ') e igual ou mais nova que ' +
+          'a deste pacote ({#AppVersion}) — abortando.');
+      Result := False;
+      exit;
+    end;
+    if Cmp = 0 then
+      Log('Modo silencioso: a versao {#AppVersion} ja esta na pasta, mas a atualizacao nao ' +
+          'terminou (copia de volta presente) — continuando para termina-la.');
   end;
   Log('Modo silencioso: atualizando de ' + AntVersao + ' para {#AppVersion} em ' + AntPasta);
+end;
+
+{ Codigo de saida quando o setup chegou ao fim, mas o sistema nao ficou no ar.
+  O Inno so chama esta funcao quando sairia com 0. }
+function GetCustomSetupExitCode(): Integer;
+begin
+  Result := 0;
+  if BancoFalhou then
+    Result := SAIDA_BANCO_FALHOU
+  else if ServicoFalhou then
+    Result := SAIDA_SERVICO_FALHOU;
 end;
 
 procedure InitializeWizard();
@@ -1153,7 +1608,8 @@ begin
     'Informe um login SQL Server (autenticação do Windows não é usada por esta versão) que ' +
     'possa criar o banco e logins — sysadmin, ou dbcreator com securityadmin. Ele é usado só ' +
     'durante a instalação e não fica gravado nesta máquina: o instalador cria um login próprio ' +
-    'do sistema, com acesso apenas ao banco dele, e é com esse que o sistema roda.');
+    'do sistema, com acesso apenas ao banco dele, e é com esse que o sistema roda. (Se este ' +
+    'login não puder criar logins, o teste de conexão avisa: aí o sistema roda com ele.)');
   PagLogin.Add('Usuário:', False);
   PagLogin.Add('Senha:', True);
 
@@ -1316,12 +1772,17 @@ begin
     O fluxo de atualização vira: detectou → confirma → instala.
 
     A pasta some pelo mesmo motivo de sempre: trocá-la deixaria duas cópias na
-    máquina e o serviço apontando para a antiga. }
+    máquina e o serviço apontando para a antiga.
+
+    A exceção é o `.env` SEM o login do banco: a instalação anterior parou na
+    configuração do banco, e o login de instalação nunca é gravado antes de o
+    banco ficar pronto. Aí a tela do login de instalação aparece — só ela — e
+    esta execução termina a instalação. }
   if EhAtualizar then begin
     if (PageID = wpSelectDir) or
        (PageID = PagLocal.ID) or
        (PageID = PagServidor.ID) or
-       (PageID = PagLogin.ID) or
+       ((PageID = PagLogin.ID) and not FaltaLoginNoEnv) or
        (PageID = PagBanco.ID) or
        (PageID = PagTeste.ID) or
        (PageID = PagApp.ID) or
@@ -1362,6 +1823,13 @@ begin
       'inclusive dos outros bancos dele. Uma falha no sistema exporia o servidor inteiro.' + #13#10 + #13#10 +
       'O instalador pode criar o login "' + LoginApp + '", com acesso só ao banco "' + NomeBanco +
       '", e passar o sistema para ele.'
+  else if CurPageID = PagLogin.ID then begin
+    if FaltaLoginNoEnv then
+      PagLogin.Description := 'A instalação anterior não terminou de configurar o banco: ' +
+                              'informe de novo o login de instalação'
+    else
+      PagLogin.Description := 'Login para a instalação';
+  end
   else if CurPageID = PagServidor.ID then begin
     { Banco nesta máquina: o endereço é sempre localhost, mas a instância ainda
       pode ser nomeada (SQLEXPRESS é o caso mais comum). }
@@ -1379,6 +1847,7 @@ begin
     if Assinatura <> TesteAssinatura then begin
       TesteAssinatura := Assinatura;
       TesteOk := False;
+      TesteLogin := 0;
       MemoTeste.Lines.Text := '';
       ChkIgnorarTeste.Checked := False;
       ChkIgnorarTeste.Visible := False;
@@ -1404,6 +1873,12 @@ begin
               'exemplo, D:\SGConexos.';
     exit;
   end;
+  { O caminho vai para linhas de comando do cmd (db-setup, backup agendado):
+    ali um "%" pode ser lido como variável de ambiente e mudar o caminho. }
+  if TemProibido(Dir, '%') then begin
+    Result := 'O caminho da pasta não pode conter o caractere "%".';
+    exit;
+  end;
   Raiz := Copy(Dir, 1, 3);
   T := GetDriveTypeW(Raiz);
   if T = DRIVE_REDE then
@@ -1422,7 +1897,7 @@ end;
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   Erro: String;
-  p, Cmp: Integer;
+  Cmp: Integer;
 begin
   Result := True;
 
@@ -1430,9 +1905,24 @@ begin
     { Atualizar = mesma pasta da instalação encontrada. }
     if EhAtualizar then begin
       if AntPasta = '' then begin
-        MsgBox('O serviço "SGConexos" existe, mas a pasta da instalação não foi ' +
-               'localizada, então não há o que atualizar.' + #13#10 + #13#10 +
-               'Escolha "Remover a instalação anterior e instalar do zero".', mbError, MB_OK);
+        Caixa('O serviço "SGConexos" existe, mas a pasta da instalação não foi ' +
+              'localizada, então não há o que atualizar.' + #13#10 + #13#10 +
+              'Escolha "Remover a instalação anterior e instalar do zero".', mbError, MB_OK, IDOK);
+        Result := False;
+        exit;
+      end;
+
+      { Sem o `.env` não há o que atualizar: é dele que saem o servidor, o banco
+        e a porta. O modo silencioso já recusava; pelo assistente a atualização
+        seguia e só falhava no banco, com os arquivos já trocados. }
+      if MotivoEnvNaoServe <> '' then begin
+        Caixa('Não é possível atualizar esta instalação: ' + MotivoEnvNaoServe + '.' + #13#10 + #13#10 +
+              'Pasta: ' + AntPasta + #13#10 + #13#10 +
+              'A atualização tira dele o servidor, o banco e a porta do sistema. Restaure o ' +
+              'arquivo (ou confira, como Administrador, se ele pode ser lido) e execute o ' +
+              'instalador de novo. Se o arquivo se perdeu, escolha "Remover a instalação ' +
+              'anterior e instalar do zero" e informe os dados do banco de novo: os dados ' +
+              'continuam no SQL Server.', mbError, MB_OK, IDOK);
         Result := False;
         exit;
       end;
@@ -1450,7 +1940,7 @@ begin
         Cmp := CompararVersao('{#AppVersion}', AntVersao);
 
         if Cmp < 0 then begin
-          if MsgBox('Este instalador é da versão {#AppVersion}, e a versão instalada é a ' +
+          if Caixa('Este instalador é da versão {#AppVersion}, e a versão instalada é a ' +
                     AntVersao + ' — mais NOVA.' + #13#10 + #13#10 +
                     'Os arquivos do sistema voltariam para a versão {#AppVersion}, mas as ' +
                     'atualizações já aplicadas no banco de dados NÃO têm volta. O sistema ' +
@@ -1458,18 +1948,19 @@ begin
                     'de formas difíceis de diagnosticar.' + #13#10 + #13#10 +
                     'O recomendado é cancelar e usar o instalador da versão ' + AntVersao +
                     ' ou mais nova.' + #13#10 + #13#10 +
-                    'Continuar mesmo assim?', mbError, MB_YESNO or MB_DEFBUTTON2) = IDNO then begin
+                    'Continuar mesmo assim?', mbError, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDNO then begin
             Result := False;
             exit;
           end;
         end
 
         else if Cmp = 0 then begin
-          if MsgBox('A versão {#AppVersion} já está instalada.' + #13#10 + #13#10 +
+          if Caixa('A versão {#AppVersion} já está instalada.' + #13#10 + #13#10 +
                     'Prosseguir vai reinstalar os arquivos do sistema por cima dos atuais — ' +
-                    'útil para reparar uma instalação com arquivo corrompido. A configuração ' +
-                    'e os dados são mantidos.' + #13#10 + #13#10 +
-                    'Deseja continuar?', mbConfirmation, MB_YESNO) = IDNO then begin
+                    'útil para reparar uma instalação com arquivo corrompido, ou para terminar ' +
+                    'uma atualização que parou no banco de dados. A configuração e os dados ' +
+                    'são mantidos.' + #13#10 + #13#10 +
+                    'Deseja continuar?', mbConfirmation, MB_YESNO, IDYES) = IDNO then begin
             Result := False;
             exit;
           end;
@@ -1483,55 +1974,95 @@ begin
   else if CurPageID = wpSelectDir then begin
     Erro := ValidarPasta(WizardForm.DirEdit.Text);
     if Erro <> '' then begin
-      MsgBox(Erro, mbError, MB_OK);
+      Caixa(Erro, mbError, MB_OK, IDOK);
       Result := False;
     end;
   end
 
+  { --- O que é digitado é conferido aqui, tela a tela (SoTem, TemProibido,
+        PortaValida): o que passar vai para comandos T-SQL, para linhas de
+        comando e para o .env. --- }
   else if CurPageID = PagServidor.ID then begin
-    if Trim(EdHost.Text) = '' then begin
-      MsgBox('Informe o nome ou o endereço IP do servidor do banco.', mbError, MB_OK);
-      Result := False;
-    end else if RbInstPadrao.Checked then begin
-      p := StrToIntDef(Trim(EdPorta.Text), 0);
-      if (p < 1) or (p > 65535) then begin
-        MsgBox('Informe a porta do SQL Server (o padrão é 1433).', mbError, MB_OK);
-        Result := False;
-      end;
-    end else if Trim(EdInstancia.Text) = '' then begin
-      MsgBox('Informe o nome da instância (por exemplo, SQLEXPRESS).', mbError, MB_OK);
+    Erro := '';
+    if Trim(EdHost.Text) = '' then
+      Erro := 'Informe o nome ou o endereço IP do servidor do banco.'
+    else if Pos('\', Trim(EdHost.Text)) > 0 then
+      Erro := 'Informe só o servidor neste campo. A instância nomeada (o que vem depois da ' +
+              'barra em SERVIDOR\INSTÂNCIA) vai em "Instância nomeada", logo abaixo.'
+    else if not SoTem(Trim(EdHost.Text), '.-_:') then
+      Erro := 'O servidor deve ser um nome de rede ou um endereço IP: só letras sem acento, ' +
+              'números, ponto, hífen e sublinhado. Não use aspas, espaços, ";" nem "%".'
+    else if RbInstPadrao.Checked then begin
+      if not PortaValida(Trim(EdPorta.Text)) then
+        Erro := 'Informe a porta do SQL Server só com números, de 1 a 65535 (o padrão é 1433).';
+    end else if Trim(EdInstancia.Text) = '' then
+      Erro := 'Informe o nome da instância (por exemplo, SQLEXPRESS).'
+    else if (not SoTem(Trim(EdInstancia.Text), '_$#')) or (Length(Trim(EdInstancia.Text)) > 16) then
+      Erro := 'O nome da instância só pode ter letras sem acento, números, "_", "$" e "#", ' +
+              'com até 16 caracteres (por exemplo, SQLEXPRESS). Não repita o nome do servidor aqui.';
+    if Erro <> '' then begin
+      Caixa(Erro, mbError, MB_OK, IDOK);
       Result := False;
     end;
   end
 
   else if CurPageID = PagLogin.ID then begin
-    if (Trim(PagLogin.Values[0]) = '') or (PagLogin.Values[1] = '') then begin
-      MsgBox('Informe o usuário e a senha do SQL Server.', mbError, MB_OK);
+    Erro := '';
+    if (Trim(PagLogin.Values[0]) = '') or (PagLogin.Values[1] = '') then
+      Erro := 'Informe o usuário e a senha do SQL Server.'
+    else if Pos('\', PagLogin.Values[0]) > 0 then
+      Erro := 'Informe um login SQL Server (por exemplo, sa), e não uma conta do Windows ' +
+              '(DOMÍNIO\usuário): autenticação do Windows não é usada por esta versão.'
+    else if TemProibido(Trim(PagLogin.Values[0]), '''"`;%[]=&|<>^') or
+            (Length(Trim(PagLogin.Values[0])) > 128) then
+      Erro := 'O nome do usuário não pode conter aspas, "%", ";" nem os caracteres ' +
+              '[ ] = & | < > ^ (e tem no máximo 128 caracteres).' + #13#10 + #13#10 +
+              'A senha pode ter qualquer caractere.';
+    if Erro <> '' then begin
+      Caixa(Erro, mbError, MB_OK, IDOK);
       Result := False;
     end;
   end
 
   else if CurPageID = PagBanco.ID then begin
-    if Trim(EdBanco.Text) = '' then begin
-      MsgBox('Informe o nome do banco de dados.', mbError, MB_OK);
-      Result := False;
-    end else if Pos(']', EdBanco.Text) > 0 then begin
-      MsgBox('O nome do banco não pode conter o caractere "]".', mbError, MB_OK);
+    Erro := '';
+    if Trim(EdBanco.Text) = '' then
+      Erro := 'Informe o nome do banco de dados.'
+    else if TemProibido(Trim(EdBanco.Text), '''"`;%[]=&|<>^\/:*?,!()') then
+      Erro := 'O nome do banco não pode conter aspas, "%", ";" nem os caracteres ' +
+              '[ ] = & | < > ^ \ / : * ? , ! ( ).' + #13#10 + #13#10 +
+              'Ele entra nos comandos do SQL Server, na linha de comando da instalação e no nome ' +
+              'do arquivo de backup. Use letras, números, "_" e "-" — por exemplo, sgconexos.'
+    else if Length(Trim(EdBanco.Text)) > 100 then
+      Erro := 'O nome do banco pode ter no máximo 100 caracteres.';
+    if Erro <> '' then begin
+      Caixa(Erro, mbError, MB_OK, IDOK);
       Result := False;
     end;
   end
 
   else if CurPageID = PagTeste.ID then begin
     if not (TesteOk or ChkIgnorarTeste.Checked) then begin
-      MsgBox('Clique em "Testar conexão" antes de continuar.', mbInformation, MB_OK);
+      Caixa('Clique em "Testar conexão" antes de continuar.', mbInformation, MB_OK, IDOK);
       Result := False;
     end;
   end
 
   else if CurPageID = PagApp.ID then begin
-    p := StrToIntDef(Trim(EdPortaApp.Text), 0);
-    if (p < 1) or (p > 65535) then begin
-      MsgBox('Informe a porta HTTP do sistema (o padrão é 3000).', mbError, MB_OK);
+    if not PortaValida(Trim(EdPortaApp.Text)) then begin
+      Caixa('Informe a porta HTTP do sistema só com números, de 1 a 65535 (o padrão é 3000).',
+            mbError, MB_OK, IDOK);
+      Result := False;
+    end;
+  end
+
+  else if CurPageID = PagSmtp.ID then begin
+    { Vão para o .env, uma chave por linha. A porta, quando informada, tem de
+      ser número. }
+    if (Trim(PagSmtp.Values[0]) <> '') and (Trim(PagSmtp.Values[1]) <> '') and
+       (not PortaValida(Trim(PagSmtp.Values[1]))) then begin
+      Caixa('Informe a porta do servidor de e-mail só com números (por exemplo, 587).',
+            mbError, MB_OK, IDOK);
       Result := False;
     end;
   end;
@@ -1550,6 +2081,12 @@ begin
     else begin
       S := S + Space + 'REMOVER a instalação em ' + AntPasta + NewLine;
       S := S + Space + 'e instalar do zero' + NewLine;
+      if EnvLido then begin
+        S := S + Space + 'o .env anterior fica guardado na pasta do sistema (.env.anterior-<data>), ' +
+             'só para Administradores' + NewLine;
+        if EnvValor('SG_CHAVE_SEGREDOS') <> '' then
+          S := S + Space + 'a chave dos segredos (SSO e e-mail gravados no banco) é mantida' + NewLine;
+      end;
     end;
     S := S + Space + 'o banco de dados NÃO será apagado' + NewLine;
     if ChkSenhaAdmin.Checked then
@@ -1569,6 +2106,11 @@ begin
     else
       S := S + Space + 'para a versão {#AppVersion}' + NewLine;
     S := S + Space + 'configuração (.env) mantida como está' + NewLine;
+    if FaltaLoginNoEnv then begin
+      S := S + Space + 'termina a instalação que parou no banco de dados' + NewLine;
+      S := S + Space + 'login de instalação: ' + Trim(PagLogin.Values[0]) +
+           ' (usado só agora; o sistema roda com o login próprio "' + LoginApp + '")' + NewLine;
+    end;
     if TrocarLoginNaAtualizacao then
       S := S + Space + 'login do banco: o sistema passa do "' + EnvValor('SQLSERVER_USER') +
            '" para o login próprio "' + LoginApp + '"' + NewLine;
@@ -1602,8 +2144,23 @@ begin
   S := S + Space + 'banco: ' + Trim(EdBanco.Text);
   if CriarBanco then S := S + ' (criar agora)' else S := S + ' (já existe)';
   S := S + NewLine;
-  S := S + Space + 'login de instalação: ' + Trim(PagLogin.Values[0]) + ' (não fica gravado)' + NewLine;
-  S := S + Space + 'login do sistema: ' + LoginApp + ' (criado pelo instalador, acesso só a este banco)' + NewLine;
+  { O que acontece com o login digitado depende do que o teste de conexão
+    encontrou (TesteLogin): a linha só promete "não fica gravado" quando é
+    verdade. }
+  if TesteLogin = 1 then
+    S := S + Space + 'login do sistema: ' + LoginApp + ' (o próprio login informado; fica no .env)' + NewLine
+  else if TesteLogin = 3 then begin
+    S := S + Space + 'login de instalação: ' + Trim(PagLogin.Values[0]) + NewLine;
+    S := S + Space + 'ATENÇÃO: ele não pode criar logins, então o sistema vai rodar com ele' + NewLine;
+    S := S + Space + 'e ele FICA gravado no arquivo de configuração (.env)' + NewLine;
+  end else begin
+    if TesteLogin = 2 then
+      S := S + Space + 'login de instalação: ' + Trim(PagLogin.Values[0]) + ' (não fica gravado)' + NewLine
+    else
+      S := S + Space + 'login de instalação: ' + Trim(PagLogin.Values[0]) +
+           ' (não fica gravado se o login do sistema puder ser criado)' + NewLine;
+    S := S + Space + 'login do sistema: ' + LoginApp + ' (criado pelo instalador, acesso só a este banco)' + NewLine;
+  end;
   if not TesteOk then
     S := S + Space + 'ATENÇÃO: a conexão não foi testada com sucesso' + NewLine;
   S := S + NewLine;
@@ -1677,99 +2234,591 @@ begin
   Result := Icacls(Alvo, '/remove:g *S-1-1-0 /remove:g *S-1-5-11 /remove:g *S-1-5-32-545');
 end;
 
-function ProtegerPastas(): Boolean;
-var
-  App: String;
-begin
-  App := ExpandConstant('{app}');
-  Status('Restringindo as permissões da pasta do sistema...');
-  Result :=
-    Icacls(App, '/inheritance:r' +
-                ' /grant:r ' + SID_ADMINS + ':(OI)(CI)F' +
-                ' /grant:r ' + SID_SYSTEM + ':(OI)(CI)F' +
-                ' /grant:r ' + SID_SERVICO + ':(OI)(CI)RX' +
-                ' /grant:r ' + SID_USUARIOS + ':(OI)(CI)RX') and
-    Icacls(App, '/remove:g *S-1-1-0 /remove:g *S-1-5-11');
-  ForceDirectories(App + '\logs');
-  ForceDirectories(App + '\tmp');
-  Result := Result and
-    Icacls(App + '\logs', '/inheritance:r' +
-                ' /grant:r ' + SID_ADMINS + ':(OI)(CI)F' +
-                ' /grant:r ' + SID_SYSTEM + ':(OI)(CI)F' +
-                ' /grant:r ' + SID_SERVICO + ':(OI)(CI)M') and
-    TirarAmplas(App + '\logs') and
-    Icacls(App + '\tmp', '/inheritance:r' +
-                ' /grant:r ' + SID_ADMINS + ':(OI)(CI)F' +
-                ' /grant:r ' + SID_SYSTEM + ':(OI)(CI)F' +
-                ' /grant:r ' + SID_SERVICO + ':(OI)(CI)M') and
-    TirarAmplas(App + '\tmp');
-  if not Result then
-    MsgBox('ATENÇÃO: não foi possível restringir as permissões da pasta do sistema:' + #13#10 +
-           App + #13#10 + #13#10 +
-           'Sem isso, outros usuários deste servidor podem conseguir alterar os arquivos do ' +
-           'sistema ou ler os registros dele. O sistema foi instalado; peça ao administrador do ' +
-           'Windows para conferir as permissões. O comando que falhou está no log do instalador.', mbCriticalError, MB_OK);
-end;
-
 { Restringe um arquivo de segredos. `ComServico` dá leitura ao Serviço Local
   (o .env); sem ele, só Administradores e SYSTEM (o arquivo temporário com o
-  login de instalação). }
+  login de instalação, a cópia do .env anterior). }
 function ProtegerArquivo(const Arq: String; ComServico: Boolean): Boolean;
 var
   P: String;
 begin
   P := '/inheritance:r /grant:r ' + SID_ADMINS + ':F /grant:r ' + SID_SYSTEM + ':F';
   if ComServico then P := P + ' /grant:r ' + SID_SERVICO + ':R';
-  Result := Icacls(Arq, P) and TirarAmplas(Arq);
+  Result := Icacls(Arq, P);
+  if not TirarAmplas(Arq) then Result := False;
+end;
+
+{ --------------------------------------------------------------------------
+  Pasta que já existia antes da instalação (1.4.33).
+
+  Até a 1.4.32 o instalador só trocava as permissões da RAIZ, de logs\, de
+  tmp\ e do .env. Numa pasta criada antes por uma conta comum (D:\SGConexos,
+  por exemplo) isso deixava três portas abertas:
+    - o DONO continuava sendo essa conta, e o dono pode sempre reescrever as
+      permissões;
+    - uma permissão dada a essa conta, pelo nome, na raiz, não era "ampla" e
+      ficava — e descia por herança para tudo;
+    - uma subpasta com herança desligada e permissão própria não mudava.
+  A tarefa de backup das 02:00 roda desta pasta como SYSTEM: quem escreve
+  aqui executa código como SYSTEM.
+
+  Agora, a cada instalação e atualização: o dono de TUDO passa a ser
+  Administradores; da raiz, de logs\, de tmp\ e dos .env sai toda permissão
+  que não seja das contas previstas; e tudo o mais volta a só herdar da raiz.
+  Nenhum arquivo é apagado: o que já estava na pasta fica, sob as permissões
+  novas (os arquivos do sistema são sempre regravados pelo pacote).
+  -------------------------------------------------------------------------- }
+
+{ SID de um apelido do texto de permissões do Windows (SDDL); '' se não é um
+  dos conhecidos. Contas de usuário e de grupo já vêm como S-1-... }
+function SidDoApelido(const A: String): String;
+begin
+  Result := '';
+  if A = 'WD' then Result := 'S-1-1-0'
+  else if A = 'AU' then Result := 'S-1-5-11'
+  else if A = 'BU' then Result := 'S-1-5-32-545'
+  else if A = 'BA' then Result := 'S-1-5-32-544'
+  else if A = 'SY' then Result := 'S-1-5-18'
+  else if A = 'LS' then Result := 'S-1-5-19'
+  else if A = 'NS' then Result := 'S-1-5-20'
+  else if A = 'CO' then Result := 'S-1-3-0'
+  else if A = 'CG' then Result := 'S-1-3-1'
+  else if A = 'OW' then Result := 'S-1-3-4'
+  else if A = 'IU' then Result := 'S-1-5-4'
+  else if A = 'NU' then Result := 'S-1-5-2'
+  else if A = 'SU' then Result := 'S-1-5-6'
+  else if A = 'AN' then Result := 'S-1-5-7'
+  else if A = 'BG' then Result := 'S-1-5-32-546'
+  else if A = 'PU' then Result := 'S-1-5-32-547'
+  else if A = 'RD' then Result := 'S-1-5-32-555'
+  else if A = 'AC' then Result := 'S-1-15-2-1';
+end;
+
+{ As contas com permissão EXPLÍCITA em `Alvo` que não estão em `Permitidos`
+  (SIDs separados e cercados por ";"), como argumentos para o icacls
+  ("*S-1-... *S-1-..."). `Falhou` volta True quando não deu para ler as
+  permissões ou apareceu uma conta que não se sabe nomear.
+
+  Lê o que o "icacls /save" grava: o nome e, na linha seguinte, as permissões
+  em SDDL — D:(tipo;marcas;direitos;;;conta)(...) — em UTF-16, do qual aqui só
+  interessam os caracteres ASCII. }
+function ContasForaDoPrevisto(const Alvo, Permitidos: String; var Falhou: Boolean): String;
+var
+  Arq, Txt, Ace, Conta, Marcas, Sid: String;
+  Bruto: AnsiString;
+  i, p, f, NumNumCampo: Integer;
+begin
+  Result := '';
+  Falhou := True;
+  Arq := ExpandConstant('{tmp}\permissoes.txt');
+  DeleteFile(Arq);
+  if not Icacls(Alvo, '/save "' + Arq + '" /L /Q') then exit;
+  if not LoadStringFromFile(Arq, Bruto) then exit;
+  DeleteFile(Arq);
+  Txt := '';
+  for i := 1 to Length(Bruto) do
+    if (Ord(Bruto[i]) >= 32) and (Ord(Bruto[i]) < 127) then
+      Txt := Txt + Chr(Ord(Bruto[i]))
+    else if Ord(Bruto[i]) = 10 then
+      Txt := Txt + #10;
+  { A linha das permissões é a última com conteúdo. }
+  Txt := Trim(Txt);
+  while Pos(#10, Txt) > 0 do
+    Txt := Copy(Txt, Pos(#10, Txt) + 1, MaxInt);
+  if Pos('D:', Txt) <> 1 then exit;
+  { Só a lista de acesso (D:); a de auditoria (S:), se vier, fica de fora. }
+  p := Pos(')S:', Txt);
+  if p > 0 then Txt := Copy(Txt, 1, p);
+  Falhou := False;
+  while True do begin
+    p := Pos('(', Txt);
+    if p = 0 then break;
+    f := Pos(')', Txt);
+    if f < p then break;
+    Ace := Copy(Txt, p + 1, f - p - 1);
+    Txt := Copy(Txt, f + 1, MaxInt);
+    { campos: 1 tipo; 2 marcas; 3 direitos; 4 e 5 vazios; 6 conta }
+    Marcas := '';
+    Conta := '';
+    NumNumCampo := 1;
+    for i := 1 to Length(Ace) do
+      if Ace[i] = ';' then
+        NumNumCampo := NumNumCampo + 1
+      else if NumNumCampo = 2 then
+        Marcas := Marcas + Ace[i]
+      else if NumNumCampo = 6 then
+        Conta := Conta + Ace[i];
+    { "ID" nas marcas = herdada: não é desta pasta, some com a herança. }
+    if (Conta <> '') and (Pos('ID', Marcas) = 0) then begin
+      if Pos('S-1-', Conta) = 1 then
+        Sid := Conta
+      else
+        Sid := SidDoApelido(Conta);
+      if Sid = '' then begin
+        Log('Permissoes: conta "' + Conta + '" em "' + Alvo + '" nao reconhecida; nao foi retirada.');
+        Falhou := True;
+      end else if (Pos(';' + Sid + ';', Permitidos) = 0) and (Pos('*' + Sid + ' ', Result + ' ') = 0) then
+        Result := Result + '*' + Sid + ' ';
+    end;
+  end;
+  Result := Trim(Result);
+end;
+
+{ Tira de `Alvo` toda permissão explícita de conta que não esteja em
+  `Permitidos`, e confere que saiu. }
+function TirarContasDeFora(const Alvo, Permitidos: String): Boolean;
+var
+  Fora: String;
+  Falhou: Boolean;
+begin
+  Fora := ContasForaDoPrevisto(Alvo, Permitidos, Falhou);
+  Result := not Falhou;
+  if Fora = '' then exit;
+  Log('Permissoes: retirando de "' + Alvo + '" as contas ' + Fora);
+  if not Icacls(Alvo, '/remove ' + Fora + ' /L /Q') then Result := False;
+  if (ContasForaDoPrevisto(Alvo, Permitidos, Falhou) <> '') or Falhou then Result := False;
+end;
+
+{ icacls sobre VÁRIOS itens (curinga, /T). Com /C o icacls segue adiante nos
+  erros, mas devolve 0 mesmo tendo falhado em algum arquivo — a falha passaria
+  em silêncio. Por isso a primeira passada vai SEM /C: parou no primeiro erro,
+  o código de saída diz, e o instalador avisa. Só então repete com /C, para o
+  que puder ser tratado não ficar para trás. }
+function IcaclsVarios(const Alvo, Params: String): Boolean;
+begin
+  Result := Icacls(Alvo, Params + ' /L /Q');
+  if not Result then Icacls(Alvo, Params + ' /C /L /Q');
+end;
+
+{ Há atalho de pasta ou de arquivo (junção, link simbólico) dentro de `Dir`?
+  O "icacls /T" ENTRA nos atalhos de pasta, mesmo com /L, e trocaria o dono e
+  as permissões do que está do outro lado — fora da instalação. `Qual` devolve
+  o primeiro encontrado. }
+function TemAtalho(const Dir: String; var Qual: String): Boolean;
+var
+  F: TFindRec;
+begin
+  Result := False;
+  if not FindFirst(AddBackslash(Dir) + '*', F) then exit;
+  try
+    repeat
+      if (F.Name <> '.') and (F.Name <> '..') then begin
+        if F.Attributes and FILE_ATTRIBUTE_REPARSE_POINT <> 0 then begin
+          Qual := AddBackslash(Dir) + F.Name;
+          Result := True;
+        end else if F.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
+          Result := TemAtalho(AddBackslash(Dir) + F.Name, Qual);
+      end;
+    until Result or (not FindNext(F));
+  finally
+    FindClose(F);
+  end;
+end;
+
+function PastaTemItens(const Dir: String): Boolean;
+var
+  F: TFindRec;
+begin
+  Result := False;
+  if not FindFirst(AddBackslash(Dir) + '*', F) then exit;
+  try
+    repeat
+      if (F.Name <> '.') and (F.Name <> '..') then Result := True;
+    until Result or (not FindNext(F));
+  finally
+    FindClose(F);
+  end;
+end;
+
+{ Dono = Administradores e permissões só herdadas para o CONTEÚDO de `Dir`,
+  uma pasta por vez e sem entrar em atalho (o atalho em si é tratado, o
+  destino dele não). É o caminho lento, para a árvore que tem atalho. }
+procedure ReporPastaAPasta(const Dir: String; var Ok: Boolean);
+var
+  F: TFindRec;
+begin
+  if not PastaTemItens(Dir) then exit;
+  if not IcaclsVarios(AddBackslash(Dir) + '*', '/setowner ' + SID_ADMINS) then Ok := False;
+  if not IcaclsVarios(AddBackslash(Dir) + '*', '/reset') then Ok := False;
+  if not FindFirst(AddBackslash(Dir) + '*', F) then exit;
+  try
+    repeat
+      if (F.Name <> '.') and (F.Name <> '..') then
+        if (F.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and
+           (F.Attributes and FILE_ATTRIBUTE_REPARSE_POINT = 0) then
+          ReporPastaAPasta(AddBackslash(Dir) + F.Name, Ok);
+    until not FindNext(F);
+  finally
+    FindClose(F);
+  end;
+end;
+
+{ O mesmo para o conteúdo inteiro de `Dir`: de uma vez (icacls /T) quando não
+  há atalho na árvore, que é o caso de sempre; pasta a pasta quando há. }
+procedure ReporConteudo(const Dir: String; var Ok: Boolean);
+var
+  Qual: String;
+begin
+  if not PastaTemItens(Dir) then exit;
+  if TemAtalho(Dir, Qual) then begin
+    Log('Permissoes: atalho de pasta dentro da instalacao (' + Qual + '); "' + Dir +
+        '" sera tratada pasta a pasta, sem entrar nele.');
+    ReporPastaAPasta(Dir, Ok);
+  end else begin
+    if not IcaclsVarios(AddBackslash(Dir) + '*', '/setowner ' + SID_ADMINS + ' /T') then Ok := False;
+    if not IcaclsVarios(AddBackslash(Dir) + '*', '/reset /T') then Ok := False;
+  end;
+end;
+
+function ProtegerPastas(): Boolean;
+var
+  App, Item, PermServico, PermAdmin, PermRaiz: String;
+  F: TFindRec;
+  Ok, EhPasta, EhAtalho: Boolean;
+begin
+  App := ExpandConstant('{app}');
+  Ok := True;
+  PermAdmin := ';S-1-5-32-544;S-1-5-18;';
+  PermServico := PermAdmin + 'S-1-5-19;';
+  PermRaiz := PermServico + 'S-1-5-32-545;';
+  Status('Restringindo as permissões da pasta do sistema...');
+  ForceDirectories(App + '\logs');
+  ForceDirectories(App + '\tmp');
+
+  { 1. A raiz: dono, herança do disco fora, as quatro contas previstas e mais
+       nenhuma. Sem "and" entre os passos: o que vem depois roda mesmo que um
+       falhe, para a pasta nunca ficar pela metade. }
+  if not Icacls(App, '/setowner ' + SID_ADMINS + ' /L /Q') then Ok := False;
+  if not Icacls(App, '/inheritance:r' +
+                ' /grant:r ' + SID_ADMINS + ':(OI)(CI)F' +
+                ' /grant:r ' + SID_SYSTEM + ':(OI)(CI)F' +
+                ' /grant:r ' + SID_SERVICO + ':(OI)(CI)RX' +
+                ' /grant:r ' + SID_USUARIOS + ':(OI)(CI)RX') then Ok := False;
+  if not TirarContasDeFora(App, PermRaiz) then Ok := False;
+
+  { 2. Cada item da raiz. logs\, tmp\ e os .env têm permissão própria, mais
+       fechada que a da raiz, e por isso NÃO passam pelo "voltar a herdar":
+       ficariam, por um instante, com a leitura dos Usuários. }
+  Status('Restringindo as permissões dos arquivos do sistema...');
+  if FindFirst(App + '\*', F) then
+    try
+      repeat
+        if (F.Name <> '.') and (F.Name <> '..') then begin
+          Item := App + '\' + F.Name;
+          EhPasta := (F.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0);
+          EhAtalho := (F.Attributes and FILE_ATTRIBUTE_REPARSE_POINT <> 0);
+          if not Icacls(Item, '/setowner ' + SID_ADMINS + ' /L /Q') then Ok := False;
+          if EhAtalho then begin
+            { Só o atalho; o destino dele não é desta instalação. }
+            Log('Permissoes: "' + Item + '" e um atalho; o destino dele nao foi alterado.');
+            if not Icacls(Item, '/reset /L /Q') then Ok := False;
+          end
+          else if EhPasta and ((CompareText(F.Name, 'logs') = 0) or (CompareText(F.Name, 'tmp') = 0)) then begin
+            if not Icacls(Item, '/inheritance:r' +
+                          ' /grant:r ' + SID_ADMINS + ':(OI)(CI)F' +
+                          ' /grant:r ' + SID_SYSTEM + ':(OI)(CI)F' +
+                          ' /grant:r ' + SID_SERVICO + ':(OI)(CI)M') then Ok := False;
+            if not TirarContasDeFora(Item, PermServico) then Ok := False;
+            ReporConteudo(Item, Ok);
+          end
+          else if (not EhPasta) and (CompareText(F.Name, '.env') = 0) then begin
+            if not ProtegerArquivo(Item, True) then Ok := False;
+            if not TirarContasDeFora(Item, PermServico) then Ok := False;
+          end
+          else if (not EhPasta) and (CompareText(Copy(F.Name, 1, 5), '.env.') = 0) then begin
+            { Cópias do .env (a do "instalar do zero"): só Administradores. }
+            if not ProtegerArquivo(Item, False) then Ok := False;
+            if not TirarContasDeFora(Item, PermAdmin) then Ok := False;
+          end
+          else begin
+            if not Icacls(Item, '/reset /L /Q') then Ok := False;
+            if EhPasta then ReporConteudo(Item, Ok);
+          end;
+        end;
+      until not FindNext(F);
+    finally
+      FindClose(F);
+    end;
+
+  Result := Ok;
+  if not Result then
+    Caixa('ATENÇÃO: não foi possível restringir por completo as permissões da pasta do sistema:' + #13#10 +
+          App + #13#10 + #13#10 +
+          'Sem isso, outros usuários deste servidor podem conseguir alterar os arquivos do ' +
+          'sistema ou ler os registros dele. O sistema foi instalado; peça ao administrador do ' +
+          'Windows para conferir o dono e as permissões da pasta. O comando que falhou está no ' +
+          'log do instalador (execute o setup com /LOG="arquivo" para gravá-lo).', mbCriticalError, MB_OK, IDOK);
 end;
 
 { Grava um arquivo com segredo SÓ DEPOIS de restringi-lo: cria vazio, aplica a
-  permissão e então escreve. Reescrever um arquivo que já existe mantém a
-  permissão dele. Devolve False, sem escrever nada, se a permissão falhar. }
-function GravarProtegido(const Arq, Conteudo: String; ComServico: Boolean): Boolean;
+  permissão e então escreve os bytes como vieram. Reescrever um arquivo que já
+  existe mantém a permissão dele. Devolve False, sem escrever nada, se a
+  permissão falhar. }
+function GravarProtegidoBruto(const Arq: String; const Bytes: AnsiString; ComServico: Boolean): Boolean;
 begin
   Result := False;
   if not SaveStringToFile(Arq, '', False) then exit;
   if not ProtegerArquivo(Arq, ComServico) then exit;
-  Result := SaveStringToFile(Arq, Conteudo, False);
+  Result := SaveStringToFile(Arq, Bytes, False);
+end;
+
+{ O mesmo, para texto: sai em UTF-8 sem BOM, que é como o Node lê. }
+function GravarProtegido(const Arq, Conteudo: String; ComServico: Boolean): Boolean;
+begin
+  Result := GravarProtegidoBruto(Arq, Utf8Encode(Conteudo), ComServico);
 end;
 
 procedure AvisarEnvDesprotegido();
 begin
-  MsgBox('ATENÇÃO: não foi possível restringir o acesso ao arquivo de configuração:' + #13#10 +
-         ExpandConstant('{app}\.env') + #13#10 + #13#10 +
-         'Ele guarda a senha do banco de dados. Até que seja corrigido, outros usuários deste ' +
-         'servidor podem conseguir lê-lo. Num PowerShell como Administrador:' + #13#10 + #13#10 +
-         'icacls "' + ExpandConstant('{app}\.env') + '" /inheritance:r /grant:r *S-1-5-32-544:F ' +
-         '/grant:r *S-1-5-18:F /grant:r *S-1-5-19:R', mbCriticalError, MB_OK);
+  Caixa('ATENÇÃO: não foi possível restringir o acesso ao arquivo de configuração:' + #13#10 +
+        ExpandConstant('{app}\.env') + #13#10 + #13#10 +
+        'Ele guarda a senha do banco de dados. Até que seja corrigido, outros usuários deste ' +
+        'servidor podem conseguir lê-lo. Num PowerShell como Administrador:' + #13#10 + #13#10 +
+        'icacls "' + ExpandConstant('{app}\.env') + '" /inheritance:r /grant:r *S-1-5-32-544:F ' +
+        '/grant:r *S-1-5-18:F /grant:r *S-1-5-19:R', mbCriticalError, MB_OK, IDOK);
 end;
 
-{ Copia um item da instalacao atual para a pasta de rollback. Aceita arquivo
-  ou pasta; ausencia nao e erro (versao antiga pode nao ter o item). }
-procedure GuardarParaRollback(const Nome: String);
+{ --------------------------------------------------------------------------
+  Cópia da versão anterior, para a volta.
+
+  Antes de trocar os arquivos numa ATUALIZAÇÃO, o que a troca sobrescreve vai
+  para `.versao-anterior\`. Se o banco falhar ou o sistema não responder
+  depois, `VoltarVersaoAnterior` devolve esses arquivos. Não desfaz o BANCO:
+  para isso existe o backup .bak, que é restaurado à mão — reverter migration
+  automaticamente exigiria um "down" por migration que este projeto não tem.
+
+  O que entra na cópia:
+    - sempre: dist\, db\, iis\, proxy\, os .mjs, o package.json e o
+      verificar-instalacao.ps1 (uns 50 MB);
+    - só quando o INSTALADO é diferente do que vem neste pacote: node.exe,
+      nssm.exe e node_modules\ (uns 250 MB). A comparação é por SHA-256,
+      contra as impressões gravadas no setup ao compilar; o node_modules, pelo
+      índice que o npm grava nele. Até a 1.4.32 eles nunca eram guardados, e a
+      volta de uma versão que trocava o Node ou uma biblioteca devolvia um
+      programa antigo sobre binários novos.
+
+  A cópia só é apagada quando uma atualização TERMINA BEM (banco pronto e
+  sistema respondendo). Rodar o instalador de novo depois de uma falha não a
+  refaz por cima — a pasta, nessa hora, já tem os arquivos novos, e copiá-los
+  apagaria a única cópia da versão que funcionava (ver ManterCopiaAnterior).
+  -------------------------------------------------------------------------- }
+
+{ Copia uma pasta inteira com o robocopy (aguenta caminho longo e nao entra em
+  juncao). `Espelhar` deixa o destino IGUAL a origem, apagando o que sobrar:
+  e o que a volta precisa, para nao ficar arquivo da versao nova no meio da
+  antiga. O robocopy devolve menos de 8 quando copiou sem erro. }
+function CopiarPasta(const Origem, Destino: String; Espelhar: Boolean): Boolean;
+var
+  Code: Integer;
+  Modo: String;
+begin
+  if Espelhar then Modo := '/MIR' else Modo := '/E';
+  Result := Exec(ExpandConstant('{sys}\robocopy.exe'),
+                 '"' + Origem + '" "' + Destino + '" ' + Modo +
+                 ' /R:2 /W:2 /XJ /NFL /NDL /NJH /NJS /NP',
+                 '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code >= 0) and (Code < 8);
+  if not Result then
+    Log('Copia falhou (robocopy, codigo ' + IntToStr(Code) + '): "' + Origem + '" -> "' + Destino + '"');
+end;
+
+{ Copia um item da instalacao atual para a pasta de volta. Aceita arquivo ou
+  pasta; ausencia nao e erro (versao antiga pode nao ter o item). }
+function GuardarItem(const Nome: String): Boolean;
 var
   Origem, Destino: String;
 begin
+  Result := True;
   Origem := AddBackslash(ExpandConstant('{app}')) + Nome;
   Destino := AddBackslash(RollbackPasta) + Nome;
-  if DirExists(Origem) then begin
-    CreateDir(Destino);
-    Exec(ExpandConstant('{sys}\xcopy.exe'), '"' + Origem + '" "' + Destino + '" /E /I /Q /Y /H',
-         '', SW_HIDE, ewWaitUntilTerminated, CodigoIgnorado);
-  end else if FileExists(Origem) then
-    FileCopy(Origem, Destino, False);
+  if DirExists(Origem) then
+    Result := CopiarPasta(Origem, Destino, False)
+  else if FileExists(Origem) then begin
+    Result := FileCopy(Origem, Destino, False);
+    if not Result then Log('Copia falhou: "' + Origem + '" -> "' + Destino + '"');
+  end;
 end;
 
-{ Devolve os arquivos guardados. Chamado so quando o servico nao sobe depois da
-  atualizacao — o cliente fica com a versao que estava funcionando. }
-procedure DesfazerTroca();
+procedure Guardar(const Nome: String; var Ok: Boolean);
 begin
-  if RollbackPasta = '' then exit;
-  if not DirExists(RollbackPasta) then exit;
-  Status('Desfazendo a troca de arquivos...');
-  Exec(ExpandConstant('{sys}\xcopy.exe'),
-       '"' + AddBackslash(RollbackPasta) + '*" "' + AddBackslash(ExpandConstant('{app}')) + '" /E /I /Q /Y /H',
-       '', SW_HIDE, ewWaitUntilTerminated, CodigoIgnorado);
+  if Ok then Ok := GuardarItem(Nome);
+end;
+
+{ O arquivo instalado e diferente do que vem neste pacote? Sem impressao do
+  pacote, ou sem conseguir ler o instalado, a resposta e sim: guarda. }
+function MudouNoPacote(const Nome, HashDoPacote: String): Boolean;
+var
+  Arq: String;
+begin
+  Result := True;
+  Arq := AddBackslash(ExpandConstant('{app}')) + Nome;
+  if (HashDoPacote = '') or (not FileExists(Arq)) then exit;
+  try
+    Result := (CompareText(GetSHA256OfFile(Arq), HashDoPacote) <> 0);
+  except
+    Result := True;
+  end;
+end;
+
+{ Faz a copia da versao instalada. So devolve True com a copia COMPLETA: o
+  arquivo-marca e o ultimo a ser gravado. }
+function GuardarVersaoAnterior(): Boolean;
+var
+  Ok: Boolean;
+begin
+  Result := False;
+  DelTree(RollbackPasta, True, True, True);
+  if not ForceDirectories(RollbackPasta) then exit;
+  Ok := True;
+  Guardar('dist', Ok);
+  Guardar('db', Ok);
+  Guardar('iis', Ok);
+  Guardar('proxy', Ok);
+  Guardar('package.json', Ok);
+  Guardar('start-server.mjs', Ok);
+  Guardar('db-setup.mjs', Ok);
+  Guardar('conferir-cadastros.mjs', Ok);
+  Guardar('backup-rotina.mjs', Ok);
+  Guardar('redefinir-senha-admin.mjs', Ok);
+  Guardar('verificar-instalacao.ps1', Ok);
+  if MudouNoPacote('node.exe', '{#HashNode}') then Guardar('node.exe', Ok);
+  if MudouNoPacote('nssm.exe', '{#HashNssm}') then Guardar('nssm.exe', Ok);
+  if MudouNoPacote('node_modules\.package-lock.json', '{#HashModulos}') then begin
+    Log('Copia de volta: as bibliotecas (node_modules) mudam nesta versao; guardando tambem.');
+    WizardForm.StatusLabel.Caption := 'Guardando a versão anterior (bibliotecas, pode levar um minuto)...';
+    WizardForm.StatusLabel.Update;
+    Guardar('node_modules', Ok);
+  end;
+  if not Ok then exit;
+  { A marca diz de que versao e a copia e contra qual pacote ela foi feita. }
+  Result := SaveStringToFile(AddBackslash(RollbackPasta) + MARCA_ROLLBACK,
+                             AntVersao + #13#10 + 'copia feita pelo instalador da versao {#AppVersion}' + #13#10,
+                             False);
+end;
+
+{ A copia que ficou de outra execucao serve para ESTE pacote?
+
+  O node.exe, o nssm.exe e o node_modules so entram na copia quando sao
+  diferentes dos do pacote que a FEZ. Uma copia mantida pode ter sido feita
+  por outro pacote (a 1.4.33 falhou e voltou; agora roda a 1.4.34, que troca
+  as bibliotecas): sem o node_modules na copia, a volta devolveria o programa
+  antigo sobre as bibliotecas novas.
+
+  Por isso, antes de trocar qualquer arquivo, o que falta na copia e e
+  diferente NESTE pacote e guardado agora. O item que nao esta na copia era
+  igual ao do pacote que a fez, e por isso aquele pacote nao o alterou: o que
+  esta na pasta ainda e o da versao guardada. Devolve False se nao conseguiu
+  completar (e tira da copia o pedaco que ficou pela metade). }
+function CompletarCopiaAnterior(): Boolean;
+var
+  Ok: Boolean;
+begin
+  Ok := True;
+  if (not FileExists(AddBackslash(RollbackPasta) + 'node.exe')) and
+     MudouNoPacote('node.exe', '{#HashNode}') then begin
+    Log('Copia de volta: completando com o node.exe, que muda neste pacote.');
+    Guardar('node.exe', Ok);
+    if not Ok then DeleteFile(AddBackslash(RollbackPasta) + 'node.exe');
+  end;
+  if Ok and (not FileExists(AddBackslash(RollbackPasta) + 'nssm.exe')) and
+     MudouNoPacote('nssm.exe', '{#HashNssm}') then begin
+    Log('Copia de volta: completando com o nssm.exe, que muda neste pacote.');
+    Guardar('nssm.exe', Ok);
+    if not Ok then DeleteFile(AddBackslash(RollbackPasta) + 'nssm.exe');
+  end;
+  if Ok and (not DirExists(AddBackslash(RollbackPasta) + 'node_modules')) and
+     MudouNoPacote('node_modules\.package-lock.json', '{#HashModulos}') then begin
+    Log('Copia de volta: completando com as bibliotecas (node_modules), que mudam neste pacote.');
+    WizardForm.StatusLabel.Caption := 'Guardando a versão anterior (bibliotecas, pode levar um minuto)...';
+    WizardForm.StatusLabel.Update;
+    Guardar('node_modules', Ok);
+    if not Ok then DelTree(AddBackslash(RollbackPasta) + 'node_modules', True, True, True);
+  end;
+  Result := Ok;
+end;
+
+{ Ja existe uma copia completa, de uma atualizacao que nao terminou: fica ela,
+  ou faz-se outra por cima?
+
+  Fica, quando a pasta ja tem ESTA versao (e o instalador rodando de novo
+  depois da falha), quando tem a mesma versao da copia (ja voltou), ou quando
+  o sistema nao estava respondendo ao comecar (a versao na pasta nunca
+  funcionou). Com o sistema NO AR numa outra versao, a copia e sobra de uma
+  falha antiga, resolvida por fora do instalador: voltar para ela pularia
+  versoes para tras, entao faz-se a copia nova. }
+function ManterCopiaAnterior(NoArAoComecar: Boolean): Boolean;
+var
+  VersaoCopia: String;
+begin
+  Result := False;
+  if not FileExists(AddBackslash(RollbackPasta) + MARCA_ROLLBACK) then exit;
+  VersaoCopia := VersaoDaPasta(RollbackPasta);
+  if VersaoCopia = '' then exit;
+  Result := (AntVersao = '{#AppVersion}') or (AntVersao = VersaoCopia) or (not NoArAoComecar);
+  if Result then
+    Log('Copia de volta: mantida a que ja existia (versao ' + VersaoCopia + '), de uma ' +
+        'atualizacao que nao terminou.')
+  else
+    Log('Copia de volta: a que existia (versao ' + VersaoCopia + ') e de uma falha antiga; o ' +
+        'sistema estava no ar na versao ' + AntVersao + '. Refazendo.');
+end;
+
+{ Devolve os arquivos guardados: cada pasta volta IGUAL a como estava (o que a
+  versao nova acrescentou nela sai), cada arquivo e regravado. Devolve False se
+  algum item nao voltou. O servico tem de estar parado. }
+function DesfazerTroca(): Boolean;
+var
+  F: TFindRec;
+  App, Origem: String;
+begin
+  Result := False;
+  if (RollbackPasta = '') or (not DirExists(RollbackPasta)) then exit;
+  App := ExpandConstant('{app}');
+  WizardForm.StatusLabel.Caption := 'Devolvendo os arquivos da versão anterior...';
+  WizardForm.StatusLabel.Update;
+  if not FindFirst(AddBackslash(RollbackPasta) + '*', F) then exit;
+  Result := True;
+  try
+    repeat
+      if (F.Name <> '.') and (F.Name <> '..') and (CompareText(F.Name, MARCA_ROLLBACK) <> 0) then begin
+        Origem := AddBackslash(RollbackPasta) + F.Name;
+        if F.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then begin
+          if not CopiarPasta(Origem, App + '\' + F.Name, True) then Result := False;
+        end else if not FileCopy(Origem, App + '\' + F.Name, False) then begin
+          Log('Volta: nao foi possivel devolver "' + F.Name + '"');
+          Result := False;
+        end;
+      end;
+    until not FindNext(F);
+  finally
+    FindClose(F);
+  end;
+end;
+
+{ "Instalar do zero": guarda o `.env` da instalação anterior, byte a byte, em
+  `.env.anterior-<data>` na pasta nova, legível só por Administradores e
+  SYSTEM. Falhar aqui não impede a instalação: a chave dos segredos, que é o
+  que não se recupera de outro jeito, já está na memória (MontarEnv). }
+procedure GuardarEnvAnterior();
+var
+  Bruto: AnsiString;
+  Origem, Destino: String;
+begin
+  EnvAnteriorCopia := '';
+  if AntPasta = '' then exit;
+  Origem := AddBackslash(AntPasta) + '.env';
+  if not FileExists(Origem) then exit;
+  if not LoadStringFromFile(Origem, Bruto) then begin
+    Log('.env anterior: nao foi possivel ler ' + Origem + '; a copia nao foi feita.');
+    exit;
+  end;
+  ForceDirectories(ExpandConstant('{app}'));
+  Destino := ExpandConstant('{app}\.env.anterior-') + GetDateTimeString('yyyymmdd-hhnnss', #0, #0);
+  if GravarProtegidoBruto(Destino, Bruto, False) then begin
+    EnvAnteriorCopia := Destino;
+    Log('.env anterior guardado em ' + Destino);
+  end else begin
+    DeleteFile(Destino);
+    Log('.env anterior: nao foi possivel guardar a copia em ' + Destino);
+  end;
 end;
 
 { Roda ANTES de copiar arquivo nenhum: é aqui que dá para parar o serviço (que
@@ -1777,8 +2826,11 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
+  App: String;
+  Rodava, NoAr, CopiaMantida, CopiaOk: Boolean;
 begin
   Result := '';
+  App := ExpandConstant('{app}');
 
   { O icacls funciona nesta máquina? (1.4.28) Sem ele o .env e a pasta ficariam
     abertos; melhor parar AQUI, antes de mexer em qualquer coisa. }
@@ -1791,39 +2843,90 @@ begin
   end;
   DeleteFile(ExpandConstant('{tmp}\teste-permissao.txt'));
 
+  { Antes de parar o serviço: o sistema está respondendo? Só interessa quando
+    ficou uma cópia de volta de outra execução (ver ManterCopiaAnterior). }
+  Rodava := ServicoRodando(SERVICO);
+  NoAr := False;
+  if EhAtualizar and Rodava then
+    if AtualizacaoPendente(App) then
+      NoAr := SistemaResponde(UrlSaudeDe(App));
+
   if ServicoExiste(SERVICO) then begin
     Status('Parando o serviço do sistema...');
     if not PararServico(SERVICO) then begin
-      Result := 'Não foi possível parar o serviço "' + SERVICO + '".' + #13#10 + #13#10 +
-                'Pare o serviço pelo Gerenciador de Serviços do Windows e execute o ' +
-                'instalador novamente.';
+      { O pedido de parada já foi feito: sem iniciar de novo, o servidor ficaria
+        fora do ar com a instalação abortada — e, no modo silencioso, sem
+        ninguém ver. }
+      Result := 'O serviço "' + SERVICO + '" não parou por completo em 60 segundos.' + #13#10 + #13#10 +
+                'Nenhum arquivo foi alterado.';
+      if Rodava then begin
+        if IniciarDeNovo(SERVICO) then
+          Result := Result + ' O serviço foi iniciado de novo e o sistema continua na versão que estava.'
+        else
+          Result := Result + ' ATENÇÃO: o serviço NÃO voltou a iniciar e o sistema está FORA DO AR: ' +
+                    'no console de Serviços do Windows, espere ele constar como parado (ou encerre o ' +
+                    'node.exe da pasta do sistema pelo Gerenciador de Tarefas) e inicie-o.';
+      end;
+      Result := Result + #13#10 + #13#10 +
+                'Para atualizar, pare o serviço pelo console de Serviços do Windows, espere ele ' +
+                'constar como parado e execute o instalador novamente.';
       exit;
     end;
   end;
 
   { --- ATUALIZACAO: guarda a versao anterior antes de trocar os arquivos ---
-    So o que a troca sobrescreve: `dist`, `db`, os .mjs e o package.json. O
-    node.exe, o nssm.exe e o node_modules pesam ~200 MB e mudam raramente — e
-    o `.env` e a pasta `logs` nao sao tocados pela copia.
-
-    Se o servico nao subir depois, `DesfazerTroca` devolve estes arquivos. Nao
-    desfaz o BANCO: para isso existe o backup .bak, que e restaurado a mao —
-    reverter migration automaticamente exigiria um "down" por migration que
-    este projeto nao tem. }
+    Ver "Copia da versao anterior, para a volta", acima. Sem a copia nao ha
+    volta; por isso, se ela falhar (disco cheio, em geral), a decisao de seguir
+    sem ela e de quem instala — e, sem ninguem para responder, a atualizacao
+    para aqui, antes de trocar qualquer arquivo. }
   if EhAtualizar then begin
-    Status('Guardando a versão anterior...');
-    RollbackPasta := ExpandConstant('{app}\.versao-anterior');
-    DelTree(RollbackPasta, True, True, True);
-    CreateDir(RollbackPasta);
-    GuardarParaRollback('dist');
-    GuardarParaRollback('db');
-    GuardarParaRollback('package.json');
-    GuardarParaRollback('start-server.mjs');
-    GuardarParaRollback('db-setup.mjs');
-    GuardarParaRollback('conferir-cadastros.mjs');
+    RollbackPasta := App + '\' + PASTA_ROLLBACK;
+    CopiaMantida := ManterCopiaAnterior(NoAr);
+    if CopiaMantida then begin
+      RollbackVersao := VersaoDaPasta(RollbackPasta);
+      { Mantida, mas talvez feita por OUTRO pacote: completa o que este troca. }
+      CopiaOk := CompletarCopiaAnterior;
+    end else begin
+      Status('Guardando a versão anterior...');
+      CopiaOk := GuardarVersaoAnterior;
+      if CopiaOk then RollbackVersao := AntVersao;
+    end;
+    if not CopiaOk then begin
+      if Caixa('Não foi possível guardar a cópia da versão atual do sistema em:' + #13#10 +
+               App + '\' + PASTA_ROLLBACK + #13#10 + #13#10 +
+               'A causa mais comum é falta de espaço em disco. Sem essa cópia, se a atualização ' +
+               'falhar o instalador NÃO terá como voltar à versão que está funcionando.' + #13#10 + #13#10 +
+               'Continuar a atualização sem a cópia?' + #13#10 + #13#10 +
+               'O recomendado é responder Não, liberar espaço e executar o instalador de novo. ' +
+               'Nenhum arquivo foi alterado até aqui.',
+               mbError, MB_YESNO or MB_DEFBUTTON2, IDNO) <> IDYES then begin
+        { A cópia mantida de outra execução fica como está: continua sendo a
+          da versão que funcionava. A tentativa de agora, pela metade, sai. }
+        if not CopiaMantida then DelTree(RollbackPasta, True, True, True);
+        Result := 'A atualização foi interrompida antes de alterar qualquer arquivo: não foi ' +
+                  'possível guardar a cópia da versão atual (confira o espaço livre no disco ' +
+                  'da instalação).';
+        if Rodava then begin
+          if IniciarDeNovo(SERVICO) then
+            Result := Result + ' O serviço foi iniciado de novo.'
+          else
+            Result := Result + ' ATENÇÃO: o serviço "' + SERVICO + '" NÃO voltou a iniciar: ' +
+                      'inicie-o pelo console de Serviços do Windows.';
+        end;
+        exit;
+      end;
+      { Seguir sem cópia: a que há não serve para este pacote e não pode ser
+        usada numa volta. Sai do disco, e nesta execução não há oferta de volta. }
+      DelTree(RollbackPasta, True, True, True);
+      RollbackPasta := '';
+    end;
   end;
 
   if AntAchou and not EhAtualizar then begin
+    { "Instalar do zero" regrava o .env. O anterior fica guardado, restrito a
+      Administradores, ANTES de qualquer remoção: ele tem a chave dos segredos e
+      ajustes feitos à mão que nenhuma tela pergunta. }
+    GuardarEnvAnterior;
     Status('Removendo a instalação anterior...');
     RemoverServico(SERVICO, AntPasta);
     RemoverFirewall;
@@ -1887,6 +2990,17 @@ begin
          'SMTP_USER=' + Trim(PagSmtp.Values[2]) + #13#10 +
          'SMTP_PASS=' + PagSmtp.Values[3] + #13#10 +
          'SMTP_FROM=' + Trim(PagSmtp.Values[4]) + #13#10;
+  { "Instalar do zero" sobre uma instalação existente: a chave que cifra os
+    segredos gravados no BANCO (segredo do SSO, senha do SMTP) vem do .env
+    anterior. O banco não é apagado nessa opção; com uma chave nova, o que
+    está cifrado nele ficaria ilegível e teria de ser informado de novo. O
+    db-setup só gera uma chave quando o .env não tem nenhuma. }
+  if AntAchou and EnvLido and (EnvValor('SG_CHAVE_SEGREDOS') <> '') then
+    S := S + #13#10 +
+         '# Chave que cifra os segredos de SSO e de e-mail gravados no banco.' + #13#10 +
+         '# Mantida da instalação anterior. NÃO altere nem apague: sem ela os segredos' + #13#10 +
+         '# precisam ser informados de novo em Administração > Configurações.' + #13#10 +
+         'SG_CHAVE_SEGREDOS=' + EnvValor('SG_CHAVE_SEGREDOS') + #13#10;
   Result := S;
 end;
 
@@ -1896,7 +3010,7 @@ var
   i, n: Integer;
 begin
   Result := '';
-  if LoadStringsFromFile(Arquivo, Linhas) then begin
+  if LerLinhasTexto(Arquivo, Linhas) then begin
     n := GetArrayLength(Linhas);
     for i := n - Quantas to n - 1 do
       if i >= 0 then Result := Result + Linhas[i] + #13#10;
@@ -1918,7 +3032,7 @@ var
 begin
   Result := '';
   Dentro := False;
-  if not LoadStringsFromFile(Arquivo, Linhas) then Exit;
+  if not LerLinhasTexto(Arquivo, Linhas) then Exit;
   for i := 0 to GetArrayLength(Linhas) - 1 do begin
     if Pos(Marcador, Linhas[i]) > 0 then
       Dentro := True
@@ -1937,6 +3051,13 @@ begin
   Result := BlocoDoLog(Arquivo, '=== AVISO: LOG DE TRANSACOES ===');
 end;
 
+{ O banco tem atualizacoes que este pacote nao conhece (1.4.22)? Ate a 1.4.32
+  o aviso do db-setup so ia para o registro; agora aparece na tela. }
+function AvisoDeBancoMaisNovo(const Arquivo: String): String;
+begin
+  Result := BlocoDoLog(Arquivo, '=== AVISO: O BANCO ESTA NUMA VERSAO MAIS NOVA QUE ESTE INSTALADOR ===');
+end;
+
 { O login de instalação que ficou no .env é sysadmin? O db-setup informa. }
 function LogDizSysadmin(const Arquivo: String): Boolean;
 var
@@ -1944,29 +3065,36 @@ var
   i: Integer;
 begin
   Result := False;
-  if not LoadStringsFromFile(Arquivo, Linhas) then Exit;
+  if not LerLinhasTexto(Arquivo, Linhas) then Exit;
   for i := 0 to GetArrayLength(Linhas) - 1 do
     if Trim(Linhas[i]) = 'SYSADMIN=1' then Result := True;
 end;
 
-{ O .env no disco já tem a chave? (EnvTemChave olha o .env de ANTES.) }
-function EnvDoDiscoTemChave(const Chave: String): Boolean;
+{ Guarda em BackupFeito o caminho do backup que o db-setup acabou de gerar (a
+  linha BACKUP_ARQUIVO= do registro). O db-setup pode rodar mais de uma vez na
+  mesma instalacao, e so a que tinha atualizacao pendente gera backup: vale o
+  ultimo caminho informado. }
+procedure AnotarBackup(const Arquivo: String);
 var
   Linhas: TArrayOfString;
-  i, p: Integer;
-  L: String;
+  i: Integer;
 begin
-  Result := False;
-  if not LoadStringsFromFile(ExpandConstant('{app}\.env'), Linhas) then Exit;
-  for i := 0 to GetArrayLength(Linhas) - 1 do begin
-    L := Trim(Linhas[i]);
-    if (L = '') or (Copy(L, 1, 1) = '#') then continue;
-    p := Pos('=', L);
-    if (p > 0) and (CompareText(Trim(Copy(L, 1, p - 1)), Chave) = 0) then begin
-      Result := True;
-      exit;
-    end;
-  end;
+  if not LerLinhasTexto(Arquivo, Linhas) then Exit;
+  for i := 0 to GetArrayLength(Linhas) - 1 do
+    if Pos('BACKUP_ARQUIVO=', Linhas[i]) = 1 then
+      BackupFeito := Trim(Copy(Linhas[i], Length('BACKUP_ARQUIVO=') + 1, MaxInt));
+end;
+
+{ O paragrafo sobre o backup do banco das mensagens de falha. }
+function TextoBackup(): String;
+begin
+  if BackupFeito <> '' then
+    Result := 'Backup do banco feito antes desta atualização (fica no servidor do SQL Server):' + #13#10 +
+              BackupFeito
+  else
+    Result := 'Nesta execução nenhum backup do banco foi gerado (não havia atualização do banco ' +
+              'a aplicar, ou o backup não pôde ser feito). Os de atualizações anteriores ficam na ' +
+              'pasta de backup do SQL Server, com o nome "' + NomeBanco + '_antes_de_<versão>_<data>.bak".';
 end;
 
 { Executa o db-setup com as variaveis de ambiente da atualizacao. `Backup` e
@@ -1983,7 +3111,7 @@ end;
 
   Por isso o log e apagado antes: se o cmd nao chegar a cria-lo, a mensagem de
   erro mostra vazio em vez de mentir com o conteudo da instalacao anterior. }
-procedure RodarDbSetup(const ArqLog, Backup, LogSimple: String; var Code: Integer);
+procedure RodarDbSetup(const ArqLog, Backup, LogSimple, LoginExistente: String; var Code: Integer);
 var
   Extra: String;
 begin
@@ -1992,16 +3120,20 @@ begin
     CAMINHO do arquivo com o login de instalação — nunca uma senha. `set "X=Y"`
     protege o caminho de caracteres especiais do cmd. }
   Extra := '';
-  if (not EhAtualizar) or TrocarLoginNaAtualizacao then
+  if (not EhAtualizar) or TrocarLoginNaAtualizacao or FaltaLoginNoEnv then
     Extra := Extra + 'set "SG_LOGIN_APP=' + LoginApp + '"&& ';
   if ArqCredSetup <> '' then
     Extra := Extra + 'set "SG_CREDENCIAIS_SETUP=' + ArqCredSetup + '"&& ';
+  { O login dedicado ja existe no SQL Server: perguntar, trocar a senha ou
+    manter (ver SG_LOGIN_EXISTENTE no db-setup.mjs). }
+  Extra := Extra + 'set SG_LOGIN_EXISTENTE=' + LoginExistente + '&& ';
   Exec(ExpandConstant('{cmd}'),
        '/c "set SG_VERSAO={#AppVersion}&& set SG_BACKUP_ANTES=' + Backup +
        '&& set SG_LOG_SIMPLE=' + LogSimple + '&& ' + Extra + '"' +
        ExpandConstant('{app}\node.exe') + '" "' + ExpandConstant('{app}\db-setup.mjs') +
        '" > "' + ArqLog + '" 2>&1"',
        ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code);
+  AnotarBackup(ArqLog);
 end;
 
 { Senha do admin de volta à inicial (1.4.12). Mesmo jeito de chamar o node
@@ -2021,179 +3153,58 @@ begin
   if Code = 0 then
     Log('Senha do admin redefinida para a inicial.')
   else
-    MsgBox('Não foi possível redefinir a senha do admin (código ' + IntToStr(Code) + ').' + #13#10 + #13#10 +
-           'O sistema foi atualizado normalmente; só a senha não mudou. O motivo está em:' + #13#10 +
-           ArqLog, mbError, MB_OK);
+    Caixa('Não foi possível redefinir a senha do admin (código ' + IntToStr(Code) + ').' + #13#10 + #13#10 +
+          'O sistema foi atualizado normalmente; só a senha não mudou. O motivo está em:' + #13#10 +
+          ArqLog, mbError, MB_OK, IDOK);
 end;
 
-procedure ConfigurarBanco();
+{ ========================================================================== }
+{  Serviço do Windows e volta à versão anterior                               }
+{ ========================================================================== }
+
+{ O serviço que já existe é o DESTA pasta — o NSSM daqui, rodando o node.exe e
+  o start-server.mjs daqui? É o caso de toda atualização de uma instalação
+  feita pelo setup.exe: aí o serviço não precisa ser removido. }
+function ServicoDestaPasta(): Boolean;
 var
-  Code: Integer;
-  ArqLog, LogSimple: String;
+  App, v: String;
 begin
-  Status('Configurando o banco de dados...');
-  ArqLog := ExpandConstant('{app}\logs\instalacao-banco.log');
-
-  { Instalação nova (1.4.28): o login digitado vai para um arquivo na pasta
-    temporária do próprio setup, restrito a Administradores e SYSTEM, e o
-    db-setup recebe só o caminho. O arquivo é apagado logo depois. }
-  ArqCredSetup := '';
-  if not EhAtualizar then begin
-    ArqCredSetup := ExpandConstant('{tmp}\login-instalacao.txt');
-    if not GravarProtegido(ArqCredSetup,
-             'SQLSERVER_USER=' + Trim(PagLogin.Values[0]) + #13#10 +
-             'SQLSERVER_PASSWORD=' + PagLogin.Values[1] + #13#10, False) then begin
-      DeleteFile(ArqCredSetup);
-      ArqCredSetup := '';
-      BancoFalhou := True;
-      MsgBox('Não foi possível preparar o arquivo temporário com o login do banco (permissões).' + #13#10 + #13#10 +
-             'O banco NÃO foi configurado e o serviço não será iniciado. Execute o instalador ' +
-             'de novo, como Administrador.', mbError, MB_OK);
-      exit;
-    end;
-  end;
-
-  { SG_VERSAO nomeia o arquivo de backup; SG_BACKUP_ANTES liga a copia de
-    seguranca antes das migrations (so acontece se houver alguma pendente). }
-  LogSimple := 'perguntar';
-  RodarDbSetup(ArqLog, '1', LogSimple, Code);
-
-  { Codigo 4 (1.4.1) = banco no modo FULL sem backup do log. O db-setup PAROU
-    antes de gravar qualquer coisa: com o log cheio, nada grava, nem a
-    atualizacao. Foi o que parou a base do cliente em 26/10/2026, e o DBA nao
-    tinha como liberar. No modo SIMPLE o log se reaproveita sozinho; sem
-    backup do log, o FULL nao dava recuperacao nenhuma a mais, e o backup
-    completo diario continua igual. A decisao e de quem instala. Em modo
-    silencioso, a resposta e Nao: so avisa, como antes. }
-  if Code = 4 then begin
-    if SuppressibleMsgBox('O banco de dados está no modo de recuperação FULL, mas ninguém faz o ' +
-              'backup do log de transações.' + #13#10 + #13#10 +
-              'Nesse modo o log só libera espaço com esse backup. Sem ele, o log cresce até ' +
-              'encher, e o banco passa a recusar toda gravação: o SGConexos para (foi o que ' +
-              'aconteceu em 26/10/2026).' + #13#10 + #13#10 +
-              'Passar o banco para o modo SIMPLE e liberar o log agora? No modo SIMPLE o log ' +
-              'se reaproveita sozinho. O backup completo diário continua valendo; só deixa de ' +
-              'existir a recuperação ponto a ponto, que depende do backup do log e hoje não ' +
-              'acontece.' + #13#10 + #13#10 +
-              'Responda Não se o administrador do SQL Server for configurar o backup do log.',
-              mbConfirmation, MB_YESNO, IDNO) = IDYES then begin
-      Status('Liberando o log de transações do banco...');
-      LogSimple := '1';
-    end else
-      LogSimple := '0';
-    RodarDbSetup(ArqLog, '1', LogSimple, Code);
-  end;
-
-  { Codigo 3 = o db-setup nao conseguiu o backup e PAROU antes de mexer no
-    banco. E o unico caso em que vale perguntar: o banco esta intacto, e a
-    decisao de seguir sem copia de seguranca e do cliente, nao do instalador.
-
-    Sem esta distincao, quem nao tem permissao de BACKUP DATABASE (comum
-    quando o DBA entrega o banco pronto com db_owner) ficaria travado sem
-    conseguir atualizar. }
-  if Code = 3 then begin
-    if MsgBox('Não foi possível gerar o backup do banco antes de atualizá-lo.' + #13#10 + #13#10 +
-              UltimasLinhas(ArqLog, 8) + #13#10 +
-              'O banco ainda NÃO foi alterado.' + #13#10 + #13#10 +
-              'Continuar a atualização SEM a cópia de segurança? As alterações no banco ' +
-              'não têm como ser desfeitas depois.' + #13#10 + #13#10 +
-              'O recomendado é responder Não, resolver a permissão ou o espaço em disco, ' +
-              'e executar o instalador de novo.',
-              mbError, MB_YESNO or MB_DEFBUTTON2) = IDYES then begin
-      Status('Atualizando o banco sem backup...');
-      RodarDbSetup(ArqLog, '0', LogSimple, Code);
-    end;
-  end;
-
-  { O login de instalação não fica no disco nem um minuto a mais. }
-  if ArqCredSetup <> '' then begin
-    DeleteFile(ArqCredSetup);
-    ArqCredSetup := '';
-  end;
-
-  { Codigo 5 (1.4.28) = banco pronto, mas o login dedicado nao foi criado. Na
-    instalacao nova o db-setup gravou no .env o login digitado, para o sistema
-    subir; na atualizacao o .env ficou como estava. So avisa. }
-  if Code = 5 then begin
-    if EhAtualizar then
-      SuppressibleMsgBox('A atualização foi feita, mas o login próprio do sistema ("' + LoginApp +
-             '") não pôde ser criado:' + #13#10 + #13#10 +
-             BlocoDoLog(ArqLog, '=== LOGIN DEDICADO NAO CRIADO ===') +
-             'O sistema continua com o login atual, que tem controle total do SQL Server. Peça ao ' +
-             'administrador do SQL Server para criar o login dedicado (manual de instalação, ' +
-             'Anexo A) e trocá-lo no .env.', mbError, MB_OK, IDOK)
-    else if LogDizSysadmin(ArqLog) then
-      SuppressibleMsgBox('ATENÇÃO: o banco foi configurado, mas o login próprio do sistema ("' +
-             LoginApp + '") não pôde ser criado:' + #13#10 + #13#10 +
-             BlocoDoLog(ArqLog, '=== LOGIN DEDICADO NAO CRIADO ===') +
-             'O login "' + Trim(PagLogin.Values[0]) + '" ficou gravado no .env e é SYSADMIN: tem ' +
-             'controle total do SQL Server. O sistema não deve rodar assim. Peça ao administrador ' +
-             'do SQL Server para criar o login dedicado, com db_owner só no banco "' + NomeBanco +
-             '" (manual de instalação, Anexo A), e troque-o no .env.', mbCriticalError, MB_OK, IDOK)
-    else
-      SuppressibleMsgBox('O banco foi configurado, mas o login próprio do sistema ("' + LoginApp +
-             '") não pôde ser criado:' + #13#10 + #13#10 +
-             BlocoDoLog(ArqLog, '=== LOGIN DEDICADO NAO CRIADO ===') +
-             'O sistema vai rodar com o login "' + Trim(PagLogin.Values[0]) + '", digitado na ' +
-             'instalação. Ele não deve ser sysadmin: o sistema só precisa de db_owner no banco "' +
-             NomeBanco + '".', mbInformation, MB_OK, IDOK);
-    Code := 0;
-  end;
-
-  BancoFalhou := (Code <> 0);
-
-  { Instalação nova que falhou antes de o db-setup gravar o login no .env: o
-    login digitado vai para lá, como até a 1.4.27, para que "Atualizar" (rodar
-    o instalador de novo) consiga terminar o serviço — e ela oferece a troca
-    para o login dedicado. Sem isto o .env ficaria sem login e nada o
-    recuperaria a não ser editá-lo à mão. }
-  if BancoFalhou and (not EhAtualizar) and (not EnvDoDiscoTemChave('SQLSERVER_PASSWORD')) then
-    SaveStringToFile(ExpandConstant('{app}\.env'), '' + #13#10 +
-      '# Login de INSTALACAO, gravado porque a configuracao do banco falhou.' + #13#10 +
-      '# Ao rodar o instalador de novo (Atualizar), ele oferece trocar pelo login dedicado.' + #13#10 +
-      'SQLSERVER_USER=' + Trim(PagLogin.Values[0]) + #13#10 +
-      'SQLSERVER_PASSWORD=' + PagLogin.Values[1] + #13#10, True);
-
-  if BancoFalhou then
-    MsgBox('A configuração do banco de dados falhou.' + #13#10 + #13#10 +
-           UltimasLinhas(ArqLog, 12) + #13#10 +
-           'O sistema foi instalado, mas o serviço NÃO será iniciado enquanto isso não ' +
-           'for resolvido. O registro completo está em:' + #13#10 + ArqLog,
-           mbError, MB_OK)
-  else if BlocoDoLog(ArqLog, '=== AVISO: LOGIN SYSADMIN ===') <> '' then
-    SuppressibleMsgBox('Atenção ao login do banco de dados.' + #13#10 + #13#10 +
-           BlocoDoLog(ArqLog, '=== AVISO: LOGIN SYSADMIN ==='), mbInformation, MB_OK, IDOK);
-
-  if (not BancoFalhou) and (AvisoDeLogDeTransacoes(ArqLog) <> '') then
-    { So avisa: a instalacao seguiu. A escolha do modo de recuperacao e do DBA. }
-    SuppressibleMsgBox('Atenção ao log de transações do banco de dados.' + #13#10 + #13#10 +
-           AvisoDeLogDeTransacoes(ArqLog) +
-           'Veja "Backup do log de transações" no manual de instalação.',
-           mbInformation, MB_OK, IDOK);
-end;
-
-procedure ConfigurarServico();
-var
-  Code: Integer;
-  Nssm, Node, App: String;
-  i: Integer;
-begin
-  Status('Instalando o serviço do Windows...');
-  Nssm := ExpandConstant('{app}\nssm.exe');
-  Node := ExpandConstant('{app}\node.exe');
+  Result := False;
   App := ExpandConstant('{app}');
+  if not RegQueryStringValue(HKEY_LOCAL_MACHINE, CHAVE_SERVICO, 'ImagePath', v) then exit;
+  if CompareText(RemoveQuotes(Trim(v)), App + '\nssm.exe') <> 0 then exit;
+  if not RegQueryStringValue(HKEY_LOCAL_MACHINE, CHAVE_SERVICO + '\Parameters', 'Application', v) then exit;
+  if CompareText(RemoveQuotes(Trim(v)), App + '\node.exe') <> 0 then exit;
+  if not RegQueryStringValue(HKEY_LOCAL_MACHINE, CHAVE_SERVICO + '\Parameters', 'AppParameters', v) then exit;
+  if CompareText(RemoveQuotes(Trim(v)), App + '\start-server.mjs') <> 0 then exit;
+  Result := True;
+end;
 
-  { Recriar em vez de instalar por cima: "nssm install" num serviço existente
-    falha, e antes essa falha passava despercebida — o serviço continuava
-    apontando para a instalação velha. }
-  RemoverServico(SERVICO, App);
+{ Cria o serviço (nssm install). False se o Windows recusar — o caso clássico
+  é o serviço anterior "marcado para exclusão" porque o console de Serviços
+  (services.msc) está aberto. }
+function CriarServico(): Boolean;
+var
+  Code: Integer;
+  App: String;
+begin
+  App := ExpandConstant('{app}');
+  Result := Exec(App + '\nssm.exe',
+                 'install ' + SERVICO + ' "' + App + '\node.exe" "' + App + '\start-server.mjs"',
+                 '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  if not Result then
+    Log('Servico: "nssm install" falhou (codigo ' + IntToStr(Code) + ').');
+end;
 
-  Exec(Nssm, 'install ' + SERVICO + ' "' + Node + '" "' + App + '\start-server.mjs"', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  if Code <> 0 then begin
-    ServicoFalhou := True;
-    MsgBox('Não foi possível criar o serviço do Windows "' + SERVICO + '".', mbError, MB_OK);
-    exit;
-  end;
+{ A configuração do serviço: vale para o recém-criado e para o que já existia
+  (o "nssm set" regrava o valor). Reaplicada a cada instalação e atualização. }
+procedure AjustarServico();
+var
+  Code: Integer;
+  Nssm, App: String;
+begin
+  Nssm := ExpandConstant('{app}\nssm.exe');
+  App := ExpandConstant('{app}');
   Exec(Nssm, 'set ' + SERVICO + ' AppDirectory "' + App + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(Nssm, 'set ' + SERVICO + ' DisplayName "{#AppNomeLongo}"', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(Nssm, 'set ' + SERVICO + ' Description "Servidor do {#AppNomeLongo}"', '', SW_HIDE, ewWaitUntilTerminated, Code);
@@ -2216,12 +3227,400 @@ begin
     precisa de credencial de rede. }
   Exec(Nssm, 'set ' + SERVICO + ' ObjectName "' + CONTA_SERVICO + '" ""', '', SW_HIDE, ewWaitUntilTerminated, Code);
   if Code <> 0 then
-    MsgBox('ATENÇÃO: não foi possível configurar o serviço para rodar com a conta Serviço Local ' +
-           '(código ' + IntToStr(Code) + '). Ele vai rodar com a conta Sistema Local, que tem ' +
-           'controle total desta máquina.' + #13#10 + #13#10 +
-           'Para corrigir depois, num PowerShell como Administrador:' + #13#10 +
-           '"' + Nssm + '" set ' + SERVICO + ' ObjectName "' + CONTA_SERVICO + '" ""',
-           mbCriticalError, MB_OK);
+    Caixa('ATENÇÃO: não foi possível configurar o serviço para rodar com a conta Serviço Local ' +
+          '(código ' + IntToStr(Code) + '). Ele vai rodar com a conta Sistema Local, que tem ' +
+          'controle total desta máquina.' + #13#10 + #13#10 +
+          'Para corrigir depois, num PowerShell como Administrador:' + #13#10 +
+          '"' + Nssm + '" set ' + SERVICO + ' ObjectName "' + CONTA_SERVICO + '" ""',
+          mbCriticalError, MB_OK, IDOK);
+end;
+
+{ Há uma versão anterior para onde voltar? Só numa atualização de verdade: a
+  execução que TERMINA uma instalação parada no banco (FaltaLoginNoEnv) não
+  tem versão anterior que funcionasse. }
+function PodeVoltar(): Boolean;
+begin
+  Result := EhAtualizar and (RollbackPasta <> '') and (not FaltaLoginNoEnv);
+end;
+
+function NomeVersaoAnterior(): String;
+begin
+  if RollbackVersao <> '' then
+    Result := 'a versão anterior (' + RollbackVersao + ')'
+  else
+    Result := 'a versão anterior';
+end;
+
+{ Devolve os arquivos da versão anterior, sobe o serviço e diz como ficou. A
+  cópia NÃO é apagada: ela só sai quando uma atualização termina bem. }
+procedure VoltarVersaoAnterior();
+var
+  Arquivos, Subiu: Boolean;
+  App: String;
+begin
+  App := ExpandConstant('{app}');
+  VoltouVersao := True;
+  Status('Voltando para a versão anterior...');
+  { Com o serviço ainda em pé, devolver arquivos por cima dos que estão em uso
+    deixaria a pasta misturada (metade de cada versão). Não parou: não copia. }
+  if not PararServico(SERVICO) then begin
+    Caixa('NÃO foi possível voltar para ' + NomeVersaoAnterior + ' agora: o serviço "' + SERVICO +
+          '" não parou por completo em 60 segundos. Nenhum arquivo foi devolvido.' + #13#10 + #13#10 +
+          'O que fazer:' + #13#10 +
+          '    1. no console de Serviços do Windows, espere o serviço constar como parado; se não ' +
+          'parar, encerre pelo Gerenciador de Tarefas o node.exe da pasta ' + App + ';' + #13#10 +
+          '    2. execute este instalador de novo: a cópia da versão anterior continua guardada, e ' +
+          'a volta é oferecida outra vez se a atualização falhar;' + #13#10 +
+          '    ou, para voltar à mão: com o serviço parado, copie o conteúdo de ' + RollbackPasta +
+          ' por cima da pasta do sistema e inicie o serviço.' + #13#10 + #13#10 +
+          TextoBackup, mbError, MB_OK, IDOK);
+    exit;
+  end;
+  Arquivos := DesfazerTroca;
+  { A volta pode ter sido oferecida justamente porque o serviço não pôde ser
+    recriado: tenta de novo, agora com o nssm.exe da versão anterior. }
+  if not ServicoExiste(SERVICO) then
+    if CriarServico then AjustarServico;
+  Subiu := False;
+  if ServicoExiste(SERVICO) then begin
+    Status('Iniciando o serviço...');
+    Subiu := SubirServico;
+  end;
+
+  if Arquivos and Subiu then
+    Caixa('Os arquivos d' + NomeVersaoAnterior + ' foram restaurados e o sistema está respondendo.' + #13#10 + #13#10 +
+          'O BANCO DE DADOS não voltou: as alterações que esta atualização chegou a fazer nele ' +
+          'continuam. Confira o sistema; se ele falhar por causa do banco, restaure o backup.' + #13#10 + #13#10 +
+          TextoBackup, mbInformation, MB_OK, IDOK)
+  else if not Arquivos then
+    Caixa('Não foi possível devolver todos os arquivos d' + NomeVersaoAnterior + '.' + #13#10 + #13#10 +
+          'A cópia continua em:' + #13#10 + RollbackPasta + #13#10 + #13#10 +
+          'Com o serviço "' + SERVICO + '" parado, copie o conteúdo dela por cima da pasta do ' +
+          'sistema (' + App + ') e inicie o serviço. O que falhou está no log do instalador.' + #13#10 + #13#10 +
+          TextoBackup, mbError, MB_OK, IDOK)
+  else if not ServicoExiste(SERVICO) then
+    Caixa('Os arquivos d' + NomeVersaoAnterior + ' foram restaurados, mas o serviço "' + SERVICO +
+          '" não existe e não pôde ser criado.' + #13#10 + #13#10 +
+          'Feche o console de Serviços do Windows (services.msc), se estiver aberto, e execute ' +
+          'este instalador de novo.' + #13#10 + #13#10 + TextoBackup, mbError, MB_OK, IDOK)
+  else
+    Caixa('Os arquivos d' + NomeVersaoAnterior + ' foram restaurados, mas o sistema não ficou no ar: ' +
+          MotivoSaude + '.' + #13#10 + #13#10 +
+          'Verifique:' + #13#10 + App + '\logs\servico-err.log' + #13#10 + #13#10 +
+          'Se o motivo for o banco de dados (alterado por esta atualização), restaure o backup.' + #13#10 + #13#10 +
+          TextoBackup, mbError, MB_OK, IDOK);
+end;
+
+{ Numa ATUALIZAÇÃO que falhou — no banco, ao recriar o serviço ou porque o
+  sistema não respondeu — o cliente fica sem sistema, e o dele estava
+  funcionando há cinco minutos. Oferece voltar os arquivos.
+
+  ⚠️ O BANCO não volta junto: as migrations já aplicadas continuam. Se a
+  versão anterior não souber lidar com o banco como ficou, o caminho é
+  restaurar o .bak — por isso a mensagem diz onde ele está.
+
+  Sem ninguém para responder (modo silencioso) a resposta é Sim: o que um
+  script de atualização espera encontrar depois de uma falha é o sistema de
+  volta, e o código de saída diz que a atualização não aconteceu. }
+procedure OferecerVolta(const OQueHouve: String);
+begin
+  if Caixa(OQueHouve + #13#10 + #13#10 +
+           'Deseja voltar para ' + NomeVersaoAnterior + '?' + #13#10 + #13#10 +
+           'ATENÇÃO: os arquivos do sistema voltam, mas as alterações já feitas no BANCO DE ' +
+           'DADOS não. Se a versão anterior não funcionar com o banco como ficou, será preciso ' +
+           'restaurar o backup.' + #13#10 + #13#10 +
+           TextoBackup + #13#10 + #13#10 +
+           'Respondendo Não, os arquivos da versão nova ficam: corrija a causa e execute este ' +
+           'instalador de novo. A cópia da versão anterior continua guardada em ' + RollbackPasta +
+           ' até uma atualização terminar bem.',
+           mbError, MB_YESNO, IDYES) = IDYES then
+    VoltarVersaoAnterior
+  else
+    Log('Volta a versao anterior: recusada por quem instala. Copia mantida em ' + RollbackPasta);
+end;
+
+procedure ConfigurarBanco();
+var
+  Code: Integer;
+  ArqLog, LogSimple, Backup, LoginExistente: String;
+  ComLoginDeInstalacao, Avisado: Boolean;
+begin
+  Status('Configurando o banco de dados...');
+  ArqLog := ExpandConstant('{app}\logs\instalacao-banco.log');
+  Avisado := False;
+
+  { O login digitado (1.4.28) vai para um arquivo na pasta temporária do
+    próprio setup, restrito a Administradores e SYSTEM, e o db-setup recebe só
+    o caminho. O arquivo é apagado logo depois. Vale para a instalação nova e
+    para a execução que termina uma instalação parada no banco. }
+  ArqCredSetup := '';
+  ComLoginDeInstalacao := (not EhAtualizar) or FaltaLoginNoEnv;
+  if ComLoginDeInstalacao then begin
+    ArqCredSetup := ExpandConstant('{tmp}\login-instalacao.txt');
+    if not GravarProtegido(ArqCredSetup,
+             'SQLSERVER_USER=' + Trim(PagLogin.Values[0]) + #13#10 +
+             'SQLSERVER_PASSWORD=' + PagLogin.Values[1] + #13#10, False) then begin
+      DeleteFile(ArqCredSetup);
+      ArqCredSetup := '';
+      BancoFalhou := True;
+      Caixa('Não foi possível preparar o arquivo temporário com o login do banco (permissões).' + #13#10 + #13#10 +
+            'O banco NÃO foi configurado e o serviço não será iniciado. Execute o instalador ' +
+            'de novo, como Administrador.', mbError, MB_OK, IDOK);
+      exit;
+    end;
+  end;
+
+  { SG_VERSAO nomeia o arquivo de backup; SG_BACKUP_ANTES liga a copia de
+    seguranca antes das migrations (so acontece se houver alguma pendente).
+
+    O db-setup PARA e devolve um codigo quando a decisao e de quem instala;
+    cada pergunta e feita uma vez, e ele roda de novo com a resposta:
+
+    Codigo 6 (1.4.33) = o login proprio do sistema ("<banco>_app") JA EXISTE
+    no SQL Server. Usa-lo exige trocar a senha dele, e outro servidor de
+    aplicacao que use o mesmo login perde a conexao. Parou antes de mexer em
+    qualquer coisa. Em modo silencioso NAO troca (ninguem confirmou): o login
+    que ja existe fica como esta, o sistema continua com o login do .env, e o
+    registro diz o que ficou e como trocar depois.
+
+    Codigo 4 (1.4.1) = banco no modo FULL sem backup do log. O db-setup PAROU
+    antes de gravar qualquer coisa: com o log cheio, nada grava, nem a
+    atualizacao. Foi o que parou a base do cliente em 26/10/2026, e o DBA nao
+    tinha como liberar. No modo SIMPLE o log se reaproveita sozinho; sem
+    backup do log, o FULL nao dava recuperacao nenhuma a mais, e o backup
+    completo diario continua igual. A decisao e de quem instala. Em modo
+    silencioso, a resposta e Nao: so avisa, como antes.
+
+    Codigo 3 = o db-setup nao conseguiu o backup e PAROU antes de mexer no
+    banco. O banco esta intacto, e a decisao de seguir sem copia de seguranca
+    e do cliente, nao do instalador. Sem esta distincao, quem nao tem
+    permissao de BACKUP DATABASE (comum quando o DBA entrega o banco pronto
+    com db_owner) ficaria travado sem conseguir atualizar. Em modo silencioso,
+    a resposta e Nao: a atualizacao do banco falha e os arquivos voltam. }
+  LogSimple := 'perguntar';
+  Backup := '1';
+  { Sem ninguém para confirmar, a senha de um login que já existe não é
+    trocada: outro servidor de aplicação pode estar usando esse login. }
+  if ModoSilencioso then LoginExistente := 'manter' else LoginExistente := 'perguntar';
+  try
+    while True do begin
+      RodarDbSetup(ArqLog, Backup, LogSimple, LoginExistente, Code);
+
+      if (Code = 6) and (LoginExistente = 'perguntar') then begin
+        if Caixa('O login "' + LoginApp + '" JÁ EXISTE neste SQL Server.' + #13#10 + #13#10 +
+                 'Para o sistema usá-lo, o instalador precisa TROCAR A SENHA dele por uma nova, ' +
+                 'gerada ao acaso e gravada só no arquivo de configuração deste servidor.' + #13#10 + #13#10 +
+                 'Se OUTRO servidor de aplicação (outra instalação do sistema, um ambiente de ' +
+                 'homologação) usa este mesmo login, ele PERDE A CONEXÃO com o banco no momento ' +
+                 'da troca.' + #13#10 + #13#10 +
+                 'Trocar a senha do login "' + LoginApp + '" agora?' + #13#10 + #13#10 +
+                 'Nada foi alterado até aqui.',
+                 mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) = IDYES then begin
+          LoginExistente := 'trocar';
+          continue;
+        end;
+        { Não trocar. Na atualização o sistema segue com o login que já usa;
+          na instalação não há login nenhum para ele usar: trata abaixo. }
+        if not ComLoginDeInstalacao then begin
+          LoginExistente := 'manter';
+          continue;
+        end;
+      end
+
+      else if (Code = 4) and (LogSimple = 'perguntar') then begin
+        if Caixa('O banco de dados está no modo de recuperação FULL, mas ninguém faz o ' +
+                 'backup do log de transações.' + #13#10 + #13#10 +
+                 'Nesse modo o log só libera espaço com esse backup. Sem ele, o log cresce até ' +
+                 'encher, e o banco passa a recusar toda gravação: o SGConexos para (foi o que ' +
+                 'aconteceu em 26/10/2026).' + #13#10 + #13#10 +
+                 'Passar o banco para o modo SIMPLE e liberar o log agora? No modo SIMPLE o log ' +
+                 'se reaproveita sozinho. O backup completo diário continua valendo; só deixa de ' +
+                 'existir a recuperação ponto a ponto, que depende do backup do log e hoje não ' +
+                 'acontece.' + #13#10 + #13#10 +
+                 'Responda Não se o administrador do SQL Server for configurar o backup do log.',
+                 mbConfirmation, MB_YESNO, IDNO) = IDYES then begin
+          Status('Liberando o log de transações do banco...');
+          LogSimple := '1';
+        end else
+          LogSimple := '0';
+        continue;
+      end
+
+      else if (Code = 3) and (Backup = '1') then begin
+        if Caixa('Não foi possível gerar o backup do banco antes de atualizá-lo.' + #13#10 + #13#10 +
+                 UltimasLinhas(ArqLog, 8) + #13#10 +
+                 'O banco ainda NÃO foi alterado.' + #13#10 + #13#10 +
+                 'Continuar a atualização SEM a cópia de segurança? As alterações no banco ' +
+                 'não têm como ser desfeitas depois.' + #13#10 + #13#10 +
+                 'O recomendado é responder Não, resolver a permissão ou o espaço em disco, ' +
+                 'e executar o instalador de novo.',
+                 mbError, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then begin
+          Status('Atualizando o banco sem backup...');
+          Backup := '0';
+          continue;
+        end;
+      end;
+
+      break;
+    end;
+  finally
+    { O login de instalação não fica no disco nem um minuto a mais. }
+    if ArqCredSetup <> '' then begin
+      DeleteFile(ArqCredSetup);
+      ArqCredSetup := '';
+    end;
+  end;
+
+  { Modo silencioso: o que ficou decidido sem ninguem vai para o log do setup. }
+  if ModoSilencioso and (BlocoDoLog(ArqLog, '=== AVISO: LOGIN EXISTENTE MANTIDO ===') <> '') then
+    Log('Login do banco: ' + BlocoDoLog(ArqLog, '=== AVISO: LOGIN EXISTENTE MANTIDO ==='));
+
+  { Codigo 6 que sobrou = instalacao em que quem instala NAO quis trocar a
+    senha do login que ja existe. O banco nao foi tocado, e o .env fica sem
+    login: o servico nao sobe, e rodar o instalador de novo pede o login. }
+  if Code = 6 then begin
+    Avisado := True;
+    Caixa('A senha do login "' + LoginApp + '" NÃO foi trocada, e o banco de dados não foi ' +
+          'configurado.' + #13#10 + #13#10 +
+          'O sistema foi instalado, mas ficou sem login para acessar o banco: o serviço NÃO ' +
+          'será iniciado.' + #13#10 + #13#10 +
+          'Para concluir, execute o instalador de novo, escolha "Atualizar a instalação ' +
+          'existente" e, na tela do login de instalação:' + #13#10 +
+          '    • informe o próprio "' + LoginApp + '" e a senha atual dele (nada é trocado; ele ' +
+          'precisa ser db_owner do banco "' + NomeBanco + '"); ou' + #13#10 +
+          '    • informe outro login de instalação e aceite a troca da senha.',
+          mbError, MB_OK, IDOK);
+  end;
+
+  { Codigo 5 (1.4.28) = banco pronto, mas o login dedicado nao foi criado. Com
+    login de instalacao o db-setup gravou no .env o login digitado, para o
+    sistema subir, e a mensagem diz isso com todas as letras; na atualizacao
+    comum o .env ficou como estava. So avisa. }
+  if Code = 5 then begin
+    if not ComLoginDeInstalacao then
+      Caixa('A atualização foi feita, mas o login próprio do sistema ("' + LoginApp +
+            '") não pôde ser criado:' + #13#10 + #13#10 +
+            BlocoDoLog(ArqLog, '=== LOGIN DEDICADO NAO CRIADO ===') +
+            'O sistema continua com o login atual, que tem controle total do SQL Server. Peça ao ' +
+            'administrador do SQL Server para criar o login dedicado (manual de instalação, ' +
+            'Anexo A) e trocá-lo no .env.', mbError, MB_OK, IDOK)
+    else if LogDizSysadmin(ArqLog) then
+      Caixa('ATENÇÃO: o banco foi configurado, mas o login próprio do sistema ("' +
+            LoginApp + '") não pôde ser criado:' + #13#10 + #13#10 +
+            BlocoDoLog(ArqLog, '=== LOGIN DEDICADO NAO CRIADO ===') +
+            'O login "' + Trim(PagLogin.Values[0]) + '" ficou gravado no .env e é SYSADMIN: tem ' +
+            'controle total do SQL Server. O sistema não deve rodar assim. Peça ao administrador ' +
+            'do SQL Server para criar o login dedicado, com db_owner só no banco "' + NomeBanco +
+            '" (manual de instalação, Anexo A), e troque-o no .env.', mbCriticalError, MB_OK, IDOK)
+    else
+      Caixa('O banco foi configurado, mas o login próprio do sistema ("' + LoginApp +
+            '") não pôde ser criado:' + #13#10 + #13#10 +
+            BlocoDoLog(ArqLog, '=== LOGIN DEDICADO NAO CRIADO ===') +
+            'O sistema vai rodar com o login "' + Trim(PagLogin.Values[0]) + '", digitado na ' +
+            'instalação, que ficou gravado no .env. Ele não deve ser sysadmin: o sistema só ' +
+            'precisa de db_owner no banco "' + NomeBanco + '".', mbInformation, MB_OK, IDOK);
+    Code := 0;
+  end;
+
+  BancoFalhou := (Code <> 0);
+
+  { Banco MAIS NOVO que este pacote (1.4.22): aparece na tela, e nao so no
+    registro. Vale com o banco pronto ou em falha — numa falha, costuma ser a
+    causa. }
+  if AvisoDeBancoMaisNovo(ArqLog) <> '' then
+    Caixa('ATENÇÃO: o banco de dados está numa versão MAIS NOVA que a deste instalador ' +
+          '({#AppVersion}).' + #13#10 + #13#10 +
+          AvisoDeBancoMaisNovo(ArqLog) +
+          'O sistema desta versão pode pedir ao banco algo que mudou de forma, e falhar longe ' +
+          'daqui. O certo é instalar a versão do sistema que corresponde ao banco (a mais nova ' +
+          'que já esteve instalada), ou restaurar o backup do banco feito antes da atualização ' +
+          'para ela.', mbError, MB_OK, IDOK);
+
+  if BancoFalhou and (not Avisado) then begin
+    if PodeVoltar then
+      { Atualizacao: ate a 1.4.32 o instalador so avisava e saia, com os
+        arquivos novos no lugar e o servico parado — e rodar de novo regravava
+        a copia da versao anterior com os arquivos novos. }
+      OferecerVolta('A atualização do banco de dados falhou.' + #13#10 + #13#10 +
+                    UltimasLinhas(ArqLog, 12) + #13#10 +
+                    'Os arquivos do sistema já são os da versão {#AppVersion}, e o serviço está ' +
+                    'parado. O registro completo está em:' + #13#10 + ArqLog)
+    else if ComLoginDeInstalacao then
+      { O login digitado NAO vai para o .env (ate a 1.4.32 ia, em texto puro e
+        em geral sysadmin, legivel pela conta do servico). Terminar depois e
+        rodar o instalador de novo: ele ve o .env sem login e pede o login. }
+      Caixa('A configuração do banco de dados falhou.' + #13#10 + #13#10 +
+            UltimasLinhas(ArqLog, 12) + #13#10 +
+            'O sistema foi instalado, mas o serviço NÃO será iniciado enquanto isso não for ' +
+            'resolvido. O login de instalação não foi gravado nesta máquina.' + #13#10 + #13#10 +
+            'Depois de resolver, execute o instalador de novo e escolha "Atualizar a instalação ' +
+            'existente": ele pede o login de instalação outra vez e termina a instalação.' + #13#10 + #13#10 +
+            'O registro completo está em:' + #13#10 + ArqLog, mbError, MB_OK, IDOK)
+    else
+      Caixa('A atualização do banco de dados falhou.' + #13#10 + #13#10 +
+            UltimasLinhas(ArqLog, 12) + #13#10 +
+            'Os arquivos do sistema foram atualizados, mas o serviço NÃO será iniciado enquanto ' +
+            'isso não for resolvido. Corrija a causa e execute o instalador de novo. O registro ' +
+            'completo está em:' + #13#10 + ArqLog + #13#10 + #13#10 + TextoBackup, mbError, MB_OK, IDOK);
+  end
+  else if (not BancoFalhou) and (BlocoDoLog(ArqLog, '=== AVISO: LOGIN SYSADMIN ===') <> '') then
+    Caixa('Atenção ao login do banco de dados.' + #13#10 + #13#10 +
+          BlocoDoLog(ArqLog, '=== AVISO: LOGIN SYSADMIN ==='), mbInformation, MB_OK, IDOK);
+
+  if (not BancoFalhou) and (AvisoDeLogDeTransacoes(ArqLog) <> '') then
+    { So avisa: a instalacao seguiu. A escolha do modo de recuperacao e do DBA. }
+    Caixa('Atenção ao log de transações do banco de dados.' + #13#10 + #13#10 +
+          AvisoDeLogDeTransacoes(ArqLog) +
+          'Veja "Backup do log de transações" no manual de instalação.',
+          mbInformation, MB_OK, IDOK);
+end;
+
+procedure ConfigurarServico();
+var
+  App: String;
+  i: Integer;
+begin
+  App := ExpandConstant('{app}');
+
+  { --- O serviço só é removido e recriado quando NÃO é o desta pasta ---------
+    Até a 1.4.32 era removido e recriado em toda atualização. Com o console de
+    Serviços (services.msc) aberto, o Windows só MARCA o serviço para exclusão
+    e a recriação falha — e o cliente ficava sem serviço nenhum, sem oferta de
+    volta. Agora o serviço que já aponta para esta pasta (toda atualização de
+    uma instalação feita pelo setup.exe) é só reconfigurado com "nssm set".
+
+    Recriar continua sendo o caminho quando o serviço é de outro lugar — o da
+    instalação manual com o NSSM em outra pasta, por exemplo: "nssm install"
+    por cima falha, e o serviço continuaria apontando para a instalação velha. }
+  if ServicoExiste(SERVICO) and (not ServicoDestaPasta) then begin
+    Status('Recriando o serviço do Windows...');
+    Log('Servico: o existente nao e o desta pasta; removendo para recriar.');
+    RemoverServico(SERVICO, App);
+    for i := 1 to 10 do begin
+      if not ServicoExiste(SERVICO) then break;
+      Sleep(500);
+    end;
+  end;
+
+  if not ServicoExiste(SERVICO) then begin
+    Status('Instalando o serviço do Windows...');
+    if not CriarServico then begin
+      ServicoFalhou := True;
+      if PodeVoltar then
+        OferecerVolta('A nova versão foi instalada, mas o serviço do Windows "' + SERVICO +
+                      '" não pôde ser criado.' + #13#10 + #13#10 +
+                      'A causa mais comum é o console de Serviços (services.msc) aberto: feche-o ' +
+                      'antes de responder.')
+      else
+        Caixa('Não foi possível criar o serviço do Windows "' + SERVICO + '".' + #13#10 + #13#10 +
+              'Se o console de Serviços do Windows (services.msc) estiver aberto, feche-o e ' +
+              'execute o instalador de novo.', mbError, MB_OK, IDOK);
+      exit;
+    end;
+  end else
+    Status('Atualizando a configuração do serviço do Windows...');
+
+  AjustarServico;
 
   if BancoFalhou then begin
     Status('Serviço instalado, mas não iniciado (banco pendente).');
@@ -2229,51 +3628,22 @@ begin
   end;
 
   Status('Iniciando o serviço...');
-  Exec(Nssm, 'start ' + SERVICO, '', SW_HIDE, ewWaitUntilTerminated, Code);
-  for i := 1 to 40 do begin
-    if ServicoRodando(SERVICO) then break;
-    Sleep(500);
-  end;
-  if not ServicoRodando(SERVICO) then begin
-    ServicoFalhou := True;
-
-    { Numa ATUALIZACAO, servico que nao sobe deixa o cliente sem sistema — e o
-      dele estava funcionando ha cinco minutos. Oferece voltar os arquivos.
-
-      ⚠️ O BANCO nao volta junto: as migrations ja aplicadas continuam. Se a
-      versao anterior nao souber lidar com o schema novo, o caminho e restaurar
-      o .bak, e por isso a mensagem diz onde ele esta. }
-    if EhAtualizar and (RollbackPasta <> '') then begin
-      if MsgBox('A nova versão foi instalada, mas o serviço "' + SERVICO + '" não entrou em ' +
-                'execução.' + #13#10 + #13#10 +
-                'O motivo costuma estar em:' + #13#10 + App + '\logs\servico-err.log' + #13#10 + #13#10 +
-                'Deseja voltar para a versão anterior (' + AntVersao + ')?' + #13#10 + #13#10 +
-                'ATENÇÃO: os arquivos do sistema voltam, mas as alterações já feitas no ' +
-                'BANCO DE DADOS não. Se a versão anterior não funcionar com o banco atualizado, ' +
-                'será preciso restaurar o backup gerado antes desta atualização.',
-                mbError, MB_YESNO) = IDYES then begin
-        Exec(Nssm, 'stop ' + SERVICO, '', SW_HIDE, ewWaitUntilTerminated, Code);
-        DesfazerTroca;
-        Exec(Nssm, 'start ' + SERVICO, '', SW_HIDE, ewWaitUntilTerminated, Code);
-        for i := 1 to 40 do begin
-          if ServicoRodando(SERVICO) then break;
-          Sleep(500);
-        end;
-        if ServicoRodando(SERVICO) then
-          MsgBox('A versão anterior foi restaurada e o serviço está em execução.' + #13#10 + #13#10 +
-                 'O sistema voltou ao estado de antes desta atualização.', mbInformation, MB_OK)
-        else
-          MsgBox('A versão anterior foi restaurada, mas o serviço continua fora do ar.' + #13#10 + #13#10 +
-                 'Verifique:' + #13#10 + App + '\logs\servico-err.log', mbError, MB_OK);
-      end;
-    end else
-      MsgBox('O serviço "' + SERVICO + '" foi instalado, mas não entrou em execução.' + #13#10 + #13#10 +
-             'O motivo costuma estar registrado em:' + #13#10 +
-             App + '\logs\servico-err.log', mbError, MB_OK);
+  if SubirServico then begin
+    { Deu certo — banco pronto e o sistema RESPONDENDO: a copia de volta nao
+      precisa ficar ocupando disco na maquina do cliente. O backup do BANCO
+      fica — esse e o que importa. }
+    DelTree(App + '\' + PASTA_ROLLBACK, True, True, True);
   end else begin
-    { Deu certo: a copia de rollback (~50 MB) nao precisa ficar ocupando disco
-      na maquina do cliente. O backup do BANCO fica — esse e o que importa. }
-    if RollbackPasta <> '' then DelTree(RollbackPasta, True, True, True);
+    ServicoFalhou := True;
+    if PodeVoltar then
+      OferecerVolta('A nova versão foi instalada, mas o sistema não ficou no ar depois de o serviço "' +
+                    SERVICO + '" ser iniciado: ' + MotivoSaude + '.' + #13#10 + #13#10 +
+                    'O motivo costuma estar em:' + #13#10 + App + '\logs\servico-err.log')
+    else
+      Caixa('O serviço "' + SERVICO + '" foi instalado e iniciado, mas o sistema não ficou no ar: ' +
+            MotivoSaude + '.' + #13#10 + #13#10 +
+            'O motivo costuma estar registrado em:' + #13#10 +
+            App + '\logs\servico-err.log', mbError, MB_OK, IDOK);
   end;
 end;
 
@@ -2315,7 +3685,11 @@ end;
   -------------------------------------------------------------------------- }
 procedure ComplementarEnv();
 var
-  Novas, Env: String;
+  Novas, Env, Texto, Quebra: String;
+  Linhas: TArrayOfString;
+  Bruto: AnsiString;
+  ForaDoPadrao, Mudou: Boolean;
+  i, p: Integer;
 begin
   Env := ExpandConstant('{app}\.env');
   Novas := '';
@@ -2340,14 +3714,61 @@ begin
     Novas := Novas + '# Aceita o certificado autoassinado do SQL Server (era o padrao implicito).' + #13#10 +
              'SQLSERVER_TRUST_CERT=true' + #13#10;
 
-  if Novas = '' then exit;
+  { Codificação (1.4.33). Até a 1.4.32 o instalador gravava o .env em ANSI e o
+    Node o lia como UTF-8: toda linha com acento chegava errada ao sistema — os
+    comentários, o que não faz diferença, e o SG_PASTA_TEMP de uma pasta de
+    instalação com acento, o que faz. O arquivo é lido linha a linha (a que
+    não é UTF-8 válido é ANSI) e, havendo o que mudar, regravado INTEIRO em
+    UTF-8 sem BOM, no mesmo arquivo, que mantém as permissões. Chaves e
+    valores continuam os mesmos; só muda a forma de gravar os acentos. }
+  if not LoadStringFromFile(Env, Bruto) then begin
+    Log('.env: nao foi possivel ler ' + Env + '; nada foi complementado.');
+    exit;
+  end;
+  if not LerLinhasTextoEx(Env, Linhas, ForaDoPadrao) then exit;
+  Mudou := ForaDoPadrao;
+
+  { SG_PASTA_TEMP que já foi estragado (o db-setup regravava o arquivo lendo o
+    ANSI como UTF-8, e o acento virava o caractere de substituição): o valor
+    certo é conhecido, é a pasta tmp\ desta instalação. É a única chave
+    existente que a atualização corrige, e só nesse caso. }
+  for i := 0 to GetArrayLength(Linhas) - 1 do begin
+    p := Pos('=', Linhas[i]);
+    if p > 0 then
+      if CompareText(Trim(Copy(Linhas[i], 1, p - 1)), 'SG_PASTA_TEMP') = 0 then
+        if Pos(#$FFFD, Linhas[i]) > 0 then begin
+          Linhas[i] := 'SG_PASTA_TEMP=' + ExpandConstant('{app}\tmp');
+          Mudou := True;
+          Log('.env: SG_PASTA_TEMP estava com o acento corrompido; corrigido para ' +
+              ExpandConstant('{app}\tmp'));
+        end;
+  end;
+
+  if (Novas = '') and (not Mudou) then exit;
 
   Status('Complementando a configuração...');
-  { A linha nao pode COMECAR com #13: o pre-processador do Inno le '#' no inicio
-    da linha como diretiva e para com "Unknown preprocessor directive". }
-  SaveStringToFile(Env, '' + #13#10 +
-    '# --- acrescentado pela atualização para a versão {#AppVersion} ---' + #13#10 +
-    Novas, True);
+  { Mantém o tipo de quebra de linha que o arquivo já usa. }
+  Quebra := #13#10;
+  if (Length(Bruto) > 0) and (Pos(#13#10, Bruto) = 0) then Quebra := #10;
+  Texto := '';
+  for i := 0 to GetArrayLength(Linhas) - 1 do
+    Texto := Texto + Linhas[i] + Quebra;
+  if Novas <> '' then begin
+    if Quebra <> #13#10 then StringChangeEx(Novas, #13#10, Quebra, True);
+    Texto := Texto + Quebra +
+             '# --- acrescentado pela atualização para a versão {#AppVersion} ---' + Quebra +
+             Novas;
+  end;
+  if ForaDoPadrao then
+    Log('.env: tinha linhas em ANSI (ou BOM); regravado em UTF-8.');
+  if not GravarTextoUtf8(Env, Texto) then begin
+    { Devolve o que estava: o .env tem a senha do banco e a chave dos segredos. }
+    SaveStringToFile(Env, Bruto, False);
+    Caixa('ATENÇÃO: não foi possível regravar o arquivo de configuração:' + #13#10 + Env + #13#10 + #13#10 +
+          'O conteúdo anterior foi devolvido. Confira o arquivo (ele deve ter as linhas ' +
+          'SQLSERVER_... e SG_CHAVE_SEGREDOS) e o espaço em disco antes de usar o sistema.',
+          mbCriticalError, MB_OK, IDOK);
+  end;
 end;
 
 { Backup diário (1.2, issue #32): tarefa agendada do Windows que roda o
@@ -2410,11 +3831,11 @@ begin
        '/TR "' + Acao + '"',
        '', SW_HIDE, ewWaitUntilTerminated, Code);
   if Code <> 0 then
-    SuppressibleMsgBox('Não foi possível agendar o backup diário do banco (código ' +
-                       IntToStr(Code) + ').' + #13#10 + #13#10 +
-                       'O sistema foi instalado normalmente. O backup pode ser agendado depois ' +
-                       'pelo Agendador de Tarefas, rodando "node.exe backup-rotina.mjs" na ' +
-                       'pasta da instalação.', mbError, MB_OK, IDOK);
+    Caixa('Não foi possível agendar o backup diário do banco (código ' +
+          IntToStr(Code) + ').' + #13#10 + #13#10 +
+          'O sistema foi instalado normalmente. O backup pode ser agendado depois ' +
+          'pelo Agendador de Tarefas, rodando "node.exe backup-rotina.mjs" na ' +
+          'pasta da instalação.', mbError, MB_OK, IDOK);
 end;
 
 { ========================================================================== }
@@ -2494,7 +3915,7 @@ begin
 
   if Situacao = 'FALTA' then begin
     if ModoSilencioso then exit;  { sem ninguém para responder: não altera }
-    if MsgBox('O nginx deste servidor publica o sistema, mas a configuração dele não tem ' +
+    if Caixa('O nginx deste servidor publica o sistema, mas a configuração dele não tem ' +
               'ajustes que o sistema precisa:' + #13#10 + #13#10 +
               DescreverFaltas(Faltas) + #13#10 +
               'Arquivo: ' + ValorDe(Linhas, 'ARQUIVO') + #13#10 + #13#10 +
@@ -2502,22 +3923,22 @@ begin
               'O instalador guarda uma cópia de cada arquivo alterado, valida com "nginx -t" e ' +
               'recarrega o nginx sem derrubar ninguém. Se algo falhar, os arquivos voltam como ' +
               'estavam. Os outros sites do nginx não são alterados.',
-              mbConfirmation, MB_YESNO) = IDYES then begin
+              mbConfirmation, MB_YESNO, IDNO) = IDYES then begin
       Status('Ajustando o nginx...');
       if RodarScriptNginx('Aplicar', Res) and (ValorDe(Res, 'STATUS') = 'APLICADO') then begin
         Copias := ValorDe(Res, 'BACKUP');
         StringChangeEx(Copias, ';', #13#10, True);
-        MsgBox('Ajustes aplicados no nginx e recarregados.' + #13#10 + #13#10 +
-               'Cópia dos arquivos originais:' + #13#10 + Copias, mbInformation, MB_OK);
+        Caixa('Ajustes aplicados no nginx e recarregados.' + #13#10 + #13#10 +
+              'Cópia dos arquivos originais:' + #13#10 + Copias, mbInformation, MB_OK, IDOK);
       end else
-        MsgBox('Não foi possível ajustar o nginx automaticamente. Nada foi alterado.' + #13#10 + #13#10 +
-               ValorDe(Res, 'DETALHE') + #13#10 + #13#10 +
-               'Os ajustes estão descritos em:' + #13#10 + Leia, mbError, MB_OK);
+        Caixa('Não foi possível ajustar o nginx automaticamente. Nada foi alterado.' + #13#10 + #13#10 +
+              ValorDe(Res, 'DETALHE') + #13#10 + #13#10 +
+              'Os ajustes estão descritos em:' + #13#10 + Leia, mbError, MB_OK, IDOK);
     end else
-      MsgBox('Nada foi alterado no nginx.' + #13#10 + #13#10 +
-             'Os ajustes estão descritos em:' + #13#10 + Leia + #13#10 + #13#10 +
-             'Para aplicá-los depois, num PowerShell como Administrador:' + #13#10 +
-             Comando + ' -Modo Aplicar', mbInformation, MB_OK);
+      Caixa('Nada foi alterado no nginx.' + #13#10 + #13#10 +
+            'Os ajustes estão descritos em:' + #13#10 + Leia + #13#10 + #13#10 +
+            'Para aplicá-los depois, num PowerShell como Administrador:' + #13#10 +
+            Comando + ' -Modo Aplicar', mbInformation, MB_OK, IDOK);
     exit;
   end;
 
@@ -2525,13 +3946,13 @@ begin
     acesso passa por um proxy em OUTRO servidor, que daqui não dá para ver. }
   if ((Situacao = 'SEM_NGINX') or (Situacao = 'NAO_PUBLICA')) and EhAtualizar and AntServico and
      (not AntRegraFw) and (not UsaNginx) then
-    SuppressibleMsgBox('O acesso a este sistema parece passar por um proxy (nginx ou IIS) em ' +
-                       'outro servidor, que o instalador não consegue conferir.' + #13#10 + #13#10 +
-                       'Peça à TI que confira os ajustes que o sistema precisa, descritos em:' + #13#10 +
-                       Leia + #13#10 + #13#10 +
-                       'Para testar pelo endereço, de qualquer computador:' + #13#10 +
-                       Comando + ' -Modo Testar -Url https://<endereço do sistema>',
-                       mbInformation, MB_OK, IDOK);
+    Caixa('O acesso a este sistema parece passar por um proxy (nginx ou IIS) em ' +
+          'outro servidor, que o instalador não consegue conferir.' + #13#10 + #13#10 +
+          'Peça à TI que confira os ajustes que o sistema precisa, descritos em:' + #13#10 +
+          Leia + #13#10 + #13#10 +
+          'Para testar pelo endereço, de qualquer computador:' + #13#10 +
+          Comando + ' -Modo Testar -Url https://<endereço do sistema>',
+          mbInformation, MB_OK, IDOK);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -2552,18 +3973,21 @@ begin
         nada é gravado e o banco não é configurado: o db-setup gravaria a
         senha num arquivo que qualquer usuário lê. }
       if not GravarProtegido(ExpandConstant('{app}\.env'), MontarEnv, True) then begin
-        MsgBox('Não foi possível restringir o acesso ao arquivo de configuração:' + #13#10 +
-               ExpandConstant('{app}\.env') + #13#10 + #13#10 +
-               'Por segurança ele NÃO foi preenchido, o banco não foi configurado e o serviço ' +
-               'não será iniciado. Execute o instalador de novo, como Administrador.',
-               mbCriticalError, MB_OK);
+        Caixa('Não foi possível restringir o acesso ao arquivo de configuração:' + #13#10 +
+              ExpandConstant('{app}\.env') + #13#10 + #13#10 +
+              'Por segurança ele NÃO foi preenchido, o banco não foi configurado e o serviço ' +
+              'não será iniciado. Execute o instalador de novo, como Administrador.',
+              mbCriticalError, MB_OK, IDOK);
         BancoFalhou := True;
       end;
     end;
+    { Numa atualização, a falha do banco já oferece a volta à versão anterior
+      (ConfigurarBanco). Quem aceitou tem o serviço de volta como estava: não
+      há o que reconfigurar. }
     if not BancoFalhou then ConfigurarBanco;
     if AntAchou and ChkSenhaAdmin.Checked and not BancoFalhou then RedefinirSenhaAdmin;
     ConfigurarFirewall;
-    ConfigurarServico;
+    if not VoltouVersao then ConfigurarServico;
     ConfigurarBackup;
     if InstalacaoOk then VerificarProxy;
   end;
@@ -2579,7 +4003,10 @@ var
 begin
   if CurUninstallStep = usPostUninstall then begin
     Env := ExpandConstant('{app}\.env');
-    if FileExists(Env) then begin
+    { Desinstalação silenciosa (é como o "instalar do zero" de um setup mais
+      novo chama este desinstalador): sem ninguém para responder, o arquivo
+      fica. Apagar é que não teria volta. }
+    if FileExists(Env) and (not UninstallSilent) then begin
       if MsgBox('Deseja manter o arquivo de configuração (.env) com os dados de conexão ' +
                 'do banco?' + #13#10 + #13#10 +
                 'Mantendo, uma reinstalação futura já vem preenchida com servidor, banco e ' +
