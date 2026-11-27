@@ -24,6 +24,7 @@ import {
   randomPKCECodeVerifier,
   calculatePKCECodeChallenge,
   ClientSecretPost,
+  enableNonRepudiationChecks,
   type Configuration,
 } from "openid-client";
 import {
@@ -33,7 +34,16 @@ import {
   getRequestProtocol,
 } from "@tanstack/react-start/server";
 import { queryOne } from "@/db/client";
-import { SSO_PADRAO, urlDescoberta, redirectUri, type SsoConfig } from "./sso-config";
+import { recusar } from "@/lib/admin/entrada";
+import { avisar } from "@/lib/aviso";
+import {
+  SSO_PADRAO,
+  destinoInterno,
+  urlDescoberta,
+  redirectUri,
+  type SsoConfig,
+} from "./sso-config";
+import { causaDaFalha, falhaDeCertificado } from "./sso-falhas";
 
 const SYSTEM_ID = "system";
 const SSO_KEY = "sso";
@@ -92,7 +102,22 @@ export async function lerSsoConfig(): Promise<SsoConfig> {
  * Sem cache de propósito: é uma chamada por login, e um cache guardaria chaves
  * de assinatura antigas depois de uma rotação no provedor — o sintoma seria
  * "ninguém consegue entrar" numa terça-feira sem ninguém ter mexido em nada.
- * A própria biblioteca já cuida do cache do JWKS dentro da `Configuration`.
+ * As chaves públicas (JWKS) ficam dentro da `Configuration`, que também nasce
+ * a cada login: são buscadas de novo, pelo mesmo motivo.
+ *
+ * ─── ASSINATURA DO ID_TOKEN (1.4.33, revisão de 27/11/2026, S5) ─────────────
+ *
+ * `enableNonRepudiationChecks` liga a conferência da assinatura do id_token
+ * contra as chaves públicas do provedor. Sem ela a biblioteca (openid-client
+ * 6) NÃO confere a assinatura: o padrão OpenID Connect aceita confiar no TLS
+ * quando o token vem direto do endereço de token, e é isso que ela faz por
+ * padrão. Até a 1.4.32 um comentário daqui dizia o contrário. Com a
+ * conferência ligada, um token alterado ou assinado por outra chave é
+ * recusado. Ela NÃO substitui a validação do certificado: as chaves públicas
+ * chegam pelo mesmo canal, então desligar essa validação para "resolver" um
+ * erro de TLS continua entregando o login a quem estiver no meio do caminho
+ * (ver o guia de instalação, Anexo D). Custa uma busca das chaves públicas por
+ * login.
  */
 async function configurar(cfg: SsoConfig): Promise<Configuration> {
   return discovery(
@@ -100,6 +125,7 @@ async function configurar(cfg: SsoConfig): Promise<Configuration> {
     cfg.clientId.trim(),
     undefined,
     ClientSecretPost(cfg.clientSecret),
+    { execute: [enableNonRepudiationChecks] },
   );
 }
 
@@ -126,12 +152,23 @@ export async function testarProvedor(
         `Registre este endereço de retorno no provedor:\n${redirectUri(cfg.urlBase)}`,
     };
   } catch (erro) {
-    const msg = erro instanceof Error ? erro.message : String(erro);
+    // A causa junto (1.4.33): a falha de rede do Node chega como "fetch
+    // failed", e o motivo — servidor não encontrado, certificado — fica em
+    // `cause`. Aqui o texto cru pode aparecer: quem testa é o administrador,
+    // já dentro do sistema.
+    const msg = causaDaFalha(erro) || (erro instanceof Error ? erro.message : String(erro));
+    // ADFS com certificado de autoridade interna (S7): o Node não usa as
+    // autoridades do Windows, e a saída certa não é óbvia.
+    const certificado = falhaDeCertificado(erro)
+      ? "O certificado do provedor foi assinado por uma autoridade que o sistema não " +
+        "conhece (comum no ADFS com certificado interno). Faça o sistema confiar nela: " +
+        "guia de instalação, Anexo D.3. Não desligue a validação de certificados.\n\n"
+      : "";
     return {
       ok: false,
       mensagem: "Não foi possível falar com o provedor.",
       detalhe:
-        `${msg}\n\n` +
+        `${msg}\n\n${certificado}` +
         `Confira: o endereço de descoberta (${urlDescoberta(cfg)}/.well-known/openid-configuration) ` +
         `abre no navegador do servidor? O Client ID e o segredo estão corretos e não expiraram? ` +
         `O servidor alcança a internet (Entra) ou o ADFS pela rede?`,
@@ -139,11 +176,43 @@ export async function testarProvedor(
   }
 }
 
+// ─── Recusas esperadas (1.4.33, S3) ───────────────────────────────────────────
+//
+// Login desligado, tentativa expirada, cookie adulterado: é resposta normal a
+// quem chamou, não defeito. Saem como recusa 4xx (`recusar`), que
+// `sso-actions.ts` repassa sem gravar nada em Administração › Erros. Antes eram
+// `Error` comum, e cada chamada anônima virava uma linha lá.
+
+const RECUSA_DESLIGADO = "O login pela conta da empresa não está habilitado.";
+const RECUSA_EXPIROU =
+  "A tentativa de login expirou ou foi aberta em outra janela. Volte à tela de entrada e tente de novo.";
+const RECUSA_INVALIDA =
+  "A tentativa de login ficou inválida. Volte à tela de entrada e tente de novo.";
+
+/** O cookie do fluxo, só se tiver exatamente o que `iniciar` gravou. */
+function lerEstadoDoFluxo(cru: string): EstadoFluxo | null {
+  try {
+    const lido: unknown = JSON.parse(cru);
+    if (lido == null || typeof lido !== "object") return null;
+    const { state, nonce, verifier, destino } = lido as Record<string, unknown>;
+    if (typeof state !== "string" || typeof nonce !== "string" || typeof verifier !== "string")
+      return null;
+    if (!state || !nonce || !verifier) return null;
+    // Revalidado na volta (S4): o cookie não é entrada confiável.
+    return { state, nonce, verifier, destino: destinoInterno(destino) };
+  } catch {
+    return null;
+  }
+}
+
 // ─── Passo 1: mandar o usuário ao provedor ────────────────────────────────────
 
-export async function iniciar(destino: string): Promise<string> {
+export async function iniciar(destinoPedido: string): Promise<string> {
   const cfg = await lerSsoConfig();
-  if (!cfg.habilitado) throw new Error("O login pelo provedor não está habilitado.");
+  if (!cfg.habilitado) recusar(403, RECUSA_DESLIGADO);
+  // Só caminho deste site (ver `destinoInterno`). Conferido aqui e de novo na
+  // volta, para valer por qualquer caminho que chegue a este módulo.
+  const destino = destinoInterno(destinoPedido);
 
   const conf = await configurar(cfg);
 
@@ -180,36 +249,36 @@ export async function concluir(urlAtual: string): Promise<{
   destino: string;
 }> {
   const cfg = await lerSsoConfig();
-  if (!cfg.habilitado) throw new Error("O login pelo provedor não está habilitado.");
+  if (!cfg.habilitado) recusar(403, RECUSA_DESLIGADO);
 
   const cru = getCookie(COOKIE_FLUXO);
-  if (!cru) {
-    throw new Error(
-      "A tentativa de login expirou ou foi aberta em outra janela. Volte à tela de entrada e tente de novo.",
-    );
-  }
+  if (!cru) recusar(400, RECUSA_EXPIROU);
   deleteCookie(COOKIE_FLUXO, { path: "/" });
 
-  let estado: EstadoFluxo;
+  const estado = lerEstadoDoFluxo(cru);
+  if (!estado) recusar(400, RECUSA_INVALIDA);
+
+  let retorno: URL;
   try {
-    estado = JSON.parse(cru) as EstadoFluxo;
+    retorno = new URL(urlAtual);
   } catch {
-    throw new Error("A tentativa de login ficou inválida. Tente de novo.");
+    recusar(400, RECUSA_INVALIDA);
   }
 
   const conf = await configurar(cfg);
 
-  // A biblioteca confere `state`, `nonce`, a assinatura do id_token, o emissor,
-  // a audiência e a validade. Falha aqui é falha de autenticação, não detalhe
-  // técnico — por isso o erro sobe.
-  const tokens = await authorizationCodeGrant(conf, new URL(urlAtual), {
+  // A biblioteca confere `state`, `nonce`, o emissor, a audiência e a validade
+  // do id_token — e a ASSINATURA dele, porque `configurar` liga
+  // `enableNonRepudiationChecks` (1.4.33; sem isso ela não confere). Falha aqui
+  // é falha de autenticação, não detalhe técnico — por isso o erro sobe.
+  const tokens = await authorizationCodeGrant(conf, retorno, {
     pkceCodeVerifier: estado.verifier,
     expectedState: estado.state,
     expectedNonce: estado.nonce,
   });
 
   const claims = tokens.claims();
-  if (!claims) throw new Error("O provedor não devolveu um id_token válido.");
+  if (!claims) recusar(403, "O provedor não devolveu a identidade de quem entrou.");
 
   const claimsCru = claims as Record<string, unknown>;
   const texto = (valor: unknown) => (typeof valor === "string" ? valor : "");
@@ -220,8 +289,14 @@ export async function concluir(urlAtual: string): Promise<{
   if (
     cfg.tipo === "entra" &&
     texto(claimsCru.tid).toLowerCase() !== cfg.tenantId.trim().toLowerCase()
-  )
-    throw new Error("A conta não pertence ao diretório configurado no sistema.");
+  ) {
+    // Recusa com a frase (não é defeito, 1.4.33), mas fica no arquivo de log:
+    // conta de outro diretório batendo aqui interessa a quem administra.
+    avisar("sso: conta de outro diretório recusada", null, {
+      tid: texto(claimsCru.tid).slice(0, 80),
+    });
+    recusar(403, "A conta não pertence ao diretório configurado no sistema.");
+  }
 
   // `preferred_username` é o que o Entra manda; `upn` é o costume do ADFS. No
   // Entra, sem cair para `email` (1.4.28): em contas convidadas é um atributo
@@ -232,7 +307,7 @@ export async function concluir(urlAtual: string): Promise<{
     texto(claimsCru.upn) ||
     (cfg.tipo === "adfs" ? texto(claimsCru.email) : "") ||
     texto(claimsCru.sub);
-  if (!login) throw new Error("O provedor não informou o nome de usuário.");
+  if (!login) recusar(403, "O provedor não informou o nome de usuário.");
 
   const cru2 = claimsCru[cfg.claimGrupos.trim()];
   const grupos = Array.isArray(cru2)
@@ -248,6 +323,7 @@ export async function concluir(urlAtual: string): Promise<{
       email: texto(claimsCru.email) || texto(claimsCru.preferred_username) || "",
       grupos,
     },
-    destino: estado.destino || "/",
+    // Já revalidado em `lerEstadoDoFluxo` (S4): só caminho deste site.
+    destino: estado.destino,
   };
 }

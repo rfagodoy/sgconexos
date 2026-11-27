@@ -61,6 +61,8 @@ export const ROTULO_CAMPO: Record<string, string> = {
   active: "Ativo",
   permissions: "Permissões",
   profile_id: "Perfil",
+  // 1.4.33: `profile_id` é o perfil em vigor; este é o escolhido no cadastro.
+  perfil_base_id: "Perfil do cadastro",
   password_hash: "Senha",
   must_change_password: "Trocar senha no próximo acesso",
   partes: "Partes do contrato",
@@ -133,4 +135,5 @@ export const CAMPOS_REFERENCIA: Record<string, { tabela: string; coluna: string 
   pais_origem_id: { tabela: "paises", coluna: "nome" },
   indice_reajuste_id: { tabela: "indices_reajuste", coluna: "nome" },
   profile_id: { tabela: "access_profiles", coluna: "name" },
+  perfil_base_id: { tabela: "access_profiles", coluna: "name" },
 };

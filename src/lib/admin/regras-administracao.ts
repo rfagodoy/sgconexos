@@ -103,7 +103,13 @@ export function permissoesDaoAdmin(permissoes: string | ReadonlyArray<string> | 
 export interface UsuarioParaContagem {
   id: string;
   ativo: boolean;
+  /** O perfil EM VIGOR (`profile_id`): é ele que dá ou não o acesso. */
   perfilId: string;
+  /**
+   * O perfil do cadastro (1.4.33), quando difere do em vigor. As contagens
+   * não o usam; serve para saber se um perfil está em uso por alguém.
+   */
+  perfilBaseId?: string;
 }
 
 /** Ids dos usuários ativos cujo perfil dá acesso à Administração. */
@@ -223,6 +229,9 @@ function listarNaFrase(chaves: ReadonlyArray<string>): string {
   return chaves.length > 5 ? `${mostradas} e mais ${chaves.length - 5}` : mostradas;
 }
 
+export const RECUSA_PROPRIO_PERFIL_DO_CADASTRO =
+  "Você não pode trocar o seu próprio perfil do cadastro por um com permissões que ele " +
+  "não tem hoje. Peça a outro administrador.";
 export const RECUSA_AMPLIAR_PROPRIO_PERFIL =
   "Você não pode acrescentar permissões ao perfil que você mesmo usa. " +
   "Peça a outro administrador.";
@@ -315,6 +324,59 @@ export function conferirGestaoDeUsuario(entrada: {
 }): string | null {
   const faltam = permissoesQueFaltam(entrada.autor, entrada.permissoesDoAlvo);
   return faltam.length ? recusaGerirUsuarioAcima(faltam) : null;
+}
+
+// ─── Dois perfis por usuário e o login pela conta da empresa (1.4.33) ────────
+//
+// Revisão de 27/11/2026 (S1): o perfil do grupo do AD era gravado por cima do
+// perfil escolhido na tela de Usuários, e quem saía do grupo continuava com
+// ele. Agora o usuário tem o perfil DO CADASTRO (`perfil_base_id`, só a tela
+// de Usuários grava) e o perfil EM VIGOR (`profile_id`, que a sessão e as
+// guardas leem). O login pela conta da empresa recalcula o perfil em vigor a
+// cada entrada, a partir dos grupos, e nunca toca no perfil do cadastro.
+
+/**
+ * O perfil em vigor de quem acabou de entrar pela conta da empresa: o do
+ * PRIMEIRO mapeamento cujo grupo a pessoa tem (a ordem da lista é a
+ * prioridade); sem nenhum, o perfil do cadastro. Grupo sem diferença de caixa.
+ */
+export function perfilPeloSso(entrada: {
+  grupos: ReadonlyArray<string>;
+  mapeamentos: ReadonlyArray<{ grupo: string; perfilId: string }>;
+  perfilDoCadastro: string;
+}): { perfilId: string; peloGrupo: boolean } {
+  const grupos = new Set(entrada.grupos.map((grupo) => grupo.trim().toLowerCase()));
+  const casou = entrada.mapeamentos.find((mapeamento) =>
+    grupos.has(mapeamento.grupo.trim().toLowerCase()),
+  );
+  return casou
+    ? { perfilId: casou.perfilId, peloGrupo: true }
+    : { perfilId: entrada.perfilDoCadastro, peloGrupo: false };
+}
+
+/**
+ * O e-mail que o provedor mandou pode ir para o cadastro? (S6) Só quando veio
+ * preenchido, cabe na coluna e não é o e-mail de OUTRO usuário: o e-mail é
+ * único desde a 1.4.31 (o login por e-mail escolhe a conta mais antiga quando
+ * há dois iguais), e a tela de Usuários já recusava a repetição. Quando não
+ * pode, fica o e-mail gravado — e a pessoa entra do mesmo jeito.
+ */
+export function aceitaEmailDoProvedor(email: string, emUsoPorOutro: boolean): boolean {
+  const limpo = email.trim();
+  return limpo.length > 0 && limpo.length <= LIMITES_TEXTO.email && !emUsoPorOutro;
+}
+
+/**
+ * O autor tem TODAS as permissões do sistema? (S2) É o que se exige para
+ * trocar a identidade do provedor de login: quem aponta o SSO para um provedor
+ * seu entra como qualquer usuário, inclusive o administrador completo — é, na
+ * prática, conceder todas as permissões. Mesma ideia de "só concede o que tem".
+ */
+export function temTodasAsPermissoes(
+  autor: ReadonlySet<string>,
+  todas: ReadonlyArray<string>,
+): boolean {
+  return todas.every((permissao) => autor.has(permissao));
 }
 
 // ─── Login (1.4.31) ──────────────────────────────────────────────────────────

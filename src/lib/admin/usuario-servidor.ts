@@ -60,15 +60,21 @@ export async function gravarSenhaGerada(
   const { queryOne } = await import("@/db/client");
   const bcrypt = await import("bcryptjs");
   const { generatePassword } = await import("./email-actions");
+  // Os DOIS perfis (1.4.33): o em vigor e o do cadastro, para o qual o
+  // usuário volta quando sai do grupo do AD. "Acima do autor" é ter, em
+  // qualquer dos dois, permissão que o autor não tem.
   const alvo = await queryOne<{
     name: string;
     email: string;
     login: string;
     permissoes: string | null;
+    permissoesDoCadastro: string | null;
   }>(
-    `SELECT u.name, u.email, u.login, p.permissions AS permissoes
+    `SELECT u.name, u.email, u.login, p.permissions AS permissoes,
+            b.permissions AS permissoesDoCadastro
        FROM managed_users u
        LEFT JOIN access_profiles p ON p.id = u.profile_id
+       LEFT JOIN access_profiles b ON b.id = u.perfil_base_id
       WHERE u.id = @p0`,
     [id],
   );
@@ -76,12 +82,13 @@ export async function gravarSenhaGerada(
   // Só gera senha para quem não tem permissões além das do autor (1.4.31). Sem isto, quem
   // só tinha `acessar` gerava senha nova para o administrador completo — e,
   // com o SMTP fora do ar, a resposta trazia a senha — e entrava como ele.
+  const { TODAS_PERMISSOES } = await import("@/lib/auth/permissions");
   const recusa = conferirGestaoDeUsuario({
     autor: sessao.permissoes,
-    permissoesDoAlvo: listaDePermissoes(
-      alvo.permissoes,
-      (await import("@/lib/auth/permissions")).TODAS_PERMISSOES,
-    ),
+    permissoesDoAlvo: [
+      ...listaDePermissoes(alvo.permissoes, TODAS_PERMISSOES),
+      ...listaDePermissoes(alvo.permissoesDoCadastro, TODAS_PERMISSOES),
+    ],
   });
   if (recusa) recusar(403, recusa);
   if (!alvo.email?.trim())

@@ -99,17 +99,38 @@ export function UsersTab() {
         render: (usuario) => <span className="text-muted-foreground">{usuario.email || "—"}</span>,
       },
       {
+        // O perfil EM VIGOR, que é o que dá as permissões. Quando ele veio do
+        // grupo do AD e difere do perfil do cadastro (1.4.33), a célula diz.
         id: "perfil",
         header: "Perfil",
         type: "enum",
         accessor: (usuario) => getProfileName(usuario.profileId),
         enumOptions: profiles.map((perfil) => perfil.name),
-        width: 160,
-        render: (usuario) => (
-          <Badge variant="outline" className="text-xs">
-            {getProfileName(usuario.profileId)}
-          </Badge>
-        ),
+        width: 200,
+        render: (usuario) =>
+          usuario.profileId === usuario.perfilBaseId ? (
+            <Badge variant="outline" className="text-xs">
+              {getProfileName(usuario.profileId)}
+            </Badge>
+          ) : (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Badge variant="outline" className="text-xs">
+                      {getProfileName(usuario.profileId)}
+                    </Badge>
+                    <span className="truncate text-[11px] text-amber-700">pelo grupo do AD</span>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>
+                  Perfil atual pelo grupo do AD: {getProfileName(usuario.profileId)}. Perfil do
+                  cadastro: {getProfileName(usuario.perfilBaseId)} — é o que vale quando a pessoa
+                  não está em nenhum grupo mapeado.
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          ),
       },
       {
         id: "status",

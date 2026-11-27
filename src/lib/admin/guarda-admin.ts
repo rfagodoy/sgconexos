@@ -34,8 +34,16 @@ export async function lerEstadoAdministracao(executor: Executor): Promise<Estado
     `SELECT id, permissions, is_system AS isSystem
        FROM access_profiles WITH (UPDLOCK, HOLDLOCK)`,
   );
-  const usuariosLidos = await executor.query<{ id: string; active: boolean; profileId: string }>(
-    `SELECT id, active, profile_id AS profileId
+  // `perfil_base_id` (1.4.33): o perfil do cadastro. As contagens de
+  // administrador continuam pelo perfil em vigor; o do cadastro vem junto para
+  // "este perfil está em uso?" enxergar os dois.
+  const usuariosLidos = await executor.query<{
+    id: string;
+    active: boolean;
+    profileId: string;
+    perfilBaseId: string | null;
+  }>(
+    `SELECT id, active, profile_id AS profileId, perfil_base_id AS perfilBaseId
        FROM managed_users WITH (UPDLOCK, HOLDLOCK)`,
   );
   const perfis = new Map(
@@ -56,6 +64,7 @@ export async function lerEstadoAdministracao(executor: Executor): Promise<Estado
       id: usuario.id,
       ativo: !!usuario.active,
       perfilId: usuario.profileId,
+      perfilBaseId: usuario.perfilBaseId ?? usuario.profileId,
     })),
     perfilEhAdmin: (perfilId) => perfis.get(perfilId)?.admin ?? false,
   };

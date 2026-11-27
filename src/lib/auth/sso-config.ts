@@ -90,6 +90,148 @@ export type SsoConfigPublica = Omit<SsoConfig, "clientSecret"> & {
  */
 export const LOGIN_EMERGENCIA = "admin";
 
+/**
+ * Os campos que dizem QUEM é o provedor e se ele vale (1.4.33, revisão de
+ * 27/11/2026, S2).
+ *
+ * Quem troca qualquer um deles pode apontar o login para um provedor que ele
+ * mesmo controla e entrar como qualquer usuário, o administrador completo
+ * inclusive. Por isso só quem tem TODAS as permissões os altera (ver
+ * `temTodasAsPermissoes`); o resto da configuração (texto do botão,
+ * mapeamentos, que têm a regra deles) continua com `administracao.configuracoes`.
+ *
+ * `urlBase` entra porque é o endereço de retorno: com outro, o código de
+ * autorização vai para outro lugar. `claimGrupos` entra porque escolhe de qual
+ * informação do token sai o grupo — e, pelo mapeamento, o perfil.
+ */
+export const CAMPOS_DO_PROVEDOR = [
+  "habilitado",
+  "tipo",
+  "tenantId",
+  "adfsHost",
+  "clientId",
+  "clientSecret",
+  "urlBase",
+  "claimGrupos",
+] as const;
+
+export type CampoDoProvedor = (typeof CAMPOS_DO_PROVEDOR)[number];
+
+export const ROTULO_CAMPO_DO_PROVEDOR: Record<CampoDoProvedor, string> = {
+  habilitado: "Usar o login da empresa",
+  tipo: "Tipo",
+  tenantId: "Directory (tenant) ID",
+  adfsHost: "Servidor ADFS",
+  clientId: "Client ID",
+  clientSecret: "Client Secret",
+  urlBase: "Endereço público",
+  claimGrupos: "Nome do claim de grupos",
+};
+
+export const AVISO_CAMPOS_DO_PROVEDOR =
+  "Os campos do provedor (ligar ou desligar, tipo, diretório ou servidor, Client ID, " +
+  "Client Secret, endereço público e claim de grupos) só podem ser alterados por um " +
+  "administrador com todas as permissões do sistema: quem troca o provedor decide " +
+  "quem entra como quem.";
+
+/**
+ * Quais campos do provedor o pedido muda em relação ao que está gravado.
+ *
+ * Compara sem os espaços das pontas, que o servidor também tira. O segredo
+ * nunca volta para a tela: em branco é "manter", e qualquer valor digitado
+ * conta como troca — comparar com o gravado daria a quem não pode trocar um
+ * jeito de testar palpites do segredo.
+ */
+export function camposDoProvedorAlterados(
+  atual: Omit<SsoConfig, "clientSecret" | "mapeamentos" | "rotuloBotao">,
+  novo: Omit<SsoConfig, "mapeamentos" | "rotuloBotao">,
+): CampoDoProvedor[] {
+  return CAMPOS_DO_PROVEDOR.filter((campo) => {
+    if (campo === "clientSecret") return novo.clientSecret.trim().length > 0;
+    if (campo === "habilitado") return atual.habilitado !== novo.habilitado;
+    return atual[campo].trim() !== novo[campo].trim();
+  });
+}
+
+export function recusaCamposDoProvedor(campos: ReadonlyArray<CampoDoProvedor>): string {
+  return (
+    `Você não pode alterar: ${campos.map((campo) => ROTULO_CAMPO_DO_PROVEDOR[campo]).join(", ")}. ` +
+    AVISO_CAMPOS_DO_PROVEDOR
+  );
+}
+
+/**
+ * Para onde mandar depois de entrar: só caminho DESTE site (1.4.33, S4).
+ *
+ * Aceitar endereço absoluto viraria um redirecionador aberto, útil para
+ * phishing com o domínio do cliente. Vale na ida (`iniciarLoginSso`), na volta
+ * (o destino vem de um cookie, e cookie não é entrada confiável: quem conseguir
+ * plantá-lo escolheria o destino, `javascript:` inclusive) e na própria página
+ * de retorno, antes de navegar.
+ *
+ *   • tem de começar com UMA barra: "//outro.com" e "/\outro.com" começam com
+ *     "/" mas o navegador os lê como outro endereço (1.4.28);
+ *   • sem barra invertida nem caractere de controle em lugar nenhum: o
+ *     navegador descarta TAB e quebra de linha antes de interpretar, e
+ *     "/<TAB>/outro.com" viraria "//outro.com";
+ *   • por fim, a conta do próprio navegador: resolvido contra uma origem
+ *     qualquer, tem de continuar nela.
+ *
+ * Qualquer coisa fora disso vira "/".
+ */
+export function destinoInterno(destino: unknown): string {
+  if (typeof destino !== "string" || destino.length > 2000) return "/";
+  if (!/^\/(?![/\\])/.test(destino)) return "/";
+  // eslint-disable-next-line no-control-regex -- é exatamente o que se recusa
+  if (/[\u0000-\u001f\u007f\\]/.test(destino)) return "/";
+  try {
+    const origem = "https://interno.invalid";
+    const url = new URL(destino, origem);
+    if (url.origin !== origem) return "/";
+    // A normalização do navegador pode PRODUZIR "//outro.com" a partir de
+    // "/.//outro.com" ou "/a/..//outro.com" (revisão da 1.4.33): o resultado
+    // passa pela mesma regra da entrada.
+    const normalizado = `${url.pathname}${url.search}${url.hash}`;
+    return /^\/(?![/\\])/.test(normalizado) ? normalizado : "/";
+  } catch {
+    return "/";
+  }
+}
+
+/**
+ * Código de erro vindo do provedor, pronto para mostrar (1.4.33, S8).
+ *
+ * O código (`access_denied`, `invalid_client`, `AADSTS7000215`) é como o
+ * administrador descobre o que está errado, e é curto e de formato conhecido.
+ * O texto livre que o acompanha (`error_description`) não é mostrado: na URL
+ * de retorno ele é escrito por quem montou o link, e uma página do sistema
+ * exibindo a frase de um estranho é material de phishing. Aqui só passa o que
+ * tem cara de código; o resto vira "erro_desconhecido".
+ */
+export function codigoDoProvedor(valor: unknown): string {
+  if (typeof valor !== "string") return "erro_desconhecido";
+  const limpo = valor.trim();
+  // Só letras, dígitos e sublinhado, até 40 (revisão da 1.4.33): com ponto e
+  // hífen, um link com `?error=conta-bloqueada.acesse.site-x.com` punha um
+  // endereço de fora numa página do sistema.
+  return /^[A-Za-z0-9_]{1,40}$/.test(limpo) ? limpo : "erro_desconhecido";
+}
+
+/** Os códigos do Entra ID (AADSTS…) e do ADFS (MSIS…) citados num texto. */
+export function codigosMicrosoft(texto: unknown): string[] {
+  if (typeof texto !== "string") return [];
+  return [...new Set(texto.match(/\b(?:AADSTS|MSIS)\d{3,8}\b/g) ?? [])].slice(0, 3);
+}
+
+/** A frase da recusa do provedor: o código, e nada do texto livre. */
+export function frasePelaRecusaDoProvedor(codigo: unknown, descricao?: unknown): string {
+  const codigos = [codigoDoProvedor(codigo), ...codigosMicrosoft(descricao)].join(", ");
+  return (
+    `O provedor de login recusou o acesso (código: ${codigos}). ` +
+    "Tente de novo; se continuar, informe este código ao administrador do sistema."
+  );
+}
+
 /** URL de descoberta do provedor (`.well-known/openid-configuration`). */
 export function urlDescoberta(cfg: Pick<SsoConfig, "tipo" | "tenantId" | "adfsHost">): string {
   if (cfg.tipo === "entra") {

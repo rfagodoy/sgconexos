@@ -15,7 +15,17 @@ export type ManagedUser = {
   name: string;
   email: string;
   login: string;
+  /**
+   * O perfil EM VIGOR: é o que dá as permissões. Com o login pela conta da
+   * empresa, é recalculado a cada entrada pelo grupo do AD.
+   */
   profileId: string;
+  /**
+   * O perfil DO CADASTRO (1.4.33): o escolhido na tela de Usuários, e o que
+   * ela edita. Quem não casa com nenhum grupo mapeado fica com ele. Difere de
+   * `profileId` enquanto o perfil em vigor vier de um grupo.
+   */
+  perfilBaseId: string;
   active: boolean;
   adSync: boolean;
   mustChangePassword: boolean;

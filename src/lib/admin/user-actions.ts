@@ -35,6 +35,8 @@ import {
   conferirMudancaDeUsuario,
   listaDePermissoes,
   loginTemCaracteresPermitidos,
+  RECUSA_PROPRIO_PERFIL_DO_CADASTRO,
+  permissoesQueFaltam,
 } from "./regras-administracao";
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
@@ -45,6 +47,7 @@ type DbUser = {
   email: string;
   login: string;
   profileId: string;
+  perfilBaseId: string;
   active: boolean;
   adSync: boolean;
   mustChangePassword: boolean;
@@ -62,6 +65,7 @@ function toUser(linha: DbUser, bloqueio: BloqueioUsuario = SEM_BLOQUEIO): Manage
     email: linha.email,
     login: linha.login,
     profileId: linha.profileId,
+    perfilBaseId: linha.perfilBaseId,
     active: linha.active,
     adSync: linha.adSync,
     mustChangePassword: linha.mustChangePassword,
@@ -72,9 +76,15 @@ function toUser(linha: DbUser, bloqueio: BloqueioUsuario = SEM_BLOQUEIO): Manage
 }
 
 // Projeção padrão de usuário (colunas físicas → camelCase de domínio).
+//
+// Dois perfis (1.4.33, migração 054): `profile_id` é o perfil EM VIGOR e
+// `perfil_base_id` o DO CADASTRO, o que esta tela escolhe. NULL (usuário
+// inserido sem a coluna) lê-se como "igual ao em vigor".
 const USER_COLUMNS = `
   id, name, email, login,
-  profile_id AS profileId, active, ad_sync AS adSync,
+  profile_id AS profileId,
+  COALESCE(perfil_base_id, profile_id) AS perfilBaseId,
+  active, ad_sync AS adSync,
   must_change_password AS mustChangePassword,
   created_at AS createdAt, updated_at AS updatedAt`;
 
@@ -330,13 +340,15 @@ export const unlockUserAction = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const sessao = await exigirPermissao("administracao.acessar");
     const { queryOne } = await import("@/db/client");
-    const alvo = await queryOne<{ login: string; profileId: string }>(
-      `SELECT login, profile_id AS profileId FROM managed_users WHERE id = @p0`,
+    const alvo = await queryOne<{ login: string; profileId: string; perfilBaseId: string }>(
+      `SELECT login, profile_id AS profileId,
+              COALESCE(perfil_base_id, profile_id) AS perfilBaseId
+         FROM managed_users WHERE id = @p0`,
       [data.id],
     );
     if (!alvo) recusar(404, "Usuário não encontrado.");
     // Desbloquear também é gerir o usuário (revisão da 1.4.31).
-    await exigirGestaoDoUsuario(sessao, alvo.profileId);
+    await exigirGestaoDoUsuario(sessao, [alvo.profileId, alvo.perfilBaseId]);
     // Mesmo UPDATE de `desbloquearLogin`, mas pelo executor da transação
     // (1.4.30): o desbloqueio e o seu histórico (falhas e bloqueio zerados)
     // gravam juntos. Sem bloqueio gravado, nada muda e nada vai ao histórico.
@@ -531,18 +543,28 @@ async function exigirEmailLivre(email: string, excetoId: string | null): Promise
  * usuário acima dele, quais logins e e-mails existem. A conferência definitiva
  * continua dentro da transação (`exigirRegrasDoUsuario`), com as linhas
  * travadas; esta é a primeira barreira, sem trava.
+ *
+ * Recebe os DOIS perfis do usuário (1.4.33): o em vigor e o do cadastro. Um
+ * administrador completo que o grupo do AD pôs, por ora, num perfil menor
+ * continua "acima" de quem não tem as permissões do perfil do cadastro dele —
+ * é para esse perfil que ele volta. Sem isto, o administrador menor rebaixava
+ * o cadastro de quem está acima dele.
  */
-async function exigirGestaoDoUsuario(sessao: Sessao, perfilId: string): Promise<void> {
+async function exigirGestaoDoUsuario(
+  sessao: Sessao,
+  perfisDoAlvo: ReadonlyArray<string>,
+): Promise<void> {
   const { queryOne } = await import("@/db/client");
   const { TODAS_PERMISSOES } = await import("@/lib/auth/permissions");
-  const perfil = await queryOne<{ permissions: string | null }>(
-    `SELECT permissions FROM access_profiles WHERE id = @p0`,
-    [perfilId],
-  );
-  const recusa = conferirGestaoDeUsuario({
-    autor: sessao.permissoes,
-    permissoesDoAlvo: listaDePermissoes(perfil?.permissions ?? null, TODAS_PERMISSOES),
-  });
+  const permissoesDoAlvo: string[] = [];
+  for (const perfilId of new Set(perfisDoAlvo)) {
+    const perfil = await queryOne<{ permissions: string | null }>(
+      `SELECT permissions FROM access_profiles WHERE id = @p0`,
+      [perfilId],
+    );
+    permissoesDoAlvo.push(...listaDePermissoes(perfil?.permissions ?? null, TODAS_PERMISSOES));
+  }
+  const recusa = conferirGestaoDeUsuario({ autor: sessao.permissoes, permissoesDoAlvo });
   if (recusa) recusar(403, recusa);
 }
 
@@ -557,31 +579,64 @@ async function exigirGestaoDoUsuario(sessao: Sessao, perfilId: string): Promise<
  *   • ninguém se inativa nem tira o próprio acesso, e o último administrador
  *     ativo não perde o acesso (409, `conferirMudancaDeUsuario`).
  *
- * `perfilAnterior` nulo é inclusão. As permissões do autor saem da sessão, que
+ * `anterior` nulo é inclusão. As permissões do autor saem da sessão, que
  * as relê do banco a cada requisição.
+ *
+ * Dois perfis (1.4.33): o perfil escolhido na tela (`alvo.perfilId`) vai para
+ * o perfil do cadastro E para o perfil em vigor. Então:
+ *
+ *   • "usuário acima do autor" olha os dois perfis anteriores (em vigor e do
+ *     cadastro) — ver `exigirGestaoDoUsuario`;
+ *   • "só concede o que tem" vale sempre que o perfil escolhido difere de
+ *     QUALQUER dos dois anteriores. Salvar um usuário que estava num perfil
+ *     menor pelo grupo do AD devolve a ele o perfil do cadastro: se esse perfil
+ *     tem permissão que o autor não tem, o autor estaria concedendo-a;
+ *   • as guardas do último administrador e do próprio acesso seguem pelo
+ *     perfil que passa a valer, que é o escolhido.
  */
 async function exigirRegrasDoUsuario(
   tx: ExecutorHistorico,
   sessao: Sessao,
-  alvo: { id: string; ativo: boolean; perfilId: string },
-  perfilAnterior: string | null,
+  /**
+   * `perfilId` é o perfil EM VIGOR depois da gravação (o que as guardas do
+   * último administrador contam); `perfilDoCadastro`, o escolhido na tela.
+   */
+  alvo: { id: string; ativo: boolean; perfilId: string; perfilDoCadastro: string },
+  anterior: { perfilId: string; perfilBaseId: string } | null,
 ): Promise<void> {
   const { lerEstadoAdministracao } = await import("./guarda-admin");
   const estado = await lerEstadoAdministracao(tx);
   const permissoesDe = (perfilId: string) => estado.perfis.get(perfilId)?.permissoes ?? [];
-  if (perfilAnterior !== null) {
+  if (anterior !== null) {
     const recusa = conferirGestaoDeUsuario({
       autor: sessao.permissoes,
-      permissoesDoAlvo: permissoesDe(perfilAnterior),
+      permissoesDoAlvo: [
+        ...permissoesDe(anterior.perfilId),
+        ...permissoesDe(anterior.perfilBaseId),
+      ],
     });
     if (recusa) recusar(403, recusa);
   }
-  if (perfilAnterior === null || alvo.perfilId !== perfilAnterior) {
+  // Só quando o perfil do cadastro MUDA (ou na inclusão): salvar o usuário
+  // sem trocar o perfil não concede nada.
+  if (anterior === null || alvo.perfilDoCadastro !== anterior.perfilBaseId) {
     const recusa = conferirAtribuicaoDePerfil({
       autor: sessao.permissoes,
-      permissoesDoPerfil: permissoesDe(alvo.perfilId),
+      permissoesDoPerfil: permissoesDe(alvo.perfilDoCadastro),
     });
     if (recusa) recusar(403, recusa);
+    // O PRÓPRIO perfil do cadastro só pode virar um que caiba no que ele já é
+    // (revisão da 1.4.33). As permissões da sessão vêm do perfil em vigor:
+    // quem era administrador só pelo grupo do AD trocava o próprio perfil do
+    // cadastro para Administrador e continuava administrador depois de sair do
+    // grupo — exatamente o que os dois perfis existem para impedir.
+    if (anterior !== null && alvo.id === sessao.userId) {
+      const faltam = permissoesQueFaltam(
+        new Set(permissoesDe(anterior.perfilBaseId)),
+        permissoesDe(alvo.perfilDoCadastro),
+      );
+      if (faltam.length) recusar(403, RECUSA_PROPRIO_PERFIL_DO_CADASTRO);
+    }
   }
   const recusa = conferirMudancaDeUsuario({
     usuarios: estado.usuarios,
@@ -617,13 +672,15 @@ export const createUserAction = createServerFn({ method: "POST" })
       await exigirRegrasDoUsuario(
         tx,
         sessao,
-        { id, ativo: data.active, perfilId: data.profileId },
+        { id, ativo: data.active, perfilId: data.profileId, perfilDoCadastro: data.profileId },
         null,
       );
+      // O perfil escolhido é o do cadastro e o em vigor (1.4.33); o login
+      // pela conta da empresa recalcula o em vigor pelo grupo do AD.
       await tx.execute(
         `INSERT INTO managed_users
-           (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
-         VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10)`,
+           (id, name, email, login, password_hash, profile_id, perfil_base_id, active, ad_sync, must_change_password, created_at, updated_at)
+         VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p5, @p6, @p7, @p8, @p9, @p10)`,
         [
           id,
           data.name,
@@ -646,6 +703,7 @@ export const createUserAction = createServerFn({ method: "POST" })
       email: data.email,
       login: data.login,
       profileId: data.profileId,
+      perfilBaseId: data.profileId,
       active: data.active,
       adSync: false,
       mustChangePassword: true,
@@ -682,20 +740,32 @@ export const updateUserAction = createServerFn({ method: "POST" })
     const { query, queryOne } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
 
+    // `data.profileId` é o perfil escolhido na tela, isto é, o DO CADASTRO
+    // (1.4.33). Lê os dois que o usuário tem hoje.
     const atual = await queryOne<{
       active: boolean;
       profileId: string;
+      perfilBaseId: string;
       login: string;
       email: string;
-    }>(`SELECT active, profile_id AS profileId, login, email FROM managed_users WHERE id = @p0`, [
-      data.id,
-    ]);
+    }>(
+      `SELECT active, profile_id AS profileId,
+              COALESCE(perfil_base_id, profile_id) AS perfilBaseId, login, email
+         FROM managed_users WHERE id = @p0`,
+      [data.id],
+    );
     if (!atual) recusar(404, "Usuário não encontrado.");
-    await exigirGestaoDoUsuario(sessao, atual.profileId);
+    await exigirGestaoDoUsuario(sessao, [atual.profileId, atual.perfilBaseId]);
     const trocouStatus = !!atual.active !== data.active;
     const motivo = trocouStatus ? exigirMotivo(data.motivoStatus, data.active) : null;
 
-    if (data.profileId !== atual.profileId) await exigirPerfilExistente(data.profileId);
+    if (data.profileId !== atual.perfilBaseId) await exigirPerfilExistente(data.profileId);
+    // O perfil EM VIGOR só muda quando o perfil do cadastro muda. Quem está com
+    // o perfil do grupo do AD e teve só o e-mail ou o nome corrigido continua
+    // com ele: sem isto, qualquer edição devolvia a pessoa ao perfil do
+    // cadastro até a próxima entrada, e o administrador cujo acesso vem do
+    // grupo não conseguia salvar o próprio cadastro.
+    const perfilEmVigor = data.profileId !== atual.perfilBaseId ? data.profileId : atual.profileId;
     if (data.login !== atual.login.toLowerCase()) {
       // Os caracteres só valem para o login que MUDA (1.4.31): um login antigo
       // com espaço continua editável enquanto não for trocado.
@@ -709,11 +779,16 @@ export const updateUserAction = createServerFn({ method: "POST" })
     // Colunas mutáveis sempre atualizadas; a senha entra só quando informada.
     // `ad_sync` saiu (1.4.31): quem o marca é o login via SSO, e a tela, que
     // sempre mandava `false`, desmarcava a cada edição.
+    //
+    // O perfil escolhido vai para o perfil do cadastro. Quando ele MUDA, vai
+    // também para o perfil em vigor (1.4.33, decisão de 27/11/2026): a troca
+    // vale na hora, e a próxima entrada pela conta da empresa recalcula o
+    // perfil em vigor pelo grupo do AD. Ver `perfilEmVigor`, acima.
     const cols = [
       "name = @p1",
       "email = @p2",
       "login = @p3",
-      "profile_id = @p4",
+      "perfil_base_id = @p4",
       "active = @p5",
       "updated_at = @p6",
     ];
@@ -742,6 +817,13 @@ export const updateUserAction = createServerFn({ method: "POST" })
       cols.push("password_hash = @p7", "must_change_password = 1");
       params.push(await bcrypt.hash(data.newPassword, 12));
     }
+    // `profile_id` só entra quando o perfil do cadastro mudou (revisão da
+    // 1.4.33): regravá-lo sempre, com o valor lido antes da transação, desfazia
+    // o perfil que um login pela conta da empresa tivesse acabado de calcular.
+    if (data.profileId !== atual.perfilBaseId) {
+      params.push(perfilEmVigor);
+      cols.push(`profile_id = @p${params.length - 1}`);
+    }
 
     // O UPDATE e o histórico vão juntos: status trocado sem o motivo gravado
     // seria exatamente o que a exigência existe para impedir. O histórico de
@@ -753,8 +835,13 @@ export const updateUserAction = createServerFn({ method: "POST" })
       await exigirRegrasDoUsuario(
         tx,
         sessao,
-        { id: data.id, ativo: data.active, perfilId: data.profileId },
-        atual.profileId,
+        {
+          id: data.id,
+          ativo: data.active,
+          perfilId: perfilEmVigor,
+          perfilDoCadastro: data.profileId,
+        },
+        { perfilId: atual.profileId, perfilBaseId: atual.perfilBaseId },
       );
       await tx.execute(`UPDATE managed_users SET ${cols.join(", ")} WHERE id = @p0`, params);
       if (motivo) await registrarTrocaDeStatus(tx, data.id, data.active, motivo, sessao);
