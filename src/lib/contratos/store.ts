@@ -1,5 +1,5 @@
 import { toast } from "@/lib/toast";
-import { lerRecusaSomenteConsulta } from "@/lib/auth/somente-consulta-regra";
+import { fraseDaRecusa } from "./recusa";
 import type { Contrato } from "./types";
 import {
   getContratoById,
@@ -31,9 +31,16 @@ export function useContratoCarregando(id: string | undefined): boolean {
   return cache.useCarregando(id);
 }
 
-export function createContrato(
+/**
+ * Inclui e devolve o contrato SÓ DEPOIS de o servidor aceitar (1.4.31) — `null`
+ * se recusou, já com a frase da recusa na tela. Até a 1.4.30 a tela dizia
+ * "Contrato cadastrado." antes da resposta; com o servidor aplicando as regras
+ * do formulário a recusa ficou comum e chegava depois, contradizendo. O aviso
+ * de sucesso é de quem chama (a frase muda com "salvar e novo").
+ */
+export async function createContrato(
   input: Omit<Contrato, "id" | "criadoEm" | "atualizadoEm">,
-): Contrato {
+): Promise<Contrato | null> {
   const now = new Date().toISOString();
   const contrato: Contrato = {
     ...input,
@@ -42,67 +49,90 @@ export function createContrato(
     atualizadoEm: now,
   };
   cache.gravarLocal(contrato);
-  upsertContrato({ data: contrato })
-    .catch(() => cache.removerLocal(contrato.id))
-    .finally(cache.listaMudou);
-  return contrato;
+  try {
+    await upsertContrato({ data: contrato });
+    return contrato;
+  } catch (erro) {
+    // Até a 1.4.30 a recusa sumia em silêncio: o contrato saía do cache e
+    // ninguém dizia por quê. Agora a frase do servidor vai para a tela.
+    console.error("[contratos] falha ao incluir", erro);
+    cache.removerLocal(contrato.id);
+    toast.error(fraseDaRecusa(erro) ?? "Não foi possível cadastrar o contrato.");
+    return null;
+  } finally {
+    cache.listaMudou();
+  }
 }
 
-export function updateContrato(id: string, patch: Partial<Contrato>): Contrato | undefined {
+/**
+ * Grava a alteração e devolve se o servidor aceitou (1.4.31), pelo mesmo
+ * motivo de `createContrato`: o "Contrato atualizado." só depois da resposta.
+ */
+export async function updateContrato(id: string, patch: Partial<Contrato>): Promise<boolean> {
   const original = cache.obter(id);
   if (!original) {
     // O upsert precisa do objeto inteiro (com as partes). Sem o registro em
     // cache, gravar só o patch apagaria o resto — melhor avisar do que perder.
     console.error(`[contratos] ${id} não está carregado; alteração não enviada`);
     toast.error("Não foi possível salvar: recarregue a página e tente de novo.");
-    return undefined;
+    return false;
   }
   const updated: Contrato = { ...original, ...patch, id, atualizadoEm: new Date().toISOString() };
   cache.gravarLocal(updated);
-  upsertContrato({ data: updated })
-    .catch((erro) => {
-      console.error(`[contratos] falha ao gravar ${id}`, erro);
-      // Reverte o otimismo: sem isto o usuário via o dado "salvo" que não gravou.
-      cache.gravarLocal(original);
-      toast.error(
-        lerRecusaSomenteConsulta(erro) ??
-          "Não foi possível salvar o contrato. A alteração foi revertida.",
-      );
-    })
-    .finally(cache.listaMudou);
-  return updated;
+  try {
+    await upsertContrato({ data: updated });
+    return true;
+  } catch (erro) {
+    console.error(`[contratos] falha ao gravar ${id}`, erro);
+    // Reverte o otimismo: sem isto o usuário via o dado "salvo" que não gravou.
+    cache.gravarLocal(original);
+    toast.error(
+      fraseDaRecusa(erro) ?? "Não foi possível salvar o contrato. A alteração foi revertida.",
+    );
+    return false;
+  } finally {
+    cache.listaMudou();
+  }
 }
 
-export function deleteContrato(id: string): void {
+/**
+ * Exclui e avisa SÓ DEPOIS de o servidor aceitar (1.4.31): até a 1.4.30 a tela
+ * dizia "Contrato excluído." antes da resposta, e a recusa (contrato em uso)
+ * chegava depois, contradizendo. Devolve se excluiu.
+ */
+export async function deleteContrato(id: string): Promise<boolean> {
   const backup = cache.obter(id);
   cache.removerLocal(id);
-  deleteContratoById({ data: { id } })
-    .catch((erro) => {
-      console.error(`[contratos] falha ao excluir ${id}`, erro);
-      if (backup) cache.gravarLocal(backup);
-      toast.error(
-        lerRecusaSomenteConsulta(erro) ?? "Não foi possível excluir o contrato. Ele foi mantido.",
-      );
-    })
-    .finally(cache.listaMudou);
+  try {
+    await deleteContratoById({ data: { id } });
+    toast.success("Contrato excluído.");
+    return true;
+  } catch (erro) {
+    console.error(`[contratos] falha ao excluir ${id}`, erro);
+    if (backup) cache.gravarLocal(backup);
+    toast.error(fraseDaRecusa(erro) ?? "Não foi possível excluir o contrato. Ele foi mantido.");
+    return false;
+  } finally {
+    cache.listaMudou();
+  }
 }
 
 /**
  * Ativa/inativa. Recebe o status ATUAL porque, na lista paginada, a linha não
  * está no cache — e grava só o campo (`updateContratoFields`), sem reescrever
- * as partes. Mesma permissão do botão: `contratos.alterar`.
+ * as partes. Mesma permissão do botão: `contratos.alterar`. O aviso de
+ * sucesso sai daqui, depois da resposta (1.4.31).
  */
 export function toggleStatusContrato(id: string, statusAtual: Contrato["status"]): void {
   const status: Contrato["status"] = statusAtual === "ATIVO" ? "INATIVO" : "ATIVO";
   const original = cache.obter(id);
   if (original) cache.gravarLocal({ ...original, status, atualizadoEm: new Date().toISOString() });
   updateContratoFields({ data: { id, patch: { status } } })
+    .then(() => toast.success(status === "INATIVO" ? "Contrato inativado." : "Contrato ativado."))
     .catch((erro) => {
       console.error(`[contratos] falha ao alterar o status de ${id}`, erro);
       if (original) cache.gravarLocal(original);
-      toast.error(
-        lerRecusaSomenteConsulta(erro) ?? "Não foi possível alterar o status do contrato.",
-      );
+      toast.error(fraseDaRecusa(erro) ?? "Não foi possível alterar o status do contrato.");
     })
     .finally(cache.listaMudou);
 }

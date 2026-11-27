@@ -18,7 +18,7 @@ import {
   type ParteContratoPapel,
   type TipoContrato,
 } from "@/lib/contratos/types";
-import { contratoSchema } from "@/lib/contratos/schema";
+import { aninharContrato, planificarContrato, validarContrato } from "@/lib/contratos/schema";
 import { createContrato, updateContrato } from "@/lib/contratos/store";
 import { focarPrimeiroErro } from "@/lib/focar-erro";
 
@@ -32,6 +32,8 @@ const PAPEIS_SERVICOS: ParteContratoPapel[] = ["CONTRATADA", "INTERVENIENTE", "C
 
 type NumStr = string;
 
+// Vazio vira NaN; `planificarContrato` o trata como vazio (1.4.31), para o
+// contrato da carga sem percentual não contar o campo como alterado.
 const toNum = (texto: NumStr): number => {
   if (texto === "" || texto == null) return NaN;
   const numero = Number(texto);
@@ -120,6 +122,10 @@ export function ContratoForm({ initial, mode }: Props) {
   function handleSubmit(evento: React.FormEvent) {
     evento.preventDefault();
     setSubmitting(true);
+    // Lido e zerado já aqui: a recusa da validação não deixa o próximo
+    // "Salvar" virar "Salvar e novo".
+    const salvarENovo = saveAndNewRef.current;
+    saveAndNewRef.current = false;
 
     const financeiroVenda =
       tipoContrato === "VENDA"
@@ -160,16 +166,19 @@ export function ContratoForm({ initial, mode }: Props) {
       financeiroServicos,
     };
 
-    const result = contratoSchema.safeParse(payload);
-    if (!result.success) {
+    // Mesma regra do servidor (1.4.31): na edição, só o que mudou. Um contrato
+    // da carga sem vigência continua editável nas observações; quem mexe na
+    // vigência precisa preenchê-la direito.
+    const { contrato, falhas } = validarContrato(
+      mode === "edit" && initial ? planificarContrato(initial) : null,
+      payload,
+    );
+    if (falhas.length) {
       const fieldErrors: Record<string, string> = {};
-      for (const issue of result.error.issues) {
-        const key = issue.path.join(".") || "_";
-        if (!fieldErrors[key]) fieldErrors[key] = issue.message;
-        if (issue.path.length === 1) {
-          const root = issue.path[0].toString();
-          if (!fieldErrors[root]) fieldErrors[root] = issue.message;
-        }
+      for (const falha of falhas) {
+        if (!fieldErrors[falha.campo]) fieldErrors[falha.campo] = falha.mensagem;
+        const root = falha.campo.split(".")[0];
+        if (!fieldErrors[root]) fieldErrors[root] = falha.mensagem;
       }
       setErrors(fieldErrors);
       setSubmitting(false);
@@ -179,25 +188,31 @@ export function ContratoForm({ initial, mode }: Props) {
     }
 
     setErrors({});
-    const data = result.data as Omit<Contrato, "id" | "criadoEm" | "atualizadoEm">;
+    const data = aninharContrato(contrato);
 
-    if (mode === "create") {
-      createContrato(data);
-      if (saveAndNewRef.current) {
-        saveAndNewRef.current = false;
-        resetForm();
-        toast.success("Contrato cadastrado. Formulário pronto para novo cadastro.");
-      } else {
-        toast.success("Contrato cadastrado.");
-        navigate({ to: "/contratos" });
+    // O aviso de sucesso e a navegação esperam o servidor (1.4.31): a recusa
+    // dele (regra, vínculo inativo) já aparece pelo store, e o formulário fica
+    // como estava para a pessoa corrigir.
+    void (async () => {
+      try {
+        if (mode === "create") {
+          if (!(await createContrato(data))) return;
+          if (salvarENovo) {
+            resetForm();
+            toast.success("Contrato cadastrado. Formulário pronto para novo cadastro.");
+          } else {
+            toast.success("Contrato cadastrado.");
+            navigate({ to: "/contratos" });
+          }
+        } else if (initial) {
+          if (!(await updateContrato(initial.id, data))) return;
+          toast.success("Contrato atualizado.");
+          navigate({ to: "/contratos/$id", params: { id: initial.id } });
+        }
+      } finally {
+        setSubmitting(false);
       }
-    } else if (initial) {
-      updateContrato(initial.id, data);
-      toast.success("Contrato atualizado.");
-      navigate({ to: "/contratos/$id", params: { id: initial.id } });
-    }
-
-    setSubmitting(false);
+    })();
   }
 
   return (

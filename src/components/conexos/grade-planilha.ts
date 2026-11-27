@@ -23,7 +23,7 @@ export interface ColunaPlanilha {
   /** Id da coluna — decide as casas do número (`casasDoCampo`). */
   id?: string;
   type: TipoColuna;
-  editOptions?: { value: string; label: string }[];
+  editOptions?: { value: string; label: string; texto?: string }[];
   editOptionsRequired?: boolean;
 }
 
@@ -206,11 +206,19 @@ export function converterColado(col: ColunaPlanilha, texto: string): Convertido 
  * A lista chega da grade pelo RÓTULO (é o que o `accessor` devolve) e grava
  * pelo `value`; por isso a volta passa pelas opções.
  */
+/** A opção cuja célula mostra `texto` — pelo `texto` próprio ou pelo rótulo (1.4.31). */
+export function opcaoDaCelula<O extends { label: string; texto?: string }>(
+  opcoes: readonly O[],
+  texto: string,
+): O | undefined {
+  return opcoes.find((opcao) => (opcao.texto ?? opcao.label) === texto);
+}
+
 export function valorDeGravacao(col: ColunaPlanilha, valor: unknown): string {
   if (valor == null || valor === "—") return "";
   if (col.editOptions) {
     const rotulo = String(valor);
-    return col.editOptions.find((opcao) => opcao.label === rotulo)?.value ?? "";
+    return opcaoDaCelula(col.editOptions, rotulo)?.value ?? "";
   }
   if (ehTipoNumerico(col.type)) return decimalDaCelula(valor) ?? "";
   if (col.type === "date") return typeof valor === "string" ? valor.slice(0, 10) : "";

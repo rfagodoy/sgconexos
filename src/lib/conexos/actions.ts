@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { query, queryDeTela, queryOne, execute, withTransaction, bulkInsert } from "@/db/client";
+import { query, queryDeTela, queryOne, withTransaction } from "@/db/client";
 import {
   PCT_REEX_EFETIVO,
   PCT_REEX_PARCIAL_EFETIVO,
@@ -10,6 +10,7 @@ import {
 import { chaveDeValor, escapeLike, ParamBag, type FilterValue } from "./filter-sql";
 import { decimalDoBanco } from "@/lib/decimal";
 import { lerDecimal } from "@/lib/decimal-sql";
+import { ehVersaoDaLinha, operandoNumericoCabe, zDecimalDaColuna } from "./regras-gravacao";
 import { ordemDaLinha, codificarLinha, type PaginaConexos } from "./pagina";
 import { exigirAutenticado, exigirPermissao, exigirTambem, ErroHttp } from "@/lib/auth/sessao";
 import {
@@ -20,6 +21,19 @@ import {
 
 /** Maior página da grade para quem não tem `conexos.exportar` (1.4.28). */
 const PAGINA_SEM_EXPORTAR = 500;
+
+/**
+ * Maior lote de linhas que uma gravação da grade aceita (1.4.31): é o teto do
+ * colar/desfazer (`updateConexoFieldsLote`) e o da exclusão. Antes a exclusão
+ * não tinha teto nenhum.
+ */
+const MAX_LINHAS_POR_GRAVACAO = 20_000;
+
+/** Colar como novas linhas: o teto da tela (`MAX_COLAR_NOVAS`, 500). */
+const MAX_COPIAS = 500;
+
+/** Geração de conexos de um produto: elenco × reexibições numa chamada. */
+const MAX_LINHAS_GERADAS = 50_000;
 import { sinalDaRequisicao } from "@/lib/requisicao";
 import type { AuditSelectRow } from "./conexos-servidor";
 
@@ -29,12 +43,27 @@ import type { AuditSelectRow } from "./conexos-servidor";
  * Campo numérico: `number` (o que se leu do banco e volta sem mudar, ou uma
  * conta) ou TEXTO decimal exato (o que a pessoa digitou na grade). As colunas
  * são DECIMAL(28,10) e o texto é o único caminho que chega inteiro — ver
- * `@/lib/decimal` e `atribuirDecimal`.
+ * `@/lib/decimal` e `atribuirDecimal`. Desde a 1.4.31 o valor precisa CABER na
+ * coluna (18 dígitos antes da vírgula): `1e40` virava "erro inesperado" no
+ * `CAST` do banco, e agora é recusado com 400 (`problemaDecimal`).
  */
-const zDecimal = z.union([
-  z.number(),
-  z.string().refine((texto) => decimalDoBanco(texto) !== null, "Valor não é um número."),
-]);
+const zDecimal = zDecimalDaColuna;
+
+/**
+ * Operando de filtro numérico (1.4.31): texto livre, mas um número que não
+ * caiba no `DECIMAL(38,10)` da comparação (`filter-sql.ts`) — 28 dígitos
+ * antes da vírgula — é recusado com 400, em vez de estourar no `CAST`.
+ */
+const zOperandoNumerico = z
+  .string()
+  .max(100)
+  .refine(operandoNumericoCabe, "Filtro: número fora do intervalo.");
+
+/** Operando de filtro de data: até o tamanho da coluna (NVARCHAR(100)). */
+const zOperandoData = z.string().max(100);
+
+/** Id de registro: os ids da casa são NVARCHAR(150). */
+const zIdRegistro = z.string().max(150);
 
 export const conexoSchema = z.object({
   id: z.string(),
@@ -109,35 +138,23 @@ export const conexoSchema = z.object({
     .nullable(),
 });
 
-export const auditSchema = z.object({
-  id: z.string(),
-  produtoId: z.string(),
-  // Vocabulário da AUDITORIA (ver OrigemAuditoria): o lote de importação afeta
-  // conexos dos dois lados e não tem origem de conexo.
-  origem: z.enum(["VENDA", "REEXIBICAO", "IMPORTACAO", "ADMINISTRACAO"]),
-  quantidade: z.number().int(),
-  detalhes: z.string().optional().nullable(),
-  criadoEm: z.string(),
-  usuario: z.string().optional().nullable(),
-  usuarioNome: z.string().optional().nullable(),
-  tipo: z
-    .enum(["GERACAO", "IMPORTACAO", "COMPLEMENTO", "ATUALIZACAO", "NUMERACAO"])
-    .optional()
-    .nullable(),
-  arquivoNome: z.string().optional().nullable(),
-  arquivoTamanho: z.number().int().optional().nullable(),
-  arquivoHash: z.string().optional().nullable(),
-  erros: z.number().int().optional().nullable(),
-  avisos: z.number().int().optional().nullable(),
-});
-
 const AGREGADO = z.enum(["soma", "media", "min", "max", "preenchidos", "vazios"]);
 export type Agregado = z.infer<typeof AGREGADO>;
 
 const filterExprSchema = z.union([
-  z.object({ kind: z.literal("text"), op: z.string(), value: z.string() }),
-  z.object({ kind: z.literal("number"), op: z.string(), a: z.string(), b: z.string() }),
-  z.object({ kind: z.literal("date"), op: z.string(), a: z.string(), b: z.string() }),
+  z.object({ kind: z.literal("text"), op: z.string().max(40), value: z.string().max(20_000) }),
+  z.object({
+    kind: z.literal("number"),
+    op: z.string().max(40),
+    a: zOperandoNumerico,
+    b: zOperandoNumerico,
+  }),
+  z.object({
+    kind: z.literal("date"),
+    op: z.string().max(40),
+    a: zOperandoData,
+    b: zOperandoData,
+  }),
   z.object({ kind: z.literal("enum"), selected: z.array(z.string()) }),
   // Lista de valores do filtro (1.1.7). Teto alto de propósito: "Selecionar
   // tudo" numa coluna de mil valores manda mil chaves, num parâmetro só.
@@ -170,7 +187,9 @@ const queryBaseSchema = {
 export const listConexosPage = createServerFn({ method: "POST" })
   .validator(
     z.object({
-      page: z.number().int().min(0),
+      // Teto (1.4.31): `page * pageSize` vira o OFFSET do SQL, e uma página
+      // de 1e300 estourava lá ("erro inesperado") em vez de voltar vazia.
+      page: z.number().int().min(0).max(10_000_000),
       /**
        * Até 20 mil (1.4.1): é o maior bloco que a tela pede (`LOAD_ALL_CHUNK`
        * na exportação; o "Todos" vem em janelas de 500). Antes o servidor
@@ -510,13 +529,9 @@ export const listarValoresColuna = createServerFn({ method: "POST" })
     };
   });
 
-export const reserveConexoIds = createServerFn({ method: "POST" })
-  .validator(z.object({ count: z.number().int().min(1).max(1_000_000) }))
-  .handler(async ({ data }) => {
-    const { reservarIds } = await import("./conexos-servidor");
-    await exigirPermissao("conexos.editar");
-    return reservarIds(data.count);
-  });
+// `reserveConexoIds` saiu na 1.4.31: cópia, estorno, rateio e geração reservam
+// os números no servidor, e o server function aberto só servia para queimar a
+// numeração por chamada direta (o número reservado não volta).
 
 export const getConexoById = createServerFn({ method: "GET" })
   .validator(z.object({ id: z.string() }))
@@ -534,17 +549,30 @@ export const getConexoById = createServerFn({ method: "GET" })
 export const gerarRateioHerdeirosServidor = createServerFn({ method: "POST" })
   .validator(
     z.object({
-      conexoId: z.string(),
+      conexoId: zIdRegistro,
       herdeiros: z
-        .array(z.object({ pessoaId: z.string().min(1), percentual: z.number() }))
+        .array(
+          z.object({
+            pessoaId: zIdRegistro.min(1),
+            // 0 a 100 (1.4.31): `validarRateio` confere as casas e a soma;
+            // `1e40` chegava lá e virava conta com BigInt de 40 dígitos.
+            percentual: z.number().finite().min(0).max(100),
+          }),
+        )
         .min(1)
         .max(50),
     }),
   )
   .handler(async ({ data }) => {
-    const { conexoToRow, buildConexoUpsert, reservarIds, lerConexoCompleto, conexoEstaPago } =
-      await import("./conexos-servidor");
-    await exigirPermissao("conexos.editar");
+    const {
+      conexoToRow,
+      insertConexosChunked,
+      registrarAuditoria,
+      reservarIds,
+      lerConexoCompleto,
+      conexoEstaPago,
+    } = await import("./conexos-servidor");
+    const sessao = await exigirPermissao("conexos.editar");
     const { validarRateio, montarRateio } = await import("./rateio");
 
     const original = await lerConexoCompleto(data.conexoId);
@@ -559,8 +587,8 @@ export const gerarRateioHerdeirosServidor = createServerFn({ method: "POST" })
     const pessoaIds = [
       ...new Set([original.pessoaId, ...data.herdeiros.map((herdeiro) => herdeiro.pessoaId)]),
     ].filter((pessoaId): pessoaId is string => !!pessoaId);
-    const pessoas = await query<{ id: string; nome: string; tipo: string }>(
-      `select id, nome, tipo_cadastro as tipo from pessoas where id in (${pessoaIds.map((_, i) => `@p${i}`).join(", ")})`,
+    const pessoas = await query<{ id: string; nome: string; tipo: string; status: string }>(
+      `select id, nome, tipo_cadastro as tipo, status from pessoas where id in (${pessoaIds.map((_, i) => `@p${i}`).join(", ")})`,
       pessoaIds,
     );
     const nomeDe = new Map(pessoas.map((pessoa) => [pessoa.id, pessoa.nome]));
@@ -572,6 +600,13 @@ export const gerarRateioHerdeirosServidor = createServerFn({ method: "POST" })
     const tipoDe = new Map(pessoas.map((pessoa) => [pessoa.id, pessoa.tipo]));
     if (data.herdeiros.some((herdeiro) => tipoDe.get(herdeiro.pessoaId)?.startsWith("PJ_"))) {
       throw new ErroHttp(400, "Herdeiro precisa ser pessoa física.");
+    }
+    // Cada herdeiro é um vínculo NOVO (uma linha nova): só pessoa ativa
+    // (1.4.31), como em `trocarParteDoConexo`. A lista da tela já só trazia
+    // as ativas; a chamada direta gravava um herdeiro inativado.
+    const statusDe = new Map(pessoas.map((pessoa) => [pessoa.id, pessoa.status]));
+    if (data.herdeiros.some((herdeiro) => statusDe.get(herdeiro.pessoaId) !== "ATIVO")) {
+      throw new ErroHttp(400, "Pessoa inativa não pode ser escolhida como herdeiro.");
     }
 
     // A linha do herdeiro nasce "Em aberto" (1.4.19). Pelo nome, como o "Pago"
@@ -605,10 +640,22 @@ export const gerarRateioHerdeirosServidor = createServerFn({ method: "POST" })
     );
     const rows = linhas.map((linha) => conexoToRow(conexoSchema.parse(linha)));
     await withTransaction(async (tx) => {
-      for (const row of rows) {
-        const { text, params } = buildConexoUpsert(row);
-        await tx.execute(text, params);
-      }
+      // INSERT, não upsert (1.4.31): os ids acabaram de ser reservados, e
+      // nada por aqui pode sobrescrever um conexo que já existe.
+      await insertConexosChunked(rows, tx.execute);
+      // A Auditoria é escrita aqui, com os ids gravados (1.4.31) — até a
+      // 1.4.30 o navegador a mandava depois, por um server function aberto.
+      await registrarAuditoria(
+        sessao,
+        {
+          produtoId: original.produtoId,
+          origem: original.origem,
+          quantidade: ids.length,
+          detalhes: `Rateio do conexo ${original.id} para ${ids.length} herdeiro(s) — novos IDs: ${ids.join(", ")}`,
+          tipo: "COMPLEMENTO",
+        },
+        tx.execute,
+      );
     });
     const { recalcularConexos } = await import("./recalculo");
     await recalcularConexos({ tipo: "conexos", ids });
@@ -616,8 +663,15 @@ export const gerarRateioHerdeirosServidor = createServerFn({ method: "POST" })
   });
 
 export const gravacaoConexoSchema = z.object({
-  id: z.string(),
-  patch: conexoSchema.partial(),
+  id: zIdRegistro,
+  /**
+   * Os campos a gravar. O formato de cada um é o de `conexoSchema`, mas só os
+   * da lista branca `CAMPOS_EDITAVEIS_NA_GRADE` passam (1.4.31) — o resto é
+   * recusado com 400 em `validarGravacoesDaGrade`. `passthrough` para que um
+   * campo desconhecido também chegue lá e seja RECUSADO, e não descartado em
+   * silêncio.
+   */
+  patch: conexoSchema.partial().passthrough(),
   /**
    * A versão (`atualizado_em`) que quem editou tinha na tela.
    *
@@ -627,7 +681,7 @@ export const gravacaoConexoSchema = z.object({
    * e volta ao comportamento antigo — por isso a edição de célula, que é
    * onde duas pessoas se encontram, manda sempre.
    */
-  versao: z.string().optional(),
+  versao: z.string().max(40).refine(ehVersaoDaLinha, "Versão inválida.").optional(),
   /**
    * Qual CÉLULA da grade está sendo gravada (`totalPagoElenco`, `papel`…).
    *
@@ -635,6 +689,14 @@ export const gravacaoConexoSchema = z.object({
    * grade — formulário, rateio, estorno — não tem célula nenhuma.
    */
   celula: z.string().max(200).optional(),
+  /**
+   * Só no Ctrl+Z (1.4.31): o valor que a edição desfeita tinha SOBRESCRITO, no
+   * formato do `patch` (`customFields` só com as chaves restauradas). O campo
+   * que volta a esse valor passa sem a regra de valor e sem a de cadastro
+   * ativo — ver `valorRestaurado` em `regras-gravacao.ts`, que documenta o
+   * buraco aceito para chamadas diretas.
+   */
+  antes: z.record(z.string().max(200), z.unknown()).optional(),
 });
 
 /**
@@ -650,8 +712,11 @@ export const gravacaoConexoSchema = z.object({
 export const updateConexoFields = createServerFn({ method: "POST" })
   .validator(gravacaoConexoSchema)
   .handler(async ({ data }) => {
-    const { gravarCamposConexo } = await import("./conexos-servidor");
+    const { gravarCamposConexo, validarGravacoesDaGrade } = await import("./conexos-servidor");
     const sessao = await exigirPermissao("conexos.editar");
+    // As regras da grade, no servidor (1.4.31): lista branca, valor de cada
+    // campo, vínculo novo só com cadastro ativo, colunas de usuário.
+    await validarGravacoesDaGrade([data]);
     return gravarCamposConexo(sessao.userId, data);
   });
 
@@ -666,15 +731,22 @@ export const updateConexoFields = createServerFn({ method: "POST" })
  * uma ida ao banco por célula colada.
  */
 export const updateConexoFieldsLote = createServerFn({ method: "POST" })
-  .validator(z.object({ itens: z.array(gravacaoConexoSchema).min(1).max(20_000) }))
+  .validator(z.object({ itens: z.array(gravacaoConexoSchema).min(1).max(MAX_LINHAS_POR_GRAVACAO) }))
   .handler(async ({ data }) => {
-    const { chunks, gravarCamposConexo } = await import("./conexos-servidor");
+    const { chunks, gravarCamposConexo, validarGravacoesDaGrade, definicoesDeColunasUsuario } =
+      await import("./conexos-servidor");
     const sessao = await exigirPermissao("conexos.editar");
+    // Tudo conferido ANTES de gravar a primeira linha (1.4.31): um item fora
+    // da regra recusa o lote inteiro com 400, e nada fica pela metade.
+    await validarGravacoesDaGrade(data.itens);
+    const definicoes = data.itens.some((item) => item.patch.customFields !== undefined)
+      ? await definicoesDeColunasUsuario()
+      : undefined;
     const gravados: string[] = [];
     const conflitos: { id: string; mensagem: string }[] = [];
     for (const item of data.itens) {
       try {
-        await gravarCamposConexo(sessao.userId, item, false);
+        await gravarCamposConexo(sessao.userId, item, false, definicoes);
         gravados.push(item.id);
       } catch (erro) {
         if (erro instanceof ErroHttp && erro.statusCode === 409) {
@@ -732,79 +804,164 @@ export const listConexosAudit = createServerFn({ method: "GET" })
 // server functions que havia aqui — o navegador reenviando o arquivo em base64
 // no fim da carga, e o download em base64 dentro de JSON — saíram.
 
-export const upsertConexo = createServerFn({ method: "POST" })
-  .validator(conexoSchema)
-  .handler(async ({ data }) => {
-    const { conexoToRow, buildConexoUpsert } = await import("./conexos-servidor");
-    await exigirPermissao("conexos.editar");
-    const { text, params } = buildConexoUpsert(conexoToRow(data));
-    await execute(text, params);
-    // Colunas `calc_*` são materializadas — conexo novo/alterado nasce sem elas.
-    const { recalcularConexos } = await import("./recalculo");
-    await recalcularConexos({ tipo: "conexos", ids: [data.id] });
-  });
+// `upsertConexo`, `upsertConexosBatch`, `bulkInsertConexos`, `bulkInsertAudit`
+// e `upsertConexoAudit` saíram na 1.4.31. Os dois primeiros gravavam o conexo
+// INTEIRO que o navegador mandasse — inclusive por cima de um que já existia,
+// com qualquer participante, obra ou valor —, e eram o caminho da cópia e do
+// estorno, montados na tela. Os dois `bulk*` não tinham mais quem chamasse
+// (a importação grava no servidor desde a 1.1). O último deixava a Auditoria
+// escrita pelo navegador. Cópia e estorno agora são `duplicarConexosServidor`
+// e `gerarEstornoServidor`, abaixo, e cada ação registra a própria auditoria.
 
-export const upsertConexosBatch = createServerFn({ method: "POST" })
-  .validator(z.array(conexoSchema))
+/**
+ * Colar como novas linhas (1.1.11; no servidor desde a 1.4.31): recebe só os
+ * IDs copiados. O servidor lê as linhas, monta as cópias (`montarCopia`: o que
+ * é do pagamento fica em branco), reserva os números, insere, recalcula e
+ * registra a Auditoria. Devolve os ids novos na ordem dos copiados.
+ */
+export const duplicarConexosServidor = createServerFn({ method: "POST" })
+  .validator(z.object({ ids: z.array(z.string().max(150)).min(1).max(MAX_COPIAS) }))
   .handler(async ({ data }) => {
-    const { conexoToRow, buildConexoUpsert } = await import("./conexos-servidor");
-    await exigirPermissao("conexos.editar");
-    if (data.length === 0) return;
-    const rows = data.map(conexoToRow);
+    const sessao = await exigirPermissao("conexos.editar");
+    const {
+      conexoToRow,
+      insertConexosChunked,
+      lerConexosCompletos,
+      registrarAuditoria,
+      reservarIds,
+    } = await import("./conexos-servidor");
+    const { montarCopia } = await import("./regras-gravacao");
+    const lidos = await lerConexosCompletos(data.ids);
+    // Na ordem em que foram copiados; os que sumiram depois da cópia ficam fora.
+    const originais = [...new Set(data.ids)]
+      .map((id) => lidos.get(id))
+      .filter((conexo): conexo is NonNullable<typeof conexo> => !!conexo);
+    if (!originais.length) {
+      const { mensagemDeConflito } = await import("./conflito");
+      throw new ErroHttp(
+        409,
+        mensagemDeConflito(
+          "As linhas copiadas não existem mais — foram excluídas depois da cópia.",
+        ),
+      );
+    }
+    const ids = await reservarIds(originais.length);
+    const agora = new Date().toISOString();
+    const rows = originais.map((original, i) =>
+      conexoToRow(conexoSchema.parse(montarCopia(original, ids[i], agora))),
+    );
     await withTransaction(async (tx) => {
-      for (const row of rows) {
-        const { text, params } = buildConexoUpsert(row);
-        await tx.execute(text, params);
-      }
+      await insertConexosChunked(rows, tx.execute);
+      await registrarAuditoria(
+        sessao,
+        {
+          produtoId: originais[0].produtoId,
+          origem: originais[0].origem,
+          quantidade: ids.length,
+          detalhes: `Cópia de ${ids.length} conexo(s) — novos IDs: ${ids.join(", ")}`,
+          tipo: "GERACAO",
+        },
+        tx.execute,
+      );
     });
-    // Colunas `calc_*` são materializadas — conexo novo/alterado nasce sem elas.
+    // Colunas `calc_*` são materializadas — conexo novo nasce sem elas.
     const { recalcularConexos } = await import("./recalculo");
-    await recalcularConexos({ tipo: "conexos", ids: data.map((conexo) => conexo.id) });
+    await recalcularConexos({ tipo: "conexos", ids });
+    return {
+      ids,
+      copiados: originais.map((original) => original.id),
+      produtoId: originais[0].produtoId,
+      origem: originais[0].origem,
+    };
   });
 
 /**
- * Inserção em massa de conexos NOVOS via bulk copy (TDS) — ~10× mais rápido que
- * INSERTs e sem o teto de 2100 parâmetros. Só insere (ids devem ser inéditos,
- * ex.: reservados por reserveConexoIds). É o caminho da importação de 200k.
+ * Estorno de um conexo (no servidor desde a 1.4.31). A tela manda o ID e o
+ * motivo que a pessoa escreveu; a inversão de sinal, o vínculo de complemento
+ * e os campos em branco são de `montarEstorno`.
  */
-export const bulkInsertConexos = createServerFn({ method: "POST" })
-  .validator(z.array(conexoSchema))
+export const gerarEstornoServidor = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      id: z.string().min(1).max(150),
+      motivo: z.string().trim().max(500, "Motivo: máximo de 500 caracteres.").optional(),
+    }),
+  )
   .handler(async ({ data }) => {
-    const { CONEXO_BULK_COLUMNS, conexoToRow, conexoToBulkRow } =
-      await import("./conexos-servidor");
-    await exigirPermissao("conexos.importar");
-    if (data.length === 0) return;
-    const rows = data.map((conexo) => conexoToBulkRow(conexoToRow(conexo)));
-    await bulkInsert("conexos", CONEXO_BULK_COLUMNS, rows);
-    // Colunas `calc_*` são materializadas — conexo novo/alterado nasce sem elas.
+    const sessao = await exigirPermissao("conexos.editar");
+    const {
+      conexoToRow,
+      insertConexosChunked,
+      lerConexoCompleto,
+      registrarAuditoria,
+      reservarIds,
+    } = await import("./conexos-servidor");
+    const { montarEstorno } = await import("./regras-gravacao");
+    const original = await lerConexoCompleto(data.id);
+    if (!original) {
+      const { mensagemDeConflito } = await import("./conflito");
+      throw new ErroHttp(409, mensagemDeConflito(`O conexo ${data.id} não existe mais.`));
+    }
+    const [id] = await reservarIds(1);
+    const estorno = montarEstorno(original, id, new Date().toISOString(), data.motivo || undefined);
+    await withTransaction(async (tx) => {
+      await insertConexosChunked([conexoToRow(conexoSchema.parse(estorno))], tx.execute);
+      await registrarAuditoria(
+        sessao,
+        {
+          produtoId: original.produtoId,
+          origem: original.origem,
+          quantidade: 1,
+          detalhes: `Estorno gerado para conexo ${original.id} (novo ID ${id})`,
+          tipo: "COMPLEMENTO",
+        },
+        tx.execute,
+      );
+    });
     const { recalcularConexos } = await import("./recalculo");
-    await recalcularConexos({ tipo: "conexos", ids: data.map((conexo) => conexo.id) });
+    await recalcularConexos({ tipo: "conexos", ids: [id] });
+    return { id };
   });
 
-/** Inserção em massa de registros de auditoria (importação). */
-export const bulkInsertAudit = createServerFn({ method: "POST" })
-  .validator(z.array(auditSchema))
-  .handler(async ({ data }) => {
-    const { auditToRow, insertAuditIgnore } = await import("./conexos-servidor");
-    const sessao = await exigirPermissao("conexos.importar");
-    if (data.length === 0) return;
-    await insertAuditIgnore(
-      data.map((auditoria) => auditToRow(auditoria, sessao)),
-      execute,
-    );
-  });
+/** Texto da Auditoria para o que o Ctrl+Z/Ctrl+Y fez com linhas inteiras (1.1.11). */
+const linhasNaAuditoria = (oQue: string, ids: readonly string[]) =>
+  `${oQue} — ${ids.length} conexo(s). IDs: ${ids.join(", ")}`;
 
 export const deleteConexosByIds = createServerFn({ method: "POST" })
-  .validator(z.object({ ids: z.array(z.string()) }))
+  .validator(
+    z.object({
+      ids: z.array(z.string().max(150)).max(MAX_LINHAS_POR_GRAVACAO),
+      /**
+       * De onde veio a exclusão, só para o texto da Auditoria (1.4.31): o
+       * botão Excluir, ou o Ctrl+Y que refaz uma exclusão desfeita.
+       */
+      contexto: z.enum(["exclusao", "refazer"]).default("exclusao"),
+    }),
+  )
   .handler(async ({ data }) => {
     const sessao = await exigirPermissao("conexos.editar");
     if (data.ids.length === 0) return { lote: "", excluidos: [] as string[] };
+    const { obraDosConexos, registrarAuditoria } = await import("./conexos-servidor");
+    const obra = await obraDosConexos(data.ids);
     // O id de um conexo EXCLUÍDO não volta a ser usado (regra da 1.1.7): ele
     // fica em `conexos_excluidos`, e a numeração da importação o conta como
     // ocupado. Desde a 1.1.11 a linha vai junto, INTEIRA, para o Ctrl+Z poder
     // restaurá-la (`restaurarConexosExcluidos`). Ver `exclusao-conexos.ts`.
     const { excluirComCopia } = await import("./exclusao-conexos");
-    return excluirComCopia(data.ids, sessao.userId, "EXCLUSAO");
+    const resultado = await excluirComCopia(data.ids, sessao.userId, "EXCLUSAO");
+    if (obra && resultado.excluidos.length) {
+      const ids = resultado.excluidos;
+      await registrarAuditoria(sessao, {
+        ...obra,
+        quantidade: ids.length,
+        detalhes:
+          data.contexto === "refazer"
+            ? linhasNaAuditoria("Exclusão refeita (Ctrl+Y)", ids)
+            : `${ids.length} conexo(s) excluído(s). IDs: ${ids.join(", ")}`,
+        tipo: "ATUALIZACAO",
+      });
+    }
+    return resultado;
   });
 
 /**
@@ -812,9 +969,15 @@ export const deleteConexosByIds = createServerFn({ method: "POST" })
  * volta, com os mesmos IDs e todos os campos, os conexos que um lote apagou.
  */
 export const restaurarConexosExcluidos = createServerFn({ method: "POST" })
-  .validator(z.object({ lote: z.string().min(1).max(40) }))
+  .validator(
+    z.object({
+      lote: z.string().min(1).max(40),
+      /** Só para o texto da Auditoria (1.4.31). */
+      contexto: z.enum(["exclusao_desfeita", "inclusao_refeita"]).default("exclusao_desfeita"),
+    }),
+  )
   .handler(async ({ data }) => {
-    await exigirPermissao("conexos.editar");
+    const sessao = await exigirPermissao("conexos.editar");
     const { restaurarLote } = await import("./exclusao-conexos");
     const resultado = await restaurarLote(data.lote);
     // As `calc_*` voltaram como estavam no dia da exclusão; um cadastro
@@ -822,6 +985,21 @@ export const restaurarConexosExcluidos = createServerFn({ method: "POST" })
     if (resultado.restaurados.length) {
       const { recalcularConexos } = await import("./recalculo");
       await recalcularConexos({ tipo: "conexos", ids: resultado.restaurados });
+      const { obraDosConexos, registrarAuditoria } = await import("./conexos-servidor");
+      const obra = await obraDosConexos(resultado.restaurados);
+      if (obra) {
+        await registrarAuditoria(sessao, {
+          ...obra,
+          quantidade: resultado.restaurados.length,
+          detalhes: linhasNaAuditoria(
+            data.contexto === "inclusao_refeita"
+              ? "Inclusão refeita (Ctrl+Y)"
+              : "Exclusão desfeita (Ctrl+Z)",
+            resultado.restaurados,
+          ),
+          tipo: "ATUALIZACAO",
+        });
+      }
     }
     return resultado;
   });
@@ -870,7 +1048,17 @@ export const desfazerInclusaoConexos = createServerFn({ method: "POST" })
       .map((i) => i.id)
       .filter((id) => atuais[id] !== undefined && !fora.has(id));
     if (!alvo.length) return { alterados, lote: "", desfeitos: [] as string[] };
+    const { obraDosConexos, registrarAuditoria } = await import("./conexos-servidor");
+    const obra = await obraDosConexos(alvo);
     const resultado = await excluirComCopia(alvo, sessao.userId, "INCLUSAO_DESFEITA");
+    if (obra && resultado.excluidos.length) {
+      await registrarAuditoria(sessao, {
+        ...obra,
+        quantidade: resultado.excluidos.length,
+        detalhes: linhasNaAuditoria("Inclusão desfeita (Ctrl+Z)", resultado.excluidos),
+        tipo: "ATUALIZACAO",
+      });
+    }
     // Devolve os números: se ninguém reservou outro depois destes, a próxima
     // inclusão continua do último ID que existe + 1, como se a inclusão não
     // tivesse acontecido. Se reservou (outra inclusão, uma carga), a sequence
@@ -895,50 +1083,176 @@ export const desfazerInclusaoConexos = createServerFn({ method: "POST" })
 /**
  * Remove conexos de um produto por origem (e opcionalmente por reexibicaoId) e
  * insere os novos — tudo em uma transação para garantir atomicidade.
+ *
+ * 1.4.31: o SERVIDOR monta as linhas, a partir do elenco e do licenciamento /
+ * das reexibições GRAVADOS (`montarLinhasGeradas`); o navegador manda só os
+ * ids. Até a 1.4.30 ele mandava as linhas prontas, com ids e auditoria, e o
+ * servidor gravava o que viesse; no começo da 1.4.31 o servidor passou a
+ * conferir aquelas linhas contra o banco, e qualquer diferença de detalhe (o
+ * papel aparado no banco) virava 409. Os números e a Auditoria também são
+ * daqui. A tela grava o produto e ESPERA a confirmação antes de pedir a
+ * geração (`produto-form.tsx`).
  */
 export const substituirConexos = createServerFn({ method: "POST" })
   .validator(
     z.object({
-      produtoId: z.string(),
+      produtoId: z.string().max(150),
       origem: z.enum(["VENDA", "REEXIBICAO"]),
-      reexibicaoId: z.string().optional().nullable(),
-      novos: z.array(conexoSchema),
-      auditEntry: auditSchema,
+      /**
+       * Venda: o licenciamento que serve de ponto de partida (orçamento,
+       * ordem, data base, observações) e fica ligado aos conexos — na tela, o
+       * primeiro com contrato. Sem ele, os conexos nascem sem licenciamento.
+       */
+      licenciamentoId: z.string().max(150).optional().nullable(),
+      /** Reexibição: só esta; sem ela, todas as reexibições da obra. */
+      reexibicaoId: z.string().max(150).optional().nullable(),
     }),
   )
   .handler(async ({ data }) => {
-    const { conexoToRow, auditToRow, insertConexosChunked, insertAuditIgnore } =
-      await import("./conexos-servidor");
     const sessao = await exigirPermissao("conexos.editar");
+    const { escolherOrigemDespesa, montarLinhasGeradas } = await import("./regras-gravacao");
+    const { conexoToRow, insertConexosChunked, registrarAuditoria, reservarIds } =
+      await import("./conexos-servidor");
+    const produto = await queryOne<{ titulo: string; dataInicioGravacao: string | null }>(
+      `select titulo, data_inicio_gravacao as dataInicioGravacao from produtos where id = @p0`,
+      [data.produtoId],
+    );
+    if (!produto) throw new ErroHttp(404, "O produto não existe mais.");
+    const venda = data.origem === "VENDA";
+    const reexibicaoId = venda ? null : (data.reexibicaoId ?? null);
+    const licenciamentoId = venda ? (data.licenciamentoId ?? null) : null;
+    if (venda && data.reexibicaoId) {
+      throw new ErroHttp(400, "Dados inválidos. Conexo de venda não tem reexibição.");
+    }
+    if (!venda && data.licenciamentoId) {
+      throw new ErroHttp(400, "Dados inválidos. Conexo de reexibição não tem licenciamento.");
+    }
+
+    type Fonte = {
+      id: string;
+      orcamentoId: string | null;
+      ordem: string | null;
+      dataBase: string | null;
+      observacoes: string | null;
+    };
+    const COLUNAS_FONTE = `id, orcamento_id as orcamentoId, ordem, data_base as [dataBase], observacoes`;
+    // `order by id`: a mesma ordem em que `getProdutoById` entrega elenco e
+    // reexibições à tela (pelo índice de produto_id), que era a da geração.
+    const [elenco, fontes, origensAtivas] = await Promise.all([
+      query<{
+        id: string;
+        contratoId: string | null;
+        pessoaId: string | null;
+        funcaoId: string | null;
+        papel: string | null;
+      }>(
+        `select id, contrato_id as contratoId, pessoa_id as pessoaId, funcao_id as funcaoId, papel
+           from elenco_items where produto_id = @p0 order by id`,
+        [data.produtoId],
+      ),
+      venda
+        ? licenciamentoId
+          ? query<Fonte>(
+              `select ${COLUNAS_FONTE} from licenciamentos where id = @p0 and produto_id = @p1`,
+              [licenciamentoId, data.produtoId],
+            )
+          : Promise.resolve([] as Fonte[])
+        : reexibicaoId
+          ? query<Fonte>(
+              `select ${COLUNAS_FONTE} from reexibicoes where id = @p0 and produto_id = @p1`,
+              [reexibicaoId, data.produtoId],
+            )
+          : query<Fonte>(
+              `select ${COLUNAS_FONTE} from reexibicoes where produto_id = @p0 order by id`,
+              [data.produtoId],
+            ),
+      query<{ id: string; nome: string }>(
+        `select id, nome from origem_despesa where status = 'ATIVO' order by codigo, id`,
+      ),
+    ]);
+    if (licenciamentoId && !fontes.length) {
+      throw new ErroHttp(400, "Dados inválidos. Licenciamento que não é desta obra.");
+    }
+    if (reexibicaoId && !fontes.length) {
+      throw new ErroHttp(400, "Dados inválidos. Reexibição que não é desta obra.");
+    }
+
+    // Orçamento do licenciamento/da reexibição: é vínculo NOVO de cada conexo
+    // gerado, e vínculo novo só com cadastro ativo (decisão de 26/11/2026).
+    // Pertencer ao licenciamento/à reexibição é por construção: vem da linha
+    // gravada dele.
+    const orcamentoIds = [
+      ...new Set(fontes.map((fonte) => fonte.orcamentoId).filter((id): id is string => !!id)),
+    ];
+    if (orcamentoIds.length) {
+      const orcamentos = await query<{ id: string; nome: string; status: string }>(
+        `select id, nome, status from orcamento where id in (select value from openjson(@p0))`,
+        [JSON.stringify(orcamentoIds)],
+      );
+      const inativo = orcamentos.find((orcamento) => orcamento.status !== "ATIVO");
+      if (inativo) {
+        throw new ErroHttp(
+          400,
+          `Dados inválidos. O orçamento "${inativo.nome}" ${venda ? "do licenciamento" : "da reexibição"} ` +
+            "está inativo: escolha outro no produto antes de gerar os conexos.",
+        );
+      }
+    }
+
+    const linhas = montarLinhasGeradas({
+      produtoId: data.produtoId,
+      origem: data.origem,
+      elenco,
+      fontes,
+      // Entre os ATIVOS, escolhido aqui (até a 1.4.30, pela tela, na lista inteira).
+      origemDespesaId: escolherOrigemDespesa(origensAtivas, venda ? "venda" : "reexib"),
+    });
+    if (linhas.length > MAX_LINHAS_GERADAS) {
+      throw new ErroHttp(
+        400,
+        `A geração daria ${linhas.length.toLocaleString("pt-BR")} conexos; o máximo por vez é ` +
+          `${MAX_LINHAS_GERADAS.toLocaleString("pt-BR")}. Gere uma reexibição por vez.`,
+      );
+    }
+
+    const ids = await reservarIds(linhas.length);
+    const agora = new Date().toISOString();
+    const gerados = linhas.map((linha, i) =>
+      conexoSchema.parse({
+        ...linha,
+        id: ids[i],
+        criadoEm: agora,
+        // Do produto gravado, não da tela.
+        dataInicioGravacao: produto.dataInicioGravacao,
+      }),
+    );
+    const totalRx = new Set(gerados.map((novo) => novo.reexibicaoId)).size;
+    const detalhes =
+      data.origem === "VENDA"
+        ? `Gerados ${gerados.length} conexos de venda para "${produto.titulo}"`
+        : reexibicaoId
+          ? `Gerados ${gerados.length} conexos de reexibição (1 reexibição) para "${produto.titulo}"`
+          : `Gerados ${gerados.length} conexos de reexibição (${totalRx} reexibições) para "${produto.titulo}"`;
+
     const { registrarExcluidos } = await import("./sequencia-ids");
     const { atributosEmVigor, chaveRegeracao, trocasEmVigor, reaplicarTrocas } =
       await import("./troca-participante");
-    await withTransaction(async (tx) => {
+    const auditoria = await withTransaction(async (tx) => {
       // Participante trocado (1.3.0) no conexo que vai sair: o conexo novo
       // equivalente recebe a troca de volta — e as regras de conexos futuros da
       // obra valem para os demais. Lido ANTES do DELETE.
-      const antigas = await trocasEmVigor(
-        tx,
-        data.produtoId,
-        data.origem,
-        data.reexibicaoId ?? null,
-      );
+      const antigas = await trocasEmVigor(tx, data.produtoId, data.origem, reexibicaoId);
       const antigasContratado = await trocasEmVigor(
         tx,
         data.produtoId,
         data.origem,
-        data.reexibicaoId ?? null,
+        reexibicaoId,
         "CONTRATADO",
       );
       // Observações, Ordem, Data base e Orçamento são do conexo (1.4.13): o que
       // foi editado no antigo volta no equivalente novo.
-      const atributos = await atributosEmVigor(
-        tx,
-        data.produtoId,
-        data.origem,
-        data.reexibicaoId ?? null,
-      );
-      const novos = data.novos.map((novo) => {
+      const atributos = await atributosEmVigor(tx, data.produtoId, data.origem, reexibicaoId);
+      const novos = gerados.map((novo) => {
         const atributosDoNovo = atributos.get(
           chaveRegeracao(novo.elencoItemId ?? null, novo.origem, novo.reexibicaoId ?? null),
         );
@@ -946,7 +1260,7 @@ export const substituirConexos = createServerFn({ method: "POST" })
       });
       const delBag = new ParamBag();
       let cond = `produto_id = ${delBag.add(data.produtoId)} and origem = ${delBag.add(data.origem)}`;
-      if (data.reexibicaoId) cond += ` and reexibicao_id = ${delBag.add(data.reexibicaoId)}`;
+      if (reexibicaoId) cond += ` and reexibicao_id = ${delBag.add(reexibicaoId)}`;
       // Os conexos antigos SAEM e os novos nascem com outros ids: os antigos
       // contam como excluídos e o número deles não volta (ver `sequencia-ids.ts`).
       const saida = registrarExcluidos(delBag.add(sessao.userId), delBag.add("REGERACAO"));
@@ -956,28 +1270,32 @@ export const substituirConexos = createServerFn({ method: "POST" })
         await insertConexosChunked(novos.map(conexoToRow), tx.execute);
       }
 
-      await insertAuditIgnore([auditToRow(data.auditEntry, sessao)], tx.execute);
+      const entrada = await registrarAuditoria(
+        sessao,
+        {
+          produtoId: data.produtoId,
+          origem: data.origem,
+          quantidade: gerados.length,
+          detalhes,
+          tipo: "GERACAO",
+        },
+        tx.execute,
+      );
       // O recálculo logo abaixo cobre todos os novos, trocados inclusive.
       const quem = { login: sessao.login, nome: sessao.nome || sessao.login };
-      await reaplicarTrocas(tx, data.produtoId, data.novos, antigas, quem);
-      await reaplicarTrocas(tx, data.produtoId, data.novos, antigasContratado, quem, "CONTRATADO");
+      await reaplicarTrocas(tx, data.produtoId, gerados, antigas, quem);
+      await reaplicarTrocas(tx, data.produtoId, gerados, antigasContratado, quem, "CONTRATADO");
+      return entrada;
     });
 
     // Colunas `calc_*` (e `calc_busca`) são materializadas: o conexo recém-gerado
     // nasce sem elas. Sem este recálculo ele soma zero nos totalizadores e fica
     // invisível para a busca até outra operação disparar a materialização.
-    if (data.novos.length > 0) {
+    if (gerados.length > 0) {
       const { recalcularConexos } = await import("./recalculo");
-      await recalcularConexos({ tipo: "conexos", ids: data.novos.map((conexo) => conexo.id) });
+      await recalcularConexos({ tipo: "conexos", ids });
     }
-  });
-
-export const upsertConexoAudit = createServerFn({ method: "POST" })
-  .validator(auditSchema)
-  .handler(async ({ data }) => {
-    const { auditToRow, insertAuditIgnore } = await import("./conexos-servidor");
-    const sessao = await exigirPermissao("conexos.editar");
-    await insertAuditIgnore([auditToRow(data, sessao)], execute);
+    return { criados: gerados.length, audit: auditoria };
   });
 
 // ─── Memória de cálculo (RF007) ───────────────────────────────────────────────

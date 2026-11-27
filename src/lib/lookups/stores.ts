@@ -1,5 +1,5 @@
 import { createLookupStore } from "./store";
-import type { ExtraField } from "./types";
+import { CONSIDERAR_FUNCAO_OPTIONS } from "./regras";
 import {
   listTiposSolicitacao,
   upsertTipoSolicitacao,
@@ -32,6 +32,7 @@ import {
 
 export const tiposSolicitacaoStore = createLookupStore({
   storageKey: "conexos:tipos-solicitacao:v1",
+  tabela: "tipos_solicitacao",
   seed: [],
   actions: {
     listAll: listTiposSolicitacao,
@@ -42,6 +43,7 @@ export const tiposSolicitacaoStore = createLookupStore({
 
 export const situacoesPagamentoStore = createLookupStore({
   storageKey: "conexos:situacoes-pagamento:v1",
+  tabela: "situacoes_pagamento",
   seed: [],
   actions: {
     listAll: listSituacoesPagamento,
@@ -52,48 +54,46 @@ export const situacoesPagamentoStore = createLookupStore({
 
 export const origemDespesaStore = createLookupStore({
   storageKey: "conexos:origem-despesa:v1",
+  tabela: "origem_despesa",
   seed: [],
   actions: { listAll: listOrigemDespesa, upsert: upsertOrigemDespesa, delete: deleteOrigemDespesa },
 });
 
 export const tiposObraStore = createLookupStore({
   storageKey: "conexos:tipos-obra:v1",
+  tabela: "tipos_obra",
   seed: [],
   actions: { listAll: listTiposObra, upsert: upsertTipoObra, delete: deleteTipoObra },
 });
 
-export const CONSIDERAR_FUNCAO_OPTIONS = [
-  { value: "ELENCO_ARTISTICO", label: "Elenco artístico" },
-  { value: "DIRECAO_CRIACAO", label: "Direção/criação" },
-  { value: "DIRECAO_CRIACAO_BASE_ELENCO", label: "Direção/criação – Base elenco" },
-];
+// As regras de cada tabela (modo e tamanho do código, tamanho do nome, campos
+// extras) moram em `regras.ts` desde a 1.4.31: a tela e o servidor as leem de lá.
+export { CONSIDERAR_FUNCAO_OPTIONS };
 
 export const funcoesStore = createLookupStore({
   storageKey: "conexos:funcoes:v1",
+  tabela: "funcoes",
   seed: [],
   actions: { listAll: listFuncoes, upsert: upsertFuncao, delete: deleteFuncao },
 });
 
 export const paisesStore = createLookupStore({
   storageKey: "conexos:paises:v1",
-  codeMode: "manual",
-  codeLength: 3,
+  tabela: "paises",
   seed: [],
   actions: { listAll: listPaises, upsert: upsertPais, delete: deletePais },
 });
 
 export const moedasStore = createLookupStore({
   storageKey: "conexos:moedas:v1",
-  codeMode: "manual",
-  codeLength: 3,
+  tabela: "moedas",
   seed: [],
   actions: { listAll: listMoedas, upsert: upsertMoeda, delete: deleteMoeda },
 });
 
 export const indicesReajusteStore = createLookupStore({
   storageKey: "conexos:indices-reajuste:v1",
-  codeMode: "manual",
-  codeLength: 10,
+  tabela: "indices_reajuste",
   seed: [],
   actions: {
     listAll: listIndicesReajuste,
@@ -104,18 +104,7 @@ export const indicesReajusteStore = createLookupStore({
 
 export const orcamentoStore = createLookupStore({
   storageKey: "conexos:orcamento:v1",
-  codeMode: "auto",
-  codeLength: 3,
+  tabela: "orcamento",
   seed: [],
   actions: { listAll: listOrcamento, upsert: upsertOrcamento, delete: deleteOrcamento },
 });
-
-export const funcoesExtraFields: ExtraField[] = [
-  {
-    key: "considerar",
-    label: "Considerar função",
-    type: "select",
-    required: true,
-    options: CONSIDERAR_FUNCAO_OPTIONS,
-  },
-];

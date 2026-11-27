@@ -17,11 +17,32 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, execute, withTransaction } from "@/db/client";
 import type { JsonValue } from "@/db/schema";
-import { exigirPermissao, exigirSessao, ErroHttp, type Sessao } from "@/lib/auth/sessao";
+import { exigirPermissao, exigirSessao, type Sessao } from "@/lib/auth/sessao";
 import { avisar } from "@/lib/aviso";
+import { recusar, validar } from "./entrada";
+import { LIMITES_VISAO, bytesDoTexto } from "./regras-administracao";
 
 /** Grade cujas visões nativas existem hoje. */
 export const GRID_CONEXOS = "conexos";
+
+/** Só a grade que tem visões hoje. */
+const gridIdSchema = z.enum([GRID_CONEXOS]);
+const nomeVisaoSchema = z
+  .string()
+  .trim()
+  .min(1, "Informe o nome da visão.")
+  .max(200, "No máximo 200 caracteres.");
+const ROTULOS_VISAO = {
+  gridId: "Grade",
+  nome: "Nome",
+  filters: "Filtros",
+  visibleCols: "Colunas visíveis",
+  colOrder: "Ordem das colunas",
+  colPinned: "Colunas fixas",
+  larguras: "Larguras",
+  totalizadores: "Totalizadores",
+  minhaVisao: "Minha visão",
+};
 
 export type VisaoSistema = {
   id: string;
@@ -130,7 +151,7 @@ function paraVisao(linha: LinhaVisao): VisaoSistema {
  * Basta estar logado: é dado de apresentação que toda tela de grade consome.
  */
 export const listVisoesSistema = createServerFn({ method: "GET" })
-  .validator(z.object({ gridId: z.string().min(1) }))
+  .validator(validar(z.object({ gridId: gridIdSchema }), ROTULOS_VISAO))
   .handler(async ({ data }): Promise<VisaoSistema[]> => {
     await exigirSessao();
     const rows = await query<LinhaVisao>(
@@ -160,7 +181,7 @@ export const definirVisaoPadrao = createServerFn({ method: "POST" })
         `SELECT grid_id AS gridId FROM visoes_sistema WHERE id = @p0`,
         [data.id],
       );
-      if (alvo.length === 0) throw new ErroHttp(404, "Visão não encontrada.");
+      if (alvo.length === 0) recusar(404, "Visão não encontrada.");
       if (data.padrao) {
         await tx.execute(`UPDATE visoes_sistema SET padrao = 0 WHERE grid_id = @p0`, [
           alvo[0].gridId,
@@ -207,14 +228,66 @@ export const removerVisaoSistema = createServerFn({ method: "POST" })
 // Cada escrita avisa os navegadores abertos (o mesmo aviso das colunas), para o
 // menu de visões de todo mundo se atualizar sem F5.
 
+/**
+ * Limites da visão (1.4.31). Antes valia qualquer JSON: nome só de espaços,
+ * `gridId` inventado (a visão ficava gravada para uma grade que não existe),
+ * larguras negativas ou de milhões de pixels e `config` de qualquer tamanho —
+ * e a config é lida por TODO usuário que abre a grade. Os tetos estão bem
+ * acima do uso real (ver `LIMITES_VISAO`); a maior visão da base de
+ * desenvolvimento tem 4,8 KB e ~110 colunas.
+ *
+ * O filtro em si segue o formato da grade (`filterValueSchema` de
+ * `@/lib/conexos/actions`). Aquele schema não é exportado, então aqui se
+ * confere só a casca (objeto com `kind`) e o tamanho total; quem aplica o
+ * filtro (`listConexosPage`) valida o resto ao usar.
+ */
+const chaveDeColuna = z.string().min(1).max(LIMITES_VISAO.tamanhoChave);
+const mapa = <V extends z.ZodType>(valor: V) =>
+  z
+    .record(chaveDeColuna, valor)
+    .refine(
+      (registro) => Object.keys(registro).length <= LIMITES_VISAO.chavesPorMapa,
+      `No máximo ${LIMITES_VISAO.chavesPorMapa} colunas.`,
+    );
+/** Os agregados do rodapé — os mesmos de `Agregado` em `data-table-tipos.ts`. */
+const agregadoSchema = z.enum(["soma", "media", "min", "max", "preenchidos", "vazios"]);
+const filtroSchema = z.custom<JsonValue>(
+  (valor) =>
+    typeof valor === "object" &&
+    valor !== null &&
+    !Array.isArray(valor) &&
+    typeof (valor as { kind?: unknown }).kind === "string",
+  "Filtro em formato desconhecido.",
+);
+
+/**
+ * Filtro tirado pelo × do chip fica na tela como `{coluna: undefined}` — e o
+ * transporte dos server functions mantém o `undefined` (até a 1.4.30 o
+ * `JSON.stringify` da gravação o descartava sem ninguém ver). Coluna sem
+ * filtro não é filtro: sai antes da conferência, senão salvar a visão depois
+ * de limpar um filtro era recusado com "Filtro em formato desconhecido".
+ */
+const semFiltrosVazios = (valor: unknown) =>
+  valor && typeof valor === "object" && !Array.isArray(valor)
+    ? Object.fromEntries(Object.entries(valor).filter(([, filtro]) => filtro != null))
+    : valor;
+
 const layoutSchema = {
-  filters: z.record(z.string(), z.custom<JsonValue>()),
-  visibleCols: z.record(z.string(), z.boolean()),
-  colOrder: z.record(z.string(), z.number()).optional(),
-  colPinned: z.record(z.string(), z.boolean()).optional(),
-  larguras: z.record(z.string(), z.number()).optional(),
-  totalizadores: z.record(z.string(), z.string()).optional(),
+  filters: z.preprocess(semFiltrosVazios, mapa(filtroSchema)),
+  visibleCols: mapa(z.boolean()),
+  colOrder: mapa(
+    z.number().int().min(-LIMITES_VISAO.posicaoMax).max(LIMITES_VISAO.posicaoMax),
+  ).optional(),
+  colPinned: mapa(z.boolean()).optional(),
+  larguras: mapa(
+    z
+      .number()
+      .min(LIMITES_VISAO.larguraMin, `Largura mínima: ${LIMITES_VISAO.larguraMin} px.`)
+      .max(LIMITES_VISAO.larguraMax, `Largura máxima: ${LIMITES_VISAO.larguraMax} px.`),
+  ).optional(),
+  totalizadores: mapa(agregadoSchema).optional(),
 };
+
 type LayoutEntrada = {
   filters: Record<string, JsonValue>;
   visibleCols: Record<string, boolean>;
@@ -225,7 +298,7 @@ type LayoutEntrada = {
 };
 
 function configDe(layout: LayoutEntrada): string {
-  return JSON.stringify({
+  const config = JSON.stringify({
     filters: layout.filters,
     visibleCols: layout.visibleCols,
     colOrder: layout.colOrder ?? {},
@@ -233,6 +306,15 @@ function configDe(layout: LayoutEntrada): string {
     larguras: layout.larguras ?? {},
     totalizadores: layout.totalizadores ?? {},
   });
+  // Teto do todo (1.4.31): cada mapa tem limite, mas o filtro de lista de
+  // valores pode carregar milhares de itens.
+  if (bytesDoTexto(config) > LIMITES_VISAO.configBytes)
+    recusar(
+      400,
+      `Dados inválidos. A visão passou de ${LIMITES_VISAO.configBytes / 1024} KB; ` +
+        "reduza os filtros de lista de valores.",
+    );
+  return config;
 }
 
 /** Quem criou, ou um administrador. */
@@ -267,7 +349,11 @@ async function buscarVisao(id: string): Promise<VisaoSistema | null> {
 /** Cria uma visão — que já nasce valendo para todos. */
 export const criarVisao = createServerFn({ method: "POST" })
   .validator(
-    z.object({ gridId: z.string().min(1), nome: z.string().min(1).max(200), ...layoutSchema }),
+    // `trim` antes do mínimo (1.4.31): " " passava e virava visão sem nome.
+    validar(
+      z.object({ gridId: gridIdSchema, nome: nomeVisaoSchema, ...layoutSchema }),
+      ROTULOS_VISAO,
+    ),
   )
   .handler(async ({ data }): Promise<VisaoSistema> => {
     // Permissão PRÓPRIA, e não mais a de gerenciar colunas. As duas viviam
@@ -277,13 +363,13 @@ export const criarVisao = createServerFn({ method: "POST" })
     // todos —, então são caixinhas diferentes no perfil. A migração 017 dá a
     // nova a quem já tinha a antiga, para ninguém perder o que já fazia.
     const sessao = await exigirPermissao("conexos.salvar_visao");
-    const nome = data.nome.trim();
+    const nome = data.nome;
     const conflito = await query<{ id: string }>(
       `SELECT TOP (1) id FROM visoes_sistema WHERE grid_id = @p0 AND nome = @p1`,
       [data.gridId, nome],
     );
     if (conflito.length > 0) {
-      throw new ErroHttp(409, `Já existe uma visão chamada "${nome}". Escolha outro nome.`);
+      recusar(409, `Já existe uma visão chamada "${nome}". Escolha outro nome.`);
     }
     const { nanoid } = await import("nanoid");
     const id = `vs-${nanoid(12)}`;
@@ -298,13 +384,13 @@ export const criarVisao = createServerFn({ method: "POST" })
 
 /** Grava o estado da tela numa visão existente ("Salvar alterações"). */
 export const atualizarVisao = createServerFn({ method: "POST" })
-  .validator(z.object({ id: z.string().min(1), ...layoutSchema }))
+  .validator(validar(z.object({ id: z.string().min(1).max(40), ...layoutSchema }), ROTULOS_VISAO))
   .handler(async ({ data }): Promise<VisaoSistema> => {
     const sessao = await exigirSessao();
     const atual = await buscarVisao(data.id);
-    if (!atual) throw new ErroHttp(404, "Esta visão não existe mais.");
+    if (!atual) recusar(404, "Esta visão não existe mais.");
     if (!podeMexer(sessao, atual.criadoPor)) {
-      throw new ErroHttp(
+      recusar(
         403,
         `Só quem criou a visão "${atual.nome}" (ou um administrador) pode alterá-la. Salve como uma visão nova.`,
       );
@@ -325,10 +411,7 @@ export const removerVisao = createServerFn({ method: "POST" })
     const atual = await buscarVisao(data.id);
     if (!atual) return { ok: true };
     if (!podeMexer(sessao, atual.criadoPor)) {
-      throw new ErroHttp(
-        403,
-        `Só quem criou a visão "${atual.nome}" (ou um administrador) pode apagá-la.`,
-      );
+      recusar(403, `Só quem criou a visão "${atual.nome}" (ou um administrador) pode apagá-la.`);
     }
     await execute(`DELETE FROM visoes_sistema WHERE id = @p0`, [data.id]);
     await avisarVisoesAlteradas();
@@ -392,10 +475,13 @@ async function nomeLivre(gridId: string, nome: string, login: string): Promise<s
 
 export const migrarVisoesDoUsuario = createServerFn({ method: "POST" })
   .validator(
-    z.object({
-      gridId: z.string().min(1),
-      minhaVisao: z.object(layoutSchema).nullable(),
-    }),
+    validar(
+      z.object({
+        gridId: gridIdSchema,
+        minhaVisao: z.object(layoutSchema).nullable(),
+      }),
+      ROTULOS_VISAO,
+    ),
   )
   .handler(async ({ data }): Promise<{ visaoAtual: string | null }> => {
     const sessao = await exigirSessao();
@@ -424,7 +510,11 @@ export const migrarVisoesDoUsuario = createServerFn({ method: "POST" })
     const { nanoid } = await import("nanoid");
     for (const visao of aMigrar) {
       const id = `vs-${nanoid(12)}`;
-      const nome = await nomeLivre(data.gridId, (visao.nome ?? "").trim() || "Visão", sessao.login);
+      const nome = await nomeLivre(
+        data.gridId,
+        (visao.nome ?? "").trim().slice(0, 150) || "Visão",
+        sessao.login,
+      );
       await execute(
         `INSERT INTO visoes_sistema (id, grid_id, nome, config, padrao, ordem, criado_por)
          VALUES (@p0, @p1, @p2, @p3, 0, @p4, @p5)`,

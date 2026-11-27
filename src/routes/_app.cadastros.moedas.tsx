@@ -10,7 +10,6 @@ export const Route = createFileRoute("/_app/cadastros/moedas")({
       description="Moedas suportadas para contratos e pagamentos."
       nomeLabel="Moeda"
       store={moedasStore}
-      nameMaxLength={30}
       permissionPrefix="cadastros.moedas"
     />
   ),

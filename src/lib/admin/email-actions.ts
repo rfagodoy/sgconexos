@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
+import { exigirPermissao } from "@/lib/auth/sessao";
+import { validar } from "./entrada";
 
 // ─── Geração de senha ─────────────────────────────────────────────────────────
 
@@ -49,29 +50,56 @@ export function generatePassword(length = 12): string {
 const escaparHtml = (texto: string) =>
   texto.replace(/[&<>"']/g, (caractere) => `&#${caractere.charCodeAt(0)};`);
 
+/**
+ * Resultado do envio. Sem e-mail enviado, a senha volta para a TELA — é a
+ * única forma de o administrador comunicá-la, e é o que a tela já fazia
+ * quando o SMTP falhava. Com o e-mail enviado, a senha não sai do servidor.
+ */
+export type ResultadoBoasVindas =
+  | { enviado: true; email: string }
+  | { enviado: false; email: string; erro: string; senha: string };
+
+type SmtpCfg = {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+  from: string;
+};
+
+/**
+ * Gera uma senha nova para o usuário, grava e envia ao e-mail CADASTRADO
+ * (1.4.31).
+ *
+ * Antes recebia nome, e-mail, login e a SENHA da tela, e mandava o e-mail para
+ * o endereço que viesse no pedido: quem chamasse direto enviava, com o SMTP da
+ * empresa, uma "senha de acesso" qualquer para qualquer endereço — e a senha
+ * gravada era outra chamada, também escolhida pelo cliente. Agora o pedido é
+ * só o id do usuário: a senha é gerada aqui (`generatePassword`, 12
+ * caracteres), gravada com troca obrigatória no próximo acesso
+ * (`gravarSenhaGerada`, com histórico "Senha: (sigiloso)") e enviada ao
+ * e-mail que está no cadastro.
+ *
+ * Serve à inclusão ("Criar e enviar credenciais") e ao "Gerar nova senha e
+ * reenviar". A senha é gravada ANTES do envio: se o e-mail falhar, a tela
+ * mostra a senha gravada para o administrador anotar, como antes.
+ */
 export const sendWelcomeEmail = createServerFn({ method: "POST" })
-  .validator(
-    z.object({
-      name: z.string(),
-      email: z.string().email(),
-      login: z.string(),
-      password: z.string(),
-    }),
-  )
-  .handler(async ({ data }) => {
-    await exigirPermissao("administracao.acessar");
-    const nodemailer = await import("nodemailer");
+  .validator(validar(z.object({ userId: z.string().min(1).max(150) })))
+  .handler(async ({ data }): Promise<ResultadoBoasVindas> => {
+    const sessao = await exigirPermissao("administracao.acessar");
+    const { gravarSenhaGerada } = await import("./usuario-servidor");
+    const usuario = await gravarSenhaGerada(sessao, data.userId);
+    const falhou = (erro: string): ResultadoBoasVindas => ({
+      enviado: false,
+      email: usuario.email,
+      erro,
+      senha: usuario.senha,
+    });
 
     // Prioridade: configuração salva no banco → variáveis de ambiente
     const { queryOne } = await import("@/db/client");
-    type SmtpCfg = {
-      host: string;
-      port: number;
-      secure: boolean;
-      user: string;
-      pass: string;
-      from: string;
-    };
     // `value` é NVARCHAR(MAX) com a config SMTP serializada em JSON.
     const row = await queryOne<{ value: string }>(
       `SELECT value FROM user_preferences WHERE user_id = @p0 AND [key] = @p1`,
@@ -93,22 +121,38 @@ export const sendWelcomeEmail = createServerFn({ method: "POST" })
     const from = dbCfg?.from ?? process.env.SMTP_FROM ?? user;
 
     if (!host || !user || !pass) {
-      throw new ErroHttp(
-        409,
+      return falhou(
         "SMTP não configurado. Acesse Administração → Configurações para preencher os dados do servidor de e-mail.",
       );
     }
 
-    const transporter = nodemailer.createTransport({ host, port, secure, auth: { user, pass } });
+    try {
+      const nodemailer = await import("nodemailer");
+      const transporter = nodemailer.createTransport({ host, port, secure, auth: { user, pass } });
+      await transporter.sendMail({
+        from,
+        to: usuario.email,
+        subject: "Seu acesso ao Sistema de Gestão de Conexos",
+        html: buildEmailHtml({ name: usuario.nome, login: usuario.login, password: usuario.senha }),
+      });
+    } catch (erro) {
+      // A senha já está gravada: a falha do SMTP não pode virar erro da
+      // operação, senão a tela perderia a senha que precisa mostrar. O texto
+      // do servidor de e-mail vai para Administração › Erros, não para a tela
+      // (mesmo critério de `ERRO_GENERICO`, 1.4.23).
+      const { registrarErro, novaReferencia } = await import("@/lib/log");
+      const referencia = novaReferencia();
+      await registrarErro("E-mail de boas-vindas", erro, {
+        usuario: sessao.login,
+        contexto: { referencia, destinatario: usuario.login },
+      });
+      return falhou(
+        "O servidor de e-mail não aceitou o envio. O administrador encontra os detalhes em " +
+          `Administração › Erros (referência ${referencia}).`,
+      );
+    }
 
-    await transporter.sendMail({
-      from,
-      to: data.email,
-      subject: "Seu acesso ao Sistema de Gestão de Conexos",
-      html: buildEmailHtml(data),
-    });
-
-    return { ok: true };
+    return { enviado: true, email: usuario.email };
   });
 
 // ─── Template HTML do e-mail ─────────────────────────────────────────────────

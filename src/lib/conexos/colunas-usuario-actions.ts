@@ -14,6 +14,7 @@ import { z } from "zod";
 import { query, queryOne, execute } from "@/db/client";
 import { exigirAutenticado, exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
 import { avisar } from "@/lib/aviso";
+import { normalizarOpcoes } from "./regras-gravacao";
 
 /**
  * O nome técnico vira caminho JSON LITERAL em
@@ -113,6 +114,35 @@ async function refazerBusca(nomeTecnico: string, tipo: string) {
   await recalcularConexos({ tipo: "colunaUsuario", nomeTecnico });
 }
 
+/**
+ * Opções da coluna "Lista de opções" (1.4.31): sem espaço nas pontas, sem
+ * vazias, sem repetidas, e com teto de quantidade e de tamanho. A tela já tirava
+ * espaço e vazias; quem chamasse direto gravava lista vazia (a coluna ficava
+ * sem nenhum valor possível) ou milhares de opções. A repetida sai em silêncio:
+ * não muda o que a coluna aceita.
+ */
+const MAX_OPCOES = 500;
+const MAX_TAMANHO_OPCAO = 200;
+
+/** Opções que vão para o banco, ou a recusa 400. `null` = coluna sem opções. */
+function opcoesParaGravar(tipo: string, opcoes: readonly string[] | null | undefined) {
+  const lista = normalizarOpcoes(opcoes);
+  if (tipo === "lista" && !lista.length) {
+    throw new ErroHttp(400, "Informe ao menos uma opção para o tipo Lista de opções.");
+  }
+  if (lista.length > MAX_OPCOES) {
+    throw new ErroHttp(400, `No máximo ${MAX_OPCOES} opções por lista.`);
+  }
+  const longa = lista.find((opcao) => opcao.length > MAX_TAMANHO_OPCAO);
+  if (longa) {
+    throw new ErroHttp(
+      400,
+      `Opção "${longa.slice(0, 40)}…" passa de ${MAX_TAMANHO_OPCAO} caracteres.`,
+    );
+  }
+  return lista.length ? JSON.stringify(lista) : null;
+}
+
 const COLS = `id, nome_tecnico, rotulo, tipo, tamanho_max, entidade, opcoes,
               criado_em, criado_por, atualizado_em, atualizado_por`;
 
@@ -125,13 +155,24 @@ export const listarColunasUsuario = createServerFn({ method: "GET" }).handler(as
   return linhas.map(mapear);
 });
 
+// `trim()` antes do `min(1)` (1.4.31): um rótulo só de espaços passava e virava
+// coluna sem nome. O teto é o da coluna no banco (`rotulo` NVARCHAR(450),
+// `nome_tecnico` NVARCHAR(150)); a lista tem teto folgado — `opcoesParaGravar`
+// aplica o de verdade depois de tirar vazias e repetidas.
+const rotuloSchema = z
+  .string()
+  .trim()
+  .min(1, "Informe a descrição/rótulo.")
+  .max(450, "Rótulo: máximo de 450 caracteres.");
+const opcoesSchema = z.array(z.string().max(4000)).max(5000).optional().nullable();
+
 const criarSchema = z.object({
-  technicalName: z.string().min(1),
-  label: z.string().min(1),
+  technicalName: z.string().trim().min(1).max(150),
+  label: rotuloSchema,
   type: z.enum(TIPOS),
   maxLength: z.number().int().positive().optional().nullable(),
   entidade: z.enum(ENTIDADES),
-  opcoes: z.array(z.string()).optional().nullable(),
+  opcoes: opcoesSchema,
 });
 
 export const criarColunaUsuario = createServerFn({ method: "POST" })
@@ -151,6 +192,7 @@ export const criarColunaUsuario = createServerFn({ method: "POST" })
       [nome],
     );
     if (existe) throw new ErroHttp(409, `Já existe uma coluna com o nome técnico "${nome}".`);
+    const opcoes = opcoesParaGravar(data.type, data.opcoes);
 
     const { nanoid } = await import("nanoid");
     const id = nanoid();
@@ -165,7 +207,7 @@ export const criarColunaUsuario = createServerFn({ method: "POST" })
         data.type,
         data.maxLength ?? null,
         data.entidade,
-        data.opcoes?.length ? JSON.stringify(data.opcoes) : null,
+        opcoes,
         new Date(),
         sessao.nome || sessao.login,
       ],
@@ -189,10 +231,10 @@ export const criarColunaUsuario = createServerFn({ method: "POST" })
  */
 const atualizarSchema = z.object({
   id: z.string().min(1),
-  label: z.string().min(1).optional(),
+  label: rotuloSchema.optional(),
   maxLength: z.number().int().positive().optional().nullable(),
   entidade: z.enum(ENTIDADES).optional(),
-  opcoes: z.array(z.string()).optional().nullable(),
+  opcoes: opcoesSchema,
 });
 
 export const atualizarColunaUsuario = createServerFn({ method: "POST" })
@@ -204,6 +246,10 @@ export const atualizarColunaUsuario = createServerFn({ method: "POST" })
       [data.id],
     );
     if (!atual) throw new ErroHttp(404, "Coluna não encontrada.");
+    // Sem `opcoes` no pedido, ficam as gravadas; com, valem as mesmas regras da
+    // criação (lista continua precisando de ao menos uma).
+    const opcoes =
+      data.opcoes === undefined ? atual.opcoes : opcoesParaGravar(atual.tipo, data.opcoes);
 
     const tamanho =
       data.maxLength != null
@@ -220,11 +266,7 @@ export const atualizarColunaUsuario = createServerFn({ method: "POST" })
         data.label?.trim() ?? atual.rotulo,
         tamanho,
         data.entidade ?? atual.entidade,
-        data.opcoes === undefined
-          ? atual.opcoes
-          : data.opcoes?.length
-            ? JSON.stringify(data.opcoes)
-            : null,
+        opcoes,
         new Date(),
         sessao.nome || sessao.login,
       ],

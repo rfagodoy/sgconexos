@@ -14,8 +14,9 @@
  *
  * ⚠️ Recuar a sequence só é seguro quando ninguém mais está com números
  * reservados e ainda não gravados. A importação roda com a trava (uma por vez)
- * e reserva a faixa toda de uma vez; a única outra fonte é a inclusão manual
- * na tela (`reserveConexoIds`), que grava em milissegundos depois de reservar.
+ * e reserva a faixa toda de uma vez; as outras fontes são a cópia, o estorno,
+ * o rateio e a geração (`reservarIds`, no servidor desde a 1.4.31), que gravam
+ * em milissegundos depois de reservar.
  * Essa janela é o risco que sobra: se as duas coincidirem, o insert da carga
  * esbarra na chave primária e a carga para com erro — não grava por cima.
  */

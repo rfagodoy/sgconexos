@@ -151,6 +151,11 @@ async function main() {
       "com a permissão, a aba aparece",
     );
     await page.getByRole("tab", { name: "Conferências" }).click();
+    // Com conferências na base, a aba abre a mais recente (1.4.31: o teste
+    // supunha base sem nenhuma e esperava para sempre pela tela inicial).
+    const novaConferencia = page.getByRole("button", { name: "Nova conferência" });
+    await novaConferencia.waitFor({ timeout: 30_000 });
+    if (await novaConferencia.isEnabled()) await novaConferencia.click();
     await page.getByText("Conferir com o SharePoint").first().waitFor({ timeout: 30_000 });
     await foto("1-comecar");
 

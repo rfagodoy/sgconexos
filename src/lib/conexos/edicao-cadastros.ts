@@ -446,7 +446,14 @@ export async function corrigirNomeDoParticipante(
 
 // ─── 2. Parte do contrato ─────────────────────────────────────────────────────
 
-export type TrocarParteEntrada = z.infer<typeof trocarParteSchema>;
+/**
+ * O papel aqui é qualquer um: `verificar-edicao-cadastros.ts` exercita a regra
+ * da contratada direto nesta função. Quem RECUSA a contratada é a porta
+ * (`trocarParteSchema`, 1.4.31) — pela tela ela só muda pela troca no conexo.
+ */
+export type TrocarParteEntrada = Omit<z.infer<typeof trocarParteSchema>, "papel"> & {
+  papel: Papel;
+};
 
 /**
  * Id novo de `contrato_partes`. O padrão da casa é `cp-<contrato>-<índice>`
@@ -480,9 +487,18 @@ export async function trocarParte(
   }
 
   if (data.pessoaId) {
-    const pessoa = await queryOne(`select 1 as x from pessoas where id = @p0`, [data.pessoaId]);
+    const pessoa = await queryOne<{ status: string }>(`select status from pessoas where id = @p0`, [
+      data.pessoaId,
+    ]);
     if (!pessoa)
       conflito("A pessoa escolhida não existe mais. Recarregue a lista e tente de novo.");
+    // Vínculo NOVO só com pessoa ativa (1.4.31) — a lista da tela já só traz
+    // as ativas (`listarPessoas`). A parte que já era de uma pessoa inativada
+    // continua podendo ser regravada com ela.
+    const atual = parteId === parte.vendaParteId ? parte.vendaPessoaId : parte.saPessoaId;
+    if (pessoa.status !== "ATIVO" && data.pessoaId !== atual) {
+      invalido("Pessoa inativa não pode ser escolhida como parte do contrato.");
+    }
   }
 
   // Substitui a LINHA que a grade lê (top 1 por id), não todas as do papel: o

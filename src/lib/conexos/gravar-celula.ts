@@ -10,6 +10,7 @@
 import { decimalDoBanco, dividirPor100 } from "@/lib/decimal";
 import { toast } from "@/lib/toast";
 import { lerRecusaSomenteConsulta } from "@/lib/auth/somente-consulta-regra";
+import { fraseDaRecusa } from "@/lib/contratos/recusa";
 import { updateConexoFields } from "@/lib/conexos/actions";
 import {
   alterarTipoContratoDoConexo,
@@ -19,13 +20,8 @@ import {
 import { lerConflito } from "@/lib/conexos/conflito";
 import { textoGravadoDoCampoPessoa } from "@/lib/conexos/campo-pessoa-valor";
 import type { ConexoRow } from "@/lib/conexos/derive";
-import {
-  patchProdutoFields,
-  patchLicenciamentoFields,
-  patchReexibicaoFields,
-} from "@/lib/produtos/store";
+import { patchProdutoFields, patchReexibicaoFields } from "@/lib/produtos/store";
 import { getProdutoById } from "@/lib/produtos/actions";
-import { updatePessoaFields } from "@/lib/pessoas/actions";
 import { getContratoById, updateContratoFields } from "@/lib/contratos/actions";
 import { funcoesStore } from "@/lib/lookups/stores";
 
@@ -40,11 +36,37 @@ export interface ContextoGravacao {
 /**
  * Gravação em LOTE (colar, desfazer): os campos do próprio conexo, por linha,
  * para saírem numa chamada só (`updateConexoFieldsLote`).
+ *
+ * `antes` só existe no Ctrl+Z (1.4.31): o valor que a edição desfeita tinha
+ * sobrescrito, no formato do `patch` — é o que o servidor aceita pôr de volta
+ * mesmo quando é um cadastro hoje inativo ou um valor da carga fora da regra
+ * (`valorRestaurado`, em `regras-gravacao.ts`).
  */
 export type ColetorLote = Map<
   string,
-  { patch: Record<string, unknown>; versao?: string; celulas: string[] }
+  {
+    patch: Record<string, unknown>;
+    versao?: string;
+    celulas: string[];
+    antes?: Record<string, unknown>;
+  }
 >;
+
+/**
+ * Junta `novo` em `alvo`. Duas colunas de usuário na mesma linha: o JSON é um
+ * só, e o segundo patch não pode apagar a chave do primeiro.
+ */
+function juntarPatch(alvo: Record<string, unknown>, novo: Record<string, unknown>): void {
+  const cf =
+    alvo.customFields && novo.customFields
+      ? {
+          ...(alvo.customFields as Record<string, unknown>),
+          ...(novo.customFields as Record<string, unknown>),
+        }
+      : undefined;
+  Object.assign(alvo, novo);
+  if (cf) alvo.customFields = cf;
+}
 
 /**
  * Grava campos de um contrato direto no servidor.
@@ -104,8 +126,11 @@ export async function gravarCelula(
    * não vão um a um; entram no `coletor`, por linha, e saem numa chamada só
    * (`updateConexoFieldsLote`). Os demais (obra, contrato, pessoa) continuam
    * indo um a um — cada um é um cadastro diferente.
+   *
+   * `desfazendo`: é o Ctrl+Z — o valor gravado é o que a edição tinha
+   * sobrescrito, e vai também em `antes` (ver `ColetorLote`).
    */
-  lote?: { coletor: ColetorLote },
+  lote?: { coletor: ColetorLote; desfazendo?: boolean },
 ): Promise<unknown> {
   const row = rowsSource.find((linha) => linha?.id === rowId);
   if (!row) return;
@@ -275,12 +300,11 @@ export async function gravarCelula(
   }
 
   // ── PESSOA ────────────────────────────────────────────────────────────────
-  if (colId === "participante") {
-    // Grava direto por campos: `updatePessoa` do store dependia do cache em
-    // memória e não persistiria nada sem ele.
-    await updatePessoaFields({ data: { id: raw.pessoaId, patch: { nome: value } } });
-    return;
-  }
+  // A célula "Participante" não grava por aqui desde a 1.3.0: a tela abre a
+  // troca do participante no conexo (`onCellEdit`, em `_app.conexos.tsx`), e
+  // a correção do nome é ação à parte. O ramo que gravava o NOME da pessoa
+  // direto no cadastro (`updatePessoaFields`) saiu na 1.4.31 — o servidor
+  // passou a aceitar só o status por aquele caminho.
 
   // ── ELENCO / CONEXO (campos do próprio conexo) ────────────────────────────
   // Update parcial por id — não exige o conexo completo (linhas enxutas).
@@ -306,19 +330,11 @@ export async function gravarCelula(
           patch: { ...patch },
           versao: row.versao ?? undefined,
           celulas: [colId],
+          antes: lote.desfazendo ? { ...patch } : undefined,
         });
       } else {
-        // Duas colunas de usuário na mesma linha: o JSON é um só, e o
-        // segundo patch não pode apagar o primeiro.
-        const cf =
-          atual.patch.customFields && patch.customFields
-            ? {
-                ...(atual.patch.customFields as Record<string, unknown>),
-                ...(patch.customFields as Record<string, unknown>),
-              }
-            : undefined;
-        Object.assign(atual.patch, patch);
-        if (cf) atual.patch.customFields = cf;
+        juntarPatch(atual.patch, patch);
+        if (lote.desfazendo) juntarPatch((atual.antes ??= {}), patch);
         atual.celulas.push(colId);
       }
       return Promise.resolve();
@@ -339,8 +355,12 @@ export async function gravarCelula(
         return;
       }
       console.error("[conexos] falha ao salvar conexo", raw.id, erro);
+      // A frase do servidor (1.4.31): a recusa diz a regra ("Função: registro
+      // inativo não pode ser escolhido."). O erro inesperado já chega trocado
+      // pela frase genérica com a referência (1.4.23).
       toast.error(
         lerRecusaSomenteConsulta(erro) ??
+          fraseDaRecusa(erro) ??
           "Não foi possível salvar a alteração. O valor anterior foi mantido.",
       );
     });
@@ -348,14 +368,23 @@ export async function gravarCelula(
 
   // ── COLUNAS DE USUÁRIO (1.1.7) ───────────────────────────────────────────
   // Gravam no `custom_fields` do conexo, no mesmo formato da importação:
-  // número como número, data ISO, o resto como texto. Vazio tira a chave.
+  // número como número, data ISO, o resto como texto.
+  //
+  // Vai SÓ a chave da coluna (1.4.31): o servidor mescla no JSON gravado e
+  // confere o valor contra a definição da coluna. Vazio vai como `null`, que
+  // tira a chave — até a 1.4.30 ia o JSON inteiro da linha, sem a chave, e o
+  // servidor o gravava por cima do que estivesse lá.
   if (colId.startsWith("cf:")) {
     const nome = colId.slice(3);
     const tipo = contexto.colunasUsuario.find((coluna) => coluna.technicalName === nome)?.type;
-    const atuais = { ...(raw.customFields ?? {}) } as Record<string, unknown>;
-    if (value === "") delete atuais[nome];
-    else atuais[nome] = tipo === "numero" || tipo === "valor" ? Number(value) : value;
-    return saveConexo({ customFields: lote ? { [nome]: atuais[nome] } : atuais });
+    let valor: string | number | null = value === "" ? null : value;
+    if (valor !== null && (tipo === "numero" || tipo === "valor")) {
+      // Texto que não é número segue como texto, para o servidor recusar com
+      // a frase certa (`Number` daria NaN, e NaN vira `null` no JSON — apagaria).
+      const numero = Number(value);
+      if (Number.isFinite(numero)) valor = numero;
+    }
+    return saveConexo({ customFields: { [nome]: valor } });
   }
 
   // ── PERCENTUAIS: exceção do CONEXO sobre o do contrato (1.1.5) ─────────

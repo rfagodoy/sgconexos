@@ -326,9 +326,6 @@ function ProdutoDetalhePage() {
               variant="outline"
               onClick={() => {
                 toggleStatusProduto(produto.id, produto.status);
-                toast.success(
-                  produto.status === "ATIVO" ? "Produto inativado." : "Produto ativado.",
-                );
               }}
             >
               {produto.status === "ATIVO" ? <PowerOff /> : <Power />}
@@ -353,10 +350,10 @@ function ProdutoDetalhePage() {
                 <AlertDialogFooter>
                   <AlertDialogCancel>Cancelar</AlertDialogCancel>
                   <AlertDialogAction
-                    onClick={() => {
-                      deleteProduto(produto.id);
-                      toast.success("Produto excluído.");
-                      navigate({ to: "/produtos" });
+                    onClick={async () => {
+                      // Só sai da página se o servidor excluiu (1.4.31); a
+                      // recusa (em uso) aparece aqui mesmo, pelo store.
+                      if (await deleteProduto(produto.id)) navigate({ to: "/produtos" });
                     }}
                     className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
                   >

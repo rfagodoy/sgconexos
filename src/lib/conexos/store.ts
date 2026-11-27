@@ -1,32 +1,14 @@
 import { useSyncExternalStore } from "react";
-import type { Conexo, ConexoAudit, OrigemConexo } from "./types";
-import { negarDecimal } from "@/lib/decimal";
+import type { ConexoAudit, OrigemConexo } from "./types";
 import type { Produto } from "@/lib/produtos/types";
-import { getProduto, updateProduto } from "@/lib/produtos/store";
-import { origemDespesaStore } from "@/lib/lookups/stores";
 import {
   listConexosAudit,
-  upsertConexo,
-  upsertConexosBatch,
   deleteConexosByIds,
   substituirConexos,
-  upsertConexoAudit,
-  reserveConexoIds,
+  duplicarConexosServidor,
+  gerarEstornoServidor,
   gerarRateioHerdeirosServidor,
 } from "./actions";
-
-/**
- * Resolve o id do cadastro "Origem da despesa" cujo nome corresponde ao termo
- * (ex.: "venda", "reexib"). Usado para preencher a coluna "Origem" quando o
- * conexo é gerado a partir de um produto.
- */
-function origemDespesaIdPorTermo(termo: string): string | undefined {
-  const itens = origemDespesaStore.list();
-  const norm = (texto: string) => texto.toLowerCase();
-  const exato = itens.find((item) => norm(item.nome) === termo);
-  if (exato) return exato.id;
-  return itens.find((item) => norm(item.nome).includes(termo))?.id;
-}
 
 // ─── Estado em memória (apenas auditoria; conexos são server-side/paginados) ───
 
@@ -76,169 +58,41 @@ export function useConexosAudit(): ConexoAudit[] {
 }
 
 /**
- * Registra uma entrada de auditoria (memória + banco).
+ * Relê a Auditoria depois de uma ação da grade, se a aba já foi aberta.
  *
- * Quem fez é carimbado pelo SERVIDOR, da sessão (1.1.12): a entrada daqui não
- * leva usuário. Por isso, depois de gravar, a lista é relida — senão a linha
- * que acabou de aparecer na aba Auditoria ficaria com "Quem" vazio até a
- * próxima recarga.
+ * Desde a 1.4.31 quem escreve o registro é o SERVIDOR, dentro da própria ação
+ * (cópia, estorno, rateio, exclusão, Ctrl+Z/Ctrl+Y, geração). Até a 1.4.30 o
+ * navegador montava o registro e o mandava por `upsertConexoAudit` — um server
+ * function aberto que deixava qualquer um escrever na Auditoria.
  */
-function pushAudit(entry: ConexoAudit) {
-  audit = [entry, ...audit];
-  emit();
-  upsertConexoAudit({ data: entry })
-    .then(() => (auditInitialized ? reloadAudit() : undefined))
-    .catch((err) => {
-      console.error("[conexos] falha ao gravar auditoria:", err);
-    });
+export function recarregarAuditoriaSeAberta(): void {
+  if (auditInitialized) void reloadAudit();
 }
 
-// ─── IDs (via SEQUENCE no banco — substitui o nextConexoId em memória) ─────────
-
-async function reserveIds(count: number): Promise<string[]> {
-  if (count <= 0) return [];
-  return reserveConexoIds({ data: { count } });
-}
-
-// ─── Utilitários ───────────────────────────────────────────────────────────────
-
-const uid = (prefixo: string) =>
-  `${prefixo}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-
-// ─── Mutações (server-first: recebem os dados por parâmetro e persistem) ───────
+// ─── Mutações (server-first: o servidor monta, grava e audita) ────────────────
 
 /**
- * Troca cada campo numérico pelo seu TEXTO exato (`_exatos`), quando o número
- * ainda é o que veio do banco. As colunas são DECIMAL(28,10) e a linha NOVA
- * gravada a partir de `number` sairia arredondada no 16º dígito — a cópia de
- * 1.234.567,1234567891 viraria 1.234.567,1234567892. Campo que foi mudado
- * (estorno, rateio) já não bate com o texto e segue como número: é conta.
+ * Colar como novas linhas. O servidor lê as linhas copiadas, monta as cópias
+ * (`montarCopia` em `regras-gravacao.ts`: o que é do pagamento fica em branco),
+ * reserva os números, grava e registra a Auditoria (1.4.31; antes tudo isso
+ * era feito aqui, no navegador). Devolve os ids novos na ordem dos copiados.
  */
-function comValoresExatos(conexo: Conexo): Conexo {
-  const exatos = conexo._exatos;
-  if (!exatos) return conexo;
-  const out: Record<string, unknown> = { ...conexo };
-  delete out._exatos;
-  for (const [campo, texto] of Object.entries(exatos)) {
-    if (typeof out[campo] === "number" && Number(texto) === out[campo]) out[campo] = texto;
-  }
-  return out as unknown as Conexo;
+export async function duplicarConexos(ids: string[]): Promise<{
+  ids: string[];
+  copiados: string[];
+  produtoId: string;
+  origem: OrigemConexo;
+}> {
+  const resultado = await duplicarConexosServidor({ data: { ids } });
+  recarregarAuditoriaSeAberta();
+  return { ...resultado, origem: resultado.origem as OrigemConexo };
 }
 
-/**
- * Campos de usuário (`custom_fields`) que a cópia NÃO leva — são do pagamento
- * da linha original, como o Número AP e a Data de Solicitação nativos.
- */
-const CAMPOS_USUARIO_NAO_COPIADOS = ["id_data_de_solicitacao", "id_numero_ap"];
-
-function semCamposNaoCopiados(cf: Conexo["customFields"]): Conexo["customFields"] {
-  if (!cf) return cf;
-  const out = { ...cf };
-  for (const campo of CAMPOS_USUARIO_NAO_COPIADOS) delete out[campo];
-  return out;
-}
-
-/**
- * Colar como novas linhas. Copia o conexo, MENOS o que é do pagamento e da
- * atualização da linha original (pedido do cliente): Situação (e com
- * ela o D.C. Pagos, que é calculado), Data de Solicitação, Número AP, Data
- * Base - Atualização, Variação, Venda Bruta, Deduções, Taxa de Conversão e os
- * campos de usuário ID_:Data de Solicitação e ID_:Número AP.
- */
-export async function duplicarConexos(originais: Conexo[]): Promise<Conexo[]> {
-  if (!originais.length) return [];
-  const now = new Date().toISOString();
-  const ids = await reserveIds(originais.length);
-  const novos: Conexo[] = originais.map((original, i) => ({
-    ...original,
-    id: ids[i],
-    criadoEm: now,
-    bloqueado: false,
-    complementoDeId: undefined,
-    motivoComplemento: undefined,
-    situacaoPagamentoId: undefined,
-    valorPago: undefined,
-    numeroAP: undefined,
-    dataSolicitacao: undefined,
-    dataBaseAtualizacao: undefined,
-    variacao: undefined,
-    vendaBruta: undefined,
-    deducoes: undefined,
-    taxaConversao: undefined,
-    customFields: semCamposNaoCopiados(original.customFields),
-  }));
-  await upsertConexosBatch({ data: novos.map(comValoresExatos) });
-  pushAudit({
-    id: uid("au"),
-    produtoId: novos[0].produtoId,
-    origem: novos[0].origem,
-    quantidade: novos.length,
-    detalhes: `Cópia de ${novos.length} conexo(s) — novos IDs: ${novos.map((novo) => novo.id).join(", ")}`,
-    criadoEm: now,
-    tipo: "GERACAO",
-  });
-  return novos;
-}
-
-export async function gerarEstorno(original: Conexo, motivo?: string): Promise<Conexo> {
-  // Estorno troca o SINAL — sem conta, sobre o texto exato quando há.
-  const inv = (numero: number | undefined) =>
-    typeof numero === "number" && Number.isFinite(numero) ? -numero : numero;
-  const exatosEstorno: Record<string, string> = { ...(original._exatos ?? {}) };
-  const [id] = await reserveIds(1);
-  const now = new Date().toISOString();
-  const estorno: Conexo = {
-    ...original,
-    id,
-    criadoEm: now,
-    bloqueado: false,
-    complementoDeId: original.id,
-    motivoComplemento: motivo ?? "Estorno por pagamento a maior",
-    situacaoPagamentoId: undefined,
-    valorPago: undefined,
-    numeroAP: undefined,
-    dataSolicitacao: undefined,
-    observacoes: `Estorno do conexo ${original.id}. ${motivo ?? ""}`.trim(),
-    baseCalculo: inv(original.baseCalculo),
-    mediaCriacaoDirecao: inv(original.mediaCriacaoDirecao),
-    mediaUltimas12: inv(original.mediaUltimas12),
-    valorRetribuicaoMensal: inv(original.valorRetribuicaoMensal),
-    totalPagoAplicacao: inv(original.totalPagoAplicacao),
-    totalPagoAplicacaoElenco: inv(original.totalPagoAplicacaoElenco),
-    totalPagarReexibicao: inv(original.totalPagarReexibicao),
-    totalPagarVenda: inv(original.totalPagarVenda),
-    valorPagarReexibicaoDirCriacao: inv(original.valorPagarReexibicaoDirCriacao),
-    valorPagarReexibicaoElenco: inv(original.valorPagarReexibicaoElenco),
-    valorPagarVendaDirCriacao: inv(original.valorPagarVendaDirCriacao),
-    valorPagarVendaElenco: inv(original.valorPagarVendaElenco),
-    valorAtualizadoReexibicao: inv(original.valorAtualizadoReexibicao),
-    valorAtualizadoReexibicaoMesCorrente: inv(original.valorAtualizadoReexibicaoMesCorrente),
-    valorAtualizadoVenda: inv(original.valorAtualizadoVenda),
-    valorVariacaoReexibicao: inv(original.valorVariacaoReexibicao),
-    valorVariacaoVenda: inv(original.valorVariacaoVenda),
-    dcBruto: inv(original.dcBruto),
-    dcPagos: inv(original.dcPagos),
-  };
-  // Os campos invertidos acima levam o texto exato invertido; os copiados
-  // levam o texto exato como está.
-  for (const campo of Object.keys(exatosEstorno)) {
-    const orig = (original as unknown as Record<string, unknown>)[campo];
-    const agora = (estorno as unknown as Record<string, unknown>)[campo];
-    if (typeof orig === "number" && typeof agora === "number" && agora === -orig && orig !== 0) {
-      exatosEstorno[campo] = negarDecimal(exatosEstorno[campo]);
-    }
-  }
-  await upsertConexo({ data: comValoresExatos({ ...estorno, _exatos: exatosEstorno }) });
-  pushAudit({
-    id: uid("au"),
-    produtoId: original.produtoId,
-    origem: original.origem,
-    quantidade: 1,
-    detalhes: `Estorno gerado para conexo ${original.id} (novo ID ${id})`,
-    criadoEm: now,
-    tipo: "COMPLEMENTO",
-  });
-  return estorno;
+/** Estorno de um conexo — montado e gravado no servidor (1.4.31). */
+export async function gerarEstorno(id: string, motivo?: string): Promise<{ id: string }> {
+  const resultado = await gerarEstornoServidor({ data: { id, motivo } });
+  recarregarAuditoriaSeAberta();
+  return resultado;
 }
 
 /**
@@ -251,23 +105,10 @@ export async function gerarRateioHerdeiros(
   herdeiros: Array<{ pessoaId: string; percentual: number }>,
 ): Promise<string[]> {
   const resultado = await gerarRateioHerdeirosServidor({ data: { conexoId, herdeiros } });
-  pushAudit({
-    id: uid("au"),
-    produtoId: resultado.produtoId,
-    origem: resultado.origem,
-    quantidade: resultado.ids.length,
-    detalhes: `Rateio do conexo ${conexoId} para ${resultado.ids.length} herdeiro(s) — novos IDs: ${resultado.ids.join(", ")}`,
-    criadoEm: new Date().toISOString(),
-    tipo: "COMPLEMENTO",
-  });
+  recarregarAuditoriaSeAberta();
   return resultado.ids;
 }
 
-/**
- * Exclui um ou mais conexos (por _raw da página). Quando um elenco_item deixa de
- * ser referenciado por qualquer conexo, remove-o do produto (poda — checada no
- * servidor, sem o array completo em memória).
- */
 /**
  * Exclui conexos de um jeito que o Ctrl+Z desfaz (1.1.11): o servidor guarda a
  * linha inteira (`conexos_excluidos.dados`) e devolve o `lote` que a restaura.
@@ -277,155 +118,45 @@ export async function gerarRateioHerdeiros(
  * da aba (na tela de Conexos quase nunca estava, e o item ficava), e a remoção
  * não tinha volta — o conexo restaurado apontaria para um elenco apagado.
  */
-export async function deleteConexos(
-  targets: Conexo[],
-): Promise<{ lote: string; excluidos: string[] }> {
-  if (!targets.length) return { lote: "", excluidos: [] };
-  const ids = targets.map((alvo) => alvo.id);
+export async function deleteConexos(ids: string[]): Promise<{ lote: string; excluidos: string[] }> {
+  if (!ids.length) return { lote: "", excluidos: [] };
+  // A Auditoria é escrita pelo servidor, com os ids que ele de fato apagou.
   const resultado = await deleteConexosByIds({ data: { ids } });
-  pushAudit({
-    id: uid("au"),
-    produtoId: targets[0].produtoId,
-    origem: targets[0].origem,
-    quantidade: resultado.excluidos.length,
-    detalhes: `${resultado.excluidos.length} conexo(s) excluído(s). IDs: ${resultado.excluidos.join(", ")}`,
-    criadoEm: new Date().toISOString(),
-    tipo: "ATUALIZACAO",
-  });
+  recarregarAuditoriaSeAberta();
   return resultado;
 }
 
-/** Registra na Auditoria o que o Ctrl+Z/Ctrl+Y fez com linhas inteiras (1.1.11). */
-export function auditarLinhas(
-  produtoId: string,
-  origem: OrigemConexo,
-  ids: string[],
-  o_que: string,
-) {
-  if (!ids.length) return;
-  pushAudit({
-    id: uid("au"),
-    produtoId,
-    origem,
-    quantidade: ids.length,
-    detalhes: `${o_que} — ${ids.length} conexo(s). IDs: ${ids.join(", ")}`,
-    criadoEm: new Date().toISOString(),
-    tipo: "ATUALIZACAO",
-  });
-}
-
+/**
+ * Geração de conexos de um produto (botões "Gerar conexos"). Desde a 1.4.31 o
+ * SERVIDOR monta as linhas a partir do elenco e do licenciamento / das
+ * reexibições GRAVADOS (`substituirConexos`); daqui vão só os ids. Por isso
+ * quem chama grava o produto e ESPERA a confirmação antes de gerar.
+ */
 export async function gerarConexosVenda(
-  produto: Produto,
-  meta?: { usuario?: string; usuarioNome?: string },
+  produto: Pick<Produto, "id" | "licenciamentos">,
+  // Quem fez vem da sessão, no servidor; o parâmetro fica pela assinatura de quem chama.
+  _meta?: { usuario?: string; usuarioNome?: string },
 ): Promise<{ criados: number; audit: ConexoAudit }> {
-  const now = new Date().toISOString();
-  const primeiroLicVenda = produto.licenciamentos.find((licenciamento) => licenciamento.contratoId);
-  const origemDespesaVendaId = origemDespesaIdPorTermo("venda");
-  const ids = await reserveIds(produto.elenco.length);
-
-  const novos: Conexo[] = produto.elenco.map((item, i) => ({
-    id: ids[i],
-    produtoId: produto.id,
-    contratoId: item.contratoId,
-    elencoItemId: item.id,
-    pessoaId: item.pessoaId,
-    funcaoId: item.funcaoId,
-    papel: item.papel,
-    origem: "VENDA",
-    origemDespesaId: origemDespesaVendaId,
-    licenciamentoId: primeiroLicVenda?.id,
-    // Ponto de partida: depois de criados, os quatro são de cada conexo (1.4.13).
-    observacoes: primeiroLicVenda?.observacoes,
-    ordem: primeiroLicVenda?.ordem,
-    dataBase: primeiroLicVenda?.dataBase,
-    orcamentoId: primeiroLicVenda?.orcamentoId,
-    dataInicioGravacao: produto.dataInicioGravacao,
-    criadoEm: now,
-  }));
-
-  const entry: ConexoAudit = {
-    id: uid("au"),
-    produtoId: produto.id,
-    origem: "VENDA",
-    quantidade: novos.length,
-    detalhes: `Gerados ${novos.length} conexos de venda para "${produto.titulo}"`,
-    criadoEm: now,
-    tipo: "GERACAO",
-    usuario: meta?.usuario,
-    usuarioNome: meta?.usuarioNome,
-  };
-  audit = [entry, ...audit];
-  emit();
-
-  // Sync atômico: remove os de venda do produto e insere os novos + auditoria.
-  await substituirConexos({
-    data: { produtoId: produto.id, origem: "VENDA", reexibicaoId: null, novos, auditEntry: entry },
+  // O ponto de partida é o primeiro licenciamento com contrato, como sempre.
+  const licenciamentoId =
+    produto.licenciamentos.find((licenciamento) => licenciamento.contratoId)?.id ?? null;
+  const resultado = await substituirConexos({
+    data: { produtoId: produto.id, origem: "VENDA", licenciamentoId },
   });
-  return { criados: novos.length, audit: entry };
+  recarregarAuditoriaSeAberta();
+  return resultado;
 }
 
 export async function gerarConexosReexibicao(
-  produto: Produto,
+  produto: Pick<Produto, "id">,
+  /** Só esta reexibição; sem ela, todas as da obra. */
   reexibicaoId?: string,
-  meta?: { usuario?: string; usuarioNome?: string },
+  // Quem fez vem da sessão, no servidor; o parâmetro fica pela assinatura de quem chama.
+  _meta?: { usuario?: string; usuarioNome?: string },
 ): Promise<{ criados: number; audit: ConexoAudit }> {
-  const reexibicoes = reexibicaoId
-    ? produto.reexibicoes.filter((reexibicao) => reexibicao.id === reexibicaoId)
-    : produto.reexibicoes;
-
-  const now = new Date().toISOString();
-  const origemDespesaReexibicaoId = origemDespesaIdPorTermo("reexib");
-  const ids = await reserveIds(reexibicoes.length * produto.elenco.length);
-  const novos: Conexo[] = [];
-  let proximo = 0;
-  for (const rx of reexibicoes) {
-    for (const item of produto.elenco) {
-      novos.push({
-        id: ids[proximo++],
-        produtoId: produto.id,
-        contratoId: item.contratoId,
-        elencoItemId: item.id,
-        pessoaId: item.pessoaId,
-        funcaoId: item.funcaoId,
-        papel: item.papel,
-        origem: "REEXIBICAO",
-        origemDespesaId: origemDespesaReexibicaoId,
-        reexibicaoId: rx.id,
-        // Ponto de partida: depois de criados, os quatro são de cada conexo (1.4.13).
-        observacoes: rx.observacoes,
-        ordem: rx.ordem,
-        dataBase: rx.dataBase,
-        orcamentoId: rx.orcamentoId,
-        dataInicioGravacao: produto.dataInicioGravacao,
-        criadoEm: now,
-      });
-    }
-  }
-
-  const entry: ConexoAudit = {
-    id: uid("au"),
-    produtoId: produto.id,
-    origem: "REEXIBICAO",
-    quantidade: novos.length,
-    detalhes: reexibicaoId
-      ? `Gerados ${novos.length} conexos de reexibição (1 reexibição) para "${produto.titulo}"`
-      : `Gerados ${novos.length} conexos de reexibição (${reexibicoes.length} reexibições) para "${produto.titulo}"`,
-    criadoEm: now,
-    tipo: "GERACAO",
-    usuario: meta?.usuario,
-    usuarioNome: meta?.usuarioNome,
-  };
-  audit = [entry, ...audit];
-  emit();
-
-  await substituirConexos({
-    data: {
-      produtoId: produto.id,
-      origem: "REEXIBICAO",
-      reexibicaoId: reexibicaoId ?? null,
-      novos,
-      auditEntry: entry,
-    },
+  const resultado = await substituirConexos({
+    data: { produtoId: produto.id, origem: "REEXIBICAO", reexibicaoId: reexibicaoId ?? null },
   });
-  return { criados: novos.length, audit: entry };
+  recarregarAuditoriaSeAberta();
+  return resultado;
 }

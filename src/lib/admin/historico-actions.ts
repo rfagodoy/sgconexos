@@ -50,7 +50,12 @@ const filtroSchema = z.object({
   acao: z.enum(["inclusao", "alteracao", "exclusao"]).optional(),
   busca: z.string().max(200).optional(),
   /** id da última linha já mostrada (paginação para trás). */
-  antesDe: z.string().regex(/^\d+$/).optional(),
+  // Até 15 dígitos (1.4.31): cabe num número exato do JavaScript; um texto de
+  // mil dígitos virava `Infinity` e dava "erro inesperado" em vez de 400.
+  antesDe: z
+    .string()
+    .regex(/^\d{1,15}$/)
+    .optional(),
 });
 
 type Linha = {

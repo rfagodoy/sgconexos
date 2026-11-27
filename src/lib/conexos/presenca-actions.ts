@@ -8,7 +8,7 @@
  */
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { exigirAutenticado } from "@/lib/auth/sessao";
+import { exigirAutenticado, exigirTambem } from "@/lib/auth/sessao";
 import { sincronizar, sair, INTERVALO_SINAL_MS } from "./presenca-registro";
 import type { EstadoPresenca } from "./presenca-tipos";
 
@@ -19,13 +19,19 @@ import type { EstadoPresenca } from "./presenca-tipos";
  * permitiria a qualquer um pintar a grade dos colegas com o nome que quisesse —
  * e, pior, travar células em nome de outra pessoa.
  */
-async function eu() {
+async function eu(pedeCelula = false) {
   // `exigirAutenticado` e não `exigirPermissao("conexos.editar")`: a grade é
   // visível a quem está autenticado, e quem só CONSULTA também vê os avatares e
   // as bordas — saber que alguém está mexendo na planilha não é editar nada.
-  // Quem não pode editar nunca chega a pedir uma célula: a tela só anuncia
-  // célula quando abre o editor, que já é guardado por `conexos.editar`.
   const sessao = await exigirAutenticado();
+  // OCUPAR uma célula, porém, trava a edição dela para os outros (a gravação
+  // é recusada com 409 enquanto a célula for de alguém). Até a 1.4.30 isso só
+  // dependia de a tela não pedir; quem chamasse direto travava células sem
+  // poder editar nenhuma (1.4.31). Chegar, sinal de vida e soltar a célula
+  // continuam para qualquer autenticado. `exigirTambem` e não
+  // `exigirPermissao`: a trava da importação não vale aqui — a grade fica em
+  // consulta, e a presença segue.
+  if (pedeCelula) exigirTambem(sessao, "conexos.editar");
   return { userId: sessao.userId, nome: sessao.nome || sessao.login || "Alguém" };
 }
 
@@ -54,7 +60,7 @@ export const sincronizarPresenca = createServerFn({ method: "POST" })
       intervaloSinalMs: number;
       voce: string;
     }> => {
-      const { userId, nome } = await eu();
+      const { userId, nome } = await eu(data.celula !== null);
       const resultado = sincronizar(userId, nome, data.celula);
       // O intervalo vai junto para o cliente não ter uma cópia do número: se o
       // prazo mudar aqui, a tela acompanha sem ninguém lembrar de mexer nos dois.

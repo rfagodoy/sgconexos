@@ -9,6 +9,7 @@
  */
 import { toast } from "@/lib/toast";
 import { lerRecusaSomenteConsulta } from "@/lib/auth/somente-consulta-regra";
+import { fraseDaRecusa } from "@/lib/contratos/recusa";
 import { updateConexoFieldsLote } from "@/lib/conexos/actions";
 import { lerConflito } from "@/lib/conexos/conflito";
 import type { ConexoRow } from "@/lib/conexos/derive";
@@ -59,6 +60,7 @@ export function useEdicaoCelula({
       toast.error(
         lerConflito(erro) ??
           lerRecusaSomenteConsulta(erro) ??
+          fraseDaRecusa(erro) ??
           "Não foi possível salvar a alteração.",
       );
     }
@@ -69,56 +71,73 @@ export function useEdicaoCelula({
    * Várias células de uma vez — colar, desfazer (1.1.7). Os campos do próprio
    * conexo saem numa chamada só; os de cadastro, um a um. Uma recarga só no fim.
    * Devolve quantas ficaram de fora por conflito de versão.
+   *
+   * `desfazendo` (1.4.31): é o Ctrl+Z. Cada linha leva em `antes` o valor que
+   * a edição tinha sobrescrito, e o servidor aceita pô-lo de volta mesmo que
+   * seja um cadastro hoje inativo ou um valor da carga fora da regra. Sem
+   * isso, um único desses recusava o bloco inteiro (o servidor confere o
+   * pedido todo antes de gravar).
    */
-  const onCellsEdit = async (edits: { rowId: string; colId: string; value: string }[]) => {
+  const onCellsEdit = async (
+    edits: { rowId: string; colId: string; value: string }[],
+    opcoes: { desfazendo?: boolean } = {},
+  ) => {
     const coletor: ColetorLote = new Map();
     const erros: string[] = [];
+    let naoGravadas = 0;
     const fonte = await linhasParaGravar(edits.map((edicao) => edicao.rowId));
     for (const edicao of edits) {
       try {
-        await gravarCelula(contexto, edicao.rowId, edicao.colId, edicao.value, fonte, { coletor });
+        await gravarCelula(contexto, edicao.rowId, edicao.colId, edicao.value, fonte, {
+          coletor,
+          desfazendo: opcoes.desfazendo,
+        });
       } catch (err) {
-        erros.push(lerConflito(err) ?? (err instanceof Error ? err.message : String(err)));
+        naoGravadas++;
+        erros.push(
+          lerConflito(err) ??
+            fraseDaRecusa(err) ??
+            (err instanceof Error ? err.message : String(err)),
+        );
       }
     }
     let conflitos = 0;
-    const itens = [...coletor.entries()].map(([id, campos]) => {
-      // Colunas de usuário: o lote juntou só as chaves mexidas; aqui elas
-      // voltam para o JSON inteiro da linha, senão as outras seriam apagadas.
-      const raw = fonte.find((linha) => linha && linha.id === id)?._raw;
-      const patch = campos.patch.customFields
-        ? {
-            ...campos.patch,
-            customFields: Object.fromEntries(
-              Object.entries({
-                ...(raw?.customFields ?? {}),
-                ...(campos.patch.customFields as Record<string, unknown>),
-              }).filter(([, valor]) => valor !== undefined),
-            ),
-          }
-        : campos.patch;
+    // Colunas de usuário: vão SÓ as chaves mexidas (1.4.31) — o servidor mescla
+    // no JSON gravado, com trava. Até aqui o lote juntava o JSON inteiro da
+    // linha como a aba o tinha, e uma aba velha apagava o que outra pessoa
+    // pusera em outra coluna de usuário da mesma linha.
+    const itens = [...coletor.entries()].map(([id, campos]) => ({
+      id,
+      patch: campos.patch,
+      versao: campos.versao,
       // A trava de presença é por célula; com várias células numa linha não há
       // uma só para mandar — as ocupadas já foram puladas na tela.
-      return {
-        id,
-        patch,
-        versao: campos.versao,
-        celula: campos.celulas.length === 1 ? campos.celulas[0] : undefined,
-      };
-    });
+      celula: campos.celulas.length === 1 ? campos.celulas[0] : undefined,
+      antes: campos.antes,
+      celulas: campos.celulas.length,
+    }));
     for (let i = 0; i < itens.length; i += 2000) {
+      const bloco = itens.slice(i, i + 2000);
       try {
         const resultado = await updateConexoFieldsLote({
-          data: { itens: itens.slice(i, i + 2000) },
+          data: { itens: bloco.map(({ celulas: _celulas, ...item }) => item) },
         });
         conflitos += resultado.conflitos.length;
       } catch (err) {
-        erros.push(lerConflito(err) ?? "Falha ao gravar parte das células.");
+        // O servidor confere o bloco inteiro antes de gravar: recusado, nada
+        // dele foi gravado. A frase dele diz qual conexo e qual regra (1.4.31).
+        naoGravadas += bloco.reduce((total, item) => total + item.celulas, 0);
+        erros.push(
+          lerConflito(err) ??
+            lerRecusaSomenteConsulta(err) ??
+            fraseDaRecusa(err) ??
+            "Falha ao gravar parte das células.",
+        );
       }
     }
     if (erros.length) {
       toast.error(
-        `${erros.length.toLocaleString("pt-BR")} célula(s) não foram gravadas. Primeira: ${erros[0]}`,
+        `${naoGravadas.toLocaleString("pt-BR")} célula(s) não foram gravadas. Primeira: ${erros[0]}`,
       );
     }
     await scheduleRefetch();

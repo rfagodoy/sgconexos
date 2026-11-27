@@ -293,10 +293,9 @@ function PessoasListPage() {
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                if (confirmDelete) {
-                  deletePessoa(confirmDelete);
-                  toast.success("Cadastro excluído.");
-                }
+                // O aviso (de sucesso ou da recusa) vem do store, depois da
+                // resposta do servidor (1.4.31).
+                if (confirmDelete) void deletePessoa(confirmDelete);
                 setConfirmDelete(null);
               }}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"

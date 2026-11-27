@@ -33,7 +33,6 @@ import { RecordStatus } from "@/components/ui/status-badge";
 import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
 import { ViewsButton, useTableViews } from "@/components/ui/table-views";
 import { useColumnOrder } from "@/hooks/use-column-order";
-import { toast } from "@/lib/toast";
 import {
   useVersaoListaContratos,
   deleteContrato,
@@ -254,9 +253,6 @@ function ContratosListPage() {
                   <DropdownMenuItem
                     onClick={() => {
                       toggleStatusContrato(contrato.id, contrato.status);
-                      toast.success(
-                        contrato.status === "ATIVO" ? "Contrato inativado." : "Contrato ativado.",
-                      );
                     }}
                   >
                     {contrato.status === "ATIVO" ? (
@@ -380,8 +376,8 @@ function ContratosListPage() {
             <AlertDialogAction
               onClick={() => {
                 if (confirmDelete) {
-                  deleteContrato(confirmDelete);
-                  toast.success("Contrato excluído.");
+                  // O aviso (excluído ou em uso) vem do store, depois da resposta.
+                  void deleteContrato(confirmDelete);
                 }
                 setConfirmDelete(null);
               }}

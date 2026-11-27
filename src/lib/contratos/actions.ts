@@ -1,7 +1,7 @@
 import { atribuirDecimal, paramDecimal } from "@/lib/decimal-sql";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { query, queryOne, bulkInsertRows, type BulkColumn } from "@/db/client";
+import { query, queryOne } from "@/db/client";
 import {
   TIPO_CONTRATO_LABEL,
   type Contrato,
@@ -11,9 +11,23 @@ import {
   type TipoContrato,
   type StatusContrato,
 } from "./types";
-import { exigirPermissao, exigirInclusaoOuAlteracao } from "@/lib/auth/sessao";
-import { comHistorico, executorDireto, registrarVarias } from "@/lib/historico/registrar";
-import { descricaoContrato, fotografiasDeContratos, historicoDoContrato } from "./historico";
+import { exigirPermissao, exigirInclusaoOuAlteracao, ErroHttp } from "@/lib/auth/sessao";
+import { comHistorico } from "@/lib/historico/registrar";
+import { historicoDoContrato } from "./historico";
+import {
+  CAMPOS_CONTRATO,
+  REGRAS_CRUZADAS_CONTRATO,
+  ROTULOS_CONTRATO,
+  planificarContrato,
+  validarContrato,
+  type ContratoPlano,
+} from "./schema";
+import {
+  exigirAlteradosValidos,
+  exigirAtivo,
+  exigirSoCampos,
+  recusarSeHouverFalhas,
+} from "@/lib/validacao/servidor";
 import { consultaPaginaSchema, type PaginaCadastro } from "@/lib/cadastros/pagina";
 import {
   consultarPagina,
@@ -66,8 +80,10 @@ const contratoSchema = z.object({
   status: z.enum(["ATIVO", "INATIVO"]),
   financeiroVenda: financeiroVendaSchema.optional().nullable(),
   financeiroServicos: financeiroServicosSchema.optional().nullable(),
-  criadoEm: z.string(),
-  atualizadoEm: z.string(),
+  // Aceitos e IGNORADOS (1.4.31): as datas de criação e alteração são do
+  // servidor. Continuam no schema porque a tela manda o objeto inteiro.
+  criadoEm: z.string().optional(),
+  atualizadoEm: z.string().optional(),
 });
 
 const idSchema = z.object({ id: z.string() });
@@ -167,59 +183,35 @@ function mapContrato(row: ContratoRow, partes: ParteRow[]): Contrato {
 
 // ─── Parâmetros de escrita ───────────────────────────────────────────────────
 //
-// Tupla ordenada com os valores físicos de um contrato. A ordem casa com a
-// lista de colunas usada no UPSERT e no bulk insert.
+// Tupla ordenada com os valores físicos de um contrato, na ordem do UPSERT.
+// Sai do contrato JÁ CONFERIDO (`validarContrato`), e as datas de criação e
+// alteração são do servidor (1.4.31): até a 1.4.30 vinham do pedido, e uma
+// chamada direta gravava a data que quisesse.
 
-function contratoParams(contrato: z.infer<typeof contratoSchema>): unknown[] {
+function contratoParams(id: string, contrato: ContratoPlano, agora: Date): unknown[] {
   return [
-    contrato.id, //                                            @p0  id
+    id, //                                                     @p0  id
     contrato.tipoContrato, //                                  @p1  tipo_contrato
-    contrato.numeroContrato, //                                @p2  numero_contrato
-    contrato.instrumentoLicenciamento ?? null, //              @p3  instrumento_licenciamento
-    contrato.numeroContratoSUseLicenciamento ?? null, //       @p4  numero_contrato_suse_licenciamento
-    contrato.numeroContratoSUse ?? null, //                    @p5  numero_contrato_suse
+    contrato.numeroContrato ?? "", //                          @p2  numero_contrato
+    contrato.instrumentoLicenciamento || null, //              @p3  instrumento_licenciamento
+    contrato.numeroContratoSUseLicenciamento || null, //       @p4  numero_contrato_suse_licenciamento
+    contrato.numeroContratoSUse || null, //                    @p5  numero_contrato_suse
     contrato.inicioVigencia, //                                @p6  inicio_vigencia
     contrato.terminoVigencia, //                               @p7  termino_vigencia
-    contrato.indiceReajusteId ?? null, //                      @p8  indice_reajuste_id
+    contrato.indiceReajusteId || null, //                      @p8  indice_reajuste_id
     contrato.moedaId, //                                       @p9  moeda_id
-    contrato.paisOrigemId ?? null, //                          @p10 pais_origem_id
+    contrato.paisOrigemId || null, //                          @p10 pais_origem_id
     contrato.dataAssinatura, //                                @p11 data_assinatura
-    contrato.observacoes ?? null, //                           @p12 observacoes
+    contrato.observacoes || null, //                           @p12 observacoes
     contrato.status, //                                        @p13 status
-    contrato.financeiroVenda?.percentualSobreVenda ?? null, // @p14 percentual_sobre_venda
-    contrato.financeiroVenda?.percentualSobreVendaParcial ?? null, // @p15 percentual_sobre_venda_parcial
-    contrato.financeiroServicos?.percentualSobreReexibicao ?? null, // @p16 percentual_sobre_reexibicao
-    contrato.financeiroServicos?.percentualSobreReexibicaoParcial ?? null, // @p17 percentual_sobre_reexibicao_parcial
-    new Date(contrato.criadoEm), //                            @p18 criado_em
-    new Date(contrato.atualizadoEm), //                        @p19 atualizado_em
+    contrato.percentualSobreVenda ?? null, //                  @p14 percentual_sobre_venda
+    contrato.percentualSobreVendaParcial ?? null, //           @p15 percentual_sobre_venda_parcial
+    contrato.percentualSobreReexibicao ?? null, //             @p16 percentual_sobre_reexibicao
+    contrato.percentualSobreReexibicaoParcial ?? null, //      @p17 percentual_sobre_reexibicao_parcial
+    agora, //                                                  @p18 criado_em (só na inclusão)
+    agora, //                                                  @p19 atualizado_em
   ];
 }
-
-/** Colunas físicas de contratos, na mesma ordem de `contratoParams`. */
-const CONTRATO_INSERT_COLS = [
-  "id",
-  "tipo_contrato",
-  "numero_contrato",
-  "instrumento_licenciamento",
-  "numero_contrato_suse_licenciamento",
-  "numero_contrato_suse",
-  "inicio_vigencia",
-  "termino_vigencia",
-  "indice_reajuste_id",
-  "moeda_id",
-  "pais_origem_id",
-  "data_assinatura",
-  "observacoes",
-  "status",
-  "percentual_sobre_venda",
-  "percentual_sobre_venda_parcial",
-  "percentual_sobre_reexibicao",
-  "percentual_sobre_reexibicao_parcial",
-  "criado_em",
-  "atualizado_em",
-];
-
-const PARTE_INSERT_COLS = ["id", "contrato_id", "pessoa_id", "papel"];
 
 /**
  * Campo de domínio → coluna física, para a atualização por CAMPOS.
@@ -248,44 +240,67 @@ const CONTRATO_DB_COL: Record<string, string> = {
   percentualSobreReexibicaoParcial: "percentual_sobre_reexibicao_parcial",
 };
 
-// Tipos para o bulk copy (mesma ordem das listas *_INSERT_COLS). Colunas
-// FLOAT/observacoes/timestamps tratadas à parte; demais NVARCHAR.
+/** Colunas DECIMAL do financeiro: gravadas com `atribuirDecimal`. */
 const CONTRATO_FLOAT = new Set([
   "percentual_sobre_venda",
   "percentual_sobre_venda_parcial",
   "percentual_sobre_reexibicao",
   "percentual_sobre_reexibicao_parcial",
 ]);
-// O flag `nullable` precisa bater com a coluna real (bulk copy TDS rejeita
-// NOT NULL declarado como nullable).
-const CONTRATO_NOT_NULL = new Set([
-  "id",
-  "tipo_contrato",
-  "numero_contrato",
-  "inicio_vigencia",
-  "termino_vigencia",
-  "data_assinatura",
-  "status",
-  "moeda_id",
-  "criado_em",
-  "atualizado_em",
-]);
-const CONTRATO_BULK: BulkColumn[] = CONTRATO_INSERT_COLS.map((name) => ({
-  name,
-  type: CONTRATO_FLOAT.has(name)
-    ? "float"
-    : name === "observacoes"
-      ? "nvarcharmax"
-      : name === "criado_em" || name === "atualizado_em"
-        ? "datetimeoffset"
-        : "nvarchar",
-  nullable: !CONTRATO_NOT_NULL.has(name),
-}));
-const PARTE_BULK: BulkColumn[] = PARTE_INSERT_COLS.map((name) => ({
-  name,
-  type: "nvarchar",
-  nullable: false, // id, contrato_id, pessoa_id, papel são todos NOT NULL
-}));
+
+/** O contrato gravado, na forma das regras (`schema.ts`), ou `null`. */
+async function lerContratoPlano(id: string): Promise<ContratoPlano | null> {
+  const [row, partes] = await Promise.all([
+    queryOne<ContratoRow>(`SELECT ${CONTRATO_COLS} FROM contratos WHERE id = @p0`, [id]),
+    query<ParteRow>(
+      `SELECT pessoa_id AS pessoaId, papel FROM contrato_partes WHERE contrato_id = @p0`,
+      [id],
+    ),
+  ]);
+  return row ? planificarContrato(mapContrato(row, partes)) : null;
+}
+
+/** Moeda, país e índice: existem e estão ativos quando o vínculo é NOVO. */
+async function exigirCadastrosDeApoio(
+  antes: Partial<ContratoPlano> | null,
+  novo: Partial<ContratoPlano>,
+): Promise<void> {
+  const apoio = [
+    ["moedaId", "moedas", "Moeda"],
+    ["paisOrigemId", "paises", "País de origem"],
+    ["indiceReajusteId", "indices_reajuste", "Índice de reajuste"],
+  ] as const;
+  for (const [campo, tabela, rotulo] of apoio) {
+    if (!(campo in novo)) continue;
+    await exigirAtivo(tabela, novo[campo] || null, rotulo, antes ? (antes[campo] ?? null) : null);
+  }
+}
+
+/**
+ * Pessoas que ENTRAM no contrato existem e estão ativas. As que já estavam
+ * continuam, mesmo inativas (decisão de 26/11/2026: o que já aponta para um
+ * inativo continua salvando).
+ */
+async function exigirPartesNovasAtivas(
+  antes: ContratoPlano | null,
+  novo: ContratoPlano,
+): Promise<void> {
+  const ja = new Set((antes?.partes ?? []).map((parte) => parte.pessoaId));
+  const entram = [...new Set(novo.partes.map((parte) => parte.pessoaId))].filter(
+    (id) => !ja.has(id),
+  );
+  if (!entram.length) return;
+  const linhas = await query<{ id: string; status: string }>(
+    `SELECT id, status FROM pessoas WHERE id IN (SELECT value FROM OPENJSON(@p0))`,
+    [JSON.stringify(entram)],
+  );
+  const status = new Map(linhas.map((linha) => [linha.id, linha.status]));
+  const faltam = entram.filter((id) => !status.has(id));
+  if (faltam.length)
+    throw new ErroHttp(400, `Envolvidos: pessoa não encontrada (${faltam.join(", ")}).`);
+  if (entram.some((id) => status.get(id) !== "ATIVO"))
+    throw new ErroHttp(400, "Envolvidos: pessoa inativa não pode ser incluída no contrato.");
+}
 
 // ─── Server functions ─────────────────────────────────────────────────────────
 
@@ -596,6 +611,30 @@ export const contratosByIds = createServerFn({ method: "POST" })
     return rows.map((linha) => ({ value: linha.id, label: linha.numero }));
   });
 
+/** Campos que a grade (e o ativar/inativar) grava por aqui. */
+const CAMPOS_POR_CAMPO = Object.keys(CONTRATO_DB_COL).filter((campo) => campo !== "tipoContrato");
+
+const PERCENTUAIS = new Set([
+  "percentualSobreVenda",
+  "percentualSobreVendaParcial",
+  "percentualSobreReexibicao",
+  "percentualSobreReexibicaoParcial",
+]);
+
+/**
+ * O percentual chega como número (lido do banco) ou como TEXTO exato
+ * ("12.3456789012", ver `gravar-celula.ts`). A regra lê o número; a gravação
+ * continua com o valor como veio, sem perder casas.
+ */
+function percentualParaRegra(valor: unknown): unknown {
+  if (valor === null || valor === "") return null;
+  if (typeof valor === "string") {
+    const texto = valor.trim();
+    return /^-?\d+(\.\d+)?$/.test(texto) ? Number(texto) : Number.NaN;
+  }
+  return valor;
+}
+
 /**
  * Atualiza CAMPOS de um contrato, sem exigir o objeto inteiro.
  *
@@ -610,19 +649,65 @@ export const contratosByIds = createServerFn({ method: "POST" })
  * quem chama", e a grade, que é quem chama, não recalculava: a Taxa de
  * conversão (então do contrato) mudava na célula e o Valor bruto em R$ (e tudo
  * o que vem dele) seguia com a taxa antiga.
+ *
+ * 1.4.31: as regras do formulário valem aqui também, só para os campos que
+ * mudam (e as cruzadas que eles tocam, lidas com o contrato atual). A grade
+ * passa a recusar o que o formulário recusa.
  */
 export const updateContratoFields = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string().min(1), patch: z.record(z.string(), z.unknown()) }))
   .handler(async ({ data }) => {
     const sessao = await exigirPermissao("contratos.alterar");
+    // O tipo muda o papel das partes e o financeiro; na grade ele passa por
+    // `alterarTipoContratoDoConexo`, que trata tudo isso. Até a 1.4.30 este
+    // patch trocava só a coluna.
+    if (Object.hasOwn(data.patch, "tipoContrato"))
+      throw new ErroHttp(
+        400,
+        "O tipo do contrato não é alterado por aqui: use o cadastro do contrato ou a coluna de tipo na grade.",
+      );
+    // Até a 1.4.30 a chave desconhecida era ignorada em silêncio; agora é
+    // recusada, para quem chama saber que nada foi gravado.
+    exigirSoCampos(data.patch, CAMPOS_POR_CAMPO, "Contrato");
+    const patch = Object.fromEntries(
+      Object.entries(data.patch).filter(([, valor]) => valor !== undefined),
+    );
+    if (!Object.keys(patch).length) return { ok: true, campos: 0 };
+
+    const antes = await lerContratoPlano(data.id);
+    if (!antes) throw new ErroHttp(404, "Contrato não encontrado.");
+    if (antes.tipoContrato === "VENDA" && Object.hasOwn(patch, "numeroContrato"))
+      throw new ErroHttp(
+        400,
+        "Em contrato de venda o número é o instrumento de licenciamento: altere o instrumento.",
+      );
+    const paraRegra: Record<string, unknown> = {};
+    for (const [campo, valor] of Object.entries(patch))
+      paraRegra[campo] = PERCENTUAIS.has(campo) ? percentualParaRegra(valor) : valor;
+    const { valores } = exigirAlteradosValidos<ContratoPlano>(
+      CAMPOS_CONTRATO,
+      antes,
+      { ...antes, ...(paraRegra as Partial<ContratoPlano>) },
+      { cruzadas: REGRAS_CRUZADAS_CONTRATO, rotulos: ROTULOS_CONTRATO },
+    );
+    await exigirCadastrosDeApoio(antes, paraRegra as Partial<ContratoPlano>);
+
+    const gravar: Record<string, unknown> = {};
+    for (const campo of Object.keys(patch)) {
+      // Percentual: o valor exato do pedido. Texto: o aparado pela regra.
+      gravar[campo] = PERCENTUAIS.has(campo)
+        ? patch[campo]
+        : ((valores as Record<string, unknown>)[campo] ?? null);
+    }
+    // Na venda o número acompanha o instrumento, como no cadastro.
+    if (antes.tipoContrato === "VENDA" && typeof gravar.instrumentoLicenciamento === "string")
+      gravar.numeroContrato = gravar.instrumentoLicenciamento;
+
     const sets: string[] = [];
     const params: unknown[] = [data.id];
     const colunas: string[] = [];
-    for (const [chave, valor] of Object.entries(data.patch)) {
-      const col = Object.hasOwn(CONTRATO_DB_COL, chave) ? CONTRATO_DB_COL[chave] : undefined;
-      // Chave desconhecida é ignorada em silêncio de propósito: o mapa é a
-      // whitelist que impede a coluna vir do cliente.
-      if (!col || valor === undefined) continue;
+    for (const [chave, valor] of Object.entries(gravar)) {
+      const col = CONTRATO_DB_COL[chave];
       colunas.push(col);
       if (CONTRATO_FLOAT.has(col)) {
         params.push(paramDecimal(valor));
@@ -632,7 +717,6 @@ export const updateContratoFields = createServerFn({ method: "POST" })
       params.push(valor);
       sets.push(`${col} = @p${params.length - 1}`);
     }
-    if (!sets.length) return { ok: true, campos: 0 };
     params.push(new Date());
     sets.push(`atualizado_em = @p${params.length - 1}`);
     // Gravação e histórico na mesma transação (1.4.30); o recálculo fica fora.
@@ -672,13 +756,22 @@ const FINANCEIRO_SET = [
 export const upsertContrato = createServerFn({ method: "POST" })
   .validator(contratoSchema)
   .handler(async ({ data }) => {
-    const { sessao } = await exigirInclusaoOuAlteracao(
+    const { sessao, existe } = await exigirInclusaoOuAlteracao(
       "contratos",
       data.id,
       "contratos.incluir",
       "contratos.alterar",
     );
-    const valores = contratoParams(data);
+    // As regras do formulário (1.4.31): na inclusão, todas; na edição, só os
+    // campos alterados — o contrato da carga sem vigência continua editável
+    // em tudo o que não for a vigência.
+    const antes = existe ? await lerContratoPlano(data.id) : null;
+    const { contrato, falhas } = validarContrato(antes, data);
+    recusarSeHouverFalhas(falhas, ROTULOS_CONTRATO);
+    await exigirCadastrosDeApoio(antes, contrato);
+    await exigirPartesNovasAtivas(antes, contrato);
+
+    const valores = contratoParams(data.id, contrato, new Date());
     // A mesma transação de sempre, agora com o histórico (1.4.30): contrato e
     // partes fotografados antes e depois, para a troca de partes aparecer.
     await comHistorico(historicoDoContrato(sessao, data.id), async (tx) => {
@@ -711,9 +804,9 @@ export const upsertContrato = createServerFn({ method: "POST" })
       );
       // Substitui as partes do contrato (mesma lógica do original: apaga e reinsere).
       await tx.execute(`DELETE FROM contrato_partes WHERE contrato_id = @p0`, [data.id]);
-      if (data.partes.length > 0) {
+      if (contrato.partes.length > 0) {
         const params: unknown[] = [];
-        const valuesSql = data.partes
+        const valuesSql = contrato.partes
           .map((parte, i) => {
             const base = params.length;
             params.push(`cp-${data.id}-${i}`, data.id, parte.pessoaId, parte.papel);
@@ -738,6 +831,31 @@ export const deleteContratoById = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
     const sessao = await exigirPermissao("contratos.excluir");
+    // Em uso: recusa dizendo POR QUEM (1.4.31). Antes o banco recusava pela
+    // chave estrangeira, e a tela só sabia que "está em uso em algum lugar".
+    const uso = await queryOne<{ conexos: number; elenco: number; licenciamentos: number }>(
+      `SELECT (SELECT count(*) FROM conexos c
+                WHERE c.contrato_id = @p0
+                   OR c.licenciamento_id IN (SELECT l.id FROM licenciamentos l
+                                              WHERE l.contrato_id = @p0)) AS conexos,
+              (SELECT count(*) FROM elenco_items WHERE contrato_id = @p0) AS elenco,
+              (SELECT count(*) FROM licenciamentos WHERE contrato_id = @p0) AS licenciamentos`,
+      [data.id],
+    );
+    const usos = (
+      [
+        [uso?.conexos, "conexo(s)"],
+        [uso?.elenco, "integrante(s) de elenco"],
+        [uso?.licenciamentos, "licenciamento(s) de produto"],
+      ] as const
+    )
+      .filter(([quantidade]) => Number(quantidade ?? 0) > 0)
+      .map(([quantidade, rotulo]) => `${Number(quantidade).toLocaleString("pt-BR")} ${rotulo}`);
+    if (usos.length)
+      throw new ErroHttp(
+        409,
+        `Não é possível excluir: o contrato está em uso por ${usos.join(", ")}. Inative-o em vez de excluir.`,
+      );
     // contrato_partes tem ON DELETE CASCADE → os filhos somem junto. O "antes"
     // do histórico já traz as partes, então a exclusão registra quem eram.
     await comHistorico(historicoDoContrato(sessao, data.id), (executor) =>
@@ -745,41 +863,6 @@ export const deleteContratoById = createServerFn({ method: "POST" })
     );
   });
 
-/** Inserção em massa (importação). Ignora conflitos de id (registros novos). */
-export const bulkInsertContratos = createServerFn({ method: "POST" })
-  .validator(z.array(contratoSchema))
-  .handler(async ({ data }) => {
-    const sessao = await exigirPermissao("conexos.importar");
-    if (data.length === 0) return;
-    const contratoRows = data.map(contratoParams);
-    await bulkInsertRows("contratos", CONTRATO_BULK, contratoRows);
-
-    const parteRows = data.flatMap((contrato) =>
-      contrato.partes.map(
-        (parte, i) =>
-          [`cp-${contrato.id}-${i}`, contrato.id, parte.pessoaId, parte.papel] as unknown[],
-      ),
-    );
-    await bulkInsertRows("contrato_partes", PARTE_BULK, parteRows);
-
-    // Histórico (1.4.30) DEPOIS do bulk copy, e não junto: `bulkInsertRows`
-    // roda no pool, fora de transação nossa (o executor da transação não dá
-    // acesso ao `Request` que o bulk aceitaria). Se o registro falhar aqui, os
-    // contratos já entraram — mas a importação inteira acusa o erro.
-    const fotos = await fotografiasDeContratos(
-      executorDireto,
-      data.map((contrato) => contrato.id),
-    );
-    await registrarVarias(
-      executorDireto,
-      [...fotos].map(([id, foto]) => ({
-        autor: sessao,
-        cadastro: "contratos" as const,
-        registroId: id,
-        antes: null,
-        depois: foto,
-        descricao: descricaoContrato(foto),
-        origem: "importacao",
-      })),
-    );
-  });
+// `bulkInsertContratos` saiu na 1.4.31: ninguém chamava (a importação grava
+// por `conexos/import-contratos.ts`), e era uma porta para gravar contratos em
+// massa sem regra nenhuma.

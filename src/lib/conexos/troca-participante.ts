@@ -168,8 +168,8 @@ export async function trocarParticipante(
   entrada: EntradaTroca,
   sessao: Sessao,
 ): Promise<ResultadoTroca> {
-  const [nova] = await query<{ id: string; nome: string; tipo: string }>(
-    `select id, nome, tipo_cadastro as tipo from pessoas where id = @p0`,
+  const [nova] = await query<{ id: string; nome: string; tipo: string; status: string }>(
+    `select id, nome, tipo_cadastro as tipo, status from pessoas where id = @p0`,
     [entrada.pessoaId],
   );
   if (!nova) throw new ErroHttp(400, "A pessoa escolhida não existe no Cadastro de Pessoas.");
@@ -204,6 +204,15 @@ export async function trocarParticipante(
     const trocar = candidatos.filter((conexoAlvo) => conexoAlvo.pessoa_id !== nova.id);
     const jaEram = candidatos.length - trocar.length;
     if (!trocar.length) return { trocados: 0, pagosFora, jaEram, regras: 0, ids: [] as string[] };
+    // Vínculo NOVO só com pessoa ativa (1.4.31), como em `trocarParteDoConexo`:
+    // a lista da tela só traz as ativas, e a chamada direta gravava uma
+    // inativada. O conexo que já era dela fica como está (cai em `jaEram`).
+    if (nova.status !== "ATIVO") {
+      throw new ErroHttp(
+        400,
+        `Pessoa inativa não pode ser escolhida como ${NOME_DO_ALVO[alvo].toLowerCase()}.`,
+      );
+    }
 
     const ids = trocar.map((conexoAlvo) => conexoAlvo.id);
     await gravarTroca(tx, alvo, ids, nova.id, entrada.motivo, descricao, "GRADE", lote, quem);
@@ -444,7 +453,13 @@ export interface AtributosDoConexo {
   orcamentoId: string | null;
 }
 
-/** ANTES de apagar: os atributos de cada conexo que a regeração substitui. */
+/**
+ * ANTES de apagar: os atributos de cada conexo que a regeração substitui.
+ *
+ * `[dataBase]` entre colchetes (1.4.31): DATABASE é palavra reservada do T-SQL,
+ * e `as dataBase` sem eles fazia toda geração cair com "Incorrect syntax near
+ * the keyword 'dataBase'" — desde a 1.4.13, quando a consulta entrou.
+ */
 export async function atributosEmVigor(
   tx: Tx,
   produtoId: string,
@@ -459,7 +474,7 @@ export async function atributosEmVigor(
     }
   >(
     `select c.elenco_item_id, c.origem, c.reexibicao_id, c.observacoes, c.ordem,
-            c.data_base as dataBase, c.orcamento_id as orcamentoId
+            c.data_base as [dataBase], c.orcamento_id as orcamentoId
        from conexos c
       where c.produto_id = @p0 and c.origem = @p1
         and (@p2 is null or c.reexibicao_id = @p2)`,

@@ -13,7 +13,7 @@
  * pacote da tela. `npm run check:pacote` reprova se isso acontecer.
  */
 import { z } from "zod";
-import { queryOne, execute, type BulkColumn } from "@/db/client";
+import { query, queryOne, execute, withTransaction } from "@/db/client";
 import type { Conexo, ConexoAudit, OrigemConexo } from "./types";
 import type { BaseCalculoTipo } from "./types";
 import type { ConexoRow } from "./derive";
@@ -32,7 +32,18 @@ import { atribuirDecimal, COLUNAS_DECIMAL, lerDecimal, paramDecimal } from "@/li
 import { LEAN_RAW, LEAN_EXPR } from "./pagina";
 import { ErroHttp, type Sessao } from "@/lib/auth/sessao";
 import { mensagemDeConflito } from "./conflito";
-import type { Agregado, auditSchema, conexoSchema, gravacaoConexoSchema } from "./actions";
+import type { Agregado, conexoSchema, gravacaoConexoSchema } from "./actions";
+import { exigirSoCampos } from "@/lib/validacao/servidor";
+import { fraseDasFalhas, type FalhaDeCampo } from "@/lib/validacao/alterados";
+import {
+  CAMPOS_EDITAVEIS_NA_GRADE,
+  LOOKUPS_DO_CONEXO,
+  ROTULOS_CAMPOS_GRADE,
+  conferirCamposDaGrade,
+  mesclarCustomFields,
+  valorRestaurado,
+  type DefinicaoColunaUsuario,
+} from "./regras-gravacao";
 
 // ─── Mapa coluna camelCase → coluna física (snake_case) ──────────────────────
 // Fonte única para inserts/updates/upserts de conexos. Ordem usada nos INSERTs.
@@ -146,7 +157,7 @@ export const AUDIT_COLS = [
 
 export const AUDIT_SELECT_ALL = AUDIT_COLS.map(([camel, db]) => `${db} as [${camel}]`).join(", ");
 
-// Spec de tipos para o bulk copy de conexos (importação em massa).
+// As colunas DECIMAL de `conexos`: gravam por `paramDecimal`/`atribuirDecimal`.
 export const CONEXO_FLOAT_DB = new Set([
   "base_calculo",
   "media_criacao_direcao",
@@ -180,18 +191,6 @@ export const CONEXO_FLOAT_DB = new Set([
   "dc_aberto",
   "dc_pagos",
 ]);
-
-export const CONEXO_NOT_NULL_DB = new Set(["id", "produto_id", "origem", "criado_em"]);
-
-export const CONEXO_TEXT_MAX_DB = new Set(["observacoes", "motivo_complemento", "custom_fields"]);
-
-export const CONEXO_BULK_COLUMNS: BulkColumn[] = CONEXO_COLS.map(([, db]): BulkColumn => {
-  const nullable = !CONEXO_NOT_NULL_DB.has(db);
-  if (db === "criado_em") return { name: db, type: "datetimeoffset", nullable: false };
-  if (db === "bloqueado") return { name: db, type: "bit", nullable: true };
-  if (CONEXO_FLOAT_DB.has(db)) return { name: db, type: "float", nullable };
-  return { name: db, type: CONEXO_TEXT_MAX_DB.has(db) ? "nvarcharmax" : "nvarchar", nullable };
-});
 
 // ─── Tipos de linha (SELECT) ─────────────────────────────────────────────────
 // Refletem o que o driver mssql devolve: snake→camel via alias, timestamps como
@@ -498,58 +497,6 @@ export function conexoBindValue(camel: string, row: Record<string, unknown>): un
   if (CONEXO_FLOAT_DB.has(CONEXO_DB_BY_CAMEL[camel] ?? ""))
     return paramDecimal(valor, CONEXO_DB_BY_CAMEL[camel]);
   return valor ?? null;
-}
-
-// Linha no formato do bulk copy: chaveada pela coluna física (snake_case).
-export function conexoToBulkRow(row: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [camel, db] of CONEXO_COLS) out[db] = conexoBindValue(camel, row);
-  return out;
-}
-
-/**
- * Registro de auditoria para gravar, com QUEM FEZ tirado da sessão (1.1.12).
- *
- * O registro é montado no navegador (`store.ts`), e até a 1.1.11 o usuário
- * vinha de lá — ou não vinha: cópia, estorno, rateio, exclusão e o Ctrl+Z /
- * Ctrl+Y da grade gravavam sem ninguém. Agora o que o navegador manda em
- * `usuario`/`usuarioNome` é ignorado, e a migração 026 faz o banco recusar
- * registro sem usuário.
- */
-/**
- * A data do registro de auditoria (1.4.28). O navegador manda a hora em que a
- * ação aconteceu, e a ordem entre registros do mesmo lote depende dela; mas uma
- * data mais de 5 minutos longe da hora do servidor (registro "retroativo", ou
- * inválida) vira a hora do servidor.
- */
-function dataDoRegistro(enviada: string): Date {
-  const agora = Date.now();
-  const instante = new Date(enviada).getTime();
-  return Number.isFinite(instante) && Math.abs(instante - agora) <= 5 * 60_000
-    ? new Date(instante)
-    : new Date(agora);
-}
-
-export function auditToRow(
-  auditoria: z.infer<typeof auditSchema>,
-  sessao: Sessao,
-): Record<string, unknown> {
-  return {
-    id: auditoria.id,
-    produtoId: auditoria.produtoId,
-    origem: auditoria.origem,
-    quantidade: auditoria.quantidade,
-    detalhes: auditoria.detalhes ?? null,
-    criadoEm: dataDoRegistro(auditoria.criadoEm),
-    usuario: sessao.login,
-    usuarioNome: sessao.nome || sessao.login,
-    tipo: auditoria.tipo ?? null,
-    arquivoNome: auditoria.arquivoNome ?? null,
-    arquivoTamanho: auditoria.arquivoTamanho ?? null,
-    arquivoHash: auditoria.arquivoHash ?? null,
-    erros: auditoria.erros ?? null,
-    avisos: auditoria.avisos ?? null,
-  };
 }
 
 export function chunks<T>(arr: T[], size: number): T[][] {
@@ -943,6 +890,9 @@ export const ORDEM_PADRAO = "order by c.id_ordem, c.id";
 // Reserva um intervalo contíguo de ids via SEQUENCE conexos_id_seq (substitui o
 // nextConexoId baseado em array). sp_sequence_get_range aloca o range numa só ida.
 export async function reservarIds(count: number): Promise<string[]> {
+  // Nada a reservar (1.4.31): a geração de um produto sem elenco chega com 0, e
+  // `sp_sequence_get_range` recusa @range_size 0 com erro do SQL Server.
+  if (count <= 0) return [];
   const row = await queryOne<{ firstId: number | string }>(
     `declare @first sql_variant;
      exec sys.sp_sequence_get_range
@@ -986,17 +936,276 @@ export async function conexoEstaPago(situacaoPagamentoId: string | undefined): P
   return sp?.pago === 1;
 }
 
+/** Os conexos inteiros pedidos, cada um com o texto exato dos DECIMAL (`_exatos`). */
+export async function lerConexosCompletos(ids: readonly string[]): Promise<Map<string, Conexo>> {
+  const out = new Map<string, Conexo>();
+  for (const lote of chunks([...new Set(ids)], 500)) {
+    const rows = await query<ConexoSelectRow & Record<string, unknown>>(
+      `select ${CONEXO_SELECT_ALL}, ${CONEXO_SELECT_EXATOS} from conexos
+        where id in (select value from openjson(@p0))`,
+      [JSON.stringify(lote)],
+    );
+    for (const row of rows) {
+      const exatos: Record<string, string> = {};
+      for (const [camel] of CONEXO_COLS_DECIMAL) {
+        const valor = row[`_x_${camel}`];
+        if (typeof valor === "string") exatos[camel] = decimalDoBanco(valor) ?? valor;
+      }
+      out.set(row.id, { ...mapConexo(row), _exatos: exatos });
+    }
+  }
+  return out;
+}
+
+// ─── Auditoria escrita pelo SERVIDOR (1.4.31) ────────────────────────────────
+
+/** O que uma ação da grade registra na aba Auditoria. */
+export interface EntradaAuditoria {
+  produtoId: string;
+  origem: string;
+  quantidade: number;
+  detalhes: string;
+  tipo: "GERACAO" | "COMPLEMENTO" | "ATUALIZACAO";
+}
+
+/**
+ * Grava um registro na Auditoria a partir do que o SERVIDOR acabou de fazer.
+ *
+ * Até a 1.4.30 o registro era montado no navegador e enviado por um server
+ * function aberto (`upsertConexoAudit`): quem chamasse direto escrevia na
+ * Auditoria o texto que quisesse, e quem copiasse/estornasse pela API sem a
+ * tela não deixava rastro. Agora cada ação (cópia, estorno, rateio, exclusão,
+ * Ctrl+Z/Ctrl+Y de linhas, geração) registra a si mesma, com os ids que de
+ * fato gravou. Quem fez continua vindo da sessão.
+ */
+export async function registrarAuditoria(
+  sessao: Sessao,
+  entrada: EntradaAuditoria,
+  exec: Exec = execute,
+): Promise<ConexoAudit> {
+  const id = `au-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const criadoEm = new Date();
+  const usuarioNome = sessao.nome || sessao.login;
+  await insertAuditIgnore(
+    [
+      {
+        id,
+        produtoId: entrada.produtoId,
+        origem: entrada.origem,
+        quantidade: entrada.quantidade,
+        detalhes: entrada.detalhes,
+        criadoEm,
+        usuario: sessao.login,
+        usuarioNome,
+        tipo: entrada.tipo,
+      },
+    ],
+    exec,
+  );
+  return {
+    id,
+    produtoId: entrada.produtoId,
+    origem: entrada.origem as OrigemConexo,
+    quantidade: entrada.quantidade,
+    detalhes: entrada.detalhes,
+    criadoEm: criadoEm.toISOString(),
+    usuario: sessao.login,
+    usuarioNome,
+    tipo: entrada.tipo,
+  };
+}
+
+/** Obra e origem do primeiro conexo da lista que ainda existe — para a Auditoria. */
+export async function obraDosConexos(
+  ids: readonly string[],
+): Promise<{ produtoId: string; origem: string } | null> {
+  if (!ids.length) return null;
+  return queryOne<{ produtoId: string; origem: string }>(
+    `select top (1) produto_id as produtoId, origem from conexos
+      where id in (select value from openjson(@p0)) order by len(id), id`,
+    [JSON.stringify(ids.slice(0, 1000))],
+  );
+}
+
+// ─── Edição de célula: lista branca e valores (1.4.31) ───────────────────────
+
+type ItemGravacao = z.infer<typeof gravacaoConexoSchema>;
+
+/** As colunas de usuário definidas, pelo nome técnico. */
+export async function definicoesDeColunasUsuario(): Promise<Map<string, DefinicaoColunaUsuario>> {
+  const linhas = await query<{
+    nome_tecnico: string;
+    tipo: string;
+    tamanho_max: number | null;
+    opcoes: string | null;
+  }>(`select nome_tecnico, tipo, tamanho_max, opcoes from conexos_colunas_usuario`);
+  const out = new Map<string, DefinicaoColunaUsuario>();
+  for (const linha of linhas) {
+    let opcoes: string[] | null = null;
+    try {
+      opcoes = linha.opcoes ? (JSON.parse(linha.opcoes) as string[]) : null;
+    } catch {
+      opcoes = null;
+    }
+    out.set(linha.nome_tecnico, { tipo: linha.tipo, tamanhoMax: linha.tamanho_max, opcoes });
+  }
+  return out;
+}
+
+/** As colunas de usuário que o Ctrl+Z declarou restaurar (`antes.customFields`). */
+function cfDeclarado(
+  antes: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  const cf = antes?.customFields;
+  return cf && typeof cf === "object" ? (cf as Record<string, unknown>) : undefined;
+}
+
+/** Até quantas falhas a recusa enumera (um lote pode ter milhares). */
+const FALHAS_NA_RECUSA = 5;
+
+/**
+ * Confere TODOS os itens de uma gravação da grade antes de gravar qualquer um
+ * (1.4.31) e recusa 400 o pedido inteiro se algum estiver fora da regra.
+ *
+ * Tudo ou nada de propósito: até a 1.4.30 um erro no meio do lote deixava as
+ * linhas de antes gravadas e as de depois não, sem recálculo. A tela confere o
+ * valor de cada célula antes de mandar (`converterColado`), então um lote
+ * legítimo não cai aqui; quem cai é a chamada direta, ou um cadastro que foi
+ * inativado enquanto a pessoa colava.
+ *
+ * Como no resto da 1.4.31, só o que MUDA é conferido: um conexo antigo com um
+ * valor fora da regra (ou ligado a um cadastro inativo) continua editável nos
+ * outros campos.
+ *
+ * O Ctrl+Z manda junto, em `antes`, o valor que a edição tinha sobrescrito: o
+ * campo que volta a ESSE valor não passa pela regra de cadastro ativo nem pela
+ * regra de valor que um legado pode não cumprir — mas passa pelo piso de tipo,
+ * formato e tamanho, e o cadastro e a coluna de usuário precisam existir (ver
+ * `valorRestaurado`, que documenta o que sobra para chamadas diretas).
+ */
+export async function validarGravacoesDaGrade(itens: readonly ItemGravacao[]): Promise<void> {
+  for (const item of itens) {
+    exigirSoCampos(item.patch, CAMPOS_EDITAVEIS_NA_GRADE, `Conexo ${item.id}`);
+  }
+  const usados = new Set<string>(itens.flatMap((item) => Object.keys(item.patch)));
+  const colunas = [...usados]
+    .map((camel) => [camel, CONEXO_DB_BY_CAMEL[camel]] as const)
+    .filter(([, db]) => !!db);
+  if (!colunas.length) return;
+
+  // O valor GRAVADO de cada campo pedido — é contra ele que se decide o que muda.
+  const antes = new Map<string, Record<string, unknown>>();
+  for (const lote of chunks([...new Set(itens.map((item) => item.id))], 1000)) {
+    const rows = await query<Record<string, unknown> & { id: string }>(
+      `select id, ${colunas.map(([camel, db]) => `${db} as [${camel}]`).join(", ")}
+         from conexos where id in (select value from openjson(@p0))`,
+      [JSON.stringify(lote)],
+    );
+    for (const row of rows) antes.set(row.id, row);
+  }
+
+  const definicoes = usados.has("customFields") ? await definicoesDeColunasUsuario() : new Map();
+  const falhas: { id: string; falha: FalhaDeCampo }[] = [];
+  // Vínculos NOVOS a conferir no cadastro: tabela → ids.
+  const novosVinculos = new Map<string, { tabela: string; rotulo: string; ids: Set<string> }>();
+  const vinculosDoItem: { id: string; campo: string; valor: string; restaurado: boolean }[] = [];
+
+  for (const item of itens) {
+    const gravado = antes.get(item.id);
+    // Conexo que não existe: a gravação logo adiante devolve o 409 de sempre.
+    if (!gravado) continue;
+    const { customFields, ...resto } = item.patch as Record<string, unknown>;
+    const declarado = item.antes as Record<string, unknown> | undefined;
+    const restaurado = (campo: string) => valorRestaurado(declarado, campo, resto[campo]);
+    const resultado = conferirCamposDaGrade(gravado, resto, declarado);
+    for (const falha of resultado.falhas) falhas.push({ id: item.id, falha });
+    for (const campo of resultado.alterados) {
+      const lookup = (LOOKUPS_DO_CONEXO as Record<string, { tabela: string; rotulo: string }>)[
+        campo
+      ];
+      const valor = resto[campo];
+      if (!lookup || typeof valor !== "string" || valor === "") continue;
+      const grupo = novosVinculos.get(lookup.tabela) ?? { ...lookup, ids: new Set<string>() };
+      grupo.ids.add(valor);
+      novosVinculos.set(lookup.tabela, grupo);
+      vinculosDoItem.push({ id: item.id, campo, valor, restaurado: restaurado(campo) });
+    }
+    if (customFields !== undefined) {
+      const gravadoCf =
+        typeof gravado.customFields === "string"
+          ? parseCustomFields(gravado.customFields)
+          : undefined;
+      const mescla = mesclarCustomFields(
+        gravadoCf ?? null,
+        customFields as Record<string, unknown> | null,
+        definicoes,
+        cfDeclarado(declarado),
+      );
+      for (const falha of mescla.falhas) falhas.push({ id: item.id, falha });
+    }
+  }
+
+  // Um SELECT por cadastro, não um por célula: um lote de 20 mil linhas que
+  // cola a mesma Situação confere um id só.
+  const situacao = new Map<string, string>(); // `${tabela}:${id}` → status
+  for (const grupo of novosVinculos.values()) {
+    for (const lote of chunks([...grupo.ids], 1000)) {
+      const rows = await query<{ id: string; status: string }>(
+        `select id, status from ${grupo.tabela} where id in (select value from openjson(@p0))`,
+        [JSON.stringify(lote)],
+      );
+      for (const row of rows) situacao.set(`${grupo.tabela}:${row.id}`, row.status);
+    }
+  }
+  for (const vinculo of vinculosDoItem) {
+    const lookup = (LOOKUPS_DO_CONEXO as Record<string, { tabela: string; rotulo: string }>)[
+      vinculo.campo
+    ];
+    const status = situacao.get(`${lookup.tabela}:${vinculo.valor}`);
+    if (status === undefined) {
+      falhas.push({
+        id: vinculo.id,
+        falha: { campo: vinculo.campo, mensagem: "registro não encontrado." },
+      });
+    } else if (status !== "ATIVO" && !vinculo.restaurado) {
+      falhas.push({
+        id: vinculo.id,
+        falha: { campo: vinculo.campo, mensagem: "registro inativo não pode ser escolhido." },
+      });
+    }
+  }
+
+  if (falhas.length) {
+    const rotulos = ROTULOS_CAMPOS_GRADE as Record<string, string>;
+    const frases = falhas
+      .slice(0, FALHAS_NA_RECUSA)
+      .map(({ id, falha }) => `Conexo ${id} — ${fraseDasFalhas([falha], rotulos)}`);
+    const resto = falhas.length - FALHAS_NA_RECUSA;
+    throw new ErroHttp(
+      400,
+      `Dados inválidos. Nada foi gravado. ${frases.join("; ")}` +
+        (resto > 0 ? `; e mais ${resto.toLocaleString("pt-BR")}.` : "."),
+    );
+  }
+}
+
 /**
  * O UPDATE condicional de UM conexo, com a trava de presença e a versão. Vive
  * fora do server function porque a gravação em LOTE (colar, desfazer) faz o
  * mesmo por linha e recalcula as `calc_*` uma vez só no fim — `recalcular`
  * desligado devolve `versao: null`, e quem chamou relê as versões depois.
+ *
+ * ⚠️ Quem chama confere os valores antes (`validarGravacoesDaGrade`). Aqui fica
+ * só a lista branca, de novo, como guarda: nada fora dela vira SET.
  */
 export async function gravarCamposConexo(
   userId: string,
-  data: z.infer<typeof gravacaoConexoSchema>,
+  data: ItemGravacao,
   recalcular = true,
+  /** As definições das colunas de usuário, lidas uma vez para o lote inteiro. */
+  definicoes?: ReadonlyMap<string, DefinicaoColunaUsuario>,
 ): Promise<{ versao: string | null }> {
+  exigirSoCampos(data.patch, CAMPOS_EDITAVEIS_NA_GRADE, `Conexo ${data.id}`);
   /**
    * A trava de presença, conferida no SERVIDOR.
    *
@@ -1023,60 +1232,105 @@ export async function gravarCamposConexo(
   }
   const bag = new ParamBag();
   const sets: string[] = [];
+  let pedidoCf: Record<string, unknown> | null | undefined;
   for (const [chave, valor] of Object.entries(data.patch)) {
     if (chave === "id" || valor === undefined) continue;
     const db = CONEXO_DB_BY_CAMEL[chave];
     if (!db) continue;
+    if (chave === "customFields") {
+      pedidoCf = valor as Record<string, unknown> | null;
+      continue;
+    }
     if (CONEXO_FLOAT_DB.has(db)) {
       sets.push(atribuirDecimal(db, bag.add(paramDecimal(valor, db)), valor));
       continue;
     }
-    const val = chave === "customFields" ? (valor == null ? null : JSON.stringify(valor)) : valor;
-    sets.push(`${db} = ${bag.add(val)}`);
-  }
-  if (!sets.length) return { versao: data.versao ?? null };
-
-  // A coluna não tem trigger (migração 014 explica por quê): quem grava é
-  // quem a atualiza. Vai no mesmo UPDATE para não abrir uma janela entre a
-  // gravação e a nova versão.
-  sets.push(`atualizado_em = sysdatetimeoffset()`);
-
-  const pId = bag.add(data.id);
-  let where = `id = ${pId}`;
-  if (data.versao !== undefined) {
-    // Comparar DATETIMEOFFSET com o texto ISO que voltou do cliente. O
-    // `convert` com estilo 127 é o que lê o ISO 8601 com fuso sem depender do
-    // idioma da sessão do SQL Server — sem ele, um servidor em português
-    // recusaria a string e o UPDATE nunca casaria.
-    where += ` and atualizado_em = convert(datetimeoffset(3), ${bag.add(data.versao)}, 127)`;
+    sets.push(`${db} = ${bag.add(valor)}`);
   }
 
-  const afetadas = await execute(
-    `update conexos set ${sets.join(", ")} where ${where}`,
-    bag.params,
-  );
+  type Executor = Pick<Parameters<Parameters<typeof withTransaction>[0]>[0], "query" | "execute">;
+  const gravar = async (tx: Executor) => {
+    // Colunas de usuário (1.4.31): MESCLA no JSON gravado, lido com trava na
+    // mesma transação do UPDATE — até a 1.4.30 o JSON do pedido substituía o
+    // gravado inteiro, e uma aba com o JSON velho apagava o que outra pessoa
+    // tinha posto em outra coluna.
+    if (pedidoCf !== undefined) {
+      const [linha] = await tx.query<{ cf: string | null }>(
+        `select custom_fields as cf from conexos with (updlock, rowlock) where id = @p0`,
+        [data.id],
+      );
+      if (linha) {
+        const mescla = mesclarCustomFields(
+          parseCustomFields(linha.cf) ?? null,
+          pedidoCf,
+          definicoes ?? (await definicoesDeColunasUsuario()),
+          cfDeclarado(data.antes as Record<string, unknown> | undefined),
+        );
+        if (mescla.falhas.length) {
+          throw new ErroHttp(
+            400,
+            `Dados inválidos. ${fraseDasFalhas(mescla.falhas, ROTULOS_CAMPOS_GRADE)}`,
+          );
+        }
+        if (mescla.mudou) sets.push(`custom_fields = ${bag.add(JSON.stringify(mescla.resultado))}`);
+      }
+    }
+    if (!sets.length) return false;
 
-  if (afetadas === 0) {
-    // Nenhuma linha casou. Ou a versão envelheceu (alguém gravou antes), ou
-    // o conexo sumiu — a mensagem é diferente em cada caso, e vale distinguir.
-    //
-    // 409 e não 500: o `src/start.ts` repassa erro que tem `statusCode` em
-    // vez de trocá-lo pela página de erro genérica, então a frase chega à
-    // tela. É a mesma mecânica que `colunas-usuario-actions` já usa.
-    const ainda = await queryOne<{ v: string }>(
-      `select convert(varchar(33), atualizado_em, 127) as v from conexos where id = @p0`,
-      [data.id],
+    // A coluna não tem trigger (migração 014 explica por quê): quem grava é
+    // quem a atualiza. Vai no mesmo UPDATE para não abrir uma janela entre a
+    // gravação e a nova versão.
+    sets.push(`atualizado_em = sysdatetimeoffset()`);
+
+    const pId = bag.add(data.id);
+    let where = `id = ${pId}`;
+    if (data.versao !== undefined) {
+      // Comparar DATETIMEOFFSET com o texto ISO que voltou do cliente. O
+      // `convert` com estilo 127 é o que lê o ISO 8601 com fuso sem depender do
+      // idioma da sessão do SQL Server — sem ele, um servidor em português
+      // recusaria a string e o UPDATE nunca casaria.
+      where += ` and atualizado_em = convert(datetimeoffset(3), ${bag.add(data.versao)}, 127)`;
+    }
+
+    const afetadas = await tx.execute(
+      `update conexos set ${sets.join(", ")} where ${where}`,
+      bag.params,
     );
-    throw new ErroHttp(
-      409,
-      mensagemDeConflito(
-        ainda
-          ? "Outra pessoa alterou este conexo enquanto você editava. Nada foi gravado."
-          : "Este conexo não existe mais.",
-      ),
-    );
-  }
 
+    if (afetadas === 0) {
+      // Nenhuma linha casou. Ou a versão envelheceu (alguém gravou antes), ou
+      // o conexo sumiu — a mensagem é diferente em cada caso, e vale distinguir.
+      //
+      // 409 e não 500: o `src/start.ts` repassa erro que tem `statusCode` em
+      // vez de trocá-lo pela página de erro genérica, então a frase chega à
+      // tela. É a mesma mecânica que `colunas-usuario-actions` já usa.
+      const [ainda] = await tx.query<{ v: string }>(
+        `select convert(varchar(33), atualizado_em, 127) as v from conexos where id = @p0`,
+        [data.id],
+      );
+      throw new ErroHttp(
+        409,
+        mensagemDeConflito(
+          ainda
+            ? "Outra pessoa alterou este conexo enquanto você editava. Nada foi gravado."
+            : "Este conexo não existe mais.",
+        ),
+      );
+    }
+    return true;
+  };
+
+  // Transação só quando há colunas de usuário (1.4.31): é o único caso com
+  // leitura-e-escrita (o JSON gravado, travado, e a mescla). Sem elas, o UPDATE
+  // condicional é um comando só — atômico por si —, e o BEGIN/COMMIT custava
+  // duas idas ao banco a mais por linha: num Ctrl+Z de 20 mil linhas, 40 mil
+  // idas dentro dos 120 s da requisição. A releitura da versão no conflito,
+  // fora de transação, só escolhe a frase.
+  const escreveu = await (pedidoCf !== undefined
+    ? withTransaction(gravar)
+    : gravar({ query, execute }));
+  // Nada a gravar (o pedido repetia o que já estava): a versão não muda.
+  if (!escreveu) return { versao: data.versao ?? null };
   // As colunas `calc_*` são materializadas: sem isto a grade mostraria o
   // valor de antes da edição. Uma linha só — sai em milissegundos.
   if (!recalcular) return { versao: null };

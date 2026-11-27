@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import type { AccessProfile } from "./types";
 import type { Permissao } from "@/lib/auth/permission-types";
-import { exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
+import { exigirPermissao } from "@/lib/auth/sessao";
 import { avisar } from "@/lib/aviso";
 import {
   comHistorico,
@@ -11,6 +11,14 @@ import {
   type OpcoesHistorico,
 } from "@/lib/historico/registrar";
 import type { Sessao } from "@/lib/auth/sessao";
+import { recusar, validar } from "./entrada";
+import {
+  LIMITES_TEXTO,
+  conferirConcessaoDePerfil,
+  conferirMudancaDePerfil,
+  conferirPermissoes,
+  permissoesDaoAdmin,
+} from "./regras-administracao";
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
 
@@ -77,16 +85,65 @@ export const listProfiles = createServerFn({ method: "GET" }).handler(
   },
 );
 
+/**
+ * Nome, descrição e permissões (1.4.31). A tela já não deixava nome vazio; o
+ * servidor aceitava espaço em branco, texto de qualquer tamanho e qualquer
+ * chave de permissão — uma chave inventada não abria nada, mas ficava gravada
+ * e aparecia no histórico como se fosse permissão de verdade.
+ */
 const profileSchema = z.object({
-  name: z.string().min(1),
-  description: z.string().default(""),
-  permissions: z.array(z.string()),
+  name: z
+    .string()
+    .trim()
+    .min(1, "Informe o nome do perfil.")
+    .max(LIMITES_TEXTO.nomePerfil, `No máximo ${LIMITES_TEXTO.nomePerfil} caracteres.`),
+  description: z
+    .string()
+    .trim()
+    .max(LIMITES_TEXTO.descricaoPerfil, `No máximo ${LIMITES_TEXTO.descricaoPerfil} caracteres.`)
+    .default(""),
+  // O teto é folgado (hoje existem ~60 permissões): só barra lista absurda.
+  permissions: z.array(z.string().max(100)).max(500),
 });
 
+const ROTULOS_PERFIL = { name: "Nome", description: "Descrição", permissions: "Permissões" };
+
+/** Só permissões que o sistema conhece, sem repetição. Recusa 400 a desconhecida. */
+async function permissoesValidas(recebidas: string[]): Promise<Permissao[]> {
+  const { TODAS_PERMISSOES } = await import("@/lib/auth/permissions");
+  const { permissoes, desconhecidas } = conferirPermissoes(recebidas, TODAS_PERMISSOES);
+  if (desconhecidas.length)
+    recusar(
+      400,
+      `Dados inválidos. Permissões: permissão desconhecida: ${desconhecidas.slice(0, 5).join(", ")}.`,
+    );
+  return permissoes as Permissao[];
+}
+
+/**
+ * Perfil de sistema é intocável (decisão de 26/11/2026). A tela já o abria só
+ * para leitura; agora o servidor recusa a alteração e a exclusão vindas de
+ * qualquer lugar. É o perfil com todas as permissões da base nova, e a conta
+ * `admin` (a de emergência do SSO) depende dele.
+ */
+const RECUSA_PERFIL_SISTEMA = "Perfis de sistema não podem ser alterados nem excluídos.";
+
 export const createProfileAction = createServerFn({ method: "POST" })
-  .validator(profileSchema)
+  .validator(validar(profileSchema, ROTULOS_PERFIL))
   .handler(async ({ data }): Promise<AccessProfile> => {
     const sessao = await exigirPermissao("administracao.acessar");
+    const permissoes = await permissoesValidas(data.permissions);
+    // Só concede o que tem (1.4.31): sem isto, quem só tinha `acessar` criava
+    // um perfil com todas as permissões e se colocava nele. As permissões do
+    // autor saem do banco a cada requisição (`sessaoAtual`).
+    const recusa = conferirConcessaoDePerfil({
+      autor: sessao.permissoes,
+      perfilAutor: "",
+      perfilId: null,
+      atuais: [],
+      novas: permissoes,
+    });
+    if (recusa) recusar(403, recusa);
     const { nanoid } = await import("nanoid");
     const now = new Date();
     const id = nanoid();
@@ -94,14 +151,14 @@ export const createProfileAction = createServerFn({ method: "POST" })
       executor.execute(
         `INSERT INTO access_profiles (id, name, description, permissions, is_system, created_at, updated_at)
          VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6)`,
-        [id, data.name, data.description, JSON.stringify(data.permissions), false, now, now],
+        [id, data.name, data.description, JSON.stringify(permissoes), false, now, now],
       ),
     );
     return {
       id,
       name: data.name,
       description: data.description,
-      permissions: data.permissions as Permissao[],
+      permissions: permissoes,
       isSystem: false,
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
@@ -109,19 +166,54 @@ export const createProfileAction = createServerFn({ method: "POST" })
   });
 
 export const updateProfileAction = createServerFn({ method: "POST" })
-  .validator(z.object({ id: z.string(), ...profileSchema.shape }))
+  .validator(
+    validar(z.object({ id: z.string().min(1).max(150), ...profileSchema.shape }), ROTULOS_PERFIL),
+  )
   .handler(async ({ data }): Promise<AccessProfile> => {
     const sessao = await exigirPermissao("administracao.acessar");
     const { query } = await import("@/db/client");
+    const { lerEstadoAdministracao } = await import("./guarda-admin");
+    const permissoes = await permissoesValidas(data.permissions);
     const now = new Date();
-    await comHistorico(historicoPerfil(sessao, data.id), (executor) =>
-      executor.execute(
+    await comHistorico(historicoPerfil(sessao, data.id), async (executor) => {
+      // Lido na transação, com as linhas travadas: ver `guarda-admin.ts`.
+      const estado = await lerEstadoAdministracao(executor);
+      const atual = estado.perfis.get(data.id);
+      if (!atual) recusar(404, "Perfil não encontrado.");
+      if (atual.sistema) recusar(403, RECUSA_PERFIL_SISTEMA);
+      const perfilAutor =
+        estado.usuarios.find((usuario) => usuario.id === sessao.userId)?.perfilId ?? "";
+      // Só concede o que tem, e o próprio perfil não ganha permissão (1.4.31):
+      // era assim que quem só tinha `acessar` virava administrador completo.
+      // Conta só o que ENTRA; tirar continua livre, com as guardas abaixo.
+      const recusaConcessao = conferirConcessaoDePerfil({
+        autor: sessao.permissoes,
+        perfilAutor,
+        perfilId: data.id,
+        atuais: atual.permissoes,
+        novas: permissoes,
+        // Perfil em uso com permissões que o autor não tem: editá-lo seria
+        // gerir um usuário mais poderoso (revisão da 1.4.31).
+        emUso: estado.usuarios.some((usuario) => usuario.perfilId === data.id),
+      });
+      if (recusaConcessao) recusar(403, recusaConcessao);
+      // Tirar `administracao.acessar` do perfil: nem do próprio perfil, nem do
+      // perfil do último administrador ativo (1.4.31).
+      const recusa = conferirMudancaDePerfil({
+        usuarios: estado.usuarios,
+        perfilEhAdmin: estado.perfilEhAdmin,
+        perfilAutor,
+        perfilId: data.id,
+        novoEhAdmin: permissoesDaoAdmin(permissoes),
+      });
+      if (recusa) recusar(409, recusa);
+      await executor.execute(
         `UPDATE access_profiles
             SET name = @p1, description = @p2, permissions = @p3, updated_at = @p4
           WHERE id = @p0`,
-        [data.id, data.name, data.description, JSON.stringify(data.permissions), now],
-      ),
-    );
+        [data.id, data.name, data.description, JSON.stringify(permissoes), now],
+      );
+    });
     const rows = await query<ProfileRow>(
       `SELECT id, name, description, permissions,
               is_system AS isSystem,
@@ -148,20 +240,29 @@ export const updateProfileAction = createServerFn({ method: "POST" })
   });
 
 export const deleteProfileAction = createServerFn({ method: "POST" })
-  .validator(z.object({ id: z.string() }))
+  .validator(validar(z.object({ id: z.string().min(1).max(150) })))
   .handler(async ({ data }) => {
     const sessao = await exigirPermissao("administracao.acessar");
     const { queryOne } = await import("@/db/client");
+    const perfil = await queryOne<{ isSystem: boolean }>(
+      `SELECT is_system AS isSystem FROM access_profiles WHERE id = @p0`,
+      [data.id],
+    );
+    if (!perfil) recusar(404, "Perfil não encontrado.");
+    if (perfil.isSystem) recusar(403, RECUSA_PERFIL_SISTEMA);
     // Bloqueia a exclusão de um perfil em uso (a FK do banco rejeitaria de
     // qualquer forma; aqui devolvemos uma mensagem clara antes de tentar).
+    // Perfil sem usuário não conta para a guarda do último administrador:
+    // excluí-lo não tira o acesso de ninguém.
     const inUse = await queryOne<{ n: number }>(
       `SELECT COUNT(*) AS n FROM managed_users WHERE profile_id = @p0`,
       [data.id],
     );
     if ((inUse?.n ?? 0) > 0) {
-      throw new ErroHttp(
+      recusar(
         409,
-        `Não é possível excluir: há ${inUse!.n} usuário(s) usando este perfil.`,
+        `Não é possível excluir: há ${inUse!.n} usuário(s) usando este perfil. ` +
+          "Troque o perfil deles antes (inclusive dos inativos).",
       );
     }
     await comHistorico(historicoPerfil(sessao, data.id), (executor) =>

@@ -173,10 +173,16 @@ const LIMITE_CORPO_BYTES = 200 * 1024 * 1024;
  * Limites menores para o resto (1.4.28). O corpo é lido para a memória ANTES
  * de a aplicação conferir a sessão, e com 200 MB para qualquer rota algumas
  * dezenas de envios anônimos em paralelo esgotavam a memória do servidor.
- *   - sem cookie de sessão: 1 MB (o login, o retorno do SSO);
- *   - com cookie, fora do envio de planilha: 64 MB (cadastros em lote, edição
+ *   - sem sessão válida: 1 MB (o login, o retorno do SSO);
+ *   - com sessão, fora do envio de planilha: 64 MB (cadastros em lote, edição
  *     em lote da grade — os maiores corpos medidos ficam em poucos MB).
- * Os 200 MB só valem para as duas rotas de envio de planilha, com cookie.
+ * Os 200 MB só valem para as duas rotas de envio de planilha, com sessão.
+ *
+ * "Com sessão" é sessão VÁLIDA no banco (1.4.31), conferida antes de ler o
+ * corpo (`server.sessaoValida`, em src/server.ts). Até a 1.4.30 bastava o
+ * cookie existir: `sg_sessao=x` liberava os 200 MB para qualquer anônimo
+ * (teste de invasão de 27/11/2026). A consulta só é feita quando o corpo pode
+ * passar de 1 MB; sem banco, fica o limite de 1 MB.
  */
 const LIMITE_CORPO_ANONIMO = 1024 * 1024;
 const LIMITE_CORPO_COMUM = 64 * 1024 * 1024;
@@ -318,18 +324,34 @@ const servidorHttp = http
     // faria o navegador mostrar "falha de rede" em vez desta mensagem, porque
     // ele só lê a resposta depois de terminar de enviar. Quem continuar
     // enviando por mais de 30 s é cortado.
-    const comSessao = COOKIE_SESSAO_RE.test(req.headers.cookie ?? "");
+    const temCorpo = req.method !== "GET" && req.method !== "HEAD";
+    const declarado = Number(req.headers["content-length"]);
+    // Sem content-length (envio em pedaços) o tamanho só se sabe lendo: confere.
+    const podePassarDoPequeno =
+      temCorpo && !(Number.isFinite(declarado) && declarado <= LIMITE_CORPO_ANONIMO);
+    const temCookie = COOKIE_SESSAO_RE.test(req.headers.cookie ?? "");
+    const comSessao =
+      podePassarDoPequeno &&
+      temCookie &&
+      typeof server.sessaoValida === "function" &&
+      (await server.sessaoValida(req.headers.cookie).catch(() => false));
     const limiteCorpo = !comSessao
       ? LIMITE_CORPO_ANONIMO
       : ROTAS_DE_ENVIO.has(urlPath)
         ? LIMITE_CORPO_BYTES
         : LIMITE_CORPO_COMUM;
     const recusarCorpo = () => {
-      res.statusCode = 413;
+      // Cookie de uma sessão que não vale mais (vencida, encerrada): quem
+      // enviava uma planilha com a sessão expirada lê o motivo de verdade, e
+      // não "passa de 1 MB" (1.4.31).
+      const sessaoVencida = temCookie && !comSessao;
+      res.statusCode = sessaoVencida ? 401 : 413;
       res.setHeader("Content-Type", "text/plain; charset=utf-8");
       res.setHeader("Connection", "close");
       res.end(
-        `O envio passa de ${Math.round(limiteCorpo / 1024 / 1024)} MB, o maior que o sistema recebe aqui.`,
+        sessaoVencida
+          ? "Sessão expirada ou inexistente. Entre novamente."
+          : `O envio passa de ${Math.round(limiteCorpo / 1024 / 1024)} MB, o maior que o sistema recebe aqui.`,
       );
       req.resume();
       setTimeout(() => req.destroy(), 30_000).unref();

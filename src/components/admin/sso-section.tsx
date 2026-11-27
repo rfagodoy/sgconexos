@@ -82,7 +82,14 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
     setSalvando(true);
     try {
       const { saveSsoConfig } = await import("@/lib/admin/sso-actions");
-      await saveSsoConfig({ data: cfg });
+      // Linha de mapeamento sem grupo é linha não preenchida: sai antes de
+      // gravar, porque o servidor recusa grupo vazio (1.4.31).
+      await saveSsoConfig({
+        data: {
+          ...cfg,
+          mapeamentos: cfg.mapeamentos.filter((mapeamento) => mapeamento.grupo.trim()),
+        },
+      });
       toast.success(
         cfg.habilitado
           ? "Login pela empresa ligado."
@@ -101,7 +108,14 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
     setTeste(null);
     try {
       const { testarSso } = await import("@/lib/admin/sso-actions");
-      setTeste(await testarSso({ data: cfg }));
+      setTeste(
+        await testarSso({
+          data: {
+            ...cfg,
+            mapeamentos: cfg.mapeamentos.filter((mapeamento) => mapeamento.grupo.trim()),
+          },
+        }),
+      );
     } catch (erro) {
       setTeste({
         ok: false,

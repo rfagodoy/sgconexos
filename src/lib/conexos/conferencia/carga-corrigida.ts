@@ -33,6 +33,7 @@ import { Transform, type TransformCallback } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
 import JSZip from "jszip";
+import { lerTextoComTeto } from "../zip-teto";
 import { execute, getPool, query, queryOne, sql } from "@/db/client";
 import { mensagemDoErro } from "@/db/erros-banco";
 import type { CalculadosInput } from "../calculados";
@@ -936,7 +937,7 @@ async function gravarCargaCorrigida(
 }> {
   const zip = await JSZip.loadAsync(original);
   const ler = async (caminho: string) =>
-    zip.file(caminho) ? await zip.file(caminho)!.async("string") : null;
+    zip.file(caminho) ? await lerTextoComTeto(zip.file(caminho)!) : null;
   const workbook = (await ler("xl/workbook.xml")) ?? "";
   const wbRels = (await ler("xl/_rels/workbook.xml.rels")) ?? "";
   const { caminho: aba } = primeiraAba(workbook, wbRels);
@@ -1196,7 +1197,7 @@ async function acrescentarAbas(
 ): Promise<void> {
   const zip = await JSZip.loadAsync(await readFile(origem));
   const ler = async (caminho: string) =>
-    zip.file(caminho) ? await zip.file(caminho)!.async("string") : "";
+    zip.file(caminho) ? await lerTextoComTeto(zip.file(caminho)!) : "";
   const estilos = new EstilosCorrecao(await ler("xl/styles.xml"));
   const fixos = estilos.fixos;
 

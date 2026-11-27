@@ -1,12 +1,11 @@
 import { toast } from "@/lib/toast";
-import { lerRecusaSomenteConsulta } from "@/lib/auth/somente-consulta-regra";
-import type { Produto, LicenciamentoItem, ReexibicaoItem } from "./types";
+import { fraseDaRecusa } from "@/lib/contratos/recusa";
+import type { Produto, ReexibicaoItem } from "./types";
 import {
   getProdutoById,
   upsertProduto,
   deleteProdutoById,
   updateProdutoFields,
-  updateLicenciamentoFields,
   updateReexibicaoFields,
 } from "./actions";
 import { criarCacheRegistros } from "@/lib/cadastros/cache-registros";
@@ -46,7 +45,15 @@ export function getProduto(id: string): Produto | undefined {
   return cache.obter(id);
 }
 
-export function createProduto(input: Omit<Produto, "id" | "criadoEm" | "atualizadoEm">): Produto {
+/**
+ * Inclui e devolve o produto SÓ DEPOIS de o servidor aceitar (1.4.31) — `null`
+ * se recusou, já com a frase da recusa na tela. Até a 1.4.30 a tela dizia
+ * "Produto salvo." e abria o produto antes da resposta; com o servidor
+ * aplicando as regras do formulário a recusa ficou comum e chegava depois.
+ */
+export async function createProduto(
+  input: Omit<Produto, "id" | "criadoEm" | "atualizadoEm">,
+): Promise<Produto | null> {
   const now = new Date().toISOString();
   const produto: Produto = {
     ...input,
@@ -55,17 +62,45 @@ export function createProduto(input: Omit<Produto, "id" | "criadoEm" | "atualiza
     atualizadoEm: now,
   };
   cache.gravarLocal(produto);
-  upsertProduto({ data: produto })
-    .catch((err) => {
-      console.error("[produtos] falha ao salvar no banco:", err);
-      toast.error(
-        lerRecusaSomenteConsulta(err) ??
-          "Falha ao salvar o produto no banco de dados. Verifique se todos os campos obrigatórios do elenco estão preenchidos.",
-      );
-      cache.removerLocal(produto.id);
-    })
-    .finally(cache.listaMudou);
-  return produto;
+  try {
+    await upsertProduto({ data: produto });
+    return produto;
+  } catch (err) {
+    console.error("[produtos] falha ao salvar no banco:", err);
+    toast.error(fraseDaRecusa(err) ?? "Falha ao salvar o produto no banco de dados.");
+    cache.removerLocal(produto.id);
+    return null;
+  } finally {
+    cache.listaMudou();
+  }
+}
+
+/**
+ * Como `updateProduto`, mas espera o servidor e devolve se ele aceitou
+ * (1.4.31): o formulário só diz "Produto salvo." depois da resposta.
+ */
+export async function salvarProduto(id: string, patch: Partial<Produto>): Promise<boolean> {
+  const original = cache.obter(id);
+  if (!original) {
+    console.error(`[produtos] ${id} não está carregado; alteração não enviada`);
+    toast.error("Não foi possível salvar: recarregue a página e tente de novo.");
+    return false;
+  }
+  const updated: Produto = { ...original, ...patch, id, atualizadoEm: new Date().toISOString() };
+  cache.gravarLocal(updated);
+  try {
+    await upsertProduto({ data: updated });
+    return true;
+  } catch (erro) {
+    console.error(`[produtos] falha ao gravar ${id}`, erro);
+    cache.gravarLocal(original);
+    toast.error(
+      fraseDaRecusa(erro) ?? "Não foi possível salvar o produto. A alteração foi revertida.",
+    );
+    return false;
+  } finally {
+    cache.listaMudou();
+  }
 }
 
 export function updateProduto(id: string, patch: Partial<Produto>): Produto | undefined {
@@ -84,8 +119,7 @@ export function updateProduto(id: string, patch: Partial<Produto>): Produto | un
       console.error(`[produtos] falha ao gravar ${id}`, erro);
       cache.gravarLocal(original);
       toast.error(
-        lerRecusaSomenteConsulta(erro) ??
-          "Não foi possível salvar o produto. A alteração foi revertida.",
+        fraseDaRecusa(erro) ?? "Não foi possível salvar o produto. A alteração foi revertida.",
       );
     })
     .finally(cache.listaMudou);
@@ -104,32 +138,11 @@ export function patchProdutoFields(id: string, patch: Partial<Produto>): Promise
   return updateProdutoFields({ data: { id, patch } })
     .catch((err) => {
       console.error(`[produtos] falha ao gravar campos de ${id}`, err);
-      toast.error(
-        lerRecusaSomenteConsulta(err) ?? "Não foi possível salvar a alteração no produto.",
-      );
+      // A frase do servidor (1.4.31): a grade passa a recusar o que o
+      // formulário recusa, e a pessoa precisa saber qual regra foi.
+      toast.error(fraseDaRecusa(err) ?? "Não foi possível salvar a alteração no produto.");
     })
     .finally(cache.listaMudou);
-}
-
-export function patchLicenciamentoFields(
-  produtoId: string,
-  licId: string,
-  patch: Partial<LicenciamentoItem>,
-): Promise<unknown> {
-  const produto = cache.obter(produtoId);
-  if (produto)
-    cache.gravarLocal({
-      ...produto,
-      licenciamentos: produto.licenciamentos.map((lic) =>
-        lic.id === licId ? { ...lic, ...patch } : lic,
-      ),
-    });
-  return updateLicenciamentoFields({ data: { id: licId, patch } }).catch((err) => {
-    console.error(`[produtos] falha ao gravar licenciamento ${licId}`, err);
-    toast.error(
-      lerRecusaSomenteConsulta(err) ?? "Não foi possível salvar a alteração no licenciamento.",
-    );
-  });
 }
 
 export function patchReexibicaoFields(
@@ -147,30 +160,37 @@ export function patchReexibicaoFields(
     });
   return updateReexibicaoFields({ data: { id: rxId, patch } }).catch((err) => {
     console.error(`[produtos] falha ao gravar reexibição ${rxId}`, err);
-    toast.error(
-      lerRecusaSomenteConsulta(err) ?? "Não foi possível salvar a alteração na reexibição.",
-    );
+    toast.error(fraseDaRecusa(err) ?? "Não foi possível salvar a alteração na reexibição.");
   });
 }
 
-export function deleteProduto(id: string): void {
+/**
+ * Exclui e avisa SÓ DEPOIS de o servidor aceitar (1.4.31): até a 1.4.30 a tela
+ * dizia "Produto excluído." antes da resposta, e a recusa (produto em uso)
+ * chegava depois, contradizendo. Devolve se excluiu.
+ */
+export async function deleteProduto(id: string): Promise<boolean> {
   const backup = cache.obter(id);
   cache.removerLocal(id);
-  deleteProdutoById({ data: { id } })
-    .catch((erro) => {
-      console.error(`[produtos] falha ao excluir ${id}`, erro);
-      if (backup) cache.gravarLocal(backup);
-      toast.error(
-        lerRecusaSomenteConsulta(erro) ?? "Não foi possível excluir o produto. Ele foi mantido.",
-      );
-    })
-    .finally(cache.listaMudou);
+  try {
+    await deleteProdutoById({ data: { id } });
+    toast.success("Produto excluído.");
+    return true;
+  } catch (erro) {
+    console.error(`[produtos] falha ao excluir ${id}`, erro);
+    if (backup) cache.gravarLocal(backup);
+    toast.error(fraseDaRecusa(erro) ?? "Não foi possível excluir o produto. Ele foi mantido.");
+    return false;
+  } finally {
+    cache.listaMudou();
+  }
 }
 
 /**
  * Ativa/inativa. Recebe o status ATUAL porque, na lista paginada, a linha não
  * está no cache — e grava só o campo (`updateProdutoFields`), sem reescrever
- * os filhos. Mesma permissão do botão: `produtos.alterar`.
+ * os filhos. Mesma permissão do botão: `produtos.alterar`. O aviso de sucesso
+ * sai daqui, depois da resposta (1.4.31).
  */
 export function toggleStatusProduto(id: string, statusAtual: Produto["status"]): void {
   if (statusAtual === "RASCUNHO") return;
@@ -178,12 +198,11 @@ export function toggleStatusProduto(id: string, statusAtual: Produto["status"]):
   const original = cache.obter(id);
   if (original) cache.gravarLocal({ ...original, status, atualizadoEm: new Date().toISOString() });
   updateProdutoFields({ data: { id, patch: { status } } })
+    .then(() => toast.success(status === "INATIVO" ? "Produto inativado." : "Produto ativado."))
     .catch((erro) => {
       console.error(`[produtos] falha ao alterar o status de ${id}`, erro);
       if (original) cache.gravarLocal(original);
-      toast.error(
-        lerRecusaSomenteConsulta(erro) ?? "Não foi possível alterar o status do produto.",
-      );
+      toast.error(fraseDaRecusa(erro) ?? "Não foi possível alterar o status do produto.");
     })
     .finally(cache.listaMudou);
 }

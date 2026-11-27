@@ -137,7 +137,14 @@ async function montar() {
       // `salvar_visao` saiu de dentro de `gerenciar_colunas` (migração 017) e
       // agora é uma permissão própria. Sem ela aqui, A e B não conseguiriam
       // criar a visão que metade deste teste exercita.
-      JSON.stringify(["conexos.editar", "conexos.gerenciar_colunas", "conexos.salvar_visao"]),
+      // `conexos.visualizar` (1.4.28) abre a tela de Conexos; sem ela o teste
+      // esperava para sempre pelo botão "Gerenciar colunas".
+      JSON.stringify([
+        "conexos.visualizar",
+        "conexos.editar",
+        "conexos.gerenciar_colunas",
+        "conexos.salvar_visao",
+      ]),
     ],
   );
   await execute(
@@ -146,7 +153,7 @@ async function montar() {
     [
       PERFIL_SEM_VISAO,
       PERFIL_SEM_VISAO,
-      JSON.stringify(["conexos.editar", "conexos.gerenciar_colunas"]),
+      JSON.stringify(["conexos.visualizar", "conexos.editar", "conexos.gerenciar_colunas"]),
     ],
   );
   for (const usuario of USUARIOS)

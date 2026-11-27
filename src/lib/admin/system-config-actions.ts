@@ -1,7 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { exigirPermissao, ErroHttp } from "@/lib/auth/sessao";
+import { exigirPermissao } from "@/lib/auth/sessao";
 import type { Executor } from "@/lib/historico/registrar";
+import { recusar, validar } from "./entrada";
+import { RECUSA_PORTA_SMTP, portaSmtpPermitida } from "./regras-administracao";
 
 export type SmtpConfig = {
   host: string;
@@ -86,20 +88,78 @@ function mesmoDestinoSmtp(
   );
 }
 
+/**
+ * Regras do SMTP (1.4.31). Antes o servidor só exigia que os campos não
+ * fossem vazios: aceitava espaço nas pontas (que fazia o "mesmo servidor"
+ * de `mesmoDestinoSmtp` falhar), texto de qualquer tamanho e um remetente
+ * com quebra de linha — que vira cabeçalho a mais no e-mail enviado. O teste
+ * de conexão nem conferia a porta.
+ */
+const SEM_QUEBRA = /^[^\r\n]*$/;
+const EMAIL_SIMPLES = String.raw`[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+`;
+/** "email@dominio" ou "Nome exibido <email@dominio>", como a tela explica. */
+const REMETENTE = new RegExp(
+  String.raw`^(?:${EMAIL_SIMPLES}|[^<>\r\n]{0,200}<\s*${EMAIL_SIMPLES}\s*>)$`,
+);
+
 const smtpSchema = z.object({
-  host: z.string().min(1, "Host obrigatório"),
+  host: z
+    .string()
+    .trim()
+    .min(1, "Host obrigatório")
+    .max(255, "No máximo 255 caracteres.")
+    .regex(/^[A-Za-z0-9.\-:[\]]+$/, "Host inválido (só o nome ou IP do servidor, sem espaços)."),
+  // A lista de portas de e-mail é conferida no handler (`exigirPortaSmtp`),
+  // porque a porta JÁ gravada continua valendo mesmo fora dela.
   port: z.number().int().min(1).max(65535),
   secure: z.boolean(),
-  user: z.string().min(1, "Usuário SMTP obrigatório"),
-  pass: z.string(),
-  from: z.string().min(1, "Remetente obrigatório"),
+  user: z
+    .string()
+    .trim()
+    .min(1, "Usuário SMTP obrigatório")
+    .max(320, "No máximo 320 caracteres.")
+    .regex(SEM_QUEBRA, "Sem quebra de linha."),
+  pass: z.string().max(500, "No máximo 500 caracteres."),
+  from: z
+    .string()
+    .trim()
+    .min(1, "Remetente obrigatório")
+    .max(320, "No máximo 320 caracteres.")
+    .regex(REMETENTE, "Use email@dominio ou Nome exibido <email@dominio>."),
 });
 
+const ROTULOS_SMTP = {
+  host: "Servidor",
+  port: "Porta",
+  user: "Usuário",
+  pass: "Senha",
+  from: "Remetente",
+  testEmail: "E-mail de teste",
+};
+
+/**
+ * Só portas de servidor de e-mail (1.4.31): vale para salvar e para o "Testar
+ * conexão", que com qualquer porta sondava serviços internos. A exceção é o
+ * servidor e a porta que JÁ estão gravados (revisão da 1.4.31): um relay
+ * interno numa porta fora da lista (26, 1025...) não pode travar quem só muda
+ * o remetente — e testar o que já está gravado não sonda nada novo.
+ */
+async function exigirPortaSmtp(dados: { host: string; port: number }): Promise<void> {
+  if (portaSmtpPermitida(dados.port)) return;
+  const salvo = await fetchSmtpConfigFromDb();
+  const mesmoServidor =
+    !!salvo &&
+    salvo.port === dados.port &&
+    salvo.host.trim().toLowerCase() === dados.host.trim().toLowerCase();
+  if (!mesmoServidor) recusar(400, `Dados inválidos. Porta: ${RECUSA_PORTA_SMTP}`);
+}
+
 export const saveSmtpConfig = createServerFn({ method: "POST" })
-  .validator(smtpSchema)
+  .validator(validar(smtpSchema, ROTULOS_SMTP))
   .handler(async ({ data }) => {
     const sessao = await exigirPermissao("administracao.configuracoes");
     const { comHistorico } = await import("@/lib/historico/registrar");
+    await exigirPortaSmtp(data);
 
     const id = `${SYSTEM_ID}:${SMTP_KEY}`;
     // Se pass vier vazio e já existir config, preserva a senha existente — mas
@@ -109,7 +169,7 @@ export const saveSmtpConfig = createServerFn({ method: "POST" })
     if (!data.pass) {
       const existing = await fetchSmtpConfigFromDb();
       if (existing?.pass) {
-        if (!mesmoDestinoSmtp(existing, data)) throw new ErroHttp(400, REDIGITAR_SENHA_SMTP);
+        if (!mesmoDestinoSmtp(existing, data)) recusar(400, REDIGITAR_SENHA_SMTP);
         finalData = { ...data, pass: existing.pass };
       }
     }
@@ -141,18 +201,16 @@ export const saveSmtpConfig = createServerFn({ method: "POST" })
 
 export const testSmtpConnection = createServerFn({ method: "POST" })
   .validator(
-    z.object({
-      host: z.string(),
-      port: z.number(),
-      secure: z.boolean(),
-      user: z.string(),
-      pass: z.string(),
-      from: z.string(),
-      testEmail: z.string().email(),
-    }),
+    validar(
+      smtpSchema.extend({
+        testEmail: z.string().trim().max(320).pipe(z.email("E-mail inválido.")),
+      }),
+      ROTULOS_SMTP,
+    ),
   )
   .handler(async ({ data }) => {
     await exigirPermissao("administracao.configuracoes");
+    await exigirPortaSmtp(data);
     const nodemailer = await import("nodemailer");
     // Se a senha não foi preenchida no formulário, usa a salva no banco — só
     // para o MESMO servidor e usuário (1.4.28), senão o teste mandaria a senha
@@ -160,8 +218,7 @@ export const testSmtpConnection = createServerFn({ method: "POST" })
     let pass = data.pass;
     if (!pass) {
       const salvo = await fetchSmtpConfigFromDb();
-      if (salvo?.pass && !mesmoDestinoSmtp(salvo, data))
-        throw new ErroHttp(400, REDIGITAR_SENHA_SMTP);
+      if (salvo?.pass && !mesmoDestinoSmtp(salvo, data)) recusar(400, REDIGITAR_SENHA_SMTP);
       pass = salvo?.pass ?? "";
     }
     const transporter = nodemailer.createTransport({

@@ -7,8 +7,11 @@
  *     registro;
  *   - arquivo que não é .xlsx, na importação e na conferência: recusa clara
  *     (400) logo no envio, sem trava presa e fora do registro;
- *   - a conferência em segundo plano que quebra (um .xlsx cortado ao meio)
- *     entra no registro, com quem enviou, e a conferência fica com status ERRO.
+ *   - a conferência em segundo plano que quebra (o banco falha ao começar a
+ *     leitura, por uma trigger temporária do teste) entra no registro, com quem
+ *     enviou, e a conferência fica com status ERRO;
+ *   - um .xlsx cortado ao meio é recusado (400) logo no envio (1.4.31: zip sem
+ *     índice central não passa mais — era a brecha do zip-bomb).
  *
  * O padrão é a porta do `npm start`. Cria e apaga o próprio usuário, as
  * conferências e as linhas do registro que provocou.
@@ -20,6 +23,7 @@ import { execute, getPool, query, queryOne } from "../src/db/client";
 const BASE = process.argv[2] ?? "http://localhost:3000";
 const LOGIN = "e2e-erros-rotas";
 const SENHA = "ErrosRotas!2026#e2e";
+const TRIGGER_DO_TESTE = "tr_e2e_erros_rotas_conferencia";
 
 let falhas = 0;
 const diga = (ok: boolean, txt: string, det = "") => {
@@ -50,13 +54,19 @@ async function main() {
     [nanoid(), `${LOGIN}@local`, LOGIN, await bcrypt.hash(SENHA, 12), new Date()],
   );
 
-  // Um .xlsx de verdade (começa com "PK"), cortado ao meio: passa da
-  // conferência do formato e quebra na leitura, em segundo plano.
+  // A conferência que quebra em segundo plano (1.4.31): um .xlsx VÁLIDO, e o
+  // banco falha quando a leitura começa — uma trigger temporária recusa o
+  // status LENDO das conferências deste usuário. Até a 1.4.30 a quebra vinha
+  // de um .xlsx cortado ao meio; desde a 1.4.31 esse é recusado logo no envio
+  // (zip sem índice central, a brecha do zip-bomb) e é testado em 2b. Arquivo
+  // corrompido de outro jeito também é recusado no envio, e XML inválido vira
+  // "sem cabeçalho" (recusa esperada, fora do registro).
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Planilha1");
   for (let i = 0; i < 2000; i++) ws.addRow([`ID ${i}`, i * 1.5, `texto ${i}`]);
   const inteiro = Buffer.from(await wb.xlsx.writeBuffer());
   const cortado = [...inteiro.subarray(0, Math.floor(inteiro.length / 2))];
+  const valido = [...inteiro];
 
   const browser = await chromium.launch({ channel: "msedge" });
   try {
@@ -92,14 +102,18 @@ async function main() {
     diga((await errosDoUsuario()).length === 0, "e nada no registro");
 
     console.log("\n2. Conferência em segundo plano que quebra");
+    await execute(`
+      CREATE OR ALTER TRIGGER ${TRIGGER_DO_TESTE} ON conferencias AFTER UPDATE AS
+      IF EXISTS (SELECT 1 FROM inserted WHERE status = 'LENDO' AND usuario = '${LOGIN}')
+        THROW 50000, 'e2e: falha provocada no banco ao começar a leitura', 1;`);
     const env = await page.evaluate(async (bytes) => {
       const resposta = await fetch("/api/conferencia/enviar", {
         method: "POST",
-        headers: { "x-arquivo-nome": "cortada.xlsx", "content-type": "application/octet-stream" },
+        headers: { "x-arquivo-nome": "valida.xlsx", "content-type": "application/octet-stream" },
         body: new Uint8Array(bytes),
       });
       return { status: resposta.status, corpo: await resposta.text() };
-    }, cortado);
+    }, valido);
     diga(
       env.status === 200,
       "o envio é aceito (a leitura é em segundo plano)",
@@ -114,6 +128,7 @@ async function main() {
       if (status !== "LENDO" && status !== "COMPARANDO") break;
       await page.waitForTimeout(1000);
     }
+    await execute(`DROP TRIGGER IF EXISTS ${TRIGGER_DO_TESTE}`);
     diga(status === "ERRO", "a conferência fica com status ERRO", status);
     const reg = (await errosDoUsuario()).filter(
       (erro) => erro.origem === "Conferência com o SharePoint",
@@ -124,6 +139,17 @@ async function main() {
       "com o id da conferência no contexto",
       reg[0]?.contexto ?? "",
     );
+
+    console.log("\n2b. .xlsx cortado ao meio (zip sem índice central)");
+    const cortada = await page.evaluate(async (bytes) => {
+      const resposta = await fetch("/api/conferencia/enviar", {
+        method: "POST",
+        headers: { "x-arquivo-nome": "cortada.xlsx", "content-type": "application/octet-stream" },
+        body: new Uint8Array(bytes),
+      });
+      return { status: resposta.status, corpo: (await resposta.text()).slice(0, 200) };
+    }, cortado);
+    diga(cortada.status === 400, "recusado logo no envio (400)", JSON.stringify(cortada));
 
     console.log("\n3. Arquivo que não é .xlsx");
     const antes = (await errosDoUsuario()).length;
@@ -164,6 +190,7 @@ async function main() {
     ).catch(() => null);
     diga(!Number(presa?.n), "e não sobra carga presa", String(presa?.n));
   } finally {
+    await execute(`DROP TRIGGER IF EXISTS ${TRIGGER_DO_TESTE}`).catch(() => {});
     await browser.close();
     await execute(`delete from conexos_import where usuario = @p0`, [LOGIN]).catch(() => {});
     await limpar();

@@ -34,7 +34,13 @@ import {
 import { Separator } from "@/components/ui/separator";
 import type { HistoricoStatusUsuario, ManagedUser } from "@/lib/admin/types";
 import type { AccessProfile } from "@/lib/admin/types";
-import { generatePassword, sendWelcomeEmail } from "@/lib/admin/email-actions";
+import { sendWelcomeEmail, type ResultadoBoasVindas } from "@/lib/admin/email-actions";
+import {
+  RECUSA_LOGIN_CARACTERES,
+  loginTemCaracteresPermitidos,
+  permissoesQueFaltam,
+} from "@/lib/admin/regras-administracao";
+import { usePermissions } from "@/lib/auth/permissions";
 
 type Props = {
   open: boolean;
@@ -171,6 +177,16 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
 
   const selectedProfile = profiles.find((perfil) => perfil.id === profileId);
 
+  // Só os perfis que cabem nas permissões de quem está editando (1.4.31): o
+  // servidor recusa dar um perfil com permissão que o autor não tem. O perfil
+  // que o usuário já tem continua na lista, para a seleção não ficar vazia.
+  const { all: minhasPermissoes } = usePermissions();
+  const perfisOferecidos = profiles.filter(
+    (perfil) =>
+      perfil.id === user?.profileId ||
+      permissoesQueFaltam(minhasPermissoes, perfil.permissions).length === 0,
+  );
+
   /**
    * `conferirSenhaManual` existe porque nem todo fluxo digita senha.
    *
@@ -183,6 +199,12 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
     const novosErros: Record<string, string> = {};
     if (!name.trim()) novosErros.name = "Nome é obrigatório.";
     if (!login.trim()) novosErros.login = "Login é obrigatório.";
+    // Caracteres só para o login novo ou trocado, como no servidor (1.4.31).
+    else if (
+      (!isEdit || login.trim().toLowerCase() !== user!.login.toLowerCase()) &&
+      !loginTemCaracteresPermitidos(login.trim())
+    )
+      novosErros.login = RECUSA_LOGIN_CARACTERES;
     if (!email.trim()) novosErros.email = "E-mail é obrigatório.";
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))
       novosErros.email = "E-mail inválido.";
@@ -192,11 +214,30 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
         ? "Informe o motivo da reativação."
         : "Informe o motivo da inativação.";
     if (conferirSenhaManual && isEdit && newPass) {
-      if (newPass.length < 4) novosErros.newPass = "Mínimo de 4 caracteres.";
+      // Mesma regra do servidor e da troca de senha (1.4.31): eram 4 aqui.
+      if (newPass.length < 8) novosErros.newPass = "Mínimo de 8 caracteres.";
       if (newPass !== confirm) novosErros.confirm = "As senhas não coincidem.";
     }
     setErrors(novosErros);
     return Object.keys(novosErros).length === 0;
+  }
+
+  /**
+   * O resultado de `sendWelcomeEmail` (1.4.31). A senha agora é gerada e
+   * gravada pelo SERVIDOR; ela só volta para cá quando o e-mail não saiu, para
+   * o administrador anotar e comunicar — o mesmo quadro de antes.
+   */
+  function aplicarResultadoDoEnvio(resultado: ResultadoBoasVindas) {
+    if (resultado.enviado) {
+      setEmailStatus("sent");
+      onSaved?.();
+      setTimeout(() => onOpenChange(false), 1800);
+      return;
+    }
+    setEmailStatus("error");
+    setEmailError(resultado.erro);
+    setFallbackPass(resultado.senha);
+    onSaved?.();
   }
 
   async function handleCreate() {
@@ -205,39 +246,32 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
     setEmailStatus("sending");
     setFallbackPass(null);
 
-    const password = generatePassword();
     const { createUserAction } = await import("@/lib/admin/user-actions");
 
     try {
-      await createUserAction({
+      // Sem senha e sem `adSync` (1.4.31): o servidor gera a senha no envio.
+      const criado = await createUserAction({
         data: {
           name: name.trim(),
           email: email.trim(),
           login: login.trim().toLowerCase(),
-          password,
           profileId,
           active,
-          adSync: false,
           ...(statusMuda ? { motivoStatus: motivoStatus.trim() } : {}),
         },
       });
 
       try {
-        await sendWelcomeEmail({
-          data: {
-            name: name.trim(),
-            email: email.trim(),
-            login: login.trim().toLowerCase(),
-            password,
-          },
-        });
-        setEmailStatus("sent");
-        onSaved?.();
-        setTimeout(() => onOpenChange(false), 1800);
+        aplicarResultadoDoEnvio(await sendWelcomeEmail({ data: { userId: criado.id } }));
       } catch (emailErr) {
-        setEmailStatus("error");
-        setEmailError(emailErr instanceof Error ? emailErr.message : "Falha ao enviar e-mail.");
-        setFallbackPass(password);
+        // Falhou antes de gravar a senha (rede, sessão): o usuário existe, sem
+        // senha conhecida. "Gerar nova senha e reenviar" resolve.
+        setEmailStatus("idle");
+        setErrors({
+          geral:
+            (emailErr instanceof Error ? `${emailErr.message} ` : "") +
+            "O usuário foi criado. Abra o cadastro dele e use “Gerar nova senha e reenviar”.",
+        });
         onSaved?.();
       }
     } catch (err) {
@@ -261,7 +295,6 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
           login: login.trim().toLowerCase(),
           profileId,
           active,
-          adSync: false,
           ...(newPass ? { newPassword: newPass } : {}),
           ...(statusMuda ? { motivoStatus: motivoStatus.trim() } : {}),
         },
@@ -269,8 +302,8 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
       onSaved?.();
       onOpenChange(false);
     } catch (err) {
-      // A recusa do servidor (motivo vazio, usuário que não existe) aparece no
-      // formulário, que continua aberto com o que foi digitado.
+      // A recusa do servidor (motivo vazio, usuário que não existe, último
+      // administrador) aparece no formulário, que continua aberto.
       setErrors({ geral: err instanceof Error ? err.message : "Não foi possível salvar." });
     } finally {
       setSaving(false);
@@ -282,9 +315,10 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
     setSaving(true);
     setEmailStatus("sending");
     setFallbackPass(null);
-    const password = generatePassword();
     const { updateUserAction } = await import("@/lib/admin/user-actions");
     try {
+      // Grava o que está no formulário (o e-mail corrigido, por exemplo) e só
+      // então pede a senha nova, que o servidor gera e envia ao e-mail gravado.
       await updateUserAction({
         data: {
           id: user!.id,
@@ -293,26 +327,13 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
           login: login.trim().toLowerCase(),
           profileId,
           active,
-          adSync: false,
-          newPassword: password,
           ...(statusMuda ? { motivoStatus: motivoStatus.trim() } : {}),
         },
       });
-      await sendWelcomeEmail({
-        data: {
-          name: name.trim(),
-          email: email.trim(),
-          login: login.trim().toLowerCase(),
-          password,
-        },
-      });
-      setEmailStatus("sent");
-      onSaved?.();
-      setTimeout(() => onOpenChange(false), 1800);
+      aplicarResultadoDoEnvio(await sendWelcomeEmail({ data: { userId: user!.id } }));
     } catch (err) {
-      setEmailStatus("error");
-      setEmailError(err instanceof Error ? err.message : "Falha ao enviar e-mail.");
-      setFallbackPass(password);
+      setEmailStatus("idle");
+      setErrors({ geral: err instanceof Error ? err.message : "Falha ao gerar a nova senha." });
     } finally {
       setSaving(false);
     }
@@ -364,6 +385,7 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
                   value={name}
                   onChange={(evento) => setName(evento.target.value)}
                   disabled={saving}
+                  maxLength={450}
                   className={errors.name ? "border-destructive" : ""}
                 />
                 <FieldError msg={errors.name} />
@@ -399,6 +421,7 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
                   value={email}
                   onChange={(evento) => setEmail(evento.target.value)}
                   disabled={saving}
+                  maxLength={450}
                   className={errors.email ? "border-destructive" : ""}
                 />
                 <FieldError msg={errors.email} />
@@ -464,7 +487,7 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
                   <SelectValue placeholder="Selecione um perfil…" />
                 </SelectTrigger>
                 <SelectContent>
-                  {profiles.map((perfil) => (
+                  {perfisOferecidos.map((perfil) => (
                     <SelectItem key={perfil.id} value={perfil.id}>
                       <div className="flex items-center gap-2">
                         {perfil.name}
@@ -637,7 +660,9 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
           {emailStatus === "error" && fallbackPass && (
             <div className="rounded-lg border border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30 px-4 py-3 space-y-2">
               <p className="text-sm font-medium text-amber-800 dark:text-amber-300">
-                Usuário criado, mas o e-mail não foi enviado.
+                {isEdit
+                  ? "Senha nova gravada, mas o e-mail não foi enviado."
+                  : "Usuário criado, mas o e-mail não foi enviado."}
               </p>
               <p className="text-xs text-amber-700 dark:text-amber-400">{emailError}</p>
               <Separator className="bg-amber-200 dark:bg-amber-800" />
@@ -668,7 +693,8 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
             <div className="flex items-start gap-2.5 rounded-lg border border-dashed bg-muted/20 px-4 py-3 text-xs text-muted-foreground">
               <Send className="h-3.5 w-3.5 mt-0.5 shrink-0" />
               <span>
-                Uma senha aleatória será gerada e enviada por e-mail ao usuário ao criar o cadastro.
+                Uma senha aleatória será gerada pelo sistema e enviada por e-mail ao usuário ao
+                criar o cadastro.
               </span>
             </div>
           )}
