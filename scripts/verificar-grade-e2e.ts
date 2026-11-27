@@ -10,6 +10,8 @@
  * o endereço: `... scripts/verificar-grade-e2e.ts http://localhost:5173`.
  *
  * Cria e remove os próprios usuários — não depende de credencial de ninguém.
+ * Os conexos, cadastros e obras de teste (prefixo `e2e-`), a Auditoria e as
+ * cópias de exclusão que as chamadas deixam também saem no fim.
  */
 import { chromium } from "playwright";
 import { query, execute, getPool } from "../src/db/client";
@@ -17,6 +19,11 @@ import { query, execute, getPool } from "../src/db/client";
 const BASE = process.argv[2] ?? "http://localhost:3100";
 const LOGIN = "e2e-grade";
 const SENHA = "Grade!2026#e2e";
+const CONEXO_Z = "e2e-grade-z";
+const FUNC_INATIVA = "e2e-func-inativa";
+const ORC_INATIVO = "e2e-orc-inativo";
+const PRODUTO = "e2e-grade-pr";
+const PRODUTO_VAZIO = "e2e-grade-pr0";
 
 let falhas = 0;
 const diga = (ok: boolean, txt: string, det = "") => {
@@ -68,6 +75,17 @@ for (const [i, cobaia] of cobaiasPapel.entries())
     cobaia.id,
     `ZZTEST papel ${"AB"[i]}`,
   ]);
+
+// O PRÓXIMO número que a sequence entregaria: a geração de teste reserva
+// números, e no fim a sequence volta a entregar este. `current_value` sozinho
+// não diz: depois de um `restart` ele já é o próximo (`last_used_value` nulo);
+// depois de usada, é o último entregue.
+const [seq] = await query<{ v: number | string | null }>(
+  `select case when last_used_value is null then convert(bigint, current_value)
+          else convert(bigint, current_value) + convert(bigint, increment) end as v
+     from sys.sequences where name = 'conexos_id_seq'`,
+);
+const proximoNumero = Number(seq?.v ?? NaN);
 
 const browser = await chromium.launch({ channel: "msedge" });
 try {
@@ -245,19 +263,19 @@ try {
   ]);
   diga(depois?.papel === NOVO, "edição de célula gravou no banco", String(depois?.papel));
 
-  // O formato é o de `auditSchema`. Até a 1.2 ia `{ entry: … }`, que o
-  // validador recusava, e o `.catch` engolia; a recusa só apareceu quando os
-  // erros passaram a ser registrados (Administração › Erros).
-  const idAudit = "e2e-audit-" + Date.now();
-  await chamar<void>(ACT, "upsertConexoAudit", {
-    id: idAudit,
-    produtoId: "e2e-grade",
-    origem: "ADMINISTRACAO",
-    quantidade: 1,
-    detalhes: "verificar-grade-e2e",
-    criadoEm: new Date().toISOString(),
-  });
-  await execute(`delete from conexos_audit where id = @p0`, [idAudit]);
+  // A Auditoria é escrita pelo SERVIDOR, dentro de cada ação (1.4.31): o
+  // server function aberto que a recebia pronta do navegador
+  // (`upsertConexoAudit`) saiu, e o `reserveConexoIds` também. O registro que
+  // o servidor escreve é conferido na exclusão (seção 3) e na geração (6).
+  const abertos: string[] = await page.evaluate(async (mod) => {
+    const mm = (await import(/* @vite-ignore */ mod as string)) as Record<string, unknown>;
+    return ["upsertConexoAudit", "reserveConexoIds"].filter((nome) => nome in mm);
+  }, ACT as string);
+  diga(
+    abertos.length === 0,
+    "não há mais server function que escreva a Auditoria ou reserve números",
+    abertos.join(", "),
+  );
   const aud = await chamar<unknown[]>(ACT, "listConexosAudit", { limit: 5 }).catch((erro) => [
     { erro: String(erro) },
   ]);
@@ -283,15 +301,259 @@ try {
     `select count(*) as n from conexos where id = 'e2e-del-1'`,
   );
   diga(n === 0, "exclusão removeu o registro", String(n));
+  const [{ na }] = await query<{ na: number }>(
+    `select count(*) as na from conexos_audit where usuario = @p0 and detalhes like @p1`,
+    [LOGIN, "%e2e-del-1%"],
+  );
+  diga(Number(na) === 1, "exclusão registrou a Auditoria no servidor", String(na));
 
   // ── 4. Insumos do cálculo (RF007 na tela) ──────────────────────────────────
   const ins = await chamar<{ erro?: string }>(ACT, "getInsumosCalculo", {
     id: antes.id,
   }).catch((erro) => ({ erro: String(erro) }));
   diga(!ins?.erro, "insumos do cálculo respondem para a tela", ins?.erro);
+
+  /** A frase da recusa, ou `null` quando o servidor aceitou. */
+  const recusa = (promessa: Promise<unknown>): Promise<string | null> =>
+    promessa.then(
+      () => null,
+      (erro: unknown) => String(erro),
+    );
+  const lote = (itens: unknown[]) => chamar<unknown>(ACT, "updateConexoFieldsLote", { itens });
+
+  // ── 5. Ctrl+Z: o valor que a edição sobrescreveu volta (1.4.31) ────────────
+  // Cadastro inativo e valor da carga fora da regra: a edição normal recusa; o
+  // Ctrl+Z, que declara em `antes` o valor sobrescrito, põe de volta.
+  const [funcAtiva] = await query<{ id: string }>(
+    `select top 1 id from funcoes where status = 'ATIVO' order by id`,
+  );
+  await execute(
+    `insert into funcoes (id, codigo, nome, status) values (@p0, 'ZZ', 'E2E função inativa', 'INATIVO')`,
+    [FUNC_INATIVA],
+  );
+  await execute(
+    `insert into conexos (id, produto_id, origem, papel, funcao_id, data_base, custom_fields, criado_em, atualizado_em)
+     values (@p0, @p1, @p2, 'e2e', @p3, '31/12/2019', @p4, sysdatetimeoffset(), sysdatetimeoffset())`,
+    [
+      CONEXO_Z,
+      modelo.produto_id,
+      modelo.origem,
+      FUNC_INATIVA,
+      JSON.stringify({ e2e_outra: "fica" }),
+    ],
+  );
+  const lerZ = async () =>
+    (
+      await query<{ funcaoId: string; dataBase: string; cf: string | null }>(
+        `select funcao_id as funcaoId, data_base as [dataBase], custom_fields as cf from conexos where id = @p0`,
+        [CONEXO_Z],
+      )
+    )[0];
+
+  const edita = await recusa(
+    lote([{ id: CONEXO_Z, patch: { funcaoId: funcAtiva.id, dataBase: "2020-01-01" } }]),
+  );
+  diga(edita === null, "edição troca a função inativa e a data da carga", String(edita));
+  const semAntes = await recusa(
+    lote([{ id: CONEXO_Z, patch: { funcaoId: FUNC_INATIVA, dataBase: "31/12/2019" } }]),
+  );
+  diga(
+    !!semAntes?.includes("inativo") && !!semAntes?.includes("data inválida"),
+    "sem `antes`, vínculo inativo e valor fora da regra são recusados",
+    String(semAntes),
+  );
+  diga((await lerZ()).funcaoId === funcAtiva.id, "recusado, nada foi gravado");
+  const comAntes = await recusa(
+    lote([
+      {
+        id: CONEXO_Z,
+        patch: { funcaoId: FUNC_INATIVA, dataBase: "31/12/2019" },
+        antes: { funcaoId: FUNC_INATIVA, dataBase: "31/12/2019" },
+      },
+    ]),
+  );
+  const voltou = await lerZ();
+  diga(
+    comAntes === null && voltou.funcaoId === FUNC_INATIVA && voltou.dataBase === "31/12/2019",
+    "Ctrl+Z (com `antes`) põe de volta a função inativa e a data da carga",
+    `${comAntes} ${JSON.stringify(voltou)}`,
+  );
+  const antesOutro = await recusa(
+    lote([{ id: CONEXO_Z, patch: { funcaoId: FUNC_INATIVA }, antes: { funcaoId: "outra" } }]),
+  );
+  diga(antesOutro === null, "patch igual ao gravado não é mudança", String(antesOutro));
+  const declaradoDiferente = await recusa(
+    lote([{ id: CONEXO_Z, patch: { dataBase: "01/01/2018" }, antes: { dataBase: "31/12/2019" } }]),
+  );
+  diga(
+    !!declaradoDiferente?.includes("data inválida"),
+    "`antes` diferente do valor pedido não libera nada",
+    String(declaradoDiferente),
+  );
+
+  // Colunas de usuário no lote: vai só a chave mexida, e o servidor MESCLA —
+  // a chave `e2e_outra`, que a aba não mandou, fica.
+  const [colunaTexto] = await query<{ nome: string }>(
+    `select top 1 nome_tecnico as nome from conexos_colunas_usuario
+      where tipo not in ('numero', 'valor', 'data', 'datahora', 'hora', 'checkbox', 'lista')
+      order by nome_tecnico`,
+  );
+  if (colunaTexto) {
+    const cf = await recusa(
+      lote([{ id: CONEXO_Z, patch: { customFields: { [colunaTexto.nome]: "E2E" } } }]),
+    );
+    const gravado = JSON.parse((await lerZ()).cf ?? "{}") as Record<string, unknown>;
+    diga(
+      cf === null && gravado.e2e_outra === "fica" && gravado[colunaTexto.nome] === "E2E",
+      "coluna de usuário no lote: só a chave mexida, as outras ficam",
+      `${cf} ${JSON.stringify(gravado)}`,
+    );
+  } else {
+    console.log("  · sem coluna de usuário de texto na base: mescla do lote não conferida");
+  }
+
+  // ── 6. Geração de conexos de um produto, montada no servidor (1.4.31) ──────
+  const [modeloElenco] = await query<{ contratoId: string; pessoaId: string; funcaoId: string }>(
+    `select top 1 contrato_id as contratoId, pessoa_id as pessoaId, funcao_id as funcaoId from elenco_items`,
+  );
+  if (!modeloElenco) {
+    console.log("  · sem elenco na base: geração não conferida");
+  } else {
+    for (const id of [PRODUTO, PRODUTO_VAZIO]) {
+      await execute(
+        `insert into produtos (id, titulo, numero_capitulos, data_inicio_gravacao, data_fim_gravacao,
+           data_inicio_exibicao, data_fim_exibicao)
+         values (@p0, @p1, 1, '2020-01-01', '2020-02-01', '2020-03-01', '2020-04-01')`,
+        [id, `E2E geração ${id}`],
+      );
+    }
+    for (const [i, papel] of ["Rei ", "Rainha"].entries()) {
+      await execute(
+        `insert into elenco_items (id, produto_id, contrato_id, pessoa_id, funcao_id, papel)
+         values (@p0, @p1, @p2, @p3, @p4, @p5)`,
+        [
+          `e2e-el-${i + 1}`,
+          PRODUTO,
+          modeloElenco.contratoId,
+          modeloElenco.pessoaId,
+          modeloElenco.funcaoId,
+          papel,
+        ],
+      );
+    }
+    await execute(
+      `insert into orcamento (id, codigo, nome, status) values (@p0, 'ZZ', 'E2E orçamento inativo', 'INATIVO')`,
+      [ORC_INATIVO],
+    );
+    await execute(
+      `insert into licenciamentos (id, produto_id, ordem, observacoes) values ('e2e-lic-1', @p0, '7', @p1)`,
+      [PRODUTO, "x".repeat(2500)],
+    );
+    await execute(
+      `insert into reexibicoes (id, produto_id, data, orcamento_id) values
+         ('e2e-rx-1', @p0, '2021-01-01', null), ('e2e-rx-2', @p0, '2022-01-01', @p1)`,
+      [PRODUTO, ORC_INATIVO],
+    );
+    const gerar = (dados: Record<string, unknown>) =>
+      chamar<{ criados: number }>(ACT, "substituirConexos", { produtoId: PRODUTO, ...dados });
+    const doProduto = (origem: string) =>
+      query<{
+        id: string;
+        papelBytes: number;
+        obsLen: number;
+        lic: string | null;
+        rx: string | null;
+      }>(
+        `select id, datalength(papel) as papelBytes, len(observacoes) as obsLen,
+                licenciamento_id as lic, reexibicao_id as rx
+           from conexos where produto_id = @p0 and origem = @p1 order by id`,
+        [PRODUTO, origem],
+      );
+
+    const venda = await gerar({ origem: "VENDA", licenciamentoId: "e2e-lic-1" }).catch((erro) => ({
+      criados: -1,
+      erro: String(erro),
+    }));
+    const linhasVenda = await doProduto("VENDA");
+    diga(
+      venda.criados === 2 && linhasVenda.length === 2,
+      "geração de venda: um conexo por item do elenco GRAVADO",
+      JSON.stringify(venda),
+    );
+    diga(
+      linhasVenda.every((linha) => linha.lic === "e2e-lic-1" && Number(linha.obsLen) === 2500) &&
+        linhasVenda.some((linha) => Number(linha.papelBytes) === 8),
+      "papel com espaço no fim e Observação de 2500 caracteres não travam a geração",
+      JSON.stringify(linhasVenda),
+    );
+    const deNovo = await gerar({ origem: "VENDA", licenciamentoId: "e2e-lic-1" });
+    const regerados = await doProduto("VENDA");
+    diga(
+      deNovo.criados === 2 &&
+        regerados.length === 2 &&
+        regerados.every((linha) => !linhasVenda.some((antiga) => antiga.id === linha.id)),
+      "gerar de novo substitui os conexos de venda",
+    );
+    const rx1 = await gerar({ origem: "REEXIBICAO", reexibicaoId: "e2e-rx-1" });
+    diga(
+      rx1.criados === 2 &&
+        (await doProduto("REEXIBICAO")).every((linha) => linha.rx === "e2e-rx-1"),
+      "geração de UMA reexibição",
+      JSON.stringify(rx1),
+    );
+    const todasRx = await recusa(gerar({ origem: "REEXIBICAO" }));
+    diga(
+      !!todasRx?.includes("inativo") && (await doProduto("REEXIBICAO")).length === 2,
+      "orçamento inativo na reexibição recusa a geração, e nada muda",
+      String(todasRx),
+    );
+    const alheio = await recusa(gerar({ origem: "VENDA", licenciamentoId: "e2e-lic-nao-existe" }));
+    diga(
+      !!alheio?.includes("não é desta obra"),
+      "licenciamento de outra obra é recusado",
+      String(alheio),
+    );
+    const vazio = await chamar<{ criados: number }>(ACT, "substituirConexos", {
+      produtoId: PRODUTO_VAZIO,
+      origem: "VENDA",
+    }).catch((erro) => ({ criados: -1, erro: String(erro) }));
+    diga(
+      vazio.criados === 0,
+      "produto sem elenco gera 0 sem erro (reserva de 0 números)",
+      JSON.stringify(vazio),
+    );
+    const [{ nGer }] = await query<{ nGer: number }>(
+      `select count(*) as nGer from conexos_audit where produto_id = @p0 and tipo = 'GERACAO' and usuario = @p1`,
+      [PRODUTO, LOGIN],
+    );
+    diga(Number(nGer) === 3, "cada geração registrou a Auditoria no servidor", String(nGer));
+  }
 } finally {
   await browser.close();
   await execute(`delete from conexos where id = 'e2e-del-1'`).catch(() => {});
+  // O que as seções 5 e 6 criaram, e o rastro que as chamadas deixaram
+  // (Auditoria, cópias de exclusão) — tudo do usuário de teste.
+  await execute(`delete from conexos where id = @p0 or produto_id in (@p1, @p2)`, [
+    CONEXO_Z,
+    PRODUTO,
+    PRODUTO_VAZIO,
+  ]).catch((erro) => console.error("limpeza (conexos):", erro));
+  await execute(`delete from produtos where id in (@p0, @p1)`, [PRODUTO, PRODUTO_VAZIO]).catch(
+    (erro) => console.error("limpeza (produtos):", erro),
+  );
+  await execute(`delete from funcoes where id = @p0`, [FUNC_INATIVA]).catch(() => {});
+  await execute(`delete from orcamento where id = @p0`, [ORC_INATIVO]).catch(() => {});
+  await execute(`delete from conexos_audit where usuario = @p0`, [LOGIN]).catch(() => {});
+  await execute(
+    `delete from conexos_excluidos where usuario in (select id from managed_users where login = @p0)`,
+    [LOGIN],
+  ).catch(() => {});
+  // Os números reservados pela geração de teste voltam a ficar livres: a
+  // sequence volta para onde estava antes do teste (nem antes, nem depois).
+  if (Number.isSafeInteger(proximoNumero) && proximoNumero > 0)
+    await execute(`alter sequence conexos_id_seq restart with ${proximoNumero}`).catch((erro) =>
+      console.error("limpeza (sequence):", erro),
+    );
   for (const cobaia of cobaiasPapel)
     await execute(`update conexos set papel = @p1 where id = @p0`, [cobaia.id, cobaia.papel]);
   await execute(`delete from managed_users where login = @p0`, [LOGIN]);

@@ -80,6 +80,17 @@ const registroDeErros = createMiddleware({ type: "function" }).server(
       // O resto do inesperado (1.4.23): a tela recebe uma frase genérica com a
       // referência do registro, e não o texto do erro — ver `ERRO_GENERICO`.
       if (inesperado) throw new Error(mensagemGenerica(referencia));
+      // Status HTTP de toda recusa esperada (1.4.31): `throw new ErroHttp(400…)`
+      // sozinho saía com HTTP 200 — só `recusar` de `auth/sessao.ts` marcava o
+      // status. Marcando aqui, as recusas de validação de todas as funções
+      // ficam visíveis para proxy, log e para o roteiro de chamadas diretas.
+      // Entrada recusada pelo `.validator()` (sem statusCode) é 400.
+      const codigo = (error as { statusCode?: unknown } | null)?.statusCode;
+      const status = typeof codigo === "number" ? codigo : 400;
+      if (status >= 400 && status < 600) {
+        const { setResponseStatus } = await import("@tanstack/react-start/server");
+        setResponseStatus(status);
+      }
       throw error;
     }
   },

@@ -2,7 +2,9 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { query, execute } from "@/db/client";
 import type { JsonValue } from "@/db/schema";
-import { exigirSessao, ErroHttp } from "@/lib/auth/sessao";
+import { exigirSessao } from "@/lib/auth/sessao";
+import { recusar, validar } from "@/lib/admin/entrada";
+import { LIMITES_PREFERENCIA, bytesDoTexto } from "@/lib/admin/regras-administracao";
 
 // `user_preferences.value` é NVARCHAR(MAX) com JSON serializado. A leitura
 // reconstrói o valor de domínio (JSON.parse) e a escrita serializa
@@ -50,22 +52,45 @@ const SO_VERDADEIRO = "conexos:visoes-compartilhadas:v1";
 /** Grava uma preferência do usuário da sessão. */
 export const setUserPreference = createServerFn({ method: "POST" })
   .validator(
-    z.object({
-      // Formato das chaves da tela ("conexos:col-order:v1"): sem espaço nem aspas.
-      key: z
-        .string()
-        .min(1)
-        .max(120)
-        .regex(/^[A-Za-z0-9:._-]+$/),
-      value: z.unknown(),
-    }),
+    validar(
+      z.object({
+        // Formato das chaves da tela ("conexos:col-order:v1"): sem espaço nem aspas.
+        key: z
+          .string()
+          .min(1)
+          .max(120)
+          .regex(/^[A-Za-z0-9:._-]+$/),
+        // Sem valor (1.4.31): `JSON.stringify(undefined)` não é texto, e o
+        // INSERT estourava no banco com erro genérico em vez de recusar.
+        value: z.unknown().refine((valor) => valor !== undefined, "Informe o valor."),
+      }),
+      { key: "Chave", value: "Valor" },
+    ),
   )
   .handler(async ({ data }) => {
     const sessao = await exigirSessao();
     if (SO_O_SERVIDOR_GRAVA.has(data.key) || (data.key === SO_VERDADEIRO && data.value !== true))
-      throw new ErroHttp(400, "Esta preferência não pode ser gravada pela tela.");
+      recusar(400, "Esta preferência não pode ser gravada pela tela.");
     const id = `${sessao.login}:${data.key}`;
     const value = JSON.stringify(data.value);
+    // Tetos (1.4.31): a preferência é lida a cada abertura da tela, e antes
+    // qualquer sessão gravava megabytes ou milhares de chaves. Os valores
+    // reais ficam muito abaixo (ver `LIMITES_PREFERENCIA`).
+    if (bytesDoTexto(value) > LIMITES_PREFERENCIA.valorBytes)
+      recusar(
+        400,
+        `Dados inválidos. Valor: a preferência passou de ${LIMITES_PREFERENCIA.valorBytes / 1024} KB.`,
+      );
+    const [contagem] = await query<{ total: number; existe: number }>(
+      `SELECT COUNT(*) AS total, SUM(CASE WHEN id = @p1 THEN 1 ELSE 0 END) AS existe
+         FROM user_preferences WHERE user_id = @p0`,
+      [sessao.login, id],
+    );
+    if (!contagem?.existe && (contagem?.total ?? 0) >= LIMITES_PREFERENCIA.chavesPorUsuario)
+      recusar(
+        400,
+        `Dados inválidos. Limite de ${LIMITES_PREFERENCIA.chavesPorUsuario} preferências por usuário.`,
+      );
     const updatedAt = new Date();
     // Upsert por id (PK): atualiza se já existe, senão insere.
     await execute(

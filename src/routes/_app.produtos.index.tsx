@@ -32,7 +32,6 @@ import { RecordStatus } from "@/components/ui/status-badge";
 import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexos/data-table";
 import { ViewsButton, useTableViews } from "@/components/ui/table-views";
 import { useColumnOrder } from "@/hooks/use-column-order";
-import { toast } from "@/lib/toast";
 import { useVersaoListaProdutos, deleteProduto, toggleStatusProduto } from "@/lib/produtos/store";
 import { listProdutosPagina } from "@/lib/produtos/actions";
 import { fmtCapitulos, type ProdutoLinha } from "@/lib/produtos/types";
@@ -202,9 +201,6 @@ function ProdutosListPage() {
                   <DropdownMenuItem
                     onClick={() => {
                       toggleStatusProduto(produto.id, produto.status);
-                      toast.success(
-                        produto.status === "ATIVO" ? "Produto inativado." : "Produto ativado.",
-                      );
                     }}
                   >
                     {produto.status === "ATIVO" ? (
@@ -326,8 +322,8 @@ function ProdutosListPage() {
             <AlertDialogAction
               onClick={() => {
                 if (confirmDelete) {
-                  deleteProduto(confirmDelete);
-                  toast.success("Produto excluído.");
+                  // O aviso (excluído ou em uso) vem do store, depois da resposta.
+                  void deleteProduto(confirmDelete);
                 }
                 setConfirmDelete(null);
               }}

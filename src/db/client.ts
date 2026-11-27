@@ -364,9 +364,43 @@ export async function withTransaction<R>(
     await transaction.commit();
     return out;
   } catch (err) {
-    await transaction.rollback();
+    // O erro que vale é o ORIGINAL (1.4.31) — ver `desfazerTransacao`.
+    await desfazerTransacao(transaction);
     throw err;
   }
+}
+
+/**
+ * Desfaz a transação que falhou SEM deixá-la aberta e sem trocar o erro
+ * original pelo do rollback (1.4.31).
+ *
+ * - Já desfeita pelo próprio SQL Server (trigger que lança erro, banco sem
+ *   espaço, erro grave): o `rollback()` falha com "Transaction has been
+ *   aborted." (EABORT). Antes esse segundo erro substituía o primeiro — o
+ *   registro perdia a causa e a explicação de "banco sem espaço" (1.4.1) não
+ *   o reconhecia. Nada a fazer: ela já não existe.
+ * - Ainda com um pedido em andamento (dois pedidos em paralelo na mesma
+ *   transação: o primeiro falhou, o outro não terminou): o `rollback()` era
+ *   recusado (EREQINPROG) e a transação ficava ABERTA, segurando as travas até
+ *   o serviço reiniciar — outra gravação no mesmo registro esperava para
+ *   sempre. Agora espera o pedido terminar e tenta de novo.
+ */
+async function desfazerTransacao(transacao: sql.Transaction): Promise<void> {
+  for (let tentativa = 0; tentativa < 300; tentativa++) {
+    try {
+      await transacao.rollback();
+      return;
+    } catch (erro) {
+      const codigo = (erro as { code?: unknown }).code;
+      if (codigo === "EABORT" || codigo === "ENOTBEGUN") return;
+      if (codigo !== "EREQINPROG") {
+        console.error("[db] rollback falhou", erro);
+        return;
+      }
+      await new Promise((resolver) => setTimeout(resolver, 100));
+    }
+  }
+  console.error("[db] rollback não conseguiu esperar o pedido em andamento (30 s)");
 }
 
 // ─── Bulk copy (importação em massa) ─────────────────────────────────────────

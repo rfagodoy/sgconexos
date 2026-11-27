@@ -13,7 +13,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { toast } from "@/lib/toast";
-import type { LookupStore } from "@/lib/lookups/store";
+import { mensagemDaRecusa, type LookupStore } from "@/lib/lookups/store";
+import { validarLookup } from "@/lib/lookups/regras";
 
 interface Props {
   label: string;
@@ -46,6 +47,7 @@ export function LookupSelect({
   const [nome, setNome] = useState("");
   const [codigo, setCodigo] = useState("");
   const [errors, setErrors] = useState<{ nome?: string; codigo?: string }>({});
+  const [salvando, setSalvando] = useState(false);
 
   const ativos = useMemo(() => items.filter((i) => i.status === "ATIVO"), [items]);
   const lookupOptions = useMemo(
@@ -63,9 +65,22 @@ export function LookupSelect({
     }
   }
 
-  function handleCreate(evento: React.FormEvent) {
+  async function handleCreate(evento: React.FormEvent) {
     evento.preventDefault();
+    if (salvando) return;
+    // As mesmas regras que o servidor cobra para esta tabela (`regras.ts`,
+    // 1.4.31) — o tamanho do nome e do código varia (moeda: 30 caracteres).
+    const { falhas } = validarLookup(store.tabela, null, {
+      codigo: isManual ? codigo.trim() : "",
+      nome: nome.trim(),
+      status: "ATIVO",
+      extra: null,
+    });
     const errs: { nome?: string; codigo?: string } = {};
+    for (const falha of falhas) {
+      if ((falha.campo === "nome" || falha.campo === "codigo") && !errs[falha.campo])
+        errs[falha.campo] = falha.mensagem;
+    }
     if (!nome.trim()) errs.nome = "Obrigatório";
     if (isManual) {
       if (!codigo.trim()) errs.codigo = "Obrigatório";
@@ -75,13 +90,23 @@ export function LookupSelect({
       setErrors(errs);
       return;
     }
-    const created = store.create({
-      nome: nome.trim(),
-      codigo: isManual ? codigo.trim() : undefined,
-    });
-    onChange(created.id);
-    toast.success("Registro criado.");
-    setOpen(false);
+    // Espera o servidor (1.4.31): antes o item era escolhido e o aviso
+    // "Registro criado." aparecia na hora; se o servidor recusasse, o item
+    // sumia do select sem explicação e o contrato depois não salvava.
+    setSalvando(true);
+    try {
+      const criado = await store.criarConfirmado({
+        nome: nome.trim(),
+        codigo: isManual ? codigo.trim() : undefined,
+      });
+      onChange(criado.id);
+      toast.success("Registro criado.");
+      setOpen(false);
+    } catch (erro) {
+      toast.error(mensagemDaRecusa(erro, "Não foi possível criar o registro."));
+    } finally {
+      setSalvando(false);
+    }
   }
 
   return (
@@ -133,7 +158,7 @@ export function LookupSelect({
               <Input
                 value={nome}
                 onChange={(evento) => setNome(evento.target.value)}
-                maxLength={50}
+                maxLength={store.nameMaxLength}
                 autoFocus
               />
               {errors.nome && <p className="text-xs text-destructive">{errors.nome}</p>}
@@ -142,7 +167,9 @@ export function LookupSelect({
               <Button type="button" variant="outline" onClick={() => setOpen(false)}>
                 Cancelar
               </Button>
-              <Button type="submit">Salvar</Button>
+              <Button type="submit" disabled={salvando}>
+                {salvando ? "Salvando..." : "Salvar"}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>

@@ -196,7 +196,13 @@ export interface ColumnDef<T> {
    * algo que não aconteceu.
    */
   foraDoDesfazer?: boolean;
-  editOptions?: { value: string; label: string }[];
+  /**
+   * `texto` (1.4.31): o que a CÉLULA mostra, quando é diferente do rótulo da
+   * lista — o orçamento aparece na lista como "código — nome" e na célula só
+   * com o nome. Sem ele, abrir a edição vinha em branco e o Ctrl+Z de um
+   * orçamento gravava o anterior como vazio (apagava).
+   */
+  editOptions?: { value: string; label: string; texto?: string }[];
   editOptionsRequired?: boolean;
   /**
    * Rodapé da lista longa (1.4.0): incluir um cadastro que não está nela. A
@@ -442,6 +448,12 @@ export interface DataTableProps<T> {
    */
   onCellsEdit?: (
     edits: { rowId: string; colId: string; value: string }[],
+    /**
+     * `desfazendo` (1.4.31): o lote é um Ctrl+Z, e cada célula volta ao valor
+     * que a edição sobrescreveu — o servidor aceita pôr de volta um cadastro
+     * hoje inativo ou um valor da carga fora da regra.
+     */
+    opcoes?: { desfazendo?: boolean },
   ) => Promise<{ conflitos: number } | void>;
   /**
    * Colunas que o USUÁRIO escondeu por cima da visão (1.1.7). Não são as

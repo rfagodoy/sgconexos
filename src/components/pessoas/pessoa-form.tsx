@@ -9,9 +9,11 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { criarPessoaSchema, type CamposOpcionais } from "@/lib/pessoas/schema";
+import { validarPessoaAlterada, type DadosPessoa } from "@/lib/pessoas/regras";
 import { maskCNPJ, maskCPF, maskCelular, maskFixo } from "@/lib/pessoas/validators";
 import { TIPO_CADASTRO_LABEL, type Pessoa, type TipoCadastro } from "@/lib/pessoas/types";
-import { criarPessoaConfirmada, updatePessoa } from "@/lib/pessoas/store";
+import { atualizarPessoaConfirmada, criarPessoaConfirmada } from "@/lib/pessoas/store";
+import { lerRecusaSomenteConsulta } from "@/lib/auth/somente-consulta-regra";
 import { focarPrimeiroErro } from "@/lib/focar-erro";
 
 interface PessoaFormProps {
@@ -39,6 +41,36 @@ const tipos: TipoCadastro[] = [
   "PJ_BRASILEIRA",
   "PJ_ESTRANGEIRA",
 ];
+
+/** A pessoa gravada nos termos da validação (opcionais vazios como `null`). */
+function dadosDaPessoa(pessoa: Pessoa): DadosPessoa {
+  return {
+    tipoCadastro: pessoa.tipoCadastro,
+    nome: pessoa.nome,
+    numeroIdentificacao: pessoa.numeroIdentificacao ?? null,
+    cnpj: pessoa.cnpj ?? null,
+    cpf: pessoa.cpf ?? null,
+    dataNascimento: pessoa.dataNascimento ?? null,
+    participanteFalecido: pessoa.participanteFalecido ?? null,
+    codigoSap: pessoa.codigoSap ?? "",
+    email: pessoa.email ?? "",
+    telefonesCelular: pessoa.telefonesCelular ?? [],
+    telefonesFixo: pessoa.telefonesFixo ?? [],
+    status: pessoa.status,
+  };
+}
+
+/** O resultado da validação como alteração de `Pessoa` (`null` vira ausente). */
+function paraPessoa(dados: DadosPessoa): Partial<Pessoa> {
+  return {
+    ...dados,
+    numeroIdentificacao: dados.numeroIdentificacao ?? undefined,
+    cnpj: dados.cnpj ?? undefined,
+    cpf: dados.cpf ?? undefined,
+    dataNascimento: dados.dataNascimento ?? undefined,
+    participanteFalecido: dados.participanteFalecido ?? undefined,
+  };
+}
 
 export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
   const navigate = useNavigate();
@@ -130,6 +162,56 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
         : {}),
     };
 
+    function mostrarErros(fieldErrors: Record<string, string>) {
+      setErrors(fieldErrors);
+      setSubmitting(false);
+      toast.error("Verifique os campos destacados.");
+      focarPrimeiroErro(Object.keys(fieldErrors));
+    }
+
+    // Edição (1.4.31): só o que mudou é conferido — a mesma regra do servidor
+    // (`lib/pessoas/regras.ts`). Um cadastro da carga com SAP "F01001441" ou
+    // CPF inválido salva a troca de um telefone; mudar o SAP para um valor fora
+    // da regra continua recusado.
+    if (mode === "edit" && initial) {
+      const antes = dadosDaPessoa(initial);
+      const { valores, falhas } = validarPessoaAlterada(antes, {
+        ...antes,
+        ...payload,
+        // Os campos de PF vão sempre (vazios inclusive): apagar a data de
+        // nascimento tem de chegar ao servidor como apagar.
+        dataNascimento: isPF ? dataNascimento || null : antes.dataNascimento,
+        participanteFalecido: isPF
+          ? participanteFalecido.trim() || null
+          : antes.participanteFalecido,
+      });
+      if (falhas.length) {
+        const fieldErrors: Record<string, string> = {};
+        for (const falha of falhas)
+          if (!fieldErrors[falha.campo]) fieldErrors[falha.campo] = falha.mensagem;
+        mostrarErros(fieldErrors);
+        return;
+      }
+      setErrors({});
+      // Espera o servidor (1.4.31): o aviso de sucesso e a saída da tela só
+      // depois do aceite; na recusa o formulário fica aberto com o motivo.
+      atualizarPessoaConfirmada(initial.id, paraPessoa(valores))
+        .then(() => {
+          toast.success("Pessoa atualizada com sucesso.");
+          navigate({ to: "/cadastros/pessoas/$id", params: { id: initial.id } });
+        })
+        .catch((erro) => {
+          toast.error(
+            lerRecusaSomenteConsulta(erro) ??
+              (erro instanceof Error && erro.message
+                ? `Não foi possível salvar a pessoa: ${erro.message}`
+                : "Não foi possível salvar a pessoa."),
+          );
+        })
+        .finally(() => setSubmitting(false));
+      return;
+    }
+
     const result = criarPessoaSchema(opcionais).safeParse(payload);
     if (!result.success) {
       const fieldErrors: Record<string, string> = {};
@@ -137,10 +219,7 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
         const campo = issue.path[0]?.toString() ?? "_";
         if (!fieldErrors[campo]) fieldErrors[campo] = issue.message;
       }
-      setErrors(fieldErrors);
-      setSubmitting(false);
-      toast.error("Verifique os campos destacados.");
-      focarPrimeiroErro(Object.keys(fieldErrors));
+      mostrarErros(fieldErrors);
       return;
     }
 
@@ -183,11 +262,6 @@ export function PessoaForm({ initial, mode, janela }: PessoaFormProps) {
           setSubmitting(false);
         });
       return;
-    }
-    if (initial) {
-      updatePessoa(initial.id, result.data as Partial<Pessoa>);
-      toast.success("Pessoa atualizada com sucesso.");
-      navigate({ to: "/cadastros/pessoas/$id", params: { id: initial.id } });
     }
     setSubmitting(false);
   }

@@ -224,9 +224,10 @@ function PessoaDetailPage() {
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                deletePessoa(pessoa.id);
-                toast.success("Cadastro excluído.");
-                navigate({ to: "/cadastros/pessoas" });
+                // Só sai da tela se o servidor aceitou (1.4.31); o aviso vem do store.
+                void deletePessoa(pessoa.id).then((excluiu) => {
+                  if (excluiu) navigate({ to: "/cadastros/pessoas" });
+                });
               }}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >

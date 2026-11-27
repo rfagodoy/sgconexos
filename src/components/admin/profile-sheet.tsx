@@ -16,8 +16,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { toast } from "@/lib/toast";
 import type { AccessProfile } from "@/lib/admin/types";
-import type { Permissao } from "@/lib/auth/permissions";
+import { TODAS_PERMISSOES, type Permissao } from "@/lib/auth/permissions";
 
 // ─── Definição dos módulos ────────────────────────────────────────────────────
 
@@ -246,7 +247,13 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
     if (open) {
       setName(profile?.name ?? "");
       setDescription(profile?.description ?? "");
-      setPerms(new Set(profile?.permissions ?? []));
+      // Só as permissões que o sistema ainda conhece (1.4.31): chave antiga
+      // que ficou gravada no perfil (renomeada em 2026) faria o servidor
+      // recusar o salvamento com "permissão desconhecida" — ela não aparece
+      // na tela nem vale para nada, então sai ao salvar.
+      setPerms(
+        new Set((profile?.permissions ?? []).filter((chave) => TODAS_PERMISSOES.includes(chave))),
+      );
     }
   }, [open, profile]);
 
@@ -271,7 +278,11 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
     if (!name.trim()) return;
     setSaving(true);
     try {
-      const data = { name, description, permissions: Array.from(perms) };
+      const data = {
+        name: name.trim(),
+        description: description.trim(),
+        permissions: Array.from(perms),
+      };
       if (isEdit && profile) {
         const { updateProfileAction } = await import("@/lib/admin/profile-actions");
         await updateProfileAction({ data: { id: profile.id, ...data } });
@@ -281,6 +292,11 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
       }
       onSaved?.();
       onOpenChange(false);
+    } catch (erro) {
+      // A recusa do servidor (1.4.31: tirar o acesso à Administração do próprio
+      // perfil ou do último administrador) aparece, e o formulário continua
+      // aberto com o que foi marcado. Antes a falha sumia sem aviso.
+      toast.error(erro instanceof Error ? erro.message : "Não foi possível salvar o perfil.");
     } finally {
       setSaving(false);
     }
@@ -314,6 +330,7 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
                 value={name}
                 onChange={(evento) => setName(evento.target.value)}
                 disabled={disabled}
+                maxLength={450}
               />
             </div>
             <div className="space-y-1.5">
@@ -329,6 +346,7 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
                 value={description}
                 onChange={(evento) => setDescription(evento.target.value)}
                 disabled={disabled}
+                maxLength={1000}
               />
             </div>
           </div>

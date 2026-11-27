@@ -7,9 +7,12 @@
  * como a aplicação chama, importando os módulos pelo Vite.
  *
  *   1. recusa que a pessoa provoca (excluir cadastro em uso): frase própria;
- *   2. erro inesperado (o banco recusa um texto grande demais): frase genérica
- *      com referência, sem o texto do SQL Server — que fica no registro, com a
- *      mesma referência;
+ *   2. erro inesperado (o banco falha ao gravar): frase genérica com
+ *      referência, sem o texto do SQL Server — que fica no registro, com a
+ *      mesma referência. Até a 1.4.30 a falha vinha de um nome grande demais;
+ *      desde a 1.4.31 o servidor recusa esse nome antes (entrada inválida, não
+ *      erro), então o teste cria por instantes uma trigger que faz o banco
+ *      falhar só para o nome do teste, e a apaga logo depois;
  *   3. recusa normal (sem permissão / validação) continua com o texto dela.
  *
  * Cria e remove o próprio usuário e o que gravar.
@@ -20,6 +23,9 @@ import { query, execute, getPool } from "../src/db/client";
 const BASE = process.argv[2] ?? "http://localhost:5173";
 const LOGIN = "e2e-mensagens";
 const SENHA = "Mensagens!2026#e2e";
+const TRIGGER_DO_TESTE = "tr_e2e_mensagens_erro_inesperado";
+const NOME_QUE_FALHA = "zz-e2e-erro-inesperado";
+const FALHA_DO_BANCO = "e2e: falha provocada no banco para o teste de erro inesperado";
 let falhas = 0;
 const diga = (ok: boolean, txt: string, det = "") => {
   console.log(`  ${ok ? "✓" : "✗"} ${txt}${ok ? "" : "  → " + det}`);
@@ -92,21 +98,25 @@ try {
   console.log("\nErro inesperado");
   const agora = new Date().toISOString();
   const id = `zzteste-${nanoid(6)}`;
+  await execute(`
+    CREATE OR ALTER TRIGGER ${TRIGGER_DO_TESTE} ON tipos_solicitacao AFTER INSERT, UPDATE AS
+    IF EXISTS (SELECT 1 FROM inserted WHERE nome = '${NOME_QUE_FALHA}')
+      THROW 50000, '${FALHA_DO_BANCO}', 1;`);
   const r2 = await chamar("upsertTipoSolicitacao", {
     id,
     codigo: "ZZ",
-    nome: "x".repeat(6000),
+    nome: NOME_QUE_FALHA,
     status: "ATIVO",
     criadoEm: agora,
     atualizadoEm: agora,
-  });
+  }).finally(() => execute(`DROP TRIGGER IF EXISTS ${TRIGGER_DO_TESTE}`));
   const ref = /referência ([A-Z2-9]{6})/.exec(r2)?.[1];
   if (r2 === "ok") {
     console.log("  (o banco aceitou o texto grande — caso não exercitado)");
     await execute(`delete from tipos_solicitacao where id = @p0`, [id]);
   } else {
     diga(/Erro inesperado no servidor/.test(r2) && !!ref, "frase genérica, com referência", r2);
-    diga(!/truncat|String or binary|tipos_solicitacao/i.test(r2), "sem o texto do SQL Server", r2);
+    diga(!/falha provocada|tipos_solicitacao/i.test(r2), "sem o texto do SQL Server", r2);
     const [reg] = await query<{
       mensagem: string;
       contexto: string | null;
@@ -118,7 +128,7 @@ try {
     );
     diga(!!reg, "o registro tem a mesma referência", JSON.stringify(reg));
     diga(
-      /truncat|String or binary/i.test(reg?.mensagem ?? ""),
+      /falha provocada/i.test(reg?.mensagem ?? ""),
       "e guarda a mensagem original do banco",
       reg?.mensagem,
     );
@@ -129,6 +139,7 @@ try {
   const r3 = await chamar("deleteFuncao", { id: 123 });
   diga(r3 !== "ok" && !/Erro inesperado/.test(r3), "entrada inválida: não vira erro genérico", r3);
 } finally {
+  await execute(`DROP TRIGGER IF EXISTS ${TRIGGER_DO_TESTE}`).catch(() => {});
   await execute(`delete from erros_sistema where usuario = @p0`, [LOGIN]).catch(() => {});
   await execute(`delete from managed_users where login = @p0`, [LOGIN]).catch(() => {});
   await browser.close();

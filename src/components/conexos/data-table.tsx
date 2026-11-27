@@ -41,6 +41,7 @@ import {
   lerTsv,
   mesmoValor,
   textoParaCopiar,
+  opcaoDaCelula,
   valorDeGravacao,
   type AcaoDesfazivel,
   type CelulaAlterada,
@@ -665,7 +666,7 @@ export function DataTable<T>({
     const numero = !!modoPlanilha && ehNumerica(col.type) && !col.editOptions;
     let init = "";
     if (col.editOptions) {
-      init = col.editOptions.find((opcao) => opcao.label === String(valor ?? ""))?.value ?? "";
+      init = opcaoDaCelula(col.editOptions, String(valor ?? ""))?.value ?? "";
     } else if (col.type === "date") {
       init = typeof valor === "string" ? valor.slice(0, 10) : "";
     } else if (numero) {
@@ -1156,7 +1157,10 @@ export function DataTable<T>({
    * Grava várias células. Marca todas como "salvando" até a grade recarregar
    * e devolve quantas ficaram de fora por conflito (outra pessoa gravou antes).
    */
-  const gravarLote = async (cels: { rowId: string; colId: string; valor: string }[]) => {
+  const gravarLote = async (
+    cels: { rowId: string; colId: string; valor: string }[],
+    opcoes?: { desfazendo?: boolean },
+  ) => {
     if (!cels.length) return 0;
     const chaves = cels.map((celula) => chaveCelula(celula.rowId, celula.colId));
     setSalvando((anteriores) => {
@@ -1168,6 +1172,7 @@ export function DataTable<T>({
       if (onCellsEdit) {
         const resultado = await onCellsEdit(
           cels.map((celula) => ({ rowId: celula.rowId, colId: celula.colId, value: celula.valor })),
+          opcoes,
         );
         return resultado?.conflitos ?? 0;
       }
@@ -1314,7 +1319,9 @@ export function DataTable<T>({
       setLinhasSel(null);
     }
     toast(`${verbo}: ${acao.rotulo}`, { action: desfazerDeNovo });
-    const conflitos = gravar.length ? await gravarLote(gravar) : 0;
+    const conflitos = gravar.length
+      ? await gravarLote(gravar, { desfazendo: sentido === "desfazer" })
+      : 0;
     const fora = mudaram + conflitos;
     if (fora) {
       toast.warning(

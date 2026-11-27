@@ -34,10 +34,15 @@ import {
   type ReexibicaoItem,
   fmtBRL,
 } from "@/lib/produtos/types";
-import { produtoSchema } from "@/lib/produtos/schema";
-import { createProduto, updateProduto } from "@/lib/produtos/store";
+import {
+  FOTO_MAX_BYTES,
+  FOTOS_POR_INTEGRANTE,
+  validarProduto,
+  type ProdutoEntrada,
+} from "@/lib/produtos/schema";
+import { fraseDaRecusa } from "@/lib/contratos/recusa";
+import { createProduto, salvarProduto } from "@/lib/produtos/store";
 import { focarPrimeiroErro } from "@/lib/focar-erro";
-import { upsertProduto } from "@/lib/produtos/actions";
 import { gerarConexosVenda, gerarConexosReexibicao } from "@/lib/conexos/store";
 import { useAuth } from "@/lib/auth";
 import { usePermissions } from "@/lib/auth/permissions";
@@ -191,7 +196,10 @@ export function ProdutoForm({ initial, mode }: Props) {
     return {
       tipoObraId,
       titulo,
-      numeroCapitulos: toNum(numeroCapitulos),
+      // O rascunho pode ficar sem capítulos; a coluna não aceita vazio, então
+      // vai 0 (até a 1.4.30 ia NaN, e o servidor recusava o rascunho).
+      numeroCapitulos:
+        status === "RASCUNHO" && !numeroCapitulos.trim() ? 0 : toNum(numeroCapitulos),
       dataInicioGravacao,
       dataFimGravacao,
       dataInicioExibicao,
@@ -203,42 +211,74 @@ export function ProdutoForm({ initial, mode }: Props) {
     };
   }
 
-  function persist(payload: ReturnType<typeof buildPayload>, msg: string) {
+  /**
+   * Grava e só então avisa e abre o produto (1.4.31): a recusa do servidor
+   * (regra, vínculo inativo, linha em uso) aparece pelo store, e o formulário
+   * fica como estava para a pessoa corrigir.
+   */
+  async function persist(payload: ReturnType<typeof buildPayload>, msg: string): Promise<void> {
     const input: Parameters<typeof createProduto>[0] = payload;
     if (mode === "create") {
-      const produto = createProduto(input);
+      const produto = await createProduto(input);
+      if (!produto) return;
       toast.success(msg);
       navigate({ to: "/produtos/$id", params: { id: produto.id } });
     } else if (initial) {
-      updateProduto(initial.id, input);
+      if (!(await salvarProduto(initial.id, input))) return;
       toast.success(msg);
       navigate({ to: "/produtos/$id", params: { id: initial.id } });
     }
+  }
+
+  /**
+   * A mesma conferência do servidor (1.4.31): na edição, só o que mudou — no
+   * produto e em cada linha dos filhos. O produto da carga com elenco sem
+   * papel continua editável; a linha nova ou alterada segue a regra.
+   */
+  function conferir(payload: ReturnType<typeof buildPayload>): boolean {
+    const { falhas } = validarProduto(
+      mode === "edit" && initial ? (initial as ProdutoEntrada) : null,
+      payload,
+    );
+    if (!falhas.length) {
+      setErrors({});
+      return true;
+    }
+    const fe: Record<string, string> = {};
+    for (const falha of falhas) {
+      if (!fe[falha.campo]) fe[falha.campo] = falha.mensagem;
+      const root = falha.campo.split(".")[0];
+      if (!fe[root]) fe[root] = falha.mensagem;
+    }
+    setErrors(fe);
+    const primeira = falhas[0].campo.split(".")[0];
+    setAba(
+      primeira === "elenco"
+        ? "elenco"
+        : primeira === "licenciamentos"
+          ? "licenciamento"
+          : primeira === "reexibicoes"
+            ? "reexibicoes"
+            : "produto",
+    );
+    toast.error(
+      falhas.length === 1 && falhas[0].campo === "elenco"
+        ? falhas[0].mensagem
+        : "Verifique os campos destacados.",
+    );
+    focarPrimeiroErro(Object.keys(fe));
+    return false;
   }
 
   function handleSalvarFinal(evento: React.FormEvent) {
     evento.preventDefault();
     setSubmitting(true);
     const payload = buildPayload(initial?.status === "INATIVO" ? "INATIVO" : "ATIVO");
-    const result = produtoSchema.safeParse(payload);
-    if (!result.success) {
-      const fe: Record<string, string> = {};
-      for (const issue of result.error.issues) {
-        const key = issue.path.join(".") || "_";
-        if (!fe[key]) fe[key] = issue.message;
-        const root = issue.path[0]?.toString();
-        if (root && !fe[root]) fe[root] = issue.message;
-      }
-      setErrors(fe);
+    if (!conferir(payload)) {
       setSubmitting(false);
-      toast.error("Verifique os campos destacados.");
-      setAba("produto");
-      focarPrimeiroErro(Object.keys(fe));
       return;
     }
-    setErrors({});
-    persist(result.data as ReturnType<typeof buildPayload>, "Produto salvo.");
-    setSubmitting(false);
+    void persist(payload, "Produto salvo.").finally(() => setSubmitting(false));
   }
 
   function handleSalvarRascunho() {
@@ -248,7 +288,12 @@ export function ProdutoForm({ initial, mode }: Props) {
       return;
     }
     const payload = buildPayload("RASCUNHO");
-    persist(payload, "Rascunho salvo.");
+    // Rascunho também confere o que grava: linha de elenco sem contrato,
+    // pessoa ou função não tem como ser gravada (até a 1.4.30 era descartada
+    // em silêncio, e a que já existia, apagada).
+    if (!conferir(payload)) return;
+    setSubmitting(true);
+    void persist(payload, "Rascunho salvo.").finally(() => setSubmitting(false));
   }
 
   return (
@@ -289,7 +334,12 @@ export function ProdutoForm({ initial, mode }: Props) {
           >
             Cancelar
           </Button>
-          <Button type="button" variant="outline" onClick={handleSalvarRascunho}>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={handleSalvarRascunho}
+            disabled={submitting}
+          >
             <FileText /> Salvar rascunho
           </Button>
           <Button type="submit" disabled={submitting}>
@@ -464,19 +514,25 @@ export function ProdutoForm({ initial, mode }: Props) {
                     }
                     onConfirm={async () => {
                       if (!initial) return;
-                      const produto = {
-                        ...initial,
-                        titulo,
-                        elenco,
-                        licenciamentos,
-                      };
-                      // Persiste estado atual antes de gerar para evitar perda de dados não salvos
-                      updateProduto(initial.id, { titulo, elenco, licenciamentos });
-                      const res = await gerarConexosVenda(produto, {
-                        usuario: user?.username,
-                        usuarioNome: user?.displayName,
-                      });
-                      toast.success(`${res.criados} conexo(s) de venda gerado(s) para o elenco.`);
+                      // Grava o produto e ESPERA a confirmação (1.4.31): o
+                      // servidor monta os conexos a partir do elenco e do
+                      // licenciamento GRAVADOS. Até a 1.4.30 a gravação ia sem
+                      // espera e a geração corria contra ela. Recusado (o
+                      // aviso é de `salvarProduto`), não gera.
+                      if (!(await salvarProduto(initial.id, { titulo, elenco, licenciamentos }))) {
+                        return;
+                      }
+                      try {
+                        const res = await gerarConexosVenda(
+                          { id: initial.id, licenciamentos },
+                          { usuario: user?.username, usuarioNome: user?.displayName },
+                        );
+                        toast.success(`${res.criados} conexo(s) de venda gerado(s) para o elenco.`);
+                      } catch (erro) {
+                        toast.error(
+                          fraseDaRecusa(erro) ?? "Os conexos de venda não foram gerados.",
+                        );
+                      }
                     }}
                   />
                 )}
@@ -541,24 +597,26 @@ export function ProdutoForm({ initial, mode }: Props) {
                     }
                     onConfirm={async () => {
                       if (!initial) return;
-                      const now = new Date().toISOString();
-                      const produto = {
-                        ...initial,
-                        titulo,
-                        elenco,
-                        reexibicoes,
-                        atualizadoEm: now,
-                      };
-                      // Atualiza em memória imediatamente
-                      updateProduto(initial.id, { titulo, elenco, reexibicoes });
-                      // Aguarda o produto + reexibições chegarem ao banco antes de
-                      // gerar os conexos (FK: conexos.reexibicao_id → reexibicoes.id)
-                      await upsertProduto({ data: produto }).catch(() => {});
-                      const res = await gerarConexosReexibicao(produto, undefined, {
-                        usuario: user?.username,
-                        usuarioNome: user?.displayName,
-                      });
-                      toast.success(`${res.criados} conexo(s) de reexibição gerado(s).`);
+                      // Grava o produto UMA vez e ESPERA a confirmação (1.4.31):
+                      // o servidor monta os conexos a partir do elenco e das
+                      // reexibições GRAVADOS. Até aqui o botão gravava duas
+                      // vezes ao mesmo tempo (`updateProduto` sem espera e
+                      // `upsertProduto`). Recusado (o aviso é de
+                      // `salvarProduto`), não gera.
+                      if (!(await salvarProduto(initial.id, { titulo, elenco, reexibicoes }))) {
+                        return;
+                      }
+                      try {
+                        const res = await gerarConexosReexibicao({ id: initial.id }, undefined, {
+                          usuario: user?.username,
+                          usuarioNome: user?.displayName,
+                        });
+                        toast.success(`${res.criados} conexo(s) de reexibição gerado(s).`);
+                      } catch (erro) {
+                        toast.error(
+                          fraseDaRecusa(erro) ?? "Os conexos de reexibição não foram gerados.",
+                        );
+                      }
                     }}
                   />
                 )}
@@ -723,6 +781,16 @@ const ElencoRow = memo(function ElencoRow({
 
   function handleFiles(files: FileList | null) {
     if (!files || !files.length) return;
+    // Os mesmos limites do servidor (1.4.31): avisar aqui evita a recusa ao salvar.
+    const grandes = Array.from(files).filter((arquivo) => arquivo.size > FOTO_MAX_BYTES);
+    if (grandes.length) {
+      toast.error(`Cada foto pode ter até ${FOTO_MAX_BYTES / 1024 / 1024} MB.`);
+      return;
+    }
+    if ((item.fotos?.length ?? 0) + files.length > FOTOS_POR_INTEGRANTE) {
+      toast.error(`Até ${FOTOS_POR_INTEGRANTE} fotos por integrante.`);
+      return;
+    }
     const readers = Array.from(files).map(
       (arquivo) =>
         new Promise<string>((resolve, reject) => {

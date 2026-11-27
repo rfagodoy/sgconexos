@@ -444,7 +444,13 @@ export interface AtributosDoConexo {
   orcamentoId: string | null;
 }
 
-/** ANTES de apagar: os atributos de cada conexo que a regeração substitui. */
+/**
+ * ANTES de apagar: os atributos de cada conexo que a regeração substitui.
+ *
+ * `[dataBase]` entre colchetes (1.4.31): DATABASE é palavra reservada do T-SQL,
+ * e `as dataBase` sem eles fazia toda geração cair com "Incorrect syntax near
+ * the keyword 'dataBase'" — desde a 1.4.13, quando a consulta entrou.
+ */
 export async function atributosEmVigor(
   tx: Tx,
   produtoId: string,
@@ -459,7 +465,7 @@ export async function atributosEmVigor(
     }
   >(
     `select c.elenco_item_id, c.origem, c.reexibicao_id, c.observacoes, c.ordem,
-            c.data_base as dataBase, c.orcamento_id as orcamentoId
+            c.data_base as [dataBase], c.orcamento_id as orcamentoId
        from conexos c
       where c.produto_id = @p0 and c.origem = @p1
         and (@p2 is null or c.reexibicao_id = @p2)`,

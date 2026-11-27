@@ -42,6 +42,17 @@ const diga = (ok: boolean, txt: string, det: unknown = "") => {
 
 const pessoaId = (sufixo: string) => `${PREFIXO_PESSOA}${sufixo}`;
 
+// O PRÓXIMO número que a sequence entregaria, para devolvê-la no fim (1.4.31).
+// O teste grava conexos com ids 9990001xx direto no banco, e a numeração
+// alinha a sequence pelo maior id que existe (sequencia-ids.ts): sem devolver,
+// a base de desenvolvimento ficava numerando a partir de 999000131.
+const [seq] = await query<{ v: number | string | null }>(
+  `select case when last_used_value is null then convert(bigint, current_value)
+          else convert(bigint, current_value) + convert(bigint, increment) end as v
+     from sys.sequences where name = 'conexos_id_seq'`,
+);
+const proximoNumero = Number(seq?.v ?? NaN);
+
 async function limpar() {
   await execute(
     `delete from conexos where id in (@p0, @p1, @p2)
@@ -412,9 +423,37 @@ try {
   );
 
   console.log("\nitens 1, 3, 5 e 6: tela");
+  // Espera a grade mostrar o conexo buscado na 1ª linha (1.4.31). Com os 1,5 s fixos
+  // de antes, numa base grande a busca às vezes ainda não tinha voltado, e o
+  // teste selecionava a primeira linha da grade inteira — um conexo "Pago",
+  // que bloqueia o rateio — e falhava procurando um botão que não aparece.
   const filtrarId = async (id: string) => {
     await page.getByPlaceholder(/Busca global/).fill(id);
-    await page.waitForTimeout(1500);
+    await page
+      .waitForFunction(
+        (procurado) => {
+          const linhas = [...document.querySelectorAll("tr")].filter((tr) =>
+            tr.querySelector("td"),
+          );
+          return (linhas[0]?.textContent ?? "").includes(procurado);
+        },
+        id,
+        { timeout: 60_000 },
+      )
+      .catch(async (erro) => {
+        const linhas = page.locator("tr:has(td)");
+        console.log(
+          `  (a busca por ${id} mostra ${await linhas.count()} linha(s); a 1ª: ${(
+            await linhas
+              .first()
+              .innerText()
+              .catch(() => "")
+          )
+            .replace(/\s+/g, " ")
+            .slice(0, 80)})`,
+        );
+        throw erro;
+      });
   };
   await execute(`update conexos set calc_busca = @p1 where id = @p0`, [ORIGEM, ORIGEM]);
   await filtrarId(ORIGEM);
@@ -831,6 +870,10 @@ try {
 } finally {
   await browser.close();
   await limpar().catch((erro) => console.error("limpeza:", erro));
+  if (Number.isSafeInteger(proximoNumero) && proximoNumero > 0)
+    await execute(`alter sequence conexos_id_seq restart with ${proximoNumero}`).catch((erro) =>
+      console.error("limpeza (sequence):", erro),
+    );
 }
 
 console.log(falhas ? `\n${falhas} FALHA(S)` : "\nOK");

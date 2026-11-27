@@ -1,14 +1,31 @@
 import { useSyncExternalStore } from "react";
-import type { LookupItem, StatusLookup } from "./types";
+import { lerRecusaSomenteConsulta } from "@/lib/auth/somente-consulta-regra";
+import type { ExtraField, LookupItem } from "./types";
 import type { LookupTableActions } from "./actions";
+import { REGRAS_LOOKUP, normalizarCodigo, proximoCodigo, type TabelaLookup } from "./regras";
+
+type EntradaLookup = { nome: string; codigo?: string; extra?: Record<string, string> };
 
 export interface LookupStore {
   use: () => LookupItem[];
   list: () => LookupItem[];
   reload: () => Promise<void>;
+  tabela: TabelaLookup;
   codeMode: "auto" | "manual";
   codeLength: number;
-  create: (input: { nome: string; codigo?: string; extra?: Record<string, string> }) => LookupItem;
+  nameMaxLength: number;
+  extraFields: ExtraField[];
+  /**
+   * Inclui sem esperar o servidor (o item aparece na hora; recusado, some).
+   * Para a tela que precisa do id na mesma hora, como o select de contratos.
+   */
+  create: (input: EntradaLookup) => LookupItem;
+  /**
+   * Inclui e ESPERA o servidor (1.4.31): a recusa (nome repetido, código em
+   * uso, regra do cadastro) sobe como erro com a frase do servidor, e o aviso
+   * de sucesso só aparece depois que ele aceitou.
+   */
+  criarConfirmado: (input: EntradaLookup) => Promise<LookupItem>;
   /**
    * Atualiza na hora na tela e grava no banco. A promessa resolve quando o
    * banco respondeu (`false` se falhou; nunca rejeita): quem precisa do dado
@@ -18,39 +35,38 @@ export interface LookupStore {
     id: string,
     patch: { nome?: string; codigo?: string; extra?: Record<string, string> },
   ) => Promise<boolean>;
-  remove: (id: string) => void;
-  toggleStatus: (id: string) => void;
+  /** O mesmo que `update`, mas a recusa sobe como erro com a frase do servidor. */
+  atualizarConfirmado: (
+    id: string,
+    patch: { nome?: string; codigo?: string; extra?: Record<string, string> },
+  ) => Promise<void>;
+  /** Exclui e ESPERA o servidor (1.4.31); recusada, o item volta e o erro sobe. */
+  remove: (id: string) => Promise<void>;
+  /** Ativa/inativa e espera o servidor; recusada, volta o status e o erro sobe. */
+  toggleStatus: (id: string) => Promise<void>;
   isCodigoTaken: (codigo: string, ignoreId?: string) => boolean;
   nextCodigo: () => string;
 }
 
-function pad2(numero: number) {
-  return numero.toString().padStart(2, "0");
+/** A frase de uma recusa do servidor para o aviso da tela. */
+export function mensagemDaRecusa(erro: unknown, padrao: string): string {
+  return (
+    lerRecusaSomenteConsulta(erro) ??
+    (erro instanceof Error && erro.message ? erro.message : padrao)
+  );
 }
 
 export function createLookupStore(opts: {
   storageKey: string;
-  seed: Array<{ nome: string; codigo?: string; extra?: Record<string, string> }>;
-  codeMode?: "auto" | "manual";
-  codeLength?: number;
+  /** A tabela no banco; dela saem as regras (`regras.ts`, 1.4.31). */
+  tabela: TabelaLookup;
+  /** Sem uso desde que os lookups vêm do banco; fica pela assinatura de `stores.ts`. */
+  seed: Array<EntradaLookup>;
   actions: LookupTableActions;
 }): LookupStore {
-  const codeMode = opts.codeMode ?? "auto";
-  const codeLength = opts.codeLength ?? (codeMode === "auto" ? 2 : 3);
-  const { storageKey, seed, actions } = opts;
-
-  function buildSeed(): LookupItem[] {
-    const now = new Date().toISOString();
-    return seed.map((semente, idx) => ({
-      id: `${storageKey}-${idx + 1}`,
-      codigo: semente.codigo ?? pad2(idx + 1),
-      nome: semente.nome,
-      extra: semente.extra,
-      status: "ATIVO" as StatusLookup,
-      criadoEm: now,
-      atualizadoEm: now,
-    }));
-  }
+  const { storageKey, actions, tabela } = opts;
+  const regra = REGRAS_LOOKUP[tabela];
+  const { codeMode, codeLength } = regra;
 
   let items: LookupItem[] = [];
   let initialized = false;
@@ -81,18 +97,84 @@ export function createLookupStore(opts: {
   }
 
   function nextCodigo(): string {
-    const max = items.reduce((acc, i) => Math.max(acc, parseInt(i.codigo, 10) || 0), 0);
-    return (max + 1).toString().padStart(codeLength, "0");
+    return proximoCodigo(
+      items.map((i) => i.codigo),
+      codeLength,
+    );
   }
 
   function isCodigoTaken(codigo: string, ignoreId?: string) {
-    const codigoLimpo = codigo.trim().toUpperCase();
-    return items.some((i) => i.id !== ignoreId && i.codigo.toUpperCase() === codigoLimpo);
+    const codigoLimpo = normalizarCodigo(codigo);
+    return items.some((i) => i.id !== ignoreId && normalizarCodigo(i.codigo) === codigoLimpo);
+  }
+
+  /** Troca o item pelo id (ou o tira, com `null`) e avisa a tela. */
+  function substituir(id: string, item: LookupItem | null) {
+    items = item ? items.map((i) => (i.id === id ? item : i)) : items.filter((i) => i.id !== id);
+    notify();
+  }
+
+  function novoItem({ nome, codigo, extra }: EntradaLookup): LookupItem {
+    const now = new Date().toISOString();
+    return {
+      id: `${storageKey}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      // Código automático: o número aqui é só a prévia; o servidor numera
+      // (1.4.31) e o que ele gravou substitui este quando a resposta chega.
+      codigo: codeMode === "auto" ? nextCodigo() : normalizarCodigo(codigo),
+      nome,
+      extra,
+      status: "ATIVO",
+      criadoEm: now,
+      atualizadoEm: now,
+    };
+  }
+
+  async function gravarNovo(item: LookupItem): Promise<LookupItem> {
+    items = [...items, item];
+    notify();
+    try {
+      const { codigo } = await actions.upsert({ data: item });
+      const gravado = { ...item, codigo };
+      substituir(item.id, gravado);
+      return gravado;
+    } catch (erro) {
+      substituir(item.id, null);
+      throw erro;
+    }
+  }
+
+  async function atualizarConfirmado(
+    id: string,
+    patch: { nome?: string; codigo?: string; extra?: Record<string, string> },
+  ): Promise<void> {
+    const original = items.find((i) => i.id === id);
+    if (!original) throw new Error("Registro não encontrado: recarregue a página.");
+    const updated: LookupItem = {
+      ...original,
+      nome: patch.nome ?? original.nome,
+      codigo:
+        codeMode === "manual" && patch.codigo !== undefined
+          ? normalizarCodigo(patch.codigo)
+          : original.codigo,
+      extra: patch.extra !== undefined ? patch.extra : original.extra,
+      atualizadoEm: new Date().toISOString(),
+    };
+    substituir(id, updated);
+    try {
+      await actions.upsert({ data: updated });
+    } catch (erro) {
+      // Recusado: a tela volta a mostrar o que está gravado.
+      substituir(id, original);
+      throw erro;
+    }
   }
 
   return {
+    tabela,
     codeMode,
     codeLength,
+    nameMaxLength: regra.nameMaxLength,
+    extraFields: regra.extraFields,
     use() {
       if (typeof window !== "undefined") {
         initFromDB();
@@ -117,77 +199,47 @@ export function createLookupStore(opts: {
     },
     nextCodigo,
     isCodigoTaken,
-    create({ nome, codigo, extra }) {
-      const now = new Date().toISOString();
-      const code = codeMode === "auto" ? nextCodigo() : (codigo ?? "").trim();
-      const item: LookupItem = {
-        id: `${storageKey}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-        codigo: code,
-        nome,
-        extra,
-        status: "ATIVO",
-        criadoEm: now,
-        atualizadoEm: now,
-      };
-      items = [...items, item];
-      notify();
-      actions.upsert({ data: item }).catch(() => {
-        items = items.filter((i) => i.id !== item.id);
-        notify();
+    create(input) {
+      const item = novoItem(input);
+      gravarNovo(item).catch((erro) => {
+        console.error(`[${storageKey}] falha ao incluir`, erro);
       });
       return item;
     },
+    criarConfirmado(input) {
+      return gravarNovo(novoItem(input));
+    },
     update(id, patch) {
-      let updated: LookupItem | undefined;
-      items = items.map((i) => {
-        if (i.id !== id) return i;
-        updated = {
-          ...i,
-          nome: patch.nome ?? i.nome,
-          codigo:
-            codeMode === "manual" && patch.codigo !== undefined ? patch.codigo.trim() : i.codigo,
-          extra: patch.extra !== undefined ? patch.extra : i.extra,
-          atualizadoEm: new Date().toISOString(),
-        };
-        return updated;
-      });
-      notify();
-      if (!updated) return Promise.resolve(false);
-      return actions.upsert({ data: updated }).then(
+      return atualizarConfirmado(id, patch).then(
         () => true,
-        () => {
-          console.error(`[${storageKey}] failed to update ${id} in DB`);
+        (erro) => {
+          console.error(`[${storageKey}] failed to update ${id} in DB`, erro);
           return false;
         },
       );
     },
-    remove(id) {
-      const backup = items.find((i) => i.id === id);
-      items = items.filter((i) => i.id !== id);
-      notify();
-      actions.delete({ data: { id } }).catch(() => {
-        if (backup) {
-          items = [...items, backup];
-          notify();
-        }
-      });
+    atualizarConfirmado,
+    async remove(id) {
+      // Só sai da tela depois que o servidor aceitou (1.4.31): antes a linha
+      // sumia e o aviso "Registro excluído." aparecia mesmo quando o banco
+      // recusava a exclusão de um registro em uso.
+      await actions.delete({ data: { id } });
+      substituir(id, null);
     },
-    toggleStatus(id) {
-      let updated: LookupItem | undefined;
-      items = items.map((i) => {
-        if (i.id !== id) return i;
-        updated = {
-          ...i,
-          status: i.status === "ATIVO" ? "INATIVO" : "ATIVO",
-          atualizadoEm: new Date().toISOString(),
-        };
-        return updated;
-      });
-      notify();
-      if (updated) {
-        actions.upsert({ data: updated }).catch(() => {
-          console.error(`[${storageKey}] failed to toggle status ${id} in DB`);
-        });
+    async toggleStatus(id) {
+      const original = items.find((i) => i.id === id);
+      if (!original) return;
+      const updated: LookupItem = {
+        ...original,
+        status: original.status === "ATIVO" ? "INATIVO" : "ATIVO",
+        atualizadoEm: new Date().toISOString(),
+      };
+      substituir(id, updated);
+      try {
+        await actions.upsert({ data: updated });
+      } catch (erro) {
+        substituir(id, original);
+        throw erro;
       }
     },
   };

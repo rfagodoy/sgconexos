@@ -6,7 +6,7 @@
  */
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { exigirPermissao, rotaPublica, criarSessao, ErroHttp } from "@/lib/auth/sessao";
+import { exigirPermissao, rotaPublica, criarSessao } from "@/lib/auth/sessao";
 import {
   SSO_PADRAO,
   LOGIN_EMERGENCIA,
@@ -16,6 +16,9 @@ import {
   urlDescoberta,
 } from "@/lib/auth/sso-config";
 import type { Executor } from "@/lib/historico/registrar";
+import { recusar, validar } from "./entrada";
+import { conferirMudancaDeUsuario } from "./regras-administracao";
+import { avisar } from "@/lib/aviso";
 
 const SYSTEM_ID = "system";
 const SSO_KEY = "sso";
@@ -42,21 +45,63 @@ async function fotografiaSso(executor: Executor) {
   };
 }
 
-const mapeamentoSchema = z.object({ grupo: z.string(), perfilId: z.string() });
+/**
+ * Tetos e formato (1.4.31). Antes qualquer texto de qualquer tamanho passava,
+ * inclusive mapeamento com grupo vazio e para um perfil que não existe —
+ * quem entrasse por aquele grupo ficava com um `profile_id` sem perfil, isto
+ * é, sem permissão nenhuma e sem que a tela explicasse por quê. A existência
+ * do perfil é conferida em `saveSsoConfig`, que fala com o banco.
+ */
+const mapeamentoSchema = z.object({
+  grupo: z
+    .string()
+    .trim()
+    .min(1, "Informe o grupo (nome ou GUID).")
+    .max(256, "No máximo 256 caracteres."),
+  perfilId: z.string().min(1, "Escolha o perfil.").max(150),
+});
+
+const texto = (max: number) => z.string().trim().max(max, `No máximo ${max} caracteres.`);
 
 const ssoSchema = z.object({
   habilitado: z.boolean(),
   tipo: z.enum(["entra", "adfs"]),
-  tenantId: z.string(),
-  adfsHost: z.string(),
-  clientId: z.string(),
+  tenantId: texto(100),
+  adfsHost: texto(255),
+  clientId: texto(200),
   /** Vazio = manter o segredo que já está gravado. */
-  clientSecret: z.string(),
-  urlBase: z.string(),
-  claimGrupos: z.string(),
-  mapeamentos: z.array(mapeamentoSchema),
-  rotuloBotao: z.string(),
+  clientSecret: z.string().max(2000, "No máximo 2000 caracteres."),
+  urlBase: texto(500),
+  claimGrupos: texto(200),
+  mapeamentos: z.array(mapeamentoSchema).max(200, "No máximo 200 mapeamentos."),
+  rotuloBotao: texto(100),
 });
+
+const ROTULOS_SSO = {
+  tenantId: "Tenant ID",
+  adfsHost: "Servidor ADFS",
+  clientId: "Client ID",
+  clientSecret: "Client Secret",
+  urlBase: "Endereço público",
+  claimGrupos: "Claim de grupos",
+  mapeamentos: "Mapeamentos",
+  rotuloBotao: "Texto do botão",
+};
+
+/** Cada perfil dos mapeamentos existe? Recusa 400 com o grupo que aponta errado. */
+async function exigirPerfisDosMapeamentos(mapeamentos: { grupo: string; perfilId: string }[]) {
+  if (!mapeamentos.length) return;
+  const { query } = await import("@/db/client");
+  const existentes = new Set(
+    (await query<{ id: string }>(`SELECT id FROM access_profiles`)).map((perfil) => perfil.id),
+  );
+  const errado = mapeamentos.find((mapeamento) => !existentes.has(mapeamento.perfilId));
+  if (errado)
+    recusar(
+      400,
+      `Dados inválidos. Mapeamentos: o grupo "${errado.grupo}" aponta para um perfil que não existe.`,
+    );
+}
 
 // ─── Configuração ─────────────────────────────────────────────────────────────
 
@@ -92,7 +137,7 @@ function segredoGuardadoPara(
     urlDescoberta(atual) !== urlDescoberta(novo) ||
     atual.clientId.trim() !== novo.clientId.trim()
   )
-    throw new ErroHttp(
+    recusar(
       400,
       "O provedor (tipo, tenant, host do ADFS ou client ID) mudou: digite o segredo de novo.",
     );
@@ -100,12 +145,13 @@ function segredoGuardadoPara(
 }
 
 export const saveSsoConfig = createServerFn({ method: "POST" })
-  .validator(ssoSchema)
+  .validator(validar(ssoSchema, ROTULOS_SSO))
   .handler(async ({ data }): Promise<{ ok: true }> => {
     const sessao = await exigirPermissao("administracao.configuracoes");
     const { comHistorico } = await import("@/lib/historico/registrar");
     const { lerSsoConfig } = await import("@/lib/auth/sso-servidor");
 
+    await exigirPerfisDosMapeamentos(data.mapeamentos);
     const atual = await lerSsoConfig();
     // Segredo em branco = não mexer no que está gravado. A tela nunca recebe o
     // valor atual, então enviá-lo de volta vazio é o caso NORMAL de quem só
@@ -118,7 +164,7 @@ export const saveSsoConfig = createServerFn({ method: "POST" })
     // O servidor valida de novo: a tela avisa enquanto se digita, mas quem
     // decide é aqui.
     const erros = validarSso(cfg, clientSecret.length > 0);
-    if (erros.length) throw new ErroHttp(400, erros.join(" "));
+    if (erros.length) recusar(400, erros.join(" "));
 
     const id = `${SYSTEM_ID}:${SSO_KEY}`;
     // O segredo vai cifrado para o banco (1.4.23, ver `segredos.ts`).
@@ -145,7 +191,7 @@ export const saveSsoConfig = createServerFn({ method: "POST" })
   });
 
 export const testarSso = createServerFn({ method: "POST" })
-  .validator(ssoSchema)
+  .validator(validar(ssoSchema, ROTULOS_SSO))
   .handler(async ({ data }) => {
     await exigirPermissao("administracao.configuracoes");
     const { lerSsoConfig, testarProvedor } = await import("@/lib/auth/sso-servidor");
@@ -193,7 +239,7 @@ async function comMensagemDoProvedor<T>(origem: string, fn: () => Promise<T>): P
     if (erro != null && typeof erro === "object" && "statusCode" in erro) throw erro;
     const { registrarErro } = await import("@/lib/log");
     await registrarErro(origem, erro);
-    throw new ErroHttp(403, erro instanceof Error ? erro.message : String(erro));
+    recusar(403, erro instanceof Error ? erro.message : String(erro));
   }
 }
 
@@ -245,7 +291,7 @@ export const concluirLoginSso = createServerFn({ method: "POST" })
     );
 
     if (!usuario) {
-      throw new ErroHttp(
+      recusar(
         403,
         `A conta "${identidade.login}" foi autenticada pelo provedor, mas não está ` +
           `cadastrada neste sistema. Peça ao administrador para cadastrá-la em ` +
@@ -253,7 +299,7 @@ export const concluirLoginSso = createServerFn({ method: "POST" })
       );
     }
     if (!usuario.active) {
-      throw new ErroHttp(403, `A conta "${identidade.login}" está inativa neste sistema.`);
+      recusar(403, `A conta "${identidade.login}" está inativa neste sistema.`);
     }
 
     // Grupo → perfil. O primeiro mapeamento que casar vence; a ordem da lista é
@@ -263,7 +309,7 @@ export const concluirLoginSso = createServerFn({ method: "POST" })
       emMinusculas.includes(mapeamento.grupo.trim().toLowerCase()),
     );
 
-    const perfilFinal = casou?.perfilId ?? usuario.profileId;
+    const perfilDoGrupo = casou?.perfilId ?? usuario.profileId;
 
     // O perfil que o grupo do AD decide muda o cadastro do usuário: entra no
     // histórico (1.4.30) como feito pelo sistema, origem "sso". Entrar sem
@@ -276,8 +322,32 @@ export const concluirLoginSso = createServerFn({ method: "POST" })
         tabela: "managed_users",
         origem: "sso",
       },
-      (executor) =>
-        executor.execute(
+      async (executor) => {
+        // Guarda do último administrador (1.4.31), a mesma da tela de
+        // usuários e com a mesma leitura travada: um mapeamento de grupo
+        // trocado (ou o AD mudando quem está no grupo) não pode tirar o
+        // último administrador ativo. Nesse caso o usuário entra com o perfil
+        // que já tinha e o aviso fica no registro. Sem `autorId` — quem muda
+        // é o sistema, não o próprio usuário.
+        let perfilFinal = perfilDoGrupo;
+        if (perfilDoGrupo !== usuario.profileId) {
+          const { lerEstadoAdministracao } = await import("./guarda-admin");
+          const estado = await lerEstadoAdministracao(executor);
+          const recusa = conferirMudancaDeUsuario({
+            usuarios: estado.usuarios,
+            perfilEhAdmin: estado.perfilEhAdmin,
+            autorId: "",
+            alvo: { id: usuario.id, ativo: true, perfilId: perfilDoGrupo },
+          });
+          if (recusa) {
+            avisar("sso: perfil do grupo mantido para não tirar o último administrador", null, {
+              login: identidade.login,
+              perfilDoGrupo,
+            });
+            perfilFinal = usuario.profileId;
+          }
+        }
+        return executor.execute(
           `UPDATE managed_users
               SET ad_sync = 1,
                   profile_id = @p1,
@@ -286,7 +356,8 @@ export const concluirLoginSso = createServerFn({ method: "POST" })
                   updated_at = @p4
             WHERE id = @p0`,
           [usuario.id, perfilFinal, identidade.nome, identidade.email, new Date()],
-        ),
+        );
+      },
     );
 
     await criarSessao(usuario.id);

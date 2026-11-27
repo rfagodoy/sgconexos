@@ -49,10 +49,17 @@ export const impactoNomeParticipanteSchema = z.object({
   alvo: alvoDoNome,
 });
 
+/**
+ * Trocar a parte do contrato pela célula. CONTRATADA não entra (1.4.31): a
+ * contratada só muda pela troca no conexo, com motivo e histórico
+ * (`troca-participante`), e a tela parou de mandar esse papel na 1.4.13 — mas
+ * o servidor ainda o aceitava, e por aqui a contratada mudava no contrato
+ * inteiro, sem motivo.
+ */
 export const trocarParteSchema = z.object({
-  conexoId: z.string().min(1),
-  papel: z.enum(["CONTRATANTE", "CONTRATADA", "INTERVENIENTE"]),
-  pessoaId: z.string().min(1).nullable(),
+  conexoId: z.string().min(1).max(150),
+  papel: z.enum(["CONTRATANTE", "INTERVENIENTE"]),
+  pessoaId: z.string().min(1).max(150).nullable(),
 });
 
 export const alterarTipoSchema = z.object({

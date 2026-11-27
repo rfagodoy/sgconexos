@@ -12,7 +12,6 @@ import {
   revogarSessoesDoUsuario,
   rotaPublica,
   sessaoAtual,
-  ErroHttp,
   type Sessao,
 } from "@/lib/auth/sessao";
 import {
@@ -23,12 +22,15 @@ import {
   registrarFalhaLogin,
 } from "@/lib/auth/bloqueio-login";
 import { avisar } from "@/lib/aviso";
+import { comHistorico, type Executor as ExecutorHistorico } from "@/lib/historico/registrar";
+import { recusar, validar } from "./entrada";
+import { historicoUsuario } from "./usuario-servidor";
 import {
-  comHistorico,
-  fotografar,
-  type Executor as ExecutorHistorico,
-  type OpcoesHistorico,
-} from "@/lib/historico/registrar";
+  LIMITES_TEXTO,
+  SENHA_MAX,
+  SENHA_MIN,
+  conferirMudancaDeUsuario,
+} from "./regras-administracao";
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
 
@@ -112,14 +114,14 @@ export const loginAction = createServerFn({ method: "POST" })
     const ip = ipDoCliente();
     const esperaIp = esperaDoIp(ip);
     if (esperaIp !== null) {
-      throw new ErroHttp(
+      recusar(
         429,
         `Muitas tentativas de acesso deste computador. Tente novamente em ${esperaIp} min.`,
       );
     }
     const bloqueio = await bloqueioEmMinutos(login);
     if (bloqueio !== null) {
-      throw new ErroHttp(
+      recusar(
         429,
         `Muitas tentativas de acesso. Tente novamente em ${bloqueio} min ou contate o administrador.`,
       );
@@ -172,9 +174,9 @@ export const loginAction = createServerFn({ method: "POST" })
     if (!user || !senhaConfere) {
       registrarFalhaDoIp(ip);
       await registrarFalhaLogin(login);
-      throw new ErroHttp(403, "Usuário ou senha inválidos.");
+      recusar(403, "Usuário ou senha inválidos.");
     }
-    if (!user.active) throw new ErroHttp(403, "Usuário inativo. Contate o administrador.");
+    if (!user.active) recusar(403, "Usuário inativo. Contate o administrador.");
 
     // ─── SSO LIGADO: senha local só vale para a conta de emergência ─────────
     //
@@ -193,7 +195,7 @@ export const loginAction = createServerFn({ method: "POST" })
       // admin — e comparar com ele trancaria para fora justamente a conta que
       // existe para destrancar o sistema.
       if (sso.habilitado && user.login !== LOGIN_EMERGENCIA) {
-        throw new ErroHttp(
+        recusar(
           403,
           "Este sistema entra pela conta da empresa. Use o botão de login da " +
             "empresa na tela de entrada.",
@@ -327,7 +329,7 @@ export const unlockUserAction = createServerFn({ method: "POST" })
       `SELECT login FROM managed_users WHERE id = @p0`,
       [data.id],
     );
-    if (!alvo) throw new ErroHttp(404, "Usuário não encontrado.");
+    if (!alvo) recusar(404, "Usuário não encontrado.");
     // Mesmo UPDATE de `desbloquearLogin`, mas pelo executor da transação
     // (1.4.30): o desbloqueio e o seu histórico (falhas e bloqueio zerados)
     // gravam juntos. Sem bloqueio gravado, nada muda e nada vai ao histórico.
@@ -360,44 +362,11 @@ const motivoStatusSchema = z.string().max(1000).optional();
 function exigirMotivo(motivo: string | undefined, ativo: boolean): string {
   const texto = (motivo ?? "").trim();
   if (!texto)
-    throw new ErroHttp(
-      400,
-      ativo ? "Informe o motivo da reativação." : "Informe o motivo da inativação.",
-    );
+    recusar(400, ativo ? "Informe o motivo da reativação." : "Informe o motivo da inativação.");
   return texto;
 }
 
 type Executor = { execute: (text: string, params?: readonly unknown[]) => Promise<number> };
-
-/**
- * Histórico de alterações (1.4.30): o usuário como fica gravado, mais o motivo
- * da última troca de status e o bloqueio por tentativas. Com o motivo junto, a
- * inativação aparece no histórico com o porquê, não só "ativo: sim → não".
- * `password_hash` entra mascarado como "(sigiloso)" (ver `diferencas.ts`).
- */
-async function fotografiaUsuario(executor: ExecutorHistorico, id: string) {
-  const usuario = await fotografar(executor, "managed_users", id);
-  if (!usuario) return null;
-  const [status] = await executor.query<{ motivo: string }>(
-    `SELECT TOP (1) motivo FROM usuarios_historico_status
-      WHERE usuario_id = @p0 ORDER BY feito_em DESC, id DESC`,
-    [id],
-  );
-  const [bloqueio] = await executor.query<{ falhas: number; bloqueadoAte: Date | null }>(
-    `SELECT falhas, bloqueado_ate AS bloqueadoAte FROM login_bloqueios WHERE login = @p0`,
-    [usuario.login],
-  );
-  return {
-    ...usuario,
-    motivo_status: status?.motivo ?? null,
-    falhas_login: bloqueio?.falhas ?? 0,
-    bloqueado_ate: bloqueio?.bloqueadoAte ?? null,
-  };
-}
-
-function historicoUsuario(autor: Sessao | null, id: string): OpcoesHistorico {
-  return { autor, cadastro: "usuarios", registroId: id, fotografia: fotografiaUsuario };
-}
 
 async function registrarTrocaDeStatus(
   tx: Executor,
@@ -449,37 +418,130 @@ const loginSchema = z
   .min(1)
   .max(150)
   .refine((login) => !login.includes(":"), 'O login não pode conter ":".')
-  .refine((login) => login.toLowerCase() !== "system", "Este login é reservado pelo sistema.");
+  .refine((login) => login.toLowerCase() !== "system", "Este login é reservado pelo sistema.")
+  .transform((login) => login.toLowerCase());
 
+/**
+ * Nome e e-mail (1.4.31): `trim` ANTES do mínimo — " " passava como nome — e
+ * teto do tamanho da coluna (NVARCHAR(450)), que antes estourava no banco com
+ * erro genérico.
+ */
+const nomeSchema = z
+  .string()
+  .trim()
+  .min(1, "Nome é obrigatório.")
+  .max(LIMITES_TEXTO.nomeUsuario, `No máximo ${LIMITES_TEXTO.nomeUsuario} caracteres.`);
+const emailSchema = z
+  .string()
+  .trim()
+  .max(LIMITES_TEXTO.email, `No máximo ${LIMITES_TEXTO.email} caracteres.`)
+  .pipe(z.email("E-mail inválido."));
+const perfilIdSchema = z.string().min(1, "Selecione um perfil de acesso.").max(150);
+
+const ROTULOS_USUARIO = {
+  name: "Nome",
+  email: "E-mail",
+  login: "Login",
+  profileId: "Perfil",
+  newPassword: "Nova senha",
+  motivoStatus: "Motivo",
+};
+
+/**
+ * Sem `password` e sem `adSync` (1.4.31):
+ *
+ *   • a senha inicial é gerada pelo SERVIDOR, em `sendWelcomeEmail`, que a
+ *     grava e envia ao e-mail cadastrado. Antes a tela gerava a senha e a
+ *     mandava aqui — e quem chamasse direto escolhia a senha que quisesse
+ *     (inclusive "1"). Aqui o usuário nasce com uma senha aleatória que
+ *     ninguém conhece, até o e-mail de boas-vindas trocá-la;
+ *   • `ad_sync` é marcado pelo login via SSO (`concluirLoginSso`), não pela
+ *     tela, que sempre mandava `false`.
+ *
+ * Campos a mais no pedido são descartados pelo Zod — uma tela antiga que
+ * ainda mande `password` não quebra, só não tem efeito.
+ */
 const createUserSchema = z.object({
-  name: z.string().min(1),
-  email: z.string().email(),
+  name: nomeSchema,
+  email: emailSchema,
   login: loginSchema,
-  password: z.string().min(1),
-  profileId: z.string().min(1),
+  profileId: perfilIdSchema,
   active: z.boolean(),
-  adSync: z.boolean(),
   /** Obrigatório quando o usuário já nasce inativo. */
   motivoStatus: motivoStatusSchema,
 });
 
+/** O perfil escolhido existe? Sem isto a FK recusava com erro genérico. */
+async function exigirPerfilExistente(perfilId: string): Promise<void> {
+  const { queryOne } = await import("@/db/client");
+  const perfil = await queryOne<{ id: string }>(`SELECT id FROM access_profiles WHERE id = @p0`, [
+    perfilId,
+  ]);
+  if (!perfil) recusar(400, "Dados inválidos. Perfil: perfil de acesso não encontrado.");
+}
+
+/**
+ * Login e e-mail únicos (1.4.31). O login já tinha índice único, mas na
+ * ALTERAÇÃO o conflito estourava no banco com erro genérico. O e-mail não tem
+ * índice, e o login pelo e-mail escolhe a conta mais antiga quando há dois
+ * iguais (ver `loginAction`) — o segundo cadastro nunca conseguia entrar pelo
+ * e-mail. Quem chama só confere o que MUDA: bases com e-mails repetidos de
+ * antes continuam editáveis.
+ */
+async function exigirLoginLivre(login: string, excetoId: string | null): Promise<void> {
+  const { queryOne } = await import("@/db/client");
+  const emUso = await queryOne<{ id: string }>(
+    `SELECT TOP (1) id FROM managed_users WHERE login = @p0 AND (@p1 IS NULL OR id <> @p1)`,
+    [login, excetoId],
+  );
+  if (emUso) recusar(409, `Login "${login}" já está em uso.`);
+}
+
+async function exigirEmailLivre(email: string, excetoId: string | null): Promise<void> {
+  const { queryOne } = await import("@/db/client");
+  const emUso = await queryOne<{ id: string }>(
+    `SELECT TOP (1) id FROM managed_users
+      WHERE LOWER(LTRIM(RTRIM(email))) = LOWER(@p0) AND email <> ''
+        AND (@p1 IS NULL OR id <> @p1)`,
+    [email, excetoId],
+  );
+  if (emUso) recusar(409, `O e-mail "${email}" já está cadastrado para outro usuário.`);
+}
+
+/** Recusa 409 o que deixaria a Administração sem ninguém (ver `regras-administracao.ts`). */
+async function exigirAdministracaoComSaida(
+  tx: ExecutorHistorico,
+  autorId: string,
+  alvo: { id: string; ativo: boolean; perfilId: string },
+): Promise<void> {
+  const { lerEstadoAdministracao } = await import("./guarda-admin");
+  const estado = await lerEstadoAdministracao(tx);
+  const recusa = conferirMudancaDeUsuario({
+    usuarios: estado.usuarios,
+    perfilEhAdmin: estado.perfilEhAdmin,
+    autorId,
+    alvo,
+  });
+  if (recusa) recusar(409, recusa);
+}
+
 export const createUserAction = createServerFn({ method: "POST" })
-  .validator(createUserSchema)
+  .validator(validar(createUserSchema, ROTULOS_USUARIO))
   .handler(async ({ data }): Promise<ManagedUser> => {
     const sessao = await exigirPermissao("administracao.acessar");
-    const { queryOne } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
     const { nanoid } = await import("nanoid");
+    const { randomBytes } = await import("node:crypto");
     // Nascer inativo também é uma inativação, e entra no histórico com o motivo.
     const motivo = data.active ? null : exigirMotivo(data.motivoStatus, false);
 
-    const existing = await queryOne<{ id: string }>(
-      `SELECT TOP (1) id FROM managed_users WHERE login = @p0`,
-      [data.login.trim().toLowerCase()],
-    );
-    if (existing) throw new ErroHttp(409, `Login "${data.login}" já está em uso.`);
+    await exigirPerfilExistente(data.profileId);
+    await exigirLoginLivre(data.login, null);
+    await exigirEmailLivre(data.email, null);
 
-    const hash = await bcrypt.hash(data.password, 12);
+    // Senha que ninguém conhece (1.4.31): a que vale é a do e-mail de
+    // boas-vindas, gerada pelo servidor em seguida (`sendWelcomeEmail`).
+    const hash = await bcrypt.hash(randomBytes(32).toString("base64url"), 12);
     const now = new Date();
     const id = nanoid();
     // Inclusão, motivo e histórico de alterações (1.4.30) na mesma transação.
@@ -490,13 +552,13 @@ export const createUserAction = createServerFn({ method: "POST" })
          VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10)`,
         [
           id,
-          data.name.trim(),
-          data.email.trim(),
-          data.login.trim().toLowerCase(),
+          data.name,
+          data.email,
+          data.login,
           hash,
           data.profileId,
           data.active,
-          data.adSync,
+          false,
           true,
           now,
           now,
@@ -506,12 +568,12 @@ export const createUserAction = createServerFn({ method: "POST" })
     });
     return toUser({
       id,
-      name: data.name.trim(),
-      email: data.email.trim(),
-      login: data.login.trim().toLowerCase(),
+      name: data.name,
+      email: data.email,
+      login: data.login,
       profileId: data.profileId,
       active: data.active,
-      adSync: data.adSync,
+      adSync: false,
       mustChangePassword: true,
       createdAt: now,
       updatedAt: now,
@@ -519,51 +581,68 @@ export const createUserAction = createServerFn({ method: "POST" })
   });
 
 const updateUserSchema = z.object({
-  id: z.string(),
-  name: z.string().min(1),
-  email: z.string().email(),
+  id: z.string().min(1).max(150),
+  name: nomeSchema,
+  email: emailSchema,
+  // Continua editável (decisão de 26/11/2026), com as mesmas regras da inclusão.
   login: loginSchema,
-  profileId: z.string().min(1),
+  profileId: perfilIdSchema,
   active: z.boolean(),
-  adSync: z.boolean(),
-  newPassword: z.string().optional(),
+  /**
+   * Mesma faixa de `changePasswordAction` (1.4.31). Antes valia qualquer
+   * texto — "1" inclusive —, e a tela pedia só 4 caracteres.
+   */
+  newPassword: z
+    .string()
+    .min(SENHA_MIN, `Mínimo de ${SENHA_MIN} caracteres.`)
+    .max(SENHA_MAX, `No máximo ${SENHA_MAX} caracteres.`)
+    .optional(),
   /** Obrigatório quando `active` muda: o motivo da inativação ou da reativação. */
   motivoStatus: motivoStatusSchema,
 });
 
 export const updateUserAction = createServerFn({ method: "POST" })
-  .validator(updateUserSchema)
+  .validator(validar(updateUserSchema, ROTULOS_USUARIO))
   .handler(async ({ data }): Promise<ManagedUser> => {
     const sessao = await exigirPermissao("administracao.acessar");
     const { query, queryOne } = await import("@/db/client");
     const bcrypt = await import("bcryptjs");
 
-    const atual = await queryOne<{ active: boolean }>(
-      `SELECT active FROM managed_users WHERE id = @p0`,
-      [data.id],
-    );
-    if (!atual) throw new ErroHttp(404, "Usuário não encontrado.");
+    const atual = await queryOne<{
+      active: boolean;
+      profileId: string;
+      login: string;
+      email: string;
+    }>(`SELECT active, profile_id AS profileId, login, email FROM managed_users WHERE id = @p0`, [
+      data.id,
+    ]);
+    if (!atual) recusar(404, "Usuário não encontrado.");
     const trocouStatus = !!atual.active !== data.active;
     const motivo = trocouStatus ? exigirMotivo(data.motivoStatus, data.active) : null;
 
+    if (data.profileId !== atual.profileId) await exigirPerfilExistente(data.profileId);
+    if (data.login !== atual.login.toLowerCase()) await exigirLoginLivre(data.login, data.id);
+    if (data.email.toLowerCase() !== (atual.email ?? "").trim().toLowerCase())
+      await exigirEmailLivre(data.email, data.id);
+
     // Colunas mutáveis sempre atualizadas; a senha entra só quando informada.
+    // `ad_sync` saiu (1.4.31): quem o marca é o login via SSO, e a tela, que
+    // sempre mandava `false`, desmarcava a cada edição.
     const cols = [
       "name = @p1",
       "email = @p2",
       "login = @p3",
       "profile_id = @p4",
       "active = @p5",
-      "ad_sync = @p6",
-      "updated_at = @p7",
+      "updated_at = @p6",
     ];
     const params: unknown[] = [
       data.id,
-      data.name.trim(),
-      data.email.trim(),
-      data.login.trim().toLowerCase(),
+      data.name,
+      data.email,
+      data.login,
       data.profileId,
       data.active,
-      data.adSync,
       new Date(),
     ];
     // ⚠️ Senha nova posta pelo ADMINISTRADOR obriga a troca no próximo acesso —
@@ -576,10 +655,10 @@ export const updateUserAction = createServerFn({ method: "POST" })
     // mandou por e-mail. Ou seja: exatamente a senha que mais gente conhece era
     // a única que o sistema não pedia para trocar.
     //
-    // Vale para os dois caminhos da tela ("Gerar nova senha e reenviar" e o
-    // campo de senha manual), porque ambos chegam aqui.
+    // Vale para o campo de senha manual. "Gerar nova senha e reenviar" passou a
+    // ser `sendWelcomeEmail` (1.4.31), que faz o mesmo no servidor.
     if (data.newPassword) {
-      cols.push("password_hash = @p8", "must_change_password = 1");
+      cols.push("password_hash = @p7", "must_change_password = 1");
       params.push(await bcrypt.hash(data.newPassword, 12));
     }
 
@@ -587,6 +666,14 @@ export const updateUserAction = createServerFn({ method: "POST" })
     // seria exatamente o que a exigência existe para impedir. O histórico de
     // alterações (1.4.30) vai na mesma transação, com o motivo junto.
     await comHistorico(historicoUsuario(sessao, data.id), async (tx) => {
+      // Ninguém se inativa nem tira o próprio acesso, e o último administrador
+      // ativo não perde o acesso (1.4.31). Na transação, com as linhas
+      // travadas: ver `guarda-admin.ts`.
+      await exigirAdministracaoComSaida(tx, sessao.userId, {
+        id: data.id,
+        ativo: data.active,
+        perfilId: data.profileId,
+      });
       await tx.execute(`UPDATE managed_users SET ${cols.join(", ")} WHERE id = @p0`, params);
       if (motivo) await registrarTrocaDeStatus(tx, data.id, data.active, motivo, sessao);
     });
@@ -662,12 +749,12 @@ export const changePasswordAction = createServerFn({ method: "POST" })
         !!data.currentPassword &&
         !!hashAtual &&
         (await bcrypt.compare(data.currentPassword, hashAtual));
-      if (!confere) throw new ErroHttp(403, "Senha atual incorreta.");
+      if (!confere) recusar(403, "Senha atual incorreta.");
     }
     // A senha nova não pode ser a mesma (1.4.28): a troca obrigatória existe para
     // tirar a senha inicial de uso, e repeti-la anulava o propósito.
     if (hashAtual && (await bcrypt.compare(data.newPassword, hashAtual)))
-      throw new ErroHttp(400, "A nova senha precisa ser diferente da atual.");
+      recusar(400, "A nova senha precisa ser diferente da atual.");
     const hash = await bcrypt.hash(data.newPassword, 12);
     // A troca entra no histórico (1.4.30) só como "Senha: (sigiloso)": nem a
     // senha nem o hash vão para lá (ver `diferencas.ts`).

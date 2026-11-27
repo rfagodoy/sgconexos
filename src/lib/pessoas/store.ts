@@ -44,11 +44,37 @@ export async function criarPessoaConfirmada(
   };
   cache.gravarLocal(pessoa);
   try {
-    await upsertPessoa({ data: pessoa });
-    return pessoa;
+    // O servidor devolve a pessoa como gravou (1.4.31: nome aparado, CNPJ sem
+    // máscara, datas dele) — é ela que segue para a tela.
+    const gravada = await upsertPessoa({ data: pessoa });
+    cache.gravarLocal(gravada);
+    return gravada;
   } catch (erro) {
     cache.removerLocal(pessoa.id);
     throw erro;
+  } finally {
+    cache.listaMudou();
+  }
+}
+
+/**
+ * Altera e ESPERA o servidor (1.4.31) — a tela de edição. Até a 1.4.30 o aviso
+ * "Pessoa atualizada" vinha antes da resposta; agora o servidor também recusa
+ * na edição (CPF/CNPJ de outra pessoa, regra de um campo alterado), e o aviso
+ * de sucesso não pode aparecer antes da recusa. Na recusa, o cache volta ao
+ * original e o erro sobe para a tela.
+ */
+export async function atualizarPessoaConfirmada(
+  id: string,
+  patch: Partial<Pessoa>,
+): Promise<Pessoa> {
+  const original = cache.obter(id);
+  if (!original) throw new Error("Não foi possível salvar: recarregue a página e tente de novo.");
+  const updated: Pessoa = { ...original, ...patch, id, atualizadoEm: new Date().toISOString() };
+  try {
+    const gravada = await upsertPessoa({ data: updated });
+    cache.gravarLocal(gravada);
+    return gravada;
   } finally {
     cache.listaMudou();
   }
@@ -66,30 +92,48 @@ export function updatePessoa(id: string, patch: Partial<Pessoa>): Pessoa | undef
   const updated: Pessoa = { ...original, ...patch, id, atualizadoEm: new Date().toISOString() };
   cache.gravarLocal(updated);
   upsertPessoa({ data: updated })
+    .then((gravada) => cache.gravarLocal(gravada))
     .catch((erro) => {
       console.error(`[pessoas] falha ao gravar ${id}`, erro);
       cache.gravarLocal(original);
+      // A recusa do servidor tem a frase da regra (1.4.31: "Dados inválidos.
+      // Código SAP: …"); sem ela, a frase de sempre.
       toast.error(
         lerRecusaSomenteConsulta(erro) ??
-          "Não foi possível salvar a pessoa. A alteração foi revertida.",
+          (erro instanceof Error && erro.message
+            ? `Não foi possível salvar a pessoa: ${erro.message}`
+            : "Não foi possível salvar a pessoa. A alteração foi revertida."),
       );
     })
     .finally(cache.listaMudou);
   return updated;
 }
 
-export function deletePessoa(id: string): void {
-  const backup = cache.obter(id);
-  cache.removerLocal(id);
-  deletePessoaById({ data: { id } })
-    .catch((erro) => {
-      console.error(`[pessoas] falha ao excluir ${id}`, erro);
-      if (backup) cache.gravarLocal(backup);
-      toast.error(
-        lerRecusaSomenteConsulta(erro) ?? "Não foi possível excluir a pessoa. Ela foi mantida.",
-      );
-    })
-    .finally(cache.listaMudou);
+/**
+ * Exclui e ESPERA o servidor (1.4.31). Até a 1.4.30 a pessoa sumia da tela e o
+ * aviso "Cadastro excluído." aparecia antes da resposta — e a exclusão de uma
+ * pessoa em uso era recusada logo depois. Agora o aviso de sucesso só vem
+ * depois do aceite, e a recusa diz quem usa a pessoa ("em uso por 3 conexos").
+ * Devolve se excluiu; a recusa já vira aviso aqui.
+ */
+export async function deletePessoa(id: string): Promise<boolean> {
+  try {
+    await deletePessoaById({ data: { id } });
+    cache.removerLocal(id);
+    toast.success("Cadastro excluído.");
+    return true;
+  } catch (erro) {
+    console.error(`[pessoas] falha ao excluir ${id}`, erro);
+    toast.error(
+      lerRecusaSomenteConsulta(erro) ??
+        (erro instanceof Error && erro.message
+          ? erro.message
+          : "Não foi possível excluir a pessoa. Ela foi mantida."),
+    );
+    return false;
+  } finally {
+    cache.listaMudou();
+  }
 }
 
 /**

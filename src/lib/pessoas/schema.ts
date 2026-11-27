@@ -11,6 +11,23 @@ export interface CamposOpcionais {
   email?: boolean;
 }
 
+/**
+ * Teto dos telefones (1.4.31): até 10 de cada tipo, cada um com até 20
+ * caracteres. A validação de formato conta só os dígitos, e sem teto um pedido
+ * direto gravava um texto de qualquer tamanho com 11 dígitos no meio.
+ */
+export const MAX_TELEFONES = 10;
+export const MAX_CARACTERES_TELEFONE = 20;
+
+const listaDeTelefones = () =>
+  z
+    .array(
+      z
+        .string()
+        .max(MAX_CARACTERES_TELEFONE, `Máximo ${MAX_CARACTERES_TELEFONE} caracteres por telefone`),
+    )
+    .max(MAX_TELEFONES, `Máximo ${MAX_TELEFONES} telefones`);
+
 const baseFields = (opcionais: CamposOpcionais) => ({
   nome: z
     .string()
@@ -32,12 +49,10 @@ const baseFields = (opcionais: CamposOpcionais) => ({
     .refine((valor) => !!opcionais.email || valor.length > 0, "E-mail é obrigatório")
     .refine((valor) => valor.length <= 75, "Máximo 75 caracteres")
     .refine((valor) => valor === "" || valor.includes("@"), "E-mail deve conter @"),
-  telefonesCelular: z
-    .array(z.string())
+  telefonesCelular: listaDeTelefones()
     .transform((arr) => arr.map((texto) => texto.trim()).filter(Boolean))
     .refine((arr) => arr.every(isValidCelular), "Celulares devem ter formato (XX) XXXXX-XXXX"),
-  telefonesFixo: z
-    .array(z.string())
+  telefonesFixo: listaDeTelefones()
     .transform((arr) => arr.map((texto) => texto.trim()).filter(Boolean))
     .refine((arr) => arr.every(isValidFixo), "Telefones fixos devem ter formato (XX) XXXX-XXXX"),
   status: z.enum(["ATIVO", "INATIVO"]),
@@ -64,7 +79,11 @@ export function criarPessoaSchema(opcionais: CamposOpcionais = {}) {
     // ── Pessoa Física Brasileira ──────────────────────────────────────────────
     z.object({
       tipoCadastro: z.literal("PF_BRASILEIRA"),
-      cpf: z.string().min(1, "CPF é obrigatório").refine(isValidCPF, "CPF inválido"),
+      cpf: z
+        .string()
+        .min(1, "CPF é obrigatório")
+        .max(14, "CPF inválido")
+        .refine(isValidCPF, "CPF inválido"),
       ...pfFields,
       ...base,
     }),
@@ -75,6 +94,7 @@ export function criarPessoaSchema(opcionais: CamposOpcionais = {}) {
       cnpj: z
         .string()
         .min(1, "CNPJ é obrigatório")
+        .max(18, "CNPJ inválido")
         .transform((valor) => cnpjStrip(valor))
         .refine((valor) => valor.length === 14, "CNPJ deve ter 14 caracteres")
         .refine((valor) => cnpjIsValid(valor), "CNPJ inválido"),

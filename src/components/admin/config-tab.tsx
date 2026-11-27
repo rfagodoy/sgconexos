@@ -112,6 +112,7 @@ function ConfigTabInner() {
   const [saving, setSaving] = useState(false);
   const [hasExistingPass, setHasExistingPass] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "error">("idle");
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   // Diálogo de teste
@@ -166,8 +167,11 @@ function ConfigTabInner() {
       setHasExistingPass(true);
       setPass("");
       setTimeout(() => setSaveStatus("idle"), 3000);
-    } catch {
+    } catch (erro) {
+      // A recusa do servidor (1.4.31: remetente fora do formato, host com
+      // espaço…) diz o motivo; antes a tela sempre culpava o banco.
       setSaveStatus("error");
+      setSaveError(erro instanceof Error && erro.message ? erro.message : null);
     } finally {
       setSaving(false);
     }
@@ -359,7 +363,7 @@ function ConfigTabInner() {
       {saveStatus === "error" && (
         <div className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
           <AlertCircle className="h-4 w-4 shrink-0" />
-          Erro ao salvar. Verifique sua conexão com o banco de dados.
+          {saveError ?? "Erro ao salvar. Verifique sua conexão com o banco de dados."}
         </div>
       )}
 

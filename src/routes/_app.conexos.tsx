@@ -34,7 +34,7 @@ import {
   deleteConexos,
   gerarEstorno,
   reloadAudit,
-  auditarLinhas,
+  recarregarAuditoriaSeAberta,
 } from "@/lib/conexos/store";
 import { BotaoDesfazer } from "@/components/conexos/botao-desfazer";
 import type {
@@ -62,6 +62,7 @@ import type { PessoaParaEscolha } from "@/lib/conexos/edicao-cadastros";
 import type { AlvoTroca } from "@/lib/conexos/troca-participante-entradas";
 import { TIPOS_PESSOA_FISICA } from "@/lib/pessoas/types";
 import { lerConflito } from "@/lib/conexos/conflito";
+import { lerRecusaSomenteConsulta } from "@/lib/auth/somente-consulta-regra";
 import { usePresenca } from "@/lib/conexos/use-presenca";
 import { CartaoImportacao } from "@/components/conexos/cartao-importacao";
 import { temEtapaLayout } from "@/components/conexos/etapa-layout";
@@ -90,6 +91,7 @@ import {
   tiposObraStore,
   CONSIDERAR_FUNCAO_OPTIONS,
 } from "@/lib/lookups/stores";
+import type { LookupItem } from "@/lib/lookups/types";
 import { type ConexoRow } from "@/lib/conexos/derive";
 import { decodificarLinha, type PaginaConexos } from "@/lib/conexos/pagina";
 import { usePreferenciaPersistida } from "@/lib/preferences/persistido";
@@ -499,6 +501,52 @@ function ConexosPage() {
   // Página atual de linhas (vinda do servidor).
   const rows = pageData.rows;
 
+  /**
+   * Os cadastros INATIVOS que são o valor atual de alguma linha carregada, por
+   * coluna (1.4.31). As listas da edição oferecem só os ativos — escolher um
+   * inativo é vínculo novo, e o servidor o recusa —, mas a DataTable lê a
+   * célula pelo RÓTULO da lista (abrir o editor, o Ctrl+Z): sem o inativo da
+   * linha na lista, a célula abriria em branco e o Ctrl+Z gravaria vazio no
+   * lugar dele. Fica a concessão: esses poucos inativos aparecem na lista da
+   * coluna enquanto a página os mostra; escolhê-los em OUTRA linha é recusado
+   * pelo servidor, com a frase na tela.
+   *
+   * Chave em texto para `allColumns` só se refazer quando o conjunto muda — a
+   * maioria das páginas não tem inativo nenhum.
+   */
+  const chaveInativosEmUso = useMemo(() => {
+    const fontes: [string, LookupItem[]][] = [
+      ["tipoObra", tiposObra],
+      ["moeda", moedas],
+      ["contratoSaIndice", indices],
+      ["contratoSaPais", paises],
+      ["contratoVendaPais", paises],
+      ["territorioExibicao", paises],
+      ["funcao", funcoes],
+      ["orcamento", orcamentos],
+      ["situacao", situacoes],
+      ["tipoSolicitacao", tiposSol],
+    ];
+    const porColuna: Record<string, string[]> = {};
+    for (const [colId, itens] of fontes) {
+      const inativos = new Set(
+        itens.filter((item) => item.status !== "ATIVO").map((item) => item.nome),
+      );
+      if (!inativos.size) continue;
+      const vistos = new Set<string>();
+      for (const linha of rows) {
+        const valor = linha ? (linha as unknown as Record<string, unknown>)[colId] : undefined;
+        if (typeof valor === "string" && inativos.has(valor)) vistos.add(valor);
+      }
+      if (vistos.size) porColuna[colId] = [...vistos].sort();
+    }
+    return JSON.stringify(porColuna);
+  }, [rows, tiposObra, moedas, indices, paises, funcoes, orcamentos, situacoes, tiposSol]);
+  const inativosEmUso = useMemo(
+    () => JSON.parse(chaveInativosEmUso) as Record<string, string[]>,
+    [chaveInativosEmUso],
+  );
+
   // `deriveDeps` existia aqui — um objeto com os cadastros inteiros para derivar
   // linhas em memória, do tempo em que a importação montava tudo no navegador.
   // Estava DEFINIDO E NUNCA USADO: a importação passou a acontecer no servidor,
@@ -804,7 +852,7 @@ function ConexosPage() {
         accessor: (linha) => linha.tipoObra,
         width: 160,
         editable: true,
-        editOptions: tiposObra.map((tipo) => ({ value: tipo.id, label: tipo.nome })),
+        editOptions: opcoesDaEdicao(tiposObra, inativosEmUso.tipoObra),
         editOptionsRequired: true,
       },
       {
@@ -1021,7 +1069,7 @@ function ConexosPage() {
         accessor: (linha) => linha.moeda,
         width: 140,
         editable: true,
-        editOptions: moedas.map((moeda) => ({ value: moeda.id, label: moeda.nome })),
+        editOptions: opcoesDaEdicao(moedas, inativosEmUso.moeda),
       },
       {
         // Índice de reajuste existe SÓ em contrato de Serviços Artísticos — não
@@ -1032,7 +1080,7 @@ function ConexosPage() {
         accessor: (linha) => linha.contratoSaIndice,
         width: 180,
         editable: true,
-        editOptions: indices.map((indice) => ({ value: indice.id, label: indice.nome })),
+        editOptions: opcoesDaEdicao(indices, inativosEmUso.contratoSaIndice),
       },
       {
         id: "contratoSaPais",
@@ -1041,7 +1089,7 @@ function ConexosPage() {
         accessor: (linha) => linha.contratoSaPais,
         width: 160,
         editable: true,
-        editOptions: paises.map((pais) => ({ value: pais.id, label: pais.nome })),
+        editOptions: opcoesDaEdicao(paises, inativosEmUso.contratoSaPais),
       },
       {
         id: "contratoSaPercReexibicao",
@@ -1165,7 +1213,7 @@ function ConexosPage() {
         accessor: (linha) => linha.funcao,
         width: 160,
         editable: true,
-        editOptions: funcoes.map((funcao) => ({ value: funcao.id, label: funcao.nome })),
+        editOptions: opcoesDaEdicao(funcoes, inativosEmUso.funcao),
         editOptionsRequired: true,
       },
       {
@@ -1236,7 +1284,7 @@ function ConexosPage() {
         accessor: (linha) => linha.contratoVendaPais,
         width: 170,
         editable: true,
-        editOptions: paises.map((pais) => ({ value: pais.id, label: pais.nome })),
+        editOptions: opcoesDaEdicao(paises, inativosEmUso.contratoVendaPais),
       },
       {
         id: "contratoVendaVendaBruta",
@@ -1308,10 +1356,11 @@ function ConexosPage() {
         accessor: (linha) => linha.orcamento,
         width: 200,
         editable: true,
-        editOptions: orcamentos.map((orcamento) => ({
-          value: orcamento.id,
-          label: `${orcamento.codigo} — ${orcamento.nome}`,
-        })),
+        editOptions: opcoesDaEdicao(
+          orcamentos,
+          inativosEmUso.orcamento,
+          (orcamento) => `${orcamento.codigo} — ${orcamento.nome}`,
+        ),
       },
       {
         id: "ordem",
@@ -1367,7 +1416,7 @@ function ConexosPage() {
         accessor: (linha) => linha.situacao,
         width: 190,
         editable: true,
-        editOptions: situacoes.map((situacao) => ({ value: situacao.id, label: situacao.nome })),
+        editOptions: opcoesDaEdicao(situacoes, inativosEmUso.situacao),
         editOptionsRequired: true,
       },
       {
@@ -1377,7 +1426,7 @@ function ConexosPage() {
         accessor: (linha) => linha.tipoSolicitacao,
         width: 190,
         editable: true,
-        editOptions: tiposSol.map((tipo) => ({ value: tipo.id, label: tipo.nome })),
+        editOptions: opcoesDaEdicao(tiposSol, inativosEmUso.tipoSolicitacao),
         editOptionsRequired: true,
       },
       {
@@ -1395,7 +1444,7 @@ function ConexosPage() {
         accessor: (linha) => linha.territorioExibicao,
         width: 190,
         editable: true,
-        editOptions: paises.map((pais) => ({ value: pais.id, label: pais.nome })),
+        editOptions: opcoesDaEdicao(paises, inativosEmUso.territorioExibicao),
       },
       {
         id: "dataBaseAtualizacao",
@@ -1639,6 +1688,7 @@ function ConexosPage() {
     indices,
     situacoes,
     tiposSol,
+    inativosEmUso,
     podeEditarPessoa,
     podeEditarContrato,
     canEditar,
@@ -2132,7 +2182,17 @@ function ConexosPage() {
       pessoaNome: pessoasEscolha.find((pessoa) => pessoa.id === value)?.nome,
     });
   };
-  const onCellsEdit = async (edits: { rowId: string; colId: string; value: string }[]) => {
+  const aoDesfazer = () => setClipboard([]);
+  /**
+   * `desfazendo` (1.4.31) vem da DataTable no Ctrl+Z: o lote leva o valor
+   * sobrescrito (`antes`), e o servidor aceita pôr de volta um cadastro hoje
+   * inativo ou um valor da carga fora da regra.
+   */
+  const onCellsEdit = async (
+    edits: { rowId: string; colId: string; value: string }[],
+    opcoes?: { desfazendo?: boolean },
+  ) => {
+    const desfazendo = opcoes?.desfazendo ?? false;
     const resto = edits.filter(
       (alteracao) => alteracao.colId !== "participante" && alteracao.colId !== "contratada",
     );
@@ -2140,7 +2200,7 @@ function ConexosPage() {
       toast.info(
         'Participante e contratado não são trocados por colar nem por desfazer: use "Trocar participante…" ou "Trocar contratado…".',
       );
-    return resto.length ? edicaoCelula.onCellsEdit(resto) : { conflitos: 0 };
+    return resto.length ? edicaoCelula.onCellsEdit(resto, { desfazendo }) : { conflitos: 0 };
   };
 
   /**
@@ -3044,16 +3104,11 @@ function ConexosPage() {
     }
     const carregando = toast.loading(`Incluindo ${nConexos(ids.length)}…`);
     try {
-      const fulls = (await Promise.all(ids.map((id) => getConexoById({ data: { id } })))).filter(
-        (conexo): conexo is Conexo => conexo !== null,
-      );
-      if (!fulls.length) {
-        toast.dismiss(carregando);
-        toast.error("As linhas copiadas não existem mais — foram excluídas depois da cópia.");
-        return;
-      }
-      const novos = await duplicarConexos(fulls);
-      const novosIds = novos.map((novo) => novo.id);
+      // O servidor lê as linhas copiadas, monta as cópias e audita (1.4.31).
+      // As que sumiram depois da cópia ficam de fora; se todas sumiram, a
+      // recusa (409) traz a frase, mostrada no `catch` por `lerConflito`.
+      const copia = await duplicarConexos(ids);
+      const novosIds = copia.ids;
       const assinaturas = await assinaturaConexos({ data: { ids: novosIds } });
       const acao: AcaoDesfazivel = {
         tipo: "inclusao",
@@ -3066,8 +3121,8 @@ function ConexosPage() {
             aposId,
             assinaturas,
             lote: "",
-            produtoId: fulls[0].produtoId,
-            origem: fulls[0].origem,
+            produtoId: copia.produtoId,
+            origem: copia.origem,
           } satisfies DadosInclusao,
         },
       };
@@ -3079,8 +3134,8 @@ function ConexosPage() {
         novosIds.length === 1 ? "1 conexo criado" : `${nConexos(novosIds.length)} criados`,
         {
           description: `${novosIds.length === 1 ? "ID" : "IDs"} ${listaIds(novosIds)} — ${
-            fulls.length === 1 ? "cópia" : "cópias"
-          } de ${listaIds(fulls.map((copiado) => copiado.id))}.`,
+            copia.copiados.length === 1 ? "cópia" : "cópias"
+          } de ${listaIds(copia.copiados)}.`,
           duration: 8000,
           action: { label: "Desfazer", onClick: () => desfazerSeUltima(acao) },
         },
@@ -3101,13 +3156,11 @@ function ConexosPage() {
     if (acaoDeLinhas.tipo === "exclusao") {
       const dadosExclusao = acaoDeLinhas.dados as DadosExclusao;
       if (sentido === "desfazer") {
-        const resultado = await restaurarConexosExcluidos({ data: { lote: dadosExclusao.lote } });
-        auditarLinhas(
-          dadosExclusao.produtoId,
-          dadosExclusao.origem,
-          resultado.restaurados,
-          "Exclusão desfeita (Ctrl+Z)",
-        );
+        // A Auditoria é escrita pelo servidor, na própria restauração (1.4.31).
+        const resultado = await restaurarConexosExcluidos({
+          data: { lote: dadosExclusao.lote, contexto: "exclusao_desfeita" },
+        });
+        recarregarAuditoriaSeAberta();
         const voltaram = new Set(resultado.restaurados);
         for (const [aposId, ids] of Object.entries(dadosExclusao.voltarApos)) {
           await mostrarNovas(
@@ -3124,14 +3177,11 @@ function ConexosPage() {
             : undefined,
         };
       }
-      const exclusao = await deleteConexosByIds({ data: { ids: acaoDeLinhas.ids } });
+      const exclusao = await deleteConexosByIds({
+        data: { ids: acaoDeLinhas.ids, contexto: "refazer" },
+      });
       dadosExclusao.lote = exclusao.lote;
-      auditarLinhas(
-        dadosExclusao.produtoId,
-        dadosExclusao.origem,
-        exclusao.excluidos,
-        "Exclusão refeita (Ctrl+Y)",
-      );
+      recarregarAuditoriaSeAberta();
       esconderNovas(exclusao.excluidos);
       await refetchPage();
       return { feito: true };
@@ -3154,12 +3204,7 @@ function ConexosPage() {
       }
       dadosInclusao.lote = resultado.lote;
       esconderNovas(acaoDeLinhas.ids);
-      auditarLinhas(
-        dadosInclusao.produtoId,
-        dadosInclusao.origem,
-        resultado.desfeitos,
-        "Inclusão desfeita (Ctrl+Z)",
-      );
+      recarregarAuditoriaSeAberta();
       await refetchPage();
       const mantidos = acaoDeLinhas.ids.length - resultado.desfeitos.length;
       return {
@@ -3172,17 +3217,14 @@ function ConexosPage() {
       };
     }
     if (!dadosInclusao.lote) return { feito: true };
-    const restauracao = await restaurarConexosExcluidos({ data: { lote: dadosInclusao.lote } });
+    const restauracao = await restaurarConexosExcluidos({
+      data: { lote: dadosInclusao.lote, contexto: "inclusao_refeita" },
+    });
     dadosInclusao.assinaturas = {
       ...dadosInclusao.assinaturas,
       ...(await assinaturaConexos({ data: { ids: restauracao.restaurados } })),
     };
-    auditarLinhas(
-      dadosInclusao.produtoId,
-      dadosInclusao.origem,
-      restauracao.restaurados,
-      "Inclusão refeita (Ctrl+Y)",
-    );
+    recarregarAuditoriaSeAberta();
     await mostrarNovas(dadosInclusao.aposId, restauracao.restaurados);
     await refetchPage();
     return {
@@ -3201,7 +3243,7 @@ function ConexosPage() {
   const handleDelete = async () => {
     const targets = selectedRaws();
     if (!targets.length) return;
-    const resultado = await deleteConexos(targets);
+    const resultado = await deleteConexos(targets.map((alvo) => alvo.id));
     setSelected(new Set());
     setConfirmDeleteOpen(false);
     const excluidos = new Set(resultado.excluidos);
@@ -3245,10 +3287,17 @@ function ConexosPage() {
   const handleEstorno = async () => {
     const id = [...selected][0];
     if (!id) return;
-    // Estorno inverte os valores financeiros → precisa do conexo completo.
-    const target = await getConexoById({ data: { id } });
-    if (!target) return;
-    const novo = await gerarEstorno(target, estornoMotivo.trim() || undefined);
+    // O servidor lê o conexo, inverte os valores e audita (1.4.31). O conexo
+    // que sumiu chega como conflito, com a frase do servidor.
+    let novo: { id: string };
+    try {
+      novo = await gerarEstorno(id, estornoMotivo.trim() || undefined);
+    } catch (erro) {
+      toast.error(
+        lerConflito(erro) ?? lerRecusaSomenteConsulta(erro) ?? "Não foi possível gerar o estorno.",
+      );
+      return;
+    }
     toast.success(`Estorno gerado: ${novo.id}`);
     setSelected(new Set());
     setEstornoDialogOpen(false);
@@ -3787,7 +3836,7 @@ function ConexosPage() {
                     controle: desfazerControle,
                     onPilhaChange: setPilha,
                     linhas: voltarLinhas,
-                    aoDesfazer: () => setClipboard([]),
+                    aoDesfazer,
                   }
                 : undefined
             }
@@ -4192,6 +4241,26 @@ const TELA_DO_CADASTRO: Record<string, [url: string, titulo: string]> = {
   situacao: ["/cadastros/situacoes-pagamento", "Situações de pagamento"],
   tipoSolicitacao: ["/cadastros/tipos-solicitacao", "Tipos de solicitação"],
 };
+
+/**
+ * Opções da lista de edição de uma coluna de cadastro (1.4.31): só os ATIVOS —
+ * vínculo novo com inativo o servidor recusa —, mais os inativos que são o
+ * valor atual de alguma linha da página (`emUso`, pelo nome que a célula
+ * mostra; ver `chaveInativosEmUso`). Antes a lista oferecia todos.
+ */
+function opcoesDaEdicao(
+  itens: readonly LookupItem[],
+  emUso: readonly string[] | undefined,
+  rotulo: (item: LookupItem) => string = (item) => item.nome,
+): { value: string; label: string; texto: string }[] {
+  const manter = new Set(emUso ?? []);
+  return (
+    itens
+      .filter((item) => item.status === "ATIVO" || manter.has(item.nome))
+      // `texto`: a célula mostra só o nome, mesmo quando a lista mostra mais.
+      .map((item) => ({ value: item.id, label: rotulo(item), texto: item.nome }))
+  );
+}
 
 /**
  * Botão direito numa célula de Conexos: abrir, numa aba nova, os cadastros da

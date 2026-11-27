@@ -1,15 +1,33 @@
 import { atribuirDecimal, COLUNAS_DECIMAL } from "@/lib/decimal-sql";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { query, queryOne, execute, bulkInsertRows, type BulkColumn } from "@/db/client";
+import { query, queryOne } from "@/db/client";
 import {
   exigirPermissao,
   ErroHttp,
   exigirInclusaoOuAlteracao,
   type Sessao,
 } from "@/lib/auth/sessao";
-import { comHistorico, executorDireto, registrarInclusoes } from "@/lib/historico/registrar";
-import { fotografiasDeProdutos, historicoDoProduto } from "./historico";
+import { comHistorico, type Executor } from "@/lib/historico/registrar";
+import { historicoDoProduto } from "./historico";
+import {
+  CAMPOS_PRODUTO,
+  CAMPOS_PRODUTO_RASCUNHO,
+  CAMPOS_REEXIBICAO,
+  REGRAS_CRUZADAS_PRODUTO,
+  rotuloDoCampoProduto,
+  validarProduto,
+  type ProdutoEntrada,
+  type ProdutoPlano,
+  type VinculosProduto,
+} from "./schema";
+import type { FalhaDeCampo } from "@/lib/validacao/alterados";
+import {
+  exigirAlteradosValidos,
+  exigirAtivo,
+  exigirSoCampos,
+  recusarSeHouverFalhas,
+} from "@/lib/validacao/servidor";
 import type {
   Produto,
   ProdutoLinha,
@@ -79,8 +97,10 @@ const produtoSchema = z.object({
   licenciamentos: z.array(licenciamentoSchema),
   reexibicoes: z.array(reexibicaoSchema),
   status: z.enum(["RASCUNHO", "ATIVO", "INATIVO"]),
-  criadoEm: z.string(),
-  atualizadoEm: z.string(),
+  // Aceitos e IGNORADOS (1.4.31): as datas de criação e alteração são do
+  // servidor. Continuam no schema porque a tela manda o objeto inteiro.
+  criadoEm: z.string().optional(),
+  atualizadoEm: z.string().optional(),
 });
 
 const idSchema = z.object({ id: z.string() });
@@ -345,6 +365,32 @@ export const getProdutoById = createServerFn({ method: "GET" })
     return row ? mapProduto(row, elencoRows, licRows, reexRows) : null;
   });
 
+/** O produto gravado, com os filhos, na forma das regras (`schema.ts`). */
+async function lerProdutoEntrada(executor: Executor, id: string): Promise<ProdutoEntrada | null> {
+  // Uma consulta por vez, e não `Promise.all`: isto roda DENTRO da transação
+  // da gravação, e uma transação do SQL Server só atende um pedido de cada
+  // vez — em paralelo, o segundo caía com "There is another request in
+  // progress" e salvar qualquer produto com filhos dava erro inesperado.
+  const produtoRows = await executor.query<ProdutoRow>(
+    `SELECT ${PRODUTO_COLS} FROM produtos WHERE id = @p0`,
+    [id],
+  );
+  const elencoRows = await executor.query<ElencoRow>(
+    `SELECT ${ELENCO_COLS} FROM elenco_items WHERE produto_id = @p0`,
+    [id],
+  );
+  const licRows = await executor.query<LicRow>(
+    `SELECT ${LIC_COLS} FROM licenciamentos WHERE produto_id = @p0`,
+    [id],
+  );
+  const reexRows = await executor.query<ReexRow>(
+    `SELECT ${REEX_COLS} FROM reexibicoes WHERE produto_id = @p0`,
+    [id],
+  );
+  const row = produtoRows[0];
+  return row ? mapProduto(row, elencoRows, licRows, reexRows) : null;
+}
+
 export const upsertProduto = createServerFn({ method: "POST" })
   .validator(produtoSchema)
   .handler(async ({ data }) => {
@@ -355,90 +401,96 @@ export const upsertProduto = createServerFn({ method: "POST" })
       "produtos.alterar",
     );
     // A mesma transação de sempre, agora com o histórico (1.4.30): produto e
-    // filhos fotografados antes e depois. Se a remoção de um filho em uso for
-    // recusada (409), nada é gravado — nem o histórico.
-    await comHistorico(historicoDoProduto(sessao, data.id), async (tx) => {
+    // filhos fotografados antes e depois. Se uma regra recusar (400) ou a
+    // remoção de um filho em uso for recusada (409), nada é gravado — nem o
+    // histórico.
+    const { conferirVinculosDoProduto, exigirIdsLivres, recusarFalhasDoProduto, removerLinhas } =
+      await import("./gravacao-servidor");
+    const recalcular = await comHistorico(historicoDoProduto(sessao, data.id), async (tx) => {
+      // ── Regras do formulário (1.4.31) ──
+      // Rascunho: só o título. Ativo/inativo: o cadastro completo, mas só no
+      // que mudou — no produto e em cada linha dos filhos (as listas chegam
+      // inteiras; a linha antiga que ninguém tocou passa como está).
+      const antes = await lerProdutoEntrada(tx, data.id);
+      const conferido = validarProduto(antes, data);
+      recusarFalhasDoProduto(conferido.falhas);
+      await conferirVinculosDoProduto(tx, conferido.vinculos);
+      const { produto, diferencas } = conferido;
+      await exigirIdsLivres(tx, "elenco_items", data.id, diferencas.elenco.novos, "Elenco");
+      await exigirIdsLivres(
+        tx,
+        "licenciamentos",
+        data.id,
+        diferencas.licenciamentos.novos,
+        "Licenciamento",
+      );
+      await exigirIdsLivres(tx, "reexibicoes", data.id, diferencas.reexibicoes.novos, "Reexibição");
+
       // ── PRODUTO (upsert por id; preserva criado_em) ──
+      // As datas de criação e alteração são do servidor (1.4.31); até a
+      // 1.4.30 vinham do pedido.
+      const agora = new Date();
       await tx.execute(
         `UPDATE produtos
             SET tipo_obra_id = @p1, titulo = @p2, ${atribuirDecimal("numero_capitulos", "@p3", 0)},
                 data_inicio_gravacao = @p4, data_fim_gravacao = @p5,
                 data_inicio_exibicao = @p6, data_fim_exibicao = @p7,
-                status = @p8, atualizado_em = @p10
+                status = @p8, atualizado_em = @p9
           WHERE id = @p0;
          IF @@ROWCOUNT = 0
            INSERT INTO produtos (id, tipo_obra_id, titulo, numero_capitulos,
                                  data_inicio_gravacao, data_fim_gravacao,
                                  data_inicio_exibicao, data_fim_exibicao,
                                  status, criado_em, atualizado_em)
-           VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10);`,
+           VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p9);`,
         [
           data.id,
-          data.tipoObraId || null,
-          data.titulo,
-          data.numeroCapitulos,
-          data.dataInicioGravacao,
-          data.dataFimGravacao,
-          data.dataInicioExibicao,
-          data.dataFimExibicao,
-          data.status,
-          new Date(data.criadoEm),
-          new Date(data.atualizadoEm),
+          produto.tipoObraId || null,
+          produto.titulo,
+          produto.numeroCapitulos,
+          produto.dataInicioGravacao ?? "",
+          produto.dataFimGravacao ?? "",
+          produto.dataInicioExibicao ?? "",
+          produto.dataFimExibicao ?? "",
+          produto.status,
+          agora,
         ],
       );
 
-      // Sub-itens por DIFF: faz upsert dos que ficam/entram e remove só os que
-      // saíram. NÃO apaga tudo para reinserir — apagar um filho referenciado por
-      // conexos (elenco_item_id / licenciamento_id / reexibicao_id, FK NO ACTION)
-      // abortaria a transação e impediria até editar o título de um produto que
-      // já gerou conexos. Remover um filho ainda em uso é bloqueado com mensagem.
-
-      // Monta a lista de placeholders @p0..@pN para um IN (...) com `items`.
-      const inList = (items: readonly unknown[]) =>
-        items.length > 0 ? items.map((_, i) => `@p${i}`).join(", ") : "NULL";
+      // Sub-itens por DIFF: insere os novos, atualiza SÓ os alterados e remove
+      // os que saíram. NÃO apaga tudo para reinserir — apagar um filho
+      // referenciado por conexos (elenco_item_id / licenciamento_id /
+      // reexibicao_id, FK NO ACTION) abortaria a transação e impediria até
+      // editar o título de um produto que já gerou conexos. A linha que não
+      // mudou não é regravada (1.4.31): o elenco chega a 22 mil linhas.
+      //
+      // O UPDATE filtra pelo produto também (1.4.31): o id sozinho deixava uma
+      // chamada direta reescrever a linha de outro produto.
 
       // ── ELENCO ──
-      const elencoCompleto = data.elenco.filter(
-        (membro) => membro.contratoId && membro.pessoaId && membro.funcaoId,
+      await removerLinhas(
+        tx,
+        "elenco_items",
+        "elenco_item_id",
+        diferencas.elenco.removidos,
+        "Não é possível remover um integrante do elenco que já possui conexos vinculados",
       );
-      const incomingElenco = new Set(elencoCompleto.map((membro) => membro.id));
-      const existingElenco = await tx.query<{ id: string }>(
-        `SELECT id FROM elenco_items WHERE produto_id = @p0`,
-        [data.id],
-      );
-      const removedElenco = existingElenco
-        .map((linha) => linha.id)
-        .filter((id) => !incomingElenco.has(id));
-      if (removedElenco.length > 0) {
-        const used = await tx.query<{ id: string }>(
-          `SELECT TOP (1) id FROM conexos WHERE elenco_item_id IN (${inList(removedElenco)})`,
-          removedElenco,
-        );
-        if (used.length > 0) {
-          throw new ErroHttp(
-            409,
-            "Não é possível remover um integrante do elenco que já possui conexos vinculados. Estorne ou exclua os conexos correspondentes antes.",
-          );
-        }
+      for (const membro of conferido.elenco) {
+        const novo = diferencas.elenco.novos.includes(membro.id);
+        if (!novo && !diferencas.elenco.alterados.has(membro.id)) continue;
         await tx.execute(
-          `DELETE FROM elenco_items WHERE id IN (${inList(removedElenco)})`,
-          removedElenco,
-        );
-      }
-      for (const membro of elencoCompleto) {
-        await tx.execute(
-          `UPDATE elenco_items
-              SET contrato_id = @p1, pessoa_id = @p2, funcao_id = @p3, papel = @p4, fotos = @p5
-            WHERE id = @p0;
-           IF @@ROWCOUNT = 0
-             INSERT INTO elenco_items (id, produto_id, contrato_id, pessoa_id, funcao_id, papel, fotos)
-             VALUES (@p0, @p6, @p1, @p2, @p3, @p4, @p5);`,
+          novo
+            ? `INSERT INTO elenco_items (id, produto_id, contrato_id, pessoa_id, funcao_id, papel, fotos)
+               VALUES (@p0, @p6, @p1, @p2, @p3, @p4, @p5);`
+            : `UPDATE elenco_items
+                  SET contrato_id = @p1, pessoa_id = @p2, funcao_id = @p3, papel = @p4, fotos = @p5
+                WHERE id = @p0 AND produto_id = @p6;`,
           [
             membro.id,
             membro.contratoId,
             membro.pessoaId,
             membro.funcaoId,
-            membro.papel,
+            membro.papel ?? "",
             JSON.stringify(membro.fotos ?? []),
             data.id,
           ],
@@ -446,103 +498,93 @@ export const upsertProduto = createServerFn({ method: "POST" })
       }
 
       // ── LICENCIAMENTOS ──
-      const incomingLic = new Set(data.licenciamentos.map((lic) => lic.id));
-      const existingLic = await tx.query<{ id: string }>(
-        `SELECT id FROM licenciamentos WHERE produto_id = @p0`,
-        [data.id],
+      await removerLinhas(
+        tx,
+        "licenciamentos",
+        "licenciamento_id",
+        diferencas.licenciamentos.removidos,
+        "Não é possível remover um licenciamento que já possui conexos vinculados",
       );
-      const removedLic = existingLic.map((linha) => linha.id).filter((id) => !incomingLic.has(id));
-      if (removedLic.length > 0) {
-        const used = await tx.query<{ id: string }>(
-          `SELECT TOP (1) id FROM conexos WHERE licenciamento_id IN (${inList(removedLic)})`,
-          removedLic,
-        );
-        if (used.length > 0) {
-          throw new ErroHttp(
-            409,
-            "Não é possível remover um licenciamento que já possui conexos vinculados. Estorne ou exclua os conexos correspondentes antes.",
-          );
-        }
+      for (const lic of conferido.licenciamentos) {
+        const novo = diferencas.licenciamentos.novos.includes(lic.id);
+        if (!novo && !diferencas.licenciamentos.alterados.has(lic.id)) continue;
         await tx.execute(
-          `DELETE FROM licenciamentos WHERE id IN (${inList(removedLic)})`,
-          removedLic,
-        );
-      }
-      for (const lic of data.licenciamentos) {
-        await tx.execute(
-          `UPDATE licenciamentos
-              SET contrato_id = @p1, orcamento_id = @p2, ordem = @p3, data_base = @p4, observacoes = @p5
-            WHERE id = @p0;
-           IF @@ROWCOUNT = 0
-             INSERT INTO licenciamentos (id, produto_id, contrato_id, orcamento_id, ordem, data_base, observacoes)
-             VALUES (@p0, @p6, @p1, @p2, @p3, @p4, @p5);`,
+          novo
+            ? `INSERT INTO licenciamentos (id, produto_id, contrato_id, orcamento_id, ordem, data_base, observacoes)
+               VALUES (@p0, @p6, @p1, @p2, @p3, @p4, @p5);`
+            : `UPDATE licenciamentos
+                  SET contrato_id = @p1, orcamento_id = @p2, ordem = @p3, data_base = @p4, observacoes = @p5
+                WHERE id = @p0 AND produto_id = @p6;`,
           [
             lic.id,
             lic.contratoId ?? null,
             lic.orcamentoId ?? null,
-            lic.ordem ?? null,
-            lic.dataBase ?? null,
-            lic.observacoes ?? null,
+            lic.ordem || null,
+            lic.dataBase || null,
+            lic.observacoes || null,
             data.id,
           ],
         );
       }
 
       // ── REEXIBIÇÕES ──
-      const incomingReex = new Set(data.reexibicoes.map((reexibicao) => reexibicao.id));
-      const existingReex = await tx.query<{ id: string }>(
-        `SELECT id FROM reexibicoes WHERE produto_id = @p0`,
-        [data.id],
+      // Canal e horário saíram da tela: o servidor não os grava mais (o que
+      // já estava gravado fica como está).
+      await removerLinhas(
+        tx,
+        "reexibicoes",
+        "reexibicao_id",
+        diferencas.reexibicoes.removidos,
+        "Não é possível remover uma reexibição que já possui conexos vinculados",
       );
-      const removedReex = existingReex
-        .map((linha) => linha.id)
-        .filter((id) => !incomingReex.has(id));
-      if (removedReex.length > 0) {
-        const used = await tx.query<{ id: string }>(
-          `SELECT TOP (1) id FROM conexos WHERE reexibicao_id IN (${inList(removedReex)})`,
-          removedReex,
-        );
-        if (used.length > 0) {
-          throw new ErroHttp(
-            409,
-            "Não é possível remover uma reexibição que já possui conexos vinculados. Estorne ou exclua os conexos correspondentes antes.",
-          );
-        }
+      for (const reexibicao of conferido.reexibicoes) {
+        const novo = diferencas.reexibicoes.novos.includes(reexibicao.id);
+        if (!novo && !diferencas.reexibicoes.alterados.has(reexibicao.id)) continue;
         await tx.execute(
-          `DELETE FROM reexibicoes WHERE id IN (${inList(removedReex)})`,
-          removedReex,
-        );
-      }
-      for (const reexibicao of data.reexibicoes) {
-        await tx.execute(
-          `UPDATE reexibicoes
-              SET data = @p1, orcamento_id = @p2, ordem = @p3, data_base = @p4,
-                  canal = @p5, horario = @p6, observacoes = @p7
-            WHERE id = @p0;
-           IF @@ROWCOUNT = 0
-             INSERT INTO reexibicoes (id, produto_id, data, orcamento_id, ordem, data_base,
-                                      canal, horario, observacoes)
-             VALUES (@p0, @p8, @p1, @p2, @p3, @p4, @p5, @p6, @p7);`,
+          novo
+            ? `INSERT INTO reexibicoes (id, produto_id, data, orcamento_id, ordem, data_base, observacoes)
+               VALUES (@p0, @p6, @p1, @p2, @p3, @p4, @p5);`
+            : `UPDATE reexibicoes
+                  SET data = @p1, orcamento_id = @p2, ordem = @p3, data_base = @p4, observacoes = @p5
+                WHERE id = @p0 AND produto_id = @p6;`,
           [
             reexibicao.id,
-            reexibicao.data,
+            reexibicao.data ?? "",
             reexibicao.orcamentoId ?? null,
-            reexibicao.ordem ?? null,
-            reexibicao.dataBase ?? null,
-            reexibicao.canal ?? null,
-            reexibicao.horario ?? null,
-            reexibicao.observacoes ?? null,
+            reexibicao.ordem || null,
+            reexibicao.dataBase || null,
+            reexibicao.observacoes || null,
             data.id,
           ],
         );
       }
+      return conferido.recalcular;
     });
+    // Insumo do RF007 (1.4.31): título, capítulos e os vínculos dos filhos
+    // entram no cálculo. Até a 1.4.30 o formulário gravava e os conexos
+    // ficavam com o valor de antes até outra edição recalcular. Fora da
+    // transação, como em `updateProdutoFields` e `upsertContrato`.
+    if (recalcular) {
+      const { recalcularConexos } = await import("@/lib/conexos/recalculo");
+      await recalcularConexos({ tipo: "produto", produtoId: data.id });
+    }
   });
 
 export const deleteProdutoById = createServerFn({ method: "POST" })
   .validator(idSchema)
   .handler(async ({ data }) => {
     const sessao = await exigirPermissao("produtos.excluir");
+    // Em uso: recusa dizendo por quantos conexos (1.4.31). Antes o banco
+    // recusava pela chave estrangeira, sem dizer o quê.
+    const uso = await queryOne<{ n: number }>(
+      `SELECT count(*) AS n FROM conexos WHERE produto_id = @p0`,
+      [data.id],
+    );
+    if (Number(uso?.n ?? 0) > 0)
+      throw new ErroHttp(
+        409,
+        `Não é possível excluir: o produto está em uso por ${Number(uso?.n).toLocaleString("pt-BR")} conexo(s). Inative-o em vez de excluir.`,
+      );
     // Os filhos somem por ON DELETE CASCADE; o "antes" do histórico os registra.
     await comHistorico(historicoDoProduto(sessao, data.id), (executor) =>
       executor.execute(`DELETE FROM produtos WHERE id = @p0`, [data.id]),
@@ -554,21 +596,13 @@ export const deleteProdutoById = createServerFn({ method: "POST" })
 // (elenco/licenciamentos/reexibições). O upsert completo faz delete+reinsert
 // dos filhos, o que viola a FK conexos→elenco_items (NO ACTION) quando há
 // conexos referenciando o elenco — por isso a edição inline usa estes updates.
+//
+// 1.4.31: as regras do formulário valem aqui também, só nos campos do patch
+// (e nas cruzadas que eles tocam, lidas com o produto atual). A grade passa a
+// recusar o que o formulário recusa — por exemplo, apagar o número de
+// capítulos (a célula vazia ia como 0).
 
-const produtoFieldsSchema = z
-  .object({
-    tipoObraId: z.string(),
-    titulo: z.string(),
-    numeroCapitulos: z.number(),
-    dataInicioGravacao: z.string(),
-    dataFimGravacao: z.string(),
-    dataInicioExibicao: z.string(),
-    dataFimExibicao: z.string(),
-    status: z.enum(["RASCUNHO", "ATIVO", "INATIVO"]),
-  })
-  .partial();
-
-// Mapas camelCase (chave do patch) → coluna física, por tabela.
+// Mapa camelCase (chave do patch) → coluna física.
 const PRODUTO_COL_MAP: Record<string, string> = {
   tipoObraId: "tipo_obra_id",
   titulo: "titulo",
@@ -580,63 +614,79 @@ const PRODUTO_COL_MAP: Record<string, string> = {
   status: "status",
 };
 
-const LIC_COL_MAP: Record<string, string> = {
-  contratoId: "contrato_id",
-  orcamentoId: "orcamento_id",
-  ordem: "ordem",
-  dataBase: "data_base",
-  observacoes: "observacoes",
-};
-
-const REEX_COL_MAP: Record<string, string> = {
-  data: "data",
-  orcamentoId: "orcamento_id",
-  ordem: "ordem",
-  dataBase: "data_base",
-  observacoes: "observacoes",
-  canal: "canal",
-  horario: "horario",
-};
-
 /**
- * Grava um filho (licenciamento/reexibição) com o histórico no PRODUTO dono
- * (1.4.30): é o produto que a pessoa reconhece, e a fotografia dele já traz os
- * filhos. Filho que não existe: grava como antes (não afeta linha) e não há
- * produto onde registrar.
+ * Grava um filho (reexibição) com o histórico no PRODUTO dono (1.4.30): é o
+ * produto que a pessoa reconhece, e a fotografia dele já traz os filhos.
  */
 async function gravarFilhoComHistorico(
   sessao: Sessao,
-  tabela: "licenciamentos" | "reexibicoes",
-  id: string,
+  produtoId: string,
   comando: string,
   params: unknown[],
 ): Promise<void> {
-  const dono = await queryOne<{ produtoId: string }>(
-    `SELECT produto_id AS produtoId FROM ${tabela} WHERE id = @p0`,
-    [id],
-  );
-  if (!dono) {
-    await execute(comando, params);
-    return;
-  }
-  await comHistorico(historicoDoProduto(sessao, dono.produtoId), (executor) =>
+  await comHistorico(historicoDoProduto(sessao, produtoId), (executor) =>
     executor.execute(comando, params),
   );
 }
 
 export const updateProdutoFields = createServerFn({ method: "POST" })
-  .validator(z.object({ id: z.string(), patch: produtoFieldsSchema }))
+  .validator(z.object({ id: z.string(), patch: z.record(z.string(), z.unknown()) }))
   .handler(async ({ data }) => {
     const sessao = await exigirPermissao("produtos.alterar");
+    // Chave fora da lista é recusada com a frase (o tipo de cada valor, a
+    // regra do campo confere logo abaixo).
+    exigirSoCampos(data.patch, Object.keys(PRODUTO_COL_MAP), "Produto");
+    const patch = Object.fromEntries(
+      Object.entries(data.patch).filter(([, valor]) => valor !== undefined),
+    ) as Partial<ProdutoPlano>;
+    if (!Object.keys(patch).length) return;
+    const atual = await queryOne<ProdutoRow>(
+      `SELECT ${PRODUTO_COLS} FROM produtos WHERE id = @p0`,
+      [data.id],
+    );
+    if (!atual) throw new ErroHttp(404, "Produto não encontrado.");
+    // O rascunho só vira ativo pelo formulário, que confere o cadastro
+    // inteiro; o ativar/inativar da lista nem oferece o rascunho.
+    if (patch.status !== undefined) {
+      if (atual.status === "RASCUNHO" && patch.status !== "RASCUNHO")
+        throw new ErroHttp(
+          400,
+          "Rascunho só é ativado pelo formulário do produto, que confere o cadastro completo.",
+        );
+      if (atual.status !== "RASCUNHO" && patch.status === "RASCUNHO")
+        throw new ErroHttp(400, "Status: por aqui só é possível ativar ou inativar.");
+    }
+    const antes: ProdutoPlano = {
+      tipoObraId: atual.tipoObraId,
+      titulo: atual.titulo,
+      numeroCapitulos: atual.numeroCapitulos,
+      dataInicioGravacao: atual.dataInicioGravacao,
+      dataFimGravacao: atual.dataFimGravacao,
+      dataInicioExibicao: atual.dataInicioExibicao,
+      dataFimExibicao: atual.dataFimExibicao,
+      status: atual.status as StatusProduto,
+    };
+    const completo = atual.status !== "RASCUNHO";
+    const { valores, alterados } = exigirAlteradosValidos<ProdutoPlano>(
+      completo ? CAMPOS_PRODUTO : CAMPOS_PRODUTO_RASCUNHO,
+      antes,
+      { ...antes, ...patch },
+      {
+        cruzadas: completo ? REGRAS_CRUZADAS_PRODUTO : [],
+        rotulos: Object.fromEntries(
+          Object.keys(PRODUTO_COL_MAP).map((campo) => [campo, rotuloDoCampoProduto(campo)]),
+        ),
+      },
+    );
+    if (alterados.includes("tipoObraId") && valores.tipoObraId)
+      await exigirAtivo("tipos_obra", valores.tipoObraId, "Tipo de obra", antes.tipoObraId ?? null);
+
     const cols: string[] = [];
     const vals: unknown[] = [];
-    for (const [campo, valor] of Object.entries(data.patch)) {
-      if (valor !== undefined && PRODUTO_COL_MAP[campo]) {
-        cols.push(PRODUTO_COL_MAP[campo]);
-        vals.push(valor);
-      }
+    for (const campo of Object.keys(patch)) {
+      cols.push(PRODUTO_COL_MAP[campo]);
+      vals.push((valores as Record<string, unknown>)[campo] ?? null);
     }
-    if (cols.length === 0) return;
     cols.push("atualizado_em");
     vals.push(new Date());
     // @p0 = id; demais valores começam em @p1. `numero_capitulos` é
@@ -660,65 +710,38 @@ export const updateProdutoFields = createServerFn({ method: "POST" })
     await recalcularConexos({ tipo: "produto", produtoId: data.id });
   });
 
-export const updateLicenciamentoFields = createServerFn({ method: "POST" })
-  .validator(z.object({ id: z.string(), patch: licenciamentoSchema.partial() }))
-  .handler(async ({ data }) => {
-    const sessao = await exigirPermissao("produtos.alterar");
-    const allowed = ["contratoId", "orcamentoId", "ordem", "dataBase", "observacoes"] as const;
-    const patch = data.patch as Record<string, unknown>;
-    const cols: string[] = [];
-    const vals: unknown[] = [];
-    for (const campo of allowed) {
-      if (campo in patch) {
-        cols.push(LIC_COL_MAP[campo]);
-        vals.push(patch[campo] ?? null);
-      }
-    }
-    if (cols.length === 0) return;
-    const assignments = cols.map((coluna, i) => `${coluna} = @p${i + 1}`).join(", ");
-    await gravarFilhoComHistorico(
-      sessao,
-      "licenciamentos",
-      data.id,
-      `UPDATE licenciamentos SET ${assignments} WHERE id = @p0`,
-      [data.id, ...vals],
-    );
-    // Insumo do RF007: os conexos que dependem deste registro precisam ter as
-    // colunas `calc_*` regravadas, senão a grade mostra o valor de antes.
-    const { recalcularConexos } = await import("@/lib/conexos/recalculo");
-    await recalcularConexos({ tipo: "licenciamento", licenciamentoId: data.id });
-  });
+// `updateLicenciamentoFields` saiu na 1.4.31: a grade não grava mais no
+// licenciamento desde a 1.4.13 (ordem, data base, observações e orçamento são
+// do conexo), e a função aceitava trocar o contrato de qualquer licenciamento
+// sem regra.
 
+/**
+ * Data de uma reexibição, pela grade (coluna "Data da reexibição"). Era um
+ * patch de todos os campos; desde a 1.4.31 é só o que a grade manda — a data
+ * — com a regra do formulário.
+ */
 export const updateReexibicaoFields = createServerFn({ method: "POST" })
-  .validator(z.object({ id: z.string(), patch: reexibicaoSchema.partial() }))
+  .validator(z.object({ id: z.string(), patch: z.record(z.string(), z.unknown()) }))
   .handler(async ({ data }) => {
     const sessao = await exigirPermissao("produtos.alterar");
-    const allowed = [
-      "data",
-      "orcamentoId",
-      "ordem",
-      "dataBase",
-      "observacoes",
-      "canal",
-      "horario",
-    ] as const;
-    const patch = data.patch as Record<string, unknown>;
-    const cols: string[] = [];
-    const vals: unknown[] = [];
-    for (const campo of allowed) {
-      if (campo in patch) {
-        cols.push(REEX_COL_MAP[campo]);
-        vals.push(patch[campo] ?? null);
-      }
-    }
-    if (cols.length === 0) return;
-    const assignments = cols.map((coluna, i) => `${coluna} = @p${i + 1}`).join(", ");
+    exigirSoCampos(data.patch, ["data"], "Reexibição");
+    if (data.patch.data === undefined) return;
+    const atual = await queryOne<{ produtoId: string; data: string }>(
+      `SELECT produto_id AS produtoId, data FROM reexibicoes WHERE id = @p0`,
+      [data.id],
+    );
+    if (!atual) throw new ErroHttp(404, "Reexibição não encontrada.");
+    const { valores } = exigirAlteradosValidos<{ data: string }>(
+      { data: CAMPOS_REEXIBICAO.data },
+      { data: atual.data },
+      { data: data.patch.data as string },
+      { rotulos: { data: "Data da reexibição" } },
+    );
     await gravarFilhoComHistorico(
       sessao,
-      "reexibicoes",
-      data.id,
-      `UPDATE reexibicoes SET ${assignments} WHERE id = @p0`,
-      [data.id, ...vals],
+      atual.produtoId,
+      `UPDATE reexibicoes SET data = @p1 WHERE id = @p0`,
+      [data.id, valores.data],
     );
     // Insumo do RF007: os conexos que dependem deste registro precisam ter as
     // colunas `calc_*` regravadas, senão a grade mostra o valor de antes.
@@ -766,145 +789,6 @@ export const produtosByIds = createServerFn({ method: "POST" })
     return rows.map((linha) => ({ value: linha.id, label: linha.titulo }));
   });
 
-// Specs de tipo para o bulk copy TDS (mesma ordem das colunas de cada tabela).
-// `nullable` PRECISA bater com a coluna real (o bulk copy rejeita NOT NULL
-// declarado como nullable).
-const PRODUTO_BULK: BulkColumn[] = [
-  { name: "id", type: "nvarchar", nullable: false },
-  { name: "tipo_obra_id", type: "nvarchar", nullable: true },
-  { name: "titulo", type: "nvarchar", nullable: false },
-  { name: "numero_capitulos", type: "float", nullable: false },
-  { name: "data_inicio_gravacao", type: "nvarchar", nullable: false },
-  { name: "data_fim_gravacao", type: "nvarchar", nullable: false },
-  { name: "data_inicio_exibicao", type: "nvarchar", nullable: false },
-  { name: "data_fim_exibicao", type: "nvarchar", nullable: false },
-  { name: "status", type: "nvarchar", nullable: false },
-  { name: "criado_em", type: "datetimeoffset", nullable: false },
-  { name: "atualizado_em", type: "datetimeoffset", nullable: false },
-];
-const ELENCO_BULK: BulkColumn[] = [
-  { name: "id", type: "nvarchar", nullable: false },
-  { name: "produto_id", type: "nvarchar", nullable: false },
-  { name: "contrato_id", type: "nvarchar", nullable: false },
-  { name: "pessoa_id", type: "nvarchar", nullable: false },
-  { name: "funcao_id", type: "nvarchar", nullable: false },
-  { name: "papel", type: "nvarchar", nullable: false },
-  { name: "fotos", type: "nvarcharmax", nullable: false },
-];
-const LIC_BULK: BulkColumn[] = [
-  { name: "id", type: "nvarchar", nullable: false },
-  { name: "produto_id", type: "nvarchar", nullable: false },
-  { name: "contrato_id", type: "nvarchar", nullable: true },
-  { name: "orcamento_id", type: "nvarchar", nullable: true },
-  { name: "ordem", type: "nvarchar", nullable: true },
-  { name: "data_base", type: "nvarchar", nullable: true },
-  { name: "observacoes", type: "nvarcharmax", nullable: true },
-];
-const REEX_BULK: BulkColumn[] = [
-  { name: "id", type: "nvarchar", nullable: false },
-  { name: "produto_id", type: "nvarchar", nullable: false },
-  { name: "data", type: "nvarchar", nullable: false },
-  { name: "orcamento_id", type: "nvarchar", nullable: true },
-  { name: "ordem", type: "nvarchar", nullable: true },
-  { name: "data_base", type: "nvarchar", nullable: true },
-  { name: "canal", type: "nvarchar", nullable: true },
-  { name: "horario", type: "nvarchar", nullable: true },
-  { name: "observacoes", type: "nvarcharmax", nullable: true },
-];
-
-export const bulkInsertProdutos = createServerFn({ method: "POST" })
-  .validator(z.array(produtoSchema))
-  .handler(async ({ data }) => {
-    const sessao = await exigirPermissao("conexos.importar");
-    if (data.length === 0) return;
-
-    // 1) Produtos (FK de elenco/licenciamentos/reexibições) — bulk copy TDS.
-    await bulkInsertRows(
-      "produtos",
-      PRODUTO_BULK,
-      data.map((produto) => [
-        produto.id,
-        produto.tipoObraId || null,
-        produto.titulo,
-        produto.numeroCapitulos,
-        produto.dataInicioGravacao,
-        produto.dataFimGravacao,
-        produto.dataInicioExibicao,
-        produto.dataFimExibicao,
-        produto.status,
-        new Date(produto.criadoEm),
-        new Date(produto.atualizadoEm),
-      ]),
-    );
-
-    // 2) Elenco — bulk copy TDS.
-    await bulkInsertRows(
-      "elenco_items",
-      ELENCO_BULK,
-      data.flatMap((produto) =>
-        produto.elenco
-          .filter((membro) => membro.contratoId && membro.pessoaId && membro.funcaoId)
-          .map((membro) => [
-            membro.id,
-            produto.id,
-            membro.contratoId,
-            membro.pessoaId,
-            membro.funcaoId,
-            membro.papel,
-            JSON.stringify(membro.fotos ?? []),
-          ]),
-      ),
-    );
-
-    // 3) Licenciamentos — bulk copy TDS.
-    await bulkInsertRows(
-      "licenciamentos",
-      LIC_BULK,
-      data.flatMap((produto) =>
-        produto.licenciamentos.map((lic) => [
-          lic.id,
-          produto.id,
-          lic.contratoId ?? null,
-          lic.orcamentoId ?? null,
-          lic.ordem ?? null,
-          lic.dataBase ?? null,
-          lic.observacoes ?? null,
-        ]),
-      ),
-    );
-
-    // 4) Reexibições — bulk copy TDS.
-    await bulkInsertRows(
-      "reexibicoes",
-      REEX_BULK,
-      data.flatMap((produto) =>
-        produto.reexibicoes.map((reexibicao) => [
-          reexibicao.id,
-          produto.id,
-          reexibicao.data,
-          reexibicao.orcamentoId ?? null,
-          reexibicao.ordem ?? null,
-          reexibicao.dataBase ?? null,
-          reexibicao.canal ?? null,
-          reexibicao.horario ?? null,
-          reexibicao.observacoes ?? null,
-        ]),
-      ),
-    );
-
-    // Histórico (1.4.30) DEPOIS do bulk copy, e não junto: `bulkInsertRows`
-    // roda no pool, fora de transação nossa (o executor da transação não dá
-    // acesso ao `Request` que o bulk aceitaria). Se o registro falhar aqui, os
-    // produtos já entraram — mas a importação inteira acusa o erro.
-    const fotos = await fotografiasDeProdutos(
-      executorDireto,
-      data.map((produto) => produto.id),
-    );
-    await registrarInclusoes(
-      executorDireto,
-      sessao,
-      "produtos",
-      [...fotos].map(([id, foto]) => ({ id, foto })),
-      "importacao",
-    );
-  });
+// `bulkInsertProdutos` saiu na 1.4.31: ninguém chamava (a importação grava
+// por `conexos/import-produtos.ts`), e era uma porta para gravar produtos e
+// filhos em massa sem regra nenhuma.

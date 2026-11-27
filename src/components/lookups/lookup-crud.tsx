@@ -45,7 +45,8 @@ import { DataTable, type ColumnDef, type FilterValue } from "@/components/conexo
 import { ViewsButton, useTableViews } from "@/components/ui/table-views";
 import { useColumnOrder } from "@/hooks/use-column-order";
 import { toast } from "@/lib/toast";
-import type { LookupStore } from "@/lib/lookups/store";
+import { mensagemDaRecusa, type LookupStore } from "@/lib/lookups/store";
+import { EXTRA_TEXTO_MAX, validarLookup } from "@/lib/lookups/regras";
 import type { ExtraField, LookupItem } from "@/lib/lookups/types";
 
 const PAGE_SIZE_ALL = Number.MAX_SAFE_INTEGER;
@@ -56,7 +57,9 @@ type Props = {
   description: string;
   nomeLabel: string;
   store: LookupStore;
+  /** Padrão: os da tabela (`regras.ts`, 1.4.31). */
   extraFields?: ExtraField[];
+  /** Padrão: o da tabela (`regras.ts`, 1.4.31) — o mesmo que o servidor cobra. */
   nameMaxLength?: number;
   codeLabel?: string;
   permissionPrefix?: string;
@@ -69,8 +72,8 @@ export function LookupCrud({
   description,
   nomeLabel,
   store,
-  extraFields = [],
-  nameMaxLength = 50,
+  extraFields = store.extraFields,
+  nameMaxLength = store.nameMaxLength,
   codeLabel = "Código",
   permissionPrefix,
   defaultSort,
@@ -161,9 +164,15 @@ export function LookupCrud({
                   {canAlterar && (
                     <DropdownMenuItem
                       onClick={() => {
-                        store.toggleStatus(i.id);
-                        toast.success(
-                          i.status === "ATIVO" ? "Registro inativado." : "Registro ativado.",
+                        store.toggleStatus(i.id).then(
+                          () =>
+                            toast.success(
+                              i.status === "ATIVO" ? "Registro inativado." : "Registro ativado.",
+                            ),
+                          (erro) =>
+                            toast.error(
+                              mensagemDaRecusa(erro, "Não foi possível alterar o status."),
+                            ),
                         );
                       }}
                     >
@@ -290,15 +299,19 @@ export function LookupCrud({
         nameMaxLength={nameMaxLength}
         extraFields={extraFields}
         store={store}
-        onSubmit={(data) => {
+        onSubmit={async (data) => {
           if (store.codeMode === "manual" && data.codigo && store.isCodigoTaken(data.codigo)) {
             toast.error("Já existe um registro com este código.");
-            return false;
+            return;
           }
-          store.create(data);
-          toast.success("Registro criado.");
-          setCreating(false);
-          return true;
+          // Espera o servidor (1.4.31): ele confere as mesmas regras e pode recusar.
+          try {
+            await store.criarConfirmado(data);
+            toast.success("Registro criado.");
+            setCreating(false);
+          } catch (erro) {
+            toast.error(mensagemDaRecusa(erro, "Não foi possível criar o registro."));
+          }
         }}
       />
 
@@ -312,20 +325,23 @@ export function LookupCrud({
         extraFields={extraFields}
         store={store}
         initial={editing ?? undefined}
-        onSubmit={(data) => {
-          if (!editing) return false;
+        onSubmit={async (data) => {
+          if (!editing) return;
           if (
             store.codeMode === "manual" &&
             data.codigo &&
             store.isCodigoTaken(data.codigo, editing.id)
           ) {
             toast.error("Já existe um registro com este código.");
-            return false;
+            return;
           }
-          store.update(editing.id, data);
-          toast.success("Registro atualizado.");
-          setEditing(null);
-          return true;
+          try {
+            await store.atualizarConfirmado(editing.id, data);
+            toast.success("Registro atualizado.");
+            setEditing(null);
+          } catch (erro) {
+            toast.error(mensagemDaRecusa(erro, "Não foi possível salvar o registro."));
+          }
         }}
       />
 
@@ -341,9 +357,14 @@ export function LookupCrud({
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
+                // O aviso de sucesso só depois que o servidor aceitou (1.4.31). A
+                // recusa por uso diz quem usa o registro ("em uso por 12 conexos").
                 if (confirmDelete) {
-                  store.remove(confirmDelete.id);
-                  toast.success("Registro excluído.");
+                  store.remove(confirmDelete.id).then(
+                    () => toast.success("Registro excluído."),
+                    (erro) =>
+                      toast.error(mensagemDaRecusa(erro, "Não foi possível excluir o registro.")),
+                  );
                 }
                 setConfirmDelete(null);
               }}
@@ -358,7 +379,7 @@ export function LookupCrud({
   );
 }
 
-// ── FORM DIALOG (unchanged) ───────────────────────────────────────────────────
+// ── FORM DIALOG ───────────────────────────────────────────────────────────────
 
 type FormDialogProps = {
   open: boolean;
@@ -370,7 +391,11 @@ type FormDialogProps = {
   extraFields: ExtraField[];
   store: LookupStore;
   initial?: LookupItem;
-  onSubmit: (data: { nome: string; codigo?: string; extra?: Record<string, string> }) => boolean;
+  onSubmit: (data: {
+    nome: string;
+    codigo?: string;
+    extra?: Record<string, string>;
+  }) => Promise<void>;
 };
 
 function LookupFormDialog({
@@ -389,6 +414,7 @@ function LookupFormDialog({
   const [codigo, setCodigo] = useState("");
   const [extra, setExtra] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [salvando, setSalvando] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -402,28 +428,45 @@ function LookupFormDialog({
 
   function handleSubmit(evento: React.FormEvent) {
     evento.preventDefault();
+    // As mesmas regras que o servidor cobra (`regras.ts`, 1.4.31): na edição,
+    // só o que mudou — um país da carga com código vazio continua editável.
+    const extraEnviado = extraFields.length ? extra : undefined;
+    const { falhas } = validarLookup(
+      store.tabela,
+      initial
+        ? {
+            codigo: initial.codigo,
+            nome: initial.nome,
+            status: initial.status,
+            extra: initial.extra ?? null,
+          }
+        : null,
+      { codigo, nome, status: initial?.status ?? "ATIVO", extra: extraEnviado ?? null },
+    );
     const errs: Record<string, string> = {};
-    const trimmedNome = nome.trim();
-    const trimmedCodigo = codigo.trim();
-    if (!trimmedNome) errs.nome = "Campo obrigatório.";
-    else if (trimmedNome.length > nameMaxLength) errs.nome = `Máximo ${nameMaxLength} caracteres.`;
-    if (store.codeMode === "manual") {
-      if (!trimmedCodigo) errs.codigo = "Campo obrigatório.";
-      else if (trimmedCodigo.length > store.codeLength)
-        errs.codigo = `Máximo ${store.codeLength} caracteres.`;
+    for (const falha of falhas) {
+      if (falha.campo !== "extra" && !errs[falha.campo]) errs[falha.campo] = falha.mensagem;
     }
+    // O `extra` é conferido por campo aqui, para o aviso aparecer embaixo dele.
     for (const campo of extraFields) {
-      if (campo.required && !extra[campo.key]) errs[campo.key] = "Campo obrigatório.";
+      const valor = (extra[campo.key] ?? "").trim();
+      if (campo.required && !valor) errs[campo.key] = "Campo obrigatório.";
+      else if (campo.type === "text" && valor.length > EXTRA_TEXTO_MAX)
+        errs[campo.key] = `Máximo ${EXTRA_TEXTO_MAX} caracteres.`;
     }
+    const falhaExtra = falhas.find((falha) => falha.campo === "extra");
+    if (falhaExtra && !extraFields.some((campo) => errs[campo.key]))
+      errs._extra = falhaExtra.mensagem;
     if (Object.keys(errs).length) {
       setErrors(errs);
       return;
     }
+    setSalvando(true);
     onSubmit({
-      nome: trimmedNome,
-      codigo: store.codeMode === "manual" ? trimmedCodigo : undefined,
-      extra: extraFields.length ? extra : undefined,
-    });
+      nome: nome.trim(),
+      codigo: store.codeMode === "manual" ? codigo.trim().toUpperCase() : undefined,
+      extra: extraEnviado,
+    }).finally(() => setSalvando(false));
   }
 
   const codeReadOnly = store.codeMode === "auto";
@@ -504,18 +547,22 @@ function LookupFormDialog({
                   onChange={(evento) =>
                     setExtra((anterior) => ({ ...anterior, [campo.key]: evento.target.value }))
                   }
-                  maxLength={50}
+                  maxLength={EXTRA_TEXTO_MAX}
                 />
               )}
               {errors[campo.key] && <p className="text-xs text-destructive">{errors[campo.key]}</p>}
             </div>
           ))}
 
+          {errors._extra && <p className="text-xs text-destructive">{errors._extra}</p>}
+
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancelar
             </Button>
-            <Button type="submit">Salvar</Button>
+            <Button type="submit" disabled={salvando}>
+              Salvar
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>
