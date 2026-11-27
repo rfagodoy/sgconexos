@@ -9,7 +9,8 @@
  *
  * Espelha a semântica do `handleImportConfirm` que rodava na tela.
  */
-import { bulkInsertRows, query, queryOne, type BulkColumn } from "@/db/client";
+import { bulkInsertRows, query, queryOne, withTransaction, type BulkColumn } from "@/db/client";
+import { gravarRastro } from "./import-rastro";
 import { identificadorSql } from "@/db/identificador";
 import type { CadastroHistorico } from "@/lib/historico/cadastros";
 import { executorDireto, registrarVarias } from "@/lib/historico/registrar";
@@ -61,22 +62,6 @@ export interface ResultadoPessoas {
   linhasComParticipante: number;
   linhasComEmpresa: number;
 }
-
-/**
- * As colunas de `conexos_import_alteracoes`, as mesmas de `COLS_ALTERACAO` em
- * `import-atualizacao.ts` (que importa este arquivo: daqui não dá para
- * importar de lá sem criar um ciclo).
- */
-const COLS_RASTRO: BulkColumn[] = [
-  { name: "import_id", type: "nvarchar", nullable: false },
-  { name: "linha", type: "int", nullable: false },
-  { name: "entidade", type: "nvarchar", nullable: false },
-  { name: "tabela", type: "nvarchar", nullable: false },
-  { name: "registro_id", type: "nvarchar", nullable: false },
-  { name: "campo", type: "nvarchar", nullable: false },
-  { name: "valor_anterior", type: "nvarcharmax" },
-  { name: "valor_novo", type: "nvarcharmax" },
-];
 
 /**
  * Resolve as pessoas da importação: cria as que não existem e completa (merge)
@@ -142,6 +127,17 @@ export async function aplicarPessoas(importId: string): Promise<ResultadoPessoas
     ]);
   }
 
+  // O mapa do que a carga CRIA é gravado ANTES da inclusão (1.4.33). Até a
+  // 1.4.32 vinha depois: uma queda entre os dois deixava registros criados
+  // que o desfazer não reconhecia como da carga. Mapa de um registro que não
+  // chegou a entrar é inofensivo — o desfazer só não acha o que apagar.
+  // O mapa `pessoa` (mais abaixo) guarda também quem JÁ existia e não serve
+  // para desfazer: apagar por ele destruiria cadastro bom.
+  await gravarMapa(
+    importId,
+    "pessoaNova",
+    novas.map((linha) => [String(linha[0]), String(linha[0])] as [string, string]),
+  );
   const autor = await autorDaCarga(importId);
   for (let i = 0; i < novas.length; i += 20_000) {
     const bloco = novas.slice(i, i + 20_000);
@@ -160,70 +156,81 @@ export async function aplicarPessoas(importId: string): Promise<ResultadoPessoas
   // O valor anterior sai do próprio UPDATE (`output deleted`), sem SELECT a
   // mais, para o histórico (1.4.30); campo trazido igual ao do banco não vira
   // linha de histórico (`registrarVarias` descarta alteração sem diferença).
+  //
+  // Os UPDATEs e o rastro deles gravam na MESMA transação (1.4.33): até a
+  // 1.4.32 o rastro ia para o banco só depois de todas as pessoas, e uma carga
+  // interrompida no meio deixava pessoas alteradas sem volta (ver
+  // `import-rastro.ts`). Em blocos de `PESSOAS_POR_TRANSACAO`, e não uma
+  // transação por pessoa: numa recarga grande quase toda pessoa já cadastrada
+  // vira um UPDATE, e abrir e fechar uma transação para cada uma triplicava as
+  // idas ao banco.
+  const PESSOAS_POR_TRANSACAO = 100;
   const alteradas: Parameters<typeof registrarVarias>[1] = [];
-  const rastro: unknown[][] = [];
-  for (const patch of patches) {
-    const params: unknown[] = [patch.id];
-    const sets = patch.campos.map(([col, val]) => {
-      params.push(val);
-      return `${col} = @p${params.length - 1}`;
+  for (let inicio = 0; inicio < patches.length; inicio += PESSOAS_POR_TRANSACAO) {
+    const bloco = patches.slice(inicio, inicio + PESSOAS_POR_TRANSACAO);
+    const doBloco = await withTransaction(async (tx) => {
+      const rastro: unknown[][] = [];
+      const gravadas: Array<{ patch: (typeof bloco)[number]; antes: Record<string, unknown> }> = [];
+      for (const patch of bloco) {
+        const params: unknown[] = [patch.id];
+        const sets = patch.campos.map(([col, val]) => {
+          params.push(val);
+          return `${col} = @p${params.length - 1}`;
+        });
+        params.push(agora);
+        sets.push(`atualizado_em = @p${params.length - 1}`);
+        const [anterior] = await tx.query<Record<string, unknown>>(
+          `update pessoas set ${sets.join(", ")}
+             output deleted.nome as __nome, ${patch.campos.map(([col]) => `deleted.${col}`).join(", ")}
+            where id = @p0`,
+          params,
+        );
+        if (!anterior) continue;
+        // Rastro para o DESFAZER (1.4.30): o mesmo de
+        // `conexos_import_alteracoes` que a importação de atualização grava,
+        // lido por `desfazerAtualizacoes`. Até a 1.4.29 o desfazer não voltava
+        // estes campos: a pessoa ficava com o que a carga escreveu. Só o que
+        // mudou de fato entra.
+        for (const [coluna, valorNovo] of patch.campos) {
+          const valorAntes =
+            anterior[coluna] instanceof Date
+              ? (anterior[coluna] as Date).toISOString()
+              : (anterior[coluna] ?? null);
+          if (JSON.stringify(valorAntes) === JSON.stringify(valorNovo ?? null)) continue;
+          rastro.push([
+            importId,
+            0,
+            "pessoa",
+            "pessoas",
+            patch.id,
+            coluna,
+            JSON.stringify(valorAntes),
+            JSON.stringify(valorNovo ?? null),
+          ]);
+        }
+        gravadas.push({ patch, antes: anterior });
+      }
+      await gravarRastro(tx, rastro);
+      return gravadas;
     });
-    params.push(agora);
-    sets.push(`atualizado_em = @p${params.length - 1}`);
-    const [antes] = await query<Record<string, unknown>>(
-      `update pessoas set ${sets.join(", ")}
-         output deleted.nome as __nome, ${patch.campos.map(([col]) => `deleted.${col}`).join(", ")}
-        where id = @p0`,
-      params,
-    );
-    if (!antes) continue;
-    const { __nome: nomeAntes, ...valoresAntes } = antes;
-    // Rastro para o DESFAZER (1.4.30): o mesmo de `conexos_import_alteracoes`
-    // que a importação de atualização grava, lido por `desfazerAtualizacoes`.
-    // Até a 1.4.29 o desfazer não voltava estes campos: a pessoa ficava com o
-    // que a carga escreveu. Só o que mudou de fato entra.
-    for (const [coluna, valorNovo] of patch.campos) {
-      const anterior =
-        valoresAntes[coluna] instanceof Date
-          ? (valoresAntes[coluna] as Date).toISOString()
-          : (valoresAntes[coluna] ?? null);
-      if (JSON.stringify(anterior) === JSON.stringify(valorNovo ?? null)) continue;
-      rastro.push([
-        importId,
-        0,
-        "pessoa",
-        "pessoas",
-        patch.id,
-        coluna,
-        JSON.stringify(anterior),
-        JSON.stringify(valorNovo ?? null),
-      ]);
+    for (const { patch, antes } of doBloco) {
+      const { __nome: nomeAntes, ...valoresAntes } = antes;
+      alteradas.push({
+        autor,
+        cadastro: "pessoas",
+        registroId: patch.id,
+        antes: valoresAntes,
+        depois: Object.fromEntries(patch.campos),
+        descricao:
+          String(patch.campos.find(([col]) => col === "nome")?.[1] ?? nomeAntes ?? "") || null,
+        origem: ORIGEM_IMPORTACAO,
+      });
     }
-    alteradas.push({
-      autor,
-      cadastro: "pessoas",
-      registroId: patch.id,
-      antes: valoresAntes,
-      depois: Object.fromEntries(patch.campos),
-      descricao:
-        String(patch.campos.find(([col]) => col === "nome")?.[1] ?? nomeAntes ?? "") || null,
-      origem: ORIGEM_IMPORTACAO,
-    });
     if (alteradas.length >= 200) await registrarVarias(executorDireto, alteradas.splice(0));
   }
   await registrarVarias(executorDireto, alteradas);
-  for (let i = 0; i < rastro.length; i += 20_000)
-    await bulkInsertRows("conexos_import_alteracoes", COLS_RASTRO, rastro.slice(i, i + 20_000));
 
   await gravarMapa(importId, "pessoa", mapa);
-  // Registra o que foi CRIADO (e não apenas resolvido). O mapa `pessoa` guarda
-  // também os ids de quem JÁ existia, então ele não serve para desfazer uma
-  // importação — apagar por ele destruiria cadastro bom.
-  await gravarMapa(
-    importId,
-    "pessoaNova",
-    novas.map((linha) => [String(linha[0]), String(linha[0])] as [string, string]),
-  );
   const linhasComParticipante = await aplicarMapa(
     importId,
     "pessoa",
@@ -465,6 +472,14 @@ export async function aplicarLookups(importId: string): Promise<ResultadoLookups
     if (funcoesSemConsiderar.length) continue; // não grava nada se vai recusar
 
     if (novos.length) {
+      // id → tabela dos lookups CRIADOS, para a importação ser desfazível. O
+      // mapa `esp.tipo` inclui os que já existiam e não serve para isso.
+      // Gravado ANTES da inclusão (1.4.33): ver a nota em `aplicarPessoas`.
+      await gravarMapa(
+        importId,
+        "lookupNovo",
+        novos.map((linha) => [String(linha[0]), esp.tabela] as [string, string]),
+      );
       await bulkInsertRows(esp.tabela, COLS_LOOKUP, novos);
       // Histórico logo depois do bulk: ver `import-historico.ts`. A chave do
       // cadastro no histórico é o nome da tabela (`CADASTROS_HISTORICO`).
@@ -475,13 +490,6 @@ export async function aplicarLookups(importId: string): Promise<ResultadoLookups
       );
     }
     await gravarMapa(importId, esp.tipo, mapa);
-    // id → tabela dos lookups CRIADOS, para a importação ser desfazível. O mapa
-    // `esp.tipo` inclui os que já existiam e não serve para isso.
-    await gravarMapa(
-      importId,
-      "lookupNovo",
-      novos.map((linha) => [String(linha[0]), esp.tabela] as [string, string]),
-    );
     criados[esp.tipo] = novos.length;
   }
 

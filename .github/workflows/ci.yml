@@ -150,6 +150,9 @@ jobs:
       - name: Trava de importação
         run: npx tsx --env-file=.env scripts/verificar-trava-importacao.ts
 
+      - name: Importação e desfazer que não deixam a base pela metade
+        run: npx tsx --env-file=.env scripts/verificar-desfazer-seguro.ts
+
       - name: Numeração dos conexos
         run: npx tsx --env-file=.env scripts/verificar-numeracao-conexos.ts
 

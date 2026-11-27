@@ -77,7 +77,11 @@ export function ImportacaoTab() {
     }
   }
 
-  const arriscada = estado?.status === "ERRO_APLICACAO" || estado?.status === "APLICANDO";
+  // DESFAZENDO (1.4.33): o desfazer pela Auditoria segura a trava enquanto roda.
+  const arriscada =
+    estado?.status === "ERRO_APLICACAO" ||
+    estado?.status === "APLICANDO" ||
+    estado?.status === "DESFAZENDO";
 
   return (
     <Card>
@@ -158,9 +162,11 @@ export function ImportacaoTab() {
             <AlertDialogDescription>
               {estado?.status === "APLICANDO"
                 ? "Se a aplicação ainda estiver rodando, liberar agora permite que outra carga grave ao mesmo tempo. Só faça isso se tiver certeza de que o processo morreu."
-                : estado?.status === "ERRO_APLICACAO"
-                  ? "Os dados parciais desta carga continuam no banco. Liberar não os desfaz e tira a carga do desfazer automático — só faça isso se ele tiver sido recusado."
-                  : "A pessoa que está com a carga aberta perderá a conferência em andamento e precisará enviar a planilha de novo."}
+                : estado?.status === "DESFAZENDO"
+                  ? "Esta carga está sendo desfeita. Se o desfazer ainda estiver rodando, liberar agora permite que outros gravem enquanto ele apaga dados. Se ele caiu no meio, o sistema o retoma sozinho; liberar o tira dessa retomada, e será preciso clicar em Desfazer de novo na Auditoria."
+                  : estado?.status === "ERRO_APLICACAO"
+                    ? "Os dados parciais desta carga continuam no banco. Liberar não os desfaz e tira a carga do desfazer automático — só faça isso se ele tiver sido recusado."
+                    : "A pessoa que está com a carga aberta perderá a conferência em andamento e precisará enviar a planilha de novo."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

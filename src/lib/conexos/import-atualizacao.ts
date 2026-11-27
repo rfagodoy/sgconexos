@@ -30,7 +30,7 @@
  * licenciamento, sem reexibição…), número/data inválidos ou lookup sem
  * correspondência viram PENDÊNCIA com o motivo.
  */
-import { bulkInsertRows, query, queryConjuntos, execute } from "@/db/client";
+import { bulkInsertRows, query, queryConjuntos, execute, withTransaction } from "@/db/client";
 import { identificadorSql } from "@/db/identificador";
 import type { BulkColumn } from "@/db/client";
 import { decimalDaPlanilha, fracaoDePercentual, parseNumberBR, parseDateISO } from "./import";
@@ -39,6 +39,7 @@ import { atribuirDecimal, COLUNAS_DECIMAL, lerDecimal, paramDecimal } from "@/li
 import { mapConsiderar } from "./import-apply";
 import { customFieldsPatchDeCelulas, tiposDeColunasDeUsuario } from "./import-conexos";
 import { mesmoValorImportado } from "./import-mesmo-valor";
+import { gravarRastro } from "./import-rastro";
 import { COLS_TROCA } from "./troca-participante-entradas";
 import { sqlParticipantePJ } from "./import-xlsx";
 import { executorDireto, registrarVarias, type Registro } from "@/lib/historico/registrar";
@@ -295,17 +296,7 @@ const COLS_PENDENCIA: BulkColumn[] = [
   { name: "mensagem", type: "nvarchar", nullable: false },
 ];
 
-/** Rastro por CAMPO alterado — a base do desfazer. `id` é IDENTITY. */
-const COLS_ALTERACAO: BulkColumn[] = [
-  { name: "import_id", type: "nvarchar", nullable: false },
-  { name: "linha", type: "int", nullable: false },
-  { name: "entidade", type: "nvarchar", nullable: false },
-  { name: "tabela", type: "nvarchar", nullable: false },
-  { name: "registro_id", type: "nvarchar", nullable: false },
-  { name: "campo", type: "nvarchar", nullable: false },
-  { name: "valor_anterior", type: "nvarcharmax" },
-  { name: "valor_novo", type: "nvarcharmax" },
-];
+// Rastro por CAMPO alterado — a base do desfazer. `id` é IDENTITY.
 
 export interface ResultadoAtualizacao {
   /** Linhas com ID de conexo existente: as que a etapa leu e gravou. */
@@ -328,6 +319,11 @@ export async function aplicarAtualizacoes(
   importId: string,
   /** Chamado a cada lote com as linhas já vistas (1.1.13: andamento na tela). */
   aoProgredir?: (feitas: number) => Promise<void>,
+  /**
+   * Só para os roteiros de verificação: pacotes menores, para exercitar a
+   * falha no meio da carga com poucas linhas (`verificar-desfazer-seguro.ts`).
+   */
+  opcoes?: { instrucoesPorPacote?: number },
 ): Promise<ResultadoAtualizacao> {
   const agora = new Date();
   /**
@@ -371,10 +367,17 @@ export async function aplicarAtualizacoes(
   // quando ela viaja —, e o valor anterior continua saindo do próprio UPDATE
   // (`OUTPUT deleted`), agora marcado com a posição dela no pacote (`__i`).
   //
-  // O pacote inteiro roda numa transação: se uma instrução falha, ou a
-  // conexão cai no meio e o cliente repete o envio, nenhuma das anteriores
-  // ficou gravada — o "valor anterior" do rastro nunca é o de uma gravação
-  // repetida.
+  // O pacote inteiro roda numa transação: se uma instrução falha, nenhuma das
+  // anteriores ficou gravada.
+  //
+  // O RASTRO do pacote grava NA MESMA transação (1.4.33). Até a 1.4.32 ele
+  // ficava na memória e só ia para `conexos_import_alteracoes` depois do laço
+  // inteiro: uma atualização interrompida no meio (serviço reiniciado, conexão
+  // caída, tempo esgotado, valor que não cabe na coluna) deixava os pacotes
+  // anteriores gravados e o rastro perdido. O desfazer automático achava o
+  // rastro vazio, apagava o cabeçalho e a Auditoria dizia "Desfeita" — com a
+  // base alterada e sem volta. Agora o que está gravado sempre tem rastro, e o
+  // desfazer (o automático e o da Auditoria) devolve tudo. Ver `import-rastro.ts`.
   const pacote: Array<{
     sql: string;
     aoVoltar: (antes: Record<string, unknown> | undefined) => void;
@@ -382,27 +385,24 @@ export async function aplicarAtualizacoes(
   let paramsDoPacote: unknown[] = [];
   /** O T-SQL aceita 2.100 parâmetros por requisição; a folga é para a instrução que fecha o pacote. */
   const LIMITE_PARAMS = 1_500;
-  const LIMITE_INSTRUCOES = 200;
+  const LIMITE_INSTRUCOES = opcoes?.instrucoesPorPacote ?? 200;
   /** Linhas da planilha que mudaram alguma coisa. */
   const linhasQueMudaram = new Set<number>();
   const descarregar = async () => {
     if (!pacote.length) return;
-    const conjuntos = await queryConjuntos<Record<string, unknown>>(
-      `begin try
-         begin transaction;
-         ${pacote.map((item) => item.sql).join(";\n")};
-         commit transaction;
-       end try
-       begin catch
-         if @@trancount > 0 rollback transaction;
-         throw;
-       end catch`,
-      paramsDoPacote,
-    );
-    const porPosicao = new Map<number, Record<string, unknown>>();
-    for (const conjunto of conjuntos)
-      for (const linha of conjunto) porPosicao.set(Number(linha.__i), linha);
-    pacote.forEach((item, i) => item.aoVoltar(porPosicao.get(i)));
+    await withTransaction(async (tx) => {
+      const conjuntos = await tx.conjuntos<Record<string, unknown>>(
+        pacote.map((item) => item.sql).join(";\n"),
+        paramsDoPacote,
+      );
+      const porPosicao = new Map<number, Record<string, unknown>>();
+      for (const conjunto of conjuntos)
+        for (const linha of conjunto) porPosicao.set(Number(linha.__i), linha);
+      const jaNoRastro = alteracoes.length;
+      pacote.forEach((item, i) => item.aoVoltar(porPosicao.get(i)));
+      const rastroDoPacote = alteracoes.slice(jaNoRastro);
+      await gravarRastro(tx, rastroDoPacote);
+    });
     pacote.length = 0;
     paramsDoPacote = [];
   };
@@ -1059,13 +1059,9 @@ export async function aplicarAtualizacoes(
         pendencias.slice(i, i + 20_000),
       );
   }
-  for (let i = 0; i < alteracoes.length; i += 20_000)
-    await bulkInsertRows(
-      "conexos_import_alteracoes",
-      COLS_ALTERACAO,
-      alteracoes.slice(i, i + 20_000),
-    );
-  // Histórico de alterações dos cadastros (1.4.30): sai do rastro acima, que
+  // O rastro (`conexos_import_alteracoes`) já foi gravado, pacote a pacote, na
+  // transação de cada um (1.4.33, ver `descarregar`).
+  // Histórico de alterações dos cadastros (1.4.30): sai do rastro, que
   // já tem o antes e o depois de cada campo — sem leitura a mais por registro.
   await registrarHistoricoDeCadastros(
     await autorDaCarga(importId),

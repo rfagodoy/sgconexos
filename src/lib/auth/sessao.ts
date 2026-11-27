@@ -309,15 +309,49 @@ async function importacaoEmAndamento(): Promise<{ porQuem: string; desde: string
     usuario: string | null;
     usuario_nome: string | null;
     criado_em: Date;
+    status: string;
+    mensagem: string | null;
   }>(
-    `select top (1) usuario, usuario_nome, criado_em from conexos_import
-      where trava_ate is not null and trava_ate > sysdatetimeoffset()
+    // A mesma condição de `TRAVA_VIVA` (import-servidor.ts): a carga APLICANDO
+    // segura o sistema mesmo com o prazo vencido.
+    `select top (1) usuario, usuario_nome, criado_em, status, mensagem from conexos_import
+      where trava_ate is not null
+        and (trava_ate > sysdatetimeoffset() or status = 'APLICANDO')
       order by criado_em desc`,
   );
-  if (!linha) return null;
+  if (linha) {
+    // Carga sendo DESFEITA (1.4.33): quem segura o sistema é quem pediu o
+    // desfazer, desde a hora do pedido — não quem importou, dias antes. Os dois
+    // vêm da mensagem gravada por `tomarDesfazer`.
+    const pedido =
+      linha.status === "DESFAZENDO"
+        ? /^Desfazer pedido por (.+) em (\d{4}-\d{2}-\d{2}T[0-9:.]+Z)$/.exec(linha.mensagem ?? "")
+        : null;
+    if (pedido) return { porQuem: `${pedido[1]} (desfazendo uma carga)`, desde: pedido[2] };
+    return {
+      porQuem: linha.usuario_nome ?? linha.usuario ?? "outro usuário",
+      desde: new Date(linha.criado_em).toISOString(),
+    };
+  }
+  // Zerar os dados da carga também deixa o sistema só para consulta (1.4.33):
+  // ele apaga conexos e cadastros em blocos, e uma gravação pela tela no meio
+  // disso podia esbarrar numa chave estrangeira ou recriar o que estava saindo.
+  const zerando = await queryOne<{
+    usuario: string;
+    usuario_nome: string | null;
+    iniciada_em: Date;
+  }>(
+    // Só a zeragem das últimas 6 horas: ela leva minutos, e uma tarefa que
+    // ficou EXECUTANDO por uma falha ao registrar o fim não pode deixar o
+    // sistema só para consulta até alguém reiniciar o serviço.
+    `select top (1) usuario, usuario_nome, iniciada_em from tarefas_avulsas
+      where status = N'EXECUTANDO' and iniciada_em > dateadd(hour, -6, sysdatetimeoffset())
+      order by iniciada_em desc`,
+  );
+  if (!zerando) return null;
   return {
-    porQuem: linha.usuario_nome ?? linha.usuario ?? "outro usuário",
-    desde: new Date(linha.criado_em).toISOString(),
+    porQuem: `${zerando.usuario_nome ?? zerando.usuario} (zerando os dados da carga)`,
+    desde: new Date(zerando.iniciada_em).toISOString(),
   };
 }
 

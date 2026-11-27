@@ -238,16 +238,22 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
         [data.importId],
       );
       const st = cur?.status;
+      // PRONTA e mesmo assim não tomou (1.4.33): outra carga está com o
+      // sistema, ou os dados estão sendo zerados. A frase é a da trava.
+      const { lerTrava, textoDaTrava } = await import("./import-servidor");
       const recusa =
-        st === "APLICADA"
-          ? "Esta importação já foi aplicada."
-          : st === "APLICANDO"
-            ? "Esta importação já está sendo aplicada. Aguarde a conclusão."
-            : st === "ERRO_APLICACAO"
-              ? "Uma tentativa anterior de aplicar esta carga falhou no meio. Verifique a auditoria antes de repetir."
-              : st === "ERRO"
-                ? "Esta importação teve erro na leitura e não pode ser aplicada."
-                : "Esta importação não está pronta para ser aplicada.";
+        st === "PRONTA"
+          ? textoDaTrava(await lerTrava()) ||
+            "Os dados da carga estão sendo zerados em Administração › Importação. Aguarde terminar."
+          : st === "APLICADA"
+            ? "Esta importação já foi aplicada."
+            : st === "APLICANDO"
+              ? "Esta importação já está sendo aplicada. Aguarde a conclusão."
+              : st === "ERRO_APLICACAO"
+                ? "Uma tentativa anterior de aplicar esta carga falhou no meio. Verifique a auditoria antes de repetir."
+                : st === "ERRO"
+                  ? "Esta importação teve erro na leitura e não pode ser aplicada."
+                  : "Esta importação não está pronta para ser aplicada.";
       return { ...vazio, recusa };
     }
 
@@ -385,6 +391,11 @@ export interface ResultadoDesfazerImportacao {
   contratos: number;
   pessoas: number;
   camposRestaurados: number;
+  /**
+   * Cadastros que a carga criou e que ficaram, por estarem em uso por outros
+   * registros (1.4.33). Ausente quando a operação foi recusada.
+   */
+  mantidos?: { produtos: number; contratos: number; pessoas: number };
 }
 
 /**
@@ -433,6 +444,9 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
     const {
       podeDesfazer,
       conflitoDesfazer,
+      cargaPosterior,
+      recusaDeOrdem,
+      tomarDesfazer,
       desfazerImportacaoCompleta,
       estaSendoDesfeita,
       seNinguemDesfaz,
@@ -461,17 +475,68 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
     const conflito = await conflitoDesfazer(log.import_id);
     if (conflito) return { ...vazio, ok: false, recusa: conflito };
 
+    // Só a carga mais recente (1.4.33): o rastro de uma carga antiga pode
+    // apontar para registros que uma carga posterior recriou com o mesmo ID.
+    const posterior = await cargaPosterior(log.import_id);
+    if (posterior) return { ...vazio, ok: false, recusa: recusaDeOrdem(posterior) };
+
     const importId = log.import_id;
-    // Quem clicou vai para o histórico de cadastros (1.4.30).
-    const resultado = await seNinguemDesfaz(importId, () =>
-      desfazerImportacaoCompleta(importId, sessao),
-    );
+    // O desfazer segura a trava de importação (1.4.33): enquanto ele apaga
+    // conexos e cadastros, ninguém grava, gera conexos nem inicia outra carga.
+    // Se cair no meio, a carga fica DESFAZENDO e a varredura a retoma.
+    //
+    // A trava é tomada DENTRO de `seNinguemDesfaz`: entre tomar a trava e
+    // começar, a varredura não pode ver uma carga DESFAZENDO sem dono e
+    // retomá-la por conta própria.
+    const { avisarImportacaoMudou } = await import("./import-servidor");
+    let semTrava = false;
+    let resultado: Awaited<ReturnType<typeof desfazerImportacaoCompleta>> | undefined;
+    try {
+      resultado = await seNinguemDesfaz(importId, async () => {
+        if (!(await tomarDesfazer(importId, sessao.nome || sessao.login))) {
+          semTrava = true;
+          return undefined;
+        }
+        await avisarImportacaoMudou();
+        // Quem clicou vai para o histórico de cadastros (1.4.30).
+        return desfazerImportacaoCompleta(importId, sessao);
+      });
+    } finally {
+      // Terminou (o cabeçalho saiu e a trava com ele) ou falhou (a carga fica
+      // DESFAZENDO, travada, até a varredura concluir): a tela dos outros
+      // precisa saber nos dois casos.
+      await avisarImportacaoMudou().catch(() => {});
+    }
+    if (semTrava)
+      return {
+        ...vazio,
+        ok: false,
+        recusa:
+          "Há outra importação em andamento, ou os dados da carga estão sendo zerados. " +
+          "Aguarde terminar para desfazer.",
+      };
     if (!resultado) return jaDesfazendo;
+    const { produtos, contratos, pessoas } = resultado.mantidos;
+    const ficaram = [
+      produtos ? `${produtos} obra(s)` : null,
+      contratos ? `${contratos} contrato(s)` : null,
+      pessoas ? `${pessoas} pessoa(s)` : null,
+    ].filter(Boolean);
     await execute(
       `update conexos_audit
-          set desfeito_em = sysdatetimeoffset(), desfeito_por = @p1, desfeito_por_nome = @p2
+          set desfeito_em = sysdatetimeoffset(), desfeito_por = @p1, desfeito_por_nome = @p2,
+              detalhes = case when @p3 = '' then detalhes
+                              else left(coalesce(detalhes, '') + ' ' + @p3, 4000) end
         where id = @p0`,
-      [data.auditId, sessao.login, sessao.nome || sessao.login],
+      [
+        data.auditId,
+        sessao.login,
+        sessao.nome || sessao.login,
+        ficaram.length
+          ? `Ao desfazer, ficaram ${ficaram.join(", ")} que a carga criou e que outros ` +
+            "registros passaram a usar."
+          : "",
+      ],
     );
 
     return {
@@ -481,6 +546,7 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
       contratos: resultado.contratos,
       pessoas: resultado.pessoas,
       camposRestaurados: resultado.camposRestaurados,
+      mantidos: resultado.mantidos,
     };
   });
 
@@ -513,12 +579,21 @@ export const estadoImportacao = createServerFn({ method: "GET" }).handler(
 export const renovarImportacao = createServerFn({ method: "POST" })
   .validator(z.object({ importId: z.string().min(1) }))
   .handler(async ({ data }): Promise<{ ok: boolean }> => {
-    const { TRAVA_MINUTOS } = await import("./import-servidor");
+    const { TRAVA_MINUTOS, TRAVA_VIVA } = await import("./import-servidor");
     const sessao = await exigirPermissao("conexos.importar");
+    // Só renova se nenhuma OUTRA carga estiver viva (1.4.33). Até a 1.4.32 a
+    // aba que voltava de uma pausa longa ressuscitava a trava vencida mesmo com
+    // outra pessoa já importando, e as duas cargas acabavam aplicadas juntas.
     const alteradas = await execute(
       `update conexos_import
           set trava_ate = dateadd(minute, ${TRAVA_MINUTOS}, sysdatetimeoffset())
-        where id = @p0 and usuario = @p1 and status in ('LENDO', 'PRONTA')`,
+        where id = @p0 and usuario = @p1 and status in ('LENDO', 'PRONTA')
+          and not exists (
+              select 1 from conexos_import with (updlock, holdlock)
+               where id <> @p0 and ${TRAVA_VIVA})
+          and not exists (
+              select 1 from tarefas_avulsas with (updlock, holdlock)
+               where status = N'EXECUTANDO')`,
       [data.importId, sessao.login],
     );
     return { ok: alteradas > 0 };

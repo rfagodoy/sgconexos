@@ -236,16 +236,20 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
     agora,
   ]);
 
-  for (let i = 0; i < linhasProduto.length; i += 5_000) {
-    await bulkInsertRows("produtos", COLS_PRODUTO, linhasProduto.slice(i, i + 5_000));
-  }
-  await gravarMapa(importId, "produtoPorAssinatura", produtoPorAssinatura);
+  // O mapa do que a carga CRIA é gravado ANTES da inclusão (1.4.33). Até a
+  // 1.4.32 vinha depois: uma queda entre os dois deixava registros criados
+  // que o desfazer não reconhecia como da carga. Mapa de um registro que não
+  // chegou a entrar é inofensivo — o desfazer só não acha o que apagar.
   // Só os CRIADOS: é o que o desfazer apaga. Chave e valor são o id.
   await gravarMapa(
     importId,
     "produtoNovo",
     novos.map((produto) => [produto.id, produto.id] as [string, string]),
   );
+  for (let i = 0; i < linhasProduto.length; i += 5_000) {
+    await bulkInsertRows("produtos", COLS_PRODUTO, linhasProduto.slice(i, i + 5_000));
+  }
+  await gravarMapa(importId, "produtoPorAssinatura", produtoPorAssinatura);
   const linhasComProduto = await execute(
     `update l set l.r_produto_id = m.valor
        from ${FROM_LINHAS}
@@ -454,6 +458,19 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
 
   // "Antes" das obras já cadastradas que vão ganhar licenciamento/reexibição.
   const existentesAntes = await fotosAntesDasObrasExistentes(produtosNovos, lics, reexs);
+  // Só os CRIADOS — o desfazer apaga por estes, porque a carga também registra
+  // licenciamento e reexibição em obra que já existia. Gravados ANTES da
+  // inclusão (1.4.33): ver a nota dos produtos, acima.
+  await gravarMapa(
+    importId,
+    "licNovo",
+    lics.map((linha) => [String(linha[0]), String(linha[0])] as [string, string]),
+  );
+  await gravarMapa(
+    importId,
+    "reexNovo",
+    reexs.map((linha) => [String(linha[0]), String(linha[0])] as [string, string]),
+  );
   for (let i = 0; i < elenco.length; i += 20_000)
     await bulkInsertRows("elenco_items", COLS_ELENCO, elenco.slice(i, i + 20_000));
   for (let i = 0; i < lics.length; i += 20_000)
@@ -467,18 +484,6 @@ export async function aplicarProdutos(importId: string): Promise<ResultadoProdut
   await gravarMapa(importId, "elencoPorLinha", elencoPorLinha);
   await gravarMapa(importId, "licPorLinha", licPorLinha);
   await gravarMapa(importId, "reexPorLinha", reexPorLinha);
-  // Só os CRIADOS — o desfazer apaga por estes, porque agora a carga também
-  // registra licenciamento e reexibição em obra que já existia.
-  await gravarMapa(
-    importId,
-    "licNovo",
-    lics.map((linha) => [String(linha[0]), String(linha[0])] as [string, string]),
-  );
-  await gravarMapa(
-    importId,
-    "reexNovo",
-    reexs.map((linha) => [String(linha[0]), String(linha[0])] as [string, string]),
-  );
 
   const porLinha = async (tipo: string, coluna: string) =>
     execute(
