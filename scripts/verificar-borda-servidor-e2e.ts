@@ -16,12 +16,18 @@
  *   5. server function que não existe: 404;
  *   6. server function que exige sessão, repetida sem o cookie: 401, antes
  *      do validador e do corpo da função;
- *   7. a função pública de login continua respondendo sem sessão.
+ *   7. a função pública de login continua respondendo sem sessão;
+ *   8. (1.4.32) `/_serverFn/` sem id: 404, sem linha em Administração › Erros;
+ *   9. (1.4.32) TRACE, PUT, PROPFIND e DELETE: 405 na hora;
+ *  10. (1.4.32) corpo de server function ilegível: 400, não 500;
+ *  11. (1.4.32) as páginas saem com CSP de nonce (sem 'unsafe-inline'), todo
+ *      <script> do HTML traz o nonce, e as telas principais abrem sem nenhum
+ *      bloqueio de CSP no console do navegador.
  *
  * Cria e apaga o próprio usuário. Nenhum caso grava nada.
  */
 import { chromium } from "playwright";
-import { execute, getPool } from "../src/db/client";
+import { execute, getPool, query } from "../src/db/client";
 
 const BASE = (process.argv[2] ?? "http://localhost:3000").replace(/\/$/, "");
 const LOGIN = "e2e-borda-servidor";
@@ -83,6 +89,12 @@ async function main() {
   try {
     const contexto = await browser.newContext();
     const page = await contexto.newPage();
+    // Bloqueio de CSP aparece como erro no console (caso 11).
+    const bloqueiosCsp: string[] = [];
+    page.on("console", (mensagem) => {
+      if (/Content Security Policy|Refused to (execute|load)/i.test(mensagem.text()))
+        bloqueiosCsp.push(`${page.url()}: ${mensagem.text().slice(0, 160)}`);
+    });
     // Guarda as chamadas reais de server function (o corpo vai no formato do
     // TanStack), para repeti-las sem o cookie nos casos 6 e 7.
     type Chamada = { url: string; headers: Record<string, string>; corpo: string | null };
@@ -170,6 +182,81 @@ async function main() {
       });
       diga(r7.status === 200, "responde sem exigir sessão (200)", String(r7.status));
     }
+
+    const contarErros = async () =>
+      Number((await query<{ n: number }>(`select count(*) as n from erros_sistema`))[0]?.n ?? 0);
+
+    console.log("\n8. /_serverFn/ sem id");
+    const errosAntes = await contarErros();
+    const r8 = await fetch(`${BASE}/_serverFn/`);
+    const r8b = await fetch(`${BASE}/_serverFn//`, { method: "POST" });
+    diga(r8.status === 404 && r8b.status === 404, "404", `${r8.status} ${r8b.status}`);
+    diga((await contarErros()) === errosAntes, "nenhuma linha nova em Administração › Erros");
+
+    console.log("\n9. Métodos que o sistema não usa");
+    // node:http, e não fetch: o fetch se recusa a mandar TRACE.
+    const { request: pedir } = await import("node:http");
+    const statusDoMetodo = (metodo: string) =>
+      new Promise<number>((resolver) => {
+        const pedido = pedir(`${BASE}/conexos`, { method: metodo, timeout: 5000 }, (resposta) => {
+          resposta.resume();
+          resolver(resposta.statusCode ?? -1);
+        });
+        pedido.on("timeout", () => {
+          pedido.destroy();
+          resolver(-1);
+        });
+        pedido.on("error", () => resolver(-1));
+        pedido.end();
+      });
+    for (const metodo of ["TRACE", "PUT", "PROPFIND", "DELETE"]) {
+      const r9 = await statusDoMetodo(metodo);
+      diga(r9 === 405, `${metodo}: 405 na hora`, String(r9));
+    }
+
+    console.log("\n10. Corpo de server function ilegível");
+    if (!protegida) diga(false, "nenhuma chamada capturada");
+    else {
+      const r10 = await fetch(protegida.url, {
+        method: "POST",
+        headers: { ...protegida.headers, cookie, origin: BASE, "sec-fetch-site": "same-origin" },
+        body: '{"t":99999999999999999999,"i":"x"}',
+      });
+      diga(r10.status === 400, "400", String(r10.status));
+    }
+
+    console.log("\n11. CSP com nonce nas páginas");
+    const rPagina = await fetch(`${BASE}/login`);
+    const csp = rPagina.headers.get("content-security-policy") ?? "";
+    const html = await rPagina.text();
+    const nonce = /'nonce-([^']+)'/.exec(csp)?.[1] ?? "";
+    diga(
+      !!nonce && !/script-src[^;]*unsafe-inline/.test(csp),
+      "script-src com nonce, sem 'unsafe-inline'",
+      csp,
+    );
+    const scripts = html.match(/<script\b[^>]*>/g) ?? [];
+    diga(
+      scripts.length > 0 && scripts.every((tag) => tag.includes(`nonce="${nonce}"`)),
+      `os ${scripts.length} <script> da página trazem o nonce`,
+      scripts.filter((tag) => !tag.includes("nonce")).join(" "),
+    );
+    for (const caminho of [
+      "/",
+      "/conexos",
+      "/cadastros/pessoas",
+      "/contratos",
+      "/produtos",
+      "/cadastros/moedas",
+      "/administracao",
+    ]) {
+      await page.goto(`${BASE}${caminho}`, { waitUntil: "load", timeout: 120_000 });
+      await page.waitForTimeout(2500);
+    }
+    // O script do tema rodou (ele põe a classe no <html>).
+    const tema = await page.evaluate(() => document.documentElement.className);
+    diga(/\b(light|dark)\b/.test(tema), "o script do tema rodou", tema);
+    diga(bloqueiosCsp.length === 0, "nenhum bloqueio de CSP no console", bloqueiosCsp.join(" | "));
   } finally {
     await browser.close();
     await execute(

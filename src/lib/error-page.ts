@@ -21,7 +21,7 @@ export function renderErrorPage(): string {
       <h1>Não foi possível carregar a página</h1>
       <p>Ocorreu um erro inesperado. Você pode tentar novamente ou voltar para a página inicial.</p>
       <div class="actions">
-        <button class="primary" onclick="location.reload()">Tentar novamente</button>
+        <a class="primary" href="">Tentar novamente</a>
         <a class="secondary" href="/">Página inicial</a>
       </div>
     </div>

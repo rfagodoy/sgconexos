@@ -98,7 +98,14 @@ function RootShell({ children }: { children: React.ReactNode }) {
   return (
     <html lang="pt-BR" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+        {/* O nonce da CSP (1.4.32): sem ele o script do tema é bloqueado. O
+            navegador esconde o valor do atributo depois de ler, daí o
+            suppressHydrationWarning. */}
+        <script
+          nonce={useRouter().options.ssr?.nonce}
+          suppressHydrationWarning
+          dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }}
+        />
         <HeadContent />
       </head>
       <body>
