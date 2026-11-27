@@ -1,6 +1,36 @@
 import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
+import {
+  RESPOSTA_CORPO_ILEGIVEL,
+  ehCorpoIlegivel,
+  ehServerFnSemId,
+  resumirErroDoFramework,
+} from "./lib/borda-servidor";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomBytes } from "node:crypto";
+import { CHAVE_NONCE, cspComNonce } from "./lib/csp-nonce";
+
+// Nonce da CSP por requisição (1.4.32): ver `src/lib/csp-nonce.ts`.
+const armazemDoNonce = new AsyncLocalStorage<string>();
+(globalThis as Record<symbol, unknown>)[CHAVE_NONCE] = armazemDoNonce;
+
+/**
+ * Página HTML do build: troca a CSP padrão do `start-server.mjs` (sem script
+ * inline nenhum) pela que libera só os scripts com o nonce desta requisição.
+ * No servidor de desenvolvimento não: o Vite injeta scripts inline próprios.
+ */
+function comCspDaPagina(response: Response, nonce: string): Response {
+  if (!import.meta.env.PROD) return response;
+  if (!(response.headers.get("content-type") ?? "").includes("text/html")) return response;
+  const headers = new Headers(response.headers);
+  headers.set("Content-Security-Policy", cspComNonce(nonce));
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
 import { renderErrorPage } from "./lib/error-page";
 import { lerCookie, responderEventos } from "./lib/eventos/rota";
 import { responderPlanilhaInconsistencias } from "./lib/conexos/rota-inconsistencias";
@@ -185,6 +215,33 @@ async function sessaoValida(cabecalhoCookie: string | null | undefined): Promise
   }
 }
 
+// O TanStack escreve a pilha inteira a cada erro de server function (1.4.32):
+// vira uma linha curta. O erro inesperado de verdade continua com a pilha em
+// Administração › Erros, gravado pelo `registroDeErros` de `src/start.ts`.
+const consoleErrorOriginal = console.error.bind(console);
+console.error = (...argumentos: unknown[]) => {
+  const resumo = resumirErroDoFramework(argumentos);
+  if (resumo)
+    process.stderr.write(`${resumo}
+`);
+  else consoleErrorOriginal(...argumentos);
+};
+
+/**
+ * Corpo de server function ilegível (1.4.32): o framework responde 500 antes
+ * do código da aplicação. É entrada inválida, 400. Só lê o corpo de um 500 de
+ * `/_serverFn/`, que é raro.
+ */
+async function normalizarCorpoIlegivel(request: Request, response: Response): Promise<Response> {
+  if (response.status !== 500) return response;
+  if (!new URL(request.url).pathname.startsWith("/_serverFn/")) return response;
+  if (!ehCorpoIlegivel(response.status, await response.clone().text())) return response;
+  return new Response(RESPOSTA_CORPO_ILEGIVEL, {
+    status: 400,
+    headers: { "content-type": "text/plain; charset=utf-8" },
+  });
+}
+
 export default {
   sessaoValida,
   async fetch(request: Request, env: unknown, ctx: unknown) {
@@ -222,6 +279,14 @@ export default {
       const origemRecusada = await recusaDeOrigem(request);
       if (origemRecusada) return origemRecusada;
 
+      // `/_serverFn/` sem id (1.4.32): 404, sem passar pelo roteador das
+      // páginas, que o transformava num 500 gravado em Administração › Erros.
+      if (ehServerFnSemId(new URL(request.url).pathname))
+        return new Response("Não encontrado.", {
+          status: 404,
+          headers: { "content-type": "text/plain; charset=utf-8" },
+        });
+
       // O canal de eventos é atendido ANTES do roteador: a resposta fica aberta
       // por horas e não pode passar pela compressão abaixo. Devolve `null`
       // quando a requisição é qualquer outra coisa, que é o caso normal.
@@ -248,8 +313,15 @@ export default {
       if (conferencia) return conferencia;
 
       const handler = await getServerEntry();
-      const response = await handler.fetch(request, env, ctx);
-      return comprimir(request, await normalizeCatastrophicSsrResponse(response, request));
+      const nonce = randomBytes(16).toString("base64");
+      const response = await normalizarCorpoIlegivel(
+        request,
+        await armazemDoNonce.run(nonce, () => handler.fetch(request, env, ctx)),
+      );
+      return comprimir(
+        request,
+        comCspDaPagina(await normalizeCatastrophicSsrResponse(response, request), nonce),
+      );
     } catch (error) {
       const { ehDesistencia, respostaDeDesistencia } = await import("./lib/requisicao");
       if (ehDesistencia(error, request)) return respostaDeDesistencia();

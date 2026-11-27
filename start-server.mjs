@@ -229,7 +229,9 @@ const HOST = process.env.HOST || "";
 // por engano a quem ainda não tem certificado seria inofensivo, mas enganoso.
 const CSP = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
+  // Sem 'unsafe-inline' (1.4.32): as páginas saem de src/server.ts com a CSP
+  // do nonce da requisição, que substitui esta. Esta vale para o resto.
+  "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
@@ -247,6 +249,8 @@ function cabecalhosDeSeguranca(req, res) {
   res.setHeader("Referrer-Policy", "same-origin");
   res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  // Nenhum outro site carrega os arquivos do sistema (1.4.32, alerta do ZAP).
+  res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
   const proto = String(req.headers["x-forwarded-proto"] || "")
     .split(",")[0]
     .trim();
@@ -254,10 +258,26 @@ function cabecalhosDeSeguranca(req, res) {
     res.setHeader("Strict-Transport-Security", "max-age=31536000");
 }
 
+const METODOS_ACEITOS = new Set(["GET", "HEAD", "POST", "OPTIONS"]);
+
 const servidorHttp = http
   .createServer(async (req, res) => {
     cabecalhosDeSeguranca(req, res);
     const urlPath = req.url.split("?")[0];
+
+    // Só os métodos que o sistema usa (1.4.32, varredura de 27/11/2026). Um
+    // TRACE derrubava a requisição dentro do framework sem resposta, e a
+    // conexão ficava presa até o cliente desistir; PUT e PROPFIND devolviam a
+    // página com 200. O resto recebe 405 na hora, sem ler o corpo.
+    if (!METODOS_ACEITOS.has(req.method ?? "")) {
+      res.statusCode = 405;
+      res.setHeader("Allow", [...METODOS_ACEITOS].join(", "));
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.setHeader("Connection", "close");
+      res.end("Método não aceito.");
+      req.resume();
+      return;
+    }
 
     // Health check: liveness sem autenticação e sem dado sensível, para a TI do
     // cliente monitorar "está no ar". Responde antes de qualquer outra coisa.

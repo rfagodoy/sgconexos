@@ -19,18 +19,18 @@ $bin      = Join-Path $inst "bin"
 # Node 24 LTS, o mesmo do desenvolvimento. Ate a 1.2.0 era o 20, e as
 # dependencias atualizadas na 1.2 (tedious 20, TanStack Start) exigem 22 ou
 # mais: o instalador parou no cliente. `npm run check:node` confere.
-$nodeVer  = "v24.15.0"
+$nodeVer  = "v24.22.3"
 $nodeUrl  = "https://nodejs.org/dist/$nodeVer/win-x64/node.exe"
 $nssmUrl  = "https://nssm.cc/release/nssm-2.24.zip"
 # SHA-256 FIXADOS dos executaveis que vao para o cliente (1.4.28). Um download
 # trocado no caminho (espelho, proxy, cache adulterado) passaria a rodar como
 # servico na casa do cliente; com o hash conferido, a montagem PARA.
 #   node.exe: o da linha "win-x64/node.exe" de
-#             https://nodejs.org/dist/v24.15.0/SHASUMS256.txt
+#             https://nodejs.org/dist/v24.22.3/SHASUMS256.txt
 #   nssm.exe: o win64\nssm.exe do nssm-2.24.zip oficial (o mesmo que esta no
 #             cache de bin\ desde as primeiras versoes).
 # Ao trocar $nodeVer, troque o hash junto - copie-o do SHASUMS256.txt da versao.
-$nodeSha  = "3331E1FFE19874215472217C5E94F5A0C6D8E18C4AC7111D3937AA0AD5E9B4A5"
+$nodeSha  = "86FC4785327DB5F5C7558DC6156C543B433C313E813A222E088086222AB4AFA6"
 $nssmSha  = "F689EE9AF94B00E9E3F0BB072B34CAAF207F32DCB4F5782FC9CA351DF9A06C97"
 
 # Confere o hash; arquivo que nao bate e APAGADO (nao fica no cache para a
