@@ -150,9 +150,6 @@ jobs:
       - name: Trava de importação
         run: npx tsx --env-file=.env scripts/verificar-trava-importacao.ts
 
-      - name: Importação e desfazer que não deixam a base pela metade
-        run: npx tsx --env-file=.env scripts/verificar-desfazer-seguro.ts
-
       - name: Numeração dos conexos
         run: npx tsx --env-file=.env scripts/verificar-numeracao-conexos.ts
 
@@ -170,3 +167,8 @@ jobs:
 
       - name: Paridade RF007 (TypeScript x T-SQL)
         run: npx tsx --env-file=.env scripts/verificar-paridade-rf007.ts --exigir-linhas
+
+      # Por último: precisa da carga que o passo "carga mantida para a
+      # paridade" deixa na base (copia um conexo, um contrato e uma pessoa).
+      - name: Importação e desfazer que não deixam a base pela metade
+        run: npx tsx --env-file=.env scripts/verificar-desfazer-seguro.ts
