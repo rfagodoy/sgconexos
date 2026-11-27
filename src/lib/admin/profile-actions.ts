@@ -14,6 +14,7 @@ import type { Sessao } from "@/lib/auth/sessao";
 import { recusar, validar } from "./entrada";
 import {
   LIMITES_TEXTO,
+  conferirConcessaoDePerfil,
   conferirMudancaDePerfil,
   conferirPermissoes,
   permissoesDaoAdmin,
@@ -132,6 +133,17 @@ export const createProfileAction = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<AccessProfile> => {
     const sessao = await exigirPermissao("administracao.acessar");
     const permissoes = await permissoesValidas(data.permissions);
+    // Só concede o que tem (1.4.31): sem isto, quem só tinha `acessar` criava
+    // um perfil com todas as permissões e se colocava nele. As permissões do
+    // autor saem do banco a cada requisição (`sessaoAtual`).
+    const recusa = conferirConcessaoDePerfil({
+      autor: sessao.permissoes,
+      perfilAutor: "",
+      perfilId: null,
+      atuais: [],
+      novas: permissoes,
+    });
+    if (recusa) recusar(403, recusa);
     const { nanoid } = await import("nanoid");
     const now = new Date();
     const id = nanoid();
@@ -169,13 +181,28 @@ export const updateProfileAction = createServerFn({ method: "POST" })
       const atual = estado.perfis.get(data.id);
       if (!atual) recusar(404, "Perfil não encontrado.");
       if (atual.sistema) recusar(403, RECUSA_PERFIL_SISTEMA);
+      const perfilAutor =
+        estado.usuarios.find((usuario) => usuario.id === sessao.userId)?.perfilId ?? "";
+      // Só concede o que tem, e o próprio perfil não ganha permissão (1.4.31):
+      // era assim que quem só tinha `acessar` virava administrador completo.
+      // Conta só o que ENTRA; tirar continua livre, com as guardas abaixo.
+      const recusaConcessao = conferirConcessaoDePerfil({
+        autor: sessao.permissoes,
+        perfilAutor,
+        perfilId: data.id,
+        atuais: atual.permissoes,
+        novas: permissoes,
+        // Perfil em uso com permissões que o autor não tem: editá-lo seria
+        // gerir um usuário mais poderoso (revisão da 1.4.31).
+        emUso: estado.usuarios.some((usuario) => usuario.perfilId === data.id),
+      });
+      if (recusaConcessao) recusar(403, recusaConcessao);
       // Tirar `administracao.acessar` do perfil: nem do próprio perfil, nem do
       // perfil do último administrador ativo (1.4.31).
       const recusa = conferirMudancaDePerfil({
         usuarios: estado.usuarios,
         perfilEhAdmin: estado.perfilEhAdmin,
-        perfilAutor:
-          estado.usuarios.find((usuario) => usuario.id === sessao.userId)?.perfilId ?? "",
+        perfilAutor,
         perfilId: data.id,
         novoEhAdmin: permissoesDaoAdmin(permissoes),
       });

@@ -168,8 +168,8 @@ export async function trocarParticipante(
   entrada: EntradaTroca,
   sessao: Sessao,
 ): Promise<ResultadoTroca> {
-  const [nova] = await query<{ id: string; nome: string; tipo: string }>(
-    `select id, nome, tipo_cadastro as tipo from pessoas where id = @p0`,
+  const [nova] = await query<{ id: string; nome: string; tipo: string; status: string }>(
+    `select id, nome, tipo_cadastro as tipo, status from pessoas where id = @p0`,
     [entrada.pessoaId],
   );
   if (!nova) throw new ErroHttp(400, "A pessoa escolhida não existe no Cadastro de Pessoas.");
@@ -204,6 +204,15 @@ export async function trocarParticipante(
     const trocar = candidatos.filter((conexoAlvo) => conexoAlvo.pessoa_id !== nova.id);
     const jaEram = candidatos.length - trocar.length;
     if (!trocar.length) return { trocados: 0, pagosFora, jaEram, regras: 0, ids: [] as string[] };
+    // Vínculo NOVO só com pessoa ativa (1.4.31), como em `trocarParteDoConexo`:
+    // a lista da tela só traz as ativas, e a chamada direta gravava uma
+    // inativada. O conexo que já era dela fica como está (cai em `jaEram`).
+    if (nova.status !== "ATIVO") {
+      throw new ErroHttp(
+        400,
+        `Pessoa inativa não pode ser escolhida como ${NOME_DO_ALVO[alvo].toLowerCase()}.`,
+      );
+    }
 
     const ids = trocar.map((conexoAlvo) => conexoAlvo.id);
     await gravarTroca(tx, alvo, ids, nova.id, entrada.motivo, descricao, "GRADE", lote, quem);

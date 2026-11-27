@@ -7,9 +7,16 @@ import { describe, expect, it } from "vitest";
 import { validarAlterados } from "@/lib/validacao/alterados";
 import {
   CAMPOS_EDITAVEIS_NA_GRADE,
+  LIMITES_CAMPOS_GRADE,
   LOOKUPS_DO_CONEXO,
+  MAX_TEXTO_DO_LEGADO,
   REGRAS_CAMPOS_GRADE,
+  conferirCamposDaGrade,
+  ehDataDoLegado,
   ehDataIso,
+  ehVersaoDaLinha,
+  operandoNumericoCabe,
+  problemaDecimal,
   escolherOrigemDespesa,
   mesclarCustomFields,
   montarLinhasGeradas,
@@ -159,21 +166,172 @@ describe("mesclarCustomFields", () => {
     expect(mesclarCustomFields({ a: 1 }, null, definicoes).falhas).toHaveLength(1);
   });
 
-  it("Ctrl+Z: a chave que volta ao valor declarado como sobrescrito passa sem regra", () => {
-    // "Roxo" saiu das opções e "legado" não tem coluna: são o que estava lá.
-    const volta = mesclarCustomFields(
-      { cor: "Azul", legado: "y" },
-      { cor: "Roxo", legado: "x" },
-      definicoes,
-      { cor: "Roxo", legado: "x" },
-    );
+  it("Ctrl+Z: a chave que volta ao valor declarado como sobrescrito passa sem o TIPO", () => {
+    // "Roxo" saiu das opções: é o que estava lá.
+    const volta = mesclarCustomFields({ cor: "Azul" }, { cor: "Roxo" }, definicoes, {
+      cor: "Roxo",
+    });
     expect(volta.falhas).toEqual([]);
-    expect(volta.resultado).toEqual({ cor: "Roxo", legado: "x" });
+    expect(volta.resultado).toEqual({ cor: "Roxo" });
     // Valor diferente do declarado segue a regra de sempre.
     const outro = mesclarCustomFields({ cor: "Azul" }, { cor: "Roxo" }, definicoes, {
       cor: "Preto",
     });
     expect(outro.falhas.map((falha) => falha.campo)).toEqual(["cf:cor"]);
+  });
+});
+
+describe("Ctrl+Z não desliga o piso (pentest 27/11)", () => {
+  const definicoes = new Map<string, DefinicaoColunaUsuario>([
+    ["obs_usuario", { tipo: "texto", tamanhoMax: 10, opcoes: null }],
+  ]);
+
+  it("coluna de usuário que não existe é recusada mesmo declarada em `antes`", () => {
+    const { falhas, mudou } = mesclarCustomFields({ cor: "Azul" }, { inventada: "x" }, definicoes, {
+      inventada: "x",
+    });
+    expect(falhas.map((falha) => falha.campo)).toEqual(["cf:inventada"]);
+    expect(mudou).toBe(false);
+  });
+
+  it("valor de coluna de usuário restaurado: fora do tamanho da coluna passa, além do legado não", () => {
+    const longo = "x".repeat(50);
+    expect(
+      mesclarCustomFields({}, { obs_usuario: longo }, definicoes, { obs_usuario: longo }).falhas,
+    ).toEqual([]);
+    const enorme = "x".repeat(MAX_TEXTO_DO_LEGADO + 1);
+    expect(
+      mesclarCustomFields({}, { obs_usuario: enorme }, definicoes, { obs_usuario: enorme }).falhas,
+    ).toHaveLength(1);
+  });
+
+  it("data fora de formato e Observações enormes são recusadas com `antes` igual ao patch", () => {
+    const patch = {
+      dataBase: "31/02/2026<b>",
+      observacoes: "x".repeat(50_000),
+      papel: "p".repeat(151),
+      vendaBruta: "1e40",
+    };
+    const { falhas } = conferirCamposDaGrade({}, patch, { ...patch });
+    expect(falhas.map((falha) => falha.campo).sort()).toEqual([
+      "dataBase",
+      "observacoes",
+      "papel",
+      "vendaBruta",
+    ]);
+  });
+
+  it("o legado possível volta pelo Ctrl+Z, e só por ele", () => {
+    const patch = {
+      dataBase: "15/09/2016",
+      aplicacaoInicio: "2016-09-15T00:00:00",
+      observacoes: "o".repeat(3000),
+      funcaoId: "f-inativa",
+    };
+    expect(conferirCamposDaGrade({}, patch, { ...patch }).falhas).toEqual([]);
+    // Sem `antes`, a regra de hoje: data só aaaa-mm-dd, Observações até 2000.
+    expect(
+      conferirCamposDaGrade({}, patch, undefined)
+        .falhas.map((falha) => falha.campo)
+        .sort(),
+    ).toEqual(["aplicacaoInicio", "dataBase", "observacoes"]);
+    // `antes` com OUTRO valor não dispensa nada.
+    expect(
+      conferirCamposDaGrade({}, { dataBase: "15/09/2016" }, { dataBase: "16/09/2016" }).falhas,
+    ).toHaveLength(1);
+  });
+
+  it("devolve os campos que mudam (para a conferência de cadastro ativo)", () => {
+    const { alterados } = conferirCamposDaGrade(
+      { funcaoId: "f-1", papel: "Rei" },
+      { funcaoId: "f-2", papel: "Rei" },
+      undefined,
+    );
+    expect(alterados).toEqual(["funcaoId"]);
+  });
+
+  it("todo campo com regra tem piso", () => {
+    for (const campo of Object.keys(REGRAS_CAMPOS_GRADE)) {
+      expect(LIMITES_CAMPOS_GRADE[campo as keyof typeof LIMITES_CAMPOS_GRADE], campo).toBeDefined();
+    }
+  });
+});
+
+describe("ehDataDoLegado", () => {
+  it("aceita os formatos que o legado pode ter, de um dia que existe", () => {
+    for (const data of [
+      "2026-02-28",
+      "2026-02-28T10:30",
+      "2026-02-28T10:30:15.123Z",
+      "2026-02-28T10:30:15-03:00",
+      "28/02/2026",
+    ]) {
+      expect(ehDataDoLegado(data), data).toBe(true);
+    }
+    for (const data of [
+      "31/02/2026",
+      "31/02/2026<b>",
+      "2026-02-31",
+      "2026-02-28T25:00",
+      "2026-02-28 ",
+      "amanhã",
+    ]) {
+      expect(ehDataDoLegado(data), data).toBe(false);
+    }
+  });
+});
+
+describe("problemaDecimal", () => {
+  it("cabe no DECIMAL(28,10): até 18 dígitos antes da vírgula", () => {
+    expect(problemaDecimal("999999999999999999.9999999999")).toBeNull();
+    expect(problemaDecimal("-999999999999999999")).toBeNull();
+    expect(problemaDecimal(12.5)).toBeNull();
+    expect(problemaDecimal("1.5e-7")).toBeNull();
+    // Casas a mais são arredondadas pelo servidor, não recusadas.
+    expect(problemaDecimal("0." + "1".repeat(40))).toBeNull();
+    expect(problemaDecimal("1" + "0".repeat(18))).toMatch(/fora do intervalo/);
+    expect(problemaDecimal(1e40)).toMatch(/fora do intervalo/);
+    expect(problemaDecimal("1e40")).toMatch(/fora do intervalo/);
+    expect(problemaDecimal("9".repeat(60))).not.toBeNull();
+  });
+
+  it("lixo e expoente absurdo são recusados sem tentar ler", () => {
+    expect(problemaDecimal("abc")).toBe("não é um número.");
+    expect(problemaDecimal("")).toBe("não é um número.");
+    expect(problemaDecimal(Number.NaN)).toBe("não é um número.");
+    expect(problemaDecimal(Number.POSITIVE_INFINITY)).toBe("não é um número.");
+    expect(problemaDecimal("1e999999999")).toBe("não é um número.");
+    expect(problemaDecimal(true)).toBe("não é um número.");
+  });
+
+  it("vale na regra da grade", () => {
+    const falhas = validarAlterados(
+      REGRAS_CAMPOS_GRADE as never,
+      {},
+      { vendaBruta: 1e40, deducoes: "1".repeat(60), taxaConversao: "0.1234567890123456" },
+    ).falhas;
+    expect(falhas.map((falha) => falha.campo).sort()).toEqual(["deducoes", "vendaBruta"]);
+  });
+});
+
+describe("operandoNumericoCabe e ehVersaoDaLinha", () => {
+  it("operando de filtro: texto qualquer passa, número precisa caber no DECIMAL(38,10)", () => {
+    expect(operandoNumericoCabe("")).toBe(true);
+    expect(operandoNumericoCabe("abc")).toBe(true);
+    expect(operandoNumericoCabe("2315,04")).toBe(true);
+    expect(operandoNumericoCabe("9".repeat(28))).toBe(true);
+    expect(operandoNumericoCabe("9".repeat(29))).toBe(false);
+    expect(operandoNumericoCabe("1e40")).toBe(false);
+    expect(operandoNumericoCabe("1e999999999")).toBe(false);
+  });
+
+  it("versão: o ISO que o servidor devolve", () => {
+    expect(ehVersaoDaLinha("2026-11-27T02:06:26.536Z")).toBe(true);
+    expect(ehVersaoDaLinha("2026-01-01T03:00:00Z")).toBe(true);
+    expect(ehVersaoDaLinha("2026-01-01T03:00:00.123-03:00")).toBe(true);
+    expect(ehVersaoDaLinha("2026-02-31T03:00:00Z")).toBe(false);
+    expect(ehVersaoDaLinha("ontem")).toBe(false);
+    expect(ehVersaoDaLinha("2026-01-01T03:00:00")).toBe(false);
   });
 });
 

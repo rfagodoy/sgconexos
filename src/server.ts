@@ -2,7 +2,7 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
-import { responderEventos } from "./lib/eventos/rota";
+import { lerCookie, responderEventos } from "./lib/eventos/rota";
 import { responderPlanilhaInconsistencias } from "./lib/conexos/rota-inconsistencias";
 import { responderExportacaoConexos } from "./lib/conexos/rota-exportacao";
 import { responderPlanilha } from "./lib/conexos/rota-planilha";
@@ -143,7 +143,50 @@ function comprimir(request: Request, response: Response): Response {
   });
 }
 
+/**
+ * Gravação vinda de outro site é recusada antes de QUALQUER rota (1.4.30;
+ * aqui desde a 1.4.31). Ver `src/lib/origem.ts`. Na 1.4.30 a conferência
+ * era um middleware do roteador (`src/start.ts`), e as rotas de envio de
+ * planilha — atendidas abaixo, antes do roteador — escapavam dela (teste de
+ * invasão de 27/11/2026).
+ */
+async function recusaDeOrigem(request: Request): Promise<Response | null> {
+  const { motivoDeRecusaDeOrigem, RECUSA_DE_ORIGEM } = await import("./lib/origem");
+  const motivo = motivoDeRecusaDeOrigem(request.method, request.headers);
+  if (!motivo) return null;
+  const { registrarAviso } = await import("./lib/log");
+  registrarAviso("Requisição de outra origem recusada", undefined, {
+    motivo,
+    caminho: new URL(request.url).pathname,
+  });
+  return new Response(RECUSA_DE_ORIGEM, {
+    status: 403,
+    headers: { "content-type": "text/plain; charset=utf-8" },
+  });
+}
+
+/**
+ * O cookie traz uma sessão válida? (1.4.31) Para o `start-server.mjs`, que lê
+ * o corpo da requisição para a memória ANTES de a aplicação rodar: só com
+ * sessão válida ele aceita um corpo grande. Até a 1.4.30 bastava o cookie
+ * EXISTIR (`sg_sessao=x` liberava 64 MB, ou 200 MB nas rotas de envio), e os
+ * envios anônimos voltavam a poder esgotar a memória (teste de invasão de
+ * 27/11/2026). Banco fora do ar ou qualquer falha: `false` — fica o limite
+ * pequeno, e a própria requisição recebe a recusa da aplicação.
+ */
+async function sessaoValida(cabecalhoCookie: string | null | undefined): Promise<boolean> {
+  try {
+    const { COOKIE_SESSAO, sessaoPorToken } = await import("./lib/auth/sessao");
+    const token = lerCookie(cabecalhoCookie ?? null, COOKIE_SESSAO);
+    if (!token) return false;
+    return (await sessaoPorToken(token)) !== null;
+  } catch {
+    return false;
+  }
+}
+
 export default {
+  sessaoValida,
   async fetch(request: Request, env: unknown, ctx: unknown) {
     // Recálculo deixado por migração (fórmula do RF007 mudou). Roda uma vez por
     // processo, em segundo plano; esta requisição não espera por ele.
@@ -176,6 +219,9 @@ export default {
       .then((modulo) => modulo.varrerCargasPresas())
       .catch((erro) => avisar("importacao.recuperacao_falhou", erro));
     try {
+      const origemRecusada = await recusaDeOrigem(request);
+      if (origemRecusada) return origemRecusada;
+
       // O canal de eventos é atendido ANTES do roteador: a resposta fica aberta
       // por horas e não pode passar pela compressão abaixo. Devolve `null`
       // quando a requisição é qualquer outra coisa, que é o caso normal.

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { exigirPermissao } from "@/lib/auth/sessao";
 import type { Executor } from "@/lib/historico/registrar";
 import { recusar, validar } from "./entrada";
+import { RECUSA_PORTA_SMTP, portaSmtpPermitida } from "./regras-administracao";
 
 export type SmtpConfig = {
   host: string;
@@ -108,6 +109,8 @@ const smtpSchema = z.object({
     .min(1, "Host obrigatório")
     .max(255, "No máximo 255 caracteres.")
     .regex(/^[A-Za-z0-9.\-:[\]]+$/, "Host inválido (só o nome ou IP do servidor, sem espaços)."),
+  // A lista de portas de e-mail é conferida no handler (`exigirPortaSmtp`),
+  // porque a porta JÁ gravada continua valendo mesmo fora dela.
   port: z.number().int().min(1).max(65535),
   secure: z.boolean(),
   user: z
@@ -134,11 +137,29 @@ const ROTULOS_SMTP = {
   testEmail: "E-mail de teste",
 };
 
+/**
+ * Só portas de servidor de e-mail (1.4.31): vale para salvar e para o "Testar
+ * conexão", que com qualquer porta sondava serviços internos. A exceção é o
+ * servidor e a porta que JÁ estão gravados (revisão da 1.4.31): um relay
+ * interno numa porta fora da lista (26, 1025...) não pode travar quem só muda
+ * o remetente — e testar o que já está gravado não sonda nada novo.
+ */
+async function exigirPortaSmtp(dados: { host: string; port: number }): Promise<void> {
+  if (portaSmtpPermitida(dados.port)) return;
+  const salvo = await fetchSmtpConfigFromDb();
+  const mesmoServidor =
+    !!salvo &&
+    salvo.port === dados.port &&
+    salvo.host.trim().toLowerCase() === dados.host.trim().toLowerCase();
+  if (!mesmoServidor) recusar(400, `Dados inválidos. Porta: ${RECUSA_PORTA_SMTP}`);
+}
+
 export const saveSmtpConfig = createServerFn({ method: "POST" })
   .validator(validar(smtpSchema, ROTULOS_SMTP))
   .handler(async ({ data }) => {
     const sessao = await exigirPermissao("administracao.configuracoes");
     const { comHistorico } = await import("@/lib/historico/registrar");
+    await exigirPortaSmtp(data);
 
     const id = `${SYSTEM_ID}:${SMTP_KEY}`;
     // Se pass vier vazio e já existir config, preserva a senha existente — mas
@@ -189,6 +210,7 @@ export const testSmtpConnection = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     await exigirPermissao("administracao.configuracoes");
+    await exigirPortaSmtp(data);
     const nodemailer = await import("nodemailer");
     // Se a senha não foi preenchida no formulário, usa a salva no banco — só
     // para o MESMO servidor e usuário (1.4.28), senão o teste mandaria a senha

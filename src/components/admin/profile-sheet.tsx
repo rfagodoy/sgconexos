@@ -18,7 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { toast } from "@/lib/toast";
 import type { AccessProfile } from "@/lib/admin/types";
-import { TODAS_PERMISSOES, type Permissao } from "@/lib/auth/permissions";
+import { TODAS_PERMISSOES, usePermissions, type Permissao } from "@/lib/auth/permissions";
 
 // ─── Definição dos módulos ────────────────────────────────────────────────────
 
@@ -243,6 +243,15 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
   const [saving, setSaving] = useState(false);
   const disabled = isSystem || saving;
 
+  // Só concede o que tem (1.4.31): o servidor recusa marcar uma permissão que
+  // quem edita não tem. Ela fica desligada na tela, a não ser que o perfil já
+  // a tivesse ao abrir — essa pode ser desmarcada e remarcada, porque não
+  // entra nada novo. No próprio perfil isso deixa só desmarcar.
+  const { all: minhasPermissoes } = usePermissions();
+  const concedivel = (perm: Permissao) =>
+    minhasPermissoes.has(perm) || !!profile?.permissions.includes(perm);
+  const travada = (perm: Permissao) => disabled || !concedivel(perm);
+
   useEffect(() => {
     if (open) {
       setName(profile?.name ?? "");
@@ -258,6 +267,7 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
   }, [open, profile]);
 
   function toggle(perm: Permissao) {
+    if (!concedivel(perm)) return;
     setPerms((anterior) => {
       const proximas = new Set(anterior);
       if (proximas.has(perm)) proximas.delete(perm);
@@ -269,7 +279,9 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
   function toggleMany(list: Permissao[], check: boolean) {
     setPerms((anterior) => {
       const proximas = new Set(anterior);
-      list.forEach((perm) => (check ? proximas.add(perm) : proximas.delete(perm)));
+      list
+        .filter(concedivel)
+        .forEach((perm) => (check ? proximas.add(perm) : proximas.delete(perm)));
       return proximas;
     });
   }
@@ -362,6 +374,12 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
               {perms.size} concedida{perms.size !== 1 ? "s" : ""}
             </Badge>
           </div>
+          {!isSystem && TODAS_PERMISSOES.some((perm) => !concedivel(perm)) && (
+            <p className="text-xs text-muted-foreground">
+              As opções desligadas são permissões que você não tem: só um administrador que as tenha
+              pode concedê-las.
+            </p>
+          )}
 
           {/* Administração */}
           <ModuleSection icon={<Shield className="h-4 w-4" />} title="Administração">
@@ -395,7 +413,7 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
                   <Switch
                     checked={perms.has(item.perm)}
                     onCheckedChange={() => toggle(item.perm)}
-                    disabled={disabled}
+                    disabled={travada(item.perm)}
                   />
                 </div>
               ))}
@@ -474,7 +492,7 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
                               <Checkbox
                                 checked={perms.has(cad.perms[col.key])}
                                 onCheckedChange={() => toggle(cad.perms[col.key])}
-                                disabled={disabled}
+                                disabled={travada(cad.perms[col.key])}
                               />
                             </div>
                           </td>
@@ -493,18 +511,19 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
               <div className="flex flex-wrap gap-2">
                 {CRUD_COLS.map((col) => {
                   const active = perms.has(mod.perms[col.key]);
+                  const chipTravado = travada(mod.perms[col.key]);
                   return (
                     <button
                       key={col.key}
                       type="button"
-                      onClick={() => !disabled && toggle(mod.perms[col.key])}
-                      disabled={disabled}
+                      onClick={() => !chipTravado && toggle(mod.perms[col.key])}
+                      disabled={chipTravado}
                       className={cn(
                         "flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium border transition-all select-none",
                         active
                           ? "bg-primary/10 text-primary border-primary/40 shadow-sm"
                           : "bg-transparent text-muted-foreground border-border hover:bg-muted/60 hover:text-foreground",
-                        disabled && "opacity-50 cursor-default",
+                        chipTravado && "opacity-50 cursor-default",
                       )}
                     >
                       {active ? (
@@ -535,7 +554,7 @@ export function ProfileSheet({ open, onOpenChange, profile, onSaved }: Props) {
                   <Switch
                     checked={perms.has(item.perm)}
                     onCheckedChange={() => toggle(item.perm)}
-                    disabled={disabled}
+                    disabled={travada(item.perm)}
                   />
                 </div>
               ))}

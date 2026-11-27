@@ -17,7 +17,11 @@ import {
 } from "@/lib/auth/sso-config";
 import type { Executor } from "@/lib/historico/registrar";
 import { recusar, validar } from "./entrada";
-import { conferirMudancaDeUsuario } from "./regras-administracao";
+import {
+  conferirAtribuicaoDePerfil,
+  conferirMudancaDeUsuario,
+  listaDePermissoes,
+} from "./regras-administracao";
 import { avisar } from "@/lib/aviso";
 
 const SYSTEM_ID = "system";
@@ -89,18 +93,60 @@ const ROTULOS_SSO = {
 };
 
 /** Cada perfil dos mapeamentos existe? Recusa 400 com o grupo que aponta errado. */
-async function exigirPerfisDosMapeamentos(mapeamentos: { grupo: string; perfilId: string }[]) {
-  if (!mapeamentos.length) return;
-  const { query } = await import("@/db/client");
-  const existentes = new Set(
-    (await query<{ id: string }>(`SELECT id FROM access_profiles`)).map((perfil) => perfil.id),
+type Mapeamento = { grupo: string; perfilId: string };
+
+/** A lista de mapeamentos como texto comparável: grupo sem caixa, na ordem. */
+const chaveDosMapeamentos = (lista: ReadonlyArray<Mapeamento>) =>
+  JSON.stringify(
+    lista.map((mapeamento) => [mapeamento.grupo.trim().toLowerCase(), mapeamento.perfilId]),
   );
-  const errado = mapeamentos.find((mapeamento) => !existentes.has(mapeamento.perfilId));
+
+/**
+ * Os perfis dos mapeamentos existem e — só concede o que tem (revisão da
+ * 1.4.31) — cabem nas permissões do autor. Sem isto, quem só tinha
+ * `configuracoes` mapeava um grupo do AD em que já está para o perfil de
+ * sistema e, no próximo login pelo SSO, virava administrador completo.
+ *
+ * Mapeamento para um perfil acima do autor só pode ficar como está: se a lista
+ * já tem um (posto por um administrador completo), o autor menor não mexe na
+ * lista — nem na ordem, que decide qual perfil vence para quem está em dois
+ * grupos — mas continua salvando o resto da configuração.
+ */
+async function exigirPerfisDosMapeamentos(
+  mapeamentos: Mapeamento[],
+  atuais: ReadonlyArray<Mapeamento>,
+  autor: ReadonlySet<string>,
+) {
+  if (!mapeamentos.length && !atuais.length) return;
+  const { query } = await import("@/db/client");
+  const { TODAS_PERMISSOES } = await import("@/lib/auth/permissions");
+  const perfis = new Map(
+    (
+      await query<{ id: string; permissions: string | null }>(
+        `SELECT id, permissions FROM access_profiles`,
+      )
+    ).map((perfil) => [perfil.id, listaDePermissoes(perfil.permissions, TODAS_PERMISSOES)]),
+  );
+  const errado = mapeamentos.find((mapeamento) => !perfis.has(mapeamento.perfilId));
   if (errado)
     recusar(
       400,
       `Dados inválidos. Mapeamentos: o grupo "${errado.grupo}" aponta para um perfil que não existe.`,
     );
+  if (chaveDosMapeamentos(mapeamentos) === chaveDosMapeamentos(atuais)) return;
+  for (const mapeamento of [...atuais, ...mapeamentos]) {
+    const recusa = conferirAtribuicaoDePerfil({
+      autor,
+      permissoesDoPerfil: perfis.get(mapeamento.perfilId) ?? [],
+    });
+    if (recusa)
+      recusar(
+        403,
+        `Os mapeamentos de grupo envolvem o grupo "${mapeamento.grupo}", cujo perfil tem ` +
+          "permissões que você não tem. Só um administrador com essas permissões pode " +
+          "alterar os mapeamentos.",
+      );
+  }
 }
 
 // ─── Configuração ─────────────────────────────────────────────────────────────
@@ -151,8 +197,8 @@ export const saveSsoConfig = createServerFn({ method: "POST" })
     const { comHistorico } = await import("@/lib/historico/registrar");
     const { lerSsoConfig } = await import("@/lib/auth/sso-servidor");
 
-    await exigirPerfisDosMapeamentos(data.mapeamentos);
     const atual = await lerSsoConfig();
+    await exigirPerfisDosMapeamentos(data.mapeamentos, atual.mapeamentos, sessao.permissoes);
     // Segredo em branco = não mexer no que está gravado. A tela nunca recebe o
     // valor atual, então enviá-lo de volta vazio é o caso NORMAL de quem só
     // mudou outro campo — tratar isso como "apagar o segredo" quebraria o SSO

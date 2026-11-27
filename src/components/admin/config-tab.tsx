@@ -35,6 +35,7 @@ import { usePermissions } from "@/lib/auth/permissions";
 import { PermissionGuard } from "@/components/ui/permission-guard";
 import { useAuth } from "@/lib/auth";
 import { SsoSection } from "./sso-section";
+import { RECUSA_PORTA_SMTP, portaSmtpPermitida } from "@/lib/admin/regras-administracao";
 
 function FieldError({ msg }: { msg?: string }) {
   if (!msg) return null;
@@ -111,6 +112,8 @@ function ConfigTabInner() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [hasExistingPass, setHasExistingPass] = useState(false);
+  // Servidor e porta gravados: a porta gravada vale mesmo fora da lista.
+  const [gravado, setGravado] = useState<{ host: string; port: number } | null>(null);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "error">("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -132,6 +135,7 @@ function ConfigTabInner() {
           setSmtpUser(cfg.user);
           setFrom(cfg.from);
           setHasExistingPass(cfg.hasPass);
+          setGravado({ host: cfg.host, port: cfg.port });
         }
       })
       .finally(() => setLoading(false));
@@ -143,7 +147,13 @@ function ConfigTabInner() {
     if (!smtpUser.trim()) novosErros.smtpUser = "Usuário SMTP é obrigatório.";
     if (!from.trim()) novosErros.from = "Remetente é obrigatório.";
     if (!pass && !hasExistingPass) novosErros.pass = "Senha é obrigatória.";
-    if (port < 1 || port > 65535) novosErros.port = "Porta inválida (1-65535).";
+    // Mesma regra do servidor (1.4.31): portas de e-mail, ou a já gravada
+    // para o mesmo servidor.
+    const portaGravada =
+      gravado !== null &&
+      gravado.port === port &&
+      gravado.host.trim().toLowerCase() === host.trim().toLowerCase();
+    if (!portaSmtpPermitida(port) && !portaGravada) novosErros.port = RECUSA_PORTA_SMTP;
     setErrors(novosErros);
     return Object.keys(novosErros).length === 0;
   }
@@ -165,6 +175,7 @@ function ConfigTabInner() {
       });
       setSaveStatus("saved");
       setHasExistingPass(true);
+      setGravado({ host: host.trim(), port });
       setPass("");
       setTimeout(() => setSaveStatus("idle"), 3000);
     } catch (erro) {

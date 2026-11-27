@@ -12,6 +12,14 @@
  * para assim que o total passa do limite. Também se confere que as entradas
  * que o leitor vai encontrar, em sequência, são exatamente as do índice: sem
  * buracos nem entradas escondidas entre elas. O que não bater é recusado.
+ *
+ * (1.4.31, teste de invasão de 27/11/2026) Sem índice legível o arquivo é
+ * RECUSADO. Até aqui ele passava ("a leitura adiante recusa"), mas o leitor
+ * em fluxo não precisa do índice: um zip sem diretório central, só com as
+ * entradas locais, era descompactado inteiro. E cada cabeçalho LOCAL tem de
+ * dizer o mesmo que o índice (método e tamanho compactado), porque é pelo
+ * cabeçalho local que o leitor decide onde a entrada acaba. A segunda barreira
+ * é o teto do próprio leitor (`leitor-xlsx.ts`).
  */
 import { createInflateRaw } from "node:zlib";
 import { LIMITE_DESCOMPACTADO_BYTES, planilhaGrandeDemais } from "./protocolo-planilha";
@@ -77,6 +85,13 @@ function lerIndice(bytes: Uint8Array): { entradas: Entrada[]; inicioIndice: numb
   return { entradas, inicioIndice };
 }
 
+const DESCRITOR = Buffer.from([0x50, 0x4b, 0x07, 0x08]);
+
+/** Onde o leitor em fluxo acha o fim de uma entrada com descritor: a 1ª assinatura. */
+function posicaoDoDescritor(bytes: Uint8Array, de: number): number {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).indexOf(DESCRITOR, de);
+}
+
 /** Descompacta `dados` contando a saída; para e devolve `null` acima de `teto`. */
 function contarAberto(dados: Uint8Array, teto: number): Promise<number | null> {
   return new Promise((resolve) => {
@@ -118,18 +133,20 @@ function contarAberto(dados: Uint8Array, teto: number): Promise<number | null> {
 
 /**
  * `null` quando o .xlsx pode ser lido; senão a recusa, com status HTTP e a
- * frase para o usuário. Arquivo que nem é zip passa (a leitura adiante recusa,
- * com a mensagem de sempre).
+ * frase para o usuário. Quem chama já conferiu a assinatura (`pareceXlsx`);
+ * zip sem diretório central legível é recusado (1.4.31).
  */
 export async function conferirZip(
   nome: string,
   bytes: Uint8Array,
   limite = LIMITE_DESCOMPACTADO_BYTES,
 ): Promise<{ status: number; mensagem: string } | null> {
-  const indice = lerIndice(bytes);
-  if (!indice) return null;
-  const visao = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const recusa = { status: 400, mensagem: foraDoPadrao(nome) };
+  // Sem índice não há o que conferir, e o leitor em fluxo abriria o arquivo
+  // assim mesmo (1.4.31): recusa.
+  const indice = lerIndice(bytes);
+  if (!indice || indice.entradas.length === 0) return recusa;
+  const visao = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const grande = { status: 413, mensagem: planilhaGrandeDemais(nome) };
 
   // Na ordem em que o leitor as encontra: pela posição no arquivo.
@@ -145,6 +162,16 @@ export async function conferirZip(
       visao.getUint32(entrada.local, true) !== ASSINATURA_LOCAL
     )
       return recusa;
+    // O leitor (unzipper) segue o cabeçalho LOCAL, não o índice (1.4.31): o
+    // método tem de ser o mesmo, e o fim da entrada também. Com o bit 3 e
+    // tamanho 0 no local, o leitor procura a assinatura do descritor nos bytes
+    // crus — ela tem de aparecer exatamente onde o índice diz que os dados
+    // acabam, e não antes (o que esconderia outra entrada) nem depois.
+    const flagsLocal = visao.getUint16(entrada.local + 6, true);
+    const metodoLocal = visao.getUint16(entrada.local + 8, true);
+    const compactadoLocal = visao.getUint32(entrada.local + 18, true);
+    if (metodoLocal !== entrada.metodo) return recusa;
+    const procuraDescritor = (flagsLocal & 0x08) !== 0 && compactadoLocal === 0;
     const inicioDados =
       entrada.local +
       30 +
@@ -152,6 +179,9 @@ export async function conferirZip(
       visao.getUint16(entrada.local + 28, true);
     const fimDados = inicioDados + entrada.compactado;
     if (fimDados > indice.inicioIndice) return recusa;
+    if (procuraDescritor) {
+      if (posicaoDoDescritor(bytes, inicioDados) !== fimDados) return recusa;
+    } else if (compactadoLocal !== entrada.compactado) return recusa;
 
     let aberto: number | null;
     if (entrada.metodo === 0) aberto = entrada.compactado;

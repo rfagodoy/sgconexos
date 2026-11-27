@@ -8,15 +8,24 @@
  * perfis), então travar a leitura inteira custa nada.
  */
 import type { Executor } from "@/lib/historico/registrar";
-import { permissoesDaoAdmin, type UsuarioParaContagem } from "./regras-administracao";
+import {
+  listaDePermissoes,
+  permissoesDaoAdmin,
+  type UsuarioParaContagem,
+} from "./regras-administracao";
 
 export interface EstadoAdministracao {
   usuarios: UsuarioParaContagem[];
-  perfis: Map<string, { admin: boolean; sistema: boolean }>;
+  /**
+   * `permissoes` (1.4.31): a regra "só concede o que tem" compara o perfil
+   * pedido com as permissões do autor, lidas na mesma leitura travada.
+   */
+  perfis: Map<string, { admin: boolean; sistema: boolean; permissoes: string[] }>;
   perfilEhAdmin: (perfilId: string) => boolean;
 }
 
 export async function lerEstadoAdministracao(executor: Executor): Promise<EstadoAdministracao> {
+  const { TODAS_PERMISSOES } = await import("@/lib/auth/permissions");
   const perfisLidos = await executor.query<{
     id: string;
     permissions: string | null;
@@ -32,7 +41,13 @@ export async function lerEstadoAdministracao(executor: Executor): Promise<Estado
   const perfis = new Map(
     perfisLidos.map((perfil) => [
       perfil.id,
-      { admin: permissoesDaoAdmin(perfil.permissions), sistema: !!perfil.isSystem },
+      {
+        admin: permissoesDaoAdmin(perfil.permissions),
+        sistema: !!perfil.isSystem,
+        // Só as chaves que o sistema conhece (revisão da 1.4.31): uma
+        // aposentada no JSON não deixa o usuário "acima" de todo mundo.
+        permissoes: listaDePermissoes(perfil.permissions, TODAS_PERMISSOES),
+      },
     ]),
   );
   return {

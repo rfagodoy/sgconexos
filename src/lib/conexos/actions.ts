@@ -10,6 +10,7 @@ import {
 import { chaveDeValor, escapeLike, ParamBag, type FilterValue } from "./filter-sql";
 import { decimalDoBanco } from "@/lib/decimal";
 import { lerDecimal } from "@/lib/decimal-sql";
+import { ehVersaoDaLinha, operandoNumericoCabe, zDecimalDaColuna } from "./regras-gravacao";
 import { ordemDaLinha, codificarLinha, type PaginaConexos } from "./pagina";
 import { exigirAutenticado, exigirPermissao, exigirTambem, ErroHttp } from "@/lib/auth/sessao";
 import {
@@ -42,12 +43,27 @@ import type { AuditSelectRow } from "./conexos-servidor";
  * Campo numérico: `number` (o que se leu do banco e volta sem mudar, ou uma
  * conta) ou TEXTO decimal exato (o que a pessoa digitou na grade). As colunas
  * são DECIMAL(28,10) e o texto é o único caminho que chega inteiro — ver
- * `@/lib/decimal` e `atribuirDecimal`.
+ * `@/lib/decimal` e `atribuirDecimal`. Desde a 1.4.31 o valor precisa CABER na
+ * coluna (18 dígitos antes da vírgula): `1e40` virava "erro inesperado" no
+ * `CAST` do banco, e agora é recusado com 400 (`problemaDecimal`).
  */
-const zDecimal = z.union([
-  z.number(),
-  z.string().refine((texto) => decimalDoBanco(texto) !== null, "Valor não é um número."),
-]);
+const zDecimal = zDecimalDaColuna;
+
+/**
+ * Operando de filtro numérico (1.4.31): texto livre, mas um número que não
+ * caiba no `DECIMAL(38,10)` da comparação (`filter-sql.ts`) — 28 dígitos
+ * antes da vírgula — é recusado com 400, em vez de estourar no `CAST`.
+ */
+const zOperandoNumerico = z
+  .string()
+  .max(100)
+  .refine(operandoNumericoCabe, "Filtro: número fora do intervalo.");
+
+/** Operando de filtro de data: até o tamanho da coluna (NVARCHAR(100)). */
+const zOperandoData = z.string().max(100);
+
+/** Id de registro: os ids da casa são NVARCHAR(150). */
+const zIdRegistro = z.string().max(150);
 
 export const conexoSchema = z.object({
   id: z.string(),
@@ -126,9 +142,19 @@ const AGREGADO = z.enum(["soma", "media", "min", "max", "preenchidos", "vazios"]
 export type Agregado = z.infer<typeof AGREGADO>;
 
 const filterExprSchema = z.union([
-  z.object({ kind: z.literal("text"), op: z.string(), value: z.string() }),
-  z.object({ kind: z.literal("number"), op: z.string(), a: z.string(), b: z.string() }),
-  z.object({ kind: z.literal("date"), op: z.string(), a: z.string(), b: z.string() }),
+  z.object({ kind: z.literal("text"), op: z.string().max(40), value: z.string().max(20_000) }),
+  z.object({
+    kind: z.literal("number"),
+    op: z.string().max(40),
+    a: zOperandoNumerico,
+    b: zOperandoNumerico,
+  }),
+  z.object({
+    kind: z.literal("date"),
+    op: z.string().max(40),
+    a: zOperandoData,
+    b: zOperandoData,
+  }),
   z.object({ kind: z.literal("enum"), selected: z.array(z.string()) }),
   // Lista de valores do filtro (1.1.7). Teto alto de propósito: "Selecionar
   // tudo" numa coluna de mil valores manda mil chaves, num parâmetro só.
@@ -161,7 +187,9 @@ const queryBaseSchema = {
 export const listConexosPage = createServerFn({ method: "POST" })
   .validator(
     z.object({
-      page: z.number().int().min(0),
+      // Teto (1.4.31): `page * pageSize` vira o OFFSET do SQL, e uma página
+      // de 1e300 estourava lá ("erro inesperado") em vez de voltar vazia.
+      page: z.number().int().min(0).max(10_000_000),
       /**
        * Até 20 mil (1.4.1): é o maior bloco que a tela pede (`LOAD_ALL_CHUNK`
        * na exportação; o "Todos" vem em janelas de 500). Antes o servidor
@@ -521,9 +549,16 @@ export const getConexoById = createServerFn({ method: "GET" })
 export const gerarRateioHerdeirosServidor = createServerFn({ method: "POST" })
   .validator(
     z.object({
-      conexoId: z.string(),
+      conexoId: zIdRegistro,
       herdeiros: z
-        .array(z.object({ pessoaId: z.string().min(1), percentual: z.number() }))
+        .array(
+          z.object({
+            pessoaId: zIdRegistro.min(1),
+            // 0 a 100 (1.4.31): `validarRateio` confere as casas e a soma;
+            // `1e40` chegava lá e virava conta com BigInt de 40 dígitos.
+            percentual: z.number().finite().min(0).max(100),
+          }),
+        )
         .min(1)
         .max(50),
     }),
@@ -552,8 +587,8 @@ export const gerarRateioHerdeirosServidor = createServerFn({ method: "POST" })
     const pessoaIds = [
       ...new Set([original.pessoaId, ...data.herdeiros.map((herdeiro) => herdeiro.pessoaId)]),
     ].filter((pessoaId): pessoaId is string => !!pessoaId);
-    const pessoas = await query<{ id: string; nome: string; tipo: string }>(
-      `select id, nome, tipo_cadastro as tipo from pessoas where id in (${pessoaIds.map((_, i) => `@p${i}`).join(", ")})`,
+    const pessoas = await query<{ id: string; nome: string; tipo: string; status: string }>(
+      `select id, nome, tipo_cadastro as tipo, status from pessoas where id in (${pessoaIds.map((_, i) => `@p${i}`).join(", ")})`,
       pessoaIds,
     );
     const nomeDe = new Map(pessoas.map((pessoa) => [pessoa.id, pessoa.nome]));
@@ -565,6 +600,13 @@ export const gerarRateioHerdeirosServidor = createServerFn({ method: "POST" })
     const tipoDe = new Map(pessoas.map((pessoa) => [pessoa.id, pessoa.tipo]));
     if (data.herdeiros.some((herdeiro) => tipoDe.get(herdeiro.pessoaId)?.startsWith("PJ_"))) {
       throw new ErroHttp(400, "Herdeiro precisa ser pessoa física.");
+    }
+    // Cada herdeiro é um vínculo NOVO (uma linha nova): só pessoa ativa
+    // (1.4.31), como em `trocarParteDoConexo`. A lista da tela já só trazia
+    // as ativas; a chamada direta gravava um herdeiro inativado.
+    const statusDe = new Map(pessoas.map((pessoa) => [pessoa.id, pessoa.status]));
+    if (data.herdeiros.some((herdeiro) => statusDe.get(herdeiro.pessoaId) !== "ATIVO")) {
+      throw new ErroHttp(400, "Pessoa inativa não pode ser escolhida como herdeiro.");
     }
 
     // A linha do herdeiro nasce "Em aberto" (1.4.19). Pelo nome, como o "Pago"
@@ -621,7 +663,7 @@ export const gerarRateioHerdeirosServidor = createServerFn({ method: "POST" })
   });
 
 export const gravacaoConexoSchema = z.object({
-  id: z.string().max(150),
+  id: zIdRegistro,
   /**
    * Os campos a gravar. O formato de cada um é o de `conexoSchema`, mas só os
    * da lista branca `CAMPOS_EDITAVEIS_NA_GRADE` passam (1.4.31) — o resto é
@@ -639,7 +681,7 @@ export const gravacaoConexoSchema = z.object({
    * e volta ao comportamento antigo — por isso a edição de célula, que é
    * onde duas pessoas se encontram, manda sempre.
    */
-  versao: z.string().optional(),
+  versao: z.string().max(40).refine(ehVersaoDaLinha, "Versão inválida.").optional(),
   /**
    * Qual CÉLULA da grade está sendo gravada (`totalPagoElenco`, `papel`…).
    *

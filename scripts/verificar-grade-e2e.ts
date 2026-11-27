@@ -390,6 +390,37 @@ try {
     "`antes` diferente do valor pedido não libera nada",
     String(declaradoDiferente),
   );
+  // Pentest de 27/11 (1.4.31): `antes` igual ao patch não desliga o piso de
+  // formato e tamanho, nem deixa gravar coluna de usuário que não existe.
+  const piso = {
+    dataBase: "31/02/2026<b>",
+    observacoes: "x".repeat(50_000),
+    customFields: { e2e_coluna_que_nao_existe: "x" },
+  };
+  const furaPiso = await recusa(lote([{ id: CONEXO_Z, patch: piso, antes: { ...piso } }]));
+  diga(
+    !!furaPiso?.includes("Data base") &&
+      !!furaPiso?.includes("Observações") &&
+      !!furaPiso?.includes("inexistente"),
+    "Ctrl+Z forjado não grava data fora de formato, texto enorme nem coluna inventada",
+    String(furaPiso),
+  );
+  const grande = { vendaBruta: "1e40" };
+  const numeroGrande = await recusa(lote([{ id: CONEXO_Z, patch: grande, antes: grande }]));
+  diga(
+    !!numeroGrande?.includes("fora do intervalo"),
+    "1e40 é recusado (400) em vez de estourar no banco",
+    String(numeroGrande),
+  );
+  diga((await lerZ()).dataBase === "31/12/2019", "recusado, nada foi gravado (piso)");
+  const versaoRuim = await recusa(
+    lote([{ id: CONEXO_Z, patch: { papel: "e2e" }, versao: "não é data" }]),
+  );
+  diga(
+    !!versaoRuim && !versaoRuim.includes("inesperado"),
+    "versão inválida é recusada (400), não erro inesperado",
+    String(versaoRuim),
+  );
 
   // Colunas de usuário no lote: vai só a chave mexida, e o servidor MESCLA —
   // a chave `e2e_outra`, que a aba não mandou, fica.

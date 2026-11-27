@@ -34,12 +34,12 @@ import { ErroHttp, type Sessao } from "@/lib/auth/sessao";
 import { mensagemDeConflito } from "./conflito";
 import type { Agregado, conexoSchema, gravacaoConexoSchema } from "./actions";
 import { exigirSoCampos } from "@/lib/validacao/servidor";
-import { validarAlterados, fraseDasFalhas, type FalhaDeCampo } from "@/lib/validacao/alterados";
+import { fraseDasFalhas, type FalhaDeCampo } from "@/lib/validacao/alterados";
 import {
   CAMPOS_EDITAVEIS_NA_GRADE,
   LOOKUPS_DO_CONEXO,
-  REGRAS_CAMPOS_GRADE,
   ROTULOS_CAMPOS_GRADE,
+  conferirCamposDaGrade,
   mesclarCustomFields,
   valorRestaurado,
   type DefinicaoColunaUsuario,
@@ -1078,9 +1078,10 @@ const FALHAS_NA_RECUSA = 5;
  * outros campos.
  *
  * O Ctrl+Z manda junto, em `antes`, o valor que a edição tinha sobrescrito: o
- * campo que volta a ESSE valor não passa pela regra de valor nem pela de
- * cadastro ativo (ver `valorRestaurado` — é ali que está o buraco aceito para
- * chamadas diretas). O cadastro ainda precisa existir.
+ * campo que volta a ESSE valor não passa pela regra de cadastro ativo nem pela
+ * regra de valor que um legado pode não cumprir — mas passa pelo piso de tipo,
+ * formato e tamanho, e o cadastro e a coluna de usuário precisam existir (ver
+ * `valorRestaurado`, que documenta o que sobra para chamadas diretas).
  */
 export async function validarGravacoesDaGrade(itens: readonly ItemGravacao[]): Promise<void> {
   for (const item of itens) {
@@ -1116,14 +1117,8 @@ export async function validarGravacoesDaGrade(itens: readonly ItemGravacao[]): P
     const { customFields, ...resto } = item.patch as Record<string, unknown>;
     const declarado = item.antes as Record<string, unknown> | undefined;
     const restaurado = (campo: string) => valorRestaurado(declarado, campo, resto[campo]);
-    const resultado = validarAlterados(
-      REGRAS_CAMPOS_GRADE as Record<string, z.ZodType>,
-      gravado,
-      resto,
-    );
-    for (const falha of resultado.falhas) {
-      if (!restaurado(falha.campo)) falhas.push({ id: item.id, falha });
-    }
+    const resultado = conferirCamposDaGrade(gravado, resto, declarado);
+    for (const falha of resultado.falhas) falhas.push({ id: item.id, falha });
     for (const campo of resultado.alterados) {
       const lookup = (LOOKUPS_DO_CONEXO as Record<string, { tabela: string; rotulo: string }>)[
         campo

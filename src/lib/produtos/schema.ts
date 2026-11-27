@@ -39,6 +39,15 @@ export const FOTO_MAX_CARACTERES = Math.ceil((FOTO_MAX_BYTES * 4) / 3) + 100;
 export const FOTOS_POR_INTEGRANTE = 10;
 export const FOTOS_MAX_CARACTERES_POR_GRAVACAO = 20 * 1024 * 1024;
 
+/**
+ * Tipos de foto NOVA aceitos (1.4.31, pentest de 27/11): PNG, JPEG, WebP e
+ * GIF. Até ali bastava começar com `data:image/`, e um SVG — que é documento,
+ * pode levar script e é mostrado por `<img>` hoje, mas por um link "abrir em
+ * outra aba" amanhã — gravava. A foto que JÁ estava gravada continua
+ * passando (só o que muda é conferido): ver `validarProduto`.
+ */
+export const FOTO_TIPO_ACEITO = /^data:image\/(png|jpeg|webp|gif);base64,/i;
+
 const vazio = (valor: unknown) =>
   valor === null || valor === undefined || (typeof valor === "string" && valor.trim() === "");
 
@@ -460,6 +469,20 @@ export function validarProduto(
       campo: "elenco",
       mensagem: `Fotos novas passam de ${FOTOS_MAX_CARACTERES_POR_GRAVACAO / 1024 / 1024} MB nesta gravação; salve em partes`,
     });
+
+  // O TIPO de cada foto NOVA (1.4.31): a que já estava gravada em qualquer
+  // integrante da obra (`antes`, o banco) passa como está — um SVG antigo não
+  // impede de pôr uma foto nova ao lado dele. Contra `antes`, e não `base`:
+  // ativar o rascunho não torna nova a foto que já estava salva.
+  const fotosGravadas = new Set((antes?.elenco ?? []).flatMap((linha) => linha.fotos ?? []));
+  elenco.linhas.forEach((linha, indice) => {
+    const campo = `elenco.${indice}.fotos`;
+    if (!mudou(elenco.gravacao, linha.id, "fotos")) return;
+    if (falhas.some((falha) => falha.campo === campo)) return; // já recusada pelo schema
+    const fotos = Array.isArray(linha.fotos) ? linha.fotos : [];
+    if (fotos.some((foto) => !fotosGravadas.has(foto) && !FOTO_TIPO_ACEITO.test(foto)))
+      falhas.push({ campo, mensagem: "Foto inválida: use PNG, JPEG, WebP ou GIF" });
+  });
 
   // ── O que o banco precisa conferir (só o que é vínculo NOVO) ──
   const vinculos: VinculosProduto = {

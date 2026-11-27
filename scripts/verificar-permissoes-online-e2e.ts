@@ -143,9 +143,13 @@ async function limpar() {
 
 const browser = await chromium.launch({ channel: "msedge" });
 try {
+  // `cadastros.pessoas.incluir` no administrador (1.4.31): é a permissão que
+  // ele liga e desliga no perfil da vítima, e desde a 1.4.31 ninguém concede
+  // o que não tem (era uma escalada de privilégio — achado do pentest).
   await criarPerfilEUsuario(PERFIL_ADM, ADM, [
     "administracao.acessar",
     "cadastros.pessoas.visualizar",
+    "cadastros.pessoas.incluir",
   ]);
   await criarPerfilEUsuario(PERFIL_VITIMA, VITIMA, ["cadastros.pessoas.visualizar"]);
 

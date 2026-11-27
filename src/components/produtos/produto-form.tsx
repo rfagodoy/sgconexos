@@ -782,6 +782,15 @@ const ElencoRow = memo(function ElencoRow({
   function handleFiles(files: FileList | null) {
     if (!files || !files.length) return;
     // Os mesmos limites do servidor (1.4.31): avisar aqui evita a recusa ao salvar.
+    // O tipo também (revisão da 1.4.31): com "Todos os arquivos" no seletor,
+    // um HEIC ou BMP só era recusado ao salvar o formulário inteiro.
+    const foraDoTipo = Array.from(files).filter(
+      (arquivo) => !/^image\/(png|jpeg|webp|gif)$/i.test(arquivo.type),
+    );
+    if (foraDoTipo.length) {
+      toast.error("Envie fotos em PNG, JPEG, WebP ou GIF.");
+      return;
+    }
     const grandes = Array.from(files).filter((arquivo) => arquivo.size > FOTO_MAX_BYTES);
     if (grandes.length) {
       toast.error(`Cada foto pode ter até ${FOTO_MAX_BYTES / 1024 / 1024} MB.`);
@@ -884,7 +893,8 @@ const ElencoRow = memo(function ElencoRow({
         <Label className="text-xs">Fotos do personagem</Label>
         <Input
           type="file"
-          accept="image/*"
+          // Os mesmos tipos que o servidor aceita (1.4.31): SVG pode levar script.
+          accept="image/png,image/jpeg,image/webp,image/gif"
           multiple
           onChange={(evento) => {
             handleFiles(evento.target.files);

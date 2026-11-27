@@ -1,13 +1,35 @@
 import { createStart, createMiddleware } from "@tanstack/react-start";
 
 import { renderErrorPage } from "./lib/error-page";
+import { FUNCOES_PUBLICAS } from "./lib/auth/funcoes-publicas";
 
-const errorMiddleware = createMiddleware().server(async ({ next }) => {
+/**
+ * Server function que não existe (1.4.31, teste de invasão de 27/11/2026).
+ * `GET /_serverFn/<qualquer coisa>` caía aqui como erro inesperado e gravava em
+ * Administração › Erros uma linha com o texto que o visitante escolheu, sem
+ * precisar de sessão — dava para encher a tabela e o log. É endereço que não
+ * existe: 404, sem registro. As frases são as do resolvedor do TanStack Start
+ * (a do build e a do servidor de desenvolvimento).
+ */
+const FUNCAO_INEXISTENTE =
+  /^(?:Server function (?:info not found|not accessible from client|module not resolved|module export not resolved)|Invalid server (?:action param|function ID))/;
+
+const errorMiddleware = createMiddleware().server(async ({ next, handlerType }) => {
   try {
     return await next();
   } catch (error) {
     if (error != null && typeof error === "object" && "statusCode" in error) {
       throw error;
+    }
+    if (
+      handlerType === "serverFn" &&
+      error instanceof Error &&
+      FUNCAO_INEXISTENTE.test(error.message)
+    ) {
+      return new Response("Não encontrado.", {
+        status: 404,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
     }
     // Requisição que o navegador abandonou (1.4.26): não é defeito, não vai
     // para Administração › Erros.
@@ -24,26 +46,24 @@ const errorMiddleware = createMiddleware().server(async ({ next }) => {
 });
 
 /**
- * Gravação vinda de outro site é recusada antes de qualquer função (1.4.30).
- * Ver `src/lib/origem.ts`. O import é dinâmico pelo mesmo motivo dos outros:
- * este arquivo também vai para o navegador.
+ * Sessão exigida antes da validação da entrada (1.4.31, teste de invasão).
+ *
+ * O TanStack roda o `.validator()` antes do corpo da função, e a guarda
+ * (`exigirPermissao`…) mora no corpo. Então quem chamava sem sessão, com
+ * entrada errada, recebia o 400 com a lista de campos que a função espera —
+ * um mapa da API para quem nem entrou. O middleware global roda antes do
+ * validador: aqui a chamada anônima é recusada com o mesmo 401 da guarda.
+ *
+ * Só confere que a sessão existe; permissão, troca de senha pendente etc.
+ * continuam na guarda de cada função. Custo: uma consulta por chave primária a
+ * mais por chamada.
  */
-const conferenciaDeOrigem = createMiddleware().server(async ({ next, request }) => {
-  const { motivoDeRecusaDeOrigem, RECUSA_DE_ORIGEM } = await import("./lib/origem");
-  const motivo = motivoDeRecusaDeOrigem(request.method, request.headers);
-  if (motivo) {
-    const { registrarAviso } = await import("./lib/log");
-    registrarAviso("Requisição de outra origem recusada", undefined, {
-      motivo,
-      caminho: new URL(request.url).pathname,
-    });
-    return new Response(RECUSA_DE_ORIGEM, {
-      status: 403,
-      headers: { "content-type": "text/plain; charset=utf-8" },
-    });
-  }
-  return next();
-});
+async function exigirSessaoAntesDaEntrada(meta: { name: string; filename: string }) {
+  if (FUNCOES_PUBLICAS.has(`${meta.filename}#${meta.name}`)) return;
+  const { sessaoAtual, ErroHttp } = await import("./lib/auth/sessao");
+  if (await sessaoAtual()) return;
+  throw new ErroHttp(401, "Sessão expirada ou inexistente. Entre novamente.");
+}
 
 /**
  * Registro central de erros de server function (1.2, issue #31).
@@ -57,6 +77,7 @@ const conferenciaDeOrigem = createMiddleware().server(async ({ next, request }) 
 const registroDeErros = createMiddleware({ type: "function" }).server(
   async ({ next, serverFnMeta }) => {
     try {
+      await exigirSessaoAntesDaEntrada(serverFnMeta);
       return await next();
     } catch (error) {
       const { erroEsperado, registrarErro, mensagemGenerica, novaReferencia } =
@@ -76,6 +97,11 @@ const registroDeErros = createMiddleware({ type: "function" }).server(
       // não o texto do SQL Server. O registro acima ficou com o original.
       const { explicarErroDoBanco, explicarRecusaDoBanco } = await import("./db/erros-banco");
       const explicacao = explicarErroDoBanco(error) ?? explicarRecusaDoBanco(error);
+      const { setResponseStatus } = await import("@tanstack/react-start/server");
+      // Inesperado sai com HTTP 500 (1.4.31): saía 200, e proxy, log e
+      // monitoração viam sucesso. A tela lê o erro do corpo serializado, que
+      // vale com qualquer status (como já vale com os 4xx abaixo).
+      if (explicacao || inesperado) setResponseStatus(500);
       if (explicacao) throw new Error(explicacao, { cause: error });
       // O resto do inesperado (1.4.23): a tela recebe uma frase genérica com a
       // referência do registro, e não o texto do erro — ver `ERRO_GENERICO`.
@@ -87,16 +113,16 @@ const registroDeErros = createMiddleware({ type: "function" }).server(
       // Entrada recusada pelo `.validator()` (sem statusCode) é 400.
       const codigo = (error as { statusCode?: unknown } | null)?.statusCode;
       const status = typeof codigo === "number" ? codigo : 400;
-      if (status >= 400 && status < 600) {
-        const { setResponseStatus } = await import("@tanstack/react-start/server");
-        setResponseStatus(status);
-      }
+      if (status >= 400 && status < 600) setResponseStatus(status);
       throw error;
     }
   },
 );
 
 export const startInstance = createStart(() => ({
-  requestMiddleware: [conferenciaDeOrigem, errorMiddleware],
+  // A conferência de origem das gravações (1.4.30) mudou para o começo de
+  // `src/server.ts` (1.4.31): as rotas de envio de planilha são atendidas lá,
+  // antes deste roteador, e escapavam dela.
+  requestMiddleware: [errorMiddleware],
   functionMiddleware: [registroDeErros],
 }));

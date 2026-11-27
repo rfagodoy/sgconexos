@@ -10,7 +10,8 @@
  * `styles: "cache"`, ao contrário da importação: sem os estilos o ExcelJS não
  * sabe que uma célula é data e entrega o número de série.
  */
-import ExcelJS from "exceljs";
+import type ExcelJS from "exceljs";
+import { abrirLeitorXlsx } from "../leitor-xlsx";
 import { COLUNA_DO_CAMPO, pontuarCabecalho, type Campo } from "./colunas";
 import { lerValor, valorDaCelula } from "./valores";
 
@@ -20,7 +21,8 @@ const LINHAS_DE_PROCURA = 20;
 const MINIMO_RECONHECIDAS = 5;
 
 function abrir(caminho: string) {
-  return new ExcelJS.stream.xlsx.WorkbookReader(caminho, {
+  // Com teto do que se descompacta (1.4.31): ver `leitor-xlsx.ts`.
+  return abrirLeitorXlsx(caminho, {
     entries: "emit",
     sharedStrings: "cache",
     hyperlinks: "ignore",

@@ -127,6 +127,35 @@ describe("validarProduto — linhas novas", () => {
     expect(campos(resultado.falhas)).toEqual(["elenco.0.fotos", "elenco.1.fotos"]);
   });
 
+  it("foto NOVA só PNG, JPEG, WebP ou GIF; a já gravada passa como está (1.4.31)", () => {
+    const svg = "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=";
+    const png = "data:image/png;base64,AAAA";
+    const nova = validarProduto(legado, {
+      ...legado,
+      elenco: [{ ...legado.elenco[0], fotos: [svg] }],
+    });
+    expect(nova.falhas.map((falha) => falha.mensagem)).toEqual([
+      "Foto inválida: use PNG, JPEG, WebP ou GIF",
+    ]);
+    for (const tipo of ["png", "jpeg", "webp", "gif"]) {
+      const certa = validarProduto(legado, {
+        ...legado,
+        elenco: [{ ...legado.elenco[0], fotos: [`data:image/${tipo};base64,AAAA`] }],
+      });
+      expect(certa.falhas, tipo).toEqual([]);
+    }
+    // Um SVG que já estava gravado não impede de pôr uma foto nova ao lado.
+    const comSvg: ProdutoEntrada = {
+      ...legado,
+      elenco: [{ ...legado.elenco[0], fotos: [svg] }],
+    };
+    expect(validarProduto(comSvg, { ...comSvg, titulo: "Outro título" }).falhas).toEqual([]);
+    expect(
+      validarProduto(comSvg, { ...comSvg, elenco: [{ ...comSvg.elenco[0], fotos: [svg, png] }] })
+        .falhas,
+    ).toEqual([]);
+  });
+
   it("linha removida aparece na diferença", () => {
     const resultado = validarProduto(legado, { ...legado, reexibicoes: [] });
     expect(resultado.diferencas.reexibicoes.removidos).toEqual(["rx-1"]);

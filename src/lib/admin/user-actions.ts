@@ -28,8 +28,13 @@ import { historicoUsuario } from "./usuario-servidor";
 import {
   LIMITES_TEXTO,
   SENHA_MAX,
+  RECUSA_LOGIN_CARACTERES,
   SENHA_MIN,
+  conferirAtribuicaoDePerfil,
+  conferirGestaoDeUsuario,
   conferirMudancaDeUsuario,
+  listaDePermissoes,
+  loginTemCaracteresPermitidos,
 } from "./regras-administracao";
 
 // ─── Bootstrap ────────────────────────────────────────────────────────────────
@@ -325,11 +330,13 @@ export const unlockUserAction = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const sessao = await exigirPermissao("administracao.acessar");
     const { queryOne } = await import("@/db/client");
-    const alvo = await queryOne<{ login: string }>(
-      `SELECT login FROM managed_users WHERE id = @p0`,
+    const alvo = await queryOne<{ login: string; profileId: string }>(
+      `SELECT login, profile_id AS profileId FROM managed_users WHERE id = @p0`,
       [data.id],
     );
     if (!alvo) recusar(404, "Usuário não encontrado.");
+    // Desbloquear também é gerir o usuário (revisão da 1.4.31).
+    await exigirGestaoDoUsuario(sessao, alvo.profileId);
     // Mesmo UPDATE de `desbloquearLogin`, mas pelo executor da transação
     // (1.4.30): o desbloqueio e o seu histórico (falhas e bloqueio zerados)
     // gravam juntos. Sem bloqueio gravado, nada muda e nada vai ao histórico.
@@ -422,6 +429,15 @@ const loginSchema = z
   .transform((login) => login.toLowerCase());
 
 /**
+ * Login NOVO (1.4.31): só letras sem acento, números e . _ - @ — o teste de
+ * invasão gravou login com espaço e com HTML. Na inclusão vale sempre; na
+ * alteração, só quando o login muda (ver `updateUserAction`), para os logins
+ * que já existem continuarem editáveis. O login em si (`loginAction`, SSO) não
+ * confere caracteres: quem já entra continua entrando.
+ */
+const loginNovoSchema = loginSchema.refine(loginTemCaracteresPermitidos, RECUSA_LOGIN_CARACTERES);
+
+/**
  * Nome e e-mail (1.4.31): `trim` ANTES do mínimo — " " passava como nome — e
  * teto do tamanho da coluna (NVARCHAR(450)), que antes estourava no banco com
  * erro genérico.
@@ -464,7 +480,7 @@ const ROTULOS_USUARIO = {
 const createUserSchema = z.object({
   name: nomeSchema,
   email: emailSchema,
-  login: loginSchema,
+  login: loginNovoSchema,
   profileId: perfilIdSchema,
   active: z.boolean(),
   /** Obrigatório quando o usuário já nasce inativo. */
@@ -508,18 +524,69 @@ async function exigirEmailLivre(email: string, excetoId: string | null): Promise
   if (emUso) recusar(409, `O e-mail "${email}" já está cadastrado para outro usuário.`);
 }
 
-/** Recusa 409 o que deixaria a Administração sem ninguém (ver `regras-administracao.ts`). */
-async function exigirAdministracaoComSaida(
+/**
+ * "Não gere usuário mais poderoso" ANTES de qualquer outra conferência
+ * (revisão da 1.4.31): sem isto, o 409 de "login/e-mail já em uso" respondia
+ * antes do 403 e deixava um administrador menor descobrir, pelo cadastro de um
+ * usuário acima dele, quais logins e e-mails existem. A conferência definitiva
+ * continua dentro da transação (`exigirRegrasDoUsuario`), com as linhas
+ * travadas; esta é a primeira barreira, sem trava.
+ */
+async function exigirGestaoDoUsuario(sessao: Sessao, perfilId: string): Promise<void> {
+  const { queryOne } = await import("@/db/client");
+  const { TODAS_PERMISSOES } = await import("@/lib/auth/permissions");
+  const perfil = await queryOne<{ permissions: string | null }>(
+    `SELECT permissions FROM access_profiles WHERE id = @p0`,
+    [perfilId],
+  );
+  const recusa = conferirGestaoDeUsuario({
+    autor: sessao.permissoes,
+    permissoesDoAlvo: listaDePermissoes(perfil?.permissions ?? null, TODAS_PERMISSOES),
+  });
+  if (recusa) recusar(403, recusa);
+}
+
+/**
+ * As regras da Administração para UM usuário, lidas na transação com as linhas
+ * travadas (ver `guarda-admin.ts`):
+ *
+ *   • só concede o que tem (1.4.31, 403): quem altera um usuário que tem
+ *     permissões além das suas é recusado (`conferirGestaoDeUsuario`), e o
+ *     perfil posto num usuário — na inclusão ou na troca, inclusive no próprio —
+ *     tem de caber nas permissões do autor (`conferirAtribuicaoDePerfil`);
+ *   • ninguém se inativa nem tira o próprio acesso, e o último administrador
+ *     ativo não perde o acesso (409, `conferirMudancaDeUsuario`).
+ *
+ * `perfilAnterior` nulo é inclusão. As permissões do autor saem da sessão, que
+ * as relê do banco a cada requisição.
+ */
+async function exigirRegrasDoUsuario(
   tx: ExecutorHistorico,
-  autorId: string,
+  sessao: Sessao,
   alvo: { id: string; ativo: boolean; perfilId: string },
+  perfilAnterior: string | null,
 ): Promise<void> {
   const { lerEstadoAdministracao } = await import("./guarda-admin");
   const estado = await lerEstadoAdministracao(tx);
+  const permissoesDe = (perfilId: string) => estado.perfis.get(perfilId)?.permissoes ?? [];
+  if (perfilAnterior !== null) {
+    const recusa = conferirGestaoDeUsuario({
+      autor: sessao.permissoes,
+      permissoesDoAlvo: permissoesDe(perfilAnterior),
+    });
+    if (recusa) recusar(403, recusa);
+  }
+  if (perfilAnterior === null || alvo.perfilId !== perfilAnterior) {
+    const recusa = conferirAtribuicaoDePerfil({
+      autor: sessao.permissoes,
+      permissoesDoPerfil: permissoesDe(alvo.perfilId),
+    });
+    if (recusa) recusar(403, recusa);
+  }
   const recusa = conferirMudancaDeUsuario({
     usuarios: estado.usuarios,
     perfilEhAdmin: estado.perfilEhAdmin,
-    autorId,
+    autorId: sessao.userId,
     alvo,
   });
   if (recusa) recusar(409, recusa);
@@ -546,6 +613,13 @@ export const createUserAction = createServerFn({ method: "POST" })
     const id = nanoid();
     // Inclusão, motivo e histórico de alterações (1.4.30) na mesma transação.
     await comHistorico(historicoUsuario(sessao, id), async (tx) => {
+      // Só dá um perfil que cabe nas permissões do autor (1.4.31).
+      await exigirRegrasDoUsuario(
+        tx,
+        sessao,
+        { id, ativo: data.active, perfilId: data.profileId },
+        null,
+      );
       await tx.execute(
         `INSERT INTO managed_users
            (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
@@ -617,11 +691,18 @@ export const updateUserAction = createServerFn({ method: "POST" })
       data.id,
     ]);
     if (!atual) recusar(404, "Usuário não encontrado.");
+    await exigirGestaoDoUsuario(sessao, atual.profileId);
     const trocouStatus = !!atual.active !== data.active;
     const motivo = trocouStatus ? exigirMotivo(data.motivoStatus, data.active) : null;
 
     if (data.profileId !== atual.profileId) await exigirPerfilExistente(data.profileId);
-    if (data.login !== atual.login.toLowerCase()) await exigirLoginLivre(data.login, data.id);
+    if (data.login !== atual.login.toLowerCase()) {
+      // Os caracteres só valem para o login que MUDA (1.4.31): um login antigo
+      // com espaço continua editável enquanto não for trocado.
+      if (!loginTemCaracteresPermitidos(data.login))
+        recusar(400, `Dados inválidos. Login: ${RECUSA_LOGIN_CARACTERES}`);
+      await exigirLoginLivre(data.login, data.id);
+    }
     if (data.email.toLowerCase() !== (atual.email ?? "").trim().toLowerCase())
       await exigirEmailLivre(data.email, data.id);
 
@@ -666,14 +747,15 @@ export const updateUserAction = createServerFn({ method: "POST" })
     // seria exatamente o que a exigência existe para impedir. O histórico de
     // alterações (1.4.30) vai na mesma transação, com o motivo junto.
     await comHistorico(historicoUsuario(sessao, data.id), async (tx) => {
-      // Ninguém se inativa nem tira o próprio acesso, e o último administrador
-      // ativo não perde o acesso (1.4.31). Na transação, com as linhas
-      // travadas: ver `guarda-admin.ts`.
-      await exigirAdministracaoComSaida(tx, sessao.userId, {
-        id: data.id,
-        ativo: data.active,
-        perfilId: data.profileId,
-      });
+      // Só concede o que tem; ninguém se inativa nem tira o próprio acesso; o
+      // último administrador ativo não perde o acesso (1.4.31). Na transação,
+      // com as linhas travadas: ver `guarda-admin.ts`.
+      await exigirRegrasDoUsuario(
+        tx,
+        sessao,
+        { id: data.id, ativo: data.active, perfilId: data.profileId },
+        atual.profileId,
+      );
       await tx.execute(`UPDATE managed_users SET ${cols.join(", ")} WHERE id = @p0`, params);
       if (motivo) await registrarTrocaDeStatus(tx, data.id, data.active, motivo, sessao);
     });

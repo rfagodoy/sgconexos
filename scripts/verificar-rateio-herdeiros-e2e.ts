@@ -314,6 +314,33 @@ try {
     recusaPj,
   );
 
+  // Pentest de 27/11 (1.4.31): pessoa INATIVA não vira vínculo novo — nem
+  // herdeiro do rateio, nem participante/contratado pela troca.
+  await execute(`update pessoas set status = 'INATIVO' where id = @p0`, [pessoaId("h2")]);
+  const recusaInativo = await chamar(ACT_CONEXOS, "gerarRateioHerdeirosServidor", {
+    conexoId: ORIGEM,
+    herdeiros: [{ pessoaId: pessoaId("h2"), percentual: 100 }],
+  });
+  diga(
+    !recusaInativo.ok && /inativa/.test(recusaInativo.mensagem ?? ""),
+    "servidor recusa herdeiro inativo",
+    recusaInativo,
+  );
+  const trocaInativo = await chamar(ACT_TROCA, "trocarParticipanteDosConexos", {
+    conexoIds: [idH1],
+    alvo: "CONTRATADO",
+    pessoaId: pessoaId("h2"),
+    motivo: "CESSAO",
+    incluirPagos: true,
+    conexosFuturos: false,
+  });
+  diga(
+    !trocaInativo.ok && /inativa/.test(trocaInativo.mensagem ?? ""),
+    "troca recusa pessoa inativa como contratado",
+    trocaInativo,
+  );
+  await execute(`update pessoas set status = 'ATIVO' where id = @p0`, [pessoaId("h2")]);
+
   console.log("\nitem 4: troca do Contratado na linha do rateio");
   const troca = await chamar<{ trocados: number }>(ACT_TROCA, "trocarParticipanteDosConexos", {
     conexoIds: [idH1],

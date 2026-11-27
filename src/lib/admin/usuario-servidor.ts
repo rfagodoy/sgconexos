@@ -15,6 +15,7 @@ import {
   type OpcoesHistorico,
 } from "@/lib/historico/registrar";
 import { recusar } from "./entrada";
+import { conferirGestaoDeUsuario, listaDePermissoes } from "./regras-administracao";
 
 /**
  * Histórico de alterações (1.4.30): o usuário como fica gravado, mais o motivo
@@ -59,11 +60,30 @@ export async function gravarSenhaGerada(
   const { queryOne } = await import("@/db/client");
   const bcrypt = await import("bcryptjs");
   const { generatePassword } = await import("./email-actions");
-  const alvo = await queryOne<{ name: string; email: string; login: string }>(
-    `SELECT name, email, login FROM managed_users WHERE id = @p0`,
+  const alvo = await queryOne<{
+    name: string;
+    email: string;
+    login: string;
+    permissoes: string | null;
+  }>(
+    `SELECT u.name, u.email, u.login, p.permissions AS permissoes
+       FROM managed_users u
+       LEFT JOIN access_profiles p ON p.id = u.profile_id
+      WHERE u.id = @p0`,
     [id],
   );
   if (!alvo) recusar(404, "Usuário não encontrado.");
+  // Só gera senha para quem não tem permissões além das do autor (1.4.31). Sem isto, quem
+  // só tinha `acessar` gerava senha nova para o administrador completo — e,
+  // com o SMTP fora do ar, a resposta trazia a senha — e entrava como ele.
+  const recusa = conferirGestaoDeUsuario({
+    autor: sessao.permissoes,
+    permissoesDoAlvo: listaDePermissoes(
+      alvo.permissoes,
+      (await import("@/lib/auth/permissions")).TODAS_PERMISSOES,
+    ),
+  });
+  if (recusa) recusar(403, recusa);
   if (!alvo.email?.trim())
     recusar(
       400,

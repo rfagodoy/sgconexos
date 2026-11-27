@@ -20,8 +20,9 @@
  * Só `zod` e `@/lib/decimal`: pode ser lido pela tela sem levar o banco junto.
  */
 import { z } from "zod";
-import { decimalDoBanco, negarDecimal } from "@/lib/decimal";
-import { mesmoValor, type FalhaDeCampo } from "@/lib/validacao/alterados";
+import { DIGITOS_INTEIROS_MAX, decimalDoBanco, digitosInteiros, negarDecimal } from "@/lib/decimal";
+import { operandoDecimal } from "@/lib/filtro-casas";
+import { mesmoValor, validarAlterados, type FalhaDeCampo } from "@/lib/validacao/alterados";
 import type { Conexo } from "./types";
 
 // ─── Edição de célula: lista branca e regras de valor ────────────────────────
@@ -89,15 +90,95 @@ export function ehDataIso(texto: string): boolean {
   );
 }
 
+/**
+ * Data de um formato que o LEGADO pode ter (1.4.31): `aaaa-mm-dd`, o ISO com
+ * hora (`aaaa-mm-ddThh:mm[:ss[.fff]][Z|±hh:mm]`) ou `dd/mm/aaaa` — sempre de
+ * um dia que existe, e nada além disso no texto. É o piso que nem o Ctrl+Z
+ * fura (ver `valorRestaurado`): a carga grava `aaaa-mm-dd` (na base de 27/11
+ * não há outro formato), e `31/02/2026<b>` não é data de formato nenhum.
+ */
+export function ehDataDoLegado(texto: string): boolean {
+  if (ehDataIso(texto)) return true;
+  const comHora =
+    /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,7})?)?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)?$/.exec(
+      texto,
+    );
+  if (comHora) return ehDataIso(comHora[1]);
+  const br = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(texto);
+  return !!br && ehDataIso(`${br[3]}-${br[2]}-${br[1]}`);
+}
+
+/**
+ * Texto decimal que vale a pena LER (1.4.31): até 100 caracteres e expoente de
+ * até 3 dígitos. `decimalDoBanco("1e999999999")` montaria um texto de um
+ * bilhão de zeros antes de dizer qualquer coisa.
+ */
+const TEXTO_DECIMAL = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d{1,3})?$/;
+
+/**
+ * `null` quando o valor cabe numa coluna DECIMAL do conexo; a frase da recusa
+ * quando não (1.4.31). As colunas são DECIMAL(28,10) e a Taxa de Conversão
+ * DECIMAL(34,16): as duas guardam 18 dígitos antes da vírgula. Até a 1.4.30
+ * `1e40` ou um número de 60 dígitos passava pelo schema e estourava no
+ * `CAST` do SQL Server — "erro inesperado" e uma linha no log, em vez de 400.
+ * As casas a mais não são recusadas: o servidor arredonda à escala da coluna
+ * (`paramDecimal`), como sempre fez.
+ */
+export function problemaDecimal(valor: unknown): string | null {
+  if (typeof valor === "number") {
+    if (!Number.isFinite(valor)) return "não é um número.";
+  } else if (typeof valor !== "string" || valor.length > 100 || !TEXTO_DECIMAL.test(valor.trim())) {
+    return "não é um número.";
+  }
+  const decimal = decimalDoBanco(valor);
+  if (decimal === null) return "não é um número.";
+  return digitosInteiros(decimal) > DIGITOS_INTEIROS_MAX
+    ? `fora do intervalo (até ${DIGITOS_INTEIROS_MAX} dígitos antes da vírgula).`
+    : null;
+}
+
+/**
+ * Operando de filtro numérico que o banco consegue comparar (1.4.31): texto
+ * que não é número passa (o filtro o ignora, como sempre); número precisa
+ * caber no `DECIMAL(38,10)` de `filter-sql.ts` — 28 dígitos antes da vírgula
+ * —, e expoente de 4 dígitos ou mais nem é lido (ver `TEXTO_DECIMAL`).
+ */
+export function operandoNumericoCabe(texto: string): boolean {
+  if (texto.length > 100 || /e\s*[+-]?\d{4,}/i.test(texto)) return false;
+  const decimal = operandoDecimal(texto);
+  return decimal === null || digitosInteiros(decimal) <= 28;
+}
+
+/**
+ * A versão da linha como o servidor a devolve (`convert(varchar(33),
+ * atualizado_em, 127)`): ISO 8601 com fuso. Até a 1.4.30 qualquer texto
+ * passava e o `convert` do SQL Server recusava — "erro inesperado" e uma linha
+ * no log para um pedido simplesmente errado (1.4.31).
+ */
+export function ehVersaoDaLinha(texto: string): boolean {
+  const partes =
+    /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{1,7})?(Z|[+-](0\d|1[0-4]):[0-5]\d)$/.exec(
+      texto,
+    );
+  return !!partes && ehDataIso(partes[1]);
+}
+
+/** Decimal para um schema zod: número ou texto decimal que caiba na coluna. */
+export const zDecimalDaColuna = z.union([z.number(), z.string()]).superRefine((valor, ctx) => {
+  const problema = problemaDecimal(valor);
+  if (problema) ctx.addIssue({ code: "custom", message: problema });
+});
+
 const vazio = z.union([z.literal(""), z.null()]);
 /** Data da grade: o seletor e a colagem gravam `aaaa-mm-dd`; vazio limpa. */
 const zData = z.union([vazio, z.string().refine(ehDataIso, "data inválida (use aaaa-mm-dd).")]);
-/** Decimal como hoje: número (lido do banco, ou conta) ou texto decimal exato. */
-const zDecimal = z.union([
-  z.number().refine(Number.isFinite, "não é um número."),
-  z.string().refine((texto) => decimalDoBanco(texto) !== null, "não é um número."),
-  z.null(),
+/** O piso de uma data, que vale até para o Ctrl+Z (ver `ehDataDoLegado`). */
+const zDataDoLegado = z.union([
+  vazio,
+  z.string().max(100).refine(ehDataDoLegado, "data inválida (use aaaa-mm-dd)."),
 ]);
+/** Decimal como hoje: número (lido do banco, ou conta) ou texto decimal exato. */
+const zDecimal = z.union([zDecimalDaColuna, z.null()]);
 const zTexto = (maximo: number) =>
   z.union([z.null(), z.string().max(maximo, `máximo de ${maximo} caracteres.`)]);
 /** Id de cadastro: os ids da casa cabem em NVARCHAR(150). */
@@ -105,6 +186,14 @@ const zId = z.union([z.null(), z.literal(""), z.string().max(150, "id inválido.
 
 /** Observações do conexo: NVARCHAR(MAX) no banco, limite do de contrato (2000). */
 export const MAX_OBSERVACOES = 2000;
+
+/**
+ * O maior texto que o legado pode ter numa coluna sem tamanho (NVARCHAR(MAX)):
+ * os dados vieram de planilhas, e uma célula do Excel guarda até 32.767
+ * caracteres. É o teto das Observações e das colunas de usuário de texto no
+ * Ctrl+Z (1.4.31) — até ali, o `antes` declarado deixava gravar 50 mil.
+ */
+export const MAX_TEXTO_DO_LEGADO = 32_767;
 
 /**
  * A regra de valor de cada campo editável. `papel` e `ordem` são NVARCHAR(150)
@@ -137,6 +226,22 @@ export const REGRAS_CAMPOS_GRADE: Partial<Record<CampoEditavelNaGrade, z.ZodType
   tipoSolicitacaoId: zId,
   territorioExibicaoId: zId,
   orcamentoId: zId,
+};
+
+/**
+ * O PISO de cada campo editável (1.4.31): tipo, formato e o tamanho que o
+ * banco guarda. Vale para toda gravação da grade, inclusive para o campo que o
+ * Ctrl+Z declara estar restaurando — o `antes` só dispensa o que um valor de
+ * legado pode legitimamente não cumprir (a regra de hoje: data só
+ * `aaaa-mm-dd`, Observações até 2000) e o cadastro ativo.
+ */
+export const LIMITES_CAMPOS_GRADE: Partial<Record<CampoEditavelNaGrade, z.ZodType>> = {
+  ...REGRAS_CAMPOS_GRADE,
+  observacoes: zTexto(MAX_TEXTO_DO_LEGADO),
+  dataBase: zDataDoLegado,
+  dataBaseAtualizacao: zDataDoLegado,
+  aplicacaoInicio: zDataDoLegado,
+  aplicacaoTermino: zDataDoLegado,
 };
 
 /** Rótulo de cada campo na recusa — o nome que a pessoa vê na grade. */
@@ -181,12 +286,23 @@ export const ROTULOS_CAMPOS_GRADE: Record<CampoEditavelNaGrade, string> = {
  * Função inativa (ou de uma data antiga em outro formato) era recusado, e o
  * lote inteiro do Ctrl+Z ia junto.
  *
- * ⚠️ Buraco ACEITO: o `antes` vem do cliente, e o servidor não tem como provar
- * que aquele era mesmo o valor sobrescrito. Uma chamada direta que declare
- * `antes` igual ao `patch` grava um vínculo inativo ou um valor fora da regra
- * de VALOR. Não passa disso: a lista branca, o tipo do campo no schema, o
- * registro existir, a permissão, a trava e a versão continuam valendo. A
- * edição normal (sem `antes`) segue recusando os dois.
+ * O que a declaração dispensa é ESTREITO (1.4.31, pentest de 27/11): só o
+ * cadastro ativo e a regra de valor que um legado pode não cumprir. O piso de
+ * `LIMITES_CAMPOS_GRADE` (tipo, formato, tamanho da coluna) e a coluna de
+ * usuário existir valem sempre — antes, `antes` igual ao `patch` desligava a
+ * conferência inteira e gravava `31/02/2026<b>` numa data, 50 mil caracteres
+ * nas Observações e chave de coluna que não existe.
+ *
+ * ⚠️ O que sobra, aceito e documentado: o `antes` vem do cliente, e o servidor
+ * não tem como provar que aquele valor esteve mesmo gravado — a edição de
+ * célula não deixa histórico (nem em `historico_alteracoes`, nem em
+ * `conexos_audit`), e criar um só para isto custaria uma escrita a mais por
+ * célula em colagens de 20 mil linhas. Uma chamada direta que declare `antes`
+ * consegue, portanto, só o que um legado legítimo teria: ligar um cadastro
+ * INATIVO (que existe), gravar uma data `dd/mm/aaaa` ou com hora, Observações
+ * de 2001 a 32.767 caracteres, ou um valor de coluna de usuário fora do tipo
+ * dela (dentro do tamanho). A permissão, a lista branca, a trava e a versão
+ * continuam valendo. A edição normal (sem `antes`) segue a regra inteira.
  */
 export function valorRestaurado(
   antes: Record<string, unknown> | null | undefined,
@@ -195,6 +311,40 @@ export function valorRestaurado(
 ): boolean {
   if (!antes || !Object.hasOwn(antes, campo)) return false;
   return mesmoValor(antes[campo], valor);
+}
+
+/**
+ * Confere os campos do `patch` da grade (sem `customFields`) contra o valor
+ * GRAVADO (1.4.31): só o que muda, com a regra inteira — e, no campo que o
+ * Ctrl+Z declara restaurar, só o piso (`LIMITES_CAMPOS_GRADE`). Devolve as
+ * falhas e os campos que mudam (para a conferência de cadastro ativo).
+ */
+export function conferirCamposDaGrade(
+  gravado: Record<string, unknown> | null,
+  patch: Record<string, unknown>,
+  declarado: Record<string, unknown> | null | undefined,
+): { falhas: FalhaDeCampo[]; alterados: string[] } {
+  const resultado = validarAlterados(
+    REGRAS_CAMPOS_GRADE as Record<string, z.ZodType>,
+    gravado,
+    patch,
+  );
+  const falhas: FalhaDeCampo[] = [];
+  for (const falha of resultado.falhas) {
+    if (!valorRestaurado(declarado, falha.campo, patch[falha.campo])) {
+      falhas.push(falha);
+      continue;
+    }
+    const piso = (LIMITES_CAMPOS_GRADE as Record<string, z.ZodType | undefined>)[falha.campo];
+    const conferido = piso?.safeParse(patch[falha.campo]);
+    if (conferido && !conferido.success) {
+      falhas.push({
+        campo: falha.campo,
+        mensagem: conferido.error.issues[0]?.message ?? "valor inválido.",
+      });
+    }
+  }
+  return { falhas, alterados: resultado.alterados };
 }
 
 // ─── Colunas de usuário (`custom_fields`) ────────────────────────────────────
@@ -244,6 +394,19 @@ export function conferirValorDeColuna(
 }
 
 /**
+ * O piso de um valor de coluna de usuário que o Ctrl+Z restaura (1.4.31):
+ * número finito, ou texto até o maior que o legado pode ter.
+ */
+export function problemaDeValorDoLegado(valor: unknown): string | null {
+  if (typeof valor === "number") return Number.isFinite(valor) ? null : "não é um número.";
+  if (typeof valor === "boolean") return null;
+  if (typeof valor !== "string") return "valor inválido.";
+  return valor.length > MAX_TEXTO_DO_LEGADO
+    ? `máximo de ${MAX_TEXTO_DO_LEGADO.toLocaleString("pt-BR")} caracteres.`
+    : null;
+}
+
+/**
  * Aplica o `customFields` do pedido sobre o JSON gravado (1.4.31).
  *
  * Até a 1.4.30 o servidor trocava o JSON INTEIRO pelo que o navegador mandava —
@@ -256,9 +419,10 @@ export function conferirValorDeColuna(
  *  - chave que muda precisa ser uma coluna definida, com valor do tipo dela;
  *  - `null` tira a chave; chave AUSENTE do pedido fica como está;
  *  - chave cujo valor é o que o Ctrl+Z declarou estar RESTAURANDO
- *    (`restaurando`, ver `valorRestaurado`) passa sem conferir a definição: é
- *    o valor que estava gravado antes da edição — o legado fora da regra
- *    inclusive (1.4.31).
+ *    (`restaurando`, ver `valorRestaurado`) não passa pelo TIPO da coluna — é
+ *    o valor que estava gravado antes da edição, o legado fora da regra
+ *    inclusive —, mas a coluna precisa existir e o valor fica no piso de
+ *    `problemaDeValorDoLegado` (1.4.31).
  */
 export function mesclarCustomFields(
   gravado: Record<string, unknown> | null | undefined,
@@ -280,9 +444,11 @@ export function mesclarCustomFields(
     if (valor === null ? antes === undefined || antes === null : mesmoValor(antes, valor)) {
       continue;
     }
-    const restaurado = valorRestaurado(restaurando, chave, valor);
+    // A coluna precisa existir SEMPRE (1.4.31) — no Ctrl+Z inclusive: a grade
+    // só mostra (e só desfaz) coluna definida, e a chave inventada ficava no
+    // JSON para sempre.
     const definicao = definicoes.get(chave);
-    if (!definicao && !restaurado) {
+    if (!definicao) {
       falhas.push({ campo: `cf:${chave}`, mensagem: "coluna de usuário inexistente." });
       continue;
     }
@@ -291,7 +457,9 @@ export function mesclarCustomFields(
       mudou = true;
       continue;
     }
-    const problema = definicao && !restaurado ? conferirValorDeColuna(definicao, valor) : null;
+    const problema = valorRestaurado(restaurando, chave, valor)
+      ? problemaDeValorDoLegado(valor)
+      : conferirValorDeColuna(definicao, valor);
     if (problema) {
       falhas.push({ campo: `cf:${chave}`, mensagem: problema });
       continue;

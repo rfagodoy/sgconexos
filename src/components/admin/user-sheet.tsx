@@ -35,6 +35,12 @@ import { Separator } from "@/components/ui/separator";
 import type { HistoricoStatusUsuario, ManagedUser } from "@/lib/admin/types";
 import type { AccessProfile } from "@/lib/admin/types";
 import { sendWelcomeEmail, type ResultadoBoasVindas } from "@/lib/admin/email-actions";
+import {
+  RECUSA_LOGIN_CARACTERES,
+  loginTemCaracteresPermitidos,
+  permissoesQueFaltam,
+} from "@/lib/admin/regras-administracao";
+import { usePermissions } from "@/lib/auth/permissions";
 
 type Props = {
   open: boolean;
@@ -171,6 +177,16 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
 
   const selectedProfile = profiles.find((perfil) => perfil.id === profileId);
 
+  // Só os perfis que cabem nas permissões de quem está editando (1.4.31): o
+  // servidor recusa dar um perfil com permissão que o autor não tem. O perfil
+  // que o usuário já tem continua na lista, para a seleção não ficar vazia.
+  const { all: minhasPermissoes } = usePermissions();
+  const perfisOferecidos = profiles.filter(
+    (perfil) =>
+      perfil.id === user?.profileId ||
+      permissoesQueFaltam(minhasPermissoes, perfil.permissions).length === 0,
+  );
+
   /**
    * `conferirSenhaManual` existe porque nem todo fluxo digita senha.
    *
@@ -183,6 +199,12 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
     const novosErros: Record<string, string> = {};
     if (!name.trim()) novosErros.name = "Nome é obrigatório.";
     if (!login.trim()) novosErros.login = "Login é obrigatório.";
+    // Caracteres só para o login novo ou trocado, como no servidor (1.4.31).
+    else if (
+      (!isEdit || login.trim().toLowerCase() !== user!.login.toLowerCase()) &&
+      !loginTemCaracteresPermitidos(login.trim())
+    )
+      novosErros.login = RECUSA_LOGIN_CARACTERES;
     if (!email.trim()) novosErros.email = "E-mail é obrigatório.";
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))
       novosErros.email = "E-mail inválido.";
@@ -465,7 +487,7 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
                   <SelectValue placeholder="Selecione um perfil…" />
                 </SelectTrigger>
                 <SelectContent>
-                  {profiles.map((perfil) => (
+                  {perfisOferecidos.map((perfil) => (
                     <SelectItem key={perfil.id} value={perfil.id}>
                       <div className="flex items-center gap-2">
                         {perfil.name}

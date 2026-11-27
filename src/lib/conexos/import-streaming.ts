@@ -20,9 +20,9 @@
  * validação e o casamento contra os cadastros acontecem depois, em SQL, sobre a
  * tabela de staging.
  */
-import ExcelJS from "exceljs";
 import { bulkInsertRows, execute, type BulkColumn } from "@/db/client";
 import { dedupKeyDeCelulas } from "./import-xlsx";
+import { abrirLeitorXlsx } from "./leitor-xlsx";
 import { FASE_LEITURA } from "./etapas-importacao";
 import { casasDoCampo } from "@/lib/decimal";
 import {
@@ -157,7 +157,8 @@ export async function lerPlanilhaParaStaging(
   caminho: string,
   importId: string,
 ): Promise<ResultadoLeitura> {
-  const reader = new ExcelJS.stream.xlsx.WorkbookReader(caminho, {
+  // Com teto do que se descompacta (1.4.31): ver `leitor-xlsx.ts`.
+  const reader = abrirLeitorXlsx(caminho, {
     entries: "emit",
     sharedStrings: "cache",
     hyperlinks: "ignore",
