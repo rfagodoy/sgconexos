@@ -262,7 +262,10 @@ export const saveSsoConfig = createServerFn({ method: "POST" })
 
     const id = `${SYSTEM_ID}:${SSO_KEY}`;
     // O segredo vai cifrado para o banco (1.4.23, ver `segredos.ts`).
-    const { proteger } = await import("@/lib/segredos");
+    const { proteger, faltaChaveParaGuardar } = await import("@/lib/segredos");
+    // Sem chave no servidor, segredo novo não é gravado em texto puro (1.4.34).
+    const semChave = faltaChaveParaGuardar(data.clientSecret);
+    if (semChave) recusar(400, semChave);
     const gravavel: SsoConfig = { ...cfg, clientSecret: proteger(cfg.clientSecret) };
     await comHistorico(
       {

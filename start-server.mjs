@@ -51,7 +51,7 @@ try {
 
 // ─── Log em arquivo com rotação ──────────────────────────────────────────────
 // Sem isto, um erro de produção no cliente vive só no console e some quando a
-// janela fecha — indiagnosticável no dia seguinte. Espelha console.log/error em
+// janela fecha — indiagnosticável no dia seguinte. Espelha console.log/warn/error em
 // arquivos diários sob logs/, com rotação por tamanho. O stdout continua
 // intacto (o serviço/NSSM ainda o vê).
 const LOG_DIR = join(__dirname, "logs");
@@ -87,6 +87,7 @@ function escreverLog(nivel, args) {
 }
 const _log = console.log.bind(console);
 const _err = console.error.bind(console);
+const _warn = console.warn.bind(console);
 console.log = (...partes) => {
   _log(...partes);
   escreverLog("INFO", partes);
@@ -94,6 +95,13 @@ console.log = (...partes) => {
 console.error = (...partes) => {
   _err(...partes);
   escreverLog("ERRO", partes);
+};
+// Os avisos ficavam só no console do serviço (1.4.34): o que `registrar("aviso")`
+// e a reconexão do banco escrevem costuma anteceder o erro, e não ia para o
+// arquivo.
+console.warn = (...partes) => {
+  _warn(...partes);
+  escreverLog("AVISO", partes);
 };
 // ─── Retenção dos logs (1.4.22) ──────────────────────────────────────────────
 // Os arquivos diários só cresciam: um por dia, mais os que a rotação por

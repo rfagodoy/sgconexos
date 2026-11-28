@@ -10,7 +10,11 @@
  * instalador (`installer/db-setup.mjs`). O banco sozinho não abre os segredos.
  *
  * Três regras que evitam o pior desfecho, que é o login ou o e-mail pararem:
- *   • sem chave, nada é cifrado: o valor é gravado e lido como sempre foi;
+ *   • sem chave, um segredo NOVO não é gravado (1.4.34): a tela recusa e diz
+ *     o que falta (`faltaChaveParaGuardar`). Até a 1.4.33 ele era gravado em
+ *     texto puro, sem ninguém ser avisado. O que já estava gravado em texto
+ *     puro continua sendo lido e preservado, para o login e o e-mail não
+ *     pararem;
  *   • valor antigo em texto puro continua sendo lido, e é cifrado na próxima
  *     subida do serviço (`cifrarSegredosGravados`);
  *   • valor cifrado que não abre (chave trocada, banco restaurado em outro
@@ -31,6 +35,21 @@ function chave(): Buffer | null {
 
 export function haChaveDeSegredos(): boolean {
   return chave() !== null;
+}
+
+/**
+ * A frase da recusa quando alguém informa um segredo novo e o servidor não tem
+ * chave para cifrá-lo; `null` quando pode gravar. Em branco não é segredo novo:
+ * é "manter o que está gravado".
+ */
+export function faltaChaveParaGuardar(segredoInformado: string | null | undefined): string | null {
+  if (!segredoInformado || !segredoInformado.trim() || haChaveDeSegredos()) return null;
+  return (
+    "Não foi possível guardar a senha ou o segredo informado: falta a chave " +
+    "SG_CHAVE_SEGREDOS no arquivo .env do servidor, e sem ela o valor ficaria gravado " +
+    "sem proteção. Peça a quem administra o servidor para repor a chave e reiniciar o " +
+    "serviço, e então informe o valor de novo."
+  );
 }
 
 export function estaCifrado(valor: string | null | undefined): boolean {
